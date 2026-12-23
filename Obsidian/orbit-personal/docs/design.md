@@ -73,7 +73,7 @@ The names in `state/` are `personal` (which reminders were shown and acknowledge
 - **Files that every device may write** are the choices, `scope.json`, `projects.json`, the publications and `attachments.json`. A choice and `projects.json` are read again before each change and replaced in one step.
 - **A file that cannot be read** never counts as empty and is never written over. What was known stays, and Orbit reads the file again by itself: tasks, notes, comments and settings after 2, 10 and 60 seconds and then every minute. The status bar names what is wrong with tasks, notes, choices, the scan scope and settings. A file of archive records or statistics that holds no JSON is kept under a name with `unreadable`.
 - **Settings.** A plugin's `data.json` holds only what the person sets, because a sync tool may carry it to other devices. If it cannot be read, the settings in use stay, and a copy is kept as `data.unreadable-<hash>.json` before anything replaces it.
-- **Task history and Split View's history** keep 24 months, counted from the newest month. A device removes only its own files.
+- **Task history and Split View's history** keep 24 months. For the task history they count from the newest month that follows directly on another one and is not in the future, so a clock that was wrong once removes nothing. A device removes only its own files.
 - **Nothing else is created**: no empty folders for features that are not used.
 
 ### Outside the store
@@ -84,7 +84,7 @@ The names in `state/` are `personal` (which reminders were shown and acknowledge
   | Where, below `<config>/plugins/` | What |
   | --- | --- |
   | `orbit-personal/diagnostics/<YYYY-MM>.jsonl` | Diagnostic records, three months |
-  | `orbit-personal/properties/last-run.json` | The way back of the last change of properties |
+  | `orbit-personal/properties/last-run.json` | The way back of the last 50 changes of properties |
   | `orbit-notify/activity/<device>/` | `log.jsonl`, `snapshot.json` and `stats/days.json` |
   | `orbit-notify/delivery/<device>.json` | The notices of agents, and which banners were sent |
   | `orbit-split-explorer/pending-drop-<device>.jsonl` | A move under way, for the case that Obsidian quits |
@@ -92,13 +92,13 @@ The names in `state/` are `personal` (which reminders were shown and acknowledge
   | `orbit-projects/snapshots/` | The last lists read from GitHub |
 
 - Obsidian's local storage holds the ID of the device, view choices, the width of the text, unsent comments, the last look at a note's history, and what Orbit Projects sent to GitHub but has not recorded yet.
-- While it runs, the installer keeps the originals and a journal in `<config>/.orbit-personal-install-<random>/`. The folder is removed at the end. It stays only when something could not be put back.
+- While it runs, the installer keeps the originals and a journal in `<config>/.orbit-personal-install-<random>/`. The folder is removed at the end. It stays only when something could not be put back. Orbit Projects and Orbit Cards are updated when they are installed, and turned on only with `--with-network`.
 
 ## Tasks
 
 - **A task is a series of lines** in `Orbit/data/tasks/<YYYY-MM>/local--<device>.jsonl`. A line is `{schema: 1, op, id, at, rev, values, source}`, and `op` is `create`, `update`, `delete` or `migrate`. An `update` names its `changed` fields and also holds all values, so that 0.0.11 can read it.
-- **Folding.** All lines of all devices are sorted by time. An `update` applies only its `changed` fields, so changes of different fields on two devices both stay. Each new line is stamped after the last known line of its task, so a slow clock cannot make a change void. A line that cannot be read is skipped and counted in the diagnostics; the rest of the file loads.
-- **Fields**: `title`, `description`, `status`, `priority`, `due`, `labels`, `project`, `cycle`, `parentId`, `related`, `blockedBy`, `links`, `note`, `rank`, `archived`, `createdAt`, `updatedAt`. States: `backlog`, `todo`, `in-progress`, `in-review`, `done`, `canceled`. Priorities: `none`, `low`, `medium`, `high`, `urgent`. Any other field in a request is refused. A title has 1 to 300 characters on one line; a longer one is refused, not cut.
+- **Folding.** All lines of all devices are sorted by time. An `update` applies only its `changed` fields, so changes of different fields on two devices both stay. Each new line is stamped after the last known line of its task, so a slow clock cannot make a change void. A line that only follows a renamed note does not bring a deleted task back. A line that cannot be read is skipped and counted in the diagnostics; the rest of the file loads.
+- **Fields**: `title`, `description`, `status`, `priority`, `due`, `labels`, `project`, `cycle`, `parentId`, `related`, `blockedBy`, `links`, `note`, `rank`, `archived`, `createdAt`, `updatedAt`. States: `backlog`, `todo`, `in-progress`, `in-review`, `done`, `canceled`. Priorities: `none`, `low`, `medium`, `high`, `urgent`. Any other field in a request is refused. A title has 1 to 300 characters on one line; a longer one is refused, not cut. A new due date must exist in the calendar.
 - **Relations.** A new parent, prerequisite or related task is checked against the graph of tasks (`core/task-graph.js`), and a loop is refused. Relations that exist already stay, also when the other task was deleted.
 - **`heads`** identify the state of a task that somebody saw. A change with other `expectedHeads` fails with `CONFLICT`.
 - **Links follow.** When a note or folder is renamed in Obsidian, `note` and `links` of the tasks follow.
@@ -149,11 +149,11 @@ One set of properties serves all notes: `added` and `updated` (dates), `Agent` (
 
 - **The order** of the properties that Orbit and Obsidian use is `ORDER` in `core/property-order.js`: `added`, `updated`, `Agent`, `Types`, `origin`, `status`, `orbit_review`, `orbit_reviewed`, `orbit_kind`, `orbit_period`, `workspace`, `aliases`, `tags`, `cssclasses`, `sources`, `editor-width`. The person's own properties follow in the order they had. Split View uses the same order.
 - **Only the block of properties changes.** The text below stays byte for byte, with its line endings and its byte order mark.
-- **What is not certain stays.** A value that cannot be read as its kind stays as written and is reported in `kept`. Two names with different dates are not joined. A block with a doubled property, a comment, a line that is no property, or more than 2,000 lines is refused as a whole.
+- **What is not certain stays.** A value that cannot be read as its kind stays as written and is reported in `kept`. Two names with different dates are not joined. A block with a doubled property, a comment, a line that is no property, or more than 2,000 lines is refused as a whole, and so is one that Obsidian cannot read, or in which it would read another value afterwards.
 - **What a run covers**: Markdown notes outside hidden folders, `Orbit/`, archive folders, files excluded in Obsidian, and the folders of templates (Templater and Obsidian's own plugin). Drawings of Excalidraw are left alone.
-- **Tags that say nothing new** are found over the whole vault: a tag counts only when, in every note that has it, the title, the folders, `Agent` or `Types` say the same, and no note uses it in its text. `orbit/log` and `orbit/agent` become `Types`.
-- **The person decides.** The window lists every change before one is made. Properties that are not Orbit's stay unless the person switches them on.
-- **The way back.** Before the first note changes, the old and the new blocks are written to `properties/last-run.json`; if that fails, no note is changed. Undo gives a block back only where the new one still stands. There is one run to undo, and Undo uses it up.
+- **Tags that say nothing new** are found over the whole vault: a tag counts only when, in every note that has it, the title, the folders, `Agent` or `Types` say the same in whole words, and no text, query or base uses it. `orbit/log` and `orbit/agent` become `Types`.
+- **The person decides.** The window lists every change before one is made. The person's own properties stay unless the person switches them on. Those in `ORDER` and every name that begins with `orbit_` are never offered.
+- **The way back.** Before the first note changes, the old and the new blocks are written to `properties/last-run.json`; if that fails, no note is changed. Undo takes back the newest run and gives a block back only where the new one still stands, also in a note that was moved. The last 50 runs are kept. A note whose file is in use stays in the record for the next Undo.
 - **While a run works**, a note that changed since it was read is skipped and named. Only one run works at a time.
 
 ## Reminders and notices
@@ -250,7 +250,7 @@ The rule is one sentence: the PDF looks like the note on screen.
 
 - **Orbit Diagrams** colors the diagrams that Obsidian draws and adds two code blocks, `heatmap` and `orbit-folders`. It sends nothing.
 - **Orbit Projects** reads `Orbit/projects.json` again before each change; a file that cannot be read is never written over. A connection follows when its folder is renamed. For the login it asks `gh auth token`, then `git credential fill`, then Obsidian's secret storage.
-- **Publishing** sends the visible text of a note as one issue and updates that issue from then on. Hidden text, properties, links and pictures of the vault, and local addresses stay behind. Notes in private, hidden or Orbit's own folders are not published, unless the private folder itself is connected. What was sent and not recorded yet is kept on the device, so a lost answer does not open a second issue.
+- **Publishing** sends the visible text of a note as one issue and updates that issue from then on. Hidden text, properties, queries, links and pictures of the vault, and local addresses stay behind. Notes in private, hidden or Orbit's own folders are not published, unless the private folder itself is connected. What was sent and not recorded yet is kept on the device, so a lost answer does not open a second issue.
 - **Orbit Cards** changes only links alone on their line, never examples in code, formulas, comments or properties, and never a title that the person wrote. Before each request it refuses addresses of the own computer and network, including `198.18.0.0/15`, and connects to the address that it checked. It keeps 300 cards.
 
 ## Requests of agents

@@ -51,7 +51,7 @@ Then restart Obsidian. The options of the installer:
 | Option | Effect | Without it |
 | --- | --- | --- |
 | `--enable` | Turns the installed plugins on at the next start of Obsidian | Turn them on in **Settings → Community plugins**, Orbit in Obsidian Personal first |
-| `--with-network` | Installs Orbit Projects and Orbit Cards as well | Only the six offline plugins |
+| `--with-network` | Installs Orbit Projects and Orbit Cards as well | Only the six offline plugins; these two are still updated if they are installed |
 | `--projects <folder>` | Board offers the subfolders of this folder as projects of a task | Board offers the folders at the top of the vault |
 | `--exclude <folder>` | Leaves out the checkboxes of the notes in this folder; repeat it for several folders | No folder is left out |
 | `--from <folder>` | Where the built plugins are | `dist/` |
@@ -65,7 +65,7 @@ Without Node.js, copy the plugin folders from `dist/` into `<vault>/.obsidian/pl
 
 ### Updating
 
-Run the installer of the new version on the same vault and restart Obsidian. If you use Orbit Projects or Orbit Cards, give `--with-network` again; without it these two stay at their old version. With Obsidian Sync, update one device first and let it finish syncing before you start the others.
+Run the installer of the new version on the same vault and restart Obsidian. With Obsidian Sync, update one device first and let it finish syncing before you start the others.
 
 - **From 0.0.2 to 0.0.8**, the first start takes your tasks from `Orbit/任务.md` and its quarter pages into `Orbit/data/tasks/`. Text of your own in these pages stays there.
 - **From 0.0.1**, update to 0.0.8 first ([earlier releases](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases)) and start Obsidian once. Later versions no longer move the folder `Collaboration/` and the task list of 0.0.1.
@@ -121,7 +121,7 @@ Nothing changes until you ask for it:
 
 - **Normalize document properties** puts the open note in order and tells you what changed.
 - **Normalize all document properties** looks through the vault and lists every change before it makes one. The settings of Orbit in Obsidian Personal open the same window under **Document properties**. Press **Apply** to change the notes.
-- **Undo the last change of document properties** takes the last of these runs back, also after a restart. A note whose properties changed since then stays as it is and is named. Only the last run can be undone.
+- **Undo the last change of document properties** takes the last of these runs back, and used again, the one before it. Orbit keeps the last 50 runs, also after a restart. A note whose properties changed since then, or whose file is in use, stays as it is and is named.
 
 This is what a run does to the properties of a note:
 
@@ -137,11 +137,11 @@ This is what a run does to the properties of a note:
 
 - **Dates become `YYYY-MM-DD`**, lists get one item per line, and the properties stand in one order. If `updated` is missing, it takes the date of `added`.
 - **The tags `orbit/log` and `orbit/agent`** become `Types: Log` and `Types: Research`.
-- **Tags that say nothing new go.** That is a tag which, in every note that has it, only repeats a word of the title, a folder, the agent or the type, and which stands nowhere as `#tag` in the text of a note. The window has them switched on already; switch one off to keep it. Within a note, `codex` also goes when `codex/start` is there.
+- **Tags that say nothing new go.** That is a tag which, in every note that has it, only repeats a word of the title, a folder, the agent or the type, and which no text, query or base of the vault uses. The window has them switched on already; switch one off to keep it. Within a note, `codex` also goes when `codex/start` is there.
 
 Your own properties and all other tags stay, unless you switch them on in the window to remove them. A value that Orbit cannot read for certain, such as the date `13.12.2026`, stays as you wrote it.
 
-Orbit never touches the text of a note, templates (the folders of Templater and of Obsidian's Templates plugin), archived notes, files that you excluded in Obsidian, hidden folders, its own folder `Orbit/` and Excalidraw drawings. A note also stays as it is when its properties cannot be read for certain: a property stands there twice, a comment stands among them, or a line is no property. The window names these notes.
+Orbit never touches the text of a note, templates (the folders of Templater and of Obsidian's Templates plugin), archived notes, files that you excluded in Obsidian, hidden folders, its own folder `Orbit/` and Excalidraw drawings. A note also stays as it is when its properties cannot be read for certain: a property stands there twice, a comment stands among them, or Obsidian itself cannot read them. The window names these notes. A note without any properties gets none.
 
 ### History of a note
 
@@ -290,7 +290,7 @@ Orbit Projects lists the pull requests and issues of a connected GitHub reposito
 
 - **Bind folder** connects a folder of the vault to a repository. The connection follows when you rename the folder.
 - From the list you can comment, approve, request changes, add labels, close, reopen, open an issue, and create a task on Board.
-- **Publish current note** opens an issue with the text of the note, and from then on updates that issue. Hidden comments, properties, links to notes and pictures of the vault stay behind. Notes in a folder named `Private`, `私有` or `私人` are not published, unless you connected that folder itself.
+- **Publish current note** opens an issue with the text of the note, and from then on updates that issue. Hidden comments, properties, queries, links to notes and pictures of the vault stay behind. Notes in a folder named `Private`, `私有` or `私人` are not published, unless you connected that folder itself.
 - Orbit Notify shows the pull requests that wait for a review, and My activity the latest news.
 
 For the login, Orbit Projects asks the GitHub CLI (`gh auth token`), then Git (`git credential fill`), then Obsidian's secret storage (`orbit-projects-token`).
@@ -500,9 +500,9 @@ Orbit/
 ```
 
 - **Two devices.** Tasks, history and state are written into files that carry the ID of the device, and every change to a comment is a new file. So two devices do not write into the same file, and your sync tool has nothing to merge. Choices, `scope.json`, `projects.json`, `publications/` and `attachments.json` are single files that every device may write.
-- **Your notes** change only when you act on them through Orbit: a checkbox that you tick or rename in Board, a step of a review, the properties that you let Orbit normalize, `workspace` and `Types` from Split View, a card that you switch or resize, the block of a choice that you insert, and the relative links of a note that you archive. Obsidian itself updates links when a note moves. Orbit writes nothing into a note in which you only type.
+- **Your notes** change only when you or an agent acts on them through Orbit: a checkbox that is ticked or renamed in Board, a step of a review, the properties that Orbit normalizes, `workspace` and `Types` from Split View, an address that you paste as a card, a card that is switched or resized, the block of a choice that you insert, and the relative links of a note that is archived or moved in Split View. Obsidian itself updates the links to a note that moves. Orbit writes nothing into a note in which you only type.
 - **`.split-explorer`**, at the top of the vault, holds your rules for the Agent section. It is the only file of Orbit outside `Orbit/`.
-- **`.obsidian/plugins/`** holds the settings of each plugin (`data.json`) and what belongs to this device alone: diagnostics, saved cards and GitHub lists, the activity log with the statistics, the notices of your agents, and the way back of the last change of properties. A settings file that cannot be read is kept as `data.unreadable-….json` before anything replaces it.
+- **`.obsidian/plugins/`** holds the settings of each plugin (`data.json`) and what belongs to this device alone: diagnostics, saved cards and GitHub lists, the activity log with the statistics, the notices of your agents, and what Undo needs for the last change of properties. A settings file that cannot be read is kept as `data.unreadable-….json` before anything replaces it.
 - The history of tasks and of Split View is kept for 24 months.
 
 No file holds the name of a person or an account. A comment of an agent holds its program and model.

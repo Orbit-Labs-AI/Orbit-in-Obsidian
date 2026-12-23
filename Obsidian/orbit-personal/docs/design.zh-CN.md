@@ -73,7 +73,7 @@ Orbit in Obsidian 个人效率版服务于一个人和他自己的库。每一�
 - **每台设备都可能写入的文件** 有选择记录、`scope.json`、`projects.json`、发布记录和 `attachments.json`。选择记录和 `projects.json` 在每次改动前都会重新读取，并一次替换完成。
 - **读不出来的文件** 从不当作空文件，也从不被覆盖。已知的内容保留，Orbit 会自动重新读取：任务、笔记、评论和设置在 2、10 和 60 秒后，之后每分钟一次。任务、笔记、选择记录、扫描范围和设置出了问题时，状态栏会说明。归档记录或统计文件的内容不是 JSON 时，会改用带有 `unreadable` 的名称保留下来。
 - **设置。** 插件的 `data.json` 只保存使用者设置的内容，因为同步工具可能把它带到其他设备。它读不出来时，继续使用现在的设置，并先另存一份 `data.unreadable-<hash>.json`，然后才会替换它。
-- **任务历史和 Split View 的历史** 保留 24 个月，从最新的月份往前算。每台设备只删除自己的文件。
+- **任务历史和 Split View 的历史** 保留 24 个月。任务历史从最新的月份往前算，这个月份必须紧接着另一个有记录的月份，而且不在将来，所以时钟出过一次错也不会删掉任何内容。每台设备只删除自己的文件。
 - **不创建其他内容**：没用到的功能不会留下空文件夹。
 
 ### 存储之外
@@ -84,7 +84,7 @@ Orbit in Obsidian 个人效率版服务于一个人和他自己的库。每一�
   | 位置，在 `<config>/plugins/` 之下 | 内容 |
   | --- | --- |
   | `orbit-personal/diagnostics/<YYYY-MM>.jsonl` | 诊断记录，保留三个月 |
-  | `orbit-personal/properties/last-run.json` | 撤回上次属性整理所需的记录 |
+  | `orbit-personal/properties/last-run.json` | 撤回最近 50 次属性整理所需的记录 |
   | `orbit-notify/activity/<device>/` | `log.jsonl`、`snapshot.json` 和 `stats/days.json` |
   | `orbit-notify/delivery/<device>.json` | Agent 发来的通知，以及发送过哪些横幅 |
   | `orbit-split-explorer/pending-drop-<device>.jsonl` | 正在进行的移动，以防 Obsidian 中途退出 |
@@ -92,13 +92,13 @@ Orbit in Obsidian 个人效率版服务于一个人和他自己的库。每一�
   | `orbit-projects/snapshots/` | 上次从 GitHub 读到的列表 |
 
 - Obsidian 的本地存储里有设备的 ID、视图选择、正文宽度、还没发送的评论、上次查看笔记历史的时间，以及 Orbit Projects 已发送到 GitHub 但还没记录下来的内容。
-- 安装程序运行时，把原件和一份日志放在 `<config>/.orbit-personal-install-<random>/`。结束时会删除这个文件夹；只有某些内容恢复不了时才会留下。
+- 安装程序运行时，把原件和一份日志放在 `<config>/.orbit-personal-install-<random>/`。结束时会删除这个文件夹；只有某些内容恢复不了时才会留下。Orbit Projects 和 Orbit Cards 已经安装时会一起更新，只有加上 `--with-network` 才会启用它们。
 
 ## 任务
 
 - **一个任务是一系列记录行**，在 `Orbit/data/tasks/<YYYY-MM>/local--<device>.jsonl` 里。每行是 `{schema: 1, op, id, at, rev, values, source}`，`op` 是 `create`、`update`、`delete` 或 `migrate`。`update` 在 `changed` 里写明改了哪些字段，同时仍保存全部的值，这样 0.0.11 也能读取。
-- **合并。** 所有设备的所有行按时间排序。`update` 只应用 `changed` 里的字段，所以两台设备改动不同的字段时，两处都会保留。每一行的时间都排在这个任务已知的最后一行之后，所以偏慢的时钟不会让改动失效。读不出来的行会跳过，并计入诊断记录；文件的其余部分照常读取。
-- **字段**：`title`、`description`、`status`、`priority`、`due`、`labels`、`project`、`cycle`、`parentId`、`related`、`blockedBy`、`links`、`note`、`rank`、`archived`、`createdAt`、`updatedAt`。状态：`backlog`、`todo`、`in-progress`、`in-review`、`done`、`canceled`。优先级：`none`、`low`、`medium`、`high`、`urgent`。请求里有其他字段时会被拒绝。标题是一行 1 到 300 个字符；更长的会被拒绝，不会截断。
+- **合并。** 所有设备的所有行按时间排序。`update` 只应用 `changed` 里的字段，所以两台设备改动不同的字段时，两处都会保留。每一行的时间都排在这个任务已知的最后一行之后，所以偏慢的时钟不会让改动失效。只是跟随笔记改名的一行，不会让已删除的任务重新出现。读不出来的行会跳过，并计入诊断记录；文件的其余部分照常读取。
+- **字段**：`title`、`description`、`status`、`priority`、`due`、`labels`、`project`、`cycle`、`parentId`、`related`、`blockedBy`、`links`、`note`、`rank`、`archived`、`createdAt`、`updatedAt`。状态：`backlog`、`todo`、`in-progress`、`in-review`、`done`、`canceled`。优先级：`none`、`low`、`medium`、`high`、`urgent`。请求里有其他字段时会被拒绝。标题是一行 1 到 300 个字符；更长的会被拒绝，不会截断。新的截止日期必须是日历上存在的日期。
 - **关系。** 新的父任务、前置任务或关联任务，会对照任务图（`core/task-graph.js`）检查，形成环时拒绝。已经存在的关系会保留，即使另一个任务已经删除。
 - **`heads`** 标明某人看到的是任务的哪个状态。`expectedHeads` 不一致的改动以 `CONFLICT` 失败。
 - **关联会跟着走。** 在 Obsidian 里重命名笔记或文件夹时，任务的 `note` 和 `links` 会跟着更新。
@@ -149,11 +149,11 @@ Orbit in Obsidian 个人效率版服务于一个人和他自己的库。每一�
 
 - **顺序。** Orbit 和 Obsidian 使用的属性，顺序由 `core/property-order.js` 里的 `ORDER` 规定：`added`、`updated`、`Agent`、`Types`、`origin`、`status`、`orbit_review`、`orbit_reviewed`、`orbit_kind`、`orbit_period`、`workspace`、`aliases`、`tags`、`cssclasses`、`sources`、`editor-width`。使用者自己的属性排在后面，保持原来的先后。Split View 使用同样的顺序。
 - **只改动属性部分。** 下面的正文一个字节都不变，换行符和字节顺序标记也不变。
-- **不能确定的保持原样。** 不能按它的类型读取的值，照原样保留，并列在 `kept` 里。两个名称的日期不同时，不会合并。属性重复、夹有注释、有一行不是属性，或超过 2,000 行时，整个属性部分都不改动。
+- **不能确定的保持原样。** 不能按它的类型读取的值，照原样保留，并列在 `kept` 里。两个名称的日期不同时，不会合并。属性重复、夹有注释、有一行不是属性，或超过 2,000 行时，整个属性部分都不改动；Obsidian 读不出来，或改动后它会读到另一个值时，也是这样。
 - **一次整理的范围**：Markdown 笔记，不包括隐藏文件夹、`Orbit/`、归档文件夹、在 Obsidian 里排除的文件，以及模板的文件夹（Templater 和 Obsidian 自带的插件）。Excalidraw 绘图不改动。
-- **没有说出新内容的标签** 要对照整个库来判断：只有在每一篇带有它的笔记里，标题、文件夹、`Agent` 或 `Types` 都说了同样的意思，并且没有笔记在正文里使用它，才算。`orbit/log` 和 `orbit/agent` 改成 `Types`。
-- **由使用者决定。** 窗口先列出每一处改动，然后才改。不属于 Orbit 的属性都会保留，除非使用者打开它的开关。
-- **怎样撤回。** 改动第一篇笔记之前，先把旧的和新的属性部分写入 `properties/last-run.json`；写不进去时，不改动任何笔记。撤销只在新的属性部分还原样存在时，才把旧的放回去。只能撤回一次整理，撤销后这份记录就用掉了。
+- **没有说出新内容的标签** 要对照整个库来判断：只有在每一篇带有它的笔记里，标题、文件夹、`Agent` 或 `Types` 都用完整的词说了同样的意思，并且没有正文、查询或数据库文件用到它，才算。`orbit/log` 和 `orbit/agent` 改成 `Types`。
+- **由使用者决定。** 窗口先列出每一处改动，然后才改。使用者自己的属性都会保留，除非使用者打开它的开关。`ORDER` 里的属性和名称以 `orbit_` 开头的属性，从不列出来供去掉。
+- **怎样撤回。** 改动第一篇笔记之前，先把旧的和新的属性部分写入 `properties/last-run.json`；写不进去时，不改动任何笔记。撤销会撤回最近一次整理，只在新的属性部分还原样存在时，才把旧的放回去，笔记移动过也一样。保留最近 50 次整理。文件正被占用的笔记会留在记录里，等下次撤销。
 - **整理进行时**，读取之后又变了的笔记会跳过，并列出名称。同一时间只进行一次整理。
 
 ## 提醒和通知
@@ -250,7 +250,7 @@ Split View 由 `orbit-core/split-explorer/` 的核心和一个适配器组成：
 
 - **Orbit Diagrams** 给 Obsidian 绘制的图表配色，并增加两种代码块：`heatmap` 和 `orbit-folders`。它不向外发送任何内容。
 - **Orbit Projects** 每次改动前都重新读取 `Orbit/projects.json`；读不出来的文件从不覆盖。文件夹改名后，连接会跟着更新。登录时先问 `gh auth token`，再问 `git credential fill`，最后查看 Obsidian 的密钥存储。
-- **发布** 把笔记里看得见的文字作为一个议题发出，之后都更新这个议题。隐藏的文字、属性、库里的链接和图片，以及本机地址，都不会带出去。私人文件夹、隐藏文件夹和 Orbit 自己的文件夹里的笔记不会发布，除非连接的就是那个私人文件夹。已发出但还没记录的内容会保存在设备上，所以丢失了答复也不会新建第二个议题。
+- **发布** 把笔记里看得见的文字作为一个议题发出，之后都更新这个议题。隐藏的文字、属性、查询、库里的链接和图片，以及本机地址，都不会带出去。私人文件夹、隐藏文件夹和 Orbit 自己的文件夹里的笔记不会发布，除非连接的就是那个私人文件夹。已发出但还没记录的内容会保存在设备上，所以丢失了答复也不会新建第二个议题。
 - **Orbit Cards** 只改动独占一行的链接，从不改动代码、公式、注释或属性里的例子，也从不改动使用者写的标题。每次请求前，它都会拒绝本机和本地网络的地址，包括 `198.18.0.0/15`，并且只连接检查过的那个地址。它保留 300 张卡片。
 
 ## Agent 的请求

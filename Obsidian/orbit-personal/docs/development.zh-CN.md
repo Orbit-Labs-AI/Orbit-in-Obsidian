@@ -90,7 +90,7 @@ ORBIT_E2E_PORT_BASE=9700 ORBIT_E2E_TMP=/private/tmp/orbit-e2e-personal node e2e/
 | --- | --- |
 | `ORBIT_E2E_PORT_BASE` | 十个空闲端口中的第一个；必填 |
 | `ORBIT_E2E_TMP` | 不在任何 Git 工作区和任何库里的文件夹；必填 |
-| `ORBIT_PERSONAL_OLD` | 解压后的 0.0.8 发布包；`update` 必填 |
+| `ORBIT_PERSONAL_OLD` | 解压后的上一个发布包；`update` 必填 |
 | `ORBIT_E2E_OBSIDIAN_APP` | macOS 上的 Obsidian，不在 `/Applications/Obsidian.app` 时填写 |
 | `ORBIT_E2E_OBSIDIAN_BIN` | 其他系统上的 Obsidian 程序 |
 | `ORBIT_E2E_HOST` | 不用 `../orbit-collab-core/e2e/` 里的 `host.mjs` 时，填写另一个 |
@@ -108,7 +108,7 @@ ORBIT_E2E_PORT_BASE=9700 ORBIT_E2E_TMP=/private/tmp/orbit-e2e-personal node e2e/
 | `guide` | 新库里的指南，以及更新过的库里的指南 |
 | `properties` | 整理全部笔记属性的窗口、撤销，以及 Agent 的请求 |
 | `pdf` | Orbit PDF：与笔记对比外观、页码范围、多篇笔记、窗口，以及读不出来的设置文件 |
-| `update` | 从 0.0.8 更新，以及退回去 |
+| `update` | 从上一个版本更新，检查它留下的所有内容，以及一台仍停在那个版本的设备 |
 | `journey-personal-full` | 一次运行里的任务、选择记录、评论、归档和提醒 |
 
 - 每次运行都会构建插件，并在 `ORBIT_E2E_TMP` 下的新文件夹里写入 `results/results.json`、截图和 Obsidian 的日志。`--keep` 会把构建结果也留下。

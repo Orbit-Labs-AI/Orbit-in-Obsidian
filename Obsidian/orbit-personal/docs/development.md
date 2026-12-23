@@ -90,7 +90,7 @@ ORBIT_E2E_PORT_BASE=9700 ORBIT_E2E_TMP=/private/tmp/orbit-e2e-personal node e2e/
 | --- | --- |
 | `ORBIT_E2E_PORT_BASE` | The first of ten free ports; required |
 | `ORBIT_E2E_TMP` | A folder outside every Git work tree and every vault; required |
-| `ORBIT_PERSONAL_OLD` | The unpacked release 0.0.8; required by `update` |
+| `ORBIT_PERSONAL_OLD` | The unpacked last release; required by `update` |
 | `ORBIT_E2E_OBSIDIAN_APP` | Obsidian on macOS, if it is not `/Applications/Obsidian.app` |
 | `ORBIT_E2E_OBSIDIAN_BIN` | The program of Obsidian on other systems |
 | `ORBIT_E2E_HOST` | Another `host.mjs` than the one in `../orbit-collab-core/e2e/` |
@@ -108,7 +108,7 @@ Without a name, all scenarios run:
 | `guide` | The guide in a new vault and in a vault that was updated |
 | `properties` | The window for the properties of all notes, Undo, and the request of an agent |
 | `pdf` | Orbit PDF: the look compared with the note, ranges, several notes, the window, a settings file that cannot be read |
-| `update` | The update from 0.0.8 and the way back |
+| `update` | The update from the last release with everything it left behind, and a device that stays on that release |
 | `journey-personal-full` | A task, a choice, a comment, an archive and reminders in one run |
 
 - Each run builds the plugins, and writes `results/results.json`, screenshots and the logs of Obsidian into a new folder below `ORBIT_E2E_TMP`. `--keep` keeps the build as well.
