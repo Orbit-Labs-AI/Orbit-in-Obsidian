@@ -99,13 +99,11 @@ describe("the history of observed changes", () => {
 
   it("a question about many tasks reads each history file once", async t => {
     const tasks = Array.from({ length: 40 }, (_, n) => `task-${n}`), records = [observed(1, tasks), observed(2, tasks, "done", "todo", "bob"), observed(3, tasks, "todo", "done", "bob")];
-    const adapter = memoryAdapter(records), store = new HistoryStore(adapter), read = adapter.read, reads = [];
-    t.after(() => store.dispose());
+    const h = history(t, records), store = h.open();
     await store.query();
-    adapter.read = path => { reads.push(path); return read(path); };
-    const asked = new Map(tasks.map(id => [id, changeIn(records[0], id)]));
+    const before = h.paths.map(h.reads), asked = new Map(tasks.map(id => [id, h.changeIn(records[0], id)]));
     assert.deepEqual([...await store.repeated(asked, "alice")], tasks);
-    assert.deepEqual(reads.sort(), [...adapter.files.keys()].sort());
+    assert.deepEqual(h.paths.map((path, n) => h.reads(path) - before[n]), [1, 1, 1]);
   });
 
   it("finds the repetition although a pull moves the record into a pack while the flush asks", async t => {

@@ -365,10 +365,12 @@
       "ad.remove(…)",
       "fm.trashFile(…)"
     ],
-    "orbit-collab-core/workspace.js": [
-      "adapter.remove(…)",
+    "orbit-collab-core/task-files.js": [
       "adapter.remove(…)",
       "vault.delete(…)"
+    ],
+    "orbit-collab-core/workspace.js": [
+      "adapter.remove(…)"
     ]
   }
 }
