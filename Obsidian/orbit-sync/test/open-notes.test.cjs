@@ -439,6 +439,24 @@ for (const [name, { unsaved, noticed, composing = false, mode = "source" }] of O
   });
 }
 
+for (const isSaved of [false, true]) {
+  test(`a tab goes along when the team changes only capital letters in the name of its note, and typing goes on in the same place (${isSaved ? "with every word saved" : "with words that are not saved yet"})`, async t => {
+    const capital = "notes/Page.md", at = await scene(t, { queued: true, afterFastForward: host => host.noticedRemoval(PAGE) }), { s, view } = at;
+    view.cursor = OLD.indexOf("第二段") + "第二段".length;
+    view.typeOn("，改名前");
+    if (isSaved) await view.save();
+    s.git(s.maint, "mv", PAGE, capital);
+    at.publish({});
+    await at.pull();
+    view.typeOn("，改名后");
+    await at.commit();
+    const whole = OLD.replace("第二段", "第二段，改名前，改名后");
+    assert.deepEqual(fs.readdirSync(path.join(s.bob, "notes")).filter(name => /^page/i.test(name)), ["Page.md"]);
+    assert.deepEqual([view.file?.path, view.getViewData(), at.team(capital)], [capital, whole, whole]);
+    assert.equal(view.undoSteps.length, 2, "what was typed can still be undone, and nothing else");
+  });
+}
+
 test("a note that a pull deletes stays for the team with the text being typed in it, also when Obsidian has closed its tab before the merge", async t => {
   for (const closed of [false, true]) {
     const at = await scene(t, { afterFastForward: async host => { host.views[0].type(TYPED); if (closed) await host.noticedRemoval(PAGE); } });

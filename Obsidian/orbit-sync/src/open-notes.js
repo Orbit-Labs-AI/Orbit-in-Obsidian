@@ -165,6 +165,7 @@ class OpenNotes {
         this.styles.set(file, met.style);
         for (const state of states) this.filed(file, state, met.text, meeting);
         await this.close(file, onRecord, disputes);
+        if (file.deleted && this.leaving.get(file)) await this.rescue(file);
         return met;
       } catch (error) {
         if (error?.code === "ENOENT") {
