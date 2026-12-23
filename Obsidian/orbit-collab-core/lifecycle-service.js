@@ -179,7 +179,10 @@ class LifecycleService {
     this.hasSynced ||= !syncRuns(this.app) || this.syncStatus().state === "synced";
     if (!this.tm && (!this.hasSynced || this.leftHolds().length || this.underWay().length)) this.sched(RESUME_RETRY_MS);
   }
-  underWay() { const ops = this.operations(); return [...pendingOn(ops, this.device()), ...this.retries.among(ops)]; }
+  underWay() {
+    const ops = this.operations(), begun = this.retries.among(ops);
+    return [...begun, ...pendingOn(ops, this.device()).filter(op => !begun.includes(op) && this.isHeld(op.id))];
+  }
   settleSoon(d = 2000) { if (!this.tm || this.lookAt - Date.now() > d) this.sched(d); }
   announce() {
     if (this.disposed || this.aTm) return;
@@ -244,8 +247,10 @@ class LifecycleService {
     return op;
   }
   async writeFirst(op) {
+    this.retries.begin(op.id, op.actor);
     try { return await this.writeOp(op); }
     catch (error) {
+      this.retries.end(op.id);
       this.refusedOps.add(op.id);
       await Promise.resolve(this.app.vault.adapter.remove?.(recordAt("lifecycle", op.id, op.at) + ".tmp")).catch(() => {});
       throw error;
@@ -429,6 +434,11 @@ class LifecycleService {
     } finally { if (this.applying === p) this.applying = null; }
   }
   async isOver(id) { const state = await stateOnDisk(this.app.vault.adapter, id); return state !== "planned" && !(state === "partial" && this.retries.actorOf(id)); }
+  async toItsEnd(id, work) {
+    const done = await work();
+    this.retries.end(id);
+    return done;
+  }
   isHeld(id) { return A(this.syncStatus().holds).some(h => h.operationId === id); }
   async withSync(work, { operationId = "" } = {}) {
     const isShared = this.underWay().some(({ id }) => id === operationId) && !this.isHeld(operationId), operation = operationId && !isShared ? { id: operationId, isOver: () => this.isOver(operationId) } : null;
@@ -794,7 +804,7 @@ class LifecycleService {
       this.assertGoing(actor);
       const op = draft(planned, id);
       await this.writeFirst(op);
-      return perform(begin(op), this.stepHost(actor, operationText(op)));
+      return this.toItsEnd(id, () => perform(begin(op), this.stepHost(actor, operationText(op))));
     }, { operationId: id })).catch(e => { if (e?.isHalt && !this.disposed) this.sched(); throw e; });
     if (operation.state === "partial") warn(this.plugin, "apply-partial", null, { operation: operation.id, failed: problems.length, paths: problems.slice(0, 5).map(p => p.target) });
     if (operation.state === "rolled-back") throw new Changed(this.refusalIn(problems) || t("{files} changed in the meantime, so nothing was done. Look at it again, then repeat.", { files: this.namesOf(problems) }));
@@ -821,10 +831,10 @@ class LifecycleService {
   }
 
   async resume(planned) {
-    const op = this.unsaved.get(planned.id) || planned, retriedBy = this.retries.actorOf(op.id), actor = retriedBy || op.actor, { operation, problems } = await this.withSync(async () => {
+    const op = this.unsaved.get(planned.id) || planned, actor = this.retries.actorOf(op.id) || op.actor, { operation, problems } = await this.withSync(async () => {
       await this.current();
-      const host = this.stepHost(actor, operationText(op)), start = await (retriedBy ? byRetry : byFacts)(op, host), isMine = actor === this.actor(), { rows } = shapeOf(op);
-      if (isMine && rows.size) return this.carryThrough(start, host);
+      const host = this.stepHost(actor, operationText(op)), start = await (planned.state === "partial" ? byRetry : byFacts)(op, host), isMine = actor === this.actor(), { rows } = shapeOf(op);
+      if (isMine && rows.size) return this.toItsEnd(op.id, () => perform(start, host));
       const why = isMine ? unrecorded(op) : t("Another account is signed in on this device now.");
       const end = abandoned(start.operation, shapeOf(op).roots.filter(({ path }) => !rows.size || !isTaken(start.operation, path)).map(({ path }) => ({ target: path, error: why })));
       await this.writeOp(end);
@@ -846,15 +856,10 @@ class LifecycleService {
       this.assertGoing(actor);
       const host = this.stepHost(actor, operationText(op)), start = await byPerson(op, host);
       this.retries.begin(op.id, actor);
-      return this.carryThrough(start, host);
+      return this.toItsEnd(op.id, () => perform(start, host));
     }, { operationId: op.id });
     if (operation.state === "rolled-back") this.tell(this.notDone(op, problems)); else this.tellLeft(operation, problems);
     return operation;
-  }
-  async carryThrough(start, host) {
-    const done = await perform(start, host);
-    this.retries.end(done.operation.id);
-    return done;
   }
   namesOf(problems) { return problems.flatMap(({ target, files }) => (files?.length ? files : [target])).slice(0, 3).join(", "); }
   notDone(op, problems) {
@@ -872,6 +877,7 @@ class LifecycleService {
     if (this.disposed || this.applying) return;
     const a = this.actor(), dev = this.device();
     if (!a) return;
+    this.retries.adopt(this.operations(), dev);
     this.retries.forget(this.operations());
     for (const op of this.underWay()) {
       if (this.disposed || this.applying) return;
@@ -1149,7 +1155,7 @@ class LifecycleService {
       const parts = await this.restorePlan({ path, operation }), operations = [];
       this.plugin.workspaceService.assertWrite();
       for (const part of parts) {
-        const id = newId(), undone = await this.withSync(() => this.bringBack(part, run, { id }), { operationId: id });
+        const id = newId(), undone = await this.withSync(() => this.toItsEnd(id, () => this.bringBack(part, run, { id })), { operationId: id });
         if (undone) operations.push(undone);
       }
       const left = run.left.filter(row => !run.places.has(row.path));
@@ -1194,7 +1200,7 @@ class LifecycleService {
   }
   async resumeRestore(planned) {
     const run = { isAllowed: row => !row.why || isStillConfirmed(planned, row), actor: planned.actor, places: new Map(), left: [] }, isMine = planned.actor === this.actor(), other = t("Another account is signed in on this device now.");
-    const end = await this.withSync(async () => {
+    const end = await this.withSync(() => this.toItsEnd(planned.id, async () => {
       await this.current();
       const op = this.records.get(planned.restores[0]), recorded = this.facts().recorded.get(op?.id), open = op ? planned.documents.filter(d => !recorded?.has(nfc(d.path))) : [];
       for (const d of open) {
@@ -1208,7 +1214,7 @@ class LifecycleService {
       }
       const picked = open.flatMap(d => this.picked(op, d.path)).filter(d => !recorded?.has(nfc(d.path)) && isTaken(op, d.path)), part = picked.length ? await this.stepsBack(op, picked) : null;
       return (part && await this.bringBack(part, run, planned)) || this.writeOp(withoutEffect(planned));
-    }, { operationId: planned.id });
+    }), { operationId: planned.id });
     if (!isMine) this.tell(t("An interrupted {action} by @{actor} was not finished, because another account is signed in on this device now.", { action: t(planned.action), actor: planned.actor }));
     else if (run.left.length) this.tell(t("Orbit went on with an interrupted restore, but not everything came back: {errors}", { errors: [...new Set(run.left.map(row => row.reason))].slice(0, 3).join("; ") }));
     return end;

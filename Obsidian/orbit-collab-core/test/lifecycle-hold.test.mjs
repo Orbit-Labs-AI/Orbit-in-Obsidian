@@ -461,7 +461,7 @@ for (const loss of ["an unload", "a locked record"]) test(`trying a failed delet
   }
   await clock.advance(1.2 * MINUTE);
   assert.deepEqual([bob.status().state, teamSees(lab), stateOf(lab.remoteText(record)), JSON.parse(lab.remoteText(record)).errors], ["synced", [null, null], "applied", []]);
-  assert.deepEqual([...storage.keys()].filter(key => key.includes("retries")), [], "nothing is left to go on with");
+  assert.deepEqual(storage.get("orbit-lifecycle-retries"), {}, "nothing is left to go on with");
   bob.stop();
 });
 
