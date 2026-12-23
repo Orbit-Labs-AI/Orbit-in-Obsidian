@@ -92,6 +92,19 @@ for (const [where, from, to] of [["of the shared folder", REPORT, REPORT.replace
   }
 }
 
+for (const [how, left] of Object.entries({ "empty": "", "filled with zeros": zeros(Buffer.byteLength(TEXT)) })) {
+  test(`a page that was renamed just before a power cut and comes back ${how} waits for the member at the first sync after the start, and the team keeps its text`, async t => {
+    const { team, alice, bob, comesBack, waiting, rename } = await teamOf(t);
+    rename(PLAN, "notes/b.md");
+    await team.clock.advance(1000);
+    assert.match(bob.text(".git/orbit-sync/renames.json"), /notes\/b\.md/, "the rename is on the disk before the power goes");
+    comesBack(left, "notes/b.md");
+    await bob.sync("startup");
+    await team.run(["alice"]);
+    assert.deepEqual([alice.text(PLAN), alice.text("notes/b.md"), waiting()], [TEXT, null, ["notes/b.md"]]);
+  });
+}
+
 test("a renamed page that is published as it is goes out empty under its new name alone", async t => {
   const { team, alice, bob, waiting, decide, rename } = await teamOf(t);
   rename(PLAN, "notes/b.md");
