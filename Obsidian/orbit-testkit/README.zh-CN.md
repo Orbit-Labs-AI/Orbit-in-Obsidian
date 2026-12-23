@@ -147,7 +147,7 @@ test("a crash at any write leaves the old state or the new one", async () => {
 
 ## Git 与多台设备
 
-`createGitLab(t)` 使用自己的主目录，从不读取你的 Git 配置。
+`createGitLab(t)` 使用自己的主目录，从不读取你的 Git 配置。自己运行 Git 的测试要传入 `quiet-git.cjs` 的 `env: gitEnvironment()`：它有自己的主目录，没有后台维护，也不带 Git 钩子、`git rebase --exec` 或 `git bisect run` 传下来的 `GIT_*` 变量，因此 Git 绝不会在启动测试的那个仓库里工作。`environmentWithoutGit()` 是去掉这些变量之后你自己的环境，供测试启动的工具或应用使用。`rule-git-environment.test.mjs` 拒绝其他任何环境。
 
 ```js
 import { test } from "node:test";

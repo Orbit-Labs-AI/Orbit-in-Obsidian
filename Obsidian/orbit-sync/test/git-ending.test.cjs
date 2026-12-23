@@ -9,6 +9,7 @@ const { EventEmitter } = require("node:events");
 const { execFile } = require("node:child_process");
 const { createSandbox } = require("../../orbit-collab-core/test/load.cjs");
 const { createGit, MUTATING_TIMEOUT_MS, ENDING_GRACE_MS } = require("../src/git");
+const { environmentWithoutGit } = require("../../orbit-testkit/quiet-git.cjs");
 const { fakeClock, scratchRepos, engineFor, settle } = require("./engine-helpers.cjs");
 
 const POLL_MS = 10, PATIENCE_MS = 20000, WRITES = ["merge", "--ff-only", "abc"];
@@ -36,7 +37,7 @@ function standIn(t, { git, helper }) {
     for (const name of ["git", "helper"]) if (pid(name) && alive(pid(name))) process.kill(pid(name), "SIGKILL");
     fs.rmSync(folder, { recursive: true, force: true });
   });
-  return { clock, pid, seen: name => fs.existsSync(path.join(folder, name)), git: createGit({ execFile, cwd: folder, binary, env: process.env, clock }) };
+  return { clock, pid, seen: name => fs.existsSync(path.join(folder, name)), git: createGit({ execFile, cwd: folder, binary, env: environmentWithoutGit(), clock }) };
 }
 
 test("a Git command that waits for a program behind a hidden window ends at its deadline, and the program ends with it", posix, async t => {

@@ -1,9 +1,11 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { inputName, previousInputs, stamp } from "../../../orbit-testkit/impact.mjs";
+import { environmentWithoutGit } from "../../../orbit-testkit/quiet-git.cjs";
 
 function changedSince(root, ref) {
-  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const env = environmentWithoutGit();
+  const git = (...args) => execFileSync("git", args, { cwd: root, env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   const base = git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}").trim();
   const changes = git("diff", "--no-renames", "--name-status", "-z", base, "--").split("\0");
   const names = new Set(git("ls-files", "-z", "--others", "--exclude-standard").split("\0").filter(Boolean));

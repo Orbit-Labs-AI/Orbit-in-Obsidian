@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { gitEnvironment } from "../../orbit-testkit/quiet-git.cjs";
 import { forAll } from "../../orbit-testkit/random.mjs";
 
 const require = createRequire(import.meta.url);
@@ -913,7 +914,7 @@ describe("a history that several members wrote at once", () => {
   for (const [who, own, theirs] of [["Bob merges Alice", "main", "alice"], ["Alice merges Bob", "alice", "main"]]) it(`tells the two pages apart in a real repository (${who})`, async t => {
     const root = await mkdtemp(path.join(os.tmpdir(), "orbit-two-branches-")), author = login => ({ GIT_AUTHOR_NAME: login, GIT_COMMITTER_NAME: login, GIT_AUTHOR_EMAIL: `1+${login}@users.noreply.github.com`, GIT_COMMITTER_EMAIL: `1+${login}@users.noreply.github.com` });
     t.after(() => rm(root, { recursive: true, force: true }));
-    const git = (login, ...args) => execFileSync("git", args, { cwd: root, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", ...author(login) }, encoding: "utf8" });
+    const git = (login, ...args) => execFileSync("git", args, { cwd: root, env: { ...gitEnvironment(), ...author(login) }, encoding: "utf8" });
     const save = async (login, file, text) => { if (text) await writeFile(path.join(root, file), text); git(login, "add", "-A"); git(login, "commit", "-qm", file); };
     git("bob", "init", "-q", "-b", "main");
     git("bob", "config", "maintenance.auto", "false");

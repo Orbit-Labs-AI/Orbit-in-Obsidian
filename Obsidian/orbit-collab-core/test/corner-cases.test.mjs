@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 import { assertLinearCost } from "../../orbit-core/test/helpers/cpu-growth.mjs";
 import { FakeDocument, elementsOf } from "../../orbit-core/test/kit/dom-stub.mjs";
 import { createMemoryAdapter, withTempDir } from "../../orbit-core/test/kit/vault-stub.mjs";
+import { gitEnvironment } from "../../orbit-testkit/quiet-git.cjs";
 
 const require = createRequire(import.meta.url);
 const markdown = require("../markdown.js");
@@ -32,16 +33,6 @@ const MEMBERS = [
   { id: "alice", label: "Alice Chen", aliases: ["alice"] },
   { id: "bob", label: "Bob", aliases: [] },
 ];
-
-const GIT_ENV = {
-  ...process.env,
-  GIT_AUTHOR_NAME: "Test",
-  GIT_AUTHOR_EMAIL: "1+test@users.noreply.github.com",
-  GIT_COMMITTER_NAME: "Test",
-  GIT_COMMITTER_EMAIL: "1+test@users.noreply.github.com",
-  GIT_CONFIG_NOSYSTEM: "1",
-  GIT_CONFIG_GLOBAL: "/dev/null",
-};
 
 function validUuid(n) {
   return `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -366,7 +357,7 @@ describe("Tier 3 adversarial corner-case suite (TR-01..TR-50)", () => {
     });
 
     await withTempDir("orbit-unborn-", async dir => {
-      execFileSync("git", ["init", "-q"], { cwd: dir, env: GIT_ENV });
+      execFileSync("git", ["init", "-q"], { cwd: dir, env: gitEnvironment() });
       const gh = new GitHistory({ root: dir });
       try {
         assert.equal(await gh.available(), false);
