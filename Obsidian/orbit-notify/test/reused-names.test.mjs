@@ -121,6 +121,22 @@ describe("an inbox row and the page it was written about, when another page take
     assert.deepEqual(opened, [NEW, NEW]);
   });
 
+  it("a mention follows the reader's own rename, before and after its commit, when he starts the next page of that name", async t => {
+    const team = createTeam(t, HOME), bob = await ready(team), { vault } = bob.app, folder = `${team.lab.root}/bob`;
+    await bob.takes("alice", { [OLD]: ASKED }, { session: SESSION });
+    await vault.rename(vault.getAbstractFileByPath(OLD), NEW);
+    bob.moves.noteRename(OLD, NEW);
+    await vault.create(OLD, OTHER);
+    bob.app.workspace.trigger("orbit-moves:changed");
+    assert.deepEqual(bob.seen("mention"), [["mention", NEW, false]]);
+    team.lab.git(folder, "add", "-A");
+    team.lab.git(folder, "commit", "-q", "-m", "docs: bob edits");
+    await team.clock.until(bob.moves.refresh());
+    await bob.cycle();
+    assert.deepEqual(bob.seen("mention"), [["mention", NEW, false]]);
+    assert.deepEqual(await bob.opens("mention"), [NEW]);
+  });
+
   it("a page that was deleted and written anew keeps the mention unread", async t => {
     const team = createTeam(t, HOME), bob = await ready(team);
     await bob.takes("alice", { [OLD]: ASKED }, { session: SESSION });
