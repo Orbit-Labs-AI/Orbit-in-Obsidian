@@ -35,7 +35,16 @@ function eventHub() {
 
 function createVault(files, { TFile, TFolder }) {
   const disk = new Map(), folders = new Set(), vaultEvents = eventHub(), cacheEvents = eventHub(), trashed = [], gate = createGate();
-  let clock = START, version = 0, linkCache = null;
+  const unread = new Set(), waiting = [];
+  let clock = START, version = 0, linkCache = null, indexing = null;
+  const isRead = () => !indexing && !unread.size;
+  const answer = () => { while (waiting.length && isRead()) waiting.shift()(); };
+  const touch = () => {
+    version++;
+    indexing ||= setTimeout(() => { indexing = null; answer(); }, 0);
+  };
+  const forgetLinks = (...pages) => { pages.forEach(page => unread.add(page)); version++; };
+  const readLinks = () => { unread.clear(); version++; answer(); };
   const root = Object.assign(new TFolder(), { path: "", name: "", children: [], parent: null }), index = new Map([["", root]]);
   const isFolderOnDisk = file => file === "" || folders.has(file) || [...disk.keys()].some(known => known.startsWith(file + "/"));
   const folderAt = file => {
@@ -49,7 +58,7 @@ function createVault(files, { TFile, TFolder }) {
   const indexFile = file => {
     if (!isShown(file)) return;
     const entry = disk.get(file), known = index.get(file);
-    version++;
+    touch();
     if (entry && !known) {
       const parent = folderAt(folderOf(file)), name = nameOf(file);
       const added = Object.assign(new TFile(), {
@@ -112,7 +121,7 @@ function createVault(files, { TFile, TFolder }) {
   const unindex = file => {
     file.parent.children = file.parent.children.filter(child => child !== file);
     for (const item of below(file)) index.delete(item.path);
-    version++;
+    touch();
   };
   const isIn = (known, file) => known === file || known.startsWith(file + "/");
   const vault = {
@@ -159,7 +168,7 @@ function createVault(files, { TFile, TFolder }) {
   const links = () => {
     if (linkCache?.version === version) return linkCache;
     linkCache = { version, resolved: {}, unresolved: {} };
-    for (const file of vault.getMarkdownFiles()) {
+    for (const file of vault.getMarkdownFiles()) if (!unread.has(file.path)) {
       const found = linkCache.resolved[file.path] = {}, open = linkCache.unresolved[file.path] = {};
       for (const match of (disk.get(file.path)?.text || "").matchAll(LINK)) {
         const link = match[1] ?? decodeURIComponent(match[2]), target = linked(link, file.path);
@@ -173,11 +182,13 @@ function createVault(files, { TFile, TFolder }) {
     get unresolvedLinks() { return links().unresolved; },
     getFirstLinkpathDest: (link, source) => linked(link, source || ""),
     isUserIgnored: () => false,
+    isCacheClean: isRead,
+    onCleanCache: work => { if (isRead()) work(); else waiting.push(work); },
     on: cacheEvents.on, offref: cacheEvents.offref, trigger: cacheEvents.trigger,
   };
   for (const [file, text] of Object.entries(files)) put(file, text);
   return {
-    vault, metadataCache, disk, trashed, gate, put, drop, indexFile,
+    vault, metadataCache, disk, trashed, gate, put, drop, indexFile, forgetLinks, readLinks,
     textOf: file => disk.get(file)?.text ?? null,
     has: file => disk.has(file),
     paths: (prefix = "") => [...disk.keys()].filter(file => file.startsWith(prefix)).sort(),
@@ -185,7 +196,7 @@ function createVault(files, { TFile, TFolder }) {
   };
 }
 
-export function createDevice({ login = "alice", device = login + "-1", admins = [], members = null, files = {}, access = null, protection = null, git = null, sync = null, storage = new Map() } = {}) {
+export function createDevice({ login = "alice", device = login + "-1", admins = [], members = null, files = {}, access = null, protection = null, git = null, sync = null, storage = new Map(), pace = 1 } = {}) {
   class TAbstractFile {}
   class TFile extends TAbstractFile {}
   class TFolder extends TAbstractFile {}
@@ -231,7 +242,7 @@ export function createDevice({ login = "alice", device = login + "-1", admins = 
     file: name => vault.getAbstractFileByPath(name),
     load: file => load(file),
     boot() {
-      const sandbox = createSandbox(obsidian);
+      const sandbox = createSandbox(obsidian, pace === 1 ? {} : { globals: { setTimeout: (run, ms, ...values) => setTimeout(run, ms / pace, ...values) } });
       load = file => sandbox.require(path.join(ROOT, file));
       const layouts = load("orbit-core/collab/store-layout.js");
       layouts.setStoreRoot("Collaboration");

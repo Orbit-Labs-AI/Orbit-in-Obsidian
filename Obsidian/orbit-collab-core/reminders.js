@@ -10,7 +10,7 @@ const { isReviewDecision, VOTE_GRACE_MS } = require("../orbit-core/collab/core-c
 const { dateText, ACCEPTANCE } = require("./notifications");
 const { documentLifecycle, boundDecision, deletedThread } = require("../orbit-core/collab/notification-links");
 const { AccountState } = require("./account-state");
-const { taskRelated, mentionRelated, convertedMentions, assignedDocuments: assignedDocumentsOf } = require("./relevance");
+const { isAssigned, taskRelated, mentionRelated, convertedMentions, assignedDocuments: assignedDocumentsOf } = require("./relevance");
 const restarts = () => require("./restarts");
 const targets = () => require("./reminder-targets");
 
@@ -126,7 +126,7 @@ function computeReminders({
 
   for (const rec of tasks) {
     if (!clean(rec) || rec.values.archived) continue;
-    const assigned = rec.assignees || (rec.values.assignee ? [rec.values.assignee] : []), owner = rec.values.owner, createdBy = rec.values.createdBy;
+    const { owner, createdBy } = rec.values;
     const cand = rec.nativeKind === "mention" || rec.nativeKind === "request";
     if (cand ? !mentionRelated(rec, actor, { converted, assignedDocuments: rec.source?.structure === "document" ? null : assignedDocs }) : !taskRelated(rec, actor)) continue;
     const submitted = !cand && rec.values.status === "in-review" && (typeof owner === "string" && owner !== "" || typeof createdBy === "string" && createdBy !== "");
@@ -138,7 +138,7 @@ function computeReminders({
       return rst.sinceField(rst.taskSince(starts, cat));
     };
     if (submitted && (owner === actor || createdBy === actor)) add("task", rec, ACCEPTANCE, [rec.id, "acceptance"], "assignment", undefined, since("assignment"));
-    if (!cand && !assigned.includes(actor)) continue;
+    if (!cand && !isAssigned(rec, actor)) continue;
     if (rec.source?.structure === "document" && rec.values.documentReview && !reviewed.has(rec.source.path)) {
       add("task", rec, "Document review pending", [rec.id, "document-review"], "document-review", undefined, since("document-review"));
     }

@@ -42,6 +42,27 @@ for (const [name, order] of [["Orbit writes and the team's pull lands", ["orbit"
   });
 }
 
+test("with Orbit Sync on, what the team and Orbit write while the note is in Reading view stays when the member goes back to editing, where each undo takes back one thing the member did", async t => {
+  const h = await open(t, 1), [view] = h.views, { source, preview } = view.modes, all = pulled(signed(TEXT)), marked = text => text.replace("added: 2026-12-01", "added: 2026-12-02");
+  h.type(view, " typed");
+  await h.clock.advance(2500);
+  await h.clock.until(view.setMode(preview));
+  await h.pull(pulled);
+  preview.set(marked(view.getViewData()));
+  view.onInternalDataChange();
+  await h.clock.until(view.save());
+  await h.orbit(signed);
+  assert.deepEqual([h.onDisk(), h.shown()], [marked(typed(all)), [marked(typed(all))]]);
+  await h.clock.until(view.setMode(source));
+  view.editor.undo();
+  assert.deepEqual(h.shown(), [typed(all)], "the property that was changed in Reading view");
+  view.editor.undo();
+  assert.deepEqual(h.shown(), [all], "the words typed before");
+  view.editor.undo();
+  await h.clock.advance(3000);
+  assert.deepEqual([h.onDisk(), h.shown()], [all, [all]], "and nothing else");
+});
+
 test("with Orbit Sync on, neither pane of a note can undo what Orbit wrote into both while the member was still typing", async t => {
   const h = await open(t, 2), [first, second] = h.views;
   h.type(first, " typed");

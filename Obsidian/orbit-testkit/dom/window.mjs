@@ -382,7 +382,7 @@ export function createWindowRealm(dom, { name = "main", width, height }) {
   Object.defineProperties(window, {
     innerWidth: { get: () => realm.viewport.width, configurable: true }, innerHeight: { get: () => realm.viewport.height, configurable: true }, outerWidth: { get: () => realm.viewport.width, configurable: true }, outerHeight: { get: () => realm.viewport.height, configurable: true },
     scrollX: { get: () => realm.layout.scrollOf(document.documentElement).left, configurable: true }, scrollY: { get: () => realm.layout.scrollOf(document.documentElement).top, configurable: true },
-    activeWindow: { get: () => dom.activeWindow, configurable: true }, activeDocument: { get: () => dom.activeWindow.document, configurable: true },
+    activeWindow: { get: () => dom.activeWindow, set: value => { dom.activeWindow = value; }, configurable: true }, activeDocument: { get: () => dom.activeWindow.document, configurable: true },
   });
   document.appendChild(document.createElement("html")).append(document.createElement("head"), document.createElement("body"));
   const helpers = installObsidianHelpers(realm, constructors);

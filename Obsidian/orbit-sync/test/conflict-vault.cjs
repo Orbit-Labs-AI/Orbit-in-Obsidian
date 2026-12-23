@@ -74,11 +74,12 @@ function openVault(folder) {
       remove: async p => { fs.unlinkSync(full(p)); },
     },
   };
+  const move = (from, to) => { fs.mkdirSync(path.dirname(full(to)), { recursive: true }); fs.renameSync(full(from), full(to)); };
   const fileManager = { trashFile: async file => { trashed.push(file.path); fs.unlinkSync(full(file.path)); } };
   const open = (p, options) => { const pane = new Pane(vault, fileAt(p), options); panes.push(pane); return pane; };
   const app = printsAs({ vault, fileManager, workspace: { getLeavesOfType: () => panes.map(view => ({ view })) }, plugins: { plugins: {}, enabledPlugins: new Set() },
     loadLocalStorage: key => structuredClone(local.get(key) ?? null), saveLocalStorage: (key, value) => { if (value === null) local.delete(key); else local.set(key, structuredClone(value)); } }, describeApp);
-  return { app, text, put, open, trashed };
+  return { app, text, put, move, open, trashed };
 }
 
 async function mergeBoth(s) {
@@ -104,7 +105,7 @@ async function createConflicts(t, { hooks = {}, identity = null } = {}) {
     closed: p => s.read(s.bob, `${FOLDER}/${records.get(p).id}.json`) === null,
     sync: async () => { engine.dirty = true; await engine.cycle("manual"); return engine.status().state; },
     shared: s.remoteText,
-    elsewhere: (p, content) => s.commitAs(s.maint, "more", { [p]: content }),
+    elsewhere: (files, content) => s.commitAs(s.maint, "more", typeof files === "string" ? { [files]: content } : files),
   };
 }
 

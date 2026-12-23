@@ -15,12 +15,31 @@ test("only plugins outside the team's list are turned off; a listed plugin that 
   plugins.manifests.fresh = { id: "fresh", version: "1.0.0", dir: ".obsidian/plugins/fresh" };
   plugins.manifests.held = { id: "held", version: "1.0.0", dir: ".obsidian/plugins/held" };
   const result = await applyCommunityPlugins({ plugins, vault: { adapter: { stat: async () => null } } }, ["kept", "fresh", "held"],
-    { apiVersion: "1.15.1", self: "orbit-sync", verified: new Set(["fresh"]) });
+    { apiVersion: "1.15.1", self: "orbit-sync", verify: async () => new Set(["fresh"]) });
   assert.deepEqual(plugins.disabled, ["unlisted"]);
   assert.deepEqual(plugins.enabled, ["fresh"]);
   assert.deepEqual(result.skipped, [{ id: "held", reason: "unverified" }]);
   assert.deepEqual([...plugins.enabledPlugins], ["kept", "fresh", "held", "orbit-sync"], "Obsidian's list stays the team's file, so a save rewrites nothing");
 });
+
+for (const moment of ["checked", "turned on"]) {
+  test(`a plugin that a maintainer turns off while the plugins of a pulled list are ${moment} is taken off that list, not off the one before`, async () => {
+    const plugins = pluginManager(["kept", "unwanted", "orbit-sync"]), enable = plugins.enablePlugin, saved = [];
+    plugins.manifests.fresh = { id: "fresh", version: "1.0.0", dir: ".obsidian/plugins/fresh" };
+    const turnsOff = async at => {
+      if (at !== moment) return;
+      plugins.enabledPlugins.delete("unwanted");
+      await plugins.disablePlugin("unwanted");
+      saved.push([...plugins.enabledPlugins]);
+    };
+    plugins.enablePlugin = async id => { await turnsOff("turned on"); return enable(id); };
+    await applyCommunityPlugins({ plugins, vault: { adapter: { stat: async () => null } } }, ["kept", "unwanted", "fresh", "orbit-sync"],
+      { apiVersion: "1.15.1", self: "orbit-sync", verify: async () => { await turnsOff("checked"); return new Set(["kept", "fresh"]); } });
+    assert.deepEqual(saved, [["kept", "fresh", "orbit-sync"]], "what Obsidian saves then holds the team's new plugin");
+    assert.deepEqual([...plugins.enabledPlugins], ["kept", "fresh", "orbit-sync"]);
+    assert.deepEqual(plugins.enabled, ["fresh"]);
+  });
+}
 
 test("app.json and appearance.json apply as soon as Obsidian's reload finishes, without a fixed wait", async () => {
   const timers = [], restore = installWindow();

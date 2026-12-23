@@ -13,11 +13,11 @@ const { pickDecision, statusChip, formatFrequency, PRIORITY_TONES } = require(".
 const {
   TASK_FIELDS, element, input, select, titleCase, conflicted, dateTime, taskTitle, friendly, fileName,
   richText, sourceMarkdown, renderMarkdown, fieldLabel, fieldValue, renderConflicts,
-  assigneesOf, errorText, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation, commentsApi,
+  assigneesOf, waitingOf, WAITS_FOR_OWNER, errorText, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation, commentsApi,
   commentsPlaceholder, localDay, followTasks, chip, kitControls, memberLabelMap, compareTasks, rank,
   adminState, MENTION_KINDS, documentLinks, noteName, holdsRelated, plainTitleOf,
 } = require("./ui");
-const { statusPatch, shownOf, asStored, storedLinks } = require("./task-change");
+const { statusPatch, shownOf, storedSet, storedLinks } = require("./task-change");
 const { taskRefusal } = require("./task-rights");
 const { writeTask, eachTask } = require("./task-write");
 const {
@@ -385,7 +385,7 @@ class TaskDetailPane {
   sections({ snapshot: snap, relations: rel, record: rec, refusal, cold, linked }) {
     const v = rec.values, native = MENTION_KINDS.includes(rec.nativeKind), writable = !refusal;
     const base = JSON.stringify([
-      rec.heads, v, rec.assignees, rec.conflicts, rec.progress, rec.source, rec.relatedIds, rec.nativeKind,
+      rec.heads, v, rec.assignees, waitingOf(rec), rec.conflicts, rec.progress, rec.source, rec.relatedIds, rec.nativeKind,
       native, snap.canWrite, snap.actor, snap.reason, refusal?.text || "",
     ]);
     const sig = extra => `${base}\u0000${JSON.stringify(extra)}`;
@@ -421,7 +421,7 @@ class TaskDetailPane {
       }],
       ["properties", sig([
         stateOf(v.parentId ? rel.byId.get(v.parentId) : null), decisions, cold?.loading || false, cold?.error || "",
-        adminState(this.app).admin, [v.owner, ...assigneesOf(rec)].filter(Boolean).map(l => labels.get(l) || l), localDay(), language(),
+        adminState(this.app).admin, [v.owner, ...assigneesOf(rec), ...waitingOf(rec)].filter(Boolean).map(l => labels.get(l) || l), localDay(), language(),
       ]), () => {
         this.releasePickers();
         this.side.replaceChildren();
@@ -673,8 +673,10 @@ class TaskDetailPane {
       : cell => { const st = statusChip(rec); chip(cell, st.text, st.tone, true); });
     row("assignee", "Assigned to", cell => {
       const choose = writable && !native ? () => pickAssignees(this.plugin, rec, a => this.attempt("Assign members", a)) : null;
-      const people = assigneesOf(rec);
-      for (const id of people.length ? people : [""]) personChip(this.plugin, cell, id, choose).dataset.focusKey = `prop-assignee-${id}`;
+      const people = assigneesOf(rec), waiting = waitingOf(rec);
+      for (const id of people.length || (waiting.length && !choose) ? people : [""]) personChip(this.plugin, cell, id, choose).dataset.focusKey = `prop-assignee-${id}`;
+      for (const id of waiting) personChip(this.plugin, cell, id).classList.add("is-waiting");
+      if (waiting.length) element(cell, "p", "orbit-board-help", WAITS_FOR_OWNER);
     });
     row("priority", "Priority", editable ? picker("priority", priorityEntries(), v.priority || "none") : cell => text(cell, t(titleCase(v.priority || "none")), !PRIORITY_TONES[v.priority]));
     row("due", "Due date", cell => {
@@ -759,10 +761,10 @@ class TaskDetailPane {
   writeItems(field, before, after) { return writeTask(this.plugin, this.id, listChange(field, before, after)); }
 
   saveField(field, next, ctrl, rec, label = "", input = null) {
-    const set = asStored(rec, typeof field === "string" ? { [field]: next } : field), name = Object.keys(set)[0], displayed = shownOf(rec, Object.keys(set));
+    const { set, chosen } = storedSet(rec, typeof field === "string" ? { [field]: next } : field), name = Object.keys(set)[0], displayed = shownOf(rec, Object.keys(set));
     const save = (_value, previous) => {
       const shown = name === field && previous !== undefined ? { ...displayed, [field]: previous } : displayed;
-      return field === "labels" ? this.writeItems(field, shown.labels, next) : writeTask(this.plugin, this.id, { set, shown });
+      return field === "labels" ? this.writeItems(field, shown.labels, next) : writeTask(this.plugin, this.id, { set, chosen, shown });
     };
     const action = input ? savingControl(input, input.dataset.value ?? displayed[name], save) : save;
     void this.attempt(label || SAVE_LABELS[name] || "Save task", action, ctrl);
@@ -831,12 +833,13 @@ class TaskDetailPane {
 
 class TaskDetailModal extends BoardModal {
   constructor(plugin, id, opts = {}) { super(plugin); this.id = id; this.options = opts; this.pane = null; }
-  onOpen() {
+  draw() {
     this.mount("Task details", "wide");
     this.onPrimary = btn => { this.primary = btn; };
     this.pane = new TaskDetailPane(this.plugin, this.id, this, this.options);
     this.showError = msg => { if (this.pane) { this.pane.error = msg; this.pane.update(); } };
     this.pane.mount();
+    this.hasInitialInputFocus = !this.contentEl.contains(this.contentEl.ownerDocument.activeElement);
     for (const k of DETAIL_ELS) this[k] = this.pane[k];
   }
   get discussion() { return this.pane?.discussion; }

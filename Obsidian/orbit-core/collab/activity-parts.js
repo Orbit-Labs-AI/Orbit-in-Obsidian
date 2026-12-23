@@ -8,6 +8,7 @@ const combined = (prior, next) => ({
   ...next, id: prior.id, parts: [...new Set([...partsOf(prior), ...partsOf(next)])],
   ...(prior.editHeads || next.editHeads ? { editHeads: { ...prior.editHeads, ...next.editHeads } } : {}),
 });
+const whenNamed = row => (Number.isFinite(row?.at) ? { since: row.at, commit: row.head || "" } : null);
 const headKey = (id, head = "") => `r:head:${id}:${head}`;
 function legacyHeads(store, id) {
   const heads = store?.get(`r:heads:${id}`);
@@ -29,4 +30,4 @@ function markHeads(store, values, row, read) {
   }
 }
 
-module.exports = { MAX_PARTS, rowId, partsOf, combined, headMark, hasHeadMarks, markHeads };
+module.exports = { MAX_PARTS, rowId, partsOf, whenNamed, combined, headMark, hasHeadMarks, markHeads };

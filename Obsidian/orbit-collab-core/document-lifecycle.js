@@ -236,7 +236,8 @@ class DocumentLifecycle {
         const l = this.liveId(f.documentId || this.bids.get(f.blob) || "", f.path);
         return l ? found(l, f) : this.isTrk(f.path) ? mk("deleted", record && has(app, f.path) ? "" : f.path, f) : mk("unknown", fr);
       }
-      return mk("unknown", fr);
+      const isAwaited = way?.ends?.some(({ exit, came }) => !exit && Boolean(came?.sha));
+      return isAwaited ? { ...mk("unknown", fr), awaited: true } : mk("unknown", fr);
     } catch { return mk("unknown", fr); }
   }
   async survivedArchive(path, copy) {

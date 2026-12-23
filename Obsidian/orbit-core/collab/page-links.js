@@ -18,7 +18,7 @@ function whenTaskLinked(task) {
 
 function linksAfter(held, step, moves) {
   const now = stepOf(step), targets = pagesIn(step.patch.links), named = new Map(targets.map(target => [nfc(target), target]));
-  const placeThen = (target, written) => { try { const place = moves.resolve(target, { ...written, at: now }) || ""; return named.get(nfc(place)) ?? place; } catch { return ""; } };
+  const placeThen = (target, written) => { try { const place = moves.resolve(target, { ...written, at: { ...now, names: targets } }) || ""; return named.get(nfc(place)) ?? place; } catch { return ""; } };
   const links = new Map(targets.map(target => [target, held.get(target) || now])), stood = new Map([...held].map(([target, written]) => [target, placeThen(target, written)]));
   const isNow = target => links.get(target) === now;
   const isRound = (target, place = stood.get(target), left = targets.length) => place === target || (left > 0 && links.has(place) && isRound(target, stood.get(place), left - 1));
@@ -42,4 +42,6 @@ function storedLinks(shown, moved) {
   return [...new Set(shown.flatMap(path => (Object.hasOwn(moved || {}, path) && !moved[path].some(stored => isAlsoShown(path, stored)) ? moved[path] : [path])))];
 }
 
-module.exports = { storedLinks, linkedPages, whenLinked, whenTaskLinked, whenWritten };
+const chosenLinks = (shown, moved) => shown.filter(path => !Object.hasOwn(moved || {}, path) && Object.values(moved || {}).some(stored => stored.includes(path)));
+
+module.exports = { storedLinks, chosenLinks, linkedPages, whenLinked, whenTaskLinked, whenWritten };

@@ -249,8 +249,8 @@ class OrbitBoardPlugin extends Plugin {
       query: f => this.provider()?.workspace?.query(f) || [],
       createTask: values => inWords(() => require("./task-write").createTask(this, { values, create: (api, options) => api.workspace.createTask(values, undefined, options) })),
       updateTask: (id, patch, { actor, shown, expectedHeads } = {}) => {
-        const { asStored } = require("./task-change"), task = this.provider()?.get?.("task", id);
-        const change = { set: asStored(task, patch), shown: asStored(task, shown), ...(shown ? {} : { heads: expectedHeads }) };
+        const { asStored, storedSet } = require("./task-change"), task = this.provider()?.get?.("task", id);
+        const change = { ...storedSet(task, patch), shown: asStored(task, shown), ...(shown ? {} : { heads: expectedHeads }) };
         return inWords(async () => (await require("./task-write").writeTask(this, id, change, { actor })).task);
       },
       history: (id, limit) => this.provider()?.workspace?.history?.(id, limit) || [],

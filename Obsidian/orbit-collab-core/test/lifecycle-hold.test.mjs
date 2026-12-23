@@ -28,7 +28,7 @@ function lifecycleOf({ disk, time, engine = null }, sync, { deletes = path => di
   };
   const app = printsAs({
     vault: { adapter, configDir: ".obsidian", createFolder: path => adapter.mkdir(path), getAbstractFileByPath: fileAt, getFiles: () => disk.paths().filter(path => !path.startsWith(".git/")).map(fileAt), cachedRead: file => adapter.read(file.path), rename: (file, to) => (moves || adapter.rename)(file.path, to), on: listener, offref() {} },
-    metadataCache: { resolvedLinks: {}, getFileCache: () => ({ frontmatter: {} }) },
+    metadataCache: { resolvedLinks: {}, isCacheClean: () => true, getFileCache: () => ({ frontmatter: {} }) },
     workspace: { on: (name, act) => { listeners.set(name, act); return {}; }, offref() {}, trigger() {} },
     fileManager: { trashFile: async file => { await deletes(file.path); engine?.touch(file.path); } },
     plugins: { plugins: { "orbit-sync": { api: sync } } },
@@ -461,7 +461,7 @@ for (const loss of ["an unload", "a locked record"]) test(`trying a failed delet
   }
   await clock.advance(1.2 * MINUTE);
   assert.deepEqual([bob.status().state, teamSees(lab), stateOf(lab.remoteText(record)), JSON.parse(lab.remoteText(record)).errors], ["synced", [null, null], "applied", []]);
-  assert.deepEqual([...storage.keys()].filter(key => key.includes("retries")), [], "nothing is left to go on with");
+  assert.deepEqual(storage.get("orbit-lifecycle-retries"), {}, "nothing is left to go on with");
   bob.stop();
 });
 

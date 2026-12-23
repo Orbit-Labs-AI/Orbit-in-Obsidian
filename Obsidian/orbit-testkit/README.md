@@ -25,7 +25,7 @@ A test imports what it needs by path. The examples below are complete files for 
 | `disk.mjs` | One `fs` over memory or a temporary folder, with faults and changes from outside |
 | `adapter.mjs` | `app.vault.adapter` over any disk |
 | `vault.mjs` | Obsidian's vault over any disk: files, folders, events, cache and settings |
-| `obsidian.mjs`, `obsidian/` | App, plugins, metadata, links, Markdown editors, views, panes and controls |
+| `obsidian.mjs`, `obsidian/` | App, plugins, metadata, links, Markdown editors, views, panes, the file explorer and controls |
 | `network.mjs`, `github.mjs` | Offline HTTP routes and GitHub branch state |
 | `contracts/`, `fakes/` | The same cases against providers and consumer fakes |
 | `index.mjs`, `compose.mjs` | One import and a host with checked teardown |
@@ -83,7 +83,7 @@ test("a full disk leaves the last saved state readable", async () => {
 
 `faults` has `fail`, `tear`, `delay`, `hold`, `before` and `after`. A filter takes `path` (text or pattern), `nth` and `times`; the operation is a name such as `"rename"`, or `"writes"`. `disk.outside` changes files as another program does, also with `{ eol: "\r\n", bom: true }`.
 
-`createVault(disk, { clock })` is `app.vault` over that disk; `await vault.load()` lists the files. A test holds its answers, events and errors to those of Obsidian 1.15.1's own classes. As there, what another program writes is seen a moment later, a rename fires one event for each file, and `vault.read()` drops a byte order mark that `adapter.read()` keeps. A rejected `adapter.read()` does not trigger a `raw` event, so a plugin must arrange its own retry. A rejected `adapter.readBinary()` queues a file check that emits `raw`.
+`createVault(disk, { clock })` is `app.vault` over that disk; `await vault.load()` lists the files. A test holds its answers, events and errors to those of Obsidian 1.15.1's own classes. As there, what another program writes is seen a moment later, a rename fires one event for each file, and `vault.read()` drops a byte order mark that `adapter.read()` keeps. A rejected `adapter.read()` does not trigger a `raw` event, so a plugin must arrange its own retry. A rejected `adapter.readBinary()` queues a file check that emits `raw`. A plugin can wrap `adapter.reconcileDeletion` to keep hidden items in the list.
 
 ## Orders of operations
 
@@ -206,7 +206,7 @@ test("the Enter that ends a composition does not send the reply", () => {
 });
 ```
 
-66 small programs ran in Chrome with real clicks, keys, compositions and drags; a test holds this DOM to the recorded answers (`test/helpers/record-dom-answers.mjs` records them again). So `children` is live and no array, `style.width = 10` changes nothing, a removed element loses the focus with a `blur`, and `focus()` ignores what is hidden, disabled or inert.
+67 small programs ran in Chrome with real clicks, keys, compositions and drags; a test holds this DOM to the recorded answers (`test/helpers/record-dom-answers.mjs` records them again). So `children` is live and no array, `style.width = 10` changes nothing, a removed element loses the focus with a `blur`, and `focus()` ignores what is hidden, disabled or inert.
 
 - Acting as a person: `click`, `rightClick`, `hover`, `type`, `press("Enter", { mod: true })`, `compose`, `paste`, `choose`, `drag`, `dropFiles`, `scroll`, `leaveWindow` and `comeBack`. They reach only what is shown and say why not. If a listener throws, the action throws; any other error fails the next step of the clock. `element.click()` stays what code does.
 - Size and style: `<style>` elements and `dom.css(".row", { height: "28px" })` count, with weight, nesting, variables and media questions. The layout is simple: blocks stand below each other, a flex row stands side by side, and a character is 8 by 20 pixels. `dom.place(element, { left, top, width, height })` sets a box by hand. Do not test looks here.
@@ -221,7 +221,7 @@ Call `const cache = createMetadataCache(vault, { delay: 20 })` from `obsidian/me
 
 ## File manager
 
-`createFileManager(vault, cache, { confirmLinks })` in `obsidian/file-manager.mjs` runs `processFrontMatter` inside `vault.process`. To rename, use `await vault.clock.until(manager.renameFile(file, path))`: the move waits for clean metadata, then the manager offers to rewrite links unless `alwaysUpdateLinks` is on. Supply `confirmLinks: changes => true` or return false to decline. An unanswered prompt throws after the move, not before it.
+`createFileManager(vault, cache, { confirmLinks })` in `obsidian/file-manager.mjs` runs `processFrontMatter` inside `vault.process`. To rename, use `await vault.clock.until(manager.renameFile(file, path))`: the move waits for clean metadata, then the manager offers to rewrite links unless `alwaysUpdateLinks` is on. Supply `confirmLinks: changes => true` or return false to decline. An unanswered prompt throws after the move, not before it. `createNewFile(folder, name, extension, text)` takes a free name and makes the folders that the name contains.
 
 ## Editor
 
@@ -229,19 +229,44 @@ Call `const cache = createMetadataCache(vault, { delay: 20 })` from `obsidian/me
 
 ## Markdown views
 
-`await createMarkdownView(vault, file, { mode: "live" })` from `obsidian/views.mjs` opens Live Preview. Use `"source"` for Source mode and `"preview"` for Reading view. Typing calls `requestSave()`; advance the clock by 2,000 ms or use `await view.save()`. Unlike typing, `setViewData(text, false)` does not request a save. The view waits for a running save and restores its previous base on failure. For external writes, the default merger compares LF and CRLF text in editor coordinates and handles one disjoint edit per side. The view keeps the original line endings of the new disk text as its saved base only after a successful merge. Overlapping edits need a custom `merge(base, draft, outside)`; a failed merge leaves the previous base and the draft intact. Call `view.unload()` when done.
+`await createMarkdownView(vault, file, { mode: "live" })` from `obsidian/views.mjs` opens Live Preview. Use `"source"` for Source mode and `"preview"` for Reading view. Typing calls `requestSave()`; advance the clock by 2,000 ms or use `await view.save()`. The view reads and saves through `view.app.vault`, where Orbit Sync steps in. Unlike typing, `setViewData(text, false)` does not request a save; it replaces only the lines that differ, so the cursor keeps its place. The view waits for a running save and restores its previous base on failure. For external writes, the default merger compares LF and CRLF text in editor coordinates and handles one disjoint edit per side. The view keeps the original line endings of the new disk text as its saved base only after a successful merge. Overlapping edits need a custom `merge(base, draft, outside)`; a failed merge leaves the previous base and the draft intact. As in Obsidian, nothing is merged when the last saved text is empty: the text from outside takes the place of what was typed. Call `view.unload()` when done.
 
 ## Workspace and leaves
 
-`createWorkspace(vault, { dom })` from `obsidian/workspace.mjs` starts before layout. Register views on `workspace.app.viewRegistry`, call `await workspace.loadLayout()`, then `await vault.clock.advance(0)` to run the waiting callbacks. Open a file with `await workspace.getLeaf("tab").openFile(file)`; `"window"` creates a pop-out. Hidden restored tabs defer construction until `loadIfDeferred()` or `revealLeaf(leaf)`. Call `await workspace.dispose()` to close views and windows.
+`createWorkspace(vault, { dom })` from `obsidian/workspace.mjs` starts before layout. Register views on `workspace.app.viewRegistry`, call `await workspace.loadLayout()`, then `await vault.clock.advance(0)` to run the waiting callbacks. Open a file with `await workspace.getLeaf("tab").openFile(file)`; `"window"` creates a pop-out, and `workspace.moveLeafToPopout(leaf)` moves an open tab into one. As in Obsidian, the view goes along until its plugin calls `leaf.rebuildView()`; the new view then gets the ephemeral state of the old one, such as words not yet saved. Hidden restored tabs defer construction until `loadIfDeferred()` or `revealLeaf(leaf)`. Two panes of one note share what is typed after 10 ms, before it is saved. The pane of a deleted note becomes empty, and its tab closes when another one stands beside it. Obsidian first goes back to the note that the tab showed before; the kit keeps no tab history. `createLeafBySplit(leaf, direction, before)` divides a pane and its share of the space. Call `await workspace.dispose()` to close views and windows.
 
 ## Obsidian host
 
-`createObsidian({ files })` from `obsidian.mjs` returns `app`, the `obsidian` module, `clock`, `dom`, `disk` and `sandbox()`. Use `await host.load("orbit-notify")` for one real plugin before layout, or `await host.start(["orbit-identity", "orbit-notify"])` for startup in that order. Each plugin gets its own module cache in one window. The host registers editor extensions but does not execute them or render Markdown. Menus, notices, modal controls and settings use the test DOM. End with `await host.dispose()`.
+`createObsidian({ files })` from `obsidian.mjs` returns `app`, the `obsidian` module, `clock`, `dom`, `disk` and `sandbox()`. Use `await host.load("orbit-notify")` for one real plugin before layout, or `await host.start(["orbit-identity", "orbit-notify"])` for startup in that order. Each plugin gets its own module cache in one window. The host registers editor extensions but does not execute them or render Markdown. Menus, notices, modal controls and settings use the test DOM; `host.messages` keeps the text of every notice after it is gone. End with `await host.dispose()`.
+
+To quit and start again, give the host the clock of a device: `createObsidian({ clock: time, disk })` with `const time = clock.device()`. `disk.end()` and `time.stop()` end the program in the middle of its work. After `disk.restart()`, a new device clock and a new host go on over the same files.
 
 ## Keys and scopes
 
 `app.keymap` follows Obsidian 1.15.1. Each window has its own stack of scopes, and the top one sees a key before the field that has the focus. Its first match decides, and only the answer `false` keeps the key from the field. A key the scope does not know goes to its parent, never to the scope below it. A modal opens with a scope of its own and moves the focus to its first control. When it closes, it gives both back. In a test, press keys with `host.dom.press("Enter", { mod: true })` and do not call a handler. `host.openScopes()` lists the scopes that are open, and the teardown of `compose()` names those a test left behind.
+
+## File explorer
+
+`fileExplorer: true` adds Obsidian's file list and drag and drop. It sorts, filters and draws rows, creates and renames items, handles the clipboard, opens the menu of a row and takes files from the system. A plugin can patch it as it patches Obsidian's. `sidebarWith(...panes)` makes a saved layout with these views below each other in the left sidebar; a pane is a view type or `[type, share]`. All rows of an open folder are drawn, not only those in sight.
+
+```js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createObsidian } from "../../orbit-testkit/obsidian.mjs";
+import { FILE_EXPLORER, sidebarWith } from "../../orbit-testkit/obsidian/file-explorer.mjs";
+
+test("a note dragged onto a folder moves there", async t => {
+  const layout = JSON.stringify(sidebarWith(FILE_EXPLORER));
+  const host = createObsidian({ fileExplorer: true, files: { ".obsidian/workspace.json": layout, "plan.md": "text", "Work/old.md": "" } });
+  t.after(() => host.clock.until(host.dispose()));
+  await host.clock.until(host.start());
+  await host.clock.advance(100);
+  const { fileItems } = host.workspace.getLeavesOfType(FILE_EXPLORER)[0].view;
+  host.dom.drag(fileItems["plan.md"].selfEl, fileItems.Work.selfEl);
+  await host.clock.advance(100);
+  assert.equal(host.disk.text("Work/plan.md"), "text");
+});
+```
 
 ## Offline HTTP
 

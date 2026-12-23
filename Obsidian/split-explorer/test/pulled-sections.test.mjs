@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createDevice, identityWith, syncWith, TEAM_FILES, watchConfirm } from "./vault-device.mjs";
+import { createDevice, identityWith, syncWith, TEAM_FILES } from "./vault-device.mjs";
 
 const rules = ".split-explorer";
 const base = "/Tools\n/Other/log.md\n";
@@ -56,9 +56,8 @@ for (const action of ["Undo", "Restore"]) test(action + " takes a section back a
   assert.equal(maint.text(rules), base + "/Work/Renamed.md\n");
   if (action === "Undo") await maint.on(maint.plugin.undoLast());
   else {
-    const confirm = watchConfirm(maint);
     await maint.on(maint.plugin.restore((await maint.history()).find(entry => entry.type === "move")));
-    await maint.on(confirm()());
+    await maint.confirm();
   }
   await maint.settle();
   assert.equal(maint.text(rules), base);

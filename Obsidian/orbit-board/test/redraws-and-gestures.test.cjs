@@ -2,7 +2,8 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { createBoardFixture } = require("./helpers/board-test-env.cjs");
+const { createBoardFixture, fire, NOW } = require("./helpers/board-test-env.cjs");
+const { layOut, press } = require("./helpers/whiteboard.cjs");
 
 function sampleTasks(makeRecord) {
   return [
@@ -12,7 +13,7 @@ function sampleTasks(makeRecord) {
   ];
 }
 
-test("PERF-10: incremental DOM patching preserves unchanged nodes across all 7 Board views", async t => {
+test("an unchanged row, card or lane keeps its element when something else changes, in every view of the Board, and what is folded is not drawn", async t => {
   const f = await createBoardFixture({
     snapshot: {
       tasks: [],
@@ -62,36 +63,36 @@ test("PERF-10: incremental DOM patching preserves unchanged nodes across all 7 B
   f.view.selectTab("tasks", "");
   f.view.layout = "list";
   f.view.renderData();
-  const listRowBefore = f.view.board.querySelectorAll(".orbit-board-task-row").find(el => el.dataset.focusKey?.includes("t1") || el.textContent.includes("Unchanged task"));
+  const listRowBefore = [...f.view.board.querySelectorAll(".orbit-board-task-row")].find(el => el.dataset.focusKey?.includes("t1") || el.textContent.includes("Unchanged task"));
   assert.ok(listRowBefore, "List row for t1 should render");
   f.bumpRevision(s => { s.tasks[1].values.title = "Updated task v2"; });
-  const listRowAfter = f.view.board.querySelectorAll(".orbit-board-task-row").find(el => el.dataset.focusKey?.includes("t1") || el.textContent.includes("Unchanged task"));
-  assert.equal(listRowAfter, listRowBefore, "Tasks list view reuses unchanged row element");
+  const listRowAfter = [...f.view.board.querySelectorAll(".orbit-board-task-row")].find(el => el.dataset.focusKey?.includes("t1") || el.textContent.includes("Unchanged task"));
+  assert.ok(listRowAfter === listRowBefore, "Tasks list view reuses unchanged row element");
 
   f.view.layout = "table";
   f.view.renderData();
-  const tableRowBefore = f.view.board.querySelectorAll(".orbit-board-task-row").find(el => el.textContent.includes("Unchanged task"));
+  const tableRowBefore = [...f.view.board.querySelectorAll(".orbit-board-task-row")].find(el => el.textContent.includes("Unchanged task"));
   assert.ok(tableRowBefore);
   f.bumpRevision(s => { s.tasks[1].values.title = "Updated task v3"; });
-  const tableRowAfter = f.view.board.querySelectorAll(".orbit-board-task-row").find(el => el.textContent.includes("Unchanged task"));
-  assert.equal(tableRowAfter, tableRowBefore, "Tasks table view reuses unchanged row element");
+  const tableRowAfter = [...f.view.board.querySelectorAll(".orbit-board-task-row")].find(el => el.textContent.includes("Unchanged task"));
+  assert.ok(tableRowAfter === tableRowBefore, "Tasks table view reuses unchanged row element");
 
   f.view.layout = "board";
   f.view.renderData();
-  const cardBefore = f.view.board.querySelectorAll(".orbit-board-card").find(el => el.dataset.taskId === "t1");
+  const cardBefore = [...f.view.board.querySelectorAll(".orbit-board-card")].find(el => el.dataset.taskId === "t1");
   const laneBefore = f.view.board.querySelector('.orbit-board-lane[data-group="todo"]');
   assert.ok(cardBefore && laneBefore);
   f.bumpRevision(s => { s.tasks[1].values.title = "Updated task v4"; });
-  const cardAfter = f.view.board.querySelectorAll(".orbit-board-card").find(el => el.dataset.taskId === "t1");
+  const cardAfter = [...f.view.board.querySelectorAll(".orbit-board-card")].find(el => el.dataset.taskId === "t1");
   const laneAfter = f.view.board.querySelector('.orbit-board-lane[data-group="todo"]');
-  assert.equal(cardAfter, cardBefore, "Kanban card DOM node preserved when task t1 unchanged");
-  assert.equal(laneAfter, laneBefore, "Kanban lane DOM node preserved");
+  assert.ok(cardAfter === cardBefore, "Kanban card DOM node preserved when task t1 unchanged");
+  assert.ok(laneAfter === laneBefore, "Kanban lane DOM node preserved");
 
   let bodyRenderCount = 0;
   const origRenderBody = f.view.renderBody.bind(f.view);
   f.view.renderBody = (...args) => { bodyRenderCount++; return origRenderBody(...args); };
   f.bumpBoardLayout(s => {
-    s.boardLayout = [f.makeRecord("boardLayout", "t1", { cardId: "t1", x: 104, y: 120, at: new Date().toISOString() })];
+    s.boardLayout = [f.makeRecord("boardLayout", "t1", { cardId: "t1", x: 104, y: 120, at: new Date(NOW).toISOString() })];
   });
   assert.equal(bodyRenderCount, 0, "boardLayout-only change must not rebuild kanban/list body");
   f.view.renderBody = origRenderBody;
@@ -99,11 +100,11 @@ test("PERF-10: incremental DOM patching preserves unchanged nodes across all 7 B
   f.view.layout = "whiteboard";
   f.view.renderData();
   await f.view.wbLoad();
-  const wbCardBefore = f.view.board.querySelectorAll(".orbit-board-wb-card").find(el => el.dataset.taskId === "t1");
+  const wbCardBefore = [...f.view.board.querySelectorAll(".orbit-board-wb-card")].find(el => el.dataset.taskId === "t1");
   assert.ok(wbCardBefore, "Whiteboard card for t1 exists");
   f.bumpRevision(s => { s.tasks[1].values.title = "Updated task v5"; });
-  const wbCardAfter = f.view.board.querySelectorAll(".orbit-board-wb-card").find(el => el.dataset.taskId === "t1");
-  assert.equal(wbCardAfter, wbCardBefore, "Whiteboard reuses unchanged card DOM node");
+  const wbCardAfter = [...f.view.board.querySelectorAll(".orbit-board-wb-card")].find(el => el.dataset.taskId === "t1");
+  assert.ok(wbCardAfter === wbCardBefore, "Whiteboard reuses unchanged card DOM node");
 
   f.view.wbMove("t1", 104, 120);
   await f.view.wbSave();
@@ -117,11 +118,11 @@ test("PERF-10: incremental DOM patching preserves unchanged nodes across all 7 B
   f.view.selectTab("decisions");
   const activeDecGroup = f.view.board.querySelectorAll(".orbit-ui-group")[0];
   assert.ok(activeDecGroup);
-  const decRowBefore = activeDecGroup.querySelectorAll(".orbit-board-decision").find(el => el.textContent.includes("Keep architecture"));
+  const decRowBefore = [...activeDecGroup.querySelectorAll(".orbit-board-decision")].find(el => el.textContent.includes("Keep architecture"));
   assert.ok(decRowBefore);
   f.bumpRevision(s => { s.decisions[1].values.title = "Change colors v2"; });
-  const decRowAfter = f.view.board.querySelectorAll(".orbit-board-decision").find(el => el.textContent.includes("Keep architecture"));
-  assert.equal(decRowAfter, decRowBefore, "Decisions view preserves unchanged decision row node");
+  const decRowAfter = [...f.view.board.querySelectorAll(".orbit-board-decision")].find(el => el.textContent.includes("Keep architecture"));
+  assert.ok(decRowAfter === decRowBefore, "Decisions view preserves unchanged decision row node");
 
   f.view.selectTab("mentions");
   const mentionGroup = f.view.board.querySelector(".orbit-ui-group");
@@ -131,15 +132,15 @@ test("PERF-10: incremental DOM patching preserves unchanged nodes across all 7 B
   const mentionRowBefore = mentionGroup.querySelector(".orbit-board-mention");
   assert.ok(mentionRowBefore, "Mention row builds once unfolded");
   f.bumpRevision(s => { s.tasks[1].values.title = "Unrelated task"; });
-  assert.equal(mentionGroup.querySelector(".orbit-board-mention"), mentionRowBefore, "Unfolded mention row survives revision bump");
+  assert.ok(mentionGroup.querySelector(".orbit-board-mention") === mentionRowBefore, "Unfolded mention row survives revision bump");
 
-  const reviewRow = { path: "docs/spec.md", title: "Spec", state: "pending", reviewers: ["alice"], authors: ["bob"], round: 1, updated: Date.now(), decisionId: "", next: [] };
+  const reviewRow = { path: "docs/spec.md", title: "Spec", state: "pending", reviewers: ["alice"], authors: ["bob"], round: 1, updated: NOW, decisionId: "", next: [] };
   f.identityApi.reviews = { version: 1, list: () => [reviewRow], get: () => reviewRow, timeline: () => [] };
   f.view.selectTab("reviews", "");
   const reviewRowBefore = f.view.board.querySelector(".orbit-board-review");
   assert.ok(reviewRowBefore, "Review row renders");
   f.bumpRevision(s => { s.tasks[1].values.title = "Other task"; });
-  assert.equal(f.view.board.querySelector(".orbit-board-review"), reviewRowBefore, "Reviews preserves unchanged row node");
+  assert.ok(f.view.board.querySelector(".orbit-board-review") === reviewRowBefore, "Reviews preserves unchanged row node");
 
   f.view.selectTab("posts");
   const postGroup = f.view.board.querySelector(".orbit-ui-group");
@@ -149,19 +150,19 @@ test("PERF-10: incremental DOM patching preserves unchanged nodes across all 7 B
   const postRowBefore = postGroup.querySelectorAll(".orbit-board-post")[0];
   assert.ok(postRowBefore);
   f.bumpRevision(() => { topicRow2.title = "Updated task topic v2"; });
-  const postRowAfter = postGroup.querySelectorAll(".orbit-board-post").find(r => r.textContent.includes("Unchanged task"));
-  assert.equal(postRowAfter, postRowBefore, "Posts view preserves unchanged thread row");
+  const postRowAfter = [...postGroup.querySelectorAll(".orbit-board-post")].find(r => r.textContent.includes("Unchanged task"));
+  assert.ok(postRowAfter === postRowBefore, "Posts view preserves unchanged thread row");
 
   const { TaskEditorModal } = f.taskModalsModule;
   const editor = new TaskEditorModal(f.plugin, null, { title: "My task", labels: ["urgent"], project: "Alpha" });
   editor.onOpen();
   const moreDetails = editor.modalEl.querySelector("details.orbit-board-more");
   assert.ok(moreDetails, "More fields details exists");
-  assert.equal(moreDetails.querySelector('[data-field="labels"]'), null, "More fields controls must not mount while collapsed");
+  assert.ok(!moreDetails.querySelector('[data-field="labels"]'), "More fields controls must not mount while collapsed");
   assert.deepEqual(editor.draft().labels, ["urgent"]);
   assert.equal(editor.draft().project, "Alpha");
   moreDetails.open = true;
-  moreDetails.emit("toggle");
+  fire(moreDetails, "toggle");
   assert.ok(moreDetails.querySelector('[data-field="labels"]'), "More fields mounts controls when toggled open");
   editor.onClose();
 
@@ -169,20 +170,19 @@ test("PERF-10: incremental DOM patching preserves unchanged nodes across all 7 B
   const conflictHost = f.doc.createElement("div");
   renderConflicts(conflictHost, {
     id: "tc1",
-    conflicts: { title: [{ actor: "bob", value: "Other title", ts: Date.now() }] },
+    conflicts: { title: [{ actor: "bob", value: "Other title", ts: NOW }] },
     values: { title: "Local title" },
   }, f.plugin.snapshot());
   const conflictDetails = conflictHost.querySelector("details.orbit-board-conflict");
   assert.ok(conflictDetails);
   assert.equal(conflictDetails.querySelectorAll(".orbit-board-conflict-entry, dl, dd").length, 0, "Conflict details body stays lazy until expanded");
   conflictDetails.open = true;
-  conflictDetails.emit("toggle");
+  fire(conflictDetails, "toggle");
   assert.ok(conflictDetails.children.length > 1, "Conflict details populates when opened");
 
-  await f.cleanup();
 });
 
-test("PERF-12: whiteboard coalesces wheel/pan/move/connect via rAF, guards pointercancel, updates incident edges, and caches dragover rects", async t => {
+test("the whiteboard follows wheel, move and connect once a frame, a cancelled gesture ends the drag, and a drag over a column or a sorted list measures it once", async t => {
   const f = await createBoardFixture();
   t.after(() => f.cleanup());
   f.state.tasks = [
@@ -191,20 +191,19 @@ test("PERF-12: whiteboard coalesces wheel/pan/move/connect via rAF, guards point
   ];
   f.view.state.filters.assignee = "";
   f.bumpRevision();
+  layOut(f, { width: 2400, height: 1600 });
 
   f.view.selectTab("tasks", "");
-  f.view.layout = "whiteboard";
-  f.view.renderData();
+  f.view.setLayout("whiteboard");
+  await f.settle();
 
   const wb = f.view.wb;
   assert.ok(wb, "Whiteboard state initialized");
-  wb.viewport._rect = { left: 0, top: 0, right: 2400, bottom: 1600, width: 2400, height: 1600 };
-  f.view.wbApply();
 
   const zoomBefore = wb.zoom;
   const stage = wb.viewport;
-  stage.emit("wheel", { clientX: 200, clientY: 200, deltaY: -120, ctrlKey: true });
-  stage.emit("wheel", { clientX: 200, clientY: 200, deltaY: -120, ctrlKey: true });
+  fire(stage, "wheel", { clientX: 200, clientY: 200, deltaY: -120, ctrlKey: true });
+  fire(stage, "wheel", { clientX: 200, clientY: 200, deltaY: -120, ctrlKey: true });
   assert.equal(wb.zoom, zoomBefore, "Wheel updates apply on rAF, not synchronously per event");
   f.flushRaf();
   assert.notEqual(wb.zoom, zoomBefore, "Queued wheel updates applied on flush");
@@ -218,92 +217,80 @@ test("PERF-12: whiteboard coalesces wheel/pan/move/connect via rAF, guards point
   const dT2T4Before = pathT2T4.getAttribute("d");
 
   const card1 = wb.cards.get("t1");
-  f.view.wbMoveDrag({ clientX: 100, clientY: 100, button: 0, pointerId: 1, target: card1 }, card1, f.state.tasks[0]);
-  f.doc.emit("pointermove", { clientX: 140, clientY: 130 });
-  f.doc.emit("pointermove", { clientX: 180, clientY: 160 });
+  const move = press(f, card1);
+  move.move({ x: 140, y: 130 });
+  move.move({ x: 180, y: 160 });
   const dT1T3BeforeRaf = pathT1T3.getAttribute("d");
   f.flushRaf();
   assert.notEqual(pathT1T3.getAttribute("d"), dT1T3BeforeRaf, "Incident path updates in rAF");
   assert.equal(pathT2T4.getAttribute("d"), dT2T4Before, "Non-incident edge path stays untouched during t1 move");
   assert.equal(f.plugin.dragged, "whiteboard");
-  f.doc.emit("pointercancel");
+  move.cancel();
   assert.equal(f.plugin.dragged, null, "pointercancel must clear dragged guard");
 
   const handle = card1.querySelector(".orbit-board-wb-handle");
   assert.ok(handle);
-  f.view.wbConnectDrag({ clientX: 150, clientY: 150, button: 0, pointerId: 1, target: handle }, f.state.tasks[0]);
+  const connect = press(f, handle, { x: 150, y: 150 });
   assert.equal(f.plugin.dragged, "whiteboard");
-  f.doc.emit("pointermove", { clientX: 250, clientY: 220 });
+  connect.move({ x: 250, y: 220 });
   f.flushRaf();
   assert.ok(wb.svg.querySelector(".orbit-board-wb-draft"), "Edge preview line exists during connect drag");
-  f.doc.emit("pointercancel");
+  connect.cancel();
   assert.equal(f.plugin.dragged, null, "pointercancel clears connect drag guard");
-  assert.equal(wb.svg.querySelector(".orbit-board-wb-draft"), null, "Preview cleaned up on cancel");
+  assert.ok(!wb.svg.querySelector(".orbit-board-wb-draft"), "Preview cleaned up on cancel");
 
-  stage.emit("wheel", { clientX: 200, clientY: 200, deltaY: -120 });
-  assert.ok(f.rafQueue.size > 0);
+  fire(stage, "wheel", { clientX: 200, clientY: 200, deltaY: -120 });
+  const frames = () => f.clock.pending().filter(entry => entry.kind === "frame").length, queued = frames();
+  assert.ok(queued > 0);
   f.view.wbDispose();
-  assert.equal(f.rafQueue.size, 0, "wbDispose cancels queued rAF frames");
+  assert.equal(frames(), queued - 1, "wbDispose cancels its queued frame");
 
-  const makeTransfer = () => {
-    const data = new Map();
-    return {
-      get types() { return [...data.keys()]; },
-      setData(k, v) { data.set(k, String(v)); },
-      getData(k) { return data.get(k) || ""; },
-      setDragImage() {},
-      effectAllowed: "move",
-      dropEffect: "",
-    };
-  };
   f.view.layout = "board";
   f.view.renderData();
   const col = f.view.board.querySelector('.orbit-board-lane[data-group="todo"]');
   const body = col.querySelector(".orbit-board-lane-body");
   const c1 = f.view.board.querySelector('.orbit-board-card[data-task-id="t1"]');
-  const dtKanban = makeTransfer();
-  c1.emit("dragstart", { dataTransfer: dtKanban });
-  f.doc.rectReads = 0;
-  col.emit("dragover", { clientX: 120, clientY: 160, dataTransfer: dtKanban });
-  const firstReads = f.doc.rectReads;
-  assert.ok(firstReads > 0, "Initial dragover measures rects");
-  col.emit("dragover", { clientX: 120, clientY: 170, dataTransfer: dtKanban });
-  col.emit("dragover", { clientX: 120, clientY: 180, dataTransfer: dtKanban });
-  assert.equal(f.doc.rectReads, firstReads, "Repeated dragover events reuse cached column/card rects");
+  const dtKanban = new f.dom.DataTransfer();
+  fire(c1, "dragstart", { dataTransfer: dtKanban });
+  const reads = () => f.dom.counts.layoutReads, before = reads();
+  fire(col, "dragover", { clientX: 120, clientY: 160, dataTransfer: dtKanban });
+  const measured = reads();
+  assert.ok(measured > before, "Initial dragover measures rects");
+  fire(col, "dragover", { clientX: 120, clientY: 170, dataTransfer: dtKanban });
+  fire(col, "dragover", { clientX: 120, clientY: 180, dataTransfer: dtKanban });
+  assert.equal(reads(), measured, "Repeated dragover events reuse cached column/card rects");
   body.scrollTop = 40;
-  body.emit("scroll");
-  col.emit("dragover", { clientX: 120, clientY: 185, dataTransfer: dtKanban });
-  assert.ok(f.doc.rectReads > firstReads, "Scroll invalidates cached dragover rects");
-  c1.emit("dragend");
+  fire(body, "scroll");
+  fire(col, "dragover", { clientX: 120, clientY: 185, dataTransfer: dtKanban });
+  assert.ok(reads() > measured, "Scroll invalidates cached dragover rects");
+  fire(c1, "dragend");
 
   const { sortableList } = f.modalsModule;
-  const listHost = f.doc.createElement("div");
+  const listHost = f.view.contentEl.appendChild(f.doc.createElement("div"));
   sortableList(f.plugin, listHost, {
     rows: [{ id: "a", title: "Row A" }, { id: "b", title: "Row B" }],
     onMove: () => {},
   });
   const listEl = listHost.querySelector(".orbit-ui-list");
-  const rows = listEl.querySelectorAll(".orbit-ui-list-row");
-  const dtList = makeTransfer();
-  rows[0].emit("pointerdown", { target: rows[0].querySelector(".orbit-ui-list-grip") });
-  rows[0].emit("dragstart", { dataTransfer: dtList });
-  f.doc.rectReads = 0;
-  listEl.emit("dragover", { clientY: 160, dataTransfer: dtList });
-  const listReads = f.doc.rectReads;
-  assert.ok(listReads > 0);
-  listEl.emit("dragover", { clientY: 175, dataTransfer: dtList });
-  listEl.emit("dragover", { clientY: 185, dataTransfer: dtList });
-  assert.equal(f.doc.rectReads, listReads, "sortableList reuses cached row rects across dragover");
-  rows[0].emit("dragend");
+  const rows = [...listEl.querySelectorAll(".orbit-ui-list-row")];
+  const dtList = new f.dom.DataTransfer();
+  fire(rows[0].querySelector(".orbit-ui-list-grip"), "pointerdown");
+  fire(rows[0], "dragstart", { dataTransfer: dtList });
+  const beforeList = reads();
+  fire(listEl, "dragover", { clientY: 160, dataTransfer: dtList });
+  const listReads = reads();
+  assert.ok(listReads > beforeList);
+  fire(listEl, "dragover", { clientY: 175, dataTransfer: dtList });
+  fire(listEl, "dragover", { clientY: 185, dataTransfer: dtList });
+  assert.equal(reads(), listReads, "sortableList reuses cached row rects across dragover");
+  fire(rows[0], "dragend");
 
-  await f.cleanup();
 });
 
-test("S4-06 & S4-07: Decision panel handles Other-leading tie-break, 2-min counting window, and ballot-digest summary refresh", async t => {
-  const now = Date.now();
-  const justClosed = new Date(now - 30_000).toISOString();
-  const longClosed = new Date(now - 5 * 60_000).toISOString();
-  const earlyVoteAt = new Date(now - 10 * 60_000).toISOString();
+test("a vote that Other leads waits for its owner, a vote that has just ended counts for two minutes without a Vote button, and its summary draws a changed ballot", async t => {
+  const justClosed = new Date(NOW - 30_000).toISOString();
+  const longClosed = new Date(NOW - 5 * 60_000).toISOString();
+  const earlyVoteAt = new Date(NOW - 10 * 60_000).toISOString();
   const ID_COUNTING = "11111111-1111-4111-8111-111111111111";
   const ID_OTHER = "22222222-2222-4222-8222-222222222222";
 
@@ -364,20 +351,20 @@ test("S4-06 & S4-07: Decision panel handles Other-leading tie-break, 2-min count
 
   f.view.selectTab("decisions");
 
-  const rows = f.view.board.querySelectorAll(".orbit-board-decision");
+  const rows = [...f.view.board.querySelectorAll(".orbit-board-decision")];
   const countingRow = rows.find(r => r.textContent.includes("Counting vote"));
   const otherRow = rows.find(r => r.textContent.includes("Other leads vote"));
   assert.ok(countingRow, "Counting decision row rendered");
   assert.ok(otherRow, "Other-leading decision row rendered");
 
   assert.equal(countingRow.dataset.counting, "true", "Row marks data-counting during 2-min grace window");
-  const voteBtn = countingRow.querySelectorAll("button").find(b => b.textContent.trim() === "Vote");
+  const voteBtn = [...countingRow.querySelectorAll("button")].find(b => b.textContent.trim() === "Vote");
   assert.equal(voteBtn, undefined, "Vote button must be hidden during 2-min counting window");
   assert.ok(f.view.decisionTimer, "Grace timer scheduled to re-render after 2-min window");
 
   assert.equal(otherRow.textContent.includes("Insufficient votes"), false, "Must not misreport Other-leading vote as Insufficient votes");
   assert.match(otherRow.textContent, /Other leads, waiting for the owner/);
-  const chooseBtn = otherRow.querySelectorAll("button").find(b => b.textContent.includes("Choose the result"));
+  const chooseBtn = [...otherRow.querySelectorAll("button")].find(b => b.textContent.includes("Choose the result"));
   assert.ok(chooseBtn, "Owner sees Choose the result button");
 
   const { DecisionSummaryModal } = f.decisionsModule;
@@ -399,11 +386,10 @@ test("S4-06 & S4-07: Decision panel handles Other-leading tie-break, 2-min count
   countModal.onClose();
   assert.equal(countModal.voteTimer, null, "DecisionSummaryModal.onClose clears voteTimer");
 
-  await f.cleanup();
 });
 
-test("S4-11: whiteboard auto-arrange spaces layer siblings by the card height, lays related-only cards out horizontally and handles ahead-of-local clock skew", async t => {
-  const futureTs = Date.now() + 120_000;
+test("Tidy places tasks of one layer a card height apart and related tasks side by side, and a move is dated after a teammate's clock that runs ahead", async t => {
+  const futureTs = NOW + 120_000;
   const futureIso = new Date(futureTs).toISOString();
   const f = await createBoardFixture({
     snapshot: {
@@ -423,14 +409,11 @@ test("S4-11: whiteboard auto-arrange spaces layer siblings by the card height, l
   });
   t.after(() => f.cleanup());
 
+  layOut(f, { width: 2400, height: 1600 });
   f.view.selectTab("tasks");
-  f.view.layout = "whiteboard";
-  f.view.renderData();
+  f.view.setLayout("whiteboard");
   await f.view.wbLoad();
-
   const wb = f.view.wb;
-  wb.viewport._rect = { left: 0, top: 0, right: 2400, bottom: 1600, width: 2400, height: 1600 };
-  f.view.wbApply();
 
   const places = f.view.wbArrange(wb.nodes);
   const posParent = places.get("d-parent");
@@ -460,5 +443,4 @@ test("S4-11: whiteboard auto-arrange spaces layer siblings by the card height, l
   assert.equal(wrote.length, 1);
   assert.ok(Date.parse(wrote[0].at) > futureTs, `Expected wbMove at (${wrote[0].at}) > skewed remote at (${futureIso})`);
 
-  await f.cleanup();
 });

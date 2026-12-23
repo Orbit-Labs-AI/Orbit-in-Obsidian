@@ -3,7 +3,7 @@
 const { t } = require("../../orbit-core/runtime/i18n");
 const { memberError } = require("../../orbit-core/runtime/error-text");
 const { same, followTasks, assertNoteAccess, taskCreateTargetPath, taskIndexOf, plainTitleOf } = require("./ui");
-const { changedSince, patchOf } = require("./task-change");
+const { changedSince, patchOf, pickedLinks } = require("./task-change");
 const { taskRefusal } = require("./task-rights");
 
 const ATTEMPTS = 3;
@@ -63,7 +63,7 @@ async function send(plugin, actor, change) {
     const api = await readyFor(plugin, actor), task = await review(plugin, api, change), patch = patchOf(task, change);
     if (!Object.keys(patch).length) return { task, saved: null, before: null };
     const options = {
-      expectedHeads: task.heads, ...(patch.links ? { movedLinks: {} } : {}), resolve: Object.keys(change.conflicts || {}).length > 0, onPending: change.onPending,
+      expectedHeads: task.heads, ...(patch.links ? { movedLinks: {}, chosenLinks: pickedLinks(change) } : {}), resolve: Object.keys(change.conflicts || {}).length > 0, onPending: change.onPending,
       beforeWrite: () => {
         plugin.assertActor(actor);
         const now = storedTask(api, change.id);

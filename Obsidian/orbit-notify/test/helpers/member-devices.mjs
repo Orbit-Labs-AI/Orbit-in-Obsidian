@@ -191,6 +191,7 @@ function createDevice({ team, login, name, members = TEAM, api: more = {}, plugi
     get plugin() { return plugin; },
     get app() { return app; },
     get window() { return dom.window; },
+    source: path => sandbox.source(path),
     async start({ identity = IDENTITY_STEPS } = {}) {
       dom = createDom({ clock });
       dom.window.Notification = Notification;

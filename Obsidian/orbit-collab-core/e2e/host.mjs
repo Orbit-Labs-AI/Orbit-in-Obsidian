@@ -61,8 +61,18 @@ const TRASH_MAIN = `(() => {
   globalThis.__orbitE2eTrash = true;
   return true;
 })()`;
+const LINKS_MAIN = `(() => {
+  if (globalThis.__orbitE2eLinks) return true;
+  const { shell } = process.mainModule.require('electron');
+  const opened = globalThis.__orbitE2eLinks = [];
+  shell.openExternal = async url => { opened.push(String(url)); };
+  shell.openPath = async target => { opened.push(String(target)); return ''; };
+  shell.showItemInFolder = target => { opened.push(String(target)); };
+  return true;
+})()`;
+export const OFFLINE_RULES = 'MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost';
 const inMainProcess = script => `(() => { try { return window.require('@electron/remote').require('vm').runInThisContext(${JSON.stringify(script)}) === true; } catch { return false; } })()`;
-const PREPARE = [...(VISIBLE ? [] : [inMainProcess(VEIL_MAIN)]), inMainProcess(TRASH_MAIN)];
+const PREPARE = [...(VISIBLE ? [] : [inMainProcess(VEIL_MAIN)]), inMainProcess(TRASH_MAIN), inMainProcess(LINKS_MAIN)];
 
 const STUB = `(() => {
   if (window.__e2eStub) return;
@@ -229,7 +239,7 @@ export class Host {
     if ((await profileProcesses(userdata)).length) throw new Error(`An instance with ${userdata} is already running.`);
     await mkdir(home, { recursive: true }); await mkdir(userdata, { recursive: true });
     const args = ['-ApplePersistence', 'NO', '-ApplePersistenceIgnoreState', 'YES', `--user-data-dir=${userdata}`, `--remote-debugging-port=${port}`, '--use-mock-keychain',
-      '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling'];
+      '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling', `--host-resolver-rules=${OFFLINE_RULES}`];
     live.add(this);
     this.pid = 0;
     this.lastLaunch = { launchedAt: Date.now(), earlyAttach, late: null };

@@ -54,6 +54,7 @@ async function device(t) {
       return [...host.modals].at(-1);
     },
     async type(input, text) { input.value = ""; await dom.user.click(input); await dom.user.type(text); },
+    becomes(login) { actor = login; },
   };
 }
 
@@ -106,6 +107,21 @@ describe("a dialog of Orbit Identity while the Git account changes", () => {
     await d.type(fieldOf(modal, field), "Private words");
     await changeAccountWhile(d, waitsFor(d), () => save(modal));
     assert.deepEqual(d.saved, []);
+    await d.signIn("alice");
+    assert.match(modal.errorEl.textContent, /identity .*changed/);
+    save(modal);
+    await d.clock.advance(1000);
+    assert.deepEqual(d.saved, [saved]);
+  });
+
+  for (const [name, { open, field, save, saved }] of Object.entries(DIALOGS)) it(`${name} saves in nobody else's name while the next account is not announced yet`, async t => {
+    const d = await device(t), modal = await d.open(open);
+    await d.type(fieldOf(modal, field), "Private words");
+    d.becomes("bob");
+    save(modal);
+    await d.clock.advance(1000);
+    assert.deepEqual(d.saved, []);
+    assert.equal(modal.closed, false);
     await d.signIn("alice");
     assert.match(modal.errorEl.textContent, /identity .*changed/);
     save(modal);

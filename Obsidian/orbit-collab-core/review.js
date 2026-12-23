@@ -10,6 +10,7 @@ const props = require("./properties");
 let _gitHist = null;
 const gitHist = () => (_gitHist ||= require("./git-history"));
 const { t } = require("../orbit-core/runtime/i18n");
+const { isIndexComplete } = require("../orbit-core/runtime/metadata-index");
 const { ACCOUNT_CHANGED, isReviewDecision } = require("../orbit-core/collab/core-constants");
 const {
   reviewState, reviewersOf, legacyReview, legacyPatch, readCallout, reviewRequester, missingReviewer, replay,
@@ -49,7 +50,7 @@ class ReviewService {
     Object.assign(this, {
       plugin, app: plugin.app, queues: new Map(), written: new WeakMap(), pages: null,
       repairs: new Map(), tried: new WeakMap(), departures: new Map(), reading: new Set(),
-      watching: false, indexComplete: false, callouts: new Map(), hooks: new Map(), unread: new Map(), warming: null, disposed: false,
+      watching: false, callouts: new Map(), hooks: new Map(), unread: new Map(), warming: null, disposed: false,
     });
   }
   dispose() {
@@ -70,7 +71,6 @@ class ReviewService {
     const cache = this.app.metadataCache, vault = this.app.vault;
     if (typeof this.plugin.registerEvent !== "function" || typeof cache?.on !== "function" || typeof vault?.on !== "function") return false;
     this.plugin.registerEvent(cache.on("changed", (file, data) => this.indexed(file, data)));
-    this.plugin.registerEvent(cache.on("resolved", () => { if (!this.indexComplete) { this.indexComplete = true; this.pages = null; } }));
     this.plugin.registerEvent(vault.on("delete", file => { this.written.delete(file); this.pages?.delete(file); this.dropCallout(file?.path); }));
     this.plugin.registerEvent(vault.on("rename", (file, oldPath) => { this.dropCallout(oldPath); this.dropCallout(file?.path); }));
     this.watching = true;
@@ -111,7 +111,7 @@ class ReviewService {
   pageFiles() {
     if (!this.pages) {
       const files = this.app.vault.getMarkdownFiles().filter(f => isReviewCandidate(this.frontmatterOf(f)));
-      if (!this.watch() || !this.indexComplete) { this.warm(files); return files; }
+      if (!this.watch() || !isIndexComplete(this.app)) { this.warm(files); return files; }
       this.pages = new Set(files);
     }
     const files = [...this.pages].filter(f => f.extension === "md" && this.app.vault.getAbstractFileByPath(f.path) === f);
@@ -395,7 +395,7 @@ class ReviewService {
     if (!info.next.includes(to)) throw refusal(t(VERDICTS.includes(to) ? "Only the page's reviewers can approve, request changes or reopen it." : "You cannot edit this page."), "FORBIDDEN");
     const writeLegacy = legacyReview(parsed.frontmatter);
     this.refusedProperties(file, raw, writeLegacy ? legacyPatch(to, info.round, info.decisionId || newId()) : null);
-    const decision = await this.decisionFor(info, actor, { propose: request, vote: Boolean(CHOICES[to]) }), decisionId = decision.id;
+    const decision = await this.reopened(await this.decisionFor(info, actor, { propose: request, vote: Boolean(CHOICES[to]) }), info, actor), decisionId = decision.id;
     if (CHOICES[to] && this.callouts.get(p)?.decisionId !== decisionId) {
       const restart = Boolean(!info.decisionId && this.callouts.get(p)?.decisionId), standing = replay(decision, this.ballotsOf(decision));
       raw = await this.rewrite(file, fm => { this.signedIn(actor); return reviewAttachment(fm, standing, decisionId, restart); }, raw);
@@ -502,11 +502,7 @@ class ReviewService {
         if (this.file(p) !== file || await this.app.vault.read(file) !== raw) throw new Error(t("This review changed. Review the page again before choosing."));
         this.assertRequest(info, parsed.frontmatter, actor);
       };
-      const decision = await this.decisionFor(info, actor, { propose, beforeWrite });
-      if (propose && info.state === "pending" && replay(decision, this.ballotsOf(decision)).state === "approved") {
-        await beforeWrite();
-        await this.verdict(decision.id, "pending", actor);
-      }
+      const decision = await this.reopened(await this.decisionFor(info, actor, { propose, beforeWrite }), info, actor, beforeWrite);
       if (!existingInfo || decision.id !== info.decisionId || callout?.decisionId !== decision.id) {
         const restart = Boolean(!info.decisionId && callout?.decisionId);
         const nextText = await this.rewrite(file, fm => {
@@ -543,6 +539,12 @@ class ReviewService {
       allowOther: false, eligible: info.reviewers, quorum: 1, closesAt: "", status: "open", outcome: "",
       rationale, taskId: "", priority: "none",
     }, { expectedHeads: [], beforeWrite, notBefore: Math.max(before, vacatedAt(info.path, { moves: api.moves, lifecycle: api.documentLifecycle })) });
+  }
+  async reopened(decision, info, actor, beforeWrite = null) {
+    if (info.state !== "pending" || replay(decision, this.ballotsOf(decision)).state !== "approved") return decision;
+    await beforeWrite?.();
+    await this.verdict(decision.id, "pending", actor);
+    return this.plugin.api.get("decision", decision.id);
   }
   latest(decision) {
     let last;

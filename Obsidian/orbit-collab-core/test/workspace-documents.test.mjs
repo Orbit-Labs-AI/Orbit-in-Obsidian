@@ -4,7 +4,8 @@ import { createRequire } from "node:module";
 
 import { connect, createDevice } from "./helpers/lifecycle-devices.mjs";
 
-const { digest } = createRequire(import.meta.url)("../markdown");
+const require = createRequire(import.meta.url), { digest } = require("../markdown"), { relatedTo } = require("../relevance");
+const { computeReminders } = require("./load.cjs").createSandbox({ Modal: class {} }).source("orbit-collab-core/reminders.js");
 
 const PLAN = "Notes/Plan.md", RENAMED = "Notes/Plan 2027.md", FOLDER = "Collaboration/records/tasks-db";
 const page = (body, properties = "Author: [alice]\nOwner: alice") => `---\n${properties}\n---\n${body}`;
@@ -103,6 +104,40 @@ describe("a page's permission, priority and pinned ID on Board and for agents", 
     await assert.rejects(change(bob, PLAN, { permission: "team" }), /permission/);
     await assert.rejects(change(bob, PLAN, { priority: "low" }), /permission/);
     assert.deepEqual(bob.paths(FOLDER).filter(path => path.includes("/bob--")), []);
+  });
+});
+
+describe("a page that its owner has given to a member and then hands over", () => {
+  const PLANNED = "# Plan\n\n@carol please read this.\n\n- [ ] Check the numbers\n";
+  const mine = (device, login = device.login) => items(device).filter(record => relatedTo(record, login)).map(({ id, nativeKind }) => [id, nativeKind]);
+  const todos = device => computeReminders({ actor: device.login, tasks: device.workspace.list() }).rows.map(({ targetId, reason }) => [targetId, reason]).sort();
+  const handOver = async (device, to) => {
+    await device.documents.taskStoreOf(device.app).ownerChanged(PLAN, device.login, to);
+    await device.vault.process(device.file(PLAN), text => text.replace("Owner: " + device.login, "Owner: " + to));
+    await settled(device);
+  };
+
+  it("stays on that member's lists, waiting for the new owner, and is theirs to edit again once the new owner names them", async t => {
+    const { devices: [maint, alice, dave, bob], exchange } = await team(t, { [PLAN]: page(PLANNED) }, ["maint", "alice", "dave", "bob"], { admins: ["maint"], members: ["maint", "alice", "dave", "bob", "carol"].map(id => ({ id, label: id })) });
+    await change(maint, PLAN, { permission: "participants" });
+    await exchange();
+    await change(alice, PLAN, { assignees: ["bob"] });
+    await exchange();
+    const list = mine(bob), told = todos(bob), ids = items(bob).map(({ id }) => id);
+    assert.deepEqual(list.map(([, kind]) => kind), ["mention", "todo"]);
+    await handOver(alice, "dave");
+    await exchange();
+    for (const device of [alice, dave, bob]) {
+      assert.deepEqual([mine(device, "bob"), items(device).map(({ id }) => id)], [list, ids], device.login);
+      assert.deepEqual(items(device).map(({ assignees, waiting }) => [assignees.includes("bob"), waiting]), [[false, ["bob"]], [false, ["bob"]]]);
+    }
+    assert.deepEqual(todos(bob), told);
+    const todo = items(bob).find(record => record.nativeKind === "todo");
+    await assert.rejects(bob.workspace.toggleTask(todo.id, todo.heads), /permission/);
+    await change(dave, PLAN, { assignees: ["bob"] });
+    await exchange();
+    assert.deepEqual([mine(bob), items(bob).filter(record => record.waiting)], [list, []]);
+    await bob.workspace.toggleTask(todo.id, items(bob).find(({ id }) => id === todo.id).heads);
   });
 });
 

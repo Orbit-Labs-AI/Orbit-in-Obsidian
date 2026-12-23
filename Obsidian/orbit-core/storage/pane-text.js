@@ -3,7 +3,16 @@
 const { plain } = require("./note-text");
 
 const isComposing = view => { try { return view?.editor?.cm?.composing === true; } catch { return false; } };
-const inSource = view => typeof view.getMode !== "function" || view.getMode() === "source";
+const holdsNothing = view => !view.saving && !view.dirty && plain(view.getViewData()) === plain(view.lastSavedData);
+const leftBehind = new WeakMap();
+
+function boxAround(text, at) {
+  for (let from = Math.max(0, at - 3); from < at; from++) {
+    const [box = ""] = /^\[[^\]\n]\] ?/.exec(text.slice(from, from + 4)) || [];
+    if (from + box.length > at) return { before: at - from, after: from + box.length - at };
+  }
+  return { before: 0, after: 0 };
+}
 
 function smallestChange(a, b) {
   let s = 0, ea = a.length, eb = b.length;
@@ -12,7 +21,14 @@ function smallestChange(a, b) {
   while (ea > s && eb > s && a.charCodeAt(ea - 1) === b.charCodeAt(eb - 1)) { ea--; eb--; }
   if (s > 0 && hi(a.charCodeAt(s - 1)) && (lo(a.charCodeAt(s)) || lo(b.charCodeAt(s)))) s--;
   if (ea < a.length && lo(a.charCodeAt(ea)) && ((ea > s && hi(a.charCodeAt(ea - 1))) || eb === s || hi(b.charCodeAt(eb - 1)))) { ea++; eb++; }
-  return { from: s, to: ea, insert: b.slice(s, eb) };
+  const before = Math.max(boxAround(a, s).before, boxAround(b, s).before), after = Math.max(boxAround(a, ea).after, boxAround(b, eb).after);
+  return { from: s - before, to: ea + after, insert: b.slice(s - before, eb + after) };
+}
+
+function splitWhereUndoLands({ from, to, insert }, rest, next) {
+  const at = insert.indexOf("\n\n") + 1 || /^[^]*\[[^\]\n]\] /.exec(insert)?.[0].length;
+  if (at) return [{ from, to, insert: insert.slice(0, at) }, ...(at < insert.length ? [{ from: to, to, insert: insert.slice(at) }] : [])];
+  return (insert + rest).endsWith("-->\n") && next === "\n" ? { from, to: to + rest.length, insert: insert + rest } : { from, to, insert };
 }
 
 function minimalChanges(a, b) {
@@ -21,9 +37,11 @@ function minimalChanges(a, b) {
   const al = a.match(/[^\n]*\n|[^\n]+/g) || [], bl = b.match(/[^\n]*\n|[^\n]+/g) || [], starts = new Array(al.length + 1);
   starts[0] = 0;
   for (let i = 0; i < al.length; i++) starts[i + 1] = starts[i] + al[i].length;
-  const changes = diffKeys(al, bl).map(h => {
-    const f = starts[h.a0], sm = smallestChange(a.slice(f, starts[h.a1]), bl.slice(h.b0, h.b1).join(""));
-    return { from: f + sm.from, to: f + sm.to, insert: sm.insert };
+  const changes = diffKeys(al, bl).flatMap(h => {
+    const f = starts[h.a0], end = starts[h.a1], next = al[h.a1] || "";
+    if (h.b0 === h.b1 && f > 0 && next.trim()) return { from: f - 1, to: end - 1, insert: "" };
+    const sm = smallestChange(a.slice(f, end), bl.slice(h.b0, h.b1).join("")), change = { from: f + sm.from, to: f + sm.to, insert: sm.insert };
+    return a.slice(change.from, change.to).includes("\n") ? splitWhereUndoLands(change, a.slice(change.to, end), next) : change;
   });
   return changes.length ? changes : [smallestChange(a, b)];
 }
@@ -48,10 +66,33 @@ function changeEditor({ editor }, text) {
   });
 }
 
+function withNews(held, shown, text) {
+  if (held === shown) return text;
+  let ahead = 0;
+  const own = minimalChanges(held, shown).map(({ from, to, insert }) => {
+    const start = from + ahead;
+    ahead += insert.length - (to - from);
+    return { start, end: start + insert.length, ahead };
+  });
+  const news = minimalChanges(shown, text);
+  if (news.some(({ from, to }) => own.some(({ start, end }) => from < end && to > start))) return text;
+  return news.reduceRight((out, { from, to, insert }) => {
+    const by = own.filter(({ end }) => end <= from).at(-1)?.ahead || 0;
+    return out.slice(0, from - by) + insert + out.slice(to - by);
+  }, held);
+}
+
+function bringIntoEditor(view, shown, text) {
+  const isOwn = !holdsNothing(view) || leftBehind.get(view) === shown, next = isOwn ? withNews(view.editor.getValue(), shown, text) : text;
+  changeEditor(view, next);
+  if (next === text) leftBehind.delete(view); else leftBehind.set(view, text);
+}
+
 function showText(view, text) {
-  if (plain(view.getViewData()) === text) return true;
-  if (isComposing(view)) return false;
-  if (inSource(view) && typeof view.editor?.getValue === "function") { try { changeEditor(view, text); } catch {} }
+  const shown = plain(view.getViewData());
+  if (isComposing(view)) return shown === text;
+  if (typeof view.editor?.getValue === "function") { try { bringIntoEditor(view, shown, text); } catch {} }
+  if (shown === text) return true;
   view.data = text;
   try { view.setViewData(text, false); } catch {}
   if (plain(view.getViewData()) === text) return true;
@@ -59,4 +100,4 @@ function showText(view, text) {
   return false;
 }
 
-module.exports = { showText, isComposing };
+module.exports = { showText, isComposing, holdsNothing };

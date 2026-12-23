@@ -37,6 +37,37 @@ test("a finished task stays where it is while a note or an exported canvas links
   assert.deepEqual([f.titles(TASK_PAGE), f.titles(periodPage("2026 Q2"))], [["Task 1", "Task 2"], ["Task 3"]]);
 });
 
+const linkTo = n => `See [[任务与待办#^orbit-${taskId(n)}|a finished one]].\n`;
+const finished = (...ids) => ({ [TASK_PAGE]: ids.map(id => ({ id, status: "done", at: "2026-06-01T00:00:00Z" })) });
+
+test("no finished task leaves the page before Obsidian has read the links of every note, and then the look is made up for", async t => {
+  const f = await taskPages(t, { now: "2026-12-23T00:00:00Z", metadataDelay: 60000, pages: finished(1, 2), files: { "Notes/plan.md": linkTo(1) } }), files = filesOf(f);
+  for (let look = 0; look < 2; look++) {
+    const { skipped, rolled } = await files.tidyTaskFiles();
+    assert.deepEqual([skipped, rolled, f.titles(TASK_PAGE)], ["links-unread", 0, ["Task 1", "Task 2"]]);
+    f.service.app.metadataCache.trigger("resolved");
+  }
+  await f.clock.advance(65000);
+  assert.deepEqual([f.titles(TASK_PAGE), f.titles(periodPage("2026 Q2"))], [["Task 1"], ["Task 2"]]);
+});
+
+test("a note that arrives while finished tasks are about to move is read first", async t => {
+  const f = await taskPages(t, { now: "2026-12-23T00:00:00Z", metadataDelay: 1000, pages: finished(1, 2), files: { "Notes/other.md": "Nothing.\n" } }), { service, vault } = f, { scan } = service;
+  await f.clock.advance(1000);
+  service.scan = async () => { service.scan = scan; await vault.create("Notes/plan.md", linkTo(1)); return scan(); };
+  const { skipped, rolled } = await filesOf(f).tidyTaskFiles();
+  assert.deepEqual([skipped, rolled, f.titles(TASK_PAGE)], ["links-unread", 0, ["Task 1", "Task 2"]]);
+  await f.clock.advance(5000);
+  assert.deepEqual([f.titles(TASK_PAGE), f.titles(periodPage("2026 Q2"))], [["Task 1"], ["Task 2"]]);
+});
+
+test("an exported canvas that cannot be read keeps the finished tasks and does not use up the day", async t => {
+  const canvas = "Collaboration/records/canvases/plan.canvas", f = await taskPages(t, { now: "2026-12-23T00:00:00Z", pages: finished(1), files: { [canvas]: "{" } }), files = filesOf(f);
+  assert.deepEqual([(await files.tidyTaskFiles()).skipped, files.repairTimer], ["links-unread", null]);
+  f.disk.outside.write(canvas, JSON.stringify({ nodes: [], edges: [] }));
+  assert.equal((await files.tidyTaskFiles()).rolled, 1);
+});
+
 test("the day of the last look survives a restart", async t => {
   const f = await taskPages(t, { now: "2026-12-31T15:59:00Z", pages: { [TASK_PAGE]: [{ id: 1, status: "done", at: "2026-06-01T00:00:00Z" }] } });
   assert.equal((await filesOf(f).tidyTaskFiles()).rolled, 1);

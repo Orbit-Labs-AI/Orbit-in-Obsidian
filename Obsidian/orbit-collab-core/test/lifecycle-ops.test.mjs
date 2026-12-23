@@ -175,6 +175,7 @@ describe("restoring, and records without evidence", () => {
     }), state, [{ target: "Dir/a.md", error: "EBUSY" }]);
     await device.service.writeOp(legacy(12, "planned"));
     await device.service.writeOp(legacy(13, "partial"));
+    device.storage.clear();
     await device.restart();
     assert.deepEqual(device.operations(), ["delete:rolled-back", "delete:partial"]);
     assert.match(device.notices.join(), /An earlier Orbit recorded this delete without what the files held/);

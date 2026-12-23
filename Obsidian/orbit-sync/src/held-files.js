@@ -11,6 +11,7 @@ const { mergeFile } = require("./merge");
 const { nextStep, standsAt } = require("./held-config");
 const { pluginActive } = require("./plugin-active");
 const { keptFolder, KEPT_DIR } = require("./protection");
+const { flushFile } = require("../../orbit-core/storage/vault-paths");
 
 const SCRATCH = "orbit-sync-write-", NOTHING = Buffer.alloc(0), EMPTY_BLOB = trust.gitBlobOid(NOTHING);
 const TRIES_PER_SESSION = 3, SELF_WRITE_MS = 3000;
@@ -89,11 +90,11 @@ class HeldFiles {
     return { disk, atHead: disk === head || (Boolean(head) && digest?.lf === head), link: digest?.link === true };
   }
   async writeFile(p, bytes, expected) {
-    const root = this.git?.cwd, engine = this.plugin.engine, gitDir = root && await engine?.locate?.();
+    const root = this.git?.cwd, engine = this.plugin.engine, gitDir = root && await Promise.resolve(engine?.locate?.()).catch(() => false);
     const written = new Map([[p, bytes === null ? "" : trust.gitBlobOid(bytes)]]);
     this.config.memo.disk.delete(p);
     const changed = () => { engine?.markDirty?.(); return false; };
-    if (!root) {
+    if (!root || gitDir === false) {
       const was = await this.config._readBytes(p);
       if (expected !== undefined && expected !== (was ? trust.gitBlobOid(was) : "")) return changed();
       if (bytes) await this.config._writeBytes(p, bytes);
@@ -110,6 +111,7 @@ class HeldFiles {
           const mode = link ? 0o644 : await fs.stat(target).then(s => s.mode & 0o777, () => 0o644);
           await fs.mkdir(folder, { recursive: true });
           await fs.writeFile(scratch, bytes, { mode });
+          await flushFile(fs, scratch);
         }
         const was = link ? Buffer.from(await fs.readlink(target)) : await fs.readFile(target).catch(e => { if (e.code !== "ENOENT") throw e; return null; });
         if (expected !== undefined && expected !== (was ? trust.gitBlobOid(was) : "")) return changed();
@@ -171,7 +173,7 @@ class HeldFiles {
     if (res.trusted || res.deleted || (res.untracked && listed)) return { passes: true };
     const stranger = this.config.rosterKnown() && !this.config.trustedMaintainers().includes(login.toLowerCase()), why = [trust.OTHER_MAINTAINERS, trust.UNSIGNED].find(reason => reason === res.reason);
     return {
-      reason: listed ? "untrusted" : "manifest", sha: res.sha || "", login, why,
+      reason: listed ? "untrusted" : "manifest", sha: res.sha || "", login, why, apart: res.apart,
       publish: listed && Boolean(res.sha) && stranger && why !== trust.OTHER_MAINTAINERS && (this.publishes.get(p) || 0) < TRIES_PER_SESSION,
     };
   }
@@ -198,11 +200,11 @@ class HeldFiles {
     const entry = want === null
       ? { head, disk: build && had === "" ? had : await this.keepBlob(p, { disk, link }, head), reason: verdict.reason, found: true }
       : { head, disk: want, reason: verdict.reason };
-    return { path: p, entry, expected: disk, write: want !== null && want !== disk, login: verdict.login || "", sha: verdict.sha, why: verdict.why };
+    return { path: p, entry, expected: disk, write: want !== null && want !== disk, login: verdict.login || "", sha: verdict.sha, why: verdict.why, apart: verdict.apart };
   }
 
   toldKey(p, entry) { return entry.reason === "load-failed" ? `reload-${this.buildOf(p)}` : `${entry.reason === "unverified" ? "unverified" : "untrusted"}-${p}`; }
-  tellHeld(p, entry, { login = "", sha = "", why = "", quiet = false } = {}) {
+  tellHeld(p, entry, { login = "", sha = "", why = "", apart, quiet = false } = {}) {
     const id = this.buildOf(p), key = this.toldKey(p, entry);
     const text = {
       untrusted: () => (this.refusedBuild(p, entry)
@@ -219,9 +221,10 @@ class HeldFiles {
       "load-failed": () => t("{plugin} could not load its update; its previous build runs until the next update arrives.", { plugin: id }),
     }[entry.reason]?.();
     if (!text) return;
+    const said = text + this.config.whatContradicts(p, apart);
     this.clearTold(p, key);
-    this.problems.set(key, text);
-    if (!quiet && ["untrusted", "manifest"].includes(entry.reason)) this.config._notice(entry.reason === "manifest" ? `manifest:${id}` : `untrusted:${p}:${login}`, text);
+    this.problems.set(key, said);
+    if (!quiet && ["untrusted", "manifest"].includes(entry.reason)) this.config._notice(entry.reason === "manifest" ? `manifest:${id}` : `untrusted:${p}:${login}`, said);
   }
   clearTold(p, but = "") { for (const key of [`untrusted-${p}`, `unverified-${p}`, `held-${p}`]) if (key !== but) this.problems.delete(key); }
 
@@ -229,8 +232,8 @@ class HeldFiles {
     if (!plans.length) return false;
     let ok = true;
     await this.held.put(plans.map(({ path, entry }) => [path, entry]));
-    for (const { path, entry, write, login, sha, why, expected } of plans) {
-      if (!write || await this.putHeld(path, entry, expected)) this.tellHeld(path, entry, { login, sha, why, quiet });
+    for (const { path, entry, write, login, sha, why, apart, expected } of plans) {
+      if (!write || await this.putHeld(path, entry, expected)) this.tellHeld(path, entry, { login, sha, why, apart, quiet });
       else ok = false;
       if (entry.reason !== "waiting") this.config._log("warn", "sync.config-held", { path, reason: entry.reason, found: Boolean(entry.found), ...(why ? { why } : {}) });
     }
@@ -292,7 +295,7 @@ class HeldFiles {
         .catch(() => ({ path: p, entry: { head, disk: state.disk, reason: "unverified", found: true }, write: false }));
       if (!plan) { taken.push(p); continue; }
       plans.push(plan);
-      if (id && plan.write && plan.entry.disk && !ran.includes(plan.entry.disk) && this.runs(id)) switched.add(id);
+      if (id && plan.write && plan.entry.disk && (!this.heldSettled || !ran.includes(plan.entry.disk)) && this.runs(id)) switched.add(id);
       again ||= plan.entry.reason === "unverified" || (own === true && verdict.publish === true);
     }
     const applied = [...taken, ...plans.filter(i => i.entry.reason === "waiting").map(i => i.path)];
@@ -367,7 +370,7 @@ class HeldFiles {
         const entry = this.held.get(p), head = heads.get(p), id = this.buildOf(p), state = await this.diskState(p, head);
         if (p === this.config.appearancePath && this.config.keepsAppearance && !state.atHead && state.disk !== entry.disk && await this.config.captureAppearance()) state.disk = entry.disk;
         const verdict = standsAt(entry, head, app) ? null : await this.judgeHead(p, context);
-        const step = nextStep(entry, { head, ...state, own, build: Boolean(id), app, verdict }), said = { login: verdict?.login, sha: verdict?.sha, why: verdict?.why, quiet: true };
+        const step = nextStep(entry, { head, ...state, own, build: Boolean(id), app, verdict }), said = { login: verdict?.login, sha: verdict?.sha, why: verdict?.why, apart: verdict?.apart, quiet: true };
         if (step === "accept") {
           if (id === this.selfId && !entry.found && entry.disk !== head) waiting.push([p, { head, disk: entry.disk, reason: "waiting" }]);
           else wanted.push(p);
@@ -573,6 +576,14 @@ class HeldFiles {
       const next = head ? await this.blobBytes(head) : null, previous = disk ? await this.blobBytes(disk) : null;
       prepared.push({ p, head, disk, next, previous, switched: state.atHead });
     }
+    const main = prepared.find(({ p }) => p.endsWith("/main.js"))?.next, left = main ? await this.plugin.engine?.unknownTo?.(main) || [] : [];
+    if (left.length) {
+      this.problems.set("own-build-waits", t(
+        "Orbit Sync goes back to an earlier build once these files of the team are on this device: {paths}. Another program may have them open; close them there. Your files are safe.",
+        { paths: left.slice(0, 5).join(", ") },
+      ));
+      return false;
+    }
     for (const { p, disk } of prepared) this.held.remember(p, disk);
     if (this.held.unsaved) await this.held.save();
     try {
@@ -593,6 +604,7 @@ class HeldFiles {
   }
   async takeOwnUpdate() {
     await this.config.ensureState();
+    this.problems.delete("own-build-waits");
     if (!this.waitingFiles().length) return true;
     try { return await this.underLock(() => this.switchOwnBuild()); }
     catch (e) {

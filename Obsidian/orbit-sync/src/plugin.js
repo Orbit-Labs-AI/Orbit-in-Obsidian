@@ -872,6 +872,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         notes: this.notes,
         removals: require("../../orbit-core/collab/store-removals").storeRemovals(this.app),
         onEmptied: ({ count }) => new Notice(t("{count} files came back empty or filled with zeros, as after a power cut in the middle of a save. The team keeps their text; decide in the sync status whether to restore them.", { count }), 15000),
+        onSetAside: moved => this.tellSetAside(moved),
         onDeletionsHeld: ({ count, records }) => new Notice(records
           ? t("{count} file(s) are missing on this device, {records} of them shared records of Orbit (comments, decisions, tasks) that Orbit did not remove. Nothing was deleted for the team. Restore them in the sync status, or confirm there that they were deleted on purpose.", { count, records })
           : t("{count} files were deleted on this device at once. They are not deleted for the team until you confirm in the sync status.", { count }), 15000),
@@ -910,6 +911,12 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         hot: () => (this._presence ? this._presence.hot(this.app.workspace.getActiveFile?.()?.path || "", Date.now()) : false),
       },
     }));
+  }
+  tellSetAside(moved) {
+    const [{ path, copy }] = moved, [note, name] = [path, copy].map(p => p.split("/").pop().replace(/\.md$/i, "")), count = moved.length;
+    new Notice(count > 1
+      ? t("The team's versions of {count} files took their place here. Yours are safe beside them, with “conflict” in their names.", { count })
+      : t("The team's version of “{note}” took its place here. What you had there is safe beside it, in “{name}”.", { note, name }), 15000);
   }
   tellKept(path, folder = t("File recovery")) {
     const note = path.split("/").pop().replace(/\.md$/i, "");
@@ -1011,7 +1018,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   announcePulling(d = {}) { this.announce("orbit-sync:pulling", { before: d.before || "", target: d.target || "", ...listsOf(d) }); }
   announcePulled(d = {}) {
     const lists = listsOf(d), before = typeof d.before === "string" ? d.before : "", after = typeof d.after === "string" ? d.after : "";
-    this.announce("orbit-sync:pulled", { changed: pathList(d.changed) || [], before, after, ...lists, at: Number.isFinite(d.at) ? d.at : Date.now() });
+    this.announce("orbit-sync:pulled", { changed: pathList(d.changed) || [], before, after, ...lists, unfinished: d.unfinished === true, at: Number.isFinite(d.at) ? d.at : Date.now() });
     if (d.failed !== true && after && after !== before) this.publish("git.head", { before, after, ...lists, own: false });
   }
   announceCommit(staged, d = {}) {
@@ -1178,7 +1185,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   }
   renderConflictInto(container, record, { compact = false, onDone, onOpen, onOpenCopy } = {}) {
     return require("./conflicts").renderConflictCard(container, record, {
-      compact, viewer: this.selfLogin(), refusal: () => this.store.whyNot(record), titleOf: id => this.store.titleOf(id),
+      compact, viewer: this.selfLogin(), path: this.store.placeOf(record) || record.path, refusal: () => this.store.whyNot(record), titleOf: id => this.store.titleOf(id),
       onResolve: c => this.resolveConflict(record.id, c), onDone,
       onOpenCopy: onOpenCopy || (() => this.revealConflict(record, { copy: true })),
       onOpen: onOpen || (opts => this.revealConflict(record, opts)),
@@ -1500,9 +1507,10 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   async openPath(p) { if (this.app.vault.getAbstractFileByPath(p)) await this.app.workspace.openLinkText(p, "", false); }
   async revealConflict(rec, { copy = false } = {}) {
     if (copy && rec.copyPath) { await this.openPath(rec.copyPath); return { ok: true }; }
-    if (rec.kind !== "text" && rec.kind !== "frontmatter") { await this.openPath(rec.kind === "moved" ? rec.copyPath : rec.path); return { ok: true }; }
+    const path = this.store.placeOf(rec) || rec.path;
+    if (rec.kind !== "text" && rec.kind !== "frontmatter") { await this.openPath(rec.kind === "moved" ? rec.copyPath : path); return { ok: true }; }
     return require("../../orbit-collab-core/reveal").revealInNote(this.app, {
-      path: rec.path, line: rec.line, from: rec.from, to: rec.to, quote: rec.quote,
+      path, line: rec.line, from: rec.from, to: rec.to, quote: rec.quote,
     });
   }
   async openConflict(id) {

@@ -32,7 +32,7 @@ The item at the bottom of the window shows the time of the last sync. A number b
 - What you write leaves your device about 5 seconds after you stop typing: Obsidian saves it first, then sync waits a moment for more. If you go on writing, it leaves about every 15 seconds. Comments and votes leave at once.
 - While the others work in Obsidian, their devices look for changes every 10 seconds, and every 5 seconds while somebody is editing. In the background they look once a minute, after a long time only every 5 minutes, and at once when somebody comes back to the window.
 - **Sync now** does both at once: it sends and fetches.
-- What has not gone out when you quit Obsidian goes out at the next start. A sync that was cut off is finished then, and no page is left half written.
+- What has not gone out when you quit Obsidian goes out at the next start. A sync that was cut off is finished then, no page is left half written, and your plugins and settings are complete.
 
 ## Two people in one note
 
@@ -48,7 +48,7 @@ If you both changed the same words, one text stays in the note and a card keeps 
 | **Use @{login}'s** | The text of the other person |
 | **Keep both** | Both, one below the other |
 
-- The card is the same for everybody. When one person has chosen, it is gone for all. Only people who may edit the note can choose.
+- The card is the same for everybody. When one person has chosen, it is gone for all. Only people who may edit the note can choose. When the note is renamed or moved, the card goes along.
 - If somebody has changed the passage since, no button overwrites it. Open the note, put it right by hand, then choose the text that stands in the note.
 - Between two devices of your own, the card offers **Keep current** and **Use the other device's**.
 - Pictures, PDFs and drawings cannot be joined. Both versions stay, one of them as a copy with “conflict” and the date in its name, and the card asks which one you keep.
@@ -65,14 +65,15 @@ The status lists them under **Not synced**, with the reason. Everything else syn
 | **name has characters Windows does not allow**, **name ends with a dot or space**, **name is reserved on Windows** | Choose another name. Windows cannot store a file with this one |
 | **name differs from another file only in letter case** | Choose another name. Mac and Windows take the two for one file |
 | **larger than 50 MB**, **executable program** | Keep the file outside the vault and put a link into your note |
+| **in a folder that is a link on this device; the team keeps it** | Connect the disk on which the folder lies. If the files still stay, put a real folder in the place of the link |
 | **a Git repository of its own** | Sync this folder with its own repository |
 | **new top-level entry; only the maintainers add these**, **inside a new hidden folder** | Move the file into a folder of the team, or ask a maintainer |
 | **renamed to a name that is not synced** | The others keep the page under this old name. Give the page a name, or a place, that syncs |
 | **inside the private folder** | Nothing. What lies in the folder `私有` at the top of the vault never leaves your device |
 
-If another program has a file open, such as a Word document, that file waits. It syncs by itself when you close it there.
+If another program has a file open, such as a Word document, that file waits. It syncs by itself when you close it there. A file that your virus scanner removes waits too, and the rest syncs as usual.
 
-**Set aside as copies** lists files of yours that did not sync and stood where the team has now put a file. Yours is still there, with “conflict” in its name.
+**Set aside as copies** lists files of yours that did not sync and stood where the team has now put a file. Yours is still there, with “conflict” in its name, and a notice tells you.
 
 **Not synced: no permission** lists files that only others may change. Your version stays on your device. **Ask to edit** sends the owner a task, and **Discard my change** brings the team's version back. If you get the right, your version goes out by itself.
 
@@ -85,11 +86,11 @@ If more than 100 files vanish from your device at once, or even one shared recor
 - **Restore the files** brings them back. If one cannot be written just now, it follows by itself, and nobody loses it meanwhile.
 - **Confirm deletion** deletes them for everybody. Never choose it for shared records, unless somebody deleted them on purpose.
 
-What Orbit removes itself, such as an old notice or a settled conflict, goes to the others without a question.
+What Orbit removes itself, such as an old notice or a settled conflict, goes to the others without a question. So does a page that you move or rename, except a task page that leaves its folder.
 
 ## Files that came back empty
 
-**Emptied files waiting for you** lists files that were empty or full of zeros after a start, as after a power cut. The others still have the text. **Restore the file** brings it back. **Publish as it is** sends the file as it is now.
+**Emptied files waiting for you** lists files that were empty or full of zeros after a start, as after a power cut. The others still have the text. **Restore the file** brings it back. **Publish as it is** sends the file as it is now. If you write in such a file and somebody else changes it before you have decided, their version takes its place. Yours stays beside it, with “conflict” in its name.
 
 ## Pause
 

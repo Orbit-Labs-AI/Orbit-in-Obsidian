@@ -106,6 +106,21 @@ describe("the adapter that plugins reach as app.vault.adapter (read in app.js of
     await assert.rejects(on(adapter.read("../outside.md")), /outside the vault/);
   });
 
+  it("lets a plugin that wraps reconcileDeletion keep hidden items in the list, also when another program writes them", async t => {
+    const { adapter, disk, events, on, clock } = await watched(t, { ".claude/notes.md": "text", ".env": "x" });
+    const { reconcileDeletion } = adapter;
+    adapter.reconcileDeletion = function (real, path, ...rest) {
+      return path.startsWith(".claude") ? this.reconcileFileInternal(real, path) : reconcileDeletion.call(this, real, path, ...rest);
+    };
+    for (const path of [".claude", ".env"]) await on(adapter.queue(() => adapter.reconcileInternalFile(path)));
+    disk.outside.write(".claude/later.md", "more");
+    await clock.advance(200);
+    assert.deepEqual(events.splice(0), ["folder-created .claude", "file-created .claude/notes.md", "file-created .claude/later.md"]);
+    await on(adapter.queue(() => reconcileDeletion.call(adapter, adapter.getRealPath(".claude"), ".claude", true)));
+    assert.deepEqual(events.sort(), ["file-removed .claude/later.md", "file-removed .claude/notes.md", "folder-removed .claude"]);
+    assert.deepEqual(await adapter.fsPromises.readdir(adapter.getFullPath(".claude")), ["later.md", "notes.md"]);
+  });
+
   it("gives paths back in composed form with plain spaces and forward slashes", () => {
     assert.equal(normalizePath("/Notes//cafe\u0301\u00a0au lait\\a.md/"), "Notes/café au lait/a.md");
     assert.equal(normalizePath(""), "/");

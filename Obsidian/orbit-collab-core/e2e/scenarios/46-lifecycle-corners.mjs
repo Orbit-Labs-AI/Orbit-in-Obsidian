@@ -129,11 +129,10 @@ export default {
       await until(() => has(maint, REUSE), 20, 500);
       await settle(maint);
       ctx.check('the newcomer at the old path is another document: the archived task stays archived', (await stateOf(maint, 'task', id)) === 'archived', await stateOf(maint, 'task', id));
-      const refused = await restore(maint, REUSE);
-      ctx.check('restoring refuses while the path is taken, and says so', !refused.ok && /taken by another document|已被另一篇文档占用/.test(refused.error), refused.ok ? 'restored' : refused.error);
-      await maint.eval(async (from, to) => { await window.app.fileManager.renameFile(window.app.vault.getAbstractFileByPath(from), to); return true; }, REUSE, REUSE_AWAY);
-      const back = await restore(maint, REUSE);
-      ctx.check('once the newcomer moves away, the archived page returns to its path and its task is active', back.ok && await has(maint, REUSE) && await has(maint, REUSE_AWAY) && (await stateOf(maint, 'task', id)) === 'active', back.ok ? await stateOf(maint, 'task', id) : back.error);
+      const back = await restore(maint, REUSE), beside = REUSE.replace(/\.md$/, ' 2.md');
+      const texts = await maint.eval(paths => Promise.all(paths.map(path => { const file = window.app.vault.getAbstractFileByPath(path); return file ? window.app.vault.read(file) : null; })), [REUSE, beside]);
+      ctx.check('restoring while the path is taken puts the archived page beside the newcomer, which keeps its name and its text', back.ok && Boolean(texts[0]?.includes('另一篇。')) && Boolean(texts[1]) && !texts[1].includes('另一篇。'), back.ok ? texts.map(text => text?.slice(-40) ?? null) : back.error);
+      ctx.check('and its task is active again', (await stateOf(maint, 'task', id)) === 'active', await stateOf(maint, 'task', id));
     });
 
     await ctx.step('a vote on one page whose task sits under a parent with subtasks on two other pages', async () => {

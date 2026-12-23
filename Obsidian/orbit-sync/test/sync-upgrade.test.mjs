@@ -520,10 +520,16 @@ test("V3-09 & @w2-explorer: a pull tells the open notes which of them it moves o
     s.git(s.maint, "push", "-q", "origin", "collab");
 
     const events = [], heads = [], told = [];
+    let isTyped = false;
     const notes = {
       composing: () => [], paths: () => ["notes/old.md", "notes/keep.md", "README.md"],
       expect: moves => { told.push([...moves].sort(), fs.existsSync(path.join(s.bob, "notes/old.md"))); },
-      settle: async () => { s.write(s.bob, "notes/keep.md", "original bob unsaved\n"); return [{ path: "notes/old.md", to: "notes/renamed.md" }, { path: "notes/keep.md" }]; },
+      settle: async () => {
+        if (!told.length) return [];
+        if (!isTyped) s.write(s.bob, "notes/keep.md", "original bob unsaved\n");
+        isTyped = true;
+        return [{ path: "notes/old.md", to: "notes/renamed.md" }, { path: "notes/keep.md", deleted: true }];
+      },
     };
     const pluginHost = Object.assign(Object.create(SyncPlugin.prototype), {
       app: { workspace: { trigger: (name, payload) => events.push({ name, payload }) } },

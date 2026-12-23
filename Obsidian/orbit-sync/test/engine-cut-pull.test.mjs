@@ -115,6 +115,46 @@ describe("a pull that is cut off", () => {
     });
   }
 
+  for (const [what, stops] of [["Windows refuses to replace Git's index", async (team, bob) => { bob.faults.fail("rename", { path: ".git/index", code: "EPERM", times: 4 }); assert.equal((await bob.sync("timer")).state, "error"); }], ["Obsidian ends", (team, bob) => cutOff(team, bob, "with all files in place")]]) {
+    it(`keeps what the member deletes from its pages after they have arrived, when ${what} before the last step`, async t => {
+      const text = "# Plan\n\n- one\n- two\n", grown = `${text}- three, by the colleague\n- four, by the colleague\n`, names = ["team/a.md", "team/b.md", "team/c.md"];
+      const { team, bob } = await together(t, { files: { ...START, ...Object.fromEntries(names.map(name => [name, text])) } });
+      team.lab.push("maint", Object.fromEntries([...names, "team/new.md"].map(name => [name, grown])));
+      await stops(team, bob);
+      const own = { "team/a.md": grown.replace("- four, by the colleague\n", ""), "team/b.md": "# Plan\n", "team/c.md": grown, "team/new.md": "# Plan\n\n- one\n" };
+      for (const [name, wanted] of Object.entries(own)) { assert.equal(bob.text(name), grown, "the page has arrived"); bob.write(name, wanted); }
+      await team.clock.advance(65_000);
+      await team.converged();
+      for (const [name, wanted] of Object.entries(own)) assert.deepEqual([bob.text(name), teamsText(team, name)], [wanted, wanted], name);
+      assert.deepEqual(bob.paths().filter(name => /conflict/.test(name)), []);
+      nothingLeft(bob);
+    });
+  }
+
+  it("keeps what the member deletes from a page that has arrived also when the team changes or deletes that page before the pull is finished", async t => {
+    const text = "# Plan\n\n- one\n- two\n", grown = `${text}- three, by the colleague\n- four, by the colleague\n`, names = ["team/a.md", "team/b.md"];
+    const { team, bob } = await alone(t, { files: { ...START, ...Object.fromEntries(names.map(name => [name, text])) } });
+    team.lab.push("maint", Object.fromEntries(names.map(name => [name, grown])));
+    await cutOff(team, bob, "with all files in place");
+    bob.write("team/a.md", grown.replace("- four, by the colleague\n", ""));
+    bob.write("team/b.md", "# Plan\n\n- one\n");
+    team.lab.push("maint", { "team/a.md": grown.replace("- one\n", "- one, today\n"), "team/b.md": null });
+    await team.converged();
+    const wanted = { "team/a.md": "# Plan\n\n- one, today\n- two\n- three, by the colleague\n", "team/b.md": "# Plan\n\n- one\n" };
+    for (const [name, page] of Object.entries(wanted)) assert.deepEqual([bob.text(name), teamsText(team, name)], [page, page], name);
+    nothingLeft(bob);
+  });
+
+  it("gives a page the team's version when it holds its old version again, as after a discard in a Git panel", async t => {
+    const { team, bob } = await alone(t), change = changeOf(team, 1), old = bob.text("team/a.md");
+    team.lab.push("maint", change);
+    await cutOff(team, bob, "with all files in place");
+    bob.write("team/a.md", old);
+    await bob.sync("startup");
+    followsTeam(team, bob, Object.keys(change), "discarded");
+    assert.deepEqual(commitsBy(team, "bob"), []);
+  });
+
   it("never leaves half a page behind, so a line written into it afterwards costs the team none of its sections", async t => {
     const list = "任务清单：\n- [ ] 列出本周进展和待办\n- [ ] 确认分工和负责人\n- [ ] 发给团队\n", NOTE = "office/计划.md";
     const base = `# 会议纪要\n## 一组\n${list}## 二组\n原来内容\n${list}`, goal = base.replace("原来内容", "团队刚刚批准的内容");
@@ -146,9 +186,13 @@ describe("a pull that is cut off", () => {
     }
   });
 
-  for (const [step, code] of [["git update-index", gitFailure("fatal: out of memory\n")], ["git checkout-index", gitFailure("error: unable to write file team/c.md\n", { code: 1 })], ["writeFile", "ENOSPC"], ["rename", "EIO"], ["git update-ref", gitFailure("fatal: unable to create thread\n")]]) {
-    it(`is finished also when ${step} fails in the same session`, async t => {
-      const { team, bob } = await alone(t), change = changeOf(team, 1);
+  const FAILURES = [
+    ["git update-index", gitFailure("fatal: out of memory\n"), [true, false]], ["git checkout-index", gitFailure("error: unable to write file team/c.md\n", { code: 1 }), [false, false]],
+    ["writeFile", "ENOSPC", [true, false]], ["rename", "EIO", [true, true]], ["git update-ref", gitFailure("fatal: unable to create thread\n"), [true, true]],
+  ];
+  for (const [step, code, end] of FAILURES) {
+    it(`is finished also when ${step} fails in the same session, and is told as unfinished only when files of it are there`, async t => {
+      const ends = [], { team, bob } = await alone(t, { hooks: { pulled: ({ failed, unfinished = false }) => ends.push([failed, unfinished]) } }), change = changeOf(team, 1);
       team.lab.push("maint", change);
       const where = { writeFile: { path: `${RECORD}.tmp` }, rename: { path: /orbit-sync-index-/ } }[step] || {};
       bob.faults.fail(step, { ...where, code: typeof code === "string" ? code : () => code });
@@ -157,8 +201,18 @@ describe("a pull that is cut off", () => {
       await bob.sync("timer");
       followsTeam(team, bob, Object.keys(change), step);
       assert.deepEqual(commitsBy(team, "bob"), []);
+      assert.deepEqual(ends, [end, [false, false]]);
     });
   }
+
+  it("is told as unfinished when its record cannot be read after the failure", async t => {
+    const ends = [], { team, bob } = await alone(t, { hooks: { pulled: ({ failed, unfinished = false }) => ends.push([failed, unfinished]) } });
+    team.lab.push("maint", changeOf(team, 1));
+    bob.faults.before("git update-index", {}, () => { bob.faults.fail("readFile", { path: RECORD, times: 3, code: "EBUSY" }); });
+    bob.faults.fail("git update-index", { code: () => gitFailure("fatal: out of memory\n") });
+    await bob.sync("timer");
+    assert.deepEqual(ends, [[true, true]]);
+  });
 
   it("takes back Git's lock that it left itself, at once and however old it is, and never one of somebody else", async t => {
     const { team, bob } = await alone(t), change = changeOf(team, 1);

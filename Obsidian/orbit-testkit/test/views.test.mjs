@@ -91,15 +91,123 @@ test("switching to Reading view saves Source; setViewData edits the current mode
 });
 
 async function openNote(t, text) {
-  const host = createObsidian({ files: { "a.md": text } });
+  const host = createObsidian({ files: { "a.md": text, "b.md": "other" } });
   t.after(() => host.dispose());
   const { app, vault, disk, clock, notices } = await host.start();
   const file = vault.getFileByPath("a.md");
-  const leaf = app.workspace.getLeaf(false);
-  await leaf.openFile(file);
+  const open = async (kind, note = file) => {
+    const leaf = app.workspace.getLeaf(kind);
+    await leaf.openFile(note);
+    return leaf;
+  };
+  const leaf = await open(false);
   const { view } = leaf;
   const { saveOpenNote } = host.sandbox().source("orbit-core/storage/open-editor.js");
-  return { app, view, vault, file, disk, clock, notices, saveOpenNote };
+  return { app, leaf, view, vault, file, disk, clock, notices, open, saveOpenNote };
+}
+
+test("what is typed in one tab shows in the other tab of the note after 10 ms, before anything is saved", async t => {
+  const { view, file, disk, clock, open } = await openNote(t, "first\nbody\n");
+  const second = await open("tab");
+  second.view.editor.replaceRange("A", { line: 1, ch: 4 });
+  await clock.advance(9);
+  assert.equal(view.getViewData(), "first\nbody\n");
+  await clock.advance(1);
+  assert.equal(view.getViewData(), "first\nbodyA\n");
+  assert.equal(view.dirty, false);
+  assert.equal(disk.text(file.path), "first\nbody\n");
+  await clock.advance(1990);
+  assert.equal(disk.text(file.path), "first\nbodyA\n");
+  assert.equal(view.getViewData(), "first\nbodyA\n");
+});
+
+test("a pane reads and saves through the vault of its app, where a plugin can step in", async t => {
+  const { app, view, vault, file, disk, clock } = await openNote(t, "first\nbody\n");
+  const written = [];
+  const guarded = Object.create(vault, {
+    read: { value: async () => "read by the plugin" },
+    modify: { value: async ({ path }, text) => { written.push([path, text]); } },
+  });
+  view.app = Object.create(app, { vault: { value: guarded } });
+  view.onModify(file);
+  await clock.settle();
+  assert.equal(view.getViewData(), "read by the plugin");
+  view.editor.setValue("mine");
+  await view.save();
+  assert.deepEqual(written, [["a.md", "mine"]]);
+  assert.equal(disk.text(file.path), "first\nbody\n");
+});
+
+test("a pane knows the text on disk before it shows it, when it opens and when another program writes", async t => {
+  const { app, file, disk, clock, open } = await openNote(t, "before");
+  const { prototype } = app.workspace.classes.MarkdownView, { setData } = prototype, shown = [];
+  prototype.setData = function (text, initial) { shown.push([this.lastSavedData, text]); return setData.call(this, text, initial); };
+  await open("tab");
+  disk.outside.write(file.path, "after");
+  await clock.advance(WATCH_DELAY_MS);
+  assert.deepEqual(shown, [["before", "before"], ["after", "after"], ["after", "after"]]);
+});
+
+for (const [what, before, cursor, after, kept = cursor] of [
+  ["a line is added above it", "one\ntwo\n", { line: 1, ch: 2 }, "zero\none\ntwo\n", { line: 2, ch: 2 }],
+  ["lines are added below the last one", "one\ntwo", { line: 1, ch: 3 }, "one\ntwo\nthree\nfour"],
+  ["the lines below it go", "one\ntwo\nthree", { line: 1, ch: 1 }, "one\ntwo"],
+  ["its own line grows", "one\ntwo\n", { line: 1, ch: 1 }, "one\ntwo or three\n"],
+]) {
+  test("the cursor keeps its place in the text when " + what, async t => {
+    const { view } = await fixture(t);
+    view.setData(before, true);
+    view.editor.setCursor(cursor);
+    view.setViewData(after, false);
+    assert.equal(view.getViewData(), after);
+    assert.deepEqual(view.editor.getCursor(), kept);
+  });
+}
+
+test("the pane of a deleted note becomes empty, and what was typed in it does not bring the file back", async t => {
+  const { app, leaf, view, vault, file, disk, clock } = await openNote(t, "first\nbody\n");
+  const { workspace } = app, opened = [];
+  workspace.on("file-open", note => opened.push(note?.path ?? null));
+  view.editor.setValue("typed");
+  await vault.delete(file);
+  await clock.advance(2000);
+  assert.equal(leaf.getViewState().type, "empty");
+  assert.ok(workspace.activeLeaf === leaf);
+  assert.deepEqual(opened, [null]);
+  assert.ok(workspace.getActiveFile() === null, "a deleted note is still the active file");
+  assert.equal(disk.text(file.path), null);
+});
+
+test("the tab of a deleted note closes when another tab stands beside it, and a note that is still there becomes the active one", async t => {
+  const { app, leaf, vault, file, clock, open } = await openNote(t, "first\nbody\n");
+  const note = vault.getFileByPath("b.md"), opened = [];
+  await leaf.openFile(note);
+  const other = await open("tab", note);
+  await open("tab");
+  app.workspace.on("file-open", shown => opened.push(shown?.path ?? null));
+  await vault.delete(file);
+  await clock.advance(0);
+  assert.deepEqual(other.parent.children.map(tab => tab.view.file?.path), ["b.md"]);
+  assert.deepEqual(opened, ["b.md"]);
+});
+
+for (const [what, leave, left] of [
+  ["closes", leaf => leaf.detach(), []],
+  ["opens another note", (leaf, other) => leaf.openFile(other), ["b.md"]],
+]) {
+  test("a note that is deleted while its tab " + what + " changes nothing about that", async t => {
+    const { app, leaf, view, vault, file, clock } = await openNote(t, "first\nbody\n");
+    const saved = Promise.withResolvers();
+    view.app = Object.create(app, { vault: { value: Object.create(vault, { modify: { value: () => saved.promise } }) } });
+    view.editor.setValue("typed");
+    const leaving = leave(leaf, vault.getFileByPath("b.md"));
+    await vault.delete(file);
+    saved.resolve();
+    await leaving;
+    await app.workspace.idle();
+    await clock.advance(0);
+    assert.deepEqual(app.workspace.getLeavesOfType("markdown").map(item => item.view.file.path), left);
+  });
 }
 
 for (const eol of ["\n", "\r\n"]) {
@@ -119,18 +227,26 @@ for (const eol of ["\n", "\r\n"]) {
   });
 }
 
-for (const before of ["first\r\nbody\r\n", ""]) {
-  test("a failed merge keeps the " + (before ? "original" : "empty") + " base so the guard still refuses the draft", async t => {
-    const { app, view, file, disk, clock, saveOpenNote } = await openNote(t, before);
-    view.editor.setValue("mine\nbody\n");
-    disk.outside.write(file.path, "theirs\r\nbody\r\n");
-    await assert.rejects(clock.advance(WATCH_DELAY_MS), /Overlapping edits/);
-    assert.equal(view.lastSavedData, before);
-    assert.equal(view.getViewData(), "mine\nbody\n");
-    assert.equal(await saveOpenNote(app, file), "changed");
-    assert.equal(disk.text(file.path), "theirs\r\nbody\r\n");
-  });
-}
+test("a failed merge keeps the original base so the guard still refuses the draft", async t => {
+  const before = "first\r\nbody\r\n";
+  const { app, view, file, disk, clock, saveOpenNote } = await openNote(t, before);
+  view.editor.setValue("mine\nbody\n");
+  disk.outside.write(file.path, "theirs\r\nbody\r\n");
+  await assert.rejects(clock.advance(WATCH_DELAY_MS), /Overlapping edits/);
+  assert.equal(view.lastSavedData, before);
+  assert.equal(view.getViewData(), "mine\nbody\n");
+  assert.equal(await saveOpenNote(app, file), "changed");
+  assert.equal(disk.text(file.path), "theirs\r\nbody\r\n");
+});
+
+test("a note that was empty is not merged: a text from outside takes the place of what was typed", async t => {
+  const { view, file, disk, clock } = await openNote(t, "");
+  view.editor.setValue("mine");
+  disk.outside.write(file.path, "theirs");
+  await clock.advance(WATCH_DELAY_MS);
+  assert.equal(view.getViewData(), "theirs");
+  assert.equal(view.lastSavedData, "theirs");
+});
 
 test("a change of line endings alone does not conflict with typing at the end of the file", async t => {
   const { view, file, disk, clock } = await openNote(t, "first\r\nbody");

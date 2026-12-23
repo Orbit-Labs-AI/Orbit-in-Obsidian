@@ -66,9 +66,9 @@ Source: `review-state.js`, `review-callout.js`, `review-replay.js` and `trajecto
 2. A copy has no review, even if it shows the green line. The same holds for another page at the old name, and for the new version of an approved page that was deleted. They wait in round 1, and the first request or verdict gives them a decision of their own.
 3. An approval ends when the page is deleted, unless somebody puts the same text back at its place, however late. If a merge keeps the page all the same, the approval is still shown, but `check` refuses with `CONFLICT` until the page is approved again.
 4. A review without an approval goes on when its page is deleted: with the only page that has got its line since then, whatever its name, otherwise with the page that is written again at the last name. From then on the review belongs to the new page. Under another name the first verdict makes a decision of its own, which keeps the round and the member who asked.
-5. An approved page that lost its line and got a new one without an ID waits again. The next request opens the next round.
+5. An approved page that lost its line and got a new one without an ID waits again. The next request, verdict or `ensureDecision` opens the next round before it writes its line, so a step that breaks off leaves the page waiting.
 6. While the history of the pages has not been read, the answer is only a guess, and no approval is confirmed. If another page may be meant, a request or a verdict waits for the history or is refused.
-7. When one commit renames a page and puts another one made from it at the old name, the review stays with the page that kept more of the text that was read. If that is not clear, an approval belongs to neither.
+7. When one commit renames a page and puts another one made from it at the old name, the review stays with the page that kept more of the text that was read. If that is not clear, an approval belongs to neither. In Git, an approved page that was changed a little and copied in one commit looks the same, so it needs a new review too.
 8. What came first is told by the order of the commits, not by a clock.
 
 ## Agents
