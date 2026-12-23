@@ -37,9 +37,11 @@ const busy = () => Object.assign(new Error(BUSY), { code: "EBUSY", errno: -4082,
 test("What another plugin asks of the comments is refused in the reader's language with its code, and a failure of the system without its text", async t => {
   const { host, plugin, api } = await serviceScene(t, { "a.md": "# Plan\n\nText.\n" }), failed = asked => asked.then(() => null, error => error);
   host.box.source("orbit-core/runtime/i18n.js").configureI18n({ language: "zh-CN" });
-  const refused = await failed(plugin.api.resolve("missing", true, { expectedHeads: [] }));
-  assert.match(refused.memberMessage, /[\u4e00-\u9fff]/);
-  assert.deepEqual([refused.message, refused.code, refused.cause], [refused.memberMessage, "NOT_FOUND", undefined]);
+  for (const [asked, code] of [[plugin.api.resolve("missing", true, { expectedHeads: [] }), "NOT_FOUND"], [plugin.api.openThread({ topicId: "missing" }), undefined], [plugin.api.open({}), undefined]]) {
+    const refused = await failed(asked);
+    assert.match(refused.memberMessage, /[\u4e00-\u9fff]/);
+    assert.deepEqual([refused.message, refused.code, refused.cause], [refused.memberMessage, code, undefined]);
+  }
   const cause = busy();
   api.comments.add = async () => { throw cause; };
   const lost = await failed(plugin.api.add({ text: "Reply" }));

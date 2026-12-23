@@ -146,12 +146,12 @@ class CommentsCorePlugin extends Plugin {
     const c = () => this.requireProvider().comments, asked = work => require("../ui/action-error").inActionWords(work);
     const api = {
       version: 1,
-      open: o => (this.ensureProvider(), this.open(o)),
+      open: o => asked(() => (this.ensureProvider(), this.open(o))),
       topics: f => c().query(f),
       renderDiscussion: (p, o) => this.renderDiscussion(p, o),
       openDiscussion: o => this.openDiscussion(o),
-      reveal: r => (this.ensureProvider(), this.reveal(r)),
-      openThread: r => (this.ensureProvider(), this.openThread(r)),
+      reveal: r => asked(() => (this.ensureProvider(), this.reveal(r))),
+      openThread: r => asked(() => (this.ensureProvider(), this.openThread(r))),
       changeRange: (id, a, o) => asked(async () => { const r = await c().changeRange(id, a, o); this.forgetCommentRange?.(id); return r; }),
       canChangeRange: id => safe(() => Boolean(this.provider()?.comments?.canChangeRange?.(id)), false),
       startRangeChange: id => this.startRangeChange(id),

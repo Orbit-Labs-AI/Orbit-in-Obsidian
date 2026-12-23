@@ -208,7 +208,7 @@ Other plugins use `app.plugins.plugins["orbit-comments"].api`, version 1. Every 
 | `reactions(id)`, `displayQuote(id)` | The counts and the member's own reaction; the passage as Markdown |
 | `canChangeRange(id)`, `startRangeChange(id)` | Whether the member may change the range; begins it |
 
-What `threads`, `thread` and the writes refuse, they refuse in the language of the interface: the error has the sentence as `memberMessage`, and the `code` if there is one.
+What `open`, `reveal`, `openThread`, `threads`, `thread` and the writes refuse, they refuse in the language of the interface: the error has the sentence as `memberMessage`, and the `code` if there is one.
 
 | Event | Says |
 | --- | --- |

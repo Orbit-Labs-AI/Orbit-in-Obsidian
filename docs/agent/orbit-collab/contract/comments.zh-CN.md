@@ -208,7 +208,7 @@ Agent 的评论请求被拒绝时没有写入任何内容，代码说明原因�
 | `reactions(id)`、`displayQuote(id)` | 回应的数量和成员自己的回应；Markdown 形式的原文 |
 | `canChangeRange(id)`、`startRangeChange(id)` | 成员能不能更改范围；开始更改 |
 
-`threads`、`thread` 和各种写入被拒绝时，会用界面语言说明原因：错误的 `memberMessage` 是给成员看的那句话，有代码时也带上 `code`。
+`open`、`reveal`、`openThread`、`threads`、`thread` 和各种写入被拒绝时，会用界面语言说明原因：错误的 `memberMessage` 是给成员看的那句话，有代码时也带上 `code`。
 
 | 事件 | 含义 |
 | --- | --- |
