@@ -217,6 +217,7 @@ module.exports = Object.assign({}, require("./common"), {
   "The markers that enclose the task list are missing or out of order.": "包住任务列表的起止标记缺失或顺序错乱。",
   "A status heading of the task list was changed, removed or moved.": "任务列表的某个状态标题被改动、删除或移动了。",
   "Two tasks carry the same ID, often after a task was copied.": "有两个任务使用了同一个 ID，通常是复制任务造成的。",
+  "Keep both tasks": "保留两项任务",
   "The note is larger than 1 MiB.": "这篇笔记超过了 1 MiB。",
   "The note disagrees with the task records about a task.": "这篇笔记中的任务与任务记录不一致。",
   "Unknown error.": "未知错误。",

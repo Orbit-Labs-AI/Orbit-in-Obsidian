@@ -5,7 +5,7 @@ const { scanMarkdown } = require("../orbit-core/collab/markdown");
 const { assertCanEdit, canEdit } = require("../orbit-core/collab/permissions");
 const {
   MANAGED_NOTICE, emptyRegion, insertBlocks, isLiveTaskPath, isRolledTaskPath, parsePersonalTasks, removeBlocks, rolledTaskPath, rolledTitle, sameTaskBlock,
-  staleParentLabel, updatePersonalTask,
+  renumberTasks, staleParentLabel, updatePersonalTask,
 } = require("../orbit-core/collab/personal-tasks");
 const { pageProperties, serialize } = require("../orbit-core/collab/properties");
 const { place } = require("../orbit-core/collab/store-layout");
@@ -18,6 +18,7 @@ const { withoutMark } = require("../orbit-core/storage/note-text");
 const openEditor = require("../orbit-core/storage/open-editor");
 const { atomicWriteFile } = require("../orbit-core/storage/vault-paths");
 const { stable } = require("./history-record");
+const { madeTwice, ownTaskId } = require("./mention-tasks");
 const { whyNotSettled, withSyncHold } = require("./sync-hold");
 
 const rewriteNote = (app, file, edit) => openEditor.rewriteNote(app, file, withoutMark(edit));
@@ -130,36 +131,58 @@ class TaskFiles {
     const liveTasks = new Map(liveParsed.tasks.map(task => [task.data.id, task]));
     let healed = 0;
     for (const page of pages) {
-      const pageFile = this.workspace.fileAt(page);
-      if (!(pageFile instanceof TFile) || !this.workspace.allowedSource(page)) continue;
       try {
-        this.workspace.assertActor(actor);
-        if (pageFile.path !== page || this.workspace.fileAt(page) !== pageFile || !this.workspace.allowedSource(page)) continue;
-        this.workspace.plugin.validateNotePath(page);
-        const rawPage = await this.workspace.vault.read(pageFile), snap = this.workspace.documentSnapshot(page, rawPage);
-        if (snap.values.owner !== actor) continue;
-        assertCanEdit(snap, actor);
-        this.workspace.assertEditDoc(page, snap, actor);
-        this.workspace.assertEditorClean(page, snap.source.editorHash || snap.source.documentHash);
-        const parsed = parsePersonalTasks(rawPage);
-        if (!parsed) continue;
-        const dupIds = parsed.tasks.filter(t => liveTasks.has(t.data.id) && sameTaskBlock(liveTasks.get(t.data.id), t)).map(t => t.data.id);
-        if (!dupIds.length) continue;
-        const nextPage = removeBlocks(rawPage, dupIds).raw;
-        if (Buffer.byteLength(nextPage, "utf8") > this.workspace.scope.maxFileBytes) continue;
-        scanMarkdown(page, nextPage, parseYaml, this.workspace.members());
-        await this.workspace.queueEdit(page, () => rewriteNote(this.workspace.app, pageFile, cur => {
-          this.workspace.assertActor(actor);
-          this.workspace.assertEditDoc(page, this.workspace.documentSnapshot(page, cur), actor);
-          if (digest(cur) !== digest(rawPage)) fail("Rolled task note changed during duplicate cleanup.");
-          return nextPage;
-        }));
-        await this.workspace.audit({ action: "tasks-deduplicated", actor, ids: dupIds, path: page, live });
-        healed += dupIds.length;
+        const ids = await this.rewriteSetAside(actor, page, (rawPage, tasks) => {
+          const dupIds = tasks.filter(t => liveTasks.has(t.data.id) && sameTaskBlock(liveTasks.get(t.data.id), t)).map(t => t.data.id);
+          return dupIds.length ? { ids: dupIds, text: removeBlocks(rawPage, dupIds).raw } : null;
+        });
+        if (!ids) continue;
+        await this.workspace.audit({ action: "tasks-deduplicated", actor, ids, path: page, live });
+        healed += ids.length;
         await this.workspace.scan();
       } catch {}
     }
     return healed;
+  }
+  async rewriteSetAside(actor, page, edit) {
+    const file = this.workspace.fileAt(page);
+    if (!(file instanceof TFile) || !this.workspace.allowedSource(page)) return null;
+    this.workspace.assertActor(actor);
+    this.workspace.plugin.validateNotePath(page);
+    const raw = await this.workspace.vault.read(file), snap = this.workspace.documentSnapshot(page, raw);
+    if (snap.values.owner !== actor) return null;
+    assertCanEdit(snap, actor);
+    this.workspace.assertEditDoc(page, snap, actor);
+    this.workspace.assertEditorClean(page, snap.source.editorHash || snap.source.documentHash);
+    const parsed = parsePersonalTasks(raw), edited = parsed && edit(raw, parsed.tasks);
+    if (!edited || Buffer.byteLength(edited.text, "utf8") > this.workspace.scope.maxFileBytes) return null;
+    scanMarkdown(page, edited.text, parseYaml, this.workspace.members());
+    await this.workspace.queueEdit(page, () => rewriteNote(this.workspace.app, file, cur => {
+      this.workspace.assertActor(actor);
+      this.workspace.assertEditDoc(page, this.workspace.documentSnapshot(page, cur), actor);
+      if (digest(cur) !== digest(raw)) fail("The task note changed in the meantime, so nothing was written.");
+      return edited.text;
+    }));
+    return edited.ids;
+  }
+  async keepBothTasks(page) {
+    const { actor } = this.workspace;
+    await this.workspace.scan();
+    return this.workspace.enqueue(async () => {
+      this.workspace.assertActor(actor);
+      await this.workspace.readyAccess();
+      const twice = ({ data }) => {
+        const other = this.workspace.records.get(data.id);
+        return Boolean(other) && other.source.path !== page && madeTwice(data, other.values);
+      };
+      const ids = await this.rewriteSetAside(actor, page, (raw, tasks) => {
+        const renamed = new Map(tasks.filter(twice).map(({ data }) => [data.id, ownTaskId(data.id, actor)]));
+        return renamed.size ? { ids: [...renamed.values()], text: renumberTasks(raw, renamed, data => (renamed.has(data.parentId) ? { path: page } : this.workspace.taskContext(page, data))) } : null;
+      });
+      if (!ids) fail("Only the owner of this note can do this, and only while two tasks share an ID.");
+      await this.workspace.audit({ action: "tasks-separated", actor, ids, path: page });
+      await this.workspace.scan();
+    });
   }
   async tidyTaskFiles({ now = Date.now() } = {}) {
     if (this.tidying) return this.tidying;

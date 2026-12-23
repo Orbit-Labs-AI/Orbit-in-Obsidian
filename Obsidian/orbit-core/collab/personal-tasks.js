@@ -97,6 +97,23 @@ function updatePersonalTask(raw, id, patch, ctx = {}) {
   if (data.status !== task.section) return insertBlock(raw.slice(0, task.start) + raw.slice(lineEndAfter(raw, task.end)), block, data.status);
   return raw.slice(0, task.start) + block + raw.slice(task.end);
 }
+function renumberTasks(raw, ids, contextOf) {
+  let next = raw;
+  for (const task of [...(parsePersonalTasks(raw)?.tasks || [])].reverse()) {
+    const { id: old } = task.data, id = ids.get(old);
+    if (!id) continue;
+    const marks = commentMarks(task.text, old, maskCodeFences(task.text)), renamed = end => { const at = next.lastIndexOf(old, end - 1); next = next.slice(0, at) + id + next.slice(at + old.length); };
+    for (const end of [task.end, ...(marks ? [task.start + marks.end, task.start + marks.from] : []), task.primaryEnd].sort((a, b) => b - a)) renamed(end);
+    next = next.slice(0, task.start) + metadataLine({ ...task.data, id }) + eolOf(raw) + next.slice(task.metadataEnd);
+  }
+  for (const { data } of parsePersonalTasks(next)?.tasks || []) {
+    const patch = {};
+    if (ids.has(data.parentId)) patch.parentId = ids.get(data.parentId);
+    for (const field of ["blockedBy", "related"]) if (data[field]?.some(id => ids.has(id))) patch[field] = data[field].map(id => ids.get(id) || id);
+    if (Object.keys(patch).length) next = updatePersonalTask(next, data.id, patch, contextOf(data));
+  }
+  return next;
+}
 function removeBlocks(raw, ids) {
   const parsed = parsePersonalTasks(raw), wanted = new Set(ids), tasks = (parsed?.tasks || []).filter(t => wanted.has(t.data.id));
   if (tasks.length !== wanted.size) throw new Error("A task block to move is no longer in its note.");
@@ -176,6 +193,6 @@ function syncComments(raw, id, comments) {
 module.exports = {
   STATUSES, BEGIN, END, MANAGED_NOTICE, MEMBER_FILE, PARSED_PERSONAL_CACHE_MAX_CHARACTERS, isPersonalTaskPath,
   isLiveTaskPath, isRolledTaskPath, rolledTaskPath, rolledTitle, staleParentLabel, stableJson, parsePersonalTasks,
-  emptyRegion, appendTask, updatePersonalTask, removeBlocks, insertBlocks, sameTaskBlock, syncComments, projectComments,
+  emptyRegion, appendTask, updatePersonalTask, renumberTasks, removeBlocks, insertBlocks, sameTaskBlock, syncComments, projectComments,
   ARRAY_FIELDS, LABEL, META, linkedNotePath, maskCodeFences, contentRange, commentMarks, metaLine, metadataLine,
 };

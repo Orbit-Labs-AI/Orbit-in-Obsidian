@@ -27,6 +27,7 @@ const storePagesMod = () => require("./store-pages");
 const errorTextMod = () => require("../orbit-core/runtime/error-text");
 const canvasMod = () => require("./canvas");
 const personalMod = () => require("./personal-tasks");
+const mentionTasksMod = () => require("./mention-tasks");
 const relevanceMod = () => require("./relevance");
 const taskGraphMod = () => require("./task-graph");
 const taskTreeMod = () => require("../orbit-core/tasks/task-tree");
@@ -320,7 +321,8 @@ class WorkspaceService {
   has(id) { return this.records.has(id); }
   get size() { return this.records.size; }
   quarantined() { return [...this.quarantine].map(([path, e]) => ({ path, message: e.message, since: e.since })); }
-  setAside() { return [...this.quarantine].map(([path, e]) => ({ path, stage: e.stage, message: e.message, line: e.line ?? null, since: e.since })); }
+  setAside() { return [...this.quarantine].map(([path, e]) => ({ path, owner: this.parsed?.get(path)?.document.values.owner || "", stage: e.stage, message: e.message, line: e.line ?? null, since: e.since })); }
+  keepBothTasks(path) { return this.taskFiles.keepBothTasks(path); }
   recheck(paths = [...this.quarantine.keys()]) {
     for (const p of paths) if (typeof p === "string") this.forcedPaths.add(p);
     return this.scan();
@@ -987,9 +989,11 @@ class WorkspaceService {
     };
     const quarantine = (p, stage, message, line = null) => { failed.set(p, { stage, message, line }); keepPrior(p); };
     for (const { path: p, parse } of entries) {
-      const clash = parse.records.find(r => next.has(r.id));
-      if (clash) {
-        failed.set(p, { stage: "duplicate-id", message: `Duplicate task/block ID ${clash.id}. Keep both sources and resolve the ID before editing.` });
+      const clashes = parse.records.filter(r => next.has(r.id));
+      if (clashes.length) {
+        failed.set(p, clashes.every(r => r.source.personal && mentionTasksMod().madeTwice(r.values, next.get(r.id).values))
+          ? { stage: "converted-twice", message: "One mention was made into two tasks before the devices had synced, and both have the same ID. The owner of this note settles it with Keep both tasks, under Identity and members." }
+          : { stage: "duplicate-id", message: `Duplicate task/block ID ${clashes[0].id}. Keep both sources and resolve the ID before editing.` });
         continue;
       }
       for (const r of parse.records) next.set(r.id, r);
@@ -1352,7 +1356,7 @@ class WorkspaceService {
       if (tracked) { options.onReuse?.(tracked); return tracked; }
       if (this.get(id) || this.journal.get("task", id)) fail("Task already exists; nothing was overwritten.");
       const assignees = loginList(values.assignees ?? values.assignee);
-      const member = source && assignees.includes(actor) ? actor : assignees[0] || actor;
+      const member = options.holder || assignees[0] || actor;
       const parent = !source && !assignees.length && values.parentId ? this.get(values.parentId) : null;
       const beside = Boolean(parent?.source.personal);
       const p = beside ? this.siblingTaskPath(parent.source.path) : await this.memberTaskPath(member);
@@ -1442,7 +1446,7 @@ class WorkspaceService {
     }
     this.plugin.validateNotePath(file.path);
     const q = this.quarantine.get(file.path);
-    if (q) throw errorTextMod().memberError(t("Orbit cannot index {path}, so it is not edited from here until the note is repaired: {error}", { path: file.path, error: q.message }));
+    if (q) throw errorTextMod().memberError(t("Orbit cannot index {path}, so it is not edited from here until the note is repaired: {error}", { path: file.path, error: t(q.message) }));
     this.assertEditorClean(rec.source.path, rec.source.editorHash || rec.source.documentHash);
   }
   requireFile(p, msg) {
@@ -1742,10 +1746,9 @@ class WorkspaceService {
       existing = tracked();
       if (existing) return existing;
     }
-    return this.createTask(
-      { title: rec.values.title, assignees: rec.assignees, priority: rec.values.priority, status: "todo", note: rec.source.path, ...clone(values) },
-      stableId(`accepted\0${rec.source.path}\0${rec.id}`), { sourceRecord: rec, onReuse, beforeWrite },
-    );
+    const data = { title: rec.values.title, assignees: rec.assignees, priority: rec.values.priority, status: "todo", note: rec.source.path, ...clone(values) };
+    const { holderOf, taskIdFor } = mentionTasksMod(), holder = holderOf(loginList(data.assignees), this.actor);
+    return this.createTask(data, taskIdFor(rec, holder), { sourceRecord: rec, holder, onReuse, beforeWrite });
   }
 
   async openSource(id) {
