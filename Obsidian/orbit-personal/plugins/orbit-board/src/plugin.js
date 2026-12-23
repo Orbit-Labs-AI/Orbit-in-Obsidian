@@ -37,9 +37,9 @@ let vSeq = 0, pSeq = 0;
 const provs = new WeakMap();
 const langOf = a => {
   try {
-    return getCapability(a, "store")?.preferences?.()?.language || a?.plugins?.plugins?.["orbit-personal"]?.api?.preferences?.().language || "zh-CN";
+    return getCapability(a, "store")?.preferences?.()?.language || a?.plugins?.plugins?.["orbit-personal"]?.api?.preferences?.().language || "";
   } catch {
-    return "zh-CN";
+    return "";
   } };
 
 class OrbitBoardView extends ItemView {
@@ -253,7 +253,8 @@ class OrbitBoardPlugin extends Plugin {
       serials: Object.fromEntries(EVTS.map(([, s]) => [s, 0])) });
     this.registerView(u.VIEW_TYPE, leaf => new OrbitBoardView(leaf, this));
     for (const [ev, src] of EVTS) this.registerEvent(this.app.workspace.on(ev, () => this.changed(src)));
-    this.registerEvent(this.app.workspace.on("orbit-language:changed", () => {
+    for (const ev of ["orbit-language:changed", "orbit-personal:loaded"]) this.registerEvent(this.app.workspace.on(ev, () => {
+      if (language() === this.labelled) return;
       this.registerCommands();
       this.changed("service");
       for (const l of this.app.workspace.getLeavesOfType(u.VIEW_TYPE)) if (l.view instanceof OrbitBoardView) void l.view.relabel().catch(() => {});
@@ -308,6 +309,7 @@ class OrbitBoardPlugin extends Plugin {
     for (const p of [...this.reviewSignatures.keys()]) if (!act.has(p)) this.reviewSignatures.delete(p);
   }
   registerCommands() {
+    this.labelled = language();
     for (const [id, name, fn] of [
       ["open-board", "Open board", () => this.openBoard()],
       ["new-task", "New task", async () => { await this.readyProvider(true); (await this.openBoard())?.openTaskPane(null, {}); }],

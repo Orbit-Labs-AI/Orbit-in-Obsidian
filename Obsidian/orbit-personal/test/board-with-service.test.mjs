@@ -76,3 +76,18 @@ describe("The field that is being typed in", () => {
   });
 });
 
+describe("Board that is turned on before Orbit in Obsidian Personal", () => {
+  it("speaks the chosen language as soon as it is known, in its commands and its tab, and keeps it when the other is turned off", async t => {
+    const { app, clock, wait, host, openBoard } = await vault(t, { order: [BOARD] }), view = await openBoard();
+    const command = () => app.commands.commands["orbit-board:open-board"].name, shown = () => view.contentEl.textContent;
+    await wait(host.load(SERVICE));
+    await clock.advance(5000);
+    assert.match(command(), /Open board/);
+    assert.match(shown(), /Tasks.*Choices/);
+    assert.doesNotMatch(shown(), /[\u4e00-\u9fff]/);
+    await wait(host.unload("orbit-personal"));
+    await clock.advance(500);
+    assert.match(shown(), /Enable Orbit in Obsidian Personal first/);
+  });
+});
+
