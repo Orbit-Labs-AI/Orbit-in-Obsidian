@@ -154,7 +154,10 @@ ssh-keygen -lf ~/.ssh/orbit_signing.pub
 Add a login to `maintainers` in `sync.json`, or take one off. What a former maintainer wrote stays valid.
 
 - Have at least two maintainers, so that the team can go on when one is away.
-- Change the list on one device only, and let it sync before you change it again.
+- Change the list on one device only, and let it sync before you change it again. If two devices change it at the same time, all that was added and removed counts, and whoever was removed stays off.
+- Whoever is a maintainer can take somebody on until their own removal has reached their device. Check the list after you take somebody off.
+- The last maintainer cannot leave: name somebody else first. If two take each other off, both stay.
+- When the file names other people than those in charge, the status shows who they are. Write exactly these names into the file and save it, then change the list as you like.
 - If you sign, the new maintainer's key needs a line in `allowed_signers` first.
 
 ## Move the store
@@ -175,7 +178,7 @@ Only a vault that began with a build of 0.0 needs this: its shared records still
 | **{plugin} keeps changing {keys} back, so these values stay on this device; a maintainer can list device settings under local in sync.json.** | Add these settings under `local` |
 | **Another device keeps rewriting Orbit Sync's block in .gitignore; update Orbit Sync on every maintainer device.** | Update Orbit on your other devices |
 | **The team requires signed maintainer commits and Git on this device has no SSH signing key, so changes to the team settings and plugins stay here until one is configured.** | Do step 1 of [Sign your changes](#sign-your-changes) here, and add the key |
-| **Two versions of {path} name different maintainers, so {maintainers} are in charge for now. One of them has to save the file with the right list.** | Agree on the list, then one of you saves the file |
+| **The list of maintainers in {path} does not match the people in charge ({maintainers}). One of them has to save the file with exactly these names; after that, the list can be changed again.** | Write exactly these names into the file and save it. If they are there already, change something else as well, such as an empty line |
 | **This device cannot verify the first maintainer list in this history. The previous list is unchanged; ask a maintainer to check the vault history.** | Find out who replaced the history or merged another vault into it |
 | **The remote history was rewritten. Orbit Sync does not merge the old history back; ask a maintainer how to move this device to the new history.** | Put the old history back on GitHub. If you cannot, everybody saves what is not pushed yet and clones the vault again |
 | **The upstream branch is missing, so your changes stay here until a maintainer checks the remote.** | Restore the branch on GitHub |
