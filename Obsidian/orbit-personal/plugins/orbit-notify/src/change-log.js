@@ -3,7 +3,7 @@
 const fsp = require("node:fs/promises");
 const paths = require("node:path");
 const { digest, safePath } = require("../../../../orbit-core/markdown/markdown");
-const { countWords, visibleText, termCounts, dayTerms, dayKey, addDays } = require("../../../../orbit-core/stats/stats");
+const { countWords, visibleText, termCounts, dayTerms, pathKey, dayKey, addDays } = require("../../../../orbit-core/stats/stats");
 const { yieldTurn } = require("../../../../orbit-core/runtime/schedule");
 const { inStore, storeRoot } = require("../../../core/store-layout");
 const { isPersonalTaskPath } = require("../../../core/personal-tasks");
@@ -50,6 +50,9 @@ function normalizeDay(day, raw) {
   };
 }
 const touch = (d, p, fl) => { const r = (d.pages[p] ||= [0, 0, 0, 0, 0]); r[4] |= fl; return r; };
+const noteName = p => String(p).split("/").at(-1).replace(/\.md$/i, "");
+const keysOf = term => String(term?.[3] || "").split(" ").filter(Boolean);
+const DAY_TERMS = 400, NOTE_TERMS = 40, TERM_PAGES = 12;
 const noteWords = s => countWords(visibleText(String(s).replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, "")));
 const readJson = f => readDeviceJson(f).catch(() => null);
 
@@ -369,7 +372,7 @@ class ChangeStats {
         inc(rec()[c === "T" ? "tasks" : "reviews"], ex); inc(side(), "steps");
       } else if (c === "R") {
         const cur = this.days.get(key);
-        if (cur?.pages[ex] && p && ex !== p) { cur.pages[p] = cur.pages[ex]; delete cur.pages[ex]; d = cur; }
+        if (cur?.pages[ex] && p && ex !== p) { this.movePage(cur, ex, p); d = cur; }
         if (!hist && (isMd(p) || isMd(ex))) this.q.push([c, p, key, entry.source]);
       } else if (!isMd(p)) { if (c === "A" && this.log.shown(p)) rec().files++; }
       else if (!this.counted(p)) { if (c === "D" && !hist) this.q.push([c, p, key, entry.source]); }
@@ -382,6 +385,28 @@ class ChangeStats {
       }
     }
     if (d) this.mark();
+  }
+
+  movePage(d, from, to) {
+    const old = d.pages[from], row = touch(d, to, old[4]), was = pathKey(from), now = pathKey(to);
+    for (let i = 0; i < 4; i++) row[i] += old[i];
+    delete d.pages[from];
+    d.terms = d.terms.map(term => {
+      const keys = keysOf(term);
+      if (!keys.includes(was)) return term;
+      const moved = [...new Set(keys.map(k => (k === was ? now : k)))];
+      return [term[0], moved.length, term[2], moved.join(" ")];
+    });
+  }
+
+  addTerms(d, path, text) {
+    const rest = new Map(d.terms.map(term => [term[0], term])), fresh = [];
+    for (const [word, , named, key] of dayTerms([[path, termCounts(text.slice(0, 16384))]], { max: NOTE_TERMS, nameOf: noteName })) {
+      const old = rest.get(word), keys = [...new Set([...keysOf(old), key])].slice(0, TERM_PAGES);
+      rest.delete(word);
+      fresh.push([word, keys.length, named || old?.[2] ? 1 : 0, keys.join(" ")]);
+    }
+    d.terms = [...fresh, ...rest.values()].sort((a, b) => b[1] - a[1] || b[2] - a[2]).slice(0, DAY_TERMS);
   }
 
   async drain() {
@@ -412,11 +437,7 @@ class ChangeStats {
     if (!net && code !== "M") return;
     const d = this.day(day), row = touch(d, path, bit);
     net > 0 ? (row[col] += net) : net < 0 && (row[col + 1] -= net);
-    if (net > 0 || code === "A") {
-      const m = new Map((d.terms || []).map(x => [x[0], x]));
-      for (const x of dayTerms([[path, termCounts(text.slice(0, 16384))]], { max: 40 })) m.set(x[0], x);
-      d.terms = [...m.values()].slice(0, 120);
-    }
+    if (net > 0 || code === "A") this.addTerms(d, path, text);
     this.mark();
   }
 

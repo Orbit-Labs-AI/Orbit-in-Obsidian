@@ -238,6 +238,29 @@ describe("The daily statistics", () => {
     await stats.dispose(); await run.log.dispose();
   });
 
+  it("count a word once for each page that holds it, and the words of a page's name", async () => {
+    const run = await startedLog(), stats = await startedStats(run);
+    for (const name of ["One", "Two", "Three"]) { run.write(`Notes/${name} telescope.md`, "The observatory opens. observatory again."); await run.log.flush(); await stats.settle(); }
+    const terms = new Map(stats.days.get(dayOf(NOON)).terms.map(term => [term[0], term]));
+    assert.deepEqual(terms.get("observatory").slice(0, 3), ["observatory", 3, 0]);
+    assert.deepEqual(terms.get("telescope").slice(0, 3), ["telescope", 3, 1]);
+    run.rename("Notes/One telescope.md", "Notes/First telescope.md");
+    run.write("Notes/First telescope.md", "The observatory opens at night. observatory again.");
+    await run.log.flush(); await stats.settle();
+    assert.equal(new Map(stats.days.get(dayOf(NOON)).terms.map(term => [term[0], term[1]])).get("observatory"), 3, "a renamed page is one page");
+    await stats.dispose(); await run.log.dispose();
+  });
+
+  it("keep the words of a page whose name another page takes on the same day", async () => {
+    const run = await startedLog(), stats = await startedStats(run);
+    run.write("Weekly.md", "one two three"); await run.log.flush(); await stats.settle();
+    run.remove("Weekly.md"); await run.log.flush(); await stats.settle();
+    run.write("Draft.md", "four five"); await run.log.flush(); await stats.settle();
+    run.rename("Draft.md", "Weekly.md"); await run.log.flush(); await stats.settle();
+    assert.equal(stats.days.get(dayOf(NOON)).pages["Weekly.md"][2], 5);
+    await stats.dispose(); await run.log.dispose();
+  });
+
   it("are written when Obsidian quits, with the words of the open batch, and the quit waits for them", async () => {
     const run = await startedLog({ "Draft.md": "one" });
     const plugin = hostPlugin(run.app), stats = openStats(plugin, run.log), waiting = [];
