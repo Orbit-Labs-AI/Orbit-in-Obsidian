@@ -87,15 +87,16 @@ test("a bridge switch and the line command leave a web link's own title intact",
 });
 
 test("a pending title edit in another pane wins over an old card and a bridge switch", async t => {
-  const { plugin, disk, host, vault, app } = await reading(t);
+  const { plugin, disk, host, vault, app, clock } = await reading(t);
   await app.workspace.loadLayout();
   const leaf = app.workspace.getLeaf(true);
   await leaf.openFile(vault.getFileByPath(path));
   leaf.view.editor.setValue(titled);
   assert.equal(await plugin.switchCard(host, false), false);
-  assert.equal(disk.text(path), titled);
   await assert.rejects(plugin.api.request({ operation: "cards.switch", path, line: 1, card: false }), { code: "refused" });
   assert.equal(leaf.view.editor.getValue(), titled);
+  await clock.advance(2000);
+  assert.equal(disk.text(path), titled);
 });
 
 test("a bridge resize never overwrites a pull when an open editor also has unsaved changes", async t => {
@@ -107,7 +108,7 @@ test("a bridge resize never overwrites a pull when an open editor also has unsav
   const pulled = card + "\nTeam update";
   disk.outside.replace(path, pulled);
   await assert.rejects(plugin.api.request({ operation: "cards.resize", path, line: 1, width: 560 }),
-    { code: "refused", message: /note changed/ });
+    { code: "CONFLICT", message: /note changed/ });
   assert.equal(disk.text(path), pulled);
   assert.equal(leaf.view.editor.getValue(), card + "\nDraft");
 });

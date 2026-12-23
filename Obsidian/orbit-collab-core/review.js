@@ -1,7 +1,7 @@
 "use strict";
 const { createHash } = require("node:crypto");
 const { TFile, parseYaml, Notice } = require("obsidian");
-const { saveOpenNote, OPEN_NOTE_CHANGED, hasUnsavedText, plain } = require("../orbit-core/storage/open-editor");
+const { rewriteNote, hasUnsavedText, plain } = require("../orbit-core/storage/open-editor");
 const { archivedPath, splitFrontmatter } = require("./markdown");
 const { newId } = require("../orbit-core/runtime/ids");
 const { canEdit } = require("./permissions");
@@ -29,7 +29,7 @@ const titleOf = p => String(p).split("/").at(-1).replace(/\.md$/i, "");
 const digest = s => createHash("sha256").update(plain(s)).digest("hex");
 const isReviewCandidate = fm => reviewersOf(fm).length > 0;
 const { heirOf, startedAt, pageOfReview, vacatedAt } = require("./review-pages");
-class ReviewRefusal extends Error {}
+class ReviewRefusal extends Error { constructor(text) { super(text); this.memberMessage = text; } }
 const notReady = error => (error instanceof ReviewRefusal && error.code ? error : Object.assign(error instanceof ReviewRefusal ? error : new Error(t("The review could not be verified. Try again when Orbit Identity is ready.")), { code: "NOT_READY" }));
 const unclearPage = () => Object.assign(new ReviewRefusal(t("Orbit cannot tell whether this is still the page that was approved, because its history says that it was deleted. Request the review again.")), { code: "CONFLICT" });
 const propsRefusal = (path, refused) => new ReviewRefusal(
@@ -468,12 +468,9 @@ class ReviewService {
   }
 
   async rewrite(file, change, expectedRaw = null) {
-    const p = file.path;
-    if (this.app.workspace?.getLeavesOfType && await saveOpenNote(this.app, file) === "changed") throw new Error(t(OPEN_NOTE_CHANGED));
-    await this.settleEditors(file, expectedRaw);
-    const expectedDigest = expectedRaw === null ? null : digest(expectedRaw);
+    const p = file.path, expectedDigest = expectedRaw === null ? null : digest(expectedRaw);
     let written = "", replaced = "";
-    await this.app.vault.process(file, raw => {
+    await rewriteNote(this.app, file, raw => {
       replaced = raw;
       if (this.disposed || this.file(p) !== file || (expectedDigest && digest(raw) !== expectedDigest)) throw new Error(t("This review changed. Review the page again before choosing."));
       const read = props.parse(raw);
@@ -556,7 +553,7 @@ class ReviewService {
     this.signedIn(actor);
     const { conflicts = {}, values = {} } = decision, others = Object.keys(conflicts).filter(f => !Object.hasOwn(patch, f));
     if (others.length && values.owner !== actor && !this.isAdmin(actor)) {
-      throw new Error(t("Two devices changed other fields of this page's review decision at the same time. @{owner} or a maintainer can settle them in the decision; your step was not recorded.", { owner: values.owner }));
+      throw require("../orbit-core/runtime/error-text").memberError(t("Two devices changed other fields of this page's review decision at the same time. @{owner} or a maintainer can settle them in the decision; your step was not recorded.", { owner: values.owner }));
     }
     const settled = Object.fromEntries(others.map(f => [f, newestValue(conflicts[f])]));
     return this.plugin.api.mutate("decision", decision.id, { ...settled, ...patch }, { expectedHeads: decision.heads, resolve: true, notBefore: this.latestAt(decision) });

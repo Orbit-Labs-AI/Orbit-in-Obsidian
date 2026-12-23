@@ -9,6 +9,7 @@ const { execFileSync, execFile } = require("node:child_process");
 const SRC = path.resolve(__dirname, "../..");
 const { assertLinearCost } = require("../../orbit-core/test/helpers/cpu-growth.mjs");
 const { createClock } = require("../../orbit-testkit/clock.mjs");
+const { QUIET_GIT_CONFIG } = require("../../orbit-testkit/quiet-git.cjs");
 const guard = require("../src/access-guard");
 const access = require("../../orbit-collab-core/access");
 const props = require("../../orbit-collab-core/properties");
@@ -247,7 +248,7 @@ test("guard and rules: the committed note's policy, and restricted folders", () 
 function scratch() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-sync-access-"));
   const env = { ...process.env, HOME: root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(root, "gitconfig"), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" };
-  fs.writeFileSync(env.GIT_CONFIG_GLOBAL, "");
+  fs.writeFileSync(env.GIT_CONFIG_GLOBAL, QUIET_GIT_CONFIG);
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: "pipe" });
   const remote = path.join(root, "remote.git");
   git(root, "init", "-q", "--bare", "-b", "collab", remote);
@@ -787,7 +788,7 @@ test("rules reader: the audit takes the maintainers' committed rules, never a me
   } finally { s.cleanup(); }
 });
 
-test("engine: held-merges.json is written through a temporary file, and an unreadable one is kept beside and named (review S12)", async () => {
+test("engine: held-merges.json is written through a temporary file, and one that is damaged together with its copy is kept beside and named (review S12)", async () => {
   const s = scratch();
   try {
     const renames = [];
@@ -800,7 +801,7 @@ test("engine: held-merges.json is written through a temporary file, and an unrea
     await maint.cycle("manual");
     await bob.cycle("manual");
     assert.ok(renames.some(([from, to]) => from === "held-merges.json.tmp" && to === "held-merges.json"), JSON.stringify(renames));
-    fs.writeFileSync(path.join(s.bob, ".git/orbit-sync/held-merges.json"), "{ \"schema\": 1, \"paths\": {");
+    for (const name of ["held-merges.json", "held-merges.json.copy"]) fs.writeFileSync(path.join(s.bob, ".git/orbit-sync", name), "{ \"schema\": 1, \"paths\": {");
     const next = engine(s.env, s.bob, { access: rulesOf(RULES) });
     s.write(s.bob, "公开/随手记.md", "照常同步。\n");
     await next.cycle("manual");

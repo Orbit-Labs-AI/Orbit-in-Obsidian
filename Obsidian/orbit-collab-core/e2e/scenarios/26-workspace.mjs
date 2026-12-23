@@ -222,15 +222,15 @@ export default {
     await syncNow(bob); await syncNow(maint); await syncNow(bob);
     const rollBase = await head(bobDevice);
     const tidy = () => bob.eval(async () => {
-      const workspace = window.app.plugins.plugins['orbit-identity'].api.workspace;
-      if (typeof workspace.tidyTaskFiles !== 'function') return { missing: true };
-      workspace.tidyAfter = 0;
-      return workspace.tidyTaskFiles();
+      const { taskFiles } = window.app.plugins.plugins['orbit-identity'].api.workspace;
+      if (typeof taskFiles?.tidyTaskFiles !== 'function') return { missing: true };
+      taskFiles.tidyAfter = 0;
+      return taskFiles.tidyTaskFiles();
     });
     let rolled = null;
     for (let attempt = 0; attempt < 4; attempt++) {
       rolled = await tidy();
-      if (rolled?.missing) throw new Blocked('this build has no workspace.tidyTaskFiles()');
+      if (rolled?.missing) throw new Blocked('this build has no workspace.taskFiles.tidyTaskFiles()');
       if (rolled?.rolled) break;
       await sleep(5000); await syncNow(bob);
     }

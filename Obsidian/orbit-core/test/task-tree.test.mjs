@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { parentsOf, depthIn } = require("../tasks/task-tree.js");
+const { isInlineTask, parentsOf, depthIn } = require("../tasks/task-tree.js");
 const task = (id, parentId = "") => ({ id, values: { parentId } });
 const tree = (tasks, find) => { const parents = parentsOf(tasks, find); return Object.fromEntries(tasks.map(({ id }) => [id, [parents.get(id), depthIn(parents, id)]])); };
 const orders = list => list.length < 2 ? [list] : list.flatMap((item, at) => orders([...list.slice(0, at), ...list.slice(at + 1)]).map(rest => [item, ...rest]));
@@ -31,4 +31,10 @@ describe("the task that a task hangs under", () => {
     assert.equal(parents.get("00000"), "");
     assert.equal(depthIn(parents, "09999"), 9999);
   });
+});
+
+it("a task is inline when it is a line of a page: not in a task note, among the tasks of a member or a person, as a whole page, or without a page", () => {
+  const sources = { line: { line: 3 }, note: { managed: true }, member: { managed: true, personal: true }, person: { personal: true }, page: { documentTask: true } };
+  assert.deepEqual(Object.keys(sources).filter(name => isInlineTask({ ...task("t"), source: { path: "Notes/Week.md", ...sources[name] } })), ["line"]);
+  assert.deepEqual([isInlineTask(task("t")), isInlineTask(null)], [false, false]);
 });

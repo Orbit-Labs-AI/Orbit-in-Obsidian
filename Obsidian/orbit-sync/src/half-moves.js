@@ -3,7 +3,6 @@
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { blobOid, catCheck, isObj, lfBytes } = require("./git");
 const { holdsMostOf, shareOf } = require("./page-lines");
-const { isGone } = require("./replace-file");
 
 const FILE = "orbit-sync/half-moves.json", TRASH = /^\.trash\//i, TEXT_BYTES = 4 * 1048576, NOTE_BYTES = 131072, COMPARISONS = 500;
 const nameOf = p => p.slice(p.lastIndexOf("/") + 1);
@@ -25,7 +24,7 @@ async function placesOf(host, { leaving, fresh, sent }) {
     const isLike = known.has(size) || (size <= TEXT_BYTES && size >= least && size <= 2 * most);
     if (!isLike && !(twins.length && size && size <= TEXT_BYTES)) continue;
     const data = await host.fs.readFile(file).catch(() => null);
-    if (!data) { for (const from of twins) found.set(from, p); continue; }
+    if (!data) { for (const from of twins.length ? twins : left.map(([page]) => page)) if (!found.has(from)) found.set(from, p); continue; }
     const length = left[0][1].length;
     for (const bytes of data.includes(13) ? [data, lfBytes(data)] : [data]) for (const from of equal.get(blobOid(bytes, length)) || []) found.set(from, p);
     if (size > TEXT_BYTES) continue;
@@ -46,7 +45,7 @@ class HalfMoves {
   async keep(host, places) {
     if (JSON.stringify([...places]) === JSON.stringify([...this.places])) return;
     if (places.size) await host.writeJson(FILE, { schema: 1, moves: Object.fromEntries(places) });
-    else await host.fs.unlink(host._gitRel(FILE)).catch(err => { if (!isGone(err)) throw err; });
+    else await host.removeJson(FILE);
     this.places = places;
   }
 

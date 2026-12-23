@@ -38,7 +38,6 @@ registerCatalogs([
   () => require("../../orbit-core/locales/shared/drafts"),
 ]);
 
-const ORBIT_SHARED = Symbol.for("orbit.shared.v1");
 const STARTUP_REGISTRY = Symbol.for("orbit.startup.v1");
 const COMMANDS = [
   ["open-board", "Open board", p => p.openBoard()],
@@ -58,27 +57,6 @@ const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const actionText = (label, message) => t("{field}: {value}", { field: t(label), value: t(message) });
 const workspaceBlocks = api => api?.workspace?.quarantined === undefined && (api?.workspace?.diagnostics || []).length > 0;
 const membersOf = api => api.getMembers ? api.getMembers().map(m => ({ id: m.id, values: { label: m.label, aliases: m.aliases || [] }, conflicts: {} })) : api.list("member");
-
-function sharedRouter(app) {
-  if (!app || typeof app !== "object") return null;
-  const shared = app[ORBIT_SHARED] ||= {};
-  if (shared.router && typeof shared.router.register === "function") return shared.router;
-  const routes = new Map();
-  return shared.router = {
-    register(route, handler, owner) {
-      const entry = { handler, owner };
-      routes.set(route, entry);
-      return () => { if (routes.get(route) === entry) routes.delete(route); };
-    },
-    has: route => routes.has(route),
-    async open(route, payload, options) {
-      const entry = routes.get(route);
-      if (!entry) return false;
-      await entry.handler(payload, options);
-      return true;
-    },
-  };
-}
 
 function cachedBallots(ballots) {
   if (!Array.isArray(ballots) || !ballots.length) return EMPTY_MAP;
@@ -134,17 +112,14 @@ class OrbitBoardPlugin extends Plugin {
     this.registerView(VIEW_TYPE, leaf => new OrbitBoardPlugin.OrbitBoardView(leaf, this));
     this.registerChangeEvents();
     this.registerProtocol();
-    const router = sharedRouter(this.app);
-    if (router) {
-      for (const [route, fn] of [
-        ["board.openTask", (p = {}, o = {}) => this.openTask(p.id, { inBoard: true, commentId: p.focusCommentId || p.commentId || o.commentId || "" })],
-        ["board.openDecision", (p = {}, o = {}) => this.openDecision(p.id, {
-          inBoard: true, ballot: Boolean(p.ballot ?? o.ballot), discussion: Boolean(p.discussion ?? o.discussion),
-          commentId: p.focusCommentId || p.commentId || o.commentId || "",
-        })],
-        ["board.openSection", (p = {}, o = {}) => this.openSection(p.section || o.section || "tasks", { ...o, ...p })],
-      ]) this.routeDisposers.push(router.register(route, fn, this));
-    }
+    const router = require("../../orbit-core/runtime/router").getRouter(this.app);
+    for (const [route, fn] of [
+      ["board.openTask", (p = {}, o = {}) => this.openTask(p.id, { inBoard: true, commentId: p.focusCommentId || p.commentId || o.commentId || "" })],
+      ["board.openDecision", (p = {}, o = {}) => this.openDecision(p.id, {
+        inBoard: true, ballot: Boolean(p.ballot ?? o.ballot), discussion: Boolean(p.discussion ?? o.discussion),
+        commentId: p.focusCommentId || p.commentId || o.commentId || "",
+      })],
+    ]) this.routeDisposers.push(router.register(route, fn, this));
     this.ribbon = this.addRibbonIcon("kanban-square", "Orbit Board", () => { void this.run("Open board", () => this.openBoard()); });
     this.labelRibbon();
     this.commands = COMMANDS.map(([id, name, run]) => this.addCommand({ id, name: t(name), callback: () => { void this.run(name, () => run(this)); } }));
@@ -253,7 +228,7 @@ class OrbitBoardPlugin extends Plugin {
   }
 
   publicApi() {
-    const inWords = asked => asked.catch(error => { throw Object.assign(require("../../orbit-core/runtime/error-text").memberError(ui().errorText(error), error), { code: error?.code }); });
+    const inWords = work => require("../../orbit-core/runtime/error-text").inWords(work, error => ui().errorText(error));
     const run = (label, fn) => (...a) => this.run(label, () => fn.apply(this, a));
     return {
       version: 1,
@@ -272,11 +247,11 @@ class OrbitBoardPlugin extends Plugin {
       openNotices: run("Open message board", this.openNotices),
       personalLink: m => this.personalLink(m),
       query: f => this.provider()?.workspace?.query(f) || [],
-      createTask: values => inWords(require("./task-write").createTask(this, { values, create: (api, options) => api.workspace.createTask(values, undefined, options) })),
+      createTask: values => inWords(() => require("./task-write").createTask(this, { values, create: (api, options) => api.workspace.createTask(values, undefined, options) })),
       updateTask: (id, patch, { actor, shown, expectedHeads } = {}) => {
         const { asStored } = require("./task-change"), task = this.provider()?.get?.("task", id);
         const change = { set: asStored(task, patch), shown: asStored(task, shown), ...(shown ? {} : { heads: expectedHeads }) };
-        return inWords(require("./task-write").writeTask(this, id, change, { actor }).then(done => done.task));
+        return inWords(async () => (await require("./task-write").writeTask(this, id, change, { actor })).task);
       },
       history: (id, limit) => this.provider()?.workspace?.history?.(id, limit) || [],
       exportCanvas: async (ids, opts) => (await this.readyProvider(true)).workspace.exportCanvas(ids, opts),

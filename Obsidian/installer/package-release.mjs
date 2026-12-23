@@ -13,8 +13,14 @@ const USAGE = "Usage: node package-release.mjs --out <folder> [--label <version>
 const LABEL = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const DOS_DATE = (2026 - 1980) << 9 | 1 << 5 | 1;
 const DEFAULT_LINES = Object.freeze({
-  "install.sh": [/^EDITION_DEFAULT="[a-z]+"$/m, n => `EDITION_DEFAULT="${n}"`],
-  "install.ps1": [/^  \[string\]\$Edition = '[a-z]+',$/m, n => `  [string]$Edition = '${n}',`],
+  "install.sh": [
+    [/^EDITION_DEFAULT="[a-z]+"$/m, ({ edition }) => `EDITION_DEFAULT="${edition}"`],
+    [/^PINNED_RELEASE=""$/m, ({ pinned }) => `PINNED_RELEASE="${pinned}"`],
+  ],
+  "install.ps1": [
+    [/^  \[string\]\$Edition = '[a-z]+',$/m, ({ edition }) => `  [string]$Edition = '${edition}',`],
+    [/^\$PinnedRelease = ''$/m, ({ pinned }) => `$PinnedRelease = '${pinned}'`],
+  ],
 });
 
 function pack(size, fields) {
@@ -62,12 +68,11 @@ function insideWorkTree(folder) {
   }
 }
 
-export function installerText(name, editionName = DEFAULT_EDITION) {
+export function installerText(name, edition = DEFAULT_EDITION, pinned = "") {
   let text = readFileSync(path.join(installerDir, name), "utf8").replace(/\r\n/g, "\n");
-  const rule = DEFAULT_LINES[name];
-  if (rule) {
-    if ((text.match(new RegExp(rule[0].source, "gm")) || []).length !== 1) throw new Error(`${name} must name its default edition on exactly one line`);
-    text = text.replace(rule[0], () => rule[1](editionName));
+  for (const [line, written] of DEFAULT_LINES[name] ?? []) {
+    if ((text.match(new RegExp(line.source, "gm")) || []).length !== 1) throw new Error(`${name} must hold a line ${line.source} exactly once`);
+    text = text.replace(line, () => written({ edition, pinned }));
   }
   return CRLF_FILES.includes(name) ? text.replace(/\n/g, "\r\n") : text;
 }
@@ -91,9 +96,10 @@ export function packageRelease({ out, label, from = "", edition: editionName = D
     const name = id === "orbit-personal" ? `${id}-${label}-plugin.zip` : `${id}-${label}.zip`;
     assets.set(name, zipArchive([{ name: `${id}/` }, ...BUILD_FILES.map(n => ({ name: `${id}/${n}`, data: readFileSync(path.join(folder, n)) }))]));
   }
-  for (const name of INSTALLER_FILES) assets.set(name, Buffer.from(installerText(name, editionName), "utf8"));
+  const tag = `${edition.tagPrefix}${label}`, pinned = label.includes("-") ? tag : "";
+  for (const name of INSTALLER_FILES) assets.set(name, Buffer.from(installerText(name, editionName, pinned), "utf8"));
   for (const [bundle, names] of Object.entries(INSTALLER_BUNDLES)) {
-    assets.set(bundle, zipArchive(names.map(n => ({ name: n, data: Buffer.from(installerText(n, editionName), "utf8"), mode: EXECUTABLE_FILES.includes(n) ? 0o100755 : 0o100644 }))));
+    assets.set(bundle, zipArchive(names.map(n => ({ name: n, data: assets.get(n), mode: EXECUTABLE_FILES.includes(n) ? 0o100755 : 0o100644 }))));
   }
   mkdirSync(target, { recursive: true });
   const sums = [];
@@ -103,7 +109,7 @@ export function packageRelease({ out, label, from = "", edition: editionName = D
     log(`${name}  ${data.length} bytes`);
   }
   writeFileSync(path.join(target, CHECKSUMS_FILE), `${sums.join("\n")}\n`);
-  return { out: target, tag: `${edition.tagPrefix}${label}`, files: [...[...assets.keys()].sort(), CHECKSUMS_FILE] };
+  return { out: target, tag, files: [...[...assets.keys()].sort(), CHECKSUMS_FILE] };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

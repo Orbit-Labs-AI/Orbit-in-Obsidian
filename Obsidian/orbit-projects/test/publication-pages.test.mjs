@@ -129,6 +129,17 @@ test("a new page with the name of a renamed page neither gets nor removes that p
   assert.deepEqual([await h.shownAs(OLD), await h.shownAs(BUDGET)], [5, 90]);
 });
 
+for (const [what, page, history] of [
+  ["that takes the last name of a published page which was renamed and deleted", OLD, [commit(100, [renamed(BUDGET, OLD, 1)]), commit(200, [deleted(OLD, 1)]), commit(300, [added(OLD, 2)])]],
+  ["that had the name of a deleted published page before it was renamed", COPY, [commit(100, [deleted(BUDGET, 1)]), commit(200, [added(BUDGET, 2)]), commit(300, [renamed(BUDGET, COPY, 2)])]],
+]) test("a new page " + what + " is not published, and publishing it keeps the record of the deleted page", async t => {
+  const h = await device(t, { pages: [page], commits: [commit(1, [added(BUDGET, 1)]), ...history], records: [{ page: BUDGET, path: "docs/budget.md", pr: 5, at: at(2) }] });
+  const { path, pull, text } = await h.offered(page);
+  assert.deepEqual([await h.shownAs(page), path, pull, text.includes(UNSURE)], [null, page.replace("Docs/", "docs/"), "", false]);
+  await h.publish(page);
+  assert.deepEqual([h.kept(), await h.shownAs(page)], [[5, 90], 90]);
+});
+
 test("a page that two members renamed at once keeps its publication for both copies, and the dialog says that it cannot tell which one it was", async t => {
   const h = await device(t, {
     pages: [OLD, COPY],

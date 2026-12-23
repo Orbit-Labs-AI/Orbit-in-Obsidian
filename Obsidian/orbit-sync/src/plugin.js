@@ -893,6 +893,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         signingRequired: cfg("signingRequired", false),
         signedOnly: cfg("signedOnly", false),
         signersFile: cfg("signersFile", false),
+        foreignSigners: cfg("foreignSigners", false),
         afterRevert: ps => this.configSync?.afterRevert?.(ps),
         keepsLocal: cfg("keepsLocal", false),
         settleConfig: cfg("settleConfig", null),
@@ -1046,10 +1047,11 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     let section = "";
     if (typeof editor?.getLine === "function" && typeof editor.lineCount === "function") {
       const { parseFenceOpen, isFenceClose } = require("../../orbit-core/markdown/fences");
+      const { closesFrontmatter, opensFrontmatter } = require("../../orbit-core/markdown/frontmatter");
       const last = Math.min(line, editor.lineCount() - 1);
       let from = 0, fence = null;
-      if (String(editor.getLine(0) ?? "").replace(/^\uFEFF/, "") === "---") {
-        for (let n = 1; n < editor.lineCount(); n++) if (editor.getLine(n) === "---") { from = n + 1; break; }
+      if (opensFrontmatter(editor.getLine(0))) {
+        for (let n = 1; n < editor.lineCount(); n++) if (closesFrontmatter(editor.getLine(n))) { from = n + 1; break; }
         if (!from || last < from) return "";
       }
       for (let n = from; n <= last; n++) {
@@ -1447,7 +1449,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       return { ...list(), asked: many ? asked : asked[0] };
     }
     if (action === "restore" && entries.some(e => e.action !== "delete")) throw new Error("restore brings back a held deletion; use discard for other changes.");
-    return { ...list(), result: await this.discardHeld(many ? wanted : wanted[0]) };
+    const result = await this.discardHeld(many ? wanted : wanted[0]);
+    return { ...list(), result };
   }
   async readTeamSettings() {
     try { return teamSettingsOf(typeof this.loadData === "function" ? await this.loadData() : null); }
@@ -1505,7 +1508,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   async openConflict(id) {
     if (!this.store.get(id)) await this.store.load();
     const rec = this.store.get(id);
-    if (!rec) throw new Error(t("This conflict was already resolved."));
+    if (!rec) throw require("../../orbit-core/runtime/error-text").memberError(t("This conflict was already resolved."));
     try { await this.revealConflict(rec); } catch {}
     new (require("./conflicts").ConflictModal)(this, rec).open();
     return { ok: true };

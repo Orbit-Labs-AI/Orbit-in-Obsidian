@@ -163,6 +163,16 @@ test("a page that waits because of its name goes on waiting under its next one, 
   assert.deepEqual(pages(), ["archive/next.md"]);
 });
 
+test("a page that waits stays with the team when the record of its move is damaged and nothing else tells where it came from", async t => {
+  const { bob, pages, move } = await teamOf(t), WAITS = "notes/What next?.md";
+  move(PLAN, WAITS);
+  bob.write(WAITS, ANEW);
+  await bob.sync("change");
+  bob.disk.outside.write(".git/orbit-sync/half-moves.json", "\0".repeat(90));
+  bob.restart();
+  for (const reason of ["startup", "manual"]) { await bob.sync(reason); assert.deepEqual(pages(), [PLAN], reason); }
+});
+
 test("a page begun at the old name of one that waits is a page of its own: its deletion goes out", async t => {
   const { bob, pages, move } = await teamOf(t), WAITS = "notes/plan?.md";
   move(PLAN, WAITS);
@@ -174,9 +184,9 @@ test("a page begun at the old name of one that waits is a page of its own: its d
   assert.deepEqual([pages(), bob.text(WAITS)], [[], TEXT]);
 });
 
-test("a renamed page whose new file cannot be read for a moment goes out whole with the next cycle", { skip: process.platform === "win32" || process.getuid() === 0 }, async t => {
+for (const seen of [true, false]) test(`a renamed page whose new file cannot be read for a moment goes out whole with the next cycle (${seen ? "in Obsidian" : "in the file manager"})`, { skip: process.platform === "win32" || process.getuid() === 0 }, async t => {
   const { team, bob, pages, move } = await teamOf(t), NEW = "notes/roadmap.md", file = path.join(bob.folder, NEW);
-  move(PLAN, NEW);
+  move(PLAN, NEW, { seen });
   fs.chmodSync(file, 0);
   await bob.sync("change");
   assert.deepEqual(pages(), [PLAN]);

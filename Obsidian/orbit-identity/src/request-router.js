@@ -26,6 +26,7 @@ async function docForPath(app, p) {
 }
 
 async function assertWriteAccess(plugin, action, p, doc) {
+  plugin.validateNotePath(p);
   if (!plugin.access) return;
   await plugin.access.ready?.();
   plugin.access.assert(action, p, doc === undefined ? {} : { doc });

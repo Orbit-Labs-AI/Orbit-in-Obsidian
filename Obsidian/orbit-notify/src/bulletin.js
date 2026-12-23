@@ -157,7 +157,7 @@ class BulletinView extends ItemView {
     root.classList.toggle("is-stats", this.mode === "stats");
     const head = kit.el(root, "div", "orbit-notify-bulletin-head"), bar = this.bar = kit.toolbar(head);
     bar.title(t("Team activity"));
-    const views = sharedTab().sharedTabSwitch(bar.start, { app: this.app, current: BULLETIN, onError: e => { new Notice(t(e?.message || "Team activity is unavailable.")); } });
+    const views = sharedTab().sharedTabSwitch(bar.start, { app: this.app, current: BULLETIN, onError: e => { new Notice(failText(e, this.app, "switch-view")); } });
     if (views) bar.start.insertBefore(views.el, bar.start.firstChild);
     this.viewSwitch = kit.segmented(bar.start, {
       options: [{ id: "feed", label: t("Activity"), icon: "list" }, { id: "stats", label: t("Statistics"), icon: "chart-column" }],
@@ -321,7 +321,7 @@ class BulletinView extends ItemView {
     this.bar.fit();
   }
   typesChanged(st = this.state()) { return [...st.hidden].sort().join() !== [...feed.HIDDEN_TYPES].sort().join(); }
-  act(task, btn = null) { return loading().runBusy(btn, task).catch(e => { new Notice(failText(e, "Team activity is unavailable.")); }); }
+  act(task, btn = null) { return loading().runBusy(btn, task).catch(e => { new Notice(failText(e, this.app, "activity")); }); }
   runRefresh(ctrl, load) { return loading().runBusy(ctrl, load).catch(e => { this.plugin.logger?.warn?.("notify.refresh-failed", { error: e?.name || "Error" }); }); }
   read({ quiet = false } = {}) {
     this.feedRead = true;

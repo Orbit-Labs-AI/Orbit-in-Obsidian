@@ -58,6 +58,7 @@ function fakeServices(state, { Journal: RealJournal }, { PathMoves: RealPathMove
     async loadScope() { state.calls.push("workspace.loadScope"); if (state.scopeFailure) throw new Error(state.scopeFailure); }
     async scan() { state.calls.push("workspace.scan"); }
     async syncDiscussionProjections() { state.calls.push("workspace.projections"); }
+    forgetBaseline() { state.calls.push("workspace.forgetBaseline"); }
     schedule() {}
     quarantined() { return []; }
     dispose() {}
