@@ -36,6 +36,7 @@ $Editions = [ordered]@{
     Other = 'team'
   }
 }
+$PinnedRelease = ''
 $BuildFiles = @('main.js', 'manifest.json', 'styles.css')
 $Checksums = 'SHA256SUMS'
 $ApiDefault = 'https://api.github.com'
@@ -439,6 +440,7 @@ try {
   $Refuses = @($info.Refuses)
   $OtherEdition = $info.Other
   $OtherProduct = $Editions[$OtherEdition].Product
+  if (-not $Pre -and -not $PSBoundParameters.ContainsKey('Version') -and $PinnedRelease.StartsWith($TagPrefix)) { $Version = $PinnedRelease.Substring($TagPrefix.Length) }
   if ($Version -ne 'latest' -and $Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { Stop-Install 'The version must look like 0.1.0 or 0.1.0-dev.18, or be latest.' }
   if (-not $ApiBase.StartsWith('https://') -or -not $WebBase.StartsWith('https://')) { Stop-Install 'Only HTTPS addresses are allowed.' }
   if ($ApiBase -ne $ApiDefault -or $WebBase -ne $WebDefault) { Say "Orbit installer: using the release addresses $ApiBase and $WebBase (ORBIT_INSTALL_API, ORBIT_INSTALL_WEB)." }
@@ -488,15 +490,18 @@ try {
       $tag = 'offline'
     } else {
       $script:Token = Get-Token; $relFile = P $work 'release.json'
+      $unreachable = 'no network, or a private repository without a token (set GITHUB_TOKEN or run gh auth login).'
       if ($Version -ne 'latest') {
         $tag = "${TagPrefix}${Version}"
-        if (-not (Fetch "$ApiBase/repos/$Repo/releases/tags/$tag" $relFile 'application/vnd.github+json')) { Stop-U "No release $Version of $Product in $Repo." 4 }
+        if (-not (Fetch "$ApiBase/repos/$Repo/releases/tags/$tag" $relFile 'application/vnd.github+json')) {
+          Stop-U "Cannot reach release $Version of $Product in ${Repo}: no such release, $unreachable" 4
+        }
       } else {
         $best = $null
         for ($pg = 1; $pg -le 20; $pg++) {
           $pf = P $work "releases-$pg.json"
           if (-not (Fetch "$ApiBase/repos/$Repo/releases?per_page=100&page=$pg" $pf 'application/vnd.github+json')) {
-            Stop-U "Cannot reach the releases of ${Repo}: no network, or a private repository without a token (set GITHUB_TOKEN or run gh auth login)." 4
+            Stop-U "Cannot reach the releases of ${Repo}: $unreachable" 4
           }
           $list = @((Read-Json $pf))
           foreach ($r in $list) {

@@ -151,7 +151,7 @@ node Obsidian/installer/package-release.mjs --out "$FILES"
 ```
 
 - 每个插件一个压缩包，`<plugin ID>-<suite version>.zip`：里面是以插件 ID 命名的文件夹，含 `main.js`、`manifest.json` 和 `styles.css`。
-- 安装程序 `install.sh`、`install.ps1`、`Install-Orbit.command` 和 `Install-Orbit.cmd`，以及把它们打包而成的 `orbit-installer-macos-linux.zip` 和 `orbit-installer-windows.zip`。
+- 安装程序 `install.sh`、`install.ps1`、`Install-Orbit.command` 和 `Install-Orbit.cmd`，以及把它们打包而成的 `orbit-installer-macos-linux.zip` 和 `orbit-installer-windows.zip`。启动时不加选项，正式版本带的安装程序会安装最新的正式版本，开发版带的安装程序会安装它自己那一版。
 - `SHA256SUMS`，记录其他每个文件的校验和。没有它，安装程序会拒绝这次发布。
 
 个人效率版的发布只带一个压缩包，`orbit-personal-<version>.zip`，里面是构建好的插件和它们的安装程序；命令见 `orbit-personal` 上的[开发指南](../Obsidian/orbit-personal/docs/development.md#releasing)（英文）。
@@ -163,7 +163,7 @@ node Obsidian/installer/package-release.mjs --out "$FILES"
 - 不升任何版本号，也不向 `main` 提拉取请求。不运行校验脚本：它本来就会拒绝预发布版本号和没有变化的版本号。
 - 标签打在实际安装的那个构建版本的提交上，不打在更晚的提交上：`orbit-collab-v<milestone>-dev.<N>`，是附注标签，说明就写标题。只推送这个标签。和所有标签一样，它绝不移动、删除或重建。
 - 标题是 `Orbit in Obsidian Team <milestone>-dev.<N>`。发布时加上 `--prerelease --latest=false`，让最新的正式版本仍然显示为最新发布。
-- 用 `--label <milestone>-dev.<N>` 生成[发布文件](#发布文件)。里面的插件保持上次发布的版本号；从文件名和 Identity 的 `BUILD` 才能看出是哪个开发版。
+- 用 `--label <milestone>-dev.<N>` 生成[发布文件](#发布文件)，写法要和标签里的完全一样，因为里面的安装程序找的就是那个标签。里面的插件保持上次发布的版本号；从文件名和 Identity 的 `BUILD` 才能看出是哪个开发版。
 - [说明](#发布说明)的开头几行写明这是开发版，以及上一次正式发布的是哪个版本。“验证”部分写分支和提交，不写拉取请求，并说明没有运行校验脚本。
 - 里程碑本身仍然需要[批准](#里程碑的明确批准)和版本发布拉取请求。
 

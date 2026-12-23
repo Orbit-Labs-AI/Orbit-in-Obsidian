@@ -4,6 +4,7 @@ umask 022
 
 EDITIONS="team personal"
 EDITION_DEFAULT="team"
+PINNED_RELEASE=""
 edition_repo_team="Orbit-Labs-AI/Orbit-in-Obsidian"
 edition_name_team="Orbit in Obsidian Team"
 edition_tag_team="orbit-collab-v"
@@ -26,6 +27,7 @@ API_BASE="${ORBIT_INSTALL_API:-$API_DEFAULT}"
 WEB_BASE="${ORBIT_INSTALL_WEB:-$WEB_DEFAULT}"
 
 edition="$EDITION_DEFAULT"
+pinned="$PINNED_RELEASE"
 version="latest"
 vault=""
 offline=""
@@ -70,14 +72,14 @@ while [[ $# -gt 0 ]]; do
       vault="$2"; shift 2 ;;
     --version)
       [[ $# -ge 2 ]] || die "--version needs a version."
-      version="$2"; shift 2 ;;
+      version="$2"; pinned=""; shift 2 ;;
     --edition)
       [[ $# -ge 2 ]] || die "--edition needs a name."
       edition="$2"; shift 2 ;;
     --offline)
       [[ $# -ge 2 ]] || die "--offline needs a folder."
       offline="$2"; shift 2 ;;
-    --pre) prerelease=1; shift ;;
+    --pre) prerelease=1; pinned=""; shift ;;
     --with-network) with_network=1; shift ;;
     --dry-run) dry_run=1; shift ;;
     --uninstall) uninstall=1; shift ;;
@@ -105,6 +107,7 @@ if [[ $with_network -eq 0 && -n "$default_list" ]]; then read -r -a plugin_ids <
 else read -r -a plugin_ids <<< "$(v_get edition_plugins "$edition")"
 fi
 
+if [[ "$pinned" == "$TAG_PREFIX"* ]]; then version="${pinned#"$TAG_PREFIX"}"; fi
 [[ "$version" == "latest" || "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || die "the version must look like 0.1.0 or 0.1.0-dev.18, or be latest."
 [[ "$API_BASE" == https://* && "$WEB_BASE" == https://* ]] || die "only HTTPS addresses are allowed."
 if [[ "$API_BASE" != "$API_DEFAULT" || "$WEB_BASE" != "$WEB_DEFAULT" ]]; then
@@ -615,15 +618,17 @@ if [[ -n "$offline" ]]; then
 else
   find_token
   release="$work/release.json"
+  unreachable="no network, or a private repository without a token (set GITHUB_TOKEN or run gh auth login)."
   if [[ "$version" != "latest" ]]; then
     tag="${TAG_PREFIX}${version}"
-    fetch "$API_BASE/repos/$REPO/releases/tags/$tag" "$release" "application/vnd.github+json" || die_u "no release $version of $PRODUCT in $REPO." 4
+    fetch "$API_BASE/repos/$REPO/releases/tags/$tag" "$release" "application/vnd.github+json" \
+      || die_u "cannot reach release $version of $PRODUCT in $REPO: no such release, $unreachable" 4
   else
     pages=()
     for p in $(seq 1 20); do
       pf="$work/releases-$p.json"
       fetch "$API_BASE/repos/$REPO/releases?per_page=100&page=$p" "$pf" "application/vnd.github+json" \
-        || die_u "cannot reach $REPO's releases: no network, or a private repository without a token (set GITHUB_TOKEN or run gh auth login)." 4
+        || die_u "cannot reach $REPO's releases: $unreachable" 4
       pages+=("$pf")
       if [[ "$(json count "$pf")" -lt 100 ]]; then break; fi
     done
