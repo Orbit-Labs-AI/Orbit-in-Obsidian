@@ -1,6 +1,6 @@
 "use strict";
 
-const { inStore } = require("../../orbit-collab-core/store-layout");
+const { isRecord } = require("./deletions");
 const { blobOid, catCheck, isObj, lfBytes } = require("./git");
 const { holdsMostOf, shareOf } = require("./page-lines");
 
@@ -52,7 +52,7 @@ class HalfMoves {
   isFresh(p) { return this.seen ? !this.seen.has(p) : !p.startsWith("."); }
 
   async pair(host, { gone, waiting, sent = new Map(), told }) {
-    const here = waiting.filter(p => !host.privatePath(p) && !TRASH.test(p)), at = new Set(here), leaving = new Set(gone.filter(p => !inStore(p))), places = new Map(), next = new Map(here.map(p => [told.get(p), p]));
+    const here = waiting.filter(p => !host.privatePath(p) && !TRASH.test(p)), at = new Set(here), leaving = new Set(gone.filter(p => !isRecord(p))), places = new Map(), next = new Map(here.map(p => [told.get(p), p]));
     for (const [from, to] of this.places) {
       const place = at.has(to) ? to : next.get(to);
       if (place && !await host.fs.lstat(host.workFile(from)).then(Boolean, () => false)) places.set(from, place);

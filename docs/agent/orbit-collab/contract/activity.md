@@ -47,7 +47,7 @@ A counted day:
 4. A device without a position reads the last 30 days, without banners. What happened before the account's first start counts as read on all its devices.
 5. When the position is no longer in the repository, or shares no commit with HEAD, the history was replaced. The inbox says so once, and the feed goes on from HEAD.
 6. It reads the Markdown pages in Identity's scope and the new events of the journal. Archived, hidden and private paths, the store and personal boards are left out. In a member's task page only the tasks count.
-7. It runs after a start, once Identity knows the members and its scope; after each move of HEAD that brings pages or events of others; and every 15 seconds while something waits.
+7. It runs after a start, once Identity knows the members and its scope; after each move of HEAD that brings pages or events of others; and every 15 seconds while something waits. It analyses changes only once Identity has read which page had which name, and waits for that for 10 minutes at most.
 
 ## How an edit becomes one row
 
@@ -58,7 +58,7 @@ A counted day:
 5. An unread row takes in the author's next change of the same page when that began less than 24 hours after the row's last commit. It keeps its ID and raises no second banner. When the page is back at its old text, the row goes. A new page that has the name of a renamed one is another page.
 6. Once the row has been read, the next text starts a new one. It shows the difference from the commit that the reader saw, on whichever device that was.
 7. A commit that changes the text of more than 20 pages does not wait and gives one row with their number. Mentions and assignments in it keep their own rows.
-8. A row's ID is a SHA-256 of the reader and what the row is about, so all devices of an account find the same rows.
+8. A row's ID is a SHA-256 of the reader and what the row is about, so all devices of an account find the same rows. For a mention that is the page's path, the text of the line and which of the equal lines it is. If the page took its name from another page that had moved away, the commit in which it did so is part of the ID: the next weekly report that asks in the same words has a mention of its own, unread and with a banner.
 9. A mention is announced once; moving or correcting its line announces nothing. A line less than 80 % like every removed line with a mention is new, unless the page says `orbit_notify_rewrites: false`: then only a higher number of mentions counts.
 10. A row says `agent: true` when the page is an agent's, or when a commit of the sender behind it has an `Assisted-by` trailer.
 
@@ -97,7 +97,7 @@ The read position stays before a change that waits, so a restart loses nothing. 
 
 1. The page lists one range: since the last visit, today, 7 days or 30 days. Without a visit, or when this device does not have its commit, the first of them is the last 7 days.
 2. Pages and attachments come from Git: at most the newest 2,000 commits that touch a Markdown page, and the list says when there were more. Comments, decisions, reviews and tasks come from Identity's records as they stand now, releases from the verified release records.
-3. All commits of one person on one page in the range are one row. It follows renames and shows the page where it lives now.
+3. All commits of one person on one page in the range are one row. It follows renames and shows the page where it lives now. Commits of the same second count as one time, because Orbit Sync takes [two for a page that was renamed and changed](sync.md#what-a-commit-holds).
 4. No row: a page made and deleted in the range, a change that is no edit for the feed, a page that is archived, gone or out of Identity's scope, member task pages and personal boards, and a record that is deleted, archived or in conflict.
 5. A deleted page has a row of its own. When the page lives on under another path, the row says that it was moved.
 6. 5 or more pages that one person created, or edited, below one folder within 10 minutes or in one commit are one row. So are all pages that one person deleted, and all files that one person added to one folder.
@@ -141,7 +141,7 @@ Every change of a page in a commit has one class, the first that fits:
 | `words`, `agentWords`, `bulkWords` | Words added: member-written, agent-written, bulk-written. `removed`, `agentRemoved` and `bulkRemoved` are the words removed |
 | `pages`, `agentPages`, `bulkPages` | Different pages whose text changed; those with an agent-written change; those with a bulk change |
 | `created`, `deleted`, `files` | Pages created and deleted; attachments added |
-| `commits` | Commits that touch at least one page that counts |
+| `commits` | Commits that touch at least one page that counts; those of one second count once |
 | `comments`, `resolved` | Threads started and replies; threads that are resolved now, for the member who resolved them |
 | `decisionsStarted`, `votes`, `decisionsClosed` | Decisions opened; one vote for each member and decision; decisions closed, for the member who closed them or, at the deadline, for their owner. `decisions` is the sum |
 | `reviewRequests`, `reviews` | Reviews asked for; verdicts, one for each reviewer and round |

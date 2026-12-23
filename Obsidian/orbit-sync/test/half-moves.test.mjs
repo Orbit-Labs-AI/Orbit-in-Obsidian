@@ -112,6 +112,15 @@ test("a folder of many pages that gets an impossible name is no deletion on this
 const parsed = parseProtection(JSON.stringify({ schema: 1, paths: ["Guides/"], allow: [], topLevel: false, gitHook: false, privateFolder: "" }));
 const ANEW = "Written anew.\n\nFrom the first word.\n\nTo the last one.\n", MORE = text => `${text}Bob's own line.\n`;
 
+test("a folder of many pages that Obsidian renames, and whose links it rewrites, is no deletion that somebody has to confirm", async t => {
+  const files = Object.fromEntries(Array.from({ length: 120 }, (_, i) => [`questions/q${i}.md`, `Question ${i}, see [[questions/q0]].\n`])), { bob, pages } = await teamOf(t, { files });
+  bob.rename("questions", "answers");
+  bob.engine.noteRenames(Object.keys(files).map(p => [p, p.replace("questions/", "answers/")]));
+  for (const p of Object.keys(files)) bob.edit(p.replace("questions/", "answers/"), text => text.replace("[[questions/", "[[answers/"));
+  await bob.sync("change");
+  assert.deepEqual([bob.status().heldDeletes, pages().filter(p => p.startsWith("questions/")).length, pages().filter(p => p.startsWith("answers/")).length], [null, 0, 120]);
+});
+
 test("a page that is moved into a protected folder before the device knows whose it is stays for the team, and comes back to its place once it is known", async t => {
   let hold = true;
   const { team, bob, pages, move } = await teamOf(t, { hooks: { protection: async () => ({ rules: rulesFor(parsed, hold ? "" : "bob"), hold }) } });

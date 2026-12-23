@@ -15,15 +15,17 @@ const NOT_HERE_YET = "the team's version could not be saved here yet: another pr
 const UNREADABLE = "Orbit Sync cannot read yet which files of a pull are still to come, so it commits nothing until it can. Your files stay as they are.";
 const DAMAGED = "The note about an unfinished pull is damaged, so Orbit Sync commits nothing on this device. Your files stay as they are; ask a maintainer to look at the file named below.";
 const isEntry = e => e === null || (isObj(e) && /^\d{6}$/.test(e.mode) && HASH_RE.test(e.sha));
-const isFile = f => isObj(f) && isEntry(f.was) && isEntry(f.now) && HASH_RE.test(f.before) && (f.seen === undefined || Array.isArray(f.seen)) && (f.landed === undefined || HASH_RE.test(f.landed));
+const isFile = f => isObj(f) && isEntry(f.was) && isEntry(f.now) && HASH_RE.test(f.before) && (f.seen === undefined || Array.isArray(f.seen)) && (f.landed === undefined || HASH_RE.test(f.landed)) && (f.here == null || HASH_RE.test(f.here));
+const hereOf = files => new Map([...files.values()].filter(f => f.here !== undefined).map(f => [f.path, f.here]));
 const baseOf = f => f.landed || (oidOf(f.now) === oidOf(f.was) && f.seen?.at(-1)) || (SPECIAL.has(f.was?.mode) ? "" : oidOf(f.was));
+const isUnfinished = pull => pull !== null && pull.before !== pull.target;
 const listsOf = files => ({
   added: files.filter(f => !f.was && f.now).map(f => f.path), modified: files.filter(f => f.was && f.now).map(f => f.path), deleted: files.filter(f => !f.now).map(f => f.path),
 });
 
 function aimedAt(f, now) {
   const seen = [...new Set([...(f.seen || []), oidOf(f.now)])].filter(oid => ![oidOf(f.was), oidOf(now)].includes(oid));
-  return { path: f.path, was: f.was, now, before: f.before, ...(seen.length ? { seen } : {}), landed: f.landed };
+  return { path: f.path, was: f.was, now, before: f.before, ...(seen.length ? { seen } : {}), landed: f.landed, here: f.here };
 }
 
 function readPull(value) {
@@ -47,7 +49,7 @@ class PullPart {
 
   async savePull(pull) {
     if (pull.files.size) {
-      const files = Object.fromEntries([...pull.files].map(([p, { was, now, seen, before, landed }]) => [p, { was, now, before, seen, landed }]));
+      const files = Object.fromEntries([...pull.files].map(([p, { was, now, seen, before, landed, here }]) => [p, { was, now, before, seen, landed, here }]));
       await this.writeJson(PULL, { schema: SCHEMA, branch: pull.branch, before: pull.before, target: pull.target, files });
     } else await this.removeJson(PULL).catch(() => {});
     this.unsettled = new Set(pull.files.keys());
@@ -70,6 +72,14 @@ class PullPart {
     const { repo } = this, { head } = await this.tips(repo), pull = await this.loadPull() || { branch: repo.branch, before: head, target: head, files: new Map() };
     for (const [p, { mode, sha }] of await this.treeEntries(head, paths.filter(path => !pull.files.has(path)))) pull.files.set(p, { path: p, was: { mode, sha }, now: { mode, sha }, before: head });
     await this.savePull(pull);
+  }
+
+  async hadHere() { return hereOf((await this.loadPull())?.files || new Map()); }
+
+  async unknownTo(build) { return build.includes(PULL) ? [] : [...(await this.loadPull())?.files.keys() || []]; }
+
+  async mayHaveLanded() {
+    try { return isUnfinished(await this.loadPull()); } catch { return true; }
   }
 
   async heldPaths() { return new Set([...await this.loadPending()].flatMap(([p, i]) => [p, i.from])); }
@@ -98,11 +108,11 @@ class PullPart {
     this._log("info", "sync.file-returned", { returned: back.length, kept: kept.length, paths: [...back, ...kept].slice(0, 20) }, { keep: true });
   }
 
-  async landPull(repo, { before, target, files, resumed }) {
+  async landPull(repo, { before, target, files, resumed, here = new Map() }) {
     const landed = await this.withIndexLock(async () => {
       await this.onBranch(repo);
       if ((await this.tips(repo)).head !== before) throw new SyncWait("Waiting for another Git process");
-      const pull = resumed || await this.withWaiting({ branch: repo.branch, before, target, files: new Map(files.map(f => [f.path, { ...f, before }])) });
+      const pull = resumed || await this.withWaiting({ branch: repo.branch, before, target, files: new Map(files.map(f => [f.path, { ...f, before, here: here.get(f.path) }])) });
       return this.landVersions(repo, pull, { cut: Boolean(resumed), save: !resumed });
     });
     for (const hook of await this.commitHooks(["post-merge"])) await this.runHook(hook, ["0"]).catch(() => {});
@@ -193,7 +203,7 @@ class PullPart {
 
   async finishPull(repo) {
     const pull = await this.loadPull();
-    if (!pull || pull.before === pull.target) return;
+    if (!isUnfinished(pull)) return;
     this.dirty = true;
     if (pull.branch !== repo.branch || (await this.tips(repo)).head !== pull.before || !/ commit /.test((await catCheck(this.git, [pull.target]))[0])) return;
     this.working();
@@ -216,13 +226,13 @@ class PullPart {
       await this.onBranch(repo);
       const { head } = await this.tips(repo), goals = await this.treeEntries(head, [...pull.files.keys()]);
       const files = new Map([...pull.files].map(([p, f]) => [p, aimedAt(f, goals.get(p) || null)]));
-      return { head, files, ...await this.landVersions(repo, { ...pull, before: head, target: head, files }, { cut: pull.before !== pull.target, save: false }) };
+      return { head, files, ...await this.landVersions(repo, { ...pull, before: head, target: head, files }, { cut: isUnfinished(pull), save: false }) };
     });
     await this.settleMine(mine);
     const left = new Map(waits.map(f => [f.path, f])), landed = [...files.values()].filter(f => !left.has(f.path));
     for (const before of new Set(landed.map(f => f.before))) {
       let here = landed.filter(f => f.before === before);
-      try { await this.verifyPulledObsidian(here.map(f => f.path), before); }
+      try { await this.verifyPulledObsidian(here.map(f => f.path), before, hereOf(files)); }
       catch (err) {
         for (const f of here) if (this.isConfig(f.path)) left.set(f.path, f);
         here = here.filter(f => !left.has(f.path));

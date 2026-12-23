@@ -21,7 +21,7 @@ added: 2026-12-23
 | `installer` | 给成员用的一步安装程序 |
 
 1. 引用只朝一个方向。插件可以引用 `orbit-collab-core` 和 `orbit-core`，不能引用别的插件；`orbit-collab-core` 引用 `orbit-core`；`orbit-core` 不引用前面这些。其他引用会被测试 `rule-core-boundaries` 拦下。`orbit-core` 内部的文件夹另有一套顺序，见[代码结构](../../../Obsidian/orbit-collab-core/docs/development.zh-CN.md#代码结构)。
-2. Orbit in Obsidian 个人版在 `orbit-personal` 分支上，用的是同一份 `orbit-core`，由 `scripts/sync-orbit-core.mjs` 从 `orbit-collab` 复制过去。`orbit-collab` 上也有文件夹 `orbit-personal`，但不在那里开发：团队版的发布如果改动了它，发布检查会拒绝。
+2. Orbit in Obsidian 个人版在 `orbit-personal` 分支上，用的是同一份 `orbit-core`，由 `scripts/sync-orbit-core.mjs` 从 `orbit-collab` 复制过去，它的测试要加载的 `orbit-testkit` 也一起复制。`orbit-collab` 上也有文件夹 `orbit-personal`，但不在那里开发：团队版的发布如果改动了它，发布检查会拒绝。
 3. 插件运行时只需要 Obsidian 和 Node 自带的东西，不需要任何 npm 包。
 4. 每个插件在自己的 `manifest.json` 里有自己的版本号，`suite.json` 列出全部版本。套件的版本号就是 Orbit Identity 的版本号。某个插件的版本号和 `suite.json` 对不上时，构建会停下。
 

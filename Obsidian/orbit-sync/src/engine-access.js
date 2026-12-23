@@ -376,7 +376,15 @@ class AccessPart {
   }
   clearAccessNotes() { this.set({ accessNotes: [] }); return []; }
 
-  noteRenames(pairs) { if (Array.isArray(pairs)) this.renames.note(pairs, this.clock.now()); }
+  noteRenames(pairs) {
+    if (!Array.isArray(pairs)) return;
+    this.renames.note(pairs, this.clock.now());
+    void this.saveRenames();
+  }
+  noteDeletion(path) { this.renames.noteDeletion(path, this.clock.now()); }
+  async saveRenames() {
+    if (this.gitDir) await this.renames.save(this).catch(err => this._log("warn", "sync.renames-unsaved", { error: errCode(err) }));
+  }
 
   renamePairs(ctx, actor, staged = []) {
     if (!actor) return [];

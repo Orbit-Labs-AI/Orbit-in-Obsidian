@@ -93,6 +93,23 @@ test('a core sync runs from the package directory, stages literal paths and leav
   assert.equal(syncOrbitCore({ cwd, check: true }).ok, true);
 });
 
+test('a core sync brings the test kit that the tests of the core load, and leaves none beside a core that had none', t => {
+  const f = syncFixture(t), kit = 'Obsidian/orbit-testkit/clock.mjs';
+  const before = f.git('rev-parse', 'orbit-collab');
+  f.git('switch', '-q', 'orbit-collab'); f.write(kit, 'team\n'); f.commit(); f.git('switch', '-q', 'main');
+  assert.throws(() => syncOrbitCore({ cwd: f.cwd, check: true }), /orbit-testkit\/clock\.mjs/);
+  assert.equal(syncOrbitCore({ cwd: f.cwd }).synced, 3);
+  assert.equal(f.read(kit), 'team\n');
+  assert.equal(syncOrbitCore({ cwd: f.cwd, check: true }).ok, true);
+  f.commit();
+  f.write(kit, 'my work\n');
+  assert.throws(() => syncOrbitCore({ cwd: f.cwd }), /local changes/);
+  assert.equal(f.read(kit), 'my work\n');
+  f.git('checkout', '--', kit);
+  assert.deepEqual(syncOrbitCore({ cwd: f.cwd, from: before }).removed, [kit]);
+  assert.equal(fs.existsSync(path.join(f.cwd, kit)), false);
+});
+
 test('a source without a shared core cannot erase the current core', t => {
   const f = syncFixture(t);
   assert.throws(() => syncOrbitCore({ cwd: f.cwd, from: f.base }), /no shared core/);
@@ -191,13 +208,19 @@ test('a suite manifest with another name is refused', t => {
   f.write(suiteFile, JSON.stringify({ ...data, name: 'Another suite' })); f.commit();
   assert.throws(() => f.check({ base: f.released, branch: 'orbit-collab' }), /must name the suite/);
 });
-test('the Personal edition cannot release the Team vault installers or test kit', t => {
+test('the Personal edition cannot release the Team vault installers', t => {
   assert.deepEqual(TOOLS['orbit-collab'].paths, ['Obsidian/install.sh']);
-  assert.deepEqual(TOOLS['orbit-collab'].folders, ['Obsidian/installer', 'Obsidian/orbit-testkit']);
-  for (const file of ['Obsidian/install.sh', 'Obsidian/installer/install.ps1', 'Obsidian/installer/editions.mjs', 'Obsidian/orbit-testkit/index.mjs']) {
+  assert.deepEqual(TOOLS['orbit-collab'].folders, ['Obsidian/installer']);
+  for (const file of ['Obsidian/install.sh', 'Obsidian/installer/install.ps1', 'Obsidian/installer/editions.mjs']) {
     const f = fixture(t); f.tool('orbit-personal', '0.0.1'); f.write(file, 'x\n'); f.commit();
     assert.throws(() => f.check(), /exactly one tool/, file);
   }
+});
+test('the test kit accompanies a release of either edition, as the core whose tests load it, but cannot be released alone', t => {
+  const f = fixture(t); f.write('Obsidian/orbit-testkit/index.mjs', 'export {};\n'); f.commit();
+  assert.throws(() => f.check(), /exactly one tool/);
+  f.tool('orbit-personal', '0.0.1'); f.commit();
+  assert.equal(f.check().tool, 'orbit-personal');
 });
 test('the first Personal release uses its own branch and the zero baseline', t => {
   const f = fixture(t); f.tool('orbit-personal', '0.0.1'); f.commit();

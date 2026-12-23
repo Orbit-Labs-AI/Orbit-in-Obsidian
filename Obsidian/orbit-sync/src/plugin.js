@@ -1018,7 +1018,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   announcePulling(d = {}) { this.announce("orbit-sync:pulling", { before: d.before || "", target: d.target || "", ...listsOf(d) }); }
   announcePulled(d = {}) {
     const lists = listsOf(d), before = typeof d.before === "string" ? d.before : "", after = typeof d.after === "string" ? d.after : "";
-    this.announce("orbit-sync:pulled", { changed: pathList(d.changed) || [], before, after, ...lists, at: Number.isFinite(d.at) ? d.at : Date.now() });
+    this.announce("orbit-sync:pulled", { changed: pathList(d.changed) || [], before, after, ...lists, unfinished: d.unfinished === true, at: Number.isFinite(d.at) ? d.at : Date.now() });
     if (d.failed !== true && after && after !== before) this.publish("git.head", { before, after, ...lists, own: false });
   }
   announceCommit(staged, d = {}) {
@@ -1112,6 +1112,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       this._presence?.rename(old, f.path);
       this.noteRename(f, old);
     }));
+    this.registerEvent(this.app.vault.on("delete", f => this.engine?.noteDeletion(f.path)));
   }
   checkSessions() {
     if (!this._tracker) return;

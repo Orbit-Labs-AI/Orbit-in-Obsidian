@@ -86,7 +86,7 @@ If more than 100 files vanish from your device at once, or even one shared recor
 - **Restore the files** brings them back. If one cannot be written just now, it follows by itself, and nobody loses it meanwhile.
 - **Confirm deletion** deletes them for everybody. Never choose it for shared records, unless somebody deleted them on purpose.
 
-What Orbit removes itself, such as an old notice or a settled conflict, goes to the others without a question.
+What Orbit removes itself, such as an old notice or a settled conflict, goes to the others without a question. So does a page that you move or rename, except a task page that leaves its folder.
 
 ## Files that came back empty
 

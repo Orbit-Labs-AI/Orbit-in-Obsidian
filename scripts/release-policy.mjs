@@ -10,7 +10,7 @@ export const TOOLS = {
     manifests: ['package.json', 'suite.json', 'plugins/orbit-personal/manifest.json', 'plugins/orbit-board/manifest.json', 'plugins/orbit-notify/manifest.json', 'plugins/orbit-split-explorer/manifest.json', 'plugins/orbit-pdf/manifest.json'] },
   'orbit-collab': {
     directory: 'Obsidian/orbit-collab-core', branch: 'orbit-collab', baseline: '0.0.1', manifests: ['package.json', 'suite.json'],
-    paths: ['Obsidian/install.sh'], folders: ['Obsidian/installer', 'Obsidian/orbit-testkit'],
+    paths: ['Obsidian/install.sh'], folders: ['Obsidian/installer'],
     suite: {
       name: 'Orbit in Obsidian Team', manifest: 'suite.json', host: 'Obsidian/orbit-identity',
       build: { file: 'Obsidian/orbit-identity/src/plugin.js', pattern: /^const BUILD = "(\d{4}\.\d{2}\.\d{2})";$/m },
@@ -25,7 +25,7 @@ export const TOOLS = {
   },
 };
 
-const SHARED_PATHS = /^(?:(?:README|AGENTS|CONTRIBUTING)(?:\.zh-CN)?\.md|LICENSE|\.gitattributes|\.gitignore|\.jscpd\.json|\.oxlintrc\.json|\.markdownlint(?:-cli2)?\.jsonc|\.yamllint\.yaml|\.github\/.*|docs\/.*|scripts\/.*|Obsidian\/orbit-core\/.*|Pi\/pi-notify\/shared\/notification\.js)$/;
+const SHARED_PATHS = /^(?:(?:README|AGENTS|CONTRIBUTING)(?:\.zh-CN)?\.md|LICENSE|\.gitattributes|\.gitignore|\.jscpd\.json|\.oxlintrc\.json|\.markdownlint(?:-cli2)?\.jsonc|\.yamllint\.yaml|\.github\/.*|docs\/.*|scripts\/.*|Obsidian\/orbit-(?:core|testkit)\/.*|Pi\/pi-notify\/shared\/notification\.js)$/;
 const DATED_HEADING = /^## (\S+) (?:—|-) (\d{4}-\d{2}-\d{2})$/;
 
 const ownsPath = (tool, file) => (tool.paths ?? []).includes(file) || [tool.directory, ...Object.keys(tool.plugins ?? {}), ...(tool.folders ?? [])].some(directory => file.startsWith(`${directory}/`));

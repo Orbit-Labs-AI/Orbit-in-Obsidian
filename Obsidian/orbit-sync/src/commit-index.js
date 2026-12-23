@@ -1,7 +1,7 @@
 "use strict";
 
 const nodePath = require("node:path");
-const { catCheck, rawChanges } = require("./git");
+const { catCheck, rawChanges, treeChanges } = require("./git");
 const { FoldersOnTheWay } = require("./folders-on-the-way");
 const { isGone } = require("./replace-file");
 
@@ -125,7 +125,7 @@ class CommitIndex {
     for (const { path } of others) if (apart.has(path) || ![this.taken, this.staged, this.deleted].some(known => known.has(path))) this.left.set(path, CHANGED);
     await this.putBack(others);
     const tree = await this.git.trimmed(["write-tree"], { env: this.env });
-    return { tree, ...rawChanges(await this.git.fields(["diff-tree", "-r", "-M", ...RAW, this.base, tree])) };
+    return { tree, ...await treeChanges(this.git, this.base, tree) };
   }
 
   async lend(work) {

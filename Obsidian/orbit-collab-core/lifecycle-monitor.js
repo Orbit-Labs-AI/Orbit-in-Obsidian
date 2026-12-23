@@ -8,6 +8,7 @@ const { teamFileReader } = require("./team-file");
 const { newId } = require("../orbit-core/runtime/ids");
 const { S, DAY, live, validAction, createAction, actionLine, actionFile, chk, pick } = require("./lifecycle-records");
 const { t } = require("../orbit-core/runtime/i18n");
+const { isIndexCompleteSoon } = require("../orbit-core/runtime/metadata-index");
 const { isAbsent } = require("../orbit-core/storage/absent");
 const { shapeOf } = require("./lifecycle-steps");
 const { info, warn } = require("./lifecycle-diagnostics");
@@ -284,7 +285,6 @@ class LifecycleMonitor {
     const dec = await this.declarations(), report = [], unp = new Set(), sv = this.service, ad = this.app.vault.adapter;
     const isRead = !dec.registries.length || await this.plugin.moves?.current?.() !== false;
     const cntO = { exists: p => sv.exists(p), configDir: this.app.vault.configDir || ".obsidian" };
-    const resL = this.app.metadataCache?.resolvedLinks || {};
     for (const sp of dec.registries) {
       const e = { id: sp.id, path: sp.path, rows: 0, state: "current", changes: 0, removed: 0, findings: [] };
       report.push(e);
@@ -325,12 +325,13 @@ class LifecycleMonitor {
             for (const n of A(r.related_notes)) if (typeof n === "string" && absent(n)) { const t2 = fwd(n); if (t2) cands.push(t2); }
           }
           e.rows = rows.length;
-          if (await this.awaitingIndex([...missing])) {
+          if ((cands.length && !await isIndexCompleteSoon(this.app)) || await this.awaitingIndex([...missing])) {
             e.state = "pending";
             e.reason = "index";
             e.findings = [{ type: "registry-pending", registry: sp.id, count: missing.size, written: "derived" }];
             break;
           }
+          const resL = this.app.metadataCache?.resolvedLinks || {};
           if (mvS.size) for (const [fr, ts] of Object.entries(resL)) if (Object.keys(ts || {}).some(k => mvS.has(norm(k)))) cands.push(fr);
           const parsed = new Map(), q = [], seen = new Set();
           for (const raw of new Set(cands.map(p => sv.follow(p)))) {

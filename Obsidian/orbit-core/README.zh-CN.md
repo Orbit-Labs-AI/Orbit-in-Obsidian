@@ -44,4 +44,4 @@ node Obsidian/orbit-collab-core/build.mjs --check
 node scripts/sync-orbit-core.mjs --check
 ```
 
-第一条命令运行这个文件夹的测试，第二条检查构建出的插件是不是最新的。第三条在 `orbit-personal` 分支上运行，检查这个文件夹和 `orbit-collab` 上的是否相同。
+第一条命令运行这个文件夹的测试，第二条检查构建出的插件是不是最新的。第三条在 `orbit-personal` 分支上运行，检查这个文件夹和 `Obsidian/orbit-testkit` 是否与 `orbit-collab` 上的相同。

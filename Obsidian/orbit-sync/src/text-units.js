@@ -16,4 +16,10 @@ const blank = text => !text.trim();
 const wordy = text => WORD.test(text);
 const wordsOf = text => tokens(text).filter(wordy);
 
-module.exports = { tokens, lines, join, same, blank, wordy, wordsOf };
+function beyond(words, known) {
+  const left = new Map();
+  for (const word of known) left.set(word, (left.get(word) || 0) + 1);
+  return words.filter(word => { const n = left.get(word) || 0; if (n) left.set(word, n - 1); return !n; });
+}
+
+module.exports = { tokens, lines, join, same, blank, wordy, wordsOf, beyond };

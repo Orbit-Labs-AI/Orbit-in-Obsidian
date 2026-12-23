@@ -25,6 +25,9 @@ module.exports = {
     "以 @{login} 的名义对 {path} 所做的修改未应用：缺少这位维护者的有效签名。请在维护者的设备上重新修改。",
   "The list of maintainers in {path} does not match the people in charge ({maintainers}). One of them has to save the file with exactly these names; after that, the list can be changed again.":
     "{path} 里的维护者名单和实际负责的人不一致，目前负责的是 {maintainers}。请其中一位先把名单改成这几位并保存，之后再增减。",
+  "Two changes by maintainers contradict each other in {path} ({settings}); one of them is in use. Save the file again if the other one should count.":
+    "维护者的两次修改在 {path} 里互相矛盾（{settings}），目前以其中一次为准。如果应以另一次为准，请重新保存这个文件。",
+  "the whole file": "整个文件",
   "Could not put back {path}: {error}": "无法恢复 {path}：{error}",
   "Could not check who changed {path}: {error}": "无法确认 {path} 由谁修改：{error}",
   "{path} stays on this device: only {maintainers} change the team settings.": "{path} 只保留在本设备：团队设置只由 {maintainers} 修改。",
@@ -57,5 +60,6 @@ module.exports = {
   "No account is known for this device (Orbit Identity gave none, and Git's e-mail is not a GitHub noreply address). The team settings apply; your changes to the team's files stay on this device, uncommitted.":
     "无法确定本设备的账号（Orbit Identity 没有给出账号，Git 的邮箱也不是 GitHub noreply 地址）。团队设置照常应用；你对团队文件的修改只保留在本设备，不会提交。",
   "{plugin} could not load its update; its previous build runs until the next update arrives.": "{plugin} 的更新无法加载；在下一次更新到来之前，继续运行上一个版本。",
+  "Orbit Sync goes back to an earlier build once these files of the team are on this device: {paths}. Another program may have them open; close them there. Your files are safe.": "等团队的这些文件到达这台设备后，Orbit Sync 才会换回之前的构建版本：{paths}。它们可能正被其他程序打开，请在那里关闭。你的文件不受影响。",
   "Another device keeps rewriting Orbit Sync's block in .gitignore; update Orbit Sync on every maintainer device.": "另一台设备在反复改写 .gitignore 中 Orbit Sync 管理的部分；请在维护者的每台设备上更新 Orbit Sync。",
 };

@@ -280,7 +280,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         open: (a, id, api) => { safely(() => globalThis.window?.focus?.()); return this.run(() => this.openTarget(a, id, api)); },
         report: text => { this.lastError = text; this.changed(); },
         shared: {
-          seen: (id, act) => { const s = this.store(); return s.get(`b:${id}`) === 1 || s.get(`${act ? "r" : "t"}:${id}`) === 1; },
+          seen: (id, act, start = 0) => { const s = this.store(); return [`b:${id}`, `${act ? "r" : "t"}:${id}`].some(key => s.get(key) === 1 && !(start && s.stamp(key) < start)); },
           snooze: id => { const s = this.store(), u = s.get(`z:${id}`); return Number.isSafeInteger(u) ? { until: u, at: s.stamp(`z:${id}`) } : null; },
           deliveredAt: id => (this.store().get(`b:${id}`) === 1 ? this.store().stamp(`b:${id}`) : 0),
           delivered: ids => safely(() => this.markDelivered(ids)),

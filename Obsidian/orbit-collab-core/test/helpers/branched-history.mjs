@@ -22,10 +22,10 @@ export function createBranchedHistory() {
       return sha;
     },
     add(changes, options) { return (self.head = self.commit(changes, options)); },
-    bring(device, options) {
+    bring(device, { changes = [], ...options } = {}) {
       const events = device.paths("Collaboration/").filter(path => /\/events\/.*\.json$/.test(path) && !brought.has(path));
       events.forEach(path => brought.add(path));
-      return self.add(events.map(path => ["A", path, path]), options);
+      return self.add([...changes, ...events.map(path => ["A", path, path])], options);
     },
   };
   return self;

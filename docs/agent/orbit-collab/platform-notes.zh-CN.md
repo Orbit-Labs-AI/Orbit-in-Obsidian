@@ -32,6 +32,7 @@ updated: 2026-12-23
 2. 磁盘出错时，`adapter.exists(path)` 一律返回 `false`，文件被锁定（`EBUSY`）或没有访问权限（`EPERM`）也一样。`stat()` 只在路径不存在时返回 `null`，其他情况抛错；`list()` 和 `read()` 会抛错（在 1.15.1 里读到）。代码要因为“缺少某样东西”而行动时，用 `orbit-core/storage/absent.js` 的 `isAbsent()` 或 `fileText()` 判断。把读不了的文件夹当成空的，曾经让 Orbit Sync 把搬到一半的协作存储共享出去（见过）。
 3. Obsidian 在 `adapter.queue(work)` 里逐个执行文件操作：每次读取、写入、`process()`、`stat()` 和更新索引都要排队。一次操作超过 60 秒，Obsidian 就放弃它、继续下一个，尽管那项工作可能还在进行。`vault.process()` 在同一次排队里读取、取得新正文、写入，所以 Obsidian 自己的操作不会插进来；但改动文件的 Git 命令会，页面随后就变回旧正文，只多出这次编辑。编辑器的保存也要排队，所以可能落在一次更晚开始的拉取之后。改名连同更新链接在另一个队列 `fileManager.updateQueue` 里排队；Obsidian 询问是否更新链接时，这个队列一直被占着。
 4. `orbit-sync/src/landing.js` 让 Orbit Sync 能在两个队列里排队。`write(work)` 在文件队列里执行改动文件的工作；这项工作依赖的检查，要放在同一个 `write()` 里。`holdRenames()` 最多等正在进行的改名 10 秒，之后让后面的改名等待，直到索引显示拉取的文件，最多 30 秒。顺序固定：先是引擎的锁，再是改名队列，最后是文件队列。需要 Orbit Sync 停下来的工作，先取得[占用](../../../Obsidian/orbit-collab-core/CONTRACT.md#holds)，再做第一次文件操作。占着其中一个队列的代码，从不等待引擎（`hold()`、`pause()`、`idle()`、`sync()`）；`write()` 里的工作从不调用适配器，否则会等待自己。这两个队列都是 Obsidian 1.15.1 的内部实现；缺少其中一个时，工作立即执行，诊断记录会说明这一点。
+5. Obsidian 从内存写 `app.json`、`appearance.json`、`core-plugins.json` 和 `community-plugins.json`，在调用 `app.vault`、`app.internalPlugins` 或 `app.plugins` 的 `requestSaveConfig()` 之后 0.5 到 1 秒写入。每次启动后，即使什么都没改，它也会写一次；插件清单则从不重新读取（在 1.15.1 和 1.16.2 里读到）。拉取如果恰好落在这一秒内，旧文件就会盖在上面，维护者的设备还会把它们发给全队。`requestSaveConfig.run()` 会立即写入正在等待的内容并返回 Promise，没有等待的保存时什么都不返回；Obsidian 关闭时也这样调用。`orbit-sync/src/landing.js` 的 `write()` 在排队之前，三个都会调用。
 5. Obsidian 在任何插件运行之前就读取 `community-plugins.json`、`app.json` 和 `appearance.json`，大约一秒后再按内存里的内容保存一次。那时不在的文件按空文件处理，里面原有的内容就没有了，所有插件都一直关着；缺少 `main.js` 或 `manifest.json` 的插件则加载不了（在 1.15.1 和 1.16.2 里读到）。事后 Orbit 的任何部分都补救不了。因此 Orbit Sync 替换设置文件夹里的文件时，从不让它的名称空着（`orbit-sync/src/replace-file.js` 的 `replaceAtOnce`）。
 6. `adapter.write()`、`adapter.process()`、`vault.process()` 和插件的 `saveData()` 先清空文件，再用第二次操作写入内容（`fs.promises.writeFile`，在 1.15.1 里读到）。Obsidian 在两者之间退出，文件就是空的，或者只有半个。必须经得起这种情况的内容，要先写在旁边再改名：`orbit-core/storage/vault-paths.js` 的 `atomicWriteFile`，设置文件夹里则用 Orbit Sync 的 `putFile`。Orbit 插件自己的设置仍用 `saveData()` 保存，因为 Obsidian 会记下这次写入的时间；损坏的文件由 `plugin-data.js` 保留并提示。
 
@@ -40,7 +41,7 @@ updated: 2026-12-23
 1. `fileManager.renameFile()` 先记下整个知识库的每个链接及其在正文中的位置，位置取自元数据缓存；然后改名；再把每个链接写到记下的位置，不看那里现在是什么，遇到第一个写不了的页面就停下（在 1.15.1 里读到）。期间被拉取或其他程序改过的页面，正文会被链接覆盖：2026-12-08，一次发生在拉取期间的改名损坏了 12 个页面（见过）。
 2. 因此，Orbit Identity 从加载到卸载期间替换 `metadataCache.updateInternalLinks`（`orbit-collab-core/link-guard.js`）。只有记下的正文还在原处，它才写入链接，并在写入的同一次 `vault.process` 里检查；笔记正文、笔记属性和白板卡片都这样处理。跳过的页面如果还链接到旧位置，会有通知点名。写不了的页面不会拦住其他页面；改名随后以 `LINKS_NOT_UPDATED` 失败，`error.paths` 列出这些页面，但文件已经到了新位置。计算位置时不算字节顺序标记。
 3. Obsidian 修改标题的对话框不受这层保护：它用 `vault.process` 改写自己页面里的链接。
-4. 元数据缓存每次处理完排队的链接，就会发出 `resolved`。Obsidian 第一次读取知识库时，两个文件之间也会这样，所以这个事件不能说明所有链接都已知道。能说明的是 `metadataCache.isCacheClean()`；`onCleanCache(work)` 会在那时执行传入的工作（在 1.15.1 和 1.16.2 里读到）。两者都是内部实现，只有 `orbit-core/runtime/metadata-index.js` 使用它们；缺少其中一个时，按索引还没建完处理。
+4. 元数据缓存每次处理完排队的链接，就会发出 `resolved`。Obsidian 第一次读取知识库时，两个文件之间也会这样，所以这个事件不能说明所有链接都已知道。能说明的是 `metadataCache.isCacheClean()`；`onCleanCache(work)` 会在那时执行传入的工作（在 1.15.1 和 1.16.2 里读到）。两者都是内部实现，只有 `orbit-core/runtime/metadata-index.js` 使用它们；缺少其中一个时，按索引还没建完处理。每次有文件改动后，索引也会有片刻不完整，所以马上需要答案的地方用 `isIndexCompleteSoon(app)`，它最多等 3 秒。
 
 ### 打开的笔记
 

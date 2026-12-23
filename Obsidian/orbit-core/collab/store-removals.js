@@ -1,10 +1,11 @@
 "use strict";
 
 const { createHash } = require("node:crypto");
-const { canonicalPath, inStore, temporaryPath } = require("./store-layout");
+const { canonicalPath, inStore, placeOf, temporaryPath } = require("./store-layout");
 
 const KEY = "orbit-store-removals", SCHEMA = 1, KEPT_MS = 90 * 86400000, KEPT_MAX = 5000, STILL_THERE_MS = 60000;
 const isRecord = path => inStore(path) && !temporaryPath(path);
+const isRewrittenInPlace = path => placeOf(path)?.key === "anchors";
 const isNote = note => Array.isArray(note) && Number.isFinite(note[0]) && typeof note[1] === "string";
 const markOf = text => createHash("sha256").update(text.replace(/\r\n/g, "\n")).digest("hex").slice(0, 32);
 
@@ -44,7 +45,10 @@ function storeRemovals(app) {
     },
     explained(texts) {
       const notes = notesOf(app);
-      return new Set([...texts].filter(([p, text]) => notes.get(canonicalPath(p))?.[1] === markOf(text)).map(([p]) => p));
+      return new Set([...texts].filter(([p, text]) => {
+        const note = notes.get(canonicalPath(p));
+        return note && (isRewrittenInPlace(p) || note[1] === markOf(text));
+      }).map(([p]) => p));
     },
     forget(paths) {
       const gone = new Set(paths.map(canonicalPath));

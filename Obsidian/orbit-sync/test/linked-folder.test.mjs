@@ -121,4 +121,25 @@ describe("a synced folder that is a junction on Windows, which Git takes for an 
     assert.deepEqual([shared(), bob.disk.tree("pictures")], [["pictures/one.txt"], { "pictures/one.txt": "1 by the team\n" }]);
     assert.deepEqual(bob.status().skipped, []);
   });
+
+  it("takes in what the team moved, changed and deleted while its disk was away, also after a restart, and keeps what the member had just written there", async t => {
+    const team = await createTeam(t, { devices: ["bob"], files: FILES }), bob = team.device("bob"), folder = path.join(bob.folder, "pictures"), away = path.join(team.lab.root, "another disk");
+    await bob.sync();
+    asJunction(bob, "pictures", away);
+    bob.write("pictures/one.txt", "1\nbob adds this\n");
+    fs.renameSync(folder, away);
+    await bob.sync("change");
+    team.lab.push("maint", { "pictures/one.txt": "the team adds this\n1\n", "pictures/two.txt": null, "two.txt": "2\n", "pictures/deep/three.txt": null });
+    assert.equal((await bob.sync("timer")).state, "synced");
+    bob.restart();
+    asJunction(bob, "pictures", away);
+    assert.equal((await bob.sync("startup")).state, "synced");
+    fs.renameSync(away, folder);
+    bob.engine.touch("pictures");
+    for (const reason of ["change", "manual"]) assert.equal((await bob.sync(reason)).state, "synced");
+    const joined = { "pictures/one.txt": "the team adds this\n1\nbob adds this\n" };
+    assert.deepEqual(bob.disk.tree("pictures"), joined);
+    assert.deepEqual(Object.fromEntries(team.lab.remotePaths().filter(name => name.endsWith(".txt")).map(name => [name, team.lab.remoteText(name)])), { ...joined, "two.txt": "2\n" });
+    assert.deepEqual(bob.status().skipped, []);
+  });
 });

@@ -2,6 +2,8 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { engineFor, gitWith, seededRepos } = require("./engine-helpers.cjs");
 const { PathMoves } = require("../../orbit-collab-core/path-moves");
@@ -179,6 +181,25 @@ test("while a pull that did not get through is still announced, only the pages i
   const policies = bob.engine.policies, read = pages => policies.follow({ tracked: policies.tracked, admins: ["maint"], moves: index, pages });
   await read([SHARED, OPEN]);
   await assert.rejects(read([SHARED, PLAN]), error => assert.deepEqual([...error.waitingForMoves], [PLAN]) === undefined);
+});
+
+test("what a member writes in a page that a colleague renamed goes to its new name, also when the pull of the rename failed once before it wrote a file", async t => {
+  const s = await team(t), NEW = "Pages/Open 2027.md", lock = path.join(s.bob, ".git", "index.lock");
+  const app = { vault: { adapter: { getBasePath: () => s.bob }, getAbstractFileByPath: p => (s.read(s.bob, p) === null ? null : { path: p }) } }, moves = new PathMoves({ app, index: null });
+  t.after(() => moves.dispose());
+  const index = { ready: p => moves.isRead(p), leftFrom: p => moves.leftFrom(p), current: () => moves.current(), trail: (...args) => moves.trail(...args) };
+  let isLocked = true;
+  const bob = device(t, s, { hooks: { moves: () => index, pulling: detail => { if (isLocked) fs.writeFileSync(lock, ""); moves.pullBegins(detail); }, pulled: detail => moves.pullEnds(detail) } });
+  await moves.start();
+  await bob.sync();
+  s.commitAs(s.maint, "alice renames the page", { [OPEN]: null, [NEW]: page() });
+  await bob.sync();
+  assert.deepEqual([bob.engine.status().state, s.read(s.bob, OPEN), s.read(s.bob, NEW)], ["waiting", page(), null]);
+  isLocked = false;
+  fs.rmSync(lock);
+  edit(s, OPEN);
+  for (let cycle = 0; cycle < 2; cycle++) await bob.sync();
+  assert.deepEqual([OPEN, NEW].map(p => [s.read(s.bob, p), s.remoteText(p)]), [[null, null], Array(2).fill(page("Text by bob\n"))]);
 });
 
 test("what a member writes into the records opens no page: a line of their own does not count, and a change of somebody else's file stays on the device", async t => {
