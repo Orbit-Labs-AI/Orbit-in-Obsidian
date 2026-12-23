@@ -85,6 +85,10 @@ class Renames {
 
   pagesSince(turn) { return new Map([...pagesOf(this.open()), ...pagesOf(this.open(turn))]); }
 
+  movedSince(turn, isTaken) {
+    return [...chainsOf(this.open())].filter(([, { first, steps }]) => first && steps.at(-1).turn > turn && !steps.some(({ to }) => isTaken(to))).map(([name]) => name);
+  }
+
   carriedOut({ commit = NEVER, moved = new Map(), added = [], modified = [], deleted = [] }, { parent, turn, tracked, waits }) {
     const [fresh, changed, gone] = [added, modified, deleted].map(names => new Set(names)), open = this.open(), seen = this.open(turn), carrier = name => moved.get(name) || commit;
     for (const report of seen) report.commit = commit;

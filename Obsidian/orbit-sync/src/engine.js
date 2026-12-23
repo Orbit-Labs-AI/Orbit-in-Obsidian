@@ -1337,9 +1337,9 @@ class SyncEngine {
     const unread = await this.holdEmptied(changed.filter(p => going.has(p)), changed.filter(p => !going.has(p)));
     if (unread.size) { for (const p of unread) skipped.push({ path: p, reason: UNREADABLE }); this.setSkipped(skipped); }
     stage = stage.filter(p => !unread.has(p) && !this.emptied.has(p));
-    const told = new Map([...this.renames.pages(), ...entries.filter(e => e.from && e.x === "R").map(e => [e.path, e.from])]);
-    const waiting = taken => [...skipped.map(i => i.path), ...candidates.keys()].filter(p => !tracked.has(p) && !taken.get(p) && !p.endsWith("/"));
-    const movesOf = (gone, taken) => ({ gone, told, waiting: waiting(taken), sent: new Map([...taken].filter(([p, entry]) => entry && !tracked.has(p)).map(([p, entry]) => [p, entry.sha])) });
+    const told = () => new Map([...this.renames.pagesSince(turn), ...entries.filter(e => e.from && e.x === "R").map(e => [e.path, e.from])]);
+    const waiting = taken => [...new Set([...skipped.map(i => i.path), ...candidates.keys(), ...this.renames.movedSince(turn, p => taken.get(p))])].filter(p => !tracked.has(p) && !taken.get(p) && !p.endsWith("/"));
+    const movesOf = (gone, taken) => ({ gone, told: told(), waiting: waiting(taken), sent: new Map([...taken].filter(([p, entry]) => entry && !tracked.has(p)).map(([p, entry]) => [p, entry.sha])) });
     stage = await this.holdDeletions(stage, candidates, tracked, index, movesOf);
     stage = await this.accessStep(stage, candidates, tracked, entries, index);
     let deferred = new Set();
