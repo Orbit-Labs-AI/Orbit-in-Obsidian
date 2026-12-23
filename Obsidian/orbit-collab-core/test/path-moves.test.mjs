@@ -262,6 +262,20 @@ describe("the places where the page may be that a record names by its path", () 
     moves.dispose();
   });
 
+  it("are only those where the page still is when the reader asks for these, and none once it was deleted, whoever has its names now", async () => {
+    const steps = [commit(1, [add(A, 1)]), commit(2, [rename(A, B, 1)]), commit(3, [remove(B, 1)]), commit(4, [add(A, 2), add(B, 3)]), commit(5, [rename(A, C, 2)])], record = { since: minute(1), gone: "" };
+    const at = async count => {
+      const moves = await indexed(steps.slice(0, count)), places = [moves.trail(A, record), moves.trail(A, { ...record, here: true })];
+      moves.dispose();
+      return places;
+    };
+    assert.deepEqual([await at(1), await at(2), await at(3), await at(5)], [[[A], [A]], [[B], [B]], [[B], []], [[B], []]]);
+    const back = await indexed([...steps.slice(0, 2), commit(3, [rename(B, A, 1)])]);
+    assert.deepEqual(back.trail(A, { ...record, here: true }), [A]);
+    assert.deepEqual(back.trail("Notes/Never seen.md", { ...record, here: true }), ["Notes/Never seen.md"], "a page that Git does not know yet");
+    back.dispose();
+  });
+
   it("leave out the renames that the writer of the record knew, whatever the clocks say", async () => {
     const slow = { at: minute(1) - 5 * 60000 }, fast = { at: minute(1) + 5 * 60000 };
     for (const clock of [slow, fast]) for (const second of [B, C]) {
@@ -681,6 +695,16 @@ describe("a history that several members wrote at once", () => {
       assert.deepEqual([place("", 30), place("", 0), place("another record", 30)], [P, OLD, P], "by the time while Git has not seen the record");
       assert.equal(git.reads, start === "first" ? 1 : 0, "the next start has it from the saved index");
     }
+  });
+
+  it("tells what happened after a record from the order of the commits, and from the times only while Git has not seen the record", async t => {
+    const id = "00000000-0000-4000-8000-000000000007", minute = n => T0 + n * 60000, step = n => ({ sha: n && sha(n), at: minute(n || 3) });
+    const history = [on([], commit(1, [add(P, 1)])), on([1], commit(2, [add(`Collaboration/log/events/2026-11/${id}.json`, 50)])), on([1], commit(3, [rename(P, OLD, 1)], { login: "bob" })), on([2, 3], commit(4, [remove(OLD, 1)]))];
+    const { moves } = await opened(t, branchedGit(history, { head: sha(4) }), [P]), isLater = record => [step(1), step(2), step(3), step(4), step(0)].map(one => moves.isLater(one, record));
+    assert.deepEqual(isLater({ since: minute(90), event: id }), [false, true, true, true, false], "a clock an hour ahead, and a step that is in no commit");
+    assert.deepEqual(isLater({ since: minute(90), gone: sha(3) }), [false, true, false, true, false]);
+    assert.deepEqual(isLater({ since: minute(3), event: "not in Git" }), [false, false, true, true, true]);
+    assert.equal(new PathMoves({ app: appWith([P]), git: fakeGit(history), index: null }).isLater(step(3), {}), null, "nothing is known before the history is read");
   });
 
   it("finds a page that two members renamed at once, but is sure of its place only when one copy is left", async t => {

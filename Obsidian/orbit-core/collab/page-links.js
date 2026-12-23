@@ -11,6 +11,11 @@ function whenWritten(record, field) {
   return step ? stepOf(step) : null;
 }
 
+function whenTaskLinked(task) {
+  const { createdAt, updatedAt } = task?.values || {};
+  return whenWritten(task, "note") || { since: Date.parse(createdAt) || 0, until: Date.parse(updatedAt) || Number.MAX_SAFE_INTEGER };
+}
+
 function linksAfter(held, step, moves) {
   const now = stepOf(step), targets = pagesIn(step.patch.links), named = new Map(targets.map(target => [nfc(target), target]));
   const placeThen = (target, written) => { try { const place = moves.resolve(target, { ...written, at: now }) || ""; return named.get(nfc(place)) ?? place; } catch { return ""; } };
@@ -32,4 +37,9 @@ function linkedPages(record, moves, placeOf) {
   return new Map(pagesIn(record?.values?.links).map(target => [target, placeOf(target, written.get(target) || null)]));
 }
 
-module.exports = { linkedPages, whenLinked, whenWritten };
+function storedLinks(shown, moved) {
+  const isAlsoShown = (path, stored) => stored !== path && shown.includes(stored);
+  return [...new Set(shown.flatMap(path => (Object.hasOwn(moved || {}, path) && !moved[path].some(stored => isAlsoShown(path, stored)) ? moved[path] : [path])))];
+}
+
+module.exports = { storedLinks, linkedPages, whenLinked, whenTaskLinked, whenWritten };

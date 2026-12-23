@@ -3,6 +3,7 @@ const obsidian = require("obsidian");
 const { liveMarkdown } = require("../markdown/safe-markdown");
 const ensureKitStyles = (doc, layer) => require("./kit-styles-runtime").ensureKitStyles(doc, layer);
 const { listenBook, docOf } = require("./ui-kit");
+const { composingKey } = require("./composition");
 
 const PREVIEW_DELAY = 150;
 const editorClasses = new WeakMap();
@@ -186,7 +187,7 @@ function fallbackEditor(app, parent, opts, comp) {
   book.add(input, "compositionstart", () => { composing = true; });
   book.add(input, "compositionend", () => { composing = false; });
   book.add(input, "keydown", e => {
-    if (composing || e.isComposing || e.keyCode === 229) return;
+    if (composing || composingKey(e)) return;
     const sub = e.key === "Enter" && (e.metaKey || e.ctrlKey) && opts.onSubmit;
     const esc = e.key === "Escape" && opts.onEscape && !e.defaultPrevented;
     if (!sub && !esc) return;

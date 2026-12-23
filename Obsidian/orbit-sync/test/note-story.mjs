@@ -110,7 +110,7 @@ async function openTeam({ program, step, clock }) {
     keepVersion: async (folder, path, text) => { const file = disk.at(`.git/${folder}/${path}`); await promises.mkdir(disk.path.dirname(file), { recursive: true }); await promises.writeFile(file, text); },
     sortSoon: sort => { void exclusive(sort); },
   };
-  const held = new HeldConflicts(desk), notes = new OpenNotes({ app: host.app, active: true, log: null, engine: { heldConflicts: held } });
+  const held = new HeldConflicts(desk), notes = new OpenNotes({ app: host.app, active: true, log: null, engine: { heldConflicts: held, locate: async () => {} } });
   notes.guard(View);
   vault.on("modify", file => {
     for (const view of [...views]) void Promise.resolve(view.onModify(file)).catch(() => {});

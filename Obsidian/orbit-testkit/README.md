@@ -209,7 +209,7 @@ test("the Enter that ends a composition does not send the reply", () => {
 66 small programs ran in Chrome with real clicks, keys, compositions and drags; a test holds this DOM to the recorded answers (`test/helpers/record-dom-answers.mjs` records them again). So `children` is live and no array, `style.width = 10` changes nothing, a removed element loses the focus with a `blur`, and `focus()` ignores what is hidden, disabled or inert.
 
 - Acting as a person: `click`, `rightClick`, `hover`, `type`, `press("Enter", { mod: true })`, `compose`, `paste`, `choose`, `drag`, `dropFiles`, `scroll`, `leaveWindow` and `comeBack`. They reach only what is shown and say why not. If a listener throws, the action throws; any other error fails the next step of the clock. `element.click()` stays what code does.
-- Size and style: `<style>` elements and `dom.css(".row", { height: "28px" })` count, with weight, variables and media questions. The layout is simple: blocks stand below each other, a flex row stands side by side, and a character is 8 by 20 pixels. `dom.place(element, { left, top, width, height })` sets a box by hand. Do not test looks here.
+- Size and style: `<style>` elements and `dom.css(".row", { height: "28px" })` count, with weight, nesting, variables and media questions. The layout is simple: blocks stand below each other, a flex row stands side by side, and a character is 8 by 20 pixels. `dom.place(element, { left, top, width, height })` sets a box by hand. Do not test looks here.
 - Windows: `openWindow()` opens a second one with classes of its own, as a pop-out has; `resize`, `setMedia({ dark: true })`, `hide` and `setOnline` change the surroundings.
 - Leftovers: `const before = dom.snapshot()` and later `dom.leftovers(before)` name every listener, observer, element and class that stayed.
 
@@ -238,6 +238,10 @@ Call `const cache = createMetadataCache(vault, { delay: 20 })` from `obsidian/me
 ## Obsidian host
 
 `createObsidian({ files })` from `obsidian.mjs` returns `app`, the `obsidian` module, `clock`, `dom`, `disk` and `sandbox()`. Use `await host.load("orbit-notify")` for one real plugin before layout, or `await host.start(["orbit-identity", "orbit-notify"])` for startup in that order. Each plugin gets its own module cache in one window. The host registers editor extensions but does not execute them or render Markdown. Menus, notices, modal controls and settings use the test DOM. End with `await host.dispose()`.
+
+## Keys and scopes
+
+`app.keymap` follows Obsidian 1.15.1. Each window has its own stack of scopes, and the top one sees a key before the field that has the focus. Its first match decides, and only the answer `false` keeps the key from the field. A key the scope does not know goes to its parent, never to the scope below it. A modal opens with a scope of its own and moves the focus to its first control. When it closes, it gives both back. In a test, press keys with `host.dom.press("Enter", { mod: true })` and do not call a handler. `host.openScopes()` lists the scopes that are open, and the teardown of `compose()` names those a test left behind.
 
 ## Offline HTTP
 

@@ -482,6 +482,8 @@ function errorText(error) {
   return friendly((msg !== src || language() === "en" || /[㐀-鿿]/u.test(msg)) ? msg : t("The action could not be completed. Review the current item and diagnostics before retrying; your input is kept."));
 }
 
+const unpinnedText = reason => t("The source was not pinned ({reason}). If its text changes, the task may lose its link to it.", { reason: errorText(new Error(reason)).replace(/[。.]+$/u, "") });
+
 const dueFormats = new Map();
 function dueLabel(value) {
   const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(value || "");
@@ -541,8 +543,8 @@ function openMenu(plugin, entries, event, anchor, view = null) {
   return menu;
 }
 
-function followPath(api, path) {
-  try { const next = typeof api?.moves?.resolve === "function" ? api.moves.resolve(path) : null; return next && safeNotePath(next) ? next : path; }
+function followPath(api, path, written = {}) {
+  try { const next = typeof api?.moves?.resolve === "function" ? api.moves.resolve(path, written) : null; return next && safeNotePath(next) ? next : path; }
   catch { return path; }
 }
 function followTasks(api, tasks) {
@@ -550,7 +552,7 @@ function followTasks(api, tasks) {
   const out = tasks.map(r => {
     const note = r?.values?.note;
     if (r?.source || typeof note !== "string" || !note) return r;
-    const next = followPath(api, note);
+    const next = followPath(api, note, require("../../orbit-core/collab/page-links").whenTaskLinked(r));
     if (next === note) return r;
     changed = true;
     return { ...r, values: { ...r.values, note: next } };
@@ -565,7 +567,7 @@ module.exports = {
   sanitizeBoardMarkdown, fieldLabel, fieldValue, canWriteTask, hierarchy, emptyFilters, relations, memberIndex, memberEntries,
   memberLabelMap, assigneesOf, hasOnlyUnregisteredAssignees, matches, compileTaskFilter, taskIndexOf, descendantsOf,
   documentLinks, taskFields, noteName, rank, compareTasks, collator, between, nextRank, firstRank, changedFields, changedElsewhere, assertUnchanged,
-  renderConflicts, canShowStatus, errorText, localDay, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
+  renderConflicts, canShowStatus, errorText, unpinnedText, localDay, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
   commentsApi, retireComments, commentsPlaceholder, chip, openMenu, selectionWithin, followPath, followTasks, adminState,
   kitLoading, kitControls, docPolicyOf, noteAccessRefusal, assertNoteAccess, projectRootOf, memberTaskNotePath,
   taskCreateTargetPath, isQuarantinedTask, holdsRelated,

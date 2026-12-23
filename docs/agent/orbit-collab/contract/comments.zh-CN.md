@@ -126,7 +126,7 @@ added: 2026-12-23
 ## 草稿与发送
 
 1. 草稿从动笔起就属于它的作者，也属于它的页面或讨论。以后只看这一点，不看屏幕上是哪个页面、哪个账号。
-2. 页面按文档 ID 识别；没有 ID 时，按路径，以及 Git 当时知道的、页面最近一次离开这个路径的记录（`api.moves.leftFrom`）。**发送**会发到页面现在的位置；位置变了，会告诉成员。页面在哪里无法确定时，什么都不发送，文字保留。同名的页面会给出这些文字，并附上警告。页面先移走、后来又被删除时，仍算在它最后的名称下，即使那个名称现在属于另一个页面。
+2. 页面按文档 ID 识别；没有 ID 时，按路径，以及 Git 当时知道的、页面最近一次离开这个路径的记录（`api.moves.leftFrom`）。**发送**会发到页面现在的位置；位置变了，会告诉成员。页面在哪里无法确定时，什么都不发送，文字保留。同名的页面会给出这些文字，并附上警告。已删除的页面不在任何地方，即使它用过的名称现在属于另一个页面；改名后又改回来的，仍是同一个页面。
 3. 成员写评论期间页面有了改动时，只要同样的文字仍在唯一确定的一处，评论就发到那里。否则拒绝发送，文字保留。
 4. 评论在发送之前就有 ID，所以再试一次也不会写成两条。
 5. 被拒绝的评论回到它的卡片里，并写明原因。被拒绝的回复，在回复框空着时回到回复框；否则留在讨论里，带有**重试**和**编辑**。Obsidian 关闭时还在发送的回复也是这样。卡片或讨论不在屏幕上时，会有一条通知，可以**打开**；任务和决策的则可以复制。
@@ -153,7 +153,7 @@ added: 2026-12-23
 2. 选择器指出原文：引文加上 `prefix`、`suffix` 或 `occurrence`，起点和终点，行号，标题，结构，或者整个页面。有几处符合或者一处都没有时，请求被拒绝，消息里列出最多 10 个候选。从不猜测。
 3. Agent 不在归档的页面上评论。
 
-[桥接参考](../agent-bridge-reference.md)里有这些请求：`comment.threads`、`comment.thread`、`comment.select`、`comment.post`、`comment.reply` 和 `comment.state`。
+[桥接参考](../agent-bridge-reference.zh-CN.md)里有这些请求：`comment.threads`、`comment.thread`、`comment.select`、`comment.post`、`comment.reply` 和 `comment.state`。
 
 ## 提及
 
@@ -187,7 +187,9 @@ added: 2026-12-23
 | **你编辑期间，这条评论有了改动。请对照下面的最新版本，再保存一次。** | 草稿，第 8 条 |
 | **你正在写的评论暂时无法保存在本机。请先发送，或复制一份，再关闭 Obsidian。** | 草稿，第 9 条 |
 
-诊断记录会写明原因：`comments.read-failed`、`comments.place-failed`、`comments.follow-failed`、`comments.hints-write-failed`、`comments.thread-failed`、`changes.read-failed`。Agent 的选择器被拒绝时，`detail` 是 `ORBIT_COMMENT_SELECTOR_AMBIGUOUS` 或 `ORBIT_COMMENT_SELECTOR_NOT_FOUND`。
+诊断记录会写明原因：`comments.read-failed`、`comments.place-failed`、`comments.follow-failed`、`comments.hints-write-failed`、`comments.thread-failed`、`changes.read-failed`。
+
+Agent 的评论请求被拒绝时没有写入任何内容，代码说明原因：评论、讨论、页面或自己的表态在读取之后改过，或者讨论已解决，是 `CONFLICT`；操作者没有这项权限，是 `FORBIDDEN`；评论或引用的文字不存在，是 `NOT_FOUND`（`detail`：`ORBIT_COMMENT_SELECTOR_NOT_FOUND`）；请求本身有误，例如引文出现在多处，是 `INVALID_ARGUMENT`（`detail`：`ORBIT_COMMENT_SELECTOR_AMBIGUOUS`）。
 
 ## 接口
 

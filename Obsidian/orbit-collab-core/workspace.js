@@ -33,6 +33,8 @@ const holdMod = () => require("./sync-hold");
 const taskGraphMod = () => require("./task-graph");
 const taskTreeMod = () => require("../orbit-core/tasks/task-tree");
 const unsettledMod = () => require("./unsettled-tasks");
+const pageLinksMod = () => require("../orbit-core/collab/page-links");
+const whenTaskLinked = task => pageLinksMod().whenTaskLinked(task);
 const stable = v => historyMod().stable(v);
 
 const fail = msg => { throw new Error(msg); };
@@ -47,7 +49,6 @@ const errMsg = e => (e instanceof Error ? e.message : String(e));
 const errName = e => e?.name || "Error";
 const toTime = v => { const at = Date.parse(v || ""); return Number.isFinite(at) ? at : 0; };
 const pushMap = (map, k, v) => { let a = map.get(k); if (!a) map.set(k, (a = [])); a.push(v); };
-const storedLinks = (shown, moved) => [...new Set(shown.flatMap(p => (moved && has(moved, p) ? moved[p] : [p])))];
 const mtimeMsOf = s => (
   typeof s?.mtimeMs === "number" && Number.isFinite(s.mtimeMs) ? s.mtimeMs
     : typeof s?.mtime === "number" && Number.isFinite(s.mtime) ? s.mtime
@@ -417,11 +418,11 @@ class WorkspaceService {
     } catch (e) { this.warn("workspace.announce-failed", { error: errName(e) }); }
   }
 
-  follow(path, hint = null) {
+  follow(path, written, hint = null) {
     if (typeof path !== "string" || !path) return path;
     const { moves } = this.plugin;
     let found = { state: "unread" };
-    try { found = moves?.whereabouts?.(path) || { state: "unseen" }; } catch {}
+    try { found = moves?.whereabouts?.(path, written || {}) || { state: "unseen" }; } catch {}
     const base = v => v.split("/").at(-1), isRewritten = hint?.path && hint.target !== path && base(hint.path) === base(path) && !this.fileAt(path) && this.fileAt(hint.path);
     const next = found.state === "unseen" ? isRewritten && !moves?.isReused?.(hint.path) && hint.path : found.state !== "split" && found.at;
     return next && next !== path && safeNotePath(next) && !archivedPath(next, this.app) ? next : path;
@@ -445,12 +446,12 @@ class WorkspaceService {
   async movesRead() {
     try { return await this.plugin.moves?.current?.() !== false; } catch { return false; }
   }
-  followedLinks(links, hints = []) {
+  followedLinks(links, written, hints = []) {
     const stored = new Map();
-    links.forEach((p, i) => pushMap(stored, this.follow(p, hints.length === links.length ? hints[i] : null), p));
+    links.forEach((p, i) => pushMap(stored, this.follow(p, written, hints.length === links.length ? hints[i] : null), p));
     return stored;
   }
-  followLinks(links, hints = []) { return [...this.followedLinks(links, hints).keys()]; }
+  followLinks(links, written, hints = []) { return [...this.followedLinks(links, written, hints).keys()]; }
   placesKey() { return `${this.movesSeen}:${this.plugin.moves?.turn}:${this.vaultGeneration}`; }
   relations(rec) {
     const v = rec?.values, hasLinks = Array.isArray(v?.links) && v.links.length > 0;
@@ -458,9 +459,9 @@ class WorkspaceService {
     if (!hasLinks && !hasNote) return null;
     const key = this.placesKey(), cached = this.relationMemo.get(rec);
     if (cached?.key === key) return cached;
-    const hints = hasLinks && rec.source?.personal ? this.metaHints(rec.source.text, rec.source.path) : [], stored = hasLinks ? this.followedLinks(v.links, hints) : new Map();
+    const written = whenTaskLinked(rec), hints = hasLinks && rec.source?.personal ? this.metaHints(rec.source.text, rec.source.path) : [], stored = hasLinks ? this.followedLinks(v.links, written, hints) : new Map();
     const moved = [...stored].filter(([shown, paths]) => paths.length > 1 || paths[0] !== shown);
-    const found = { key, links: hasLinks ? [...stored.keys()] : null, movedLinks: moved.length ? Object.fromEntries(moved) : null, note: hasNote ? this.follow(v.note) : null };
+    const found = { key, links: hasLinks ? [...stored.keys()] : null, movedLinks: moved.length ? Object.fromEntries(moved) : null, note: hasNote ? this.follow(v.note, written) : null };
     this.relationMemo.set(rec, found);
     return found;
   }
@@ -485,10 +486,10 @@ class WorkspaceService {
   }
   projection(rec) {
     const note = rec?.values?.note, moving = typeof note === "string" && note !== "" && note !== rec.source?.path;
-    const key = moving ? this.placesKey() : "", cached = this.projections.get(rec);
+    const written = whenTaskLinked(this.records.get(rec?.id) || rec), key = moving ? stable([this.placesKey(), written]) : "", cached = this.projections.get(rec);
     if (cached?.key === key) return cached;
     const item = clone(historyMod().observedItem(rec));
-    if (moving && item.values) item.values.note = this.follow(note);
+    if (moving && item.values) item.values.note = this.follow(note, written);
     const found = { key, item, text: stable(item) };
     this.projections.set(rec, found);
     return found;
@@ -511,13 +512,13 @@ class WorkspaceService {
     return this.deletedIds.has(refId) || this.archivedIds.has(refId) || Boolean(this.records.get(refId)?.values?.archived);
   }
   staleRelations(data, hints = []) {
-    const patch = {};
+    const patch = {}, written = whenTaskLinked({ values: data });
     if (Array.isArray(data?.links) && data.links.length) {
-      const links = this.followLinks(data.links, hints);
+      const links = this.followLinks(data.links, written, hints);
       if (stable(links) !== stable(data.links)) patch.links = links;
     }
     if (typeof data?.note === "string" && data.note) {
-      const note = this.follow(data.note);
+      const note = this.follow(data.note, written);
       if (note !== data.note && safePath(note)) patch.note = note;
     }
     if (Array.isArray(data?.related) && data.related.length) {
@@ -1586,7 +1587,7 @@ class WorkspaceService {
         if (child.id) {
           const cur = this.get(child.id);
           if (!cur) fail(taskGraphMod().REASONS.missing);
-          if (cur.values.parentId !== rec.id) await this.updateTask(child.id, { parentId: rec.id }, { expectedHeads: cur.heads });
+          if (cur.values.parentId !== rec.id) await this.updateTask(child.id, { parentId: rec.id }, { expectedHeads: cur.heads, beforeWrite: () => this.assertActor(actor) });
         } else entry.id = (await this.createTask({ title: child.title, parentId: rec.id, assignees: rec.assignees || [] })).id;
         results.push({ ...entry, ok: true });
       } catch (e) {
@@ -1843,7 +1844,11 @@ class WorkspaceService {
         const { updatePersonalTask } = personalMod();
         const known = live.values.links || [], hints = repairs ? this.metaHints(live.source.text, file.path) : [];
         const base = { ...(repairs ? this.staleRelations(live.values, hints) : null), ...patch };
-        if (repairs && patch.links) base.links = this.followLinks(patch.links, patch.links.map(p => (hints.length === known.length && hints[known.indexOf(p)]) || null));
+        const followed = p => {
+          const at = known.indexOf(p), next = at < 0 ? p : this.follow(p, whenTaskLinked(live), hints.length === known.length ? hints[at] : null), isBeside = next !== p && patch.links.includes(next) && !known.includes(next);
+          return at < 0 || isBeside ? this.follow(p) : next;
+        };
+        if (repairs && patch.links) base.links = [...new Set(patch.links.map(followed))];
         let next = updatePersonalTask(raw, rec.id, base, this.taskContext(file.path, { ...live.values, ...base }));
         if (next !== raw) {
           const write = { ...base, updatedAt: new Date().toISOString(), updatedBy: writer };
@@ -1853,7 +1858,8 @@ class WorkspaceService {
       }
       const changes = {};
       for (const [k, field] of Object.entries(MAP)) if (patch[k] !== undefined) changes[field] = patch[k];
-      if (repairs && patch.note === undefined && this.staleRelations({ note: live.values.note })?.note) changes.orbit_related_note = this.follow(live.values.note);
+      const { note, createdAt, updatedAt } = live.values, moved = repairs && patch.note === undefined ? this.staleRelations({ note, createdAt, updatedAt })?.note : "";
+      if (moved) changes.orbit_related_note = moved;
       if (patch.assignees !== undefined || patch.assignee !== undefined) changes.orbit_assignees = loginList(patch.assignees ?? patch.assignee);
       const bp = { ...(patch.status !== undefined ? { status: patch.status } : {}), ...(patch.title !== undefined ? { title: patch.title } : {}) };
       return frontmatterMod().patchProperties(Object.keys(bp).length ? patchBlock(raw, rec, bp, false, members) : raw, changes, this.propertyOptions(file.path));
@@ -1868,7 +1874,7 @@ class WorkspaceService {
       const related = list.filter(o => o !== id);
       if (!canEdit(other, actor, { related }) || this.accessDenied(this.accessVerdict("edit", other.source.path, { doc: this.accessDoc(this.documents.get(other.source.path)), actor }))) continue;
       try {
-        await this._updateTask(otherId, { related }, { expectedHeads: other.heads, skipScan: true });
+        await this._updateTask(otherId, { related }, { expectedHeads: other.heads, skipScan: true, beforeWrite: () => this.assertActor(actor) });
         written = true;
       } catch (e) { this.warn("workspace.second-relation-kept", { id, otherId, error: errMsg(e) }); }
     }
@@ -1900,7 +1906,7 @@ class WorkspaceService {
     assertCanEdit(rec, actor, patch);
     this.assertEditDoc(rec.source.path, this.documents.get(rec.source.path), actor);
     if (options.expectedHeads && !sameJson(options.expectedHeads, rec.heads)) fail("Task changed after display; review before saving.");
-    if (patch.links) patch.links = storedLinks(patch.links, options.movedLinks || rec.movedLinks);
+    if (patch.links) patch.links = pageLinksMod().storedLinks(patch.links, options.movedLinks || rec.movedLinks);
     this.validateRelations(id, { ...rec.values, ...patch }, rec.values);
     const stored = Array.isArray(rec.values.related) ? rec.values.related : [], related = patch.related || stored;
     const relatedNoop = has(patch, "related") && !options.beforeWrite && Object.keys(patch).length === 1 && stable(stored) === stable(related);
@@ -2038,21 +2044,33 @@ class WorkspaceService {
       return pinned;
     });
   }
-  async linkMention(id, taskId, expectedHeads, link = true, { beforeWrite } = {}) {
+  async linkMention(id, taskId, expectedHeads, link = true, { beforeWrite, notes } = {}) {
     this.assertWrite();
     if (typeof id !== "string" || !id || typeof taskId !== "string" || !taskId) fail("Provide the mention id and the taskId.");
     if (!Array.isArray(expectedHeads)) fail("Query the task, then provide expectedHeads for a guarded update.");
+    let mentions = this.mentionsWith(id, taskId, link);
+    const task = this.get(taskId), mention = this.get(id);
+    if (mentions && link && !mention.source.stable && sameJson(task.heads, expectedHeads)) {
+      try {
+        const { source } = await this.pinTask(id, { expectedHeads: mention.heads, beforeWrite });
+        if (source.path === task.source.path) expectedHeads = this.get(taskId)?.heads || expectedHeads;
+      } catch (e) { notes?.push?.(errMsg(e)); }
+      mentions = this.mentionsWith(id, taskId, link);
+    }
+    return mentions ? this.updateTask(taskId, { mentions }, { expectedHeads, beforeWrite }) : this.get(taskId);
+  }
+  mentionsWith(id, taskId, link) {
     const task = this.get(taskId);
     if (!task || isCand(task)) fail("Native task not found; refresh the watched folders.");
     if (!task.source.personal) fail("Only tasks in member task notes can link mentions.");
     const cur = Array.isArray(task.values.mentions) ? task.values.mentions : [];
-    if (!link) return cur.includes(id) ? this.updateTask(taskId, { mentions: cur.filter(x => x !== id) }, { expectedHeads, beforeWrite }) : task;
+    if (!link) return cur.includes(id) ? cur.filter(x => x !== id) : null;
     const mention = this.get(id);
     if (!mention || !isCand(mention)) fail("Select a mention or decision-request candidate.");
-    if (cur.includes(id)) return task;
+    if (cur.includes(id)) return null;
     const holder = this.findRecord(i => i.source.managed && i.id !== taskId && (i.values.sourceId === id || (i.values.mentions || []).includes(id)));
     if (holder) fail(holder.values.sourceId === id ? "This mention was converted to a task already." : "This mention is linked to another task already. Unlink it there first.");
-    return this.updateTask(taskId, { mentions: [...cur, id] }, { expectedHeads, beforeWrite });
+    return [...cur, id];
   }
   promotedTask(id) { return this.findRecord(i => i.source.managed && i.values.sourceId === id); }
   async promote(id, values, { notes, onReuse, beforeWrite } = {}) {

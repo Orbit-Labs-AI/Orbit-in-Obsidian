@@ -49,7 +49,7 @@ Orbit 把什么当作任务或提及，怎样写成员的任务页，谁能修�
 ## 编号
 
 1. 没有固定编号的条目按路径和文字辨认，其中之一变了，编号也就变了。这样的编号不应保存。
-2. Orbit 在修改条目、把它转成任务，或者为它添加评论或决策之前，先写入固定编号。**关联到任务**不写编号，所以文字或路径一变，这个关联就断开。
+2. Orbit 在修改条目、把它转成任务或关联到任务，或者为它添加评论或决策之前，先写入固定编号。页面无法写入编号时，**转为任务**和**关联到任务**照常完成，并说明原因；这样的关联在文字或路径改变后就会断开。
 3. 编号写在条目自己的文字后面：`^orbit-<uuid>`。区块已有编号时，原编号保留，`<!-- orbit-id:<uuid> -->` 写在它前面。引用或标注用 `<!-- orbit-container-id:<uuid> -->`。整个页面的编号写在它的共享记录里（见 `people-and-pages` 页），页面不变。
 4. 一个编号只属于一个条目。Obsidian 只用一个编号打开一个引用，或者一个列表项连同其中的全部内容；如果已有这样的编号，里面的条目就用注释。`source.blockId` 是条目自己的编号，`source.linkId` 是在 Obsidian 里能打开它的编号，链接用后者。
 5. 如果写下的编号读回来不会属于这个条目，例如在没有结束的代码示例里，就什么也不改，并告诉成员。
@@ -204,7 +204,7 @@ Ship before the holidays.
 
 ## 关联的页面
 
-1. `links` 和 `note` 保存的是当时的路径。移动记录已经读全，并且只指向一个位置时，显示页面现在的位置；否则按保存的样子显示。显示的链接与已存的不同时，`movedLinks` 给出它对应的已存路径。
+1. `links` 和 `note` 保存的是当时的路径。移动记录已经读全，并且只指向一个位置时，显示创建和最后修改任务时在这个路径上的那一页现在的位置，即使这个路径后来归了另一页；否则按保存的样子显示。显示的链接与已存的不同时，`movedLinks` 给出它对应的已存路径。
 2. 保存的路径在下一次修改任务时更新，或者由页面所有者的设备在得知移动后约 2.5 秒自动更新。
 3. 对 Git 从没见过的页面，摘要行里被 Obsidian 改过的链接也算数，前提是文件名相同，而且没有别的页面离开过那个位置。
 4. 其他情况下路径不变，页面已经不在，或者拉取的提交还没读完时也一样。Orbit 从不猜测。
@@ -274,7 +274,7 @@ Orbit Identity 的 `api.workspace`：
 | `snapshot()` | 此刻的全部条目，带有 `get`、`has` 和 `changes(since)` |
 | `createTask(values, id, options)` | 一个任务。`children` 同时建立子任务：最多 100 个 `{ id }` 或 `{ title }`，每个有各自的结果 |
 | `updateTask(id, patch, options)`、`toggleTask(id, expectedHeads)` | 修改后的任务。任务在此期间有变时，`expectedHeads` 会拒绝 |
-| `promote(id, values, { notes })`、`linkMention(id, taskId, expectedHeads, link)` | 提及对应的任务 |
+| `promote(id, values, { notes })`、`linkMention(id, taskId, expectedHeads, link, { notes })` | 提及对应的任务。页面无法写入编号时，原因放进 `notes` |
 | `updateDocument(path, patch, expectedHash, { policyRevision })` | 修改页面的字段 |
 | `setAside()`、`recheck(paths)` | 被搁置的页面，带阶段、行号和原因；重新读取它们 |
 | `boardLayout()`、`setBoardLayout({ nodes })`、`exportCanvas(ids, { title })` | 位置、位置的修改、一个画布 |
@@ -282,7 +282,7 @@ Orbit Identity 的 `api.workspace`：
 
 其他插件通过 Orbit Board 的 `updateTask(id, patch, { actor, shown })` 修改任务，它会经过 `writeTask`；用 `openTask(id)` 显示任务。
 
-Agent 可以用 `task.create`、`task.update`、`task.toggle`、`task.accept`、`task.link`、`task.unlink`、`document.update`、`workspace.query`、`workspace.scan`、`workspace.canvas`、`board.layout.get` 和 `board.layout.set`（[桥接参考（英文）](../agent-bridge-reference.md)）。
+Agent 可以用 `task.create`、`task.update`、`task.toggle`、`task.accept`、`task.link`、`task.unlink`、`document.update`、`workspace.query`、`workspace.scan`、`workspace.canvas`、`board.layout.get` 和 `board.layout.set`（[桥接参考](../agent-bridge-reference.zh-CN.md)）。
 
 ## 旧版本
 

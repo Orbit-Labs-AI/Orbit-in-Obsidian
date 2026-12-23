@@ -1,7 +1,7 @@
 "use strict";
 
 const { isReviewDecision } = require("../orbit-core/collab/core-constants");
-const { linkedPages, whenWritten } = require("../orbit-core/collab/page-links");
+const { linkedPages, whenTaskLinked, whenWritten } = require("../orbit-core/collab/page-links");
 const { waitsFor } = require("../orbit-core/collab/review-waits");
 const { todayIso } = require("../orbit-core/runtime/dates");
 const { KIND, T, O, A } = require("./lifecycle-records");
@@ -253,6 +253,7 @@ function scan(g, { facts = {} } = {}) {
 
 const done = s => s === "done" || s === "canceled";
 const fol = (c, p, written = null) => (typeof p === "string" && p ? safe(() => c.resolve?.(p, written) ?? p, p) : "");
+const placesIn = (c, p, written) => safe(() => c.places?.(p, written), null) ?? [fol(c, p, written)];
 const nat = c => A(c.native).filter(r => r && typeof r.id === "string");
 const nk = r => (r.nativeKind === "mention" || r.nativeKind === "request" ? "mention" : "task");
 const J = (c, k) => A(c.journal?.[k]);
@@ -310,7 +311,7 @@ function builtInProviders() {
           id: r.id, title: v.title, owner: v.owner, people: A(r.assignees).length ? r.assignees : v.assignee ? [v.assignee] : [],
           state: v.archived === true ? "archived" : "active", status: v.status,
           home: isN ? { path: src, subject: c.personalTaskPath?.(src) !== true && !nt } : null,
-          refs: [...A(v.links), ...(v.note && v.note !== src ? [v.note] : [])].map(l => fol(c, l)),
+          refs: [...A(v.links), ...(v.note && v.note !== src ? [v.note] : [])].flatMap(l => placesIn(c, l, whenTaskLinked(r))),
           chain: [
             ...ks("task", kids.get(r.id)), ...ks("task", v.related), ...ks("task", v.blockedBy),
             ...(v.decisionId ? [K("decision", v.decisionId)] : []), ...ks("mention", v.mentions),

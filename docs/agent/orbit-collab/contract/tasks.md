@@ -49,7 +49,7 @@ In the index an item is a `task`, `todo`, `document-task`, `mention` or `request
 ## IDs
 
 1. An item without a lasting ID is known by its path and text, and gets another ID when one of them changes. Nobody should store such an ID.
-2. Orbit writes a lasting one before it changes an item, turns it into a task, or attaches a comment or a decision to it. **Link to task** writes none, so such a link ends when the text or the path changes.
+2. Orbit writes a lasting one before it changes an item, turns it into a task or links it to one, or attaches a comment or a decision to it. If the page cannot take the ID, **Convert to task** and **Link to task** go on without it and say why; such a link ends when the text or the path changes.
 3. It stands behind the item's own text as `^orbit-<uuid>`. If the block has an ID already, that one stays, and `<!-- orbit-id:<uuid> -->` stands in front of it. A quote or callout gets `<!-- orbit-container-id:<uuid> -->`. A whole page gets it in its shared record (the page `people-and-pages`) and does not change.
 4. An ID names one item only. Obsidian opens a quote, or a list item with all in it, by one ID; an item inside therefore gets the comment when there is one. `source.blockId` is the item's own ID, `source.linkId` the one that opens it in Obsidian: links use the second.
 5. Where the ID could not be read back as the item's own, for example in an open code example, nothing is changed and the member is told.
@@ -204,7 +204,7 @@ A dialog of Board with fields belongs to the account that opened it (`showToAuth
 
 ## Linked pages
 
-1. `links` and `note` hold the paths as they were saved. They are shown as the place where the page is now, if the history of moves is complete and names one place; otherwise as saved. Where a shown link differs from the saved one, `movedLinks` gives the saved paths behind it.
+1. `links` and `note` hold the paths as they were saved. They are shown as the place where the page is now that had this path when the task was made and last edited, also when another page has the path since, if the history of moves is complete and names one place; otherwise as saved. Where a shown link differs from the saved one, `movedLinks` gives the saved paths behind it.
 2. The saved path follows with the next change of the task, or by itself on a device of the page's owner, about 2.5 seconds after the move is known.
 3. For a page that Git has never seen, a link in the readable line that Obsidian has changed counts, as long as the file name is the same and no other page has left that place.
 4. Otherwise the path stays, also when the page is gone, and while the commits of a pull are being read. Orbit never guesses.
@@ -274,7 +274,7 @@ Of Orbit Identity, in `api.workspace`:
 | `snapshot()` | All items as they are now, with `get`, `has` and `changes(since)` |
 | `createTask(values, id, options)` | A task. `children` makes subtasks: at most 100 of `{ id }` or `{ title }`, each with its own result |
 | `updateTask(id, patch, options)`, `toggleTask(id, expectedHeads)` | The changed task. `expectedHeads` refuses when the task has changed since |
-| `promote(id, values, { notes })`, `linkMention(id, taskId, expectedHeads, link)` | The task of a mention |
+| `promote(id, values, { notes })`, `linkMention(id, taskId, expectedHeads, link, { notes })` | The task of a mention. `notes` gets the reason when the page could not take the ID |
 | `updateDocument(path, patch, expectedHash, { policyRevision })` | A change of a page's fields |
 | `setAside()`, `recheck(paths)` | The pages that are set aside, with stage, line and reason; reads them again |
 | `boardLayout()`, `setBoardLayout({ nodes })`, `exportCanvas(ids, { title })` | Positions, their change, a canvas |

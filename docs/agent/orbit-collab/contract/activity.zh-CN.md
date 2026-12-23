@@ -218,7 +218,7 @@ $$
 
 | 名称 | 给出什么 |
 | --- | --- |
-| `notify.stats` | 把统计交给本机的 Agent，见[桥接参考（英文）](../agent-bridge-reference.md) |
+| `notify.stats` | 把统计交给本机的 Agent，见[桥接参考](../agent-bridge-reference.zh-CN.md) |
 | `notify.list` | `feed` 里有状态、原因、时间和读取位置 |
 | `heldPaths()` | 有改动在等待的页面。在此期间，Orbit Board 不列出其中的提及 |
 

@@ -13,10 +13,10 @@ const REQUEST_CODES = Object.freeze({
   FAILED: "Any other failure. Read the message; do not repeat a write whose result is unknown.",
 });
 const DETAIL_CODES = Object.freeze({
-  INVALID_ARGUMENT: Object.freeze(["invalid", "format", "path", "choice", "choose", "other-choice", "other-choose", "deadline", "ambiguous"]),
+  INVALID_ARGUMENT: Object.freeze(["invalid", "format", "path", "choice", "choose", "other-choice", "other-choose", "deadline", "ambiguous", "ORBIT_COMMENT_SELECTOR_AMBIGUOUS"]),
   UNKNOWN_OPERATION: Object.freeze(["ORBIT_REQUEST_UNKNOWN_OPERATION"]),
   FORBIDDEN: Object.freeze(["not-owner", "owner", "not-tiebreaker", "access", "review", "not-editable", "refused"]),
-  NOT_FOUND: Object.freeze(["not-found", "deleted"]),
+  NOT_FOUND: Object.freeze(["not-found", "deleted", "ORBIT_COMMENT_SELECTOR_NOT_FOUND"]),
   CONFLICT: Object.freeze(["stale", "conflict", "running", "counting", "decided", "not-open", "ended", "archived", "empty", "below-quorum", "tie", "not-tied"]),
   PLUGIN_DISABLED: Object.freeze(["ORBIT_COMMENTS_OUTDATED", "ORBIT_BOARD_LAYOUT_UNSUPPORTED"]),
   TRANSPORT_ERROR: Object.freeze(["damaged"]),

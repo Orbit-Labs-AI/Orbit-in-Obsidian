@@ -4,6 +4,7 @@ const { AbstractInputSuggest, ItemView, Modal, Setting, TFolder } = require('obs
 const { AGENT, HISTORY_PAGE, HISTORY_SKELETON_ROWS, ICONS, PATH_SUGGESTION_LIMIT, scheduleTimeout } = require('./constants');
 const { isRoot } = require('./classifier');
 const { getT, prepareKitText } = require('./strings-core');
+const { composingKey, typingModal } = require('../ui/composition');
 
 const loadingKit = () => {
   prepareKitText();
@@ -78,7 +79,7 @@ class ConfirmModal extends Modal {
   onClose() { this.contentEl.empty(); }
 }
 
-class SnapshotModal extends Modal {
+class SnapshotModal extends typingModal(Modal) {
   constructor(app, onSave) {
     super(app);
     this.onSave = onSave;
@@ -93,7 +94,7 @@ class SnapshotModal extends Modal {
     new Setting(this.contentEl).setName(t.snapshotName).addText((x) => {
       x.setPlaceholder(t.snapshotPlaceholder).onChange((v) => { this.name = v; });
       x.inputEl.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); save(); }
+        if (e.key === 'Enter' && !composingKey(e)) { e.preventDefault(); save(); }
       });
       scheduleTimeout(() => x.inputEl.focus(), 0);
     });
