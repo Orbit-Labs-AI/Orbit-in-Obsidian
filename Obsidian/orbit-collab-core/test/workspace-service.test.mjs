@@ -893,6 +893,72 @@ for (const [fate, history] of [
   }
 });
 
+async function mentionScene(t, pages, options) {
+  const f = workspaceFixture(pages, options), { service } = f;
+  t.after(() => service.dispose());
+  await service.scan();
+  const task = await service.createTask({ title: "Room", assignees: ["alice"] }), mentionIn = path => service.list().find(({ nativeKind, source }) => nativeKind === "mention" && source.path === path);
+  return {
+    f, service, task, mentionIn, linked: () => service.get(task.id).values.mentions || [],
+    open: () => service.list().filter(({ id, nativeKind }) => nativeKind === "mention" && !(service.get(task.id).values.mentions || []).includes(id)).map(({ source }) => [source.path, source.line]),
+    link: (id, notes = []) => service.linkMention(id, task.id, service.get(task.id).heads, true, { notes }).then(() => notes),
+    async edit(path, change) { f.put(path, change(f.files.get(path))); await service.scan(); },
+  };
+}
+
+test("a mention that is linked to a task gets a lasting ID in its page first, so the link holds when the line or the path changes, and a new line with the same words is open", async t => {
+  const page = "Notes/week.md", scene = await mentionScene(t, { [page]: "# Monday\n\nPlease check teh room, @bob\n" }), { id } = scene.mentionIn(page);
+  assert.deepEqual([await scene.link(id), scene.linked(), scene.open()], [[], [id], []]);
+  assert.match(scene.f.files.get(page), /^# Monday\n\nPlease check teh room, @bob \^orbit-[0-9a-f-]{36}\n$/);
+  await scene.edit(page, raw => `# Tuesday\n\nPlease check teh room, @bob\n\n${raw.replace("Please check teh room, @bob ^", "Please check the room, @bob ^")}`);
+  assert.deepEqual([scene.linked(), scene.open()], [[id], [[page, 2]]]);
+  const moved = "Notes/last week.md";
+  scene.f.put(moved, scene.f.files.get(page));
+  scene.f.drop(page);
+  await scene.service.scan();
+  assert.deepEqual([scene.linked(), scene.open(), scene.service.get(id).source.path], [[id], [[moved, 2]], moved]);
+});
+
+test("a mention in the text that a member wrote into the note of the task itself is linked with its ID too", async t => {
+  const scene = await mentionScene(t, {}), note = memberPath("alice");
+  await scene.edit(note, raw => `${raw}\nAsk @bob for the key\n`);
+  const { id } = scene.mentionIn(note);
+  assert.deepEqual([await scene.link(id), scene.linked()], [[], [id]]);
+  assert.match(scene.f.files.get(note), /Ask @bob for the key \^orbit-/);
+});
+
+test("a mention whose page cannot take an ID is linked all the same, and the reason is handed back; a refused link writes nothing into the page", async t => {
+  const page = "Notes/week.md", raw = "Ask @bob about the room\n", leaves = [], scene = await mentionScene(t, { [page]: raw }, { leaves }), { id } = scene.mentionIn(page);
+  await assert.rejects(scene.service.linkMention(id, scene.task.id, ["an older version"]), /changed/i);
+  assert.equal(scene.f.files.get(page), raw);
+  leaves.push({ view: { file: { path: page }, editor: { getValue: () => `${raw}More, not saved yet` } } });
+  const notes = await scene.link(id);
+  assert.deepEqual([notes.length, scene.linked(), scene.f.files.get(page)], [1, [id], raw]);
+  assert.match(notes[0], /unsaved or newer text/);
+});
+
+test("what a save of one task changes in other tasks is written for the member who saved it, and not at all once another account is there", async t => {
+  const f = workspaceFixture({}), { service } = f, create = (title, values = {}) => service.createTask({ title, assignees: ["alice"], ...values });
+  t.after(() => service.dispose());
+  await service.scan();
+  const first = await create("First"), second = await create("Second"), task = await create("Launch", { related: [first.id, second.id] });
+  for (const { id } of [first, second]) await service.updateTask(id, { related: [task.id] });
+  const { process } = f.app.vault, relationsOf = () => [task, first, second].map(({ id }) => service.get(id).values.related.length);
+  let writes = 0;
+  f.app.vault.process = async (...args) => { const raw = await process(...args); if (++writes === 2) f.as("bob"); return raw; };
+  await service.updateTask(task.id, { related: [] });
+  assert.deepEqual(relationsOf(), [0, 0, 1]);
+  Object.assign(f.app.vault, { process });
+  f.as("alice");
+  const waiting = Promise.withResolvers(), saved = create("Trip", { children: [{ id: second.id }, { title: "Book" }] });
+  void service.enqueue(() => waiting.promise);
+  for (let turn = 0; turn < 500 && !service.list().some(({ values }) => values.title === "Trip"); turn++) await new Promise(resolve => setImmediate(resolve));
+  f.as("bob");
+  waiting.resolve();
+  const { children } = await saved;
+  assert.deepEqual([children.map(({ ok }) => ok), service.get(second.id).values.parentId, service.list().some(({ values }) => values.title === "Book")], [[false, false], "", false]);
+});
+
 test("a page that only the rewritten link of a task names stays linked when the member changes the other links", async t => {
   for (const change of [links => [...links, BUDGET], links => [...links].reverse()]) {
     const f = await linkedTask(t, { [PLAN]: "Plan\n", [BUDGET]: "Budget\n", [LAST_YEAR]: "Last year\n" }, PLAN), [{ id }] = f.service.list();

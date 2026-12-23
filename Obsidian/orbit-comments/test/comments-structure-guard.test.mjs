@@ -1,73 +1,58 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
+import { commentsHost } from "./helpers-host.mjs";
 
-const require = createRequire(import.meta.url);
-const dir = path.dirname(fileURLToPath(import.meta.url));
-const { loadLocal } = require("../../orbit-collab-core/test/load.cjs");
-const host = { setIcon() {}, Notice: class {}, Component: class {}, MarkdownView: class {} };
-const { StructureMode } = loadLocal(path.join(dir, "../../orbit-core/comments/structure-mode.js"), host);
-
-function scene({ failFocus = false } = {}) {
-  const live = new Set();
-  const events = target => {
-    target.handlers = new Map();
-    target.addEventListener = (type, fn) => { if (!target.handlers.has(type)) target.handlers.set(type, new Set()); target.handlers.get(type).add(fn); live.add(fn); };
-    target.removeEventListener = (type, fn) => { target.handlers.get(type)?.delete(fn); live.delete(fn); };
-    target.dispatch = (type, event) => { for (const fn of [...(target.handlers.get(type) || [])]) fn(event); };
-    return target;
+async function scene(t) {
+  const path = "Notes/a.md", text = "First paragraph.\n\nSecond paragraph.\n";
+  const host = commentsHost(t, { files: { [path]: text } }), { app, dom, clock, doc, win } = host;
+  const { StructureMode } = host.core("structure-mode.js");
+  await host.start();
+  const leaf = host.workspace.getLeaf();
+  await leaf.openFile(host.vault.getFileByPath(path));
+  const { view } = leaf, { cm } = view.editor, { scrollDOM: scroller, contentDOM: content } = cm;
+  dom.place(scroller, { left: 0, top: 0, width: 600, height: 400 });
+  dom.place(content, { left: 0, top: 0, width: 600, height: 400 });
+  const records = app.orbitDiagnostics = [];
+  const plugin = { app, sourceSnapshots: new Map(), readingSections: new Map(), toolbar: () => ({ show() {}, hide() {}, schedulePlace() {} }) };
+  const listeners = () => dom.listeners().length;
+  const resources = () => ({
+    listeners: listeners(), observers: dom.observers().length,
+    frames: clock.pending().filter(entry => entry.kind === "frame").length,
+    children: scroller.childElementCount, elements: view.containerEl.childElementCount,
+  });
+  const before = resources();
+  const removed = () => {
+    assert.deepEqual(resources(), before);
+    assert.ok(!doc.body.classList.contains("orbit-comments-structure-mode"));
+    assert.ok(!scroller.classList.contains("orbit-comments-structure-host"));
   };
-  const make = (tag, doc) => events({ tagName: tag.toUpperCase(), ownerDocument: doc, children: [], parentNode: null, className: "", hidden: false, style: {}, dataset: {}, attrs: {}, textContent: "",
-    classList: { names: new Set(), add(...c) { c.forEach(x => this.names.add(x)); }, remove(...c) { c.forEach(x => this.names.delete(x)); }, contains(c) { return this.names.has(c); }, toggle(c, on) { if (on) this.names.add(c); else this.names.delete(c); } },
-    appendChild(child) { child.parentNode = this; this.children.push(child); return child; },
-    remove() { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(x => x !== this); this.parentNode = null; },
-    setAttribute(key, value) { this.attrs[key] = String(value); }, removeAttribute(key) { delete this.attrs[key]; },
-    contains(node) { return node === this || this.children.some(child => child.contains(node)); }, closest() { return null; }, querySelector() { return null; }, querySelectorAll() { return []; },
-    getBoundingClientRect() { return { left: 0, top: 0, right: 600, bottom: 400, width: 600, height: 400 }; },
-    focus() { if (failFocus && String(this.className).includes("structure-sink")) throw new Error("planted failure"); },
-    isConnected: true, offsetWidth: 40, scrollTop: 0, scrollLeft: 0, clientWidth: 600, clientHeight: 400 });
-  const records = [];
-  const win = events({ getComputedStyle: () => ({ position: "relative", paddingLeft: "0", paddingRight: "0" }), requestAnimationFrame: fn => setTimeout(fn, 0), cancelAnimationFrame: id => clearTimeout(id), setTimeout, clearTimeout,
-    app: { orbitDiagnostics: { push: record => records.push(record) } } });
-  const doc = events({ defaultView: win, activeElement: null, createElement: tag => make(tag, doc) });
-  doc.body = make("body", doc);
-  const text = "First paragraph.\n\nSecond paragraph.\n";
-  const scroller = make("div", doc), content = make("div", doc), container = make("div", doc), cmDom = make("div", doc);
-  scroller.appendChild(content);
-  let editorFocused = 0;
-  const view = { file: { path: "Notes/a.md" }, containerEl: container, getMode: () => "source",
-    editor: { getValue: () => text, getCursor: () => ({ line: 0, ch: 0 }), posToOffset: () => 0, focus: () => { editorFocused++; }, scrollIntoView() {},
-      cm: { scrollDOM: scroller, contentDOM: content, dom: cmDom, documentTop: 0, state: { doc: { length: text.length } }, lineBlockAt: () => ({ top: 0, bottom: 20 }), posAtCoords: () => 0 } } };
-  const plugin = { app: { workspace: { on: () => ({}), offref() {} } }, sourceSnapshots: new Map(), readingSections: new Map(), toolbar: () => ({ show() {}, hide() {}, schedulePlace() {} }) };
-  return { plugin, view, doc, win, scroller, content, container, live, records, focused: () => editorFocused };
+  return { view, content, win, records, removed, listening: () => listeners() > before.listeners, start: () => new StructureMode(plugin, view) };
 }
 
-test("a structure selection that fails while it starts removes its listeners, frame and sink, reports the failure and rethrows it", () => {
-  const s = scene({ failFocus: true });
-  assert.throws(() => new StructureMode(s.plugin, s.view), /planted failure/);
-  assert.equal(s.live.size, 0);
-  assert.equal(s.scroller.children.filter(child => child !== s.content).length, 0);
-  assert.equal(s.container.children.length, 0);
-  assert.equal(s.doc.body.classList.contains("orbit-comments-structure-mode"), false);
-  assert.equal(s.scroller.classList.contains("orbit-comments-structure-host"), false);
+test("a structure selection that fails while it starts removes its listeners, frame and sink, reports the failure and rethrows it", async t => {
+  const s = await scene(t), container = s.view.containerEl;
+  const append = container.appendChild.bind(container);
+  t.mock.method(container, "appendChild", child => {
+    if (child.classList.contains("orbit-comments-structure-sink")) child.focus = () => { throw new Error("planted failure"); };
+    return append(child);
+  });
+  assert.throws(s.start, /planted failure/);
+  s.removed();
   assert.equal(s.records.length, 1);
   assert.equal(s.records[0].event, "comments.structure-mode-failed");
   assert.equal(s.records[0].data.phase, "start");
 });
 
-test("a failure inside a pointer handler ends the structure selection completely and gives the note its clicks back", () => {
-  const s = scene();
-  const mode = new StructureMode(s.plugin, s.view);
+test("a failure inside a pointer handler ends the structure selection completely and gives the note its clicks back", async t => {
+  const s = await scene(t), mode = s.start();
   assert.equal(mode.alive, true);
-  assert.ok(s.live.size > 0);
+  assert.ok(s.listening());
+  const focused = t.mock.method(s.view.editor, "focus");
   s.view.editor.cm.posAtCoords = () => { throw new Error("planted failure"); };
-  s.doc.activeElement = s.container.children[0];
-  s.scroller.dispatch("pointerdown", { type: "pointerdown", button: 0, target: s.content, clientX: 5, clientY: 5, preventDefault() {}, stopPropagation() {} });
+  s.content.dispatchEvent(new s.win.PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, clientX: 5, clientY: 5 }));
   assert.equal(mode.alive, false);
-  assert.equal(s.live.size, 0);
-  assert.equal(s.scroller.children.filter(child => child !== s.content).length, 0);
+  s.removed();
   assert.equal(s.records.at(-1).data.phase, "pointerdown");
-  assert.equal(s.focused(), 1);
+  assert.equal(focused.mock.callCount(), 1);
+  assert.ok(s.view.editor.hasFocus());
 });

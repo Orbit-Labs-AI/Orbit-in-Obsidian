@@ -1,15 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createClock } from "../../orbit-testkit/clock.mjs";
-import { settle, threadScene } from "./helpers-threads.mjs";
+import { threadScene } from "./helpers-threads.mjs";
 
-async function sidebar(t, ids = ["t1"], options = {}) {
-  const s = threadScene(options), { app, api, box, state } = s;
-  const file = { path: "notes/a.md", basename: "a" };
-  Object.assign(app.vault, {
-    on: app.workspace.on, getAbstractFileByPath: p => p === file.path ? file : null,
-    cachedRead: async f => f.path,
-  });
+async function sidebar(t, ids = ["t1"]) {
+  const path = "notes/a.md";
+  const s = threadScene(t, { files: { [path]: path, "private.md": "private", "other.md": "other" } }), { app, api, box, state, clock } = s;
+  await box.start();
+  const file = app.vault.getFileByPath(path);
   const positions = new Map(ids.map((id, i) => [id, i + 1]));
   Object.assign(api.comments, {
     threadsRevision: () => String(state.revision),
@@ -25,12 +22,12 @@ async function sidebar(t, ids = ["t1"], options = {}) {
     adapter: box.source("team-adapter.js").TEAM_ADAPTER, drafts: new Map(),
     provider: () => state.missing ? null : api, renderDiscussion: (el, options) => renderDiscussion(el, { ...options, app }),
   };
-  const view = new CommentsSidebarView({ app }, plugin);
+  const view = new CommentsSidebarView(app.workspace.getLeaf(), plugin);
   view.load();
-  t.after(async () => { await view.onClose(); view.unload(); });
+  box.cleanup.push(async () => { await view.onClose(); view.unload(); });
   await view.onOpen();
   view.setPath(file.path);
-  await settle();
+  await clock.settle();
   await view.reload();
   assert.equal(view.cards.size, ids.length);
   return { ...s, view, file, positions };
@@ -47,7 +44,8 @@ async function replying(t) {
 
 test("a reply being typed in the sidebar stays where it is while the comment service is unavailable for a moment", async t => {
   const { view, state, editor } = await replying(t);
-  editor.composing = true;
+  editor.beginComposition();
+  assert.ok(editor.composing);
   state.offline = true;
   await view.reload();
   assert.ok(!editor.destroyed && editor.el.isConnected && editor.hasFocus(), "the reply box was removed during the interruption");
@@ -58,12 +56,10 @@ test("a reply being typed in the sidebar stays where it is while the comment ser
 });
 
 test("after a rename the sidebar keeps the threads until the new path is indexed and does not call the note unshared", async t => {
-  const { view, state, file, app, editor } = await replying(t);
-  file.path = "notes/b.md";
-  file.basename = "b";
+  const { view, state, file, app, editor, clock } = await replying(t);
   state.scanning = true;
-  app.workspace.trigger("rename", file, "notes/a.md");
-  await settle();
+  await app.vault.rename(file, "notes/b.md");
+  await clock.settle();
   assert.equal(view.path, "notes/b.md");
   assert.match(view.status.textContent, /not ready/);
   assert.ok(view.addButton.disabled && view.structureButton.disabled);
@@ -77,22 +73,20 @@ test("after a rename the sidebar keeps the threads until the new path is indexed
 });
 
 test("during a scan the sidebar never keeps another note's threads or those of a note that has left the workspace", async t => {
-  const { view, state, file, api } = await sidebar(t);
+  const { view, state, api, clock } = await sidebar(t);
   state.scanning = true;
   api.workspace.allowedSource = path => path !== "private.md";
-  file.path = "private.md";
-  view.setPath(file.path);
-  await settle();
+  view.setPath("private.md");
+  await clock.settle();
   assert.equal(view.cards.size, 0);
   assert.match(view.status.textContent, /outside the shared workspace/);
-  file.path = "notes/a.md";
   state.scanning = false;
-  view.setPath(file.path);
-  await settle();
+  view.setPath("notes/a.md");
+  await clock.settle();
   assert.equal(view.cards.size, 1);
   state.offline = true;
   view.setPath("notes/other.md");
-  await settle();
+  await clock.settle();
   assert.equal(view.cards.size, 0);
   assert.equal(view.threads.length, 0);
   assert.ok(view.countEl.hidden);
@@ -105,11 +99,10 @@ test("the sidebar follows the open file and its parent folder without losing the
   view.quoteToggled("t1", true);
   view.state = "all";
   for (const [from, to] of [["notes/a.md", "notes/b.md"], ["notes", "folder"]]) {
-    file.path = file.path.replace(from, to);
-    file.basename = "b";
     state.scanning = true;
-    app.workspace.trigger("rename", { path: to }, from);
-    await settle();
+    await app.vault.rename(app.vault.getAbstractFileByPath(from), to);
+    await app.vault.modify(file, file.path);
+    await app.vault.clock.settle();
     assert.equal(view.path, file.path);
     state.scanning = false;
     await view.reload();
@@ -127,7 +120,7 @@ test("a move pulled as a deletion and creation follows the recorded destination 
   api.moves = { resolve: () => "other.md" };
   await view.reload();
   assert.equal(view.path, "notes/a.md");
-  app.vault.getAbstractFileByPath = p => p === "other.md" ? { path: p } : null;
+  await app.vault.delete(app.vault.getFileByPath(view.path));
   api.comments.document = p => ({ path: p });
   const threads = await api.comments.pathThreads(view.path);
   api.comments.pathThreads = async path => threads.map(th => ({ ...th, path }));
@@ -150,8 +143,8 @@ for (const outage of ["offline", "missing"]) test(`the sidebar recovers at the s
 });
 
 test("the sidebar shows the threads again on its own once the workspace reports that it has recovered", async t => {
-  const clock = createClock({ now: "2026-12-01T12:00:00Z" }), { view, state, app } = await sidebar(t, ["t1"], { globals: clock.globals() });
-  const report = async () => { app.workspace.trigger("orbit-workspace:changed"); await clock.advance(100); await settle(); };
+  const { view, state, app, clock } = await sidebar(t);
+  const report = async () => { app.workspace.trigger("orbit-workspace:changed"); await clock.advance(100); await clock.settle(); };
   state.offline = true;
   await report();
   assert.ok(view.addButton.disabled);
@@ -189,25 +182,21 @@ test("moving an earlier passage does not move the reply editor or interrupt comp
   const editor = composer();
   editor.focus();
   editor.type("Composing");
-  const insert = view.list.insertBefore;
-  view.list.insertBefore = function (node, before) {
-    if (node.isConnected && node.contains(doc.activeElement)) doc.activeElement = doc.body;
-    return insert.call(this, node, before);
-  };
   positions.set("t2", 4);
   state.revision++;
   await view.reload();
-  assert.deepEqual(view.list.children.map(c => c.dataset.topicId), ["t1", "t3", "t2"]);
+  assert.deepEqual([...view.list.children].map(c => c.dataset.topicId), ["t1", "t3", "t2"]);
   assert.ok(editor.hasFocus());
-  editor.composing = true;
-  doc.activeElement = doc.body;
+  editor.beginComposition();
+  assert.ok(editor.composing);
+  doc.activeElement.blur();
   const remove = card.el.remove;
   let interrupted = false;
   card.el.remove = function () { interrupted = true; return remove.call(this); };
   positions.set("t1", 5);
   state.revision++;
   await view.reload();
-  assert.deepEqual(view.list.children.map(c => c.dataset.topicId), ["t3", "t2", "t1"]);
+  assert.deepEqual([...view.list.children].map(c => c.dataset.topicId), ["t3", "t2", "t1"]);
   assert.equal(interrupted, false);
   assert.equal(editor.getValue(), "Composing");
 });
@@ -223,7 +212,7 @@ test("a reply keeps focus even when new threads push its card past the first pag
   state.revision++;
   await view.reload();
   assert.ok(!editor.destroyed && editor.el.isConnected && editor.hasFocus());
-  assert.equal(view.list.children.at(-1).dataset.topicId, "t1");
+  assert.equal([...view.list.children].at(-1).dataset.topicId, "t1");
 });
 
 test("an old sidebar read cannot restore cards after close", async t => {
