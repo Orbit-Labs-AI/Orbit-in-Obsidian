@@ -8,7 +8,7 @@ added: 2026-12-23
 
 Orbit 怎样知道成员是谁，成员的名片和文件夹是什么，页面有哪些属性、由谁写，以及团队在正文之外为页面记录了什么，例如编辑权限。这些由 Orbit Identity 负责，其他插件都向它查询。谁能做什么见 `rights` 页。[成员指南](../../../human/zh-CN/orbit-collab/pages.md)介绍成员看到的样子。
 
-源码：`Obsidian/orbit-identity/src` 中的 `plugin.js`、`dialogs.js`、`team-admin.js` 和 `guide.js`；`Obsidian/orbit-collab-core` 中的 `identity-extension.js`、`page-people.js`、`note-attribution.js` 和 `member-folders.js`；`Obsidian/orbit-core/collab` 中的 `people.js`、`properties.js`、`document-metadata.js`、`document-facts.js`、`document-store.js`、`document-records.js` 和 `document-owners.js`；`Obsidian/orbit-core/node/git-config-stamp.js`
+源码：`Obsidian/orbit-identity/src` 中的 `plugin.js`、`dialogs.js`、`team-admin.js` 和 `guide.js`；`Obsidian/orbit-collab-core` 中的 `identity-extension.js`、`page-people.js`、`note-attribution.js`、`people-drawing.js` 和 `member-folders.js`；`Obsidian/orbit-core/collab` 中的 `people.js`、`properties.js`、`document-metadata.js`、`document-facts.js`、`document-store.js`、`document-records.js` 和 `document-owners.js`；`Obsidian/orbit-core/node/git-config-stamp.js`
 
 ## 记录
 

@@ -7,7 +7,7 @@ const { createPageHost, page } = require("./helpers/page-host.cjs");
 const PLAN = "Notes/Plan.md", GUIDE = "Guides/Rules.md";
 const MEMBERS = ["alice", "bob", "carol", "dave"];
 const plan = (fields = {}) => page({ Author: ["alice"], Owner: "alice", Agent: [], Reviewer: ["bob"], Types: [], ...fields });
-const shown = host => host.extension.personFields(PLAN, host.properties(PLAN), { actor: host.state.actor, editable: true, authors: host.properties(PLAN).Author, members: host.plugin.getMembers() });
+const shown = host => host.extension.drawing.personFields(PLAN, host.properties(PLAN), { actor: host.state.actor, editable: true, authors: host.properties(PLAN).Author, members: host.plugin.getMembers() });
 
 async function open(t, options = {}) {
   const host = await createPageHost(t, { members: MEMBERS, files: { [PLAN]: plan() }, ...options });
@@ -95,7 +95,7 @@ test("a choice of people that is refused tells the member who is in charge, or w
   const rules = { schema: 1, enforce: true, rules: { "Notes/": { owners: ["carol"], editors: ["dave"] } } };
   for (const [options, reason] of [[{ access: rules, actor: "bob" }, /@carol/], [{ files: { [PLAN]: "---\nAuthor: [alice\n---\nText\n" } }, /Notes\/Plan\.md/]]) {
     const host = await open(t, options), { readableError } = host.load("orbit-core/runtime/error-text.js");
-    host.extension.personFields(PLAN, {}, { actor: host.state.actor, editable: true, authors: ["alice"], members: host.plugin.getMembers() })[0].choose();
+    host.extension.drawing.personFields(PLAN, {}, { actor: host.state.actor, editable: true, authors: ["alice"], members: host.plugin.getMembers() })[0].choose();
     const error = await host.picks[0].choose(["alice", "bob"]).then(() => null, refused => refused);
     assert.match(readableError(error), reason);
   }

@@ -1312,13 +1312,12 @@ test("V3-15 (#73): ReviewService closes & reopens review decisions across non-ad
   await journal.dispose();
 });
 
-test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded OrbitLiveEditor views; liveMentionExtension remaps without full doc.toString()", async (t) => {
+test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded OrbitLiveEditor views; the mentions of an editor remap without full doc.toString()", async (t) => {
   const obsidian = makeObsidian({
     editorLivePreviewField: { id: "live-preview" },
     editorInfoField: { id: "editor-info" },
   });
   const facetToken = { id: "orbit-live-editor-facet" };
-  let capturedMentionClass = null;
   let capturedAccessClass = null;
   let decorationMapCalls = 0;
 
@@ -1351,8 +1350,7 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
     EditorView: class {},
     ViewPlugin: {
       fromClass(cls) {
-        if (cls.prototype && Object.hasOwn(cls.prototype, "scheduleRescan")) capturedMentionClass = cls;
-        else capturedAccessClass = cls;
+        capturedAccessClass = cls;
         return { cls };
       },
     },
@@ -1401,7 +1399,7 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
     "../orbit-core/ui/live-editor": liveEditorMod,
     "../../orbit-core/ui/live-editor": liveEditorMod,
   };
-  const { liveMentionExtension } = loadLocal(path.join(collabDir, "identity-extension.js"), obsidian, {
+  const { PeopleDrawing } = loadLocal(path.join(collabDir, "people-drawing.js"), obsidian, {
     overrides: extOverrides,
   });
   const { AccessHost } = loadLocal(path.join(identitySrcDir, "access.js"), obsidian, {
@@ -1445,21 +1443,16 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
   const doc1 = makeDoc(lines);
   const visibleRanges = [{ from: doc1.line(3).from, to: doc1.line(5).to }];
 
-  const extPlugin = {
-    disposed: false,
-    mentionViews: new Set(),
+  const drawing = new PeopleDrawing({
+    disposed: () => false,
     allowed: () => true,
-    plugin: {
-      getMembers: () => [
-        { id: "alice", label: "Alice", aliases: [] },
-        { id: "bob", label: "Bob", aliases: [] },
-      ],
-    },
-  };
+    members: () => [
+      { id: "alice", label: "Alice", aliases: [] },
+      { id: "bob", label: "Bob", aliases: [] },
+    ],
+  });
   const liveField = obsidian.editorLivePreviewField;
   const infoField = obsidian.editorInfoField;
-  liveMentionExtension(extPlugin);
-  assert.ok(capturedMentionClass);
 
   const embeddedMentionView = {
     state: {
@@ -1471,8 +1464,8 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
     },
     visibleRanges,
   };
-  const embeddedMentionInstance = new capturedMentionClass(embeddedMentionView);
-  assert.equal(extPlugin.mentionViews.size, 0);
+  const embeddedMentionInstance = drawing.mentionsIn(embeddedMentionView);
+  assert.equal(drawing.mentionViews.size, 0);
   assert.equal(embeddedMentionInstance.decorations.empty, true);
   embeddedMentionInstance.destroy();
 
@@ -1526,9 +1519,9 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
     visibleRanges,
     dispatch(tr) { dispatchedEffects.push(tr); },
   };
-  const normalMentionInstance = new capturedMentionClass(normalMentionView);
+  const normalMentionInstance = drawing.mentionsIn(normalMentionView);
   t.after(() => normalMentionInstance.destroy());
-  assert.equal(extPlugin.mentionViews.size, 1);
+  assert.equal(drawing.mentionViews.size, 1);
   const initialMarks = normalMentionInstance.decorations.marks;
   assert.equal(initialMarks.some(m => (m.widget?.login || m.attributes?.["data-orbit-login"]) === "bob"), false);
   assert.equal(initialMarks.filter(m => (m.widget?.login || m.attributes?.["data-orbit-login"]) === "alice").length, 1);
