@@ -1,10 +1,11 @@
 "use strict";
 const { TFile } = require("obsidian");
 const { archivedPath } = require("../../../../orbit-core/markdown/markdown");
+const { rewriteProperties } = require("../../../../orbit-core/storage/open-editor");
 const { t } = require("../../../../orbit-core/runtime/i18n");
 const { reviewState, waitsFor, nextSteps, STATES, WAITING, MOVES } = require("../../../core/review-state");
 
-const STEPS_PER_PAGE = 50, PAGES = 500, UNCHANGED = Symbol("unchanged");
+const STEPS_PER_PAGE = 50, PAGES = 500, UNCHANGED = new Error("unchanged");
 const pad = v => String(v).padStart(2, "0");
 const today = (now = new Date()) => `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 const titleOf = p => String(p).split("/").at(-1).replace(/\.md$/i, "");
@@ -20,9 +21,13 @@ class ReviewService {
     const onRef = ref => { if (ref) { this.refs.push(ref); this.plugin.registerEvent?.(ref); } };
     if (typeof metadataCache?.on === "function") onRef(metadataCache.on("changed", (file, _data, cache) => this.updateFile(file, cache?.frontmatter)));
     if (typeof vault?.on === "function") {
-      onRef(vault.on("delete", file => this.dropPath(file?.path)));
-      onRef(vault.on("rename", (file, oldPath) => { this.dropPath(oldPath); if (file instanceof TFile) this.updateFile(file,
-        this.app.metadataCache?.getFileCache?.(file)?.frontmatter); }));
+      onRef(vault.on("delete", file => { this.steps.delete(file?.path); this.dropPath(file?.path); }));
+      onRef(vault.on("rename", (file, oldPath) => {
+        const steps = this.steps.get(oldPath);
+        if (steps) { this.steps.delete(oldPath); this.steps.set(file.path, steps); }
+        this.dropPath(oldPath);
+        if (file instanceof TFile) this.updateFile(file, this.app.metadataCache?.getFileCache?.(file)?.frontmatter);
+      }));
     }
   }
   rebuildIndex() {
@@ -61,7 +66,8 @@ class ReviewService {
       || 0, waiting: waitsFor(info), next: nextSteps(info.state) });
   }
   get(p) {
-    const f = this.file(p), info = reviewState(this.app.metadataCache.getFileCache(f)?.frontmatter);
+    const f = this.file(p), cache = this.app.metadataCache.getFileCache(f), info = reviewState(cache?.frontmatter);
+    if (!cache) throw new Error(t("Obsidian is still reading this page. Try again in a moment."));
     return info ? this.row(f, info) : null;
   }
   list() {
@@ -92,20 +98,20 @@ class ReviewService {
     return run;
   }
   async step(p, decide) {
-    const file = this.file(p), shown = this.get(file.path), from = shown?.state || "", to = decide(from);
-    if (!to) return shown;
-    const date = today();
-    let before = shown, written = null;
+    const file = this.file(p), date = today();
+    let before = null, written = null;
     try {
-      await this.app.fileManager.processFrontMatter(file, fm => {
+      await rewriteProperties(this.app, file, fm => {
         before = reviewState(fm);
-        const cur = before?.state || "";
-        written = cur === from ? to : decide(cur);
+        written = decide(before?.state || "");
         if (!written) throw UNCHANGED;
         if (written === "approved") { delete fm.status; fm.orbit_review = "approved"; fm.orbit_reviewed = date; }
         else { fm.status = "review"; fm.orbit_review = written; delete fm.orbit_reviewed; }
       });
-    } catch (error) { if (error !== UNCHANGED) throw error; }
+    } catch (error) {
+      if (error?.name === "YAMLParseError") throw new Error(t("The properties of this page cannot be read, so nothing was changed. Repair them, then try again."));
+      if (error !== UNCHANGED) throw error;
+    }
     if (!written) return before ? this.row(file, before) : null;
     const beforeState = before?.state || "";
     if (WAITING.includes(written) && !WAITING.includes(beforeState)) this.plugin.reminderService?.reviewStarted?.(file.path);

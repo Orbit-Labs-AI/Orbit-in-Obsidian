@@ -38,4 +38,6 @@ module.exports = Object.freeze({
   "Mermaid diagrams and heatmaps in your theme colors with full-size zoom.": "使用当前主题配色渲染 Mermaid 图表与热力图，支持全屏缩放。",
   "Connects vault folders to GitHub pull requests, issues and publishing.": "将仓库文件夹绑定到 GitHub 拉取请求、议题与一键发布。",
   "Turns links on their own line into rich preview cards.": "将独占一行的链接自动展示为富预览卡片。",
+  "Obsidian is still reading this page. Try again in a moment.": "Obsidian 还在读取这个页面，请稍等片刻再试一次。",
+  "The properties of this page cannot be read, so nothing was changed. Repair them, then try again.": "无法读取这个页面的属性，所以没有做任何更改。请先改好属性再重试。",
 });
