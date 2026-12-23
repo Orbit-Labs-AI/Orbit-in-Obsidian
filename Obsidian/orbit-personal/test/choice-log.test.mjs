@@ -191,6 +191,39 @@ describe("Choices that change on two devices", () => {
   });
 });
 
+describe("A choice on a device whose clock is behind", () => {
+  it("keeps what is written here although a sync copy carries a later time", async () => {
+    const { app, svc, choice, file, onDisk } = await service(), later = new Date(Date.now() + 3600000).toISOString();
+    app.files.set(file.replace(/\.json$/, " (conflict).json"), JSON.stringify({ ...onDisk(), title: "In the copy", updatedAt: later }));
+    await svc.reload();
+    await svc.update(choice.id, { title: "Mine" });
+    await svc.reload();
+    assert.equal(svc.get(choice.id).title, "Mine");
+    await svc.remove(choice.id);
+    await svc.reload();
+    assert.equal(svc.get(choice.id), null, "a deletion holds as well");
+  });
+});
+
+describe("A choice that is being saved", () => {
+  it("is waited for when Obsidian quits", async () => {
+    const app = memoryApp(), quits = [], { write } = app.vault.adapter, svc = new ChoiceService(recordPlugin(app));
+    app.workspace.on = (name, run) => { if (name === "quit") quits.push(run); return {}; };
+    await svc.start();
+    let release, waited = null, isDone = false;
+    app.vault.adapter.write = (path, text) => new Promise(resolve => { release = () => resolve(write(path, text)); });
+    const saved = svc.create({ title: "Last words" });
+    for (const quit of quits) quit({ addPromise: promise => { waited = promise; } });
+    void waited?.then(() => { isDone = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(waited && !isDone);
+    release();
+    await saved;
+    await waited;
+    svc.dispose();
+  });
+});
+
 describe("Choices whose file cannot be read", () => {
   it("stay on screen as last known, are named as a problem, and their file is never replaced", async () => {
     const { app, plugin, svc, choice, file } = await service();
@@ -282,6 +315,17 @@ describe("The options of a choice", () => {
     await assert.rejects(svc.update(choice.id, { revisitAt: "2027-02-31" }), /Invalid revisit date/);
     await svc.update(choice.id, { revisitAt: "2028-02-29" });
     assert.equal(svc.get(choice.id).revisitAt, "2028-02-29");
+  });
+
+  it("a choice that an earlier version stored with such a date can still be settled, archived and edited", async () => {
+    const { svc, choice, elsewhere, onDisk } = await service();
+    elsewhere({ revisitAt: "2027-02-31" });
+    await svc.conclude(choice.id, "a");
+    await svc.archive(choice.id, false);
+    await svc.update(choice.id, { title: "Pick one", revisitAt: "2027-02-31" });
+    assert.deepEqual([onDisk().title, onDisk().status, onDisk().revisitAt], ["Pick one", "settled", "2027-02-31"]);
+    await svc.update(choice.id, { revisitAt: "" });
+    assert.equal(onDisk().revisitAt, "");
   });
 });
 

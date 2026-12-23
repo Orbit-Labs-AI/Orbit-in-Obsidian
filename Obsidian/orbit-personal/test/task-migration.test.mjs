@@ -42,6 +42,30 @@ describe("the old task list", () => {
     assert.deepEqual(shown(), [["Call after lunch", "todo"], ["Pay", "done"]]);
   });
 
+  it("is carried over also when a task in it has a due date that no calendar has", async () => {
+    const app = memoryApp();
+    app.put(place("tasks"), list(block(FIRST, "Old"), block(SECOND, "Next")).replaceAll("\"due\":\"\"", "\"due\":\"2027-02-31\""));
+    const service = await started(app);
+    assert.equal((await service.migrateAllLegacy()).stats.imported, 2);
+    assert.deepEqual(titles(service), ["Next", "Old"]);
+  });
+
+  it("and the copy that a sync tool left beside it give up the newer text of each task, whichever is read first", async () => {
+    const newer = text => text.replaceAll("2026-11-01", "2026-11-09");
+    for (const [inCopy, inList] of [[block(FIRST, "Older"), newer(block(FIRST, "Newer"))], [newer(block(FIRST, "Newer")), block(FIRST, "Older")]]) {
+      const app = memoryApp({ fileCache: file => (file.path.startsWith("Orbit/") ? { frontmatter: { orbit_kind: "tasks" } } : null) });
+      app.put(place("tasks").replace(".md", " (conflict).md"), list(inCopy));
+      app.put(place("tasks"), list(inList, block(SECOND, "Next")));
+      const service = await started(app);
+      await service.migrateAllLegacy();
+      assert.deepEqual(titles(await started(app)), ["Newer", "Next"]);
+      await service.removeTask(FIRST);
+      app.put(place("tasks"), list(inList));
+      await service.migrateAllLegacy();
+      assert.deepEqual(titles(await started(app)), ["Next"], "a deleted task stays deleted");
+    }
+  });
+
   it("is not split at markers that stand as an example in a closed code block", () => {
     const example = `\`\`\`\n<!-- orbit-content:end -->\n<!-- orbit-task:end ${FIRST} -->\n\`\`\``, parsed = tasks.parsePersonalTasks(list(block(FIRST, "Example", example), block(SECOND, "Next")));
     assert.deepEqual(parsed.tasks.map(task => task.description), [example, ""]);

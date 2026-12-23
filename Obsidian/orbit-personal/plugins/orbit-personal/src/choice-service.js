@@ -4,7 +4,7 @@ const { t } = require("../../../../orbit-core/runtime/i18n");
 const { readRecord } = require("../../../../orbit-core/runtime/record-file");
 const { atomicWriteFile } = require("../../../../orbit-core/storage/vault-paths");
 const { ensureKitStyles } = require("../../../../orbit-core/ui/kit-styles-runtime");
-const { parseDay } = require("../../../../orbit-core/ui/dates");
+const { onQuit } = require("../../../../orbit-core/runtime/quit");
 const { place, ensureFolder } = require("../../../core/store-layout");
 const { newId } = require("../../../core/constants");
 const { CHOICE_STATES } = require("../../../core/choice-state");
@@ -25,9 +25,9 @@ const fitting = (text, max) => {
 const line = (v, max = 300) => fitting(String(v ?? "").replace(/[\r\n\0]+/g, " ").trim(), max);
 const longText = (v, max = 10000) => fitting(String(v || ""), max);
 const wording = label => String(label ?? "").replace(/\s+/g, " ").trim();
-const validDate = v => validDueDate(v) && (v === "" || Boolean(parseDay(v)));
 const optionShape = o => typeof o?.id === "string" && typeof o.label === "string";
 const choiceOf = data => data?.schema === 1 && UUID.test(data.id || "") && typeof data.title === "string" && Array.isArray(data.options) && data.options.every(optionShape) ? Object.freeze(data) : null;
+const stampAfter = record => new Date(Math.max(Date.now(), (Date.parse(record.updatedAt) || 0) + 1)).toISOString();
 const headOf = record => `${record.rev || 1}@${record.updatedAt}`;
 const isNewer = (a, b) => ((Date.parse(a.updatedAt) || 0) - (Date.parse(b.updatedAt) || 0) || (a.rev || 1) - (b.rev || 1) || JSON.stringify(a).localeCompare(JSON.stringify(b))) > 0;
 
@@ -89,7 +89,10 @@ class ChoiceService {
     this.app.workspace?.trigger?.(EVENT, { id, revision: this.rev });
   }
   enqueue(op) { const run = this.queue.then(op); this.queue = run.catch(() => {}); return run; }
-  async start() { await this.reload(); }
+  async start() {
+    this.offQuit ??= onQuit(this.app, () => this.queue);
+    await this.reload();
+  }
   async readFiles(id = "") {
     const root = place("choices"), { adapter } = this, found = new Map(), unreadable = new Set();
     const paths = await adapter.exists(root) ? ((await adapter.list(root)).files || []).filter(p => p.endsWith(".json") && p.startsWith(`${root}/${id}`)) : [];
@@ -163,7 +166,7 @@ class ChoiceService {
       if (options.length < 2) throw new Error(t("Provide at least two options."));
       const priority = PRIORITIES.includes(values.priority) ? values.priority : "none";
       const revisitAt = values.revisitAt ? String(values.revisitAt).trim() : "";
-      if (!validDate(revisitAt)) throw new Error(t("Invalid revisit date."));
+      if (!validDueDate(revisitAt)) throw new Error(t("Invalid revisit date."));
       const chosenId = values.chosenId && options.some(o => o.id === values.chosenId) ? values.chosenId : "";
       const now = new Date().toISOString();
       const id = values.id && UUID.test(values.id) ? values.id : newId();
@@ -182,7 +185,7 @@ class ChoiceService {
     const options = patch.options !== undefined ? normalizeOptions(patch.options, cur.options) : cur.options;
     if (options.length < 2) throw new Error(t("Provide at least two options."));
     const revisitAt = patch.revisitAt !== undefined ? String(patch.revisitAt || "").trim() : cur.revisitAt;
-    if (!validDate(revisitAt)) throw new Error(t("Invalid revisit date."));
+    if (revisitAt !== cur.revisitAt && !validDueDate(revisitAt)) throw new Error(t("Invalid revisit date."));
     let chosenId;
     if (patch.chosenId !== undefined) {
       if (patch.chosenId && !options.some(o => o.id === patch.chosenId)) throw new Error(t("Selected option does not exist."));
@@ -200,7 +203,7 @@ class ChoiceService {
     } else {
       status = cur.status;
     }
-    const now = new Date().toISOString();
+    const now = stampAfter(cur);
     const next = {
       ...cur,
       title: patch.title !== undefined ? (line(patch.title) || cur.title) : cur.title,
@@ -246,7 +249,7 @@ class ChoiceService {
     return this.enqueue(async () => {
       const cur = await this.latest(id, r => Boolean(r.deleted) !== deleted);
       if (!cur) return null;
-      const now = new Date().toISOString(), summary = deleted ? "deleted" : "restored";
+      const now = stampAfter(cur), summary = deleted ? "deleted" : "restored";
       return this.persist({ ...cur, deleted, updatedAt: now, history: [...(cur.history || []).slice(-49), { at: now, type: summary, summary }], rev: (cur.rev || 1) + 1 });
     });
   }
@@ -353,6 +356,6 @@ class ChoiceService {
       default: throw new Error(t("Unknown request operation."));
     }
   }
-  dispose() { this.disposed = true; this.listeners.clear(); }
+  dispose() { this.disposed = true; this.offQuit?.(); this.listeners.clear(); }
 }
 module.exports = { ChoiceService, parseListSelection, STATUSES, PRIORITIES };

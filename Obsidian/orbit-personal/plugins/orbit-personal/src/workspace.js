@@ -6,7 +6,7 @@ const { t } = require("../../../../orbit-core/runtime/i18n");
 const { place, inStore, within, monthOf, monthFolder, stateFile, stateFileOf, ensureFolder } = require("../../../core/store-layout");
 const { revealInNote } = require("../../../core/reveal");
 const { newId } = require("../../../core/constants");
-const { STATUSES, PRIORITIES, validDueDate, taskDocumentKind, isPersonalTaskPath, parsePersonalTasks, writtenValues, extractLegacyMarkdown
+const { STATUSES, PRIORITIES, storedDueDate, validDueDate, taskDocumentKind, isPersonalTaskPath, parsePersonalTasks, writtenValues, extractLegacyMarkdown
 } = require("../../../core/personal-tasks");
 const { refusal } = require("../../../core/task-graph");
 const { fileText, isAbsent } = require("../../../../orbit-core/storage/absent");
@@ -14,7 +14,7 @@ const { storeRetry } = require("../../../../orbit-core/storage/store-retry");
 const { archivedPath, atomicWriteFile, renamedPath } = require("../../../../orbit-core/storage/vault-paths");
 const { readRecord } = require("../../../../orbit-core/runtime/record-file");
 const { onQuit } = require("../../../../orbit-core/runtime/quit");
-const { rewriteNote } = require("../../../../orbit-core/storage/open-editor");
+const { rewriteNote, rewriteProperties } = require("../../../../orbit-core/storage/open-editor");
 const { withoutMark } = require("../../../../orbit-core/storage/note-text");
 const { appendLines, parseLines } = require("./device-lines");
 const { TITLE_LIMIT, oneLine, shownTitle, checkboxesIn, findCheckbox, editCheckbox } = require("./checkbox-lines");
@@ -52,7 +52,7 @@ function normalizeValues(raw = {}, prev = null) {
   const priority = raw.priority !== undefined ? raw.priority : (base.priority || "none");
   if (!PRIORITIES.includes(priority)) throw new Error(t("Invalid personal task priority."));
   const due = raw.due !== undefined ? String(raw.due || "").trim() : (base.due || "");
-  if (!validDueDate(due)) throw new Error(t("Use a valid YYYY-MM-DD due date."));
+  if (!storedDueDate(due)) throw new Error(t("Use a valid YYYY-MM-DD due date."));
   const listOf = (v, fb) => Array.isArray(v) ? [...new Set(v.filter(x => typeof x === "string" && x.trim()).map(x => x.trim()))] : [...(fb || [])];
   const now = new Date().toISOString();
   return Object.freeze({
@@ -74,19 +74,22 @@ function normalizeValues(raw = {}, prev = null) {
   });
 }
 
-function checkInput(values) {
+function checkInput(values, former = {}) {
   if (oneLine(values.title).length > TITLE_LIMIT) throw new Error(t("Enter a title of 1–300 characters on one line."));
+  if (values.due && values.due !== former.due && !validDueDate(String(values.due).trim())) throw new Error(t("Use a valid YYYY-MM-DD due date."));
   if (values.rank !== undefined && !Number.isFinite(values.rank)) throw new Error(t("Invalid rank."));
 }
 const changedFields = (before, after) => Object.keys(after).filter(key => !["createdAt", "updatedAt"].includes(key) && stable(before[key]) !== stable(after[key]));
 const only = (values, keys) => Object.fromEntries(keys.filter(key => Object.hasOwn(values, key)).map(key => [key, values[key]]));
 function foldTaskEvents(events) {
-  const records = new Map(), last = new Map();
+  const records = new Map(), last = new Map(), deleted = new Map();
+  const isNoEdit = event => event.op === "update" && !(Date.parse(event.values?.updatedAt) > deleted.get(event.id));
   events.sort((a, b) => compareIso(a.at, b.at) || (a.rev || 0) - (b.rev || 0));
   for (const event of events) {
     const { id } = event, previous = records.get(id);
     last.set(id, Math.max(last.get(id) || 0, Date.parse(event.at) || 0));
-    if (event.op === "delete") { records.delete(id); continue; }
+    if (event.op === "delete") { records.delete(id); deleted.set(id, Date.parse(event.at) || 0); continue; }
+    if (!previous && deleted.has(id) && isNoEdit(event)) continue;
     try {
       const given = event.values || {}, isPart = previous && Array.isArray(event.changed);
       const values = normalizeValues(isPart ? only(given, [...event.changed, "updatedAt"]) : given, previous?.values || null);
@@ -117,7 +120,7 @@ class WorkspaceService {
       dbRecords: new Map(), vaultRecords: new Map(), records: new Map(), byNoteIndex: new Map(),
       fileCache: new Map(), quarantinedFiles: new Map(), baseline: new Map(),
       revision: 0, recordsRevision: 0, started: false, disposed: false, scanning: null,
-      dirty: false, timer: null, dbTimer: null, queue: Promise.resolve(), saving: Promise.resolve(), listCache: null, watching: false, offQuit: null,
+      dirty: false, isStale: true, timer: null, dbTimer: null, queue: Promise.resolve(), saving: Promise.resolve(), listCache: null, watching: false, offQuit: null,
       noteRetry: storeRetry(() => this.scan().catch(() => {})),
       taskFiles: new Map(), damagedLines: new Map(), lastChange: new Map(), taskFilesUnread: false,
       taskRetry: storeRetry(() => this.reloadDb().catch(() => {})),
@@ -172,8 +175,11 @@ class WorkspaceService {
   }
   async followRename(to, from) {
     if (typeof to !== "string" || typeof from !== "string" || !from || to === from) return;
-    const moved = path => renamedPath(path, to, from) || path;
+    const moved = path => renamedPath(path, to, from) || path, id = deterministicUuid(`doc:${from}`), file = this.app.vault.getAbstractFileByPath(to);
     await this.save(async () => {
+      if (this.dbRecords.has(id) && file instanceof TFile) await rewriteProperties(this.app, file, properties => {
+        if (properties.orbit_kind === "document-task" && !UUID.test(properties.orbit_id || "")) properties.orbit_id = id;
+      });
       for (const record of [...this.dbRecords.values()]) {
         const { note, links, updatedAt } = record.values;
         if (moved(note) !== note || links.some(path => moved(path) !== path)) await this.writeTask(record, { note: moved(note), links: links.map(moved) }, updatedAt);
@@ -206,6 +212,7 @@ class WorkspaceService {
       this.scopeError = "";
       this.plugin.setIssue?.("scope", null);
       this.fileCache.clear();
+      this.isStale = true;
       await this.scanInternal();
       return { watchedFolders: [...next.watchedFolders], excludedFolders: [...next.excludedFolders] };
     });
@@ -251,6 +258,7 @@ class WorkspaceService {
     const { records, last } = foldTaskEvents(files.flatMap(path => read.get(path) || []));
     this.taskFiles = read;
     this.dbRecords = records;
+    this.isStale = true;
     this.lastChange = last;
     this.taskFilesUnread = unread.length > 0;
     if (this.taskFilesUnread) this.taskRetry.schedule(); else this.taskRetry.reset();
@@ -376,14 +384,15 @@ class WorkspaceService {
     if (this.disposed) return;
     this.dirty = false;
     this.diagnostics = [];
+    const asideOf = () => JSON.stringify([...this.quarantinedFiles.values()]), formerAside = asideOf(), forget = path => { if (this.fileCache.delete(path)) this.isStale = true; };
     this.quarantinedFiles.clear();
     const files = (this.app.vault?.getMarkdownFiles?.() || []).filter(f => this.inScope(f.path));
     const livePaths = new Set(files.map(f => f.path));
-    for (const p of [...this.fileCache.keys()]) if (!livePaths.has(p)) this.fileCache.delete(p);
+    for (const p of [...this.fileCache.keys()]) if (!livePaths.has(p)) forget(p);
     const known = [], uncached = [];
     for (const f of files) {
       const maybe = this.mayHoldTasks(f);
-      if (maybe === false) { this.fileCache.delete(f.path); continue; }
+      if (maybe === false) { forget(f.path); continue; }
       if (maybe === true) known.push(f);
       else uncached.push(f);
     }
@@ -412,16 +421,19 @@ class WorkspaceService {
         catch (error) { isUnread = true; setAside(error); return; }
         try {
           this.fileCache.set(file.path, { stamp, records: this.parseVaultFile(file, raw) });
+          this.isStale = true;
         } catch (error) { setAside(error); }
       }));
     }
     if (isUnread) this.noteRetry.schedule(); else this.noteRetry.reset();
+    if (!this.isStale && asideOf() === formerAside) return;
     const vaultMap = new Map();
     for (const entry of this.fileCache.values()) for (const r of entry.records) vaultMap.set(r.id, r);
     this.vaultRecords = vaultMap;
     this.rebuild();
   }
   rebuild() {
+    this.isStale = false;
     const merged = new Map(this.vaultRecords);
     for (const [id, rec] of this.dbRecords) merged.set(id, rec);
     const byNote = new Map();
@@ -497,7 +509,7 @@ class WorkspaceService {
       if (!current) throw new Error(t("Personal task no longer exists."));
       if (expectedHeads && !sameHeads(current.heads, expectedHeads)) throw conflict();
       const patch = typeof change === "function" ? change(current.values) : change || {};
-      checkInput(patch);
+      checkInput(patch, current.values);
       if (current.source.kind === "checkbox") return this.writeCheckbox(current, patch);
       this.assertRelations(id, normalizeValues(patch, current.values), current.values);
       return this.writeTask(current, patch, this.stampFor(id));
@@ -574,7 +586,8 @@ class WorkspaceService {
     return this.save(async () => {
       const { adapter } = this.app.vault, raw = await fileText(adapter, path);
       if (raw === null) return { tasks: [], keptText: "", stats: { imported: 0, skipped: 0, preservedBlocks: 0 }, applied: false };
-      const { tasks, keptText, stats } = extractLegacyMarkdown(raw), isStored = item => this.lastChange.has(item.id), out = [];
+      const { tasks, keptText, stats } = extractLegacyMarkdown(raw), out = [];
+      const isStored = item => this.lastChange.has(item.id) && !(Date.parse(item.updatedAt) > this.lastChange.get(item.id));
       for (const item of tasks) {
         if (isStored(item)) continue;
         const values = normalizeValues(item), source = { kind: "db", path: place("tasksDb"), line: -1, ref: item.id };

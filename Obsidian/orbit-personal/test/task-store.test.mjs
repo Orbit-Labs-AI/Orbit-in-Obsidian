@@ -12,6 +12,7 @@ require("../plugins/orbit-personal/src/plugin.js");
 const OTHER_DEVICE = "22222222-2222-4222-8222-222222222222";
 const TASK = "33333333-3333-4333-8333-333333333333", PARENT = "44444444-4444-4444-8444-444444444444";
 const HOUR = 3600000;
+const { t: translated } = require("../../orbit-core/runtime/i18n.js"), hint = translated("Use a valid YYYY-MM-DD due date.");
 const storedFiles = app => [...app.files.keys()].filter(path => path.startsWith(`${place("tasksDb")}/`));
 const fileOf = (app, device) => storedFiles(app).find(path => path.includes(device));
 const linesOf = (app, path) => app.files.get(path).split("\n").filter(Boolean);
@@ -113,6 +114,37 @@ describe("one task on two devices", () => {
     await second.service.updateTask(TASK, { status: "done" });
     assert.equal(linesOf(app, fileOf(app, DEVICE_ID)).length, 1);
     assert.equal(linesOf(app, fileOf(app, OTHER_DEVICE)).length, 1);
+  });
+});
+
+describe("a task that was deleted on one device", () => {
+  it("does not come back because another device followed a renamed note, but does when a person went on editing it", async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-20T12:00:00Z") });
+    const app = memoryApp(), first = await device(app);
+    await first.service.createTask({ title: "Shared", links: ["Notes/a.md"] }, TASK);
+    const second = await device(app, OTHER_DEVICE);
+    t.mock.timers.tick(HOUR);
+    await first.service.removeTask(TASK);
+    t.mock.timers.tick(HOUR);
+    await second.service.followRename("Notes/b.md", "Notes/a.md");
+    assert.equal((await reopened(app)).get(TASK), null);
+    t.mock.timers.tick(HOUR);
+    await second.service.updateTask(TASK, { title: "Still needed" });
+    const { values } = (await reopened(app)).get(TASK);
+    assert.deepEqual([values.title, ...values.links], ["Still needed", "Notes/b.md"]);
+  });
+});
+
+describe("a due date that no calendar has", () => {
+  it("is refused, but a task that an earlier version stored with one stays on the list and can be edited", async () => {
+    const app = memoryApp(), stored = { title: "Old", due: "2027-02-31" };
+    app.put(`${place("tasksDb")}/2026-12/local--${OTHER_DEVICE}.jsonl`, `${JSON.stringify({ schema: 1, op: "create", id: TASK, at: "2026-12-20T10:00:00.000Z", rev: 1, values: stored })}\n`);
+    const { service } = await device(app);
+    assert.equal(service.get(TASK).values.due, "2027-02-31");
+    assert.equal((await service.updateTask(TASK, { ...stored, status: "done" })).values.status, "done");
+    await assert.rejects(service.updateTask(TASK, { due: "2027-04-31" }), { message: hint });
+    await assert.rejects(service.createTask({ title: "New", due: "2027-02-31" }), { message: hint });
+    assert.equal((await service.updateTask(TASK, { due: "2028-02-29" })).values.due, "2028-02-29");
   });
 });
 

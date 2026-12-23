@@ -2,6 +2,7 @@
 const { t } = require("../../orbit-core/runtime/i18n");
 const { parseFenceOpen, isFenceClose } = require("../../orbit-core/markdown/fences");
 const { safePath: safeNotePath } = require("../../orbit-core/storage/vault-paths");
+const { parseDay } = require("../../orbit-core/ui/dates");
 const { place } = require("./store-layout");
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -18,7 +19,8 @@ const MANAGED_NOTICE = "> [!info] Managed by Orbit.";
 const QUARTER_NAME = "已完成任务", QUARTER_FILE = /(?:^|\/)已完成任务 (\d{4}) Q([1-4])\.md$/, PERIOD = /^(\d{4})-Q([1-4])$/;
 const eolOf = raw => raw.includes("\r\n") ? "\r\n" : "\n";
 const lineEndOffset = (raw, pos) => raw.startsWith("\r\n", pos) ? pos + 2 : (raw[pos] === "\n" || raw[pos] === "\r" ? pos + 1 : pos);
-const validDueDate = v => v === "" || (typeof v === "string" && DUE_DATE.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)));
+const storedDueDate = v => v === "" || (typeof v === "string" && DUE_DATE.test(v));
+const validDueDate = v => v === "" || (typeof v === "string" && Boolean(parseDay(v)));
 const stableJson = v => {
   const s = x => Array.isArray(x) ? x.map(s) : x && typeof x === "object" ? Object.fromEntries(Object.keys(x).sort().map(k => [k, s(x[k])])) : x;
   return JSON.stringify(s(v)).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
@@ -76,7 +78,7 @@ function validateMetadata(d) {
   if (!STATUSES.includes(d.status) || typeof d.title !== "string" || !d.title.trim() || d.title.length > 300
     || /[\r\n\0]/.test(d.title)) throw new Error("Invalid personal task title.");
   if (d.priority !== undefined && !PRIORITIES.includes(d.priority)) throw new Error("Invalid personal task priority.");
-  if (d.due !== undefined && !validDueDate(d.due)) throw new Error("Use a valid YYYY-MM-DD due date.");
+  if (d.due !== undefined && !storedDueDate(d.due)) throw new Error("Use a valid YYYY-MM-DD due date.");
   if (d.parentId !== undefined && (typeof d.parentId !== "string" || (d.parentId && !ID.test(d.parentId)))) throw new Error("Invalid personal task parentId.");
   if (d.links !== undefined && (!Array.isArray(d.links) || d.links.some(p => !safeNotePath(p)))) throw new Error("Invalid personal task links.");
 }
@@ -218,5 +220,5 @@ function extractLegacyMarkdown(raw) {
   } };
 }
 module.exports = {
-  STATUSES, PRIORITIES, FIELDS, BEGIN, END, MANAGED_NOTICE, validDueDate, taskDocumentKind, isPersonalTaskPath, stableJson, taskData,
+  STATUSES, PRIORITIES, FIELDS, BEGIN, END, MANAGED_NOTICE, storedDueDate, validDueDate, taskDocumentKind, isPersonalTaskPath, stableJson, taskData,
     parsePersonalTasks, emptyRegion, taskListText, quarterPageText, taskBlock, updatePersonalTask, removeBlocks, insertBlocks, writtenValues, extractLegacyMarkdown };

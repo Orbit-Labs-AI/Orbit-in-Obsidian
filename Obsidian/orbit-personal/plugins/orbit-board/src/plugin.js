@@ -37,9 +37,9 @@ let vSeq = 0, pSeq = 0;
 const provs = new WeakMap();
 const langOf = a => {
   try {
-    return getCapability(a, "store")?.preferences?.()?.language || a?.plugins?.plugins?.["orbit-personal"]?.api?.preferences?.().language || "zh-CN";
+    return getCapability(a, "store")?.preferences?.()?.language || a?.plugins?.plugins?.["orbit-personal"]?.api?.preferences?.().language || "";
   } catch {
-    return "zh-CN";
+    return "";
   } };
 
 class OrbitBoardView extends ItemView {
@@ -248,12 +248,13 @@ Object.assign(OrbitBoardView.prototype, viewOptions, tasksPanel, whiteboardPanel
 class OrbitBoardPlugin extends Plugin {
   async onload() {
     this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-board", build: this.manifest?.version });
-    configureI18n(() => langOf(this.app));
-    Object.assign(this, { active: true, subscribers: new Set(), unsavedLayouts: new Set(), dragged: null, routeUnsubs: [], reviewSignatures: new Map(),
+    configureI18n(() => langOf(this.app) || this.labelled || "zh-CN");
+    Object.assign(this, { active: true, subscribers: new Set(), unsavedLayouts: new Set(), running: new Set(), dragged: null, routeUnsubs: [], reviewSignatures: new Map(),
       serials: Object.fromEntries(EVTS.map(([, s]) => [s, 0])) });
     this.registerView(u.VIEW_TYPE, leaf => new OrbitBoardView(leaf, this));
-    for (const [ev, src] of EVTS) this.registerEvent(this.app.workspace.on(ev, () => this.changed(src)));
-    this.registerEvent(this.app.workspace.on("orbit-language:changed", () => {
+    for (const [ev, src] of EVTS) this.registerEvent(this.app.workspace.on(ev, detail => { if (src !== "comments" || !detail?.locations) this.changed(src); }));
+    for (const ev of ["orbit-language:changed", "orbit-personal:loaded"]) this.registerEvent(this.app.workspace.on(ev, () => {
+      if (language() === this.labelled) return;
       this.registerCommands();
       this.changed("service");
       for (const l of this.app.workspace.getLeavesOfType(u.VIEW_TYPE)) if (l.view instanceof OrbitBoardView) void l.view.relabel().catch(() => {});
@@ -267,7 +268,7 @@ class OrbitBoardPlugin extends Plugin {
       this.registerEvent(vt.on("delete", f => this.reviewPageChanged(f?.path, null)));
       this.registerEvent(vt.on("rename", (f, prev) => { this.reviewPageChanged(prev, null); this.reviewPageChanged(f?.path, mc?.getFileCache?.(f)?.frontmatter); }));
     }
-    this.offQuit = onQuit(this.app, () => this.saveLayouts());
+    this.offQuit = onQuit(this.app, () => Promise.allSettled([this.saveLayouts(), ...this.running]));
     this.registerObsidianProtocolHandler("orbit-board", p => void this.run("Open board", () => {
       if (p.vault && p.vault !== this.app.vault.getName()) throw new Error("This board link belongs to a different vault.");
       return p.task ? this.openTask(p.task) : p.choice ? this.openChoice(p.choice) : p.review ? this.openReviews(p.review) : this.openSection(p.panel || "tasks");
@@ -308,6 +309,7 @@ class OrbitBoardPlugin extends Plugin {
     for (const p of [...this.reviewSignatures.keys()]) if (!act.has(p)) this.reviewSignatures.delete(p);
   }
   registerCommands() {
+    this.labelled = language();
     for (const [id, name, fn] of [
       ["open-board", "Open board", () => this.openBoard()],
       ["new-task", "New task", async () => { await this.readyProvider(true); (await this.openBoard())?.openTaskPane(null, {}); }],
@@ -378,12 +380,14 @@ class OrbitBoardPlugin extends Plugin {
     const dis = ctrl?.disabled, tg = view || this.app?.workspace?.getActiveViewOfType?.(OrbitBoardView);
     tg?.showStatus?.("");
     if (ctrl) { ctrl.disabled = true; ctrl.dataset.busy = "true"; }
-    try { await fn(); return true; }
+    const work = (async () => fn())();
+    this.running?.add(work);
+    try { await work; return true; }
     catch (err) {
       const txt = t("{field}: {value}", { field: t(label), value: u.errorText(err, e => this.logger?.error?.("board.action-failed", e, { label })) });
       tg?.showStatus && u.canShow(tg) ? (tg.showStatus(txt), tg.refreshSafely?.(true)) : new Notice(txt);
       return false;
-    } finally { if (ctrl) { ctrl.disabled = dis; delete ctrl.dataset.busy; } this.notify(); }
+    } finally { this.running?.delete(work); if (ctrl) { ctrl.disabled = dis; delete ctrl.dataset.busy; } this.notify(); }
   }
   async openBoard() {
     let lf = this.app.workspace.getLeavesOfType(u.VIEW_TYPE)[0];
