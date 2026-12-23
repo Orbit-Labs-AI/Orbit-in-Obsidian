@@ -119,3 +119,16 @@ for (const [what, { files, folder, rules, begin }] of Object.entries({
     await comesBack(at, folder, files);
   });
 });
+
+it("a folder that comes back has what the team wrote meanwhile, and not the page that the team deleted", async t => {
+  const at = await teamOf(t, FOLDER), { team, bob } = at, [changed, deleted, waiting] = Object.keys(FOLDER), { [deleted]: _, ...rest } = FOLDER, TEXT = "Page 0, changed by the team.\n";
+  bob.disk.outside.remove("team");
+  for (const name of Object.keys(FOLDER)) bob.engine.touch(name);
+  for (const name of [changed, deleted, waiting]) refuse(bob, name, Infinity);
+  await bob.sync("change");
+  team.lab.push("maint", { [changed]: TEXT, [deleted]: null });
+  await bob.sync("timer");
+  bob.faults.clear();
+  await comesBack(at, "team/", { ...rest, [changed]: TEXT });
+  assert.equal(bob.text(deleted), null);
+});
