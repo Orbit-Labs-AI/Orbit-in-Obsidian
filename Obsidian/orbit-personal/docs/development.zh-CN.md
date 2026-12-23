@@ -10,7 +10,7 @@
 
 | 部分 | 内容 |
 | --- | --- |
-| `core/` | 几个插件共用的内容：存储的位置（`store-layout.js`）、任务的状态和优先级（`constants.js`）、旧任务清单的读取（`personal-tasks.js`）、任务图（`task-graph.js`）、选择记录和审阅的状态（`choice-state.js`、`review-state.js`）、属性的顺序（`property-order.js`）、安全的 Markdown（`safe-markdown.js`），以及通往共用核心的简短入口（`excerpt.js`、`reveal.js`） |
+| `core/` | 几个插件共用的内容：存储的位置（`store-layout.js`）、任务的状态和优先级（`constants.js`）、旧任务清单的读取（`personal-tasks.js`）、任务图（`task-graph.js`）、选择记录和审阅的状态（`choice-state.js`、`review-state.js`）、属性的顺序（`property-order.js`）、Obsidian 的索引还没有读到的笔记（`unread-notes.js`）、安全的 Markdown（`safe-markdown.js`），以及通往共用核心的简短入口（`excerpt.js`、`reveal.js`） |
 | `plugins/orbit-personal/src/` | 记录服务。`plugin.js` 负责启动和接收请求；`store-start.js` 和 `store-pages.js` 建立存储；`settings-tab.js`、`guide.js`、`maintenance.js`、`ui.js` 和 `catalog.js` 是它的界面 |
 | – 任务 | `workspace.js`，以及 `device-lines.js`、`checkbox-lines.js`、`history-store.js`、`board-layout.js` 和 `canvas.js` |
 | – 选择记录、审阅、提醒 | `choice-service.js`、`review.js`、`reminders.js` |

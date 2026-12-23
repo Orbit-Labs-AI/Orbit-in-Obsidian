@@ -133,7 +133,7 @@ A page waits for the person's review when its properties hold `status: review`. 
 
 | `status` | `orbit_review` | Meaning |
 | --- | --- | --- |
-| `review` | absent or `pending` | Waits for review |
+| `review` | absent, `pending` or an earlier `approved` | Waits for review |
 | `review` | `changes-requested` | The person asked for changes; waits for the writer |
 | `review` | `revised` | Revised; waits for review again |
 | absent | `approved` | Approved (`orbit_reviewed: <YYYY-MM-DD>`) |
@@ -166,7 +166,7 @@ One set of properties serves all notes: `added` and `updated` (dates), `Agent` (
 ## My activity
 
 - The change log is Orbit Notify's own, per device. A line of `log.jsonl` is a batch: a time, a source and changes (added, changed, renamed, deleted, a task created or completed, a step of a review). It holds paths and IDs, never text, and goes back 120 days.
-- **Two sources.** `local` (Me) is a change that follows the person's own input in Obsidian on this device: typing in the note within 30 seconds, a new note opened within 5 seconds, a file added, renamed or deleted within 3 seconds of input, a save within 1.5 seconds of a click, or within 2 seconds of the person's own file operation. `outside` is every other change. It is a guess from timing, and the interface says so.
+- **Two sources.** `local` (Me) is a change that follows the person's own input in Obsidian on this device: typing in the note within 30 seconds, a new note opened within 5 seconds, a file added, renamed or deleted within 3 seconds of input, a save within 1.5 seconds of a click or of a button pressed with the keyboard, or within 2 seconds of the person's own file operation. The notes that a run over the properties writes count as the person's too. `outside` is every other change. It is a guess from timing, and the interface says so.
 - At the start, the vault is compared with `snapshot.json`, so changes made while Obsidian was closed appear as Outside. A rename is seen as one when size and time are the same.
 - What is not written yet is written when Obsidian quits and when its window closes. Obsidian waits for that for at most three seconds.
 - Moves are kept in the log but not listed.
@@ -214,7 +214,7 @@ The page is the shared view `orbit-core/collab/changes-view.js`. `orbit-personal
 - Relative links in the moved notes are adjusted, and a restore gives the original links back.
 - A task or choice is archived with the last of its live notes and comes back with the first of them. One that the person archived is not brought back.
 - `state/lifecycle-ops--<device>.json` holds the last 1,000 archives and deletions of the device. An entry is written before the first file moves. After a quit in the middle, the next start settles what happened, moves nothing more, and names what stayed. The file `lifecycle-ops.json` of earlier versions is read and never written.
-- Moving a page out of the archive by hand counts as a restore.
+- Moving a page out of the archive by hand counts as a restore. So does a page that is back at its old place after an archive or a `document.delete`, also when that happened while Obsidian was closed. A new page of that name does not.
 - A deletion uses the trash that the person chose in Obsidian.
 - `attachments.json` is derived from the vault and written only when an attachment or its use changes. Notes, canvases and bases are no attachments. While a note or canvas cannot be read, nothing is collected as unused.
 

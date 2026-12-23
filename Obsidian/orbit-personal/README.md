@@ -97,7 +97,7 @@ A page waits for your review when its properties hold `status: review`. Your age
 
 | `status` | `orbit_review` | Meaning |
 | --- | --- | --- |
-| `review` | absent or `pending` | Waits for your review |
+| `review` | absent, `pending` or an earlier `approved` | Waits for your review |
 | `review` | `changes-requested` | You asked for changes; the page waits for its writer |
 | `review` | `revised` | Revised; waits for your review again |
 | absent | `approved` | Approved, with the date in `orbit_reviewed` |
@@ -205,7 +205,7 @@ Something new raises one system banner; click it to open the task or the page. A
 
 The list tells two sources apart:
 
-- **Me**: what you change in Obsidian on this device. Orbit takes a change for yours when you typed in that note in the last 30 seconds, when a new note opens within 5 seconds, when you add, rename or delete a file right after a key press or a click, or when a save follows a click of yours, such as a task ticked in Board.
+- **Me**: what you change in Obsidian on this device. Orbit takes a change for yours when you typed in that note in the last 30 seconds, when a new note opens within 5 seconds, when you add, rename or delete a file right after a key press or a click, or when a save follows a button that you press, such as a task ticked in Board.
 - **Outside**: everything else, that is agents and other programs, your sync tool, and what changed while Obsidian was closed.
 
 This is a guess from the time of a change, not a record of who wrote what. The log holds paths, times and kinds of change, never your text, and goes back 120 days. Each device keeps its own.

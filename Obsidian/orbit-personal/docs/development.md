@@ -10,7 +10,7 @@ You need Node.js 22.19 or newer. There are no npm dependencies, and the tests ne
 
 | Part | Holds |
 | --- | --- |
-| `core/` | What several plugins share: the places of the store (`store-layout.js`), states and priorities of tasks (`constants.js`), the reader of the old task list (`personal-tasks.js`), the graph of tasks (`task-graph.js`), the states of choices and reviews (`choice-state.js`, `review-state.js`), the order of properties (`property-order.js`), safe Markdown (`safe-markdown.js`), and short ways into the shared core (`excerpt.js`, `reveal.js`) |
+| `core/` | What several plugins share: the places of the store (`store-layout.js`), states and priorities of tasks (`constants.js`), the reader of the old task list (`personal-tasks.js`), the graph of tasks (`task-graph.js`), the states of choices and reviews (`choice-state.js`, `review-state.js`), the order of properties (`property-order.js`), notes that Obsidian's index does not know yet (`unread-notes.js`), safe Markdown (`safe-markdown.js`), and short ways into the shared core (`excerpt.js`, `reveal.js`) |
 | `plugins/orbit-personal/src/` | The record service. `plugin.js` starts it and takes the requests; `store-start.js` and `store-pages.js` make the store; `settings-tab.js`, `guide.js`, `maintenance.js`, `ui.js` and `catalog.js` hold its interface |
 | – tasks | `workspace.js` with `device-lines.js`, `checkbox-lines.js`, `history-store.js`, `board-layout.js` and `canvas.js` |
 | – choices, reviews, reminders | `choice-service.js`, `review.js`, `reminders.js` |
