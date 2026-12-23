@@ -74,6 +74,18 @@ test("what two devices of the maintainers had changed is in use together when th
   assert.deepEqual(await trust.newestUsable(git, ACCESS, chain, [], { ...options, context }, use), JSON.parse(rules()), "a joined version that cannot be used gives way to an older one");
 });
 
+test("three versions beside each other are in use together, whichever of them a member's merges had kept", async t => {
+  const { commit, inUse } = historyOf(t, ACCESS);
+  commit("first", "maint", [], rules({ "Old/": "maint" }));
+  commit("one", "maint", ["first"], rules({ "Old/": "maint", "One/": "maint" }));
+  commit("two", "carol", ["first"], rules({ "Two/": "carol" }));
+  commit("three", "maint", ["first"], rules({ "Old/": "maint", "Three/": "maint" }));
+  commit("hers", "bob", ["one", "two"], rules({ "Old/": "maint", "One/": "maint" }));
+  commit("top", "bob", ["hers", "three"], rules({ "Old/": "maint" }));
+  const { who, value } = await inUse();
+  assert.deepEqual([who.trusted, who.apart, value], [false, undefined, JSON.parse(rules({ "One/": "maint", "Two/": "carol", "Three/": "maint" }))]);
+});
+
 test("a member's merge of what maintainers wrote counts when it holds exactly what is in use, with the names in charge", async t => {
   const { commit, merge, inUse } = historyOf(t, SYNC);
   commit("start", "maint", [], settings(["maint", "carol", "dave"]));
@@ -135,4 +147,32 @@ test("when a member's merge sets aside what two maintainers had changed, every d
   const { maintainers, plugins } = JSON.parse(team.remote(SYNC));
   assert.deepEqual([maintainers, sorted(plugins)], [people, inUse]);
   for (const device of [maint, bob]) assert.deepEqual([policies(device), problems(device)], [Object.keys(inUse), ""]);
+});
+
+test("a member's device keeps both maintainers' changes in use after a restart while no maintainer is online, and two maintainers' devices that come back together put them back once", async t => {
+  const members = ["maint", "carol", "bob"].map(id => ({ id, label: id }));
+  const team = createTeam({ [SYNC]: syncFile(["maint", "carol"]), [LIST]: JSON.stringify(["tasks"]), ...release({ tasks: "v1" }), [ACCESS]: rules() }), { s } = team, git = (...args) => s.git(s.maint, ...args);
+  t.after(() => team.cleanup());
+  const [maint, carol, bob] = ["maint", "carol", "bob"].map(login => team.device(`${login}-device`, { login, enabled: ["tasks"], members }));
+  for (const device of [maint, carol, bob]) await device.start();
+  git("pull", "-q", "--ff-only", "origin", "collab");
+  git("checkout", "-qb", "one");
+  s.commit(s.maint, "one", { [ACCESS]: rules({ "One/": "maint" }) });
+  git("checkout", "-qb", "other", "collab");
+  s.commit(s.maint, "other", { [ACCESS]: rules({ "Other/": "carol" }) }, "carol");
+  git("checkout", "-q", "collab");
+  s.commit(s.maint, "hers", { [ACCESS]: rules({ "Hers/": "bob" }) }, "bob");
+  git("-c", "user.name=bob", "-c", "user.email=bob@users.noreply.github.com", "merge", "-q", "-s", "ours", "-m", "merge", "one", "other");
+  git("push", "-q", "origin", "collab");
+  const both = ["One/", "Other/", "Product/"], named = text => Object.keys(JSON.parse(text).rules).sort();
+  await bob.cycle();
+  await bob.quit();
+  s.git(bob.dir, "gc", "-q", "--prune=now");
+  await bob.open().start();
+  assert.deepEqual(named(await bob.config.trustedText(ACCESS)), both);
+  await Promise.all([maint.cycle(), carol.cycle()]);
+  for (const device of [maint, carol, bob]) await device.cycle();
+  assert.deepEqual(named(team.remote(ACCESS)), both);
+  for (const device of [maint, carol, bob]) assert.deepEqual([named(await device.config.trustedText(ACCESS)), [...device.config.problems.values()], device.status()], [both, [], []]);
+  assert.equal(s.git(s.remote, "log", "--format=%s", "collab", "--", ACCESS).trim().split("\n").length, 3, "the team, the member's change, and one commit that puts both back");
 });
