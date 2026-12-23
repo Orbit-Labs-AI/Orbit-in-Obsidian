@@ -8,7 +8,9 @@ const { frameBatched } = require("../../../../orbit-core/runtime/schedule");
 const { getCapability } = require("../../../../orbit-core/runtime/capabilities");
 const { releaseKitStyles } = require("../../../../orbit-core/ui/kit-styles");
 const { reviewsApi } = require("../../../../orbit-core/ui/trajectory");
+const { onQuit } = require("../../../../orbit-core/runtime/quit");
 const { reviewState } = require("../../../core/review-state");
+const { stateFileOf } = require("../../../core/store-layout");
 const u = require("./ui");
 const { tasksPanel } = require("./tasks-panel");
 const { whiteboardPanel } = require("./whiteboard-panel");
@@ -26,7 +28,6 @@ registerCatalogs([
   () => require("../../../../orbit-core/locales/shared/loading"),
 ]);
 
-const STARTING = "Orbit in Obsidian Personal is still starting. Try again in a moment.";
 const EVTS = [["orbit-personal:changed", "service"], ["orbit-personal:loaded", "service"], ["orbit-workspace:changed", "workspace"],
   ["orbit-reviews:changed", "reviews"], ["orbit-choices:changed", "choices"], ["orbit-personal:comments", "comments"], ["orbit-board-layout:changed",
   "boardLayout"]];
@@ -127,8 +128,7 @@ class OrbitBoardView extends ItemView {
   onClose() {
     this.leaveDetail();
     clearTimeout(this.statusTimer);
-    if (this.wb?.pending.size) void this.wbSave();
-    this.wbCleanup?.();
+    this.wbCleanup();
     this.cleanupReviews?.();
     this.taskList?.dispose();
     this.laneList?.dispose();
@@ -202,7 +202,7 @@ class OrbitBoardPlugin extends Plugin {
   async onload() {
     this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-board", build: this.manifest?.version });
     configureI18n(() => langOf(this.app));
-    Object.assign(this, { active: true, subscribers: new Set(), dragged: null, routeUnsubs: [], reviewSignatures: new Map(),
+    Object.assign(this, { active: true, subscribers: new Set(), unsavedLayouts: new Set(), dragged: null, routeUnsubs: [], reviewSignatures: new Map(),
       serials: Object.fromEntries(EVTS.map(([, s]) => [s, 0])) });
     this.registerView(u.VIEW_TYPE, leaf => new OrbitBoardView(leaf, this));
     for (const [ev, src] of EVTS) this.registerEvent(this.app.workspace.on(ev, () => this.changed(src)));
@@ -215,9 +215,11 @@ class OrbitBoardPlugin extends Plugin {
     const mc = this.app.metadataCache, vt = this.app.vault;
     if (mc?.on) this.registerEvent(mc.on("changed", (f, _d, m) => this.reviewPageChanged(f?.path, m?.frontmatter)));
     if (vt?.on) {
+      for (const ev of ["create", "modify"]) this.registerEvent(vt.on(ev, f => { if (stateFileOf(f?.path)?.name === "whiteboard") this.changed("boardLayout"); }));
       this.registerEvent(vt.on("delete", f => this.reviewPageChanged(f?.path, null)));
       this.registerEvent(vt.on("rename", (f, prev) => { this.reviewPageChanged(prev, null); this.reviewPageChanged(f?.path, mc?.getFileCache?.(f)?.frontmatter); }));
     }
+    this.offQuit = onQuit(this.app, () => this.saveLayouts());
     this.registerObsidianProtocolHandler("orbit-board", p => void this.run("Open board", () => {
       if (p.vault && p.vault !== this.app.vault.getName()) throw new Error("Wrong vault.");
       return p.task ? this.openTask(p.task) : p.choice ? this.openChoice(p.choice) : p.review ? this.openReviews(p.review) : this.openSection(p.panel || "tasks");
@@ -235,7 +237,7 @@ class OrbitBoardPlugin extends Plugin {
       createTask: async v => {
         const a = this.provider();
         if (!this.active || !a) throw new Error(u.NO_API);
-        if (!a.ready()) throw new Error(STARTING);
+        if (!a.ready()) throw new Error(u.STARTING);
         return a.workspace.createTask(v);
         },
     };
@@ -258,7 +260,12 @@ class OrbitBoardPlugin extends Plugin {
     const a = this.app.plugins?.plugins?.["orbit-personal"]?.api;
     return a?.version === 1 && a.workspace?.version === 1 ? a : null;
     }
-  changed(src) { if (this.serials && src in this.serials) this.serials[src]++; this.notify(); }
+  changed(src) {
+    if (this.serials && src in this.serials) this.serials[src]++;
+    if (src === "service") void this.saveLayouts();
+    this.notify();
+  }
+  saveLayouts() { return this.unsavedLayouts?.size ? Promise.all([...this.unsavedLayouts].map(v => v.wbSave())) : null; }
   revisions() {
     const a = this.provider(), r = { ...this.serials };
     if (a && !provs.has(a)) provs.set(a, ++pSeq);
@@ -277,7 +284,7 @@ class OrbitBoardPlugin extends Plugin {
     if (!a) v = { ...emp, reason: u.NO_API };
     else try {
       const ps = (a.errors() || []).map(e => String(e?.message || e)).filter(Boolean);
-      if (!a.ready()) v = { ...emp, errors: ps, reason: ps[0] || STARTING };
+      if (!a.ready()) v = { ...emp, errors: ps, reason: ps[0] || u.STARTING };
       else { const errs = [...ps, ...(a.workspace.diagnostics || []).map(String)];
       v = {
         available: true, canWrite: !errs.length, tasks: a.list("task"), errors: errs, reason: errs[0] || "" };
@@ -292,7 +299,7 @@ class OrbitBoardPlugin extends Plugin {
     if (!a) throw new Error(u.NO_API);
     await (!rescan && a.settle ? a.settle() : a.refresh());
     if (!this.active || this.provider() !== a) throw new Error("Provider reloaded.");
-    if (write && !a.ready()) throw new Error(STARTING);
+    if (write && !a.ready()) throw new Error(u.STARTING);
     const p = write ? a.errors() || [] : [];
     if (p.length) throw new Error(String(p[0]?.message || p[0]));
     return a;
@@ -373,6 +380,8 @@ class OrbitBoardPlugin extends Plugin {
   }
   onunload() {
     this.active = false; this.notifySoon?.cancel(); clearTimeout(this.reviewTimer);
+    for (const v of this.unsavedLayouts || []) clearTimeout(v.wb.timer);
+    this.offQuit?.();
     void this.logger?.dispose().catch(() => {});
     for (const off of this.routeUnsubs || []) try { off(); } catch {}
     this.routeUnsubs = []; this.api = undefined; this.dragged = null; this.subscribers?.clear();

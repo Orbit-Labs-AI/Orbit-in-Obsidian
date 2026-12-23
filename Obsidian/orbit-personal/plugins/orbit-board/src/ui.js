@@ -4,10 +4,12 @@ const { Menu, setIcon } = require("obsidian");
 const kit = require("../../../../orbit-core/ui/ui-kit");
 const { renderSafeMarkdown } = require("../../../../orbit-core/markdown/safe-markdown");
 const { t, language } = require("../../../../orbit-core/runtime/i18n");
+const { leafVisible } = require("../../../../orbit-core/runtime/visibility");
 const { PRIORITIES } = require("../../../core/constants");
 const graph = require("../../../core/task-graph");
 
 const VIEW_TYPE = "orbit-board", DRAG_TYPE = "application/x-orbit-board-task", CLOSED = new Set(["done", "canceled"]);
+const STARTING = "Orbit in Obsidian Personal is still starting. Try again in a moment.";
 const NO_API = "Enable Orbit in Obsidian Personal first.", NO_TASK = "This task is no longer available.";
 const DEF_TASK = {
   title: "", description: "", status: "todo", priority: "none", labels: [], project: "", cycle: "", due: "", parentId: "", blockedBy: [], rank: 1024, archived: false };
@@ -207,6 +209,7 @@ const errorText = e => {
   const s = e instanceof Error ? e.message : "The action could not be completed.", m = t(s, e instanceof Error && e.values && typeof e.values === "object" ? e.values : {});
   return fr(m !== s || language() === "en" || /[㐀-鿿]/u.test(m) ? m : t("The action could not be completed."));
   };
+const canShow = view => leafVisible(view) && view.banner?.isConnected !== false;
 const openSrc = async (p, r) => {
   if (!hasSourceNote(r)) throw new Error("No source.");
   const a = p.provider();
@@ -293,7 +296,7 @@ const tCell = (r, at) => {
   };
 
 module.exports = {
-  VIEW_TYPE, DRAG_TYPE, CLOSED, NO_API, NO_TASK, DEF_TASK, isTodo, holdsRel, hasSourceNote, getRouter, el, inp, sel, btn, tCase, same, fr, qText, srcMd,
+  VIEW_TYPE, DRAG_TYPE, CLOSED, STARTING, NO_API, NO_TASK, canShow, DEF_TASK, isTodo, holdsRel, hasSourceNote, getRouter, el, inp, sel, btn, tCase, same, fr, qText, srcMd,
     renderMarkdown, hierarchy, matches, rank, compareTasks, collator, between, nextRank, firstRank, assertUnchanged, errorText, day, isOverdue, dueLabel,
     relIdx, subProg, blockersOf, relTasks, descOf, docLinks, noteName, fieldName, openSrc, chip, openMenu, selIn, relationRefusal, pickerReasons, modRel,
     plainTitle, reconcile, mkList, mkRow, ico, tCell };

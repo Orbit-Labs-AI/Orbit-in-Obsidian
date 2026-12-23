@@ -42,5 +42,6 @@ module.exports = Object.freeze({
   "Created the choice": "新建了选择记录",
   "Picked “{name}”": "选定了“{name}”",
   "Option removed": "已移除的方案",
+  "The new card positions are not saved yet; Orbit tries again: {error}": "卡片的新位置还没有保存，Orbit 会再试：{error}",
   "Its note moved to {path}": "关联的笔记移到了 {path}",
 });
