@@ -143,7 +143,8 @@ class LifecycleMonitor {
     try { return await this.running; } finally { this.running = null; this.arm(); }
   }
   async run(reason, { trace }) {
-    const t0 = Date.now(), errs = [], dirty = [...this.dirtyNotes];
+    const t0 = Date.now(), errs = [], problems = [], dirty = [...this.dirtyNotes];
+    const failed = (what, e) => { errs.push(what + ": " + err(e)); if (e?.code !== "NOT_READY") problems.push(errs.at(-1)); };
     this.dirtyNotes.clear();
     await this.presence().catch(error => warn(this.plugin, "presence-failed", error));
     const el = this.election();
@@ -155,12 +156,12 @@ class LifecycleMonitor {
       if (reg.some(e => e.state === "unreadable" || (e.state === "pending" && e.reason !== "not-acting"))) dirty.forEach(p => this.dirtyNotes.add(p));
       s.unparsed.forEach(p => this.dirtyNotes.add(p));
       if (s.unparsed.length) this.request("more", 15000);
-    } catch (e) { dirty.forEach(p => this.dirtyNotes.add(p)); errs.push("registries: " + err(e)); }
-    if (trace || !this.lastTr) try { this.trF = (await this.service.scan()).findings; this.lastTr = Date.now(); } catch (e) { errs.push("scan: " + err(e)); }
+    } catch (e) { dirty.forEach(p => this.dirtyNotes.add(p)); failed("registries", e); }
+    if (trace || !this.lastTr) try { this.trF = (await this.service.scan()).findings; this.lastTr = Date.now(); } catch (e) { failed("scan", e); }
     try {
       dec = await this.declarations();
       exp = expiredBatches(this.ops(), { retentionDays: dec.retentionDays, exists: p => this.service.exists(p), reverted: this.service.facts().reverted });
-    } catch (e) { errs.push("archive: " + err(e)); }
+    } catch (e) { failed("archive", e); }
     const findings = [
       ...asUnused(this.trF, resolveTop(rootNames(this.app), "attachments"), A(dec?.registries)),
       ...(A(dec?.errors).length ? [{ type: "registry-unreadable", path: dec.path, reason: dec.errors.join(", ").slice(0, 200), written: "person" }] : []),
@@ -177,9 +178,9 @@ class LifecycleMonitor {
     });
     this.healthValue = h;
     info(this.plugin, "health", { state: h.state, findings: h.total, person: h.needPerson, took: h.took, acting: h.acting, registries: reg.length, errors: errs.length });
-    try { this.plugin.setIssue?.("lifecycle-monitor", errs.length ? new Error(errs.join("; ")) : null); } catch {}
-    const wait = el.acting && reg.some(e => e.state === "pending" && e.reason !== "not-acting");
-    this.waitS = wait;
+    try { this.plugin.setIssue?.("lifecycle-monitor", problems.length ? new Error(problems.join("; ")) : null); } catch {}
+    this.waitS = el.acting && reg.some(e => e.state === "pending" && e.reason !== "not-acting");
+    const wait = this.waitS || errs.length > problems.length;
     if (!wait) { clearTimeout(this.retryTimer); this.retryTimer = null; this.rSt = 0; }
     else if (!this.disposed && !this.retryTimer) {
       this.retryTimer = setTimeout(() => { this.retryTimer = null; this.request("retry", 0); }, Math.min(this.retryMs * 2 ** this.rSt++, 12e4));
