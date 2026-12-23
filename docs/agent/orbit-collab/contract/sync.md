@@ -37,7 +37,7 @@ Source: `engine.js`, `engine-commit.js`, `engine-pull.js`, `git.js`, `deletions.
 ```
 
 1. Without `device.json` the device syncs. While the file is damaged or cannot be read, sync is off. Only the member's own choice replaces a damaged one, and the old file stays beside it.
-2. A record in `.git/orbit-sync/` is replaced as a whole, so a power cut leaves the old one or the new one. What cannot be read is unknown, never empty: what depends on it waits, and it is read again. A damaged JSON file becomes `<file>.unreadable-<time>`, and a new one begins. `pull.json`, `held-merges.json` and `half-moves.json`, which nothing else could tell again, have a copy, `<file>.copy`: it takes the place of a damaged file. Only when `pull.json` and its copy are both damaged do they stay, and all commits stop.
+2. A record in `.git/orbit-sync/` is replaced as a whole, so a power cut leaves the old one or the new one. What cannot be read is unknown, never empty: what depends on it waits, and it is read again. A damaged JSON file becomes `<file>.unreadable-<time>`, and a new one begins. `pull.json`, `held-merges.json` and `half-moves.json`, which nothing else could tell again, have a copy, `<file>.copy`: it takes the place of a damaged file in one step, and until it can, what depends on the record waits. Only when `pull.json` and its copy are both damaged do they stay, and all commits stop.
 
 ## Git
 

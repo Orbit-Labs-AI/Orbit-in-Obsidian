@@ -350,6 +350,21 @@ describe("the record of a pull", () => {
     });
   }
 
+  for (const [why, spoil] of Object.entries({
+    "the disk is full": async (team, bob) => { bob.faults.fail("writeFile", { path: `${RECORD}.tmp`, code: "ENOSPC" }); await bob.sync("startup"); bob.faults.assertUsed(); },
+    "Obsidian ends": (team, bob) => cutOff(team, bob, [entry => entry.write && entry.path !== RECORD && entry.path.startsWith(RECORD), "after"]),
+  })) {
+    it(`is not forgotten when ${why} while its copy takes its place: no older version goes back to the team`, async t => {
+      const { team, bob, change } = await whileFilesWait(t);
+      bob.disk.outside.write(RECORD, "{\"schema\":1,");
+      await spoil(team, bob);
+      assert.deepEqual(commitsBy(team, "bob"), []);
+      await bob.sync("startup");
+      followsTeam(team, bob, Object.keys(change), "with the next sync");
+      assert.deepEqual(commitsBy(team, "bob"), ["mine.md"]);
+    });
+  }
+
   for (const [what, spoil, state] of [
     ["cannot be read for a moment", bob => bob.faults.fail("readFile", { path: RECORD, times: 3, code: "EBUSY" }), "waiting"],
     ["is damaged together with its copy", bob => { for (const name of [RECORD, `${RECORD}.copy`]) bob.disk.outside.write(name, "{\"schema\":1,"); }, "blocked"],

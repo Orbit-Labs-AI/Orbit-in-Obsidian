@@ -25,10 +25,15 @@ class GitRecords {
     const found = await readRecord(this.files, rel, parse);
     if (!found.unreadable || BUSY.has(found.failed?.code) || !TWICE.has(rel)) return found;
     const copy = await readRecord(this.files, copyOf(rel), parse);
-    if (copy.value === undefined) return found;
-    await this.setAside(rel);
-    await this.put(rel, await this.text(copyOf(rel)));
+    if (copy.value === undefined) return copy.failed ? copy : found;
+    try { await this.restore(rel); } catch (failed) { return { unreadable: true, failed }; }
     return copy;
+  }
+
+  async restore(rel) {
+    const damaged = await this.fs.readFile(this.at(rel)).catch(() => null), aside = asideName(rel, this.now());
+    await this.put(rel, await this.text(copyOf(rel)));
+    if (damaged && await this.fs.writeFile(this.at(aside), damaged).then(() => true, () => false)) this.noteAside(rel, aside);
   }
 
   async open(rel, parse) {
@@ -40,9 +45,11 @@ class GitRecords {
   async setAside(rel) {
     const aside = asideName(rel, this.now());
     await this.fs.rename(this.at(rel), this.at(aside));
-    this.log("warn", "sync.record-set-aside", { file: `.git/${rel}`, kept: `.git/${aside}` }, { keep: true });
+    this.noteAside(rel, aside);
     return aside;
   }
+
+  noteAside(rel, aside) { this.log("warn", "sync.record-set-aside", { file: `.git/${rel}`, kept: `.git/${aside}` }, { keep: true }); }
 
   async write(rel, value) {
     const text = `${JSON.stringify(value, null, 2)}\n`;

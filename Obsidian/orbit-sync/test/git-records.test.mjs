@@ -5,7 +5,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { everyCrash } from "../../orbit-testkit/crash.mjs";
 import { createTeam } from "../../orbit-testkit/devices.mjs";
+import { createProgram } from "../../orbit-testkit/program.mjs";
 import { GitRecords } from "../src/git-records.js";
 
 const SINCE = ".git/orbit-sync/held-since.json", TIP = ".git/orbit-sync/remote-tip", RULED = "team/plan.md", HOUR = 3600000;
@@ -73,6 +75,30 @@ describe("what Orbit Sync remembers in the Git folder of this device", () => {
     assert.deepEqual([logged.length, new Set(logged)], [12, new Set(["sync.record-set-aside"])]);
     await records.write("orbit-sync/maintenance.json", { at: 1 });
     assert.equal(fs.existsSync(at("orbit-sync/maintenance.json.copy")), false, "what can be made again is not");
+  });
+
+  describe("is known at every moment while the copy takes the place of a damaged file", () => {
+    const RECORD = "orbit-sync/pull.json", value = { of: RECORD }, files = { [RECORD]: "{", [`${RECORD}.copy`]: JSON.stringify(value) };
+    const ways = { read: async records => { const { failed, ...found } = await records.read(RECORD); return failed ? failed.code : found; }, open: records => records.open(RECORD).catch(err => err.code) };
+
+    for (const [way, ask] of Object.entries(ways)) {
+      const look = ({ source, disk, time }) => { const { GitRecords } = source("orbit-sync/src/git-records.js"); return ask(new GitRecords({ fs: disk.fs.promises, at: rel => disk.at(rel), now: time.now, log() {} })); };
+
+      it(`also when Obsidian ends in between (${way})`, () => everyCrash({ files, run: look, check: async world => assert.deepEqual(await look(world), { value }) }));
+
+      it(`also when the disk refuses one step: then whoever asks waits and asks again (${way})`, async () => {
+        const whole = createProgram({ files });
+        assert.deepEqual(await whole.clock.until(look(whole)), { value });
+        for (const code of ["ENOSPC", "EBUSY"]) for (const [step, { op, label }] of [...whole.disk.log].entries()) {
+          const program = createProgram({ files });
+          program.disk.faults.fail("*", { nth: step + 1, times: op === "readFile" ? 2 : 1, code });
+          const first = await program.clock.until(look(program));
+          program.disk.faults.clear();
+          assert.ok(first === code || first.value?.of === RECORD, `${code} at ${label}: ${JSON.stringify(first)}`);
+          assert.deepEqual(await program.clock.until(look(program)), { value }, `${code} at ${label}`);
+        }
+      });
+    }
   });
 
   it("a damaged note of the last known history starts again from the next one", async t => {
