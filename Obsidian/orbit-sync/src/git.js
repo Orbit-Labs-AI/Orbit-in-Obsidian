@@ -316,6 +316,8 @@ function rawChanges(fields) {
   return { ...nameStatus(names), entries };
 }
 
+async function treeChanges(git, from, to) { return rawChanges(await git.fields(["diff-tree", "-r", "-M", "--raw", "-z", "--ignore-submodules=none", from, to])); }
+
 async function ensureWrite(fsp, file, data, opts) {
   await fsp.mkdir(nodePath.dirname(file), { recursive: true });
   await fsp.writeFile(file, data, opts);
@@ -496,5 +498,5 @@ module.exports = {
   createGit, classify, GitError, mutating, loginOf, NOREPLY, OID_RE, UNSAFE, isObj, lf, pathKey, blobOid, bytesForBlob, lfBytes, versionInHistory, committedHere,
   MUTATING_TIMEOUT_MS, MAINTENANCE_TIMEOUT_MS, TIMEOUT_TICK_MS, SLEEP_JUMP_MS, ENDING_GRACE_MS, BLOB_BATCH_BYTES,
   chunksOf, readHeadOid, readHeadOidSync, catCheck, catBatch, catBlobs, lsTreeBlobs, lsTreeNames,
-  parseMergeTree, parseStatus, nameStatus, rawChanges, ensureWrite, copyFileSafe, gitShow, isAncestor, revParseHead,
+  parseMergeTree, parseStatus, nameStatus, rawChanges, treeChanges, ensureWrite, copyFileSafe, gitShow, isAncestor, revParseHead,
 };

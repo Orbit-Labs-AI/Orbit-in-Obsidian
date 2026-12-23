@@ -1103,6 +1103,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       this._presence?.rename(old, f.path);
       this.noteRename(f, old);
     }));
+    this.registerEvent(this.app.vault.on("delete", f => this.engine?.noteDeletion(f.path)));
   }
   checkSessions() {
     if (!this._tracker) return;

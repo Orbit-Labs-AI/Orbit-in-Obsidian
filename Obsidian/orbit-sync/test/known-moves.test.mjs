@@ -55,18 +55,17 @@ for (const [who, first, second] of [["the one who moved it", "bob", "alice"], ["
   });
 }
 
-test("a page that was moved and rewritten in one commit is followed on the device where it was moved; elsewhere the edited page stays and is asked about", async t => {
-  const rewritten = `${lines(40, "a new text").join("\n")}\nLine 3 of the plan.\n`;
-  const near = await teamOf(t, { [PLAN]: TEXT }), far = await teamOf(t, { [PLAN]: TEXT });
-  for (const { alice, bob, rename, meet, order } of [{ ...near, order: ["bob", "alice"] }, { ...far, order: ["alice", "bob"] }]) {
-    rename(alice, PLAN, MOVED);
+test("a page that was moved and rewritten in one go is followed on every device when Obsidian moved it; when another program did, the edited page stays and is asked about", async t => {
+  const rewritten = `${lines(40, "a new text").join("\n")}\nLine 3 of the plan.\n`, inObsidian = await teamOf(t, { [PLAN]: TEXT }), elsewhere = await teamOf(t, { [PLAN]: TEXT });
+  for (const [{ alice, bob, meet }, move] of [[inObsidian, inObsidian.rename], [elsewhere, (device, from, to) => device.rename(from, to)]]) {
+    move(alice, PLAN, MOVED);
     alice.write(MOVED, `${TEXT}${rewritten}`);
     bob.edit(PLAN, edited);
-    await meet(...order);
+    await meet("alice", "bob");
   }
-  assert.deepEqual([near.pages(), near.text(MOVED), near.records()], [[MOVED], `${edited(TEXT)}${rewritten}`, []]);
-  assert.deepEqual([far.pages(), far.text(MOVED), far.text(PLAN)], [[MOVED, PLAN], `${TEXT}${rewritten}`, edited(TEXT)]);
-  assert.deepEqual(far.records().map(({ path, kind, deletedBy }) => [path, kind, deletedBy]), [[PLAN, "deleted", "theirs"]]);
+  assert.deepEqual([inObsidian.pages(), inObsidian.text(MOVED), inObsidian.records()], [[MOVED], `${edited(TEXT)}${rewritten}`, []]);
+  assert.deepEqual([elsewhere.pages(), elsewhere.text(MOVED), elsewhere.text(PLAN)], [[MOVED, PLAN], `${TEXT}${rewritten}`, edited(TEXT)]);
+  assert.deepEqual(elsewhere.records().map(({ path, kind, deletedBy }) => [path, kind, deletedBy]), [[PLAN, "deleted", "theirs"]]);
 });
 
 test("an edit follows a page through two moves, and the page that took the old name keeps its own text", async t => {

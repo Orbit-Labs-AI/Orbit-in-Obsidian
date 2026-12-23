@@ -246,6 +246,47 @@ test("a hook sees exactly what the commit will hold, whatever somebody stages a 
   assert.equal(s.remoteText(DRAFT), null);
 });
 
+test("a rename that Obsidian reports a moment after Orbit Sync has seen the new name still counts, and so does one whose page gets its next name while it is committed", async t => {
+  const s = scratchRepos(), [B, C, D, E] = ["b", "c", "d", "e"].map(name => `notes/${name}.md`), late = [], rename = (from, to) => fs.renameSync(path.join(s.bob, from), path.join(s.bob, to));
+  t.after(s.cleanup);
+  const git = gitWith(s.env, s.bob, args => { if (args[0] === "diff-index") for (const act of late.splice(0)) act(); return null; });
+  const engine = engineFor(s, s.bob, { git, settings: { branch: "collab" } }), news = count => s.git(s.remote, "log", "-n", String(count), "--reverse", "-M", "--name-status", "--format=", "collab").trim().split(/\n+/).map(line => line.replaceAll("\t", " "));
+  t.after(() => engine.stop());
+  s.write(s.bob, D, "d\n");
+  await engine.cycle("manual");
+  rename(NOTE, B);
+  engine.noteRenames([[NOTE, B]]);
+  s.write(s.bob, B, "a\nand more\n");
+  rename(D, E);
+  s.write(s.bob, E, "d\nand more\n");
+  late.push(() => engine.noteRenames([[D, E]]), () => { rename(B, C); engine.noteRenames([[B, C]]); });
+  await engine.cycle("manual");
+  assert.deepEqual(news(2), [`R100 ${NOTE} ${B}`, `R100 ${D} ${E}`, `M ${B}`, `M ${E}`]);
+  s.write(s.bob, C, "a\nand more\nand still more\n");
+  await engine.cycle("manual");
+  assert.deepEqual(news(2), [`R100 ${B} ${C}`, `M ${C}`]);
+});
+
+test("of the two commits of a page that was renamed and changed each has its own message and hook for it, while the hooks before and after a commit run once", async t => {
+  const s = scratchRepos(), NEW = "notes/b.md", bob = device(s);
+  t.after(s.cleanup);
+  await bob.commit();
+  hook(s, "pre-commit", "git diff --cached --name-status --no-renames >> .git/checked; echo end >> .git/checked");
+  hook(s, "prepare-commit-msg", "git diff --cached --name-status --no-renames >> .git/messages; echo end >> .git/messages");
+  hook(s, "commit-msg", "echo 'Checked-by: hook' >> \"$1\"");
+  hook(s, "post-commit", "git log -1 --format=%H >> .git/after");
+  fs.renameSync(path.join(s.bob, NOTE), path.join(s.bob, NEW));
+  bob.engine.noteRenames([[NOTE, NEW]]);
+  bob.edit("a\nand more\n", NEW);
+  bob.edit("new\n", "notes/c.md");
+  await bob.commit();
+  const all = `D\t${NOTE}\nA\t${NEW}\nA\tnotes/c.md\nend\n`;
+  assert.deepEqual([s.read(s.bob, ".git/checked"), s.read(s.bob, ".git/messages")], [all, `D\t${NOTE}\nA\t${NEW}\nend\n${all}`]);
+  assert.equal(s.read(s.bob, ".git/after"), `${branchOf(s, "collab")}\n`);
+  assert.match(s.git(s.remote, "log", "-2", "--reverse", "--format=%B%x00", "collab"), /^docs\(sync\): .* · 1 files\n\n?Checked-by: hook\n+\0\ndocs\(sync\): .* · 2 files\n\n?Checked-by: hook\n+\0\n$/);
+  assert.equal(s.git(s.remote, "show", `collab~1:${NEW}`), "a\n");
+});
+
 test("a change that was staged by hand and taken back leaves nothing staged behind", async t => {
   const s = scratchRepos();
   t.after(s.cleanup);

@@ -102,4 +102,4 @@ async function movesToMerge(git, { base, ours, theirs, told }) {
   });
 }
 
-module.exports = { knownMoves, movesToMerge };
+module.exports = { hasText, isFile, isPage, knownMoves, movesToMerge };
