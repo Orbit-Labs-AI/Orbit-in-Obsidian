@@ -462,6 +462,16 @@ program("scrolling stops at the ends and tells about it in the next frame", asyn
   return [seen, log.lines];
 });
 
+program("nested style rules count for the elements they name, in the order they are written", ({ document, window }) => {
+  document.head.appendChild(document.createElement("style")).textContent = ".a { order: 1; & > .b { visibility: hidden; .c & { order: 2; } } &:not(.open) > .b { position: absolute; } @media (min-width: 10px) { flex-grow: 3; .d { flex-grow: 4; } } opacity: 0.5; > .e { order: 5; } } .x, .y { .z { order: 6; } } .f { &.open { order: 7; } order: 8; }";
+  document.body.innerHTML = "<div class='a open' id=a><i class=b id=b></i><i class=d id=d></i><i class=e id=e></i></div><div class=a id=g><i class=b id=h></i></div><p class=y><i class=z id=z></i></p><p class='f open' id=f></p>";
+  const of = (id, name) => id + " " + name + " " + window.getComputedStyle(document.getElementById(id)).getPropertyValue(name);
+  const seen = () => [of("a", "order"), of("a", "visibility"), of("b", "visibility"), of("b", "position"), of("h", "position"), of("a", "flex-grow"), of("d", "flex-grow"), of("a", "opacity"), of("e", "order"), of("z", "order"), of("f", "order"), of("b", "order")];
+  const before = seen();
+  document.documentElement.className = "c";
+  return [before, seen()];
+});
+
 program("computed style knows inline values, inheritance and defaults", ({ document, window }) => {
   document.body.innerHTML = "<div id=a style='color:red;--gap:4px;visibility:hidden'><span id=b style='display:flex'></span><p id=c hidden></p></div><button id=d></button>";
   const of = (id, name) => window.getComputedStyle(document.getElementById(id)).getPropertyValue(name);

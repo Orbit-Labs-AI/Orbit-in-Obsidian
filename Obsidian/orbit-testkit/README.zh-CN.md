@@ -206,7 +206,7 @@ test("the Enter that ends a composition does not send the reply", () => {
 });
 ```
 
-有 66 段小程序在 Chrome 里用真实的点击、按键、输入法和拖动跑过，测试要求这个 DOM 的回答与录下的完全一致（`test/helpers/record-dom-answers.mjs` 可以重新录制）。因此 `children` 会随文档变化，也不是数组；`style.width = 10` 不起作用；有焦点的元素被移除时会收到 `blur`；`focus()` 对隐藏、禁用或 inert 的元素无效。
+有 67 段小程序在 Chrome 里用真实的点击、按键、输入法和拖动跑过，测试要求这个 DOM 的回答与录下的完全一致（`test/helpers/record-dom-answers.mjs` 可以重新录制）。因此 `children` 会随文档变化，也不是数组；`style.width = 10` 不起作用；有焦点的元素被移除时会收到 `blur`；`focus()` 对隐藏、禁用或 inert 的元素无效。
 
 - 像人一样操作：`click`、`rightClick`、`hover`、`type`、`press("Enter", { mod: true })`、`compose`、`paste`、`choose`、`drag`、`dropFiles`、`scroll`、`leaveWindow`、`comeBack`。它们只碰得到显示出来的东西，碰不到时会说明原因。监听函数抛错，这个动作就抛错；其他错误会让时钟的下一步失败。`element.click()` 仍然是代码自己触发的点击。
 - 尺寸与样式：`<style>` 元素和 `dom.css(".row", { height: "28px" })` 都生效，包括权重、嵌套、变量和媒体查询。布局很简单：块上下排列，flex 行左右排列，一个字符 8×20 像素。`dom.place(element, { left, top, width, height })` 可以手动指定位置。外观不要在这里测。
@@ -233,7 +233,7 @@ test("the Enter that ends a composition does not send the reply", () => {
 
 ## 工作区与窗格
 
-`obsidian/workspace.mjs` 的 `createWorkspace(vault, { dom })` 创建尚未加载布局的工作区。先在 `workspace.app.viewRegistry` 注册视图，再 `await workspace.loadLayout()`，用 `await vault.clock.advance(0)` 触发排队的回调。用 `await workspace.getLeaf("tab").openFile(file)` 打开文件；改用 `"window"` 即可弹出新窗口。恢复布局时，隐藏标签页等到 `loadIfDeferred()` 或 `revealLeaf(leaf)` 才创建视图。`createLeafBySplit(leaf, direction, before)` 把一个窗格连同它占的空间一分为二。最后 `await workspace.dispose()` 关闭视图和窗口。
+`obsidian/workspace.mjs` 的 `createWorkspace(vault, { dom })` 创建尚未加载布局的工作区。先在 `workspace.app.viewRegistry` 注册视图，再 `await workspace.loadLayout()`，用 `await vault.clock.advance(0)` 触发排队的回调。用 `await workspace.getLeaf("tab").openFile(file)` 打开文件；改用 `"window"` 即可弹出新窗口；`workspace.moveLeafToPopout(leaf)` 把已打开的标签页移进新窗口。和 Obsidian 一样，视图先原样跟过去，等插件调用 `leaf.rebuildView()` 才换成新视图，并把旧视图的临时状态（例如还没保存的文字）交给它。恢复布局时，隐藏标签页等到 `loadIfDeferred()` 或 `revealLeaf(leaf)` 才创建视图。`createLeafBySplit(leaf, direction, before)` 把一个窗格连同它占的空间一分为二。最后 `await workspace.dispose()` 关闭视图和窗口。
 
 ## Obsidian 宿主
 

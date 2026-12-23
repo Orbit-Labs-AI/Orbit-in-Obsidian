@@ -92,6 +92,37 @@ test("a pop-out owns its document; opening, unregistering and restoring a view b
   assert.deepEqual(calls, ["open", "close", "unload", "open", "close", "unload"]);
 });
 
+test("a tab moved to a window of its own keeps its view until the plugin rebuilds it, and the new view gets what the old one had not saved", async t => {
+  const { ws, dom, clock } = await setup(t);
+  await ws.loadLayout();
+  const made = [];
+  class Draft extends ws.classes.ItemView {
+    words = "";
+    getViewType() { return "draft"; }
+    getEphemeralState() { return { words: this.words }; }
+    setEphemeralState({ words }) { this.words = words; }
+    async onOpen() {
+      made.push(this);
+      this.register(this.containerEl.onWindowMigrated(() => { void this.leaf.rebuildView(); }));
+    }
+  }
+  ws.app.viewRegistry.registerView("draft", leaf => new Draft(leaf));
+  const leaf = ws.getLeaf("tab");
+  await leaf.setViewState({ type: "draft", active: true }, { words: "half a sen" });
+  await clock.frame(2);
+  assert.equal(leaf.view.words, "half a sen");
+  ws.moveLeafToPopout(leaf);
+  const { win } = leaf.containerEl;
+  assert.ok(win !== dom.window && leaf.getRoot().win === win);
+  assert.equal(made.length, 1);
+  await clock.frame(2);
+  assert.equal(made.length, 2);
+  assert.ok(leaf.view === made[1] && leaf.view.contentEl.ownerDocument === win.document);
+  assert.equal(leaf.view.words, "half a sen");
+  await leaf.detach();
+  assert.equal(dom.windows().length, 1);
+});
+
 test("extension registration lets plugins listen for new displayable file types", async t => {
   const { ws } = await setup(t);
   const registry = ws.app.viewRegistry;

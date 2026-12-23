@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { createGate } = require("../../orbit-testkit/gate.mjs");
+const { fire } = require("./helpers/board-test-env.cjs");
 const { realServiceFixture } = require("./helpers/real-service.cjs");
 
 async function team(t) {
@@ -24,20 +25,17 @@ async function team(t) {
   return Object.assign(f, {
     parent, other, task, sibling,
     mention: () => f.plugin.snapshot().tasks.find(record => record.nativeKind === "mention"),
-    fire: (node, type) => { if (node.dispatchEvent) node.dispatchEvent(new f.win.Event(type, { bubbles: true, cancelable: true })); else node.emit(type); },
     now: field => { const { assignees, values } = f.stored(task), value = field === "assignees" ? assignees : values[field]; return Array.isArray(value) ? [...value] : value; },
-    notes: () => (f.disk ? f.disk.paths().map(name => [name, f.disk.text(name)]) : [...f.memory.texts]).filter(([name]) => name.endsWith(".md")).map(String).sort(),
+    notes: () => f.disk.paths().filter(name => name.endsWith(".md")).map(name => `${name}\n${f.disk.text(name)}`),
     details: id => open(new f.taskModalsModule.TaskDetailModal(f.plugin, id)),
     editor: (id, defaults) => open(new f.taskModalsModule.TaskEditorModal(f.plugin, id && f.shown(id), defaults)),
-    save: editor => f.fire(editor.form, "submit"),
-    said: () => [f.view.statusText, ...[...f.plugin.modals].map(modal => modal.live || modal.banner)].map(node => node?.textContent).concat(f.notices || f.host.Notice.messages).filter(Boolean).join(" | "),
+    save: editor => fire(editor.form, "submit"),
+    said: () => [f.view.statusText, ...[...f.plugin.modals].map(modal => modal.live || modal.banner)].map(node => node?.textContent).concat(f.notices).filter(Boolean).join(" | "),
     holdWrites: () => { f.identityApi.mutate = (...args) => gate.perform({ op: "mutate", write: true }, { whole: () => mutate(...args) }); return gate.faults.hold("mutate"); },
     keepStoreBusy: () => { void f.service.enqueue(() => busy.promise); return busy.resolve; },
     async linkTo(id) {
-      const { Modal } = f.host, show = Modal.prototype.open, lists = [];
-      Modal.prototype.open = function open() { lists.push(this); return show.call(this); };
-      try { await f.plugin.linkMention(f.mention()); } finally { Modal.prototype.open = show; }
-      return lists[0].options.onApply(id);
+      await f.plugin.linkMention(f.mention());
+      return [...f.kit.modals].at(-1).options.onApply(id);
     },
   });
 }
@@ -50,7 +48,7 @@ const REPLACES = [
   { name: "a drag to another column", field: "status", mine: "done", theirs: "in-review", act: f => f.view.dropTask(f.shown(f.task), "done", null, false, "todo") },
   { name: "Make top-level task", field: "parentId", mine: "", theirs: f => f.other, act: f => f.view.unnestTask(f.shown(f.task)) },
   { name: "a property in the task's details", field: "project", mine: "Site", theirs: "Shop", act: f => f.details(f.task).saveField("project", "Site", null, f.shown(f.task)) },
-  { name: "a tick on a subtask", field: "status", mine: "done", theirs: "in-review", act: f => { const box = f.details(f.parent).subtasks.querySelector("input"); box.checked = true; f.fire(box, "change"); } },
+  { name: "a tick on a subtask", field: "status", mine: "done", theirs: "in-review", act: f => f.dom.click(f.details(f.parent).subtasks.querySelector("input")) },
   { name: "the edit dialog", field: "project", mine: "Site", theirs: "Shop", words: /Changed elsewhere: Project/, act: f => { const editor = f.editor(f.task); editor.setField("project", "Site"); f.save(editor); } },
   { name: "a change that another plugin asks for", field: "project", mine: "Site", theirs: "Shop", act: f => f.plugin.api.updateTask(f.task, { project: "Site" }, { actor: "alice", shown: { project: "" } }) },
 ];

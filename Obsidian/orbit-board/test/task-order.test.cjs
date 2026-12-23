@@ -3,7 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createRandom } = require("../../orbit-testkit/random.mjs");
-const { createBoardFixture } = require("./helpers/board-test-env.cjs");
+const { createBoardFixture, fire } = require("./helpers/board-test-env.cjs");
 const { realServiceFixture } = require("./helpers/real-service.cjs");
 
 test("A drop between tied tasks changes only the tied run and leaves the other ranks alone", async t => {
@@ -64,7 +64,7 @@ test("A subtask reorder stops rather than overwriting a sibling changed after th
   f.bumpRevision(s => { s.tasks = [make("parent", 1, ""), make("A", 100), make("B", 100), make("Moved", 200)]; });
   const modal = new f.taskModalsModule.TaskDetailModal(f.plugin, "parent");
   modal.open();
-  const rows = modal.subtasks.querySelectorAll(".orbit-ui-list-row"), peer = rows[1].dataset.id;
+  const rows = [...modal.subtasks.querySelectorAll(".orbit-ui-list-row")], peer = rows[1].dataset.id;
   assert.equal(rows[2].dataset.id, "Moved");
   let n = 0;
   const write = (id, patch, head) => {
@@ -83,8 +83,8 @@ test("A subtask reorder stops rather than overwriting a sibling changed after th
     }
     return next;
   };
-  rows[2].emit("keydown", { key: "ArrowUp", altKey: true, target: rows[2] });
-  for (let i = 0; i < 12; i++) await new Promise(resolve => setImmediate(resolve));
+  fire(rows[2], "keydown", { key: "ArrowUp", altKey: true });
+  await f.settle();
   const peerRank = f.identityApi.get("task", peer).values.rank;
   assert.equal(peerRank, 9000);
   assert.match(modal.banner.textContent, /Only part of the order/);
