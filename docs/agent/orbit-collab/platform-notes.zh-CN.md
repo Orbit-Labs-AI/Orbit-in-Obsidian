@@ -71,6 +71,7 @@ updated: 2026-12-23
 2. 隐藏或最小化的窗口收不到 `requestAnimationFrame`，计时器也会变慢，最慢每分钟一次。所以 `orbit-core/runtime/frame.js` 的调度器不等帧也会继续，等待视图的工作则在视图重新显示时执行（`orbit-core/runtime/visibility.js`）。在隐藏的窗口里，Git 时限的一步可能晚 30 秒以上，被当成休眠；卡住的命令因此要等更久才会被停下。这是读代码发现的，没有测量过。
 3. Mac 休眠时 `performance.now()` 会停，Windows 休眠时却不停。诊断记录会拿它和挂钟时间比较，也监听 Electron 的 `suspend` 和 `resume`（`orbit-core/runtime/diagnostics.js`）。
 4. 被其他窗口挡住的窗口也会漏掉帧，除非程序启动时带上 `--disable-renderer-backgrounding`、`--disable-backgrounding-occluded-windows` 和 `--disable-background-timer-throttling`。端到端测试环境启动 Obsidian 时带着这些参数，在 macOS 上还用 `open -g`，这样不会抢走焦点。因此它对后台窗口测得的时间偏短。
+5. 输入法组字时，它的按键仍然触发 `keydown`。用来关掉候选框的 Escape，`key` 是 `Escape`，`isComposing` 为 true（见过：在 Chrome 里用 DevTools 开始组字，没有用真正的输入法试过）。Obsidian 像对待其他按键一样把它交给按键作用域，对话框会通过 `Modal.onEscapeKey` 关闭（在 1.15.1 和 1.16.2 里读到）。所以由 `orbit-core/ui/composition.js` 里的 `composingKey` 认出这类按键，`typingModal` 则覆盖这个方法。
 
 ## Git
 

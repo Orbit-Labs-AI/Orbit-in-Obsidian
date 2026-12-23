@@ -53,6 +53,7 @@ function createDataTransferClass() {
 export function createDom({ clock = createClock(), width = WINDOW_SIZE.width, height = WINDOW_SIZE.height, dark = false, reducedMotion = false, language = "zh-CN", platform = clock.platform ?? "darwin", localStorage = createStorage(), online = true } = {}) {
   const { platform: system, agent } = PLATFORMS[platform];
   const realms = new Map();
+  const windowHooks = new Set();
   let serial = 0;
   const navigator = Object.assign(Object.create(null), {
     platform: system, userAgent: "Mozilla/5.0 (" + agent + ") AppleWebKit/537.36 (KHTML, like Gecko) obsidian/1.15.1 Chrome/150.0.0.0 Electron/43.8.9 Safari/537.36", language, languages: [language, "en"], onLine: online, hardwareConcurrency: 8, maxTouchPoints: 0, vendor: "Google Inc.", vibrate: () => false,
@@ -92,7 +93,12 @@ export function createDom({ clock = createClock(), width = WINDOW_SIZE.width, he
       serial += 1;
       const realm = createWindowRealm(dom, { name: serial === 1 ? "main" : "window " + serial, width: wide, height: high });
       realms.set(realm.window, realm);
+      for (const hook of windowHooks) hook(realm.window);
       return realm.window;
+    },
+    onWindow(hook) {
+      windowHooks.add(hook);
+      return () => windowHooks.delete(hook);
     },
     closeWindow(window) {
       const realm = realms.get(window);
