@@ -55,7 +55,7 @@ The store is the folder `Collaboration/` at the top of the vault. Orbit Sync sha
 2. A name that ends in `.tmp` belongs to a write that is under way. Orbit Sync never commits such a file from the store.
 3. Orbit reads no tasks or mentions from the store, except from the notes in `tasks`.
 4. When Obsidian quits, writes to `accounts`, `diagnostics` and `boards` that still wait are made first. All of them together get at most 3 seconds.
-5. Before Orbit removes a file from the store, it writes the path and a mark of the content down on this device (`removeRecord`, `noteRemovals`). Orbit Sync asks about every other file that is missing, even a single one.
+5. Before Orbit removes a file from the store, it writes the path and a mark of the content down on this device (`removeRecord`, `noteRemovals`). The note counts only for the content that was removed. In `anchors` it counts for every version, because Orbit rewrites these files in place and only one device writes each. Orbit Sync asks about every other file that is missing, even a single one; [Deletions that wait](sync.md#deletions-that-wait) names what is not missing but moved.
 
 ## Who can read what
 

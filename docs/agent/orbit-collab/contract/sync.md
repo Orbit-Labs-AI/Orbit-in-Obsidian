@@ -87,10 +87,11 @@ Source: `engine.js`, `engine-commit.js`, `move-steps.js`, `renames.js`, `engine-
 
 ## Deletions that wait
 
-1. When a commit would delete more than 100 files outside the store, their deletion waits. A file whose content comes back under another name does not count.
+1. When a commit would delete more than 100 files outside the store, their deletion waits. A file that only moved does not count: the commit has its content under another name, or Obsidian reported the new name.
 2. In the store one file is enough, whatever its place: it waits unless Orbit removed it itself. Orbit writes its own removals down on the device before the file goes, see rule 5 of [Store](store.md#records). So they go out without a question, also after a restart, and also when the file was the only one of its folder.
-3. A record is not lost either if the commit shows where it went: to its place in the other layout, into a whole pack, or away with a restore that is done. A page of the store, such as a task note, may get another name in the same place. The same file anywhere else does not count.
-4. The rest of the commit goes out. **Restore the files** brings back those whose place is still empty. Until all are back, `pull.json` keeps the rest from going out as deletions. **Confirm deletion** sends the deletion with the next commit.
+3. A record is not lost either if the commit shows where it went: to its place in the other layout, into a whole pack, or away with a restore that is done. The same record anywhere else does not count.
+4. A page of the store that only moved is not lost either, wherever it went and whatever was written in it since. While its new name waits, the team keeps the old one, as [What a commit holds](#what-a-commit-holds) says in rule 6. Two cases wait all the same. A task page that leaves `tasks`, because Orbit keeps task pages only there. And, while records are missing too, as when a whole folder was dragged away, every page that left its place or was changed.
+5. The rest of the commit goes out. **Restore the files** brings back those whose place is still empty. Until all are back, `pull.json` keeps the rest from going out as deletions. **Confirm deletion** sends the deletion with the next commit.
 
 ## A pull
 

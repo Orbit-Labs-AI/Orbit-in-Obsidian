@@ -33,6 +33,14 @@ describe("what Orbit itself removes from the team's store is written down on thi
     assert.equal(explains(app, RECORD.replace("a.json", "b.json"), "one\n"), false);
   });
 
+  it("for a comment's position in any version, because Orbit rewrites it in place and only one device writes it", async () => {
+    const anchor = "Collaboration/state/anchors/a--bob--0123abcd.json", { app } = vaultWith({ [anchor]: "the last position\n" });
+    assert.equal(explains(app, anchor, "an earlier position\n"), false, "nothing was removed yet");
+    await removeRecord(app, anchor);
+    assert.equal(explains(app, anchor, "an earlier position\n"), true);
+    assert.equal(explains(app, anchor.replace("a--bob", "b--bob"), "an earlier position\n"), false);
+  });
+
   it("whichever line ends Git puts on the disk, and however the root folder is spelled", async () => {
     const { app } = vaultWith({ [RECORD]: "one\r\ntwo\r\n" });
     await removeRecord(app, RECORD);
