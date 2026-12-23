@@ -63,7 +63,7 @@ updated: 2026-12-23
 1. `app.saveLocalStorage` 和 `app.loadLocalStorage` 把值留在一台设备上，只对一个知识库有效，从不同步。草稿、设备 ID、视图的选择和小的快照都放在这里。
 2. `app.secretStorage` 只接受由小写字母、数字和连字符组成的 ID；用含 `:` 的 ID 保存的密钥，重启后就没了。Orbit Projects 把令牌保存在 `orbit-projects-github-<login>` 下，同时仍读取旧版本的 ID（`orbit-projects/src/auth.js`）。
 3. `requestUrl` 走 Chromium 的网络，用它的 DNS 缓存、连接、代理、PAC 文件和虚拟网卡。Node 的 `https` 则向操作系统查地址，在使用假地址的代理后面，会得到 `198.18.0.0/15` 里的地址。因此 Orbit Cards 用 `requestUrl` 访问 X 和 GitHub 的固定主机，用 `https` 访问网页，并在那里检查每个地址，拒绝保留地址（`tweet-card/src/fetch.js`）。
-4. 在 macOS 上，Obsidian 的命令行按 8 KiB 一段读取输入（在 1.14.4 和 1.14.5 里核对过）。被切成两半的字符会变成 U+FFFD。所以 [Agent 桥](agent-bridge-reference.md)（英文）只发送 ASCII，请求本身放在临时文件里传递。
+4. 在 macOS 上，Obsidian 的命令行按 8 KiB 一段读取输入（在 1.14.4 和 1.14.5 里核对过）。被切成两半的字符会变成 U+FFFD。所以 [Agent 桥](agent-bridge-reference.zh-CN.md)只发送 ASCII，请求本身放在临时文件里传递。
 
 ## Electron 和 Chromium
 

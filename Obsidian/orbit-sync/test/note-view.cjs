@@ -4,7 +4,7 @@ const path = require("node:path");
 const { mergeFile } = require("../src/merge");
 const { describeApp, describeHost, describeView, printsAs } = require("../../orbit-testkit/print.mjs");
 
-const INTERNAL_CHANGE_MS = 10;
+const INTERNAL_CHANGE_MS = 10, PARSE_MS = 5;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const over = promise => new Promise(resolve => { Promise.resolve(promise).then(resolve, resolve); });
 const frontEnd = text => /^---\n[\s\S]*?\n---(?=\n|$)/.exec(text)?.[0].length ?? -1;
@@ -78,6 +78,8 @@ class NoteView {
     this.timer ||= (this.host.clock || globalThis).setTimeout(() => { this.timer = null; this.onInternalDataChange(); }, INTERNAL_CHANGE_MS);
   }
   type(text, at = this.source.length) { this.dispatch({ changes: { from: at, insert: text }, userEvent: "input.type" }); }
+  typeOn(text) { const at = this.cursor; this.type(text, at); this.cursor = at + text.length; }
+  loadFrontmatter(text) { this.properties = frontOf(text); }
   onInternalDataChange() {
     const now = this.getViewData();
     if (this.data === now) return;
@@ -126,9 +128,10 @@ class NoteView {
   }
   async open(file) {
     if (file === this.file) return;
-    if (this.file) await this.save(true);
+    if (this.file) { this.properties = ""; await this.save(true); }
     this.file = file;
-    if (file) await this.loadFileInternal(file, true).catch(() => { this.file = null; });
+    this.unread = false;
+    if (file) await this.loadFileInternal(file, true).catch(() => { this.file = null; this.unread = true; });
   }
   onModify(file) { return this.saving || file !== this.file ? null : this.loadFileInternal(file, false); }
   async onDelete(file) { if (file === this.file) await this.open(null); }
@@ -146,8 +149,18 @@ class NoteView {
   }
 }
 
+function partOf(text, subpath) {
+  if (!subpath) return { before: "", text, after: "" };
+  const from = text.indexOf("\n", text.indexOf(`# ${subpath.slice(1)}\n`)) + 1, next = text.indexOf("\n# ", from), to = next < 0 ? text.length : next + 1;
+  return { before: text.slice(0, from), text: text.slice(from, to), after: text.slice(to) };
+}
+
 class NoteCard {
-  constructor(host, file) { Object.assign(this, { host, app: host.app, file, text: "", data: "", lastSavedData: null, dirty: false, savePromise: null }); }
+  constructor(host, file, subpath = "") {
+    Object.assign(this, { host, app: host.app, file, subpath, before: "", text: "", after: "", data: "", lastSavedData: null, dirty: false, due: false, savePromise: null, ends: [] });
+  }
+  register(end) { this.ends.push(end); }
+  close() { for (const end of this.ends) end(); this.host.cards.splice(this.host.cards.indexOf(this), 1); }
   async loadFile() { this.data = await this.app.vault.read(this.file); this.loadFileInternal(this.data); }
   loadFileInternal(text) {
     const before = this.lastSavedData;
@@ -155,13 +168,13 @@ class NoteCard {
     if (before && (before === text || (this.dirty && this.data === text))) return;
     this.loadContents(before && this.dirty && this.data !== before ? this.host.fuzzyMerge(before, this.data, text) : text);
   }
-  loadContents(text) { this.text = text; }
-  onPreview(file, text) { if (file === this.file && text !== this.data) this.loadContents(text); }
+  loadContents(text) { Object.assign(this, partOf(text, this.subpath)); }
+  onPreview(file, text) { if (file === this.file && !this.subpath && text !== this.data) this.loadContents(text); }
   onFileChanged(file, text) { if (file === this.file && text !== this.data && !this.dirty) this.loadFileInternal(text); }
   type(more) { void this.save(this.text + more); }
   async save(text = this.text, now = false) {
-    Object.assign(this, { text, data: text, dirty: !now });
-    this.host.preview(this.file, text);
+    Object.assign(this, { text, data: this.before + text + this.after, dirty: !now, due: !now });
+    this.host.preview(this.file, this.data);
     if (!now) return;
     while (this.savePromise) await this.savePromise.catch(() => {});
     const before = this.lastSavedData;
@@ -199,7 +212,7 @@ class NoteHost {
       create: async (p, text) => { if (fs.existsSync(at(p))) throw new Error("File already exists."); await adapter.write(p, text); return this.file(p); },
     };
     this.app = printsAs({
-      vault: this.vault, embedRegistry: { embedByExtension: { md: (context, file) => new host.Card(host, file) } },
+      vault: this.vault, embedRegistry: { embedByExtension: { md: (context, file, subpath) => new host.Card(host, file, subpath) } },
       workspace: { activeLeaf: null, getLeavesOfType: () => host.views.map(view => view.leaf), iterateAllLeaves: visit => { for (const view of host.views) visit(view.leaf); } },
     }, describeApp);
   }
@@ -217,7 +230,7 @@ class NoteHost {
   emit(file, text) {
     for (const view of [...this.views]) this.loading(view.onModify(file));
     this.trigger("modify", file);
-    for (const card of this.cards) card.onFileChanged(file, text);
+    if (this.cards.length) this.loading(wait(PARSE_MS).then(() => this.disk(file.path)).then(now => { for (const card of this.cards) card.onFileChanged(file, now); }));
   }
   async reconcile(p) {
     const text = await this.disk(p).catch(() => null), file = this.file(p);
@@ -248,8 +261,8 @@ class NoteHost {
     });
   }
   hold() { let release; void this.vault.adapter.queue(() => new Promise(resolve => { release = resolve; })); return async () => { await wait(0); release(); }; }
-  async card(p) {
-    const card = this.app.embedRegistry.embedByExtension.md({}, this.file(p));
+  async card(p, subpath = "") {
+    const card = this.app.embedRegistry.embedByExtension.md({}, this.file(p), subpath);
     this.cards.push(card);
     this.seen.set(p, await this.disk(p).catch(() => ""));
     await card.loadFile();

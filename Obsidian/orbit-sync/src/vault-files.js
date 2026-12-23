@@ -20,7 +20,7 @@ async function isCutShort(fs, file, whole) {
 }
 
 class VaultFiles {
-  constructor({ fs, git, clock, root, gitDir, lends = async () => false }) { Object.assign(this, { fs, git, clock, root, gitDir, lends }); }
+  constructor({ fs, git, clock, root, gitDir }) { Object.assign(this, { fs, git, clock, root, gitDir }); }
 
   at(p) { return nodePath.join(this.root, ...p.split("/")); }
 
@@ -134,14 +134,14 @@ class VaultFiles {
   }
 
   async changed(files) {
-    const found = new Set(), folders = new Map(), going = new Set(files.filter(f => !f.now).map(f => f.path));
+    const found = new Map(), folders = new Map(), going = new Set(files.filter(f => !f.now).map(f => f.path));
     for (const f of await this.pairNames(files)) {
       if ([f.was, f.now].some(e => e?.mode === GITLINK)) continue;
       const there = await this.look(this.at(f.path), f.path, versionsOf(f)).catch(() => ({})), other = f.now ? await this.inPlaceOfFolder(f.path, folders) : "";
-      if (there.oid === null && !await this.lends(f.path)) found.add(f.path);
-      if (other && !going.has(other)) found.add(other);
+      if (there.oid === null) found.set(f.path, there.raw);
+      if (other && !going.has(other)) found.set(other, "");
     }
-    return [...found];
+    return found;
   }
 
   async stage(id, index, files) {
@@ -158,7 +158,7 @@ class VaultFiles {
     }
   }
 
-  async landOne(id, f, { cut, folders, lent }) {
+  async landOne(id, f, { cut, folders, lends, lent }) {
     if (f.from) await this.respell(f.from, f.path);
     if (!f.now && await this.inPlaceOfFolder(f.path, folders)) return DONE;
     const { path: p, was, now } = f, { file, fresh, claim } = await this.placesOf(id, p), versions = versionsOf(f), there = await this.look(file, p, versions);
@@ -171,21 +171,21 @@ class VaultFiles {
       if (!now) await removeEmptyFolders(this.fs, this.root, p);
       return DONE;
     }
-    const lends = there.oid === null && await this.lends(p);
-    if (there.oid === null && !lends && !cut) return MINE;
+    const isLent = there.oid === null && lends.get(p) === there.raw;
+    if (there.oid === null && !isLent && !cut) return MINE;
     if (now && (await this.inPlaceOfFolder(p, folders) || !await isThere(this.fs, fresh))) return WAITS;
     const holds = async taken => {
       if (taken === null) return true;
       const { oid = null, raw } = await this.look(taken, p, versions);
-      return oid !== null || (lends && raw === there.raw) || Boolean(cut && now && await isCutShort(this.fs, taken, fresh));
+      return oid !== null || (isLent && raw === there.raw) || Boolean(cut && now && await isCutShort(this.fs, taken, fresh));
     };
     if (!await replaceFile(this.fs, { file, fresh: now ? fresh : null, claim, holds })) return MINE;
-    if (lends) lent.push(p);
+    if (isLent) lent.push(p);
     if (!now) await removeEmptyFolders(this.fs, this.root, p);
     return DONE;
   }
 
-  async land(id, files, { cut = false } = {}) {
+  async land(id, files, { cut = false, lends = new Map() } = {}) {
     const mine = [], lent = [], codes = new Set();
     let waits = deletionsFirst(await this.pairNames(files));
     for (const again of [false, true]) {
@@ -193,7 +193,7 @@ class VaultFiles {
       if (again) await new Promise(resolve => this.clock.setTimeout(resolve, AGAIN_MS));
       for (const f of waits) {
         let state = WAITS;
-        try { state = await this.landOne(id, f, { cut, folders, lent }); } catch (err) { codes.add(String(err?.code || err?.name || "Error")); }
+        try { state = await this.landOne(id, f, { cut, folders, lends, lent }); } catch (err) { codes.add(String(err?.code || err?.name || "Error")); }
         if (state === MINE) mine.push(f); else if (state === WAITS) left.push(f);
       }
       waits = left;

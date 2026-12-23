@@ -622,10 +622,7 @@ class SyncEngine {
   inFileQueue(work) { return this.git?.land ? this.git.land(work) : work(); }
   setSkipped(skipped) { this.set({ skipped: collapseSkipped(skipped) }); }
   get vaultFiles() {
-    return new VaultFiles({
-      fs: this.fs, git: this.git, clock: this.clock, root: this.root, gitDir: this.gitDir,
-      lends: async p => { try { return (await this.hooks.keepsLocal?.(p)) === true; } catch { return false; } },
-    });
+    return new VaultFiles({ fs: this.fs, git: this.git, clock: this.clock, root: this.root, gitDir: this.gitDir });
   }
   sameFile(a, b) { return sameFile(this.fs, this.workFile(a), this.workFile(b)); }
   gitFile(name) { return nodePath.join(this.gitDir, name); }

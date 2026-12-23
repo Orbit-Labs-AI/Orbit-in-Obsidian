@@ -165,7 +165,8 @@ Source: `engine.js`, `engine-commit.js`, `engine-pull.js`, `git.js`, `deletions.
 3. While Orbit Sync is on, it stands in for Obsidian's own save and reload, in panes and in canvas cards: what is typed and what the file holds are [merged](#merging). That adds no undo step and leaves cursor and scroll position alone.
 4. Where both changed the same words, the typed ones stay. First the other version is saved on this device. The team's version then leaves with the note as a conflict record; any other goes to `kept/`, with a notice.
 5. While an input method is composing, the pane follows later. A pull that changes this note waits for it, 10 seconds at most.
-6. When a pull renames an open note, its tab and the words typed in it go along. When the team has deleted it while somebody was typing, it comes back with a `deleted` record.
+6. When a pull renames, moves or archives an open note, every tab of it goes along, with or without unsaved words, also when Obsidian sees first that the old file is gone. The tab keeps its editor: cursor, scroll position and undo stay, and words typed meanwhile are merged. The move must be known: one commit took the same bytes to another place. A note that was moved and rewritten in one commit counts as deleted. When the team has deleted a note while somebody was typing, it comes back with a `deleted` record.
+7. When a save fails, the words stay in the pane or the card. The next commit step tries again, also after the tab or the canvas has been closed.
 
 ## Who is editing
 
@@ -190,7 +191,7 @@ Who needs several of these takes them from top to bottom.
 2. A pull waits 10 seconds at most for a rename that is under way. The next renames wait until Obsidian knows the pulled files, 30 seconds at most.
 3. A file is compared and replaced in the same turn of the file queue. Obsidian gives up a turn after 60 seconds. If the work then goes on beside the queue, the pull compares the open notes once more.
 4. The vault lock of a program that has ended is taken over at once, one without a sign of life after 60 seconds.
-5. Whoever is in one of Obsidian's queues or in the journal's never waits for a hold, a pause or a sync. Inside a turn of the file queue nobody calls the adapter, the vault or another plugin: that would wait for itself. Who has the vault lock does not ask for it again, or for a hold.
+5. Whoever is in one of Obsidian's queues or in the journal's never waits for a hold, a pause or a sync. Inside a turn of the file queue nobody calls the adapter, the vault or another plugin: that would wait for itself. So a pull asks before its turn whether this device keeps a settings file its own way, and the answer counts only while the file stays the same. Who has the vault lock does not ask for it again, or for a hold.
 
 ### Holds
 

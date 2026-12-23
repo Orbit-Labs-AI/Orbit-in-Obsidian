@@ -18,10 +18,10 @@ export function recordedHistory(team) {
     async follow(device) { device.moves.git = git; await read(device); },
     async commit(...changes) {
       await team.sync();
-      const next = new Map(team.shared);
+      const next = new Map(team.shared), records = [...next.keys()].filter(path => /^Collaboration\/.*\.json$/.test(path) && !tree.has(path)).map(path => ["A", path]);
       commits.push({
         sha: String(commits.length + 1).padStart(40, "0"), login: "alice", email: "", at: Math.floor(team.clock.now() / 1000) * 1000,
-        changes: changes.map(([status, path, to = path]) => ({
+        changes: [...changes, ...records].map(([status, path, to = path]) => ({
           status, path: status === "D" ? "" : to, oldPath: status === "A" ? "" : path, oldBlob: status === "A" ? "" : blobOf(tree.get(path)), newBlob: status === "D" ? "" : blobOf(next.get(to)),
         })),
       });

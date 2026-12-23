@@ -4,7 +4,7 @@ const { same, rank, assigneesOf } = require("./ui");
 
 const LISTS = new Set(["labels", "blockedBy", "related", "links", "mentions", "editors"]);
 
-const storedLinks = (task, shown) => [...new Set(shown.flatMap(path => (Object.hasOwn(task?.movedLinks || {}, path) ? task.movedLinks[path] : [path])))];
+const storedLinks = (task, shown) => require("../../orbit-core/collab/page-links").storedLinks(shown, task?.movedLinks);
 const asStored = (task, values) => (Array.isArray(values?.links) ? { ...values, links: storedLinks(task, values.links) } : values);
 
 function shownValue(task, field) {
@@ -27,11 +27,16 @@ function changedSince(task, { shown = {}, set = {} }) {
   });
 }
 
+function linksWith(task, gone, added) {
+  const left = (task?.values?.links || []).filter(shown => !storedLinks(task, [shown]).every(path => gone.includes(path)));
+  return storedLinks(task, [...left, ...added]).filter(path => added.includes(path) || !gone.includes(path));
+}
+
 function patchOf(task, { set = {}, add = {}, remove = {}, conflicts = {} }) {
   const wanted = { ...set };
   for (const field of new Set([...Object.keys(add), ...Object.keys(remove)])) {
-    const gone = remove[field] || [];
-    wanted[field] = [...new Set([...shownValue(task, field).filter(item => !gone.includes(item)), ...(add[field] || [])])];
+    const gone = remove[field] || [], added = add[field] || [];
+    wanted[field] = field === "links" ? linksWith(task, gone, added) : [...new Set([...shownValue(task, field).filter(item => !gone.includes(item)), ...added])];
   }
   return Object.fromEntries(Object.entries(wanted).filter(([field, value]) => Object.hasOwn(conflicts, field) || !sameField(field, shownValue(task, field), value)));
 }
