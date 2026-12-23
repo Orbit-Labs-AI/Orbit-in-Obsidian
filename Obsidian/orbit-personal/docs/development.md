@@ -1,79 +1,133 @@
 # Orbit in Obsidian Personal: development
 
-How Orbit in Obsidian Personal is built, changed, checked and released. The user guide is the [README](../README.md); [design.md](design.md) holds what the product is and the rules its code follows; the repository's [release workflow](../../../docs/releases.md) holds the version and publication rules.
+English | [简体中文](development.zh-CN.md)
+
+How Orbit in Obsidian Personal is changed, built, checked and released. The [README](../README.md) is the guide for the person who uses it, the [design](design.md) holds the rules of the product and its files, and the repository's [release workflow](../../../docs/releases.md) holds the rules for versions and publication.
+
+You need Node.js 22.19 or newer. There are no npm dependencies, and the tests need no network.
 
 ## The source tree
 
-Since 0.0.6, Orbit in Obsidian Personal, Orbit in Obsidian Team and standalone local offline mode share one single-source implementation in `../orbit-core/` for runtime capabilities, UI kit/widgets/charts/windowed lists, the statistics dashboard (`stats/stats-view.js`, `stats/stats-widgets.js`, `stats/stats.js`), the task-graph DAG engine (`tasks/task-graph.js`), the Split Explorer core and stylesheet (`split-explorer/*.js`, `styles/split-explorer.css`), locales and deterministic bundling. Do not duplicate or shadow those modules inside `core/` or `plugins/*/src/`; keep shared feature and performance upgrades in `Obsidian/orbit-core/` and sync `Obsidian/orbit-core/` across release branches with `npm run sync:core` (`node ../../scripts/sync-orbit-core.mjs --from orbit-collab`).
-
 | Part | Holds |
 | --- | --- |
-| `../orbit-core/` | Single-source shared foundation across `collab`, `personal` and `standalone` modes: capabilities, UI kit/widgets/charts, Markdown/frontmatter, statistics engine and dashboard (`stats/`), task DAG (`tasks/task-graph.js`), Split Explorer core (`split-explorer/`), shared styles (`styles/`), i18n/locales and deterministic bundler (`build/`) |
-| `core/` | Personal-only modules: the store's places (`store-layout.js`), Personal constants (`constants.js`), the task-list parser (`personal-tasks.js`, one pass over the text however many tasks it holds), review states (`review-state.js`), safe Markdown (`safe-markdown.js`), and the thin adapter `task-graph.js` |
-| `plugins/orbit-personal/` | The record service: `src/plugin.js`, structured Task DB (`workspace.js`), Choice Log (`choice-service.js`), Document Lifecycle & Attachment Auto-Registry (`lifecycle-service.js`), `reminders.js`, `review.js`, comments & history, `manifest.json`, `styles.css` |
-| `plugins/orbit-board/` | Orbit Board (`src/plugin.js`, `tasks-panel.js` with inline detail pane, `choices-panel.js`, `whiteboard-panel.js`, `reviews-panel.js`, `comments-panel.js`, modals and options) |
-| `plugins/orbit-notify/` | Orbit Notify: `src/change-log.js` (async buffered activity log), `src/change-stats.js` (async per-day word/change collector), `src/stats-data.js`, `src/stats-own.js`, `registerProvider` inbox sections, and thin re-exports pointing to `orbit-core/stats/` |
-| `plugins/orbit-split-explorer/` | Orbit Split View: thin Personal adapter (`src/{plugin,personal-suite,personal-reviews,personal-strings}.js`) extending `SplitExplorerCorePlugin` from `orbit-core/split-explorer/` |
-| `plugins/orbit-diagrams/` | Orbit Diagrams: offline Pele + Obsidian Mermaid renderer (zero UI Kit CSS) |
-| `plugins/orbit-pdf/` | Orbit PDF: standalone PDF export (`src/plugin.js`, `print-document.js`, `stylesheets.js`, `fonts.js`, `outline.js`, `preview.js`, `dialog.js`, `options.js`, `model.js`) working with or without `orbit-personal` enabled |
-| `plugins/orbit-projects/` | Optional (`--with-network`) Personal Projects workspace (`Orbit/projects.json`, GitHub Issue/PR status & inline diffs, sanitized `Orbit/data/publications/`, Notify provider) |
-| `plugins/orbit-tweet-card/` | Optional (`--with-network`) Orbit Cards (cached link cards with Fake-IP `198.18.0.0/15` refusal and zero UI Kit CSS) |
-| `agent.mjs` | The request bridge that agents run outside Obsidian |
-| `install.mjs` | The installer |
-| `suite.json`, `package.json` | The version and date; every plugin's `manifest.json` carries the same version |
+| `core/` | What several plugins share: the places of the store (`store-layout.js`), states and priorities of tasks (`constants.js`), the reader of the old task list (`personal-tasks.js`), the graph of tasks (`task-graph.js`), the states of choices and reviews (`choice-state.js`, `review-state.js`), the order of properties (`property-order.js`), notes that Obsidian's index does not know yet (`unread-notes.js`), safe Markdown (`safe-markdown.js`), and short ways into the shared core (`excerpt.js`, `reveal.js`) |
+| `plugins/orbit-personal/src/` | The record service. `plugin.js` starts it and takes the requests; `store-start.js` and `store-pages.js` make the store; `settings-tab.js`, `guide.js`, `maintenance.js`, `ui.js` and `catalog.js` hold its interface |
+| – tasks | `workspace.js` with `device-lines.js`, `checkbox-lines.js`, `history-store.js`, `board-layout.js` and `canvas.js` |
+| – choices, reviews, reminders | `choice-service.js`, `review.js`, `reminders.js` |
+| – archive and attachments | `lifecycle-service.js` |
+| – properties | `property-plan.js`, `property-service.js`, `property-dialog.js`, `properties.js` |
+| – comments | `comment-store.js`, `comment-service.js`, `comment-interface.js` |
+| – history of a note | `history-source.js`, `history-git.js`, `history-sync.js`, `history-recovery.js`, `history-cache.js` |
+| `plugins/orbit-board/src/` | `plugin.js`, the lists and lanes (`tasks-panel.js`), the details and the tabs for choices, reviews and comments (`detail-pane.js`, `pane-form.js`), the whiteboard (`whiteboard-panel.js`), `view-options.js`, `ui.js`, `catalog.js` |
+| `plugins/orbit-notify/src/` | `plugin.js`, the panel (`view.js`, `notify-sections.js`, `todos.js`), My activity (`activity-view.js`, `activity-rows.js`), the change log and the counting of words (`change-log.js`), the statistics (`stats-data.js`, `stats-own.js`, `stats-view.js`, `stats-widgets.js`), files of the device (`device-file.js`), `catalog.js`, and `native-notification.js`, which the build writes |
+| `plugins/orbit-split-explorer/src/` | The adapter over `../orbit-core/split-explorer/`: `plugin.js`, `personal-suite.js`, `personal-reviews.js`, `personal-strings.js` |
+| `plugins/orbit-diagrams/src/` | `plugin.js`, `heatmap.js`, `folder-map.js` |
+| `plugins/orbit-pdf/src/` | `plugin.js`, `dialog.js`, `preview.js`, `print-document.js`, `cjk-text.js`, `catalog.js` |
+| `plugins/orbit-projects/src/` | `plugin.js`, `view.js`, `github.js`, `auth.js`, `bindings.js`, `publish.js`, `publish-run.js`, `catalog.js` |
+| `plugins/orbit-tweet-card/src/` | `plugin.js`, `links.js`, `fetch.js`, `policy.js`, `render.js`, `store.js` |
+| `agent.mjs`, `install.mjs`, `build.mjs` | The bridge for agents, the installer, the build |
+| `suite.json`, `package.json` | The version and its date; every plugin's `manifest.json` carries the same version |
+| `test/`, `e2e/` | The tests, and the scenarios that run in Obsidian |
+| `../orbit-core/` | What both editions share: runtime, storage, Markdown, the UI kit and its styles, statistics, comments, Split View's core, locales, the bundler |
+| `../orbit-testkit/` | The parts that tests are made of |
 
 A module that only one plugin uses lives in that plugin's `src/`. Modules reach each other with relative `require` calls.
 
+`../orbit-core/` and `../orbit-testkit/` come from the branch `orbit-collab` and are never edited here. `npm run sync:core` takes them over. `node ../../scripts/sync-orbit-core.mjs --from orbit-collab --check` says whether they are the same.
+
 ## The build
 
-`node build.mjs` bundles each plugin (one file of modules keyed by path) and writes `dist/<plugin id>/` with `main.js`, `manifest.json` and `styles.css`, plus `dist/agent.mjs` and `dist/suite.json`. `dist/` is not committed. The bundler (`../orbit-core/build/bundler.mjs`) strips the comments of every bundled module and escapes its text to ASCII after proving with acorn that the program is unchanged; `build.mjs` runs itself again with `--expose-internals` (`rerunWithAcorn`) so that Node's own acorn is there. A `.css` file that a core module requires becomes a string module of the bundle; `styles.css` is copied as it is. The plain build also writes `plugins/orbit-notify/src/native-notification.js`, the copy of `Pi/pi-notify/shared/notification.js` with a header line and without comments (`generatedMirrorText`). The build stops when:
+`node build.mjs` bundles each plugin and writes `dist/<plugin id>/` with `main.js`, `manifest.json` and `styles.css`, and beside them `agent.mjs` and `suite.json`. `--out <folder>` writes to another folder. `dist/` is not committed. The bundler removes comments and escapes the text to ASCII, after it has proved that the program is unchanged.
+
+The plain build also writes `plugins/orbit-notify/src/native-notification.js`, a copy of `Pi/pi-notify/shared/notification.js`.
+
+The build stops when:
 
 - a `require` names a file that does not exist, or a bundle does not parse;
-- a plugin's `styles.css` repeats a rule of `../orbit-core/styles/` (the kit is added to each window by `orbit-core/ui/kit-styles.js`, never by a plugin stylesheet);
-- `--check` or `--out` finds the notification copy out of date (run `node build.mjs`);
-- a manifest's `id` differs from its folder, or its `version` from `suite.json`;
-- a bundle contains the text `child_process`, except modules explicitly allowlisted in `PROCESS_MODULES` (`orbit-core/node/git-history.js` in `orbit-personal` for read-only note history, and the `gh` CLI helper in opt-in `orbit-projects`); any other module that names it stops the build;
-- a bundle carries a module of `orbit-core/collab/` or `orbit-core/locales/collab/` that `SHARED_COLLAB_MODULES` does not list for it;
-- a text of the interface holds a word that [design.md](design.md) bans (team, member, assignee, owner, author, mention, permission, decision, vote and their Chinese forms; comment and 评论 are allowed for the comment feature, 讨论 is not), in a call of `t()`, in a catalog of `../orbit-core/locales/` that a bundle carries or in Split View's table of texts.
+- a manifest's `id` is not the name of its folder, or its `version` is not the one in `suite.json`;
+- a stylesheet repeats a rule of the UI kit, or Orbit Diagrams or Orbit Cards carries the kit's stylesheet;
+- a module names `child_process` that `PROCESS_MODULES` does not list;
+- a bundle carries a module of `orbit-core/collab/` or `orbit-core/locales/collab/` that `SHARED_COLLAB_MODULES` does not list;
+- a text of the interface holds a word that the [design](design.md#one-person) bans;
+- `--check` or `--out` finds the notification copy out of date (run `node build.mjs`).
 
-`node build.mjs --check` does all of this in memory. `npm run check` adds a syntax check of every source file. `npm test` runs `npm run check` and `test/*.test.mjs`: besides behavior, the tests check that every bundle is ASCII, carries the kit's tokens once and has a catalog for every key it uses, that no plugin stylesheet holds a kit rule, that every name a module takes from a relative `require` exists, and that no file holds a comment. Performance tests count work (characters scanned, record reads, visits, canvases held), never time.
+`node build.mjs --check` does all of this in memory and writes nothing.
+
+## Tests
+
+| Command | What it does |
+| --- | --- |
+| `npm run check` | Checks the syntax of every source file, then runs `node build.mjs --check` |
+| `npm test` | Runs `npm run check`, then every `test/*.test.mjs` |
+| `node --test test/pdf-*.test.mjs` | Runs a part of the tests |
+
+- A test that needs more than one module loads the real plugin with the [test kit](../../orbit-testkit/README.md): a vault over a disk in memory, a clock that the test moves, windows with a DOM, and a stand-in for Obsidian that starts and stops plugins. The disk can fail at any write, and a second device can work on the same files.
+- The helpers in `test/helpers/` put this together: `personal-host.mjs` starts the record service, `files-device.mjs` the record service with Split View, `cards.mjs` Orbit Cards, and `pdf-app.mjs` Orbit PDF.
+- Some tests hold rules of the code: no comments, every name that a module takes from another one exists, every text has its Chinese, no bundle carries what it must not.
+- A test of speed counts work, such as files read or characters scanned, and never measures time.
+- A repair starts with a test that fails on the old code.
 
 ## Rules for a change
 
-- Read [design.md](design.md) first. It is the contract: one person, no people fields, no `@`, one store folder.
-- A store path is spelled only in `core/store-layout.js`. Add a place there and to the table in design.md before you use it.
-- A device writes only files that carry its own device ID. A file that every device writes (the task list, a note) is changed through Obsidian's own writers.
-- Interface text goes through `t("English text")`, with the Chinese text in a catalog of `../orbit-core/locales/personal/`. Remove a key when its last use goes.
-- No file the plugins write may hold a field that names a person, and no code keeps an identity, not even a fixed one.
-- A change to the store's layout raises `layout` in `core/store-layout.js` and needs a step in `plugins/orbit-personal/src/migrate.js` that moves what the last release wrote.
-- No comments: name things, and turn a rule into a test. Before a commit run `node ../orbit-core/build/comments.mjs --fix Obsidian/orbit-personal` from the repository root (it writes a file only after proving the program unchanged); `test/comment-policy.test.mjs` fails on any comment but a hashbang.
-- Startup and loading follow the shared contracts: `onload` awaits one batch of reads at most; `onOpen` never awaits data; work after layout-ready goes through `startupScheduler(app)`; busy controls go through `runBusy`, loads through `createLoadState` and `loadSurface`. A plugin entry registers the catalogs of the kit modules it carries (`locales/shared/loading` with `loading.js`) and calls `closeOverlays(this)` and `releaseKitStyles(this)` in `onunload`.
+- Read the [design](design.md) first. It is the contract: one person, no names of people, no `@`, one folder for the store.
+- Spell a path of the store only in `core/store-layout.js`, and add a new place to the [table in the design](design.md#places).
+- A device writes only files that carry its own ID. A file that several devices write is read again before the change and replaced in one step. A note is changed through `orbit-core/storage/open-editor.js`, so that unsaved typing stays.
+- A file that cannot be read is not an empty file. Keep what is known, say so, and read it again (`orbit-core/storage/store-retry.js`, `orbit-core/runtime/record-file.js`, `orbit-core/runtime/plugin-data.js`).
+- Write a text of the interface as `t("English text")`, with the Chinese in `../orbit-core/locales/personal/` or in the plugin's `src/catalog.js`. Remove a text when its last use goes.
+- A new request of agents goes into the table in the design and into the README.
+- Write no comments. `node Obsidian/orbit-core/build/comments.mjs --fix Obsidian/orbit-personal`, run from the root of the repository, removes them.
+- Update the documents in the same commit, in English and in Chinese, and the changelog under `## Unreleased`.
 
-## Checking a build in Obsidian
+## End-to-end scenarios
 
-A build is checked in an isolated Obsidian (its own HOME, profile and debug port) on a synthetic vault, never in a person's vault. The host launcher of the Orbit suite for shared vaults (`Obsidian/orbit-collab-core/e2e/host.mjs`) starts and stops such a host; its fixtures and scenarios assume Git and are not used. Orbit in Obsidian Personal's own scenarios are in `e2e/`:
+A build is checked in an Obsidian of its own: its own home folder, profile and debugging port, and vaults made for the run. Never use a real vault.
 
 ```sh
-ORBIT_E2E_PORT_BASE=9700 ORBIT_E2E_TMP=/private/tmp/orbit-e2e-personal node e2e/run.mjs [history] [comments] [guide] [--keep]
+ORBIT_E2E_PORT_BASE=9700 ORBIT_E2E_TMP=/private/tmp/orbit-e2e-personal node e2e/run.mjs history comments
 ```
 
-- `ORBIT_E2E_PORT_BASE` is the first of ten free ports; `ORBIT_E2E_TMP` a folder outside any Git work tree and any vault. Each run builds the plugins into a new environment there, makes its vaults, starts the hosts, and writes `results/results.json` (every check with its evidence), the screenshots and the Obsidian logs into it.
-- `history`: the history page on a vault inside a Git repository (commits, a rename, changes not committed, an ignored and an untracked note), File recovery's snapshots, a stand-in for Obsidian Sync's interface, and a vault without a repository. `comments`: agents' comments through the request channel, Notify's rows, a rename, and two vaults that exchange their comment files. `guide`: the getting started guide on a new vault and on a vault that held Orbit in Obsidian Personal before.
-- The vaults keep deleted files in their own `.trash` (`trashOption: "local"`), never in the system's trash, and start with the guide closed except in `guide`.
-- A host never gets window focus, so Obsidian's `activeWindow` can stay on another window, such as the Settings window, and keys then go to that window: make the main window active before pressing keys in it.
+| Variable | Meaning |
+| --- | --- |
+| `ORBIT_E2E_PORT_BASE` | The first of ten free ports; required |
+| `ORBIT_E2E_TMP` | A folder outside every Git work tree and every vault; required |
+| `ORBIT_PERSONAL_OLD` | The unpacked last release; required by `update` |
+| `ORBIT_E2E_OBSIDIAN_APP` | Obsidian on macOS, if it is not `/Applications/Obsidian.app` |
+| `ORBIT_E2E_OBSIDIAN_BIN` | The program of Obsidian on other systems |
+| `ORBIT_E2E_HOST` | Another `host.mjs` than the one in `../orbit-collab-core/e2e/` |
 
-- The vault must be outside any Git work tree and hold no real notes.
-- Launch once to trust the vault and turn the plugins on, then launch again: only the second launch loads the plugins before the layout is ready, as a real start does.
-- To check an update, install the last release into the fixture, start it once so that it writes its files, then install the new build and start again.
-- The harness replaces the notification class after it attaches. Plugins that loaded before that (every launch after the first) hold the real one, so Orbit Notify can show a real system banner from the test host. Reload Orbit Notify after attaching.
-- Confirm after each run that every process of the test profile exited.
-- Orbit PDF depends on Obsidian's internals, and the isolated Obsidian updates itself to the newest version at its first start, so a run there shows what a new Obsidian changed (1.15.1 asked for a window token). Export with `exportFile()` and check the files; compare the print window with the same note in the app's own note view (computed styles and the position of every block); open the dialog through Obsidian's own **Export to PDF**.
+Without a name, all scenarios run:
+
+| Scenario | What it goes through |
+| --- | --- |
+| `history` | The history page with Git, File recovery and a stand-in for Obsidian Sync, and without any source |
+| `comments` | Comments of agents, their rows in Orbit Notify, a rename, and two vaults that exchange their files |
+| `comment-copy` | Copying a passage and a whole comment |
+| `margin` | The margin, commenting on a selection and on a structure, the sidebar, archived and restored notes |
+| `thread` | Replying, editing, deleting, resolving and reopening in the thread view |
+| `follow` | A comment on a paragraph that was rewritten |
+| `guide` | The guide in a new vault and in a vault that was updated |
+| `properties` | The window for the properties of all notes, Undo, and the request of an agent |
+| `pdf` | Orbit PDF: the look compared with the note, ranges, several notes, the window, a settings file that cannot be read |
+| `update` | The update from the last release with everything it left behind, and a device that stays on that release |
+| `journey-personal-full` | A task, a choice, a comment, an archive and reminders in one run |
+
+- Each run builds the plugins, and writes `results/results.json`, screenshots and the logs of Obsidian into a new folder below `ORBIT_E2E_TMP`. `--keep` keeps the build as well.
+- The scenarios install the six offline plugins. Orbit Projects and Orbit Cards have no scenario.
+- The vaults keep deleted files in their own `.trash`, and start with the guide closed, except in `guide`.
+- A window in the background may not be the active one for Obsidian. Make the main window active before you press keys in it.
+- Obsidian loads plugins before the layout is ready only from the second start on.
+- Orbit PDF depends on parts of Obsidian that are not public. Run `pdf` with every new version of Obsidian.
+- After a run, check that every process of the test profile has ended.
 
 ## Releasing
 
-Orbit in Obsidian Personal is its own tool: branch `orbit-personal`, tag `orbit-personal-v<version>`, a version-release pull request to `main` with a merge commit, as the [release workflow](../../../docs/releases.md) describes. A release raises the last number of the version in `package.json`, `suite.json` and all eight manifests together and dates the changelog sections in both languages.
+Orbit in Obsidian Personal is released from the branch `orbit-personal`, through a pull request to `main`, with the tag `orbit-personal-v<version>`. The [release workflow](../../../docs/releases.md) describes the steps and checks.
 
-The GitHub Release attaches one archive, `orbit-personal-<version>.zip`, built from the tagged commit: `install.mjs`, both READMEs, the license and `dist/` with all eight plugin folders, `agent.mjs` and `suite.json`.
+1. Raise the last number of the version in the ten files that hold it: `package.json`, `suite.json` and the `manifest.json` of the eight plugins. Set the date in `suite.json`.
+2. Write the same version into both READMEs: the current version, the name of the archive and the link to the release.
+3. Date the section of the version in `CHANGELOG.md` and `CHANGELOG.zh-CN.md`.
+4. Run `npm test`, the scenarios, and an update of a vault that the last release wrote.
+5. After the merge, build the archive from the tagged commit:
 
 ```sh
 node build.mjs
@@ -81,3 +135,5 @@ stage="$(mktemp -d)/orbit-personal-<version>"
 mkdir -p "$stage" && cp -R dist install.mjs README.md README.zh-CN.md ../../LICENSE "$stage/"
 (cd "$(dirname "$stage")" && zip -r -X "orbit-personal-<version>.zip" "orbit-personal-<version>")
 ```
+
+The GitHub release carries this one archive: `install.mjs`, both READMEs, the license, and `dist/` with the eight plugins, `agent.mjs` and `suite.json`.

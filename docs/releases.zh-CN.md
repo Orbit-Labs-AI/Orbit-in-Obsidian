@@ -154,7 +154,7 @@ node Obsidian/installer/package-release.mjs --out "$FILES"
 - 安装程序 `install.sh`、`install.ps1`、`Install-Orbit.command` 和 `Install-Orbit.cmd`，以及把它们打包而成的 `orbit-installer-macos-linux.zip` 和 `orbit-installer-windows.zip`。启动时不加选项，正式版本带的安装程序会安装最新的正式版本，开发版带的安装程序会安装它自己那一版。
 - `SHA256SUMS`，记录其他每个文件的校验和。没有它，安装程序会拒绝这次发布。
 
-个人效率版的发布只带一个压缩包，`orbit-personal-<version>.zip`，里面是构建好的插件和它们的安装程序；命令见 `orbit-personal` 上的[开发指南](../Obsidian/orbit-personal/docs/development.md#releasing)（英文）。
+个人效率版的发布只带一个压缩包，`orbit-personal-<version>.zip`，里面是构建好的插件和它们的安装程序；命令见 `orbit-personal` 上的[开发指南](../Obsidian/orbit-personal/docs/development.zh-CN.md#发布)。
 
 ### 作为预发布公开的开发版
 
