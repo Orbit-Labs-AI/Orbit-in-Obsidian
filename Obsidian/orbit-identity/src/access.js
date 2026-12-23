@@ -666,17 +666,18 @@ class AccessModal extends OrbitModal {
     return draft;
   }
   renderEditor(own, members) {
-    const box = this.section(own ? t("Rule for this place") : t("Add a rule for this place")), draft = this.draftOf(own);
+    const box = this.section(own ? t("Rule for this place") : t("Add a rule for this place")), draft = this.draftOf(own), people = this.people = {};
     const mkRow = (field, text) => {
       const r = div(box, "orbit-access-line", undefined, { "data-field": field });
       span(r, "orbit-ui-field-label", text);
       return r;
     };
     const ownersRow = mkRow("rule-owners", t("Owners")), ownersEl = span(ownersRow, "orbit-access-value");
-    this.drawPeople(ownersEl, draft.owners, members);
+    people.showOwners = () => this.drawPeople(ownersEl, draft.owners, members);
+    people.showOwners();
     button(ownersRow, t("Choose"), () => peopleMod().pickMembers(this.app, draft.owners, sel => {
       draft.owners = [...sel];
-      this.drawPeople(ownersEl, draft.owners, members);
+      this.people.showOwners();
     }), { quiet: true, small: true, icon: "user-plus", hook: "choose-owners" });
     const editorsRow = mkRow("rule-editors", t("Editors")), editorsEl = div(editorsRow, "orbit-access-value");
     const mode = () => (draft.editors === undefined ? "inherit" : draft.editors.includes("*") ? "all" : draft.editors.length ? "people" : "owners");
@@ -691,8 +692,7 @@ class AccessModal extends OrbitModal {
         else {
           peopleMod().pickMembers(this.app, (draft.editors || []).filter(l => l !== "*"), sel => {
             draft.editors = [...sel];
-            modes.set(mode());
-            showPeople();
+            this.people.showEditors();
           });
           modes.set(mode());
           return;
@@ -701,6 +701,7 @@ class AccessModal extends OrbitModal {
       },
     });
     this.ends.push({ disconnect: () => modes.destroy?.() });
+    people.showEditors = () => { modes.set(mode()); showPeople(); };
     showPeople();
     const duty = mkRow("rule-duty", t("Duty")).createEl("input", { cls: "orbit-access-duty", attr: { type: "text", maxlength: "200", placeholder: t("What the owners are responsible for here") } });
     duty.value = draft.duty;

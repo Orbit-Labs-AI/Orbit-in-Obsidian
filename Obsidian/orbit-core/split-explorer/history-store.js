@@ -268,7 +268,7 @@ class HistoryStore {
       .pop()?.path
       ?? historyFile({ time: new Date().toISOString(), device: this.source.deviceId }, this.source.historyStore, this.source.historyPlace());
     if (named.length) await this.appendHistory(newest, named.map((e) => JSON.stringify(e)));
-    for (const f of old) await adapter.remove(f.path);
+    for (const f of old) await this.source.removeHistory(f.path);
     this.forgetHistory();
     this.source.report('info', 'history.pruned', undefined, { files: old.length, snapshots: named.length });
   }

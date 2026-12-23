@@ -6,6 +6,7 @@ const { LEGACY_ROOT, rootOf, markerPath, storePath, placeOf, migratedPath, month
 const { generatedPage, prose } = require("./store-pages");
 const { assertPhysicalPath, statMtimeMs } = require("../orbit-core/storage/vault-paths");
 const { isAbsent } = require("../orbit-core/storage/absent");
+const { removeRecord } = require("../orbit-core/collab/store-removals");
 const { rewriteNote } = require("../orbit-core/storage/open-editor");
 
 const PDEV = new Set(["accounts", "devices", "anchors"]);
@@ -82,7 +83,7 @@ async function vaultOp(app, fr, to = "") {
   const f = !to || /\.(?:md|canvas|base)$/i.test(fr) ? app.vault.getAbstractFileByPath(fr) : null, fm = app.fileManager;
   const isFile = f && !Array.isArray(f.children);
   if (to) await (isFile && typeof fm?.renameFile === "function" ? fm.renameFile(f, to) : ad.rename(fr, to));
-  else await (isFile && typeof fm?.trashFile === "function" ? fm.trashFile(f) : ad.remove(fr));
+  else await removeRecord(app, fr, () => (isFile && typeof fm?.trashFile === "function" ? fm.trashFile(f) : ad.remove(fr)));
 }
 
 async function removeEmptyFolder(ad, folder) {
