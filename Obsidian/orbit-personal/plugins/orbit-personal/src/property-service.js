@@ -4,10 +4,9 @@ const { TFile, parseYaml } = require("obsidian");
 const { rewriteNote } = require("../../../../orbit-core/storage/open-editor");
 const { archivedPath, hiddenPath, within, atomicWriteFile } = require("../../../../orbit-core/storage/vault-paths");
 const { t } = require("../../../../orbit-core/runtime/i18n");
-const { ORDER } = require("../../../core/property-order");
 const { inStore } = require("../../../core/store-layout");
 const { ensureFolder } = require("./store-start");
-const { MODEL, PAGE_TYPES, REFUSALS, planProperties, restoreProperties, tidy, tagKey, saidBy } = require("./property-plan");
+const { MODEL, PAGE_TYPES, REFUSALS, inUse, planProperties, restoreProperties, tidy, tagKey, saidBy } = require("./property-plan");
 
 const PAUSE_EVERY = 20, EXAMPLES = 3, NAMES_MAX = 500, RUNS_MAX = 50;
 const TEXT_TAG = /(?<![^\s"'`(,:!-])#([^\s#\u2000-\u206F\u2E00-\u2E7F'!"$%&()*+,.:;<=>?@^`{|}~[\]\\]+)/gu;
@@ -104,7 +103,7 @@ class PropertyService {
 
   assertChoices({ removeTags, removeFields }) {
     if ((removeTags !== undefined && !isNames(removeTags)) || (removeFields !== undefined && !isNames(removeFields))) throw new Error(t("removeTags and removeFields are lists of names."));
-    const used = (removeFields || []).find(name => ORDER.includes(name));
+    const used = (removeFields || []).find(inUse);
     if (used) throw new Error(t("Orbit or Obsidian uses the property {name}, so it stays.", { name: used }));
   }
   chosenValues(set = {}) {

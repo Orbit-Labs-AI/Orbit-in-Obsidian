@@ -19,6 +19,7 @@ const OTHER_NAMES = Object.freeze({
 });
 const FIELD_OF = new Map([...DATES, ...LISTS].flatMap(field => [field, ...(OTHER_NAMES[field] || [])].map(name => [name.toLowerCase(), field])));
 const fieldOf = name => FIELD_OF.get(name.toLowerCase()) || (ORDER.includes(name) ? name : "");
+const inUse = name => ORDER.includes(name) || /^orbit_/i.test(name);
 const KIND_TAGS = Object.freeze([
   { tag: "orbit/log", type: "Log", same: ["Log", "Changelog"] },
   { tag: "orbit/agent", type: "Research", same: ["Research", "Summary"] },
@@ -208,7 +209,7 @@ function planProperties(text, { tags: dropped = new Set(), fields: unwanted = ne
     lines.push(...written);
   }
   for (const entry of others) {
-    if (unwanted.has(entry.name)) changes.push({ what: "removed", field: entry.name });
+    if (unwanted.has(entry.name) && !inUse(entry.name)) changes.push({ what: "removed", field: entry.name });
     else { lines.push(...entry.lines); untouched.push(entry.name); }
   }
   const now = valuesOf(lines.join("\n"), readYaml);
@@ -223,7 +224,7 @@ function planProperties(text, { tags: dropped = new Set(), fields: unwanted = ne
 }
 const facts = (fields, others, tags, kept) => ({
   tags, kept, types: fields.get("Types")?.value || [], agents: fields.get("Agent")?.value || [],
-  others: others.map(entry => ({ name: entry.name, value: entry.rest || entry.lines.slice(1).map(line => line.trim().replace(/^-\s*/, "")).filter(Boolean).join(", ") })),
+  others: others.filter(entry => !inUse(entry.name)).map(entry => ({ name: entry.name, value: entry.rest || entry.lines.slice(1).map(line => line.trim().replace(/^-\s*/, "")).filter(Boolean).join(", ") })),
 });
 function restoreProperties(text, { before, after }) {
   const source = String(text ?? ""), page = splitFrontmatter(source, null), now = page.hasFrontmatter ? page.prefix : source.startsWith("\uFEFF") ? "\uFEFF" : "";
@@ -257,4 +258,4 @@ function saidBy(tag, { path, types = [], agents = [] }) {
   return says(title, tag) || says(parts.join("/"), tag) || [...types, ...agents].some(value => says(value, tag));
 }
 
-module.exports = { MODEL, PAGE_TYPES, REFUSALS, FIELD_OF, planProperties, restoreProperties, tidy, tagKey, saidBy };
+module.exports = { MODEL, PAGE_TYPES, REFUSALS, FIELD_OF, inUse, planProperties, restoreProperties, tidy, tagKey, saidBy };

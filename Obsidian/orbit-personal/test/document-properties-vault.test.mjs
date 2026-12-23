@@ -138,8 +138,11 @@ describe("the properties of one note", () => {
   });
 
   it("are never removed when Orbit or Obsidian uses them, and a file that is no note is refused", async () => {
-    const { service } = harness();
-    await assert.rejects(service.normalizeAll({ removeFields: ["orbit_review"] }), /uses the property orbit_review/);
+    const { app, service } = harness(), task = note(["orbit_kind: document-task", "orbit_status: doing", "orbit_due: 2026-12-30", "rating: 5"]);
+    app.put("Tasks/Report.md", task);
+    assert.deepEqual((await service.normalizeAll({ folder: "Tasks" })).fields.map(use => use.field).filter(name => name !== "agent" && name !== "version"), ["rating"], "nobody is asked whether a task's properties shall go");
+    assert.equal((await service.normalize("Tasks/Report.md")).changed, false);
+    for (const name of ["orbit_review", "orbit_status", "orbit_due"]) await assert.rejects(service.normalizeAll({ removeFields: [name] }), new RegExp(`uses the property ${name}`));
     await assert.rejects(service.normalize("Orbit/README.md"), /stay as they are|keeps the properties/);
   });
 });
