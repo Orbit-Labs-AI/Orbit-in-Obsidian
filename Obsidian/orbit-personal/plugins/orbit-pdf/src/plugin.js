@@ -3,6 +3,7 @@ const obs = require("obsidian");
 const { Plugin, PluginSettingTab, Setting, Notice, MarkdownView, TFile, TFolder, debounce } = obs;
 const fs = require("fs"), path = require("path");
 const { t, configureI18n, registerCatalogs } = require("../../../../orbit-core/runtime/i18n");
+const { readPluginData, savePluginData, SETTINGS_NOT_SAVED } = require("../../../../orbit-core/runtime/plugin-data");
 const { releaseKitStyles } = require("../../../../orbit-core/ui/kit-styles");
 const { closeOverlays } = require("../../../../orbit-core/ui/floating");
 const P = require("./print-document");
@@ -15,6 +16,7 @@ registerCatalogs([
 
 const cleanName = s => `${s}`.replace(/[\\/:*?"<>|]/g, " ").trim() || "export";
 const titleOf = (fsList, title) => title || (fsList.length === 1 ? fsList[0].basename : t("{n} notes", { n: fsList.length }));
+const settingsFrom = data => Object.fromEntries(Object.entries(P.DEFAULT_SETTINGS).map(([k, v]) => [k, typeof data?.[k] === typeof v ? data[k] : v]));
 const resolveLang = app => {
   for (const id of ["orbit-personal", "orbit-identity"]) {
     const v = app?.plugins?.plugins?.[id]?.settings?.language;
@@ -81,8 +83,10 @@ module.exports = class OrbitPdfPlugin extends Plugin {
       this.ribbonEl.setAttribute?.("aria-label", tip);
       obs.setTooltip?.(this.ribbonEl, tip);
       }
-    if (this.settingTab && (this.settingTab.containerEl?.isConnected || this.app?.setting?.activeTab === this.settingTab)) this.settingTab.display();
+    this.redrawSettings();
   }
+
+  redrawSettings() { if (this.settingTab && (this.settingTab.containerEl?.isConnected || this.app?.setting?.activeTab === this.settingTab)) this.settingTab.display(); }
 
   patchBuiltinExport() {
     const pr = MarkdownView.prototype, orig = pr.printToPdf, p = this;
@@ -164,13 +168,13 @@ module.exports = class OrbitPdfPlugin extends Plugin {
   async rememberSettings(s, dir) {
     if (s) for (const k in P.DEFAULT_SETTINGS) if (!P.PLUGIN_KEYS.includes(k) && s[k] !== undefined) this.settings[k] = s[k];
     if (dir) this.settings.lastDir = dir;
-    await this.saveSettings();
+    if (!this.settingsUnreadable) await this.saveSettings();
   }
 
   async loadSettings() {
-    const st = await this.loadData(), s = this.settings = { ...P.DEFAULT_SETTINGS, ...st };
-    for (const k in s) if (!(k in P.DEFAULT_SETTINGS)) delete s[k];
-    if (st) return;
+    const { state, data } = await readPluginData(this), s = this.settings = settingsFrom(data);
+    this.settingsUnreadable = state === "unreadable";
+    if (state !== "missing") return;
     try {
       const b = this.app.vault.getConfig("pdfExportSettings"); if (!b || typeof b !== "object") return;
       if (P.PAPER[b.pageSize]) s.pageSize = b.pageSize;
@@ -181,7 +185,22 @@ module.exports = class OrbitPdfPlugin extends Plugin {
     } catch {}
   }
 
-  saveSettings() { return this.saveData(this.settings); }
+  async saveSettings() {
+    try {
+      if (await savePluginData(this, this.settings) === "changed") return await this.onExternalSettingsChange();
+      this.settingsUnreadable = false;
+    } catch (e) { new Notice(t(e?.code === SETTINGS_NOT_SAVED ? e.message : "The settings were not saved: the settings file could not be written.")); }
+  }
+
+  async onExternalSettingsChange() {
+    const { state, data } = await readPluginData(this);
+    if (this.unloaded) return;
+    this.settingsUnreadable = state === "unreadable";
+    if (state !== "ok") return;
+    this.settings = settingsFrom(data);
+    this.redrawSettings();
+  }
+
   onunload() {
     this.unloaded = true;
     this.cssCache?.clear();
