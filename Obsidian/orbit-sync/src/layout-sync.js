@@ -333,7 +333,9 @@ class LayoutSync {
     const current = () => !this.stopped && account === this.config?.login && !this.syncPaused() && !this.captureWait();
     if (!account || !current()) return this.tabsSaving && this.tabsSaving.then(() => this.state?.flush());
     return this.accountState().then(async state => {
-      if (current() && await this.saveTabs(state)) return state.flush();
+      if (!current()) return;
+      await this.saveTabs(state);
+      return state.flush();
     }).catch(e => this.report("sync.tabs-save-failed", e));
   }
   deferCapture(wait) {
