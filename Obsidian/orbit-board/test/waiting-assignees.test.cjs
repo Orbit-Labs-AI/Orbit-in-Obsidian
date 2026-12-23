@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { settle, tasksFixture } = require("./helpers/tasks-fixture.cjs");
+const { tasksFixture } = require("./helpers/tasks-fixture.cjs");
 
 const PLAN = "Notes/Plan.md", SENTENCE = /Assigned by an earlier owner, and may edit again once the owner confirms/;
 
@@ -23,9 +23,9 @@ async function board(t, actor = "alice") {
   f.bumpRevision(state => { state.tasks = [record("page", "mention", "document", { ownMentions: ["alice"] }), record("work", "document-task", "document"), record("todo", "todo", "list")]; });
   const show = async (tab, member) => {
     f.view.selectTab(tab, member);
-    await settle(f);
+    await f.settle();
     for (const node of f.view.board.querySelectorAll('.orbit-ui-group-toggle[aria-expanded="false"]')) node.click();
-    f.flushRaf();
+    await f.settle();
   };
   const avatars = () => [...f.view.board.querySelectorAll(".orbit-person")].filter(node => node.dataset.login === "alice");
   return { ...f, show, avatars };
@@ -48,7 +48,7 @@ test("the details of such a page name who waits, and that the owner has to confi
   const dialog = new f.taskModalsModule.TaskDetailModal(f.plugin, "work");
   dialog.open();
   t.after(() => dialog.close());
-  await settle(f);
+  await f.settle();
   assert.match(dialog.side.textContent, SENTENCE);
   assert.ok(dialog.side.querySelector(".orbit-board-person.is-waiting"));
 });

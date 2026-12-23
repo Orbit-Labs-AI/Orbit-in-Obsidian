@@ -45,7 +45,7 @@ function setup({ actor = "maint", device = "dev-a", admins = ["maint"], devices 
   const posted = [], local = new Map(), issues = [];
   const app = {
     vault: { adapter, configDir: ".obsidian", getRoot: () => ({ children: children("") }), cachedRead: async file => store.get(file.path) },
-    metadataCache: { resolvedLinks: {} },
+    metadataCache: { resolvedLinks: {}, isCacheClean: () => true },
     workspace: { on: () => ({}), offref: () => {}, trigger: () => {} },
     loadLocalStorage: key => local.get(key) ?? null, saveLocalStorage: (key, value) => local.set(key, value),
     plugins: { plugins: { "orbit-notify": { api: { postNotice: async notice => { posted.push({ ...notice, from: "member" }); return { notice: { id: "n" + posted.length } }; },

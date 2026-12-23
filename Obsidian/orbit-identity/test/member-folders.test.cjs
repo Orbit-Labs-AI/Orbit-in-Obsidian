@@ -229,6 +229,23 @@ test("renames stop for link configuration, unsaved editors, exclusions and prote
   assert.deepEqual(f.renames, []);
 });
 
+test("a folder is not renamed before Obsidian has read the links of every note", async t => {
+  const f = await open(t, { [LINK]: "Original" }), old = await f.ensure("alice");
+  let read = false;
+  const index = f.app.metadataCache = Object.assign(Object.create(f.metadataCache), { isCacheClean: () => read, onCleanCache() {} });
+  const { map } = await f.folders.readMap("alice", "alice"), rename = () => f.until(f.folders.renamePreflight("alice", old.memberFolder, memberOf("New"), map, "member"));
+  await assert.rejects(rename(), /link index is unavailable/);
+  index.onCleanCache = work => {
+    index.resolvedLinks[LINK] = { [old.boardPath]: 1 };
+    f.disk.outside.write(LINK, "---\norbit_author: bob\norbit_permission: owner\n---\n" + linkTo(old.boardPath));
+    read = true;
+    work();
+  };
+  await assert.rejects(rename(), /permission/, "a note that was read during the wait counts");
+  f.app.metadataCache = f.metadataCache;
+  assert.deepEqual(f.renames, []);
+});
+
 test("a folder rename stops for a linking note that is restricted in the shared records, and says so while those are loading", async t => {
   const f = await open(t, { [LINK]: "---\nOwner: bob\n---\n" }), old = await f.ensure("alice");
   await f.vault.modify(f.fileAt(LINK), "---\nOwner: bob\n---\n" + linkTo(old.boardPath));

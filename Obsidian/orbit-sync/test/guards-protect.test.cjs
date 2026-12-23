@@ -133,8 +133,7 @@ for (const file of [INDEX, "公开/.gitattributes"]) {
     s.write(s.bob, file, "# first draft\n");
     let saved = false;
     const write = () => { s.write(s.bob, file, latest); saved = true; };
-    const checkout = engine.checkoutHead.bind(engine), replace = engine.replaceText.bind(engine);
-    engine.checkoutHead = (paths, options) => { if (paths.includes(file)) write(); return checkout(paths, options); };
+    const replace = engine.replaceText.bind(engine);
     engine.replaceText = (p, ...rest) => { if (p === file) write(); return replace(p, ...rest); };
     await engine.cycle("manual");
     assert.ok(saved);
@@ -351,6 +350,20 @@ test("A new file in a protected folder moves to kept/ and never reaches the inde
     assert.deepEqual(run.reports.map(report => [report.moved, report.topLevel]), [[["Memory/Log/2026-11.md"], ["Agent/notes.md"]]]);
   } finally {
     s.cleanup();
+  }
+});
+
+test("A new file in a protected folder is told apart from one that is restored also where plain file numbers are rounded or missing", async t => {
+  for (const ino of [2 ** 60, 0]) {
+    const s = scratch(), fresh = "Memory/Log/mine.md";
+    t.after(s.cleanup);
+    const rounded = op => async (file, options) => { const st = await fs.promises[op](file, options); return options?.bigint ? (ino ? st : Object.assign(st, { ino: 0n })) : Object.assign(st, { ino }); };
+    const { engine } = protectedEngine(s, { fsApi: { ...fs.promises, stat: rounded("stat"), lstat: rounded("lstat") } });
+    s.write(s.bob, INDEX, "# mine\n");
+    s.write(s.bob, fresh, "a draft\n");
+    await engine.cycle("manual");
+    assert.equal(s.read(s.bob, fresh), null, `number ${ino}`);
+    assert.deepEqual(s.keptCopies(fresh).map(copy => copy.text), ["a draft\n"]);
   }
 });
 

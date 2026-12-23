@@ -79,7 +79,7 @@ Source: `Obsidian/orbit-collab-core/` (`lifecycle-service.js`, `lifecycle-steps.
 2. Unless somebody chooses otherwise, everything is archived, also when the page is deleted. What depends on a kept item is kept too.
 3. A kept item stays in its lists without a page, and a kept vote stays open. A decision that nobody kept counts as archived while all pages with its block are deleted. A review cannot be kept without its page.
 4. A task or decision that the member may not change stays as it is; the dialog names who may. A decision or thread can be deleted only together with its page, by its owner or an admin.
-5. An attachment stays while a live note or canvas uses it. While Orbit cannot read one of the canvases, every attachment stays.
+5. An attachment stays while a live note or canvas uses it. While Orbit cannot read one of the canvases, or Obsidian has not read the links of every note, every attachment stays; the dialog says why.
 6. A plugin adds its own kind of item with `api.references.register`.
 
 ## Archiving and deleting
@@ -174,7 +174,7 @@ Each line of the action log is one `action`: `registry.update`, `operation.resum
 3. A row follows its file to a new path or a new letter case, unless the size differs or another row has the path. `original_names` keeps the old name.
 4. `related_notes` lists the notes outside the folder that link or embed the file, with a Markdown link or a wikilink.
 5. A row goes only when its file was deleted as an attachment of a page.
-6. The file is written only if it is still what Orbit read. Otherwise the correction is planned again.
+6. The file is written only if it is still what Orbit read. Otherwise the correction is planned again. While Obsidian has not read the links of every note, it waits.
 
 ## Links and labels
 

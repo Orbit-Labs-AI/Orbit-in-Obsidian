@@ -187,6 +187,36 @@ describe("disks of other computers", () => {
     assert.deepEqual(disk.tree(), { "second.md": "a" });
   });
 
+  it("on Windows a file marked read-only can be renamed and deleted but not replaced, as Git for Windows works around it (not checked on Windows)", async () => {
+    const disk = createMemoryDisk({ "a.md": "a", "b.md": "b" }, { platform: "win32" }), { promises } = disk.fs;
+    await promises.chmod(disk.at("a.md"), 0o444);
+    await assert.rejects(promises.rename(disk.at("b.md"), disk.at("a.md")), { code: "EPERM" });
+    await promises.rename(disk.at("a.md"), disk.at("c.md"));
+    await promises.unlink(disk.at("c.md"));
+    assert.deepEqual(disk.tree(), { "b.md": "b" });
+    const mac = createMemoryDisk({ "a.md": "a", "b.md": "b" });
+    mac.fs.chmodSync(mac.at("a.md"), 0o444);
+    await mac.fs.promises.rename(mac.at("b.md"), mac.at("a.md"));
+    assert.deepEqual(mac.tree(), { "a.md": "b" });
+  });
+
+  it("on Windows only stat({ bigint: true }) tells two files apart by their number (Node's documentation; not checked on Windows)", async () => {
+    for (const [platform, sameNumber] of [["win32", true], ["darwin", false]]) {
+      const disk = createMemoryDisk({ "a.md": "a", "b.md": "b" }, { platform }), { promises } = disk.fs, stats = options => Promise.all(["a.md", "b.md"].map(name => promises.stat(disk.at(name), options)));
+      const [a, b] = await stats(), [exactA, exactB] = await stats({ bigint: true });
+      assert.equal(a.ino === b.ino, sameNumber, platform);
+      assert.notEqual(exactA.ino, exactB.ino, platform);
+      assert.deepEqual([typeof exactA.size, typeof exactA.mtimeNs, exactA.isFile(), Number(exactA.size)], ["bigint", "bigint", true, a.size]);
+      await promises.link(disk.at("a.md"), disk.at("second.md"));
+      assert.equal((await promises.stat(disk.at("second.md"), { bigint: true })).ino, exactA.ino, platform);
+    }
+  });
+
+  it("a disk that does not number its files gives every one the number 0", async () => {
+    const disk = createMemoryDisk({ "a.md": "a", "b.md": "b" }, { numbersFiles: false }), { promises } = disk.fs;
+    assert.deepEqual([(await promises.stat(disk.at("a.md"))).ino, (await promises.stat(disk.at("b.md"), { bigint: true })).ino], [0, 0n]);
+  });
+
   it("gives product modules its own platform, path module and fs", () => {
     const disk = createMemoryDisk({}, { platform: "win32" });
     const sandbox = loader.createSandbox({}, { builtins: disk.builtins(), globals: disk.globals() });

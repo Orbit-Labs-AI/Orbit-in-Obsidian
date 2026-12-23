@@ -69,7 +69,7 @@ for (const [early, order] of ORDERS) {
     assert.deepEqual(at.view.undoSteps, [NEW], "only the member's own typing can be undone");
   });
 
-  test(`Reading view takes in a pull before switching to editing, both alone and with another pane open (${order})`, async t => {
+  test(`Reading view takes in a pull before switching to editing, both alone and with another pane open, and nothing of it can be undone afterwards (${order})`, async t => {
     const at = await scene(t, { early, mode: "preview" }), behind = await at.host.show(PAGE, "source");
     const single = await at.host.show(OTHER, "preview"), other = "另一篇，团队已更新。\n";
     at.plugin.app.workspace.activeLeaf = { view: at.view };
@@ -84,6 +84,7 @@ for (const [early, order] of ORDERS) {
     assert.equal(single.getViewData(), other);
     assert.equal(at.team(), NEW);
     assert.equal(at.team(OTHER), other);
+    assert.deepEqual([at.view, single, behind].map(view => view.undoSteps), [[], [], []]);
   });
 
   test(`a pull whose check of the settings fails leaves no open note on its earlier text (${order})`, async t => {
@@ -458,6 +459,24 @@ for (const [name, { unsaved, noticed, composing = false, mode = "source" }] of O
   });
 }
 
+for (const isSaved of [false, true]) {
+  test(`a tab goes along when the team changes only capital letters in the name of its note, and typing goes on in the same place (${isSaved ? "with every word saved" : "with words that are not saved yet"})`, async t => {
+    const capital = "notes/Page.md", at = await scene(t, { queued: true, afterFastForward: host => host.noticedRemoval(PAGE) }), { s, view } = at;
+    view.cursor = OLD.indexOf("第二段") + "第二段".length;
+    view.typeOn("，改名前");
+    if (isSaved) await view.save();
+    s.git(s.maint, "mv", PAGE, capital);
+    at.publish({});
+    await at.pull();
+    view.typeOn("，改名后");
+    await at.commit();
+    const whole = OLD.replace("第二段", "第二段，改名前，改名后");
+    assert.deepEqual(fs.readdirSync(path.join(s.bob, "notes")).filter(name => /^page/i.test(name)), ["Page.md"]);
+    assert.deepEqual([view.file?.path, view.getViewData(), at.team(capital)], [capital, whole, whole]);
+    assert.equal(view.undoSteps.length, 2, "what was typed can still be undone, and nothing else");
+  });
+}
+
 test("a note that a pull deletes stays for the team with the text being typed in it, also when Obsidian has closed its tab before the merge", async t => {
   for (const closed of [false, true]) {
     const at = await scene(t, { afterFastForward: async host => { host.views[0].type(TYPED); if (closed) await host.noticedRemoval(PAGE); } });
@@ -607,4 +626,36 @@ test("what is typed once a pull is over, before Obsidian has noticed that the te
   await wait(30);
   await at.commit(); await at.commit();
   assert.deepEqual([at.team(capital), at.team(PAGE), conflictsOf(at)], [OLD + TYPED, null, []]);
+});
+
+test("what a member saves and types in a note whose old file cannot go yet follows the note through a second new name", async t => {
+  const at = await scene(t, { queued: true }), closes = holdsOpen(at, PAGE), last = "notes/last.md", more = ["第四段。\n", "第五段。\n"];
+  at.publish(LEAVES.renames);
+  await at.pull();
+  at.view.type(TYPED);
+  await at.commit();
+  at.s.git(at.s.maint, "pull", "-q", "--ff-only", "origin", "collab");
+  at.publish({ [MOVED]: null, [last]: at.team(MOVED) });
+  await at.pull();
+  at.view.type(more[0]);
+  await at.commit();
+  closes();
+  whenLanding(at, () => at.view.type(more[1]));
+  at.engine.dirty = true;
+  await at.engine.cycle("change");
+  await notices(at, PAGE);
+  await at.commit(); await at.commit();
+  assert.deepEqual([at.team(last), at.team(MOVED), at.team(PAGE), conflictsOf(at), at.engine.status().state], [OLD + TYPED + more.join(""), null, null, [], "synced"]);
+});
+
+test("what is typed in a canvas card and in a pane of the same note is kept when the last step of the pull that renames it fails", async t => {
+  const at = await scene(t, { queued: true }), card = await at.host.card(PAGE), more = "第四段。\n";
+  lastStepFails(at, LAST_STEPS["Git cannot lock the branch"]);
+  at.publish(LEAVES.renames);
+  whenLanding(at, () => card.type(TYPED));
+  await at.engine.cycle("timer");
+  at.view.type(more);
+  await notices(at, PAGE);
+  await at.commit(); await at.commit();
+  isKept(at, "renames", OLD + TYPED + more);
 });

@@ -48,6 +48,7 @@ const ref = v => (typeof v === "string" ? v : v?.kind && v.id ? keyOf(v.kind, v.
 const uniq = (l, fn) => [...new Set(A(l).map(fn).filter(Boolean))];
 const pointersOf = n => (n.home?.subject ? [n.home.key, ...n.refs] : n.refs);
 const attUsers = (g, k, live) => [...(g.usersOf.get(k) || [])].filter(live).length;
+const mayMissUses = known => Boolean(known.unchecked?.length || known.linksUnread);
 const allow = (n, c) => (c === "keep" ? n.may.keep || n.may.rescue : c === "delete" ? n.may.delete : n.may.archive);
 const isLocked = (n, reason) => !n.may.archive && reason !== "home" && reason !== "owner";
 
@@ -175,7 +176,7 @@ function plan(g, { action = "archive", paths = [], choices = new Map(), facts = 
     if (!ub) continue;
     const users = [...(g.usersOf.get(k) || [])].filter(u => rem.has(u)).map(dp);
     if (ua) attachments.shared.push({ key: k, path: n.path, before: ub, after: ua, users });
-    else if (g.unchecked?.length) attachments.unchecked = g.unchecked;
+    else if (mayMissUses(g)) Object.assign(attachments, { unchecked: g.unchecked, linksUnread: g.linksUnread });
     else {
       const v = exp.get("attachment:" + k), no = refused(n.path);
       const choice = no || v === "keep" ? "keep" : v === "archive" || (v === "delete" && action === "delete") ? v : "archive";
@@ -187,7 +188,7 @@ function plan(g, { action = "archive", paths = [], choices = new Map(), facts = 
   for (const a of attachments.collected) { counts.attachments.items++; counts.attachments[a.choice]++; }
   return {
     action, documents: [...rem].map(k => g.docs.get(k)).filter(Boolean).map(({ path, state }) => ({ path, state })),
-    items, shared, attachments, links, counts, affected: items.length > 0 || Boolean(attachments.unchecked) || attachments.collected.some(a => !a.locked),
+    items, shared, attachments, links, counts, affected: items.length > 0 || mayMissUses(attachments) || attachments.collected.some(a => !a.locked),
   };
 }
 
@@ -247,7 +248,7 @@ function scan(g, { facts = {} } = {}) {
       out.push({ type: "leak", key: k, kind: n.kind, id: n.id, reason: r, written: n.written, owner: n.owner || n.incharge });
     }
   }
-  if (!g.unchecked?.length) for (const d of g.docs.values()) if (d.attachment && d.state === "live" && !d.managed && !attUsers(g, d.key, st.docLive)) {
+  if (!mayMissUses(g)) for (const d of g.docs.values()) if (d.attachment && d.state === "live" && !d.managed && !attUsers(g, d.key, st.docLive)) {
     out.push({ type: "orphan-attachment", path: d.path, users: [...(g.usersOf.get(d.key) || [])].map(u => g.docs.get(u)?.path || u) });
   }
   return out;
@@ -422,12 +423,12 @@ function graphOf(c, reg) {
     note(e.to, { attachment: e.attachment === true });
     (e.attachment ? uses : links).push({ from: e.from, to: e.to });
   }
-  return { ...buildGraph({ documents: [...docs.values()], records, links, uses }), unchecked: A(c.unchecked), canvasChange: c.canvasChange };
+  return { ...buildGraph({ documents: [...docs.values()], records, links, uses }), unchecked: A(c.unchecked), linksUnread: c.linksUnread === true, canvasChange: c.canvasChange };
 }
 
 const _ = { T, O, A, nfc, low, norm, base, dir, stem, sub, err, isMd, isDir, cmp, iso, byIso, safe, push, add, cut, day: todayIso, KIND };
 
 module.exports = {
-  CATEGORIES, keyOf, pathKey, buildGraph, evaluate, isLocked, plan, scan, pointersOf,
+  CATEGORIES, keyOf, pathKey, buildGraph, evaluate, isLocked, plan, scan, pointersOf, mayMissUses,
   createRegistry, builtInProviders, validProvider, graphOf, _,
 };

@@ -374,6 +374,29 @@ describe("git-history HEAD watcher", () => {
     });
   });
 
+  it("hears of a commit on a branch in a folder at once, without a timed look", async () => {
+    const { execFileSync } = await import("node:child_process");
+    const root = await mkdtemp(path.join(os.tmpdir(), "orbit-git-nested-"));
+    const git = (...args) => execFileSync("git", ["-C", root, "-c", "user.name=Alice", "-c", "user.email=1+alice@users.noreply.github.com", ...args], { encoding: "utf8" }).trim();
+    let stop = () => {};
+    try {
+      git("init", "-q", "-b", "team/notes/alice");
+      git("commit", "-q", "--allow-empty", "-m", "one");
+      const told = [], timers = { now: () => performance.now(), clearTimeout, setTimeout: (work, ms) => (ms < history.HEAD_POLL_ACTIVE_MS ? setTimeout(work, ms) : null) };
+      stop = watchHead({ root, timers, onChange: move => told.push(move.after) });
+      await new Promise(resolve => setTimeout(resolve, 300));
+      for (let turn = 0; turn < 10 && !told.length; turn++) {
+        git("commit", "-q", "--allow-empty", "-m", `more ${turn}`);
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+      assert.ok(told.length > 0, "ten commits passed unheard");
+      assert.equal(told.at(-1), git("rev-parse", "HEAD"));
+    } finally {
+      stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("headSignature shares one read between concurrent callers and reuses a fresh one", async () => {
     const repo = fakeRepository("/sig-vault");
     let now = 0;
