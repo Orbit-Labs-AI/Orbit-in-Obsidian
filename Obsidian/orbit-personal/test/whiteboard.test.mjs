@@ -2,11 +2,13 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import { renderEnv } from "../../orbit-core/test/helpers/render-dom.mjs";
+import { boardApp, settle as wait } from "./helpers/board-view.mjs";
 import { requireWithObsidian } from "./helpers/obsidian.mjs";
 
 const require = requireWithObsidian(import.meta.url);
 const { whiteboardPanel } = require("../plugins/orbit-board/src/whiteboard-panel.js");
 const { viewOptions } = require("../plugins/orbit-board/src/view-options.js");
+require("../../orbit-core/runtime/i18n.js").configureI18n({ language: "en" });
 
 const uuid = index => `00000000-0000-4000-8000-${index.toString(16).padStart(12, "0")}`;
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -32,16 +34,17 @@ function domWithPrepend() {
 }
 
 function whiteboard({ api = {} } = {}) {
-  const env = domWithPrepend(), saves = [];
+  const env = domWithPrepend(), saves = [], shown = [], service = { ready: true };
   const workspace = { boardLayout: async () => ({ nodes: [] }), setBoardLayout: async layout => { saves.push(layout.nodes); }, ...api };
   const view = Object.assign(Object.create(null), whiteboardPanel, {
     uid: "wb-test", board: env.element("div", { parent: env.doc.body }), wbBar: null,
-    plugin: { dragged: null, notify() {}, logger: { warn() {} }, provider: () => ({ workspace }), run: async (_label, action) => action() },
-    showStatus() {},
+    plugin: { dragged: null, notify() {}, logger: { warn() {} }, provider: () => ({ workspace, ready: () => service.ready }), run: async (_label, action) => action() },
+    contentEl: env.doc.body,
+    showStatus(text) { shown.push(text); this.statusMsg = text; },
   });
   const list = tasks(2);
   view.renderWhiteboard(list, { tasks: list }, { boardLayout: 0 });
-  return { env, view, saves, list };
+  return { env, view, saves, list, shown, service };
 }
 
 function pointer(env, target, type, { clientX = 0, clientY = 0 } = {}) {
@@ -148,6 +151,54 @@ describe("Board's whiteboard", () => {
     view.wbCleanup();
   });
 
+  it("a move is saved when the whiteboard gives way to another layout or tab before its five seconds are over", async () => {
+    const { view, saves, list } = whiteboard();
+    view.wbMove(list[0].id, 80, 80);
+    view.wbCleanup();
+    await settle();
+    assert.deepEqual(saves.map(nodes => nodes.map(node => node.id)), [[list[0].id]]);
+    assert.equal(view.wb.pending.size, 0);
+  });
+
+  it("a move that could not be saved is tried again with growing pauses until it is, and the message goes away", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    let refuse = true;
+    const tries = [], { view, list, shown } = whiteboard({ api: { setBoardLayout: async layout => { tries.push(layout.nodes.length); if (refuse) throw new Error("locked"); } } });
+    view.wbMove(list[0].id, 80, 80);
+    t.mock.timers.tick(5000);
+    await settle();
+    assert.match(shown.at(-1), /not saved yet/);
+    t.mock.timers.tick(9999);
+    await settle();
+    assert.equal(tries.length, 1);
+    t.mock.timers.tick(1);
+    await settle();
+    assert.equal(tries.length, 2);
+    refuse = false;
+    t.mock.timers.tick(20000);
+    await settle();
+    assert.equal(tries.length, 3);
+    assert.equal(view.wb.pending.size, 0);
+    assert.equal(shown.at(-1), "");
+    t.mock.timers.tick(600000);
+    await settle();
+    assert.equal(tries.length, 3);
+    view.wbCleanup();
+  });
+
+  it("moves wait while Orbit in Obsidian Personal starts, because it would drop the places of tasks it has not read yet", async () => {
+    const { view, saves, list, service } = whiteboard();
+    service.ready = false;
+    view.wbMove(list[0].id, 80, 80);
+    assert.equal(await view.wbSave(), false);
+    assert.equal(saves.length, 0);
+    assert.equal(view.wb.pending.size, 1);
+    service.ready = true;
+    assert.equal(await view.wbSave(), true);
+    assert.equal(saves.length, 1);
+    view.wbCleanup();
+  });
+
   it("applies GPU translate3d transform without reading offsetHeight in wbApply", () => {
     const { view } = whiteboard();
     let reads = 0;
@@ -178,5 +229,44 @@ describe("Board's filter chips", () => {
     assert.equal(env.counts.moved, 0);
     assert.equal(env.counts.inserted, 0);
     assert.deepEqual(box.children.map(node => node.dataset.field || "clear"), ["status", "priority", "clear"]);
+  });
+});
+
+describe("Whiteboard positions of a Board tab", () => {
+  const place = (board, id) => JSON.parse([...board.app.files].find(([path]) => path.includes("whiteboard--"))?.[1].split("\n").find(line => line.includes(id)) || "null");
+
+  it("are saved when Obsidian quits, and a save that fails after the tab was closed is named once and tried again", async t => {
+    const board = await boardApp(), view = await board.openView(), task = await board.workspace.createTask({ title: "Order seeds" });
+    t.after(() => board.dispose());
+    view.setLayout("whiteboard");
+    await board.draw();
+    view.wbMove(task.id, 400, 80);
+    const writes = [];
+    board.app.workspace.trigger("quit", { addPromise: promise => writes.push(promise) });
+    await Promise.all(writes);
+    assert.equal(place(board, task.id).x, 400);
+    const save = board.workspace.setBoardLayout;
+    board.workspace.setBoardLayout = async () => { throw new Error("locked"); };
+    view.wbMove(task.id, 800, 80);
+    await board.closeView(view);
+    await wait();
+    assert.equal(board.notices.length, 1);
+    assert.match(board.notices[0], /not saved yet/);
+    board.workspace.setBoardLayout = save;
+    board.app.workspace.trigger("orbit-personal:changed");
+    await wait();
+    assert.equal(place(board, task.id).x, 800);
+  });
+
+  it("follow a move that arrives from another device", async t => {
+    const board = await boardApp(), view = await board.openView(), task = await board.workspace.createTask({ title: "Order seeds" });
+    t.after(() => board.dispose());
+    view.setLayout("whiteboard");
+    await board.draw();
+    const path = "Orbit/data/state/whiteboard--22222222-2222-4222-8222-222222222222.jsonl";
+    board.app.vault.trigger("create", board.app.put(path, `${JSON.stringify({ id: task.id, x: 640, y: 320, at: "2026-12-01T00:00:00.000Z" })}\n`));
+    await board.draw();
+    await wait();
+    assert.deepEqual([view.wbPosition(task.id).x, view.wbPosition(task.id).y], [640, 320]);
   });
 });

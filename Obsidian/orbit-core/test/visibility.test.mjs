@@ -1,6 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
+import { listenersOf } from "../../orbit-testkit/dom/events.mjs";
+import { createObsidian } from "../../orbit-testkit/obsidian.mjs";
 import { createElement, createHost, createView, createWindow, diagnosticsOf } from "./helpers/runtime-host.mjs";
 import { createRequire } from "node:module";
 import {
@@ -9,6 +11,8 @@ import {
   documentOf,
   leafVisible,
   pollWhileVisible,
+  rebuildView,
+  rebuildWhenMoved,
   whenVisible,
   windowHidden,
   windowOf,
@@ -18,6 +22,38 @@ const nothingPending = { timers: 0, frames: 0, idles: 0 };
 
 function listenersLeft(host) {
   return host.workspace.listenerCount() + host.doc.listenerCount() + host.win.observers.size;
+}
+
+async function tabInPopout(t, open) {
+  const host = createObsidian(), { app, clock, dom, workspace, obsidian } = host, opened = [];
+  t.after(host.dispose);
+  await host.start();
+  class Board extends obsidian.ItemView {
+    getViewType() { return "orbit-board"; }
+    getState() { return this.state; }
+    async setState(state) { this.state = state; }
+    getEphemeralState() { return { scroll: 3 }; }
+    async onOpen() {
+      opened.push(windowOf(this) === dom.window ? "main" : "pop-out");
+      open(this);
+    }
+  }
+  await app.viewRegistry.registerView("orbit-board", leaf => new Board(leaf));
+  const leaf = workspace.getLeaf("window"), popout = leaf.getRoot().win, { parent: tabs } = workspace.getLeaf("tab");
+  await leaf.setViewState({ type: "orbit-board", state: { tab: "tasks" } });
+  await clock.frame();
+  const place = async (element, to) => {
+    to.appendChild(element);
+    await clock.frame();
+  };
+  const drag = () => {
+    leaf.parent.children.splice(leaf.parent.children.indexOf(leaf), 1);
+    leaf.parent = tabs;
+    tabs.children.push(leaf);
+    return place(leaf.containerEl, tabs.containerEl);
+  };
+  const watches = view => listenersOf(view.containerEl).filter(entry => entry.type === "animationstart").length;
+  return { app, clock, dom, leaf, popout, opened, place, drag, watches, another: () => new Board(leaf) };
 }
 
 describe("orbit-core runtime/visibility", () => {
@@ -30,10 +66,10 @@ describe("orbit-core runtime/visibility", () => {
     for (const target of targets) assert.equal(windowHidden(target), true);
     assert.equal(windowHidden(null), false);
     assert.equal(windowHidden({}), false);
-    assert.equal(windowOf(view), host.win);
-    assert.equal(windowOf(host.win), host.win);
-    assert.equal(documentOf(host.app), host.doc);
-    assert.equal(documentOf(view.containerEl), host.doc);
+    assert.ok(windowOf(view) === host.win, "the view belongs to its window");
+    assert.ok(windowOf(host.win) === host.win, "a window resolves to itself");
+    assert.ok(documentOf(host.app) === host.doc, "the app owns this document");
+    assert.ok(documentOf(view.containerEl) === host.doc, "the element belongs to this document");
   });
 
   it("a view in a pop-out window answers for its own window, never for the main one", () => {
@@ -296,8 +332,87 @@ describe("orbit-core runtime/visibility", () => {
     assert.throws(() => pollWhileVisible(() => {}, {}), RangeError);
   });
 
+  it("a view dragged from a pop-out to the main window is rebuilt there once with its state, so it keeps working after the pop-out closes", async t => {
+    let runs = 0;
+    const { clock, dom, leaf, popout, opened, drag, watches } = await tabInPopout(t, view => {
+      rebuildWhenMoved(view);
+      pollWhileVisible(() => { runs += 1; }, { intervalMs: 1000, view });
+    });
+    const timersOfPopout = clock.device();
+    popout.setTimeout = timersOfPopout.setTimeout;
+    await clock.advance(2000);
+    assert.equal(runs, 2);
+    assert.equal(timersOfPopout.pending(), 1);
+    await drag();
+    dom.closeWindow(popout);
+    timersOfPopout.stop();
+    await clock.advance(5000);
+    assert.deepEqual(opened, ["pop-out", "main"]);
+    assert.deepEqual(leaf.view.getState(), { tab: "tasks" });
+    assert.equal(runs, 7);
+    assert.equal(timersOfPopout.pending(), 0);
+    await drag();
+    assert.equal(opened.length, 2);
+    const { view } = leaf;
+    assert.equal(watches(view), 1);
+    await leaf.detach();
+    assert.equal(watches(view), 0);
+  });
+
+  it("a view that was closed, or whose tab already shows another view, is not rebuilt", async t => {
+    const { dom, leaf, popout, opened, place, watches, another } = await tabInPopout(t, view => { rebuildWhenMoved(view); });
+    const first = leaf.view;
+    leaf.view = another();
+    await place(first.containerEl, dom.document.body);
+    assert.deepEqual(opened, ["pop-out"]);
+    leaf.view = first;
+    first.unload();
+    assert.equal(watches(first), 0);
+    await place(first.containerEl, popout.document.body);
+    assert.deepEqual(opened, ["pop-out"]);
+  });
+
+  it("where Obsidian has no rebuildView, the tab is reopened through its view state", async t => {
+    const { leaf, opened, drag } = await tabInPopout(t, view => { rebuildWhenMoved(view); });
+    const states = [], setViewState = leaf.setViewState.bind(leaf);
+    leaf.rebuildView = undefined;
+    leaf.setViewState = (state, ephemeral) => {
+      states.push([state.type, state.state, ephemeral]);
+      return setViewState(state);
+    };
+    await drag();
+    assert.deepEqual(states, [["empty", undefined, undefined], ["orbit-board", { tab: "tasks" }, { scroll: 3 }]]);
+    assert.deepEqual(opened, ["pop-out", "main"]);
+  });
+
+  it("a rebuild that fails is reported to diagnostics, and a host that never moves elements needs no watch", async t => {
+    const { app, dom, leaf, drag } = await tabInPopout(t, view => { rebuildWhenMoved(view); });
+    leaf.rebuildView = async () => { throw new Error("the view did not open"); };
+    await drag();
+    assert.deepEqual(diagnosticsOf(app, "visibility.rebuild-failed").map(record => record.data.error.message), ["the view did not open"]);
+    const still = dom.document.createElement("div"), cleanups = [];
+    still.onWindowMigrated = undefined;
+    rebuildWhenMoved({ containerEl: still, register: cleanup => cleanups.push(cleanup) })();
+    assert.equal(cleanups.length, 0);
+    assert.doesNotThrow(() => rebuildWhenMoved(null)());
+  });
+
+  it("rebuildView opens the tab of a view once more with its state, once however often it is asked meanwhile, and leaves a tab alone that shows another view", async t => {
+    const { clock, leaf, opened } = await tabInPopout(t, () => {});
+    const first = leaf.view;
+    rebuildView(first);
+    rebuildView(first);
+    await clock.advance(0);
+    assert.deepEqual(opened, ["pop-out", "pop-out"]);
+    assert.deepEqual(leaf.view.getState(), { tab: "tasks" });
+    rebuildView(first);
+    rebuildView(null);
+    await clock.advance(0);
+    assert.equal(opened.length, 2);
+  });
+
   it("visibility.js keeps visibility only: frame, idle and turn timing come from frame.js", () => {
     const exported = Object.keys(createRequire(import.meta.url)("../runtime/visibility.js")).sort();
-    assert.deepEqual(exported, ["POLL_MIN_INTERVAL_MS", "VISIBILITY_WORKSPACE_EVENTS", "documentOf", "leafVisible", "pollWhileVisible", "whenVisible", "windowHidden", "windowOf"]);
+    assert.deepEqual(exported, ["POLL_MIN_INTERVAL_MS", "VISIBILITY_WORKSPACE_EVENTS", "documentOf", "leafVisible", "pollWhileVisible", "rebuildView", "rebuildWhenMoved", "whenVisible", "windowHidden", "windowOf"]);
   });
 });

@@ -6,11 +6,12 @@ const { wordingOf, edition } = require("./edition");
 const { personColor } = require("../collab/person-style");
 const { t, language } = require("../runtime/i18n");
 const kit = require("../collab/ui-kit");
+const { composingKey } = require("../ui/composition");
 const { lineAt } = require("../collab/comment-anchor");
 const { nextFrame } = require("../runtime/frame");
 const {
   safe, listen, node, writeText, writeAttr, relabel, setLabel, iconAction, kitBtn,
-  mountComposer, quoteRenderer, SEND_TIMEOUT_CODE, buttonsShown, nearButtons, edgeUnfolds, commentsButtonAction,
+  mountComposer, quoteRenderer, buttonsShown, nearButtons, edgeUnfolds, commentsButtonAction, failedText,
 } = require("./comment-panel");
 
 const discussion = () => require("./discussion");
@@ -95,6 +96,7 @@ class NoteCard {
       else if (!this.expanded && !e.target?.closest?.("a, button, input, textarea, select")) rail.activate(id);
     });
     el.addEventListener("keydown", e => {
+      if (composingKey(e)) return;
       if (e.key === "Escape" && this.expanded) { e.preventDefault(); rail.collapse(id, { focus: true }); return; }
       if (e.target === el && !this.expanded && !this.ghost && (e.key === "Enter" || e.key === " ")) {
         e.preventDefault();
@@ -288,7 +290,7 @@ class DraftCard {
       onCancel: () => rail.cancelDraft(), onLive: () => rail.alive && rail.draft === this,
       onPosted: res => rail.posted(this, res), onLayout: () => rail.invalidateHeight?.(DRAFT),
     }));
-    el.addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); rail.cancelDraft(); } });
+    el.addEventListener("keydown", e => { if (e.key === "Escape" && !composingKey(e)) { e.preventDefault(); rail.cancelDraft(); } });
     rail.elToId?.set(el, DRAFT);
     rail.invalidateHeight?.(DRAFT);
     rail.observe(el);
@@ -371,6 +373,8 @@ class MarginRail {
       }
       this.schedule();
     }) : null;
+    this.listen(this.doc, "visibilitychange", () => { if (this.historyReady && !this.doc.hidden) this.schedule(); });
+    this.listen(header, "focusin", () => { if (this.historyReady) this.schedule(); });
     this.listen(scroller, "pointermove", e => this.pointerMoved(e), { passive: true });
     this.listen(scroller, "pointerleave", () => { this.pointer.inside = false; this.track(); }, { passive: true });
     this.listen(scroller, "pointerdown", () => this.clear("hot"), { capture: true, passive: true });
@@ -381,6 +385,11 @@ class MarginRail {
 
   cls(k, on) { this.el.classList.toggle(k, Boolean(on)); }
   get shown() { return this.alive && (this.mode === "wide" || this.mode === "reserve"); }
+  get onScreen() {
+    const { scroller } = this.adapter;
+    return this.el.isConnected && !this.doc.hidden && this.doc.visibilityState !== "hidden"
+      && scroller.clientWidth > 0 && scroller.clientHeight > 0 && scroller.isShown?.() !== false;
+  }
   get foldable() { return this.plugin.settings?.marginAutoFold !== false; }
   get isFolded() { return this.foldable && !this.unfolded; }
   get markersShown() { return buttonsShown({ mode: this.mode, folded: this.isFolded, handedOff: this.handedOff }); }
@@ -465,7 +474,7 @@ class MarginRail {
       }
       writeAttr(this.filter.el, "aria-label", t("Filter"));
       this.add.disabled = !ready;
-      relabel(this.add, this.commentable === false ? "Comments are not available for this note: it is outside the shared workspace." : "Comment on the selection or the whole document");
+      relabel(this.add, this.commentable === false ? wordingOf("outside") : "Comment on the selection or the whole document");
       this.board.disabled = !boardReady;
       writeAttr(this.board, "aria-disabled", String(!boardReady));
       relabel(this.board, boardReady ? "Show all comments on the Board" : "Enable Orbit Board to see all comments.");
@@ -490,7 +499,7 @@ class MarginRail {
       () => { if (this.alive && this.path === path) this.olderError.hidden = true; },
       err => {
         if (!this.alive || this.path !== path) return;
-        this.olderError.textContent = err?.code === SEND_TIMEOUT_CODE ? t("Loading took too long.") : t(err?.message || "The action failed. Refresh and try again.");
+        this.olderError.textContent = failedText(this.plugin.app, err, "older-threads");
         this.olderError.hidden = false;
       },
     ).finally(() => { if (this.olderWork === work) this.olderWork = null; if (this.alive) this.requestSync(); });
@@ -503,9 +512,9 @@ class MarginRail {
 
   syncChanges(path = this.path) {
     const info = path ? this.plugin.changesOf?.(path) : null, count = info?.others?.length || 0;
-    const since = count ? this.plugin.changesSince?.(path) ?? 0 : 0;
-    const unseen = count > 0 && info.others.some(c => Date.parse(c.at) > since);
+    const unseen = count > 0 && (info.unseen ?? info.others.some(c => Date.parse(c.at) > (this.plugin.changesSince?.(path) ?? 0)));
     this.changeCount = count;
+    this.historyReady = Boolean(info);
     this.changesUnseen = unseen;
     const text = unseen ? t(wordingOf("history-unseen", this.plugin?.adapter || undefined)) : t("Edit history of this note");
     for (const btn of [this.changes, this.changesTool]) { btn.setAttribute("aria-label", text); btn.classList.toggle("has-unseen", unseen); }
@@ -545,6 +554,7 @@ class MarginRail {
       mark: this.pendingGlide ? this.markPlace(this.pendingGlide.keep, tops, scroller) : null,
       drift: !this.pendingGlide && this.glide?.mark ? this.driftOf(this.glide.mark, tops, scroller) : 0,
       width: scroller.clientWidth, frame: Math.round(box.width / (sx || 1)),
+      historyPath: this.historyReady && this.onScreen ? this.adapter.path() : "",
       contentRight: content ? toX(content.right) : 0, extentRight: extent ? toX(extent.right) : 0,
       bottom: extent ? toY(extent.bottom) : 0, readable: Boolean(this.adapter.root?.classList.contains("is-readable-line-width")),
       header: (this.header.offsetHeight || 0) + inset, headerHeight: this.header.offsetHeight || 0,
@@ -625,6 +635,8 @@ class MarginRail {
     };
     if (this.draft?.wantsFocus && tops.has(DRAFT)) { const d = this.draft; d.wantsFocus = false; this.defer(() => { if (this.draft === d) d.editor.focus(); }); }
     if (ending) this.endGlide();
+    const toolShown = !this.changesTool.hidden && (this.headerShown || this.header.contains(this.doc.activeElement));
+    if (m.historyPath && m.historyPath === this.path && this.el.isConnected && (!this.changes.hidden || toolShown)) this.plugin.markChangesSeen?.(this.path);
     this.plugin.railChanged?.();
     return false;
   }
@@ -736,6 +748,7 @@ class MarginRail {
     }
     this.handedOff = on;
     this.cls("is-handed-off", on);
+    if (on) this.draftToPopover();
     if (this.mode === "reserve") this.reserve(true, this.plugin.settings?.marginWidth || 280);
     if (!on && this.reopenAfterHandOff && this.foldable && this.shown) {
       this.reopenAfterHandOff = false;
@@ -856,7 +869,11 @@ class MarginRail {
   }
 
   get headerShown() { return this.el.classList.contains("is-header-shown"); }
-  setHeader(on) { if (!on) this.clear("bar"); this.el.classList.toggle("is-header-shown", Boolean(on)); }
+  setHeader(on) {
+    if (!on) this.clear("bar");
+    else if (this.historyReady && !this.headerShown) this.schedule();
+    this.el.classList.toggle("is-header-shown", Boolean(on));
+  }
   get barAvailable() { return this.shown && !this.handedOff && Boolean(this.geometry?.bar) && !this.glide && !this.pendingGlide && (!this.isFolded || !this.chip.hidden || !this.changes.hidden); }
 
   updateHeader(n = this.near()) {
@@ -951,8 +968,7 @@ class MarginRail {
   cancelDraft(focusSource = true) { this.finishDraft(this.draft, focusSource); }
 
   posted(draft, res) {
-    this.plugin.composeDrafts?.delete(draft.draftKey || draft.capture.anchor.path);
-    if (!res?.id) { this.finishDraft(draft); this.requestSync(); return; }
+    if (!res?.id || !this.draftBelongs(this.adapter.path())) { this.finishDraft(draft); this.requestSync(); return; }
     this.adapter.provisional?.(res.id, draft.capture.anchor, this);
     this.pendingActive = res.id;
     draft.settle(res.id);
@@ -961,10 +977,15 @@ class MarginRail {
 
   draftToPopover() {
     const d = this.draft;
-    if (!d || this.shown || d.busy) return;
-    const cap = d.capture, anchor = this.adapter.scroller;
+    if (!d || (this.shown && !this.handedOff) || d.busy) return;
+    const cap = d.capture;
     this.finishDraft(d);
-    void this.plugin.run(async () => { this.plugin.popover.compose(cap, anchor); });
+    const opened = safe(() => {
+      if (!this.onScreen || this.plugin.popover.current?.capture) return false;
+      this.plugin.popover.compose(cap, this.adapter.scroller);
+      return true;
+    }, false);
+    if (!opened && cap.draft.text.trim()) this.plugin.commentUnsent(cap);
   }
 
   popover(id) {
@@ -1168,7 +1189,7 @@ function readingRail(plugin, mv, scroller) {
       return r && r.height > 0 ? r.top - scroller.getBoundingClientRect().top - m.y : 0;
     },
     holdAnchor: on => { scroller.style.overflowAnchor = on ? "none" : ""; },
-    captureNew: () => plugin.captureDocument(mv),
+    captureNew: () => plugin.captureFrom(mv),
   });
 }
 

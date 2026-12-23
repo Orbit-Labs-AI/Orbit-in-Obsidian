@@ -48,6 +48,38 @@ describe("comment preview rendering", () => {
     assert.equal(vault.getAttribute("src"), "Attachments/diagram.png");
   });
 
+  it("the renderer receives only alt text for remote images, including references, nested labels and encoded destinations", async t => {
+    const env = environmentWithReplaceChildren(), received = [];
+    const { liveMarkdown } = loadCommentRender(async (_app, markdown) => { received.push(markdown); });
+    const preview = liveMarkdown({}, new StubComponent(), env.element("div"));
+    t.after(() => preview.dispose());
+    const refs = "\n\n[r]: https://example.test/r.png";
+    for (const [input, expected] of [
+      ["![one][r] ![r] ![r][]" + refs, "one r r" + refs],
+      ["![a [b] c](https://example.test/p.png)", "a [b] c"],
+      ["![two](&#104;ttps://example.test/p.png)", "two"],
+      ["![three](\nhttps://example.test/p.png)", "three"],
+      ["![four](data:image/png;base64,AAAA)", "four"],
+      ["![local](Attachments/a.png) ![[embed.png]]", "![local](Attachments/a.png) ![[embed.png]]"],
+    ]) {
+      await preview.update(input);
+      assert.equal(received.at(-1).replaceAll("\u2060", ""), expected);
+    }
+  });
+
+  it("a comment preview shows code as it was written, without the breaks that kept its tags and images apart", async t => {
+    const env = environmentWithReplaceChildren(), code = "`<b>` and `![shot](https://example.test/a.png)`", received = [];
+    const { liveMarkdown } = loadCommentRender(async (_app, markdown, element) => {
+      received.push(markdown);
+      element.appendChild(env.doc.createElement("code")).textContent = markdown;
+    });
+    const target = env.element("div"), preview = liveMarkdown({}, new StubComponent(), target);
+    t.after(() => preview.dispose());
+    await preview.update(code);
+    assert.notEqual(received[0], code);
+    assert.equal(target.textContent, code);
+  });
+
   it("link and other URL attributes follow the safe Markdown module's URL rule", () => {
     const env = createEnvironment();
     const { sanitizeCommentDom } = loadCommentRender();

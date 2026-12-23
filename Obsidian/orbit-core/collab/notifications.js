@@ -1,7 +1,8 @@
 "use strict";
 
 const { validLogin } = require("../runtime/login");
-const { digest } = require("../markdown/markdown");
+const activityParts = () => require("./activity-parts");
+const rowId = (...args) => activityParts().rowId(...args);
 const { t, language } = require("../runtime/i18n");
 const links = require("./notification-links");
 
@@ -77,7 +78,10 @@ const NOTICES = {
   "feed-unavailable": "Git activity failed three times in a row. Reminders still arrive; the status above shows the reason.",
   "file-too-large": "A changed file is over 1 MiB, so its activity was not analyzed.",
   "event-unreadable": "A collaboration event file could not be read, so its activity was not analyzed.",
-  "git-failed": "Git could not read a changed file, so its activity was not analyzed.",
+  "git-failed": "Part of the history could not be read, so some activity may be missing here; your work is safe.",
+};
+const PAGE_NOTICES = {
+  "git-failed": "Git could not read {item} after several tries, so changes to it may be missing here. The page itself is safe.",
 };
 const HEADLINE = ["kind", "reason", "line", "endLine", "lineKey", "blockKey", "base", "eventId", "commentId", "topicKind", "topicId", "decisionId", "request", "head"];
 const PREFERENCE_KEYS = Object.freeze(["enabled", "previews", "foldMinutes", "threadFoldMinutes", "kinds"]);
@@ -97,13 +101,13 @@ const stamp = v => Number.isSafeInteger(v) && v >= 0;
 const int = (min, max) => v => Number.isSafeInteger(v) && v >= min && v <= max;
 const text = max => v => typeof v === "string" && v.length <= max;
 const strings = max => v => Array.isArray(v) && v.length <= 20 && v.every(text(max));
+const startOf = row => (row.kind === "page" && Date.parse(row.since || "")) || 0;
 const receipt = (status, at, until = 0) => Object.freeze({ status, at, until });
 const emptyActor = () => ({ receipts: {}, folds: {}, cursor: null, inbox: [], rebaseline: true, feed: FEED, recent: [] });
 const exactKeys = (v, ks) => { const own = Object.keys(v); return own.length === ks.length && ks.every(k => Object.hasOwn(v, k)); };
 const shaText = v => typeof v === "string" && SHA.test(v);
 const optSha = v => v === "" || shaText(v);
 const hex16 = v => typeof v === "string" && HEX16.test(v);
-const rowId = (actor, ...parts) => digest(JSON.stringify([actor, ...parts]));
 const rank = r => (Object.hasOwn(RANK, r) ? RANK[r] : -1);
 const lasting = r => !SEPARATE.has(r.reason) && !["notice", "release", "message"].includes(r.kind);
 const frozenRow = row => { for (const v of Object.values(row)) if (v && typeof v === "object") Object.freeze(v); return Object.freeze(row); };
@@ -124,6 +128,9 @@ const FIELDS = {
   agent: bool, request: bool, at: stamp, count: int(1, 1e6), head: optSha, base: optSha, paths: strings(1024),
   decisions: strings(256), tasks: strings(256), summary: text(200), read: bool, added: int(0, 1e6), removed: int(0, 1e6),
   endLine: stamp, lineKey: hex16, blockKey: hex16, change: validChange,
+  parts: v => Array.isArray(v) && v.length > 0 && v.length <= activityParts().MAX_PARTS && v.every(id => FIELDS.id(id)),
+  mentionChange: v => FIELDS.id(v),
+  editHeads: v => object(v) && Object.keys(v).length <= activityParts().MAX_PARTS && Object.entries(v).every(([id, head]) => FIELDS.id(id) && shaText(head)),
 };
 const validReceipt = (id, e) => HASH.test(id) && object(e) && exactKeys(e, RECEIPT_KEYS) && STATUSES.includes(e.status) && stamp(e.at) && stamp(e.until);
 const validFold = (g, tm) => FIELDS.group(g) && stamp(tm);
@@ -355,10 +362,19 @@ function cluster(rows, { foldMinutes = 30, threadMinutes = 5 } = {}) {
   });
 }
 
-function prune(bucket, rows, now) {
+function missedByFeed({ inbox, receipts }, now = Date.now()) {
+  const lost = new Map(), keyOf = r => (r.commentId ? `c:${r.commentId}` : `p:${r.path || r.sourcePath || ""}`);
+  for (const r of inbox) if (r.kind === "notice" && r.reason === "git-failed" && receipts[r.id]?.at > (lost.get(keyOf(r)) || 0)) lost.set(keyOf(r), receipts[r.id].at);
+  return r => {
+    const since = lost.get(keyOf(r)), told = receipts[r.id]?.at ?? now;
+    return since !== undefined && told >= since && told - since < PAGE_GRACE;
+  };
+}
+
+function prune(bucket, rows, now, isRemembered) {
   const keep = new Set([...rows.map(r => r.id), ...bucket.inbox.map(r => r.id)]);
   const needed = (id, e) => keep.has(id) || (e.status === "snoozed" && e.until > now);
-  for (const [id, e] of Object.entries(bucket.receipts)) if (!needed(id, e) && now - e.at > RETENTION) bucket.dropReceipt(id);
+  for (const [id, e] of Object.entries(bucket.receipts)) if (!needed(id, e) && now - e.at > RETENTION && !isRemembered(id)) bucket.dropReceipt(id);
   const all = Object.entries(bucket.receipts);
   if (all.length > CAP) {
     for (const [id] of all.filter(([id, e]) => !needed(id, e)).sort((a, b) => a[1].at - b[1].at).slice(0, all.length - CAP)) bucket.dropReceipt(id);
@@ -375,7 +391,7 @@ function plainText(markdown, limit = 160) {
     .replace(/\r\n?/g, "\n")
     .replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
     .replace(/%%[\s\S]*?(?:%%|$)/g, " ")
-    .replace(/(^|\n)(`{3,}|~{3,})[^\n]*\n([\s\S]*?)(?:\n\2[^\n]*(?=\n|$)|(?![\s\S]))/g, (_, l, _f, c) => l + keep(c))
+    .replace(/(^|\n)(`{3,}(?!`)|~{3,}(?!~))[^\n]*\n([\s\S]*?)(?:\n\2[^\n]*(?=\n|$)|(?![\s\S]))/g, (_, l, _f, c) => l + keep(c))
     .replace(/(?<!`)(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g, (_, _t, c) => keep(c))
     .replace(/\\\$/g, () => keep("$"))
     .replace(/\$\$([\s\S]+?)\$\$/g, (_, x) => keep(x))
@@ -424,8 +440,9 @@ function dateText(iso) {
 function activityText(row, name, item = "", facts = {}) {
   const own = (m, k, fb) => (Object.hasOwn(m, k) ? m[k] : fb);
   if (row.kind === "notice") {
-    return t(own(NOTICES, row.reason, "Some Git activity could not be analyzed ({reason})."), {
-      from: (row.base || "").slice(0, 7), to: (row.head || "").slice(0, 7), reason: row.reason,
+    const page = /\.md$/i.test(row.path || "") ? row.path.split("/").at(-1).replace(/\.md$/i, "") : "";
+    return t((page && own(PAGE_NOTICES, row.reason, "")) || own(NOTICES, row.reason, "Some Git activity could not be analyzed ({reason})."), {
+      from: (row.base || "").slice(0, 7), to: (row.head || "").slice(0, 7), reason: row.reason, item: page && quote(page),
     });
   }
   const pair = row.reason === "decision-result" && !facts.outcome ? CLOSED : own(TEMPLATES, row.reason, UPDATED);
@@ -455,7 +472,7 @@ class NotificationDelivery {
       seen: call("seen", false), snooze: call("snooze", null), deliveredAt: call("deliveredAt", 0), delivered: call("delivered", undefined),
       read: typeof shared.read === "function" ? call("read", false) : r => r?.read === true,
       readReminder: typeof shared.readReminder === "function" ? call("readReminder", false) : id => this.shared.seen(id, false),
-      archived: typeof shared.archived === "function" ? call("archived", false) : () => false,
+      archived: typeof shared.archived === "function" ? call("archived", false) : () => false, remembered: call("remembered", false),
     };
     this.queue = Promise.resolve();
     this.disposed = false;
@@ -526,7 +543,7 @@ class NotificationDelivery {
     const last = this.prunedAt.get(actor);
     if (last !== undefined && now - last < PRUNE_INTERVAL_MS && now >= last) return;
     this.prunedAt.set(actor, now);
-    prune(b, rows, now);
+    prune(b, rows, now, this.shared.remembered);
   }
   settings(patch) {
     return this.serial(async () => {
@@ -545,8 +562,9 @@ class NotificationDelivery {
       if (!object(batch) || !Array.isArray(rows) || !Array.isArray(notices) || (batch.cursor !== undefined && !validCursor(batch.cursor)) || (batch.remove !== undefined && !Array.isArray(batch.remove))) {
         throw new Error("Invalid activity batch.");
       }
+      if (batch.unread?.some(row => this.shared.read(row))) return { status: "stale" };
       const now = this.clock(), st = this.state, b = new BucketDraft(st.actors[actor] || emptyActor(), !Object.hasOwn(st.actors, actor));
-      const created = new Map(), rebuilding = b.cursor === null;
+      const rebuilding = b.cursor === null;
       let inbox = batch.reset === true ? [] : [...b.inbox], added = 0, folded = 0, duplicates = 0;
       if (Array.isArray(batch.remove) && batch.remove.length) {
         const gone = new Set(batch.remove.filter(id => FIELDS.id(id)));
@@ -583,9 +601,8 @@ class NotificationDelivery {
           added++;
           continue;
         }
-        const rec = this.recent(st, b, r.group, now) || created.has(r.group) || this.unreadEntry(inbox, b.receipts, r);
+        const rec = this.recent(st, b, r.group, now) || this.unreadEntry(inbox, b.receipts, r);
         keep(r);
-        created.set(r.group, r);
         b.setReceipt(r.id, receipt(rec ? "folded" : "pending", now));
         if (rec) folded++;
         else added++;
@@ -610,10 +627,14 @@ class NotificationDelivery {
   refresh(actor, input, ctx) {
     return this.serial(async () => {
       if (!validLogin(actor) || !this.current(actor, ctx)) return { ...this.unavailable(actor, ctx), count: 0 };
-      const { reminders = [], feedHealthy = false, analyzed = () => true, held = () => false } = Array.isArray(input) ? { reminders: input } : object(input) ? input : {};
+      const { reminders = [], teller = () => "reminder", told = () => false, waits = () => false, followed = () => null } = Array.isArray(input) ? { reminders: input } : object(input) ? input : {};
       const rows = validRows(reminders), now = this.clock(), st = this.state;
       const b = new BucketDraft(st.actors[actor] || emptyActor(), !Object.hasOwn(st.actors, actor));
       let baseline = false;
+      for (const r of rows) {
+        const e = followed(r, id => (b.receipts[id]?.status === "pending" ? null : b.receipts[id]));
+        if (e && e.id !== r.id) b.setReceipt(r.id, receipt(e.status, Math.max(e.at, startOf(r)), e.until));
+      }
       if (b.rebaseline) {
         for (const r of rows) if (!b.receipts[r.id]) b.setReceipt(r.id, receipt("baseline", now));
         b.set("rebaseline", false);
@@ -624,7 +645,7 @@ class NotificationDelivery {
         if (b.changed) await this.persist(actor, b);
         return { status: baseline ? "baseline" : "disabled", count: 0 };
       }
-      const banner = [], quiet = [], previous = new Map(), shared = this.shared;
+      const groups = new Map(), quiet = [], previous = new Map(), shared = this.shared;
       const reserve = g => {
         if (!previous.has(g)) previous.set(g, b.folds[g]);
         b.setFold(g, now);
@@ -632,54 +653,64 @@ class NotificationDelivery {
       for (const r of b.inbox) {
         if (b.receipts[r.id]?.status !== "pending") continue;
         const show = r.kind !== "notice" && st.kinds[ACTIVITY_KIND[r.kind]] !== false
-          && !shared.seen(r.id, true) && !shared.read(r);
-        (show ? banner : quiet).push({ activity: true, row: r });
-      }
-      for (const r of rows) {
-        const sn = shared.snooze(r.id), e = b.receipts[r.id];
-        if (sn && Number.isSafeInteger(sn.until) && !(e && e.at >= sn.at) && !(e?.status === "snoozed" && e.until === sn.until)) {
-          b.setReceipt(r.id, receipt("snoozed", now, sn.until));
+          && !shared.seen(r.id, true) && !shared.read(r) && !told(r);
+        const item = { activity: true, row: r }, lead = groups.get(r.group);
+        if (!show || (lead && rank(lead.row.reason) >= rank(r.reason))) quiet.push(item);
+        else {
+          if (lead) quiet.push(lead);
+          groups.set(r.group, item);
         }
       }
+      for (const r of rows) {
+        const sn = shared.snooze(r.id, startOf(r)), e = b.receipts[r.id];
+        if (!sn || !Number.isSafeInteger(sn.until) || (e?.status === "snoozed" && e.until === sn.until)) continue;
+        if (!e || e.at < sn.at || (["baseline", "pending"].includes(e.status) && sn.until > now)) b.setReceipt(r.id, receipt("snoozed", now, sn.until));
+      }
+      const banner = [...groups.values()];
       banner.sort((a, b0) => (b0.row.kind === "agent") - (a.row.kind === "agent") || b0.row.at - a.row.at);
       for (const { row } of banner) {
         reserve(row.group);
         if (row.kind === "agent") for (const p of row.paths || []) reserve(`review:${p}`);
       }
-      const docWin = st.foldMinutes * MINUTE;
+      const docWin = st.foldMinutes * MINUTE, wake = {};
       for (const r of rows) {
-        const e = b.receipts[r.id];
+        const start = startOf(r);
+        let e = b.receipts[r.id];
+        if (e?.at < start) e = undefined;
         if (r.kind === "page" && !r.acknowledged && !e && !this.recent(st, b, `review:${r.targetId}`, now)) {
-          b.setReceipt(r.id, receipt("pending", now, now + PAGE_GRACE));
-          continue;
+          e = receipt("pending", Math.max(now, start), now + PAGE_GRACE);
+          b.setReceipt(r.id, e);
         }
         const waiting = r.kind === "page" && e?.status === "pending";
-        if (waiting && e.until > now) continue;
-        if (r.acknowledged || shared.archived(r) || (e && !waiting && !(e.status === "snoozed" && e.until <= now))) continue;
+        if (waiting && e.until > now) {
+          if (!r.acknowledged) wake.wakeAt = Math.min(wake.wakeAt ?? Infinity, e.until);
+          continue;
+        }
+        if (r.acknowledged || waits(r) || shared.archived(r) || (e && !waiting && !(e.status === "snoozed" && e.until <= now))) continue;
         const kind = r.kind === "page" ? "review" : REMINDER_KIND[r.category] || "";
-        const task = r.kind === "task" && TASK_REMINDERS.has(r.category), src = r.sourcePath || "";
-        const isHeld = () => { try { return Boolean(src) && held(src) === true; } catch { return false; } };
-        const announced = QUIET.has(r.category)
-          && (r.category === "comment-mention" ? feedHealthy : analyzed(src) && (feedHealthy || isHeld()));
-        const snoozed = e?.status === "snoozed", sn = snoozed ? shared.snooze(r.id) : null;
+        const task = r.kind === "task" && TASK_REMINDERS.has(r.category), who = QUIET.has(r.category) ? teller(r) : "reminder";
+        if (who === "later" && !e) continue;
+        const announced = who !== "reminder";
+        const snoozed = e?.status === "snoozed", sn = snoozed ? shared.snooze(r.id, start) : null, asked = snoozed ? sn?.at ?? e.at : 0;
         if (snoozed && sn && shared.deliveredAt(r.id) > sn.at) {
           quiet.push({ activity: false, row: r });
           continue;
         }
         const foldedDoc = r.category === "assignment" && r.sourcePath
           && Object.entries(b.folds).some(([g, tm]) => g.startsWith(`doc:${r.sourcePath}:`) && now - tm < docWin);
-        const silent = r.kind === "release" || shared.readReminder(r.id) || (kind && st.kinds[kind] === false)
-          || (!snoozed && (announced || shared.seen(r.id, false) || foldedDoc
+        const silent = r.kind === "release" || shared.readReminder(r.id, Math.max(asked, start - 1)) || (kind && st.kinds[kind] === false)
+          || (!snoozed && (announced || shared.seen(r.id, false, start) || foldedDoc
             || (r.kind === "page" && this.recent(st, b, `review:${r.targetId}`, now))
             || (task && this.recent(st, b, `task:${r.targetId}`, now))));
         (silent ? quiet : banner).push({ activity: false, row: r });
         if (!silent && r.kind === "page") reserve(`review:${r.targetId}`);
         if (!silent && task) reserve(`task:${r.targetId}`);
       }
-      for (const { row } of quiet) b.setReceipt(row.id, receipt("folded", now));
+      const mark = (row, status) => b.setReceipt(row.id, receipt(status, Math.max(now, startOf(row))));
+      for (const { row } of quiet) mark(row, "folded");
       if (!banner.length) {
         if (b.changed) await this.persist(actor, b);
-        return { status: baseline ? "baseline" : "unchanged", count: 0 };
+        return { status: baseline ? "baseline" : "unchanged", count: 0, ...wake };
       }
       const lead = banner[0];
       let facts = {}, excerpt = "", item = "";
@@ -687,9 +718,8 @@ class NotificationDelivery {
       try { item = plainTitle(String(facts.item || (await this.settle(() => this.title(lead.row, ctx), "")) || ""), ITEM_CHARS); } catch {}
       if (st.previews) try { excerpt = plainText(await this.settle(() => this.preview(lead.row, lead.activity, ctx), ""), EXCERPT_CHARS); } catch {}
       if (this.disposed || !this.current(actor, ctx)) return { status: "changed", count: 0 };
-      for (const { row } of banner) b.setReceipt(row.id, receipt("submitted", now));
+      for (const { row } of banner) mark(row, "submitted");
       await this.persist(actor, b);
-      shared.delivered(banner.map(({ row }) => row.id));
       const fail = async () => {
         const failed = new BucketDraft(this.state.actors[actor]);
         for (const { row } of banner) {
@@ -703,7 +733,7 @@ class NotificationDelivery {
         await fail();
         return { status: "changed", count: 0 };
       }
-      const first = this.line(lead, st, ctx, facts, excerpt), id = banner.length === 1 ? lead.row.id : null;
+      const first = this.line(lead, st, ctx, facts, excerpt), id = banner.length === 1 ? lead.row.id : null, ids = banner.map(({ row }) => row.id);
       const body = banner.length === 1 ? first : t("{count} new updates · {text}", { count: banner.length, text: first });
       let res;
       try {
@@ -712,11 +742,12 @@ class NotificationDelivery {
           onClick: () => { if (!this.disposed && this.clickable(actor, ctx)) return this.open(actor, id, ctx); },
         });
       } catch { res = { ok: false, status: "error" }; }
-      if (!res?.ok) {
+      if (res?.ok) shared.delivered(ids);
+      else {
         await fail();
         this.report("Native delivery was unavailable. Your notifications stay in the inbox; grant notification permission and use Retry failed banners.");
       }
-      return { status: res?.ok ? "submitted" : "failed", count: banner.length, ids: banner.map(({ row }) => row.id) };
+      return { status: res?.ok ? "submitted" : "failed", count: banner.length, ids, ...wake };
     });
   }
   line({ activity, row }, st, ctx, facts = {}, excerpt = "") {
@@ -752,6 +783,6 @@ class NotificationDelivery {
 module.exports = {
   ACCEPTANCE, TEMPLATES, REMINDERS, NotificationDelivery, initialState, validateState, validateBucket, migrateState,
   validRecent, validChange, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle,
-  rowId, dateText, cluster, LIMIT, INBOX, KINDS, FEED, BUCKET_PARTS, PREFERENCE_KEYS, PRUNE_INTERVAL_MS, BANNER_FACTS_TIMEOUT_MS,
+  rowId, RECENT, dateText, cluster, missedByFeed, LIMIT, INBOX, KINDS, FEED, BUCKET_PARTS, PREFERENCE_KEYS, PRUNE_INTERVAL_MS, BANNER_FACTS_TIMEOUT_MS,
   ...links,
 };

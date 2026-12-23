@@ -13,7 +13,7 @@
   .sub, .rt2, .pl > select { overflow: hidden; text-overflow: ellipsis; }
   > .md, .pn { overflow: hidden; }
   .hr { flex-direction: row; align-items: baseline; gap: 10px; margin-bottom: 12px; padding-inline-end: 36px; }
-  .tt { padding: 0; }
+  .tt { margin: 0; padding: 0; }
   .sub, .ld { color: var(--text-muted); }
   .sub, .mt { white-space: nowrap; }
   .st { margin-bottom: 12px; }
@@ -71,5 +71,5 @@
 @keyframes op-run { from { background-position: -40% 0; } to { background-position: 140% 0; } }
 .op-snote { margin: 12px 0; color: var(--text-muted); font-size: var(--font-ui-smaller); line-height: 1.5; }
 .op-css textarea { width: 340px; font-family: var(--font-monospace); font-size: var(--font-ui-smaller); }
-@media (max-width: 900px) { .orbit-pdf-dialog .bd { flex-direction: column; } .orbit-pdf-dialog .sd { width: auto; max-height: 46%; } }
+@media (max-width: 900px) { .modal.orbit-ui-modal.orbit-pdf-dialog { .bd { flex-direction: column; } .sd { width: auto; max-height: 46%; } } }
 @media (prefers-reduced-motion: reduce) { .orbit-pdf-dialog .pg { transition: none; } .orbit-pdf-dialog.is-updating .bar::after { animation: none; background-size: 100% 100%; } }

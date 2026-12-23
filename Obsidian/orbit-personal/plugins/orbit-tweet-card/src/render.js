@@ -1,11 +1,16 @@
 "use strict";
 const { clampWidth } = require("./links");
+const DEAD_ZONE = 3;
 const STR = Object.freeze({
   en: { open: "Open link", retry: "Retry", unavailable: "Content is unavailable.", failed: "Could not load preview.",
     offline: "Offline mode — cached preview not available.", switchCard: "Switch card / link", refresh: "Refresh cards in note",
-    toggleOffline: "Toggle cards offline mode", resize: "Drag to resize card", poster: "Poster", xTag: "X", ghTag: "GitHub", webTag: "Web" },
+    toggleOffline: "Toggle cards offline mode", resize: "Drag to resize card", poster: "Poster", xTag: "X", ghTag: "GitHub", webTag: "Web",
+    taken: "This link already has a title, so the note is unchanged.", noMatch: "Cards could not identify a single matching link, so the note is unchanged.",
+    notSaved: "Cards could not save the change; check the note before trying again.", on: "on", off: "off" },
   zh: { open: "打开链接", retry: "重试", unavailable: "该内容已不可用。", failed: "暂时无法加载预览。", offline: "离线模式：本地无此卡片缓存。", switchCard: "切换卡片 / 链接",
-    refresh: "刷新当前笔记卡片", toggleOffline: "切换卡片离线模式", resize: "拖动调整卡片宽度", poster: "发帖人", xTag: "X", ghTag: "GitHub", webTag: "网页" },
+    refresh: "刷新当前笔记卡片", toggleOffline: "切换卡片离线模式", resize: "拖动调整卡片宽度", poster: "发帖人", xTag: "X", ghTag: "GitHub", webTag: "网页",
+    taken: "这个链接已有自己的标题，笔记没有改动。", noMatch: "无法确定要修改哪一个链接，笔记没有改动。",
+    notSaved: "卡片的修改没有保存，请先查看笔记再重试。", on: "开", off: "关" },
 });
 const copyOf = lang => STR[lang === "en" ? "en" : "zh"];
 const safeHttpUrl = raw => {
@@ -33,6 +38,7 @@ function attachResize(host, onResize, lang) {
   };
   host.__orbitCardCleanup = cleanup;
   handle.addEventListener("pointerdown", e => {
+    if (e.button) return;
     e.preventDefault();
     e.stopPropagation();
     cleanup();
@@ -40,9 +46,16 @@ function attachResize(host, onResize, lang) {
     const sw = host.getBoundingClientRect?.().width
       || parseInt(host.style.getPropertyValue("--orbit-card-w"), 10)
       || 520;
-    let cur = clampWidth(sw);
+    const before = host.style.getPropertyValue("--orbit-card-w");
+    let cur = clampWidth(sw), moved = false;
     host.classList?.add?.("is-resizing");
+    const restore = () => {
+      if (before) host.style.setProperty("--orbit-card-w", before);
+      else host.style.removeProperty("--orbit-card-w");
+    };
     const mv = ev => {
+      if (!moved && Math.abs(ev.clientX - sx) < DEAD_ZONE) return;
+      moved = true;
       cur = clampWidth(sw + (ev.clientX - sx));
       host.style.setProperty("--orbit-card-w", `${cur}px`);
     };
@@ -56,10 +69,11 @@ function attachResize(host, onResize, lang) {
     };
     const commit = () => {
       detach();
-      onResize(cur);
+      if (moved && !onResize(cur)) restore();
     };
     const cancel = () => {
       detach();
+      restore();
     };
     stopActive = cancel;
     doc.addEventListener("pointermove", mv);
@@ -68,7 +82,7 @@ function attachResize(host, onResize, lang) {
     win?.addEventListener?.("blur", cancel);
   });
 }
-function renderCard(host, result, { url, width = null, lang = "zh", onRetry = null, onResize = null } = {}) {
+function renderCard(host, result, { url, width = null, lang = "zh", onRetry = null, onResize = null, pictures = true } = {}) {
   const doc = host.ownerDocument || globalThis.document;
   const c = copyOf(lang);
   if (typeof host.__orbitCardCleanup === "function") {
@@ -95,14 +109,14 @@ function renderCard(host, result, { url, width = null, lang = "zh", onRetry = nu
   const card = result.card, art = mk(doc, host, "article", `orbit-card orbit-card--${card.kind}`), head = mk(doc, art, "div", "orbit-card__header");
   const cardHref = safeHttpUrl(card.url || url);
   if (card.kind === "x") {
-    const avatar = safeHttpUrl(card.poster?.avatar);
+    const avatar = pictures && safeHttpUrl(card.poster?.avatar);
     if (avatar) mk(doc, head, "img", "orbit-card__avatar", "", { src: avatar, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
     const p = mk(doc, head, "div", "orbit-card__poster");
     mk(doc, p, "span", "orbit-card__name", card.poster?.name || card.poster?.handle || c.poster);
     if (card.poster?.handle) mk(doc, p, "span", "orbit-card__handle", `@${card.poster.handle}`);
     mk(doc, head, "span", "orbit-card__tag", c.xTag);
     if (card.text) mk(doc, art, "div", "orbit-card__text", card.text);
-    const media0 = safeHttpUrl(card.media?.[0]);
+    const media0 = pictures && safeHttpUrl(card.media?.[0]);
     if (media0) mk(doc, art, "img", "orbit-card__media", "", { src: media0, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
   } else {
     const info = mk(doc, head, "div", "orbit-card__poster");
@@ -113,7 +127,7 @@ function renderCard(host, result, { url, width = null, lang = "zh", onRetry = nu
       ? ` · @${card.handle}` : ""}` : (card.site || ""));
     mk(doc, head, "span", "orbit-card__tag", card.kind === "github" ? (card.state || c.ghTag) : c.webTag);
     if (card.description) mk(doc, art, "div", "orbit-card__desc", card.description);
-    const imgUrl = safeHttpUrl(card.image);
+    const imgUrl = pictures && safeHttpUrl(card.image);
     if (imgUrl) mk(doc, art, "img", "orbit-card__media", "", { src: imgUrl, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
   }
   const foot = mk(doc, art, "div", "orbit-card__footer");

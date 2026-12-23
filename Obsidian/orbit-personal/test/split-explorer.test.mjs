@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import Module, { createRequire } from "node:module";
+import { createDevice, RECORDS, SPLIT_VIEW } from "./helpers/files-device.mjs";
 
 const require = createRequire(import.meta.url);
 
@@ -76,7 +77,7 @@ const SplitExplorerPlugin = require("../plugins/orbit-split-explorer/src/plugin.
 const { AGENT, HUMAN, BULK_CONCURRENCY, runBounded } = require("../../orbit-core/split-explorer/constants.js");
 const { ORDER: PERSONAL_PROPERTY_ORDER } = require("../plugins/orbit-personal/src/properties.js");
 const { CORE_PROPERTY_ORDER, Classifier, placeProperty } = require("../../orbit-core/split-explorer/classifier.js");
-const { setKindTags, STORE_ROOT, STORE_MARKER, HISTORY_PLACE } = require("../plugins/orbit-split-explorer/src/personal-suite.js");
+const { STORE_ROOT, STORE_MARKER, HISTORY_PLACE } = require("../plugins/orbit-split-explorer/src/personal-suite.js");
 const { place } = require("../core/store-layout.js");
 const { relinkMoved } = require("../../orbit-core/split-explorer/disk-move.js");
 const { registerCapabilities } = require("../../orbit-core/runtime/capabilities.js");
@@ -221,8 +222,8 @@ function makeDomNode(tag = "div") {
 }
 
 describe("Orbit Split Explorer modularization & properties (V2-ARCH-03)", () => {
-  it("aligns property ordering with Orbit in Obsidian Personal (no Collab agent key) and writes tags cleanly", () => {
-    assert.deepEqual(PERSONAL_PROPERTY_ORDER.filter(key => /^(?:author|owner|agent|reviewer|types)$/i.test(key)), []);
+  it("aligns property ordering with Orbit in Obsidian Personal, which holds no Author, Owner or Reviewer", () => {
+    assert.deepEqual(PERSONAL_PROPERTY_ORDER.filter(key => /^(?:author|owner|reviewer)$/i.test(key)), []);
     assert.notDeepEqual([...CORE_PROPERTY_ORDER], [...PERSONAL_PROPERTY_ORDER]);
     const plugin = new SplitExplorerPlugin({ workspace: { onLayoutReady() {}, getLeavesOfType: () => [], trigger() {} }, vault: { getRoot: () => new MockTFolder("") }, metadataCache: { getFileCache: () => null } }, { id: "orbit-split-explorer", version: "0.0.6" });
     assert.deepEqual([...plugin.propertyOrder()], [...PERSONAL_PROPERTY_ORDER]);
@@ -233,13 +234,37 @@ describe("Orbit Split Explorer modularization & properties (V2-ARCH-03)", () => 
     const fmTagsFirst = { tags: ["work"], updated: "2026-11-14", status: "active" };
     placeProperty(fmTagsFirst, "origin", "agent", PERSONAL_PROPERTY_ORDER);
     assert.deepEqual(Object.keys(fmTagsFirst), ["tags", "updated", "origin", "status"]);
+  });
 
-    setKindTags(fm, "record", true, PERSONAL_PROPERTY_ORDER);
-    assert.ok(fm.tags.includes("orbit/log"));
-    assert.equal(Object.keys(fm).some(key => key.toLowerCase() === "types"), false);
-    setKindTags(fm, "record", false, PERSONAL_PROPERTY_ORDER);
-    assert.equal(fm.tags.includes("orbit/log"), false);
-    assert.deepEqual(fm.tags, ["work"]);
+  it("marks a page as a log in Types, reads the old tag orbit/log as well and takes it out when the page is marked anew", async t => {
+    const page = tags => `---\nupdated: 2026-11-14\ntags:${tags.map(tag => `\n  - ${tag}`).join("")}\n---\nText\n`;
+    const d = await createDevice(t, { plugins: [RECORDS, SPLIT_VIEW], files: { "Notes/New.md": page(["work"]), "Notes/Old.md": page(["work", "orbit/log"]) } });
+    const kind = path => d.splitView.api.kindOf(path);
+    const mark = async (path, set) => { await d.on(d.splitView.markItems([d.item(path)], "record", set)); await d.settle(); };
+    assert.deepEqual([kind("Notes/New.md"), kind("Notes/Old.md")], [null, "record"]);
+    await mark("Notes/New.md", true);
+    assert.deepEqual([d.properties("Notes/New.md").Types, d.properties("Notes/New.md").tags, kind("Notes/New.md")], [["Log"], ["work"], "record"]);
+    await mark("Notes/New.md", false);
+    assert.equal(d.text("Notes/New.md"), page(["work"]));
+    assert.equal(kind("Notes/New.md"), null);
+    await mark("Notes/Old.md", true);
+    assert.deepEqual([d.properties("Notes/Old.md").Types, d.properties("Notes/Old.md").tags, kind("Notes/Old.md")], [["Log"], ["work"], "record"]);
+  });
+
+  it("marking a page keeps what is typed in it and a byte order mark, and one page that fails does not mark the folder beside it", async t => {
+    const text = "---\ntags:\n  - work\n---\nText\n";
+    const d = await createDevice(t, { plugins: [RECORDS, SPLIT_VIEW], files: { "Notes/Open.md": text, "Notes/Mark.md": "\uFEFF" + text, "Notes/Bad.md": "---\ntags: [open\n---\n", "Logs/a.md": "a" } });
+    const leaf = d.app.workspace.getLeaf("tab");
+    await d.on(leaf.openFile(d.item("Notes/Open.md"), { state: { mode: "source", source: true } }));
+    leaf.view.editor.setValue(text.replace("  - work", "  - work\n  - sea"));
+    await d.on(d.splitView.markItems([d.item("Notes/Open.md"), d.item("Notes/Mark.md")], "record", true));
+    await d.settle(5000);
+    assert.deepEqual([d.properties("Notes/Open.md").tags, d.properties("Notes/Open.md").Types], [["work", "sea"], ["Log"]]);
+    assert.match(d.text("Notes/Mark.md"), /^\uFEFF---\n(?:tags:\n  - work\nTypes:\n  - Log|Types:\n  - Log\ntags:\n  - work)\n---\nText\n$/);
+    await d.on(d.splitView.markItems([d.item("Notes/Bad.md"), d.item("Logs")], "record", true));
+    await d.settle();
+    assert.equal(d.splitView.api.kindOf("Logs"), null);
+    assert.equal(d.notices().length, 1);
   });
 
   it("consumes Orbit in Obsidian Personal capabilities via orbit-core and tolerates Diagnostics SINK_VERSION >= 1", async () => {
@@ -669,7 +694,7 @@ describe("Orbit Split Explorer MED-3 review alignment & Personal folder/lifecycl
     Object.assign(plugin, {
       settings: { layout: "panes", switcher: "", newestFirst: false, language: "auto" },
       classifier: { generation: 0 },
-      paneTops: () => new Set(["Projects", "Archive", "VaultArchive"]),
+      paneTops: pane => new Set(pane === "upper" ? ["Projects", "Archive", "VaultArchive"] : []),
       archivePath: () => "VaultArchive",
       explorerViews: () => [],
       paneLeaves: () => [],

@@ -1,23 +1,20 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-import { execFileSync } from "node:child_process";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
-const require = createRequire(import.meta.url);
-const coreRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+import loader from "../../orbit-testkit/loader.cjs";
+
+const { source } = loader.createSandbox({}, { globals: {} });
 
 describe("re-sending a page's mentions", () => {
   it("resend.js loads without the activity analysis, so Orbit Sync can judge a re-send without bundling activity.js", () => {
-    const probe = `const path = require("node:path"); const resend = require(${JSON.stringify(path.join(coreRoot, "collab/resend.js"))});
-      process.stdout.write(JSON.stringify({ fn: typeof resend.mayResend, loaded: Object.keys(require.cache).map(file => path.relative(${JSON.stringify(coreRoot)}, file)).sort() }));`;
-    const { fn, loaded } = JSON.parse(execFileSync(process.execPath, ["-e", probe], { encoding: "utf8" }));
-    assert.equal(fn, "function");
-    assert.deepEqual(loaded, ["collab/document-metadata.js", "collab/permissions.js", "collab/resend.js", "runtime/login.js"]);
+    const alone = loader.createSandbox({}, { globals: {} });
+    assert.equal(typeof alone.source("orbit-core/collab/resend.js").mayResend, "function");
+    const loaded = alone.loaded().map(file => path.relative(path.join(loader.OBSIDIAN_ROOT, "orbit-core"), file).split(path.sep).join("/"));
+    assert.deepEqual(loaded.sort(), ["collab/document-metadata.js", "collab/permissions.js", "collab/resend.js", "runtime/login.js"]);
   });
 
-  const { mayResend, notifyRound, notifySenders } = require("../collab/resend.js");
+  const { mayResend, notifyRound, notifySenders } = source("orbit-core/collab/resend.js");
   const table = [
     ["the team's maintainers may re-send any page", "maint", {}, ["maint"], true],
     ["the page's owner may re-send it", "alice", { orbit_owner: "alice" }, [], true],
@@ -37,16 +34,16 @@ describe("re-sending a page's mentions", () => {
   });
 
   it("activity.js keeps answering mayResend and notifyRound for its importers", () => {
-    const activity = require("../collab/activity.js");
+    const activity = source("orbit-core/collab/activity.js");
     assert.equal(activity.mayResend, mayResend);
     assert.equal(activity.notifyRound, notifyRound);
   });
 });
 
 const BASE = "1".repeat(40), HEAD = "2".repeat(40);
-const { recordPath } = require("../collab/store-layout.js");
-const { newId } = require("../runtime/ids.js");
-const { analyzeBatch } = require("../collab/activity.js");
+const { recordPath } = source("orbit-core/collab/store-layout.js");
+const { newId } = source("orbit-core/runtime/ids.js");
+const { analyzeBatch } = source("orbit-core/collab/activity.js");
 
 function eventBatch(events, { journal = {} } = {}) {
   const files = new Map(events.map(({ event, path: file }) => [file, event]));
@@ -64,7 +61,7 @@ function eventBatch(events, { journal = {} } = {}) {
   return { git, journal: base, counted };
 }
 
-const analyze = ({ git, journal }) => analyzeBatch({ git, actor: "bob", base: BASE, head: HEAD, allowed: () => true, parseYaml: () => ({}), journal, members: [{ id: "alice", label: "Alice" }, { id: "bob", label: "Bob" }] });
+const analyze = ({ git, journal }, batch = analyzeBatch) => batch({ git, actor: "bob", base: BASE, head: HEAD, allowed: () => true, parseYaml: () => ({}), journal, members: [{ id: "alice", label: "Alice" }, { id: "bob", label: "Bob" }] });
 
 function commentEvent({ at = "2026-10-15T08:00:00.000Z", text = "Please look @bob" } = {}) {
   return { schema: 1, id: newId(), entity: "comment", entityId: newId(), actor: "alice", at, parents: [], patch: { owner: "alice", taskId: newId(), text, deleted: false } };
@@ -85,6 +82,23 @@ function pageBatch(file, before, after) {
 }
 
 describe("page mentions in the Git feed", () => {
+  it("a scoped change chooses its first line and row ID before grouping writers with no known login", async () => {
+    const file = "Notes/plan.md", prefix = "---\nOwner: bob\n---\n\n";
+    const input = pageBatch(file, prefix, prefix + "@bob sign the contract. #decision\n@bob check the total.\n");
+    const emails = ["first@example.org", "second@example.org"];
+    input.git.log = async () => emails.map((email, i) => ({ sha: i ? HEAD : "3".repeat(40), at: 1000 + i, email, paths: [{ path: file, status: "M" }] }));
+    input.git.blame = async (_commit, _path, lines) => new Map(lines.map(line => [line, { email: emails[line - 5] }]));
+    const { rows } = await analyzeBatch({
+      ...input, actor: "bob", base: BASE, head: HEAD, allowed: () => true, parseYaml: () => ({ Owner: "bob" }), members: [{ id: "bob" }],
+      scope: { paths: [file], key: "s:costs", sender: `email:${emails[1]}` },
+    });
+    const mention = rows.find(r => r.kind === "mention"), edit = rows.find(r => r.kind === "edit");
+    assert.equal(mention?.line, 6);
+    assert.equal(mention.reason, "mention");
+    assert.equal(mention.id, source("orbit-core/collab/activity.js").rowId("bob", "mention", file, "@bob check the total.", 0));
+    assert.deepEqual([edit?.line, edit?.added], [6, 1]);
+  });
+
   it("a vote's own @ line is no mention row: the vote is the reader's to-do; another mention in the same change is", async () => {
     const before = "# 对照\n\n第一段。\n";
     const after = "# 对照\n\n第一段。\n\n@bob\n```orbit-decision\n{\"id\":\"d1\"}\n```\n\n第二段 @bob 请看。\n";
@@ -113,13 +127,15 @@ describe("activity rows from journal events", () => {
   });
 
   it("recognizing event paths compiles the path patterns once, whatever the number of paths", async () => {
+    let built = 0;
+    const CountedRegExp = new Proxy(RegExp, { construct(target, args) { built += 1; return new target(...args); }, apply(target, self, args) { built += 1; return target(...args); } });
+    const counted = loader.createSandbox({}, { globals: { RegExp: CountedRegExp } }).source("orbit-core/collab/activity.js");
     const events = Array.from({ length: 25 }, () => commentEvent());
     const input = eventBatch(events.map(event => ({ event, path: recordPath(2, "events", event.id, event.at) })));
-    await analyze(input);
-    const Original = globalThis.RegExp;
-    let built = 0;
-    globalThis.RegExp = new Proxy(Original, { construct(target, args) { built++; return new target(...args); }, apply(target, self, args) { built++; return target(...args); } });
-    try { await analyze(input); } finally { globalThis.RegExp = Original; }
+    await analyze(input, counted.analyzeBatch);
+    assert.ok(built > 0);
+    built = 0;
+    await analyze(input, counted.analyzeBatch);
     assert.equal(built, 0);
   });
 
@@ -137,8 +153,83 @@ describe("activity rows from journal events", () => {
   });
 });
 
+describe("a comment on a to-do", () => {
+  it("is announced to its assignees and to a member who waits for the page's new owner, and to nobody else", async () => {
+    for (const [people, reasons] of [[{ assignees: ["bob"] }, ["commented-your-task"]], [{ assignees: [], waiting: ["bob"] }, ["commented-your-task"]], [{ assignees: ["carol"], waiting: ["dave"] }, []]]) {
+      const event = commentEvent({ text: "Done?" }), record = { values: { title: "Check", owner: "alice" }, history: [], source: { path: "Notes/plan.md" }, ...people };
+      const batch = await analyze(eventBatch([{ event, path: recordPath(2, "events", event.id, event.at) }], { journal: { get: (kind, id) => (kind === "task" && id === event.patch.taskId ? record : null) } }));
+      assert.deepEqual(batch.rows.map(row => row.reason), reasons, JSON.stringify(people));
+    }
+  });
+});
+
+describe("what an analysis could not read", () => {
+  const timeout = () => Object.assign(new Error("git blame timed out."), { code: null, signal: "SIGTERM", timedOut: true });
+  const file = event => recordPath(2, "events", event.id, event.at);
+  const batchOf = events => eventBatch(events.map(event => ({ event, path: file(event) })));
+  const reasons = batch => batch.rows.map(row => row.reason).sort();
+  const failures = batch => batch.failed.map(({ path: where, commentId }) => [where, commentId]);
+  const run = (input, more) => analyzeBatch({ ...input, actor: "bob", base: BASE, head: HEAD, allowed: () => true, parseYaml: () => ({}), members: [{ id: "alice", label: "Alice" }, { id: "bob", label: "Bob" }], ...more });
+
+  it("a page whose authors Git cannot name is reported with its path instead of counting as read", async () => {
+    const input = pageBatch("Notes/plan.md", "# Plan\n", "# Plan\n\n@bob please look.\n");
+    const log = input.git.log;
+    input.git.log = async () => [...await log(), { sha: BASE, at: 900, login: "carol", email: "", message: "edit", paths: [{ path: "Notes/plan.md", status: "M" }] }];
+    input.git.blame = async () => { throw timeout(); };
+    const batch = await run(input);
+    assert.deepEqual([batch.rows, batch.notices, failures(batch)], [[], [], [["Notes/plan.md", undefined]]]);
+    assert.equal(batch.failed[0].error.timedOut, true);
+    assert.ok(batch.failed.every(entry => entry.error instanceof Error));
+  });
+
+  it("a comment that needs a pack nobody can read is set aside alone; the last try takes it as it stands", async () => {
+    const parent = newId();
+    const reply = commentEvent({ text: "Yes." });
+    reply.patch.parentId = parent;
+    const other = commentEvent();
+    const input = batchOf([reply, other]);
+    const asked = [];
+    input.journal.isCold = (kind, id) => id === parent;
+    input.journal.thaw = async ({ keys }) => { asked.push(keys.length); if (keys.includes("comment/" + parent)) throw Object.assign(new Error("EBUSY"), { code: "ORBIT_PACK" }); };
+    const first = await run(input);
+    assert.deepEqual([reasons(first), failures(first)], [["comment-mention"], [[file(reply), reply.entityId]]]);
+    assert.deepEqual(asked.slice(1), [1], "only the record that is still cold is asked for by itself");
+    const last = await run(input, { final: true });
+    assert.deepEqual([reasons(last), failures(last)], [["comment-mention"], [[file(reply), reply.entityId]]]);
+  });
+
+  it("a comment that may have been written back from a pack is not announced before the pack was read", async () => {
+    const event = commentEvent();
+    const input = batchOf([event]);
+    input.journal.packedEvent = async () => { throw Object.assign(new Error("EBUSY"), { code: "ORBIT_PACK" }); };
+    assert.deepEqual([reasons(await run(input)), failures(await run(input))], [[], [[file(event), event.entityId]]]);
+    const last = await run(input, { final: true });
+    assert.deepEqual([reasons(last), failures(last)], [["comment-mention"], [[file(event), event.entityId]]]);
+  });
+
+  it("an admin's change is not credited to its owner because its receipt could not be read once", async () => {
+    const decision = newId(), at = "2026-10-15T08:00:00.000Z";
+    const values = { owner: "carol", title: "Ship it?", options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }], mode: "single", status: "open", eligible: [] };
+    const root = { schema: 1, id: newId(), entity: "decision", entityId: decision, actor: "carol", at, parents: [], patch: values };
+    const close = { schema: 1, id: newId(), entity: "decision", entityId: decision, actor: "carol", at: "2026-10-15T09:00:00.000Z", parents: [root.id], patch: { status: "closed", outcome: "yes" } };
+    const receipt = { schema: 1, event: close.id, entity: "decision", entityId: decision, admin: "alice", owner: "carol", at: close.at };
+    const input = batchOf([close]);
+    const { blobs } = input.git;
+    let broken = true;
+    input.git.blobs = async (specs, options) => {
+      const receipts = specs.filter(spec => spec.includes("/admin/"));
+      if (receipts.length && broken) throw timeout();
+      return receipts.length ? new Map(receipts.map(spec => [spec, { text: JSON.stringify(receipt) }])) : blobs(specs, options);
+    };
+    input.journal.get = (kind, id) => (kind === "decision" && id === decision ? { values, history: [root] } : null);
+    assert.deepEqual([(await run(input)).rows, failures(await run(input))], [[], [[file(close), ""]]]);
+    broken = false;
+    assert.deepEqual((await run(input)).rows.map(row => [row.reason, row.sender]), [["decision-result", "alice"]]);
+  });
+});
+
 describe("editing trailers", () => {
-  const { trailerBlock, parseTrailers, formatTrailer } = require("../collab/editing.js");
+  const { trailerBlock, parseTrailers, formatTrailer } = source("orbit-core/collab/editing.js");
 
   it("trailers escape only %, #, white space and controls, and read back as written", () => {
     const sessions = [

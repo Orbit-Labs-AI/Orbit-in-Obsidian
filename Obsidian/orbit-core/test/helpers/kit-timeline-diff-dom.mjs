@@ -1,11 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import loader from "../../../orbit-testkit/loader.cjs";
+import { createClock, FRAME_MS } from "../../../orbit-testkit/clock.mjs";
+import { createComponentClasses } from "../../../orbit-testkit/obsidian/components.mjs";
+import { Scope } from "../../../orbit-testkit/obsidian/dialogs.mjs";
+import { describeDocument, describeElement, describeWindow, printsAs } from "../../../orbit-testkit/print.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const coreRoot = path.resolve(here, "../..");
 
-export const FRAME_MS = 16;
+export { FRAME_MS };
 
 const kebab = name => name.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`);
 const camel = name => name.replace(/-([a-z])/g, (match, letter) => letter.toUpperCase());
@@ -149,8 +154,8 @@ export function makeDom({ width = 800, dark = false, elementCostMs = 0 } = {}) {
     windowListeners: new Set(),
     observers: new Set(),
   };
-  let clock = 0, nextTimer = 1, nextFrame = 1, doc = null, win = null;
-  const timers = new Map(), frames = new Map(), idles = new Map();
+  const clock = createClock({ now: 0 });
+  let doc = null, win = null;
 
   class FakeEvent {
     constructor(type, init = {}) {
@@ -287,6 +292,7 @@ export function makeDom({ width = 800, dark = false, elementCostMs = 0 } = {}) {
     set outerHTML(value) { stats.htmlWrites++; throw new Error("outerHTML is not allowed"); }
     insertAdjacentHTML() { stats.htmlWrites++; throw new Error("insertAdjacentHTML is not allowed"); }
   }
+  printsAs(FakeNode, describeElement);
 
   class FakeText extends FakeNode {
     constructor(data) { super(3); this.data = String(data); }
@@ -426,30 +432,14 @@ export function makeDom({ width = 800, dark = false, elementCostMs = 0 } = {}) {
     innerHeight: 768,
     devicePixelRatio: 1,
     closed: false,
-    performance: { now: () => clock },
-    setTimeout: (callback, delay = 0, ...args) => { const id = nextTimer++; timers.set(id, { at: clock + Math.max(0, Number(delay) || 0), callback: () => callback(...args), every: 0 }); return id; },
-    clearTimeout: id => { timers.delete(id); },
-    setInterval: (callback, delay = 0) => { const id = nextTimer++; const every = Math.max(1, Number(delay) || 1); timers.set(id, { at: clock + every, callback, every }); return id; },
-    clearInterval: id => { timers.delete(id); },
-    requestAnimationFrame: callback => { const id = nextFrame++; frames.set(id, callback); return id; },
-    cancelAnimationFrame: id => { frames.delete(id); },
-    requestIdleCallback: (callback, options = {}) => { const id = nextTimer++; idles.set(id, { callback, at: clock + Math.min(Number(options.timeout) || 50, 50) }); return id; },
-    cancelIdleCallback: id => { idles.delete(id); },
-    queueMicrotask: callback => queueMicrotask(callback),
+    ...clock.globals(),
+    scheduler: undefined,
     getComputedStyle: element => {
       stats.layoutReads++;
       return { getPropertyValue: name => element?.style?.getPropertyValue?.(name) || "", columnGap: "0px", gap: "0px", backgroundColor: "rgba(0, 0, 0, 0)" };
     },
     matchMedia: query => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }),
     getSelection: () => ({ isCollapsed: true, rangeCount: 0, anchorNode: null }),
-    MessageChannel: class {
-      constructor() {
-        const port1 = { onmessage: null, close() {} };
-        const port2 = { postMessage: data => { win.setTimeout(() => port1.onmessage?.({ data }), 0); }, close() {} };
-        this.port1 = port1;
-        this.port2 = port2;
-      }
-    },
     ResizeObserver: FakeResizeObserver,
     IntersectionObserver: FakeIntersectionObserver,
     MutationObserver: FakeMutationObserver,
@@ -469,12 +459,12 @@ export function makeDom({ width = 800, dark = false, elementCostMs = 0 } = {}) {
     createElement(tag) {
       const name = String(tag).toLowerCase();
       stats.created.set(name, (stats.created.get(name) || 0) + 1);
-      clock += elementCostMs;
+      clock.spend(elementCostMs);
       return new FakeElement(name);
     },
     createElementNS(namespace, tag) {
       stats.created.set(String(tag).toLowerCase(), (stats.created.get(String(tag).toLowerCase()) || 0) + 1);
-      clock += elementCostMs;
+      clock.spend(elementCostMs);
       return new FakeElement(tag, namespace);
     },
     createTextNode: data => new FakeText(data),
@@ -484,6 +474,8 @@ export function makeDom({ width = 800, dark = false, elementCostMs = 0 } = {}) {
     getSelection: () => win.getSelection(),
     hasFocus: () => true,
   });
+  printsAs(doc, describeDocument);
+  printsAs(win, describeWindow);
   win.document = doc;
   doc.documentElement = doc.createElement("html");
   doc.appendChild(doc.documentElement);
@@ -494,77 +486,39 @@ export function makeDom({ width = 800, dark = false, elementCostMs = 0 } = {}) {
   if (dark) doc.body.classList.add("theme-dark");
   doc.activeElement = doc.body;
 
-  function runFrame() {
-    const due = [...frames];
-    frames.clear();
-    clock += FRAME_MS;
-    for (const [, callback] of due) callback(clock);
-    return due.length;
-  }
-  function runDueTimers() {
-    let ran = 0;
-    for (;;) {
-      const next = [...timers].filter(([, timer]) => timer.at <= clock).sort((a, b) => a[1].at - b[1].at || a[0] - b[0])[0];
-      if (!next) break;
-      const [id, timer] = next;
-      if (timer.every) timer.at += timer.every; else timers.delete(id);
-      timer.callback();
-      ran++;
-    }
-    for (const [id, idle] of [...idles]) {
-      if (idle.at > clock) continue;
-      idles.delete(id);
-      idle.callback({ didTimeout: true, timeRemaining: () => 0 });
-      ran++;
-    }
-    return ran;
-  }
-  async function microtasks(rounds = 30) {
-    for (let index = 0; index < rounds; index++) await Promise.resolve();
-  }
   const clockApi = {
-    get now() { return clock; },
-    tick(ms) { clock += ms; },
+    get now() { return clock.now(); },
+    tick: clock.spend,
     async frame(count = 1) {
       let ran = 0;
-      for (let index = 0; index < count; index++) { await microtasks(); ran += runFrame(); runDueTimers(); await microtasks(); }
+      for (let index = 0; index < count; index++) {
+        await clock.settle();
+        clock.spend(FRAME_MS);
+        ran += clock.frameSync();
+        clock.advanceSync(0);
+        await clock.settle();
+      }
       return ran;
     },
-    async advance(ms) {
-      const end = clock + ms;
-      for (;;) {
-        await microtasks();
-        const candidates = [...timers.values(), ...idles.values()].map(timer => timer.at).filter(at => at <= end);
-        const next = Math.min(...candidates, frames.size ? clock + FRAME_MS : Infinity);
-        if (!Number.isFinite(next) || next > end) break;
-        if (frames.size && next === clock + FRAME_MS) runFrame(); else clock = Math.max(clock, next);
-        runDueTimers();
-      }
-      clock = Math.max(clock, end);
-      runDueTimers();
-      await microtasks();
+    advance: clock.advance,
+    drain: clock.drain,
+    pending() {
+      const pending = clock.pending();
+      const frames = pending.filter(entry => entry.kind === "frame").length;
+      const idles = pending.filter(entry => entry.kind === "idle").length;
+      return { frames, timers: pending.length - frames - idles, idles };
     },
-    async drain(limit = 2000) {
-      for (let round = 0; round < limit; round++) {
-        await microtasks();
-        if (frames.size) { runFrame(); runDueTimers(); continue; }
-        const pending = [...timers.values(), ...idles.values()].filter(timer => !timer.every);
-        if (!pending.length) { await microtasks(); if (!frames.size && ![...timers.values(), ...idles.values()].some(timer => !timer.every)) return round; continue; }
-        clock = Math.max(clock, Math.min(...pending.map(timer => timer.at)));
-        runDueTimers();
-      }
-      throw new Error("The fake clock did not settle");
-    },
-    pending() { return { frames: frames.size, timers: timers.size, idles: idles.size }; },
   };
 
-  const leftovers = () => ({
-    documentListeners: stats.documentListeners.size,
-    windowListeners: stats.windowListeners.size,
-    observers: stats.observers.size,
-    frames: frames.size,
-    timers: timers.size + idles.size,
-  });
+  const leftovers = () => {
+    const { frames, timers, idles } = clockApi.pending();
+    return {
+      documentListeners: stats.documentListeners.size,
+      windowListeners: stats.windowListeners.size,
+      observers: stats.observers.size,
+      frames, timers: timers + idles,
+    };
+  };
 
   const resizeObservers = () => [...stats.observers].filter(observer => observer instanceof FakeResizeObserver);
   const resize = (target, width) => {
@@ -575,27 +529,7 @@ export function makeDom({ width = 800, dark = false, elementCostMs = 0 } = {}) {
 
 export function makeObsidian({ mac = true } = {}) {
   const rendered = [];
-  class Component {
-    constructor() { this._loaded = false; this._children = []; this._cleanups = []; }
-    load() { if (this._loaded) return; this._loaded = true; for (const child of this._children) child.load(); }
-    unload() {
-      if (!this._loaded) return;
-      this._loaded = false;
-      for (const child of [...this._children]) child.unload();
-      this._children = [];
-      for (const cleanup of this._cleanups.splice(0)) cleanup();
-    }
-    addChild(child) { this._children.push(child); if (this._loaded) child.load(); return child; }
-    removeChild(child) { const index = this._children.indexOf(child); if (index >= 0) this._children.splice(index, 1); child.unload(); return child; }
-    register(cleanup) { this._cleanups.push(cleanup); }
-    registerEvent() {}
-    registerDomEvent(target, type, listener, options) { target.addEventListener(type, listener, options); this.register(() => target.removeEventListener(type, listener, options)); }
-  }
-  class Scope {
-    constructor(parent) { this.parent = parent; this.keys = []; }
-    register(modifiers, key, handler) { const entry = { modifiers, key, handler }; this.keys.push(entry); return entry; }
-    unregister(entry) { this.keys = this.keys.filter(item => item !== entry); }
-  }
+  const { Component } = createComponentClasses(createClock());
   return {
     rendered,
     module: {
@@ -624,30 +558,7 @@ export function makeObsidian({ mac = true } = {}) {
 }
 
 export function loadCore(relativePath, { obsidian = makeObsidian().module, globals = {} } = {}) {
-  const cache = new Map();
-  const load = file => {
-    const absolute = path.resolve(file);
-    if (cache.has(absolute)) return cache.get(absolute).exports;
-    if (absolute.endsWith(".css")) {
-      const module = { exports: fs.readFileSync(absolute, "utf8") };
-      cache.set(absolute, module);
-      return module.exports;
-    }
-    const module = { exports: {} };
-    cache.set(absolute, module);
-    const localRequire = specifier => {
-      if (specifier === "obsidian") return obsidian;
-      if (!specifier.startsWith(".")) throw new Error(`Unexpected module in test: ${specifier}`);
-      let target = path.resolve(path.dirname(absolute), specifier);
-      if (!path.extname(target)) target += ".js";
-      return load(target);
-    };
-    const code = fs.readFileSync(absolute, "utf8");
-    const names = Object.keys(globals);
-    new Function("require", "module", "exports", "__filename", "__dirname", ...names, code)(localRequire, module, module.exports, absolute, path.dirname(absolute), ...names.map(name => globals[name]));
-    return module.exports;
-  };
-  return load(path.join(coreRoot, relativePath));
+  return loader.createSandbox(obsidian, { globals }).require(path.join(coreRoot, relativePath));
 }
 
 export function exists(relativePath) {

@@ -1,7 +1,7 @@
 "use strict";
 
-const { parseFenceOpen, isFenceClose, opensMathBlock, closesMathBlock, codeSpanEnd } = require("./fences");
-const ensureKitStyles = (doc, layer) => require("../ui/kit-styles-runtime").ensureKitStyles(doc, layer);
+const { codeSpanEnd } = require("./fences");
+const { codeLines } = require("./code-lines");
 
 const BLOCKED_TAGS = new Set([
   "SCRIPT", "IFRAME", "OBJECT", "EMBED", "APPLET", "FRAME", "FRAMESET", "FORM", "STYLE",
@@ -13,17 +13,21 @@ const ALLOWED_PROTOCOLS = new Set(["https", "http", "mailto"]);
 const SAFE_DATA_IMAGE = /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp);base64,[a-z0-9+/=]+$/i;
 const UNSAFE_CSS = /expression\s*\(|javascript:|vbscript:|data:|@import|behavior\s*:|-moz-binding\s*:|url\s*\(|image-set\s*\(|position\s*:\s*fixed/i;
 const PLAIN_TEXT_DISALLOWED = /[*_~`[\]!<>#|\\$&^=%]|https?:|mailto:|obsidian:|www\./i;
-const PLAIN_LINE_BLOCK_TRIGGER = /^ {4,}|\t|^ {0,3}(?:[-+](?:[ \t]|$)|-(?:[ \t]*-){2,}[ \t]*$|\d+[.)](?:[ \t]|$))/;
+const PLAIN_LINE_BLOCK_TRIGGER = /^ {4,}|\t|^ {0,3}(?:[-+](?:[ \t]|$)|-(?:[ \t]*-){2,}[ \t]*$|\d+[.)](?:[ \t]|$))/m;
 const STRICT_REMOVED_ATTRS = new Set(["srcdoc", "formaction", "xlink:href", "action", "ping", "background", "poster", "srcset", "style"]);
 const STRICT_LINK_ATTRS = new Set(["href", "data-href"]);
-const TAG_START = /[A-Za-z/!?]/, INDENTED_CODE = /^(?: {4}|\t)/;
-const CONTAINER_START = /^ {0,3}(?:(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)|\[\^[^\]\n]+\]:)/;
-const REMOTE_URL = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i, MATH_LT = "\\lt ";
+const TAG_START = /[A-Za-z/!?]/, MATH_LT = "\\lt ";
+const BREAK = "\u2060", TAG_OR_IMAGE = /<(?=[a-z/!?])|!(?=\[)/gi, BREAK_IN_LINK = /(?<=!)(?:\u2060|%E2%81%A0)(?=\[|%5B)/gi;
+const EMBED = /!\[\[(?:(?!\[\[|\]\]|!\[)[^<\n\r\u2028\u2029])+\]\]/y;
+const CONTAINERS = /^(?:[ \t>]|(?:[-*+]|\d+[.)])(?=[ \t])|\[[^\]\n]\](?=[ \t])|\[[\^!][^\]\n]*\][:+-]?)*/;
+const REFERENCE = /\[((?:\\[^]|[^\[\]\\])+)\]:\s*(?:<([^>\[\]]*)>|([^\s\[\]]+))/g;
+const ITEM_OR_HEADING = /^[ \t>]*(?:[-*+]|\d+[.)]|#{1,6})(?:[ \t]|$)/, HEADING = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*#{1,6}(?:[ \t]|$)/;
 const NAMED_ENTITIES = Object.freeze({ colon: ":", sol: "/", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", tab: "\t", newline: "\n" });
 
 const getObsidian = () => { try { return require("obsidian"); } catch { return null; } };
-const referenceKey = label => label.trim().replace(/\s+/g, " ").toLowerCase();
-const extractDest = raw => (raw.startsWith("<") ? raw.slice(1, raw.includes(">") ? raw.indexOf(">") : raw.length) : raw.split(/\s+/)[0]);
+const referenceKey = label => label.replace(/\s+/g, " ").trim().toLowerCase().toUpperCase();
+const startsTagOrImage = (last, next) => last === "!" ? next === "[" : last === "<" && TAG_START.test(next);
+const keptApart = text => text.replace(TAG_OR_IMAGE, found => found + BREAK);
 const codePoint = (n) => (n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "");
 
 function decodeEntities(text) {
@@ -33,15 +37,14 @@ function decodeEntities(text) {
 }
 const normalizeCss = raw => String(raw ?? "").replace(/\/\*[\s\S]*?\*\//g, "")
   .replace(/\\([0-9a-f]{1,6})[ \t\r\n\f]?/gi, (_, hex) => codePoint(parseInt(hex, 16))).replace(/\\([^\r\n\f0-9a-f])/gi, "$1");
-const escapeRawHtml = text => String(text ?? "").replace(/<(?=[A-Za-z/!?])/g, "&lt;");
 
 function splitPlainTextParagraphs(source) {
   if (!source || PLAIN_TEXT_DISALLOWED.test(source)) return null;
   const normalized = source.includes("\r") ? source.replace(/\r\n/g, "\n") : source, trimmed = normalized.trim();
-  if (!trimmed) return null;
-  if (!normalized.includes("\n")) return PLAIN_LINE_BLOCK_TRIGGER.test(normalized) ? null : [normalized];
+  if (!trimmed || PLAIN_LINE_BLOCK_TRIGGER.test(normalized)) return null;
+  if (!normalized.includes("\n")) return [normalized];
   const paragraphs = trimmed.split(/\n{2,}/);
-  return paragraphs.some(p => !p || p.includes("\n") || PLAIN_LINE_BLOCK_TRIGGER.test(p)) ? null : paragraphs;
+  return paragraphs.some(p => !p || p.includes("\n")) ? null : paragraphs;
 }
 function safeUrl(value, attrName = "", tagName = "", { vaultMedia = false } = {}) {
   const decoded = decodeEntities(String(value ?? "").trim()).replace(/[\u0000-\u001f\u007f\s]+/g, "");
@@ -54,9 +57,9 @@ function safeUrl(value, attrName = "", tagName = "", { vaultMedia = false } = {}
   if (!m) return true;
   return ALLOWED_PROTOCOLS.has(m[1].toLowerCase()) && (!lowerAttr || lowerAttr === "href" || lowerAttr === "data-href") && (!upperTag || upperTag === "A" || upperTag === "AREA");
 }
-function isRemoteImageUrl(url) {
-  const cleaned = decodeEntities(String(url ?? "").trim()).replace(/[\u0000- ]+/g, "");
-  return REMOTE_URL.test(cleaned) && !SAFE_DATA_IMAGE.test(cleaned);
+function leavesVault(url, policy) {
+  const address = decodeEntities(url).replace(/\\([!-/:-@[-`{-~])/g, "$1").replace(/[\u0000- ]+/g, "");
+  return Boolean((/:|^[\\/]{2}/.test(address) && !SAFE_DATA_IMAGE.test(address)) || policy.blockImage?.(address));
 }
 function inlineMathEnd(text, start) {
   if (text.startsWith("$$", start)) { const close = text.indexOf("$$", start + 2); return close > start + 2 && text[close - 1] !== "\\" ? close + 2 : -1; }
@@ -68,88 +71,125 @@ function inlineMathEnd(text, start) {
   }
   return -1;
 }
-function bracketEnd(text, open) {
-  let depth = 0;
-  for (let at = open; at < text.length; at++) {
+function imageBrackets(text) {
+  const stack = [], ends = new Map();
+  for (let at = 0; at < text.length; at++) {
     if (text[at] === "\\") { at++; continue; }
-    if (text[at] === "[") depth++;
-    else if (text[at] === "]" && --depth === 0) return at;
-    else if (text[at] === "\n" && text[at + 1] === "\n") return -1;
+    if (text[at] === "[") stack.push(at);
+    else if (text[at] === "]" && stack.length) ends.set(stack.pop(), at);
   }
-  return -1;
+  return ends;
 }
-function remoteImageAt(text, start, remoteRefs) {
-  if (text[start + 2] === "[") return null;
-  const altEnd = bracketEnd(text, start + 1);
-  if (altEnd < 0) return null;
-  const alt = text.slice(start + 2, altEnd);
-  if (text[altEnd + 1] === "(") {
-    const close = text.indexOf(")", altEnd + 2);
-    return close >= 0 && isRemoteImageUrl(extractDest(text.slice(altEnd + 2, close).trim())) ? { end: close + 1, alt } : null;
+function destinationAt(text, at, unclosed) {
+  while (/\s/.test(text[at] || "")) at++;
+  const angle = text[at] === "<";
+  if (angle) at++;
+  const from = at;
+  let depth = 0;
+  for (; at < text.length; at++) {
+    const c = text[at];
+    if (c === "\\") { at++; continue; }
+    if (angle) { if (c === ">") break; continue; }
+    if (/\s/.test(c) || (c === ")" && !depth)) break;
+    if (c === "(") depth++;
+    if (c === ")") depth--;
   }
-  if (text[altEnd + 1] === "[") {
-    const labelEnd = text.indexOf("]", altEnd + 2);
-    return labelEnd >= 0 && remoteRefs.has(referenceKey(text.slice(altEnd + 2, labelEnd) || alt)) ? { end: labelEnd + 1, alt } : null;
+  const url = text.slice(from, at);
+  if (angle) at++;
+  while (/\s/.test(text[at] || "")) at++;
+  if (text[at] === '"' || text[at] === "'" || text[at] === "(") {
+    const close = text[at] === "(" ? ")" : text[at];
+    if (unclosed.has(close)) return { url, end: -1 };
+    for (at++; at < text.length && text[at] !== close; at++) if (text[at] === "\\") at++;
+    if (at >= text.length) unclosed.add(close);
+    at++;
+    while (/\s/.test(text[at] || "")) at++;
   }
-  return remoteRefs.has(referenceKey(alt)) ? { end: altEnd + 1, alt } : null;
+  return { url, end: text[at] === ")" ? at + 1 : -1 };
 }
-function escapeInlineParagraph(text, remoteRefs) {
+function readImage(text, start, ends, references, policy, unclosed) {
+  const altEnd = ends.get(start + 1), key = (from, to) => referenceKey(text.slice(from, to));
+  if (altEnd !== undefined) {
+    const alt = key(start + 2, altEnd), { url, end } = text[altEnd + 1] === "(" ? destinationAt(text, altEnd + 2, unclosed) : { end: -1 };
+    if (end > 0 && leavesVault(url, policy)) return { altEnd, end };
+    const labelEnd = text[altEnd + 1] === "[" ? ends.get(altEnd + 1) : undefined;
+    const name = end < 0 && labelEnd && key(altEnd + 2, labelEnd) || alt;
+    if (end < 0 && references.get(name)) return { altEnd, end: (labelEnd || altEnd) + 1 };
+    if (!references.get(alt) && (end > 0 || references.has(name))) return { local: true };
+  }
+  EMBED.lastIndex = start;
+  return { local: EMBED.test(text) };
+}
+function escapeInlineParagraph(text, references, policy) {
   if (!text.includes("<") && !text.includes("![")) return text;
-  let out = "", i = 0;
+  const ends = text.includes("![") ? imageBrackets(text) : null;
+  const skip = new Map(), unclosed = new Set();
+  let out = "", last = "", i = 0;
+  const add = piece => {
+    if (!piece) return;
+    out += (startsTagOrImage(last, piece[0]) ? BREAK : "") + piece;
+    last = piece.at(-1);
+  };
   while (i < text.length) {
+    if (skip.has(i)) { add(BREAK); i = skip.get(i); continue; }
     const ch = text[i];
-    if (ch === "\\") { out += text.slice(i, i + 2); i += 2; continue; }
-    if (ch === "`") { const end = codeSpanEnd(text, i); out += text.slice(i, end); i = end; continue; }
-    if (ch === "$") { const end = inlineMathEnd(text, i); if (end > 0) { out += text.slice(i, end).replaceAll("<", MATH_LT); i = end; continue; } }
-    if (ch === "!" && text[i + 1] === "[") { const image = remoteImageAt(text, i, remoteRefs); if (image) { out += escapeRawHtml(image.alt); i = image.end; continue; } }
-    out += ch === "<" && TAG_START.test(text[i + 1] || "") ? "&lt;" : ch;
+    if (ch === "\\") { add(text.slice(i, i + 2)); i += 2; continue; }
+    if (ch === "`") { const end = codeSpanEnd(text, i); add(keptApart(text.slice(i, end))); i = end; continue; }
+    if (ch === "$") { const end = inlineMathEnd(text, i); if (end > 0) { add(keptApart(policy.math(text.slice(i, end)))); i = end; continue; } }
+    if (ch === "!" && text[i + 1] === "[") {
+      const { altEnd, end, local } = readImage(text, i, ends, references, policy, unclosed);
+      if (end) skip.set(altEnd, end);
+      add(end ? BREAK : local ? "![" : "!");
+      i += end || local ? 2 : 1;
+      continue;
+    }
+    if (ch === "<" && TAG_START.test(text[i + 1] || "")) {
+      const tag = policy.tag && /^<[^<>]*>/.exec(text.slice(i))?.[0];
+      if (tag && !tag.includes("![")) { add(policy.tag(tag)); i += tag.length; continue; }
+      add("&lt;");
+    } else add(ch);
     i++;
   }
   return out;
 }
-function remoteReferencesOf(lines) {
-  const remote = new Set();
-  let fence = null;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].replace(/^(?:[ \t]{0,3}>[ \t]?)+/, "");
-    if (fence) { if (isFenceClose(line, fence)) fence = null; continue; }
-    if ((fence = parseFenceOpen(line))) continue;
-    const def = /^ {0,3}\[([^\]\n]+)\]:[ \t]*(.*)$/.exec(line);
-    if (!def) continue;
-    let rest = def[2].trim();
-    if (!rest && i + 1 < lines.length) rest = lines[i + 1].replace(/^(?:[ \t]{0,3}>[ \t]?)+/, "").trim();
-    const target = extractDest(rest);
-    if (target && isRemoteImageUrl(target)) remote.add(referenceKey(def[1]));
+function referencesOf(lines, kinds, policy) {
+  const references = new Map(), text = lines.map((line, i) => kinds[i] === "kept" ? "" : line.replace(CONTAINERS, "")).join("\n");
+  for (const [, label, angle, plain] of text.matchAll(REFERENCE)) {
+    const key = referenceKey(label);
+    references.set(key, Boolean(references.get(key)) || leavesVault(angle ?? plain, policy));
   }
-  return remote;
+  return references;
 }
-function escapeHtmlOutsideCode(markdown) {
-  const text = String(markdown ?? "");
-  if (!text.includes("<") && !text.includes("![")) return text;
-  const parts = text.split(/(\r?\n)/), remoteRefs = text.includes("![") ? remoteReferencesOf(parts.filter((_, idx) => idx % 2 === 0)) : new Set();
-  const out = [];
-  let fence = null, math = false, chunk = [], prevBlank = true, inList = false, inCode = false;
-  const flush = () => { if (chunk.length) { out.push(escapeInlineParagraph(chunk.join(""), remoteRefs)); chunk = []; } };
-  for (let i = 0; i < parts.length; i += 2) {
-    const line = parts[i], eol = parts[i + 1] || "", blank = !line.trim();
-    if (fence) { out.push(line, eol); if (isFenceClose(line, fence)) fence = null; prevBlank = false; continue; }
-    if (math) { out.push(line.replaceAll("<", MATH_LT), eol); if (closesMathBlock(line)) math = false; prevBlank = false; continue; }
-    if (!blank) inCode = INDENTED_CODE.test(line) && !inList && (prevBlank || inCode);
-    if (inCode && !blank) { flush(); out.push(line, eol); prevBlank = false; continue; }
-    const open = blank ? null : parseFenceOpen(line);
-    if (open || (!blank && opensMathBlock(line))) {
+function readLines(text) {
+  const parts = text.split(/(\r\n|\n|\r)/), lines = parts.filter((_, index) => index % 2 === 0), kinds = codeLines(lines);
+  return { parts, lines, kinds, kept: lines.filter((_, index) => kinds[index] === "kept").join("\n") };
+}
+function escapeLines({ parts, lines, kinds }, policy) {
+  const references = referencesOf(lines, kinds, policy), out = [];
+  let chunk = [], quoted = 0;
+  const flush = () => { if (chunk.length) { out.push(escapeInlineParagraph(chunk.join(""), references, policy)); chunk = []; } };
+  lines.forEach((line, index) => {
+    const eol = parts[2 * index + 1] || "", kind = kinds[index];
+    if (kind !== "text") {
       flush();
-      if (open) { fence = open; out.push(line, eol); } else { math = true; out.push(line.replaceAll("<", MATH_LT), eol); }
-      prevBlank = false;
-      continue;
+      out.push(kind === "kept" ? line : keptApart(kind === "math" ? policy.math(line) : line), eol);
+      return;
     }
-    if (!blank) inList = CONTAINER_START.test(line) || (inList && /^\s/.test(line));
+    const depth = (/^[ \t>]*/.exec(line)[0].match(/>/g) || []).length;
+    if (depth !== quoted || ITEM_OR_HEADING.test(line)) flush();
+    quoted = depth;
     chunk.push(line, eol);
-    if (blank) flush();
-    prevBlank = blank;
-  }
+    if (/^[ \t]*$/.test(line) || HEADING.test(line)) flush();
+  });
   flush();
   return out.join("");
+}
+function escapeHtmlOutsideCode(markdown, policy = { math: text => text.replaceAll("<", MATH_LT) }) {
+  const text = String(markdown ?? "");
+  if (!text.includes("<") && !text.includes("![")) return text;
+  const source = readLines(text), escaped = escapeLines(source, policy);
+  if (!source.kept || readLines(escaped).kept === source.kept) return escaped;
+  return escapeLines({ ...source, kinds: source.kinds.map(kind => kind === "kept" ? "code" : kind) }, policy);
 }
 function urlScheme(value) {
   const cleaned = decodeEntities(String(value ?? "")).replace(/[\u0000- \u007f]+/g, "");
@@ -187,8 +227,26 @@ function sanitizeStrictNode(node, tag, vaultMedia) {
   }
   return true;
 }
+function joinBreaks(root) {
+  for (const link of root.querySelectorAll?.("a") || []) for (const { name, value } of [...link.attributes || []]) {
+    const written = String(value).replace(BREAK_IN_LINK, "");
+    if (written !== value) link.setAttribute?.(name, written);
+  }
+  if (!root.textContent?.includes(BREAK)) return;
+  for (const nodes = [...root.childNodes || []]; nodes.length;) {
+    const node = nodes.pop();
+    if (node.nodeType !== 3) nodes.push(...node.childNodes || []);
+    else if (node.textContent.includes(BREAK)) node.textContent = node.textContent.replaceAll(BREAK, "");
+  }
+}
+function renderEscaped(app, escaped, container, sourcePath, component) {
+  const { MarkdownRenderer, MarkdownPreviewRenderer: steps } = getObsidian(), first = root => joinBreaks(root);
+  steps?.registerPostProcessor(first, -Infinity);
+  try { return MarkdownRenderer.render(app, escaped, container, sourcePath, component); } finally { steps?.unregisterPostProcessor(first); }
+}
 function sanitizeRenderedDom(root, { extraBlockedTags = [], policy = "default", vaultMedia = false } = {}) {
   if (!root || typeof root.querySelectorAll !== "function") return root;
+  joinBreaks(root);
   const strict = policy === "strict", baseBlocked = strict ? STRICT_BLOCKED_TAGS : BLOCKED_TAGS;
   const blocked = extraBlockedTags.length ? new Set([...baseBlocked, ...extraBlockedTags.map(t => String(t).toUpperCase())]) : baseBlocked;
   for (const node of root.querySelectorAll("*")) {
@@ -211,7 +269,7 @@ function sanitizeRenderedDom(root, { extraBlockedTags = [], policy = "default", 
   return root;
 }
 async function renderSafeMarkdown(app, markdown, container, sourcePath = "", component = null, options = {}) {
-  ensureKitStyles(container, "base");
+  options?.ensureStyles?.(container);
   const source = String(markdown ?? ""), doc = container?.ownerDocument;
   if (!options?.extraBlockedTags?.length && typeof doc?.createElement === "function") {
     const plain = splitPlainTextParagraphs(source);
@@ -224,14 +282,14 @@ async function renderSafeMarkdown(app, markdown, container, sourcePath = "", com
   let rendered = false;
   try {
     const mr = getObsidian()?.MarkdownRenderer;
-    if (typeof mr?.render === "function") { replaceContent(container, []); await mr.render(app, escaped, container, String(sourcePath || ""), component); rendered = true; }
+    if (typeof mr?.render === "function") { replaceContent(container, []); await renderEscaped(app, escaped, container, String(sourcePath || ""), component); rendered = true; }
     else if (typeof mr?.renderMarkdown === "function") { replaceContent(container, []); await mr.renderMarkdown(escaped, container, String(sourcePath || ""), component); rendered = true; }
   } catch { rendered = false; }
   if (!rendered && typeof doc?.createElement === "function") { const p = doc.createElement("p"); p.textContent = source; replaceContent(container, [p]); }
   sanitizeRenderedDom(container, options);
   return container;
 }
-function liveMarkdown(app, owner, target, sourcePath = "", { className = "orbit-markdown-render markdown-rendered", sanitize = {} } = {}) {
+function liveMarkdown(app, owner, target, sourcePath = "", { className = "orbit-markdown-render markdown-rendered", sanitize = {}, ensureStyles } = {}) {
   let latest = 0, currentJob = null, disposed = false;
   const release = comp => { if (comp && owner?.removeChild) try { owner.removeChild(comp); } catch {} };
   const dispose = () => { disposed = true; latest++; release(currentJob?.component); currentJob = null; };
@@ -245,7 +303,7 @@ function liveMarkdown(app, owner, target, sourcePath = "", { className = "orbit-
     currentJob = { gen, target: scratch, component: comp };
     const source = String(text || "");
     let failed = false;
-    try { await renderSafeMarkdown(app, source, scratch, typeof sourcePath === "function" ? sourcePath() : sourcePath, comp || owner, sanitize); }
+    try { await renderSafeMarkdown(app, source, scratch, typeof sourcePath === "function" ? sourcePath() : sourcePath, comp || owner, { ...sanitize, ensureStyles }); }
     catch { failed = true; }
     if (disposed || gen !== latest) { release(comp); return; }
     if (className) {
@@ -260,4 +318,4 @@ function liveMarkdown(app, owner, target, sourcePath = "", { className = "orbit-
   return { update, dispose };
 }
 
-module.exports = { sanitizeRenderedDom, renderSafeMarkdown, liveMarkdown, escapeHtmlOutsideCode, safeUrl, splitPlainTextParagraphs, BLOCKED_TAGS };
+module.exports = { sanitizeRenderedDom, renderSafeMarkdown, liveMarkdown, escapeHtmlOutsideCode, renderEscaped, safeUrl, splitPlainTextParagraphs, BLOCKED_TAGS };

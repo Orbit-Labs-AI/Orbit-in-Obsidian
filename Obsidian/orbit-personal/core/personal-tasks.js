@@ -2,6 +2,7 @@
 const { t } = require("../../orbit-core/runtime/i18n");
 const { parseFenceOpen, isFenceClose } = require("../../orbit-core/markdown/fences");
 const { safePath: safeNotePath } = require("../../orbit-core/storage/vault-paths");
+const { parseDay } = require("../../orbit-core/ui/dates");
 const { place } = require("./store-layout");
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -13,11 +14,13 @@ const PRIORITIES = ["none", "low", "medium", "high", "urgent"];
 const FIELDS = Object.freeze(["version", "id", "title", "status", "priority", "due", "labels", "project", "cycle", "parentId", "related", "blockedBy",
   "links", "note", "rank", "archived", "createdAt", "updatedAt"]);
 const BEGIN = "<!-- orbit-tasks:begin -->", END = "<!-- orbit-tasks:end -->", CLOSE_PREFIX = "<!-- orbit-task:end ";
+const CONTENT_BEGIN = "<!-- orbit-content:begin -->", CONTENT_END = "<!-- orbit-content:end -->", TASK_LINE = /^<!-- orbit-task:\{.*?"id":"([0-9a-f-]{36})"/;
 const MANAGED_NOTICE = "> [!info] Managed by Orbit.";
 const QUARTER_NAME = "已完成任务", QUARTER_FILE = /(?:^|\/)已完成任务 (\d{4}) Q([1-4])\.md$/, PERIOD = /^(\d{4})-Q([1-4])$/;
 const eolOf = raw => raw.includes("\r\n") ? "\r\n" : "\n";
 const lineEndOffset = (raw, pos) => raw.startsWith("\r\n", pos) ? pos + 2 : (raw[pos] === "\n" || raw[pos] === "\r" ? pos + 1 : pos);
-const validDueDate = v => v === "" || (typeof v === "string" && DUE_DATE.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)));
+const storedDueDate = v => v === "" || (typeof v === "string" && DUE_DATE.test(v));
+const validDueDate = v => v === "" || (typeof v === "string" && Boolean(parseDay(v)));
 const stableJson = v => {
   const s = x => Array.isArray(x) ? x.map(s) : x && typeof x === "object" ? Object.fromEntries(Object.keys(x).sort().map(k => [k, s(x[k])])) : x;
   return JSON.stringify(s(v)).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
@@ -32,19 +35,26 @@ function lineSpans(text) {
 function maskFences(raw) {
   const src = String(raw ?? "");
   if (!src.includes("```") && !src.includes("~~~")) return src;
-  const parts = [];
-  let fence = null;
-  for (const { start, end, next } of lineSpans(src)) {
-    const line = src.slice(start, end), eol = src.slice(end, next);
-    if (fence) { parts.push(" ".repeat(line.length), eol); if (isFenceClose(line, fence)) fence = null; }
-    else { const opened = parseFenceOpen(line);
-    if (opened) {
-      fence = opened;
+  const parts = [], spans = lineSpans(src), lineAt = index => (spans[index] ? src.slice(spans[index].start, spans[index].end) : "");
+  let fence = null, id = "", isContent = false;
+  for (const [index, { end, next }] of spans.entries()) {
+    const line = lineAt(index), eol = src.slice(end, next);
+    if (fence && isContent && line === CONTENT_END && endsTask(src, lineAt(index + 1), id)) fence = null;
+    if (fence) {
       parts.push(" ".repeat(line.length), eol);
-    } else parts.push(line, eol);
+      if (isFenceClose(line, fence)) fence = null;
+      continue;
     }
+    fence = parseFenceOpen(line);
+    parts.push(fence ? " ".repeat(line.length) : line, eol);
+    if (line === CONTENT_BEGIN || line === CONTENT_END) isContent = line === CONTENT_BEGIN;
+    else if (!fence) id = TASK_LINE.exec(line)?.[1] || id;
   }
   return parts.join("");
+}
+function endsTask(raw, line, id) {
+  const close = `${CLOSE_PREFIX}${id} -->`;
+  return line === close && raw.indexOf(close) === raw.lastIndexOf(close);
 }
 function hasUnclosedFence(text) {
   let fence = null;
@@ -64,12 +74,13 @@ function isPersonalTaskPath(p, app = null) {
   return p === place("tasks") || QUARTER_FILE.test(p);
 }
 function validateMetadata(d) {
-  if (!d || typeof d !== "object" || Array.isArray(d) || d.version !== 1 || !ID.test(d.id || "")) throw new Error("Invalid task id or version.");
+  if (!d || typeof d !== "object" || Array.isArray(d) || d.version !== 1 || !ID.test(d.id || "")) throw new Error("Personal task has an invalid orbit_id or metadata version.");
   if (!STATUSES.includes(d.status) || typeof d.title !== "string" || !d.title.trim() || d.title.length > 300
-    || /[\r\n\0]/.test(d.title)) throw new Error("Invalid task status or title.");
-  if ((d.priority !== undefined && !PRIORITIES.includes(d.priority)) || (d.due !== undefined && !validDueDate(d.due))) throw new Error("Invalid task priority or due.");
-  if (d.parentId !== undefined && (typeof d.parentId !== "string" || (d.parentId && !ID.test(d.parentId)))) throw new Error("Invalid task parentId.");
-  if (d.links !== undefined && (!Array.isArray(d.links) || d.links.some(p => !safeNotePath(p)))) throw new Error("Invalid task links.");
+    || /[\r\n\0]/.test(d.title)) throw new Error("Invalid personal task title.");
+  if (d.priority !== undefined && !PRIORITIES.includes(d.priority)) throw new Error("Invalid personal task priority.");
+  if (d.due !== undefined && !storedDueDate(d.due)) throw new Error("Use a valid YYYY-MM-DD due date.");
+  if (d.parentId !== undefined && (typeof d.parentId !== "string" || (d.parentId && !ID.test(d.parentId)))) throw new Error("Invalid personal task parentId.");
+  if (d.links !== undefined && (!Array.isArray(d.links) || d.links.some(p => !safeNotePath(p)))) throw new Error("Invalid personal task links.");
 }
 function taskData(v) {
   const d = { version: 1, id: v.id, title: v.title, status: v.status, priority: v.priority ?? "none", due: v.due ?? "", labels: v.labels ?? [],
@@ -81,23 +92,23 @@ function taskData(v) {
 function uniqueLine(raw, text, required = true, masked = maskFences(raw), spans = lineSpans(masked)) {
   const hits = [];
   for (const s of spans) if (s.end - s.start === text.length && masked.startsWith(text, s.start) && raw.startsWith(text, s.start)) hits.push({ start: s.start, end: s.next });
-  if (hits.length > 1 || (required && !hits.length)) throw new Error(`Missing or ambiguous delimiter: ${text}`);
+  if (hits.length > 1 || (required && !hits.length)) throw new Error("Unmatched personal task delimiters; preserve all blocks.");
   return hits[0] || null;
 }
 function contentRange(block, masked = maskFences(block)) {
-  const b = uniqueLine(block, "<!-- orbit-content:begin -->", false, masked), e = uniqueLine(block, "<!-- orbit-content:end -->", false, masked);
-  if (Boolean(b) !== Boolean(e) || (b && b.end > e.start)) throw new Error("Invalid task content delimiters.");
+  const b = uniqueLine(block, CONTENT_BEGIN, false, masked), e = uniqueLine(block, CONTENT_END, false, masked);
+  if (Boolean(b) !== Boolean(e) || (b && b.end > e.start)) throw new Error("Invalid task content delimiters; preserve the manual text.");
   return b ? { start: b.end, end: e.start } : null;
 }
 function parsePersonalTasks(raw) {
   const masked = maskFences(raw), spans = lineSpans(masked);
   const begin = uniqueLine(raw, BEGIN, false, masked, spans), end = uniqueLine(raw, END, false, masked, spans);
   if (!begin && !end) return null;
-  if (!begin || !end || begin.end > end.start) throw new Error("Invalid personal task region.");
+  if (!begin || !end || begin.end > end.start) throw new Error("Invalid personal task region; no text was rewritten.");
   const regionMasked = masked.slice(begin.end, end.start);
   const headings = [...regionMasked.matchAll(/^## [^\r\n]+ <!-- orbit-status-section:([a-z-]+) -->\r?$/gm)]
     .map(m => ({ status: m[1], start: begin.end + m.index, end: lineEndOffset(raw, begin.end + m.index + m[0].length) }));
-  if (headings.length !== STATUSES.length || headings.some((h, i) => h.status !== STATUSES[i])) throw new Error("Invalid task status headings.");
+  if (headings.length !== STATUSES.length || headings.some((h, i) => h.status !== STATUSES[i])) throw new Error("Personal task status headings are missing, duplicated or out of order.");
   const tasks = [], ids = new Set(), closings = new Map();
   for (const s of spans) if (masked.startsWith(CLOSE_PREFIX, s.start)) {
     const line = masked.slice(s.start, s.end);
@@ -111,27 +122,27 @@ function parsePersonalTasks(raw) {
   for (const m of markers) {
     const stored = JSON.parse(m[1]); validateMetadata(stored);
     const data = taskData(stored);
-    if (ids.has(data.id)) throw new Error("Duplicate task ID.");
+    if (ids.has(data.id)) throw new Error("Personal task has multiple primary anchors or duplicate IDs.");
     ids.add(data.id);
     const start = begin.end + m.index, metadataEnd = lineEndOffset(raw, start + m[0].length);
     const closeList = closings.get(`${CLOSE_PREFIX}${data.id} -->`) || [];
-    if (closeList.length !== 1) throw new Error("Missing or duplicate task closing delimiter.");
+    if (closeList.length !== 1) throw new Error("Unmatched personal task delimiters; preserve all blocks.");
     const close = closeList[0];
-    if (close.start < metadataEnd || close.end > end.start || (tasks.length && start < tasks.at(-1).end)) throw new Error("Overlapping task blocks.");
+    if (close.start < metadataEnd || close.end > end.start || (tasks.length && start < tasks.at(-1).end)) throw new Error("Overlapping personal task blocks.");
     const section = headings.findLast(h => h.start < start);
-    if (!section || close.end > (headings[headings.indexOf(section) + 1]?.start ?? end.start)) throw new Error("Task crosses a status heading.");
+    if (!section || close.end > (headings[headings.indexOf(section) + 1]?.start ?? end.start)) throw new Error("A task crosses a status heading.");
     const block = raw.slice(start, close.end), blockMasked = masked.slice(start, close.end), innerMasked = masked.slice(metadataEnd, close.start);
     const anchors = [...innerMasked.matchAll(ANCHOR_LINE)].filter(a => a[1] === data.id);
-    if (anchors.length !== 1) throw new Error("Invalid task primary anchor.");
+    if (anchors.length !== 1) throw new Error("Task is missing its primary checkbox anchor.");
     const anchorLine = raw.slice(metadataEnd + anchors[0].index, metadataEnd + anchors[0].index + anchors[0][0].length);
     const primary = /^- \[([^\]])\] (.*) \^orbit-[0-9a-f-]{36}[ \t]*\r?$/.exec(anchorLine);
-    if (!primary) throw new Error("Missing primary checkbox anchor.");
+    if (!primary) throw new Error("Task is missing its primary checkbox anchor.");
     const content = contentRange(block, blockMasked);
     tasks.push({ data, start, end: close.end, metadataEnd, closeStart: close.start, section: section.status, text: block, blockMasked,
       primaryStart: metadataEnd + anchors[0].index, primaryEnd: metadataEnd + anchors[0].index + anchorLine.trimEnd().length,
-      checkbox: primary[1], description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "" });
+      checkbox: primary[1], shown: primary[2].trim(), description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "" });
   }
-  if ([...regionMasked.matchAll(/^<!-- orbit-task:end [^\r\n]+ -->\r?$/gm)].length !== tasks.length) throw new Error("Unmatched task delimiters.");
+  if ([...regionMasked.matchAll(/^<!-- orbit-task:end [^\r\n]+ -->\r?$/gm)].length !== tasks.length) throw new Error("Unmatched personal task delimiters; preserve all blocks.");
   return { begin, end, headings, tasks };
 }
 const emptyRegion = (eol = "\n") => `${BEGIN}${eol}${STATUSES.map((s, i) => `${eol}## ${t(TITLES[i])} <!-- orbit-status-section:${s} -->${eol}${eol}`).join("")}${END}${eol}`;
@@ -196,14 +207,18 @@ function updatePersonalTask(raw, id, patch) {
   if (data.status !== task.section) return insertBlocks(raw.slice(0, task.start) + raw.slice(lineEndOffset(raw, task.end)), [{ data, text: block }]);
   return raw.slice(0, task.start) + block + raw.slice(task.end);
 }
+function writtenValues({ data, checkbox, shown, description }) {
+  const isTicked = checkbox.toLowerCase() === "x", status = isTicked === (data.status === "done") ? data.status : isTicked ? "done" : "todo";
+  return { ...data, title: shown || data.title, status, description };
+}
 function extractLegacyMarkdown(raw) {
   const parsed = parsePersonalTasks(raw);
   if (!parsed) return { tasks: [], keptText: raw, stats: { imported: 0, preservedBlocks: 0 } };
   const keptText = [raw.slice(0, parsed.begin.start).trimEnd(), raw.slice(parsed.end.end).trimStart()].filter(Boolean).join("\n\n");
-  return { tasks: parsed.tasks.map(x => ({ ...x.data, description: x.description })), keptText, stats: {
+  return { tasks: parsed.tasks.map(writtenValues), keptText, stats: {
     imported: parsed.tasks.length, preservedBlocks: keptText ? 1 : 0
   } };
 }
 module.exports = {
-  STATUSES, PRIORITIES, FIELDS, BEGIN, END, MANAGED_NOTICE, validDueDate, taskDocumentKind, isPersonalTaskPath, stableJson, taskData,
-    parsePersonalTasks, emptyRegion, taskListText, quarterPageText, taskBlock, updatePersonalTask, removeBlocks, insertBlocks, extractLegacyMarkdown };
+  STATUSES, PRIORITIES, FIELDS, BEGIN, END, MANAGED_NOTICE, storedDueDate, validDueDate, taskDocumentKind, isPersonalTaskPath, stableJson, taskData,
+    parsePersonalTasks, emptyRegion, taskListText, quarterPageText, taskBlock, updatePersonalTask, removeBlocks, insertBlocks, writtenValues, extractLegacyMarkdown };

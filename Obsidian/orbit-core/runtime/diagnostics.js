@@ -194,7 +194,7 @@ function withinDeadline(work, deadlineMs) {
   return Promise.race([Promise.resolve().then(work), deadline]).finally(() => clearTimeout(timer));
 }
 
-function createSink(options = {}) {
+function createSink({ app, ...options } = {}) {
   const settings = { ...DEFAULTS, ...options };
   const capacity = Math.max(1, Math.trunc(Number(settings.ringSize)) || DEFAULTS.ringSize);
   const ringSlots = new Array(capacity), pending = [], summary = new Map(), attachments = new Map(), localTierRecords = new WeakSet();
@@ -202,7 +202,8 @@ function createSink(options = {}) {
   const home = homeDirectory();
   let ringStart = 0, ringLength = 0, sleepDetector = null, writer = null, perfWriter = null, sharedMode = false;
   let device = "", login = "", timer = null, timerAt = 0, flushing = null, dropped = 0, fullMonth = "";
-  let latestBuild = defaultSuiteBuild(), scrub = redactor("", home);
+  let latestBuild = defaultSuiteBuild(), scrub = redactor("", home), binding = 0, offQuit = null;
+  const retried = new WeakSet();
   const counts = { error: 0, warn: 0, perf: 0, info: 0, written: 0, writtenLocal: 0, dropped: 0 };
 
   const writable = () => Boolean(writer || perfWriter);
@@ -249,6 +250,21 @@ function createSink(options = {}) {
     sink.configure({});
   };
 
+  const waiting = () => Boolean(flushing || pending.length || summary.size || dropped);
+
+  async function flushPending(active) {
+    clearTimer();
+    const written = await sink.flush().catch(() => 0);
+    if (!active() || !waiting()) return written;
+    return written + await sink.flush().catch(() => 0);
+  }
+
+  async function drain(owns) {
+    const current = binding, active = () => current === binding && owns();
+    if (!active()) return 0;
+    try { return await flushPending(active); } finally { if (active()) resetHost(); }
+  }
+
   function noteWriteFailure(error, month) {
     if (error?.code === DIAGNOSTICS_FULL_CODE) {
       if (fullMonth === month) return;
@@ -277,10 +293,10 @@ function createSink(options = {}) {
       } catch (error) {
         noteWriteFailure(error, month);
         const permanent = error?.code === DIAGNOSTICS_FULL_CODE || error?.code === DIAGNOSTICS_WRITE_TIMEOUT_CODE;
-        if (requeueOnTransient && !permanent) {
+        if (requeueOnTransient && !permanent && fn === writer) {
           for (const rec of records) {
-            if (URGENT_LEVELS.includes(rec.level) && !rec._retried) {
-              rec._retried = 1;
+            if (URGENT_LEVELS.includes(rec.level) && !retried.has(rec)) {
+              retried.add(rec);
               keep(rec);
             }
           }
@@ -322,6 +338,7 @@ function createSink(options = {}) {
       return entry;
     },
     configure({ login: actor, device: id, write, writePerf, shared, base, host } = {}) {
+      binding++;
       login = typeof actor === "string" ? actor.trim().slice(0, 40) : "";
       device = typeof id === "string" ? id.slice(0, 8) : "";
       writer = typeof write === "function" ? write : null;
@@ -333,7 +350,14 @@ function createSink(options = {}) {
         for (const entry of [...pending, ...ringRecords()]) if (entry.data !== undefined) entry.data = scrubDeep(entry.data, scrub);
       }
       for (const entry of pending) { if (login) entry.login ??= login; entry.device ??= device || undefined; }
-      if (writable()) schedule(settings.urgentMs); else clearTimer();
+      if (writable()) {
+        offQuit ||= require("./quit").onQuit(app, () => waiting() ? flushPending(writable) : null);
+        schedule(settings.urgentMs);
+      } else {
+        offQuit?.();
+        offQuit = null;
+        clearTimer();
+      }
     },
     configured: () => writable(),
     attach(plugin) {
@@ -346,23 +370,17 @@ function createSink(options = {}) {
       if (n > 1) attachments.set(name, n - 1); else attachments.delete(name);
       if (attachments.size) return;
       sleepDetector?.stop?.(); sleepDetector = null;
-      clearTimer();
-      try { await sink.flush(); }
-      finally { if (!attachments.size) { resetHost(); latestBuild = defaultSuiteBuild(); } }
+      await drain(() => !attachments.size);
+      if (!attachments.size && !writable()) latestBuild = defaultSuiteBuild();
     },
     sleptWithin: ms => (sleepDetector ? sleepDetector(Number(ms) || 0) : false),
-    async detachHost(host) {
-      if (host && sink.host && sink.host !== host && sink.orbitOwner && sink.orbitOwner !== host) return 0;
-      clearTimer();
-      const flushed = await sink.flush().catch(() => 0);
-      if (!host || sink.host === host || sink.orbitOwner === host) resetHost();
-      return flushed;
-    },
+    detachHost: host => drain(() => !host || (sink.host || sink.orbitOwner) === host),
     async flush({ includePerf = false } = {}) {
       if (flushing) return flushing;
       if (!writable() || (!pending.length && !summary.size && !dropped)) return 0;
+      clearTimer();
       flushing = (async () => {
-        const time = now(), waiting = pending.splice(0);
+        const time = now(), waiting = pending.splice(0), localWriter = perfWriter;
         if (summary.size) {
           const data = {};
           for (const [ev, e] of summary) data[ev] = { n: e.n, total: Math.round(e.total), max: Math.round(e.max) };
@@ -395,15 +413,19 @@ function createSink(options = {}) {
           writtenShared = await writeWith(writer, batch, true);
           counts.written += writtenShared;
         }
-        if (perfWriter && localQueue.length) {
+        if (localWriter && localQueue.length) {
           const { batch, droppedCount } = capWithSummary(localQueue, settings.maxPerFlush);
           if (droppedCount) counts.dropped += droppedCount;
-          writtenLocal = await writeWith(perfWriter, batch, false);
+          writtenLocal = await writeWith(localWriter, batch, false);
           counts.writtenLocal += writtenLocal;
         }
         return writtenShared + writtenLocal;
       })();
-      try { return await flushing; } finally { flushing = null; }
+      try { return await flushing; }
+      finally {
+        flushing = null;
+        schedule(pending.some(r => URGENT_LEVELS.includes(r.level)) ? settings.urgentMs : settings.flushMs);
+      }
     },
     exportToShared: () => sink.flush({ includePerf: true }),
     recent(limit = 100, filter = {}) {
@@ -443,7 +465,7 @@ function sinkOf(app) {
   const holder = app && typeof app === "object" ? app : null;
   const existing = holder?.orbitDiagnostics;
   if (existing && Number(existing.version) >= SINK_VERSION) return existing;
-  const sink = createSink();
+  const sink = createSink({ app });
   if (existing && typeof existing === "object") {
     sink[DIAG_STATE].seedFromLegacy(existing);
     if (existing.orbitOwner) sink.orbitOwner = existing.orbitOwner;
@@ -514,7 +536,7 @@ function diagnosticsFile(month, login, device) {
 
 const utf8Length = text => (typeof Buffer !== "undefined" && typeof Buffer.byteLength === "function" ? Buffer.byteLength(text, "utf8") : new TextEncoder().encode(text).length);
 
-function fileWriter({ adapter, folder, login = "", device = "", check = () => {}, mkdir = async () => {} }) {
+function fileWriter({ adapter, folder, login = "", device = "", check = () => {}, mkdir = async () => {}, remove = path => adapter.remove(path) }) {
   let pruned = "";
   const knownSizes = new Map(), hasIdentity = Boolean(String(login || "").trim());
   const relPathFor = month => (hasIdentity ? diagnosticsFile(month, login, device) : diagnosticsFile(month).slice("diagnostics/".length));
@@ -536,9 +558,13 @@ function fileWriter({ adapter, folder, login = "", device = "", check = () => {}
     }
     const urgentOnly = bytes > FILE_BYTES;
     const records = thin(parsed).filter(r => (bytes < PERF_BYTES || r.level !== "perf") && (!urgentOnly || URGENT_LEVELS.includes(r.level)));
-    const lines = records.map(r => `${JSON.stringify(r)}\n`).join("");
+    let lines = records.map(r => `${JSON.stringify(r)}\n`).join("");
     if (lines) {
       try {
+        if (exists && !knownSizes.has(target) && typeof adapter.read === "function") {
+          const previous = await adapter.read(target);
+          if (previous && !previous.endsWith("\n")) lines = "\n" + lines;
+        }
         if (exists) await adapter.append(target, lines);
         else { await mkdir(target); await adapter.write(target, lines); }
         knownSizes.set(target, bytes + utf8Length(lines));
@@ -557,13 +583,13 @@ function fileWriter({ adapter, folder, login = "", device = "", check = () => {}
             if (!MONTH.test(folderName) || folderName >= oldest) continue;
             for (const file of (await adapter.list(dir)).files || []) {
               const name = baseOf(file);
-              if (name.startsWith(ownPrefix) && name.endsWith(ownSuffix)) { await check(file); await adapter.remove(file); }
+              if (name.startsWith(ownPrefix) && name.endsWith(ownSuffix)) { await check(file); await remove(file); }
             }
           }
         } else {
           for (const file of (await adapter.list(root)).files || []) {
             const name = baseOf(file), m = /^(\d{4}-\d{2})\.jsonl$/.exec(name);
-            if (m && MONTH.test(m[1]) && m[1] < oldest) { const old = `${root}/${name}`; await check(old); await adapter.remove(old); }
+            if (m && MONTH.test(m[1]) && m[1] < oldest) { const old = `${root}/${name}`; await check(old); await remove(old); }
           }
         }
       } catch {}

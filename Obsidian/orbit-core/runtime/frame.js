@@ -30,6 +30,10 @@ function reportUncaught(win, error, event = FRAME_UNCAUGHT_EVENT, data = {}) {
   globalThis.console?.error?.(error);
 }
 
+const contained = (host, run, phase) => (...args) => {
+  try { run(...args); } catch (error) { reportUncaught(host, error, FRAME_CALLBACK_FAILED_EVENT, { phase }); }
+};
+
 function keyedTask(key) {
   if (key === undefined || key === null) return false;
   const kind = typeof key;
@@ -48,7 +52,8 @@ function later(win, run, delayMs) {
 
 const turnPools = new WeakMap();
 
-function postTurn(host, run) {
+function postTurn(host, callback, phase = "turn") {
+  const run = contained(host, callback, phase);
   let live = true;
   const Channel = host.MessageChannel;
   if (typeof Channel !== "function") {
@@ -90,8 +95,9 @@ function postTurn(host, run) {
   };
 }
 
-function requestFrame(host, run) {
-  if (hiddenWindow(host) || typeof host.requestAnimationFrame !== "function") return postTurn(host, run);
+function requestFrame(host, callback) {
+  if (hiddenWindow(host) || typeof host.requestAnimationFrame !== "function") return postTurn(host, callback, "frame");
+  const run = contained(host, callback, "frame");
   let frame = null, timer = null, live = true;
   const cancel = () => {
     live = false;
@@ -104,7 +110,8 @@ function requestFrame(host, run) {
   return cancel;
 }
 
-function requestIdle(host, run, timeoutMs) {
+function requestIdle(host, callback, timeoutMs) {
+  const run = contained(host, callback, "idle");
   if (typeof host.requestIdleCallback === "function") {
     try {
       const handle = host.requestIdleCallback(run, { timeout: Math.max(1, Number(timeoutMs) || 1) });

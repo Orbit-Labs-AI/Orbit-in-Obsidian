@@ -2,13 +2,15 @@
 const { setIcon } = require("obsidian");
 const kit = require("../../../../orbit-core/ui/ui-kit");
 const { t } = require("../../../../orbit-core/runtime/i18n");
-const { timeOf } = require("../../../../orbit-core/collab/changes");
+const { timeOf, lastLook, markSeen, VIEW_HISTORY_LIMIT } = require("../../../../orbit-core/collab/changes");
+const { renderAgentTags } = require("../../../../orbit-core/collab/agent-tags");
 const { normalize } = require("../../../../orbit-core/collab/excerpt");
 const { blobId } = require("../../../../orbit-core/collab/comment-origin");
 const { digest } = require("../../../../orbit-core/markdown/markdown");
 const { GitSource, GIT, WORKING } = require("./history-git");
-const { SyncSource, SYNC } = require("./history-sync");
-const { RecoverySource, RECOVERY } = require("./history-recovery");
+const { SyncSource, SYNC, syncPlugin } = require("./history-sync");
+const { RecoverySource, RECOVERY, recoveryPlugin, fitsText } = require("./history-recovery");
+const { TextCache } = require("./history-cache");
 
 const ID = /^(?:git|sync|recovery|working):[^\s]{1,240}$/;
 const SOURCES = Object.freeze({
@@ -39,7 +41,7 @@ function sourceBadge(parent, editor, options = {}) {
 const sourceLanes = () => Object.freeze({
   title: () => t("Sources"), name: e => SOURCES[e]?.name() || e, only: name => t("Only changes from {name}", { name }),
   render: (parent, e, opts = {}) => sourceBadge(parent, e, opts), none: () => ({ icon: "filter", text: t("No changes from the chosen sources here.") }),
-  hue: e => SOURCES[e]?.hue ?? 0, author: () => {},
+  hue: e => SOURCES[e]?.hue ?? 0, author: (parent, { agent }) => { if (agent) renderAgentTags(parent, { agent, authors: ["agent"] }); },
 });
 
 const GIT_REASONS = Object.freeze({
@@ -87,25 +89,28 @@ function renderEmpty(host, state) {
 }
 
 class HistorySession {
-  constructor(app, { onChange = () => {}, git = new GitSource(app), sync = new SyncSource(app), recovery = new RecoverySource(app), ownGit = true } = {}) {
-    Object.assign(this, { app, onChange, git, sync, recovery, ownGit, path: "", disposed: false });
+  constructor(app, { onChange = () => {}, git = new GitSource(app), sync = new SyncSource(app), recovery = new RecoverySource(app), ownGit = true, looks = new Map() } = {}) {
+    Object.assign(this, { app, onChange, git, sync, recovery, ownGit, looks, path: "", disposed: false });
     this.modified = typeof app?.vault?.on === "function" ? app.vault.on("modify", f => { if (!this.disposed && f?.path === this.path) this.onChange(); }) : null;
   }
   file(path) { return this.app?.vault?.getAbstractFileByPath?.(path) || null; }
   readFile(file) { const v = this.app.vault; return typeof v.cachedRead === "function" ? v.cachedRead(file) : v.read(file); }
-  async history(path, { limit }) {
+  async history(path, { limit, apart = false }) {
     this.path = path;
-    const file = this.file(path);
+    const file = this.file(path), opened = Boolean(this.looks) && !this.looks.has(path);
+    if (opened) this.looks.set(path, lastLook(this.app, "", path));
     const [git, sync, recovery] = await Promise.all([
-      this.git.history(path, limit, { file, read: item => this.readFile(item) }),
-      this.sync.history(path, limit),
-      this.recovery.history(path, limit),
+      this.git.history(path, limit, { file, read: item => this.readFile(item), seen: this.looks?.get(path).head || "", apart }),
+      this.sync.history(path, limit, { apart }),
+      this.recovery.history(path, limit, { apart }),
     ]);
+    if (opened && git.head) markSeen(this.app, "", path, Date.now(), git.head);
     this.git.follow(() => { if (!this.disposed) this.onChange(); });
     const merged = [...git.changes, ...sync.changes, ...recovery.changes].sort((a, b) => timeOf(b.at) - timeOf(a.at) || ORDER.indexOf(a.editor) - ORDER.indexOf(b.editor));
     const state = { git: git.state, sync: sync.state, recovery: recovery.state, shallow: Boolean(git.shallow) };
-    return { changes: merged.slice(0, limit), full: merged.length > limit || git.full || sync.full || recovery.full,
-      revision: [git.revision, sync.revision, recovery.revision].join("|"), state, notes: merged.length ? notesOf(state) : [] };
+    const full = merged.length > limit || git.full || sync.full || recovery.full, notes = merged.length ? notesOf(state) : [];
+    if (full && limit >= VIEW_HISTORY_LIMIT) notes.push(t("The history shows the newest {count} versions. Older changes may be missing.", { count: limit }));
+    return { changes: apart ? merged : merged.slice(0, limit), full, revision: [git.revision, sync.revision, recovery.revision].join("|"), state, notes };
   }
   async versionTexts(requests) {
     const out = new Map(), git = [];
@@ -113,8 +118,8 @@ class HistorySession {
       if (!r.id) out.set(r.key, { text: "" });
       else if (r.id.startsWith("git:")) git.push(r);
       else if (r.id.startsWith("working:")) {
-        const f = this.file(r.path);
-        out.set(r.key, f ? { text: normalize(await this.readFile(f)) } : { missing: true });
+        const f = this.file(r.path), text = f ? await this.readFile(f) : null;
+        out.set(r.key, text === null ? { missing: true } : fitsText(text) ? { text: normalize(text) } : { tooLarge: true });
         }
       else if (r.id.startsWith("sync:")) out.set(r.key, await this.sync.text(r.id));
       else if (r.id.startsWith("recovery:")) out.set(r.key, await this.recovery.text(r.id));
@@ -161,7 +166,7 @@ const historyCapability = ({ threads = null, reveal = null } = {}) => Object.fre
   empty: renderEmpty, failed: () => t("The history of this note could not be read."),
 });
 
-const FOLLOW_LIMIT = 400, NEAR_HASH = 24, NEAR_TIME = 5, WALK_BATCH = 16, LIST_MS = 30000, TEXTS_MAX = 256;
+const FOLLOW_LIMIT = 400, NEAR_HASH = 24, NEAR_TIME = 5, WALK_BATCH = 16, LIST_MS = 30000, ASK_AGAIN_MS = 300000;
 function snapshotsOf(changes) {
   const ordered = (Array.isArray(changes) ? changes : []).filter(validChange).sort((a, b) => timeOf(a.at) - timeOf(b.at));
   const out = [], seen = new Set();
@@ -171,7 +176,7 @@ function snapshotsOf(changes) {
   for (const c of ordered) add(c.head, c.path, timeOf(c.at));
   return out;
 }
-async function bindSnapshot(snapshots, { blob, hash, at, quote, locate }, baseId, read) {
+async function bindSnapshot(snapshots, { blob, hash, at, locate }, baseId, read) {
   if (baseId) { const i = snapshots.findIndex(x => x.id === baseId); if (i !== -1) return { index: i, nearest: false }; }
   const timed = Number.isFinite(at), order = snapshots.map((_, i) => i);
   if (timed) order.sort((a, b) => Math.abs(snapshots[a].at - at) - Math.abs(snapshots[b].at - at));
@@ -180,28 +185,28 @@ async function bindSnapshot(snapshots, { blob, hash, at, quote, locate }, baseId
     const found = near.find(i => { const body = text(snapshots[i]); return typeof body === "string" && ((blob && blobId(body) === blob) || (hash && digest(body) === hash)); });
     if (found !== undefined) return { index: found, nearest: false };
   }
-  if (timed && quote) {
-    let before = -1;
-    for (let i = snapshots.length - 1; i >= 0; i--) if (snapshots[i].at <= at) { before = i; break; }
-    const near = Array.from({ length: NEAR_TIME + 1 }, (_, step) => before + step).filter(i => i >= 0 && i < snapshots.length), text = await read(near.map(i => snapshots[i]));
-    for (const i of near) {
-      const body = text(snapshots[i]), pos = typeof body === "string" ? body.indexOf(quote) : -1;
-      if (pos !== -1 && body.indexOf(quote, pos + 1) === -1) return {
-        index: i, nearest: true };
-        }
-  }
   if (typeof locate !== "function") return null;
+  const placed = async (list, when) => {
+    const text = await read(list.map(i => snapshots[i])), found = [];
+    for (const index of list) {
+      const body = text(snapshots[index]);
+      let place = null;
+      try { place = typeof body === "string" ? locate(body, when(index)) : null; } catch { place = null; }
+      if (Number.isInteger(place?.from) && Number.isInteger(place.to) && place.to > place.from) found.push({ index, place });
+    }
+    return found;
+  };
+  if (timed) {
+    const before = snapshots.findLastIndex(x => x.at <= at);
+    const near = Array.from({ length: NEAR_TIME + 1 }, (_, step) => before + step).filter(i => i >= 0 && i < snapshots.length);
+    const [best] = (await placed(near, i => (i === before ? "earlier" : "later"))).sort((x, y) => (y.place.proof || 0) - (x.place.proof || 0));
+    if (best) return { ...best, nearest: true };
+  }
   for (let end = snapshots.length; end > 0; end -= WALK_BATCH) {
     const batch = [];
     for (let i = end - 1; i >= Math.max(0, end - WALK_BATCH); i--) batch.push(i);
-    const text = await read(batch.map(i => snapshots[i]));
-    for (const i of batch) {
-      const body = text(snapshots[i]);
-      if (typeof body !== "string") continue;
-      let place = null; try { place = locate(body); } catch { place = null; }
-      if (place && Number.isInteger(place.from) && Number.isInteger(place.to) && place.to > place.from) return {
-        index: i, nearest: false, place };
-    }
+    const [found] = await placed(batch, () => "far");
+    if (found) return { ...found, nearest: false };
   }
   return null;
 }
@@ -220,60 +225,82 @@ async function readablePage(later, next, limit, read) {
   return { versions, more: false };
 }
 
-function historyVersionSource(app, { open = null, now = () => Date.now() } = {}) {
-  const lists = new Map(), texts = new Map();
-  let sharedGit = null;
-  const openSession = open || (() => new HistorySession(app, { git: (sharedGit ||= new GitSource(app)), ownGit: false }));
+function historyVersionSource(app, { open = null, now = () => Date.now(), setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = id => clearTimeout(id) } = {}) {
+  const lists = new Map(), texts = new TextCache(), nowhere = new Map(), started = now();
+  let sharedGit = null, closed = false, asked = 0, missedAt = null, timer = null;
+  const openSession = open || (() => new HistorySession(app, { git: (sharedGit ||= new GitSource(app)), ownGit: false, looks: null }));
   const keyOf = item => `${item.path || ""}\0${item.id}`;
+  const askAgain = () => { asked++; missedAt = null; };
+  const missed = () => {
+    missedAt ??= now();
+    if (timer === null) { timer = setTimer(() => { askAgain(); app.workspace?.trigger?.("orbit-history-source:changed"); }, LIST_MS); timer?.unref?.(); }
+    return null;
+  };
   const listOf = async (session, path) => {
     const known = lists.get(path);
     if (known && now() - known.at < LIST_MS) return known.snapshots;
-    const snapshots = snapshotsOf((await session.history(path, { limit: FOLLOW_LIMIT }))?.changes);
+    const snapshots = snapshotsOf((await session.history(path, { limit: FOLLOW_LIMIT, apart: true }))?.changes);
     lists.set(path, { at: now(), snapshots });
     while (lists.size > 64) lists.delete(lists.keys().next().value);
     return snapshots;
   };
   const reader = session => async list => {
-    const wanted = list.filter(item => !texts.has(keyOf(item)));
-    if (wanted.length) {
-      const found = await session.versionTexts(wanted.map(item => ({ key: keyOf(item), id: item.id, path: item.path })));
-      for (const item of wanted) {
-        const k = keyOf(item), entry = found.get(k);
-        texts.set(k, typeof entry?.text === "string" ? entry.text : null);
-      }
+    const local = new Map(list.map(item => [keyOf(item), texts.get(keyOf(item))])), wanted = list.filter(item => !local.get(keyOf(item)));
+    const found = wanted.length ? await session.versionTexts(wanted.map(item => ({ key: keyOf(item), id: item.id, path: item.path }))) : new Map();
+    for (const item of wanted) {
+      const k = keyOf(item), entry = found.get(k);
+      local.set(k, entry);
+      if (typeof entry?.text === "string" || entry?.tooLarge) texts.set(k, entry);
     }
-    if (texts.size <= TEXTS_MAX) return item => texts.get(keyOf(item));
-    const batch = new Map(list.map(item => [keyOf(item), texts.get(keyOf(item))]));
-    while (texts.size > TEXTS_MAX) texts.delete(texts.keys().next().value);
-    return item => batch.get(keyOf(item));
+    return item => local.get(keyOf(item))?.text;
+  };
+  const version = (item, text) => ({ id: item.id, at: item.at, blob: blobId(text), text });
+  const pageOf = async (later, limit, read) => {
+    const { versions, more } = await readablePage(later, 0, Math.max(0, limit), read);
+    return { versions: versions.map(v => version(v, v.text)), more, total: later.length };
+  };
+  const versionsOf = async (session, path, probe, { baseId, after, limit }) => {
+    const snapshots = await listOf(session, path), read = reader(session);
+    const kept = baseId && after ? snapshots.findIndex(x => x.id === after) : -1;
+    if (kept !== -1) {
+      const start = snapshots[kept], text = (await read([start]))(start);
+      return typeof text === "string" ? { base: { id: baseId, at: null, nearest: false }, start: version(start, text), ...await pageOf(snapshots.slice(kept + 1), limit, read) } : null;
+    }
+    const question = `${path}\0${probe.binding}\0${baseId}`, state = `${snapshots.length}|${snapshots.at(-1)?.id}`;
+    if (!snapshots.length || (probe.binding && nowhere.get(question) === state)) return null;
+    let complete = true;
+    const bound = await bindSnapshot(snapshots, probe, baseId, async list => {
+      const text = await read(list);
+      complete &&= list.every(item => typeof text(item) === "string");
+      return text;
+    });
+    if (!bound) {
+      if (complete && nowhere.set(question, state).size > 128) nowhere.delete(nowhere.keys().next().value);
+      return null;
+    }
+    const first = snapshots[bound.index], text = (await read([first]))(first);
+    if (typeof text !== "string") return null;
+    const base = { ...version(first, text), nearest: bound.nearest, ...(bound.place ? { from: bound.place.from, to: bound.place.to } : {}) };
+    return { base, start: null, ...await pageOf(snapshots.slice(bound.index + 1), limit, read) };
   };
   return Object.freeze({
     kind: "personal",
-    dispose() { try { sharedGit?.dispose(); } catch {} sharedGit = null; lists.clear(); texts.clear(); },
-    async versions(path, { blob = "", hash = "", at = null, quote = "", locate = null } = {}, { base: baseId = "", after = "", limit = Infinity } = {}) {
-      if (typeof path !== "string" || !path || (!blob && !hash && typeof locate !== "function")) return null;
+    revision() {
+      if (missedAt !== null && now() - missedAt >= ASK_AGAIN_MS) askAgain();
+      return [started, asked, syncPlugin(app).state, recoveryPlugin(app).state].join("|");
+    },
+    dispose() {
+      closed = true;
+      if (timer !== null) clearTimer(timer);
+      try { sharedGit?.dispose(); } catch {}
+      sharedGit = null; lists.clear(); texts.clear(); nowhere.clear();
+    },
+    async versions(path, { blob = "", hash = "", at = null, locate = null, binding = "" } = {}, { base: baseId = "", after = "", limit = Infinity } = {}) {
+      if (closed || typeof path !== "string" || !path || (!blob && !hash && typeof locate !== "function")) return null;
       const session = openSession();
-      try {
-        const snapshots = await listOf(session, path), read = reader(session);
-        if (!snapshots.length) return null;
-        const bound = await bindSnapshot(snapshots, { blob, hash, at, quote, locate }, baseId, read);
-        if (!bound) return null;
-        const first = snapshots[bound.index], later = snapshots.slice(bound.index + 1);
-        let next = 0, start = null;
-        if (after && after !== first.id) {
-          const found = later.findIndex(x => x.id === after);
-          if (found !== -1) {
-            next = found + 1;
-            start = later[found];
-          } }
-        else if (after) start = first;
-        const checkpoint = start || first, text = (await read([checkpoint]))(checkpoint);
-        if (typeof text !== "string") return null;
-        const page = await readablePage(later, next, Math.max(0, limit), read);
-        const base = {
-          id: first.id, at: first.at, nearest: bound.nearest, ...(start ? {} : { text }), ...(bound.place ? { from: bound.place.from, to: bound.place.to } : {}) };
-        return { base, start: start ? { id: start.id, at: start.at, text } : null, ...page, total: later.length };
-      } finally { session.dispose(); }
+      try { return await versionsOf(session, path, { blob, hash, at, locate, binding }, { baseId, after, limit }) || missed(); }
+      catch (error) { missed(); throw error; }
+      finally { session.dispose(); }
     },
   });
 }

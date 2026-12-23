@@ -1,7 +1,7 @@
 {
   "id": "orbit-notify",
   "name": "Orbit Notify",
-  "version": "0.0.11",
+  "version": "0.0.12",
   "minAppVersion": "1.5.0",
   "description": "To-dos with due-date banners, notices from your agents and a feed of what changed in the vault. Part of Orbit in Obsidian Personal.",
   "author": "Orbit Labs",

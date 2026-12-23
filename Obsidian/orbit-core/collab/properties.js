@@ -1,5 +1,6 @@
 "use strict";
 
+const { closesFrontmatter } = require("../markdown/frontmatter");
 const { ORDER } = require("./property-order");
 const AGENT_ID = "agent";
 const PAGE_TYPES = Object.freeze(["Guide", "Plan", "Design", "Meeting", "Report", "Content", "Board", "Note", "Changelog", "Log", "Research", "Summary"]);
@@ -309,21 +310,16 @@ function frontMatterScan(text) {
     let end = text.indexOf("\n", at);
     const last = end < 0;
     if (last) end = text.length;
-    const lineEnd = end > at && text.charCodeAt(end - 1) === 13 ? end - 1 : end;
-    if (lineEnd - at === 3) {
-      const c0 = text.charCodeAt(at);
-      if ((c0 === 45 && text.charCodeAt(at + 1) === 45 && text.charCodeAt(at + 2) === 45)
-        || (c0 === 46 && text.charCodeAt(at + 1) === 46 && text.charCodeAt(at + 2) === 46)) {
-        return { block: { bom: Boolean(bom), eol, to: at + 3, lines }, overLimit: false };
-      }
-    }
+    const lineEnd = end > at && text.charCodeAt(end - 1) === 13 ? end - 1 : end, line = text.slice(at, lineEnd);
+    if (closesFrontmatter(line)) return { block: { bom: Boolean(bom), eol, to: lineEnd, lines }, overLimit: false };
     if (last) return { block: null, overLimit: false };
-    lines.push(text.slice(at, lineEnd));
+    lines.push(line);
     at = end + 1;
   }
   return { block: null, overLimit: true };
 }
 const span = text => frontMatterScan(text).block;
+const lineEnd = (text, block = span(text)) => block?.eol || (text.includes("\r\n") ? "\r\n" : "\n");
 
 const NULL = /^(?:~|null|Null|NULL)$/, BOOL = /^(?:true|True|TRUE|false|False|FALSE)$/;
 const INT = /^[-+]?[0-9]+$/, OCT = /^0o[0-7]+$/, HEX = /^0x[0-9a-fA-F]+$/;
@@ -360,29 +356,27 @@ function scalarOf(text, flow = false) {
   }
   if (/^[[\]{}&*!|>%@`]/.test(text)) return null;
   const end = flow ? text.search(/[,\]]/) : -1, body = end < 0 ? text : text.slice(0, end);
-  const comment = body.search(/[ \t]#/), plain = (comment < 0 ? body : body.slice(0, comment)).trim();
+  const comment = body.search(/(?:^|[ \t])#/), plain = (comment < 0 ? body : body.slice(0, comment)).trim();
   if (/:(?:[ \t]|$)/.test(plain)) return null;
   return { value: plainValue(plain), rest: (comment < 0 ? "" : body.slice(comment)) + (end < 0 ? "" : text.slice(end)) };
 }
 const commentOnly = rest => /^[ \t]*#/.test(rest);
-const finishValue = (rest, value) => (commentOnly(rest) ? { comment: true } : rest.trim() ? {} : { value });
-function valueOf(inline, more) {
+const finishValue = (rest, value) => (commentOnly(rest) ? { comment: true, value } : rest.trim() ? {} : { value });
+function readValue(inline, more) {
   const text = inline.trim();
   if (!text) {
     if (!more.length) return { value: null };
-    const items = [];
+    const items = [], noted = {};
     for (const line of more) {
-      const m = /^[ \t]*-(?:[ \t]+(.*))?$/.exec(line);
-      if (!m) return {};
-      const item = m[1] === undefined ? { value: null, rest: "" } : scalarOf(m[1]);
-      if (!item) return {};
-      const checked = finishValue(item.rest, item.value);
-      if (!has(checked, "value")) return checked;
+      const m = /^[ \t]*-(?:[ \t]+(.*))?$/.exec(line), item = m && (m[1] === undefined ? { value: null, rest: "" } : scalarOf(m[1]));
+      const checked = item ? finishValue(item.rest, item.value) : {};
+      if (checked.comment) noted.comment = true;
+      if (!has(checked, "value")) return noted;
       items.push(item.value);
     }
-    return { value: items };
+    return { ...noted, value: items };
   }
-  if (more.length) return {};
+  if (more.length) return commentOnly(text) ? { comment: true } : {};
   if (text.startsWith("[")) {
     const items = [];
     let rest = text.slice(1).trimStart();
@@ -467,10 +461,10 @@ function parse(text) {
   for (const entry of result.entries) {
     if (seen.has(entry.key)) { result.refused = "duplicate"; return finish(); }
     seen.add(entry.key);
-    const read = valueOf(entry.inline, entry.lines.slice(1).filter(l => l.trim()));
+    const read = readValue(entry.inline, entry.lines.slice(1).filter(l => l.trim()));
     delete entry.inline;
     if (read.comment && (ORDER_SET.has(entry.key) || LEGACY_KEY_SET.has(entry.key))) { result.refused = "comment"; return finish(); }
-    entry.known = has(read, "value");
+    entry.known = has(read, "value") && !read.comment;
     if (entry.known) result.frontmatter[entry.key] = read.value;
   }
   return finish();
@@ -535,12 +529,13 @@ function plan(text, { section = null, location = null, path = "", patch = null, 
     lines.push(...written);
   }
   if (keys.filter(k => names.includes(k)).join("\n") !== names.filter(k => keys.includes(k)).join("\n")) changes.push({ key: null, what: "order" });
-  if (block?.bom) changes.push({ key: null, what: "bom" });
+  const bom = source.startsWith("\uFEFF");
+  if (bom) changes.push({ key: null, what: "bom" });
   if (block && block.lines.length !== read.entries.reduce((s, e) => s + e.lines.length, 0)) changes.push({ key: null, what: "blank" });
   Object.assign(result, { kind, frontmatter: next, missing: missing(next, kind) });
   if (!block && !lines.length) return result;
-  const eol = block ? block.eol : source.includes("\r\n") ? "\r\n" : "\n";
-  result.to = block ? block.to : 0;
+  const eol = lineEnd(source, block);
+  result.to = block ? block.to : Number(bom);
   result.insert = `---${eol}${lines.map(l => `${l}${eol}`).join("")}---${block ? "" : eol}`;
   result.text = result.insert + source.slice(result.to);
   result.changed = result.text !== source;
@@ -550,6 +545,6 @@ function plan(text, { section = null, location = null, path = "", patch = null, 
 
 module.exports = {
   ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, REVIEW_KEYS, AGENT_ID, PAGE_TYPES,
-  ordered, reorder, kindOf, migrate, missing, login, person, boardKindOf, agentLabel, pageType, pageProperties,
-  normalizeValues, span, parse, serialize, plan, REFUSALS,
+  rank, ordered, reorder, kindOf, migrate, missing, login, person, boardKindOf, agentLabel, pageType, pageProperties,
+  normalizeValues, span, lineEnd, parse, readValue, serialize, plan, REFUSALS,
 };

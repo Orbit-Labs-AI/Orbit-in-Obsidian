@@ -6,35 +6,53 @@ const { t } = require("../../../../orbit-core/runtime/i18n");
 const { place, inStore, within, monthOf, monthFolder, stateFile, stateFileOf, ensureFolder } = require("../../../core/store-layout");
 const { revealInNote } = require("../../../core/reveal");
 const { newId } = require("../../../core/constants");
-const { STATUSES, PRIORITIES, validDueDate, taskDocumentKind, isPersonalTaskPath, parsePersonalTasks, extractLegacyMarkdown
+const { STATUSES, PRIORITIES, storedDueDate, validDueDate, taskDocumentKind, isPersonalTaskPath, parsePersonalTasks, writtenValues, extractLegacyMarkdown
 } = require("../../../core/personal-tasks");
 const { refusal } = require("../../../core/task-graph");
-const { HistoryStore, observedItem, changedPair } = require("./history-store");
+const { fileText, isAbsent } = require("../../../../orbit-core/storage/absent");
+const { storeRetry } = require("../../../../orbit-core/storage/store-retry");
+const { archivedPath, atomicWriteFile, renamedPath } = require("../../../../orbit-core/storage/vault-paths");
+const { readRecord } = require("../../../../orbit-core/runtime/record-file");
+const { onQuit } = require("../../../../orbit-core/runtime/quit");
+const { rewriteNote, rewriteProperties } = require("../../../../orbit-core/storage/open-editor");
+const { withoutMark } = require("../../../../orbit-core/storage/note-text");
+const { appendLines, parseLines } = require("./device-lines");
+const { TITLE_LIMIT, oneLine, shownTitle, checkboxesIn, findCheckbox, editCheckbox } = require("./checkbox-lines");
+const { HistoryStore, observedItem, changedPair, stable } = require("./history-store");
 const boardLayout = require("./board-layout");
 const { canvasData } = require("./canvas");
 
 const SCOPE_LIMIT = 5000, MAX_NOTE_BYTES = 2 * 1048576, READ_BATCH = 32;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const DEFAULT_SCOPE = Object.freeze({ schema: 1, watchedFolders: Object.freeze([]), excludedFolders: Object.freeze([]) });
-const CHECKBOX_LINE = /^(\s*(?:[-*+]|\d+[.)])\s+\[)([^\]])(\]\s+)(.*?)(\r?)$/;
-const BLOCK_ID_TAIL = /\s+\^orbit-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s*$/;
+const BOX_MARKS = Object.freeze({ todo: " ", done: "x", canceled: "-" });
 const deterministicUuid = seed => digest(seed).slice(0, 30).replace(/^(.{8})(.{4})(.{3})(.{3})(.{12})$/, "$1-$2-4$3-8$4-$5");
 const hiddenSegment = p => String(p || "").split("/").some(s => s.startsWith("."));
-const isArchivePath = p => String(p || "").split("/").some(s => s.toLowerCase() === "archive");
 const normFolder = f => String(f || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+const TASK_FIELDS = Object.freeze(["title", "description", "status", "priority", "due", "labels", "project", "cycle", "parentId", "related", "blockedBy",
+  "links", "note", "rank", "archived", "createdAt", "updatedAt"]);
+const STOPPED = "Orbit in Obsidian Personal is not running. Enable it and try again.";
+const CHANGED_ELSEWHERE = "Task changed after display; review before saving.";
+const conflict = () => Object.assign(new Error(t(CHANGED_ELSEWHERE)), { code: "CONFLICT" });
+const isTaskEvent = value => value?.schema === 1 && UUID.test(value.id || "");
 const sameHeads = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && [...a].sort().join("\0") === [...b].sort().join("\0");
+const plainObject = value => (value && typeof value === "object" && !Array.isArray(value) ? value : null);
+function scopeOf(value) {
+  const folders = key => Object.freeze((Array.isArray(value[key]) ? value[key] : []).map(normFolder).filter(Boolean));
+  return Object.freeze({ schema: 1, watchedFolders: folders("watchedFolders"), excludedFolders: folders("excludedFolders") });
+}
 const compareIso = (a, b) => (Date.parse(a || "") || 0) - (Date.parse(b || "") || 0);
 
 function normalizeValues(raw = {}, prev = null) {
   const base = prev || {};
-  const title = String(raw.title ?? base.title ?? "").replace(/[\r\n\0]+/g, " ").trim().slice(0, 300);
+  const title = shownTitle(raw.title ?? base.title);
   if (!title) throw new Error(t("Task title is required."));
   const status = raw.status !== undefined ? raw.status : (base.status || "todo");
-  if (!STATUSES.includes(status)) throw new Error("Personal task has an unsupported orbit_status.");
+  if (!STATUSES.includes(status)) throw new Error(t("Personal task has an unsupported orbit_status."));
   const priority = raw.priority !== undefined ? raw.priority : (base.priority || "none");
-  if (!PRIORITIES.includes(priority)) throw new Error("Invalid personal task priority.");
+  if (!PRIORITIES.includes(priority)) throw new Error(t("Invalid personal task priority."));
   const due = raw.due !== undefined ? String(raw.due || "").trim() : (base.due || "");
-  if (!validDueDate(due)) throw new Error("Invalid personal task due.");
+  if (!storedDueDate(due)) throw new Error(t("Use a valid YYYY-MM-DD due date."));
   const listOf = (v, fb) => Array.isArray(v) ? [...new Set(v.filter(x => typeof x === "string" && x.trim()).map(x => x.trim()))] : [...(fb || [])];
   const now = new Date().toISOString();
   return Object.freeze({
@@ -54,6 +72,32 @@ function normalizeValues(raw = {}, prev = null) {
     createdAt: base.createdAt || raw.createdAt || now,
     updatedAt: raw.updatedAt || now,
   });
+}
+
+function checkInput(values, former = {}) {
+  if (oneLine(values.title).length > TITLE_LIMIT) throw new Error(t("Enter a title of 1–300 characters on one line."));
+  if (values.due && values.due !== former.due && !validDueDate(String(values.due).trim())) throw new Error(t("Use a valid YYYY-MM-DD due date."));
+  if (values.rank !== undefined && !Number.isFinite(values.rank)) throw new Error(t("Invalid rank."));
+}
+const changedFields = (before, after) => Object.keys(after).filter(key => !["createdAt", "updatedAt"].includes(key) && stable(before[key]) !== stable(after[key]));
+const only = (values, keys) => Object.fromEntries(keys.filter(key => Object.hasOwn(values, key)).map(key => [key, values[key]]));
+function foldTaskEvents(events) {
+  const records = new Map(), last = new Map(), deleted = new Map();
+  const isNoEdit = event => event.op === "update" && !(Date.parse(event.values?.updatedAt) > deleted.get(event.id));
+  events.sort((a, b) => compareIso(a.at, b.at) || (a.rev || 0) - (b.rev || 0));
+  for (const event of events) {
+    const { id } = event, previous = records.get(id);
+    last.set(id, Math.max(last.get(id) || 0, Date.parse(event.at) || 0));
+    if (event.op === "delete") { records.delete(id); deleted.set(id, Date.parse(event.at) || 0); continue; }
+    if (!previous && deleted.has(id) && isNoEdit(event)) continue;
+    try {
+      const given = event.values || {}, isPart = previous && Array.isArray(event.changed);
+      const values = normalizeValues(isPart ? only(given, [...event.changed, "updatedAt"]) : given, previous?.values || null);
+      const rev = Math.max(event.rev || 1, previous ? Number(previous.heads[0]) + 1 : 1);
+      records.set(id, freezeRecord({ id, source: event.source || { kind: "db", path: place("tasksDb"), line: -1, ref: id }, heads: [String(rev)], values }));
+    } catch {}
+  }
+  return { records, last };
 }
 
 function freezeRecord({ id, source, heads, values }) {
@@ -76,63 +120,99 @@ class WorkspaceService {
       dbRecords: new Map(), vaultRecords: new Map(), records: new Map(), byNoteIndex: new Map(),
       fileCache: new Map(), quarantinedFiles: new Map(), baseline: new Map(),
       revision: 0, recordsRevision: 0, started: false, disposed: false, scanning: null,
-      dirty: false, dirtyPaths: new Set(), timer: null, dbTimer: null, queue: Promise.resolve(), listCache: null,
+      dirty: false, isStale: true, timer: null, dbTimer: null, queue: Promise.resolve(), saving: Promise.resolve(), listCache: null, watching: false, offQuit: null,
+      noteRetry: storeRetry(() => this.scan().catch(() => {})),
+      taskFiles: new Map(), damagedLines: new Map(), lastChange: new Map(), taskFilesUnread: false,
+      taskRetry: storeRetry(() => this.reloadDb().catch(() => {})),
       historyStore: new HistoryStore(plugin.app.vault.adapter, { device: () => plugin.deviceId?.(), logger: plugin.logger }),
     });
   }
   enqueue(op) {
-    const run = this.queue.then(() => { if (this.disposed) throw new Error("Workspace disposed."); return op(); });
+    const run = this.queue.then(() => { if (this.disposed) throw new Error(t(STOPPED)); return op(); });
     this.queue = run.catch(() => {});
+    return run;
+  }
+  save(op) {
+    if (this.disposed) return Promise.reject(new Error(t(STOPPED)));
+    const run = this.queue.then(op);
+    this.queue = this.saving = run.catch(() => {});
     return run;
   }
   async start() {
     if (this.started || this.disposed) return;
-    await this.loadScope();
-    await this.loadDb();
-    await this.scan();
+    this.watch();
+    await this.enqueue(async () => {
+      await this.loadScope();
+      await this.loadDb();
+      await this.scanInternal();
+    });
     if (this.disposed) return;
     this.started = true;
-    const vault = this.app.vault;
-    if (typeof vault?.on === "function") {
-      const watch = (f, old) => {
-        if (this.disposed) return;
-        const paths = [f?.path, old].filter(p => typeof p === "string" && p);
-        if (paths.some(p => p === place("scope"))) { void this.loadScope().then(() => this.schedule()); return; }
-        if (paths.some(p => p.startsWith(`${place("tasksDb")}/`))) { this.scheduleDbReload(); return; }
-        if (paths.some(p => p.endsWith(".md") && !hiddenSegment(p))) {
-          for (const p of paths) this.dirtyPaths.add(p);
-          this.schedule();
-        }
-      };
-      for (const ev of ["create", "modify", "delete", "rename"]) this.plugin.registerEvent?.(vault.on(ev, (f, old) => watch(f, ev === "rename" ? old : null)));
-    }
+    void this.historyStore.prune().catch(error => this.plugin.logger?.warn?.("history.prune-failed", { error: error?.code || error?.name }));
+  }
+  watch() {
+    const { vault, metadataCache } = this.app;
+    if (this.watching || typeof vault?.on !== "function") return;
+    this.watching = true;
+    this.offQuit = onQuit(this.app, () => this.saving.then(() => this.historyStore.lock));
+    const on = (source, name, react) => { this.plugin.registerEvent?.(source.on(name, (...given) => { if (!this.disposed) react(...given); })); };
+    for (const name of ["create", "modify", "delete"]) on(vault, name, file => this.fileChanged([file?.path]));
+    on(vault, "rename", (file, old) => {
+      this.fileChanged([file?.path, old]);
+      void this.followRename(file?.path, old).catch(error => this.plugin.logger?.warn?.("tasks.links-not-moved", { error: error?.code || error?.name }));
+    });
+    if (typeof metadataCache?.on === "function") on(metadataCache, "changed", file => {
+      if (!this.fileCache.has(file?.path) && this.inScope(file?.path) && this.mayHoldTasks(file)) this.schedule();
+    });
+  }
+  fileChanged(paths) {
+    const isAny = test => paths.some(path => typeof path === "string" && test(path));
+    const isOtherBoard = path => { const state = stateFileOf(path); return state?.name === boardLayout.STATE_NAME && state.device !== this.plugin.deviceId?.(); };
+    if (isAny(path => path === place("scope"))) void this.reloadScope();
+    else if (isAny(path => within(path, place("tasksDb")))) this.scheduleDbReload();
+    else if (isAny(isOtherBoard)) this.app.workspace?.trigger?.("orbit-board-layout:changed");
+    else if (isAny(path => path.endsWith(".md") && !hiddenSegment(path))) this.schedule();
+  }
+  async followRename(to, from) {
+    if (typeof to !== "string" || typeof from !== "string" || !from || to === from) return;
+    const moved = path => renamedPath(path, to, from) || path, id = deterministicUuid(`doc:${from}`), file = this.app.vault.getAbstractFileByPath(to);
+    await this.save(async () => {
+      if (this.dbRecords.has(id) && file instanceof TFile) await rewriteProperties(this.app, file, properties => {
+        if (properties.orbit_kind === "document-task" && !UUID.test(properties.orbit_id || "")) properties.orbit_id = id;
+      });
+      for (const record of [...this.dbRecords.values()]) {
+        const { note, links, updatedAt } = record.values;
+        if (moved(note) !== note || links.some(path => moved(path) !== path)) await this.writeTask(record, { note: moved(note), links: links.map(moved) }, updatedAt);
+      }
+    });
   }
   async loadScope() {
-    const adapter = this.app.vault.adapter, p = place("scope");
-    try {
-      if (!await adapter.exists(p)) { this.scope = DEFAULT_SCOPE; this.scopeError = ""; return; }
-      const raw = JSON.parse(await adapter.read(p));
-      if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("expected an object");
-      const list = key => Array.isArray(raw[key]) ? raw[key].map(normFolder).filter(Boolean) : [];
-      this.scope = Object.freeze({ schema: 1, watchedFolders: Object.freeze(list("watchedFolders")), excludedFolders: Object.freeze(list("excludedFolders")) });
-      this.scopeError = "";
-    } catch (error) {
-      this.scopeError = `The scan scope in ${p} cannot be used: ${error?.message || "bad JSON"}`;
+    const path = place("scope"), { adapter } = this.app.vault;
+    const found = await readRecord({ read: file => fileText(adapter, file) }, path, plainObject);
+    if (found.unreadable) {
+      this.scopeError = t("The scan scope in {path} cannot be used: {error}", { path, error: t("the file cannot be read") });
       throw new Error(this.scopeError);
     }
+    this.scope = scopeOf(found.value || {});
+    this.scopeError = "";
+  }
+  async reloadScope() {
+    try { await this.enqueue(() => this.loadScope()); }
+    catch (error) { this.plugin.setIssue?.("scope", error); return; }
+    this.plugin.setIssue?.("scope", null);
+    this.schedule();
+    if (!this.started) void this.plugin.start?.();
   }
   async configure(patch) {
-    return this.enqueue(async () => {
-      const next = {
-        schema: 1,
-        watchedFolders: (patch.watchedFolders ?? this.scope.watchedFolders).map(normFolder).filter(Boolean),
-        excludedFolders: (patch.excludedFolders ?? this.scope.excludedFolders).map(normFolder).filter(Boolean),
-      };
+    return this.save(async () => {
+      const next = scopeOf({ ...this.scope, ...patch });
       await ensureFolder(this.app.vault, place("data"));
       await this.app.vault.adapter.write(place("scope"), `${JSON.stringify(next, null, 2)}\n`);
-      this.scope = Object.freeze({ schema: 1, watchedFolders: Object.freeze(next.watchedFolders), excludedFolders: Object.freeze(next.excludedFolders) });
+      this.scope = next;
       this.scopeError = "";
+      this.plugin.setIssue?.("scope", null);
       this.fileCache.clear();
+      this.isStale = true;
       await this.scanInternal();
       return { watchedFolders: [...next.watchedFolders], excludedFolders: [...next.excludedFolders] };
     });
@@ -141,70 +221,105 @@ class WorkspaceService {
     if (typeof path !== "string" || !path.endsWith(".md") || hiddenSegment(path)) return false;
     if (inStore(path)) return path === place("tasks") || isPersonalTaskPath(path, this.app);
     if (this.scope.excludedFolders.some(f => within(path, f))) return false;
-    if (this.scope.watchedFolders.length) return this.scope.watchedFolders.some(f => within(path, f));
-    return !isArchivePath(path);
+    const { watchedFolders } = this.scope;
+    if (watchedFolders.some(folder => within(path, folder) && archivedPath(folder, this.app))) return true;
+    return (!watchedFolders.length || watchedFolders.some(folder => within(path, folder))) && !archivedPath(path, this.app);
   }
-  dbFileFor(at) {
-    const device = this.plugin.deviceId?.() || "local";
-    const month = monthOf(at) || new Date().toISOString().slice(0, 7);
-    return `${place("tasksDb")}/${month}/local--${device}.jsonl`;
+  dbFile() {
+    return `${place("tasksDb")}/${monthOf(new Date().toISOString())}/local--${this.plugin.deviceId?.() || "local"}.jsonl`;
+  }
+  async listTaskFiles() {
+    const adapter = this.app.vault.adapter, root = place("tasksDb"), files = [], unread = [];
+    const known = folder => [...this.taskFiles.keys()].filter(path => within(path, folder));
+    const listed = async (folder, take) => {
+      try { if (!await isAbsent(adapter, folder)) await take(await adapter.list(folder)); }
+      catch { unread.push(folder); files.push(...known(folder).filter(path => !files.includes(path))); }
+    };
+    await listed(root, async ({ folders = [] }) => {
+      for (const folder of folders) {
+        if (monthFolder(folder.slice(folder.lastIndexOf("/") + 1))) await listed(folder, month => { files.push(...(month.files || []).filter(path => path.endsWith(".jsonl"))); });
+      }
+    });
+    return { files: files.sort(), unread };
   }
   async loadDb() {
-    const adapter = this.app.vault.adapter, root = place("tasksDb"), events = [];
-    if (await adapter.exists(root)) {
-      const listing = await adapter.list(root);
-      const files = [];
-      for (const folder of listing.folders || []) {
-        const name = folder.slice(folder.lastIndexOf("/") + 1);
-        if (!monthFolder(name)) continue;
-        for (const f of (await adapter.list(folder)).files || []) if (f.endsWith(".jsonl")) files.push(f);
-      }
-      files.sort();
-      for (let i = 0; i < files.length; i += READ_BATCH) {
-        const texts = await Promise.all(files.slice(i, i + READ_BATCH).map(f => adapter.read(f).catch(() => "")));
-        for (const text of texts) {
-          for (const line of text.split("\n")) {
-            if (!line.trim()) continue;
-            try { const ev = JSON.parse(line); if (ev && ev.schema === 1 && UUID.test(ev.id || "")) events.push(ev); } catch {}
-          }
+    const adapter = this.app.vault.adapter, { files, unread } = await this.listTaskFiles(), read = new Map();
+    for (let i = 0; i < files.length; i += READ_BATCH) {
+      await Promise.all(files.slice(i, i + READ_BATCH).map(async path => {
+        try {
+          const text = await fileText(adapter, path);
+          if (text !== null) read.set(path, this.taskEventsIn(path, text));
+        } catch {
+          unread.push(path);
+          if (this.taskFiles.has(path)) read.set(path, this.taskFiles.get(path));
         }
-      }
+      }));
     }
-    events.sort((a, b) => compareIso(a.at, b.at) || (a.rev || 0) - (b.rev || 0));
-    const folded = new Map();
-    for (const ev of events) {
-      if (ev.op === "delete") { folded.delete(ev.id); continue; }
-      const prev = folded.get(ev.id);
-      try {
-        const values = normalizeValues(ev.values || {}, prev?.values || null);
-        folded.set(ev.id, freezeRecord({ id: ev.id, source: ev.source || { kind: "db", path: place("tasksDb"), line: -1, ref: ev.id }, heads: [String(ev.rev || 1)], values }));
-      } catch {}
-    }
-    this.dbRecords = folded;
+    const { records, last } = foldTaskEvents(files.flatMap(path => read.get(path) || []));
+    this.taskFiles = read;
+    this.dbRecords = records;
+    this.isStale = true;
+    this.lastChange = last;
+    this.taskFilesUnread = unread.length > 0;
+    if (this.taskFilesUnread) this.taskRetry.schedule(); else this.taskRetry.reset();
+    this.plugin.setIssue?.("tasks-db", this.taskFilesUnread ? new Error(t("Some task files cannot be read right now, so tasks may be missing or out of date. Orbit tries again by itself.")) : null);
   }
-  async appendDbEvent(ev) {
-    const adapter = this.app.vault.adapter, filePath = this.dbFileFor(ev.at);
-    await ensureFolder(this.app.vault, filePath.slice(0, filePath.lastIndexOf("/")));
-    const line = `${JSON.stringify(ev)}\n`;
-    if (!await adapter.exists(filePath)) await adapter.write(filePath, line);
-    else if (typeof adapter.append === "function") await adapter.append(filePath, line);
-    else await adapter.write(filePath, `${await adapter.read(filePath)}${line}`);
-    return filePath;
+  taskEventsIn(path, text) {
+    const { lines, damaged } = parseLines(text, isTaskEvent);
+    if (damaged && this.damagedLines.get(path) !== damaged) this.plugin.logger?.warn?.("tasks.unreadable-lines", { path, lines: damaged });
+    this.damagedLines.set(path, damaged);
+    return lines;
+  }
+  stampFor(id) { return new Date(Math.max(Date.now(), (this.lastChange.get(id) || 0) + 1)).toISOString(); }
+  async appendDbEvent(event) {
+    const path = this.dbFile();
+    try { await appendLines(this.app.vault, path, `${JSON.stringify(event)}\n`); }
+    catch (cause) {
+      this.plugin.logger?.warn?.("tasks.write-failed", { error: cause?.code || cause?.name });
+      throw Object.assign(new Error(t("The task was not saved, because its file could not be written. Try again.")), { cause });
+    }
+    this.taskFiles.set(path, [...(this.taskFiles.get(path) || []), event]);
+    this.lastChange.set(event.id, Date.parse(event.at) || 0);
+    return path;
+  }
+  async writeTask(current, values, patchedAt) {
+    const { id } = current, next = normalizeValues({ ...values, updatedAt: patchedAt }, current.values);
+    const isStored = this.dbRecords.has(id), changed = changedFields(current.values, next);
+    if (isStored && !changed.length) return current;
+    const rev = (Number(current.heads[0]) || 0) + 1, source = { kind: "db", path: place("tasksDb"), line: -1, ref: id };
+    const path = await this.appendDbEvent({ schema: 1, op: "update", id, at: this.stampFor(id), rev, values: next, ...(isStored ? { changed } : {}), source });
+    const record = freezeRecord({ id, source: { ...source, path }, heads: [String(rev)], values: next });
+    this.dbRecords.set(id, record);
+    this.rebuild();
+    this.recordHistory(id, "changed", current, record);
+    return record;
+  }
+  reloadDb() {
+    return this.enqueue(async () => {
+      await this.loadDb();
+      this.rebuild();
+    });
+  }
+  refresh() {
+    return this.enqueue(async () => {
+      await this.loadDb();
+      await this.scanInternal();
+    });
+  }
+  forget() {
+    this.fileCache.clear();
+    this.historyStore.reset();
   }
   scheduleDbReload(delay = 80) {
     if (this.disposed) return;
     clearTimeout(this.dbTimer);
     this.dbTimer = setTimeout(() => {
       this.dbTimer = null;
-      void this.enqueue(async () => {
-        if (this.disposed) return;
-        await this.loadDb();
-        this.rebuild();
-      }).catch(() => {});
+      void this.reloadDb().catch(() => {});
     }, delay);
   }
   schedule(delay = 250) {
-    if (this.disposed) return;
+    if (this.disposed || (!this.started && this.scopeError)) return;
     this.dirty = true;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => { this.timer = null; void this.scan().catch(() => {}); }, delay);
@@ -213,11 +328,7 @@ class WorkspaceService {
     if (this.dbTimer) {
       clearTimeout(this.dbTimer);
       this.dbTimer = null;
-      await this.enqueue(async () => {
-        if (this.disposed) return;
-        await this.loadDb();
-        this.rebuild();
-      });
+      await this.reloadDb();
     }
     if (!this.dirty && !this.timer && !this.scanning) return;
     clearTimeout(this.timer); this.timer = null;
@@ -226,7 +337,10 @@ class WorkspaceService {
   }
   scan() {
     if (this.disposed) return Promise.resolve();
-    if (!this.scanning) this.scanning = this.enqueue(() => this.scanInternal()).finally(() => { this.scanning = null; });
+    if (!this.scanning) this.scanning = this.enqueue(() => this.scanInternal()).finally(() => {
+      this.scanning = null;
+      if (this.dirty && !this.timer) this.schedule();
+    });
     return this.scanning;
   }
   mayHoldTasks(file) {
@@ -243,13 +357,13 @@ class WorkspaceService {
       if (parsed) {
         for (const item of parsed.tasks) {
           if (this.dbRecords.has(item.data.id)) continue;
-          const values = normalizeValues({ ...item.data, description: item.description });
+          const values = normalizeValues(writtenValues(item));
           out.push(freezeRecord({ id: item.data.id, source: { kind: "personal", path: file.path, line: 0, ref: item.data.id }, heads: [digest(item.text)], values }));
         }
       }
       return out;
     }
-    const fm = this.app.metadataCache?.getFileCache?.(file)?.frontmatter || splitFrontmatter(raw)?.properties;
+    const fm = raw.includes("orbit_kind") ? splitFrontmatter(raw).properties : null;
     if (fm?.orbit_kind === "document-task") {
       const id = UUID.test(fm.orbit_id || "") ? fm.orbit_id : deterministicUuid(`doc:${file.path}`);
       const title = file.basename || file.path.split("/").at(-1).replace(/\.md$/i, "");
@@ -259,39 +373,26 @@ class WorkspaceService {
       out.push(freezeRecord({ id, source: { kind: "document-task", path: file.path, line: 0, ref: file.path }, heads: [digest(raw)], values }));
       return out;
     }
-    const lines = raw.split(/\r?\n/);
-    let inFm = lines[0]?.trim() === "---", fence = "";
-    for (let i = inFm ? 1 : 0; i < lines.length; i++) {
-      const line = lines[i];
-      if (inFm) { if (line.trim() === "---" || line.trim() === "...") inFm = false; continue; }
-      const fmFence = /^\s*(`{3,}|~{3,})/.exec(line);
-      if (fmFence) { if (!fence) fence = fmFence[1][0]; else if (fmFence[1][0] === fence) fence = ""; continue; }
-      if (fence) continue;
-      const m = CHECKBOX_LINE.exec(line);
-      if (!m) continue;
-      const mark = m[2].toLowerCase(), rest = m[4].trim();
-      const bid = BLOCK_ID_TAIL.exec(rest), title = rest.replace(BLOCK_ID_TAIL, "").trim();
-      if (!title) continue;
-      const id = bid ? bid[1] : deterministicUuid(`cb:${file.path}:${i}:${title}`);
-      const status = mark === "x" ? "done" : mark === "-" ? "canceled" : "todo";
-      const values = normalizeValues({ title, status, note: file.path });
-      out.push(freezeRecord({ id, source: { kind: "checkbox", path: file.path, line: i, ref: `${file.path}:${i}` }, heads: [digest(`${file.path}:${i}:${line}`)], values }));
+    for (const box of checkboxesIn(raw)) {
+      const { line, mark } = box, ref = `${file.path}:${line}`, status = mark.toLowerCase() === "x" ? "done" : mark === "-" ? "canceled" : "todo";
+      out.push(freezeRecord({ id: box.id || deterministicUuid(`cb:${ref}:${box.seed}`), source: { kind: "checkbox", path: file.path, line, ref, ...(box.id ? { named: true } : {}), ...(box.anchor ? { blockId: box.anchor } : {}) },
+        heads: [digest(`${ref}:${box.text.replace(/\r$/, "")}`)], values: normalizeValues({ title: box.title, status, note: file.path }) }));
     }
     return out;
   }
   async scanInternal() {
     if (this.disposed) return;
     this.dirty = false;
-    this.dirtyPaths.clear();
     this.diagnostics = [];
+    const asideOf = () => JSON.stringify([...this.quarantinedFiles.values()]), formerAside = asideOf(), forget = path => { if (this.fileCache.delete(path)) this.isStale = true; };
     this.quarantinedFiles.clear();
     const files = (this.app.vault?.getMarkdownFiles?.() || []).filter(f => this.inScope(f.path));
     const livePaths = new Set(files.map(f => f.path));
-    for (const p of [...this.fileCache.keys()]) if (!livePaths.has(p)) this.fileCache.delete(p);
+    for (const p of [...this.fileCache.keys()]) if (!livePaths.has(p)) forget(p);
     const known = [], uncached = [];
     for (const f of files) {
       const maybe = this.mayHoldTasks(f);
-      if (maybe === false) { this.fileCache.delete(f.path); continue; }
+      if (maybe === false) { forget(f.path); continue; }
       if (maybe === true) known.push(f);
       else uncached.push(f);
     }
@@ -304,29 +405,35 @@ class WorkspaceService {
       this.plugin.setIssue?.("scope-size", null);
     }
     const candidates = [...known, ...uncached];
+    let isUnread = false;
     for (let i = 0; i < candidates.length; i += READ_BATCH) {
       await Promise.all(candidates.slice(i, i + READ_BATCH).map(async file => {
         if ((file.stat?.size || 0) > MAX_NOTE_BYTES) {
           this.quarantinedFiles.set(file.path, { path: file.path, reason: "too-large" });
           return;
           }
-        const stamp = `${file.stat?.mtime || 0}:${file.stat?.size || 0}`;
+        const stamp = `${file.stat?.mtime || 0}:${file.stat?.size || 0}:${file.stat?.ctime || 0}`;
         const prev = this.fileCache.get(file.path);
         if (prev && prev.stamp === stamp) return;
+        const setAside = error => { this.quarantinedFiles.set(file.path, { path: file.path, reason: error?.message || "read-error" }); };
+        let raw;
+        try { raw = typeof this.app.vault.cachedRead === "function" ? await this.app.vault.cachedRead(file) : await this.app.vault.read(file); }
+        catch (error) { isUnread = true; setAside(error); return; }
         try {
-          const raw = typeof this.app.vault.cachedRead === "function" ? await this.app.vault.cachedRead(file) : await this.app.vault.read(file);
           this.fileCache.set(file.path, { stamp, records: this.parseVaultFile(file, raw) });
-        } catch (error) {
-          this.quarantinedFiles.set(file.path, { path: file.path, reason: error?.message || "read-error" });
-        }
+          this.isStale = true;
+        } catch (error) { setAside(error); }
       }));
     }
+    if (isUnread) this.noteRetry.schedule(); else this.noteRetry.reset();
+    if (!this.isStale && asideOf() === formerAside) return;
     const vaultMap = new Map();
     for (const entry of this.fileCache.values()) for (const r of entry.records) vaultMap.set(r.id, r);
     this.vaultRecords = vaultMap;
     this.rebuild();
   }
   rebuild() {
+    this.isStale = false;
     const merged = new Map(this.vaultRecords);
     for (const [id, rec] of this.dbRecords) merged.set(id, rec);
     const byNote = new Map();
@@ -343,7 +450,7 @@ class WorkspaceService {
   }
   list() { return this.listCache || Object.freeze([]); }
   count() { return this.records.size; }
-  hasAny() { return this.records.size > 0; }
+  hasAny() { return this.list().some(record => record.nativeKind === "task"); }
   get(id) { return this.records.get(id) || null; }
   byNote(path) { return this.byNoteIndex.get(path) || []; }
   quarantined() { return [...this.quarantinedFiles.values()]; }
@@ -366,19 +473,28 @@ class WorkspaceService {
     const [left, right] = event === "changed" ? changedPair(b, a) : [b, a];
     if (event === "changed" && !Object.keys(left).length && !Object.keys(right).length) return;
     void this.historyStore.append([{ v: 1, at, id, event, ...(left && Object.keys(left).length ? { before: left } : {}),
-      ...(right && Object.keys(right).length ? { after: right } : {}) }]).catch(() => {});
+      ...(right && Object.keys(right).length ? { after: right } : {}) }])
+      .catch(error => this.plugin.logger?.warn?.("history.write-failed", { error: error?.code || error?.name }));
   }
-  assertRelations(id, norm, pool) {
-    if (norm.parentId) { const why = refusal(pool, "parent", id, norm.parentId); if (why) throw new Error(why); }
-    for (const b of norm.blockedBy || []) { const why = refusal(pool, "blockedBy", id, b); if (why) throw new Error(why); }
+  assertRelations(id, next, before = null) {
+    const added = key => next[key].filter(other => !before?.[key].includes(other)), kept = (key, fresh) => next[key].filter(other => !fresh.includes(other));
+    const parentId = next.parentId === before?.parentId ? "" : next.parentId, blockedBy = added("blockedBy"), related = added("related");
+    if (!parentId && !blockedBy.length && !related.length) return;
+    const values = { ...next, parentId: parentId ? "" : next.parentId, blockedBy: kept("blockedBy", blockedBy), related: kept("related", related) };
+    const pool = [...this.list().filter(record => record.id !== id), { id, nativeKind: "task", source: { personal: true }, values }];
+    const allow = (kind, from, to) => { const reason = refusal(pool, kind, from, to); if (reason) throw new Error(t(reason)); };
+    if (parentId) { allow("parent", parentId, id); values.parentId = parentId; }
+    for (const other of blockedBy) { allow("blocks", other, id); values.blockedBy.push(other); }
+    for (const other of related) allow("related", id, other);
   }
   createTask(values = {}, forcedId = "") {
-    return this.enqueue(async () => {
+    return this.save(async () => {
       const id = forcedId && UUID.test(forcedId) ? forcedId : newId();
-      if (this.records.has(id)) throw new Error("Task already exists; nothing was overwritten.");
+      if (this.records.has(id)) throw new Error(t("Task already exists; nothing was overwritten."));
+      checkInput(values);
       const norm = normalizeValues(values);
-      this.assertRelations(id, norm, this.list());
-      const at = new Date().toISOString();
+      this.assertRelations(id, norm);
+      const at = this.stampFor(id);
       const dbPath = await this.appendDbEvent({ schema: 1, op: "create", id, at, rev: 1, values: norm, source: { kind: "db", path: place("tasksDb"), line: -1, ref: id } });
       const rec = freezeRecord({ id, source: { kind: "db", path: dbPath, line: -1, ref: id }, heads: ["1"], values: norm });
       this.dbRecords.set(id, rec);
@@ -387,84 +503,49 @@ class WorkspaceService {
       return rec;
     });
   }
-  updateTask(id, patch = {}, { expectedHeads } = {}) {
-    return this.enqueue(async () => {
+  updateTask(id, change = {}, { expectedHeads } = {}) {
+    return this.save(async () => {
       const current = this.records.get(id);
-      if (!current) throw new Error("Personal task no longer exists.");
-      if (expectedHeads && !sameHeads(current.heads, expectedHeads)) throw Object.assign(new Error("Task changed. Refresh and try again."), { code: "CONFLICT" });
-      if (current.source.kind === "checkbox") {
-        const badField = Object.keys(patch || {}).find(k => !["status", "title", "updatedAt"].includes(k));
-        if (badField) throw new Error(t("Checkboxes in notes only support changing title or status."));
-        const file = this.app.vault.getAbstractFileByPath(current.source.path);
-        if (!(file instanceof TFile)) throw new Error("Checkbox note no longer exists.");
-        const mark = patch.status === "done" ? "x" : patch.status === "canceled" ? "-" : patch.status !== undefined ? " " : null;
-        const nextTitle = patch.title !== undefined ? String(patch.title || "").replace(/[\r\n\0]+/g, " ").trim() : null;
-        if (nextTitle === "") throw new Error(t("Task title is required."));
-        const parseCb = line => {
-          const m = CHECKBOX_LINE.exec(line || "");
-          if (!m) return null;
-          const rest = m[4].trim();
-          const bid = BLOCK_ID_TAIL.exec(rest);
-          return { bid: bid ? bid[1] : "", title: rest.replace(BLOCK_ID_TAIL, "").trim() };
-        };
-        let targetIdx = -1;
-        await this.app.vault.process(file, raw => {
-          const lines = raw.split("\n");
-          const atCur = parseCb(lines[current.source.line]);
-          if (atCur && (atCur.bid === current.id || (!atCur.bid && atCur.title === current.values.title))) {
-            targetIdx = current.source.line;
-          } else {
-            let inFm = (lines[0] || "").trim() === "---", fence = "";
-            const titleHits = [];
-            for (let i = inFm ? 1 : 0; i < lines.length; i++) {
-              const l = lines[i];
-              if (inFm) { if (l.trim() === "---" || l.trim() === "...") inFm = false; continue; }
-              const fmFence = /^\s*(`{3,}|~{3,})/.exec(l);
-              if (fmFence) { if (!fence) fence = fmFence[1][0]; else if (fmFence[1][0] === fence) fence = ""; continue; }
-              if (fence) continue;
-              const info = parseCb(l);
-              if (!info) continue;
-              if (info.bid && info.bid === current.id) { targetIdx = i; break; }
-              if (!info.bid && info.title === current.values.title) titleHits.push(i);
-            }
-            if (targetIdx < 0 && titleHits.length === 1) targetIdx = titleHits[0];
-          }
-          if (targetIdx < 0) throw Object.assign(new Error("Task changed. Refresh and try again."), { code: "CONFLICT" });
-          lines[targetIdx] = lines[targetIdx].replace(CHECKBOX_LINE, (_, p1, p2, p3, p4, p5) => {
-            const trimmed = p4.replace(/\s+$/, "");
-            const bid = BLOCK_ID_TAIL.exec(trimmed)?.[0] || "";
-            return `${p1}${mark ?? p2}${p3}${nextTitle !== null ? `${nextTitle}${bid}` : p4}${p5}`;
-          });
-          return lines.join("\n");
-        });
-        this.fileCache.delete(file.path);
-        await this.scanInternal();
-        return this.records.get(id) || (this.fileCache.get(file.path)?.records || []).find(r => r.source.line === targetIdx) || current;
-      }
-      const nextValues = normalizeValues({ ...patch, updatedAt: new Date().toISOString() }, current.values);
-      this.assertRelations(id, nextValues, this.list().filter(r => r.id !== id));
-      const nextRev = (Number(current.heads[0]) || 0) + 1;
-      const at = nextValues.updatedAt;
-      const dbPath = await this.appendDbEvent({ schema: 1, op: "update", id, at, rev: nextRev, values: nextValues, source: { kind: "db",
-        path: place("tasksDb"), line: -1, ref: id } });
-      const rec = freezeRecord({ id, source: { kind: "db", path: dbPath, line: -1, ref: id }, heads: [String(nextRev)], values: nextValues });
-      this.dbRecords.set(id, rec);
-      this.rebuild();
-      this.recordHistory(id, "changed", current, rec);
-      return rec;
+      if (!current) throw new Error(t("Personal task no longer exists."));
+      if (expectedHeads && !sameHeads(current.heads, expectedHeads)) throw conflict();
+      const patch = typeof change === "function" ? change(current.values) : change || {};
+      checkInput(patch, current.values);
+      if (current.source.kind === "checkbox") return this.writeCheckbox(current, patch);
+      this.assertRelations(id, normalizeValues(patch, current.values), current.values);
+      return this.writeTask(current, patch, this.stampFor(id));
     });
   }
+  async writeCheckbox(current, patch) {
+    if (Object.keys(patch).some(key => !["status", "title", "updatedAt"].includes(key))) throw new Error(t("Checkboxes in notes only support changing title or status."));
+    const { path } = current.source, file = this.app.vault.getAbstractFileByPath(path), entry = this.fileCache.get(path);
+    if (!(file instanceof TFile)) throw new Error(t("Source is unavailable."));
+    const title = patch.title === undefined || oneLine(patch.title) === current.values.title ? null : oneLine(patch.title);
+    if (title === "") throw new Error(t("Task title is required."));
+    const mark = patch.status === undefined ? null : BOX_MARKS[patch.status];
+    if (mark === undefined) throw new Error(t("A checkbox in a note is open, done or canceled. Use a task for any other status."));
+    const alike = (entry?.records || []).filter(record => record.values.title === current.values.title && !record.source.named);
+    const place = Math.max(0, alike.findIndex(record => record.id === current.id)), tasks = this.app.plugins?.plugins?.["obsidian-tasks-plugin"]?.apiV1;
+    let line = -1;
+    await rewriteNote(this.app, file, withoutMark(raw => {
+      const box = findCheckbox(raw, { id: current.id, title: current.values.title }, place, Math.max(1, alike.length));
+      if (!box) throw conflict();
+      const edited = editCheckbox(raw, box, { mark, title }, { tasks, path });
+      line = edited.line;
+      return edited.raw;
+    }));
+    if (entry) entry.stamp = "";
+    await this.scanInternal();
+    return this.records.get(current.id) || this.fileCache.get(path)?.records.find(record => record.source.line === line) || current;
+  }
   toggleTask(id, expectedHeads) {
-    const current = this.get(id);
-    if (!current) throw new Error("Personal task no longer exists.");
-    return this.updateTask(id, { status: current.values.status === "done" ? "todo" : "done" }, expectedHeads ? { expectedHeads } : {});
+    return this.updateTask(id, ({ status }) => ({ status: status === "done" ? "todo" : "done" }), expectedHeads ? { expectedHeads } : {});
   }
   removeTask(id) {
-    return this.enqueue(async () => {
+    return this.save(async () => {
+      if (this.vaultRecords.get(id)?.source.kind === "document-task") throw new Error(t("This task is a note. Delete the note to remove the task."));
       const current = this.dbRecords.get(id);
       if (!current) return false;
-      const at = new Date().toISOString();
-      await this.appendDbEvent({ schema: 1, op: "delete", id, at, rev: (Number(current.heads[0]) || 0) + 1 });
+      await this.appendDbEvent({ schema: 1, op: "delete", id, at: this.stampFor(id), rev: (Number(current.heads[0]) || 0) + 1 });
       this.dbRecords.delete(id);
       this.rebuild();
       this.recordHistory(id, "removed", current, null);
@@ -472,15 +553,13 @@ class WorkspaceService {
     });
   }
   linkDocument(taskId, notePath, expectedHeads, link = true) {
-    const current = this.get(taskId);
-    if (!current) throw new Error("Personal task no longer exists.");
-    const links = new Set(current.values.links || []);
-    if (link) links.add(notePath); else links.delete(notePath);
-    return this.updateTask(taskId, { links: [...links] }, expectedHeads ? { expectedHeads } : {});
+    if (link && !/\.md$/i.test(notePath || "")) return Promise.reject(new Error(t("Provide the task id and the path of a Markdown note.")));
+    const change = ({ links }) => ({ links: link ? [...new Set([...links, notePath])] : links.filter(path => path !== notePath) });
+    return this.updateTask(taskId, change, expectedHeads ? { expectedHeads } : {});
   }
   async openSource(id, opts = {}) {
     const rec = this.get(id);
-    if (!rec) throw new Error("Personal task no longer exists.");
+    if (!rec) throw new Error(t("Personal task no longer exists."));
     const path = rec.source?.path?.endsWith(".md") ? rec.source.path : (rec.values?.note?.endsWith(".md") ? rec.values.note : "");
     if (!path) throw new Error(t("This task has no source note."));
     const line = rec.source?.path === path && Number.isInteger(rec.source?.line) && rec.source.line >= 0 ? rec.source.line : 0;
@@ -504,35 +583,34 @@ class WorkspaceService {
     return { tasks, stats: { imported, skipped, preservedBlocks }, applied };
   }
   async migrateFromMarkdown(path = place("tasks"), { dryRun = false } = {}) {
-    return this.enqueue(async () => {
-      const adapter = this.app.vault.adapter;
-      if (!await adapter.exists(path)) return {
-        tasks: [], keptText: "", stats: {
-          imported: 0, skipped: 0, preservedBlocks: 0 }, applied: false };
-      const raw = await adapter.read(path);
-      const { tasks, keptText, stats } = extractLegacyMarkdown(raw);
-      let imported = 0, skipped = 0;
-      const out = [];
+    return this.save(async () => {
+      const { adapter } = this.app.vault, raw = await fileText(adapter, path);
+      if (raw === null) return { tasks: [], keptText: "", stats: { imported: 0, skipped: 0, preservedBlocks: 0 }, applied: false };
+      const { tasks, keptText, stats } = extractLegacyMarkdown(raw), out = [];
+      const isStored = item => this.lastChange.has(item.id) && !(Date.parse(item.updatedAt) > this.lastChange.get(item.id));
       for (const item of tasks) {
-        if (this.dbRecords.has(item.id)) { skipped++; continue; }
-        const values = normalizeValues(item);
-        const rec = freezeRecord({ id: item.id, source: { kind: "db", path: place("tasksDb"), line: -1, ref: item.id }, heads: ["1"], values });
-        out.push(rec);
-        imported++;
-        if (!dryRun) {
-          await this.appendDbEvent({ schema: 1, op: "migrate", id: item.id, at: values.updatedAt, rev: 1, values, source: rec.source });
-          this.dbRecords.set(item.id, rec);
-        }
+        if (isStored(item)) continue;
+        const values = normalizeValues(item), source = { kind: "db", path: place("tasksDb"), line: -1, ref: item.id };
+        const record = freezeRecord({ id: item.id, source, heads: ["1"], values });
+        out.push(record);
+        if (dryRun) continue;
+        await this.appendDbEvent({ schema: 1, op: "migrate", id: item.id, at: values.updatedAt, rev: 1, values, source });
+        this.dbRecords.set(item.id, record);
       }
-      if (!dryRun && imported) {
-        await adapter.write(path, keptText.trim() ? `${keptText}\n` : "");
+      const applied = !dryRun && tasks.length > 0;
+      if (applied) {
+        const without = text => {
+          const left = extractLegacyMarkdown(text);
+          if (!left.tasks.every(isStored)) throw new Error(t("{path} changed while Orbit carried the tasks over; run it again.", { path }));
+          return left.keptText.trim() ? `${left.keptText}\n` : "";
+        };
+        const file = this.app.vault.getAbstractFileByPath(path);
+        if (file instanceof TFile) await rewriteNote(this.app, file, withoutMark(without)); else await adapter.write(path, without(raw));
         this.fileCache.delete(path);
-        this.vaultRecords.clear();
-        for (const entry of this.fileCache.values()) for (const r of entry.records) this.vaultRecords.set(r.id, r);
+        this.vaultRecords = new Map([...this.vaultRecords].filter(([, record]) => record.source.path !== path));
         this.rebuild();
       }
-      return { tasks: out, keptText, stats: {
-        imported, skipped, preservedBlocks: stats.preservedBlocks }, applied: !dryRun && imported > 0 };
+      return { tasks: out, keptText, stats: { imported: out.length, skipped: tasks.length - out.length, preservedBlocks: stats.preservedBlocks }, applied };
     });
   }
   history(id, limit = 50) { return this.historyStore.query(id, limit); }
@@ -549,34 +627,39 @@ class WorkspaceService {
     return { nodes: boardLayout.fold(lists) };
   }
   async setBoardLayout({ nodes = [] } = {}) {
-    return this.enqueue(async () => {
+    return this.save(async () => {
       const device = this.plugin.deviceId?.();
       if (!device) return { nodes: [] };
       const p = stateFile(boardLayout.STATE_NAME, device, boardLayout.STATE_EXTENSION), adapter = this.app.vault.adapter;
-      const own = await adapter.exists(p) ? boardLayout.parse(await adapter.read(p)) : [];
-      const merged = boardLayout.merge(own, nodes, id => this.records.has(id));
-      await ensureFolder(this.app.vault, place("state"));
-      await adapter.write(p, boardLayout.serialize(merged));
+      const own = boardLayout.parse(await fileText(adapter, p));
+      const isComplete = !this.taskFilesUnread && !this.quarantinedFiles.size;
+      const merged = boardLayout.merge(own, nodes, id => !isComplete || this.records.has(id));
+      await atomicWriteFile(adapter, p, boardLayout.serialize(merged));
       return { nodes: merged };
     });
   }
   async exportCanvas(ids, opts = {}) {
-    const wanted = new Set(Array.isArray(ids) && ids.length ? ids : this.list().map(r => r.id));
+    const wanted = new Set(Array.isArray(ids) ? ids : this.list().map(r => r.id));
     const records = this.list().filter(r => wanted.has(r.id));
     const data = canvasData(records, opts);
     const title = String(opts.title || "Orbit tasks").replace(/[\\/:*?"<>|]+/g, "-").trim() || "Orbit tasks";
     const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    const outPath = `${place("canvases")}/${title} ${stamp}.canvas`;
+    const { adapter } = this.app.vault, base = `${place("canvases")}/${title} ${stamp}`;
+    let outPath = `${base}.canvas`;
+    for (let i = 2; await adapter.exists(outPath); i++) outPath = `${base} ${i}.canvas`;
     await ensureFolder(this.app.vault, place("canvases"));
-    await this.app.vault.adapter.write(outPath, `${JSON.stringify(data, null, 2)}\n`);
+    await adapter.write(outPath, `${JSON.stringify(data, null, 2)}\n`);
     return { path: outPath, count: records.length };
   }
   dispose() {
     this.disposed = true;
     clearTimeout(this.timer); this.timer = null;
     clearTimeout(this.dbTimer); this.dbTimer = null;
+    this.taskRetry.reset();
+    this.noteRetry.reset();
+    this.offQuit?.();
     void this.historyStore?.dispose?.();
     this.fileCache.clear();
   }
 }
-module.exports = { WorkspaceService, DEFAULT_SCOPE, normalizeValues };
+module.exports = { WorkspaceService, DEFAULT_SCOPE, TASK_FIELDS, normalizeValues };

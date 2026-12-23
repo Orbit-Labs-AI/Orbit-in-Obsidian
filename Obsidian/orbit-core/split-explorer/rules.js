@@ -134,11 +134,18 @@ function ruleMatch(rules, it, skipPath = null) {
   return null;
 }
 
-const ruleSection = (r, it, skip = null) => ruleMatch(r, it, skip)?.section ?? null;
+function ruleSection(rules, item, skip = null) {
+  const match = ruleMatch(rules, item, skip);
+  return match?.literal ? match.section : item.legacySection ?? match?.section ?? null;
+}
 const ruleKind = (r, it) => ruleMatch(r, it)?.kind;
 const isLiteralLineFor = (l, p) => parseRules([l])[0]?.literal === p.toLowerCase();
 const isLiteralKindLineFor = (l, p) => parseKindRules([l])[0]?.literal === p.toLowerCase();
 const lineFor = (p, s) => `${s === HUMAN ? '!' : ''}/${p}`;
+const rulePath = (line) => {
+  const p = line.trim()[0] === '#' ? '' : line.trim().replace(/^(?:(?:record|audit):\s*)?!?\s*/i, '').replace(/\/+$/, '');
+  return p.includes('/') ? p.replace(/^\/+/, '') : null;
+};
 const kindLineFor = (p, k, set) => `${k}: ${set ? '' : '!'}/${p}`;
 
 function linesForMove(ls, it, tgt, par, base = []) {
@@ -306,7 +313,7 @@ function mergeRuleText(base, ours, theirs) {
 
 module.exports = {
   globToRegExp, parsePattern, splitText, joinText, hasConflict, conflictSides, withoutConflict,
-  parseRules, parseKindRules, ruleMatch, ruleSection, isLiteralLineFor, lineFor, linesForMove,
+  parseRules, parseKindRules, ruleMatch, ruleSection, rulePath, isLiteralLineFor, lineFor, linesForMove,
   vaultRulesForMove, isLiteralKindLineFor, kindLineFor, ruleKind, kindRulesFor, dateKey, newestFirst,
   parseSwitcher, renameInRules, renameInRuleText, ruleLinesOf, sourcedLines, shareLines, mergeRuleText,
 };

@@ -1,14 +1,15 @@
 'use strict';
 const { ensureKitStyles } = require('../../../../orbit-core/ui/kit-styles');
 const { wrapMethod } = require('../../../../orbit-core/split-explorer/obsidian-hooks');
+const { reviewState, waitsFor } = require('../../../core/review-state');
 
 const P = 'split-explorer-review', c = s => `${P}-${s}`, R = c('row'), STEPS = [['approved', 'check'], ['changes-requested', 'pencil-line']];
 const pathOf = r => r?.dataset?.path ?? r?.getAttribute?.('data-path') ?? '';
 const q = (e, s) => e?.querySelector?.(s), qa = (e, s) => [...(e?.querySelectorAll?.(s) ?? [])];
-const reviewStateOf = fm => (fm?.status === 'review' ? (fm.orbit_review === 'revised' ? 'revised' : !fm.orbit_review || fm.orbit_review === 'pending' ? 'pending' : null) : null);
+const reviewStateOf = fm => { const info = reviewState(fm); return waitsFor(info) ? info.state : null; };
 
 function createReviews(p, rec, { obs: { Keymap, Menu, Notice, setIcon, setTooltip }, cap, archived, inside, errorInfo, C, treeOrder, getT }) {
-  const lists = new Map(), scopes = new WeakSet();
+  const lists = new Map(), scopes = new WeakSet(), stepping = new Set();
   let tm = null, ver = 0, cache = null;
   const app = () => p.app, tip = (e, s) => setTooltip?.(e, s, { placement: 'bottom' });
   const mk = (x, cls, text, attr) => x.createDiv?.({ cls, ...(text ? { text } : {}), ...(attr ? { attr } : {}) }) ?? x.appendChild(C.createDetachedDiv(cls, attr));
@@ -35,11 +36,9 @@ function createReviews(p, rec, { obs: { Keymap, Menu, Notice, setIcon, setToolti
     const { newestFirst: nf, switcher } = p.settings, key = `${ver}:${use ? rv.revision?.() ?? '' : ''}:${p.classifier?.generation ?? 0}:${switcher}:${nf}:${+use}`;
     if (cache?.key !== key) cache = { key };
     if (!cache[pane]) {
-      const tops = p.paneTops(pane), ar = p.archivePath?.() || '', out = [];
+      const ar = p.archivePath?.() || '', out = [];
       const add = (file, state) => {
-        if (!file || archived(file.path, a) || (ar && inside(file.path, ar))) return;
-        const sl = file.path.indexOf('/');
-        if (sl < 0 ? pane === 'upper' : tops.has(file.path.slice(0, sl))) out.push({ file, state });
+        if (file && !archived(file.path, a) && !(ar && inside(file.path, ar)) && p.paneOfPath(file.path) === pane) out.push({ file, state });
       };
       if (use) { for (const x of rv.list() || []) if (x?.waiting || /^(pending|revised)$/.test(x?.state)) add(x.file
         || vault?.getAbstractFileByPath?.(x.path), x.state || 'pending');
@@ -55,6 +54,8 @@ function createReviews(p, rec, { obs: { Keymap, Menu, Notice, setIcon, setToolti
 
   const step = async (f, to) => {
     const a = api(); if (!a || !STEPS.some(x => x[0] === to)) return changed();
+    if (stepping.has(f)) return;
+    stepping.add(f);
     try {
       const r = rdy(), v = typeof r === 'function' ? r() : null;
       if (v?.then) await v; else if (v === false) await rec()?.settle?.();
@@ -63,13 +64,13 @@ function createReviews(p, rec, { obs: { Keymap, Menu, Notice, setIcon, setToolti
       const m = typeof e?.message === 'string' ? e.message.trim().slice(0, 300) : '', tx = getT().reviewStepFailed(f.path);
       p.report('warn', 'review.step', undefined, { path: f.path, to, error: errorInfo(e) });
       if (typeof Notice === 'function') new Notice(m ? `${tx}\n${m}` : tx, 8e3);
-    }
+    } finally { stepping.delete(f); }
   };
 
   const close = v => {
     const st = lists.get(v); if (!st) return;
     lists.delete(v); st.observer?.disconnect?.(); st.el.remove?.();
-    p.containerOf(v)?.removeClass?.('split-explorer-reviewing');
+    p.paneBoxOf(v)?.removeClass?.('split-explorer-reviewing');
     if (v?.navFileContainerEl) { v.navFileContainerEl.scrollTop = st.s; v.tree?.infinityScroll?.compute?.(); }
   };
 
@@ -121,7 +122,7 @@ function createReviews(p, rec, { obs: { Keymap, Menu, Notice, setIcon, setToolti
     const ws = app().workspace, cl = (ev, s) => ev.target?.closest?.(s), stp = ev => cl(ev, `.${c('step')}`)?.dataset?.step;
     const on = (k, fn) => el.addEventListener(k, ev => { const r = cl(ev,
       `.${R}`), f = r && app().vault.getAbstractFileByPath(pathOf(r)); if (typeof f?.extension === 'string') fn(ev, r, f); });
-    on('click', (ev, _, f) => { const s = stp(ev); if (s) { ev.preventDefault(); void step(f, s); } else { q(el,
+    on('click', (ev, _, f) => { const s = stp(ev); if (s) { ev.preventDefault(); if (!(ev.detail > 1)) void step(f, s); } else { q(el,
       `.${R}.has-focus`)?.removeClass?.('has-focus'); open(f.path, ev); } });
     on('mousedown', ev => ev.button === 1 && ev.preventDefault());
     on('auxclick', (ev, _, f) => ev.button === 1 && !stp(ev) && void ws.openLinkText(f.path, '', 'tab'));
@@ -146,7 +147,7 @@ function createReviews(p, rec, { obs: { Keymap, Menu, Notice, setIcon, setToolti
       const el = C.createDetachedDiv(c('list'), { role: 'list' });
       box.insertBefore(el, tree.nextSibling);
       st = { el, s: st?.s ?? tree.scrollTop ?? 0, pages: [], shown: 0 };
-      lists.set(v, st); watch(v, el); box.addClass?.('split-explorer-reviewing');
+      lists.set(v, st); watch(v, el); p.paneBoxOf(v).addClass?.('split-explorer-reviewing');
     }
     const t = getT(), ps = pages(p.paneOf(v)), steps = Boolean(api()), g = `${t.reviewEmpty}|${steps}|${ps.map(x => `${x.file.path}:${x.state}`).join('\n')}`;
     if (g === st.g) return;

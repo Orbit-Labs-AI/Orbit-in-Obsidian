@@ -36,6 +36,12 @@
 .orbit-personal-guide-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .orbit-personal-guide-title { font-weight: var(--font-medium); }
 .orbit-personal-guide-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.orbit-personal-properties-sum { margin: 0 0 4px; }
+.orbit-personal-properties .orbit-ui-banner + * { margin-top: 12px; }
+.orbit-personal-properties-notes { margin-top: 12px; }
+.orbit-personal-property { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; padding-block: 3px; }
+.orbit-personal-property-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.orbit-personal-property-name { color: var(--text-normal); font-size: var(--font-ui-small); line-height: 1.4; }
 .orbit-personal-settings-note { margin: 4px 0 12px; color: var(--text-muted); font-size: var(--font-ui-smaller); line-height: 1.5; }
 .orbit-text-width { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); }
 .orbit-text-width[hidden] { display: none !important; }

@@ -13,7 +13,7 @@ Orbit in Obsidian 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 的产品�
 | 版本 | 适用于 | 内容 |
 | --- | --- | --- |
 | **团队协作版**（Team） | 通过 Git 共享一个笔记库的团队 | 两个共享核心和十个插件：身份与权限、任务与看板、评论、决策、通知与团队动态、Git 同步、分栏文件浏览、图表、链接卡片和 GitHub 项目。内部名称和分支：`orbit-collab`。 |
-| **个人效率版**（Personal） | 一个人的笔记库 | 五个插件：任务与审阅、待办与动态、分栏文件浏览、导出 PDF，以及支撑它们的记录服务。不涉及任何成员，也不需要 Git。内部名称和分支：`orbit-personal`。 |
+| **个人效率版**（Personal） | 一个人的笔记库 | 八个插件。六个离线工作：任务、选择记录与审阅，待办与动态，分栏文件浏览，图表，导出 PDF，以及支撑它们的记录服务，其中包括评论和笔记的历史。两个可选，需要网络：GitHub 项目和链接卡片。任何地方都不出现人名，也不需要 Git。内部名称和分支：`orbit-personal`。 |
 
 一个笔记库只运行其中一个版本，不能同时使用两个。更新时每个插件都保留插件 ID、设置和记录。团队的各台设备通常可以先后更新；某个版本需要所有设备都先更新才能使用时，它的更新日志会首先说明，0.1.0-dev.18 就是如此。
 
@@ -36,7 +36,7 @@ Orbit in Obsidian 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 的产品�
 
 ## 个人效率版
 
-[个人效率版指南](Obsidian/orbit-personal/README.zh-CN.md)（[English](Obsidian/orbit-personal/README.md)）介绍各插件、它们在库中保存的内容（只有一个文件夹 `Orbit/`）、设置和限制；它的[设计](Obsidian/orbit-personal/docs/design.md)（英文）记录了产品规则。
+[个人效率版指南](Obsidian/orbit-personal/README.zh-CN.md)（[English](Obsidian/orbit-personal/README.md)）介绍各插件、它们在库中保存的内容（只有一个文件夹 `Orbit/`）、命令、设置和限制，以及 Agent 的请求。它的[设计](Obsidian/orbit-personal/docs/design.zh-CN.md)（[English](Obsidian/orbit-personal/docs/design.md)）记录了产品规则，[开发指南](Obsidian/orbit-personal/docs/development.zh-CN.md)（[English](Obsidian/orbit-personal/docs/development.md)）说明怎样修改它。
 
 ## 安装
 
@@ -73,7 +73,7 @@ Obsidian/
 ├── orbit-core/          # 两个版本共享：运行时、UI 组件、样式、存储、统计、打包工具
 ├── orbit-collab-core/   # 团队协作版：套件清单、协议、构建、安装、Agent 桥接和测试
 ├── orbit-identity/ … orbit-projects/, split-explorer/, diagrams/, tweet-card/   # 团队协作版的十个插件
-└── orbit-personal/      # 个人效率版：自己的核心和五个插件
+└── orbit-personal/      # 个人效率版：自己的核心和八个插件
 scripts/                 # 发布规则，以及两条开发线之间共享核心的同步
 docs/                    # 文档库和发布流程
 ```
@@ -90,13 +90,13 @@ node --test scripts/release-policy.test.mjs
 
 ## 分支与发布
 
-`main` 只保存已发布的版本。团队协作版在 `orbit-collab` 上开发，个人效率版在 `orbit-personal` 上开发，两者通过 `scripts/sync-orbit-core.mjs` 共享 `Obsidian/orbit-core`。一个版本通过合并提交的版本发布拉取请求进入 `main`，打上 `orbit-collab-v<version>` 或 `orbit-personal-v<version>` 标签，并附中英文说明发布；开发版可以作为预发布版本发布。见[发布流程](docs/releases.md)（英文）。
+`main` 只保存已发布的版本。团队协作版在 `orbit-collab` 上开发，个人效率版在 `orbit-personal` 上开发，两者通过 `scripts/sync-orbit-core.mjs` 共享 `Obsidian/orbit-core`。一个版本通过合并提交的版本发布拉取请求进入 `main`，打上 `orbit-collab-v<version>` 或 `orbit-personal-v<version>` 标签，并附中英文说明发布；开发版可以作为预发布版本发布。见[发布流程](docs/releases.zh-CN.md)。
 
-本仓库延续了始于 [Orbit-Labs-AI/Orbit-Tools](https://github.com/Orbit-Labs-AI/Orbit-Tools) 的开发：历史、提交哈希和标签都保持不变，引用它们的既有记录依然有效（[仓库历史](docs/repository-history.md)，英文）。
+本仓库延续了始于 [Orbit-Labs-AI/Orbit-Tools](https://github.com/Orbit-Labs-AI/Orbit-Tools) 的开发：历史、提交哈希和标签都保持不变，引用它们的既有记录依然有效（[旧版本](docs/releases.zh-CN.md#旧版本)）。
 
 ## 参与贡献
 
-提交议题或拉取请求之前，请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)（英文）；AI 编程 Agent 还需遵循 [AGENTS.md](AGENTS.md)（英文）。
+提交议题或拉取请求之前，请阅读 [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)；AI 编程 Agent 还需遵循 [AGENTS.zh-CN.md](AGENTS.zh-CN.md)。
 
 ## 许可证
 

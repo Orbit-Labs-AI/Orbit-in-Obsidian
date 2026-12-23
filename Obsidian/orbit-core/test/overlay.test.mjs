@@ -529,6 +529,22 @@ describe("overlay: one overlay stack per document", () => {
     assert.equal(doc.activeElement, more);
   });
 
+  it("counts a press on its anchor beside the reference it stands at as outside, and all of the anchor as inside where the reference is a point", () => {
+    const environment = setup();
+    const { doc, overlay, press } = environment;
+    const card = environment.element("div"), control = card.appendChild(doc.createElement("button")), title = card.appendChild(doc.createElement("span"));
+    const open = reference => overlay.floating(card, () => {}, { kind: "dialog", reference });
+    const point = open({ getBoundingClientRect: () => ({ left: 10, right: 10, top: 10, bottom: 10, width: 0, height: 0 }) });
+    press(title);
+    assert.equal(point.el.isConnected, true);
+    point.close();
+    const handle = open(() => card.querySelector("button"));
+    press(control);
+    assert.equal(handle.el.isConnected, true);
+    press(title);
+    assert.equal(handle.el.isConnected, false);
+  });
+
   it("ignores Escape while its own text field composes, through the keymap scope as well", () => {
     const app = keymapApp();
     const environment = setup({ app });
@@ -794,6 +810,18 @@ describe("overlay: toast", () => {
     assert.deepEqual(doc.querySelectorAll(".orbit-ui-toast-text").map(node => node.textContent), ["two", "three", "four"]);
   });
 
+  it("a fourth toast takes the place of one that would go by itself, never of one that stays until it is answered", () => {
+    const environment = setup(), { doc, overlay } = environment, ended = [];
+    const show = (text, timeoutMs) => overlay.toast(doc, { text, timeoutMs, onClose: reason => ended.push([text, reason]) });
+    for (const [text, timeoutMs] of [["kept", 0], ["two", 4000], ["three", 4000], ["four", 4000]]) show(text, timeoutMs);
+    environment.flushFrames();
+    environment.tick(100);
+    const shown = () => doc.querySelectorAll(".orbit-ui-toast-text").map(node => node.textContent);
+    assert.deepEqual([shown(), ended], [["kept", "three", "four"], [["two", "limit"]]]);
+    environment.tick(5000);
+    assert.deepEqual([shown(), ended.slice(1)], [["kept"], [["three", "timeout"], ["four", "timeout"]]]);
+  });
+
   it("runs its action once and closes", () => {
     const environment = setup();
     const { doc, overlay } = environment;
@@ -861,6 +889,11 @@ describe("overlay: its stylesheet", () => {
     }
     assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.orbit-ui-overlay, \.orbit-ui-toast \{ transition: none; \}/);
     assert.doesNotMatch(css, /@keyframes|animation\s*:/);
+  });
+
+  it("lets the text of a notice wrap before its action loses a letter", () => {
+    const flex = selector => /flex:\s*([^;]+)/.exec(rules.find(rule => rule.selector === selector)?.body || "")?.[1];
+    assert.deepEqual([flex(".orbit-ui-toast-text"), flex(".orbit-ui-toast > button")], ["1 1 auto", "none"]);
   });
 
   it("draws every focus ring with the focus colour token", () => {

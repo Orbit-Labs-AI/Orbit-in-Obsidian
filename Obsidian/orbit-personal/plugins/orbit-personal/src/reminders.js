@@ -125,13 +125,25 @@ class ReminderService {
       if (device && this.app?.vault) {
         try {
           const s = new ReplicatedState(this.app, { namespace: NAMESPACE, device, folder: () => place("state"), forever: ["onboarding.v1"],
-            onChange: () => this.remoteChanged(), onError: e => console.error("Orbit reminders", e) });
+            onChange: () => this.remoteChanged(), onError: error => this.plugin.logger?.warn?.("reminders.store-failed", { error: error.code || error.name }),
+            onReadRecovery: () => { if (this.store === s && !this.storeReady && !this.disposed) this.loadStore(s); } });
           this.store = s;
-          this.storeLoad = s.load().then(() => { if (this.store === s && !this.disposed) { this.storeReady = true; this.remoteChanged(); } }).catch(() => {});
+          this.loadStore(s);
         } catch {}
       }
     }
     return this.store ? (this.storeReady ? this.store : PENDING) : null;
+  }
+  loadStore(store) {
+    this.storeLoad = store.load().then(() => {
+      if (this.store !== store || this.disposed) return;
+      this.plugin.setIssue?.("reminder-state", null);
+      this.storeReady = true;
+      this.remoteChanged();
+    }, error => {
+      if (this.store !== store || this.disposed) return;
+      this.plugin.setIssue?.("reminder-state", new Error(t(error.message)));
+    });
   }
   remoteChanged() { if (this.disposed) return; for (const m of this.modals) m.render(); this.schedule(); this.plugin.changed?.(true); }
   receipt(k, id) {
@@ -165,7 +177,7 @@ class ReminderService {
   }
   keepAlive(rows) {
     const s = this.storeReady ? this.store : null, now = Date.now();
-    if (!s) return;
+    if (!s?.writable) return;
     for (const r of rows || []) for (const k of [RECEIPT.shown + r.id, RECEIPT.acknowledged + r.id, ...(r.kind === "page"
       ? [SINCE + digest(r.targetId)] : [])]) if (s.has(k) && now - s.stamp(k) > TOUCH_AFTER) s.touch(k);
   }
@@ -177,8 +189,9 @@ class ReminderService {
     const unseen = pending.filter(r => !this.receipt("shown", r.id));
     if (unseen.length) {
       this.status?.setAttribute("title", t("Orbit: {count} new reminder(s). Open Show my reminders to review them.", { count: unseen.length }));
-      await this.record("shown", unseen.map(r => r.id));
-      }
+      try { await this.record("shown", unseen.map(r => r.id)); }
+      catch (error) { this.plugin.logger?.warn?.("reminders.shown-failed", { error: error?.code || error?.name }); }
+    }
   }
   async acknowledge(id) {
     if (!this.list().some(x => x.id === id)) throw new Error(t("Reminder changed or disappeared; refresh before acknowledging it."));

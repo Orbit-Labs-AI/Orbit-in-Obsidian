@@ -1,36 +1,37 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 
-const require = createRequire(import.meta.url);
-const tabs = require("../runtime/sidebar-tabs.js");
+import loader from "../../orbit-testkit/loader.cjs";
+import { createObsidian } from "../../orbit-testkit/obsidian.mjs";
+
+const SOURCE = "orbit-core/runtime/sidebar-tabs.js", NOTIFY = "orbit-notify-inbox", COMMENTS = "orbit-comments-sidebar";
+const tabs = loader.createSandbox({}).source(SOURCE);
 
 const leafNode = (type, id = type) => ({ id, type: "leaf", state: { type, state: {} } });
-const right = (...types) => ({ id: "right", type: "split", direction: "horizontal", children: [{ id: "group", type: "tabs", currentTab: types.length - 1, children: types.map(type => leafNode(type)) }] });
+const right = (...types) => ({ id: "right", type: "split", direction: "horizontal", children: [{ id: "group", type: "tabs", currentTab: types.length - 1, children: types.map((type, index) => leafNode(type, `${index} ${type}`)) }] });
 const typesOf = node => (node?.children || []).flatMap(child => child.type === "leaf" ? [child.state.type] : typesOf(child));
 
-function fakeApp({ types = [], ready = false } = {}) {
-  const storage = new Map(), handlers = new Map(), leaves = [];
-  const on = (name, fn) => { handlers.set(name, [...(handlers.get(name) || []), fn]); return { name, fn }; };
-  const fire = (name, ...args) => { for (const fn of handlers.get(name) || []) fn(...args); };
-  const rightSplit = { children: leaves };
-  const makeLeaf = type => {
-    const leaf = { type, getViewState: () => ({ type: leaf.type }), detach() { leaves.splice(leaves.indexOf(leaf), 1); fire("layout-change"); } };
-    leaves.push(leaf);
-    return leaf;
+function device(t, { types = [], seeded = null } = {}) {
+  const host = createObsidian({ files: { ".obsidian/workspace.json": JSON.stringify({ right: right(...types) }) } }), { app, clock, workspace, obsidian } = host;
+  t.after(() => host.dispose());
+  if (seeded) app.saveLocalStorage(tabs.SIDEBAR_TABS_KEY, { v: 1, seeded, kept: [] });
+  const leaves = () => workspace.rightSplit.children.flatMap(group => group.children);
+  return {
+    app, clock, workspace, leaves, start: host.start, unload: host.unload,
+    types: () => leaves().map(leaf => leaf.getViewState().type),
+    record: () => tabs.readRecord(app),
+    async use(id, defaultTab) {
+      const { useSidebarTabs } = host.sandbox().source(SOURCE);
+      useSidebarTabs(await host.load({ id, Plugin: obsidian.Plugin }), { defaultTab });
+    },
   };
-  for (const type of types) makeLeaf(type);
-  const created = [];
-  const workspace = {
-    layoutReady: ready, rightSplit, readyCallbacks: [], on,
-    onLayoutReady(fn) { if (this.layoutReady) fn(); else this.readyCallbacks.push(fn); },
-    getLeavesOfType: type => leaves.filter(leaf => leaf.type === type),
-    async ensureSideLeaf(type, side, options) { created.push([type, side, options]); const found = leaves.find(leaf => leaf.type === type); if (found) return found; const leaf = makeLeaf(type); fire("layout-change"); return leaf; },
-    finishLoading() { this.layoutReady = true; fire("layout-ready"); for (const fn of this.readyCallbacks.splice(0)) fn(); },
-  };
-  const app = { workspace, viewRegistry: { getViewCreatorByType: type => tabs.DEFAULT_RIGHT_TABS.includes(type) }, loadLocalStorage: key => storage.get(key) ?? null, saveLocalStorage: (key, value) => storage.set(key, JSON.parse(JSON.stringify(value))) };
-  const plugin = { app, events: [], cleanups: [], registerEvent(ref) { this.events.push(ref); }, register(fn) { this.cleanups.push(fn); } };
-  return { app, plugin, leaves, created, fire, types: () => leaves.map(leaf => leaf.type) };
+}
+
+async function running(t, options) {
+  const found = device(t, options);
+  await found.start();
+  const before = found.leaves();
+  return { ...found, before, added: () => found.leaves().filter(leaf => !before.includes(leaf)).length };
 }
 
 describe("right-sidebar defaults: decisions", () => {
@@ -75,8 +76,8 @@ describe("right-sidebar defaults: decisions", () => {
     assert.equal(tabs.withoutTabs(right("backlink", "outline"), ["backlink", "outline"]).children[0].currentTab, 0);
   });
 
-  it("a damaged or foreign device record reads as a fresh one", () => {
-    const { app } = fakeApp();
+  it("a damaged or foreign device record reads as a fresh one", t => {
+    const { app } = device(t);
     app.saveLocalStorage(tabs.SIDEBAR_TABS_KEY, "not json");
     assert.deepEqual(tabs.readRecord(app), { v: 1, seeded: [], kept: [] });
     app.saveLocalStorage(tabs.SIDEBAR_TABS_KEY, { v: 2, kept: ["outline"] });
@@ -86,96 +87,82 @@ describe("right-sidebar defaults: decisions", () => {
 
 describe("right-sidebar defaults: a start of the app", () => {
   it("a first start closes Obsidian's re-added tabs, refuses their re-creation and adds Notify and Comments once", async t => {
-    const h = fakeApp({ types: ["orbit-notify-inbox", "backlink", "outgoing-link", "outline"] });
-    t.after(() => { for (const cleanup of h.plugin.cleanups.splice(0)) cleanup(); });
-    const own = h.app.workspace.ensureSideLeaf;
-    tabs.useSidebarTabs(h.plugin, { defaultTab: "orbit-notify-inbox" });
-    tabs.useSidebarTabs(h.plugin, { defaultTab: "orbit-comments-sidebar" });
-    await h.app.workspace.ensureSideLeaf("tag", "right", { reveal: false });
-    assert.deepEqual(h.created, []);
-    h.app.workspace.finishLoading();
-    await new Promise(resolve => setTimeout(resolve, 20));
-    assert.deepEqual(h.types(), ["orbit-notify-inbox", "orbit-comments-sidebar"]);
-    assert.deepEqual(tabs.readRecord(h.app).seeded.sort(), ["orbit-comments-sidebar", "orbit-notify-inbox"]);
-    await h.app.workspace.ensureSideLeaf("outline", "right", { active: true });
-    h.fire("active-leaf-change", h.leaves.at(-1));
-    assert.deepEqual(tabs.readRecord(h.app).kept, ["outline"]);
-    for (const cleanup of h.plugin.cleanups.splice(0)) cleanup();
-    assert.equal(h.app.workspace.ensureSideLeaf, own, "unloading the plugin puts Obsidian's own ensureSideLeaf back");
+    const { clock, workspace, leaves, types, record, start, use, unload } = device(t, { types: [NOTIFY, "backlink", "outgoing-link", "outline"] });
+    const own = workspace.ensureSideLeaf;
+    await use("orbit-notify", NOTIFY);
+    await use("orbit-comments", COMMENTS);
+    assert.equal(await workspace.ensureSideLeaf("tag", "right", { reveal: false }), null);
+    await start();
+    await clock.advance(20);
+    assert.deepEqual(types(), [NOTIFY, COMMENTS]);
+    assert.deepEqual(record().seeded.sort(), [COMMENTS, NOTIFY]);
+    await workspace.ensureSideLeaf("outline", "right", { active: true });
+    assert.ok(workspace.activeLeaf === leaves().at(-1), "the member opened the outline");
+    assert.deepEqual(record().kept, ["outline"]);
+    await unload("orbit-notify");
+    assert.ok(workspace.ensureSideLeaf !== own, "the other plugin still guards the start");
+    await unload("orbit-comments");
+    assert.ok(workspace.ensureSideLeaf === own, "unloading the last plugin puts Obsidian's own ensureSideLeaf back");
   });
 });
 
 describe("right-sidebar defaults: a plugin reload in a running app", () => {
-  const NOTIFY = "orbit-notify-inbox", COMMENTS = "orbit-comments-sidebar";
-  const settle = (ms = 20) => new Promise(resolve => setTimeout(resolve, ms));
-  const unload = h => { for (const cleanup of h.plugin.cleanups.splice(0)) cleanup(); };
-  const seeded = (h, types) => h.app.saveLocalStorage(tabs.SIDEBAR_TABS_KEY, { v: 1, seeded: types, kept: [] });
-
   it("a tab that Obsidian is still putting back after the view is registered again stays in its place and is only marked", async t => {
-    const h = fakeApp({ types: ["file-properties", "empty", "calendar"], ready: true });
-    t.after(() => unload(h));
-    const old = h.leaves[1];
-    void (async () => { for (let hop = 0; hop < 32; hop += 1) await null; old.type = NOTIFY; })();
-    tabs.useSidebarTabs(h.plugin, { defaultTab: NOTIFY });
-    await settle();
-    assert.deepEqual(h.types(), ["file-properties", NOTIFY, "calendar"]);
-    assert.equal(h.leaves[1], old);
-    assert.deepEqual(h.created, []);
-    assert.deepEqual(tabs.readRecord(h.app).seeded, [NOTIFY]);
+    const { clock, before, added, types, record, use } = await running(t, { types: ["file-properties", "empty", "calendar"] });
+    const [, old] = before;
+    const loaded = use("orbit-notify", NOTIFY);
+    void loaded.then(() => old.setViewState({ type: NOTIFY }));
+    await loaded;
+    assert.deepEqual(types(), ["file-properties", "empty", "calendar"]);
+    await clock.advance(20);
+    assert.deepEqual(types(), ["file-properties", NOTIFY, "calendar"]);
+    assert.equal(added(), 0);
+    assert.deepEqual(record().seeded, [NOTIFY]);
   });
 
   it("a put-back slower than one turn is waited for, and a lasting empty tab only for a bounded time", async t => {
-    const slow = fakeApp({ types: ["empty"], ready: true });
-    t.after(() => unload(slow));
-    setTimeout(() => { slow.leaves[0].type = COMMENTS; }, 120);
-    tabs.useSidebarTabs(slow.plugin, { defaultTab: COMMENTS });
-    await settle(300);
-    assert.deepEqual(slow.types(), [COMMENTS]);
-    assert.deepEqual(slow.created, []);
-    const empty = fakeApp({ types: ["empty"], ready: true });
-    const began = Date.now();
-    assert.equal(await tabs.viewsRestored(empty.app, { limitMs: 100 }), true);
-    assert.ok(Date.now() - began >= 100);
+    const slow = await running(t, { types: ["empty"] });
+    slow.clock.setTimeout(() => slow.before[0].setViewState({ type: COMMENTS }), 120);
+    await slow.use("orbit-comments", COMMENTS);
+    await slow.clock.advance(300);
+    assert.deepEqual([slow.types(), slow.added()], [[COMMENTS], 0]);
+    const empty = await running(t, { types: ["empty"] });
+    await empty.use("orbit-comments", COMMENTS);
+    await empty.clock.advance(999);
+    assert.deepEqual([empty.types(), empty.record().seeded], [["empty"], []]);
+    await empty.clock.advance(1);
+    assert.deepEqual([empty.types(), empty.record().seeded], [["empty", COMMENTS], [COMMENTS]]);
   });
 
   it("a reload adds nothing when the member closed the tab, and exactly one tab on a device with no record and no tab", async t => {
-    const closed = fakeApp({ types: ["calendar"], ready: true }), fresh = fakeApp({ types: ["calendar"], ready: true });
-    t.after(() => { unload(closed); unload(fresh); });
-    seeded(closed, [NOTIFY]);
-    tabs.useSidebarTabs(closed.plugin, { defaultTab: NOTIFY });
-    tabs.useSidebarTabs(fresh.plugin, { defaultTab: NOTIFY });
-    await settle();
-    assert.deepEqual(closed.types(), ["calendar"]);
-    assert.deepEqual(closed.created, []);
-    assert.deepEqual(fresh.types(), ["calendar", NOTIFY]);
-    assert.equal(fresh.created.length, 1);
-    assert.deepEqual(tabs.readRecord(fresh.app).seeded, [NOTIFY]);
+    const closed = await running(t, { types: ["calendar"], seeded: [NOTIFY] }), fresh = await running(t, { types: ["calendar"] });
+    for (const { use, clock } of [closed, fresh]) {
+      await use("orbit-notify", NOTIFY);
+      await clock.advance(20);
+    }
+    assert.deepEqual([closed.types(), closed.added()], [["calendar"], 0]);
+    assert.deepEqual([fresh.types(), fresh.added()], [["calendar", NOTIFY], 1]);
+    assert.deepEqual(fresh.record().seeded, [NOTIFY]);
   });
 
   it("a plugin start closes the surplus tabs of its own default type, keeps the earliest and leaves every other tab alone", async t => {
-    const h = fakeApp({ types: [NOTIFY, COMMENTS, COMMENTS, NOTIFY, "calendar", "calendar"], ready: true });
-    t.after(() => unload(h));
-    seeded(h, [NOTIFY, COMMENTS]);
-    const [firstNotify, firstComments] = h.leaves;
-    tabs.useSidebarTabs(h.plugin, { defaultTab: NOTIFY });
-    await settle();
-    assert.deepEqual(h.types(), [NOTIFY, COMMENTS, COMMENTS, "calendar", "calendar"]);
-    tabs.useSidebarTabs(h.plugin, { defaultTab: COMMENTS });
-    await settle();
-    assert.deepEqual(h.types(), [NOTIFY, COMMENTS, "calendar", "calendar"]);
-    assert.equal(h.leaves[0], firstNotify);
-    assert.equal(h.leaves[1], firstComments);
-    assert.deepEqual(h.created, []);
+    const { clock, before, leaves, types, added, use } = await running(t, { types: [NOTIFY, COMMENTS, COMMENTS, NOTIFY, "calendar", "calendar"], seeded: [NOTIFY, COMMENTS] });
+    await use("orbit-notify", NOTIFY);
+    await clock.advance(20);
+    assert.deepEqual(types(), [NOTIFY, COMMENTS, COMMENTS, "calendar", "calendar"]);
+    await use("orbit-comments", COMMENTS);
+    await clock.advance(20);
+    assert.deepEqual(types(), [NOTIFY, COMMENTS, "calendar", "calendar"]);
+    assert.ok(leaves()[0] === before[0] && leaves()[1] === before[1], "the earliest tabs stay");
+    assert.equal(added(), 0);
   });
 
-  it("a plugin that unloads while it waits changes nothing", async () => {
-    const h = fakeApp({ types: ["empty"], ready: true });
-    tabs.useSidebarTabs(h.plugin, { defaultTab: NOTIFY });
-    await settle(10);
-    unload(h);
-    await settle(120);
-    assert.deepEqual(h.types(), ["empty"]);
-    assert.deepEqual(h.created, []);
-    assert.deepEqual(tabs.readRecord(h.app).seeded, []);
+  it("a plugin that unloads while it waits changes nothing", async t => {
+    const { clock, types, added, record, use, unload } = await running(t, { types: ["empty"] });
+    await use("orbit-notify", NOTIFY);
+    await clock.advance(10);
+    await unload("orbit-notify");
+    await clock.advance(5000);
+    assert.deepEqual([types(), added(), record().seeded], [["empty"], 0, []]);
   });
 });

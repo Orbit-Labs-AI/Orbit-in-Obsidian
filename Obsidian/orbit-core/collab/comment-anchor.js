@@ -1,14 +1,15 @@
 "use strict";
 
+const { closesFrontmatter } = require("../markdown/frontmatter");
 const { digest } = require("../markdown/markdown");
 const { safePath, excludedFolderPath, archivedPath } = require("../storage/vault-paths");
-const editionRules = () => require("../comments/edition");
+const editionRules = () => require("../runtime/comment-edition");
 const { UUID_RE: UUID } = require("../runtime/ids");
 
 const HASH = /^[0-9a-f]{64}$/;
 const ANCHOR_KEYS = ["documentHash", "documentKey", "from", "kind", "path", "prefix", "quote", "suffix", "textHash", "to"];
 const ANCHOR_KEY_STR = ANCHOR_KEYS.join(",");
-const MAX_HITS = 200, SHORT_QUOTE = 12, MIN_CONTEXT = 4, CLEAR_LEAD = 3, SIMILAR = 0.5, LIKENESS = 24, MAX_PAIRS = 400, STRONG = 8;
+const ANCHOR_CONTEXT = 64, MAX_HITS = 200, SHORT_QUOTE = 12, MIN_CONTEXT = 4, CLEAR_LEAD = 3, SIMILAR = 0.5, LIKENESS = 24, MAX_PAIRS = 400, STRONG = 8;
 const EVIDENCE_MIN = 18, OWN_SHARE = 0.6, SPAN_SLACK = 3, ALIGNED = 6, KEEP = 0.75;
 const TAILS = [32, 24, 16, 12, 8, 6], SKIPS = [0, 8, 16], EDGE = [24, 16, 12, 8, 6, 4, 3];
 const RANK = { selected: 3, mapped: 2, confirmed: 1 };
@@ -40,10 +41,20 @@ function validateAnchor(a) {
     || !(a.documentKey === "" || UUID.test(a.documentKey)) || (a.kind !== "document" && a.kind !== "range")
     || !Number.isInteger(a.from) || !Number.isInteger(a.to) || a.from < 0 || a.to < a.from || a.to > 1048576
     || ["quote", "prefix", "suffix"].some(k => typeof a[k] !== "string" || a[k].includes("\0"))
-    || a.quote.length > 4000 || a.prefix.length > 64 || a.suffix.length > 64) throw new Error("Invalid document comment anchor.");
+    || a.quote.length > 4000 || a.prefix.length > ANCHOR_CONTEXT || a.suffix.length > ANCHOR_CONTEXT) throw new Error("Invalid document comment anchor.");
   if (a.kind === "document" ? a.from || a.to || a.quote || a.prefix || a.suffix : !a.quote.trim() || a.to - a.from !== a.quote.length) throw new Error("Invalid document comment range.");
   validatedAnchors.set(a, { id: nextAnchorId++, hash: "", ...a });
   return a;
+}
+
+function cutAt(text, at) {
+  const end = Math.max(0, Math.min(text.length, at));
+  return text.codePointAt(end - 1) > 0xffff ? end - 1 : end;
+}
+
+function safeSlice(text, start, end) {
+  const from = Math.max(0, start);
+  return text.slice(text.codePointAt(from - 1) > 0xffff ? from + 1 : from, cutAt(text, end));
 }
 
 function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
@@ -52,7 +63,7 @@ function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
   return validateAnchor({
     kind, path, documentKey, documentHash: digest(raw), textHash: digest(text),
     from: r ? from : 0, to: r ? to : 0, quote: r ? text.slice(from, to) : "",
-    prefix: r ? text.slice(Math.max(0, from - 64), from) : "", suffix: r ? text.slice(to, to + 64) : "",
+    prefix: r ? safeSlice(text, from - ANCHOR_CONTEXT, from) : "", suffix: r ? safeSlice(text, to, to + ANCHOR_CONTEXT) : "",
   });
 }
 
@@ -129,8 +140,8 @@ const commonPrefix = (a, b) => { let n = 0; while (n < a.length && n < b.length 
 function frontMatterEnd(text) {
   if (!text.startsWith("---\n")) return 0;
   for (let pos = 4; pos <= text.length;) {
-    const nl = text.indexOf("\n", pos), end = nl === -1 ? text.length : nl, line = text.slice(pos, end);
-    if (line === "---" || line === "...") return end;
+    const nl = text.indexOf("\n", pos), end = nl === -1 ? text.length : nl;
+    if (closesFrontmatter(text.slice(pos, end))) return end;
     if (nl === -1) break;
     pos = nl + 1;
   }
@@ -239,13 +250,18 @@ function approximate(text, basis, quote, edge, forward) {
   return best && best.dice >= SIMILAR ? (forward ? { from: edge, to: best.at, dice: best.dice } : { from: best.at, to: edge, dice: best.dice }) : null;
 }
 
-function ownShare(quote, located) {
-  const countOf = s => { const m = new Map(); for (const x of String(s || "").matchAll(OWN_UNIT)) { const u = x[0].toLowerCase(); m.set(u, (m.get(u) || 0) + 1); } return m; };
-  const want = countOf(quote), have = countOf(located);
-  let total = 0, shared = 0;
-  for (const [u, c] of want) { total += c; shared += Math.min(c, have.get(u) || 0); }
-  return total ? shared / total : 0;
+const unitList = text => Array.from(String(text || "").matchAll(OWN_UNIT), x => x[0].toLowerCase());
+function unitsOf(text) {
+  const counts = new Map(), units = unitList(text);
+  for (const u of units) counts.set(u, (counts.get(u) || 0) + 1);
+  return { counts, total: units.length };
 }
+function sharedUnits(a, b) {
+  let shared = 0;
+  for (const [u, c] of a.counts) shared += Math.min(c, b.counts.get(u) || 0);
+  return { own: a.total ? shared / a.total : 0, like: a.total + b.total ? 2 * shared / (a.total + b.total) : 0 };
+}
+const ownShare = (quote, located) => sharedUnits(unitsOf(quote), unitsOf(located)).own;
 function evidenced(text, item, quote) {
   if (!quote || !quote.trim()) return true;
   const located = text.slice(item.from, item.to);
@@ -344,14 +360,18 @@ function strictly(entry, bases) {
 const placeOf = (text, hash, b) => (b.textHash === hash && b.to <= text.length && text.slice(b.from, b.to) === b.quote)
   ? { from: b.from, to: b.to } : locateBasis(text, b, frontMatterEnd(text), new Map())?.found || null;
 const meets = (a, b) => a.from === a.to || b.from === b.to ? a.from <= b.to && b.from <= a.to : a.from < b.to && b.from < a.to;
-function afterChoice(text, hash, hints, chosen, order) {
-  const pick = hints.filter(h => h.source === "selected" && String(h.at || "") === chosen).sort(order)[0], span = placeOf(text, hash, pick);
-  return hints.filter(h => h === pick || (h.source !== "selected" && String(h.at || "") >= chosen
+const strongestFirst = (a, b) => (RANK[b.source] || 0) - (RANK[a.source] || 0) || String(b.at || "").localeCompare(String(a.at || ""));
+function chosenHint(hints, revision) {
+  return (Array.isArray(hints) ? hints : []).filter(h => h?.source === "selected" && validBasis(h, revision)).sort(strongestFirst)[0] || null;
+}
+function afterChoice(text, hash, hints, pick) {
+  const span = placeOf(text, hash, pick);
+  return hints.filter(h => h === pick || (h.source !== "selected" && String(h.at || "") >= String(pick.at || "")
     && ((h.writer === pick.writer && h.device === pick.device) || (span && (p => p && meets(p, span))(placeOf(text, hash, h))))));
 }
 const hintsCacheKey = hints => Array.isArray(hints) && hints.length
   ? hints.map(h => h && typeof h === "object"
-    ? `${h.source || ""}:${h.at || ""}:${h.writer || ""}:${h.device || ""}:${h.anchorHash || ""}:${h.textHash || ""}:${h.from}:${h.to}:${h.quote?.length || 0}`
+    ? `${h.source || ""}:${h.at || ""}:${h.writer || ""}:${h.device || ""}:${h.anchorHash || ""}:${h.documentHash || ""}:${h.textHash || ""}:${h.from}:${h.to}:${h.quote?.length || 0}`
     : "?").join(";")
   : "";
 
@@ -366,11 +386,10 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false, documentHash =
   };
   if (resKey && resolutions.has(resKey)) return { ...resolutions.get(resKey) };
   const rev = Array.isArray(hints) && hints.length ? anchorHash(anchor) : "";
-  const order = (a, b) => (RANK[b.source] || 0) - (RANK[a.source] || 0) || String(b.at || "").localeCompare(String(a.at || ""));
   let valid = (Array.isArray(hints) ? hints : []).filter(h => validBasis(h, rev));
-  const chosen = valid.filter(h => h.source === "selected").map(h => String(h.at || "")).sort().at(-1);
-  if (chosen !== undefined) valid = afterChoice(text, hash, valid, chosen, order);
-  const bases = [...valid.sort(order), ...(chosen === undefined ? [anchor] : [])];
+  const chosen = chosenHint(valid, rev);
+  if (chosen) valid = afterChoice(text, hash, valid, chosen);
+  const bases = [...valid.sort(strongestFirst), ...(chosen ? [] : [anchor])];
   for (const b of bases) if (b.textHash === hash && b.to <= text.length && text.slice(b.from, b.to) === b.quote) return remember(attached(entry, b.from, b.to, true));
   if (strict) return remember(strictly(entry, bases));
   const memo = new Map(); let ambiguous = false, best = null, verbatim = null;
@@ -388,6 +407,6 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false, documentHash =
 const commentTopic = v => v.documentId ? { kind: "document", id: v.documentId } : v.decisionId ? { kind: "decision", id: v.decisionId } : { kind: "task", id: v.taskId };
 
 module.exports = {
-  DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, weightedLength, captureAnchor, resolveAnchor, validateAnchor,
-  commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix,
+  ANCHOR_CONTEXT, DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, unitList, weightedLength, captureAnchor, resolveAnchor, chosenHint, hintsCacheKey, validateAnchor,
+  commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix, cutAt, safeSlice,
 };

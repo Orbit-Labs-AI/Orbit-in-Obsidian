@@ -5,7 +5,7 @@ const { safePath, safeNotePath } = require("../storage/vault-paths");
 const { place, recordAt, monthFolder } = require("./store-layout");
 const { PERMISSIONS, assertCanEdit, canEdit } = require("./permissions");
 const { validateAnchor } = require("./comment-anchor");
-const { OPTIONS: REVIEW_OPTIONS } = require("./review-state");
+const { OPTIONS: REVIEW_OPTIONS } = require("./review-options");
 let _docAst = null;
 const compareIsoTime = (a, b) => (_docAst ||= require("../markdown/doc-ast")).compareIsoTime(a, b);
 const agentIdentity = () => require("./agent-identity");
@@ -25,6 +25,7 @@ const DECISION_FORMAT = 2, VERSION = 1, DAY = 86400000;
 const EDITING_OFF = "Decision editing is not switched on for this team yet.";
 const TIEBREAK_IGNORED = "A tie-break record from someone other than the tie-breaker was ignored.";
 const ARCHIVED = "This decision is archived. Restore it before changing it, voting or commenting.";
+const ACCOUNT_CHANGED = "Your account changed before this was saved, so nothing was changed. Check the account in Orbit Identity and try again.";
 const ADMIN_WORDS = "Admins can change others' comments but never their words.";
 const ADMIN_RECEIPT_SKIPPED = "An admin receipt was skipped; the change it names shows its owner as author.";
 const PACK_MISSING = "A history pack is missing or unreadable; finish Git sync before writing.";
@@ -120,8 +121,8 @@ const inBatches = async (items, size, work) => {
 const plain = v => v !== null && typeof v === "object" && !Array.isArray(v)
   && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
 const exactKeys = (v, expected) => plain(v) && Object.keys(v).sort().join(",") === expected;
-const ensure = (cond, msg) => {
-  if (!cond) throw Object.assign(new Error(msg), { code: "INVALID_ARGUMENT" });
+const ensure = (cond, msg, code = "INVALID_ARGUMENT") => {
+  if (!cond) throw Object.assign(new Error(msg), { code });
 };
 const text = (v, max, name, nonempty = false) => ensure(
   typeof v === "string" && v.length <= max && !v.includes("\0") && (!nonempty || v.trim().length > 0),
@@ -238,6 +239,8 @@ const FIELD_CHECKS = {
   },
 };
 
+const outcomeStands = v => !v.outcome || v.options.some(i => i.id === v.outcome) || (v.allowOther && v.outcome === "other");
+
 function validateFields(kind, values, full = false) {
   ensure(has(FIELDS, kind) && plain(values), "Unknown record kind or invalid fields.");
   ensure(Object.keys(values).every(k => k === "owner" || FIELDS[kind].includes(k)), "Unknown record field. Update the plugin instead of dropping data.");
@@ -248,7 +251,7 @@ function validateFields(kind, values, full = false) {
   }
   for (const [k, v] of Object.entries(values)) FIELD_CHECKS[k]?.(v, k, kind);
   if (kind === "decision" && full) {
-    ensure(!values.outcome || values.options.some(i => i.id === values.outcome) || (values.allowOther && values.outcome === "other"), "Outcome is not an option.");
+    ensure(outcomeStands(values), "Outcome is not an option.");
   }
   if (kind === "comment") {
     ensure(!has(values, "agent") || has(values, "authors"), "An agent's comment names its authors.");
@@ -339,6 +342,20 @@ function causalAncestors(ev, byIdMap) {
   }
   return seen;
 }
+function standingWriters(events, field) {
+  const replaced = new Set(), standing = [];
+  for (const ev of causalOrder(events).reverse()) {
+    const writes = has(ev.patch || {}, field);
+    if (writes && !replaced.has(ev.id)) standing.push(ev);
+    if (writes || replaced.has(ev.id)) for (const pid of ev.parents) replaced.add(pid);
+  }
+  return standing;
+}
+function snapshotOf(kind, events) {
+  const children = new Map();
+  for (const ev of events) for (const pid of ev.parents) children.set(pid, [...(children.get(pid) || []), ev]);
+  return reduceSnapshot(kind, causalOrder(events), children, null);
+}
 function reduceSnapshot(kind, ordered, children, include) {
   const below = new Map();
   for (let i = ordered.length - 1; i >= 0; i--) {
@@ -425,6 +442,10 @@ function project(kind, id, events) {
   const allParents = new Set(events.flatMap(e => e.parents));
   const heads = events.filter(e => !allParents.has(e.id)).map(e => e.id).sort();
   const { values, conflicts } = reduceSnapshot(kind, order, children, null);
+  if (kind === "decision" && !Object.keys(conflicts).length && !outcomeStands(values)) {
+    conflicts.outcome = standingWriters(events, "outcome").sort((a, b) => a.id.localeCompare(b.id)).map(e => ({ value: e.patch.outcome, event: e.id, actor: e.actor, at: e.at }));
+    delete values.outcome;
+  }
   if (!Object.keys(conflicts).length) {
     validateFields(kind, values, true);
     validateRecord(kind, id, values);
@@ -465,7 +486,7 @@ const retireOrder = events => causalOrder(events).reverse();
 
 module.exports = {
   ROOT_OF, LEGACY_ROOT, PURGED_OF, PURGEABLE, FLAGS_OF, FLAGGABLE, TEAM_OF, DEVICES_OF, ADMIN_OF, PACKS_OF,
-  DECISION_FORMAT, EDITING_OFF, TIEBREAK_IGNORED, ARCHIVED, ADMIN_WORDS, ADMIN_RECEIPT_SKIPPED,
+  DECISION_FORMAT, EDITING_OFF, TIEBREAK_IGNORED, ARCHIVED, ACCOUNT_CHANGED, ADMIN_WORDS, ADMIN_RECEIPT_SKIPPED,
   eventPath, parentOf, monthFolder, assertCanEdit, PERMISSIONS,
   VERSION, RECORD_TITLE_MAX_CHARS, DECISION_OPTIONS_MAX, OPTION_LABEL_MAX_CHARS, MAX_ACTIVE_EVENTS, MAX_RECEIPT_ENTITIES, MAX_RECORD_EVENTS, MAX_SAFE_EVENTS, MAX_BYTES,
   MAX_PACK_EVENTS, MAX_PACK_BYTES, MAX_INDEX_BYTES, DAY,
@@ -477,4 +498,5 @@ module.exports = {
   validateFields, validateRecord, ADMIN_KINDS, adminReceiptEnvelope, envelope, receiptEnvelope, flagEnvelope,
   TEAM_KEYS, TEAM_DEFAULTS, validateTeam, teamOf, BUILD, validateDevice, project,
   REVIEW_OPTION_IDS, isReviewDecision, canTransitionReviewDecision, byId, keyOf, splitKey, namesOf, causalOrder, retireOrder,
+  causalAncestors, standingWriters, snapshotOf, outcomeStands,
 };

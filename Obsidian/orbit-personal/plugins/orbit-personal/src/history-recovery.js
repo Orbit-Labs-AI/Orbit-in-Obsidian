@@ -1,11 +1,11 @@
 "use strict";
-const { computeChanges } = require("../../../../orbit-core/collab/changes");
+const { changesOf } = require("./history-changes");
 const { normalize } = require("../../../../orbit-core/collab/excerpt");
 const { TextCache } = require("./history-cache");
 
 const RECOVERY = "recovery", STORE = "backups", INDEX = "path", TEXT_MAX = 1048576;
 const recoveryId = (ts, order) => `recovery:${ts}${order ? `.${order}` : ""}`;
-const utf8Bytes = text => Buffer.byteLength(String(text || ""), "utf8");
+const fitsText = text => Buffer.byteLength(String(text || ""), "utf8") <= TEXT_MAX;
 function fingerprint(text) {
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
@@ -35,7 +35,7 @@ class RecoverySource {
     const { index } = readIndex(db), found = [];
     const add = (key, v) => {
       if (!v || typeof v.data !== "string" || !Number.isFinite(v.ts) || v.path !== path) return;
-      found.push({ key, ts: v.ts, path, print: fingerprint(v.data), large: utf8Bytes(v.data) > TEXT_MAX });
+      found.push({ key, ts: v.ts, path, print: fingerprint(v.data), large: !fitsText(v.data) });
     };
     if (typeof index.openCursor === "function") {
       for (let c = await index.openCursor(path); c && !this.disposed; c = await c.continue()) add(c.primaryKey, c.value);
@@ -47,7 +47,7 @@ class RecoverySource {
     for (const s of kept) { const n = seen.get(s.ts) || 0; seen.set(s.ts, n + 1); s.id = recoveryId(s.ts, n); }
     return kept;
   }
-  async history(path, limit) {
+  async history(path, limit, { apart = false } = {}) {
     const found = recoveryPlugin(this.app);
     if (found.state !== "ok") return { changes: [], full: false, revision: "", state: found.state };
     let list;
@@ -58,7 +58,7 @@ class RecoverySource {
         }
     const recent = list.slice(-limit);
     for (const s of recent) this.keys.set(s.id, s);
-    return { changes: computeChanges(snapshotCommits(recent), path).map(c => ({ ...c, editor: RECOVERY })), full: list.length > limit,
+    return { changes: changesOf(snapshotCommits(recent), path, { apart }).map(c => ({ ...c, editor: RECOVERY })), full: list.length > limit,
       revision: recent.at(-1)?.id || "", state: "ok" };
   }
   text(id) {
@@ -82,4 +82,4 @@ class RecoverySource {
   }
   dispose() { this.disposed = true; this.keys.clear(); this.texts.clear(); this.reading.clear(); }
 }
-module.exports = { RecoverySource, RECOVERY, recoveryId, recoveryPlugin, snapshotCommits, fingerprint };
+module.exports = { RecoverySource, RECOVERY, recoveryId, recoveryPlugin, snapshotCommits, fingerprint, fitsText };

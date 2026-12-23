@@ -32,6 +32,7 @@ export const PROCESS_MODULES = Object.freeze({
 });
 export const SHARED_STYLESHEETS = Object.freeze({ 'orbit-personal': Object.freeze(['orbit-core/comments/styles.css']) });
 export const SHARED_COLLAB_MODULES = Object.freeze({
+  'orbit-board': Object.freeze(['orbit-core/collab/closed-draft.js']),
   'orbit-notify': Object.freeze([
     'orbit-core/collab/agent-identity.js',
     'orbit-core/collab/agent-tags.js',
@@ -46,8 +47,10 @@ export const SHARED_COLLAB_MODULES = Object.freeze({
     'orbit-core/collab/agent-tags.js',
     'orbit-core/collab/anchor-follow.js',
     'orbit-core/collab/anchor-track.js',
+    'orbit-core/collab/assignees.js',
     'orbit-core/collab/changes-view.js',
     'orbit-core/collab/changes.js',
+    'orbit-core/collab/closed-draft.js',
     'orbit-core/collab/comment-anchor.js',
     'orbit-core/collab/comment-origin.js',
     'orbit-core/collab/comment-read-model.js',
@@ -62,10 +65,16 @@ export const SHARED_COLLAB_MODULES = Object.freeze({
     'orbit-core/collab/identities.js',
     'orbit-core/collab/mentions.js',
     'orbit-core/collab/notification-links.js',
+    'orbit-core/collab/passage-place.js',
     'orbit-core/collab/person-style.js',
+    'orbit-core/collab/piece-index.js',
     'orbit-core/collab/reveal.js',
+    'orbit-core/collab/row-match.js',
+    'orbit-core/collab/row-weigh.js',
     'orbit-core/collab/structure.js',
+    'orbit-core/collab/text-rows.js',
     'orbit-core/collab/ui-kit.js',
+    'orbit-core/collab/version-map.js',
   ]),
 });
 const COLLAB_MODULE = /^orbit-core\/(?:collab|locales\/collab)\//;

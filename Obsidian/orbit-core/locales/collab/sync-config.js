@@ -19,12 +19,20 @@ module.exports = {
   "Share": "共享",
   "Team settings are managed by {maintainers}; your change to {file} was undone.": "团队设置由 {maintainers} 维护；你对 {file} 的更改已撤销。",
   "{path} was changed by @{login}, who does not maintain the team settings; the maintainers' version was put back.": "{path} 被不负责团队设置的 @{login} 修改；已恢复维护者的版本。",
+  "{path} was changed by @{login}, who does not maintain the team settings; this device keeps the version it had.": "{path} 被不负责团队设置的 @{login} 修改；本机继续使用原来的版本。",
   "A change to {path} by @{login} was not applied: only {maintainers} change the team settings.": "@{login} 对 {path} 的修改未应用：团队设置只由 {maintainers} 修改。",
+  "A change to {path} in the name of @{login} was not applied: it has no valid signature of that maintainer. Make it again on a maintainer's device.":
+    "以 @{login} 的名义对 {path} 所做的修改未应用：缺少这位维护者的有效签名。请在维护者的设备上重新修改。",
+  "The list of maintainers in {path} does not match the people in charge ({maintainers}). One of them has to save the file with exactly these names; after that, the list can be changed again.":
+    "{path} 里的维护者名单和实际负责的人不一致，目前负责的是 {maintainers}。请其中一位先把名单改成这几位并保存，之后再增减。",
+  "Two changes by maintainers contradict each other in {path} ({settings}); one of them is in use. Save the file again if the other one should count.":
+    "维护者的两次修改在 {path} 里互相矛盾（{settings}），目前以其中一次为准。如果应以另一次为准，请重新保存这个文件。",
+  "the whole file": "整个文件",
   "Could not put back {path}: {error}": "无法恢复 {path}：{error}",
   "Could not check who changed {path}: {error}": "无法确认 {path} 由谁修改：{error}",
   "{path} stays on this device: only {maintainers} change the team settings.": "{path} 只保留在本设备：团队设置只由 {maintainers} 修改。",
-  "{path} keeps changing on this device; Orbit Sync stopped undoing it. Restart Obsidian.": "{path} 在本设备上反复被修改；Orbit Sync 已停止撤销。请重启 Obsidian。",
-  "{plugin} keeps changing its shared settings back; Orbit Sync stopped applying them until the shared settings change.": "{plugin} 反复改回其共享设置；在共享设置再次变化前，Orbit Sync 不再应用它们。",
+  "{path} keeps changing back; this change stays on this device while Orbit Sync pauses undoing it for up to ten minutes.": "{path} 反复被改回，Orbit 同步暂停撤销这次更改，最多十分钟，期间更改只保留在本机。",
+  "{plugin} keeps changing {keys} back, so these values stay on this device; a maintainer can list device settings under local in sync.json.": "{plugin} 反复改回 {keys}，这些设置暂时只保留在本机；如果各设备的设置本来就不同，维护者可在 sync.json 中把这些键加入 local。",
   "Orbit Sync could not restart after an update; Obsidian Git syncs this device again. Restart Obsidian.": "Orbit Sync 更新后未能重新启动；本设备已改由 Obsidian Git 同步。请重启 Obsidian。",
   "Could not read {path}: {error}": "无法读取 {path}：{error}",
   "{path} is invalid ({detail}); team settings are not applied until it is fixed.": "{path} 无效（{detail}）；修复前不会应用团队设置。",
@@ -32,9 +40,11 @@ module.exports = {
   "Waiting for the files of {plugins}; they turn on when they arrive.": "正在等待 {plugins} 的文件；同步到后会自动开启。",
   "Could not turn on {plugins}.": "无法开启 {plugins}。",
   "Restart Obsidian to apply the shared app and appearance settings.": "请重启 Obsidian 以应用共享的应用和外观设置。",
+  "{path} must contain a settings object; Orbit Sync left both files unchanged.": "{path} 中的设置必须是 JSON 对象，Orbit 同步未更改本机和团队的设置文件。",
   "{path} is not valid JSON; the shared settings of {plugin} are not applied.": "{path} 不是有效的 JSON；未应用 {plugin} 的共享设置。",
   "This device's settings file of {plugin} is not valid JSON; it was left as it is.": "本设备上 {plugin} 的设置文件不是有效的 JSON；已保持原样。",
   "Not shared from {plugin}: {keys} look like a device path or a secret.": "{plugin} 的 {keys} 看起来是本机路径或密钥，未共享。",
+  "{plugin} did not respond; your settings are safe and the other plugins can still update. Restart Obsidian to try again.": "{plugin} 没有响应，设置已保留，其他插件仍可更新。请重启 Obsidian 再试。",
   "Could not reload {plugin}: {error}": "无法重新加载 {plugin}：{error}",
   "Reloading {plugins} when you pause.": "将在你停下操作时重新加载 {plugins}。",
   "Updated {plugins} load at the next pause or when Obsidian restarts.": "{plugins} 的更新将在你下次停下操作或重启 Obsidian 时加载。",
@@ -50,5 +60,6 @@ module.exports = {
   "No account is known for this device (Orbit Identity gave none, and Git's e-mail is not a GitHub noreply address). The team settings apply; your changes to the team's files stay on this device, uncommitted.":
     "无法确定本设备的账号（Orbit Identity 没有给出账号，Git 的邮箱也不是 GitHub noreply 地址）。团队设置照常应用；你对团队文件的修改只保留在本设备，不会提交。",
   "{plugin} could not load its update; its previous build runs until the next update arrives.": "{plugin} 的更新无法加载；在下一次更新到来之前，继续运行上一个版本。",
+  "Orbit Sync goes back to an earlier build once these files of the team are on this device: {paths}. Another program may have them open; close them there. Your files are safe.": "等团队的这些文件到达这台设备后，Orbit Sync 才会换回之前的构建版本：{paths}。它们可能正被其他程序打开，请在那里关闭。你的文件不受影响。",
   "Another device keeps rewriting Orbit Sync's block in .gitignore; update Orbit Sync on every maintainer device.": "另一台设备在反复改写 .gitignore 中 Orbit Sync 管理的部分；请在维护者的每台设备上更新 Orbit Sync。",
 };

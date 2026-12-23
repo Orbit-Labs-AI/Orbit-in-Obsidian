@@ -1,14 +1,19 @@
 "use strict";
 const { createHash } = require("node:crypto");
-const { place, deviceFile, deviceFileOf, monthFolder, ensureFolder } = require("../../../core/store-layout");
+const { place, deviceFile, deviceFileOf, monthFolder } = require("../../../core/store-layout");
 const { assertPhysicalPath } = require("../../../../orbit-core/markdown/markdown");
+const { fileText, isAbsent } = require("../../../../orbit-core/storage/absent");
+const { storeRetry } = require("../../../../orbit-core/storage/store-retry");
+const { appendLines, parseLines } = require("./device-lines");
 
 const RECORDED = Object.freeze(["title", "description", "status", "priority", "due", "labels", "project", "cycle", "parentId", "related", "blockedBy",
   "links", "note", "archived"]);
 const EVENTS = Object.freeze(["created", "changed", "removed"]);
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const KEEP_MONTHS = 24, WAITING_MAX = 1000;
 const TEXT_LIMIT = 240, TEXT_DIGEST = /^sha256:[0-9a-f]{64}$/;
 const recordedText = text => typeof text === "string" && text.length > TEXT_LIMIT && !TEXT_DIGEST.test(text) ? `sha256:${createHash("sha256").update(text).digest("hex")}` : text;
+const monthsBefore = (month, count) => { const [year, index] = month.split("-").map(Number); return new Date(Date.UTC(year, index - 1 - count, 1)).toISOString().slice(0, 7); };
 const plain = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const empty = v => v === undefined || v === null || v === "" || v === false || (Array.isArray(v) && !v.length);
 const compareIso = (a, b) => (Date.parse(a) - Date.parse(b)) || (a < b ? -1 : a > b ? 1 : 0);
@@ -21,7 +26,7 @@ function observedItem(record) {
   const item = {};
   for (const k of RECORDED) if (!empty(record.values[k])) item[k] = k === "description" ? recordedText(record.values[k]) : record.values[k];
   const p = record.source?.path;
-  if (typeof p === "string" && p) { item.path = p; if (item.note === p) delete item.note; }
+  if (typeof p === "string" && p.endsWith(".md")) { item.path = p; if (item.note === p) delete item.note; }
   return item;
 }
 function changedPair(before, after) {
@@ -36,21 +41,19 @@ function changedPair(before, after) {
 
 class HistoryStore {
   constructor(adapter, { device = () => null, logger = null } = {}) {
-    Object.assign(this, { adapter, device, logger, files: new Map(), listing: null, lock: Promise.resolve() });
+    Object.assign(this, { adapter, device, logger, files: new Map(), waiting: [], lock: Promise.resolve(), retry: storeRetry(() => this.flush().catch(() => {})) });
   }
-  invalidate() { this.listing = null; }
-  reset() { this.files.clear(); this.listing = null; }
+  reset() { this.files.clear(); }
   locked(op) { const run = this.lock.then(op); this.lock = run.catch(() => {}); return run; }
   async list() {
-    if (this.listing) return this.listing;
     const adapter = this.adapter, root = place("history"), found = [];
-    if (await adapter.exists(root)) {
+    if (!await isAbsent(adapter, root)) {
       for (const folder of (await adapter.list(root)).folders || []) {
         if (!monthFolder(folder.slice(folder.lastIndexOf("/") + 1))) continue;
         for (const f of (await adapter.list(folder)).files || []) if (deviceFileOf("history", f)) found.push(f);
       }
     }
-    return (this.listing = found.sort());
+    return found.sort();
   }
   async readFile(p) {
     let stat = null;
@@ -58,35 +61,49 @@ class HistoryStore {
     const stamp = stat ? `${stat.size}:${stat.mtime}` : null, cached = this.files.get(p);
     if (cached && stamp && cached.stamp === stamp) return cached.lines;
     assertPhysicalPath(this.adapter.getBasePath?.(), p);
-    const text = await this.adapter.read(p).catch(() => "");
-    const lines = [];
-    for (const row of text.split("\n")) {
-      if (!row.trim()) continue;
-      try { const v = JSON.parse(row); if (validLine(v)) lines.push(v); } catch {}
+    let text;
+    try { text = await fileText(this.adapter, p); }
+    catch (error) {
+      this.logger?.warn?.("history.read-failed", { error: error?.code || error?.name });
+      return cached?.lines || [];
     }
+    if (text === null) { this.files.delete(p); return []; }
+    const { lines } = parseLines(text, validLine);
     this.files.set(p, { stamp, lines });
     return lines;
   }
   append(lines) {
+    this.waiting = [...this.waiting, ...lines.filter(validLine)].slice(-WAITING_MAX);
+    return this.flush();
+  }
+  flush() {
     return this.locked(async () => {
-      const device = this.device?.();
-      if (!device) return;
-      const byFile = new Map();
-      for (const l of lines) {
-        if (!validLine(l)) continue;
-        const p = deviceFile("history", device, l.at);
-        if (!byFile.has(p)) byFile.set(p, []);
-        byFile.get(p).push(l);
+      const device = this.device?.(), byFile = new Map();
+      if (!device) { this.waiting = []; return; }
+      for (const line of this.waiting) {
+        const p = deviceFile("history", device, line.at);
+        byFile.set(p, [...(byFile.get(p) || []), line]);
       }
-      for (const [p, group] of byFile) {
-        const text = group.map(l => `${JSON.stringify(l)}\n`).join("");
-        assertPhysicalPath(this.adapter.getBasePath?.(), p);
-        await ensureFolder({ adapter: this.adapter }, p.slice(0, p.lastIndexOf("/")));
-        if (!await this.adapter.exists(p)) await this.adapter.write(p, text);
-        else if (typeof this.adapter.append === "function") await this.adapter.append(p, text);
-        else await this.adapter.write(p, `${await this.adapter.read(p)}${text}`);
-        this.files.delete(p);
-        if (this.listing && !this.listing.includes(p)) this.listing = [...this.listing, p].sort();
+      try {
+        for (const [p, group] of byFile) {
+          assertPhysicalPath(this.adapter.getBasePath?.(), p);
+          await appendLines({ adapter: this.adapter }, p, group.map(line => `${JSON.stringify(line)}\n`).join(""));
+          this.waiting = this.waiting.filter(line => !group.includes(line));
+          this.files.delete(p);
+        }
+        this.retry.reset();
+      } catch (error) { this.retry.schedule(); throw error; }
+    });
+  }
+  prune() {
+    return this.locked(async () => {
+      const device = this.device?.(), files = (await this.list()).map(path => ({ path, ...deviceFileOf("history", path) }));
+      const now = new Date().toISOString().slice(0, 7), [former, newest] = [...new Set(files.map(file => file.month))].filter(month => month <= now).slice(-2);
+      if (!device || !newest || former !== monthsBefore(newest, 1)) return;
+      const oldest = monthsBefore(newest, KEEP_MONTHS);
+      for (const file of files) if (file.device === device && file.month < oldest) {
+        await this.adapter.remove(file.path);
+        this.files.delete(file.path);
       }
     });
   }
@@ -104,9 +121,9 @@ class HistoryStore {
         }
         if (out.length >= limit) break;
       }
-      return out.sort((a, b) => compareIso(b.at, a.at)).slice(0, limit);
+      return out.reverse().sort((a, b) => compareIso(b.at, a.at)).slice(0, limit);
     });
   }
-  dispose() { this.reset(); return Promise.resolve(); }
+  dispose() { this.retry.reset(); this.reset(); return this.lock; }
 }
 module.exports = { HistoryStore, RECORDED, EVENTS, observedItem, changedPair, stable, recordedText, validLine };

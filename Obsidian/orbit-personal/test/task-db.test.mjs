@@ -48,7 +48,7 @@ describe("Personal structured Task DB, migration, reviews and bug regressions", 
     assert.ok(created.source.path.startsWith(`${place("tasksDb")}/`));
     assert.equal(ws.hasAny(), true);
 
-    await assert.rejects(() => ws.createTask({ title: "Bad due", due: "not-a-date" }), /due/);
+    await assert.rejects(() => ws.createTask({ title: "Bad due", due: "not-a-date" }), /due date|截止日期/);
 
     const updated = await ws.updateTask(UUID2, { status: "done" }, { expectedHeads: created.heads });
     assert.equal(updated.values.status, "done");

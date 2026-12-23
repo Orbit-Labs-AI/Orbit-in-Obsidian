@@ -1,7 +1,8 @@
 'use strict';
 
-const { FileSystemAdapter, FuzzySuggestModal, TFile, TFolder, debounce, normalizePath } = require('obsidian');
-const { ADAPTER_METHODS, AGENT, CORE_VIEW, EXPLORER_METHODS, GIT_PLUGIN, YIELD_MS, yieldToFrame } = require('./constants');
+const { FileSystemAdapter, FuzzySuggestModal, Notice, TFile, TFolder, debounce, normalizePath } = require('obsidian');
+const { t: translate } = require('../runtime/i18n');
+const { ADAPTER_METHODS, AGENT, CORE_VIEW, EXPLORER_METHODS, GIT_PLUGIN, VAULT_RULES_FILE, YIELD_MS, yieldToFrame } = require('./constants');
 const { parentOf, revealHidden } = require('./hidden');
 const { errorInfo, isHiddenPath, nowMs } = require('./settings-core');
 const { isRoot } = require('./classifier');
@@ -237,6 +238,30 @@ function patchExplorerPrototype(p, proto) {
       });
       return o.call(this, f, nl);
     },
+    handlePaste: (o) => async function (event) {
+      const raw = p.splitActive && event.clipboardData?.getData?.('obsidian/files');
+      if (!raw) return o.call(this, event);
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      try {
+        const paths = await p.pasteItems(this, JSON.parse(raw));
+        if (!paths?.length) return;
+        for (const item of this.itemsBeingCut ?? []) item.selfEl?.removeClass?.('is-cut');
+        this.itemsBeingCut = [];
+        const rows = paths.map((path) => this.fileItems?.[path]).filter(Boolean);
+        this.tree.clearSelectedDoms?.();
+        for (const row of rows) this.tree.selectItem?.(row);
+        if (rows.length) {
+          this.tree.setFocusedItem?.(rows[0], true);
+          this.revealInFolder(rows[0].file);
+        }
+      } catch (err) {
+        if (!p._blockedWrite(err)) {
+          p.fail('paste.failed', 'could not finish pasting', err, undefined, 'warn');
+          new Notice(translate('Could not finish pasting. Your original files are safe.'));
+        }
+      }
+    },
     startRenameFile: (o) => function (f, ...r) {
       const ref = p.splitActive && f ? p.mayChange('rename', f) : null;
       if (ref) {
@@ -261,21 +286,21 @@ function patchExplorerPrototype(p, proto) {
       }
       return o.apply(this, a);
     },
-    createAbstractFile: (o) => function (k, par, ...r) {
+    createAbstractFile: (o) => async function (k, par, ...r) {
       if (k !== 'folder' && k !== 'file') return o.call(this, k, par, ...r);
       const s = p.splitActive ? p.viewSection(this) : null;
+      if (s) {
+        if (p.headerClick === this || !par || isRoot(par)) par = guarded(p, 'createAbstractFile', () => p.targetFolder(p.paneOf(this), { picked: true }), par);
+        else guarded(p, 'createAbstractFile', () => p.setTarget(this, par));
+      }
+      await p.whenReady();
       const make = (f) => {
         const ref = p.createRefusal(k, f, s);
-        if (ref) {
-          p.noticeRefusal(ref);
-          return Promise.resolve();
-        }
-        return o.call(this, k, f, ...r);
+        if (ref) return p.noticeRefusal(ref);
+        p.creatingView = s ? this : null;
+        try { return o.call(this, k, f, ...r); } finally { p.creatingView = null; }
       };
-      if (!s) return make(par);
-      if (p.headerClick === this || !par || isRoot(par)) par = guarded(p, 'createAbstractFile', () => p.targetFolder(p.paneOf(this), { picked: true }), par);
-      else guarded(p, 'createAbstractFile', () => p.setTarget(this, par));
-      return par ? make(par) : (p.choosePaneFolder(this, k, make), Promise.resolve());
+      return s && !par ? p.choosePaneFolder(this, k, make) : make(par);
     },
   };
   for (const [m, fn] of Object.entries(hooks)) if (typeof proto[m] === 'function') p.register(wrapMethod(proto, m, fn));
@@ -311,7 +336,7 @@ function patchCoreRevealCommand(p) {
   });
 }
 
-function watchFileManagerCreation(p) {
+function watchFileManagerCreation(p, guard) {
   const fm = p.app?.fileManager;
   if (!fm) return;
   const picked = (h, pane) => (pane ? guarded(p, h, () => p.targetFolder(pane, { picked: true }), null) : null);
@@ -321,24 +346,59 @@ function watchFileManagerCreation(p) {
     }));
   }
   const watch = (m, kindOf) => typeof fm[m] === 'function' && p.register(wrapMethod(fm, m, (o) => async function (par, ...r) {
+    const asking = p.creatingView;
     const { pane, v, s } = guarded(p, m, () => {
-      const act = p.activePane();
-      const pv = act ? p.paneView(act) : null;
+      const act = asking ? p.paneOf(asking) : p.activePane();
+      const pv = asking ?? (act ? p.paneView(act) : null);
       return { pane: act, v: pv, s: pv ? p.viewSection(pv) : null };
     }, {});
-    const chosen = par == null && Boolean(pane);
-    const f = p.allowedParent(par ?? picked(m, pane));
-    const ref = p.createRefusal(kindOf(r), f, s);
+    const named = m === 'createNewFile' && typeof r[0] === 'string' && /[/\\]/.test(r[0]);
+    const chosen = !named && Boolean(pane) && (par == null || Boolean(asking));
+    const wanted = named ? par : par ?? picked(m, pane);
+    await p.whenReady();
+    const f = named ? wanted : p.allowedParent(wanted);
+    const base = f && !isRoot(f) ? `${f.path}/` : '';
+    const ref = named ? guard.refusalIn(parentOf(base + normalizePath(r[0].trim()))) : p.createRefusal(kindOf(r), f, chosen ? s : null);
     if (ref) {
       p.noticeRefusal(ref);
       throw new Error(p.refusalText(ref));
     }
-    const item = await o.call(this, f, ...r);
+    const item = await guard.creating(() => o.call(this, f, ...r));
     if (item instanceof TFile || item instanceof TFolder) guarded(p, m, () => p.claimCreated(item, chosen ? v : null, chosen ? s : null));
     return item;
   }));
   watch('createNewFile', ([n, e]) => String(e || (String(n ?? '').includes('.') ? String(n).split('.').pop() : '') || 'md').toLowerCase());
   watch('createNewFolder', () => 'folder');
+}
+
+async function processVaultRules(adapter, change, check) {
+  const path = VAULT_RULES_FILE;
+  const exists = await adapter.exists(path);
+  check(exists);
+  const base = adapter.getBasePath?.();
+  if (!base) {
+    if (!exists) await adapter.append(path, '');
+    return adapter.process(path, (text) => change(!exists && !text ? null : text));
+  }
+  const { assertPhysicalPath, atomicWriteFile } = require('../storage/vault-paths');
+  const allowHiddenRoots = [path];
+  const fs = require('node:fs');
+  const read = async () => {
+    assertPhysicalPath(base, path, { allowHiddenRoots });
+    try { return await fs.promises.readFile(adapter.getFullPath(path), 'utf8'); }
+    catch (err) { if (err.code === 'ENOENT' && fs.existsSync(base)) return null; throw err; }
+  };
+  await adapter.queue(async () => {
+    const before = await read();
+    const after = change(before);
+    if (before === after) return;
+    const current = async () => {
+      if (await read() !== before) throw new Error('The vault rules changed on disk. Reload before saving.');
+      check();
+      return true;
+    };
+    await atomicWriteFile(adapter, path, after, { allowHiddenRoots, current });
+  });
 }
 
 async function moveVaultItem(app, item, to, { preserveLinks = true } = {}) {
@@ -348,21 +408,33 @@ async function moveVaultItem(app, item, to, { preserveLinks = true } = {}) {
   throw new Error('No vault rename method is available.');
 }
 
-async function removeEmptyFolderOnDisk(app, f, p) {
+async function removeEmptyFolderOnDisk(app, f, p, check) {
   const a = app.vault.adapter;
+  let refused = null;
+  const allow = () => {
+    try { check(); } catch (e) {
+      refused = e;
+      throw e;
+    }
+  };
   try {
     const l = await a.list(p);
     if (l.files.length || l.folders.length) return false;
     if (typeof a.fsPromises?.rmdir === 'function' && typeof a.getFullPath === 'function' && typeof a.queue === 'function' && typeof a.reconcileInternalFile === 'function') {
-      await a.queue(async () => {
+      return await a.queue(async () => {
+        allow();
+        if (f.children.length) return false;
         await a.fsPromises.rmdir(a.getFullPath(p));
         await a.reconcileInternalFile(p);
+        return true;
       });
-    } else {
-      await app.vault.delete(f, true);
     }
+    allow();
+    if (f.children.length) return false;
+    await app.vault.delete(f, true);
     return true;
   } catch (e) {
+    if (refused) throw refused;
     if (e?.code !== 'ENOTEMPTY' && e?.code !== 'EEXIST') console.error('Orbit Split View: could not remove', p, e);
     return false;
   }
@@ -480,7 +552,7 @@ const watchPluginEnable = (app, cb) => (
 
 module.exports = {
   wrapMethod, folderPicker, adapterSupported, installHiddenAdapter, reconcileHiddenOnAdapter, restoreHiddenOnUnload,
-  hasExplorerHooks, patchExplorerPrototype, patchCoreRevealCommand, watchFileManagerCreation, moveVaultItem,
+  hasExplorerHooks, patchExplorerPrototype, patchCoreRevealCommand, watchFileManagerCreation, moveVaultItem, processVaultRules,
   removeEmptyFolderOnDisk, watchTreeSearch, expandAllNonBlocking, iconicApi, attachIconicPlugin, paintIconicView,
   observeIconicView, nudgeGitPlugin, watchPluginEnable,
 };

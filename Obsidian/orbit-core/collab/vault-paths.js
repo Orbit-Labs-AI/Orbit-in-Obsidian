@@ -11,7 +11,7 @@ const AGENT_FOLDERS = Object.freeze({
 });
 
 const TEAM_CONFIG = "obsidian";
-const ROOT_FOLDERS_NEVER_MAPPED = Object.freeze([...AGENT_FOLDERS.archive, "私有"]);
+const PRIVATE_FOLDER = "私有", ROOT_FOLDERS_NEVER_MAPPED = Object.freeze([...AGENT_FOLDERS.archive, PRIVATE_FOLDER]);
 const lower = v => String(v).toLowerCase();
 
 function resolveTop(rootNamesList, key) {
@@ -32,6 +32,16 @@ function rootNames(app) {
 }
 
 const teamConfigPath = (rootNamesList, file) => `${resolveTop(rootNamesList, "tools")}/${TEAM_CONFIG}/${file}`;
+
+function managedVaultMarkers(app) {
+  const names = rootNames(app);
+  const roots = key => [...new Set([...AGENT_FOLDERS[key], ...names.filter(n => agentFolderOf(n) === key)])];
+  return [
+    ...roots("tools").flatMap(root => ["access", "sync", "protection"].map(name => `${root}/${TEAM_CONFIG}/${name}.json`)),
+    ...roots("store").flatMap(root => [`${root}/store.json`, `${root}/team/team.json`]),
+    "Agent/collaboration/team.json",
+  ];
+}
 
 const AGENT_KEYS = new Map();
 for (const [key, names] of Object.entries(AGENT_FOLDERS)) {
@@ -62,6 +72,6 @@ function spellAs(path, rootNamesList) {
 }
 
 module.exports = {
-  AGENT_FOLDERS, TEAM_CONFIG, ROOT_FOLDERS_NEVER_MAPPED, isNeverMappedPath,
-  resolveTop, rootNames, teamConfigPath, agentFolderOf, within, spellAs,
+  AGENT_FOLDERS, PRIVATE_FOLDER, TEAM_CONFIG, ROOT_FOLDERS_NEVER_MAPPED, isNeverMappedPath,
+  resolveTop, rootNames, teamConfigPath, managedVaultMarkers, agentFolderOf, within, spellAs,
 };

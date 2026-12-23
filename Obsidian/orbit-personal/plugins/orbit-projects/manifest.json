@@ -1,7 +1,7 @@
 {
   "id": "orbit-projects",
   "name": "Orbit Projects",
-  "version": "0.0.11",
+  "version": "0.0.12",
   "minAppVersion": "1.5.0",
   "description": "Connect vault folders to GitHub repositories for pull requests, issues, publishing, and personal board tasks. Part of Orbit in Obsidian Personal.",
   "author": "Orbit Labs",

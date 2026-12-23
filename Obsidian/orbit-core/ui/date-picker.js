@@ -2,6 +2,7 @@
 const { Platform } = require("obsidian");
 const { t, language } = require("../runtime/i18n");
 const kit = require("./ui-kit");
+const { composingKey } = require("./composition");
 const { uiState } = require("./state");
 const { DAY_MS, dayKey: iso, today, exactDate, parseDay: fromIso, addDays, monthStart, daysInMonth: daysIn, addMonths, mondayIndex: weekday, cachedDtf, cachedRtf } = require("./dates");
 let dateStyles = false;
@@ -103,8 +104,8 @@ function parseDate(input, base = today()) {
 }
 
 class DatePicker {
-  constructor(anchor, { value, onPick, onClear, owner }) {
-    Object.assign(this, { anchor, value, onPick, onClear, owner, doc: anchor.ownerDocument, typed: null, handle: null, days: new Map(), shownMonth: "" });
+  constructor(anchor, { value, onPick, onClear, owner, reference }) {
+    Object.assign(this, { anchor, value, onPick, onClear, owner, reference, doc: anchor.ownerDocument, typed: null, handle: null, days: new Map(), shownMonth: "" });
     this.active = fromIso(value) || today();
     this.view = monthStart(this.active);
   }
@@ -112,7 +113,7 @@ class DatePicker {
   open() {
     const { floating } = require("./floating");
     this.handle = floating(this.anchor, panel => this.build(panel), {
-      kind: "dialog", label: t("Choose a date"), className: "orbit-ui-date-picker", offset: 6, owner: this.owner,
+      kind: "dialog", label: t("Choose a date"), className: "orbit-ui-date-picker", offset: 6, owner: this.owner, reference: this.reference,
       initialFocus: () => (Platform?.isMobile ? this.days.get(iso(this.active)) || null : this.input),
       onClose: reason => {
         if (reason !== "outside" || !this.input || !this.usable()) return;
@@ -144,7 +145,7 @@ class DatePicker {
     this.renderMonth();
     input.addEventListener("input", () => this.onType());
     input.addEventListener("keydown", e => {
-      if (e.isComposing || e.keyCode === 229) return;
+      if (composingKey(e)) return;
       if (e.key === "Enter") { e.preventDefault(); const p = parseDate(input.value); if (p?.value) this.pick(p.value); else if (!p) this.close(); }
       else if (e.key === "ArrowDown") { e.preventDefault(); this.days.get(iso(this.active))?.focus(); }
     });
@@ -267,9 +268,9 @@ class DatePicker {
   }
 }
 
-function openDatePicker(anchor, { value = "", onPick, onClear, owner } = {}) {
+function openDatePicker(anchor, { value = "", onPick, onClear, owner, reference = null } = {}) {
   ensureKitStyles(anchor, "dates");
-  const picker = new DatePicker(anchor, { value: fromIso(value) ? value : "", onPick, onClear, owner });
+  const picker = new DatePicker(anchor, { value: fromIso(value) ? value : "", onPick, onClear, owner, reference });
   picker.open();
   return () => picker.close();
 }

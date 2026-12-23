@@ -2,7 +2,9 @@
 
 const { t } = require("../runtime/i18n");
 const { nextFrame, reportUncaught } = require("../runtime/frame");
+const { composingKey } = require("../ui/composition");
 const { normalized } = require("../collab/comment-anchor");
+const { wordingOf } = require("./edition");
 const { extentOf, parseStructure } = require("../collab/structure");
 const { safe, node } = require("./comment-panel");
 
@@ -159,7 +161,7 @@ class StructureMode {
     const snap = this.reading ? plugin.sourceSnapshots?.get(this.path) : null;
     const raw = this.reading ? snap?.text : view.editor?.getValue?.();
     if (typeof raw !== "string" || (this.reading && snap.file !== this.file)) {
-      throw new Error(t("Comments are not available for this note: it is outside the shared workspace."));
+      throw new Error(t(wordingOf("outside")));
     }
     this.scroller = this.reading ? plugin.scrollerOf?.(view) || null : view.editor?.cm?.scrollDOM || null;
     if (!this.scroller) throw new Error(t("Open a Markdown note first."));
@@ -198,6 +200,11 @@ class StructureMode {
     if (this.reading && this.win.MutationObserver) {
       this.mutations = new this.win.MutationObserver(() => this.guard("sections", () => this.schedule()));
       this.mutations.observe(this.scroller.querySelector(".markdown-preview-sizer") || this.scroller, { childList: true });
+    }
+    if (this.reading) {
+      const looks = plugin.readingRefresh ||= new Set(), look = () => this.guard("text", () => this.schedule());
+      looks.add(look);
+      this.listeners.push(() => looks.delete(look));
     }
     for (const n of ["layout-change", "file-open"]) {
       const ref = plugin.app.workspace.on(n, () => this.guard(n, () => this.check()));
@@ -241,11 +248,7 @@ class StructureMode {
     return stepBlock(this.parsed, null, 1);
   }
 
-  sections() {
-    return [...(this.plugin.readingSections?.get(this.path) || [])]
-      .filter(e => e.el?.isConnected && this.scroller.contains(e.el))
-      .sort((a, b) => a.info.lineStart - b.info.lineStart);
-  }
+  sections() { return this.plugin.renderedSections(this.path, this.scroller, this.snapshot); }
 
   check() {
     if (!this.alive) return;
@@ -533,7 +536,7 @@ class StructureMode {
   }
 
   key(e) {
-    if (!this.alive || e.isComposing) return;
+    if (!this.alive || composingKey(e)) return;
     const act = this.doc.activeElement, mine = act === this.sink, onBtn = Boolean(act?.closest?.(".orbit-comment-selection"));
     if (e.key === "Escape" && !this.composing && (mine || onBtn)) { e.preventDefault(); e.stopPropagation(); this.exit(); return; }
     if (!mine || this.composing) return;

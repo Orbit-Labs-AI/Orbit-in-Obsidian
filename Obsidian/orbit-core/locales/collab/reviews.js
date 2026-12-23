@@ -1,11 +1,15 @@
 "use strict";
 
 module.exports = Object.assign({}, require("./common"), require("../shared/loading"), require("../shared/reviews"), {
+  "The review could not be verified. Try again when Orbit Identity is ready.": "暂时无法核实审阅状态，请等 Orbit 身份就绪后再试。",
+  "Orbit cannot tell whether this is still the page that was approved, because its history says that it was deleted. Request the review again.": "历史记录显示这一页被删除过，Orbit 无法确定它还是不是当时通过的那一页。请重新申请审阅。",
+  "Ask {owners} or one of this page's reviewers to request a review; the page was not changed.": "请联系 {owners} 或本页审阅人申请审阅，页面未改动。",
+  "Only reviewers and people who can edit this page can request a review; the page was not changed.": "只有审阅人和有编辑权限的成员可以申请审阅，页面未改动。",
+  "Your review was recorded. Orbit will retry updating the banner without replacing your edits.": "审阅意见已记录。Orbit 会重试更新提示，不会覆盖你的修改。",
   "Revised · awaiting re-review": "已修改·待复审",
   "Mark revised": "已修改",
   "Reopen review": "重新审阅",
   "Round {n}": "第 {n} 轮",
-  "Now {state}. The page banner is updated.": "已改为“{state}”，页面横幅已同步。",
   "Reviewers": "审阅人",
   "Page review": "审阅",
   "Review trajectory": "审阅轨迹",
@@ -16,7 +20,7 @@ module.exports = Object.assign({}, require("./common"), require("../shared/loadi
   "Reopen the review before changing an approved page.": "已通过的页面要先重新审阅，才能改变状态。",
   "Only the page's reviewers can approve, request changes or reopen it.": "只有页面的审阅人可以通过、要求修改或重新审阅。",
   "You cannot edit this page.": "你没有这个页面的编辑权限。",
-  "The review decision has conflicts. Resolve them in the decision first.": "审阅决策存在冲突。请先在决策中解决。",
+  "Two devices changed other fields of this page's review decision at the same time. @{owner} or a maintainer can settle them in the decision; your step was not recorded.": "这个页面的审阅决策有其他字段在两台设备上被同时改动。请 @{owner} 或维护者在决策中选定；你的这一步没有记录。",
   "No review history yet. Commits, votes and comments on this page appear here.": "还没有审阅记录。这个页面的提交、投票和评论会显示在这里。",
   "Commit": "提交",
   "Agent commit": "Agent 提交",

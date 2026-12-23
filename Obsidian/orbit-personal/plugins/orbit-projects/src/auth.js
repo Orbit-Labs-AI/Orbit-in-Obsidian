@@ -6,61 +6,61 @@ const isSafeHost = host => typeof host === "string" && SAFE_HOST.test(host) && !
 const safeEnv = () => ({
   ...process.env,
   GIT_TERMINAL_PROMPT: "0",
+  GCM_INTERACTIVE: "never",
+  GIT_ASKPASS: "",
+  SSH_ASKPASS: "",
   GH_PROMPT_DISABLED: "1",
+  NO_COLOR: "1",
 });
+const isToken = value => /^\S{1,1024}$/.test(value);
+const isMissing = error => error?.code === "ENOENT";
+function programsOf(name) {
+  const { HOME, LOCALAPPDATA } = process.env;
+  const usual = process.platform !== "win32"
+    ? [HOME && `${HOME}/.local/bin/${name}`, `/opt/homebrew/bin/${name}`, `/usr/local/bin/${name}`, `/usr/bin/${name}`]
+    : name === "gh"
+      ? ["C:\\Program Files\\GitHub CLI\\gh.exe", LOCALAPPDATA && `${LOCALAPPDATA}\\Programs\\GitHub CLI\\gh.exe`]
+      : ["C:\\Program Files\\Git\\cmd\\git.exe"];
+  return [name, ...usual.filter(Boolean)];
+}
+async function firstAnswer(name, ask) {
+  for (const program of programsOf(name)) {
+    const { token = "", missing = false } = await ask(program);
+    if (!missing) return isToken(token) ? token : "";
+  }
+  return "";
+}
 function runGhToken(host = "github.com", execImpl = execFile) {
   if (!isSafeHost(host)) return Promise.resolve("");
-  const cleanHost = host.toLowerCase();
-  return new Promise(resolve => {
+  return firstAnswer("gh", program => new Promise(resolve => {
     try {
-      execImpl(
-        "gh",
-        ["auth", "token", "--hostname", cleanHost],
-        { env: safeEnv(), timeout: 5000, windowsHide: true },
-        (err, out) => resolve(!err ? String(out || "").trim() : ""),
-      );
-    } catch {
-      resolve("");
-    }
-  });
+      execImpl(program, ["auth", "token", "--hostname", host.toLowerCase()], { env: safeEnv(), timeout: 5000, windowsHide: true },
+        (err, out) => resolve(err ? { missing: isMissing(err) } : { token: String(out || "").trim() }));
+    } catch (error) { resolve({ missing: isMissing(error) }); }
+  }));
 }
 function runGitCredential(host = "github.com", spawnImpl = spawn) {
   if (!isSafeHost(host)) return Promise.resolve("");
-  const cleanHost = host.toLowerCase();
-  return new Promise(resolve => {
+  return firstAnswer("git", program => new Promise(resolve => {
+    let timer = null;
+    const done = answer => {
+      clearTimeout(timer);
+      resolve(answer);
+    };
     try {
-      const child = spawnImpl(
-        "git",
-        ["credential", "fill"],
-        { env: safeEnv(), stdio: ["pipe", "pipe", "ignore"], windowsHide: true },
-      );
+      const child = spawnImpl(program, ["credential", "fill"], { env: safeEnv(), stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
       let out = "";
-      let settled = false;
-      const done = v => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        resolve(v);
-      };
-      const timer = setTimeout(() => {
-        try {
-          child.kill();
-        } catch {}
-        done("");
+      timer = setTimeout(() => {
+        try { child.kill(); } catch {}
+        done({});
       }, 5000);
-      child.stdout?.on("data", d => {
-        out += String(d);
-      });
-      child.on("error", () => done(""));
-      child.on("close", code => {
-        done(code === 0 ? (/^password=(.+)$/m.exec(out)?.[1]?.trim() || "") : "");
-      });
+      child.stdout?.on("data", chunk => { out += String(chunk); });
+      child.on("error", error => done({ missing: isMissing(error) }));
+      child.on("close", code => done({ token: code === 0 ? /^password=(.+)$/m.exec(out)?.[1]?.trim() : "" }));
       child.stdin?.on?.("error", () => {});
-      child.stdin?.end?.(`protocol=https\nhost=${cleanHost}\n\n`);
-    } catch {
-      resolve("");
-    }
-  });
+      child.stdin?.end?.(`protocol=https\nhost=${host.toLowerCase()}\n\n`);
+    } catch (error) { done({ missing: isMissing(error) }); }
+  }));
 }
 async function readSecretToken(app) {
   try {

@@ -11,10 +11,10 @@ function rebuild(plugin) {
 async function rebuildNow(plugin) {
   const span = plugin.logger?.span?.("maintenance.rebuild"), rebuilt = ["path-checks"];
   forgetPhysicalPaths();
-  if (typeof plugin.workspaceService?.historyStore?.reset === "function") {
-    plugin.workspaceService.historyStore.reset();
+  if (typeof plugin.workspaceService?.forget === "function") {
+    plugin.workspaceService.forget();
     rebuilt.push("history-cache");
-    }
+  }
   plugin.reviewService?.rebuildIndex?.();
   if (typeof plugin.choiceService?.reload === "function") { await plugin.choiceService.reload(); rebuilt.push("choices"); }
   if (typeof plugin.lifecycleService?.scanAttachments === "function") {
