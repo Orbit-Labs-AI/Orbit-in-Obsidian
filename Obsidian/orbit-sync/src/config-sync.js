@@ -275,6 +275,10 @@ class ConfigSync {
   deviceTrusted() { return !!this.login && this.trustedMaintainers().includes(String(this.login).toLowerCase()); }
   signedOnly(p) { return Boolean(policy.classify(p, this.configDir)) || this.isTrustAuthorityPath(p, SIGNED_TEAM_FILES); }
   signersFile(p) { return this.deviceTrusted() && this.isTrustAuthorityPath(p, SIGNERS_NAMES); }
+  async foreignSigners(p, ours, theirs) {
+    const signers = this.signersFile(p) ? await this.deviceSigners() : null;
+    return Boolean(signers?.active) && (signers.compromised || !await trust.allSigned(this.git, p, `${ours}..${theirs}`, signers, this.members()));
+  }
   async signingRequired() {
     if (!this.git || !this.deviceTrusted()) return false;
     try {

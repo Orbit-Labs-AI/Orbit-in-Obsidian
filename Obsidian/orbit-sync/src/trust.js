@@ -745,6 +745,13 @@ async function checkCommitsTrust(git, p, maintainers, members, commits, signers,
   return settle({ trusted: true, login: match[0].login, sha: match[0].sha }, looseRaw);
 }
 
+async function allSigned(git, p, range, signers, members) {
+  const commits = parseLog(await git.text(["log", "--full-history", FMT, range, "--", p], { ok: [0] }), members), merges = await mergeCommitsAuthored(git, p, commits.filter(c => c.parents.length > 1));
+  const written = new Map(commits.filter(c => c.parents.length < 2 || merges.has(c.sha)).map(c => [c.sha, c]));
+  const ok = await verifySignaturesBatch(git, [...written.keys()], signers, null, sha => written.get(sha) || null);
+  return [...written.keys()].every(sha => ok.get(sha) === true);
+}
+
 async function signedSinceExempt(git, signers, ctx, opts = {}) {
   if (!signers?.active || signers.compromised || !signers.roots?.length) return null;
   const hs = await resolveHeadState(git, ctx), g = hs ? await loadHistoryGraph(git, hs, trustPrefixes(opts)) : null;
@@ -921,7 +928,7 @@ async function listHeadPathsUnder(git, prefix, ctx = null) {
 }
 
 module.exports = {
-  authorship, authorityOf, loadSigners, verifyCommitSignature, signedSinceExempt, normalizePin, pinKeyOf,
+  authorship, authorityOf, loadSigners, verifyCommitSignature, allSigned, signedSinceExempt, normalizePin, pinKeyOf,
   normalizeFingerprint, signerFingerprints, principalBinds, signaturePrincipals, mergeCommitsAuthored, parseLog,
   maintainerChain, maintainerAuthority, loadManifests, headFacts, textAtCommit, newestUsable,
   MANIFEST_FILES, addManifest, assetMismatch, manifestFactsOf, assetOf, judgeArtifact, digestOf, listHeadPathsUnder, trustPrefixes, sha256,

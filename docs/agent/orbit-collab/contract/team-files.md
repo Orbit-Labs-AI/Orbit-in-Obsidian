@@ -66,6 +66,7 @@ These files stay on the device:
 2. Any other signature counts as none, also the one that GitHub gives to a commit made on its web pages. An unsigned change in a maintainer's name has no effect, but no device takes it back for the team. The notice says that the signature is missing.
 3. Each device pins the version of `allowed_signers` that it trusts. A later version counts there only if it follows the pinned one and a key of the version in force has signed it; then the pin moves on. A key that was removed signs nothing more.
 4. What maintainers committed before the first pinned version needs no signature.
+5. When a maintainer and the team changed `allowed_signers` at the same time, the maintainer's device joins the two only if every change on the other side is signed with a key that its own version lists. Otherwise its own version stays, and a [conflict record](sync.md#conflict-records) holds the other one, so a foreign key is never admitted by a merge that the device signs by itself.
 
 | `how` | The pin comes from |
 | --- | --- |
@@ -75,7 +76,7 @@ These files stay on the device:
 | `confirmed` | A version that the member chose |
 | `advanced` | A signed change of the version pinned before |
 
-5. If a device cannot choose, no maintainer's change after the start of the signatures counts there until the member confirms a key; notes go on syncing. This is so when unrelated first versions stand side by side (`ambiguous`), when no version lists the pinned key (`unmatched`), and when the pinned version or the pin itself cannot be read (`missing`).
+6. If a device cannot choose, no maintainer's change after the start of the signatures counts there until the member confirms a key; notes go on syncing. This is so when unrelated first versions stand side by side (`ambiguous`), when no version lists the pinned key (`unmatched`), and when the pinned version or the pin itself cannot be read (`missing`).
 6. On a maintainer's device Orbit Sync signs its commits when the team requires it, when it cannot find out, or when `commit.gpgsign` is set. If Git cannot sign, changes of team files stay on the device and notes go out. `allowed_signers` itself goes out only with a signature.
 
 ## Shared settings
