@@ -5,7 +5,7 @@ const { randomUUID } = require("node:crypto");
 const { flushFile } = require("../../orbit-core/storage/vault-paths");
 const { blobOid, ensureWrite, lfBytes, pathKey } = require("./git");
 const { FoldersOnTheWay } = require("./folders-on-the-way");
-const { replaceFile, replaceAtOnce, place, move, sameFile, isGone, isThere, removeEmptyFolders } = require("./replace-file");
+const { replaceFile, replaceAtOnce, place, move, sameFile, isGone, isThere, isHalfCopy, removeEmptyFolders } = require("./replace-file");
 
 const FRESH = "fresh", TAKEN = "taken", SPENT = "spent", GITLINK = "160000", AGAIN_MS = 100;
 const DONE = "done", MINE = "mine", WAITS = "waits";
@@ -95,12 +95,21 @@ class VaultFiles {
     return found;
   }
 
+  async removeHalfCopies(names) {
+    for (const folder of new Set(names.map(p => nodePath.dirname(this.at(p))))) {
+      for (const { name } of await this.entriesIn(folder).catch(() => [])) if (isHalfCopy(name)) await this.fs.unlink(nodePath.join(folder, name)).catch(() => {});
+    }
+  }
+
+  async hasLeftovers() { return (await this.entriesIn(await this.scratch())).length > 0; }
+
   async returnTaken(keptIn = "") {
     const folder = await this.scratch(), at = (...parts) => nodePath.join(folder, ...parts), back = [], kept = [], left = new Set();
-    if (!(await this.entriesIn(folder)).length) return { back, kept };
+    for (const part of [FRESH, TAKEN]) for (const { name: id } of await this.entriesIn(at(part))) await this.removeHalfCopies(await this.namesUnder(at(part, id)));
     const clear = (...parts) => this.fs.rm(at(...parts), { recursive: true, force: true }).then(() => true, () => false);
     for (const { name: id } of await this.entriesIn(at(TAKEN))) {
       for (const p of await this.namesUnder(at(TAKEN, id))) {
+        if (isHalfCopy(p)) continue;
         const { file, fresh, claim, spent, discard } = await this.placesOf(id, p), target = nodePath.join(keptIn, ...p.split("/"));
         const neverLeft = this.inConfig(p) && await isThere(this.fs, file) && await isThere(this.fs, fresh);
         if (neverLeft || await isThere(this.fs, spent) || await sameFile(this.fs, fresh, file) || await sameFile(this.fs, claim, file)) { await discard().catch(() => {}); continue; }

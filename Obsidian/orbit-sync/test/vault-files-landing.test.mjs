@@ -380,6 +380,34 @@ describe("the files of a pull", () => {
     assert.deepEqual([pathsOf(mine), lent, raced.disk.text("build.js")], [["build.js"], [], "installed just now\n"]);
   });
 });
+describe("a synced folder that lies on another disk", () => {
+  const FILES = { "notes/a.md": "one\n", "notes/b.md": "two\n", "here.md": "here\n" };
+  const PULLED = [change("notes/a.md", text("one\n"), text("one by the team\n")), change("notes/b.md", text("two\n"), null), change("notes/new.md", null, text("three\n")), change("here.md", text("here\n"), text("here by the team\n"))];
+  const apart = at => {
+    const isAway = name => name.startsWith("notes/");
+    at.disk.faults.before(["link", "rename"], { times: Infinity }, ({ path, to }) => { if (isAway(path) !== isAway(to)) throw Object.assign(new Error("EXDEV: cross-device link not permitted"), { code: "EXDEV" }); });
+    return at;
+  };
+
+  it("holds no half copy once Orbit Sync has begun again, wherever Obsidian ended while files went there or back", async () => {
+    let halves = 0;
+    await everyCrash({
+      start: () => apart(vaultOf(FILES, PULLED)),
+      run: at => at.land(),
+      check: async at => {
+        const half = () => at.disk.paths().filter(name => /\.orbit-sync-/.test(name));
+        halves += half().length;
+        const { back, kept } = await at.vault.returnTaken(at.disk.at(KEPT));
+        assert.deepEqual([half(), [...back, ...kept].filter(name => !(name in FILES))], [[], []]);
+        await at.land({ cut: true });
+        await at.vault.returnTaken(at.disk.at(KEPT));
+        assert.deepEqual([at.seen(), at.left()], [{ "notes/a.md": "one by the team\n", "notes/new.md": "three\n", "here.md": "here by the team\n" }, []]);
+      },
+    });
+    assert.ok(halves > 4, `${halves} half copies`);
+  });
+});
+
 describe("a file of the member's own that makes way for the team's", () => {
   for (const path of ["team/plan.md", ".obsidian/snippets/own.css"]) {
     it(`is never lost wherever Obsidian ends: it is in its place, beside it as a copy, or kept (${path})`, async () => {

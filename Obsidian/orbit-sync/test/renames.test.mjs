@@ -35,6 +35,20 @@ for (const [what, pairs, expected] of [
   test(`the reported renames, taken in their order, tell which page each name has now: ${what}`, () => assert.deepEqual(reports(...pairs).pages(), expected));
 }
 
+for (const [what, pairs, expected] of [
+  ["the page left under a spelling that Git does not have", [["Plan.md", "Archive/plan.md"], ["Archive/plan.md", "Archive/final.md"]], { "archive/final.md": PLAN }],
+  ["the letter case changed in the same step", [[PLAN, "Plan.md"], ["Plan.md", FINAL]], { [FINAL]: PLAN }],
+  ["only the letter case changed", [[PLAN, "Plan.md"]], { "Plan.md": PLAN }],
+  ["a new page took the old name in the same step", [[PLAN, OLD], ["Untitled.md", "Plan.md"], ["Plan.md", "b.md"]], { [OLD]: PLAN, "b.md": NEW }],
+  ["Git has no such page", [["Other.md", "b.md"]], { "b.md": "Other.md" }],
+]) {
+  test(`the reported names are taken as Git spells them, however often that is asked: ${what}`, () => {
+    const { renames, pages, tracked } = reports(...pairs), lower = new Map([...tracked].map(name => [name.toLowerCase(), name]));
+    for (let time = 0; time < 2; time++) renames.spell({ tracked, lower, spellFolders: name => name.replace("Archive/", "archive/") });
+    assert.deepEqual(pages(), expected);
+  });
+}
+
 test("a report counts for the commit that carried it out and for no other, with every name in between", () => {
   const { commit, note, pages } = reports([PLAN, OLD], [DRAFT, "a.md"], ["a.md", PLAN]);
   commit("1", { added: [OLD], modified: [PLAN], deleted: [DRAFT] });

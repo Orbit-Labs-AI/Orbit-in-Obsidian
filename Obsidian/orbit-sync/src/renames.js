@@ -1,6 +1,6 @@
 "use strict";
 
-const { isObj, lsTreeNames } = require("./git");
+const { isObj, lsTreeNames, pathKey } = require("./git");
 const { isPage } = require("./known-moves");
 
 const FILE = "orbit-sync/renames.json", MAX = 5000, NEVER = "never";
@@ -65,6 +65,16 @@ class Renames {
   }
 
   open(turn = Infinity) { return this.list.filter(report => !report.commit && report.turn <= turn); }
+
+  spell({ tracked, lower, spellFolders }) {
+    const reached = new Set();
+    for (const report of this.open()) {
+      const [from, to] = [report.from, report.to].map(p => (!p || tracked.has(p) ? p : spellFolders(p)));
+      Object.assign(report, { from: tracked.has(from) || reached.has(from) ? from : lower.get(pathKey(from)) || from, to });
+      reached.delete(from);
+      reached.add(to);
+    }
+  }
 
   get isOpen() { return this.list.some(report => !report.commit); }
 

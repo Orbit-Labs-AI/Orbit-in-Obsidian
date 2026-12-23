@@ -232,7 +232,7 @@ Repair a small fault and release the next build instead: going back is one more 
 
 1. Ask everybody to close the files of the vault that are open in other programs, such as Word, and to choose **Sync now**. Wait until no sync status says **the team's version could not be saved here yet: another program has the file open, or this device cannot create it; Orbit Sync tries again by itself**. An old build may not know that such a file waits. It then sends the old file, and somebody's change is gone.
 2. Go through the 6 steps again. In step 2, install nothing: after the pull, run `git revert --no-edit <release>` and push. The old files and their checksums come back together, and the release record goes. For step 6, `<release>` is then this new commit.
-3. Where the status bar then says **Sync paused**, run **Resume sync**.
+3. Where the status bar then says **Sync paused**, run **Resume sync**. Where the sync status says **A stale Git lock stops sync**, because Obsidian was closed while the old build arrived, choose **Remove stale lock**.
 
 What people have written stays. If Orbit Sync no longer works on a computer, the old build does not reach it by itself: do step 4 there. The tag and the GitHub Release stay too; say in the notes that the build was taken back.
 
