@@ -7,6 +7,8 @@ const layout = require("../collab/store-layout.js");
 const { Journal } = require("../collab/journal.js");
 const { newId } = require("../runtime/ids.js");
 const { LEGACY_ROOT } = require("../collab/core-constants.js");
+const everyPlugin = require("../locales/collab/common.js");
+const { decision: vote, openStore } = await import("./helpers/journal-store.mjs");
 
 const ROOT = "Collaboration";
 const EVENTS = ROOT + "/log/events";
@@ -124,6 +126,36 @@ describe("journal: one bad file or record is held, never the whole store (AUD-07
     assert.deepEqual(journal.held().files, []);
     assert.deepEqual(journal.held().ignored.map((entry) => entry.path).sort(), [EVENTS + "/old", FLAGS + "/flag.txt", month + "/desktop.ini", month + "/nested", month + "/notes.txt", month + "/x (conflicted copy).json", PACKS + "/unexpected.txt"].sort());
     await stillWritable(journal, kept);
+  });
+
+  for (const [cause, damage, whatHelps] of [
+    ["a newer build changed it", event => ({ ...event, patch: { ...event.patch, mood: "from a newer build" } }), /更新这台设备上的 Orbit/],
+    ["one of its files is damaged", event => ({ ...event, patch: { ...event.patch, status: "nowhere" } }), /损坏.*维护者修复.*重建缓存并清理/],
+  ]) it("the refusal to change a held record has a text in every plugin and says what helps: " + cause, async () => {
+    const { vault, journal, kept } = await twoTasks();
+    const [path, event] = firstEvent(vault, value => value.entityId === kept);
+    vault.put(path, eventText(damage(event)));
+    await journal.refresh();
+    assert.ok(journal.heldRecord("task", kept));
+    const refusal = await journal.mutate("task", kept, { status: "done" }).then(() => null, error => error.message);
+    assert.match(everyPlugin[refusal] || "no Chinese text for: " + refusal, whatHelps);
+  });
+
+  it("a folder that is not a month between the admin receipts is ignored with a note, and every change keeps the name of the admin who made it", async () => {
+    const store = openStore({ admins: ["maint"] }), journal = await store.open(), id = store.newId();
+    await journal.mutate("decision", id, vote());
+    store.clock.shiftWallClock(1000);
+    store.login = "maint";
+    await journal.mutate("decision", id, { status: "closed", outcome: "a" });
+    const closedBy = opened => opened.get("decision", id).history.at(-1).by, copy = ROOT + "/log/admin/2026-12 2";
+    assert.equal(closedBy(journal), "maint");
+    store.disk.outside.write(copy + "/" + store.newId() + ".json", "{}");
+    await journal.refresh();
+    assert.equal(closedBy(journal), "maint");
+    assert.equal(closedBy(await store.open()), "maint", "after a restart too");
+    assert.deepEqual(journal.held().ignored.map(entry => entry.path), [copy]);
+    assert.deepEqual(journal.notices(), []);
+    store.dispose();
   });
 
   it("a record whose projection fails (a missing causal parent) is held out with the reason, writes to it are refused, every other record stays writable", async () => {

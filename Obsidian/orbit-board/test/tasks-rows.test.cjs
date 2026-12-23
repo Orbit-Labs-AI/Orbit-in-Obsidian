@@ -2,17 +2,12 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const path = require("node:path");
-const { loadLocal } = require("../../orbit-collab-core/test/load.cjs");
-const { tasksFixture } = require("./helpers/tasks-fixture.cjs");
-
-const ROWS_SOURCE = path.resolve(__dirname, "../src/rows.js");
+const { createBoardFixture, fire } = require("./helpers/board-test-env.cjs");
 
 async function rowsFixture(t) {
-  const f = await tasksFixture();
+  const f = await createBoardFixture();
   t.after(() => f.cleanup());
-  const rows = loadLocal(ROWS_SOURCE, f.host);
-  return { f, rows };
+  return { f, rows: f.rowsModule, list: f.view.contentEl.appendChild(f.doc.createElement("div")) };
 }
 
 function panelSpec(key, items, extra = {}) {
@@ -25,34 +20,19 @@ function panelSpec(key, items, extra = {}) {
 }
 
 test("A row accepts class names separated by any whitespace", async t => {
-  const { f, rows } = await rowsFixture(t);
-  const create = f.doc.createElement;
-  f.doc.createElement = tag => {
-    const node = create(tag);
-    const add = node.classList.add;
-    node.classList.add = (...names) => {
-      if (names.some(name => !name)) throw new Error("The token provided must not be empty.");
-      return add(...names);
-    };
-    return node;
-  };
-  const list = f.doc.body.appendChild(create("div"));
+  const { rows, list } = await rowsFixture(t);
   const row = rows.itemRow(list, { className: "orbit-board-mention  is-nested\tis-open " });
   for (const name of ["orbit-board-mention", "is-nested", "is-open"]) assert.ok(row.classList.contains(name), name);
 });
 
 test("Arrow keys in a panel's rows move focus without reading layout", async t => {
-  const { f, rows } = await rowsFixture(t);
-  const prototype = Object.getPrototypeOf(f.doc.body);
-  let reads = 0;
-  prototype.getClientRects = () => { reads += 1; return [{}]; };
-  t.after(() => { delete prototype.getClientRects; });
-  const list = f.doc.body.appendChild(f.doc.createElement("div"));
+  const { f, rows, list } = await rowsFixture(t);
   const first = rows.itemRow(list, { onOpen: () => {} }), second = rows.itemRow(list, { onOpen: () => {} });
   first.focus();
-  first.emit("keydown", { key: "ArrowDown", target: first });
-  assert.equal(f.doc.activeElement, second);
-  assert.equal(reads, 0);
+  const { layoutReads } = f.dom.counts;
+  fire(first, "keydown", { key: "ArrowDown" });
+  assert.ok(f.doc.activeElement === second);
+  assert.equal(f.dom.counts.layoutReads, layoutReads);
 });
 
 test("An unchanged group tail and Load older row keep their nodes across redraws", async t => {
@@ -66,6 +46,6 @@ test("An unchanged group tail and Load older row keep their nodes across redraws
   const tailNode = entry.tailEl, olderHost = state.olderHost;
   assert.ok(tailNode && olderHost);
   draw();
-  assert.equal(entry.tailEl, tailNode, "an unchanged tail keeps its node");
-  assert.equal(state.olderHost, olderHost, "an unchanged Load older row keeps its node");
+  assert.ok(entry.tailEl === tailNode, "an unchanged tail keeps its node");
+  assert.ok(state.olderHost === olderHost, "an unchanged Load older row keeps its node");
 });

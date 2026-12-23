@@ -80,23 +80,9 @@
       "body .orbit-decisions-repair-choices > button"
     ]
   },
-  "stand-in-printing": {
-    "orbit-decisions/test/card.test.cjs": [
-      "app app"
-    ],
-    "orbit-decisions/test/placement-and-perf.test.cjs": [
-      "app app",
-      "app app",
-      "app app"
-    ],
-    "orbit-decisions/test/plugin.test.cjs": [
-      "app app",
-      "app host.app",
-      "app without a name",
-      "host without a name"
-    ],
-    "orbit-decisions/test/security-and-standalone.test.cjs": [
-      "app app"
+  "store-file-removal": {
+    "orbit-decisions/src/plugin.js": [
+      "fileManager.trashFile(…)"
     ]
   }
 }

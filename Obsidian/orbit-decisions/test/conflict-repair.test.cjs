@@ -3,7 +3,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 
-const { voteTeam, refusalOf, deletePageOf, holdWrites, MINUTE, HOUR, DAY } = require("./helpers/vote-team.cjs");
+const { voteTeam, refusalOf, deletePageOf, holdWrites, MINUTE, HOUR, DAY } = require("./helpers/decision-host.cjs");
 const { newId } = require("../../orbit-core/runtime/ids.js");
 const { eventPath } = require("../../orbit-core/collab/core-constants.js");
 
@@ -14,8 +14,8 @@ const pressedIn = section => buttonsOf(section).filter(button => button.getAttri
 const press = (screen, section, name) => {
   const button = buttonsOf(section).find(entry => entry.textContent.trim() === name);
   assert.ok(button, `a button "${name}" among: ${namesOf(section).join(", ")}`);
-  screen.host.click(button);
-  return screen.host.settle(20);
+  screen.click(button);
+  return screen.settle();
 };
 
 async function changedApart(t, { format = 2, admins = [], logins = ["alice", "alice", "bob"], values = {}, first, second }) {
@@ -24,9 +24,9 @@ async function changedApart(t, { format = 2, admins = [], logins = ["alice", "al
   const owner = logins[0] === "alice" ? one : two;
   const id = await owner.decide(values);
   await team.sync();
-  team.pass(MINUTE);
+  await team.pass(MINUTE);
   await one.api.mutate("decision", id, first);
-  team.pass(MINUTE);
+  await team.pass(MINUTE);
   await two.api.mutate("decision", id, second);
   await team.sync();
   return { team, id, one, two, other };
@@ -53,8 +53,8 @@ describe("repairing a vote that two devices changed at once", () => {
       assert.deepEqual(Object.keys(one.get(id).conflicts), [field]);
       assert.notEqual(await refusalOf(() => other.vote(id, ["a"])), "accepted");
 
-      const screen = await one.screen(), modal = screen.host.openDialog(id), step = modal.child.repairEl;
-      await screen.host.settle();
+      const screen = await one.screen(), modal = screen.openDialog(id), step = modal.child.repairEl;
+      await screen.settle();
       assert.equal(step.hidden, false);
       const pressed = () => [...step.querySelectorAll("button")].filter(button => button.getAttribute("aria-pressed") === "true").map(button => button.textContent.trim());
       assert.deepEqual(namesOf(step).filter(name => [older, newer].includes(name)), [older, newer]);
@@ -70,23 +70,23 @@ describe("repairing a vote that two devices changed at once", () => {
   }
 
   it("a version saved again later counts as the newest, and one saved twice is offered once", async t => {
-    const team = voteTeam(t), alice = await team.device("alice"), { host } = await alice.screen();
-    const { savedVersions } = host.load("orbit-decisions/src/vote-view.js");
-    const entry = (event, value, minute) => ({ event, value, actor: "alice", at: new Date(Date.now() + minute * MINUTE).toISOString() });
+    const team = voteTeam(t), alice = await team.device("alice"), host = await alice.screen();
+    const { savedVersions } = host.source("orbit-decisions/src/vote-view.js");
+    const entry = (event, value, minute) => ({ event, value, actor: "alice", at: team.at(minute * MINUTE) });
     const record = { conflicts: { priority: [entry("e1", "high", 1), entry("e2", "urgent", 2), entry("e3", "high", 3)], status: [entry("e4", "open", 1), entry("e5", "closed", 2)] } };
     assert.deepEqual(savedVersions(record, "priority").map(version => [version.number, version.event]), [[1, "e2"], [2, "e3"]]);
   });
 
   it("an admin repairs what the owner and the admin changed at once; another member reads who can, and gets no step", async t => {
     const { team, id, one, two, other } = await changedApart(t, { format: 1, admins: ["dave"], logins: ["alice", "dave", "bob"], first: { priority: "high" }, second: { priority: "urgent" } });
-    const bobs = await other.screen(), theirs = bobs.host.openDialog(id);
-    await bobs.host.settle();
+    const bobs = await other.screen(), theirs = bobs.openDialog(id);
+    await bobs.settle();
     assert.equal(theirs.child.repairEl.hidden, true);
     assert.match(theirs.child.bannerEl.textContent, /changed on two devices at the same time. alice or a maintainer resolves it/);
     theirs.close();
 
-    const daves = await two.screen(), modal = daves.host.openDialog(id);
-    await daves.host.settle();
+    const daves = await two.screen(), modal = daves.openDialog(id);
+    await daves.settle();
     assert.match(modal.child.bannerEl.textContent, /changed on two devices at the same time. Choose what stays below/);
     await press(daves, modal.child.repairEl, "Resolve conflicts");
     modal.close();
@@ -101,17 +101,17 @@ describe("repairing a vote that two devices changed at once", () => {
     await team.sync();
     await bob.vote(id, ["c"]); await carol.vote(id, ["c"]); await dave.vote(id, ["a"]);
     await team.sync();
-    team.pass(MINUTE);
+    await team.pass(MINUTE);
     await one.api.mutate("decision", id, { status: "closed", outcome: "c" });
     await one.api.mutate("decision", id, { status: "open", outcome: "" });
     await one.api.mutate("decision", id, { options: options(["North", "South", "East side"]) });
     await one.api.mutate("decision", id, { status: "closed", outcome: "c" });
-    team.pass(MINUTE);
+    await team.pass(MINUTE);
     await two.api.mutate("decision", id, { options: options(["North", "South"]) });
     await team.sync();
     assert.deepEqual(Object.keys(one.get(id).conflicts), ["options"]);
-    const screen = await one.screen(), modal = screen.host.openDialog(id), step = modal.child.repairEl;
-    await screen.host.settle();
+    const screen = await one.screen(), modal = screen.openDialog(id), step = modal.child.repairEl;
+    await screen.settle();
     assert.match(step.textContent, /From the votes: Closed · North/);
     await press(screen, step, "Resolve conflicts");
     modal.close();
@@ -121,20 +121,19 @@ describe("repairing a vote that two devices changed at once", () => {
 
   it("a decision with conflicting changes can still be archived, unarchived and deleted by its owner", async t => {
     const { id, one } = await changedApart(t, { format: 1, first: { priority: "high" }, second: { priority: "urgent" } });
-    const screen = await one.screen(), modal = screen.host.openDialog(id), dialog = modal.child;
-    await screen.host.settle();
+    const screen = await one.screen(), modal = screen.openDialog(id), dialog = modal.child;
+    await screen.settle();
     assert.deepEqual([dialog.archiveButton.disabled, dialog.deleteButton.disabled], [false, false]);
-    screen.host.click(dialog.archiveButton);
-    await screen.host.settle(20);
+    screen.click(dialog.archiveButton);
+    await screen.settle();
     assert.ok(one.get(id).archived);
     assert.equal(dialog.repairEl.hidden, true, "an archived decision takes no repair");
-    screen.host.click(dialog.archiveButton);
-    await screen.host.settle(20);
+    screen.click(dialog.archiveButton);
+    await screen.settle();
     assert.equal(Boolean(one.get(id).archived), false);
     screen.plugin.offerUndo = () => {};
     await dialog.deleteDecision();
     assert.equal(one.get(id), null);
-    modal.close();
   });
 
   it("the repair keeps only versions that somebody saved, names every conflicting field, and refuses a quorum above the voters", async t => {
@@ -151,11 +150,10 @@ describe("repairing a vote that two devices changed at once", () => {
   it("a page review takes the repair for its priority, and its verdict stays with the review's own steps", async t => {
     const review = { title: "审阅：Agent page", options: [{ id: "approve", label: "通过" }, { id: "revise", label: "需修改" }], eligible: ["bob"], rationale: "审阅 [[Notes/Agent page|Agent page]]" };
     const { id, one } = await changedApart(t, { format: 1, values: review, first: { priority: "high" }, second: { priority: "urgent" } });
-    const screen = await one.screen(), modal = screen.host.openDialog(id);
-    await screen.host.settle();
+    const screen = await one.screen(), modal = screen.openDialog(id);
+    await screen.settle();
     await press(screen, modal.child.repairEl, "Resolve conflicts");
     assert.deepEqual(one.get(id).conflicts, {});
-    modal.close();
   });
 
   it("a result whose option was removed on another device is named, only standing options can be chosen, and after the repair every device votes on", async t => {
@@ -164,15 +162,15 @@ describe("repairing a vote that two devices changed at once", () => {
     await team.sync();
     await bob.vote(id, ["b"]);
     await team.sync();
-    team.pass(MINUTE);
+    await team.pass(MINUTE);
     const one = await laptop.screen(), two = await desktop.screen();
     await one.request({ operation: "decision.end", id, expectedHeads: laptop.heads(id) });
     await two.request({ operation: "decision.edit", id, expectedHeads: desktop.heads(id), patch: { options: ["First approach", "Third approach"] } });
     await team.sync();
     for (const device of team.devices) assert.deepEqual(Object.keys(device.get(id)?.conflicts || { gone: true }), ["outcome"]);
 
-    const modal = one.host.openDialog(id), step = modal.child.repairEl;
-    await one.host.settle();
+    const modal = one.openDialog(id), step = modal.child.repairEl;
+    await one.settle();
     assert.equal(step.hidden, false);
     assert.match(step.textContent, /“Second approach” is no longer among the options/);
     assert.equal(namesOf(step).includes("Unavailable option"), false, "a removed option is no choice");
@@ -188,8 +186,8 @@ describe("repairing a vote that two devices changed at once", () => {
 });
 
 async function repairStep(device, id) {
-  const screen = await device.screen(), modal = screen.host.openDialog(id);
-  await screen.host.settle();
+  const screen = await device.screen(), modal = screen.openDialog(id);
+  await screen.settle();
   const step = modal.child.repairEl;
   assert.equal(step.hidden, false, "the step is offered");
   return {
@@ -249,13 +247,13 @@ describe("the result that the repair of an ended vote proposes", () => {
     for (const login of ["bob", "carol", "dave"]) voters[login] = await team.device(login);
     const id = await laptop.decide({ closesAt });
     await team.sync();
-    team.pass(MINUTE);
+    await team.pass(MINUTE);
     for (const [login, option] of votes) await voters[login].vote(id, [option]);
     await team.sync();
-    team.pass(MINUTE);
+    await team.pass(MINUTE);
     await (await laptop.screen()).request({ operation: "decision.conclude", id, expectedHeads: laptop.heads(id), outcome: "b" });
     await (await desktop.screen()).request({ operation: "decision.edit", id, expectedHeads: desktop.heads(id), patch: { options: ["First approach", "Third approach"] } });
-    team.pass(HOUR);
+    await team.pass(HOUR);
     for (const [login, option] of late) await voters[login].vote(id, [option]);
     await team.sync();
     return { team, id, laptop, voters };
@@ -286,7 +284,7 @@ describe("the result that the repair of an ended vote proposes", () => {
 
   it("is left to the owner once the deadline has passed and no ballot was in time: nothing is resolved before a choice", async t => {
     const { team, id, laptop } = await lostResult(t, { closesAt: "2026-12-01T18:00:00.000Z" });
-    team.pass(DAY);
+    await team.pass(DAY);
     const repair = await repairStep(laptop, id);
     assert.match(repair.step.textContent, /From the votes: No result/);
     assert.deepEqual([repair.pressed(), repair.resolvable()], [["Closed"], false]);
@@ -306,11 +304,11 @@ describe("the result that the repair of an ended vote proposes", () => {
     await bob.vote(id, ["a"]);
     await carol.vote(id, ["b"]);
     await team.sync();
-    team.pass(MINUTE);
+    await team.pass(MINUTE);
     await laptop.api.mutate("decision", id, { status: "closed", outcome: "a" });
-    team.pass(MINUTE);
+    await team.pass(MINUTE);
     await desktop.api.mutate("decision", id, { status: "closed", outcome: "b" });
-    team.pass(HOUR);
+    await team.pass(HOUR);
     await dave.vote(id, ["b"]);
     await team.sync();
     const repair = await repairStep(laptop, id);
@@ -332,8 +330,8 @@ describe("the result that the repair of an ended vote proposes", () => {
       await team.sync();
       await laptop.api.mutate("decision", id, { status: "closed", outcome: "b" });
       await team.sync();
-      const reopen = async device => { team.pass(MINUTE); await device.api.mutate("decision", id, { status: "open", outcome: "" }); };
-      const end = async device => { team.pass(MINUTE); await device.api.mutate("decision", id, { status: "closed", outcome: "b" }); };
+      const reopen = async device => { await team.pass(MINUTE); await device.api.mutate("decision", id, { status: "open", outcome: "" }); };
+      const end = async device => { await team.pass(MINUTE); await device.api.mutate("decision", id, { status: "closed", outcome: "b" }); };
       const busy = async device => { for (const priority of ["high", "urgent", "low"]) await device.api.mutate("decision", id, { priority }); };
       if (last === "reopen") { await busy(laptop); await end(laptop); await reopen(desktop); } else { await busy(desktop); await reopen(desktop); await end(laptop); }
       await team.sync();
@@ -341,23 +339,21 @@ describe("the result that the repair of an ended vote proposes", () => {
       assert.match(repair.step.textContent, summary, `the ${last} came last`);
       assert.deepEqual(repair.pressed(), pressed);
       await repair.resolve();
-      t.mock.timers.reset();
     }
   });
 
   it("is asked for again when votes that change it arrive with the write", async t => {
-    const { id, laptop } = await lostResult(t, { votes: [["dave", "a"]], late: [] });
+    const { team, id, laptop } = await lostResult(t, { votes: [["dave", "a"]], late: [] });
     const third = laptop.get(id).values.options.find(option => option.label === "Third approach").id, repair = await repairStep(laptop, id);
     assert.match(repair.step.textContent, /Closed · First approach/);
-    const heads = laptop.heads(id), mutate = laptop.api.mutate, inTime = new Date(Date.now() - HOUR - 30000).toISOString();
+    const heads = laptop.heads(id), mutate = laptop.api.mutate, inTime = team.at(-HOUR - 30000);
     laptop.api.mutate = (...args) => {
-      for (const login of ["bob", "carol"]) laptop.store.files.set(...ballotFile(id, login, third, inTime));
+      for (const login of ["bob", "carol"]) laptop.disk.outside.write(...ballotFile(id, login, third, inTime));
       return mutate(...args);
     };
     await repair.press("Resolve conflicts");
     assert.match(repair.modal.child.ownerStatus.textContent, /The votes changed while you chose/);
     assert.deepEqual(laptop.heads(id), heads, "nothing was written");
-    repair.modal.close();
   });
 });
 
@@ -374,10 +370,10 @@ describe("the repair of a vote whose kind changed while it ended", () => {
     await team.sync();
     for (const [login, choices] of votes) await voters[login].vote(id, choices);
     await team.sync();
-    team.pass(MINUTE);
+    await team.pass(MINUTE);
     await laptop.api.mutate("decision", id, { priority: "high" });
     await laptop.api.mutate("decision", id, end);
-    team.pass(MINUTE);
+    await team.pass(MINUTE);
     for (const patch of change) await desktop.api.mutate("decision", id, patch);
     await team.sync();
     return { team, id, laptop };
@@ -421,10 +417,10 @@ describe("the repair of a vote whose kind changed while it ended", () => {
     await team.sync();
     await bob.vote(id, ["b"]);
     await team.sync();
-    team.pass(MINUTE);
+    await team.pass(MINUTE);
     await laptop.api.mutate("decision", id, { options: [...listed(...Object.values(LABELS)), { id: "c", label: "Third approach" }] });
     await laptop.api.mutate("decision", id, { status: "closed", outcome: "b" });
-    team.pass(MINUTE);
+    await team.pass(MINUTE);
     await desktop.api.mutate("decision", id, { options: [{ id: "a", label: "First approach" }, { id: "d", label: "Fourth approach" }] });
     await team.sync();
     const repair = await repairStep(laptop, id), [older, newer] = ["First approach / Second approach / Third approach", "First approach / Fourth approach"];
@@ -445,7 +441,7 @@ describe("the repair of a quorum that the voters cannot reach", () => {
     const id = await devices[0].decide();
     await team.sync();
     for (const [index, patch] of [{ quorum: 2 }, { quorum: 3 }, { eligible: ["bob"] }].entries()) {
-      team.pass(MINUTE);
+      await team.pass(MINUTE);
       await (await devices[index].screen()).request({ operation: "decision.edit", id, expectedHeads: devices[index].heads(id), patch });
     }
     await team.sync();
@@ -477,14 +473,14 @@ describe("options that two devices added at once", () => {
     const team = voteTeam(t, { format: 2 }), laptop = await team.device("alice"), desktop = await team.device("alice"), bob = await team.device("bob");
     const id = await laptop.decide();
     await team.sync();
-    team.pass(MINUTE);
+    await team.pass(MINUTE);
     await first(laptop, id);
     await team.sync(laptop, bob);
     await bob.vote(id, [laptop.get(id).values.options.at(-1).id]);
     await team.sync(laptop, bob);
-    team.pass(MINUTE);
+    await team.pass(MINUTE);
     await (await laptop.screen()).plugin.endVote(id, { expectedHeads: laptop.heads(id), actor: "alice" });
-    team.pass(MINUTE);
+    await team.pass(MINUTE);
     await second(desktop, id);
     await team.sync();
     return { team, id, laptop, bob };
@@ -581,7 +577,6 @@ describe("two versions that look alike", () => {
       assert.match(repair.step.textContent, field === "links" ? /2026\/Budget/ : /Monday/);
       await repair.resolve();
       assert.deepEqual(one.get(id).values[field], first[field]);
-      t.mock.timers.reset();
     }
   });
 });
@@ -592,9 +587,8 @@ describe("a repair that waits for its turn", () => {
     await repair.press("Resolve conflicts");
     deletePageOf(repair.screen, id);
     release();
-    await repair.screen.host.settle(20);
+    await repair.screen.settle();
     assert.deepEqual(Object.keys(one.get(id).conflicts), ["priority"], "nothing was written");
     assert.match(repair.modal.child.ownerStatus.textContent, /Restore the page/);
-    repair.modal.close();
   });
 });

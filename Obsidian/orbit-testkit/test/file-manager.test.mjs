@@ -82,3 +82,30 @@ test("link generation follows the vault format and a failed move does not poison
   assert.equal(await manager.trashFile(file), true);
   assert.equal(file.deleted, true);
 });
+
+test("a new note takes a free name, makes the folders of its name and never doubles its extension", async t => {
+  const { vault, manager } = await fixture(t, { "Work/Untitled.md": "", "Ideas/old.md": "" });
+  const work = vault.getFolderByPath("Work");
+  const made = async (...args) => (await manager.createNewFile(...args)).path;
+  assert.equal(await made(work), "Work/Untitled 1.md");
+  assert.equal(await made(null, "Plans/2027/spring.md", "md", "text"), "Plans/2027/spring.md");
+  assert.equal(await vault.read(vault.getFileByPath("Plans/2027/spring.md")), "text");
+  assert.equal(await made(null, "ideas/new"), "Ideas/new.md");
+  assert.equal(await made(null, "map.canvas"), "map.canvas");
+  assert.equal(await made(work, "list", "unknown"), "Work/list.md");
+  assert.equal((await manager.createNewFolder(work)).path, "Work/Untitled");
+  assert.equal((await manager.createNewFolder(null)).path, "Untitled");
+});
+
+test("the vault's setting decides where a note without a folder goes", async t => {
+  const { vault, manager } = await fixture(t, { "Work/a.md": "", "Inbox/b.md": "", "c.md": "" });
+  const parent = source => manager.getNewFileParent(source).path;
+  assert.equal(parent("Work/a.md"), "/");
+  vault.setConfig("newFileLocation", "current");
+  assert.deepEqual(["Work/a.md", "c.md", ""].map(parent), ["Work", "/", "/"]);
+  vault.setConfig("newFileLocation", "folder");
+  vault.setConfig("newFileFolderPath", "Inbox");
+  assert.equal(parent("Work/a.md"), "Inbox");
+  vault.setConfig("newFileFolderPath", "Gone");
+  assert.equal(parent("Work/a.md"), "/");
+});

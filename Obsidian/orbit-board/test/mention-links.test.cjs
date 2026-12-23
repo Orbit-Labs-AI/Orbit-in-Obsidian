@@ -16,12 +16,12 @@ for (const [name, typed] of [["marks the place in the page of the mention", ""],
     try { await f.plugin.linkMention(mention); } finally { Modal.prototype.open = show; }
     await lists[0].options.onApply(id);
     assert.deepEqual(f.stored(id).values.mentions, [mention.id]);
-    const said = (f.notices || f.host.Notice.messages).join("\n");
+    const said = f.notices.join("\n");
     if (typed) {
-      assert.equal(f.memory.texts.get(PAGE), RAW);
+      assert.equal(f.disk.text(PAGE), RAW);
       assert.match(said, /The source was not pinned \(.*unsaved or newer text.*\)\. If its text changes, the task may lose its link to it\./);
     } else {
-      assert.match(f.memory.texts.get(PAGE), /^Ask @bob about the room \^orbit-[0-9a-f-]{36}\n$/);
+      assert.match(f.disk.text(PAGE), /^Ask @bob about the room \^orbit-[0-9a-f-]{36}\n$/);
       assert.equal(said, "");
     }
   });

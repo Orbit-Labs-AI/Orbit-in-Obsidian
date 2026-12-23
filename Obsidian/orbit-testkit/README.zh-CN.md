@@ -25,7 +25,7 @@ node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-testkit
 | `disk.mjs` | 内存或临时文件夹上的同一套 `fs`，可以注入故障，也可以从外部改文件 |
 | `adapter.mjs` | 任意磁盘上的 `app.vault.adapter` |
 | `vault.mjs` | 任意磁盘上的 Obsidian 仓库：文件、文件夹、事件、缓存和设置 |
-| `obsidian.mjs`、`obsidian/` | 应用、插件、元数据、链接、Markdown 编辑器、视图、窗格与控件 |
+| `obsidian.mjs`、`obsidian/` | 应用、插件、元数据、链接、Markdown 编辑器、视图、窗格、文件列表与控件 |
 | `network.mjs`、`github.mjs` | 离线 HTTP 路由和 GitHub 分支状态 |
 | `contracts/`、`fakes/` | 针对真实实现和调用方替身的共同用例 |
 | `index.mjs`、`compose.mjs` | 统一入口，以及会检查清理结果的宿主 |
@@ -83,7 +83,7 @@ test("a full disk leaves the last saved state readable", async () => {
 
 `faults` 有 `fail`、`tear`、`delay`、`hold`、`before` 和 `after`。筛选条件可以写 `path`（文字或正则）、`nth` 和 `times`；操作可以写名字，例如 `"rename"`，也可以写 `"writes"`。`disk.outside` 像另一个程序那样改文件，也可以带 `{ eol: "\r\n", bom: true }`。
 
-`createVault(disk, { clock })` 就是这块磁盘上的 `app.vault`；`await vault.load()` 之后才列出文件。它的返回值、事件和报错都与 Obsidian 1.15.1 自己的类核对过，由测试保证一致。和真机一样：别的程序写入的内容要过一会儿才看得到；重命名时每个文件各触发一次事件；`vault.read()` 会去掉字节顺序标记，`adapter.read()` 不会。`adapter.read()` 异步读取失败时不会触发 `raw` 事件，插件需要自行安排重试。`adapter.readBinary()` 异步读取失败时会排队重新检查文件，届时触发 `raw`。
+`createVault(disk, { clock })` 就是这块磁盘上的 `app.vault`；`await vault.load()` 之后才列出文件。它的返回值、事件和报错都与 Obsidian 1.15.1 自己的类核对过，由测试保证一致。和真机一样：别的程序写入的内容要过一会儿才看得到；重命名时每个文件各触发一次事件；`vault.read()` 会去掉字节顺序标记，`adapter.read()` 不会。`adapter.read()` 异步读取失败时不会触发 `raw` 事件，插件需要自行安排重试。`adapter.readBinary()` 异步读取失败时会排队重新检查文件，届时触发 `raw`。插件可以包装 `adapter.reconcileDeletion`，让隐藏的文件留在列表里。
 
 ## 操作的先后顺序
 
@@ -206,7 +206,7 @@ test("the Enter that ends a composition does not send the reply", () => {
 });
 ```
 
-有 66 段小程序在 Chrome 里用真实的点击、按键、输入法和拖动跑过，测试要求这个 DOM 的回答与录下的完全一致（`test/helpers/record-dom-answers.mjs` 可以重新录制）。因此 `children` 会随文档变化，也不是数组；`style.width = 10` 不起作用；有焦点的元素被移除时会收到 `blur`；`focus()` 对隐藏、禁用或 inert 的元素无效。
+有 67 段小程序在 Chrome 里用真实的点击、按键、输入法和拖动跑过，测试要求这个 DOM 的回答与录下的完全一致（`test/helpers/record-dom-answers.mjs` 可以重新录制）。因此 `children` 会随文档变化，也不是数组；`style.width = 10` 不起作用；有焦点的元素被移除时会收到 `blur`；`focus()` 对隐藏、禁用或 inert 的元素无效。
 
 - 像人一样操作：`click`、`rightClick`、`hover`、`type`、`press("Enter", { mod: true })`、`compose`、`paste`、`choose`、`drag`、`dropFiles`、`scroll`、`leaveWindow`、`comeBack`。它们只碰得到显示出来的东西，碰不到时会说明原因。监听函数抛错，这个动作就抛错；其他错误会让时钟的下一步失败。`element.click()` 仍然是代码自己触发的点击。
 - 尺寸与样式：`<style>` 元素和 `dom.css(".row", { height: "28px" })` 都生效，包括权重、嵌套、变量和媒体查询。布局很简单：块上下排列，flex 行左右排列，一个字符 8×20 像素。`dom.place(element, { left, top, width, height })` 可以手动指定位置。外观不要在这里测。
@@ -221,7 +221,7 @@ test("the Enter that ends a composition does not send the reply", () => {
 
 ## 文件管理器
 
-`obsidian/file-manager.mjs` 的 `createFileManager(vault, cache, { confirmLinks })` 在 `vault.process` 内运行 `processFrontMatter`。改名用 `await vault.clock.until(manager.renameFile(file, path))`。管理器等元数据更新完再移动文件，然后询问是否更新链接；开启 `alwaysUpdateLinks` 则直接更新。用 `confirmLinks: changes => true` 同意，返回 false 拒绝。没提供回答时，抛错发生在移动之后。
+`obsidian/file-manager.mjs` 的 `createFileManager(vault, cache, { confirmLinks })` 在 `vault.process` 内运行 `processFrontMatter`。改名用 `await vault.clock.until(manager.renameFile(file, path))`。管理器等元数据更新完再移动文件，然后询问是否更新链接；开启 `alwaysUpdateLinks` 则直接更新。用 `confirmLinks: changes => true` 同意，返回 false 拒绝。没提供回答时，抛错发生在移动之后。`createNewFile(folder, name, extension, text)` 会避开重名，并补建名称里写到的文件夹。
 
 ## 编辑器
 
@@ -233,15 +233,40 @@ test("the Enter that ends a composition does not send the reply", () => {
 
 ## 工作区与窗格
 
-`obsidian/workspace.mjs` 的 `createWorkspace(vault, { dom })` 创建尚未加载布局的工作区。先在 `workspace.app.viewRegistry` 注册视图，再 `await workspace.loadLayout()`，用 `await vault.clock.advance(0)` 触发排队的回调。用 `await workspace.getLeaf("tab").openFile(file)` 打开文件；改用 `"window"` 即可弹出新窗口。恢复布局时，隐藏标签页等到 `loadIfDeferred()` 或 `revealLeaf(leaf)` 才创建视图。最后 `await workspace.dispose()` 关闭视图和窗口。
+`obsidian/workspace.mjs` 的 `createWorkspace(vault, { dom })` 创建尚未加载布局的工作区。先在 `workspace.app.viewRegistry` 注册视图，再 `await workspace.loadLayout()`，用 `await vault.clock.advance(0)` 触发排队的回调。用 `await workspace.getLeaf("tab").openFile(file)` 打开文件；改用 `"window"` 即可弹出新窗口；`workspace.moveLeafToPopout(leaf)` 把已打开的标签页移进新窗口。和 Obsidian 一样，视图先原样跟过去，等插件调用 `leaf.rebuildView()` 才换成新视图，并把旧视图的临时状态（例如还没保存的文字）交给它。恢复布局时，隐藏标签页等到 `loadIfDeferred()` 或 `revealLeaf(leaf)` 才创建视图。`createLeafBySplit(leaf, direction, before)` 把一个窗格连同它占的空间一分为二。最后 `await workspace.dispose()` 关闭视图和窗口。
 
 ## Obsidian 宿主
 
-`obsidian.mjs` 的 `createObsidian({ files })` 返回 `app`、`obsidian` 模块、`clock`、`dom`、`disk` 和 `sandbox()`。用 `await host.load("orbit-notify")` 在恢复布局前单独加载真实插件，或用 `await host.start(["orbit-identity", "orbit-notify"])` 按指定顺序启动。各插件共享窗口，但模块缓存独立。宿主登记编辑器扩展，不执行扩展，也不渲染 Markdown。菜单、通知、对话框控件和设置使用测试 DOM。最后调用 `await host.dispose()`。
+`obsidian.mjs` 的 `createObsidian({ files })` 返回 `app`、`obsidian` 模块、`clock`、`dom`、`disk` 和 `sandbox()`。用 `await host.load("orbit-notify")` 在恢复布局前单独加载真实插件，或用 `await host.start(["orbit-identity", "orbit-notify"])` 按指定顺序启动。各插件共享窗口，但模块缓存独立。宿主登记编辑器扩展，不执行扩展，也不渲染 Markdown。菜单、通知、对话框控件和设置使用测试 DOM；通知消失后，`host.messages` 里仍留有它的文字。最后调用 `await host.dispose()`。
+
+要模拟退出后再启动，就让宿主使用一台设备的时钟：先 `const time = clock.device()`，再 `createObsidian({ clock: time, disk })`。`disk.end()` 和 `time.stop()` 让程序在工作途中结束。`disk.restart()` 之后，用新的设备时钟和新的宿主接着使用同一批文件。
 
 ## 按键与作用域
 
 `app.keymap` 与 Obsidian 1.15.1 一致。每个窗口有自己的一叠按键作用域（scope），最上面的一个比获得焦点的输入框先看到按键。由其中第一条匹配的登记决定，只有返回 `false` 才不让按键到达输入框。这个作用域不认识的按键交给它的 parent，不会落到叠在下面的那一个。对话框打开时带着自己的作用域，并把焦点移到第一个控件；关闭时两者都还回去。测试里用 `host.dom.press("Enter", { mod: true })` 按键，不要直接调用处理函数。`host.openScopes()` 列出此刻打开的作用域，`compose()` 收尾时会指出测试留下的那些。
+
+## 文件列表
+
+`fileExplorer: true` 会加上 Obsidian 的文件列表和拖放。它能排序、筛选和绘制各行，新建和重命名，处理剪贴板，打开某一行的菜单，也接收从系统拖入的文件。插件可以像修改 Obsidian 的列表那样修改它。`sidebarWith(...panes)` 生成一份已保存的布局，把这些视图上下排在左侧边栏；每一项写视图类型，或写 `[type, share]`（类型和它占的比例）。展开的文件夹会画出全部行，而不只是看得见的部分。
+
+```js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createObsidian } from "../../orbit-testkit/obsidian.mjs";
+import { FILE_EXPLORER, sidebarWith } from "../../orbit-testkit/obsidian/file-explorer.mjs";
+
+test("a note dragged onto a folder moves there", async t => {
+  const layout = JSON.stringify(sidebarWith(FILE_EXPLORER));
+  const host = createObsidian({ fileExplorer: true, files: { ".obsidian/workspace.json": layout, "plan.md": "text", "Work/old.md": "" } });
+  t.after(() => host.clock.until(host.dispose()));
+  await host.clock.until(host.start());
+  await host.clock.advance(100);
+  const { fileItems } = host.workspace.getLeavesOfType(FILE_EXPLORER)[0].view;
+  host.dom.drag(fileItems["plan.md"].selfEl, fileItems.Work.selfEl);
+  await host.clock.advance(100);
+  assert.equal(host.disk.text("Work/plan.md"), "text");
+});
+```
 
 ## 离线 HTTP
 

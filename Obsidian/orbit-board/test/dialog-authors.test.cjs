@@ -2,6 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { fire } = require("./helpers/board-test-env.cjs");
 const { realServiceFixture } = require("./helpers/real-service.cjs");
 
 const MENTION = "@alice @bob prepare slides ^orbit-11111111-1111-4111-8111-111111111111\n";
@@ -14,19 +15,19 @@ async function scene(t) {
     await f.settle();
     await f.cleanup();
   });
-  const last = () => [...f.plugin.modals].at(-1), fire = (node, type, init) => node.emit(type, init);
+  const last = () => [...f.plugin.modals].at(-1);
   return {
     ...f, sent, last, fire,
     signIn: async login => { f.identityApi.getActor = () => login; f.app.workspace.trigger("orbit-identity:changed"); await f.settle(); },
     type: (input, text) => { input.focus(); input.value = text; fire(input, "input"); },
     mention: () => f.plugin.snapshot().tasks.find(task => task.nativeKind === "mention"),
     offers: () => [...f.doc.body.querySelectorAll('[data-action="toast-action"]')].filter(node => !node.closest(".is-leaving")),
-    said: () => (f.notices || f.host.Notice.messages).join("\n"),
+    said: () => [...f.notices, f.view.statusText.textContent].join("\n"),
     titles: () => f.service.list().filter(task => task.nativeKind !== "mention").map(task => task.values.title),
   };
 }
 
-const wordsIn = root => [root.textContent, ...root.querySelectorAll("input, textarea").map(field => field.value)].join("\n");
+const wordsIn = root => [root.textContent, ...[...root.querySelectorAll("input, textarea")].map(field => field.value)].join("\n");
 const DIALOGS = {
   "New task": {
     open: s => s.plugin.openNewTask(),

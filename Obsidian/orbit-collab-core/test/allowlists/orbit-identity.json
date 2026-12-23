@@ -27,5 +27,10 @@
       ".orbit-member-row-login",
       ".orbit-member-row-name"
     ]
+  },
+  "store-file-removal": {
+    "orbit-identity/src/maintenance.js": [
+      "adapter.remove(…)"
+    ]
   }
 }

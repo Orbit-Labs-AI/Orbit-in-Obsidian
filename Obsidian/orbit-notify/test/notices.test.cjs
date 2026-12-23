@@ -80,6 +80,15 @@ test("a withdrawn notice leaves the recipients' Activity and the message board; 
   assert.equal(boardOf(alice).length, 0);
 });
 
+for (const how of ["withdrawn", "expired"]) test("a notice that is " + how + " is written down as removed by Orbit, with its addresses", async t => {
+  const { clock, disk, device, filesOf } = team(t), { app, plugin } = await device("bob"), { storeRemovals } = require("../../orbit-core/collab/store-removals");
+  const { notice } = await plugin.postNotice({ to: ["*@Codex@GPT-6"], body: "Agents only." }), texts = new Map(filesOf(notice).map(path => [path, disk.text(path)]));
+  if (how === "withdrawn") await plugin.withdrawNotice(notice.id);
+  else await plugin.pruneNotices("bob", await plugin.notices({ force: true }), clock.now() + 100 * DAY);
+  assert.deepEqual([texts.size, filesOf(notice)], [2, []]);
+  assert.deepEqual([...storeRemovals(app).explained(texts)], [...texts.keys()]);
+});
+
 test("a notice withdrawn on another device leaves the open Activity and the message board at the next read of the notices, without reopening the view", async t => {
   const { device } = team(t), bob = await device("bob"), alice = await device("alice");
   const { notice } = await bob.plugin.postNotice({ to: ["*"], body: "Office closed on Friday." });
