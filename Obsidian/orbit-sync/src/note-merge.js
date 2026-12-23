@@ -14,7 +14,8 @@ function joinNote(path, base, ours, theirs, at = Date.now()) {
   return { text: ours, conflicts: [{ kind: "text", line: 0, from: 0, to: ours.length, quote: "", prefix: "", suffix: "", base, ours, theirs }] };
 }
 
-function typings(states) {
+function typings(all, disk) {
+  const isKnown = all.some(({ base }) => base === disk), states = all.map(state => (isKnown && state.base !== disk ? { ...state, short: true } : state));
   const [lead, ...others] = [...states].sort((a, b) => a.short - b.short || b.fresh - a.fresh);
   if (!lead) return [];
   const here = new Set(states.map(({ view }) => view)), own = state => ({ ...state, base: state.from.every(view => here.has(view)) ? state.heard : state.base });
@@ -24,7 +25,7 @@ function typings(states) {
 function joinTyping(path, raw, ...groups) {
   const disputes = new Map();
   let text = plain(raw), other = raw;
-  for (const { base, text: ours } of groups.flatMap(typings)) {
+  for (const { base, text: ours } of groups.flatMap(states => typings(states, plain(raw)))) {
     if (ours === text) continue;
     const out = base === text ? { text: ours, conflicts: [] } : joinNote(path, base, ours, text);
     for (const conflict of out.conflicts) {
