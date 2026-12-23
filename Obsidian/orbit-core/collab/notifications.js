@@ -371,10 +371,10 @@ function missedByFeed({ inbox, receipts }, now = Date.now()) {
   };
 }
 
-function prune(bucket, rows, now) {
+function prune(bucket, rows, now, isRemembered) {
   const keep = new Set([...rows.map(r => r.id), ...bucket.inbox.map(r => r.id)]);
   const needed = (id, e) => keep.has(id) || (e.status === "snoozed" && e.until > now);
-  for (const [id, e] of Object.entries(bucket.receipts)) if (!needed(id, e) && now - e.at > RETENTION) bucket.dropReceipt(id);
+  for (const [id, e] of Object.entries(bucket.receipts)) if (!needed(id, e) && now - e.at > RETENTION && !isRemembered(id)) bucket.dropReceipt(id);
   const all = Object.entries(bucket.receipts);
   if (all.length > CAP) {
     for (const [id] of all.filter(([id, e]) => !needed(id, e)).sort((a, b) => a[1].at - b[1].at).slice(0, all.length - CAP)) bucket.dropReceipt(id);
@@ -472,7 +472,7 @@ class NotificationDelivery {
       seen: call("seen", false), snooze: call("snooze", null), deliveredAt: call("deliveredAt", 0), delivered: call("delivered", undefined),
       read: typeof shared.read === "function" ? call("read", false) : r => r?.read === true,
       readReminder: typeof shared.readReminder === "function" ? call("readReminder", false) : id => this.shared.seen(id, false),
-      archived: typeof shared.archived === "function" ? call("archived", false) : () => false,
+      archived: typeof shared.archived === "function" ? call("archived", false) : () => false, remembered: call("remembered", false),
     };
     this.queue = Promise.resolve();
     this.disposed = false;
@@ -543,7 +543,7 @@ class NotificationDelivery {
     const last = this.prunedAt.get(actor);
     if (last !== undefined && now - last < PRUNE_INTERVAL_MS && now >= last) return;
     this.prunedAt.set(actor, now);
-    prune(b, rows, now);
+    prune(b, rows, now, this.shared.remembered);
   }
   settings(patch) {
     return this.serial(async () => {
@@ -627,7 +627,7 @@ class NotificationDelivery {
   refresh(actor, input, ctx) {
     return this.serial(async () => {
       if (!validLogin(actor) || !this.current(actor, ctx)) return { ...this.unavailable(actor, ctx), count: 0 };
-      const { reminders = [], teller = () => "reminder", told = () => false } = Array.isArray(input) ? { reminders: input } : object(input) ? input : {};
+      const { reminders = [], teller = () => "reminder", told = () => false, waits = () => false } = Array.isArray(input) ? { reminders: input } : object(input) ? input : {};
       const rows = validRows(reminders), now = this.clock(), st = this.state;
       const b = new BucketDraft(st.actors[actor] || emptyActor(), !Object.hasOwn(st.actors, actor));
       let baseline = false;
@@ -682,7 +682,7 @@ class NotificationDelivery {
           if (!r.acknowledged) wake.wakeAt = Math.min(wake.wakeAt ?? Infinity, e.until);
           continue;
         }
-        if (r.acknowledged || shared.archived(r) || (e && !waiting && !(e.status === "snoozed" && e.until <= now))) continue;
+        if (r.acknowledged || waits(r) || shared.archived(r) || (e && !waiting && !(e.status === "snoozed" && e.until <= now))) continue;
         const kind = r.kind === "page" ? "review" : REMINDER_KIND[r.category] || "";
         const task = r.kind === "task" && TASK_REMINDERS.has(r.category), who = QUIET.has(r.category) ? teller(r) : "reminder";
         if (who === "later" && !e) continue;

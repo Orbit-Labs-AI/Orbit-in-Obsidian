@@ -285,14 +285,14 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
           deliveredAt: id => (this.store().get(`b:${id}`) === 1 ? this.store().stamp(`b:${id}`) : 0),
           delivered: ids => safely(() => this.markDelivered(ids)),
           read: row => this.activityRead(row), readReminder: (id, since) => this.todoRead(id, undefined, since),
-          archived: row => this.archivedAt(row, this.store()) !== undefined,
+          archived: row => this.archivedAt(row, this.store()) !== undefined, remembered: id => this.store().get(`s:${id}`) !== undefined,
         },
       });
     } catch { this.lastError = this.deliveryStore.source === "device" ? DEVICE_UNREADABLE : STATE_UNREADABLE; }
   }
   deliver({ actor, api, rows }) {
     return this.delivery.refresh(actor, {
-      reminders: this.reminderRows(rows), teller: this.tellerOf(actor, api), told: r => this.toldByReminder(actor, api, rows, r),
+      reminders: this.reminderRows(rows), teller: this.tellerOf(actor, api), told: r => this.toldByReminder(actor, api, rows, r), waits: r => this.waitsForPage(r),
     }, api);
   }
   async ingestAged(actor, rows, api, now = Date.now()) {
@@ -892,7 +892,7 @@ for (const [load, prop, names] of [
     + " bulletinPending checkBulletinRows settleBulletinRow bulletinShows markVisit openBulletinItem openBulletinChanges openBulletin bulletinStart"],
   [todosMod, "Lists", "actorOf arrivals activityRead deletedSubject activity activityEntries providedEntries mentionRows coveredBy tellerOf toldByReminder mentionEntries"
     + " mentionTimes livePath placeOf liveRow accountOf marksOf markActivity noteSince todoRead markTodos followReads settleTodo markDelivered markAllTodosRead archiveTodos restoreTodo"
-    + " pageOf pageTarget priorPageIds archivedAt snapshotRow todoList deleteConfirmed endState todos"],
+    + " waitsForPage pageOf pageTarget priorPageIds archivedAt snapshotRow todoList deleteConfirmed endState todos"],
   [navMod, "Navigation", "routeBoard sameIdentity requireSame openMode headRow nearNote noted openHistory landed openConflict openTarget"
     + " openMention openProvided requirePage editSpan openActivity placesRead thawed goActivity openNotice openEditHistory openTopic"
     + " openPath openPlaceRecord openRecord openDecision openTask openReminder"],

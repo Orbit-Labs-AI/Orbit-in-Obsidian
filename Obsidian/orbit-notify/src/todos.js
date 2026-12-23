@@ -1,5 +1,5 @@
 "use strict";
-const { documentLifecycle, deletedDocument, deletedThread, boundDecision, cluster, missedByFeed } = require("../../orbit-collab-core/notifications");
+const { documentLifecycle, deletedDocument, deletedThread, boundDecision, fateUnread, taskWithPage, cluster, missedByFeed } = require("../../orbit-collab-core/notifications");
 const { mentionIds, namesOfPage, partsOf, whenNamed, headMark, hasHeadMarks, markHeads } = require("../../orbit-core/collab/activity-parts");
 const { notifyRound, mentionText } = require("../../orbit-core/collab/activity");
 const { namesOf } = require("../../orbit-collab-core/notify-sections");
@@ -358,6 +358,7 @@ class Lists {
     if (Object.keys(vals).length) store.setMany(vals);
     this.changed();
   }
+  waitsForPage(row) { return (row.kind === "task" || row.kind === "decision") && fateUnread(this.app); }
   pageOf(row, api) { return this.pageTarget(row.origin || row.targetId, api, whenNamed(row)); }
   pageTarget(p, api, named = null) { const live = this.livePath(p, api, named); return typeof live === "string" && live && !archivedPath(live, this.app) && !protectedPath(live) ? live : ""; }
   priorPageIds(row, actor, api) {
@@ -395,7 +396,7 @@ class Lists {
     const titles = { ...this.device.titles }, writes = {}, open = [], done = [], kept = [];
     let titlesDirty = false;
     const remember = row => {
-      if (row.kind === "release") return;
+      if (row.kind === "release" || this.waitsForPage(row)) return;
       const next = snapshotOf(row.id, { ...row, at: now });
       if (!next) return;
       const shared = shareable(next), wanted = sortedJson(shared), key = `s:${row.id}`;
@@ -478,7 +479,7 @@ class Lists {
       return [...(rev.reviewers || []), ...(rev.authors || []), owner].includes(actor) ? "review" : "unassigned";
     }
     if (item.kind === "task") {
-      const tk = record(api, "task", id);
+      const tk = taskWithPage(this.app, record(api, "task", id));
       if (!tk) return this.heldHold(api, "task", id) ? "held" : "removed";
       if (tk.values?.status === "canceled" || tk.values?.archived) return "ended";
       if (tk.values?.status === "done" || CANDIDATES.has(item.category)) return "completed";

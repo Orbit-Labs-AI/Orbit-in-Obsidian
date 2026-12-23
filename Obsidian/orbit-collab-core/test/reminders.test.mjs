@@ -232,6 +232,26 @@ test("a vote whose page is deleted is a to-do again as soon as Orbit has read th
   service.dispose();
 });
 
+test("a task that is archived or deleted with its page is a reminder no more, and is one again when the page is back and while Orbit has not read what became of it", async t => {
+  const f = fixture({ tasks: [task("t1"), task("t2", { status: "in-review", createdBy: "alice" }, { assignees: ["bob"] })], device: null, notify: true });
+  f.lists.comment = ["t1", "t2"].map(taskId => ({ id: `about-${taskId}`, kind: "comment", conflicts: {}, values: { text: "@Alice please look", owner: "bob", taskId } }));
+  let fate = null, read = true;
+  f.app.plugins.plugins["orbit-identity"] = { api: { version: 1, references: { version: 1, ready: () => read, recordState: () => fate } } };
+  const service = await started(new ReminderService(f.plugin)), all = ["t1 assignment", "t1 comment-mention", "t2 assignment", "t2 comment-mention"];
+  t.after(() => service.dispose());
+  const listed = (state, isRead = true) => {
+    fate = state && { state };
+    read = isRead;
+    f.app.workspace.trigger("orbit-references:changed", {});
+    return service.list().map(row => `${row.targetId} ${row.category}`).sort();
+  };
+  assert.deepEqual(listed(null), all);
+  assert.deepEqual(listed("archived"), ["t1 comment-mention", "t2 comment-mention"]);
+  assert.deepEqual(listed("deleted"), []);
+  assert.deepEqual(listed("archived", false), all);
+  for (const state of ["kept", null]) assert.deepEqual(listed(state), all);
+});
+
 test("a review to-do follows the reviewers, authors and round start without a journal change", async t => {
   const f = fixture({ device: null, notify: true });
   const page = { path: "Docs/Plan.md", state: "pending", round: 1, reviewers: ["bob"], authors: ["bob"] };
