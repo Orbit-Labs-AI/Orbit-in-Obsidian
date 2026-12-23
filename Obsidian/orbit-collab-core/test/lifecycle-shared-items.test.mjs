@@ -242,3 +242,21 @@ test("a decision comes back when a colleague had restored its first page just be
   await alice.settle();
   assert.deepEqual([isActive(alice), alice.has(PLAN), alice.has(OTHER)], [true, true, false]);
 });
+
+test("a decision comes back with a page of a folder that a colleague restored, also when that page was rewritten before its commit", async t => {
+  const history = createHistory(), options = { ...team, git: history.git }, words = "quite other words\n";
+  history.commit(Object.entries(folder).map(([path, text]) => ["A", path, text]), { minute: -60 });
+  const alice = await startDevice(t, folder, options), bob = await startDevice(t, folder, { ...options, login: "bob" }), sync = connect(alice, bob), { isActive } = await makes["a decision"](alice);
+  const { documents } = await take(alice, "archive", "Plan"), to = page => documents.find(({ path }) => path === page).to;
+  history.commit([PLAN, NEIGHBOUR].map(page => ["R", to(page), folder[page], page]), { minute: -40 });
+  sync();
+  await bob.settle();
+  await bob.service.restore({ path: "Plan" });
+  await bob.vault.modify(bob.file(PLAN), words);
+  await take(alice, "archive", OTHER);
+  assert.equal(isActive(alice), false);
+  history.commit([["R", NEIGHBOUR, folder[NEIGHBOUR], to(NEIGHBOUR)], ["D", to(PLAN), folder[PLAN]], ["A", PLAN, words]], { login: "bob", minute: 1 });
+  sync();
+  await alice.settle();
+  assert.deepEqual([isActive(alice), alice.textOf(PLAN), alice.has(OTHER)], [true, words, false]);
+});
