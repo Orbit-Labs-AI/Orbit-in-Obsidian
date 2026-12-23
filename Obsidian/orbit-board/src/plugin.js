@@ -452,10 +452,10 @@ class OrbitBoardPlugin extends Plugin {
 
   lifecycleTasks(list) {
     if (!Array.isArray(list)) return list;
-    const { taskWithPage } = require("../../orbit-core/collab/notification-links");
+    const { tasksWithPages } = require("../../orbit-core/collab/notification-links");
     const memo = this.lifecycleTaskMemo, serial = this.serials.lifecycle, provider = this.provider();
     if (memo && memo.list === list && memo.serial === serial && memo.provider === provider) return memo.value;
-    const shown = list.map(task => taskWithPage(this.app, task)), value = shown.some((task, i) => task !== list[i]) ? shown.filter(Boolean) : list;
+    const value = tasksWithPages(this.app, list);
     this.lifecycleTaskMemo = { list, serial, provider, value };
     return value;
   }

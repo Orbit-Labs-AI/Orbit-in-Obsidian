@@ -969,13 +969,8 @@ const tasksPanel = {
         const node = entry.list?.nodeOf(task.id);
         if (!node?.orbitItem || !entry.ctx) continue;
         const item = { ...node.orbitItem, record, model: null };
-        if (entry.lane) {
-          item.sig = this.cardSignature(item, entry.ctx);
-          this.fillCard(node, item, entry.ctx);
-        } else {
-          item.sig = this.rowSignature(item, entry.ctx);
-          this.fillTaskRow(node, item, entry.ctx);
-        }
+        item.sig = entry.lane ? this.cardSignature(item, entry.ctx) : this.rowSignature(item, entry.ctx);
+        entry.list.redraw(item, { context: entry.ctx });
       }
     }
     return edit;

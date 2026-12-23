@@ -8,7 +8,7 @@ const { reviewState, reviewRequester, waitsFor } = require("./review-state");
 const { notificationVotes, voteInputs } = require("./notification-votes");
 const { isReviewDecision, VOTE_GRACE_MS } = require("../orbit-core/collab/core-constants");
 const { dateText, ACCEPTANCE } = require("./notifications");
-const { documentLifecycle, boundDecision, deletedThread, taskWithPage } = require("../orbit-core/collab/notification-links");
+const { documentLifecycle, boundDecision, deletedThread, tasksWithPages } = require("../orbit-core/collab/notification-links");
 const { namesOfPage } = require("../orbit-core/collab/activity-parts");
 const { AccountState } = require("./account-state");
 const { isAssigned, taskRelated, mentionRelated, convertedMentions, assignedDocuments: assignedDocumentsOf } = require("./relevance");
@@ -377,7 +377,7 @@ class ReminderService {
   computeListing(pages, now) {
     const api = this.plugin.api, ws = this.plugin.workspaceService, allowed = new Map();
     const allowedSrc = p => { if (!allowed.has(p)) allowed.set(p, ws.allowedSource(p)); return allowed.get(p); };
-    const tasks = this.taskRecords().filter(r => !r.source || allowedSrc(r.source.path)).map(r => taskWithPage(this.app, r)).filter(Boolean);
+    const tasks = tasksWithPages(this.app, this.taskRecords().filter(r => !r.source || allowedSrc(r.source.path)));
     const lifecycle = documentLifecycle(this.app), boundCache = new Map();
     const bound = r => { if (!lifecycle) return null; if (!boundCache.has(r.id)) boundCache.set(r.id, boundDecision(this.app, r, lifecycle)); return boundCache.get(r.id); };
     const documentTopic = r => {

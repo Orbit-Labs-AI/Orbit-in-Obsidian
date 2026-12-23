@@ -186,6 +186,20 @@ for (const [what, before, from, to] of [
   });
 }
 
+test("a page stays one page when the letter case of its folder and of its own name was changed while Obsidian was closed, and it is later moved and edited", async t => {
+  const { team, alice, bob, text, pages, records, rename } = await teamOf(t), NEW = "archive/Plan.md";
+  if (alice.git("config", "--type=bool", "--default=false", "core.ignorecase").trim() !== "true") { t.skip("Git sees the new letter case on this disk"); return; }
+  alice.rename("notes", "Notes");
+  alice.rename("Notes/plan.md", "Notes/Plan.md");
+  await team.run(["alice", "bob"]);
+  rename("Notes/Plan.md", NEW);
+  alice.edit(NEW, byAlice);
+  bob.edit(PLAN, byBob);
+  await team.run(["alice", "bob"]);
+  await team.settle();
+  assert.deepEqual([pages(), text(NEW), records()], [[NEW, DRAFT].sort(), byBob(byAlice(TEXT)), []]);
+});
+
 test("a new letter case that somebody stages by hand leaves the page one page, with what both wrote in it", async t => {
   const NEW = "notes/Plan.md", { alice, bob, text, pages, records, meet } = await teamOf(t);
   alice.git("mv", "-f", PLAN, NEW);

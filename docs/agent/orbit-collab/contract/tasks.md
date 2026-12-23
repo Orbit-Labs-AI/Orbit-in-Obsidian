@@ -8,7 +8,7 @@ English | [简体中文](tasks.zh-CN.md)
 
 What Orbit reads as a task or a mention, how it writes a member's task page, who may change a task, and where the whiteboard keeps its positions. A task has one home, the note in which it stands; what Board lists is read from the notes. The page [rights](rights.md) says who may do what, the page [sync](sync.md) how two versions of a task page are merged, the [journal](journal.md) how changes are recorded. The [guide for members](../../../human/en-US/orbit-collab/tasks.md) explains what they see.
 
-Source: `workspace.js`, `task-files.js`, `discussion-projection.js`, `unsettled-tasks.js`, `task-relations.js`, `relevance.js`, `board-positions.js`, `board-layout.js` and `canvas.js` in `Obsidian/orbit-collab-core`; `markdown.js`, `mentions.js`, `task-note-format.js`, `personal-tasks.js` and `frontmatter-patch.js` in `Obsidian/orbit-core/collab`; `Obsidian/orbit-core/tasks/task-graph.js`; `task-write.js`, `task-change.js` and `task-rights.js` in `Obsidian/orbit-board/src`
+Source: `workspace.js`, `task-files.js`, `discussion-projection.js`, `unsettled-tasks.js`, `mention-tasks.js`, `task-relations.js`, `relevance.js`, `board-positions.js`, `board-layout.js` and `canvas.js` in `Obsidian/orbit-collab-core`; `markdown.js`, `mentions.js`, `task-note-format.js`, `personal-tasks.js` and `frontmatter-patch.js` in `Obsidian/orbit-core/collab`; `Obsidian/orbit-core/tasks/task-graph.js`; `task-write.js`, `task-change.js` and `task-rights.js` in `Obsidian/orbit-board/src`
 
 ## Records
 
@@ -31,7 +31,7 @@ In the index an item is a `task`, `todo`, `document-task`, `mention` or `request
 3. Never read: hidden folders, private ones (`Private`, `私有`, `私人`) and archives (`Archive`, `归档`), at any depth; Obsidian's excluded files; the folders that the device excludes in Orbit Identity; the store, except its place `tasks`; Excalidraw drawings; a path that leaves the vault through a link of the file system. When a page moves there, its items leave every list.
 4. A page may have 1 MiB, an item 64 KiB. Above 5,000 pages or 10,000 items nothing new is read, and no task can be changed until fewer folders are watched.
 5. A page is read 0.9 seconds after its last change, at most 2 seconds after the first; what a pull brought, at once. Reading changes no page.
-6. A page that cannot be read is set aside: its items stay as they were, nobody can change them through Orbit, and all other pages go on. It comes back by itself once it is sound. The reasons are Git's conflict markers, a damaged task page, a page or an item that is too large, an ID that another page has already, and a box and a status [changed against each other](#boxes-and-statuses-changed-by-hand).
+6. A page that cannot be read is set aside: its items stay as they were, nobody can change them through Orbit, and all other pages go on. It comes back by itself once it is sound. The reasons are Git's conflict markers, a damaged task page, a page or an item that is too large, an ID that another page has already, [a mention that was converted twice](#new-tasks), and a box and a status [changed against each other](#boxes-and-statuses-changed-by-hand).
 7. When two pages have the same ID, a member's current task page keeps it before other pages, and these before a period page.
 8. While the file is invalid, or when it disappears during a session, nothing is read and no task can be changed.
 
@@ -162,9 +162,10 @@ Somebody may tick a box in a task page, or change a status in the data. Then the
 1. A task goes into the page of its first assignee, without one into that of the member who creates it. A subtask without assignees goes beside its parent. Handing a task on does not move it.
 2. `promote` turns a mention or request into a task of its own. The text in its page stays, except for the [ID](#ids). The task goes to the member who accepts it if they are an assignee, otherwise to the first one.
 3. It starts as `todo`, with the title, the people and the priority of the mention. The caller may give `PROMOTE_FIELDS` instead.
-4. Its ID follows from the mention's, so a mention becomes one task, however often it is accepted. If two members accept it before their devices have synced, the task can stand in two pages; the second page is then set aside until one block is removed.
-5. If the ID cannot be written into the page, the task is made all the same, and `notes` gets the reason. If the text changes later, the task may lose its mention.
-6. A mention is dealt with when a task names it in `sourceId` or `mentions`. It can be linked to one task only, and only to a task in a task page.
+4. Its ID follows from the mention and from the member whose page receives it (`taskIdFor` in `mention-tasks.js`). Two devices of one member that accept it while offline therefore meet in one task. Two members who accept it before their devices have synced get a task each, and both name the mention. Whoever accepts it later gets a task that is there already.
+5. Earlier builds derived the ID from the mention alone, so both tasks could have one ID. The second page is then set aside with the stage `converted-twice`. Its owner chooses **Keep both tasks** under **Identity and members**: the task in this page gets the ID that rule 4 gives it, `parentId`, `blockedBy` and `related` of the other tasks in the page follow, and no other character changes. Comments stay with the ID they were written for.
+6. If the ID cannot be written into the page, the task is made all the same, and `notes` gets the reason. If the text changes later, the task may lose its mention.
+7. A mention is dealt with when a task names it in `sourceId` or `mentions`. It can be linked to one task only, and only to a task in a task page.
 
 ## Changing a task
 
@@ -205,7 +206,7 @@ A dialog of Board with fields belongs to the account that opened it (`showToAuth
 
 ## Linked pages
 
-1. `links` and `note` hold the paths as they were saved. They are shown as the place where the page is now that had this path when the task was made and last edited, also when another page has the path since, if the history of moves is complete and names one place; otherwise as saved. Where a shown link differs from the saved one, `movedLinks` gives the saved paths behind it.
+1. `links` and `note` hold the paths as they were saved. They are shown as the place where the page is now that had this path when the task was made and last edited, also when another page has the path since, if the history of moves is complete and names one place; otherwise as saved. Where a shown link differs from the saved one, `movedLinks` gives the saved paths behind it, and `movedNote` the saved path behind a `note` that is shown elsewhere. A path that has been followed is not followed again: its page may have a name now that another page had when the task was made.
 2. The saved path follows with the next change of the task, or by itself on a device of the page's owner, about 2.5 seconds after the move is known.
 3. For a page that Git has never seen, a link in the readable line that Obsidian has changed counts, as long as the file name is the same and no other page has left that place.
 4. Otherwise the path stays, also when the page is gone, and while the commits of a pull are being read. Orbit never guesses.
@@ -228,7 +229,7 @@ One rule (`relatedTo`) for Board, for `workspace.query` with a `member` and for 
 2. A to-do concerns its assignees.
 3. A mention concerns the people that its own lines name, until a task has taken it up. One that names everybody counts only when asked for (`broadcast`), and not for a member to whom the page is assigned.
 4. The line of names above a vote belongs to the vote and is nobody's mention.
-5. Somebody in `waiting` counts like an assignee here, so the item stays on their lists. The same rule (`isAssigned`) puts its discussion among theirs, announces comments on it to them, and counts it in their profile.
+5. Somebody in `waiting` counts like an assignee here, so the item stays on their lists. The same rule (`isAssigned`) puts its discussion among theirs, announces comments on it to them, and counts it in their profile. The profile leaves out what went with its page.
 
 ## Whiteboard and canvas
 
@@ -272,13 +273,14 @@ Of Orbit Identity, in `api.workspace`:
 
 | Name | Gives |
 | --- | --- |
-| `query({ member, status, kind, text, includeArchived })` | Items, the newest first. `includeArchived` adds archived tasks, never archived pages |
+| `query({ member, status, kind, text, includeArchived })` | Items, the newest first. `includeArchived` adds archived tasks, never archived pages. A task archived with its page counts as archived and has `lifecycle`; one deleted with its page is never among them |
 | `snapshot()` | All items as they are now, with `get`, `has` and `changes(since)` |
 | `createTask(values, id, options)` | A task. `children` makes subtasks: at most 100 of `{ id }` or `{ title }`, each with its own result |
 | `updateTask(id, patch, options)`, `toggleTask(id, expectedHeads)` | The changed task. `expectedHeads` refuses when the task has changed since |
 | `promote(id, values, { notes })`, `linkMention(id, taskId, expectedHeads, link, { notes })` | The task of a mention. `notes` gets the reason when the page could not take the ID |
 | `updateDocument(path, patch, expectedHash, { policyRevision })` | A change of a page's fields |
-| `setAside()`, `recheck(paths)` | The pages that are set aside, with stage, line and reason; reads them again |
+| `setAside()`, `recheck(paths)` | The pages that are set aside, with owner, stage, line and reason; reads them again |
+| `keepBothTasks(path)` | Gives the tasks of this page that share an ID with another conversion of the same mention an ID of their own. Only for the owner of the page |
 | `boardLayout()`, `setBoardLayout({ nodes })`, `exportCanvas(ids, { title })` | Positions, their change, a canvas |
 | `orbit-workspace:changed`, `orbit-board-layout:changed` | Events: items or pages have changed, with their IDs and paths; positions have changed |
 

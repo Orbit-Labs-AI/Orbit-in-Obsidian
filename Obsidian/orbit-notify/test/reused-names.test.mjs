@@ -2,22 +2,12 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import { createTeam, page, HOUR, IDENTITY_STEPS, MINUTE, OTHER_SESSION, SESSION } from "./helpers/member-devices.mjs";
+import { indexed } from "./helpers/moves-index.mjs";
 
 const OLD = "Untitled.md", NEW = "Minutes.md";
 const ASKED = page(["# Meeting", "", "@小鲍 please confirm the budget.", "", "The budget has three parts."], { Owner: "alice" });
 const HOME = { files: { "Home.md": page(["# Home"]) } };
 const OTHER = page(["# Reading notes", "", "The first chapter is about history."], { Owner: "carol" });
-
-function indexed(bob) {
-  const { app, api } = bob;
-  const { PathMoves } = bob.source("orbit-collab-core/path-moves.js"), { DocumentLifecycle } = bob.source("orbit-collab-core/document-lifecycle.js");
-  const moves = new PathMoves({ app, actor: () => "bob", onChange: () => app.workspace.trigger("orbit-moves:changed"), index: null });
-  const lifecycle = new DocumentLifecycle({ app, moves, onChange: () => app.workspace.trigger("orbit-identity:lifecycle") });
-  const asked = ["resolve", "history", "names", "trail", "current"].map(name => [name, (...args) => moves[name](...args)]);
-  api.moves = { version: 1, ready: path => moves.isRead(path), ...Object.fromEntries(asked) };
-  api.documentLifecycle = { version: 1, status: (path, record) => lifecycle.status(path, record), history: path => lifecycle.history(path) };
-  return { moves, lifecycle };
-}
 
 async function ready(team, name = "bob", options = {}) {
   const bob = await team.ready("bob", name, options), { app, api } = bob, { moves, lifecycle } = indexed(bob);

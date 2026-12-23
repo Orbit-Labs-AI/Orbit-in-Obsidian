@@ -71,6 +71,16 @@ test("candidate scanning does not rewrite source Markdown", async () => {
   assert.ok(f.files.has(".obsidian/plugins/orbit-identity/index/alice.json"));
   assert.equal(f.files.has("Agent/collaboration/index/alice.json"), false);
 });
+test("a query answers a task that was archived with its page only with the archived ones, and never one that was deleted with it", async () => {
+  const f = fixture({ "Notes/a.md": "- [ ] Stays @bob\n- [ ] Archived @bob\n- [ ] Deleted @bob\n" }), fates = new Map();
+  await f.service.scan();
+  const idOf = title => f.service.list().find(record => record.values.title.startsWith(title)).id, titles = options => f.service.query(options).map(record => record.values.title).sort();
+  f.app.plugins.plugins["orbit-identity"] = { api: { references: { recordState: (kind, id) => (kind === "task" && fates.get(id)) || null } } };
+  assert.deepEqual(titles({ member: "bob" }), ["Archived", "Deleted", "Stays"]);
+  fates.set(idOf("Archived"), { state: "archived", at: "2026-12-20T08:00:00.000Z", actor: "alice" }).set(idOf("Deleted"), { state: "deleted" });
+  for (const options of [{}, { member: "bob" }, { status: "todo" }]) assert.deepEqual(titles(options), ["Stays"]);
+  assert.deepEqual(f.service.query({ includeArchived: true }).map(record => [record.values.title, record.values.archived === true, record.lifecycle?.by ?? ""]).sort(), [["Archived", true, "alice"], ["Stays", false, ""]]);
+});
 test("title edits preserve inline status, assignees and an existing block reference", () => {
   const raw = "- [ ] Review @bob <!-- orbit-status:in-review --> ^existing";
   const before = md.scanMarkdown("Notes/a.md", raw, parseYaml)[0];

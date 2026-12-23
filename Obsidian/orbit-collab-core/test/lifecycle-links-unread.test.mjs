@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { createObsidian } from "../../orbit-testkit/obsidian.mjs";
-import { startDevice } from "./helpers/lifecycle-devices.mjs";
+import { startDevice, whileWaitingForSync } from "./helpers/lifecycle-devices.mjs";
 
 const page = "Notes/a.md", other = "Notes/b.md", image = "Attachments/photo.png", second = "Attachments/two.png";
 const shows = (...pictures) => pictures.map(picture => "![[" + picture + "]]").join(" ");
@@ -32,6 +32,39 @@ for (const action of ["delete", "archive"]) test("while Obsidian has not read th
   assert.deepEqual(await unused(device), ["Attachments/spare.png"]);
   const { attachments, affected } = await device.service.impact({ paths: [other], action });
   assert.deepEqual([attachments.collected.map(({ path }) => path), attachments.linksUnread, affected], [[image], undefined, true]);
+});
+
+const board = "Notes/board.canvas", brokenCanvas = { [board]: "{" };
+const readBoard = device => { device.put(board, JSON.stringify({ nodes: [], edges: [] })); };
+const waits = {
+  "the links of another note": { begin: device => device.forgetLinks(other), end: device => device.readLinks() },
+  "the links of the page itself": { begin: device => device.forgetLinks(page), end: device => device.readLinks() },
+  "a canvas": { extra: brokenCanvas, begin() {}, end: readBoard },
+};
+for (const [what, { extra = {}, begin, end }] of Object.entries(waits)) for (const action of ["delete", "archive"]) test("a page goes as confirmed and its picture stays when " + what + " could be read only after the question: " + action, async t => {
+  const device = await startDevice(t, { [page]: shows(image), [other]: "Nothing.", [image]: "photo", ...extra }, { pace: 100 }), wanted = request(action);
+  begin(device);
+  const shown = await device.service.impact(wanted);
+  assert.deepEqual(shown.attachments.collected, []);
+  end(device);
+  assert.deepEqual((await device.service.impact(wanted)).attachments.collected.map(({ path }) => path), [image], "now it would go");
+  const { operation } = await device.service.apply({ ...wanted, shown });
+  assert.deepEqual([device.has(page), device.textOf(image), operation.state], [false, "photo", "applied"]);
+});
+
+test("a page that an agent deletes goes and its picture stays when Obsidian finishes reading the links between the check and the deletion", async t => {
+  const device = await startDevice(t, { [page]: shows(image), [other]: "Nothing.", [image]: "photo" }, { pace: 100 });
+  device.forgetLinks(other);
+  whileWaitingForSync(device, device.readLinks);
+  await device.service.apply(request("delete"));
+  assert.deepEqual([device.has(page), device.has(image)], [false, true]);
+});
+
+test("nothing goes when a picture that every note's links had shown as used by another one would go with the page after all", async t => {
+  const device = await startDevice(t, files), shown = await device.service.impact(request("delete"));
+  device.put(other, "Nothing.");
+  await assert.rejects(device.service.apply({ ...request("delete"), shown }), { code: "CONFLICT" });
+  assert.deepEqual([page, image].filter(device.has), [page, image]);
 });
 
 test("the pictures of a deleted page go with it although Obsidian reads links again after each file", async t => {

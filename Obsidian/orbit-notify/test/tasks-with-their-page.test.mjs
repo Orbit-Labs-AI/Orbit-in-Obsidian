@@ -59,6 +59,11 @@ async function withTasks(t, tasks, { isRead = true } = {}) {
       const { rows } = await team.clock.until(plugin.snapshot({ fresh: true })), { open, archived } = plugin.todoList(rows, api, "bob", team.clock.now());
       return { open: open.map(row => row.targetId), ended: archived.map(row => [row.targetId, row.ended]) };
     },
+    async numbers() {
+      const { project } = await team.clock.until(plugin.statsData({ days: 30 })), { events } = await team.clock.until(plugin.bulletinData("month"));
+      const { total, open: isOpen, overdue, created } = project.tasks;
+      return { total, open: isOpen, overdue, created, listed: events.filter(event => event.type === "task").map(event => event.id).sort() };
+    },
   };
 }
 
@@ -102,6 +107,21 @@ describe("the to-do of a task whose page is archived or deleted", () => {
     assert.equal(bob.banners.length, 1);
   });
 
+  it("that was put off rings once, when Orbit has read what became of the pages, if its time came before that", async t => {
+    const world = await withTasks(t, [assigned("t1")]), { team, bob } = world;
+    await bob.cycle();
+    const { rows } = await team.clock.until(bob.plugin.snapshot({ fresh: true })), before = bob.banners.length;
+    await team.clock.until(bob.plugin.snooze(rows[0].id, HOUR));
+    await world.unread(async () => {
+      await team.clock.advance(2 * HOUR);
+      await bob.cycle();
+      assert.equal(bob.banners.length - before, 0);
+    });
+    await team.clock.advance(HOUR);
+    await bob.cycle();
+    assert.equal(bob.banners.length - before, 1);
+  });
+
   it("keeps the time at which it ended through a start that has not read the pages yet", async t => {
     const world = await withTasks(t, [assigned("t1")]), { team, bob } = world, endedAt = async () => {
       const { rows, api } = await team.clock.until(bob.plugin.snapshot({ fresh: true }));
@@ -114,5 +134,18 @@ describe("the to-do of a task whose page is archived or deleted", () => {
     await world.sleeps(3 * DAY);
     await world.unread(async () => { assert.deepEqual((await world.shown()).open, ["t1"]); });
     assert.equal(await endedAt(), ended);
+  });
+});
+
+describe("the statistics and Team activity", () => {
+  it("leave out a task that was archived or deleted with its page, and count it again when the page is back", async t => {
+    const late = { due: "2026-11-30" }, world = await withTasks(t, [assigned("t1", late), assigned("t2", late), assigned("t3")]);
+    const all = { total: 3, open: 3, overdue: 2, created: 3, listed: ["t1", "t2", "t3"] };
+    assert.deepEqual(await world.numbers(), all);
+    await world.page("archived", "t1");
+    await world.page("deleted", "t2");
+    assert.deepEqual(await world.numbers(), { total: 1, open: 1, overdue: 0, created: 1, listed: ["t3"] });
+    await world.page(null, "t1", "t2");
+    assert.deepEqual(await world.numbers(), all);
   });
 });

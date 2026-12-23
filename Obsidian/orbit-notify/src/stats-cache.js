@@ -74,7 +74,6 @@ function createStatsCache({ app, gitReader, logger = null, fs = require("node:fs
   let writes = 0, ignored = null, ignoreCheck = null, reportedNotIgnored = false, lastFailure = "", disposed = false;
   const stats = { reads: 0, writes: 0, wiped: 0, migrated: 0, removedTemporaries: 0, ignoreChecks: 0 };
   const clearSave = () => { if (saveTimer !== null) { clearTimer(saveTimer); saveTimer = null; } };
-  const canFlush = cur => Boolean(!writing && cur && cur.dirty && !cur.pending && cur.writable);
   const runWrite = (cur, forceDisposing = false) => {
     const key = resolvedFile;
     const prev = (key && WRITE_CHAINS.get(key)) || writing || Promise.resolve();
@@ -208,27 +207,6 @@ function createStatsCache({ app, gitReader, logger = null, fs = require("node:fs
   }
   function save() { clearSave(); return runWrite(generation); }
   function schedule(cur) { if (!cur || disposed) return; cur.dirty = true; if (saveTimer === null) saveTimer = setTimer(() => { saveTimer = null; void save(); }, STATS_CACHE_SAVE_DELAY_MS); }
-  function flushSync() {
-    clearSave();
-    const cur = generation;
-    if (!canFlush(cur) || !resolvedFile || WRITE_CHAINS.has(resolvedFile) || typeof fs.writeFileSync !== "function" || typeof fs.renameSync !== "function") return false;
-    cur.dirty = false;
-    const text = serialize(cur), temp = tempOf(resolvedFile);
-    ACTIVE_TMPS.add(temp);
-    try {
-      fs.mkdirSync?.(paths.dirname(resolvedFile), { recursive: true });
-      fs.writeFileSync(temp, text, "utf8");
-      fs.renameSync(temp, resolvedFile);
-      onWriteOk();
-      return true;
-    } catch (err) {
-      try { fs.rmSync?.(temp, { force: true }); } catch {}
-      onWriteErr(cur, err);
-      return false;
-    } finally {
-      ACTIVE_TMPS.delete(temp);
-    }
-  }
   function dispose() {
     if (disposed) return writing || Promise.resolve();
     clearSave();
@@ -239,7 +217,7 @@ function createStatsCache({ app, gitReader, logger = null, fs = require("node:fs
     return writing || Promise.resolve();
   }
   return {
-    open, changed(cur) { cur.revision++; schedule(cur); }, schedule, save, flushSync, dispose,
+    open, changed(cur) { cur.revision++; schedule(cur); }, schedule, save, dispose,
     get current() { return generation; }, get writing() { return Boolean(writing); },
     get timerPending() { return saveTimer !== null; }, get stats() { return { ...stats, writes }; },
   };

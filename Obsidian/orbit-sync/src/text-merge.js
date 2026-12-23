@@ -1,14 +1,13 @@
 "use strict";
 
-const { tokens, lines, join, same, blank, wordy, wordsOf, beyond } = require("./text-units");
+const { tokens, lines, join, same, blank, wordy, isStop } = require("./text-units");
 const { ITEM_MARK, leadOf, fenceAfter, hasFence, rowOf, rowsOf, inPlace, crossedSections } = require("./text-outline");
 const { alignTokens, keyOf, blockId, LineAlignment } = require("./text-align");
 const { ListNumbers } = require("./text-numbers");
 const { withSpacing } = require("./text-spacing");
+const { keepShared } = require("./text-kept");
 
-const STOP = /^[。！？；\n]$/, STOP_ASCII = /^[.!?;]$/;
 const BOX = new RegExp(`^((?:[ \\t]*>)*[ \\t]*${ITEM_MARK}\\s+\\[).\\](.+)`, "u"), EMPTY_ITEM = new RegExp(`^[ \\t]*${ITEM_MARK}[ \\t]+\\n?$`);
-const isStop = (list, i) => STOP.test(list[i]) || (STOP_ASCII.test(list[i]) && /^\s/.test(list[i + 1] || ""));
 const settle = ([base, ours, theirs]) => (same(ours, base) || same(ours, theirs) ? theirs : same(theirs, base) ? ours : null);
 const cut = (lists, { at, end }) => lists.map((list, s) => list.slice(at[s], end[s]));
 
@@ -41,15 +40,6 @@ function sentences(lists, pieces) {
     });
     out.at(-1).push({ firm: true, texts: [texts[0].slice(from)] });
   }
-  return out;
-}
-
-function wordsBySentence(line) {
-  const out = [[]];
-  tokens(line).forEach((token, i, list) => {
-    if (wordy(token)) out.at(-1).push(token);
-    if (isStop(list, i)) out.push([]);
-  });
   return out;
 }
 
@@ -155,31 +145,31 @@ function mergeHunk(hunk, following) {
     return { piece, rows: rowsIn(piece)[0], clean: false };
   };
   const missing = ({ at, end }) => [1, 2].filter(s => at[s] === end[s]);
-  const isGapOf = (gap, dispute) => { const sides = missing(gap.piece); return gap.clean && !dispute.clean && sides.length === 1 && missing(dispute.piece).includes(sides[0]) && cut(lists, gap.piece).flat().every(blank); };
-  const disputed = parts => ({ piece: { at: parts[0].piece.at, end: parts.at(-1).piece.end }, rows: parts.flatMap(({ piece, rows, clean }) => (clean ? rowsIn(piece)[0] : rows)), clean: false });
+  const isBlank = ({ piece }) => cut(lists, piece).flat().every(blank);
+  const isGapOf = (gap, dispute) => { const sides = missing(gap.piece); return gap.clean && !dispute.clean && sides.length === 1 && missing(dispute.piece).includes(sides[0]) && isBlank(gap); };
+  const disputed = parts => ({ piece: { at: parts[0].piece.at, end: parts.at(-1).piece.end }, rows: parts.flatMap(({ piece, rows, clean }) => (clean ? rowsIn(piece)[0] : rows)), clean: false, held: parts.some(({ held }) => held) });
   const withGaps = (parts, part) => {
     const last = parts.at(-1);
     return last && (isGapOf(last, part) || isGapOf(part, last)) ? [...parts.slice(0, -1), disputed([last, part])] : [...parts, part];
   };
-  const movedWords = ({ piece, rows, clean }) => {
-    const [old, ours, theirs] = cut(lists, piece), stay = rows.flatMap(row => wordsOf(row.line));
-    return clean ? ours.flatMap(wordsBySentence).map(words => beyond(words, stay)).filter(gone => gone.length) : beyond(theirs.flatMap(wordsOf), old.flatMap(wordsOf));
+  const withHeld = (parts, part) => {
+    const n = parts.findLastIndex(own => !isBlank(own)), last = parts[n];
+    return last && !last.clean && !part.clean && (last.held || part.held) ? [...parts.slice(0, n), disputed([...parts.slice(n), part])] : [...parts, part];
   };
-  const wentInto = (part, dispute) => part.clean && !dispute.clean && part.moved.some(gone => beyond(gone, dispute.moved).length * 2 <= gone.length);
-  const withMoves = (parts, next) => {
-    const part = { ...next, moved: movedWords(next) }, n = parts.findIndex(other => wentInto(other, part) || wentInto(part, other));
-    return n < 0 ? [...parts, part] : withMoves(parts.slice(0, n), disputed([...parts.slice(n), part]));
-  };
-  const parts = split(lists, maps, i => !blank(lists[0][i])).flatMap(piece => {
+  let parts = split(lists, maps, i => !blank(lists[0][i])).flatMap(piece => {
     if (piece.firm) return cut(lists, piece)[0].map((_, n) => mergeLine({ at: piece.at.map(from => from + n), end: piece.at.map(from => from + n + 1) }, piece.at[0] + n));
     return cut(lists, piece)[0].every(emptyItem) ? [mergeAdded(piece)] : sectionsOf(lists, places, piece).map(mergeLost);
-  }).reduce(withGaps, []).reduce(withMoves, []);
-  const rows = parts.flatMap(part => part.rows), lowest = [...rows, ...sides.flat()].reduce((least, row) => Math.min(least, row.rank), Infinity), below = [];
-  for (const row of rowsOf(following, n => `below:${n}`)) {
-    if (below.length && below.at(-1).rank <= lowest) break;
-    if (row.rank < (below.at(-1)?.rank ?? Infinity)) below.push(row);
-  }
-  return inPlace(sides.map(side => [...side, ...below]), [...rows, ...below]) ? parts.map(({ piece, rows: own, clean }) => ({ texts: cut(written, piece), text: join(own.map(row => row.line)), origins: own.map(originOf), clean })) : null;
+  });
+  return () => {
+    parts = parts.reduce(withGaps, []).reduce(withHeld, []);
+    const rows = parts.flatMap(part => part.rows), lowest = [...rows, ...sides.flat()].reduce((least, row) => Math.min(least, row.rank), Infinity), below = [];
+    for (const row of rowsOf(following, n => `below:${n}`)) {
+      if (below.length && below.at(-1).rank <= lowest) break;
+      if (row.rank < (below.at(-1)?.rank ?? Infinity)) below.push(row);
+    }
+    if (!inPlace(sides.map(side => [...side, ...below]), [...rows, ...below])) return null;
+    return parts.map(part => Object.assign(part, { byWords: true, texts: cut(written, part.piece), versions: cut(lists, part.piece), lines: part.rows.map(row => row.line), origins: part.rows.map(originOf), hold: () => Object.assign(part, { rows: rowsIn(part.piece)[0], clean: false, held: true }) }));
+  };
 }
 
 function linePlan(texts, words = true) {
@@ -194,7 +184,7 @@ function crossesSection(texts) {
 }
 
 function mergeText(base, ours, theirs, { words = true } = {}) {
-  const { written, numbers, lists, alignment, pieces } = linePlan([base, ours, theirs], words), conflicts = [], origins = [];
+  const { written, numbers, lists, alignment, pieces } = linePlan([base, ours, theirs], words), conflicts = [], origins = [], passages = [];
   const spans = words ? crossedSections(lists, pieces, alignment.code) : new Map();
   let text = "";
   const clash = (texts, own) => {
@@ -208,21 +198,31 @@ function mergeText(base, ours, theirs, { words = true } = {}) {
     const [old, ...sides] = cut(lists, piece);
     return !hasFence(old) && !sides.every(hasFence) && sides.every(side => fenceAfter(null, side) === null);
   };
+  const partOf = (piece, side, clean = false) => {
+    const versions = cut(lists, piece);
+    return { texts: cut(written, piece), versions, lines: versions[side], origins: alignment.origins(side, piece), firm: piece.firm, byWords: !piece.firm && prose(piece), clean };
+  };
+  const settledSide = piece => { const texts = cut(lists, piece); return piece.firm ? 0 : texts.indexOf(settle(texts)); };
+  const passageOf = (piece, next) => {
+    const side = settledSide(piece), byLines = () => (prose(piece) ? mergeHunk(alignment.hunk(piece), next ? cut(lists, next)[0] : []) : null);
+    const settled = side < 0 ? null : { ...partOf(piece, side, true), hold: () => { partsOf = byLines(); } };
+    let partsOf = settled ? () => [settled] : byLines();
+    return () => partsOf?.() ?? [partOf(piece, 1)];
+  };
   for (let n = 0; n < pieces.length; n++) {
+    const first = n;
     let piece = pieces[n];
     if (spans.has(n)) {
       n = spans.get(n);
-      const span = { at: piece.at, end: pieces[n].end };
-      clash(cut(written, span), join(cut(lists, span)[1]));
-      origins.push(alignment.origins(1, span));
+      const span = partOf({ at: piece.at, end: pieces[n].end }, 1);
+      passages.push(() => [span]);
       continue;
     }
     while (!piece.firm && pieces[n + 2] && !spans.has(n + 2) && cut(lists, pieces[n + 1])[0].every(blank) && prose(piece) && prose(pieces[n + 2])) { piece = { firm: false, at: piece.at, end: pieces[n + 2].end }; n += 2; }
-    const texts = cut(lists, piece), settled = piece.firm ? texts[0] : settle(texts);
-    if (settled) { text += join(settled); origins.push(alignment.origins(texts.indexOf(settled), piece)); continue; }
-    const whole = [{ texts: cut(written, piece), text: join(texts[1]), origins: alignment.origins(1, piece), clean: false }], tail = pieces[n + 1] ? cut(lists, pieces[n + 1])[0] : [];
-    for (const part of (prose(piece) ? mergeHunk(alignment.hunk(piece), tail) : null) ?? whole) { if (part.clean) text += part.text; else clash(part.texts, part.text); origins.push(part.origins); }
+    if (settledSide(piece) < 0) passages.push(passageOf(piece, pieces[n + 1]));
+    else for (let own = first; own <= n; own++) passages.push(passageOf(pieces[own], pieces[own + 1]));
   }
+  for (const part of keepShared(passages)) { if (part.clean) text += join(part.lines); else clash(part.texts, join(part.lines)); origins.push(part.origins); }
   const spaced = words && withSpacing({ text, conflicts, origins: origins.flat() }, lists, alignment.code);
   const done = spaced ? numbers.finish(spaced.text, spaced.conflicts, spaced.origins) : { text, conflicts };
   const size = ours !== "" && !ours.endsWith("\n") && done.text.endsWith("\n") ? done.text.length - 1 : done.text.length;

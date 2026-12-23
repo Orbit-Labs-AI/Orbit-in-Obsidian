@@ -94,7 +94,7 @@ The score of the team is the average of its members, also of those who did littl
 - It knows this vault only. Meetings, talks, code, reading and thinking leave no trace in it.
 - Shortening a text, sorting and moving pages count only for **Rhythm**, however useful they are.
 - An agent's words count for the person in whose commits they are.
-- It can change later: when a comment, a task or a decision is deleted or archived, its points go.
+- It can change later: when a comment, a task or a decision is deleted or archived, also together with its page, its points go.
 
 Read it as a picture of how the work is spread, not as a grade.
 

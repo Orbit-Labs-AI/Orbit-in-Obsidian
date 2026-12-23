@@ -212,6 +212,71 @@ test("A dropped card shows in its new column before the write lands, and a refus
   assert.match(f.view.statusText.textContent, /changed since it was displayed/);
 });
 
+const REFUSED_AT_ONCE = {
+  "a colleague changed the task while the menu was open": {
+    before: (f, id) => f.change("bob", id, { status: "in-progress" }),
+    message: /changed since it was displayed/,
+    kept: "in-progress",
+  },
+  "the task's note holds words that are not saved yet": {
+    async before(f) {
+      const leaf = f.app.workspace.getLeaf("tab");
+      await f.clock.until(leaf.openFile(f.app.vault.getFileByPath(f.memberNote("alice"))));
+      leaf.view.editor.setValue(leaf.view.editor.getValue() + "\nnot saved yet\n");
+    },
+    message: /unsaved or newer text/,
+    kept: "todo",
+  },
+};
+for (const layout of ["list", "table", "board"]) for (const [reason, { before, message, kept }] of Object.entries(REFUSED_AT_ONCE)) {
+  test(`A change refused at once leaves the saved status on screen: ${layout}, ${reason}`, async t => {
+    const f = await realServiceFixture();
+    t.after(() => f.cleanup());
+    const { id } = await f.createTask({ title: "Shared", assignees: ["alice"], status: "todo" });
+    f.view.setOpt("layout", layout, "tasks");
+    f.view.setOpt("groupBy", "priority", "tasks");
+    f.view.renderData(true);
+    await f.settle();
+    const drawn = () => (layout === "board" ? cardOf : rowOf)(f, id);
+    const opened = f.shown(id);
+    await before(f, id);
+    await f.view.editTask(opened, { status: "done" }, null, "Change status");
+    await f.settle();
+    assert.match(f.view.statusText.textContent, message);
+    assert.equal(f.stored(id).values.status, kept);
+    assert.equal(drawn().dataset.status, kept);
+    assert.equal(drawn().classList.contains("is-closed"), false);
+  });
+}
+
+const LEFT_BEFORE_THE_REFUSAL = {
+  "archived from its menu": { act: f => f.view.runTask("Archive", () => f.view.archiveTask(f.plugin.snapshot().tasks[0], true)) },
+  "the whiteboard opened before the refusal": {
+    act: f => { const edit = f.view.editTask(f.plugin.snapshot().tasks[0], { status: "done" }, null, "Change status"); f.view.setLayout("whiteboard"); return edit; },
+    back: (f, layout) => f.view.setLayout(layout),
+  },
+};
+for (const layout of ["list", "table", "board"]) for (const [way, { act, back }] of Object.entries(LEFT_BEFORE_THE_REFUSAL)) {
+  test(`A task whose change is refused at once looks as before: ${layout}, ${way}`, async t => {
+    const f = await listFixture(fixture => [fixture.makeRecord("task", "t1", { title: "Plan", status: "todo", priority: "none", owner: "alice", assignee: "alice" }, { heads: ["h1"] })]);
+    t.after(() => f.cleanup());
+    f.view.setLayout(layout);
+    f.view.setGroup("priority");
+    await f.settle();
+    const drawn = () => (layout === "board" ? cardOf : rowOf)(f, "t1");
+    const look = () => [drawn().className, drawn().dataset.status, drawn().dataset.sig, drawn().textContent];
+    const before = look();
+    let refused = 0;
+    f.identityApi.mutate = async () => { refused += 1; throw new Error("The note is read-only."); };
+    await act(f);
+    await f.settle();
+    back?.(f, layout);
+    await f.settle();
+    assert.equal(refused, 1);
+    assert.deepEqual(look(), before);
+  });
+}
+
 test("Arrow keys move between rows without reading layout", async t => {
   const f = await listFixture(fixture => syntheticTasks(fixture, 12));
   t.after(() => f.cleanup());

@@ -25,7 +25,7 @@ export const READY_BUILD = process.env.ORBIT_E2E_BUILD || '';
 export const DEFAULT_DEVICES = [{ name: 'maint', login: MAINTAINER }, { name: 'bob1', login: 'bob' }, { name: 'bob2', login: 'bob' }];
 
 export function gitEnv(home) {
-  return { ...process.env, HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(home, '.gitconfig'), GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' };
+  return { ...process.env, HOME: home, GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'maintenance.auto', GIT_CONFIG_VALUE_0: 'false', GIT_CONFIG_KEY_1: 'gc.auto', GIT_CONFIG_VALUE_1: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(home, '.gitconfig'), GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' };
 }
 export async function git(cwd, args, home, extraEnv = {}) {
   const { stdout } = await run('git', args, { cwd, env: { ...gitEnv(home), ...extraEnv }, maxBuffer: 64 * 1024 * 1024 });
@@ -272,7 +272,7 @@ async function populateEnv(root, { devices, syncJsonFile, fixture, from, buildRe
   await git(seed, ['commit', '-q', '-m', 'chore: synthetic fixture vault'], seedHome);
   await git(seed, ['remote', 'add', 'origin', remote], seedHome);
   await git(seed, ['push', '-q', '-u', 'origin', 'collab'], seedHome);
-  await rm(seed, { recursive: true, force: true });
+  await rm(seed, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   const list = [];
   for (const [index, device] of devices.entries()) {
     const dir = path.join(root, 'devices', device.name), home = path.join(dir, 'home'), vault = path.join(dir, `vault-${device.name}`);

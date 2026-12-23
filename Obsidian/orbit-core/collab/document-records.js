@@ -28,6 +28,7 @@ const loginsOf = value => [...new Set((Array.isArray(value) ? value : []).map(lo
 const writerOf = file => WRITER.exec(file)?.[1] || "";
 const latest = docs => docs.reduce((last, doc) => (!last || doc.time >= last.time ? doc : last), null);
 const NO_MOVES = Object.freeze({ trail: path => [path], leftFrom: () => null, livesOn: () => false });
+const aheadIn = value => (plain(value) && [value.head, value.to, value.by].every(part => typeof part === "string") ? { head: value.head, to: value.to, by: value.by } : null);
 const signOf = line => digest(JSON.stringify(line)).slice(0, 32), signsIn = text => parseLines(text).lines.filter(line => line.kind === KIND).map(signOf);
 const put = (map, key, value) => { const held = map.get(key); if (held) held.push(value); else map.set(key, [value]); };
 
@@ -68,7 +69,7 @@ function entryOf(line, fallbackId) {
     id: typeof line.eventId === "string" && line.eventId ? line.eventId : fallbackId,
     doc: typeof line.doc === "string" ? line.doc : "", after: typeof line.after === "string" ? line.after : "",
     from: loginOf(line.from), to: loginOf(line.to), left: op === "move" && typeof line.from === "string" ? keyOf(line.from) : "",
-    gone: typeof line.gone === "string" && GONE.test(line.gone) ? line.gone : null,
+    gone: typeof line.gone === "string" && GONE.test(line.gone) ? line.gone : null, ahead: aheadIn(line.ahead),
   };
 }
 
@@ -207,9 +208,10 @@ function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin 
   const files = new Map();
   let docs = null, deletions = [], isPlaced = false, pinned = null, ends = null, pages = null, claims = null;
   const replaced = () => { isPlaced = false; ends = pages = claims = null; }, changed = () => { docs = pinned = null; replaced(); };
-  const placesOf = ({ path, line }, slack = 0) => moves.trail(path, { since: line.time, gone: line.gone, slack });
+  const writtenIn = ({ time, gone, ahead }) => ({ since: time, gone, ahead });
+  const placesOf = ({ path, line }, slack = 0) => moves.trail(path, { ...writtenIn(line), slack });
   const endOf = place => placesOf(place)[0];
-  const livesOn = ({ path, actor, stood: { path: from, line } }) => moves.livesOn(from, { since: line.time, gone: line.gone, removed: { path, by: actor } });
+  const livesOn = ({ path, actor, stood: { path: from, line } }) => moves.livesOn(from, { ...writtenIn(line), removed: { path, by: actor } });
   function folded() {
     if (docs && !isPlaced && deletions.some(line => line.livesOn !== livesOn(line))) docs = pinned = null;
     isPlaced = true;
@@ -323,7 +325,7 @@ function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin 
       const at = record && record.time + 1 > now && record.time <= now + DAY ? record.time + 1 : now;
       return {
         schema: 1, eventId: index ? newId() : eventId || newId(), kind: KIND, op, doc: id, path, at: new Date(at).toISOString(), seq: seq + index, actor, device,
-        ...(record ? { after: op === "delete" && record.lines.some(line => line.sign === seen) ? seen : record.sign } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}), ...(left ? { gone: left.gone } : {}), patch: op === "move" || op === "restore" ? { ...record.raw } : patch,
+        ...(record ? { after: op === "delete" && record.lines.some(line => line.sign === seen) ? seen : record.sign } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}), ...(left ? { gone: left.gone, ...(left.ahead ? { ahead: left.ahead } : {}) } : {}), patch: op === "move" || op === "restore" ? { ...record.raw } : patch,
       };
     });
   }

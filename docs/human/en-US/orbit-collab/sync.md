@@ -49,11 +49,12 @@ If you both changed the same words, one text stays in the note and a card keeps 
 | **Keep both** | Both, one below the other |
 
 - The card is the same for everybody. When one person has chosen, it is gone for all. Only people who may edit the note can choose. When the note is renamed or moved, the card goes along.
+- If one of you moved a sentence into a paragraph that the other one changed, too, the sentence stays at its old place. Unless the two places are neighbours, there are two cards then. Choose the same person's text on both: otherwise the sentence stands in the note twice, or not at all.
 - If somebody has changed the passage since, no button overwrites it. Open the note, put it right by hand, then choose the text that stands in the note.
 - Between two devices of your own, the card offers **Keep current** and **Use the other device's**.
 - Pictures, PDFs and drawings cannot be joined. Both versions stay, one of them as a copy with “conflict” and the date in its name, and the card asks which one you keep.
-- If somebody deleted what you changed, the file stays, and the card offers **Keep the file** and **Delete the file**. If there is a new page under its name by now, that one keeps the name. Yours stands beside it, with “conflict” in its name.
-- If you both gave a file a new name, it is there under both names. Compare the two, delete one, then choose **Got it**.
+- If somebody deleted what you changed, the file stays, and the card offers **Keep the file** and **Delete the file**. If you keep it, the votes and tasks that went with it come back. If there is a new page under its name by now, that one keeps the name. Yours stands beside it, with “conflict” in its name.
+- If you both gave a file a new name, it is there under both names. Compare the two, delete one, then choose **Got it**. If one of you had archived it instead, the votes and tasks that went with it come back to the page under its new name.
 - If another program on your computer changes the words that you are typing, yours stay. A notice tells you where the other version is saved.
 
 ## Files that stay on your device
@@ -90,7 +91,7 @@ What Orbit removes itself, such as an old notice or a settled conflict, goes to 
 
 ## Files that came back empty
 
-**Emptied files waiting for you** lists files that were empty or full of zeros after a start, as after a power cut. The others still have the text. **Restore the file** brings it back. **Publish as it is** sends the file as it is now. A page that comes out empty right after you renamed it is listed too, and the others keep it under its old name until you decide. If you write in such a file and somebody else changes it before you have decided, their version takes its place. Yours stays beside it, with “conflict” in its name.
+**Emptied files waiting for you** lists files that were empty or full of zeros after a start, as after a power cut. The others still have the text. **Restore the file** brings it back. **Publish as it is** sends the file as it is now. A page that comes out empty right after you renamed it is listed too, and the others keep it under its old name until you decide. A new page that you give the old name waits until then too. If you write in such a file and somebody else changes it before you have decided, their version takes its place. Yours stays beside it, with “conflict” in its name.
 
 ## Pause
 

@@ -49,6 +49,10 @@ const uniq = (l, fn) => [...new Set(A(l).map(fn).filter(Boolean))];
 const pointersOf = n => (n.home?.subject ? [n.home.key, ...n.refs] : n.refs);
 const attUsers = (g, k, live) => [...(g.usersOf.get(k) || [])].filter(live).length;
 const mayMissUses = known => Boolean(known.unchecked?.length || known.linksUnread);
+function unshown(attachments, { impact, g }) {
+  const shown = new Set(impact.attachments.collected.map(({ key }) => key));
+  return g && mayMissUses(g) ? attachments.collected.filter(({ key }) => !shown.has(key)) : [];
+}
 const allow = (n, c) => (c === "keep" ? n.may.keep || n.may.rescue : c === "delete" ? n.may.delete : n.may.archive);
 const isLocked = (n, reason) => !n.may.archive && reason !== "home" && reason !== "owner";
 
@@ -257,6 +261,12 @@ function scan(g, { facts = {} } = {}) {
 const done = s => s === "done" || s === "canceled";
 const fol = (c, p, written = null) => (typeof p === "string" && p ? safe(() => c.resolve?.(p, written) ?? p, p) : "");
 const placesIn = (c, p, written) => safe(() => c.places?.(p, written), null) ?? [fol(c, p, written)];
+function pagesOfTask(c, task) {
+  const { links, note } = task.values || {}, moved = task.movedLinks || {}, written = whenTaskLinked(task);
+  const pagesOf = (shown, stored) => stored.flatMap(path => (path === shown ? placesIn(c, path, written) : [shown]));
+  const linked = A(links).flatMap(shown => pagesOf(shown, Object.hasOwn(moved, shown) ? moved[shown] : [shown]));
+  return [...linked, ...(note && note !== T(task.source?.path) ? pagesOf(note, [task.movedNote || note]) : [])];
+}
 const nat = c => A(c.native).filter(r => r && typeof r.id === "string");
 const nk = r => (r.nativeKind === "mention" || r.nativeKind === "request" ? "mention" : "task");
 const J = (c, k) => A(c.journal?.[k]);
@@ -314,7 +324,7 @@ function builtInProviders() {
           id: r.id, title: v.title, owner: v.owner, people: A(r.assignees).length ? r.assignees : v.assignee ? [v.assignee] : [],
           state: v.archived === true ? "archived" : "active", status: v.status,
           home: isN ? { path: src, subject: c.personalTaskPath?.(src) !== true && !nt } : null,
-          refs: [...A(v.links), ...(v.note && v.note !== src ? [v.note] : [])].flatMap(l => placesIn(c, l, whenTaskLinked(r))),
+          refs: pagesOfTask(c, r),
           chain: [
             ...ks("task", kids.get(r.id)), ...ks("task", v.related), ...ks("task", v.blockedBy),
             ...(v.decisionId ? [K("decision", v.decisionId)] : []), ...ks("mention", v.mentions),
@@ -429,6 +439,6 @@ function graphOf(c, reg) {
 const _ = { T, O, A, nfc, low, norm, base, dir, stem, sub, err, isMd, isDir, cmp, iso, byIso, safe, push, add, cut, day: todayIso, KIND };
 
 module.exports = {
-  CATEGORIES, keyOf, pathKey, buildGraph, evaluate, isLocked, plan, scan, pointersOf, mayMissUses,
+  CATEGORIES, keyOf, pathKey, buildGraph, evaluate, isLocked, plan, scan, pointersOf, mayMissUses, unshown,
   createRegistry, builtInProviders, validProvider, graphOf, _,
 };

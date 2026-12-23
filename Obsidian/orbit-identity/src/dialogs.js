@@ -4,6 +4,7 @@ const { TFolder, AbstractInputSuggest, setIcon, parseYaml } = require("obsidian"
 const { renderPerson, pickMembers, validateAlias, mentionToken, MAX_ALIAS_LENGTH } = require("../../orbit-collab-core/people");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { isAssigned } = require("../../orbit-core/collab/assignees");
+const { tasksWithPages } = require("../../orbit-core/collab/notification-links");
 const { splitFrontmatter } = require("../../orbit-collab-core/markdown");
 const { readDocument, taskStoreOf, DOCUMENTS_CHANGED } = require("../../orbit-core/collab/document-store");
 const { PRIORITIES, PERMISSIONS, WAITS_FOR_OWNER, canEdit, canChangePolicy, assertCanEdit } = require("../../orbit-collab-core/permissions");
@@ -68,6 +69,9 @@ function setAsideBanner(parent, entries, { plugin, close, busy }) {
       close();
       void Promise.resolve().then(() => require("../../orbit-core/collab/changes").openChanges(plugin.app, entry.path)).catch(e => plugin.notifyError(e));
     }, { small: true, quiet: true, hook: "history-set-aside" });
+    if (entry.stage === "converted-twice" && entry.owner === plugin.getActor()) {
+      const keep = button(acts, t("Keep both tasks"), () => void busy(keep, () => plugin.workspaceService.keepBothTasks(entry.path)), { small: true, hook: "keep-both-tasks" });
+    }
   }
   const again = button(body, t("Check again"), () => void busy(again, () => plugin.workspaceService.recheck(entries.map(e => e.path))), { small: true, hook: "recheck-set-aside" });
 }
@@ -125,7 +129,7 @@ class IdentityOverviewModal extends IdentityModal {
     const diagnostics = plugin.journal.errors();
     const problems = plugin.problems();
     const setAside = typeof plugin.workspaceService?.setAside === "function" ? plugin.workspaceService.setAside() : [];
-    if (this.changedSince("banners", [state, problems, diagnostics.map(diagnosticText), setAside.map(e => [e.path, e.stage, e.message, e.line])])) {
+    if (this.changedSince("banners", [state, problems, diagnostics.map(diagnosticText), setAside.map(e => [e.path, e.owner, e.stage, e.message, e.line])])) {
       const fix = t("Set user.email as shown under How identity works, then refresh.");
       this.banners.empty();
       if (state === "none" && !plugin.identityError) banner(this.banners, "warning", t("No GitHub noreply identity was found in this vault's Git configuration."), fix);
@@ -421,6 +425,7 @@ class MemberProfileModal extends IdentityModal {
     this.aliasesEl = div(this.contentEl);
     this.statsList = div(this.section("", "orbit-identity-work"), "orbit-identity-stats");
     this.footerEl = this.footer();
+    this.refs.push(this.app.workspace.on("orbit-references:changed", () => this.render()));
     this.watch(() => { this.render(); void this.findTasks(); });
     this.focusAfterOpen(this.primaryButton);
   }
@@ -445,7 +450,7 @@ class MemberProfileModal extends IdentityModal {
   counts() {
     try {
       let tasks = 0, mentions = 0;
-      for (const r of this.plugin.api.list("task")) {
+      for (const r of tasksWithPages(this.app, this.plugin.api.list("task"))) {
         if (r.values.archived || ["done", "canceled"].includes(r.values.status) || !isAssigned(r, this.login)) continue;
         if (["mention", "request"].includes(r.nativeKind)) mentions += 1;
         else tasks += 1;

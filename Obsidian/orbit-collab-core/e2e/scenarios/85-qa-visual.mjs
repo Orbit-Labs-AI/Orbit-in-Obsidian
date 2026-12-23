@@ -46,7 +46,7 @@ const VIEWS = [
   { name: 'projects', command: 'orbit-projects:open', selector: '.workspace-leaf-content[data-type="orbit-projects"]', wait: 2000 },
   { name: 'decisions-dialog', command: 'orbit-decisions:open-decision', selector: '.modal-container .modal', dialog: true },
   { name: 'sync-status', command: 'orbit-sync:open-status', selector: '.modal-container .modal', dialog: true },
-  { name: 'owners-dialog', command: 'orbit-identity:open-access', selector: '.modal-container .modal', dialog: true },
+  { name: 'owners-dialog', command: 'orbit-identity:open-access', selector: '.modal-container .modal', dialog: true, note: '产品与研发/示例项目/项目说明.md' },
   { name: 'inbox-activity', command: 'orbit-notify:open-inbox', selector: '.workspace-leaf-content[data-type="orbit-notify-inbox"]', tab: 'activity' },
   { name: 'inbox-todo', command: 'orbit-notify:open-inbox', selector: '.workspace-leaf-content[data-type="orbit-notify-inbox"]', tab: 'todo' },
 ];
@@ -71,6 +71,7 @@ export default {
           await escapeAll(maint);
           await maint.eval(dark => { document.body.classList.toggle('theme-dark', dark); document.body.classList.toggle('theme-light', !dark); return true; }, theme === 'dark');
           await maint.eval(async view => {
+            if (view.note) await window.app.workspace.getLeaf(false).openFile(window.app.vault.getAbstractFileByPath(view.note), { active: true });
             window.app.commands.executeCommandById(view.command);
             await new Promise(resolve => setTimeout(resolve, view.wait || 1500));
             if (view.tab) { [...document.querySelectorAll(view.selector + ' [data-tab="' + view.tab + '"]')].find(node => node.getClientRects().length)?.click(); await new Promise(resolve => setTimeout(resolve, 900)); }

@@ -8,7 +8,6 @@ const { parseEditRules } = require("../../orbit-core/collab/team-rules");
 const { readRules } = require("../../orbit-core/storage/rule-file");
 const { plain } = require("../../orbit-core/storage/open-editor");
 const { inStore } = require("../../orbit-collab-core/store-layout");
-const { AGENT_FOLDERS, TEAM_CONFIG } = require("../../orbit-collab-core/vault-paths");
 const { managedPath, noteKind, notePolicy, judgeChange, renameIndex } = require("./access-guard");
 const { GitRecords } = require("./git-records");
 const { HeldSince } = require("./held-since");
@@ -18,7 +17,7 @@ const { holdsNothingOf } = require("./note-merge");
 const { keptFolder, isProtected, topOf } = require("./protection");
 const { mergeCommitsAuthored, loadSigners, verifyCommitSignature, authorityOf, parseLog } = require("./trust");
 const {
-  chunksOf, catBlobs: gitCatBlobs, lsTreeBlobs, lsTreeNames, pathKey, BLOB_BATCH_BYTES,
+  chunksOf, catBlobs: gitCatBlobs, lsTreeBlobs, lsTreeNames, BLOB_BATCH_BYTES,
   parseStatus, ensureWrite, copyFileSafe, isAncestor, isObj, revParseHead, loginOf, OID_RE,
 } = require("./git");
 
@@ -41,7 +40,7 @@ const MERGE_TRIES = 5, RENAME_MS = 3600000, AUDIT_DELAY_MS = 5000;
 const PENDING = "orbit-sync/held-merges.json", AUDIT = "orbit-sync/access-audit.json";
 const ASIDE = "orbit-sync/held-aside";
 const MAX_LISTED = 200, MAX_CROSSED = 50, MAX_NOTES = 20, BLOB_MAX = 2 * 1048576;
-const SPECIAL = new Set(["120000", "160000"]), TEAM_FILES = pathKey(`${AGENT_FOLDERS.tools[0]}/${TEAM_CONFIG}/`);
+const SPECIAL = new Set(["120000", "160000"]);
 const nameOf = p => String(p).split("/").pop();
 const changedWhileKeeping = () => new Error("The file changed while it was being kept aside. Try again.");
 const sameKeptFile = (a, b) => b.isFile() && a.dev === b.dev && a.ino === b.ino && a.mtimeMs === b.mtimeMs && a.size === b.size;
@@ -142,7 +141,7 @@ class AccessPart {
       }
     }
     await this.rememberMoves(held);
-    const skip = new Set(this.emptied.paths());
+    const going = new Set(stage), skip = new Set([...this.emptied.paths(), ...[...candidates.keys()].filter(p => !going.has(p))]);
     for (const e of held.values()) { skip.add(e.path); if (e.from) skip.add(e.from); }
     const out = stage.filter(p => !skip.has(p)), changed = new Set([...skip, ...candidates.keys(), ...entries.flatMap(e => [e.path, e.from])]);
     await index.take(out.filter(p => this.heldConflicts.count(p)));
@@ -214,7 +213,7 @@ class AccessPart {
     return [...refused, ...froms.filter(p => this.isOwnFile(p) || !isStill(p))];
   }
 
-  isOwnFile(p) { return this.isConfig(p) || inStore(p) || pathKey(p).startsWith(TEAM_FILES); }
+  isOwnFile(p) { return this.isJudged(p) || inStore(p); }
 
   async refusalAt(p, action) {
     const waiting = { reason: "loading", owners: [], pending: true };
@@ -439,16 +438,26 @@ class AccessPart {
       .filter(e => e.action === "move" && e.from && changed.has(e.from) && !changed.has(e.path)).map(e => e.path);
   }
 
+  async unsentSettings(paths, before) {
+    const own = [], bases = new Map();
+    for (const p of paths) if (this.held.has(p) && this.isJudged(p) && await this.hooks.keepsLocal?.(p) !== true) own.push(p);
+    const was = own.length ? await this.treeEntries(before, own) : null;
+    for (const p of own) {
+      const base = await Promise.resolve(this.hooks.countedVersion?.(p)).catch(() => was.get(p)?.sha || "");
+      if (base !== undefined) bases.set(p, base);
+    }
+    return bases;
+  }
+
   async stageHeldForPull(before, target, list) {
-    if (!this.accessHeld?.size) return null;
     const owner = new Map();
-    for (const e of this.accessHeld.values()) {
+    for (const e of this.accessHeld?.values() || []) {
       if (e.reason === "typing") continue;
       owner.set(e.path, e);
       if (e.from) owner.set(e.from, e);
     }
-    const changed = new Set(await list()), touched = [...owner.keys()].filter(p => changed.has(p));
-    if (!touched.length) return null;
+    const changed = new Set(await list()), touched = [...owner.keys()].filter(p => changed.has(p)), unsent = await this.unsentSettings([...changed].filter(p => !owner.has(p)), before);
+    if (!touched.length && !unsent.size) return null;
     const [status, theirs, bases, pending] = await Promise.all([
       this.statusOf(touched), this.treeEntries(target, touched), this.treeEntries(before, touched), this.loadPending(),
     ]);
@@ -475,6 +484,7 @@ class AccessPart {
       if (!pulled) { if (was && !e.unjudged) prep.orphans.push(p); continue; }
       merge(p, pending.has(p) ? pending.get(p).base : was?.sha || "");
     }
+    for (const [p, base] of unsent) merge(p, pending.has(p) ? pending.get(p).base : base);
     if (!prep.paths.length && !prep.orphans.length) return null;
     for (const p of prep.orphans) this.heldOrphans.set(p, at);
     if (prep.added.length || prep.orphans.length) await this.writePending();
@@ -502,8 +512,13 @@ class AccessPart {
     } catch (err) { this._log("warn", "sync.access-merge-failed", { path: p, error: errName(err) }); }
   }
 
+  async teamVersion(p) {
+    const counted = this.isJudged(p) ? await this.hooks.countedVersion?.(p) : undefined;
+    return counted === "" ? null : this.blobAt(counted ?? `HEAD:${p}`);
+  }
+
   async mergeHeld(p, baseSha, at, theirsPath = p) {
-    const theirs = await this.blobAt(`HEAD:${theirsPath}`), base = baseSha ? await this.blobAt(baseSha) : null, now = new Date(at);
+    const theirs = await this.teamVersion(theirsPath), base = baseSha ? await this.blobAt(baseSha) : null, now = new Date(at);
     if (theirs === null) return 0;
     for (let i = 0, kept = "[]"; i < MERGE_TRIES; i++) {
       const { conflicts, done } = await this.inFileQueue(async () => {

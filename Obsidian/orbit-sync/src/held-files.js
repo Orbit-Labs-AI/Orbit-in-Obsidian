@@ -6,15 +6,16 @@ const { randomUUID } = require("node:crypto");
 const { t } = require("../../orbit-core/runtime/i18n");
 const policy = require("./config-policy");
 const trust = require("./trust");
-const { lsTreeBlobs, versionInHistory, committedHere } = require("./git");
+const { lsTreeBlobs, versionInHistory, committedHere, lfBytes } = require("./git");
 const { mergeFile } = require("./merge");
 const { nextStep, standsAt } = require("./held-config");
 const { pluginActive } = require("./plugin-active");
 const { keptFolder, KEPT_DIR } = require("./protection");
 const { flushFile } = require("../../orbit-core/storage/vault-paths");
+const { fileText } = require("../../orbit-core/storage/rule-file");
 
 const SCRATCH = "orbit-sync-write-", NOTHING = Buffer.alloc(0), EMPTY_BLOB = trust.gitBlobOid(NOTHING);
-const TRIES_PER_SESSION = 3, SELF_WRITE_MS = 3000;
+const TRIES_PER_SESSION = 3, SELF_WRITE_MS = 3000, JOINED = new Set(["managed", "config", "snippet"]);
 const SHOWN = Object.freeze({
   untrusted: "untrusted configuration rolled back locally",
   manifest: "the team's plugin list names another build",
@@ -59,6 +60,7 @@ class HeldFiles {
     const kind = policy.classify(p, this.configDir);
     return kind ? !(kind.kind === "config" && kind.name === "types.json") : !/\/plugins\/[^/]+\/data\.json$/i.test(p);
   }
+  keepsInForce(p, own = this.ownDevice()) { return this.needsTrust(p) || (own !== false && policy.classify(p, this.configDir)?.kind === "managed"); }
   buildOf(p) { const kind = policy.classify(p, this.configDir); return kind?.kind === "build" ? kind.id : ""; }
   buildFiles(id) { return policy.PLUGIN_BUILD.map(name => `${this.config.pluginDir(id)}/${name}`); }
   runs(id) { return id === this.selfId || pluginActive(this.app, id); }
@@ -177,6 +179,20 @@ class HeldFiles {
       publish: listed && Boolean(res.sha) && stranger && why !== trust.OTHER_MAINTAINERS && (this.publishes.get(p) || 0) < TRIES_PER_SESSION,
     };
   }
+  async countedVersion(p) {
+    const own = this.ownDevice();
+    if (own === false || !JOINED.has(policy.classify(p, this.configDir)?.kind) || !this.keepsInForce(p, own)) return undefined;
+    const verdict = await this.judgeHead(p, this.config._newCtx());
+    if (verdict.unverifiable) throw new Error(p);
+    const versions = verdict.passes ? await this.headBlobs([p]) : verdict.sha ? await this.blobsIn(verdict.sha, [p]) : null;
+    return versions?.get(p) || "";
+  }
+  async ownText(p, { head, passes }) {
+    const text = await fileText(this.adapter, p).catch(e => { if (passes) throw e; }), arriving = await Promise.resolve(this.plugin.engine?.arriving?.(p, head) ?? []).catch(() => null);
+    if (text === undefined || !arriving) return undefined;
+    const others = passes ? arriving : [...arriving, (await this.headBlobs([p])).get(p)], bytes = text === null ? null : Buffer.from(text, "utf8");
+    return (bytes ? [bytes, lfBytes(bytes)].map(trust.gitBlobOid) : [""]).some(oid => others.includes(oid)) ? undefined : text;
+  }
   async isListed(p, oid, context) {
     const facts = trust.manifestFactsOf(await this.config.trustManifests(context), trust.assetOf(p, this.configDir));
     if (facts.error) throw new Error(facts.error);
@@ -289,6 +305,10 @@ class HeldFiles {
         }
         if (own === false && !state.atHead) behind.add(p);
         taken.push(p);
+        continue;
+      }
+      if (own !== false && !id && state.disk && !state.atHead && !state.link && !ran.includes(state.disk)) {
+        if (!verdict.unverifiable) this.config.reportUntrusted(p, { ...verdict, reason: verdict.why });
         continue;
       }
       const plan = await this.planFor(p, verdict, { head, ...state, ran, had: entry ? entry.disk : here.has(p) ? here.get(p) : earlier.get(p) ?? null, context })

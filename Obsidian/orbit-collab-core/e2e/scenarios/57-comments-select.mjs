@@ -257,7 +257,7 @@ export default {
     const viaEvent = await maint.eval(async (path, id) => { window.app.workspace.detachLeavesOfType('orbit-comments-sidebar'); window.app.workspace.trigger('orbit-comments:open-thread', { topicId: id, path }); await new Promise(resolve => setTimeout(resolve, 1200)); return Boolean(document.querySelector('.orbit-comments-card.is-active[data-topic-id="' + id + '"]')); }, NOTE, posted?.id || '');
     ctx.check('the event orbit-comments:open-thread does the same for a plugin without the API at hand', viaEvent, { viaEvent });
     const missing = await maint.eval(async () => { try { await window.app.plugins.plugins['orbit-comments'].api.openThread({ topicId: 'no-such-thread', path: 'x.md' }); return 'opened'; } catch (error) { return String(error?.message || error); } });
-    ctx.check('an unknown thread is refused with a message, not opened', /unavailable/.test(missing), missing);
+    ctx.check('an unknown thread is refused with a message, not opened', /unavailable|不可用/.test(missing), missing);
     await ctx.shot(maint, 'select-sidebar-reopened-light');
 
     const layouts = [];

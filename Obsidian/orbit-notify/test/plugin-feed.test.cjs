@@ -135,7 +135,7 @@ test("a batch the delivery refuses for a moment that it marks transient is no Gi
 
 test("the feed retries an unsaved change and the whole slice after a sibling fails", async t => {
   const env = notifyHost(t, { now: 1_000_000 });
-  const unit1 = { type: "change", key: "c:1", sender: "alice", paths: ["Notes/a.md"], first: HEAD, last: HEAD, base: BASE, at: 10, finished: true };
+  const unit1 = { type: "change", key: "c:1", sender: "alice", path: "Notes/a.md", paths: ["Notes/a.md"], first: HEAD, last: HEAD, base: BASE, at: 10, finished: true };
   let failIngest = true;
   const ingestedRows = [];
   const f1 = fixture(t, { env,
@@ -159,8 +159,8 @@ test("the feed retries an unsaved change and the whole slice after a sibling fai
   assert.equal(f1.feed.memory.done.size, 1, "Retry must re-process and commit doneKey after ingest succeeds");
   assert.equal(ingestedRows.length, 1);
 
-  const unitA = { type: "change", key: "c:a", sender: "alice", paths: ["Notes/a.md"], first: HEAD, last: HEAD, base: BASE, at: 10, finished: true };
-  const unitB = { type: "change", key: "c:b", sender: "carol", paths: ["Notes/b.md"], first: HEAD, last: HEAD, base: BASE, at: 11, finished: true };
+  const unitA = { type: "change", key: "c:a", sender: "alice", path: "Notes/a.md", paths: ["Notes/a.md"], first: HEAD, last: HEAD, base: BASE, at: 10, finished: true };
+  const unitB = { type: "change", key: "c:b", sender: "carol", path: "Notes/b.md", paths: ["Notes/b.md"], first: HEAD, last: HEAD, base: BASE, at: 11, finished: true };
   let fatalOnB = true;
   const rows2 = [];
   const f2 = fixture(t, { env,

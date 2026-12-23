@@ -399,18 +399,19 @@ test("a line that one side alone changed is found among other new lines, but tak
 
 const [BUDGET, DATES, PLACE, HELPERS, LAMPS] = ["预算还没有定下来。", "周五之前交稿。", "地点在三楼会议室。", "由小林准备投影仪和茶水，另外再带两块白板。", "展厅的灯要重新布线。"], ANSWER = "财务部明天给出答复。", FIGURES = "先照去年的数目来做。";
 const FORMS = { paragraphs: list => list.join("\n\n"), items: list => list.map(line => `- ${line}`).join("\n"), tasks: list => list.map(line => `- [ ] ${line}`).join("\n") };
-for (const [name, base, ours, theirs, stays] of [
+for (const [name, base, ours, theirs, stays, records = 1] of [
   ["one removed the line above and split the next", [BUDGET, DATES + PLACE], [BUDGET + ANSWER, DATES + PLACE], [DATES, PLACE], [DATES, PLACE]],
   ["one rewrote the line above and moved a sentence up into it", [BUDGET, DATES + PLACE], [ANSWER, DATES + PLACE], [FIGURES + DATES, PLACE], [DATES, PLACE]],
   ["one rewrote the line below and moved a sentence down into it", [PLACE + DATES, BUDGET], [PLACE + DATES, ANSWER], [PLACE, DATES + FIGURES], [DATES, PLACE]],
   ["one moved a short sentence and deleted a longer one from the same line", [BUDGET, DATES + PLACE + HELPERS], [ANSWER, DATES + PLACE + HELPERS], [FIGURES + DATES, PLACE], [DATES, PLACE]],
-  ["one moved a sentence past a line that the other changed", [BUDGET, HELPERS, DATES + PLACE], [ANSWER, HELPERS + ANSWER, DATES + PLACE], [FIGURES + DATES, HELPERS, PLACE], [DATES, PLACE, HELPERS + ANSWER]],
+  ["one moved a sentence past a line that the other changed", [BUDGET, HELPERS, DATES + PLACE], [ANSWER, HELPERS + ANSWER, DATES + PLACE], [FIGURES + DATES, HELPERS, PLACE], [DATES, PLACE, HELPERS + ANSWER], 2],
   ["one moved a sentence into a line whose own sentence went into the disputed one", [BUDGET, DATES + HELPERS, PLACE + LAMPS], [ANSWER, DATES + HELPERS, PLACE + LAMPS], [FIGURES + DATES, HELPERS + PLACE, LAMPS], [DATES, HELPERS, PLACE, LAMPS]],
 ]) for (const [form, show] of Object.entries(FORMS)) test(`a sentence that both members kept stays in the note beside a disputed line: ${form}, ${name}`, () => {
   const note = lines => `# 计划\n\n${show([...lines, "下个月再开一次碰头会。"])}\n`, result = merge(note(base), note(ours), note(theirs));
-  assert.equal(result.conflicts.length, 1);
+  assert.equal(result.conflicts.length, records);
+  assert.ok(!result.conflicts.some(({ ours: own }) => own.includes(HELPERS + ANSWER)), "a line that only one member changed is on no record");
   for (const sentence of [...stays, "下个月再开一次碰头会。"]) assert.ok(result.text.includes(sentence), `${sentence} left the note:\n${result.text}`);
-  assert.ok(result.conflicts[0].theirs.includes(DATES), "the record shows where the other member put the sentence");
+  assert.ok(result.conflicts.some(({ theirs: other }) => other.includes(DATES)), "a record shows where the other member put the sentence");
 });
 
 test("a sentence that one member deleted beside a disputed line goes without a question when it does not stand in the other version", () => {

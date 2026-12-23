@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { require, syncFile } from "./config-fixtures.mjs";
-import { ACCESS, DAMAGED, DIARY, GUIDE, MONEY, NOTE, PROTECTION, SYNC, access, device, json, protection, secondBeginning, team } from "./team-device.mjs";
+import { ACCESS, DAMAGED, DIARY, GUIDE, MONEY, NOTE, PROTECTION, SIGNERS, SYNC, access, device, json, protection, secondBeginning, signs, team } from "./team-device.mjs";
 
 const { scratchRepos } = require("./engine-helpers.cjs");
 const HANDBOOK = "Handbook/a.md", MINE = "私有/a.md", IDEA = "Ideas/a.md";
@@ -208,6 +208,35 @@ describe("a vault whose list a maintainer has saved, but not the rules, which so
       assert.deepEqual([await leaves(s, bob, "all saved", [MONEY, NOTE]), bob.held()], [[MONEY], [NOTE]]);
     });
   }
+
+  for (const [first, other, notes] of [[PROTECTION, ACCESS, [GUIDE, NOTE, IDEA]], [ACCESS, PROTECTION, [NOTE]]]) {
+    it(`follows ${path.basename(first)} once a maintainer has saved it, also before the list, and goes on holding what the other rules file protects`, async t => {
+      const { s, box: bob, save } = begun(t, "bob"), saved = { [SYNC]: syncFile(["maint"]), ...RULES };
+      for (const file of [first, SYNC]) {
+        s.git(s.maint, "pull", "-q", "--ff-only", "origin", "collab");
+        save({ [file]: saved[file] });
+        await bob.sync();
+      }
+      assert.deepEqual([await leaves(s, bob, "one is saved"), Object.keys(told(bob)), bob.held()], [notes, [`unsaved-${path.basename(other, ".json")}`], [MONEY]]);
+      s.git(s.maint, "pull", "-q", "--ff-only", "origin", "collab");
+      save({ [other]: saved[other] });
+      await bob.sync();
+      assert.deepEqual([await leaves(s, bob, "both are saved"), told(bob), bob.held()], [[GUIDE, NOTE, IDEA], {}, [MONEY]]);
+    });
+  }
+
+  it("in a team that signs, goes on holding what those rules protect after a save without the maintainer's signature, and follows them after a signed one", async t => {
+    const { s, box: bob, save } = begun(t, "bob"), key = signs(s, s.maint, "laptop");
+    s.commitAs(s.maint, "the list and the signers", { [SYNC]: `${syncFile(["maint"])}\n`, [SIGNERS]: key });
+    await bob.sync();
+    for (const [signature, notes, held] of [["false", [NOTE], ["unsaved-access", "unsaved-protection"]], ["true", [GUIDE, NOTE, IDEA], []]]) {
+      s.git(s.maint, "pull", "-q", "--ff-only", "origin", "collab");
+      s.git(s.maint, "config", "commit.gpgsign", signature);
+      save(signature === "true" ? resaved(RULES) : RULES);
+      await bob.sync();
+      assert.deepEqual([await leaves(s, bob, `signed: ${signature}`), Object.keys(told(bob)).sort(), bob.held()], [notes, held, [MONEY]], signature);
+    }
+  });
 
   it("keeps the maintainer's private notes on their own device and tells them there which files to save", async t => {
     const { s, box: maint, save } = begun(t, "maint");

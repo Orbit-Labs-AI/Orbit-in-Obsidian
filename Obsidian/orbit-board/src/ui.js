@@ -252,7 +252,7 @@ function memberTaskNotePath(app, snapshot, login) {
 
 function taskCreateTargetPath(app, api, snapshot, values = {}, { candidate = null } = {}) {
   const actor = snapshot?.actor || api?.getActor?.() || "", assignees = Array.isArray(values?.assignees) ? values.assignees : (values?.assignee ? [values.assignee] : []);
-  if (candidate) return memberTaskNotePath(app, snapshot, assignees.includes(actor) ? actor : assignees[0] || actor);
+  if (candidate) return memberTaskNotePath(app, snapshot, require("../../orbit-collab-core/mention-tasks").holderOf(assignees, actor));
   const parent = !assignees.length && values?.parentId ? taskIndexOf(snapshot?.tasks)?.byId.get(values.parentId) : null;
   return parent?.source?.personal && parent.source.path ? parent.source.path : memberTaskNotePath(app, snapshot, assignees[0] || actor);
 }
