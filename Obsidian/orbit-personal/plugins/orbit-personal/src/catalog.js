@@ -38,4 +38,6 @@ module.exports = Object.freeze({
   "Mermaid diagrams and heatmaps in your theme colors with full-size zoom.": "使用当前主题配色渲染 Mermaid 图表与热力图，支持全屏缩放。",
   "Connects vault folders to GitHub pull requests, issues and publishing.": "将仓库文件夹绑定到 GitHub 拉取请求、议题与一键发布。",
   "Turns links on their own line into rich preview cards.": "将独占一行的链接自动展示为富预览卡片。",
+  "Some task files cannot be read right now, so tasks may be missing or out of date. Orbit tries again by itself.": "有任务文件暂时读不出来，任务可能不全或不是最新的。Orbit 会自动重试。",
+  "The task was not saved, because its file could not be written. Try again.": "任务没有保存：写不进任务文件。请再试一次。",
 });

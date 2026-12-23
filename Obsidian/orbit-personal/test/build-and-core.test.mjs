@@ -395,7 +395,7 @@ describe("Orbit in Obsidian Personal build boundary & core checks", () => {
 
     const origWrite = app.vault.adapter.write;
     app.vault.adapter.write = async () => { throw new Error("Simulated DB append failure"); };
-    await assert.rejects(() => ws.updateTask(id1, { status: "done" }, { expectedHeads: created.heads }), /Simulated DB append failure/);
+    await assert.rejects(() => ws.updateTask(id1, { status: "done" }, { expectedHeads: created.heads }), error => error.cause?.message === "Simulated DB append failure");
     app.vault.adapter.write = origWrite;
     assert.equal(ws.get(id1).values.status, "todo", "a failed append leaves the task as it was");
     assert.deepEqual(ws.get(id1).heads, created.heads);
