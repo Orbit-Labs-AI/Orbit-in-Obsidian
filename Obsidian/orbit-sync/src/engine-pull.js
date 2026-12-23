@@ -70,6 +70,8 @@ class PullPart {
     await this.savePull(pull);
   }
 
+  async unknownTo(build) { return build.includes(PULL) ? [] : [...(await this.loadPull())?.files.keys() || []]; }
+
   async heldPaths() { return new Set([...await this.loadPending()].flatMap(([p, i]) => [p, i.from])); }
 
   async changedFiles(files) {

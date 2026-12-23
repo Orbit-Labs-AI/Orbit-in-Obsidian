@@ -573,6 +573,14 @@ class HeldFiles {
       const next = head ? await this.blobBytes(head) : null, previous = disk ? await this.blobBytes(disk) : null;
       prepared.push({ p, head, disk, next, previous, switched: state.atHead });
     }
+    const main = prepared.find(({ p }) => p.endsWith("/main.js"))?.next, left = main ? await this.plugin.engine?.unknownTo?.(main) || [] : [];
+    if (left.length) {
+      this.problems.set("own-build-waits", t(
+        "Orbit Sync goes back to an earlier build once these files of the team are on this device: {paths}. Another program may have them open; close them there. Your files are safe.",
+        { paths: left.slice(0, 5).join(", ") },
+      ));
+      return false;
+    }
     for (const { p, disk } of prepared) this.held.remember(p, disk);
     if (this.held.unsaved) await this.held.save();
     try {
@@ -593,6 +601,7 @@ class HeldFiles {
   }
   async takeOwnUpdate() {
     await this.config.ensureState();
+    this.problems.delete("own-build-waits");
     if (!this.waitingFiles().length) return true;
     try { return await this.underLock(() => this.switchOwnBuild()); }
     catch (e) {

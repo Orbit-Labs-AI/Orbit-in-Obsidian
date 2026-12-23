@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import path from "node:path";
 import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
 import { createTeam, build, release, listOf, file, notices, syncFile, SYNC, LIST } from "./held-device.mjs";
 import { configApply } from "./config-fixtures.mjs";
@@ -150,3 +151,32 @@ test("an own update that cannot be written stays waiting, and Orbit Sync does no
   assert.equal(await bob.config.finishOwnUpdate(), false);
   assert.deepEqual([bob.plugins.evaluated.filter(item => item.startsWith(SELF)), bob.read(OWN), fs.existsSync(`${bob.dir}/.git/orbit-sync/held-config.json`)], [[], `${SELF} v1\n`, true]);
 }));
+
+for (const [what, next, waits] of [["an earlier build, which does not know that a pulled file is still to come, waits until the file is here", "v0", true], ["a newer build does not wait for a pulled file that is still to come", "orbit-sync/pull.json v2", false]]) {
+  test(`when Orbit Sync itself changes, ${what}`, () => withTeam({ ...listed, "notes/a.md": "one\n" }, async team => {
+    const bob = await team.device("bob", { enabled: ["tasks"] }).start(), notes = path.join(bob.dir, "notes"), loaded = [];
+    const changed = "one\ntwo\n", cycles = async ({ loads = false } = {}) => {
+      const seen = bob.plugins.evaluated.length;
+      await bob.cycle();
+      if (loads) await bob.restarted(seen);
+      loaded.push(...bob.plugins.evaluated.slice(seen).filter(line => line.startsWith(SELF)));
+    };
+    try {
+      fs.chmodSync(notes, 0o555);
+      team.push("a sentence while another program has the note open", { "notes/a.md": changed }, "alice");
+      await cycles();
+      assert.deepEqual(bob.engine.status().skipped.map(item => item.path), ["notes/a.md"]);
+      team.push("another build", release({ tasks: "v1", [SELF]: next }));
+      await cycles({ loads: !waits });
+      if (waits) {
+        await bob.restart();
+        await cycles();
+        assert.deepEqual([loaded, bob.read(OWN)], [[], "orbit-sync v1\n"]);
+        assert.match(bob.config.problems.get("own-build-waits"), /notes\/a\.md/);
+      } else assert.deepEqual([loaded, bob.read(OWN), bob.read("notes/a.md")], [["orbit-sync v2"], `orbit-sync ${next}\n`, "one\n"]);
+    } finally { fs.chmodSync(notes, 0o755); }
+    if (!waits) return;
+    await cycles({ loads: true });
+    assert.deepEqual([loaded, bob.read(OWN), bob.read("notes/a.md"), team.remote("notes/a.md")], [["orbit-sync v0"], "orbit-sync v0\n", changed, changed]);
+  }));
+}
