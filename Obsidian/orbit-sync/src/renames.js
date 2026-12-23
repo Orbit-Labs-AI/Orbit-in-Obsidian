@@ -12,9 +12,9 @@ const readRows = value => (isObj(value) && value.schema === 1 && Array.isArray(v
 function chainsOf(reports) {
   const chains = new Map();
   for (const report of reports) {
-    const { first, steps } = chains.get(report.was) || { first: report.was, steps: [] };
-    chains.set(report.was, { first: "", steps: [] });
-    if (report.now) chains.set(report.now, { first, steps: [...steps, report] });
+    const { first, steps, freed } = chains.get(report.was) || { first: report.was, steps: [], freed: null };
+    chains.set(report.was, { first: "", steps: [], freed: report });
+    if (report.now) chains.set(report.now, { first, steps: [...steps, report], freed });
   }
   return chains;
 }
@@ -41,7 +41,7 @@ class Renames {
   load(host) { return (this.reading ||= this.read(host).catch(err => { this.reading = null; throw err; })); }
 
   async read(host) {
-    const rows = (await host.openJson(FILE, readRows)).value || [], reports = rows.map(([from, to, at, was = from, now = to]) => ({ from, to, was, now, at, turn: 0, commit: "" })), chains = [...chainsOf(reports).values()].filter(({ first }) => first);
+    const rows = (await host.openJson(FILE, readRows)).value || [], reports = rows.map(([from, to, at, was = from, now = to], i) => ({ from, to, was, now, at, turn: i - rows.length, commit: "" })), chains = [...chainsOf(reports).values()].filter(({ first }) => first);
     const inHead = await lsTreeNames(host.git, "HEAD", chains.map(({ first }) => first)), known = new Set(chains.filter(({ first }) => inHead.has(first)).flatMap(({ steps }) => steps));
     this.list.unshift(...reports.filter(report => known.has(report)));
     this.saved = JSON.stringify(rows);
@@ -81,6 +81,8 @@ class Renames {
     for (const report of this.open()) this.spellNext(report);
   }
 
+  endStep() { this.spellNext = null; }
+
   respellings(turn) { return [...new Map([...this.open(turn), ...[...chainsOf(this.open(turn)).values()].filter(isRespelt).map(endsOf)].filter(isSpelling).map(pair => [`${pair.from}\0${pair.to}`, pair])).values()]; }
 
   tookSpelling({ commit, moves, isWaiting }, turn) {
@@ -102,20 +104,21 @@ class Renames {
 
   pagesSince(turn) { return new Map([...pagesOf(this.open()), ...pagesOf(this.open(turn))]); }
 
+  waysSince(turn) { return new Map([...chainsOf(this.open()), ...chainsOf(this.open(turn))]); }
+
   movedSince(turn, isTaken) {
     return [...chainsOf(this.open())].filter(([, { first, steps }]) => first && steps.at(-1).turn > turn && !steps.some(({ now }) => isTaken(now))).map(([name]) => name);
   }
 
   carriedOut({ commit = NEVER, moved = new Map(), added = [], modified = [], deleted = [] }, { parent, turn, tracked, waits }) {
-    const [fresh, changed, gone] = [added, modified, deleted].map(names => new Set(names)), open = this.open(), seen = this.open(turn), carrier = name => moved.get(name) || commit;
-    this.spellNext = null;
+    const [fresh, changed, gone] = [added, modified, deleted].map(names => new Set(names)), open = this.open(), seen = this.open(turn), carrier = report => moved.get(report) || commit;
     for (const report of seen) report.commit = commit;
     for (const [name, chain] of chainsOf(seen)) {
       const { first, steps } = chain, stays = isRespelt(chain) || (waits(name) && waits(first) && !changed.has(first) && !gone.has(first));
-      for (const report of steps) report.commit = stays ? "" : changed.has(first) || gone.has(first) ? carrier(name) : tracked.has(name) ? parent : commit;
+      for (const report of steps) report.commit = stays ? "" : changed.has(first) || gone.has(first) || !tracked.has(name) ? carrier(report) : parent;
     }
     for (const [name, { first, steps }] of chainsOf(open.filter(report => report.turn > turn))) {
-      if (fresh.has(name) || (changed.has(name) && gone.has(first))) for (const report of steps) report.commit = carrier(name);
+      if (fresh.has(name) || (changed.has(name) && gone.has(first))) for (const report of steps) report.commit = carrier(report);
     }
     this.settled = new Set([...this.settled, parent, ...moved.values(), commit].slice(-MAX));
   }
