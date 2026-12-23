@@ -24,6 +24,7 @@ const frontmatterMod = () => require("../orbit-core/collab/frontmatter-patch");
 const openEditorMod = () => require("../orbit-core/storage/open-editor");
 const rewriteNote = (app, file, edit) => openEditorMod().rewriteNote(app, file, require("../orbit-core/storage/note-text").withoutMark(edit));
 const storePagesMod = () => require("./store-pages");
+const errorTextMod = () => require("../orbit-core/runtime/error-text");
 const canvasMod = () => require("./canvas");
 const personalMod = () => require("./personal-tasks");
 const relevanceMod = () => require("./relevance");
@@ -1450,7 +1451,7 @@ class WorkspaceService {
     }
     this.plugin.validateNotePath(file.path);
     const q = this.quarantine.get(file.path);
-    if (q) fail(t("Orbit cannot index {path}, so it is not edited from here until the note is repaired: {error}", { path: file.path, error: q.message }));
+    if (q) throw errorTextMod().memberError(t("Orbit cannot index {path}, so it is not edited from here until the note is repaired: {error}", { path: file.path, error: q.message }));
     this.assertEditorClean(rec.source.path, rec.source.editorHash || rec.source.documentHash);
   }
   requireFile(p, msg) {
