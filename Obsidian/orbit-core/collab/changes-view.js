@@ -208,7 +208,8 @@ const changesViewClass = ({
     if (path && (fresh || hasSince || this.wanted)) void this.read({ fresh });
   }
   async onOpen() {
-    require("../runtime/visibility").rebuildWhenMoved(this);
+    const { rebuildView, rebuildWhenMoved } = require("../runtime/visibility");
+    rebuildWhenMoved(this);
     const root = this.contentEl, doc = root.ownerDocument, win = doc.defaultView;
     this.closed = false;
     root.replaceChildren();
@@ -289,6 +290,7 @@ const changesViewClass = ({
       if (moved && moved !== this.path) { this._setPath(moved); void this.read({ keep: true }); }
     };
     this.registerEvent(this.app.workspace.on("orbit-moves:changed", followMoved));
+    this.registerEvent(this.app.workspace.on("orbit-language:changed", () => rebuildView(this)));
     this.registerEvent(this.app.workspace.on("orbit-comments:changed", () => this.queueComments()));
     this.registerEvent(this.app.workspace.on("orbit-identity:loaded", followMoved));
     if (!this.source) {

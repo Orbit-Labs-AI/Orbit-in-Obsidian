@@ -6,7 +6,7 @@ const { t, language } = require("../runtime/i18n");
 const { nextFrame } = require("../runtime/frame");
 const kit = require("../collab/ui-kit");
 const { chip } = require("../ui/controls");
-const { leafVisible, rebuildWhenMoved } = require("../runtime/visibility");
+const { leafVisible, rebuildView, rebuildWhenMoved } = require("../runtime/visibility");
 const { BLOCK_LABELS } = require("./structure-mode");
 const { safe, node, placeInOrder, setLabel, iconAction, kitBtn, threadQuote, quoteRenderer, followStatus, renderPassageChanges } = require("./comment-panel");
 
@@ -101,7 +101,7 @@ class CommentsSidebarView extends ItemView {
     this.more = require("../ui/windowed-list").sentinel(root, { root: this.contentEl, more: () => this.drawMore(), label: c => t("Show {count} more", { count: c }) });
     const ws = this.app.workspace;
     for (const n of eventsOf("sidebar", this.plugin?.adapter || undefined)) this.registerEvent(ws.on(n, () => this.schedule()));
-    for (const [ev, cb] of [["orbit-language:changed", () => this.render()], ["active-leaf-change", l => this.follow(l)], ["file-open", () => this.follow()], ["layout-change", () => this.plugin.sidebarVisibility?.()]]) {
+    for (const [ev, cb] of [["orbit-language:changed", () => rebuildView(this)], ["active-leaf-change", l => this.follow(l)], ["file-open", () => this.follow()], ["layout-change", () => this.plugin.sidebarVisibility?.()]]) {
       this.registerEvent(ws.on(ev, cb));
     }
     if (this.app.vault?.on) this.registerEvent(this.app.vault.on("rename", () => {
