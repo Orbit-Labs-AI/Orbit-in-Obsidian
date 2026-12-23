@@ -57,6 +57,24 @@ test("a change goes on top of words that are not saved yet, in one write that le
   assert.deepEqual(h.shown(), [signed(TEXT)]);
 });
 
+test("one undo after Orbit has edited a task in whose lines the member has just typed takes back the typed word alone, and the task stays readable", async t => {
+  const id = "00000001-0000-4000-8000-000000000001", stamp = "2026-12-01T08:00:00.000Z", context = { path: PATH };
+  const task = { version: 1, id, owner: "bob", title: "Call the printer", status: "todo", assignees: ["bob"], editors: [], permission: "team", priority: "none", createdAt: stamp, createdBy: "bob", updatedAt: stamp, updatedBy: "bob" };
+  for (const patch of [{ status: "in-progress" }, { priority: "high" }, { due: "2026-12-30" }, { labels: ["print"] }, { assignees: ["bob", "alice"] }, { title: "Call the new printer" }]) {
+    for (const place of ["Call the printer ^orbit-", "Ask for the price."]) {
+      const h = await open(t, { text: TEXT }), { appendTask, updatePersonalTask, parsePersonalTasks } = h.sandbox().source("orbit-core/collab/personal-tasks.js"), { editor } = h.view;
+      await h.change(text => appendTask(text, task, "Ask for the price.", context));
+      const at = editor.getValue().indexOf(place) + place.replace(" ^orbit-", "").length;
+      editor.replaceRange(" today", editor.offsetToPos(at), undefined, "input.type");
+      await h.change(text => updatePersonalTask(text, id, { ...patch, updatedAt: "2026-12-23T09:00:00.000Z" }, context));
+      const edited = h.view.getViewData(), read = text => parsePersonalTasks(text).tasks.map(({ data }) => ({ ...data }));
+      editor.undo();
+      assert.equal(h.view.getViewData(), edited.replace(" today", ""), `${Object.keys(patch)} beside ${place}`);
+      assert.deepEqual(read(h.view.getViewData()), read(edited));
+    }
+  }
+});
+
 test("every pane shows the change at once, and what is typed in one goes on being its own undo step", async t => {
   const h = await open(t, { panes: [LIVE, SOURCE, READING] });
   h.type("typed\n");
