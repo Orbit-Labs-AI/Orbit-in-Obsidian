@@ -1,9 +1,14 @@
 "use strict";
 const obsidian = require("obsidian");
-const { Plugin, Modal, Notice, PluginSettingTab, Setting, setIcon } = obsidian;
+const { MarkdownRenderChild, Plugin, Modal, Notice, PluginSettingTab, Setting, setIcon } = obsidian;
+const { configureI18n, t } = require("../../../../orbit-core/runtime/i18n");
+const { SETTINGS_NOT_SAVED, readPluginData, savePluginData } = require("../../../../orbit-core/runtime/plugin-data");
+const { fencedBlocks } = require("../../../../orbit-core/markdown/fences");
 const { SVG_NS, readTheme, buildPalette, mermaidConfig, obsidianConfig, parseHeatmap, drawHeatmap } = require("./heatmap");
 const { collectFolderMap, renderFolderMap } = require("./folder-map");
 const MAX_CACHE_BYTES = 4 * 1024 * 1024, LIVE = Symbol.for("orbit-personal-diagrams.live"), DEFAULTS = Object.freeze({ theme: true, fit: true, fullView: true });
+const CHECKED = ["mermaid", "heatmap", "orbit-folders"];
+const settingsOf = saved => Object.fromEntries(Object.entries(DEFAULTS).map(([key, value]) => [key, typeof saved?.[key] === "boolean" ? saved[key] : value]));
 const COPY = Object.freeze({
   en: { fullView: "Open full size", copyImage: "Copy image", copiedImage: "Image copied to clipboard", copyFailed: "Unable to copy image to clipboard", fit: "Fit", actual: "Actual size", zoomIn: "Zoom in", zoomOut: "Zoom out", redraw: "Redraw diagrams",
     theme: "Orbit theme", fitName: "Fit to space", fullBtn: "Full-size button" },
@@ -70,18 +75,22 @@ function parseViewBox(svg) {
 }
 const detectEngine = (obs = obsidian) => (typeof obs?.loadPele === "function" ? "pele" : typeof obs?.loadMermaid === "function" ? "mermaid" : "none");
 function heatmapDefinition() {
-  const db = { model: null };
+  const db = { model: null, title: "" };
   const diagram = {
     db: {
       clear: () => {
         db.model = null;
+        db.title = "";
       },
-      setDiagramTitle: () => {},
-      getDiagramTitle: () => "",
+      setDiagramTitle: title => {
+        db.title = String(title || "");
+      },
+      getDiagramTitle: () => db.title,
     },
     parser: {
       parse: async text => {
-        db.model = parseHeatmap(text);
+        const model = parseHeatmap(text);
+        db.model = { ...model, title: model.title || db.title };
       },
     },
     renderer: {
@@ -177,6 +186,7 @@ class FullViewModal extends Modal {
     this.ro = null;
   }
   onOpen() {
+    this.plugin.fullViews?.add(this);
     const copy = this.plugin.copy();
     const doc = this.contentEl?.ownerDocument || globalThis.document;
     const win = doc?.defaultView || globalThis;
@@ -315,6 +325,7 @@ class FullViewModal extends Modal {
     if (this.view?.style) this.view.style.transform = `translate(${this.x}px, ${this.y}px) scale(${this.scale})`;
   }
   onClose() {
+    this.plugin.fullViews?.delete(this);
     this.stopDrag?.();
     this.stopDrag = null;
     if (this.rafId != null) {
@@ -339,10 +350,15 @@ class DiagramsSettingTab extends PluginSettingTab {
   display() {
     const c = this.plugin.copy(); this.containerEl.textContent = "";
     for (const [k, n] of [["theme", c.theme], ["fit", c.fitName], ["fullView",
-      c.fullBtn]]) new Setting(this.containerEl).setName(n).addToggle(t => t.setValue(this.plugin.settings[k]).onChange(async v => { this.plugin.settings[k] = v; await this.plugin.saveData(this.plugin.settings); this.plugin.applyTheme(); }));
+      c.fullBtn]]) new Setting(this.containerEl).setName(n).addToggle(control => control.setValue(this.plugin.settings[k]).onChange(value => this.plugin.changeSettings({ [k]: value })));
   }
 }
 class OrbitDiagramsPlugin extends Plugin {
+  constructor(...args) {
+    super(...args);
+    this.fullViews = new Set();
+    this.watching = new Set();
+  }
   async onload() {
     this.unloaded = false;
     this.pele = null;
@@ -350,9 +366,10 @@ class OrbitDiagramsPlugin extends Plugin {
     this.mermaidPromise = null;
     this.fontsReady = false;
     this.windowDocs = new Set();
-    const saved = await this.loadData();
+    configureI18n(() => this.lang());
+    const { data } = await readPluginData(this);
     if (this.unloaded) return;
-    this.settings = { ...DEFAULTS, ...(saved || {}) };
+    this.settings = settingsOf(data);
     this.cache = new SvgLruCache(MAX_CACHE_BYTES);
     this.engineKind = detectEngine(obsidian);
     this.api = Object.freeze({ version: 1, check: input => this.check(input), engine: () => this.engineKind });
@@ -360,7 +377,7 @@ class OrbitDiagramsPlugin extends Plugin {
     this.applyTheme();
     this.registerMarkdownCodeBlockProcessor("heatmap", (s, el) => this.renderHeatmapBlock(s, el));
     this.registerMarkdownCodeBlockProcessor("orbit-folders", (s, el) => renderFolderMap(el, this.app, s, this.lang()));
-    this.registerMarkdownPostProcessor?.(el => this.attachToolsIn(el));
+    this.registerMarkdownPostProcessor?.((el, ctx) => this.attachToolsIn(el, ctx));
     this.registerEvent(this.app.workspace.on("css-change", () => {
       if (!this.unloaded) this.refreshTheme();
     }));
@@ -382,10 +399,11 @@ class OrbitDiagramsPlugin extends Plugin {
     }));
     for (const e of ["orbit-language:changed", "orbit-personal:loaded"]) {
       this.registerEvent(this.app.workspace.on(e, () => {
-        if (!this.unloaded && this.settingTab?.containerEl?.isConnected) this.settingTab.display();
+        if (!this.unloaded) this.followLanguage();
       }));
     }
-    this.addCommand({ id: "redraw", name: this.copy().redraw, callback: () => this.refreshTheme(true) });
+    this.shownCopy = this.copy();
+    this.redrawCommand = this.addCommand({ id: "redraw", name: this.shownCopy.redraw, callback: () => this.refreshTheme(true) });
     this.addSettingTab(this.settingTab = new DiagramsSettingTab(this.app, this));
     globalThis.document?.fonts?.ready?.then(() => {
       if (!this.unloaded) {
@@ -434,6 +452,9 @@ class OrbitDiagramsPlugin extends Plugin {
   }
   onunload() {
     this.unloaded = true;
+    for (const view of [...this.fullViews]) view.close();
+    for (const observer of this.watching) observer.disconnect();
+    this.watching.clear();
     if (globalThis[LIVE] === this) delete globalThis[LIVE];
     if (this.mermaid && this.mermaid.render === this.wrappedMermaid) this.mermaid.render = this.origMermaid;
     if (this.pele && this.pele.render === this.wrappedPele) this.pele.render = this.origPele;
@@ -449,6 +470,38 @@ class OrbitDiagramsPlugin extends Plugin {
   }
   copy() {
     return COPY[this.lang()] || COPY.zh;
+  }
+  followLanguage() {
+    const copy = this.copy(), old = this.shownCopy;
+    if (copy === old) return;
+    this.shownCopy = copy;
+    const command = this.redrawCommand;
+    if (command?.name?.endsWith(old.redraw)) command.name = command.name.slice(0, -old.redraw.length) + copy.redraw;
+    this.app.workspace?.trigger?.("post-processor-change");
+    for (const doc of this.allDocuments()) for (const button of doc.querySelectorAll?.(".orbit-diagrams-tools button") || []) button.setAttribute("aria-label", button.getAttribute("data-action") === "copy" ? copy.copyImage : copy.fullView);
+    this.redrawSettings();
+  }
+  redrawSettings() {
+    if (this.settingTab?.containerEl?.isConnected) this.settingTab.display();
+  }
+  async changeSettings(change) {
+    const next = this.settings = { ...this.settings, ...change };
+    this.refreshTheme();
+    try {
+      if (await savePluginData(this, next) === "changed" && this.settings === next) await this.onExternalSettingsChange();
+    } catch (error) {
+      if (this.unloaded) return;
+      this.notify(error?.code === SETTINGS_NOT_SAVED ? t(error.message) : t("The settings were not saved: the settings file could not be written."));
+      if (this.settings === next) await this.onExternalSettingsChange();
+    }
+  }
+  async onExternalSettingsChange() {
+    if (this.unloaded || !this.settings) return;
+    const { state, data } = await readPluginData(this);
+    if (this.unloaded || state === "unreadable") return;
+    this.settings = settingsOf(data);
+    this.refreshTheme();
+    this.redrawSettings();
   }
   applyTheme() {
     const doc = globalThis.document;
@@ -477,17 +530,14 @@ class OrbitDiagramsPlugin extends Plugin {
     const orig = engine.render;
     const plugin = this;
     const wrapped = async function (id, text, container) {
-      if (plugin.unloaded) return orig.call(this, id, text, container);
+      if (plugin.unloaded || /^\s*click\s/m.test(text)) return orig.call(this, id, text, container);
       const key = hashContent(`${kind}\0${plugin.signature}\0${text}`);
       const hit = plugin.cache.get(key);
       if (hit) {
-        const svg = typeof hit === "string"
-          ? isolateSvgIds(hit, { newId: id })
-          : isolateSvgIds(hit.svg, { oldId: hit.renderId, newId: id });
-        return { svg };
+        return { svg: isolateSvgIds(hit.svg, { oldId: hit.renderId, newId: id }), diagramType: hit.diagramType, bindFunctions: () => {} };
       }
       const res = await orig.call(this, id, text, container);
-      if (res?.svg) plugin.cache.set(key, { svg: res.svg, renderId: id });
+      if (res?.svg) plugin.cache.set(key, { svg: res.svg, renderId: id, diagramType: res.diagramType });
       return res;
     };
     if (kind === "pele") {
@@ -590,12 +640,31 @@ class OrbitDiagramsPlugin extends Plugin {
     }
     host.appendChild(tools);
   }
-  attachToolsIn(el) {
+  attachToolsIn(el, ctx) {
     if (!el?.querySelectorAll) return;
-    for (const box of el.querySelectorAll(".mermaid, .pele")) {
-      const svg = box.querySelector?.("svg");
-      if (svg) this.attachFullButton(box, svg);
-    }
+    const attach = () => {
+      let drawn = !el.querySelector("code.language-mermaid");
+      for (const box of el.querySelectorAll(".mermaid, .pele")) {
+        const svg = box.querySelector?.("svg");
+        if (svg) this.attachFullButton(box, svg);
+        else drawn = false;
+      }
+      return drawn;
+    };
+    const Observer = el.ownerDocument?.defaultView?.MutationObserver;
+    if (attach() || !Observer || typeof ctx?.addChild !== "function") return;
+    const observer = new Observer(() => {
+      if (this.unloaded || attach()) stop();
+    });
+    const stop = () => {
+      observer.disconnect();
+      this.watching.delete(observer);
+    };
+    this.watching.add(observer);
+    observer.observe(el, { childList: true, subtree: true });
+    const child = new MarkdownRenderChild(el);
+    child.onunload = stop;
+    ctx.addChild(child);
   }
   renderHeatmapBlock(source, el) {
     const doc = el.ownerDocument || globalThis.document;
@@ -620,19 +689,18 @@ class OrbitDiagramsPlugin extends Plugin {
   async check(pathOrText) {
     const raw = String(pathOrText ?? ""), file = this.app?.vault?.getAbstractFileByPath?.(raw) || null, text = file ? await this.app.vault.cachedRead(file) : raw, blocks = [];
     if (file) {
-      let open = null;
-      text.split(/\r?\n/).forEach((line, i) => {
-        const clean = line.replace(/^(?:\s*>)+ ?/, ""), m = /^\s*(`{3,}|~{3,})\s*([\w-]*)/.exec(clean);
-        if (!open && m) open = { fence: m[1], lang: m[2].toLowerCase(), line: i + 1, body: [] };
-        else if (open && clean.trim().startsWith(open.fence) && !clean.trim().replace(/[`~]/g, "")) { if (["mermaid", "heatmap", "orbit-folders"].includes(open.lang)) blocks.push(open); open = null; }
-        else if (open) open.body.push(clean);
-      });
-    } else blocks.push({ line: 1, lang: /^\s*heatmap\b/i.test(text) ? "heatmap" : "mermaid", body: text.split(/\r?\n/) });
+      for (const { line, info, body } of fencedBlocks(text)) {
+        const lang = (/^[\w-]*/.exec(info)?.[0] || "").toLowerCase();
+        if (CHECKED.includes(lang)) blocks.push({ line: line + 1, lang, body });
+      }
+    } else blocks.push({ line: 1, lang: /^\s*heatmap\b/i.test(text) ? "heatmap" : "mermaid", body: text });
     const results = [];
     for (const block of blocks) {
-      const src = block.body.join("\n");
+      if (this.unloaded) throw new Error("Orbit Diagrams was turned off.");
+      const src = block.body;
       try {
         if (block.lang === "heatmap" || /^\s*heatmap\b/i.test(src)) {
+          if (block.lang === "mermaid" && !(await this.ensureMermaid())?.registerExternalDiagrams) throw new Error("This version of Obsidian draws heatmaps only in a heatmap code block.");
           parseHeatmap(/^\s*heatmap\b/i.test(src) ? src : `heatmap\n${src}`);
           results.push({ line: block.line, ok: true, type: "heatmap" });
           }
@@ -647,6 +715,7 @@ class OrbitDiagramsPlugin extends Plugin {
         }
       } catch (err) { results.push({ line: block.line, ok: false, error: String(err?.message || err) }); }
     }
+    if (this.unloaded) throw new Error("Orbit Diagrams was turned off.");
     const report = { path: file ? file.path : null, blocks: results.length, failed: results.filter(r => !r.ok).length, results };
     if (globalThis.window) globalThis.window.orbitDiagramsCheck = report;
     return report;
