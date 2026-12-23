@@ -194,8 +194,10 @@ class OpenNotes {
   }
 
   async record(path, disputes) {
-    if (this.plugin.engine) return this.plugin.engine.heldConflicts.open(path, disputes);
+    const { engine } = this.plugin;
+    if (engine && await engine.locate().then(() => true, () => false)) return engine.heldConflicts.open(path, disputes);
     for (const other of new Set(disputes.map(dispute => dispute.other))) await this.app.fileManager?.storeTextFileBackup?.(path, other);
+    this.plugin.tellKept?.(path);
     return disputes.map(() => "");
   }
 

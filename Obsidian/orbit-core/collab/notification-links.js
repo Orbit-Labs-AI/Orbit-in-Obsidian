@@ -83,6 +83,13 @@ function reviewPage(app, record) {
   return page ? reviewHookPage(app, record?.id) || page : "";
 }
 
+function mayBeKept(app, id) {
+  try {
+    const { ready, recordState } = identityApi(app)?.references || {};
+    return ready?.() === false || recordState?.("decision", id)?.state === "kept";
+  } catch { return false; }
+}
+
 function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
   if (!lifecycle || !record || typeof record.id !== "string" || !record.values) return null;
   const page = reviewPagePath(record.values);
@@ -96,7 +103,7 @@ function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
     const api = app?.plugins?.plugins?.["orbit-decisions"]?.api;
     found = api?.version === 1 && typeof api.documentBound === "function" ? api.documentBound(record.id) : null;
   } catch { found = null; }
-  return found && typeof found.path === "string" && found.path ? { ...normMeta(found, found.path), reason: "block" } : null;
+  return found && typeof found.path === "string" && found.path && !mayBeKept(app, record.id) ? { ...normMeta(found, found.path), reason: "block" } : null;
 }
 
 const decisionDiscussionHidden = (app, record, lifecycle) => Boolean(record && !record.archived && boundDecision(app, record, lifecycle));

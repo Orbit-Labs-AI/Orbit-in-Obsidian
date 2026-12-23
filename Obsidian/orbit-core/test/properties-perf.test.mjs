@@ -1,13 +1,14 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
+
+import loader from "../../orbit-testkit/loader.cjs";
 import { assertLinearCost } from "./helpers/cpu-growth.mjs";
 
-const require = createRequire(import.meta.url);
-const props = require("../collab/properties.js");
+const SOURCE = "orbit-core/collab/properties.js";
+const props = loader.createSandbox({}).source(SOURCE);
 
-describe("collab properties linear parsing performance (PERF-04)", () => {
-  it("parses 40KB pathological unclosed quotes and long keys in linear time without backtracking", () => {
+describe("collab properties: long input", () => {
+  it("the cost of 40 KB of unclosed quotes and long keys grows only with their length", () => {
     const parsed = assertLinearCost("unclosed quotes and long keys", 10000, 40000, size => {
       const keyLength = size / 10000 * 1024;
       const input = [
@@ -77,24 +78,14 @@ describe("collab properties: the front matter line limit", () => {
 
 describe("collab properties: the parse cache", () => {
   it("the parse cache keeps the newest front matter within its character budget", () => {
+    let duplicateChecks = 0;
+    class CountedSet extends Set { constructor(...values) { super(...values); duplicateChecks += 1; } }
+    const { parse } = loader.createSandbox({}, { globals: { Set: CountedSet } }).source(SOURCE);
+    const readAgain = text => { const before = duplicateChecks, read = parse(text); return { read, worked: duplicateChecks > before }; };
     const frontMatter = index => `---\nupdated: 2026-11-22\nnote: "${String(index).padStart(5, "0")}"\nfiller: "${"x".repeat(7900)}"\n---\nBody\n`;
-    const parses = Array.from({ length: 140 }, (_, index) => frontMatter(index));
-    for (const text of parses) props.parse(text);
-    const keyScans = text => {
-      const original = String.prototype.indexOf;
-      let scans = 0;
-      String.prototype.indexOf = function (needle, ...rest) {
-        if (needle === ":") scans++;
-        return original.call(this, needle, ...rest);
-      };
-      try {
-        props.parse(text);
-      } finally {
-        String.prototype.indexOf = original;
-      }
-      return scans;
-    };
-    assert.equal(keyScans(parses.at(-1)), 0);
-    assert.ok(keyScans(parses[0]) > 0);
+    const notes = Array.from({ length: 140 }, (_, index) => frontMatter(index)), first = notes.map(readAgain);
+    assert.ok(first.every(({ worked }) => worked));
+    assert.deepEqual(readAgain(notes.at(-1)), { read: first.at(-1).read, worked: false });
+    assert.deepEqual(readAgain(notes[0]), { read: first[0].read, worked: true });
   });
 });

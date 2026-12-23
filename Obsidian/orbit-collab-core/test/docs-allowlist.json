@@ -1,11 +1,5 @@
 {
   "names": {
-    "Obsidian/orbit-sync/README.md": {
-      "build outside Older builds: 0.1.0-dev.20": 1
-    },
-    "Obsidian/orbit-sync/README.zh-CN.md": {
-      "build outside Older builds: 0.1.0-dev.20": 1
-    },
     "README.md": {
       "build outside Older builds: 0.1.0-dev.18": 1
     },
@@ -40,7 +34,6 @@
     "docs/agent/orbit-collab/documentation-maintenance.md": {
       "unknown identifier: MAY": 1,
       "unknown identifier: MUST": 1,
-      "unknown identifier: classDiagram": 1,
       "unknown identifier: core_runtime": 1,
       "unknown identifier: erDiagram": 1,
       "unknown identifier: sequenceDiagram": 1,
@@ -75,7 +68,6 @@
     "docs/human/en-US/orbit-collab/navigation-and-content.md": {
       "build outside Older builds: 0.1.0-dev.19": 1,
       "build outside Older builds: 0.1.0-dev.20": 1,
-      "unknown identifier: classDiagram": 1,
       "unknown identifier: erDiagram": 1,
       "unknown identifier: sequenceDiagram": 1
     },
@@ -111,7 +103,6 @@
     "docs/human/zh-CN/orbit-collab/navigation-and-content.md": {
       "build outside Older builds: 0.1.0-dev.19": 1,
       "build outside Older builds: 0.1.0-dev.20": 1,
-      "unknown identifier: classDiagram": 1,
       "unknown identifier: erDiagram": 1,
       "unknown identifier: sequenceDiagram": 1
     },
@@ -179,10 +170,6 @@
       "numbers: [1] / [1 1]": 1,
       "numbers: [24] / [1 24]": 1,
       "numbers: [] / [1 4]": 1
-    },
-    "Obsidian/orbit-sync/README.md": {
-      "code: [\"*.tmp\",\".gitignore\",\"OC-33 A\",\"私有/\"] / [\"*.tmp\",\"OC-33 A\",\"私有/\"]": 1,
-      "numbers: [3] / []": 1
     },
     "Obsidian/split-explorer/CHANGELOG-0.0.md": {
       "code: [\"(archived YYYY-MM-DD)\",\"(归档 YYYY-MM-DD)\",\"Archive\",\"Archive/<their path>\"] / [\"(archived YYYY-MM-DD)\",\"(归档 YYYY-MM-DD)\",\"Archive\",\"Archive/<原路径>\"]": 1,
@@ -999,15 +986,12 @@
       "bold: `remindersEnabled: true`": 1,
       "bold: `renderDiscussion(parent, options)`": 1,
       "bold: `renderTrajectory(parent, timeline, {app, close})`": 1,
-      "bold: `resolve(path, {since, sure})`": 1,
       "bold: `reveal.js`": 1,
       "bold: `stats.js`": 1,
       "bold: `status().holds`": 1,
-      "bold: `status(path)`": 1,
       "bold: `status: review`": 1,
       "bold: `task-graph.js`": 1,
       "bold: `task.create` with `children` (0.1.0-dev.5).": 1,
-      "bold: `trail(path, {since, gone, slack})`": 1,
       "bold: `ui-charts.js`": 1,
       "bold: `ui-kit.js`": 1,
       "bold: `ui-widgets.js`": 1,
@@ -1064,34 +1048,6 @@
       "bold: 正文": 1,
       "bold: 自上次查看": 1,
       "bold: 自上次查看以来": 1
-    },
-    "Obsidian/orbit-sync/README.md": {
-      "bold: Applying updates": 1,
-      "bold: Automated background Git cycles": 1,
-      "bold: Conflict cards & undo-safe live patching": 1,
-      "bold: Format-aware 3-way merging": 1,
-      "bold: Page permissions": 1,
-      "bold: Pause/Resume": 1,
-      "bold: Plugin updates": 1,
-      "bold: Review steps": 1,
-      "bold: Safety guardrails": 1,
-      "bold: Shared records": 1,
-      "bold: Shared settings": 1,
-      "bold: Team configuration & protected paths": 1
-    },
-    "Obsidian/orbit-sync/README.zh-CN.md": {
-      "bold: 共享记录保护": 1,
-      "bold: 共享设置": 1,
-      "bold: 可视化冲突卡片与保撤销热更新": 1,
-      "bold: 团队配置与维护者受控路径": 1,
-      "bold: 多重安全防线": 1,
-      "bold: 审阅操作": 1,
-      "bold: 应用更新": 1,
-      "bold: 按格式精准三路合并": 1,
-      "bold: 插件更新": 1,
-      "bold: 暂停/恢复同步": 1,
-      "bold: 静默自动同步循环": 1,
-      "bold: 页面权限": 1
     },
     "README.md": {
       "bold: From the source.": 1,

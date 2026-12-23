@@ -356,7 +356,7 @@ class OrbitIdentityPlugin extends Plugin {
       moves: Object.freeze({ version: 1, ...bindLazy(() => this.moves, ["resolve", "history", "list", "trail", "leftFrom", "current"]), ready: path => this.moves.isRead(path) }),
       documentLifecycle: Object.freeze({
         version: 1,
-        status: p => this.lifecycleCall(() => this.lifecycle.status(p), { state: "unknown", path: p, from: p, at: null, by: null, commit: null }),
+        status: (p, record) => this.lifecycleCall(() => this.lifecycle.status(p, record), { state: "unknown", path: p, from: p, at: null, by: null, commit: null }),
         history: p => this.lifecycleCall(() => this.lifecycle.history(p), []),
         deletionsAt: (p, since) => this.lifecycleCall(() => this.lifecycle.deletionsAt(p, since), []),
         deletedPaths: () => this.lifecycleCall(() => this.lifecycle.deletedPaths(), []),
@@ -370,6 +370,7 @@ class OrbitIdentityPlugin extends Plugin {
       references: Object.freeze({
         version: 1,
         linkState: (target, src) => this.referencesService()?.linkState(target, src) || "live",
+        ready: () => this.referencesService()?.loaded === true,
         recordState: (kind, id) => this.referencesService()?.recordState(kind, id) || null,
         impact: refAsync((s, i) => s.impact(i || {})),
         scan: refAsync(s => s.scan()),
