@@ -7,6 +7,7 @@ import { createTeam } from "../../orbit-testkit/devices.mjs";
 
 const source = loader.createSandbox().source, { parseProtection } = source("orbit-core/collab/team-rules.js"), { rulesFor } = source("orbit-sync/src/protection.js");
 const PLAN = "notes/plan.md", TEXT = `---\nadded: 2026-12-01\n---\n\n${Array.from({ length: 12 }, (_, i) => `Line ${i + 1} of the plan.`).join("\n")}\n`, HALF = "renamed to a name that is not synced";
+const DRAFT = "notes/draft.md", TWO = { [PLAN]: TEXT, [DRAFT]: TEXT.replaceAll("plan", "draft") };
 
 async function teamOf(t, { files = { [PLAN]: TEXT }, hooks = {} } = {}) {
   const team = await createTeam(t, { devices: ["alice", "bob"], files: { "README.md": "init\n", "Guides/README.md": "guide\n", "notes/other.md": "other\n", ...files }, hooks: device => (device.name === "bob" ? hooks : {}) }), [alice, bob] = team.devices;
@@ -191,6 +192,31 @@ test("a page begun at the old name of one that waits is a page of its own: its d
   bob.remove(PLAN);
   await bob.sync("change");
   assert.deepEqual([pages(), bob.text(WAITS)], [[], TEXT]);
+});
+
+for (const seen of [true, false]) test(`a page to which a member gives the name of a page of the maintainers comes back to its place and never leaves the team (${seen ? "in Obsidian" : "in the file manager"})`, async t => {
+  const GUIDE = "Guides/plan.md", { team, alice, bob, pages, move } = await teamOf(t, { files: { ...TWO, [GUIDE]: TEXT.replaceAll("plan", "guide") }, hooks: { protection: async () => ({ rules: rulesFor(parsed, "bob") }) } });
+  move(GUIDE, "notes/old guide.md", { seen });
+  move(DRAFT, GUIDE, { seen });
+  if (seen) bob.edit(GUIDE, () => ANEW);
+  const written = bob.text(GUIDE);
+  for (const reason of ["change", "startup"]) {
+    if (reason === "startup") bob.restart();
+    await bob.sync(reason);
+    assert.deepEqual([pages().filter(p => p === DRAFT || p === GUIDE), team.lab.remoteText(DRAFT), team.lab.remoteText(GUIDE)], [[GUIDE, DRAFT], TWO[DRAFT], TEXT.replaceAll("plan", "guide")], reason);
+  }
+  await alice.sync("timer");
+  await team.converged();
+  assert.equal(bob.text(DRAFT), TWO[DRAFT]);
+  assert.deepEqual(bob.disk.paths(".git/orbit-sync/kept").filter(p => p.endsWith("/plan.md")).map(p => bob.text(p)), [written]);
+});
+
+test("a page that a member deletes stays deleted, although he changes a page of the maintainers with the same name in the same step", async t => {
+  const GUIDE = "Guides/plan.md", { bob, pages } = await teamOf(t, { files: { ...TWO, [GUIDE]: TEXT.replaceAll("plan", "guide") }, hooks: { protection: async () => ({ rules: rulesFor(parsed, "bob") }) } });
+  bob.edit(GUIDE, MORE);
+  bob.remove(PLAN);
+  await bob.sync("change");
+  assert.deepEqual([pages(), bob.text(PLAN)], [[GUIDE, DRAFT], null]);
 });
 
 for (const seen of [true, false]) test(`a renamed page whose new file cannot be read for a moment goes out whole with the next cycle (${seen ? "in Obsidian" : "in the file manager"})`, { skip: process.platform === "win32" || process.getuid() === 0 }, async t => {

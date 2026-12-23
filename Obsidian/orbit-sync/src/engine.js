@@ -14,6 +14,7 @@ const { doubtful, lostFiles } = require("./deletions");
 const { mergeFile, conflictsIn, copyPath, isCopyOf, extension } = require("./merge");
 const { movesToMerge } = require("./known-moves");
 const { HalfMoves, HALF_MOVES } = require("./half-moves");
+const { originsOf } = require("./page-ways");
 const { Renames, RENAMES } = require("./renames");
 const { SCRATCH } = require("./held-files");
 const layoutMod = require("../../orbit-collab-core/store-layout");
@@ -2166,9 +2167,11 @@ class SyncEngine {
     const fresh = [...aside, ...held.filter(i => i.top && !this.reportedTop.has(i.path)).map(i => i.path)].filter(p => candidates.get(p) && !deletedOf(candidates.get(p)));
     const settled = new Set([...restore.map(i => i.path), ...held.map(i => i.path), ...aside]);
     const sources = [...candidates.values()].filter(i => tracked.has(i.path) && deletedOf(i) && !settled.has(i.path)).map(i => i.path);
-    if (fresh.length && sources.length && !guard.hold) {
-      const places = await this.halfMoves.pair(this, { gone: sources, waiting: fresh, told: this.renames.pages() }), alike = await this._pairByHashOrName(fresh, sources, { exclude: settled, multiName: true });
-      const back = new Set([...places.keys(), ...alike.map(([src]) => src)]);
+    const replaced = restore.filter(i => !i.deleted).map(i => i.path);
+    if ((fresh.length || replaced.length) && sources.length && !guard.hold) {
+      const told = this.renames.pages(), origins = replaced.length ? await originsOf(this, replaced, [...sources, ...replaced]) : new Map();
+      const places = await this.halfMoves.pair(this, { gone: sources, waiting: fresh, told }), alike = await this._pairByHashOrName(fresh, sources, { exclude: settled, multiName: true });
+      const back = new Set([...places.keys(), ...alike.map(([src]) => src), ...replaced.map(p => told.get(p)), ...origins.values()]);
       for (const src of sources) if (back.has(src)) { settled.add(src); restore.push({ path: src, deleted: true }); }
     }
     const now = this.clock.now(), folder = keptFolder(now);
