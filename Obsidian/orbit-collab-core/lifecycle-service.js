@@ -21,7 +21,7 @@ const { syncRuns, withSyncHold, settleHold } = require("./sync-hold");
 const { stateOnDisk } = require("./operation-state");
 const { documentIdIn, evidenceOf, filesBelow, takeInOneTurn } = require("./file-evidence");
 const { _p: { at } } = require("./path-moves");
-const { pathKey, plan, scan, evaluate, pointersOf, createRegistry, builtInProviders, graphOf, _ } = require("./reference-providers");
+const { pathKey, plan, scan, evaluate, isLocked, pointersOf, createRegistry, builtInProviders, graphOf, _ } = require("./reference-providers");
 const { directories, loadRecords, statK } = require("./lifecycle-load");
 const { promotedKey, resolveFacts, stampFor, unfinished } = require("./lifecycle-facts");
 const { STEP_DO, STEP_UNDO, ownRecord, readForUndo, requireReadable } = require("./lifecycle-items");
@@ -737,7 +737,7 @@ class LifecycleService {
     let fresh = null, last = first;
     const after = op => (fresh ||= (async () => {
       const g = await this.graph(), f = resolveFacts([...this.records.values()].filter(o => o.id !== op.id), this.view());
-      return { g, live: evaluate(g, { pins: f.kept, archived: f.archived }).live };
+      return { g, ...evaluate(g, { pins: f.kept, archived: f.archived }) };
     })());
     return {
       ...this.finder(), explain,
@@ -749,7 +749,12 @@ class LifecycleService {
         if (i.step === "promote") sure();
         return STEP_DO[i.step](plugin.api, i, { own, sure, isWritten: Boolean(plugin.journal?.written?.(i.kind, i.id, own)), workspace: plugin.workspaceService });
       },
-      isLost: async (op, i) => !(await after(op)).live.has(ik(i)),
+      isLost: async (op, i) => {
+        const { g, live: stays, dead } = await after(op), key = ik(i), n = g.nodes.get(key);
+        if (stays.has(key) || !n || !isLocked(n, dead.get(key))) return !stays.has(key);
+        if (n.home && this.refusal("edit", n.home.path)?.reason === "loading") throw new Halted(t("Access rules are still loading. Wait a moment and try again."));
+        return false;
+      },
       isFree: async (op, p) => { const { g } = await after(op); return !g.unchecked.length && g.canvasChange === this.canvases.lastChange && !this.isUsed(p) && ![...(g.usersOf.get(pathKey(p)) || [])].some(user => g.docs.get(user)?.state === "live"); },
       forget: async (op, pages) => {
         const store = taskStoreOf(this.app), recorded = this.facts().recorded.get(op.id);
@@ -1259,7 +1264,7 @@ class LifecycleService {
       }
       if (!docs.length) continue;
       docs.forEach(p => gone.add(p));
-      const locked = !n.may.archive, choice = locked || (exp.get(f.key) === "keep" && n.may.keep) ? "keep" : "archive";
+      const locked = isLocked(n, f.reason), choice = locked || (exp.get(f.key) === "keep" && n.may.keep) ? "keep" : "archive";
       const cat = f.reason === "chain" ? "chain" : n.category;
       counts[cat] ||= { items: 0, keep: 0, archive: 0, delete: 0 };
       counts[cat].items++;

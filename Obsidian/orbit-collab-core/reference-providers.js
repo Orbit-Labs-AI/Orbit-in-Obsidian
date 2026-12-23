@@ -2,6 +2,7 @@
 
 const { isReviewDecision } = require("../orbit-core/collab/core-constants");
 const { linkedPages, whenTaskLinked, whenWritten } = require("../orbit-core/collab/page-links");
+const { canEdit } = require("../orbit-core/collab/permissions");
 const { waitsFor } = require("../orbit-core/collab/review-waits");
 const { todayIso } = require("../orbit-core/runtime/dates");
 const { KIND, T, O, A } = require("./lifecycle-records");
@@ -48,6 +49,7 @@ const uniq = (l, fn) => [...new Set(A(l).map(fn).filter(Boolean))];
 const pointersOf = n => (n.home?.subject ? [n.home.key, ...n.refs] : n.refs);
 const attUsers = (g, k, live) => [...(g.usersOf.get(k) || [])].filter(live).length;
 const allow = (n, c) => (c === "keep" ? n.may.keep || n.may.rescue : c === "delete" ? n.may.delete : n.may.archive);
+const isLocked = (n, reason) => !n.may.archive && reason !== "home" && reason !== "owner";
 
 function buildGraph({ documents = [], records = [], links = [], uses = [] } = {}) {
   const docs = new Map(), nodes = new Map();
@@ -145,7 +147,7 @@ function plan(g, { action = "archive", paths = [], choices = new Map(), facts = 
   const aft = evaluate(g, { removed: rem, pins, archived: arch }), dp = r => g.docs.get(r)?.path || r;
   const items = [], shared = [], links = [], attachments = { collected: [], shared: [] };
   for (const k of lost) {
-    const n = g.nodes.get(k), r = base.dead.get(k) || "owner", locked = !n.may.archive && r !== "home" && r !== "owner";
+    const n = g.nodes.get(k), r = base.dead.get(k) || "owner", locked = isLocked(n, r);
     const v = exp.get(k), kept = aft.live.has(k);
     const choice = r === "owner" ? (kept ? "keep" : "archive")
       : r === "home" && !n.may.rescue ? "archive" : CHOICES.includes(v) && allow(n, v) ? v : kept || !n.may.archive ? "keep" : "archive";
@@ -316,8 +318,8 @@ function builtInProviders() {
             ...ks("task", kids.get(r.id)), ...ks("task", v.related), ...ks("task", v.blockedBy),
             ...(v.decisionId ? [K("decision", v.decisionId)] : []), ...ks("mention", v.mentions),
           ],
-          may: { archive: !isN || safe(() => (c.canEdit ? c.canEdit(src) !== false : true), false) },
-          incharge: T(v.assignee) || T(v.owner),
+          may: { archive: canEdit(r, c.actor) && (!isN || safe(() => (c.canEdit ? c.canEdit(src) !== false : true), false)) },
+          incharge: (v.permission !== "owner" && T(v.assignee)) || T(v.owner),
           detail: { step: isN && !nt ? "fact" : "field" },
         };
       });
@@ -426,6 +428,6 @@ function graphOf(c, reg) {
 const _ = { T, O, A, nfc, low, norm, base, dir, stem, sub, err, isMd, isDir, cmp, iso, byIso, safe, push, add, cut, day: todayIso, KIND };
 
 module.exports = {
-  CATEGORIES, keyOf, pathKey, buildGraph, evaluate, plan, scan, pointersOf,
+  CATEGORIES, keyOf, pathKey, buildGraph, evaluate, isLocked, plan, scan, pointersOf,
   createRegistry, builtInProviders, validProvider, graphOf, _,
 };
