@@ -7,7 +7,7 @@ const { PaneTalk, isCard, isUnsaved, textOf } = require("./pane-talk");
 
 const joinTyping = (...args) => require("./note-merge").joinTyping(...args);
 const pathKey = path => require("./git").pathKey(path);
-const NO_STYLE = { bom: false, crlf: false };
+const NO_STYLE = { bom: false, crlf: false }, OTHER_STYLE = { bom: true, crlf: false };
 const isTyped = ({ base, text }) => base !== text;
 const quietly = work => work.then(() => {}, () => {});
 
@@ -35,7 +35,7 @@ class OpenNotes {
   isGone(file) { return file.deleted && !this.leaving.has(file); }
 
   guard(View) {
-    this.wrap(View?.prototype, ["loadFileInternal", "writeData", "setData"], ["onInternalDataChange", "onDelete"]);
+    this.wrap(View?.prototype, ["loadFileInternal", "writeData", "setData"], ["onInternalDataChange", "onDelete", "save"]);
     const { vault, workspace, embedRegistry } = this.app, creators = embedRegistry?.embedByExtension, native = creators?.md, notes = this;
     const create = function (...args) { const embed = native.apply(this, args); notes.welcome(embed); return embed; };
     if (typeof native === "function") creators.md = create;
@@ -89,7 +89,11 @@ class OpenNotes {
     view.lastSavedData = author ? author.lastSavedData : view.getViewData();
   }
 
-  save(card, native, args) { return this.talk.speak(card, this.cardsOf(card.file), () => native.apply(card, args)); }
+  save(view, native, args) {
+    if (isCard(view)) return this.talk.speak(view, this.cardsOf(view.file), () => native.apply(view, args));
+    if (this.writing.has(view.file) && view.lastSavedData === view.getViewData()) view.lastSavedData = inStyle(view.lastSavedData, OTHER_STYLE);
+    return native.apply(view, args);
+  }
 
   loadContents(card, native, args) {
     const [text, ...rest] = args, load = next => { native.call(card, next, ...rest); return true; };
