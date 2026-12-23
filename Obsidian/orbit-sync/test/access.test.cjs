@@ -788,7 +788,7 @@ test("rules reader: the audit takes the maintainers' committed rules, never a me
   } finally { s.cleanup(); }
 });
 
-test("engine: held-merges.json is written through a temporary file, and an unreadable one is kept beside and named (review S12)", async () => {
+test("engine: held-merges.json is written through a temporary file, and one that is damaged together with its copy is kept beside and named (review S12)", async () => {
   const s = scratch();
   try {
     const renames = [];
@@ -801,7 +801,7 @@ test("engine: held-merges.json is written through a temporary file, and an unrea
     await maint.cycle("manual");
     await bob.cycle("manual");
     assert.ok(renames.some(([from, to]) => from === "held-merges.json.tmp" && to === "held-merges.json"), JSON.stringify(renames));
-    fs.writeFileSync(path.join(s.bob, ".git/orbit-sync/held-merges.json"), "{ \"schema\": 1, \"paths\": {");
+    for (const name of ["held-merges.json", "held-merges.json.copy"]) fs.writeFileSync(path.join(s.bob, ".git/orbit-sync", name), "{ \"schema\": 1, \"paths\": {");
     const next = engine(s.env, s.bob, { access: rulesOf(RULES) });
     s.write(s.bob, "公开/随手记.md", "照常同步。\n");
     await next.cycle("manual");

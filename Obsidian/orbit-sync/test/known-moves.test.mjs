@@ -158,6 +158,137 @@ test("a name that changes only in letter case is the same page on Mac and Window
   assert.deepEqual([pages(), text("notes/Plan.md"), records()], [["notes/Plan.md"], `${edited(TEXT)}${lines(30, "Alice").join("\n")}\n`, []]);
 });
 
+for (const [who, order] of [["the one who changed the old page", ["alice", "bob"]], ["the one who wrote the new page", ["bob", "alice"]]]) {
+  test(`a new page under the name of a deleted one is another page: what somebody else moved or wrote in the old one stays beside it and is asked about (${who} syncs last)`, async t => {
+    const WEEK = "notes/weekly.md", CARRIED = "archive/plan of last week.md", ON_LAPTOP = page => page.replace("- none", "- written on the laptop");
+    const { team, alice, bob, text, pages, records, rename, meet } = await teamOf(t, { [WEEK]: report("alice", "last week"), [PLAN]: TEXT }), next = report("alice", "this week"), plan = `${lines(20, "the next plan").join("\n")}\n`;
+    const start = async () => { for (const p of [WEEK, PLAN]) alice.remove(p); await commit(alice); alice.write(WEEK, next); alice.write(PLAN, plan); await commit(alice); };
+    const commit = async device => { if (order[0] === "alice") await team.run([device.name]); else { device.git("add", "-A"); device.git("commit", "-q", "-m", "by hand"); } };
+    await start();
+    bob.edit(WEEK, ON_LAPTOP);
+    rename(bob, PLAN, CARRIED);
+    await meet(...order);
+    const beside = pages().find(p => p.startsWith("notes/weekly (conflict bob "));
+    assert.deepEqual(pages(), [CARRIED, PLAN, beside, WEEK].sort());
+    assert.deepEqual([text(WEEK), text(PLAN), text(CARRIED), text(beside)], [next, plan, TEXT, ON_LAPTOP(report("alice", "last week"))]);
+    const deletedBy = order[1] === "bob" ? "theirs" : "ours";
+    assert.deepEqual(records().map(record => [record.path, record.kind, record.deletedBy, record[`${deletedBy}Login`]]).sort(), [[CARRIED, "deleted", deletedBy, "alice"], [beside, "deleted", deletedBy, "alice"]].sort());
+  });
+}
+
+test("the question about a deleted page names the one who deleted it, not the one who wrote the next page of that name", async t => {
+  const { team, alice, bob, carol, text, records, meet } = await teamOf(t, { [PLAN]: TEXT });
+  carol.remove(PLAN);
+  await team.run(["carol", "alice"]);
+  alice.write(PLAN, "The next plan.\n");
+  await team.run(["alice"]);
+  bob.edit(PLAN, edited);
+  await meet("bob");
+  assert.equal(text(PLAN), "The next plan.\n");
+  assert.deepEqual(records().map(({ kind, oursLogin, theirsLogin }) => [kind, oursLogin, theirsLogin]), [["deleted", "bob", "carol"]]);
+});
+
+test("a page that was deleted by mistake and put back unchanged is the same page: an edit made meanwhile goes into it", async t => {
+  const { team, alice, bob, text, pages, records, meet } = await teamOf(t, { [PLAN]: TEXT });
+  alice.edit(PLAN, page => page.replace("Line 9 ", "Line nine "));
+  await team.run(["alice"]);
+  alice.remove(PLAN);
+  await team.run(["alice"]);
+  alice.write(PLAN, TEXT.replace("Line 9 ", "Line nine "));
+  await team.run(["alice"]);
+  bob.edit(PLAN, edited);
+  await meet("bob");
+  assert.deepEqual([pages(), text(PLAN), records()], [[PLAN], edited(TEXT).replace("Line 9 ", "Line nine "), []]);
+});
+
+test("a page that a merge kept although somebody had deleted it is still the same page for the next edit", async t => {
+  const { alice, bob, carol, text, pages, records, meet, team } = await teamOf(t, { [PLAN]: TEXT });
+  carol.remove(PLAN);
+  alice.edit(PLAN, page => page.replace("Line 9 ", "Line nine "));
+  await team.run(["carol", "alice"]);
+  bob.edit(PLAN, edited);
+  await meet("bob");
+  assert.deepEqual([pages(), text(PLAN), records().length], [[PLAN], edited(TEXT).replace("Line 9 ", "Line nine "), 1]);
+});
+
+test("a page that both deleted leaves the next page of its name alone, without a question", async t => {
+  const { team, alice, bob, text, pages, records, meet } = await teamOf(t, { [PLAN]: TEXT });
+  alice.remove(PLAN);
+  await team.run(["alice"]);
+  alice.write(PLAN, "The next plan.\n");
+  await team.run(["alice"]);
+  bob.remove(PLAN);
+  await meet("bob");
+  assert.deepEqual([pages(), text(PLAN), records()], [[PLAN], "The next plan.\n", []]);
+});
+
+test("two new pages under the name of a page that both deleted meet as two new pages: what only one of them took over from the old page is not taken for deleted", async t => {
+  const STANDING = "A standing item of every week.", page = (done, ...standing) => ["# Weekly", ...standing, "## Help", "- none", "## Next", "- open", "## Done", `- ${done}`, ""].join("\n\n");
+  const { team, alice, bob, text, pages, records, meet } = await teamOf(t, { [PLAN]: page("last week's item", STANDING) });
+  for (const [device, next] of [[alice, page("Alice's item", STANDING)], [bob, page("Bob's item")]]) {
+    device.remove(PLAN);
+    if (device === alice) await team.run(["alice"]); else { device.git("add", "-A"); device.git("commit", "-q", "-m", "by hand"); }
+    device.write(PLAN, next);
+    if (device === alice) await team.run(["alice"]);
+  }
+  await meet("bob");
+  const all = [text(PLAN), ...records().map(({ ours, theirs }) => `${ours}\n${theirs}`)].join("\n");
+  assert.deepEqual([pages(), [STANDING, "Alice's item", "Bob's item"].filter(line => !all.includes(line))], [[PLAN], []]);
+});
+
+test("the next page of a name may be spelled with another letter case: the old page stays beside it and every device goes on syncing", async t => {
+  const NEXT = "notes/Plan.md", { team, alice, bob, text, pages, records, meet } = await teamOf(t, { [PLAN]: TEXT });
+  alice.remove(PLAN);
+  await team.run(["alice"]);
+  alice.write(NEXT, "The next plan.\n");
+  await team.run(["alice"]);
+  bob.edit(PLAN, edited);
+  await meet("bob");
+  const beside = pages().find(p => p.includes("(conflict bob "));
+  assert.deepEqual([pages(), text(NEXT), text(beside), records().map(({ path, kind }) => [path, kind])], [[NEXT, beside].sort(), "The next plan.\n", edited(TEXT), [[beside, "deleted"]]]);
+});
+
+for (const [what, before, after] of [["was renamed", "archive/plan old.md", (text, old) => assert.equal(text(old), edited(TEXT))], ["was deleted", null, (text, old, records) => assert.deepEqual([text(PLAN), records().map(({ path, kind }) => [path, kind])], [edited(TEXT), [[PLAN, "deleted"]]])]]) {
+  test(`an edit goes with the page it was made in and never into the next page of that name, also when the page ${what}, another took its name and got a new one, all in one commit`, async t => {
+    const DRAFT = "notes/draft.md", FINAL = "notes/final.md", draft = `${lines(12, "the draft").join("\n")}\n`, { alice, bob, text, records, rename, meet } = await teamOf(t, { [PLAN]: TEXT, [DRAFT]: draft });
+    if (before) rename(alice, PLAN, before); else alice.remove(PLAN);
+    rename(alice, DRAFT, PLAN);
+    rename(alice, PLAN, FINAL);
+    alice.edit(FINAL, page => `${page}Ready.\n`);
+    bob.edit(PLAN, edited);
+    bob.edit(DRAFT, page => page.replace("Line 5 of the draft.", "Line 5, as Bob wrote it."));
+    await meet("bob", "alice");
+    assert.equal(text(FINAL), `${draft.replace("Line 5 of the draft.", "Line 5, as Bob wrote it.")}Ready.\n`);
+    after(text, before, records);
+  });
+}
+
+test("another device tells by the unchanged text which page took the name of one that was renamed or deleted in the same commit", async t => {
+  const DRAFT = "notes/draft.md", OLD = "archive/plan old.md", ONE = "notes/one.md", TWO = "notes/two.md", FIVE = page => page.replace("Line 5 ", "Line five "), text12 = what => `${lines(12, what).join("\n")}\n`;
+  const files = { [PLAN]: TEXT, [DRAFT]: text12("the draft"), [ONE]: text12("page one"), [TWO]: text12("page two") }, { alice, bob, text, pages, records, rename, meet } = await teamOf(t, files);
+  rename(alice, PLAN, OLD);
+  rename(alice, DRAFT, PLAN);
+  alice.remove(ONE);
+  rename(alice, TWO, ONE);
+  for (const p of [PLAN, ONE]) bob.edit(p, FIVE);
+  await meet("alice", "bob");
+  const beside = pages().find(p => p.startsWith("notes/one (conflict bob "));
+  assert.deepEqual(pages(), [OLD, PLAN, beside, ONE].sort());
+  assert.deepEqual([OLD, PLAN, beside, ONE].map(text), [FIVE(TEXT), files[DRAFT], FIVE(files[ONE]), files[TWO]]);
+  assert.deepEqual(records().map(({ path, kind, deletedBy }) => [path, kind, deletedBy]), [[beside, "deleted", "theirs"]]);
+});
+
+test("a page that takes the name of another one within one commit takes no edit of that one", async t => {
+  const DRAFT = "notes/draft.md", draft = `${lines(12, "the draft").join("\n")}\n`, { alice, bob, text, pages, records, rename, meet } = await teamOf(t, { [PLAN]: TEXT, [DRAFT]: draft });
+  alice.remove(PLAN);
+  rename(alice, DRAFT, PLAN);
+  bob.edit(PLAN, edited);
+  await meet("bob", "alice");
+  const beside = pages().find(p => p.includes("(conflict bob "));
+  assert.deepEqual([pages(), text(PLAN), text(beside)], [[beside, PLAN].sort(), draft, edited(TEXT)]);
+  assert.deepEqual(records().map(({ path, kind, deletedBy }) => [path, kind, deletedBy]), [[beside, "deleted", "ours"]]);
+});
+
 test("a page that one member moved and another deleted stays at its new place with one question", async t => {
   const { team, alice, bob, text, pages, records, rename, meet } = await teamOf(t, { [PLAN]: TEXT });
   rename(alice, PLAN, MOVED);
