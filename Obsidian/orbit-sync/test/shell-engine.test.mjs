@@ -99,7 +99,7 @@ test("A pull takes its turn in Obsidian's queues: renames wait, the pulled files
     const rename = app.fileManager.updateQueue.queue(async () => { order.push("a file is renamed"); });
     await rename;
     assert.deepEqual(order, [
-      "rename turn begins", "file turn begins", "the pulled file lands", "file turn ends", "file turn begins", "Obsidian reads notes/a.md", "file turn ends", "rename turn ends",
+      "rename turn begins", "file turn begins", "the pulled file lands", "file turn ends", "file turn begins", "file turn ends", "file turn begins", "Obsidian reads notes/a.md", "file turn ends", "rename turn ends",
       "rename turn begins", "a file is renamed", "rename turn ends",
     ]);
     assert.equal(s.read(s.bob, "notes/a.md"), "a, by maint\n");
