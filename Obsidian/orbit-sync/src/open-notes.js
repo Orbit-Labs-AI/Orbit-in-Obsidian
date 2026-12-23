@@ -22,7 +22,7 @@ class OpenNotes {
   open() { return [...new Set(this.app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view).filter(view => showing(view, view?.file)))]; }
   cardsOf(file) { return [...this.embeds].filter(card => card.file === file && typeof card.lastSavedData === "string"); }
   hearing(file) { return [...new Set([...panesOf(this.app, file), ...this.cardsOf(file)])]; }
-  closing(file) { const hearing = this.hearing(file); return [...new Set([...this.saving, ...this.unsaved])].filter(view => view.file === file && !hearing.includes(view)); }
+  closing(file) { const hearing = this.hearing(file); return [...new Set([...this.saving, ...this.unsaved])].filter(view => view.file === file && typeof view.lastSavedData === "string" && !hearing.includes(view)); }
   othersOf(view) { return [...this.hearing(view.file), ...this.closing(view.file)].filter(other => other !== view); }
   statesOf(file) {
     const left = this.left.get(file) || [], live = [...this.hearing(file).map(view => this.talk.stateOf(view)), ...this.closing(file).map(view => ({ ...this.talk.stateOf(view), short: true }))];

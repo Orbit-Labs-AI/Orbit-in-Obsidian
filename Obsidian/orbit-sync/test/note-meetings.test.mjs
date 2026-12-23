@@ -26,6 +26,7 @@ const NAMED = {
   "keeps the words of a card and of a pane": { panes: [source(A), preview(B)], card: B, steps: [member(0, "go", { note: B }), card("card1x", false), type(0, "typed1x", 0.5, true), wait("member"), card("card2x")] },
   "keeps the words of a card once when a full disk cut its save off": { panes: [source(A), preview(A)], card: B, steps: [card("card1x"), plugin(B, "plugin1x", 0.88, true), fails("cut")] },
   "loses a line that came with a pull and was removed at once, although another pane had not seen it yet": { panes: [source(A), source(A)], card: A, steps: [member(3, "open", { note: B, mode: "preview" }), member(0, "save"), wait("member"), member(1, "open", { note: B, mode: "source" }), member(1, "save"), type(0, "typed1x", 0.38, true), member(3, "remove"), push(B, "team1x", 0.0538), sync] },
+  "is not emptied by a tab that could not save its last note and is still reading this one": { seed: 519, panes: [source(A), source(B)], steps: [type(2, "typed1x", 0.4516, true), member(2, "save"), member(2, "go", { note: B }), type(3, "typed2x", 0.7477, true), wait("member"), type(2, "typed3x", 0.318, true), plugin(B, "plugin1x", 0.0235), plugin(A, "plugin2x", 0.9068, true), push(B, "team1x", 0.1246, true), sync, fails("write")] },
 };
 
 describe("an open note", () => {
