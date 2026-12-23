@@ -210,6 +210,7 @@ added: 2026-12-23
 | `api.moves.leftFrom(path)` | `gone` 是页面最近一次离开这个路径的提交；`reused` 说明是否有页面离开过；只有 Git 在这里记着的页面和这台设备上的不是同一页时才有 `ahead`（[认出是哪一页](#认出是哪一页)第 4 条）。还没读完历史时是 `null`。保存路径时把 `gone` 和 `ahead` 一起保存，供 `trail`、`livesOn` 和 `status` 使用 |
 | `api.moves.current()`、`api.moves.ready(path)` | 读取新的提交，并回答是否已全部读完；这个路径的情况是否都已知道，不给路径时指所有路径 |
 | `api.moves.isLater({ sha, at }, { since, event, gone })` | 一次提交是否在写下记录之后；还没读完历史时是 `null` |
+| `api.places.has(path)`、`api.places.learn(paths)` | 页面是不是只留在这台设备上（[私有文件夹](team-files.zh-CN.md#私有文件夹)第 6 条）。`has` 立刻回答；只由 Git 忽略的位置，要用 `learn` 问过之后它才知道。规则或 Git 没有回应时，`learn` 以 `NOT_READY` 拒绝，此时不向共享记录写入任何内容 |
 | `api.documentLifecycle` | `status(path)`、`history(path)`、`deletionsAt(path, since)`、`deletedPaths()`。`status(path, { since, event })` 说明一条记录所指的那一页后来怎样了；那一页已经删除、最后的名称又被另一页使用时，`path` 为空。`status`、`resolve` 和 `trail` 也接受 `{ since, commit }`：指那个提交里在这个路径上的页面，只有 Git 里没有这个提交时才看时间 |
 | `orbit-moves:changed`、`orbit-identity:lifecycle`、`orbit-references:changed`、`orbit-lifecycle:health` | 页面移动了；状态变了；操作或文件有增减；一次检查结束了 |
 

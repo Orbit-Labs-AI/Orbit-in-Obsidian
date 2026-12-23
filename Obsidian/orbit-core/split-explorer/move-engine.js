@@ -439,6 +439,8 @@ class MoveEngine {
       date: localDate(),
       label: t.archiveSuffix,
     });
+    const ruled = plan.ops.filter((op) => op.kind === 'path' && (section || this.rules.names(op.from))).map((op) => op.to);
+    if (this.guard.mayWriteRules() && !await this.rules.knowsPlaces(ruled)) return null;
     const sources = this._planSources(plan);
     if (!this._allowPlan(plan, sources)) return null;
     const candidates = plan.placed.map((i) => ({ ...i, file: this.source.vaultItem(i.path) }));
@@ -484,7 +486,7 @@ class MoveEngine {
       for (const { file } of placed) {
         if (this.source.classifier.sectionOf(file) === section) continue;
         if (!this.rules._usesSectionRule(file)) noteMoves.push({ file, section });
-        else if (!locked) this.rules._moveByRule(file, section, rules);
+        else if (!locked && !this.source.staysHere?.(file.path)) this.rules._moveByRule(file, section, rules);
       }
     }
     if (!this.guard.usesNoteRules()) for (const { file } of placed) {
@@ -517,12 +519,16 @@ class MoveEngine {
   }
 
   _sectionRefusal(items, opts = {}) {
-    return this._markRefusal(items, opts) || (items.some((i) => this.rules._usesSectionRule(i)) && !this.guard.mayWriteRules() ? 'protected' : null);
+    const ruled = items.filter((i) => this.rules._usesSectionRule(i));
+    return this._markRefusal(items, opts) || (ruled.length && !this.guard.mayWriteRules() ? 'protected' : this._staysRefusal(ruled));
   }
 
+  _staysRefusal(items) { return items.some((i) => this.source.staysHere?.(i.path)) ? 'stays' : null; }
+
   _markRefusal(items, opts = {}) {
-    if (items.some((i) => !isNote(i)) && !this.guard.mayWriteRules()) return 'protected';
-    return this.guard.refusalOf('edit', items.filter(isNote), undefined, opts);
+    const others = items.filter((i) => !isNote(i));
+    if (others.length && !this.guard.mayWriteRules()) return 'protected';
+    return this._staysRefusal(others) || this.guard.refusalOf('edit', items.filter(isNote), undefined, opts);
   }
 
   async moveItems(items, section, type = 'move') {

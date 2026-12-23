@@ -17,6 +17,7 @@ Source: `Obsidian/orbit-core/split-explorer/` (`classifier.js`, `rules-store.js`
 | Rules | `.split-explorer` at the top of the vault, for everybody | Never |
 | Rules of one device | `rules` in the plugin's `data.json` | Never |
 | History | `Collaboration/log/explorer/<YYYY-MM>/<device>.jsonl`, for the team | After 3 months; saved splits with a name stay |
+| Entries of this device only | Local storage, `split-explorer-own-history`: in full what the team gets in part or not at all | After 3 months, saved splits with a name excepted, or when the newer ones fill 400,000 characters |
 | Move under way | `pending-drop-<device>.jsonl` in the plugin's folder, on this device | When the move is in the history |
 | View of this device | Local storage, keys that begin with `split-explorer-` | Never |
 
@@ -64,6 +65,8 @@ The first row that says something decides.
 3. In a team's vault this needs the right to edit the note and to write rules. A maintainer may write them, a member only if `.split-explorer` is not protected and the team does not share the setting `rules`. The menu and the commands leave out what is not possible.
 4. Marking a page as a log or an agent doc writes the type `Log` or `Research` into it. Anything else gets a line.
 5. Lines follow an item that is renamed or moved. A member needs no right to the rules for this: a maintainer's device writes the lines after it has pulled the change, unless this or a later pull changes `.split-explorer` first. It waits until Identity (`api.moves`) has read the commits and knows where the pages went; moves and other saves do not wait for this. Pulls that arrive meanwhile count together. A folder has moved when no file is left in it, apart from those of the system, and the folder to which most of its pages went was not in use before. If the new folder also got other new pages, at least half of what came with the move must be from the old folder, or more than one page and more than half of those that left it; otherwise the lines stay and the maintainer sees a notice.
+
+6. No rule names a place in the private folders. When an item with a line moves there, the line stays as it is, as after a deletion, and Undo finds it again. A folder or another file in there takes no section and no mark, and the person is told why; so does a note in a team's vault. The private folder itself may have a line. **Move to vault rules** leaves lines that name such a place on the device. For a place that only Git ignores this holds for moves in Split View, and otherwise once this device has asked Git about it.
 
 ## Moving
 
@@ -125,6 +128,7 @@ The first row that says something decides.
 6. Once a month a device removes its own files from before the last 3 months.
 7. While **Keep a change history** is off, nothing is recorded, and Undo and Restore do not work.
 8. Without the store, or with a store of layout 1, the history is in `.split-explorer-history/<YYYY-MM>-<device>.jsonl`.
+9. The history names no place that stays on the device ([the private folder](team-files.md#the-private-folder), rule 6). For the team a page that goes there is gone, and one that comes out is new: Split View leaves out the items, changes, link targets, properties and lines of the device's rules that name such a place, and writes no entry if no change is left. What is left of a move that also changed the shared rules is of the type `rules`. The device keeps the full entry in its local storage and reads it instead of its own shared line, so that Undo and Restore work both ways. While Git or the rules give no answer, the whole entry stays on the device.
 
 ## Undo and Restore
 

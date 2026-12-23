@@ -49,6 +49,10 @@ const charge = (w) => `${w} ${w.includes(',') ? 'are' : 'is'} in charge here`;
 const COLLAB_PAIRS = {
   topOnly: maint('Top-level folders are', '一级文件夹'),
   protectedOnly: maint('This place is', '这里'),
+  stays: [
+    'This item stays on this device, so the section rules of the team cannot name it. Nothing was changed. Move it to a folder that the team shares first.',
+    '这一项只留在这台设备上，团队的分区规则不能写出它，所以没有做任何更改。请先把它移到团队共享的文件夹。',
+  ],
   memberRoot: ['Member root', '成员根目录'],
   memberRootDesc: ['Auto-expand your own member folders and fold others.', '自动展开你的个人文件夹并收起其他成员。'],
   reviewButton: [
@@ -206,6 +210,14 @@ class PolicyController {
   }
 
   identityApi() { return orbitOf(this.app).capability('identity') ?? this._plg(IDENTITY_PLUGIN, true)?.api ?? null; }
+  _starts(id, api) { return !api && this.app?.plugins?.enabledPlugins?.has?.(id) === true; }
+  ownPlaces() {
+    const api = this.identityApi();
+    if (api?.places) return api.places;
+    return (this.placesAlone ??= new (require('../../../orbit-core/collab/own-places').OwnPlaces)({
+      ready: async () => { if (this._starts(IDENTITY_PLUGIN, this.identityApi())) throw new Error('Orbit Identity is still starting.'); },
+    }));
+  }
   syncPlugin() { return this._plg(SYNC_PLUGIN); }
   syncApi() { return this.syncPlugin()?.api ?? null; }
   projectsApi() { return orbitOf(this.app).capability('projects') ?? this._plg('orbit-projects')?.api ?? null; }
@@ -331,7 +343,6 @@ class PolicyController {
   _standing() {
     const identity = this.identityApi();
     const login = this.actorLogin();
-    const starts = (id, api) => !api && this.app?.plugins?.enabledPlugins?.has?.(id) === true;
     let info = null;
     let admins = [];
     try {
@@ -343,9 +354,9 @@ class PolicyController {
     }
     const listed = logins(info?.maintainers);
     const maintainers = [listed, admins, this.maintainers ?? []].find((l) => l.length) ?? [];
-    const verified = info ? listed.length > 0 || (!info.managed && admins.length > 0) : !starts(SYNC_PLUGIN);
+    const verified = info ? listed.length > 0 || (!info.managed && admins.length > 0) : !this._starts(SYNC_PLUGIN);
     const role = () => {
-      if (starts(IDENTITY_PLUGIN, identity)) return 'loading';
+      if (this._starts(IDENTITY_PLUGIN, identity)) return 'loading';
       if (!maintainers.length) return this.configReady && !info?.managed && (info || verified) ? 'none' : 'loading';
       if (!identity) return 'off';
       if (!login) return 'unknown';
@@ -549,6 +560,7 @@ class PolicyController {
       return require('../../../orbit-core/runtime/i18n').t(NOT_READY[wait]);
     }
     if (k === 'top') return this.topText();
+    if (k === 'stays') return getT().stays;
     if (k === 'protected') return getT().protectedOnly(this._maintainers().join(', '));
     if (k === 'access' || (typeof r === 'string' && r.startsWith('access:'))) {
       const raw = typeof r === 'string' ? r.slice(7).split(',').map((s) => s.trim()).filter(Boolean).join(', ') : r.who;
