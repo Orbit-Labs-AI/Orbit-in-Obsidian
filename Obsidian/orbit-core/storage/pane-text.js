@@ -3,7 +3,7 @@
 const { plain } = require("./note-text");
 
 const isComposing = view => { try { return view?.editor?.cm?.composing === true; } catch { return false; } };
-const isUnsaved = (view, shown) => view.dirty || shown !== plain(view.lastSavedData);
+const holdsNothing = view => !view.saving && !view.dirty && plain(view.getViewData()) === plain(view.lastSavedData);
 
 function smallestChange(a, b) {
   let s = 0, ea = a.length, eb = b.length;
@@ -53,7 +53,7 @@ function showText(view, text) {
   if (isComposing(view)) return shown === text;
   if (typeof editor?.getValue === "function") {
     try {
-      if (isUnsaved(view, shown)) changeEditor(editor, shown, true);
+      if (!holdsNothing(view)) changeEditor(editor, shown, true);
       changeEditor(editor, text, false);
     } catch {}
   }
@@ -65,4 +65,4 @@ function showText(view, text) {
   return false;
 }
 
-module.exports = { showText, isComposing };
+module.exports = { showText, isComposing, holdsNothing };
