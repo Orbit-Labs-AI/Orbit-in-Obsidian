@@ -74,6 +74,13 @@ describe("a file in Obsidian's settings folder that Orbit Sync changes", () => {
     assert.ok(full.config.problems.has("settings-alpha"));
   });
 
+  it("is written also on a device where Git cannot be started", async () => {
+    const at = device();
+    at.config.plugin.engine.locate = async () => { throw new Error("Git is not installed or not found"); };
+    await at.clock.until(at.config.saveState());
+    assert.deepEqual(JSON.parse(at.disk.text(STATE)).appearance.set, { cssTheme: "Mine" });
+  });
+
   it("appears whole or not at all when there was none", async () => {
     const { [DATA]: _, ...files } = FILES;
     await everyCrash({

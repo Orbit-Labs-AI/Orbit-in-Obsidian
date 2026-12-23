@@ -90,11 +90,11 @@ class HeldFiles {
     return { disk, atHead: disk === head || (Boolean(head) && digest?.lf === head), link: digest?.link === true };
   }
   async writeFile(p, bytes, expected) {
-    const root = this.git?.cwd, engine = this.plugin.engine, gitDir = root && await engine?.locate?.();
+    const root = this.git?.cwd, engine = this.plugin.engine, gitDir = root && await Promise.resolve(engine?.locate?.()).catch(() => false);
     const written = new Map([[p, bytes === null ? "" : trust.gitBlobOid(bytes)]]);
     this.config.memo.disk.delete(p);
     const changed = () => { engine?.markDirty?.(); return false; };
-    if (!root) {
+    if (!root || gitDir === false) {
       const was = await this.config._readBytes(p);
       if (expected !== undefined && expected !== (was ? trust.gitBlobOid(was) : "")) return changed();
       if (bytes) await this.config._writeBytes(p, bytes);
