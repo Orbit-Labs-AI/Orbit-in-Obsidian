@@ -29,6 +29,21 @@ describe("the text of a note that is published", () => {
     assert.equal(preparePublishPayload("\uFEFF---\r\nsource: private\r\n---\r\nText\r\n").body, "Text");
     assert.equal(preparePublishPayload("---\nsource: private\n--- \nText").body, "Text");
     assert.equal(preparePublishPayload("---\n---\nText\n\n---\n\nMore").body, "Text\n\n---\n\nMore");
+    assert.equal(preparePublishPayload("---\nsource: private\n...\nmore: private\n---\nText").body, "Text");
+  });
+
+  it("leaves queries in the vault, because a page shows their answer and they name its folders", () => {
+    for (const kind of ["dataview", "dataviewjs", "base", "query", "tasks", "orbit-folders"]) {
+      const { body, stripped } = preparePublishPayload(`Before\n\n\`\`\`${kind}\nLIST FROM "Private"\n\`\`\`\n\`\`\`js\nshown()\n\`\`\`\n\nAfter`);
+      assert.equal(body, "Before\n\n```js\nshown()\n```\n\nAfter", kind);
+      assert.equal(stripped.queries, 1);
+    }
+    assert.equal(bodyOf("> ~~~dataview", "> LIST FROM #private", "Text"), "Text");
+  });
+
+  it("gives a link to another program on this computer as its text", () => {
+    assert.equal(bodyOf("[open](vscode://file/Users/me/a.md) [paper](zotero://select/items/A1) [mail](mailto:me@example.com) vscode://file/Users/me/a.md"), "open paper [mail](mailto:me@example.com)");
+    assert.equal(bodyOf('<svg><image href="Private/x.png"/></svg>'), "<svg></svg>");
   });
 
   it("names no folder, no file and no address of this computer", () => {

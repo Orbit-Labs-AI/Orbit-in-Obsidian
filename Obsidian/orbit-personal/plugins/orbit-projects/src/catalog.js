@@ -65,7 +65,7 @@ module.exports = Object.freeze({
   "GitHub refused this.": "GitHub 没有接受这个操作。",
   "GitHub's answer was incomplete. Try again.": "GitHub 的答复不完整，请再试一次。",
   "Note published as {ref}.": "笔记已发布为 {ref}。",
-  "Note published as {ref}. Left out: {count} pictures or embedded notes of this vault.": "笔记已发布为 {ref}。其中 {count} 处图片或嵌入的笔记只在本地，没有发布。",
+  "Note published as {ref}. Left out: {count} pictures, embedded notes or queries of this vault.": "笔记已发布为 {ref}。其中 {count} 处图片、嵌入的笔记或查询只在本地，没有发布。",
   "Open a note first, then publish it.": "请先打开一篇笔记，再发布。",
   "This note is being published already.": "这篇笔记正在发布。",
   "This note is in a private folder or in one of Orbit's own, so it stays in this vault.": "这篇笔记在私有文件夹或 Orbit 自用的文件夹里，不会发布出去。",
