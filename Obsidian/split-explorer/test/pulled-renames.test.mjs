@@ -266,6 +266,15 @@ for (const [what, isRead, pulls] of [
   assert.deepEqual(d.notices(), []);
 });
 
+test("a folder that was renamed, renamed back and renamed again before the first pull is judged keeps its section", async t => {
+  const d = await open(t);
+  const back = Object.fromEntries([..."stu"].flatMap(page => [["Work/Design/" + page + ".md", null], ["Work/Specs/" + page + ".md", page]]));
+  for (const changes of [folder("Work/Design"), back, folder("Work/Drafts")]) await d.receive(changes);
+  await d.settle();
+  assert.deepEqual(d.lines(), ["/Work/Drafts", "/Work/spec.md"]);
+  assert.deepEqual(d.notices(), []);
+});
+
 test("a rule inside a renamed folder goes along without a notice although its own folder got more new pages than it had", async t => {
   const d = await open(t, { ...pages, "Work/Specs/Sub/v.md": "v" }, "!/Work/Specs/Sub\n/Work/Specs\n");
   await d.receive({ ...folder("Work/Design"), "Work/Specs/Sub/v.md": null, "Work/Design/Sub/v.md": "v", ...fresh("Work/Design/Sub", 3) }, {});
