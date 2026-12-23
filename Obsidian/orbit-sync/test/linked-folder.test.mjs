@@ -64,7 +64,7 @@ describe("a synced folder that a member moves elsewhere and replaces with a link
 
 function asJunction(device, name, elsewhere) {
   const own = device.engine.fs, at = path.join(device.folder, name), link = { isDirectory: () => false, isFile: () => false, isSymbolicLink: () => true };
-  const lstat = async (target, ...rest) => { const stats = await own.lstat(target, ...rest); return String(target) === at ? Object.assign(Object.create(stats), link) : stats; };
+  const lstat = async (target, ...rest) => (String(target) === at ? Object.assign(Object.create(await own.lstat(device.folder)), link) : own.lstat(target, ...rest));
   const rmdir = async target => { if (String(target) === at) fs.renameSync(at, elsewhere); else await own.rmdir(target); };
   device.engine.fs = Object.assign(Object.create(own), own, { lstat, rmdir });
 }
@@ -86,5 +86,26 @@ describe("a synced folder that is a junction on Windows, which Git takes for an 
     await follows({ "pictures/one.txt": "1 by the team\n", "pictures/new/four.txt": "4\n", "pictures/two.txt": null }, { "pictures/deep/three.txt": "3 by bob\n" }, { "pictures/deep/three.txt": "3 by bob\n", "pictures/new/four.txt": "4\n", "pictures/one.txt": "1 by the team\n" });
     await follows({ "pictures/one.txt": null, "pictures/new/four.txt": null, "pictures/deep/three.txt": null }, {}, {});
     assert.ok(fs.statSync(path.join(bob.folder, "pictures")).isDirectory(), "the junction is the member's");
+  });
+
+  it("stays for the team while its disk is not connected, and goes on syncing once it is", async t => {
+    const team = await createTeam(t, { devices: ["bob"], files: FILES }), bob = team.device("bob"), folder = path.join(bob.folder, "pictures"), away = path.join(team.lab.root, "another disk");
+    await bob.sync();
+    asJunction(bob, "pictures", away);
+    const shared = () => team.lab.remotePaths().filter(name => name.startsWith("pictures/"));
+    fs.renameSync(folder, away);
+    bob.engine.touch("pictures");
+    bob.write("note.md", "bob works on\n");
+    for (const reason of ["change", "manual"]) assert.equal((await bob.sync(reason)).state, "synced");
+    assert.equal(team.lab.remoteText("note.md"), "bob works on\n");
+    assert.deepEqual(shared(), Object.keys(TEAM).sort());
+    assert.deepEqual(bob.status().skipped, [{ path: "pictures/", reason: "in a folder that is a link on this device; the team keeps it", count: 3 }]);
+    team.lab.push("maint", { "pictures/one.txt": "1 by the team\n", "pictures/two.txt": null });
+    await bob.sync("timer");
+    fs.renameSync(away, folder);
+    bob.remove("pictures/deep/three.txt");
+    for (const reason of ["change", "manual"]) assert.equal((await bob.sync(reason)).state, "synced");
+    assert.deepEqual([shared(), bob.disk.tree("pictures")], [["pictures/one.txt"], { "pictures/one.txt": "1 by the team\n" }]);
+    assert.deepEqual(bob.status().skipped, []);
   });
 });
