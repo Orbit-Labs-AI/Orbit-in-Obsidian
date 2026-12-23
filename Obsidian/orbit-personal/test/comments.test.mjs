@@ -296,6 +296,59 @@ describe("comments in Orbit in Obsidian Personal: the store", () => {
     assert.equal(service.rootOf(id).values.range, undefined);
   });
 
+  it("shows a comment whose file arrives while the comments are being read for the first time", async () => {
+    const other = setup();
+    await other.service.start();
+    const { id } = await other.service.request("comment.post", { path: NOTE, selector: { quote: "budget" }, text: "From the other device", agent: AGENT });
+    const [arriving] = other.events(), { app, service } = setup();
+    app.files.set("Orbit/data/comments/2026-12/notes.txt", "stray");
+    const list = app.vault.adapter.list;
+    let arrive;
+    app.vault.adapter.list = async dir => {
+      const found = await list(dir);
+      if (dir.endsWith("2026-12")) { app.files.set(arriving, other.app.files.get(arriving)); arrive = service.store.fileChanged(arriving); }
+      return found;
+    };
+    await service.start();
+    await arrive;
+    assert.equal(service.rootOf(id)?.values.text, "From the other device");
+  });
+
+  it("reads a comment file again that another program held for a moment, and keeps the comments it knows meanwhile", async () => {
+    const { app, plugin, service, events } = setup();
+    await service.start();
+    const { id } = await service.request("comment.post", { path: NOTE, selector: { quote: "budget" }, text: "Kept", agent: AGENT });
+    const [path] = events(), read = app.vault.adapter.read;
+    app.vault.adapter.read = async p => { if (p === path) throw failing("EBUSY"); return read(p); };
+    await service.store.fileChanged(path, false, { reread: true });
+    assert.equal(service.rootOf(id)?.values.text, "Kept", "a known comment stays while its file is locked");
+    const fresh = new CommentService(plugin);
+    await fresh.start();
+    assert.deepEqual([fresh.rootOf(id), fresh.setAside().map(item => item.reason)], [null, ["EBUSY"]]);
+    app.vault.adapter.read = read;
+    await fresh.store.readAgain();
+    assert.deepEqual([fresh.rootOf(id)?.values.text, fresh.setAside()], ["Kept", []]);
+    service.dispose(); fresh.dispose();
+  });
+
+  it("writes a comment although its file is locked for a moment, and leaves nothing behind when the disk refuses it", async () => {
+    const { app, service, events } = setup();
+    await service.start();
+    const { rename, write } = app.vault.adapter, waits = [];
+    service.store.sleep = async ms => { waits.push(ms); };
+    let refusals = 2;
+    app.vault.adapter.rename = async (from, to) => { if (refusals-- > 0) throw failing("EPERM"); return rename(from, to); };
+    const post = text => service.request("comment.post", { path: NOTE, selector: { quote: "budget" }, text, agent: AGENT });
+    await post("Second try");
+    assert.deepEqual([events().length, waits], [1, [50, 200]]);
+    app.vault.adapter.write = async (path, text) => { await write(path, text.slice(0, 10)); throw failing("ENOSPC", "disk full"); };
+    assert.equal(await codeOf(post("No room")), "ENOSPC");
+    assert.equal(events().length, 1, "no half-written file stays");
+    app.vault.adapter.write = write;
+    await post("Room again");
+    assert.equal(events().length, 2);
+  });
+
   it("sets aside a broken file or one of a newer build, loads every other record, and holds a guarded reply only while a set-aside file may be that reply", async () => {
     const { app, service } = setup();
     await service.start();

@@ -331,6 +331,7 @@ class CommentService {
   }
   dispose() {
     this.disposed = true;
+    this.store.dispose();
     this.follower?.dispose?.();
     this.follower = null;
     this.listeners.clear();
