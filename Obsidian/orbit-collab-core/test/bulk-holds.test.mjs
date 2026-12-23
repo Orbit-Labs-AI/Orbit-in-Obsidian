@@ -44,7 +44,7 @@ function workspaceWith(sync, compact, { stops = "" } = {}) {
     app: sync.app, historyStore: { locked: compact }, assertWrite() {}, assertActor() {}, quiet: async () => {}, ensureFolder: async () => {}, audit: async () => {}, warn() {},
   });
   if (stops) Object.assign(workspace.historyStore, {
-    locked: work => work(), refresh: async () => {}, packs: new Map(), loose: new Map([["a.json", {}]]), saveCacheSoon() {},
+    locked: work => work(), refresh: async () => {}, packs: new Map(), loose: new Map([["a.json", {}]]), saveCacheSoon() {}, noteRemovals() {},
     readLooseSized: async () => ({ bytes: 9, raw: "{}", record: { schema: 1, id: "a", action: "task-created", at: "2026-11-02T08:00:00.000Z", observedBy: "alice", taskId: "t" } }),
     writePack: stops === "writing" ? compact : async (observer, records) => ({ pack: { id: "p", bytes: 9 }, indexBytes: 9, records }),
     assertShared: stops === "asking Git" ? compact : async () => {},
