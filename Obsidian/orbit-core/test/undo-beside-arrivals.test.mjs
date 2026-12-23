@@ -66,6 +66,25 @@ test("a task note stays readable when a member ticks a task, Orbit moves it or s
   }
 });
 
+test("a task note stays readable when a member writes in the details of a task, ticks it, Orbit moves it, and the member presses undo", () => {
+  const context = { path: "Tasks/bob.md" }, task = { version: 1, owner: "bob", status: "todo", assignees: ["bob"], editors: [], permission: "team", priority: "none", createdAt: STAMP, createdBy: "bob", updatedAt: STAMP, updatedBy: "bob" };
+  const note = TITLES.reduce((raw, title, index) => appendTask(raw, { ...task, id: idOf(index), title }, `First ${index}\nSecond ${index}`, context), "---\nOwner: bob\n---\n\n# Tasks\n");
+  const works = {
+    "types on": (view, at, line) => view.edit(at + line.length, at + line.length, " and more"),
+    "adds a line": (view, at, line) => view.edit(at + line.length, at + line.length, "\nThird"),
+    "cuts a line": (view, at, line) => view.edit(at, at + line.length + 1, ""),
+    "deletes a line": (view, at, line) => view.edit(at - 1, at + line.length, ""),
+  };
+  for (const [what, work] of Object.entries(works)) for (const index of [0, 1, 2]) for (const line of [`First ${index}`, `Second ${index}`]) for (const ticksFirst of [true, false]) {
+    const view = pane(note), write = () => work(view, view.getViewData().indexOf(line), line);
+    if (ticksFirst) view.click(TITLES[index]);
+    write();
+    if (!ticksFirst) view.click(TITLES[index]);
+    view.arrive(text => updatePersonalTask(text, idOf(index), { status: "done", updatedAt: "2026-12-23T09:00:00.000Z" }, context));
+    for (const text of stepsBack(view)) assert.equal(parsePersonalTasks(text).tasks.length, 3, `${what}, ${line}`);
+  }
+});
+
 test("lines that leave the note take what an undo brings back to an empty line or behind the line above, never before the line below", () => {
   for (const [before, line, spot] of [
     ["- [x] one\n- [ ] two\n- [ ] three\n", "- [ ] two\n", "- [x] one"],
