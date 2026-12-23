@@ -233,7 +233,7 @@ class PersonalReviewController {
       this.reviewLists.set(view, state);
       this.watchReviewList(view, el);
       this.watchReviewKeys(view);
-      this.plugin.paneBoxOf(view).addClass?.('split-explorer-reviewing');
+      container.addClass?.('split-explorer-reviewing');
     }
     this.renderReviewList(view);
   }
@@ -244,7 +244,7 @@ class PersonalReviewController {
     this.reviewLists.delete(view);
     state.observer?.disconnect?.();
     state.el.remove?.();
-    this.plugin.paneBoxOf(view)?.removeClass?.('split-explorer-reviewing');
+    this.plugin.containerOf(view)?.removeClass?.('split-explorer-reviewing');
     const tree = view?.navFileContainerEl;
     if (!tree) return;
     tree.scrollTop = state.scroll;
