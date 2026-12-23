@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import test from "node:test";
 import { createTeam } from "../../orbit-testkit/devices.mjs";
 import loader from "../../orbit-testkit/loader.cjs";
 import { createVault } from "../../orbit-testkit/vault.mjs";
+
+const require = createRequire(import.meta.url), { PathMoves } = require("../../orbit-collab-core/path-moves"), { GitHistory } = require("../../orbit-core/node/git-history");
 
 const host = new Proxy({ Platform: { isDesktopApp: true } }, { get: (known, key) => (key in known ? known[key] : class {}) });
 const { noteRename } = loader.createSandbox(host).source("orbit-sync/src/plugin.js").prototype;
@@ -39,6 +42,18 @@ async function teamOf(t, { files = FILES, ...options } = {}) {
       return log.split("\x01").slice(1).map(part => part.split("\n").filter(Boolean).map(line => line.replaceAll("\t", " > ")).sort());
     },
     async meet(...order) { await team.run(order); await team.converged(); },
+    async placesNow(written) {
+      const app = { vault: { adapter: {}, getAbstractFileByPath: path => (bob.paths().includes(path) ? { path } : null) } }, moves = new PathMoves({ app, git: new GitHistory({ root: bob.folder, gitPath: "git" }), index: null });
+      const ownCommit = login => team.device(login).git("reflog", "--format=%H %gs").split("\n").find(line => line.includes(" commit: ")).split(" ")[0];
+      await moves.start();
+      const places = Object.entries(written).flatMap(([login, names]) => names.map(name => moves.resolve(name, { since: 0, commit: ownCommit(login) })));
+      moves.dispose();
+      return places;
+    },
+    takenAwayByMerges() {
+      const namesOf = (...args) => lab.git(bob.folder, ...args).split("\n").filter(Boolean), left = new Set(namesOf("log", "--no-merges", "--no-renames", "--diff-filter=D", "--name-only", "--format=", "HEAD", "--"));
+      return namesOf("rev-list", "--merges", "--parents", "HEAD").flatMap(line => { const [merge, ...parents] = line.split(" "); return parents.flatMap(parent => namesOf("diff-tree", "-r", "--no-renames", "--diff-filter=D", "--name-only", parent, merge)); }).filter(name => !left.has(name));
+    },
   };
 }
 
@@ -105,6 +120,41 @@ for (const [what, steps, act, expected] of [
       await act({ ...at, his: await at.bobs() });
       await meet(...order);
       assert.deepEqual(pages(), expected);
+    });
+  }
+}
+
+for (const [what, act, written, expected] of [
+  ["begins a page in the folder that Alice spells anew", async ({ bob, rename }) => { await rename(["Notes", "notes"]); bob.write("Notes/New.md", NEXT); }, { alice: ["notes/Weekly.md"], bob: ["Notes/New.md"] }, ["notes/Weekly.md", "notes/New.md"]],
+  ["renames a page in the folder that Alice spells anew", async ({ rename, his }) => { await rename(["Notes", "notes"]); await his("Notes/Weekly.md", "Notes/Week 51.md"); }, { alice: ["notes/Weekly.md"], bob: ["Notes/Week 51.md"] }, ["notes/Week 51.md", "notes/Week 51.md"]],
+  ["renames the page that Alice spells anew", async ({ rename, his }) => { await rename(["Notes/Weekly.md", "Notes/weekly.md"]); await his("Notes/Weekly.md", "Notes/Week 51.md"); }, { alice: ["Notes/weekly.md"], bob: ["Notes/Week 51.md"] }, ["Notes/Week 51.md", "Notes/Week 51.md"]],
+  ["renames and changes the page that Alice spells anew and changes", async ({ alice, bob, rename, his }) => { await rename(["Notes/Weekly.md", "Notes/weekly.md"]); alice.edit("Notes/weekly.md", byAlice); await his("Notes/Weekly.md", "Notes/Week 51.md"); bob.edit("Notes/Week 51.md", byBob); }, { alice: ["Notes/weekly.md"], bob: ["Notes/Week 51.md"] }, ["Notes/Week 51.md", "Notes/Week 51.md"]],
+  ["gives the folder another name that Alice spells anew", async ({ rename, his }) => { await rename(["Notes", "notes"]); await his("Notes", "Pages"); }, { alice: ["notes/Weekly.md", "notes/Old Ones/Report.md"], bob: ["Pages/Weekly.md"] }, ["Pages/Weekly.md", "Pages/Old Ones/Report.md", "Pages/Weekly.md"]],
+  ["spells a page anew in the folder that Alice spells anew", async ({ rename, his }) => { await rename(["Notes", "notes"]); await his("Notes/Weekly.md", "Notes/weekly.md"); }, { alice: ["notes/Weekly.md"], bob: ["Notes/weekly.md"] }, ["notes/weekly.md", "notes/weekly.md"]],
+  ["renames the page that Alice spells anew, and begins the next one under its old name", async ({ bob, rename, his }) => { await rename(["Notes/Weekly.md", "Notes/weekly.md"]); await his("Notes/Weekly.md", "Notes/Week 51.md"); bob.write("Notes/Weekly.md", NEXT); }, { alice: ["Notes/weekly.md"], bob: ["Notes/Week 51.md", "Notes/Weekly.md"] }, ["Notes/Week 51.md", "Notes/Week 51.md", "Notes/Weekly.md"]],
+  ["moves all pages out of the folder that Alice spells anew, and begins the next one there", async ({ bob, rename, his }) => { await rename(["Notes", "notes"]); await his("Notes", "Pages"); bob.write("Notes/Weekly.md", NEXT); }, { alice: ["notes/Plan.md", "notes/Weekly.md"], bob: ["Pages/Weekly.md", "Notes/Weekly.md"] }, ["Pages/Plan.md", "Pages/Weekly.md", "Pages/Weekly.md", "notes/Weekly.md"]],
+]) {
+  for (const order of [["alice", "bob"], ["bob", "alice"]]) {
+    test(`what either wrote about a page under the name it had on their device leads to the page after the merge, when Bob ${what} (${order.join(", then ")})`, async t => {
+      const at = await teamOf(t);
+      await act({ ...at, his: await at.bobs() });
+      await at.meet(...order);
+      assert.deepEqual([await at.placesNow(written), at.takenAwayByMerges()], [expected, []]);
+    });
+  }
+}
+
+for (const [what, act, names] of [
+  ["a page", ({ rename, his }) => Promise.all([rename(["Notes/Weekly.md", "Notes/weekly.md"]), his("Notes/Weekly.md", "Notes/WEEKLY.md")]), ["Notes/weekly.md", "Notes/WEEKLY.md"]],
+  ["a folder", ({ rename, his }) => Promise.all([rename(["Notes", "notes"]), his("Notes", "NOTES")]), ["notes/Weekly.md", "NOTES/Weekly.md"]],
+  ["a new page", async ({ alice, bob }) => { alice.write("Notes/Ideas.md", NEXT); bob.write("Notes/ideas.md", "An idea.\n"); }, ["Notes/Ideas.md", "Notes/ideas.md"]],
+]) {
+  for (const order of [["alice", "bob"], ["bob", "alice"]]) {
+    test(`what either wrote about ${what} that both spell differently leads to the one page after the merge (${order.join(", then ")})`, async t => {
+      const at = await teamOf(t), first = names[order[0] === "bob" ? 1 : 0];
+      await act({ ...at, his: await at.bobs() });
+      await at.meet(...order);
+      assert.deepEqual([await at.placesNow({ alice: names.slice(0, 1), bob: names.slice(1) }), at.takenAwayByMerges()], [[first, first], []]);
     });
   }
 }
