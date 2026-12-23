@@ -206,6 +206,20 @@ for (const [what, page, history] of [
   assert.deepEqual(h.kept(), [5, 90]);
 });
 
+test("a published page that is put back under the other Unicode form of its name is in doubt until its commit is read, and a new page there is new from then on", async t => {
+  const composed = "Docs/Übersicht.md".normalize("NFC"), decomposed = composed.normalize("NFD");
+  for (const [inGit, onDisk] of [[composed, decomposed], [decomposed, composed]]) for (const [text, pull] of [[1, "5"], [2, ""]]) {
+    const commits = [commit(1, [added(inGit, 1)]), commit(50, [deleted(inGit, 1)]), commit(70, [added(inGit, text)])];
+    const h = await device(t, { pages: [onDisk], read: 2, commits, records: [{ page: inGit, path: "docs/overview.md", pr: 5, at: at(2) }] });
+    h.moves.noteCreation(onDisk);
+    const before = await h.offered(onDisk);
+    assert.deepEqual([before.pull, before.text.includes(UNSURE)], ["", true]);
+    h.git.read = 3;
+    const after = await h.offered(onDisk);
+    assert.deepEqual([after.pull, after.text.includes(UNSURE)], [pull, false]);
+  }
+});
+
 test("a page beside a deleted published page is offered as new without a doubt before its own commit is read", async t => {
   const h = await device(t, { pages: [COPY], commits: [commit(1, [added(BUDGET, 1)]), commit(50, [deleted(BUDGET, 1)])], records: [{ page: BUDGET, path: "docs/budget.md", pr: 5, at: at(2) }] });
   const { path, pull, text } = await h.offered(COPY);
