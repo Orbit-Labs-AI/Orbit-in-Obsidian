@@ -11,7 +11,7 @@ const { lineAt } = require("../collab/comment-anchor");
 const { nextFrame } = require("../runtime/frame");
 const {
   safe, listen, node, writeText, writeAttr, relabel, setLabel, iconAction, kitBtn,
-  mountComposer, quoteRenderer, buttonsShown, nearButtons, edgeUnfolds, commentsButtonAction,
+  mountComposer, quoteRenderer, buttonsShown, nearButtons, edgeUnfolds, commentsButtonAction, failedText,
 } = require("./comment-panel");
 
 const discussion = () => require("./discussion");
@@ -499,7 +499,7 @@ class MarginRail {
       () => { if (this.alive && this.path === path) this.olderError.hidden = true; },
       err => {
         if (!this.alive || this.path !== path) return;
-        this.olderError.textContent = t(err?.message || "The action failed. Refresh and try again.");
+        this.olderError.textContent = failedText(this.plugin.app, err, "older-threads");
         this.olderError.hidden = false;
       },
     ).finally(() => { if (this.olderWork === work) this.olderWork = null; if (this.alive) this.requestSync(); });

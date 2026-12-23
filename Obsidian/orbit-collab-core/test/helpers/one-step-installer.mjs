@@ -64,9 +64,9 @@ export function createInstaller(t) {
     return path.join(root, name);
   }
 
-  async function install(args, { script = INSTALL, env = {}, homeDir = mkdtempSync(path.join(root, "home-")), cwd = root } = {}) {
+  async function install(args, { script = supported ? INSTALL : PS1, env = {}, homeDir = mkdtempSync(path.join(root, "home-")), cwd = root } = {}) {
     const shell = supported ? BASH : path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-    const command = supported ? [script, ...args] : ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", PS1, ...args.map(arg => arg.replace(/^--/, "-"))];
+    const command = supported ? [script, ...args] : ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, ...args.map(arg => arg.replace(/^--/, "-"))];
     const environment = supported
       ? { PATH: fakeBin + path.delimiter + process.env.PATH, HOME: homeDir, TMPDIR: root, ...env }
       : { ...process.env, APPDATA: homeDir, TEMP: root, TMP: root, ...env };

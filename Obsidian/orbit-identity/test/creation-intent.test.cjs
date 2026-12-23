@@ -2,6 +2,7 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const { createGitLab } = require("../../orbit-testkit/git.mjs");
 const { createPageHost } = require("./helpers/page-host.cjs");
 
 const path = "Notes/New.md";
@@ -17,7 +18,7 @@ async function setup(t, { split = null } = {}) {
   };
   const h = await createPageHost(t, { split, files: { "Notes/": "" }, builtins: { child_process: git } });
   await h.plugin.access.ready();
-  h.extension.installAttribution();
+  h.extension.attribution.start();
   return { ...h, tracked };
 }
 
@@ -34,7 +35,7 @@ test("a note created while the journal is loading gets the full page properties 
   assert.deepEqual(fm.Author, ["alice"]);
   for (const key of ["added", "updated", "Reviewer", "Agent", "Types"]) assert.ok(Object.hasOwn(fm, key), key);
   assert.equal(h.audits.length, 1);
-  assert.equal(h.extension.localCreates.size, 0);
+  assert.equal(h.extension.attribution.localCreates.size, 0);
 });
 
 test("a local creation remains local when Sync commits it before the section is known", async t => {
@@ -117,8 +118,8 @@ test("the creation wait ends with the path in a status issue and the note untouc
   await h.vault.create(path, "Text");
   await h.clock.advance(20000);
   assert.equal(h.disk.text(path), "Text");
-  assert.equal(h.extension.localCreates.size, 0);
-  assert.equal(h.extension.timers.size, 0);
+  assert.equal(h.extension.attribution.localCreates.size, 0);
+  assert.equal(h.extension.attribution.timers.size, 0);
   assert.match(h.issues.attribution || "", /Notes\/New\.md/);
 });
 
@@ -170,4 +171,26 @@ test("a creation that loses permission while queued does not write or audit", as
   await h.clock.advance(3000);
   assert.equal(h.disk.text(path), "First");
   assert.equal(h.audits.length, 0);
+});
+
+test("typing in a new note that still waits for its properties never leaves it with the author alone", async t => {
+  const h = await setup(t);
+  h.extension.ready = false;
+  const file = await h.vault.create(path, "");
+  h.extension.ready = true;
+  h.extension.attribution.episodes.set(file, { actor: "alice", baseline: "", applied: null, ended: true, changed: true });
+  h.extension.attribution.queueContribution(file, 100);
+  await h.clock.advance(3000);
+  assert.equal(h.properties(path).Owner, "alice");
+  assert.deepEqual(h.properties(path).Reviewer, ["alice"]);
+});
+
+test("a new note whose name reads as a Git pattern is not taken for a tracked note", async t => {
+  const lab = createGitLab(null, { files: { "Notes/a.md": "Tracked", "Tools/obsidian/sync.json": JSON.stringify({ maintainers: ["carol"] }) } });
+  const h = await createPageHost(t, { git: lab });
+  t.after(() => lab.dispose());
+  await h.plugin.access.ready();
+  h.extension.attribution.start();
+  await h.clock.until(h.vault.create("Notes/[ab].md", "New"));
+  assert.equal(h.properties("Notes/[ab].md").Owner, "alice");
 });

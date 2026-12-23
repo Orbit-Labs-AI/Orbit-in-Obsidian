@@ -5,6 +5,7 @@ import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { BUILD_FILES, EDITIONS } from "../installer/editions.mjs";
 import { installPlugins } from "../orbit-core/build/install-lib.mjs";
 import { PLUGIN_FOLDERS, PLUGIN_IDS, pluginIdOf } from "./plugins.mjs";
 
@@ -20,7 +21,7 @@ function fail(message) {
 
 async function statOrNull(target) {
   try { return await lstat(target); }
-  catch (error) { if (error.code === "ENOENT") return null; throw error; }
+  catch (error) { if (error.code === "ENOENT" || error.code === "ENOTDIR") return null; throw error; }
 }
 
 const args = process.argv.slice(2);
@@ -76,10 +77,19 @@ for (const id of targets) {
 }
 if (missing.length) fail(`No build of ${missing.join(", ")} in ${fromDir ? path.resolve(fromDir) : obsidianRoot}. Nothing was installed. Build them first, or name the plugins to install with --plugin.`);
 
+async function refuseOtherEdition() {
+  const { product, refuses, other } = EDITIONS.team, theirs = EDITIONS[other].product;
+  for (const id of refuses) for (const name of BUILD_FILES) {
+    if (!await statOrNull(path.join(vaultPath, configDirName, "plugins", id, name))) continue;
+    throw new Error(`This vault runs ${theirs}: it has the plugin ${id}. ${product} is never installed beside it, because it would replace the plugins that both editions share. Nothing was installed. Keep ${theirs} in this vault, or remove it first with the installer in Obsidian/installer (--edition ${other} --uninstall).`);
+  }
+}
+
 const cancellation = new AbortController();
 const cancel = () => cancellation.abort(new Error("Installation interrupted."));
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, cancel);
 try {
+  await refuseOtherEdition();
   const installed = await installPlugins({ sources, vaultPath, configDirName, replace, enable, signal: cancellation.signal });
   for (const result of installed) console.log(`Installed ${result.id}${result.version ? ` (${result.version})` : ""} in ${result.target}`);
 } catch (error) {

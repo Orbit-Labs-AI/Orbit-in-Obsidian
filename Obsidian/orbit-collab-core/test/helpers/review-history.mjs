@@ -14,21 +14,23 @@ export function recordedHistory(team) {
   };
   const read = async device => { await team.settle(device.moves.refresh()); await device.refresh(); };
   for (const device of team.devices) device.moves.git = git;
+  const commitAs = async (login, ...changes) => {
+    await team.sync();
+    const next = new Map(team.shared), records = [...next.keys()].filter(path => /^Collaboration\/.*\.json$/.test(path) && !tree.has(path)).map(path => ["A", path]);
+    commits.push({
+      sha: String(commits.length + 1).padStart(40, "0"), login, email: "", at: Math.floor(team.clock.now() / 1000) * 1000,
+      changes: [...changes, ...records].map(([status, path, to = path]) => ({
+        status, path: status === "D" ? "" : to, oldPath: status === "A" ? "" : path, oldBlob: status === "A" ? "" : blobOf(tree.get(path)), newBlob: status === "D" ? "" : blobOf(next.get(to)),
+      })),
+    });
+    tree = next;
+    trees.push(next);
+    for (const device of team.devices) await read(device);
+    await team.pass(MINUTE);
+  };
   return {
     async follow(device) { device.moves.git = git; await read(device); },
-    async commit(...changes) {
-      await team.sync();
-      const next = new Map(team.shared), records = [...next.keys()].filter(path => /^Collaboration\/.*\.json$/.test(path) && !tree.has(path)).map(path => ["A", path]);
-      commits.push({
-        sha: String(commits.length + 1).padStart(40, "0"), login: "alice", email: "", at: Math.floor(team.clock.now() / 1000) * 1000,
-        changes: [...changes, ...records].map(([status, path, to = path]) => ({
-          status, path: status === "D" ? "" : to, oldPath: status === "A" ? "" : path, oldBlob: status === "A" ? "" : blobOf(tree.get(path)), newBlob: status === "D" ? "" : blobOf(next.get(to)),
-        })),
-      });
-      tree = next;
-      trees.push(next);
-      for (const device of team.devices) await read(device);
-      await team.pass(MINUTE);
-    },
+    commit: (...changes) => commitAs("alice", ...changes),
+    commitAs,
   };
 }

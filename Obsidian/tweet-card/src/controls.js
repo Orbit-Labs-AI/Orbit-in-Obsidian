@@ -86,7 +86,7 @@ const refused = message => Object.assign(new Error(message), { code: 'refused' }
 const titleTaken = () => t('This link already has a title, so the note is unchanged.');
 const noMatch = () => t('Cards could not identify a single matching link, so the note is unchanged.');
 
-async function rewriteNote(plugin, path, find, edit) {
+async function rewriteLink(plugin, path, find, edit) {
   const file = noteFile(plugin, path);
   if (!file) throw Object.assign(new Error('No note at this path.'), { code: 'not-found' });
   const check = () => {
@@ -94,11 +94,8 @@ async function rewriteNote(plugin, path, find, edit) {
     if (denied) throw refused(denied);
   };
   check();
-  const { saveOpenNote, OPEN_NOTE_CHANGED } = require('../../orbit-core/storage/open-editor');
-  const { processNote } = require('../../orbit-core/storage/note-text');
-  if (plugin.app.workspace?.getLeavesOfType && await saveOpenNote(plugin.app, file) === 'changed') throw refused(t(OPEN_NOTE_CHANGED));
   let changed = false;
-  await processNote(plugin.app.vault, file, text => {
+  await require('../../orbit-core/storage/open-editor').rewriteNote(plugin.app, file, require('../../orbit-core/storage/note-text').withoutMark(text => {
     check();
     const lines = text.split('\n');
     const found = find(lines, text);
@@ -111,7 +108,7 @@ async function rewriteNote(plugin, path, find, edit) {
     if (section) section.digest = sectionDigest(lf(next));
     changed = true;
     return next;
-  });
+  }));
   return changed;
 }
 
@@ -122,7 +119,7 @@ async function editLine(plugin, host, accept, edit) {
   try {
     if (!inOwnText(host)) throw refused(noMatch());
     if (!where.view) {
-      return await rewriteNote(plugin, where.sourcePath, (lines, text) => {
+      return await rewriteLink(plugin, where.sourcePath, (lines, text) => {
         const sec = where.section;
         const section = sec && sectionDigest(lf(text)) === sec.digest ? sec : null;
         const found = uniqueLink(lines, section, matches);
@@ -142,7 +139,7 @@ async function editLine(plugin, host, accept, edit) {
     });
     return true;
   } catch (error) {
-    new Notice(error?.code === 'refused' ? error.message : error?.code === 'not-found' ? noMatch()
+    new Notice(['refused', 'CONFLICT'].includes(error?.code) ? error.message : error?.code === 'not-found' ? noMatch()
       : t('Cards could not save the change; check the note before trying again.'));
     return false;
   }
@@ -150,7 +147,7 @@ async function editLine(plugin, host, accept, edit) {
 
 function rewriteNoteLine(plugin, path, lineNo, accept, edit) {
   const line = { lineStart: lineNo - 1, lineEnd: lineNo - 1 };
-  return rewriteNote(plugin, path, lines => uniqueLink(lines, line, () => true),
+  return rewriteLink(plugin, path, lines => uniqueLink(lines, line, () => true),
     (text, link) => accept(link) ? edit(text) : null);
 }
 

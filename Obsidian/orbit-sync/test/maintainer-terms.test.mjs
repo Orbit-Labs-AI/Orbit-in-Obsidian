@@ -86,8 +86,8 @@ describe("what a maintainer wrote about a page keeps its weight when they hand t
     assert.deepEqual(roles(), [true, false, true]);
   });
 
-  it("nothing changes in that while two versions of the list contradict each other and after a maintainer has settled it, and what somebody opened whom only one version names is open no longer than they are in charge", async t => {
-    for (const [late, inCharge, held] of [[["carol", "erin"], ["carol", "erin", "maint"], ["Closed"]], [["maint", "carol", "erin"], ["maint"], ["Closed", "Locked"]]]) {
+  it("nothing changes in that while two versions of the list contradict each other and after a maintainer has settled it, and what somebody opened whom one of the two took on stays open when they leave", async t => {
+    for (const [late, inCharge, held] of [[["carol"], ["carol", "maint"], ["Closed", "Locked"]], [["maint", "carol", "erin"], ["erin", "maint"], ["Closed"]]]) {
       const s = carolsTeam(t, {
         pages: { Closed: "alice", Opened: "alice", Locked: "alice" }, alices: sets("alice", "Opened", "owner") + sets("alice", "Locked", "owner"),
         carols: sets("carol", "Closed", "owner") + sets("carol", "Opened", "team"),
@@ -103,7 +103,7 @@ describe("what a maintainer wrote about a page keeps its weight when they hand t
       assert.deepEqual([[...bob.config.trustedMaintainers()].sort(), await heldWhenBobWrites(s, bob, all, "contradicting")], [inCharge, held], late.join());
       names(s, ["maint"]);
       await bob.sync();
-      assert.deepEqual([bob.config.trustedMaintainers(), await heldWhenBobWrites(s, bob, all, "settled")], [["maint"], ["Closed", "Locked"]], late.join());
+      assert.deepEqual([bob.config.trustedMaintainers(), await heldWhenBobWrites(s, bob, all, "settled")], [["maint"], held], late.join());
     }
   });
 

@@ -125,7 +125,7 @@ git diff --check
 node Obsidian/orbit-collab-core/install.mjs "/path/to/vault" --enable
 ```
 
-`install.mjs` 默认从当前工作区取出全部 10 个插件的构建产物。`--enable` 会把插件 ID 加入 `community-plugins.json`，不加这个选项就不改启用列表。要更新已有的插件文件夹，加 `--replace`。安装程序在其中只替换 `main.js`、`manifest.json` 和 `styles.css`，保留设置。
+`install.mjs` 默认从当前工作区取出全部 10 个插件的构建产物。`--enable` 会把插件 ID 加入 `community-plugins.json`，不加这个选项就不改启用列表。要更新已有的插件文件夹，加 `--replace`。安装程序在其中只替换 `main.js`、`manifest.json` 和 `styles.css`，保留设置。如果知识库里装的是个人效率版，它会拒绝安装。
 
 - 需要单独的输出目录时，先正常构建，再加 `--out <dir>` 构建，安装时用 `--from <dir>`。配置文件夹不是 `.obsidian` 时用 `--config <name>` 指定。可重复使用 `--plugin <id-or-folder>` 选择多个插件。
 - `orbit-core/build/install-lib.mjs` 先暂存并核对文件，再执行替换。失败时先读提示再重试。如果无法还原所有文件，先不要打开知识库，从提示指定的文件夹里找回原件。

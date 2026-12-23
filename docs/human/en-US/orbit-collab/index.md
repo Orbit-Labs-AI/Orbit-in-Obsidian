@@ -31,30 +31,30 @@ git config user.email "<id>+<login>@users.noreply.github.com"
 
 3. In Obsidian, choose “Open folder as vault” and then “Trust author and enable plugins”.
 
-If the status bar then shows **Orbit · Set up identity**, [Your name](pages.md#your-name) says what is missing. New versions of Orbit and changes of the team's settings come with the sync.
+If the status bar then shows **Orbit · Set up identity**, [Your name](pages.md#your-name) says what is missing. [New versions of Orbit](updates.md) and changes of the team's settings come with the sync.
 
 ## Install Orbit in your own vault
 
 1. Orbit knows you only in a vault that is a Git repository. Open a terminal in the folder of the vault, run `git init` if it is not one yet, and tell Git who you are, with the same command as [above](#join-a-team).
 2. Open the vault in Obsidian once, so that the installer can find it. Then quit Obsidian.
 3. On the [releases page](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases), open the newest entry named “Orbit in Obsidian Team”. Download `orbit-installer-macos-linux.zip`, or for Windows `orbit-installer-windows.zip`, and unpack it.
-4. Start the installer and choose your vault. How you start it depends on the entry: GitHub marks a development build as “Pre-release”.
+4. Start the installer and choose your vault.
 
-| System | A full release | A “Pre-release” |
-| --- | --- | --- |
-| macOS | Double-click `Install-Orbit.command` | Run `bash install.sh --pre` |
-| Windows | Double-click `Install-Orbit.cmd` | Run `.\Install-Orbit.cmd -Pre` |
-| Linux | Run `bash install.sh` | Run `bash install.sh --pre` |
+| System | How to start it |
+| --- | --- |
+| macOS | Double-click `Install-Orbit.command`. If macOS does not let you open it, run `bash install.sh` |
+| Windows | Double-click `Install-Orbit.cmd` |
+| Linux | Run `bash install.sh`. It needs `curl` and `python3` |
 
-“Run” means: open a terminal in the unpacked folder and enter the command. On Linux the installer needs `curl` and `python3`.
+“Run” means: open a terminal in the unpacked folder and enter the command.
 
 5. Open the vault in Obsidian. If it asks, choose “Trust author and enable plugins”. If it does not ask, look in Obsidian's settings whether “Community plugins” are turned on.
 
-- If the installer says that there is no release, you have started it without `--pre`. Then it looks only for full releases.
-- It compares every download with the checksums of the release. Your settings and your other plugins stay as they are. If a step fails, it puts everything back.
-- To update, run it again. To remove the plugins, run it with `--uninstall`. Their settings and your notes stay.
+- The installer compares every download with the checksums of the release. Your settings and your other plugins stay as they are. If a step fails, it puts everything back.
+- To update, repeat steps 3 and 4 with the newest entry, not with an installer from an earlier download. The installer of a development build, which GitHub marks as “Pre-release”, always installs that same build.
+- To remove the plugins, run the installer with `--uninstall`. Their settings and your notes stay.
 - If the repository is private, sign in first with `gh auth login`, or put a token into `GITHUB_TOKEN`.
-- It refuses the vault of a team, where the plugins come with Orbit Sync, and a vault that runs the Personal edition.
+- The installer refuses the vault of a team, where the plugins come with Orbit Sync, and a vault that runs the Personal edition.
 
 To share the vault with others, go on with [Set up a team vault](maintainers.md#set-up-a-team-vault).
 
@@ -63,7 +63,7 @@ To share the vault with others, go on with [Set up a team vault](maintainers.md#
 | macOS and Linux | Windows | What it does |
 | --- | --- | --- |
 | `--vault <folder>` | `-Vault <folder>` | Takes this vault without asking |
-| `--pre` | `-Pre` | Takes development builds too |
+| `--pre` | `-Pre` | Takes the newest version, even if it is a development build |
 | `--version <version>` | `-Version <version>` | Takes exactly this version |
 | `--dry-run` | `-DryRun` | Checks the downloads and shows what would change, but changes nothing |
 | `--downgrade` | `-Downgrade` | Allows an older version than the one in the vault |

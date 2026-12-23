@@ -64,7 +64,7 @@ class PaneTalk {
   show(view, text, base, meeting) {
     if (!showText(view, text)) { this.short.set(view, meeting); return false; }
     this.note(view, { told: textOf(view), heard: text }, base);
-    this.short.delete(view);
+    if (this.short.get(view) === meeting) this.short.delete(view);
     this.level(view, meeting);
     return true;
   }

@@ -276,6 +276,10 @@ class ConfigSync {
   deviceTrusted() { return !!this.login && this.trustedMaintainers().includes(String(this.login).toLowerCase()); }
   signedOnly(p) { return Boolean(policy.classify(p, this.configDir)) || this.isTrustAuthorityPath(p, SIGNED_TEAM_FILES); }
   signersFile(p) { return this.deviceTrusted() && this.isTrustAuthorityPath(p, SIGNERS_NAMES); }
+  async foreignSigners(p, ours, theirs) {
+    const signers = this.signersFile(p) ? await this.deviceSigners() : null;
+    return Boolean(signers?.active) && (signers.compromised || !await trust.allSigned(this.git, p, `${ours}..${theirs}`, signers, this.members()));
+  }
   async signingRequired() {
     if (!this.git || !this.deviceTrusted()) return false;
     try {
@@ -662,11 +666,11 @@ class ConfigSync {
     const who = await this.authorship(p);
     if (who.unsettled) throw unsettled();
     if (this.deviceTrusted()) {
-      if (!who.trusted) { this.reportUntrusted(p, who.login); return who.sha ? this.textAt(who.sha, p) : null; }
+      if (!who.trusted) { this.reportUntrusted(p, who); return who.sha ? this.textAt(who.sha, p) : null; }
       return fileText(this.adapter, p);
     }
     if (who.untracked) return null;
-    if (!who.trusted) this.reportUntrusted(p, who.login);
+    if (!who.trusted) this.reportUntrusted(p, who);
     return who.sha ? this.textAt(who.sha, p) : null;
   }
   async textAt(sha, p) {
@@ -685,16 +689,16 @@ class ConfigSync {
   }
   async trustedJson(p) { const text = await this.trustedText(p); if (text == null) return null; try { return JSON.parse(text); } catch { return undefined; } }
 
-  whyRefused(p, login) {
-    if (this.authorityMemo?.value.listFileAt?.(p)?.contested) {
-      return t("Two versions of {path} name different maintainers, so {maintainers} are in charge for now. One of them has to save the file with the right list.", { path: p, maintainers: this._maint() });
+  whyRefused(p, login, reason) {
+    if (reason === trust.OTHER_MAINTAINERS) {
+      return t("The list of maintainers in {path} does not match the people in charge ({maintainers}). One of them has to save the file with exactly these names; after that, the list can be changed again.", { path: p, maintainers: this._maint() });
     }
-    return this.signersView?.active && this.signersView.state === "pinned" && this.trustedMaintainers().includes(String(login || "").toLowerCase())
+    return reason === trust.UNSIGNED
       ? t("A change to {path} in the name of @{login} was not applied: it has no valid signature of that maintainer. Make it again on a maintainer's device.", { path: p, login })
       : "";
   }
-  reportUntrusted(p, login) {
-    const text = this.whyRefused(p, login)
+  reportUntrusted(p, { login, reason }) {
+    const text = this.whyRefused(p, login, reason)
       || t("A change to {path} by @{login} was not applied: only {maintainers} change the team settings.", { path: p, login: login || "?", maintainers: this._maint() });
     this.problems.set(`untrusted-${p}`, text);
     this._notice(`untrusted:${p}:${login}`, text);
@@ -723,11 +727,13 @@ class ConfigSync {
       }
       if (this.git && (this.authorityList === null || !this.state.maintainerChanges)) await this.trustAuthority();
     } catch (e) { return unread(e); }
+    if (who?.trusted && who.reason) this.reportUntrusted(p, who);
+    else if (who?.trusted) this.problems.delete(`untrusted-${p}`);
     if (text == null && who && !who.untracked && !who.sha) {
       const shallow = await this.isShallow();
       if (shallow) this.invalidateTrust([p]);
       if (who.unsettled) return unread(unsettled());
-      if (!shallow) this.reportUntrusted(p, who.login);
+      if (!shallow) this.reportUntrusted(p, who);
       this.problems.set("sync", shallow
         ? t("This shallow clone lacks the history to verify {path}; your settings are unchanged. Run git fetch --unshallow and restart Obsidian.", { path: p })
         : t("{path} has no version from the maintainers; the team settings are not applied until a maintainer commits it.", { path: p }));

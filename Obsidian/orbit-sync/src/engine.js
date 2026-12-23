@@ -11,7 +11,7 @@ const {
 const { isProtected, topOf, keptFolder, KEPT_DIR } = require("./protection");
 const { isGitattributes } = require("./config-policy");
 const { doubtful, lostFiles, removalOf } = require("./deletions");
-const { mergeFile, copyPath, extension } = require("./merge");
+const { mergeFile, conflictsIn, copyPath, extension } = require("./merge");
 const { knownMoves, movesToMerge } = require("./known-moves");
 const { HalfMoves, HALF_MOVES } = require("./half-moves");
 const { SCRATCH } = require("./held-files");
@@ -1882,6 +1882,12 @@ class SyncEngine {
     };
     const merge = async (p, base, mine, other, mode, names = {}) => {
       if (diagnosticsPath(p)) { if (mine === null && other === null) await drop(p); else await put(p, unionLines(mine, other), mode); return; }
+      if (base && mine && other && await this.hooks.foreignSigners?.(p, ours, theirs)) {
+        const [before, own, team] = [base, mine, other].map(blob => lf(blob.toString("utf8")));
+        await put(p, mine, mode);
+        await settle(p, conflictsIn(own, [{ kind: "text", from: 0, to: own.length, base: before, ours: own, theirs: team }]), other, names);
+        return;
+      }
       let res = mergeFile({ path: p, base, ours: mine, theirs: other, now: new Date(at) });
       const settled = !res.conflicts.length && !res.copies.length;
       if (!settled && !derived(p, base)) {
@@ -1977,6 +1983,10 @@ class SyncEngine {
     }
     const byGit = joined.filter(p => !deviceFile(p) && !settled.has(p)), again = byGit.length ? await require("./joined-files").filesToMergeAgain(this.git, { paths: byGit, tree, mergeBase, ours, theirs }) : [];
     for (const f of again) await merge(f.path, f.base, f.ours, f.theirs, "100644");
+    for (const p of byGit.filter(name => this.hooks.signersFile?.(name))) {
+      const specs = [mergeBase, ours, theirs].map(rev => `${rev}:${p}`), blobs = await this.catBlobs(specs);
+      await merge(p, ...specs.map(spec => blobs.get(spec) || null), "100644");
+    }
     for (const p of byGit) {
       if (touched.has(p) || extension(p) !== "md") continue;
       const specs = [mergeBase, ours, theirs].map(rev => `${rev}:${p}`), blobs = await this.catBlobs(specs);

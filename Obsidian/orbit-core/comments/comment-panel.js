@@ -24,6 +24,7 @@ const resizeHubs = new WeakMap();
 let quoteSerial = 0;
 
 const safe = (fn, fb = null) => { try { return fn(); } catch { return fb; } };
+const failedText = (app, err, action) => require("../ui/action-error").actionError(err, { app }, "comments.action-failed", action);
 const noteName = path => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
 const listen = (bag, target, ev, cb, opts) => { target?.addEventListener?.(ev, cb, opts); bag.push(() => target?.removeEventListener?.(ev, cb, opts)); };
 const rectOf = anchor => safe(() => {
@@ -353,7 +354,7 @@ function renderPassageChanges(parent, { before = "", after = "", ended = false }
 }
 
 module.exports = {
-  safe, noteName, listen, rectOf, moveNode, placeInOrder, reveal, node, writeText, writeAttr, relabel, setLabel, iconAction, kitBtn,
+  safe, failedText, noteName, listen, rectOf, moveNode, placeInOrder, reveal, node, writeText, writeAttr, relabel, setLabel, iconAction, kitBtn,
   mountComposer, createSender, SEND_TIMEOUT_CODE,
   BUTTON_BAND_PX, buttonsShown, nearButtons, edgeUnfolds, commentsButtonAction,
   FOLDED_QUOTE_CHARS, FULL_QUOTE_CHARS, sameQuote, threadQuote, anchorQuote,

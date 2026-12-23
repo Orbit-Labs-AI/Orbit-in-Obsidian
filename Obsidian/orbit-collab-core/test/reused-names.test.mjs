@@ -131,6 +131,17 @@ for (const kind of Object.keys(makeTask)) test("the task in " + kind + " goes wi
   if (kind !== "a shared record") assert.deepEqual(device.workspace.get(task.slice(5)).values.links, [LATER], "the member reads the page it was made for");
 });
 
+for (const kind of Object.keys(makeTask)) test("the task in " + kind + " that was archived with its renamed page comes back with it, and the next page of the old name never takes it along", async t => {
+  const { device, commit, task } = await withATask(t, kind);
+  await bothArriveInOnePull(device, commit);
+  const { operation } = await device.service.apply({ action: "archive", paths: [LATER] });
+  await settle(device);
+  assert.deepEqual([operation.items.map(({ kind: what, id }) => what + ":" + id).includes(task), await offeredWith(device, PLAN)], [true, []]);
+  await device.service.restore({ operation: operation.id });
+  await settle(device);
+  assert.deepEqual([await offeredWith(device, PLAN), await offeredWith(device, LATER)], [[], [task]]);
+});
+
 test("a task made for the next page of a name goes with that page", async t => {
   const { git, commit } = createHistory();
   commit([["A", PLAN, TEXT]], { minute: -60 });
@@ -160,10 +171,10 @@ test("the member's own device writes the new name of the page into the task, and
   device.drop(LATER);
   commit([["D", LATER, "# An earlier page of the later name\n"]], { minute: 25 });
   await bothArriveInOnePull(device, commit);
-  await device.workspace.repairRelations();
+  await device.workspace.taskFiles.repairRelations();
   assert.equal(stored(), JSON.stringify([LATER]));
   await settle(device);
-  await device.workspace.repairRelations();
+  await device.workspace.taskFiles.repairRelations();
   assert.deepEqual([stored(), device.workspace.get(id).values.links], [JSON.stringify([LATER]), [LATER]]);
   assert.deepEqual([await offeredWith(device, PLAN), await offeredWith(device, LATER)], [[], [task]]);
 });
