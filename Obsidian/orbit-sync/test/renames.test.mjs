@@ -126,9 +126,15 @@ test("a deletion counts in its turn: whatever gets the name afterwards is anothe
 
 test("a page that moved in a commit of its own counts for that commit, and the edit that followed says nothing about it", () => {
   const { renames, pages, tracked } = reports([PLAN, OLD], [DRAFT, PLAN]);
-  renames.carriedOut({ commit: "3", moved: new Map([[OLD, "1"], [PLAN, "2"]]), added: [OLD], modified: [PLAN], deleted: [DRAFT] }, { parent: "0", turn: renames.turn, tracked, waits: () => false });
+  renames.carriedOut({ commit: "3", moved: new Map(renames.list.map((report, i) => [report, `${i + 1}`])), added: [OLD], modified: [PLAN], deleted: [DRAFT] }, { parent: "0", turn: renames.turn, tracked, waits: () => false });
   renames.note([["other.md", OLD]], 9);
   assert.deepEqual(["1", "2", "3"].map(pages), [{ [OLD]: PLAN }, { [PLAN]: DRAFT }, {}]);
+});
+
+test("a page that the team saw at a name in between counts for each commit with the names that this commit gave it", () => {
+  const { renames, pages, tracked } = reports([PLAN, "a.md"], ["a.md", FINAL], [NEW, "b.md"]);
+  renames.carriedOut({ commit: "4", moved: new Map(renames.list.map((report, i) => [report, `${i + 1}`])), added: [FINAL, "b.md"], deleted: [PLAN] }, { parent: "0", turn: renames.turn, tracked, waits: () => false });
+  assert.deepEqual(["1", "2", "3", "4"].map(pages), [{ "a.md": PLAN }, { [FINAL]: "a.md" }, { "b.md": NEW }, {}]);
 });
 
 test("while a copy of a page waits, the page itself may be back at its place: then the copy is another page", () => {

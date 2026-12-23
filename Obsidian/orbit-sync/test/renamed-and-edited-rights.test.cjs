@@ -76,6 +76,18 @@ test("a page that its member may only put at its new place, not change there, go
   assert.deepEqual(await crossed(), []);
 });
 
+test("a place where the member may not put a page never shows in the history, although the page was there for a moment and a comment was written about it", async t => {
+  const { s, device, rename, commits, crossed } = teamOf(t), bob = device(RULES), event = "11111111-1111-4111-8111-111111111111", RECORD = `Collaboration/log/events/2026-12/${event}.json`, pause = () => new Promise(resolve => setTimeout(resolve, 5));
+  rename(bob, NOTE, RULED);
+  await pause();
+  s.write(s.bob, RECORD, `${JSON.stringify({ schema: 1, id: event, actor: "bob", at: new Date().toISOString(), patch: { anchor: { path: RULED } } })}\n`);
+  await pause();
+  rename(bob, RULED, "notes/b.md");
+  await bob.cycle("manual");
+  assert.deepEqual([bob.status().heldAccess, commits()], [[], [[`A ${RECORD}`, `R100 ${NOTE} notes/b.md`]]]);
+  assert.deepEqual(await crossed(), []);
+});
+
 for (const [what, steps, before, after] of [
   ["a page", [[NOTE, "notes/A.md"]], "../notes/a", "../notes/A"],
   ["a folder", [["notes", "Notes"]], "../notes/a", "../Notes/a"],
