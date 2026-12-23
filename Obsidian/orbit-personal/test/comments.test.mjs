@@ -9,6 +9,7 @@ const { CommentStore, fold, validateEvent } = require("../plugins/orbit-personal
 const { anchorHash } = require("../../orbit-core/collab/comment-anchor");
 const { personalAdapter } = require("../plugins/orbit-personal/src/comment-interface.js");
 const { useEdition } = require("../../orbit-core/comments/edition");
+const { configureI18n, registerCatalogs } = require("../../orbit-core/runtime/i18n");
 
 const AGENT = Object.freeze({ harness: "Claude Code", model: "Opus 5.5" });
 const NOTE = "Notes/Plan.md";
@@ -475,5 +476,17 @@ describe("comments in Orbit in Obsidian Personal: notes that move or cannot be r
     app.put(NOTE, "# Plan\n\nNothing alike stands here.\n\nSecond paragraph about the timeline.\n");
     const { anchor } = await service.thread(id);
     assert.deepEqual([anchor.detached, anchor.lastLine], [true, 3]);
+  });
+
+  it("tells the person in the language of the interface why a reply was refused, with the code for programs", async () => {
+    const { service } = setup();
+    await service.start();
+    const { id } = await post(service), stale = ["00000000-0000-4000-8000-000000000000"];
+    registerCatalogs([require("../plugins/orbit-personal/src/catalog.js")]);
+    configureI18n(() => "zh-CN");
+    try {
+      await assert.rejects(service.personReply({ threadId: id, text: "好的", expectedHeads: stale }), { code: "CONFLICT", message: "你要回复的评论刚刚有变化，请看过最新内容后再回复。" });
+      await assert.rejects(service.reveal({ topicId: stale[0] }), { code: "NOT_FOUND", message: "找不到这组评论。" });
+    } finally { configureI18n(() => "en"); }
   });
 });

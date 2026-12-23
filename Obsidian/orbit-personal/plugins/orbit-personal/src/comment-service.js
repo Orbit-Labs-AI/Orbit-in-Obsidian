@@ -204,7 +204,7 @@ class CommentService {
     const parent = parentId ? this.store.get(parentId) : root;
     if (!parent || parent.values.documentId !== threadId) throw coded("The comment you answer is not in this thread.", "NOT_FOUND");
     if (root.values.resolved) throw coded("Reopen the resolved thread before replying.", "CONFLICT");
-    if (!sameHeads(parent.heads, expectedHeads)) throw coded("The comment you answer changed. Read the thread again and give its current expectedHeads.", "CONFLICT");
+    if (!sameHeads(parent.heads, expectedHeads)) throw coded("The comment you answer changed. Read the thread again.", "CONFLICT");
     const path = this.pathOf(root), raw = await this.rawOf(path);
     if (raw === null) throw coded("The thread's note is gone; a reply needs the note.", "CONFLICT");
     const origin = await this.replyOrigin(root, path, raw);
@@ -273,7 +273,7 @@ class CommentService {
     const record = this.store.get(id);
     if (!record || !record.values.documentId) throw coded("No comment has this ID.", "NOT_FOUND");
     if (field === "resolved" && record.values.documentId !== record.id) throw coded("Only a thread's first comment is resolved or reopened.", "INVALID_ARGUMENT");
-    if (!sameHeads(record.heads, expectedHeads)) throw coded("This comment changed. Read the thread again and give its current expectedHeads.", "CONFLICT");
+    if (!sameHeads(record.heads, expectedHeads)) throw coded("This comment changed. Read the thread again.", "CONFLICT");
     if (record.values[field] !== value || Object.keys(record.conflicts || {}).length) {
       await this.store.append(record.id, { [field]: value, authors: [...authorsFor(PERSON, agent)], ...(agent ? { agent: { harness: agent.harness,
         model: agent.model } } : {}) }, { parents: record.heads });
@@ -285,8 +285,9 @@ class CommentService {
     if (Object.hasOwn(input || {}, "agent")) throw coded("The person's own comment names no agent.", "INVALID_ARGUMENT");
     return input || {};
   }
-  personReply(input = {}) { return this.answer({ ...this.personal(input), agent: null }); }
-  personState(input = {}) {
+  personReply(input = {}) { return inActionWords(async () => this.answer({ ...this.personal(input), agent: null })); }
+  personState(input = {}) { return inActionWords(async () => this.stateAsPerson(input)); }
+  stateAsPerson(input) {
     const fields = ["resolved", "deleted"].filter(k => this.personal(input)[k] !== undefined);
     if (fields.length !== 1 || typeof input[fields[0]] !== "boolean") throw coded("Give exactly one of resolved or deleted, as true or false.", "INVALID_ARGUMENT");
     return this.change({ id: input.id, field: fields[0], value: input[fields[0]], agent: null, expectedHeads: input.expectedHeads });
@@ -319,7 +320,7 @@ class CommentService {
       case "comment.edit": return ui.edit(args.id, args.patch, { expectedHeads: args.expectedHeads });
       case "comment.resolve": return ui.resolve(args.id, args.resolved, { expectedHeads: args.expectedHeads });
       case "comment.reattach": return ui.reattach(args.id, args.anchor, { expectedHeads: args.expectedHeads });
-      case "comment.open": return this.reveal({ topicId: args.topicId || args.id, commentId: args.commentId || "" });
+      case "comment.open": return this.openPassage({ topicId: args.topicId || args.id, commentId: args.commentId || "" });
     }
   }
   keepWithNote(file, path) { return file?.path && file.path !== path ? this.moved(file, path) : Promise.resolve(0); }
@@ -347,7 +348,8 @@ class CommentService {
     }
     return count;
   }
-  async reveal({ topicId, commentId = "" } = {}) {
+  reveal(target) { return inActionWords(async () => this.openPassage(target)); }
+  async openPassage({ topicId, commentId = "" } = {}) {
     const root = this.rootOf(topicId);
     if (!root) throw coded("No thread has this ID.", "NOT_FOUND");
     const file = this.page(this.pathOf(root));

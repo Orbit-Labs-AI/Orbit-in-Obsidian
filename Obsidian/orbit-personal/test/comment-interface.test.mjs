@@ -36,7 +36,9 @@ describe("the comment interface of Orbit in Obsidian Personal (the core's commen
   it("captures a selection and saves the person's comment with the passage's range and origin, naming only the person", async () => {
     const { ui, store } = await setup();
     const { from, to } = offsets("First paragraph about the budget.");
-    assert.equal(await failure(ui.capture({ path: NOTE, expectedHash: "0".repeat(64), from, to })), "Source changed before capturing the comment.");
+    assert.equal(await failure(ui.capture({ path: NOTE, expectedHash: "0".repeat(64), from, to })), "CONFLICT");
+    assert.equal(await failure(ui.capture({ path: NOTE, expectedHash: digest(TEXT), from, to: 9999 })), "INVALID_ARGUMENT");
+    assert.equal(await failure(ui.capture({ path: "Missing.md", expectedHash: digest(TEXT), from, to })), "NOT_FOUND");
     const anchor = await ui.capture({ path: NOTE, expectedHash: digest(TEXT), from, to });
     assert.equal(anchor.quote, "First paragraph about the budget.");
     const { id } = await ui.add({ topicKind: "document", anchor, text: "The budget looks fine.", expectedSourceHash: digest(TEXT), expectedTopicHeads: [] });
@@ -83,10 +85,10 @@ describe("the comment interface of Orbit in Obsidian Personal (the core's commen
     await ui.edit(reply.id, { text: "Agreed, thanks." }, { expectedHeads: store.get(reply.id).heads });
     assert.equal(store.get(reply.id).values.text, "Agreed, thanks.");
     assert.equal(await failure(ui.edit(reply.id, { text: "Again." }, { expectedHeads: reply.heads })), "CONFLICT");
-    assert.equal(await failure(ui.edit(reply.id, { resolved: true }, { expectedHeads: store.get(reply.id).heads })), "Comment edits support text and deleted only.");
+    assert.equal(await failure(ui.edit(reply.id, { resolved: true }, { expectedHeads: store.get(reply.id).heads })), "INVALID_ARGUMENT");
     await ui.resolve(id, true, { expectedHeads: store.get(id).heads });
     assert.equal(store.get(id).values.resolved, true);
-    assert.equal(await failure(ui.resolve(reply.id, true, { expectedHeads: store.get(reply.id).heads })), "Resolve a root comment with explicit expectedHeads.");
+    assert.equal(await failure(ui.resolve(reply.id, true, { expectedHeads: store.get(reply.id).heads })), "NOT_FOUND");
     assert.equal(await failure(ui.add({ topicKind: "document", topicId: id, parentId: id, text: "Too late.", expectedTopicHeads: store.get(id).heads })), "CONFLICT", "a resolved thread takes no reply until it is open again");
     await ui.remove(reply.id, { expectedHeads: store.get(reply.id).heads });
     assert.equal(store.get(reply.id).values.deleted, true);

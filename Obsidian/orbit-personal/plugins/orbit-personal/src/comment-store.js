@@ -30,7 +30,7 @@ function validatePatch(patch, { genesis, root }) {
   if (agentAuthored(authors)) validateAgent(patch.agent);
   else if (patch.agent !== undefined) throw coded("Only agent content names an agent.", "INVALID_EVENT");
   if (patch.text !== undefined && (typeof patch.text !== "string"
-    || patch.text.length > TEXT_MAX)) throw coded("A comment's text is a string of at most 20,000 characters.", "INVALID_EVENT");
+    || patch.text.length > TEXT_MAX)) throw coded("A comment has at most 20,000 characters.", "INVALID_EVENT");
   for (const k of ["resolved", "deleted"]) if (patch[k] !== undefined && typeof patch[k] !== "boolean") throw coded(`${k} is true or false.`, "INVALID_EVENT");
   if (patch.anchor !== undefined) validateAnchor(patch.anchor);
   if (patch.range !== undefined) validateRange(patch.range);

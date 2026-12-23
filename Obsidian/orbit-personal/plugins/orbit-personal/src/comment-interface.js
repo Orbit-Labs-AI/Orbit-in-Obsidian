@@ -151,13 +151,13 @@ class CommentInterface {
         for (const [p, { raw, unread: missed }] of texts) if (!missed && raw !== null && commentable(p)) {
           const prev = this.documents.get(p);
           if (this.remember(p, raw, false) !== prev) changed = true;
-          }
-        if (!changed && byPath.size !== this.pathTopics.size) changed = true;
+        }
         if (!changed) for (const [p, ids] of byPath) {
           const prev = this.pathTopics.get(p);
           if (!prev || prev.size !== ids.size || [...ids].some(id => !prev.has(id))) { changed = true; break; }
         }
         this.locations = next; this.pathTopics = byPath;
+        if (unread) this.retry.schedule(); else this.retry.reset();
         if (changed) this.bump();
       } while (this.pending && !this.disposed);
     })().finally(() => { this.running = null; });
@@ -189,7 +189,7 @@ class CommentInterface {
   }
   revision(kind, id) {
     const root = kind === "document" ? this.rootFor(id) : null;
-    if (!root) throw new Error("The comment topic is unavailable or conflicted.");
+    if (!root) throw coded("The comment topic is unavailable or conflicted.", "CONFLICT");
     const doc = this.documents.get(this.service.pathOf(root));
     return { expectedTopicHeads: headsBesidesMoves(root), ...(doc ? { expectedSourceHash: doc.documentHash } : {}) };
   }
@@ -197,14 +197,14 @@ class CommentInterface {
   canChangeRange(id) { return this.healthy() && Boolean(this.rootFor(id)); }
   async capture({ path, expectedHash, from = 0, to = 0, mode = "text" } = {}) {
     const file = this.healthy() && commentable(path) ? this.service.page(path) : null;
-    if (!file) throw new Error("Save and reindex the document before capturing a comment.");
+    if (!file) throw coded("Save and reindex the document before capturing a comment.", "NOT_FOUND");
     const raw = await this.app.vault.read(file);
-    if (digest(raw) !== expectedHash) throw new Error("Source changed before capturing the comment.");
-    if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from) throw new Error("Selection is outside the saved document.");
+    if (digest(raw) !== expectedHash) throw coded("Source changed before capturing the comment.", "CONFLICT");
+    if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from) throw coded("Selection is outside the saved document.", "INVALID_ARGUMENT");
     this.remember(path, raw, true);
     if (from === to) return captureAnchor(path, raw, { from: 0, to: 0 });
     const text = normalized(raw);
-    if (to > text.length) throw new Error("Selection is outside the saved document.");
+    if (to > text.length) throw coded("Selection is outside the saved document.", "INVALID_ARGUMENT");
     const anchor = captureAnchor(path, raw, { from, to: legacyEnd(text, from, to) });
     this.captures.set(captureKey(anchor), { range: captureRange(raw, anchor, { from, to, mode: mode === "structure" ? "structure" : "text" }),
       origin: captureOrigin(raw, { state: "range", from, to }) });
@@ -247,7 +247,7 @@ class CommentInterface {
   }
   async write(id, patch, expectedHeads) {
     const record = this.store?.get(id);
-    if (!record || !Array.isArray(expectedHeads)) throw new Error("Query the comment and provide expectedHeads.");
+    if (!record || !Array.isArray(expectedHeads)) throw coded("Query the comment and provide expectedHeads.", record ? "INVALID_ARGUMENT" : "NOT_FOUND");
     if (!sameHeads(record.heads, expectedHeads)) throw coded("This comment changed. Read the thread again.", "CONFLICT");
     const change = Object.fromEntries(Object.entries(patch).filter(([k, v]) => record.values[k] !== v || Object.hasOwn(record.conflicts || {}, k)));
     if (Object.keys(change).length) await this.store.append(id, { ...change, authors: [PERSON] }, { parents: record.heads });
@@ -256,14 +256,16 @@ class CommentInterface {
   }
   async edit(id, patch, options = {}) {
     const keys = Object.keys(patch || {});
-    if (!keys.length || keys.some(k => !TEXT_FIELDS.includes(k))) throw new Error("Comment edits support text and deleted only.");
-    if (Object.hasOwn(patch, "text") && (typeof patch.text !== "string" || !patch.text.trim())) throw new Error("Write the comment's text.");
-    if (Object.hasOwn(patch, "deleted") && typeof patch.deleted !== "boolean") throw new Error("Comment edits support text and deleted only.");
+    if (!keys.length || keys.some(k => !TEXT_FIELDS.includes(k)) || (Object.hasOwn(patch, "deleted") && typeof patch.deleted !== "boolean")) {
+      throw coded("Comment edits support text and deleted only.", "INVALID_ARGUMENT");
+    }
+    if (Object.hasOwn(patch, "text") && (typeof patch.text !== "string" || !patch.text.trim())) throw coded("Write the comment's text.", "INVALID_ARGUMENT");
     return this.write(id, patch, options?.expectedHeads);
   }
   async resolve(id, resolved, options = {}) {
-    if (!this.service?.rootOf(id) || typeof resolved !== "boolean"
-      || !Array.isArray(options?.expectedHeads)) throw new Error("Resolve a root comment with explicit expectedHeads.");
+    const root = this.service?.rootOf(id);
+    if (!root || typeof resolved !== "boolean"
+      || !Array.isArray(options?.expectedHeads)) throw coded("Resolve a root comment with explicit expectedHeads.", root ? "INVALID_ARGUMENT" : "NOT_FOUND");
     return this.write(id, { resolved }, options.expectedHeads);
   }
   async reattach(id, anchor, options = {}) {
@@ -302,7 +304,7 @@ const personalAdapter = plugin => Object.freeze({
   edition: "personal", host: "orbit-personal", board: false, purge: false, deviceKey: "orbit-personal-comments-show-resolved",
   service: () => plugin.disposed || !plugin.commentInterface?.healthy() ? null : plugin.commentInterface.api(),
   can: () => true, text: k => k === "replying-to" ? "" : undefined,
-  get catalogs() { return [require("../../../../orbit-core/locales/personal/comments-ui")]; },
+  get catalogs() { return [require("../../../../orbit-core/locales/personal/comments-ui"), require("./catalog")]; },
   events: Object.freeze({ thread: Object.freeze([EVENT]), sidebar: Object.freeze([EVENT]), posted: Object.freeze([EVENT]),
     service: Object.freeze([EVENT]), legacy: Object.freeze([EVENT]) }),
   store: ROOT, hidden: p => !commentable(p),
