@@ -104,6 +104,19 @@ test("a renamed page that is published as it is goes out empty under its new nam
   assert.deepEqual([alice.text(PLAN), alice.text("notes/b.md"), bob.status().heldEmptied], [null, "", null]);
 });
 
+test("a renamed page that was empty for a moment only, as while a program saves it, goes out by itself once its text is back", async t => {
+  const { team, alice, bob, waiting, keptAside, rename } = await teamOf(t), saved = `${TEXT}A line that the program added.\n`;
+  rename(PLAN, "notes/b.md");
+  bob.write("notes/b.md", "");
+  await bob.sync("change");
+  assert.deepEqual(waiting(), ["notes/b.md"]);
+  bob.write("notes/b.md", saved);
+  await bob.sync("change");
+  await team.run(["alice"]);
+  await team.converged();
+  assert.deepEqual([alice.text(PLAN), alice.text("notes/b.md"), waiting(), keptAside()], [null, saved, [], []]);
+});
+
 test("the question about an emptied page goes along with each rename, also back to the first name, and after a deletion Restore writes the text at the last one", async t => {
   const { team, alice, bob, told, comesBack, waiting, decide, rename } = await teamOf(t), sync = async () => { await bob.sync("change"); await team.run(["alice"]); return [waiting(), alice.paths().filter(p => p.startsWith("notes/"))]; };
   comesBack("");
