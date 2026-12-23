@@ -1244,7 +1244,7 @@ test("NOTIFY-BUG-08: moved review targets stay archived under prior IDs and @men
         getActor: () => "bob",
         moves: {
           resolve: p => (p === oldPath ? newPath : p),
-          history: p => (p === newPath ? [{ from: oldPath, to: newPath }] : []),
+          names: p => (p === newPath ? [newPath, oldPath] : [p]).map(path => ({ path, took: null })),
         },
         reviews: { get: () => ({ state: "pending", round: 1, reviewers: ["bob"], authors: ["alice"] }) },
       };
