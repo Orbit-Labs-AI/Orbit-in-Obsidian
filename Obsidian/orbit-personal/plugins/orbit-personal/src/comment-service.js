@@ -34,7 +34,7 @@ const sameHeads = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length ===
 
 class CommentService {
   constructor(plugin) {
-    Object.assign(this, { plugin, app: plugin.app, listeners: new Set(), disposed: false, follower: null });
+    Object.assign(this, { plugin, app: plugin.app, listeners: new Set(), disposed: false, follower: null, lastLines: new Map(), moving: Promise.resolve() });
     this.store = new CommentStore(this.app, { onChange: d => this.changed(d), logger: plugin.logger });
   }
   start() { return this.store.load().then(() => { if (!this.disposed) this.changed({ entities: [], loaded: true }); }); }
@@ -152,8 +152,9 @@ class CommentService {
       startLine: whole ? null : lineAt(text, target.from) + 1, endLine: whole ? null : lineAt(text, target.to) + 1, quote: whole ? "" : excerpt(text,
         target.from, target.to), length: whole ? 0 : target.to - target.from };
   }
-  async createThread({ path, raw, from, to, mode = "text", text, agent = null }) {
+  async createThread({ file, raw, from, to, mode = "text", text, agent = null }) {
     if (typeof text !== "string" || !text.trim()) throw coded("Write the comment's text.", "INVALID_ARGUMENT");
+    const { path } = file;
     let anchor;
     try { anchor = captureAnchor(path, raw, { from, to });
     } catch {
@@ -163,6 +164,7 @@ class CommentService {
     const range = anchor.kind === "range" ? captureRange(raw, anchor, { from, to, mode }) : null;
     await this.store.append(id, { documentId: id, text, resolved: false, deleted: false, anchor, origin, authors: [...authorsFor(PERSON, agent)],
       ...(agent ? { agent: { harness: agent.harness, model: agent.model } } : {}), ...(range ? { range } : {}) });
+    await this.keepWithNote(file, path);
     return this.thread(id);
   }
   async post(input = {}) {
@@ -170,7 +172,7 @@ class CommentService {
     const { path, selector, text, agent } = input, known = validateAgent(agent);
     if (typeof text !== "string" || !text.trim()) throw coded("Write the comment's text.", "INVALID_ARGUMENT");
     const { file, raw } = await this.sourceOf(path), target = resolveSelector(raw, selector), whole = target.mode === "document";
-    return this.createThread({ path: file.path, raw, from: whole ? 0 : target.from, to: whole ? 0 : target.to, mode: target.mode === "structure"
+    return this.createThread({ file, raw, from: whole ? 0 : target.from, to: whole ? 0 : target.to, mode: target.mode === "structure"
       ? "structure" : "text", text, agent: known });
   }
   async answer({ threadId, parentId = "", text, agent = null, expectedHeads }) {
@@ -299,17 +301,28 @@ class CommentService {
       case "comment.open": return this.reveal({ topicId: args.topicId || args.id, commentId: args.commentId || "" });
     }
   }
-  async moved(file, oldPath) {
-    if (!this.healthy() || typeof oldPath !== "string" || !file?.path || oldPath === file.path) return 0;
-    const target = p => (p === oldPath ? file.path : p.startsWith(`${oldPath}/`) ? `${file.path}${p.slice(oldPath.length)}` : "");
+  keepWithNote(file, path) { return file?.path && file.path !== path ? this.moved(file, path) : Promise.resolve(0); }
+  moved(file, oldPath) {
+    const path = file?.path, run = () => this.moveThreads(oldPath, path);
+    if (this.disposed || typeof oldPath !== "string" || !oldPath || !path || path === oldPath) return Promise.resolve(0);
+    const next = this.moving.then(run, run);
+    this.moving = next.catch(() => {});
+    return next;
+  }
+  async moveThreads(from, to) {
+    await this.ready();
+    const stoodThere = p => p === from || p.startsWith(`${from}/`);
     let count = 0;
-    for (const root of this.roots()) {
-      const next = target(this.pathOf(root));
-      if (!next) continue;
-      const anchor = { ...root.values.anchor, path: next };
+    for (const { id } of this.roots()) {
+      const root = this.rootOf(id);
+      if (this.disposed || !root) continue;
+      const at = [root.values.anchor.path, ...this.earlierPaths(root)].find(p => stoodThere(p) || this.page(p));
+      if (!at || !stoodThere(at)) continue;
+      const anchor = { ...root.values.anchor, path: `${to}${at.slice(from.length)}` };
       try { validateAnchor(anchor); } catch { this.plugin.logger?.info?.("comments.move-kept", { reason: "excluded-folder" }); continue; }
-      await this.store.append(root.id, { anchor, authors: [PERSON] }, { parents: root.heads });
-      count++;
+      const parents = Object.keys(root.conflicts).length ? [root.history.findLast(e => root.heads.includes(e.id)).id] : root.heads;
+      try { await this.store.append(id, { anchor, authors: [PERSON] }, { parents }); count++; }
+      catch (error) { this.plugin.logger?.warn?.("comments.move-failed", { id, error: error?.code || error?.name || "Error" }); }
     }
     return count;
   }

@@ -374,3 +374,70 @@ describe("comments in Orbit in Obsidian Personal: the store", () => {
     assert.equal((await fresh.request("comment.reply", guarded)).comments.length, 2);
   });
 });
+
+describe("comments in Orbit in Obsidian Personal: notes that move or cannot be read", () => {
+  const rename = (app, from, to) => { app.put(to, app.files.get(from)); app.files.delete(from); return app.vault.adapter.remove(from); };
+  const post = (service, path = NOTE, quote = "budget") => service.request("comment.post", { path, selector: { quote }, text: "Final?", agent: AGENT });
+
+  it("goes with its note at the second rename too, although another note has the first name by then", async () => {
+    const { app, service } = setup();
+    await service.start();
+    const { id } = await post(service);
+    await rename(app, NOTE, "Notes/Last year.md");
+    await service.moved({ path: "Notes/Last year.md" }, NOTE);
+    app.put(NOTE, "# This year\n\nAnother budget.\n");
+    await rename(app, "Notes/Last year.md", "Old/Last year.md");
+    assert.equal(await service.moved({ path: "Old/Last year.md" }, "Notes/Last year.md"), 1);
+    assert.equal((await service.thread(id)).path, "Old/Last year.md");
+    assert.deepEqual(await service.pathThreads(NOTE), []);
+  });
+
+  it("writes one change for each thread when a folder is renamed and Obsidian also reports every note in it", async () => {
+    const { app, service, events } = setup();
+    await service.start();
+    const { id } = await post(service);
+    await rename(app, NOTE, "Work/Plan.md");
+    await Promise.all([service.moved({ path: "Work" }, "Notes"), service.moved({ path: "Work/Plan.md" }, NOTE)]);
+    assert.deepEqual([service.pathOf(service.rootOf(id)), service.rootOf(id).heads.length, events().length], ["Work/Plan.md", 1, 2]);
+  });
+
+  it("moves the other threads of a note when the change of one cannot be written", async () => {
+    const { app, service } = setup();
+    await service.start();
+    const [first, second] = [await post(service), await post(service, NOTE, "timeline")], append = service.store.append;
+    service.store.append = function (id, ...rest) { return id === first.id ? Promise.reject(failing("ENOSPC")) : append.call(this, id, ...rest); };
+    await rename(app, NOTE, "Plan.md");
+    assert.equal(await service.moved({ path: "Plan.md" }, NOTE), 1);
+    assert.equal((await service.thread(second.id)).path, "Plan.md");
+  });
+
+  it("follows a rename that comes before the comments have been read", async () => {
+    const { app, plugin, service } = setup();
+    await service.start();
+    const { id } = await post(service), fresh = new CommentService(plugin);
+    await rename(app, NOTE, "Plan.md");
+    const moved = fresh.moved({ path: "Plan.md" }, NOTE);
+    await fresh.start();
+    assert.equal(await moved, 1);
+    assert.equal((await fresh.thread(id)).path, "Plan.md");
+  });
+
+  it("puts a comment on the note although the note is renamed while the comment is being written", async () => {
+    const { app, service } = setup();
+    await service.start();
+    const file = app.vault.getAbstractFileByPath(NOTE), write = app.vault.adapter.write;
+    let renamed = null;
+    app.vault.adapter.write = async (path, text) => {
+      if (!renamed) {
+        app.put("Plan.md", app.files.get(NOTE)); app.files.delete(NOTE);
+        file.path = "Plan.md";
+        app.vault.getAbstractFileByPath = p => (p === "Plan.md" ? file : null);
+        renamed = service.moved(file, NOTE);
+      }
+      return write(path, text);
+    };
+    const thread = await post(service);
+    await renamed;
+    assert.deepEqual([thread.path, thread.document.state, thread.anchor.status], ["Plan.md", "live", "attached"]);
+  });
+});
