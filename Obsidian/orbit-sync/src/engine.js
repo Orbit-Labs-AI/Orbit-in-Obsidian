@@ -552,6 +552,7 @@ class SyncEngine {
     if (FORCED.has(reason) || reason === "focus") this.activity();
     this.clock.clearTimeout(this.timer);
     this.timer = null;
+    if (reason === "change") { this.clock.clearTimeout(this.touchTimer); this.touchTimer = null; }
     this.running = (async () => {
       let delay = this.settings.fetchMs, next = reason, nextReason = "timer";
       const pullsBefore = this.pullSeq;
@@ -578,8 +579,10 @@ class SyncEngine {
         if (this.probeLive) delay = Math.min(delay, active ? 2000 : 15000);
         if (!active) this.planMaintenance();
       }
-      this.schedule(delay, nextReason);
-      if (this.changedDuring) { this.changedDuring = false; if (this.dirty && !this.stopped && !this.parked()) this.armCommit(); }
+      const waits = this.changedDuring && this.dirty && !this.stopped && !this.parked();
+      this.changedDuring = false;
+      this.schedule(delay, waits && nextReason === "hot" ? "change" : nextReason);
+      if (waits) this.armCommit();
       return this.status();
     })();
     return this.running;
