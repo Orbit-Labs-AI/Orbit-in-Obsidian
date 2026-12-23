@@ -140,7 +140,7 @@ ssh-keygen -lf ~/.ssh/orbit_signing.pub
 
 2. The last line shows the fingerprint, `SHA256:…`. Give it to every member in person or in another way outside the vault. They enter it in the settings of Orbit Sync under **Pin a fingerprint in advance**.
 3. Create `Tools/obsidian/allowed_signers` with one line for each key: your login, then `namespaces="git"`, then the content of the `.pub` file, as in `alice namespaces="git" ssh-ed25519 AAAA…`.
-4. Orbit Sync signs this file and sends it. From now on a change without your signature does not count, not even one that you make on github.com. Make it again in the vault.
+4. Orbit Sync signs this file and sends it. From now on a change without your signature does not count, not even one that you make on github.com. Make it again in the vault, and change something else with it, such as an empty line: a text that is the same as on GitHub gives your device nothing to sign, and it goes back.
 5. On another device, look under **Maintainer key** whether your fingerprint stands there.
 
 - If a device cannot tell which key is yours, it says so and takes no change of the team's files. Its member compares the fingerprints and chooses **Trust this key** at the right one. Notes sync all the time.
