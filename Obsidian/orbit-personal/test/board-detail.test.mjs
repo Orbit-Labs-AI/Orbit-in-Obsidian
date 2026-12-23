@@ -125,6 +125,17 @@ describe("A task being edited in Board's detail pane", () => {
     assert.match(view.banner.textContent, /Task unavailable\. Your inputs are kept\./);
   });
 
+  it("removes two linked notes in quick succession, and the first does not come back", async () => {
+    const { view, stored } = await taskPane({ links: ["Notes/A.md", "Notes/B.md", "Notes/C.md"] });
+    const remove = name => board.click(board.button([...pane(view).querySelectorAll(".ob-rel")].find(node => node.textContent.includes(name)), "Remove"));
+    const [first, second] = ["A", "B"].map(name => [...pane(view).querySelectorAll(".ob-rel")].find(node => node.textContent === name));
+    assert.ok(first && second);
+    remove("A");
+    remove("B");
+    await settle(20);
+    assert.deepEqual([...stored().links], ["Notes/C.md"]);
+  });
+
   it("puts a subtask's box back when ticking it is refused", async () => {
     const { view, task, workspace } = await taskPane();
     await workspace.createTask({ title: "Fill the can", parentId: task.id });
@@ -277,6 +288,18 @@ describe("A new task in Board's detail pane", () => {
     assert.deepEqual(workspace.list().map(task => task.values.title), ["Order seeds"]);
     assert.equal(view.detail.id, workspace.list()[0].id);
     assert.equal(text(view).value, "Tomatoes and basil");
+  });
+
+  it("can be written as soon as tasks can be saved again", async () => {
+    const { openView, plugin } = await start(), view = await openView(), { errors } = board.api;
+    board.api.errors = () => [{ message: "The store is moving." }];
+    plugin.changed("service");
+    view.openTaskPane(null);
+    assert.equal(title(view).disabled, true);
+    board.api.errors = errors;
+    plugin.changed("service");
+    await board.draw();
+    assert.equal(title(view).disabled, false);
   });
 
   it("does not take the place of the task that the person opened meanwhile", async () => {

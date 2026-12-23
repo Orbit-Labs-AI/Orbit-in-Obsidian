@@ -36,13 +36,6 @@ const choiceFields = c => ({
 });
 const choicePatch = ({ tasks, notes, ...rest }) => ({ ...rest, ...(tasks || notes ? { links: { ...(tasks ? { tasks } : {}), ...(notes ? { notes } : {}) } } : {}) });
 
-async function writeLatest(write) {
-  for (let attempt = 1; ; attempt++) {
-    try { return await write(); }
-    catch (error) { if (error?.code !== "CONFLICT" || attempt === 3) throw error; }
-  }
-}
-
 function taskEvent(entry) {
   if (entry.event === "created") return t("Created the task");
   if (entry.event === "removed") return t("Removed the task");
@@ -190,7 +183,7 @@ const detailPane = {
     try {
       const later = await form.save(async sent => {
         if (!sent.title) throw new Error("Enter a title.");
-        saved = await writeLatest(() => write(sent));
+        saved = await u.writeLatest(() => write(sent));
         return saved.id === detail.id ? fieldsOf(saved) : null;
       });
       if (this.form !== form) return;
@@ -282,7 +275,7 @@ const detailPane = {
     const snap = this.plugin.snapshot(), { id, d = {} } = this.detail;
     if (!snap.available && this.form) return;
     const idx = u.relIdx(snap.tasks), r = id ? idx.byId.get(id) || null : null;
-    const sig = id ? JSON.stringify(["t", id, r?.heads, r?.values, snap.canWrite, (idx.childrenByParent.get(id) || []).map(c => c.values.status)]) : `n:${JSON.stringify(d)}`;
+    const sig = id ? JSON.stringify(["t", id, r?.heads, r?.values, snap.canWrite, (idx.childrenByParent.get(id) || []).map(c => c.values.status)]) : JSON.stringify(["n", d, snap.canWrite]);
     if (!force && sig === this.detailSig) return;
     this.detailSig = sig;
     if (id && !r) {
@@ -351,9 +344,12 @@ const detailPane = {
       w: wr, onAdd: wr ? () => this.openEditor(null, { parentId: r.id }) : null, onOpen: tid => this.openTaskPane(tid),
       onRemove: ed ? tid => void this.runTask("Subtasks", () => u.modRel(this.plugin, false, "parent", r.id, tid)) : null,
       check: it => void this.runTask("Toggle task", async () => {
-        const api = await this.plugin.readyProvider(true), cur = api.get("task", it.id);
-        if (!cur) throw new Error(u.NO_TASK);
-        await api.workspace.toggleTask(it.id, cur.heads);
+        const api = await this.plugin.readyProvider(true);
+        await u.writeLatest(async () => {
+          const cur = api.get("task", it.id);
+          if (!cur) throw new Error(u.NO_TASK);
+          if ((cur.values.status === "done") === it.checked) await api.workspace.toggleTask(it.id, cur.heads);
+        });
       }).then(done => { if (!done && this.detail?.id === r.id) this.drawTaskRest(r, this.plugin.snapshot()); }),
     });
     for (const [ttl, k, ls, can, rev] of [["Blocked by", "blocks", r.values.blockedBy || [], ed, true], ["Related tasks", "related", u.relTasks(snap,
@@ -366,8 +362,8 @@ const detailPane = {
     }
     const docs = u.docLinks(r);
     this.pickLink(w, false, "Related documents", docs, { can: ed, exclude: [...docs, r.source?.path].filter(Boolean), max: 20 - docs.length,
-      onApply: ps => this.editTask(r, { links: [...docs, ...ps].slice(0, 20) }, "Link document"), onRemove: p => this.editTask(r,
-      { links: docs.filter(x => x !== p) }, "Unlink document") });
+      onApply: ps => this.editTask(r, ({ links }) => ({ links: [...new Set([...links, ...ps])].slice(0, 20) }), "Link document"),
+      onRemove: p => this.editTask(r, ({ links }) => ({ links: links.filter(x => x !== p) }), "Unlink document") });
     histSec(w, "History", async () => (await (this.plugin.provider()?.workspace?.history?.(r.id, 60) || [])).map(l => ({ at: l.at, text: taskEvent(l) })));
   },
 

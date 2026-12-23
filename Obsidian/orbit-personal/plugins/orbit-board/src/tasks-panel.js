@@ -213,9 +213,15 @@ const tasksPanel = {
       ? { archived: true } : { status: o, ...(r.values.archived ? { archived: false } : {}) }) : { priority: o }, lbl) })), ev, ctrl, this);
   },
   editTask(r, vals, lbl) {
-    return this.runTask(lbl, async () => { const api = await this.plugin.readyProvider(true), cur = api.get("task",
-      r.id); if (!cur) throw new Error(u.NO_TASK); await api.workspace.updateTask(cur.id, vals, { expectedHeads: cur.heads }); });
-    },
+    return this.runTask(lbl, async () => {
+      const api = await this.plugin.readyProvider(true);
+      await u.writeLatest(async () => {
+        const cur = api.get("task", r.id);
+        if (!cur) throw new Error(u.NO_TASK);
+        await api.workspace.updateTask(cur.id, typeof vals === "function" ? vals(cur.values) : vals, { expectedHeads: cur.heads });
+      });
+    });
+  },
   groupDefaults(k) { return this.state.groupBy === "none" ? {} : { [this.state.groupBy]: k }; },
 
   cardSignature(it, snap, extra = "") {

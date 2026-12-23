@@ -246,6 +246,13 @@ const pickerReasons = (ts, k, ends, row) => {
     };
     };
 
+async function writeLatest(write) {
+  for (let attempt = 1; ; attempt++) {
+    try { return await write(); }
+    catch (error) { if (error?.code !== "CONFLICT" || attempt === 3) throw error; }
+  }
+}
+
 async function modRel(p, add, k, a, b) {
   const snap = p.snapshot(), { byId } = relIdx(snap.tasks);
   if (add) { const ref = relationRefusal(snap, k, a, b); if (ref) throw new Error(ref); }
@@ -254,11 +261,14 @@ async function modRel(p, add, k, a, b) {
   if (add && !ends.length) throw new Error(t("Checkboxes of notes cannot hold related tasks."));
   const f = k === "parent" ? "parentId" : k === "blocks" ? "blockedBy" : "related", api = await p.readyProvider(true);
   for (const id of ends) {
-    const ot = id === a ? b : a, r = api.get("task", id);
-    if (!r) throw new Error(NO_TASK);
-    const cur = f === "parentId" ? r.values.parentId || "" : [...(r.values[f] || [])];
-    const next = f === "parentId" ? (add ? a : cur === a ? "" : cur) : (add ? (cur.includes(ot) ? cur : [...cur, ot]) : cur.filter(x => x !== ot));
-    if (!same(next, cur)) await api.workspace.updateTask(id, { [f]: next }, { expectedHeads: r.heads });
+    const ot = id === a ? b : a;
+    await writeLatest(async () => {
+      const r = api.get("task", id);
+      if (!r) throw new Error(NO_TASK);
+      const cur = f === "parentId" ? r.values.parentId || "" : [...(r.values[f] || [])];
+      const next = f === "parentId" ? (add ? a : cur === a ? "" : cur) : (add ? (cur.includes(ot) ? cur : [...cur, ot]) : cur.filter(x => x !== ot));
+      if (!same(next, cur)) await api.workspace.updateTask(id, { [f]: next }, { expectedHeads: r.heads });
+    });
   }
 }
 
@@ -296,5 +306,5 @@ const tCell = (r, at) => {
 module.exports = {
   VIEW_TYPE, DRAG_TYPE, CLOSED, STARTING, NO_API, NO_TASK, canShow, DEF_TASK, isTodo, holdsRel, hasSourceNote, getRouter, el, inp, sel, btn, tCase, same, fr, qText, srcMd,
     renderMarkdown, hierarchy, matches, rank, compareTasks, collator, between, rankPlan, nextRank, firstRank, assertUnchanged, errorText, day, isOverdue, dueLabel,
-    relIdx, subProg, blockersOf, relTasks, descOf, docLinks, noteName, fieldName, openSrc, chip, openMenu, selIn, relationRefusal, pickerReasons, modRel,
+    relIdx, subProg, blockersOf, relTasks, descOf, docLinks, noteName, fieldName, openSrc, chip, openMenu, selIn, relationRefusal, pickerReasons, writeLatest, modRel,
     plainTitle, reconcile, mkList, mkRow, ico, tCell };
