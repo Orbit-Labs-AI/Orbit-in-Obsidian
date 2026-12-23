@@ -281,6 +281,28 @@ for (const [what, hold] of [
   });
 }
 
+for (const [when, count] of [["has the new names in an ordinary commit and has not merged yet", 3], ["has merged and not moved its branch yet", 4]]) {
+  test(`a program that ends when it ${when} merges again after the next start, and what both wrote leads to the page`, async t => {
+    const { team, lab, bob, rename, pages, placesNow, takenAwayByMerges } = await teamOf(t);
+    await rename(["Notes", "notes"]);
+    bob.write("Notes/New.md", NEXT);
+    await team.run(["alice"]);
+    const tip = lab.tip(), ended = new Promise(resolve => bob.gate.program.endings.add(resolve));
+    let seen = 0;
+    bob.gate.cutWith(entry => (entry.op === "git commit-tree" && ++seen === count ? "after" : null));
+    void bob.engine.cycle("change").catch(() => {});
+    await team.clock.until(ended);
+    bob.gate.cutWith(null);
+    assert.equal(lab.tip(), tip);
+    bob.restart();
+    if (await bob.clearStaleLock()) await bob.sync();
+    await team.run(["bob", "alice"]);
+    await team.converged();
+    assert.deepEqual(pages(), { ...IN("notes"), "notes/New.md": NEXT });
+    assert.deepEqual([await placesNow({ alice: ["notes/Weekly.md"], bob: ["Notes/New.md"] }), takenAwayByMerges()], [["notes/Weekly.md", "notes/New.md"], []]);
+  });
+}
+
 for (const command of ["git write-tree", "git commit-tree", "git update-index", "git update-ref"]) {
   test(`a page whose old letter case comes back just before "${command}" of the commit has its old name again, with what was written in it`, async t => {
     const { team, alice, rename, renameNow, pages, meet } = await teamOf(t);
