@@ -4,7 +4,7 @@ const { t } = require("../../../../orbit-core/runtime/i18n");
 const { readRecord } = require("../../../../orbit-core/runtime/record-file");
 const { atomicWriteFile } = require("../../../../orbit-core/storage/vault-paths");
 const { ensureKitStyles } = require("../../../../orbit-core/ui/kit-styles-runtime");
-const { parseDay } = require("../../../../orbit-core/ui/dates");
+const { onQuit } = require("../../../../orbit-core/runtime/quit");
 const { place, ensureFolder } = require("../../../core/store-layout");
 const { newId } = require("../../../core/constants");
 const { CHOICE_STATES } = require("../../../core/choice-state");
@@ -25,7 +25,6 @@ const fitting = (text, max) => {
 const line = (v, max = 300) => fitting(String(v ?? "").replace(/[\r\n\0]+/g, " ").trim(), max);
 const longText = (v, max = 10000) => fitting(String(v || ""), max);
 const wording = label => String(label ?? "").replace(/\s+/g, " ").trim();
-const validDate = v => validDueDate(v) && (v === "" || Boolean(parseDay(v)));
 const optionShape = o => typeof o?.id === "string" && typeof o.label === "string";
 const choiceOf = data => data?.schema === 1 && UUID.test(data.id || "") && typeof data.title === "string" && Array.isArray(data.options) && data.options.every(optionShape) ? Object.freeze(data) : null;
 const headOf = record => `${record.rev || 1}@${record.updatedAt}`;
@@ -163,7 +162,7 @@ class ChoiceService {
       if (options.length < 2) throw new Error(t("Provide at least two options."));
       const priority = PRIORITIES.includes(values.priority) ? values.priority : "none";
       const revisitAt = values.revisitAt ? String(values.revisitAt).trim() : "";
-      if (!validDate(revisitAt)) throw new Error(t("Invalid revisit date."));
+      if (!validDueDate(revisitAt)) throw new Error(t("Invalid revisit date."));
       const chosenId = values.chosenId && options.some(o => o.id === values.chosenId) ? values.chosenId : "";
       const now = new Date().toISOString();
       const id = values.id && UUID.test(values.id) ? values.id : newId();
@@ -182,7 +181,7 @@ class ChoiceService {
     const options = patch.options !== undefined ? normalizeOptions(patch.options, cur.options) : cur.options;
     if (options.length < 2) throw new Error(t("Provide at least two options."));
     const revisitAt = patch.revisitAt !== undefined ? String(patch.revisitAt || "").trim() : cur.revisitAt;
-    if (!validDate(revisitAt)) throw new Error(t("Invalid revisit date."));
+    if (revisitAt !== cur.revisitAt && !validDueDate(revisitAt)) throw new Error(t("Invalid revisit date."));
     let chosenId;
     if (patch.chosenId !== undefined) {
       if (patch.chosenId && !options.some(o => o.id === patch.chosenId)) throw new Error(t("Selected option does not exist."));

@@ -283,6 +283,17 @@ describe("The options of a choice", () => {
     await svc.update(choice.id, { revisitAt: "2028-02-29" });
     assert.equal(svc.get(choice.id).revisitAt, "2028-02-29");
   });
+
+  it("a choice that an earlier version stored with such a date can still be settled, archived and edited", async () => {
+    const { svc, choice, elsewhere, onDisk } = await service();
+    elsewhere({ revisitAt: "2027-02-31" });
+    await svc.conclude(choice.id, "a");
+    await svc.archive(choice.id, false);
+    await svc.update(choice.id, { title: "Pick one", revisitAt: "2027-02-31" });
+    assert.deepEqual([onDisk().title, onDisk().status, onDisk().revisitAt], ["Pick one", "settled", "2027-02-31"]);
+    await svc.update(choice.id, { revisitAt: "" });
+    assert.equal(onDisk().revisitAt, "");
+  });
 });
 
 describe("A choice made from a list in a note", () => {

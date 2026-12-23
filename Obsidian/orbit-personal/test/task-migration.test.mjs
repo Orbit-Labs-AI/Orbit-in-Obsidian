@@ -42,6 +42,14 @@ describe("the old task list", () => {
     assert.deepEqual(shown(), [["Call after lunch", "todo"], ["Pay", "done"]]);
   });
 
+  it("is carried over also when a task in it has a due date that no calendar has", async () => {
+    const app = memoryApp();
+    app.put(place("tasks"), list(block(FIRST, "Old"), block(SECOND, "Next")).replaceAll("\"due\":\"\"", "\"due\":\"2027-02-31\""));
+    const service = await started(app);
+    assert.equal((await service.migrateAllLegacy()).stats.imported, 2);
+    assert.deepEqual(titles(service), ["Next", "Old"]);
+  });
+
   it("is not split at markers that stand as an example in a closed code block", () => {
     const example = `\`\`\`\n<!-- orbit-content:end -->\n<!-- orbit-task:end ${FIRST} -->\n\`\`\``, parsed = tasks.parsePersonalTasks(list(block(FIRST, "Example", example), block(SECOND, "Next")));
     assert.deepEqual(parsed.tasks.map(task => task.description), [example, ""]);

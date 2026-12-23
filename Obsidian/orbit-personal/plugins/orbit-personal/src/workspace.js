@@ -6,7 +6,7 @@ const { t } = require("../../../../orbit-core/runtime/i18n");
 const { place, inStore, within, monthOf, monthFolder, stateFile, stateFileOf, ensureFolder } = require("../../../core/store-layout");
 const { revealInNote } = require("../../../core/reveal");
 const { newId } = require("../../../core/constants");
-const { STATUSES, PRIORITIES, validDueDate, taskDocumentKind, isPersonalTaskPath, parsePersonalTasks, writtenValues, extractLegacyMarkdown
+const { STATUSES, PRIORITIES, storedDueDate, validDueDate, taskDocumentKind, isPersonalTaskPath, parsePersonalTasks, writtenValues, extractLegacyMarkdown
 } = require("../../../core/personal-tasks");
 const { refusal } = require("../../../core/task-graph");
 const { fileText, isAbsent } = require("../../../../orbit-core/storage/absent");
@@ -52,7 +52,7 @@ function normalizeValues(raw = {}, prev = null) {
   const priority = raw.priority !== undefined ? raw.priority : (base.priority || "none");
   if (!PRIORITIES.includes(priority)) throw new Error(t("Invalid personal task priority."));
   const due = raw.due !== undefined ? String(raw.due || "").trim() : (base.due || "");
-  if (!validDueDate(due)) throw new Error(t("Use a valid YYYY-MM-DD due date."));
+  if (!storedDueDate(due)) throw new Error(t("Use a valid YYYY-MM-DD due date."));
   const listOf = (v, fb) => Array.isArray(v) ? [...new Set(v.filter(x => typeof x === "string" && x.trim()).map(x => x.trim()))] : [...(fb || [])];
   const now = new Date().toISOString();
   return Object.freeze({
@@ -74,8 +74,9 @@ function normalizeValues(raw = {}, prev = null) {
   });
 }
 
-function checkInput(values) {
+function checkInput(values, former = {}) {
   if (oneLine(values.title).length > TITLE_LIMIT) throw new Error(t("Enter a title of 1–300 characters on one line."));
+  if (values.due && values.due !== former.due && !validDueDate(String(values.due).trim())) throw new Error(t("Use a valid YYYY-MM-DD due date."));
   if (values.rank !== undefined && !Number.isFinite(values.rank)) throw new Error(t("Invalid rank."));
 }
 const changedFields = (before, after) => Object.keys(after).filter(key => !["createdAt", "updatedAt"].includes(key) && stable(before[key]) !== stable(after[key]));
@@ -497,7 +498,7 @@ class WorkspaceService {
       if (!current) throw new Error(t("Personal task no longer exists."));
       if (expectedHeads && !sameHeads(current.heads, expectedHeads)) throw conflict();
       const patch = typeof change === "function" ? change(current.values) : change || {};
-      checkInput(patch);
+      checkInput(patch, current.values);
       if (current.source.kind === "checkbox") return this.writeCheckbox(current, patch);
       this.assertRelations(id, normalizeValues(patch, current.values), current.values);
       return this.writeTask(current, patch, this.stampFor(id));
