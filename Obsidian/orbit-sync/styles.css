@@ -78,6 +78,9 @@ div.orbit-sync-panel-notice > .orbit-ui-meta { flex: 1 1 auto; }
 .orbit-sync-list { margin: 0; padding: 0; list-style: none; gap: 4px; }
 .orbit-sync-list li { display: flex; flex-wrap: wrap; gap: 4px 10px; overflow-wrap: anywhere; font-size: var(--font-ui-small); }
 .orbit-sync-list-reason { color: var(--text-muted); }
+.orbit-sync-list li.orbit-sync-choice { align-items: center; padding: 6px 0; }
+.orbit-sync-choice > .orbit-sync-list-path { flex: 1 0 100%; }
+.orbit-sync-choice > .orbit-sync-list-reason { flex: 1 1 auto; }
 .orbit-sync-panel :is(.orbit-sync-held, .orbit-sync-crossed) { margin-top: 6px; }
 .orbit-sync-sha { font-family: var(--font-monospace); }
 .orbit-sync-panel-detail > summary { cursor: pointer; color: var(--text-muted); font-size: var(--font-ui-small); }

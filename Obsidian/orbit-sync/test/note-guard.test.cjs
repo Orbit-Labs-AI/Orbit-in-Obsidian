@@ -6,6 +6,9 @@ const os = require("node:os");
 const path = require("node:path");
 const { loadLocal } = require("../../orbit-collab-core/test/load.cjs");
 const { saveOpenNote } = require("../../orbit-core/storage/open-editor");
+const { execFile } = require("node:child_process");
+const { SyncEngine } = require("../src/engine");
+const { createGit } = require("../src/git");
 const { scratchRepos, engineFor } = require("./engine-helpers.cjs");
 const { NoteHost, wait } = require("./note-view.cjs");
 
@@ -247,7 +250,7 @@ function records({ fails = 0 } = {}) {
   const list = [];
   let left = fails;
   return {
-    list, heldConflicts: {
+    list, locate: async () => {}, heldConflicts: {
       open: async (p, disputes) => { if (left-- > 0) throw busy(); return disputes.map(({ conflict, other }) => list.push({ path: p, ours: conflict.ours.trim(), theirs: conflict.theirs.trim(), other, state: "open" }) - 1).map(String); },
       close: async (ids, lasting) => { for (const id of ids) list[id].state = lasting.has(id) ? "lasting" : "over"; },
     },
@@ -309,6 +312,20 @@ test("where typing meets another version, that version is on record before the n
     assert.deepEqual(engine.list.map(({ path: p, ours, theirs: text, state }) => [p, ours, text, state]), [[PAGE, "成员改写。", theirs, "lasting"]]);
     await at.plugin.saveEditors();
     assert.equal(engine.list.length, 1, "one dispute, one record");
+  }
+});
+
+test("where no Git repository can be used, typing that meets another version is saved, and that version goes to File recovery with one notice", async t => {
+  const env = { ...process.env, GIT_CEILING_DIRECTORIES: os.tmpdir() }, theirs = TEXT.replace("初稿。", "程序改写。"), mine = TEXT.replace("初稿。", "成员改写。");
+  for (const binary of ["git", "no-such-git"]) {
+    const at = await note(t), recovered = [], told = [];
+    Object.assign(at.plugin, { engine: new SyncEngine({ git: createGit({ execFile, cwd: at.host.root, binary, env }), fs: fs.promises, root: at.host.root }), tellKept: (...args) => told.push(args) });
+    at.plugin.app.fileManager = { ...at.plugin.app.fileManager, storeTextFileBackup: (p, text) => { recovered.push([p, text]); } };
+    retype(at.view, "初稿。", "成员改写。");
+    await at.outside(() => theirs);
+    await at.view.save();
+    assert.deepEqual([at.disk(), at.view.getViewData(), at.view.dirty], [mine, mine, false], binary);
+    assert.deepEqual([recovered, told], [[[PAGE, theirs]], [[PAGE]]]);
   }
 });
 

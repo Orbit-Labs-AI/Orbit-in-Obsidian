@@ -380,9 +380,9 @@ for (const queued of [true, false]) {
 }
 
 test("a note renamed by a pull takes along what is typed, also in its last moment, beside a plugin's edit of the new page; its tab follows, the old path stays gone, and a tab that shows another note by then is left alone", async t => {
-  const moved = "notes/moved.md", second = "notes/second.md", secondMoved = "notes/second-moved.md", late = "第四段，改名时输入。\n";
+  const moved = "notes/moved.md", second = "notes/second.md", secondMoved = "notes/second-moved.md", own = OLD.replace("第二段。", "另一篇的第二段。"), late = "第四段，改名时输入。\n";
   let typedLate = 0;
-  const at = await scene(t, { queued: true, notes: { [second]: OLD }, afterFastForward: async host => {
+  const at = await scene(t, { queued: true, notes: { [second]: own }, afterFastForward: async host => {
     const [view, other] = host.views, { process } = host.vault;
     for (const pane of host.views) pane.type(TYPED);
     await process(host.file(moved), text => text.replace("第二段。", "第二段，编辑已确认。"));
@@ -391,14 +391,14 @@ test("a note renamed by a pull takes along what is typed, also in its last momen
     host.vault.process = (file, change) => process(file, raw => { const next = change(raw); if (file.path === moved && !typedLate++) view.type(late); return next; });
   } });
   const other = await at.host.show(second, "source");
-  at.publish({ [PAGE]: null, [moved]: OLD, [second]: null, [secondMoved]: OLD });
+  at.publish({ [PAGE]: null, [moved]: OLD, [second]: null, [secondMoved]: own });
   await at.pull();
   other.leaf.working = false;
   await at.commit(); await at.commit();
   assert.ok(typedLate > 0, "the last words came while the new page was written");
   assert.deepEqual([at.team(moved), at.team(PAGE), at.view.file.path], [OLD.replace("第二段。", "第二段，编辑已确认。") + TYPED + late, null, moved]);
   assert.equal(at.view.getViewData(), at.team(moved));
-  assert.deepEqual([at.team(secondMoved), at.team(second)], [OLD + TYPED, null]);
+  assert.deepEqual([at.team(secondMoved), at.team(second)], [own + TYPED, null]);
   assert.deepEqual([at.team(OTHER), other.getViewData()], ["另一篇。\n", "另一篇。\n"]);
 });
 

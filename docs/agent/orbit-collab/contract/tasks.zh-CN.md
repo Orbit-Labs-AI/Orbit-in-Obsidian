@@ -49,7 +49,7 @@ Orbit 把什么当作任务或提及，怎样写成员的任务页，谁能修�
 ## 编号
 
 1. 没有固定编号的条目按路径和文字辨认，其中之一变了，编号也就变了。这样的编号不应保存。
-2. Orbit 在修改条目、把它转成任务，或者为它添加评论或决策之前，先写入固定编号。**关联到任务**不写编号，所以文字或路径一变，这个关联就断开。
+2. Orbit 在修改条目、把它转成任务或关联到任务，或者为它添加评论或决策之前，先写入固定编号。页面无法写入编号时，**转为任务**和**关联到任务**照常完成，并说明原因；这样的关联在文字或路径改变后就会断开。
 3. 编号写在条目自己的文字后面：`^orbit-<uuid>`。区块已有编号时，原编号保留，`<!-- orbit-id:<uuid> -->` 写在它前面。引用或标注用 `<!-- orbit-container-id:<uuid> -->`。整个页面的编号写在它的共享记录里（见 `people-and-pages` 页），页面不变。
 4. 一个编号只属于一个条目。Obsidian 只用一个编号打开一个引用，或者一个列表项连同其中的全部内容；如果已有这样的编号，里面的条目就用注释。`source.blockId` 是条目自己的编号，`source.linkId` 是在 Obsidian 里能打开它的编号，链接用后者。
 5. 如果写下的编号读回来不会属于这个条目，例如在没有结束的代码示例里，就什么也不改，并告诉成员。
@@ -192,6 +192,8 @@ Ship before the holidays.
 5. 一台设备的修改按提出的顺序进行。一次涉及几个任务时，先全部核对，再写第一个；如果后面有一个失败，提示会说明只保存了一部分。
 6. 控件被锁住的原因和文字，与修改会被拒绝时的相同。
 
+看板里带字段的窗口属于打开它的账号（`orbit-core/collab/open-draft.js` 的 `showToAuthor`）。别的账号只看到一句说明，看不到字段；作者的账号回来后，字段原样出现。账号读不到时什么都不变。任务详情按账号分别保留还没输完的文字。如果由别的账号关掉窗口，**撤销**会一直保留，直到作者使用它，或者有人关掉这条提示。
+
 ## 任务关系
 
 1. 任务有一个父任务（`parentId`）、若干前置任务（`blockedBy`）和关联任务（`related`）。只检查这次新增的关系；去掉关系从不拒绝。
@@ -272,7 +274,7 @@ Orbit Identity 的 `api.workspace`：
 | `snapshot()` | 此刻的全部条目，带有 `get`、`has` 和 `changes(since)` |
 | `createTask(values, id, options)` | 一个任务。`children` 同时建立子任务：最多 100 个 `{ id }` 或 `{ title }`，每个有各自的结果 |
 | `updateTask(id, patch, options)`、`toggleTask(id, expectedHeads)` | 修改后的任务。任务在此期间有变时，`expectedHeads` 会拒绝 |
-| `promote(id, values, { notes })`、`linkMention(id, taskId, expectedHeads, link)` | 提及对应的任务 |
+| `promote(id, values, { notes })`、`linkMention(id, taskId, expectedHeads, link, { notes })` | 提及对应的任务。页面无法写入编号时，原因放进 `notes` |
 | `updateDocument(path, patch, expectedHash, { policyRevision })` | 修改页面的字段 |
 | `setAside()`、`recheck(paths)` | 被搁置的页面，带阶段、行号和原因；重新读取它们 |
 | `boardLayout()`、`setBoardLayout({ nodes })`、`exportCanvas(ids, { title })` | 位置、位置的修改、一个画布 |

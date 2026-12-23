@@ -2,13 +2,12 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { createClock } = require("../../orbit-testkit/clock.mjs");
 const { createPageHost } = require("./helpers/page-host.cjs");
 
 const path = "Notes/New.md";
 
 async function setup(t, { split = null } = {}) {
-  const clock = createClock(), tracked = new Set();
+  const tracked = new Set();
   const git = {
     execFile(cmd, args, opts, done) {
       assert.ok(args.includes("ls-files"));
@@ -16,11 +15,10 @@ async function setup(t, { split = null } = {}) {
       else done(null, [...tracked].join("\0"));
     },
   };
-  const h = createPageHost({ split, sandbox: { globals: clock.globals(), overrides: { "node:child_process": git } } });
-  t.after(() => h.extension.dispose());
+  const h = await createPageHost(t, { split, files: { "Notes/": "" }, builtins: { child_process: git } });
   await h.plugin.access.ready();
   h.extension.installAttribution();
-  return { ...h, vault: h.app.vault, tracked, clock };
+  return { ...h, tracked };
 }
 
 test("a note created while the journal is loading gets the full page properties when ready", async t => {
@@ -28,7 +26,7 @@ test("a note created while the journal is loading gets the full page properties 
   h.extension.ready = false;
   await h.vault.create(path, "Plan\n");
   await h.clock.advance(3100);
-  assert.equal(h.disk.get(path), "Plan\n");
+  assert.equal(h.disk.text(path), "Plan\n");
   h.extension.ready = true;
   await h.clock.advance(1500);
   const fm = h.properties(path);
@@ -61,10 +59,10 @@ test("a delayed note never borrows proof from a tracked original or gives it to 
   await h.vault.rename(await h.vault.create("Notes/A.md", "A"), taken);
   await h.vault.create(path, "First");
   h.tracked.add(path);
-  h.disk.set(path, "From Git");
+  h.disk.outside.write(path, "From Git");
   h.extension.ready = true;
   await h.clock.advance(3000);
-  assert.deepEqual([moved, taken, path].map(p => h.disk.get(p)), ["Tracked", "A", "From Git"]);
+  assert.deepEqual([moved, taken, path].map(p => h.disk.text(p)), ["Tracked", "A", "From Git"]);
   assert.deepEqual([h.audits.length, named.sort()], [0, [path, taken].sort()], "Orbit says which notes stay without properties");
 });
 
@@ -87,10 +85,10 @@ test("a new note that gets its title while Orbit starts has its properties altho
 
 test("a new note that is made while Sync writes the Git index has its properties although that very sync commits it", async t => {
   const h = await setup(t);
-  h.disk.set(".git/index.lock", "");
+  h.disk.outside.write(".git/index.lock", "");
   await h.vault.create(path, "Plan\n");
   await h.clock.advance(300);
-  h.disk.delete(".git/index.lock");
+  h.disk.outside.remove(".git/index.lock");
   h.tracked.add(path);
   await h.clock.advance(1500);
   assert.deepEqual([h.properties(path).Owner, h.issues], ["alice", {}]);
@@ -104,14 +102,13 @@ test("a note that an import creates with a byte order mark gets its properties b
   h.tracked.add(later);
   h.extension.ready = true;
   await h.clock.advance(1600);
-  for (const p of [now, later]) assert.deepEqual([h.properties(p).Owner, h.disk.get(p).split("---\n").at(-1), h.disk.get(p).includes("\uFEFF")], ["alice", "Plan\n", false], p);
+  for (const p of [now, later]) assert.deepEqual([h.properties(p).Owner, h.disk.text(p).split("---\n").at(-1), h.disk.text(p).includes("\uFEFF")], ["alice", "Plan\n", false], p);
 });
 
 test("a maintainer's normalization reaches a note with a byte order mark like any other", async t => {
-  const h = createPageHost({ actor: "carol", files: { [path]: "\uFEFF---\norbit_author: alice\n---\nPlan\n" } });
-  t.after(() => h.extension.dispose());
+  const h = await createPageHost(t, { actor: "carol", files: { [path]: "\uFEFF---\norbit_author: alice\n---\nPlan\n" } });
   const { totals } = await h.extension.normalizeAll({ dryRun: false });
-  assert.deepEqual([totals.written, totals.skipped, h.properties(path).Author, h.disk.get(path).includes("\uFEFF")], [1, 0, ["alice"], false]);
+  assert.deepEqual([totals.written, totals.skipped, h.properties(path).Author, h.disk.text(path).includes("\uFEFF")], [1, 0, ["alice"], false]);
 });
 
 test("the creation wait ends with the path in a status issue and the note untouched", async t => {
@@ -119,7 +116,7 @@ test("the creation wait ends with the path in a status issue and the note untouc
   h.extension.ready = false;
   await h.vault.create(path, "Text");
   await h.clock.advance(20000);
-  assert.equal(h.disk.get(path), "Text");
+  assert.equal(h.disk.text(path), "Text");
   assert.equal(h.extension.localCreates.size, 0);
   assert.equal(h.extension.timers.size, 0);
   assert.match(h.issues.attribution || "", /Notes\/New\.md/);
@@ -144,7 +141,7 @@ test("the status follows every note left without properties until it gets them o
   assert.deepEqual(paths(), [two.path]);
   await h.vault.delete(two);
   assert.equal(h.issues.attribution, undefined);
-  assert.equal(h.disk.get(one.path), "---\nAuthor: [alice]\nOwner: alice\n---\nOne");
+  assert.equal(h.disk.text(one.path), "---\nAuthor: [alice]\nOwner: alice\n---\nOne");
 });
 
 test("a delayed note already bearing its author needs no reminder, and an agent note needs just its dates", async t => {
@@ -165,12 +162,12 @@ test("a creation that loses permission while queued does not write or audit", as
   h.extension.ready = false;
   await h.vault.create(path, "First");
   h.extension.ready = true;
-  const process = h.vault.process;
+  const process = h.vault.process.bind(h.vault);
   h.vault.process = (file, change) => {
     h.plugin.access.can = () => ({ ok: false, reason: "protected", enforced: true });
     return process(file, change);
   };
   await h.clock.advance(3000);
-  assert.equal(h.disk.get(path), "First");
+  assert.equal(h.disk.text(path), "First");
   assert.equal(h.audits.length, 0);
 });

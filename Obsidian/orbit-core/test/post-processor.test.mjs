@@ -1,18 +1,16 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 
-const require = createRequire(import.meta.url);
-const {
-  POST_PROCESSOR_FAILED_EVENT,
-  POST_PROCESSOR_REPORT_INTERVAL_MS,
-  POST_PROCESSOR_MESSAGES_KEPT,
-  guardedPostProcessor,
-} = require("../runtime/post-processor.js");
+import { createClock } from "../../orbit-testkit/clock.mjs";
+import loader from "../../orbit-testkit/loader.cjs";
+
+const SOURCE = "orbit-core/runtime/post-processor.js";
+const { POST_PROCESSOR_FAILED_EVENT, POST_PROCESSOR_REPORT_INTERVAL_MS, POST_PROCESSOR_MESSAGES_KEPT, guardedPostProcessor } = loader.createSandbox({}).source(SOURCE);
 
 function host() {
-  const records = [];
-  return { records, app: { orbitDiagnostics: { push: record => records.push(record) } } };
+  const records = [], clock = createClock();
+  const { guardedPostProcessor: guard } = loader.createSandbox({}, { globals: clock.globals() }).source(SOURCE);
+  return { records, clock, guard, app: { orbitDiagnostics: { push: record => records.push(record) } } };
 }
 
 function renderAsObsidian(processors, loadEmbeds = () => {}) {
@@ -40,30 +38,29 @@ describe("orbit-core runtime/post-processor", () => {
   });
 
   it("a page with many sections writes one record; the next one a minute later says how many were held back", () => {
-    const { app, records } = host();
-    let time = 5000;
-    const guarded = guardedPostProcessor(app, "orbit-comments", () => { throw new Error("no section"); }, { now: () => time });
+    const { app, records, clock, guard } = host();
+    const guarded = guard(app, "orbit-comments", () => { throw new Error("no section"); });
     for (let section = 0; section < 40; section += 1) guarded({}, {});
     assert.equal(records.length, 1);
-    time += POST_PROCESSOR_REPORT_INTERVAL_MS - 1;
+    clock.spend(POST_PROCESSOR_REPORT_INTERVAL_MS - 1);
     guarded({}, {});
     assert.equal(records.length, 1);
-    time += 1;
+    clock.spend(1);
     guarded({}, {});
     assert.deepEqual(records.map(record => record.data.suppressed), [undefined, 40]);
   });
 
   it("the post-processors of one plugin share that limit, while another message and another plugin have their own", () => {
-    const { app, records } = host(), now = () => 0;
-    const failing = (plugin, message) => guardedPostProcessor(app, plugin, () => { throw new Error(message); }, { now });
+    const { app, records, guard } = host();
+    const failing = (plugin, message) => guard(app, plugin, () => { throw new Error(message); });
     for (const guarded of [failing("orbit-identity", "a"), failing("orbit-identity", "a"), failing("orbit-identity", "b"), failing("orbit-diagrams", "a")]) guarded({}, {});
     assert.deepEqual(records.map(record => [record.plugin, record.data.error.message]), [["orbit-identity", "a"], ["orbit-identity", "b"], ["orbit-diagrams", "a"]]);
   });
 
   it("messages that differ each time stay bounded: the oldest is forgotten first", () => {
-    const { app, records } = host();
+    const { app, records, guard } = host();
     let text = "";
-    const guarded = guardedPostProcessor(app, "orbit-comments", () => { throw new Error(text); }, { now: () => 0 });
+    const guarded = guard(app, "orbit-comments", () => { throw new Error(text); });
     for (let page = 0; page <= POST_PROCESSOR_MESSAGES_KEPT; page += 1) { text = `page ${page}`; guarded({}, {}); }
     const written = records.length;
     text = `page ${POST_PROCESSOR_MESSAGES_KEPT}`;

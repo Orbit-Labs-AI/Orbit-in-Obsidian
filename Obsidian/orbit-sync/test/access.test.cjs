@@ -473,6 +473,24 @@ test("engine: a held change the member undoes leaves no conflict record behind (
   } finally { s.cleanup(); }
 });
 
+test("engine: what the team changes in a page never enters a held new page that only has its name: the page comes back beside it", async () => {
+  const s = scratch(), OLD = "公开/旧项目/README.md", NEW = "产品/规则/README.md", changed = "旧项目的说明，团队补充了一句。\n";
+  try {
+    const bob = engine(s.env, s.bob, { access: rulesOf(RULES) }), maint = engine(s.env, s.maint, {});
+    fs.rmSync(path.join(s.bob, OLD));
+    s.write(s.bob, NEW, "新的说明。\n");
+    await bob.cycle("manual");
+    assert.equal(bob.heldEntry(NEW).guess, true);
+    s.write(s.maint, OLD, changed);
+    await maint.cycle("manual");
+    await bob.cycle("manual"); await bob.cycle("manual");
+    assert.deepEqual([s.read(s.bob, NEW), s.read(s.bob, OLD), s.remoteText(OLD), s.remoteText(NEW)], ["新的说明。\n", changed, changed, null]);
+    assert.deepEqual(bob.status().accessNotes.map(note => [note.path, note.kind]), [[OLD, "restored"]]);
+    assert.deepEqual(bob.status().heldAccess.map(item => [item.path, item.action, item.from]), [[NEW, "create", undefined]]);
+    assert.deepEqual(heldRecords(s.bob), []);
+  } finally { s.cleanup(); }
+});
+
 test("engine: a pull that changes the source of a held move merges into the move's new file; the move stays one held change (review S8)", async () => {
   const s = scratch();
   try {

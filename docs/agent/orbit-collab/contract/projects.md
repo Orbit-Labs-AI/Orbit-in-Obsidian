@@ -68,7 +68,7 @@ Source: `Obsidian/orbit-projects/src/bindings.js`, `Obsidian/orbit-projects/src/
 
 | What | Asked |
 | --- | --- |
-| A list | When it is first shown; every 60 seconds while it is visible |
+| A list | When it is first shown; when its tab or its state is chosen again, after 30 seconds; every 60 seconds while it is visible |
 | An issue or a pull request | When it is opened; every 60 seconds while it is visible, every 30 while its checks run |
 | The files of a pull request | When their section is opened, once for each revision |
 | The default branch and its checks | When the project is shown; when the window comes to the front, after 2 minutes |
@@ -77,7 +77,7 @@ Source: `Obsidian/orbit-projects/src/bindings.js`, `Obsidian/orbit-projects/src/
 
 1. A hidden view asks nothing and catches up when it is shown. When the window comes to the front, what is older than 30 seconds is read again.
 2. After an action, the item and its lists are read again.
-3. The background stops at 300 REST, 300 GraphQL or 5 search requests left, each for itself. What the member opens, refreshes or sends goes on until 0. Then all wait for GitHub's reset.
+3. The background stops at 300 REST, 300 GraphQL or 5 search requests left, each for itself. What the member opens, refreshes or sends goes on until 0. Then all wait for GitHub's reset. A card that was held back loads by itself with GitHub's first answer after it.
 4. When GitHub asks for a slower pace, only requests of that kind wait: 60 seconds, then twice the time, at most 10 minutes, or as long as GitHub says.
 5. One lost request costs only itself. After the second in a row, or when the computer is offline, the background waits 15 seconds, then twice the time, at most 5 minutes. Any answer of GitHub ends this, or being online again.
 

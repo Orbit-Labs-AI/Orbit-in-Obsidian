@@ -412,6 +412,43 @@ test("cards that waited for the login are named once the login has passed, whate
   }
 });
 
+const requestsLeft = remaining => ({
+  "x-ratelimit-resource": "core", "x-ratelimit-limit": "5000", "x-ratelimit-remaining": String(remaining), "x-ratelimit-reset": String(Math.floor(Date.now() / 1000) + 600),
+});
+for (const [name, meet] of [
+  ["only the reserve of requests is left", async h => {
+    h.request = () => answer([], 200, requestsLeft(250));
+    await h.data.loadList({ repo });
+    assert.equal(await h.data.fetchCard(cardUrl), null);
+    assert.equal(h.calls.length, 1, "the card is held back without a request");
+  }],
+  ["no request is left", async h => {
+    h.request = () => answer({}, 403, requestsLeft(0));
+    assert.equal(await h.data.fetchCard(cardUrl), null);
+  }],
+  ["GitHub cannot be reached and then has only the reserve left", async h => {
+    h.offline = true;
+    assert.equal(await h.data.fetchCard(cardUrl), null);
+    h.offline = false;
+    h.request = () => answer([], 200, requestsLeft(250));
+    await h.data.loadList({ repo });
+  }],
+]) test("a card asked for while " + name + " is named once, when cards may be asked for again", async t => {
+  const h = await session(t);
+  const named = [];
+  h.app.workspace.on("orbit-projects:changed", e => { if (e.reason === "status") named.push(...e.keys); });
+  await meet(h);
+  await h.data.loadList({ repo, kind: "issues" }).catch(() => null);
+  await turn();
+  assert.deepEqual(named, []);
+  h.pass(11 * MINUTE);
+  h.request = () => answer([], 200, requestsLeft(4999));
+  await h.background();
+  await h.background();
+  await turn();
+  assert.deepEqual(named, ["o/r#1"]);
+});
+
 async function sleepingNetwork(t) {
   const served = [], links = [];
   const listen = server => new Promise(resolve => server.listen(0, "127.0.0.1", () => resolve(server.address().port)));

@@ -70,7 +70,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
 
   mutate(api, d, patch) {
     const gate = ownerGate(this.plugin, api, this.id, this.actor, { reviewed: Object.keys(patch).every(f => REVIEW_FIELDS.has(f)), notOwner: P.OWNER_ONLY });
-    return queued(this.plugin, async () => writeOwner(api, d, await withMovedLinks(api, d.values, patch), gate));
+    return queued(this.plugin, async () => writeOwner(api, d, await withMovedLinks(api, d, patch), gate));
   }
 
   async withBusy(fn, fin) {
@@ -1221,8 +1221,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
       Object.assign(row, { title: task ? taskItem(task).title : t("Unavailable task"), missing: !task, status: task ? statusChip(task) : null });
       if (task && P.canOpenTask(this.app, api, link.target)) row.open = () => this.openTask(link.target);
     } else if (link.kind === "page") {
-      const target = P.followPage(api, link.target), file = this.app.vault?.getAbstractFileByPath?.(target);
-      const slash = target.lastIndexOf("/"), known = states?.stateOf(target);
+      const gone = P.deletedAt(api, this.lastDecision, link), target = gone ? link.target : P.placeOf(api, this.lastDecision, link), file = gone ? null : this.app.vault?.getAbstractFileByPath?.(target);
+      const slash = target.lastIndexOf("/"), known = gone ? { state: "deleted", path: gone } : states?.stateOf(target);
       Object.assign(row, {
         title: target.slice(slash + 1).replace(/\.md$/i, ""), meta: slash > 0 ? target.slice(0, slash) : "",
         missing: !(file instanceof TFile), document: DOCUMENT_STATE_LOOKS[known?.state] ? { state: known.state, path: known.path } : null,
@@ -1273,7 +1273,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
 
   openLinkMenu(event, anchor) {
     if (typeof Menu !== "function") return;
-    const menu = new Menu(), api = this.api(), vals = this.lastDecision?.values;
+    const menu = new Menu(), api = this.api(), record = this.lastDecision, vals = record?.values;
     const add = (title, icon, fn) => menu.addItem(i => { i.setTitle(t(title)); i.setIcon?.(icon); i.onClick(() => { void this.g(fn, this.linksStatus); }); });
     const apply = list => this.afterWrites(() => this.changeLinks({ add: list }));
     add("Task…", "list-checks", () => pickTasks(this.app, {
@@ -1283,7 +1283,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       onApply: ids => apply(ids.map(target => ({ kind: "task", target, relation: "link" }))),
     }));
     add("Page…", "file-text", () => pickNotes(this.app, {
-      exclude: outgoingLinks(P.followedLinks(api, vals)).filter(l => l.kind === "page").map(l => l.target),
+      exclude: outgoingLinks(record && P.followedLinks(api, record)).filter(l => l.kind === "page").map(l => l.target),
       title: t("Link pages"), onApply: paths => apply(paths.map(target => ({ kind: "page", target, relation: "link" }))),
     }));
     menu.addSeparator();
@@ -1305,7 +1305,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
   async changeLinks(change) {
     P.must(this.canManage && !this.busy, P.OWNER_ONLY);
     await this.editMutation(async (api, d) => {
-      const patch = await V.linkPatch(api, d.values, change);
+      const patch = await V.linkPatch(api, d, change);
       if (patch.taskId) V.checkTask(api, patch.taskId);
       if (Object.keys(patch).length) await this.mutate(api, d, patch);
       this.say(change.remove?.length ? "Link removed." : "Linked.", null, this.linksStatus);
@@ -1558,7 +1558,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
   }
 
   versionText(f, x, api) {
-    const none = t("None"), named = l => ({ title: this.linkRow(l, api).title, target: l.kind === "page" ? P.followPage(api, l.target) : l.target });
+    const none = t("None"), named = l => ({ title: this.linkRow(l, api).title, target: l.kind === "page" ? P.placeOf(api, this.lastDecision, l) : l.target });
     switch (f) {
       case "options": return { short: x.map(o => plainLabel(o.label, 24)).join(" / "), full: x.map(o => o.label).join("\n"), cut: x.some(o => plainLabel(o.label, 24).endsWith("…")) };
       case "mode": return { short: t(x === "multiple" ? "Multiple choices" : "Single choice") };
