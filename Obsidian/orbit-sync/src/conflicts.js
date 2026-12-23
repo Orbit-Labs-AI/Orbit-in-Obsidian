@@ -86,11 +86,27 @@ function locatePassage(raw, rec, { from: start, to: end }) {
     }
     return found;
   };
-  if (rec.quote) { const place = only(rec.quote, 0); return place && atItsPlace(text, place.from, rec) ? place : null; }
-  return rec.prefix || rec.suffix ? only(rec.prefix + rec.suffix, rec.prefix.length) : null;
+  if (rec.quote.trim()) { const place = only(rec.quote, 0); return place && atItsPlace(text, place.from, rec) ? place : null; }
+  return rec.prefix || rec.suffix ? only(rec.prefix + rec.quote + rec.suffix, rec.prefix.length) || gapInPart(text, rec, start, end) : null;
+}
+
+function gapInPart(text, { prefix, quote, suffix }, start, end) {
+  const isPart = start > 0 || end < text.length, gaps = [];
+  for (let from = start, to = start + quote.length; isPart && to <= end; from++, to++) {
+    if (text.startsWith(quote, from) && prefix.endsWith(text.slice(Math.max(start, from - prefix.length), from)) && suffix.startsWith(text.slice(to, Math.min(end, to + suffix.length)))) gaps.push({ from, to });
+  }
+  return gaps.length === 1 ? gaps[0] : null;
 }
 
 const spliced = (text, { from, to, insert }) => text.slice(0, from) + insert + text.slice(to);
+
+function editBetween(text, next) {
+  const least = Math.min(text.length, next.length);
+  let from = 0, rest = 0;
+  while (from < least && text[from] === next[from]) from++;
+  while (rest < least - from && text.at(-1 - rest) === next.at(-1 - rest)) rest++;
+  return { from, to: text.length - rest, insert: next.slice(from, next.length - rest) };
+}
 
 function passageEdit(text, at, theirs, choice) {
   if (!at) return null;
@@ -415,7 +431,7 @@ class ConflictStore {
     }
     try {
       const next = dispute.choose(text, { path: this.placeOf(rec) || rec.path, stamp: by ? { updatedAt: new Date().toISOString(), updatedBy: by } : {} });
-      return next === null ? null : { from: 0, to: text.length, insert: next };
+      return next === null ? null : editBetween(text, next);
     } catch { return null; }
   }
   async rewrite(file, rec, change) {

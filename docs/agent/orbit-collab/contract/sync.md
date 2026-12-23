@@ -158,7 +158,7 @@ Source: `engine.js`, `engine-commit.js`, `engine-pull.js`, `git.js`, `deletions.
 | `moved` | A folder with the name of our file, and our file as a copy | Both stay | | |
 | `special` | Both names of a file, or our link or submodule | It stays | | |
 
-2. A choice touches only what the conflict left: a passage between its recorded neighbours, a value that is still ours, a file that equals the version in the commit that brought the record. If it has changed since, or Git cannot tell, nothing happens and the card says why. `keep` then closes the conflict.
+2. A choice touches only what the conflict left: a passage between its recorded neighbours, a value that is still ours, a file that equals the version in the commit that brought the record. If it has changed since, or Git cannot tell, nothing happens and the card says why. `keep` then closes the conflict. The cards of one task can be settled in any order.
 3. Words that are typed in the open note are saved first. The choice goes into the file, never into an editor. The record goes last; if that fails, the same choice again only finishes it. A deleted file and a copy go to the trash.
 4. Every choice, `keep` too, needs the right to edit the file, or the task; `theirs` for `deleted` needs the right to delete. While the rules or the account are not known, every choice is refused. See `rights`.
 5. Any member can write into the store. `copyPath` therefore counts only if it is the name that Orbit Sync gives a copy of this file.
