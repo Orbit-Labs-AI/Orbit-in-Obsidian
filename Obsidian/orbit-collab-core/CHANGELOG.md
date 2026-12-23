@@ -40,7 +40,7 @@ Version 0.1.0 is in development: these are the changes since 0.0.9 (2026-10-29),
 
 ### Development build 0.1.0-dev.23 (in preparation)
 
-This build comes from a deep review of the whole suite and brings 469 fixes. What matters most to you:
+This build comes from a deep review of the whole suite and brings 470 fixes. What matters most to you:
 
 - When several people, agents or programs change one note at the same moment, every version stays: in the note, on a conflict card or in a copy on your device.
 - What you write reaches the right page, also after a colleague renamed, moved, archived or deleted it.
@@ -380,6 +380,7 @@ You install nothing. When your inbox names the new version, restart Obsidian onc
 - **Orbit Sync**: A page that comes back empty or filled with zeros, as after a power cut in the middle of a save, no longer empties the team's page: it waits in the sync status with the size of both versions, and you choose **Restore the file** or **Publish as it is**. What you write in it before you choose is kept, in a copy beside it if somebody else changes the page meanwhile. This also holds for a page that you have just renamed. Emptying a page while Orbit Sync runs goes out as usual.
 - **Orbit Sync**: A page that you rename or move to a place that cannot be synced, such as a name with ? or " on a Mac, no longer vanishes for the team: it stays there under its old name until the new one can go out, also after a restart, and the sync status lists both. Do not give the old name to another page meanwhile: the waiting page would then stay only on your device. A page that you move into a folder that only the maintainers change comes back to its place, even if you also renamed or rewrote it.
 - **Orbit Sync**: When Obsidian quits or crashes while Orbit Sync undoes a change to the team's settings or writes your own appearance and plugin settings, each settings file is the old one or the complete new one, never empty or cut off.
+- **Orbit Sync**: A page whose new name cannot be synced no longer disappears from the team when another page takes its old name: both wait, the sync status names them with the reason, and they go out by themselves as soon as the first has a name that syncs. A page of your own to which you give the name of a protected page comes back to its place; before, it was deleted for the team and on your device.
 - **Orbit Sync**: Only members who may edit a file can settle its sync conflict, whichever version they choose; everybody else sees on the card who is in charge.
 - **Orbit Sync, Orbit Identity**: When you pause sync, it stays paused until you resume it: moving the store, cleaning up shared files and other bulk work no longer end your pause, end each other's or leave sync paused for good. The status names the work that sync waits for, and if it stopped half way, the panel explains this and offers **Resume**.
 - **Orbit Sync**: A commit of Orbit Sync holds exactly the files and the text that it has checked: a private draft that you or another program hands to Git at the same moment stays on your device. When you check out another branch during a sync, nothing is committed to that branch, and Orbit Sync stops and says so.
