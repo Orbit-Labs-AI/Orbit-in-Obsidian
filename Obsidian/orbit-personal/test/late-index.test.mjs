@@ -9,6 +9,11 @@ const PAGES = { "Notes/Draft.md": page("status: review", "orbit_review: pending"
 const reviewsOf = d => d.records.api.reviews.list().map(row => `${row.path} ${row.state}`).sort();
 const BOTH = ["Notes/Draft.md pending", "Notes/Read.md approved"];
 
+async function changesOf(d) {
+  const { changeLog } = d.app.plugins.plugins[NOTIFY];
+  return (await d.on(changeLog.read())).entries.flatMap(entry => entry.changes.map(change => change.join(" ")));
+}
+
 async function startedBeforeTheIndex(t, plugins, options = {}) {
   const d = await createDevice(t, { files: PAGES, plugins, open: false, ...options });
   indexComesLate(d);
@@ -44,4 +49,24 @@ test("a page keeps its review when a plugin asks for the reviews before the vaul
   await d.on(d.app.vault.modify(d.item("Notes/Plain.md"), page("status: review")));
   await d.settle();
   assert.deepEqual(reviewsOf(d), ["Notes/Draft.md pending", "Notes/Plain.md pending", "Notes/Read.md approved"]);
+});
+
+test("My activity counts a review step only when somebody took it: not for a late index, a renamed page or a copy of an approved one", async t => {
+  const d = await startedBeforeTheIndex(t, [RECORDS, NOTIFY]);
+  await d.settle(30_000);
+  await d.on(d.app.vault.process(d.item("Notes/Read.md"), text => `${text}More.\n`));
+  await d.request({ operation: "review.approve", path: "Notes/Draft.md" });
+  await d.settle();
+  await d.on(d.app.vault.rename(d.item("Notes/Draft.md"), "Notes/Plan.md"));
+  await d.on(d.app.vault.process(d.item("Notes/Plan.md"), text => `${text}More.\n`));
+  await d.on(d.app.vault.copy(d.item("Notes/Read.md"), "Notes/Read 1.md"));
+  await d.on(d.app.vault.create("Notes/New.md", page("status: review")));
+  await d.settle();
+  assert.deepEqual((await changesOf(d)).filter(change => change.startsWith("V")), ["V Notes/Draft.md approved", "V Notes/New.md requested"]);
+});
+
+test("My activity counts no review step while Obsidian builds its index anew", async t => {
+  const d = await createDevice(t, { files: PAGES, plugins: [RECORDS, NOTIFY] });
+  await d.settle(30_000);
+  assert.deepEqual(await changesOf(d), []);
 });

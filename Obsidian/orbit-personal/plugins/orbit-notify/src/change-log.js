@@ -8,6 +8,7 @@ const { yieldTurn } = require("../../../../orbit-core/runtime/schedule");
 const { inStore, storeRoot } = require("../../../core/store-layout");
 const { isPersonalTaskPath } = require("../../../core/personal-tasks");
 const { reviewState } = require("../../../core/review-state");
+const { UnreadNotes } = require("../../../core/unread-notes");
 const { onQuit } = require("../../../../orbit-core/runtime/quit");
 const { readDeviceFile, readDeviceJson, writeDeviceFile } = require("./device-file");
 const { t } = require("./todos");
@@ -84,8 +85,9 @@ class ChangeLog {
   constructor({ app, folder, records = () => null, clock = Date.now }) {
     Object.assign(this, {
       app, folder, records, clock, entries: [], files: new Map(), words: new Map(), ls: new Set(),
-      pend: [], buf: [], loaded: 0, wt: Promise.resolve(), typed: new Map(), inputAt: 0, clickAt: 0, ownAt: 0,
+      pend: [], buf: [], loaded: 0, wt: Promise.resolve(), typed: new Map(), inputAt: 0, clickAt: 0, ownAt: 0, made: new Set(),
     });
+    this.unread = new UnreadNotes(app, files => files.forEach(file => this.knowReview(file)));
   }
 
   fp(n) { return paths.join(this.folder, n); }
@@ -163,13 +165,16 @@ class ChangeLog {
     plugin.register(onQuit(this.app, () => { this.closing = true; return this.disposed ? null : this.flush(); }));
     if (typeof window !== "undefined") plugin.registerDomEvent(window, "pagehide", () => { this.closing = true; if (!this.disposed) void this.flush(); });
     this.reviews = new Map();
-    for (const f of vault.getMarkdownFiles()) {
-      if (this.tracks(f)) {
-        const st = reviewState(mc.getFileCache(f)?.frontmatter)?.state;
-        if (st) this.reviews.set(f.path, st);
-      }
-    }
+    const notes = vault.getMarkdownFiles().filter(f => this.tracks(f));
+    for (const f of notes) this.knowReview(f);
+    this.unread.watch(notes);
     this.onTasks();
+  }
+
+  knowReview(f, properties = this.app.metadataCache.getFileCache(f)?.frontmatter) {
+    const st = reviewState(properties)?.state || "";
+    st ? this.reviews.set(f.path, st) : this.reviews.delete(f.path);
+    return st;
   }
 
   async opened() {
@@ -267,6 +272,8 @@ class ChangeLog {
     if (ev === "rename" && typeof old === "string") {
       const kn = this.files.delete(old), tr = this.tracks(f);
       this.moveWords(old, tr ? p : ""); if (tr) this.files.set(p, this.stampOf(f));
+      if (this.reviews?.has(old)) { this.reviews.set(p, this.reviews.get(old)); this.reviews.delete(old); }
+      if (this.made.delete(old)) this.made.add(p);
       if (this.typed.has(old)) { this.typed.set(p, this.typed.get(old)); this.typed.delete(old); }
       if (kn || tr) this.push(this.srcOfFile(), ["R", p, old], now);
       return;
@@ -275,6 +282,7 @@ class ChangeLog {
     const s = this.stampOf(f), prev = this.files.get(p);
     if (ev === "modify" && prev && prev[0] === s[0] && prev[1] === s[1]) return;
     this.files.set(p, s);
+    if (ev === "create" && isMd(p)) this.made.add(p);
     if (ev === "create") this.push(isMd(p) ? OUTSIDE : this.srcOfFile(), ["A", p], now);
     else this.push(this.srcOfWrite(p), ["M", p], now);
   }
@@ -295,9 +303,9 @@ class ChangeLog {
 
   onProps(f, c) {
     if (!this.reviews || !this.tracks(f) || !isMd(f.path)) return;
-    const st = reviewState(c?.frontmatter)?.state || "", b = this.reviews.get(f.path) || "", step = STEP[st];
-    if (st === b) return;
-    st ? this.reviews.set(f.path, st) : this.reviews.delete(f.path);
+    const b = this.reviews.get(f.path) || "", st = this.knowReview(f, c?.frontmatter), step = STEP[st];
+    const isFirstLook = this.unread.delete(f) || (this.made.delete(f.path) && step !== "requested");
+    if (st === b || isFirstLook) return;
     if (step && !(step === "requested" && STEP[b] === "requested")) this.push(this.srcOfWrite(f.path), ["V", f.path, step]);
   }
 
@@ -336,7 +344,7 @@ class ChangeLog {
   dispose() {
     if (this.disposed) return this.wt;
     const p = this.started ? this.flush() : this.writeDisk();
-    this.disposed = true; this.ls.clear(); clearTimeout(this.qt); return p;
+    this.disposed = true; this.unread.stop(); this.ls.clear(); clearTimeout(this.qt); return p;
   }
 
   async read({ since = 0, limit = 2000 } = {}) {
