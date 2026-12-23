@@ -163,6 +163,16 @@ test("a page that waits because of its name goes on waiting under its next one, 
   assert.deepEqual(pages(), ["archive/next.md"]);
 });
 
+test("a page that waits stays with the team when the record of its move is damaged and nothing else tells where it came from", async t => {
+  const { bob, pages, move } = await teamOf(t), WAITS = "notes/What next?.md";
+  move(PLAN, WAITS);
+  bob.write(WAITS, ANEW);
+  await bob.sync("change");
+  bob.disk.outside.write(".git/orbit-sync/half-moves.json", "\0".repeat(90));
+  bob.restart();
+  for (const reason of ["startup", "manual"]) { await bob.sync(reason); assert.deepEqual(pages(), [PLAN], reason); }
+});
+
 test("a page begun at the old name of one that waits is a page of its own: its deletion goes out", async t => {
   const { bob, pages, move } = await teamOf(t), WAITS = "notes/plan?.md";
   move(PLAN, WAITS);

@@ -3,7 +3,6 @@
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { blobOid, catCheck, isObj, lfBytes } = require("./git");
 const { holdsMostOf, shareOf } = require("./page-lines");
-const { isGone } = require("./replace-file");
 
 const FILE = "orbit-sync/half-moves.json", TRASH = /^\.trash\//i, TEXT_BYTES = 4 * 1048576, NOTE_BYTES = 131072, COMPARISONS = 500;
 const nameOf = p => p.slice(p.lastIndexOf("/") + 1);
@@ -46,7 +45,7 @@ class HalfMoves {
   async keep(host, places) {
     if (JSON.stringify([...places]) === JSON.stringify([...this.places])) return;
     if (places.size) await host.writeJson(FILE, { schema: 1, moves: Object.fromEntries(places) });
-    else await host.fs.unlink(host._gitRel(FILE)).catch(err => { if (!isGone(err)) throw err; });
+    else await host.removeJson(FILE);
     this.places = places;
   }
 

@@ -548,6 +548,7 @@ class AccessPart {
   readJson(rel, parse) { return this.records.read(rel, parse); }
   openJson(rel, parse) { return this.records.open(rel, parse); }
   writeJson(rel, val) { return this.records.write(rel, val); }
+  removeJson(rel) { return this.records.remove(rel); }
 
   async openAccessRecord(rel, kind) {
     const { value, aside } = await this.openJson(rel, v => (isObj(v) ? v : null));
@@ -582,7 +583,7 @@ class AccessPart {
 
   async savePending() {
     if (!this.pendingHeld?.size && !this.heldAside?.size && !this.heldOrphans?.size && !this.heldMoves?.size) {
-      await this.fs.unlink(this._gitRel(PENDING)).catch(() => {});
+      await this.removeJson(PENDING).catch(() => {});
       return;
     }
     await this.writeJson(PENDING, {

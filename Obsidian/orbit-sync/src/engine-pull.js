@@ -48,7 +48,7 @@ class PullPart {
     if (pull.files.size) {
       const files = Object.fromEntries([...pull.files].map(([p, { was, now, seen, before }]) => [p, { was, now, before, ...(seen ? { seen } : {}) }]));
       await this.writeJson(PULL, { schema: SCHEMA, branch: pull.branch, before: pull.before, target: pull.target, files });
-    } else await this.fs.unlink(this._gitRel(PULL)).catch(() => {});
+    } else await this.removeJson(PULL).catch(() => {});
     this.unsettled = new Set(pull.files.keys());
   }
 
