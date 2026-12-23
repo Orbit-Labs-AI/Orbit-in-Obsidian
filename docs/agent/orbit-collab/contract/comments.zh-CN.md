@@ -38,7 +38,7 @@ added: 2026-12-23
 ```
 
 1. `taskId`、`decisionId` 和 `documentId` 只填一个。页面上的讨论，以第一条评论的 ID 作为自己的 ID：这条评论的 `documentId` 就是它自己的 ID，所有回复也带着它。`parentId` 写明回复的是哪条评论。
-2. 只有页面讨论的第一条评论有 `anchor`：针对整个页面（`document`），或针对一段原文（`range`）。`documentKey` 是页面的 `orbit_document_id`，没有就留空。位置按 UTF-16 单元计算，换行一律算作 `\n`，不计字节顺序标记。`quote` 最多 4,000 个字符，`prefix` 和 `suffix` 各 64 个。
+2. 只有页面讨论的第一条评论有 `anchor`：针对整个页面（`document`），或针对一段原文（`range`）。`documentKey` 是页面在[共享记录](people-and-pages.zh-CN.md#页面的共享记录)里的 `documentId`，没有就留空。位置按 UTF-16 单元计算，换行一律算作 `\n`，不计字节顺序标记。`quote` 最多 4,000 个字符，`prefix` 和 `suffix` 各 64 个。
 3. `range` 补上原文的完整长度和两端，所以可以比 `quote` 更长。带 `mode: "structure"` 时，它代表一个完整的结构：段落、列表、列表项、代码、公式、表格、标注块、引用、嵌入、脚注、HTML 块、分隔线、隐藏的注释，或者标题连同它的章节。
 4. `origin` 说明页面上的一条评论或回复是对着什么写的，以后不再改变：版本（文件的 SHA-256 和 Git 的 blob ID）、当时的原文（截到 1,000 个字符）、所在的行和标题。
 5. `authors` 写明成员；评论由 Agent 写时，成员前面还有 `agent`，另有字段 `agent` 写明它运行在什么工具里、用什么模型。两者都由协作日志填写。

@@ -77,7 +77,7 @@ These files stay on the device:
 | `advanced` | A signed change of the version pinned before |
 
 6. If a device cannot choose, no maintainer's change after the start of the signatures counts there until the member confirms a key; notes go on syncing. This is so when unrelated first versions stand side by side (`ambiguous`), when no version lists the pinned key (`unmatched`), and when the pinned version or the pin itself cannot be read (`missing`).
-6. On a maintainer's device Orbit Sync signs its commits when the team requires it, when it cannot find out, or when `commit.gpgsign` is set. If Git cannot sign, changes of team files stay on the device and notes go out. `allowed_signers` itself goes out only with a signature.
+7. On a maintainer's device Orbit Sync signs its commits when the team requires it, when it cannot find out, or when `commit.gpgsign` is set. If Git cannot sign, changes of team files stay on the device and notes go out. `allowed_signers` itself goes out only with a signature.
 
 ## Shared settings
 
@@ -190,7 +190,7 @@ A device can keep a version of a setting or build that differs from the team's. 
 6. A file that was restored 3 times within 10 minutes, or that comes back with a text this device has restored before, stays uncommitted until the committed version changes. Otherwise a tool that keeps writing the file would fill the kept folder.
 7. With `topLevel`, a member's new file or folder at the top of the vault stays uncommitted, and a top-level folder that a member deleted or renamed comes back.
 8. When a member moves a file to a place where it may not go, the file comes back at its old place as well, whatever name and text it got there. This and rule 7 begin with an entry in [`pull.json`](sync.md#records): until a file is back, its deletion never goes out, even if writing it fails or Obsidian is closed.
-9. With `gitHook`, a `pre-commit` hook on members' devices refuses a `git commit` that touches a protected path or, with `topLevel`, adds something at the top. Merges, cherry-picks and reverts pass, because they carry other people's changes, and so does a commit under a maintainer's address. A hook that somebody else installed stays, and so does a set `core.hooksPath`.
+9. With `gitHook`, a `pre-commit` hook on members' devices refuses a `git commit` that touches a protected path or, with `topLevel`, adds something at the top. Merges, cherry-picks and reverts pass, because they carry other people's changes, and so does a commit whose `user.email` is a maintainer's address or has a maintainer's login or name before the `@`. A hook that somebody else installed stays, and so does a set `core.hooksPath`.
 
 ## The private folder
 
@@ -217,7 +217,7 @@ While `access.json` has `enforce` on, a member's device commits only what the me
 | `orbit_notify_round` raised by 1 | The member may send the mentions again |
 | An edit of a member's Board page | The page is one that Orbit Board writes. Only its own member can create it |
 
-5. A change that also holds anything else stays as a whole (`mixed`). A change of only the line ends stays, too.
+5. A change that also holds anything else stays as a whole (`mixed`). A change of only the line ends or the byte order mark stays, too.
 6. While the login is unknown, a change to a restricted folder or page waits (`account`). A device that cannot read the rules and never has holds every change outside the store (`unread`).
 7. Rules that cannot be read or are damaged are replaced as in [Protected paths](#protected-paths), rule 4. Damaged rules without an older version hold nobody.
 8. A pull never writes over a held file; the team's change is merged into it. Where both changed the same words, the member's text stays, and the conflict is recorded when the change goes out. A file that the team deleted or moved stays as a new held file.
@@ -248,7 +248,7 @@ While `access.json` has `enforce` on, a member's device commits only what the me
 | **Orbit Sync could not check who wrote {path}; this device keeps the version it ran before the pull until it can.** | Kept back, `unverified` | The version from before the pull |
 | **{plugin} was updated on this device but does not match the team manifest; update the manifest before sharing the build.** | Builds, rule 2 | Stays on the maintainer's device |
 | **{count} of your changes are not synced: you have no permission to change them there. See the sync status.** | Held changes | Stays, uncommitted |
-| **{path} is invalid ({detail}); team settings are not applied until it is fixed.** | Whose version counts, rule 8 | Unchanged |
+| **{path} is invalid ({detail}); team settings are not applied until it is fixed.** | Whose version counts, rule 11 | Unchanged |
 | **Orbit Sync cannot verify the team settings yet; no changes were made. Try again shortly.** | `NOT_READY`: a plugin asked before the check was done | Unchanged |
 
 The diagnostics name the cause, for example `sync.config-held`, `protect.kept`, `protect.unreadable`, `access.unreadable` and `trust.signers-ignored`.
