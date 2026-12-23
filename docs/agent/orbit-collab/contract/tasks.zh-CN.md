@@ -228,7 +228,7 @@ Ship before the holidays.
 2. 待办与它的负责人有关。
 3. 提及与它自己的文字点到的人有关，直到有任务接手。点到所有人的提及，只有要求包括时才算（`broadcast`）；如果整个页面已经指派给某位成员，对他不算。
 4. 投票上方的那行人名属于投票，不是对任何人的提及。
-5. 在这里，`waiting` 里的人与负责人一样算，所以条目留在他们的列表里。同一条规则（`isAssigned`）也让它的讨论算作与他们有关，把其中的评论通知给他们，并计入他们的资料卡。
+5. 在这里，`waiting` 里的人与负责人一样算，所以条目留在他们的列表里。同一条规则（`isAssigned`）也让它的讨论算作与他们有关，把其中的评论通知给他们，并计入他们的资料卡。随页面一起归档或删除的条目，资料卡不计入。
 
 ## 白板和画布
 
@@ -272,7 +272,7 @@ Orbit Identity 的 `api.workspace`：
 
 | 名称 | 给出什么 |
 | --- | --- |
-| `query({ member, status, kind, text, includeArchived })` | 条目，最新的在前。`includeArchived` 加上已归档的任务，但从不包括归档的页面 |
+| `query({ member, status, kind, text, includeArchived })` | 条目，最新的在前。`includeArchived` 加上已归档的任务，但从不包括归档的页面。随页面归档的任务算已归档，并带有 `lifecycle`；随页面删除的任务从不列出 |
 | `snapshot()` | 此刻的全部条目，带有 `get`、`has` 和 `changes(since)` |
 | `createTask(values, id, options)` | 一个任务。`children` 同时建立子任务：最多 100 个 `{ id }` 或 `{ title }`，每个有各自的结果 |
 | `updateTask(id, patch, options)`、`toggleTask(id, expectedHeads)` | 修改后的任务。任务在此期间有变时，`expectedHeads` 会拒绝 |

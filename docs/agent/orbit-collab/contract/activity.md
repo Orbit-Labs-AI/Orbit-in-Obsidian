@@ -118,7 +118,7 @@ The read position stays before a change that waits, so a restart loses nothing. 
 2. Counted are commits that touch a Markdown page outside the store, without merge commits, in one series for each login. Commits without a login form the series `""`: they are part of the totals, but nobody's.
 3. Pages in hidden, private and archived folders and Obsidian's excluded files do not count, nor do member task pages, personal boards and Excalidraw drawings. For attachments the same folders are left out.
 4. A move counts nothing, also when it reached Git as a deletion and a new file with the same content within 7 days; a day counted in between keeps the deletion until the member refreshes. A copy counts as a created page without words. A page that the same person created and deleted unchanged within a day counts nothing.
-5. Comments, decisions, reviews and tasks are read from Identity's records for every result, as they stand now: what is deleted or archived later no longer counts. Settled records that the journal has packed (the page [journal](journal.md)) are missing.
+5. Comments, decisions, reviews and tasks are read from Identity's records for every result, as they stand now: what is deleted or archived later no longer counts, nor does a task that went with its page. Settled records that the journal has packed (the page [journal](journal.md)) are missing.
 
 ## Who wrote it
 

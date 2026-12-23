@@ -1,7 +1,7 @@
 "use strict";
 const { ItemView, Notice, setIcon } = require("obsidian");
 const kit = require("../../orbit-core/collab/ui-kit");
-const { displayName, plainText, plainTitle, reviewPage, documentLifecycle } = require("../../orbit-collab-core/notifications");
+const { displayName, plainText, plainTitle, reviewPage, documentLifecycle, tasksWithPages } = require("../../orbit-collab-core/notifications");
 const { archivedPath, protectedPath, safePath, hiddenPath } = require("../../orbit-core/collab/markdown");
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { isPersonalTaskPath } = require("../../orbit-core/collab/task-note-format");
@@ -858,7 +858,7 @@ class Bulletin {
   }
   bulletinRecords(api, { since, until, exists, resolve, shown }) {
     const list = k => safely(() => api.list(k) || [], []);
-    const comments = list("comment"), decisions = list("decision"), ballots = list("ballot"), tasks = list("task");
+    const comments = list("comment"), decisions = list("decision"), ballots = list("ballot"), tasks = tasksWithPages(this.app, list("task"));
     const votes = notificationVotes(ballots, { ...voteInputs(api), now: until }), roots = new Map(comments.map(r => [r.id, r]));
     const topicPath = id => {
       const loc = safely(() => api.comments?.location?.(id));
