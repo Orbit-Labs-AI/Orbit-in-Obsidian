@@ -55,7 +55,7 @@ A counted day:
 2. A change is read as one difference, from the text before its first commit to the text after its last. What was written and taken back in between leaves nothing.
 3. When others wrote on the page meanwhile, Git's blame says whose line is whose. A row holds the lines of one author.
 4. These are no edits: front matter, white space, Orbit's marks such as `^orbit-…`, link destinations, and a new page as a whole.
-5. An unread row takes in the author's next change of the same page when that began less than 24 hours after the row's last commit. It keeps its ID and raises no second banner. When the page is back at its old text, the row goes. A new page that has the name of a renamed one is another page.
+5. An unread row takes in the author's next change of the same page when that began less than 24 hours after the row's last commit. It keeps its ID and raises no second banner. When the page is back at its old text, the row goes. A new page that has the name of a renamed one is another page. When Identity could not read the names for 10 minutes, each change keeps a row of its own.
 6. Once the row has been read, the next text starts a new one. It shows the difference from the commit that the reader saw, on whichever device that was.
 7. A commit that changes the text of more than 20 pages does not wait and gives one row with their number. Mentions and assignments in it keep their own rows.
 8. A row's ID is a SHA-256 of the reader and what the row is about, so all devices of an account find the same rows. For a mention that is the page's path, the text of the line and which of the equal lines it is. If the page took its name from another page that had moved away, the commit in which it did so is part of the ID: the next weekly report that asks in the same words has a mention of its own, unread and with a banner.
@@ -72,7 +72,7 @@ A counted day:
 | `comment` | `comment-mention`, `comment-mention-all` | A comment that names the reader, or everybody, also when the name was added later |
 | `comment` | `replied-to-you` | A reply to the reader's comment |
 | `comment` | `commented-your-text`, `commented-your-document` | A new thread on lines that the reader wrote, or on a page with the reader in `Author` or `Owner` |
-| `comment` | `commented-your-task`, `commented-your-decision` | A comment on a task that the reader owns or is assigned to, or on a decision that the reader owns |
+| `comment` | `commented-your-task`, `commented-your-decision` | A comment on a task that the reader owns, is assigned to or is in `waiting` for, or on a decision that the reader owns |
 | `comment` | `replied-in-thread` | A comment in a thread that the reader started or wrote in before |
 | `decision` | `decision-result`, `decision-edited` | A result, when the reader may vote or has voted; a new title, option, mode or “Other” in an open vote, when the reader may vote |
 | `task` | `completed-your-task` | A task of the reader that somebody else completed |

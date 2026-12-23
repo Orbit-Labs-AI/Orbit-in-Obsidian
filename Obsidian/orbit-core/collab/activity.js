@@ -9,6 +9,7 @@ const { storePath, recordPath, inStore, ROOT, PLACES, canonicalPath, spelledLike
 const { rowId, mentionId, MAX_PARTS } = require("./activity-parts");
 const { safePath, protectedPath, mentionSpans, resolveAssignments, splitFrontmatter } = require("./markdown");
 const { voteFenceLine } = require("./mentions");
+const { isAssigned } = require("./assignees");
 const { documentAuthors, documentOwner, agentAuthored } = require("./document-metadata");
 const { boardKindOf } = require("./properties");
 const { notifyRound, mayResend } = require("./resend");
@@ -236,7 +237,7 @@ async function analyzeBatch({
   };
   const valuesOf = (kind, id) => {
     const rec = recordOf(kind, id);
-    if (rec?.values) return { ...rec.values, ...(Array.isArray(rec.assignees) ? { assignees: rec.assignees } : {}), ...(rec.source?.path ? { sourcePath: rec.source.path } : {}) };
+    if (rec?.values) return { ...rec.values, ...(Array.isArray(rec.assignees) ? { assignees: rec.assignees } : {}), ...(Array.isArray(rec.waiting) ? { waiting: rec.waiting } : {}), ...(rec.source?.path ? { sourcePath: rec.source.path } : {}) };
     const root = historyOf(kind, id).find(e => !e.parents?.length);
     return root ? { ...root.patch, owner: root.patch.owner || root.actor } : null;
   };
@@ -459,7 +460,7 @@ async function analyzeBatch({
             }
           }
         }
-        if (topic.kind === "task" && ctx.info && (ctx.info.owner === actor || [...(ctx.info.assignees || []), ctx.info.assignee].includes(actor))) {
+        if (topic.kind === "task" && ctx.info && (ctx.info.owner === actor || isAssigned({ ...ctx.info, values: ctx.info }, actor))) {
           row(key, "commented-your-task");
           continue;
         }

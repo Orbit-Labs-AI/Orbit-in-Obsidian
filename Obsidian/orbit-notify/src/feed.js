@@ -322,7 +322,7 @@ class ActivityFeed {
       const after = boundary && boundary !== unit.last ? boundary : "";
       const key = after ? `${unit.key}:${after}` : unit.key;
       const own = unit.paths.map(p => editId(p, key));
-      const isSamePage = row => this.placeOf(row, api) === this.placeOf({ path: unit.path, at: unit.at, head: unit.last }, api);
+      const isSamePage = row => !mem.unnamed && this.placeOf(row, api) === this.placeOf({ path: unit.path, at: unit.at, head: unit.last }, api);
       const ep = this.episode(actor, unit, pending, read, own, isSamePage);
       const since = ep?.change.base || after || unit.base;
       const allPaths = ep ? [...new Set([...unit.paths, ep.path, ep.change.path])] : unit.paths;

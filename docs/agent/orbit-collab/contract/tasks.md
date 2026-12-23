@@ -228,7 +228,7 @@ One rule (`relatedTo`) for Board, for `workspace.query` with a `member` and for 
 2. A to-do concerns its assignees.
 3. A mention concerns the people that its own lines name, until a task has taken it up. One that names everybody counts only when asked for (`broadcast`), and not for a member to whom the page is assigned.
 4. The line of names above a vote belongs to the vote and is nobody's mention.
-5. Somebody in `waiting` counts like an assignee here, so the item stays on their lists.
+5. Somebody in `waiting` counts like an assignee here, so the item stays on their lists. The same rule (`isAssigned`) puts its discussion among theirs, announces comments on it to them, and counts it in their profile.
 
 ## Whiteboard and canvas
 
