@@ -4,6 +4,7 @@ const { digest } = require("../orbit-core/markdown/markdown");
 const { assertPhysicalPath, atomicWriteFile, queueFileChange } = require("../orbit-core/storage/vault-paths");
 const { commentPath, normalized, anchorHash, safeSlice, ANCHOR_CONTEXT: CONTEXT } = require("./comment-anchor");
 const { place, within } = require("./store-layout");
+const { removeRecord } = require("../orbit-core/collab/store-removals");
 
 const HINTS_ROOT_OF = () => place("anchors");
 const missingFolder = error => error?.code === "ENOENT" || /\bENOENT\b|no such file or directory/i.test(String(error?.message || ""));
@@ -175,7 +176,7 @@ class AnchorHints {
       if (this.disposed || this.epoch !== epoch || prior !== get() || !current()) return false;
       this.nextGen(name);
       const dropped = this.drop(name);
-      try { if (exists) await this.adapter.remove(path); }
+      try { if (exists) await removeRecord(this.app, path); }
       catch (error) { if (dropped && !this.disposed && this.epoch === epoch && !get()) this.set(name, dropped); throw error; }
       if (dropped && notify) this.onChange();
       return Boolean(dropped);
