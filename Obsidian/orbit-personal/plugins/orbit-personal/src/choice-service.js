@@ -2,6 +2,7 @@
 const { Notice, MarkdownRenderChild } = require("obsidian");
 const { t } = require("../../../../orbit-core/runtime/i18n");
 const { readRecord } = require("../../../../orbit-core/runtime/record-file");
+const { atomicWriteFile } = require("../../../../orbit-core/storage/vault-paths");
 const { ensureKitStyles } = require("../../../../orbit-core/ui/kit-styles-runtime");
 const { parseDay } = require("../../../../orbit-core/ui/dates");
 const { place, ensureFolder } = require("../../../core/store-layout");
@@ -145,7 +146,11 @@ class ChoiceService {
   }
   async persist(record) {
     await ensureFolder(this.app.vault, place("choices"));
-    await this.adapter.write(this.pathOf(record.id), `${JSON.stringify(record, null, 2)}\n`);
+    try { await atomicWriteFile(this.adapter, this.pathOf(record.id), `${JSON.stringify(record, null, 2)}\n`); }
+    catch (error) {
+      this.plugin.logger?.warn?.("choices.write-failed", { error: error?.code || error?.name || "Error" });
+      throw new Error(t("The choice was not saved, because its file could not be written. Try again."), { cause: error });
+    }
     this.records.set(record.id, Object.freeze(record));
     this.notify(record.id);
     return record;

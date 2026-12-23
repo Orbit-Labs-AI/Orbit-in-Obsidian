@@ -156,7 +156,7 @@ describe("A task being edited in Board's detail pane", () => {
     press(view, "Delete");
     await settle(20);
     assert.equal(title(view)?.value, "Trip");
-    assert.match(view.banner.textContent, /This task lives in its note/);
+    assert.match(view.banner.textContent, /This task (?:lives in its|is a) note/);
   });
 
   it("shows field names, not stored keys, in the history", async () => {

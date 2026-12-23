@@ -1,5 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { renderEnv } from "../../orbit-core/test/helpers/render-dom.mjs";
 import { obsidianStub, requireWithObsidian } from "./helpers/obsidian.mjs";
 import { memoryApp, recordPlugin } from "./helpers/memory-vault.mjs";
@@ -215,6 +219,26 @@ describe("Choices whose file cannot be read", () => {
     await svc.reload();
     assert.deepEqual(svc.list().map(record => record.id), [choice.id]);
     assert.match(plugin.issues.get("choices"), /^2 /);
+  });
+
+  it("a write that is cut off leaves the file as it was, and the refusal is a plain sentence", async t => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), "orbit-choices-")), { app, svc } = await service(), at = p => path.join(folder, p);
+    t.after(() => rm(folder, { recursive: true, force: true }));
+    Object.assign(app.vault.adapter, {
+      getBasePath: () => folder,
+      exists: p => access(at(p)).then(() => true, () => false),
+      list: async p => ({ files: (await readdir(at(p))).map(name => `${p}/${name}`), folders: [] }),
+      read: p => readFile(at(p), "utf8"),
+      write: async (p, text) => { await mkdir(path.dirname(at(p)), { recursive: true }); await writeFile(at(p), full ? text.slice(0, 20) : text); if (full) throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC", syscall: "write" }); },
+    });
+    let full = false;
+    const choice = await svc.create({ title: "Pick a bike" }), file = at(svc.pathOf(choice.id)), before = await readFile(file, "utf8");
+    full = true;
+    t.mock.method(fs.promises, "rename", async () => { throw Object.assign(new Error("ENOSPC: no space left on device, rename"), { code: "ENOSPC", syscall: "rename" }); });
+    await assert.rejects(svc.update(choice.id, { priority: "high" }), /^Error: The choice was not saved, because its file could not be written\. Try again\.$/);
+    assert.equal(await readFile(file, "utf8"), before);
+    assert.deepEqual(await readdir(path.dirname(file)), [path.basename(file)]);
+    assert.equal(svc.get(choice.id).priority, "none");
   });
 
   it("the list is never empty while the files are read again", async () => {

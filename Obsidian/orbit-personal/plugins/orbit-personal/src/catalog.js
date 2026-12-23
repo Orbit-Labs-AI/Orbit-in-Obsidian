@@ -37,6 +37,7 @@ module.exports = Object.freeze({
   "The file of this choice cannot be read. It is left as it is, and nothing was changed.": "这条选择记录的文件无法读取。原文件保持不变，这次没有做任何改动。",
   "The file of this choice cannot be read.": "这条选择记录的文件无法读取。",
   "This choice was changed elsewhere meanwhile. Look at it, then try again.": "这条选择记录刚才在别处有了改动，请看过后再试。",
+  "The choice was not saved, because its file could not be written. Try again.": "选择记录没有保存：写不进它的文件。请再试一次。",
   "This choice was deleted.": "这条选择记录已删除。",
   "Enable Orbit Board to open this choice.": "请启用 Orbit Board 以打开这条选择记录。",
   "This choice could not be opened. Try again from Orbit Board.": "没能打开这条选择记录，请在 Orbit 看板中重试。",
