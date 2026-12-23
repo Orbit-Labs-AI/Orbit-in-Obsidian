@@ -486,6 +486,41 @@ test("typing that is saved at once stays when the pane switches to Reading view 
   }
 });
 
+test("what arrives while a member looks at Reading view cannot be undone in the editor afterwards, only what the member typed", async t => {
+  const at = await note(t);
+  at.view.type(TYPED);
+  await at.view.leaf.toggleMode();
+  await at.outside(approve);
+  await at.view.leaf.toggleMode();
+  assert.deepEqual([at.disk(), at.view.getViewData(), at.view.undoSteps], [BOTH, BOTH, [TEXT]]);
+});
+
+test("a property that a member changes in Reading view is an undo step of its own in the editor, whether another change arrives before it or after it", async t => {
+  const front = "---\nstatus: draft\n---\n", settle = text => text.replace("draft", "final");
+  for (const isEarly of [true, false]) {
+    const at = await note(t, { text: front + TEXT });
+    at.view.type(TYPED);
+    await at.view.leaf.toggleMode();
+    if (isEarly) await at.outside(approve);
+    const shown = at.view.getViewData();
+    await at.view.saveFrontmatter(settle(shown));
+    if (!isEarly) await at.outside(approve);
+    await at.view.leaf.toggleMode();
+    assert.deepEqual([at.disk(), at.view.getViewData()], Array(2).fill(settle(front) + BOTH));
+    assert.deepEqual(at.view.undoSteps, [front + TEXT, shown]);
+  }
+});
+
+test("what arrived in Reading view while Orbit Sync was off cannot be undone in the editor once Orbit Sync has met the note", async t => {
+  const at = await note(t);
+  await at.view.leaf.toggleMode();
+  at.host.release();
+  await at.outside(approve);
+  await at.host.plugin(SyncPlugin).saveEditors();
+  await at.view.leaf.toggleMode();
+  assert.deepEqual([at.view.getViewData(), at.view.undoSteps], [approve(TEXT), []]);
+});
+
 test("an undo right after Obsidian's save stays undone when another program writes", async t => {
   const at = await note(t);
   at.view.type(TYPED);

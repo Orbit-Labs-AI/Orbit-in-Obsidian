@@ -3,7 +3,7 @@
 const { plain } = require("./note-text");
 
 const isComposing = view => { try { return view?.editor?.cm?.composing === true; } catch { return false; } };
-const inSource = view => typeof view.getMode !== "function" || view.getMode() === "source";
+const isUnsaved = (view, shown) => view.dirty || shown !== plain(view.lastSavedData);
 
 function smallestChange(a, b) {
   let s = 0, ea = a.length, eb = b.length;
@@ -34,7 +34,7 @@ function hostTransaction(cm) {
   try { return require("@codemirror/state").Transaction || null; } catch { return null; }
 }
 
-function changeEditor({ editor }, text) {
+function changeEditor(editor, text, addToHistory) {
   const cm = editor.cm, changes = minimalChanges(editor.getValue(), text);
   if (!changes.length) return;
   if (typeof cm?.dispatch !== "function") {
@@ -44,14 +44,20 @@ function changeEditor({ editor }, text) {
   const Tr = hostTransaction(cm);
   cm.dispatch({
     changes: changes.length === 1 ? changes[0] : changes, filter: false, userEvent: "set",
-    ...(Tr?.addToHistory?.of ? { annotations: [Tr.addToHistory.of(false)] } : {}),
+    ...(Tr?.addToHistory?.of ? { annotations: [Tr.addToHistory.of(addToHistory)] } : {}),
   });
 }
 
 function showText(view, text) {
-  if (plain(view.getViewData()) === text) return true;
-  if (isComposing(view)) return false;
-  if (inSource(view) && typeof view.editor?.getValue === "function") { try { changeEditor(view, text); } catch {} }
+  const { editor } = view, shown = plain(view.getViewData());
+  if (isComposing(view)) return shown === text;
+  if (typeof editor?.getValue === "function") {
+    try {
+      if (isUnsaved(view, shown)) changeEditor(editor, shown, true);
+      changeEditor(editor, text, false);
+    } catch {}
+  }
+  if (shown === text) return true;
   view.data = text;
   try { view.setViewData(text, false); } catch {}
   if (plain(view.getViewData()) === text) return true;

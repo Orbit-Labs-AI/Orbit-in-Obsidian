@@ -69,7 +69,7 @@ for (const [early, order] of ORDERS) {
     assert.deepEqual(at.view.undoSteps, [NEW], "only the member's own typing can be undone");
   });
 
-  test(`Reading view takes in a pull before switching to editing, both alone and with another pane open (${order})`, async t => {
+  test(`Reading view takes in a pull before switching to editing, both alone and with another pane open, and nothing of it can be undone afterwards (${order})`, async t => {
     const at = await scene(t, { early, mode: "preview" }), behind = await at.host.show(PAGE, "source");
     const single = await at.host.show(OTHER, "preview"), other = "另一篇，团队已更新。\n";
     at.plugin.app.workspace.activeLeaf = { view: at.view };
@@ -84,6 +84,7 @@ for (const [early, order] of ORDERS) {
     assert.equal(single.getViewData(), other);
     assert.equal(at.team(), NEW);
     assert.equal(at.team(OTHER), other);
+    assert.deepEqual([at.view, single, behind].map(view => view.undoSteps), [[], [], []]);
   });
 
   test(`a pull whose check of the settings fails leaves no open note on its earlier text (${order})`, async t => {
