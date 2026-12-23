@@ -17,6 +17,11 @@ const holdsRel = r => Boolean(r?.source?.personal || r?.source?.kind === "db" ||
 const hasSourceNote = r => Boolean(r?.source?.path?.endsWith?.(".md") || r?.values?.note?.endsWith?.(".md"));
 const rank = r => (Number.isFinite(r?.values?.rank) ? r.values.rank : 0);
 const tCase = v => (v === "in-progress" ? "In progress" : v === "in-review" ? "In review" : v ? v[0].toUpperCase() + v.slice(1) : "None");
+const FIELD_NAMES = {
+  due: "Due date", parentId: "Parent task", blockedBy: "Blocked by", related: "Related tasks", links: "Related documents", note: "Note",
+  revisitAt: "Revisit date", chosenId: "Chosen", tasks: "Linked tasks", notes: "Linked notes",
+};
+const fieldName = f => t(FIELD_NAMES[f] || tCase(f));
 const fr = v => String(v ?? "").replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\b[0-9a-f]{40,64}\b/gi, t("Reference"));
 const plainTitle = r => (fr(r?.values?.title) || t("Untitled task")).replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (_m, a, b) => b
   || a).replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|~~|==|`/g, "").trim();
@@ -196,8 +201,7 @@ const nextRank = ts => between({ values: { rank: Math.max(0, ...ts.map(rank)) } 
 const firstRank = ts => between(null, { values: { rank: Math.min(0, ...ts.map(rank)) } });
 const assertUnchanged = (base, cur, fs) => {
   const ch = fs.filter(f => !same(base[f], cur[f]));
-  if (ch.length) throw new Error(t("Changed elsewhere: {fields}. Your inputs are kept. Review the latest values and explicitly reload before saving.",
-    { fields: ch.map(f => t(tCase(f))).join(", ") }));
+  if (ch.length) throw new Error(t("Changed elsewhere: {fields}. Your text is kept. Save again to use it, or take the latest values.", { fields: ch.map(fieldName).join(t(", ")) }));
   };
 const errorText = e => {
   const s = e instanceof Error ? e.message : "The action could not be completed.", m = t(s, e instanceof Error && e.values && typeof e.values === "object" ? e.values : {});
@@ -291,5 +295,5 @@ const tCell = (r, at) => {
 module.exports = {
   VIEW_TYPE, DRAG_TYPE, CLOSED, NO_API, NO_TASK, DEF_TASK, isTodo, holdsRel, hasSourceNote, getRouter, el, inp, sel, btn, tCase, same, fr, qText, srcMd,
     renderMarkdown, hierarchy, matches, rank, compareTasks, collator, between, nextRank, firstRank, assertUnchanged, errorText, day, isOverdue, dueLabel,
-    relIdx, subProg, blockersOf, relTasks, descOf, docLinks, noteName, openSrc, chip, openMenu, selIn, relationRefusal, pickerReasons, modRel,
+    relIdx, subProg, blockersOf, relTasks, descOf, docLinks, noteName, fieldName, openSrc, chip, openMenu, selIn, relationRefusal, pickerReasons, modRel,
     plainTitle, reconcile, mkList, mkRow, ico, tCell };

@@ -7,7 +7,10 @@ const { dateField } = require("../../../../orbit-core/ui/date-picker");
 const { pickTasks, pickNotes, taskItem, statusChip, tokenField, frequencyField, PRIORITY_TONES
 } = require("../../../../orbit-core/ui/pickers");
 const { reviewsApi, reviewSteps, stateChip, REVIEW_STATES } = require("../../../../orbit-core/ui/trajectory");
+const { composingKey } = require("../../../../orbit-core/ui/composition");
+const { offerDraft } = require("../../../../orbit-core/collab/closed-draft");
 const { STATUSES, newId } = require("../../../core/constants");
+const { PaneForm } = require("./pane-form");
 const u = require("./ui");
 
 const PRIOS = ["none", "urgent", "high", "medium", "low"].map(p => [p, u.tCase(p)]);
@@ -15,6 +18,47 @@ const CTONE = { open: "accent", settled: "green", archived: "gray" };
 const RGRPS = [["pending", "eye", "accent"], ["revised", "file-check-2", "blue"], ["changes-requested", "pencil-line", "orange"], ["approved", "circle-check", "green"]];
 const fld = (g, l, fn) => { const f = u.el(g, "label", "orbit-ui-field"); u.el(f, "span", "orbit-ui-field-label", l); return fn(f); };
 const sFld = (g, l, opts, val, dis = false) => fld(g, l, f => Object.assign(u.sel(f, opts, val), { disabled: dis }));
+const NEW_CHOICE = { title: "", context: "", options: [], chosenId: "", rationale: "", priority: "none", revisitAt: "", links: { tasks: [], notes: [] } };
+const put = (control, value) => { if (control && !u.same(control.value, value)) control.value = value; };
+const allFields = entry => [...new Set([...Object.keys(entry.before || {}), ...Object.keys(entry.after || {})])];
+const changedText = keys => t("{fields} changed", { fields: keys.map(u.fieldName).join(t(", ")) });
+const taskFields = (v, inNote) => ({
+  title: v.title || "", status: v.archived && !inNote ? "archived" : v.status || "todo",
+  ...(inNote ? {} : { priority: v.priority || "none", due: v.due || "", labels: [...(v.labels || [])], project: v.project || "", cycle: v.cycle || "", description: v.description || "" }),
+});
+const taskPatch = ({ status, ...rest }, inNote) => ({
+  ...rest, ...(status === undefined ? {} : status === "archived" ? { archived: true } : { status, ...(inNote ? {} : { archived: false }) }),
+});
+const choiceFields = c => ({
+  title: c.title || "", priority: c.priority || "none", revisitAt: c.revisitAt || "", context: c.context || "", options: [...(c.options || [])],
+  rationale: c.rationale || "", tasks: [...(c.links?.tasks || [])], notes: [...(c.links?.notes || [])],
+});
+const choicePatch = ({ tasks, notes, ...rest }) => ({ ...rest, ...(tasks || notes ? { links: { ...(tasks ? { tasks } : {}), ...(notes ? { notes } : {}) } } : {}) });
+
+async function writeLatest(write) {
+  for (let attempt = 1; ; attempt++) {
+    try { return await write(); }
+    catch (error) { if (error?.code !== "CONFLICT" || attempt === 3) throw error; }
+  }
+}
+
+function taskEvent(entry) {
+  if (entry.event === "created") return t("Created the task");
+  if (entry.event === "removed") return t("Removed the task");
+  return changedText(allFields(entry).filter(key => key !== "path"));
+}
+
+function choiceEvent(entry, options) {
+  const summary = String(entry.summary || ""), [, action, detail] = /^(settled|note-moved):(.*)$/.exec(summary) || [];
+  if (entry.type === "created") return t("Created the choice");
+  if (entry.type === "deleted") return t("Deleted");
+  if (entry.type === "restored") return t("Restored");
+  if (action === "settled") return t("Picked “{name}”", { name: options.find(o => o.id === detail)?.label || t("Option removed") });
+  if (action === "note-moved") return t("Its note moved to {path}", { path: detail });
+  if (summary === "archived") return t("Archived");
+  if (summary === "unarchived") return t("Unarchived");
+  return changedText(summary.split(", ").filter(key => key !== "id" && key !== "status"));
+}
 
 function histSec(w, lbl, rows) {
   const d = u.el(w, "details", "ob-sec"), bx = (u.el(d, "summary", "ob-sub", lbl), u.el(d, "div", "ob-act"));
@@ -39,17 +83,20 @@ function mdBox(app, p, val, ph, sp, own, dis = false) {
   const w = u.el(p, "div", "ob-md"), bar = u.el(w, "div", "ob-md-bar");
   const ta = Object.assign(u.el(w, "textarea", "ob-md-in"), { value: val, rows: 4, placeholder: t(ph), disabled: dis });
   const pv = Object.assign(u.el(w, "div", "ob-md-pv"), { hidden: true });
+  const preview = () => { pv.replaceChildren(); u.renderMarkdown(app, pv, ta.value, sp, own); };
   kit.segmented(bar, {
     label: t("Preview"), value: "write", options: [{ id: "write", label: t("Write") }, { id: "preview", label: t("Preview") }],
     onChange: m => {
       ta.hidden = m === "preview";
       pv.hidden = !ta.hidden;
-      if (ta.hidden) {
-        pv.replaceChildren();
-        u.renderMarkdown(app, pv, ta.value, sp, own);
-      } },
+      if (ta.hidden) preview();
+    },
   });
-  return () => ta.value;
+  return {
+    el: ta,
+    get value() { return ta.value; },
+    set value(next) { ta.value = next; if (!pv.hidden) preview(); },
+  };
 }
 
 function relBlock(p, title, items, { onAdd, onOpen, onRemove, check, w = true } = {}) {
@@ -90,21 +137,81 @@ const detailPane = {
     }, { placement: "bottom-end", width: 280 });
   },
 
-  openDet(tab, kind, id = null, d = {}) {
+  openDet(tab, detail) {
+    const shown = this.detail, again = !detail.draft && detail.id && shown?.kind === detail.kind && shown.id === detail.id;
     if (this.mode !== tab) this.selectTab(tab);
-    this.detail = {
-      kind, id, d };
-      this.renderDetail(true);
-      this.renderData(true);
-      },
-  openTaskPane(id = null, d = {}) { this.openDet("tasks", "task", id, d); },
-  openChoicePane(id = null, d = {}) { this.openDet("choices", "choice", id, d); },
+    if (!again) { this.leaveDetail(); this.detail = detail; }
+    this.renderDetail(true);
+    this.renderData(true);
+  },
+  openTaskPane(id = null, d = {}, draft = null) { this.openDet("tasks", { kind: "task", id, d, draft }); },
+  openChoicePane(id = null, d = {}, draft = null) { this.openDet("choices", { kind: "choice", id, d, draft }); },
+  leaveDetail() {
+    const draft = this.moved ? null : this.form?.draft();
+    if (draft) this.offerUnsaved({ ...this.detail, draft });
+    this.form = null;
+  },
+  offerUnsaved(detail) {
+    const { plugin } = this;
+    offerDraft(this.contentEl, { owner: plugin, authors: ["me"], actor: () => "me", run: undo => plugin.run("Undo", undo), reopen: () => plugin.openUnsaved(detail) });
+  },
   closeDetail() {
     if (!this.detail) return;
+    this.leaveDetail();
     this.detail = null; this.detailSig = "";
     if (this.detailOwner) { this.removeChild(this.detailOwner); this.detailOwner = null; }
     if (this.detailEl) { this.detailEl.replaceChildren(); this.detailEl.hidden = true; }
     this.renderData(true);
+  },
+  dropDetail() { this.form = null; this.closeDetail(); },
+  async savePane(form, fieldsOf, write) {
+    const { detail } = this;
+    let saved = null;
+    try {
+      const later = await form.save(async sent => {
+        if (!sent.title) throw new Error("Enter a title.");
+        saved = await writeLatest(() => write(sent));
+        return saved.id === detail.id ? fieldsOf(saved) : null;
+      });
+      if (this.form !== form) return;
+      form.latestBox?.remove();
+      if (saved.id !== detail.id) {
+        const keys = Object.keys(later), stored = fieldsOf(saved);
+        this.form = null;
+        this.detail = { kind: detail.kind, id: saved.id, d: {}, draft: keys.length ? { values: later, base: Object.fromEntries(keys.map(key => [key, stored[key]])) } : null };
+      }
+      this.showStatus(t("Saved"), "success");
+      this.renderDetail(true);
+      this.renderData(true);
+    } catch (error) {
+      if (this.form !== form) { const draft = form.draft(); if (draft) this.offerUnsaved({ ...detail, draft }); }
+      throw error;
+    }
+  },
+  showLatest(form, fm, keys, latest) {
+    const text = key => {
+      const value = latest[key];
+      if (key === "status" || key === "priority") return t(u.tCase(value));
+      if (key === "options") return value.map(o => o.label).join(t(", "));
+      if (key === "tasks") return value.map(id => u.plainTitle(u.relIdx(this.plugin.snapshot().tasks).byId.get(id))).join(t(", "));
+      return Array.isArray(value) ? value.join(t(", ")) : value;
+    };
+    form.latestBox?.remove();
+    const box = form.latestBox = u.el(fm, "div", "ob-late");
+    fm.prepend(box);
+    u.el(box, "p", "ob-empty", "Latest saved values (your inputs below are not replaced)");
+    for (const key of keys) {
+      const line = u.el(box, "div", "ob-late-v");
+      u.el(line, "strong", "").textContent = u.fieldName(key);
+      u.el(line, "span", "").textContent = text(key) || t("Not set");
+    }
+    u.btn(box, "Replace inputs with latest", () => { box.remove(); form.fill({ ...form.read(), ...Object.fromEntries(keys.map(key => [key, latest[key]])) }); });
+  },
+  keepUnsaved(text) {
+    if (this.form?.sent) return true;
+    if (!this.form?.draft(false)) { this.form = null; return false; }
+    this.showStatus(t(text));
+    return true;
   },
   renderDetail(f = false) {
     if (this.detailEl) {
@@ -118,16 +225,16 @@ const detailPane = {
     this.addChild(this.detailOwner);
     this.detailEl.replaceChildren();
     const w = u.el(this.detailEl, "div", "ob-det-in");
-    w.addEventListener("keydown", e => { if (e.key === "Escape") { e.stopPropagation(); this.closeDetail(); } });
+    w.addEventListener("keydown", e => { if (e.key !== "Escape" || e.defaultPrevented || composingKey(e)) return; e.stopPropagation(); this.closeDetail(); });
     const h = u.el(w, "div", "ob-hd");
     u.el(h, "span", "ob-sub", lbl);
     kit.el(h, "span", "orbit-ui-spacer");
     for (const [ic, l, fn] of [...ex, ["x", "Close", () => this.closeDetail()]]) kit.iconButton(h, { icon: ic, label: t(l), size: "small", onClick: fn });
     if (val === null) return { w };
     const fm = u.el(w, "div", "ob-form");
-    return { w, fm, tIn: Object.assign(u.inp(fm, "text", val), { className: "ob-t-in", placeholder: t(ph), disabled: dis }), g: u.el(fm, "div", "ob-props") };
+    return { fm, rest: u.el(w, "div", "ob-det-rest"), tIn: Object.assign(u.inp(fm, "text", val), { className: "ob-t-in", placeholder: t(ph), disabled: dis }), g: u.el(fm, "div", "ob-props") };
   },
-  act(p, l, fn, v = "quiet") { return u.btn(p, l, () => void this.runTask(l, fn), v); },
+  act(p, l, fn, v = "quiet") { const b = u.btn(p, l, () => void this.runTask(l, fn, b), v); return b; },
   pickLink(w, isT, title, ids, { exclude, max = 20, onApply, onRemove, describe, can = true }) {
     const idx = isT ? u.relIdx(this.plugin.snapshot().tasks) : null;
     relBlock(w, title, ids.map(id => {
@@ -148,63 +255,81 @@ const detailPane = {
     syncSave();
     titleInput?.addEventListener("input", syncSave);
     if (extra) { if (onArch) this.act(a, arc ? "Unarchive" : "Archive", onArch); if (onDel) this.act(a, "Delete", onDel, "danger"); }
+    return syncSave;
   },
 
   renderTaskDetail(force = false) {
-    const snap = this.plugin.snapshot(), { id, d = {} } = this.detail, idx = u.relIdx(snap.tasks), r = id ? idx.byId.get(id) || null : null;
+    const snap = this.plugin.snapshot(), { id, d = {} } = this.detail;
+    if (!snap.available && this.form) return;
+    const idx = u.relIdx(snap.tasks), r = id ? idx.byId.get(id) || null : null;
     const sig = id ? JSON.stringify(["t", id, r?.heads, r?.values, snap.canWrite, (idx.childrenByParent.get(id) || []).map(c => c.values.status)]) : `n:${JSON.stringify(d)}`;
     if (!force && sig === this.detailSig) return;
     this.detailSig = sig;
-    if (id && !r) { kit.empty(this.detShell("Task details", null).w, { icon: "circle-alert", text: t("Task unavailable") }); return; }
-    const td = u.isTodo(r), wr = snap.canWrite, ed = wr && !td, v = r ? r.values : { ...u.DEF_TASK, rank: u.firstRank(snap.tasks), ...d };
+    if (id && !r) {
+      if (!this.keepUnsaved("Task unavailable. Your inputs are kept.")) kit.empty(this.detShell("Task details", null).w, { icon: "circle-alert", text: t("Task unavailable") });
+      return;
+    }
+    const td = u.isTodo(r), wr = snap.canWrite, ed = wr && !td, v = r ? r.values : { ...u.DEF_TASK, ...d }, stored = taskFields(v, td);
+    const shape = JSON.stringify([wr, td, Boolean(v.archived), ed || Boolean(v.cycle), u.hasSourceNote(r)]);
+    if (this.form?.shape === shape) { this.form.follow(stored); if (r) this.drawTaskRest(r, snap); return; }
+    const kept = this.form?.draft() || this.detail.draft;
+    this.detail.draft = null;
     const ex = [...(u.hasSourceNote(r) ? [["file-text", "Open source", () => void this.runTask("Open source", () => u.openSrc(this.plugin, r))]] : []),
       ...(r ? [["link", "Copy link", () => void this.runTask("Copy link", () => this.copyTaskLink(r))]] : [])];
-    const { w, fm, tIn, g } = this.detShell(r ? "Task details" : d.parentId ? "New subtask" : "New task", v.title, "Task title", !wr, ex);
-    const stS = sFld(g, "Status", (td ? ["todo", "done"] : [...STATUSES, "archived"]).map(s => [s, u.tCase(s)]), v.archived && !td ? "archived" : v.status || "todo", !wr);
+    const { fm, rest, tIn, g } = this.detShell(r ? "Task details" : d.parentId ? "New subtask" : "New task", v.title, "Task title", !wr, ex);
+    const stS = sFld(g, "Status", (td ? ["todo", "done"] : [...STATUSES, "archived"]).map(s => [s, u.tCase(s)]), stored.status, !wr);
     const prS = sFld(g, "Priority", PRIOS, v.priority || "none", !ed);
-    let due = v.due || "", lbs = [...(v.labels || [])], cyc = v.cycle || "";
-    fld(g, "Due date", f => dateField(f, { value: due, label: t("Due date"), disabled: !ed, overdue: x => u.isOverdue({ ...v, due: x }), onChange: x => { due = x; } }));
+    const dueF = fld(g, "Due date", f => dateField(f, { value: v.due || "", label: t("Due date"), disabled: !ed, overdue: x => u.isOverdue({ ...v, due: x }) }));
     const pj = fld(g, "Project", f => Object.assign(u.inp(f, "text", v.project || ""), { disabled: !ed }));
-    fld(g, "Labels", f => tokenField(f, { value: lbs, suggestions: () => [...new Set(snap.tasks.flatMap(x => x.values.labels || []))],
-      label: t("Labels"), disabled: !ed, onChange: x => { lbs = x; } }));
-    if (ed || cyc) fld(g, "Cycle", f => frequencyField(f, { value: cyc, label: t("Cycle"), disabled: !ed, onChange: x => { cyc = x; } }));
-    const getDesc = mdBox(this.app, fm, td ? u.srcMd(r) : v.description || "", "Description", r?.source?.path || "", this.detailOwner, !ed);
-    this.formActs(fm, {
-      saveLbl: r ? "Save" : "Create task", dis: !wr, extra: Boolean(r && ed), arc: v.archived, titleInput: tIn,
-      onSave: async () => {
-        const title = tIn.value.trim();
-        if (!title) throw new Error("Enter a title.");
-        const api = await this.plugin.readyProvider(true), arc = stS.value === "archived";
-        const patch = td ? {
-          title, status: stS.value } : {
-            title, description: getDesc(), status: arc ? v.status || "todo" : stS.value, archived: arc, priority: prS.value, due, labels: lbs,
-              project: pj.value.trim(), cycle: cyc };
-        if (!r) { const c = await api.workspace.createTask({ ...v, ...patch }, newId());
-        this.detail = {
-          kind: "task", id: c?.id || null, d: {
-        } };
-        }
-        else { const cur = api.get("task", r.id);
-        if (!cur) throw new Error(u.NO_TASK);
-        await api.workspace.updateTask(r.id, patch, { expectedHeads: cur.heads });
-        }
-        this.showStatus(t("Saved"), "success");
-        this.plugin.notify();
-        this.renderDetail(true);
+    const lbF = fld(g, "Labels", f => tokenField(f, { value: v.labels || [], suggestions: () => [...new Set(this.plugin.snapshot().tasks.flatMap(x => x.values.labels || []))],
+      label: t("Labels"), disabled: !ed }));
+    const cyF = ed || v.cycle ? fld(g, "Cycle", f => frequencyField(f, { value: v.cycle || "", label: t("Cycle"), disabled: !ed })) : null;
+    const desc = mdBox(this.app, fm, td ? u.srcMd(r) : v.description || "", "Description", r?.source?.path || "", this.detailOwner, !ed);
+    const controls = { status: stS, ...(td ? {} : { priority: prS, due: dueF, labels: lbF, cycle: cyF, description: desc }) };
+    let syncSave = () => {};
+    const form = this.form = new PaneForm({
+      shape, stored,
+      read: () => ({ title: tIn.value.trim(), ...(td ? {} : { project: pj.value.trim() }), ...Object.fromEntries(Object.entries(controls).map(([k, c]) => [k, c ? c.value : ""])) }),
+      fill: next => {
+        if (next.title !== tIn.value.trim()) tIn.value = next.title;
+        if (!td && next.project !== pj.value.trim()) pj.value = next.project;
+        for (const [k, c] of Object.entries(controls)) put(c, next[k]);
+        syncSave();
       },
+      accept: () => { for (const c of [lbF, cyF]) c?.acceptDraft(); },
+      showLatest: (keys, latest) => this.showLatest(form, fm, keys, latest),
+    });
+    syncSave = this.formActs(fm, {
+      saveLbl: r ? "Save" : "Create task", dis: !wr, extra: Boolean(r && ed), arc: v.archived, titleInput: tIn,
+      onSave: () => this.savePane(form, x => taskFields(x.values, td), async sent => {
+        const api = await this.plugin.readyProvider(true);
+        if (!r) return api.workspace.createTask({ ...v, rank: u.firstRank(api.list("task")), ...taskPatch(sent, td) }, newId());
+        const cur = api.get("task", r.id);
+        if (!cur) throw new Error(u.NO_TASK);
+        const mine = form.changes(taskFields(cur.values, td));
+        return Object.keys(mine).length ? api.workspace.updateTask(r.id, taskPatch(mine, td), { expectedHeads: cur.heads }) : cur;
+      }),
       onArch: () => this.editTask(r, { archived: !v.archived }, "Change status"),
       onDel: typeof this.plugin.provider()?.workspace?.removeTask === "function" ? async () => {
-        await (await this.plugin.readyProvider(true)).workspace.removeTask(r.id);
-        this.closeDetail();
-        this.plugin.notify();
+        if (await (await this.plugin.readyProvider(true)).workspace.removeTask(r.id) === false) throw new Error("This task lives in its note. Delete it there.");
+        this.dropDetail();
       } : null,
     });
-    if (!r) { tIn.focus(); return; }
+    if (kept) form.restore(kept);
+    this.detailRest = rest;
+    r ? this.drawTaskRest(r, snap) : tIn.focus();
+  },
+  drawTaskRest(r, snap) {
+    const w = this.detailRest, idx = u.relIdx(snap.tasks), td = u.isTodo(r), wr = snap.canWrite, ed = wr && !td;
+    w.replaceChildren();
     relBlock(w, "Subtasks", (idx.childrenByParent.get(r.id) || []).map(c => ({ id: c.id, label: u.plainTitle(c), chip: statusChip(c), checked: c.values.status === "done" })), {
       w: wr, onAdd: wr ? () => this.openEditor(null, { parentId: r.id }) : null, onOpen: tid => this.openTaskPane(tid),
       onRemove: ed ? tid => void this.runTask("Subtasks", () => u.modRel(this.plugin, false, "parent", r.id, tid)) : null,
-      check: it => void this.runTask("Toggle task", async () => { const api = await this.plugin.readyProvider(true), cur = api.get("task",
-        it.id); if (cur) await api.workspace.toggleTask(it.id, cur.heads); }),
+      check: it => void this.runTask("Toggle task", async () => {
+        const api = await this.plugin.readyProvider(true), cur = api.get("task", it.id);
+        if (!cur) throw new Error(u.NO_TASK);
+        await api.workspace.toggleTask(it.id, cur.heads);
+      }).then(done => { if (!done && this.detail?.id === r.id) this.drawTaskRest(r, this.plugin.snapshot()); }),
     });
     for (const [ttl, k, ls, can, rev] of [["Blocked by", "blocks", r.values.blockedBy || [], ed, true], ["Related tasks", "related", u.relTasks(snap,
       r), ed && u.holdsRel(r), false]]) {
@@ -218,9 +343,7 @@ const detailPane = {
     this.pickLink(w, false, "Related documents", docs, { can: ed, exclude: [...docs, r.source?.path].filter(Boolean), max: 20 - docs.length,
       onApply: ps => this.editTask(r, { links: [...docs, ...ps].slice(0, 20) }, "Link document"), onRemove: p => this.editTask(r,
       { links: docs.filter(x => x !== p) }, "Unlink document") });
-    histSec(w, "History", async () => (await (this.plugin.provider()?.workspace?.history?.(r.id, 60) || [])).map(l => ({ at: l.at,
-      text: l.event === "created" ? t("Created the task") : l.event === "removed" ? t("Removed the task") : t("{fields} changed",
-      { fields: Object.keys(l.after || {}).join(", ") || l.event }) })));
+    histSec(w, "History", async () => (await (this.plugin.provider()?.workspace?.history?.(r.id, 60) || [])).map(l => ({ at: l.at, text: taskEvent(l) })));
   },
 
   choiceRows() { try { return this.plugin.provider()?.choices?.list?.() || []; } catch { return []; } },
@@ -239,10 +362,20 @@ const detailPane = {
   renderChoices() {
     const api = this.plugin.provider()?.choices;
     if (!api) return kit.empty(this.board, { icon: "scale", text: t("No choices yet.") });
-    const qf = u.el(this.board, "form", "ob-quick"), qi = Object.assign(u.inp(qf), { placeholder: t("Quick add choice…") });
-    u.btn(qf, "New choice", null, "soft").type = "submit";
-    qf.addEventListener("submit", e => { e.preventDefault(); const title = qi.value.trim(); if (title) void this.runTask("New choice",
-      async () => { const c = await api.create({ title }); qi.value = ""; c?.id ? this.openChoicePane(c.id) : this.renderData(true); }); });
+    if (this.quick?.parentNode !== this.board) {
+      const qf = this.quick = u.el(this.board, "form", "ob-quick"), qi = Object.assign(u.inp(qf), { placeholder: t("Quick add choice…") });
+      const add = u.btn(qf, "New choice", null, "soft");
+      add.type = "submit";
+      qf.addEventListener("submit", e => {
+        e.preventDefault();
+        const title = qi.value.trim();
+        if (title) void this.runTask("New choice", async () => {
+          const c = await this.plugin.provider().choices.create({ title });
+          if (qi.value.trim() === title) qi.value = "";
+          this.openChoicePane(c.id);
+        }, add);
+      });
+    }
     const sc = this.opt("choiceScope", "choices") || "open", q = u.qText(this.state.filters.query), all = this.choiceRows().filter(c => c && !c.deleted);
     const sh = all.filter(c => (sc === "all" || c.status === sc) && (!q || `${c.title} ${c.context} ${c.rationale}`.toLocaleLowerCase().includes(q))), nm = u.collator();
     sh.sort(this.sortFor("choices") === "title" ? (a, b) => nm.compare(a.title || "", b.title || "") : (a, b) => Date.parse(b.updatedAt
@@ -261,80 +394,93 @@ const detailPane = {
   },
 
   renderChoiceDetail(force = false) {
-    const api = this.plugin.provider()?.choices, {
-      id } = this.detail, c = id && api ? api.get?.(id) || this.choiceRows().find(x => x.id === id) || null : null;
+    const api = this.plugin.provider()?.choices, { id } = this.detail, c = id && api ? api.get(id) : null;
+    if (!api && this.form) return;
     const sig = id ? JSON.stringify(["c", id, c]) : "c:n";
     if (!force && sig === this.detailSig) return;
     this.detailSig = sig;
-    if (!api || (id && !c)) return kit.empty(this.detShell(c ? "Choices" : "New choice", null).w, { icon: api ? "circle-alert" : "scale", text: t(api
-      ? "Choice unavailable" : "No choices yet.") });
-    const d = c || {
-      title: "", context: "", options: [], chosenId: "", rationale: "", status: "open", priority: "none", revisitAt: "", links: {
-        tasks: [], notes: [], choices: []
-      } };
-    const { w, fm, tIn, g } = this.detShell(c ? "Choices" : "New choice", d.title, "Title", false), prS = sFld(g, "Priority", PRIOS, d.priority || "none");
-    let rev = d.revisitAt || "", opts = [...(d.options || [])], lTs = [...(d.links?.tasks || [])], lNs = [...(d.links?.notes || [])];
-    fld(g, "Revisit date", f => dateField(f, { value: rev, label: t("Revisit date"), onChange: v => { rev = v; } }));
-    const getCtx = mdBox(this.app, fm, d.context || "", "Context", "", this.detailOwner);
+    if (!api || (id && !c)) {
+      if (!this.keepUnsaved("Choice unavailable. Your inputs are kept.")) kit.empty(this.detShell(c ? "Choices" : "New choice", null).w, {
+        icon: api ? "circle-alert" : "scale", text: t(api ? "Choice unavailable" : "No choices yet.") });
+      return;
+    }
+    const stored = choiceFields(c || NEW_CHOICE), shape = JSON.stringify([Boolean(c), c?.status === "archived"]);
+    if (this.form?.shape === shape) { this.form.follow(stored); if (c) this.drawChoiceRest(c); return; }
+    const kept = this.form?.draft() || this.detail.draft;
+    this.detail.draft = null;
+    const { fm, rest, tIn, g } = this.detShell(c ? "Choices" : "New choice", stored.title, "Title", false), prS = sFld(g, "Priority", PRIOS, stored.priority);
+    let { options, tasks, notes } = stored;
+    const revF = fld(g, "Revisit date", f => dateField(f, { value: stored.revisitAt, label: t("Revisit date") }));
+    const ctx = mdBox(this.app, fm, stored.context, "Context", "", this.detailOwner);
     const os = u.el(fm, "div", "ob-sec"), ol = (u.el(os, "h4", "ob-sub", "Options"), u.el(os, "div", "ob-opts"));
-    const refresh = () => { this.renderDetail(true); this.renderData(true); };
+    const current = () => { const now = this.plugin.provider()?.choices?.get(id); if (!now) throw new Error("This choice is no longer available."); return now; };
+    const write = async extra => {
+      const cur = current(), mine = choicePatch(form.changes(choiceFields(cur))), patch = extra ? extra(cur, mine) : mine;
+      return Object.keys(patch).length ? this.plugin.provider().choices.update(id, patch, { expected: cur }) : cur;
+    };
     const drawOpts = () => {
+      const chosenId = c ? this.plugin.provider()?.choices?.get(id)?.chosenId : "";
       ol.replaceChildren();
-      if (!opts.length) u.el(ol, "p", "ob-empty", "No options yet.");
-      for (const o of opts) {
-        const ch = d.chosenId === o.id, cd = u.el(ol, "div", `ob-opt${ch ? " is-chosen" : ""}`), hd = u.el(cd, "div", "ob-hd");
+      if (!options.length) u.el(ol, "p", "ob-empty", "No options yet.");
+      for (const o of options) {
+        const ch = chosenId === o.id, cd = u.el(ol, "div", `ob-opt${ch ? " is-chosen" : ""}`), hd = u.el(cd, "div", "ob-hd");
         u.el(hd, "strong", "").textContent = o.label; kit.el(hd, "span", "orbit-ui-spacer");
-        if (c) this.act(hd, ch ? "Chosen" : "Pick option", async () => {
-          await api.update(c.id, {
-            title: tIn.value.trim() || c.title,
-            context: getCtx(),
-            options: opts,
-            chosenId: o.id,
-            status: "settled",
-            rationale: rat.value.trim(),
-            priority: prS.value,
-            revisitAt: rev,
-            links: { tasks: lTs, notes: lNs, choices: d.links?.choices || [] },
-            summary: `settled:${o.id}`,
-          });
-          refresh();
-        }, ch ? "primary" : "quiet");
-        kit.iconButton(hd, { icon: "x", label: t("Remove"), size: "small", onClick: () => { opts = opts.filter(x => x.id !== o.id); drawOpts(); } });
+        if (c) this.act(hd, ch ? "Chosen" : "Pick option", () => this.savePane(form, choiceFields, () => write((cur, mine) => {
+          if (cur.chosenId !== chosenId) throw new Error("Another option was picked meanwhile. Look at it, then pick again.");
+          return { ...mine, chosenId: o.id, status: "settled", summary: `settled:${o.id}` };
+        })), ch ? "primary" : "quiet");
+        kit.iconButton(hd, { icon: "x", label: t("Remove"), size: "small", onClick: () => { options = options.filter(x => x.id !== o.id); drawOpts(); } });
         for (const [k, l] of [["pros", "Pros"], ["cons", "Cons"]]) if (o[k]) u.el(cd, "div", "ob-empty").textContent = `${t(l)}: ${o[k]}`;
       }
     };
-    drawOpts();
-    const ar = u.el(os, "div", "ob-opt-add"), [oL, oP, oC] = ["Option label", "Pros", "Cons"].map(p => Object.assign(u.inp(ar), { placeholder: t(p) }));
-    u.btn(ar, "Add option", () => { if (!oL.value.trim()) return; opts.push({ id: newId(), label: oL.value.trim(), pros: oP.value.trim(),
-      cons: oC.value.trim() }); oL.value = oP.value = oC.value = ""; drawOpts(); }, "soft");
-    const rat = fld(fm, "Rationale", f => Object.assign(u.el(f, "textarea", "ob-md-in"), { rows: 2, value: d.rationale || "" }));
+    const ar = u.el(os, "div", "ob-opt-add"), typed = ["Option label", "Pros", "Cons"].map(p => Object.assign(u.inp(ar), { placeholder: t(p) }));
+    const addTyped = () => {
+      const [label, pros, cons] = typed.map(n => n.value.trim());
+      if (!label) return;
+      options = [...options, { id: newId(), label, pros, cons }];
+      for (const n of typed) n.value = "";
+      drawOpts();
+    };
+    u.btn(ar, "Add option", addTyped, "soft");
+    const rat = fld(fm, "Rationale", f => Object.assign(u.el(f, "textarea", "ob-md-in"), { rows: 2, value: stored.rationale }));
     const lb = u.el(fm, "div", ""), drawLinks = () => {
       lb.replaceChildren();
-      this.pickLink(lb, true, "Linked tasks", lTs, { exclude: lTs, onApply: ids => { lTs = [...new Set([...lTs, ...ids])]; drawLinks(); },
-        onRemove: tid => { lTs = lTs.filter(x => x !== tid); drawLinks(); } });
-      this.pickLink(lb, false, "Linked notes", lNs, { exclude: lNs, onApply: ps => { lNs = [...new Set([...lNs, ...ps])]; drawLinks(); },
-        onRemove: p => { lNs = lNs.filter(x => x !== p); drawLinks(); } });
+      this.pickLink(lb, true, "Linked tasks", tasks, { exclude: tasks, onApply: ids => { tasks = [...new Set([...tasks, ...ids])]; drawLinks(); },
+        onRemove: tid => { tasks = tasks.filter(x => x !== tid); drawLinks(); } });
+      this.pickLink(lb, false, "Linked notes", notes, { exclude: notes, onApply: ps => { notes = [...new Set([...notes, ...ps])]; drawLinks(); },
+        onRemove: p => { notes = notes.filter(x => x !== p); drawLinks(); } });
     };
-    drawLinks();
-    this.formActs(fm, {
-      saveLbl: c ? "Save" : "New choice", extra: Boolean(c), arc: c?.status === "archived", titleInput: tIn,
-      onSave: async () => {
-        const title = tIn.value.trim(); if (!title) throw new Error("Enter a title.");
-        const patch = {
-          title, context: getCtx(), options: opts, rationale: rat.value.trim(), priority: prS.value, revisitAt: rev, links: {
-            tasks: lTs, notes: lNs, choices: d.links?.choices || []
-          } };
-        if (!c) { const cr = await api.create(patch);
-        this.detail = {
-          kind: "choice", id: cr?.id || null, d: {
-        } };
-        } else await api.update(c.id, patch);
-        this.showStatus(t("Saved"), "success"); refresh();
+    let syncSave = () => {};
+    const form = this.form = new PaneForm({
+      shape, stored,
+      read: () => ({ title: tIn.value.trim(), priority: prS.value, revisitAt: revF.value, context: ctx.value, options, rationale: rat.value.trim(), tasks, notes }),
+      fill: next => {
+        if (next.title !== tIn.value.trim()) tIn.value = next.title;
+        if (next.rationale !== rat.value.trim()) rat.value = next.rationale;
+        for (const [k, n] of [["priority", prS], ["revisitAt", revF], ["context", ctx]]) put(n, next[k]);
+        ({ options, tasks, notes } = next);
+        drawOpts();
+        drawLinks();
+        syncSave();
       },
-      onArch: async () => { await api.archive(c.id, c.status !== "archived"); refresh(); },
-      onDel: async () => { await api.remove(c.id); this.closeDetail(); },
+      accept: addTyped,
+      showLatest: (keys, latest) => this.showLatest(form, fm, keys, latest),
     });
-    if (c?.history?.length) histSec(w, "Timeline", [...c.history].reverse().map(h => ({ at: h.at, text: h.summary || h.type || "" })));
+    drawOpts();
+    drawLinks();
+    syncSave = this.formActs(fm, {
+      saveLbl: c ? "Save" : "New choice", extra: Boolean(c), arc: c?.status === "archived", titleInput: tIn,
+      onSave: () => this.savePane(form, choiceFields, sent => (c ? write() : api.create(choicePatch(sent)))),
+      onArch: async () => { await api.archive(id, c.status !== "archived"); this.renderDetail(true); this.renderData(true); },
+      onDel: async () => { await api.remove(id); this.dropDetail(); },
+    });
+    if (kept) form.restore(kept);
+    this.detailRest = rest;
+    if (c) this.drawChoiceRest(c);
+  },
+  drawChoiceRest(c) {
+    this.detailRest.replaceChildren();
+    if (c.history?.length) histSec(this.detailRest, "Timeline", [...c.history].reverse().map(h => ({ at: h.at, text: choiceEvent(h, c.options || []) })));
   },
 
   reviewRows() {

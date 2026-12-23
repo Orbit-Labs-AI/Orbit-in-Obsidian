@@ -76,9 +76,13 @@ class OrbitBoardView extends ItemView {
     this.renderData();
   }
   async relabel() {
+    const kept = this.detail && { ...this.detail, draft: this.form?.draft() || null };
+    this.form = this.detail = null;
     this.onClose();
     this.clearChips = null;
     await this.onOpen();
+    this.setSearch(this.state.filters.query);
+    if (kept) { this.detail = kept; this.renderDetail(true); }
     this.titleEl?.setText?.(this.getDisplayText());
     this.leaf.updateHeader?.();
     }
@@ -121,6 +125,7 @@ class OrbitBoardView extends ItemView {
     this.renderData();
   }
   onClose() {
+    this.leaveDetail();
     clearTimeout(this.statusTimer);
     if (this.wb?.pending.size) void this.wbSave();
     this.wbCleanup?.();
@@ -176,7 +181,7 @@ class OrbitBoardView extends ItemView {
         this.taskList?.dispose();
         this.laneList?.dispose();
         this.taskList = this.laneList = null;
-        this.board.replaceChildren();
+        for (const n of [...this.board.children]) if (m !== "choices" || !snap.available || n !== this.quick) n.remove();
         this.board.className = "ob-cols is-scroll";
         }
       this.frame = fr;
@@ -356,6 +361,11 @@ class OrbitBoardPlugin extends Plugin {
     return v;
   }
   async openChoice(id) { const v = await this.openBoard(); v?.openChoicePane(id || null); return v; }
+  async openUnsaved({ kind, id, d, draft }) {
+    const v = await this.openBoard(), gone = id && !this.provider()?.get(kind, id);
+    if (!v) throw new Error("Board could not be opened.");
+    v[kind === "task" ? "openTaskPane" : "openChoicePane"](gone ? null : id, d, gone ? { values: draft.values, base: {} } : draft);
+  }
   async openNote(p) {
     const f = typeof p === "string" && /\.md$/i.test(p) ? this.app.vault.getAbstractFileByPath(p) : null;
     if (!f || f.extension?.toLowerCase() !== "md") throw new Error("Missing note.");
