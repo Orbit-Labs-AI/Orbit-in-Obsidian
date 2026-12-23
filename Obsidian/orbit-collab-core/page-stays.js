@@ -123,7 +123,8 @@ class PageStays {
     const from = since - since % 1000 - (timed ? slack : 0), endOf = exit => (exit.to && nfc(exit.to.path) === nfc(path) ? exit.by : stepOf(exit));
     const isLater = exit => (exit.by.sha ? Boolean(came) || !(timed || exit.pasted) || endOf(exit).at >= from : exit.by.at > since);
     const isSeen = exit => (came ? exit.by !== came && Boolean(exit.by.sha) && knows(came, exit.by) : Boolean(known) && knows(known, exit.by));
-    return stays.find(stay => !stay.left.some(isSeen) && (isHere(stay) || stay.left.some(isLater))) || null;
+    const distance = stay => (!came || knows(came, stay.came) ? 0 : knows(stay.came, came) ? 1 : 2);
+    return stays.filter(stay => !stay.left.some(isSeen) && (isHere(stay) || stay.left.some(isLater))).sort((a, b) => distance(a) - distance(b) || byArrival(a, b))[0] || null;
   }
   turnsAt(path, record) {
     const stays = [...this.at(path)].sort(byArrival), turns = [];

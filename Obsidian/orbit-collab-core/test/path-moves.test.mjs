@@ -644,6 +644,15 @@ describe("a history that several members wrote at once", () => {
     for (const answer of answers) assert.deepEqual(answer, [null, null, "unknown", [P], 1]);
   });
 
+  it("leads a record to the page that its writer had there, and not to the page that another member wrote there at the same time and renamed", async t => {
+    const [with_, after] = [7, 8].map(n => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`), brings = id => add(`Collaboration/log/events/2026-11/${id}.json`, 50);
+    const history = [base, ...bobs, on([1], commit(5, [brings(after)])), on([5], commit(6, [])), on([6], commit(7, [add(P, 2), brings(with_)])), on([3, 7], commit(8, []))];
+    for (const newestSideFirst of [false, true]) {
+      const { moves } = await opened(t, branchedGit(history, { head: sha(8), newestSideFirst }), [P, OLD]);
+      assert.deepEqual([with_, after].map(event => moves.resolve(P, { since: T0, event })), [P, P], "in one commit with its page, and before its page was committed");
+    }
+  });
+
   it("links a page that two members put back at the same time in the same way, whichever side is read first", async t => {
     const history = [on([], commit(1, [add(P, 1)])), on([1], commit(2, [remove(P, 1)])), on([2], commit(3, [add(P, 1)])), on([2], commit(4, [add(P, 1)], { login: "bob" })), on([4], commit(5, [remove(P, 1)], { login: "bob" })), on([5], commit(6, [add(P, 1)], { login: "bob" })), on([3, 6], commit(7, []))], links = [];
     for (const newestSideFirst of [false, true]) {

@@ -173,3 +173,16 @@ for (const [who, login] of [["its author", "alice"], ["another member", "bob"]])
     assert.deepEqual([device.operations().at(-1), await offered(device, PLAN), await offered(device, LATER)], ["restore:applied", ["comment", "decision"], []]);
   }
 });
+
+test("a comment stays on the page of its writer when a colleague uses the same new name at that time and renames his page", async t => {
+  const history = createBranchedHistory(), THREAD = uuid(2), base = history.add([["A", "Notes/home.md", "home"]]);
+  history.add([["A", PLAN, TEXT]], { number: 50 });
+  const device = await startDevice(t, { "Notes/home.md": "home", [PLAN]: TEXT }, { git: history.git });
+  await device.journal.mutate("comment", THREAD, threadOn(THREAD, PLAN));
+  const mine = history.bring(device, { number: 90 }), his = history.commit([["A", PLAN, OTHER]], { number: 20, parents: [base], login: "bob" });
+  const renamed = history.commit([["R", LATER, OTHER, PLAN]], { number: 21, parents: [his], login: "bob" });
+  device.put(LATER, OTHER);
+  history.add([], { number: 99, parents: [mine, renamed] });
+  await settle(device);
+  assert.deepEqual([await offered(device, PLAN), await offered(device, LATER)], [["comment"], []]);
+});
