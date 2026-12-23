@@ -1,95 +1,131 @@
 # Orbit in Obsidian Personal: design
 
-What Orbit in Obsidian Personal is from 0.0.2 on, and the rules its code follows. The user guide is the [README](../README.md); [development.md](./development.md) covers building, checking and releasing.
+English | [简体中文](design.zh-CN.md)
+
+This is the contract of Orbit in Obsidian Personal: the rules of the product, the files it writes, and the rules its code follows. The [README](../README.md) is the guide for the person who uses it. The [development guide](development.md) covers building, checking and releasing.
 
 ## One person
 
-Orbit in Obsidian Personal serves one person in their own vault. Every task, every review and every notification is theirs, so the product has no notion of other people:
+Orbit in Obsidian Personal serves one person in their own vault. Every task, choice, review and notice is theirs, so the product has no notion of other people:
 
-- **No people.** No account, login, member, author, assignee, owner, creator, editor, reviewer list, permission, admin or maintainer: not in the interface, not in a file the plugins write, not in a request an agent sends.
-- **No `@`.** An `@name` in a note is plain text. Nothing parses, highlights, completes or stores mentions.
-- **No team features.** No decisions or votes, no discussion threads of a team, no posts, no team settings, no device readiness, no folder owners, no member folders, no releases, no sync engine. Comments on the person's own notes (see [Comments](#comments)) are the one exception, from 0.1.0; Git is only read, by the history page.
-- **No team wording.** No interface text, generated file or command says team, collaboration, member, assignee, owner, author, mention, permission, decision or vote (Chinese: 团队, 协作, 成员, 负责人, 所有者, 作者, 提及, 权限, 决策, 投票, 讨论, 分配, 与我相关). The one exception is the word comment (评论), which the comments on the person's own notes need (from 0.1.0); 讨论 stays banned.
+- **No people.** No account, login, member, author, assignee, owner, permission or administrator: not in the interface, not in a file, not in a request of an agent.
+- **No `@`.** An `@name` in a note is plain text. Nothing highlights, completes or stores mentions.
+- **No team features.** No votes, no discussions, no posts, no shared settings, no member folders and no sync engine. Git is only read.
+- **No team wording.** No text of the interface says team, collaboration, member, assignee, owner, author, mention, permission, decision, vote, maintainer or admin (Chinese: 团队, 协作, 成员, 负责人, 所有者, 作者, 提及, 权限, 决策, 投票, 讨论, 分配, 与我相关, 维护者, 管理员). Comment (评论) is allowed. The build checks this.
 
-The code keeps no identity, with one exception: comment records name their writer as the Team's records do, with the fixed placeholder `me` for the person (the same in every vault; it names nobody and is never shown), so one read model serves both editions and records can move to a team vault later.
+No code keeps an identity, with one exception. A comment record names its writer as the records of the Team edition do, with the placeholder `me` for the person. The placeholder is the same in every vault, names nobody and is never shown. So one reader serves both editions.
 
 ## Plugins
 
-| ID | Name | Tier | Holds |
+| ID | Name | Installed | Holds |
 | --- | --- | --- | --- |
-| `orbit-personal` | Orbit in Obsidian Personal | Offline core | The record service: the store, structured Task DB, Choice Log, document lifecycle & attachment registry, vault scan, reminders, reviews, comments, shared router, settings, agent bridge, text width slider, note history and getting started guide |
-| `orbit-board` | Orbit Board | Offline core | Tasks (list, table, board, whiteboard) with inline detail pane, Choices tab, Reviews tab and Comments tab |
-| `orbit-notify` | Orbit Notify | Offline core | To-dos, Choice Log revisits, notices from agents, comments, extensible `registerProvider` sections, system banners, the activity view with async change log and local statistics |
-| `orbit-split-explorer` | Orbit Split View | Offline core | The file explorer in a Human and an Agent section |
-| `orbit-diagrams` | Orbit Diagrams | Offline core | Offline Mermaid and Pele diagram renderer (zero UI Kit CSS) |
-| `orbit-pdf` | Orbit PDF | Offline core | Standalone PDF export: hidden print window, preview dialog, Obsidian export replacement (works without `orbit-personal`) |
-| `orbit-projects` | Orbit Projects | Optional (`--with-network`) | Personal repository workspace (`Orbit/projects.json`), GitHub Issue/PR status & inline diffs, sanitized publications (`Orbit/data/publications/`), Notify provider |
-| `orbit-tweet-card` | Orbit Cards | Optional (`--with-network`) | Cached X/Twitter and web link cards with private/Fake-IP refusal (zero UI Kit CSS) |
+| `orbit-personal` | Orbit in Obsidian Personal | always | The record service: store, tasks, choices, archive and attachments, properties of notes, reminders, reviews, comments, history of a note, settings, requests of agents, text width, guide |
+| `orbit-board` | Orbit Board | always | Tasks as list, table, board and whiteboard, with the details beside them; the tabs for choices, reviews and comments |
+| `orbit-notify` | Orbit Notify | always | To-dos, notices and comments of agents, system banners, rows of other plugins, the change log and the statistics |
+| `orbit-split-explorer` | Orbit Split View | always | The file explorer with a Human and an Agent section |
+| `orbit-diagrams` | Orbit Diagrams | always | Mermaid diagrams, heatmaps and folder maps |
+| `orbit-pdf` | Orbit PDF | always | The PDF export; works without `orbit-personal` |
+| `orbit-projects` | Orbit Projects | `--with-network` | Folders connected to GitHub repositories; publishing a note as an issue |
+| `orbit-tweet-card` | Orbit Cards | `--with-network` | Links shown as cards |
 
-Board, Notify, Split View and Projects reach the record service as `app.plugins.plugins["orbit-personal"]?.api` on every use and share the cross-plugin router on `app[Symbol.for("orbit.shared.v1")].router`. Orbit PDF runs standalone even without `orbit-personal` enabled, falling back to Obsidian's UI language and reading its own bundled kit. Orbit Diagrams and Orbit Cards carry zero UI Kit stylesheet rules.
+Other plugins reach the record service as `app.plugins.plugins["orbit-personal"]?.api`, on every use, and check `version === 1`. Its parts are `workspace` (tasks), `choices`, `reviews`, `lifecycle`, `comments`, `properties` (their order), `router` and `request`.
 
-The record service's state is `api.status()`: `{ state, message }` with `state` one of `starting`, `ready`, `failed` (the start stopped; `message` says why, and a refresh tries again) or `stopped` (the plugin was turned off). `api.ready()` stays true only for `ready`. `orbit-personal:changed` fires as soon as the first scan is in, before the reminder state of the person's devices has loaded. `api.settle()` runs a scan that is due at once (a vault event is followed by a scan 900 ms later) and otherwise reads nothing; Board calls it before an action. `api.refresh()` reads the vault again and serves an explicit refresh only.
+- `api.status()` gives `{ state, message }`. `state` is `starting`, `ready`, `failed` (the start stopped, `message` says why, and a refresh tries again) or `stopped` (the plugin was turned off). `api.ready()` is true only for `ready`.
+- `api.settle()` runs what is due at once: the reading of changed task files and the scan of changed notes. Without a change it reads nothing. Board calls it before an action. `api.refresh()` reads the stored tasks and the vault again and serves an explicit refresh.
+- A change of a note is followed by a scan after 250 ms, a change of a task file by a new reading after 80 ms.
+- `orbit-personal:changed` fires when the state or the problems change, `orbit-workspace:changed` for tasks, `orbit-choices:changed`, `orbit-reviews:changed`, `orbit-personal:comments` and `orbit-lifecycle:changed` for the others.
+
+The router, `app[Symbol.for("orbit.shared.v1")].router`, opens places across plugins. `orbit-personal` registers `changes.open`; Board registers `board.openTask`, `board.openChoice` and `board.openSection`. Orbit Projects registers no route; other plugins use its `api`.
 
 ## Storage
 
-Everything Orbit keeps in the vault is in one folder at the vault root, `Orbit/`. What a person opens is at its top; what only the plugins read is in `Orbit/data/`.
+Everything that Orbit keeps in the vault is in one folder at its top, `Orbit/`, except the rules of Split View. What a person opens is at the top of the folder; what only the plugins read is in `Orbit/data/`.
 
-```text
-Orbit/
-  store.json                         marker: {"schema": 1, "store": "orbit-personal", "layout": 1}
-  README.md                          one page: what this folder holds
-  任务.md                             the task list (edit tasks in Board)
-  已完成任务 <YYYY> Q<n>.md            closed tasks of a quarter, rolled out of the task list
-  画布/                               canvases exported from Board (created on first export)
-  data/
-    scope.json                       the folders that are read for checkboxes, when the person changed the default
-    history/<YYYY-MM>/<device>.jsonl task changes, one JSON line each, appended by that device
-    explorer/<YYYY-MM>/<device>.jsonl Split View's change history, appended by that device
-    state/<name>--<device>.json      what follows the person to their other devices: reminder receipts, read marks,
-                                     snoozes, the last visit of the activity view
-    state/whiteboard--<device>.jsonl whiteboard positions
-    comments/<YYYY-MM>/<event>.json  comments: one file per comment, reply or change, written once
-```
+### Places
 
-- A device writes only files that carry its own device ID, so two devices of the person never write the same file and a sync tool has nothing to merge. Readers combine the devices' files; the newest value wins.
-- The task list is found by its property `orbit_kind: tasks`, not by its path: the person may move or rename it. A new one is created at `Orbit/任务.md`.
-- Device-local data never enters the vault: diagnostics (`<config>/plugins/orbit-personal/diagnostics/<YYYY-MM>.jsonl`), scan and index caches (the plugin folders), Notify's change log (`<config>/plugins/orbit-notify/activity/<device>/`), Notify's statistics (`<config>/plugins/orbit-notify/activity/<device>/stats/<YYYY-MM>.json`, one file per month, and `stats/backfill.json`, which notes the first run) and Notify's delivery state (`<config>/plugins/orbit-notify/delivery/<device>.json`: which banners were sent, and the notices from agents). A plugin's `data.json` holds only what the person sets, because a sync tool may carry it to other devices.
-- Notify's change log holds no text: paths, task IDs, times and kinds of change. Its `snapshot.json` keeps each watched file's modification time and size, and for a note whose words the statistics counted the number of its words (`[mtime, size, words]`). The statistics hold counts per day (note changes by source, pages created and deleted, attachments added, tasks created and completed, review steps, note changes by hour; per page the words added and removed by source) and the day's keywords (at most 400 words, each with the number of pages it was written on that day, whether a page's name holds it and short keys of those pages, hashes of their paths, at most 12), never lines or sentences; `stats/backfill.json` notes the first run and the last entry of the change log that was counted. Line fingerprints (hashes) and the lines of the notes open in an editor and of the 64 notes changed or opened last stay in memory for the session and are never written. A device keeps the current month of statistics and the 13 months before it, counted from the newest month it holds: a clock more than a month past that month removes nothing. Statistics files of a later version are neither read nor written, and a later `backfill.json` stops the counting. Files of version 1, whose keywords counted how often a word was written, are read without their keywords.
-- A device removes its own history files after 24 months (task history and Split View's history).
-- Nothing else is created: no README per folder, no catalog, no empty folders for features that are not used.
-- One file lies outside `Orbit/` by design: `.split-explorer` at the vault root, the person's rules for the Agent section. Split View writes it only when the person saves the split, and it is meant to be the same on every device, so the last save wins. Without the record service Split View also keeps its history in `.split-explorer-history/` at the vault root; it moves into `Orbit/data/explorer/` once the store exists.
-- Paths go through `core/store-layout.js` (`place(key)`, `inStore(path)`). No other module spells a store path.
+Paths come from `place(key)` in `core/store-layout.js`. No other module spells one.
 
-### Places (`core/store-layout.js`)
+| Key | Path | Holds |
+| --- | --- | --- |
+| `root` | `Orbit` | – |
+| `marker` | `Orbit/store.json` | `{"schema": 1, "store": "orbit-personal", "layout": 1, "migratedSchema": 2}` |
+| `readme` | `Orbit/README.md` | One page that says what the folder holds |
+| `tasks` | `Orbit/任务.md` | The task list of 0.0.2 to 0.0.8, read once |
+| `projects` | `Orbit/projects.json` | `{schema: 1, projects}`: the folders connected to GitHub |
+| `canvases` | `Orbit/画布` | Canvases exported from Board |
+| `data` | `Orbit/data` | – |
+| `scope` | `Orbit/data/scope.json` | `{schema: 1, watchedFolders, excludedFolders}`, once the person changed it |
+| `docMeta` | `Orbit/data/doc-meta.json` | Reserved; no code writes it |
+| `attachments` | `Orbit/data/attachments.json` | `{schema: 1, updatedAt, assets}`: the attachments and the notes that use them |
+| `tasksDb` | `Orbit/data/tasks` | `<YYYY-MM>/local--<device>.jsonl`: the tasks |
+| `choices` | `Orbit/data/choices` | `<uuid>.json`: one file for each choice |
+| `publications` | `Orbit/data/publications` | `<uuid>.json`: which note belongs to which issue |
+| `history` | `Orbit/data/history` | `<YYYY-MM>/<device>.jsonl`: what changed in the tasks |
+| `explorer` | `Orbit/data/explorer` | `<YYYY-MM>/<device>.jsonl`: the history of Split View |
+| `state` | `Orbit/data/state` | `<name>--<device>.json`: what follows the person to other devices |
+| `comments` | `Orbit/data/comments` | `<YYYY-MM>/<event>.json`: one file for each comment and change |
 
-| Key | Path |
-| --- | --- |
-| `root` | `Orbit` |
-| `marker` | `Orbit/store.json` |
-| `readme` | `Orbit/README.md` |
-| `tasks` | `Orbit/任务.md` (legacy task list path, migrated once into `tasksDb`) |
-| `projects` | `Orbit/projects.json` (optional Orbit Projects workspace config) |
-| `canvases` | `Orbit/画布` |
-| `data` | `Orbit/data` |
-| `scope` | `Orbit/data/scope.json` |
-| `docMeta` | `Orbit/data/doc-meta.json` |
-| `attachments` | `Orbit/data/attachments.json` |
-| `tasksDb` | `Orbit/data/tasks` (`<YYYY-MM>/local--<device>.jsonl`) |
-| `choices` | `Orbit/data/choices` (`<uuid>.json`) |
-| `publications` | `Orbit/data/publications` (`<uuid>.json`) |
-| `history` | `Orbit/data/history` |
-| `explorer` | `Orbit/data/explorer` |
-| `state` | `Orbit/data/state` |
-| `comments` | `Orbit/data/comments` |
+The names in `state/` are `personal` (which reminders were shown and acknowledged), `notify` (read marks, archived and put-off to-dos, the last visit of My activity), `lifecycle-ops` (what this device archived and deleted) and `whiteboard` (positions, a `.jsonl` file).
+
+### Rules for files
+
+- **One writer.** Tasks, task history, Split View's history and state files carry the ID of the device that writes them, and a comment change is a new file. So two devices never write the same file. Readers join the files of all devices.
+- **Files that every device may write** are the choices, `scope.json`, `projects.json`, the publications and `attachments.json`. A choice and `projects.json` are read again before each change and replaced in one step.
+- **A file that cannot be read** never counts as empty and is never written over. What was known stays, and Orbit reads the file again by itself: tasks, notes, comments and settings after 2, 10 and 60 seconds and then every minute. The status bar names what is wrong with tasks, notes, choices, the scan scope and settings. A file of archive records or statistics that holds no JSON is kept under a name with `unreadable`.
+- **Settings.** A plugin's `data.json` holds only what the person sets, because a sync tool may carry it to other devices. If it cannot be read, the settings in use stay, and a copy is kept as `data.unreadable-<hash>.json` before anything replaces it.
+- **Task history and Split View's history** keep 24 months, counted from the newest month. A device removes only its own files.
+- **Nothing else is created**: no empty folders for features that are not used.
+
+### Outside the store
+
+- `.split-explorer` at the top of the vault holds the person's rules for the Agent section. It is meant to be the same on every device, so the last save wins. Without the record service, Split View keeps its history in `.split-explorer-history/` and moves it into `Orbit/data/explorer/` once the store exists.
+- What belongs to one device never enters the vault's notes or the store:
+
+  | Where, below `<config>/plugins/` | What |
+  | --- | --- |
+  | `orbit-personal/diagnostics/<YYYY-MM>.jsonl` | Diagnostic records, three months |
+  | `orbit-personal/properties/last-run.json` | The way back of the last change of properties |
+  | `orbit-notify/activity/<device>/` | `log.jsonl`, `snapshot.json` and `stats/days.json` |
+  | `orbit-notify/delivery/<device>.json` | The notices of agents, and which banners were sent |
+  | `orbit-split-explorer/pending-drop-<device>.jsonl` | A move under way, for the case that Obsidian quits |
+  | `orbit-tweet-card/cache.json` | Saved cards |
+  | `orbit-projects/snapshots/` | The last lists read from GitHub |
+
+- Obsidian's local storage holds the ID of the device, view choices, the width of the text, unsent comments, the last look at a note's history, and what Orbit Projects sent to GitHub but has not recorded yet.
+- While it runs, the installer keeps the originals and a journal in `<config>/.orbit-personal-install-<random>/`. The folder is removed at the end. It stays only when something could not be put back.
 
 ## Tasks
 
-- A task is a block of the task list: an `<!-- orbit-task:{json} -->` line, a checkbox line `- [ ] title ^orbit-<id>`, a meta line and a content region, inside `<!-- orbit-tasks:begin -->` … `<!-- orbit-tasks:end -->`, under one of six status sections.
-- Task fields: `id`, `title`, `status` (`backlog`, `todo`, `in-progress`, `in-review`, `done`, `canceled`), `priority`, `due`, `labels`, `project`, `cycle`, `parentId`, `related`, `blockedBy`, `links`, `note`, `rank`, `archived`, `createdAt`, `updatedAt`, `version`. Nothing about people.
-- The task list's properties: `orbit_kind: tasks`; a quarter page adds `orbit_period: <YYYY>-Q<n>`.
-- Every checkbox (`- [ ]`) of a note in the scan scope is listed as well. Its text is read as it is; `@name` and `#tag` mean nothing. Board can tick it and rename it; a checkbox whose line is longer than a title (300 characters) is renamed only in its note, so no text is cut.
-- Board shows the task list by default; a switch adds the notes' checkboxes. There is no "related to me".
-- The task list and its quarter pages are always read. Of the other notes in the scan scope a scan reads at most 5,000 (`maxFiles` of the scope): over that, only the notes whose metadata in Obsidian's index shows a checkbox (or is not known yet), and of those the 5,000 changed last. The index lists at most 10,000 items; the checkboxes of further notes are left out. Either limit is the status issue `scope-size`, never an error that stops the start.
+- **A task is a series of lines** in `Orbit/data/tasks/<YYYY-MM>/local--<device>.jsonl`. A line is `{schema: 1, op, id, at, rev, values, source}`, and `op` is `create`, `update`, `delete` or `migrate`. An `update` names its `changed` fields and also holds all values, so that 0.0.11 can read it.
+- **Folding.** All lines of all devices are sorted by time. An `update` applies only its `changed` fields, so changes of different fields on two devices both stay. Each new line is stamped after the last known line of its task, so a slow clock cannot make a change void. A line that cannot be read is skipped and counted in the diagnostics; the rest of the file loads.
+- **Fields**: `title`, `description`, `status`, `priority`, `due`, `labels`, `project`, `cycle`, `parentId`, `related`, `blockedBy`, `links`, `note`, `rank`, `archived`, `createdAt`, `updatedAt`. States: `backlog`, `todo`, `in-progress`, `in-review`, `done`, `canceled`. Priorities: `none`, `low`, `medium`, `high`, `urgent`. Any other field in a request is refused. A title has 1 to 300 characters on one line; a longer one is refused, not cut.
+- **Relations.** A new parent, prerequisite or related task is checked against the graph of tasks (`core/task-graph.js`), and a loop is refused. Relations that exist already stay, also when the other task was deleted.
+- **`heads`** identify the state of a task that somebody saw. A change with other `expectedHeads` fails with `CONFLICT`.
+- **Links follow.** When a note or folder is renamed in Obsidian, `note` and `links` of the tasks follow.
+- **History.** Each change adds a line to `Orbit/data/history/`: `created`, `changed` or `removed`, with the fields before and after. A description over 240 characters is recorded as its hash.
+- **The details in Board** follow changes from elsewhere, save only the fields that were edited, and offer Undo for unsaved text for ten seconds. If the same field changed elsewhere, the first Save shows the newer value and the second keeps the person's.
+
+### Checkboxes of notes
+
+- A checkbox (`- [ ]`) of a note is listed as a record of the kind `todo`. It has a title and one of three states: open, done (`x`) or canceled (`-`). `@name` and `#tag` in it are plain text.
+- Checkboxes in code, formulas and hidden text are not listed; those in quotes and callouts are.
+- Ticking and renaming change only the line and keep its block ID. Orbit adds no block ID. Both go through the open editor, so unsaved typing stays. Of two checkboxes that read the same, the right one is changed, or the change is refused.
+- A checkbox with more than 300 characters is ticked but not renamed. A repeating checkbox (`🔁`) is ticked through the Tasks plugin; without it, the tick is refused.
+
+### What is scanned
+
+- A scan covers the notes in the scan scope: every note by default, without excluded folders, hidden folders, archive folders, `Orbit/` and the files excluded in Obsidian.
+- Every note that Obsidian's index shows with a checkbox is read. Of the notes that the index does not know yet, the 5,000 changed last are read, and the status bar says so. A note over 2 MiB is set aside.
+
+## Choices
+
+- A choice is one file, `Orbit/data/choices/<uuid>.json`: `id`, `title`, `context`, `options`, `chosenId`, `rationale`, `status`, `priority`, `revisitAt`, `links` (`tasks`, `notes`, `choices`), `createdAt`, `updatedAt`, `history` (the last 50 steps), `deleted` and `rev`.
+- `status` is `open`, `settled` or `archived`. Picking an option settles a choice; a choice without a picked option cannot be settled.
+- 2 to 20 options, each with `label` (200 characters), `pros` and `cons` (1,000 each). A title has at most 300 characters, `context` and `rationale` 10,000 each. Text that is too long and a date that does not exist are refused, not changed.
+- Of a file and a copy that a sync tool left beside it, the newer one counts. The older copy stays on the disk.
+- An agent that sends options by their words keeps the IDs of the options that read the same, so the picked option stays the picked one.
+- In a note, a choice is an `orbit-choice` code block that holds only the ID. The card is drawn from the file.
+- Deleting marks a choice as deleted; `choice.restore` brings it back. The linked notes follow a rename in Obsidian.
 
 ## Reviews
 
@@ -98,118 +134,165 @@ A page waits for the person's review when its properties hold `status: review`. 
 | `status` | `orbit_review` | Meaning |
 | --- | --- | --- |
 | `review` | absent or `pending` | Waits for review |
-| `review` | `changes-requested` | The person asked for changes; waits for the writer (an agent) |
+| `review` | `changes-requested` | The person asked for changes; waits for the writer |
 | `review` | `revised` | Revised; waits for review again |
 | absent | `approved` | Approved (`orbit_reviewed: <YYYY-MM-DD>`) |
 
-The person approves or asks for changes with one click (Board's Reviews tab, Notify, Split View's review list). An agent sends a page with the request `review.request` and reports a revision with `review.revised`. A step changes only these properties, through Obsidian's own front matter writer; it never reorders other properties and writes no line into the page's text. There are no reviewer lists, no rounds of several reviewers and no decision records.
+- The person approves or asks for changes in Board, Orbit Notify or Split View. An agent sends a page with `review.request` and reports a revision with `review.revised`.
+- A step is decided on the page itself, not on Obsidian's index, and is written by Obsidian's own writer of properties through the open editor. It changes only these three properties and writes nothing into the text.
+- An archived page is not under review. A page whose properties cannot be read is left alone, with a message.
+- There are no lists of reviewers and no rounds.
 
-## Reminders and notifications
+## Properties of notes
 
-- To-do: a task of the task list that is due within three days or overdue, and a page that waits for review.
-- Notices: what an agent sends with `notify.review`.
-- One system banner for a new to-do or notice; due-date banners once a day.
-- The activity view lists what changed in the vault, as "Me" (changes made in Obsidian on this device) or "Outside" (everything else), from Notify's change log.
-- Notify renders page review titles as literal filenames. Titles and folder paths wrap to the inbox width.
+One set of properties serves all notes: `added` and `updated` (dates), `Agent` (a list of `program · model`) and `Types` (a list out of twelve types). The [README](../README.md#properties-of-notes) says what each holds and which other names become one of them. The code is `property-plan.js` (pure: text in, text out), `property-service.js` (the vault) and `property-dialog.js` in `plugins/orbit-personal/src/`.
+
+- **The order** of the properties that Orbit and Obsidian use is `ORDER` in `core/property-order.js`: `added`, `updated`, `Agent`, `Types`, `origin`, `status`, `orbit_review`, `orbit_reviewed`, `orbit_kind`, `orbit_period`, `workspace`, `aliases`, `tags`, `cssclasses`, `sources`, `editor-width`. The person's own properties follow in the order they had. Split View uses the same order.
+- **Only the block of properties changes.** The text below stays byte for byte, with its line endings and its byte order mark.
+- **What is not certain stays.** A value that cannot be read as its kind stays as written and is reported in `kept`. Two names with different dates are not joined. A block with a doubled property, a comment, a line that is no property, or more than 2,000 lines is refused as a whole.
+- **What a run covers**: Markdown notes outside hidden folders, `Orbit/`, archive folders, files excluded in Obsidian, and the folders of templates (Templater and Obsidian's own plugin). Drawings of Excalidraw are left alone.
+- **Tags that say nothing new** are found over the whole vault: a tag counts only when, in every note that has it, the title, the folders, `Agent` or `Types` say the same, and no note uses it in its text. `orbit/log` and `orbit/agent` become `Types`.
+- **The person decides.** The window lists every change before one is made. Properties that are not Orbit's stay unless the person switches them on.
+- **The way back.** Before the first note changes, the old and the new blocks are written to `properties/last-run.json`; if that fails, no note is changed. Undo gives a block back only where the new one still stands. There is one run to undo, and Undo uses it up.
+- **While a run works**, a note that changed since it was read is skipped and named. Only one run works at a time.
+
+## Reminders and notices
+
+- **To-dos** are tasks that are due within three days or overdue, pages that wait for review, choices whose revisit date is within three days, and the rows that other plugins give through `api.provide(id, { list, onChange })` of Orbit Notify.
+- **Notices** come from agents through `notify.review`. They stay for 30 days, at most 500, on the device that received them. The same `key`, or the same content, is kept once.
+- **Banners**: one for something new, joined when several arrive together. The banner of a task or choice that is due comes again each day. A banner that the system refused is shown in the panel with **Retry**.
+- **Marks follow the person** in `state/notify--<device>.json`: read, archived, put off, banner shown. **Remind tomorrow** reminds once on all devices, also of a to-do that was opened before. A page keeps its marks when it is renamed in Obsidian.
+
+## My activity
+
+- The change log is Orbit Notify's own, per device. A line of `log.jsonl` is a batch: a time, a source and changes (added, changed, renamed, deleted, a task created or completed, a step of a review). It holds paths and IDs, never text, and goes back 120 days.
+- **Two sources.** `local` (Me) is a change that follows the person's own input in Obsidian on this device: typing in the note within 30 seconds, a new note opened within 5 seconds, a file added, renamed or deleted within 3 seconds of input, a save within 1.5 seconds of a click, or within 2 seconds of the person's own file operation. `outside` is every other change. It is a guess from timing, and the interface says so.
+- At the start, the vault is compared with `snapshot.json`, so changes made while Obsidian was closed appear as Outside. A rename is seen as one when size and time are the same.
+- What is not written yet is written when Obsidian quits and when its window closes. Obsidian waits for that for at most three seconds.
+- Moves are kept in the log but not listed.
 
 ## Statistics
 
-The activity view has a second view, the statistics (动态 | 统计): a board of tiles for the last 7, 30 or 90 days or the last year, over the whole vault. It has no ranking, no person and nothing to narrow to; the graph of related folders links top-level folders that changed on the same days. Everything in it is counted on this device, from this device's change log, and each device keeps its own numbers: they are never merged with another device's.
+The second view of My activity: a board of tiles for the last 7, 30 or 90 days or the last year. It has no ranking and no person, and no device's numbers are joined with another's.
 
-- **Two sources**, as the change log tells them apart (see [Reminders and notifications](#reminders-and-notifications)): Me (`local`) and Outside (agents, other programs, a sync tool, what changed while Obsidian was closed).
-- **Words come from line comparisons.** A note's words are those of its visible text below the properties block: hidden blocks (`%% … %%`, `<!-- … -->`, also across lines) and the targets of links do not count. When the change log writes a batch, each note it added, edited or moved is read again and compared with the version counted before, in the first way that applies:
-  1. *Text.* For the notes open in an editor and the 64 notes changed or opened last, the statistics keep the lines in memory, never on disk. The measure is the lines' size in memory (2 bytes per UTF-16 code unit): at most 512 KiB per note and 16 MiB in all, the notes open in an editor included. Over the total, the notes that are not open go first, oldest first; a note that does not fit, alone or beside the open notes, is not kept and not read again until it changes, and counts the second way. The lines are taken when a note opens or is first typed in, if the file on the disk still has the size and modification time that the change log knows, and after each comparison. Each removed line pairs with the added line that shares the longest start and end, and the pair is compared word by word (`core/stats.js` `lineDelta`): only the words that changed count, so one changed word counts one word and two edits in one line count their own words; a paragraph typed across several saves adds up; and a word made bold or linked, punctuation, a ticked box, a renumbered list or a link rewritten after a rename count nothing.
-  2. *Fingerprint.* Every other note is read once after the start (notes up to 1 MiB, in idle moments) into a fingerprint of its lines in memory. A changed line counts all its words as removed and added, unless its visible words are the same (then only the difference of its words counts).
-  3. *Net change.* A note with neither (it changed before it was read: while Obsidian was closed, or right after the start) counts the difference of its word count against the snapshot's, once.
-
-  A moved paragraph counts nothing and properties count nothing; a new note counts all its words and a deleted note removes its words. A drawing (a note named `*.excalidraw.md`, or whose properties hold `excalidraw-plugin`) is no page of words: its saves count as note changes, without words, keywords or a page of the day.
-- **Words are known from the first run on.** `stats/backfill.json` notes the day the statistics first ran on this device (`wordsFrom`) and the last entry of the change log that was counted. At every start the entries after it (a session of another build, up to the log's 120 days) get their counts, without words, also on a day that already has a record. Once, after the first reading of the notes, the days before the log's first entry and before the first run, at most 365 days back, are estimated from file times: a note created that day (its creation time) is a page created, a note last changed that day (its modification time) a changed page, both without words, because what was in the vault before counting began is nobody's writing of that day. These days are marked estimated (≈ in the daily table), and a day that has a record is never overwritten. While the first reading runs, the line under the board says so.
-- **Recorded days only in what sums a period.** The figures and their comparison with the period before, active folders, active hours, related folders and the keywords of a period count the days that were recorded. A day estimated from file times shows in the heatmap (by pages changed) and as a row of the daily table (≈) only; a figure's line and the trend give it no value.
-- **Keywords count pages, not occurrences.** The keyword cloud says what the person worked on, not what one long or imported text holds. A word counts once for a page and day, however often the page's new text repeats it, and the words of the page's name (its file name without `.md`) count for that page too; on one day a word counts on at most 12 pages. The value of a word in a day or a period is the sum of those pages. A word is kept only when a page's name holds it or when the new text of at least three different pages holds it within the day or the period, one page on several days being one page: the words of fewer pages are those pages' own subject matter (an article and its draft), not a subject of the work. Words of any subject (可以, 问题), numbers, version-like terms (`v0.0.7`, `0.1.0`) and file-name codes (`_v2_261110`, `h264`) are left out. A day's record keeps 400 words as `[word, pages, named, keys]`: on how many pages, 1 when a page's name holds the word, and the keys of those pages (`core/stats.js` `pathKey`, a hash of the path, joined by spaces), so that a page counts once a day and a period tells one page on several days from several pages; `rankTerms` sums the days. Over 400 words a day, the words on one page that no page's name holds give way, the page that holds the most of them first and its oldest first: one long or imported text cannot push out the words of other pages, and no word loses its place by where it falls in the alphabet. A page renamed keeps its keys of the rename's day under its new path (earlier days keep the old path's key, so across days a renamed page counts as two). The keywords tile's ⓘ gives the rule in short, and its table counts the pages written on. Obsidian's names for a note that has no name yet (Untitled, 未命名, with a number) give no name terms (`nameTermsOf` in `core/stats.js`).
-- **The score** (活跃度, 0–100) is an open table, the same for every range:
-
-  | Part | Weight | What counts | Weekly reference | Daily cap |
-  | --- | --- | --- | --- | --- |
-  | Writing | 40 | words the person added | 5,000 | 3,000 |
-  | Outside | 10 | words added from outside | 30,000 | 10,000 |
-  | Reviews | 15 | approvals and requests for changes | 5 | – |
-  | Tasks | 20 | tasks completed, and half of the tasks created | 8 | – |
-  | Rhythm | 15 | active days | 5 | – |
-
-  A part counts each day up to its daily cap, turns the period's amount into an amount per week and scores its weight × √(amount per week ÷ weekly reference), at most its weight: half its weight at a quarter of the reference. The score adds the parts up. It reads only days with real word counts: from the first run on and not estimated, at least the last 7 days and at most the range; a day of that span before the first run counts as empty. A day of the heatmap shows its own score (the parts without the rhythm, scaled to 100, each against a fifth of its weekly reference); an estimated day or a day before the first run shows how many pages changed. The board says that the score reflects how much is put in, not the quality of the work.
-- **An active day** is a day on which the person changed a note in Obsidian on this device, or created or completed a task, or took a review step. Changes from outside alone make no active day, and neither does a day estimated from file times (file times cannot say who changed a note). The heatmap counts active days and runs by the same rule (each day of its data says whether it was active).
-- **Choices.** The view, the range, the layout, the hidden tiles and each tile's metric or table are this device's, in Obsidian's local storage (`orbit-notify-device`, field `activity`). The board reads when it is shown, and again, quietly, when the statistics report new numbers (at most every 10 seconds) while it is shown. Quiet reads join: news that comes while a read runs leads to one more read after it, never to a read that replaces it, and a quiet read never marks the Refresh button. A tab restored at start waits, showing the board's skeleton, until the change log has started (Obsidian has loaded the vault).
-- **Loading.** The board is the shared `orbit-core/stats/stats-view.js` on the shared load state: `load({ days, refresh, onProgress, signal })` is `plugin.statsData`, which reports each stage as progress and stops when the board aborts the read. A read that stops reporting ends after 15 seconds with Retry. No tile holds a spinner of its own.
-- **Start.** Notify opens the change log and then the statistics as two background tasks of the shared startup scheduler (`orbit-core/runtime/startup.js`) right after the layout is ready, never inside Obsidian's layout-ready callback, so the layout never waits for a pass over the vault.
-- **Written on quit.** Orbit Notify writes the change log's open batch and the statistics on Obsidian's quit event and on the window's `pagehide`, and from `pagehide` on writes each change at once, because the save of an editor that a quit starts ends after the page hid. It never listens to `beforeunload`: with a plugin's listener there, Obsidian's quit, when it first has to save an editor, closes the window but leaves Obsidian running on macOS.
-
-## Agent requests
-
-`agent.mjs` sends one JSON request to the running plugins. Operations: `comment.threads`, `comment.thread`, `comment.select`, `comment.post`, `comment.reply`, `comment.state` (see [Comments](#comments)), `workspace.query`, `workspace.scan`, `task.create`, `task.update`, `task.toggle`, `task.link`, `task.unlink`, `scope.get`, `scope.set`, `reminders.list`, `review.list`, `review.get`, `review.request`, `review.revised`, `review.approve`, `review.changes`, `diagnostics.recent`, `diagnostics.stats`, `diagnostics.flush`, `maintenance.rebuild`, and Notify's `notify.review`, `notify.list`, `notify.read`, `notify.stats` (the statistics of 7, 30, 90 or 365 days, as the board reads them).
+- **One file**, `stats/days.json`: `{version: 2, last, days}`. A day holds counts by source, the words added and removed for each page, changes by hour, steps of tasks and reviews, and keywords. `last` is the last entry of the change log that was counted; at a start, the entries after it are counted without words. The file keeps 400 days. A file of a later version is neither read nor written.
+- **Words** are those of the visible text: no properties, no hidden blocks, no targets of links. For the notes that are open and the 64 opened or changed last (each up to 512 KiB in memory), the lines before and after are compared, and only words that changed count; a moved line counts nothing. For all other notes, the difference between the word counts before and after counts. A new note counts all its words. Lines of notes stay in memory and are never written.
+- **Drawings** (`*.excalidraw.md`) have no words.
+- **Keywords** count pages. A change adds at most 40 words of a note, a day keeps 400, each as `[word, pages, named, keys]`, where a key is a hash of a path and at most 12 are kept. In a period, a word counts each page once. It shows when at least three pages hold it, or when the name of a page does. The board shows 40 keywords of a day and 60 of a period.
+- **The score** (活跃度, 0 to 100) is the table in the [README](../README.md#statistics). A part counts each day up to its cap, turns the period into an amount per week, and scores its weight × √(amount ÷ weekly reference), at most its weight. It reads the days since the statistics know anything, at least the last 7 and at most the range. A single day is scored without the rhythm, scaled to 100, each part against a fifth of its weekly reference.
+- **The board** is `orbit-core/stats/stats-view.js`. It reads when it is shown and when new numbers arrive while it is shown. A read that stops reporting ends after 15 seconds with **Retry**. Range, layout and tiles are kept on the device.
+- **Start.** The change log and then the statistics start as background tasks after the layout is ready, so Obsidian never waits for them.
 
 ## Comments
 
-The person comments on their own notes, and an agent comments, answers and resolves for the person. Each comment, reply and change is one JSON file, written once and never changed: `Orbit/data/comments/<YYYY-MM>/<event>.json` with `{schema: 1, id, entity: "comment", entityId, at, parents, patch}` (`plugins/orbit-personal/src/comment-store.js`). A device only adds files, so Obsidian Sync and Git never merge one; a temporary dot file, renamed into place, keeps a half-written file out of every reader.
+The person comments on their own notes. An agent comments, answers and resolves for the person. Every comment, reply and change is one JSON file that is written once and never changed: `{schema: 1, id, entity: "comment", entityId, at, parents, patch}` (`plugins/orbit-personal/src/comment-store.js`).
 
-- **Records.** The events of a comment fold into the record that Orbit in Obsidian Team's read model reads (`orbit-core/collab/comment-read-model.js`): `values` with the fields of Collab's one comment format (`documentId`, `parentId`, `anchor`, `text`, `resolved`, `deleted`, `authors`, `agent`, `origin`, `range`), `history`, `heads` and `conflicts`. A thread's first comment holds the anchor (the note and the passage), its range by both ends and, for a structure, its fingerprint; every comment and reply holds its origin (the version of the note, SHA-256 and Git blob ID, and the passage as it stood). The shared validators check every file; a file that does not validate, or one of a newer build, is set aside and the rest loads.
-- **Writers.** `authors` is `["me"]` for the person and `["agent", "me"]` with `agent: {harness, model}` for an agent; a comment keeps the writers of its creation, and each later change records its own. The person's comments show no writer; an agent's show the tags `@<Harness>/<Model>` and `@Agent`.
-- **Two devices.** Changes made at once on two devices both stay: the record has two heads, a field they set differently is a conflict, and the next change made over both heads settles it. A change whose earlier change has not arrived yet is held until it does.
-- **Notes.** A thread follows its note when Obsidian renames or moves it (one change per thread, written by the device that saw it). Every note outside the store folder takes comments, archive and private folders included: the adapter gives `store: "Orbit"` and no `excluded`, so the shared anchor rule (`commentPath` in `orbit-core/collab/comment-anchor.js`) refuses only the store. The record service installs its edition (`useEdition`) at load, before the store reads any record, because the validators check anchors with it. A commented note moved into the store, deleted, or renamed outside Obsidian leaves its threads untouched at their last place, marked as a note that is gone. A note that comes back to that place has them again, and so does a note that comes back to a place the thread had before (a restore by Git or Obsidian Sync after an archive move, where no rename reaches this device): when the thread's current path holds no file, its earlier paths, newest first, are tried, and nothing is written. A `path` filter of `comment.threads` that names an earlier path finds the thread, whose output always gives the current path. The comment interface finds the places again when a file is created on a path a thread has or had. Nothing removes comments by itself, and the 24-month rule of device history does not apply: comments are the person's writing.
-- **Agents** use `comment.threads`, `comment.thread`, `comment.select`, `comment.post`, `comment.reply` and `comment.state` with the parameters and answers of Orbit in Obsidian Team, so one agent works in both editions. `agent` is required to write; the writers are never taken from the request; `author` is not a filter (one person).
-- **Retrying an agent reply.** Personal accepts an optional lowercase UUIDv4 `requestId` together with `expectedTopicHeads` and `expectedSourceHash` on `comment.reply`. It uses that ID as the reply ID. The writer comes from the explicit `agent`. A replay matches the creation event's thread, parent, text, harness and model. The comment store serializes this lookup with the first write on the local device. A new write is refused (`CONFLICT`) while the request ID, the thread or the parent waits for a missing earlier change, or while a set-aside file names the request ID or no entity at all; a set-aside file of another comment does not stop it. These fields are an exception to the shared parameters above: Orbit in Obsidian Team's `comment.reply` does not take them. See the [request fields](../README.md#agents).
-- **Interface.** The margin with its two page buttons (comments, history), the editor and Reading view marks, the selection button, structure mode, the popover, the Comments sidebar and the thread view are Orbit in Obsidian Team's, from `orbit-core/comments/` (`CommentsCorePlugin` with an edition adapter, contract in that folder's README). `orbit-personal` hosts them as a child plugin (`PersonalComments` in `src/comment-interface.js`), so the record service's own `api`, settings and events stay as they are; its commands are `orbit-personal:comment-selection` (Mod+Shift+M), `comment-structure` (Mod+Shift+K), `comment-document`, `show-sidebar` and `toggle-margin`. The adapter: one person who may do everything (`can` is true), no texts about people (`replying-to` is empty; the person's comments are labelled 你/You), no Board view of comments (`board: false` hides the Board tool and bubble), no permanent deletion (`purge: false`: Delete marks a comment deleted and Restore brings it back, since files are only added), the history button opens the history page, the margin settings live under `comments` in `orbit-personal`'s `data.json`, and notes that take no comments (`hidden`) get no margin. `CommentInterface` gives the core the comment API over the store: the note's hash, places of threads found again after every change, captures with their range, and writes as the person with the heads read; an agent's tags never carry the person. The interface's stylesheet is `orbit-core/comments/styles.css`, which the build appends to `orbit-personal`'s `styles.css` (`SHARED_STYLESHEETS`).
-- **Copying.** Copy comment reads the displayed record’s original Markdown and writes it to the clipboard of its window. The preview length and the ability to edit the comment do not affect copying.
+- **Records.** The events of a comment fold into the record that the reader of the Team edition takes (`orbit-core/collab/comment-read-model.js`). The first comment of a thread holds the note and the passage; every comment holds the version of the note that it was written on. A comment has at most 20,000 characters, an event at most 64 KiB. A file that does not validate, or one of a newer build, is set aside, and the rest loads.
+- **Reading again.** A comment file that cannot be read is read again after 2, 10 and 60 seconds. A note that cannot be read keeps the places of its comments.
+- **Writers.** `authors` is `["me"]` for the person, and `["agent", "me"]` with `agent: {harness, model}` for an agent. The person's comments show 你 (You); an agent's show `@<Harness>/<Model>` and `@Agent`.
+- **Two devices.** Changes made at once on two devices both stay. Each field takes the last change that no later change follows. For the open state, the note and the passage, the newest wins. If the two texts differ, or one device deleted the comment while the other edited it, the record has a conflict, and the person chooses. A change whose earlier change has not arrived yet is held until it does.
+- **Notes.** A thread follows its note when Obsidian renames or moves it. Renames are handled one after the other, from the place where the thread stood before. A note that comes back to a place the thread had before has its comments again, without a write. Every note takes comments, archived and private ones included; Orbit's own files do not. Nothing removes comments by itself.
+- **Passages.** A comment on a passage that was rewritten is followed through the versions of the note, from Git, Obsidian Sync and File recovery. These are asked again 30 seconds after the first miss, when a source connects, and at most every five minutes, only while comments are looked at. When the passage cannot be told, the comment is detached.
+- **Agents** use `comment.threads`, `comment.thread`, `comment.select`, `comment.post`, `comment.reply` and `comment.state`, with the fields and answers of the Team edition. The writers never come from the request, and `author` is not a filter. The other `comment.*` requests are the interface's own and write as the person.
+- **Repeating a reply.** `requestId`, `expectedTopicHeads` and `expectedSourceHash` on `comment.reply` make a retry on the same device safe. `requestId` becomes the ID of the reply. A repeat must match the thread, the parent, the text, the harness and the model of the first event. A new write is refused with `CONFLICT` while the ID, the thread or the parent waits for an earlier change, or while a file that was set aside names the ID or no comment at all. The Team edition does not take these fields.
+- **Interface.** The margin, the marks, the selection button, the structure mode, the sidebar and the thread view are those of `orbit-core/comments/`. `orbit-personal` hosts them as a child plugin with an adapter (`personalAdapter` in `comment-interface.js`): one person who may do everything, no texts about people, no Board view, no permanent deletion. A deleted comment can be taken back in the margin and in the thread for eight seconds. The build appends `orbit-core/comments/styles.css` to the plugin's stylesheet.
 
 ## History of a note
 
-The history page shows how a note changed, with the same detailed diff as Orbit in Obsidian Team's edit history: a rail of versions (newest first, a lane per source), the change of one version or of a range of versions, unified or side by side, with or without the properties, and **Highlight in the note**. It opens from the command **Show the history of this note** and from a note's file menu. The page is the shared view `orbit-core/collab/changes-view.js`; Orbit in Obsidian Personal registers its sources as the capability `changes` (`plugins/orbit-personal/src/history-source.js`), so the view never asks Git or Obsidian Sync itself.
+The page is the shared view `orbit-core/collab/changes-view.js`. `orbit-personal` registers its sources as the capability `changes` (`history-source.js`), so the view never asks Git or Obsidian Sync itself. The versions of all sources stand in one timeline, and each names its source.
 
-A note's history comes from up to three sources, merged into one timeline by time; each version shows its source as its lane and in the filter (来源):
+- **Git**, when the vault lies in a work tree. The commits that changed the note are listed with renames followed; commits within 30 minutes are one entry. What is saved but not committed is an entry of its own. Orbit only reads, with `orbit-core/node/git-history.js`: no shell, paths as arguments, a limit of 15 seconds, no optional locks, no lazy fetch.
+- **Obsidian Sync**, when it is on and connected, through the core plugin's own methods (`getHistory`, `getContentForVersion`). Each is looked for before it is used. The text of a version is read only when it is shown. Names and addresses in Sync's records are never read.
+- **File recovery**, when that core plugin is on: its snapshots on this device, read only.
+- **Limits.** A version over 1 MiB is not compared. The page shows the newest 300 versions and says so.
+- **Problems are states, never error boxes**: Git is missing, there is no repository or no commit, the note is ignored, Sync is not connected or cannot be read. A note without versions says what would give it some.
+- The view reads again 1.5 seconds after the note is saved or Git's HEAD moves. A commit that arrived after the last look counts as new. The history writes nothing into the vault; the time and the commit of the last look are kept in the device's local storage.
 
-- **Git**, when the vault lies in a Git work tree (also inside a larger repository: the vault's place in it comes from `git rev-parse --show-toplevel --show-prefix`). The commits that changed the note, renames followed, grouped as Orbit in Obsidian Team groups them (one entry for the commits within 30 minutes); a note that entered the vault from elsewhere in the repository starts its history there. When the saved note differs from its version in the last commit, an entry **Not committed** (未提交) shows the difference. Orbit in Obsidian Personal reads Git only: `rev-parse`, `log`, `cat-file`, `check-ignore`, with the reader of Orbit in Obsidian Team (`orbit-core/node/git-history.js`: no shell, paths as arguments, a 15-second timeout, at most 1 MiB per version, optional locks off, no lazy fetch). It never stages, commits, fetches or pushes and never writes into `.git`.
-- **Obsidian Sync**, when the Sync core plugin is on and connected to a remote vault: the versions that Sync keeps for the note, through the core plugin's own interface (`getRemoteVaultId`, `getHistory(path, last)`, `getContentForVersion(uid)`, as Obsidian 1.15's own version history calls them). The history pages as Obsidian does, follows a rename to the earlier path, and reads a version's text only when the page shows it. Each method is detected before use; without one the page says "Sync's version history is not available in this version of Obsidian." Usernames and email addresses of Sync's records are never read.
-- **File recovery**, when that core plugin is on: the snapshots that it keeps of this device (by default every 5 minutes while a note changes, for 7 days), read with one read-only query of its database; identical snapshots in a row count once.
+## Archive and attachments
 
-Without any source the page says what would give the note a history. Problems are states, never error boxes: Git not installed, no repository, no commits yet, a note that Git ignores or that no commit holds, a shallow clone (the history may stop early), Sync not connected, its history unreadable (offline). The view reads again 1.5 seconds after the note is saved or Git's HEAD moves. Nothing of the history is written anywhere.
+- An archive moves files and folders into `Archive/<YYYY-MM>/`, or into the folder that a request names, which must lie inside an archive folder. A folder moves whole. A name that is taken gets a number.
+- Relative links in the moved notes are adjusted, and a restore gives the original links back.
+- A task or choice is archived with the last of its live notes and comes back with the first of them. One that the person archived is not brought back.
+- `state/lifecycle-ops--<device>.json` holds the last 1,000 archives and deletions of the device. An entry is written before the first file moves. After a quit in the middle, the next start settles what happened, moves nothing more, and names what stayed. The file `lifecycle-ops.json` of earlier versions is read and never written.
+- Moving a page out of the archive by hand counts as a restore.
+- A deletion uses the trash that the person chose in Obsidian.
+- `attachments.json` is derived from the vault and written only when an attachment or its use changes. Notes, canvases and bases are no attachments. While a note or canvas cannot be read, nothing is collected as unused.
+
+## Split View
+
+Split View is the core of `orbit-core/split-explorer/` with an adapter: `personal-suite.js`, `personal-reviews.js` and `personal-strings.js`.
+
+- The section of a file comes from, in this order: its property (`workspace` by default), the rules, whether it is hidden, its folder. `AGENTS.md` is a rule by default.
+- `Types` decides whether a page is a log (`Log`, `Changelog`), an agent doc (`Research`, `Summary`) or an ordinary page (every other type). Without `Types`, the tags `orbit/log` and `orbit/agent` count, then the rules `record:` and `audit:`. Marking a page writes `Types`.
+- `Orbit/` is always in the Agent section. The settings show no page about Git.
 
 ## Getting started guide
 
-- **Once, for a new vault.** The guide opens by itself when this start of Orbit in Obsidian Personal created the store (`ensureStore` found no marker). A vault that held a store before, an update or a second device whose store arrived by sync, records `existing` and opens nothing.
-- **Recorded in the settings.** `guide` in `orbit-personal`'s `data.json`: `shown` when it opened by itself, `dismissed` when the person closed it (its button, Escape, a step's button), `existing` as above. Only a person's close records `dismissed`; an unload or a quit leaves `shown`, so the guide opens again at the next start. The command **Open the getting started guide** and the settings' **Getting started** open it whatever is recorded, in the main window (also from the Settings window).
-- **Contents.** The plugins that arrived (enabled ones only) and four steps: a first task (done when a task exists), what needs you in Notify, the history of a note (its button needs an open note), and the agents. A step's button closes the guide and opens its place.
+- The guide opens by itself when this start created the store. A vault that had a store before records `existing` and opens nothing.
+- `guide` in the settings of `orbit-personal` is `shown` when it opened by itself, `dismissed` when the person closed it, or `existing`. If the plugin is turned off while it is open, `shown` stays, and it opens again at the next start.
+- It lists the plugins that are turned on and four steps: a first task (done when there is a task), what needs the person, the history of a note, and the agents.
 
 ## PDF export
 
-Orbit PDF exports notes to PDF. Its rule is one sentence: the PDF looks like the note on screen.
+The rule is one sentence: the PDF looks like the note on screen.
 
-- **The same renderer and the same styles.** A note is rendered by Obsidian's own Markdown renderer into a hidden window, inside the same chain of elements that the reading view uses, with every block in a `div.el-<tag>` as the reading view has it. The app's style sheets are copied in from their text, because rules read back from the browser lose declarations. Rules for `screen` are kept and rules for `print` are dropped; the person can ask for the theme's print rules. The window is in standard layout mode, as the app is.
-- **Paper is CSS.** Page size, margins, the page background, the header and the footer are an `@page` rule with margin boxes. Electron prints the window; the outline comes from the headings. What cannot scroll on paper is made to fit: tables, formulas and long code lines.
-- **Text in every script.** On macOS the app draws Chinese, Japanese and Korean text with a hidden system font that cannot be stored in a PDF. The print window names public fonts at the end of every font list (`src/fonts.js`).
-- **The dialog shows the result.** The preview is the printed file, drawn by the PDF reader that Obsidian ships. The note is rendered once; a changed option lays it out and prints it again. A page range belongs to one export and is not remembered; the other options are remembered in the plugin's `data.json`.
-- **Obsidian's own export is replaced, not removed.** The entry in a note's menu, the File menu entry and the command all call one method of the note view. Orbit PDF replaces that method while it is on and puts the original back when it is turned off.
-- **Nothing in the vault.** Orbit PDF writes the PDF where the person saves it, preview files in the system's temporary folder, and its settings. It reads no record of the store and writes none.
-- **Obsidian's internals.** The hidden window (opened with the app's window token from Obsidian 1.15.1 on) and the print request are the ones Obsidian's own export uses. They are not in the public plugin interface; `src/print-document.js` is the one place that knows them.
+- **The same renderer, the same styles.** Obsidian's own renderer draws the note into a hidden window, inside the same elements as Reading view. The app's stylesheets are copied from their text. Rules for `screen` are kept, rules for `print` dropped, unless the person asks for the print rules of the theme.
+- **Paper is CSS.** Page size, margins, header and footer are an `@page` rule. Tables, formulas and long lines of code are made to fit.
+- **Text in every script.** On macOS, the app draws Chinese, Japanese and Korean text with a hidden system font that a PDF cannot hold. The print window names public fonts after every font list (`src/print-document.js`).
+- **After printing**, the file's bookmarks and character tables are corrected in an addition at its end (`src/print-document.js`, `src/cjk-text.js`), so that a search finds the characters that were written and not a radical that looks the same.
+- **The preview is the file.** Export waits for the preview of the options as they stand. The file is that preview, or its page range printed again. A page range belongs to one export and is not remembered.
+- **One PDF for each note** exports whole notes and never replaces a file.
+- **Obsidian's own export is replaced, not removed.** Orbit PDF replaces one method of the note view while it is on and puts it back when it is turned off.
+- **Nothing in the vault.** Orbit PDF writes the PDF where the person saves it, preview files in the system's temporary folder, and its settings. A settings file that cannot be read is copied and never replaced by an export.
+- **Obsidian's internals**: the hidden window and the print request are those of Obsidian's own export. `src/print-document.js` is the one place that knows them.
 
-## Coming from 0.0.1
+## Diagrams, projects and cards
 
-0.0.1 kept its records in `Collaboration/` and the task list in a folder named `<name> (@me)`, and its record service was the plugin `orbit-identity`. The first start of 0.0.2 moves what matters and puts the rest into the vault's `.trash` folder:
+- **Orbit Diagrams** colors the diagrams that Obsidian draws and adds two code blocks, `heatmap` and `orbit-folders`. It sends nothing.
+- **Orbit Projects** reads `Orbit/projects.json` again before each change; a file that cannot be read is never written over. A connection follows when its folder is renamed. For the login it asks `gh auth token`, then `git credential fill`, then Obsidian's secret storage.
+- **Publishing** sends the visible text of a note as one issue and updates that issue from then on. Hidden text, properties, links and pictures of the vault, and local addresses stay behind. Notes in private, hidden or Orbit's own folders are not published, unless the private folder itself is connected. What was sent and not recorded yet is kept on the device, so a lost answer does not open a second issue.
+- **Orbit Cards** changes only links alone on their line, never examples in code, formulas, comments or properties, and never a title that the person wrote. Before each request it refuses addresses of the own computer and network, including `198.18.0.0/15`, and connects to the address that it checked. It keeps 300 cards.
 
-- the tasks of `任务与待办.md` and its quarter pages go into `Orbit/任务.md` and `Orbit/已完成任务 <YYYY> Q<n>.md`, without their people fields. The old documents are found by their own properties (`orbit_kind: personal-tasks`, `orbit_member: me`), wherever they are;
-- canvases exported from Board (`Collaboration/records/canvases/`) go to `Orbit/画布/`;
-- Split View's history goes to `Orbit/data/explorer/`;
-- `Collaboration/` (only when its `store.json` says `"movedBy": "me"`, which 0.0.1 wrote) and the old task folder's Orbit files (`任务与待办.md`, `个人看板.md`, `orbit-member-folder.json`, the `周报` folder when it holds only its marker) go to the vault's `.trash` folder, a folder in one piece when it holds only Orbit's files; a file the person added there stays. A folder that still holds the person's files and lies inside `Orbit/` moves to the top of the vault.
-- With Obsidian Sync set up, the start waits (at most a minute) until Sync has nothing left to download before it creates the store or moves old records, so a second device receives the first device's work.
+## Requests of agents
 
-The installer replaces the plugin folder `orbit-identity` by `orbit-personal` and carries the language and text width settings over.
+`agent.mjs` sends one JSON request to the running plugins and prints the answer. `notify.*` goes to Orbit Notify, `projects.*` to Orbit Projects, `cards.*` to Orbit Cards, and everything else to `orbit-personal`. The [README](../README.md#agents) describes fields and answers. The complete list:
+
+| Group | Requests |
+| --- | --- |
+| Tasks | `workspace.query`, `workspace.scan`, `workspace.canvas`, `workspace.migrate`, `task.create`, `task.update`, `task.toggle`, `task.link`, `task.unlink`, `history.query`, `board.layout.get`, `board.layout.set`, `scope.get`, `scope.set`, `reminders.list` |
+| Choices | `choice.list`, `choice.get`, `choice.create`, `choice.update`, `choice.conclude`, `choice.archive`, `choice.delete`, `choice.restore` |
+| Reviews | `review.list`, `review.get`, `review.request`, `review.revised`, `review.approve`, `review.changes` |
+| Properties | `document.normalize`, `document.normalizeAll`, `document.undoNormalize` |
+| Archive | `lifecycle.impact`, `lifecycle.archive`, `lifecycle.restore`, `lifecycle.scan`, `lifecycle.collect`, `lifecycle.health`, `document.archive`, `document.delete`, `document.restore`, `document.attachments`, `document.health` |
+| Comments | `comment.threads`, `comment.thread`, `comment.select`, `comment.post`, `comment.reply`, `comment.state`, `comment.query`, `comment.capture`, `comment.add`, `comment.edit`, `comment.resolve`, `comment.reattach`, `comment.open` |
+| Notices | `notify.review`, `notify.list`, `notify.read`, `notify.stats` |
+| Projects | `projects.list`, `projects.set`, `projects.status` |
+| Cards | `cards.switch`, `cards.resize`, `cards.refresh` |
+| Upkeep | `diagnostics.recent`, `diagnostics.stats`, `diagnostics.flush`, `maintenance.rebuild` |
+
+A refusal has a code that stays the same, such as `CONFLICT`, `NOT_FOUND`, `NOT_READY` or `INVALID_ARGUMENT`, and a sentence that may change.
+
+## Vaults of earlier versions
+
+- **0.0.2 to 0.0.8** kept the tasks in `Orbit/任务.md` and in quarter pages, which are found by the property `orbit_kind: tasks`. The first start takes them into `Orbit/data/tasks/` and removes them from the pages; other text on the pages stays. `migratedSchema: 2` in the marker says that this is done.
+- **0.0.1** kept its records in `Collaboration/` and used the plugin ID `orbit-identity`. The installer replaces that plugin and carries over its settings for language, reminders and text width and its excluded folders. No code moves the records of 0.0.1 any more; 0.0.8 still did.
+- With Obsidian Sync turned on, a first start waits for at most a minute until Sync has nothing left to download, so that a second device receives the store instead of making one.
 
 ## Code rules
 
-- `core/` holds what two plugins share; a module only one plugin uses lives in that plugin's `src/`.
-- The six offline core plugins make no network request. The build allows `child_process` only in `PROCESS_MODULES`: `orbit-core/node/git-history.js` inside `orbit-personal` (read-only `git` commands for note history) and the optional `gh` CLI authentication helper inside opt-in `orbit-projects`; `build.mjs` refuses any other module or bundle that names `child_process`. Obsidian Sync's versions are read through the Sync core plugin, which asks Obsidian's servers itself; Orbit opens no connection. Two things ask the operating system for something: **Open System Settings** in Notify opens the system's notification settings page, so the person can allow banners; and Orbit PDF shows the system's save dialog and, when the person wants it, opens the PDF it has just saved. Orbit PDF reads the app's own style sheet from the app's local address (`app://`), never from the web. Optional `orbit-tweet-card` refuses loopback, RFC1918, link-local and Fake-IP (`198.18.0.0/15`) targets before any fetch.
-- No file the plugins write holds a field that names a person.
-- No comments in code, tests or stylesheets, apart from a hashbang: names say what a thing is, a rule is a test, and rationale goes to the commit message or to these documents (`test/comment-policy.test.mjs`).
-- A plugin's `styles.css` holds its own rules only. The kit's layers come from `orbit-core/ui/kit-styles.js`, once per window for all plugins; each plugin calls `closeOverlays(this)` and `releaseKitStyles(this)` when it unloads, so turning the plugins off removes the kit's styles.
-- `onload` registers and awaits at most one batch of reads; a view paints in `onOpen` and loads afterwards; work after the layout is ready goes through the startup scheduler; a busy control goes through `runBusy`, a load through the shared load state.
-- Interface text goes through `t()` (`orbit-core/runtime/i18n.js`) with the English text as key and the Chinese text in `orbit-core/locales/personal/` (and the shared catalogs it includes). A catalog holds only keys the code uses.
-- A background failure becomes a status issue of the record service or a diagnostics record, never a popup.
-- Derived from Orbit Collab 0.1.0-dev.6 (`orbit-collab` commit `7f999be`). Shared code lives in `orbit-core/` and comes from Orbit in Obsidian Team's tree with `npm run sync:core`. A bundle carries no module of `orbit-core/collab/` or `orbit-core/locales/collab/` except those that `SHARED_COLLAB_MODULES` in `build.mjs` lists for it, each free of people (today, in `orbit-personal`, the history page's `changes`, `changes-view`, `editing`, `excerpt`, `flash`, `person-style`, `reveal`, `ui-kit` and the comments' `agent-identity`, `agent-tags`, `anchor-follow`, `anchor-track` with its parts `passage-place`, `piece-index`, `row-match`, `row-weigh`, `text-rows` and `version-map`, `assignees` (always empty here: no record holds one), `closed-draft`, `comment-anchor`, `comment-origin`, `comment-read-model`, `comment-records`, `comment-render`, `comment-selector`, `document-state`, `history-source`, `identities`, `mentions`, `notification-links`, `structure`; in `orbit-notify`, `agent-identity`, `agent-tags`, `excerpt`, `flash`, `identities`, `person-style`, `reveal`; `orbit-core/comments/` is the comment interface itself); a change of that list is a change of this document.
+- `core/` holds what two plugins share. A module that only one plugin uses lives in that plugin's `src/`.
+- **Network.** The six offline plugins make no request. Obsidian Sync's versions are read through its core plugin. Orbit PDF reads the app's stylesheet from the app's own address (`app://`).
+- **Processes.** Only two modules may name `child_process` (`PROCESS_MODULES` in `build.mjs`): `orbit-core/node/git-history.js` in `orbit-personal`, to read Git, and `plugins/orbit-projects/src/auth.js`, for the GitHub login. The build refuses any other.
+- No file holds a field that names a person.
+- No comments in code, tests or stylesheets, apart from a hashbang. Names say what a thing is, a rule is a test, and reasons go into the commit message or into these documents.
+- A plugin's `styles.css` holds its own rules only. The styles of the kit come from `orbit-core/ui/kit-styles.js`, once for each window. Each plugin that uses the kit calls `closeOverlays(this)` and `releaseKitStyles(this)` when it unloads. Orbit Diagrams and Orbit Cards carry no kit stylesheet.
+- `onload` awaits at most one batch of reads. A view paints first and loads afterwards. Work after the layout is ready goes through the startup scheduler, a busy control through `runBusy`.
+- Text of the interface goes through `t()` (`orbit-core/runtime/i18n.js`) with the English text as the key. The Chinese is in `orbit-core/locales/personal/`, `orbit-core/locales/shared/` or the plugin's `src/catalog.js`. Split View, Orbit Diagrams and Orbit Cards keep both texts in tables beside their code.
+- A failure in the background becomes a problem in the status bar or a diagnostic record, never a popup.
+- Shared code lives in `orbit-core/` and comes from the Team edition's branch with `npm run sync:core`. A bundle carries no module of `orbit-core/collab/` or `orbit-core/locales/collab/` except those that `SHARED_COLLAB_MODULES` in `build.mjs` lists for it. A change of that list is a change of this document:
+
+  | Plugin | Modules of `orbit-core/collab/` |
+  | --- | --- |
+  | `orbit-board` | `closed-draft` |
+  | `orbit-notify` | `agent-identity`, `agent-tags`, `excerpt`, `flash`, `identities`, `person-style`, `reveal` |
+  | `orbit-personal` | `agent-identity`, `agent-tags`, `anchor-follow`, `anchor-track`, `assignees` (always empty here), `changes`, `changes-view`, `closed-draft`, `comment-anchor`, `comment-origin`, `comment-read-model`, `comment-records`, `comment-render`, `comment-selector`, `document-state`, `editing`, `excerpt`, `flash`, `history-source`, `identities`, `mentions`, `notification-links`, `passage-place`, `person-style`, `piece-index`, `reveal`, `row-match`, `row-weigh`, `structure`, `text-rows`, `ui-kit`, `version-map` |
