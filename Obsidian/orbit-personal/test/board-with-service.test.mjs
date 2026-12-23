@@ -21,6 +21,7 @@ async function vault(t, { files = {}, order = [SERVICE, BOARD] } = {}) {
   app.workspace.trigger = (name, ...given) => { events.push(name); return trigger(name, ...given); };
   return { host, app, clock, dom, wait, plugin, openBoard, events, service: () => plugin("orbit-personal").api, text: path => host.disk.text(path) };
 }
+const redraws = events => events.filter(name => name === "orbit-workspace:changed").length;
 
 describe("Obsidian quits right after Save was pressed in Board", () => {
   it("and waits for the task, also while a note is still being read before", async t => {
@@ -88,6 +89,34 @@ describe("Board that is turned on before Orbit in Obsidian Personal", () => {
     await wait(host.unload("orbit-personal"));
     await clock.advance(500);
     assert.match(shown(), /Enable Orbit in Obsidian Personal first/);
+  });
+});
+
+describe("Typing in a note", () => {
+  it("that holds no checkbox draws nothing again, while a checkbox is still followed", async t => {
+    const { host, clock, wait, openBoard, service, events } = await vault(t, { files: { "Plain.md": "One\n", "List.md": "- [ ] Call\n" } });
+    await wait(service().workspace.createTask({ title: "Trip" }));
+    await openBoard();
+    const edit = async (path, text) => {
+      const leaf = host.workspace.getLeaf("tab");
+      await wait(leaf.openFile(host.vault.getFileByPath(path)));
+      await clock.advance(1000);
+      events.length = 0;
+      leaf.view.editor.setValue(text);
+      await clock.advance(5000);
+      assert.equal(host.disk.text(path), text);
+      return redraws(events);
+    };
+    assert.equal(await edit("Plain.md", "One two\n"), 0);
+    assert.equal(await edit("List.md", "- [ ] Call Ann\n"), 1);
+    assert.equal(await edit("Plain.md", "- [ ] New\n"), 1);
+    assert.equal(await edit("Plain.md", "Nothing left\n"), 1);
+    assert.deepEqual(service().list("task").map(({ values }) => values.title).sort(), ["Call Ann", "Trip"]);
+    events.length = 0;
+    host.disk.outside.remove("List.md");
+    await clock.advance(5000);
+    assert.equal(redraws(events), 1);
+    assert.deepEqual(service().list("task").map(({ values }) => values.title), ["Trip"]);
   });
 });
 

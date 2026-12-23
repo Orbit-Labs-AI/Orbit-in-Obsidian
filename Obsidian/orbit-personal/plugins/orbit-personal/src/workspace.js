@@ -120,7 +120,7 @@ class WorkspaceService {
       dbRecords: new Map(), vaultRecords: new Map(), records: new Map(), byNoteIndex: new Map(),
       fileCache: new Map(), quarantinedFiles: new Map(), baseline: new Map(),
       revision: 0, recordsRevision: 0, started: false, disposed: false, scanning: null,
-      dirty: false, timer: null, dbTimer: null, queue: Promise.resolve(), saving: Promise.resolve(), listCache: null, watching: false, offQuit: null,
+      dirty: false, isStale: true, timer: null, dbTimer: null, queue: Promise.resolve(), saving: Promise.resolve(), listCache: null, watching: false, offQuit: null,
       noteRetry: storeRetry(() => this.scan().catch(() => {})),
       taskFiles: new Map(), damagedLines: new Map(), lastChange: new Map(), taskFilesUnread: false,
       taskRetry: storeRetry(() => this.reloadDb().catch(() => {})),
@@ -209,6 +209,7 @@ class WorkspaceService {
       this.scopeError = "";
       this.plugin.setIssue?.("scope", null);
       this.fileCache.clear();
+      this.isStale = true;
       await this.scanInternal();
       return { watchedFolders: [...next.watchedFolders], excludedFolders: [...next.excludedFolders] };
     });
@@ -254,6 +255,7 @@ class WorkspaceService {
     const { records, last } = foldTaskEvents(files.flatMap(path => read.get(path) || []));
     this.taskFiles = read;
     this.dbRecords = records;
+    this.isStale = true;
     this.lastChange = last;
     this.taskFilesUnread = unread.length > 0;
     if (this.taskFilesUnread) this.taskRetry.schedule(); else this.taskRetry.reset();
@@ -379,14 +381,15 @@ class WorkspaceService {
     if (this.disposed) return;
     this.dirty = false;
     this.diagnostics = [];
+    const asideOf = () => JSON.stringify([...this.quarantinedFiles.values()]), formerAside = asideOf(), forget = path => { if (this.fileCache.delete(path)) this.isStale = true; };
     this.quarantinedFiles.clear();
     const files = (this.app.vault?.getMarkdownFiles?.() || []).filter(f => this.inScope(f.path));
     const livePaths = new Set(files.map(f => f.path));
-    for (const p of [...this.fileCache.keys()]) if (!livePaths.has(p)) this.fileCache.delete(p);
+    for (const p of [...this.fileCache.keys()]) if (!livePaths.has(p)) forget(p);
     const known = [], uncached = [];
     for (const f of files) {
       const maybe = this.mayHoldTasks(f);
-      if (maybe === false) { this.fileCache.delete(f.path); continue; }
+      if (maybe === false) { forget(f.path); continue; }
       if (maybe === true) known.push(f);
       else uncached.push(f);
     }
@@ -415,16 +418,19 @@ class WorkspaceService {
         catch (error) { isUnread = true; setAside(error); return; }
         try {
           this.fileCache.set(file.path, { stamp, records: this.parseVaultFile(file, raw) });
+          this.isStale = true;
         } catch (error) { setAside(error); }
       }));
     }
     if (isUnread) this.noteRetry.schedule(); else this.noteRetry.reset();
+    if (!this.isStale && asideOf() === formerAside) return;
     const vaultMap = new Map();
     for (const entry of this.fileCache.values()) for (const r of entry.records) vaultMap.set(r.id, r);
     this.vaultRecords = vaultMap;
     this.rebuild();
   }
   rebuild() {
+    this.isStale = false;
     const merged = new Map(this.vaultRecords);
     for (const [id, rec] of this.dbRecords) merged.set(id, rec);
     const byNote = new Map();
