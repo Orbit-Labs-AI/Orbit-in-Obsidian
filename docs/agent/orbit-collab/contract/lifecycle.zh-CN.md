@@ -51,7 +51,7 @@ added: 2026-12-23
 1. 名称不等于页面。一个路径上曾经是哪一页、后来去了哪里，Orbit 从 Git 历史里读；本次会话里的变化，从 Obsidian 得知。后来用上这个名称的页面，是另一个页面。
 2. 页面改名或移动后，还是同一个页面。同样的文字放回原来的路径，也是同一个页面。剪切再粘贴也一样：相同的文字在同一次提交里删除又添加，或者由同一位作者在 1 小时内删除又添加。前提是只有一个页面对得上，而且它不是空的。
 3. 先后只看提交的顺序，不看时钟；例外只有上面这一小时和第 5 条。
-4. 决策、评论、审阅、设置和任务，属于写下它的人当时用这个名称所指的页面。页面改名后，它们跟着页面走，不归后来用上这个名称的页面。
+4. 决策、评论、审阅、设置和任务，属于写下它的人当时用这个名称所指的页面。页面改名后，它们跟着页面走，不归后来用上这个名称的页面。页面删除后，决策、评论和任务归之后第一个用上这个名称的页面，除非同样的文字又放回了原处。文字变了再放回来的，算是新的页面。
 5. 成员任务笔记里的任务，没有写明页面是什么时候关联的。如果从创建任务到最后一次修改之间，这个名称换过页面，任务就属于每一个可能的页面，不会只随其中一个归档或删除。
 6. 已删除页面的 `orbit_document_id` 如果现在属于另一个页面，就说明它移到了那里。这次删除到达远端仓库后，Identity 会把这次移动记在 `documents` 这个位置。
 
@@ -196,8 +196,9 @@ added: 2026-12-23
 | --- | --- |
 | `api.references.intercept("archive", files)` | 供自己归档文件的插件使用：`applied` 或 `cancelled`（插件不再移动），或者 `native`（插件继续） |
 | `api.references.recordState(kind, id)` | 操作对一个条目的决定：`kept`、`archived` 或 `deleted` |
-| `api.moves.resolve(path, { sure })` | 页面现在在哪里：那里有文件时就是原路径，否则是新路径；页面已经不在，或者暂时还不知道时，是 `null`。要保存这个答案，先等待 `current()`，并传入 `sure` |
+| `api.moves.resolve(path, { sure, since, event, at })` | 页面现在在哪里：那里有文件时就是原路径，否则是新路径；页面已经不在，或者暂时还不知道时，是 `null`。要保存这个答案，先等待 `current()`，并传入 `sure`。传入记录中一个事件的时间和 ID，得到这条记录所指的页面现在的位置；再用 `at` 传入之后某个事件的 `{ since, event }`，得到那个页面当时的位置 |
 | `api.moves.trail(path, { since, gone, here })` | 供不能指到别的页面的记录使用：当时在这个路径上的页面，现在可能在哪些位置。带 `here: true` 时只列它确实所在的位置，页面已删除就一个也不列 |
+| `api.moves.livesOn(path, { since, gone, removed })` | 成员（`removed.by`）在 `removed.path` 删除了这个页面后，它是否还在别处。Git 误认作被删页面的新页面不算 |
 | `api.moves.isLater({ sha, at }, { since, event, gone })` | 一次提交是否在写下记录之后；还没读完历史时是 `null` |
 | `api.documentLifecycle` | `status(path)`、`history(path)`、`deletionsAt(path, since)`、`deletedPaths()`。`status(path, { since, event })` 说明一条记录所指的那一页后来怎样了；那一页已经删除、最后的名称又被另一页使用时，`path` 为空 |
 | `orbit-moves:changed`、`orbit-identity:lifecycle`、`orbit-references:changed`、`orbit-lifecycle:health` | 页面移动了；状态变了；操作或文件有增减；一次检查结束了 |

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, unlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { makeApp, loadPlugin, changeBus } from "./shell-host.mjs";
@@ -11,6 +11,7 @@ const { createGit } = require("../src/git");
 const { scratchRepos } = require("./engine-helpers.cjs");
 const { PathMoves } = require("../../orbit-collab-core/path-moves");
 const { GitHistory } = require("../../orbit-core/node/git-history");
+const { noteRemovals, storeRemovals } = require("../../orbit-core/collab/store-removals");
 
 const busTurn = () => new Promise(resolve => setTimeout(resolve, 120));
 
@@ -108,6 +109,20 @@ test("A pull takes its turn in Obsidian's queues: renames wait, the pulled files
     await app.fileManager.updateQueue.queue(async () => { order.push("renamed after the unload"); });
     assert.equal(order.at(-2), "renamed after the unload", "an unloaded plugin holds no rename back");
   } finally { plugin.unloadAll(); s.cleanup(); }
+});
+
+test("A record that another Orbit plugin wrote down as removed reaches the team unasked; one that nobody wrote down waits", async () => {
+  const { s, app, engine, done } = await wiredEngine(), [written, lost] = ["a", "b"].map(name => `Collaboration/records/publications/${name}.json`);
+  try {
+    s.commitAs(s.maint, "records", { [written]: "1\n", [lost]: "2\n" });
+    await engine.cycle("manual");
+    noteRemovals(app, [[written, "1\n"]]);
+    for (const path of [written, lost]) unlinkSync(join(s.bob, path));
+    engine.dirty = true;
+    await engine.cycle("manual");
+    assert.deepEqual(engine.status().heldDeletes?.paths, [lost]);
+    assert.deepEqual([s.remoteText(written), s.remoteText(lost), storeRemovals(app).noted([written])], [null, "2\n", []]);
+  } finally { done(); }
 });
 
 test("An own commit and its push reach the bus as delivery and git.head, and api.delivery answers what the engine knows of the path", async () => {
