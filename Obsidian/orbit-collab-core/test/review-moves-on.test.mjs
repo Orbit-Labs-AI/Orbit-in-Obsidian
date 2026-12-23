@@ -28,8 +28,9 @@ for (const [who, wait] of [["its author the next day", 20 * 60 * MINUTE], ["a co
   alice.remove(PAGE);
   await git.commit(["D", PAGE]);
   await team.pass(wait);
-  (who === "a colleague" ? bob : alice).write(PAGE, text);
-  await git.commit(["A", PAGE]);
+  const by = who === "a colleague" ? bob : alice;
+  by.write(PAGE, text);
+  await git.commitAs(by.login, ["A", PAGE]);
   await shows(session, PAGE, "approved, round 1");
 });
 
