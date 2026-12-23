@@ -27,7 +27,7 @@ const { HeldConflicts } = require("./held-conflicts");
 const { PullPart, NOT_HERE_YET } = require("./engine-pull");
 const { VaultFiles } = require("./vault-files");
 const { FoldersOnTheWay } = require("./folders-on-the-way");
-const { sameFile, removeEmptyFolders } = require("./replace-file");
+const { fileNumber, sameFile, removeEmptyFolders } = require("./replace-file");
 const { FileLock, PauseFile, isTaken, takeTurn } = require("./holds");
 
 const storeCanon = p => layoutMod.canonicalPath(p), within = (p, f) => layoutMod.within(p, f);
@@ -175,10 +175,7 @@ const DERIVED = (p, base = undefined) => {
     || [1, 2].some(l => ((within(p, storePath(l, "index")) || within(p, storePath(l, "anchors"))) && c.endsWith(".json")) || storeCanon(storePath(l, "members")) === c)
     || CATALOG.test(c) || (base === null && SEED.some(re => re.test(c))) || (currentLayout() === 2 && inLayout(c, 1));
 };
-const isProtectedConfig = (p, configDir = ".obsidian") => {
-  const dir = String(configDir || ".obsidian").replace(/\/+$/, "").toLowerCase();
-  return p.toLowerCase().startsWith(`${dir}/`) || isGitattributes(p);
-};
+const inConfig = (p, configDir) => p.toLowerCase().startsWith(`${String(configDir || ".obsidian").replace(/\/+$/, "").toLowerCase()}/`);
 const deletedOf = item => item.y === "D" || (item.x === "D" && item.y === " ");
 const fileMode = m => (/^100(644|755)$/.test(m) ? m : "100644");
 const capText = v => (Buffer.byteLength(v || "", "utf8") > CAP ? null : v || "");
@@ -613,11 +610,10 @@ class SyncEngine {
   idle() { return this.exclusive(() => {}, { lockMs: Infinity }).catch(() => {}); }
 
   rmCached(paths) { return this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], paths); }
-  checkoutHead(paths, { head = "HEAD", ...opts } = {}) { return this.git.chunked(["checkout", head], paths, opts); }
   inFileQueue(work) { return this.git?.land ? this.git.land(work) : work(); }
   setSkipped(skipped) { this.set({ skipped: collapseSkipped(skipped) }); }
   get vaultFiles() {
-    return new VaultFiles({ fs: this.fs, git: this.git, clock: this.clock, root: this.root, gitDir: this.gitDir });
+    return new VaultFiles({ fs: this.fs, git: this.git, clock: this.clock, root: this.root, gitDir: this.gitDir, inConfig: p => inConfig(p, this.settings.configDir) });
   }
   sameFile(a, b) { return sameFile(this.fs, this.workFile(a), this.workFile(b)); }
   gitFile(name) { return nodePath.join(this.gitDir, name); }
@@ -1283,7 +1279,10 @@ class SyncEngine {
       revert = reverting.filter(p => tracked.has(p) && !isGitattributes(p));
       if (revert.length) {
         this.markSelfWrite(revert, 2000, await this.headBlobs(revert));
-        await this.checkoutHead(revert, { head: filtered.checkedReverts ? parent : "HEAD", queued: true });
+        const { undone, waits } = await this.undoEdits(revert, filtered.checkedReverts ? parent : "HEAD");
+        revert = undone;
+        for (const path of waits) skipped.push({ path, reason: NOT_HERE_YET });
+        if (waits.length) this.setSkipped(skipped);
       }
       if (attrs.length) {
         const keptRoot = this._gitRel(keptFolder(this.clock.now())), entries = parent ? await this.treeEntries(parent, attrs) : new Map();
@@ -1640,7 +1639,7 @@ class SyncEngine {
     }
     return pathClashes([...listed], changed, this.settings.configDir || ".obsidian");
   }
-  isConfig(p) { return isProtectedConfig(p, this.settings.configDir); }
+  isConfig(p) { return inConfig(p, this.settings.configDir) || isGitattributes(p); }
   async settingsBefore(added, aside) {
     const here = new Map(), copies = new Map(aside.map(i => [i.path, i.copy]));
     for (const p of added.filter(i => this.isConfig(i))) {
@@ -2141,8 +2140,8 @@ class SyncEngine {
         const st = await this.fs.lstat(this.workFile(i.path));
         if (i.deleted && st.isDirectory()) continue;
         if (!st.isFile() || i.deleted) { failed.set(i.path, maintMsg("changed while it was kept aside")); continue; }
+        restInos.add(await fileNumber(this.fs, this.workFile(i.path)));
         copied.set(i.path, st);
-        if (st.ino) restInos.add(`${st.dev}:${st.ino}`);
       } catch { if (!i.deleted) failed.set(i.path, maintMsg("could not be kept aside")); }
     }
     const [hashes, entries] = await Promise.all([this.hashFiles([...copied.keys()]), this.treeEntries("HEAD", restore.map(i => i.path))]);
@@ -2170,7 +2169,7 @@ class SyncEngine {
       } catch { copied.delete(p); failed.set(p, maintMsg("could not be kept aside")); }
     }
     const sameIno = new Set();
-    for (const p of aside) { const st = await this.fs.stat(this.workFile(p)).catch(() => null); if (st?.ino && restInos.has(`${st.dev}:${st.ino}`)) sameIno.add(p); }
+    for (const p of aside) { const number = await fileNumber(this.fs, this.workFile(p)).catch(() => ""); if (number && restInos.has(number)) sameIno.add(p); }
     const wanted = restore.map(i => i.path).filter(p => !failed.has(p) && !repeated.has(p)), missing = wanted.filter(p => delSet.has(p)), changed = wanted.filter(p => !delSet.has(p));
     for (const p of [...wanted, ...aside]) this.noteRestore(p, now);
     if (missing.length) await this.wantBack(missing);

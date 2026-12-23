@@ -123,6 +123,7 @@ These files stay on the device:
 1. On a maintainer's device Orbit Sync keeps a block in `.gitignore` that lets just these files through. The text around it stays.
 2. If the same change comes back 3 times within 10 minutes, Orbit Sync stops undoing it for up to 10 minutes.
 3. A member's `.gitattributes` goes to the kept folder, and the team's version comes back.
+4. Whatever Orbit Sync writes in `<config>` replaces the file in one step, and only while it holds what Orbit Sync has read. So a quit leaves the old file or the new one, never half of one. A change that cannot be undone yet, because another program has the file open, waits and is listed under **Not synced**.
 
 ## Builds
 

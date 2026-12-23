@@ -11,6 +11,7 @@ const { mergeFile } = require("./merge");
 const { nextStep, standsAt } = require("./held-config");
 const { pluginActive } = require("./plugin-active");
 const { keptFolder, KEPT_DIR } = require("./protection");
+const { flushFile } = require("../../orbit-core/storage/vault-paths");
 
 const SCRATCH = "orbit-sync-write-", NOTHING = Buffer.alloc(0), EMPTY_BLOB = trust.gitBlobOid(NOTHING);
 const TRIES_PER_SESSION = 3, SELF_WRITE_MS = 3000;
@@ -89,11 +90,11 @@ class HeldFiles {
     return { disk, atHead: disk === head || (Boolean(head) && digest?.lf === head), link: digest?.link === true };
   }
   async writeFile(p, bytes, expected) {
-    const root = this.git?.cwd, engine = this.plugin.engine, gitDir = root && await engine?.locate?.();
+    const root = this.git?.cwd, engine = this.plugin.engine, gitDir = root && await Promise.resolve(engine?.locate?.()).catch(() => false);
     const written = new Map([[p, bytes === null ? "" : trust.gitBlobOid(bytes)]]);
     this.config.memo.disk.delete(p);
     const changed = () => { engine?.markDirty?.(); return false; };
-    if (!root) {
+    if (!root || gitDir === false) {
       const was = await this.config._readBytes(p);
       if (expected !== undefined && expected !== (was ? trust.gitBlobOid(was) : "")) return changed();
       if (bytes) await this.config._writeBytes(p, bytes);
@@ -110,6 +111,7 @@ class HeldFiles {
           const mode = link ? 0o644 : await fs.stat(target).then(s => s.mode & 0o777, () => 0o644);
           await fs.mkdir(folder, { recursive: true });
           await fs.writeFile(scratch, bytes, { mode });
+          await flushFile(fs, scratch);
         }
         const was = link ? Buffer.from(await fs.readlink(target)) : await fs.readFile(target).catch(e => { if (e.code !== "ENOENT") throw e; return null; });
         if (expected !== undefined && expected !== (was ? trust.gitBlobOid(was) : "")) return changed();
