@@ -4,7 +4,7 @@ const { Plugin, ItemView, Notice } = require("obsidian");
 const kit = require("../../../../orbit-core/ui/ui-kit");
 const { t, configureI18n, registerCatalogs, language } = require("../../../../orbit-core/runtime/i18n");
 const { createLogger } = require("../../../../orbit-core/runtime/diagnostics");
-const { frameBatched } = require("../../../../orbit-core/runtime/schedule");
+const { frameBatched, wakeDelay } = require("../../../../orbit-core/runtime/schedule");
 const { getCapability } = require("../../../../orbit-core/runtime/capabilities");
 const { releaseKitStyles } = require("../../../../orbit-core/ui/kit-styles");
 const { reviewsApi } = require("../../../../orbit-core/ui/trajectory");
@@ -74,7 +74,27 @@ class OrbitBoardView extends ItemView {
     this.board = u.el(ws, "div", "ob-cols is-scroll");
     this.detailEl = Object.assign(u.el(ws, "aside", "ob-det"), { hidden: true });
     this.unsubscribe = this.plugin.subscribe(() => this.refreshSafely());
+    this.watchDay();
     this.renderData();
+  }
+  watchDay() {
+    const doc = this.contentEl.ownerDocument, win = doc.defaultView;
+    let shown = u.day(), timer = null;
+    const check = () => {
+      clearTimeout(timer);
+      const now = new Date();
+      timer = setTimeout(check, wakeDelay(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime(), now.getTime()));
+      timer.unref?.();
+      if (u.day() !== shown) { shown = u.day(); this.refreshSafely(); }
+    };
+    doc.addEventListener("visibilitychange", check);
+    win?.addEventListener("focus", check);
+    this.stopDayWatch = () => {
+      clearTimeout(timer);
+      doc.removeEventListener("visibilitychange", check);
+      win?.removeEventListener("focus", check);
+    };
+    check();
   }
   async relabel() {
     const kept = this.detail && { ...this.detail, draft: this.form?.draft() || null };
@@ -128,6 +148,7 @@ class OrbitBoardView extends ItemView {
   onClose() {
     this.leaveDetail();
     clearTimeout(this.statusTimer);
+    this.stopDayWatch?.();
     this.wbCleanup();
     this.cleanupReviews?.();
     this.taskList?.dispose();
@@ -140,7 +161,7 @@ class OrbitBoardView extends ItemView {
   visibleTasks(snap, { display = true } = {}) {
     const f = { ...this.filtersOf("tasks"), query: this.state.filters.query }, td = this.opt("todos", "tasks") === true;
     const sd = Boolean(this.opt("showDone", "tasks")), sc = Boolean(this.opt("showCanceled", "tasks")), slot = display ? "s" : "a";
-    const k = JSON.stringify([td, sd, sc, this.state.sortBy, this.direction(), f]);
+    const k = JSON.stringify([u.day(), td, sd, sc, this.state.sortBy, this.direction(), f]);
     if (this._vm?.ref !== snap.tasks || this._vm?.k !== k) this._vm = { ref: snap.tasks, k };
     if (this._vm[slot]) return this._vm[slot].slice();
     const hid = new Set(display ? [...(!sd && !(f.status || []).includes("done") ? ["done"] : []), ...(!sc && !(f.status || []).includes("canceled") ? ["canceled"] : [])] : []);
@@ -165,7 +186,7 @@ class OrbitBoardView extends ItemView {
   }
   renderData(force = true) {
     const snap = this.plugin.snapshot(), revs = this.plugin.revisions(), m = this.mode;
-    const rk = JSON.stringify([m, this.state, this.device().tabs[m], this.visits?.get(m), this.detail?.kind, this.detail?.id, snap.canWrite, snap.available, language(), revs]);
+    const rk = JSON.stringify([m, u.day(), this.state, this.device().tabs[m], this.visits?.get(m), this.detail?.kind, this.detail?.id, snap.canWrite, snap.available, language(), revs]);
     if (!force && rk === this.rKey) return;
     this.rKey = rk;
     const ts = m === "tasks" ? this.visibleTasks(snap) : [];

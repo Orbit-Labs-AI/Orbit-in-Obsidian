@@ -68,8 +68,8 @@ export async function boardApp({ files = {} } = {}) {
   const notices = obsidianStub.notices;
   notices.length = 0;
   const views = [];
-  async function openView() {
-    const containerEl = env.element("div", { parent: env.doc.body }), contentEl = env.element("div", { parent: containerEl });
+  async function openView(container = {}) {
+    const containerEl = Object.assign(env.element("div", { parent: env.doc.body }), container), contentEl = env.element("div", { parent: containerEl });
     const leaf = { app, updateHeader() {}, view: null }, view = plugin.createView(leaf), owned = new Set();
     Object.assign(view, {
       containerEl, contentEl,

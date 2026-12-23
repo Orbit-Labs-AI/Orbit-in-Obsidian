@@ -4,6 +4,7 @@ const { Menu, setIcon } = require("obsidian");
 const kit = require("../../../../orbit-core/ui/ui-kit");
 const { renderSafeMarkdown } = require("../../../../orbit-core/markdown/safe-markdown");
 const { t, language } = require("../../../../orbit-core/runtime/i18n");
+const { dayKey, today, addDays } = require("../../../../orbit-core/ui/dates");
 const { leafVisible } = require("../../../../orbit-core/runtime/visibility");
 const { PRIORITIES } = require("../../../core/constants");
 const graph = require("../../../core/task-graph");
@@ -145,9 +146,7 @@ function hierarchy(rs) {
   return out;
 }
 
-const day = (o = 0) => {
-  const d = new Date(Date.now() + o * 86400000);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const day = (o = 0) => dayKey(addDays(today(), o));
 const isOverdue = v => Boolean(v?.due) && v.due < day() && !CLOSED.has(v.status);
 const dueLabel = v => {
   const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(v || "");

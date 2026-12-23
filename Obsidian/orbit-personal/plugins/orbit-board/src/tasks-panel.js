@@ -222,7 +222,7 @@ const tasksPanel = {
     const r = it.record, v = r.values, p = u.subProg(r, snap.tasks);
     return JSON.stringify([r.heads, v.title, v.status, v.archived, v.priority, v.labels, v.project, v.due, u.isOverdue(v), p.done, p.total,
       u.blockersOf(r, snap.tasks).length, u.relTasks(snap, r).length, u.docLinks(r).length, it.depth, it.children, it.folded, this.detail?.id === r.id,
-      snap.canWrite, this.state.groupBy, extra || this.opt("fields", "tasks"), language()]);
+      snap.canWrite, u.day(), this.state.groupBy, extra || this.opt("fields", "tasks"), language()]);
   },
   renderLanes(groups, snap) {
     this.board.classList.remove("is-scroll");
