@@ -22,6 +22,7 @@ const layoutModule = require("../src/layout-sync");
 const { LayoutSync, sameTeamLayout, withTeamLayout, mergeRibbon, captureKey, readVerifiedLayout, rememberVerifiedLayout,
   VERIFIED_LAYOUT_STORAGE_KEY, TABS_APPLIED_STORAGE_KEY, TABS_SAVE_INTERVAL_MS, TABS_BLUR_SAVE_GAP_MS } = layoutModule;
 const { place } = require("../../orbit-collab-core/store-layout");
+const { OwnPlaces } = require("../../orbit-core/collab/own-places");
 const accountFolder = login => `${place("accounts")}/${login}`;
 
 const DEVICE = "0f8b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d";
@@ -105,7 +106,7 @@ function makeConfig(overrides = {}) {
 
 function makeSync(appParts, configParts = makeConfig(), extra = {}) {
   let renders = 0;
-  const plugin = { app: appParts.app, configSync: configParts.config, render() { renders++; }, saveEditors: async () => {}, engine: { state: { state: "synced" }, touch() {} }, ...extra };
+  const plugin = { app: appParts.app, configSync: configParts.config, render() { renders++; }, saveEditors: async () => {}, engine: { state: { state: "synced" }, touch() {} }, places: new OwnPlaces(), ...extra };
   const sync = new LayoutSync(plugin);
   return { sync, plugin, renders: () => renders };
 }
@@ -383,28 +384,31 @@ test("The account's tabs are saved at most every ten minutes while they change, 
   sync.accountState = async () => state;
   sync.start();
   sync.startedAt = 0;
+  const capture = async () => { await sync.capture(); await sync.tabsSaving; };
   const changeTabs = file => { const next = deviceLayout(); next.main.children[0].children[0].state.state.file = file; parts.setLive(next); };
   changeTabs("Notes/A.md");
-  await sync.capture();
+  await capture();
   assert.equal(saved.length, 1, "the first change after start is saved at once");
   changeTabs("Notes/B.md");
-  await sync.capture();
+  await capture();
   assert.equal(saved.length, 1);
   t.mock.timers.tick(TABS_BLUR_SAVE_GAP_MS - 1);
   sync.onBlur();
   assert.equal(saved.length, 1);
   t.mock.timers.tick(1);
   sync.onBlur();
+  await sync.tabsSaving;
   assert.equal(saved.length, 2, "leaving the window saves once two minutes have passed");
   changeTabs("Notes/A.md");
-  await sync.capture();
+  await capture();
   t.mock.timers.tick(TABS_SAVE_INTERVAL_MS - 1);
   assert.equal(saved.length, 2);
   t.mock.timers.tick(1);
+  await sync.tabsSaving;
   assert.equal(saved.length, 3, "the timer saves ten minutes after the last save");
   changeTabs("Notes/B.md");
-  await sync.capture();
-  sync.stop();
+  await capture();
+  await sync.stop();
   assert.equal(saved.length, 4, "unloading saves what changed without waiting");
 });
 
@@ -610,24 +614,25 @@ for (const update of ["none", "before quit", "during startup"]) {
   });
 }
 
-function quittingDevice(t) {
-  const clock = createClock();
+function quittingDevice(t, { places = new OwnPlaces(), older = null } = {}) {
+  const clock = createClock(), files = new Map(), file = `${accountFolder("alice")}/workspace--${DEVICE}.json`;
   clock.install(t);
-  const files = new Map(), storage = makeStorage({ "orbit-identity-device": DEVICE });
+  if (older) files.set(file, JSON.stringify({ schema: 1, namespace: "workspace", device: DEVICE, login: "alice", entries: { main: [{ main: older, active: "" }, Date.now() - 1000] } }));
+  const storage = makeStorage({ "orbit-identity-device": DEVICE });
   const parts = makeApp({ files, storage, layoutReady: true });
-  const { sync, plugin } = makeSync(parts);
+  const { sync, plugin } = makeSync(parts, makeConfig(), { places });
   const { workspace, vault } = parts.app;
   vault.adapter.mkdir = async () => {};
   vault.adapter.write = async (path, text) => files.set(path, text);
-  const file = `${accountFolder("alice")}/workspace--${DEVICE}.json`;
   const quit = () => {
     const waits = [];
     workspace.trigger("quit", { add: run => waits.push(run()) });
     return waits;
   };
-  const show = name => {
+  const show = (...names) => {
     const next = deviceLayout();
-    next.main.children[0].children[0].state.state.file = name;
+    next.main.children[0].children = names.map(name => leaf(name, "markdown", {}, { file: name }));
+    next.main.children[0].currentTab = names.length - 1;
     parts.setLive(next);
     workspace.trigger("layout-change");
   };
@@ -674,4 +679,87 @@ test("a pending capture does not save tabs for an account that changed before qu
   plugin.configSync.login = "other";
   await Promise.all(quit());
   assert.doesNotMatch([...files.values()].join(""), /Notes\/B\.md/);
+});
+
+const placesOfTeam = () => new OwnPlaces({ folder: () => "Local", ignored: async paths => paths.filter(path => path.startsWith("Scratch/")) });
+const tabsIn = text => { const [group] = JSON.parse(text).entries.main[0].main.children; return [group.children.map(({ state }) => state.state.file), group.currentTab]; };
+
+test("tabs of pages that stay on this device are left out of the saved tabs, and the chosen tab stays the chosen one", async t => {
+  const { clock, show, text } = quittingDevice(t, { places: placesOfTeam() });
+  await clock.advance(9000);
+  show("私有/one.md", "Local/two.md", "Notes/A.md", "Scratch/three.md", "Notes/B.md");
+  await clock.advance(5500);
+  assert.deepEqual(tabsIn(text()), [["Notes/A.md", "Notes/B.md"], 1]);
+});
+
+test("no tabs are saved while nobody can say which pages stay on this device, and they are saved two minutes after an answer is possible", async t => {
+  const places = placesOfTeam(), { ignored } = places, { clock, show, text } = quittingDevice(t, { places });
+  await clock.advance(9000);
+  places.ignored = async () => { throw new Error("Git is busy."); };
+  show("Scratch/three.md", "Notes/A.md");
+  await clock.advance(5500);
+  assert.equal(text(), "");
+  places.ignored = ignored;
+  await clock.advance(TABS_BLUR_SAVE_GAP_MS + 2000);
+  assert.deepEqual(tabsIn(text()), [["Notes/A.md"], 0]);
+});
+
+for (const [open, left] of [[["Local/two.md", "Notes/A.md"], ["Notes/A.md"]], [["Local/two.md"], null]]) {
+  test(`the next save takes back the names that an older build saved (open now: ${open.join(", ")})`, async t => {
+    const main = deviceLayout().main;
+    main.children[0].children = ["Local/two.md", "Scratch/three.md"].map(name => leaf(name, "markdown", {}, { file: name }));
+    const { clock, show, text } = quittingDevice(t, { places: placesOfTeam(), older: main });
+    await clock.advance(9000);
+    assert.match(text(), /two\.md/);
+    show(...open);
+    await clock.advance(5500);
+    assert.doesNotMatch(text(), /two|three/);
+    if (left) assert.deepEqual(tabsIn(text())[0], left); else assert.equal(JSON.parse(text()).entries.main[0], null);
+  });
+}
+
+test("Obsidian waits at quitting for tabs whose pages are still being checked", async t => {
+  const places = placesOfTeam(), { clock, show, quit, text } = quittingDevice(t, { places });
+  let answer;
+  places.ignored = () => new Promise(resolve => { answer = () => resolve([]); });
+  await clock.advance(9000);
+  show("Notes/A.md");
+  await clock.advance(4500);
+  const waits = quit();
+  assert.equal(waits.length, 1);
+  answer();
+  await Promise.all(waits);
+  assert.deepEqual(tabsIn(text()), [["Notes/A.md"], 0]);
+});
+
+test("quitting while the pages of the last tabs are still being checked saves them even when the layout has changed again without new tabs", async t => {
+  const places = placesOfTeam(), { clock, show, quit, text } = quittingDevice(t, { places }), answers = [];
+  places.ignored = () => new Promise(resolve => { answers.push(() => resolve([])); });
+  await clock.advance(9000);
+  show("Notes/A.md");
+  await clock.advance(4500);
+  show("Notes/A.md");
+  const waits = quit();
+  places.ignored = async () => [];
+  assert.equal(answers.length, 1);
+  answers[0]();
+  await Promise.all(waits);
+  assert.deepEqual(tabsIn(text()), [["Notes/A.md"], 0]);
+});
+
+test("the team layout names no page that a maintainer has open: neither a panel's title nor its state says which page it shows", async () => {
+  const layout = deviceLayout(), config = makeConfig({ role: "maintainer", login: "maint", trustedJson: async () => null });
+  layout.left.children[0].children.push(
+    leaf("e", "localgraph", { icon: "git-fork", title: "Graph of Diary" }, { file: "私有/Diary.md", options: {} }),
+    leaf("f", "orbit-changes", { icon: "git-compare", title: "Changes to Diary" }, { path: "私有/Diary.md", since: "" }),
+  );
+  const { sync } = makeSync(makeApp({ layout, layoutReady: true }), config);
+  await sync.captureTeam(layout);
+  const [{ value }] = config.written, panels = value.left.children[0].children;
+  assert.doesNotMatch(JSON.stringify(value), /Diary/);
+  assert.deepEqual(panels.slice(-2).map(({ state }) => state.title), ["localgraph", "orbit-changes"]);
+  assert.equal(panels[0].state.title, "Files!");
+  const other = deviceLayout();
+  other.left.children[0].children.push(leaf("e", "localgraph", {}, { file: "Notes/A.md", options: {} }), leaf("f", "orbit-changes", {}, { path: "Notes/A.md", since: "" }));
+  assert.equal(captureKey(other), captureKey(layout), "another page in these panels is no change of the team layout");
 });

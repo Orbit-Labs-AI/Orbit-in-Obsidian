@@ -265,8 +265,9 @@ class AccessHost {
       if (stillWanted && !await stillWanted()) return this.rules();
       const { replaceTeamFile } = require("../../orbit-collab-core/team-file");
       const read = await readRuleFile(adapter, path, wholeRules, { had: Boolean(this.accessRules.last?.value) });
-      if (read.state === "unusable") throw this.notChanged(path, read.text === null);
-      if (read.state === "missing") {
+      const isFirst = read.state === "missing" || await this.accessRules.isUnwritten(read.text);
+      if (read.state === "unusable" && !isFirst) throw this.notChanged(path, read.text === null);
+      if (isFirst) {
         const text = this.changedText(path, { enforce: false, rules: {} }, change);
         if (text === null) return this.rules();
         await replaceTeamFile(adapter, path, null, text, { check });

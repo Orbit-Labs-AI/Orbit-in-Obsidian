@@ -35,6 +35,17 @@ for (const [what, pairs, expected] of [
   test(`the reported renames, taken in their order, tell which page each name has now: ${what}`, () => assert.deepEqual(reports(...pairs).pages(), expected));
 }
 
+test("the place that a page of the team has now is told whatever the letter case of its name, also when it is back at its own, and never after its deletion", () => {
+  const { renames, note } = reports([PLAN, OLD], [DRAFT, PLAN], [OLD, FINAL]);
+  assert.deepEqual([PLAN, PLAN.toUpperCase(), DRAFT, FINAL, OLD].map(page => renames.placeOf(page)), [FINAL, FINAL, PLAN, "", ""]);
+  note([FINAL, OLD]);
+  note([PLAN, DRAFT]);
+  note([OLD, PLAN]);
+  assert.deepEqual([PLAN, DRAFT].map(page => renames.placeOf(page)), [PLAN, DRAFT]);
+  renames.noteDeletion(PLAN, 9);
+  assert.equal(renames.placeOf(PLAN), "");
+});
+
 for (const [what, pairs, expected] of [
   ["the page left under a spelling that Git does not have", [["Plan.md", "Archive/plan.md"], ["Archive/plan.md", "Archive/final.md"]], { "archive/final.md": PLAN }],
   ["the letter case changed in the same step", [[PLAN, "Plan.md"], ["Plan.md", FINAL]], { [FINAL]: PLAN }],

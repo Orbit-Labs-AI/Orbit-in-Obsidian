@@ -82,7 +82,7 @@ Right-click your page and choose **Set priority and permission**.
 - The maintainers and the people in charge of the folder can always edit the text. Everybody can read the page: keep confidential things in the private folder.
 - Only the owner and the maintainers can restrict a page. If it has no owner, choose one first. The priority can be changed by everybody who may edit the page.
 - The status bar then shows the priority and a lock. A click opens the same dialog.
-- If you move the page into the private folder, it is deleted for the team, and nobody learns its new name from Orbit. Its restriction and priority come back when you move it back in Obsidian. Obsidian itself may write the new name into notes that link to the page.
+- If you move the page into the private folder, it is deleted for the team, and nobody learns its new name from Orbit. While it is there, it takes no comments, and no task or vote can link to it. The same holds for a folder that Git ignores. Its restriction and priority come back when you move it back in Obsidian. Obsidian itself may write the new name into notes that link to the page.
 - The restriction stays when you rename or move the page and when it gets a new owner. If you hand it over, nobody gets more rights than before; the new owner can choose anew.
 - Somebody to whom only the former owner had assigned a restricted page keeps it on the Board, but cannot edit it at first. The new owner finds them in the same dialog under **Waiting for the owner** and chooses **Confirm**, or takes them off.
 - If the dialog says that others can still edit, your team only shows its rules and does not enforce them yet.

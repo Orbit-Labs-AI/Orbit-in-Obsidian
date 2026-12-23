@@ -35,6 +35,7 @@ class OpenNotes {
   cannotHear(file) { return [...this.cardsOf(file).filter(card => card.subpath), ...this.closing(file)]; }
   othersOf(view) { return [...this.hearing(view.file), ...this.closing(view.file)].filter(other => other !== view); }
   statesOf(file) {
+    if (isCanvas(file.path)) panesOf(this.app, file).forEach(require("./canvas-view").takeInWriting);
     const left = this.left.get(file) || [], live = [...this.hearing(file), ...this.closing(file)].map(view => this.talk.stateOf(view));
     return [...live, ...left.filter(({ view }) => !live.some(state => state.view === view))];
   }
@@ -247,7 +248,7 @@ class OpenNotes {
     const known = [...onRecord].filter(([, { id }]) => id), lasting = known.filter(([key, { decided }]) => decided || disputes.has(key));
     if (!known.length) return;
     try { await this.plugin.engine?.heldConflicts.close(known.map(([, { id }]) => id), new Set(lasting.map(([, { id }]) => id))); }
-    catch (error) { this.plugin.log?.warn?.("sync.dispute-open", { path: file.path, error: String(error?.name || "Error") }); }
+    catch (error) { void this.plugin.logPages?.({ level: "warn", event: "sync.dispute-open", paths: [file.path], data: { error: String(error?.name || "Error") } }); }
   }
 
   async dropDisputes(file) { if (this.onRecord.has(file) && !this.files().has(file)) await this.close(file, this.onRecord.get(file), new Map()); }
@@ -333,7 +334,7 @@ class OpenNotes {
       await null;
       while (!this.isGone(file) && showing(view, file) && (view.saving || isUnsaved(view))) await (view.saving ? quietly(view.savePromise) : this.meet(file));
       if (showing(view, file)) await view.leaf.openFile(target, { active: false });
-    } catch (error) { this.plugin.log?.warn?.("sync.tab-left-behind", { path: target.path, error: String(error?.name || "Error") }); }
+    } catch (error) { void this.plugin.logPages?.({ level: "warn", event: "sync.tab-left-behind", paths: [target.path], data: { error: String(error?.name || "Error") } }); }
     finally { this.following.delete(view); }
   }
 

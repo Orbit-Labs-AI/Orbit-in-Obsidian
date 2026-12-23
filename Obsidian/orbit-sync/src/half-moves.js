@@ -6,6 +6,7 @@ const { holdsMostOf, shareOf } = require("./page-lines");
 
 const FILE = "orbit-sync/half-moves.json", TRASH = /^\.trash\//i, TEXT_BYTES = 4 * 1048576, NOTE_BYTES = 131072, COMPARISONS = 500;
 const nameOf = p => p.slice(p.lastIndexOf("/") + 1);
+const isAway = (host, p) => host.privatePath(p) || TRASH.test(p);
 const push = (map, key, value) => { if (map.has(key)) map.get(key).push(value); else map.set(key, [value]); };
 const readPlaces = value => (isObj(value) && value.schema === 1 && isObj(value.moves) && Object.values(value.moves).every(to => typeof to === "string") ? new Map(Object.entries(value.moves)) : null);
 
@@ -52,7 +53,7 @@ class HalfMoves {
   isFresh(p) { return this.seen ? !this.seen.has(p) : !p.startsWith("."); }
 
   async pair(host, { gone, waiting, sent = new Map(), told }) {
-    const here = waiting.filter(p => !host.privatePath(p) && !TRASH.test(p)), at = new Set(here), leaving = new Set(gone.filter(p => !isRecord(p))), places = new Map(), next = new Map(here.map(p => [told.get(p), p]));
+    const here = waiting.filter(p => !isAway(host, p)), at = new Set(here), leaving = new Set(gone.filter(p => !isRecord(p))), places = new Map(), next = new Map(here.map(p => [told.get(p), p]));
     for (const [from, to] of this.places) {
       const place = at.has(to) ? to : next.get(to);
       if (place && !await host.fs.lstat(host.workFile(from)).then(Boolean, () => false)) places.set(from, place);
@@ -75,4 +76,4 @@ class HalfMoves {
   }
 }
 
-module.exports = { HalfMoves, HALF_MOVES: FILE };
+module.exports = { HalfMoves, HALF_MOVES: FILE, isAway };
