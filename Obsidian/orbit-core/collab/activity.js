@@ -122,7 +122,7 @@ async function analyzeBatch({
   const wantEvents = scope?.events !== false && !only, wantPages = scope?.pages !== false;
   const eventRoots = () => [...new Set([storePath(1, "events"), LAYOUT2_EVENTS(), spelledLike("Collaboration/x", LAYOUT2_EVENTS())])];
   const commits = Array.isArray(given) ? given : await git.log(base, head, { details: true });
-  const changes = only ? await git.diff(base, head, only.paths) : await git.diff(base, head, !wantPages && wantEvents ? eventRoots() : []);
+  const changes = only?.renamed ? [{ status: "R", ...only.renamed }] : only ? await git.diff(base, head, only.paths) : await git.diff(base, head, !wantPages && wantEvents ? eventRoots() : []);
   const authorKey = a => (a?.login ? a.login : `email:${String(a?.email || "").toLowerCase()}`);
   const fromChange = a => !only || !only.sender || authorKey(a) === only.sender;
   const rows = new Map(), notices = new Map(), touched = new Map(), failed = new Map();
