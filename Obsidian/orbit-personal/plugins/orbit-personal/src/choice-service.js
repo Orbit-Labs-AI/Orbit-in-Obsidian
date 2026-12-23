@@ -89,7 +89,10 @@ class ChoiceService {
     this.app.workspace?.trigger?.(EVENT, { id, revision: this.rev });
   }
   enqueue(op) { const run = this.queue.then(op); this.queue = run.catch(() => {}); return run; }
-  async start() { await this.reload(); }
+  async start() {
+    this.offQuit ??= onQuit(this.app, () => this.queue);
+    await this.reload();
+  }
   async readFiles(id = "") {
     const root = place("choices"), { adapter } = this, found = new Map(), unreadable = new Set();
     const paths = await adapter.exists(root) ? ((await adapter.list(root)).files || []).filter(p => p.endsWith(".json") && p.startsWith(`${root}/${id}`)) : [];
@@ -353,6 +356,6 @@ class ChoiceService {
       default: throw new Error(t("Unknown request operation."));
     }
   }
-  dispose() { this.disposed = true; this.listeners.clear(); }
+  dispose() { this.disposed = true; this.offQuit?.(); this.listeners.clear(); }
 }
 module.exports = { ChoiceService, parseListSelection, STATUSES, PRIORITIES };

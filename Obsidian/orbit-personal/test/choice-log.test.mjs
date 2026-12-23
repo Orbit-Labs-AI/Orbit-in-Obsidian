@@ -205,6 +205,25 @@ describe("A choice on a device whose clock is behind", () => {
   });
 });
 
+describe("A choice that is being saved", () => {
+  it("is waited for when Obsidian quits", async () => {
+    const app = memoryApp(), quits = [], { write } = app.vault.adapter, svc = new ChoiceService(recordPlugin(app));
+    app.workspace.on = (name, run) => { if (name === "quit") quits.push(run); return {}; };
+    await svc.start();
+    let release, waited = null, isDone = false;
+    app.vault.adapter.write = (path, text) => new Promise(resolve => { release = () => resolve(write(path, text)); });
+    const saved = svc.create({ title: "Last words" });
+    for (const quit of quits) quit({ addPromise: promise => { waited = promise; } });
+    void waited?.then(() => { isDone = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(waited && !isDone);
+    release();
+    await saved;
+    await waited;
+    svc.dispose();
+  });
+});
+
 describe("Choices whose file cannot be read", () => {
   it("stay on screen as last known, are named as a problem, and their file is never replaced", async () => {
     const { app, plugin, svc, choice, file } = await service();
