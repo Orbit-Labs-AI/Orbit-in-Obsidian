@@ -153,3 +153,75 @@ it("a device that knows the maintainers takes no version by somebody else for th
   assert.equal(bob.config.state.maintainerRoot, s.git(s.maint, "rev-parse", "HEAD").trim());
   assert.equal((await bob.config.authorship(PROTECTION)).trusted, false);
 });
+
+describe("a vault whose list a maintainer has saved, but not the rules, which somebody else committed", () => {
+  const STATE = JSON.stringify({ schema: 1, base: {}, reported: {}, maintainers: ["maint"] }), LAST = ".git/orbit-sync/access-last.json";
+  const resaved = files => Object.fromEntries(Object.entries(files).map(([file, text]) => [file, `${text}\n`]));
+  function begun(t, login, files = RULES, last = undefined) {
+    const s = withBase(t), folder = login === "maint" ? s.maint : notItsAuthor(s, files);
+    if (login === "maint") notItsAuthor(s, files);
+    s.git(s.maint, "fetch", "-q", "origin");
+    s.git(s.maint, "reset", "-q", "--hard", "origin/collab");
+    s.write(folder, ".obsidian/plugins/orbit-sync/config-state.json", STATE);
+    if (last !== undefined) s.write(folder, LAST, json({ schema: 1, sha: "", text: last, at: 1 }));
+    return { s, box: device(s, login, { folder }), save: saved => s.commitAs(s.maint, "a maintainer saves", resaved(saved)) };
+  }
+
+  it("keeps back what those rules protect and new top-level folders, also after a member has loosened them, names each file to save, and follows them once they are saved", async t => {
+    const { s, box: bob, save } = begun(t, "bob"), alice = s.clone("other");
+    for (const [option, value] of [["user.name", "alice"], ["user.email", "alice@users.noreply.github.com"]]) s.git(alice, "config", option, value);
+    assert.deepEqual(await leaves(s, bob, "before"), [NOTE]);
+    save({ [SYNC]: syncFile(["maint"]) });
+    await bob.sync();
+    for (const when of ["the list is saved", "after a restart", "loosened"]) {
+      if (when === "after a restart") bob.restart();
+      if (when === "loosened") {
+        s.git(alice, "pull", "-q", "--ff-only", "origin", "collab");
+        s.commitAs(alice, "alice loosens the rules", { [PROTECTION]: protection([], { privateFolder: "" }), [ACCESS]: access({}) });
+        await bob.sync();
+      }
+      assert.deepEqual(await leaves(s, bob, when), [NOTE], when);
+      const problems = told(bob);
+      assert.deepEqual(Object.keys(problems).sort(), ["unsaved-access", "unsaved-protection"], when);
+      for (const [key, file] of [["unsaved-access", ACCESS], ["unsaved-protection", PROTECTION]]) assert.ok(problems[key].includes(file) && problems[key].includes("@maint"), when);
+      assert.deepEqual([bob.held(), bob.skipped()[HANDBOOK]], [[MONEY], "held until a maintainer has saved the protection rules"], when);
+    }
+    s.git(s.maint, "pull", "-q", "--ff-only", "origin", "collab");
+    save(RULES);
+    await bob.sync();
+    assert.deepEqual([await leaves(s, bob, "all saved"), told(bob), bob.held()], [[GUIDE, NOTE, IDEA], {}, [MONEY]]);
+  });
+
+  for (const [what, last, committed] of [["knew no edit rules takes the committed ones", null, access()], ["knew stricter edit rules keeps those", access(), access({})]]) {
+    it(`a device whose earlier build ${what} until a maintainer has saved the file`, async t => {
+      const { s, box: bob, save } = begun(t, "bob", { ...RULES, [ACCESS]: committed }, last);
+      save({ [SYNC]: syncFile(["maint"]) });
+      await bob.sync();
+      assert.deepEqual([await leaves(s, bob, "the list is saved", [MONEY, NOTE]), bob.held()], [[NOTE], [MONEY]]);
+      save({ [ACCESS]: access({ "notes/": { owners: ["alice"], editors: [] } }) });
+      await bob.sync();
+      assert.deepEqual([await leaves(s, bob, "all saved", [MONEY, NOTE]), bob.held()], [[MONEY], [NOTE]]);
+    });
+  }
+
+  it("keeps the maintainer's private notes on their own device and tells them there which files to save", async t => {
+    const { s, box: maint, save } = begun(t, "maint");
+    save({ [SYNC]: syncFile(["maint"]) });
+    assert.deepEqual(await leaves(s, maint, "the list is saved", [HANDBOOK, NOTE, DIARY]), [HANDBOOK, NOTE]);
+    assert.deepEqual(Object.keys(told(maint)).sort(), ["unsaved-access", "unsaved-protection"]);
+    for (const [file, text] of Object.entries(resaved(RULES))) maint.write(file, text);
+    await maint.sync();
+    assert.deepEqual([await leaves(s, maint, "all saved", [IDEA, DIARY]), told(maint)], [[IDEA], {}]);
+  });
+
+  it("goes on as before when nobody has written any rules, also when a member adds some later", async t => {
+    const { s, box: bob, save } = begun(t, "bob", {}), alice = s.clone("other");
+    for (const [option, value] of [["user.name", "alice"], ["user.email", "alice@users.noreply.github.com"]]) s.git(alice, "config", option, value);
+    save({ [SYNC]: syncFile(["maint"]) });
+    s.git(alice, "pull", "-q", "--ff-only", "origin", "collab");
+    s.commitAs(alice, "alice writes rules", { [PROTECTION]: protection(["Handbook/"]) });
+    await bob.sync();
+    assert.deepEqual(await leaves(s, bob, "now", [HANDBOOK, NOTE, IDEA]), [HANDBOOK, NOTE, IDEA]);
+    assert.deepEqual(Object.keys(told(bob)).filter(key => key.startsWith("unsaved-")), []);
+  });
+});
