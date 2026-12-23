@@ -54,6 +54,7 @@ Source: `Obsidian/orbit-collab-core/` (`lifecycle-service.js`, `lifecycle-steps.
 4. A decision, comment, review, setting or task belongs to the page that its writer knew by that name. It goes with this page when it is renamed, and not with the next page of the name.
 5. A task in a member's task note does not say when a page was linked. If the name changed hands between the making of the task and its last edit, the task belongs to every page that may be meant, and goes with none of them alone.
 6. When another page now carries the `orbit_document_id` of a deleted page, the page has moved there. Identity records this in the place `documents` once the deletion is on the remote.
+7. An answer counts once Orbit has read every commit whose files can be in the vault. Until then the pages that such a commit may touch are `unknown`, and nothing about them is stored: before the first read, while a pull lands, and while Git does not answer. A pull that failed may have written its files, so its pages stay `unknown` until a pull ends well, at most 10 minutes. A read of Git that fails, also the first one after a start, is repeated after 2 seconds, after 10 seconds and then every minute.
 
 | State of a path | When |
 | --- | --- |
