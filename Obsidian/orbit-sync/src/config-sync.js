@@ -729,7 +729,7 @@ class ConfigSync {
     }
     return val;
   }
-  async trustedJson(p) { const text = await this.trustedText(p); if (text == null) return null; try { return JSON.parse(text); } catch { return undefined; } }
+  async trustedJson(p) { const text = await this.trustedText(p); if (!text) return null; try { return JSON.parse(text); } catch { return undefined; } }
 
   whyRefused(p, login, reason) {
     if (reason === trust.OTHER_MAINTAINERS) {
