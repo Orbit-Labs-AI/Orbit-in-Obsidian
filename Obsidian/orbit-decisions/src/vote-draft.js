@@ -98,7 +98,7 @@ class Section {
 class Ballot extends Section {
   constructor(own) {
     super(READ.ballot, own);
-    Object.assign(this, { revision: revision(own), seen: revision(own), asked: "", wording: "", resolve: false, noOther: false });
+    Object.assign(this, { revision: revision(own), seen: revision(own), asked: "", wording: "", resolve: false, noOther: false, wanted: false });
   }
 
   get choices() { return this.typed.answer.choices; }
@@ -110,11 +110,15 @@ class Ballot extends Section {
 
   get stranded() { const text = words(this.otherText); return this.noOther && !!text && text !== writtenIn(this.base.answer); }
 
-  answer(change) { this.typed.answer = { choices: this.choices, otherText: this.otherText, ...change }; }
+  answer(change) {
+    if ("otherText" in change) this.wanted = true;
+    else if (!this.noOther) this.wanted = change.choices.includes("other");
+    this.typed.answer = { choices: this.choices, otherText: this.otherText, ...change };
+  }
   restore() { const { answer } = this.base; this.typed.answer = writtenIn(answer) && !this.stranded ? answer : { ...answer, otherText: this.otherText }; }
 
   fit(vote) {
-    const offered = optionIds(vote), reopened = this.stranded && offered.includes("other");
+    const offered = optionIds(vote), reopened = this.stranded && this.wanted && offered.includes("other");
     this.noOther = !offered.includes("other");
     if (reopened) this.answer({ choices: [...(vote.mode === "multiple" ? this.choices.filter(id => id !== "other") : []), "other"] });
     const left = this.choices.filter(id => offered.includes(id) || (id === "other" && this.written));
