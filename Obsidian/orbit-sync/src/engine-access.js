@@ -142,10 +142,12 @@ class AccessPart {
     await this.rememberMoves(held);
     const skip = new Set(this.emptied.paths());
     for (const e of held.values()) { skip.add(e.path); if (e.from) skip.add(e.from); }
-    const out = stage.filter(p => !skip.has(p));
+    const out = stage.filter(p => !skip.has(p)), changed = new Set([...skip, ...candidates.keys(), ...entries.flatMap(e => [e.path, e.from])]);
+    const { files, waits } = await this.heldConflicts.release(new Set(out), changed);
+    for (const p of waits) held.set(p, { path: p, action: actionOf(p), owners: [], reason: "merge", mixed: false });
+    if (waits.size) this.dirty = true;
     await this.settleAccess(held);
-    out.push(...await this.heldConflicts.release(new Set(out), skip));
-    return out;
+    return [...out.filter(p => !waits.has(p)), ...files];
   }
 
   holdUnjudged(stage, actionOf, held, since = this.clock.now()) {

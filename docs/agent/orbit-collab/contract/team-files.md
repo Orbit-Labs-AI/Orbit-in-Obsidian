@@ -219,7 +219,7 @@ While `access.json` has `enforce` on, a member's device commits only what the me
 5. A change that also holds anything else stays as a whole (`mixed`). A change of only the line ends stays, too.
 6. While the login is unknown, a change to a restricted folder or page waits (`account`). A device that cannot read the rules and never has holds every change outside the store (`unread`).
 7. Rules that cannot be read or are damaged are replaced as in [Protected paths](#protected-paths), rule 4. Damaged rules without an older version hold nobody.
-8. A pull never writes over a held file; the team's change is merged into it. Where both changed the same words, the member's text stays, and the conflict is recorded when the change goes out. A file that the team deleted or moved stays as a new held file.
+8. A pull never writes over a held file; the team's change is merged into it. Where both changed the same words, the member's text stays. The conflict record waits on this device as long as the change stays, whatever keeps it, and leaves in the same commit; if the record cannot be written, the change stays too. A file that the team deleted or moved stays as a new held file.
 9. The member can ask for the right (**Ask to edit** creates a task for the owner) or discard the change; their version goes to the kept folder first.
 
 ## The audit

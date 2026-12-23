@@ -1443,7 +1443,7 @@ class SyncEngine {
       try { this.showHeld(); } catch {}
       const skip = new Set();
       for (const e of held.values()) { skip.add(e.path); if (e.from) skip.add(e.from); }
-      return stage.filter(p => !skip.has(p));
+      return stage.filter(p => !skip.has(p) && !this.heldConflicts.count(p));
     }
   }
   async holdDeletions(stage, candidates, tracked, index, halves) {
