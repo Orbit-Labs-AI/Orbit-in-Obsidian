@@ -483,8 +483,9 @@ test("SL-P0-3: Git history source follows comment anchors across orbit-sync merg
   const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
   const { execFileSync } = require("node:child_process");
   const { GitHistory } = require("../git-history");
+  const { gitEnvironment } = require("../../orbit-testkit/quiet-git.cjs");
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-merge-follow-"));
-  const env = { ...process.env, HOME: root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(root, "gitconfig"), GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };
+  const env = { ...gitEnvironment(), GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };
   const g = (...a) => execFileSync("git", a, { cwd: root, env, encoding: "utf8" }).trim();
   const git = new GitHistory({ root });
   try {

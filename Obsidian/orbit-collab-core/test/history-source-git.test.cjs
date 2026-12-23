@@ -9,6 +9,7 @@ const { registerHistorySource } = require("../../orbit-core/collab/history-sourc
 const { createAnchorFollower, standsIn } = require("../../orbit-core/collab/anchor-follow");
 const { captureAnchor } = require("../comment-anchor");
 const { digest } = require("../markdown");
+const { gitEnvironment } = require("../../orbit-testkit/quiet-git.cjs");
 
 const open = [];
 afterEach(() => { for (const close of open.splice(0)) close(); });
@@ -16,7 +17,7 @@ afterEach(() => { for (const close of open.splice(0)) close(); });
 function repo() {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "orbit-history-source-"))), git = new GitHistory({ root });
   let clock = Date.parse("2026-12-01T08:00:00Z") / 1000;
-  const env = () => ({ ...process.env, HOME: root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com", GIT_AUTHOR_DATE: clock + " +0000", GIT_COMMITTER_DATE: clock + " +0000" });
+  const env = () => ({ ...gitEnvironment(), GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com", GIT_AUTHOR_DATE: clock + " +0000", GIT_COMMITTER_DATE: clock + " +0000" });
   const g = (...args) => execFileSync("git", args, { cwd: root, env: env(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   g("init", "-q", "-b", "main");
   g("config", "maintenance.auto", "false");

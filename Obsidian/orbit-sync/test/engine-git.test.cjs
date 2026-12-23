@@ -7,6 +7,7 @@ const { pathToFileURL } = require("node:url");
 const { EventEmitter } = require("node:events");
 const { execFile } = require("node:child_process");
 const { createGit, classify, GitError, MUTATING_TIMEOUT_MS } = require("../src/git");
+const { environmentWithoutGit } = require("../../orbit-testkit/quiet-git.cjs");
 const { fakeClock, settle, scratchRepos, engineFor } = require("./engine-helpers.cjs");
 
 test("a shell's Git repository never receives vault edits even when its branch and upstream names match", async t => {
@@ -220,7 +221,7 @@ test("Git that exits before reading its input rejects the call without an uncaug
   const listener = error => uncaught.push(error);
   process.on("uncaughtException", listener);
   try {
-    const git = createGit({ execFile, cwd: os.tmpdir(), binary: "git", env: { ...process.env, GIT_DIR: "/nonexistent-orbit-sync-repo" } });
+    const git = createGit({ execFile, cwd: os.tmpdir(), binary: "git", env: { ...environmentWithoutGit(), GIT_DIR: "/nonexistent-orbit-sync-repo" } });
     const input = Buffer.alloc(8 * 1048576, 0x61);
     const failure = await git.run(["update-index", "--add", "-z", "--stdin"], { input }).catch(error => error);
     assert.equal(failure?.name, "GitError");

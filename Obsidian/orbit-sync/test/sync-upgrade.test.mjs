@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { execFile, execFileSync } from "node:child_process";
 
 import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
-import { QUIET_GIT_CONFIG } from "../../orbit-testkit/quiet-git.cjs";
+import { gitEnvironment } from "../../orbit-testkit/quiet-git.cjs";
 
 const require = createRequire(import.meta.url);
 const Module = require("node:module");
@@ -56,22 +56,9 @@ const { Notice } = require("obsidian");
 const decisionBlock = id => `\`\`\`orbit-decision\n${JSON.stringify({ id })}\n\`\`\``;
 const { placeBlock } = require("../../orbit-core/collab/placement");
 
-function makeGitEnv(home) {
-  const env = {
-    ...process.env,
-    HOME: home,
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_GLOBAL: path.join(home, "gitconfig"),
-    GIT_TERMINAL_PROMPT: "0",
-    LC_ALL: "C",
-  };
-  fs.writeFileSync(env.GIT_CONFIG_GLOBAL, QUIET_GIT_CONFIG);
-  return env;
-}
-
 function makeScratch(branch = "collab") {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-sync-upg-"));
-  const env = makeGitEnv(root);
+  const env = gitEnvironment(root);
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: "pipe" });
   const remote = path.join(root, "remote.git");
   git(root, "init", "-q", "--bare", "-b", branch, remote);
@@ -701,11 +688,12 @@ test("V3-12: mutating git commands enforce bounded timeouts and maintain() waits
 });
 
 test("V3-23: pre-commit hook requires matching random commit token, maps member emails, and preserves NUL filenames", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-v323-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-v323-")), env = gitEnvironment();
+  const git = (args, own = {}) => execFileSync("git", ["-C", dir, ...args], { env: { ...env, ...own }, stdio: "pipe" });
   try {
-    execFileSync("git", ["init", "-q", dir]);
-    execFileSync("git", ["-C", dir, "config", "user.name", "Bob"], { stdio: "pipe" });
-    execFileSync("git", ["-C", dir, "config", "user.email", "bob@users.noreply.github.com"], { stdio: "pipe" });
+    git(["init", "-q"]);
+    git(["config", "user.name", "Bob"]);
+    git(["config", "user.email", "bob@users.noreply.github.com"]);
 
     const script = protection.hookScript(
       { paths: [".obsidian/"], allow: [], topLevel: true, gitHook: true, privateFolder: "私有" },
@@ -717,37 +705,31 @@ test("V3-23: pre-commit hook requires matching random commit token, maps member 
 
     fs.mkdirSync(path.join(dir, ".obsidian"), { recursive: true });
     fs.writeFileSync(path.join(dir, ".obsidian/app.json"), "{}");
-    execFileSync("git", ["-C", dir, "add", ".obsidian/app.json"]);
+    git(["add", ".obsidian/app.json"]);
 
     assert.throws(() => {
-      execFileSync("git", ["-C", dir, "commit", "-q", "-m", "spoof"], {
-        env: { ...process.env, ORBIT_SYNC_COMMIT: "1", ORBIT_SYNC_COMMIT_TOKEN: "forged" },
-        stdio: "pipe",
-      });
+      git(["commit", "-q", "-m", "spoof"], { ORBIT_SYNC_COMMIT: "1", ORBIT_SYNC_COMMIT_TOKEN: "forged" });
     }, /managed by the maintainers.*this commit was refused/s);
 
     const token = crypto.randomBytes(16).toString("hex");
     const tokenFile = path.join(dir, ".git", ...protection.COMMIT_TOKEN_REL.split("/"));
     fs.mkdirSync(path.dirname(tokenFile), { recursive: true });
     fs.writeFileSync(tokenFile, token);
-    execFileSync("git", ["-C", dir, "commit", "-q", "-m", "authorized"], {
-      env: { ...process.env, ORBIT_SYNC_COMMIT_TOKEN: token },
-      stdio: "pipe",
-    });
+    git(["commit", "-q", "-m", "authorized"], { ORBIT_SYNC_COMMIT_TOKEN: token });
 
     const specialName = "note\nline.txt";
     fs.writeFileSync(path.join(dir, specialName), "x");
-    execFileSync("git", ["-C", dir, "add", specialName]);
+    git(["add", specialName]);
     assert.throws(() => {
-      execFileSync("git", ["-C", dir, "commit", "-q", "-m", "newline filename"], { stdio: "pipe" });
+      git(["commit", "-q", "-m", "newline filename"]);
     }, /control characters or newlines/);
 
-    execFileSync("git", ["-C", dir, "reset", "-q", "--", specialName]);
+    git(["reset", "-q", "--", specialName]);
     fs.rmSync(path.join(dir, specialName));
-    execFileSync("git", ["-C", dir, "config", "user.email", "maint.work@company.com"], { stdio: "pipe" });
+    git(["config", "user.email", "maint.work@company.com"]);
     fs.writeFileSync(path.join(dir, ".obsidian/note with space.md"), "ok");
-    execFileSync("git", ["-C", dir, "add", ".obsidian/note with space.md"]);
-    execFileSync("git", ["-C", dir, "commit", "-q", "-m", "mapped maintainer commit"], { stdio: "pipe" });
+    git(["add", ".obsidian/note with space.md"]);
+    git(["commit", "-q", "-m", "mapped maintainer commit"]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

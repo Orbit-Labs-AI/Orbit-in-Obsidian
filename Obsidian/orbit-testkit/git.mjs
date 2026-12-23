@@ -5,7 +5,9 @@ import nodePath from "node:path";
 
 import { DEFAULT_NOW } from "./clock.mjs";
 import { printsAs } from "./print.mjs";
-import { QUIET_GIT_CONFIG } from "./quiet-git.cjs";
+import { environmentWithoutGit, gitEnvironment } from "./quiet-git.cjs";
+
+export { environmentWithoutGit, gitEnvironment };
 
 export const TEAM_BRANCH = "collab";
 const SEED_LOGIN = "seed";
@@ -50,14 +52,6 @@ export const GIT_FAILURES = Object.freeze({
   missing: () => Object.assign(new Error("spawn git ENOENT"), { code: "ENOENT", errno: -2, syscall: "spawn git", path: "git" }),
 });
 
-export function gitEnvironment(home) {
-  const { GIT_DIR: _dir, GIT_WORK_TREE: _tree, GIT_INDEX_FILE: _index, NODE_TEST_CONTEXT: _test, ...inherited } = process.env;
-  return {
-    ...inherited, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: nodePath.join(home, ".config"), GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: nodePath.join(home, "gitconfig"),
-    GIT_TERMINAL_PROMPT: "0", LC_ALL: "C",
-  };
-}
-
 const templates = new Map();
 const templateFolders = new Set();
 process.once("exit", () => { for (const folder of templateFolders) nodeFs.rmSync(folder, { recursive: true, force: true }); });
@@ -83,7 +77,6 @@ function templateOf(files, branch) {
   const home = nodePath.join(root, "home");
   nodeFs.mkdirSync(home);
   const env = { ...gitEnvironment(home), GIT_AUTHOR_DATE: DEFAULT_NOW, GIT_COMMITTER_DATE: DEFAULT_NOW };
-  nodeFs.writeFileSync(env.GIT_CONFIG_GLOBAL, QUIET_GIT_CONFIG);
   const seed = nodePath.join(root, "seed");
   const remote = nodePath.join(root, "remote.git");
   run(root, env, ["init", "-q", "--bare", "-b", branch, remote]);
@@ -104,7 +97,6 @@ export function createGitLab(t, { files = { "README.md": "init\n" }, branch = TE
   const home = nodePath.join(root, "home");
   nodeFs.mkdirSync(home);
   const env = gitEnvironment(home);
-  nodeFs.writeFileSync(env.GIT_CONFIG_GLOBAL, QUIET_GIT_CONFIG);
   const remote = nodePath.join(root, "remote.git");
   const template = templateOf(files, branch);
   nodeFs.cpSync(template.remote, remote, { recursive: true, preserveTimestamps: true });

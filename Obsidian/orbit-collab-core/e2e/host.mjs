@@ -3,6 +3,7 @@ import { writeFile, mkdir, rm, open as openFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { environmentWithoutGit } from '../../orbit-testkit/quiet-git.cjs';
 import { Aborted, assertActive, whileActive, scopedSleep as sleep } from './scope.mjs';
 
 export const OBSIDIAN_APP = process.env.ORBIT_E2E_OBSIDIAN_APP || '/Applications/Obsidian.app';
@@ -244,10 +245,10 @@ export class Host {
     this.pid = 0;
     this.lastLaunch = { launchedAt: Date.now(), earlyAttach, late: null };
     if (process.platform === 'darwin') {
-      execFileSync('open', ['-n', '-g', ...HIDDEN, '-a', OBSIDIAN_APP, '--env', `HOME=${home}`, '--env', 'ORBIT_PROJECTS_ALLOW_HTTP=1', '--env', 'ORBIT_E2E_ALLOW_HTTP=1', '--stdout', log, '--stderr', log, '--args', ...args]);
+      execFileSync('open', ['-n', '-g', ...HIDDEN, '-a', OBSIDIAN_APP, '--env', `HOME=${home}`, '--env', 'ORBIT_PROJECTS_ALLOW_HTTP=1', '--env', 'ORBIT_E2E_ALLOW_HTTP=1', '--stdout', log, '--stderr', log, '--args', ...args], { env: environmentWithoutGit() });
     } else {
       const out = await openFile(log, 'a');
-      const child = spawn(BINARY, args, { env: { ...process.env, HOME: home, USERPROFILE: home, ORBIT_PROJECTS_ALLOW_HTTP: '1', ORBIT_E2E_ALLOW_HTTP: '1' }, detached: true, stdio: ['ignore', out.fd, out.fd] });
+      const child = spawn(BINARY, args, { env: { ...environmentWithoutGit(), HOME: home, USERPROFILE: home, ORBIT_PROJECTS_ALLOW_HTTP: '1', ORBIT_E2E_ALLOW_HTTP: '1' }, detached: true, stdio: ['ignore', out.fd, out.fd] });
       child.unref();
     }
     for (const end = Date.now() + LAUNCH_WAIT_MS; !this.pid && Date.now() < end;) {
