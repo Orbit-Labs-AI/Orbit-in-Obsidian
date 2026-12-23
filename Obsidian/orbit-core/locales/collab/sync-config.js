@@ -23,8 +23,8 @@ module.exports = {
   "A change to {path} by @{login} was not applied: only {maintainers} change the team settings.": "@{login} 对 {path} 的修改未应用：团队设置只由 {maintainers} 修改。",
   "A change to {path} in the name of @{login} was not applied: it has no valid signature of that maintainer. Make it again on a maintainer's device.":
     "以 @{login} 的名义对 {path} 所做的修改未应用：缺少这位维护者的有效签名。请在维护者的设备上重新修改。",
-  "Two versions of {path} name different maintainers, so {maintainers} are in charge for now. One of them has to save the file with the right list.":
-    "{path} 有两个版本，写的维护者不一样，目前由 {maintainers} 共同负责。请其中一位把名单改好并保存这个文件。",
+  "The list of maintainers in {path} does not match the people in charge ({maintainers}). One of them has to save the file with exactly these names; after that, the list can be changed again.":
+    "{path} 里的维护者名单和实际负责的人不一致，目前负责的是 {maintainers}。请其中一位先把名单改成这几位并保存，之后再增减。",
   "Could not put back {path}: {error}": "无法恢复 {path}：{error}",
   "Could not check who changed {path}: {error}": "无法确认 {path} 由谁修改：{error}",
   "{path} stays on this device: only {maintainers} change the team settings.": "{path} 只保留在本设备：团队设置只由 {maintainers} 修改。",
