@@ -164,6 +164,19 @@ test("beside such a sentence, what one member alone changed or deleted reaches t
   }
 });
 
+test("a line that goes back brings the heading or parent item along that the other member deleted, and stands under the new name of a heading that he renamed", () => {
+  const top = "## 甲", own = "## 乙", rest = [HELPERS, SAMPLES], page = (...blocks) => `${blocks.join("\n\n")}\n`, list = (...lines) => `${lines.join("\n")}\n`;
+  for (const [name, show, before, after, moved] of [
+    ["section deleted", page, [top], [own, DATES + PLACE, "## 丙", LAMPS], ["## 丙", LAMPS]],
+    ["section renamed", page, [top], [own, DATES + PLACE], ["## 时间安排", PLACE]],
+    ["parent deleted", list, [], [`- ${LAMPS}`, `    - ${DATES}${PLACE}`, "- 茶水"], ["- 茶水"]],
+  ]) {
+    const mark = show === list ? "- " : "", between = rest.map(line => mark + line), note = (first, last) => show(...before, mark + first, ...between, ...last);
+    const [base, ours, theirs] = [note(BUDGET, after), note(BUDGET + ANSWER, after), note(FIGURES + DATES, moved)], result = merge(base, ours, theirs);
+    assert.deepEqual([result.text, result.conflicts.length, withTheirs(result)], [name === "section renamed" ? ours.replace(own, moved[0]) : ours, 2, theirs], name);
+  }
+});
+
 test("a sentence, or a part of one, that a member moved within a paragraph that both changed stays in the note", () => {
   const [bare, place, tea] = ["周五之前交稿", "地点在三楼会议室", "茶水由小林准备"];
   for (const [before, moved] of [[`${BUDGET}${DATES}${PLACE}`, `${PLACE}${BUDGET}${DATES}`], [`${BUDGET}${DATES}${place}，${tea}。`, `${tea}。${BUDGET}${DATES}${place}。`], [`${bare}，${place}。${BUDGET}`, `${place}。${BUDGET}${bare}。`]]) {
