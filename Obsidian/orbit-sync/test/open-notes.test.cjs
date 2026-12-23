@@ -402,6 +402,42 @@ test("a note renamed by a pull takes along what is typed, also in its last momen
   assert.deepEqual([at.team(OTHER), other.getViewData()], ["另一篇。\n", "另一篇。\n"]);
 });
 
+for (const [name, { unsaved, noticed, composing = false, mode = "source" }] of Object.entries({
+  "with words that are not saved yet": { unsaved: true },
+  "with every word saved": {},
+  "with unsaved words, and Obsidian has noticed first that the old file is gone": { unsaved: true, noticed: true },
+  "with every word saved, and Obsidian has noticed first that the old file is gone": { noticed: true },
+  "while an input method composes a word": { unsaved: true, composing: true },
+  "in Reading view": { mode: "preview" },
+})) {
+  test(`a tab goes along when the team renames its note and adds a passage above the cursor, and typing goes on in the same place (${name})`, async t => {
+    const moved = "notes/moved.md", rest = Array.from({ length: 12 }, (_, i) => `\n这篇笔记后面的第 ${i + 1} 段，谁也没有改。\n`).join(""), written = [];
+    const base = OLD + rest, byTeam = text => text.replace(OLD.slice(0, OLD.indexOf("第二段")), `${NEW.slice(0, NEW.indexOf("第二段"))}团队加的一段。\n\n`);
+    const go = (view, text) => { if (mode === "preview") return; view.typeOn(text); written.push(text); };
+    const at = await scene(t, { mode, queued: true, notes: { [PAGE]: base }, afterFastForward: async host => { host.views[0].editor.cm.composing = composing; if (unsaved) go(host.views[0], "，拉取时"); if (noticed) await host.noticedRemoval(PAGE); } }), { view, host } = at;
+    view.cursor = base.indexOf("第二段。") + "第二段".length;
+    go(view, "，改名前");
+    await at.commit();
+    const { process, read } = host.vault, opening = file => { if (file.path === moved && view.file === file && !written.includes("，打开新页时")) go(view, "，打开新页时"); };
+    host.vault.read = file => { opening(file); return read(file); };
+    host.vault.process = (file, change) => process(file, raw => { opening(file); return change(raw); });
+    const page = at.team();
+    at.publish({ [PAGE]: null, [moved]: page });
+    at.publish({ [moved]: byTeam(page) });
+    await at.pull();
+    if (composing) assert.equal(view.source, base.replace("第二段", `第二段${written.join("")}`), "nothing touches the editor meanwhile");
+    view.editor.cm.composing = false;
+    go(view, "，改名后");
+    await at.commit(); await at.commit();
+    const whole = byTeam(base).replace("第二段", `第二段${written.join("")}`);
+    assert.deepEqual([view.file?.path, view.getViewData(), at.team(moved), at.team(PAGE)], [moved, whole, whole, null]);
+    assert.equal(view.properties, whole.slice(0, view.properties.length), "the Properties panel shows the page");
+    assert.ok(view.properties.endsWith("---"));
+    if (mode === "source") assert.equal(view.undoSteps.length, written.length, "what was typed can still be undone, and nothing else");
+    assert.deepEqual(conflictsOf(at), []);
+  });
+}
+
 test("a note that a pull deletes stays for the team with the text being typed in it, also when Obsidian has closed its tab before the merge", async t => {
   for (const closed of [false, true]) {
     const at = await scene(t, { afterFastForward: async host => { host.views[0].type(TYPED); if (closed) await host.noticedRemoval(PAGE); } });
