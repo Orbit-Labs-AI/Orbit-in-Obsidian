@@ -306,7 +306,9 @@ class TaskObservation {
     return id;
   }
   explain(ids) { for (const id of ids) this.explained.set(id, this.flushes); }
-  async appendHistory(observer, data, check) {
+  async appendHistory(observer, given, check) {
+    const { places } = this.workspace.plugin, data = places ? await places.sharedPart(given) : given;
+    if (!data) return "";
     const adapter = this.workspace.adapter, id = newId(), rec = { schema: 1, id, observedBy: observer, at: new Date().toISOString(), ...data };
     const p = recordAt("history", id, rec.at), tmp = `${p}.tmp`, text = `${JSON.stringify(rec)}\n`;
     if (await adapter.exists(p) || await adapter.exists(tmp)) fail("History UUID collision; nothing was overwritten.");

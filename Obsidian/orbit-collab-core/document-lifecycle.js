@@ -1,6 +1,7 @@
 "use strict";
 
 const { stableId, archivedPath, hiddenPath, safePath } = require("./markdown");
+const { OwnPlaces } = require("../orbit-core/collab/own-places");
 const { validLogin } = require("../orbit-core/runtime/login");
 const { isUuid } = require("../orbit-core/runtime/ids");
 const { place, recordAt, currentLayout, inStore } = require("./store-layout");
@@ -28,9 +29,9 @@ function validRecord(v, n = "") {
 }
 
 class DocumentLifecycle {
-  constructor({ app, moves = null, tracked = () => true, documents = () => new Map(), canWrite = () => false, ensureFolder = null, onChange = () => {}, onNotice = () => {} } = {}) {
+  constructor({ app, moves = null, tracked = () => true, documents = () => new Map(), canWrite = () => false, places = new OwnPlaces(), ensureFolder = null, onChange = () => {}, onNotice = () => {} } = {}) {
     Object.assign(this, {
-      app, moves, tracked, docsOf: documents, canWrite, ensureFolder, onChange, onNotice,
+      app, moves, tracked, docsOf: documents, canWrite, places, ensureFolder, onChange, onNotice,
       records: new Map(), files: new Map(), problems: new Map(), wr: new Set(), st: new Map(), bids: new Map(), trk: new Map(), sig: "",
     });
     this.unw = moves?.watch?.({ key: "lifecycle", ingest: info => this.ingest(info), snapshot: () => [...this.bids], restore: part => this.rest(part) }) || null;
@@ -168,6 +169,7 @@ class DocumentLifecycle {
           if (!this.canWrite()) { this.blk = true; break; }
           const r = { schema: 1, id, event: "moved", path: e.path, to: lv, documentId: docId, at: new Date(e.at).toISOString(), by: validLogin(e.by) ? e.by : "", commit: e.commit };
           try { validRecord(r); } catch { this.wr.add(id); continue; }
+          if (!await this.places.sharedPart(r)) { this.wr.add(id); continue; }
           const p = recordAt("documents", id, r.at);
           if (await ad.exists(p)) { this.wr.add(id); continue; }
           await this.ensureFolder?.(p.slice(0, p.lastIndexOf("/")));

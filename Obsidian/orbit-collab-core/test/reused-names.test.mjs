@@ -254,15 +254,45 @@ test("the member's own device leaves the saved link of a task as it is while the
   }
 });
 
-for (const [what, patch] of [["its priority", { priority: "high" }], ["its links", { links: [LATER, FIRST] }]]) test(`a task that is edited (${what}) after its page took a used name still shows that page and goes with it`, async t => {
-  const { device, task, id } = await taskOfAPageThatTakesAUsedName(t);
-  await device.workspace.updateTask(id, patch);
+test("the saved link of a task follows its page again as soon as the page has a name that no other page had, and the task goes with it", async t => {
+  const { device, commit, task } = await taskOfAPageThatTakesAUsedName(t), free = "Notes/free.md";
+  await device.workspace.taskFiles.repairRelations();
   await settle(device);
-  if (patch.links) {
-    assert.deepEqual([device.workspace.get(id).values.links, (await device.service.impact({ action: "archive", paths: [LATER, FIRST] })).items.map(({ key }) => key)], [patch.links, [task]]);
-    return;
+  device.drop(LATER);
+  device.put(free, TEXT);
+  commit([["R", free, TEXT, LATER]], { minute: -10 });
+  await settle(device);
+  await device.workspace.taskFiles.repairRelations();
+  await settle(device);
+  assert.deepEqual([storedLinks(device), await offeredWith(device, free), await offeredWith(device, FIRST)], [[free], [task], []]);
+});
+
+test("a task that is edited (its priority) after its page took a used name still shows that page, and goes with no page rather than with the wrong one", async t => {
+  const { device, id } = await taskOfAPageThatTakesAUsedName(t);
+  await device.workspace.updateTask(id, { priority: "high" });
+  await settle(device);
+  assert.deepEqual([storedLinks(device), device.workspace.get(id).values.links, await offeredWith(device, LATER), await offeredWith(device, FIRST)], [[LATER], [LATER], [], []]);
+});
+
+test("a task that is edited (its links) after its page took a used name still shows its pages and goes with them", async t => {
+  const { device, task, id } = await taskOfAPageThatTakesAUsedName(t), links = [LATER, FIRST];
+  await device.workspace.updateTask(id, { links });
+  await settle(device);
+  assert.deepEqual([device.workspace.get(id).values.links, (await device.service.impact({ action: "archive", paths: links })).items.map(({ key }) => key)], [links, [task]]);
+});
+
+test("a task that was edited after its page took a used name still shows that page when a new page gets the old name later", async t => {
+  const { device, commit, id } = await taskOfAPageThatTakesAUsedName(t);
+  await device.workspace.updateTask(id, { priority: "high" });
+  await settle(device);
+  device.put(PLAN, "# The next plan\n");
+  commit([["A", PLAN, "# The next plan\n"]], { minute: 5 });
+  await settle(device);
+  for (const round of ["before the device looks through its tasks", "after it"]) {
+    assert.deepEqual(device.workspace.get(id).values.links, [LATER], round);
+    await device.workspace.taskFiles.repairRelations();
+    await settle(device);
   }
-  assert.deepEqual([device.workspace.get(id).values.links, await offeredWith(device, LATER), await offeredWith(device, FIRST)], [[LATER], [task], []]);
 });
 
 test("a task that is edited when its page took a used name and another page the name before it still shows its page, not the other one", async t => {

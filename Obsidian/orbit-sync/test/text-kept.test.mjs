@@ -201,6 +201,36 @@ test("what one member alone rewrote reaches the note where the disputed line hel
   }
 });
 
+test("a date or a person that one member alone changed in a task reaches the note, also where the task that both changed takes over the old one", () => {
+  const say = { "without commas": (who, day, what) => `${who}${day}之前${what}`, "with commas": (who, day, what) => `${what}，由${who}负责，${day}之前`, English: (who, day, what) => `${who} does ${what}, before ${day}` };
+  for (const form of ["items", "tasks", "lines"]) for (const between of [[], [HELPERS]]) for (const [name, words] of Object.entries(say)) for (const [first, second, later, taken] of [
+    [["张三", "周一"], ["李四", "下周三"], ["李四", "下周五"], ["张三", "下周三"]],
+    [["张三", "周一"], ["李四", "十二月初"], ["李四", "下周三"], ["张三", "十二月初"]],
+    [["张三", "本月底"], ["李四", "本月底"], ["王五", "本月底"], ["李四", "本月底"]],
+  ]) {
+    const note = noteIn(form), show = (one, other) => note([words(...one, "提交新的报价"), ...between, words(...other, "整理客户名单"), LAMPS]), mine = [first[0], "周二"];
+    const { text, conflicts } = merge(show(first, second), show(mine, second), show(taken, later));
+    assert.deepEqual([text, conflicts.length], [show(mine, later), 1], `${form}, ${between.length} lines between, ${name}, ${later}`);
+  }
+});
+
+test("a date, a person or an amount that one member alone changed in a table row or a numbered item reaches the note, also where the row that both changed now reads like the old one", () => {
+  const row = (what, who, day, sum) => `| ${what} | ${who} | ${day} | ${sum} |`, item = (what, who, day, sum) => `1. ${what}（${who}，${day}，${sum}）`;
+  for (const [say, head] of [[row, ["| 事项 | 谁 | 日期 | 预算 |", "| --- | --- | --- | --- |"]], [item, []]]) for (const later of [["李四", "下周五", "3000元"], ["王五", "下周三", "3000元"], ["李四", "下周三", "4500元"]]) for (const eol of ["\n", "\r\n"]) {
+    const show = (first, third) => ["# 计划", "", ...head, say("提交报价", ...first), say("预订会场", "小周", "明天", "80份"), say("整理名单", ...third), ""].join(eol).replace(/^1\.(?=.*(预订|整理))/gm, (_, what) => (what === "预订" ? "2." : "3."));
+    const { text, conflicts } = merge(show(["张三", "下周三", "3000元"], ["李四", "下周三", "3000元"]), show(["小林", "下周三", "3000元"], ["李四", "下周三", "3000元"]), show(["李四", "下周三", "3000元"], later));
+    assert.deepEqual([text, conflicts.length], [show(["小林", "下周三", "3000元"], later), 1], `${head.length ? "table" : "numbered items"}, ${later}`);
+  }
+});
+
+test("a part of a sentence that a member moved into a line that both changed stays in the note, also when he adds words elsewhere in the line that it left", () => {
+  const [part, place] = [HELPERS, PLACE].map(sentence => sentence.slice(0, -1));
+  for (const form of Object.keys(FORMS)) for (const between of [[], [SAMPLES]]) {
+    const note = noteIn(form), line = `${part}，${place}。`, { text } = merge(note([BUDGET, ...between, line]), note([BUDGET + ANSWER, ...between, line]), note([`${FIGURES.slice(0, -1)}，${part}。`, ...between, `${place}旁边。`]));
+    assert.ok(text.includes(part), `${form}, ${between.length} lines between:\n${text}`);
+  }
+});
+
 test("in code and in files of whole lines a moved line stays, but words that only occur in both places bring nothing back", () => {
   const style = (...rules) => `${rules.join("\n")}\n`, [red, green, black, blue] = ["red", "green", "black", "blue"].map((color, n) => `${n < 3 ? "a" : "b"} { color: ${color}; }`), rest = ["p { margin: 0; }", "td { padding: 0; }"];
   const moved = merge(style(red, ...rest, blue), style(green, ...rest, blue), style(black, blue, ...rest), "Styles/look.css");

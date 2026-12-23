@@ -289,6 +289,7 @@ class WorkspaceService {
     const next = i => (i >= ordered.length ? op() : this.queueEdit(ordered[i], () => next(i + 1)));
     return next(0);
   }
+  async assertShared({ links, note }) { await this.plugin.places?.assertShared({ links, note }); }
   async readyAccess() { await this.plugin.access?.ready?.(); }
   accessDoc(source) {
     if (!source?.values) return undefined;
@@ -408,7 +409,7 @@ class WorkspaceService {
     const { moves } = this.plugin, found = this.whereabouts(path, written);
     const base = v => v.split("/").at(-1), isRewritten = hint?.path && hint.target !== path && base(hint.path) === base(path) && !this.fileAt(path) && this.fileAt(hint.path);
     const next = found.state === "unseen" ? isRewritten && !moves?.isReused?.(hint.path) && hint.path : found.state !== "split" && found.at;
-    return next && next !== path && safeNotePath(next) && !archivedPath(next, this.app) ? next : path;
+    return next && next !== path && safeNotePath(next) && !archivedPath(next, this.app) && !this.plugin.places?.has(next) ? next : path;
   }
   metaHints(text, sourcePath) {
     const line = String(text || "").split(/\r?\n/).find(row => /<!-- orbit-meta -->\s*$/.test(row));
@@ -435,8 +436,8 @@ class WorkspaceService {
     return stored;
   }
   pathToSave(path, written, { hint = null, until = written.until } = {}) {
-    const shown = this.follow(path, written, hint), then = { ...written, until }, isClear = ["here", "unseen"].includes(this.whereabouts(shown, then).state);
-    return isClear || this.follow(path, then, hint) !== shown ? shown : path;
+    const shown = this.follow(path, written, hint), isClear = ["here", "unseen"].includes(this.whereabouts(shown, written).state);
+    return isClear || until !== written.until ? shown : path;
   }
   linksToSave(links, written, { hints = [], until } = {}) {
     return [...new Set(links.map((path, i) => this.pathToSave(path, written, { hint: hints.length === links.length ? hints[i] : null, until })))];
@@ -1396,6 +1397,7 @@ class WorkspaceService {
         if (source.source.headingLink && source.source.headingLink.length <= 1024) data.sourceHeading = source.source.headingLink;
       }
       const content = source ? [values.description, stripMarkers(source.source.text)].filter(s => s?.trim()).join("\n\n") : values.description || "";
+      await this.assertShared(data);
       const kind = source ? "accept-candidate" : "create-task";
       const intent = await this.audit({ action: `${kind}-intent`, actor, taskId: id, path: p, after: data });
       if (source) await this.verifyCandidate(source, actor);
@@ -1488,6 +1490,7 @@ class WorkspaceService {
     this.assertSourceEditor(rec);
     const writer = this.actor;
     assertCanEdit(rec, writer, patch);
+    await this.assertShared(patch);
     if (patch.status === "done" && rec.source.checkStatus !== "done" && primaryText(rec).includes("🔁")) {
       fail("Recurring task notes cannot be completed through Board or Bases. Use an inline Tasks task for recurrence; Orbit does not clone task-note identities.");
     }

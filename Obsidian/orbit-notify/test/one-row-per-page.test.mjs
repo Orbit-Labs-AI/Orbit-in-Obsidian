@@ -163,7 +163,55 @@ describe("one unread row for each page and author, with all that was written sin
     assert.deepEqual([rows(desk), rows(bag)], [[[AGENDA, 3, 0, true]], [[AGENDA, 3, 0, true]]]);
   });
 
+  it("a page that is deleted in the commit in which another page takes its old name brings no second mention and no banner for what the reader has read in that other page", async t => {
+    const REPORT = "Report.md", ASIDE = "Report old.md", NEXT = "Report v2.md", asked = mine("# Report, second version", "@小鲍 please confirm the budget.", "Cleo drew the charts.");
+    const { team, bob, takes } = await devices(t, { [REPORT]: upTo(0), [NEXT]: mine("# Report, second version") });
+    await takes("carol", { [NEXT]: asked }, { session: SESSION });
+    bob.read(...bob.rows().map(row => row.id));
+    await takes("alice", { [REPORT]: null, [ASIDE]: upTo(0) });
+    await team.clock.advance(3 * HOUR);
+    await takes("alice", { [ASIDE]: null, [NEXT]: null, [REPORT]: asked });
+    assert.deepEqual([bob.rows().filter(row => row.kind === "mention").map(row => [row.sender, row.path, row.read]), bob.banners.length], [[["carol", REPORT, true]], 1]);
+  });
+
+  it("the lines written before a rename stay in the inbox when Identity cannot tell the names of a page and its last session goes on", async t => {
+    const { bob, rows, takes } = await devices(t, { [DRAFT]: upTo(0) });
+    await takes("alice", { [DRAFT]: upTo(1) }, { session: SESSION });
+    await takes("carol", { [DRAFT]: null, [PLAN]: upTo(1) }, { session: THIRD_SESSION });
+    await takes("alice", { [PLAN]: upTo(2) }, { session: OTHER_SESSION });
+    assert.deepEqual(rows(bob), [[PLAN, 2, 0, false]]);
+    delete bob.api.moves.names;
+    await takes("alice", { [PLAN]: upTo(3) }, { session: OTHER_SESSION });
+    assert.deepEqual(rows(bob), [[PLAN, 2, 0, false], [PLAN, 2, 0, false]], "the first two lines, and the two of the last session");
+  });
+
   describe("when the names of the pages cannot be read for more than ten minutes after a start", () => {
+    for (const by of ["alice", "carol"]) {
+      it(`a row that began under the page's earlier name keeps the lines written before ${by} renamed it, when its last session goes on`, async t => {
+        const { team, bob, rows, takes } = await devices(t, { [DRAFT]: upTo(0) });
+        await takes("alice", { [DRAFT]: upTo(1) }, { session: SESSION });
+        await takes(by, { [DRAFT]: null, [PLAN]: upTo(1) }, { session: THIRD_SESSION });
+        await takes("alice", { [PLAN]: upTo(2) }, { session: OTHER_SESSION });
+        assert.deepEqual(rows(bob), [[PLAN, 2, 0, false]]);
+        await team.clock.until(bob.flush());
+        bob.end();
+        team.commit("alice", { [PLAN]: upTo(3) }, { session: OTHER_SESSION });
+        bob.pull();
+        await bob.start({ identity: [] });
+        const { moves, lifecycle } = indexed(bob);
+        await bob.identityReaches(...IDENTITY_STEPS);
+        await bob.cycle();
+        await team.clock.advance(12 * MINUTE);
+        await bob.cycle();
+        await team.clock.until(moves.start());
+        await team.clock.until(lifecycle.start());
+        Object.assign(bob, { moves });
+        await takes("alice", { [PLAN]: upTo(4) }, { session: OTHER_SESSION });
+        assert.deepEqual(rows(bob), [[PLAN, 4, 0, false]]);
+      });
+    }
+
+
     for (const [title, night, expected] of [
       ["a row whose last session goes on stays one row, with each line counted once", upTo(3), [[DRAFT, 3, 0, false]]],
       ["a row whose last session takes everything back leaves the inbox", upTo(0), []],

@@ -189,7 +189,7 @@ function computeReminders({
   for (const { page, info } of reviews) {
     const title = page.path.split("/").at(-1).replace(/\.md$/i, "");
     const asked = (info.round > 1 && info.since) || "", taken = takenAt(page.path)?.at || 0, since = taken > (Date.parse(asked) || 0) ? new Date(taken).toISOString() : asked;
-    const base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round, ...(since ? { since } : {}) };
+    const base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round, ...(since ? { since } : {}), ...(asked ? { asked } : {}) };
     if (info.reviewers.includes(actor) && info.state === "pending") {
       rows.push({
         id: reminderId(actor, ["page", page.path, ...(info.round > 1 ? [info.round] : [])]),

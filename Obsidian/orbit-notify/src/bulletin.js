@@ -13,6 +13,7 @@ const { openPlace } = require("../../orbit-core/collab/reveal");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { PAGE, sentinel } = require("../../orbit-core/ui/windowed-list");
 const { BULLETIN, DAY, ERR, memberList, fileOf, outcomeText, bulletinState, safely, BoundedMap, failText } = require("./common");
+const { lastVisit, noteVisit } = require("./last-visit");
 const feed = require("./team-feed");
 
 const loadState = () => require("../../orbit-core/ui/load-state");
@@ -805,7 +806,7 @@ class Bulletin {
     if (!head) throw new Error(ERR.noGit);
     let base = null, since = range === "today" ? new Date(new Date().setHours(0, 0, 0, 0)).getTime() : min - (range === "month" ? 30 : 7) * DAY;
     if (range === "visit") {
-      const visit = store ? store.get("visit:head") : this.device?.bulletinVisit?.head, at = store ? store.get("visit:at") : this.device?.bulletinVisit?.at;
+      const { head: visit, at } = lastVisit({ store, device: this.device });
       if (typeof visit === "string" && await git.exists(visit).catch(() => false)) { base = visit; if (Number.isSafeInteger(at)) since = at; }
     }
     const key = JSON.stringify([actor, range, head, base, since, this.epoch || 0]);
@@ -933,10 +934,7 @@ class Bulletin {
     if (api && !store) throw new Error(ERR.identity);
     if (!at) throw new Error(ERR.noGit);
     const now = head && Number.isSafeInteger(seenAt) && seenAt > 0 ? Math.min(seenAt, Date.now()) : Date.now();
-    const previous = store ? store.get("visit:at") : this.device?.bulletinVisit?.at;
-    if (Number.isSafeInteger(previous) && previous > now) return;
-    if (store) store.setMany({ "visit:head": at, "visit:at": now }, now);
-    else this.saveDevice({ bulletinVisit: { head: at, at: now } }, { quiet: true });
+    noteVisit({ store, device: this.device, saveDevice: values => this.saveDevice(values, { quiet: true }) }, { head: at, at: now });
   }
   async openBulletinItem(row, event = null) {
     const api = this.provider(), mode = this.openMode(event), nav = require("../../orbit-collab-core/reminder-targets");

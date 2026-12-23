@@ -4,15 +4,21 @@ const { namesOfPage } = require("../../orbit-core/collab/activity-parts");
 class PageOverTime {
   constructor({ git, moves, unit, isNamed }) {
     const { path, last, at } = unit;
-    Object.assign(this, { git, path, last, moves: isNamed && typeof moves?.resolve === "function" ? moves : null, found: new Map() });
+    Object.assign(this, { git, path, last, moves: isNamed && typeof moves?.names === "function" ? moves : null, found: new Map(), written: new Set(unit.paths) });
     this.names = new Set([path, ...namesOfPage(moves, path, { commit: last, since: at }).map(name => name.path), ...unit.paths]);
+  }
+  include(...paths) {
+    for (const path of paths) {
+      this.names.add(path);
+      this.written.add(path);
+    }
   }
   stoodAt(name, commit) {
     const at = { commit: this.last, since: Number.MAX_SAFE_INTEGER, names: [this.path] };
     return !this.moves || this.moves.resolve(name, { commit, at }) === this.path;
   }
   nameAt(commit) {
-    if (this.names.size === 1) return this.path;
+    if (this.moves && this.names.size === 1) return this.path;
     const key = `${commit}:${this.names.size}`;
     if (!this.found.has(key)) this.found.set(key, this.findName(commit));
     return this.found.get(key);

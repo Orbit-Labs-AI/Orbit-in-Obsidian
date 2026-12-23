@@ -8,7 +8,7 @@ added: 2026-12-23
 
 共享知识库里只有维护者能改的内容：团队的设置、插件、规则和侧边栏。在每台设备上，由 Orbit Sync 判断这类文件以谁的版本为准，以及不允许发出的改动怎样处理。所有插件里谁能做什么，见[权限](rights.zh-CN.md)页。维护者的日常工作见[指南](../../../human/zh-CN/orbit-collab/maintainers.md)。
 
-源码：`Obsidian/orbit-sync/src/config-policy.js`、`Obsidian/orbit-sync/src/config-sync.js`、`Obsidian/orbit-sync/src/config-publish.js`、`Obsidian/orbit-sync/src/held-files.js`、`Obsidian/orbit-sync/src/trust.js`、`Obsidian/orbit-sync/src/engine.js`、`Obsidian/orbit-sync/src/engine-access.js`、`Obsidian/orbit-sync/src/access-guard.js`、`Obsidian/orbit-sync/src/layout-sync.js`、`Obsidian/orbit-core/collab/team-rules.js`
+源码：`Obsidian/orbit-sync/src/config-policy.js`、`Obsidian/orbit-sync/src/config-sync.js`、`Obsidian/orbit-sync/src/config-publish.js`、`Obsidian/orbit-sync/src/held-files.js`、`Obsidian/orbit-sync/src/trust.js`、`Obsidian/orbit-sync/src/engine.js`、`Obsidian/orbit-sync/src/engine-access.js`、`Obsidian/orbit-sync/src/access-guard.js`、`Obsidian/orbit-sync/src/layout-sync.js`、`Obsidian/orbit-core/collab/team-rules.js`、`Obsidian/orbit-core/collab/own-places.js`、`Obsidian/orbit-core/collab/kept-settings.js`
 
 ## 记录
 
@@ -78,7 +78,7 @@ added: 2026-12-23
 | `advanced` | 对先前固定版本的一次带签名的修改 |
 
 7. 设备无法选定时，在成员确认密钥之前，启用签名之后的维护者修改在这台设备上都不算数，笔记照常同步。出现这种情况的原因有三种：历史中有几个互不相关的首个版本（`ambiguous`）；没有任何版本列出固定的密钥（`unmatched`）；固定的版本或固定点本身读不到（`missing`）。
-8. 在维护者的设备上，团队要求签名、无法判断是否要求，或者设置了 `commit.gpgsign` 时，Orbit Sync 会给自己的提交签名。Git 无法签名时，团队文件的修改留在设备上，笔记照常提交。`allowed_signers` 本身只有带签名才会提交。
+8. 在维护者的设备上，团队要求签名、无法判断是否要求，或者设置了 `commit.gpgsign` 时，Orbit Sync 会给自己的提交签名。不论什么原因，只要 Git 无法签名，团队文件的修改就连同它们的冲突记录留在设备上，其他内容不带签名照常提交。判断标准是：同一个提交，Git 不签名就能写成。Git 有 30 秒时间签名。Orbit Sync 一分钟后再试；如果上一次很慢，就等十倍的时间再试；Git 的签名设置一改动，立即再试。之后等待中的修改会自动发出。状态和一次通知会写明是哪个密钥。`allowed_signers` 本身只有带签名才会提交；无法签名的合并保留本机自己的版本，同第 5 条。
 
 ## 共享设置
 
@@ -203,10 +203,13 @@ added: 2026-12-23
 3. 密钥和 `.env` 文件、隐藏文件、`node_modules` 之类的文件夹，以及其他程序的临时文件都留在原处。正在打开的文件等 5 分钟。
 4. 之后只剩系统文件的文件夹会被删除。
 5. 只有 `private-moves.jsonl` 里有文件名；状态和诊断记录里只有数量。
+6. 任何共享记录都不会写出这两个文件夹里的页面，也不会写出 Git 忽略的位置上的页面。哪些位置算在内，只由 `own-places.js` 回答（`has`、`learn`），每一处写入都先问它：页面设置、任务、评论、投票、审阅、历史和生命周期。规则或 Git 没有回应时什么都不写；改名会先等着，稍后再发出。
+7. 对团队来说，移到那里的页面就是删除了：它的设置会在原来的路径上得到一行 `delete`。哪些设置是它的，由这台设备本地存储里的 `orbit-kept-settings` 记住。页面在 Obsidian 里移回来时，一行不带 `from` 的 `move` 会把设置还给它。
+8. 那里的页面不能设置权限和优先级，不能评论或审阅，任务和投票也不能关联它；Orbit 会告诉成员原因。之前就关联了它的任务，保留团队知道的最后一个名称；如果 Obsidian 把新名称写进了 Orbit 为任务生成的那行链接，Orbit 会立刻改回来。成员自己写的链接由 Obsidian 处理。在 Obsidian 里删除它不会留下记录。
 
 ## 暂留的修改
 
-`access.json` 开启 `enforce` 时，成员的设备只提交该成员有权做的改动。谁能改什么，见[权限](rights.zh-CN.md)页。其余的修改会暂留：
+`access.json` 开启 `enforce` 时，成员的设备只提交该成员有权做的改动。谁能改什么，见[权限](rights.zh-CN.md)页。设备每次检查都会读取规则，即使还没有任何内容要提交。其余的修改会暂留：
 
 1. 文件保持成员写的样子，不进入提交。每次同步都会重新判断，所以成员得到权限或 `enforce` 关闭后，修改会自己发出。
 2. 判断的依据是文件夹规则，以及已提交的记录里页面的编辑权限和编辑者。移动的两端作为一处修改一起暂留。

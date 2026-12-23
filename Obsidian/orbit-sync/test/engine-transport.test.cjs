@@ -248,6 +248,7 @@ test("a first push checks all outgoing names even without a tracking branch", as
   const oid = s.git(dir, "hash-object", "-w", "--stdin").trim();
   s.git(dir, "update-index", "--add", "--cacheinfo", "100644," + oid + ",AUX.md");
   s.git(dir, "commit", "-qm", "add a reserved name");
+  s.write(dir, "AUX.md", "");
   const engine = engineFor(s, dir);
   t.after(() => engine.stop());
   await engine.cycle("hot");
