@@ -198,7 +198,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 | 请求 | 参数 | 回答和规则 |
 | --- | --- | --- |
 | `decision.query` | `status`、`owner`、`text`、`eligible`、`linked`、`includeOlder`、`results`、`limit` | `{ count, older, held, decisions }`，最近有变化的在前。`status` 是 `draft`、`open` 或 `closed`，以现在的状态为准；`owner` 和 `eligible` 是登录名或 `@me`；`linked` 是任务或页面；`results: true` 加上票数；`limit` 是 1 到 500，默认 50。`older` 是没有加载的已打包决策的数量，用 `includeOlder: true` 加载；`held` 是这台设备读不出来的数量 |
-| `decision.get` | `id` | 一项决策：它的字段；现在的 `state`，包括 `phase`、`deadline`、`outcome` 和 `waiting`；`tally` 和其中的选票；`result`；`tiebreak`；`reference`，含有投票块的页面；`linkedFrom`；`comments`，是数量；有冲突时还有 `conflicts` |
+| `decision.get` | `id` | 一项决策：它的字段；现在的 `state`，包括 `phase`、`deadline`、`counting`、`outcome` 和 `waiting`；`tally` 和其中的选票；`result`；`tiebreak`；`reference`，含有投票块的页面；`linkedFrom`；`comments`，是数量；有冲突时还有 `conflicts` |
 | `decision.create` | `values`、`start`、`insert`、`mention` | 新建投票并马上开始；写 `start: false` 时是草稿。`insert` 把投票块放进页面，`mention` 在它上方加一行姓名。回答 `{ decision, path, line }` |
 | `decision.propose` | `values` | 保存一份草稿，另有自己的笔记。`values` 同上，还可以有 `links`；没有 `options` 时，选项是同意和不同意。回答记录 |
 | `decision.edit` | `id`、`expectedHeads`、`patch` | 修改草稿或进行中的投票，`context` 和 `priority` 之后也能改；`patch` 可以有 `values` 里除 `taskId` 以外的字段。回答 `{ decision, changed, recheck, voided }`：`recheck` 表示会请投票人重新确认，`voided` 列出不再算数的选票 |

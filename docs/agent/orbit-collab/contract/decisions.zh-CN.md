@@ -198,7 +198,7 @@ Agent 的请求会用 `detail` 给出第二列里的词。
 
 | 名称 | 给出什么 |
 | --- | --- |
-| `decisionState(record, ballots, { team, now, heldBallots })` | 投票的状态：`phase`、`deadline`、`extensions`、`tally`、`result`、`outcome`、`decidedBy`、`waiting` |
+| `decisionState(record, ballots, { team, now, heldBallots })` | 投票的状态：`phase`、`deadline`、`counting`、`extensions`、`tally`、`result`、`outcome`、`decidedBy`、`waiting` |
 | `voteOf(api, record, { now, patch, ballot })` | 同样的状态，取自 Identity 的记录；也可以算出改动之后会怎样 |
 | `voteWakeAt(state)`、`voteWakeDelay(state, now)` | 状态下次何时变化；定时器最多可以等多久 |
 | `voteStatus`、`voteNote`、`heldNote` | 每个视图为一种状态显示的文字 |
