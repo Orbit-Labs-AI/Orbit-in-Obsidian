@@ -10,6 +10,7 @@ const { formatList, historyFileInfo: hfi, parseHistory: ph, storedEntry: se } = 
 const { splitText } = require('../../../../orbit-core/split-explorer/rules');
 const { place, inStore, isMarker } = require('../../../core/store-layout');
 const { ORDER: PO } = require('../../../core/property-order');
+const { UnreadNotes } = require('../../../core/unread-notes');
 const { PERSONAL_SWITCHER_EXAMPLES: EX, getT, isChinese } = require('./personal-strings');
 const { REVIEW_MENU, createReviews } = require('./personal-reviews');
 
@@ -76,7 +77,8 @@ function PersonalSuite(p) {
     if (st) await moveHistory();
   };
   const ref = obs.debounce(() => { void updateStore(); }, 300, true);
-  const onStart = () => { rev.reviewsChanged(); void moveHistory(); };
+  const unread = new UnreadNotes(app(), rev.reviewsChanged);
+  const onStart = () => { rev.reviewsChanged(); unread.watch(app()?.vault?.getMarkdownFiles?.() ?? []); void moveHistory(); };
   const tell = text => { if (typeof obs.Notice === 'function') new obs.Notice(text); };
   const lcMenu = (m, xs, own = z => z) => {
     const lc = cap(app(), 'lifecycle') ?? rec()?.lifecycle, ar = p.archivePath?.() || '';
@@ -94,7 +96,7 @@ function PersonalSuite(p) {
     ...rev, plugin: p, get app() { return p.app; },
     onLoad: () => p.diagnostics?.attach?.(C.PLUGIN_ID),
     onStart, onPluginEnabled: onStart, markMoved: () => moveHistory({ isTidying: true }), moveHistory, findStore, updateStore, suiteLanguage: lang, addLifecycleMenu: lcMenu,
-    onUnload: () => { ref?.cancel?.(); rev.unloadReviews(); p.diagnostics?.detach?.(C.PLUGIN_ID); },
+    onUnload: () => { ref?.cancel?.(); unread.stop(); rev.unloadReviews(); p.diagnostics?.detach?.(C.PLUGIN_ID); },
     showGitSettings: () => false, historyKeepMonths: () => 24, historyPlace: () => HP, isStoreRoot: x => x === R, menuSources: () => MS,
     switcherExamples: () => EX[isChinese() ? 'zh' : 'en'],
     onRawPath: x => { if (x === M) ref(); },
