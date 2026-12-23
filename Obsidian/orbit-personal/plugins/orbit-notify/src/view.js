@@ -4,6 +4,7 @@ const commentCopy = () => require("../../../../orbit-core/ui/comment-copy");
 const { ItemView, Menu } = require("obsidian");
 const kit = require("../../../../orbit-core/ui/ui-kit");
 const { plainTitle, DAY, t, language } = require("./todos");
+const { hasTranslation } = require("../../../../orbit-core/runtime/i18n");
 const { TABS, todoSection, noticeSection, commentSection } = require("./notify-sections");
 const { renderAgentTags } = require("../../../../orbit-core/collab/agent-tags");
 const { stateChip, performStep, reviewsApi } = require("../../../../orbit-core/ui/trajectory");
@@ -26,6 +27,13 @@ const ttl = (s, n = 120) => plainTitle(s, n) || t("Untitled");
 const iBtn = (p, icon, label, fn, ex = {}) => kit.iconButton(p, { icon, label, ...ex, onClick: ev => { ev.stopPropagation(); fn(ev); } });
 const tBtn = (p, label, fn, variant = "") => kit.button(p, { label, size: "small", variant, onClick: ev => { ev.stopPropagation(); fn(ev); } });
 const chip = (p, txt, tone) => { const e = kit.el(p, "span", "orbit-ui-chip", txt); if (tone) e.dataset.tone = tone; return e; };
+
+const REFUSED = {
+  CONFLICT: "This has just changed. Look at it again, then repeat the step.", NOT_FOUND: "This is no longer there. Refresh the list." };
+function reasonOf(e) {
+  const text = e?.message || "", foreign = /^[\x20-\x7e]*$/.test(text) && !hasTranslation(text);
+  return t((foreign && REFUSED[e?.code]) || text || "Orbit notifications are unavailable.");
+}
 
 function placeInOrder(host, nodes) {
   let at = host.firstChild;
@@ -143,7 +151,7 @@ class NotifyView extends ItemView {
     busy(true); say("");
     void Promise.resolve().then(fn).then(() => { if (!global) this.plugin.changed(); }).catch(e => {
       if (!this.alive) return;
-      say(t(e?.message || "Orbit notifications are unavailable."));
+      say(reasonOf(e));
     }).finally(() => { running.delete(id); busy(false); if (global) this.queue(); });
   }
 

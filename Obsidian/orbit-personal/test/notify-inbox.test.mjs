@@ -166,6 +166,20 @@ describe("The inbox", () => {
     assert.ok(run.card(task(3).id), "the list is current as soon as it is shown");
   });
 
+  it("says in the person's language why a reply, a thread or a task was refused", async () => {
+    const run = await openInbox({ threads: [thread(1)] });
+    const refused = async (message, code) => {
+      run.world.setState = async () => { throw Object.assign(new Error(message), { code }); };
+      run.act(1, "resolve");
+      await run.drawn();
+      return run.card(1).querySelector(".on-err").textContent;
+    };
+    assert.match(await refused("This comment changed. Read the thread again and give its current expectedHeads.", "CONFLICT"), /^刚刚有了新的改动/);
+    assert.match(await refused("No thread has this ID.", "NOT_FOUND"), /^这条内容已经不在了/);
+    assert.match(await refused("Reopen the resolved thread before replying.", "CONFLICT"), /^请先重新打开/);
+    assert.equal(await refused("页面的审阅状态已变化。", "CONFLICT"), "页面的审阅状态已变化。");
+  });
+
   it("opens a to-do from its card's menu", async () => {
     const run = await openInbox({ tab: "todo", rows: [task(1)] }), opened = [];
     run.plugin.openTask = async item => { opened.push(item); };
