@@ -53,6 +53,7 @@ registerCatalogs([
   () => require("../../orbit-core/locales/collab/ui-dialogs"),
   () => require("../../orbit-core/locales/collab/lifecycle"),
   () => require("../../orbit-core/locales/shared/loading"),
+  () => require("../../orbit-core/locales/shared/structures"),
   () => require("../../orbit-core/locales/shared/plugin-data"),
   () => require("../../orbit-core/locales/shared/controls"),
   () => require("../../orbit-core/locales/shared/tasks"),

@@ -84,6 +84,7 @@ registerCatalogs([
   () => require("../../orbit-core/locales/shared/controls"),
   () => require("../../orbit-core/locales/shared/overlay"),
   () => require("../../orbit-core/locales/shared/loading"),
+  () => require("../../orbit-core/locales/shared/structures"),
   () => require("../../orbit-core/locales/shared/plugin-data"),
   LOCAL_CATALOG,
   () => require("../../orbit-core/locales/shared/comment-copy"),
