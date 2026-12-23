@@ -161,9 +161,9 @@ class LifecycleMonitor {
       dec = await this.declarations();
       exp = expiredBatches(this.ops(), { retentionDays: dec.retentionDays, exists: p => this.service.exists(p), reverted: this.service.facts().reverted });
     } catch (e) { errs.push("archive: " + err(e)); }
-    const dirs = [resolveTop(rootNames(this.app), "attachments"), ...(dec?.registries || []).map(s => s.files)];
     const findings = [
-      ...asUnused(this.trF, dirs),
+      ...asUnused(this.trF, resolveTop(rootNames(this.app), "attachments"), A(dec?.registries)),
+      ...(A(dec?.errors).length ? [{ type: "registry-unreadable", path: dec.path, reason: dec.errors.join(", ").slice(0, 200), written: "person" }] : []),
       ...reg.flatMap(e => e.findings),
       ...exp.map(e => ({ type: "expired-batch", operation: e.operation, count: e.count, paths: e.paths, days: e.days, written: "person" })),
     ];
@@ -406,7 +406,8 @@ class LifecycleMonitor {
     return entry;
   }
   async log({ since = "", limit = 100, device = "" } = {}) {
-    chk((!since || (typeof since === "string" && Number.isFinite(Date.parse(since)))) && Number.isInteger(limit) && limit >= 1 && limit <= 500 && typeof device === "string");
+    chk((!since || (typeof since === "string" && Number.isFinite(Date.parse(since)))) && Number.isInteger(limit) && limit >= 1 && limit <= 500 && typeof device === "string",
+      t("lifecycle.log takes since (a date and time), limit (1 to 500) and device (the name of a device)."), "INVALID_ARGUMENT");
     const sinceIso = since ? new Date(Date.parse(since)).toISOString() : "", sinceMonth = sinceIso ? sinceIso.slice(0, 7) : "";
     const ad = this.app.vault.adapter, root = place("lifecycle"), out = [], probs = [];
     if (!await ad.exists(root)) return { entries: [], problems: probs, operations: [] };
@@ -433,7 +434,7 @@ class LifecycleMonitor {
     return { entries: out.slice(0, limit), problems: probs.slice(0, 20), operations };
   }
   async health({ refresh = false } = {}) {
-    chk(typeof refresh === "boolean");
+    chk(typeof refresh === "boolean", t("lifecycle.health takes refresh (true or false)."), "INVALID_ARGUMENT");
     return refresh || !this.healthValue ? this.pass(refresh ? "request" : "first", { trace: true }) : this.healthValue;
   }
   healthLine() {

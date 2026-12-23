@@ -20,11 +20,11 @@ const NOTE = "notes/plan.md";
 const signal = () => { let give; const given = new Promise(resolve => { give = resolve; }); return { give, given }; };
 
 describe("a pull and Obsidian's own writes take turns", () => {
-  async function pullInto(t) {
+  async function pullInto(t, options = {}) {
     let landing = null;
     const asked = signal();
     const team = await createTeam(t, {
-      devices: ["alice", "bob"], files: { "README.md": "init\n", [NOTE]: "- [ ] Task\n\nFirst draft\n" },
+      devices: ["alice", "bob"], files: { "README.md": "init\n", [NOTE]: "- [ ] Task\n\nFirst draft\n", ...options.files }, hooks: options.hooks,
       land: (device, work) => { if (device.name !== "bob" || !landing) return work(); asked.give(); return landing.write(work); },
     });
     const [alice, bob] = team.devices, adapter = createAdapter(bob.disk, { clock: bob.time });
@@ -63,6 +63,26 @@ describe("a pull and Obsidian's own writes take turns", () => {
     await team.clock.until(Promise.all([edit, pull]));
     assert.deepEqual(read, ["- [ ] Task\n\nApproved by the team\n"]);
     await both();
+  });
+
+  it("a device that keeps an appearance of its own is asked for it before the pull takes its turn, so the answer may read the vault and no note waits for it", async t => {
+    const APPEARANCE = ".obsidian/appearance.json", TEAM = "{\"theme\":\"obsidian\",\"enabledCssSnippets\":[\"team\"]}\n";
+    let own = null;
+    const { team, bob, adapter } = await pullInto(t, {
+      files: { [APPEARANCE]: "{\"theme\":\"obsidian\"}\n" },
+      hooks: { keepsLocal: async path => path === APPEARANCE && await own?.read(path) !== undefined, settleConfig: ({ lent }) => (own && !lent.has(APPEARANCE) ? [{ path: APPEARANCE, reason: "kept on this device" }] : []) },
+    });
+    own = adapter;
+    bob.write(APPEARANCE, "{\"theme\":\"moonstone\"}\n");
+    await bob.sync();
+    team.lab.push("alice", { [APPEARANCE]: TEAM });
+    const began = team.clock.now(), pull = bob.engine.cycle("manual"), landing = bob.faults.hold("rename", { path: APPEARANCE });
+    await team.clock.until(landing.reached);
+    const opened = adapter.read(NOTE);
+    landing.release();
+    await team.clock.until(Promise.all([opened, pull]));
+    assert.ok(team.clock.now() - began < 10000, `the pull and the note took ${team.clock.now() - began} ms`);
+    assert.equal(bob.text(APPEARANCE), TEAM, "the team's version has taken the place of the one that this device brings back by itself");
   });
 });
 

@@ -10,6 +10,7 @@ const layout = require("../../orbit-collab-core/store-layout");
 const { Journal } = require("../../orbit-core/collab/journal");
 const { HistoryStore } = require("../../orbit-collab-core/history-store");
 const { compactHistory } = require("../../orbit-collab-core/history-compact");
+const { noteRemovals, removeRecord, storeRemovals } = require("../../orbit-core/collab/store-removals");
 
 const STORE = "Collaboration", MONTH = "2026-09", LATER = Date.UTC(2026, 11, 1), MINUTE = 60000;
 const [rootName, active] = [layout.storeRootName(), layout.currentLayout()];
@@ -35,6 +36,7 @@ const HISTORY = observed("bob", "c", 0), SEEN_TWICE = observed("carol", "f", 0.5
 const others = (count, folder) => files(count, folder, n => ({ id: uuid("e", n), folder }));
 const REST = { ...others(12, `log/admin/${MONTH}`), ...others(18, "state/accounts/anna"), ...others(6, "state/devices"), ...others(12, "team/folders"), ...others(12, "records/publications") };
 const REMOVABLE = { ...others(40, "state/anchors"), ...others(30, "log/diagnostics"), ...others(3, "state/conflicts"), ...others(2, "log/flags") };
+const NOTES = { [`${STORE}/records/tasks/anna.md`]: "- [ ] Anna's task\n", [`${STORE}/records/tasks/team.md`]: "- [ ] A task for all\n", [`${STORE}/records/decisions/${uuid("d", 1)}.md`]: "D1\n" };
 const PAGES = Object.fromEntries(Array.from({ length: 30 }, (_, n) => [`pages/p${n}.md`, `page ${n}\n`]));
 
 function diskAdapter(folder) {
@@ -53,14 +55,24 @@ function diskAdapter(folder) {
 
 async function openStore(t) {
   const s = await seededRepos(t, "store", seed => {
-    seed.commitAs(seed.maint, "the store", { [`${STORE}/store.json`]: text({ layout: 2 }), ...EVENTS, ...HISTORY, ...REST, ...REMOVABLE, ...PAGES });
+    seed.commitAs(seed.maint, "the store", { [`${STORE}/store.json`]: text({ layout: 2 }), ...EVENTS, ...HISTORY, ...REST, ...REMOVABLE, ...NOTES, ...PAGES });
     seed.git(seed.bob, "pull", "-q", "--ff-only");
   });
-  const notices = [], engine = engineFor(s, s.bob, { hooks: { onDeletionsHeld: held => notices.push(held) } }), adapter = diskAdapter(s.bob);
+  const notices = [], storage = new Map(), adapter = diskAdapter(s.bob);
+  const app = {
+    vault: { adapter },
+    loadLocalStorage: key => (storage.has(key) ? JSON.parse(storage.get(key)) : null),
+    saveLocalStorage: (key, value) => { if (value === null) storage.delete(key); else storage.set(key, JSON.stringify(value)); },
+  };
+  const start = () => engineFor(s, s.bob, { hooks: { onDeletionsHeld: held => notices.push(held), removals: storeRemovals(app) } });
+  let engine = start();
   const shared = () => s.git(s.remote, "ls-tree", "-r", "-z", "--name-only", "collab").split("\0").filter(Boolean);
   const names = list => (Array.isArray(list) ? list : Object.keys(list));
   return {
-    s, engine, notices, shared,
+    s, notices, shared, app, storage,
+    get engine() { return engine; },
+    restart: () => { engine.stop(); engine = start(); },
+    removeByOrbit: async list => { for (const p of names(list)) await removeRecord(app, p); },
     lose: folder => fs.rmSync(path.join(s.bob, STORE, folder), { recursive: true }),
     remove: list => { for (const p of names(list)) fs.unlinkSync(path.join(s.bob, p)); },
     here: list => names(list).filter(p => fs.existsSync(path.join(s.bob, p))).length,
@@ -69,7 +81,7 @@ async function openStore(t) {
     sync: async () => { engine.dirty = true; await engine.cycle("manual"); assert.equal(engine.status().state, "synced"); return engine.status().heldDeletes; },
     act: async run => { engine.stopped = false; try { return await run(); } finally { engine.stop(); } },
     compact: () => new Journal({ adapter, actor: () => "bob", checkIgnore: async () => false }).compact({ now: LATER, force: true }),
-    compactHistory: () => compactHistory(new HistoryStore(adapter), { prepare: () => adapter.mkdir(`${STORE}/log/packs/history`), ignored: async () => false }),
+    compactHistory: () => compactHistory(new HistoryStore(adapter, { noteRemovals: files => noteRemovals(app, files) }), { prepare: () => adapter.mkdir(`${STORE}/log/packs/history`), ignored: async () => false }),
     packHistory: () => new HistoryStore(adapter).pack("bob", { now: LATER, prepare: () => adapter.mkdir(`${STORE}/log/packs/history`), limits: { minAge: 0, minFiles: 1, maxRecords: 5000, maxBytes: 8 * 1048576 }, ignored: async () => false }),
   };
 }
@@ -111,10 +123,10 @@ test("Restore brings back the remaining files even when the team already removed
   assert.equal((await store.sync()).records, 40);
   s.commitAs(s.maint, "remove one", { [obsolete]: null });
   s.git(s.bob, "pull", "-q", "--ff-only");
-  const replace = store.engine.replaceText.bind(store.engine);
-  store.engine.replaceText = (p, ...args) => {
-    if (p === edited) s.write(s.bob, p, "newer\n");
-    return replace(p, ...args);
+  const land = store.engine.landVersions.bind(store.engine);
+  store.engine.landVersions = (...args) => {
+    s.write(s.bob, edited, "newer\n");
+    return land(...args);
   };
   assert.equal(await store.act(() => store.engine.restoreDeletions()), live.length);
   assert.equal(store.here(live), live.length);
@@ -272,7 +284,7 @@ test("restoring many individual deletions publishes just the receipts the journa
   s.commitAs(s.maint, "deletions", receipts);
   await store.sync();
   const journal = new Journal({ adapter: diskAdapter(s.bob), actor: () => "bob", checkIgnore: async () => false,
-    onRemoved: (p, raw) => store.engine.recordRemoved(p, raw) });
+    noteRemovals: removed => noteRemovals(store.app, removed) });
   await journal.load();
   for (const p of Object.keys(receipts)) await journal.restore(path.basename(p, ".json"));
   assert.equal(await store.sync(), null);
@@ -291,11 +303,78 @@ test("losing a whole small conflict or flag folder is not normal cleanup", async
   assert.equal(store.left(REMOVABLE), Object.keys(REMOVABLE).length);
 });
 
-test("what Orbit itself takes out of the store goes out as before", async t => {
-  const store = await openStore(t);
-  store.remove(REMOVABLE);
+const oneOf = (list, part) => Object.keys(list).find(p => p.includes(part));
+const ONE_OF_EACH = [
+  ...["log/history", "log/events"].map(part => oneOf({ ...HISTORY, ...EVENTS }, part)),
+  ...["log/admin", "state/accounts", "state/devices", "records/publications"].map(part => oneOf(REST, part)),
+  ...["state/anchors", "log/diagnostics", "state/conflicts", "log/flags"].map(part => oneOf(REMOVABLE, part)), Object.keys(NOTES)[0],
+];
+test("one lost file of any place of the store waits, although it is a single one and its folder still holds others", async t => {
+  const store = await openStore(t), count = ONE_OF_EACH.length;
+  store.remove([ONE_OF_EACH[0]]);
+  assert.deepEqual((await store.sync())?.paths, [ONE_OF_EACH[0]]);
+  assert.deepEqual(store.notices, [{ count: 1, records: 1 }]);
+  store.remove(ONE_OF_EACH.slice(1));
+  assert.deepEqual((await store.sync())?.paths.sort(), [...ONE_OF_EACH].sort());
+  assert.deepEqual([store.left(ONE_OF_EACH), new Set(ONE_OF_EACH.map(p => p.split("/").slice(1, 3).join("/"))).size], [count, count], "one of each place, and the team keeps them all");
+});
+
+test("whatever Orbit removed and wrote down goes out unasked, however many, and also the only record of its folder", async t => {
+  const store = await openStore(t), { s } = store, only = files(1, "records/notices/2026-09", n => ({ id: uuid("8", n), text: "Lunch" }));
+  s.commitAs(s.maint, "the only notice", only);
+  await store.sync();
+  const removed = { ...REMOVABLE, ...REST, ...NOTES, ...only };
+  await store.removeByOrbit(removed);
   assert.equal(await store.sync(), null);
-  assert.equal(store.left(REMOVABLE), 0);
+  assert.deepEqual([store.left(removed), store.notices, store.storage.size], [0, [], 0], "and nothing of the note is left");
+});
+
+test("a removal that Orbit wrote down goes out after a restart too, with what the restart itself lost held back", async t => {
+  const store = await openStore(t), [written, lost] = Object.keys(REST).filter(p => p.includes("/publications/"));
+  await store.removeByOrbit([written]);
+  store.restart();
+  store.remove([lost]);
+  assert.deepEqual((await store.sync())?.paths, [lost]);
+  assert.deepEqual([store.left([written]), store.left([lost])], [0, 1]);
+});
+
+test("a note explains only the version that Orbit removed", async t => {
+  const store = await openStore(t), [publication] = Object.keys(REST).filter(p => p.includes("/publications/"));
+  noteRemovals(store.app, [[publication, "an earlier version"]]);
+  store.remove([publication]);
+  assert.deepEqual((await store.sync())?.paths, [publication]);
+});
+
+test("a removal that failed explains no later loss of the same file", async t => {
+  const store = await openStore(t), { s } = store, [publication] = Object.keys(REST).filter(p => p.includes("/publications/"));
+  noteRemovals(store.app, [[publication, REST[publication]]], Date.now() - 120000);
+  s.write(s.bob, "notes/a.md", "unrelated work\n");
+  await store.sync();
+  store.remove([publication]);
+  assert.deepEqual((await store.sync())?.paths, [publication]);
+});
+
+test("a page of the store that only got another name in its place is no loss; a record under another name is one", async t => {
+  const store = await openStore(t), { s } = store, [page] = Object.keys(NOTES), [record] = Object.keys(REST).filter(p => p.includes("/publications/"));
+  const rename = (from, to) => fs.renameSync(path.join(s.bob, from), path.join(s.bob, to));
+  rename(page, page.replace("anna.md", "Anna Ng.md"));
+  assert.equal(await store.sync(), null);
+  assert.deepEqual([store.left([page]), store.left([page.replace("anna.md", "Anna Ng.md")])], [0, 1]);
+  rename(record, record.replace(".json", " 2.json"));
+  assert.deepEqual((await store.sync())?.paths, [record]);
+});
+
+test("history that is lost while a compaction goes out waits, whatever the compaction itself left out", async t => {
+  const store = await openStore(t);
+  store.s.commitAs(store.s.maint, "carol recorded the same changes", SEEN_TWICE);
+  await store.sync();
+  const lost = files(1, `log/history/${MONTH}`, n => ({ ...JSON.parse(Object.values(HISTORY)[0]), id: uuid("7", n), observedBy: "dave", action: "task-update-completed", actor: "dave", taskId: "t9", before: [], after: [], changes: undefined }));
+  store.s.commitAs(store.s.maint, "one more record", lost);
+  await store.sync();
+  store.remove(lost);
+  await store.compactHistory();
+  assert.deepEqual((await store.sync())?.paths, Object.keys(lost));
+  assert.deepEqual([store.left(HISTORY), store.left(SEEN_TWICE)], [0, 0]);
 });
 
 test("pages and records are counted apart, and what somebody confirms goes out", async t => {

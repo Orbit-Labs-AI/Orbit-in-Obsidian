@@ -168,8 +168,6 @@ class OrbitProjectsPlugin extends Plugin {
     this.registerEvent(this.app.vault.on("rename", (f, o) => { touched(f, o, "rename"); if (f instanceof TFolder) void this.folderMoved(o, f.path); }));
     this.settingsTab = addSettingsTab(this);
     this.registerWorkspaceEvents();
-    const router = this.app?.[Symbol.for("orbit.shared.v1")]?.router;
-    if (typeof router?.register === "function") this.unregRouter = router.register("projects.openItem", p => this.openItem(p?.repo, p?.number), this);
     this.api = Object.freeze({
       version: 1, projects: () => this.projects(), projectOf: p => this.projectOf(p), connected: () => this.connected(),
       open: o => this.open(o), lookup: u => this.lookup(u), fetchCard: (u, o) => this.fetchCard(u, o),
@@ -414,7 +412,9 @@ class OrbitProjectsPlugin extends Plugin {
   async setProjects(projects) {
     if (!this.active || !this.isMaintainer()) throw requestErrors().requestRefusal(t("Only maintainers bind project folders."), "FORBIDDEN");
     const expected = bindings.serialize({ projects: this.projectsMap });
-    const replacement = bindings.validate({ schema: bindings.SCHEMA, projects }).projects;
+    let replacement;
+    try { replacement = bindings.validate({ schema: bindings.SCHEMA, projects }).projects; }
+    catch (error) { throw requestErrors().requestRefusal(error.message, "INVALID_ARGUMENT"); }
     return this.changeBindings(current => {
       if (bindings.serialize({ projects: current }) !== expected) throw bindingConflict();
       return replacement;
@@ -756,8 +756,6 @@ class OrbitProjectsPlugin extends Plugin {
     clearTimeout(this.bindingsTimer);
     clearTimeout(this.linksTimer);
     if (this.reviewTimer !== undefined) this.reviewTimers?.clearInterval?.(this.reviewTimer);
-    this.unregRouter?.();
-    this.unregRouter = null;
     this.collab?.dispose();
     this.repoStateStore?.dispose();
     this.offData?.();

@@ -1,14 +1,19 @@
-import { createEditor, lf } from "./editor.mjs";
+import { createEditor, difference, lf } from "./editor.mjs";
 import { describeView, printsAs } from "../print.mjs";
 
 export const SAVE_DELAY = 2000;
 export const QUICK_PREVIEW_DELAY = 10;
 
-function span(base, text) {
-  let start = 0, tail = 0;
-  while (start < base.length && base[start] === text[start]) start++;
-  while (tail < Math.min(base.length, text.length) - start && base.at(-1 - tail) === text.at(-1 - tail)) tail++;
-  return { start, end: base.length - tail, insert: text.slice(start, text.length - tail) };
+function mergeDisjoint(base, draft, outside) {
+  base = lf(base);
+  draft = lf(draft);
+  outside = lf(outside);
+  if (draft === base || draft === outside) return outside;
+  if (outside === base) return draft;
+  const a = difference(base, draft), b = difference(base, outside);
+  if (a.from === b.from || (a.from < b.to && b.from < a.to)) throw new Error("Overlapping edits need a merge function in the test host");
+  const offset = a.from < b.from ? 0 : outside.length - base.length;
+  return outside.slice(0, a.from + offset) + a.insert + outside.slice(a.to + offset);
 }
 
 function changedLines(doc, text) {
@@ -22,20 +27,8 @@ function changedLines(doc, text) {
   if (first === next.length) return { from: doc.line(first).to, to };
   const { from, text: old } = doc.line(first + 1);
   if (first < last || first < end) return { from, to, insert };
-  const changed = span(old, insert);
-  return { from: from + changed.start, to: from + changed.end, insert: changed.insert };
-}
-
-function mergeDisjoint(base, draft, outside) {
-  base = lf(base);
-  draft = lf(draft);
-  outside = lf(outside);
-  if (draft === base || draft === outside) return outside;
-  if (outside === base) return draft;
-  const a = span(base, draft), b = span(base, outside);
-  if (a.start === b.start || (a.start < b.end && b.start < a.end)) throw new Error("Overlapping edits need a merge function in the test host");
-  const offset = a.start < b.start ? 0 : outside.length - base.length;
-  return outside.slice(0, a.start + offset) + a.insert + outside.slice(a.end + offset);
+  const changed = difference(old, insert);
+  return { from: from + changed.from, to: from + changed.to, insert: changed.insert };
 }
 
 export function createViewClasses(vault, { notice = () => {}, merge = mergeDisjoint } = {}) {
@@ -199,7 +192,7 @@ export function createViewClasses(vault, { notice = () => {}, merge = mergeDisjo
         sourceMode: mode === "source" || (mode !== "live" && !vault.getConfig("livePreview")),
         get: () => this.editor.getValue(),
         set(text, clear) {
-          if (clear) cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: text }, userEvent: "set", selection: { anchor: 0 } });
+          if (clear) cm.setState({ doc: text });
           else cm.dispatch({ changes: changedLines(cm.state.doc, text), userEvent: "set" });
         },
       };

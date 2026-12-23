@@ -2,6 +2,7 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const { fire } = require("./helpers/board-test-env.cjs");
 const { realServiceFixture } = require("./helpers/real-service.cjs");
 
 const PLAN = "Notes/计划.md", PLAN_ID = "00000002-0000-4000-8000-000000000002";
@@ -19,7 +20,7 @@ async function twoMembers(t, theirs = {}) {
     unrelate: (from, to) => removeRelation(f.plugin, "related", from, to),
     holds: id => [...(f.stored(id).values.related || [])],
     shows: id => [...f.stored(id).relatedIds].sort(),
-    noteOf: login => f.memory.texts.get(f.memberNote(login)),
+    noteOf: login => f.disk.text(f.memberNote(login)),
     async heldTwice() {
       await f.change("bob", other.id, { related: [mine.id] });
       await f.change("alice", mine.id, { related: [other.id] });
@@ -29,8 +30,8 @@ async function twoMembers(t, theirs = {}) {
 }
 
 test("two tasks that are each other's parent both stand on the board, one below the other, and either can be made a top-level task", async t => {
-  const f = await twoMembers(t), { updatePersonalTask } = require("../../orbit-core/collab/personal-tasks");
-  for (const [login, id, parentId] of [["alice", f.mine, f.theirs], ["bob", f.theirs, f.mine]]) f.memory.put(f.memberNote(login), updatePersonalTask(f.noteOf(login), id, { parentId }));
+  const f = await twoMembers(t), { updatePersonalTask } = f.moduleOf("orbit-core/collab/personal-tasks.js");
+  for (const [login, id, parentId] of [["alice", f.mine, f.theirs], ["bob", f.theirs, f.mine]]) await f.pull(f.memberNote(login), updatePersonalTask(f.noteOf(login), id, { parentId }));
   await f.service.scan();
   await f.settle();
   const drawn = () => f.view.taskGroups(f.plugin.snapshot().tasks, f.plugin.snapshot()).flatMap(group => group.items).filter(item => [f.mine, f.theirs].includes(item.record.id)).map(item => [item.record.id, item.depth, item.children]);
@@ -57,7 +58,7 @@ for (const [way, relate] of [
     const editor = new f.taskModalsModule.TaskEditorModal(f.plugin, f.shown(f.mine));
     editor.open();
     editor.setField("related", [f.theirs]);
-    editor.form.emit("submit");
+    fire(editor.form, "submit");
     await f.settle();
     assert.ok(editor.disposed, editor.live.textContent);
   }],
@@ -82,14 +83,14 @@ test("a page that is a task shows a relation that another task holds, and is not
   await f.relate(f.mine, PLAN_ID);
   assert.deepEqual([f.shows(f.mine), f.shows(PLAN_ID)], [[PLAN_ID], [f.mine]]);
   await f.relate(PLAN_ID, f.mine);
-  assert.deepEqual([f.holds(PLAN_ID), f.memory.texts.get(PLAN) === planPage], [[], true]);
+  assert.deepEqual([f.holds(PLAN_ID), f.disk.text(PLAN) === planPage], [[], true]);
 });
 
 async function removeInEditor(f) {
   const editor = new f.taskModalsModule.TaskEditorModal(f.plugin, f.shown(f.mine));
   editor.open();
   editor.setField("related", []);
-  editor.form.emit("submit");
+  fire(editor.form, "submit");
   await f.settle();
   assert.ok(editor.disposed, editor.live.textContent);
 }
@@ -104,7 +105,7 @@ test("the edit dialog reports a second copy it cannot remove while the other tas
   await removeInEditor(f);
   assert.ok(f.noteOf("bob") === note, "the open note is not rewritten");
   assert.deepEqual([f.holds(f.mine), f.holds(f.theirs), f.shows(f.mine)], [[], [f.mine], [f.theirs]]);
-  assert.match([...said, ...f.host.Notice.messages].join(" "), /unsaved or newer text/);
+  assert.match([...said, ...f.notices].join(" "), /unsaved or newer text/);
   f.app.workspace.getLeavesOfType = leaves;
   await f.unrelate(f.mine, f.theirs);
   assert.deepEqual(f.shows(f.mine), []);
@@ -128,7 +129,7 @@ for (const [way, remove] of [
     f.view.showStatus = text => said.push(text);
     await remove(f).catch(error => said.push(error.message));
     assert.deepEqual([f.holds(f.mine), f.shows(f.mine), f.noteOf("bob") === note], [[], [f.theirs], true]);
-    assert.deepEqual([...said, ...f.host.Notice.messages], ["Stored on “Theirs” and cannot be removed: You do not have permission to edit this item."]);
+    assert.deepEqual([...said, ...f.notices], ["Stored on “Theirs” and cannot be removed: You do not have permission to edit this item."]);
   });
 }
 
@@ -141,5 +142,5 @@ test("a relation removed in the edit dialog of a page that is a task is reported
   f.view.showStatus = text => said.push(text);
   await removeInEditor(f);
   assert.deepEqual([f.holds(PLAN_ID), f.shows(PLAN_ID), f.holds(f.theirs)], [[], [f.theirs], [PLAN_ID]]);
-  assert.deepEqual([...said, ...f.host.Notice.messages], ["Stored on “Theirs” and cannot be removed: You do not have permission to edit this item."]);
+  assert.deepEqual([...said, ...f.notices], ["Stored on “Theirs” and cannot be removed: You do not have permission to edit this item."]);
 });

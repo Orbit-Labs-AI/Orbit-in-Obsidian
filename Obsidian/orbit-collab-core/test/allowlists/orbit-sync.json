@@ -51,5 +51,18 @@
       "document el.ownerDocument",
       "element el"
     ]
+  },
+  "store-file-removal": {
+    "orbit-sync/src/config-sync.js": [
+      "adapter.remove(…)"
+    ],
+    "orbit-sync/src/conflicts.js": [
+      "fileManager.trashFile(…)",
+      "vault.delete(…)",
+      "vault.trash(…)"
+    ],
+    "orbit-sync/src/held-files.js": [
+      "adapter.remove(…)"
+    ]
   }
 }

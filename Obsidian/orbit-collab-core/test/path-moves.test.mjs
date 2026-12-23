@@ -430,6 +430,25 @@ describe("a name that more than one page had", () => {
     () => [commit(1, [add(P, 1)]), commit(2, [rename(P, "Notes/Plan.md", 1)]), commit(3, [rename("Notes/Plan.md", "Work/Plan.md", 1)]), commit(4, [rename("Work/Plan.md", "Notes/Plan.md", 1)]), commit(5, [rename("Notes/Plan.md", NEW, 1)])],
     moves => assert.deepEqual([[P, "Notes/Plan.md", "Work/Plan.md"].map(p => moves.resolve(p)), moves.history(NEW).map(m => m.from)], [[NEW, NEW, NEW], [P, "Notes/Plan.md", "Work/Plan.md", "Notes/Plan.md"]]));
 
+  inOneAndInSteps("goes on with a page that is put back with its text at its own place, by whomever and however late, and not with a copy or with the page that had the name in between",
+    () => [commit(1, [add(P, 1)]), commit(2, [remove(P, 1)]), commit(3, [add(P, 2)]), commit(4, [rename(P, OLD, 2)]), commit(5, [add(P, 1), add("Work/Copy.md", 1)], { login: "bob", at: T0 + 30 * 86400000 })],
+    moves => assert.deepEqual([moves.resolve(P, at(1)), moves.resolve(P, at(3)), moves.history("Work/Copy.md"), moves.trail(P, at(1)), moves.trail(P, at(3))], [P, OLD, [], [P], [OLD]]), { paths: [P, OLD, "Work/Copy.md"] });
+
+  inOneAndInSteps("goes on with each of two pages with the same text that were deleted together, when both are put back",
+    () => [commit(1, [add(P, 1), add(OLD, 1)]), commit(2, [remove(P, 1), remove(OLD, 1)]), commit(3, [add(P, 2)]), commit(4, [rename(P, "Notes/Other.md", 2)]), commit(5, [add(P, 1), add(OLD, 1)]), commit(6, [rename(P, NEW, 1)])],
+    moves => assert.deepEqual([moves.resolve(P, at(1)), moves.trail(P, at(1)), moves.resolve(OLD, at(1)), moves.resolve(P, at(3))], [NEW, [NEW], OLD, "Notes/Other.md"]), { paths: [NEW, OLD, "Notes/Other.md"] });
+
+  for (const [then, more, place] of [["", [], P], [" and renamed", [commit(6, [rename(P, NEW, 2)])], NEW]]) inOneAndInSteps("goes on with the page that is written anew there" + then + ", also when the old page had been put back once before it was deleted for good",
+    () => [commit(1, [add(P, 1)]), commit(2, [remove(P, 1)]), commit(3, [add(P, 1)]), commit(4, [remove(P, 1)]), commit(5, [add(P, 2)]), ...more],
+    moves => assert.deepEqual([moves.resolve(P, at(1)), moves.resolve(P, at(3))], [place, place]), { paths: [place] });
+
+  inOneAndInSteps("tells where its page stood at a later step, and nothing for a page that was gone by then or had not come yet",
+    () => [commit(1, [add(P, 1)]), commit(2, [rename(P, OLD, 1)]), commit(3, [add(P, 2)]), commit(4, [rename(OLD, NEW, 1)]), commit(5, [remove(NEW, 1)])],
+    moves => {
+      const placesOf = record => [1, 2, 3, 4, 5].map(minute => moves.resolve(P, { ...record, at: at(minute + 0.5) }));
+      assert.deepEqual([placesOf(at(1)), placesOf(at(3.5))], [[P, OLD, OLD, NEW, null], [null, null, P, P, P]]);
+    }, { paths: [P] });
+
   it("is followed when a reference tells its time, to the page that had it then", async t => {
     const pages = [commit(1, [add(P, 1)]), commit(2, [rename(P, OLD, 1)]), commit(3, [add(P, 2)])];
     const gone = await read(t, [...pages, commit(4, [remove(P, 2)])]), moved = await read(t, [...pages, commit(4, [rename(P, NEW, 2)])]);
@@ -646,6 +665,24 @@ describe("a history that several members wrote at once", () => {
     for (const answer of answers) assert.deepEqual(answer, [null, null, "unknown", [P], 1]);
   });
 
+  it("leads a record to the page that its writer had there, and not to the page that another member wrote there at the same time and renamed", async t => {
+    const [with_, after] = [7, 8].map(n => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`), brings = id => add(`Collaboration/log/events/2026-11/${id}.json`, 50);
+    const history = [base, ...bobs, on([1], commit(5, [brings(after)])), on([5], commit(6, [])), on([6], commit(7, [add(P, 2), brings(with_)])), on([3, 7], commit(8, []))];
+    for (const newestSideFirst of [false, true]) {
+      const { moves } = await opened(t, branchedGit(history, { head: sha(8), newestSideFirst }), [P, OLD]);
+      assert.deepEqual([with_, after].map(event => moves.resolve(P, { since: T0, event })), [P, P], "in one commit with its page, and before its page was committed");
+    }
+  });
+
+  it("links a page that two members put back at the same time in the same way, whichever side is read first", async t => {
+    const history = [on([], commit(1, [add(P, 1)])), on([1], commit(2, [remove(P, 1)])), on([2], commit(3, [add(P, 1)])), on([2], commit(4, [add(P, 1)], { login: "bob" })), on([4], commit(5, [remove(P, 1)], { login: "bob" })), on([5], commit(6, [add(P, 1)], { login: "bob" })), on([3, 6], commit(7, []))], links = [];
+    for (const newestSideFirst of [false, true]) {
+      const { moves } = await opened(t, branchedGit(history, { head: sha(7), newestSideFirst }), [P]);
+      links.push(moves.pages.all.flatMap(({ came, left }) => left.map(({ by, to }) => [came, by, to.came].map(step => Number(step.sha)).join(" "))).sort());
+    }
+    assert.deepEqual(links, [["1 2 3", "1 2 4", "4 5 6"], ["1 2 3", "1 2 4", "4 5 6"]]);
+  });
+
   it("leads a record to the page that its writer knew by that name, told by the commit that brought the record and not by a clock", async t => {
     const [offline, late, together] = [7, 8, 9].map(n => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`), minute = n => T0 + n * 60000, brings = id => add(`Collaboration/log/events/2026-11/${id}.json`, 50);
     const history = [
@@ -658,6 +695,16 @@ describe("a history that several members wrote at once", () => {
       assert.deepEqual([place("", 30), place("", 0), place("another record", 30)], [P, OLD, P], "by the time while Git has not seen the record");
       assert.equal(git.reads, start === "first" ? 1 : 0, "the next start has it from the saved index");
     }
+  });
+
+  it("tells what happened after a record from the order of the commits, and from the times only while Git has not seen the record", async t => {
+    const id = "00000000-0000-4000-8000-000000000007", minute = n => T0 + n * 60000, step = n => ({ sha: n && sha(n), at: minute(n || 3) });
+    const history = [on([], commit(1, [add(P, 1)])), on([1], commit(2, [add(`Collaboration/log/events/2026-11/${id}.json`, 50)])), on([1], commit(3, [rename(P, OLD, 1)], { login: "bob" })), on([2, 3], commit(4, [remove(OLD, 1)]))];
+    const { moves } = await opened(t, branchedGit(history, { head: sha(4) }), [P]), isLater = record => [step(1), step(2), step(3), step(4), step(0)].map(one => moves.isLater(one, record));
+    assert.deepEqual(isLater({ since: minute(90), event: id }), [false, true, true, true, false], "a clock an hour ahead, and a step that is in no commit");
+    assert.deepEqual(isLater({ since: minute(90), gone: sha(3) }), [false, true, false, true, false]);
+    assert.deepEqual(isLater({ since: minute(3), event: "not in Git" }), [false, false, true, true, true]);
+    assert.equal(new PathMoves({ app: appWith([P]), git: fakeGit(history), index: null }).isLater(step(3), {}), null, "nothing is known before the history is read");
   });
 
   it("finds a page that two members renamed at once, but is sure of its place only when one copy is left", async t => {

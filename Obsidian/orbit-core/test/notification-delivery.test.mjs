@@ -325,6 +325,23 @@ describe("notification delivery state", () => {
     assert.ok(BANNER_FACTS_TIMEOUT_MS > 0);
   });
 
+  it("tells the account's other devices of a banner only once the system has taken it, and never for a member who has left meanwhile", async () => {
+    const told = [];
+    let answer = { ok: false, status: "permission-denied" }, leaves = false;
+    const h = harness({ notify: () => answer, shared: { delivered: ids => { told.push(...ids); } }, save: async () => { if (leaves) h.setActor("carol"); } });
+    await h.delivery.refresh("alice", { reminders: [] });
+    const { id } = reminder("one"), refresh = (...keys) => h.delivery.refresh("alice", { reminders: keys.map(key => reminder(key)) });
+    assert.equal((await refresh("one")).status, "failed");
+    assert.deepEqual(told, []);
+    answer = { ok: true };
+    await h.delivery.retry("alice", [reminder("one")]);
+    assert.equal((await refresh("one")).status, "submitted");
+    assert.deepEqual(told, [id]);
+    leaves = true;
+    assert.equal((await refresh("one", "two")).status, "changed");
+    assert.deepEqual(told, [id]);
+  });
+
   it("settles a banner's facts without leaving a timer behind", async () => {
     const timers = fakeTimers();
     const h = harness({ setTimer: timers.setTimer, clearTimer: timers.clearTimer, facts: async () => ({ item: "Item" }) });

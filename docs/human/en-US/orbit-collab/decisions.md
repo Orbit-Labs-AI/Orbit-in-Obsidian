@@ -93,14 +93,14 @@ These steps are in the details of the vote. Maintainers can take them in the vot
 
 **Change history** shows every change, every vote and every comment, with its author and time.
 
-If the page with a vote is deleted and no other page shows it, the vote is archived. It comes back with the page.
+If the page with a vote is deleted and no other page shows it, the vote is archived. It comes back with the page. If you choose **Keep** for the vote when you delete the page, it stays open.
 
 ## Decision format 2
 
 Every team starts with format 1, which is described above. The tie-breaker can turn on **Decision format 2 (editing and links)** in the settings of Orbit Identity, under **Team decisions**. First, everybody should update Orbit: a member whose build does not know the format cannot vote, comment or change tasks. The list in the settings shows who is missing. The team cannot go back to format 1.
 
-- **Edit** changes a draft or a running vote: the question, the options, the rules, the voters and the deadline. Before you save, you see whose vote becomes void. If the question or the options have changed, the card asks everybody who voted to **Check your vote**: they choose again, or click **Keep my choice**.
-- **Add link** connects the vote with tasks, pages and other decisions, for example with **Supersedes a decision…**.
+- **Edit** changes a draft or a running vote: the question, the options, the rules, the voters and the deadline. Before you save, you see whose vote becomes void. If the question or the options have changed, the card asks everybody who voted to **Check your vote**: they choose again, or click **Keep my choice**. If somebody else has changed the same field meanwhile, you see their version and first choose **Use the newer version** or **Keep mine**.
+- **Add link** connects the vote with tasks, pages and other decisions, for example with **Supersedes a decision…**. A page stays linked when it is renamed. If another page has its old name now, you can link that one too.
 - After the deadline the votes are counted for 2 minutes, and the card says **Counting**. If nobody or too few have voted, voting goes on for 3 more days, at most 3 times.
 - The tie-breaker decides ties in all votes, also without being a maintainer. If you end a tied vote, voting stops, and the tie waits for the tie-breaker.
 - You can reopen every vote that has ended. If its deadline has passed, you give it a new one.
@@ -136,13 +136,13 @@ One approval is enough, also when a page has several reviewers. If two reviewers
 
 When a reviewer asks for changes, the page is among the to-dos of its authors. Revise it, then click **Mark revised**. The next round begins, and the reviewers find the page among their to-dos again. If `Author` names only an agent, it is the turn of the member who asked for the review.
 
-If a page is deleted before its approval and written again under the same name, its review goes on.
+If a page is deleted before its approval and written again, its review goes on: under the same name, or under another one if the page still has its review line.
 
 ### After the approval
 
 - Later edits do not take the approval away. If the page should be read again, choose **Reopen review** in its menu on the Board. Its reviewers and all who may edit it can do this.
 - The Board lists approved pages when **Related to me** is off, and only those that changed in the last 30 days.
-- A page keeps its approval when it is renamed or moved. A copy, another page with the old name, and a page that was deleted and written again need a review of their own.
+- A page keeps its approval when it is renamed or moved. The same holds when it was deleted and is put back unchanged. A copy, another page with the old name, and a page that was deleted and written again need a review of their own.
 - A page that waits for its review cannot be [published to GitHub](projects.md#publish-a-page).
 
 ## What agents can do

@@ -57,7 +57,7 @@ const need = (ok, code, msg, values) => { if (!ok) throw coded(code, msg, values
 const must = (ok, msg) => { if (!ok) throw new Error(msg); };
 const queued = (plugin, fn) => (typeof plugin?.enqueue === "function" ? plugin.enqueue(fn) : fn());
 const pluginApi = (app, id) => app?.plugins?.plugins?.[id]?.api || null;
-const routerOf = app => app?.[require("../../orbit-core/runtime/shared").ORBIT_SHARED_KEY]?.router || null;
+const routerOf = app => require("../../orbit-core/runtime/router").getRouter(app);
 const canPickMembers = api => typeof api?.pickMembers === "function";
 
 function provider(app) {
@@ -79,23 +79,24 @@ function personName(api, login) {
   catch { return login; }
 }
 
-function followPage(api, path, options) {
+function standingAt(api, path, options) {
   let next = null;
   try { next = api?.moves?.resolve?.(path, options) ?? null; } catch {}
-  return typeof next === "string" && next && safeNotePath(next) ? next : path;
+  return typeof next === "string" && next && safeNotePath(next) ? next : "";
 }
+
+const followPage = (api, path, options) => standingAt(api, path, options) || path;
 
 const hasPages = values => Array.isArray(values?.links) && values.links.some(l => l?.kind === "page");
 const pageLinks = () => require("../../orbit-core/collab/page-links");
-const placesOf = (api, record, options) => pageLinks().linkedPages(record, (path, written) => followPage(api, path, { ...options, ...written }));
+const placesOf = (api, record, options) => pageLinks().linkedPages(record, api?.moves, (path, written) => followPage(api, path, { ...options, ...written }));
 const followLink = (api, places, link, options) => link?.kind === "page" ? { ...link, target: places.get(link.target) ?? followPage(api, link.target, options) } : link;
 
 const placeOf = (api, record, link) => placesOf(api, record).get(link.target) ?? followPage(api, link.target);
 
 function deletedAt(api, record, link) {
-  const written = pageLinks().whenLinked(record, link.target);
   try {
-    const { state, path } = written ? api.documentLifecycle.status(link.target, written) : {};
+    const written = pageLinks().whenLinked(record, api.moves).get(link.target), { state, path } = written ? api.documentLifecycle.status(link.target, written) : {};
     return state === "deleted" ? path || link.target : "";
   } catch { return ""; }
 }
@@ -112,20 +113,29 @@ function followedLinks(api, record, options) {
   return { ...values, links };
 }
 
+function linksShownAs(api, record, name) {
+  const places = [...placesOf(api, record)], shownAs = path => places.filter(([, place]) => place === path).map(([target]) => target);
+  return [shownAs(name), places.map(([target]) => target).filter(target => target === name), shownAs(followPage(api, name))].find(found => found.length) || [];
+}
+
+function withoutPages(api, record, targets) {
+  if (!targets.length) return record.values;
+  const standing = pageLinks().linkedPages(record, api?.moves, (path, written) => standingAt(api, path, written || {})), places = new Set(targets.map(target => standing.get(target)).filter(Boolean));
+  return { ...record.values, links: record.values.links.filter(link => link?.kind !== "page" || !(targets.includes(link.target) || places.has(standing.get(link.target) || link.target))) };
+}
+
 async function linksForWrite(api, record, remove = []) {
-  const { values } = record;
-  if (!hasPages(values)) return { values, remove };
-  try {
-    if (api.team().decisionFormat !== 2 || !await api.moves?.current?.()) return { values, remove };
-  } catch { return { values, remove }; }
-  const options = { sure: true }, places = placesOf(api, record, options);
-  return { values: followedLinks(api, record, options), remove: remove.map(link => followLink(api, places, link, options)) };
+  if (!hasPages(record.values)) return record.values;
+  let isCurrent = false;
+  try { isCurrent = api.team().decisionFormat === 2 && Boolean(await api.moves?.current?.()); } catch {}
+  const values = withoutPages(api, record, remove.filter(link => link.kind === "page").map(link => link.target));
+  return isCurrent ? followedLinks(api, { ...record, values }, { sure: true }) : values;
 }
 
 async function withMovedLinks(api, record, patch) {
   if (patch.links || Object.hasOwn(patch, "taskId")) return patch;
-  const { values } = record, { values: f } = await linksForWrite(api, record);
-  return f === values || JSON.stringify(f.links) === JSON.stringify(values.links) ? patch : { ...patch, links: f.links };
+  const { links } = await linksForWrite(api, record);
+  return JSON.stringify(links) === JSON.stringify(record.values?.links) ? patch : { ...patch, links };
 }
 
 function boardProvider(app) {
@@ -135,15 +145,14 @@ function boardProvider(app) {
 
 function canOpenTask(app, api, taskId) {
   if (!taskId) return false;
-  if (routerOf(app)?.has?.("board.openTask") || boardProvider(app)) return true;
+  if (routerOf(app).has("board.openTask") || boardProvider(app)) return true;
   const p = typeof api?.workspace?.openSource === "function" && api.get?.("task", taskId)?.source?.path;
   return !!p && !!app?.vault?.getAbstractFileByPath?.(p);
 }
 
 async function openLinkedTask(app, api, taskId) {
   must(taskId, "This decision has no available task link. Refresh its journal first.");
-  const r = routerOf(app);
-  if (typeof r?.open === "function" && await r.open("board.openTask", { id: taskId })) return true;
+  if (await routerOf(app).open("board.openTask", { id: taskId })) return true;
   const board = boardProvider(app);
   if (board) return board.openTask(taskId);
   must(canOpenTask(app, api, taskId), "Enable Orbit Board with API v1 to open the linked task.");
@@ -205,7 +214,7 @@ const notifyError = error => new Notice(t("Orbit Decisions: {message}", { messag
 module.exports = {
   COMMENTS_MISSING, NO_IDENTITY, NO_DECISION, DISABLED_MSG, OWNER_ONLY, CLOSED_BALLOT, CLOSED_OWNER,
   MISSING_CONFLICT, CONFIRM_CONFLICTS, PAGE_DELETED, ARCHIVED_VOTE, BALLOT_CHANGED, VOTES_CHANGED, STALE_DECISION, IDENTITY_CHANGED, MAX_LINKS_MSG, END_REASONS, END_ERRORS, coded, need, must, queued, provider, isAdminApi,
-  manages, isAdmin, personName, followPage, followedLinks, placeOf, deletedAt, linksForWrite, withMovedLinks, boardProvider, canOpenTask,
+  manages, isAdmin, personName, followPage, followedLinks, linksShownAs, placeOf, deletedAt, linksForWrite, withMovedLinks, boardProvider, canOpenTask,
   openLinkedTask, canPickMembers, commentsApi, retireComments, requireIdentity, refreshedIdentity,
   errorMessage, agentError, endRefusal, notifyError,
 };

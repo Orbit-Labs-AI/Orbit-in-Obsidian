@@ -8,7 +8,7 @@ English | [简体中文](tasks.zh-CN.md)
 
 What Orbit reads as a task or a mention, how it writes a member's task page, who may change a task, and where the whiteboard keeps its positions. A task has one home, the note in which it stands; what Board lists is read from the notes. The page `rights` says who may do what, the page `sync` how two versions of a task page are merged, the [journal](journal.md) how changes are recorded. The [guide for members](../../../human/en-US/orbit-collab/tasks.md) explains what they see.
 
-Source: `workspace.js`, `unsettled-tasks.js`, `task-relations.js`, `relevance.js`, `board-layout.js` and `canvas.js` in `Obsidian/orbit-collab-core`; `markdown.js`, `mentions.js`, `task-note-format.js` and `personal-tasks.js` in `Obsidian/orbit-core/collab`; `Obsidian/orbit-core/tasks/task-graph.js`; `task-write.js`, `task-change.js` and `task-rights.js` in `Obsidian/orbit-board/src`
+Source: `workspace.js`, `task-files.js`, `discussion-projection.js`, `unsettled-tasks.js`, `task-relations.js`, `relevance.js`, `board-positions.js`, `board-layout.js` and `canvas.js` in `Obsidian/orbit-collab-core`; `markdown.js`, `mentions.js`, `task-note-format.js`, `personal-tasks.js` and `frontmatter-patch.js` in `Obsidian/orbit-core/collab`; `Obsidian/orbit-core/tasks/task-graph.js`; `task-write.js`, `task-change.js` and `task-rights.js` in `Obsidian/orbit-board/src`
 
 ## Records
 
@@ -204,7 +204,7 @@ A dialog of Board with fields belongs to the account that opened it (`showToAuth
 
 ## Linked pages
 
-1. `links` and `note` hold the paths as they were saved. They are shown as the place where the page is now, if the history of moves is complete and names one place; otherwise as saved. Where a shown link differs from the saved one, `movedLinks` gives the saved paths behind it.
+1. `links` and `note` hold the paths as they were saved. They are shown as the place where the page is now that had this path when the task was made and last edited, also when another page has the path since, if the history of moves is complete and names one place; otherwise as saved. Where a shown link differs from the saved one, `movedLinks` gives the saved paths behind it.
 2. The saved path follows with the next change of the task, or by itself on a device of the page's owner, about 2.5 seconds after the move is known.
 3. For a page that Git has never seen, a link in the readable line that Obsidian has changed counts, as long as the file name is the same and no other page has left that place.
 4. Otherwise the path stays, also when the page is gone, and while the commits of a pull are being read. Orbit never guesses.

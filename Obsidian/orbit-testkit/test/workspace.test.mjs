@@ -104,6 +104,37 @@ test("a pop-out owns its document; opening, unregistering and restoring a view b
   assert.deepEqual(calls, ["open", "close", "unload", "open", "close", "unload"]);
 });
 
+test("a tab moved to a window of its own keeps its view until the plugin rebuilds it, and the new view gets what the old one had not saved", async t => {
+  const { ws, dom, clock } = await setup(t);
+  await ws.loadLayout();
+  const made = [];
+  class Draft extends ws.classes.ItemView {
+    words = "";
+    getViewType() { return "draft"; }
+    getEphemeralState() { return { words: this.words }; }
+    setEphemeralState({ words }) { this.words = words; }
+    async onOpen() {
+      made.push(this);
+      this.register(this.containerEl.onWindowMigrated(() => { void this.leaf.rebuildView(); }));
+    }
+  }
+  ws.app.viewRegistry.registerView("draft", leaf => new Draft(leaf));
+  const leaf = ws.getLeaf("tab");
+  await leaf.setViewState({ type: "draft", active: true }, { words: "half a sen" });
+  await clock.frame(2);
+  assert.equal(leaf.view.words, "half a sen");
+  ws.moveLeafToPopout(leaf);
+  const { win } = leaf.containerEl;
+  assert.ok(win !== dom.window && leaf.getRoot().win === win);
+  assert.equal(made.length, 1);
+  await clock.frame(2);
+  assert.equal(made.length, 2);
+  assert.ok(leaf.view === made[1] && leaf.view.contentEl.ownerDocument === win.document);
+  assert.equal(leaf.view.words, "half a sen");
+  await leaf.detach();
+  assert.equal(dom.windows().length, 1);
+});
+
 test("extension registration lets plugins listen for new displayable file types", async t => {
   const { ws } = await setup(t);
   const registry = ws.app.viewRegistry;
@@ -126,4 +157,29 @@ test("the left and right splits retain their leaves across a layout round trip",
   assert.ok(restored.getRoot() === ws.rightSplit);
   assert.equal(restored.getViewState().state.id, "draft");
   assert.ok(ws.getLeftLeaf(false).getRoot() === ws.leftSplit);
+});
+
+test("splitting a pane halves its share on the chosen side; the other direction nests a split in its place", async t => {
+  const { ws } = await setup(t);
+  await ws.loadLayout();
+  const first = ws.getLeftLeaf(false);
+  const [group] = ws.leftSplit.children;
+  group.setDimension(60);
+  const below = ws.createLeafBySplit(first, "horizontal");
+  const above = ws.createLeafBySplit(first, "horizontal", true);
+  assert.deepEqual(ws.leftSplit.children.map(item => item.children[0]).map(leaf => [above, first, below].indexOf(leaf)), [0, 1, 2]);
+  assert.deepEqual(ws.leftSplit.children.map(item => item.dimension), [15, 15, 30]);
+  assert.ok(ws.leftSplit.children.every(item => item.resizeHandleEl.parentElement === item.containerEl && item.tabHeaderContainerEl.contains(item.tabsInnerEl)));
+  assert.ok(ws.activeLeaf === above);
+  const beside = ws.createLeafBySplit(below, "vertical");
+  const nested = ws.leftSplit.children[2];
+  assert.deepEqual([nested.direction, nested.dimension, nested.children.length], ["vertical", 30, 2]);
+  assert.ok(beside.parent.parent === nested && nested.containerEl.contains(below.containerEl));
+  assert.deepEqual(ws.getLayout().left.children.map(item => item.dimension), [15, 15, 30]);
+  await beside.detach();
+  assert.deepEqual(ws.leftSplit.children.map(item => [item.type, item.dimension]), [["tabs", 15], ["tabs", 15], ["tabs", 30]], "a split with one child gives its place to it");
+  await above.detach();
+  assert.deepEqual(ws.leftSplit.children.map(item => item.children[0] === first || item.children[0] === below), [true, true], "an empty tab group goes");
+  group.setDimension(100);
+  assert.equal(group.dimension, null);
 });

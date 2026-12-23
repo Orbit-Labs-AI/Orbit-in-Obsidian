@@ -2,16 +2,23 @@ import { printsAs } from "../print.mjs";
 
 export function createLeafClasses(workspace, views, { nextId, track }) {
   class WorkspaceItem {
+    dimension = null;
     constructor(parent, containerEl, id = nextId()) {
       Object.assign(this, { parent, workspace, containerEl, id });
       parent?.children.push(this);
     }
+    setDimension(value) {
+      this.dimension = value > 0 && value < 100 ? value : null;
+      this.containerEl.style.flexGrow = this.dimension === null ? "" : String(this.dimension);
+    }
     getRoot() { return this.parent?.getRoot() ?? this; }
     getContainer() { return this.getRoot(); }
     remove() {
-      if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1);
+      const { parent } = this;
+      parent?.children.splice(parent.children.indexOf(this), 1);
       this.parent = null;
       this.containerEl.remove();
+      parent?.closeUp();
     }
   }
   printsAs(WorkspaceItem, item => item.type + " " + item.id);
@@ -20,18 +27,39 @@ export function createLeafClasses(workspace, views, { nextId, track }) {
     children = [];
     constructor(parent, el, state = {}) {
       super(parent, el, state.id);
-      const { children, ...props } = state;
+      const { children, dimension, ...props } = state;
       this.props = props;
       this.type = state.type ?? "split";
+      this.direction = state.direction ?? "vertical";
+      if (dimension) this.setDimension(dimension);
+      if (this.type === "tabs") {
+        this.resizeHandleEl = el.createEl("hr", "workspace-leaf-resize-handle");
+        this.tabHeaderContainerEl = el.createDiv("workspace-tab-header-container");
+        this.tabsInnerEl = this.tabHeaderContainerEl.createDiv("workspace-tab-header-container-inner");
+      }
       this.currentTab = state.currentTab ?? 0;
       this.collapsed = Boolean(state.collapsed);
       this.win = el.ownerDocument.defaultView;
+    }
+    closeUp() {
+      const { parent, children: [last, second] } = this;
+      if (!parent || second || (last && this.type === "tabs")) return;
+      if (!last) {
+        this.remove();
+        return;
+      }
+      parent.children.splice(parent.children.indexOf(this), 1, last);
+      parent.containerEl.insertBefore(last.containerEl, this.containerEl);
+      Object.assign(last, { parent }).setDimension(this.dimension);
+      this.parent = null;
+      this.containerEl.remove();
     }
     expand() { this.collapsed = false; this.containerEl.show(); }
     collapse() { this.collapsed = true; this.containerEl.hide(); }
     layout() {
       const node = { ...this.props, id: this.id, type: this.type, children: this.children.map(child => child.layout()) };
       if (this.type === "tabs") node.currentTab = this.currentTab;
+      if (this.dimension) node.dimension = this.dimension;
       if (this.collapsed || "collapsed" in node) node.collapsed = this.collapsed;
       return node;
     }
@@ -70,7 +98,7 @@ export function createLeafClasses(workspace, views, { nextId, track }) {
       view.unload();
       view.containerEl.remove();
     }
-    setViewState(state, { deferred = false, rebuild = false } = {}) {
+    setViewState(state, ephemeral = null, { deferred = false, rebuild = false } = {}) {
       return this.#queue(async () => {
         if (!this.parent) throw new Error("Detached leaf");
         const { type, state: data = {}, active, ...rest } = state;
@@ -87,10 +115,11 @@ export function createLeafClasses(workspace, views, { nextId, track }) {
         await this.view.setState(data, { history: false });
         this.updateHeader();
         if (active) workspace.setActiveLeaf(this);
+        if (ephemeral) this.setEphemeralState(ephemeral);
         workspace.trigger("layout-change");
       });
     }
-    rebuildView() { return this.setViewState(this.getViewState(), { rebuild: true, deferred: this.isDeferred }); }
+    rebuildView() { return this.setViewState(this.getViewState(), this.getEphemeralState(), { rebuild: true, deferred: this.isDeferred }); }
     async loadIfDeferred() {
       if (this.isDeferred) await this.setViewState(this.getViewState());
     }

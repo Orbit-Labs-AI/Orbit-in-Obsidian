@@ -8,7 +8,7 @@ English | [简体中文](journal.zh-CN.md)
 
 The shared log of decisions, votes, comments, reactions, member cards and saved views: what a change looks like, which changes count, how a record goes and comes back, and how old records move into packs. The page on the [store](store.md) names the folders. Who may do what stands on the page `rights`.
 
-Source: `Obsidian/orbit-core/collab/journal.js`, `Obsidian/orbit-core/collab/journal-pack.js`, `Obsidian/orbit-core/collab/core-constants.js`, `Obsidian/orbit-core/collab/pack.js`, `Obsidian/orbit-core/storage/staged-files.js`, `Obsidian/orbit-collab-core/history-store.js`, `Obsidian/orbit-collab-core/history-compact.js`, `Obsidian/orbit-collab-core/workspace.js`
+Source: `Obsidian/orbit-core/collab/journal.js`, `Obsidian/orbit-core/collab/journal-pack.js`, `Obsidian/orbit-core/collab/core-constants.js`, `Obsidian/orbit-core/collab/pack.js`, `Obsidian/orbit-core/storage/staged-files.js`, `Obsidian/orbit-collab-core/history-store.js`, `Obsidian/orbit-collab-core/history-compact.js`, `Obsidian/orbit-collab-core/task-observation.js`
 
 ## Records
 
@@ -111,7 +111,7 @@ One bad file never stops the others.
 3. While a vote is held, its decision has no result, unless its owner has already closed it.
 4. [Packing](#packing) leaves held events and their topics where they are.
 5. `journal.held` gives the held records and the listed and ignored files with their reasons, and for a file the Git author who added it. **Rebuild caches and clean up** shows the same list, and maintainers see a hint in Identity's status. Notices appear in this status for every member.
-6. While `events`, `purged`, `flags` or `packs` cannot be listed, nothing can be written. While `admin` cannot be listed, or holds a folder that is not a month, no admin receipt counts.
+6. While `events`, `purged`, `flags` or `packs` cannot be listed, nothing can be written. While `admin` cannot be listed, no admin receipt counts.
 
 ### Files that cannot be read at the moment
 
@@ -180,12 +180,14 @@ Settled records leave their single files for packs, so that Orbit starts faster.
 | **Your account changed before this was saved, so nothing was changed. Check the account in Orbit Identity and try again.** | Writing, rule 5 |
 | **You are no longer an admin of this team, so your change to someone else's item was not saved.** | Writing, rule 5 |
 | **Orbit was turned off or updated before this was saved, so nothing was changed. Try again.** | Writing, rule 5 |
+| **This item cannot be changed on this device yet, because a newer Orbit build changed it. Update Orbit here, then try again.** | A write to a record that is held because of a newer build |
+| **This item cannot be changed on this device yet, because one of its files is damaged or missing. Ask a maintainer to repair it; Rebuild caches and clean up names the file.** | A write to a record that is held for another reason |
 | **A file of the shared log cannot be read at the moment, so nothing was changed. Try again shortly.** | The first 2 minutes of an unreadable file |
 | **A history pack is missing or unreadable; finish Git sync before writing.** | A write that needs this pack |
 | **This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.** | A record with 1,000 events |
 | **These items' events are no longer in the vault. Restore them from Git history.** | A deletion whose events are gone |
 
-A held record refuses a write with the reason for the hold. A record with more than 5,000 events is left out of every list, with a notice.
+A record with more than 5,000 events is left out of every list, with a notice.
 
 ## Interface
 

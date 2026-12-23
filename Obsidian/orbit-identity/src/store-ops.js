@@ -142,7 +142,7 @@ async function onLayoutSwitched(plugin, layout) {
   const ws = plugin.workspaceService;
   plugin.teamState = { ...plugin.teamState, stat: undefined };
   plugin.devices.clear();
-  ws.persisted = null;
+  ws.forgetBaseline();
   await reloadAccountStates();
   try { await ws.loadScope(); } catch {}
   if (plugin.getActor() && !plugin.storeMoving) { try { await ws.ensureStore(); } catch {} }
@@ -238,6 +238,7 @@ function configureDiagnosticsSink(plugin) {
     adapter, folder: () => place("diagnostics"), login: actor, device,
     check: p => { if (plugin.storeMoving) throw new Error("The store is moving; diagnostics wait for the next flush."); assertPhysicalPath(adapter.getBasePath?.(), p); },
     mkdir: p => plugin.ensureFolders(parentFolders(p)),
+    remove: p => require("../../orbit-core/collab/store-removals").removeRecord(plugin.app, p),
   });
   sink.configure({ host: plugin, login: actor, device, write, writePerf: localPerfWriter(adapter), shared: true, base: adapter.getBasePath?.() || "" });
   if ("orbitOwner" in sink) sink.orbitOwner = plugin;

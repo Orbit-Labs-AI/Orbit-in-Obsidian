@@ -46,18 +46,23 @@ export function createVault({ files = {}, pages = {} } = {}) {
 }
 
 export function createHistory() {
-  const shaOf = number => number.toString(16).padStart(40, "c"), commits = [{ sha: shaOf(1), email: "", login: "alice", at: 0, changes: [] }];
+  const shaOf = number => number.toString(16).padStart(40, "c"), commits = [{ sha: shaOf(1), parents: [], email: "", login: "alice", at: 0, changes: [] }];
   const position = sha => commits.findIndex(commit => commit.sha === sha), blob = "1".repeat(40);
+  const commit = (changes, { by = "alice", at = new Date().toISOString(), on = [commits.at(-1).sha] } = {}) => {
+    commits.push({ sha: shaOf(commits.length + 1), parents: on, email: `${by}@users.noreply.github.com`, login: by, at: Math.floor(Date.parse(at) / 1000) * 1000, changes });
+    return commits.at(-1).sha;
+  };
   return {
-    rename: (from, to, { by = "alice", at = new Date().toISOString() } = {}) => {
-      commits.push({ sha: shaOf(commits.length + 1), email: `${by}@users.noreply.github.com`, login: by, at: Math.floor(Date.parse(at) / 1000) * 1000, changes: [{ status: "R", oldPath: from, path: to, oldBlob: blob, newBlob: blob }] });
-      return commits.at(-1).sha;
-    },
+    rename: (from, to, options) => commit([{ status: "R", oldPath: from, path: to, oldBlob: blob, newBlob: blob }], options),
+    remove: (path, options) => commit([{ status: "D", oldPath: path, oldBlob: blob }], options),
+    add: (path, options) => commit([{ status: "A", path, newBlob: shaOf(commits.length + 1) }], options),
+    merge: (on, options) => commit([], { ...options, on }),
     clone: () => {
       let head = commits.length;
       return {
         pull: () => { head = commits.length; }, available: async () => true, head: async () => commits[head - 1].sha, isAncestor: async () => true,
         changes: async (base, to) => commits.slice(position(base) + 1, position(to) + 1), dispose() {},
+        graph: async (base, to) => commits.slice(position(base) + 1, position(to) + 1).reverse().map(({ sha, parents }) => [sha, parents]),
       };
     },
   };

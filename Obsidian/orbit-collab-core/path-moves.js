@@ -172,16 +172,17 @@ class PathMoves {
     return isUnread;
   }
   isReused(p) { return this.isUnread(names => names.has(nfc(p))) || this.pages.departures(p).length > 0; }
-  whereabouts(p, { since = null, gone = null, event = "" } = {}) {
+  whereabouts(p, { since = null, until = null, gone = null, event = "" } = {}) {
     const file = at(this.app, p), here = file && { state: "here", at: file.path || p, ends: [] }, isDated = since !== null || gone !== null;
     if (here && !isDated) return here;
-    const page = isDated ? this.pages.pageFor(p, { since: since ?? 0, gone, event }) : null, { touches, ...found } = this.pages.whereabouts(p, x => has(this.app, x), page), isSeen = !this.ready && !this.unread && found.state === "moved";
+    const pages = isDated ? this.pages.pagesFor(p, { since: since ?? 0, until, gone, event }) : [], { touches, ...found } = this.pages.whereabouts(p, x => has(this.app, x), pages.length ? pages : undefined), isSeen = !this.ready && !this.unread && found.state === "moved";
     if (!isSeen && this.isUnread(touches)) return { ...found, state: "unread", at: null, last: found.at };
-    if (here && (!page || nfc(found.at) === nfc(p))) return here;
+    if (here && (!pages.length || nfc(found.at) === nfc(p))) return here;
     return { ...found, at: found.at && (at(this.app, found.at).path || found.at) };
   }
-  resolve(p, { sure = false, ...record } = {}) {
+  resolve(p, { sure = false, at: then = null, ...record } = {}) {
     if (typeof p !== "string" || !p) return null;
+    if (then) return this.ready ? this.pages.placeAt(p, record, then) : null;
     const found = this.whereabouts(p, record);
     return sure && found.state === "split" ? null : found.at;
   }
@@ -199,6 +200,8 @@ class PathMoves {
     return { gone: steps.filter(by => by.sha).sort(inOrder).at(-1)?.sha || "", reused: steps.length > 0 };
   }
   trail(p, record) { return this.ready ? this.pages.placesSince(p, record) : [p]; }
+  livesOn(p, record) { return this.ready && this.pages.livesOn(p, record); }
+  isLater(step, record) { return this.ready ? this.pages.isLater(step, record) : null; }
   dispose() {
     if (!this.dead && this.uns > 0) this.saveIndex();
     this.dead = true;

@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { loadPlugin, vault } from "./load-plugin.mjs";
-
 import { createDevice, identityWith, team } from "./vault-device.mjs";
-
-const { watchFileManagerCreation } = loadPlugin(["watchFileManagerCreation"]);
 
 const human = "---\nadded: 2026-12-01\nupdated: 2026-12-01\nAuthor: bob\nOwner: bob\nAgent: []\nReviewer: []\nTypes: []\n---\nKeep my words.";
 
@@ -148,6 +144,47 @@ for (const actor of ["maint", "bob"]) test("a drop that an older build recorded 
   assert.equal(d.plugin.api.sectionOf("Work/spec.md"), "human");
 });
 
+async function mixedFolders(t, actor, pane = "agent") {
+  const { d } = await team(t, {
+    identity: identityWith({ actor, enforce: true }),
+    files: { ".split-explorer": "/Mixed/Specs\n/Bots\n!/Bots/Guide.md\n", "Mixed/Specs/s.md": "s", "Mixed/people.md": "p", "Bots/run.md": "r", "Bots/Guide.md": "g" },
+  });
+  const view = d.view(pane === "agent" ? "agent" : "upper");
+  d.app.workspace.setActiveLeaf(view.leaf);
+  return { d, view, rules: () => d.text(".split-explorer") };
+}
+
+for (const [pane, folder, line] of [["agent", "Mixed", "/Mixed/Untitled"], ["human", "Bots", "!/Bots/Untitled"]]) {
+  for (const [kind, end] of [["file", ".md"], ["folder", ""]]) test(`a ${kind} that a maintainer makes in ${folder}, a folder of the other section that the ${pane} list shows, stays in this list`, async t => {
+    const { d, view, rules } = await mixedFolders(t, "maint", pane);
+    const before = rules();
+    await d.on(view.createAbstractFile(kind, d.item(folder)));
+    await d.settle();
+    assert.ok(d.item(folder + "/Untitled" + end));
+    assert.equal(d.plugin.api.sectionOf(folder + "/Untitled" + end), pane);
+    assert.equal(rules(), before + line + end + "\n");
+    assert.deepEqual(d.notices(), []);
+  });
+}
+
+test("a member who makes a note in such a folder reads who may do it, because the note needs a rule", async t => {
+  const { d, view } = await mixedFolders(t, "bob");
+  await d.on(view.createAbstractFile("file", d.item("Mixed")));
+  assert.equal(d.item("Mixed/Untitled.md"), null);
+  assert.match(d.notices().join(" "), /maint/);
+});
+
+for (const actor of ["maint", "bob"]) test("a note that a command puts into a folder keeps that folder's section for " + actor + ", also while the Agent pane is the active list", async t => {
+  const { d, rules } = await mixedFolders(t, actor);
+  const before = rules();
+  await d.on(d.app.fileManager.createNewFile(d.item("Mixed"), "2026-12-23", "md", "daily"));
+  await d.settle();
+  assert.equal(d.plugin.api.sectionOf("Mixed/2026-12-23.md"), "human");
+  assert.equal(d.text("Mixed/2026-12-23.md"), "daily");
+  assert.equal(rules(), before);
+  assert.deepEqual(d.notices(), []);
+});
+
 test("standalone notes still use a section property and do not need a rules file", async t => {
   const d = await createDevice({ files: { "Work/a.md": "a" } });
   t.after(() => d.dispose());
@@ -156,39 +193,28 @@ test("standalone notes still use a section property and do not need a rules file
   assert.equal(d.text(".split-explorer"), null);
 });
 
-function setup() {
-  const claims = [];
-  const agentView = { name: "agent pane" };
-  const tree = vault(["产品与研发/示例项目/", "Memory/", "产品与研发/示例项目/未命名.md", "Memory/未命名.md"]);
-  const human = tree.get("产品与研发/示例项目"), agentFolder = tree.get("Memory");
-  const manager = {
-    async createNewFile(parent, name) { return tree.get(`${parent.path}/${name}.md`); },
+const mixed = "产品与研发/示例项目";
+
+async function agentPane(t) {
+  const d = await createDevice({ files: { [mixed + "/未命名.md"]: "", [mixed + "/agent.md"]: "---\nworkspace: agent\n---\n" } });
+  t.after(() => d.dispose());
+  const view = d.view("agent");
+  d.app.workspace.setActiveLeaf(view.leaf);
+  view.tree.setFocusedItem(view.fileItems[mixed]);
+  const create = async folder => {
+    const { path } = await d.on(d.app.fileManager.createNewFile(folder, "未命名"));
+    await d.settle();
+    return [path, d.plugin.api.sectionOf(path), d.properties(path)?.workspace];
   };
-  const plugin = {
-    app: { fileManager: manager },
-    disposers: [],
-    register(dispose) { this.disposers.push(dispose); },
-    activePane: () => "agent",
-    paneView: () => agentView,
-    viewSection: () => "agent",
-    targetFolder: () => agentFolder,
-    allowedParent: (folder) => folder,
-    whenReady: () => undefined,
-    createRefusal: () => null,
-    claimCreated: (item, view, section) => claims.push({ path: item.path, view, section }),
-  };
-  watchFileManagerCreation(plugin, { refusalIn: () => null, creating: (run) => run() });
-  return { manager, claims, human, agentView };
+  return { d, create };
 }
 
-test("a note created in a folder its caller chose keeps that folder's section, also while the Agent pane is the active explorer", async () => {
-  const { manager, claims, human } = setup();
-  await manager.createNewFile(human, "未命名");
-  assert.deepEqual(claims, [{ path: "产品与研发/示例项目/未命名.md", view: null, section: null }]);
+test("a note created in a folder its caller chose keeps that folder's section, also while the Agent pane is the active explorer", async t => {
+  const { d, create } = await agentPane(t);
+  assert.deepEqual(await create(d.item(mixed)), [mixed + "/未命名 1.md", "human", undefined]);
 });
 
-test("a note whose folder the active pane chose is that pane's", async () => {
-  const { manager, claims, agentView } = setup();
-  await manager.createNewFile(undefined, "未命名");
-  assert.deepEqual(claims, [{ path: "Memory/未命名.md", view: agentView, section: "agent" }]);
+test("a note whose folder the active pane chose is that pane's", async t => {
+  const { create } = await agentPane(t);
+  assert.deepEqual(await create(undefined), [mixed + "/未命名 1.md", "agent", "agent"]);
 });

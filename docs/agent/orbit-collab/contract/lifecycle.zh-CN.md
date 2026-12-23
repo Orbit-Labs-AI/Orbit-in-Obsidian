@@ -49,9 +49,11 @@ added: 2026-12-23
 ## 认出是哪一页
 
 1. 名称不等于页面。一个路径上曾经是哪一页、后来去了哪里，Orbit 从 Git 历史里读；本次会话里的变化，从 Obsidian 得知。后来用上这个名称的页面，是另一个页面。
-2. 页面改名或移动后，还是同一个页面。剪切再粘贴也一样：相同的文字在同一次提交里删除又添加，或者由同一位作者在 1 小时内删除又添加。前提是只有一个页面对得上，而且它不是空的。
-3. 先后只看提交的顺序，不看时钟；唯一的例外就是上面这一小时。
-4. 已删除页面的 `orbit_document_id` 如果现在属于另一个页面，就说明它移到了那里。这次删除到达远端仓库后，Identity 会把这次移动记在 `documents` 这个位置。
+2. 页面改名或移动后，还是同一个页面。同样的文字放回原来的路径，也是同一个页面。剪切再粘贴也一样：相同的文字在同一次提交里删除又添加，或者由同一位作者在 1 小时内删除又添加。前提是只有一个页面对得上，而且它不是空的。
+3. 先后只看提交的顺序，不看时钟；例外只有上面这一小时和第 5 条。
+4. 决策、评论、审阅、设置和任务，属于写下它的人当时用这个名称所指的页面。页面改名后，它们跟着页面走，不归后来用上这个名称的页面。页面删除后，决策、评论和任务归之后第一个用上这个名称的页面，除非同样的文字又放回了原处。文字变了再放回来的，算是新的页面。
+5. 成员任务笔记里的任务，没有写明页面是什么时候关联的。如果从创建任务到最后一次修改之间，这个名称换过页面，任务就属于每一个可能的页面，不会只随其中一个归档或删除。
+6. 已删除页面的 `orbit_document_id` 如果现在属于另一个页面，就说明它移到了那里。这次删除到达远端仓库后，Identity 会把这次移动记在 `documents` 这个位置。
 
 | 路径的状态 | 何时 |
 | --- | --- |
@@ -74,7 +76,7 @@ added: 2026-12-23
 
 1. 只要还有一个页面在，条目就留着。没有页面的条目，例如子任务，只要与它相关的条目还有一个留着，它也留着。
 2. 没有人另作选择时，所有条目都归档，删除页面时也一样。保留一个条目，依赖它的条目也一起保留。
-3. 保留的条目没有了页面，也还在原来的列表里。决策有个例外：含有投票块的页面全都删除了，或者它审阅的页面删除了，那么在页面恢复之前，它都算已归档，选了保留也一样。
+3. 保留的条目没有了页面，也还在原来的列表里，保留的投票继续开放。没有人选择保留的决策，在含有投票块的页面全都删除期间算已归档。审阅离不开它的页面，不能保留。
 4. 成员无权修改的任务或决策保持原样，对话框会写明谁能改。决策和讨论只能随页面一起删除，而且只有所有者或管理员能删。
 5. 只要还有未归档的笔记或画布在用，附件就留着。有一张画布 Orbit 读不出来时，所有附件都留着。
 6. 插件用 `api.references.register` 添加自己的条目类型。
@@ -103,7 +105,8 @@ added: 2026-12-23
 
 1. 如果 Obsidian 中途退出，或者 Orbit 自己的记录写不进去，这台设备上的 Orbit Sync 会一直等到操作完成，或者成员点**恢复**。这样，团队收到的是一次完整的改动。
 2. 由同一台设备接着做：在下次启动时，或者在运行期间每分钟试一次。换了账户就不再继续：记录以 `partial` 或 `rolled-back` 结束，并有通知说明。
-3. 执行操作的成员或维护者，可以用**重建缓存并清理**里的**重试（{count}）** 完成它。这只是再次确认原来那些文件，绝不包括新内容：没变的文件照常处理，变了的退出这次操作。如果是删除，不见了的文件算作已删除，除非它是改了名。页面回来以后，就没有什么可重试的了。
+3. 执行操作的成员或维护者，可以用**重建缓存并清理**里的**重试（{count}）** 完成它。这只是再次确认原来那些文件，绝不包括新内容：没变的文件照常处理，变了的退出这次操作。如果是删除，不见了的文件算作已删除，除非它是改了名。页面回来以后，就没有什么可重试的了。重试中途断掉时，和第一次一样由同一台设备做完。
+4. 操作的第一条记录写不进去时，这次操作会被拒绝，什么都不做。
 
 ## 页面回来时
 
@@ -146,10 +149,10 @@ added: 2026-12-23
 | `leak` | 页面都已归档或删除，但还没有人决定怎样处理的条目 | **处理 {count} 个条目**或 `lifecycle.settle` |
 | `partial-operation` | 没有完成的操作 | **重试（{count}）** 或 `lifecycle.retry` |
 | `forked` | 页面在归档里有一份，改名或改写后在知识库里又有一份 | 删除其中一份 |
-| `orphan-attachment` | 附件文件夹里没有笔记或画布使用的文件 | 归档或删除它 |
+| `orphan-attachment` | 附件文件夹里没有笔记或画布使用的文件，登记表除外 | 归档或删除它 |
 | `dangling-record`、`cycle` | 指向不存在的记录的关联；只互相引用的任务 | 更正任务或决策 |
 | `unreadable-operation` | 读不出来的操作 | 用 Git 修复 |
-| `registry-missing`、`registry-changed`、`registry-unregistered`、`registry-unreadable` | 文件不见了或大小不同的行，没有登记的文件，无效的登记表 | 更正登记表 |
+| `registry-missing`、`registry-changed`、`registry-unregistered`、`registry-unreadable` | 文件不见了或大小不同的行，没有登记的文件，无效的登记表或 `registries.json` 里无效的条目 | 更正登记表或这个条目 |
 | `expired-batch` | 超过 `retentionDays` 的归档，文件还在 | 删除这些文件 |
 
 操作日志的每一行是一个 `action`：`registry.update`、`operation.resume`、属于页面的内容回来时的 `operation.revert`，以及每天清理时的 `collect`。每行写明 `target`、`cause` 和 `undo`。`changes` 最多有 200 条改动；登记表的改动含前后两个值，去掉一行时保存整行。
@@ -165,7 +168,7 @@ added: 2026-12-23
 ```
 
 1. 登记表是团队的一个 JSON 文件，`assets` 里的每一行对应文件夹里的一个文件。Orbit 更正 `path`、`original_names` 和 `related_notes`，其他值保持不变。
-2. `files` 指定这个文件夹，默认是登记表所在的文件夹。`excluded` 里的文件夹，其中的笔记不计，默认是 `Archive`、`私有` 和 `系统/私有`。最多 8 份登记表有效。写错的条目会被略过，没有提示。
+2. `files` 指定这个文件夹，默认是登记表所在的文件夹。`excluded` 里的文件夹，其中的笔记不计，默认是 `Archive`、`私有` 和 `系统/私有`。最多 8 份登记表有效。写错的条目会被略过，并告诉维护者。
 3. 文件换了路径，或者只改了大小写，它的行就跟着更新；但文件大小不同，或者新路径已有另一行时，不更新。`original_names` 保留旧名称。
 4. `related_notes` 列出文件夹以外链接或嵌入这个文件的笔记，Markdown 链接和双链都算。
 5. 只有文件作为页面的附件被删除时，它的行才会去掉。
@@ -193,12 +196,14 @@ added: 2026-12-23
 | --- | --- |
 | `api.references.intercept("archive", files)` | 供自己归档文件的插件使用：`applied` 或 `cancelled`（插件不再移动），或者 `native`（插件继续） |
 | `api.references.recordState(kind, id)` | 操作对一个条目的决定：`kept`、`archived` 或 `deleted` |
-| `api.moves.resolve(path, { sure })` | 页面现在在哪里：那里有文件时就是原路径，否则是新路径；页面已经不在，或者暂时还不知道时，是 `null`。要保存这个答案，先等待 `current()`，并传入 `sure` |
+| `api.moves.resolve(path, { sure, since, event, at })` | 页面现在在哪里：那里有文件时就是原路径，否则是新路径；页面已经不在，或者暂时还不知道时，是 `null`。要保存这个答案，先等待 `current()`，并传入 `sure`。传入记录中一个事件的时间和 ID，得到这条记录所指的页面现在的位置；再用 `at` 传入之后某个事件的 `{ since, event }`，得到那个页面当时的位置 |
 | `api.moves.trail(path, { since, gone, here })` | 供不能指到别的页面的记录使用：当时在这个路径上的页面，现在可能在哪些位置。带 `here: true` 时只列它确实所在的位置，页面已删除就一个也不列 |
-| `api.documentLifecycle` | `status(path)`、`history(path)`、`deletionsAt(path, since)`、`deletedPaths()` |
+| `api.moves.livesOn(path, { since, gone, removed })` | 成员（`removed.by`）在 `removed.path` 删除了这个页面后，它是否还在别处。Git 误认作被删页面的新页面不算 |
+| `api.moves.isLater({ sha, at }, { since, event, gone })` | 一次提交是否在写下记录之后；还没读完历史时是 `null` |
+| `api.documentLifecycle` | `status(path)`、`history(path)`、`deletionsAt(path, since)`、`deletedPaths()`。`status(path, { since, event })` 说明一条记录所指的那一页后来怎样了；那一页已经删除、最后的名称又被另一页使用时，`path` 为空 |
 | `orbit-moves:changed`、`orbit-identity:lifecycle`、`orbit-references:changed`、`orbit-lifecycle:health` | 页面移动了；状态变了；操作或文件有增减；一次检查结束了 |
 
-`document.archive`、`document.delete`、`document.restore` 和 `lifecycle.…` 这些请求，见[桥接参考](../agent-bridge-reference.md)（英文）。除 `lifecycle.retry` 外，会写入的请求只有在 `dryRun` 为 `false` 时才真正执行，否则只说明会做什么。
+`document.archive`、`document.delete`、`document.restore` 和 `lifecycle.…` 这些请求，见[桥接参考](../agent-bridge-reference.zh-CN.md)。除 `lifecycle.retry` 外，会写入的请求只有在 `dryRun` 为 `false` 时才真正执行，否则只说明会做什么。
 
 ## 旧版本
 

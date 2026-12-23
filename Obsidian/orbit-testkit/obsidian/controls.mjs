@@ -1,7 +1,7 @@
 export function setTooltip(element, label) { element.setAttribute("aria-label", label); }
 export function setIcon(element, name) {
   element.empty();
-  element.createSvg("svg", { cls: ["svg-icon", "lucide-" + name], attr: { "aria-hidden": "true" } });
+  element.createSvg("svg", { cls: ["svg-icon", "lucide-" + name.replace(/^lucide-/, "")], attr: { "aria-hidden": "true" } });
 }
 
 class Control {

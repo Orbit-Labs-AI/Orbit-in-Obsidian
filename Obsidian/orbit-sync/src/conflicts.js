@@ -4,8 +4,10 @@ const { Modal, Notice } = require("obsidian");
 const { createHash } = require("node:crypto");
 const { isDeepStrictEqual } = require("node:util");
 const { t, language, registerCatalogs } = require("../../orbit-core/runtime/i18n");
+const { splitFrontmatter } = require("../../orbit-core/markdown/frontmatter");
 const { editRefusal } = require("../../orbit-core/collab/edit-refusal");
-const { OPEN_NOTE_CHANGED, saveOpenNote } = require("../../orbit-core/storage/open-editor");
+const { removeRecord } = require("../../orbit-core/collab/store-removals");
+const { OPEN_NOTE_CHANGED, rewriteNote, saveOpenNote } = require("../../orbit-core/storage/open-editor");
 const { resolveAnchor, normalized } = require("../../orbit-collab-core/comment-anchor");
 const kit = require("../../orbit-core/ui/ui-kit");
 const { formatJson } = require("../../orbit-core/storage/json-layout");
@@ -21,7 +23,7 @@ registerCatalogs([
 
 const KINDS = new Set(["text", "frontmatter", "json", "binary", "deleted", "moved", "special"]);
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const LINES_COMPACT = 3, LONG_TEXT = 160, NEIGHBOUR = 16, PROPERTIES = /^---\n[\s\S]*?\n---(?=\n|$)/;
+const LINES_COMPACT = 3, LONG_TEXT = 160, NEIGHBOUR = 16;
 const CHANGED_SINCE = "This file changed after the conflict, so nothing was replaced or deleted. Open it and decide by hand, then keep this version to close the conflict.";
 const NOT_KNOWN_YET = "Orbit Sync cannot tell yet whether this file changed after the conflict, so nothing was replaced or deleted. Try again in a moment.";
 const choiceKey = rec => `orbit-sync-choice:${rec.id}`;
@@ -48,7 +50,7 @@ const isProperty = ({ kind, pointer, quote, theirs }) => kind === "frontmatter" 
 
 function atItsPlace(text, at, rec) {
   const { quote, prefix, suffix } = rec;
-  if (isProperty(rec)) return at < (PROPERTIES.exec(text)?.[0].length ?? 0);
+  if (isProperty(rec)) return at < splitFrontmatter(text, null).prefix.length;
   const before = prefix.slice(-NEIGHBOUR), after = suffix.slice(0, NEIGHBOUR);
   const end = at + quote.length;
   if (!(before || after) || (before && text.slice(0, at).endsWith(before)) || (after && text.startsWith(after, end))) return true;
@@ -227,14 +229,14 @@ class ConflictStore {
     const refused = await this.refusal(rec);
     return refused && !refused.pending ? refusalText(refused) : "";
   }
-  async deletePath(p, removeFile = f => this.app.vault.delete(f)) {
+  async deletePath(p, removeFile = f => removeRecord(this.app, p, () => this.app.vault.delete(f))) {
     const f = this.app.vault.getAbstractFileByPath(p);
     if (f) await removeFile(f);
-    else if (this.app.vault.adapter?.exists && await this.app.vault.adapter.exists(p)) await this.app.vault.adapter.remove(p);
+    else if (this.app.vault.adapter?.exists && await this.app.vault.adapter.exists(p)) await removeRecord(this.app, p);
   }
   trash(file) {
     const { fileManager, vault } = this.app;
-    return typeof fileManager?.trashFile === "function" ? fileManager.trashFile(file) : vault.trash(file, true);
+    return removeRecord(this.app, file.path, () => (typeof fileManager?.trashFile === "function" ? fileManager.trashFile(file) : vault.trash(file, true)));
   }
   async changedSince(rec, p) {
     const folders = [this.folder, ...(this.plugin.conflictFolders?.() || [])].map(folder => `${folder}/${rec.id}.json`);
@@ -275,7 +277,6 @@ class ConflictStore {
       if (!isDeepStrictEqual(validRecord(JSON.parse(source)), rec)) throw new Error(t(CHANGED_SINCE));
       await this.deletePath(path);
       if (await adapter.exists(path)) throw new Error(t("The file was not deleted, so this conflict stays open."));
-      this.plugin.engine?.recordRemoved?.(path, source);
     }
     if (this.appliedChoice(rec)) {
       this.applied.delete(rec);
@@ -387,7 +388,6 @@ class ConflictStore {
       if (!rec.theirs && !rec.copyPath && choice === "both") fail("The other version is empty.");
       if (!rec.theirs && rec.copyPath) fail("The other version is too long to insert here. Compare it with the copy {path}.", { path: rec.copyPath });
       if (choice === "both" && rec.kind !== "text") fail("Only one version of a setting can stay.");
-      await this.saveTyping(file);
       const result = await this.rewrite(file, rec, (text, raw) => this.editFor(rec, choice, text, raw));
       return this.finishChoice(rec, { choice, result: fingerprint(result) });
     }
@@ -405,7 +405,8 @@ class ConflictStore {
   }
   async rewrite(file, rec, change) {
     const updates = [];
-    const result = await this.app.vault.process(file, raw => {
+    let result = "";
+    await rewriteNote(this.app, file, raw => {
       const text = normalized(raw), edit = change(text, raw);
       if (!edit) throw new Error(t("The passage changed since the conflict. Open the note and edit it by hand."));
       const { from, to, insert } = edit, next = spliced(text, edit);
@@ -418,7 +419,7 @@ class ConflictStore {
         const shift = pos.from >= to ? insert.length - (to - from) : 0;
         updates.push([other, { ...other, ...passageAt(next, pos.from + shift, pos.to + shift) }]);
       }
-      return (leadBom(raw) ? "\uFEFF" : "") + (/\r\n/.test(raw) ? next.replace(/\n/g, "\r\n") : next);
+      return (result = (leadBom(raw) ? "\uFEFF" : "") + (/\r\n/.test(raw) ? next.replace(/\n/g, "\r\n") : next));
     });
     for (const [record, position] of updates) this.positions.set(record, position);
     return result;

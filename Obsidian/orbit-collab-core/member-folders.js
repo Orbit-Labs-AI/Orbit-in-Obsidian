@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const paths = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { parseYaml } = require("obsidian");
-const { saveOpenNote, OPEN_NOTE_CHANGED, plain } = require("../orbit-core/storage/open-editor");
+const { rewriteNote, saveOpenNote, OPEN_NOTE_CHANGED, plain } = require("../orbit-core/storage/open-editor");
 const { validLogin } = require("../orbit-core/runtime/login");
 const { todayIso } = require("../orbit-core/runtime/dates");
 const { assertPhysicalPath, splitFrontmatter, hiddenPath } = require("./markdown");
@@ -28,7 +28,7 @@ const safeDir = p => typeof p === "string" && p.length > 0 && p.length <= 512 &&
   && p.split("/").every(s => s && s === s.trim() && s !== "." && s !== ".." && s[0] !== ".");
 const kOf = v => String(v).normalize("NFKC").toLowerCase();
 const under = (p, f) => { const a = kOf(String(f).replace(/\/+$/, "")), b = kOf(String(p).replace(/\/+$/, "")); return Boolean(a) && (b === a || b.startsWith(`${a}/`)); };
-const die = m => { throw new Error(m); };
+const die = (m, code) => { throw Object.assign(new Error(m), code && { code }); };
 const isBoard = (s, tok, l) => {
   const fm = splitFrontmatter(s, parseYaml).properties;
   return Object.hasOwn(fm || {}, "orbit_folder_token") || Object.hasOwn(fm || {}, "orbit_member")
@@ -106,7 +106,7 @@ class MemberFolders {
     const r = this.plugin.journal.get("member", l);
     if (r && Object.keys(r.conflicts || {}).length) die(t("Resolve member-card conflicts before managing folders."));
     const ms = this.plugin.getMembers(), m = ms.find(i => i.id === l);
-    if (!validLogin(l) || !m) die(t("Select a registered member."));
+    if (!validLogin(l) || !m) die(t("Select a registered member."), "INVALID_ARGUMENT");
     return validateAlias(lbl ?? m.label ?? l, l, ms);
   }
   async lookup(p) {
@@ -361,7 +361,8 @@ class MemberFolders {
       await this.save(a, st);
     }
     for (const k of KINDS) {
-      if (st.map.folders[k].pending) { await this.recover(a, st, k); await this.locate(a, st, k); }
+      if (st.map.folders[k].pending) await this.recover(a, st, k);
+      await this.locate(a, st, k);
       const e = st.map.folders[k], tgt = tgtOf(k);
       if (e.path !== tgt) { e.pending = { from: e.path, to: tgt }; await this.save(a, st); await this.recover(a, st, k, pre.get(k)); }
       else await this.owned(a, tgt, st.map, k);
@@ -390,7 +391,7 @@ class MemberFolders {
     const v = this.plugin.access?.can?.("edit", b.path, { actor: a });
     if (v && v.ok === false && v.enforced) return false;
     this.guard(a, b.path, true);
-    await this.app.vault.process(b, c => c.replace(LEG_LINK, `$1${LINK}$2`));
+    await rewriteNote(this.app, b, c => c.replace(LEG_LINK, `$1${LINK}$2`));
     return true;
   }
   async relocateMembers(a) {

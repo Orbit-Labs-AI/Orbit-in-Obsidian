@@ -9,7 +9,7 @@ const {
   spansOfMasked, loginsOfSpans, ownPeopleOfSpans, mentions, mentionSpans, ownAssignments, resolveAssignments, replaceMentions,
 } = require("./mentions");
 const { archivedPath, hiddenPath, protectedPath, safePath, assertPhysicalPath, forgetPhysicalPaths, within } = require("../storage/vault-paths");
-const { splitFrontmatter } = require("../markdown/frontmatter");
+const { closesFrontmatter, opensFrontmatter, splitFrontmatter } = require("../markdown/frontmatter");
 const {
   digest, stableId, calloutHeaderOf, structuralBlocks, blockAnchor, quoteAt, sourceBlock, pinBlockAnchor, pinQuote,
   checkState, emojiPriority, linkChildren, hasConflictMarkers, validIsoDate,
@@ -56,13 +56,12 @@ function validateScope(value) {
 }
 
 function frontMatterBodyStart(source) {
-  const bom = source.startsWith("\uFEFF") ? 1 : 0, firstEnd = source.indexOf("\n", bom);
-  if (source.slice(bom, firstEnd < 0 ? source.length : firstEnd).replace(/\r$/, "") !== "---") return 0;
+  const firstEnd = source.indexOf("\n");
+  if (!opensFrontmatter(source.slice(0, firstEnd < 0 ? source.length : firstEnd))) return 0;
   if (firstEnd < 0) return -1;
   for (let start = firstEnd + 1;;) {
     const nl = source.indexOf("\n", start), end = nl < 0 ? source.length : nl;
-    const line = source.slice(start, end).replace(/\r$/, "");
-    if (line === "---" || line === "...") return nl < 0 ? source.length : nl + 1;
+    if (closesFrontmatter(source.slice(start, end))) return nl < 0 ? source.length : nl + 1;
     if (nl < 0) return -1;
     start = nl + 1;
   }

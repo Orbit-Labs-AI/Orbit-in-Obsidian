@@ -174,6 +174,19 @@ describe("disks of other computers", () => {
     assert.equal(disk.exists("a.md"), false);
   });
 
+  it("on Windows such a file can get a second name, none of its names goes, and a folder is removed except for it", async () => {
+    const disk = createMemoryDisk({ "old/a.md": "a", "old/b.md": "b", "old/deep/c.md": "c" }, { platform: "win32" }), { promises } = disk.fs;
+    const release = disk.outside.lock("old/a.md");
+    await promises.link(disk.at("old/a.md"), disk.at("second.md"));
+    await assert.rejects(promises.unlink(disk.at("second.md")), { code: "EBUSY" });
+    await assert.rejects(promises.rename(disk.at("second.md"), disk.at("third.md")), { code: "EBUSY" });
+    await assert.rejects(promises.rm(disk.at("old"), { recursive: true, force: true }), { code: "EBUSY" });
+    assert.deepEqual(disk.paths(), ["old/a.md", "second.md"]);
+    release();
+    await promises.rm(disk.at("old"), { recursive: true, force: true });
+    assert.deepEqual(disk.tree(), { "second.md": "a" });
+  });
+
   it("gives product modules its own platform, path module and fs", () => {
     const disk = createMemoryDisk({}, { platform: "win32" });
     const sandbox = loader.createSandbox({}, { builtins: disk.builtins(), globals: disk.globals() });

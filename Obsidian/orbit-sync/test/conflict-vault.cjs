@@ -4,6 +4,7 @@ const path = require("node:path");
 const Module = require("node:module");
 const { describeApp, printsAs } = require("../../orbit-testkit/print.mjs");
 const { seededRepos, engineFor } = require("./engine-helpers.cjs");
+const { storeRemovals } = require("../../orbit-core/collab/store-removals");
 
 const notices = [];
 const HOST = new Proxy({ Platform: {}, setIcon() {}, Modal: class Modal { constructor(app) { this.app = app; } }, Notice: class Notice { constructor(text) { notices.push(text); } } }, { get: (target, key) => (key in target ? target[key] : class {}) });
@@ -44,7 +45,7 @@ class Pane {
 }
 
 function openVault(folder) {
-  const files = new Map(), panes = [], trashed = [], full = p => path.join(folder, ...p.split("/"));
+  const files = new Map(), panes = [], trashed = [], local = new Map(), full = p => path.join(folder, ...p.split("/"));
   const isFile = p => { try { return fs.statSync(full(p)).isFile(); } catch { return false; } };
   const text = p => (isFile(p) ? fs.readFileSync(full(p), "utf8") : null);
   const put = (p, data) => {
@@ -75,7 +76,8 @@ function openVault(folder) {
   };
   const fileManager = { trashFile: async file => { trashed.push(file.path); fs.unlinkSync(full(file.path)); } };
   const open = (p, options) => { const pane = new Pane(vault, fileAt(p), options); panes.push(pane); return pane; };
-  const app = printsAs({ vault, fileManager, workspace: { getLeavesOfType: () => panes.map(view => ({ view })) }, plugins: { plugins: {}, enabledPlugins: new Set() } }, describeApp);
+  const app = printsAs({ vault, fileManager, workspace: { getLeavesOfType: () => panes.map(view => ({ view })) }, plugins: { plugins: {}, enabledPlugins: new Set() },
+    loadLocalStorage: key => structuredClone(local.get(key) ?? null), saveLocalStorage: (key, value) => { if (value === null) local.delete(key); else local.set(key, structuredClone(value)); } }, describeApp);
   return { app, text, put, open, trashed };
 }
 
@@ -88,7 +90,7 @@ async function mergeBoth(s) {
 }
 
 async function createConflicts(t, { hooks = {}, identity = null } = {}) {
-  const s = await seededRepos(t, "conflicts", mergeBoth), vault = openVault(s.bob), engine = engineFor(s, s.bob, { hooks });
+  const s = await seededRepos(t, "conflicts", mergeBoth), vault = openVault(s.bob), engine = engineFor(s, s.bob, { hooks: { removals: storeRemovals(vault.app), ...hooks } });
   const plugin = { app: vault.app, engine, conflictFolder: () => FOLDER, conflictFolders: () => [FOLDER] };
   if (identity) vault.app.plugins.plugins["orbit-identity"] = { api: identity };
   const store = new ConflictStore(plugin);

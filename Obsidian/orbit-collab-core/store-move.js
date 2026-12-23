@@ -6,6 +6,8 @@ const { LEGACY_ROOT, rootOf, markerPath, storePath, placeOf, migratedPath, month
 const { generatedPage, prose } = require("./store-pages");
 const { assertPhysicalPath, statMtimeMs } = require("../orbit-core/storage/vault-paths");
 const { isAbsent } = require("../orbit-core/storage/absent");
+const { removeRecord } = require("../orbit-core/collab/store-removals");
+const { rewriteNote } = require("../orbit-core/storage/open-editor");
 
 const PDEV = new Set(["accounts", "devices", "anchors"]);
 const DER = new Set(["index", "members", "memberFolders"]);
@@ -81,7 +83,7 @@ async function vaultOp(app, fr, to = "") {
   const f = !to || /\.(?:md|canvas|base)$/i.test(fr) ? app.vault.getAbstractFileByPath(fr) : null, fm = app.fileManager;
   const isFile = f && !Array.isArray(f.children);
   if (to) await (isFile && typeof fm?.renameFile === "function" ? fm.renameFile(f, to) : ad.rename(fr, to));
-  else await (isFile && typeof fm?.trashFile === "function" ? fm.trashFile(f) : ad.remove(fr));
+  else await removeRecord(app, fr, () => (isFile && typeof fm?.trashFile === "function" ? fm.trashFile(f) : ad.remove(fr)));
 }
 
 async function removeEmptyFolder(ad, folder) {
@@ -152,7 +154,7 @@ async function relink(app, moves, planned) {
     const nx = ed.sort((a, b) => b.at - a.at).reduce((c, e) => c.slice(0, e.at) + e.val + c.slice(e.at + e.len), s);
     const f = app.vault.getAbstractFileByPath(to);
     let ok = false;
-    if (f && !Array.isArray(f.children) && typeof app.vault.process === "function") await app.vault.process(f, c => (c === s ? (ok = true, nx) : c));
+    if (f && !Array.isArray(f.children) && typeof app.vault.process === "function") await rewriteNote(app, f, c => (c === s ? (ok = true, nx) : c));
     else if (await ad.read(to) === s) { await ad.write(to, nx); ok = true; }
     if (ok) res.relinked += ed.length;
   } catch {}

@@ -8,7 +8,7 @@ added: 2026-12-23
 
 Orbit 把什么当作任务或提及，怎样写成员的任务页，谁能修改任务，白板把位置存在哪里。一个任务只有一个家，就是它所在的笔记；看板列出的内容都从笔记读出。`rights` 页说明谁能做什么，`sync` 页说明任务页的两个版本怎样合并，[协作日志](journal.zh-CN.md)说明改动怎样记录。[成员指南](../../../human/zh-CN/orbit-collab/tasks.md)介绍成员看到的样子。
 
-源码：`Obsidian/orbit-collab-core` 中的 `workspace.js`、`unsettled-tasks.js`、`task-relations.js`、`relevance.js`、`board-layout.js` 和 `canvas.js`；`Obsidian/orbit-core/collab` 中的 `markdown.js`、`mentions.js`、`task-note-format.js` 和 `personal-tasks.js`；`Obsidian/orbit-core/tasks/task-graph.js`；`Obsidian/orbit-board/src` 中的 `task-write.js`、`task-change.js` 和 `task-rights.js`
+源码：`Obsidian/orbit-collab-core` 中的 `workspace.js`、`task-files.js`、`discussion-projection.js`、`unsettled-tasks.js`、`task-relations.js`、`relevance.js`、`board-positions.js`、`board-layout.js` 和 `canvas.js`；`Obsidian/orbit-core/collab` 中的 `markdown.js`、`mentions.js`、`task-note-format.js`、`personal-tasks.js` 和 `frontmatter-patch.js`；`Obsidian/orbit-core/tasks/task-graph.js`；`Obsidian/orbit-board/src` 中的 `task-write.js`、`task-change.js` 和 `task-rights.js`
 
 ## 记录
 
@@ -204,7 +204,7 @@ Ship before the holidays.
 
 ## 关联的页面
 
-1. `links` 和 `note` 保存的是当时的路径。移动记录已经读全，并且只指向一个位置时，显示页面现在的位置；否则按保存的样子显示。显示的链接与已存的不同时，`movedLinks` 给出它对应的已存路径。
+1. `links` 和 `note` 保存的是当时的路径。移动记录已经读全，并且只指向一个位置时，显示创建和最后修改任务时在这个路径上的那一页现在的位置，即使这个路径后来归了另一页；否则按保存的样子显示。显示的链接与已存的不同时，`movedLinks` 给出它对应的已存路径。
 2. 保存的路径在下一次修改任务时更新，或者由页面所有者的设备在得知移动后约 2.5 秒自动更新。
 3. 对 Git 从没见过的页面，摘要行里被 Obsidian 改过的链接也算数，前提是文件名相同，而且没有别的页面离开过那个位置。
 4. 其他情况下路径不变，页面已经不在，或者拉取的提交还没读完时也一样。Orbit 从不猜测。
@@ -282,7 +282,7 @@ Orbit Identity 的 `api.workspace`：
 
 其他插件通过 Orbit Board 的 `updateTask(id, patch, { actor, shown })` 修改任务，它会经过 `writeTask`；用 `openTask(id)` 显示任务。
 
-Agent 可以用 `task.create`、`task.update`、`task.toggle`、`task.accept`、`task.link`、`task.unlink`、`document.update`、`workspace.query`、`workspace.scan`、`workspace.canvas`、`board.layout.get` 和 `board.layout.set`（[桥接参考（英文）](../agent-bridge-reference.md)）。
+Agent 可以用 `task.create`、`task.update`、`task.toggle`、`task.accept`、`task.link`、`task.unlink`、`document.update`、`workspace.query`、`workspace.scan`、`workspace.canvas`、`board.layout.get` 和 `board.layout.set`（[桥接参考](../agent-bridge-reference.zh-CN.md)）。
 
 ## 旧版本
 

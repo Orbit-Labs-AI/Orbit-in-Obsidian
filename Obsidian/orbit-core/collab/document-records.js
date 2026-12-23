@@ -27,7 +27,7 @@ const loginOf = value => (typeof value === "string" ? value.trim().replace(/^@/,
 const loginsOf = value => [...new Set((Array.isArray(value) ? value : []).map(loginOf).filter(validLogin))];
 const writerOf = file => WRITER.exec(file)?.[1] || "";
 const latest = docs => docs.reduce((last, doc) => (!last || doc.time >= last.time ? doc : last), null);
-const NO_MOVES = Object.freeze({ trail: path => [path], leftFrom: () => null });
+const NO_MOVES = Object.freeze({ trail: path => [path], leftFrom: () => null, livesOn: () => false });
 const signOf = line => digest(JSON.stringify(line)).slice(0, 32), signsIn = text => parseLines(text).lines.filter(line => line.kind === KIND).map(signOf);
 const put = (map, key, value) => { const held = map.get(key); if (held) held.push(value); else map.set(key, [value]); };
 
@@ -91,7 +91,7 @@ function orderedByCause(entries) {
 const setsPolicy = line => POLICY_FIELDS.some(field => own(line.patch, field)), setsWhole = line => line.op === "update" && POLICY_FIELDS.every(field => own(line.patch, field));
 const saw = (line, earlier) => { for (let link = line.answers; link; link = link.answers) if (link.sign === earlier.sign) return true; return false; };
 
-function fold(entries) {
+function fold(entries, livesOn) {
   const docs = new Map(), holders = new Map(), loose = new Map();
   const release = doc => { if (holders.get(keyOf(doc.path)) === doc) holders.delete(keyOf(doc.path)); };
   const place = (doc, line) => {
@@ -117,7 +117,9 @@ function fold(entries) {
     if (!entry.doc) put(loose, keyOf(entry.path), entry);
     Object.assign(doc, { time: entry.time, last: entry.id, sign: entry.sign });
     if (entry.op === "delete") {
-      entry.hasMissed = keyOf(entry.path) !== keyOf(doc.path) && !saw(entry, doc.line);
+      entry.stood = { path: doc.path, line: doc.line };
+      entry.livesOn = livesOn(entry);
+      entry.hasMissed = entry.livesOn || (keyOf(entry.path) !== keyOf(doc.path) && !saw(entry, doc.line));
       if (entry.hasMissed) continue;
       doc.removed ||= Math.max(1, entry.time);
       doc.removers.push(entry);
@@ -198,20 +200,29 @@ function startOf(page) {
 
 function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin = () => false, wroteAsAdmin = ({ actor }) => isAdmin(actor) } = {}) {
   const files = new Map();
-  let docs = null, pinned = null, ends = null, pages = null, claims = null;
-  const replaced = () => { ends = pages = claims = null; }, changed = () => { docs = pinned = null; replaced(); };
-  const folded = () => (docs ||= fold([...files.values()].flatMap(file => file.entries)));
-  const present = () => [...folded().values()].filter(doc => !doc.removed);
-
+  let docs = null, deletions = [], isPlaced = false, pinned = null, ends = null, pages = null, claims = null;
+  const replaced = () => { isPlaced = false; ends = pages = claims = null; }, changed = () => { docs = pinned = null; replaced(); };
   const placesOf = ({ path, line }, slack = 0) => moves.trail(path, { since: line.time, gone: line.gone, slack });
   const endOf = place => placesOf(place)[0];
+  const livesOn = ({ path, actor, stood: { path: from, line } }) => moves.livesOn(from, { since: line.time, gone: line.gone, removed: { path, by: actor } });
+  function folded() {
+    if (docs && !isPlaced && deletions.some(line => line.livesOn !== livesOn(line))) docs = pinned = null;
+    isPlaced = true;
+    if (!docs) {
+      docs = fold([...files.values()].flatMap(file => file.entries), livesOn);
+      deletions = [...docs.values()].flatMap(doc => doc.lines.filter(line => line.op === "delete"));
+    }
+    return docs;
+  }
+  const present = () => [...folded().values()].filter(doc => !doc.removed);
+
   const namedBy = line => ({ path: line.path, line });
   function standing(doc, place) {
     const end = endOf(place);
     if (exists(end)) return end;
     ends ||= present().map(other => [other, keyOf(endOf(other))]);
     const free = path => exists(path) && !ends.some(([other, key]) => other !== doc && key === keyOf(path));
-    return [...placesOf(place), ...[...doc.lines].reverse().flatMap(line => placesOf(namedBy(line))), ...placesOf(place, DAY)].find(free) || end;
+    return [...placesOf(place), ...doc.lines.filter(line => line.op !== "delete").reverse().flatMap(line => placesOf(namedBy(line))), ...placesOf(place, DAY)].find(free) || end;
   }
   function placed() {
     if (pages) return pages;

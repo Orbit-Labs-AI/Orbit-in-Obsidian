@@ -31,6 +31,7 @@ const SERVICE_MAPS = [
 
 const sameRecs = (a, b) => a.length === b.length && a.every((r, i) => r === b[i] || (r.id === b[i].id && sameArr(r.heads, b[i].heads)));
 const lastChangeOf = (root, field) => Date.parse([...(root?.history || [])].reverse().find(e => Object.hasOwn(e?.patch || {}, field))?.at || "");
+const hadAnchor = (root, revision) => (root.history || []).some(e => anchorIdentity(e?.patch?.anchor) === revision);
 const cachedLocation = e => Boolean(
   e && typeof e === "object" && CACHED_STATUSES.has(e.status)
   && [e.path, e.documentHash, e.anchor, e.key].every(v => typeof v === "string")
@@ -241,8 +242,7 @@ class CommentsService {
     const bound = this.bindings.get(id), root = this.comment(id), isBound = bound?.signature === sig && typeof bound.gone === "string";
     const written = isBound ? { since: bound.since, gone: bound.gone } : root && (root.values.anchor === anchor || anchorIdentity(root.values.anchor) === sig) ? whenWritten(root, "anchor") : null;
     const page = written && this.lifecycleStatus(isBound ? bound.path : anchor.path, written);
-    if (!page || page.state === "unknown") return null;
-    return page.state === "deleted" && this.app.vault.getAbstractFileByPath(page.path) ? { ...page, path: "" } : page;
+    return page && page.state !== "unknown" ? page : null;
   }
 
   documentDeleted(id, anchor = this.comment(id)?.values.anchor) {
@@ -663,11 +663,11 @@ class CommentsService {
       const { records } = listing, known = this.knownDevices();
       for (const [id, files] of [...this.hints.byTopic]) {
         const hints = [...files.values()], root = records.get(id) || null;
-        if (!root && this.journal.heldRecord?.("comment", id)) continue;
         const cold = !root && safe(() => this.journal.isCold?.("comment", id) === true, false);
         const hidden = !root && !cold ? safe(() => this.journal.hidden?.("comment", id) || null) : null;
+        if (root ? conflict(root) : !cold && !hidden) continue;
         const rev = root?.values.anchor?.kind === "range" ? anchorIdentity(root.values.anchor) : "";
-        const doc = rev && members && !conflict(root) ? this.locate(id, root.values.anchor).doc : null;
+        const doc = rev && members ? this.locate(id, root.values.anchor).doc : null;
         if (doc && !this.hintPolicyCurrent(doc)) { recheckAt = 0; continue; }
         const chosen = doc ? chosenHint(this.hintsFor(root, doc, members), rev)?.at : undefined;
         const hiddenAt = Date.parse(hidden?.at || ""), undoable = Boolean(hidden) && !(hiddenAt + UNDO_MS < now);
@@ -676,10 +676,11 @@ class CommentsService {
         const resAt = root?.values.resolved ? lastChangeOf(root, "resolved") : NaN;
         for (const h of hints) {
           if (h.source === "selected" && (cold || (h.anchorHash === rev && (!chosen || h.at >= chosen)))) continue;
-          const own = h.writer === actor && h.device === device, at = Date.parse(h.at);
+          const own = h.writer === actor && h.device === device, at = Date.parse(h.at), isElsewhere = Boolean(root) && h.anchorHash !== rev;
+          if (isElsewhere && !(at < revAt) && !hadAnchor(root, h.anchorHash)) continue;
           const before = m => own || (Number.isFinite(m) && Number.isFinite(at) && at < m);
           const aged = Number.isFinite(at) && now - at > 30 * DAY;
-          const obsolete = root ? !rev || (rev !== h.anchorHash && (before(revAt) || aged)) : hidden ? !undoable && (before(hiddenAt) || aged) : !cold && aged;
+          const obsolete = root ? isElsewhere && (before(revAt) || aged) : Boolean(hidden) && !undoable && (before(hiddenAt) || aged);
           const superseded = chosen !== undefined && h.anchorHash === rev && h.at < chosen;
           const settled = (cold && (own || aged)) || (Boolean(root?.values.resolved) && before(resAt)) || superseded;
           const retired = Boolean(known) && !known.has(`${h.writer}\0${h.device}`) && aged;
@@ -882,20 +883,20 @@ class CommentsService {
 
   async open(id, { source = false, anchor = null } = {}) {
     const rec = this.comment(id);
-    if (!rec) throw new Error("Comment is unavailable.");
+    if (!rec) throw err("Comment is unavailable.", "NOT_FOUND");
     const topic = commentTopic(rec.values);
     if (topic.kind !== "document") {
       if (source && topic.kind === "task") return this.workspace.openSource(topic.id);
       const consumer = this.app.plugins.plugins[topic.kind === "task" ? "orbit-board" : "orbit-decisions"]?.api;
-      if (consumer?.version !== 1) throw new Error("Enable the topic plugin before opening this discussion.");
+      if (consumer?.version !== 1) throw err("Enable the topic plugin before opening this discussion.", "PLUGIN_DISABLED");
       const details = topic.kind === "task" ? consumer.openTask : consumer.openDecision;
       if (typeof details === "function") return details.call(consumer, topic.id, { commentId: id });
-      if (typeof consumer.openDiscussion !== "function") throw new Error("Update the topic plugin to open adjacent discussions.");
+      if (typeof consumer.openDiscussion !== "function") throw err("Update the topic plugin to open adjacent discussions.", "PLUGIN_DISABLED");
       return consumer.openDiscussion(topic.id, { anchor });
     }
     if (!source) {
       const api = this.app.plugins.plugins["orbit-comments"]?.api;
-      if (api?.version !== 1) throw new Error("Enable Orbit Comments to open document comments.");
+      if (api?.version !== 1) throw err("Enable Orbit Comments to open document comments.", "PLUGIN_DISABLED");
       return typeof api.reveal === "function" ? api.reveal({ topicId: topic.id, commentId: id }) : api.open({ topicId: topic.id, anchor });
     }
     await this.refresh();

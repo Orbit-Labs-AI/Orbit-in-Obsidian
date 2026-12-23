@@ -249,13 +249,34 @@ test("sync.access takes several paths for every action that names held changes",
   plugin.unloadAll();
 });
 
+test("sync.access answers a discard or a restore with what is held after it, not with what was held before", async t => {
+  const plugin = await loadPlugin();
+  t.after(() => plugin.unloadAll());
+  const engine = withEngine(plugin, makeEngine({
+    heldEntry: path => engine.state.heldAccess.find(item => item.path === path) || null,
+    async discardHeld(path) {
+      await turns(1);
+      const left = engine.state.heldAccess.filter(item => item.path !== path);
+      engine.set({ heldAccess: left, heldTotal: left.length });
+      return { path, count: 1 };
+    },
+  }));
+  engine.set({ heldAccess: [heldItem("a.md"), heldItem("b.md", { action: "delete" }), heldItem("c.md")], heldTotal: 3 });
+  const answered = async (action, path) => {
+    const { held, total, result } = await plugin.request({ operation: "sync.access", action, path });
+    return { held: held.map(item => item.path), total, result };
+  };
+  assert.deepEqual(await answered("discard", "a.md"), { held: ["b.md", "c.md"], total: 2, result: { path: "a.md", count: 1 } });
+  assert.deepEqual(await answered("restore", "b.md"), { held: ["c.md"], total: 1, result: { path: "b.md", count: 1 } });
+});
+
 test("Files that vanished with some of Orbit's shared records say so, and the panel recommends to restore them", async () => {
   const plugin = await loadPlugin(), engine = withEngine(plugin);
   const primary = panel => ["restore-deletions", "confirm-deletions"].filter(name => action(panel, name).classList.contains("mod-primary"));
   engine.set({ heldDeletes: { at: 1, count: 340, records: 300, paths: ["Collaboration/log/events/2026-12/a.json"] } });
   plugin.openPanel();
   const panel = panelOf(), section = panel.querySelector("[data-part=deletions]");
-  assert.match(section.textContent, /340 files vanished.*300 of them shared records of Orbit \(comments, decisions, tasks\)\. Nothing was deleted for the team\. Restore them/);
+  assert.match(section.textContent, /340 file\(s\) are missing.*300 of them shared records of Orbit \(comments, decisions, tasks\) that Orbit did not remove\. Nothing was deleted for the team\. Restore them/);
   assert.deepEqual(primary(panel), ["restore-deletions"]);
   engine.set({ heldDeletes: { at: 1, count: 120, records: 0, paths: ["notes/a.md"] } });
   assert.match(panel.querySelector("[data-part=deletions]").textContent, /120 files were deleted on this device at once\. They are not deleted for the team until you confirm\./);

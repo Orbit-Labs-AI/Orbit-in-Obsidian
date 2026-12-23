@@ -296,6 +296,16 @@ describe("the changes view", () => {
     assert.deepEqual([next.range, next.selected], ["since", ["since"]]);
   });
 
+  it("a change of the language opens the tab once more, because its toolbar and its history keep the words they were drawn with", async t => {
+    const h = harness({ files: ["Plan.md"], git: fakeGit(linearHistory({ editors: ["alice"] })) }), view = await h.open({ path: "Plan.md" });
+    t.after(() => view.onClose());
+    let opened = 0;
+    view.leaf.rebuildView = async () => { opened++; };
+    h.workspace.trigger("orbit-language:changed", "en");
+    await settle();
+    assert.equal(opened, 1);
+  });
+
   it("follows its note when the folder that holds it is renamed, and saves the layout", async () => {
     const history = linearHistory({ path: "Projects/Alpha/Plan.md", editors: ["alice"] });
     const h = harness({ files: ["Projects/Alpha/Plan.md"], git: fakeGit(history) });

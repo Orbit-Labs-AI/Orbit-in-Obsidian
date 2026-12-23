@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 
 import { printsAs } from "./print.mjs";
 import { systemError } from "./system-error.mjs";
+import { nextTurn } from "./turn.mjs";
 
-const macrotask = globalThis.setImmediate;
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 const RANDOM_TEMPORARY = /\.\d+\.[a-z0-9]+\.tmp\b/g;
 const activities = new AsyncLocalStorage();
@@ -161,7 +161,7 @@ export function createGate({ clock = null, owner = "", names = createNames() } =
       }
     };
     const turned = async () => {
-      if (steps.turn !== false) await new Promise(resolve => macrotask(resolve));
+      if (steps.turn !== false) await nextTurn();
       return outcome();
     };
     const result = await (schedule ? schedule.pass(entry, outcome) : tracked(turned()));
@@ -259,8 +259,9 @@ export function createGate({ clock = null, owner = "", names = createNames() } =
     },
     get clock() { return clock; },
     attachClock(next) {
-      if (clock && next !== clock) throw new Error("The disk already uses another clock");
-      clock = next;
+      const source = next.source ?? next;
+      if (clock && source !== clock) throw new Error("The disk already uses another clock");
+      clock = source;
     },
     cutWith(cut) {
       program.cut = cut;

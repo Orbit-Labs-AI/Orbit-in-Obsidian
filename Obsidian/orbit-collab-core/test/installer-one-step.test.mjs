@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { INSTALL, PS1, TEAM, createInstaller, installerDir, run, shellInstaller, supported, teamInstaller, tree } from "./helpers/one-step-installer.mjs";
+import { installerText } from "../../installer/package-release.mjs";
+import { INSTALL, LABEL, PS1, TEAM, createInstaller, installerDir, run, shellInstaller, supported, teamInstaller, tree } from "./helpers/one-step-installer.mjs";
 
 shellInstaller(() => {
   it("installs every plugin of the edition from verified archives, keeps the plugins already enabled and the settings already there, and enables its own after them", async t => {
@@ -48,6 +49,11 @@ describe("one-step installer for Windows", () => {
   });
   it("Windows PowerShell 5.1 counts each release, not the whole JSON page as one release", () => {
     assert.deepEqual(text.split(/\r?\n/).filter(line => /@\(\s*Read-Json\b/i.test(line)), []);
+  });
+  it("the installer of a development build carries the name of its release and takes it unless -Pre, -Version or another edition says otherwise", () => {
+    const own = TEAM.tagPrefix + LABEL;
+    assert.ok(installerText("install.ps1", "team", own).includes(`\n$PinnedRelease = '${own}'\n`));
+    assert.ok(text.includes("if (-not $Pre -and -not $PSBoundParameters.ContainsKey('Version') -and $PinnedRelease.StartsWith($TagPrefix)) { $Version = "));
   });
   it("mirrors the shell installer's guards: new temporary files only, team vaults, downgrades, the token's host, checked asset fields, the checksum's limit", () => {
     assert.doesNotMatch(text, /\.orbit-new"/, "no fixed staged name");

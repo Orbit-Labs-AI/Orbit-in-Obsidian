@@ -2,8 +2,10 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
+import loader from "../../orbit-testkit/loader.cjs";
+import { countWork, countingCrypto } from "./helpers/count-work.mjs";
+
 const require = createRequire(import.meta.url);
-const crypto = require("node:crypto");
 const md = require("../collab/markdown.js");
 const fm = require("../markdown/frontmatter.js");
 const placement = require("../collab/placement.js");
@@ -14,8 +16,8 @@ const members = [
   { id: "bob", label: "Bob" },
 ];
 
-describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)", () => {
-  it("parses frontmatter and checks bodyEquivalence across BOM/CRLF/trailing lines", () => {
+describe("finding the tasks and mentions of a note and writing to them", () => {
+  it("a byte order mark, line endings, final blank lines and changed properties leave the body of a note the same", () => {
     const a = "\uFEFF---\r\nupdated: 2026-11-14\r\n---\r\n# Hello\r\n\r\nBody\r\n\r\n";
     const b = "---\nupdated: 2026-11-15\n---\n# Hello\n\nBody\n";
     assert.equal(fm.bodyEquivalent(a, b), true);
@@ -239,7 +241,7 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
     }
   });
 
-  it("sets paragraph anchorLine unconditionally to ownEnd (V3-16)", () => {
+  it("a paragraph of its own gets its ID at the end of its last line", () => {
     const raw = "# Unlisted\n\nLine one\nLine two @bob\nLine three\n";
     const records = md.scanMarkdown("Notes/p.md", raw, null, members);
     const para = records.find(r => r.source.structure === "paragraph");
@@ -251,7 +253,7 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
     assert.match(patchedLines[para.source.endLine], new RegExp(`\\^orbit-${para.id}$`));
   });
 
-  it("handles GFM table cells and avoids attaching block anchors to pipe rows or fences (S4-01)", () => {
+  it("a mention in a table is found, and its ID goes below the table, never into a row or onto a code fence", () => {
     const tableRaw = [
       "| Task | Owner |",
       "| --- | --- |",
@@ -276,7 +278,7 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
     assert.ok(!patchedFence.includes("```js ^orbit-"));
   });
 
-  it("preserves callout [!type][+-]? markers and avoids placing block ID on callout header (S4-01, V3-30)", () => {
+  it("a callout keeps its type and fold mark, and its ID goes below its title", () => {
     const raw = "> [!warning]+ Check deploy @alice\n> Verify rollback plan\n";
     const records = md.scanMarkdown("Notes/callout.md", raw, null, members);
     assert.equal(records.length, 1);
@@ -333,7 +335,7 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
     assert.deepEqual([inner.id, inner.values.title, inner.values.status, inner.parentId], [child.id, child.values.title, "todo", parent.id]);
   });
 
-  it("handles list-wrapped code fences (- ```js and - [ ] ```js) with safe anchors and zero duplicates on re-scan (S4-01)", () => {
+  it("a list item that begins with a code fence gets its ID below the fence and is found once when the note is read again", () => {
     const todoFence = [
       "- [ ] ```js",
       "  console.log(1);",
@@ -377,7 +379,7 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
   });
 
   it("placing a vote does not load the task scanner", () => {
-    const sandbox = require("../../orbit-testkit/loader.cjs").createSandbox({});
+    const sandbox = loader.createSandbox({});
     const { placeBlock } = sandbox.source("orbit-core/collab/placement.js");
     assert.equal(placeBlock("Intro\n", {}, { block: "Vote" }).text, "Intro\n\nVote\n");
     assert.ok(!sandbox.loaded().some(file => /[\\/]markdown[\\/]markdown\.js$/.test(file)));
@@ -404,7 +406,7 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
     assert.equal(placement.placeBlock("", {}, vote).text, vote.block + "\n");
   });
 
-  it("exposes shared placement layout, blocked line detection, headings, and callout/quote prefix placement (V2-ARCH-02)", () => {
+  it("nothing is placed in the properties or in code, and a block placed in a callout keeps the callout's quote marks", () => {
     const sample = [
       "---",
       "title: Spec",
@@ -440,21 +442,6 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
   });
 });
 
-function countWork(owner, name, measure, run) {
-  const original = owner[name];
-  let total = 0;
-  owner[name] = function (...args) {
-    total += measure(this, args);
-    return original.apply(this, args);
-  };
-  try {
-    run();
-  } finally {
-    owner[name] = original;
-  }
-  return total;
-}
-
 function memberTaskFile(tasks) {
   let raw = `---\norbit_kind: personal-tasks\n---\n\n${personalTasks.emptyRegion("\n")}`;
   for (let index = 0; index < tasks; index++) {
@@ -466,7 +453,7 @@ function memberTaskFile(tasks) {
 
 const MEMBER_TASK_PATH = "Team/Alice (@alice)/任务与待办.md";
 
-describe("collab markdown scanner: conflicts, completion context and work", () => {
+describe("conflicts, protected text, the @ completion and the work of one scan", () => {
   it("a setext heading underlined with seven = is no Git conflict; the three markers in order are", () => {
     assert.equal(md.hasConflictMarkers("Project title\n=======\n\n- [ ] Ship it @bob\n"), false);
     assert.equal(md.hasConflictMarkers(">>>>>>> a seven-level quote\n"), false);
@@ -556,23 +543,29 @@ describe("collab markdown scanner: conflicts, completion context and work", () =
 
   it("nested quotes do not rescan assignments or hash every suffix of the same line", () => {
     const work = depth => {
+      let keys = 0;
+      class CountingMap extends Map {
+        set(key, value) {
+          if (typeof key === "string") keys += key.length;
+          return super.set(key, value);
+        }
+      }
+      const { scanMarkdown } = loader.createSandbox({}, { globals: { Map: CountingMap } }).source("orbit-core/collab/markdown.js");
       const raw = "> > >>".repeat(depth) + " - [ ] Send @alice";
-      const scan = () => md.scanMarkdown("Notes/quote.md", raw, null, members);
-      const assignments = countWork(String.prototype, "includes", (text, args) => args[0] === "@" ? text.length : 0, scan);
-      const keys = countWork(Map.prototype, "set", (_, [key]) => typeof key === "string" ? key.length : 0, scan);
+      const assignments = countWork(String.prototype, "includes", () => { scanMarkdown("Notes/quote.md", raw, null, members); }, (text, [found]) => (found === "@" ? text.length : 0));
       return { assignments, keys };
     };
     const small = work(100), large = work(200);
-    for (const key of ["assignments", "keys"]) assert.ok(large[key] <= small[key] * 2.5, `${key}: ${small[key]} to ${large[key]} characters`);
+    for (const key of ["assignments", "keys"]) assert.ok(small[key] > 0 && large[key] <= small[key] * 2.5, `${key}: ${small[key]} to ${large[key]} characters`);
   });
 
   it("member task line numbers come from one line index, so their cost grows with the file, not with tasks times the file", () => {
     for (const tasks of [100, 200]) {
       const raw = memberTaskFile(tasks);
       let records = [];
-      const splitChars = countWork(String.prototype, "split", (text, args) => (args[0] === "\n" ? text.length : 0), () => {
+      const splitChars = countWork(String.prototype, "split", () => {
         records = md.scanMarkdown(MEMBER_TASK_PATH, raw, () => ({ orbit_kind: "personal-tasks" }), members);
-      });
+      }, (text, [separator]) => (separator === "\n" ? text.length : 0));
       assert.equal(records.length, tasks);
       assert.ok(splitChars <= 2 * raw.length, `split read ${splitChars} characters for a ${raw.length}-character file`);
     }
@@ -587,14 +580,16 @@ describe("collab markdown scanner: conflicts, completion context and work", () =
 
   it("a scan hashes a note without CRLF or byte order mark once, and uses the hashes its caller already holds", () => {
     const raw = `# Title\n\n${"Plain words ".repeat(400)}\n\n- [ ] Ship @bob\n`;
-    const fullHashes = text => countWork(crypto.Hash.prototype, "update", (_, args) => (typeof args[0] === "string" && args[0].length > 2000 ? 1 : 0), () => md.scanMarkdown("Notes/h.md", text, null, members));
-    assert.equal(fullHashes(raw), 1);
-    assert.equal(fullHashes(raw.replace(/\n/g, "\r\n")), 2);
     const documentHash = md.digest(raw);
-    const records = md.scanMarkdown("Notes/h.md", raw, null, members, { documentHash, editorHash: documentHash });
-    assert.equal(records[0].source.documentHash, documentHash);
-    assert.equal(records[0].source.editorHash, documentHash);
-    assert.equal(countWork(crypto.Hash.prototype, "update", (_, args) => (typeof args[0] === "string" && args[0].length > 2000 ? 1 : 0), () => md.scanMarkdown("Notes/h.md", raw, null, members, { documentHash, editorHash: documentHash })), 0);
+    const scan = (text, known) => {
+      const { hashed, builtins } = countingCrypto();
+      const [{ source }] = loader.createSandbox({}, { builtins }).source("orbit-core/collab/markdown.js").scanMarkdown("Notes/h.md", text, null, members, known);
+      return { source, wholeNotes: hashed.filter(data => data.length > 2000).length };
+    };
+    assert.equal(scan(raw).wholeNotes, 1);
+    assert.equal(scan(raw.replace(/\n/g, "\r\n")).wholeNotes, 2);
+    const { source, wholeNotes } = scan(raw, { documentHash, editorHash: documentHash });
+    assert.deepEqual([source.documentHash, source.editorHash, wholeNotes], [documentHash, documentHash, 0]);
     assert.equal(md.scanMarkdown("Notes/h.md", raw, null, members, { documentHash: "not a hash" })[0].source.documentHash, documentHash);
   });
 

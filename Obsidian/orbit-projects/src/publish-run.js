@@ -62,7 +62,7 @@ async function reviewKey(plugin, page) {
   if (!identity && !plugin.isManagedVault?.()) return "";
   const pending = () => new Error(t("Wait for Orbit Identity to verify the page review before publishing."));
   let verdict;
-  try { verdict = await identity?.reviews?.check?.(page); } catch { throw pending(); }
+  try { verdict = await identity?.reviews?.check?.(page); } catch (error) { throw error?.code === "CONFLICT" ? error : pending(); }
   if (!verdict?.state || verdict.incomplete || verdict.conflicted) throw pending();
   if (!["none", "approved"].includes(verdict.state)) throw new Error(t("This page is waiting for review. Publish it after the review."));
   return JSON.stringify([verdict.state, verdict.decisionId, verdict.round]);
@@ -268,7 +268,7 @@ async function publishPage(plugin, file, { target, pull = null, onStep = null, p
       if (Object.hasOwn(plugin.frontmatterOf(file) || {}, PROPERTY) || /^orbit_published[ \t]*:/m.test(splitFrontmatter(raw, null).frontmatter)) {
         if (await plugin.app.vault.read(file) === raw) {
           await verify();
-          await plugin.app.fileManager.processFrontMatter(file, fm => { checkContext(plugin, file, plan); delete fm[PROPERTY]; });
+          await require("../../orbit-core/storage/open-editor").rewriteProperties(plugin.app, file, fm => { checkContext(plugin, file, plan); delete fm[PROPERTY]; });
           const after = await plugin.app.vault.read(file);
           if (splitFrontmatter(after, null).body === splitFrontmatter(raw, null).body) {
             const normalized = textHash(prepare(after).text);

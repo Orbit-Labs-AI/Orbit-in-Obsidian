@@ -456,9 +456,10 @@ class PolicyController {
     return kind === 'loading' || (kind === 'unknown' && this.identityApi()?.membersReady?.() !== true);
   }
 
-  async whenReady(waiting = () => false) {
+  async whenReady() {
     const until = Date.now() + READY_WAIT_MS;
-    while ((this._settling() || waiting()) && Date.now() < until && !this.plugin.unloading) await new Promise((r) => scheduleTimeout(r, READY_POLL_MS));
+    while (this._settling() && Date.now() < until && !this.plugin.unloading) await new Promise((r) => scheduleTimeout(r, READY_POLL_MS));
+    return !this._settling();
   }
 
   mayChange(op, from = null, to = null, opts = {}) {
@@ -789,6 +790,7 @@ class CollabSuite extends PolicyController {
   syncsGit() { return Boolean(this.syncPlugin()); }
   showGitSettings() { return !this.syncsGit() && this.allowRootTarget(); }
   historyPlace() { return storeLayout().PLACES.explorer[1]; }
+  removeHistory(p) { return require('../../../orbit-core/collab/store-removals').removeRecord(this.app, p); }
   propertyOrder() { return resolvePropertyOrder(this.app); }
   isHistoryPath(p) {
     const s = this.plugin.historyStore;
@@ -875,6 +877,7 @@ class CollabSuite extends PolicyController {
         this.loadConfigs();
         this.plugin.redrawSettings();
       }],
+      ['orbit-moves:changed', () => void this.plugin.pulledRules?.follow()],
       ['orbit-store:changed', () => void this._followStore()],
     ]) this.plugin.registerEvent(ws.on(ev, fn));
   }

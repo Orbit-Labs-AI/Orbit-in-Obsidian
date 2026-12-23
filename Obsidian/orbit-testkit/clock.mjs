@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { printsAs } from "./print.mjs";
+import { nextTurn, realFileWork } from "./turn.mjs";
 
 export const FRAME_MS = 16;
 export const IDLE_DELAY_MS = 1;
@@ -13,7 +14,6 @@ const PLANNING = Object.freeze(["setTimeout", "setInterval", "setImmediate", "re
 const MAX_TIMER_MS = 2 ** 31 - 1;
 const EXCERPT_CHARS = 80;
 
-const macrotask = globalThis.setImmediate;
 const microtask = globalThis.queueMicrotask;
 const RealDate = Date;
 const installations = [];
@@ -228,11 +228,12 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
 
   const settle = async () => {
     for (let quiet = 0; quiet < QUIET_TURNS; quiet += 1) {
-      await new Promise(resolve => macrotask(resolve));
+      await nextTurn();
       while (inFlight) {
         await new Promise(resolve => waiters.push(resolve));
         quiet = -1;
       }
+      if (await realFileWork()) quiet = -1;
     }
   };
 
@@ -451,6 +452,7 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
       };
       const planned = Object.fromEntries(PLANNING.map(name => [name, mine(host[name])]));
       return {
+        source: clock,
         now: () => wallMs + offsetMs,
         monotonic: () => monotonicMs,
         random,

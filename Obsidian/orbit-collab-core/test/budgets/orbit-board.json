@@ -1,11 +1,11 @@
 {
   "startup": {
     "bytes": {
-      "main": 1761291,
+      "main": 1766947,
       "styles": 20939
     },
     "evaluation": {
-      "ratio": 2.04,
+      "ratio": 1.58,
       "nodeMajor": 26,
       "arch": "arm64"
     },
@@ -17,7 +17,7 @@
       "synchronousFileCalls": 1,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 18
+      "modulesEvaluated": 19
     },
     "bootModules": [
       "orbit-board/src/plugin.js",
@@ -56,12 +56,12 @@
   "render": {
     "board": {
       "open": {
-        "elements": 929,
+        "elements": 861,
         "layoutReads": 0,
         "threadsMounted": 0
       },
       "scopeAll": {
-        "elements": 584,
+        "elements": 546,
         "layoutReads": 0,
         "threadsMounted": 0
       },

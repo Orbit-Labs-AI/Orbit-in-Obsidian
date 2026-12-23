@@ -6,7 +6,7 @@ const { canEdit } = require("../../orbit-collab-core/permissions");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { PAGE, nextCount, sentinel } = require("../../orbit-collab-core/windowed-list");
 const { STATUSES } = require("../../orbit-core/collab/core-constants");
-const { parentsOf } = require("../../orbit-core/tasks/task-tree");
+const { isInlineTask, parentsOf } = require("../../orbit-core/tasks/task-tree");
 const {
   DRAG_TYPE, OTHER_ASSIGNEES, element, titleCase, conflicted, same, copy, plainTitleOf, memberEntries, assigneesOf, hasOnlyUnregisteredAssignees,
   isOverdue, dueLabel, hierarchy, subtaskProgress, taskLocation, openTaskLocation, openMenu, selectionWithin, fieldValue, rank, nextRank,
@@ -52,7 +52,6 @@ const TASK_EDIT_TIMEOUT_MS = 60000;
 const TASK_DETACHED_ROWS_PER_GROUP = 60;
 const EDIT_NOT_SAVED = Symbol("edit not saved");
 
-const inlineTask = task => Boolean(task?.source && !task.source.managed && !task.source.documentTask);
 const isClosed = v => v.status === "done" || v.status === "canceled" || Boolean(v.archived);
 const holder = doc => doc.createElement("span");
 const sepOf = () => language() === "en" ? ", " : "、";
@@ -626,7 +625,7 @@ const tasksPanel = {
   },
 
   taskBaseModel(item, ctx, slot) {
-    const rec = item.record, v = rec.values, lock = lockOf(this, rec, ctx), inline = inlineTask(rec);
+    const rec = item.record, v = rec.values, lock = lockOf(this, rec, ctx), inline = isInlineTask(rec);
     return {
       id: rec.id, priority: v.priority || "none", closed: isClosed(v), depth: item.depth,
       draggable: Boolean(ctx.writable && !lock && !inline && !item.fixed), lock: lock?.text || "", inline, title: plainTitleOf(rec),
@@ -895,7 +894,7 @@ const tasksPanel = {
     }, { width: 200 });
     if (id === "status") {
       const cur = task.values.archived ? "archived" : task.values.status;
-      const ids = inlineTask(task) ? ["todo", "done"] : [...STATUSES, ...(!task.source || task.source.managed ? ["archived"] : [])];
+      const ids = isInlineTask(task) ? ["todo", "done"] : [...STATUSES, ...(!task.source || task.source.managed ? ["archived"] : [])];
       pick(ids, cur, k => kit.statusIcon(holder(doc), k), next => this.editTask(task, statusPatch(task, next), ctrl, "Change status"));
     } else if (id === "priority") {
       pick(PRIORITY_ORDER, task.values.priority || "none", k => kit.priorityIcon(holder(doc), k), next => this.editTask(task, { priority: next }, ctrl, "Change priority"));
@@ -1267,8 +1266,8 @@ const tasksPanel = {
         title: "Add subtask", icon: "list-plus", disabled: !snapshot.canWrite || !canEdit(task, snapshot.actor),
         action: () => this.openEditor(null, { parentId: task.id, assignee: assigneesOf(task)[0] || "", assignees: assigneesOf(task) }),
       },
-      !MENTION_KINDS.includes(task.nativeKind) && { title: "Make subtask of…", icon: "list-tree", disabled: !writable || inlineTask(task), action: () => this.chooseParent(task) },
-      v.parentId && { title: "Make top-level task", icon: "corner-left-up", disabled: !writable || inlineTask(task), action: () => this.unnestTask(task) },
+      !MENTION_KINDS.includes(task.nativeKind) && { title: "Make subtask of…", icon: "list-tree", disabled: !writable || isInlineTask(task), action: () => this.chooseParent(task) },
+      v.parentId && { title: "Make top-level task", icon: "corner-left-up", disabled: !writable || isInlineTask(task), action: () => this.unnestTask(task) },
       ...decisions,
       !v.decisionId && { title: "Propose decision", icon: "vote", disabled: !writable, action: () => this.plugin.propose(task.id) },
       { title: "Copy link", icon: "link", action: async () => {
@@ -1434,7 +1433,7 @@ const tasksPanel = {
 
   dropTask(shown, groupKey, beforeId, free = false, from = null, field = this.dropField()) {
     const task = this.projectedTask(shown.id);
-    const unparent = free && Boolean(task?.values.parentId) && !inlineTask(task);
+    const unparent = free && Boolean(task?.values.parentId) && !isInlineTask(task);
     if (task && staysInGroup(task, field, from, groupKey)) {
       if (unparent) return this.move(shown, groupKey, null, { rankOnly: true, unparent, field });
       if (task.source && !task.source.managed) throw new Error("Inline tasks follow their source order.");
@@ -1450,7 +1449,7 @@ const tasksPanel = {
   nestTask(shown, parentId, laneKey = null, from = null, field = this.dropField()) {
     return this.moveTask(shown, task => {
       const snapshot = this.plugin.snapshot(), parent = this.shownTask(parentId);
-      if (inlineTask(task)) throw new Error(INLINE_PARENT);
+      if (isInlineTask(task)) throw new Error(INLINE_PARENT);
       if (!parent || conflicted(parent) || MENTION_KINDS.includes(parent.nativeKind)) throw new Error("Only a formal task can hold subtasks.");
       if (parentId === task.id || descendantsOf(task.id, snapshot.tasks).has(parentId)) throw new Error("A task cannot become a subtask of itself or of one of its own subtasks.");
       const lane = laneKey ?? (field === "assignee" ? assigneesOf(parent)[0] || "" : field === "status" ? parent.values.status : parent.values[field] || "");
@@ -1485,7 +1484,7 @@ const tasksPanel = {
 
   unnestTask(shown) {
     return this.moveTask(shown, task => {
-      if (inlineTask(task)) throw new Error(INLINE_PARENT);
+      if (isInlineTask(task)) throw new Error(INLINE_PARENT);
       return [{ set: { parentId: "" }, shown: shownOf(shown, ["parentId"]) }];
     });
   },

@@ -110,6 +110,12 @@ test("API diagnostics stay live and invalid records fail closed visibly", async 
   assert.equal(plugin.statusEl.dataset.state, "ready");
 });
 
+test("a receipt that the journal removes when a deletion is undone is written down as removed by Orbit", async t => {
+  const { app, source, state } = await loaded(t), receipt = "Collaboration/log/purged/00000000-0000-4000-8000-000000000001.json";
+  state.journal.config.noteRemovals([[receipt, "{}\n"]]);
+  assert.deepEqual(source("orbit-core/collab/store-removals.js").storeRemovals(app).noted([receipt]), [receipt]);
+});
+
 test("a comments service of an older build is refused: it reads the journal before Identity has loaded it and removes position hints", async t => {
   const { plugin } = await loaded(t);
   const olderMethods = ["start", "dispose", "sourceFor", "location", "documents", "refresh", "query", "capture", "revision", "add", "edit", "resolve",

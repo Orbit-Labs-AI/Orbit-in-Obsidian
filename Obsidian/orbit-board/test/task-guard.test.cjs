@@ -49,19 +49,19 @@ async function onPage(t, options) {
 for (const seen of [true, false]) {
   test(`a task change that another plugin asks for is saved beside a sentence that a pull adds to the note while it waits, ${seen ? "once the note was read again" : "and before the note was read again"}`, async t => {
     const { f, change, keepStoreBusy } = await onPage(t), free = keepStoreBusy(), write = change({ status: "done" }, { status: "todo" });
-    f.memory.put(PAGE, `${WEEK}\nBob adds a sentence below.\n`);
+    await f.pull(PAGE, `${WEEK}\nBob adds a sentence below.\n`);
     if (seen) await f.service.scan();
     free();
     assert.equal(await write, "saved");
-    assert.match(f.memory.texts.get(PAGE), /- \[x\] Check the report[^]*- \[ \] Book the room[^]*Bob adds a sentence below\./);
+    assert.match(f.disk.text(PAGE), /- \[x\] Check the report[^]*- \[ \] Book the room[^]*Bob adds a sentence below\./);
   });
 }
 
 test("a task change that another plugin asks for is refused, and no other task takes its place, when the task goes before or while the change waits", async t => {
   const { f, title, change, keepStoreBusy } = await onPage(t), before = f.service.list().length;
   const ask = () => change({ title: "Check the report again" }, { title });
-  const go = async () => { f.memory.put(PAGE, WEEK.replace("- [ ] Check the report @alice\n", "")); await f.service.scan(); };
-  const back = async () => { f.memory.put(PAGE, WEEK); await f.service.scan(); };
+  const go = async () => { await f.pull(PAGE, WEEK.replace("- [ ] Check the report @alice\n", "")); await f.service.scan(); };
+  const back = async () => { await f.pull(PAGE, WEEK); await f.service.scan(); };
   const rules = Promise.withResolvers();
   let loading = true;
   f.identityApi.access = { can: () => (loading ? { ok: false, enforced: true, reason: "loading" } : { ok: true, owners: [] }), ready: () => rules.promise };
@@ -83,8 +83,8 @@ test("a task change that another plugin asks for is refused, and no other task t
 test("why the store refuses a task change that another plugin asks for is said in the member's language", async t => {
   const { f, change } = await onPage(t, { language: "zh-CN" });
   assert.equal(await change({ due: "2026-12-01" }), "行内任务只支持标题、状态和人员。其他属性请使用任务笔记。");
-  const { process } = f.app.vault;
-  f.app.vault.process = async (file, edit) => { f.memory.put(PAGE, `${WEEK}\nBob adds a sentence below.\n`); return process(file, edit); };
+  const { process } = f.app.vault, store = process.bind(f.app.vault);
+  f.app.vault.process = async (file, edit) => { await f.pull(PAGE, `${WEEK}\nBob adds a sentence below.\n`); return store(file, edit); };
   assert.equal(await change({ status: "done" }), "任务所在的笔记刚刚有变化，这次没有保存。请再试一次。");
   f.app.vault.process = process;
   assert.equal(await change({ status: "done" }), "saved");

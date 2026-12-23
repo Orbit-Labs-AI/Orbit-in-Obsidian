@@ -40,29 +40,8 @@ function countingTasks(tasks) {
   return { proxy, counter };
 }
 
-async function turns(count = 3) {
-  for (let index = 0; index < count; index++) await new Promise(resolve => setImmediate(resolve));
-}
-
-async function settle(fixture, count = 3) {
-  await turns(count);
-  fixture.plugin.notifySoon?.flush?.();
-  await turns(count);
-}
-
 async function tasksFixture(options = {}) {
-  const fixture = await createBoardFixture({ snapshot: { tasks: [] }, ...options });
-  fixture.identityApi.refresh = async () => {};
-  return fixture;
-}
-
-module.exports = { syntheticTasks, countingTasks, settle, turns, tasksFixture };
-
-async function drainFrames(fixture, rounds = 12) {
-  for (let index = 0; index < rounds; index++) {
-    fixture.flushRaf();
-    await turns(2);
-  }
+  return createBoardFixture({ snapshot: { tasks: [] }, ...options });
 }
 
 function countCalls(target, name) {
@@ -76,4 +55,4 @@ function countCalls(target, name) {
   return counter;
 }
 
-Object.assign(module.exports, { drainFrames, countCalls });
+module.exports = { syntheticTasks, countingTasks, tasksFixture, countCalls };

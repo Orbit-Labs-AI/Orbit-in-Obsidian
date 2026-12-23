@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createClock } from "../clock.mjs";
+import { createMemoryDisk } from "../disk.mjs";
 import { createObsidian } from "../obsidian.mjs";
 import { contract, pluginCases } from "../contracts/index.mjs";
 
@@ -61,6 +63,7 @@ test("modal controls, menus, commands, notices and registered handlers belong to
   assert.equal(host.notices.length, 1);
   await host.clock.advance(25);
   assert.equal(host.notices.length, 0);
+  assert.deepEqual(host.messages, ["gone"]);
   const plugin = await host.load({ id: "probe", Plugin });
   plugin.addCommand({ id: "go", name: "Go", callback: () => events.push("go") });
   assert.equal(other.app.commands.executeCommandById("probe:go"), false);
@@ -68,6 +71,32 @@ test("modal controls, menus, commands, notices and registered handlers belong to
   await host.unload("probe");
   assert.equal(app.commands.executeCommandById("probe:go"), false);
   assert.deepEqual(events, ["x", "closed", "menu", "go"]);
+});
+
+test("a host on a device's clock stops with its device; another one goes on over the same disk", async () => {
+  const clock = createClock();
+  const disk = createMemoryDisk({ "a.md": "a" }, { clock });
+  const ran = [];
+  const begin = async name => {
+    const time = clock.device({ offsetMs: 60_000 });
+    const host = createObsidian({ clock: time, disk });
+    class Probe extends host.obsidian.Plugin {
+      onload() { host.dom.window.setTimeout(() => ran.push(name + " " + (time.now() - clock.now())), 100); }
+    }
+    await clock.until(host.start([{ id: "probe", Plugin: Probe }]));
+    return { host, time };
+  };
+  const first = await begin("first");
+  disk.end();
+  first.time.stop();
+  first.host.dom.dispose();
+  disk.restart();
+  const { host } = await begin("second");
+  await clock.advance(100);
+  assert.deepEqual(ran, ["second 60000"]);
+  assert.equal(host.vault.getFiles().length, 1);
+  await clock.until(host.dispose());
+  clock.assertIdle();
 });
 
 const folders = ["orbit-identity", "orbit-sync", "split-explorer", "orbit-notify", "orbit-comments", "orbit-decisions", "orbit-projects", "orbit-board", "diagrams", "tweet-card"];

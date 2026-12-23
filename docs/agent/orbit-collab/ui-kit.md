@@ -26,10 +26,11 @@ Source: in `Obsidian/orbit-core/` the folders `ui/` and `styles/`, and the files
 | --- | --- |
 | The plugin unloads | Calls `closeOverlays(this)` of `floating.js`, then `releaseKitStyles(this)` of `kit-styles-runtime.js` |
 | A view closes, or draws a part again | Ends the old part with its `destroy()`, `dispose()` or `disconnect()`. Otherwise charts, long lists and `rowNav` go on watching their elements |
-| The language changes | Draws again on `orbit-language:changed`. A part keeps the words it was given |
+| A key closes or sends something | Leaves the key alone when `composingKey(event)` of `ui/composition.js` is true: it belongs to an input method, such as the Escape that closes the list of candidates. A dialog of its own with a text field extends `typingModal(Modal)` from the same file, because Obsidian closes a dialog on that Escape. `dialog`, the pickers and `floating` do both already |
+| The language changes | Draws again on `orbit-language:changed`. A part keeps the words it was given. A view that makes its parts only once calls `rebuildView(this)` of `runtime/visibility.js`: the tab opens once more, as after a move |
 | The tab moves to another window | Calls `rebuildWhenMoved(this)` in `onOpen()`. A part's timers and observers belong to the window it was drawn in, so the tab opens once more in the new one. What is not saved yet goes along in `getEphemeralState()` |
 | The view is hidden | Leaves work to `whenVisible(view, work)` until the view shows, and a repeated check to `pollWhileVisible(work, { intervalMs, view })`. Both end with the view |
-| An action or a load fails | Throws `memberError(text, cause)` of `runtime/error-text.js`, a refusal (`requestRefusal`), or an error whose message is in a catalog. Of any other error `dialog`, `loadSurface`, `composer` and the pickers say only that it did not work; the diagnostics get the rest. A view or notice of its own shows `actionError(err, win, event, action)` of `ui/action-error.js`: the same words, with the cause recorded under `event` |
+| An action or a load fails | Throws `memberError(text, cause)` of `runtime/error-text.js`, a refusal (`requestRefusal`), or an error whose message is in a catalog. Of any other error `dialog`, `loadSurface`, `composer` and the pickers say only that it did not work; the diagnostics get the rest. A view or notice of its own shows `actionError(err, win, event, action)` of `ui/action-error.js`: the same words, with the cause recorded under `event`. A function that other plugins call does its work in `inActionWords(work)` of the same file, so that they can show the reason |
 
 ## Controls
 
@@ -117,7 +118,7 @@ From `loading.js`; `createLoadState` is in `load-state.js`.
 
 ## Pickers and fields
 
-From `pickers.js`, unless the row names another file. A field returns its element, with `value`, `disabled` and `focus()`. Before a `comboField` or `tokenField` is drawn again, take its `editDraft()`; `restoreDraft(draft)` of the new one brings back half-typed text and the focus.
+From `pickers.js`, unless the row names another file. A field returns its element, with `value`, `disabled` and `focus()`. Before a `comboField` or `tokenField` is drawn again, take its `editDraft()`; `restoreDraft(draft)` of the new one brings back half-typed text and the focus. Leaving such a field accepts its text; a `comboField` accepts only a known name. So a dialog that restores a draft in `onOpen()` sets its `hasInitialInputFocus` to `false`: otherwise Obsidian moves the focus to the first control. A field that moves to another window with its view has not been left.
 
 | Name | For | The caller |
 | --- | --- | --- |
@@ -128,7 +129,7 @@ From `pickers.js`, unless the row names another file. A field returns its elemen
 | `tokenField(parent, { value, suggestions, onChange, label })` | Several free values, such as labels | `destroy()` |
 | `chipList(parent, { items, onRemove })` | What has been chosen | |
 | `frequencyField(parent, { value, onChange, label })`, `formatFrequency(text)` | How often something repeats; the same in words | |
-| `dateField(parent, { value, onChange, label })`, `openDatePicker(anchor, { value, onPick, onClear, reference })` | A date in a form; the calendar elsewhere. For a control that is drawn again, `anchor` is the card that stays and `reference` finds the control. From `date-picker.js`; values are `YYYY-MM-DD`, years 2000 to 2100 | |
+| `dateField(parent, { value, onChange, label })`, `openDatePicker(anchor, { value, onPick, onClear, reference })` | A date in a form; the calendar elsewhere. For a control that is drawn again, `anchor` is the card that stays and `reference` finds the control; a press elsewhere on the card closes the calendar. From `date-picker.js`; values are `YYYY-MM-DD`, years 2000 to 2100 | |
 | `formatDate(value)`, `parseDate(text)` | A date in words; typed words such as `tomorrow` or `下周一` as a date. From `date-picker.js` | |
 
 ## Charts
@@ -158,7 +159,7 @@ Every chart has `update(changes)` and `destroy()`. It draws when its element has
 | `excerptLines(text, start, end)`, `quoteMarkdown(text, from, to)` | `collab/excerpt.js` | A piece of a note that still renders: the whole blocks around lines, counted from 0; a selection | |
 | `openPlace(app, target, { event })`, `revealInNote(app, target, { newLeaf })` | `collab/reveal.js` | Opening a note at a place that then flashes. `openPlace` also heeds a middle click and modifier keys | Catches the error when the note is gone |
 | `flashElement(element)` | `collab/flash.js` | Showing where a row or card is | |
-| `renderSafeMarkdown(app, markdown, container)` | `markdown/safe-markdown.js` | Markdown that somebody else wrote | |
+| `renderSafeMarkdown(app, markdown, container)` | `markdown/safe-markdown.js` | Markdown that somebody else wrote | Code that cleans the result in its own way calls `escapeHtmlOutsideCode`, `renderEscaped` and `sanitizeRenderedDom` in this order, never Obsidian's `MarkdownRenderer` |
 | `guardedPostProcessor(app, plugin, fn)` | `runtime/post-processor.js` | Every Markdown post-processor: without it an error ends the drawing of that part of the note. The test `rule-diagnostics` asks for it | Registers what it returns; `plugin` is the ID |
 
 ## Styles

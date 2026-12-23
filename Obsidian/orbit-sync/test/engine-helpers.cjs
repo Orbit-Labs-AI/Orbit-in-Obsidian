@@ -5,6 +5,7 @@ const path = require("node:path");
 const { execFileSync, execFile } = require("node:child_process");
 const { SyncEngine } = require("../src/engine");
 const { createGit } = require("../src/git");
+const { QUIET_GIT_CONFIG } = require("../../orbit-testkit/quiet-git.cjs");
 
 function settle() { return new Promise(resolve => setImmediate(resolve)); }
 
@@ -78,7 +79,7 @@ function gitWith(env, dir, before) {
 
 function scratchRepos(prefix = "orbit-sync-engine-") {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix)), s = reposIn(root), { git, maint, remote } = s;
-  fs.writeFileSync(s.env.GIT_CONFIG_GLOBAL, "");
+  fs.writeFileSync(s.env.GIT_CONFIG_GLOBAL, QUIET_GIT_CONFIG);
   git(root, "init", "-q", "--bare", "-b", "collab", remote);
   s.clone("maint");
   git(maint, "checkout", "-q", "-b", "collab");
