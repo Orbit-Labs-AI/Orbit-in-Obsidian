@@ -73,8 +73,10 @@ class PaneTalk {
   }
 
   show(view, text, base, meeting) {
+    const { told, heard } = this.knownOf(view), isTakenBack = this.freshOf(view) === meeting.at;
     if (!showText(view, text)) { this.short.set(view, meeting); return false; }
-    this.note(view, { told: textOf(view), heard: text }, base);
+    this.note(view, isTakenBack ? { told: moved(view, meeting.text, text, told), heard: moved(view, meeting.text, text, heard) } : { told: textOf(view), heard: text }, base);
+    if (!isTakenBack) meeting.text = text;
     if (this.short.get(view) === meeting) this.short.delete(view);
     this.level(view, meeting);
     return true;
