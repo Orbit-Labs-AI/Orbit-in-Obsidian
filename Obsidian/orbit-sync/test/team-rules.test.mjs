@@ -382,4 +382,17 @@ describe("A rules file that cannot be used is not an empty file", () => {
     await maint.sync();
     assert.deepEqual(maint.engine.status().crossed.map(item => [item.author, item.path]), [["bob", MONEY]]);
   });
+
+  it("a device whose first sync had nothing to send knows the edit rules, also when the history is replaced by one without them", async t => {
+    const s = team(t);
+    fs.appendFileSync(path.join(s.bob, ".git/info/exclude"), ".obsidian/\n");
+    const bob = await joined(s), folder = secondBeginning(s, "mallory", { [SYNC]: syncFile(["mallory"]), [GUIDE]: "guide\n", [MONEY]: "numbers\n", [NOTE]: "a\n" });
+    s.git(folder, "push", "-qf", "origin", "beginning:collab");
+    s.git(s.bob, "fetch", "-q", "origin");
+    s.git(s.bob, "reset", "-q", "--hard", "origin/collab");
+    bob.write(MONEY, "bob changed the numbers\n");
+    bob.write(NOTE, "shared\n");
+    await bob.sync();
+    assert.deepEqual([s.remoteText(MONEY), s.remoteText(NOTE), bob.held()], ["numbers\n", "shared\n", [MONEY]]);
+  });
 });

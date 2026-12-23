@@ -206,7 +206,7 @@ A device can keep a version of a setting or build that differs from the team's. 
 
 ## Held changes
 
-While `access.json` has `enforce` on, a member's device commits only what the member may change. The page [rights](rights.md) says who may change what. The rest is held:
+While `access.json` has `enforce` on, a member's device commits only what the member may change. The page [rights](rights.md) says who may change what. The device reads the rules at every check, also when it has nothing to commit yet. The rest is held:
 
 1. The file stays exactly as the member wrote it and is left out of the commit. Every sync judges it again, so it goes out by itself once the member has the right or `enforce` is off.
 2. Folder rules count, and so do the permission and the editors of a page, as the committed records have them. Both ends of a move are held together, as one change.

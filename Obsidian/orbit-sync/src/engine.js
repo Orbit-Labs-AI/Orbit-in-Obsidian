@@ -1184,6 +1184,7 @@ class SyncEngine {
       this.clearLazy();
       await this.holdEmptied([]);
       await this.halfMoves.end(this, []);
+      try { await this.hooks.access?.(); } catch (err) { this.hookFailed("access", err); }
       await this.settleAccess(new Map());
       await this.heldConflicts.release(new Set(), new Set());
       if (this.renames.isOpen) { const { head: parent, tracked } = await this.trackedFiles(repo); this.renames.carriedOut({}, { parent, turn, tracked, waits: () => false }); }
