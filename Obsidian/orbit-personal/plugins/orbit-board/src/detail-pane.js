@@ -4,7 +4,7 @@ const { Component } = require("obsidian");
 const kit = require("../../../../orbit-core/ui/ui-kit");
 const { t } = require("../../../../orbit-core/runtime/i18n");
 const { dateField } = require("../../../../orbit-core/ui/date-picker");
-const { pickTasks, pickNotes, taskItem, statusChip, tokenField, frequencyField, PRIORITY_TONES
+const { pickTasks, pickNotes, taskItem, statusChip, tokenField, comboField, frequencyField, PRIORITY_TONES
 } = require("../../../../orbit-core/ui/pickers");
 const { reviewsApi, reviewSteps, stateChip, REVIEW_STATES } = require("../../../../orbit-core/ui/trajectory");
 const { composingKey } = require("../../../../orbit-core/ui/composition");
@@ -300,7 +300,9 @@ const detailPane = {
     const stS = sFld(g, "Status", (td ? ["todo", "done"] : [...STATUSES, "archived"]).map(s => [s, u.tCase(s)]), stored.status, !wr);
     const prS = sFld(g, "Priority", PRIOS, v.priority || "none", !ed);
     const dueF = fld(g, "Due date", f => dateField(f, { value: v.due || "", label: t("Due date"), disabled: !ed, overdue: x => u.isOverdue({ ...v, due: x }) }));
-    const pj = fld(g, "Project", f => Object.assign(u.inp(f, "text", v.project || ""), { disabled: !ed }));
+    const pj = fld(g, "Project", f => comboField(f, { value: v.project || "", options: () => this.plugin.projects(), placeholder: t("Choose a project"), label: t("Project"),
+      createLabel: "New project “{name}”", disabled: !ed }));
+    const project = () => (pj.draft || pj.value).trim();
     const lbF = fld(g, "Labels", f => tokenField(f, { value: v.labels || [], suggestions: () => [...new Set(this.plugin.snapshot().tasks.flatMap(x => x.values.labels || []))],
       label: t("Labels"), disabled: !ed }));
     const cyF = ed || v.cycle ? fld(g, "Cycle", f => frequencyField(f, { value: v.cycle || "", label: t("Cycle"), disabled: !ed })) : null;
@@ -309,14 +311,17 @@ const detailPane = {
     let syncSave = () => {};
     const form = this.form = new PaneForm({
       shape, stored,
-      read: () => ({ title: tIn.value.trim(), ...(td ? {} : { project: pj.value.trim() }), ...Object.fromEntries(Object.entries(controls).map(([k, c]) => [k, c ? c.value : ""])) }),
+      read: () => ({ title: tIn.value.trim(), ...(td ? {} : { project: project() }), ...Object.fromEntries(Object.entries(controls).map(([k, c]) => [k, c ? c.value : ""])) }),
       fill: next => {
         if (next.title !== tIn.value.trim()) tIn.value = next.title;
-        if (!td && next.project !== pj.value.trim()) pj.value = next.project;
+        if (!td && next.project !== project()) pj.value = next.project;
         for (const [k, c] of Object.entries(controls)) put(c, next[k]);
         syncSave();
       },
-      accept: () => { for (const c of [lbF, cyF]) c?.acceptDraft(); },
+      accept: () => {
+        if (pj.draft) pj.value = project();
+        for (const c of [lbF, cyF]) c?.acceptDraft();
+      },
       showLatest: (keys, latest) => this.showLatest(form, fm, keys, latest),
     });
     syncSave = this.formActs(fm, {

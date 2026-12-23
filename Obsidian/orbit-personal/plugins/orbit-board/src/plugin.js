@@ -11,7 +11,7 @@ const { reviewsApi } = require("../../../../orbit-core/ui/trajectory");
 const { rebuildWhenMoved } = require("../../../../orbit-core/runtime/visibility");
 const { onQuit } = require("../../../../orbit-core/runtime/quit");
 const { reviewState } = require("../../../core/review-state");
-const { stateFileOf } = require("../../../core/store-layout");
+const { stateFileOf, inStore } = require("../../../core/store-layout");
 const u = require("./ui");
 const { tasksPanel } = require("./tasks-panel");
 const { whiteboardPanel } = require("./whiteboard-panel");
@@ -258,6 +258,7 @@ class OrbitBoardPlugin extends Plugin {
       this.changed("service");
       for (const l of this.app.workspace.getLeavesOfType(u.VIEW_TYPE)) if (l.view instanceof OrbitBoardView) void l.view.relabel().catch(() => {});
     }));
+    void this.loadProjectRoot();
     try { this.seedReviewSignatures(reviewsApi(this.app)?.list?.() || []); } catch {}
     const mc = this.app.metadataCache, vt = this.app.vault;
     if (mc?.on) this.registerEvent(mc.on("changed", (f, _d, m) => this.reviewPageChanged(f?.path, m?.frontmatter)));
@@ -288,6 +289,17 @@ class OrbitBoardPlugin extends Plugin {
         return a.workspace.createTask(v);
         },
     };
+  }
+  async loadProjectRoot() {
+    let root = "";
+    try { root = (await this.loadData?.())?.projectRoot; } catch {}
+    this.projectRoot = typeof root === "string" ? root.trim().replace(/^\/+|\/+$/g, "") : "";
+  }
+  onExternalSettingsChange() { return this.loadProjectRoot(); }
+  projects() {
+    const { vault } = this.app, root = this.projectRoot || "", folder = root ? vault.getAbstractFileByPath(root) : vault.getRoot?.();
+    const names = (folder?.children || []).filter(c => Array.isArray(c.children) && !c.name.startsWith(".") && (root || !inStore(c.path))).map(c => c.name);
+    return [...new Set([...this.snapshot().tasks.map(r => r.values.project), ...names].filter(Boolean))].sort(u.collator().compare);
   }
   seedReviewSignatures(rows = []) {
     this.reviewSignatures ||= new Map();

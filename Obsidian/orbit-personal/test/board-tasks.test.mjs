@@ -261,3 +261,23 @@ describe("A Board tab that moves to another window", () => {
     assert.equal(next.detailEl.querySelector("textarea").value, "Typed before the move");
   });
 });
+
+describe("The project of a task", () => {
+  it("is chosen from the projects in use and the folders that --projects names, or typed", async () => {
+    const { workspace, openView, app, plugin, field, env } = await start(), view = await openView();
+    plugin.loadData = async () => ({ projectRoot: "Projects" });
+    await plugin.loadProjectRoot();
+    const folder = (name, children) => ({ name, path: name, children });
+    app.vault.getAbstractFileByPath = path => (path === "Projects" ? folder("Projects", [folder("Garden", []), folder(".hidden", []), { name: "note.md" }]) : null);
+    const task = await workspace.createTask({ title: "Order seeds", project: "House" });
+    view.openTaskPane(task.id);
+    const input = field(view.detailEl, "Project").querySelector("input");
+    input.focus();
+    const offered = [...env.doc.querySelectorAll(".orbit-picker-suggest-row")].map(node => node.textContent);
+    assert.deepEqual(offered, ["Garden", "House"]);
+    board.type(input, "Balcony");
+    board.click(board.button(view.detailEl, "Save"));
+    await settle(20);
+    assert.equal(workspace.get(task.id).values.project, "Balcony");
+  });
+});
