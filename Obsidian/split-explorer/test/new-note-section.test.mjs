@@ -144,19 +144,13 @@ for (const actor of ["maint", "bob"]) test("a drop that an older build recorded 
   assert.equal(d.plugin.api.sectionOf("Work/spec.md"), "human");
 });
 
-const VIEW_METHODS = ["getSortedFolderItems", "onFileOpen", "revealActiveFile", "revealInFolder", "afterCreate"];
-
 async function mixedFolders(t, actor, pane = "agent") {
-  const made = Object.fromEntries(VIEW_METHODS.map(name => [name, () => {}]));
-  made.createAbstractFile = (kind, folder) => (kind === "file" ? d.app.fileManager.createNewFile(folder, undefined, "md") : d.app.fileManager.createNewFolder(folder));
-  const view = Object.assign(Object.create(made), { requestSort() {} });
   const { d } = await team(t, {
     identity: identityWith({ actor, enforce: true }),
     files: { ".split-explorer": "/Mixed/Specs\n/Bots\n!/Bots/Guide.md\n", "Mixed/Specs/s.md": "s", "Mixed/people.md": "p", "Bots/run.md": "r", "Bots/Guide.md": "g" },
-    leaves: { [pane === "agent" ? "split-explorer-agent" : "file-explorer"]: [{ view, parent: null, detach() {} }] },
-    onProgram: device => { if (pane === "agent") device.plugin.agentViews.add(view); },
   });
-  d.app.workspace.activeLeaf = { view };
+  const view = d.view(pane === "agent" ? "agent" : "upper");
+  d.app.workspace.setActiveLeaf(view.leaf);
   return { d, view, rules: () => d.text(".split-explorer") };
 }
 
