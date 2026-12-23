@@ -61,20 +61,20 @@ function heirOf({ was, is, there }) {
 
 function movedOn({ own, page, isNew }, holders, { history, wentOn, isApproved }) {
   const births = holders.filter(path => !samePath(path, own)).map(path => ({ path, birth: birthOf(history.eventsOf(path), path) })).filter(({ birth }) => birth?.event === "created" && isNew(birth));
-  const answers = births.map(({ path, birth }) => wentOn(own, birth.commit, path)), heirs = births.filter((_, at) => answers[at] === "new"), isNobody = answers.includes("neither") && isApproved;
+  const answers = births.map(({ path, birth }) => wentOn(own, birth.commit, path)), heirs = births.filter((_, at) => answers[at] === "new"), isNobody = answers.includes("neither") && isApproved();
   return { page: heirs.length === 1 ? heirs[0].path : isNobody ? "" : page, isSure: !answers.includes(null), isPending: answers.includes(null) };
 }
 
 function pageOfReview(decision, holders, { locate = path => path, reviewAt = () => null, lastStepAt = beganAt, lastEvent = () => "", isApproved = () => true, isReviewed = () => true, wentOn = () => "old", ...sources } = {}) {
-  const history = historyOf(sources), linked = linkedPath(decision?.values?.rationale), asked = { since: beganAt(decision), event: String(decision?.history?.[0]?.id || "") }, isPassed = isApproved(decision);
-  const outlives = end => !isPassed || !history.isLater({ at: end.at, sha: end.commit }, { since: lastStepAt(decision), event: lastEvent(decision) });
+  const history = historyOf(sources), linked = linkedPath(decision?.values?.rationale), asked = { since: beganAt(decision), event: String(decision?.history?.[0]?.id || "") };
+  const outlives = end => !isApproved(decision) || !history.isLater({ at: end.at, sha: end.commit }, { since: lastStepAt(decision), event: lastEvent(decision) });
   const bornAfter = when => path => { const birth = birthOf(history.eventsOf(path), path); return !birth || history.isLater({ at: birth.at, sha: birth.commit }, when); };
   const follow = (named, when) => {
     const began = when.since, isNew = ({ at, commit, sha = commit }) => history.isLater({ at, sha }, when), own = placeSince(named, when, { history, locate }), page = locate(own), isShared = step => step.sha || when === asked || !history.eventsOf(own).length;
     const left = history.stepsTo(own).find(step => samePath(step.from, named) && isNew(step) && isShared(step)), ends = history.deletionsAt(own).filter(isNew), isAtName = Boolean(page) && samePath(own, named), hasLine = holders.some(path => samePath(path, own));
     if (page && (left || ((isAtName || hasLine) && !ends.length))) {
       const next = successorOf({ named, own, began, left }, holders, { history, reviewAt });
-      return next ? { page: next, isSure: true, began } : { ...movedOn({ own, page, isNew }, holders, { history, wentOn, isApproved: isPassed }), began };
+      return next ? { page: next, isSure: true, began } : { ...movedOn({ own, page, isNew }, holders, { history, wentOn, isApproved: () => isApproved(decision) }), began };
     }
     const heirs = heirsOf({ named, own, began, ends }, holders, history), [end] = ends;
     if (heirs.length) return { page: heirs.length === 1 ? heirs[0] : "", isSure: true, began };

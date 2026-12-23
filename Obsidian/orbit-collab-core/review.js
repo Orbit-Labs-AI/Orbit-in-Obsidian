@@ -30,7 +30,7 @@ const digest = s => createHash("sha256").update(plain(s)).digest("hex");
 const isReviewCandidate = fm => reviewersOf(fm).length > 0;
 const { heirOf, startedAt, pageOfReview, vacatedAt } = require("./review-pages");
 class ReviewRefusal extends Error {}
-const notReady = error => (error?.code === "CONFLICT" ? error : Object.assign(error instanceof ReviewRefusal ? error : new Error(t("The review could not be verified. Try again when Orbit Identity is ready.")), { code: "NOT_READY" }));
+const notReady = error => (error instanceof ReviewRefusal && error.code ? error : Object.assign(error instanceof ReviewRefusal ? error : new Error(t("The review could not be verified. Try again when Orbit Identity is ready.")), { code: "NOT_READY" }));
 const unclearPage = () => Object.assign(new ReviewRefusal(t("Orbit cannot tell whether this is still the page that was approved, because its history says that it was deleted. Request the review again.")), { code: "CONFLICT" });
 const propsRefusal = (path, refused) => new ReviewRefusal(
   t("The properties of {path} were left as they are because of {reason}. Fix them by hand.", {

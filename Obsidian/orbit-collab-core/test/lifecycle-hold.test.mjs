@@ -515,6 +515,25 @@ test("when Obsidian ends before, inside or after any write while it restores two
   assert.ok(points > 60, `only ${points} points`);
 });
 
+test("a page that was put back while a cut-off retry waited is not deleted again; the untouched rest of what was confirmed goes", async t => {
+  const storage = new Map(), deletes = lockedAtFirst(async path => { bob.disk.outside.remove(path); if (path === NOTE) service.dispose(); });
+  const { lab, clock, bob, service, records } = await vault(t, { storage, deletes });
+  bob.start();
+  await clock.until(service.start());
+  const { operation } = await clock.until(service.apply({ action: "delete", paths: TWO })), [record] = records();
+  deletes.open();
+  bob.faults.fail("rename", { path: RECORD, code: "EBUSY" });
+  await clock.until(assert.rejects(service.retry(operation.id), /EBUSY/));
+  bob.disk.outside.write(NOTE, "one\n");
+  const again = lifecycleOf(bob, syncOf(bob), { storage });
+  t.after(() => again.dispose());
+  await clock.until(again.start());
+  await clock.advance(3 * MINUTE);
+  const { state, errors } = JSON.parse(lab.remoteText(record));
+  assert.deepEqual([bob.status().state, teamSees(lab), state, errors.map(({ target }) => target)], ["synced", ["one\n", null], "partial", [NOTE]]);
+  bob.stop();
+});
+
 test("when Obsidian ends before, inside or after any write while a failed deletion is tried again, sync may never run on a page that went without its record, and may run again within three minutes", async () => {
   const start = async () => {
     const program = await createProgram({ files }), deletes = lockedAtFirst(inside(program).deletes), storage = new Map();
