@@ -8,6 +8,11 @@ function whenWritten(record, field) {
   return step ? stepOf(step) : null;
 }
 
+function whenTaskLinked(task) {
+  const { createdAt, updatedAt } = task?.values || {};
+  return whenWritten(task, "note") || { since: Date.parse(createdAt) || 0, until: Date.parse(updatedAt) || Number.MAX_SAFE_INTEGER };
+}
+
 function whenLinked(record, target) {
   let first = null;
   for (const step of record?.history || []) if (Array.isArray(step.patch?.links)) first = pagesIn(step.patch.links).includes(target) ? first || step : null;
@@ -22,4 +27,9 @@ function linkedPages(record, placeOf) {
   }));
 }
 
-module.exports = { linkedPages, whenLinked, whenWritten };
+function storedLinks(shown, moved) {
+  const isAlsoShown = (path, stored) => stored !== path && shown.includes(stored);
+  return [...new Set(shown.flatMap(path => (Object.hasOwn(moved || {}, path) && !moved[path].some(stored => isAlsoShown(path, stored)) ? moved[path] : [path])))];
+}
+
+module.exports = { storedLinks, linkedPages, whenLinked, whenTaskLinked, whenWritten };

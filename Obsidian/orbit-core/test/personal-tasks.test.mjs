@@ -2,9 +2,12 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
+import { withTimeZone } from "../../orbit-testkit/clock.mjs";
+import loader from "../../orbit-testkit/loader.cjs";
+import { countWork } from "./helpers/count-work.mjs";
+
 const require = createRequire(import.meta.url);
 const tasks = require("../collab/personal-tasks.js");
-const i18n = require("../runtime/i18n.js");
 const common = require("../locales/shared/common.js");
 
 const OWNER = "alice";
@@ -16,47 +19,39 @@ function documentWith(count, { fenceAtEnd = false } = {}) {
   for (let index = 1; index <= count; index++) raw = tasks.appendTask(raw, task(index), `Notes for task ${index}\nline two`);
   return fenceAtEnd ? `${raw}\n\`\`\`js\nconst done = true;\n\`\`\`\n` : raw;
 }
-function scannedByIndexOf(work) {
-  const original = String.prototype.indexOf;
-  let scanned = 0;
-  String.prototype.indexOf = function countedIndexOf(search, from = 0) {
-    const result = original.call(this, search, from);
-    scanned += (result === -1 ? this.length : result) - Math.max(0, Number(from) || 0);
-    return result;
-  };
-  try { work(); } finally { String.prototype.indexOf = original; }
-  return scanned;
-}
+const { indexOf } = String.prototype;
+const scannedByIndexOf = work => countWork(String.prototype, "indexOf", () => { work(); }, (text, [search, from = 0]) => {
+  const found = indexOf.call(text, search, from);
+  return (found === -1 ? text.length : found) - Math.max(0, Number(from) || 0);
+});
 
 describe("member task documents", () => {
   it("generated member-file text is identical on every device, whatever the interface language", () => {
-    const written = [];
-    try {
-      i18n.configureI18n({ language: "en", catalogs: [common] });
-      written.push(tasks.emptyRegion(), tasks.emptyRegion("\r\n"));
-      i18n.configureI18n({ language: "zh-CN", catalogs: [common] });
-      written.push(tasks.emptyRegion(), tasks.emptyRegion("\r\n"));
-      i18n.configureI18n({ language: "zh-CN", catalogs: [] });
-      written.push(tasks.emptyRegion(), tasks.emptyRegion("\r\n"));
-    } finally { i18n.configureI18n({ language: "zh-CN", catalogs: [] }); }
-    assert.deepEqual(new Set(written.filter((_, index) => index % 2 === 0)).size, 1);
-    assert.deepEqual(new Set(written.filter((_, index) => index % 2 === 1)).size, 1);
-    assert.match(written[0], /^## 待规划 <!-- orbit-status-section:backlog -->$/m);
-    assert.match(written[0], /^## 已取消 <!-- orbit-status-section:canceled -->$/m);
+    const devices = [["en", [common]], ["zh-CN", [common]], ["zh-CN", []]].map(([language, catalogs]) => {
+      const { source } = loader.createSandbox({}), { configureI18n, t } = source("orbit-core/runtime/i18n.js");
+      configureI18n({ language, catalogs });
+      const { emptyRegion } = source("orbit-core/collab/personal-tasks.js");
+      return { shown: t("Canceled"), written: [emptyRegion(), emptyRegion("\r\n")] };
+    });
+    assert.deepEqual(devices.map(device => device.shown), ["Canceled", "已取消", "Canceled"]);
+    const [first, ...others] = devices.map(device => device.written);
+    for (const written of others) assert.deepEqual(written, first);
+    assert.equal(first[1], first[0].replaceAll("\n", "\r\n"));
+    assert.match(first[0], /^## 待规划 <!-- orbit-status-section:backlog -->$/m);
+    assert.match(first[0], /^## 已取消 <!-- orbit-status-section:canceled -->$/m);
   });
 
-  it("the time of a comment and the quarter of a period page follow the team's clock, wherever the device stands", () => {
+  it("the time of a comment and the quarter of a period page follow the team's clock, wherever the device stands", async () => {
     const comment = at => ({ id: id(9), conflicts: {}, values: { taskId: id(1), owner: "bob", text: "Can we ship?", parentId: "", deleted: false }, history: [{ id: "e", at, parents: [] }] });
-    const live = "Team/Alice (@alice)/任务与待办.md", zone = process.env.TZ, told = new Set();
-    try {
-      for (process.env.TZ of ["Asia/Shanghai", "America/New_York", "America/Los_Angeles", "UTC", "Pacific/Kiritimati"]) {
-        told.add(JSON.stringify([
-          ["2026-10-20T01:30:00.000Z", "2026-07-01T16:00:00.000Z"].map(at => /· ([-\d :]+)：/.exec(tasks.projectComments([comment(at)], id(1)))[1]),
-          ["2026-03-31T15:59:59.000Z", "2026-03-31T16:30:00.000Z", "2026-12-31T16:00:00.000Z"].map(at => tasks.rolledTaskPath(live, Date.parse(at)).split("/").at(-1)),
-        ]));
-      }
-    } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
-    assert.deepEqual([...told].map(text => JSON.parse(text)), [[["2026-10-20 09:30", "2026-07-02 00:00"], ["已完成任务 2026 Q1.md", "已完成任务 2026 Q2.md", "已完成任务 2027 Q1.md"]]]);
+    const live = "Team/Alice (@alice)/任务与待办.md", hours = new Set();
+    for (const zone of ["Asia/Shanghai", "America/New_York", "America/Los_Angeles", "UTC", "Pacific/Kiritimati"]) {
+      await withTimeZone(zone, () => {
+        hours.add(new Date("2026-10-20T01:30:00.000Z").getHours());
+        assert.deepEqual(["2026-10-20T01:30:00.000Z", "2026-07-01T16:00:00.000Z"].map(at => /· ([-\d :]+)：/.exec(tasks.projectComments([comment(at)], id(1)))[1]), ["2026-10-20 09:30", "2026-07-02 00:00"], zone);
+        assert.deepEqual(["2026-03-31T15:59:59.000Z", "2026-03-31T16:30:00.000Z", "2026-12-31T16:00:00.000Z"].map(at => tasks.rolledTaskPath(live, Date.parse(at)).split("/").at(-1)), ["已完成任务 2026 Q1.md", "已完成任务 2026 Q2.md", "已完成任务 2027 Q1.md"], zone);
+      });
+    }
+    assert.equal(hours.size, 5);
   });
 
   it("a region written in English by an older build still parses", () => {

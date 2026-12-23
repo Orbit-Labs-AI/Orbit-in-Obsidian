@@ -26,6 +26,7 @@ added: 2026-12-23
 | --- | --- |
 | 插件卸载 | 先调用 `floating.js` 的 `closeOverlays(this)`，再调用 `kit-styles-runtime.js` 的 `releaseKitStyles(this)` |
 | 视图关闭，或重新绘制某个组件 | 用旧组件的 `destroy()`、`dispose()` 或 `disconnect()` 结束它。否则图表、长列表和 `rowNav` 会继续监视各自的元素 |
+| 按键会关闭或发送内容 | `ui/composition.js` 的 `composingKey(event)` 为 true 时不处理这个按键：它属于输入法，例如用来关掉候选框的 Escape。自己写的、带输入框的对话框要继承同一文件里的 `typingModal(Modal)`，因为 Obsidian 收到这个 Escape 会关闭对话框。`dialog`、各种选择器和 `floating` 已经做好这两点 |
 | 语言改变 | 收到 `orbit-language:changed` 时重新绘制。组件一直显示当初传入的文字 |
 | 标签页移到另一个窗口 | 在 `onOpen()` 里调用 `rebuildWhenMoved(this)`。组件的计时器和观察器属于绘制它的那个窗口，所以标签页会在新窗口里重新打开一次。还没保存的内容通过 `getEphemeralState()` 带过去 |
 | 视图隐藏 | 把工作交给 `whenVisible(view, work)`，等视图显示时再做；需要反复检查的事交给 `pollWhileVisible(work, { intervalMs, view })`。两者都随视图结束 |

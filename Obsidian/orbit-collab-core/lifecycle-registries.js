@@ -19,7 +19,10 @@ const walk = (r, skip) => {
 
 const relOk = p => st(p, 1024) && p.length > 0 && p[0] !== "/" && !p.includes("\\") && p.split("/").every(s => s && s !== "." && s !== ".." && s[0] !== ".");
 const within = (p, f) => typeof p === "string" && typeof f === "string" && Boolean(f) && sub(norm(p), norm(f));
-const asUnused = (fs0, dirs) => fs0.map(f => (f.type === "orphan-attachment" && !dirs.some(d => within(f.path, d)) ? { ...f, type: "unused-file", written: "derived" } : f));
+function asUnused(fs0, attachments, registries) {
+  const dirs = [attachments, ...registries.map(r => r.files)], own = new Set(registries.map(r => norm(r.path))), isAttachment = p => dirs.some(d => within(p, d)) && !own.has(norm(p));
+  return fs0.map(f => (f.type === "orphan-attachment" && !isAttachment(f.path) ? { ...f, type: "unused-file", written: "derived" } : f));
+}
 const exPath = (p, s) => (s?.excluded || DEF_EX).some(f => within(p, f));
 const countedNote = (p, s, { exists = () => true, configDir = ".obsidian" } = {}) =>
   typeof p === "string" && isMd(p) && !within(p, configDir) && !exPath(p, s) && !within(p, s.files) && exists(p);

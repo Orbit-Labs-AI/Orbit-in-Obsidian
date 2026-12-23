@@ -5,6 +5,7 @@ const kit = require("../../orbit-collab-core/ui-kit");
 const graph = require("../../orbit-collab-core/task-graph");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { newId } = require("../../orbit-core/runtime/ids");
+const { composingKey, typingModal } = require("../../orbit-core/ui/composition");
 const { place } = require("../../orbit-collab-core/store-layout");
 const {
   element, input, conflicted, same, copy, changedFields, assertUnchanged, errorText, chip, openMenu, kitControls,
@@ -113,7 +114,7 @@ function createDetailHost(plugin, container, { title = "", close, openTask, open
   return host;
 }
 
-class BoardModal extends Modal {
+class BoardModal extends typingModal(Modal) {
   constructor(plugin) {
     super(plugin.app);
     this.plugin = plugin;
@@ -140,8 +141,8 @@ class BoardModal extends Modal {
         if (this.primary && !this.primary.disabled && this.contentEl.contains(this.primary)) this.primary.click();
         return true;
       };
-      if (typeof this.scope?.register === "function") this.scope.register(['Mod'], 'Enter', () => { run(); return false; });
-      else this.modalEl.addEventListener?.("keydown", e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.defaultPrevented && run()) e.preventDefault(); });
+      if (typeof this.scope?.register === "function") this.scope.register(['Mod'], 'Enter', e => { if (composingKey(e)) return true; run(); return false; });
+      else this.modalEl.addEventListener?.("keydown", e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.defaultPrevented && !composingKey(e) && run()) e.preventDefault(); });
     }
   }
   footer(p = this.contentEl) { return buildFooter(p); }

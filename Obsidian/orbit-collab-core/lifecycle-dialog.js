@@ -4,6 +4,7 @@ const { Modal } = require("obsidian");
 const { t } = require("../orbit-core/runtime/i18n");
 const kit = require("./ui-kit");
 const { chip } = require("../orbit-core/ui/controls");
+const { composingKey } = require("../orbit-core/ui/composition");
 const { sentinel, nextCount } = require("./windowed-list");
 const { CATEGORIES, _ } = require("./reference-providers");
 
@@ -123,7 +124,7 @@ function openShell(app, title, fb, { dialog, okOpts, onConfirm, leftBtns, render
       btn(ft, { label: t("Cancel"), variant: "quiet", onClick: () => m.close() }, "cancel");
       const ok = btn(ft, okOpts, "apply"), go = () => { void onConfirm(m, fin); };
       ok.addEventListener("click", go);
-      c.addEventListener("keydown", e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing) { e.preventDefault(); go(); } });
+      c.addEventListener("keydown", e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !composingKey(e)) { e.preventDefault(); go(); } });
       void Promise.resolve().then(() => ok.focus());
       render(m, head, body);
     };

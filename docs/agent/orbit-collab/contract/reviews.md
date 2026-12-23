@@ -64,10 +64,12 @@ Source: `review-state.js`, `review-callout.js`, `review-replay.js` and `trajecto
 
 1. A review belongs to the page that had the name in its decision when it began, and goes with this page when it is renamed.
 2. A copy has no review, even if it shows the green line. The same holds for another page at the old name, and for the new version of an approved page that was deleted. They wait in round 1, and the first request or verdict gives them a decision of their own.
-3. An approval ends when the page is deleted, unless the same member puts back the same text within 1 hour. If a merge keeps the page all the same, the approval is still shown, but `check` answers `NOT_READY` until the page is approved again.
-4. A review without an approval goes on when its page is deleted and a page is written again at the name that it had last, unless only some other page carries its line. From then on the review belongs to the new page.
+3. An approval ends when the page is deleted, unless somebody puts the same text back at its place, however late. If a merge keeps the page all the same, the approval is still shown, but `check` refuses with `CONFLICT` until the page is approved again.
+4. A review without an approval goes on when its page is deleted: with the only page that has got its line since then, whatever its name, otherwise with the page that is written again at the last name. From then on the review belongs to the new page. Under another name the first verdict makes a decision of its own, which keeps the round and the member who asked.
 5. An approved page that lost its line and got a new one without an ID waits again. The next request opens the next round.
-6. While the history of the pages has not been read, the answer is only a guess, and no approval is confirmed.
+6. While the history of the pages has not been read, the answer is only a guess, and no approval is confirmed. If another page may be meant, a request or a verdict waits for the history or is refused.
+7. When one commit renames a page and puts another one made from it at the old name, the review stays with the page that kept more of the text that was read. If that is not clear, an approval belongs to neither.
+8. What came first is told by the order of the commits, not by a clock.
 
 ## Agents
 
@@ -82,7 +84,8 @@ Source: `review-state.js`, `review-callout.js`, `review-replay.js` and `trajecto
 | **Ask {owners} or one of this page's reviewers to request a review; the page was not changed.** | A request without the right to it |
 | **Your review was recorded. Orbit will retry updating the banner without replacing your edits.** | Steps, rule 4 |
 | **One verdict cannot be read on this device; the review waits for it.** | Several devices, rule 5 |
-| **The review could not be verified. Try again when Orbit Identity is ready.** | `check` cannot answer: `NOT_READY` |
+| **The review could not be verified. Try again when Orbit Identity is ready.** | `check` cannot answer, or a step may belong to another page: `NOT_READY` |
+| **Orbit cannot tell whether this is still the page that was approved, because its history says that it was deleted. Request the review again.** | `check` on a page that a merge kept: `CONFLICT` |
 
 ## Interface
 

@@ -1,11 +1,11 @@
 {
   "startup": {
     "bytes": {
-      "main": 2637381,
+      "main": 2650138,
       "styles": 18896
     },
     "evaluation": {
-      "ratio": 3.61,
+      "ratio": 3.29,
       "nodeMajor": 26,
       "arch": "arm64"
     },
@@ -17,7 +17,7 @@
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 111
+      "modulesEvaluated": 112
     },
     "bootModules": [
       "orbit-collab-core/store-layout.js",
@@ -39,6 +39,7 @@
       "orbit-core/runtime/schedule.js",
       "orbit-core/storage/store-layout.js",
       "orbit-core/storage/vault-paths.js",
+      "orbit-core/ui/composition.js",
       "orbit-identity/src/plugin.js",
       "orbit-identity/src/ui.js"
     ]

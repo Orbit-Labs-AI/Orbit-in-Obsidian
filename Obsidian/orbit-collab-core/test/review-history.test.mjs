@@ -162,7 +162,7 @@ test("a report that a merge keeps although a colleague deleted it keeps its revi
   await git.commit(["D", PAGE]);
   for (const device of team.devices) {
     assert.equal(device.review(), "approved, round 1", device.name);
-    await assert.rejects(check(device, PAGE), { code: "NOT_READY" }, device.name);
+    await assert.rejects(check(device, PAGE), { code: "CONFLICT" }, device.name);
   }
   await alice.run(reviews => reviews.request(PAGE));
   await git.commit(["M", PAGE]);

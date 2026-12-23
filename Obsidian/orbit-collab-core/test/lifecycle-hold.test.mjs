@@ -6,6 +6,7 @@ import { everyCrash } from "../../orbit-testkit/crash.mjs";
 import { createTeam } from "../../orbit-testkit/devices.mjs";
 import loader from "../../orbit-testkit/loader.cjs";
 import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
+import { createProgram } from "../../orbit-testkit/program.mjs";
 
 const NOTE = "notes/a.md", MINUTE = 60_000;
 const isRecord = path => path.startsWith("Collaboration/log/lifecycle/") && path.endsWith(".json");
@@ -13,7 +14,7 @@ const files = { "README.md": "init\n", [NOTE]: "one\n", "notes/b.md": "other\n" 
 
 const syncOf = ({ engine }) => ({ hold: (...args) => engine.hold(...args), releaseHold: id => engine.releaseHold(id), status: () => engine.status() });
 
-function lifecycleOf({ disk, time, engine = null }, sync, { deletes = path => disk.outside.remove(path), moves = null, listeners = new Map() } = {}) {
+function lifecycleOf({ disk, time, engine = null }, sync, { deletes = path => disk.outside.remove(path), moves = null, listeners = new Map(), storage = new Map() } = {}) {
   const sandbox = loader.createSandbox({ Notice: class {} }, { builtins: { fs: disk.fs }, globals: time.globals() });
   const layout = sandbox.source("orbit-core/collab/store-layout.js");
   layout.setStoreRoot("Collaboration");
@@ -31,6 +32,7 @@ function lifecycleOf({ disk, time, engine = null }, sync, { deletes = path => di
     workspace: { on: (name, act) => { listeners.set(name, act); return {}; }, offref() {}, trigger() {} },
     fileManager: { trashFile: async file => { await deletes(file.path); engine?.touch(file.path); } },
     plugins: { plugins: { "orbit-sync": { api: sync } } },
+    loadLocalStorage: key => storage.get(key) ?? null, saveLocalStorage: (key, value) => { if (value === null) storage.delete(key); else storage.set(key, structuredClone(value)); },
   }, describeApp);
   const service = new LifecycleService({
     app, api: {}, getActor: () => "bob", isAdmin: () => false, deviceId: () => "bob-device", setIssue() {},
@@ -411,6 +413,76 @@ test("a restore that is cut off half way keeps sync waiting, goes on at the next
   bob.stop();
 });
 
+for (const [step, ask] of [["an archive", service => service.apply({ action: "archive", paths: TWO })], ["a deletion", service => service.apply({ action: "delete", paths: TWO })], ["a restore", (service, id) => service.restore({ operation: id })]]) {
+  for (const isHeld of [false, true]) test(`${step} that was refused because its record could not be written is not carried out later by itself${isHeld ? ", also when the unfinished record cannot be removed at once" : ""}`, async t => {
+    const { lab, clock, bob, service } = await vault(t, { moves: async (from, to) => bob.disk.outside.rename(from, to) }), isRestore = step === "a restore";
+    bob.start();
+    await clock.until(service.start());
+    const id = isRestore ? (await clock.until(service.apply({ action: "archive", paths: TWO }))).operation.id : "", before = isRestore ? [null, null] : ["one\n", "other\n"];
+    await clock.advance(20_000);
+    bob.faults.fail("rename", { path: RECORD, code: "EBUSY" });
+    if (isHeld) bob.faults.fail("unlink", { path: RECORD, code: "EBUSY" });
+    await clock.until(assert.rejects(ask(service, id), /EBUSY/));
+    bob.faults.assertUsed();
+    assert.deepEqual([TWO.map(path => bob.text(path)), bob.status().state], [before, "synced"], "refused, and nothing was moved");
+    await clock.advance(3 * MINUTE);
+    assert.deepEqual([TWO.map(path => bob.text(path)), teamSees(lab)], [before, before]);
+    assert.deepEqual(bob.paths().filter(path => RECORD.test(path)), []);
+    bob.stop();
+  });
+}
+
+function lockedAtFirst(remove) {
+  const lock = { isShut: true };
+  return Object.assign(async path => { if (lock.isShut) throw Object.assign(new Error("locked by another program"), { code: "EBUSY" }); await remove(path); }, { open: () => { lock.isShut = false; } });
+}
+
+for (const loss of ["an unload", "a locked record"]) test(`trying a failed deletion again keeps sync waiting when ${loss} stops it half way, and Orbit finishes it by itself`, async t => {
+  const storage = new Map(), deletes = lockedAtFirst(async path => { bob.disk.outside.remove(path); if (loss === "an unload") service.dispose(); });
+  const { lab, clock, bob, service, records } = await vault(t, { storage, deletes });
+  bob.start();
+  await clock.until(service.start());
+  const { operation } = await clock.until(service.apply({ action: "delete", paths: TWO })), [record] = records();
+  await clock.advance(20_000);
+  assert.deepEqual([operation.state, bob.status().state, teamSees(lab), stateOf(lab.remoteText(record))], ["partial", "synced", ["one\n", "other\n"], "partial"]);
+  deletes.open();
+  if (loss === "a locked record") bob.faults.fail("rename", { path: RECORD, code: "EBUSY" });
+  const error = await clock.until(service.retry(operation.id).then(() => null, failure => failure));
+  bob.faults.assertUsed();
+  await clock.advance(1000);
+  assert.match(String(error?.message), /Sync stays paused until this is finished/);
+  assert.deepEqual([TWO.map(path => bob.text(path)), bob.status().state, teamSees(lab)], [[null, "other\n"], "paused", ["one\n", "other\n"]]);
+  if (loss === "an unload") {
+    await clock.advance(10 * MINUTE);
+    assert.deepEqual([bob.status().state, teamSees(lab)], ["paused", ["one\n", "other\n"]]);
+    const again = lifecycleOf(bob, syncOf(bob), { storage });
+    t.after(() => again.dispose());
+    await clock.until(again.start());
+  }
+  await clock.advance(1.2 * MINUTE);
+  assert.deepEqual([bob.status().state, teamSees(lab), stateOf(lab.remoteText(record)), JSON.parse(lab.remoteText(record)).errors], ["synced", [null, null], "applied", []]);
+  assert.deepEqual([...storage.keys()].filter(key => key.includes("retries")), [], "nothing is left to go on with");
+  bob.stop();
+});
+
+test("a retry that another account finds unfinished goes no further: its record says what was done, and sync goes on", async t => {
+  const storage = new Map(), deletes = lockedAtFirst(async path => { bob.disk.outside.remove(path); service.dispose(); });
+  const { lab, clock, bob, service, records } = await vault(t, { storage, deletes });
+  bob.start();
+  await clock.until(service.start());
+  const { operation } = await clock.until(service.apply({ action: "delete", paths: TWO })), [record] = records();
+  deletes.open();
+  await clock.until(assert.rejects(service.retry(operation.id)));
+  const again = lifecycleOf(bob, syncOf(bob), { storage });
+  again.plugin.getActor = () => "carol";
+  t.after(() => again.dispose());
+  await clock.until(again.start());
+  await clock.advance(1.2 * MINUTE);
+  const { state, items } = JSON.parse(lab.remoteText(record));
+  assert.deepEqual([bob.status().state, teamSees(lab), state, items.map(({ id, done }) => [id, done])], ["synced", [null, "other\n"], "partial", [[NOTE, true], ["notes/b.md", false]]]);
+  bob.stop();
+});
+
 const inside = ({ disk }) => ({ deletes: path => disk.fs.promises.unlink(disk.at(path)), moves: (from, to) => disk.fs.promises.rename(disk.at(from), disk.at(to)) });
 
 test("when Obsidian ends before, inside or after any write while it restores two pages, sync may never run on a page that came back without its record, and may run again within three minutes", async () => {
@@ -441,6 +513,54 @@ test("when Obsidian ends before, inside or after any write while it restores two
     },
   });
   assert.ok(points > 60, `only ${points} points`);
+});
+
+test("a page that was put back while a cut-off retry waited is not deleted again; the untouched rest of what was confirmed goes", async t => {
+  const storage = new Map(), deletes = lockedAtFirst(async path => { bob.disk.outside.remove(path); if (path === NOTE) service.dispose(); });
+  const { lab, clock, bob, service, records } = await vault(t, { storage, deletes });
+  bob.start();
+  await clock.until(service.start());
+  const { operation } = await clock.until(service.apply({ action: "delete", paths: TWO })), [record] = records();
+  deletes.open();
+  bob.faults.fail("rename", { path: RECORD, code: "EBUSY" });
+  await clock.until(assert.rejects(service.retry(operation.id), /EBUSY/));
+  bob.disk.outside.write(NOTE, "one\n");
+  const again = lifecycleOf(bob, syncOf(bob), { storage });
+  t.after(() => again.dispose());
+  await clock.until(again.start());
+  await clock.advance(3 * MINUTE);
+  const { state, errors } = JSON.parse(lab.remoteText(record));
+  assert.deepEqual([bob.status().state, teamSees(lab), state, errors.map(({ target }) => target)], ["synced", ["one\n", null], "partial", [NOTE]]);
+  bob.stop();
+});
+
+test("when Obsidian ends before, inside or after any write while a failed deletion is tried again, sync may never run on a page that went without its record, and may run again within three minutes", async () => {
+  const start = async () => {
+    const program = await createProgram({ files }), deletes = lockedAtFirst(inside(program).deletes), storage = new Map();
+    const service = lifecycleOf(program, pauseFileOf(program), { deletes, storage }), { operation } = await program.clock.until(service.apply({ action: "delete", paths: TWO }));
+    assert.equal(operation.state, "partial");
+    deletes.open();
+    return Object.assign(program, { storage, retry: () => service.retry(operation.id) });
+  };
+  const { points } = await everyCrash({
+    start, stages: ["before", "inside", "after"], run: program => program.retry(),
+    check: async program => {
+      const { clock, disk, storage } = program, sync = pauseFileOf(program), [record] = disk.paths().filter(isRecord);
+      const recordSaysSo = () => {
+        const { state, items } = JSON.parse(disk.text(record)), done = new Map(items.map(({ id, done: isDone }) => [id, isDone]));
+        assert.deepEqual(TWO.map(path => disk.text(path) === null), TWO.map(path => done.get(path)));
+        return state;
+      };
+      if (await sync.mayRun()) recordSaysSo();
+      const service = lifecycleOf(program, sync, { ...inside(program), storage });
+      await service.start();
+      for (let waited = 0; waited < 3 * MINUTE && !await sync.mayRun(); waited += 2000) await clock.advance(2000);
+      assert.equal(disk.exists("orbit-sync.pause"), false);
+      assert.deepEqual([recordSaysSo(), TWO.map(path => disk.text(path))], disk.text(NOTE) === null ? ["applied", [null, null]] : ["partial", ["one\n", "other\n"]]);
+      service.dispose();
+    },
+  });
+  assert.ok(points > 20, `only ${points} points`);
 });
 
 for (const action of ["delete", "archive"]) test(`when Obsidian ends before, inside or after any write while it ${action}s a page, sync may never run on half of it, and may run again within three minutes; only a page that went to the trash right before the end is left to the member`, async () => {

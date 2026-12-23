@@ -1,8 +1,7 @@
 import { isName, isPunct, literalText } from "./source-walk.mjs";
 
-export const INTERFACE_HEADING = "## Agent query/write interface";
 export const OPERATION = /^[a-z]+\.[a-zA-Z]+(?:\.[a-zA-Z]+)*$/;
-export const BACKTICKED_OPERATION = /`([a-z]+\.[a-zA-Z]+(?:\.[a-zA-Z]+)*)`/g;
+export const REQUEST_TABLE = /^\| (?:Operation|请求) \|/;
 const COMPARISONS = new Set(["===", "!==", "=="]);
 
 export function handledOperations(model) {
@@ -31,17 +30,15 @@ export function handledOperations(model) {
   return found;
 }
 
-export function documentedOperations(text) {
-  const anywhere = new Set([...text.matchAll(BACKTICKED_OPERATION)].map(match => match[1]));
-  const start = text.indexOf(INTERFACE_HEADING);
-  const end = start < 0 ? -1 : text.indexOf("\n## ", start + INTERFACE_HEADING.length);
-  const tables = [];
-  if (start >= 0) {
-    const before = text.slice(0, start).split("\n").length;
-    text.slice(start, end < 0 ? text.length : end).split("\n").forEach((line, offset) => {
-      if (!line.startsWith("| `")) return;
-      for (const match of line.split("|")[1].matchAll(BACKTICKED_OPERATION)) tables.push({ operation: match[1], line: before + offset });
-    });
-  }
-  return { anywhere, tables };
+export function tableRows(text, header) {
+  const rows = [];
+  let inside = false;
+  text.split("\n").forEach((line, index) => {
+    if (!line.startsWith("|")) inside = false;
+    else if (header.test(line)) inside = true;
+    else if (inside && !line.startsWith("| ---")) rows.push({ line: index + 1, cells: line.slice(2, line.lastIndexOf("|")).trim().split(" | ") });
+  });
+  return rows;
 }
+
+export const documentedOperations = text => tableRows(text, REQUEST_TABLE).map(({ line, cells }) => ({ line, operation: cells[0].replaceAll("`", "") }));

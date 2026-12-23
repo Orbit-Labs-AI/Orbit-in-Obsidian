@@ -1,42 +1,27 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { getEventListeners } from "node:events";
-import { readFileSync } from "node:fs";
+
 import loader from "../../orbit-testkit/loader.cjs";
-import { renderEnv } from "./helpers/render-dom.mjs";
+import { createRandom, defaultSeed } from "../../orbit-testkit/random.mjs";
+import { QUIET, openPage } from "./helpers/page.mjs";
 
+const { source } = loader.createSandbox({});
 const { fadeOutRow, KEYED_LIST_FIRST_PAINT_ROWS, KEYED_LIST_SLICE_MS, KEYED_LIST_KEEP_ROWS, KEYED_LIST_EXIT_MS, KEYED_LIST_EXIT_KEYFRAMES, KEYED_LIST_MOTION, KEYED_LIST_EXIT_EASING, KEYED_LIST_GLIDE_EASING,
-  KEYED_LIST_TALL_EASING, KEYED_LIST_GLIDE_LONGEST_MS, glideTiming } = loader.createSandbox({}).source("orbit-core/ui/keyed-list.js");
+  KEYED_LIST_TALL_EASING, KEYED_LIST_GLIDE_LONGEST_MS, glideTiming } = source("orbit-core/ui/keyed-list.js");
 
-function listFactory(env, language) {
-  const { source } = env.sandbox ??= loader.createSandbox({}, { globals: { globalThis: env.win } });
-  const { keyedList } = source("orbit-core/ui/keyed-list.js");
+const sandboxes = new WeakMap();
+function listFactory({ dom, win }, language) {
+  if (!sandboxes.has(win)) sandboxes.set(win, loader.createSandbox({}, { globals: dom.globals() }));
+  const { source } = sandboxes.get(win), { keyedList } = source("orbit-core/ui/keyed-list.js");
   if (language) source("orbit-core/runtime/i18n.js").configureI18n({ language, catalogs: [source("orbit-core/locales/shared/keyed-list.js")] });
   return keyedList;
 }
 
-const QUIET = { frames: 0, timers: 0, idles: 0, tasks: 0, ports: 0 };
 const items = (count, prefix = "item") => Array.from({ length: count }, (_, index) => ({ id: `${prefix}-${index}`, label: `${prefix} ${index}` }));
-const rowsOf = container => container.children.filter(node => node.classList.contains("row"));
+const rowsOf = container => [...container.children].filter(node => node.classList.contains("row"));
 const keysOf = container => rowsOf(container).map(node => node.dataset.key);
 const ids = list => list.map(item => item.id);
-
-function seeded(seed) {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 4294967296;
-  };
-}
-
-function shuffle(list, random) {
-  const copy = [...list];
-  for (let index = copy.length - 1; index > 0; index -= 1) {
-    const other = Math.floor(random() * (index + 1));
-    [copy[index], copy[other]] = [copy[other], copy[index]];
-  }
-  return copy;
-}
 
 function increasingRunLength(values) {
   const best = values.map(() => 1);
@@ -48,10 +33,15 @@ function increasingRunLength(values) {
   return Math.max(0, ...best);
 }
 
-function fixture(env, options = {}) {
-  const { costMs = 1, failOn = null, parent = env.doc.body, language, ...listOptions } = options;
-  const keyedList = listFactory(env, language);
-  const container = options.container || env.element("div", { className: "list", parent });
+function resetCounts({ dom: { counts } }) {
+  for (const name of Object.keys(counts)) counts[name] = 0;
+}
+
+function fixture(page, options = {}) {
+  const { costMs = 1, failOn = null, parent = page.doc.body, language, ...listOptions } = options;
+  const { counts } = page.dom;
+  const keyedList = listFactory(page, language);
+  const container = options.container || parent.createDiv("list");
   const calls = { create: 0, update: 0, created: [], updated: [], discarded: [] };
   const list = keyedList(container, {
     key: item => item.id,
@@ -59,39 +49,37 @@ function fixture(env, options = {}) {
     create: (item, ctx) => {
       calls.create += 1;
       calls.created.push(item.id);
-      env.spend(costMs);
+      page.clock.spend(costMs);
       if (failOn === item.id) throw new Error(`cannot build ${item.id}`);
-      const row = env.doc.createElement("div");
-      row.className = "row";
-      row.tabIndex = -1;
-      row.textContent = item.label;
-      row.context = ctx;
-      return row;
+      return Object.assign(page.win.createDiv({ cls: "row", text: item.label, attr: { tabindex: "-1" } }), { context: ctx });
     },
     update: (node, item) => {
       calls.update += 1;
       calls.updated.push(item.id);
-      env.spend(costMs);
+      page.clock.spend(costMs);
       node.textContent = item.label;
     },
     discard: (node, key) => calls.discarded.push(key),
     ...listOptions,
   });
   const reset = () => {
-    env.resetCounts();
+    resetCounts(page);
     calls.create = 0;
     calls.update = 0;
     calls.created = [];
     calls.updated = [];
     calls.discarded = [];
   };
-  return { container, list, calls, reset };
+  return { container, list, calls, counts, reset };
 }
 
-const pressMore = (env, container) => container.querySelector(".orbit-ui-sentinel-more").dispatchEvent(env.event("click", { bubbles: true }));
+const tallRows = page => page.dom.css(".row", { height: "50px" });
+const scrollingList = page => page.dom.css(".list", { height: "100px", "overflow-y": "auto" });
 
-async function finish(env, ...promises) {
-  await env.drain();
+const pressMore = container => container.querySelector(".orbit-ui-sentinel-more").click();
+
+async function finish(page, ...promises) {
+  await page.clock.drain();
   await Promise.all(promises);
 }
 
@@ -103,111 +91,106 @@ describe("keyedList budgets", () => {
   });
 
   it("an unchanged set() creates no node, calls no update and moves nothing", async () => {
-    const env = renderEnv();
-    const { list, calls, reset, container } = fixture(env);
+    const page = openPage();
+    const { list, calls, counts, reset, container } = fixture(page);
     const data = items(60);
-    await finish(env, list.set(data));
+    await finish(page, list.set(data));
     reset();
     const done = list.set(data.map(item => ({ ...item })));
-    await finish(env, done);
-    assert.equal(env.counts.created, 0);
-    assert.equal(env.counts.inserted, 0);
-    assert.equal(env.counts.moved, 0);
-    assert.equal(env.counts.removed, 0);
+    await finish(page, done);
+    assert.deepEqual([counts.created, counts.inserted, counts.removed], [0, 0, 0]);
     assert.equal(calls.update, 0);
     assert.equal(calls.create, 0);
     assert.deepEqual(keysOf(container), ids(data));
   });
 
   it("set() builds at most firstPaint rows synchronously and the rest in slices of budgetMs", async () => {
-    const env = renderEnv();
-    const { list, calls, container } = fixture(env, { costMs: 1 });
+    const page = openPage();
+    const { list, calls, container } = fixture(page, { costMs: 1 });
     const done = list.set(items(100));
     assert.equal(calls.create, KEYED_LIST_FIRST_PAINT_ROWS);
     assert.deepEqual(keysOf(container), ids(items(KEYED_LIST_FIRST_PAINT_ROWS)));
     const perTurn = [];
     while (calls.create < 100) {
       const before = calls.create;
-      env.frame();
-      env.tasks();
-      await env.settle();
+      page.paint();
+      await page.clock.settle();
       perTurn.push(calls.create - before);
       assert.ok(perTurn.length < 100, "the list stopped making progress");
     }
     assert.ok(perTurn.every(count => count <= KEYED_LIST_SLICE_MS), `a turn built ${Math.max(...perTurn)} rows`);
-    await finish(env, done);
+    await finish(page, done);
     assert.deepEqual(keysOf(container), ids(items(100)));
-    assert.deepEqual(env.pending(), QUIET);
+    assert.deepEqual(page.pending(), QUIET);
   });
 
   it("a build performs no layout read", async () => {
-    const env = renderEnv();
-    const { list } = fixture(env, { more: { page: 30 } });
+    const page = openPage();
+    const { list } = fixture(page, { more: { page: 30 } });
     const data = items(80);
-    await finish(env, list.set(data));
-    await finish(env, list.set(shuffle(data, seeded(7)).slice(10)));
-    await finish(env, list.append(items(20, "extra")));
-    assert.equal(env.counts.layoutReads, 0);
+    await finish(page, list.set(data));
+    await finish(page, list.set(createRandom(7).shuffle(data).slice(10)));
+    await finish(page, list.append(items(20, "extra")));
+    assert.equal(page.dom.counts.layoutReads, 0);
   });
 
   it("a hidden window still draws every row, through message turns instead of frames", async () => {
-    const env = renderEnv({ hidden: true });
-    const { list, container } = fixture(env);
+    const page = openPage({ hidden: true });
+    const { list, container } = fixture(page);
     const done = list.set(items(100));
-    assert.equal(env.pending().frames, 0);
-    await finish(env, done);
+    assert.equal(page.pending().frames, 0);
+    await finish(page, done);
     assert.deepEqual(keysOf(container), ids(items(100)));
-    assert.deepEqual(env.pending(), QUIET);
+    assert.deepEqual(page.pending(), QUIET);
   });
 
   it("a row that cannot be placed is reported and the list's promise still settles", async () => {
-    const env = renderEnv();
-    const container = env.element("div", { parent: env.doc.body });
-    const list = listFactory(env)(container, {
+    const page = openPage();
+    const container = page.doc.body.createDiv();
+    const list = listFactory(page)(container, {
       key: item => item.id,
       sig: item => item.label,
       firstPaint: 1,
-      create: item => (item.id === "item-2" ? env.doc.body : env.element("div", { className: "row" })),
+      create: item => (item.id === "item-2" ? page.doc.body : page.win.createDiv("row")),
     });
-    await finish(env, list.set(items(4)));
-    assert.match(String(env.errors[0]?.message), /HierarchyRequestError/);
-    assert.deepEqual(env.pending(), QUIET);
+    await finish(page, list.set(items(4)));
+    assert.equal(page.errors.length, 1);
+    assert.match(page.errors[0], /contains the parent/);
+    assert.deepEqual(page.pending(), QUIET);
   });
 
   it("a superseded set() builds nothing more", async () => {
-    const env = renderEnv();
-    const { list, calls, container } = fixture(env);
+    const page = openPage();
+    const { list, calls, container } = fixture(page);
     const first = list.set(items(100, "old"));
     assert.equal(calls.create, KEYED_LIST_FIRST_PAINT_ROWS);
     const second = list.set(items(5, "new"));
-    await finish(env, first, second);
+    await finish(page, first, second);
     assert.equal(calls.created.filter(id => id.startsWith("old-")).length, KEYED_LIST_FIRST_PAINT_ROWS);
     assert.deepEqual(keysOf(container), ids(items(5, "new")));
-    assert.deepEqual(env.pending(), QUIET);
+    assert.deepEqual(page.pending(), QUIET);
   });
 
   it("a reorder of n rows moves at most n minus the longest increasing run", async () => {
-    const random = seeded(42);
+    const random = createRandom(42);
     const base = items(40);
     const permutations = [
       [...base].reverse(),
       [base[39], ...base.slice(0, 39)],
       [...base.slice(1), base[0]],
       [base[1], base[0], ...base.slice(2)],
-      ...Array.from({ length: 25 }, () => shuffle(base, random)),
+      ...Array.from({ length: 25 }, () => random.shuffle(base)),
     ];
     for (const permutation of permutations) {
-      const env = renderEnv();
-      const { list, reset, container } = fixture(env, { firstPaint: 100 });
-      await finish(env, list.set(base));
+      const page = openPage();
+      const { list, counts, reset, container } = fixture(page, { firstPaint: 100 });
+      await finish(page, list.set(base));
       reset();
-      await finish(env, list.set(permutation));
+      await finish(page, list.set(permutation));
       const oldIndex = new Map(base.map((item, index) => [item.id, index]));
       const bound = base.length - increasingRunLength(permutation.map(item => oldIndex.get(item.id)));
-      assert.ok(env.counts.moved <= bound, `moved ${env.counts.moved} rows, bound ${bound}`);
-      assert.equal(env.counts.created, 0);
-      assert.equal(env.counts.removed, 0);
-      assert.equal(env.counts.inserted, 0);
+      assert.ok(counts.inserted <= bound, `moved ${counts.inserted} rows, bound ${bound}`);
+      assert.deepEqual([counts.created, counts.removed], [0, counts.inserted]);
       assert.deepEqual(keysOf(container), ids(permutation));
     }
   });
@@ -221,20 +204,20 @@ describe("keyedList budgets", () => {
       [[base[1], base[0], ...base.slice(2)], 1],
     ];
     for (const [permutation, moves] of cases) {
-      const env = renderEnv();
-      const { list, reset } = fixture(env, { firstPaint: 100 });
-      await finish(env, list.set(base));
+      const page = openPage();
+      const { list, counts, reset } = fixture(page, { firstPaint: 100 });
+      await finish(page, list.set(base));
       reset();
-      await finish(env, list.set(permutation));
-      assert.equal(env.counts.moved, moves);
+      await finish(page, list.set(permutation));
+      assert.deepEqual([counts.inserted, counts.removed], [moves, moves]);
     }
   });
 
   it("set() with a per-call firstPaint lets the lists of one view share one budget", () => {
-    const env = renderEnv();
-    const view = env.element("div", { parent: env.doc.body });
-    const first = fixture(env, { parent: view });
-    const second = fixture(env, { parent: view });
+    const page = openPage();
+    const view = page.doc.body.createDiv();
+    const first = fixture(page, { parent: view });
+    const second = fixture(page, { parent: view });
     first.list.set(items(20, "a"), { firstPaint: 15 });
     second.list.set(items(20, "b"), { firstPaint: KEYED_LIST_FIRST_PAINT_ROWS - 15 });
     assert.equal(first.calls.create + second.calls.create, KEYED_LIST_FIRST_PAINT_ROWS);
@@ -243,73 +226,72 @@ describe("keyedList budgets", () => {
 
 describe("keyedList diff", () => {
   it("rows end in the order of the items whatever happened in between", async () => {
-    const random = seeded(2026);
-    const env = renderEnv();
-    const { list, container } = fixture(env, { firstPaint: 5, keep: 8 });
+    const random = createRandom(defaultSeed(2026));
+    const page = openPage();
+    const { list, container } = fixture(page, { firstPaint: 5, keep: 8 });
     let model = [];
     let serial = 0;
     const fresh = () => ({ id: `n-${serial}`, label: `n ${serial++}` });
-    for (let round = 0; round < 250; round += 1) {
-      const choice = random();
-      if (choice < 0.55) {
-        const kept = model.filter(() => random() < 0.8).map(item => (random() < 0.15 ? { ...item, label: `${item.label}*` } : item));
-        const added = Array.from({ length: Math.floor(random() * 6) }, fresh);
-        model = shuffle([...kept, ...added], random).slice(0, 30);
-        if (random() < 0.3) model = model.reverse();
+    const change = () => {
+      if (random.bool(0.55)) {
+        const kept = model.filter(() => random.bool(0.8)).map(item => (random.bool(0.15) ? { ...item, label: `${item.label}*` } : item));
+        const added = Array.from({ length: random.int(0, 5) }, fresh);
+        model = random.shuffle([...kept, ...added]).slice(0, 30);
+        if (random.bool(0.3)) model = model.reverse();
         list.set(model);
       } else {
-        const chunk = Array.from({ length: 1 + Math.floor(random() * 6) }, fresh);
+        const chunk = Array.from({ length: random.int(1, 6) }, fresh);
         model = [...model, ...chunk];
         list.append(chunk);
       }
-      const steps = Math.floor(random() * 4);
-      for (let step = 0; step < steps; step += 1) {
-        await env.settle();
-        if (random() < 0.5) env.frame();
-        else env.tasks();
+    };
+    for (let check = 1; check <= 60; check += 1) {
+      for (let round = random.int(1, 7); round > 0; round -= 1) {
+        change();
+        for (let step = random.int(0, 3); step > 0; step -= 1) {
+          await page.clock.settle();
+          if (random.bool()) page.clock.frameSync();
+          else page.clock.advanceSync(0);
+        }
       }
+      await page.clock.drain();
+      const place = `check ${check} with ORBIT_SEED=${random.seed}`;
+      assert.deepEqual(rowsOf(container).map(row => [row.dataset.key, row.textContent]), model.map(item => [item.id, item.label]), place);
+      assert.ok(model.every(item => list.nodeOf(item.id)?.dataset.key === item.id), place);
+      assert.equal(list.size, model.length, place);
     }
-    await env.drain();
-    assert.deepEqual(keysOf(container), ids(model));
-    for (const item of model) {
-      const node = list.nodeOf(item.id);
-      assert.equal(node?.dataset.key, item.id);
-      assert.equal(node.textContent, item.label);
-    }
-    assert.equal(list.size, model.length);
-    assert.equal(new Set(rowsOf(container)).size, rowsOf(container).length);
   });
 
   it("a changed sig updates its row in place and costs nothing for the others", async () => {
-    const env = renderEnv();
-    const { list, calls, reset } = fixture(env);
+    const page = openPage();
+    const { list, calls, counts, reset } = fixture(page);
     const data = items(30);
-    await finish(env, list.set(data));
+    await finish(page, list.set(data));
     const before = list.nodeOf("item-7");
     reset();
     const changed = data.map(item => (item.id === "item-7" ? { ...item, label: "renamed" } : item));
-    await finish(env, list.set(changed));
+    await finish(page, list.set(changed));
     assert.deepEqual(calls.updated, ["item-7"]);
     assert.equal(calls.create, 0);
     assert.ok(list.nodeOf("item-7") === before);
     assert.equal(before.textContent, "renamed");
-    assert.equal(env.counts.created, 0);
+    assert.equal(counts.created, 0);
   });
 
   it("update may return a new element, which takes the old row's place", async () => {
-    const env = renderEnv();
-    const container = env.element("div", { parent: env.doc.body });
+    const page = openPage();
+    const container = page.doc.body.createDiv();
     const discarded = [];
-    const list = listFactory(env)(container, {
+    const list = listFactory(page)(container, {
       key: item => item.id,
       sig: item => item.label,
-      create: item => env.element("div", { className: "row", attributes: { title: item.label } }),
-      update: (node, item) => env.element("div", { className: "row", attributes: { title: item.label } }),
+      create: item => page.win.createDiv({ cls: "row", title: item.label }),
+      update: (node, item) => page.win.createDiv({ cls: "row", title: item.label }),
       discard: (node, key) => discarded.push(key),
     });
-    await finish(env, list.set(items(3)));
+    await finish(page, list.set(items(3)));
     const old = list.nodeOf("item-1");
-    await finish(env, list.set([items(3)[0], { id: "item-1", label: "new" }, items(3)[2]]));
+    await finish(page, list.set([items(3)[0], { id: "item-1", label: "new" }, items(3)[2]]));
     const fresh = list.nodeOf("item-1");
     assert.ok(fresh !== old);
     assert.equal(fresh.getAttribute("title"), "new");
@@ -319,129 +301,138 @@ describe("keyedList diff", () => {
   });
 
   it("each row carries its key as data-key, duplicates keep the first item and size counts the items", async () => {
-    const env = renderEnv();
-    const { list, container } = fixture(env);
+    const page = openPage();
+    const { list, container } = fixture(page);
     const data = [...items(4), { id: "item-1", label: "duplicate" }];
-    await finish(env, list.set(data));
+    await finish(page, list.set(data));
     assert.deepEqual(keysOf(container), ["item-0", "item-1", "item-2", "item-3"]);
     assert.equal(list.nodeOf("item-1").textContent, "item 1");
     assert.equal(list.size, 4);
     assert.ok(list.nodeOf("missing") === null);
-    await finish(env, list.set([]));
+    await finish(page, list.set([]));
     assert.equal(list.size, 0);
     assert.deepEqual(keysOf(container), []);
   });
 
   it("create and update receive the key, the index and the call's context", async () => {
-    const env = renderEnv();
-    const { list } = fixture(env);
+    const page = openPage();
+    const { list } = fixture(page);
     const context = { snapshot: "s1" };
-    await finish(env, list.set(items(3), { context }));
+    await finish(page, list.set(items(3), { context }));
     assert.deepEqual(list.nodeOf("item-2").context, { key: "item-2", index: 2, context });
   });
 
   it("a create that throws is reported, the other rows still draw and the next set() tries again", async () => {
-    const env = renderEnv();
-    const { list, calls, container } = fixture(env, { failOn: "item-2" });
-    await finish(env, list.set(items(6)));
+    const page = openPage();
+    const { list, calls, container } = fixture(page, { failOn: "item-2" });
+    await finish(page, list.set(items(6)));
     assert.deepEqual(keysOf(container), ["item-0", "item-1", "item-3", "item-4", "item-5"]);
-    assert.equal(env.errors.length, 1);
-    assert.match(env.errors[0].message, /cannot build item-2/);
-    await finish(env, list.set(items(6)));
+    assert.deepEqual(page.errors, ["cannot build item-2"]);
+    await finish(page, list.set(items(6)));
     assert.equal(calls.created.filter(id => id === "item-2").length, 2);
   });
 });
 
 describe("keyedList streaming and cache", () => {
   it("append adds rows at the end without touching the drawn rows and skips keys it holds", async () => {
-    const env = renderEnv();
-    const { list, calls, reset, container } = fixture(env);
-    await finish(env, list.set(items(5)));
+    const page = openPage();
+    const { list, calls, counts, reset, container } = fixture(page);
+    await finish(page, list.set(items(5)));
     reset();
-    await finish(env, list.append([...items(3, "more"), { id: "item-0", label: "again" }]));
+    await finish(page, list.append([...items(3, "more"), { id: "item-0", label: "again" }]));
     assert.deepEqual(keysOf(container), [...ids(items(5)), ...ids(items(3, "more"))]);
     assert.equal(calls.update, 0);
-    assert.equal(env.counts.moved, 0);
+    assert.equal(counts.removed, 0);
     assert.equal(calls.create, 3);
     assert.equal(list.nodeOf("item-0").textContent, "item 0");
   });
 
   it("the first firstPaint rows of a stream draw synchronously, whichever call brings them", async () => {
-    const env = renderEnv();
-    const { list, calls, container } = fixture(env, { firstPaint: 4 });
-    await finish(env, list.set([]));
+    const page = openPage();
+    const { list, calls, container } = fixture(page, { firstPaint: 4 });
+    await finish(page, list.set([]));
     list.append(items(3, "a"));
     assert.equal(calls.create, 3);
     const rest = list.append(items(3, "b"));
     assert.equal(calls.create, 4);
-    await finish(env, rest);
+    await finish(page, rest);
     assert.deepEqual(keysOf(container), [...ids(items(3, "a")), ...ids(items(3, "b"))]);
   });
 
   it("a stream chunk that arrives while rows are still pending queues behind them", async () => {
     for (const paint of [2, 0]) {
-      const env = renderEnv();
-      const { list, container } = fixture(env, { firstPaint: 2 });
+      const page = openPage();
+      const { list, container } = fixture(page, { firstPaint: 2 });
       const first = list.set(items(10, "a"), { firstPaint: paint });
       const second = list.append(items(4, "b"));
-      await finish(env, first, second);
+      await finish(page, first, second);
       assert.deepEqual(keysOf(container), [...ids(items(10, "a")), ...ids(items(4, "b"))]);
     }
   });
 
   it("a row that leaves is kept detached and comes back without a build while its sig is unchanged", async () => {
-    const env = renderEnv();
-    const { list, calls, reset, container } = fixture(env);
+    const page = openPage();
+    const { list, calls, reset, container } = fixture(page);
     const data = items(10);
-    await finish(env, list.set(data));
-    await finish(env, list.set(data.slice(0, 5)));
+    await finish(page, list.set(data));
+    await finish(page, list.set(data.slice(0, 5)));
     reset();
-    await finish(env, list.set(data));
+    await finish(page, list.set(data));
     assert.equal(calls.create, 0);
     assert.equal(calls.update, 0);
     assert.deepEqual(keysOf(container), ids(data));
-    await finish(env, list.set(data.slice(0, 5)));
+    await finish(page, list.set(data.slice(0, 5)));
     reset();
-    await finish(env, list.set(data.map(item => (item.id === "item-8" ? { ...item, label: "changed" } : item))));
+    await finish(page, list.set(data.map(item => (item.id === "item-8" ? { ...item, label: "changed" } : item))));
     assert.equal(calls.create, 0);
     assert.deepEqual(calls.updated, ["item-8"]);
+    await finish(page, list.set(data.slice(0, 5)));
+    reset();
+    await finish(page, list.append([{ id: "item-8", label: "changed again" }]));
+    assert.equal(calls.create, 0);
+    assert.equal(list.nodeOf("item-8").textContent, "changed again");
   });
 
   it("the cache keeps at most keep rows and discards the oldest", async () => {
-    const env = renderEnv();
-    const { list, calls, reset } = fixture(env, { keep: 3 });
+    const page = openPage();
+    const { list, calls, reset } = fixture(page, { keep: 3 });
     const data = items(10);
-    await finish(env, list.set(data));
+    await finish(page, list.set(data));
     reset();
-    await finish(env, list.set([]));
+    await finish(page, list.set([]));
     assert.deepEqual(calls.discarded, ids(data.slice(0, 7)));
     reset();
-    await finish(env, list.set(data));
+    await finish(page, list.set(data));
     assert.deepEqual(calls.created, ids(data.slice(0, 7)));
   });
 
   it("an aborted signal stops the pending slices and leaves no listener on it", async () => {
-    const env = renderEnv();
-    const { list, calls } = fixture(env);
+    const page = openPage();
+    const { list, calls } = fixture(page);
     const controller = new AbortController();
     const done = list.set(items(100), { signal: controller.signal });
     assert.equal(getEventListeners(controller.signal, "abort").length, 1);
     controller.abort();
-    await finish(env, done);
+    await finish(page, done);
     assert.equal(calls.create, KEYED_LIST_FIRST_PAINT_ROWS);
     assert.equal(getEventListeners(controller.signal, "abort").length, 0);
-    assert.deepEqual(env.pending(), QUIET);
+    assert.deepEqual(page.pending(), QUIET);
     const ignored = list.set(items(3, "late"), { signal: controller.signal });
-    await finish(env, ignored);
+    await finish(page, ignored);
     assert.equal(calls.created.some(id => id.startsWith("late-")), false);
+    const kept = new AbortController();
+    await finish(page, list.set(items(100, "whole"), { signal: kept.signal }));
+    assert.equal(calls.created.filter(id => id.startsWith("whole-")).length, 100);
+    assert.equal(getEventListeners(kept.signal, "abort").length, 0);
   });
 });
 
 describe("keyedList windows, anchors, focus and disposal", () => {
   it("with more, one page is drawn and the sentinel draws the next page", async () => {
-    const env = renderEnv();
-    const { list, container } = fixture(env, { more: { page: 10 }, language: "zh-CN" });
-    await finish(env, list.set(items(35)));
+    const page = openPage();
+    scrollingList(page);
+    const { list, container } = fixture(page, { more: { page: 10 }, language: "zh-CN" });
+    await finish(page, list.set(items(35)));
     const end = container.querySelector(".orbit-ui-sentinel");
     const button = end.querySelector(".orbit-ui-sentinel-more");
     assert.equal(rowsOf(container).length, 10);
@@ -450,102 +441,101 @@ describe("keyedList windows, anchors, focus and disposal", () => {
     assert.equal(button.textContent, "再显示 25 条");
     assert.equal(list.size, 35);
     assert.ok(list.nodeOf("item-20") === null);
-    env.intersect(end, true);
-    end.intersecting = false;
-    await env.drain();
+    page.dom.scroll(container, 200);
+    await page.clock.drain();
     assert.deepEqual(keysOf(container), ids(items(20)));
     assert.equal(button.textContent, "再显示 15 条");
-    button.dispatchEvent(env.event("click", { bubbles: true }));
-    await env.drain();
-    button.dispatchEvent(env.event("click", { bubbles: true }));
-    await env.drain();
+    button.click();
+    await page.clock.drain();
+    button.click();
+    await page.clock.drain();
     assert.deepEqual(keysOf(container), ids(items(35)));
     assert.equal(end.hidden, true);
-    await finish(env, list.set(items(35)));
+    await finish(page, list.set(items(35)));
     assert.equal(rowsOf(container).length, 35);
     assert.ok(container.lastElementChild === end, "the same sentinel stays last");
   });
 
   it("a sentinel that stays in view loads page after page, re-armed only once each page is drawn", async () => {
-    const env = renderEnv();
-    const { list, container } = fixture(env, { more: { page: 10 } });
+    const page = openPage();
+    const { list, container } = fixture(page, { more: { page: 10 } });
     const end = container.querySelector(".orbit-ui-sentinel");
-    end.intersecting = true;
-    await finish(env, list.set(items(35)));
+    await finish(page, list.set(items(35)));
     assert.deepEqual(keysOf(container), ids(items(35)));
     assert.equal(end.hidden, true);
   });
 
   it("with more, the end marker watches for the view only once the page's rows are drawn, so a page drawn in slices loads no second page", async () => {
-    const env = renderEnv();
-    const { list, container } = fixture(env, { more: { page: 30 }, firstPaint: 10 });
+    const page = openPage();
+    tallRows(page);
+    const { list, container } = fixture(page, { more: { page: 30 }, firstPaint: 10 });
     const end = container.querySelector(".orbit-ui-sentinel");
-    Object.defineProperty(end, "intersecting", { configurable: true, get: () => rowsOf(container).length < 30 });
-    await finish(env, list.set(items(500)));
-    await env.drain();
+    await finish(page, list.set(items(500)));
+    await page.clock.drain();
     assert.equal(rowsOf(container).length, 30);
     assert.equal(end.hidden, false);
   });
 
   it("with more, rows appended while a page is still drawn re-arm the end marker only once they are drawn", async () => {
-    const env = renderEnv();
-    const { list, container } = fixture(env, { more: { page: 30 }, firstPaint: 10 });
-    const end = container.querySelector(".orbit-ui-sentinel");
-    Object.defineProperty(end, "intersecting", { configurable: true, get: () => rowsOf(container).length < 30 });
+    const page = openPage();
+    tallRows(page);
+    const { list, container } = fixture(page, { more: { page: 30 }, firstPaint: 10 });
     const first = list.append(items(20));
     const second = list.append(items(480).slice(20));
-    await finish(env, first, second);
-    await env.drain();
+    await finish(page, first, second);
+    await page.clock.drain();
     assert.equal(rowsOf(container).length, 30);
   });
 
   it("Show more pressed while the first page is still drawn in slices keeps every row, in order", async () => {
-    const env = renderEnv();
-    const { list, container } = fixture(env, { more: { page: 30 }, firstPaint: 4, costMs: 5 });
+    const page = openPage();
+    tallRows(page);
+    const { list, container } = fixture(page, { more: { page: 30 }, firstPaint: 4, costMs: 5 });
     const data = items(90), first = list.set(data);
-    while (rowsOf(container).length < 12) { env.frame(); env.task(); await env.settle(); }
-    pressMore(env, container);
-    await finish(env, first);
-    await env.drain();
+    while (rowsOf(container).length < 12) { page.paint(); await page.clock.settle(); }
+    pressMore(container);
+    await finish(page, first);
+    await page.clock.drain();
     assert.deepEqual(keysOf(container), ids(data).slice(0, 60));
-    assert.deepEqual(env.pending(), QUIET);
+    assert.deepEqual(page.pending(), QUIET);
   });
 
   it("Show more pressed while a refresh is drawn leaves no row in its old state", async () => {
-    const env = renderEnv();
-    const { list, calls, container } = fixture(env, { more: { page: 30 } });
-    const data = items(400), press = () => pressMore(env, container);
-    await finish(env, list.set(data));
-    for (let page = 0; page < 4; page += 1) { press(); await env.drain(); }
+    const page = openPage();
+    tallRows(page);
+    const { list, calls, container } = fixture(page, { more: { page: 30 } });
+    const data = items(400);
+    await finish(page, list.set(data));
+    for (let press = 0; press < 4; press += 1) { pressMore(container); await page.clock.drain(); }
     assert.equal(rowsOf(container).length, 150);
     const refresh = list.set(data.map(item => ({ ...item, label: `${item.label} changed` })));
-    env.frame();
-    env.task();
-    press();
-    await finish(env, refresh);
-    await env.drain();
+    page.paint();
+    pressMore(container);
+    await finish(page, refresh);
+    await page.clock.drain();
     assert.equal(calls.update, 150);
     assert.deepEqual(rowsOf(container).map(row => row.textContent), data.slice(0, 180).map(item => `${item.label} changed`));
   });
 
   it("the promise of a set() resolves only when all rows of its pass are drawn, also those that Show more added", async () => {
-    const env = renderEnv();
-    const { list, container } = fixture(env, { more: { page: 30 }, firstPaint: 4, costMs: 5 });
+    const page = openPage();
+    tallRows(page);
+    const { list, container } = fixture(page, { more: { page: 30 }, firstPaint: 4, costMs: 5 });
     let drawnAt = null;
     const first = list.set(items(90)).then(() => { drawnAt = rowsOf(container).length; });
-    env.frame();
-    env.task();
-    pressMore(env, container);
-    await finish(env, first);
+    page.paint();
+    pressMore(container);
+    await finish(page, first);
     assert.equal(drawnAt, 60);
   });
 
   it("reveal(key) widens the window to a row beyond it and resolves with the row", async () => {
-    const env = renderEnv();
-    const { list, container } = fixture(env, { more: { page: 10 }, language: "en" });
-    await finish(env, list.set(items(50)));
+    const page = openPage();
+    scrollingList(page);
+    const { list, container } = fixture(page, { more: { page: 10 }, language: "en" });
+    await finish(page, list.set(items(50)));
     const revealed = list.reveal("item-27");
-    await env.drain();
+    await page.clock.drain();
     assert.ok((await revealed) === list.nodeOf("item-27"), "reveal resolves to the row it drew");
     assert.deepEqual(keysOf(container), ids(items(28)));
     assert.equal(container.querySelector(".orbit-ui-sentinel-more").textContent, "Show 22 more");
@@ -554,23 +544,23 @@ describe("keyedList windows, anchors, focus and disposal", () => {
   });
 
   it("reveal(key) waits for a row that is still being built", async () => {
-    const env = renderEnv();
-    const { list } = fixture(env);
+    const page = openPage();
+    const { list } = fixture(page);
     list.set(items(100));
     const revealed = list.reveal("item-90");
     assert.ok(list.nodeOf("item-90") === null);
-    await env.drain();
+    await page.clock.drain();
     assert.equal((await revealed)?.dataset.key, "item-90");
   });
 
   it("rows are inserted before the anchor and never before what precedes the list", async () => {
-    const env = renderEnv();
-    const container = env.element("div", { parent: env.doc.body });
-    const header = env.element("header", { parent: container });
-    const footer = env.element("footer", { parent: container });
-    const { list } = fixture(env, { container, anchor: footer });
-    await finish(env, list.set(items(5)));
-    await finish(env, list.set([...items(5)].reverse()));
+    const page = openPage();
+    const container = page.doc.body.createDiv();
+    const header = container.createEl("header");
+    const footer = container.createEl("footer");
+    const { list } = fixture(page, { container, anchor: footer });
+    await finish(page, list.set(items(5)));
+    await finish(page, list.set([...items(5)].reverse()));
     assert.ok(container.firstElementChild === header);
     assert.ok(container.lastElementChild === footer);
     assert.deepEqual(keysOf(container), ids([...items(5)].reverse()));
@@ -578,25 +568,26 @@ describe("keyedList windows, anchors, focus and disposal", () => {
 
   it("a moved row keeps focus, by moveBefore where the host has it and by refocusing where not", async () => {
     for (const moveBefore of [false, true]) {
-      const env = renderEnv({ moveBefore });
-      const { list } = fixture(env);
+      const page = openPage();
+      if (!moveBefore) page.win.Element.prototype.moveBefore = undefined;
+      const { list, counts, reset } = fixture(page);
       const data = items(8);
-      await finish(env, list.set(data));
+      await finish(page, list.set(data));
       const row = list.nodeOf("item-2");
       row.focus();
-      env.resetCounts();
+      reset();
       list.set([...data].reverse());
-      assert.ok(env.doc.activeElement === row);
-      assert.equal(env.counts.focusCalls, moveBefore ? 0 : 1);
+      assert.ok(page.doc.activeElement === row);
+      assert.equal(counts.focusCalls, moveBefore ? 0 : 1);
     }
   });
 
   it("a leaving row stays for its exit hook, out of the list and out of reach, and goes at done()", async () => {
-    const env = renderEnv();
+    const page = openPage();
     const exits = [];
-    const { list, calls, container } = fixture(env, { exit: (node, done) => exits.push({ node, done }) });
+    const { list, calls, container } = fixture(page, { exit: (node, done) => exits.push({ node, done }) });
     const data = items(5);
-    await finish(env, list.set(data));
+    await finish(page, list.set(data));
     const row = list.nodeOf("item-2");
     list.set(data.filter(item => item.id !== "item-2"));
     assert.equal(exits.length, 1);
@@ -614,31 +605,31 @@ describe("keyedList windows, anchors, focus and disposal", () => {
     assert.deepEqual(keysOf(container), ids(data.filter(item => item.id !== "item-2")));
     exits[0].done();
     assert.deepEqual(calls.discarded, ["item-2"]);
-    assert.deepEqual(env.pending(), QUIET);
+    assert.deepEqual(page.pending(), QUIET);
   });
 
   it("a leaving row goes after KEYED_LIST_EXIT_MS, the fast motion token, when its exit never calls done()", async () => {
-    const env = renderEnv();
-    const { list, calls, container } = fixture(env, { exit: () => {} });
+    const page = openPage();
+    const { list, calls, container } = fixture(page, { exit: () => {} });
     const data = items(3);
-    await finish(env, list.set(data));
+    await finish(page, list.set(data));
     const row = list.nodeOf("item-1");
     list.set([data[0], data[2]]);
-    env.advance(KEYED_LIST_EXIT_MS - 1);
+    page.clock.advanceSync(KEYED_LIST_EXIT_MS - 1);
     assert.ok(row.parentNode === container);
-    env.advance(1);
+    page.clock.advanceSync(1);
     assert.ok(row.parentNode === null);
     assert.deepEqual(calls.discarded, ["item-1"]);
     assert.equal(KEYED_LIST_EXIT_MS, 100);
-    assert.deepEqual(env.pending(), QUIET);
+    assert.deepEqual(page.pending(), QUIET);
   });
 
   it("a key that comes back while its row leaves gets a fresh row, and the leaving one goes at once", async () => {
-    const env = renderEnv();
+    const page = openPage();
     const exits = [];
-    const { list, calls, container } = fixture(env, { exit: (node, done) => exits.push(done) });
+    const { list, calls, container } = fixture(page, { exit: (node, done) => exits.push(done) });
     const data = items(3);
-    await finish(env, list.set(data));
+    await finish(page, list.set(data));
     const old = list.nodeOf("item-1");
     list.set([data[0], data[2]]);
     list.set(data);
@@ -654,15 +645,15 @@ describe("keyedList windows, anchors, focus and disposal", () => {
     assert.equal(exits.length, 2);
     assert.deepEqual(keysOf(container), ["item-0", "item-2", "item-1"]);
     assert.deepEqual(calls.discarded, ["item-1", "item-1"]);
-    assert.deepEqual(env.pending(), QUIET);
+    assert.deepEqual(page.pending(), QUIET);
   });
 
   it("a row that holds the focus leaves at once, without an exit, so the focus can move on", async () => {
-    const env = renderEnv();
+    const page = openPage();
     const exits = [];
-    const { list } = fixture(env, { exit: (node, done) => exits.push(done) });
+    const { list } = fixture(page, { exit: (node, done) => exits.push(done) });
     const data = items(3);
-    await finish(env, list.set(data));
+    await finish(page, list.set(data));
     const focused = list.nodeOf("item-1");
     focused.focus();
     list.set([data[0], data[2]]);
@@ -671,23 +662,23 @@ describe("keyedList windows, anchors, focus and disposal", () => {
   });
 
   it("an exit hook that throws is reported and its row goes at once", async () => {
-    const env = renderEnv();
-    const { list, calls } = fixture(env, { exit: () => { throw new Error("exit broke"); } });
+    const page = openPage();
+    const { list, calls } = fixture(page, { exit: () => { throw new Error("exit broke"); } });
     const data = items(2);
-    await finish(env, list.set(data));
+    await finish(page, list.set(data));
     const row = list.nodeOf("item-0");
     list.set([data[1]]);
     assert.ok(row.parentNode === null);
     assert.deepEqual(calls.discarded, ["item-0"]);
-    assert.deepEqual(env.errors.map(error => error.message), ["exit broke"]);
-    assert.deepEqual(env.pending(), QUIET);
+    assert.deepEqual(page.errors, ["exit broke"]);
+    assert.deepEqual(page.pending(), QUIET);
   });
 
   it("dispose takes leaving rows away at once and leaves no exit timer", async () => {
-    const env = renderEnv();
+    const page = openPage();
     const exits = [];
-    const { list, calls, container } = fixture(env, { exit: (node, done) => exits.push(done) });
-    await finish(env, list.set(items(3)));
+    const { list, calls, container } = fixture(page, { exit: (node, done) => exits.push(done) });
+    await finish(page, list.set(items(3)));
     list.set([]);
     assert.equal(container.children.length, 3);
     list.dispose();
@@ -695,86 +686,77 @@ describe("keyedList windows, anchors, focus and disposal", () => {
     assert.equal(calls.discarded.length, 3);
     for (const done of exits) done();
     assert.equal(calls.discarded.length, 3);
-    assert.deepEqual(env.pending(), QUIET);
+    assert.deepEqual(page.pending(), QUIET);
   });
 
   it("the kit's exit, fadeOutRow, animates only opacity and transform for KEYED_LIST_EXIT_MS, and leaves at once under reduced motion", async () => {
-    const env = renderEnv();
-    const animations = [];
-    const animate = function (keyframes, options) {
-      const animation = { keyframes, options, onfinish: null, oncancel: null };
-      animations.push(animation);
-      return animation;
-    };
-    const { list, container } = fixture(env, { exit: fadeOutRow });
+    const page = openPage();
+    const { list, container } = fixture(page, { exit: fadeOutRow });
     const data = items(3);
-    await finish(env, list.set(data));
+    await finish(page, list.set(data));
     const row = list.nodeOf("item-0");
-    row.animate = animate;
     list.set(data.slice(1));
-    assert.equal(animations.length, 1);
-    assert.deepEqual([...new Set(animations[0].keyframes.flatMap(frame => Object.keys(frame)))].sort(), ["opacity", "transform"]);
+    const [animation, ...others] = row.getAnimations();
+    assert.equal(others.length, 0);
+    assert.deepEqual([...new Set(animation.effect.getKeyframes().flatMap(frame => Object.keys(frame)))].sort(), ["opacity", "transform"]);
     assert.deepEqual(KEYED_LIST_EXIT_KEYFRAMES.map(frame => Object.keys(frame).sort()), [["opacity", "transform"], ["opacity", "transform"]]);
-    assert.equal(animations[0].options.duration, KEYED_LIST_EXIT_MS);
+    assert.equal(animation.effect.getTiming().duration, KEYED_LIST_EXIT_MS);
     assert.ok(row.parentNode === container);
-    animations[0].onfinish();
+    animation.finish();
     assert.ok(row.parentNode === null);
-    env.win.matchMedia = query => ({ matches: query === "(prefers-reduced-motion: reduce)" });
+    page.dom.setMedia({ reducedMotion: true });
     const still = list.nodeOf("item-1");
-    still.animate = animate;
     list.set(data.slice(2));
-    assert.equal(animations.length, 1);
+    assert.deepEqual(still.getAnimations(), []);
     assert.ok(still.parentNode === null);
+    page.dom.setMedia({ reducedMotion: false });
     const plain = list.nodeOf("item-2");
-    delete env.win.matchMedia;
+    plain.animate = undefined;
     list.set([]);
     assert.ok(plain.parentNode === null);
-    assert.deepEqual(env.pending(), QUIET);
+    assert.deepEqual(page.pending(), QUIET);
   });
 
   it("dispose removes the rows and the sentinel, stops pending slices and leaves nothing behind", async () => {
-    const env = renderEnv();
-    const { list, calls, container } = fixture(env, { more: { page: 60 } });
-    await finish(env, list.set(items(10)));
-    await finish(env, list.set(items(10, "gone")));
+    const page = openPage();
+    const { list, calls, container } = fixture(page, { more: { page: 60 } });
+    await finish(page, list.set(items(10)));
+    await finish(page, list.set(items(10, "gone")));
     const pending = list.set(items(100));
     const built = calls.create;
     calls.discarded = [];
     list.dispose();
-    await finish(env, pending);
+    await finish(page, pending);
     assert.equal(calls.create, built);
     assert.equal(container.childNodes.length, 0);
     assert.equal(calls.discarded.length, KEYED_LIST_FIRST_PAINT_ROWS + 20);
-    assert.equal(env.observers(), 0);
-    assert.equal(env.listeners({ connected: true }), 0);
-    assert.deepEqual(env.pending(), QUIET);
-    await finish(env, list.set(items(3)), list.append(items(3, "x")));
+    assert.equal(page.dom.observers().length, 0);
+    assert.deepEqual(page.dom.listeners().filter(entry => entry.element).map(entry => entry.type), []);
+    assert.deepEqual(page.pending(), QUIET);
+    await finish(page, list.set(items(3)), list.append(items(3, "x")));
     assert.equal(container.childNodes.length, 0);
     assert.equal(list.size, 0);
   });
 });
 
-function motionFixture(env, { followers = () => [] } = {}) {
-  const container = env.element("div", { className: "list", parent: env.doc.body });
+function watchAnimations(element, animations) {
+  const { animate } = element;
+  element.animate = (keyframes, options) => {
+    const animation = animate.call(element, keyframes, options);
+    animations.push({ row: element, keyframes, options, finish: () => animation.finish(), get cancelled() { return animation.playState === "idle"; } });
+    return animation;
+  };
+  return element;
+}
+
+function motionFixture(page, { followers = () => [] } = {}) {
+  page.dom.css(".row", { height: "40px" });
+  const container = page.doc.body.createDiv("list");
   const animations = [];
-  const list = listFactory(env)(container, {
+  const list = listFactory(page)(container, {
     key: item => item.id,
     sig: item => `${item.id}|${item.label}`,
-    create: item => {
-      const row = env.doc.createElement("div");
-      row.className = "row";
-      row.tabIndex = -1;
-      row.layoutHeight = 40;
-      row.textContent = item.label;
-      row.animate = (keyframes, options) => {
-        const animation = { row, keyframes, options, cancelled: false, onfinish: null, oncancel: null };
-        animation.cancel = () => { animation.cancelled = true; animation.oncancel?.(); };
-        animation.finish = () => animation.onfinish?.();
-        animations.push(animation);
-        return animation;
-      };
-      return row;
-    },
+    create: item => watchAnimations(page.win.createDiv({ cls: "row", text: item.label, attr: { tabindex: "-1" } }), animations),
     motion: { followers },
   });
   const of = (key, kind) => animations.filter(animation => animation.row.dataset.key === key && (!kind || kindOf(animation) === kind));
@@ -784,7 +766,7 @@ const kindOf = animation => (animation.keyframes[0].transform?.startsWith("trans
 
 describe("keyedList motion", () => {
   it("motion follows the kit's tokens: every phase lasts --orbit-ui-fast, with the kit's easing and exit easing", () => {
-    const tokens = readFileSync(new URL("../styles/tokens.css", import.meta.url), "utf8");
+    const tokens = source("orbit-core/styles/tokens.css");
     const token = name => new RegExp(`${name}:\\s*([^;]+);`).exec(tokens)?.[1].trim();
     assert.equal(`${KEYED_LIST_MOTION.leaveMs}ms`, token("--orbit-ui-fast"));
     assert.equal(KEYED_LIST_MOTION.glideMs, KEYED_LIST_MOTION.leaveMs);
@@ -794,20 +776,22 @@ describe("keyedList motion", () => {
   });
 
   it("a row that is put away slides sideways and fades in its place, and only after it has gone do the rows below glide up", async () => {
-    const env = renderEnv();
-    const { container, list, of } = motionFixture(env);
+    const page = openPage();
+    const { container, list, of } = motionFixture(page);
     const data = items(4);
-    await finish(env, list.set(data));
+    await finish(page, list.set(data));
     const row = list.nodeOf("item-1");
-    env.resetCounts();
+    resetCounts(page);
     list.set(data.filter(item => item.id !== "item-1"));
-    assert.equal(env.counts.layoutReads, 0, "starting the exit reads no layout");
+    assert.equal(page.dom.counts.layoutReads, 0, "starting the exit reads no layout");
     assert.ok(row.parentNode === container, "the row keeps its place while it fades");
     assert.deepEqual(of("item-1", "leave").map(animation => animation.keyframes), [[{ opacity: 1, transform: "translateX(0)" }, { opacity: 0, transform: `translateX(${KEYED_LIST_MOTION.slide}px)` }]]);
+    page.paint();
+    assert.ok(row.parentNode === container, "it stays until it has faded");
     assert.deepEqual(of("item-2"), [], "nothing below moves while it fades");
     of("item-1", "leave")[0].finish();
     assert.ok(row.parentNode === container, "it goes in the next frame, with the rows below");
-    env.frame();
+    page.clock.frameSync();
     assert.ok(row.parentNode === null);
     for (const key of ["item-2", "item-3"]) assert.deepEqual(of(key, "glide").map(animation => animation.keyframes), [[{ transform: "translateY(40px)" }, { transform: "translateY(0)" }]], key);
     assert.deepEqual(of("item-0"), [], "a row above does not move");
@@ -815,10 +799,10 @@ describe("keyedList motion", () => {
   });
 
   it("a new row waits until the rows below have glided down to open its gap, then slides in from the side while it fades in", async () => {
-    const env = renderEnv();
-    const { list, of } = motionFixture(env);
+    const page = openPage();
+    const { list, of } = motionFixture(page);
     const data = items(3);
-    await finish(env, list.set(data));
+    await finish(page, list.set(data));
     list.set([data[0], { id: "new", label: "new" }, data[1], data[2]]);
     await Promise.resolve();
     for (const key of ["item-1", "item-2"]) assert.deepEqual(of(key, "glide").map(animation => animation.keyframes[0]), [{ transform: "translateY(-40px)" }], key);
@@ -830,10 +814,10 @@ describe("keyedList motion", () => {
   });
 
   it("a row arriving at the end of a list moves nobody and slides in at once; the first drawing animates nothing", async () => {
-    const env = renderEnv();
-    const { list, animations, of } = motionFixture(env);
+    const page = openPage();
+    const { list, animations, of } = motionFixture(page);
     const data = items(2);
-    await finish(env, list.set(data));
+    await finish(page, list.set(data));
     assert.deepEqual(animations, []);
     list.set([...data, { id: "last", label: "last" }]);
     await Promise.resolve();
@@ -842,32 +826,32 @@ describe("keyedList motion", () => {
   });
 
   it("rows the list knew but had not drawn yet are no arrivals: drawing them later reads no layout and moves or slides in nothing", async () => {
-    const env = renderEnv();
-    const { list, animations } = motionFixture(env);
-    await finish(env, list.set(items(2)));
+    const page = openPage();
+    const { list, animations } = motionFixture(page);
+    await finish(page, list.set(items(2)));
     const data = items(KEYED_LIST_FIRST_PAINT_ROWS + 6);
     list.set(data);
     await Promise.resolve();
     assert.ok(list.nodeOf(data.at(-1).id) === null, "the rows past the first paint wait for a later slice");
     const seen = animations.length;
-    env.resetCounts();
+    resetCounts(page);
     list.set([...data]);
     await Promise.resolve();
     assert.ok(list.nodeOf(data.at(-1).id), "the next set() draws them");
-    assert.equal(env.counts.layoutReads, 0);
+    assert.equal(page.dom.counts.layoutReads, 0);
     assert.deepEqual(animations.slice(seen).map(kindOf), []);
   });
 
   it("rows put away in quick succession each fade, and the rows that remain glide once for the frame in which they went", async () => {
-    const env = renderEnv();
-    const { list, of } = motionFixture(env);
+    const page = openPage();
+    const { list, of } = motionFixture(page);
     const data = items(5);
-    await finish(env, list.set(data));
+    await finish(page, list.set(data));
     list.set(data.filter(item => item.id !== "item-1"));
     list.set(data.filter(item => !["item-1", "item-2"].includes(item.id)));
     of("item-1", "leave")[0].finish();
     of("item-2", "leave")[0].finish();
-    env.frame();
+    page.clock.frameSync();
     assert.deepEqual(of("item-3", "glide").map(animation => animation.keyframes[0]), [{ transform: "translateY(80px)" }]);
     assert.deepEqual(of("item-4", "glide").map(animation => animation.keyframes[0]), [{ transform: "translateY(80px)" }]);
   });
@@ -901,99 +885,97 @@ describe("keyedList motion", () => {
   });
 
   it("rows that glide farther glide longer, together: two rows put away close an 80 px gap more slowly than one", async () => {
-    const env = renderEnv();
-    const { list, of } = motionFixture(env);
+    const page = openPage();
+    const { list, of } = motionFixture(page);
     const data = items(5);
-    await finish(env, list.set(data));
+    await finish(page, list.set(data));
     list.set(data.filter(item => !["item-1", "item-2"].includes(item.id)));
     of("item-1", "leave")[0].finish();
     of("item-2", "leave")[0].finish();
-    env.frame();
+    page.clock.frameSync();
     const expected = glideTiming(80);
     for (const key of ["item-3", "item-4"]) assert.deepEqual([of(key, "glide")[0].options.duration, of(key, "glide")[0].options.easing], [expected.duration, expected.easing], key);
     assert.ok(expected.duration > KEYED_LIST_MOTION.glideMs);
   });
 
   it("thirty rows put away at once leave together and the rest glide in one batch", async () => {
-    const env = renderEnv();
-    const { container, list, of } = motionFixture(env);
+    const page = openPage();
+    const { container, list, of } = motionFixture(page);
     const data = items(40);
-    await finish(env, list.set(data));
+    await finish(page, list.set(data));
     list.set(data.slice(30));
     for (const item of data.slice(0, 30)) of(item.id, "leave")[0].finish();
-    env.frame();
-    assert.equal(container.children.filter(node => node.classList.contains("is-leaving")).length, 0);
+    page.clock.frameSync();
+    assert.equal(container.querySelectorAll(".is-leaving").length, 0);
     assert.deepEqual(of("item-30", "glide").map(animation => animation.keyframes[0]), [{ transform: "translateY(1200px)" }]);
     assert.equal(of("item-39", "glide").length, 1);
   });
 
   it("a glide that is still running when the next change comes starts again from where the row is", async () => {
-    const env = renderEnv();
-    const { list, of } = motionFixture(env);
+    const page = openPage();
+    const { list, of } = motionFixture(page);
     const data = items(4);
-    await finish(env, list.set(data));
+    await finish(page, list.set(data));
     list.set(data.filter(item => item.id !== "item-0"));
     of("item-0", "leave")[0].finish();
-    env.frame();
+    page.clock.frameSync();
     const first = of("item-3", "glide")[0];
     list.set(data.filter(item => !["item-0", "item-1"].includes(item.id)));
     of("item-1", "leave")[0].finish();
-    env.frame();
+    page.clock.frameSync();
     assert.equal(first.cancelled, true);
     assert.equal(of("item-3", "glide").length, 2);
   });
 
   it("a row that holds the focus hands it to the next row before it fades out", async () => {
-    const env = renderEnv();
-    const { list } = motionFixture(env);
+    const page = openPage();
+    const { list } = motionFixture(page);
     const data = items(3);
-    await finish(env, list.set(data));
+    await finish(page, list.set(data));
     list.nodeOf("item-1").focus();
     const next = list.nodeOf("item-2");
     list.set([data[0], data[2]]);
-    assert.ok(env.doc.activeElement === next);
+    assert.ok(page.doc.activeElement === next);
   });
 
   it("elements after the list glide with its rows, so the next section follows a row that went", async () => {
-    const env = renderEnv();
+    const page = openPage();
     let after = null;
-    const { list, of } = motionFixture(env, { followers: () => [after] });
-    after = env.element("div", { className: "next", parent: env.doc.body, height: 30 });
-    after.animate = (keyframes, options) => { after.glided = { keyframes, options }; return { cancel() {} }; };
+    const glides = [];
+    const { list, of } = motionFixture(page, { followers: () => [after] });
+    after = watchAnimations(page.doc.body.createDiv({ cls: "next", text: "Next" }), glides);
     const data = items(3);
-    await finish(env, list.set(data));
+    await finish(page, list.set(data));
     list.set([data[0], data[2]]);
     of("item-1", "leave")[0].finish();
-    env.frame();
-    assert.deepEqual(after.glided.keyframes[0], { transform: "translateY(40px)" });
+    page.clock.frameSync();
+    assert.deepEqual(glides.map(glide => glide.keyframes[0]), [{ transform: "translateY(40px)" }]);
   });
 
-  function sectionFixture(env, options = {}) {
-    const section = env.element("div", { className: "next", parent: env.doc.body, height: 30 });
-    const glides = [];
-    const made = motionFixture(env, { followers: () => [section] });
-    env.doc.body.appendChild(section);
-    section.animate = (keyframes, timing) => { glides.push({ keyframes, timing }); return { cancel() {} }; };
-    if (options.reduce) env.win.matchMedia = query => ({ matches: query.includes("reduce") });
-    const head = env.doc.createElement("div");
-    head.layoutHeight = 60;
+  function sectionFixture(page, options = {}) {
+    page.dom.css(".head", { height: "60px" });
+    page.dom.setMedia({ reducedMotion: Boolean(options.reduce) });
+    const glides = [], section = watchAnimations(page.win.createDiv({ cls: "next", text: "Next" }), glides);
+    const made = motionFixture(page, { followers: () => [section] });
+    page.doc.body.appendChild(section);
+    const head = page.win.createDiv("head");
     return { ...made, glides, open: () => { made.container.parentNode.insertBefore(head, made.container); } };
   }
 
   it("around(change) lets a section open for its first row: what follows glides once from where it was, and the row slides in after it", async () => {
-    const env = renderEnv();
-    const { list, open, glides, of } = sectionFixture(env);
-    await finish(env, list.set([]));
+    const page = openPage();
+    const { list, open, glides, of } = sectionFixture(page);
+    await finish(page, list.set([]));
     const result = list.around(() => { open(); return list.set(items(1)); });
     assert.deepEqual(glides, [], "the glide starts after the caller's change, in the same task");
     await Promise.resolve();
     assert.deepEqual(glides.map(glide => glide.keyframes[0]), [{ transform: "translateY(-100px)" }]);
-    assert.deepEqual(of("item-0", "enter").map(animation => [animation.options.delay, animation.options.fill]), [[glides[0].timing.duration, "backwards"]]);
-    await finish(env, result);
+    assert.deepEqual(of("item-0", "enter").map(animation => [animation.options.delay, animation.options.fill]), [[glides[0].options.duration, "backwards"]]);
+    await finish(page, result);
   });
 
   it("empty lists opening together wait for the same glide before their rows slide in", async () => {
-    const env = renderEnv(), first = sectionFixture(env), second = motionFixture(env);
+    const page = openPage(), first = sectionFixture(page), second = motionFixture(page);
     first.list.around(() => {
       first.open();
       first.list.set(items(1));
@@ -1002,34 +984,34 @@ describe("keyedList motion", () => {
     await Promise.resolve();
     assert.equal(first.glides.length, 1);
     for (const part of [first, second]) {
-      assert.deepEqual(part.of("item-0", "enter").map(a => a.options.delay), [first.glides[0].timing.duration]);
+      assert.deepEqual(part.of("item-0", "enter").map(a => a.options.delay), [first.glides[0].options.duration]);
     }
   });
 
   it("a set() inside around() measures nothing of its own: the positions are read once before and once after", async () => {
-    const env = renderEnv();
-    const { list, open, glides } = sectionFixture(env);
+    const page = openPage();
+    const { list, open, glides } = sectionFixture(page);
     const data = items(4);
-    await finish(env, list.set(data));
-    env.resetCounts();
+    await finish(page, list.set(data));
+    resetCounts(page);
     list.around(() => { list.set([{ id: "new", label: "new" }, ...data]); open(); });
     await Promise.resolve();
     assert.equal(glides.length, 1);
-    assert.equal(env.counts.layoutReads, 2 * (data.length + 1));
+    assert.equal(page.dom.counts.layoutReads, 2 * (data.length + 1));
   });
 
   it("around() gives the change's result, passes its error on and leaves the list usable, and only runs the change where nothing may move", async () => {
-    const env = renderEnv();
-    const { list, open, glides, container } = sectionFixture(env);
-    await finish(env, list.set(items(1)));
+    const page = openPage();
+    const { list, open, glides, container } = sectionFixture(page);
+    await finish(page, list.set(items(1)));
     assert.equal(list.around(() => 7), 7);
     assert.throws(() => list.around(() => { throw new Error("the section did not open"); }), /did not open/);
     await Promise.resolve();
     assert.deepEqual(glides, []);
-    await finish(env, list.around(() => { open(); return list.set(items(2)); }));
+    await finish(page, list.around(() => { open(); return list.set(items(2)); }));
     assert.equal(rowsOf(container).length, 2);
     assert.equal(glides.length, 1);
-    const still = renderEnv(), calm = sectionFixture(still, { reduce: true });
+    const still = openPage(), calm = sectionFixture(still, { reduce: true });
     await finish(still, calm.list.set([]));
     calm.list.around(() => { calm.open(); void calm.list.set(items(1)); });
     await Promise.resolve();
@@ -1039,11 +1021,11 @@ describe("keyedList motion", () => {
   });
 
   it("with reduced motion nothing animates: a row goes at once and a new row appears at once", async () => {
-    const env = renderEnv();
-    env.win.matchMedia = query => ({ matches: query.includes("reduce") });
-    const { container, list, animations } = motionFixture(env);
+    const page = openPage();
+    page.dom.setMedia({ reducedMotion: true });
+    const { container, list, animations } = motionFixture(page);
     const data = items(3);
-    await finish(env, list.set(data));
+    await finish(page, list.set(data));
     const row = list.nodeOf("item-1");
     list.set([data[0], data[2], { id: "new", label: "new" }]);
     await Promise.resolve();
@@ -1053,15 +1035,15 @@ describe("keyedList motion", () => {
   });
 
   it("dispose ends every glide and takes leaving rows away", async () => {
-    const env = renderEnv();
-    const { container, list, of } = motionFixture(env);
+    const page = openPage();
+    const { container, list, of } = motionFixture(page);
     const data = items(3);
-    await finish(env, list.set(data));
+    await finish(page, list.set(data));
     list.set([data[0], { id: "new", label: "new" }, data[1], data[2]]);
     await Promise.resolve();
     list.set([data[0], data[1], data[2]]);
     list.dispose();
     assert.ok(of("item-1", "glide").every(animation => animation.cancelled));
-    assert.equal(container.children.filter(node => node.classList.contains("is-leaving")).length, 0);
+    assert.equal(container.querySelectorAll(".is-leaving").length, 0);
   });
 });

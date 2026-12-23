@@ -14,7 +14,7 @@ const {
 const { t } = require("../orbit-core/runtime/i18n");
 const { taskStoreOf } = require("../orbit-core/collab/document-store");
 const { OPEN_NOTE_CHANGED, saveOpenNote } = require("../orbit-core/storage/open-editor");
-const { BLANK, isPage, isRow, keyOf: ik, attachmentKey, planOf, shapeOf, evidenceFor, isTaken, isSame, sameDocument, begin, byFacts, byPerson, perform, abandoned, rivalOf, whereIs, returning } = require("./lifecycle-steps");
+const { BLANK, isPage, isRow, keyOf: ik, attachmentKey, planOf, shapeOf, evidenceFor, isTaken, isSame, sameDocument, begin, byFacts, byPerson, byRetry, perform, abandoned, rivalOf, whereIs, returning } = require("./lifecycle-steps");
 const { CanvasLinks } = require("./canvas-links");
 const { info, warn, RecoveryFailures } = require("./lifecycle-diagnostics");
 const { syncRuns, withSyncHold, settleHold } = require("./sync-hold");
@@ -27,6 +27,7 @@ const { promotedKey, resolveFacts, stampFor, unfinished } = require("./lifecycle
 const { STEP_DO, STEP_UNDO, ownRecord, readForUndo, requireReadable } = require("./lifecycle-items");
 const { plannedReturn, isStillConfirmed, isMovedBack, withoutEffect, leftForOthers } = require("./lifecycle-returns");
 const { AWAY_MS, LifecycleMonitor, buildRank, compareRank, digestOf, electDevice, lastStamp, lsG, lsS } = require("./lifecycle-monitor");
+const { Retries } = require("./lifecycle-retries");
 const {
   within, walk, asUnused, parseDeclarations, serialize, planRegistry, countedNote, noteTargets, codePointCompare, compareParts,
   movesOfOperations, removalsOfOperations, forwarder, expiredBatches, resolveFrom, maskBackticks,
@@ -73,8 +74,10 @@ class LifecycleService {
   constructor(plugin) {
     Object.assign(this, {
       plugin, app: plugin.app, registry: createRegistry(builtInProviders()), records: new Map(), files: new Map(), problems: new Map(), stamps: new Map(),
-      rev: 0, tick: 0, failures: new RecoveryFailures(plugin), canvases: new CanvasLinks(), lC: new Map(), judged: new Map(), departed: new Map(), waits: new Map(), triedAt: new Map(), unsaved: new Map(), hasSynced: false, refs: [], monitorValue: null,
+      rev: 0, tick: 0, failures: new RecoveryFailures(plugin), canvases: new CanvasLinks(), lC: new Map(), judged: new Map(), departed: new Map(), waits: new Map(), triedAt: new Map(), unsaved: new Map(), hasSynced: false, refs: [], monitorValue: null, named: null,
+      refusedOps: new Set(), retries: new Retries(plugin.app),
     });
+    this.retries.read();
   }
   monitor() { return this.disposed ? null : (this.monitorValue ||= new LifecycleMonitor(this)); }
   actor() { return this.plugin.getActor?.() || null; }
@@ -87,6 +90,10 @@ class LifecycleService {
     if (typeof now === "string" && now) return now;
     const end = written && safe(() => this.plugin.lifecycle?.status?.(p, written), null);
     return end?.state === "deleted" ? end.path : p;
+  }
+  placesOf(p, written) {
+    const found = safe(() => this.plugin.moves?.whereabouts?.(p, written), null);
+    return found?.state === "split" ? found.places : [this.follow(p, written)];
   }
   refusal(a, p, o) {
     const host = this.plugin.access;
@@ -130,7 +137,7 @@ class LifecycleService {
         this.tick++;
         this.fC = this.tIdx = null;
         this.lC.clear();
-        if (n === "rename" && this.facts().tracked.has(nfc(o))) this.departed.set(nfc(o), f);
+        if (n === "rename" && this.namedPaths().has(nfc(o))) this.departed.set(nfc(o), f);
         if (n !== "delete") this.recognizeSoon(ps);
         this.monitorValue?.touched(ps);
         this.sched();
@@ -144,9 +151,16 @@ class LifecycleService {
     await this.goOn(() => this.ensureLoaded());
     this.monitor()?.start();
   }
+  namedPaths() {
+    if (this.named?.rev !== this.rev) {
+      const documents = [...this.records.values()].flatMap(op => (op.action === "restore" ? [] : op.documents));
+      this.named = { rev: this.rev, paths: new Set(documents.flatMap(({ path, to }) => (to ? [nfc(path), nfc(to)] : [nfc(path)]))) };
+    }
+    return this.named.paths;
+  }
   recognizeSoon(ps) {
-    const { tracked } = this.facts();
-    if (!ps.some(p => tracked.has(nfc(p)))) return;
+    const named = this.namedPaths();
+    if (!ps.some(p => named.has(nfc(p)))) return;
     clearTimeout(this.lookTm);
     this.lookTm = setTimeout(() => void this.recognize().catch(error => warn(this.plugin, "recognize-failed", error)), 0);
   }
@@ -161,8 +175,9 @@ class LifecycleService {
   }
   lookLater() {
     this.hasSynced ||= !syncRuns(this.app) || this.syncStatus().state === "synced";
-    if (!this.tm && (!this.hasSynced || this.leftHolds().length || pendingOn(this.operations(), this.device()).length)) this.sched(RESUME_RETRY_MS);
+    if (!this.tm && (!this.hasSynced || this.leftHolds().length || this.underWay().length)) this.sched(RESUME_RETRY_MS);
   }
+  underWay() { const ops = this.operations(); return [...pendingOn(ops, this.device()), ...this.retries.among(ops)]; }
   settleSoon(d = 2000) { if (!this.tm || this.lookAt - Date.now() > d) this.sched(d); }
   announce() {
     if (this.disposed || this.aTm) return;
@@ -188,6 +203,7 @@ class LifecycleService {
         try {
           const s = await ad.read(f.path), op = parseOperation(s, base(tgt));
           if (!current() || op.device !== this.device()) return;
+          if (this.refusedOps.has(op.id)) { await ad.remove(f.path); return; }
           const exists = await ad.exists(tgt), cur = this.records.get(op.id);
           if (!current()) return;
           if (!exists || (cur && STATES.indexOf(op.state) > STATES.indexOf(cur.state))) {
@@ -224,6 +240,14 @@ class LifecycleService {
     this.keepOp(op, p);
     this.announce();
     return op;
+  }
+  async writeFirst(op) {
+    try { return await this.writeOp(op); }
+    catch (error) {
+      this.refusedOps.add(op.id);
+      await Promise.resolve(this.app.vault.adapter.remove?.(recordAt("lifecycle", op.id, op.at) + ".tmp")).catch(() => {});
+      throw error;
+    }
   }
 
   archCopy(d) {
@@ -402,10 +426,10 @@ class LifecycleService {
       throw error;
     } finally { if (this.applying === p) this.applying = null; }
   }
-  async isOver(id) { return await stateOnDisk(this.app.vault.adapter, id) !== "planned"; }
+  async isOver(id) { const state = await stateOnDisk(this.app.vault.adapter, id); return state !== "planned" && !(state === "partial" && this.retries.actorOf(id)); }
   isHeld(id) { return A(this.syncStatus().holds).some(h => h.operationId === id); }
   async withSync(work, { operationId = "" } = {}) {
-    const isShared = this.records.get(operationId)?.state === "planned" && !this.isHeld(operationId), operation = operationId && !isShared ? { id: operationId, isOver: () => this.isOver(operationId) } : null;
+    const isShared = this.underWay().some(({ id }) => id === operationId) && !this.isHeld(operationId), operation = operationId && !isShared ? { id: operationId, isOver: () => this.isOver(operationId) } : null;
     let isDone = false, result;
     try {
       await withSyncHold(this.app, { reason: HOLD_REASON, operation }, async () => { result = await work(); isDone = true; });
@@ -508,7 +532,7 @@ class LifecycleService {
       journal: Object.fromEntries(S("task decision comment ballot reaction").map(k => [k, [...safe(() => jn?.list?.(k), []), ...extra.filter(r => r.kind === k)]])),
       purged: (k, id) => safe(() => jn?.purged?.has?.(`${k}/${id}`) === true, false),
       reviews: safe(() => pl.reviewService?.list?.(), []), boards, anchors, cold: safe(() => jn?.coldTopics?.({})?.topics, []),
-      exists: p => this.exists(p), archived: p => archivedPath(p, app), resolve: (p, written) => this.follow(p, written),
+      exists: p => this.exists(p), archived: p => archivedPath(p, app), resolve: (p, written) => this.follow(p, written), places: (p, written) => this.placesOf(p, written),
       status: p => pl.lifecycle?.status?.(p) || null, tombstone: p => fs0.tombstones.get(pathKey(p)) || null,
       canEdit: p => this.can("edit", p), personalTaskPath: isPersonalTaskPath,
       taskNotePath: p => sWithin(p, place("tasks")), decisionHomes: id => homes.get(id) || [],
@@ -767,8 +791,7 @@ class LifecycleService {
       const { plan: planned } = await again();
       this.assertGoing(actor);
       const op = draft(planned, id);
-      try { await this.writeOp(op); }
-      catch (e) { await Promise.resolve(this.app.vault.adapter.remove?.(recordAt("lifecycle", op.id, op.at) + ".tmp")).catch(() => {}); throw e; }
+      await this.writeFirst(op);
       return perform(begin(op), this.stepHost(actor, operationText(op)));
     }, { operationId: id })).catch(e => { if (e?.isHalt && !this.disposed) this.sched(); throw e; });
     if (operation.state === "partial") warn(this.plugin, "apply-partial", null, { operation: operation.id, failed: problems.length, paths: problems.slice(0, 5).map(p => p.target) });
@@ -796,17 +819,18 @@ class LifecycleService {
   }
 
   async resume(planned) {
-    const op = this.unsaved.get(planned.id) || planned, { operation, problems } = await this.withSync(async () => {
+    const op = this.unsaved.get(planned.id) || planned, retriedBy = this.retries.actorOf(op.id), actor = retriedBy || op.actor, { operation, problems } = await this.withSync(async () => {
       await this.current();
-      const host = this.stepHost(op.actor), start = await byFacts(op, host), isMine = op.actor === this.actor(), { rows } = shapeOf(op);
-      if (isMine && rows.size) return perform(start, host);
+      const host = this.stepHost(actor, operationText(op)), start = await (retriedBy ? byRetry : byFacts)(op, host), isMine = actor === this.actor(), { rows } = shapeOf(op);
+      if (isMine && rows.size) return this.carryThrough(start, host);
       const why = isMine ? unrecorded(op) : t("Another account is signed in on this device now.");
       const end = abandoned(start.operation, shapeOf(op).roots.filter(({ path }) => !rows.size || !isTaken(start.operation, path)).map(({ path }) => ({ target: path, error: why })));
       await this.writeOp(end);
+      this.retries.end(op.id);
       return { operation: end, problems: [{ target: op.documents[0].path, ...(isMine ? { error: new Changed(why) } : { reason: "account" }) }] };
     }, { operationId: op.id });
     const action = t(op.action), of = reason => problems.filter(p => p.reason === reason);
-    if (of("account").length) this.tell(t("An interrupted {action} by @{actor} was not finished, because another account is signed in on this device now.", { action, actor: op.actor }));
+    if (of("account").length) this.tell(t("An interrupted {action} by @{actor} was not finished, because another account is signed in on this device now.", { action, actor }));
     else if (operation.state === "rolled-back") this.tell(this.notDone(op, problems));
     else if (of("unknown").length || of("touched").length) {
       this.tell(t("Orbit was interrupted during the {action} of {files} and cannot tell what became of it. What belongs to it is untouched. Try again in Rebuild caches and clean up finishes the {action}.", { action, files: this.namesOf([...of("unknown"), ...of("touched")]) }));
@@ -818,11 +842,17 @@ class LifecycleService {
       await this.current();
       chk(shapeOf(op).rows.size, unrecorded(op));
       this.assertGoing(actor);
-      const host = this.stepHost(actor);
-      return perform(await byPerson(op, host), host);
+      const host = this.stepHost(actor, operationText(op)), start = await byPerson(op, host);
+      this.retries.begin(op.id, actor);
+      return this.carryThrough(start, host);
     }, { operationId: op.id });
     if (operation.state === "rolled-back") this.tell(this.notDone(op, problems)); else this.tellLeft(operation, problems);
     return operation;
+  }
+  async carryThrough(start, host) {
+    const done = await perform(start, host);
+    this.retries.end(done.operation.id);
+    return done;
   }
   namesOf(problems) { return problems.flatMap(({ target, files }) => (files?.length ? files : [target])).slice(0, 3).join(", "); }
   notDone(op, problems) {
@@ -840,7 +870,8 @@ class LifecycleService {
     if (this.disposed || this.applying) return;
     const a = this.actor(), dev = this.device();
     if (!a) return;
-    for (const op of pendingOn(this.operations(), dev)) {
+    this.retries.forget(this.operations());
+    for (const op of this.underWay()) {
       if (this.disposed || this.applying) return;
       if (Math.abs(Date.now() - (this.triedAt.get(op.id) || 0)) < RESUME_RETRY_MS) continue;
       if (this.syncStatus().state === "syncing") { this.settleSoon(RESUME_RETRY_MS / 4); continue; }
@@ -881,7 +912,7 @@ class LifecycleService {
         next = Math.min(next, delay);
       }
     }
-    this.failures.report(pendingOn(this.operations(), dev), this.waits);
+    this.failures.report(this.underWay(), this.waits);
     if (dirty) lsS(this.app, key, seen);
     clearTimeout(this.undoTimer);
     if (Number.isFinite(next) && !this.disposed) this.undoTimer = setTimeout(() => this.sched(0), next);
@@ -1134,12 +1165,12 @@ class LifecycleService {
     if (!here.length && !allowed.length) return null;
     const steps = [], draft = { id, at: at0 || stampFor({ documents: [...here, ...allowed].map(row => row.entry), restores: [op.id] }, this.operations()), actor, device: this.device(), source: op.id };
     for (const step of allowed) steps.push({ ...step, goal: places.get(step.from) || await this.freePlace(step.home) });
-    const save = () => this.writeOp(plannedReturn(draft, [...here.map(row => ({ ...row, goal: row.file.path })), ...steps]));
-    await save();
+    const plannedNow = () => plannedReturn(draft, [...here.map(row => ({ ...row, goal: row.file.path })), ...steps]);
+    await (at0 ? this.writeOp(plannedNow()) : this.writeFirst(plannedNow()));
     for (const step of steps) try {
       if (!places.has(step.from)) {
         const goal = await this.freePlace(step.home);
-        if (goal !== step.goal) { step.goal = goal; await save(); }
+        if (goal !== step.goal) { step.goal = goal; await this.writeOp(plannedNow()); }
         const { went } = await this.take({ path: step.from, to: goal }, now => now.bytes === step.now.bytes, { action: "restore", actor });
         if (!went) { skip(step.from, REASONS.changed()); continue; }
         places.set(step.from, goal);
@@ -1319,7 +1350,7 @@ class LifecycleService {
     }
     const held = safe(() => this.plugin.journal?.held?.()?.records?.length, 0);
     if (held) fs0.push({ type: "held-records", count: held, written: "derived" });
-    const out = asUnused(fs0, await this.fileDirs()), counts = {};
+    const out = asUnused(fs0, resolveTop(rootNames(this.app), "attachments"), await this.registries()), counts = {};
     out.forEach(x => { counts[x.type] = (counts[x.type] || 0) + 1; });
     info(this.plugin, "scan", { counts, paths: out.filter(f => f.path).slice(0, 5).map(f => f.path) });
     return {
@@ -1331,11 +1362,7 @@ class LifecycleService {
     };
   }
 
-  async fileDirs() {
-    let regs = [];
-    try { regs = A((await this.monitorValue?.declarations())?.registries); } catch {}
-    return [resolveTop(rootNames(this.app), "attachments"), ...regs.map(s => s?.files)].filter(Boolean);
-  }
+  async registries() { try { return A((await this.monitorValue?.declarations())?.registries); } catch { return []; } }
 
   async collect({ dryRun = true, report = null } = {}) {
     chk(typeof dryRun === "boolean", t("lifecycle.collect takes dryRun (true or false)."));
@@ -1445,7 +1472,7 @@ class LifecycleService {
     this.refs.splice(0).forEach(r => this.app?.vault?.offref?.(r));
     for (const r of [this.lRef, this.sRef]) if (r) this.app?.workspace?.offref?.(r);
     this.failures.attempts.clear();
-    for (const m of [this.records, this.files, this.problems, this.stamps, this.lC, this.judged, this.departed, this.waits, this.triedAt, this.unsaved]) m.clear();
+    for (const m of [this.records, this.files, this.problems, this.stamps, this.lC, this.judged, this.departed, this.waits, this.triedAt, this.unsaved, this.refusedOps]) m.clear();
   }
 }
 

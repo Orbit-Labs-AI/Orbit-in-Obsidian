@@ -151,7 +151,7 @@ Orbit Projects 怎样把知识库的文件夹和 GitHub 仓库连在一起：用
 | `remoteHead({ repo, branch })` | 给 Orbit Sync 的 `{ sha, changed, notModified }`，或 `null` |
 | `orbit-projects:changed` | 带 `reason` 和 `keys` 的事件，例如 `acme/app#12`。原因是 `status` 时，它们指出没有得到响应、可以再次请求的卡片 |
 
-卡片和 `remoteHead` 只适用于 github.com。Agent 可以用 `projects.list`、`projects.set` 和 `projects.status`（[桥接参考](../agent-bridge-reference.md)）。
+卡片和 `remoteHead` 只适用于 github.com。Agent 可以用 `projects.list`、`projects.set` 和 `projects.status`（[桥接参考](../agent-bridge-reference.zh-CN.md)）。
 
 ## 旧版本
 

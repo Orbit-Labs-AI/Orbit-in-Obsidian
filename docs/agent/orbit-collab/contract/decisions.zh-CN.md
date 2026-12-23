@@ -163,7 +163,7 @@ added: 2026-12-23
 
 ## 页面删除之后
 
-1. 决策随之归档，页面恢复时它也会回来。这个过程不写入任何内容：每台设备自己从 Git 得知。
+1. 决策随之归档，页面恢复时它也会回来。这个过程不写入任何内容：每台设备自己从 Git 得知。删除页面时有人选了**保留**的投票，在每台设备上都继续开放。
 2. 前提是决策没有引用笔记，而且含有它的页面一个都不剩。移动或归档的页面仍然算在，按现在的内容判断。已删除的页面，按删除时的内容判断。
 3. 在首次提交之前就删除的副本，在 Git 里没有痕迹。设备启动后读完所有页面，才不再把它算在内；在那之前，投票保持进行。
 4. 每台设备都记着投票块在哪些页面里；已删除的页面，它从 Git 读取一次最后的内容。读取失败时，以设备记住的内容为准，下次启动再试。
@@ -211,7 +211,7 @@ Agent 的请求会用 `detail` 给出第二列里的词。
 | `decision.edit`、`decision.link`、`decision.end`、`decision.tiebreak`、`decision.open`、`decision.conclude`、`decision.apply`、`decision.delete` | 所有者和拍板成员的各个步骤 |
 | `team.get`、`team.set` | 团队设置 |
 
-含有投票块的页面出现或消失时，`orbit-collab:changed` 也会写明是哪项决策；团队设置有变化时，会触发 `orbit-team:changed`。各个请求见[桥接参考](../agent-bridge-reference.md)（英文）。
+含有投票块的页面出现或消失时，`orbit-collab:changed` 也会写明是哪项决策；团队设置有变化时，会触发 `orbit-team:changed`。各个请求见[桥接参考](../agent-bridge-reference.zh-CN.md)。
 
 ## 旧版本
 
