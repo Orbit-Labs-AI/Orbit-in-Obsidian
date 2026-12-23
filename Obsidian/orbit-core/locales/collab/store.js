@@ -217,10 +217,6 @@ module.exports = Object.assign({}, require("./decision-refusals"), require("./ta
   "The member task note is missing.": "成员任务文档不存在。",
   "Member task note changed; the next run repairs it.": "成员任务文档已改动，下次运行时会修复。",
   "A member task note changed; the next run moves the tasks.": "成员任务文档已改动，下次运行时会移动这些任务。",
-  "The task note changed in the meantime, so nothing was written.": "任务笔记刚刚有了改动，因此没有写入任何内容。",
-  "One mention was made into two tasks before the devices had synced, and both have the same ID. The owner of this note settles it with Keep both tasks, under Identity and members.":
-    "设备同步之前，同一条提及被转成了两项任务，两项任务用了同一个 ID。这篇笔记的所有者在“身份与成员”里点“保留两项任务”即可解决。",
-  "Only the owner of this note can do this, and only while two tasks share an ID.": "只有这篇笔记的所有者可以这样做，而且只在两项任务共用一个 ID 时才需要。",
   "A task is in both member task notes with different data; both are kept for review.": "同一任务在两篇成员任务文档中的内容不同，两份都已保留，请检查。",
   "Collaboration data is not writable; the history flush stopped.": "协作数据当前无法写入，历史记录已暂停写入。",
   "Supply changed fields only; owner and authors are managed by identity.": "只提交有变化的字段；所有者和作者由身份自动管理。",

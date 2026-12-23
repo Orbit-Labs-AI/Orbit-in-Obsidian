@@ -279,7 +279,7 @@ Of Orbit Identity, in `api.workspace`:
 | `updateTask(id, patch, options)`, `toggleTask(id, expectedHeads)` | The changed task. `expectedHeads` refuses when the task has changed since |
 | `promote(id, values, { notes })`, `linkMention(id, taskId, expectedHeads, link, { notes })` | The task of a mention. `notes` gets the reason when the page could not take the ID |
 | `updateDocument(path, patch, expectedHash, { policyRevision })` | A change of a page's fields |
-| `setAside()`, `recheck(paths)` | The pages that are set aside, with owner, stage, line and reason; reads them again |
+| `setAside()`, `recheck(paths)` | The pages that are set aside, with owner, stage, line and reason; reads them again. Members read the reason in their language, in the sentence that `setAsideReason` in `set-aside.js` gives it |
 | `keepBothTasks(path)` | Gives the tasks of this page that share an ID with another conversion of the same mention an ID of their own. Only for the owner of the page |
 | `boardLayout()`, `setBoardLayout({ nodes })`, `exportCanvas(ids, { title })` | Positions, their change, a canvas |
 | `orbit-workspace:changed`, `orbit-board-layout:changed` | Events: items or pages have changed, with their IDs and paths; positions have changed |

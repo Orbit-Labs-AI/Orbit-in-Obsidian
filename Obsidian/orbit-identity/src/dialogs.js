@@ -6,6 +6,7 @@ const { t } = require("../../orbit-core/runtime/i18n");
 const { isAssigned } = require("../../orbit-core/collab/assignees");
 const { tasksWithPages } = require("../../orbit-core/collab/notification-links");
 const { splitFrontmatter } = require("../../orbit-collab-core/markdown");
+const { setAsideReason } = require("../../orbit-collab-core/set-aside");
 const { readDocument, taskStoreOf, DOCUMENTS_CHANGED } = require("../../orbit-core/collab/document-store");
 const { PRIORITIES, PERMISSIONS, WAITS_FOR_OWNER, canEdit, canChangePolicy, assertCanEdit } = require("../../orbit-collab-core/permissions");
 const {
@@ -39,18 +40,6 @@ function memberChips(parent, login, actor, member, plugin) {
 
 const isBlocked = v => Boolean(v && !v.ok && (v.enforced || v.reason === "loading" || v.reason === "protected"));
 
-const SET_ASIDE_REASONS = Object.freeze([
-  [/metadata delimiter/i, "A task's hidden data line is damaged, usually because a link was written into the middle of it."],
-  [/task region/i, "The markers that enclose the task list are missing or out of order."],
-  [/status headings/i, "A status heading of the task list was changed, removed or moved."],
-  [/duplicate|primary anchors/i, "Two tasks carry the same ID, often after a task was copied."],
-  [/1 MiB/i, "The note is larger than 1 MiB."],
-]);
-function setAsideReason(entry) {
-  const known = SET_ASIDE_REASONS.find(([pattern]) => pattern.test(entry.message || ""));
-  const reason = known ? t(known[1]) : entry.stage === "reconcile" ? t("The note disagrees with the task records about a task.") : t(entry.message || "Unknown error.");
-  return Number.isInteger(entry.line) ? t("Line {line}: {reason}", { line: entry.line, reason }) : reason;
-}
 function setAsideBanner(parent, entries, { plugin, close, busy }) {
   const body = banner(parent, "warning",
     t("{count} note(s) could not be read for tasks. Orbit keeps the tasks it read from them last and changes nothing in them.", { count: entries.length }),

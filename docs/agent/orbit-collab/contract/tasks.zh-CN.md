@@ -279,7 +279,7 @@ Orbit Identity 的 `api.workspace`：
 | `updateTask(id, patch, options)`、`toggleTask(id, expectedHeads)` | 修改后的任务。任务在此期间有变时，`expectedHeads` 会拒绝 |
 | `promote(id, values, { notes })`、`linkMention(id, taskId, expectedHeads, link, { notes })` | 提及对应的任务。页面无法写入编号时，原因放进 `notes` |
 | `updateDocument(path, patch, expectedHash, { policyRevision })` | 修改页面的字段 |
-| `setAside()`、`recheck(paths)` | 被搁置的页面，带所有者、阶段、行号和原因；重新读取它们 |
+| `setAside()`、`recheck(paths)` | 被搁置的页面，带所有者、阶段、行号和原因；重新读取它们。成员用自己的界面语言读到原因，句子由 `set-aside.js` 的 `setAsideReason` 给出 |
 | `keepBothTasks(path)` | 这个页面里与同一条提及的另一次转换共用编号的任务，各自换上自己的编号。只有页面的所有者可以调用 |
 | `boardLayout()`、`setBoardLayout({ nodes })`、`exportCanvas(ids, { title })` | 位置、位置的修改、一个画布 |
 | `orbit-workspace:changed`、`orbit-board-layout:changed` | 事件：条目或页面有变，附编号和路径；位置有变 |
