@@ -232,6 +232,33 @@ describe("the settings of a page that got its name a moment ago", () => {
     assert.deepEqual(await everywhere([OTHER, PLAN], [PLAN, RENAMED]), stay(NONE, WHOLE), "and follow it when it is renamed the next day and another page takes the name");
   });
 
+  it("go with a restricted draft that takes the name of a page while a colleague gives that page another name, on every device, once both are merged", async t => {
+    const { history, alice, everywhere } = await team(t);
+    await alice.save(OTHER, WHOLE);
+    const start = await alice.device.git.head();
+    await alice.rename(PLAN, RENAMED);
+    await alice.rename(OTHER, PLAN);
+    const theirs = history.rename(PLAN, "笔记/计划 by bob.md", { by: "bob" });
+    history.rename(PLAN, RENAMED, { on: [start] });
+    history.merge([history.rename(OTHER, PLAN), theirs]);
+    assert.deepEqual(await everywhere([PLAN, RENAMED], [OTHER, PLAN]), stay(WHOLE, NONE));
+  });
+
+  it("go with their page when a colleague renames it outside Obsidian right after, although Git took this page for the one before it", async t => {
+    const { history, alice, everywhere } = await team(t);
+    await alice.rename(PLAN, "笔记/上周的计划.md");
+    await alice.create(PLAN);
+    await alice.trash("笔记/上周的计划.md");
+    history.add("笔记/别的.md");
+    await alice.pull([]);
+    await alice.save(PLAN, WHOLE);
+    history.rename(PLAN, RENAMED, { by: "bob" });
+    history.add(PLAN, { by: "bob" });
+    await alice.pull([[PLAN, RENAMED]]);
+    await alice.create(PLAN);
+    assert.deepEqual(await everywhere([PLAN, RENAMED]), stay(NONE, WHOLE));
+  });
+
   it("go with the draft when it gives the name back before the commit, and stay off the page that has it, also when that one is renamed weeks later", async t => {
     const { history, alice, everywhere } = await team(t);
     await alice.save(OTHER, WHOLE);
