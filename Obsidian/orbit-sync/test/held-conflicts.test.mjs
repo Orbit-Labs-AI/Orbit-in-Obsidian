@@ -69,6 +69,18 @@ describe("a dispute between typing and another version of a note", () => {
     assert.equal(at.published.length, 1);
   });
 
+  it("goes along when the note is renamed, also after a restart, and puts the copy of a long version beside the new name", async () => {
+    const at = deskOf(createMemoryDisk({})), first = new HeldConflicts(at.desk), long = "notes/plan (conflict maint 2026-12-14 1000).md";
+    await first.keep([{ path: NOTE, conflict: disputeOf(BASE, MINE, TEAM).conflict }, { path: NOTE, conflict: { kind: "text", base: "", ours: "two by bob", theirs: "", theirsLogin: "maint", copyPath: long } }], 1);
+    await first.follow(NOTE, "archive/plan 2027.md");
+    const held = new HeldConflicts(at.desk);
+    await held.load();
+    assert.deepEqual([first, held].map(known => [known.count(NOTE), known.count("archive/plan 2027.md")]), [[0, 2], [0, 2]]);
+    held.beginStep();
+    await held.release(new Set(["archive/plan 2027.md"]), new Set());
+    assert.deepEqual(at.published.map(({ path: p, copyPath }) => [p, /^archive\/plan 2027 \(conflict maint .+\)\.md$/.test(copyPath)]).sort(), [["archive/plan 2027.md", false], ["archive/plan 2027.md", true]]);
+  });
+
   it("with another program's version is no conflict of the team: that version is kept beside, each one once", async () => {
     const at = deskOf(createMemoryDisk({}), { team: null }), held = new HeldConflicts(at.desk), others = ["one by a program\n\ntwo\n", "one by an agent\n\ntwo\n"];
     const ids = await held.open(NOTE, [...others, others[0]].map(other => disputeOf(BASE, MINE, other)));

@@ -162,7 +162,7 @@ class PullPart {
   }
 
   async takeAlong(mine, waits, target) {
-    const left = mine.filter(f => f.was && !f.now && !this.emptied.has(f.path) && !this.heldOrphans.has(f.path) && !this.isConfig(f.path));
+    const left = mine.filter(f => f.was && !f.now && !this.emptied.has(f.path) && !this.isConfig(f.path));
     if (!left.length) return mine;
     const places = await this.placesOf(left, target), team = await this.treeEntries(target, [...places.values()].filter(Boolean)), pending = await this.loadPending(), own = new Set(mine);
     for (const f of left) {
@@ -171,6 +171,8 @@ class PullPart {
       if (!known) { pending.set(path, { base, at: this.clock.now() }); await this.writePending(); }
       const carried = await this.inFileQueue(() => this.vaultFiles.carry(from, path, now.sha)).catch(() => null);
       if (!carried) { if (!known) await this.dropPending([path]); continue; }
+      this.heldOrphans.delete(from);
+      await this.heldConflicts.follow(from, path);
       own.delete(f);
       own.add({ ...f, path, now });
       if (!carried.gone) waits.push({ ...f, seen: [...(f.seen || []), carried.oid] });
