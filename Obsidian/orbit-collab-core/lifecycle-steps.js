@@ -299,7 +299,8 @@ function rivalOf(operation, entry, now, { claims, restores, sourceOf }) {
   const isRival = ({ op, entry: { path } }) => isSame(evidenceFor(op, path), now) && sameDocument(was, evidenceFor(op, path)) !== true;
   if (others.some(isRival)) return isSame(was, now) ? "several" : "given";
   const isStanding = restore => isLater(restore, operation) && !claims.some(({ op }) => op.id !== operation.id && isLater(op, restore));
-  return restores.some(restore => isStanding(restore) && restore.restores.some(id => tookAnother(sourceOf(id) || operation))) ? "given" : "";
+  const isReturnFrom = (restore, source) => source && tookAnother(source) && restore.documents.some(({ path }) => shapeOf(source).entries.has(nfc(path)));
+  return restores.some(restore => isStanding(restore) && restore.restores.some(id => isReturnFrom(restore, sourceOf(id)))) ? "given" : "";
 }
 
 async function whereIs(operation, entry, host) {

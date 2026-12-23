@@ -151,3 +151,25 @@ test("a decision that was kept without its pages needs nothing when one of them 
   await device.service.restore({ path: PLAN });
   assert.deepEqual([device.service.recordState("decision", ITEM).state, isActive(device), restored(device).length], ["kept", true, 1]);
 });
+
+test("a page that is dragged out of the archive brings back what went with it also when a task it shares was archived once more with its other page", async t => {
+  const picture = "Assets/a.png", pages = { [PLAN]: "alpha ![[" + picture + "]]\n", [OTHER]: files[OTHER], [picture]: "picture\n" };
+  const alice = await startDevice(t, pages, team), bob = await startDevice(t, pages, { ...team, login: "bob" }), sync = connect(alice, bob);
+  const exchange = async () => { for (let turn = 0; turn < 3; turn += 1) { sync(); await alice.settle(); await bob.settle(); } };
+  const { isActive } = await makes["a task"](alice), sees = () => [alice.has(picture), alice.shows("decision", ITEM), isActive(alice)];
+  await alice.journal.mutate("decision", ITEM, decisionAbout(PLAN));
+  await exchange();
+  await take(bob, "archive", OTHER);
+  await exchange();
+  const { to } = (await take(alice, "archive", PLAN, { ["attachment:" + picture]: "archive" })).documents[0];
+  await exchange();
+  await bob.service.restore({ path: OTHER });
+  await exchange();
+  await take(bob, "archive", OTHER);
+  await exchange();
+  assert.deepEqual(sees(), [false, false, false]);
+  await bob.vault.rename(bob.file(to), PLAN);
+  await bob.settle();
+  await exchange();
+  assert.deepEqual([...sees(), alice.has(OTHER)], [true, true, true, false]);
+});
