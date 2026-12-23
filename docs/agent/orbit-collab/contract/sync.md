@@ -266,7 +266,7 @@ The diagnostics name the cause, for example `sync.error`, `sync.pull-waits`, `sy
 | `presence(path)` | Who edits a note: `login`, `section`, `at`, and `self` for another device of the member |
 | `delivery(path)` | How far the last change of a file got: `local`, `committed` or `pushed` |
 | `whyNotSettled(app)` | Runs a cycle and says why the device is not level with the team, or `""` |
-| `orbit-sync:pulling`, `orbit-sync:pulled` | Events around every pull with `added`, `modified` and `deleted`, `null` while unknown. After a pull that failed the lists are empty and `after` equals `before` |
+| `orbit-sync:pulling`, `orbit-sync:pulled` | Events around every pull with `added`, `modified` and `deleted`, `null` while unknown. After a pull that failed the lists are empty and `after` equals `before`; `unfinished` is `true` when it had begun to write files, or when Orbit Sync cannot tell |
 | `orbit-sync:pushed`, `orbit-sync:changed` | Events after a push, and when the visible status changes |
 | `sync.state`, `sync.delivery`, `git.head` | The same on the change bus |
 

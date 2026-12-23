@@ -266,7 +266,7 @@ Orbit Sync 怎样通过 Git 共享知识库：何时提交、拉取和推送，�
 | `presence(path)` | 谁在编辑一篇笔记：`login`、`section`、`at`；是本人的另一台设备时，还有 `self` |
 | `delivery(path)` | 一个文件最近一次改动到了哪一步：`local`、`committed` 或 `pushed` |
 | `whyNotSettled(app)` | 做一轮同步，说明这台设备为什么还没和团队一致；一致时为 `""` |
-| `orbit-sync:pulling`、`orbit-sync:pulled` | 每次拉取前后的事件，带 `added`、`modified` 和 `deleted`，还不知道时为 `null`。拉取失败后，三个列表都是空的，`after` 等于 `before` |
+| `orbit-sync:pulling`、`orbit-sync:pulled` | 每次拉取前后的事件，带 `added`、`modified` 和 `deleted`，还不知道时为 `null`。拉取失败后，三个列表都是空的，`after` 等于 `before`；如果失败前已经开始写入文件，或者 Orbit Sync 无法判断，`unfinished` 为 `true` |
 | `orbit-sync:pushed`、`orbit-sync:changed` | 推送之后的事件；看得见的状态有变化时的事件 |
 | `sync.state`、`sync.delivery`、`git.head` | 变更总线上的同样内容 |
 

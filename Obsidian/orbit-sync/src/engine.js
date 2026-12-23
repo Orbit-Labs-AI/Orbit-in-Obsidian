@@ -1596,7 +1596,7 @@ class SyncEngine {
       if (own.length) held ||= { paths: [], base: new Map(), from: new Map(), added: [], orphans: [] };
       for (const f of own) { held.paths.push(f.path); held.base.set(f.path, f.base); }
     } catch (err) {
-      if (announced) this.announce("pulled", { ...announced, after: before, added: [], modified: [], deleted: [], changed: [], failed: true, at: this.clock.now() });
+      if (announced) this.announce("pulled", { ...announced, after: before, added: [], modified: [], deleted: [], changed: [], failed: true, unfinished: await this.mayHaveLanded(), at: this.clock.now() });
       if (err?.code === "TIMEOUT") this._log("warn", "sync.merge-timeout", { before, target });
       await this.unstageHeld(held);
       throw err;

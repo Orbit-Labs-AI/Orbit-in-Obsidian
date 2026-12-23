@@ -1081,12 +1081,22 @@ describe("an answer about a page", () => {
     }
   });
 
+  it("stands again at once after a pull that failed before it wrote a file", async t => {
+    const d = await device(t);
+    d.fire("pulling", d.pull);
+    await d.moves.refresh();
+    assert.deepEqual([d.places(), await d.moves.current()], [[null, WORK], false]);
+    d.fire("pulled", { ...d.pull, after: d.pull.before, unfinished: false });
+    await d.moves.refresh();
+    assert.deepEqual([d.places(), d.states(), await d.moves.current()], [[OLD, WORK], ["moved", "moved", "archived", "deleted"], true]);
+  });
+
   it("is withheld after a pull that failed, whose files may have landed, for the pages that its commits touch, until a pull ends well", async t => {
     const d = await device(t);
     for (let attempt = 0; attempt < 2; attempt++) {
       d.fire("pulling", d.pull);
       await d.moves.refresh();
-      d.fire("pulled", { ...d.pull, after: d.pull.before });
+      d.fire("pulled", { ...d.pull, after: d.pull.before, unfinished: true });
       await d.moves.refresh();
       assert.deepEqual([d.places(), d.states(), await d.moves.current()], [[null, WORK], ["unknown", "moved", "archived", "deleted"], false]);
       assert.deepEqual([P, PLAN].map(path => d.moves.isRead(path)), [false, true]);
