@@ -15,6 +15,7 @@ const { serialize, pageProperties } = require("./properties");
 const { validateAlias } = require("./people");
 const { assertCanEdit } = require("./permissions");
 const { t } = require("../orbit-core/runtime/i18n");
+const { isIndexCompleteSoon } = require("../orbit-core/runtime/metadata-index");
 
 const DEFAULT_LAYOUT = Object.freeze({ memberRoot: "团队/成员与分工", weeklyFolder: "团队/进展汇报/周报/{name}" });
 const KINDS = ["member", "weekly"];
@@ -275,9 +276,9 @@ class MemberFolders {
       for (const c of n.children || []) if (!hiddenPath(c.path)) vis(c);
     };
     vis(folder);
-    const links = mc?.resolvedLinks;
-    if (!links || typeof links !== "object") die(t("Obsidian's link index is unavailable. Wait for indexing before renaming folders."));
-    const chkE = await this.settleEds(a), ep = this.ep;
+    const chkE = await this.settleEds(a);
+    if (!await isIndexCompleteSoon(this.app)) die(t("Obsidian's link index is unavailable. Wait for indexing before renaming folders."));
+    const links = mc.resolvedLinks, ep = this.ep;
     for (const [p, ts] of Object.entries(links)) if (!hiddenPath(p) && Object.keys(ts || {}).some(x => under(x, fr))) {
       this.guard(a, p, true);
       const f = await this.lookup(p);

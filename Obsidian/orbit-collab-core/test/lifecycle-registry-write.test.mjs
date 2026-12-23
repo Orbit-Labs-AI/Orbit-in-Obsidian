@@ -9,8 +9,8 @@ const row = (path, notes = []) => ({ path, sha256: "00", bytes: 3, kind: "origin
 const manifest = rows => JSON.stringify({ version: 1, assets: rows }, null, 2) + "\n";
 const rowsOf = device => JSON.parse(device.textOf(REGISTRY)).assets;
 
-async function maintainer(t, { files = {}, sync = null, git = null } = {}) {
-  const device = createDevice({ login: "maint", admins: ["maint"], sync, git, files: { "Tools/obsidian/registries.json": DECLARATION, [REGISTRY]: manifest([row("Attachments/old.png")]), "Attachments/old.png": "png", ...files } });
+async function maintainer(t, { files = {}, sync = null, git = null, pace } = {}) {
+  const device = createDevice({ login: "maint", admins: ["maint"], sync, git, pace, files: { "Tools/obsidian/registries.json": DECLARATION, [REGISTRY]: manifest([row("Attachments/old.png")]), "Attachments/old.png": "png", ...files } });
   t.after(() => device.dispose());
   return device.start();
 }
@@ -34,6 +34,18 @@ test("a pulled registry keeps its notes while the new files are still missing fr
   device.drop(note);
   assert.equal((await monitor.health({ refresh: true })).registries[0].state, "updated");
   assert.deepEqual(rowsOf(device).map(item => item.related_notes), [[], []]);
+});
+
+test("a registry keeps a note that shows its picture by the bare name while Obsidian has not read the links of that note", async t => {
+  const note = "Notes/new.md", picture = "Attachments/shots/new.png", registry = manifest([row(picture, [note])]);
+  const device = await maintainer(t, { pace: 100, files: { [REGISTRY]: registry, [picture]: "png" } }), monitor = device.service.monitor();
+  device.put(note, "![[new.png]]");
+  device.forgetLinks(note);
+  const { registries: [unread] } = await monitor.health({ refresh: true });
+  assert.deepEqual([unread.state, unread.reason, device.textOf(REGISTRY)], ["pending", "index", registry]);
+  device.readLinks();
+  assert.equal((await monitor.health({ refresh: true })).registries[0].state, "current");
+  assert.equal(device.textOf(REGISTRY), registry);
 });
 
 function onDiskThatIgnoresCase(device) {

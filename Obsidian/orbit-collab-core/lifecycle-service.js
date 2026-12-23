@@ -12,6 +12,7 @@ const {
   createAction, actionLine, actionFile, chk, pick, S, DAY, UNDO_TAKEOVER_MS, undoDue, pendingOn,
 } = require("./lifecycle-records");
 const { t } = require("../orbit-core/runtime/i18n");
+const { isIndexCompleteSoon } = require("../orbit-core/runtime/metadata-index");
 const { taskStoreOf } = require("../orbit-core/collab/document-store");
 const { OPEN_NOTE_CHANGED, saveOpenNote } = require("../orbit-core/storage/open-editor");
 const { BLANK, isPage, isRow, keyOf: ik, attachmentKey, planOf, shapeOf, evidenceFor, isTaken, isSame, sameDocument, begin, byFacts, byPerson, byRetry, perform, abandoned, rivalOf, whereIs, returning } = require("./lifecycle-steps");
@@ -21,7 +22,7 @@ const { syncRuns, withSyncHold, settleHold } = require("./sync-hold");
 const { stateOnDisk } = require("./operation-state");
 const { documentIdIn, evidenceOf, filesBelow, takeInOneTurn } = require("./file-evidence");
 const { _p: { at } } = require("./path-moves");
-const { pathKey, plan, scan, evaluate, pointersOf, createRegistry, builtInProviders, graphOf, _ } = require("./reference-providers");
+const { pathKey, plan, scan, evaluate, pointersOf, mayMissUses, createRegistry, builtInProviders, graphOf, _ } = require("./reference-providers");
 const { directories, loadRecords, statK } = require("./lifecycle-load");
 const { promotedKey, resolveFacts, stampFor, unfinished } = require("./lifecycle-facts");
 const { STEP_DO, STEP_UNDO, ownRecord, readForUndo, requireReadable } = require("./lifecycle-items");
@@ -512,6 +513,8 @@ class LifecycleService {
         else for (const to of targets) links.push({ from: f.path, to, attachment: isAtt(to) });
       }
     }
+    const linksUnread = !await isIndexCompleteSoon(app);
+    if (linksUnread) info(pl, "links-unread");
     for (const [fr, ts] of Object.entries(app.metadataCache?.resolvedLinks || {})) if (!skip(fr) && !inStore(fr)) {
       for (const to of Object.keys(ts || {})) if (to !== fr && !skip(to)) links.push({ from: fr, to, attachment: isAtt(to) });
     }
@@ -528,7 +531,7 @@ class LifecycleService {
     if (unchecked.length) warn(pl, "canvas-unchecked", null, { count: unchecked.length, paths: unchecked.slice(0, 5) });
     return graphOf({
       onProviderError: (kind, error) => warn(pl, "provider-failed", error, { kind }),
-      canvasChange, unchecked, actor: a, admin: Boolean(a && pl.isAdmin?.(a)), files, links, native: safe(() => ws?.list?.(), []),
+      canvasChange, unchecked, linksUnread, actor: a, admin: Boolean(a && pl.isAdmin?.(a)), files, links, native: safe(() => ws?.list?.(), []),
       journal: Object.fromEntries(S("task decision comment ballot reaction").map(k => [k, [...safe(() => jn?.list?.(k), []), ...extra.filter(r => r.kind === k)]])),
       purged: (k, id) => safe(() => jn?.purged?.has?.(`${k}/${id}`) === true, false),
       reviews: safe(() => pl.reviewService?.list?.(), []), boards, anchors, cold: safe(() => jn?.coldTopics?.({})?.topics, []),
@@ -750,7 +753,7 @@ class LifecycleService {
         return STEP_DO[i.step](plugin.api, i, { own, sure, isWritten: Boolean(plugin.journal?.written?.(i.kind, i.id, own)), workspace: plugin.workspaceService });
       },
       isLost: async (op, i) => !(await after(op)).live.has(ik(i)),
-      isFree: async (op, p) => { const { g } = await after(op); return !g.unchecked.length && g.canvasChange === this.canvases.lastChange && !this.isUsed(p) && ![...(g.usersOf.get(pathKey(p)) || [])].some(user => g.docs.get(user)?.state === "live"); },
+      isFree: async (op, p) => { const { g } = await after(op), isKnown = !mayMissUses(g) && await isIndexCompleteSoon(this.app); return isKnown && g.canvasChange === this.canvases.lastChange && !this.isUsed(p) && ![...(g.usersOf.get(pathKey(p)) || [])].some(user => g.docs.get(user)?.state === "live"); },
       forget: async (op, pages) => {
         const store = taskStoreOf(this.app), recorded = this.facts().recorded.get(op.id);
         for (const { path, doc } of pages) {

@@ -99,7 +99,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 
 | 请求 | 参数 | 回答和规则 |
 | --- | --- | --- |
-| `lifecycle.impact` | `action`、`paths`、`choices` | 说明会有哪些内容随这些页面和文件夹一起处理，不改动任何内容。`action` 是 `archive`（默认）或 `delete`。`items` 的每一项有 `key`、`title`、当前的 `choice`，以及 `may` 里允许的选择；另有 `attachments` 和 `links` |
+| `lifecycle.impact` | `action`、`paths`、`choices` | 说明会有哪些内容随这些页面和文件夹一起处理，不改动任何内容。`action` 是 `archive`（默认）或 `delete`。`items` 的每一项有 `key`、`title`、当前的 `choice`，以及 `may` 里允许的选择；另有 `attachments` 和 `links`。`attachments.unchecked` 列出读不出来的画布，或者 Obsidian 还在读取笔记、`attachments.linksUnread` 为 `true` 时，所有附件都留着 |
 | `document.archive` | `paths`、`choices`、`to`、`dryRun`、`agent` | 把页面和文件夹连同属于它们的内容移入归档。`to` 是在归档里的新位置，只能用于一个路径。回答 `{ dryRun, operation, impact }` |
 | `document.delete` | `paths`、`choices`、`dryRun`、`agent` | 同样的步骤，但文件进入 Obsidian 设定的回收站。只有 `choices` 写明时才删除决策或讨论，否则归档 |
 | `document.restore` | `path`、`operationId`、`accept`、`dryRun` | 按原来或现在的 `path`，或按 `operationId`，恢复一个已归档的页面和一起处理的内容；页面删除后已经回来的，只恢复一起处理的内容。见第 4 条 |
