@@ -17,6 +17,17 @@ describe("exporting from Orbit PDF's dialog", () => {
     await app.host.dispose();
   });
 
+  it("asks in the window the person works in, also in a note's own window", async () => {
+    const app = await dialogApp(["Set/One.md"], { save: async () => ({ canceled: true }) });
+    app.button("导出").click();
+    await app.settle(1000);
+    app.host.dom.window.activeWindow = { electronWindow: "own window" };
+    app.button("导出").click();
+    await app.settle(1000);
+    assert.deepEqual(app.asked.save, ["main window", "own window"]);
+    await app.host.dispose();
+  });
+
   it("is ready for another try after the save dialog is cancelled", async () => {
     const app = await dialogApp(["Set/One.md"], { save: async () => ({ canceled: true }) });
     app.button("导出").click();

@@ -155,13 +155,14 @@ module.exports = class OrbitPdfPlugin extends Plugin {
   async pick(isSave, base) {
     const r = require("electron").remote || null;
     if (!r) throw new Error(isSave ? "The save dialog is not available." : "The folder dialog is not available.");
+    const over = window.activeWindow?.electronWindow || r.getCurrentWindow();
     const dir = this.settings.lastDir && fs.existsSync(this.settings.lastDir) ? this.settings.lastDir : undefined;
     if (isSave) {
-      const nm = `${cleanName(base)}.pdf`, res = await r.dialog.showSaveDialog(r.getCurrentWindow(), { defaultPath: dir ? path.join(dir, nm) : nm,
+      const nm = `${cleanName(base)}.pdf`, res = await r.dialog.showSaveDialog(over, { defaultPath: dir ? path.join(dir, nm) : nm,
         filters: [{ name: "PDF", extensions: ["pdf"] }], properties: ["showOverwriteConfirmation", "createDirectory"] });
       return res.canceled || !res.filePath ? null : (/\.pdf$/i.test(res.filePath) ? res.filePath : `${res.filePath}.pdf`);
     }
-    const res = await r.dialog.showOpenDialog(r.getCurrentWindow(), { defaultPath: dir, properties: ["openDirectory", "createDirectory"] });
+    const res = await r.dialog.showOpenDialog(over, { defaultPath: dir, properties: ["openDirectory", "createDirectory"] });
     return res.canceled || !res.filePaths?.length ? null : res.filePaths[0];
   }
   pickSavePath(base) { return this.pick(true, base); }

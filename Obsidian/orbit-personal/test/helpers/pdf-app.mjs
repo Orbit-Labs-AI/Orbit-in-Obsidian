@@ -68,10 +68,10 @@ export async function dialogApp(paths = ["Set/One.md"], options = {}) {
   const electron = {
     shell: { openPath: async target => { asked.opened.push(target); return ""; } },
     remote: {
-      getCurrentWindow: () => null,
+      getCurrentWindow: () => "main window",
       dialog: {
-        showSaveDialog: async () => { asked.save.push(1); return await options.save?.() ?? { canceled: false, filePath: world.at("Out/Result.pdf") }; },
-        showOpenDialog: async () => { asked.folder.push(1); return { canceled: false, filePaths: [world.at("Out")] }; },
+        showSaveDialog: async over => { asked.save.push(over); return await options.save?.() ?? { canceled: false, filePath: world.at("Out/Result.pdf") }; },
+        showOpenDialog: async over => { asked.folder.push(over); return { canceled: false, filePaths: [world.at("Out")] }; },
       },
     },
   };
