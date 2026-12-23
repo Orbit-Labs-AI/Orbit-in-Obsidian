@@ -2,7 +2,7 @@
 
 const { TFile } = require("obsidian");
 const { safePath, ARCHIVE_FOLDER_SEGMENT, EXCLUDED_FOLDER_SEGMENT } = require("../../orbit-core/storage/vault-paths");
-const { documentLifecycle, deletedDocument, standingPage } = require("../../orbit-core/collab/notification-links");
+const { documentLifecycle, deletedDocument, awaitedPage, standingPage } = require("../../orbit-core/collab/notification-links");
 const { place } = require("../../orbit-core/collab/store-layout");
 const { isUuid } = require("../../orbit-core/runtime/ids");
 const { provider } = require("./providers");
@@ -263,7 +263,7 @@ class DecisionHomes {
     for (const p of paths) {
       if (standingPage(this.app, p, lc)) return null;
       const gone = deletedDocument(this.app, p, lc);
-      open ||= !gone && !this.scanned;
+      open ||= !gone && (!this.scanned || awaitedPage(this.app, p, lc));
       if (gone && (!newest || gone.at > newest.at)) newest = gone;
     }
     return open ? undefined : newest;
