@@ -250,7 +250,7 @@ The older requests work with anchors. They also reach the discussions of tasks a
 
 | Operation | Parameters | Answer and rules |
 | --- | --- | --- |
-| `sync.status` | none | `state` and `message`, `unpushed` commits, `conflicts` with `path`, `line` and `logins`, `heldAccess`, `heldDeletes`, `skipped` files, `paused`, `holds` (work of Orbit that sync waits for), `branch` and the state of the team settings in `config` |
+| `sync.status` | none | `state` and `message`, `unpushed` commits, `conflicts` with `path`, `line` and `logins`, `heldAccess`, `heldDeletes`, `heldEmptied`, `skipped` files, `paused`, `holds` (work of Orbit that sync waits for), `branch` and the state of the team settings in `config` |
 | `sync.now` | none | Synchronizes now and answers the status. During a pause nothing happens |
 | `sync.pause` | `minutes` | Pauses for `minutes`: 60 by default, 0 until `sync.resume`, at most 10,080. It answers when a running cycle has stopped, also that of a second Obsidian on this folder, so the repository is then free. Answers the status |
 | `sync.resume` | none | Ends the pause. If there is none, it ends the wait for an operation of Orbit that was cut off; what is there now goes out. Answers the status |
@@ -263,6 +263,7 @@ The older requests work with anchors. They also reach the discussions of tasks a
 2. While folder rules are in force, a change that the operator may not make stays uncommitted: see [held changes](contract/team-files.md#held-changes). `action` is `list` (default); `ask` sends a request to the owner; `discard` puts the team's version back and keeps the operator's in `.git/orbit-sync/kept/`; `restore` does so for a deletion; `keep` leaves it held. These take a `path`, or several `paths`. `dismiss` empties `notes`; `clear`, for a maintainer, empties `crossed`.
 3. After `discard` and `restore`, `held` still shows the list from before; `result` says what was done. When `ask` fails with several paths, the message names those already sent: do not send them again.
 4. While Orbit Sync is off on this device, or Obsidian Git has it, `sync.now`, `sync.pause`, `sync.deletions`, `discard` and `restore` are refused.
+5. `heldEmptied` gives a `count` and the `files` that came back empty or full of zeros, as after a power cut. The team keeps their text until the member restores them or publishes them as they are, in the sync status. No request makes this choice.
 
 ## Projects and cards
 

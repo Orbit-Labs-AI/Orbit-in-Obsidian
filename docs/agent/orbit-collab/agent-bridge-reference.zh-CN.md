@@ -250,7 +250,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 
 | 请求 | 参数 | 回答和规则 |
 | --- | --- | --- |
-| `sync.status` | 无 | `state` 和 `message`，还没推送的提交 `unpushed`，`conflicts` 和其中的 `path`、`line`、`logins`，`heldAccess`，`heldDeletes`，跳过的文件 `skipped`，`paused`，`holds`（同步正在等待的 Orbit 工作），`branch`，以及 `config` 里团队设置的状态 |
+| `sync.status` | 无 | `state` 和 `message`，还没推送的提交 `unpushed`，`conflicts` 和其中的 `path`、`line`、`logins`，`heldAccess`，`heldDeletes`，`heldEmptied`，跳过的文件 `skipped`，`paused`，`holds`（同步正在等待的 Orbit 工作），`branch`，以及 `config` 里团队设置的状态 |
 | `sync.now` | 无 | 马上同步，并回答状态。暂停期间什么都不做 |
 | `sync.pause` | `minutes` | 暂停 `minutes` 分钟：默认 60，0 表示直到 `sync.resume`，最多 10,080。正在进行的同步停下之后才回答，同一文件夹上另一个 Obsidian 的同步也算，所以这时仓库是空闲的。回答状态 |
 | `sync.resume` | 无 | 结束暂停。没有暂停时，不再等待中途断掉的 Orbit 操作；现有的内容会同步出去。回答状态 |
@@ -263,6 +263,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 2. 文件夹规则生效时，操作者无权做的修改不会提交，见[暂留的修改](contract/team-files.zh-CN.md#暂留的修改)。`action` 是 `list`（默认）；`ask` 向负责人发出申请；`discard` 换回团队的版本，操作者的版本存入 `.git/orbit-sync/kept/`；`restore` 对删除做同样的事；`keep` 让它继续暂留。它们需要一个 `path`，或几个 `paths`。`dismiss` 清空 `notes`；`clear` 清空 `crossed`，由维护者发送。
 3. `discard` 和 `restore` 之后，`held` 里仍是处理之前的列表；做了什么，看 `result`。`ask` 有几个路径却中途失败时，消息会列出已经发出的申请：不要再发一次。
 4. 这台设备上 Orbit Sync 已关闭，或者由 Obsidian Git 同步时，`sync.now`、`sync.pause`、`sync.deletions`、`discard` 和 `restore` 会被拒绝。
+5. `heldEmptied` 给出 `count` 和 `files`，也就是变成空白或全是零字节的文件，例如断电之后。成员在同步状态里选择恢复或按现状同步之前，团队一直保留它们原来的内容。没有请求能代为选择。
 
 ## 项目和卡片
 
