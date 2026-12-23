@@ -31,7 +31,7 @@ If the status bar shows **Orbit · Set up identity**:
 - To mention somebody, type `@` in a page or a comment and choose from the list. `@all` stands for everybody. A click on a name in a page shows this member's tasks on the Board.
 - Your folders for tasks and weekly reports get the new name too, and the links to them follow. While **Orbit · {name} · Folders pending** is shown, Orbit still tries.
 - You may move these folders within the vault. Leave the file `orbit-member-folder.json` in them: Orbit knows them by it.
-- When you change the account in Git, Orbit notices it as soon as you come back to Obsidian.
+- When you change the account in Git, Orbit notices it as soon as you come back to Obsidian. If a dialog with your text is open then, it hides the text and says whose it is. The text shows again when your account is back, as long as the dialog stays open.
 
 ### Your first steps
 

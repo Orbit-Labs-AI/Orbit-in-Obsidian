@@ -1,5 +1,6 @@
 "use strict";
 
+const { frontmatterLastLine } = require("../markdown/frontmatter");
 const { KINDS, SIGNATURE_SIZE, MAX_HEADINGS, MAX_TITLE } = require("./comment-records");
 
 const FENCE = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
@@ -221,7 +222,7 @@ function parseStructure(text, key = "") {
     if (hit.text === text) { cache.delete(k); cache.set(k, hit); return hit.structure; }
   }
   const src = linesOf(text), all = [];
-  const matterEnd = src.lines[0] === "---" ? src.lines.findIndex((l, i) => i > 0 && (l === "---" || l === "...")) : -1;
+  const matterEnd = frontmatterLastLine(src.lines);
   const flat = parseRange(src, matterEnd + 1, src.lines.length - 1);
   const root = { kind: "document", line: matterEnd + 1, endLine: src.lines.length - 1, children: [], parent: null, headings: [], level: 0 };
   const stack = [root];

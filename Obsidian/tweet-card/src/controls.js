@@ -3,7 +3,7 @@
 const { Menu, Notice, editorInfoField, setIcon } = require('obsidian');
 const { t, registerCatalogs } = require('../../orbit-core/runtime/i18n');
 const { STRINGS, lang } = require('./strings');
-const { uniqueLink, insideBlock, parseLinkLine, isCard, switchLink, resizeLink, sameUrl, safeUrl, sectionDigest } = require('./links');
+const { uniqueLink, insideBlock, parseLinkLine, isCard, switchLink, resizeLink, shownWidth, sameUrl, safeUrl, sectionDigest } = require('./links');
 const { tryGet, pluginApi, makeButton, setCardWidth, widthRange } = require('./render');
 
 registerCatalogs([() => require('../../orbit-core/locales/collab/cards'), () => require('../../orbit-core/locales/shared/common')]);
@@ -86,7 +86,7 @@ const refused = message => Object.assign(new Error(message), { code: 'refused' }
 const titleTaken = () => t('This link already has a title, so the note is unchanged.');
 const noMatch = () => t('Cards could not identify a single matching link, so the note is unchanged.');
 
-async function rewriteNote(plugin, path, find, edit) {
+async function rewriteLink(plugin, path, find, edit) {
   const file = noteFile(plugin, path);
   if (!file) throw Object.assign(new Error('No note at this path.'), { code: 'not-found' });
   const check = () => {
@@ -94,10 +94,8 @@ async function rewriteNote(plugin, path, find, edit) {
     if (denied) throw refused(denied);
   };
   check();
-  const { saveOpenNote, OPEN_NOTE_CHANGED } = require('../../orbit-core/storage/open-editor');
-  if (plugin.app.workspace?.getLeavesOfType && await saveOpenNote(plugin.app, file) === 'changed') throw refused(t(OPEN_NOTE_CHANGED));
   let changed = false;
-  await plugin.app.vault.process(file, text => {
+  await require('../../orbit-core/storage/open-editor').rewriteNote(plugin.app, file, require('../../orbit-core/storage/note-text').withoutMark(text => {
     check();
     const lines = text.split('\n');
     const found = find(lines, text);
@@ -110,7 +108,7 @@ async function rewriteNote(plugin, path, find, edit) {
     if (section) section.digest = sectionDigest(lf(next));
     changed = true;
     return next;
-  });
+  }));
   return changed;
 }
 
@@ -121,7 +119,7 @@ async function editLine(plugin, host, accept, edit) {
   try {
     if (!inOwnText(host)) throw refused(noMatch());
     if (!where.view) {
-      return await rewriteNote(plugin, where.sourcePath, (lines, text) => {
+      return await rewriteLink(plugin, where.sourcePath, (lines, text) => {
         const sec = where.section;
         const section = sec && sectionDigest(lf(text)) === sec.digest ? sec : null;
         const found = uniqueLink(lines, section, matches);
@@ -141,7 +139,7 @@ async function editLine(plugin, host, accept, edit) {
     });
     return true;
   } catch (error) {
-    new Notice(error?.code === 'refused' ? error.message : error?.code === 'not-found' ? noMatch()
+    new Notice(['refused', 'CONFLICT'].includes(error?.code) ? error.message : error?.code === 'not-found' ? noMatch()
       : t('Cards could not save the change; check the note before trying again.'));
     return false;
   }
@@ -149,7 +147,7 @@ async function editLine(plugin, host, accept, edit) {
 
 function rewriteNoteLine(plugin, path, lineNo, accept, edit) {
   const line = { lineStart: lineNo - 1, lineEnd: lineNo - 1 };
-  return rewriteNote(plugin, path, lines => uniqueLink(lines, line, () => true),
+  return rewriteLink(plugin, path, lines => uniqueLink(lines, line, () => true),
     (text, link) => accept(link) ? edit(text) : null);
 }
 
@@ -172,13 +170,15 @@ const resizeNoteLine = (plugin, path, lineNo, width) => rewriteNoteLine(
 
 const switchCard = (plugin, host, on) => editLine(plugin, host, ...switchOp(plugin, on));
 
+const isAsWide = (link, { where, width }) => link.width === width || (!where.section && shownWidth(link.label) === width);
+
 async function resizeCard(plugin, host, width) {
   const card = host.orbitCard;
   if (!card) return false;
   const val = width === null ? null : Math.round(width);
   const changed = val !== card.width && await editLine(
     plugin, host,
-    link => isCard(link, plugin.settings.namedLinks) && (Boolean(card.where?.view) || link.width === card.width),
+    link => isCard(link, plugin.settings.namedLinks) && (Boolean(card.where.view) || isAsWide(link, card)),
     text => resizeLink(text, val, shortUrl),
   );
   if (changed) card.width = val;

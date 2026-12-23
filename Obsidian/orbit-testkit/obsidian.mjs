@@ -8,7 +8,8 @@ import { createMetadataCache } from "./obsidian/metadata.mjs";
 import { createFileManager } from "./obsidian/file-manager.mjs";
 import { createWorkspace } from "./obsidian/workspace.mjs";
 import { createPlugins } from "./obsidian/plugins.mjs";
-import { createDialogs, Scope } from "./obsidian/dialogs.mjs";
+import { createDialogs } from "./obsidian/dialogs.mjs";
+import { createKeymap } from "./obsidian/keymap.mjs";
 import { extensionRegistrations } from "./obsidian/extensions.mjs";
 import { parseYaml, stringifyYaml } from "./obsidian/yaml.mjs";
 import { frontMatterInfo, splitLink } from "./obsidian/notes.mjs";
@@ -25,10 +26,11 @@ export function createObsidian(options = {}) {
   if (vault.clock !== clock || dom.clock !== clock || vault.disk !== disk) throw new Error("Use one clock and disk per test app");
   const metadataCache = options.metadataCache ?? createMetadataCache(vault, { delay: options.metadataDelay });
   const fileManager = createFileManager(vault, metadataCache, options);
+  const { keymap, Scope, isModEvent, openScopes, dispose: releaseKeys } = createKeymap(dom);
   const appId = options.appId ?? "test";
   const storage = dom.window.localStorage;
   const app = printsAs({
-    appId, vault, metadataCache, fileManager, scope: new Scope(),
+    appId, vault, metadataCache, fileManager, keymap, scope: keymap.getRootScope(),
     loadLocalStorage(key) {
       const raw = storage.getItem(appId + "-" + key);
       try { return JSON.parse(raw); } catch { return raw; }
@@ -45,7 +47,7 @@ export function createObsidian(options = {}) {
     app, clock, disk, vault, dom, notices: [], menus: new Set(), modals: new Set(),
     postProcessors: new Set(), codeBlockProcessors: new Map(), protocols: new Map(), extensions: new Set(),
   }, describeHost);
-  const dialogs = createDialogs(dom, host);
+  const dialogs = createDialogs(dom, host, { keymap, Scope });
   const workspace = createWorkspace(vault, { ...options, dom, app, notice: message => new dialogs.Notice(message) });
   const plugins = createPlugins(host);
   const { Component } = vault.classes;
@@ -57,10 +59,10 @@ export function createObsidian(options = {}) {
     constructor(containerEl) { super(); this.containerEl = containerEl; }
   }
   const obsidian = {
-    ...vault.classes, ...workspace.classes, ...dialogs, ...controls, Plugin: plugins.Plugin,
+    ...vault.classes, ...workspace.classes, ...dialogs, ...controls, Scope, Plugin: plugins.Plugin,
     MetadataCache: metadataCache.constructor, MarkdownRenderChild, EditorSuggest: Suggest, AbstractInputSuggest: Suggest,
     Platform: { isDesktop: true, isDesktopApp: true, isMobile: false, isMacOS: disk.platform === "darwin", isWin: disk.platform === "win32", isLinux: disk.platform === "linux" },
-    Keymap: { isModEvent: event => event[disk.platform === "darwin" ? "metaKey" : "ctrlKey"] ? "tab" : false },
+    Keymap: { isModEvent },
     parseYaml, stringifyYaml, normalizePath, getFrontMatterInfo: frontMatterInfo, parseLinktext: splitLink,
     editorInfoField: Symbol("editorInfo"), editorLivePreviewField: Symbol("editorLivePreview"),
     requestUrl: options.network?.requestUrl ?? offline,
@@ -82,7 +84,7 @@ export function createObsidian(options = {}) {
   Object.assign(dom.window, { app, fetch: globals.fetch });
   let disposed = false;
   return Object.assign(host, {
-    obsidian, workspace, metadataCache, fileManager,
+    obsidian, workspace, metadataCache, fileManager, openScopes,
     sandbox: () => loader.createSandbox(obsidian, { builtins, globals, overrides }),
     load: plugins.load, unload: plugins.unload,
     async start(entries = []) {
@@ -101,6 +103,7 @@ export function createObsidian(options = {}) {
       for (const menu of host.menus) menu.hide();
       for (const notice of [...host.notices]) notice.hide();
       await workspace.dispose();
+      releaseKeys();
       await metadataCache.dispose();
       vault.adapter.unwatch();
       vault.requestSaveConfig.cancel();

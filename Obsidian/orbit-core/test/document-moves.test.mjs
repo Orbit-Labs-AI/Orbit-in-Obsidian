@@ -320,6 +320,42 @@ describe("what one device does and another has not seen", () => {
     });
   }
 
+  it("a deletion under a name that the page had left by a rename outside Obsidian leaves the page restricted where it now is, whichever came first, until the page itself is deleted", async t => {
+    for (const isRenamedFirst of [true, false]) for (const isCommitted of [true, false]) {
+      const order = `${isRenamedFirst ? "renamed" : "deleted"} first, the deletion ${isCommitted ? "" : "not "}committed`, history = createHistory(), base = [history.add(PLAN, { at: ago(20) })];
+      const device = login => open(t, login, { pages: { [PLAN]: byAlice() }, files: restricted(ago(9), { permission: "participants", editors: ["carol"] }), history }), alice = await device("alice"), bob = await device("bob");
+      const rename = () => history.rename(PLAN, RENAMED, { by: "carol", on: base }), remove = async () => { await alice.remove(PLAN); return isCommitted ? history.remove(PLAN, { on: base }) : base[0]; };
+      const tips = [];
+      for (const step of isRenamedFirst ? [rename, remove] : [remove, rename]) { tips.push(await step()); t.mock.timers.tick(MINUTE); }
+      history.merge(tips);
+      await alice.create(RENAMED);
+      await alice.pull([]);
+      await send(alice, bob);
+      await bob.pull([[PLAN, RENAMED]]);
+      assert.deepEqual([alice.permission(RENAMED), bob.permission(RENAMED), committed(alice, RENAMED, "alice", alice.device.index)], ["participants", "participants", "participants"], order);
+      await alice.create(PLAN);
+      assert.equal(alice.permission(PLAN), "team", order + ": a new page at the old name");
+      await alice.remove(RENAMED);
+      await alice.create(RENAMED);
+      assert.equal(alice.permission(RENAMED), "team", order + ": the page itself was deleted");
+    }
+  });
+
+  it("a page written anew under the name of a deleted one and then renamed outside Obsidian does not get the deleted page's restriction", async t => {
+    const history = createHistory();
+    history.add(PLAN, { at: ago(20) });
+    const alice = await open(t, "alice", { pages: { [PLAN]: byAlice() }, files: restricted(ago(9)), history });
+    await alice.remove(PLAN);
+    history.remove(PLAN);
+    await alice.create(PLAN);
+    history.add(PLAN);
+    await alice.pull([]);
+    const before = alice.permission(PLAN);
+    history.rename(PLAN, RENAMED, { by: "carol" });
+    await alice.pull([[PLAN, RENAMED]]);
+    assert.deepEqual([before, alice.permission(RENAMED), committed(alice, RENAMED, "alice", alice.device.index)], ["team", "team", "team"]);
+  });
+
   it("a deletion that could not be written at once says what its author had seen, not what arrived while it waited", async t => {
     const files = restricted(ago(9), { permission: "participants", editors: ["carol"] }), alice = await open(t, "alice", { pages: { [PLAN]: byAlice() }, files }), carol = await open(t, "carol", { pages: { [PLAN]: byAlice() }, files });
     await carol.rename(PLAN, RENAMED);

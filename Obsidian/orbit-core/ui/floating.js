@@ -2,6 +2,7 @@
 
 const { Scope } = require("obsidian");
 const { frameScheduler } = require("../runtime/frame");
+const { composingKey } = require("./composition");
 const ensureKitStyles = (doc, layer) => require("./kit-styles-runtime").ensureKitStyles(doc, layer);
 
 const OVERLAY_OFFSET_PX = 8;
@@ -79,7 +80,7 @@ function overlayPosition({ box, width, height, viewportWidth, viewportHeight, pl
   return { left: Math.round(left), top: Math.round(top), side: up ? "top" : "bottom" };
 }
 
-const within = (entry, target) => contains(entry.el, target) || contains(entry.anchor, target) || contains(entry.referenceNode?.(), target);
+const within = (entry, target) => contains(entry.el, target) || contains(entry.referenceNode?.() || entry.anchor, target);
 const topmost = (reg, tooltips = true) => {
   for (let i = reg.stack.length - 1; i >= 0; i--) if (tooltips || reg.stack[i].kind !== "tooltip") return reg.stack[i];
   return null;
@@ -122,7 +123,7 @@ function listen(doc, reg) {
     if (top && !within(top, target) && dismissOnPress(top, event)) top.close("outside");
   };
   const onKeyDown = event => {
-    if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229 || topmost(reg)?.composing || searchClaimsEscape(doc, reg)) return;
+    if (event.key !== "Escape" || event.defaultPrevented || composingKey(event) || topmost(reg)?.composing || searchClaimsEscape(doc, reg)) return;
     if (!escapeTopmost(reg)) return;
     event.preventDefault(); event.stopPropagation();
   };
@@ -318,7 +319,7 @@ function floating(anchor, build, options = {}) {
     if (typeof Scope === "function" && host?.keymap && host.scope) {
       scope = new Scope(host.scope);
       scope.register([], "Escape", event => {
-        if (event?.isComposing || topmost(reg)?.composing || searchClaimsEscape(doc, reg)) return true;
+        if (composingKey(event) || topmost(reg)?.composing || searchClaimsEscape(doc, reg)) return true;
         escapeTopmost(reg);
         return false;
       });

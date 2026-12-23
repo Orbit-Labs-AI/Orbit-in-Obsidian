@@ -56,7 +56,7 @@ test("diagnostics carry the device's own time", async () => {
 });
 ```
 
-`advance(ms)` runs what is due and waits for promises and files in between; `until(promise)` moves the time as far as the promise needs and fails when nothing can wake it any more. `sleepComputer(ms)`, `setWallClock(time)` and `hide()` do what a laptop, a corrected clock and a minimized window do. For code that cannot be loaded through a sandbox, `clock.install(t)` replaces the globals of the process until the test ends or you call the restore function it returns. With nested installations the most recent active clock wins, regardless of cleanup order. `queueMicrotask` still shares the native microtask queue with promise callbacks and needs no clock advance.
+`advance(ms)` runs what is due and waits for promises and files in between, real files included; `until(promise)` moves the time as far as the promise needs and fails when nothing can wake it any more. A real child process does not hold a step back: pass its promise to `clock.track()`. `sleepComputer(ms)`, `setWallClock(time)` and `hide()` do what a laptop, a corrected clock and a minimized window do. For code that cannot be loaded through a sandbox, `clock.install(t)` replaces the globals of the process until the test ends or you call the restore function it returns. With nested installations the most recent active clock wins, regardless of cleanup order. `queueMicrotask` still shares the native microtask queue with promise callbacks and needs no clock advance.
 
 ## Disk and faults
 
@@ -225,7 +225,7 @@ Call `const cache = createMetadataCache(vault, { delay: 20 })` from `obsidian/me
 
 ## Editor
 
-`createEditor({ text, livePreview: true, onChange })` from `obsidian/editor.mjs` exposes the editor and `editor.cm.dispatch(spec)`. Positions count UTF-16 units after line endings become LF. A Live Preview transaction that edits inside the hidden properties can disappear in full: check `editor.getValue()` afterwards. Use `filter: false` to bypass the filter. The kit models text and selection, not CodeMirror extensions or undo history.
+`createEditor({ text, livePreview: true, onChange })` from `obsidian/editor.mjs` exposes the editor and `editor.cm.dispatch(spec)`. Positions count UTF-16 units after line endings become LF. A Live Preview transaction that edits inside the hidden properties can disappear in full: check `editor.getValue()` afterwards. Use `filter: false` to bypass the filter. `editor.undo()` and `editor.redo()` take back and repeat one transaction at a time, as CodeMirror does once half a second has passed between two edits. A transaction with `annotations: [cm.Transaction.addToHistory.of(false)]` is no step: it stays, and the steps around it move along. What a view sets with `setViewData(text, false)` is a step; a new file starts without any. The kit does not run CodeMirror extensions.
 
 ## Markdown views
 
@@ -238,6 +238,10 @@ Call `const cache = createMetadataCache(vault, { delay: 20 })` from `obsidian/me
 ## Obsidian host
 
 `createObsidian({ files })` from `obsidian.mjs` returns `app`, the `obsidian` module, `clock`, `dom`, `disk` and `sandbox()`. Use `await host.load("orbit-notify")` for one real plugin before layout, or `await host.start(["orbit-identity", "orbit-notify"])` for startup in that order. Each plugin gets its own module cache in one window. The host registers editor extensions but does not execute them or render Markdown. Menus, notices, modal controls and settings use the test DOM. End with `await host.dispose()`.
+
+## Keys and scopes
+
+`app.keymap` follows Obsidian 1.15.1. Each window has its own stack of scopes, and the top one sees a key before the field that has the focus. Its first match decides, and only the answer `false` keeps the key from the field. A key the scope does not know goes to its parent, never to the scope below it. A modal opens with a scope of its own and moves the focus to its first control. When it closes, it gives both back. In a test, press keys with `host.dom.press("Enter", { mod: true })` and do not call a handler. `host.openScopes()` lists the scopes that are open, and the teardown of `compose()` names those a test left behind.
 
 ## Offline HTTP
 

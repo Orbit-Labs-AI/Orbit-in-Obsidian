@@ -38,6 +38,22 @@ test("a four-space fence sample never exposes a link to a stale click or hides t
   assert.equal(disk.text(path), text);
 });
 
+test("in a note that begins with a byte order mark the second of two equal cards is widened and switched, and the mark stays", async t => {
+  const text = "# Title\n\n" + card + "\n\nText\n\n" + card + "\n";
+  const { plugin, dom, source, disk, vault, notices } = await startCards(t, { files: { [path]: "\uFEFF" + text }, data: { settings: { namedLinks: true, language: "en" } } });
+  const drawn = { text: await vault.read(vault.getFileByPath(path)), lineStart: 6, lineEnd: 6 };
+  const root = dom.document.body.createDiv();
+  root.createEl("p").createEl("a", { cls: "external-link", text: "Source|400", href: url, attr: { title: "card" } });
+  source("live-preview").renderLinks(plugin, root, { sourcePath: path, getSectionInfo: () => drawn, addChild() {} });
+  const host = root.querySelector(".tweet-card-host");
+  const second = changed => "\uFEFF" + text.slice(0, text.lastIndexOf(card)) + changed + "\n";
+  assert.equal(await plugin.resizeCard(host, 520), true);
+  assert.equal(disk.text(path), second(card.replace("400", "520")));
+  assert.equal(await plugin.switchCard(host, false), true);
+  assert.equal(disk.text(path), second("[Source](" + url + ' "nocard")'));
+  assert.equal(notices.length, 0);
+});
+
 test("a closing fence counts indentation inside the quote and list, not from the margin", async t => {
   const { plugin, disk, host } = await reading(t);
   const text = ["> 1. ~~~md", ">        ~~~", ">    " + card, ">       ~~~", "", card].join("\r\n");
@@ -71,15 +87,16 @@ test("a bridge switch and the line command leave a web link's own title intact",
 });
 
 test("a pending title edit in another pane wins over an old card and a bridge switch", async t => {
-  const { plugin, disk, host, vault, app } = await reading(t);
+  const { plugin, disk, host, vault, app, clock } = await reading(t);
   await app.workspace.loadLayout();
   const leaf = app.workspace.getLeaf(true);
   await leaf.openFile(vault.getFileByPath(path));
   leaf.view.editor.setValue(titled);
   assert.equal(await plugin.switchCard(host, false), false);
-  assert.equal(disk.text(path), titled);
   await assert.rejects(plugin.api.request({ operation: "cards.switch", path, line: 1, card: false }), { code: "refused" });
   assert.equal(leaf.view.editor.getValue(), titled);
+  await clock.advance(2000);
+  assert.equal(disk.text(path), titled);
 });
 
 test("a bridge resize never overwrites a pull when an open editor also has unsaved changes", async t => {
@@ -91,7 +108,7 @@ test("a bridge resize never overwrites a pull when an open editor also has unsav
   const pulled = card + "\nTeam update";
   disk.outside.replace(path, pulled);
   await assert.rejects(plugin.api.request({ operation: "cards.resize", path, line: 1, width: 560 }),
-    { code: "refused", message: /note changed/ });
+    { code: "CONFLICT", message: /note changed/ });
   assert.equal(disk.text(path), pulled);
   assert.equal(leaf.view.editor.getValue(), card + "\nDraft");
 });

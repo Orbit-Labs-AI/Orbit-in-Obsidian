@@ -46,7 +46,7 @@ Source: `Obsidian/tweet-card/src/`, `Obsidian/diagrams/src/`, `Obsidian/orbit-co
 
 ## Width
 
-1. A card's own width stands at the end of the link's text: `|` and 2 to 4 digits, as in `[text|480](address "card")`. After a backslash, `|` is text.
+1. A card's own width stands at the end of the link's text: `|` and 2 to 4 digits, as in `[text|480](address "card")`. After a backslash, `|` is text; a callout in Live Preview and an embed show both alike, so there such a text counts as the width until the card is resized.
 2. Without one, a card takes the setting `width`: 320 to 800 px, 550 unless set.
 3. A card is never wider than the text column. A stored width below 280 px (X post) or 240 px (others) counts as that minimum.
 
@@ -80,7 +80,7 @@ Source: `Obsidian/tweet-card/src/`, `Obsidian/diagrams/src/`, `Obsidian/orbit-co
 - **Retry** and **Refresh cards in this note** ask at once.
 - An older answer stays on screen while a card asks and when it fails. Only `gone` replaces it, and removes it from the cache. Text alone never replaces a full X post.
 - At GitHub's limit the public address is not asked until the time GitHub names.
-- GitHub cards without an answer ask by themselves when GitHub answers Orbit Projects again, and all of them when its account or connection changes. Nothing of the former account stays on screen.
+- GitHub cards without an answer ask by themselves when GitHub answers Orbit Projects again and enough requests are left, and all of them when its account or connection changes. Nothing of the former account stays on screen.
 
 ## Who draws a diagram
 

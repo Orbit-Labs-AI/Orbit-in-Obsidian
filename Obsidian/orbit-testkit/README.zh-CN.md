@@ -56,7 +56,7 @@ test("diagnostics carry the device's own time", async () => {
 });
 ```
 
-`advance(ms)` 执行到期的回调，中间会等待 promise 和文件操作；`until(promise)` 把时间推进到这个 promise 需要的地方，如果已经没有任何事情能唤醒它，就立刻失败。`sleepComputer(ms)`、`setWallClock(time)` 和 `hide()` 分别模拟合上笔记本、校正系统时间和最小化窗口。无法通过沙箱加载的代码，用 `clock.install(t)` 替换进程的全局变量。测试结束时会自动恢复，也可以提前调用它返回的恢复函数。嵌套安装时，无论按什么顺序清理，始终使用最近安装且仍然有效的时钟。`queueMicrotask` 仍与 Promise 回调共用原生微任务队列，无需推进时钟。
+`advance(ms)` 执行到期的回调，中间会等待 promise 和文件操作，真实文件也算；`until(promise)` 把时间推进到这个 promise 需要的地方，如果已经没有任何事情能唤醒它，就立刻失败。时钟不会等真实的子进程；要等，就把它的 promise 交给 `clock.track()`。`sleepComputer(ms)`、`setWallClock(time)` 和 `hide()` 分别模拟合上笔记本、校正系统时间和最小化窗口。无法通过沙箱加载的代码，用 `clock.install(t)` 替换进程的全局变量。测试结束时会自动恢复，也可以提前调用它返回的恢复函数。嵌套安装时，无论按什么顺序清理，始终使用最近安装且仍然有效的时钟。`queueMicrotask` 仍与 Promise 回调共用原生微任务队列，无需推进时钟。
 
 ## 磁盘与故障
 
@@ -225,7 +225,7 @@ test("the Enter that ends a composition does not send the reply", () => {
 
 ## 编辑器
 
-`obsidian/editor.mjs` 的 `createEditor({ text, livePreview: true, onChange })` 提供编辑器和 `editor.cm.dispatch(spec)`。换行统一成 LF 后按 UTF-16 码元计数。实时预览中，改动隐藏属性的事务可能整笔被丢弃，之后要检查 `editor.getValue()`。设 `filter: false` 可绕过过滤。这里模拟文本和选区，不运行 CodeMirror 扩展，也不保留撤销历史。
+`obsidian/editor.mjs` 的 `createEditor({ text, livePreview: true, onChange })` 提供编辑器和 `editor.cm.dispatch(spec)`。换行统一成 LF 后按 UTF-16 码元计数。实时预览中，改动隐藏属性的事务可能整笔被丢弃，之后要检查 `editor.getValue()`。设 `filter: false` 可绕过过滤。`editor.undo()` 和 `editor.redo()` 每次撤销或重做一个事务，与 CodeMirror 中两次编辑相隔半秒以上时一致。带 `annotations: [cm.Transaction.addToHistory.of(false)]` 的事务不算一步：它会留下，前后的步骤随之移位。视图用 `setViewData(text, false)` 写入的内容算一步；打开另一个文件时历史从头开始。这里不运行 CodeMirror 扩展。
 
 ## Markdown 视图
 
@@ -238,6 +238,10 @@ test("the Enter that ends a composition does not send the reply", () => {
 ## Obsidian 宿主
 
 `obsidian.mjs` 的 `createObsidian({ files })` 返回 `app`、`obsidian` 模块、`clock`、`dom`、`disk` 和 `sandbox()`。用 `await host.load("orbit-notify")` 在恢复布局前单独加载真实插件，或用 `await host.start(["orbit-identity", "orbit-notify"])` 按指定顺序启动。各插件共享窗口，但模块缓存独立。宿主登记编辑器扩展，不执行扩展，也不渲染 Markdown。菜单、通知、对话框控件和设置使用测试 DOM。最后调用 `await host.dispose()`。
+
+## 按键与作用域
+
+`app.keymap` 与 Obsidian 1.15.1 一致。每个窗口有自己的一叠按键作用域（scope），最上面的一个比获得焦点的输入框先看到按键。由其中第一条匹配的登记决定，只有返回 `false` 才不让按键到达输入框。这个作用域不认识的按键交给它的 parent，不会落到叠在下面的那一个。对话框打开时带着自己的作用域，并把焦点移到第一个控件；关闭时两者都还回去。测试里用 `host.dom.press("Enter", { mod: true })` 按键，不要直接调用处理函数。`host.openScopes()` 列出此刻打开的作用域，`compose()` 收尾时会指出测试留下的那些。
 
 ## 离线 HTTP
 

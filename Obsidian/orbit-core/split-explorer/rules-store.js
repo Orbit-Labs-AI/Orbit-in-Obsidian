@@ -73,7 +73,7 @@ class RulesStore {
     for (const { file, path } of notes ?? []) this.source._checkEdit(file, path);
   }
 
-  writeVaultRules(text, expected, { allowMerge = false, change = null, notes, verify } = {}) {
+  writeVaultRules(text, expected, { allowMerge = false, change = null, notes, verify, quiet = false } = {}) {
     this.source.watchWindow();
     this._setVaultRules(text);
     return this.source._trackWork(this.vaultWrite = (this.vaultWrite ?? Promise.resolve(true)).then(async () => {
@@ -106,7 +106,7 @@ class RulesStore {
         return true;
       } catch (err) {
         if (err instanceof StaleRulesPull) {
-          this._interruptedSave();
+          if (!quiet) this._interruptedSave();
         } else if (!this.source._blockedWrite(err)) {
           console.error('Orbit Split View: could not write .split-explorer', err);
           new Notice(translate('Split View could not save the section rules and left the file on disk unchanged.'));
@@ -120,12 +120,13 @@ class RulesStore {
     }));
   }
 
-  _saveRenames(paths, { hidden, verify } = {}) {
+  _saveRenames(paths, { hidden, verify, quiet } = {}) {
     const before = this.vaultText;
     const rules = this.guard.mayWriteRules() ? this._followMoves(paths) : {};
-    if (rules.vault) this.writeVaultRules(this.vaultText, before, { allowMerge: true, verify });
-    if (rules.device || hidden) this.source.persistSettings({ verify });
-    return rules.vault || rules.device;
+    const saves = [];
+    if (rules.vault) saves.push(this.writeVaultRules(this.vaultText, before, { allowMerge: true, verify, quiet }));
+    if (rules.device || hidden) saves.push(this.source.persistSettings({ verify }));
+    return rules.vault || rules.device ? Promise.all(saves).then((saved) => !saved.includes(false)) : null;
   }
 
   _usesSectionRule(item) {

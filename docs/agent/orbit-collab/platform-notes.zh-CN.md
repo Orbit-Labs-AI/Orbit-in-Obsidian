@@ -63,7 +63,7 @@ updated: 2026-12-23
 1. `app.saveLocalStorage` 和 `app.loadLocalStorage` 把值留在一台设备上，只对一个知识库有效，从不同步。草稿、设备 ID、视图的选择和小的快照都放在这里。
 2. `app.secretStorage` 只接受由小写字母、数字和连字符组成的 ID；用含 `:` 的 ID 保存的密钥，重启后就没了。Orbit Projects 把令牌保存在 `orbit-projects-github-<login>` 下，同时仍读取旧版本的 ID（`orbit-projects/src/auth.js`）。
 3. `requestUrl` 走 Chromium 的网络，用它的 DNS 缓存、连接、代理、PAC 文件和虚拟网卡。Node 的 `https` 则向操作系统查地址，在使用假地址的代理后面，会得到 `198.18.0.0/15` 里的地址。因此 Orbit Cards 用 `requestUrl` 访问 X 和 GitHub 的固定主机，用 `https` 访问网页，并在那里检查每个地址，拒绝保留地址（`tweet-card/src/fetch.js`）。
-4. 在 macOS 上，Obsidian 的命令行按 8 KiB 一段读取输入（在 1.14.4 和 1.14.5 里核对过）。被切成两半的字符会变成 U+FFFD。所以 [Agent 桥](agent-bridge-reference.md)（英文）只发送 ASCII，请求本身放在临时文件里传递。
+4. 在 macOS 上，Obsidian 的命令行按 8 KiB 一段读取输入（在 1.14.4 和 1.14.5 里核对过）。被切成两半的字符会变成 U+FFFD。所以 [Agent 桥](agent-bridge-reference.zh-CN.md)只发送 ASCII，请求本身放在临时文件里传递。
 
 ## Electron 和 Chromium
 
@@ -71,6 +71,8 @@ updated: 2026-12-23
 2. 隐藏或最小化的窗口收不到 `requestAnimationFrame`，计时器也会变慢，最慢每分钟一次。所以 `orbit-core/runtime/frame.js` 的调度器不等帧也会继续，等待视图的工作则在视图重新显示时执行（`orbit-core/runtime/visibility.js`）。在隐藏的窗口里，Git 时限的一步可能晚 30 秒以上，被当成休眠；卡住的命令因此要等更久才会被停下。这是读代码发现的，没有测量过。
 3. Mac 休眠时 `performance.now()` 会停，Windows 休眠时却不停。诊断记录会拿它和挂钟时间比较，也监听 Electron 的 `suspend` 和 `resume`（`orbit-core/runtime/diagnostics.js`）。
 4. 被其他窗口挡住的窗口也会漏掉帧，除非程序启动时带上 `--disable-renderer-backgrounding`、`--disable-backgrounding-occluded-windows` 和 `--disable-background-timer-throttling`。端到端测试环境启动 Obsidian 时带着这些参数，在 macOS 上还用 `open -g`，这样不会抢走焦点。因此它对后台窗口测得的时间偏短。
+5. 输入法组字时，它的按键仍然触发 `keydown`。用来关掉候选框的 Escape，`key` 是 `Escape`，`isComposing` 为 true（见过：在 Chrome 里用 DevTools 开始组字，没有用真正的输入法试过）。Obsidian 像对待其他按键一样把它交给按键作用域，对话框会通过 `Modal.onEscapeKey` 关闭（在 1.15.1 和 1.16.2 里读到）。所以由 `orbit-core/ui/composition.js` 里的 `composingKey` 认出这类按键，`typingModal` 则覆盖这个方法。
+5. 在 Windows 上，别的程序能不能重命名或删除一个文件，由打开它的程序决定，而且对这个文件的每个名称都一样。杀毒软件和搜索索引会打开刚写好或刚改名的文件，所以可能 `fs.rename` 成功，紧接着的 `fs.unlink` 却以 `EPERM` 或 `EBUSY` 失败。删除也可能已经成功，名称却还在，而且谁都打不开，直到最后一个读它的程序关闭它。因此，先取走再删除文件的代码，必须记下这个文件已经用完；Orbit Sync 在 `orbit-sync/src/vault-files.js` 里这样做。以上是 Windows 文档的说法；测试模拟了这种情况，没有在 Windows 电脑上实测。
 
 ## Git
 

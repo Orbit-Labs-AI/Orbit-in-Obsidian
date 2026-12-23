@@ -3,10 +3,12 @@
 const { Component, Notice } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
 const { t } = require("../../orbit-core/runtime/i18n");
+const { isInlineTask } = require("../../orbit-core/tasks/task-tree");
 const { dateField } = require("../../orbit-collab-core/date-picker");
 const { createLiveEditor } = require("../../orbit-collab-core/live-editor");
 const { pickDecision, chipList } = require("../../orbit-collab-core/pickers");
 const { newId } = require("../../orbit-core/runtime/ids");
+const { composingKey } = require("../../orbit-core/ui/composition");
 const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
 const {
   VIEW_TYPE, TASK_FIELDS, DEFAULT_TASK, element, input, select, titleCase, conflicted, same, copy, short,
@@ -23,7 +25,7 @@ const {
 } = require("./modals");
 const { breadcrumb, coldRecord, retryCold } = require("./rows");
 const {
-  clampMarkdown, decisionOf, isInlineTask, makeRichField, nextPanelSerial, openSourceById,
+  clampMarkdown, decisionOf, makeRichField, nextPanelSerial, openSourceById,
   permEntries, personChip, pickRelatedTasks, priorityEntries, qBtn, renderDocList, statusChoices,
   taskListRow, taskRelations, taskRow,
 } = require("./task-parts");
@@ -395,7 +397,7 @@ class TaskEditorModal extends BoardModal {
     title.maxLength = 300;
     title.setAttribute("aria-label", title.placeholder);
     const add = () => { if (this.addTypedChild()) this.childInput.focus(); };
-    title.addEventListener("keydown", e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); add(); } });
+    title.addEventListener("keydown", e => { if (e.key === 'Enter' && !composingKey(e)) { e.preventDefault(); e.stopPropagation(); add(); } });
     const adder = qBtn(line, "Add", add);
     const ready = () => { adder.disabled = !title.value.trim(); };
     title.addEventListener("input", ready);

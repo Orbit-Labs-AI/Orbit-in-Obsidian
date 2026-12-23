@@ -58,6 +58,15 @@ test("publishing requires a complete Identity review verdict before the first re
   await assert.rejects(absent.run());
 });
 
+test("a page whose review has to be renewed is refused with that reason, and one that Identity cannot judge yet with a request to wait", async () => {
+  for (const [code, message, shown] of [["CONFLICT", "Request the review again.", { message: "Request the review again." }], ["NOT_READY", "Not read yet.", /Wait for Orbit Identity/]]) {
+    const h = publisher();
+    h.reviews.check = async () => { throw Object.assign(new Error(message), { code }); };
+    await assert.rejects(h.run(), shown);
+    assert.equal(h.uploads.length, 0);
+  }
+});
+
 test("a changed page, review, account, permission or binding invalidates the confirmation", async () => {
   for (const alter of [
     h => h.app._files.set(h.file.path, "v2"),
