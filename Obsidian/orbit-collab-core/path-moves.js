@@ -68,7 +68,7 @@ class PathMoves {
   note(from, to) {
     const step = { from, to, login: this.actor?.() || null, at: Date.now() };
     this.noted.push(step);
-    this.pages.note(step);
+    step.stay = this.pages.note(step);
     this.turn++;
     this.chg();
   }
@@ -79,6 +79,7 @@ class PathMoves {
   noteCreation(p) {
     if (this.dead || typeof p !== "string" || !p || hiddenPath(p) || !this.pages.isLeft(p)) return;
     this.note("", p);
+    void this.refresh();
   }
   chg() { try { this.onChange(); } catch {} }
   refresh() {
@@ -109,9 +110,21 @@ class PathMoves {
     if (!head) return false;
     if (isNews && this.ready && head !== this.own) this.hold(UNREAD);
     const unread = await this.unreadAt(head, landing), settle = () => { if (!this.ag) this.hold(unread); };
-    if (isNews) return this.readTo(head, settle);
-    settle();
-    return false;
+    const isNew = isNews && await this.readTo(head, settle);
+    if (!isNews) settle();
+    return await this.settleArrivals(head) || isNew;
+  }
+  async settleArrivals(head) {
+    const { pages } = this;
+    this.noted = this.noted.filter(({ from, stay }) => from || (stay && !stay.came.sha));
+    const open = this.noted.filter(({ from, stay, asked }) => !from && asked !== head && pages.isOnlyNoted(stay)), specsOf = ({ to }) => [...new Set([to, nfc(to)])].map(path => `${head}:${path}`);
+    if (!open.length) return false;
+    const found = await this.git.blobs(open.flatMap(specsOf), { check: true }).catch(() => null);
+    if (!found || pages !== this.pages) return false;
+    open.forEach(step => { step.asked = head; });
+    const settled = open.filter(step => specsOf(step).some(spec => found.get(spec)?.present) && pages.forget(step.stay));
+    this.noted = this.noted.filter(step => !settled.includes(step));
+    return settled.length > 0;
   }
   async unreadAt(head, landing) {
     if (!landing || landing.target === head || Date.now() - landing.at >= LANDING_MS || this.pages.hasRead(landing.target)) return null;
@@ -125,7 +138,7 @@ class PathMoves {
     if (this.dead) return false;
     const pages = base ? known : new PageStays(), before = pages.changes;
     pages.record(commits, { head, graph: [...graph].reverse() });
-    if (pages !== this.pages) for (const step of this.noted) if (!step.from || !pages.isLeft(step.from)) pages.note(step);
+    if (pages !== this.pages) for (const step of this.noted) if (!step.from || !pages.isLeft(step.from)) step.stay = pages.note(step);
     const ch = pages !== this.pages || pages.changes !== before;
     Object.assign(this, { pages, saved: null, ready: true });
     this.turn++;

@@ -110,9 +110,20 @@ class PageStays {
   }
 
   note({ from, to, login, at }) {
-    if (!from && !this.isLeft(to)) return;
+    if (!from && !this.isLeft(to)) return null;
     const by = { sha: null, login, email: "", at, node: this.head, turn: ++this.turns };
-    this.enter(to, by, from ? this.leave(from, by) : []);
+    return this.enter(to, by, from ? this.leave(from, by) : []);
+  }
+  isOnlyNoted(arrival) {
+    const isInGit = exit => Boolean(exit.by.sha || exit.to?.came.sha);
+    return !arrival.came.sha && isHere(arrival) && this.at(arrival.path).every(stay => stay === arrival || stay.left.some(isInGit));
+  }
+  forget(arrival) {
+    if (!this.isOnlyNoted(arrival)) return false;
+    this.paths.set(nfc(arrival.path), this.at(arrival.path).filter(stay => stay !== arrival));
+    this.all = this.all.filter(stay => stay !== arrival);
+    this.changes++;
+    return true;
   }
   isLeft(path) {
     const stays = this.at(path);

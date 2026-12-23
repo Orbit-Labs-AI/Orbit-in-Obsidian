@@ -705,7 +705,7 @@ describe("pages under four names", () => {
   });
 });
 
-function branchedGit(history, { head = history.at(-1).sha, newestSideFirst = false } = {}) {
+function branchedGit(history, { head = history.at(-1).sha, newestSideFirst = false, trees = {} } = {}) {
   const known = new Map(history.map(c => [c.sha, c]));
   const reach = from => {
     const found = new Set(), next = from ? [from] : [];
@@ -720,7 +720,8 @@ function branchedGit(history, { head = history.at(-1).sha, newestSideFirst = fal
   };
   const git = {
     reads: 0, reach, moveHead(to) { head = to; },
-    available: async () => true, head: async () => head, isAncestor: async (a, b) => reach(b).has(a), upstream: async () => null, blobs: async list => new Map(list.map(item => [item, { text: "" }])), dispose() {},
+    available: async () => true, head: async () => head, isAncestor: async (a, b) => reach(b).has(a), upstream: async () => null, dispose() {},
+    blobs: async (list, { check = false } = {}) => new Map(list.map(item => [item, !check ? { text: "" } : trees[Number(item.slice(0, 40))]?.includes(item.slice(41)) ? { present: true } : { missing: true }])),
     changes: async (base, to) => { git.reads += 1; return between(base, to).filter(c => c.parents.length < 2 && c.changes.length); },
     graph: async (base, to) => new Map(between(base, to).reverse().map(c => [c.sha, c.parents])),
   };
@@ -835,6 +836,50 @@ describe("a history that several members wrote at once", () => {
     git.moveHead(sha(5));
     await moves.refresh();
     assert.deepEqual([moves.resolve(P), moves.resolve(P, { sure: true })], [NEW, NEW]);
+  });
+
+  const seen = (app, moves, path) => { app.files.add(path); moves.noteCreation(path); };
+  const kept = [on([], commit(1, [add(P, 1)])), on([1], commit(2, [remove(P, 1)])), on([1], commit(3, [], { login: "bob" })), on([2, 3], commit(4, [])), on([4], commit(5, [])), on([5], commit(6, [remove(P, 7)], { login: "bob" }))];
+  for (const [when, isEarly] of [["before", true], ["after", false]]) it(`counts a page that a merge kept, although this device had deleted it, as deleted once somebody deletes it for good; its file came ${when} the merge was read`, async t => {
+    const git = branchedGit(kept, { head: sha(2), trees: { 1: [P], 3: [P], 4: [P], 5: [P] } }), { app, moves, lifecycle } = await opened(t, git, []);
+    if (isEarly) seen(app, moves, P);
+    git.moveHead(sha(4));
+    await moves.refresh();
+    if (!isEarly) seen(app, moves, P);
+    await moves.refresh();
+    assert.equal(lifecycle.status(P).state, "live");
+    git.moveHead(sha(6));
+    await moves.refresh();
+    app.files.delete(P);
+    const fresh = await opened(t, branchedGit(kept), []), told = ({ moves: index, lifecycle: life }) => near([life.status(P), life.history(P), index.resolve(P), index.trail(P, { since: 0, here: true })]);
+    assert.equal(lifecycle.status(P).state, "deleted");
+    assert.deepEqual(told({ moves, lifecycle }), told(fresh), "a device that starts now reads the same");
+  });
+
+  for (const [what, { history, trees, rename: step }] of Object.entries({
+    "whose deletion is in Git": { history: [on([], commit(1, [add(P, 1)])), on([1], commit(2, [rename(P, OLD, 1)])), on([2], commit(3, []))], trees: { 1: [P], 2: [OLD], 3: [OLD] } },
+    "whose new name is not in Git yet": { history: [on([], commit(1, [add(P, 1)])), on([1], commit(2, [])), on([2], commit(3, []))], trees: { 1: [P], 2: [P], 3: [P] }, rename: [P, OLD] },
+  })) it(`keeps a new page that is not in Git yet apart from the page before it, ${what}`, async t => {
+    const git = branchedGit(history, { head: sha(2), trees }), { app, moves } = await opened(t, git, [OLD]);
+    if (step) moves.noteRename(...step);
+    seen(app, moves, P);
+    await moves.refresh();
+    git.moveHead(sha(3));
+    await moves.refresh();
+    app.files.delete(P);
+    assert.equal(moves.resolve(P), null, "the new page is gone, and the name does not lead to the page before it");
+  });
+
+  it("does not bring a page back that this session saw arrive and that was deleted since, when the whole history is read again", async t => {
+    const history = [on([], commit(1, [add(P, 1)])), on([1], commit(2, [remove(P, 1)])), on([2], commit(3, [add(P, 2)])), on([3], commit(4, [remove(P, 2)])), on([4], commit(5, []))];
+    const git = branchedGit(history, { head: sha(2), trees: { 1: [P], 3: [P] } }), { app, moves, lifecycle } = await opened(t, git, []);
+    seen(app, moves, P);
+    for (const n of [3, 4]) { git.moveHead(sha(n)); await moves.refresh(); }
+    app.files.delete(P);
+    git.isAncestor = async () => false;
+    git.moveHead(sha(5));
+    await moves.refresh();
+    assert.equal(lifecycle.status(P).state, "deleted");
   });
 
   it("counts a page that two members deleted at once as deleted", async t => {
