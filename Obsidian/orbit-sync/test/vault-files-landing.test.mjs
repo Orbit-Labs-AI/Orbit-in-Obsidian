@@ -295,16 +295,23 @@ describe("the files of a pull", () => {
     assert.deepEqual(at.seen(), { "team/Plan.md": "plan\n" });
   });
 
-  it("take in a page that a power cut left half written or filled with zeros, but only after a cut", async () => {
+  it("take in a page that a power cut filled with zeros, but only after a cut", async () => {
     const whole = "one by the team\nand more\n";
-    for (const part of [whole.slice(0, 5), `${whole.slice(0, 5)}${"\0".repeat(whole.length - 5)}`, ""]) {
-      const at = vaultOf({ "a.md": part }, [change("a.md", text("one\n"), text(whole))]);
+    for (const start of [0, 5]) {
+      const at = vaultOf({ "a.md": `${whole.slice(0, start)}${"\0".repeat(whole.length - start)}` }, [change("a.md", text("one\n"), text(whole))]);
       assert.deepEqual(pathsOf((await at.land()).mine), ["a.md"], "in an ordinary pull it is what somebody made of the page");
       assert.deepEqual((await at.land({ cut: true })).mine, []);
       assert.equal(at.disk.text("a.md"), whole);
     }
-    const at = vaultOf({ "a.md": "one by\nbob\n" }, [change("a.md", text("one\n"), text(whole))]);
-    assert.deepEqual(pathsOf((await at.land({ cut: true })).mine), ["a.md"]);
+  });
+
+  it("leave a page alone whose end somebody deleted, also after a cut: Orbit Sync puts only whole pages in place", async () => {
+    const whole = "one by the team\nand more\n";
+    for (const own of ["one by the team\n", "one b", "", "one by\nbob\n"]) {
+      const at = vaultOf({ "a.md": own }, [change("a.md", text("one\n"), text(whole))]);
+      assert.deepEqual(pathsOf((await at.land({ cut: true })).mine), ["a.md"]);
+      assert.equal(at.disk.text("a.md"), own);
+    }
   });
 
   it("take the place of a version that this device keeps on purpose, unless it changed since that was asked", async () => {

@@ -1,6 +1,8 @@
 "use strict";
 
 const nodePath = require("node:path");
+const { randomUUID } = require("node:crypto");
+const { flushFile } = require("../../orbit-core/storage/vault-paths");
 
 const isGone = err => ["ENOENT", "ENOTDIR"].includes(err?.code);
 const isTaken = err => err?.code === "EEXIST";
@@ -9,11 +11,26 @@ async function isThere(fs, file) {
   try { await fs.lstat(file); return true; } catch (err) { if (isGone(err)) return false; throw err; }
 }
 
+async function mustBeFree(fs, file) {
+  if (await isThere(fs, file)) throw Object.assign(new Error("There is a file at this place already."), { code: "EEXIST" });
+}
+
+async function copyToOtherDisk(fs, from, to) {
+  const part = nodePath.join(nodePath.dirname(to), `.orbit-sync-${randomUUID()}.tmp`);
+  try {
+    await fs.copyFile(from, part);
+    await flushFile(fs, part).catch(err => { if (!["EPERM", "EACCES"].includes(err?.code)) throw err; });
+    if (await secondName(fs, part, to)) return;
+    await mustBeFree(fs, to);
+    await fs.rename(part, to);
+  } finally { await fs.unlink(part).catch(() => {}); }
+}
+
 async function move(fs, from, to) {
   try { await fs.rename(from, to); }
   catch (err) {
     if (err?.code !== "EXDEV") throw err;
-    await fs.copyFile(from, to);
+    await copyToOtherDisk(fs, from, to);
     await fs.unlink(from);
   }
 }
@@ -30,7 +47,7 @@ async function sameFile(fs, a, b) {
 async function occupy(fs, from, to) {
   await fs.mkdir(nodePath.dirname(to), { recursive: true });
   if (await secondName(fs, from, to)) return true;
-  if (await isThere(fs, to)) throw Object.assign(new Error("There is a file at this place already."), { code: "EEXIST" });
+  await mustBeFree(fs, to);
   await move(fs, from, to);
   return false;
 }

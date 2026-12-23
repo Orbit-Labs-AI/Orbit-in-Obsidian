@@ -15,9 +15,9 @@ const isPlain = entry => /^100/.test(entry?.mode || "");
 const fitsMode = (executable, entry) => process.platform === "win32" || !isPlain(entry) || executable === (entry.mode === "100755");
 const deletionsFirst = files => [...files.filter(f => !f.now), ...files.filter(f => f.now)];
 
-async function isCutShort(fs, file, whole) {
-  const [part, all] = await Promise.all([fs.readFile(file), fs.readFile(whole)]);
-  return part.length <= all.length && part.every((byte, i) => !byte || byte === all[i]);
+async function lostToZeros(fs, file, whole) {
+  const [there, all] = await Promise.all([fs.readFile(file), fs.readFile(whole)]);
+  return there.length === all.length && there.every((byte, i) => !byte || byte === all[i]);
 }
 
 class VaultFiles {
@@ -183,7 +183,7 @@ class VaultFiles {
     const holds = async taken => {
       if (taken === null) return true;
       const { oid = null, raw } = await this.look(taken, p, versions);
-      return oid !== null || (isLent && raw === there.raw) || Boolean(cut && now && await isCutShort(this.fs, taken, fresh));
+      return oid !== null || (isLent && raw === there.raw) || Boolean(cut && now && await lostToZeros(this.fs, taken, fresh));
     };
     if (!await replaceFile(this.fs, { file, fresh: now ? fresh : null, claim, holds, discard })) return MINE;
     if (isLent) lent.push(p);

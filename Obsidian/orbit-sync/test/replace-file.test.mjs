@@ -15,6 +15,10 @@ const swap = (disk, { fresh = NEW, expected = FILES[NOTE], missing = true } = {}
   file: disk.at(NOTE), fresh: fresh && disk.at(fresh), claim: disk.at(OLD),
   holds: async taken => (taken === null ? missing : (await disk.fs.promises.readFile(taken, "utf8")) === expected),
 });
+const volumeOf = name => (name.startsWith("scratch/") ? "scratch" : "vault");
+const onTwoDisks = disk => disk.faults.before(["link", "rename"], { times: Infinity }, ({ path, to }) => {
+  if (volumeOf(path) !== volumeOf(to)) throw Object.assign(new Error("EXDEV: cross-device link not permitted"), { code: "EXDEV" });
+});
 const everywhere = disk => disk.paths().map(name => disk.text(name));
 
 async function atEveryStep(files, run) {
@@ -120,11 +124,33 @@ describe("a file that is replaced", () => {
     });
   }
 
-  it("moves from one volume to another when the scratch folder lies elsewhere", async () => {
+  it("moves from one disk to another when the scratch folder lies elsewhere, and a text saved meanwhile stays", async () => {
     const disk = createMemoryDisk(FILES);
-    for (const op of ["link", "rename"]) disk.faults.fail(op, { code: "EXDEV", times: 9 });
+    onTwoDisks(disk);
     assert.equal(await swap(disk), true);
     assert.deepEqual(disk.tree(), { [NOTE]: FILES[NEW] });
+    disk.outside.write(NEW, "newer\n");
+    disk.faults.after("copyFile", { nth: 2 }, () => disk.outside.write(NOTE, "saved in between\n"));
+    assert.equal(await swap(disk, { expected: FILES[NEW] }), false);
+    assert.deepEqual(disk.tree(), { [NOTE]: "saved in between\n", [NEW]: "newer\n" });
+  });
+
+  it("is never half a file, also when the program ends while it is copied to another disk", async () => {
+    let halves = 0;
+    await everyCrash({
+      files: FILES,
+      run: ({ disk }) => { onTwoDisks(disk); return swap(disk); },
+      check: ({ disk }) => {
+        const whole = [FILES[NOTE], FILES[NEW], null];
+        assert.ok(whole.includes(disk.text(NOTE)), `half a file: ${disk.text(NOTE)}`);
+        assert.ok(whole.includes(disk.text(OLD)), `half of the old file: ${disk.text(OLD)}`);
+        assert.ok([NOTE, OLD].some(name => disk.text(name) !== null), "one of the two is always there");
+        const parts = disk.paths().filter(name => ![NOTE, NEW, OLD].includes(name));
+        for (const name of parts) assert.match(name, /\/\.orbit-sync-[0-9a-f-]+\.tmp$/);
+        halves += parts.filter(name => !whole.includes(disk.text(name))).length;
+      },
+    });
+    assert.ok(halves > 0, "the copy was cut off as well");
   });
 
   it("is given back when it cannot be read, so that nobody guesses what it holds", async () => {
