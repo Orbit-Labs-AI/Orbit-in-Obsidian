@@ -42,7 +42,7 @@ Board and Decisions keep the replies that are written there in the same way, und
 3. `range` adds the full length and both ends of a passage, so it can be longer than `quote`. With `mode: "structure"` it stands for a whole structure: a paragraph, a list, an item, code, a formula, a table, a callout, a quote, an embed, a footnote, an HTML block, a divider, a hidden comment, or a heading with its section.
 4. `origin` says what a comment or a reply on a page was written on, and never changes: the version (SHA-256 of the file and Git's blob ID), the passage as it stood, cut to 1,000 characters, its lines and headings.
 5. `authors` names the member, after `agent` if an agent wrote the comment; `agent` then holds its harness and model. The journal sets both.
-6. A text has at most 10,000 characters. Pictures and media from outside the vault are never loaded; of a picture its description is shown.
+6. A text has at most 10,000 characters. Pictures and media from outside the vault are never loaded; of a picture its description is shown. Code is shown, highlighted, drawn and copied as it was written.
 
 ## Threads
 

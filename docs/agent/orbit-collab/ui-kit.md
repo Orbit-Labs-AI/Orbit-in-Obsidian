@@ -159,7 +159,7 @@ Every chart has `update(changes)` and `destroy()`. It draws when its element has
 | `excerptLines(text, start, end)`, `quoteMarkdown(text, from, to)` | `collab/excerpt.js` | A piece of a note that still renders: the whole blocks around lines, counted from 0; a selection | |
 | `openPlace(app, target, { event })`, `revealInNote(app, target, { newLeaf })` | `collab/reveal.js` | Opening a note at a place that then flashes. `openPlace` also heeds a middle click and modifier keys | Catches the error when the note is gone |
 | `flashElement(element)` | `collab/flash.js` | Showing where a row or card is | |
-| `renderSafeMarkdown(app, markdown, container)` | `markdown/safe-markdown.js` | Markdown that somebody else wrote | |
+| `renderSafeMarkdown(app, markdown, container)` | `markdown/safe-markdown.js` | Markdown that somebody else wrote | Code that cleans the result in its own way calls `escapeHtmlOutsideCode`, `renderEscaped` and `sanitizeRenderedDom` in this order, never Obsidian's `MarkdownRenderer` |
 | `guardedPostProcessor(app, plugin, fn)` | `runtime/post-processor.js` | Every Markdown post-processor: without it an error ends the drawing of that part of the note. The test `rule-diagnostics` asks for it | Registers what it returns; `plugin` is the ID |
 
 ## Styles

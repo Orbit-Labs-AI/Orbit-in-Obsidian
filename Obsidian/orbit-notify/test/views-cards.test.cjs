@@ -1,6 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { copyCode, createMarkdownRenderer } = require("../../orbit-core/test/helpers/markdown-renderer.mjs");
 const { viewsEnv, identityApi, inboxPlugin, openView } = require("./views-env.cjs");
 
 test("a card offers an action only while the plugin that carries it out is there, and otherwise the document if there is one", async t => {
@@ -24,6 +25,15 @@ test("a card offers an action only while the plugin that carries it out is there
   assert.deepEqual(offered({ category: "sync-conflict" }).buttons, []);
   assert.deepEqual(offered({ category: "sync-conflict", sync: {} }).buttons, []);
   assert.deepEqual(offered({ category: "sync-conflict", sync: { openConflict } }).buttons, ["resolve"]);
+});
+
+test("the copy button of a code block in an excerpt copies the code that is shown", async t => {
+  const env = await viewsEnv(t, { obsidian: createMarkdownRenderer().obsidian });
+  const view = openView(env, env.ReminderView, inboxPlugin(env)), slot = view.contentEl.createDiv(), code = "mysql team <dump.sql";
+  const text = ["> [!tip] Load the dump", "> ```sh", "> " + code, "> ```"].join("\n");
+  await env.clock.until(view.mount(slot, "excerpt-key", { text, sourcePath: "Notes/Sample.md" }, "row-1", null));
+  assert.equal(slot.querySelector("code").textContent, code + "\n");
+  assert.equal(await copyCode(slot), code);
 });
 
 test("the HTML of an excerpt reaches the renderer as text, and what the renderer returns loses its scripts, addresses and handlers", async t => {

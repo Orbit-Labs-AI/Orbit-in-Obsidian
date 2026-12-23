@@ -159,7 +159,7 @@ added: 2026-12-23
 | `excerptLines(text, start, end)`、`quoteMarkdown(text, from, to)` | `collab/excerpt.js` | 从笔记里取出后仍能正常显示的一段：几行所在的完整块，行号从 0 数起；选中的内容 | |
 | `openPlace(app, target, { event })`、`revealInNote(app, target, { newLeaf })` | `collab/reveal.js` | 打开笔记并定位到某处，那里会闪一下。`openPlace` 还会识别鼠标中键和修饰键 | 笔记不在时会抛出错误，需要捕获 |
 | `flashElement(element)` | `collab/flash.js` | 指出某一行或某张卡片在哪里 | |
-| `renderSafeMarkdown(app, markdown, container)` | `markdown/safe-markdown.js` | 别人写的 Markdown | |
+| `renderSafeMarkdown(app, markdown, container)` | `markdown/safe-markdown.js` | 别人写的 Markdown | 要用自己的方式清理结果的代码，依次调用 `escapeHtmlOutsideCode`、`renderEscaped` 和 `sanitizeRenderedDom`，不直接用 Obsidian 的 `MarkdownRenderer` |
 | `guardedPostProcessor(app, plugin, fn)` | `runtime/post-processor.js` | 所有 Markdown 后处理器都要用：没有它，一次错误就会让笔记的那一部分停止绘制。测试 `rule-diagnostics` 会检查 | 注册它返回的函数；`plugin` 是插件 ID |
 
 ## 样式
