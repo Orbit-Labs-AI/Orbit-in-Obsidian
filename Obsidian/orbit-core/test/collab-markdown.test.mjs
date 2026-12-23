@@ -113,6 +113,39 @@ describe("finding the tasks and mentions of a note and writing to them", () => {
     assert.equal(md.patchBlock(nested, deep, {}, false, members), `${nested}> >\n> > ^orbit-${deep.id}\n`);
   });
 
+  it("an ID in a row of a table still opens it after the table, or the item around it, got a mark of its own", () => {
+    const scan = text => md.scanMarkdown("Notes/a.md", text, null, members), rows = (...list) => ["| Item | Who |", "| --- | --- |", ...list].join("\n"), marked = (marks, text) => text.replace(/^(?=.)/gm, marks);
+    const behind = rows("| Ship | @alice | ^numbers"), sums = rows("| Ship | 3 | ^numbers", "| Send | 4 | ^later"), below = (text, marks = "") => `${text}\n${marks.trimEnd()}\n${marks}<!-- orbit-id:ID -->`;
+    for (const [raw, changed, link = "numbers"] of [
+      [behind, below(behind)],
+      ...[rows("| Ship | @alice ^numbers |"), rows("| Ship ^numbers | @alice |"), "| Item | Who ^numbers |\n| --- | --- |\n| Ship | @alice |", "Item | Who\n--- | ---\nShip | @alice ^numbers", rows("| Ship | @alice \\| ^numbers")].map(text => [text, below(text)]),
+      [rows("| Ship | @alice | ^first", "| Send | x | ^second"), below(rows("| Ship | @alice | ^first", "| Send | x | ^second")), "second"],
+      [marked("> ", behind), below(marked("> ", behind), "> ")],
+      [`> [!note] Plan\n${marked("> ", behind)}`, below(`> [!note] Plan\n${marked("> ", behind)}`, "> ")],
+      [`- Plan\n\n${marked("  ", behind)}`, below(`- Plan\n\n${marked("  ", behind)}`, "  ")],
+      [`- Plan @alice\n\n${marked("  ", sums)}`, `- Plan @alice <!-- orbit-id:ID -->\n\n${marked("  ", sums)}`],
+      [`- [ ] Plan\n\n${marked("  ", sums)}`, `- [ ] Plan <!-- orbit-id:ID -->\n\n${marked("  ", sums)}`],
+      [`- [ ] Plan\n${marked("> ", sums)}`, `- [ ] Plan <!-- orbit-id:ID -->\n${marked("> ", sums)}`],
+      [`> [!info] Old\n>\n> ^old\n\n> [!note] Plan\n${marked("> ", sums)}\n>\n> - [ ] Ship`, `> [!info] Old\n>\n> ^old\n\n> [!note] Plan\n${marked("> ", sums)}\n>\n> - [ ] Ship <!-- orbit-id:ID -->`, "later"],
+      [`${behind}\n\n^below`, below(`${behind}\n\n^below`), "below"],
+    ]) for (const [end, eol] of [["\n", "\n"], ["\n\nLater\n", "\r\n"]]) {
+      const text = (raw + end).replace(/\n/g, eol), record = scan(text)[0], next = md.patchBlock(text, record, {}, false, members), again = scan(next).find(item => item.id === record.id);
+      assert.equal(record.source.linkId, link, raw);
+      assert.equal(next, (changed + end).replace(/\n/g, eol).replace("ID", record.id));
+      assert.deepEqual([again?.source.stable, again?.source.linkId, again?.values.title, scan(next).length], [true, link, record.values.title, 1], raw);
+      assert.equal(md.patchBlock(next, again, {}, false, members), next);
+    }
+    for (const row of ["| Ship | `a | ^numbers` @alice |", "| Ship | @alice^numbers |", "| Ship | @alice ^numbers now |", "| Ship | @alice [[a#^numbers]] |"]) {
+      const [record] = scan(rows(row));
+      assert.equal(md.patchBlock(rows(row), record, {}, false, members), `${rows(row)}\n\n^orbit-${record.id}`, `${row} holds no ID`);
+    }
+    for (const [above, marks] of [["Costs:\n", ""], ["> Costs:\n", "> "], ["- Costs:\n", ""]]) {
+      const textOf = row => above + marked(marks, rows(row)), inCell = textOf("| Ship | @alice ^numbers |"), atEnd = textOf("| Ship | @alice | ^numbers"), [first] = scan(inCell), [second] = scan(atEnd);
+      assert.deepEqual([md.patchBlock(inCell, first, {}, false, members), first.source.linkId], [`${inCell}\n${marks.trimEnd()}\n${marks}^orbit-${first.id}`, ""], "directly below text the table is text to Obsidian, and only an ID at its end counts");
+      assert.deepEqual([md.patchBlock(atEnd, second, {}, false, members), second.source.linkId], [below(atEnd, marks).replace("ID", second.id), "numbers"]);
+    }
+  });
+
   it("the ID that dev.22 wrote below a quoted table or below the list around a table still names that table alone", () => {
     const id = "aaaaaaaa-0000-4000-8000-000000000001", quoted = "> | Item | Who |\n> | --- | --- |\n> | Ship | @alice |", listed = "- [ ] Plan\n  | Item | Who |\n  | --- | --- |\n  | Ship | @alice |";
     for (const [raw, others] of [[`${quoted}\n\n^orbit-${id}\n`, 0], [`> [!info] Plan\n${quoted}\n\n^orbit-${id}\n\n>\n> Later\n`, 0], [`${listed}\n\n^orbit-${id}\n\n- [ ] Next\n`, 2]]) {

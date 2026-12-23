@@ -1,6 +1,6 @@
 "use strict";
 
-const { GitHistory, gitBinary, watchHead } = require("./git-history");
+const gitHistory = require("./git-history"), { GitHistory, gitBinary, watchHead } = gitHistory;
 const { hiddenPath } = require("./markdown");
 const { changeBus } = require("../orbit-core/runtime/change-bus");
 const { storeRetry } = require("../orbit-core/storage/store-retry");
@@ -14,6 +14,7 @@ const at = (app, p) => {
   try { return v.getAbstractFileByPath(p) || v.getAbstractFileByPath(p.normalize("NFC")) || v.getAbstractFileByPath(p.normalize("NFD")) || null; } catch { return null; }
 };
 const has = (app, p) => Boolean(at(app, p));
+const hasRepository = async git => await gitHistory.headSignature(git.root) !== "none";
 const moveOf = ({ from, to, by, pasted }) => ({ sha: by.sha, login: by.login, email: by.email, at: by.at, from, to, ...(pasted ? { inferred: true } : {}) });
 
 class PathMoves {
@@ -47,9 +48,9 @@ class PathMoves {
     this.hold(UNREAD);
     void this.refresh();
   }
-  pullEnds({ after } = {}) {
+  pullEnds({ before, after } = {}) {
     if (this.dead || !this.git) return;
-    this.landing = null;
+    if (!after || after !== before) this.landing = null;
     if (after && !this.pages.hasRead(after)) this.hold(UNREAD);
     void this.refresh();
   }
@@ -89,12 +90,13 @@ class PathMoves {
       do {
         this.ag = false;
         try {
-          failed = !this.rdy && !(this.rdy = await this.git.available());
+          failed = !this.rdy && !(this.rdy = await hasRepository(this.git) && await this.git.available());
           if (!failed) ch = await this.catchUp() || ch;
         } catch { failed = true; this.rdy = false; }
       } while (this.ag && !failed && !this.dead);
       if (this.dead) return ch;
-      if (failed && this.ready) { this.hold(UNREAD); this.retry.schedule(); } else this.retry.reset();
+      if (failed && this.ready) this.hold(UNREAD);
+      if (failed) this.retry.schedule(); else this.retry.reset();
       if (ch || (failed && wasWhole) || (this.owed && this.isWhole)) {
         if (this.isWhole) this.owed = false;
         this.chg();

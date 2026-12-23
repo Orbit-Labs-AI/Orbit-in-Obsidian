@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -1032,18 +1032,35 @@ describe("an answer about a page", () => {
     assert.deepEqual([d.places(), d.toldNow()], [[null, WORK], 1], "whoever asked meanwhile is told to ask again");
   });
 
-  it("stands again when the pull failed, and through a pull that brings records of the store and changes of pages alone", async t => {
+  it("stands through a pull that brings records of the store and changes of pages alone", async t => {
     const record = add("collaboration/log/events/2026-12/00000000-0000-4000-8000-000000000001.json", 8);
-    for (const [news, end] of [[undefined, { after: sha(2), failed: true }], [[commit(3, [])], { after: sha(3), failed: false }], [[commit(3, [record])], { after: sha(3), failed: false }]]) {
+    for (const news of [[commit(3, [])], [commit(3, [record])]]) {
       const d = await device(t, news);
       d.fire("pulling", d.pull);
       await d.moves.refresh();
-      if (!end.failed) assert.deepEqual([d.places(), await d.moves.current()], [[OLD, WORK], true]);
-      if (!end.failed) d.git.moveHead(2);
-      d.fire("pulled", { ...d.pull, ...end });
+      assert.deepEqual([d.places(), await d.moves.current()], [[OLD, WORK], true]);
+      d.git.moveHead(2);
+      d.fire("pulled", { ...d.pull, after: sha(3) });
       await d.moves.refresh();
       assert.deepEqual([d.places(), await d.moves.current()], [[OLD, WORK], true]);
     }
+  });
+
+  it("is withheld after a pull that failed, whose files may have landed, for the pages that its commits touch, until a pull ends well", async t => {
+    const d = await device(t);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      d.fire("pulling", d.pull);
+      await d.moves.refresh();
+      d.fire("pulled", { ...d.pull, after: d.pull.before });
+      await d.moves.refresh();
+      assert.deepEqual([d.places(), d.states(), await d.moves.current()], [[null, WORK], ["unknown", "moved", "archived", "deleted"], false]);
+      assert.deepEqual([P, PLAN].map(path => d.moves.isRead(path)), [false, true]);
+    }
+    d.fire("pulling", d.pull);
+    d.git.moveHead(3);
+    d.fire("pulled", { ...d.pull, after: d.pull.target });
+    await d.moves.refresh();
+    assert.deepEqual([d.places(), d.states(), await d.moves.current()], [[null, WORK], ["deleted", "moved", "archived", "deleted"], true]);
   });
 
   it("is withheld while Git does not answer, which the listeners are told, and comes back by itself", async t => {
@@ -1058,6 +1075,43 @@ describe("an answer about a page", () => {
     t.mock.timers.tick(2000);
     for (let i = 0; i < 20; i++) await turn();
     assert.deepEqual([d.places(), d.toldNow()], [[null, WORK], 1]);
+  });
+
+  it("comes by itself after a start on which Git failed once, and what this session saw move is known until then", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    for (const [part, fault] of [["changes", async () => { throw new Error("git log timed out"); }], ["available", async () => false], ["head", async () => { throw new Error("git did not answer"); }]]) {
+      const git = fakeGit([commit(1, [add(P, 1), add(PLAN, 2)]), commit(2, [rename(P, OLD, 1)])]), works = git[part];
+      let told = 0;
+      const moves = new PathMoves({ app: appWith([OLD, WORK]), git, index: null, onChange: () => { told += 1; } }), tell = async () => [moves.resolve(P), moves.resolve(PLAN), await moves.current()];
+      t.after(() => moves.dispose());
+      git[part] = fault;
+      await moves.start();
+      moves.noteRename(PLAN, WORK);
+      assert.deepEqual([await tell(), told], [[null, WORK, false], 1], part);
+      for (const wait of [2000, 10000]) {
+        t.mock.timers.tick(wait);
+        for (let i = 0; i < 20; i++) await turn();
+        assert.deepEqual([await tell(), told], [[null, WORK, false], 1], part);
+      }
+      git[part] = works;
+      t.mock.timers.tick(60000);
+      for (let i = 0; i < 20; i++) await turn();
+      assert.deepEqual([await tell(), told], [[OLD, WORK, true], 2], `${part}: whoever asked is told to ask again`);
+    }
+  });
+
+  it("does not start Git again and again in a folder without a repository, and comes once the folder has one", async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "orbit-moves-none-")), git = Object.assign(fakeGit([commit(1, [add(P, 1)]), commit(2, [rename(P, OLD, 1)])]), { root });
+    t.after(() => rm(root, { recursive: true, force: true }));
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: T0 });
+    const moves = new PathMoves({ app: appWith([OLD]), git, index: null }), pass = async ms => { t.mock.timers.tick(ms); await stat(root); for (let i = 0; i < 40; i++) await turn(); };
+    t.after(() => moves.dispose());
+    await moves.start();
+    for (const wait of [2000, 10000, 60000, 60000]) await pass(wait);
+    assert.deepEqual([moves.resolve(P), git.calls.available], [null, 0]);
+    await mkdir(path.join(root, ".git"));
+    await pass(60000);
+    assert.deepEqual([moves.resolve(P), git.calls.available], [OLD, 1]);
   });
 
   it("stands while the commit that this device just made is read, and is withheld while anybody else's is", async t => {
