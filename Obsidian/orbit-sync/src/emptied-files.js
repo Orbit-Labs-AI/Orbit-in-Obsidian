@@ -1,7 +1,7 @@
 "use strict";
 
 const { isObj } = require("./git");
-const { bodyOf, holdsMostOf, linesLeft } = require("./page-lines");
+const { bodyOf, holdsMostOf, holdsNewLines, linesLeft } = require("./page-lines");
 const { isGone } = require("./replace-file");
 
 const FILE = "orbit-sync/emptied.json", END_BYTES = 65536, ZEROS = 16;
@@ -15,7 +15,7 @@ function isEmptied(now, was) {
 }
 
 const isZeroed = (now, was) => endsInZeros(now) && !isZeros(was) && (isZeros(now) || !was.includes(0));
-const isBack = (now, was) => (was.includes(0) ? !isEmptied(now, was) : holdsMostOf(now, was));
+const isBack = (now, was) => (was.includes(0) ? !isEmptied(now, was) : !now.includes(0) && holdsMostOf(now, was));
 
 async function endOf(fs, file) {
   const handle = await fs.open(file, "r");
@@ -41,6 +41,11 @@ class EmptiedFiles {
   }
 
   isNew(p) { return !this.unseen || this.unseen.has(p); }
+
+  async isWrittenIn(host, p) {
+    const now = await host.fs.readFile(host.workFile(p)).catch(err => { if (isGone(err)) return null; throw err; }), was = now && await host.blobAt(`HEAD:${p}`);
+    return Boolean(was) && holdsNewLines(now, was);
+  }
 
   async lossAt(host, p, waits) {
     const file = host.workFile(p), isFile = await host.fs.lstat(file).then(st => st.isFile(), err => { if (isGone(err)) return false; throw err; });
