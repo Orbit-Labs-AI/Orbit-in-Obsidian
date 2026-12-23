@@ -189,3 +189,28 @@ test("a conflict record that was on its way when the key turned out to be locked
   assert.deepEqual([JSON.parse(team.remote(SHARED)).width, recordsAt(team), told()], [300, [`${SHARED} width 200 300 102 maint carol`], ""]);
   assert.equal(notices.filter(text => String(text).includes(key)).length, 1);
 });
+
+test("the sentence about a key that cannot sign stays no longer than the failure when Orbit Sync starts a new engine, as after another fetch interval", async t => {
+  const { team, device } = signedTeam(t), maint = device("maint"), { key, lock } = lockable(team, maint);
+  const names = () => (maint.config.problems.get("signing-key") || "").includes(key);
+  const syncAnew = async text => {
+    const { plugin, git } = maint, old = plugin.engine;
+    await old.retire();
+    const engine = (maint.engine = plugin.engine = plugin.createEngine(maint.dir, "git"));
+    Object.assign(engine, { git, stopped: false, armCommit() {} });
+    maint.write("Notes/plan.md", text);
+    await maint.cycle();
+    assert.equal(team.remote("Notes/plan.md"), text);
+  };
+  await maint.start();
+  fs.writeFileSync(lock, "");
+  await change(maint, { width: 300 });
+  await maint.cycle();
+  assert.ok(names(), "the key is named");
+  await syncAnew("his words\n");
+  assert.ok(names(), "the key still cannot sign");
+  assert.equal(notices.filter(text => String(text).includes(key)).length, 1);
+  fs.unlinkSync(lock);
+  await syncAnew("his next words\n");
+  assert.deepEqual([names(), JSON.parse(team.remote(SHARED)).width], [false, 300]);
+});

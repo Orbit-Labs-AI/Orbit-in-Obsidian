@@ -25,6 +25,17 @@ test("a key that keeps Git waiting is tried again only after ten times as long",
   assert.deepEqual(calls, [true, false, true, false]);
 });
 
+test("a computer that slept while Git waited for the key tries again after five minutes, not after ten times the length of its sleep", async () => {
+  let isAnswered = false;
+  const { signing, clock } = signerAlone((isSigned, clock) => { if (!isSigned || isAnswered) return "commit"; clock.sleep(8 * 3600000); throw new Error("Git timed out"); });
+  assert.deepEqual(await signing.commit(["tree"], { sign: true }), { commit: "commit", signed: false });
+  isAnswered = true;
+  clock.sleep(299000);
+  assert.equal((await signing.mode()).failing, true);
+  clock.sleep(1000);
+  assert.equal((await signing.mode()).failing, false);
+});
+
 test("a commit that Git cannot write without a signature either is an error of its own, not one of the key", async () => {
   const { signing, told } = signerAlone(isSigned => { throw new Error(isSigned ? "No space left on device, signed" : "No space left on device"); });
   await assert.rejects(signing.commit(["tree"], { sign: true }), /signed/);
