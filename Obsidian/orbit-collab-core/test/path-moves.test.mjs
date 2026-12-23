@@ -388,6 +388,106 @@ describe("the places where the page may be that a record names by its path", () 
   });
 });
 
+describe("what a member writes about a page while Git does not know yet how the page got its name", () => {
+  const REPORT = "Notes/report.md", LAST = "Notes/report W50.md", OLDER = "Notes/report W49.md", NEXT = "Notes/report W51.md", DRAFT = "Notes/draft.md", SECOND = 1000, HOUR = 3600 * SECOND, DAY = 24 * HOUR;
+  const PAGES = [add(REPORT, 1), add(DRAFT, 2)], aside = [REPORT, LAST], taken = [DRAFT, REPORT], movedAside = rename(REPORT, LAST, 1), drafted = rename(DRAFT, REPORT, 2), nextPage = add(REPORT, 3);
+
+  async function desk(t, first = [PAGES], unlisted = []) {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 14, 9) });
+    const app = appWith(unlisted), history = [], git = fakeGit(history), indexes = [], index = memoryIndex();
+    const commitAll = (steps, login = "alice") => {
+      for (const changes of steps) history.push(commit(history.length + 1, changes, { login, at: Date.now() - Date.now() % SECOND }));
+      for (const { status, oldPath, path } of steps.flat()) { app.files.delete(oldPath); if (status !== "D") app.files.add(path); }
+      git.moveHead(history.length - 1);
+    };
+    const open = async saved => { const moves = new PathMoves({ app, git, index: saved, actor: () => "alice" }); indexes.push(moves); await moves.start(); return moves; };
+    t.after(() => indexes.forEach(moves => moves.dispose()));
+    commitAll(first);
+    const running = await open(index);
+    return {
+      running,
+      take(...steps) {
+        for (const step of steps) {
+          t.mock.timers.tick(SECOND);
+          if (Array.isArray(step)) { app.files.delete(step[0]); app.files.add(step[1]); running.noteRename(...step); }
+          else if (step.startsWith("-")) app.files.delete(step.slice(1));
+          else { app.files.add(step); running.noteCreation(step); }
+        }
+      },
+      write() { t.mock.timers.tick(SECOND); return { since: Date.now(), ...running.leftFrom(REPORT) }; },
+      async commit(steps, { after = 2 * SECOND, by } = {}) { t.mock.timers.tick(after); commitAll(steps, by); await running.refresh(); running.saveIndex(); },
+      async places(record) { return Promise.all([running, open(index), open(null)].map(async device => { const moves = await device; return [moves.trail(REPORT, record)[0], moves.trail(REPORT, { ...record, here: true }), moves.resolve(REPORT, record)]; })); },
+    };
+  }
+  const everywhere = place => Array(3).fill([place, [place], place]);
+
+  for (const [what, { first, unlisted, steps, more = [], commits }] of Object.entries({
+    "a draft that took the name of a page renamed a moment ago": { steps: [aside, taken], commits: [[movedAside], [drafted]] },
+    "a page written at the name of one renamed a moment ago": { steps: [aside, REPORT], commits: [[movedAside], [nextPage]] },
+    "a page written at a name that is used anew every week": { first: [[add(REPORT, 4)], [rename(REPORT, OLDER, 4)], PAGES], steps: [aside, REPORT], commits: [[movedAside], [nextPage]] },
+    "a page written when the names of the last two moved on by one": { first: [[...PAGES, add(LAST, 4)]], steps: [[LAST, OLDER], aside, REPORT], commits: [[rename(LAST, OLDER, 4)], [movedAside], [nextPage]] },
+    "a draft that took the name of a page deleted a moment ago": { steps: ["-" + REPORT, taken], commits: [[remove(REPORT, 1)], [drafted]] },
+    "a draft that took the name of a page which was renamed and then deleted": { steps: [aside, taken, "-" + LAST], commits: [[remove(REPORT, 1)], [drafted]] },
+    "a draft whose name had two pages before within these seconds": { steps: [aside, REPORT, [REPORT, NEXT], taken], commits: [[movedAside], [drafted, add(NEXT, 3)]] },
+    "a draft, when the page before it gets yet another name before the commit": { steps: [aside, taken], more: [[LAST, NEXT], [NEXT, OLDER]], commits: [[rename(REPORT, OLDER, 1)], [drafted]] },
+    "a page, when the page before it takes a name that had to be left first": { first: [[...PAGES, add(OLDER, 4)]], steps: [aside, REPORT], more: [[OLDER, NEXT], [LAST, OLDER]], commits: [[rename(OLDER, NEXT, 4)], [rename(REPORT, OLDER, 1)], [nextPage]] },
+    "a draft that took the name of a page which came with a merge, so that no commit shows its making": { first: [[add(DRAFT, 2)]], unlisted: [REPORT], steps: [aside, taken], commits: [[movedAside], [drafted]] },
+    "a draft, when a commit that was under way ends first": { steps: [aside, taken], commits: [[add("Notes/other.md", 5)], [movedAside], [drafted]] },
+  })) for (const [pause, after] of [["seconds", 2 * SECOND], ["an hour", HOUR], ["three days", 3 * DAY]]) it(`belongs to ${what}, when the commit comes after ${pause}`, async t => {
+    const d = await desk(t, first, unlisted);
+    d.take(...steps);
+    const record = d.write();
+    assert.deepEqual(d.running.trail(REPORT, record), [REPORT], "before the commit");
+    d.take(...more);
+    await d.commit(commits, { after });
+    assert.deepEqual(await d.places(record), everywhere(REPORT), "on the running device, after a restart and on another device");
+    await d.commit([[rename(REPORT, "Archive/report.md", 9)], [add(REPORT, 8)]], { after: 7 * DAY, by: "bob" });
+    assert.deepEqual(await d.places(record), everywhere("Archive/report.md"), "and it goes with its page when that one is renamed a week later");
+  });
+
+  for (const [what, name] of [["another name", NEXT], ["the very name", LAST]]) {
+    it(`goes with the page when its rename was taken back before the commit and it gets ${what} weeks later`, async t => {
+      const d = await desk(t);
+      d.take(aside, taken, [REPORT, DRAFT], [LAST, REPORT]);
+      const record = d.write();
+      await d.commit([[]]);
+      await d.commit([[rename(REPORT, name, 1)], [nextPage]], { after: 21 * DAY });
+      assert.deepEqual([record.ahead, await d.places(record)], [undefined, everywhere(name)]);
+    });
+
+    it(`goes with the new page when the page before it was thrown away before the commit and the new one gets ${what} weeks later`, async t => {
+      const d = await desk(t);
+      d.take(aside, REPORT);
+      const record = d.write();
+      d.take("-" + LAST);
+      await d.commit([[]]);
+      assert.deepEqual(await d.places(record), everywhere(REPORT), "Git shows the new page as a change of the one before it");
+      await d.commit([[rename(REPORT, name, 3)], [add(REPORT, 7)]], { after: 21 * DAY });
+      assert.deepEqual((await d.places(record)).slice(1), everywhere(name).slice(1));
+    });
+  }
+
+  it("names the last commit that the device had read, the place of the page that had left, and its writer", async t => {
+    const d = await desk(t);
+    d.take(aside);
+    assert.deepEqual(d.running.leftFrom(REPORT), { gone: "", reused: true }, "nobody has taken the name");
+    d.take(taken);
+    assert.deepEqual(d.running.leftFrom(REPORT), { gone: "", reused: true, ahead: { head: sha(1), to: LAST, by: "alice" } });
+    d.take([LAST, NEXT]);
+    assert.equal(d.running.leftFrom(REPORT).ahead.to, NEXT);
+    await d.commit([[rename(REPORT, NEXT, 1)], [drafted]]);
+    assert.deepEqual(d.running.leftFrom(REPORT), { gone: sha(2), reused: true }, "Git knows it now");
+  });
+
+  it("goes with the page that left when its record, written by an earlier build, does not say that the page had left", async t => {
+    const d = await desk(t);
+    d.take(aside, taken);
+    const { ahead: _ahead, ...record } = d.write();
+    await d.commit([[movedAside], [drafted]]);
+    assert.deepEqual(await d.places(record), everywhere(LAST));
+  });
+});
+
 describe("a name that more than one page had", () => {
   const P = "Notes/Budget.md", OLD = "Notes/Budget 2025.md", NEW = "Notes/Budget 2026.md";
   const read = async (t, history, { paths = [OLD, NEW], stepwise = false, index = null, app = appWith(paths) } = {}) => {

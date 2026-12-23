@@ -168,6 +168,98 @@ describe("a page's record follows the page, not its name", () => {
   });
 });
 
+describe("the settings of a page that got its name a moment ago", () => {
+  const WHOLE = { permission: "owner", priority: "high", assignees: ["alice"] }, DAY = 24 * HOUR, admins = ["carol"];
+  const settingsOf = (device, path) => { const { permission, priority, assignees } = device.page(path); return { permission, priority, assignees: [...assignees] }; }, NONE = { permission: "team", priority: "none", assignees: [] };
+
+  async function team(t) {
+    const history = createHistory(), start = { pages: { [PLAN]: byAlice(), [OTHER]: byAlice() }, history, admins };
+    for (const path of [PLAN, OTHER]) history.add(path, { at: ago(60) });
+    const alice = await open(t, "alice", start), bob = await open(t, "bob", start);
+    return {
+      history, alice, bob,
+      async everywhere(...pulled) {
+        await alice.pull([]);
+        const now = [settingsOf(alice, PLAN), settingsOf(alice, RENAMED)], atCommit = [PLAN, RENAMED].map(path => committed(alice, path, "alice", alice.device.index));
+        await send(alice, bob);
+        await bob.pull(pulled.filter(Array.isArray));
+        for (const path of pulled.flat()) if (!bob.vault.notes.has(path) && alice.vault.notes.has(path)) await bob.create(path);
+        const devices = [bob, await open(t, "carol", { vault: alice.vault, history, admins }), await open(t, "alice", { vault: alice.vault, history, admins })];
+        for (const { device } of devices.slice(1)) { await device.pull(); await turns(); }
+        return { settings: [now, ...devices.map(device => [settingsOf(device, PLAN), settingsOf(device, RENAMED)])], atCommit };
+      },
+    };
+  }
+  const stay = (on, off) => ({ settings: Array(4).fill([on, off]), atCommit: [on.permission, off.permission] });
+
+  for (const [pause, wait] of [["seconds", 3000], ["an hour", HOUR]]) {
+    it("go with a restricted draft that takes the name of a page renamed a moment ago, on every device, when the commit comes after " + pause, async t => {
+      const { history, alice, everywhere } = await team(t);
+      await alice.save(OTHER, WHOLE);
+      await alice.rename(PLAN, RENAMED);
+      await alice.rename(OTHER, PLAN);
+      assert.deepEqual([settingsOf(alice, PLAN), settingsOf(alice, RENAMED)], [WHOLE, NONE], "at once");
+      t.mock.timers.tick(wait);
+      history.rename(PLAN, RENAMED);
+      history.rename(OTHER, PLAN);
+      assert.deepEqual(await everywhere([PLAN, RENAMED], [OTHER, PLAN]), stay(WHOLE, NONE));
+    });
+
+    it("stay on the next page of a name that another one left a moment ago, on every device, when the commit comes after " + pause, async t => {
+      const { history, alice, everywhere } = await team(t);
+      await alice.rename(PLAN, RENAMED);
+      await alice.create(PLAN);
+      await alice.save(PLAN, WHOLE);
+      t.mock.timers.tick(wait);
+      history.rename(PLAN, RENAMED);
+      history.add(PLAN);
+      assert.deepEqual(await everywhere([PLAN, RENAMED]), stay(WHOLE, NONE));
+    });
+  }
+
+  it("go with a restricted draft that takes the name of a page deleted a moment ago", async t => {
+    const { history, alice, everywhere } = await team(t);
+    await alice.save(OTHER, WHOLE);
+    await alice.trash(PLAN);
+    await alice.rename(OTHER, PLAN);
+    history.remove(PLAN);
+    history.rename(OTHER, PLAN);
+    await alice.pull([]);
+    history.rename(PLAN, RENAMED, { by: "bob", at: from(DAY) });
+    await alice.trash(PLAN);
+    await alice.create(RENAMED);
+    await alice.create(PLAN);
+    assert.deepEqual(await everywhere([OTHER, PLAN], [PLAN, RENAMED]), stay(NONE, WHOLE), "and follow it when it is renamed the next day and another page takes the name");
+  });
+
+  it("go with the draft when it gives the name back before the commit, and stay off the page that has it, also when that one is renamed weeks later", async t => {
+    const { history, alice, everywhere } = await team(t);
+    await alice.save(OTHER, WHOLE);
+    for (const [old, path] of [[PLAN, RENAMED], [OTHER, PLAN], [PLAN, OTHER], [RENAMED, PLAN]]) await alice.rename(old, path);
+    t.mock.timers.tick(21 * DAY);
+    await alice.rename(PLAN, RENAMED);
+    await alice.create(PLAN);
+    history.rename(PLAN, RENAMED);
+    history.add(PLAN);
+    assert.deepEqual([await everywhere([PLAN, RENAMED]), settingsOf(alice, OTHER)], [stay(NONE, NONE), WHOLE]);
+  });
+
+  it("name in their line the page that had left, what Git last showed and who wrote it, beside what builds before 0.1.0-dev.23 read", async t => {
+    const { history, alice } = await team(t);
+    await alice.rename(PLAN, RENAMED);
+    await alice.create(PLAN);
+    await alice.save(PLAN, { priority: "high" });
+    const head = await alice.device.git.head();
+    history.rename(PLAN, RENAMED);
+    history.add(PLAN);
+    await alice.pull([]);
+    await alice.save(PLAN, { priority: "low" });
+    assert.deepEqual(alice.vault.lines().map(({ path, gone, ahead }) => ({ path, isGoneKnown: gone !== "", ahead })), [
+      { path: PLAN, isGoneKnown: false, ahead: { head, to: RENAMED, by: "alice" } }, { path: PLAN, isGoneKnown: true, ahead: undefined },
+    ]);
+  });
+});
+
 describe("a renamed folder", () => {
   const FOLDER_PAGES = Array.from({ length: 40 }, (_, number) => `旧/${number}.md`), moved = path => path.replace("旧/", "新/");
   const opened = async (t, options) => {

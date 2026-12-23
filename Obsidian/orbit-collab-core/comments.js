@@ -233,14 +233,14 @@ class CommentsService {
   }
 
   boundAt(path) {
-    const { moves } = this.plugin.api || {}, gone = safe(() => (moves.ready(path) ? moves.leftFrom(path).gone : null));
-    return typeof gone === "string" ? { since: Date.now(), gone } : {};
+    const { moves } = this.plugin.api || {}, left = safe(() => (moves.ready(path) ? moves.leftFrom(path) : null));
+    return left ? { written: { since: Date.now(), gone: left.gone, ahead: left.ahead } } : {};
   }
 
   pageOf(id, anchor = this.comment(id)?.values.anchor, sig = anchorIdentity(anchor)) {
     if (!anchor?.path) return null;
-    const bound = this.bindings.get(id), root = this.comment(id), isBound = bound?.signature === sig && typeof bound.gone === "string";
-    const written = isBound ? { since: bound.since, gone: bound.gone } : root && (root.values.anchor === anchor || anchorIdentity(root.values.anchor) === sig) ? whenWritten(root, "anchor") : null;
+    const bound = this.bindings.get(id), root = this.comment(id), isBound = bound?.signature === sig && Boolean(bound.written);
+    const written = isBound ? bound.written : root && (root.values.anchor === anchor || anchorIdentity(root.values.anchor) === sig) ? whenWritten(root, "anchor") : null;
     const page = written && this.lifecycleStatus(isBound ? bound.path : anchor.path, written);
     return page && page.state !== "unknown" ? page : null;
   }
@@ -347,8 +347,8 @@ class CommentsService {
       if (path === binding.path && !anchor.documentKey && doc.source.documentHash !== binding.hash && !this.stayedAt(path)) return { status: "detached" };
     }
     if (doc && this.validDocument(doc)) {
-      const { path, documentHash: hash } = doc.source, isKept = typeof binding?.gone === "string" && binding.path === path;
-      this.bindings.set(id, { signature: sig, file: doc.file, path, hash, ...(isKept ? { since: binding.since, gone: binding.gone } : page || !this.comment(id) ? this.boundAt(path) : {}) });
+      const { path, documentHash: hash } = doc.source, isKept = Boolean(binding?.written) && binding.path === path;
+      this.bindings.set(id, { signature: sig, file: doc.file, path, hash, ...(isKept ? { written: binding.written } : page || !this.comment(id) ? this.boundAt(path) : {}) });
       return { status: "located", doc };
     }
     return { status: "detached" };

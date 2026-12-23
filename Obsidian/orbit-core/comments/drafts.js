@@ -63,10 +63,10 @@ class ComposeDrafts {
   renamed(from, to, pages = draftPages()) {
     if ([...this.all].filter(d => pages.follow(d.bound, from, to)).length) this.onChange?.();
   }
-  restore(key, text, { id = newId(), at = 0, place = null, documentKey = "", since = Date.now(), gone } = {}, account = "") {
+  restore(key, text, { id = newId(), at = 0, place = null, documentKey = "", since = Date.now(), gone, ahead } = {}, account = "") {
     if ([...this.all].some(d => d.id === id)) return;
     const [, path = key, from, to] = COMPOSE_KEY.exec(key) || [];
-    const bound = { account, documentKey, path, file: null, since, gone };
+    const bound = { account, documentKey, path, file: null, since, gone, ahead };
     this.all.add({ id, text, at, bound, whole: from === undefined, from: Number(from) || 0, to: Number(to) || 0, place });
   }
   forget() { this.all.clear(); }
