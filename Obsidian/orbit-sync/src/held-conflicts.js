@@ -13,6 +13,7 @@ const FOLDER = "orbit-sync/held-conflicts/", ITEM = /^([0-9a-f-]{36})\.json$/, O
 const isText = value => typeof value === "string", SHAPES = { json: item => isText(item?.path), texts: at => [at?.base, at?.ours, at?.other].every(isText) };
 const nameOf = err => String(err?.name || "Error");
 const sameDispute = item => JSON.stringify([item.path, item.kind, item.deletedBy, item.pointer, item.base, item.ours, item.theirs]);
+const sameSetting = (a, b) => JSON.stringify(a.pointer) === JSON.stringify(b.pointer);
 const listed = items => items.map(({ item }) => ({ path: item.path, kind: item.kind }));
 
 class HeldConflicts {
@@ -72,11 +73,25 @@ class HeldConflicts {
     return items.filter(({ item }) => { const key = sameDispute(item), left = held.get(key) || 0; held.set(key, left - 1); return left <= 0; });
   }
 
+  async renew(items) {
+    const index = await this.load(), outdated = [];
+    for (const { item } of items.filter(({ item }) => Array.isArray(item.pointer))) {
+      const held = [];
+      for (const id of index.get(item.path) || []) { const was = this.unsorted.has(id) ? null : await this.read(id, "json"); if (was && sameSetting(was, item)) held.push(was); }
+      if (held.length) item.base = held.sort((a, b) => a.at - b.at)[0].base;
+      outdated.push(...held.filter(was => sameDispute(was) !== sameDispute(item)));
+    }
+    return outdated;
+  }
+
   async keep(conflicts, at) {
-    const items = conflicts.length ? await this.unknown(await this.desk.describe(conflicts, at)) : [];
-    if (!items.length) return;
-    await this.add(items);
-    this.desk.log("info", "sync.conflict", { count: items.length, held: "kept", items: listed(items) }, { keep: true });
+    if (!conflicts.length) return;
+    const described = await this.desk.describe(conflicts, at), outdated = await this.renew(described), items = await this.unknown(described);
+    if (items.length) {
+      await this.add(items);
+      this.desk.log("info", "sync.conflict", { count: items.length, held: "kept", items: listed(items) }, { keep: true });
+    }
+    for (const { path: p, id } of outdated) await this.remove(p, [id]);
   }
 
   async open(p, disputes) {
