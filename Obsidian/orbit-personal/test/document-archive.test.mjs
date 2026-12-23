@@ -242,6 +242,30 @@ test("a page brought back from the trash, or out of the archive by another progr
   assert.equal(isPutAway(d, ofD), true, "what comes back once stays as the person leaves it");
 });
 
+test("of two pages that were deleted at one place, the one that comes back brings only its own tasks, as often as it comes back", async t => {
+  const d = await createDevice(t, { files: { "P/a.md": "first" } }), remove = () => d.request({ operation: "document.delete", paths: ["P/a.md"] });
+  const ofFirst = await task(d, "First", { note: "P/a.md" });
+  await remove();
+  await d.settle();
+  await d.on(d.app.vault.create("P/a.md", "second"));
+  const ofSecond = await task(d, "Second", { note: "P/a.md" }), state = () => [isPutAway(d, ofFirst), isPutAway(d, ofSecond)];
+  await d.settle();
+  await remove();
+  await d.settle();
+  const first = d.disk.paths().find(path => path.startsWith(".trash/") && d.text(path) === "first");
+  d.disk.outside.rename(first, "P/a.md");
+  await d.settle();
+  assert.deepEqual(state(), [false, true]);
+  await d.restart();
+  assert.deepEqual(state(), [false, true]);
+  await remove();
+  await d.settle();
+  assert.deepEqual(state(), [true, true]);
+  d.disk.outside.rename(d.disk.paths().find(path => path.startsWith(".trash/") && d.text(path) === "first"), "P/a.md");
+  await d.settle();
+  assert.deepEqual(state(), [false, true]);
+});
+
 test("a relative link that was typed and not saved yet still leads to its page from the archive", async t => {
   const d = await createDevice(t, { files: { "P/a.md": "a\n", "P/b.md": "b" } }), leaf = d.app.workspace.getLeaf("tab");
   await d.on(leaf.openFile(d.item("P/a.md"), { state: { mode: "source", source: true } }));

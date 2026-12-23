@@ -52,7 +52,7 @@ function extractTargets(raw) {
 function readOp(raw) {
   if (!raw?.id || !Array.isArray(raw.moves)) return null;
   const pages = raw.moves.map(m => m.from), of = ids => (ids || []).map(id => ({ id, pages }));
-  return { ...raw, ...(raw.tasks ? {} : { isEarlier: true }), roots: raw.roots || raw.moves.map(({ from, to }) => ({ from, to })), tasks: raw.tasks || of(raw.archivedTasks), choices: raw.choices || of(raw.archivedChoices) };
+  return { ...raw, roots: raw.roots || raw.moves.map(({ from, to }) => ({ from, to })), tasks: raw.tasks || of(raw.archivedTasks), choices: raw.choices || of(raw.archivedChoices) };
 }
 
 class LifecycleService {
@@ -160,10 +160,10 @@ class LifecycleService {
     this.places ||= new Set([...this.ops.values()].flatMap(op => op.moves.filter(m => !m.back).flatMap(m => [m.from, m.to])));
     return Boolean(p) && this.places.has(p);
   }
-  isHome(op, move) {
-    const file = move.back || (move.to && this.itemAt(move.to)) ? null : this.itemAt(move.from);
-    return file instanceof TFile && file.stat.mtime <= Date.parse(op.doneAt || op.at);
+  isHome(move) {
+    return !move.back && move.mtime !== undefined && !(move.to && this.itemAt(move.to)) && this.itemAt(move.from)?.stat?.mtime === move.mtime;
   }
+  stamp(moves, placeOf) { for (const m of moves) m.mtime = this.itemAt(placeOf(m))?.stat?.mtime; }
   scheduleHome() {
     this.homeTimer ||= setTimeout(() => {
       this.homeTimer = null;
@@ -172,7 +172,7 @@ class LifecycleService {
   }
   async giveBackHome() {
     for (const op of [...this.ops.values()]) {
-      const home = this.disposed || op.isEarlier ? [] : op.moves.filter(move => this.isHome(op, move));
+      const home = this.disposed ? [] : op.moves.filter(move => this.isHome(move));
       if (!home.length) continue;
       if (this.plugin.choiceService?.loaded === false) await this.plugin.choiceService.reload();
       await this.giveBack(op, home);
@@ -261,10 +261,11 @@ class LifecycleService {
     await this.vault.rename(item, dest);
     await this.untilSeen(() => this.itemAt(dest));
   }
-  async trashItem(item) {
+  async trashItem(item, moves) {
     if (!item) throw new Error(t("It is no longer there."));
     for (const p of this.filesIn(item)) if (NOTE.test(p)) await saveOpenNote(this.app, this.itemAt(p));
     const { path } = item;
+    this.stamp(moves.filter(m => within(m.from, path)), m => m.from);
     if (typeof this.app.fileManager?.trashFile === "function") await this.app.fileManager.trashFile(item);
     else await this.vault.trash(item, true);
     await this.untilSeen(() => !this.itemAt(path));
@@ -313,7 +314,7 @@ class LifecycleService {
     await this.keep(op);
     for (const { from, to } of op.roots) {
       if (this.disposed) return failed;
-      try { await (to ? this.moveItem(this.itemAt(from), to) : this.trashItem(this.itemAt(from))); }
+      try { await (to ? this.moveItem(this.itemAt(from), to) : this.trashItem(this.itemAt(from), op.moves)); }
       catch (error) { failed.push({ path: from, error: messageOf(error) }); }
     }
     if (!this.disposed) await this.settle(op, linked);
@@ -323,12 +324,11 @@ class LifecycleService {
   async settle(op, linked = null) {
     op.roots = op.roots.filter(root => (root.to ? this.itemAt(root.to) : !this.itemAt(root.from)));
     op.moves = op.moves.filter(m => op.roots.some(root => within(m.from, root.from)));
-    if (op.action === "archive") await this.relink(op, op.moves, linked);
+    if (op.action === "archive") { await this.relink(op, op.moves, linked); this.stamp(op.moves, m => m.to); }
     const gone = new Set(op.moves.map(m => m.from)), goes = f => !f.pages.some(p => !gone.has(p) && this.isLive(p));
     op.tasks = await this.setAll(op.tasks.filter(goes), id => this.setTask(id, true));
     op.choices = await this.setAll(op.choices.filter(goes), id => this.setChoice(id, true));
     delete op.state;
-    op.doneAt = new Date().toISOString();
     if (op.moves.length) await this.keep(op);
     else { this.ops.delete(op.id); await this.saveOps(); }
   }
