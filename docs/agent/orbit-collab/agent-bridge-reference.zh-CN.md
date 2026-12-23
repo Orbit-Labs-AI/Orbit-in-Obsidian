@@ -44,8 +44,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 | `FAILED` | 其他任何失败。看消息；结果不明的写入不要重复。 |
 
 4. 收到 `TRANSPORT_ERROR` 时，写入可能已经发生。重复任何操作之前，先读取条目。
-5. 并非每次拒绝都有合适的代码。什么都没有写入时也可能是 `FAILED`，例如 `document.create`、`document.update`、`task.`、`review.`、`lifecycle.`，归档、删除和恢复，以及 `workspace.canvas`、`board.layout.set`、`comment.open`、`projects.set`、`sync.access` 和 `notify.resend`。这时消息会写明原因。如果说有内容变了，就重新读取，再作决定；如果是没有权限，就去问负责人。
-6. 路径越出知识库或没有给出时，`document.create` 和 `document.update` 回答 `NOT_READY`。
+5. 带其他代码的拒绝一般发生在写入之前。收到 `CONFLICT` 时重新读取条目，再作决定；收到 `FORBIDDEN` 时去问负责人。
 
 ## 所有请求的规则
 

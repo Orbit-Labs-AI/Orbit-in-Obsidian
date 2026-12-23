@@ -1,5 +1,7 @@
 "use strict";
 
+const frontmatterMod = () => require("../markdown/frontmatter");
+
 const TAB = 4, MAX_CHARS = 4000, NOTE_MODEL_CACHE_ENTRIES = 4, NOTE_MODEL_CACHE_MAX_CHARS = 2 * 1024 * 1024;
 const LIST = /^(\s*)([-*+]|\d{1,9}[.)])(?=\s|$)/, FENCE = /^(\s*(?:>\s*)*)(`{3,}|~{3,})/, HEADING = /^\s{0,3}#{1,6}(?:\s|$)/;
 const QUOTE = /^\s{0,3}>/, DELIM = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/;
@@ -28,9 +30,9 @@ const blockStart = (lines, i) => HEADING.test(lines[i]) || QUOTE.test(lines[i]) 
 function parseBlocks(lines) {
   const out = [], n = lines.length;
   let i = 0, itemIndent = -1;
-  const push = (type, start, end, extra) => { out.push(Object.freeze(extra ? { type, start, end, ...extra } : { type, start, end })); i = end + 1; };
+  const matterEnd = frontmatterMod().frontmatterLastLine(lines), push = (type, start, end, extra) => { out.push(Object.freeze(extra ? { type, start, end, ...extra } : { type, start, end })); i = end + 1; };
   const scanText = from => { let j = from; while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++; return j; };
-  if (lines[0] === "---") { let j = 1; while (j < n && lines[j] !== "---" && lines[j] !== "...") j++; if (j < n) push("frontmatter", 0, j); }
+  if (matterEnd > 0) push("frontmatter", 0, matterEnd);
   while (i < n) {
     const line = lines[i];
     if (blank(line)) { i++; continue; }
@@ -104,7 +106,7 @@ function dedent(lines) {
   return Number.isFinite(ind) && ind > 0 ? lines.map(l => dedentLine(l, ind)) : lines;
 }
 function displayLines(lines, types = []) {
-  if (types.includes("frontmatter")) return "```yaml\n" + lines.filter(l => !/^(?:---|\.\.\.)$/.test(l)).join("\n") + "\n```";
+  if (types.includes("frontmatter")) return "```yaml\n" + lines.filter(l => !frontmatterMod().closesFrontmatter(l)).join("\n") + "\n```";
   let out = lines.map(l => l.replace(ORBIT_MARKERS, "").replace(ORBIT_BLOCK_ID, ""));
   if (out.filter(l => !blank(l)).every(l => QUOTE.test(l))) {
     out = out.map(l => l.replace(/^\s{0,3}>\s?/, "").replace(/^\[!([\w-]+)\][+-]?\s*(.*)$/, (_, k, t) => `**${(t || k).trim()}**`));

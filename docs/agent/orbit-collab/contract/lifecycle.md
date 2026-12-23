@@ -198,6 +198,7 @@ For agents, `CONFLICT` says that a file was not what Orbit expected and nothing 
 | `api.references.recordState(kind, id)` | What an operation says about an item: `kept`, `archived` or `deleted` |
 | `api.moves.resolve(path, { sure, since, event, at })` | Where the page is: the path itself while a file is there, else its new path, or `null` when it is gone or not known yet. Before storing the answer, await `current()` and pass `sure`. With the time and the ID of a record's event, where the page is that this record meant; with `at`, `{ since, event }` of a later one, where that page stood then |
 | `api.moves.trail(path, { since, gone, here })` | For a record that must not land on another page: the places where the page may be that had this path then. With `here: true` only places where it is, none once it was deleted |
+| `api.moves.livesOn(path, { since, gone, removed })` | Whether that page is still somewhere although a member (`removed.by`) deleted it at `removed.path`. A new page that Git takes for the deleted one does not count |
 | `api.moves.isLater({ sha, at }, { since, event, gone })` | Whether a commit came after a record was written; `null` until the history has been read |
 | `api.documentLifecycle` | `status(path)`, `history(path)`, `deletionsAt(path, since)`, `deletedPaths()` |
 | `orbit-moves:changed`, `orbit-identity:lifecycle`, `orbit-references:changed`, `orbit-lifecycle:health` | Pages moved; a state changed; operations or files came or went; a check ended |

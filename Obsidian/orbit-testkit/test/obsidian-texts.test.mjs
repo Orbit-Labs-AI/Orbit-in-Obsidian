@@ -37,8 +37,11 @@ describe("notes and properties are read as Obsidian " + obsidian + " reads them"
     YAML_VALUES.forEach((value, index) => assert.equal(stringifyYaml(value), written[index], JSON.stringify(value)));
   });
 
-  it("the end of the front matter is a line that starts with three dashes, and nothing else ends it", () => {
+  it("the front matter begins with a line of exactly three dashes and ends with the next one, which since Obsidian 1.16.2 may have blanks and tabs behind it", () => {
     assert.deepEqual(frontMatterInfo("---\na: 1\n---\ntext"), { exists: true, frontmatter: "a: 1\n", from: 4, to: 9, contentStart: 13 });
+    assert.deepEqual(frontMatterInfo("---\na: 1\n--- \t\ntext"), { exists: true, frontmatter: "a: 1\n", from: 4, to: 9, contentStart: 15 });
+    assert.deepEqual(frontMatterInfo("---\n---"), { exists: true, frontmatter: "", from: 4, to: 4, contentStart: 7 });
+    assert.equal(frontMatterInfo("--- \na: 1\n---\n").exists, false);
     assert.equal(frontMatterInfo("---\na: b---\n").exists, false);
     assert.equal(frontMatterInfo("text\n---\n---\n").exists, false);
   });

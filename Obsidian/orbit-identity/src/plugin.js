@@ -94,7 +94,11 @@ const linkMod = () => require("../../orbit-collab-core/link-status");
 const sharedMod = () => require("../../orbit-core/runtime/shared");
 const routerMod = () => require("../../orbit-core/runtime/router");
 const liveComments = p => (p.commentsService && !p.commentsService.disposed ? p.commentsService : null);
-const commentsProvider = p => liveComments(p) || fail("Enable Orbit Comments to use comments.");
+const commentsProvider = p => {
+  const live = liveComments(p);
+  if (!live) throw refuse(t("Enable Orbit Comments to use comments."), "PLUGIN_DISABLED");
+  return live;
+};
 const topicSpec = a => Object.fromEntries(["keys", "kind", "path", "review", "hidden"].filter(k => a[k] !== undefined).map(k => [k, a[k]]));
 const windowHidden = () => { try { return window.document?.hidden === true; } catch { return false; } };
 const foldPath = s => String(s ?? "").normalize("NFC").replace(/\/+$/, "").toLowerCase();
@@ -353,7 +357,7 @@ class OrbitIdentityPlugin extends Plugin {
       isAdmin: l => this.isAdmin(l === undefined ? this.getActor() : l),
       deviceId: () => (this.disposed ? null : this.deviceId()),
       build: this.suiteBuild(),
-      moves: Object.freeze({ version: 1, ...bindLazy(() => this.moves, ["resolve", "history", "list", "trail", "leftFrom", "isLater", "current"]), ready: path => this.moves.isRead(path) }),
+      moves: Object.freeze({ version: 1, ...bindLazy(() => this.moves, ["resolve", "history", "list", "trail", "livesOn", "leftFrom", "isLater", "current"]), ready: path => this.moves.isRead(path) }),
       documentLifecycle: Object.freeze({
         version: 1,
         status: (p, record) => this.lifecycleCall(() => this.lifecycle.status(p, record), { state: "unknown", path: p, from: p, at: null, by: null, commit: null }),
@@ -1037,7 +1041,7 @@ class OrbitIdentityPlugin extends Plugin {
   hasUnsavedWork() {
     if (this.disposed) return false;
     return Boolean(this.storeClaimed || this.storeMoving || this.teamSaving || this.cleaning || this.references?.applying
-      || this.extension?.normalizing || this.extension?.contributions?.size || this.workspaceService?.busy?.() || this._openWork?.busy);
+      || this.extension?.busy?.() || this.workspaceService?.busy?.() || this._openWork?.busy);
   }
 
   team() { return { ...TEAM_DEFAULTS, ...this.teamState.settings }; }
@@ -1185,7 +1189,7 @@ class OrbitIdentityPlugin extends Plugin {
       if (clear) this.setIssue("projection", null);
     } catch (err) {
       if (clear) {
-        this.workspaceService.discussionSignature = null;
+        this.workspaceService.projectDiscussionsAgain();
         this.projectionKey = null;
       }
       this.setIssue("projection", new Error(t(errKey, { error: messageOf(err) })));

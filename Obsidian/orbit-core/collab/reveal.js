@@ -40,12 +40,7 @@ function contentKeys(text, start, end = start) {
 }
 
 function topLine(lines) {
-  let start = 0;
-  if (lines[0] === "---") {
-    let end = 1;
-    while (end < lines.length && lines[end] !== "---" && lines[end] !== "...") end++;
-    if (end < lines.length) start = end + 1;
-  }
+  let start = require("../markdown/frontmatter").frontmatterLastLine(lines) + 1;
   while (start < lines.length - 1 && !lines[start].trim()) start++;
   return start;
 }

@@ -12,7 +12,8 @@ const { placeBlock } = require("../../orbit-core/collab/placement");
 const V = require("./vote-view");
 const P = require("./providers");
 const { decisionBlock, checkPlacement } = require("./blocks");
-const { saveOpenNote, OPEN_NOTE_CHANGED } = require("../../orbit-core/storage/open-editor");
+const { withoutMark } = require("../../orbit-core/storage/note-text");
+const { rewriteNote, saveOpenNote, OPEN_NOTE_CHANGED } = require("../../orbit-core/storage/open-editor");
 const { needActor, needLive, ownerGate, writeTiebreak, writeOwner, writeNewDecision, EXPIRED_DRAFT } = require("./owner-gate");
 
 const { has, hasConflicts, voteState, teamOf, sameHeads, checkTask, checkQuorum } = V;
@@ -480,7 +481,6 @@ class DecisionRequests {
     try { checkTask(api, values.taskId); } catch (e) { throw coded("invalid", e.message); }
     const id = newId(), actor = api.getActor();
     let file = null, mention = "", placed;
-    const saveNote = async () => need(await saveOpenNote(this.app, file) !== "changed", "stale", OPEN_NOTE_CHANGED);
     const check = () => {
       need(file.path === req.insert.path && this.insertTarget(req.insert) === file, "stale", OPEN_NOTE_CHANGED);
       checkPlacement(this.app, file.path, { exempt: this.mentionGoesOut(mention, placed) });
@@ -490,7 +490,7 @@ class DecisionRequests {
       file = this.insertTarget(req.insert);
       mention = this.mentionLine(req.mention);
       checkPlacement(this.app, file.path, { exempt: true });
-      await saveNote();
+      need(await saveOpenNote(this.app, file) !== "changed", "stale", OPEN_NOTE_CHANGED);
       placed = place(await this.app.vault.read(file));
     } else ok(req.mention === undefined, "mention needs insert: the @ line goes into the page, right above the block.");
     await writeNewDecision(this, api, actor, id, { ...values, status: start ? "open" : "draft" }, file ? check : null);
@@ -503,14 +503,13 @@ class DecisionRequests {
     }
     let line = 0;
     try {
-      await saveNote();
-      await require("../../orbit-core/storage/note-text").processNote(this.app.vault, file, text => {
+      await rewriteNote(this.app, file, withoutMark(text => {
         needActor(this, api, actor);
         placed = place(text);
         check();
         line = placed.line;
         return placed.text;
-      });
+      }));
     } catch (err) {
       let reference = "";
       try { reference = await this.saveReference(id); } catch {}

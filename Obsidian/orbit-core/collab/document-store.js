@@ -55,7 +55,7 @@ class DocumentStore {
     this.ready = new Promise(resolve => { this.becameReady = resolve; });
     this.records = createDocumentRecords({
       exists: path => Boolean(app.vault.getAbstractFileByPath?.(path)),
-      moves: { trail: (path, seen) => this.moves?.trail(path, seen) || [path], leftFrom: path => this.moves?.leftFrom(path) || null },
+      moves: { trail: (path, seen) => this.moves?.trail(path, seen) || [path], leftFrom: path => this.moves?.leftFrom(path) || null, livesOn: (path, seen) => this.moves?.livesOn(path, seen) === true },
       wroteAsAdmin: line => this.wroteAsAdmin(line),
     });
   }
@@ -261,7 +261,10 @@ class DocumentStore {
       assertPolicyRevision(revision, before);
       if (rights && !inCharge) throw refusal(OWNER_ONLY, "FORBIDDEN");
       if (!inCharge && !canEdit(before, actor, { admin: false })) throw refusal(NOT_EDITOR, "FORBIDDEN");
-      if (rights && (fields.permission || before.permission) === "participants") fields.assignees ||= [...before.assignees];
+      if (rights && (fields.permission || before.permission) === "participants") {
+        fields.assignees ||= [...before.assignees];
+        if (facts.owner !== actor) fields.editors ||= [...before.editors];
+      }
       await this.append(this.records.linesFor("update", path, { patch: fields, page: facts }, this.stamp(actor)));
       this.announce();
       return this.read(path, facts);

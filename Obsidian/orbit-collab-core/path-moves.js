@@ -200,6 +200,7 @@ class PathMoves {
     return { gone: steps.filter(by => by.sha).sort(inOrder).at(-1)?.sha || "", reused: steps.length > 0 };
   }
   trail(p, record) { return this.ready ? this.pages.placesSince(p, record) : [p]; }
+  livesOn(p, record) { return this.ready && this.pages.livesOn(p, record); }
   isLater(step, record) { return this.ready ? this.pages.isLater(step, record) : null; }
   dispose() {
     if (!this.dead && this.uns > 0) this.saveIndex();

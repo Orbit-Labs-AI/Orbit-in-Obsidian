@@ -44,8 +44,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 | `FAILED` | Any other failure. Read the message; do not repeat a write whose result is unknown. |
 
 4. After `TRANSPORT_ERROR` a write may have happened. Read the item before you repeat anything.
-5. Not every refusal has the right code yet. `FAILED` also comes when nothing was written, for example in `document.create`, `document.update`, `task.`, `review.`, `lifecycle.`, in archiving, deleting and restoring, in `workspace.canvas`, `board.layout.set`, `comment.open`, `projects.set`, `sync.access` and `notify.resend`. The message then names the reason. If it says that something has changed, read it again and decide anew; for a missing right, ask the people in charge.
-6. `document.create` and `document.update` answer `NOT_READY` when a path leaves the vault or is missing.
+5. A refusal with any other code comes before the first write, as a rule. After `CONFLICT` read the item again and decide anew. After `FORBIDDEN` ask the people in charge.
 
 ## Rules for all requests
 

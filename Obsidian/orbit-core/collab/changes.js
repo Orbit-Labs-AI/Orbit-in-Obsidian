@@ -226,11 +226,7 @@ function sizes(diff) {
   }
   return { added, removed };
 }
-function frontmatterEnd(lines) {
-  if (lines[0] !== "---") return -1;
-  for (let i = 1; i < lines.length; i++) if (lines[i] === "---" || lines[i] === "...") return i;
-  return -1;
-}
+const frontmatterEnd = lines => require("../markdown/frontmatter").frontmatterLastLine(lines);
 function headMarks(diff) {
   const cached = diff?.hunks ? headMarksCache.get(diff.hunks) : null, ready = diff.hunks.length === 0 || diff.hunks[0].words !== null;
   if (cached && cached.aLen === diff.a.length && cached.bLen === diff.b.length && cached.hunksLen === diff.hunks.length && cached.wordsReady === ready) {
