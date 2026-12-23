@@ -17,7 +17,7 @@ const link = target => ({ ...text(target), mode: LINK });
 const submodule = { mode: GITLINK, sha: "5".repeat(40), content: null };
 const change = (path, was, now) => ({ path, was, now });
 
-function vaultOf(files, changes, { platform = "darwin", crlf = false, lends = async () => false } = {}) {
+function vaultOf(files, changes, { platform = "darwin", crlf = false } = {}) {
   const disk = createMemoryDisk({ ".git/": "", ...files }, { platform }), fs = disk.fs.promises, byPath = new Map(changes.map(f => [f.path, f.now]));
   const stored = content => (crlf ? content.replace(/\n/g, "\r\n") : content);
   const git = {
@@ -37,7 +37,7 @@ function vaultOf(files, changes, { platform = "darwin", crlf = false, lends = as
     },
     trimmed: async args => oid(disk.text(disk.nameOf(args.at(-1)))),
   };
-  const vault = new VaultFiles({ fs, git, clock: { setTimeout: work => setImmediate(work) }, root: disk.at(""), gitDir: disk.at(".git"), lends });
+  const vault = new VaultFiles({ fs, git, clock: { setTimeout: work => setImmediate(work) }, root: disk.at(""), gitDir: disk.at(".git") });
   const land = async options => { await vault.stage(ID, disk.at(INDEX), changes.filter(f => f.now)); return vault.land(ID, changes, options); };
   const seen = () => Object.fromEntries(disk.paths().filter(name => !name.startsWith(".git/")).map(name => [name, disk.fs.lstatSync(disk.at(name)).isSymbolicLink() ? `-> ${disk.fs.readlinkSync(disk.at(name))}` : disk.text(name)]));
   return printsAs({ disk, gate: disk.gate, vault, git, land, seen, left: () => disk.paths(".git").filter(name => !name.startsWith(`${KEPT}/`)), restart: () => { disk.restart(); vault.fs = disk.fs.promises; } }, () => "a vault in memory");
@@ -66,7 +66,7 @@ describe("the files of a pull", () => {
       const at = vaultOf(BEFORE, EVERYTHING, { platform });
       assert.deepEqual(await at.land(), { mine: [], waits: [], lent: [], codes: [] });
       isAfter(at);
-      assert.deepEqual(await at.vault.changed(EVERYTHING), []);
+      assert.deepEqual([...await at.vault.changed(EVERYTHING)], []);
       await at.vault.returnTaken(at.disk.at(KEPT));
       assert.deepEqual(at.left(), []);
     });
@@ -87,7 +87,7 @@ describe("the files of a pull", () => {
     const { mine, waits } = await at.land();
     assert.deepEqual([pathsOf(mine), waits], [["a.md", "new/deep/c.md", "team/gone.md"], []]);
     assert.deepEqual(at.seen(), { ...AFTER, "a.md": "one, edited\n", "team/gone.md": "still needed\n", "new/deep/c.md": "bob's own c\n" });
-    assert.deepEqual((await at.vault.changed(EVERYTHING)).sort(), ["a.md", "new/deep/c.md", "team/gone.md"]);
+    assert.deepEqual([...(await at.vault.changed(EVERYTHING)).keys()].sort(), ["a.md", "new/deep/c.md", "team/gone.md"]);
   });
 
   it("bring back a page that somebody deleted while the team changed it", async () => {
@@ -173,7 +173,7 @@ describe("the files of a pull", () => {
     assert.deepEqual([pathsOf(mine), pathsOf(waits)], [["shared/keep.md"], ["shared/new.md"]]);
     assert.deepEqual(at.disk.paths("elsewhere"), ["elsewhere/keep.md"]);
     assert.equal(at.disk.text("elsewhere/keep.md"), "keep\n");
-    assert.deepEqual(await at.vault.changed([change("shared/new.md", null, text("new\n"))]), ["shared"], "what is in the way is named");
+    assert.deepEqual([...(await at.vault.changed([change("shared/new.md", null, text("new\n"))])).keys()], ["shared"], "what is in the way is named");
   });
 
   it("take the place of an empty folder, and leave one with other files in it alone", async () => {
@@ -219,15 +219,13 @@ describe("the files of a pull", () => {
 
   it("take the place of a version that this device keeps on purpose, unless it changed since that was asked", async () => {
     const files = { "build.js": "kept build\n" }, changes = [change("build.js", text("old build\n"), text("new build\n"))];
-    let asked = null;
-    const lends = async () => { asked?.(); return true; };
-    const at = vaultOf(files, changes, { lends });
-    assert.deepEqual(await at.vault.changed(changes), []);
-    assert.deepEqual((await at.land()).lent, ["build.js"]);
+    const at = vaultOf(files, changes), lends = await at.vault.changed(changes);
+    assert.deepEqual([...lends], [["build.js", oid("kept build\n")]]);
+    assert.deepEqual((await at.land({ lends })).lent, ["build.js"]);
     assert.equal(at.disk.text("build.js"), "new build\n");
-    const raced = vaultOf(files, changes, { lends });
-    asked = () => raced.disk.outside.write("build.js", "installed just now\n");
-    const { mine, lent } = await raced.land();
+    const raced = vaultOf(files, changes);
+    raced.disk.outside.write("build.js", "installed just now\n");
+    const { mine, lent } = await raced.land({ lends });
     assert.deepEqual([pathsOf(mine), lent, raced.disk.text("build.js")], [["build.js"], [], "installed just now\n"]);
   });
 });

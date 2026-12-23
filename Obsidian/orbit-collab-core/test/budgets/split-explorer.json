@@ -1,7 +1,7 @@
 {
   "startup": {
     "bytes": {
-      "main": 847012,
+      "main": 852107,
       "styles": 298
     },
     "evaluation": {
@@ -17,7 +17,7 @@
       "synchronousFileCalls": 1,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 27
+      "modulesEvaluated": 28
     },
     "bootModules": [
       "orbit-core/runtime/capabilities.js",

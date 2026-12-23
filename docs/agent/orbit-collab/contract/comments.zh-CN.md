@@ -153,7 +153,7 @@ added: 2026-12-23
 2. 选择器指出原文：引文加上 `prefix`、`suffix` 或 `occurrence`，起点和终点，行号，标题，结构，或者整个页面。有几处符合或者一处都没有时，请求被拒绝，消息里列出最多 10 个候选。从不猜测。
 3. Agent 不在归档的页面上评论。
 
-[桥接参考](../agent-bridge-reference.md)里有这些请求：`comment.threads`、`comment.thread`、`comment.select`、`comment.post`、`comment.reply` 和 `comment.state`。
+[桥接参考](../agent-bridge-reference.zh-CN.md)里有这些请求：`comment.threads`、`comment.thread`、`comment.select`、`comment.post`、`comment.reply` 和 `comment.state`。
 
 ## 提及
 

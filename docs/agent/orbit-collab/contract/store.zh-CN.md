@@ -224,7 +224,7 @@ Board、Comments、Notify、Split View、Diagrams 和 Cards 通过 `plugin-data.
 | `AccountState` | 账户状态的一个命名空间 |
 | `createLogger(app, { plugin, build })` | 一个插件的诊断记录；使用者在卸载时调用 `dispose()` |
 
-请求的说明见[桥接参考](../agent-bridge-reference.md)（英文）。
+请求的说明见[桥接参考](../agent-bridge-reference.zh-CN.md)。
 
 ## 旧版本
 

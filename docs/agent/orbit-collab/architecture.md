@@ -94,6 +94,7 @@ Source: `Obsidian/orbit-collab-core/suite.json`, `Obsidian/orbit-collab-core/bui
 2. Each bundle carries a build stamp, `<suite version>+<BUILD>`. `BUILD` stands in `orbit-identity/src/plugin.js`.
 3. The kit's stylesheet travels as text inside the bundles. A plugin's `styles.css` holds only the plugin's own rules, and the build stops when it repeats one of the kit.
 4. Each window has at most one `<style>` element for each layer of the kit. The first part that needs a layer adds it. When two builds meet, the text of the newer one stays. The last plugin that uses the kit takes them away when it unloads.
+5. The build also writes copies of single files (`GENERATED_MIRRORS` in `Obsidian/orbit-core/build/outputs.mjs`). `native-notification.js` of both editions comes from `Pi/pi-notify/shared/notification.js`, outside `Obsidian/`; `orbit-comments/styles.css` comes from `orbit-core/comments/styles.css`. Change the source, never the copy.
 
 ## What is kept where
 
