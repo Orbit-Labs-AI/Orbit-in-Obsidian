@@ -1,10 +1,12 @@
 "use strict";
 
 const { digest } = require("../../../../orbit-core/markdown/markdown");
+const { savePluginData } = require("../../../../orbit-core/runtime/plugin-data");
+const { readDeviceJson, writeDeviceFile } = require("./device-file");
 const { visibleText } = require("../../../../orbit-core/stats/stats");
 const { t, language } = require("../../../../orbit-core/runtime/i18n");
 
-const HASH = /^[a-f0-9]{64}$/, DAY = 86400000, TOUCH = 20 * DAY, COMMENT_ROWS = 100, MAX_PROVIDED = 200;
+const HASH = /^[a-f0-9]{64}$/, DAY = 86400000, TOUCH = 20 * DAY, COMMENT_ROWS = 100, MAX_PROVIDED = 200, MAX_NOTICES = 500;
 const CID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, PID = /^[A-Za-z0-9._:-]{1,128}$/;
 const PEOPLE = new Set("sender author authors owner owners assignee assignees member members mention mentions".split(" "));
 const isObj = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
@@ -42,35 +44,65 @@ function plainText(md, limit = 160) {
 
 const plainTitle = (v, limit = 80) => plainText(v, limit).replace(/^[\s:：,，;；、·.。\-–—]+/u, "");
 
+const noticesOf = v => (Array.isArray(v?.notices) ? v.notices.filter(n => isObj(n) && HASH.test(n.id) && n.summary && Array.isArray(n.paths) && Array.isArray(n.tasks)) : []);
+const receiptsOf = v => (isObj(v?.receipts) ? { ...v.receipts } : {});
+
 class Delivery {
-  constructor(p, d) {
-    this.p = p; this.config = settingsFrom(d);
-    this.list = Array.isArray(d?.notices) ? d.notices.filter(n => isObj(n) && HASH.test(n.id) && n.summary).slice(0, 500) : [];
-    this.receipts = isObj(d?.receipts) ? { ...d.receipts } : {};
+  constructor(p, { settings = null, file = "", stored = null, unread = false } = {}) {
+    const kept = stored || (unread ? null : settings);
+    Object.assign(this, { p, file, unread, config: settingsFrom(settings), list: noticesOf(kept), receipts: receiptsOf(kept), tail: Promise.resolve() });
+    if (!stored && !unread && (settings?.notices || settings?.receipts)) void this.p.run(() => this.moveOut(), false);
   }
-  save() { return this.p.saveData({ ...this.config, notices: this.list, receipts: this.receipts }); }
+  queue(work) { const run = this.tail.then(work); this.tail = run.catch(() => {}); return run; }
+  settled() { return this.tail; }
+  moveOut() { return this.queue(async () => { await this.write(); await savePluginData(this.p, this.config); }); }
+  save() { return this.queue(() => this.write()); }
+  async write() {
+    if (!this.file) return;
+    if (this.unread) {
+      const stored = await readDeviceJson(this.file), known = new Set(this.list.map(n => n.id));
+      this.list = [...this.list, ...noticesOf(stored).filter(n => !known.has(n.id))].sort((a, b) => b.at - a.at);
+      this.receipts = { ...receiptsOf(stored), ...this.receipts };
+      this.unread = false;
+    }
+    await writeDeviceFile(this.file, `${JSON.stringify({ notices: this.list, receipts: this.receipts })}\n`);
+  }
+  capped(list) {
+    const st = this.p.store();
+    let over = list.length - MAX_NOTICES;
+    return list.toReversed().filter(n => !(over > 0 && st.get(`r:${n.id}`) === 1 && over--)).toReversed();
+  }
   receipt(id) { return this.receipts[id] || ""; }
   notices() { return this.list.map(n => ({ ...n, delivery: this.receipts[n.id] || "" })); }
-  settings(pt) { this.config = settingsFrom({ ...this.config, ...pt, kinds: { ...this.config.kinds, ...pt?.kinds } }); return this.save(); }
+  settings(pt) {
+    const before = this.config;
+    this.config = settingsFrom({ ...before, ...pt, kinds: { ...before.kinds, ...pt?.kinds } });
+    return this.queue(() => savePluginData(this.p, this.config)).catch(e => { this.config = before; throw e; });
+  }
   async ingest(inp) {
     if (this.receipts[inp.id]) return "duplicate";
-    this.list = [inp, ...this.list].sort((a, b) => b.at - a.at).slice(0, 500);
-    this.receipts[inp.id] = "pending"; await this.save(); return "added";
+    this.list = this.capped([inp, ...this.list].sort((a, b) => b.at - a.at));
+    this.receipts[inp.id] = "pending";
+    try { await this.save(); }
+    catch (e) { this.list = this.list.filter(n => n !== inp); delete this.receipts[inp.id]; throw e; }
+    return "added";
   }
   async refresh(rows = []) {
     const p = this.p, now = Date.now(), cfg = this.config, st = p.store(), rc = this.receipts;
     if (this.disposed || !p.current()) return;
-    const n0 = this.list.length, seen = (id, k) => st.get(`b:${id}`) === 1 || st.get(`${k}:${id}`) === 1;
-    this.list = this.list.filter(n => now - n.at < 30 * DAY);
+    const seen = (id, k) => st.get(`b:${id}`) === 1 || st.get(`${k}:${id}`) === 1, putOff = r => p.snoozedUntil(r);
+    const list = this.list.filter(n => now - n.at < 30 * DAY), here = new Set([...list, ...rows].map(x => x.id)), gone = Object.keys(rc).filter(id => !here.has(id));
+    const tidied = gone.length > 0 || list.length !== this.list.length;
+    const rings = r => (putOff(r) ? putOff(r) <= now && st.stamp(`b:${r.id}`) < putOff(r) && rc[r.id] !== "failed" : !rc[r.id] && !seen(r.id, "t"));
+    this.list = list;
+    for (const id of gone) delete rc[id];
     const ban = cfg.enabled ? [
       ...this.list.filter(n => rc[n.id] === "pending" && cfg.kinds.agent && !seen(n.id, "r")).map(n => [1, n]),
-      ...rows.filter(r => !r.acknowledged && !rc[r.id] && p.archivedAt(r) === undefined && p.snoozedUntil(r) <= now && !seen(r.id,
-        "t") && (r.kind !== "page" || cfg.kinds.review)).map(r => [0, r]),
+      ...rows.filter(r => !r.acknowledged && p.archivedAt(r) === undefined && rings(r) && (r.kind !== "page" || cfg.kinds.review)).map(r => [0, r]),
     ] : [];
-    if (!ban.length) return void (this.list.length !== n0 && (await this.save()));
+    if (!ban.length) return void (tidied && (await this.save()));
     for (const [, x] of ban) rc[x.id] = "submitted";
-    await this.save();
-    try { st.setMany(Object.fromEntries(ban.map(([, x]) => [`b:${x.id}`, 1]))); } catch {}
+    const unsaved = await this.save().then(() => null, e => e);
     const [isN, r] = ban[0], ex = cfg.previews && isN ? plainText(r.summary, 120) : "";
     const hd = t(
       isN ? "Your agent finished a task: please review"
@@ -84,7 +116,11 @@ class Delivery {
     try { ok = Boolean(p.notifier.notify({ title: plainTitle(isN ? r.summary : r.title, 40) || "Orbit", body, tag: "orbit-notify",
       onClick: () => !this.disposed && void p.run(() => p.openTarget(id)) })?.ok);
     } catch {}
-    if (!ok) { for (const [, x] of ban) rc[x.id] = "failed"; await this.save(); }
+    if (ok) {
+      const marks = ban.flatMap(([isNotice, x]) => [[`b:${x.id}`, 1], ...(!isNotice && putOff(x) ? [[`t:${x.id}`, null]] : [])]);
+      try { st.setMany(Object.fromEntries(marks)); } catch {}
+    } else { for (const [, x] of ban) rc[x.id] = "failed"; await this.save(); }
+    if (unsaved) throw unsaved;
   }
   retry() { const ls = new Set(this.list.map(n => n.id));
   for (const [id, v] of Object.entries(this.receipts)) if (v === "failed") ls.has(id) ? (this.receipts[id] = "pending") : delete this.receipts[id];

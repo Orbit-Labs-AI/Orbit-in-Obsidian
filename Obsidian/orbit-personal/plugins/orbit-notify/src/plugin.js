@@ -1,9 +1,12 @@
 "use strict";
 
+const paths = require("node:path");
 const { Plugin, PluginSettingTab, Setting, Notice } = require("obsidian");
 const { createNotifier } = require("./native-notification");
 const { Lists, Delivery, isObj, validRows, noticeId, HASH, DAY } = require("./todos");
 const { TABS, todoSection, noticeSection } = require("./notify-sections");
+const { readDeviceJson } = require("./device-file");
+const { readPluginData } = require("../../../../orbit-core/runtime/plugin-data");
 const { ReplicatedState, DEVICE } = require("../../../../orbit-core/storage/account-state");
 const { validDeviceId } = require("../../../../orbit-core/storage/store-layout");
 const { newId } = require("../../../core/constants");
@@ -28,6 +31,7 @@ registerCatalogs([
   () => require("../../../../orbit-core/locales/personal/comments"),
   () => require("../../../../orbit-core/locales/shared/controls"),
   () => require("../../../../orbit-core/locales/shared/loading"),
+  () => require("../../../../orbit-core/locales/shared/plugin-data"),
   () => require("../../../../orbit-core/locales/personal/stats"),
   () => require("../../../../orbit-core/locales/personal/tasks"),
   () => require("../../../../orbit-core/locales/personal/reviews"),
@@ -43,8 +47,8 @@ const BAN_ERR = () => t("The system could not show the banner. Check the notific
 const normTab = x => (x === "notices" || x === "comments" ? x : "todo");
 
 function memStore() {
-  const m = new Map(), set = (k, v) => (v === null ? m.delete(k) : m.set(k, v), true);
-  return { memory: true, touch: () => false, get: k => m.get(k), has: k => m.has(k), stamp: () => 0, set, setMany: o => {
+  const m = new Map(), set = (k, v) => (v === null ? m.delete(k) : m.set(k, { v, at: Date.now() }), true);
+  return { memory: true, touch: () => false, get: k => m.get(k)?.v, has: k => m.has(k), stamp: k => m.get(k)?.at || 0, set, setMany: o => {
     for (const [k, v] of Object.entries(o)) set(k, v);
     return true;
   } };
@@ -54,7 +58,7 @@ class NotifySettings extends PluginSettingTab {
   display() {
     const c = this.containerEl, p = this.plugin, st = p.delivery?.config; c.replaceChildren();
     if (!st) return;
-    const sv = pt => void p.run(async () => { await p.delivery.settings(pt); p.changed(); p.schedule(); });
+    const sv = pt => void p.run(async () => { await p.delivery.settings(pt).catch(e => { this.display(); throw e; }); p.changed(); p.schedule(); });
     for (const [n, v, k, sub] of [["Show system banners", st.enabled, "enabled"], ["Show previews in banners", st.previews, "previews"],
       ["Page reviews", st.kinds.review, "review", 1], ["Agent notices", st.kinds.agent, "agent",
       1]]) new Setting(c).setName(t(n)).addToggle(x => x.setValue(v).onChange(val => sv(sub ? { kinds: { [k]: val } } : { [k]: val })));
@@ -131,7 +135,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.announce = frameBatched(() => { if (this.active) this.app.workspace.trigger("orbit-notify:changed"); });
     configureI18n(() => getCapability(this.app, "store")?.preferences?.()?.language || plug(this.app, "orbit-personal")?.settings?.language || "zh-CN");
     this.notifier = createNotifier({ Notification: globalThis.Notification, onError: () => { if (this.active) { this.lastError = BAN_ERR(); this.changed(); } } });
-    this.delivery = new Delivery(this, await this.loadData().catch(() => null));
+    await this.openDelivery();
     void this.run(() => this.ensureStore(), false);
     this.registerView(VIEW, lf => new NotifyView(lf, this));
     this.registerView(ACTIVITY, lf => new ActivityView(lf, this));
@@ -277,6 +281,12 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     } catch {
       return null;
     }
+  }
+  async openDelivery() {
+    const root = this.app.vault.adapter?.getBasePath?.(), device = root && this.localDeviceId();
+    const file = device ? paths.join(root, this.app.vault.configDir, "plugins", this.manifest?.id || "orbit-notify", "delivery", `${device}.json`) : "";
+    const [{ data }, stored] = await Promise.all([readPluginData(this), file ? readDeviceJson(file).catch(() => undefined) : null]);
+    this.delivery = new Delivery(this, { settings: data, file, stored, unread: stored === undefined });
   }
   store() { return this.stateStore?.store || (this.memory ||= memStore()); }
   ensureStore(api = this.provider()) {
