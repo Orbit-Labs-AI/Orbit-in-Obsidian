@@ -51,7 +51,7 @@ const PROBE_REASONS = new Set(["timer", "hot"]), UNMERGED = new Set(["DD", "AU",
 const PROACTIVE_AUTH = "http.proactiveAuth=basic", CAP_FIELDS = ["quote", "base", "ours", "theirs"];
 const REWRITE_ATTRIBUTES = ["text", "eol", "crlf", "working-tree-encoding", "ident", "filter"];
 const LOOP_HOLD_REASON = "managed by the maintainers; it keeps changing on this device, so it stays uncommitted";
-const HALF_MOVE = "renamed to a name that is not synced";
+const HALF_MOVE = "renamed to a name that is not synced", TIED = "waits for another page that had this name or took it; once that one can be synced, both go out by themselves";
 const SIGNING_HELD = "signing is unavailable on this device, so this maintainer change stays here until Git can sign it";
 const ATTRIBUTE_REWRITE = "a .gitattributes file in the repository would change this binary file; it stays on this device until .gitattributes is fixed";
 const REWRITTEN = "The remote history was rewritten. Orbit Sync does not merge the old history back; ask a maintainer how to move this device to the new history.";
@@ -1362,12 +1362,14 @@ class SyncEngine {
     if (stage.length) this.clearLazy();
     const now = await index.take(stage), barred = [...index.left].filter(([, reason]) => reason).map(([path, reason]) => ({ path, reason }));
     if (barred.length) { skipped.push(...barred); this.setSkipped(skipped); }
-    const half = await this.halfMoves.find(this, movesOf(stage.filter(p => now.get(p) === null), now));
+    const inStage = new Set(stage), here = [...candidates.keys()].filter(p => tracked.has(p) && !deletedOf(candidates.get(p))), stays = [...skipped.map(i => i.path), ...candidates.keys(), ...waiting(now)].filter(p => index.left.has(p) || !inStage.has(p));
+    const { half, tied } = await this.halfMoves.find(this, { ...movesOf(stage.filter(p => now.get(p) === null), now), changed: here, going: stage.filter(p => now.has(p)), stays, tracked });
     await this.halfMoves.end(this, waiting(now));
-    if (half.size) {
-      stage = stage.filter(p => !half.has(p));
+    if (half.size || tied.length) {
+      const left = new Set([...half, ...tied]);
+      stage = stage.filter(p => !left.has(p));
       if (skipped.some(i => i.reason === UNREADABLE)) this.dirty = true;
-      for (const p of half) skipped.push({ path: p, reason: HALF_MOVE });
+      skipped.push(...[...half].map(path => ({ path, reason: HALF_MOVE })), ...tied.map(path => ({ path, reason: TIED })));
       this.setSkipped(skipped);
     }
     const staging = new Set(stage.filter(p => !index.left.get(p)));

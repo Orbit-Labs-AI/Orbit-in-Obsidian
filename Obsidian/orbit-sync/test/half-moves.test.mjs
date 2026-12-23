@@ -6,7 +6,7 @@ import loader from "../../orbit-testkit/loader.cjs";
 import { createTeam } from "../../orbit-testkit/devices.mjs";
 
 const source = loader.createSandbox().source, { parseProtection } = source("orbit-core/collab/team-rules.js"), { rulesFor } = source("orbit-sync/src/protection.js");
-const PLAN = "notes/plan.md", TEXT = `---\nadded: 2026-12-01\n---\n\n${Array.from({ length: 12 }, (_, i) => `Line ${i + 1} of the plan.`).join("\n")}\n`, HALF = "renamed to a name that is not synced";
+const PLAN = "notes/plan.md", TEXT = `---\nadded: 2026-12-01\n---\n\n${Array.from({ length: 12 }, (_, i) => `Line ${i + 1} of the plan.`).join("\n")}\n`, HALF = "renamed to a name that is not synced", TIED = "waits for another page that had this name or took it; once that one can be synced, both go out by themselves";
 const DRAFT = "notes/draft.md", TWO = { [PLAN]: TEXT, [DRAFT]: TEXT.replaceAll("plan", "draft") };
 
 async function teamOf(t, { files = { [PLAN]: TEXT }, hooks = {} } = {}) {
@@ -183,15 +183,69 @@ test("a page that waits stays with the team when the record of its move is damag
   for (const reason of ["startup", "manual"]) { await bob.sync(reason); assert.deepEqual(pages(), [PLAN], reason); }
 });
 
-test("a page begun at the old name of one that waits is a page of its own: its deletion goes out", async t => {
-  const { bob, pages, move } = await teamOf(t), WAITS = "notes/plan?.md";
+for (const seen of [true, false]) for (const [when, isApart] of [["in the same step", false], ["later", true]]) {
+  test(`a page that takes the old name of one that waits, ${when}, waits with it and replaces nothing for the team (${seen ? "in Obsidian" : "in the file manager"})`, async t => {
+    const { team, alice, bob, pages, listed, move } = await teamOf(t, { files: TWO }), WAITS = "notes/What next?.md", MOVED = "notes/next.md";
+    move(PLAN, WAITS, { seen });
+    if (isApart) await bob.sync("change");
+    move(DRAFT, PLAN, { seen });
+    for (const reason of ["change", "startup", "timer"]) {
+      if (reason === "startup") bob.restart();
+      bob.edit("notes/other.md", MORE);
+      await bob.sync(reason);
+      await alice.sync("timer");
+      assert.deepEqual([pages(), alice.text(PLAN), alice.text(DRAFT), alice.text("notes/other.md")], [[DRAFT, PLAN], TEXT, TWO[DRAFT], bob.text("notes/other.md")], reason);
+      assert.deepEqual(listed().filter(([p]) => p !== WAITS), [[DRAFT, TIED], [PLAN, TIED]], reason);
+    }
+    move(WAITS, MOVED, { seen });
+    await team.run(["bob", "alice"]);
+    await team.converged();
+    assert.deepEqual([pages(), alice.text(PLAN), alice.text(MOVED), listed()], [[MOVED, PLAN], TWO[DRAFT], TEXT, []]);
+  });
+}
+
+test("a page begun at the old name of one that waits goes out with it, and its deletion leaves the team's page alone", async t => {
+  const { team, alice, bob, pages, listed, move } = await teamOf(t), WAITS = "notes/plan?.md", OTHER = "Another page, begun by Bob.\n";
   move(PLAN, WAITS);
   await bob.sync("change");
-  bob.write(PLAN, "Another page, begun by Bob.\n");
+  bob.write(PLAN, OTHER);
   await bob.sync("change");
+  assert.deepEqual([pages(), team.lab.remoteText(PLAN), listed().find(([p]) => p === PLAN)], [[PLAN], TEXT, [PLAN, TIED]]);
   bob.remove(PLAN);
   await bob.sync("change");
-  assert.deepEqual([pages(), bob.text(WAITS)], [[], TEXT]);
+  assert.deepEqual([pages(), team.lab.remoteText(PLAN), bob.text(WAITS)], [[PLAN], TEXT, TEXT]);
+  bob.write(PLAN, OTHER);
+  bob.restart();
+  await bob.sync("startup");
+  move(WAITS, "notes/next.md");
+  await team.run(["bob", "alice"]);
+  await team.converged();
+  assert.deepEqual([pages(), alice.text(PLAN), alice.text("notes/next.md")], [["notes/next.md", PLAN], OTHER, TEXT]);
+});
+
+test("a page whose open pane is not saved yet keeps back the pages that took over its name and its text", async t => {
+  const NEW = "notes/roadmap.md", waiting = new Set([NEW]), { alice, bob, team, pages, move } = await teamOf(t, { files: TWO, hooks: { saveEditors: async () => ({ saved: [], failed: [...waiting] }) } });
+  move(PLAN, NEW);
+  move(DRAFT, PLAN);
+  await bob.sync("change");
+  assert.deepEqual([pages(), team.lab.remoteText(PLAN)], [[DRAFT, PLAN], TEXT]);
+  waiting.clear();
+  await team.run(["bob", "alice"]);
+  await team.converged();
+  assert.deepEqual([pages(), alice.text(PLAN), alice.text(NEW)], [[PLAN, NEW], TWO[DRAFT], TEXT]);
+});
+
+test("other pages go out as usual beside a page that waits, also one that is rewritten or deleted", async t => {
+  const { team, bob, pages, move } = await teamOf(t, { files: TWO });
+  move(PLAN, "notes/What next?.md", { seen: false });
+  bob.write("notes/Is it so?.md", bob.text(DRAFT));
+  bob.edit(DRAFT, MORE);
+  bob.edit("notes/other.md", () => "Rewritten.\n");
+  await bob.sync("change");
+  assert.deepEqual([pages(), team.lab.remoteText(DRAFT), team.lab.remoteText("notes/other.md")], [[DRAFT, PLAN], MORE(TWO[DRAFT]), "Rewritten.\n"]);
+  bob.remove(DRAFT);
+  await bob.sync("change");
+  assert.deepEqual(pages(), [PLAN]);
 });
 
 for (const seen of [true, false]) test(`a page to which a member gives the name of a page of the maintainers comes back to its place and never leaves the team (${seen ? "in Obsidian" : "in the file manager"})`, async t => {
