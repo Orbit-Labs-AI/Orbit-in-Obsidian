@@ -229,12 +229,13 @@ function mergeValue(base, ours, theirs, ptr, conflicts) {
   return ours;
 }
 
+const joinValues = (base, ours, theirs) => mergeValue(base, ours, theirs, [], []);
 const unsafeNumbers = text => (String(text ?? "").replace(/"(?:[^"\\]|\\.)*"/g, '""').match(/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g) || []).some(t => String(Number(t)) !== t);
 
 function mergeJson(base, ours, theirs) {
   if ([base, ours, theirs].some(unsafeNumbers)) return null;
   let b, o, th;
-  try { b = base === null ? MISSING : JSON.parse(base); o = JSON.parse(ours); th = JSON.parse(theirs); } catch { return null; }
+  try { b = base?.trim() ? JSON.parse(base) : MISSING; o = JSON.parse(ours); th = JSON.parse(theirs); } catch { return null; }
   const conflicts = [], val = mergeValue(b, o, th, [], conflicts);
   return {
     text: require("../../orbit-core/storage/json-layout").formatJson(val, ours),
@@ -327,4 +328,4 @@ function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin 
   return finish(text, conflictsIn(text, m.conflicts));
 }
 
-module.exports = { mergeFile, mergeNote, mergeText, conflictsIn, locate, passageAt, mergeFrontMatter, copyPath, isCopyOf, matches, tokens, extension };
+module.exports = { mergeFile, mergeNote, mergeText, joinValues, conflictsIn, locate, passageAt, mergeFrontMatter, copyPath, isCopyOf, matches, tokens, extension };

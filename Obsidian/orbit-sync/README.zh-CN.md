@@ -18,7 +18,7 @@ Orbit Sync 通过 Git 让几台电脑上的知识库保持一致。它每隔几�
 - 契约：[同步](../../docs/agent/orbit-collab/contract/sync.zh-CN.md)和[团队文件](../../docs/agent/orbit-collab/contract/team-files.zh-CN.md)。
 - [更新日志](CHANGELOG.zh-CN.md)。
 
-插件的源码在 `src/`：`engine.js` 负责一轮同步，`merge.js` 合并一个文件的两个版本，`open-notes.js` 照看打开的笔记，`config-sync.js` 照看团队文件。
+插件的源码在 `src/`：`engine.js` 负责一轮同步，`merge.js` 合并一个文件的两个版本，`open-notes.js` 照看打开的笔记和画布，`config-sync.js` 照看团队文件。
 
 ## 构建、测试、安装
 

@@ -18,11 +18,22 @@ function nearest(path, others) {
   return (others.length === 1 || most > 0) && ends.filter(end => end === most).length === 1 ? others[ends.indexOf(most)] : "";
 }
 
+function inOneSpelling(paths) {
+  const names = new Map(), nameOf = path => { const key = pathKey(path); if (path && !names.has(key)) names.set(key, path); return names.get(key) || ""; };
+  paths.forEach(nameOf);
+  return {
+    pages: pages => new Map([...pages].map(([to, from]) => [nameOf(to), nameOf(from)])),
+    entries(entries) {
+      const joined = new Map();
+      for (const { path, was, now } of entries) { const name = nameOf(path), other = joined.get(name); joined.set(name, { path: name, was: other?.was || was, now: other?.now || now }); }
+      return [...joined.values()].filter(({ was, now }) => was?.sha !== now?.sha || was?.mode !== now?.mode);
+    },
+  };
+}
+
 function seenMoves(entries, pages) {
-  const left = new Set(entries.filter(e => e.was).map(e => e.path)), respelled = byKey(entries.filter(e => !e.now).map(e => e.path)), moves = new Map();
-  const note = (from, to) => { if (from !== to && left.has(from) && !moves.has(from)) moves.set(from, to); };
-  for (const { path, now } of entries) if (now) note(pages.get(path), path);
-  for (const { path, was } of entries) if (!was && !pages.has(path)) note(respelled.get(pathKey(path)), path);
+  const left = new Set(entries.filter(e => e.was).map(e => e.path)), moves = new Map();
+  for (const { path, now } of entries) { const from = pages.get(path); if (now && from !== path && left.has(from) && !moves.has(from)) moves.set(from, path); }
   return moves;
 }
 
@@ -48,11 +59,11 @@ function movesIn(entries, pages) {
   return moves;
 }
 
-async function followPages(git, revisions, { told = null, otherPages = async () => () => false } = {}) {
+async function followPages(git, revisions, names, { told = null, otherPages = async () => () => false } = {}) {
   const log = await git.text(["log", "--no-show-signature", "--no-merges", "--topo-order", "--reverse", "--no-renames", "--diff-filter=ADM", "--raw", "--no-abbrev", "-z", FORMAT, ...revisions, "--"]);
   const places = new Map(), pages = new Map(), lost = new Map(), taken = new Set();
   for (const [commit, ...fields] of log.split(COMMIT).map(part => part.split("\0").filter(Boolean))) {
-    const { entries } = rawChanges(fields.map((field, i) => (i ? field : field.slice(1)))), moves = movesIn(entries, told?.pages(commit) || new Map()), targets = new Set(moves.values());
+    const entries = names.entries(rawChanges(fields.map((field, i) => (i ? field : field.slice(1)))).entries), moves = movesIn(entries, names.pages(told?.pages(commit) || [])), targets = new Set(moves.values());
     const left = entries.filter(({ path, was, now }) => was && (!now || moves.has(path) || targets.has(path))), isOther = left.length ? await otherPages(commit) : null;
     const leaving = left.filter(({ path }) => !isOther(path)).map(({ path, was: { sha } }) => ({ from: path, sha, page: pages.has(path) ? pages.get(path) : places.has(path) ? null : path }));
     for (const { from } of leaving) { pages.delete(from); taken.delete(pathKey(from)); }
@@ -82,23 +93,23 @@ async function forksOf(git, base, side) {
   return forks;
 }
 
-function pagesSinceFork(git, base, side) {
+function pagesSinceFork(git, base, side, names) {
   const seen = new Map();
   let forks = null;
   return async commit => {
     const from = [...((await (forks ||= forksOf(git, base, side))).get(commit) || [])].sort(), key = from.join(" ");
     if (!from.length || from.includes(base)) return () => false;
-    if (!seen.has(key)) seen.set(key, await followPages(git, [base, "--not", ...from]));
+    if (!seen.has(key)) seen.set(key, await followPages(git, [base, "--not", ...from], names));
     const { places, taken } = seen.get(key);
     return path => taken.has(pathKey(path)) || (places.has(path) && places.get(path) !== path);
   };
 }
 
 async function knownMoves(git, { base, side, changes, told = null }) {
-  const fresh = addedIn(changes), added = new Set(fresh), named = byKey(fresh);
-  const { places, taken } = await followPages(git, [`${base}..${side}`], { told, otherPages: pagesSinceFork(git, base, side) });
+  const fresh = addedIn(changes), added = new Set(fresh), named = byKey(fresh), names = inOneSpelling([...changes.entries.filter(e => e.was).map(e => e.path), ...fresh]);
+  const { places, taken } = await followPages(git, [`${base}..${side}`], names, { told, otherPages: pagesSinceFork(git, base, side, names) });
   return new Map(changes.entries.filter(e => isFile(e.was)).flatMap(({ path, now }) => {
-    const place = places.get(path), isGone = place !== undefined && place !== path;
+    const at = places.get(path), isGone = at !== undefined && at !== path, place = isGone ? named.get(pathKey(at)) || at : at;
     if (!added.has(place) && isGone && isPage(path) && taken.has(pathKey(path))) return [[path, null]];
     const to = added.has(place) ? place : now ? "" : named.get(pathKey(path));
     return to ? [[path, to]] : [];

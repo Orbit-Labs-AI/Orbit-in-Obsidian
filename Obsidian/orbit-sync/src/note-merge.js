@@ -1,6 +1,6 @@
 "use strict";
 
-const { plain } = require("../../orbit-core/storage/open-editor");
+const { plainIn } = require("../../orbit-core/storage/note-text");
 const { mergeFile } = require("./merge");
 const { withoutNumber } = require("./text-numbers");
 const { lf } = require("./git");
@@ -29,9 +29,9 @@ function typings(all, disk) {
 }
 
 function joinTyping(path, raw, ...groups) {
-  const disputes = new Map();
-  let text = plain(raw), other = raw;
-  for (const { base, text: ours } of groups.flatMap(states => typings(states, plain(raw)))) {
+  const disputes = new Map(), disk = plainIn(path, raw);
+  let text = disk, other = raw;
+  for (const { base, text: ours } of groups.flatMap(states => typings(states, disk))) {
     if (ours === text) continue;
     const out = base === text ? { text: ours, conflicts: [] } : joinNote(path, base, ours, text);
     for (const conflict of out.conflicts) {
@@ -40,7 +40,7 @@ function joinTyping(path, raw, ...groups) {
       for (let i = 1; disputes.has(key); i++) key = `${same}${i}`;
       disputes.set(key, { conflict, base, ours, other });
     }
-    text = other = out.text;
+    text = other = plainIn(path, out.text);
   }
   return { text, disputes };
 }

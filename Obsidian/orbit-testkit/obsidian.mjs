@@ -7,6 +7,7 @@ import { describeApp, describeHost, printsAs } from "./print.mjs";
 import { createMetadataCache } from "./obsidian/metadata.mjs";
 import { createFileManager } from "./obsidian/file-manager.mjs";
 import { createWorkspace } from "./obsidian/workspace.mjs";
+import { CANVAS, createCanvasView } from "./obsidian/canvas-view.mjs";
 import { createFileExplorer } from "./obsidian/file-explorer.mjs";
 import { createPlugins } from "./obsidian/plugins.mjs";
 import { createDialogs } from "./obsidian/dialogs.mjs";
@@ -61,6 +62,10 @@ export function createObsidian(options = {}) {
   }, describeHost);
   const dialogs = createDialogs(dom, host, { keymap, Scope });
   const workspace = createWorkspace(vault, { ...options, dom, app, notice: message => new dialogs.Notice(message) });
+  if (options.canvas) {
+    const CanvasView = createCanvasView(workspace.classes, vault.classes);
+    app.viewRegistry.registerView(CANVAS, leaf => new CanvasView(leaf));
+  }
   const plugins = createPlugins(host);
   const { Component } = vault.classes;
   class Suggest extends Component {

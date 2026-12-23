@@ -855,6 +855,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const { trailerBlock } = require("../../orbit-collab-core/editing");
     let engine = null;
     this.landing?.dispose();
+    this.configSync?.tellSigning?.(null);
     const landing = (this.landing = require("./landing").createLanding(this.app, { logger: this.log }));
     const git = createGit({ execFile: (...a) => { engine?.countGit(); return execFile(...a); }, cwd: root, binary, env: process.env, land: landing.write });
     const cfg = (m, fb) => (...a) => this.configSync?.[m]?.(...a) || fb;

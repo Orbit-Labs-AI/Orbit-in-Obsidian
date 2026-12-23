@@ -7,7 +7,7 @@ const { getT } = require('./strings-core');
 const { t: translate } = require('../runtime/i18n');
 const {
   hasConflict, isLiteralLineFor, joinText, kindRulesFor, linesForMove, mergeRuleText, parseRules,
-  renameInRuleText, renameInRules, ruleLinesOf, ruleSection, shareLines, sourcedLines, splitText,
+  renameInRuleText, renameInRules, ruleLinesOf, rulePath, ruleSection, shareLines, sourcedLines, splitText,
   vaultRulesForMove, withoutConflict,
 } = require('./rules');
 const { describe, isNote, isRoot, toSection } = require('./classifier');
@@ -161,6 +161,19 @@ class RulesStore {
     return rules;
   }
 
+  names(path) { return renameInRules([...splitText(this.vaultText), ...this.source.settings.rules], path, path) !== null; }
+
+  async knowsPlaces(paths) {
+    try {
+      await this.source.learnPlaces?.(paths);
+      return true;
+    } catch (err) {
+      if (err?.code !== 'NOT_READY') throw err;
+      new Notice(err.message);
+      return false;
+    }
+  }
+
   _followMoves(paths = [], expected = null) {
     const rules = { vault: false, device: false };
     const device = !expected || sameLines(expected.get('device'), this.source.settings.rules);
@@ -168,7 +181,7 @@ class RulesStore {
     for (const op of paths) {
       const from = op.kind === 'path' ? op.from : op.kind === 'rmdir' ? op.path : null;
       const to = op.kind === 'path' ? op.to : op.kind === 'rmdir' ? op.into : null;
-      if (!from || !to) continue;
+      if (!from || !to || this.source.staysHere?.(to)) continue;
       const ls = device ? renameInRules(this.source.settings.rules, from, to) : null;
       if (ls) {
         this.source.settings.rules = ls;
@@ -242,14 +255,21 @@ class RulesStore {
       this.guard.noticeRefusal('protected');
       return false;
     }
+    if (!(await this.knowsPlaces(this.source.settings.rules.map(rulePath)))) return false;
+    const own = this.source.settings.rules.filter((l) => this.source.staysHere?.(rulePath(l)));
+    const shared = this.source.settings.rules.filter((l) => !own.includes(l));
+    if (!shared.length) {
+      this.guard.noticeRefusal('stays');
+      return false;
+    }
     const ch = this.source.history.beginChange();
     const items = this.source.app.vault.getAllLoadedFiles().filter((i) => !isRoot(i)).map(describe);
     const change = { kind: 'vault' };
-    if (!(await this.writeVaultRules(shareLines(this.vaultText, this.source.settings.rules, items), ch.vault, { allowMerge: true, change }))) return false;
+    if (!(await this.writeVaultRules(shareLines(this.vaultText, shared, items), ch.vault, { allowMerge: true, change }))) return false;
     ch.rules.push({ change, saved: Promise.resolve(true) });
     if (sameLines(this.source.settings.rules, ch.device)) {
-      this.source.settings.rules = [];
-      ch.rules.push({ change: { kind: 'device', before: ch.device, after: [] }, saved: this.source.persistSettings() });
+      this.source.settings.rules = own;
+      ch.rules.push({ change: { kind: 'device', before: ch.device, after: own }, saved: this.source.persistSettings() });
     }
     this.source.classifier.setRules(this.allRules());
     this.source.refresh();
