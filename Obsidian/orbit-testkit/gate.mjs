@@ -259,8 +259,9 @@ export function createGate({ clock = null, owner = "", names = createNames() } =
     },
     get clock() { return clock; },
     attachClock(next) {
-      if (clock && next !== clock) throw new Error("The disk already uses another clock");
-      clock = next;
+      const source = next.source ?? next;
+      if (clock && source !== clock) throw new Error("The disk already uses another clock");
+      clock = source;
     },
     cutWith(cut) {
       program.cut = cut;

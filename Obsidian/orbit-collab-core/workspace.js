@@ -35,7 +35,7 @@ const pageLinksMod = () => require("../orbit-core/collab/page-links");
 const whenTaskLinked = task => pageLinksMod().whenTaskLinked(task);
 const stable = v => require("./history-record").stable(v);
 
-const fail = msg => { throw new Error(msg); };
+const fail = (msg, code) => { throw Object.assign(new Error(msg), code && { code }); };
 const clone = v => JSON.parse(JSON.stringify(v));
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -804,11 +804,11 @@ class WorkspaceService {
     await this.journal.load();
   }
   assertWrite() {
-    if (this.plugin.storeMoving) fail("Orbit is moving its shared records to the new store layout. Try again in a moment.");
-    if (this.plugin.settingsTrusted === false) fail("Local exclusions are unavailable; repair settings before writing.");
-    if (this.scopeError) fail(this.scopeError);
-    if (this.disposed || this.plugin.disposed || !validLogin(this.actor)) fail("Refresh your Git identity before writing collaboration data.");
-    if (this.journal.errors().length) fail("Resolve journal diagnostics before writing.");
+    if (this.plugin.storeMoving) fail("Orbit is moving its shared records to the new store layout. Try again in a moment.", "NOT_READY");
+    if (this.plugin.settingsTrusted === false) fail("Local exclusions are unavailable; repair settings before writing.", "NOT_READY");
+    if (this.scopeError) fail(this.scopeError, "NOT_READY");
+    if (this.disposed || this.plugin.disposed || !validLogin(this.actor)) fail("Refresh your Git identity before writing collaboration data.", "NOT_READY");
+    if (this.journal.errors().length) fail("Resolve journal diagnostics before writing.", "NOT_READY");
   }
   scan() {
     if (this.disposed || this.plugin.storeMoving) return Promise.resolve();
@@ -1321,7 +1321,7 @@ class WorkspaceService {
     const file = this.fileAt(rec.source.path);
     if (file instanceof TFile && this.allowedSource(file.path) && digest(await this.vault.read(file)) !== rec.source.documentHash) {
       await this.scan();
-      return this.get(rec.id) || fail(missingMsg);
+      return this.get(rec.id) || fail(missingMsg, "NOT_FOUND");
     }
     return rec;
   }
@@ -1352,9 +1352,9 @@ class WorkspaceService {
       validateTaskPatch(values);
       values = clone(values);
       this.validateRelations(id, values);
-      if (!values.title?.trim()) fail("Task title is required.");
-      if (!TASK_ID.test(id)) fail("Invalid task ID.");
-      if (this.diagnostics.length) fail("Resolve workspace diagnostics before creating tasks.");
+      if (!values.title?.trim()) fail("Task title is required.", "INVALID_ARGUMENT");
+      if (!TASK_ID.test(id)) fail("Invalid task ID.", "INVALID_ARGUMENT");
+      if (this.diagnostics.length) fail("Resolve workspace diagnostics before creating tasks.", "NOT_READY");
       const source = options.sourceRecord;
       if (source) await this.verifyCandidate(source, actor);
       const tracked = source && this.promotedTask(source.id);
@@ -1434,20 +1434,20 @@ class WorkspaceService {
     try { section = ext?.sectionOf?.(p) ?? null; location = ext?.locationOf?.(p) ?? null; } catch { section = null; location = null; }
     return { path: p, section, location };
   }
-  assertActor(actor) { this.assertWrite(); if (this.actor !== actor) fail("Identity changed before the workspace write."); }
+  assertActor(actor) { this.assertWrite(); if (this.actor !== actor) fail("Identity changed before the workspace write.", "CONFLICT"); }
   assertEditorClean(p, expectedHash) {
     const { shownText, plain } = openEditorMod();
     for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) {
       const { view } = leaf, shown = view.file?.path === p ? shownText(view) : undefined;
       if (typeof shown === "string" && digest(plain(shown)) !== expectedHash) {
-        fail("The source editor has unsaved or newer text. Save it and refresh before a board/API edit.");
+        fail("The source editor has unsaved or newer text. Save it and refresh before a board/API edit.", "CONFLICT");
       }
     }
   }
   assertSourceEditor(rec, file = this.fileAt(rec.source.path), actor = this.actor) {
     this.assertActor(actor);
     if (!(file instanceof TFile) || file.path !== rec.source.path || this.fileAt(rec.source.path) !== file || !this.allowedSource(file.path)) {
-      fail("Source moved, was replaced, or left the watched scope. Refresh before writing.");
+      fail("Source moved, was replaced, or left the watched scope. Refresh before writing.", "CONFLICT");
     }
     this.plugin.validateNotePath(file.path);
     const q = this.quarantine.get(file.path);
@@ -1456,7 +1456,7 @@ class WorkspaceService {
   }
   requireFile(p, msg) {
     const file = this.fileAt(p);
-    if (!(file instanceof TFile) || !this.allowedSource(file.path)) fail(msg);
+    if (!(file instanceof TFile) || !this.allowedSource(file.path)) fail(msg, "NOT_FOUND");
     return file;
   }
   async auditedProcess(file, { action, actor, writer = actor, taskId, patch, rec, expectedHash, changedMsg, beforeWrite, queued = false }, transform) {
@@ -1465,7 +1465,7 @@ class WorkspaceService {
       this.assertSourceEditor(rec, file, writer);
       beforeWrite?.();
       const rawHash = digest(raw);
-      if (rawHash !== expectedHash) fail(changedMsg);
+      if (rawHash !== expectedHash) fail(changedMsg, "CONFLICT");
       const liveDoc = this.documentSnapshot(file.path, raw, { documentHash: rawHash });
       this.assertEditDoc(file.path, liveDoc, writer);
       return transform(raw, rawHash, liveDoc);
@@ -1553,15 +1553,15 @@ class WorkspaceService {
     patch = clone(patch);
     const actor = this.actor;
     options.beforeWrite?.();
-    let rec = this.get(id) || fail("Native task not found; refresh the watched folders.");
+    let rec = this.get(id) || fail("Native task not found; refresh the watched folders.", "NOT_FOUND");
     rec = await this.refreshSource(rec, "Native task not found; refresh the watched folders.");
     if (patch.links !== undefined && !rec.source.personal) fail("Only tasks in member task notes can link several documents.");
     if (patch.mentions !== undefined && !rec.source.personal) fail("Only tasks in member task notes can link mentions.");
-    if (this.diagnostics.length) fail("Resolve workspace diagnostics before source edits.");
+    if (this.diagnostics.length) fail("Resolve workspace diagnostics before source edits.", "NOT_READY");
     this.assertSourceEditor(rec);
     assertCanEdit(rec, actor, patch);
     this.assertEditDoc(rec.source.path, this.documents.get(rec.source.path), actor);
-    if (options.expectedHeads && !sameJson(options.expectedHeads, rec.heads)) fail("Task changed after display; review before saving.");
+    if (options.expectedHeads && !sameJson(options.expectedHeads, rec.heads)) fail("Task changed after display; review before saving.", "CONFLICT");
     if (patch.links) patch.links = pageLinksMod().storedLinks(patch.links, options.movedLinks || rec.movedLinks);
     this.validateRelations(id, { ...rec.values, ...patch }, rec.values);
     const stored = Array.isArray(rec.values.related) ? rec.values.related : [], related = patch.related || stored;
@@ -1632,18 +1632,18 @@ class WorkspaceService {
     await this.indexReady();
     const actor = this.actor;
     options.beforeWrite?.();
-    let rec = this.get(id) || fail("Refresh the source task first.");
+    let rec = this.get(id) || fail("Refresh the source task first.", "NOT_FOUND");
     rec = await this.refreshSource(rec, "Refresh the source task first.");
-    if (!Array.isArray(expectedHeads)) fail("Query the task, then provide current expectedHeads before toggling.");
-    if (!sameJson(rec.heads, expectedHeads)) fail("Source document changed. Refresh before editing.");
-    if (rec.source.checkbox === null && !rec.source.documentTask) fail("Accept this candidate as a task first.");
+    if (!Array.isArray(expectedHeads)) fail("Query the task, then provide current expectedHeads before toggling.", "INVALID_ARGUMENT");
+    if (!sameJson(rec.heads, expectedHeads)) fail("Source document changed. Refresh before editing.", "CONFLICT");
+    if (rec.source.checkbox === null && !rec.source.documentTask) fail("Accept this candidate as a task first.", "CONFLICT");
     const status = rec.values.status === "done" ? "todo" : "done";
     if (rec.source.managed || rec.source.documentTask) return this._updateTask(id, { status }, { ...options, expectedHeads });
     this.assertWrite();
     this.assertSourceEditor(rec);
     assertCanEdit(rec, actor, { status });
     this.assertEditDoc(rec.source.path, this.documents.get(rec.source.path), actor);
-    if (this.diagnostics.length || !sameJson(rec.heads, expectedHeads)) fail("Source changed or has diagnostics; refresh before toggling.");
+    if (this.diagnostics.length || !sameJson(rec.heads, expectedHeads)) fail("Source changed or has diagnostics; refresh before toggling.", "CONFLICT");
     const tasks = this.app.plugins?.plugins?.["obsidian-tasks-plugin"]?.apiV1;
     if (typeof tasks?.executeToggleTaskDoneCommand !== "function") {
       if (primaryText(rec).includes("🔁")) fail("Enable Tasks 7.2+ or toggle this recurring task in its source; Orbit will not approximate recurrence.");
@@ -1703,8 +1703,8 @@ class WorkspaceService {
   }
   async linkMention(id, taskId, expectedHeads, link = true, { beforeWrite, notes } = {}) {
     this.assertWrite();
-    if (typeof id !== "string" || !id || typeof taskId !== "string" || !taskId) fail("Provide the mention id and the taskId.");
-    if (!Array.isArray(expectedHeads)) fail("Query the task, then provide expectedHeads for a guarded update.");
+    if (typeof id !== "string" || !id || typeof taskId !== "string" || !taskId) fail("Provide the mention id and the taskId.", "INVALID_ARGUMENT");
+    if (!Array.isArray(expectedHeads)) fail("Query the task, then provide expectedHeads for a guarded update.", "INVALID_ARGUMENT");
     let mentions = this.mentionsWith(id, taskId, link);
     const task = this.get(taskId), mention = this.get(id);
     if (mentions && link && !mention.source.stable && sameJson(task.heads, expectedHeads)) {
@@ -1718,21 +1718,21 @@ class WorkspaceService {
   }
   mentionsWith(id, taskId, link) {
     const task = this.get(taskId);
-    if (!task || isCand(task)) fail("Native task not found; refresh the watched folders.");
-    if (!task.source.personal) fail("Only tasks in member task notes can link mentions.");
+    if (!task || isCand(task)) fail("Native task not found; refresh the watched folders.", "NOT_FOUND");
+    if (!task.source.personal) fail("Only tasks in member task notes can link mentions.", "INVALID_ARGUMENT");
     const cur = Array.isArray(task.values.mentions) ? task.values.mentions : [];
     if (!link) return cur.includes(id) ? cur.filter(x => x !== id) : null;
     const mention = this.get(id);
-    if (!mention || !isCand(mention)) fail("Select a mention or decision-request candidate.");
+    if (!mention || !isCand(mention)) fail("Select a mention or decision-request candidate.", "NOT_FOUND");
     if (cur.includes(id)) return null;
     const holder = this.findRecord(i => i.source.managed && i.id !== taskId && (i.values.sourceId === id || (i.values.mentions || []).includes(id)));
-    if (holder) fail(holder.values.sourceId === id ? "This mention was converted to a task already." : "This mention is linked to another task already. Unlink it there first.");
+    if (holder) fail(holder.values.sourceId === id ? "This mention was converted to a task already." : "This mention is linked to another task already. Unlink it there first.", "CONFLICT");
     return [...cur, id];
   }
   promotedTask(id) { return this.findRecord(i => i.source.managed && i.values.sourceId === id); }
   async promote(id, values, { notes, onReuse, beforeWrite } = {}) {
     values ??= {};
-    if (typeof values !== "object" || Array.isArray(values) || Object.keys(values).some(k => !PROMOTE_FIELDS.includes(k))) fail("Unsupported conversion field.");
+    if (typeof values !== "object" || Array.isArray(values) || Object.keys(values).some(k => !PROMOTE_FIELDS.includes(k))) fail("Unsupported conversion field.", "INVALID_ARGUMENT");
     this.assertWrite();
     let rec = this.get(id);
     const tracked = () => {
@@ -1742,8 +1742,8 @@ class WorkspaceService {
     };
     let existing = tracked();
     if (existing) return existing;
-    if (!rec || !isCand(rec)) fail("Select a mention or decision-request candidate.");
-    if (this.diagnostics.length) fail("Resolve workspace diagnostics before accepting a candidate.");
+    if (!rec || !isCand(rec)) fail("Select a mention or decision-request candidate.", "NOT_FOUND");
+    if (this.diagnostics.length) fail("Resolve workspace diagnostics before accepting a candidate.", "NOT_READY");
     if (!rec.source.stable) {
       try { rec = await this.pinTask(id, { expectedHeads: rec.heads, beforeWrite }); }
       catch (e) { notes?.push?.(errMsg(e)); rec = this.get(id) || rec; }
@@ -1762,16 +1762,16 @@ class WorkspaceService {
     await this.app.workspace.getLeaf(false).openFile(file, { eState: { line: rec.source.line } });
   }
   async createDocument(path, content = "", { authorship = "agent" } = {}) {
-    if (!["agent", "operator"].includes(authorship)) fail("authorship is agent or operator.");
+    if (!["agent", "operator"].includes(authorship)) fail("authorship is agent or operator.", "INVALID_ARGUMENT");
     this.assertWrite();
     const actor = this.actor;
     await this.readyAccess();
     this.plugin.validateNotePath(path);
     this.assertAccess("create", path, { actor });
-    if (typeof content !== "string" || content.length > 1048576) fail("Document content is too large.");
-    if (await this.adapter.exists(path)) fail("Document exists; nothing was overwritten.");
+    if (typeof content !== "string" || content.length > 1048576) fail("Document content is too large.", "INVALID_ARGUMENT");
+    if (await this.adapter.exists(path)) fail("Document exists; nothing was overwritten.", "CONFLICT");
     const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
-    if (parent && !await this.adapter.exists(parent)) fail("Create the approved destination folder first.");
+    if (parent && !await this.adapter.exists(parent)) fail("Create the approved destination folder first.", "NOT_FOUND");
     const parsed = splitFrontmatter(content, parseYaml);
     let fm = parsed.properties, section = null;
     if (inStore(path) || agentFolderOf(path) !== null || fm.workspace === "agent") section = "agent";
@@ -1801,22 +1801,22 @@ class WorkspaceService {
     const actor = this.actor;
     await this.readyAccess();
     await this.indexReady();
-    if (!patch || typeof patch !== "object" || Array.isArray(patch) || !Object.keys(patch).length || Object.keys(patch).some(k => !DOC_PATCH_KEYS.has(k))) fail("Unsupported document task field.");
+    if (!patch || typeof patch !== "object" || Array.isArray(patch) || !Object.keys(patch).length || Object.keys(patch).some(k => !DOC_PATCH_KEYS.has(k))) fail("Unsupported document task field.", "INVALID_ARGUMENT");
     validateTaskPatch(patch);
     patch = clone(patch);
-    if (typeof expectedHash !== "string" || !/^[0-9a-f]{64}$/.test(expectedHash)) fail("Provide the current full document hash before editing properties.");
+    if (typeof expectedHash !== "string" || !/^[0-9a-f]{64}$/.test(expectedHash)) fail("Provide the current full document hash before editing properties.", "INVALID_ARGUMENT");
     this.plugin.validateNotePath(path);
     const file = this.requireFile(path, "Document is missing or outside the allowed scope.");
-    if (this.diagnostics.length) fail("Resolve workspace diagnostics before editing document properties.");
+    if (this.diagnostics.length) fail("Resolve workspace diagnostics before editing document properties.", "NOT_READY");
     const raw = await this.vault.read(file), snapshot = this.documentSnapshot(path, raw);
-    if (snapshot.source.documentHash !== expectedHash) fail("Document changed; refresh before editing properties.");
+    if (snapshot.source.documentHash !== expectedHash) fail("Document changed; refresh before editing properties.", "CONFLICT");
     const checkAuthor = cur => {
       const fm = splitFrontmatter(cur, parseYaml).properties, policy = readDocument(this.app, path, fm);
       const rec = this.documentSnapshot(path, cur, { fm, recorded: policy });
       assertCanEdit(rec, actor, patch);
       assertPolicyRevision(options.policyRevision, policy);
       this.assertEditDoc(path, rec, actor);
-      if (fm.orbit_kind !== "document-task" && Object.keys(patch).some(k => !DOC_META_KEYS.has(k))) fail("Mark the source as orbit_kind: document-task before editing its execution properties.");
+      if (fm.orbit_kind !== "document-task" && Object.keys(patch).some(k => !DOC_META_KEYS.has(k))) fail("Mark the source as orbit_kind: document-task before editing its execution properties.", "INVALID_ARGUMENT");
       const task = this.parsedRecords(path, cur).find(i => i.source.structure === "document");
       if (task) this.validateRelations(task.id, { ...task.values, ...patch }, task.values);
       else if (patch.decisionId) this.validateRelations(stableId(path), patch);
@@ -1831,7 +1831,7 @@ class WorkspaceService {
     const check = (cur, shown) => {
       this.assertSourceEditor(shown, file, actor);
       options.beforeWrite?.();
-      if (digest(cur) !== shown.source.documentHash) fail("Document changed; refresh before editing properties.");
+      if (digest(cur) !== shown.source.documentHash) fail("Document changed; refresh before editing properties.", "CONFLICT");
       return checkAuthor(cur);
     };
     const whole = this.parsedRecords(path, raw).find(i => i.source.structure === "document");
@@ -1872,18 +1872,18 @@ class WorkspaceService {
     this.assertWrite();
     const actor = this.actor, { canvasData, MAX_CANVAS_ITEMS } = canvasMod();
     if (!Array.isArray(ids) || !ids.length || ids.length > MAX_CANVAS_ITEMS || new Set(ids).size !== ids.length || ids.some(id => typeof id !== "string")) {
-      fail("Provide 1–200 unique task/candidate IDs for Canvas export.");
+      fail("Provide 1–200 unique task/candidate IDs for Canvas export.", "INVALID_ARGUMENT");
     }
     await this.indexReady();
     await this.scan();
     this.assertWrite();
-    if (this.diagnostics.length) fail("Resolve workspace diagnostics before Canvas export.");
+    if (this.diagnostics.length) fail("Resolve workspace diagnostics before Canvas export.", "NOT_READY");
     const records = ids.map(id => this.get(id) || this.journal.get("task", id));
     const check = () => {
       this.assertWrite();
-      if (this.actor !== actor) fail("Identity changed before Canvas export.");
+      if (this.actor !== actor) fail("Identity changed before Canvas export.", "CONFLICT");
       for (const r of records) {
-        if (!r || Object.keys(r.conflicts || {}).length) fail("An exported task disappeared or needs conflict resolution.");
+        if (!r || Object.keys(r.conflicts || {}).length) fail("An exported task disappeared or needs conflict resolution.", r ? "CONFLICT" : "NOT_FOUND");
         if (r.source) this.assertSourceEditor(r);
       }
     };

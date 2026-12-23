@@ -3,7 +3,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createBoardFixture } = require("./helpers/board-test-env.cjs");
-const { ticks } = require("./helpers/board-b-dom.cjs");
 
 const LOAD_DEADLINE_MS = 15000;
 
@@ -32,7 +31,7 @@ for (const [tab, name] of [["decisions", "decisions"], ["posts", "discussions"]]
     const row = olderRow(f);
     assert.ok(row, "the row shows");
     row.click();
-    await ticks();
+    await f.settle();
     assert.ok(calls.thaw >= 1);
     const now = olderRow(f);
     assert.deepEqual(busyMarks(now), []);
@@ -55,19 +54,18 @@ test("A busy older row stays busy across a redraw that replaces it, and the copy
   assert.equal(pressed(second), true, "a row drawn while the load runs shows it");
   f.setCold(0);
   release();
-  await ticks();
+  await f.settle();
   for (const node of [first, second]) assert.equal(pressed(node), false);
 });
 
 test("An older row whose load never answers is released at the deadline and can be pressed again", async t => {
   const { f, calls } = await decisionsFixture(t, { thaw: () => new Promise(() => {}) });
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   f.view.selectTab("decisions", "");
   olderRow(f).click();
   olderRow(f).click();
   assert.equal(calls.thaw, 1, "a second press while loading does nothing");
-  t.mock.timers.tick(LOAD_DEADLINE_MS);
-  await ticks();
+  await f.clock.advance(LOAD_DEADLINE_MS);
+  await f.settle();
   const row = olderRow(f);
   assert.equal(pressed(row), false);
   row.click();
@@ -80,15 +78,14 @@ test("A linked decision that never loads turns into an error with Retry at the d
   let thaws = 0;
   f.identityApi.isCold = (kind, id) => kind === "decision" && id === "d-cold";
   f.identityApi.thaw = () => { thaws += 1; return new Promise(() => {}); };
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   const modal = new f.decisionsModule.DecisionSummaryModal(f.plugin, "d-cold");
   modal.open();
   assert.match(modal.banner.textContent, /Loading decision/);
-  t.mock.timers.tick(LOAD_DEADLINE_MS);
-  await ticks();
+  await f.clock.advance(LOAD_DEADLINE_MS);
+  await f.settle();
   modal.update();
   assert.match(modal.banner.textContent, /Could not load this decision/);
-  const retry = modal.footerStart.querySelectorAll("button").find(node => /Retry/.test(node.textContent));
+  const retry = [...modal.footerStart.querySelectorAll("button")].find(node => /Retry/.test(node.textContent));
   assert.ok(retry, "Retry shows");
   retry.click();
   modal.update();
@@ -114,7 +111,7 @@ test("A packed decision opened by its ID warms through the journal's batch inste
   assert.equal(calls.thaw, 0);
   f.state.decisions.push(f.makeRecord("decision", "d-cold", { title: "Settled long ago", status: "closed", owner: "alice", options: [] }));
   release();
-  await ticks();
+  await f.settle();
   f.bumpRevision();
   modal.update();
   assert.match(modal.heading.textContent, /Settled long ago/);
@@ -128,7 +125,7 @@ test("A failed load of a packed record is kept until Retry: drawing again does n
   f.identityApi.isCold = (kind, id) => kind === "decision" && id === "d-cold";
   f.identityApi.thaw = async () => { thaws += 1; throw new Error("The pack could not be read."); };
   const { coldRecord } = f.rowsModule;
-  for (let i = 0; i < 4; i += 1) { coldRecord(f.plugin, "decision", "d-cold"); await ticks(1); }
+  for (let i = 0; i < 4; i += 1) { coldRecord(f.plugin, "decision", "d-cold"); await f.settle(); }
   assert.equal(thaws, 1);
   assert.match(coldRecord(f.plugin, "decision", "d-cold").error, /could not be read/i);
 });

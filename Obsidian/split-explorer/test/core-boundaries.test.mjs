@@ -1,35 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import Module, { createRequire } from "node:module";
 
-const require = createRequire(import.meta.url);
-const coreDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../orbit-core/split-explorer");
+import { javaScriptOf, listFiles, requiresOf, resolveSpecifier } from "../../orbit-collab-core/test/helpers/source-walk.mjs";
+import { loadModules } from "./modules.mjs";
+
+const CORE = "orbit-core/split-explorer";
 const COLLAB_WORDS = /\b(?:teams?|teammates?|collaborat\w*|members?|assignees?|assigned|owners?|authors?|mentions?|mentioned|permissions?|decisions?|votes?|voting|comments?|maintainers?|admins?)\b|团队|协作|成员|负责人|所有者|作者|提及|权限|决策|投票|评论|讨论|分配|与我相关|维护者|管理员/i;
 
-class TAbstractFile {}
-class TFile extends TAbstractFile {}
-class TFolder extends TAbstractFile {}
-const obsidian = new Proxy({ TAbstractFile, TFile, TFolder, moment: { locale: () => "en" }, debounce: fn => fn, normalizePath: p => p }, {
-  get: (target, name) => (name in target ? target[name] : class {}),
-});
-
-function loadCore() {
-  const requests = [];
-  const original = Module._load;
-  Module._load = function (request, parent, ...rest) {
-    if (parent?.filename?.startsWith(coreDir + path.sep)) requests.push([path.basename(parent.filename), request]);
-    if (request === "obsidian") return obsidian;
-    return original.call(this, request, parent, ...rest);
-  };
-  try {
-    const modules = Object.fromEntries(readdirSync(coreDir).filter(name => name.endsWith(".js")).map(name => [name, require(path.join(coreDir, name))]));
-    return { modules, requests };
-  } finally {
-    Module._load = original;
+function reachedFrom(folder) {
+  const reached = new Map(listFiles(folder).map(file => [file, "the folder"]));
+  const asked = [];
+  for (const [file] of reached) {
+    if (!file.endsWith(".js")) continue;
+    for (const { specifier } of requiresOf(javaScriptOf(file))) {
+      asked.push([file, specifier]);
+      const target = specifier.startsWith(".") ? resolveSpecifier(file, specifier) : null;
+      if (target && !reached.has(target)) reached.set(target, file);
+    }
   }
+  return { reached: [...reached.keys()], asked };
 }
 
 function texts(value, out = [], seen = new Set()) {
@@ -43,19 +32,15 @@ function texts(value, out = [], seen = new Set()) {
   return out;
 }
 
-test("the shared explorer core loads no Collab module and no child_process, so Orbit in Obsidian Personal can ship it", () => {
-  const { modules, requests } = loadCore();
-  assert.ok(Object.keys(modules).length >= 10);
-  assert.ok(requests.length >= 10);
-  for (const [file, request] of requests) {
-    assert.equal(/child_process/.test(request), false, `${file} requires ${request}`);
-    assert.equal(/collab/i.test(request), false, `${file} requires ${request}`);
-  }
+test("the shared explorer core reaches no Collab module and no child_process, also not lazily or through another module, so Orbit in Obsidian Personal can ship it", () => {
+  const { reached, asked } = reachedFrom(CORE);
+  assert.ok(reached.length > listFiles(CORE).length, "the imports are followed");
+  assert.deepEqual(reached.filter(file => /collab/i.test(file)), []);
+  assert.deepEqual(asked.filter(([, specifier]) => /child_process/.test(specifier)), []);
 });
 
 test("the strings of the shared explorer core speak of no team, member or other Collab notion, in either language", () => {
-  const { modules } = loadCore();
-  const { STRINGS } = modules["strings-core.js"];
+  const { STRINGS } = loadModules().core("strings-core");
   for (const language of ["en", "zh"]) {
     const all = texts(STRINGS[language]);
     assert.ok(all.length > 100, language);

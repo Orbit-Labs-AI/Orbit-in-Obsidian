@@ -2,9 +2,10 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { fire } = require("./helpers/board-test-env.cjs");
 const { realServiceFixture } = require("./helpers/real-service.cjs");
 
-const turns = async isDone => { for (let turn = 0; turn < 500 && !isDone(); turn++) await new Promise(resolve => setImmediate(resolve)); };
+const turns = async (f, isDone) => { for (let turn = 0; turn < 40 && !isDone(); turn++) await f.settle(); };
 
 async function board(t) {
   const f = await realServiceFixture(), { mutate } = f.identityApi, writers = [];
@@ -43,7 +44,7 @@ for (const [name, section, focus, linked] of [
     const pause = pausedAfter(1);
     await choose(details, section, focus, chosen);
     await pause.reached;
-    await f.as("bob", async () => { pause.go(); await turns(() => details.pane.error); });
+    await f.as("bob", async () => { pause.go(); await turns(f, () => details.pane.error); });
     assert.deepEqual(writers, ["alice"]);
     assert.deepEqual(chosen.map(id => linked(f, parent, id)), [true, false, false]);
     assert.match(details.pane.error, /The account changed, so these tasks were left as they are: Two, Three/);
@@ -59,7 +60,7 @@ test("Add existing tasks goes on after a task that cannot be a subtask, and name
   const pause = pausedAfter(1);
   await choose(details, "subtasks", "subtasks-adopt", chosen);
   await pause.reached;
-  await f.as("bob", async () => { pause.go(); await turns(() => details.pane.error); });
+  await f.as("bob", async () => { pause.go(); await turns(f, () => details.pane.error); });
   assert.deepEqual(chosen.map(id => f.stored(id).values.parentId === parent), [false, true, false]);
   assert.match(details.pane.error, /could not become subtasks: Above: .+ The account changed, so these tasks were left as they are: Two/);
 });
@@ -74,10 +75,10 @@ test("a relation that only the next account may remove is not removed in its nam
   editor.related = [];
   editor.touch("related");
   const pause = pausedAfter(1);
-  editor.form.emit("submit");
+  fire(editor.form, "submit");
   await pause.reached;
-  await f.as("bob", async () => { pause.go(); await turns(() => editor.disposed); });
+  await f.as("bob", async () => { pause.go(); await turns(f, () => editor.disposed); });
   assert.deepEqual([task, ...others].map(id => (f.stored(id).values.related || []).length), [0, 1, 1]);
   assert.deepEqual(writers, ["alice"]);
-  assert.match((f.notices || f.host.Notice.messages).join(), /The account changed, so these tasks were left as they are: One, Two/);
+  assert.match([...f.notices, f.view.statusText.textContent].join(), /The account changed, so these tasks were left as they are: One, Two/);
 });

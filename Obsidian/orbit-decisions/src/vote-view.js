@@ -450,12 +450,11 @@ function computeLinks(api, v, { add = [], remove = [] } = {}) {
   return { taskId, links };
 }
 
-async function linkPatch(api, record, change) {
-  const v = record.values, { values, remove } = await linksForWrite(api, record, change.remove);
-  const next = computeLinks(api, values, { add: change.add, remove });
-  const patch = {};
+async function linkPatch(api, record, { add = [], remove = [] }) {
+  const v = record.values, kept = await linksForWrite(api, record, remove), next = computeLinks(api, kept, { add, remove: remove.filter(link => link.kind !== "page") });
+  const patch = {}, isOther = values => stable(Array.isArray(values?.links) ? values.links : []) !== stable(next.links);
   if ((v?.taskId || "") !== next.taskId) patch.taskId = next.taskId;
-  if (stable(Array.isArray(v?.links) ? v.links : []) !== stable(next.links)) patch.links = next.links;
+  if (isOther(v) || isOther(kept)) patch.links = next.links;
   return patch;
 }
 

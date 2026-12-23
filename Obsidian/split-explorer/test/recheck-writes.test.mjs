@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createDevice, identityWith, TEAM_FILES, watchConfirm } from "./vault-device.mjs";
+import { createDevice, identityWith, TEAM_FILES } from "./vault-device.mjs";
 
 const original = "Work/初稿.md";
 const destination = "Other/初稿.md";
@@ -21,31 +21,26 @@ async function open(t) {
 }
 
 async function askRestore(d) {
-  const confirmed = watchConfirm(d);
   await d.on(d.plugin.moveToFolder(d.items(original), d.item("Other")));
   const [entry] = await d.history();
   assert.equal(d.text(destination), body);
   await d.on(d.plugin.restore(entry));
-  const confirm = confirmed();
-  assert.equal(typeof confirm, "function");
-  return confirm;
+  assert.ok(d.dialog, "Restore asks first");
 }
 
 test("a member with unchanged rights can still restore their drop", async t => {
   const { d } = await open(t);
-  const confirm = await askRestore(d);
-  await d.on(confirm());
-  await d.settle();
+  await askRestore(d);
+  await d.confirm();
   assert.deepEqual([d.text(original), d.text(destination)], [body, null]);
 });
 
 test("Restore rechecks permission after the confirmation dialog was opened", async t => {
   const { d, restrict } = await open(t);
-  const confirm = await askRestore(d);
+  await askRestore(d);
   restrict();
   assert.equal(d.plugin.moveRefusal(d.items(destination), "Work")?.kind, "access");
-  await d.on(confirm());
-  await d.settle();
+  await d.confirm();
   assert.deepEqual([d.text(original), d.text(destination)], [null, body]);
   assert.equal((await d.history())[0].type, "drop");
 });
@@ -55,7 +50,7 @@ test("a drop waiting for a previous move cannot write to a newly restricted fold
   const started = Promise.withResolvers();
   const resume = Promise.withResolvers();
   const fm = d.app.fileManager;
-  const rename = fm.renameFile;
+  const rename = fm.renameFile.bind(fm);
   fm.renameFile = async (file, path) => {
     if (file.path === "Work/slow.md") {
       started.resolve();
@@ -79,13 +74,12 @@ test("a drop waiting for a previous move cannot write to a newly restricted fold
 
 test("Restore does not move a different note created at the same path during confirmation", async t => {
   const { d } = await open(t);
-  const confirm = await askRestore(d);
+  await askRestore(d);
   const previous = d.item(destination);
   await d.on(d.app.vault.delete(previous));
   await d.on(d.app.vault.create(destination, "new content"));
   await d.settle();
   assert.ok(d.item(destination) !== previous, "a different note now occupies the old path");
-  await d.on(confirm());
-  await d.settle();
+  await d.confirm();
   assert.deepEqual([d.text(original), d.text(destination)], [null, "new content"]);
 });

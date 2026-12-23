@@ -45,7 +45,7 @@ test("a section change, a log tag and a same-folder drop need edit rights, inclu
   assert.deepEqual([d.text("Work/a.md"), d.text("Other/b.md"), d.text("Guides/g.md")], ["a", "b", "g"]);
   assert.ok(d.notices().some(message => message.includes("ann")));
   const fm = d.app.fileManager;
-  const process = fm.processFrontMatter;
+  const process = fm.processFrontMatter.bind(fm);
   fm.processFrontMatter = (file, fn) => process(file, props => { deny = true; fn(props); });
   deny = false;
   await d.on(d.plugin.moveItems(d.items("Work/a.md"), "agent"));
@@ -100,8 +100,8 @@ test("Restore says who is in charge instead of opening a dialog for a change tha
   const [drop] = await d.history();
   identity.state.rules = { "Work/": { owners: ["ann"], editors: [] } };
   await d.on(d.plugin.restore(drop));
-  assert.ok(!d.modal);
-  assert.ok(d.lastNotice().message.includes("ann"));
+  assert.ok(!d.dialog);
+  assert.ok(d.lastNotice().includes("ann"));
 });
 
 test("an Undo that cannot save the rules leaves the files where they are", async t => {
@@ -118,7 +118,7 @@ test("an Undo that cannot save the rules leaves the files where they are", async
 test("a queued host link update rechecks the move when it finally calls the vault", async t => {
   const { d, identity } = await team(t);
   const fm = d.app.fileManager;
-  const queue = fm.runAsyncLinkUpdate;
+  const queue = fm.runAsyncLinkUpdate.bind(fm);
   fm.runAsyncLinkUpdate = work => queue(async refs => {
     identity.state.rules = { "Other/": { owners: ["ann"], editors: [] } };
     return work(refs);
@@ -183,7 +183,7 @@ test("a rules save checks rights after the disk probe and again inside the adapt
 test("permission lost between two moves stops the next one, leaving the allowed move recorded", async t => {
   const { d, identity } = await team(t, { files: { "Work/z.md": "last" } });
   const fm = d.app.fileManager;
-  const rename = fm.renameFile;
+  const rename = fm.renameFile.bind(fm);
   fm.renameFile = async (file, to) => {
     await rename(file, to);
     identity.state.rules = { "Other/": { owners: ["ann"], editors: [] } };
@@ -228,7 +228,7 @@ test("an archive that Orbit Identity takes over, or that the person cancels ther
       await d.on(d.plugin.archiveItems(d.items("Work/a.md")));
       assert.equal(d.text("Work/a.md"), "a", String(answer) + (older ? " from a build before dev.23" : ""));
     }
-    assert.match(d.lastNotice().message, /Work\/a\.md/);
+    assert.match(d.lastNotice(), /Work\/a\.md/);
     answer = "native";
     await d.on(d.plugin.archiveItems(d.items("Work/a.md")));
     assert.equal(d.text("Archive/Work/a.md"), "a");
@@ -289,7 +289,7 @@ test("a drop whose note is already gone from its place names it, says what staye
   const [note] = d.items("Work/a.md");
   await d.on(Promise.all([d.plugin.moveToFolder([note], d.item("Other")), d.plugin.moveToFolder([note], d.item("Third"))]));
   assert.equal(d.text("Other/a.md"), "a");
-  assert.match(d.lastNotice().message, /^Work\/a\.md /);
+  assert.match(d.lastNotice(), /^Work\/a\.md /);
   const more = d.items("Other/a.md", "Work/z.md");
   d.forgetNotices();
   await d.on(Promise.all([d.plugin.moveToFolder([more[0]], d.item("Third")), d.plugin.moveToFolder(more, d.item("Third"))]));

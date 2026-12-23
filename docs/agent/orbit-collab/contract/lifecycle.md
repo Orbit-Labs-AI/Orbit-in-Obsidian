@@ -51,7 +51,7 @@ Source: `Obsidian/orbit-collab-core/` (`lifecycle-service.js`, `lifecycle-steps.
 1. A name is not a page. Orbit reads from Git's history, and for the running session from Obsidian, which page stood at a path and where it went. A page that comes to a name later is another page.
 2. A page stays the same when it is renamed or moved, when the same text is put back at its old path, and when it is cut and pasted: the same text is removed and added in one commit, or by the same author within 1 hour. Only one page may fit, and no empty one.
 3. The order of the commits decides, never a clock, apart from this hour and rule 5.
-4. A decision, comment, review, setting or task belongs to the page that its writer knew by that name. It goes with this page when it is renamed, and not with the next page of the name.
+4. A decision, comment, review, setting or task belongs to the page that its writer knew by that name. It goes with this page when it is renamed, and not with the next page of the name. When the page is deleted, a decision, comment or task goes on with the first page that gets the name afterwards, unless the same text is put back there. A page that comes back with other text is a new page.
 5. A task in a member's task note does not say when a page was linked. If the name changed hands between the making of the task and its last edit, the task belongs to every page that may be meant, and goes with none of them alone.
 6. When another page now carries the `orbit_document_id` of a deleted page, the page has moved there. Identity records this in the place `documents` once the deletion is on the remote.
 
@@ -196,9 +196,10 @@ For agents, `CONFLICT` says that a file was not what Orbit expected and nothing 
 | --- | --- |
 | `api.references.intercept("archive", files)` | For a plugin that archives files itself: `applied` or `cancelled` (it moves nothing), or `native` (it goes on) |
 | `api.references.recordState(kind, id)` | What an operation says about an item: `kept`, `archived` or `deleted` |
-| `api.moves.resolve(path, { sure })` | Where the page is: the path itself while a file is there, else its new path, or `null` when it is gone or not known yet. Before storing the answer, await `current()` and pass `sure` |
+| `api.moves.resolve(path, { sure, since, event, at })` | Where the page is: the path itself while a file is there, else its new path, or `null` when it is gone or not known yet. Before storing the answer, await `current()` and pass `sure`. With the time and the ID of a record's event, where the page is that this record meant; with `at`, `{ since, event }` of a later one, where that page stood then |
 | `api.moves.trail(path, { since, gone, here })` | For a record that must not land on another page: the places where the page may be that had this path then. With `here: true` only places where it is, none once it was deleted |
 | `api.moves.isCommitted(path)` | Whether a commit that has been read brought the page that is at this path. `false` for a page that was only just written or put back there: until its commit is read, nothing tells whether it is the page that was there before |
+| `api.moves.livesOn(path, { since, gone, removed })` | Whether that page is still somewhere although a member (`removed.by`) deleted it at `removed.path`. A new page that Git takes for the deleted one does not count |
 | `api.moves.isLater({ sha, at }, { since, event, gone })` | Whether a commit came after a record was written; `null` until the history has been read |
 | `api.documentLifecycle` | `status(path)`, `history(path)`, `deletionsAt(path, since)`, `deletedPaths()`. `status(path, { since, event })` says what became of the page that a record meant; once another page has the last name of a deleted one, `path` is empty |
 | `orbit-moves:changed`, `orbit-identity:lifecycle`, `orbit-references:changed`, `orbit-lifecycle:health` | Pages moved; a state changed; operations or files came or went; a check ended |

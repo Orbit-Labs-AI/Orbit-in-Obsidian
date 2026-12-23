@@ -790,6 +790,7 @@ class CollabSuite extends PolicyController {
   syncsGit() { return Boolean(this.syncPlugin()); }
   showGitSettings() { return !this.syncsGit() && this.allowRootTarget(); }
   historyPlace() { return storeLayout().PLACES.explorer[1]; }
+  removeHistory(p) { return require('../../../orbit-core/collab/store-removals').removeRecord(this.app, p); }
   propertyOrder() { return resolvePropertyOrder(this.app); }
   isHistoryPath(p) {
     const s = this.plugin.historyStore;

@@ -144,10 +144,13 @@ function compactHistory(store, { dryRun = false, now = Date.now(), prepare = asy
         store.indexDirty = true;
         summary.removed++;
       };
+      const inNoPack = p => !packed.has(p.id) && !kept.has(p.id), textOf = async p => [p.file, p.raw ?? await store.read(p.file).catch(() => null)];
       if (toRemove.length) beforeRemoval();
       for (let s = 0; s < toRemove.length; s += READ_BATCH) {
         await check();
-        await Promise.all(toRemove.slice(s, s + READ_BATCH).map(verifyRemove));
+        const batch = toRemove.slice(s, s + READ_BATCH);
+        store.noteRemovals(await Promise.all(batch.filter(inNoPack).map(textOf)));
+        await Promise.all(batch.map(verifyRemove));
       }
       store.saveCacheSoon();
       return summary;

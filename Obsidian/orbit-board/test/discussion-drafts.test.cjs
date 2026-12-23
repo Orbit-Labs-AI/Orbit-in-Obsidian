@@ -17,10 +17,7 @@ test("Reload restores Board replies and retries separately for each account and 
   f.plugin.drafts.set(topic, draft("Bob task"));
   f.plugin.postDrafts.set(topic, draft("Bob discussion"));
   assert.equal(f.plugin.hasUnsavedWork(), false);
-  await f.cleanup();
-  const next = new f.pluginModule(f.app, { id: "orbit-board" });
-  await next.onload();
-  t.after(() => next.onunload());
+  const next = await f.reloadPlugin();
   for (const name of ["Alice", "Bob"]) {
     f.state.actor = name.toLowerCase();
     for (const [map, label] of [[next.drafts, "task"], [next.postDrafts, "discussion"]]) {
@@ -30,7 +27,7 @@ test("Reload restores Board replies and retries separately for each account and 
       assert.equal(saved.pendingPosts[0].state, "failed");
     }
   }
-  assert.ok(![...f.localStore.keys()].some(k => k.startsWith("orbit-comments-")));
+  assert.ok(!Object.keys(f.win.localStorage).some(key => key.includes("orbit-comments-")));
 });
 
 test("Reload waits for pending replies, unavailable storage and unsaved layouts, not for stored drafts", async t => {

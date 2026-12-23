@@ -14,13 +14,18 @@ const DISPLAYS = {
 };
 const DEFAULT_DISPLAY = new Map(Object.entries(DISPLAYS).flatMap(([display, tags]) => tags.split(" ").map(tag => [tag, display])));
 const INHERITED = new Set(["color", "visibility", "pointer-events", "font-size", "font-family", "font-weight", "font-style", "line-height", "letter-spacing", "cursor", "direction", "text-align", "white-space", "text-transform", "word-break", "user-select", "list-style-type"]);
-const INITIAL = { position: "static", opacity: "1", visibility: "visible", "pointer-events": "auto", overflow: "visible", "overflow-x": "visible", "overflow-y": "visible", "z-index": "auto", width: "auto", height: "auto", top: "auto", left: "auto", right: "auto", bottom: "auto", "flex-direction": "row", "flex-grow": "0", "flex-shrink": "1", "flex-wrap": "nowrap", "box-sizing": "border-box", color: "rgb(0, 0, 0)", "background-color": "rgba(0, 0, 0, 0)", "font-size": "16px", "font-weight": "400", "line-height": "normal", "text-align": "start", "white-space": "normal", cursor: "auto", float: "none", transform: "none", direction: "ltr", "animation-name": "none", "transition-duration": "0s", "animation-duration": "0s", content: "normal" };
+const INITIAL = { position: "static", opacity: "1", visibility: "visible", "pointer-events": "auto", overflow: "visible", "overflow-x": "visible", "overflow-y": "visible", "z-index": "auto", width: "auto", height: "auto", top: "auto", left: "auto", right: "auto", bottom: "auto", "flex-direction": "row", "flex-grow": "0", "flex-shrink": "1", "flex-wrap": "nowrap", order: "0", "box-sizing": "border-box", color: "rgb(0, 0, 0)", "background-color": "rgba(0, 0, 0, 0)", "font-size": "16px", "font-weight": "400", "line-height": "normal", "text-align": "start", "white-space": "normal", cursor: "auto", float: "none", transform: "none", direction: "ltr", "animation-name": "none", "transition-duration": "0s", "animation-duration": "0s", content: "normal" };
 const ZERO = /^(?:margin|padding|border)-(?:top|right|bottom|left)(?:-width)?$/;
 const COLORS = { black: [0, 0, 0], white: [255, 255, 255], red: [255, 0, 0], green: [0, 128, 0], blue: [0, 0, 255], yellow: [255, 255, 0], gray: [128, 128, 128], grey: [128, 128, 128], orange: [255, 165, 0], purple: [128, 0, 128] };
 const NOTHING = Object.freeze({ width: 0, height: 0, clientWidth: 0, clientHeight: 0, clientLeft: 0, clientTop: 0, scrollWidth: 0, scrollHeight: 0 });
 const SCROLLS = new Set(["auto", "scroll", "hidden"]);
 const MOST_LINEAGES = 20_000;
+const NAMED_BY_PSEUDO_CLASSES = ["disabled", "href", "open"];
+const MOST_SHEETS = 8;
 const parsedSheets = new Map();
+const compiledSheets = new Map();
+const numbers = new Map();
+const numberOf = text => numbers.get(text) ?? numbers.set(text, numbers.size).get(text);
 const parsedLengths = new Map();
 
 const rect = (x, y, width, height) => ({ x, y, width, height, top: y, left: x, right: x + width, bottom: y + height, toJSON() { return { x, y, width, height, top: y, left: x, right: x + width, bottom: y + height }; } });
@@ -63,7 +68,7 @@ const keyOf = selector => {
 function ruleOf(selector, declarations, media) {
   try {
     const groups = parseSelector(selector);
-    return { key: keyOf(selector), groups, live: media.length > 0 || isLive(groups), weight: specificityOf(selector), declarations, media };
+    return { key: keyOf(selector), groups, attributes: [...selector.matchAll(/\[\s*([-\w:]+)/g)].map(([, name]) => name.toLowerCase()), live: media.length > 0 || isLive(groups), weight: specificityOf(selector), declarations, media };
   } catch (error) {
     if (error instanceof SelectorError || /pseudo-element/.test(error.message)) return null;
     throw error;
@@ -123,53 +128,62 @@ function lengthOf(value) {
   return { terms: terms.map(([, sign, part, times]) => ({ value: part, times: (sign === "-" ? -1 : 1) * Number(times ?? 1) })) };
 }
 
-function signatureOf(own) {
-  if (own.signature === undefined) {
+function signatureOf(own, sheet) {
+  if (own.signature === undefined || own.signedFor !== sheet) {
+    own.signedFor = sheet;
     own.signature = own.namespace + "\n" + own.name;
-    for (const [name, value] of own.attributes) if (name !== "style") own.signature += "\n" + name + "=" + value.length + ":" + value;
+    for (const [name, value] of own.attributes) if (sheet.attributes.has(name)) own.signature += "\n" + name + "=" + value.length + ":" + value;
   }
   return own.signature;
 }
 
-function declaredBy(rules) {
-  const values = new Map();
-  const sorted = rules.toSorted((left, right) => left.weight - right.weight || left.order - right.order);
-  for (const important of [false, true]) {
-    for (const rule of sorted) for (const declaration of rule.declarations) if (declaration.important === important) values.set(declaration.name, declaration);
+const isStronger = (left, right) => {
+  if (left.important !== right.important) return left.important;
+  return (left.weight - right.weight || left.order - right.order || left.index - right.index) > 0;
+};
+
+function declarationsOf(rules) {
+  const byName = new Map();
+  for (const rule of rules) {
+    for (const [index, { name, value, important }] of rule.declarations.entries()) {
+      if (!byName.has(name)) byName.set(name, []);
+      byName.get(name).push({ rule, value, important, weight: rule.weight, order: rule.order, index });
+    }
   }
-  return values;
+  for (const list of byName.values()) list.sort((left, right) => (isStronger(left, right) ? -1 : 1));
+  return byName;
+}
+
+function compiledSheet(texts, added) {
+  const key = JSON.stringify([texts.map(numberOf), added.map(({ text }) => text)]);
+  const known = compiledSheets.get(key);
+  if (known) return known;
+  const buckets = new Map();
+  for (const [order, rule] of [...texts.flatMap(parseSheet), ...added.map(({ rule }) => rule)].entries()) {
+    if (!buckets.has(rule.key)) buckets.set(rule.key, []);
+    buckets.get(rule.key).push({ ...rule, order });
+  }
+  const attributes = new Set(["class", "id", ...NAMED_BY_PSEUDO_CLASSES, ...[...buckets.values()].flat().flatMap(rule => rule.attributes)]);
+  attributes.delete("style");
+  const made = { buckets, attributes, families: new Map(), lineages: 0 };
+  if (compiledSheets.size >= MOST_SHEETS) compiledSheets.delete(compiledSheets.keys().next().value);
+  compiledSheets.set(key, made);
+  return made;
 }
 
 export function createLayout(realm) {
   const added = [];
   const pinned = new WeakMap();
   const scrolls = new WeakMap();
-  const families = new Map();
-  let lineages = 0;
-  let sheet = { version: -1, buckets: new Map() };
+  let sheet = compiledSheet([], []);
+  let sheetVersion = -1;
   let moment = {};
   let version = -1;
   const sizeText = { ...TEXT_SIZE };
 
-  const refreshSheet = () => {
-    const key = realm.sheetVersion();
-    if (sheet.version === key) return;
-    const buckets = new Map();
-    let order = 0;
-    const take = rules => {
-      for (const rule of rules) {
-        if (!buckets.has(rule.key)) buckets.set(rule.key, []);
-        buckets.get(rule.key).push({ ...rule, order: order += 1 });
-      }
-    };
-    for (const text of realm.sheetTexts()) take(parseSheet(text));
-    take(added);
-    sheet = { version: key, buckets };
-  };
-
   const familyOf = parent => {
     if (parent?.nodeType === ELEMENT) return known(parent).lineage.below;
-    const kind = parent?.nodeType ?? 0;
+    const { families } = sheet, kind = parent?.nodeType ?? 0;
     if (!families.has(kind)) families.set(kind, new Map());
     return families.get(kind);
   };
@@ -178,38 +192,37 @@ export function createLayout(realm) {
     const own = inside(element);
     if (own.moment === moment) return own;
     const family = familyOf(own.parent);
-    const signature = signatureOf(own);
+    const signature = signatureOf(own, sheet);
     let lineage = family.get(signature);
     if (!lineage) {
-      family.set(signature, lineage = { below: new Map(), sheet: null });
-      lineages += 1;
+      family.set(signature, lineage = { below: new Map(), steady: null, live: null });
+      sheet.lineages += 1;
     }
-    return Object.assign(own, { moment, lineage, declared: undefined, computed: new Map(), box: null });
+    return Object.assign(own, { moment, lineage, applied: new Map(), computed: new Map(), box: null });
   }
 
-  const declaredFor = element => {
-    refreshSheet();
-    if (!sheet.buckets.size) return null;
-    const { lineage } = known(element);
-    if (lineage.sheet !== sheet) {
-      const candidates = ["*", element.localName, "#" + element.id, ...[...element.classList].map(name => "." + name)].flatMap(key => sheet.buckets.get(key) ?? []);
-      Object.assign(lineage, { sheet, steady: candidates.filter(rule => !rule.live && matchesSelector(element, rule.groups)), live: candidates.filter(rule => rule.live && mayMatchSelector(element, rule.groups)), declared: new Map() });
-    }
-    const now = lineage.live.filter(rule => rule.media.every(query => realm.matchesMedia(query)) && matchesSelector(element, rule.groups));
-    const key = now.map(rule => rule.order).join(" ");
-    if (!lineage.declared.has(key)) lineage.declared.set(key, declaredBy([...lineage.steady, ...now]));
-    return lineage.declared.get(key);
+  const applies = (element, rule) => {
+    const { applied } = known(element);
+    if (!applied.has(rule)) applied.set(rule, rule.media.every(query => realm.matchesMedia(query)) && matchesSelector(element, rule.groups));
+    return applied.get(rule);
   };
 
-  const ownStyle = element => {
-    freshen();
-    const own = known(element);
-    if (own.declared === undefined) own.declared = declaredFor(element);
-    return own.declared;
+  const declared = (element, name) => {
+    if (!sheet.buckets.size) return undefined;
+    const { lineage } = known(element);
+    if (!lineage.steady) {
+      const candidates = ["*", element.localName, "#" + element.id, ...[...element.classList].map(name => "." + name)].flatMap(key => sheet.buckets.get(key) ?? []);
+      Object.assign(lineage, {
+        steady: declarationsOf(candidates.filter(rule => !rule.live && matchesSelector(element, rule.groups))),
+        live: declarationsOf(candidates.filter(rule => rule.live && mayMatchSelector(element, rule.groups))),
+      });
+    }
+    const [steady] = lineage.steady.get(name) ?? [];
+    return lineage.live.get(name)?.find(entry => (!steady || isStronger(entry, steady)) && applies(element, entry.rule)) ?? steady;
   };
 
   function rawStyle(element, name) {
-    const own = ownStyle(element)?.get(name);
+    const own = declared(element, name);
     const inline = inside(element).attributes.has("style") || inside(element).style ? element.style : null;
     const written = inline?.getPropertyValue(name) ?? "";
     if (own?.important && inline?.getPropertyPriority(name) !== "important") return own.value;
@@ -421,9 +434,13 @@ export function createLayout(realm) {
     if (version === realm.version()) return;
     version = realm.version();
     moment = {};
-    if (lineages <= MOST_LINEAGES) return;
-    families.clear();
-    lineages = 0;
+    if (sheetVersion !== realm.sheetVersion()) {
+      sheetVersion = realm.sheetVersion();
+      sheet = compiledSheet(realm.sheetTexts(), added);
+    }
+    if (sheet.lineages <= MOST_LINEAGES) return;
+    sheet.families.clear();
+    sheet.lineages = 0;
   }
   const boxOf = element => {
     freshen();
@@ -486,9 +503,9 @@ export function createLayout(realm) {
       });
       added.push(...splitSelectors(selector).map(part => {
         parseSelector(part);
-        return { ...ruleOf(part, pairs, []), weight: Infinity };
+        return { text: JSON.stringify([part, pairs]), rule: { ...ruleOf(part, pairs, []), weight: Infinity } };
       }));
-      sheet.version = -1;
+      sheetVersion = -1;
     },
     pin(element, box) { pinned.set(element, { ...pinned.get(element), ...box }); },
     of(element) {
