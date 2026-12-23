@@ -15,12 +15,12 @@ let minute = 0;
 const record = (actor, path, patch) => `${JSON.stringify({ schema: 1, eventId: randomUUID(), kind: "doc-meta", op: "update", path, at: new Date(Date.UTC(2026, 11, 1, 8, minute++)).toISOString(), seq: 1, actor, device: "one", patch })}\n`;
 
 async function teamOf(t, { isReported = true, rules = {}, enforce = true, files = {} } = {}) {
-  const access = { rules, enforce }, indexes = new Map();
-  const guardOf = login => (access.enforce ? { rules: access.rules, admins: ["maint"], actor: login, key: JSON.stringify([login, access.rules]) } : null);
+  const access = { rules, enforce, admins: ["maint"] }, indexes = new Map();
+  const guardOf = login => (access.enforce ? { rules: access.rules, admins: access.admins, actor: login, key: JSON.stringify([login, access]) } : null);
   const team = await createTeam(t, {
     devices: ["alice", "bob", { name: "laptop", login: "bob" }],
     files: { "README.md": "init\n", ...TEXTS, [ALICES]: record("alice", REPORT, { permission: "owner" }), [BOBS]: record("bob", DRAFT, { priority: "high" }) + record("bob", IDEAS, { priority: "low" }), ...files },
-    hooks: device => ({ access: () => guardOf(device.login), members: () => ["alice", "bob", "maint"].map(id => ({ id, label: id })), moves: async () => { const index = indexes.get(device.name); await index?.refresh(); return access.isRead ? { leftFrom: () => ({}), current: async () => false, ready: access.isRead } : index; } }),
+    hooks: device => ({ access: () => guardOf(device.login), members: () => ["alice", "bob", "maint"].map(id => ({ id, label: id })), moves: async () => { const index = indexes.get(device.name); await (index && team.clock.track(index.refresh())); return access.isRead ? { leftFrom: () => ({}), current: async () => false, ready: access.isRead } : index; } }),
   });
   const [alice, bob, laptop] = team.devices, { lab } = team;
   await team.run(["alice", "bob", "laptop"]);
@@ -38,6 +38,7 @@ async function teamOf(t, { isReported = true, rules = {}, enforce = true, files 
     pages: () => namesOf(lab.remotePaths(), lab.remoteText),
     here: (device = bob) => namesOf(device.paths(), device.text),
     held: (device = bob) => device.status().heldAccess.map(item => [item.from || "", item.path].map(p => p.replace("Notes/", ""))).sort(),
+    reasons: () => bob.status().heldAccess.map(({ path, from = path, because }) => [from, because]).sort(),
     rename(from, to, device = bob) {
       device.rename(from, to);
       if (!isReported) return;
@@ -55,7 +56,7 @@ const HOW = { "in Obsidian": true, "with another program": false };
 
 for (const [how, isReported] of Object.entries(HOW)) for (const isOnce of [true, false]) {
   test(`a page that a member may not edit keeps its name, its text and its rights for the team when he renames it and gives its name to a page of his own: ${how}, ${isOnce ? "both within one sync" : "with a sync in between"}`, async t => {
-    const { bob, team, pages, here, held, rename } = await teamOf(t, { isReported });
+    const { bob, team, pages, here, held, reasons, rename } = await teamOf(t, { isReported });
     rename(REPORT, OLD_REPORT);
     if (!isOnce) await bob.sync();
     rename(DRAFT, REPORT);
@@ -63,6 +64,7 @@ for (const [how, isReported] of Object.entries(HOW)) for (const isOnce of [true,
     assert.deepEqual(pages(), TEAM);
     assert.deepEqual(here(), { "ideas.md": "ideas", "report W50.md": "report", "report.md": "draft" });
     assert.deepEqual(held(), [["draft.md", "report.md"], ["report.md", "report W50.md"]]);
+    assert.deepEqual(reasons(), [[DRAFT, REPORT], [REPORT, undefined]], "only the closed page is refused itself; the other one says what it waits for");
   });
 }
 
@@ -72,8 +74,8 @@ const CHAINS = {
   "the last": { [IDEAS]: "Notes/ideas W50.md", [DRAFT]: IDEAS, [REPORT]: DRAFT },
 };
 for (const [how, isReported] of Object.entries(HOW)) for (const [which, moves] of Object.entries(CHAINS)) {
-  test(`three pages of which each takes the name of the one before wait together when a member may not edit ${which} of them, also after a restart, and go out together once he may: ${how}`, async t => {
-    const { bob, team, pages, here, held, commits, rename, restart, access, record } = await teamOf(t, { isReported }), renamed = Object.entries(moves).map(names => names.map(p => p.slice(6)));
+  test(`three pages of which each takes the name of the one before wait together when a member may not edit ${which} of them, also after a restart, and go out together once its owner opens it: ${how}`, async t => {
+    const { alice, bob, team, pages, here, held, reasons, commits, rename, restart } = await teamOf(t, { isReported }), renamed = Object.entries(moves).map(names => names.map(p => p.slice(6)));
     for (const names of Object.entries(moves)) rename(...names);
     const mine = here();
     await team.run(["bob", "alice", "bob"]);
@@ -81,8 +83,9 @@ for (const [how, isReported] of Object.entries(HOW)) for (const [which, moves] o
     await restart();
     await team.run(["bob", "alice"]);
     assert.deepEqual([pages(), held(), here()], [TEAM, renamed.toSorted(), mine]);
-    access.enforce = false;
-    await team.run(["bob", "alice"]);
+    assert.deepEqual(reasons(), [[DRAFT, REPORT], [IDEAS, REPORT], [REPORT, undefined]]);
+    alice.edit(ALICES, lines => lines + record("alice", REPORT, { permission: "team" }));
+    await team.run(["alice", "bob", "bob", "alice"]);
     assert.deepEqual([pages(), held(), here()], [mine, [], mine]);
     if (isReported) assert.deepEqual(commits(), renamed.map(([from, to]) => [`R100 ${from} ${to}`]));
   });
@@ -141,6 +144,25 @@ for (const [how, isReported] of Object.entries(HOW)) {
     assert.deepEqual([pages(), held()], [{ ...TEAM, "draft.md": "draft + Bob" }, []]);
   });
 
+  test(`discarding pages that wait together, when the disk refuses halfway, leaves every page where it stands, and the next attempt brings all of them back: ${how}`, async t => {
+    const { bob, team, pages, here, held, rename, restart } = await teamOf(t, { isReported });
+    rename(REPORT, OLD_REPORT);
+    rename(DRAFT, REPORT);
+    rename(IDEAS, DRAFT);
+    bob.edit(REPORT, byBob);
+    await bob.sync();
+    const [mine, waiting] = [here(), held()];
+    bob.faults.fail("copyFile", { code: "ENOSPC", times: 1 });
+    await assert.rejects(team.clock.until(bob.engine.discardHeld(DRAFT)));
+    bob.faults.clear();
+    await restart();
+    await team.run(["bob", "alice"]);
+    assert.deepEqual([here(), held(), pages()], [mine, waiting, TEAM]);
+    const { kept, count } = await team.clock.until(bob.engine.discardHeld(DRAFT));
+    assert.deepEqual([count, here(), pages(), held()], [3, TEAM, TEAM, []]);
+    assert.equal(named(bob.text(`${kept}/${REPORT}`)), "draft + Bob");
+  });
+
   test(`a new page under the name of a page that the member may not edit waits too, and the closed page does not go out as an open copy: ${how}`, async t => {
     const { bob, team, pages, held, rename } = await teamOf(t, { isReported });
     rename(REPORT, OLD_REPORT);
@@ -168,20 +190,23 @@ for (const [how, isReported] of Object.entries(HOW)) {
   });
 
   test(`the same two renames go out at once where nothing is refused: by the owner of the page, by a maintainer, and by everybody while the team does not enforce its rules: ${how}`, async t => {
-    const { alice, bob, laptop, team, pages, held, rename, access } = await teamOf(t, { isReported, files: { [ALICES]: record("alice", REPORT, { permission: "owner" }) } });
-    const twice = async device => { rename(REPORT, OLD_REPORT, device); rename(DRAFT, REPORT, device); await team.run([device.name]); rename(REPORT, DRAFT, device); rename(OLD_REPORT, REPORT, device); await device.sync(); await team.converged(); };
-    rename(REPORT, OLD_REPORT, alice);
-    rename(DRAFT, REPORT, alice);
-    await alice.sync();
-    assert.deepEqual([pages(), held(alice)], [{ "ideas.md": "ideas", "report W50.md": "report", "report.md": "draft" }, []]);
-    rename(REPORT, DRAFT, alice);
-    rename(OLD_REPORT, REPORT, alice);
-    await alice.sync();
-    await team.converged();
-    access.enforce = false;
-    await twice(bob);
-    await twice(laptop);
-    assert.deepEqual(pages(), TEAM);
+    const { alice, bob, team, pages, held, rename, access } = await teamOf(t, { isReported });
+    const thereAndBack = async device => {
+      rename(REPORT, OLD_REPORT, device);
+      rename(DRAFT, REPORT, device);
+      await device.sync();
+      assert.deepEqual([pages(), held(device)], [{ "ideas.md": "ideas", "report W50.md": "report", "report.md": "draft" }, []]);
+      rename(REPORT, DRAFT, device);
+      rename(OLD_REPORT, REPORT, device);
+      await device.sync();
+      await team.converged();
+      assert.deepEqual(pages(), TEAM);
+    };
+    await thereAndBack(alice);
+    access.admins = ["bob"];
+    await thereAndBack(bob);
+    Object.assign(access, { admins: ["maint"], enforce: false });
+    await thereAndBack(bob);
   });
 
   test(`a renamed folder goes out but for the page in it that the member may not edit: ${how}`, async t => {

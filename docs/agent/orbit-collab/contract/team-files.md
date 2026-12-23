@@ -188,7 +188,7 @@ A device can keep a version of a setting or build that differs from the team's. 
 `paths` and `allow` each hold at most 200 entries of at most 200 characters. An entry that ends in `/` is a folder with everything below it, any other entry one file. Letter case does not count. `{login}` in `allow` stands for the member's login; while it is unknown, such an entry allows nothing. A path is protected when an entry of `paths` matches it and none of `allow` does.
 
 1. On a maintainer's device nothing is protected.
-2. On a member's device a change to a protected path is never committed. Orbit Sync copies the member's version to the kept folder and then brings the committed version back. A new file in a protected place moves to the kept folder.
+2. On a member's device a change to a protected path is never committed. Orbit Sync copies the member's version to the kept folder and then brings the committed version back. A new file in a protected place moves to the kept folder. If a page of the member's own has moved to a protected place, also under the name of a page that is there, it comes back to its old place.
 3. When the copy fails, or the file changes meanwhile, the file stays as it is, uncommitted, until the next sync.
 4. While Git cannot read the rules, those read last apply, also after a restart. If the file is damaged or has a newer `schema`, the maintainers' newest version that can be read applies. Without any, the built-in list `FALLBACK` does. In all these cases changes to protected paths wait where they are: not committed, not restored.
 5. No `protection.json` means no protection. Rules that Git could not read are read again after 1 minute, then after 5, then every 15.

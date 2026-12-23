@@ -71,6 +71,7 @@ The status lists them under **Not synced**, with the reason. Everything else syn
 | **a Git repository of its own** | Sync this folder with its own repository |
 | **new top-level entry; only the maintainers add these**, **inside a new hidden folder** | Move the file into a folder of the team, or ask a maintainer |
 | **renamed to a name that is not synced** | The others keep the page under this old name. Give the page a name, or a place, that syncs |
+| **waits for another page that had this name or took it; once that one can be synced, both go out by themselves** | Look in the same list for the other page and do what its line says. Until then the others keep both pages as they were |
 | **the new letter case waits, because a file here is not synced yet or you may not rename it; the text syncs as usual** | You changed only capital and small letters in this name. Look in the status whether a file in the folder waits for you. If one belongs to somebody else, ask them to rename the folder, or give it its old name |
 | **the team writes this name in another letter case, but another program holds it here; Orbit Sync tries again, and the text syncs as usual** | Close the program that has the file or folder open, for example a terminal or an editor. Your device then takes over the team's name by itself |
 | **inside the private folder** | Nothing. What lies in the folder `私有` at the top of the vault never leaves your device |

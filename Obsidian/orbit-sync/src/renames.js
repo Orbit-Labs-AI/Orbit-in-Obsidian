@@ -96,7 +96,11 @@ class Renames {
     if (commit) this.settled.add(commit);
   }
 
-  reaches(place) { const key = pathKey(place); return this.open().some(({ from, to, was, now }) => to && [from, to, was, now].some(name => pathKey(name) === key)); }
+  reaches(place) {
+    const key = pathKey(place), depth = place.split("/").length, cut = name => name.split("/").slice(0, depth).join("/");
+    return this.open().some(({ from, to, was, now }) => to && [from, to, was, now].some(name => pathKey(name) === key))
+      || this.respellings().map(({ from, to }) => ({ from: cut(from), to: cut(to) })).some(pair => isSpelling(pair) && pathKey(pair.to) === key);
+  }
 
   get isOpen() { return this.list.some(report => !report.commit); }
 

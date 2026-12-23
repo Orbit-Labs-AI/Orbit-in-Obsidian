@@ -124,7 +124,7 @@ test("The panel says which page keeps another one waiting and what to do, and di
   plugin.openPanel();
   const panel = panelOf(), rows = [...panel.querySelectorAll(".orbit-sync-held .mod-title")].map(cell => cell.textContent);
   assert.deepEqual(rows, ["Notes/ideas.md → Rules/ideas.md", "Notes/draft.md → Notes/ideas.mdwaits because of Rules/ideas.md", "Notes/other.md"]);
-  assert.match(panel.textContent, /Give the page its old name back, or ask the person in charge/);
+  assert.match(panel.textContent, /Give the page they wait for its old name back, or ask the person in charge/);
   panel.querySelectorAll('[data-action="discard"]')[1].click();
   const dialog = doc.querySelector(".modal.orbit-sync-discard");
   assert.match(dialog.textContent, /Discard 2 changes\?.*moved files return to where they were/);
@@ -133,7 +133,7 @@ test("The panel says which page keeps another one waiting and what to do, and di
   assert.deepEqual(discarded, [["Rules/ideas.md", "Notes/ideas.md"]]);
   engine.set({ heldTotal: 1, heldAccess: [heldItem("Notes/other.md")] });
   await turns(2);
-  assert.doesNotMatch(panel.textContent, /Give the page its old name back/);
+  assert.doesNotMatch(panel.textContent, /Give the page they wait for/);
   plugin.unloadAll();
   panel.remove();
 });
