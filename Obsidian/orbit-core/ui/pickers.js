@@ -57,8 +57,8 @@ function bindSuggestionField(el, input, list, confirm, display = () => "", pendi
   const blur = event => {
     list.hide();
     input.setAttribute("aria-expanded", "false");
-    const text = input.value;
-    const commit = () => { if (!disposed && input.isConnected && input.value === text) confirm(); };
+    const text = input.value, { ownerDocument } = input;
+    const commit = () => { if (!disposed && input.isConnected && input.ownerDocument === ownerDocument && input.value === text) confirm(); };
     if (event.relatedTarget === null) queueMicrotask(commit);
     else commit();
   };

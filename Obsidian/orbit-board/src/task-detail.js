@@ -836,6 +836,7 @@ class TaskDetailModal extends BoardModal {
     this.pane = new TaskDetailPane(this.plugin, this.id, this, this.options);
     this.showError = msg => { if (this.pane) { this.pane.error = msg; this.pane.update(); } };
     this.pane.mount();
+    this.hasInitialInputFocus = !this.contentEl.contains(this.contentEl.ownerDocument.activeElement);
     for (const k of DETAIL_ELS) this[k] = this.pane[k];
   }
   get discussion() { return this.pane?.discussion; }

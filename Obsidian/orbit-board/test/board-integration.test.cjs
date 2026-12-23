@@ -60,7 +60,7 @@ test("Without a language of Orbit Identity the Board follows Obsidian's interfac
   assert.notEqual(text("Orbit Board"), "Orbit Board");
 });
 
-test("a moved Board keeps its tab, member, unfinished search and task details without writing a project", async t => {
+test("a moved Board keeps its tab, member, unfinished search and task details without writing a project or a label", async t => {
   const f = await createBoardFixture();
   t.after(() => f.cleanup());
   f.state.tasks = chain(f, 2);
@@ -81,7 +81,8 @@ test("a moved Board keeps its tab, member, unfinished search and task details wi
   assert.equal(view.detailEl.querySelector(".orbit-picker-combo-input").value, "Winter");
   assert.equal(view.detailEl.querySelector(".orbit-picker-combo").value, "");
   assert.equal(view.detailEl.querySelector(".orbit-picker-token-input").value, "sec");
-  assert.equal(f.identityApi.get("task", "t0").values.project, undefined);
+  const { project, labels } = f.identityApi.get("task", "t0").values;
+  assert.deepEqual([project, labels], [undefined, undefined]);
 });
 
 test("a Board rebuild returns the opaque edit draft to the same embedded decision", async t => {

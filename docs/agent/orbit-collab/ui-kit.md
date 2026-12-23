@@ -118,7 +118,7 @@ From `loading.js`; `createLoadState` is in `load-state.js`.
 
 ## Pickers and fields
 
-From `pickers.js`, unless the row names another file. A field returns its element, with `value`, `disabled` and `focus()`. Before a `comboField` or `tokenField` is drawn again, take its `editDraft()`; `restoreDraft(draft)` of the new one brings back half-typed text and the focus.
+From `pickers.js`, unless the row names another file. A field returns its element, with `value`, `disabled` and `focus()`. Before a `comboField` or `tokenField` is drawn again, take its `editDraft()`; `restoreDraft(draft)` of the new one brings back half-typed text and the focus. Leaving such a field accepts its text; a `comboField` accepts only a known name. So a dialog that restores a draft in `onOpen()` sets its `hasInitialInputFocus` to `false`: otherwise Obsidian moves the focus to the first control. A field that moves to another window with its view has not been left.
 
 | Name | For | The caller |
 | --- | --- | --- |

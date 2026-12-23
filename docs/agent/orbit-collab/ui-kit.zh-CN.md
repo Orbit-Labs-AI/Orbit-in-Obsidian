@@ -118,7 +118,7 @@ added: 2026-12-23
 
 ## 选择器和表单项
 
-表中没有写明其他文件的，都来自 `pickers.js`。表单项返回自己的元素，元素带有 `value`、`disabled` 和 `focus()`。重新绘制 `comboField` 或 `tokenField` 时，先用旧的 `editDraft()` 取出没打完的文字和焦点，再交给新的 `restoreDraft(draft)` 恢复。
+表中没有写明其他文件的，都来自 `pickers.js`。表单项返回自己的元素，元素带有 `value`、`disabled` 和 `focus()`。重新绘制 `comboField` 或 `tokenField` 时，先用旧的 `editDraft()` 取出没打完的文字和焦点，再交给新的 `restoreDraft(draft)` 恢复。离开这样的表单项，就是接受里面的文字；`comboField` 只接受已有的名称。所以，在 `onOpen()` 里恢复草稿的对话框要把自己的 `hasInitialInputFocus` 设为 `false`，否则 Obsidian 会把焦点移到第一个控件。表单项随视图移到另一个窗口，不算离开。
 
 | 名称 | 用途 | 调用方 |
 | --- | --- | --- |
