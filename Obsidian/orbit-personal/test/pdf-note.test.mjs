@@ -39,6 +39,18 @@ describe("a note's properties in the PDF", () => {
   });
 });
 
+describe("what is wider than the page", () => {
+  it("shrinks until it fits although small letters need more room than their share", async () => {
+    const { host, plugin } = await printedNote(), { fitZoom } = plugin.internals, tried = [];
+    const widthAt = zoom => { tried.push(zoom); return 1786 * zoom * (1 + (1 - zoom) / 40) + 21 * (1 - zoom); };
+    const zoom = fitZoom(657, widthAt);
+    assert.ok(widthAt(zoom) <= 657 && widthAt(zoom) > 640, `${widthAt(zoom)} px wide`);
+    assert.equal(tried.at(-3), zoom, "the zoom found last is the one in use");
+    assert.equal(fitZoom(657, () => 90_000), 0.2);
+    await host.dispose();
+  });
+});
+
 describe("links in the PDF", () => {
   it("lead from an embedded note to its own headings on the page and its own neighbours", async () => {
     const { host, job, page } = await printedNote(`<h2 data-heading="Part">Part</h2>

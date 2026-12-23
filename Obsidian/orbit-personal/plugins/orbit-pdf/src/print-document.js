@@ -7,7 +7,7 @@ const { t } = require("../../../../orbit-core/runtime/i18n");
 const PAPER = {
   A3: [297, 420], A4: [210, 297], A5: [148, 210], B5: [176, 250], Letter: [215.9, 279.4], Legal: [215.9, 355.6], Tabloid: [279.4, 431.8] };
 const MARGINS = { normal: [20, 18, 20, 18], narrow: [12.7, 12.7, 12.7, 12.7], wide: [25.4, 31.8, 25.4, 31.8], none: [0, 0, 0, 0] };
-const PX = 96 / 25.4, MAX_PAGE_MM = 5000, PLUGIN_KEYS = ["replaceBuiltin", "customCss", "lastDir"];
+const PX = 96 / 25.4, PRINTED_LINE_PX = 1, MAX_PAGE_MM = 5000, PLUGIN_KEYS = ["replaceBuiltin", "customCss", "lastDir"];
 const DEFAULT_SETTINGS = {
   replaceBuiltin: true, pageSize: "A4", customWidth: 210, customHeight: 297, landscape: false,
   margin: "normal", marginTop: 20, marginRight: 18, marginBottom: 20, marginLeft: 18,
@@ -41,7 +41,7 @@ const BASE_CSS = [
   "body{print-color-adjust:exact}*,*::before,*::after{animation:none;transition:none}::-webkit-scrollbar{display:none}",
   ".pw,#p :is(.pv,.markdown-preview-sizer){display:block}.pw,#p .pv{max-height:none;border:0}",
   ".pw{min-width:0;outline:0;box-shadow:none;transform:none;filter:none;opacity:1;flex:none;visibility:visible;clip-path:none;mask-image:none}",
-  "#p{&.pw{display:flow-root;overflow-x:clip;overflow-y:visible}.pv{scrollbar-gutter:auto}",
+  "#p{&.pw{display:flow-root;overflow-x:clip;overflow-y:visible;overflow-clip-margin:1px}.pv{scrollbar-gutter:auto}",
   ":is(.copy-code-button,.heading-collapse-indicator,.list-collapse-indicator,.markdown-embed-link,.file-embed-link,.edit-block-button,.mod-footer,.metadata-add-button,.metadata-property-warning-icon,.multi-select-pill-remove-button,.multi-select-input,.table-col-drag-handle,.table-row-drag-handle,.table-col-btn,.table-row-btn,pre.frontmatter,.pp .collapse-indicator),&.nt .pt,&.np .pp{display:none}",
   ":is(.el-table,.table-wrapper){overflow:visible;mask-image:none}:is(pre,.markdown-embed,.markdown-embed-content,.callout-content,.math-block,.mermaid){overflow:visible;max-height:none}",
   ".markdown-embed-content>.markdown-preview-view{overflow:visible;height:auto}.mermaid>svg{height:auto;max-width:100%}&.wc :is(pre,pre>code){white-space:pre-wrap;overflow-wrap:anywhere}",
@@ -112,6 +112,16 @@ function computeGeometry(s, noteW) {
   const top = clamp(mt, 0, me), right = clamp(mr, 0, ms), bottom = clamp(mb, 0, me), left = clamp(ml, 0, ms);
   const cpx = (w - left - right) * PX, scale = clamp(s.zoomMode === "match" && noteW > 0 ? cpx / noteW : num(s.scale, 100) / 100, 0.1, 2);
   return { single, width: w, height: h, top, right, bottom, left, scale, layoutWidth: cpx / scale };
+}
+
+function fitZoom(room, widthAt) {
+  let zoom = 1;
+  for (let i = 0; i < 4 && zoom > 0.2; i++) {
+    const width = widthAt(zoom); if (width <= room) break;
+    zoom = Math.max(0.2, Math.floor(zoom * room / width * 1e3) / 1e3);
+  }
+  widthAt(zoom);
+  return zoom;
 }
 
 function cjkFallbackFonts(custom) {
@@ -543,11 +553,18 @@ class PrintDocument {
     if (this.dead()) return;
     for (const n of qsa(r, ".fit")) { rp(n, "zoom"); n.classList.remove("fit"); }
     if (s.fitWide) {
-      const sh = (n, a, b) => {
-        if (a > 0 && b > a + 1) {
-          sp(n, "zoom", `${Math.max(0.2, Math.floor((a / b) * 1e3) / 1e3)}`); n.classList.add("fit"); } };
-      for (const e of qsa(r, "table")) if (e.parentElement && !e.parentElement.closest(".fit")) sh(e, e.parentElement.clientWidth, e.offsetWidth);
-      for (const e of qsa(r, s.wrapCode ? ".math-block" : ".math-block,pre:not(.frontmatter)")) if (!e.closest(".fit")) sh(e, e.clientWidth, e.scrollWidth);
+      const shrink = (n, room, width) => { fitZoom(room, z => { sp(n, "zoom", `${z}`); return width(); }); n.classList.add("fit"); };
+      for (const e of qsa(r, "table")) {
+        const p = e.parentElement, c = p && !p.closest(".fit") ? cs(p) : null, room = c ? p.clientWidth - num(c.paddingLeft, 0) - num(c.paddingRight, 0) : 0;
+        if (!(room > 0 && e.offsetWidth > room + 1)) continue;
+        const own = [e.style.getPropertyValue("width"), e.style.getPropertyPriority("width")], lines = 1 + Math.max(...[...e.rows].map(x => x.cells.length));
+        sp(e, "width", "min-content", "important");
+        shrink(e, room - lines * PRINTED_LINE_PX, () => e.getBoundingClientRect().width);
+        sp(e, "width", ...own);
+      }
+      for (const e of qsa(r, s.wrapCode ? ".math-block" : ".math-block,pre:not(.frontmatter)")) {
+        const room = e.clientWidth; if (!e.closest(".fit") && room > 0 && e.scrollWidth > room + 1) shrink(e, room, () => room * e.scrollWidth / e.clientWidth);
+      }
     }
     g.pageHeight = g.single ? clamp(r.getBoundingClientRect().height * g.scale / PX + g.top + g.bottom + 1, 20, MAX_PAGE_MM) : g.height;
     rp(r, "width");
@@ -630,5 +647,5 @@ class PrintDocument {
 }
 
 module.exports = {
-  PAPER, MAX_PAGE_MM, DEFAULT_SETTINGS, PLUGIN_KEYS, sleep, clamp, num, parsePageRange, settingsKey, computeGeometry, cjkFallbackFonts, fontChoices,
+  PAPER, MAX_PAGE_MM, DEFAULT_SETTINGS, PLUGIN_KEYS, sleep, clamp, num, parsePageRange, settingsKey, computeGeometry, fitZoom, cjkFallbackFonts, fontChoices,
     PrintDocument, sheetCss, rewriteCssText };
