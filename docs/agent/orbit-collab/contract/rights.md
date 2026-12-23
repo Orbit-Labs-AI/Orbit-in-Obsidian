@@ -129,7 +129,7 @@ The folder rules are the team file `Tools/obsidian/access.json`. Orbit Identity 
 | Tie-breaker, format of decisions | Everybody while there is none, then only the tie-breaker | `team-admin.js` (`saveTeamPatch`) | Settings | `team.set` | Store |
 | Move the store | The tie-breaker | `store-ops.js` (`moveClaimedStore`) | Settings | `store.migrate` | Store |
 | Clean up shared files, compact the history of tasks | Admins | `maintenance.js` (`clean`), `request-router.js` (`dispatchRequest`) | Clean-up dialog | `maintenance.clean` with `shared`, `history.compact` | Store |
-| Folders that Orbit reads; places on the whiteboard | Everybody | `workspace.js` (`configure`, `setBoardLayout`) | Board, **Scan scope…** | None; `board.layout.set` | Store |
+| Folders that Orbit reads; places on the whiteboard | Everybody | `workspace.js` (`configure`), `board-positions.js` (`setBoardLayout`) | Board, **Scan scope…** | None; `board.layout.set` | Store |
 
 ## Orbit Sync and GitHub
 

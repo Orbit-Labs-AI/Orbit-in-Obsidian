@@ -129,7 +129,7 @@ added: 2026-12-23
 | 拍板成员、决策格式 | 没有拍板成员时是所有人，有了之后只有他自己 | `team-admin.js`（`saveTeamPatch`） | 设置 | `team.set` | 协作存储 |
 | 迁移协作存储 | 拍板成员 | `store-ops.js`（`moveClaimedStore`） | 设置 | `store.migrate` | 协作存储 |
 | 清理共享文件、压缩任务的历史 | 管理员 | `maintenance.js`（`clean`）、`request-router.js`（`dispatchRequest`） | 清理对话框 | `maintenance.clean`（带 `shared`）、`history.compact` | 协作存储 |
-| Orbit 读取哪些文件夹；白板上的位置 | 所有人 | `workspace.js`（`configure`、`setBoardLayout`） | 看板、**扫描范围…** | 无；`board.layout.set` | 协作存储 |
+| Orbit 读取哪些文件夹；白板上的位置 | 所有人 | `workspace.js`（`configure`）、`board-positions.js`（`setBoardLayout`） | 看板、**扫描范围…** | 无；`board.layout.set` | 协作存储 |
 
 ## Orbit Sync 和 GitHub
 

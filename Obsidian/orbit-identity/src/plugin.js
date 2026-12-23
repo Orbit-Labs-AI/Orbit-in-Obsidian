@@ -1177,7 +1177,7 @@ class OrbitIdentityPlugin extends Plugin {
       if (clear) this.setIssue("projection", null);
     } catch (err) {
       if (clear) {
-        this.workspaceService.discussionSignature = null;
+        this.workspaceService.projectDiscussionsAgain();
         this.projectionKey = null;
       }
       this.setIssue("projection", new Error(t(errKey, { error: messageOf(err) })));
