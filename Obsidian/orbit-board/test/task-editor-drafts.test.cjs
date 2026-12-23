@@ -26,6 +26,13 @@ async function editorFixture(t) {
   return { ...f, last, mention, type, childInput, richInput, save, offers, undo, titled };
 }
 
+test("a mention that two members converted leads each of them to the task of their own", async t => {
+  const f = await editorFixture(t), { taskRelations } = f.moduleOf("orbit-board/src/task-parts.js"), id = f.mention().id;
+  const tasks = ["alice", "bob"].map(createdBy => ({ id: `by-${createdBy}`, nativeKind: "task", source: { managed: true }, values: { sourceId: id, createdBy } }));
+  const shown = actor => taskRelations({ actor, tasks }).converted.get(id).id;
+  assert.deepEqual(["alice", "bob", "carol"].map(shown), ["by-alice", "by-bob", "by-alice"]);
+});
+
 async function conversionFixture(t) {
   const f = await editorFixture(t), read = new Set(), { id } = f.mention(), key = `task:${id}`;
   const counts = { actor: "alice", todo: {}, activity: { mentions: 1 }, keys: { mentions: [key] }, rows: { mentions: { [key]: ["row-1"] } } };

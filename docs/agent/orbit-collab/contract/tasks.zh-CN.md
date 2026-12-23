@@ -8,7 +8,7 @@ added: 2026-12-23
 
 Orbit 把什么当作任务或提及，怎样写成员的任务页，谁能修改任务，白板把位置存在哪里。一个任务只有一个家，就是它所在的笔记；看板列出的内容都从笔记读出。[权限](rights.zh-CN.md)页说明谁能做什么，[同步](sync.zh-CN.md)页说明任务页的两个版本怎样合并，[协作日志](journal.zh-CN.md)说明改动怎样记录。[成员指南](../../../human/zh-CN/orbit-collab/tasks.md)介绍成员看到的样子。
 
-源码：`Obsidian/orbit-collab-core` 中的 `workspace.js`、`task-files.js`、`discussion-projection.js`、`unsettled-tasks.js`、`task-relations.js`、`relevance.js`、`board-positions.js`、`board-layout.js` 和 `canvas.js`；`Obsidian/orbit-core/collab` 中的 `markdown.js`、`mentions.js`、`task-note-format.js`、`personal-tasks.js` 和 `frontmatter-patch.js`；`Obsidian/orbit-core/tasks/task-graph.js`；`Obsidian/orbit-board/src` 中的 `task-write.js`、`task-change.js` 和 `task-rights.js`
+源码：`Obsidian/orbit-collab-core` 中的 `workspace.js`、`task-files.js`、`discussion-projection.js`、`unsettled-tasks.js`、`mention-tasks.js`、`task-relations.js`、`relevance.js`、`board-positions.js`、`board-layout.js` 和 `canvas.js`；`Obsidian/orbit-core/collab` 中的 `markdown.js`、`mentions.js`、`task-note-format.js`、`personal-tasks.js` 和 `frontmatter-patch.js`；`Obsidian/orbit-core/tasks/task-graph.js`；`Obsidian/orbit-board/src` 中的 `task-write.js`、`task-change.js` 和 `task-rights.js`
 
 ## 记录
 
@@ -31,7 +31,7 @@ Orbit 把什么当作任务或提及，怎样写成员的任务页，谁能修�
 3. 从不读取：任何层级的隐藏文件夹、私有文件夹（`Private`、`私有`、`私人`）和归档（`Archive`、`归档`）；Obsidian 排除的文件；这台设备在 Orbit Identity 里排除的文件夹；协作存储，其中的位置 `tasks` 除外；Excalidraw 绘图；经由文件系统链接通到知识库外面的路径。页面移到这些地方后，其中的条目从所有列表里消失。
 4. 一个页面最大 1 MiB，一个条目最大 64 KiB。超过 5,000 个页面或 10,000 个条目时，不再读取新内容，也不能修改任务，直到缩小读取的文件夹。
 5. 页面在最后一次改动后 0.9 秒读取，最迟在第一次改动后 2 秒；拉取带来的内容立即读取。读取不会改动任何页面。
-6. 读不了的页面会被搁置：其中的条目保持原样，谁也不能通过 Orbit 修改它们，其他页面照常。页面恢复正常后，会自动回来。原因有：Git 的冲突标记、损坏的任务页、过大的页面或条目、另一页已经用掉的编号，以及[互相矛盾地改动](#手工改动的复选框和状态)的复选框和状态。
+6. 读不了的页面会被搁置：其中的条目保持原样，谁也不能通过 Orbit 修改它们，其他页面照常。页面恢复正常后，会自动回来。原因有：Git 的冲突标记、损坏的任务页、过大的页面或条目、另一页已经用掉的编号、[被转了两次的提及](#新任务)，以及[互相矛盾地改动](#手工改动的复选框和状态)的复选框和状态。
 7. 两个页面有同一个编号时，成员当前的任务页优先于其他页面，其他页面优先于季度页。
 8. 这个文件无效，或在使用过程中消失时，什么都不读取，也不能修改任务。
 
@@ -162,9 +162,10 @@ Ship before the holidays.
 1. 任务放进第一位负责人的任务页，没有负责人就放进创建者的。没有负责人的子任务放在父任务旁边。把任务转给别人时，它不会搬走。
 2. `promote` 把提及或请求转成一个独立的任务。页面里的原文不变，只会加上[编号](#编号)。接手的成员如果是负责人之一，任务归他，否则归第一位负责人。
 3. 任务从 `todo` 开始，标题、负责人和优先级取自提及。调用方可以另给 `PROMOTE_FIELDS` 里的字段。
-4. 任务的编号由提及的编号得出，所以一条提及无论转多少次，都是同一个任务。如果两位成员在设备同步之前各自转了一次，这个任务可能出现在两个页面里；第二个页面会被搁置，直到删掉其中一个区块。
-5. 编号写不进页面时，任务照样创建，原因写入 `notes`。以后文字有变，任务可能找不到这条提及。
-6. 有任务在 `sourceId` 或 `mentions` 里写着一条提及，它就算处理了。一条提及只能关联一个任务，并且只能是任务页里的任务。
+4. 任务的编号由提及和收下任务的成员共同得出（`mention-tasks.js` 的 `taskIdFor`）。因此，同一位成员的两台设备离线时各转一次，得到的是同一个任务。两位成员在设备同步之前各转一次，就各得一个任务，两个任务都写着这条提及。之后再转的人，得到的是已有的任务。
+5. 早先的版本只由提及得出编号，两个任务可能用同一个编号。这时第二个页面会被搁置，阶段是 `converted-twice`。页面的所有者在**身份与成员**里点**保留两项任务**：这个页面里的任务换成第 4 条给它的编号，页面里其他任务的 `parentId`、`blockedBy` 和 `related` 跟着改，别的字符都不变。评论留在写下时的那个编号上。
+6. 编号写不进页面时，任务照样创建，原因写入 `notes`。以后文字有变，任务可能找不到这条提及。
+7. 有任务在 `sourceId` 或 `mentions` 里写着一条提及，它就算处理了。一条提及只能关联一个任务，并且只能是任务页里的任务。
 
 ## 修改任务
 
@@ -278,7 +279,8 @@ Orbit Identity 的 `api.workspace`：
 | `updateTask(id, patch, options)`、`toggleTask(id, expectedHeads)` | 修改后的任务。任务在此期间有变时，`expectedHeads` 会拒绝 |
 | `promote(id, values, { notes })`、`linkMention(id, taskId, expectedHeads, link, { notes })` | 提及对应的任务。页面无法写入编号时，原因放进 `notes` |
 | `updateDocument(path, patch, expectedHash, { policyRevision })` | 修改页面的字段 |
-| `setAside()`、`recheck(paths)` | 被搁置的页面，带阶段、行号和原因；重新读取它们 |
+| `setAside()`、`recheck(paths)` | 被搁置的页面，带所有者、阶段、行号和原因；重新读取它们 |
+| `keepBothTasks(path)` | 这个页面里与同一条提及的另一次转换共用编号的任务，各自换上自己的编号。只有页面的所有者可以调用 |
 | `boardLayout()`、`setBoardLayout({ nodes })`、`exportCanvas(ids, { title })` | 位置、位置的修改、一个画布 |
 | `orbit-workspace:changed`、`orbit-board-layout:changed` | 事件：条目或页面有变，附编号和路径；位置有变 |
 

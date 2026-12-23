@@ -69,6 +69,9 @@ function setAsideBanner(parent, entries, { plugin, close, busy }) {
       close();
       void Promise.resolve().then(() => require("../../orbit-core/collab/changes").openChanges(plugin.app, entry.path)).catch(e => plugin.notifyError(e));
     }, { small: true, quiet: true, hook: "history-set-aside" });
+    if (entry.stage === "converted-twice" && entry.owner === plugin.getActor()) {
+      const keep = button(acts, t("Keep both tasks"), () => void busy(keep, () => plugin.workspaceService.keepBothTasks(entry.path)), { small: true, hook: "keep-both-tasks" });
+    }
   }
   const again = button(body, t("Check again"), () => void busy(again, () => plugin.workspaceService.recheck(entries.map(e => e.path))), { small: true, hook: "recheck-set-aside" });
 }
@@ -126,7 +129,7 @@ class IdentityOverviewModal extends IdentityModal {
     const diagnostics = plugin.journal.errors();
     const problems = plugin.problems();
     const setAside = typeof plugin.workspaceService?.setAside === "function" ? plugin.workspaceService.setAside() : [];
-    if (this.changedSince("banners", [state, problems, diagnostics.map(diagnosticText), setAside.map(e => [e.path, e.stage, e.message, e.line])])) {
+    if (this.changedSince("banners", [state, problems, diagnostics.map(diagnosticText), setAside.map(e => [e.path, e.owner, e.stage, e.message, e.line])])) {
       const fix = t("Set user.email as shown under How identity works, then refresh.");
       this.banners.empty();
       if (state === "none" && !plugin.identityError) banner(this.banners, "warning", t("No GitHub noreply identity was found in this vault's Git configuration."), fix);
