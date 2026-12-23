@@ -131,6 +131,20 @@ describe("a pull that is cut off", () => {
     });
   }
 
+  it("keeps what the member deletes from a page that has arrived also when the team changes or deletes that page before the pull is finished", async t => {
+    const text = "# Plan\n\n- one\n- two\n", grown = `${text}- three, by the colleague\n- four, by the colleague\n`, names = ["team/a.md", "team/b.md"];
+    const { team, bob } = await alone(t, { files: { ...START, ...Object.fromEntries(names.map(name => [name, text])) } });
+    team.lab.push("maint", Object.fromEntries(names.map(name => [name, grown])));
+    await cutOff(team, bob, "with all files in place");
+    bob.write("team/a.md", grown.replace("- four, by the colleague\n", ""));
+    bob.write("team/b.md", "# Plan\n\n- one\n");
+    team.lab.push("maint", { "team/a.md": grown.replace("- one\n", "- one, today\n"), "team/b.md": null });
+    await team.converged();
+    const wanted = { "team/a.md": "# Plan\n\n- one, today\n- two\n- three, by the colleague\n", "team/b.md": "# Plan\n\n- one\n" };
+    for (const [name, page] of Object.entries(wanted)) assert.deepEqual([bob.text(name), teamsText(team, name)], [page, page], name);
+    nothingLeft(bob);
+  });
+
   it("gives a page the team's version when it holds its old version again, as after a discard in a Git panel", async t => {
     const { team, bob } = await alone(t), change = changeOf(team, 1), old = bob.text("team/a.md");
     team.lab.push("maint", change);
