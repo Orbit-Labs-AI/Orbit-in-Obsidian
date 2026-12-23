@@ -31,7 +31,7 @@ git config user.email "<id>+<login>@users.noreply.github.com"
 
 3. In Obsidian, choose “Open folder as vault” and then “Trust author and enable plugins”.
 
-If the status bar then shows **Orbit · Set up identity**, [Your name](pages.md#your-name) says what is missing. New versions of Orbit and changes of the team's settings come with the sync.
+If the status bar then shows **Orbit · Set up identity**, [Your name](pages.md#your-name) says what is missing. [New versions of Orbit](updates.md) and changes of the team's settings come with the sync.
 
 ## Install Orbit in your own vault
 

@@ -17,6 +17,7 @@ Every page on the Team edition, grouped by who reads it, with the question it an
 | [Your name and your pages](human/en-US/orbit-collab/pages.md) | How Orbit knows you, who wrote a page, who is in charge, who may edit it |
 | [Files and folders](human/en-US/orbit-collab/files.md) | How to find, move, archive, delete and bring back files |
 | [Sync](human/en-US/orbit-collab/sync.md) | How your changes reach the others, and what to do about conflicts and files that do not sync |
+| [When a new version arrives](human/en-US/orbit-collab/updates.md) | What you do when Orbit is updated, what you see meanwhile, and how you know that it worked |
 | [Tasks and the Board](human/en-US/orbit-collab/tasks.md) | How to make, find and change tasks |
 | [Comments and edit history](human/en-US/orbit-collab/comments.md) | How to discuss a page beside its text, and who changed it |
 | [Decisions and page reviews](human/en-US/orbit-collab/decisions.md) | How to vote, and how a page is approved |
@@ -50,7 +51,7 @@ Every page on the Team edition, grouped by who reads it, with the question it an
 | [Test kit](../Obsidian/orbit-testkit/README.md) | The stand-ins for Obsidian, disks, clocks, Git and GitHub, with examples |
 | [UI kit](agent/orbit-collab/ui-kit.md) | The parts of the interface, and what the code that uses them has to do |
 | [Platform notes](agent/orbit-collab/platform-notes.md) | How Obsidian, Electron, Git and GitHub behave, where the code relies on it |
-| [Releases](releases.md) | Version numbers, changelogs, release checks and publishing |
+| [Releases](releases.md) | Version numbers, changelogs, release checks, publishing, and the day on which a team gets a build |
 | [Changelog](../Obsidian/orbit-collab-core/CHANGELOG.md) | What each version changed. The changelogs of the single plugins list their own version numbers |
 
 ### The contract

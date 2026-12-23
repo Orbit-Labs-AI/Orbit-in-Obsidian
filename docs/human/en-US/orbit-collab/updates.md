@@ -34,4 +34,4 @@ Click the time of the last sync in the status bar. If none of these lines stands
 | --- | --- |
 | **Reloading {plugins} when you pause.**, **Updated {plugins} load at the next pause or when Obsidian restarts.** | Restart Obsidian |
 | **{path} was changed by @{login}, who does not maintain the team settings; the maintainers' version was put back.**, **{path} was changed by @{login} and has no version from the maintainers; this device keeps it as it is and neither applies nor shares it.** | If the file lies in `.obsidian/plugins/`, the old version has refused the new file. Restart once more. If the line comes back, tell a maintainer |
-| **{plugin} could not load its update; its previous build runs until the next update arrives.** | Go on working, and tell a maintainer |
+| **{plugin} could not load its update; its previous build runs until the next update arrives.**, **The files of {plugin} differ from the build that the team's plugin list names; this device keeps the build it ran until the two agree.** | Go on working, and tell a maintainer |
