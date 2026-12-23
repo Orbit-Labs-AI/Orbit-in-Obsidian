@@ -192,7 +192,7 @@ Source: `engine.js`, `engine-commit.js`, `signing.js`, `move-steps.js`, `new-rec
 An open canvas follows the rules for [open notes](#open-notes), in a tab and in a window of its own. What differs:
 
 1. Two texts of a canvas are compared in the rows that Obsidian writes (`plainIn()` in `note-text.js`). The layout of another program is no change, and neither are the sides of an arrow that Obsidian fills in. An empty file is an empty canvas.
-2. What the member drew and what the file holds are joined key by key, as in [Merging](#merging). The text of a card is one value: if two people write in the same card, one text stays, and a conflict record keeps the other.
+2. What the member drew and what the file holds are joined key by key, as in [Merging](#merging). The text of a card is one value: if two people write in the same card, one text stays, and a conflict record keeps the other. Before Orbit Sync reads an open canvas, it takes in the words that a card in edit mode has not handed over yet (`takeInWriting()` in `canvas-view.js`).
 3. While the pointer moves a card or draws an arrow, the file takes in what the team changed, and the canvas shows it after the drop.
 4. The undo steps of a canvas are whole states. Each of them takes in what the team changed (`canvas-view.js`), so undo takes back only what the member did. Where a colleague has changed the same value since, the colleague's stays.
 5. If the file is no JSON any more, the open canvas stays as it is. As soon as the member changes something, the canvas is written, and a conflict record keeps the text of the file.
