@@ -111,9 +111,9 @@ Identity works them out for the member of the device. "New" says when the same m
 | `mention-candidate`, `decision-request-candidate` | A line on a page that names them, unless a task or a decision was made of it. Naming everybody does not count | Never |
 | `comment-mention` | A comment of somebody else that names them or everybody, unless its thread is resolved | With each comment |
 
-1. A record that is archived, deleted or in conflict gives none, and neither does a page outside Identity's scope. A page under review reminds its reviewers once: not also through `document-review` or the decision behind it.
+1. A record that is archived, deleted or in conflict gives none, also when it went with its page, and neither does a page outside Identity's scope. When the page is restored, the reminder is back, without a second banner. A page under review reminds its reviewers once: not also through `document-review` or the decision behind it.
 2. A matter that starts again carries `since`, the time of the new start: a task that was reopened or assigned again, a due date that moved, a vote that was opened again, a later round of a review. So does the review of a page that took its name from another page that had moved away: `since` is the time of the commit in which it did so. Marks from before that time no longer count. Unless the table calls it new, it raises no second banner.
-3. The list changes with the records, at midnight, and when a vote ends. After the computer has slept it catches up within 15 minutes.
+3. The list changes with the records, at midnight, and when a vote ends. After the computer has slept it catches up within 15 minutes. Shortly after a start Orbit has not yet read which tasks and votes went with a page; until then their reminders stay in the list and raise no banner.
 4. Without Orbit Notify, Identity shows the reminders itself: their number in the status bar and a dialog with **Open item** and **Acknowledge**. `remindersEnabled` only decides whether it points out new ones.
 
 ## Told once

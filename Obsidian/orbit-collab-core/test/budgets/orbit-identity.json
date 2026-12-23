@@ -1,11 +1,11 @@
 {
   "startup": {
     "bytes": {
-      "main": 2694040,
+      "main": 2700824,
       "styles": 18896
     },
     "evaluation": {
-      "ratio": 4.16,
+      "ratio": 2.02,
       "nodeMajor": 26,
       "arch": "arm64"
     },
@@ -17,7 +17,7 @@
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 112
+      "modulesEvaluated": 113
     },
     "bootModules": [
       "orbit-collab-core/store-layout.js",

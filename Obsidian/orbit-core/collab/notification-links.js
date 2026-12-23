@@ -92,11 +92,22 @@ function reviewPage(app, record) {
   return page ? reviewHookPage(app, record?.id) || page : "";
 }
 
-function mayBeKept(app, id) {
-  try {
-    const { ready, recordState } = identityApi(app)?.references || {};
-    return ready?.() === false || recordState?.("decision", id)?.state === "kept";
-  } catch { return false; }
+function fateUnread(app) {
+  try { return identityApi(app)?.references?.ready?.() === false; } catch { return false; }
+}
+
+function fateOf(app, kind, id) {
+  try { return identityApi(app)?.references?.recordState?.(kind, id) || null; } catch { return null; }
+}
+
+const mayBeKept = (app, id) => fateUnread(app) || fateOf(app, "decision", id)?.state === "kept";
+
+function taskWithPage(app, task) {
+  const fate = task && !fateUnread(app) ? fateOf(app, "task", task.id) : null;
+  if (fate?.state === "deleted") return null;
+  if (fate?.state !== "archived") return task;
+  const lifecycle = Object.freeze({ state: "archived", at: typeof fate.at === "string" ? fate.at : "", by: typeof fate.actor === "string" ? fate.actor : "" });
+  return { ...task, values: { ...task.values, archived: true }, lifecycle };
 }
 
 function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
@@ -142,4 +153,4 @@ function deletedThread(app, id, lifecycle = documentLifecycle(app)) {
   return typeof location?.path === "string" && location.path ? deletedDocument(app, location.path, lifecycle) : null;
 }
 
-module.exports = { documentLifecycle, deletedDocument, awaitedPage, standingPage, documentEvents, reviewPagePath, reviewPage, boundDecision, decisionDiscussionHidden, decisionFrozen, documentArchived, deletedThread };
+module.exports = { documentLifecycle, deletedDocument, awaitedPage, standingPage, documentEvents, reviewPagePath, reviewPage, fateUnread, taskWithPage, boundDecision, decisionDiscussionHidden, decisionFrozen, documentArchived, deletedThread };

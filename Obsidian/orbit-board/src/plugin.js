@@ -451,26 +451,12 @@ class OrbitBoardPlugin extends Plugin {
   }
 
   lifecycleTasks(list) {
-    let refs = null;
-    try { refs = this.app.plugins?.plugins?.["orbit-identity"]?.api?.references || null; } catch {}
-    if (refs?.version !== 1 || typeof refs.recordState !== "function" || !Array.isArray(list)) return list;
-    const memo = this.lifecycleTaskMemo;
-    const serial = this.serials.lifecycle;
-    if (memo && memo.list === list && memo.serial === serial && memo.references === refs) return memo.value;
-    let changed = false;
-    const out = [];
-    for (const task of list) {
-      let fact = null;
-      try { fact = refs.recordState("task", task.id); } catch {}
-      if (fact?.state === "deleted") { changed = true; continue; }
-      if (fact?.state === "archived") {
-        changed = true;
-        const lifecycle = Object.freeze({ state: "archived", at: typeof fact.at === "string" ? fact.at : "", by: typeof fact.actor === "string" ? fact.actor : "" });
-        out.push({ ...task, values: { ...task.values, archived: true }, lifecycle });
-      } else out.push(task);
-    }
-    const value = changed ? out : list;
-    this.lifecycleTaskMemo = { list, serial, references: refs, value };
+    if (!Array.isArray(list)) return list;
+    const { taskWithPage } = require("../../orbit-core/collab/notification-links");
+    const memo = this.lifecycleTaskMemo, serial = this.serials.lifecycle, provider = this.provider();
+    if (memo && memo.list === list && memo.serial === serial && memo.provider === provider) return memo.value;
+    const shown = list.map(task => taskWithPage(this.app, task)), value = shown.some((task, i) => task !== list[i]) ? shown.filter(Boolean) : list;
+    this.lifecycleTaskMemo = { list, serial, provider, value };
     return value;
   }
 
