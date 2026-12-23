@@ -319,6 +319,9 @@ class ChangeLog {
   }
 }
 
+const UNREAD = "The saved statistics cannot be read right now, so nothing is written over them. Restart Obsidian to try again.";
+const LATER = "These statistics were written by a later version of Orbit in Obsidian Personal; this version leaves them as they are.";
+
 class ChangeStats {
   constructor(log) {
     Object.assign(this, { log, file: paths.join(log.folder, "stats", "days.json"), days: new Map(), q: [], idle: [], ls: new Set(), cur: -1, ii: 0,
@@ -331,8 +334,9 @@ class ChangeStats {
     return (this.starting ||= (async () => {
       await this.log.ready;
       if (this.disposed || !this.log.started || this.log.failure) return;
-      const parsed = await readJson(this.file);
+      const parsed = await readDeviceJson(this.file).catch(() => { this.sealed = UNREAD; return null; });
       if (this.disposed || !this.log.started || this.log.failure) return;
+      if (parsed?.version > 2) this.sealed = LATER;
       if (parsed?.version === 2 && isPlain(parsed.days)) {
         for (const [k, v] of Object.entries(parsed.days)) {
           if (DAY_KEY.test(k) && isPlain(v)) {
@@ -340,12 +344,10 @@ class ChangeStats {
           }
         }
       }
-      for (let i = 0; i < this.log.loaded; i++) {
-        const e = this.log.entries[i];
-        this.days.has(dayKey(e.at)) || this.count(e, true);
-      }
+      const past = this.log.entries.slice(0, this.log.loaded), counted = past.findIndex(e => e.id === parsed?.last) + 1, known = new Set(this.days.keys());
+      for (const e of past.slice(counted)) if (counted || !known.has(dayKey(e.at))) this.count(e, true);
       this.cur = this.log.loaded;
-      this.off = this.log.listen(() => !this.disposed && this.catchUp());
+      this.off = this.log.listen(() => { if (!this.disposed) this.log.closing ? void this.finish() : this.catchUp(); });
       this.idle = [...this.log.files.keys()].filter(p => this.counted(p));
       this.catchUp();
     })());
@@ -354,6 +356,7 @@ class ChangeStats {
   catchUp() {
     if (this.cur < 0 || this.disposed) return;
     while (this.cur < this.log.entries.length) this.count(this.log.entries[this.cur++]);
+    if (this.sealed) this.q = [];
     if (!this.running) this.running = this.drain().catch(() => {}).finally(() => { this.running = null; this.bump(); });
   }
 
@@ -431,11 +434,14 @@ class ChangeStats {
   writeDays() {
     if (!this.dirty) return this.wt;
     this.dirty = false;
-    const cut = addDays(dayKey(Date.now()), -400), days = Object.fromEntries([...this.days].filter(([k]) => k >= cut).sort());
-    return (this.wt = this.wt.then(() => writeDeviceFile(this.file, JSON.stringify({ version: 2, days }))).catch(() => {}));
+    if (this.sealed) return this.wt;
+    const today = dayKey(this.log.clock()), before = [...this.days.keys()].sort().findLast(k => k < today), away = before ? addDays(before, 31) : today;
+    const cut = addDays(away < today ? away : today, -400), days = Object.fromEntries([...this.days].filter(([k]) => k >= cut).sort());
+    const text = JSON.stringify({ version: 2, last: this.log.entries[this.cur - 1]?.id, days });
+    return (this.wt = this.wt.then(() => writeDeviceFile(this.file, text)).catch(() => { this.dirty = true; }));
   }
   readView({ from, to } = {}) {
-    const last = DAY_KEY.test(to || "") ? to : dayKey(Date.now()), first = DAY_KEY.test(from || "") ? from : addDays(last, -400);
+    const last = DAY_KEY.test(to || "") ? to : dayKey(this.log.clock()), first = DAY_KEY.test(from || "") ? from : addDays(last, -400);
     return [...this.days.keys()].filter(k => k >= first && k <= last).sort().map(k => this.days.get(k));
     }
   totals() { let notes = 0, words = 0;
@@ -446,9 +452,9 @@ class ChangeStats {
     notes, words };
     }
   coverage() {
-    const a = this.log.entries.length ? dayKey(this.log.entries[0].at) : dayKey(Date.now()), b = [...this.days.keys()].sort()[0] || a, from = b < a ? b : a;
+    const a = this.log.entries.length ? dayKey(this.log.entries[0].at) : dayKey(this.log.clock()), b = [...this.days.keys()].sort()[0] || a, from = b < a ? b : a;
     return {
-      from, wordsFrom: from, ready: Boolean(this.done), note: "" };
+      from, wordsFrom: from, ready: Boolean(this.done), note: this.sealed ? t(this.sealed) : "" };
       }
   onChange(fn) { this.ls.add(fn); return () => this.ls.delete(fn); }
   async settle() {
@@ -463,7 +469,7 @@ class ChangeStats {
     if (this.disposed) return this.wt;
     if (this.cur >= 0) { if (this.log.started && !this.log.disposed) void this.log.flush(); this.catchUp(); }
     if (end) { this.disposed = true; clearTimeout(this.tm); this.off?.(); this.ls.clear(); this.q = []; }
-    return this.writeDays();
+    return end ? this.writeDays() : Promise.resolve(this.running).then(() => Promise.all([this.writeDays(), this.log.dirty ? this.log.writeDisk(true) : null]));
   }
   dispose() { return this.finish(true); }
 }
@@ -481,7 +487,7 @@ function open(plugin) {
 
 function openStats(plugin, log) {
   const s = new ChangeStats(log);
-  plugin.registerEvent(plugin.app.workspace.on("quit", () => void s.finish()));
+  plugin.register(onQuit(plugin.app, () => s.finish()));
   plugin.register(() => void s.dispose());
   return (void s.start(), s);
 }

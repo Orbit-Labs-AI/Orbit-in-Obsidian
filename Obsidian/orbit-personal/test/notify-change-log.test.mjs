@@ -7,7 +7,7 @@ import { requireWithObsidian } from "./helpers/obsidian.mjs";
 import { eventVault, hostPlugin, temporaryFolders } from "./helpers/notify-vault.mjs";
 
 const require = requireWithObsidian(import.meta.url);
-const { ChangeLog, ChangeStats, LOCAL, OUTSIDE } = require("../plugins/orbit-notify/src/change-log.js");
+const { ChangeLog, ChangeStats, openStats, LOCAL, OUTSIDE } = require("../plugins/orbit-notify/src/change-log.js");
 const { pageRows } = require("../plugins/orbit-notify/src/activity-rows.js");
 
 const temporary = temporaryFolders(after);
@@ -169,3 +169,84 @@ async function startedStats(run) {
   return stats;
 }
 const daysFile = folder => path.join(folder, "stats", "days.json");
+
+describe("The daily statistics", () => {
+  it("count every entry of a day that has no record yet, not only the first", async () => {
+    const root = temporary(), folder = path.join(root, "log");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(path.join(folder, "log.jsonl"), [1, 2, 3].map(n => `${JSON.stringify({ id: `e${n}`, at: NOON - DAY + n * 60000, source: LOCAL, changes: [["M", `${n}.md`]] })}\n`).join(""));
+    const run = await startedLog({}, { root, folder }), stats = await startedStats(run);
+    assert.equal(stats.days.get(dayOf(NOON - DAY)).local.changes, 3);
+    await stats.dispose(); await run.log.dispose();
+  });
+
+  it("count the entries after the last one that was counted when Obsidian ended without writing them", async () => {
+    const run = await startedLog({ "Draft.md": "one" }), stats = await startedStats(run);
+    run.log.push(LOCAL, ["T", "t1", "completed"]);
+    await stats.settle();
+    await stats.dispose(); await run.log.dispose();
+    appendFileSync(path.join(run.folder, "log.jsonl"), `${JSON.stringify({ id: "unseen", at: NOON + 5000, source: LOCAL, changes: [["T", "t2", "completed"]] })}\n`);
+    const again = await startedLog({}, { folder: run.folder }), next = await startedStats(again);
+    assert.equal(next.days.get(dayOf(NOON)).tasks.completed, 2);
+    await next.dispose(); await again.log.dispose();
+  });
+
+  it("are set aside when their file is damaged, and never written over by an earlier version or after a failed read", async () => {
+    const root = temporary(), folder = path.join(root, "log");
+    mkdirSync(path.join(folder, "stats"), { recursive: true });
+    writeFileSync(daysFile(folder), '{"version":2,"days":{"2026-12-0');
+    const run = await startedLog({}, { root, folder }), stats = await startedStats(run);
+    await stats.dispose();
+    const aside = readdirSync(path.join(folder, "stats")).filter(name => name.includes("unreadable"));
+    assert.equal(aside.length, 1);
+    assert.equal(readFileSync(path.join(folder, "stats", aside[0]), "utf8"), '{"version":2,"days":{"2026-12-0');
+
+    const later = JSON.stringify({ version: 3, days: { "2026-12-09": { kept: true } } });
+    writeFileSync(daysFile(folder), later);
+    const newer = await startedStats(run);
+    run.log.push(LOCAL, ["A", "New.md"]);
+    await newer.settle();
+    assert.match(newer.coverage().note, /later version/);
+    await newer.dispose(); await run.log.dispose();
+    assert.equal(readFileSync(daysFile(folder), "utf8"), later);
+
+    const locked = temporary(), lockedFolder = path.join(locked, "log");
+    mkdirSync(daysFile(lockedFolder), { recursive: true });
+    const blocked = await startedLog({}, { root: locked, folder: lockedFolder }), unread = await startedStats(blocked);
+    blocked.log.push(LOCAL, ["A", "New.md"]);
+    await unread.settle();
+    assert.match(unread.coverage().note, /cannot be read/);
+    await unread.dispose(); await blocked.log.dispose();
+    assert.deepEqual(readdirSync(path.join(lockedFolder, "stats")), ["days.json"]);
+  });
+
+  it("keep the days of a year when the clock runs years ahead, and try again after a failed write", async () => {
+    const run = await startedLog({ "Draft.md": "one two" }), stats = await startedStats(run);
+    run.log.push(LOCAL, ["M", "Draft.md"]);
+    await stats.settle();
+    run.pass(3 * 365 * DAY);
+    run.log.push(LOCAL, ["M", "Draft.md"]);
+    await stats.settle();
+    assert.deepEqual(Object.keys(JSON.parse(readFileSync(daysFile(run.folder), "utf8")).days), [dayOf(NOON), dayOf(run.time.now)]);
+    const real = stats.file;
+    stats.file = path.join(real, "blocked.json");
+    run.log.push(LOCAL, ["T", "t1", "completed"]);
+    await stats.settle();
+    stats.file = real;
+    await stats.settle();
+    assert.equal(JSON.parse(readFileSync(real, "utf8")).days[dayOf(run.time.now)].tasks.completed, 1);
+    await stats.dispose(); await run.log.dispose();
+  });
+
+  it("are written when Obsidian quits, with the words of the open batch, and the quit waits for them", async () => {
+    const run = await startedLog({ "Draft.md": "one" });
+    const plugin = hostPlugin(run.app), stats = openStats(plugin, run.log), waiting = [];
+    await stats.settle();
+    run.app.workspace.trigger("editor-change", {}, { file: { path: "Draft.md" } });
+    run.write("Draft.md", "one two three");
+    run.app.workspace.trigger("quit", { addPromise: work => waiting.push(work) });
+    await Promise.all(waiting);
+    assert.deepEqual(JSON.parse(readFileSync(daysFile(run.folder), "utf8")).days[dayOf(NOON)].pages["Draft.md"], [2, 0, 0, 0, 4]);
+    await stats.dispose(); await run.log.dispose();
+  });
+});
