@@ -39,11 +39,20 @@ class PageStays {
     this.all.push(stay);
     return stay;
   }
-  leave(path, by, blob = "") {
+  leave(path, by, blob = "", brings = new Set()) {
     let stays = this.at(path).filter(stay => stay.came !== by && knows(by, stay.came) && !stay.left.some(exit => knows(by, exit.by)));
     if (!stays.length) stays = [this.keep(path, by, false)];
     this.left++;
-    return stays.map(stay => { const exit = { by, to: null, blob, pasted: false }; stay.left.push(exit); return { stay, exit }; });
+    const ways = stays.map(stay => { const exit = { by, to: null, blob, pasted: false }; stay.left.push(exit); return { stay, exit }; });
+    for (const noted of by.sha ? this.at(path).filter(stay => !stay.came.sha && isHere(stay)) : []) {
+      const way = ways.find(({ stay }) => this.isBackFrom(stay, noted, by, brings));
+      if (way) noted.left.push(way.exit);
+    }
+    return ways;
+  }
+  isBackFrom(page, noted, commit, brings) {
+    const isRead = ({ path, came }) => brings.has(nfc(path)) && (!came.login || !commit.login || came.login === commit.login);
+    return noted.prev.some(before => before === page || (!before.came.sha && !isRead(before) && this.isBackFrom(page, before, commit, brings)));
   }
   enter(path, by, from = [], pasted = false) {
     const noted = by.sha ? this.at(path).filter(stay => !stay.came.sha && this.records(by, stay)) : [], isSame = stay => this.originsOf(stay).some(page => from.some(before => before.stay === page));
@@ -60,12 +69,12 @@ class PageStays {
   }
   originsOf(noted) { return noted.prev.flatMap(before => (before.came.sha ? [before] : this.originsOf(before))); }
   records(commit, noted) {
-    const pages = this.originsOf(noted), isOver = noted.left.some(({ to }) => to?.came.sha);
-    return !isOver && (!pages.length || pages.some(page => page.left.some(exit => exit.by.sha && knows(commit, exit.by))));
+    const pages = this.originsOf(noted), isOver = stay => stay.left.some(({ by, to }) => by.sha || (to && (to.came.sha || isOver(to))));
+    return !isOver(noted) && (!pages.length || pages.some(page => page.left.some(exit => exit.by.sha && knows(commit, exit.by))));
   }
   putBack(blob, by, path) {
     const isBack = (stay, cut) => stay.left.some(exit => exit.by === cut && exit.to && knows(by, exit.to.came));
-    return this.at(path).flatMap(stay => once(stay.left.filter(exit => exit.blob === blob && knows(by, exit.by) && !isBack(stay, exit.by)), exit => exit.by).map(exit => ({ stay, exit })));
+    return this.at(path).filter(stay => stay.came.sha).flatMap(stay => once(stay.left.filter(exit => exit.blob === blob && knows(by, exit.by) && !isBack(stay, exit.by)), exit => exit.by).map(exit => ({ stay, exit })));
   }
   cutOf(blob, by, here = []) {
     if (here.length) return here.length === 1 ? here[0] : [];
@@ -81,10 +90,10 @@ class PageStays {
       const node = nodeOf(sha), by = { sha, login: login || null, email, at, node };
       this.head = node;
       for (const id of changes.map(eventIn)) if (id && !this.brought.has(id)) this.brought.set(id, by);
-      const renamed = [], removed = new Map(), added = new Map();
-      for (const change of changes.filter(isOfPages)) {
-        if (change.status === "R") renamed.push([change.path, this.leave(change.oldPath, by)]);
-        else if (change.status === "D") push(removed, change.oldBlob, this.leave(change.oldPath, by, change.oldBlob));
+      const renamed = [], removed = new Map(), added = new Map(), ofPages = changes.filter(isOfPages), brings = new Set(ofPages.filter(({ status }) => status !== "D").map(({ path }) => nfc(path)));
+      for (const change of ofPages) {
+        if (change.status === "R") renamed.push([change.path, this.leave(change.oldPath, by, "", brings)]);
+        else if (change.status === "D") push(removed, change.oldBlob, this.leave(change.oldPath, by, change.oldBlob, brings));
         else if (change.status === "A") push(added, change.newBlob, change.path);
       }
       for (const [path, from] of renamed) this.enter(path, by, from);
@@ -207,7 +216,7 @@ class PageStays {
     const [taken] = [...stays].filter(stay => nfc(stay.path) === nfc(removed.path)).sort(byArrival);
     return [...stays].some(stay => isHere(stay) && stay !== taken);
   }
-  departures(path) { return this.at(path).flatMap(stay => stay.left).sort(byStep); }
+  departures(path) { return [...new Set(this.at(path).flatMap(stay => stay.left))].sort(byStep); }
   way(path) {
     const steps = [], stays = [...this.at(path)].sort((a, b) => isHere(a) - isHere(b) || byArrival(a, b)), latest = (a, b) => Boolean(a.by.sha) - Boolean(b.by.sha) || byStep(a, b) || byArrival(a.before, b.before);
     let stay = stays.at(-1);
