@@ -8,6 +8,12 @@ const isCard = view => typeof view.getViewData !== "function";
 const textOf = view => plain(isCard(view) ? view.data : view.getViewData());
 const isUnsaved = view => textOf(view) !== plain(view.lastSavedData);
 
+function moved(view, from, to, text) {
+  if (text === from) return to;
+  const joined = joinNote(view.file.path, from, to, text);
+  return joined.conflicts.length ? to : joined.text;
+}
+
 class PaneTalk {
   constructor() { Object.assign(this, { known: new WeakMap(), short: new WeakMap(), fresh: new WeakMap(), count: 0, speaker: null }); }
 
@@ -21,6 +27,11 @@ class PaneTalk {
   }
   note(view, { told, heard, from = [] }, base = view.lastSavedData) { this.known.set(view, { told, heard, from, base }); }
   settle(view, text) { this.note(view, { told: text, heard: text }); }
+  savedAs(view, text) {
+    const known = this.known.get(view);
+    if (known?.base === view.lastSavedData) known.base = text;
+    view.lastSavedData = text;
+  }
 
   opened(view, others) {
     this.settle(view, textOf(view));
@@ -62,8 +73,10 @@ class PaneTalk {
   }
 
   show(view, text, base, meeting) {
+    const { told, heard } = this.knownOf(view), isTakenBack = this.freshOf(view) === meeting.at;
     if (!showText(view, text)) { this.short.set(view, meeting); return false; }
-    this.note(view, { told: textOf(view), heard: text }, base);
+    this.note(view, isTakenBack ? { told: moved(view, meeting.text, text, told), heard: moved(view, meeting.text, text, heard) } : { told: textOf(view), heard: text }, base);
+    if (!isTakenBack) meeting.text = text;
     if (this.short.get(view) === meeting) this.short.delete(view);
     this.level(view, meeting);
     return true;
@@ -72,15 +85,16 @@ class PaneTalk {
   level(view, meeting) { this.fresh.set(view, (meeting.at ||= ++this.count)); }
 
   filed(state, meeting) {
-    const { view, text, mark } = state;
-    if (this.known.get(view) === mark) this.settle(view, text);
+    const { view, text, heard, mark } = state, now = this.known.get(view);
+    if (now === mark) this.settle(view, text);
+    else if (this.freshOf(view) !== meeting.at) now.heard = moved(view, heard, text, now.heard);
     this.known.get(view).base = view.lastSavedData;
     if (this.short.get(view) === meeting) this.short.delete(view);
   }
 
-  failed({ view, known, mark }, meeting) {
+  failed({ view, text, told, known, mark }, meeting) {
     const now = this.known.get(view);
-    if (!meeting.at) { if (now === mark) this.known.set(view, known); }
+    if (!meeting.at) { if (now === mark) this.known.set(view, known); else now.told = moved(view, text, told, now.told); }
     else if (this.freshOf(view) === meeting.at) now.from = [null];
     else this.short.set(view, true);
   }
