@@ -1,6 +1,6 @@
 "use strict";
 const { CommentsCorePlugin } = require("../../../../orbit-core/comments/plugin-core");
-const { discussionTopics } = require("../../../../orbit-core/comments/comment-topics");
+const { discussionTopics, recentDeletion } = require("../../../../orbit-core/comments/comment-topics");
 const { digest } = require("../../../../orbit-core/markdown/markdown");
 const { captureAnchor, validateAnchor, normalized, commentPath } = require("../../../../orbit-core/collab/comment-anchor");
 const { captureOrigin, captureRange, legacyEnd } = require("../../../../orbit-core/collab/comment-origin");
@@ -191,7 +191,7 @@ class CommentInterface {
     const root = kind === "document" ? this.rootFor(id) : null;
     if (!root) throw new Error("The comment topic is unavailable or conflicted.");
     const doc = this.documents.get(this.service.pathOf(root));
-    return { expectedTopicHeads: [...root.heads], ...(doc ? { expectedSourceHash: doc.documentHash } : {}) };
+    return { expectedTopicHeads: headsBesidesMoves(root), ...(doc ? { expectedSourceHash: doc.documentHash } : {}) };
   }
   canWrite(kind, id) { return kind === "document" && this.healthy() && Boolean(this.rootFor(id)); }
   canChangeRange(id) { return this.healthy() && Boolean(this.rootFor(id)); }
@@ -211,41 +211,39 @@ class CommentInterface {
     if (this.captures.size > 32) this.captures.delete(this.captures.keys().next().value);
     return anchor;
   }
-  async originFor(root) {
-    const p = this.service.pathOf(root), raw = await this.service.rawOf(p);
-    if (typeof raw !== "string") return null;
-    if (root.values.anchor.kind === "document") return captureOrigin(raw, { state: "document" });
-    const { location } = await this.service.resolveLocation(root, p, raw);
-    return location.status === "attached" && location.to > location.from ? captureOrigin(raw, { state: "range", from: location.from, to: location.to })
-      : captureOrigin(raw, { state: "detached", line: Number.isInteger(location.lastLine) ? location.lastLine : 0 });
-  }
-  async add({ topicKind, topicId = "", text, parentId = "", anchor = null, expectedSourceHash, expectedTopicHeads } = {}) {
-    if (topicKind !== "document") throw new Error("Unknown comment topic.");
-    if (!this.healthy()) throw new Error("Comments are not available yet.");
-    if (typeof text !== "string" || !text.trim()) throw new Error("Write the comment's text.");
-    const id = newId();
-    if (!topicId) {
-      if (parentId) throw new Error("A new document thread cannot have a parent.");
-      validateAnchor(anchor);
-      const file = commentable(anchor.path) ? this.service.page(anchor.path) : null;
-      if (!file) throw new Error("Save and reindex the document before capturing a comment.");
-      const raw = await this.app.vault.read(file);
-      if (expectedSourceHash && digest(raw) !== expectedSourceHash) throw new Error("Source revision changed. Refresh before commenting.");
-      const key = captureKey(anchor), kept = this.captures.get(key);
-      const origin = kept?.origin || captureOrigin(raw, anchor.kind === "range" ? { state: "range", from: anchor.from, to: anchor.to } : { state: "document" });
-      await this.store.append(id, { documentId: id, text, resolved: false, deleted: false, anchor, origin, authors: [PERSON], ...(kept?.range ? { range: kept.range } : {}) });
-      this.captures.delete(key);
-    } else {
-      const root = this.rootFor(topicId);
-      if (!root || !sameHeads(root.heads, expectedTopicHeads || [])) throw new Error("Document thread changed. Review it before replying.");
-      const parent = parentId ? this.store.get(parentId) : root;
-      if (!parent || parent.values.documentId !== topicId) throw new Error("Reply target changed. Review before replying.");
-      const origin = await this.originFor(root);
-      if (!origin) throw coded("The thread's note is gone; a reply needs the note.", "CONFLICT");
-      await this.store.append(id, { documentId: topicId, parentId: parent.id, text, deleted: false, origin, authors: [PERSON] });
-    }
+  async add({ id = newId(), topicKind, topicId = "", text, parentId = "", anchor = null, expectedSourceHash, expectedTopicHeads, expectedParentHeads } = {}) {
+    if (topicKind !== "document") throw coded("Unknown comment topic.", "INVALID_ARGUMENT");
+    if (!this.healthy()) throw coded("Comments are not available yet.", "NOT_READY");
+    if (typeof text !== "string" || !text.trim()) throw coded("Write the comment's text.", "INVALID_ARGUMENT");
+    if (!this.store.get(id)) await (topicId ? this.addReply({ id, topicId, parentId, text, expectedTopicHeads, expectedParentHeads })
+      : this.addThread({ id, parentId, text, anchor, expectedSourceHash }));
     this.schedule(0);
     return { id, heads: [...(this.store.get(id)?.heads || [])] };
+  }
+  async addThread({ id, parentId, text, anchor, expectedSourceHash }) {
+    if (parentId) throw coded("A new document thread cannot have a parent.", "INVALID_ARGUMENT");
+    validateAnchor(anchor);
+    const file = commentable(anchor.path) ? this.service.page(anchor.path) : null;
+    if (!file) throw coded("Save and reindex the document before capturing a comment.", "NOT_FOUND");
+    const raw = await this.app.vault.read(file);
+    if (expectedSourceHash && digest(raw) !== expectedSourceHash) throw coded("Source revision changed. Refresh before commenting.", "CONFLICT");
+    const key = captureKey(anchor), kept = this.captures.get(key);
+    const origin = kept?.origin || captureOrigin(raw, anchor.kind === "range" ? { state: "range", from: anchor.from, to: anchor.to } : { state: "document" });
+    await this.store.create(id, { documentId: id, text, resolved: false, deleted: false, anchor, origin, authors: [PERSON], ...(kept?.range ? { range: kept.range } : {}) });
+    this.captures.delete(key);
+    await this.service.keepWithNote(file, anchor.path);
+  }
+  async addReply({ id, topicId, parentId, text, expectedTopicHeads, expectedParentHeads }) {
+    const root = this.rootFor(topicId), parent = parentId ? this.store.get(parentId) : root;
+    if (!root || !unchangedSince(root, expectedTopicHeads)) throw coded("Document thread changed. Review it before replying.", "CONFLICT");
+    if (root.values.resolved) throw coded("Reopen the resolved thread before replying.", "CONFLICT");
+    if (!parent || parent.values.documentId !== topicId || (expectedParentHeads && !unchangedSince(parent, expectedParentHeads))) {
+      throw coded("Reply target changed. Review before replying.", "CONFLICT");
+    }
+    const path = this.service.pathOf(root), raw = await this.service.rawOf(path);
+    if (raw === null) throw coded("The thread's note is gone; a reply needs the note.", "CONFLICT");
+    const origin = await this.service.replyOrigin(root, path, raw);
+    await this.store.create(id, { documentId: topicId, parentId: parent.id, text, deleted: false, origin, authors: [PERSON] });
   }
   async write(id, patch, expectedHeads) {
     const record = this.store?.get(id);
@@ -278,6 +276,13 @@ class CommentInterface {
   }
   changeRange(id, anchor, options = {}) { return this.reattach(id, anchor, options); }
   remove(id, options = {}) { return this.write(id, { deleted: true }, options?.expectedHeads); }
+  pendingUndo(ids, now = Date.now()) {
+    const found = (ids || []).map(id => ({ id, ...recentDeletion(this.store?.get(id), null, PERSON, now) })).filter(f => f.until);
+    if (found.length) this.endUndoAt(Math.min(...found.map(f => f.until)));
+    return found.sort((a, b) => b.until - a.until)[0] || null;
+  }
+  endUndoAt(until) { this.undoTimer ??= setTimeout(() => { this.undoTimer = null; this.bump(); }, Math.max(0, until - Date.now()) + 80); }
+  undo(id) { return this.write(id, { deleted: false }, this.store?.get(id)?.heads); }
   attribution(record) {
     const v = record?.values;
     return Array.isArray(v?.authors) && v.authors.length && v.agent ? {

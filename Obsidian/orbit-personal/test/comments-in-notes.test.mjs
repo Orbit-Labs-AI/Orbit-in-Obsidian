@@ -63,6 +63,47 @@ describe("comments of Orbit in Obsidian Personal beside an open note", () => {
     assert.equal(side.status.textContent, "Comments are not available for this note.");
   });
 
+  it("a comment and a reply that are being written while the note is renamed are sent to the note under its new name", async t => {
+    const { host, app, clock, wait, service, comments, file, sidebar } = await scene(t);
+    await wait(comments.captureActive(false));
+    await clock.advance(300);
+    const comment = host.editors.at(-1);
+    comment.type("On the whole note");
+    await wait(app.vault.rename(file, "Notes/Renamed.md"));
+    await clock.advance(200);
+    comment.submit();
+    await clock.advance(1500);
+    const [root] = service.roots();
+    assert.deepEqual([root?.values.text, root?.values.anchor.path], ["On the whole note", "Notes/Renamed.md"]);
+    const side = await sidebar();
+    side.setPath("Notes/Renamed.md");
+    await clock.advance(300);
+    side.cards.get(root.id).discussion.compose();
+    await clock.advance(100);
+    const reply = host.editors.at(-1);
+    reply.type("And an answer");
+    await wait(app.vault.rename(file, "Notes/Again.md"));
+    await clock.advance(1000);
+    reply.submit();
+    await clock.advance(1000);
+    assert.deepEqual(texts(service), ["And an answer", "On the whole note"]);
+    assert.equal(service.pathOf(service.roots()[0]), "Notes/Again.md");
+  });
+
+  it("the margin offers Undo for a deleted comment for eight seconds and takes the card away by itself", async t => {
+    const { ui, clock, wait, service, post, margin } = await scene(t);
+    const [kept, gone] = [await post("First paragraph"), await post("Second paragraph")];
+    for (const { id } of [kept, gone]) await wait(ui.remove(id, { expectedHeads: service.store.get(id).heads }));
+    await clock.advance(300);
+    const undo = id => margin().cards.get(id)?.el.querySelector(".orbit-discussion-undo");
+    undo(kept.id).click();
+    await clock.advance(500);
+    assert.equal(service.store.get(kept.id).values.deleted, false);
+    assert.ok(undo(gone.id), "the offer stands before the eight seconds are over");
+    await clock.advance(9000);
+    assert.deepEqual([...margin().cards.keys()], [kept.id]);
+  });
+
   it("a comment moves to the passage that another device chose for it although a note is saved in the same moment", async t => {
     const { app, ui, clock, wait, service, post, host } = await scene(t, { files: { "Other.md": "# Other\n\nAnother sentence to comment on.\n" } });
     const { id } = await post("First paragraph"), other = app.vault.getFileByPath("Other.md"), { captureAnchor } = host.source("orbit-core/collab/comment-anchor.js");

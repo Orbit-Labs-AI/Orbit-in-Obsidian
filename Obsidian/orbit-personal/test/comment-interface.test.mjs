@@ -76,7 +76,7 @@ describe("the comment interface of Orbit in Obsidian Personal (the core's commen
     const { id } = await ui.add({ topicKind: "document", anchor, text: "About the code.", expectedTopicHeads: [] });
     assert.equal(store.get(id).values.range.mode, "structure");
     const root = store.get(id);
-    assert.equal(await failure(ui.add({ topicKind: "document", topicId: id, text: "Late.", expectedTopicHeads: ["0".repeat(36)] })), "Document thread changed. Review it before replying.");
+    assert.equal(await failure(ui.add({ topicKind: "document", topicId: id, text: "Late.", expectedTopicHeads: ["0".repeat(36)] })), "CONFLICT");
     const reply = await ui.add({ topicKind: "document", topicId: id, parentId: id, text: "Agreed.", expectedTopicHeads: root.heads });
     assert.deepEqual(store.get(reply.id).values.authors, ["me"]);
     assert.equal(store.get(reply.id).values.parentId, id);
@@ -87,9 +87,51 @@ describe("the comment interface of Orbit in Obsidian Personal (the core's commen
     await ui.resolve(id, true, { expectedHeads: store.get(id).heads });
     assert.equal(store.get(id).values.resolved, true);
     assert.equal(await failure(ui.resolve(reply.id, true, { expectedHeads: store.get(reply.id).heads })), "Resolve a root comment with explicit expectedHeads.");
+    assert.equal(await failure(ui.add({ topicKind: "document", topicId: id, parentId: id, text: "Too late.", expectedTopicHeads: store.get(id).heads })), "CONFLICT", "a resolved thread takes no reply until it is open again");
     await ui.remove(reply.id, { expectedHeads: store.get(reply.id).heads });
     assert.equal(store.get(reply.id).values.deleted, true);
     assert.deepEqual(store.get(reply.id).values.authors, ["me"]);
+  });
+
+  it("writes a comment or a reply that is sent again under its ID only once, also after a restart", async () => {
+    const { plugin, ui, store } = await setup();
+    const id = "11111111-1111-4111-8111-111111111111", replyId = "22222222-2222-4222-8222-222222222222";
+    const anchor = await ui.capture({ path: NOTE, expectedHash: digest(TEXT), ...offsets("First paragraph about the budget.") });
+    const comment = { id, topicKind: "document", anchor, text: "Final?", expectedTopicHeads: [] };
+    assert.deepEqual((await Promise.all([ui.add(comment), ui.add(comment)])).map(item => item.id), [id, id]);
+    const reply = { id: replyId, topicKind: "document", topicId: id, parentId: id, text: "Yes.", expectedTopicHeads: store.get(id).heads };
+    await ui.add(reply);
+    plugin.commentService = new CommentService(plugin);
+    await plugin.commentService.start();
+    const later = new CommentInterface(plugin);
+    assert.equal((await later.add(reply)).id, replyId);
+    assert.deepEqual(plugin.commentService.store.list().map(record => [record.id, record.history.length]).sort(), [[id, 1], [replyId, 1]]);
+    ui.dispose(); later.dispose();
+  });
+
+  it("refuses a reply to a comment that changed after the person began to answer it", async () => {
+    const { ui, store } = await setup();
+    const anchor = await ui.capture({ path: NOTE, expectedHash: digest(TEXT), from: 0, to: 0 });
+    const { id } = await ui.add({ topicKind: "document", anchor, text: "Question", expectedTopicHeads: [] });
+    const first = await ui.add({ topicKind: "document", topicId: id, parentId: id, text: "Tuesday?", expectedTopicHeads: store.get(id).heads });
+    await ui.edit(first.id, { text: "Wednesday?" }, { expectedHeads: first.heads });
+    const answer = expectedParentHeads => ui.add({ topicKind: "document", topicId: id, parentId: first.id, text: "Fine.", expectedTopicHeads: store.get(id).heads, expectedParentHeads });
+    assert.equal(await failure(answer(first.heads)), "CONFLICT");
+    assert.equal(await failure(answer(store.get(first.id).heads)), "resolved");
+    ui.dispose();
+  });
+
+  it("keeps a reply valid that was begun before its note was renamed, and refuses it after a real change of the thread", async () => {
+    const { app, plugin, ui, store } = await setup();
+    const thread = await plugin.commentService.request("comment.post", { path: NOTE, selector: { quote: "First paragraph about the budget." }, text: "Final?", agent: AGENT });
+    const { expectedTopicHeads } = ui.revision("document", thread.id), begun = [...expectedTopicHeads];
+    app.put("Plan.md", TEXT); await app.vault.delete(app.vault.getAbstractFileByPath(NOTE));
+    await plugin.commentService.moved({ path: "Plan.md" }, NOTE);
+    assert.deepEqual(ui.revision("document", thread.id).expectedTopicHeads, begun, "a rename is no news for the person who writes");
+    assert.equal(await failure(ui.add({ topicKind: "document", topicId: thread.id, text: "Yes.", expectedTopicHeads: begun, expectedParentHeads: begun })), "resolved");
+    await ui.edit(thread.id, { text: "Is it final?" }, { expectedHeads: store.get(thread.id).heads });
+    assert.equal(await failure(ui.add({ topicKind: "document", topicId: thread.id, text: "Yes!", expectedTopicHeads: begun })), "CONFLICT");
+    ui.dispose();
   });
 
   it("says that a comment waits for its place while its note is newer than the place, so its mark stays meanwhile", async () => {
@@ -118,6 +160,23 @@ describe("the comment interface of Orbit in Obsidian Personal (the core's commen
     assert.ok(ui.location(held.id) === before, "the place is kept");
     assert.ok(ui.document(NOTE), "the note still takes comments");
     assert.equal(ui.location(other.id).line, 4);
+    ui.dispose();
+  });
+
+  it("offers to take back a deletion for eight seconds and ends the offer by itself", async t => {
+    const { plugin, ui, store } = await setup();
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.UTC(2026, 11, 3, 12) });
+    store.now = () => new Date();
+    const { id } = await plugin.commentService.request("comment.post", { path: NOTE, selector: { document: true }, text: "Oops", agent: AGENT });
+    assert.equal(ui.pendingUndo([id]), null);
+    await ui.remove(id, { expectedHeads: store.get(id).heads });
+    assert.equal(ui.pendingUndo([id]).id, id);
+    const { locationsVersion } = ui;
+    t.mock.timers.tick(8100);
+    assert.equal(ui.pendingUndo([id]), null);
+    assert.ok(ui.locationsVersion > locationsVersion, "the interface draws again when the offer ends");
+    await ui.undo(id);
+    assert.equal(store.get(id).values.deleted, false);
     ui.dispose();
   });
 
