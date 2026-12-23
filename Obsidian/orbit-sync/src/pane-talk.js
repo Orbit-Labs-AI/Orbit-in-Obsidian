@@ -42,14 +42,14 @@ class PaneTalk {
     if (others.some(isUnsaved)) this.short.set(view, true); else this.short.delete(view);
   }
 
-  speak(view, others, say) {
+  speak(view, cannotHear, say) {
     const before = this.speaker, { told, heard, from } = this.knownOf(view);
     this.speaker = { view, told, base: plain(view.lastSavedData) };
     try { return say(); }
     finally {
       this.speaker = before;
       this.note(view, { told: textOf(view), heard, from });
-      for (const other of others) if (other !== view && other.subpath) this.short.set(other, true);
+      for (const other of cannotHear) if (other !== view) this.short.set(other, true);
     }
   }
 

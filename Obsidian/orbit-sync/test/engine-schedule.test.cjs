@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const { SyncEngine, AFTER_PULL_CHECK_MS } = require("../src/engine");
-const { fakeClock, scratchRepos, engineFor } = require("./engine-helpers.cjs");
+const { fakeClock, scratchRepos, engineFor, settle } = require("./engine-helpers.cjs");
 
 const EVENT = "Collaboration/log/events/2026-11/7502138e-0000-4000-8000-000000000001.json";
 const DIAGNOSTICS = "Collaboration/log/diagnostics/2026-11/bob--3f2b8c1e.jsonl";
@@ -176,6 +176,74 @@ test("a pull is followed by a check five seconds later also while the person is 
     s.commitAs(s.maint, "maint's second change", { "notes/c.md": "c\n" });
     await bob.sync("timer");
     assert.equal(bob.state.next - clock.now(), 5000, "every pull is followed by one quick check");
+  } finally { bob.stop(); s.cleanup(); }
+});
+
+test("last words whose commit meets the quick check of a note two people work in leave with the next check, and no check is added", async () => {
+  const { clock, engine, started } = scheduled({ hooks: { hot: () => true } }), cycles = [];
+  engine.cycle = async reason => {
+    cycles.push([reason, clock.now() - started]);
+    if (reason !== "hot") engine.dirty = false;
+    await new Promise(done => clock.setTimeout(done, 500));
+    engine.state.state = "synced";
+    return engine.settings.fetchMs;
+  };
+  void engine.sync("timer");
+  await settle();
+  await clock.advance(700);
+  engine.touch(NOTE);
+  await clock.advance(6300);
+  assert.deepEqual(cycles, [["timer", 0], ["hot", 3500], ["change", 7000]]);
+  await clock.advance(10500);
+  assert.deepEqual(cycles.slice(3), [["hot", 10500], ["hot", 14000], ["hot", 17500]], "nothing waits any more: the quick checks go on at their pace");
+});
+
+test("a record of the store written during a quick check leaves 0.4 s after it, not with the next check", async () => {
+  const { clock, engine, started } = scheduled({ hooks: { hot: () => true } }), cycles = [];
+  engine.cycle = async reason => {
+    cycles.push([reason, clock.now() - started]);
+    if (reason !== "hot") { engine.dirty = false; engine.windowOpen = engine.windowRecordsOnly = false; }
+    await new Promise(done => clock.setTimeout(done, 1000));
+    engine.state.state = "synced";
+    return engine.settings.fetchMs;
+  };
+  engine.dirty = false;
+  void engine.sync("hot");
+  await settle();
+  await clock.advance(200);
+  engine.touch(EVENT);
+  await clock.advance(6200);
+  assert.deepEqual(cycles, [["hot", 0], ["change", 1400], ["hot", 5400]]);
+});
+
+test("a file that cannot go out yet is tried once with the next check; then the quick checks stay quick", async () => {
+  for (const probe of [false, true]) {
+    const { clock, engine } = scheduled({ hooks: { hot: () => true } }), cycles = [];
+    engine.cycle = async reason => {
+      cycles.push(reason);
+      engine.probeLive = probe;
+      await new Promise(done => clock.setTimeout(done, 1500));
+      engine.state.state = "synced";
+      return engine.settings.fetchMs;
+    };
+    void engine.sync("hot");
+    await settle();
+    engine.sync("change");
+    await clock.advance(30000);
+    assert.deepEqual([cycles.slice(0, 2), new Set(cycles.slice(2))], [["hot", "change"], new Set(["hot"])], `the probe answers: ${probe}`);
+  }
+});
+
+test("last words reach the team also when every quick check starts at the moment their commit is due", async () => {
+  const s = scratchRepos(), clock = fakeClock(Date.now()), bob = engineFor(s, s.bob, { clock, hooks: { active: () => true, hot: () => true } });
+  try {
+    await bob.start();
+    s.write(s.bob, NOTE, "a\nbob's last words\n");
+    bob.touch(NOTE);
+    const before = bob.stats.cycles;
+    for (let check = 0; check < 2; check++) { await clock.advance(3000); await bob.running; }
+    assert.equal(s.remoteText(NOTE), "a\nbob's last words\n");
+    assert.equal(bob.stats.cycles - before, 2);
   } finally { bob.stop(); s.cleanup(); }
 });
 

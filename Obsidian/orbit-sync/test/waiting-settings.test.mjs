@@ -68,6 +68,43 @@ test("a change of sync.json that waits for the key goes out together with the ma
   assert.deepEqual(maint.config.trustedMaintainers(), [...PEOPLE, "dave"]);
 });
 
+const recordsAt = ({ s: { git, remote } }) => git(remote, "ls-tree", "-r", "--name-only", "collab").split("\n").filter(p => p.includes("conflicts/")).map(p => JSON.parse(git(remote, "show", `collab:${p}`)))
+  .map(({ path: p, pointer, base, ours, theirs, oursLogin, theirsLogin }) => [p, pointer.join("/"), base, ours, theirs, oursLogin, theirsLogin].join(" ")).sort();
+
+test("a setting that a colleague changes again and again while the maintainer's own value waits goes out with one conflict record, from the value both started with to the ones that count now", async t => {
+  const { team, push, device } = signedTeam(t), maint = device("maint");
+  await maint.start();
+  lockKey(maint, true);
+  await change(maint, { width: 300, showHidden: "his" });
+  await maint.cycle();
+  for (const hers of [{ width: 101, showHidden: "hers" }, { width: 102, showHidden: "hers" }, { width: 103, showHidden: "hers", more: true }]) {
+    push("carol", { [SHARED]: json({ ...OWN, ...hers }) });
+    await maint.cycle();
+    if (hers.width === 102) await change(maint, { width: 400 });
+  }
+  lockKey(maint, false);
+  for (let round = 0; round < 2; round++) await maint.cycle();
+  assert.deepEqual(JSON.parse(team.remote(SHARED)), { ...OWN, width: 400, showHidden: "his", more: true });
+  assert.deepEqual(recordsAt(team), [`${SHARED} showHidden true "his" "hers" maint carol`, `${SHARED} width 200 400 103 maint carol`]);
+});
+
+for (const [what, last] of [["writes something else over it", { width: 5, foreign: true }], ["writes something else over it and then puts it back", { width: 100 }]]) {
+  test(`the conflict record of a waiting setting names the maintainer whose value counts, not somebody without the right who ${what}`, async t => {
+    const { team, push, device } = signedTeam(t), maint = device("maint");
+    await maint.start();
+    lockKey(maint, true);
+    await change(maint, { width: 300 });
+    await maint.cycle();
+    push("carol", { [SHARED]: json({ ...OWN, width: 100 }) });
+    for (const theirs of [{ width: 5, foreign: true }, last]) if (JSON.parse(team.remote(SHARED)).width !== theirs.width) push("bob", { [SHARED]: json({ ...OWN, ...theirs }) });
+    await maint.cycle();
+    lockKey(maint, false);
+    for (let round = 0; round < 2; round++) await maint.cycle();
+    assert.deepEqual(JSON.parse(team.remote(SHARED)), { ...OWN, width: 300 });
+    assert.deepEqual(recordsAt(team), [`${SHARED} width 200 300 100 maint carol`]);
+  });
+}
+
 test("changes that wait on two computers of one maintainer both go out, and nothing of a refused version that came in between", async t => {
   const { team, push, device } = signedTeam(t), first = device("maint");
   await first.start();

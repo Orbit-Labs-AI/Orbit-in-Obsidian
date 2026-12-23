@@ -4,7 +4,9 @@ import { serviceScene } from "./helpers-service.mjs";
 
 async function threadIn(t) {
   const scene = await serviceScene(t, { "a.md": "# Plan\n\nText.\n" }), { host, plugin, workspace, state } = scene;
-  host.box.source("orbit-core/runtime/i18n.js").configureI18n({ language: "zh-CN" });
+  const i18n = host.box.source("orbit-core/runtime/i18n.js");
+  i18n.registerCatalogs([() => host.box.source("orbit-core/locales/collab/identity.js")]);
+  i18n.configureI18n({ language: "zh-CN" });
   const expectedSourceHash = [...workspace.documents.values()].find(document => document.source.path === "a.md").source.documentHash;
   const anchor = await plugin.api.capture({ path: "a.md", expectedHash: expectedSourceHash, from: 0, to: 0 });
   const { id } = await plugin.api.add({ topicKind: "document", text: "First", anchor, expectedSourceHash });
@@ -16,8 +18,8 @@ async function threadIn(t) {
 
 test("a reply or Resolve from another plugin on a note whose properties cannot be read says which note to repair", async t => {
   const { workspace, reasons } = await threadIn(t);
-  workspace.quarantine.set("a.md", new Error("Duplicate key: title"));
-  const reason = "Orbit 无法索引 a.md，修复这篇笔记之前不会从这里修改它：Duplicate key: title";
+  workspace.quarantine.set("a.md", new Error("Map keys must be unique at line 3, column 1:\n\ntitle: Plan\n^\n"));
+  const reason = "Orbit 无法索引 a.md，修复这篇笔记之前不会从这里修改它：这篇笔记开头的属性无法读取。";
   assert.deepEqual(await reasons(), [reason, reason]);
 });
 

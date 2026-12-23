@@ -1391,7 +1391,7 @@ class ReminderView extends ItemView {
     if (state && facts.review?.incomplete) node(meta, "span", t(revState().HELD_VERDICT_TEXT), "orbit-notify-warning");
     const path = this.taskNotePath(row);
     if (path) this.pageTopic(meta, path, !p.allowed(path, api) || !fileOf(this.app, path), act("topic", visit((_c, e) => p.openTopic(actor, null, { kind: "page", path, line: 0 }, api, e))));
-    if (arch) { if (!row.acknowledged && !row.settled) btn(bar, "Restore", act("restore", () => p.restoreTodo(row.id, null, actor)), { variant: "quiet", action: "restore" }); }
+    if (arch) { if (!row.acknowledged && !row.settled) btn(bar, "Restore", act("restore", () => p.restoreTodo(row.id, row, actor)), { variant: "quiet", action: "restore" }); }
     else if (!row.held && (!facts.vote?.result?.incomplete || facts.voteRequested)) this.todoActions(bar, row, data, facts, error, menu);
     if (!arch && !ended) menu.push(archiveItem);
     if (!bar.childElementCount) bar.remove();

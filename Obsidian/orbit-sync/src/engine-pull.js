@@ -263,7 +263,7 @@ class PullPart {
   async noteDeletedByTeam(paths) {
     if (!paths.length) return;
     const { lower } = await this.trackedFiles(this.repo), conflict = { kind: "deleted", deletedBy: "theirs" }, list = paths.filter(p => !lower.has(pathKey(p)));
-    await this.recordEditorConflicts(list.map(p => ({ path: p, conflict, theirs: Buffer.alloc(0), theirsPath: p })), this.clock.now());
+    await this.recordEditorConflicts(list.map(p => ({ path: p, conflict, theirs: Buffer.alloc(0) })), this.clock.now());
   }
 }
 

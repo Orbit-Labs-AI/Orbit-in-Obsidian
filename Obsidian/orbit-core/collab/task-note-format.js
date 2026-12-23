@@ -357,6 +357,7 @@ function writtenText({ data, text }) {
   return derived.reverse().reduce((rest, part) => rest.slice(0, part.start) + rest.slice(part.end), block).replace(/\n{2,}/g, "\n").trim();
 }
 const sameTaskBlock = (a, b) => stableJson(a.data) === stableJson(b.data) && writtenText(a) === writtenText(b);
+const sameMaking = (a, b) => a.createdAt === b.createdAt && a.createdBy === b.createdBy;
 const APART = /[\s\p{P}\p{S}]/u;
 function retitled(shown, from, to) {
   if (shown === from) return to;
@@ -379,7 +380,7 @@ function insertBlocks(raw, blocks) {
 
 module.exports = {
   STATUSES, BEGIN, END, MEMBER_FILE, PARSED_PERSONAL_CACHE_MAX_CHARACTERS, isPersonalTaskPath, isLiveTaskPath, isRolledTaskPath,
-  staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, insertBlocks, sameTaskBlock, retitled,
+  staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, insertBlocks, sameTaskBlock, sameMaking, retitled,
   ARRAY_FIELDS, LABEL, META, linkedNotePath, maskCodeFences, contentRange, commentMarks, metaLine, metadataLine,
   LOGIN, ROLLED_NAME, eolOf, lineEndAfter, commentHash, commentRange, insertBlock,
 };

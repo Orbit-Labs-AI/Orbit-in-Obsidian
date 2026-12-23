@@ -184,8 +184,8 @@ class HeldFiles {
     if (own === false || !JOINED.has(policy.classify(p, this.configDir)?.kind) || !this.keepsInForce(p, own)) return undefined;
     const verdict = await this.judgeHead(p, this.config._newCtx());
     if (verdict.unverifiable) throw new Error(p);
-    const versions = verdict.passes ? await this.headBlobs([p]) : verdict.sha ? await this.blobsIn(verdict.sha, [p]) : null;
-    return versions?.get(p) || "";
+    const { sha, from = sha } = await this.config.authorship(p), versions = verdict.passes ? await this.headBlobs([p]) : verdict.sha ? await this.blobsIn(verdict.sha, [p]) : null;
+    return { blob: versions?.get(p) || "", commit: from || "HEAD" };
   }
   async ownText(p, { head, passes }) {
     const text = await fileText(this.adapter, p).catch(e => { if (passes) throw e; }), arriving = await Promise.resolve(this.plugin.engine?.arriving?.(p, head) ?? []).catch(() => null);

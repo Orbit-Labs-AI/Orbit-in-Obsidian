@@ -170,6 +170,50 @@ describe("an inbox row and the page it was written about, when another page take
     });
   }
 
+  for (const [seen, readsFirst] of [["was read", true], ["was not read yet", false]]) {
+    it(`a mention that ${seen} stays one row without another banner when an update brings the names of the pages while its author goes on, and the next page of the name asks anew`, async t => {
+      const team = createTeam(t, HOME), bob = await ready(team), { device } = bob, start = async () => {
+        const { moves, lifecycle } = indexed(device);
+        await team.clock.until(moves.start());
+        await team.clock.until(lifecycle.start());
+        await device.identityReaches(...IDENTITY_STEPS);
+        await device.cycle();
+        await team.clock.advance(6 * MINUTE);
+        await device.cycle();
+        return moves;
+      };
+      await bob.takes("alice", { [OLD]: page(["# Reading notes"]) }, { session: OTHER_SESSION });
+      await bob.takes("alice", { [OLD]: null, [NEW]: page(["# Reading notes"]) });
+      delete device.api.moves.names;
+      await bob.takes("alice", { [OLD]: ASKED }, { session: SESSION });
+      if (readsFirst) device.read(...device.rows().map(row => row.id));
+      const before = device.banners.length;
+      await team.clock.until(device.flush());
+      bob.moves.dispose();
+      device.end();
+      const state = JSON.parse(device.disk.text(device.stateFile));
+      delete state.coverage;
+      device.disk.outside.write(device.stateFile, `${JSON.stringify(state)}\n`);
+      team.commit("alice", { [OLD]: `${ASKED}\nOne more line.\n` }, { session: SESSION });
+      device.pull();
+      await device.start({ identity: [] });
+      const moves = await start(), mentions = () => device.rows().filter(row => row.kind === "mention").map(row => [row.path, row.read]).sort();
+      assert.deepEqual([mentions(), device.banners.length - before], [[[OLD, readsFirst]], 0], "after the update");
+      const takes = async (changes, options) => {
+        team.commit("alice", changes, options);
+        await device.pulled();
+        await team.clock.until(moves.refresh());
+        await team.clock.advance(6 * MINUTE);
+        await device.cycle();
+      };
+      await takes({ [OLD]: `${ASKED}\nOne more line.\nAnd another one.\n` }, { session: SESSION });
+      assert.deepEqual([mentions(), device.banners.length - before], [[[OLD, readsFirst]], 0], "after the next change");
+      await takes({ [OLD]: null, "June.md": `${ASKED}\nOne more line.\nAnd another one.\n` });
+      await takes({ [OLD]: ASKED.replace("three parts", "four parts, for June") }, { session: OTHER_SESSION });
+      assert.deepEqual([mentions(), device.banners.length - before], [[["June.md", readsFirst], [OLD, false]], 1], "the next page of the name");
+    });
+  }
+
   it("two devices of one member find the same mention on the next page of a name, so that reading it on one reads it on the other", async t => {
     const team = createTeam(t, HOME), desk = await ready(team), bag = await ready(team, "bag"), both = [desk, bag];
     const takes = async (...commit) => { await desk.takes(...commit); await bag.takes("dave", { "Other.md": page([`# Other ${team.clock.now()}`]) }); };

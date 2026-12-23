@@ -6,13 +6,14 @@ import { indexed } from "./helpers/moves-index.mjs";
 
 const NAME = "Weekly.md", FIRST = page(["# Week 50"]), SECOND = page(["# Week 51, quite another page"]), THIRD = page(["# Week 52, a third one"]);
 
-async function readers(t, ...names) {
+const readers = (t, ...names) => readersOf(t, names);
+async function readersOf(t, names, roundOf = () => ({})) {
   const team = createTeam(t, { files: { "Home.md": page(["# Home"]) } }), { clock } = team, devices = [];
   for (const name of names.length ? names : ["desk"]) {
     let asked = [];
     const listed = () => {
       const { computeReminders } = device.source("orbit-collab-core/reminders.js"), { moves } = device.api;
-      const pages = asked.map(path => ({ path, info: { state: "pending", reviewers: ["bob"], decisionId: "", round: 1, authors: ["alice"] } }));
+      const pages = asked.map(path => ({ path, info: { state: "pending", reviewers: ["bob"], decisionId: "", round: 1, authors: ["alice"], ...roundOf() } }));
       return computeReminders({ actor: "bob", members: device.api.getMembers(), pages, takenAt: path => moves.names(path)[0].took, now: new Date(clock.now()) }).rows;
     };
     const device = await team.ready("bob", name, { reminders: () => (asked.length ? listed() : []) }), { plugin, api } = device, { moves, lifecycle } = indexed(device);
@@ -38,7 +39,7 @@ async function readers(t, ...names) {
         if (what === "opened") plugin.markTodos([id], true, { actor: "bob" });
         if (what === "marked as unread") plugin.markTodos([id], false, { actor: "bob" });
         if (what === "archived") plugin.archiveTodos([id], rows, "bob");
-        if (what === "restored") plugin.restoreTodo(id, null, "bob");
+        if (what === "restored") plugin.restoreTodo(id, rows.find(row => row.id === id), "bob");
         if (what === "put off") await clock.until(plugin.snooze(id, DAY));
         await clock.advance(HOUR);
       },
@@ -86,6 +87,39 @@ describe("what the reader did with a review and the names its page had", () => {
       assert.deepEqual([open.filter(([, read]) => !read).map(([name]) => name), archived], [["Weekly 50.md", NAME], settled("Weekly 51.md").archived]);
     });
   }
+
+  const REVISED = { state: "revised" }, PENDING = { state: "pending" }, CHANGES = { state: "changes-requested", reviewers: ["alice"], authors: ["bob"] };
+  for (const [asks, round, done, open, archived, later] of [
+    ["a re-review", REVISED, "opened", [[NAME, true]], [], 0], ["a re-review", REVISED, "archived", [], [NAME], 0], ["a re-review", REVISED, "put off", [[NAME, false]], [], 1],
+    ["a review", PENDING, "opened", [[NAME, true]], [], 0], ["a request for changes", CHANGES, "archived", [], [NAME], 0],
+  ]) {
+    it(`${asks} that was ${done} in the second round stays ${done}, without another banner, when its page takes a name that another page had`, async t => {
+      let since = "";
+      const { team, devices: [desk], waiting } = await readersOf(t, ["desk"], () => ({ round: 2, since, ...round }));
+      await waiting([], { [NAME]: FIRST });
+      await waiting([], { [NAME]: null, "Weekly 50.md": FIRST });
+      since = new Date(team.clock.now()).toISOString();
+      await waiting(["Draft.md"], { "Draft.md": SECOND });
+      await desk.does(done, "Draft.md");
+      const before = rang(desk);
+      await waiting([NAME], { "Draft.md": null, [NAME]: SECOND });
+      assert.deepEqual([await desk.list(), rang(desk) - before], [{ open, archived }, 0]);
+      team.clock.sleepComputer(DAY);
+      await desk.cycle();
+      assert.equal(rang(desk) - before, later, "a day later");
+    });
+  }
+
+  it("a new round of a review is unread, whatever was done in the round before under an earlier name of its page", async t => {
+    let round = { round: 2, state: "revised", since: "" };
+    const { team, devices: [desk], waiting } = await readersOf(t, ["desk"], () => round);
+    round.since = new Date(team.clock.now()).toISOString();
+    await waiting(["Draft.md"], { "Draft.md": FIRST });
+    await desk.does("archived", "Draft.md");
+    round = { round: 3, state: "revised", since: new Date(team.clock.now()).toISOString() };
+    await waiting([NAME], { "Draft.md": null, [NAME]: FIRST });
+    assert.deepEqual(await desk.list(), { open: [[NAME, false]], archived: [] });
+  });
 
   for (const last of ["Three.md", "One.md"]) {
     it(`a review that was marked as unread under its second name stays unread when the page is renamed to ${last}`, async t => {
