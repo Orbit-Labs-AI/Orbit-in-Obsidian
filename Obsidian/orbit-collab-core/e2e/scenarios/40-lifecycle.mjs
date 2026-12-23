@@ -243,6 +243,7 @@ export default {
         const plugin = window.app.plugins.plugins['orbit-identity'], id = crypto.randomUUID();
         const top = window.app.vault.getRoot().children.find(child => /^archive$/i.test(child.name))?.name || 'Archive', to = top + '/resume-test/' + path;
         await plugin.referencesService().writeOp({ schema: 1, id, action: 'archive', actor: plugin.getActor(), device: plugin.deviceId(), at: new Date().toISOString(), state: 'planned', documents: [{ path, to, documentId: '' }], items: [], attachments: [], supersedes: [], restores: [], errors: [] });
+        window.app.saveLocalStorage('orbit-lifecycle-retries', null);
         return { id, to };
       }, F);
       await reloadPlugins(maint, ['orbit-identity']);
