@@ -57,7 +57,7 @@ function readOp(raw) {
 
 class LifecycleService {
   constructor(plugin) {
-    Object.assign(this, { plugin, app: plugin.app, ops: new Map(), own: new Set(), away: null, returned: [], names: new Map(), canvases: new WeakMap(),
+    Object.assign(this, { plugin, app: plugin.app, ops: new Map(), own: new Set(), away: null, places: null, returned: [], homeTimer: null, names: new Map(), canvases: new WeakMap(),
       manifest: { schema: 1, updatedAt: "", assets: [] }, loaded: false, started: false, timer: null, followTimer: null, queue: Promise.resolve(), disposed: false });
   }
   get vault() { return this.app.vault; }
@@ -96,6 +96,7 @@ class LifecycleService {
         const paths = [f?.path, old].filter(p => typeof p === "string" && p && !inStore(p) && !hidden(p));
         if (paths.length) this.scheduleRegistry();
         if (old && f instanceof TFile) this.followRename(old, f.path);
+        if (!old && this.isPlaceOfRecord(f?.path)) this.scheduleHome();
       };
       for (const ev of ["create", "modify", "delete", "rename"]) this.plugin.registerEvent?.(this.vault.on(ev, (f, old) => bump(f, ev === "rename" ? old : null)));
     }
@@ -105,7 +106,7 @@ class LifecycleService {
       }));
     }
     this.scheduleRegistry(2000);
-    await this.enqueue(() => this.settleInterrupted());
+    await this.enqueue(async () => { await this.settleInterrupted(); await this.giveBackHome(); });
   }
   scheduleRegistry(delay = 1500) {
     if (this.disposed) return;
@@ -134,10 +135,10 @@ class LifecycleService {
         if (!read.has(op.id) || changedAt(op) > changedAt(read.get(op.id))) read.set(op.id, op);
       }
     }
-    Object.assign(this, { ops: read, own: mine, away: null });
+    Object.assign(this, { ops: read, own: mine, away: null, places: null });
   }
   async saveOps() {
-    this.away = null;
+    this.away = this.places = null;
     const mine = [...this.ops.values()].filter(op => this.own.has(op.id)).sort(byTime).slice(-OPS_KEPT);
     await atomicWriteFile(this.adapter, this.opsPath(), `${JSON.stringify(mine)}\n`);
   }
@@ -153,6 +154,29 @@ class LifecycleService {
       for (const op of [...this.ops.values()].sort(byTime)) for (const move of op.moves) if (isAway(move)) this.away.set(move.to, { op, move });
     }
     return this.away.get(p);
+  }
+
+  isPlaceOfRecord(p) {
+    this.places ||= new Set([...this.ops.values()].flatMap(op => op.moves.filter(m => !m.back).flatMap(m => [m.from, m.to])));
+    return Boolean(p) && this.places.has(p);
+  }
+  isHome(move) {
+    return !move.back && move.mtime !== undefined && !(move.to && this.itemAt(move.to)) && this.itemAt(move.from)?.stat?.mtime === move.mtime;
+  }
+  stamp(moves, placeOf) { for (const m of moves) m.mtime = this.itemAt(placeOf(m))?.stat?.mtime; }
+  scheduleHome() {
+    this.homeTimer ||= setTimeout(() => {
+      this.homeTimer = null;
+      void this.enqueue(() => this.giveBackHome()).catch(error => this.warn("follow-failed", error));
+    }, FOLLOW_MS);
+  }
+  async giveBackHome() {
+    for (const op of [...this.ops.values()]) {
+      const home = this.disposed ? [] : op.moves.filter(move => this.isHome(move));
+      if (!home.length) continue;
+      if (this.plugin.choiceService?.loaded === false) await this.plugin.choiceService.reload();
+      await this.giveBack(op, home);
+    }
   }
 
   rootsOf(paths, action) {
@@ -237,10 +261,11 @@ class LifecycleService {
     await this.vault.rename(item, dest);
     await this.untilSeen(() => this.itemAt(dest));
   }
-  async trashItem(item) {
+  async trashItem(item, moves) {
     if (!item) throw new Error(t("It is no longer there."));
     for (const p of this.filesIn(item)) if (NOTE.test(p)) await saveOpenNote(this.app, this.itemAt(p));
     const { path } = item;
+    this.stamp(moves.filter(m => within(m.from, path)), m => m.from);
     if (typeof this.app.fileManager?.trashFile === "function") await this.app.fileManager.trashFile(item);
     else await this.vault.trash(item, true);
     await this.untilSeen(() => !this.itemAt(path));
@@ -253,6 +278,7 @@ class LifecycleService {
     const found = new Map();
     for (const p of paths.filter(p => NOTE.test(p))) {
       try {
+        await saveOpenNote(this.app, this.itemAt(p));
         const links = linkSources(await this.vault.cachedRead(this.itemAt(p)), link => this.app.metadataCache?.getFirstLinkpathDest?.(link, p));
         if (links.size) found.set(p, links);
       } catch (error) { this.warn("links-unread", error, { path: p }); }
@@ -288,7 +314,7 @@ class LifecycleService {
     await this.keep(op);
     for (const { from, to } of op.roots) {
       if (this.disposed) return failed;
-      try { await (to ? this.moveItem(this.itemAt(from), to) : this.trashItem(this.itemAt(from))); }
+      try { await (to ? this.moveItem(this.itemAt(from), to) : this.trashItem(this.itemAt(from), op.moves)); }
       catch (error) { failed.push({ path: from, error: messageOf(error) }); }
     }
     if (!this.disposed) await this.settle(op, linked);
@@ -298,7 +324,7 @@ class LifecycleService {
   async settle(op, linked = null) {
     op.roots = op.roots.filter(root => (root.to ? this.itemAt(root.to) : !this.itemAt(root.from)));
     op.moves = op.moves.filter(m => op.roots.some(root => within(m.from, root.from)));
-    if (op.action === "archive") await this.relink(op, op.moves, linked);
+    if (op.action === "archive") { await this.relink(op, op.moves, linked); this.stamp(op.moves, m => m.to); }
     const gone = new Set(op.moves.map(m => m.from)), goes = f => !f.pages.some(p => !gone.has(p) && this.isLive(p));
     op.tasks = await this.setAll(op.tasks.filter(goes), id => this.setTask(id, true));
     op.choices = await this.setAll(op.choices.filter(goes), id => this.setChoice(id, true));
@@ -388,7 +414,7 @@ class LifecycleService {
     for (const m of moves) m.back = true;
     for (const other of [...this.ops.values()]) {
       if (other !== op && !other.moves.some(m => isAway(m) && this.itemAt(m.to))) continue;
-      const isOver = other === op && !op.moves.some(isAway), isDue = f => !f.back && (isOver || f.pages.some(p => places.has(p)));
+      const isOver = other === op && op.moves.every(m => m.back), isDue = f => !f.back && (isOver || f.pages.some(p => places.has(p)));
       const back = [...await this.setAll(other.tasks.filter(isDue), id => this.setTask(id, false)), ...await this.setAll(other.choices.filter(isDue), id => this.setChoice(id, false))];
       for (const follower of back) follower.back = true;
       if (other === op || back.length) await this.keep(other);
@@ -491,6 +517,6 @@ class LifecycleService {
       default: throw new Error(t("Unknown request operation."));
     }
   }
-  dispose() { this.disposed = true; clearTimeout(this.timer); clearTimeout(this.followTimer); this.timer = this.followTimer = null; }
+  dispose() { this.disposed = true; for (const timer of ["timer", "followTimer", "homeTimer"]) { clearTimeout(this[timer]); this[timer] = null; } }
 }
 module.exports = { LifecycleService, extractTargets };

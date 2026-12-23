@@ -1,11 +1,12 @@
 'use strict';
 const { ensureKitStyles } = require('../../../../orbit-core/ui/kit-styles');
 const { wrapMethod } = require('../../../../orbit-core/split-explorer/obsidian-hooks');
+const { reviewState, waitsFor } = require('../../../core/review-state');
 
 const P = 'split-explorer-review', c = s => `${P}-${s}`, R = c('row'), STEPS = [['approved', 'check'], ['changes-requested', 'pencil-line']];
 const pathOf = r => r?.dataset?.path ?? r?.getAttribute?.('data-path') ?? '';
 const q = (e, s) => e?.querySelector?.(s), qa = (e, s) => [...(e?.querySelectorAll?.(s) ?? [])];
-const reviewStateOf = fm => (fm?.status === 'review' ? (fm.orbit_review === 'revised' ? 'revised' : !fm.orbit_review || fm.orbit_review === 'pending' ? 'pending' : null) : null);
+const reviewStateOf = fm => { const info = reviewState(fm); return waitsFor(info) ? info.state : null; };
 
 function createReviews(p, rec, { obs: { Keymap, Menu, Notice, setIcon, setTooltip }, cap, archived, inside, errorInfo, C, treeOrder, getT }) {
   const lists = new Map(), scopes = new WeakSet(), stepping = new Set();

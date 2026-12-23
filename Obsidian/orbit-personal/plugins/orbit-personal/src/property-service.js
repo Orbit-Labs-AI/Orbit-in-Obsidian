@@ -8,7 +8,7 @@ const { inStore } = require("../../../core/store-layout");
 const { ensureFolder } = require("./store-start");
 const { MODEL, PAGE_TYPES, REFUSALS, inUse, planProperties, restoreProperties, tidy, tagKey, saidBy } = require("./property-plan");
 
-const PAUSE_EVERY = 20, EXAMPLES = 3, NAMES_MAX = 500, RUNS_MAX = 50;
+const PAUSE_EVERY = 20, EXAMPLES = 3, NAMES_MAX = 500, RUNS_MAX = 50, NEWS_MS = 2000;
 const TEXT_TAG = /(?<![^\s"'`(,:!-])#([^\s#\u2000-\u206F\u2E00-\u2E7F'!"$%&()*+,.:;<=>?@^`{|}~[\]\\]+)/gu;
 const QUOTED_TAG = /["']#?([^"'\n]{1,200})["']/g;
 const QUERY_BLOCK = /^[ \t>]*(?:```|~~~)[ \t]*(?:base|dataview|dataviewjs|query|tasks)\b/im;
@@ -39,9 +39,10 @@ function templateFolders(app) {
 }
 
 class PropertyService {
-  constructor(plugin) { Object.assign(this, { plugin, app: plugin.app, running: false, disposed: false }); }
+  constructor(plugin) { Object.assign(this, { plugin, app: plugin.app, running: false, disposed: false, agents: 0, yours: new Map() }); }
   dispose() { this.disposed = true; }
   assertActive() { if (this.disposed) throw new Error(t("Orbit in Obsidian Personal is not running. Enable the plugin and try again.")); }
+  isYours(path) { return Date.now() - this.yours.get(path) < NEWS_MS; }
   covers(path, templates = templateFolders(this.app)) {
     return typeof path === "string" && /\.md$/i.test(path) && !hiddenPath(path) && !inStore(path) && !archivedPath(path, this.app) && !templates.some(folder => within(path, folder));
   }
@@ -144,6 +145,7 @@ class PropertyService {
     this.assertActive();
     if (this.running) throw new Error(t("Orbit is already putting properties in order. Try again in a moment."));
     this.running = true;
+    this.yours.clear();
     try { return await work(); } finally { this.running = false; }
   }
   async write(rows, options) {
@@ -169,6 +171,7 @@ class PropertyService {
     let next = null;
     try {
       await rewriteNote(this.app, file, whole => {
+        if (!this.agents) this.yours.set(path, Date.now());
         const mark = whole.startsWith("\uFEFF") ? "\uFEFF" : "";
         next = change(whole.slice(mark.length));
         return next === null ? whole : mark + next;
@@ -255,7 +258,11 @@ class PropertyService {
     });
   }
 
-  async request(operation, { path, ...args }) {
+  async request(operation, args) {
+    this.agents++;
+    try { return await this.answer(operation, args); } finally { this.agents--; }
+  }
+  answer(operation, { path, ...args }) {
     if (operation === "document.normalize") return this.normalize(path, args);
     if (operation === "document.normalizeAll") return this.normalizeAll(args);
     if (operation === "document.undoNormalize") return this.undo();
