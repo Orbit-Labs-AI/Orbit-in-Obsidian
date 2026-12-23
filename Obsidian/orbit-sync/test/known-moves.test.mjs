@@ -206,6 +206,23 @@ for (const [who, order] of [["the one who changed the old page", ["alice", "bob"
   });
 }
 
+test("a name that got its next page twice keeps the last one, and what two others wrote in the two earlier pages stays beside it, each in a page of its own", async t => {
+  const [second, third] = ["the second page", "the third page"].map(what => `${lines(12, what).join("\n")}\n`), CAROL = page => page.replace("Line 4 of the second page.", "Line 4, as Carol wrote it.");
+  const { team, alice, bob, carol, text, pages, records, meet } = await teamOf(t, { [PLAN]: TEXT });
+  bob.edit(PLAN, edited);
+  for (const [next, readers] of [[second, ["carol"]], [third, []]]) {
+    alice.remove(PLAN);
+    await team.run(["alice"]);
+    alice.write(PLAN, next);
+    await team.run(["alice", ...readers]);
+    if (readers.length) carol.edit(PLAN, CAROL);
+  }
+  await meet("carol", "bob");
+  const beside = who => pages().find(p => p.includes(`(conflict ${who} `));
+  assert.deepEqual([pages().length, text(PLAN), text(beside("bob")), text(beside("carol"))], [3, third, edited(TEXT), CAROL(second)]);
+  assert.deepEqual(records().map(({ path, kind }) => [path, kind]).sort(), [[beside("bob"), "deleted"], [beside("carol"), "deleted"]].sort());
+});
+
 test("the question about a deleted page names the one who deleted it, not the one who wrote the next page of that name", async t => {
   const { team, alice, bob, carol, text, records, meet } = await teamOf(t, { [PLAN]: TEXT });
   carol.remove(PLAN);
