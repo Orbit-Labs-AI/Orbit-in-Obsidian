@@ -88,7 +88,9 @@ class PullPart {
 
   replaceText(p, was, next, options) { return this.vaultFiles.replace(p, was, next, options); }
 
-  async returnTaken() {
+  async returnTaken() { if (await this.vaultFiles.hasLeftovers()) await this.inFileQueue(() => this.returnTakenNow()); }
+
+  async returnTakenNow() {
     const folder = keptFolder(this.clock.now()), { back, kept } = await this.vaultFiles.returnTaken(this._gitRel(folder));
     for (const p of kept) this.noteAccess({ path: p, kind: "kept", kept: `.git/${folder}` });
     if (!back.length && !kept.length) return;

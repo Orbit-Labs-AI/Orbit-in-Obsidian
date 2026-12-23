@@ -95,9 +95,10 @@ class VaultFiles {
     return found;
   }
 
+  async hasLeftovers() { return (await this.entriesIn(await this.scratch())).length > 0; }
+
   async returnTaken(keptIn) {
     const folder = await this.scratch(), at = (...parts) => nodePath.join(folder, ...parts), back = [], kept = [], left = new Set();
-    if (!(await this.entriesIn(folder)).length) return { back, kept };
     const clear = (...parts) => this.fs.rm(at(...parts), { recursive: true, force: true }).then(() => true, () => false);
     for (const { name: id } of await this.entriesIn(at(TAKEN))) {
       for (const p of await this.namesUnder(at(TAKEN, id))) {
