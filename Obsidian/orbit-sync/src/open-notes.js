@@ -91,7 +91,7 @@ class OpenNotes {
 
   save(view, native, args) {
     if (isCard(view)) return this.talk.speak(view, this.cardsOf(view.file), () => native.apply(view, args));
-    if (this.writing.has(view.file) && view.lastSavedData === view.getViewData()) view.lastSavedData = inStyle(view.lastSavedData, OTHER_STYLE);
+    if (this.writing.has(view.file) && view.lastSavedData === view.getViewData()) this.talk.savedAs(view, inStyle(view.lastSavedData, OTHER_STYLE));
     return native.apply(view, args);
   }
 
