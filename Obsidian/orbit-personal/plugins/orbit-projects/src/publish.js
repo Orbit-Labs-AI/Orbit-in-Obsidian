@@ -3,26 +3,34 @@ const { splitFrontmatter } = require("../../../../orbit-core/markdown/frontmatte
 const { codeSpanEnd, lineClassifier } = require("../../../../orbit-core/markdown/fences");
 const { parseParenTarget, unesc } = require("../../../../orbit-core/markdown/link-target");
 
-const SCHEME = /^[a-z][a-z0-9+.-]+:/i, LOCAL_SCHEME = /^(?:obsidian|file|app):/i;
-const LOCAL_ADDRESS = /<(?:obsidian|file|app):[^>\s]*>|\b(?:obsidian|file|app):\/\/[^\s)>\]]*/gi;
+const WEB_SCHEME = /^(?:https?|mailto|ftps?|sftp|ssh|git|tel|doi|ircs?|xmpp):/i;
+const LOCAL_ADDRESS = /<(?:obsidian|file|app|vscode(?:-insiders)?|cursor):[^>\s]*>|\b(?:obsidian|file|app|vscode(?:-insiders)?|cursor):\/{1,3}[^\s)>\]]*/gi;
+const PROPERTIES = /^\uFEFF?---\n(?:[^]*?\n)??---[ \t]*(?:\n|$)/;
+const VAULT_BLOCK = /^(?:base|dataview(?:js)?|query|tasks|orbit-[a-z-]+)(?![\w-])/i;
 const INLINE_MATH = /\$\$[^]*?\$\$|\$(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)\$(?!\d)/y;
 const DEFINITION = /^ {0,3}\[(?!\^)(?:\\.|[^\\\]\n])+\]:[ \t]*(?:<([^>\n]*)>|(\S+))(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*$/;
 const OPEN_DEFINITION = /^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*$/, QUOTE_MARKS = /^(?: {0,3}>[ \t]?)+/;
 const HTML_LINK = /<a\b([^>]{0,2000})>([\s\S]{0,2000}?)<\/a\s*>/gi;
-const HTML_MEDIA = /<(?:img|video|audio|source|iframe|embed|object)\b([^>]{0,2000})>/gi;
+const HTML_MEDIA = /<(?:img|image|video|audio|source|iframe|embed|object)\b([^>]{0,2000})>/gi;
 const TASK_MARK = /[ \t]+\^orbit-[0-9a-f-]{36}(?=[ \t]*$)/gm;
 const PICTURE_SIZE = /^\d+(?:x\d+)?$/;
 const PARAGRAPHS = /(\n[ \t]*\n)/;
 
-const onWeb = target => SCHEME.test(target) && !LOCAL_SCHEME.test(target);
+const onWeb = target => WEB_SCHEME.test(target);
 const inVault = target => Boolean(target?.trim()) && !target.trim().startsWith("#") && !onWeb(target.trim());
 
 const isComment = open => open?.kind === "comment" || open?.kind === "html";
 function visibleParts(body, stats) {
   const classify = lineClassifier(), parts = [];
-  let hidden = false;
+  let hidden = false, isQuery = false;
   for (const line of body.split("\n")) {
-    const { comments = [], inFence, inMath, mathEnd, open } = classify(line);
+    const { comments = [], inFence, inMath, mathEnd, open, fenceOpen, fenceClose } = classify(line);
+    if (fenceOpen) {
+      isQuery = open?.kind === "code" && VAULT_BLOCK.test(open.info);
+      if (isQuery) stats.queries++;
+    }
+    if (isQuery && inFence) { isQuery = !fenceClose; continue; }
+    isQuery = false;
     const code = inFence || (inMath && mathEnd === undefined), last = parts.at(-1);
     const text = comments.reduceRight((kept, [from, to]) => kept.slice(0, from) + kept.slice(to), line);
     stats.comments += comments.length - (hidden && comments.length ? 1 : 0);
@@ -119,7 +127,7 @@ function withoutLocalHtml(text, stats) {
   return text
     .replace(HTML_LINK, (whole, attributes, inner) => (inVault(attributeOf(attributes, "href")) ? (stats.links++, inner) : whole))
     .replace(HTML_MEDIA, (whole, attributes) => {
-      const sources = [...attributeOf(attributes, "srcset").split(",").map(source => source.trim().split(/\s+/)[0]), ...["src", "poster", "data"].map(name => attributeOf(attributes, name))];
+      const sources = [...attributeOf(attributes, "srcset").split(",").map(source => source.trim().split(/\s+/)[0]), ...["src", "poster", "data", "href", "xlink:href"].map(name => attributeOf(attributes, name))];
       if (!sources.some(inVault)) return whole;
       stats.embeds++;
       return attributeOf(attributes, "alt");
@@ -131,9 +139,10 @@ function publicProse(text, stats) {
     .replace(LOCAL_ADDRESS, "").replace(TASK_MARK, "").replace(/\n{3,}/g, "\n\n"));
 }
 function preparePublishPayload(rawMarkdown, fallbackTitle = "Untitled") {
-  const stats = { frontmatter: 0, comments: 0, cards: 0, wikilinks: 0, links: 0, embeds: 0 };
-  const { body: page, hasFrontmatter } = splitFrontmatter(String(rawMarkdown || "").replace(/\r\n/g, "\n"), null);
-  if (hasFrontmatter) stats.frontmatter = 1;
+  const stats = { frontmatter: 0, comments: 0, cards: 0, wikilinks: 0, links: 0, embeds: 0, queries: 0 };
+  const text = String(rawMarkdown || "").replace(/\r\n/g, "\n"), properties = PROPERTIES.exec(text), rest = splitFrontmatter(text, null);
+  const page = properties ? text.slice(properties[0].length) : rest.body;
+  if (properties || rest.hasFrontmatter) stats.frontmatter = 1;
   const parts = visibleParts(page, stats).map(part => ({ code: part.code, text: part.code ? part.text : publicProse(part.text, stats) }));
   let title = "";
   for (const part of parts) {

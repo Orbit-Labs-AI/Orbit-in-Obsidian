@@ -113,6 +113,11 @@ describe("the tags of a note", () => {
     for (const tag of ["pipeline", "harnesses", "agent-internals", "启动", "code-review"].filter(tag => tag !== "启动")) assert.equal(saidBy(tag, where), false, tag);
     assert.equal(saidBy("启动", where), true);
   });
+
+  it("are not called redundant for a part of a Chinese word, another number or a sign", () => {
+    for (const [tag, path] of [["书", "图书馆.md"], ["行动", "执行动态.md"], ["AI安全", "AI 与食品安全.md"], ["gpt-5", "GPT 5.5.md"], ["v1", "v1.2.md"], ["🔥pi", "pi.md"], ["c++", "C.md"]]) assert.equal(saidBy(tag, { path }), false, `${tag} in ${path}`);
+    for (const [tag, path] of [["图书馆", "图书馆.md"], ["AI安全", "AI安全导论.md"], ["gpt-5", "GPT-5 notes.md"], ["2026", "2026-01-02.md"]]) assert.equal(saidBy(tag, { path }), true, `${tag} in ${path}`);
+  });
 });
 
 describe("the way back", () => {

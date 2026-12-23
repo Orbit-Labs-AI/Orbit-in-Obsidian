@@ -504,7 +504,10 @@ class OrbitPersonalPlugin extends Plugin {
     } catch (e) { this.notifyError(e); }
   }
   async undoProperties() {
-    try { new Notice(t("{count} note(s) have their former properties again.", { count: (await this.propertyService.undo()).restored })); } catch (e) { this.notifyError(e); }
+    try {
+      const { restored, skipped } = await this.propertyService.undo();
+      new Notice([t("{count} note(s) have their former properties again.", { count: restored }), ...(skipped.length ? [t("Left as they are, because their properties changed since or their files are in use: {files}", { files: skipped.join(", ") })] : [])].join(" "));
+    } catch (e) { this.notifyError(e); }
   }
   async openHistory(p, opts = {}) { try { await changes.openChanges(this.app, p, opts); } catch (e) { new Notice(messageOf(e)); } }
   async showMyReminders() { try { this.assertActive(); await this.reminderService.show(); } catch (e) { this.notifyError(e); } }

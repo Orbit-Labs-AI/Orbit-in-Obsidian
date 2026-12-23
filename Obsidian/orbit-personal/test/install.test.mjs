@@ -1,7 +1,7 @@
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, copyFile, cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, cp, mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -209,6 +209,33 @@ describe("the installation is one step: all of it, or the vault as it was", () =
     assert.equal(result.code, 1);
     assert.match(result.out, /still running/);
     assert.deepEqual(await tree(vault), before);
+  });
+
+  it("takes back an installation that was cut off long ago, although another program has its process number by now", async () => {
+    const vault = await oldVault(), before = await tree(vault), work = path.join(vault, ".obsidian/.orbit-personal-install-other"), journal = path.join(work, "journal.json");
+    await mkdir(work, { recursive: true });
+    await writeFile(journal, JSON.stringify({ version: 1, pid: process.pid, files: [], folders: [], moved: [] }));
+    const past = new Date(Date.now() - 3_600_000);
+    await utimes(journal, past, past);
+    const result = await installRelease("new", vault), after = await tree(vault);
+    assert.equal(result.code, 0, result.out);
+    assert.match(result.out, /cut off.*taken back/);
+    assert.equal(Object.keys(after).some(name => name.includes(".orbit-personal-install-")), false);
+    assert.equal(after["Notes/Plan.md"], before["Notes/Plan.md"]);
+  });
+
+  it("updates Projects and Cards where they are installed, also when --with-network is not given, and turns on neither", async () => {
+    const list = JSON.stringify(["orbit-personal", "orbit-tweet-card"]);
+    const vault = await vaultWith("with-add-ons", {
+      ...Object.fromEntries(NETWORK_PLUGINS.flatMap(id => [[`.obsidian/plugins/${id}/main.js`, `${id} old`], [`.obsidian/plugins/${id}/manifest.json`, JSON.stringify({ id, version: "0.0.11" })], [`.obsidian/plugins/${id}/data.json`, "{}"]])),
+      [LIST]: list,
+    });
+    assert.equal((await installRelease("new", vault, [])).code, 0);
+    const after = await tree(vault);
+    for (const id of ALL_PLUGINS) assert.equal(after[`.obsidian/plugins/${id}/main.js`], `${id} new`);
+    assert.equal(after[LIST], list);
+    assert.equal((await installRelease("newer", vault, ["--enable"])).code, 0);
+    assert.deepEqual(JSON.parse((await tree(vault))[LIST]), ["orbit-tweet-card", ...CORE_PLUGINS], "Projects stays off");
   });
 
   it("refuses a build whose folder holds another plugin, before it changes anything", async () => {

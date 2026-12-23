@@ -58,7 +58,7 @@ describe("publishing a note", () => {
     assert.deepEqual(sent(), ["POST ", "PATCH /11"]);
     assert.equal(server.issues.get(11).body, "Second text");
     assert.deepEqual(records().map(r => [r.path, r.repo, r.number]), [["Site/plan.md", REPO, 11]]);
-    assert.deepEqual(notices, ["Note published as acme/site#11.", "Note published as acme/site#11. Left out: 1 pictures or embedded notes of this vault."]);
+    assert.deepEqual(notices, ["Note published as acme/site#11.", "Note published as acme/site#11. Left out: 1 pictures, embedded notes or queries of this vault."]);
   });
 
   it("says in one sentence why it could not be done", async () => {
@@ -158,6 +158,16 @@ describe("publishing a note", () => {
     await plugin.bindProject({ repo: "acme/blog", folder: "Private/Blog" });
     await publish("Private/Blog/post.md");
     assert.equal(github.writes().length, 1);
+  });
+
+  it("keeps a private folder out also when the note falls to the repository that is meant for all other notes", async () => {
+    await plugin.bindProject({ repo: REPO, folder: "Site", isDefault: true });
+    app.put("Private/diary.md", "secret");
+    await publish("Private/diary.md");
+    assert.match(notices.at(-1), /stays in this vault/);
+    app.put("Ideas/one.md", "for everyone");
+    await publish("Ideas/one.md");
+    assert.deepEqual(sent(), ["POST "]);
   });
 });
 

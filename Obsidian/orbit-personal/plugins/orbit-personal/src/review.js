@@ -12,11 +12,14 @@ const titleOf = p => String(p).split("/").at(-1).replace(/\.md$/i, "");
 
 class ReviewService {
   constructor(plugin) {
-    Object.assign(this, { plugin, app: plugin.app, queues: new Map(), steps: new Map(), index: new Map(), indexed: false, rev: 0, refs: [], disposed: false });
+    Object.assign(this, { plugin, app: plugin.app, queues: new Map(), steps: new Map(), index: new Map(), indexed: false, following: false, rev: 0, refs: [], disposed: false });
   }
   start() {
-    if (this.indexed || this.disposed) return;
+    if (this.following || this.disposed) return;
+    this.following = true;
+    const wasRead = this.indexed;
     this.rebuildIndex();
+    if (wasRead) this.app.workspace?.trigger?.("orbit-reviews:changed");
     const { vault, metadataCache } = this.app;
     const onRef = ref => { if (ref) { this.refs.push(ref); this.plugin.registerEvent?.(ref); } };
     if (typeof metadataCache?.on === "function") onRef(metadataCache.on("changed", (file, _data, cache) => this.updateFile(file, cache?.frontmatter)));

@@ -5,7 +5,7 @@ const { t } = require("../../../../orbit-core/runtime/i18n");
 const { requestRefusal } = require("../../../../orbit-core/runtime/request-errors");
 const { saveOpenNote } = require("../../../../orbit-core/storage/open-editor");
 const { hiddenPath, renamedPath } = require("../../../../orbit-core/storage/vault-paths");
-const { repoKey, readPublications, savePublication } = require("./bindings");
+const { pathKey, repoKey, readPublications, savePublication } = require("./bindings");
 const { preparePublishPayload } = require("./publish");
 
 const LOCAL_KEY = "orbit-projects-publications", DELETED_KEPT = 200;
@@ -14,8 +14,8 @@ const textHash = ({ title, body }) => createHash("sha256").update(JSON.stringify
 const samePath = (a, b) => a.normalize("NFC") === b.normalize("NFC");
 
 function staysInVault(path, project) {
-  const inside = project.folder ? path.slice(project.folder.length + 1) : path;
-  return within(path, place("root")) || hiddenPath(path) || inside.split("/").slice(0, -1).some(folder => PRIVATE_FOLDER.test(folder));
+  const parts = path.split("/"), isInside = project.folder && pathKey(path).startsWith(`${pathKey(project.folder)}/`);
+  return within(path, place("root")) || hiddenPath(path) || parts.slice(isInside ? project.folder.split("/").length : 0, -1).some(folder => PRIVATE_FOLDER.test(folder));
 }
 
 function deviceNotes(app) {
@@ -81,7 +81,7 @@ async function publishNote(plugin, file) {
     }
     local.forget(note);
     local.isBack(record);
-    return { record, stayed: payload.stripped.embeds };
+    return { record, stayed: payload.stripped.embeds + payload.stripped.queries };
   }, { fresh: true, required: true });
 }
 

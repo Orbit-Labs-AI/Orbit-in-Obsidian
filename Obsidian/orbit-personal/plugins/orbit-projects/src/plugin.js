@@ -353,7 +353,7 @@ class OrbitProjectsPlugin extends Plugin {
       this.storeRead = null;
       this.publications = [record, ...this.publications.filter(({ id }) => id !== record.id)];
       this.emitChanged("publish", [record.id]);
-      new Notice(stayed ? t("Note published as {ref}. Left out: {count} pictures or embedded notes of this vault.", { ref, count: stayed }) : t("Note published as {ref}.", { ref }));
+      new Notice(stayed ? t("Note published as {ref}. Left out: {count} pictures, embedded notes or queries of this vault.", { ref, count: stayed }) : t("Note published as {ref}.", { ref }));
       return record;
     } finally { this.publishing.delete(file); }
   }
