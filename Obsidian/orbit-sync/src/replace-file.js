@@ -6,6 +6,8 @@ const { flushFile } = require("../../orbit-core/storage/vault-paths");
 
 const isGone = err => ["ENOENT", "ENOTDIR"].includes(err?.code);
 const isTaken = err => err?.code === "EEXIST";
+const HALF_COPY = /(?:^|[\\/])\.orbit-sync-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp$/;
+const isHalfCopy = path => HALF_COPY.test(path);
 
 async function isThere(fs, file) {
   try { await fs.lstat(file); return true; } catch (err) { if (isGone(err)) return false; throw err; }
@@ -150,4 +152,4 @@ async function removeEmptyFolders(fs, root, p) {
   }
 }
 
-module.exports = { replaceFile, replaceAtOnce, place, move, fileNumber, sameFile, isGone, isTaken, isThere, removeEmptyFolders };
+module.exports = { replaceFile, replaceAtOnce, place, move, fileNumber, sameFile, isGone, isTaken, isThere, isHalfCopy, removeEmptyFolders };

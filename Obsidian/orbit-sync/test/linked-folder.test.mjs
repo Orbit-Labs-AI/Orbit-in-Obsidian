@@ -62,6 +62,19 @@ describe("a synced folder that a member moves elsewhere and replaces with a link
   });
 });
 
+describe("a half copy that a quit left on a disk which was away when Orbit Sync began again", () => {
+  it("stays on this device, and everything beside it goes to the team", async t => {
+    const team = await createTeam(t, { devices: ["bob"], files: FILES }), bob = team.device("bob"), half = "pictures/.orbit-sync-0b7f5b0e-6f0c-4c1a-9a53-0d8f3c1b2a4e.tmp";
+    await bob.sync();
+    bob.write(half, "1 by the te");
+    bob.write("pictures/.orbit-sync-notes.tmp", "bob's own\n");
+    bob.write("pictures/four.txt", "4\n");
+    for (const reason of ["change", "manual"]) assert.equal((await bob.sync(reason)).state, "synced");
+    assert.deepEqual(team.lab.remotePaths().filter(name => name.startsWith("pictures/")), ["pictures/.orbit-sync-notes.tmp", "pictures/deep/three.txt", "pictures/four.txt", "pictures/one.txt", "pictures/two.txt"]);
+    assert.deepEqual([bob.status().skipped, bob.engine.dirty], [[], false]);
+  });
+});
+
 function asJunction(device, name, elsewhere) {
   const own = device.engine.fs, at = path.join(device.folder, name), link = { isDirectory: () => false, isFile: () => false, isSymbolicLink: () => true };
   const lstat = async (target, ...rest) => (String(target) === at ? Object.assign(Object.create(await own.lstat(device.folder)), link) : own.lstat(target, ...rest));
