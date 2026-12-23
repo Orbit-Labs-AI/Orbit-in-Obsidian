@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createObsidian } from "../../orbit-testkit/obsidian.mjs";
 import { createDevice } from "./helpers/files-device.mjs";
 
 const PAGE = "Notes/Plan.md";
@@ -47,6 +48,17 @@ test("a page that has just arrived can be approved before Obsidian has read it, 
   assert.equal((await d.request({ operation: "review.approve", path: PAGE })).state, "approved");
   await d.settle(5000);
   assert.equal((await d.request({ operation: "review.get", path: PAGE })).state, "approved");
+});
+
+test("the reviews follow the pages when another plugin asked for them before the window was ready", async t => {
+  const host = createObsidian({ files: { [PAGE]: pageWith("tags: []") } }), { app, clock } = host;
+  t.after(() => clock.until(host.dispose()));
+  await clock.until(host.start(["orbit-personal/plugins/orbit-personal", "orbit-personal/plugins/orbit-board"]));
+  await clock.advance(5000);
+  const { reviews } = app.plugins.plugins["orbit-personal"].api;
+  await clock.until(app.vault.modify(app.vault.getFileByPath(PAGE), WAITING));
+  await clock.advance(1000);
+  assert.deepEqual(reviews.list().map(row => [row.path, row.state]), [[PAGE, "pending"]]);
 });
 
 test("a step that changes nothing leaves the page as it was written", async t => {
