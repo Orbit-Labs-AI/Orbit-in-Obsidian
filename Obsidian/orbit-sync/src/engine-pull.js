@@ -14,7 +14,7 @@ const UNREADABLE = "Orbit Sync cannot read yet which files of a pull are still t
 const DAMAGED = "The note about an unfinished pull is damaged, so Orbit Sync commits nothing on this device. Your files stay as they are; ask a maintainer to look at the file named below.";
 const isEntry = e => e === null || (isObj(e) && /^\d{6}$/.test(e.mode) && HASH_RE.test(e.sha));
 const isFile = f => isObj(f) && isEntry(f.was) && isEntry(f.now) && HASH_RE.test(f.before) && (f.seen === undefined || Array.isArray(f.seen));
-const baseOf = f => (oidOf(f.now) === oidOf(f.was) ? f.seen?.at(-1) || "" : SPECIAL.has(f.was?.mode) ? "" : oidOf(f.was));
+const baseOf = f => (oidOf(f.now) === oidOf(f.was) && f.seen?.at(-1)) || (SPECIAL.has(f.was?.mode) ? "" : oidOf(f.was));
 const listsOf = files => ({
   added: files.filter(f => !f.was && f.now).map(f => f.path), modified: files.filter(f => f.was && f.now).map(f => f.path), deleted: files.filter(f => !f.now).map(f => f.path),
 });
@@ -64,11 +64,23 @@ class PullPart {
     return pull;
   }
 
+  async wantBack(paths) {
+    const { repo } = this, { head } = await this.tips(repo), pull = await this.loadPull() || { branch: repo.branch, before: head, target: head, files: new Map() };
+    for (const [p, { mode, sha }] of await this.treeEntries(head, paths.filter(path => !pull.files.has(path)))) pull.files.set(p, { path: p, was: { mode, sha }, now: { mode, sha }, before: head });
+    await this.savePull(pull);
+  }
+
   async heldPaths() { return new Set([...await this.loadPending()].flatMap(([p, i]) => [p, i.from])); }
 
   async changedFiles(files) {
-    const held = await this.heldPaths();
-    return this.vaultFiles.changed(files.filter(f => ![held, this.heldOrphans, this.unsettled].some(known => known.has(f.path))));
+    const held = await this.heldPaths(), own = await this.vaultFiles.changed(files.filter(f => ![held, this.heldOrphans, this.unsettled].some(known => known.has(f.path)))), lends = await this.lendable(own);
+    return [...own.keys()].filter(p => !lends.has(p));
+  }
+
+  async lendable(own) {
+    const lends = new Map(), keeps = async p => (await this.hooks.keepsLocal?.(p)) === true;
+    for (const [p, blob] of own) if (blob && this.isConfig(p) && await keeps(p).catch(() => false)) lends.set(p, blob);
+    return lends;
   }
 
   replaceText(p, was, next, options) { return this.vaultFiles.replace(p, was, next, options); }
@@ -98,9 +110,10 @@ class PullPart {
       await this.fs.copyFile(this.gitFile("index"), index).catch(err => { if (!isGone(err)) throw err; });
       await this.setIndex(deletionsFirst(all).map(f => [f.path, f.now]), { env: { GIT_INDEX_FILE: index } });
       await vaultFiles.stage(id, index, free.filter(f => f.now));
+      const lends = await this.lendable(await vaultFiles.changed(free.filter(f => this.isConfig(f.path))));
       if (save) await this.savePull({ branch, before, target, files });
       this.markSelfWrite(free.map(f => f.path), 3000, new Map(free.map(f => [f.path, oidOf(f.now)])));
-      const { mine, waits, lent, codes } = await this.inFileQueue(() => vaultFiles.land(id, free, { cut })), pending = await this.loadPending(), at = this.clock.now();
+      const { mine, waits, lent, codes } = await this.inFileQueue(() => vaultFiles.land(id, free, { cut, lends })), pending = await this.loadPending(), at = this.clock.now();
       for (const p of lent) this.lent.add(p);
       if (waits.length) this._log("info", "sync.pull-waits", { count: waits.length, codes, paths: waits.map(f => f.path).slice(0, 20) }, { keep: true });
       for (const f of mine) if (f.now && !SPECIAL.has(f.now.mode)) pending.set(f.path, { base: baseOf(f), at });
@@ -142,7 +155,7 @@ class PullPart {
 
   async landLate() {
     const pull = await this.loadPull(), { repo } = this;
-    if (!pull) return;
+    if (!pull) return [];
     const { mine, waits, head, files } = await this.withIndexLock(async () => {
       await this.onBranch(repo);
       const { head } = await this.tips(repo), goals = await this.treeEntries(head, [...pull.files.keys()]);
@@ -165,6 +178,8 @@ class PullPart {
       this.announce("pulled", { before: head, after: head, target: head, ...lists, changed, failed: false, at: this.clock.now() });
     }
     await this.closePull(repo, head, [...left.values()]);
+    const own = new Set(mine.map(f => f.path));
+    return [...files.keys()].filter(p => !left.has(p) && !own.has(p));
   }
 
   async noteDeletedByTeam(paths) {
