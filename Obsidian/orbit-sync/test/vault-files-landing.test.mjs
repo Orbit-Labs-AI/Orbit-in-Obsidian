@@ -209,8 +209,9 @@ describe("the files of a pull", () => {
     assert.deepEqual([await putBack(at), at.disk.exists("team/gone.md"), at.left()], [[], false, []]);
   });
 
-  it("land at the second try when a virus scanner looks at a new file for a moment", async () => {
+  it("land at the second try when a virus scanner looks at a new file, or the disk refuses a look at a folder, for a moment", async () => {
     const at = vaultOf(BEFORE, EVERYTHING);
+    at.disk.faults.fail("lstat", { path: "team", code: "EPERM" });
     at.disk.faults.fail("rename", { path: "a.md", code: "EPERM" });
     at.disk.faults.fail("link", { path: /fresh.*team\/b\.md/, code: "EACCES", nth: 1 });
     at.disk.faults.fail("rename", { path: /fresh.*team\/b\.md/, code: "EACCES", nth: 1 });
@@ -236,12 +237,31 @@ describe("the files of a pull", () => {
     assert.deepEqual([...(await at.vault.changed([change("shared/new.md", null, text("new\n"))])).keys()], ["shared"], "what is in the way is named");
   });
 
-  it("take the place of an empty folder, and leave one with other files in it alone", async () => {
-    const changes = [change("empty", null, text("a file\n")), change("full", null, text("a file\n")), change("module", submodule, null), change("used-module", submodule, null)];
-    const at = vaultOf({ "empty/": "", "full/own.md": "own\n", "module/": "", "used-module/own.md": "own\n" }, changes);
-    assert.deepEqual(pathsOf((await at.land()).waits), ["full"]);
-    assert.deepEqual(at.seen(), { empty: "a file\n", "full/own.md": "own\n", "used-module/own.md": "own\n" });
+  it("take the place of an empty folder, and name one with other files in it as the member's own, before and while they land", async () => {
+    const changes = [change("empty", null, text("a file\n")), change("full", null, text("a file\n")), change("module", submodule, null), change("used-module", submodule, null), change("was-folder/x.md", text("x\n"), null), change("was-folder", null, text("now a file\n"))];
+    const at = vaultOf({ "empty/": "", "full/own.md": "own\n", "module/": "", "used-module/own.md": "own\n", "was-folder/x.md": "x\n" }, changes);
+    assert.deepEqual([...(await at.vault.changed(changes)).keys()], ["full"]);
+    const { mine, waits } = await at.land();
+    assert.deepEqual([pathsOf(mine), waits], [["full"], []]);
+    assert.deepEqual(at.seen(), { empty: "a file\n", "full/own.md": "own\n", "used-module/own.md": "own\n", "was-folder": "now a file\n" });
     assert.equal(at.disk.exists("module"), false);
+  });
+
+  it("wait where a folder stands in the place of a page that only has to come back", async () => {
+    const at = vaultOf({ "team/b.md/own.md": "own\n" }, [change("team/b.md", text("two\n"), text("two\n"))]), { mine, waits } = await at.land();
+    assert.deepEqual([mine, pathsOf(waits), at.seen()], [[], ["team/b.md"], { "team/b.md/own.md": "own\n" }]);
+  });
+
+  it("take over a text that was saved under the old name, but only where the new page is as the team wrote it", async () => {
+    const START = { "old.md": "saved in between\n" }, carried = (files, act = () => {}) => { const at = vaultOf({ ...START, ...files }, []); act(at); return at.vault.carry("old.md", "team/new.md", oid("new\n")).then(result => [result, at.seen()]); };
+    const saved = oid(START["old.md"]);
+    for (const there of ["new\n", START["old.md"]]) assert.deepEqual(await carried({ "team/new.md": there }), [{ oid: saved, gone: true }, { "team/new.md": START["old.md"] }], there);
+    for (const files of [{ "team/new.md": "edited since\n" }, {}]) assert.deepEqual(await carried(files), [null, { ...START, ...files }]);
+    const [result, seen] = await carried({ "team/new.md": "new\n" }, at => at.disk.faults.fail("rename", { path: "old.md", code: "EBUSY" }));
+    assert.deepEqual([result, seen], [{ oid: saved, gone: false }, { ...START, "team/new.md": START["old.md"] }], "an old file that somebody reads goes later");
+    const link = vaultOf({ "team/new.md": "new\n", "other.md": "other\n" }, []);
+    link.disk.outside.symlink("other.md", "old.md");
+    assert.equal(await link.vault.carry("old.md", "team/new.md", oid("new\n")), null);
   });
 
   for (const [from, to] of [["team/Plan.md", "team/plan.md"], ["drafts/plan.md", "Drafts/plan.md"], ["team/old/Plan.md", "Team/Old/plan.md"]]) {
