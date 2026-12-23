@@ -67,12 +67,16 @@ class ConfigSync {
       memo: trust.emptyMemo(), authorityList: null, authorityMemo: null, memoTimer: null, memoDirty: false,
       createdAt: Date.now(), beforeRevert: null, running: false, queue: Promise.resolve(), headTops: null,
       protectionCache: undefined, accessCache: undefined, accessFailed: null, rulesSeen: undefined, rulesTurn: 0, syncStale: false, retries: new Map(), unread: {},
-      signersPin: null, signersView: null, trustEpoch: 0,
+      signersPin: null, signersView: null, trustEpoch: 0, buildsDue: false,
     });
     this.undoAttempts = new UndoAttempts(MAX_ATTEMPTS, this.problems);
   }
 
-  settleConfig(options) { return this.heldFiles.settleConfig(options); }
+  async settleConfig(options) {
+    const kept = await this.heldFiles.settleConfig(options);
+    if (this.buildsDue && !this.held.blocked) void this.serial(async () => { await this.checkBuilds(); this.scheduleReloads(); }).catch(() => {});
+    return kept;
+  }
   lendHeld() { return this.heldFiles.lendHeld(); }
   takeOwnUpdate() { return this.heldFiles.takeOwnUpdate(); }
   restoreTrusted(p, options) { return this.heldFiles.restoreTrusted(p, options); }
@@ -342,12 +346,41 @@ class ConfigSync {
       missing: t("The version of the team's signers file that this device trusts is not in the history, so it trusts no maintainer change until you confirm the key again in Orbit Sync's settings."),
     };
     this._setProblem("signers", msgs[signers.state] || "");
+    const foreign = this.deviceTrusted() ? await this.foreignKeys(signers).catch(() => null) : [];
+    if (foreign) this.tellForeignKeys(foreign, signers.path);
     const newest = signers.ignored?.at(-1);
     if (newest) {
       this.warnOnce(`trust.signers-ignored:${newest}`, {
         path: signers.path || this.teamPath("allowed_signers"), count: signers.ignored.length, newest: String(newest).slice(0, 12),
       });
     }
+  }
+  async foreignKeys({ active, state, path, fingerprints, candidates = [] }) {
+    const head = this.currentHead(), listed = active && state === "pinned" && head ? trust.signerFingerprints(await this.textAt(head, path) || "") : [];
+    return listed.filter(key => !fingerprints.includes(key)).map(key => ({ key, login: candidates.find(i => i.fingerprints.includes(key))?.login || "?" }));
+  }
+  tellForeignKeys(keys, path) {
+    const text = keys.length && t(
+      "{path} holds a key that does not count: {keys}, written by @{login} without a valid signature. Remove its line, or choose Trust this key in Orbit Sync's settings if you know the key. Until then your changes of this file stay on this device.",
+      { path, keys: keys.map(i => i.key).join(", "), login: keys[0].login },
+    );
+    this._setProblem("signers-foreign", text);
+    if (text) this._notice(`signers-foreign:${keys.map(i => i.key).join()}`, text);
+  }
+  async filterSigners(res) {
+    const p = res.stage.find(i => this.signersFile(i));
+    if (!p) return;
+    let reason = "holds a key that does not count";
+    try {
+      const listed = trust.signerFingerprints((await this._readBytes(p))?.toString("utf8") || "");
+      if (!(await this.foreignKeys(await this.deviceSigners())).some(i => listed.includes(i.key))) return;
+    } catch (e) {
+      reason = "its author could not be checked yet";
+      this.warnOnce("trust.signers-unchecked", { error: errTag(e) });
+    }
+    res.stage = res.stage.filter(i => i !== p);
+    res.held.push(p);
+    (res.skipped ||= []).push({ path: p, reason });
   }
   async signersStatus() {
     await this.ensureState();
@@ -1142,6 +1175,7 @@ class ConfigSync {
       }
     }
     if (maintainer) await this.filterBuilds(res, base.enabled.add(this.selfId));
+    if (maintainer) await this.filterSigners(res);
     if (maintainer && res.stage.includes(this.appearancePath)) {
       await this.ensureState();
       if (this.state.appearance && await this.suspendAppearance({ clear: true })) res.stage = res.stage.filter(p => p !== this.appearancePath);
@@ -1227,7 +1261,7 @@ class ConfigSync {
         for (const p of paths) if ((await this.heldFiles.diskState(p, heads.get(p))).atHead) clean.push(p);
       }
       if (this.currentHead() !== head) return;
-      if (clean.length) await this.heldFiles.checkPulled(clean, before);
+      if (clean.length) await this.heldFiles.checkPulled(clean, before, await this.plugin.engine.hadHere?.());
       this.noteChecked(head);
     } catch (e) {
       this.problems.set("team-check", t("Could not check who changed {path}: {error}", { path: this.configDir, error: this._scrubErr(e) }));
@@ -1483,9 +1517,10 @@ class ConfigSync {
   }
   async checkBuilds() {
     const plugins = this.app.plugins;
-    if (this.held.blocked || typeof plugins?.loadManifests !== "function") return;
+    this.buildsDue = Boolean(this.held.blocked);
+    if (this.buildsDue || typeof plugins?.loadManifests !== "function") return;
     try { await plugins.loadManifests(); } catch { return; }
-    await this.heldFiles.forgetGone();
+    await this.heldFiles.forgetGone().catch(e => this.warnOnce("config.held-unsettled", { error: errTag(e) }));
     const started = Math.floor(globalThis.performance?.timeOrigin || 0), ctx = this._newCtx();
     for (const [id, inst] of Object.entries(plugins.plugins || {})) {
       let changed = Boolean(plugins.manifests?.[id]?.version && inst?.manifest?.version && plugins.manifests[id].version !== inst.manifest.version);
@@ -1516,11 +1551,15 @@ class ConfigSync {
     const ctx = this._newCtx();
     const { ok, val: list } = await this._verifyConfig(`${this.configDir}/community-plugins.json`, "plugins-unverified", ctx, this.deviceTrusted(), true);
     if (!ok || !Array.isArray(list)) return [];
-    const wanted = list.filter(id => typeof id === "string"), verified = new Set();
-    for (const id of wanted) if ((await this.verifyPluginBuild(id, ctx)).ok) verified.add(id);
+    const wanted = list.filter(id => typeof id === "string");
     this.sharedList = wanted;
+    const verify = async () => {
+      const verified = new Set();
+      for (const id of wanted) if ((await this.verifyPluginBuild(id, ctx)).ok) verified.add(id);
+      return verified;
+    };
     const res = await applyCommunityPlugins(this.app, wanted, {
-      apiVersion: this.apiVersion(), self: this.selfId, failed: this.failedPlugins, verified, signal: this.plugin.unloading?.signal,
+      apiVersion: this.apiVersion(), self: this.selfId, failed: this.failedPlugins, verify, signal: this.plugin.unloading?.signal,
       capture: id => this.heldFiles.attempt(id),
     });
     for (const id of res.enabled) { loadedAt().set(id, Date.now()); this.problems.delete(`reload-${id}`); }
@@ -1726,7 +1765,7 @@ class ConfigSync {
           if (e?.code === PLUGIN_TIMEOUT) { if (this.running) this.pluginTimeout(id, e.pending); return; }
           res = { reloaded: Boolean(this.app.plugins?.plugins?.[id]), error: msgOf(e) };
         }
-        if (res.error === "gone") return;
+        if (res.error === "gone") { if (this.sharedList?.includes(id)) await this.applyCommunity(); return; }
         if (res.error === "busy") { this.reloads.set(id, job); return; }
         loadedAt().set(id, Date.now());
         if (!this.running) return;

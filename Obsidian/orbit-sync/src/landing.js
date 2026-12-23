@@ -12,7 +12,14 @@ function createLanding(app, { logger = null, clock = globalThis } = {}) {
     logger?.warn?.(event, data);
   };
 
+  const saveNow = owner => { try { return owner?.requestSaveConfig?.run?.(); } catch { return undefined; } };
+
   function write(work) {
+    const saves = [app.vault, app.internalPlugins, app.plugins].map(saveNow).filter(Boolean);
+    return saves.length ? Promise.allSettled(saves).then(() => takeTurn(work)) : takeTurn(work);
+  }
+
+  function takeTurn(work) {
     const { adapter } = app.vault;
     if (typeof adapter?.queue !== "function") {
       report("sync.file-queue-missing");

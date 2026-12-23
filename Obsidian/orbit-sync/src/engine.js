@@ -10,8 +10,8 @@ const {
 } = require("./git");
 const { isProtected, topOf, keptFolder, KEPT_DIR } = require("./protection");
 const { isGitattributes } = require("./config-policy");
-const { doubtful, lostFiles } = require("./deletions");
-const { mergeFile, conflictsIn, copyPath, extension } = require("./merge");
+const { doubtful, lostFiles, removalOf } = require("./deletions");
+const { mergeFile, conflictsIn, copyPath, isCopyOf, extension } = require("./merge");
 const { movesToMerge } = require("./known-moves");
 const { HalfMoves, HALF_MOVES } = require("./half-moves");
 const { Renames, RENAMES } = require("./renames");
@@ -1586,11 +1586,11 @@ class SyncEngine {
     try {
       const planned = await pullDelta(), changed = mayCommit ? await this.changedFiles(planned.entries) : [];
       if (changed.length) throw Object.assign(new Error("Files of this pull changed since the last commit."), { commitFirst: true, changed });
-      if (!resumed) here = await this.settingsBefore(planned.added, aside);
+      here = await (resumed ? this.hadHere() : this.settingsBefore(planned.added, aside));
       this.markSelfWrite(planned.paths, 3000, written);
       announced = { before, target: targetCommit, added: planned.added, modified: planned.modified, deleted: planned.deleted };
       this.announce("pulling", announced);
-      const landed = await this.landPull(repo, { before, target, files: incoming.entries, resumed }), own = await this.settleMine(landed.mine);
+      const landed = await this.landPull(repo, { before, target, files: incoming.entries, resumed, here }), own = await this.settleMine(landed.mine);
       waits = landed.waits;
       if (waits.length) this.dirty = true;
       if (own.length) held ||= { paths: [], base: new Map(), from: new Map(), added: [], orphans: [] };
@@ -1645,10 +1645,16 @@ class SyncEngine {
   async settingsBefore(added, aside) {
     const here = new Map(), copies = new Map(aside.map(i => [i.path, i.copy]));
     for (const p of added.filter(i => this.isConfig(i))) {
+      const left = copies.has(p) || await this.lexists(p) ? "" : await this.leftAside(p);
+      if (left) { copies.set(p, left); aside.push({ path: p, copy: left }); }
       try { here.set(p, await this.git.trimmed(["hash-object", "-w", "--stdin"], { input: await this.fs.readFile(this.workFile(copies.get(p) || p)) })); }
       catch (err) { if (!["ENOENT", "ENOTDIR"].includes(err?.code)) here.set(p, null); }
     }
     return here;
+  }
+  async leftAside(p) {
+    const folder = p.slice(0, p.lastIndexOf("/") + 1), names = await this.fs.readdir(this.workFile(folder)).catch(() => []), copies = names.map(name => folder + name).filter(copy => isCopyOf(copy, p)).sort();
+    return copies.length && !await this.git.trimmed(["log", "-1", "--format=%H", "HEAD", "--", p]) ? copies.at(-1) : "";
   }
   async dropSpareCopies(aside) {
     for (const { path: p, copy } of aside) {

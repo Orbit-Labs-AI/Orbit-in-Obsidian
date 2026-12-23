@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createTeam, build, release, file, syncFile, SYNC, LIST } from "./held-device.mjs";
+import { createTeam, build, release, file, syncFile, eachOrder, SYNC, LIST } from "./held-device.mjs";
 
 const SELF = "orbit-sync", MAIN = file("tasks"), STYLES = file("tasks", "styles.css");
 const base = { [SYNC]: syncFile(["maint"]), [LIST]: JSON.stringify(["tasks", SELF]), ...build("tasks", "v1").files, ...release({ [SELF]: "v1" }) };
@@ -47,4 +47,43 @@ test("a forged build that Git brought while Obsidian was closed stops running on
   await bob.start();
   await bob.cycle();
   assert.deepEqual([bob.read(MAIN), running(bob)], ["tasks v1\n", "v1"]);
+}));
+
+const RECORD = "held-config.json", busy = code => Promise.reject(Object.assign(new Error(code), { code }));
+function whileFails(device, op, code) {
+  const real = device.engine.fs, state = { fails: true };
+  device.engine.fs = new Proxy(real, { get: (fs, name) => (typeof fs[name] !== "function" ? fs[name] : (file, ...rest) => (state.fails && name === op && String(file).includes(RECORD) ? busy(code) : fs[name](file, ...rest))) });
+  return state;
+}
+
+for (const order of eachOrder) test(`a build that no maintainer wrote stops running once the record of kept files can be read, although it was locked through the whole start (${order})`, () => withTeam({ ...base, ...release({ tasks: "v1", [SELF]: "v1" }) }, async team => {
+  const bob = await team.device("bob", { enabled: ["tasks"] }).start();
+  await bob.quit();
+  team.push("a member changes the plugin", { [MAIN]: "tasks other\n" }, "carol");
+  bob.pullOnly();
+  bob.open();
+  const load = bob.loadPlugins, record = whileFails(bob, "readFile", "EBUSY");
+  bob.loadPlugins = async () => { await load(); globalThis[Symbol.for("orbit-sync.loaded-at")].set("tasks", Date.now() - 10000); };
+  await bob.start(order);
+  assert.equal(running(bob), "other", "nothing is decided while the record cannot be read");
+  record.fails = false;
+  await bob.cycle();
+  await bob.cycle();
+  assert.deepEqual([bob.read(MAIN), running(bob)], ["tasks v1\n", "v1"]);
+}));
+
+test("a start opens its views and the team's sidebars also when the record of kept files cannot be saved", () => withTeam({ ...base, ...release({ tasks: "v1", [SELF]: "v1" }) }, async team => {
+  const bob = await team.device("bob", { enabled: ["tasks"] }).start();
+  await bob.cycle();
+  const main = team.s.git(bob.dir, "rev-parse", `HEAD:${MAIN}`).trim();
+  await bob.quit();
+  bob.write(`.git/orbit-sync/${RECORD}`, JSON.stringify({ schema: 1, paths: {}, ran: { [file("gone")]: main } }));
+  bob.open();
+  const opened = [], record = whileFails(bob, "open", "ENOSPC");
+  bob.config.startup = () => { opened.push("views and sidebars"); };
+  await bob.start("settings first");
+  assert.deepEqual(opened, ["views and sidebars"]);
+  record.fails = false;
+  await bob.restart("settings first");
+  assert.equal(bob.record().ran?.[file("gone")], undefined, "what could not be tidied up then is tidied up now");
 }));
