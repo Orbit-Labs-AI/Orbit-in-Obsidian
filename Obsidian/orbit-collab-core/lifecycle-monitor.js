@@ -21,7 +21,33 @@ const { T, O, A, nfc, low, norm, base, dir, err, isMd, isDir, cmp, iso, byIso, s
 
 const F = Object.freeze;
 const AWAY_MS = 1728e5, TRACE_MS = 216e5;
-const PTYPES = S("leak partial-operation forked orphan-attachment unreadable-operation registry-missing registry-changed registry-unregistered registry-unreadable expired-batch cycle dangling-record");
+const FINDING = F({
+  dangling: "Records that point to a document gone without a trace", "dangling-record": "Records that point to a record that no longer exists",
+  orphan: "Records whose owner is gone", "orphan-attachment": "Attachments that no note or canvas uses",
+  cycle: "Chains of tasks that lead to no live document", leak: "Items whose documents were archived or deleted elsewhere",
+  "stale-operation": "Operations left planned for more than 7 days", "partial-operation": "Operations that ended with problems",
+  forked: "Archived copies of pages that live on under another name",
+  "held-records": "Records this device cannot read; what they point to is unknown, so nothing is collected for them",
+  "unreadable-operation": "Operation records that could not be read",
+  "registry-missing": "Registry rows whose file is gone", "registry-changed": "Registered files that have changed",
+  "registry-unregistered": "Files without a row in the registry", "registry-unreadable": "Registries that are not valid",
+  "expired-batch": "Archived files past their retention",
+});
+const ACTION = F({
+  leak: "Settle what nothing keeps: lifecycle.settle, or Rebuild caches and clean up.",
+  "partial-operation": "Try the operation again: lifecycle.retry, or Rebuild caches and clean up.",
+  forked: "Delete one of the two.",
+  "orphan-attachment": "Archive or delete the attachments that no page uses.",
+  "unreadable-operation": "Repair or remove the unreadable lifecycle records.",
+  "registry-missing": "Bring the files back or remove their rows from the registry.",
+  "registry-changed": "Keep each changed original as a new file.",
+  "registry-unregistered": "Sort the new attachments and register them.",
+  "registry-unreadable": "Correct the registry or its entry in registries.json.",
+  "expired-batch": "Remove the archive batches past their retention in one commit.",
+  cycle: "Break the cycle of linked tasks or decisions.",
+  "dangling-record": "Remove the links to records that no longer exist.",
+});
+const PTYPES = Object.keys(ACTION);
 const ACT_FILE = /^([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)\.actions\.jsonl$/;
 
 const lsG = (app, k, d = null) => safe(() => app.loadLocalStorage?.(k), d);
@@ -64,7 +90,7 @@ function digestOf(fs0, { now = Date.now() } = {}) {
   for (const ch of sig) h = (h * 31 + ch.codePointAt(0)) >>> 0;
   const title = t("Lifecycle: {count} item(s) need a person", { count: total });
   return {
-    title, body: [title, ...ts.map(k => `- ${c.get(k)} × ${k}`), "lifecycle.health / lifecycle.scan"].join("\n").slice(0, 1990),
+    title, body: [title, ...ts.map(k => "- " + t("{count} × {type}: {action}", { count: c.get(k), type: t(FINDING[k]), action: t(ACTION[k]) })), t("Agents read the details with lifecycle.health and lifecycle.scan.")].join("\n").slice(0, 1990),
     key: `lifecycle-digest-${new Date(now).toISOString().slice(0, 10)}-${h.toString(16).padStart(8, "0")}`,
     signature: sig, total, counts: Object.fromEntries(c),
   };
@@ -344,9 +370,7 @@ class LifecycleMonitor {
           }
           for (let i = 0; i < q.length; i += 16) await Promise.all(q.slice(i, i + 16).map(async fl => {
             try {
-              const ts = noteTargets(fl.path, await this.app.vault.cachedRead(fl));
-              for (const d of Object.keys(resL[fl.path] || {})) ts.add(norm(d));
-              parsed.set(fl.path, ts);
+              parsed.set(fl.path, noteTargets(fl.path, await this.app.vault.cachedRead(fl)));
             } catch (error) { warn(this.plugin, "registry-note-failed", error, { path: fl.path }); }
           }));
           const pl = planRegistry(man, sp, {
@@ -467,4 +491,4 @@ class LifecycleMonitor {
   }
 }
 
-module.exports = { AWAY_MS, LifecycleMonitor, buildRank, compareRank, digestOf, electDevice, lastStamp, lsG, lsS };
+module.exports = { AWAY_MS, FINDING, LifecycleMonitor, buildRank, compareRank, digestOf, electDevice, lastStamp, lsG, lsS };

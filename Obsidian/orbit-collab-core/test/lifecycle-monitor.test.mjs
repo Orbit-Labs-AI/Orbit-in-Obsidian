@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const R = require("../lifecycle-service.js");
 const { LifecycleMonitor, electDevice, buildRank, compareRank, digestOf, lastStamp, AWAY_MS } = R;
+const PTYPES = "leak partial-operation forked orphan-attachment unreadable-operation registry-missing registry-changed registry-unregistered registry-unreadable expired-batch cycle dangling-record".split(" ");
 const { place } = require("../store-layout.js");
 const { teamFileUnavailable } = require("../team-file.js");
 
@@ -110,6 +111,22 @@ describe("the lifecycle monitor", () => {
     assert.ok(digest.body.length <= 2000);
     assert.equal(digestOf([...findings].reverse(), { now: Date.parse("2026-12-04T23:00:00.000Z") }).key, digest.key);
     assert.equal(digestOf([{ type: "dangling" }, { type: "registry-history" }]), null);
+  });
+
+  it("the digest says in the interface language what was found and what helps, for every type, and fits into a notice", () => {
+    const i18n = require("../../orbit-core/runtime/i18n.js"), findings = PTYPES.map(type => ({ type, count: 123456 }));
+    try {
+      for (const [language, line] of [["en", "- 3 × Registry rows whose file is gone: Bring the files back or remove their rows from the registry."], ["zh-CN", "- 3 项登记表里文件已不在的行：找回这些文件，或从登记表中移除它们的行。"]]) {
+        i18n.configureI18n({ language, catalogs: [require("../../orbit-core/locales/collab/lifecycle.js")] });
+        assert.equal(digestOf([{ type: "registry-missing", count: 3 }]).body.split("\n")[1], line);
+        const { body } = digestOf(findings), lines = body.split("\n");
+        assert.ok(body.length < 1990, String(body.length));
+        assert.equal(lines.length, PTYPES.length + 2);
+        assert.match(lines.at(-1), /lifecycle\.scan/);
+        for (const text of lines) assert.equal(/\p{Script=Han}/u.test(text), language === "zh-CN", text);
+        for (const text of lines) assert.ok(!PTYPES.some(type => text.includes("× " + type) || text.includes("项" + type)), text);
+      }
+    } finally { i18n.configureI18n({ language: "zh-CN", catalogs: [] }); }
   });
 
   it("the acting maintainers' device repairs a registry once, logs the repair with its undo and posts one digest", async () => {
@@ -271,7 +288,7 @@ it("a maintainer device not seen for 48 hours is skipped, so a retired device ne
     const health = await monitor.pass("test", { trace: true });
     assert.deepEqual([health.counts["orphan-attachment"], health.counts["unused-file"], health.needPerson], [1, 2, 1]);
     assert.equal(posted.length, 1);
-    assert.match(posted[0].body, /1 × orphan-attachment/);
+    assert.match(posted[0].body, /1 × Attachments that no note or canvas uses/);
     monitor.dispose();
   });
 
