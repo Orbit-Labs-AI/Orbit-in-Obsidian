@@ -174,6 +174,21 @@ for (const [what, before, from, to] of [
   });
 }
 
+test("a page stays one page when the letter case of its folder and then of its own name changed, and it is later moved and edited", async t => {
+  const { team, alice, bob, text, pages, records, rename } = await teamOf(t), NEW = "archive/Plan.md";
+  if (alice.git("config", "--type=bool", "--default=false", "core.ignorecase").trim() !== "true") { t.skip("Git sees the new letter case on this disk"); return; }
+  alice.rename("notes", "Notes");
+  alice.engine.noteRenames([PLAN, DRAFT, OTHER].map(name => [name, name.replace("notes/", "Notes/")]));
+  rename("Notes/plan.md", "Notes/Plan.md");
+  await team.run(["alice", "bob"]);
+  rename("Notes/Plan.md", NEW);
+  alice.edit(NEW, byAlice);
+  bob.edit(PLAN, byBob);
+  await team.run(["alice", "bob"]);
+  await team.settle();
+  assert.deepEqual([pages(), text(NEW), records()], [[NEW, DRAFT].sort(), byBob(byAlice(TEXT)), []]);
+});
+
 test("a name that changes only in letter case leaves the page one page: Git on Mac and Windows keeps the old spelling until somebody stages the new one", async t => {
   const NEW = "notes/Plan.md", { alice, bob, text, pages, records, rename, meet } = await teamOf(t), ignoresCase = alice.git("config", "--type=bool", "--default=false", "core.ignorecase").trim() === "true";
   if (ignoresCase) rename(PLAN, NEW); else { alice.git("mv", PLAN, NEW); alice.engine.noteRenames([[PLAN, NEW]]); }
