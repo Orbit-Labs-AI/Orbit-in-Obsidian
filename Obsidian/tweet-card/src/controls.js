@@ -3,7 +3,7 @@
 const { Menu, Notice, editorInfoField, setIcon } = require('obsidian');
 const { t, registerCatalogs } = require('../../orbit-core/runtime/i18n');
 const { STRINGS, lang } = require('./strings');
-const { uniqueLink, insideBlock, parseLinkLine, isCard, switchLink, resizeLink, sameUrl, safeUrl, sectionDigest } = require('./links');
+const { uniqueLink, insideBlock, parseLinkLine, isCard, switchLink, resizeLink, shownWidth, sameUrl, safeUrl, sectionDigest } = require('./links');
 const { tryGet, pluginApi, makeButton, setCardWidth, widthRange } = require('./render');
 
 registerCatalogs([() => require('../../orbit-core/locales/collab/cards'), () => require('../../orbit-core/locales/shared/common')]);
@@ -170,13 +170,15 @@ const resizeNoteLine = (plugin, path, lineNo, width) => rewriteNoteLine(
 
 const switchCard = (plugin, host, on) => editLine(plugin, host, ...switchOp(plugin, on));
 
+const isAsWide = (link, { where, width }) => link.width === width || (!where.section && shownWidth(link.label) === width);
+
 async function resizeCard(plugin, host, width) {
   const card = host.orbitCard;
   if (!card) return false;
   const val = width === null ? null : Math.round(width);
   const changed = val !== card.width && await editLine(
     plugin, host,
-    link => isCard(link, plugin.settings.namedLinks) && (Boolean(card.where?.view) || link.width === card.width),
+    link => isCard(link, plugin.settings.namedLinks) && (Boolean(card.where.view) || isAsWide(link, card)),
     text => resizeLink(text, val, shortUrl),
   );
   if (changed) card.width = val;

@@ -38,6 +38,22 @@ test("a four-space fence sample never exposes a link to a stale click or hides t
   assert.equal(disk.text(path), text);
 });
 
+test("in a note that begins with a byte order mark the second of two equal cards is widened and switched, and the mark stays", async t => {
+  const text = "# Title\n\n" + card + "\n\nText\n\n" + card + "\n";
+  const { plugin, dom, source, disk, vault, notices } = await startCards(t, { files: { [path]: "\uFEFF" + text }, data: { settings: { namedLinks: true, language: "en" } } });
+  const drawn = { text: await vault.read(vault.getFileByPath(path)), lineStart: 6, lineEnd: 6 };
+  const root = dom.document.body.createDiv();
+  root.createEl("p").createEl("a", { cls: "external-link", text: "Source|400", href: url, attr: { title: "card" } });
+  source("live-preview").renderLinks(plugin, root, { sourcePath: path, getSectionInfo: () => drawn, addChild() {} });
+  const host = root.querySelector(".tweet-card-host");
+  const second = changed => "\uFEFF" + text.slice(0, text.lastIndexOf(card)) + changed + "\n";
+  assert.equal(await plugin.resizeCard(host, 520), true);
+  assert.equal(disk.text(path), second(card.replace("400", "520")));
+  assert.equal(await plugin.switchCard(host, false), true);
+  assert.equal(disk.text(path), second("[Source](" + url + ' "nocard")'));
+  assert.equal(notices.length, 0);
+});
+
 test("a closing fence counts indentation inside the quote and list, not from the margin", async t => {
   const { plugin, disk, host } = await reading(t);
   const text = ["> 1. ~~~md", ">        ~~~", ">    " + card, ">       ~~~", "", card].join("\r\n");

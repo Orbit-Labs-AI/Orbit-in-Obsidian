@@ -62,7 +62,7 @@ async function reviewKey(plugin, page) {
   if (!identity && !plugin.isManagedVault?.()) return "";
   const pending = () => new Error(t("Wait for Orbit Identity to verify the page review before publishing."));
   let verdict;
-  try { verdict = await identity?.reviews?.check?.(page); } catch { throw pending(); }
+  try { verdict = await identity?.reviews?.check?.(page); } catch (error) { throw error?.code === "CONFLICT" ? error : pending(); }
   if (!verdict?.state || verdict.incomplete || verdict.conflicted) throw pending();
   if (!["none", "approved"].includes(verdict.state)) throw new Error(t("This page is waiting for review. Publish it after the review."));
   return JSON.stringify([verdict.state, verdict.decisionId, verdict.round]);
