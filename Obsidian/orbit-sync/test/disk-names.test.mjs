@@ -84,6 +84,20 @@ for (const [what, from, to] of [["a page", "Notes/Weekly.md", "Notes/weekly.md"]
   }
 }
 
+test("a folder gets an earlier letter case again when a member renames it in Obsidian while a colleague's edit and new page in it wait to be pulled, and keeps both members' text", async t => {
+  const { lab, alice, bob, pages, pagesOn, meet } = await teamOf(t), expected = [...pages(), "Notes/New.md"].sort();
+  renameInObsidian(alice, "Notes", "notes");
+  await meet("alice", "bob");
+  alice.edit("notes/Weekly.md", text => text.replace("Line 2 of", "Alice's line 2 of"));
+  alice.write("notes/New.md", textOf("the new page"));
+  await alice.sync();
+  renameInObsidian(bob, "notes", "Notes");
+  bob.edit("Notes/Weekly.md", text => text.replace("Line 9 of", "Bob's line 9 of"));
+  await meet("bob", "alice", "bob");
+  assert.deepEqual([pages(), pagesOn(alice), pagesOn(bob)], [expected, expected, expected]);
+  assert.equal(lab.remoteText("Notes/Weekly.md"), WEEK.replace("Line 2 of", "Alice's line 2 of").replace("Line 9 of", "Bob's line 9 of"));
+});
+
 test("a page that a member renames in a folder with an earlier letter case on the disk leaves the folder to the team's", async t => {
   const { alice, bob, pages, pagesOn, meet } = await teamOf(t);
   renameInObsidian(alice, "Notes", "notes");
