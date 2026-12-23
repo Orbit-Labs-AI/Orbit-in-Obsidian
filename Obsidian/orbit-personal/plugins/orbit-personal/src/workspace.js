@@ -438,7 +438,7 @@ class WorkspaceService {
   }
   list() { return this.listCache || Object.freeze([]); }
   count() { return this.records.size; }
-  hasAny() { return this.records.size > 0; }
+  hasAny() { return this.list().some(record => record.nativeKind === "task"); }
   get(id) { return this.records.get(id) || null; }
   byNote(path) { return this.byNoteIndex.get(path) || []; }
   quarantined() { return [...this.quarantinedFiles.values()]; }

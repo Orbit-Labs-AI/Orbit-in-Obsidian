@@ -361,7 +361,7 @@ class OrbitPersonalPlugin extends Plugin {
     switch (operation) {
       case "workspace.query": this.assertReady(); return ws.query(args);
       case "workspace.scan": this.assertReady();
-      await ws.scan();
+      await ws.refresh();
       this.quarantineIssue();
       return {
         items: ws.count(), diagnostics: ws.diagnostics, quarantined: ws.quarantined() };

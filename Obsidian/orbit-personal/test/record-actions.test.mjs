@@ -37,12 +37,29 @@ describe("reading everything again", () => {
     assert.equal(plugin.workspaceService.get(TASK)?.values.title, "Arrived");
   });
 
+  it("a scan that an agent asks for reads the stored tasks too", async () => {
+    const plugin = await host();
+    plugin.app.put(otherFile, createLine("Arrived"));
+    assert.equal((await plugin.request({ operation: "workspace.scan" })).items, 1);
+  });
+
   it("rebuilding the caches reads a note again even when its size and time are the same", async () => {
     const app = memoryApp(), file = app.put("Notes/a.md", "- [ ] One\n"), plugin = await host(app);
     app.files.set("Notes/a.md", "- [ ] Two\n");
     assert.equal(file.stat.size, 10);
     await rebuild(plugin);
     assert.deepEqual(plugin.workspaceService.list().map(record => record.values.title), ["Two"]);
+  });
+});
+
+describe("the first step of the getting started guide", () => {
+  it("is open while the vault holds only checkboxes, and done with the first task", async () => {
+    const app = memoryApp();
+    app.put("Notes/a.md", "- [ ] One\n");
+    const { service } = await started(app);
+    assert.equal(service.hasAny(), false);
+    await service.createTask({ title: "Mine" });
+    assert.equal(service.hasAny(), true);
   });
 });
 
