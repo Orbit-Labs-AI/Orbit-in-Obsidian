@@ -1515,11 +1515,15 @@ class ConfigSync {
     const ctx = this._newCtx();
     const { ok, val: list } = await this._verifyConfig(`${this.configDir}/community-plugins.json`, "plugins-unverified", ctx, this.deviceTrusted(), true);
     if (!ok || !Array.isArray(list)) return [];
-    const wanted = list.filter(id => typeof id === "string"), verified = new Set();
-    for (const id of wanted) if ((await this.verifyPluginBuild(id, ctx)).ok) verified.add(id);
+    const wanted = list.filter(id => typeof id === "string");
     this.sharedList = wanted;
+    const verify = async () => {
+      const verified = new Set();
+      for (const id of wanted) if ((await this.verifyPluginBuild(id, ctx)).ok) verified.add(id);
+      return verified;
+    };
     const res = await applyCommunityPlugins(this.app, wanted, {
-      apiVersion: this.apiVersion(), self: this.selfId, failed: this.failedPlugins, verified, signal: this.plugin.unloading?.signal,
+      apiVersion: this.apiVersion(), self: this.selfId, failed: this.failedPlugins, verify, signal: this.plugin.unloading?.signal,
       capture: id => this.heldFiles.attempt(id),
     });
     for (const id of res.enabled) { loadedAt().set(id, Date.now()); this.problems.delete(`reload-${id}`); }

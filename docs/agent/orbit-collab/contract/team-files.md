@@ -123,6 +123,8 @@ These files stay on the device:
 1. On a maintainer's device Orbit Sync keeps a block in `.gitignore` that lets just these files through. The text around it stays.
 2. If the same change comes back 3 times within 10 minutes, Orbit Sync stops undoing it for up to 10 minutes.
 3. A member's `.gitattributes` goes to the kept folder, and the team's version comes back.
+4. Obsidian keeps the first three rows in memory and saves them with a delay, also once after every start. Before Orbit Sync changes files in the vault, it lets Obsidian finish such a save. So what Obsidian read before a pull never goes out as a change of this device.
+5. When a new list of plugins has arrived, Obsidian's own list follows before Orbit Sync checks the builds and turns plugins on or off. What somebody turns on or off in the meantime changes the new list.
 
 ## Builds
 

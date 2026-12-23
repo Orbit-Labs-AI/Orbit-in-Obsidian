@@ -120,16 +120,25 @@ async function enableBuild(app, id, { attempt, signal } = {}) {
   return { ok: false, rolledBack: false };
 }
 
-async function applyCommunityPlugins(app, list, { apiVersion, self, failed = new Map(), verified = null, settleMs = PLUGIN_SETTLE_WAIT_MS, capture, signal }) {
+function takeList(plugins, wanted, self) {
+  const set = plugins.enabledPlugins;
+  if (!(set instanceof Set)) return;
+  set.clear();
+  for (const id of wanted) set.add(id);
+  if (self && !set.has(self) && plugins.plugins?.[self]) set.add(self);
+}
+
+async function applyCommunityPlugins(app, list, { apiVersion, self, failed = new Map(), verify = null, settleMs = PLUGIN_SETTLE_WAIT_MS, capture, signal }) {
   const res = { enabled: [], disabled: [], skipped: [], failed: [], rolledBack: [] }, plugins = app.plugins;
   if (!Array.isArray(list) || !plugins?.enablePlugin || (plugins.isEnabled && !plugins.isEnabled())) return res;
   const settled = await pluginsSettled(plugins, settleMs), loading = settled ? "" : plugins.loadingPluginId;
   const wanted = list.filter(id => typeof id === "string"), set = plugins.enabledPlugins instanceof Set ? plugins.enabledPlugins : null;
-  const absent = wanted.filter(id => !plugins.plugins?.[id] && id !== loading);
+  const extra = set && settled ? [...set].filter(id => !wanted.includes(id) && id !== self) : [];
+  if (settled) takeList(plugins, wanted, self);
+  const verified = await verify?.(), absent = wanted.filter(id => !plugins.plugins?.[id] && id !== loading);
   const unverified = verified ? absent.filter(id => !verified.has(id)) : [];
   const missing = absent.filter(id => !unverified.includes(id));
   for (const id of unverified) res.skipped.push({ id, reason: "unverified" });
-  const extra = set && settled ? [...set].filter(id => !wanted.includes(id) && id !== self) : [];
   if (!missing.length && !extra.length && !unverified.length) return res;
   if (missing.length) await plugins.loadManifests?.();
   const failedCall = (id, e) => res.failed.push(e?.code === PLUGIN_TIMEOUT ? { id, error: "timeout", pending: e.pending } : { id, error: String(e?.message || e) });
@@ -159,11 +168,7 @@ async function applyCommunityPlugins(app, list, { apiVersion, self, failed = new
     if (ok) { res.enabled.push(id); failed.delete(id); }
     else { res.failed.push({ id, error: "load" }); failed.set(id, key); }
   }
-  if (set) {
-    set.clear();
-    for (const id of wanted) set.add(id);
-    if (self && !set.has(self) && plugins.plugins?.[self]) set.add(self);
-  }
+  if (!settled) takeList(plugins, wanted, self);
   return res;
 }
 
