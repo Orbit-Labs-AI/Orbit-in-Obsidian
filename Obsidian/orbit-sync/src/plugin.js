@@ -1447,7 +1447,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       return { ...list(), asked: many ? asked : asked[0] };
     }
     if (action === "restore" && entries.some(e => e.action !== "delete")) throw new Error("restore brings back a held deletion; use discard for other changes.");
-    return { ...list(), result: await this.discardHeld(many ? wanted : wanted[0]) };
+    const result = await this.discardHeld(many ? wanted : wanted[0]);
+    return { ...list(), result };
   }
   async readTeamSettings() {
     try { return teamSettingsOf(typeof this.loadData === "function" ? await this.loadData() : null); }

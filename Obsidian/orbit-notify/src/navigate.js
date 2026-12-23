@@ -10,11 +10,8 @@ const boardRoute = kind => (kind === "decision" ? "board.openDecision" : "board.
 
 class Navigation {
   async routeBoard(route, payload, options = {}) {
-    const router = this.app?.[require("../../orbit-core/runtime/shared").ORBIT_SHARED_KEY]?.router;
-    if (router?.has?.(route)) {
-      const handled = await router.open(route, payload, options);
-      if (handled !== false) return handled;
-    }
+    const router = require("../../orbit-core/runtime/router").getRouter(this.app);
+    if (router.has(route)) return router.open(route, payload, options);
     const board = this.boardApi(), method = route === "board.openDecision" ? "openDecision" : "openTask";
     if (typeof board?.[method] === "function") {
       return board[method](payload.id, { view: "detail", ...(payload.focusCommentId ? { commentId: payload.focusCommentId } : {}), ...options });

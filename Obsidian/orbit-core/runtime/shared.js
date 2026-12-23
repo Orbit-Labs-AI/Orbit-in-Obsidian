@@ -46,4 +46,4 @@ function releaseSharedOwner(app, owner) {
   shared.router?.releaseOwner?.(owner);
 }
 
-module.exports = { ORBIT_SHARED_KEY, getShared, registerShared, releaseSharedOwner };
+module.exports = { getShared, registerShared, releaseSharedOwner };

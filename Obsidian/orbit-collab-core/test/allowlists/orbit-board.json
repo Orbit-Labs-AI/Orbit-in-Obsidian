@@ -71,7 +71,6 @@
   },
   "registry-key-owner": {
     "orbit-board/src/plugin.js": [
-      "Symbol.for(\"orbit.shared.v1\")",
       "Symbol.for(\"orbit.startup.v1\")"
     ]
   },
