@@ -397,19 +397,18 @@ describe("orbit-core runtime/visibility", () => {
     assert.doesNotThrow(() => rebuildWhenMoved(null)());
   });
 
-  it("rebuildView opens the tab of a view once more with its state, once however often it is asked meanwhile, and leaves a tab alone that shows another view", async () => {
-    const host = createHost(), leaf = movableLeaf(host, host.win, () => {});
-    leaf.show("state");
+  it("rebuildView opens the tab of a view once more with its state, once however often it is asked meanwhile, and leaves a tab alone that shows another view", async t => {
+    const { clock, leaf, opened } = await tabInPopout(t, () => {});
     const first = leaf.view;
     rebuildView(first);
     rebuildView(first);
-    await host.clock.advance(0);
-    assert.deepEqual(leaf.log, [["state", "main"], ["state", "main"]]);
+    await clock.advance(0);
+    assert.deepEqual(opened, ["pop-out", "pop-out"]);
+    assert.deepEqual(leaf.view.getState(), { tab: "tasks" });
     rebuildView(first);
     rebuildView(null);
-    await host.clock.advance(0);
-    assert.equal(leaf.log.length, 2);
-    leaf.close();
+    await clock.advance(0);
+    assert.equal(opened.length, 2);
   });
 
   it("visibility.js keeps visibility only: frame, idle and turn timing come from frame.js", () => {
