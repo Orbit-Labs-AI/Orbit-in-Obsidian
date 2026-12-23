@@ -435,8 +435,8 @@ class WorkspaceService {
     return stored;
   }
   pathToSave(path, written, { hint = null, until = written.until } = {}) {
-    const shown = this.follow(path, written, hint), then = { ...written, until }, isClear = ["here", "unseen"].includes(this.whereabouts(shown, then).state);
-    return isClear || this.follow(path, then, hint) !== shown ? shown : path;
+    const shown = this.follow(path, written, hint), isClear = ["here", "unseen"].includes(this.whereabouts(shown, written).state);
+    return isClear || until !== written.until ? shown : path;
   }
   linksToSave(links, written, { hints = [], until } = {}) {
     return [...new Set(links.map((path, i) => this.pathToSave(path, written, { hint: hints.length === links.length ? hints[i] : null, until })))];
