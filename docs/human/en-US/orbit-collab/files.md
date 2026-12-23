@@ -89,12 +89,13 @@ If a task, a decision, a comment or a picture would lose its only page, a dialog
 
 | Choice | What happens to the item |
 | --- | --- |
-| **Keep** | It stays. A vote goes on without its page, and an open mention becomes a task. A review cannot be kept |
+| **Keep** | It stays, and a vote stays open without the page. An open mention becomes a task. A review has no **Keep**, because it cannot go on without its page |
 | **Archive** | It goes to the archive and comes back with the page. This is chosen at first, also when you delete |
 | **Delete** | It is deleted. Only for a deletion, and only where you may delete the item |
 
 - **Whole group** sets a group; **Keep all**, **Archive all** and **Delete all** set everything.
 - Checkboxes written in the page go with it.
+- Tasks, votes, comments and settings belong to the page, not to its name. If `report.md` was renamed to `report W50.md` and you archive the next `report.md`, what belongs to the page of week 50 stays with it.
 - What also belongs to another page stays. You find it under **Still linked to other documents**.
 - What only somebody else may change is kept, and the dialog names this person.
 - **Cancel** changes nothing.
