@@ -105,6 +105,65 @@ for (const [how, left] of Object.entries({ "empty": "", "filled with zeros": zer
   });
 }
 
+for (const [when, waitsFirst] of [["while the page waits", true], ["in the same step", false]]) for (const [what, fresh] of [["with words", "A new plan.\n"], ["without words", ""]]) {
+  test(`a new page ${what} that takes the old name of a renamed and emptied one ${when} replaces nothing before the member decides, and after Restore the team has both`, async t => {
+    const { team, alice, bob, comesBack, waiting, decide, rename, keptAside } = await teamOf(t), sync = async () => { await bob.sync("change"); await team.run(["alice"]); };
+    if (waitsFirst) {
+      comesBack("");
+      await bob.sync("startup");
+      assert.deepEqual(waiting(), [PLAN]);
+    }
+    rename(PLAN, "notes/b.md");
+    bob.write("notes/b.md", "");
+    bob.write(PLAN, fresh);
+    for (let i = 0; i < 2; i++) {
+      await sync();
+      assert.deepEqual([waiting(), alice.text(PLAN), alice.text("notes/b.md"), bob.text(PLAN), bob.text("notes/b.md")], [["notes/b.md"], TEXT, null, fresh, ""]);
+    }
+    bob.restart();
+    await bob.sync("startup");
+    assert.deepEqual([waiting(), keptAside()], [["notes/b.md"], []]);
+    await decide(engine => engine.restoreEmptied());
+    await sync();
+    await team.converged();
+    assert.deepEqual([alice.text(PLAN), alice.text("notes/b.md"), keptAside(), bob.status().heldEmptied], [fresh, TEXT, [""], null]);
+  });
+}
+
+test("two emptied pages that swap their names keep both questions, and Restore gives each page its own text back", async t => {
+  const other = TEXT.replaceAll("plan", "report"), { team, alice, bob, comesBack, waiting, decide, rename } = await teamOf(t, { [PLAN]: TEXT, "notes/b.md": other });
+  bob.disk.outside.write("notes/b.md", "");
+  comesBack("");
+  await bob.sync("startup");
+  for (const [from, to] of [[PLAN, "notes/c.md"], ["notes/b.md", PLAN], ["notes/c.md", "notes/b.md"]]) rename(from, to);
+  await bob.sync("change");
+  await team.run(["alice"]);
+  assert.deepEqual([waiting().sort(), alice.text(PLAN), alice.text("notes/b.md")], [["notes/b.md", PLAN], TEXT, other]);
+  await decide(engine => engine.restoreEmptied());
+  await team.run(["alice"]);
+  await team.converged();
+  assert.deepEqual([alice.text(PLAN), alice.text("notes/b.md"), bob.status().heldEmptied], [other, TEXT, null]);
+});
+
+test("the question ends when the text is back at the old name, and when the team changes the page a new one at that name stays beside it as a copy", async t => {
+  for (const [fresh, theirs] of [[TEXT, ""], ["A new plan.\n", `${TEXT}A line from Alice.\n`]]) {
+    const { team, alice, bob, comesBack, waiting, keptAside, rename } = await teamOf(t);
+    comesBack("");
+    await bob.sync("startup");
+    rename(PLAN, "notes/b.md");
+    bob.write(PLAN, fresh);
+    await bob.sync("change");
+    if (theirs) {
+      assert.deepEqual(waiting(), ["notes/b.md"]);
+      alice.write(PLAN, theirs);
+    }
+    await team.run(["alice", "bob", "alice", "bob"]);
+    await team.converged();
+    const copies = alice.paths().filter(p => p.startsWith("notes/plan (conflict bob ")).map(p => alice.text(p));
+    assert.deepEqual([alice.text(PLAN), alice.text("notes/b.md"), copies, waiting(), keptAside()], [theirs || TEXT, null, theirs ? [fresh] : [], [], [""]]);
+  }
+});
+
 test("a renamed page that is published as it is goes out empty under its new name alone", async t => {
   const { team, alice, bob, waiting, decide, rename } = await teamOf(t);
   rename(PLAN, "notes/b.md");

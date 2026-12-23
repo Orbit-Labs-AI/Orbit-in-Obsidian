@@ -173,7 +173,7 @@ class PullPart {
   }
 
   async takeAlong(mine, waits, target) {
-    const left = mine.filter(f => f.was && !f.now && !this.emptied.has(f.path) && !this.isConfig(f.path));
+    const left = mine.filter(f => f.was && !f.now && !this.emptied.concerns(f.path) && !this.isConfig(f.path));
     if (!left.length) return mine;
     const places = await this.placesOf(left, target), team = await this.treeEntries(target, [...places.values()].filter(Boolean)), pending = await this.loadPending(), own = new Set(mine);
     for (const f of left) {
