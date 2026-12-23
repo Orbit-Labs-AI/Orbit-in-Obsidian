@@ -2,12 +2,18 @@
 
 const { Menu, setIcon } = require("obsidian");
 const kit = require("../../../../orbit-core/ui/ui-kit");
-const { renderSafeMarkdown } = require("../../../../orbit-core/markdown/safe-markdown");
+const { renderSafePersonalMarkdown } = require("../../../core/safe-markdown");
 const { t, language } = require("../../../../orbit-core/runtime/i18n");
+const { dayKey, today, addDays } = require("../../../../orbit-core/ui/dates");
+const { getRouter } = require("../../../../orbit-core/runtime/router");
+const { readableError } = require("../../../../orbit-core/runtime/error-text");
+const { leafVisible } = require("../../../../orbit-core/runtime/visibility");
 const { PRIORITIES } = require("../../../core/constants");
 const graph = require("../../../core/task-graph");
 
 const VIEW_TYPE = "orbit-board", DRAG_TYPE = "application/x-orbit-board-task", CLOSED = new Set(["done", "canceled"]);
+const BOX_STATES = ["todo", "done", "canceled"];
+const STARTING = "Orbit in Obsidian Personal is still starting. Try again in a moment.";
 const NO_API = "Enable Orbit in Obsidian Personal first.", NO_TASK = "This task is no longer available.";
 const DEF_TASK = {
   title: "", description: "", status: "todo", priority: "none", labels: [], project: "", cycle: "", due: "", parentId: "", blockedBy: [], rank: 1024, archived: false };
@@ -17,6 +23,11 @@ const holdsRel = r => Boolean(r?.source?.personal || r?.source?.kind === "db" ||
 const hasSourceNote = r => Boolean(r?.source?.path?.endsWith?.(".md") || r?.values?.note?.endsWith?.(".md"));
 const rank = r => (Number.isFinite(r?.values?.rank) ? r.values.rank : 0);
 const tCase = v => (v === "in-progress" ? "In progress" : v === "in-review" ? "In review" : v ? v[0].toUpperCase() + v.slice(1) : "None");
+const FIELD_NAMES = {
+  due: "Due date", parentId: "Parent task", blockedBy: "Blocked by", related: "Related tasks", links: "Related documents", note: "Note",
+  revisitAt: "Revisit date", chosenId: "Chosen", tasks: "Linked tasks", notes: "Linked notes",
+};
+const fieldName = f => t(FIELD_NAMES[f] || tCase(f));
 const fr = v => String(v ?? "").replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\b[0-9a-f]{40,64}\b/gi, t("Reference"));
 const plainTitle = r => (fr(r?.values?.title) || t("Untitled task")).replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (_m, a, b) => b
   || a).replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|~~|==|`/g, "").trim();
@@ -26,27 +37,6 @@ const srcMd = r => String(r?.source?.text || r?.values?.description || r?.values
   "").replace(/\s+\^orbit-[\w-]+(?=\s|$)/g, "").trim();
 const same = (a, b) => a === b || (Boolean(a && b && typeof a === "object" && typeof b === "object") && JSON.stringify(a) === JSON.stringify(b));
 const qText = v => String(v || "").trim().toLocaleLowerCase();
-
-function getRouter(app) {
-  if (!app || typeof app !== "object") return null;
-  const s = (app[Symbol.for("orbit.shared.v1")] ||= {});
-  if (typeof s.router?.register === "function") return s.router;
-  const m = new Map();
-  return (s.router = {
-    register(r, h, o) {
-      if (typeof r !== "string" || typeof h !== "function") return () => {};
-      const e = {
-        handler: h, owner: o };
-        m.set(r, e);
-        return () => {
-          if (m.get(r) === e) m.delete(r);
-          };
-          },
-    has: r => m.has(r),
-    async open(r, p, o) { const e = m.get(r); return e ? (await e.handler(p, o), true) : false; },
-    releaseOwner(owner) { for (const [k, v] of [...m]) if (v.owner === owner) m.delete(k); },
-  });
-}
 
 const el = (p, tag, cls, txt) => {
   const n = p.ownerDocument.createElement(tag);
@@ -73,7 +63,7 @@ const chip = (p, txt, tone = "gray", raw = false) => {
   };
 const renderMarkdown = (app, p, txt, sp, own) => {
   const n = el(p, "div", "ob-rich markdown-rendered");
-  void Promise.resolve(renderSafeMarkdown(app, txt || "", n, sp || "", own)).catch(() => { n.textContent = t("Preview unavailable. Open the source to read this content."); });
+  void Promise.resolve(renderSafePersonalMarkdown(app, txt || "", n, sp || "", own)).catch(() => { n.textContent = t("Preview unavailable. Open the source to read this content."); });
   return n;
 };
 
@@ -106,10 +96,7 @@ function relIdx(ts = []) {
 
 const subProg = (r, ts = []) => (Number.isFinite(r.progress?.total) ? r.progress : relIdx(ts).progressById.get(r.id) || { done: 0, total: 0 });
 const blockersOf = (r, ts = []) => relIdx(ts).blockersById.get(r.id) || [];
-const relTasks = (snap, r) => {
-  const g = graph.relatedOf(r);
-  return g.length ? g : [...(relIdx(snap?.tasks || []).relatedById.get(r?.id) || [])];
-  };
+const relTasks = (snap, r) => [...(relIdx(snap?.tasks || []).relatedById.get(r?.id) || [])];
 const descOf = (id, ts) => {
   const ch = relIdx(ts).childrenByParent, out = new Set(), st = [id];
   while (st.length) for (const c of ch.get(st.pop()) || []) if (c.id !== id && !out.has(c.id)) {
@@ -138,9 +125,7 @@ function hierarchy(rs) {
   return out;
 }
 
-const day = (o = 0) => {
-  const d = new Date(Date.now() + o * 86400000);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const day = (o = 0) => dayKey(addDays(today(), o));
 const isOverdue = v => Boolean(v?.due) && v.due < day() && !CLOSED.has(v.status);
 const dueLabel = v => {
   const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(v || "");
@@ -189,22 +174,39 @@ function compareTasks(by, upd, dir) {
 
 const between = (a, b) => {
   const lo = a ? rank(a) : null, hi = b ? rank(b) : null, v = lo === null ? (hi === null ? 1024 : hi - 1024) : hi === null ? lo + 1024 : (lo + hi) / 2;
-  if (!Number.isFinite(v) || (lo !== null && v <= lo) || (hi !== null && v >= hi)) throw new Error("Ranks full.");
+  if (!Number.isFinite(v) || (lo !== null && v <= lo) || (hi !== null && v >= hi)) throw new Error("The target position changed or is filtered out. Retry the move.");
   return v;
   };
+function rankPlan(order, at) {
+  const spread = (from, to) => {
+    const lo = from ? rank(order[from - 1]) : null, hi = to + 1 < order.length ? rank(order[to + 1]) : null, count = to - from + 1;
+    const step = lo === null || hi === null ? 1024 : (hi - lo) / (count + 1), start = lo ?? (hi === null ? 0 : hi - step * (count + 1));
+    const plan = order.slice(from, to + 1).map((task, i) => ({ task, rank: start + step * (i + 1) }));
+    const line = [lo ?? -Infinity, ...plan.map(p => p.rank), hi ?? Infinity];
+    return line.every((v, i) => !i || v > line[i - 1]) ? plan : null;
+  };
+  for (let n = 0; n < order.length; n++) {
+    const plan = (at >= n && spread(at - n, at)) || (at + n < order.length && spread(at, at + n));
+    if (plan) return plan;
+  }
+  return spread(0, order.length - 1);
+}
 const nextRank = ts => between({ values: { rank: Math.max(0, ...ts.map(rank)) } }, null);
 const firstRank = ts => between(null, { values: { rank: Math.min(0, ...ts.map(rank)) } });
 const assertUnchanged = (base, cur, fs) => {
   const ch = fs.filter(f => !same(base[f], cur[f]));
-  if (ch.length) throw new Error(t("Changed elsewhere: {fields}. Your inputs are kept. Review the latest values and explicitly reload before saving.",
-    { fields: ch.map(f => t(tCase(f))).join(", ") }));
+  if (ch.length) throw new Error(t("Changed elsewhere: {fields}. Your text is kept. Save again to use it, or take the latest values.", { fields: ch.map(fieldName).join(t(", ")) }));
   };
-const errorText = e => {
-  const s = e instanceof Error ? e.message : "The action could not be completed.", m = t(s, e instanceof Error && e.values && typeof e.values === "object" ? e.values : {});
-  return fr(m !== s || language() === "en" || /[㐀-鿿]/u.test(m) ? m : t("The action could not be completed."));
+const errorText = (e, report) => {
+  const s = e instanceof Error ? e.message : "", m = t(s, e?.values && typeof e.values === "object" ? e.values : {});
+  const readable = readableError({ name: e?.name, message: s, memberMessage: s, syscall: e?.syscall, errno: e?.errno });
+  if (readable && (m !== s || language() === "en" || /[㐀-鿿]/u.test(m))) return fr(m);
+  report?.(e);
+  return t("The action could not be completed.");
   };
+const canShow = view => leafVisible(view) && view.banner?.isConnected !== false;
 const openSrc = async (p, r) => {
-  if (!hasSourceNote(r)) throw new Error("No source.");
+  if (!hasSourceNote(r)) throw new Error("This task has no source document.");
   const a = p.provider();
   if (!a) throw new Error(NO_API);
   return a.workspace.openSource(r.id);
@@ -245,16 +247,30 @@ const pickerReasons = (ts, k, ends, row) => {
     };
     };
 
+async function writeLatest(write) {
+  for (let attempt = 1; ; attempt++) {
+    try { return await write(); }
+    catch (error) { if (error?.code !== "CONFLICT" || attempt === 3) throw error; }
+  }
+}
+
 async function modRel(p, add, k, a, b) {
   const snap = p.snapshot(), { byId } = relIdx(snap.tasks);
   if (add) { const ref = relationRefusal(snap, k, a, b); if (ref) throw new Error(ref); }
-  const id = k === "related" ? (add ? (holdsRel(byId.get(a)) ? a : holdsRel(byId.get(b)) ? b : "") : ((byId.get(a)?.values?.related || []).includes(b) ? a : b)) : b;
-  if (!id) throw new Error(t("Checkboxes of notes cannot hold related tasks."));
-  const f = k === "parent" ? "parentId" : k === "blocks" ? "blockedBy" : "related", ot = id === a ? b : a, api = await p.readyProvider(true), r = api.get("task", id);
-  if (!r) throw new Error(NO_TASK);
-  const cur = f === "parentId" ? r.values.parentId || "" : [...(r.values[f] || [])];
-  const next = f === "parentId" ? (add ? a : cur === a ? "" : cur) : (add ? (cur.includes(ot) ? cur : [...cur, ot]) : cur.filter(x => x !== ot));
-  if (!same(next, cur)) await api.workspace.updateTask(id, { [f]: next }, { expectedHeads: r.heads });
+  const holds = x => (byId.get(x)?.values?.related || []).includes(x === a ? b : a);
+  const ends = k !== "related" ? [b] : add ? [a, b].filter(x => holdsRel(byId.get(x))).slice(0, 1) : [a, b].filter(holds);
+  if (add && !ends.length) throw new Error(t("Checkboxes of notes cannot hold related tasks."));
+  const f = k === "parent" ? "parentId" : k === "blocks" ? "blockedBy" : "related", api = await p.readyProvider(true);
+  for (const id of ends) {
+    const ot = id === a ? b : a;
+    await writeLatest(async () => {
+      const r = api.get("task", id);
+      if (!r) throw new Error(NO_TASK);
+      const cur = f === "parentId" ? r.values.parentId || "" : [...(r.values[f] || [])];
+      const next = f === "parentId" ? (add ? a : cur === a ? "" : cur) : (add ? (cur.includes(ot) ? cur : [...cur, ot]) : cur.filter(x => x !== ot));
+      if (!same(next, cur)) await api.workspace.updateTask(id, { [f]: next }, { expectedHeads: r.heads });
+    });
+  }
 }
 
 function reconcile(body, map, items, { idOf, sigOf, make, fill, before }) {
@@ -289,7 +305,7 @@ const tCell = (r, at) => {
   };
 
 module.exports = {
-  VIEW_TYPE, DRAG_TYPE, CLOSED, NO_API, NO_TASK, DEF_TASK, isTodo, holdsRel, hasSourceNote, getRouter, el, inp, sel, btn, tCase, same, fr, qText, srcMd,
-    renderMarkdown, hierarchy, matches, rank, compareTasks, collator, between, nextRank, firstRank, assertUnchanged, errorText, day, isOverdue, dueLabel,
-    relIdx, subProg, blockersOf, relTasks, descOf, docLinks, noteName, openSrc, chip, openMenu, selIn, relationRefusal, pickerReasons, modRel,
+  VIEW_TYPE, DRAG_TYPE, CLOSED, BOX_STATES, STARTING, NO_API, NO_TASK, canShow, DEF_TASK, isTodo, holdsRel, hasSourceNote, getRouter, el, inp, sel, btn, tCase, same, fr, qText, srcMd,
+    renderMarkdown, hierarchy, matches, rank, compareTasks, collator, between, rankPlan, nextRank, firstRank, assertUnchanged, errorText, day, isOverdue, dueLabel,
+    relIdx, subProg, blockersOf, relTasks, descOf, docLinks, noteName, fieldName, openSrc, chip, openMenu, selIn, relationRefusal, pickerReasons, writeLatest, modRel,
     plainTitle, reconcile, mkList, mkRow, ico, tCell };

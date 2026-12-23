@@ -22,9 +22,10 @@ const dPar = (r, ids) => (r.values.parentId && r.values.parentId !== r.id && ids
 const stIcon = (tg, st) => (st === "archived" ? setIcon(kit.el(tg, "span", "orbit-ui-status"), "archive") : kit.statusIcon(tg, st));
 const dueTxt = v => (v === u.day(0) ? t("Today") : v === u.day(1) ? t("Tomorrow") : v === u.day(-1) ? t("Yesterday") : u.dueLabel(v));
 
-function syncMap(host, map, groups, { anc, make, update }) {
+function syncMap(host, map, groups, { head = null, make, update }) {
   const keep = new Set(groups.map(g => g.key));
   for (const [k, e] of map) if (!keep.has(k)) { e.end?.disconnect(); e.el.remove(); map.delete(k); }
+  let anc = head ? head.nextSibling : host.firstChild;
   for (const g of groups) {
     let e = map.get(g.key);
     if (!e) { e = make(g); map.set(g.key, e); } else update(e, g);
@@ -87,7 +88,7 @@ const tasksPanel = {
     }
     const ctx = { cols, snap, w: snap.canWrite }, sh = groups.filter(g => g.items.length);
     syncMap(list.root, list.groups, sh, {
-      anc: list.head ? list.head.nextSibling : list.root.firstChild,
+      head: list.head,
       make: g => {
         const gf = this.state.groupBy, fk = `${gf}:${g.key}`, pk = `t:${fk}`;
         const e = { key: g.key, rows: new Map(), drawn: Math.max(PAGE, this.pages.get(pk) || 0), folded: false, pk, group: g };
@@ -101,7 +102,7 @@ const tasksPanel = {
         }
         e.end = sentinel(e.body, { root: this.board, more: () => { e.drawn = nextCount(e.drawn, e.group.items.length); this.renderData(true); },
           label: n => t("Show {count} more", { count: n }) });
-        this.acceptDrops(e.el, e.body, g.key);
+        this.acceptDrops(e, g.key);
         return e;
       },
       update: (e, g) => { e.group = g; e.h?.setCount(g.count); },
@@ -207,21 +208,27 @@ const tasksPanel = {
         { due: "" }, "Change due date") });
       return;
       }
-    const isS = id === "status", opts = isS ? (u.isTodo(r) ? ["todo", "done"] : [...STATUSES, "archived"]) : PRIOS, lbl = isS ? "Change status" : "Change priority";
+    const isS = id === "status", opts = isS ? (u.isTodo(r) ? u.BOX_STATES : [...STATUSES, "archived"]) : PRIOS, lbl = isS ? "Change status" : "Change priority";
     u.openMenu(this.plugin, opts.map(o => ({ title: lbl, label: t(u.tCase(o)), action: () => this.editTask(r, isS ? (o === "archived"
       ? { archived: true } : { status: o, ...(r.values.archived ? { archived: false } : {}) }) : { priority: o }, lbl) })), ev, ctrl, this);
   },
   editTask(r, vals, lbl) {
-    return this.runTask(lbl, async () => { const api = await this.plugin.readyProvider(true), cur = api.get("task",
-      r.id); if (!cur) throw new Error(u.NO_TASK); await api.workspace.updateTask(cur.id, vals, { expectedHeads: cur.heads }); });
-    },
+    return this.runTask(lbl, async () => {
+      const api = await this.plugin.readyProvider(true);
+      await u.writeLatest(async () => {
+        const cur = api.get("task", r.id);
+        if (!cur) throw new Error(u.NO_TASK);
+        await api.workspace.updateTask(cur.id, typeof vals === "function" ? vals(cur.values) : vals, { expectedHeads: cur.heads });
+      });
+    });
+  },
   groupDefaults(k) { return this.state.groupBy === "none" ? {} : { [this.state.groupBy]: k }; },
 
   cardSignature(it, snap, extra = "") {
     const r = it.record, v = r.values, p = u.subProg(r, snap.tasks);
     return JSON.stringify([r.heads, v.title, v.status, v.archived, v.priority, v.labels, v.project, v.due, u.isOverdue(v), p.done, p.total,
       u.blockersOf(r, snap.tasks).length, u.relTasks(snap, r).length, u.docLinks(r).length, it.depth, it.children, it.folded, this.detail?.id === r.id,
-      snap.canWrite, this.state.groupBy, extra || this.opt("fields", "tasks"), language()]);
+      snap.canWrite, u.day(), this.state.groupBy, extra || this.opt("fields", "tasks"), language()]);
   },
   renderLanes(groups, snap) {
     this.board.classList.remove("is-scroll");
@@ -233,7 +240,6 @@ const tasksPanel = {
         this.lanes.clear();
       } };
     syncMap(this.board, list.lanes, groups, {
-      anc: this.board.firstChild,
       make: g => {
         const lane = u.el(this.board, "section", "ob-lane"), hd = u.el(lane, "header", "ob-lane-hd"), bx = kit.el(hd, "span", "");
         lane.dataset.group = g.key;
@@ -246,7 +252,7 @@ const tasksPanel = {
         const e = { key: g.key, el: lane, tt, cnt, body, pk, cards: new Map(), emptyEl: null, group: g, drawn: Math.max(PAGE, this.pages.get(pk) || 0) };
         e.end = sentinel(body, { root: this.board, more: () => { e.drawn = nextCount(e.drawn, e.group.items.length); this.fillLane(e,
           this.plugin.snapshot()); }, label: n => t("Show {count} more", { count: n }) });
-        this.acceptDrops(lane, body, g.key);
+        this.acceptDrops(e, g.key);
         return e;
       },
       update: (e, g) => { e.group = g; e.tt.textContent = g.name || t("Tasks"); e.cnt.textContent = String(g.count); },
@@ -292,7 +298,7 @@ const tasksPanel = {
   },
   async copyTaskLink(r) {
     const c = this.contentEl?.ownerDocument?.defaultView?.navigator?.clipboard;
-    if (!c) throw new Error("No clipboard.");
+    if (!c) throw new Error("Copying is unavailable here.");
     await c.writeText(this.plugin.taskLink(r.id));
     this.showStatus?.(t("Link copied"), "success");
   },
@@ -305,7 +311,8 @@ const tasksPanel = {
       r.id); e.dataTransfer.effectAllowed = "move"; });
     n.addEventListener("dragend", () => { this.plugin.dragged = this.plugin.dragHeads = null; this.plugin.notify(); });
   },
-  acceptDrops(box, body, key) {
+  acceptDrops(entry, key) {
+    const { el: box, body } = entry;
     box.addEventListener("dragover", e => { if (this.plugin.dragged && this.plugin.snapshot().canWrite) e.preventDefault(); });
     box.addEventListener("drop", e => {
       e.preventDefault();
@@ -315,18 +322,19 @@ const tasksPanel = {
       const its = [...body.children].filter(n => n.dataset?.taskId && n.dataset.taskId !== id);
       const hit = its.find(n => { const b = n.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
       const into = its.find(n => { const b = n.getBoundingClientRect(); return e.clientY > b.top + b.height * 0.25 && e.clientY < b.bottom - b.height * 0.25; });
-      void this.runTask(into ? "Make subtask" : "Move task", () => this.reorder(id, { key, before: hit?.dataset.taskId || null, parentId: into?.dataset.taskId || "", heads }));
+      void this.runTask(into ? "Make subtask" : "Move task", () => this.reorder(id, { key, before: hit?.dataset.taskId || entry.group.items[entry.drawn]?.record.id || null, parentId: into?.dataset.taskId || "", heads }));
     });
   },
   async reorder(id, { key, before = null, parentId = "", heads }) {
     const f = this.layout === "table" ? "none" : this.state.groupBy, api = await this.plugin.readyProvider(true), snap = this.plugin.snapshot(), r = api.get("task", id);
     if (!snap.canWrite) throw new Error(snap.reason);
     if (!r) throw new Error(u.NO_TASK);
-    if (!heads || !u.same(heads, r.heads)) throw new Error("Task changed.");
+    if (!heads || !u.same(heads, r.heads)) throw new Error("The task changed since it was displayed. Review it and try again.");
     if (u.isTodo(r)) throw new Error("Inline tasks follow their source order.");
-    let patch;
+    let patch, others = [];
     if (parentId) {
-      if (!api.get("task", parentId) || parentId === id || u.descOf(id, snap.tasks).has(parentId)) throw new Error("Invalid parent.");
+      if (!api.get("task", parentId)) throw new Error(u.NO_TASK);
+      if (parentId === id || u.descOf(id, snap.tasks).has(parentId)) throw new Error("A task cannot become a subtask of itself or of one of its own subtasks.");
       patch = { parentId, ...(f !== "none" && !inGrp(r, f, key) && (f !== "status" || STATUSES.includes(key)) ? gPatch(r, f, key) : {}) };
       const sibs = (u.relIdx(snap.tasks).childrenByParent.get(parentId) || []).filter(x => x.id !== id);
       if (sibs.length && Math.max(...sibs.map(u.rank)) >= u.rank(r)) patch.rank = u.nextRank(sibs);
@@ -336,12 +344,16 @@ const tasksPanel = {
       if (this.state.sortBy === "rank") {
         const grp = this.visibleTasks(snap).filter(x => inGrp(x, f, key)), ids = new Set(grp.map(x => x.id)), ord = u.hierarchy(grp).map(it => it.record).filter(x => x.id !== id);
         const idx = before ? ord.findIndex(x => x.id === before) : ord.length;
-        if (idx < 0) throw new Error("Target missing.");
-        const lvl = dPar(r, ids), val = u.between(ord.slice(0, idx).filter(x => dPar(x, ids) === lvl).at(-1), ord.slice(idx).find(x => dPar(x, ids) === lvl));
-        if (val !== r.values.rank) patch.rank = val;
+        if (idx < 0) throw new Error("The target position changed or is filtered out. Retry the move.");
+        const lvl = dPar(r, ids), level = xs => xs.filter(x => dPar(x, ids) === lvl), above = level(ord.slice(0, idx));
+        const plan = u.rankPlan([...above, r, ...level(ord.slice(idx))], above.length);
+        patch.rank = plan.find(p => p.task === r).rank;
+        others = plan.filter(p => p.task !== r && !u.isTodo(p.task));
       }
     }
     if (Object.keys(patch).length) await api.workspace.updateTask(id, patch, { expectedHeads: heads });
+    try { for (const p of others) await api.workspace.updateTask(p.task.id, { rank: p.rank }, { expectedHeads: p.task.heads }); }
+    catch (error) { throw new Error(t("Only part of the order was saved. Review the list before retrying: {reason}", { reason: u.errorText(error) }), { cause: error }); }
     this.plugin.notify();
   },
 };

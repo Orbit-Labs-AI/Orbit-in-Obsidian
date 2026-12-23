@@ -1,8 +1,13 @@
 "use strict";
 const { Notice, MarkdownRenderChild } = require("obsidian");
 const { t } = require("../../../../orbit-core/runtime/i18n");
+const { readRecord } = require("../../../../orbit-core/runtime/record-file");
+const { atomicWriteFile } = require("../../../../orbit-core/storage/vault-paths");
+const { ensureKitStyles } = require("../../../../orbit-core/ui/kit-styles-runtime");
+const { parseDay } = require("../../../../orbit-core/ui/dates");
 const { place, ensureFolder } = require("../../../core/store-layout");
 const { newId } = require("../../../core/constants");
+const { CHOICE_STATES } = require("../../../core/choice-state");
 const { validDueDate } = require("../../../core/personal-tasks");
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -12,19 +17,34 @@ const LINK_KINDS = Object.freeze(["tasks", "notes", "choices"]);
 const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX-]\]\s+)?(.+)$/;
 const EVENT = "orbit-choices:changed";
 const sharedRouter = app => app?.[Symbol.for("orbit.shared.v1")]?.router || null;
-const clean = (v, max = 300) => String(v ?? "").replace(/[\r\n\0]+/g, " ").trim().slice(0, max);
+const MAX_OPTIONS = 20;
+const fitting = (text, max) => {
+  if (text.length > max) throw new Error(t("“{text}” holds more than {max} characters. Shorten it; nothing was saved.", { text: `${text.slice(0, 40)}…`, max }));
+  return text;
+};
+const line = (v, max = 300) => fitting(String(v ?? "").replace(/[\r\n\0]+/g, " ").trim(), max);
+const longText = (v, max = 10000) => fitting(String(v || ""), max);
+const wording = label => String(label ?? "").replace(/\s+/g, " ").trim();
+const validDate = v => validDueDate(v) && (v === "" || Boolean(parseDay(v)));
+const optionShape = o => typeof o?.id === "string" && typeof o.label === "string";
+const choiceOf = data => data?.schema === 1 && UUID.test(data.id || "") && typeof data.title === "string" && Array.isArray(data.options) && data.options.every(optionShape) ? Object.freeze(data) : null;
+const headOf = record => `${record.rev || 1}@${record.updatedAt}`;
+const isNewer = (a, b) => ((Date.parse(a.updatedAt) || 0) - (Date.parse(b.updatedAt) || 0) || (a.rev || 1) - (b.rev || 1) || JSON.stringify(a).localeCompare(JSON.stringify(b))) > 0;
 
-function normalizeOptions(raw) {
-  const list = Array.isArray(raw) ? raw : [];
-  const out = [], ids = new Set();
-  for (let i = 0; i < Math.min(list.length, 20); i++) {
-    const item = typeof list[i] === "string" ? { label: list[i] } : list[i];
-    const label = clean(item?.label || "", 200);
+function normalizeOptions(raw, known = []) {
+  const list = (Array.isArray(raw) ? raw : []).map(item => (typeof item === "string" ? { label: item } : item || {}));
+  if (list.length > MAX_OPTIONS) throw new Error(t("A choice holds at most {max} options; nothing was saved.", { max: MAX_OPTIONS }));
+  const out = [], ids = new Set(), taken = new Set(known.map(o => o.id));
+  const freeId = () => { let n = out.length + 1; while (ids.has(`option-${n}`) || taken.has(`option-${n}`)) n++; return `option-${n}`; };
+  for (const item of list) {
+    const given = line(item.id || "", 40).toLowerCase().replace(/[^a-z0-9-]+/g, "-");
+    const before = given ? known.find(o => o.id === given) : known.find(o => !ids.has(o.id) && wording(o.label) === wording(item.label));
+    const label = line(item.label ?? before?.label, 200);
     if (!label) continue;
-    let id = clean(item?.id || `option-${out.length + 1}`, 40).toLowerCase().replace(/[^a-z0-9-]+/g, "-") || `option-${out.length + 1}`;
+    let id = given || before?.id || freeId();
     while (ids.has(id)) id = `${id}-${out.length + 1}`;
     ids.add(id);
-    out.push(Object.freeze({ id, label, pros: String(item?.pros || "").trim().slice(0, 1000), cons: String(item?.cons || "").trim().slice(0, 1000) }));
+    out.push(Object.freeze({ id, label, pros: longText(item.pros ?? before?.pros, 1000).trim(), cons: longText(item.cons ?? before?.cons, 1000).trim() }));
   }
   return Object.freeze(out);
 }
@@ -55,7 +75,8 @@ function parseListSelection(text) {
 
 class ChoiceService {
   constructor(plugin) {
-    Object.assign(this, { plugin, app: plugin.app, records: new Map(), listeners: new Set(), rev: 0, loaded: false, queue: Promise.resolve(), disposed: false });
+    Object.assign(this, { plugin, app: plugin.app, records: new Map(), unreadable: new Set(), listeners: new Set(), rev: 0, loaded: false, queue: Promise.resolve(), disposed: false });
+    this.read = new Promise(resolve => { this.markRead = resolve; });
   }
   get adapter() { return this.app.vault.adapter; }
   pathOf(id) { return `${place("choices")}/${id}.json`; }
@@ -69,22 +90,46 @@ class ChoiceService {
   }
   enqueue(op) { const run = this.queue.then(op); this.queue = run.catch(() => {}); return run; }
   async start() { await this.reload(); }
+  async readFiles(id = "") {
+    const root = place("choices"), { adapter } = this, found = new Map(), unreadable = new Set();
+    const paths = await adapter.exists(root) ? ((await adapter.list(root)).files || []).filter(p => p.endsWith(".json") && p.startsWith(`${root}/${id}`)) : [];
+    const files = { read: async p => (await adapter.exists(p) ? adapter.read(p) : null) };
+    await Promise.all(paths.map(async p => {
+      const { value, unreadable: broken } = await readRecord(files, p, choiceOf);
+      if (broken) unreadable.add(p);
+      else if (value && (!found.has(value.id) || isNewer(value, found.get(value.id)))) found.set(value.id, value);
+    }));
+    return { found, unreadable };
+  }
   reload() {
     return this.enqueue(async () => {
-      const root = place("choices");
-      this.records.clear();
-      if (await this.adapter.exists(root)) {
-        const files = ((await this.adapter.list(root)).files || []).filter(f => f.endsWith(".json"));
-        await Promise.all(files.map(async f => {
-          try {
-            const data = JSON.parse(await this.adapter.read(f));
-            if (data && data.schema === 1 && UUID.test(data.id || "")) this.records.set(data.id, Object.freeze(data));
-          } catch {}
-        }));
-      }
+      const { found, unreadable } = await this.readFiles();
+      for (const [id, record] of this.records) if (!found.has(id) && unreadable.has(this.pathOf(id))) found.set(id, record);
+      this.records = found;
+      this.unreadable = unreadable;
       this.loaded = true;
+      this.plugin.setIssue?.("choices", unreadable.size ? new Error(t("{count} choice file(s) cannot be read and are left as they are: {files}", {
+        count: unreadable.size, files: [...unreadable].slice(0, 3).join(", ") })) : null);
+      this.markRead();
       this.notify();
     });
+  }
+  unreadableText(id) { return this.unreadable.has(this.pathOf(id)) ? t("The file of this choice cannot be read. It is left as it is, and nothing was changed.") : ""; }
+  async latest(id, wanted = r => !r.deleted) {
+    if (!UUID.test(id || "")) throw new Error(t("Choice record no longer exists."));
+    const { found, unreadable } = await this.readFiles(id), path = this.pathOf(id), stored = found.get(id), known = this.records.get(id);
+    unreadable.has(path) ? this.unreadable.add(path) : this.unreadable.delete(path);
+    if (unreadable.has(path)) throw new Error(this.unreadableText(id));
+    if (stored ? !known || headOf(known) !== headOf(stored) : known) {
+      stored ? this.records.set(id, stored) : this.records.delete(id);
+      this.notify(id);
+    }
+    return stored && wanted(stored) ? stored : null;
+  }
+  async existing(id) {
+    const cur = await this.latest(id);
+    if (!cur) throw new Error(t("Choice record no longer exists."));
+    return cur;
   }
   list(filter = {}) {
     let out = [...this.records.values()].filter(r => !r.deleted || filter.includeDeleted);
@@ -101,27 +146,31 @@ class ChoiceService {
   }
   async persist(record) {
     await ensureFolder(this.app.vault, place("choices"));
-    await this.adapter.write(this.pathOf(record.id), `${JSON.stringify(record, null, 2)}\n`);
+    try { await atomicWriteFile(this.adapter, this.pathOf(record.id), `${JSON.stringify(record, null, 2)}\n`); }
+    catch (error) {
+      this.plugin.logger?.warn?.("choices.write-failed", { error: error?.code || error?.name || "Error" });
+      throw new Error(t("The choice was not saved, because its file could not be written. Try again."), { cause: error });
+    }
     this.records.set(record.id, Object.freeze(record));
     this.notify(record.id);
     return record;
   }
   create(values = {}) {
     return this.enqueue(async () => {
-      const title = clean(values.title || "");
+      const title = line(values.title || "");
       if (!title) throw new Error(t("Choice title is required."));
       const options = normalizeOptions(values.options?.length ? values.options : [{ label: t("Option A") }, { label: t("Option B") }]);
       if (options.length < 2) throw new Error(t("Provide at least two options."));
       const priority = PRIORITIES.includes(values.priority) ? values.priority : "none";
       const revisitAt = values.revisitAt ? String(values.revisitAt).trim() : "";
-      if (!validDueDate(revisitAt)) throw new Error(t("Invalid revisit date."));
+      if (!validDate(revisitAt)) throw new Error(t("Invalid revisit date."));
       const chosenId = values.chosenId && options.some(o => o.id === values.chosenId) ? values.chosenId : "";
       const now = new Date().toISOString();
       const id = values.id && UUID.test(values.id) ? values.id : newId();
-      if (this.records.has(id)) throw new Error(t("Choice record already exists."));
+      if (this.records.has(id) || await this.adapter.exists(this.pathOf(id))) throw new Error(t("Choice record already exists."));
       const record = {
-        schema: 1, id, title, context: String(values.context || "").slice(0, 10000), options,
-        chosenId, rationale: String(values.rationale || "").slice(0, 10000),
+        schema: 1, id, title, context: longText(values.context), options,
+        chosenId, rationale: longText(values.rationale),
         status: chosenId ? "settled" : "open", priority, revisitAt,
         links: normalizeLinks(values.links), createdAt: now, updatedAt: now,
         history: [{ at: now, type: "created", summary: title }], deleted: false, rev: 1,
@@ -130,10 +179,10 @@ class ChoiceService {
     });
   }
   updateInternal(cur, patch = {}) {
-    const options = patch.options !== undefined ? normalizeOptions(patch.options) : cur.options;
+    const options = patch.options !== undefined ? normalizeOptions(patch.options, cur.options) : cur.options;
     if (options.length < 2) throw new Error(t("Provide at least two options."));
     const revisitAt = patch.revisitAt !== undefined ? String(patch.revisitAt || "").trim() : cur.revisitAt;
-    if (!validDueDate(revisitAt)) throw new Error(t("Invalid revisit date."));
+    if (!validDate(revisitAt)) throw new Error(t("Invalid revisit date."));
     let chosenId;
     if (patch.chosenId !== undefined) {
       if (patch.chosenId && !options.some(o => o.id === patch.chosenId)) throw new Error(t("Selected option does not exist."));
@@ -154,10 +203,10 @@ class ChoiceService {
     const now = new Date().toISOString();
     const next = {
       ...cur,
-      title: patch.title !== undefined ? (clean(patch.title) || cur.title) : cur.title,
-      context: patch.context !== undefined ? String(patch.context || "").slice(0, 10000) : cur.context,
+      title: patch.title !== undefined ? (line(patch.title) || cur.title) : cur.title,
+      context: patch.context !== undefined ? longText(patch.context) : cur.context,
       options, chosenId,
-      rationale: patch.rationale !== undefined ? String(patch.rationale || "").slice(0, 10000) : cur.rationale,
+      rationale: patch.rationale !== undefined ? longText(patch.rationale) : cur.rationale,
       status,
       priority: patch.priority && PRIORITIES.includes(patch.priority) ? patch.priority : cur.priority,
       revisitAt,
@@ -168,17 +217,16 @@ class ChoiceService {
     };
     return this.persist(next);
   }
-  update(id, patch = {}) {
+  update(id, patch = {}, { expected = null } = {}) {
     return this.enqueue(async () => {
-      const cur = this.records.get(id);
-      if (!cur || cur.deleted) throw new Error(t("Choice record no longer exists."));
+      const cur = await this.existing(id);
+      if (expected && headOf(expected) !== headOf(cur)) throw Object.assign(new Error(t("This choice was changed elsewhere meanwhile. Look at it, then try again.")), { code: "CONFLICT" });
       return this.updateInternal(cur, patch);
     });
   }
   conclude(id, optionId, rationale = undefined) {
     return this.enqueue(async () => {
-      const cur = this.records.get(id);
-      if (!cur || cur.deleted) throw new Error(t("Choice record no longer exists."));
+      const cur = await this.existing(id);
       if (!optionId || !cur.options.some(o => o.id === optionId)) throw new Error(t("Selected option does not exist."));
       return this.updateInternal(cur, {
         chosenId: optionId,
@@ -189,34 +237,47 @@ class ChoiceService {
     });
   }
   archive(id, archived = true) {
-    const cur = this.get(id);
-    if (!cur) throw new Error(t("Choice record no longer exists."));
-    return this.update(id, { status: archived ? "archived" : (cur.chosenId ? "settled" : "open"), summary: archived ? "archived" : "unarchived" });
-  }
-  remove(id) {
     return this.enqueue(async () => {
-      const cur = this.records.get(id);
-      if (!cur || cur.deleted) return false;
-      const now = new Date().toISOString();
-      await this.persist({ ...cur, deleted: true, updatedAt: now, history: [...(cur.history || []).slice(-49), { at: now, type: "deleted",
-        summary: "deleted" }], rev: (cur.rev || 1) + 1 });
-      return true;
+      const cur = await this.existing(id);
+      return this.updateInternal(cur, { status: archived ? "archived" : (cur.chosenId ? "settled" : "open"), summary: archived ? "archived" : "unarchived" });
     });
   }
-  restore(id) {
+  setDeleted(id, deleted) {
     return this.enqueue(async () => {
-      const cur = this.records.get(id);
-      if (!cur || !cur.deleted) return null;
-      const now = new Date().toISOString();
-      return this.persist({ ...cur, deleted: false, updatedAt: now, history: [...(cur.history || []).slice(-49), { at: now, type: "restored",
-        summary: "restored" }], rev: (cur.rev || 1) + 1 });
+      const cur = await this.latest(id, r => Boolean(r.deleted) !== deleted);
+      if (!cur) return null;
+      const now = new Date().toISOString(), summary = deleted ? "deleted" : "restored";
+      return this.persist({ ...cur, deleted, updatedAt: now, history: [...(cur.history || []).slice(-49), { at: now, type: summary, summary }], rev: (cur.rev || 1) + 1 });
     });
   }
+  async remove(id) { return Boolean(await this.setDeleted(id, true)); }
+  restore(id) { return this.setDeleted(id, false); }
   async renameNote(oldPath, nextPath) {
-    for (const r of this.list()) {
-      if (!(r.links?.notes || []).includes(oldPath)) continue;
-      const notes = r.links.notes.map(p => p === oldPath ? nextPath : p);
-      await this.update(r.id, { links: { ...r.links, notes }, summary: `note-moved:${nextPath}` });
+    await this.read;
+    for (const { id } of this.list({ note: oldPath })) {
+      try {
+        await this.enqueue(async () => {
+          const cur = await this.existing(id), notes = (cur.links?.notes || []).map(p => p === oldPath ? nextPath : p);
+          return this.updateInternal(cur, { links: { notes }, summary: `note-moved:${nextPath}` });
+        });
+      } catch (error) { this.plugin.logger?.warn?.("choices.note-not-followed", { id, error: error?.name || "Error" }); }
+    }
+  }
+  missingText(id, record) {
+    if (!id) return t("Choice record is unavailable.");
+    if (record) return record.deleted ? t("This choice was deleted.") : "";
+    if (!this.loaded) return t("Loading…");
+    return this.unreadable.has(this.pathOf(id)) ? t("The file of this choice cannot be read.") : t("Choice record is unavailable.");
+  }
+  async openCard(id) {
+    const router = sharedRouter(this.app), api = this.app.plugins?.plugins?.["orbit-board"]?.api;
+    try {
+      if (router?.has?.("board.openChoice")) await router.open("board.openChoice", { id });
+      else if (typeof api?.openChoice === "function") await api.openChoice(id);
+      else new Notice(t("Enable Orbit Board to open this choice."));
+    } catch (error) {
+      this.plugin.logger?.warn?.("choices.open-failed", { error: error?.name || "Error" });
+      new Notice(t("This choice could not be opened. Try again from Orbit Board."));
     }
   }
   renderCodeBlock(source, el, ctx) {
@@ -225,16 +286,18 @@ class ChoiceService {
       const parsed = JSON.parse(String(source || "").trim());
       if (UUID.test(parsed?.id || "")) id = parsed.id;
     } catch {}
+    if (el.ownerDocument) ensureKitStyles(el.ownerDocument, "base");
     const draw = () => {
       el.empty();
       const card = el.createDiv({ cls: "orbit-choice-card" });
       const record = id ? this.records.get(id) : null;
-      if (!record || record.deleted) {
-        card.createDiv({ cls: "orbit-ui-meta", text: t("Choice record is unavailable.") });
+      const missing = this.missingText(id, record);
+      if (missing) {
+        card.createDiv({ cls: "orbit-ui-meta", text: missing });
         return;
       }
       const head = card.createDiv({ cls: "orbit-choice-card-head" });
-      head.createSpan({ cls: "orbit-ui-chip", text: t(record.status === "settled" ? "Settled" : record.status === "archived" ? "Archived" : "Open") });
+      head.createSpan({ cls: "orbit-ui-chip", text: t(CHOICE_STATES[record.status] || CHOICE_STATES.open) });
       head.createSpan({ cls: "orbit-choice-card-title", text: record.title });
       const chosen = record.options.find(o => o.id === record.chosenId);
       const meta = [
@@ -242,11 +305,7 @@ class ChoiceService {
         record.revisitAt ? `${t("Revisit")}: ${record.revisitAt}` : "",
       ].filter(Boolean).join(" · ");
       card.createDiv({ cls: "orbit-ui-meta", text: meta });
-      card.addEventListener("click", () => {
-        const router = sharedRouter(this.app);
-        if (router?.has?.("board.openChoice")) void router.open("board.openChoice", { id: record.id });
-        else void this.app.plugins?.plugins?.["orbit-board"]?.api?.openChoice?.(record.id);
-      });
+      card.addEventListener("click", () => void this.openCard(record.id));
     };
     draw();
     if (ctx && typeof ctx.addChild === "function" && typeof MarkdownRenderChild === "function") {
@@ -266,11 +325,13 @@ class ChoiceService {
       links: file?.path ? { notes: [file.path] } : {},
     });
     const fence = `\`\`\`orbit-choice\n{"id":"${created.id}"}\n\`\`\`\n`;
-    if (parsed && sel) editor.replaceSelection(fence);
-    else {
-      const pos = editor.getCursor?.() || { line: 0, ch: 0 };
-      const line = editor.getLine?.(pos.line) || "";
-      editor.replaceRange(line.trim() ? `\n${fence}` : fence, { line: pos.line, ch: line.length });
+    if (parsed && editor.getSelection() === sel) {
+      const from = editor.getCursor("from");
+      editor.replaceSelection((editor.getLine(from.line) || "").slice(0, from.ch).trim() ? `\n${fence}` : fence);
+    } else {
+      const pos = editor.getCursor?.("to") || { line: 0, ch: 0 };
+      const text = editor.getLine?.(pos.line) || "";
+      editor.replaceRange(text.trim() ? `\n${fence}` : fence, { line: pos.line, ch: text.length });
     }
     new Notice(t("Choice record created."));
     return created;
@@ -278,7 +339,11 @@ class ChoiceService {
   async request(op, args = {}) {
     switch (op) {
       case "choice.list": return { items: this.list(args), revision: this.rev };
-      case "choice.get": return { item: this.get(args.id) };
+      case "choice.get": {
+        const item = this.get(args.id);
+        if (!item && this.unreadableText(args.id)) throw new Error(this.unreadableText(args.id));
+        return { item };
+      }
       case "choice.create": return this.create(args);
       case "choice.update": return this.update(args.id, args.patch || args);
       case "choice.conclude": return this.conclude(args.id, args.optionId, args.rationale);

@@ -1,13 +1,15 @@
 "use strict";
 
-const { Menu } = require("obsidian");
+const { Menu, Notice } = require("obsidian");
 const kit = require("../../../../orbit-core/ui/ui-kit");
 const { t, language } = require("../../../../orbit-core/runtime/i18n");
 const { frameBatched } = require("../../../../orbit-core/runtime/schedule");
+const { armTimer, clearTimers } = require("../../../../orbit-core/runtime/timers");
 const graph = require("../../../core/task-graph");
 const { statusChip } = require("../../../../orbit-core/ui/pickers");
 const u = require("./ui");
 
+const SAVE_MS = 5000, RETRY_MAX_MS = 300000;
 const CARD = { width: 240, height: 96 }, GAP = 32, SVG = "http://www.w3.org/2000/svg";
 const CONN = [["parent", "As subtask", "list-tree"], ["blocks", "Finish this first", "arrow-right"], ["related", "Relate", "link"]];
 const ts = n => Date.parse(n?.at || ""), snp = v => Math.round(v / 8) * 8, clp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -43,7 +45,7 @@ const whiteboardPanel = {
   wbCleanup() {
     const w = this.wb;
     if (!w) return;
-    clearTimeout(w.timer);
+    if (w.pending.size) void this.wbSave();
     clearTimeout(w.tidyTimer);
     this.wbDisarmTidy();
     w.drag.clear();
@@ -131,7 +133,7 @@ const whiteboardPanel = {
     else if (w.emptyEl) { w.emptyEl.remove(); w.emptyEl = null; }
     this.wbApply();
     const rev = revs?.boardLayout ?? null;
-    if (!w.loadedOnce || (rev !== null && rev !== w.seenLayoutRev)) { w.loadedOnce = true; w.seenLayoutRev = rev; void this.wbLoad(); }
+    if (!reuse || !w.loadedOnce || (rev !== null && rev !== w.seenLayoutRev)) { w.loadedOnce = true; w.seenLayoutRev = rev; void this.wbLoad(); }
   },
   wbPosition(id) {
     const w = this.wb;
@@ -189,17 +191,18 @@ const whiteboardPanel = {
   wbMove(id, x, y) {
     const w = this.wbState();
     w.pending.set(id, { id, x: snp(x), y: snp(y), at: nextAt(w, [id]) });
-    clearTimeout(w.timer);
-    w.timer = setTimeout(() => void this.wbSave(), 5000);
+    this.plugin.unsavedLayouts?.add(this);
+    armTimer(w, "timer", SAVE_MS, () => void this.wbSave());
     if (w.viewport?.isConnected) this.wbApply();
     },
   async wbSave() {
     const w = this.wb;
-    clearTimeout(w?.timer);
     if (!w?.pending.size) return false;
+    clearTimers(w, "timer");
+    this.plugin.unsavedLayouts?.add(this);
     const api = this.plugin.provider(), ns = [...w.pending.values()].filter(n => Number.isFinite(ts(n))).sort((a, b) => a.id.localeCompare(b.id));
-    if (!ns.length || typeof api?.workspace?.setBoardLayout !== "function") return false;
     try {
+      if (!api?.ready()) throw new Error(u.STARTING);
       await api.workspace.setBoardLayout({ nodes: ns });
       for (const n of ns) {
         if (w.pending.get(n.id) === n) w.pending.delete(n.id);
@@ -207,8 +210,19 @@ const whiteboardPanel = {
         (w.saved ||= new Map()).set(n.id, n);
         }
       w.foldedSig = lSig(w.folded);
+      if (w.notSaved && this.statusMsg === w.notSaved) this.showStatus("");
+      w.failures = 0;
+      w.notSaved = "";
+      if (!w.pending.size) this.plugin.unsavedLayouts?.delete(this);
       return true;
-    } catch (e) { this.showStatus?.(u.errorText(e)); return false; }
+    } catch (e) { this.wbRetry(e); return false; }
+  },
+  wbRetry(error) {
+    const w = this.wb, text = t("The new card positions are not saved yet; Orbit tries again: {error}", { error: u.errorText(error) });
+    if (w.notSaved !== text) u.canShow(this) ? this.showStatus(text) : new Notice(text);
+    w.notSaved = text;
+    w.failures = (w.failures || 0) + 1;
+    if (this.plugin.active !== false && !w.timer) armTimer(w, "timer", Math.min(SAVE_MS * 2 ** w.failures, RETRY_MAX_MS), () => void this.wbSave());
   },
   async wbTidy() {
     const w = this.wb, at = nextAt(w, w.nodes.map(r => r.id)), pl = this.wbArrange(w.nodes);
