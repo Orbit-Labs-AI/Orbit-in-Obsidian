@@ -52,14 +52,22 @@ class HalfMoves {
 
   isFresh(p) { return this.seen ? !this.seen.has(p) : !p.startsWith("."); }
 
-  async find(host, { gone, waiting, sent, told }) {
-    const here = waiting.filter(p => !host.privatePath(p) && !TRASH.test(p)), at = new Set(here), leaving = new Set(gone.filter(p => !inStore(p))), places = new Map();
-    for (const [from, to] of this.places) if (at.has(to) && !await host.fs.lstat(host.workFile(from)).then(Boolean, () => false)) places.set(from, to);
+  async pair(host, { gone, waiting, sent = new Map(), told }) {
+    const here = waiting.filter(p => !host.privatePath(p) && !TRASH.test(p)), at = new Set(here), leaving = new Set(gone.filter(p => !inStore(p))), places = new Map(), next = new Map(here.map(p => [told.get(p), p]));
+    for (const [from, to] of this.places) {
+      const place = at.has(to) ? to : next.get(to);
+      if (place && !await host.fs.lstat(host.workFile(from)).then(Boolean, () => false)) places.set(from, place);
+    }
     for (const p of here) if (leaving.has(told.get(p))) places.set(told.get(p), p);
     const went = new Set([...sent.keys()].map(p => told.get(p))), rest = [...leaving].filter(p => !places.has(p) && !went.has(p)), fresh = here.filter(p => this.isFresh(p));
     if (rest.length && fresh.length) for (const [from, to] of await placesOf(host, { leaving: rest, fresh, sent: new Set(sent.values()) })) places.set(from, to);
+    return places;
+  }
+
+  async find(host, moves) {
+    const places = await this.pair(host, moves);
     await this.keep(host, places);
-    return new Set([...leaving].filter(p => places.has(p)));
+    return new Set(moves.gone.filter(p => places.has(p)));
   }
 
   async end(host, waiting) {

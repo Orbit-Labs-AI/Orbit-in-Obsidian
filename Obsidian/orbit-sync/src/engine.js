@@ -1193,6 +1193,7 @@ class SyncEngine {
       await this.halfMoves.end(this, []);
       await this.settleAccess(new Map());
       await this.heldConflicts.release(new Set(), new Set());
+      if (this.renames.isOpen) { const { head: parent, tracked } = await this.trackedFiles(repo); this.renames.carriedOut({}, { parent, turn, tracked, waits: () => false }); }
       return 0;
     }
     const unmerged = entries.filter(e => UNMERGED.has(e.x + e.y));
@@ -1366,14 +1367,17 @@ class SyncEngine {
     this.held = new Set([...skipped, ...keptHere].map(i => i.path).concat(list.map(i => i.path).filter(p => !staging.has(p) && !reverting.includes(p) && !deferred.has(p))));
     const unstaged = [...stagedByHand].filter(p => this.held.has(p) || temporary.has(p) || (staging.has(p) && !now.has(p) && !index.left.has(p)));
     if (unstaged.length) await this.git.chunked(["reset", "-q"], unstaged);
-    if (!stage.some(p => now.has(p))) return 0;
+    const settleRenames = made => {
+      const sent = new Set(made?.paths), unsent = new Set([...skipped.map(i => i.path), ...candidates.keys()].filter(p => !sent.has(p)));
+      this.renames.carriedOut(made || {}, { parent, turn, tracked, waits: p => unsent.has(p) });
+    };
+    if (!stage.some(p => now.has(p))) { settleRenames(null); return 0; }
     this.working();
     const made = await this.commitChecked(repo, index, stage, { signing, needsSigning, holdUnsigned, groups: filtered?.checkedGroups });
+    settleRenames(made);
     if (!made) return 0;
     await this.tips(repo);
     this.noteCommitted(made.paths);
-    const sent = new Set(made.paths), unsent = new Set([...skipped.map(i => i.path), ...candidates.keys()].filter(p => !sent.has(p)));
-    this.renames.carriedOut(made, { parent, turn, tracked, waits: p => unsent.has(p) });
     try {
       this.hooks.afterCommit?.(made.named, {
         before: parent, after: made.commit, added: made.added, modified: made.modified, deleted: made.deleted, at: this.clock.now(), signed: made.signed,
@@ -2134,7 +2138,9 @@ class SyncEngine {
     const settled = new Set([...restore.map(i => i.path), ...held.map(i => i.path), ...aside]);
     const sources = [...candidates.values()].filter(i => tracked.has(i.path) && deletedOf(i) && !settled.has(i.path)).map(i => i.path);
     if (fresh.length && sources.length && !guard.hold) {
-      for (const [src] of await this._pairByHashOrName(fresh, sources, { exclude: settled, multiName: true })) { settled.add(src); restore.push({ path: src, deleted: true }); }
+      const places = await this.halfMoves.pair(this, { gone: sources, waiting: fresh, told: this.renames.pages() }), alike = await this._pairByHashOrName(fresh, sources, { exclude: settled, multiName: true });
+      const back = new Set([...places.keys(), ...alike.map(([src]) => src)]);
+      for (const src of sources) if (back.has(src)) { settled.add(src); restore.push({ path: src, deleted: true }); }
     }
     const now = this.clock.now(), folder = keptFolder(now);
     if (!restore.length && !aside.length && !held.length) return [];

@@ -1,6 +1,6 @@
 "use strict";
 
-const MAX = 5000;
+const MAX = 5000, NEVER = "never";
 
 function chainsOf(reports) {
   const chains = new Map();
@@ -33,11 +33,13 @@ class Renames {
     return new Map([...chainsOf(reports)].map(([name, { first }]) => [name, first]));
   }
 
-  carriedOut({ commit, added, modified, deleted }, { parent, turn, tracked, waits }) {
+  get isOpen() { return this.list.some(report => !report.commit); }
+
+  carriedOut({ commit = NEVER, added = [], modified = [], deleted = [] }, { parent, turn, tracked, waits }) {
     const [fresh, changed, gone] = [added, modified, deleted].map(names => new Set(names)), open = this.list.filter(report => !report.commit), seen = open.filter(report => report.turn <= turn);
     for (const report of seen) report.commit = commit;
     for (const [name, { first, steps }] of chainsOf(seen)) {
-      const by = waits(name) ? "" : tracked.has(name) && !changed.has(first) && !gone.has(first) ? parent : commit;
+      const by = changed.has(first) || gone.has(first) ? commit : waits(name) ? "" : tracked.has(name) ? parent : commit;
       for (const report of steps) report.commit = by;
     }
     for (const [name, { first, steps }] of chainsOf(open.filter(report => report.turn > turn))) {
