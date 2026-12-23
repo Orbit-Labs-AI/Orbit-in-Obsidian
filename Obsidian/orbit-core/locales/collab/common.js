@@ -1,6 +1,7 @@
 "use strict";
 
 module.exports = Object.assign({}, require("../shared/common"), {
+  "Enable Orbit Comments to use comments.": "请启用 Orbit Comments 以使用评论。",
   "Your account changed before this was saved, so nothing was changed. Check the account in Orbit Identity and try again.": "保存完成前你的账户发生了变化，因此没有做任何改动。请在 Orbit Identity 中确认当前账户后重试。",
   "You are no longer an admin of this team, so your change to someone else's item was not saved.": "你已不是这个团队的管理员，因此没有保存你对他人内容的修改。",
   "Orbit was turned off or updated before this was saved, so nothing was changed. Try again.": "保存完成前 Orbit 被关闭或更新了，因此没有做任何改动。请重试。",
