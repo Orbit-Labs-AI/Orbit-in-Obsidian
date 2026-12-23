@@ -7,7 +7,7 @@ const { countWords, visibleText, hiddenLines, lineDelta, termCounts, dayTerms, p
 const { yieldTurn } = require("../../../../orbit-core/runtime/schedule");
 const { inStore, storeRoot } = require("../../../core/store-layout");
 const { isPersonalTaskPath } = require("../../../core/personal-tasks");
-const { reviewState } = require("../../../core/review-state");
+const { reviewState, isUnreadable } = require("../../../core/review-state");
 const { UnreadNotes } = require("../../../core/unread-notes");
 const { onQuit } = require("../../../../orbit-core/runtime/quit");
 const { readDeviceFile, readDeviceJson, writeDeviceFile } = require("./device-file");
@@ -156,7 +156,7 @@ class ChangeLog {
     for (const ev of ["create", "modify", "delete", "rename"]) {
       on(vault, ev, (f, old) => this.onVault(ev, f, old));
     }
-    on(mc, "changed", (f, _d, c) => this.onProps(f, c));
+    on(mc, "changed", (f, text, c) => { if (!isUnreadable(text, c?.frontmatter)) this.onProps(f, c); });
     for (const n of ["orbit-workspace:changed", "orbit-personal:changed"]) {
       on(ws, n, () => this.onTasks());
     }

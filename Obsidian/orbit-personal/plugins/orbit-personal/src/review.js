@@ -3,7 +3,7 @@ const { TFile } = require("obsidian");
 const { archivedPath } = require("../../../../orbit-core/markdown/markdown");
 const { rewriteProperties } = require("../../../../orbit-core/storage/open-editor");
 const { t } = require("../../../../orbit-core/runtime/i18n");
-const { reviewState, waitsFor, nextSteps, STATES, WAITING, MOVES } = require("../../../core/review-state");
+const { reviewState, isUnreadable, waitsFor, nextSteps, STATES, WAITING, MOVES } = require("../../../core/review-state");
 const { UnreadNotes } = require("../../../core/unread-notes");
 
 const STEPS_PER_PAGE = 50, PAGES = 500, UNCHANGED = new Error("unchanged");
@@ -22,7 +22,7 @@ class ReviewService {
     this.rebuildIndex();
     const { vault, metadataCache } = this.app;
     const onRef = ref => { if (ref) { this.refs.push(ref); this.plugin.registerEvent?.(ref); } };
-    if (typeof metadataCache?.on === "function") onRef(metadataCache.on("changed", (file, _data, cache) => this.updateFile(file, cache?.frontmatter)));
+    if (typeof metadataCache?.on === "function") onRef(metadataCache.on("changed", (file, text, cache) => { if (!isUnreadable(text, cache?.frontmatter)) this.updateFile(file, cache?.frontmatter); }));
     if (typeof vault?.on === "function") {
       onRef(vault.on("delete", file => { this.steps.delete(file?.path); this.dropPath(file?.path); }));
       onRef(vault.on("rename", (file, oldPath) => {

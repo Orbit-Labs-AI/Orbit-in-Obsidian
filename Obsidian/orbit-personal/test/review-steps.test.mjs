@@ -98,3 +98,30 @@ test("a copy of an approved page has a review of its own", async t => {
   await d.settle();
   assert.deepEqual(d.records.api.reviews.list().map(row => [row.path, row.state]).sort(), [["Notes/Plan 1.md", "pending"], [PAGE, "approved"]]);
 });
+
+test("a page that was approved waits again when somebody writes status: review into it, and the approval of that round counts", async t => {
+  const d = await createDevice(t, { files: { [PAGE]: pageWith("orbit_review: approved\norbit_reviewed: 2026-11-02") } }), states = () => d.records.api.reviews.list().map(row => row.state);
+  await d.on(d.app.vault.process(d.item(PAGE), text => text.replace("orbit_review", "status: review\norbit_review")));
+  await d.settle();
+  assert.deepEqual(states(), ["pending"]);
+  assert.deepEqual((await d.request({ operation: "reminders.list" })).map(row => row.targetId), [PAGE]);
+  await d.request({ operation: "review.approve", path: PAGE });
+  await d.settle();
+  assert.deepEqual(states(), ["approved"]);
+  assert.equal(d.properties(PAGE).status, undefined);
+});
+
+test("a page keeps its place in the review list while its properties are half typed, and is not announced a second time", async t => {
+  const d = await createDevice(t, { files: { [PAGE]: WAITING }, plugins: ["orbit-personal", "orbit-notify"] }), { reviews } = d.records.api;
+  const write = async (from, to) => { await d.on(d.app.vault.process(d.item(PAGE), text => text.replace(from, to))); await d.settle(5000); };
+  const reminder = async () => (await d.request({ operation: "reminders.list" })).map(row => row.id);
+  const before = await reminder();
+  await write("tags:", "title: [half\ntags:");
+  assert.deepEqual([reviews.list().map(row => row.state), await reminder()], [["pending"], before]);
+  await write("[half", "[half]");
+  assert.deepEqual([reviews.list().map(row => row.state), await reminder()], [["pending"], before]);
+  const { entries } = await d.on(d.app.plugins.plugins["orbit-notify"].changeLog.read());
+  assert.deepEqual(entries.flatMap(entry => entry.changes).filter(([kind]) => kind === "V"), []);
+  await write(/^---[^]*?---\n/, "---\n---\nAbove a line.\n\n---\n");
+  assert.deepEqual(reviews.list(), []);
+});
