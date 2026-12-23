@@ -694,7 +694,7 @@ describe("Orbit Split Explorer MED-3 review alignment & Personal folder/lifecycl
     Object.assign(plugin, {
       settings: { layout: "panes", switcher: "", newestFirst: false, language: "auto" },
       classifier: { generation: 0 },
-      paneTops: () => new Set(["Projects", "Archive", "VaultArchive"]),
+      paneTops: pane => new Set(pane === "upper" ? ["Projects", "Archive", "VaultArchive"] : []),
       archivePath: () => "VaultArchive",
       explorerViews: () => [],
       paneLeaves: () => [],
