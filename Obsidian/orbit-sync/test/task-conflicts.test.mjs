@@ -22,7 +22,16 @@ const inLine = (index, words) => raw => raw.replace(new RegExp(`^(- \\[.\\] ).*(
 const both = (...edits) => raw => edits.reduce((text, change) => change(text), raw);
 const elsewhere = (index, values) => ({ id: id(index), kind: "task", assignees: [], conflicts: {}, values: { title: `Task ${index}`, owner: "carol", permission: "team", ...values } });
 
-async function open(t, { base, ours, theirs, actor = "bob", admins = [], others = [], later = raw => raw, away = false }) {
+async function renamed(host, from, to) {
+  const { PathMoves } = host.sandbox().source("orbit-collab-core/path-moves.js"), sha = "1".repeat(40), added = { sha, login: "alice", at: 0, changes: [{ status: "A", path: from, newBlob: "2".repeat(40) }] };
+  const moves = new PathMoves({ app: host.app, index: null, git: { available: async () => true, head: async () => sha, isAncestor: async () => true, changes: async old => (old ? [] : [added]), graph: async () => [[sha]] } });
+  await moves.refresh();
+  await host.vault.rename(host.vault.getAbstractFileByPath(from), to);
+  moves.noteRename(from, to);
+  return { trail: (path, record) => moves.trail(path, record), resolve: (path, options) => moves.resolve(path, options), current: () => moves.current(), ready: path => moves.isRead(path) };
+}
+
+async function open(t, { base, ours, theirs, actor = "bob", admins = [], others = [], later = raw => raw, away = false, now = "" }) {
   const merged = mergeFile({ path: PATH, base: Buffer.from(base), ours: Buffer.from(ours(base)), theirs: Buffer.from(theirs(base)), theirsLogin: "alice" });
   const records = merged.conflicts.map((entry, index) => ({ schema: 1, id: id(index + 90), path: PATH, at: 1, oursLogin: "alice", theirsLogin: "alice", ...entry }));
   assert.equal(records.length, 1);
@@ -31,11 +40,12 @@ async function open(t, { base, ours, theirs, actor = "bob", admins = [], others 
   t.after(() => host.dispose());
   await host.vault.load();
   const identity = { version: 1, access: { can: () => ({ ok: true }) }, isAdmin: login => admins.includes(login), list: () => others, get: (kind, key) => others.find(item => item.kind === kind && item.id === key) || null };
+  if (now) identity.moves = await renamed(host, PATH, now);
   host.app.plugins = { plugins: { "orbit-identity": { api: identity } }, enabledPlugins: new Set(["orbit-identity"]) };
   const { ConflictStore } = host.sandbox().source("orbit-sync/src/conflicts.js");
   const store = new ConflictStore({ app: host.app, engine: { changedSince: async () => false }, selfLogin: () => actor, conflictFolder: () => FOLDER, conflictFolders: () => [FOLDER] });
   await store.load();
-  const [record] = store.list(), text = () => host.disk.text(PATH);
+  const [record] = store.list(), text = () => host.disk.text(now || PATH);
   return {
     record, text, copy: () => host.disk.text(record.copyPath), switchTo: login => { actor = login; }, whyNot: () => store.whyNot(record), choose: choice => store.resolve(record.id, choice), write: next => host.disk.outside.write(PATH, next),
     task: index => tasks.parsePersonalTasks(text()).tasks.find(item => item.data.id === id(index)), closed: () => store.list().length === 0,
@@ -105,6 +115,18 @@ describe("a conflict card changes a task only as its member may change it on Boa
       card.switchTo("alice");
       await card.choose("keep");
       assert.equal(card.closed(), true, label);
+    }
+  });
+
+  it("a task note that was renamed keeps its conflict: its owner takes the other version there, and nobody without the right closes it", async t => {
+    const now = "团队/成员与分工/Alice A (@alice)/十二月任务.md", words = text => edit(1, { description: text });
+    for (const conflict of [dates, { ours: words("Mine."), theirs: words("Theirs.") }, { ours: inLine(1, "Task 1，等小林"), theirs: inLine(1, "Task 1，周五前") }]) {
+      const card = await open(t, { base: note(task(1, { permission: "owner", description: "Old." }), task(2)), ...conflict, now });
+      await assertRefused(card, ["keep", "theirs"], /@alice/);
+      card.switchTo("alice");
+      await card.choose("theirs");
+      const [chosen] = tasks.parsePersonalTasks(conflict.theirs(note(task(1, { permission: "owner", description: "Old." }), task(2)))).tasks.filter(item => item.data.id === id(1));
+      assert.deepEqual([card.task(1).data.due, card.task(1).shown, card.task(1).description, card.closed()], [chosen.data.due, chosen.shown, chosen.description, true]);
     }
   });
 
@@ -236,5 +258,54 @@ describe("several conflicts about one task", () => {
       const joined = mergeFile({ path: PATH, base: content, ours: Buffer.from(here), theirs: Buffer.from(there), theirsLogin: "alice" });
       assert.deepEqual([joined.conflicts, stateOf(String(joined.content))], [[], chosen]);
     }
+  });
+
+  async function cards(t, { base, ours, theirs }) {
+    const merged = mergeFile({ path: PATH, base: Buffer.from(base), ours: Buffer.from(ours(base)), theirs: Buffer.from(theirs(base)), theirsLogin: "alice" });
+    const list = merged.conflicts.map((entry, index) => ({ schema: 1, id: id(index + 90), path: PATH, at: 1, oursLogin: "bob", theirsLogin: "alice", ...entry }));
+    const host = createObsidian({ files: { [PATH]: String(merged.content), ...Object.fromEntries(list.map(record => [`${FOLDER}/${record.id}.json`, JSON.stringify(record)])) } });
+    t.after(() => host.dispose());
+    await host.vault.load();
+    host.app.plugins = { plugins: {}, enabledPlugins: new Set() };
+    const { ConflictStore } = host.sandbox().source("orbit-sync/src/conflicts.js");
+    const start = async () => { const store = new ConflictStore({ app: host.app, engine: { changedSince: async () => false }, selfLogin: () => "bob", conflictFolder: () => FOLDER, conflictFolders: () => [FOLDER] }); await store.load(); return store; };
+    return { list, start, text: () => host.disk.text(PATH), write: (next, path = PATH) => host.disk.outside.write(path, next) };
+  }
+  const isAbout = part => ({ pointer }) => (pointer?.[1]?.text ?? pointer?.[1]) === part, words = text => edit(1, { description: text });
+
+  for (const [first, mine, other] of [["due", "2026-12-30", "2026-12-31"], ["status", "in-review", "done"], ["title", "发布", "上线"]]) it(`a passage that ours emptied takes the other version after the choice about the ${first}, in the same window, after a restart or on another computer`, async t => {
+    for (const [before, emptied, changed] of [["Goal.", "", "Goal: print."], ["Intro.\n\nGoal.\n\nEnd.", "Intro.\n\nEnd.", "Intro.\n\nGoal: print.\n\nEnd."]]) {
+      const conflict = { base: note(task(2), task(1, { description: before })), ours: both(edit(1, { [first]: mine }), words(emptied)), theirs: both(edit(1, { [first]: other }), words(changed)) };
+      for (const again of [false, true]) {
+        const { list, start, text } = await cards(t, conflict), chosen = [first, "description"].map(part => list.find(isAbout(part)));
+        assert.equal(list.length, 2);
+        let store = await start();
+        await store.resolve(chosen[0].id, "theirs");
+        if (again) store = await start();
+        await store.resolve(chosen[1].id, "theirs");
+        const { data, description } = tasks.parsePersonalTasks(text()).tasks.find(item => item.data.id === id(1));
+        assert.deepEqual([data[first], description.trim(), store.list().length], [other, changed, 0]);
+      }
+    }
+  });
+
+  it("a passage that ours emptied is not filled any more once somebody wrote there", async t => {
+    const conflict = { base: note(task(1, { description: "Goal." }), task(2)), ours: both(edit(1, { due: "2026-12-30" }), words("")), theirs: both(edit(1, { due: "2026-12-31" }), words("Goal: print.")) };
+    const { list, start, text, write } = await cards(t, conflict), store = await start();
+    await store.resolve(list.find(isAbout("due")).id, "theirs");
+    write(words("Something new.")(text()));
+    const before = text();
+    await assert.rejects(store.resolve(list.find(isAbout("description")).id, "theirs"), /changed since the conflict|改动/);
+    assert.deepEqual([text(), store.list().length], [before, 1]);
+  });
+
+  it("after a choice about a field, a repeated line below the tasks is still found at its place", async t => {
+    const repeated = "- 待定\n", below = line => raw => `${raw}\n${repeated.repeat(2)}${line}${repeated.repeat(2)}`, base = below(repeated)(note(task(1), task(2)));
+    const { list, start, text, write } = await cards(t, { base, ours: edit(1, { due: "2026-12-30" }), theirs: edit(1, { due: "2026-12-31" }) }), at = text().indexOf(repeated.repeat(5)) + repeated.length * 2;
+    const record = { ...list[0], id: id(95), kind: "text", pointer: undefined, from: at, to: at + repeated.length, quote: repeated, prefix: text().slice(at - 64, at), suffix: text().slice(at + repeated.length).slice(0, 64), base: "- 旧\n", ours: repeated, theirs: "- 周五\n" };
+    write(JSON.stringify(record), `${FOLDER}/${record.id}.json`);
+    const store = await start();
+    for (const chosen of [list[0], record]) await store.resolve(chosen.id, "theirs");
+    assert.ok(text().endsWith(`\n${repeated.repeat(2)}- 周五\n${repeated.repeat(2)}`), text().slice(-60));
   });
 });

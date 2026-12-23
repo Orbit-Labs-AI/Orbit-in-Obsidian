@@ -134,9 +134,9 @@ Source: `engine.js`, `engine-commit.js`, `engine-pull.js`, `git.js`, `deletions.
 | `diagnostics` | The lines of both |
 | `index`, `anchors`, `members`, `catalog` | Key by key; where they clash, the newer file as a whole |
 
-2. A line counts as the new form of another only when nothing else comes into question: the same kind of line, the same block ID and enough words in common (`similar()` in `text-align.js`). Otherwise ours stays and the record keeps theirs, in whole lines.
-3. Within a line, changes to different sentences are joined. In one sentence, 2 unchanged words or Chinese characters must stand between them.
-4. New lines of both sides stay, ours first; the same line at the same place stands once. A new line that would land under another heading or list item than its author's is a conflict.
+2. A line counts as the new form of another only when nothing else comes into question: the same kind of line, the same block ID and enough words in common (`similar()` in `text-align.js`). If a passage has as many lines as before, of the same kinds, its lines also count by their place. Otherwise ours stays and the record keeps theirs, in whole lines. Where several neighbouring lines changed, each is settled by itself: the record holds only those that both sides changed.
+3. Within a line, changes to different sentences are joined. In one sentence, 2 unchanged words or Chinese characters must stand between them. Words are joined only if no neighbouring line changed too.
+4. New lines of both sides stay, ours first; the same line at the same place stands once. Paragraphs that a blank line kept apart stay apart. A new line that would land under another heading or list item than its author's is a conflict.
 5. The number of a list item is not part of its text. The list is numbered again afterwards. Fenced code is merged by whole lines.
 6. In front matter the keys in `SET_KEYS`, such as `Author` and `tags`, are merged as sets, and `updated` takes the later date. A key that one side deleted and the other changed stays.
 7. A file that one side deleted and the other changed stays, with a record. A file that both renamed differently stays under both names, with a record.
@@ -159,10 +159,11 @@ Source: `engine.js`, `engine-commit.js`, `engine-pull.js`, `git.js`, `deletions.
 | `moved` | A folder with the name of our file, and our file as a copy | Both stay | | |
 | `special` | Both names of a file, or our link or submodule | It stays | | |
 
-2. A choice touches only what the conflict left: a passage between its recorded neighbours, a value that is still ours, a file that equals the version in the commit that brought the record. If it has changed since, or Git cannot tell, nothing happens and the card says why. `keep` then closes the conflict.
+2. A choice touches only what the conflict left: a passage between its recorded neighbours, a value that is still ours, a file that equals the version in the commit that brought the record. If it has changed since, or Git cannot tell, nothing happens and the card says why. `keep` then closes the conflict. The cards of one task can be settled in any order.
 3. Words that are typed in the open note are saved first. The choice goes into the file, never into an editor. The record goes last; if that fails, the same choice again only finishes it. A deleted file and a copy go to the trash.
 4. Every choice, `keep` too, needs the right to edit the file, or the task; `theirs` for `deleted` needs the right to delete. While the rules or the account are not known, every choice is refused. See `rights`.
 5. Any member can write into the store. `copyPath` therefore counts only if it is the name that Orbit Sync gives a copy of this file.
+6. The record keeps the path from the time of the conflict. The card, the rights and every choice follow the file to its present name (`placeOf` in `conflicts.js`, over `api.moves`), also when another file has the old name by now. While it is not known where the file is, every choice waits. If the file is gone, `keep` closes the conflict.
 
 ## Open notes
 

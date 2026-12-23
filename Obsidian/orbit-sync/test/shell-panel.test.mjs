@@ -57,6 +57,21 @@ test("The status panel redraws only the parts whose content changed", async () =
   panel.remove();
 });
 
+test("A conflict goes by the name that its file has now, on the card and for other plugins, and opens the file there", async () => {
+  const opened = [], moves = { ready: () => true, trail: path => [path.replace("old", "new")], resolve: () => null }, app = makeApp({ plugins: { "orbit-identity": { api: { version: 1, access: { can: () => ({ ok: true }) }, moves } } } });
+  app.vault.getAbstractFileByPath = path => (path.startsWith("new ") ? { path, extension: "png" } : null);
+  app.workspace.openLinkText = async path => { opened.push(path); };
+  const plugin = await loadPlugin({ app }), record = { id: "c1", path: "old plan.png", kind: "binary", at: 5, copyPath: "old plan (conflict maint 2026-12-22 1000).png" };
+  plugin.store.records.set(record.id, record);
+  const card = plugin.renderConflictInto(doc.createElement("div"), record);
+  assert.match(card.querySelector(".orbit-sync-card-title").textContent, /new plan\.png/);
+  assert.equal(card.querySelector(".orbit-sync-pane-text").textContent, "new plan.png");
+  assert.deepEqual(plugin.api.conflicts().map(({ path }) => path), ["new plan.png"]);
+  await plugin.revealConflict(record);
+  assert.deepEqual(opened, ["new plan.png"]);
+  plugin.unloadAll();
+});
+
 test("A panel action keeps its button pressed until the action ends, and its failure shows in the panel", async () => {
   const plugin = await loadPlugin();
   const engine = withEngine(plugin);

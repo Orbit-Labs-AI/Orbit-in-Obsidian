@@ -1727,7 +1727,7 @@ class SyncEngine {
       ...(c.pointer !== undefined ? { pointer: c.pointer } : {}), ...(c.deletedBy ? { deletedBy: c.deletedBy } : {}), ...extra,
     };
   }
-  async changedSince(records, p) {
+  async changedSince(records, p, was = p) {
     const env = { GIT_OPTIONAL_LOCKS: "0" };
     const added = await this.git.text(["log", "--no-show-signature", "--full-history", "-m", "--topo-order", "--diff-filter=A", "--format=%H %P", "HEAD", "--", ...records], { env });
     const [first, parent] = added.trim().split("\n").at(-1).split(" ");
@@ -1736,7 +1736,7 @@ class SyncEngine {
       const raw = await this.git.text(["cat-file", "commit", first], { env });
       if (!/^tree [0-9a-f]+\nauthor /.test(raw)) return null;
     }
-    return (await this.git.run(["diff", "--quiet", "--no-ext-diff", first, "--", p], { env, ok: [0, 1] })).code === 1;
+    return (await this.git.run(["diff", "--quiet", "--no-ext-diff", was === p ? first : `${first}:${was}`, "--", p], { env, ok: [0, 1] })).code === 1;
   }
   capConflictItem(item, theirs, at) {
     if (!CAP_FIELDS.some(k => capText(item[k]) === null)) return false;

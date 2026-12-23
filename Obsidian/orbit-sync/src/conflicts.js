@@ -87,11 +87,27 @@ function locatePassage(raw, rec, { from: start, to: end }) {
     }
     return found;
   };
-  if (rec.quote) { const place = only(rec.quote, 0); return place && atItsPlace(text, place.from, rec) ? place : null; }
-  return rec.prefix || rec.suffix ? only(rec.prefix + rec.suffix, rec.prefix.length) : null;
+  if (rec.quote.trim()) { const place = only(rec.quote, 0); return place && atItsPlace(text, place.from, rec) ? place : null; }
+  return rec.prefix || rec.suffix ? only(rec.prefix + rec.quote + rec.suffix, rec.prefix.length) || gapInPart(text, rec, start, end) : null;
+}
+
+function gapInPart(text, { prefix, quote, suffix }, start, end) {
+  const isPart = start > 0 || end < text.length, gaps = [];
+  for (let from = start, to = start + quote.length; isPart && to <= end; from++, to++) {
+    if (text.startsWith(quote, from) && prefix.endsWith(text.slice(Math.max(start, from - prefix.length), from)) && suffix.startsWith(text.slice(to, Math.min(end, to + suffix.length)))) gaps.push({ from, to });
+  }
+  return gaps.length === 1 ? gaps[0] : null;
 }
 
 const spliced = (text, { from, to, insert }) => text.slice(0, from) + insert + text.slice(to);
+
+function editBetween(text, next) {
+  const least = Math.min(text.length, next.length);
+  let from = 0, rest = 0;
+  while (from < least && text[from] === next[from]) from++;
+  while (rest < least - from && text.at(-1 - rest) === next.at(-1 - rest)) rest++;
+  return { from, to: text.length - rest, insert: next.slice(from, next.length - rest) };
+}
 
 function passageEdit(text, at, theirs, choice) {
   if (!at) return null;
@@ -195,25 +211,40 @@ class ConflictStore {
     this.files = files;
     this.loaded = true;
   }
+  placeOf(rec) {
+    const { moves } = this.identity || {}, isThere = path => Boolean(this.app.vault?.getAbstractFileByPath(path));
+    if (!moves) return isThere(rec.path) ? rec.path : "";
+    const places = rec.at ? moves.trail(rec.path, { since: rec.at, here: true }).filter(isThere) : [];
+    if (![rec.path, ...places].every(path => moves.ready(path))) return null;
+    if (places.length) return places.length === 1 ? places[0] : "";
+    return moves.resolve(rec.path, { sure: true }) || (moves.ready() ? "" : null);
+  }
+  fileOf(rec) {
+    const path = this.placeOf(rec);
+    return path ? this.app.vault.getAbstractFileByPath(path) : null;
+  }
   list() { return [...this.records.values()].sort((a, b) => b.at - a.at); }
   get(id) { return this.records.get(id) || null; }
   summary(r) {
     return {
-      id: r.id, path: r.path, line: r.line, from: r.from, to: r.to, quote: r.quote,
+      id: r.id, path: this.placeOf(r) || r.path, line: r.line, from: r.from, to: r.to, quote: r.quote,
       logins: [...new Set([r.oursLogin, r.theirsLogin].filter(Boolean))], at: r.at, kind: r.kind, copyPath: r.copyPath,
     };
   }
   async refusal(rec, action = "edit") {
     const managed = pluginActive(this.app, "orbit-identity");
+    if (this.placeOf(rec) === null) await this.identity.moves.current().catch(() => {});
+    const place = this.placeOf(rec), path = place || rec.path;
+    if (place === null) return { reason: "loading", owners: [], pending: true };
     let verdict = null;
-    try { verdict = this.identity?.access?.can(action, rec.path); } catch {}
-    return editRefusal(verdict, { managed }) || await this.plugin.engine?.refusalAt?.(rec.path, action) || await this.taskRefusal(rec);
+    try { verdict = this.identity?.access?.can(action, path); } catch {}
+    return editRefusal(verdict, { managed }) || await this.plugin.engine?.refusalAt?.(path, action) || await this.taskRefusal(rec);
   }
   recordOf(kind, id) { try { return this.identity?.get?.(kind, id) || null; } catch { return null; } }
   titleOf(id) { return String((this.recordOf("task", id) || this.recordOf("decision", id))?.values?.title || ""); }
   async taskRefusal(rec) {
     if (!["text", "frontmatter"].includes(rec.kind)) return null;
-    const raw = this.app.vault.getAbstractFileByPath(rec.path) ? await this.app.vault.adapter.read(rec.path) : "", text = normalized(raw);
+    const file = this.fileOf(rec), raw = file ? await this.app.vault.adapter.read(file.path) : "", text = normalized(raw);
     if (!text.includes(TASKS) && !rec.pointer) return null;
     const edit = text && (rec.theirs || !rec.copyPath) ? this.editFor(rec, "theirs", text, raw) : null;
     return taskConflicts().refusalOf({ record: rec, before: text, edit, after: edit && spliced(text, edit), find: id => this.recordOf("task", id), ...this.who });
@@ -238,10 +269,10 @@ class ConflictStore {
     const { fileManager, vault } = this.app;
     return removeRecord(this.app, file.path, () => (typeof fileManager?.trashFile === "function" ? fileManager.trashFile(file) : vault.trash(file, true)));
   }
-  async changedSince(rec, p) {
+  async changedSince(rec, p, was = p) {
     const folders = [this.folder, ...(this.plugin.conflictFolders?.() || [])].map(folder => `${folder}/${rec.id}.json`);
     try {
-      const changed = await this.plugin.engine.changedSince([...new Set([this.files.get(rec.id), ...folders])].filter(Boolean), p);
+      const changed = await this.plugin.engine.changedSince([...new Set([this.files.get(rec.id), ...folders])].filter(Boolean), p, was);
       if (typeof changed === "boolean") return changed;
     } catch {}
     throw new Error(t(NOT_KNOWN_YET));
@@ -254,7 +285,7 @@ class ConflictStore {
   async assertUntouched(rec, file) {
     await this.saveTyping(file);
     const seen = await this.stamp(file.path);
-    if (await this.changedSince(rec, file.path) || await this.stamp(file.path) !== seen) throw new Error(t(CHANGED_SINCE));
+    if (await this.changedSince(rec, file.path, rec.path) || await this.stamp(file.path) !== seen) throw new Error(t(CHANGED_SINCE));
   }
   async checkCopy(rec) {
     const p = rec.copyPath;
@@ -341,12 +372,11 @@ class ConflictStore {
       if (rec.kind !== "moved") await this.dropCopy(rec, await this.checkCopy(rec));
       return this.remove(rec);
     }
-    const file = this.app.vault.getAbstractFileByPath(rec.path);
-    const saved = this.appliedChoice(rec);
+    const file = this.fileOf(rec), successor = file ? null : this.app.vault.getAbstractFileByPath(rec.path), saved = this.appliedChoice(rec);
     if (saved) {
       if (choice !== saved.choice || !file) fail(CHANGED_SINCE);
       await this.saveTyping(file);
-      const current = rec.kind === "binary" ? await this.app.vault.readBinary(file) : await adapter.read(rec.path);
+      const current = rec.kind === "binary" ? await this.app.vault.readBinary(file) : await adapter.read(file.path);
       if (fingerprint(current) !== saved.result) fail(CHANGED_SINCE);
       return this.finishChoice(rec, saved);
     }
@@ -357,7 +387,7 @@ class ConflictStore {
         await this.assertUntouched(rec, file);
         await this.trash(file);
       }
-      if (await adapter?.exists?.(rec.path)) fail("The file was not deleted, so this conflict stays open.");
+      if (!successor && await adapter?.exists?.(file ? file.path : rec.path)) fail("The file was not deleted, so this conflict stays open.");
       return this.remove(rec);
     }
     if (rec.kind === "binary") {
@@ -368,7 +398,8 @@ class ConflictStore {
         if (file) {
           await this.assertUntouched(rec, file);
           await this.app.vault.modifyBinary(file, data);
-        } else await this.app.vault.createBinary(rec.path, data);
+        } else if (successor) fail(CHANGED_SINCE);
+        else await this.app.vault.createBinary(rec.path, data);
         return this.finishChoice(rec, { choice, result: fingerprint(data) });
       }
       return this.remove(rec);
@@ -399,8 +430,8 @@ class ConflictStore {
       return place && passageEdit(text, locatePassage(raw, this.positions.get(rec) || rec, place), rec.theirs, choice);
     }
     try {
-      const next = dispute.choose(text, { path: rec.path, stamp: by ? { updatedAt: new Date().toISOString(), updatedBy: by } : {} });
-      return next === null ? null : { from: 0, to: text.length, insert: next };
+      const next = dispute.choose(text, { path: this.placeOf(rec) || rec.path, stamp: by ? { updatedAt: new Date().toISOString(), updatedBy: by } : {} });
+      return next === null ? null : editBetween(text, next);
     } catch { return null; }
   }
   async rewrite(file, rec, change) {
@@ -412,7 +443,7 @@ class ConflictStore {
       const { from, to, insert } = edit, next = spliced(text, edit);
       if (text.includes(TASKS)) this.assertTaskEdits(rec, text, edit, next);
       for (const other of this.records.values()) {
-        if (other === rec || other.path !== rec.path || !["text", "frontmatter"].includes(other.kind)) continue;
+        if (other === rec || !["text", "frontmatter"].includes(other.kind) || this.placeOf(other) !== file.path) continue;
         const pos = this.positions.get(other) || other;
         if ((pos.from < to && pos.to > from) || (pos.from === from && pos.to === to)) continue;
         if (!matchesPosition(text, pos)) continue;
@@ -545,12 +576,12 @@ function drawVersions(card, { kept, other, before, after }, { words, third, comp
   toggle.setAttribute("aria-expanded", "false");
 }
 
-function renderConflictCard(container, rec, { compact = false, viewer = "", refusal, titleOf, onResolve, onOpen, onOpenCopy, onDone } = {}) {
+function renderConflictCard(container, rec, { compact = false, viewer = "", path = rec.path, refusal, titleOf, onResolve, onOpen, onOpenCopy, onDone } = {}) {
   const { chip, liveTime } = require("../../orbit-core/ui/controls"), el = kit.el;
   const card = el(container, "div", `orbit-sync-card${compact ? " is-compact" : ""}`);
   card.dataset.conflict = rec.id;
   const head = el(card, "div", "orbit-sync-card-head");
-  el(head, "span", "orbit-sync-card-title", t("Sync conflict · “{note}”", { note: fileName(rec.path).replace(/\.md$/i, "") }));
+  el(head, "span", "orbit-sync-card-title", t("Sync conflict · “{note}”", { note: fileName(path).replace(/\.md$/i, "") }));
   chip(head, { text: t("Conflict"), tone: "red" });
   const view = perspective(rec, viewer), meta = el(card, "div", "orbit-ui-meta orbit-sync-card-meta"), metaText = el(meta, "span");
   const stamp = Number(rec.at);
@@ -614,7 +645,7 @@ function renderConflictCard(container, rec, { compact = false, viewer = "", refu
       : view.side === "third" ? t("@{a} and @{b} changed this file at the same time", { a: view.ours, b: view.theirs })
         : t("You and @{login} changed this file at the same time", { login: view.side === "theirs" ? view.ours : view.theirs });
     const compare = el(card, "div", "orbit-sync-card-compare");
-    for (const [label, name] of [[words.kept, fileName(rec.path)], [words.other, fileName(rec.copyPath)]]) {
+    for (const [label, name] of [[words.kept, fileName(path)], [words.other, fileName(rec.copyPath)]]) {
       const pane = el(compare, "section", "orbit-sync-pane");
       el(pane, "div", "orbit-sync-pane-label", label);
       el(pane, "div", "orbit-sync-pane-text", name || t("(removed in this version)"));

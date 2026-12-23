@@ -53,6 +53,12 @@ function partsOf(task) {
   };
 }
 
+function regionOf(task, part) {
+  const masked = maskCodeFences(task.text), content = part === "description" && contentRange(task.text, masked), comments = part === "comments" && commentMarks(task.text, task.data.id, masked);
+  const [from, to] = content ? [content.start, content.end] : comments ? [comments.from, comments.to] : [0, task.text.length];
+  return { from: task.start + from, to: task.start + to };
+}
+
 function commentLines(comments) {
   const from = comments.indexOf("\n") + 1, to = comments.lastIndexOf(COMMENTS_END);
   return [comments.slice(0, from), comments.slice(from, to), comments.slice(to)];
@@ -127,4 +133,4 @@ function withTask(raw, task, { data, text, section }) {
   return insertBlocks(withoutTask(raw, task), [{ data: { ...data, status: section }, text }]);
 }
 
-module.exports = { CLASH, MANAGED, same, pick, parentOf, readNote, taskIn, blockOf, partsOf, commentLines, joined, writeBlock, rewritten, withTask, withoutTask };
+module.exports = { CLASH, MANAGED, same, pick, parentOf, readNote, taskIn, blockOf, partsOf, regionOf, commentLines, joined, writeBlock, rewritten, withTask, withoutTask };
