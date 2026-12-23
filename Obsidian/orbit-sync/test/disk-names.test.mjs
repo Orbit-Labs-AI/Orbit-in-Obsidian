@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createTeam } from "../../orbit-testkit/devices.mjs";
+import loader from "../../orbit-testkit/loader.cjs";
 
+const host = new Proxy({ Platform: { isDesktopApp: true } }, { get: (known, key) => (key in known ? known[key] : class {}) });
+const { noteRename } = loader.createSandbox(host).source("orbit-sync/src/plugin.js").prototype;
 const textOf = name => `${Array.from({ length: 12 }, (_, i) => `Line ${i + 1} of ${name}.`).join("\n")}\n`;
 const WEEK = textOf("the week"), PLAN = textOf("the plan"), REPORT = textOf("the report");
 const FILES = { "README.md": "init\n", "Notes/Weekly.md": WEEK, "Notes/Plan.md": PLAN, "Notes/Old Ones/Report.md": REPORT, "Notes/Élan.md": "Verve.\n" };
@@ -13,6 +16,14 @@ async function teamOf(t, files = FILES) {
   const pagesOn = device => device.paths().filter(path => path !== "README.md").sort(), listed = (device = alice) => device.status().skipped.map(({ path }) => path);
   const start = lab.tip(), sent = () => lab.git(lab.remote, "-c", "core.quotepath=off", "log", "--reverse", "--no-merges", "--format=%x01", "-M", "--name-status", `${start}..${lab.tip()}`, "--").split("\x01").slice(1).map(part => part.split("\n").filter(Boolean).map(line => line.replaceAll("\t", " > ")).sort());
   return { team, lab, alice, bob, sent, listed, pagesOn, pages: () => lab.remotePaths().filter(path => path !== "README.md").sort(), meet: async (...order) => { await team.run(order); await team.converged(); } };
+}
+
+function renameInObsidian(device, from, to) {
+  const inside = device.paths().filter(path => path.startsWith(`${from}/`));
+  device.disk.outside.rename(from, to);
+  noteRename.call(device, inside.length ? { path: to, children: [] } : { path: to }, from);
+  for (const path of inside) noteRename.call(device, { path: to + path.slice(from.length) }, path);
+  for (const path of inside.length ? inside : [from]) device.engine.touch(to + path.slice(from.length));
 }
 
 for (const [how, act] of [
@@ -55,17 +66,35 @@ for (const [what, from, to] of [["a page", "Notes/Weekly.md", "Notes/weekly.md"]
     await meet("bob", "alice");
     assert.deepEqual([lab.tip() === tip, pagesOn(bob), listed(bob)], [true, pages(), []]);
   });
-
-  test(`a member who gives ${what} an earlier letter case again in Obsidian gets it, on every device`, async t => {
-    const { alice, bob, pages, pagesOn, meet } = await teamOf(t), before = pagesOn(bob);
-    alice.rename(from, to);
-    await meet("alice", "bob");
-    alice.engine.noteRenames([[to, from]]);
-    alice.rename(to, from);
-    await meet("alice", "bob");
-    assert.deepEqual([pages(), pagesOn(alice), pagesOn(bob)], [before, before, before]);
-  });
 }
+
+for (const [what, from, to] of [["a page", "Notes/Weekly.md", "Notes/weekly.md"], ["a folder", "Notes", "notes"], ["a folder within a folder", "Notes/Old Ones", "Notes/old ones"]]) {
+  for (const [how, ways] of [["", []], [", by way of another name", ["Notes 2"]]]) {
+    for (const who of ["alice", "bob"]) {
+      test(`${what} gets an earlier letter case again on every device when ${who} renames it in Obsidian${how}, which reports the folder and each file in it`, async t => {
+        const { team, alice, pages, pagesOn, meet } = await teamOf(t), before = pages();
+        renameInObsidian(alice, from, to);
+        await meet("alice", "bob");
+        const steps = [to, ...ways, from];
+        for (const [i, name] of steps.slice(1).entries()) renameInObsidian(team.device(who), steps[i], name);
+        await meet(who, "alice", "bob");
+        assert.deepEqual([pages(), ...team.devices.map(pagesOn)], [before, before, before]);
+      });
+    }
+  }
+}
+
+test("a page that a member renames in a folder with an earlier letter case on the disk leaves the folder to the team's", async t => {
+  const { alice, bob, pages, pagesOn, meet } = await teamOf(t);
+  renameInObsidian(alice, "Notes", "notes");
+  await meet("alice", "bob");
+  bob.disk.outside.rename("notes", "Notes");
+  bob.restart();
+  renameInObsidian(bob, "Notes/Weekly.md", "Notes/Week 51.md");
+  await meet("bob", "alice");
+  const expected = ["notes/Old Ones/Report.md", "notes/Plan.md", "notes/Week 51.md", "notes/Élan.md"];
+  assert.deepEqual([pages(), pagesOn(alice), pagesOn(bob)], [expected, expected, expected]);
+});
 
 test("the first look of a device takes over the team's letter case of a folder, for an older build in the team can stop at a new one, and sends that of a page", async t => {
   const { lab, alice, bob, sent, pages, pagesOn, listed, meet } = await teamOf(t);
