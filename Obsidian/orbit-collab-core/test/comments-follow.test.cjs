@@ -489,6 +489,7 @@ test("SL-P0-3: Git history source follows comment anchors across orbit-sync merg
   const git = new GitHistory({ root });
   try {
     g("init", "-q", "-b", "collab");
+    g("config", "maintenance.auto", "false");
     fs.mkdirSync(path.join(root, "Notes"), { recursive: true });
     const v0 = "Intro.\n\nBase paragraph.\n\nOutro.\n";
     const v1 = "Intro.\n\nTeam paragraph v1.\n\nOutro.\n";

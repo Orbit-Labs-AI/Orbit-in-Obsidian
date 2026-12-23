@@ -143,6 +143,28 @@ describe("the leak guard of the test runner", () => {
     assert.equal(result.code, 0, result.stdout);
   });
 
+  it("counts no server that the last test closed, even when a busy machine makes the guard's first wait end before the event loop has let go of it", async t => {
+    const folder = plantedFolder(t);
+    const file = plant(folder, "server.test.mjs", [
+      `import { once } from "node:events";`,
+      `import net from "node:net";`,
+      `async function keepBusy(turns) { for (; turns; turns--) { await null; for (const end = performance.now() + 0.02; performance.now() < end;); } }`,
+      `test("closes its server from the close event of a connection", async () => {`,
+      `  const server = net.createServer(connection => connection.on("error", () => {})).listen(0, "127.0.0.1");`,
+      `  await once(server, "listening");`,
+      `  const socket = net.connect(server.address().port, "127.0.0.1");`,
+      `  const [connection] = await once(server, "connection");`,
+      `  connection.destroy();`,
+      `  socket.destroy();`,
+      `  await Promise.all([once(connection, "close"), once(socket, "close")]);`,
+      `  await new Promise(resolve => server.close(resolve));`,
+      `  void keepBusy(1000);`,
+      `});`,
+    ].join("\n"));
+    const result = await runPlanted(file, { [LINGERING_BUDGET_VARIABLE]: path.join(folder, "budget.json") });
+    assert.equal(result.code, 0, result.stdout);
+  });
+
   it("lets a file keep the handles its budget names, and the lower mode removes what the file no longer keeps", async t => {
     const folder = plantedFolder(t);
     const budget = path.join(folder, "budget.json");

@@ -44,6 +44,7 @@ async function withTempGitRepo(fn) {
   const git = (...args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
   git("init", "-q");
   git("config", "user.name", "Alice");
+  git("config", "maintenance.auto", "false");
   git("config", "user.email", "alice@example.com");
   fs.writeFileSync(path.join(dir, "Note.md"), "# Note\n", "utf8");
   git("add", "Note.md");
