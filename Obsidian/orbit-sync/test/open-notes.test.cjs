@@ -467,3 +467,144 @@ test("a note that a pull deletes stays for the team with the text being typed in
     assert.deepEqual(conflictsOf(at).map(record => [record.path, record.kind, record.deletedBy]), [[PAGE, "deleted", "theirs"]]);
   }
 });
+
+const MOVED = "notes/moved.md", isGone = (at, p) => !fs.existsSync(path.join(at.host.root, p));
+const notices = async (at, p) => { if (isGone(at, p)) await at.host.noticedRemoval(p); };
+function whenLanding(at, before, after = () => {}) {
+  const land = at.engine.landVersions;
+  at.engine.landVersions = async (...pull) => { at.engine.landVersions = land; await before(); const landed = await land(...pull); await after(); return landed; };
+}
+function holdsOpen(at, p) {
+  let isOpen = true;
+  at.engine.fs = { ...fs.promises, rename: async (from, to) => { if (isOpen && from === path.join(at.host.root, p)) throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" }); return fs.promises.rename(from, to); } };
+  return () => { isOpen = false; };
+}
+function lastStepFails(at, fails) {
+  const { run } = at.engine.git;
+  at.engine.git.run = (args, options) => { if (args[0] !== "update-ref") return run(args, options); at.engine.git.run = run; return fails(at, () => run(args, options)); };
+}
+const LAST_STEPS = {
+  "a commit by hand has moved the branch": ({ s }, go) => { s.git(s.bob, "update-ref", "refs/heads/collab", s.git(s.bob, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "by hand").trim()); return go(); },
+  "Git cannot lock the branch": async () => { throw Object.assign(new Error("fatal: cannot lock ref"), { code: 128, stderr: "fatal: cannot lock ref 'refs/heads/collab'" }); },
+};
+const LEAVES = { renames: { [PAGE]: null, [MOVED]: OLD }, deletes: { [PAGE]: null } };
+
+function isKept(at, how, text = OLD + TYPED) {
+  const [place, other] = how === "renames" ? [MOVED, PAGE] : [PAGE, MOVED];
+  assert.deepEqual([at.team(place), at.team(other)], [text, null]);
+  assert.deepEqual(conflictsOf(at).map(record => [record.path, record.kind, record.deletedBy]), how === "renames" ? [] : [[PAGE, "deleted", "theirs"]], "a card only for a note that the team deleted, and only one");
+  assert.equal(at.engine.status().state, "synced");
+}
+
+for (const [why, fails] of Object.entries(LAST_STEPS)) for (const how of Object.keys(LEAVES)) {
+  test(`what is typed in a note while the team ${how} it is kept also when the last step of the pull fails, because ${why}`, async t => {
+    const at = await scene(t, { queued: true });
+    lastStepFails(at, fails);
+    at.publish(LEAVES[how]);
+    at.view.type(TYPED);
+    await at.engine.cycle("timer");
+    assert.notEqual(at.engine.status().state, "synced");
+    await notices(at, PAGE);
+    await at.commit(); await at.commit();
+    isKept(at, how);
+  });
+}
+
+for (const how of Object.keys(LEAVES)) {
+  test(`what is typed in a note while the team ${how} it is kept also when another program held the old file open, so that it goes only after the next pull`, async t => {
+    const at = await scene(t, { queued: true }), closes = holdsOpen(at, PAGE);
+    at.publish(LEAVES[how]);
+    await at.pull();
+    at.publish({ [OTHER]: "另一篇，团队已更新。\n" });
+    await at.pull();
+    assert.deepEqual([at.engine.status().skipped.map(item => item.path), at.team(OTHER)], [[PAGE], at.s.read(at.s.bob, OTHER)]);
+    closes();
+    whenLanding(at, () => at.view.type(TYPED));
+    at.engine.dirty = true;
+    await at.engine.cycle("change");
+    await notices(at, PAGE);
+    await at.commit(); await at.commit();
+    isKept(at, how);
+  });
+}
+
+test("what is typed in the new page of a pull is kept, without a card, when that pull is taken back because somebody has committed by hand", async t => {
+  const at = await scene(t, { queued: true });
+  lastStepFails(at, LAST_STEPS["a commit by hand has moved the branch"]);
+  at.publish(LEAVES.renames);
+  await at.engine.cycle("timer");
+  await notices(at, PAGE);
+  const view = await at.host.show(MOVED, "source");
+  whenLanding(at, () => view.type(TYPED), () => notices(at, MOVED));
+  at.engine.dirty = true;
+  await at.engine.cycle("change");
+  await at.commit(); await at.commit();
+  isKept(at, "renames");
+});
+
+for (const [who, open] of [["Obsidian saves", true], ["another program writes", false]]) {
+  test(`what ${who} into a note right before a pull takes its old name away goes along to the new one, and the team never gets the note twice`, async t => {
+    const at = await scene(t, { queued: true, mode: open ? "source" : null }), mine = "第一段，成员改写。";
+    at.publish(LEAVES.renames);
+    at.publish({ [MOVED]: NEW });
+    whenLanding(at, async () => {
+      if (!open) { fs.writeFileSync(path.join(at.host.root, PAGE), OLD + TYPED); return; }
+      replaced(at.view, "第一段。", mine);
+      at.view.type(TYPED);
+      await at.view.save();
+    });
+    await at.pull();
+    await notices(at, PAGE);
+    await at.commit(); await at.commit();
+    assert.deepEqual([at.team(MOVED), at.team(PAGE)], [(open ? NEW.replace("第一段，已经批准。", mine) : NEW) + TYPED, null]);
+    assert.deepEqual(conflictsOf(at).map(record => [record.path, record.kind, record.ours.trim(), record.theirs.trim()]), open ? [[MOVED, "text", mine, "第一段，已经批准。"]] : []);
+  });
+}
+
+test("what a member writes in a note whose old file cannot go yet moves to the new name with it, and one that the member deletes stays deleted", async t => {
+  for (const deleted of [false, true]) {
+    const at = await scene(t, { queued: true }), closes = holdsOpen(at, PAGE);
+    at.publish(LEAVES.renames);
+    await at.pull();
+    at.view.type(TYPED);
+    if (deleted) { fs.unlinkSync(path.join(at.host.root, PAGE)); await at.host.noticedRemoval(PAGE); } else await at.commit();
+    assert.deepEqual([at.team(PAGE), at.team(MOVED), isGone(at, PAGE)], [null, deleted ? OLD : OLD + TYPED, deleted]);
+    if (!deleted) { at.view.type("第四段。\n"); await at.commit(); }
+    closes();
+    await at.commit(); await at.commit();
+    isKept(at, "renames", deleted ? OLD : `${OLD}${TYPED}第四段。\n`);
+    assert.ok(isGone(at, PAGE));
+  }
+});
+
+for (const refused of [false, true]) {
+  test(`what is typed once a pull is over, before Obsidian has noticed that the team deleted the note, brings it back with a card${refused ? ", also when the disk refuses it at first" : ""}`, async t => {
+    const at = await scene(t, { queued: true }), { vault } = at.host, { process } = vault;
+    at.publish(LEAVES.deletes);
+    await at.engine.cycle("timer");
+    assert.equal(at.engine.status().state, "synced");
+    at.view.type(TYPED);
+    if (refused) vault.process = async () => { vault.process = process; throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" }); };
+    await at.host.noticedRemoval(PAGE);
+    await wait(30);
+    assert.equal(isGone(at, PAGE), refused);
+    if (refused) assert.equal(at.engine.dirty, true, "the next cycle tries again");
+    await at.commit(); await at.commit();
+    isKept(at, "deletes");
+  });
+}
+
+test("what is typed once a pull is over, before Obsidian has noticed that the team changed only the letter case of the note's name, is kept", async t => {
+  const at = await scene(t, { queued: true }), capital = "notes/Page.md", { s } = at;
+  if (!fs.existsSync(path.join(s.bob, "NOTES/PAGE.md"))) { t.skip("this disk tells the two names apart"); return; }
+  s.git(s.maint, "pull", "-q", "--ff-only", "origin", "collab");
+  s.git(s.maint, "mv", PAGE, MOVED); s.git(s.maint, "mv", MOVED, capital);
+  s.git(s.maint, "commit", "-q", "-m", "a capital letter"); s.git(s.maint, "push", "-q", "origin", "collab");
+  await at.engine.cycle("timer");
+  assert.equal(at.engine.status().state, "synced");
+  at.view.type(TYPED);
+  await at.host.noticedRemoval(PAGE);
+  await wait(30);
+  await at.commit(); await at.commit();
+  assert.deepEqual([at.team(capital), at.team(PAGE), conflictsOf(at)], [OLD + TYPED, null, []]);
+});
