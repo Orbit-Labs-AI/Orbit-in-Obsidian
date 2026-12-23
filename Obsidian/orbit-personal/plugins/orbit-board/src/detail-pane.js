@@ -4,6 +4,7 @@ const { Component } = require("obsidian");
 const kit = require("../../../../orbit-core/ui/ui-kit");
 const { t } = require("../../../../orbit-core/runtime/i18n");
 const { dateField } = require("../../../../orbit-core/ui/date-picker");
+const { parseDay } = require("../../../../orbit-core/ui/dates");
 const { pickTasks, pickNotes, taskItem, statusChip, tokenField, comboField, frequencyField, PRIORITY_TONES
 } = require("../../../../orbit-core/ui/pickers");
 const { reviewsApi, reviewSteps, stateChip, REVIEW_STATES } = require("../../../../orbit-core/ui/trajectory");
@@ -23,16 +24,18 @@ const NEW_CHOICE = { title: "", context: "", options: [], chosenId: "", rational
 const put = (control, value) => { if (control && !u.same(control.value, value)) control.value = value; };
 const allFields = entry => [...new Set([...Object.keys(entry.before || {}), ...Object.keys(entry.after || {})])];
 const changedText = keys => t("{fields} changed", { fields: keys.map(u.fieldName).join(t(", ")) });
+const lines = text => String(text || "").replace(/\r\n?/g, "\n");
+const shownDay = value => (parseDay(value) ? value : "");
 const taskFields = (v, inNote) => ({
-  title: v.title || "", status: v.archived && !inNote ? "archived" : v.status || "todo",
-  ...(inNote ? {} : { priority: v.priority || "none", due: v.due || "", labels: [...(v.labels || [])], project: v.project || "", cycle: v.cycle || "", description: v.description || "" }),
+  title: lines(v.title).trim(), status: v.archived && !inNote ? "archived" : v.status || "todo",
+  ...(inNote ? {} : { priority: v.priority || "none", due: shownDay(v.due), labels: [...(v.labels || [])], project: lines(v.project).trim(), cycle: v.cycle || "", description: lines(v.description) }),
 });
 const taskPatch = ({ status, ...rest }, inNote) => ({
   ...rest, ...(status === undefined ? {} : status === "archived" ? { archived: true } : { status, ...(inNote ? {} : { archived: false }) }),
 });
 const choiceFields = c => ({
-  title: c.title || "", priority: c.priority || "none", revisitAt: c.revisitAt || "", context: c.context || "", options: [...(c.options || [])],
-  rationale: c.rationale || "", tasks: [...(c.links?.tasks || [])], notes: [...(c.links?.notes || [])],
+  title: lines(c.title).trim(), priority: c.priority || "none", revisitAt: shownDay(c.revisitAt), context: lines(c.context), options: [...(c.options || [])],
+  rationale: lines(c.rationale).trim(), tasks: [...(c.links?.tasks || [])], notes: [...(c.links?.notes || [])],
 });
 const choicePatch = ({ tasks, notes, ...rest }) => ({ ...rest, ...(tasks || notes ? { links: { ...(tasks ? { tasks } : {}), ...(notes ? { notes } : {}) } } : {}) });
 
@@ -290,7 +293,7 @@ const detailPane = {
     const ex = [...(u.hasSourceNote(r) ? [["file-text", "Open source", () => void this.runTask("Open source", () => u.openSrc(this.plugin, r))]] : []),
       ...(r ? [["link", "Copy link", () => void this.runTask("Copy link", () => this.copyTaskLink(r))]] : [])];
     const { fm, rest, tIn, g } = this.detShell(r ? "Task details" : d.parentId ? "New subtask" : "New task", v.title, "Task title", !wr, ex);
-    const stS = sFld(g, "Status", (td ? ["todo", "done"] : [...STATUSES, "archived"]).map(s => [s, u.tCase(s)]), stored.status, !wr);
+    const stS = sFld(g, "Status", (td ? u.BOX_STATES : [...STATUSES, "archived"]).map(s => [s, u.tCase(s)]), stored.status, !wr);
     const prS = sFld(g, "Priority", PRIOS, v.priority || "none", !ed);
     const dueF = fld(g, "Due date", f => dateField(f, { value: v.due || "", label: t("Due date"), disabled: !ed, overdue: x => u.isOverdue({ ...v, due: x }) }));
     const pj = fld(g, "Project", f => comboField(f, { value: v.project || "", options: () => this.plugin.projects(), placeholder: t("Choose a project"), label: t("Project"),

@@ -27,7 +27,16 @@ function eventBus() {
 
 function boardDom() {
   const env = renderEnv(), create = env.doc.createElement.bind(env.doc);
-  env.doc.createElement = tag => Object.assign(create(tag), /^(?:input|textarea)$/i.test(tag) ? { value: "" } : {});
+  const kept = {
+    input: (_node, text) => text.replace(/[\r\n]/g, ""), textarea: (_node, text) => text.replace(/\r\n?/g, "\n"),
+    select: (node, text) => (node.children.some(option => option.value === text) ? text : ""),
+  };
+  env.doc.createElement = tag => {
+    const node = create(tag), keep = kept[tag];
+    let value = "";
+    if (keep) Object.defineProperty(node, "value", { configurable: true, get: () => value, set: next => { value = keep(node, String(next ?? "")); } });
+    return node;
+  };
   const proto = Object.getPrototypeOf(env.doc.createElement("div"));
   if (typeof proto.prepend !== "function") proto.prepend = function (child) { return this.insertBefore(child, this.firstChild ?? null); };
   return env;

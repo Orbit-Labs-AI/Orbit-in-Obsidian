@@ -204,6 +204,23 @@ describe("Closing Board's detail pane", () => {
     assert.equal(board.toasts().length, 0);
   });
 
+  it("offers nothing for texts that an agent stored with other line ends and spaces, or a date and a state the fields cannot show", async () => {
+    const { workspace, choices, openView } = await start({ files: { "Notes/Garden.md": "- [-] Buy soil\n" } }), view = await openView();
+    const task = await workspace.createTask({ title: "Order seeds", description: "One\r\nTwo", project: " Garden ", due: "2027-02-28" });
+    const choice = await choices.create({ title: "Pick a bike", context: "One\r\nTwo", rationale: "Light \n" });
+    for (const open of [() => view.openTaskPane(task.id), () => view.openChoicePane(choice.id), () => view.openTaskPane(workspace.list().find(record => record.nativeKind === "todo").id)]) {
+      open();
+      press(view, "Save");
+      await settle(20);
+      assert.equal(board.toasts().length, 0);
+      press(view, "Close");
+      assert.equal(board.toasts().length, 0);
+    }
+    assert.equal(workspace.get(task.id).values.description, "One\r\nTwo");
+    assert.equal(choices.get(choice.id).rationale, "Light \n");
+    assert.equal(board.app.files.get("Notes/Garden.md"), "- [-] Buy soil\n");
+  });
+
   it("keeps the text of a new task that is left for another one, with a label that was still being typed", async () => {
     const { view, task } = await taskPane();
     view.openTaskPane(null, { status: "in-progress" });

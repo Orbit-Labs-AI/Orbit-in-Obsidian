@@ -208,7 +208,7 @@ const tasksPanel = {
         { due: "" }, "Change due date") });
       return;
       }
-    const isS = id === "status", opts = isS ? (u.isTodo(r) ? ["todo", "done"] : [...STATUSES, "archived"]) : PRIOS, lbl = isS ? "Change status" : "Change priority";
+    const isS = id === "status", opts = isS ? (u.isTodo(r) ? u.BOX_STATES : [...STATUSES, "archived"]) : PRIOS, lbl = isS ? "Change status" : "Change priority";
     u.openMenu(this.plugin, opts.map(o => ({ title: lbl, label: t(u.tCase(o)), action: () => this.editTask(r, isS ? (o === "archived"
       ? { archived: true } : { status: o, ...(r.values.archived ? { archived: false } : {}) }) : { priority: o }, lbl) })), ev, ctrl, this);
   },

@@ -12,6 +12,7 @@ const { PRIORITIES } = require("../../../core/constants");
 const graph = require("../../../core/task-graph");
 
 const VIEW_TYPE = "orbit-board", DRAG_TYPE = "application/x-orbit-board-task", CLOSED = new Set(["done", "canceled"]);
+const BOX_STATES = ["todo", "done", "canceled"];
 const STARTING = "Orbit in Obsidian Personal is still starting. Try again in a moment.";
 const NO_API = "Enable Orbit in Obsidian Personal first.", NO_TASK = "This task is no longer available.";
 const DEF_TASK = {
@@ -304,7 +305,7 @@ const tCell = (r, at) => {
   };
 
 module.exports = {
-  VIEW_TYPE, DRAG_TYPE, CLOSED, STARTING, NO_API, NO_TASK, canShow, DEF_TASK, isTodo, holdsRel, hasSourceNote, getRouter, el, inp, sel, btn, tCase, same, fr, qText, srcMd,
+  VIEW_TYPE, DRAG_TYPE, CLOSED, BOX_STATES, STARTING, NO_API, NO_TASK, canShow, DEF_TASK, isTodo, holdsRel, hasSourceNote, getRouter, el, inp, sel, btn, tCase, same, fr, qText, srcMd,
     renderMarkdown, hierarchy, matches, rank, compareTasks, collator, between, rankPlan, nextRank, firstRank, assertUnchanged, errorText, day, isOverdue, dueLabel,
     relIdx, subProg, blockersOf, relTasks, descOf, docLinks, noteName, fieldName, openSrc, chip, openMenu, selIn, relationRefusal, pickerReasons, writeLatest, modRel,
     plainTitle, reconcile, mkList, mkRow, ico, tCell };
