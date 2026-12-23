@@ -170,6 +170,32 @@ function makeMemoryVault() {
   };
 }
 
+function firstArgument(source, from) {
+  let depth = 0, quote = "";
+  for (let at = from; at < source.length; at++) {
+    const sign = source[at];
+    if (quote) { if (sign === "\\") at++; else if (sign === quote) quote = ""; continue; }
+    if (sign === '"' || sign === "'" || sign === "`") quote = sign;
+    else if ("([{".includes(sign)) depth++;
+    else if (sign === ")" && !depth) return source.slice(from, at);
+    else if (")]}".includes(sign)) depth--;
+    else if (sign === "," && !depth) return source.slice(from, at);
+  }
+  return "";
+}
+async function chosenTexts(id) {
+  const folder = path.join(rootDir, "plugins", id, "src"), texts = new Set();
+  for (const name of (await readdir(folder)).filter(file => file.endsWith(".js"))) {
+    const source = await readFile(path.join(folder, name), "utf8");
+    for (const { index } of source.matchAll(/(?<![\w.$])t\(/g)) {
+      const argument = firstArgument(source, index + 2);
+      if (/^\s*"(?:[^"\\]|\\.)*"\s*$/.test(argument)) continue;
+      for (const [, text] of argument.matchAll(/[?:|]\s*("(?:[^"\\]|\\.)+")(?=\s*(?:$|[:)]))/g)) texts.add(JSON.parse(text));
+    }
+  }
+  return [...texts];
+}
+
 describe("Orbit in Obsidian Personal build boundary & core checks", () => {
   it("allows the words comment and 评论 for the comment feature and keeps every other banned word banned, in the build and in the catalog check", () => {
     for (const banned of [BUILD_BANNED, PERSONAL_BANNED_WORDING]) {
@@ -216,6 +242,7 @@ describe("Orbit in Obsidian Personal build boundary & core checks", () => {
         assert.equal(bundle.split(`"${KIT_STYLES_PATH}/tokens.css": (module, exports) => {`).length - 1, KITLESS_PLUGINS.includes(id) ? 0 : 1, `${id}/main.js carries the kit tokens ${KITLESS_PLUGINS.includes(id) ? "never" : "once, as a string module"}`);
         const translators = await evaluateBundleTranslators(bundle, { instantiate: true });
         assert.deepEqual(extractTranslationKeys(bundle).filter(key => !translators.some(mod => mod.hasTranslation(key))), [], `${id}/main.js uses keys that no registered catalog holds`);
+        if (translators.length) assert.deepEqual((await chosenTexts(id)).filter(key => !translators.some(mod => mod.hasTranslation(key))), [], `${id} chooses between texts of which one has no Chinese`);
         const css = await readFile(path.join(dist, id, "styles.css"), "utf8");
         assert.deepEqual(kitRulesInStylesheet(css, kitRules), [], `${id}/styles.css must hold its own rules only`);
       }

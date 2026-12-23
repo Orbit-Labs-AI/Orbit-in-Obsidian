@@ -45,4 +45,7 @@ module.exports = Object.freeze({
   "The new card positions are not saved yet; Orbit tries again: {error}": "卡片的新位置还没有保存，Orbit 会再试：{error}",
   "Only part of the order was saved. Review the list before retrying: {reason}": "只保存了部分顺序，请核对列表后再试：{reason}",
   "Its note moved to {path}": "关联的笔记移到了 {path}",
+  "No tasks match these filters.": "没有匹配的任务。",
+  "No tasks yet.": "还没有任务。",
+  "No pages are under review.": "没有正在审阅的页面。",
 });

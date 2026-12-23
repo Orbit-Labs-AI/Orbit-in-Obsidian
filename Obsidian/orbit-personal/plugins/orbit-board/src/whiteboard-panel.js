@@ -128,7 +128,7 @@ const whiteboardPanel = {
       if (w.evVp !== w.viewport) this.wbEvents(w.viewport);
     }
     if (!tasks.length) {
-      if (!w.emptyEl?.isConnected) w.emptyEl = u.el(w.viewport, "p", "orbit-ui-empty", "No tasks match these filters.");
+      if (!w.emptyEl?.isConnected) w.emptyEl = u.el(w.viewport, "p", "orbit-ui-empty", t("No tasks match these filters."));
       }
     else if (w.emptyEl) { w.emptyEl.remove(); w.emptyEl = null; }
     this.wbApply();
