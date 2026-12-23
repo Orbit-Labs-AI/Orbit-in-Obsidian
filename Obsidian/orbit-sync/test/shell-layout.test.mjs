@@ -732,6 +732,21 @@ test("Obsidian waits at quitting for tabs whose pages are still being checked", 
   assert.deepEqual(tabsIn(text()), [["Notes/A.md"], 0]);
 });
 
+test("quitting while the pages of the last tabs are still being checked saves them even when the layout has changed again without new tabs", async t => {
+  const places = placesOfTeam(), { clock, show, quit, text } = quittingDevice(t, { places }), answers = [];
+  places.ignored = () => new Promise(resolve => { answers.push(() => resolve([])); });
+  await clock.advance(9000);
+  show("Notes/A.md");
+  await clock.advance(4500);
+  show("Notes/A.md");
+  const waits = quit();
+  places.ignored = async () => [];
+  assert.equal(answers.length, 1);
+  answers[0]();
+  await Promise.all(waits);
+  assert.deepEqual(tabsIn(text()), [["Notes/A.md"], 0]);
+});
+
 test("the team layout names no page that a maintainer has open: neither a panel's title nor its state says which page it shows", async () => {
   const layout = deviceLayout(), config = makeConfig({ role: "maintainer", login: "maint", trustedJson: async () => null });
   layout.left.children[0].children.push(
