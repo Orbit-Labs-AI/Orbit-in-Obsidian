@@ -597,14 +597,14 @@ class ReminderView extends ItemView {
   act(ctrl, fn) {
     this.viewError = "";
     return loading().runBusy(ctrl?.nodeType === 1 ? ctrl : null, fn, WAITS)
-      .catch(e => { if (this.alive) { this.leaveFormer(); this.viewError = e?.message || ERR.unavailable; } })
+      .catch(e => { if (this.alive) { this.leaveFormer(); this.viewError = failText(e, this.app, "header"); } })
       .finally(() => { if (this.alive) void this.render(true); });
   }
   rowAction(actor, api, error, fn, name = "") {
     const id = `${error.dataset.row || ""}\0${name}`;
     return e => {
       const ctrl = e?.currentTarget?.nodeType === 1 ? e.currentTarget : null;
-      const run = this.running.get(id) || this.startAction(id, error, async () => {
+      const run = this.running.get(id) || this.startAction(id, error, name, async () => {
         if (!this.plugin.sameIdentity(actor, api)) throw new Error(ERR.changed);
         const rev = this.plugin.markRevision || 0, res = await fn(ctrl, e?.type ? e : null);
         if (typeof res?.note === "string" && this.alive) this.viewNote = res.note;
@@ -614,11 +614,11 @@ class ReminderView extends ItemView {
       return loading().runBusy(hasCls(ctrl, "orbit-notify-row") ? null : ctrl, () => run, WAITS);
     };
   }
-  startAction(id, error, work) {
+  startAction(id, error, name, work) {
     let slow = false;
     this.sayOn(error, "");
     const run = loading().runBusy(null, work, { onSlow: () => { slow = true; this.sayOn(error, t("Still working…"), "info"); } })
-      .then(() => { if (slow) this.sayOn(error, ""); }, e => this.sayOn(error, failText(e)))
+      .then(() => { if (slow) this.sayOn(error, ""); }, e => this.sayOn(error, failText(e, this.app, name.split(":")[0])))
       .finally(() => { this.running.delete(id); });
     this.running.set(id, run);
     return run;
@@ -879,13 +879,13 @@ class ReminderView extends ItemView {
     if (data.tab === "todo") return `todo:${row.id}`;
     if (row.reminder) {
       const rem = row.reminder;
-      if (rem.commentId) return `comment:${rem.commentId}`;
+      if (rem.commentId) return `comment:${data.actor}:${rem.commentId}`;
       const src = record(data.api, "task", rem.targetId)?.source;
-      return src?.path && Number.isSafeInteger(src.line) ? `mention:${src.path}:${src.line + 1}` : `entry:${row.id}`;
+      return src?.path && Number.isSafeInteger(src.line) ? `mention:${data.actor}:${src.path}:${src.line + 1}` : `entry:${row.id}`;
     }
     const first = activityRows(row).at(-1);
-    if (first.kind === "comment" && first.commentId) return `comment:${first.commentId}`;
-    if (first.kind === "mention" && first.path && first.line > 0) return `mention:${first.path}:${first.line}`;
+    if (first.kind === "comment" && first.commentId) return `comment:${data.actor}:${first.commentId}`;
+    if (first.kind === "mention" && first.path && first.line > 0) return `mention:${data.actor}:${first.path}:${first.line}`;
     return `entry:${first.id}`;
   }
   rowItem(row, data, used = null) {
@@ -1401,7 +1401,7 @@ class ReminderView extends ItemView {
   overflow(parent, entries, error) {
     if (!entries.length) return;
     const id = parent.closest?.(".orbit-notify-row")?.dataset.id || "";
-    const safe = fn => () => { try { fn(); } catch (e) { this.sayOn(error, t(e?.message || ERR.unavailable)); } };
+    const safe = fn => () => { try { fn(); } catch (e) { this.sayOn(error, failText(e, this.app, "menu")); } };
     const menus = this.building || (this.menus ||= new Map());
     if (id) menus.set(id, [...(menus.get(id) || []), ...entries.map(([l, , fn, a]) => ({ action: a || "", label: t(l), run: safe(fn) }))]);
     const el = iconBtn(parent, "more-horizontal", "More actions", e => {
@@ -1445,7 +1445,7 @@ class ReminderView extends ItemView {
       if (typeof p.boardApi()?.updateTask === "function") {
         add("complete", "Complete", () => p.completeTask(actor, api, row.targetId, shown), { primary: true, archive: true });
         if (shown.status !== "in-review") add("submit", "Submit for acceptance", () => p.submitTask(actor, api, row.targetId, shown), { button: true });
-        if (!row.due) {
+        if (!row.due && !require("../../orbit-core/tasks/task-tree").isInlineTask(tk)) {
           menu.push(["Set due date", "calendar", () => {
             const card = this.cardOf(error);
             if (!card) throw new Error("This notification is no longer in the inbox.");
@@ -1472,16 +1472,15 @@ class ReminderView extends ItemView {
           const ctrl = add(`vote:${o.id}`, "", () => p.castVote(actor, api, row.targetId, [o.id], v), { button: true, archive: true, text: plainTitle(o.label, 40) || o.id });
           if (mine.includes(o.id)) { ctrl.classList.add("is-current"); sa(ctrl, "aria-pressed", "true"); }
         }
-        openDec("vote", "Cast your vote", { ballot: true, icon: "vote", archive: true });
-      } else if (decs) openDec("vote", "Cast your vote", { ballot: true, primary: true, archive: true });
+        openDec("vote", "Cast your vote", { ballot: true, icon: "vote" });
+      } else if (decs) openDec("vote", "Cast your vote", { ballot: true, primary: true });
       else openDoc(docPath);
     } else if (cat === "draft" || ((cat === "expired" || cat === "decision-close") && !facts.archived)) {
       const docPath = record(api, "decision", row.targetId)?.values?.document || row.sourcePath || "";
       if (p.decisionsApi()) {
         add(
           cat === "draft" ? "start" : "close", cat === "draft" ? "Start voting" : "End voting",
-          visit((_c, e) => p.openDecision(row.targetId, { sourcePath: docPath, event: e })),
-          { primary: true, archive: cat === "expired" },
+          visit((_c, e) => p.openDecision(row.targetId, { sourcePath: docPath, event: e })), { primary: true },
         );
       } else openDoc(docPath);
     } else if (cat === "sync-conflict" && typeof p.syncApi()?.openConflict === "function") add("resolve", "Resolve", visit(() => p.openConflict(row.targetId)), { primary: true });
@@ -1489,8 +1488,8 @@ class ReminderView extends ItemView {
       const rel = p.releaseOf(row.targetId);
       if (rel?.prompt) {
         add("copy", "Copy update prompt", async ctrl => {
-          const say = (l, title = "") => { if (ctrl) { ctrl.textContent = t(l); ctrl.title = title; this.defer(() => { if (ctrl.isConnected) { ctrl.textContent = t("Copy update prompt"); ctrl.title = ""; } }, 3000); } };
-          try { await p.copyReleasePrompt(row.targetId); say("Copied"); } catch (e) { say("Could not copy", t(e?.message || "")); throw e; }
+          const say = l => { if (ctrl) { ctrl.textContent = t(l); this.defer(() => { if (ctrl.isConnected) ctrl.textContent = t("Copy update prompt"); }, 3000); } };
+          try { await p.copyReleasePrompt(row.targetId); say("Copied"); } catch (e) { say("Could not copy"); throw e; }
           return false;
         }, { primary: true });
       }

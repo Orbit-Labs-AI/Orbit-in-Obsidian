@@ -228,7 +228,7 @@ class OrbitBoardPlugin extends Plugin {
   }
 
   publicApi() {
-    const inWords = asked => asked.catch(error => { throw Object.assign(require("../../orbit-core/runtime/error-text").memberError(ui().errorText(error), error), { code: error?.code }); });
+    const inWords = work => require("../../orbit-core/runtime/error-text").inWords(work, error => ui().errorText(error));
     const run = (label, fn) => (...a) => this.run(label, () => fn.apply(this, a));
     return {
       version: 1,
@@ -247,11 +247,11 @@ class OrbitBoardPlugin extends Plugin {
       openNotices: run("Open message board", this.openNotices),
       personalLink: m => this.personalLink(m),
       query: f => this.provider()?.workspace?.query(f) || [],
-      createTask: values => inWords(require("./task-write").createTask(this, { values, create: (api, options) => api.workspace.createTask(values, undefined, options) })),
+      createTask: values => inWords(() => require("./task-write").createTask(this, { values, create: (api, options) => api.workspace.createTask(values, undefined, options) })),
       updateTask: (id, patch, { actor, shown, expectedHeads } = {}) => {
         const { asStored } = require("./task-change"), task = this.provider()?.get?.("task", id);
         const change = { set: asStored(task, patch), shown: asStored(task, shown), ...(shown ? {} : { heads: expectedHeads }) };
-        return inWords(require("./task-write").writeTask(this, id, change, { actor }).then(done => done.task));
+        return inWords(async () => (await require("./task-write").writeTask(this, id, change, { actor })).task);
       },
       history: (id, limit) => this.provider()?.workspace?.history?.(id, limit) || [],
       exportCanvas: async (ids, opts) => (await this.readyProvider(true)).workspace.exportCanvas(ids, opts),

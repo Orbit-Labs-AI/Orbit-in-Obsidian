@@ -187,7 +187,7 @@ added: 2026-12-23
 | **你编辑期间，这条评论有了改动。请对照下面的最新版本，再保存一次。** | 草稿，第 8 条 |
 | **你正在写的评论暂时无法保存在本机。请先发送，或复制一份，再关闭 Obsidian。** | 草稿，第 9 条 |
 
-诊断记录会写明原因：`comments.read-failed`、`comments.place-failed`、`comments.follow-failed`、`comments.hints-write-failed`、`comments.thread-failed`、`changes.read-failed`。
+诊断记录会写明原因：`comments.action-failed`、`comments.read-failed`、`comments.place-failed`、`comments.follow-failed`、`comments.hints-write-failed`、`comments.thread-failed`、`changes.read-failed`。
 
 Agent 的评论请求被拒绝时没有写入任何内容，代码说明原因：评论、讨论、页面或自己的表态在读取之后改过，或者讨论已解决，是 `CONFLICT`；操作者没有这项权限，是 `FORBIDDEN`；评论或引用的文字不存在，是 `NOT_FOUND`（`detail`：`ORBIT_COMMENT_SELECTOR_NOT_FOUND`）；请求本身有误，例如引文出现在多处，是 `INVALID_ARGUMENT`（`detail`：`ORBIT_COMMENT_SELECTOR_AMBIGUOUS`）。
 
@@ -207,6 +207,8 @@ Agent 的评论请求被拒绝时没有写入任何内容，代码说明原因�
 | `capture`、`add`、`edit`、`remove`、`resolve`、`react`、`changeRange`、`reattach` | 各种写入，要带上[讨论](#讨论)第 4 条里的版本。`reattach` 还可以把讨论移到另一个页面 |
 | `reactions(id)`、`displayQuote(id)` | 回应的数量和成员自己的回应；Markdown 形式的原文 |
 | `canChangeRange(id)`、`startRangeChange(id)` | 成员能不能更改范围；开始更改 |
+
+`open`、`reveal`、`openThread`、`threads`、`thread` 和各种写入被拒绝时，会用界面语言说明原因：错误的 `memberMessage` 是给成员看的那句话，有代码时也带上 `code`。
 
 | 事件 | 含义 |
 | --- | --- |

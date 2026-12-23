@@ -27,10 +27,10 @@ added: 2026-12-23
 | 插件卸载 | 先调用 `floating.js` 的 `closeOverlays(this)`，再调用 `kit-styles-runtime.js` 的 `releaseKitStyles(this)` |
 | 视图关闭，或重新绘制某个组件 | 用旧组件的 `destroy()`、`dispose()` 或 `disconnect()` 结束它。否则图表、长列表和 `rowNav` 会继续监视各自的元素 |
 | 按键会关闭或发送内容 | `ui/composition.js` 的 `composingKey(event)` 为 true 时不处理这个按键：它属于输入法，例如用来关掉候选框的 Escape。自己写的、带输入框的对话框要继承同一文件里的 `typingModal(Modal)`，因为 Obsidian 收到这个 Escape 会关闭对话框。`dialog`、各种选择器和 `floating` 已经做好这两点 |
-| 语言改变 | 收到 `orbit-language:changed` 时重新绘制。组件一直显示当初传入的文字 |
+| 语言改变 | 收到 `orbit-language:changed` 时重新绘制。组件一直显示当初传入的文字。只创建一次组件的视图调用 `runtime/visibility.js` 的 `rebuildView(this)`：标签页会重新打开一次，和移动窗口之后一样 |
 | 标签页移到另一个窗口 | 在 `onOpen()` 里调用 `rebuildWhenMoved(this)`。组件的计时器和观察器属于绘制它的那个窗口，所以标签页会在新窗口里重新打开一次。还没保存的内容通过 `getEphemeralState()` 带过去 |
 | 视图隐藏 | 把工作交给 `whenVisible(view, work)`，等视图显示时再做；需要反复检查的事交给 `pollWhileVisible(work, { intervalMs, view })`。两者都随视图结束 |
-| 操作或加载失败 | 抛出 `runtime/error-text.js` 的 `memberError(text, cause)`、一次拒绝（`requestRefusal`），或者消息已收进词典的错误。遇到其他错误，`dialog`、`loadSurface`、`composer` 和选择对话框只说没有成功，详细情况记入诊断。自己的界面或通知用 `ui/action-error.js` 的 `actionError(err, win, event, action)` 取得同样的文字，原因以 `event` 记入诊断 |
+| 操作或加载失败 | 抛出 `runtime/error-text.js` 的 `memberError(text, cause)`、一次拒绝（`requestRefusal`），或者消息已收进词典的错误。遇到其他错误，`dialog`、`loadSurface`、`composer` 和选择对话框只说没有成功，详细情况记入诊断。自己的界面或通知用 `ui/action-error.js` 的 `actionError(err, win, event, action)` 取得同样的文字，原因以 `event` 记入诊断。供其他插件调用的函数用同一文件的 `inActionWords(work)` 执行，对方才能把原因显示出来 |
 
 ## 控件
 
@@ -129,7 +129,7 @@ added: 2026-12-23
 | `tokenField(parent, { value, suggestions, onChange, label })` | 几个自由填写的值，例如标签 | `destroy()` |
 | `chipList(parent, { items, onRemove })` | 已经选中的内容 | |
 | `frequencyField(parent, { value, onChange, label })`、`formatFrequency(text)` | 多久重复一次；把它写成文字 | |
-| `dateField(parent, { value, onChange, label })`、`openDatePicker(anchor, { value, onPick, onClear, reference })` | 表单里的日期；在其他地方弹出的日历。控件会重画时，`anchor` 传一直在的卡片，`reference` 返回卡片里当前的控件。来自 `date-picker.js`；值写作 `YYYY-MM-DD`，年份从 2000 到 2100 | |
+| `dateField(parent, { value, onChange, label })`、`openDatePicker(anchor, { value, onPick, onClear, reference })` | 表单里的日期；在其他地方弹出的日历。控件会重画时，`anchor` 传一直在的卡片，`reference` 返回卡片里当前的控件；点卡片的其他地方会关掉日历。来自 `date-picker.js`；值写作 `YYYY-MM-DD`，年份从 2000 到 2100 | |
 | `formatDate(value)`、`parseDate(text)` | 把日期写成文字；把键入的 `tomorrow`、`下周一` 等文字换成日期。来自 `date-picker.js` | |
 
 ## 图表
