@@ -281,3 +281,25 @@ describe("The project of a task", () => {
     assert.equal(workspace.get(task.id).values.project, "Balcony");
   });
 });
+
+describe("The routes that the plugins share", () => {
+  it("all stay, whichever plugin starts first", async () => {
+    const OrbitPersonalPlugin = require("../plugins/orbit-personal/src/plugin.js"), { getRouter } = require("../../orbit-core/runtime/router.js");
+    const { app } = await start(), shared = Symbol.for("orbit.shared.v1");
+    board.plugin.onunload();
+    delete app[shared];
+    const node = () => ({ addClass() {}, setAttribute() {}, setText() {}, remove() {}, addEventListener() {}, createSpan: node, createEl: node, dataset: {}, style: { setProperty() {}, removeProperty() {} } });
+    app.workspace.onLayoutReady = () => {};
+    const personal = Object.assign(new OrbitPersonalPlugin(app, { id: "orbit-personal", version: "0.0.0" }), {
+      loadData: async () => null, saveData: async () => {}, addCommand() {}, addSettingTab() {}, addStatusBarItem: node, registerDomEvent() {}, addChild: child => child,
+    });
+    await personal.onload();
+    await board.plugin.onload();
+    const router = getRouter(app);
+    assert.deepEqual(["changes.open", "board.openTask", "board.openChoice"].map(route => router.has(route)), [true, true, true]);
+    assert.equal(app[shared].router.has("changes.open"), true);
+    personal.onunload();
+    assert.deepEqual([router.has("changes.open"), router.has("board.openTask")], [false, true]);
+  });
+});
+

@@ -5,6 +5,7 @@ const kit = require("../../../../orbit-core/ui/ui-kit");
 const { renderSafePersonalMarkdown } = require("../../../core/safe-markdown");
 const { t, language } = require("../../../../orbit-core/runtime/i18n");
 const { dayKey, today, addDays } = require("../../../../orbit-core/ui/dates");
+const { getRouter } = require("../../../../orbit-core/runtime/router");
 const { readableError } = require("../../../../orbit-core/runtime/error-text");
 const { leafVisible } = require("../../../../orbit-core/runtime/visibility");
 const { PRIORITIES } = require("../../../core/constants");
@@ -35,27 +36,6 @@ const srcMd = r => String(r?.source?.text || r?.values?.description || r?.values
   "").replace(/\s+\^orbit-[\w-]+(?=\s|$)/g, "").trim();
 const same = (a, b) => a === b || (Boolean(a && b && typeof a === "object" && typeof b === "object") && JSON.stringify(a) === JSON.stringify(b));
 const qText = v => String(v || "").trim().toLocaleLowerCase();
-
-function getRouter(app) {
-  if (!app || typeof app !== "object") return null;
-  const s = (app[Symbol.for("orbit.shared.v1")] ||= {});
-  if (typeof s.router?.register === "function") return s.router;
-  const m = new Map();
-  return (s.router = {
-    register(r, h, o) {
-      if (typeof r !== "string" || typeof h !== "function") return () => {};
-      const e = {
-        handler: h, owner: o };
-        m.set(r, e);
-        return () => {
-          if (m.get(r) === e) m.delete(r);
-          };
-          },
-    has: r => m.has(r),
-    async open(r, p, o) { const e = m.get(r); return e ? (await e.handler(p, o), true) : false; },
-    releaseOwner(owner) { for (const [k, v] of [...m]) if (v.owner === owner) m.delete(k); },
-  });
-}
 
 const el = (p, tag, cls, txt) => {
   const n = p.ownerDocument.createElement(tag);

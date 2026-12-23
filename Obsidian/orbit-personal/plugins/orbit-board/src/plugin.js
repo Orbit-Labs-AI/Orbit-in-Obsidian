@@ -83,7 +83,7 @@ class OrbitBoardView extends ItemView {
     if (saved.detail) this.openDet(saved.detail.kind === "task" ? "tasks" : "choices", saved.detail);
   }
   async onOpen() {
-    this.containerEl.onWindowMigrated?.(() => { this.moved = true; });
+    this.containerEl?.onWindowMigrated?.(() => { this.moved = true; });
     rebuildWhenMoved(this);
     const r = this.contentEl;
     r.replaceChildren();
