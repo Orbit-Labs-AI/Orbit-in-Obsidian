@@ -238,6 +238,10 @@ function readPdfStr(s, i) {
   return null;
 }
 
+function fileStamp(fp) {
+  try { const s = fs.statSync(fp, { bigint: true }); return s.size > 0n ? [s.ino, s.size, s.mtimeNs, s.ctimeNs].join(":") : ""; } catch { return ""; }
+}
+
 async function repairOutline(fp, hs) {
   if (!hs.length) return false;
   const data = await fs.promises.readFile(fp), txt = data.toString("latin1");
@@ -548,7 +552,7 @@ class PrintDocument {
 
   print(filepath, s, open) {
     if (this.dead() || !this.win || !this.geom) return Promise.reject(new Error("The print window could not be opened."));
-    const ipc = this.win.require("electron").ipcRenderer, t0 = Date.now();
+    const ipc = this.win.require("electron").ipcRenderer, before = fileStamp(filepath);
     const opts = {
       filepath, open: Boolean(open), printBackground: true, preferCSSPageSize: true, scale: this.geom.scale,
         generateDocumentOutline: Boolean(s.outline), generateTaggedPDF: Boolean(s.outline) };
@@ -583,10 +587,8 @@ class PrintDocument {
         if (settled) return;
         settled = true;
         clear();
-        try {
-          const st0 = fs.statSync(filepath);
-          if (!(st0.size > 0 && st0.mtimeMs >= t0 - 2e3)) throw 0;
-        } catch {
+        const now = fileStamp(filepath);
+        if (!now || now === before) {
           return rej(new Error(opts.pageRanges
             ? "The PDF file was not written. Check that the page range fits the document."
             : "The PDF file was not written."));

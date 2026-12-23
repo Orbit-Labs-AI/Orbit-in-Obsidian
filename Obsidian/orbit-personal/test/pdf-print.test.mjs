@@ -74,6 +74,30 @@ describe("Orbit PDF's print window", () => {
     }
   });
 
+  it("reports a failed print although a PDF saved a moment ago is at the same place, and leaves that file as it is", async () => {
+    const require = requireWithObsidian(import.meta.url);
+    const { PrintDocument } = require("../plugins/orbit-pdf/src/print-document.js");
+    const tmp = await fs.promises.mkdtemp(path.join(os.tmpdir(), "orbit-pdf-test-")), outFile = path.join(tmp, "out.pdf");
+    let text = "%PDF-1.4\nfirst";
+    try {
+      const ipcRenderer = {
+        once(channel, fn) { this.answer = fn; },
+        removeListener() {},
+        send(channel, opts) { if (text) fs.writeFileSync(opts.filepath, text); void this.answer(); },
+      };
+      const job = new PrintDocument({ app: {} }, [], "Note");
+      Object.assign(job, { root: { querySelectorAll: () => [] }, geom: { scale: 1 }, win: { require: () => ({ ipcRenderer }), close() {} } });
+      await job.print(outFile, { outline: false }, false);
+      text = "";
+      await assert.rejects(() => job.print(outFile, { outline: false }, false), /The PDF file was not written/);
+      assert.equal(fs.readFileSync(outFile, "utf8"), "%PDF-1.4\nfirst");
+      text = "%PDF-1.4\nother";
+      assert.equal(await job.print(outFile, { outline: false }, false), text.length);
+    } finally {
+      await fs.promises.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
   it("runs standalone without orbit-personal, follows the language fallback chain, relabels live, and invalidates cssCache (OC-25, HIGH-6)", async () => {
     const listeners = new Map();
     const commands = [];
