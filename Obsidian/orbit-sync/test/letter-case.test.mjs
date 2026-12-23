@@ -101,6 +101,25 @@ test("when two members give one folder two new spellings, the one that reached t
   assert.deepEqual(pages(), { ...IN("NOTES"), "NOTES/Weekly.md": byBob(WEEK), "NOTES/New.md": NEXT });
 });
 
+for (const [what, act, there] of [
+  ["gave the page another letter case", device => device.rename("Notes/Weekly.md", "Notes/weekly.md"), "notes/weekly.md"],
+  ["renamed the page", device => device.rename("Notes/Weekly.md", "Notes/Week 51.md"), "notes/Week 51.md"],
+]) {
+  for (const order of [["alice", "bob"], ["bob", "alice"]]) {
+    test(`what a third member writes in a page meanwhile stays in it when one gave its folder another letter case while another ${what} (${order.join(", then ")})`, async t => {
+      const { team, rename, bobs, pages, lab } = await teamOf(t, { devices: ["alice", "bob", "carol"] }), his = await bobs(), carol = team.device("carol");
+      await carol.sync();
+      await rename(["Notes", "notes"]);
+      await act({ rename: his });
+      await team.run([...order, order[0]]);
+      carol.edit("Notes/Weekly.md", byBob);
+      await team.run(["carol"]);
+      await team.converged();
+      assert.deepEqual([Object.keys(pages()).sort(), lab.remoteText(there)], [Object.keys({ ...without(IN("notes"), "notes/Weekly.md"), [there]: "" }).sort(), byBob(WEEK)]);
+    });
+  }
+}
+
 test("a question that a merge asks about a page of the folder names the page where it is now", async t => {
   const { alice, bob, lab, rename, meet } = await teamOf(t);
   await rename(["Notes", "notes"]);
@@ -110,3 +129,87 @@ test("a question that a merge asks about a page of the folder names the page whe
   const cards = lab.remotePaths().filter(path => path.includes("/conflicts/")).map(path => JSON.parse(lab.remoteText(path)));
   assert.deepEqual(cards.map(({ path, kind, oursLogin, theirsLogin }) => [path, kind, oursLogin, theirsLogin]), [["notes/Weekly.md", "text", "alice", "bob"]]);
 });
+
+for (const [what, from, to, names] of [
+  ["a page with a letter that Git does not fold", "Notes/Élan.md", "Notes/élan.md", { "Notes/élan.md": PLAN }],
+  ["a folder with such a letter", "Über", "über", { "über/Weekly.md": WEEK }],
+  ["a page whose name Git has in the decomposed form of another program", "Notes/Caf\u00e9.md", "Notes/caf\u00e9.md", { "Notes/caf\u00e9.md": REPORT }],
+]) {
+  test(`the team gets the new letter case of ${what}`, async t => {
+    const { bob, rename, pages, listed, meet } = await teamOf(t, { files: { "README.md": "init\n", "Notes/Élan.md": PLAN, "Über/Weekly.md": WEEK, "Notes/Cafe\u0301.md": REPORT } });
+    await rename([from, to]);
+    await meet("alice", "bob");
+    assert.deepEqual(Object.fromEntries(Object.entries(pages()).filter(([path]) => Object.hasOwn(names, path))), names);
+    assert.deepEqual([Object.keys(pages()).length, listed(), Object.keys(names).filter(path => bob.text(path) !== names[path])], [3, [], []]);
+  });
+}
+
+test("a new letter case that Obsidian reported just before it was closed goes out with the next start", async t => {
+  const { alice, rename, pages, meet } = await teamOf(t);
+  await rename(["Notes", "notes"], ["notes/Weekly.md", "notes/weekly.md"]);
+  alice.restart();
+  await meet("alice", "bob");
+  assert.deepEqual(Object.keys(pages()).sort(), ["notes/.keep", "notes/Old Ones/Report.md", "notes/Plan.md", "notes/weekly.md"]);
+});
+
+test("the folders of the store and of the team's settings keep the spelling under which Orbit looks for them", async t => {
+  const own = { "Collaboration/store.json": "{\"layout\":2}\n", "Collaboration/tasks/plan.md": "A task.\n", "Tools/obsidian/access.json": "{}\n", "Tools/script.md": "A script.\n" }, { team, rename, lab, listed } = await teamOf(t, { files: { ...FILES, ...own } });
+  await rename(["Collaboration", "collaboration"], ["Tools", "tools"], ["tools/script.md", "tools/Script.md"], ["Notes", "notes"]);
+  await team.run(["alice"]);
+  assert.deepEqual([lab.remotePaths().filter(path => !path.startsWith("notes/")), listed().sort()], [["Collaboration/store.json", "Collaboration/tasks/plan.md", "README.md", "Tools/Script.md", "Tools/obsidian/access.json"], ["collaboration/", "tools/"]]);
+});
+
+for (const [what, hold] of [
+  ["came back empty and waits for the member's decision", async ({ alice }) => {
+    alice.restart();
+    alice.write("Notes/Plan.md", "");
+    await alice.sync("startup");
+    return () => alice.engine.restoreEmptied();
+  }],
+  ["has not arrived yet, because another program holds its old version", async ({ alice, bob, team }) => {
+    let isOpen = true;
+    alice.faults.before("rename", { times: Infinity }, entry => { if (isOpen && /^notes\/plan\.md$/i.test(entry.path)) throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" }); });
+    bob.edit("Notes/Plan.md", byBob);
+    await team.run(["bob", "alice"]);
+    return async () => { isOpen = false; };
+  }],
+]) {
+  test(`a folder keeps its old letter case for the team while a file in it ${what}, and nothing of it is lost`, async t => {
+    const at = await teamOf(t), { team, alice, lab, rename, listed, meet } = at, decide = await hold(at), plan = lab.remoteText("Notes/Plan.md");
+    await rename(["Notes", "notes"]);
+    alice.edit("notes/Weekly.md", byAlice);
+    await team.run(["alice", "alice"]);
+    assert.deepEqual([lab.remoteText("Notes/Weekly.md"), lab.remoteText("Notes/Plan.md"), listed().includes("notes/")], [byAlice(WEEK), plan, true]);
+    await team.clock.until(decide());
+    await team.run(["alice", "alice"]);
+    await meet("bob");
+    assert.deepEqual([lab.remoteText("notes/Weekly.md"), lab.remoteText("notes/Plan.md"), alice.text("notes/Plan.md"), listed()], [byAlice(WEEK), plan, plan, []]);
+  });
+}
+
+for (const command of ["git write-tree", "git commit-tree", "git update-index", "git update-ref"]) {
+  test(`a page whose old letter case comes back just before "${command}" of the commit has its old name again, with what was written in it`, async t => {
+    const { team, alice, rename, renameNow, pages, meet } = await teamOf(t);
+    await rename(["Notes/Weekly.md", "Notes/weekly.md"]);
+    alice.faults.before(command, {}, async () => { await renameNow("Notes/weekly.md", "Notes/Weekly.md"); alice.edit("Notes/Weekly.md", byAlice); });
+    await team.run(["alice", "alice"]);
+    await meet("bob", "alice");
+    assert.deepEqual(pages(), { ...IN("Notes"), "Notes/Weekly.md": byAlice(WEEK) });
+  });
+
+  test(`a program that ends just before "${command}" of the commit leaves the folder whole, and the next start goes on`, async t => {
+    const { team, alice, rename, pages, meet } = await teamOf(t);
+    await rename(["Notes", "notes"]);
+    alice.edit("notes/Weekly.md", byAlice);
+    let isCut = false;
+    alice.gate.cutWith(entry => { if (isCut || entry.op !== command) return null; isCut = true; return "before"; });
+    const ended = new Promise(resolve => alice.gate.program.endings.add(resolve));
+    void alice.engine.cycle("change");
+    await team.clock.until(ended);
+    alice.gate.cutWith(null);
+    alice.restart();
+    if (await alice.clearStaleLock()) await alice.sync();
+    await meet("alice", "bob");
+    assert.deepEqual(pages(), { ...IN("notes"), "notes/Weekly.md": byAlice(WEEK) });
+  });
+}

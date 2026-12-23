@@ -32,11 +32,11 @@ async function treeWith(engine, tree, moves) {
   return made;
 }
 
-async function newSpelling(engine, chains, tracked) {
+async function newSpelling(engine, respellings, tracked) {
   const isOnDisk = diskNames(engine), places = new Map();
-  for (const { steps } of chains) {
-    const old = steps[0].from.split("/"), now = steps.at(-1).to;
-    for (const place of placesOn(now).filter((path, i) => nameOf(path) !== old[i])) if (await isOnDisk(place)) places.set(pathKey(place), place);
+  for (const { from, to } of respellings) {
+    const old = from.split("/");
+    for (const place of placesOn(to).filter((path, i) => nameOf(path) !== old[i])) if (await isOnDisk(place)) places.set(pathKey(place), place);
   }
   const names = new Map([...places].map(([key, place]) => [key, nameOf(place)])), wanted = movesTo(names, tracked), files = new Set([...wanted.keys()].map(pathKey));
   const stay = wanted.size ? [...withoutPlace(wanted, tracked), ...await engine.keepSpelling(wanted, tracked)] : [], waiting = new Set(stay.flatMap(keysOn).filter(key => names.delete(key)));
@@ -46,7 +46,7 @@ async function newSpelling(engine, chains, tracked) {
 async function commitSpelling(engine, repo) {
   const { renames } = engine, { turn } = renames, { head: parent, tracked, lower } = await engine.trackedFiles(repo), folders = engine.foldersOf(tracked);
   renames.spell({ tracked, lower, spellFolders: p => engine.spellFolders(p, folders) });
-  const { moves, waits, isWaiting } = await newSpelling(engine, renames.respelt(turn), tracked);
+  const { moves, waits, isWaiting } = await newSpelling(engine, renames.respellings(turn), tracked);
   let made = null;
   if (moves.size) {
     const staged = await treeWith(engine, parent, moves), index = { parent, treeOf: async () => staged, lend: work => engine.withPrivateIndex(staged.tree, work) };
