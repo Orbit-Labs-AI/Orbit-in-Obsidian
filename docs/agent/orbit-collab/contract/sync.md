@@ -60,7 +60,7 @@ Source: `engine.js`, `engine-commit.js`, `move-steps.js`, `renames.js`, `engine-
 | The start, **Sync now**, **Resume**; the network returns or the computer wakes; the window comes to the front more than 5 seconds after a sync, or gets input again after 2 minutes | At once |
 | Nothing | `fetchSeconds` while the device is in use (10, or 5 to 120 by choice), otherwise at least 60 seconds |
 | A pull | 5 seconds. While the device is in use, every 5 seconds for 2 minutes, and while a note is being edited on another device |
-| A change from another device to the note in front, less than 5 minutes old, while this device is in use | 3 seconds. Such a cycle does not commit; when a commit came due while it ran, the next one commits |
+| A change from another device to the note in front, less than 5 minutes old, while this device is in use | 3 seconds. Such a cycle commits only when Orbit Sync last asked Git for changed files 2 minutes ago or more; when a commit came due while it ran, the next one commits |
 
 3. A device is in use while its window is in front and got input in the last 2 minutes. When nothing happens for 2, 10 and 30 minutes, the wait becomes 2, 3 and 6 times as long, up to 60 seconds in use and 5 minutes otherwise.
 4. Files that plugins write by themselves start no cycle. They leave with the next commit, or alone after a while: `accounts` after 10 minutes, `diagnostics` after 4 hours, `devices`, `anchors`, `index`, `boards`, `history` and `explorer` after 1 minute.
