@@ -27,7 +27,7 @@ function noteRemovals(app, files, now = Date.now()) {
   const fresh = new Map();
   for (const [path, text] of files) if (isRecord(path) && typeof text === "string") fresh.set(canonicalPath(path), [now, markOf(text)]);
   if (!fresh.size) return;
-  const earlier = [...notesOf(app)].filter(([path, [at]]) => !fresh.has(path) && now - at < KEPT_MS);
+  const earlier = [...notesOf(app)].filter(([path, [at]]) => !fresh.has(path) && Math.abs(now - at) < KEPT_MS);
   keep(app, new Map([...earlier, ...fresh].slice(-KEPT_MAX)));
 }
 
@@ -52,7 +52,7 @@ function storeRemovals(app) {
     },
     settle(missing, now = Date.now()) {
       const gone = new Set(missing.map(canonicalPath));
-      drop(app, (path, at) => !gone.has(path) && now - at >= STILL_THERE_MS);
+      drop(app, (path, at) => !gone.has(path) && Math.abs(now - at) >= STILL_THERE_MS);
     },
   };
 }

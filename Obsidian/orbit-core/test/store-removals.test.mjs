@@ -70,6 +70,14 @@ describe("what Orbit itself removes from the team's store is written down on thi
     assert.equal(storage.size, 0, "nothing is left behind");
   });
 
+  it("a clock that was set back neither keeps the note of a file that stayed nor drops the note of one that went", () => {
+    const { app } = vaultWith({}), now = Date.now(), stayed = RECORD.replace("a.json", "b.json"), removals = storeRemovals(app);
+    noteRemovals(app, [[RECORD, "one\n"], [stayed, "two\n"]], now + 3600 * 1000);
+    noteRemovals(app, [[RECORD.replace("a.json", "c.json"), "three\n"]], now);
+    removals.settle([RECORD], now);
+    assert.deepEqual(removals.noted([RECORD, stayed]), [RECORD]);
+  });
+
   it("notes that no sync ever asks for do not pile up: they go after 90 days, and the oldest beyond 5,000", () => {
     const { app } = vaultWith({}), now = Date.now(), nth = n => RECORD.replace("a.json", n + ".json"), removals = storeRemovals(app);
     noteRemovals(app, [[nth("old"), "old"]], now - 90 * DAY);

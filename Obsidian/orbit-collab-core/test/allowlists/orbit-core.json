@@ -210,6 +210,9 @@
     "orbit-core/collab/journal.js": [
       "adapter.remove(…)"
     ],
+    "orbit-core/projects/store.js": [
+      "a.remove(…)"
+    ],
     "orbit-core/runtime/diagnostics.js": [
       "adapter.remove(…)"
     ],
@@ -229,6 +232,9 @@
       "adapter.remove(…)",
       "adapter.remove(…)",
       "adapter.remove(…)"
+    ],
+    "orbit-core/storage/view-snapshot.js": [
+      "files.remove(…)"
     ]
   },
   "store-path-literal": {
