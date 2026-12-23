@@ -115,6 +115,32 @@ describe("a pull that is cut off", () => {
     });
   }
 
+  for (const [what, stops] of [["Windows refuses to replace Git's index", async (team, bob) => { bob.faults.fail("rename", { path: ".git/index", code: "EPERM", times: 4 }); assert.equal((await bob.sync("timer")).state, "error"); }], ["Obsidian ends", (team, bob) => cutOff(team, bob, "with all files in place")]]) {
+    it(`keeps what the member deletes from its pages after they have arrived, when ${what} before the last step`, async t => {
+      const text = "# Plan\n\n- one\n- two\n", grown = `${text}- three, by the colleague\n- four, by the colleague\n`, names = ["team/a.md", "team/b.md", "team/c.md"];
+      const { team, bob } = await together(t, { files: { ...START, ...Object.fromEntries(names.map(name => [name, text])) } });
+      team.lab.push("maint", Object.fromEntries([...names, "team/new.md"].map(name => [name, grown])));
+      await stops(team, bob);
+      const own = { "team/a.md": grown.replace("- four, by the colleague\n", ""), "team/b.md": "# Plan\n", "team/c.md": grown, "team/new.md": "# Plan\n\n- one\n" };
+      for (const [name, wanted] of Object.entries(own)) { assert.equal(bob.text(name), grown, "the page has arrived"); bob.write(name, wanted); }
+      await team.clock.advance(65_000);
+      await team.converged();
+      for (const [name, wanted] of Object.entries(own)) assert.deepEqual([bob.text(name), teamsText(team, name)], [wanted, wanted], name);
+      assert.deepEqual(bob.paths().filter(name => /conflict/.test(name)), []);
+      nothingLeft(bob);
+    });
+  }
+
+  it("gives a page the team's version when it holds its old version again, as after a discard in a Git panel", async t => {
+    const { team, bob } = await alone(t), change = changeOf(team, 1), old = bob.text("team/a.md");
+    team.lab.push("maint", change);
+    await cutOff(team, bob, "with all files in place");
+    bob.write("team/a.md", old);
+    await bob.sync("startup");
+    followsTeam(team, bob, Object.keys(change), "discarded");
+    assert.deepEqual(commitsBy(team, "bob"), []);
+  });
+
   it("never leaves half a page behind, so a line written into it afterwards costs the team none of its sections", async t => {
     const list = "任务清单：\n- [ ] 列出本周进展和待办\n- [ ] 确认分工和负责人\n- [ ] 发给团队\n", NOTE = "office/计划.md";
     const base = `# 会议纪要\n## 一组\n${list}## 二组\n原来内容\n${list}`, goal = base.replace("原来内容", "团队刚刚批准的内容");

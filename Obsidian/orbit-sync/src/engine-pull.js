@@ -15,15 +15,15 @@ const NOT_HERE_YET = "the team's version could not be saved here yet: another pr
 const UNREADABLE = "Orbit Sync cannot read yet which files of a pull are still to come, so it commits nothing until it can. Your files stay as they are.";
 const DAMAGED = "The note about an unfinished pull is damaged, so Orbit Sync commits nothing on this device. Your files stay as they are; ask a maintainer to look at the file named below.";
 const isEntry = e => e === null || (isObj(e) && /^\d{6}$/.test(e.mode) && HASH_RE.test(e.sha));
-const isFile = f => isObj(f) && isEntry(f.was) && isEntry(f.now) && HASH_RE.test(f.before) && (f.seen === undefined || Array.isArray(f.seen));
-const baseOf = f => (oidOf(f.now) === oidOf(f.was) && f.seen?.at(-1)) || (SPECIAL.has(f.was?.mode) ? "" : oidOf(f.was));
+const isFile = f => isObj(f) && isEntry(f.was) && isEntry(f.now) && HASH_RE.test(f.before) && (f.seen === undefined || Array.isArray(f.seen)) && (f.landed === undefined || HASH_RE.test(f.landed));
+const baseOf = f => f.landed || (oidOf(f.now) === oidOf(f.was) && f.seen?.at(-1)) || (SPECIAL.has(f.was?.mode) ? "" : oidOf(f.was));
 const listsOf = files => ({
   added: files.filter(f => !f.was && f.now).map(f => f.path), modified: files.filter(f => f.was && f.now).map(f => f.path), deleted: files.filter(f => !f.now).map(f => f.path),
 });
 
 function aimedAt(f, now) {
   const seen = [...new Set([...(f.seen || []), oidOf(f.now)])].filter(oid => ![oidOf(f.was), oidOf(now)].includes(oid));
-  return { path: f.path, was: f.was, now, before: f.before, ...(seen.length ? { seen } : {}) };
+  return { path: f.path, was: f.was, now, before: f.before, ...(seen.length ? { seen } : {}), landed: f.landed };
 }
 
 function readPull(value) {
@@ -47,7 +47,7 @@ class PullPart {
 
   async savePull(pull) {
     if (pull.files.size) {
-      const files = Object.fromEntries([...pull.files].map(([p, { was, now, seen, before }]) => [p, { was, now, before, ...(seen ? { seen } : {}) }]));
+      const files = Object.fromEntries([...pull.files].map(([p, { was, now, seen, before, landed }]) => [p, { was, now, before, seen, landed }]));
       await this.writeJson(PULL, { schema: SCHEMA, branch: pull.branch, before: pull.before, target: pull.target, files });
     } else await this.removeJson(PULL).catch(() => {});
     this.unsettled = new Set(pull.files.keys());
@@ -122,6 +122,7 @@ class PullPart {
       if (waits.length) this._log("info", "sync.pull-waits", { count: waits.length, codes, paths: waits.map(f => f.path).slice(0, 20) }, { keep: true });
       for (const f of mine) if (f.now && !SPECIAL.has(f.now.mode)) pending.set(f.path, { base: baseOf(f), at });
       if (mine.length) await this.writePending();
+      await this.noteLanded({ branch, before, target, files }, free, [...mine, ...waits]);
       const own = await this.takeAlong(mine.map(f => ({ ...f, base: baseOf(f) })), waits, target);
       await this.swapIndex(index);
       if (target !== before) await this.moveBranch(repo, target, before, "orbit-sync: pull");
@@ -131,6 +132,12 @@ class PullPart {
       await this.returnTaken().catch(() => {});
       await this.settleNotes();
     }
+  }
+
+  async noteLanded(pull, free, others) {
+    const elsewhere = new Set(others.map(f => f.path)), landed = free.filter(f => f.now && !SPECIAL.has(f.now.mode) && !elsewhere.has(f.path));
+    for (const f of landed) f.landed = f.now.sha;
+    if (landed.length) await this.savePull(pull).catch(() => {});
   }
 
   async placesOf(gone, target) {

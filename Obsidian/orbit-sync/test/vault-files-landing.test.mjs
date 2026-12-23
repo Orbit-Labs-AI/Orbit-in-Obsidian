@@ -22,7 +22,9 @@ function vaultOf(files, changes, { platform = "darwin", crlf = false } = {}) {
   const stored = content => (crlf ? content.replace(/\n/g, "\r\n") : content);
   const git = {
     refused: new Set(),
-    async run(args, { env, input }) {
+    goesThrough: new Set(),
+    async run(args, { env, input } = {}) {
+      if (args[0] === "check-ignore") return { code: git.goesThrough.has(args.at(-1).split("/")[1]) ? 1 : 128 };
       assert.deepEqual(args.slice(0, 1), ["checkout-index"]);
       const at = name => disk.nameOf(`${env.GIT_WORK_TREE}${platform === "win32" ? "\\" : "/"}${name}`);
       let code = 0;
@@ -237,6 +239,34 @@ describe("the files of a pull", () => {
     assert.deepEqual([...(await at.vault.changed([change("shared/new.md", null, text("new\n"))])).keys()], ["shared"], "what is in the way is named");
   });
 
+  it("land through a link that Git goes through, as a junction on Windows, and the link itself stays when its last file goes", async () => {
+    const files = { "elsewhere/one.md": "one\n", "elsewhere/two.md": "two\n", "elsewhere/deep/three.md": "three\n" };
+    const at = vaultOf(files, [change("shared/one.md", text("one\n"), text("one by the team\n")), change("shared/two.md", text("two\n"), null), change("shared/deep/three.md", text("three\n"), null), change("shared/new/four.md", null, text("four\n"))]);
+    at.disk.outside.symlink("elsewhere", "shared");
+    at.git.goesThrough.add("shared");
+    at.disk.faults.before("rmdir", { path: "shared", times: Infinity }, () => at.disk.outside.remove("shared"));
+    assert.deepEqual(await at.land(), { mine: [], waits: [], lent: [], codes: [] });
+    assert.deepEqual(at.disk.tree("elsewhere"), { "elsewhere/new/four.md": "four\n", "elsewhere/one.md": "one by the team\n" });
+    const last = [change("shared/one.md", text("one by the team\n"), null), change("shared/new/four.md", text("four\n"), null)];
+    assert.deepEqual((await at.vault.land("2", last)).waits, []);
+    assert.deepEqual([at.disk.paths("elsewhere"), at.disk.fs.lstatSync(at.disk.at("shared")).isSymbolicLink()], [[], true]);
+  });
+
+  it("wait to be deleted while they lie behind a link or on a disk that is not connected, and are gone where a file has the place of their folder", async () => {
+    const goes = ["shared/a.md", "shared/b.md", "away/c.md", "plan/d.md"].map(name => change(name, text("old\n"), null)), at = vaultOf({ "elsewhere/a.md": "old\n", plan: "a file\n" }, goes);
+    at.disk.outside.symlink("elsewhere", "shared");
+    at.disk.outside.symlink("not here", "away");
+    at.git.goesThrough.add("away");
+    assert.deepEqual(pathsOf((await at.land()).waits), ["away/c.md", "shared/a.md"]);
+    assert.equal(at.disk.text("elsewhere/a.md"), "old\n");
+    at.disk.outside.remove("shared");
+    at.disk.outside.rename("elsewhere", "shared");
+    at.disk.outside.remove("away");
+    at.disk.outside.write("away/c.md", "old\n");
+    assert.deepEqual((await at.land()).waits, []);
+    assert.deepEqual(at.seen(), { plan: "a file\n" });
+  });
+
   it("take the place of an empty folder, and name one with other files in it as the member's own, before and while they land", async () => {
     const changes = [change("empty", null, text("a file\n")), change("full", null, text("a file\n")), change("module", submodule, null), change("used-module", submodule, null), change("was-folder/x.md", text("x\n"), null), change("was-folder", null, text("now a file\n"))];
     const at = vaultOf({ "empty/": "", "full/own.md": "own\n", "module/": "", "used-module/own.md": "own\n", "was-folder/x.md": "x\n" }, changes);
@@ -285,16 +315,23 @@ describe("the files of a pull", () => {
     assert.deepEqual(at.seen(), { "team/Plan.md": "plan\n" });
   });
 
-  it("take in a page that a power cut left half written or filled with zeros, but only after a cut", async () => {
+  it("take in a page that a power cut filled with zeros, but only after a cut", async () => {
     const whole = "one by the team\nand more\n";
-    for (const part of [whole.slice(0, 5), `${whole.slice(0, 5)}${"\0".repeat(whole.length - 5)}`, ""]) {
-      const at = vaultOf({ "a.md": part }, [change("a.md", text("one\n"), text(whole))]);
+    for (const start of [0, 5]) {
+      const at = vaultOf({ "a.md": `${whole.slice(0, start)}${"\0".repeat(whole.length - start)}` }, [change("a.md", text("one\n"), text(whole))]);
       assert.deepEqual(pathsOf((await at.land()).mine), ["a.md"], "in an ordinary pull it is what somebody made of the page");
       assert.deepEqual((await at.land({ cut: true })).mine, []);
       assert.equal(at.disk.text("a.md"), whole);
     }
-    const at = vaultOf({ "a.md": "one by\nbob\n" }, [change("a.md", text("one\n"), text(whole))]);
-    assert.deepEqual(pathsOf((await at.land({ cut: true })).mine), ["a.md"]);
+  });
+
+  it("leave a page alone whose end somebody deleted, also after a cut: Orbit Sync puts only whole pages in place", async () => {
+    const whole = "one by the team\nand more\n";
+    for (const own of ["one by the team\n", "one b", "", "one by\nbob\n"]) {
+      const at = vaultOf({ "a.md": own }, [change("a.md", text("one\n"), text(whole))]);
+      assert.deepEqual(pathsOf((await at.land({ cut: true })).mine), ["a.md"]);
+      assert.equal(at.disk.text("a.md"), own);
+    }
   });
 
   it("take the place of a version that this device keeps on purpose, unless it changed since that was asked", async () => {

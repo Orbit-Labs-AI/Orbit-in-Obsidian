@@ -84,6 +84,7 @@ Source: the files that the facts name
 5. `git cat-file --batch` can give back more than the 256 MiB that Orbit Sync takes from one process, and too much counts as an ordinary failure. `catBlobs` in `orbit-sync/src/git.js` therefore reads in batches limited by size.
 6. `git diff --no-renames` lists a renamed file as deleted and added. The events `orbit-sync:pulling` and `orbit-sync:pulled` have the same form.
 7. With `git commit-graph write --reachable --changed-paths`, `git log -- <path>` stays fast in a long history. Orbit Sync writes this once a day, when it tidies the repository.
+8. On Windows a folder can be a junction (`mklink /J`). Git for Windows takes it for an ordinary folder and follows only real symbolic links as links, while Node's `lstat` reports both as symbolic links, and `rmdir` removes the junction itself, whatever its target holds. `git check-ignore -q -- ./<folder>/x` answers 128 for a folder that Git does not go through; `orbit-sync/src/folders-on-the-way.js` asks it, and every part of Orbit Sync that needs to know asks this module. Read in the sources of Git for Windows and libuv; the tests imitate it, and it was not checked on a Windows computer.
 
 ## GitHub
 
