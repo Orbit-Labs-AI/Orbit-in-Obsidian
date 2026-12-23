@@ -2,6 +2,7 @@
 const kit = require("../../orbit-core/collab/ui-kit");
 const { displayName, plainText } = require("../../orbit-collab-core/notifications");
 const { t } = require("../../orbit-core/runtime/i18n");
+const { composingKey } = require("../../orbit-core/ui/composition");
 const { HOUR, ERR, node, activityRows, attrs, failText } = require("./common");
 const loading = () => require("../../orbit-core/ui/loading");
 const { LOAD_TIMEOUT_CODE } = require("../../orbit-core/ui/load-state");
@@ -98,7 +99,7 @@ class ReplyBoxes {
     field.addEventListener("input", () => this.drafts.write(draft, field.value));
     field.addEventListener("keydown", e => {
       const sends = e.key === "Enter" && (e.metaKey || e.ctrlKey);
-      if (e.isComposing || e.keyCode === 229 || (!sends && e.key !== "Escape")) return;
+      if (composingKey(e) || (!sends && e.key !== "Escape")) return;
       e.preventDefault();
       e.stopPropagation();
       if (sends) { if (!e.repeat) send.click(); }

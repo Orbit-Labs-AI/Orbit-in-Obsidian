@@ -26,6 +26,7 @@ Source: in `Obsidian/orbit-core/` the folders `ui/` and `styles/`, and the files
 | --- | --- |
 | The plugin unloads | Calls `closeOverlays(this)` of `floating.js`, then `releaseKitStyles(this)` of `kit-styles-runtime.js` |
 | A view closes, or draws a part again | Ends the old part with its `destroy()`, `dispose()` or `disconnect()`. Otherwise charts, long lists and `rowNav` go on watching their elements |
+| A key closes or sends something | Leaves the key alone when `composingKey(event)` of `ui/composition.js` is true: it belongs to an input method, such as the Escape that closes the list of candidates. A dialog of its own with a text field extends `typingModal(Modal)` from the same file, because Obsidian closes a dialog on that Escape. `dialog`, the pickers and `floating` do both already |
 | The language changes | Draws again on `orbit-language:changed`. A part keeps the words it was given. A view that makes its parts only once calls `rebuildView(this)` of `runtime/visibility.js`: the tab opens once more, as after a move |
 | The tab moves to another window | Calls `rebuildWhenMoved(this)` in `onOpen()`. A part's timers and observers belong to the window it was drawn in, so the tab opens once more in the new one. What is not saved yet goes along in `getEphemeralState()` |
 | The view is hidden | Leaves work to `whenVisible(view, work)` until the view shows, and a repeated check to `pollWhileVisible(work, { intervalMs, view })`. Both end with the view |

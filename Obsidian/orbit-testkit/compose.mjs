@@ -37,6 +37,8 @@ export async function compose(options = {}) {
     for (const name of ["vault", "workspace", "metadataCache", "viewRegistry"]) {
       for (const ref of eventRefs(host.app[name])) if (!existing.has(ref)) left.push(name + " listener for " + ref.name);
     }
+    const scopes = host.openScopes();
+    if (scopes.length) left.push(scopes.length + " key scope" + (scopes.length > 1 ? "s" : "") + " left open: " + scopes.flatMap(scope => scope.keys.map(({ modifiers, key }) => ((modifiers ?? "") + " " + (key ?? "any key")).trim())).join(", "));
     if (network.pending()) left.push(network.pending() + " HTTP requests");
     if (disk.openHandles()) left.push(disk.openHandles() + " file handles");
     if (disk.openWatchers()) left.push(disk.openWatchers() + " file watchers");
