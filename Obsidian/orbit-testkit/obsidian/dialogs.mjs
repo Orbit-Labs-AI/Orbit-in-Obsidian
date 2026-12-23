@@ -4,7 +4,7 @@ import { printsAs } from "../print.mjs";
 
 export { Scope } from "./keymap.mjs";
 
-export function createDialogs(dom, { notices, modals, menus }, { keymap, Scope }) {
+export function createDialogs(dom, { notices, messages, modals, menus }, { keymap, Scope }) {
   const { clock } = dom;
   class Modal {
     constructor(app) {
@@ -64,6 +64,7 @@ export function createDialogs(dom, { notices, modals, menus }, { keymap, Scope }
       this.noticeEl = this.messageEl = this.containerEl.createDiv("notice-message");
       this.setMessage(message);
       notices.push(this);
+      messages.push(this.messageEl.textContent);
       this.containerEl.addEventListener("click", () => this.hide());
       if (duration > 0) this.timer = clock.setTimeout(() => this.hide(), duration);
       printsAs(this, () => "notice " + this.messageEl.textContent);

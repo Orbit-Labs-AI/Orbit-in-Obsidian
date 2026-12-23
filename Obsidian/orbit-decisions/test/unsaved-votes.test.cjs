@@ -2,13 +2,12 @@
 
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { dialogHost, decisionValues, identity, memoryStore, DECISION_ID, OTHER_DECISION_ID } = require("./helpers/dialogs-host.cjs");
+const { decisionHost, decisionValues, DECISION_ID, OTHER_DECISION_ID, LOCKED, DAY } = require("./helpers/decision-host.cjs");
 
 const KEY = `${DECISION_ID}--alice`;
 const action = (root, name) => root.querySelector(`[data-action="${name}"]`);
 const actions = (root, name) => root.querySelectorAll(`[data-action="${name}"]`);
-const redraw = async (host, event = "orbit-collab:changed") => { host.app.workspace.trigger(event); host.env.flushFrames(); await host.settle(); };
-const speak = async (host, language) => { host.load("orbit-core/runtime/i18n.js").configureI18n({ language }); await redraw(host, "orbit-language:changed"); };
+const redraw = async (host, event = "orbit-collab:changed") => { host.app.workspace.trigger(event); await host.frame(); await host.settle(); };
 
 async function pull(host, patch, { ballot = null } = {}) {
   const laptop = host.another();
@@ -20,57 +19,50 @@ async function pull(host, patch, { ballot = null } = {}) {
 }
 
 async function openVote(t, { values = {}, embedded = false, as = "", ...options } = {}) {
-  const host = await dialogHost(options), id = await host.decision({ rationale: "Saved background", ...values });
+  const host = await decisionHost(t, options), id = await host.decision({ rationale: "Saved background", ...values });
   if (as) host.device.as(as);
   if (embedded) {
-    const box = host.doc.createElement("div");
-    host.doc.body.appendChild(box);
-    const mounted = host.plugin.mountDecisionDetail(box, id);
-    t.after(() => mounted.destroy());
-    return { host, id, box, mounted, child: mounted.child };
+    const mounted = host.mount(id);
+    return { host, id, mounted, child: mounted.child };
   }
   const modal = host.openDialog(id);
-  t.after(() => modal.close());
   return { host, id, modal, child: modal.child };
 }
-
-const twoAccounts = () => {
-  const device = identity(memoryStore(), { actor: "alice", admins: ["bob"], format: 2 });
-  return { device, as: async (host, login) => { device.as(login); await redraw(host, "orbit-identity:changed"); } };
-};
 
 const FIELDS = {
   context: {
     write(host, child, text) {
       if (!action(child.contextEditor, "save-context") || child.contextEditor.hidden) host.click(child.contextButton);
-      host.type(child.rationaleInput.editor.input, text);
+      host.fill(child.rationaleInput.editor.input, text);
     },
     read: child => (child.contextEditor.hidden ? null : child.rationaleInput.value),
-    save: (host, child) => host.click(child.contextSave),
+    button: child => child.contextSave,
     saved: host => host.api.get("decision", DECISION_ID).values.rationale,
     before: "Saved background",
   },
   question: {
     write(host, child, text) {
       if (child.titleInput.hidden) host.click(child.editButton);
-      host.type(child.titleInput, text);
+      host.fill(child.titleInput, text);
     },
     read: child => (child.titleInput.hidden ? null : child.titleInput.value),
-    save: (host, child) => host.click(child.editSaveButton),
+    button: child => child.editSaveButton,
     saved: host => host.api.get("decision", DECISION_ID).values.title,
     before: "Which approach?",
   },
   answer: {
     write(host, child, text) {
       if (child.otherField.hidden) host.click(child.optionElements.get("other").control);
-      host.type(child.otherInput.editor.input, text);
+      host.fill(child.otherInput.editor.input, text);
     },
     read: child => (child.otherField.hidden ? null : child.otherInput.value),
-    save: (host, child) => host.click(child.saveButton),
+    button: child => child.saveButton,
     saved: host => host.api.get("ballot", KEY)?.values.otherText ?? null,
     before: null,
   },
 };
+
+for (const field of Object.values(FIELDS)) field.save = (host, child) => host.click(field.button(child));
 
 describe("a pull while a vote is being written", () => {
   it("a newer context is shown beside the typed one, and Save waits until the owner has chosen which one stays", async t => {
@@ -102,7 +94,7 @@ describe("a pull while a vote is being written", () => {
     await laptop.journal.refresh();
     await laptop.journal.mutate("decision", DECISION_ID, { rationale: "Written on the laptop" });
     host.click(child.contextSave);
-    await host.settle(12);
+    await host.settle();
     await redraw(host);
     assert.equal(FIELDS.context.saved(host), "Written on the laptop");
     assert.equal(FIELDS.context.read(child), "Written here");
@@ -121,13 +113,13 @@ describe("a pull while a vote is being written", () => {
   });
 
   it("the edit form takes over newer fields that its author has not touched, and asks about one that both changed", async t => {
-    const { host, id, child } = await openVote(t), later = new Date(Date.now() + 9 * 86400000).toISOString();
+    const { host, id, child } = await openVote(t), later = host.team.at(9 * DAY);
     FIELDS.question.write(host, child, "Asked here");
     const first = child.editing.rows[0].input;
     await pull(host, { title: "Asked on the laptop", quorum: 2, mode: "multiple", closesAt: later, allowOther: false });
     const { editing } = child;
     assert.deepEqual([child.titleInput.value, editing.quorum.value, editing.mode.value, editing.other.checked], ["Asked here", "2", "multiple", false]);
-    assert.equal(editing.deadline.value, host.load("orbit-decisions/src/vote-view.js").localDate(later));
+    assert.equal(editing.deadline.value, host.source("orbit-decisions/src/vote-view.js").localDate(later));
     assert.ok(editing.rows[0].input === first, "the row that someone may be typing in is not drawn again");
     assert.match(editing.effects.textContent, /Asked on the laptop/);
     assert.equal(child.editSaveButton.disabled, true);
@@ -143,7 +135,7 @@ describe("a pull while a vote is being written", () => {
   it("options that both changed keep the typed rows until the owner takes the newer ones", async t => {
     const { host, child } = await openVote(t), rows = () => child.editing.rows.map(row => [row.id, row.input.value]);
     host.click(child.editButton);
-    host.type(child.editing.rows[1].input, "Second, with its reasons");
+    host.fill(child.editing.rows[1].input, "Second, with its reasons");
     await pull(host, { options: [{ id: "a", label: "First approach" }, { id: "c", label: "Third approach" }] });
     assert.deepEqual(rows(), [["a", "First approach"], ["b", "Second, with its reasons"]]);
     assert.match(child.editing.effects.textContent, /Third approach/);
@@ -155,38 +147,35 @@ describe("a pull while a vote is being written", () => {
 
 describe("a change of account while a vote is being written", () => {
   for (const [name, field] of Object.entries(FIELDS)) it(`the next account neither sees nor sends the unsaved ${name}, and its author finds it again`, async t => {
-    const { device, as } = twoAccounts();
-    const { host, id, child } = await openVote(t, { device, as: "bob" }), before = field.saved(host);
+    const { host, id, child } = await openVote(t, { admins: ["bob"], as: "bob" }), before = field.saved(host);
     field.write(host, child, "Private words of Bob");
-    await as(host, "alice");
+    await host.accountIs("alice");
     assert.equal(field.read(child), null);
     for (const input of [child.rationaleInput, child.titleInput, child.otherInput]) assert.doesNotMatch(String(input.value), /Private/);
     assert.doesNotMatch(child.root.textContent, /Private/);
-    field.save(host, child);
+    field.button(child).click();
     await host.settle();
     if (name !== "answer") field.write(host, child, "Words of Alice");
-    await as(host, "bob");
+    await host.accountIs("bob");
     assert.equal(field.read(child), "Private words of Bob");
     assert.equal(field.saved(host), before);
     assert.equal(host.api.get("decision", id).history.length, 1);
-    await as(host, "alice");
+    await host.accountIs("alice");
     if (name !== "answer") assert.equal(field.read(child), "Words of Alice");
   });
 
   for (const name of Object.keys(FIELDS)) it(`a Save of the ${name} that still waits when the account changes sends nothing and keeps the text for its author`, async t => {
-    const { device, as } = twoAccounts(), field = FIELDS[name];
-    const { host, id, child } = await openVote(t, { device, as: "bob" }), gate = device.holdNextWrite();
+    const field = FIELDS[name], { host, id, child } = await openVote(t, { admins: ["bob"], as: "bob" }), gate = host.device.holdNextWrite();
     field.write(host, child, "Words of Bob");
-    child.priorityInput.value = "low";
-    child.priorityInput.dispatchEvent(new host.FakeEvent("change"));
+    host.choose(child.priorityInput, "low");
     field.save(host, child);
     await host.settle();
-    await as(host, "alice");
+    await host.accountIs("alice");
     gate.resolve();
-    await host.settle(20);
+    await host.settle();
     assert.equal(host.api.get("decision", id).history.some(event => event.patch.rationale === "Words of Bob" || event.patch.title === "Words of Bob"), false);
     assert.equal(host.api.list("ballot").length, 0);
-    await as(host, "bob");
+    await host.accountIs("bob");
     assert.equal(field.read(child), "Words of Bob");
   });
 });
@@ -199,18 +188,17 @@ describe("typing while a save is on its way", () => {
     await host.settle();
     field.write(host, child, "First words and more");
     gate.resolve();
-    await host.settle(20);
+    await host.settle();
     assert.deepEqual([field.saved(host), field.read(child)], ["First words", "First words and more"]);
     field.save(host, child);
-    await host.settle(20);
+    await host.settle();
     assert.equal(field.saved(host), "First words and more");
     if (name !== "answer") assert.equal(field.read(child), null);
   });
 
   const holdAnotherSave = async (host, child) => {
     const gate = host.device.holdNextWrite();
-    child.priorityInput.value = "high";
-    child.priorityInput.dispatchEvent(new host.FakeEvent("change"));
+    host.choose(child.priorityInput, "high");
     await host.settle();
     return gate;
   };
@@ -222,7 +210,7 @@ describe("typing while a save is on its way", () => {
     await host.settle();
     field.write(host, child, "Not for everybody yet");
     gate.resolve();
-    await host.settle(20);
+    await host.settle();
     assert.deepEqual([field.saved(host), field.read(child)], ["For everybody", "Not for everybody yet"]);
     assert.equal(host.api.get("decision", DECISION_ID).values.priority, "high");
   });
@@ -233,9 +221,9 @@ describe("typing while a save is on its way", () => {
     field.save(host, child);
     modal.close();
     gate.resolve();
-    await host.settle(20);
+    await host.settle();
     assert.equal(field.saved(host), "For everybody");
-    assert.deepEqual(host.counts.notices, []);
+    assert.deepEqual(host.notices(), []);
   });
 
   for (const name of ["context", "question"]) for (const moved of [false, true]) it(`the old wording of the ${name} typed again while Save runs is kept for the next Save${moved ? ", also in another window" : ""}`, async t => {
@@ -248,16 +236,15 @@ describe("typing while a save is on its way", () => {
     if (moved) {
       const editDraft = mounted.editDraft();
       mounted.destroy();
-      const second = host.plugin.mountDecisionDetail(host.doc.body.appendChild(host.doc.createElement("div")), DECISION_ID, { editDraft });
-      t.after(() => second.destroy());
+      const second = host.mount(DECISION_ID, { editDraft }, host.popout());
       shown = second.child;
     }
     gate.resolve();
-    await host.settle(20);
+    await host.settle();
     await redraw(host);
     assert.deepEqual([field.saved(host), field.read(shown), actions(shown.root, "keep-mine").length], ["Changed", field.before, 0]);
     field.save(host, shown);
-    await host.settle(20);
+    await host.settle();
     assert.deepEqual([field.saved(host), field.read(shown)], [field.before, null]);
   });
 
@@ -269,14 +256,14 @@ describe("typing while a save is on its way", () => {
       await redraw(host);
       const gate = host.device.holdNextWrite();
       if (when === "before") FIELDS.answer.write(host, child, "Revised for the new question");
-      host.click(child.confirmButton);
+      child.confirmButton.click();
       await host.settle();
       if (when === "during") FIELDS.answer.write(host, child, "Revised for the new question");
       gate.resolve();
-      await host.settle(20);
+      await host.settle();
       assert.deepEqual([FIELDS.answer.saved(host), FIELDS.answer.read(child), child.confirmButton.hidden, child.dirtyLabel.textContent], ["Original reply", "Revised for the new question", true, "Not saved yet"]);
       host.click(child.saveButton);
-      await host.settle(12);
+      await host.settle();
       assert.deepEqual([FIELDS.answer.saved(host), child.dirtyLabel.hidden], ["Revised for the new question", true]);
     }
   });
@@ -289,13 +276,13 @@ describe("typing while a save is on its way", () => {
     host.click(child.optionElements.get("b").control);
     host.click(child.withdrawButton);
     gate.resolve();
-    await host.settle(20);
+    await host.settle();
     assert.equal(host.api.get("ballot", KEY).values.withdrawn, true);
     assert.equal(child.optionElements.get("b").control.getAttribute("aria-checked"), "false");
   });
 
   it("the deadline of a reopening is the one that was chosen when it was pressed, and takes no more changes while it is saved", async t => {
-    const { host, id, child } = await openVote(t, { values: { status: "closed", outcome: "a", closesAt: new Date(Date.now() - 30 * 86400000).toISOString() } });
+    const { host, id, child } = await openVote(t, { values: { status: "closed", outcome: "a", closesAt: "2026-11-01T08:00:00.000Z" } });
     child.startReopen();
     const gate = await holdAnotherSave(host, child), { reopenDate, reopenTime } = child;
     reopenDate.value = "2031-05-06";
@@ -303,27 +290,27 @@ describe("typing while a save is on its way", () => {
     await host.settle();
     assert.deepEqual([reopenDate.disabled, reopenTime.disabled], [true, true]);
     reopenDate.value = "2032-01-01";
-    gate.reject(new Error("EBUSY: resource busy or locked, rename"));
-    await host.settle(20);
+    gate.reject(LOCKED());
+    await host.settle();
     const { values } = host.api.get("decision", id);
-    assert.equal(host.load("orbit-decisions/src/vote-view.js").localDate(values.closesAt), "2031-05-06");
+    assert.equal(host.source("orbit-decisions/src/vote-view.js").localDate(values.closesAt), "2031-05-06");
   });
 
   it("an option added before Save keeps the ID it was saved with when the form is saved again", async t => {
     const { host, id, child } = await openVote(t), gate = host.device.holdNextWrite();
     host.click(child.editButton);
-    host.click(child.editEl.querySelectorAll("button").find(button => button.textContent === "Add option"));
-    host.type(child.editing.rows[2].input, " Third approach ");
+    host.click(host.button(child.editEl, "Add option"));
+    host.fill(child.editing.rows[2].input, " Third approach ");
     host.click(child.editSaveButton);
     await host.settle();
-    host.type(child.editing.rows[2].input, "Third approach, reworded");
-    host.type(child.titleInput, "Which of the three?");
+    host.fill(child.editing.rows[2].input, "Third approach, reworded");
+    host.fill(child.titleInput, "Which of the three?");
     gate.resolve();
-    await host.settle(20);
+    await host.settle();
     const saved = host.api.get("decision", id).values.options;
     assert.deepEqual(saved.map(option => option.label), ["First approach", "Second approach", "Third approach"]);
     host.click(child.editSaveButton);
-    await host.settle(20);
+    await host.settle();
     const { options, title } = host.api.get("decision", id).values;
     assert.deepEqual(options, [saved[0], saved[1], { id: saved[2].id, label: "Third approach, reworded" }]);
     assert.equal(title, "Which of the three?");
@@ -337,24 +324,22 @@ describe("typing while a save is on its way", () => {
     await host.settle();
     field.write(host, child, "First words and more");
     host.click(action(child.root, name === "context" ? "cancel-context" : "cancel-edit"));
-    gate.reject(new Error("EBUSY: resource busy or locked, rename"));
-    await host.settle(20);
+    gate.reject(LOCKED());
+    await host.settle();
     assert.deepEqual([field.saved(host), field.read(child)], [field.before, "First words and more"]);
     field.save(host, child);
-    await host.settle(20);
+    await host.settle();
     assert.equal(field.saved(host), "First words and more");
   });
 });
 
 describe("Cancel and Escape after a save that failed", () => {
-  const LOCKED = () => new Error("EBUSY: resource busy or locked, rename");
   const FAILURES = {
     "while the account could not be read": async ({ host, gate }) => { host.device.as(""); await redraw(host, "orbit-identity:changed"); gate.resolve(); },
     "after the vote had moved to another window": async ({ t, host, mounted, gate }) => {
       const editDraft = mounted.editDraft();
       mounted.destroy();
-      const second = host.plugin.mountDecisionDetail(host.doc.body.appendChild(host.doc.createElement("div")), DECISION_ID, { editDraft });
-      t.after(() => second.destroy());
+      const second = host.mount(DECISION_ID, { editDraft }, host.popout());
       gate.reject(LOCKED());
       return second.child;
     },
@@ -363,7 +348,7 @@ describe("Cancel and Escape after a save that failed", () => {
     Cancel: (host, child, name) => host.click(action(child.root, name === "context" ? "cancel-context" : "cancel-edit")),
     Escape: (host, child, name) => {
       (name === "context" ? child.rationaleInput.editor.input : child.titleInput).focus();
-      host.app.keymap.stack.at(-1).keys.find(entry => entry.key === "Escape").handler();
+      host.press("Escape");
     },
   };
   for (const name of ["context", "question"]) for (const [when, fail] of Object.entries(FAILURES)) for (const [way, leave] of Object.entries(LEAVES)) it(`${way} closes the ${name} ${when}`, async t => {
@@ -374,7 +359,7 @@ describe("Cancel and Escape after a save that failed", () => {
     leave(host, child, name);
     assert.equal(field.read(child), "First words", "that save still runs");
     const shown = await fail({ t, host, mounted, gate }) || child;
-    await host.settle(20);
+    await host.settle();
     assert.equal(field.read(shown), "First words");
     leave(host, shown, name);
     assert.deepEqual([field.read(shown), field.saved(host)], [null, field.before]);
@@ -391,11 +376,11 @@ describe("an option that the owner removes while it is ticked", () => {
   for (const [what, other, save] of [["a written answer", "other", child => child.saveButton], ["another tick", "c", child => child.saveAgainButton]]) it(`leaves with its tick, and Save sends ${what} that is still there`, async t => {
     const { host, child } = await openVote(t, { values });
     tick(host, child, "b", other);
-    if (other === "other") host.type(child.otherInput.editor.input, "My view");
+    if (other === "other") host.fill(child.otherInput.editor.input, "My view");
     await removeSecond(host);
     assert.deepEqual([ticked(child), told(child)], [[other], 1]);
     host.click(save(child));
-    await host.settle(20);
+    await host.settle();
     assert.deepEqual([host.api.get("ballot", KEY)?.values.choices, ticked(child), told(child)], [[other], [other], 0]);
   });
 
@@ -403,10 +388,10 @@ describe("an option that the owner removes while it is ticked", () => {
     const { host, modal, child } = await openVote(t, { values });
     tick(host, child, "b");
     await removeSecond(host);
-    assert.deepEqual([ticked(child), told(child), child.saveAgainButton.hidden, modal.pane.editDraft()], [[], 1, true, null]);
+    assert.deepEqual([ticked(child), told(child), child.saveAgainButton.hidden, Boolean(modal.pane.editDraft())], [[], 1, true, false]);
     tick(host, child, "c");
     child.flushBallot();
-    await host.settle(12);
+    await host.settle();
     assert.deepEqual([host.api.get("ballot", KEY).values.choices, told(child)], [["c"], 0]);
   });
 
@@ -417,9 +402,9 @@ describe("an option that the owner removes while it is ticked", () => {
     tick(host, child, "a", "b");
     assert.deepEqual(ticked(child), ["b"]);
     await removeSecond(host);
-    assert.deepEqual([ticked(child), told(child), child.saveAgainButton.hidden, modal.pane.editDraft()], [["a"], 1, true, null]);
+    assert.deepEqual([ticked(child), told(child), child.saveAgainButton.hidden, Boolean(modal.pane.editDraft())], [["a"], 1, true, false]);
     modal.close();
-    await host.settle(20);
+    await host.settle();
     assert.deepEqual([host.api.get("ballot", KEY).values.choices, host.api.get("ballot", KEY).values.withdrawn], [["a"], false]);
   });
 
@@ -432,12 +417,12 @@ describe("an option that the owner removes while it is ticked", () => {
       child.flushBallot();
       await host.settle();
       await removeSecond(host);
-      if (fails) gate.reject(new Error("EBUSY: resource busy or locked, rename")); else gate.resolve();
-      await host.settle(20);
+      if (fails) gate.reject(LOCKED()); else gate.resolve();
+      await host.settle();
       assert.deepEqual([host.api.get("ballot", KEY)?.heads, ticked(child), told(child), child.saveAgainButton.hidden], [before, left, 1, mode === "single"]);
       if (mode === "single") continue;
       host.click(child.saveAgainButton);
-      await host.settle(20);
+      await host.settle();
       assert.deepEqual(host.api.get("ballot", KEY)?.values.choices, left);
     }
   });
@@ -445,17 +430,16 @@ describe("an option that the owner removes while it is ticked", () => {
   it("is gone too when Undo opens the vote again after the option was removed, and the written answer beside it can be saved", async t => {
     const { host, modal, child } = await openVote(t, { values });
     tick(host, child, "b", "other");
-    host.type(child.otherInput.editor.input, "My view");
+    host.fill(child.otherInput.editor.input, "My view");
     modal.close();
-    await host.settle(12);
+    await host.settle();
     await removeSecond(host);
-    host.click(host.doc.querySelector('.orbit-ui-toast [data-action="toast-action"]'));
-    await host.settle(12);
-    const again = [...host.plugin.modals].at(-1);
-    t.after(() => again.close());
+    host.click(host.undo());
+    await host.settle();
+    const again = host.onlyModal();
     assert.deepEqual([ticked(again.child), FIELDS.answer.read(again.child), told(again.child)], [["other"], "My view", 1]);
     host.click(again.child.saveButton);
-    await host.settle(20);
+    await host.settle();
     assert.deepEqual([host.api.get("ballot", KEY)?.values.choices, FIELDS.answer.saved(host)], [["other"], "My view"]);
   });
 
@@ -465,9 +449,9 @@ describe("an option that the owner removes while it is ticked", () => {
     await removeSecond(host);
     const { heads } = host.api.get("ballot", KEY);
     assert.match(child.ballotSaved.textContent, /Your vote is void/);
-    assert.deepEqual([ticked(child), told(child), child.saveAgainButton.hidden, modal.pane.editDraft()], [[], 0, true, null]);
+    assert.deepEqual([ticked(child), told(child), child.saveAgainButton.hidden, Boolean(modal.pane.editDraft())], [[], 0, true, false]);
     modal.close();
-    await host.settle(20);
+    await host.settle();
     assert.deepEqual(host.api.get("ballot", KEY).heads, heads);
   });
 });
@@ -492,7 +476,7 @@ describe("a vote that cannot be saved for a moment", () => {
     await redraw(host, "orbit-identity:changed");
     assert.equal(field.read(child), "Two paragraphs and a third");
     field.save(host, child);
-    await host.settle(12);
+    await host.settle();
     assert.equal(field.saved(host), "Two paragraphs and a third");
   });
 
@@ -507,7 +491,7 @@ describe("a vote that cannot be saved for a moment", () => {
 });
 
 describe("a written answer that nobody has pressed Save answer for", () => {
-  const leave = (host, child) => { child.ballotEl.dispatchEvent(new host.FakeEvent("focusout", { relatedTarget: host.doc.body })); return host.settle(12); };
+  const leave = (host, child) => { host.click(child.titleEl); return host.settle(); };
 
   it("is not sent by a tick on another option, by leaving the ballot or by closing the vote", async t => {
     const { host, modal, child } = await openVote(t, { values: { mode: "multiple" } });
@@ -516,7 +500,7 @@ describe("a written answer that nobody has pressed Save answer for", () => {
     await leave(host, child);
     assert.equal(child.dirtyLabel.textContent, "Not saved yet");
     modal.close();
-    await host.settle(12);
+    await host.settle();
     assert.equal(host.api.get("ballot", KEY), null);
   });
 
@@ -530,13 +514,13 @@ describe("a written answer that nobody has pressed Save answer for", () => {
       assert.match(child.dirtyLabel.textContent, /no longer takes a written answer/);
       host.click(child.optionElements.get("a").control);
       await leave(host, child);
-      if (values.mode === "multiple") { host.click(child.saveAgainButton); await host.settle(12); }
+      if (values.mode === "multiple") { host.click(child.saveAgainButton); await host.settle(); }
       assert.deepEqual([host.api.get("ballot", KEY).values.choices, host.api.get("ballot", KEY).values.otherText], [["a"], ""]);
       assert.equal(FIELDS.answer.read(child), "Three lines");
       assert.ok(modal.pane.editDraft(), "it moves with the vote and is offered after closing");
-      host.type(child.otherInput.editor.input, "");
+      host.fill(child.otherInput.editor.input, "");
       await redraw(host);
-      assert.deepEqual([FIELDS.answer.read(child), modal.pane.editDraft()], [null, null]);
+      assert.deepEqual([FIELDS.answer.read(child), Boolean(modal.pane.editDraft())], [null, false]);
     }
   });
 
@@ -547,13 +531,13 @@ describe("a written answer that nobody has pressed Save answer for", () => {
       await pull(host, { allowOther: false });
       host.click(child.optionElements.get("a").control);
       if (mode === "multiple") host.click(child.saveAgainButton);
-      await host.settle(12);
+      await host.settle();
       assert.deepEqual(host.api.get("ballot", KEY).values.choices, ["a"]);
       await pull(host, { allowOther: true });
       assert.deepEqual([FIELDS.answer.read(child), child.saveButton.disabled, host.api.get("ballot", KEY).values.choices], ["Three lines", false, ["a"]]);
       assert.ok(modal.pane.editDraft());
       host.click(child.saveButton);
-      await host.settle(12);
+      await host.settle();
       assert.deepEqual([FIELDS.answer.saved(host), host.api.get("ballot", KEY).values.choices], ["Three lines", mode === "multiple" ? ["a", "other"] : ["other"]]);
     }
   });
@@ -584,7 +568,7 @@ describe("a written answer that nobody has pressed Save answer for", () => {
     assert.deepEqual([FIELDS.answer.read(child), child.saveButton.disabled], ["Three lines", true]);
     await pull(host, { status: "open", outcome: "" });
     host.click(child.saveButton);
-    await host.settle(12);
+    await host.settle();
     assert.equal(FIELDS.answer.saved(host), "Three lines");
   });
 });
@@ -593,9 +577,7 @@ describe("a vote that moves to another place on screen", () => {
   const remount = (host, mounted, id = DECISION_ID, options = {}) => {
     const editDraft = mounted.editDraft();
     mounted.destroy();
-    const box = host.doc.createElement("div");
-    host.doc.body.appendChild(box);
-    return host.plugin.mountDecisionDetail(box, id, { editDraft, ...options });
+    return host.mount(id, { editDraft, ...options });
   };
 
   it("takes the unsaved question, context and written answer with it and writes nothing by itself", async t => {
@@ -603,16 +585,15 @@ describe("a vote that moves to another place on screen", () => {
     FIELDS.context.write(host, child, "Unsaved context");
     FIELDS.answer.write(host, child, "Unsaved answer");
     FIELDS.question.write(host, child, "Unsaved question");
-    host.type(child.editing.rows[1].input, "  Unsaved option");
+    host.fill(child.editing.rows[1].input, "  Unsaved option");
     const second = remount(host, mounted);
-    t.after(() => second.destroy());
     await host.settle();
     for (const [name, field] of Object.entries(FIELDS)) assert.equal(field.read(second.child), `Unsaved ${name}`);
     assert.equal(second.child.editing.rows[1].input.value, "  Unsaved option");
     assert.equal(host.device.counts.mutate, 0);
-    for (const field of [FIELDS.question, FIELDS.context, FIELDS.answer]) { field.save(host, second.child); await host.settle(12); }
+    for (const field of [FIELDS.question, FIELDS.context, FIELDS.answer]) { field.save(host, second.child); await host.settle(); }
     for (const [name, field] of Object.entries(FIELDS)) assert.equal(field.saved(host), `Unsaved ${name}`);
-    assert.equal(second.editDraft(), null);
+    assert.ok(!second.editDraft());
   });
 
   it("still knows which text its author began from", async t => {
@@ -623,13 +604,12 @@ describe("a vote that moves to another place on screen", () => {
     await laptop.journal.mutate("decision", DECISION_ID, { rationale: "Written on the laptop" });
     await host.device.journal.refresh();
     const second = remount(host, mounted);
-    t.after(() => second.destroy());
     assert.match(second.child.contextEditor.textContent, /Written on the laptop/);
     assert.equal(second.child.contextSave.disabled, true);
   });
 
   it("gives its text to no other vote and to no other account", async t => {
-    const { device, as } = twoAccounts(), { host, mounted, child } = await openVote(t, { embedded: true, device, as: "bob" });
+    const { host, mounted, child } = await openVote(t, { embedded: true, admins: ["bob"], as: "bob" }), { device } = host;
     await device.journal.mutate("decision", OTHER_DECISION_ID, decisionValues());
     FIELDS.context.write(host, child, "Private words of Bob");
     const other = remount(host, { editDraft: () => mounted.editDraft(), destroy() {} }, OTHER_DECISION_ID);
@@ -637,10 +617,9 @@ describe("a vote that moves to another place on screen", () => {
     other.destroy();
     device.as("alice");
     const second = remount(host, mounted);
-    t.after(() => second.destroy());
     assert.equal(FIELDS.context.read(second.child), null);
     assert.doesNotMatch(second.child.root.textContent + second.child.rationaleInput.value, /Private/);
-    await as(host, "bob");
+    await host.accountIs("bob");
     assert.equal(FIELDS.context.read(second.child), "Private words of Bob");
   });
 
@@ -648,7 +627,6 @@ describe("a vote that moves to another place on screen", () => {
     const { host, mounted, child } = await openVote(t, { embedded: true });
     FIELDS.context.write(host, child, "Shared start");
     const second = remount(host, { editDraft: () => mounted.editDraft(), destroy() {} });
-    t.after(() => second.destroy());
     FIELDS.context.write(host, second.child, "Continued there");
     await redraw(host);
     assert.equal(FIELDS.context.read(child), "Shared start");
@@ -661,10 +639,9 @@ describe("a vote that moves to another place on screen", () => {
       field.save(host, child);
       await host.settle();
       const second = remount(host, mounted);
-      t.after(() => second.destroy());
       if (name === "question") field.write(host, second.child, "First words and more");
       gate.resolve();
-      await host.settle(20);
+      await host.settle();
       await redraw(host);
       assert.equal(field.saved(host), "First words");
       assert.equal(actions(second.child.root, "keep-mine").length, 0);
@@ -676,8 +653,7 @@ describe("a vote that moves to another place on screen", () => {
     const { host, mounted, child } = await openVote(t, { embedded: true, values: { mode: "multiple" } });
     for (const id of ["a", "b"]) host.click(child.optionElements.get(id).control);
     const second = remount(host, mounted);
-    t.after(() => second.destroy());
-    await host.settle(12);
+    await host.settle();
     await redraw(host);
     assert.deepEqual(host.api.get("ballot", KEY)?.values.choices, ["a", "b"]);
     assert.equal(host.device.counts.mutate, 1);
@@ -689,7 +665,6 @@ describe("a vote that moves to another place on screen", () => {
     FIELDS.question.write(host, child, "Unsaved question");
     assert.equal(host.plugin.openDecision(DECISION_ID, { editDraft: mounted.editDraft() }), true);
     const modal = [...host.plugin.modals][0];
-    t.after(() => modal.close());
     assert.equal(FIELDS.question.read(modal.child), "Unsaved question");
   });
 });
@@ -704,35 +679,31 @@ describe("the forms of an open vote on one screen", () => {
   });
 
   it("a change of language keeps every unsaved text and the date chosen for a reopening", async t => {
-    const { host, child } = await openVote(t, { values: { status: "closed", outcome: "a", closesAt: new Date(Date.now() - 30 * 86400000).toISOString() } });
+    const { host, child } = await openVote(t, { values: { status: "closed", outcome: "a", closesAt: "2026-11-01T08:00:00.000Z" } });
     child.startReopen();
-    child.reopenDate.value = "2031-05-06";
-    child.reopenDate.dispatchEvent(new host.FakeEvent("change"));
-    child.reopenTime.value = "10:30";
-    child.reopenTime.dispatchEvent(new host.FakeEvent("change"));
-    await speak(host, "zh-CN");
+    host.choose(child.reopenDate, "2031-05-06");
+    host.choose(child.reopenTime, "10:30");
+    await host.speak("zh-CN");
     assert.deepEqual([child.reopenDate?.value, child.reopenTime?.value], ["2031-05-06", "10:30"]);
     const other = await openVote(t);
     for (const [name, field] of Object.entries(FIELDS)) if (name !== "question") field.write(other.host, other.child, `Unsaved ${name}`);
-    await speak(other.host, "zh-CN");
+    await other.host.speak("zh-CN");
     for (const [name, field] of Object.entries(FIELDS)) if (name !== "question") assert.equal(field.read(other.child), `Unsaved ${name}`);
   });
 
   it("Escape and Mod+Enter belong to an embedded vote only while the focus is in it, so a key pressed in a note neither cancels nor saves an edit", async t => {
-    const { host, child } = await openVote(t, { embedded: true }), { keymap } = host.app;
-    const note = host.doc.createElement("textarea");
-    host.doc.body.appendChild(note);
+    const { host, child } = await openVote(t, { embedded: true }), note = host.place().createEl("textarea");
     for (const name of ["context", "question"]) {
       FIELDS[name].write(host, child, `Unsaved ${name}`);
-      assert.ok(keymap.stack.length > 0);
-      note.focus();
-      assert.equal(keymap.stack.length, 0);
+      assert.ok(host.editKeys() > 0);
+      host.click(note);
+      assert.equal(host.editKeys(), 0);
       await redraw(host);
-      assert.equal(keymap.stack.length, 0, "a redraw in the background does not take the keys back");
+      assert.equal(host.editKeys(), 0, "a redraw in the background does not take the keys back");
       assert.equal(FIELDS[name].read(child), `Unsaved ${name}`);
     }
     child.titleInput.focus();
-    assert.equal(keymap.stack.at(-1).keys.find(entry => entry.key === "Escape").handler(), false);
+    host.press("Escape");
     assert.equal(FIELDS.question.read(child), null);
     assert.equal(FIELDS.context.read(child), "Unsaved context");
   });

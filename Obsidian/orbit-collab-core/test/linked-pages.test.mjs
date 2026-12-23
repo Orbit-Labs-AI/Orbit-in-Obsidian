@@ -20,6 +20,14 @@ async function decisionOn(t, pages, links) {
   await write(decisionAbout("", { links: links.map(pageLink) }));
   return {
     async move(from, to) { await device.vault.rename(device.file(from), to); history.add([["R", to, texts.get(from), from]]); texts.set(to, texts.get(from)); texts.delete(from); await settle(); },
+    async linkThenMove(path, from, to) {
+      await device.journal.mutate("decision", DECISION, await linkPatch(api, record(), { add: [pageLink(path)] }));
+      await settle();
+      await device.vault.rename(device.file(from), to);
+      history.bring(device, { changes: [["R", to, texts.get(from), from]] });
+      texts.set(to, texts.get(from)); texts.delete(from);
+      await settle();
+    },
     async create(path, text) { device.put(path, text); texts.set(path, text); history.add([["A", path, text]]); await settle(); },
     async remove(path) { device.drop(path); history.add([["D", path, texts.get(path)]]); texts.delete(path); await settle(); },
     link: async (...paths) => write(await linkPatch(api, record(), { add: paths.map(pageLink) })),
@@ -45,6 +53,16 @@ async function linkedBeside(t) {
 test("a page that is linked beside the one that had its name before stays linked when that one moves on, and its decision is not archived with that one", async t => {
   const decision = await linkedBeside(t);
   await decision.move(LAST, OLDER);
+  assert.deepEqual([decision.shown(), await decision.goesWith(OLDER), await decision.goesWith(REPORT)], [[OLDER, REPORT], false, false]);
+  await decision.edit({ priority: "high" });
+  assert.deepEqual(decision.stored(), [OLDER, REPORT]);
+});
+
+test("a page that is linked beside the one that had its name before stays linked when that one is renamed before the link is committed", async t => {
+  const decision = await decisionOn(t, { [REPORT]: "week 50" }, [REPORT]);
+  await decision.move(REPORT, LAST);
+  await decision.create(REPORT, "week 51");
+  await decision.linkThenMove(REPORT, LAST, OLDER);
   assert.deepEqual([decision.shown(), await decision.goesWith(OLDER), await decision.goesWith(REPORT)], [[OLDER, REPORT], false, false]);
   await decision.edit({ priority: "high" });
   assert.deepEqual(decision.stored(), [OLDER, REPORT]);

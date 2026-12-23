@@ -903,13 +903,20 @@ class OrbitBoardView extends ItemView {
     return member === "@unassigned" ? !participants.length : (!eligible.length || record.values.owner === member || participants.includes(member));
   }
 
-  renderPeople(parent, logins, snapshot, { max = 3 } = {}) {
-    const { memberIndex, friendly } = ui(), kit = kitMod();
-    const members = memberIndex(snapshot);
-    const known = logins.filter(id => members.has(id));
-    const others = logins.filter(id => id && !members.has(id));
+  renderPeople(parent, logins, snapshot, { max = 3, waiting = [] } = {}) {
+    const { memberIndex, memberLabelMap, friendly, WAITS_FOR_OWNER } = ui(), kit = kitMod();
+    const members = memberIndex(snapshot), people = [...logins, ...waiting];
+    const known = people.filter(id => members.has(id));
+    const others = people.filter(id => id && !members.has(id));
     const api = this.plugin.provider();
-    const stack = kit.avatarStack(parent, known, { max, renderPerson: (to, login) => api?.renderPerson?.(to, login) });
+    const renderPerson = (to, login) => {
+      const node = api?.renderPerson?.(to, login);
+      if (!node || !waiting.includes(login)) return;
+      node.classList.add("is-waiting");
+      node.title = t("{field}: {value}", { field: memberLabelMap(snapshot).get(login) || login, value: t(WAITS_FOR_OWNER) });
+      node.setAttribute("aria-label", node.title);
+    };
+    const stack = kit.avatarStack(parent, known, { max, renderPerson });
     if (others.length) {
       const note = kit.el(stack, "span", "orbit-ui-avatars-more", t("{count} unregistered", { count: others.length }));
       note.title = t("Source references, not members: {members}", { members: others.map(id => `@${friendly(id)}`).join(", ") });

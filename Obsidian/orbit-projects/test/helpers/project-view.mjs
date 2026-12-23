@@ -26,7 +26,7 @@ async function settle(clock, limit = 80) {
 export async function mountView(h, { tab = "pulls", scope = "mine", window = false } = {}) {
   const { ProjectsView, VIEW_TYPE } = h.source("orbit-projects/src/workspace-view.js");
   const leaf = h.app.workspace.getLeaf(window ? "window" : "tab");
-  await leaf.setViewState({ type: VIEW_TYPE }, { deferred: true });
+  await leaf.setViewState({ type: VIEW_TYPE }, null, { deferred: true });
   const view = new ProjectsView(leaf, h.plugin);
   leaf.view.unload();
   leaf.view.containerEl.remove();

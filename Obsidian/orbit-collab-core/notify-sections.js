@@ -60,11 +60,12 @@ function sectionKeyOf(row) {
   if (row?.kind === "page") return `page:${row.targetId}`;
   return `${row?.kind}:${row?.targetId || row?.id}`;
 }
+const namesOf = row => [...new Set([row.path, row.reused ? "" : row.origin].filter(Boolean))];
 function activityKeysOf(row) {
   const r = row?.reminder;
   if (r) return [r.commentId ? topicKey(r.kind, r.targetId) : `${r.kind || "task"}:${r.targetId}`];
   if (row?.kind === "comment" && row.topicId) return [topicKey(row.topicKind, row.topicId)];
-  if (row?.kind === "mention") return [...new Set([row.path, row.origin].filter(Boolean))].map(p => `line:${p}:${row.line}`);
+  if (row?.kind === "mention") return namesOf(row).map(p => `line:${p}:${row.line}`);
   return [`row:${row?.id}`];
 }
 function mentionKeysOf(record) {
@@ -79,5 +80,5 @@ function mentionKeysOf(record) {
 module.exports = {
   COLLAB_SECTIONS, TODO_SECTIONS, ACTIVITY_SECTIONS, TODO_CATEGORIES, MENTION_CATEGORIES, DISCUSSION_CATEGORIES, NEWS_CATEGORIES,
   MENTION_REASONS, DISCUSSION_REASONS, ACTIVITY_KINDS, SECTION_INFO, LEGACY_SECTIONS, BOARD_PANELS,
-  todoSection, activitySection, legacyPaneOf, topicKey, sectionKeyOf, activityKeysOf, mentionKeysOf,
+  todoSection, activitySection, legacyPaneOf, topicKey, sectionKeyOf, namesOf, activityKeysOf, mentionKeysOf,
 };

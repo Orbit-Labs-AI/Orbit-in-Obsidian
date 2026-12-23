@@ -6,6 +6,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
+const loader = require("../../orbit-testkit/loader.cjs");
 const {
   GitHistory,
   trustedGit,
@@ -338,6 +339,62 @@ describe("git-history HEAD watcher", () => {
     await clock.advance(history.HEAD_POLL_ACTIVE_MS + history.HEAD_OUTSIDE_GRACE_MS);
     assert.deepEqual(bus.published, [["git.head", { before: SHA_A, after: SHA_C, own: false }]]);
     stop();
+  });
+
+  describe("told by the file system", () => {
+    const watched = async (names, { layout = () => {} } = {}) => {
+      const repo = fakeRepository("/watched"), clock = fakeClock(), listeners = new Map();
+      layout(repo);
+      const files = { ...require("node:fs"), ...repo.fs, watch(folder, options, listener) {
+        listeners.set(path.relative("/watched", folder), listener);
+        return { on() {}, close() { listeners.delete(path.relative("/watched", folder)); } };
+      } };
+      const { watchHead } = loader.createSandbox({}, { builtins: { fs: files } }).source("orbit-core/node/git-history.js");
+      const stop = watchHead({ root: "/watched", timers: clock, onChange: () => {} });
+      await clock.advance(history.HEAD_POLL_IDLE_AFTER_MS + history.HEAD_POLL_IDLE_MS * 4);
+      const before = repo.counts.reads;
+      for (const [folder, name] of names) listeners.get(path.normalize(folder))("rename", name);
+      await clock.advance(1000);
+      const read = repo.counts.reads > before;
+      stop();
+      assert.equal(listeners.size, 0);
+      return read;
+    };
+
+    it("rests while programs only take their locks and write their own files in .git", async () => {
+      for (const name of ["orbit-sync.lock", "orbit-sync", "index.lock", "index", "FETCH_HEAD", "COMMIT_EDITMSG"]) assert.equal(await watched([[".git", name]]), false, name);
+    });
+
+    it("looks at once when Git locks or writes HEAD, packs the branches or moves one, and when the system names no file", async () => {
+      for (const at of [[".git", "HEAD"], [".git", "HEAD.lock"], [".git", "packed-refs"], [".git/refs/heads", "main"], [".git", null], [".git", ".git"]]) assert.equal(await watched([at]), true, at.join("/"));
+    });
+
+    it("looks at once when a branch moves in a repository that keeps its branches in a reftable", async () => {
+      assert.equal(await watched([[".git/reftable", "tables.list"]], { layout: repo => repo.write(".git/reftable/tables.list", "one") }), true);
+    });
+  });
+
+  it("hears of a commit on a branch in a folder at once, without a timed look", async () => {
+    const { execFileSync } = await import("node:child_process");
+    const root = await mkdtemp(path.join(os.tmpdir(), "orbit-git-nested-"));
+    const git = (...args) => execFileSync("git", ["-C", root, "-c", "user.name=Alice", "-c", "user.email=1+alice@users.noreply.github.com", ...args], { encoding: "utf8" }).trim();
+    let stop = () => {};
+    try {
+      git("init", "-q", "-b", "team/notes/alice");
+      git("commit", "-q", "--allow-empty", "-m", "one");
+      const told = [], timers = { now: () => performance.now(), clearTimeout, setTimeout: (work, ms) => (ms < history.HEAD_POLL_ACTIVE_MS ? setTimeout(work, ms) : null) };
+      stop = watchHead({ root, timers, onChange: move => told.push(move.after) });
+      await new Promise(resolve => setTimeout(resolve, 300));
+      for (let turn = 0; turn < 10 && !told.length; turn++) {
+        git("commit", "-q", "--allow-empty", "-m", `more ${turn}`);
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+      assert.ok(told.length > 0, "ten commits passed unheard");
+      assert.equal(told.at(-1), git("rev-parse", "HEAD"));
+    } finally {
+      stop();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("headSignature shares one read between concurrent callers and reuses a fresh one", async () => {

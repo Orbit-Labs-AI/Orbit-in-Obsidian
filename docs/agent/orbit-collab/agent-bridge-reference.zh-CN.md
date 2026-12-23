@@ -99,7 +99,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 
 | 请求 | 参数 | 回答和规则 |
 | --- | --- | --- |
-| `lifecycle.impact` | `action`、`paths`、`choices` | 说明会有哪些内容随这些页面和文件夹一起处理，不改动任何内容。`action` 是 `archive`（默认）或 `delete`。`items` 的每一项有 `key`、`title`、当前的 `choice`，以及 `may` 里允许的选择；另有 `attachments` 和 `links` |
+| `lifecycle.impact` | `action`、`paths`、`choices` | 说明会有哪些内容随这些页面和文件夹一起处理，不改动任何内容。`action` 是 `archive`（默认）或 `delete`。`items` 的每一项有 `key`、`title`、当前的 `choice`，以及 `may` 里允许的选择；另有 `attachments` 和 `links`。`attachments.unchecked` 列出读不出来的画布，或者 Obsidian 还在读取笔记、`attachments.linksUnread` 为 `true` 时，所有附件都留着 |
 | `document.archive` | `paths`、`choices`、`to`、`dryRun`、`agent` | 把页面和文件夹连同属于它们的内容移入归档。`to` 是在归档里的新位置，只能用于一个路径。回答 `{ dryRun, operation, impact }` |
 | `document.delete` | `paths`、`choices`、`dryRun`、`agent` | 同样的步骤，但文件进入 Obsidian 设定的回收站。只有 `choices` 写明时才删除决策或讨论，否则归档 |
 | `document.restore` | `path`、`operationId`、`accept`、`dryRun` | 按原来或现在的 `path`，或按 `operationId`，恢复一个已归档的页面和一起处理的内容；页面删除后已经回来的，只恢复一起处理的内容。见第 4 条 |
@@ -147,11 +147,11 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 | `board.layout.get` | 无 | 白板：`{ nodes, revision }`，每个节点有 `id`、`x`、`y` 和 `at` |
 | `board.layout.set` | `nodes` | 移动卡片：`nodes` 是一组 `{ id, x, y, at, base }`。`base` 是你看到的位置，没有时写 `null`。在那之后有人移动过的卡片留在原处，并列在 `conflicts` 里。回答 `{ path, changed }` |
 
-1. 每个条目有 `id`、`heads`、`values` 里的字段、`assignees`，以及 `source` 里的 `path`、`line` 和所在页面的 `documentHash`、`policyRevision`。`relatedIds` 是双方的相关任务，`related` 只有记在这个任务里的。
+1. 每个条目有 `id`、`heads`、`values` 里的字段、`assignees`，如果有人只由页面以前的所有者指派，还有 `waiting`，以及 `source` 里的 `path`、`line` 和所在页面的 `documentHash`、`policyRevision`。`relatedIds` 是双方的相关任务，`related` 只有记在这个任务里的。
 2. 任务的字段是 `title`、`description`、`status`、`assignees`、`priority`、`due`、`labels`、`project`、`cycle`、`parentId`、`blockedBy`、`related`、`links`、`mentions`、`decisionId`、`permission`、`editors`、`rank` 和 `archived`。各个字段的值见[任务和提及](contract/tasks.zh-CN.md#任务页)。
 3. 谁能修改任务，由它的 `permission` 决定；`permission` 和 `editors` 只有它的所有者和维护者能改。
 4. 待办或提及周围的文字变了，它的 ID 可能就失效了。每次写入之前，都要重新查询。
-5. `links` 显示的是[关联页面](contract/tasks.zh-CN.md#关联的页面)现在的位置。笔记里写的还是以前的路径时，`movedLinks` 会列出它。要保留的链接，按显示的样子发回，它仍然指向原来那个页面。
+5. `links` 显示的是[关联页面](contract/tasks.zh-CN.md#关联的页面)现在的位置。笔记里写的还是以前的路径时，`movedLinks` 会列出它。要保留的链接，按显示的样子发回，它仍然指向原来那个页面。发送 `movedLinks` 里的旧路径，关联的是现在用这个名称的页面。
 
 ## 评论
 

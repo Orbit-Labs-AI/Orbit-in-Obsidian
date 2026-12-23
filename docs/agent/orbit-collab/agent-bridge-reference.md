@@ -99,7 +99,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 
 | Operation | Parameters | Answer and rules |
 | --- | --- | --- |
-| `lifecycle.impact` | `action`, `paths`, `choices` | What would go with these pages and folders; changes nothing. `action` is `archive` (default) or `delete`. `items` have a `key`, a `title`, the `choice` that stands and in `may` what is allowed; `attachments` and `links` follow |
+| `lifecycle.impact` | `action`, `paths`, `choices` | What would go with these pages and folders; changes nothing. `action` is `archive` (default) or `delete`. `items` have a `key`, a `title`, the `choice` that stands and in `may` what is allowed; `attachments` and `links` follow. While `attachments.unchecked` names canvases that cannot be read, or `attachments.linksUnread` is `true` because Obsidian is still reading the notes, every attachment stays |
 | `document.archive` | `paths`, `choices`, `to`, `dryRun`, `agent` | Moves pages and folders into the archive with what belongs to them. `to` is the new place there, for exactly one path. Answers `{ dryRun, operation, impact }` |
 | `document.delete` | `paths`, `choices`, `dryRun`, `agent` | The same, but the files go to the trash that Obsidian is set to. A decision or thread is deleted only when `choices` says so, else archived |
 | `document.restore` | `path`, `operationId`, `accept`, `dryRun` | Brings back an archived page with what went with it, by its old or its present `path` or by `operationId`; for a deleted page that is back already, what went with it. See rule 4 |
@@ -147,11 +147,11 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 | `board.layout.get` | none | The whiteboard: `{ nodes, revision }`, each node with `id`, `x`, `y` and `at` |
 | `board.layout.set` | `nodes` | Moves cards: `nodes` of `{ id, x, y, at, base }`. `base` is the position that you saw, or `null`. If a card was moved since, it stays and stands under `conflicts`. Answers `{ path, changed }` |
 
-1. An item has an `id`, its `heads`, the fields in `values`, the `assignees`, and in `source` the `path`, the `line`, the `documentHash` and the `policyRevision` of its page. `relatedIds` holds the related tasks of both sides, `related` only those that are stored with this task.
+1. An item has an `id`, its `heads`, the fields in `values`, the `assignees`, `waiting` if only an earlier owner of its page had assigned somebody, and in `source` the `path`, the `line`, the `documentHash` and the `policyRevision` of its page. `relatedIds` holds the related tasks of both sides, `related` only those that are stored with this task.
 2. The fields of a task are `title`, `description`, `status`, `assignees`, `priority`, `due`, `labels`, `project`, `cycle`, `parentId`, `blockedBy`, `related`, `links`, `mentions`, `decisionId`, `permission`, `editors`, `rank` and `archived`. [Tasks and mentions](contract/tasks.md#a-task-page) has their values.
 3. A task is changed by those whom its `permission` lets, `permission` and `editors` only by its owner and the maintainers.
 4. An ID can end when the text around a to-do or mention changes. Query again before each write.
-5. `links` shows where each [linked page](contract/tasks.md#linked-pages) is now. While the note still has an earlier path, `movedLinks` names it. Send the links that stay as they are shown: each keeps the page that it means.
+5. `links` shows where each [linked page](contract/tasks.md#linked-pages) is now. While the note still has an earlier path, `movedLinks` names it. Send the links that stay as they are shown: each keeps the page that it means. An earlier path from `movedLinks` links the page that has this name now.
 
 ## Comments
 

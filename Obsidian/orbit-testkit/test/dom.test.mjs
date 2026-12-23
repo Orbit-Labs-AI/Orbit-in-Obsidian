@@ -199,6 +199,9 @@ describe("a second window", () => {
     for (const window of [dom.window, other]) for (const type of ["focus", "blur"]) window.addEventListener(type, event => { if (event.target === window) seen.push(type + " " + (window === other ? "second" : "first")); });
     dom.click(other.document.getElementById("b"));
     assert.ok(dom.window.activeWindow === other && dom.window.activeDocument === other.document);
+    dom.window.activeWindow = dom.window;
+    assert.ok(dom.activeWindow === dom.window, "a plain variable, as in Obsidian: no focus moves");
+    dom.window.activeWindow = other;
     dom.closeWindow(other);
     assert.ok(dom.window.activeWindow === dom.window && other.closed);
     assert.deepEqual(seen, ["blur first", "focus second", "focus first"]);

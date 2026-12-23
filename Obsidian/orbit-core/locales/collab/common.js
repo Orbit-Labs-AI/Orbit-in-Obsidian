@@ -10,6 +10,7 @@ module.exports = Object.assign({}, require("../shared/common"), {
   "This item cannot be changed on this device yet, because one of its files is damaged or missing. Ask a maintainer to repair it; Rebuild caches and clean up names the file.": "此内容有一个文件损坏或缺失，因此暂时无法在这台设备上修改。请维护者修复；「重建缓存并清理」会列出是哪个文件。",
   "A file of the shared log cannot be read at the moment. Orbit reads it again by itself.": "共享日志里有一个文件暂时无法读取，Orbit 会自动重新读取。",
   "Document permissions are still loading. Wait a moment and try again.": "文档权限还在加载，请稍等片刻再试。",
+  "Assigned by an earlier owner, and may edit again once the owner confirms.": "由以前的所有者指派，所有者确认后才能再次编辑。",
   "{path} changed during the save; Orbit kept the new version, so check it before trying again.": "保存前 {path} 已有改动，新版文件已保留，请核对后重试。",
   "Orbit Sync cannot verify the team settings yet; no changes were made. Try again shortly.": "Orbit Sync 暂时无法验证团队设置，未做任何更改，请稍后重试。",
   "Orbit Sync could not read device.json and left it unchanged.": "Orbit 同步无法读取 device.json，已保留原文件。",

@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { loadPlugin, vault } from "./load-plugin.mjs";
+import { loadModules, vaultWith } from "./modules.mjs";
 
-const { Classifier, propertyValue, toSection } = loadPlugin(["Classifier", "propertyValue", "toSection"]);
-
-function setup(paths, { rules = [], properties = {}, all = false } = {}) {
-  const v = vault(paths);
+async function setup(t, paths, { rules = [], properties = {}, all = false } = {}) {
+  const vault = await vaultWith(t, paths);
+  const { Classifier } = loadModules({ vault }).core("classifier");
   const classifier = new Classifier({
     readProperty: (file) => properties[file.path],
     isDisplayable: (file) => all || ["md", "canvas", "base", "png"].includes(file.extension),
@@ -20,10 +19,10 @@ function setup(paths, { rules = [], properties = {}, all = false } = {}) {
         if (child.children) walk(child);
       }
     };
-    walk(v.root);
+    walk(vault.getRoot());
     return out.sort();
   };
-  return { v, classifier, shown };
+  return { at: path => vault.getAbstractFileByPath(path), classifier, shown };
 }
 
 const PATHS = [
@@ -38,19 +37,19 @@ const PATHS = [
   "Empty/",
 ];
 
-test("everything is Human by default", () => {
-  const { v, classifier } = setup(PATHS);
-  assert.equal(classifier.sectionOf(v.get("Inbox/idea.md")), "human");
-  assert.equal(classifier.sectionOf(v.get("Empty")), "human");
-  assert.equal(classifier.sectionOf(v.root), "human");
+test("everything is Human by default", async t => {
+  const { at, classifier } = await setup(t, PATHS);
+  assert.equal(classifier.sectionOf(at("Inbox/idea.md")), "human");
+  assert.equal(classifier.sectionOf(at("Empty")), "human");
+  assert.equal(classifier.sectionOf(at("/")), "human");
 });
 
-test("rules, folders and properties decide, the nearest level first", () => {
-  const { v, classifier } = setup(PATHS, {
+test("rules, folders and properties decide, the nearest level first", async t => {
+  const { at, classifier } = await setup(t, PATHS, {
     rules: ["AGENTS.md", "/Projects/Orbit/Specs", "/System", "!/System/Templates"],
     properties: { "Projects/Orbit/Specs/notes.md": "human", "Inbox/idea.md": "Agent" },
   });
-  const of = (path) => classifier.sectionOf(v.get(path));
+  const of = (path) => classifier.sectionOf(at(path));
   assert.equal(of("AGENTS.md"), "agent");
   assert.equal(of("Projects/Orbit/AGENTS.md"), "agent");
   assert.equal(of("Projects/Orbit/Plan.md"), "human");
@@ -61,19 +60,19 @@ test("rules, folders and properties decide, the nearest level first", () => {
   assert.equal(of("System/Templates/daily.md"), "human", "a deeper rule wins");
 });
 
-test("a note's property beats a rule that matches the same note", () => {
-  const { v, classifier } = setup(PATHS, { rules: ["AGENTS.md"], properties: { "AGENTS.md": "human" } });
-  assert.equal(classifier.sectionOf(v.get("AGENTS.md")), "human");
-  assert.equal(classifier.inheritedSection(v.get("AGENTS.md")), "agent", "without the property, the rule applies");
+test("a note's property beats a rule that matches the same note", async t => {
+  const { at, classifier } = await setup(t, PATHS, { rules: ["AGENTS.md"], properties: { "AGENTS.md": "human" } });
+  assert.equal(classifier.sectionOf(at("AGENTS.md")), "human");
+  assert.equal(classifier.inheritedSection(at("AGENTS.md")), "agent", "without the property, the rule applies");
 });
 
-test("only notes read the property", () => {
-  const { v, classifier } = setup(["board.canvas"], { properties: { "board.canvas": "agent" } });
-  assert.equal(classifier.sectionOf(v.get("board.canvas")), "human");
+test("only notes read the property", async t => {
+  const { at, classifier } = await setup(t, ["board.canvas"], { properties: { "board.canvas": "agent" } });
+  assert.equal(classifier.sectionOf(at("board.canvas")), "human");
 });
 
-test("each section shows its files and the folders that lead to them", () => {
-  const { shown } = setup(PATHS, { rules: ["AGENTS.md", "/Projects/Orbit/Specs"] });
+test("each section shows its files and the folders that lead to them", async t => {
+  const { shown } = await setup(t, PATHS, { rules: ["AGENTS.md", "/Projects/Orbit/Specs"] });
   assert.deepEqual(shown("agent"), [
     "AGENTS.md",
     "Projects/",
@@ -96,30 +95,30 @@ test("each section shows its files and the folders that lead to them", () => {
   ]);
 });
 
-test("empty folders stay in their own section", () => {
-  const { shown } = setup(["Specs/", "Specs/Drafts/", "Notes/a.md"], { rules: ["/Specs"] });
+test("empty folders stay in their own section", async t => {
+  const { shown } = await setup(t, ["Specs/", "Specs/Drafts/", "Notes/a.md"], { rules: ["/Specs"] });
   assert.deepEqual(shown("agent"), ["Specs/", "Specs/Drafts/"]);
   assert.deepEqual(shown("human"), ["Notes/", "Notes/a.md"]);
 });
 
-test("a folder that holds only files no list shows is not listed", () => {
-  const { shown } = setup(["Logs/run.log"], { rules: ["/Logs"] });
+test("a folder that holds only files no list shows is not listed", async t => {
+  const { shown } = await setup(t, ["Logs/run.log"], { rules: ["/Logs"] });
   assert.deepEqual(shown("agent"), []);
   assert.deepEqual(shown("human"), []);
-  const all = setup(["Logs/run.log"], { rules: ["/Logs"], all: true });
+  const all = await setup(t, ["Logs/run.log"], { rules: ["/Logs"], all: true });
   assert.deepEqual(all.shown("agent"), ["Logs/", "Logs/run.log"]);
 });
 
-test("pending moves win until they are cleared, and caches follow invalidation", () => {
+test("pending moves win until they are cleared, and caches follow invalidation", async t => {
   const properties = {};
-  const { v, classifier } = setup(PATHS, { properties });
-  const note = v.get("Inbox/idea.md");
+  const { at, classifier } = await setup(t, PATHS, { properties });
+  const note = at("Inbox/idea.md");
   assert.equal(classifier.sectionOf(note), "human");
   classifier.pending.set(note, { section: "agent", expect: "agent" });
   assert.equal(classifier.sectionOf(note), "human", "still cached");
   classifier.invalidate();
   assert.equal(classifier.sectionOf(note), "agent");
-  assert.ok(classifier.shows(v.get("Inbox"), "agent"));
+  assert.ok(classifier.shows(at("Inbox"), "agent"));
   classifier.pending.delete(note);
   properties["Inbox/idea.md"] = "agent";
   classifier.invalidate();
@@ -127,14 +126,15 @@ test("pending moves win until they are cleared, and caches follow invalidation",
   assert.equal(classifier.properties.get(note), "agent");
 });
 
-test("reveals go to Human for folders that show there, otherwise Agent", () => {
-  const { v, classifier } = setup(PATHS, { rules: ["/Projects/Orbit/Specs"] });
-  assert.equal(classifier.revealSection(v.get("Projects")), "human");
-  assert.equal(classifier.revealSection(v.get("Projects/Orbit/Specs")), "agent");
-  assert.equal(classifier.revealSection(v.get("Projects/Orbit/Specs/kernel.md")), "agent");
+test("reveals go to Human for folders that show there, otherwise Agent", async t => {
+  const { at, classifier } = await setup(t, PATHS, { rules: ["/Projects/Orbit/Specs"] });
+  assert.equal(classifier.revealSection(at("Projects")), "human");
+  assert.equal(classifier.revealSection(at("Projects/Orbit/Specs")), "agent");
+  assert.equal(classifier.revealSection(at("Projects/Orbit/Specs/kernel.md")), "agent");
 });
 
 test("property values are read without regard to key case and normalised", () => {
+  const { propertyValue, toSection } = loadModules().core("classifier");
   assert.equal(propertyValue({ Workspace: "agent" }, "workspace"), "agent");
   assert.equal(propertyValue({ other: 1 }, "workspace"), undefined);
   assert.equal(propertyValue(undefined, "workspace"), undefined);
@@ -145,8 +145,8 @@ test("property values are read without regard to key case and normalised", () =>
   assert.equal(toSection(42), null);
 });
 
-test("explanations name what decides an item's section", () => {
-  const { v, classifier } = setup(PATHS, {
+test("explanations name what decides an item's section", async t => {
+  const { at, classifier } = await setup(t, PATHS, {
     rules: [
       { text: "AGENTS.md", source: "device", line: 1 },
       { text: "/System", source: "vault", line: 2 },
@@ -155,7 +155,7 @@ test("explanations name what decides an item's section", () => {
     properties: { "Inbox/idea.md": "agent" },
   });
   const explain = (path) => {
-    const reason = classifier.explain(v.get(path));
+    const reason = classifier.explain(at(path));
     return [reason.section, reason.by, reason.folder ?? null, reason.rule ? `${reason.rule.source}:${reason.rule.line}` : null, reason.value ?? null];
   };
   assert.deepEqual(explain("Inbox/idea.md"), ["agent", "property", null, null, "agent"]);
@@ -163,12 +163,12 @@ test("explanations name what decides an item's section", () => {
   assert.deepEqual(explain("System/run.log"), ["agent", "folder", "System", "vault:2", null]);
   assert.deepEqual(explain("System/Templates/daily.md"), ["human", "folder", "System/Templates", "vault:3", null]);
   assert.deepEqual(explain("Projects/Orbit/Plan.md"), ["human", "default", null, null, null]);
-  classifier.pending.set(v.get("Projects/Orbit/Plan.md"), { section: "agent", expect: "agent" });
+  classifier.pending.set(at("Projects/Orbit/Plan.md"), { section: "agent", expect: "agent" });
   classifier.invalidate();
   assert.deepEqual(explain("Projects/Orbit/Plan.md"), ["agent", "pending", null, null, null]);
 });
 
-const { waitingFor, reviewWait, namesReviewers, reviewKey, treeOrder } = loadPlugin(["waitingFor", "reviewWait", "namesReviewers", "reviewKey", "treeOrder"]);
+const { waitingFor, reviewWait, namesReviewers, reviewKey } = loadModules().team("reviews");
 
 test("a review waits for its reviewers while pending or revised and for its authors while changes are requested", () => {
   const row = (state, extra = {}) => ({ state, reviewers: ["bob", "maint"], authors: ["alice"], round: 1, ...extra });
@@ -214,6 +214,7 @@ test("only notes that name reviewers are watched, and only their review fields a
 });
 
 test("a pane's waiting pages are listed in its tree's order", () => {
+  const { treeOrder } = loadModules().core("classifier");
   const paths = ["产品/b.md", "产品/2026-11-01 记录.md", "产品/子/页面.md", "根.md", "产品/2026-11-02 记录.md", "产品/a 10.md", "产品/a 9.md"];
   assert.deepEqual([...paths].sort((a, b) => treeOrder(a, b, true)),
     ["产品/子/页面.md", "产品/2026-11-02 记录.md", "产品/2026-11-01 记录.md", "产品/a 9.md", "产品/a 10.md", "产品/b.md", "根.md"]);

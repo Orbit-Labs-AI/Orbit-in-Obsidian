@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdtemp, mkdir, writeFile, readFile, cp, rm, readdir, realpath, access } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, cp, copyFile, constants, rm, readdir, realpath, access } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +20,8 @@ export const PREFIX = 'orbit-e2e-';
 export const ROOT_MARKER = '.orbit-e2e-root';
 const PORT_ENV = Number(process.env.ORBIT_E2E_PORT_BASE);
 export const PORT_BASE = Number.isInteger(PORT_ENV) && PORT_ENV >= 1024 && PORT_ENV <= 65520 ? PORT_ENV : 9350, PORT_MAX = PORT_BASE + 9;
+export const OBSIDIAN_ASAR = process.env.ORBIT_E2E_OBSIDIAN_ASAR || '';
+export const READY_BUILD = process.env.ORBIT_E2E_BUILD || '';
 export const DEFAULT_DEVICES = [{ name: 'maint', login: MAINTAINER }, { name: 'bob1', login: 'bob' }, { name: 'bob2', login: 'bob' }];
 
 export function gitEnv(home) {
@@ -180,7 +182,8 @@ async function writeTree(base, files) {
 export async function buildPlugins(out, { source = OBSIDIAN_SRC, current = true } = {}) {
   await mkdir(out, { recursive: true });
   const core = path.join(source, 'orbit-collab-core');
-  await run(process.execPath, [path.join(core, 'build.mjs'), '--out', out], { cwd: core, maxBuffer: 16 * 1024 * 1024 });
+  if (READY_BUILD && source === OBSIDIAN_SRC) await cp(READY_BUILD, out, { recursive: true });
+  else await run(process.execPath, [path.join(core, 'build.mjs'), '--out', out], { cwd: core, maxBuffer: 16 * 1024 * 1024 });
   const built = new Set(await readdir(out));
   for (const [id, directory] of Object.entries(PLUGIN_FOLDERS)) {
     if (built.has(id) || !(await present(path.join(source, directory, 'manifest.json')))) continue;
@@ -224,6 +227,14 @@ export async function createEnv({ devices = DEFAULT_DEVICES, syncJsonFile = null
   }
 }
 
+export async function prepareProfile(userdata, { asar = OBSIDIAN_ASAR } = {}) {
+  await mkdir(userdata, { recursive: true });
+  await writeFile(path.join(userdata, 'obsidian.json'), JSON.stringify({ updateDisabled: true }));
+  if (!asar) return;
+  if (!/^obsidian-\d+\.\d+\.\d+\.asar$/.test(path.basename(asar))) throw new Error(`ORBIT_E2E_OBSIDIAN_ASAR must name a file obsidian-<version>.asar: ${asar}`);
+  await copyFile(asar, path.join(userdata, path.basename(asar)), constants.COPYFILE_FICLONE);
+}
+
 async function populateEnv(root, { devices, syncJsonFile, fixture, from, buildRef }) {
   const seedHome = path.join(root, 'seed-home'), remote = path.join(root, 'remote.git'), seed = path.join(root, 'seed');
   await mkdir(seedHome, { recursive: true });
@@ -265,7 +276,7 @@ async function populateEnv(root, { devices, syncJsonFile, fixture, from, buildRe
   const list = [];
   for (const [index, device] of devices.entries()) {
     const dir = path.join(root, 'devices', device.name), home = path.join(dir, 'home'), vault = path.join(dir, `vault-${device.name}`);
-    await mkdir(home, { recursive: true }); await mkdir(path.join(dir, 'userdata'), { recursive: true });
+    await mkdir(home, { recursive: true }); await prepareProfile(path.join(dir, 'userdata'));
     await writeFile(path.join(home, '.gitconfig'), '');
     await git(dir, ['clone', '-q', '--branch', 'collab', remote, vault], home);
     await git(vault, ['config', 'user.name', device.login], home);

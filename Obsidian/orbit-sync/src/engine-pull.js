@@ -18,6 +18,7 @@ const isEntry = e => e === null || (isObj(e) && /^\d{6}$/.test(e.mode) && HASH_R
 const isFile = f => isObj(f) && isEntry(f.was) && isEntry(f.now) && HASH_RE.test(f.before) && (f.seen === undefined || Array.isArray(f.seen)) && (f.landed === undefined || HASH_RE.test(f.landed)) && (f.here == null || HASH_RE.test(f.here));
 const hereOf = files => new Map([...files.values()].filter(f => f.here !== undefined).map(f => [f.path, f.here]));
 const baseOf = f => f.landed || (oidOf(f.now) === oidOf(f.was) && f.seen?.at(-1)) || (SPECIAL.has(f.was?.mode) ? "" : oidOf(f.was));
+const isUnfinished = pull => pull !== null && pull.before !== pull.target;
 const listsOf = files => ({
   added: files.filter(f => !f.was && f.now).map(f => f.path), modified: files.filter(f => f.was && f.now).map(f => f.path), deleted: files.filter(f => !f.now).map(f => f.path),
 });
@@ -76,6 +77,10 @@ class PullPart {
   async hadHere() { return hereOf((await this.loadPull())?.files || new Map()); }
 
   async unknownTo(build) { return build.includes(PULL) ? [] : [...(await this.loadPull())?.files.keys() || []]; }
+
+  async mayHaveLanded() {
+    try { return isUnfinished(await this.loadPull()); } catch { return true; }
+  }
 
   async heldPaths() { return new Set([...await this.loadPending()].flatMap(([p, i]) => [p, i.from])); }
 
@@ -196,7 +201,7 @@ class PullPart {
 
   async finishPull(repo) {
     const pull = await this.loadPull();
-    if (!pull || pull.before === pull.target) return;
+    if (!isUnfinished(pull)) return;
     this.dirty = true;
     if (pull.branch !== repo.branch || (await this.tips(repo)).head !== pull.before || !/ commit /.test((await catCheck(this.git, [pull.target]))[0])) return;
     this.working();
@@ -219,7 +224,7 @@ class PullPart {
       await this.onBranch(repo);
       const { head } = await this.tips(repo), goals = await this.treeEntries(head, [...pull.files.keys()]);
       const files = new Map([...pull.files].map(([p, f]) => [p, aimedAt(f, goals.get(p) || null)]));
-      return { head, files, ...await this.landVersions(repo, { ...pull, before: head, target: head, files }, { cut: pull.before !== pull.target, save: false }) };
+      return { head, files, ...await this.landVersions(repo, { ...pull, before: head, target: head, files }, { cut: isUnfinished(pull), save: false }) };
     });
     await this.settleMine(mine);
     const left = new Map(waits.map(f => [f.path, f])), landed = [...files.values()].filter(f => !left.has(f.path));

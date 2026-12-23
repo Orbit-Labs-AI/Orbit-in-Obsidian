@@ -17,13 +17,13 @@ const swap = (disk, { fresh = NEW, expected = FILES[NOTE], missing = true, repla
   file: disk.at(NOTE), fresh: fresh && disk.at(fresh), claim: disk.at(OLD),
   holds: async taken => (taken === null ? missing : (await disk.fs.promises.readFile(taken, "utf8")) === expected), ...options,
 });
-const onWindows = disk => loader.createSandbox({}, { builtins: disk.builtins(), globals: disk.globals() }).source("orbit-sync/src/replace-file.js").replaceAtOnce;
-const atOnce = (disk, options) => swap(disk, { replace: disk.platform === "win32" ? onWindows(disk) : replaceAtOnce, ...options });
-const refuseLinks = (disk, code = "ENOTSUP") => { disk.faults.fail("link", { code, times: Infinity }); return disk; };
 const volumeOf = name => (name.startsWith("scratch/") ? "scratch" : "vault");
 const onTwoDisks = disk => disk.faults.before(["link", "rename"], { times: Infinity }, ({ path, to }) => {
   if (volumeOf(path) !== volumeOf(to)) throw Object.assign(new Error("EXDEV: cross-device link not permitted"), { code: "EXDEV" });
 });
+const onWindows = disk => loader.createSandbox({}, { builtins: disk.builtins(), globals: disk.globals() }).source("orbit-sync/src/replace-file.js").replaceAtOnce;
+const atOnce = (disk, options) => swap(disk, { replace: disk.platform === "win32" ? onWindows(disk) : replaceAtOnce, ...options });
+const refuseLinks = (disk, code = "ENOTSUP") => { disk.faults.fail("link", { code, times: Infinity }); return disk; };
 const everywhere = disk => disk.paths().map(name => disk.text(name));
 
 async function atEveryStep(files, run) {
@@ -346,6 +346,16 @@ describe("a file that is replaced at once, so that its name is never empty", () 
   });
 });
 
+describe("a file that is put in an empty place", () => {
+  it("creates the folders it needs and refuses a place that is taken", async () => {
+    const disk = createMemoryDisk({ "from.md": "one\n", "again.md": "two\n" });
+    await place(disk.fs.promises, disk.at("from.md"), disk.at("deep/er/a.md"));
+    assert.deepEqual(disk.tree(), { "again.md": "two\n", "deep/er/a.md": "one\n" });
+    await assert.rejects(place(disk.fs.promises, disk.at("again.md"), disk.at("deep/er/a.md")), { code: "EEXIST" });
+    assert.deepEqual(disk.tree(), { "again.md": "two\n", "deep/er/a.md": "one\n" });
+  });
+});
+
 describe("the folders that a deleted file leaves empty", () => {
   it("go, up to the first one that is a link: on Windows that would remove the junction with everything it shows", async () => {
     const disk = createMemoryDisk({ "team/one/two/": "", "elsewhere/deep/": "", "elsewhere/keep.md": "keep\n" });
@@ -355,15 +365,5 @@ describe("the folders that a deleted file leaves empty", () => {
     assert.deepEqual([disk.exists("elsewhere/deep"), disk.text("team/junction/keep.md")], [false, "keep\n"]);
     await removeEmptyFolders(disk.fs.promises, disk.at(""), "team/one/two/a.md");
     assert.deepEqual([disk.exists("team/one"), disk.exists("team/junction")], [false, true]);
-  });
-});
-
-describe("a file that is put in an empty place", () => {
-  it("creates the folders it needs and refuses a place that is taken", async () => {
-    const disk = createMemoryDisk({ "from.md": "one\n", "again.md": "two\n" });
-    await place(disk.fs.promises, disk.at("from.md"), disk.at("deep/er/a.md"));
-    assert.deepEqual(disk.tree(), { "again.md": "two\n", "deep/er/a.md": "one\n" });
-    await assert.rejects(place(disk.fs.promises, disk.at("again.md"), disk.at("deep/er/a.md")), { code: "EEXIST" });
-    assert.deepEqual(disk.tree(), { "again.md": "two\n", "deep/er/a.md": "one\n" });
   });
 });

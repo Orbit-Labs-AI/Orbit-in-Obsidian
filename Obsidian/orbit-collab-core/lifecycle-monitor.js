@@ -8,6 +8,7 @@ const { teamFileReader } = require("./team-file");
 const { newId } = require("../orbit-core/runtime/ids");
 const { S, DAY, live, validAction, createAction, actionLine, actionFile, chk, pick } = require("./lifecycle-records");
 const { t } = require("../orbit-core/runtime/i18n");
+const { isIndexCompleteSoon } = require("../orbit-core/runtime/metadata-index");
 const { isAbsent } = require("../orbit-core/storage/absent");
 const { shapeOf } = require("./lifecycle-steps");
 const { info, warn } = require("./lifecycle-diagnostics");
@@ -143,7 +144,8 @@ class LifecycleMonitor {
     try { return await this.running; } finally { this.running = null; this.arm(); }
   }
   async run(reason, { trace }) {
-    const t0 = Date.now(), errs = [], dirty = [...this.dirtyNotes];
+    const t0 = Date.now(), errs = [], problems = [], dirty = [...this.dirtyNotes];
+    const failed = (what, e) => { errs.push(what + ": " + err(e)); if (e?.code !== "NOT_READY") problems.push(errs.at(-1)); };
     this.dirtyNotes.clear();
     await this.presence().catch(error => warn(this.plugin, "presence-failed", error));
     const el = this.election();
@@ -155,12 +157,12 @@ class LifecycleMonitor {
       if (reg.some(e => e.state === "unreadable" || (e.state === "pending" && e.reason !== "not-acting"))) dirty.forEach(p => this.dirtyNotes.add(p));
       s.unparsed.forEach(p => this.dirtyNotes.add(p));
       if (s.unparsed.length) this.request("more", 15000);
-    } catch (e) { dirty.forEach(p => this.dirtyNotes.add(p)); errs.push("registries: " + err(e)); }
-    if (trace || !this.lastTr) try { this.trF = (await this.service.scan()).findings; this.lastTr = Date.now(); } catch (e) { errs.push("scan: " + err(e)); }
+    } catch (e) { dirty.forEach(p => this.dirtyNotes.add(p)); failed("registries", e); }
+    if (trace || !this.lastTr) try { this.trF = (await this.service.scan()).findings; this.lastTr = Date.now(); } catch (e) { failed("scan", e); }
     try {
       dec = await this.declarations();
       exp = expiredBatches(this.ops(), { retentionDays: dec.retentionDays, exists: p => this.service.exists(p), reverted: this.service.facts().reverted });
-    } catch (e) { errs.push("archive: " + err(e)); }
+    } catch (e) { failed("archive", e); }
     const findings = [
       ...asUnused(this.trF, resolveTop(rootNames(this.app), "attachments"), A(dec?.registries)),
       ...(A(dec?.errors).length ? [{ type: "registry-unreadable", path: dec.path, reason: dec.errors.join(", ").slice(0, 200), written: "person" }] : []),
@@ -177,9 +179,9 @@ class LifecycleMonitor {
     });
     this.healthValue = h;
     info(this.plugin, "health", { state: h.state, findings: h.total, person: h.needPerson, took: h.took, acting: h.acting, registries: reg.length, errors: errs.length });
-    try { this.plugin.setIssue?.("lifecycle-monitor", errs.length ? new Error(errs.join("; ")) : null); } catch {}
-    const wait = el.acting && reg.some(e => e.state === "pending" && e.reason !== "not-acting");
-    this.waitS = wait;
+    try { this.plugin.setIssue?.("lifecycle-monitor", problems.length ? new Error(problems.join("; ")) : null); } catch {}
+    this.waitS = el.acting && reg.some(e => e.state === "pending" && e.reason !== "not-acting");
+    const wait = this.waitS || errs.length > problems.length;
     if (!wait) { clearTimeout(this.retryTimer); this.retryTimer = null; this.rSt = 0; }
     else if (!this.disposed && !this.retryTimer) {
       this.retryTimer = setTimeout(() => { this.retryTimer = null; this.request("retry", 0); }, Math.min(this.retryMs * 2 ** this.rSt++, 12e4));
@@ -283,7 +285,6 @@ class LifecycleMonitor {
     const dec = await this.declarations(), report = [], unp = new Set(), sv = this.service, ad = this.app.vault.adapter;
     const isRead = !dec.registries.length || await this.plugin.moves?.current?.() !== false;
     const cntO = { exists: p => sv.exists(p), configDir: this.app.vault.configDir || ".obsidian" };
-    const resL = this.app.metadataCache?.resolvedLinks || {};
     for (const sp of dec.registries) {
       const e = { id: sp.id, path: sp.path, rows: 0, state: "current", changes: 0, removed: 0, findings: [] };
       report.push(e);
@@ -324,12 +325,13 @@ class LifecycleMonitor {
             for (const n of A(r.related_notes)) if (typeof n === "string" && absent(n)) { const t2 = fwd(n); if (t2) cands.push(t2); }
           }
           e.rows = rows.length;
-          if (await this.awaitingIndex([...missing])) {
+          if ((cands.length && !await isIndexCompleteSoon(this.app)) || await this.awaitingIndex([...missing])) {
             e.state = "pending";
             e.reason = "index";
             e.findings = [{ type: "registry-pending", registry: sp.id, count: missing.size, written: "derived" }];
             break;
           }
+          const resL = this.app.metadataCache?.resolvedLinks || {};
           if (mvS.size) for (const [fr, ts] of Object.entries(resL)) if (Object.keys(ts || {}).some(k => mvS.has(norm(k)))) cands.push(fr);
           const parsed = new Map(), q = [], seen = new Set();
           for (const raw of new Set(cands.map(p => sv.follow(p)))) {

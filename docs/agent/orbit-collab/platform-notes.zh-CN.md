@@ -41,6 +41,7 @@ updated: 2026-12-23
 1. `fileManager.renameFile()` 先记下整个知识库的每个链接及其在正文中的位置，位置取自元数据缓存；然后改名；再把每个链接写到记下的位置，不看那里现在是什么，遇到第一个写不了的页面就停下（在 1.15.1 里读到）。期间被拉取或其他程序改过的页面，正文会被链接覆盖：2026-12-08，一次发生在拉取期间的改名损坏了 12 个页面（见过）。
 2. 因此，Orbit Identity 从加载到卸载期间替换 `metadataCache.updateInternalLinks`（`orbit-collab-core/link-guard.js`）。只有记下的正文还在原处，它才写入链接，并在写入的同一次 `vault.process` 里检查；笔记正文、笔记属性和白板卡片都这样处理。跳过的页面如果还链接到旧位置，会有通知点名。写不了的页面不会拦住其他页面；改名随后以 `LINKS_NOT_UPDATED` 失败，`error.paths` 列出这些页面，但文件已经到了新位置。计算位置时不算字节顺序标记。
 3. Obsidian 修改标题的对话框不受这层保护：它用 `vault.process` 改写自己页面里的链接。
+4. 元数据缓存每次处理完排队的链接，就会发出 `resolved`。Obsidian 第一次读取知识库时，两个文件之间也会这样，所以这个事件不能说明所有链接都已知道。能说明的是 `metadataCache.isCacheClean()`；`onCleanCache(work)` 会在那时执行传入的工作（在 1.15.1 和 1.16.2 里读到）。两者都是内部实现，只有 `orbit-core/runtime/metadata-index.js` 使用它们；缺少其中一个时，按索引还没建完处理。每次有文件改动后，索引也会有片刻不完整，所以马上需要答案的地方用 `isIndexCompleteSoon(app)`，它最多等 3 秒。
 
 ### 打开的笔记
 

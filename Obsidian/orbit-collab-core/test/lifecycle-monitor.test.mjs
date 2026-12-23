@@ -6,6 +6,7 @@ const require = createRequire(import.meta.url);
 const R = require("../lifecycle-service.js");
 const { LifecycleMonitor, electDevice, buildRank, compareRank, digestOf, lastStamp, AWAY_MS } = R;
 const { place } = require("../store-layout.js");
+const { teamFileUnavailable } = require("../team-file.js");
 
 const NOTICE_KEY = /^[A-Za-z0-9._:-]{1,128}$/;
 const DECLARATION = JSON.stringify({ version: 1, registries: [{ id: "attachments", path: "Attachments/清单.json", format: "teamhub-attachments" }] });
@@ -44,7 +45,7 @@ function setup({ actor = "maint", device = "dev-a", admins = ["maint"], devices 
   const posted = [], local = new Map(), issues = [];
   const app = {
     vault: { adapter, configDir: ".obsidian", getRoot: () => ({ children: children("") }), cachedRead: async file => store.get(file.path) },
-    metadataCache: { resolvedLinks: {} },
+    metadataCache: { resolvedLinks: {}, isCacheClean: () => true },
     workspace: { on: () => ({}), offref: () => {}, trigger: () => {} },
     loadLocalStorage: key => local.get(key) ?? null, saveLocalStorage: (key, value) => local.set(key, value),
     plugins: { plugins: { "orbit-notify": { api: { postNotice: async notice => { posted.push({ ...notice, from: "member" }); return { notice: { id: "n" + posted.length } }; },
@@ -235,6 +236,32 @@ it("a maintainer device not seen for 48 hours is skipped, so a retired device ne
     assert.equal(store.get("Attachments/清单.json"), before);
     monitor.app.plugins.plugins["orbit-sync"] = { api: { readTeamFile: async () => DECLARATION, status: () => ({ behind: 0, conflicts: 0, waitingMerge: [] }) } };
     assert.deepEqual((await monitor.pass("test")).registries.map(entry => entry.state), ["updated"]);
+    monitor.dispose();
+  });
+
+  for (const [what, api] of [["still runs its older build during an update", {}], ["cannot verify the team's files yet", { readTeamFile: async () => { throw teamFileUnavailable(); } }]]) {
+    it("while Orbit Sync " + what + ", the check asks nobody to look and goes on by itself", async () => {
+      for (const [actor, registry] of [["maint", "updated"], ["bob", "pending"]]) {
+        const { monitor, issues } = setup({ actor }), { plugins } = monitor.app, status = () => ({ behind: 0, conflicts: 0 });
+        monitor.retryMs = 5;
+        plugins.enabledPlugins = new Set(["orbit-sync"]);
+        plugins.plugins["orbit-sync"] = { api: { status, ...api } };
+        assert.equal((await monitor.pass("start", { trace: true })).state, "failed");
+        assert.deepEqual(issues, [["lifecycle-monitor", null]]);
+        plugins.plugins["orbit-sync"] = { api: { status, readTeamFile: async () => DECLARATION } };
+        for (let waited = 0; monitor.healthValue.errors.length && waited < 3000; waited += 10) await new Promise(resolve => setTimeout(resolve, 10));
+        assert.deepEqual([monitor.healthValue.errors, monitor.healthValue.registries.map(entry => entry.state)], [[], [registry]]);
+        monitor.dispose();
+      }
+    });
+  }
+
+  it("a check that cannot be made for another reason asks a person to look, and names only that reason", async () => {
+    const { monitor, issues } = setup();
+    monitor.app.plugins.enabledPlugins = new Set(["orbit-sync"]);
+    monitor.service.scan = async () => { throw new Error("The disk does not answer."); };
+    await monitor.pass("start", { trace: true });
+    assert.deepEqual(issues, [["lifecycle-monitor", "scan: The disk does not answer."]]);
     monitor.dispose();
   });
 

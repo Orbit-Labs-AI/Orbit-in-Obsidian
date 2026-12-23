@@ -2,14 +2,14 @@
 const { archivedPath, safePath } = require("../../orbit-core/collab/markdown");
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { FEED, RECENT } = require("../../orbit-collab-core/notifications");
-const { rowId, partsOf, combined, MAX_PARTS } = require("../../orbit-core/collab/activity-parts");
+const { rowId, namesOfPage, partsOf, combined, MAX_PARTS } = require("../../orbit-core/collab/activity-parts");
 const { DAY, headSigOf } = require("./common");
 const { FeedRetries, backoff } = require("./feed-retries");
 
 const QUIET_FAILURES = 2, NAMED_FAILURES = 20;
 const LIMITS = { maxPaths: 2000, bulkFiles: 20, budget: 30000 }, UNLIMITED = { maxPaths: Number.MAX_SAFE_INTEGER, bulkFiles: 20 };
-const FATAL = ["ENOENT", "EACCES", "ORBIT_GIT_DISPOSED"], FEED_BUSY_RETRY_MS = 2000;
-const IDENTITY_BUSY = "ORBIT_NOTIFY_IDENTITY_BUSY", IDENTITY_CHANGED = "ORBIT_NOTIFY_IDENTITY_CHANGED";
+const FATAL = ["ENOENT", "EACCES", "ORBIT_GIT_DISPOSED"], FEED_BUSY_RETRY_MS = 2000, NAMES_WAIT_MS = 600000, NAMES_RETRY_MS = 10000;
+const IDENTITY_BUSY = "ORBIT_NOTIFY_IDENTITY_BUSY", IDENTITY_CHANGED = "ORBIT_NOTIFY_IDENTITY_CHANGED", NAMES_UNREAD = "ORBIT_NOTIFY_NAMES_UNREAD";
 const idle = actor => ({ state: "idle", reason: "", actor, at: 0, failures: 0, since: 0, freshUntil: 0, catchingUp: false });
 
 function walk(graph, start, target = null) {
@@ -31,12 +31,12 @@ class ActivityFeed {
   constructor(opts) {
     Object.assign(this, {
       sameIdentity: () => false, dropGit: () => {}, clock: Date.now, onStart: () => {},
-      maintainers: async () => [], headSignature: headSigOf, ...opts,
+      maintainers: async () => [], headSignature: headSigOf, placeOf: row => row.path, ...opts,
       status: idle(""), retryAt: 0, running: null, disposed: false, checked: "",
     });
     this.memory = this.fresh("");
   }
-  fresh(actor) { return { actor, arrived: new Map(), done: new Set(), early: false, eventsTo: "", backfill: null, window: null, held: new Set(), retries: new FeedRetries(() => this.clock()) }; }
+  fresh(actor) { return { actor, arrived: new Map(), done: new Set(), early: false, eventsTo: "", backfill: null, window: null, unnamed: 0, held: new Set(), retries: new FeedRetries(() => this.clock()) }; }
   held(actor, path) { return this.memory.actor === actor && this.memory.held.has(path); }
   hasHeld(actor) { return this.memory.actor === actor && (this.memory.early || this.memory.held.size > 0); }
   awaits(actor, { path = "", commentId = "" } = {}) {
@@ -127,6 +127,11 @@ class ActivityFeed {
     }
     return result;
   }
+  async namesRead({ moves }, mem) {
+    const isRead = typeof moves?.names !== "function" || await Promise.resolve(moves.current()).catch(() => false);
+    mem.unnamed = isRead ? 0 : mem.unnamed || this.clock();
+    if (!isRead && this.clock() - mem.unnamed < NAMES_WAIT_MS) throw Object.assign(new Error("Identity is still reading which page had which name; the cursor was kept."), { code: NAMES_UNREAD });
+  }
   async windowOf(git, base, head) {
     const last = this.memory.window;
     if (last?.base === base && last.head === head) return last;
@@ -153,6 +158,7 @@ class ActivityFeed {
     const { commits, graph } = mem.window, index = new Map(commits.map((c, i) => [c.sha, i])), now = this.clock();
     for (const c of commits) if (!mem.arrived.has(c.sha)) mem.arrived.set(c.sha, now);
     if (mem.arrived.size > 50000) for (const sha of [...mem.arrived.keys()].slice(0, mem.arrived.size - 50000)) mem.arrived.delete(sha);
+    await this.namesRead(api, mem);
     const relMap = new Map(), rel = p => (relMap.has(p) ? relMap.get(p) : relMap.set(p, this.relevant(p, api)).get(p));
     const recent = this.delivery.state.actors[actor]?.recent || [], legacy = quiet && this.legacyBefore?.(actor);
     const historical = row => legacy && row.at <= legacy;
@@ -185,7 +191,8 @@ class ActivityFeed {
     const maintainers = await this.maintainers().catch(() => []);
     const analyze = (from, to, extra) => analyzeBatch({
       git, actor, members: api.getMembers(), base: from, head: to, allowed: p => this.allowed(p, api),
-      parseYaml: this.parseYaml, journal, locate: id => api.comments?.location?.(id) ?? null, maintainers, ...extra,
+      parseYaml: this.parseYaml, journal, locate: id => api.comments?.location?.(id) ?? null, maintainers,
+      takenAt: (p, commit) => namesOfPage(api.moves, p, { commit, since: started })[0].took, ...extra,
     });
     const analyzePages = async (from, to, scope) => {
       const last = commits[index.get(to)];
@@ -315,7 +322,8 @@ class ActivityFeed {
       const after = boundary && boundary !== unit.last ? boundary : "";
       const key = after ? `${unit.key}:${after}` : unit.key;
       const own = unit.paths.map(p => editId(p, key));
-      const ep = this.episode(actor, unit, pending, read, own);
+      const isSamePage = row => this.placeOf(row, api) === this.placeOf({ path: unit.path, at: unit.at, head: unit.last }, api);
+      const ep = this.episode(actor, unit, pending, read, own, isSamePage);
       const since = ep?.change.base || after || unit.base;
       const allPaths = ep ? [...new Set([...unit.paths, ep.path, ep.change.path])] : unit.paths;
       const extraNotices = [];
@@ -388,13 +396,13 @@ class ActivityFeed {
     const first = c => list.map(p => blobs.get(`${c}:${p}`)).find(b => typeof b?.text === "string")?.text;
     return sameText(first(base), first(head));
   }
-  episode(actor, unit, pending, isRead, own) {
+  episode(actor, unit, pending, isRead, own, isSamePage) {
     if (!unit.sender || unit.sender.startsWith("email:")) return null;
     const listed = new Set(pending.map(r => r.id)), names = new Set(unit.paths);
     const inbox = [...pending, ...(this.delivery.state.actors[actor]?.inbox || []).filter(r => !listed.has(r.id))];
     const first = unit.firstAt || unit.at;
     return inbox.filter(r => r.kind === "edit" && r.sender === unit.sender && (names.has(r.path) || names.has(r.change?.path)) && r.change?.base
-      && partsOf(r).length < MAX_PARTS && !own.includes(r.id) && r.at <= unit.at && first - r.at < DAY && !isRead(r)).sort((a, b) => b.at - a.at)[0] || null;
+      && partsOf(r).length < MAX_PARTS && !own.includes(r.id) && r.at <= unit.at && first - r.at < DAY && !isRead(r) && isSamePage(r)).sort((a, b) => b.at - a.at)[0] || null;
   }
   settle({ base, head, graph }, open) {
     if (!open.length) return head;
@@ -481,6 +489,7 @@ class ActivityFeed {
   }
   async fail(actor, api, error) {
     if (error?.code === IDENTITY_BUSY) { this.retryAt = this.clock() + FEED_BUSY_RETRY_MS; return; }
+    if (error?.code === NAMES_UNREAD) { this.retryAt = this.clock() + NAMES_RETRY_MS; return; }
     this.checked = "";
     if (error?.code === "ENOENT") this.dropGit();
     const now = this.clock(), failures = this.status.failures + 1, since = this.status.since || now;

@@ -1,5 +1,6 @@
 "use strict";
-const { quote, plainTitle, rowId } = require("../../orbit-core/collab/notifications");
+const { quote, plainTitle } = require("../../orbit-core/collab/notifications");
+const { mentionIds, namesOfPage, whenNamed } = require("../../orbit-core/collab/activity-parts");
 const { inStore, recordFile } = require("../../orbit-core/collab/store-layout");
 const { t } = require("../../orbit-core/runtime/i18n");
 const {
@@ -61,7 +62,7 @@ class ItemFacts {
   }
   target(row, api) {
     const page = (p, line = 0) => ({
-      kind: "page", path: p, line, title: p ? basename(p) : "",
+      kind: "page", path: p, line, title: basename(p || row.origin),
       unavailable: !p || !this.allowed(p, api) || !fileOf(this.app, p), state: this.documentStateOf(p),
     });
     const item = (k, id) => {
@@ -297,7 +298,7 @@ class ItemFacts {
     if (!row.base || !origin) return Promise.resolve(null);
     const spec = `${row.base}:${origin}`, { bases } = this;
     if (!bases.has(spec)) {
-      const hist = safely(() => this.provider()?.moves?.history?.(origin));
+      const hist = safely(() => this.provider()?.moves?.history?.(row.path));
       const specs = (isArr(hist) ? [...new Set([origin, ...hist.map(m => m.from).reverse()])].slice(0, 8) : [origin]).map(n => `${row.base}:${n}`);
       bases.set(spec, this.readBlobs(specs).then(blobs => {
         for (const s of specs) { const b = blobs.get(s); if (typeof b?.text === "string") return b.text; }
@@ -324,9 +325,10 @@ class ItemFacts {
     const hasMention = s => hasMentionFor(s, actor, members);
     const hist = safely(() => api?.moves?.history?.(row.path));
     const paths = [...new Set([row.origin, row.path, ...(isArr(hist) ? hist.map(m => m?.from).reverse() : [])].filter(Boolean))];
+    const taken = new Map(namesOfPage(api?.moves, row.origin || row.path, whenNamed(row)).map(({ path, took }) => [path, took]));
     const match = i => {
       const key = actMod().mentionText(lines[i]);
-      return paths.some(p => [0, 1, 2, 3, 4].some(k => rowId(actor, "mention", p, key, k) === row.id || (row.round && rowId(actor, "mention", p, key, k, row.round) === row.id)));
+      return paths.some(p => [...new Set([0, row.round || 0])].some(round => mentionIds(actor, p, key, { took: taken.get(p), round }).includes(row.id)));
     };
     const hinted = row.line - 1;
     if (hinted >= 0 && hinted < lines.length && hasMention(lines[hinted]) && match(hinted)) return hinted;

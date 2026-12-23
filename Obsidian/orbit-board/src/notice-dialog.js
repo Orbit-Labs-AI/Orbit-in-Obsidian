@@ -76,7 +76,7 @@ function renderNoticeAddressing(form, { actor = "", members = [], agents = [], o
 
 class NoticeModal extends BoardModal {
   constructor(plugin, api) { super(plugin); this.api = api; }
-  onOpen() {
+  draw() {
     this.mount("New notice", "narrow");
     element(this.hero, "p", "orbit-board-dialog-lead", "A notice reaches every member you choose in Orbit Notify, with a system banner, and stays on the message board for 30 days.");
     const snap = this.plugin.snapshot(), model = noticeModel(), form = element(this.contentEl, "form", "orbit-board-dialog-form");

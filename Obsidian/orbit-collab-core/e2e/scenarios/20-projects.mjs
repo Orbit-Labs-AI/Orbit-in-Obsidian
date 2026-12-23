@@ -36,6 +36,8 @@ const reviewTone = (host, number) => host.eval(number => {
   return row ? row.querySelector('.orbit-projects-review .orbit-ui-chip')?.dataset.tone || '' : null;
 }, number);
 
+const drawn = card => card && Object.fromEntries(Object.entries(card).filter(([name]) => !['fetchedAt', 'stale'].includes(name)));
+
 export default {
   name: 'projects', fixture: 'teamhub', devices: ['maint', 'bob1'], timeout: 600000,
   title: 'Bind a repository, review a pull request and publish a page only when the member may edit it',
@@ -151,9 +153,9 @@ export default {
       }, CARDS);
       const fetched = mock.requests.slice(cardsFrom).filter(request => CARD_PATHS.includes(request.path));
       ctx.check('a repository address answers kind repo with what Cards draws (name, description, stars, language)',
-        same(first.repo, { repo: 'acme/widgets', kind: 'repo', title: 'acme/widgets', text: 'A synthetic repository for tests', stars: 7, language: 'JavaScript' }), first.repo);
+        same(drawn(first.repo), { repo: 'acme/widgets', kind: 'repo', title: 'acme/widgets', text: 'A synthetic repository for tests', stars: 7, language: 'JavaScript' }), first.repo);
       ctx.check('a commit address answers kind commit with what Cards draws (SHA, first message line, author, date)',
-        same(first.commit, { repo: 'acme/widgets', kind: 'commit', sha: SAMPLE_COMMIT, title: 'Fix the widget loader when the cache is cold', author: 'maint', updated: mock.state.commits[SAMPLE_COMMIT].date }), first.commit);
+        same(drawn(first.commit), { repo: 'acme/widgets', kind: 'commit', sha: SAMPLE_COMMIT, title: 'Fix the widget loader when the cache is cold', author: 'maint', updated: mock.state.commits[SAMPLE_COMMIT].date }), first.commit);
       ctx.check('a pull request\'s sub-page (/pull/3/files) answers the pull request', first.files?.kind === 'pull' && first.files.number === 3 && first.files.repo === 'acme/widgets'
         && first.files.title === 'Add the protocol page' && first.files.state === 'open', first.files);
       ctx.check('each card address cost one GET with the token', CARD_PATHS.every(path => fetched.filter(request => request.method === 'GET' && request.path === path).length === 1)

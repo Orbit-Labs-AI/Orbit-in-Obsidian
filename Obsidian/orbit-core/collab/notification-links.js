@@ -30,12 +30,21 @@ function followMoves(app, path, lifecycle) {
   return { current, status, live: exists(app, current) };
 }
 
-function deletedDocument(app, path, lifecycle = documentLifecycle(app)) {
+function deletedDocument(app, path, lifecycle = documentLifecycle(app), written = null) {
   if (!lifecycle || typeof path !== "string" || !path) return null;
   try {
+    const page = written && lifecycle.status(path, written);
+    if (page) return page.state === "deleted" ? normMeta(page, page.path) : null;
     const { current, status, live } = followMoves(app, path, lifecycle);
     return !live && status?.state === "deleted" ? normMeta(status, current) : null;
   } catch { return null; }
+}
+
+function awaitedPage(app, path, lifecycle = documentLifecycle(app)) {
+  try {
+    const { status, live } = followMoves(app, path, lifecycle);
+    return !live && status?.awaited === true;
+  } catch { return false; }
 }
 
 function standingPage(app, path, lifecycle = documentLifecycle(app)) {
@@ -109,12 +118,6 @@ function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
 const decisionDiscussionHidden = (app, record, lifecycle) => Boolean(record && !record.archived && boundDecision(app, record, lifecycle));
 const decisionFrozen = (app, record) => Boolean(record?.archived || decisionDiscussionHidden(app, record));
 
-function assertDecisionDiscussion(app, record) {
-  if (!decisionFrozen(app, record)) return;
-  const message = record.archived ? require("./core-constants").ARCHIVED : "The page with this decision was deleted. Your changes were not sent; restore the page first.";
-  throw Object.assign(new Error(message), { code: "archived" });
-}
-
 function documentArchived(record, bound) {
   if (!record || !bound || record.archived) return record;
   return { ...record, archived: { actor: bound.by || "", at: bound.at ? new Date(bound.at).toISOString() : "", derived: "document-deleted", path: bound.path } };
@@ -139,4 +142,4 @@ function deletedThread(app, id, lifecycle = documentLifecycle(app)) {
   return typeof location?.path === "string" && location.path ? deletedDocument(app, location.path, lifecycle) : null;
 }
 
-module.exports = { documentLifecycle, deletedDocument, standingPage, documentEvents, reviewPagePath, reviewPage, boundDecision, decisionDiscussionHidden, decisionFrozen, assertDecisionDiscussion, documentArchived, deletedThread };
+module.exports = { documentLifecycle, deletedDocument, awaitedPage, standingPage, documentEvents, reviewPagePath, reviewPage, boundDecision, decisionDiscussionHidden, decisionFrozen, documentArchived, deletedThread };

@@ -79,7 +79,7 @@ test("Undo preserves rules that arrived from a pull between the first and last r
   const { d } = await folders(t, { settings: { rules: ["/Work/Specs"] } });
   const incoming = "/Work/Specs\n/Lab\n/Tools\n";
   const fm = d.app.fileManager;
-  const rename = fm.renameFile;
+  const rename = fm.renameFile.bind(fm);
   fm.renameFile = async (file, to) => {
     await rename(file, to);
     if (to !== "Other/Specs") return;

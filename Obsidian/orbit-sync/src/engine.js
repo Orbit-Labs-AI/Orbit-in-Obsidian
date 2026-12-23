@@ -10,7 +10,7 @@ const {
 } = require("./git");
 const { isProtected, topOf, keptFolder, KEPT_DIR } = require("./protection");
 const { isGitattributes } = require("./config-policy");
-const { doubtful, lostFiles, removalOf } = require("./deletions");
+const { doubtful, lostFiles } = require("./deletions");
 const { mergeFile, conflictsIn, copyPath, isCopyOf, extension } = require("./merge");
 const { movesToMerge } = require("./known-moves");
 const { HalfMoves, HALF_MOVES } = require("./half-moves");
@@ -1338,8 +1338,8 @@ class SyncEngine {
     stage = stage.filter(p => !unread.has(p) && !this.emptied.has(p));
     const told = new Map([...this.renames.pages(), ...entries.filter(e => e.from && e.x === "R").map(e => [e.path, e.from])]);
     const waiting = taken => [...skipped.map(i => i.path), ...candidates.keys()].filter(p => !tracked.has(p) && !taken.get(p) && !p.endsWith("/"));
-    const halves = (gone, taken) => this.halfMoves.find(this, { gone, told, waiting: waiting(taken), sent: new Map([...taken].filter(([p, entry]) => entry && !tracked.has(p)).map(([p, entry]) => [p, entry.sha])) });
-    stage = await this.holdDeletions(stage, candidates, tracked, index, halves);
+    const movesOf = (gone, taken) => ({ gone, told, waiting: waiting(taken), sent: new Map([...taken].filter(([p, entry]) => entry && !tracked.has(p)).map(([p, entry]) => [p, entry.sha])) });
+    stage = await this.holdDeletions(stage, candidates, tracked, index, movesOf);
     stage = await this.accessStep(stage, candidates, tracked, entries, index);
     let deferred = new Set();
     if (stage.length && stage.every(p => storeStateWaitMs(p) > 0) && !revert.length && !flush) {
@@ -1351,7 +1351,7 @@ class SyncEngine {
     if (stage.length) this.clearLazy();
     const now = await index.take(stage), barred = [...index.left].filter(([, reason]) => reason).map(([path, reason]) => ({ path, reason }));
     if (barred.length) { skipped.push(...barred); this.setSkipped(skipped); }
-    const half = await halves(stage.filter(p => now.get(p) === null), now);
+    const half = await this.halfMoves.find(this, movesOf(stage.filter(p => now.get(p) === null), now));
     await this.halfMoves.end(this, waiting(now));
     if (half.size) {
       stage = stage.filter(p => !half.has(p));
@@ -1447,14 +1447,15 @@ class SyncEngine {
       return stage.filter(p => !skip.has(p));
     }
   }
-  async holdDeletions(stage, candidates, tracked, index, halves) {
+  async holdDeletions(stage, candidates, tracked, index, movesOf) {
     const gone = stage.filter(p => tracked.has(p) && deletedOf(candidates.get(p))), doubted = doubtful(gone);
     if (!doubted.length) this.deleteCheck = null;
     else {
       const now = await index.take(stage.filter(p => !deletedOf(candidates.get(p)) && !this.waitsForNote(p))), written = new Map([...now].flatMap(([p, e]) => (e ? [[p, e.sha]] : [])));
-      const half = await halves(gone, now), deleted = gone.filter(p => !half.has(p));
-      const key = JSON.stringify([this.lastTips.head, deleted, [...written], this.hooks.removals?.noted(doubted)]);
-      if (this.deleteCheck?.key !== key) this.deleteCheck = { key, lost: await lostFiles(this, { deleted, written, tracked }) };
+      const seen = movesOf(gone, now), half = await this.halfMoves.pair(this, seen), deleted = gone.filter(p => inStore(p) || !half.has(p));
+      const moves = new Map([...seen.sent.keys()].filter(p => seen.told.has(p)).map(p => [seen.told.get(p), p]));
+      const key = JSON.stringify([this.lastTips.head, deleted, [...half], [...moves], [...written], this.hooks.removals?.noted(doubted)]);
+      if (this.deleteCheck?.key !== key) this.deleteCheck = { key, lost: await lostFiles(this, { deleted, half, moves, written, tracked }) };
     }
     const lost = this.deleteCheck?.lost || [], waiting = doubtful(lost.filter(p => !this.deleteGrant.has(p)));
     if (!waiting.length) {
@@ -1596,7 +1597,7 @@ class SyncEngine {
       if (own.length) held ||= { paths: [], base: new Map(), from: new Map(), added: [], orphans: [] };
       for (const f of own) { held.paths.push(f.path); held.base.set(f.path, f.base); }
     } catch (err) {
-      if (announced) this.announce("pulled", { ...announced, after: before, added: [], modified: [], deleted: [], changed: [], failed: true, at: this.clock.now() });
+      if (announced) this.announce("pulled", { ...announced, after: before, added: [], modified: [], deleted: [], changed: [], failed: true, unfinished: await this.mayHaveLanded(), at: this.clock.now() });
       if (err?.code === "TIMEOUT") this._log("warn", "sync.merge-timeout", { before, target });
       await this.unstageHeld(held);
       throw err;

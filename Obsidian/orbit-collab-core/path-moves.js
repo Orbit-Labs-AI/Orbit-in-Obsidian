@@ -1,7 +1,7 @@
 "use strict";
 
-const { GitHistory, gitBinary, watchHead } = require("./git-history");
-const { hiddenPath } = require("./markdown");
+const gitHistory = require("./git-history"), { GitHistory, gitBinary, watchHead } = gitHistory;
+const { archivedPath, hiddenPath } = require("./markdown");
 const { changeBus } = require("../orbit-core/runtime/change-bus");
 const { storeRetry } = require("../orbit-core/storage/store-retry");
 const { PageStays, SHA, inOrder, namesIn, nfc, stepOf } = require("./page-stays");
@@ -14,6 +14,7 @@ const at = (app, p) => {
   try { return v.getAbstractFileByPath(p) || v.getAbstractFileByPath(p.normalize("NFC")) || v.getAbstractFileByPath(p.normalize("NFD")) || null; } catch { return null; }
 };
 const has = (app, p) => Boolean(at(app, p));
+const hasRepository = async git => await gitHistory.headSignature(git.root) !== "none";
 const moveOf = ({ from, to, by, pasted }) => ({ sha: by.sha, login: by.login, email: by.email, at: by.at, from, to, ...(pasted ? { inferred: true } : {}) });
 
 class PathMoves {
@@ -47,9 +48,9 @@ class PathMoves {
     this.hold(UNREAD);
     void this.refresh();
   }
-  pullEnds({ after } = {}) {
+  pullEnds({ after, unfinished } = {}) {
     if (this.dead || !this.git) return;
-    this.landing = null;
+    if (unfinished !== true) this.landing = null;
     if (after && !this.pages.hasRead(after)) this.hold(UNREAD);
     void this.refresh();
   }
@@ -89,12 +90,13 @@ class PathMoves {
       do {
         this.ag = false;
         try {
-          failed = !this.rdy && !(this.rdy = await this.git.available());
+          failed = !this.rdy && !(this.rdy = await hasRepository(this.git) && await this.git.available());
           if (!failed) ch = await this.catchUp() || ch;
         } catch { failed = true; this.rdy = false; }
       } while (this.ag && !failed && !this.dead);
       if (this.dead) return ch;
-      if (failed && this.ready) { this.hold(UNREAD); this.retry.schedule(); } else this.retry.reset();
+      if (failed && this.ready) this.hold(UNREAD);
+      if (failed) this.retry.schedule(); else this.retry.reset();
       if (ch || (failed && wasWhole) || (this.owed && this.isWhole)) {
         if (this.isWhole) this.owed = false;
         this.chg();
@@ -172,10 +174,10 @@ class PathMoves {
     return isUnread;
   }
   isReused(p) { return this.isUnread(names => names.has(nfc(p))) || this.pages.departures(p).length > 0; }
-  whereabouts(p, { since = null, until = null, gone = null, event = "" } = {}) {
+  whereabouts(p, { since = null, until = null, gone = null, event = "", commit = "" } = {}) {
     const file = at(this.app, p), here = file && { state: "here", at: file.path || p, ends: [] }, isDated = since !== null || gone !== null;
     if (here && !isDated) return here;
-    const pages = isDated ? this.pages.pagesFor(p, { since: since ?? 0, until, gone, event }) : [], { touches, ...found } = this.pages.whereabouts(p, x => has(this.app, x), pages.length ? pages : undefined), isSeen = !this.ready && !this.unread && found.state === "moved";
+    const pages = isDated ? this.pages.pagesFor(p, { since: since ?? 0, until, gone, event, commit }) : [], { touches, ...found } = this.pages.whereabouts(p, x => has(this.app, x), pages.length ? pages : undefined), isSeen = !this.ready && !this.unread && found.state === "moved";
     if (!isSeen && this.isUnread(touches)) return { ...found, state: "unread", at: null, last: found.at };
     if (here && (!pages.length || nfc(found.at) === nfc(p))) return here;
     return { ...found, at: found.at && (at(this.app, found.at).path || found.at) };
@@ -189,6 +191,11 @@ class PathMoves {
   history(p) {
     return this.pages.way(p).filter(m => m.from !== m.to).map(({ from, to, by }) => ({ from, to, at: by.at, login: by.login || null, sha: by.sha || null }));
   }
+  names(p, record) {
+    const names = this.ready ? this.pages.names(p, record).map(({ path, took }) => ({ path, took: took?.sha ? { sha: took.sha, at: took.at } : null })) : [];
+    return names.length ? names : [{ path: p, took: null }];
+  }
+  cameBack(p) { return this.pages.way(p).some(({ from, to }) => nfc(from) === nfc(to) || archivedPath(from, this.app)); }
   list() { return this.pages.moves().map(moveOf); }
   departures(p, { since = null } = {}) {
     return this.pages.departures(p).filter(exit => exit.to && nfc(exit.to.path) !== nfc(p) && (since === null || stepOf(exit).at >= since)).reverse()
@@ -200,6 +207,7 @@ class PathMoves {
     return { gone: steps.filter(by => by.sha).sort(inOrder).at(-1)?.sha || "", reused: steps.length > 0 };
   }
   trail(p, record) { return this.ready ? this.pages.placesSince(p, record) : [p]; }
+  isCommitted(p) { return this.ready && this.pages.isCommitted(p); }
   livesOn(p, record) { return this.ready && this.pages.livesOn(p, record); }
   isLater(step, record) { return this.ready ? this.pages.isLater(step, record) : null; }
   dispose() {

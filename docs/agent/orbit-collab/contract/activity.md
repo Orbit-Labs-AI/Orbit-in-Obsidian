@@ -47,7 +47,7 @@ A counted day:
 4. A device without a position reads the last 30 days, without banners. What happened before the account's first start counts as read on all its devices.
 5. When the position is no longer in the repository, or shares no commit with HEAD, the history was replaced. The inbox says so once, and the feed goes on from HEAD.
 6. It reads the Markdown pages in Identity's scope and the new events of the journal. Archived, hidden and private paths, the store and personal boards are left out. In a member's task page only the tasks count.
-7. It runs after a start, once Identity knows the members and its scope; after each move of HEAD that brings pages or events of others; and every 15 seconds while something waits.
+7. It runs after a start, once Identity knows the members and its scope; after each move of HEAD that brings pages or events of others; and every 15 seconds while something waits. It analyses changes only once Identity has read which page had which name, and waits for that for 10 minutes at most.
 
 ## How an edit becomes one row
 
@@ -55,10 +55,10 @@ A counted day:
 2. A change is read as one difference, from the text before its first commit to the text after its last. What was written and taken back in between leaves nothing.
 3. When others wrote on the page meanwhile, Git's blame says whose line is whose. A row holds the lines of one author.
 4. These are no edits: front matter, white space, Orbit's marks such as `^orbit-…`, link destinations, and a new page as a whole.
-5. An unread row takes in the author's next change of the same page when that began less than 24 hours after the row's last commit. It keeps its ID and raises no second banner. When the page is back at its old text, the row goes.
+5. An unread row takes in the author's next change of the same page when that began less than 24 hours after the row's last commit. It keeps its ID and raises no second banner. When the page is back at its old text, the row goes. A new page that has the name of a renamed one is another page.
 6. Once the row has been read, the next text starts a new one. It shows the difference from the commit that the reader saw, on whichever device that was.
 7. A commit that changes the text of more than 20 pages does not wait and gives one row with their number. Mentions and assignments in it keep their own rows.
-8. A row's ID is a SHA-256 of the reader and what the row is about, so all devices of an account find the same rows.
+8. A row's ID is a SHA-256 of the reader and what the row is about, so all devices of an account find the same rows. For a mention that is the page's path, the text of the line and which of the equal lines it is. If the page took its name from another page that had moved away, the commit in which it did so is part of the ID: the next weekly report that asks in the same words has a mention of its own, unread and with a banner.
 9. A mention is announced once; moving or correcting its line announces nothing. A line less than 80 % like every removed line with a mention is new, unless the page says `orbit_notify_rewrites: false`: then only a higher number of mentions counts.
 10. A row says `agent: true` when the page is an agent's, or when a commit of the sender behind it has an `Assisted-by` trailer.
 

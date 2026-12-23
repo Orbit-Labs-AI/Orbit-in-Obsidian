@@ -6,7 +6,7 @@ const {
   ADMIN_KINDS, MAX_BYTES, has, plain, stable, isReviewDecision,
 } = require("./core-constants");
 const { storePath, recordPath, inStore, ROOT, PLACES, canonicalPath, spelledLike } = require("./store-layout");
-const { rowId, MAX_PARTS } = require("./activity-parts");
+const { rowId, mentionId, MAX_PARTS } = require("./activity-parts");
 const { safePath, protectedPath, mentionSpans, resolveAssignments, splitFrontmatter } = require("./markdown");
 const { voteFenceLine } = require("./mentions");
 const { documentAuthors, documentOwner, agentAuthored } = require("./document-metadata");
@@ -110,7 +110,7 @@ async function planBatch({ git, cursor }) {
 
 async function analyzeBatch({
   git, actor, members = [], base, head, allowed, parseYaml, journal, locate = null,
-  limits = { maxPaths: 2000, bulkFiles: 20 }, scope = null, commits: given = null, maintainers = [], final = false,
+  limits = { maxPaths: 2000, bulkFiles: 20 }, scope = null, commits: given = null, maintainers = [], final = false, takenAt = () => null,
 }) {
   if (!validLogin(actor) || !SHA.test(base || "") || !SHA.test(head || "")) throw new Error("Activity needs a reader login and base and head commits.");
   if (typeof allowed !== "function" || typeof parseYaml !== "function") throw new Error("Activity needs Identity's scope predicate and parseYaml.");
@@ -561,12 +561,13 @@ async function analyzeBatch({
     const significant = all.filter(h => squash(oldPlain.slice(h.a0, h.a1)) !== squash(newPlain.slice(h.b0, h.b1)));
     if (significant.length) changedPages.add(p);
     const keysAt = (line, endLine = line) => { try { return texts.next !== null && line > 0 ? contentKeys(texts.next, line - 1, Math.max(line, endLine) - 1) : {}; } catch { return {}; } };
+    const took = takenAt(p, head);
     const docRow = (kind, reason, author, { id, line = 0, endLine = 0, request = false, added = 0, removed = 0, keys = {}, since = "", parts }) => {
       if (!fromChange(author)) return;
       const sender = author?.login || "", at = only?.at || latestAt(who, author);
       const chInfo = kind === "edit" && sender && since ? { change: { path: p, base: since, head, editor: sender, at: new Date(at).toISOString() } } : {};
       add({
-        id, group: `doc:${p}:${sender}`, kind, reason, sender, path: p, line, agent: agent || assistedBy(who, author),
+        id, group: `doc:${p}:${sender}${took ? `:${took.sha}` : ""}`, kind, reason, sender, path: p, line, agent: agent || assistedBy(who, author),
         request, at, ...(added ? { added } : {}), ...(removed ? { removed } : {}), ...(endLine > line ? { endLine } : {}),
         ...keys, ...(since ? { base: since } : {}), ...chInfo, ...(parts ? { parts } : {}),
       });
@@ -653,7 +654,7 @@ async function analyzeBatch({
         found.request ||= req;
         found.direct ||= item.entry.direct > 0;
         if (found.lines.length < MAX_PARTS) {
-          const id = rowId(actor, "mention", p, item.key, occ, ...(!item.isNew && resend ? [resend.round] : []));
+          const id = mentionId(actor, p, item.key, occ, { took, round: !item.isNew && resend ? resend.round : 0 });
           found.lines.push({ id, item });
         }
         mentioned.set(sender, found);

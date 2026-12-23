@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { registerShared } = require("../../orbit-core/runtime/shared");
+const { fire } = require("./helpers/board-test-env.cjs");
 const { realServiceFixture } = require("./helpers/real-service.cjs");
 
 const path = "Notes/Plan.md";
@@ -15,7 +15,7 @@ async function properties(t, policy = null) {
   const record = f.plugin.snapshot().tasks.find(r => r.nativeKind === "mention");
   const calls = [];
   if (policy) {
-    t.after(registerShared(f.app, "taskStore", { read: () => ({ ...policy }) }));
+    f.plugin.register(f.moduleOf("orbit-core/runtime/shared.js").registerShared(f.app, "taskStore", { read: () => ({ ...policy }) }));
     f.service.updateDocument = async (target, patch, hash, { policyRevision } = {}) => {
       calls.push({ target, patch, hash, policyRevision });
       if (policyRevision !== policy.revision) throw new Error("Policy changed elsewhere");
@@ -23,14 +23,11 @@ async function properties(t, policy = null) {
       return { path, documentHash: hash, policyRevision: policy.revision };
     };
   }
-  const owner = new f.host.Component();
-  owner.load();
-  t.after(() => owner.unload());
-  const host = f.doc.createElement("div");
-  f.doc.body.appendChild(host);
+  const owner = f.plugin.addChild(new f.host.Component());
+  const host = f.view.contentEl.appendChild(f.doc.createElement("div"));
   f.plugin.documentControls(host, record, { compact: true, owner });
-  const [priority, permission] = host.querySelectorAll("select");
-  const choose = async (control, value) => { control.value = value; control.emit("change"); await f.settle(); };
+  const [priority, permission] = [...host.querySelectorAll("select")];
+  const choose = async (control, value) => { control.value = value; fire(control, "change"); await f.settle(); };
   const changed = () => f.app.workspace.trigger("orbit-documents:changed", { paths: [path] });
   return { f, owner, record, calls, priority, permission, choose, changed };
 }
