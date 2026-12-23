@@ -8,14 +8,15 @@ const MAX_LINKS = 32;
 const MAX_NAME_UNITS = 255;
 const TICK_MS = 0.001;
 const WINDOWS_REFUSED = /[<>:"|?*\u0000-\u001f]/;
+const WINDOWS_FILE_NUMBERS = 1n << 60n;
 
 const encodingOf = options => (typeof options === "string" ? options : options?.encoding ?? null);
 const bytesOf = (data, options) => (typeof data === "string" ? Buffer.from(data, encodingOf(options) ?? "utf8") : Buffer.from(data.buffer ?? data, data.byteOffset ?? 0, data.byteLength));
 
 class Stats {
-  constructor(node, size) {
+  constructor(node, size, ino) {
     Object.assign(this, {
-      dev: 1, ino: node.ino, mode: node.mode, nlink: 1, uid: 501, gid: 20, size,
+      dev: 1, ino: Number(ino), mode: node.mode, nlink: 1, uid: 501, gid: 20, size,
       mtimeMs: node.mtimeMs, ctimeMs: node.ctimeMs, birthtimeMs: node.birthtimeMs, atimeMs: node.mtimeMs,
       mtime: new Date(node.mtimeMs), ctime: new Date(node.ctimeMs), birthtime: new Date(node.birthtimeMs), atime: new Date(node.mtimeMs),
     });
@@ -24,6 +25,18 @@ class Stats {
   isFile() { return this.kind === "file"; }
   isDirectory() { return this.kind === "folder"; }
   isSymbolicLink() { return this.kind === "link"; }
+}
+
+class ExactStats extends Stats {
+  constructor(node, size, ino) {
+    super(node, size, ino);
+    for (const [name, value] of Object.entries(this)) {
+      if (typeof value !== "number") continue;
+      if (name.endsWith("Ms")) this[`${name.slice(0, -2)}Ns`] = BigInt(Math.round(value * 1000)) * 1000n;
+      this[name] = BigInt(Math.trunc(value));
+    }
+    this.ino = ino;
+  }
 }
 
 class Entry {
@@ -131,10 +144,7 @@ export function createMemoryFiles({ platform = "darwin", ignoresCase = platform 
     if (lockedElsewhere.has(node)) throw systemError("EBUSY", syscall, String(target), dest);
   };
   const sizeOf = node => (node.kind === "file" ? node.data.length : node.kind === "link" ? Buffer.byteLength(node.target) : 64 + 32 * node.children.size);
-  const statOf = (node, options) => {
-    if (options?.bigint) throw new Error("The memory disk does not offer stat({ bigint: true })");
-    return new Stats(node, sizeOf(node));
-  };
+  const statOf = (node, options) => new (options?.bigint ? ExactStats : Stats)(node, sizeOf(node), BigInt(node.ino) + (platform === "win32" ? WINDOWS_FILE_NUMBERS : 0n));
 
   const openForWriting = (target, flag, syscall) => {
     const exclusive = flag.includes("x");
@@ -267,7 +277,7 @@ export function createMemoryFiles({ platform = "darwin", ignoresCase = platform 
       if (target.entry && target.entry.node !== node) {
         const other = target.entry.node;
         guardLocked(other, "rename", from, String(to));
-        if (platform === "win32" && other.kind === "folder") throw systemError("EPERM", "rename", String(from), String(to));
+        if (platform === "win32" && (other.kind === "folder" || !(other.mode & 0o200))) throw systemError("EPERM", "rename", String(from), String(to));
         if (other.kind === "folder" && node.kind !== "folder") throw systemError("EISDIR", "rename", String(from), String(to));
         if (other.kind !== "folder" && node.kind === "folder") throw systemError("ENOTDIR", "rename", String(from), String(to));
         if (other.kind === "folder" && other.children.size) throw systemError("ENOTEMPTY", "rename", String(from), String(to));
