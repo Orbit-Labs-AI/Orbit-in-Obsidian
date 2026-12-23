@@ -75,7 +75,7 @@ class PullPart {
   async heldPaths() { return new Set([...await this.loadPending()].flatMap(([p, i]) => [p, i.from])); }
 
   async changedFiles(files) {
-    const held = await this.heldPaths(), free = files.filter(f => ![held, this.heldOrphans, this.unsettled].some(known => known.has(f.path)));
+    const held = await this.heldPaths(), free = files.filter(f => ![held, this.heldOrphans, this.unsettled, this.unjudgedPages].some(known => known.has(f.path)));
     const own = await this.vaultFiles.changed(free), lends = await this.lendable(own);
     return [...own.keys()].filter(p => !lends.has(p));
   }

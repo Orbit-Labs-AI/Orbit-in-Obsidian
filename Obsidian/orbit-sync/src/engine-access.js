@@ -168,9 +168,13 @@ class AccessPart {
     return new Map(pages.map(p => [p, this.policies.of(p, texts.get(`HEAD:${p}`))]));
   }
 
-  policiesOnDevice(paths, actionOf, failure) {
-    return new Map(paths.filter(p => failure?.waitingForMoves?.has(p) || this.hooks.pageRefused?.(p, actionOf(p)) === true).map(p => [p, CLOSED]));
+  refusalsUntilRead(stage, actionOf, guard, held, { tracked, waitingForMoves = new Set() }) {
+    const closed = isClosed => new Map(stage.filter(isClosed).map(p => [p, CLOSED])), isRefused = p => this.hooks.pageRefused?.(p, actionOf(p)) === true;
+    const refusals = isClosed => this.pathRefusals(stage, actionOf, guard, held, { policies: closed(isClosed), tracked }), known = refusals(isRefused);
+    return new Map([...refusals(p => waitingForMoves.has(p) || isRefused(p))].map(([p, e]) => [p, known.has(p) ? e : { ...e, unjudged: true }]));
   }
+
+  get unjudgedPages() { return new Set([...(this.accessHeld?.values() || [])].filter(e => e.unjudged).map(e => e.path)); }
 
   pathRefusals(stage, actionOf, guard, held = new Map(), { policies = new Map(), tracked = [] } = {}) {
     const admins = Array.isArray(guard.admins) ? guard.admins : [], actor = typeof guard.actor === "string" ? guard.actor : "";
@@ -439,7 +443,7 @@ class AccessPart {
         } else if ((e.action === "delete" || e.guess) && pulled) this.noteAccess({ path: p, kind: "restored" });
         continue;
       }
-      if (!pulled) { if (was) prep.orphans.push(p); continue; }
+      if (!pulled) { if (was && !e.unjudged) prep.orphans.push(p); continue; }
       merge(p, pending.has(p) ? pending.get(p).base : was?.sha || "");
     }
     if (!prep.paths.length && !prep.orphans.length) return null;

@@ -138,6 +138,30 @@ test("while the rename index cannot catch up, page edits wait locally and are ch
   assert.deepEqual([bob.held(), isPublished(s, RENAMED), isPublished(s, OPEN)], [[[RENAMED, "edit", ["alice"]]], false, true]);
 });
 
+for (const busy of [1, 2]) test(`an edit that waits only because the rename index is busy for ${busy === 1 ? "one cycle" : "two cycles"} goes along when a pull renames its page, and is judged there`, async t => {
+  const s = await team(t), NEW = "Pages/Open 2027.md", app = { vault: { adapter: { getBasePath: () => s.bob }, getAbstractFileByPath: path => (s.read(s.bob, path) === null ? null : { path }) } }, moves = new PathMoves({ app, index: null });
+  t.after(() => moves.dispose());
+  let left = 0;
+  const index = { ready: path => !left && moves.isRead(path), leftFrom: path => moves.leftFrom(path), current: async () => !left && moves.current(), trail: (...args) => moves.trail(...args) };
+  const bob = device(t, s, { hooks: { moves: () => index, pageRefused: path => path === OLD, pulling: detail => moves.pullBegins(detail), pulled: detail => moves.pullEnds(detail) } }), sides = path => [s.read(s.bob, path), s.remoteText(path)].map(text => (text === null ? "" : /by bob/.test(text) ? "bob" : "old"));
+  await moves.start();
+  await bob.sync();
+  const long = "Text\n\nOne\nTwo\nThree\nFour\n", plan = `${long}The plan\n`;
+  s.commitAs(s.maint, "longer pages", { [OPEN]: page(long), [PLAN]: page(plan) });
+  await bob.sync();
+  s.commitAs(s.maint, "alice renames three pages", { [OPEN]: null, [NEW]: page(long), [PLAN]: null, [RENAMED]: page(plan), [OLD]: null, "Pages/Old 2027.md": page("Text\n", "orbit_permission: owner\n") });
+  s.commitAs(s.maint, "alice adds a line", { [NEW]: page(`${long}Five\n`) });
+  for (const path of [OPEN, PLAN, OLD]) edit(s, path);
+  left = busy;
+  for (let cycle = 0; cycle < 4; cycle++) { await bob.sync(); if (left) left--; }
+  assert.deepEqual([OPEN, NEW].map(sides), [["", ""], ["bob", "bob"]]);
+  assert.match(s.remoteText(NEW), /Text by bob\n[^]*Five\n/, "with what the team changed in it");
+  assert.deepEqual([PLAN, RENAMED].map(sides), [["", ""], ["bob", "old"]], "an edit that the page's owner does not allow is still held, under the new name");
+  assert.deepEqual([sides(OLD)[0], ...sides("Pages/Old 2027.md")], ["bob", "old", "old"], "one that this device knows to be refused stays where it was written");
+  assert.ok(bob.held().some(([path, action]) => path === RENAMED && action === "edit"), JSON.stringify(bob.held()));
+  assert.equal(bob.engine.status().state, "synced");
+});
+
 test("while a pull that did not get through is still announced, only the pages it moves wait, and before the first read no page does", async t => {
   const s = await team(t), app = { vault: { adapter: { getBasePath: () => s.bob }, getAbstractFileByPath: () => null } }, moves = new PathMoves({ app, index: null });
   t.after(() => moves.dispose());
