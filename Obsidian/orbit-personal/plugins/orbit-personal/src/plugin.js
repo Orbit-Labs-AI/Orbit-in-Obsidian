@@ -1,7 +1,7 @@
 "use strict";
 const { Plugin, Notice, setIcon, TFile } = require("obsidian");
 const { newId } = require("../../../core/constants");
-const { WorkspaceService } = require("./workspace");
+const { WorkspaceService, TASK_FIELDS } = require("./workspace");
 const { ReminderService } = require("./reminders");
 const { ReviewService } = require("./review");
 const { ChoiceService } = require("./choice-service");
@@ -13,6 +13,8 @@ const { registerCapabilities } = require("../../../../orbit-core/runtime/capabil
 const { place, inStore, MIGRATED_SCHEMA } = require("../../../core/store-layout");
 const properties = require("./properties");
 const textWidth = require("../../../../orbit-core/ui/text-width");
+const { readPluginData, savePluginData } = require("../../../../orbit-core/runtime/plugin-data");
+const { storeRetry } = require("../../../../orbit-core/storage/store-retry");
 const { createLogger, sinkOf, fileWriter, diagnosticsFile } = require("../../../../orbit-core/runtime/diagnostics");
 const { settled, ensureStore, ensureFolder, markerSchema, markMigrated } = require("./store-start");
 const { messageOf } = require("./ui");
@@ -31,6 +33,7 @@ registerCatalogs([
   () => require("../../../../orbit-core/locales/personal/common"),
   () => require("../../../../orbit-core/locales/personal/personal"),
   () => require("../../../../orbit-core/locales/personal/tasks"),
+  () => require("../../../../orbit-core/locales/personal/board"),
   () => require("../../../../orbit-core/locales/personal/reviews"),
   () => require("../../../../orbit-core/locales/personal/ui-dialogs"),
   () => require("../../../../orbit-core/locales/personal/history"),
@@ -104,6 +107,11 @@ function scopePatch(args) {
     throw new Error(t("scope.set takes watchedFolders and excludedFolders, each a list of vault folders."));
   }
   return { ...args };
+}
+
+function taskValues(values) {
+  if (!values || typeof values !== "object" || Array.isArray(values) || Object.keys(values).some(key => !TASK_FIELDS.includes(key))) throw new Error(t("Unsupported native task field."));
+  return values;
 }
 
 class OrbitPersonalPlugin extends Plugin {
@@ -231,8 +239,9 @@ class OrbitPersonalPlugin extends Plugin {
         this.storeReady = true;
         if (this.disposed) return;
       }
-      if (!this.workspaceStarted) { this.workspaceStarted = true; await this.workspaceService.start(); }
-      else await this.workspaceService.scan();
+      this.workspaceStarted = true;
+      if (this.workspaceService.started) await this.workspaceService.scan();
+      else await this.workspaceService.start();
       if (this.disposed) return;
       if (!this.migrated) {
         if (await markerSchema(this.app) < MIGRATED_SCHEMA) {
@@ -288,7 +297,7 @@ class OrbitPersonalPlugin extends Plugin {
       if (!this.started) throw new Error(this.issues.startup || t("Orbit in Obsidian Personal is still starting. Try again in a moment."));
       return;
     }
-    await this.workspaceService.scan();
+    await this.workspaceService.refresh();
     this.changed();
   }
   async settle() {
@@ -335,7 +344,7 @@ class OrbitPersonalPlugin extends Plugin {
   assertActive() { if (this.disposed) throw new Error(t("Orbit in Obsidian Personal is not running. Enable the plugin and try again.")); }
   assertScope() {
     this.assertActive();
-    if (!this.workspaceStarted || !this.workspaceService?.started) throw new Error(t("Orbit in Obsidian Personal is still starting. Try again in a moment."));
+    if (!this.workspaceStarted || !(this.workspaceService?.started || this.workspaceService?.scopeError)) throw new Error(t("Orbit in Obsidian Personal is still starting. Try again in a moment."));
     }
   assertReady() {
     this.assertActive();
@@ -355,19 +364,19 @@ class OrbitPersonalPlugin extends Plugin {
     switch (operation) {
       case "workspace.query": this.assertReady(); return ws.query(args);
       case "workspace.scan": this.assertReady();
-      await ws.scan();
+      await ws.refresh();
       this.quarantineIssue();
       return {
         items: ws.count(), diagnostics: ws.diagnostics, quarantined: ws.quarantined() };
       case "workspace.canvas": this.assertReady(); return ws.exportCanvas(args.ids, { title: args.title });
       case "workspace.migrate": this.assertReady();
       return ws.migrateFromMarkdown(args.path || place("tasks"), { dryRun: args.dryRun === true });
-      case "task.create": this.assertReady(); return ws.createTask(args.values);
+      case "task.create": this.assertReady(); return ws.createTask(taskValues(args.values));
       case "task.update":
         this.assertReady();
         if (!ws.get(args.id)) throw new Error(t("Task no longer exists; update cannot create it."));
         if (!Array.isArray(args.expectedHeads)) throw new Error(t("Query the task, then provide expectedHeads for a guarded update."));
-        return ws.updateTask(args.id, args.patch, { expectedHeads: args.expectedHeads });
+        return ws.updateTask(args.id, taskValues(args.patch), { expectedHeads: args.expectedHeads });
       case "task.toggle": this.assertReady(); return ws.toggleTask(args.id, args.expectedHeads);
       case "task.link": case "task.unlink": this.assertReady();
       return ws.linkDocument(args.taskId, args.path, args.expectedHeads, operation === "task.link");
@@ -501,19 +510,32 @@ class OrbitPersonalPlugin extends Plugin {
   async showMyReminders() { try { this.assertActive(); await this.reminderService.show(); } catch (e) { this.notifyError(e); } }
 
   async loadSettings() {
-    let data = null;
-    try { data = await this.loadData(); }
-    catch (e) { this.setIssue("settings", new Error(t("Orbit could not read its settings, so it uses the defaults: {error}", { error: messageOf(e) })));
-    }
+    const { state, data } = await readPluginData(this);
+    this.settingsUnreadable = state === "unreadable";
+    if (this.settingsUnreadable) this.setIssue("settings", new Error(t("Orbit could not read its settings, so it uses the defaults: {error}", { error: t("the file cannot be read") })));
     this.settings = settingsFrom(data);
+    if (this.settingsUnreadable) (this.settingsRetry = storeRetry(() => this.retrySettings())).schedule();
+  }
+  async retrySettings() {
+    await this.takeSettings();
+    if (this.settingsUnreadable && !this.disposed) this.settingsRetry.schedule();
   }
   async updateSettings(patch) {
     this.assertActive();
     this.applySettings(settingsFrom({ ...this.settings, ...patch }));
-    const save = this.saving.catch(() => {}).then(() => this.saveData(this.settings));
+    const save = this.saving.catch(() => {}).then(() => this.saveSettings(patch));
     this.saving = save;
     try { await save; this.setIssue("settings", null); }
     catch (e) { this.setIssue("settings", new Error(t("Local settings were not saved: {error}", { error: messageOf(e) }))); throw e; }
+  }
+  async saveSettings(patch) {
+    if (this.settingsUnreadable) {
+      const { state, data } = await readPluginData(this);
+      if (state === "ok") this.applySettings(settingsFrom({ ...settingsFrom(data), ...patch }));
+    }
+    const answer = await savePluginData(this, this.settings);
+    this.settingsUnreadable = false;
+    if (answer === "changed") await this.takeSettings();
   }
   applySettings(next) {
     const old = this.settings, lang = old.language !== next.language;
@@ -528,8 +550,14 @@ class OrbitPersonalPlugin extends Plugin {
   }
   async onExternalSettingsChange() {
     if (this.disposed) return;
-    let data; try { data = await this.loadData(); } catch { return; }
-    if (this.disposed) return;
+    await this.saving.catch(() => {});
+    await this.takeSettings();
+  }
+  async takeSettings() {
+    const { state, data } = await readPluginData(this);
+    if (this.disposed || state !== "ok") return;
+    this.settingsUnreadable = false;
+    this.setIssue("settings", null);
     const next = settingsFrom(data);
     if (JSON.stringify(next) === JSON.stringify(this.settings)) return;
     this.applySettings(next); this.settingTab?.refresh();
@@ -565,6 +593,7 @@ class OrbitPersonalPlugin extends Plugin {
     void this.logger?.dispose().catch(() => {});
     this.disposed = true;
     clearTimeout(this.choiceTimer); this.choiceTimer = null;
+    this.settingsRetry?.reset();
     this.router?.releaseOwner?.(this);
     this.unregisterCapabilities?.(); this.unregisterCapabilities = null;
     this.historySource?.dispose?.();

@@ -1,5 +1,6 @@
 "use strict";
 const { place, markerText, MIGRATED_SCHEMA, ensureFolder: ensureVaultFolder } = require("../../../core/store-layout");
+const { isAbsent } = require("../../../../orbit-core/storage/absent");
 const { storeReadme } = require("./store-pages");
 const { serialize } = require("./properties");
 
@@ -9,7 +10,7 @@ const ensureFolder = (adapter, folder) => ensureVaultFolder({ adapter }, folder)
 
 async function ensureStore(app, { today = localDate } = {}) {
   const adapter = app.vault.adapter;
-  if (await adapter.exists(place("marker"))) return false;
+  if (!await isAbsent(adapter, place("marker"))) return false;
   await ensureFolder(adapter, place("root"));
   if (!await adapter.exists(place("readme"))) {
     const date = today();
