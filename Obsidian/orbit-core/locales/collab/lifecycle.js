@@ -13,6 +13,7 @@ module.exports = Object.assign({}, require("./common"), require("../shared/notif
   "No file or folder at {paths}.": "{paths} 处没有文件或文件夹。",
   "Choices are an object of item keys and keep, archive or delete.": "选择须是以条目键为键、值为 keep、archive 或 delete 的对象。",
   "You may not {action} {files}. Ask the people in charge; nothing was changed.": "你无权{action} {files}，请联系负责人；没有做任何更改。",
+  "@{actor} may not {action} {files}, so Orbit left it where it is. A maintainer can finish this with Try again in Rebuild caches and clean up.": "@{actor} 无权{action} {files}，Orbit 没有动它。维护者可以在「重建缓存并清理」中点「重试」来完成。",
   "Obsidian is still reading {path}. Wait a moment and try again; nothing was changed.": "Obsidian 仍在读取 {path}，请稍候再试；没有做任何更改。",
   "{files} changed in the meantime, so nothing was done. Look at it again, then repeat.": "{files} 在此期间有改动，因此没有执行。请重新查看后再操作一次。",
   "{count} more item(s) would go with it now than you were shown, so nothing was done. Look at it again, then repeat.": "现在会一起处理的内容比刚才显示的多 {count} 项，因此没有执行。请重新查看后再操作一次。",

@@ -105,16 +105,18 @@ class LifecycleService {
     } catch { return { reason: "unknown", owners: [] }; }
   }
   can(a, p, o) { return !this.refusal(a, p, o); }
-  assertMay(action, paths, dest = null) {
+  assertMay(action, paths, dest = null, actor = this.actor()) {
     const no = [];
     for (const p of paths) {
-      const r = this.refusal(action === "delete" ? "delete" : "move", p, dest ? { to: dest(p) } : undefined);
+      const r = this.refusal(action === "delete" ? "delete" : "move", p, { actor, ...(dest ? { to: dest(p) } : {}) });
       if (!r) continue;
       if (r.reason === "unknown") throw refused(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."), "NOT_READY");
       if (r.reason === "loading") throw refused(t("Access rules are still loading. Wait a moment and try again."), "NOT_READY");
       if (no.push(A(r.owners).length ? `${p} (${r.owners.map(l => "@" + l).join(", ")})` : p) > 2) break;
     }
-    chk(!no.length, t("You may not {action} {files}. Ask the people in charge; nothing was changed.", { action: t(action), files: no.join(", ") }));
+    const named = { action: t(action), files: no.join(", ") };
+    chk(!no.length, actor === this.actor() ? t("You may not {action} {files}. Ask the people in charge; nothing was changed.", named)
+      : t("@{actor} may not {action} {files}, so Orbit left it where it is. A maintainer can finish this with Try again in Rebuild caches and clean up.", { actor, ...named }));
   }
   held(k, id) { return safe(() => this.plugin.journal?.heldRecord?.(k, id), null); }
   heldK(k) { const i = typeof k === "string" ? k.indexOf(":") : -1; return i > 0 && Boolean(this.held(k.slice(0, i), k.slice(i + 1))); }
@@ -715,14 +717,14 @@ class LifecycleService {
     for (let w = 0; !failure && sent !== false && this.exists(p) && w < 5000; w += 100) await new Promise(r => setTimeout(r, 100));
     if (this.exists(p) || await this.onDisk(p) || (to && !this.exists(to))) throw failure || new Error(t("{path} is still there.", { path: p }));
   }
-  async take({ path, to }, isRight, { action, actor }) {
+  async take({ path, to }, isRight, { action, actor, author = actor }) {
     const { vault } = this.app, dest = to ? p => to + nfc(p).slice(nfc(path).length) : null;
     if (to) await mkdir(this.app, dir(to), true);
     return takeInOneTurn(this.app, { path, to }, isRight, {
       mayGo: found => {
         this.assertGoing(actor);
         chk(this.exists(path), t("Obsidian is still reading {path}. Wait a moment and try again; nothing was changed.", { path }));
-        try { this.assertMay(action, [...new Set([path, ...found.files.keys()])], dest); } catch (e) { throw new Changed(err(e)); }
+        try { for (const who of new Set([actor, author])) this.assertMay(action, [...new Set([path, ...found.files.keys()])], dest, who); } catch (e) { throw new Changed(err(e)); }
       },
       go: () => this.send(path, to),
       putBack: async texts => {
@@ -978,8 +980,8 @@ class LifecycleService {
   async returnAttachment(op, a, { actor, isConfirmed }) {
     const was = evidenceFor(op, a.path), now = await evidenceOf(this.app, a.to);
     if (!now) return { ...a, done: true };
-    chk(was.words ? was.words === now.words : isConfirmed, t("{archive} is not the file that was archived there, so {path} did not come back.", { archive: a.to, path: a.path }));
-    const to = await this.freePlace(a.path), { went } = await this.take({ path: a.to, to }, later => later.bytes === now.bytes, { action: "restore", actor });
+    chk(archivedPath(a.to, this.app) && (was.words ? was.words === now.words : isConfirmed), t("{archive} is not the file that was archived there, so {path} did not come back.", { archive: a.to, path: a.path }));
+    const to = await this.freePlace(a.path), { went } = await this.take({ path: a.to, to }, later => later.bytes === now.bytes, { action: "restore", actor, author: isConfirmed ? actor : op.actor });
     chk(went, REASONS.changed());
     return { ...a, path: to, done: true };
   }
