@@ -151,7 +151,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 2. The fields of a task are `title`, `description`, `status`, `assignees`, `priority`, `due`, `labels`, `project`, `cycle`, `parentId`, `blockedBy`, `related`, `links`, `mentions`, `decisionId`, `permission`, `editors`, `rank` and `archived`. [Tasks and mentions](contract/tasks.md#a-task-page) has their values.
 3. A task is changed by those whom its `permission` lets, `permission` and `editors` only by its owner and the maintainers.
 4. An ID can end when the text around a to-do or mention changes. Query again before each write.
-5. `links` shows where each [linked page](contract/tasks.md#linked-pages) is now. While the note still has an earlier path, `movedLinks` names it. Send the links that stay as they are shown: each keeps the page that it means.
+5. `links` shows where each [linked page](contract/tasks.md#linked-pages) is now. While the note still has an earlier path, `movedLinks` names it. Send the links that stay as they are shown: each keeps the page that it means. An earlier path from `movedLinks` links the page that has this name now.
 
 ## Comments
 

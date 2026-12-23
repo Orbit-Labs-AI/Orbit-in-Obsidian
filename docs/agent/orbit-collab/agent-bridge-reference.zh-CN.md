@@ -151,7 +151,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 2. 任务的字段是 `title`、`description`、`status`、`assignees`、`priority`、`due`、`labels`、`project`、`cycle`、`parentId`、`blockedBy`、`related`、`links`、`mentions`、`decisionId`、`permission`、`editors`、`rank` 和 `archived`。各个字段的值见[任务和提及](contract/tasks.zh-CN.md#任务页)。
 3. 谁能修改任务，由它的 `permission` 决定；`permission` 和 `editors` 只有它的所有者和维护者能改。
 4. 待办或提及周围的文字变了，它的 ID 可能就失效了。每次写入之前，都要重新查询。
-5. `links` 显示的是[关联页面](contract/tasks.zh-CN.md#关联的页面)现在的位置。笔记里写的还是以前的路径时，`movedLinks` 会列出它。要保留的链接，按显示的样子发回，它仍然指向原来那个页面。
+5. `links` 显示的是[关联页面](contract/tasks.zh-CN.md#关联的页面)现在的位置。笔记里写的还是以前的路径时，`movedLinks` 会列出它。要保留的链接，按显示的样子发回，它仍然指向原来那个页面。发送 `movedLinks` 里的旧路径，关联的是现在用这个名称的页面。
 
 ## 评论
 

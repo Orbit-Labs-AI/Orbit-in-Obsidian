@@ -208,7 +208,7 @@ A dialog of Board with fields belongs to the account that opened it (`showToAuth
 2. The saved path follows with the next change of the task, or by itself on a device of the page's owner, about 2.5 seconds after the move is known.
 3. For a page that Git has never seen, a link in the readable line that Obsidian has changed counts, as long as the file name is the same and no other page has left that place.
 4. Otherwise the path stays, also when the page is gone, and while the commits of a pull are being read. Orbit never guesses.
-5. A change sends the whole list `links`. What it sends back as shown keeps the page that was meant.
+5. A change sends the whole list `links`. What it sends back as shown keeps the page that was meant. A path that is not shown but stands in `movedLinks` is a new choice: it links the page that has this name now. A caller that has already turned the shown links into saved paths passes `movedLinks: {}` and names the new choices in `chosenLinks`.
 
 ## Period pages
 
