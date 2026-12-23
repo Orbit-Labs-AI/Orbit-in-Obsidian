@@ -157,6 +157,7 @@ class ReviewService {
   async readFresh(file) {
     const p = file.path;
     if (!this.watching && typeof this.app.vault.cachedRead === "function" && typeof this.app.vault.getMarkdownFiles === "function") this.pageFiles();
+    await this.plugin.places?.assertNone([file.path]);
     if (this.warming) await this.warming;
     for (let attempt = 0; attempt < 2; attempt++) {
       const raw = await this.app.vault.read(file), parsed = props.parse(raw);

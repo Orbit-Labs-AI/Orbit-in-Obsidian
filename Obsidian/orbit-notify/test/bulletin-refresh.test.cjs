@@ -52,6 +52,30 @@ test("closing an older visit cannot replace the newer visit and commit on anothe
   assert.equal(store.get("visit:at"), FIXTURE_NOW_MS);
 }));
 
+test("a visit on a device whose clock is a few minutes ahead is not set back by an older one", t => activity(t, async ({ plugin, store, env }) => {
+  const now = env.clock.now(), later = now + 4 * 60000;
+  store.setMany({ "visit:head": "second", "visit:at": later });
+  await plugin.markVisit("first", now - 60000);
+  assert.deepEqual([store.get("visit:head"), store.get("visit:at")], ["second", later]);
+}));
+
+for (const [ahead, hours] of [["six hours", 6], ["three days", 72]]) {
+  test("after a visit with a clock that runs " + ahead + " ahead, Mark all as seen counts again as soon as the clock is right", t => activity(t, async ({ plugin, store, env }) => {
+    const seen = () => [store.get("visit:head"), store.get("visit:at")], right = env.clock.now();
+    env.clock.setWallClock(right + hours * 3600000);
+    await plugin.markVisit("first", env.clock.now());
+    assert.deepEqual(seen(), ["first", right + hours * 3600000]);
+    env.clock.setWallClock(right + 60000);
+    await plugin.markVisit("second", right + 50000);
+    assert.deepEqual(seen(), ["second", right + 50000]);
+    env.clock.setWallClock(right + 120000);
+    await plugin.markVisit("third", right + 110000);
+    assert.deepEqual(seen(), ["third", right + 110000]);
+    await plugin.markVisit("second", right + 50000);
+    assert.deepEqual(seen(), ["third", right + 110000], "an older visit still does not replace a later one");
+  }));
+}
+
 test("a failed page comparison is retried on the next read and a properties-only edit disappears", t => activity(t, async ({ plugin }) => {
   const row = { type: "edited", base: "first", last: "second", start: "Plan.md", gitPath: "Plan.md" };
   let tries = 0;

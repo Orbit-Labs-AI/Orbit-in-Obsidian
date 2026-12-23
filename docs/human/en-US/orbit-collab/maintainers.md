@@ -148,7 +148,7 @@ ssh-keygen -lf ~/.ssh/orbit_signing.pub
 - If somebody without a valid key changed the file at the same time as you, your version stays, and a conflict card shows you theirs.
 - For a second device or maintainer, add a line. For a new key, add its line, give Git the new key, then remove the old line.
 - Have at least two keys. If the only one is lost, every member has to trust a new one by hand, and you have to commit the team's files again.
-- A key with a passphrase must be in `ssh-agent`. If Git cannot sign, your changes of the team's files wait on your device. They stay in use there, also when somebody else changes the same file meanwhile.
+- A key with a passphrase must be in `ssh-agent`. If Git cannot sign, your changes of the team's files wait on your device, and your notes go on syncing. The changes stay in use there, also when somebody else changes the same file meanwhile, and go out by themselves once Git can sign again.
 
 ## Change the maintainers
 
@@ -179,6 +179,7 @@ Only a vault that began with a build of 0.0 needs this: its shared records still
 | **{plugin} keeps changing {keys} back, so these values stay on this device; a maintainer can list device settings under local in sync.json.** | Add these settings under `local` |
 | **Another device keeps rewriting Orbit Sync's block in .gitignore; update Orbit Sync on every maintainer device.** | Update Orbit on your other devices |
 | **The team requires signed maintainer commits and Git on this device has no SSH signing key, so changes to the team settings and plugins stay here until one is configured.** | Do step 1 of [Sign your changes](#sign-your-changes) here, and add the key |
+| **Git cannot sign with the key {key} on this device, so changes that need a signature wait here and all others go out without one. Unlock the key, start the SSH agent or password manager that holds it, or correct Git's signing settings; the waiting changes then go out by themselves.** | Add the key to `ssh-agent` with `ssh-add`, or open the password manager that keeps it. If its file was moved, give Git the new place, as in step 1 of [Sign your changes](#sign-your-changes) |
 | **The list of maintainers in {path} does not match the people in charge ({maintainers}). One of them has to save the file with exactly these names; after that, the list can be changed again.** | Write exactly these names into the file and save it. If they are there already, change something else as well, such as an empty line |
 | **Two changes by maintainers contradict each other in {path} ({settings}); one of them is in use. Save the file again if the other one should count.** | Two maintainers, or two of your devices, changed this setting at the same time. Write the value that should count into the file and save it. All other changes of both are in use |
 | **This device cannot verify the first maintainer list in this history. The previous list is unchanged; ask a maintainer to check the vault history.** | If somebody committed the first `sync.json` who is not in it, change something in the file and save it, such as an empty line. Do the same with `protection.json` and `access.json` if the vault has them. Otherwise find out who replaced the history or merged another vault into it |

@@ -111,7 +111,7 @@ async function planBatch({ git, cursor }) {
 
 async function analyzeBatch({
   git, actor, members = [], base, head, allowed, parseYaml, journal, locate = null,
-  limits = { maxPaths: 2000, bulkFiles: 20 }, scope = null, commits: given = null, maintainers = [], final = false, takenAt = () => null,
+  limits = { maxPaths: 2000, bulkFiles: 20 }, scope = null, commits: given = null, maintainers = [], final = false, takenAt = () => null, isAnnounced = () => false,
 }) {
   if (!validLogin(actor) || !SHA.test(base || "") || !SHA.test(head || "")) throw new Error("Activity needs a reader login and base and head commits.");
   if (typeof allowed !== "function" || typeof parseYaml !== "function") throw new Error("Activity needs Identity's scope predicate and parseYaml.");
@@ -563,6 +563,10 @@ async function analyzeBatch({
     if (significant.length) changedPages.add(p);
     const keysAt = (line, endLine = line) => { try { return texts.next !== null && line > 0 ? contentKeys(texts.next, line - 1, Math.max(line, endLine) - 1) : {}; } catch { return {}; } };
     const took = takenAt(p, head);
+    const idOf = (key, nth, round) => {
+      const id = mentionId(actor, p, key, nth, { round });
+      return took && !isAnnounced(id, p, head) ? mentionId(actor, p, key, nth, { took, round }) : id;
+    };
     const docRow = (kind, reason, author, { id, line = 0, endLine = 0, request = false, added = 0, removed = 0, keys = {}, since = "", parts }) => {
       if (!fromChange(author)) return;
       const sender = author?.login || "", at = only?.at || latestAt(who, author);
@@ -655,7 +659,7 @@ async function analyzeBatch({
         found.request ||= req;
         found.direct ||= item.entry.direct > 0;
         if (found.lines.length < MAX_PARTS) {
-          const id = mentionId(actor, p, item.key, occ, { took, round: !item.isNew && resend ? resend.round : 0 });
+          const id = idOf(item.key, occ, !item.isNew && resend ? resend.round : 0);
           found.lines.push({ id, item });
         }
         mentioned.set(sender, found);

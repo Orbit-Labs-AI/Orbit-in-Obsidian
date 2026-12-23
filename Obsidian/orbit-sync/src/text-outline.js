@@ -87,7 +87,7 @@ function crossedSections(lists, pieces, code) {
 function inPlace(sides, rows) {
   const present = new Set(rows.map(row => row.id)), places = sides.map(side => new Map(side.map((row, n) => [row.id, n])));
   return rows.every((row, at) => !row.wordy || sides.some((side, s) => {
-    const seat = places[s].has(row.id) ? seatOf(side, places[s].get(row.id), id => present.has(id)) : undefined;
+    const n = places[s].get(row.id), seat = side[n]?.rank === row.rank ? seatOf(side, n, id => present.has(id)) : undefined;
     return seat !== undefined && sitsAt(rows, at, seat);
   }));
 }

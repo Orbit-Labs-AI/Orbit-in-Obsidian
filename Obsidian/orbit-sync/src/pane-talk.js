@@ -39,14 +39,14 @@ class PaneTalk {
     if (others.some(isUnsaved)) this.short.set(view, true); else this.short.delete(view);
   }
 
-  speak(view, others, say) {
+  speak(view, cannotHear, say) {
     const before = this.speaker, { told, heard, from } = this.knownOf(view);
     this.speaker = { view, told, base: plain(view.lastSavedData) };
     try { return say(); }
     finally {
       this.speaker = before;
       this.note(view, { told: textOf(view), heard, from });
-      for (const other of others) if (other !== view && other.subpath) this.short.set(other, true);
+      for (const other of cannotHear) if (other !== view) this.short.set(other, true);
     }
   }
 
@@ -59,8 +59,9 @@ class PaneTalk {
       const joined = joinNote(view.file.path, speaker.told, at, after);
       return joined.conflicts.length ? null : joined.text;
     };
-    const [told, heard, next] = isOld ? [null] : [known.told, known.heard, textOf(view)].map(withNews);
-    if ([told, heard, next].includes(null) || !show(next)) { this.short.set(view, true); return; }
+    const [told, next] = isOld ? [null] : [known.told, textOf(view)].map(withNews);
+    if ([told, next].includes(null) || !show(next)) { this.short.set(view, true); return; }
+    const heard = withNews(known.heard) ?? joinNote(view.file.path, speaker.told, after, known.heard).text;
     view.data = told;
     this.note(view, { told, heard, from: [...new Set([...known.from, speaker.view])] });
   }

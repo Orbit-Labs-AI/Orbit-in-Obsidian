@@ -23,9 +23,10 @@ class OpenNotes {
   cardsOf(file) { return [...this.embeds].filter(card => card.file === file && typeof card.lastSavedData === "string"); }
   hearing(file) { return [...new Set([...panesOf(this.app, file), ...this.cardsOf(file)])]; }
   closing(file) { const hearing = this.hearing(file); return [...new Set([...this.saving, ...this.unsaved])].filter(view => view.file === file && typeof view.lastSavedData === "string" && !hearing.includes(view)); }
+  cannotHear(file) { return [...this.cardsOf(file).filter(card => card.subpath), ...this.closing(file)]; }
   othersOf(view) { return [...this.hearing(view.file), ...this.closing(view.file)].filter(other => other !== view); }
   statesOf(file) {
-    const left = this.left.get(file) || [], live = [...this.hearing(file).map(view => this.talk.stateOf(view)), ...this.closing(file).map(view => ({ ...this.talk.stateOf(view), short: true }))];
+    const left = this.left.get(file) || [], live = [...this.hearing(file), ...this.closing(file)].map(view => this.talk.stateOf(view));
     return [...live, ...left.filter(({ view }) => !live.some(state => state.view === view))];
   }
   composing() { return [...new Set(this.open().filter(isComposing).map(view => view.file.path))]; }
@@ -90,8 +91,9 @@ class OpenNotes {
   }
 
   save(view, native, args) {
-    if (isCard(view)) return this.talk.speak(view, this.cardsOf(view.file), () => native.apply(view, args));
-    if (this.writing.has(view.file) && view.lastSavedData === view.getViewData()) this.talk.savedAs(view, inStyle(view.lastSavedData, OTHER_STYLE));
+    if (isCard(view)) return this.talk.speak(view, this.cannotHear(view.file), () => native.apply(view, args));
+    const { file } = view, fileMayDiffer = () => this.isHalfWritten(file.path) || this.othersOf(view).some(isUnsaved);
+    if (file && view.lastSavedData === view.getViewData() && fileMayDiffer()) this.talk.savedAs(view, inStyle(view.lastSavedData, OTHER_STYLE));
     return native.apply(view, args);
   }
 
@@ -108,7 +110,7 @@ class OpenNotes {
   onInternalDataChange(view, native) {
     if (!showing(view, view.file)) return undefined;
     view.data = this.talk.knownOf(view).told;
-    return this.talk.speak(view, this.cardsOf(view.file), () => native.call(view));
+    return this.talk.speak(view, this.cannotHear(view.file), () => native.call(view));
   }
 
   setData(view, native, [text, clear]) {

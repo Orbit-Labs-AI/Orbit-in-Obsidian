@@ -46,7 +46,7 @@ class TaskFiles {
   }
   dispose() { clearTimers(this, "repairTimer"); }
 
-  scheduleRepair() { if (!this.workspace.disposed) armTimer(this, "repairTimer", 2500, () => { void this.repairRelations().catch(() => {}); }); }
+  scheduleRepair(delay = 2500) { if (!this.workspace.disposed) armTimer(this, "repairTimer", delay, () => { void this.repairRelations().catch(() => {}); }); }
   maybeScheduleRepair(next, documents, failed, key) {
     const vals = [...next.values()];
     const pIds = [...new Set(vals.filter(r => r.source.personal && r.values.parentId).map(r => r.values.parentId))].sort();
@@ -62,14 +62,15 @@ class TaskFiles {
     const needsStartup = this.parentTitles === null && canAct && (needsOwn || hasDup || liveHeavy);
     if ((this.parentTitles !== null && titles !== this.parentTitles && canAct) || needsStartup || (needsOwn && this.repairScheduledFor !== key)) {
       this.repairScheduledFor = key;
-      this.scheduleRepair();
+      this.scheduleRepair(needsOwn && vals.some(r => r.source.personal && this.namesOwnPlace(r.values, r.source.text, r.source.path)) ? 0 : 2500);
     }
     this.parentTitles = titles;
     if (canAct && vals.some(r => r.source.personal && isRolledTaskPath(r.source.path) && !isClosed(r.values.status) && documents.get(r.source.path)?.values.owner === this.workspace.actor)) {
       this.scheduleRepair();
     }
   }
-  needsRepair(data, text, p, title) { return Boolean(this.workspace.staleRelations(data, { hints: this.workspace.metaHints(text, p) })) || staleParentLabel(text, title); }
+  namesOwnPlace({ links }, text, p) { return this.workspace.metaHints(text, p).some(({ path }) => this.workspace.plugin.places?.has(path) && !links?.includes(path)); }
+  needsRepair(data, text, p, title) { return Boolean(this.workspace.staleRelations(data, { hints: this.workspace.metaHints(text, p) })) || staleParentLabel(text, title) || this.namesOwnPlace(data, text, p); }
   async repairRelations() {
     const actor = this.workspace.actor;
     if (this.workspace.disposed || !validLogin(actor)) return;

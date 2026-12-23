@@ -223,7 +223,8 @@ module.exports = Object.assign({}, require("./common"), {
   "in a folder that is a link on this device; the team keeps it": "所在的文件夹在这台设备上是链接；团队那边仍保留这些文件",
   "cannot be read: another program has the file open, or this device may not read it; Orbit Sync tries again by itself": "读不了这个文件：它正被别的程序占用，或者这台设备没有读取权限；Orbit 同步会自动重试",
   "signing is unavailable on this device, so this maintainer change stays here until Git can sign it": "这台设备暂时无法签名，这项维护者更改先留在本设备上，等 Git 能签名后再同步",
-  "Git could not sign on this device ({error}), so changes to the team settings and plugins stay here until it can.": "Git 无法在这台设备上签名（{error}），所以对团队设置和插件的更改先留在本设备上，等能签名后再同步。",
+  "Git cannot sign with the key {key} on this device, so changes that need a signature wait here and all others go out without one. Unlock the key, start the SSH agent or password manager that holds it, or correct Git's signing settings; the waiting changes then go out by themselves.":
+    "Git 在这台设备上无法用密钥 {key} 签名，所以需要签名的更改先留在这里，其他更改不带签名照常发出。请解锁这个密钥，启动保管它的 SSH agent 或密码管理器，或者改正 Git 的签名设置；之后等待中的更改会自动发出。",
   "The team requires signed maintainer commits and Git on this device has no SSH signing key, so changes to the team settings and plugins stay here until one is configured.":
     "团队要求维护者的提交必须签名，但这台设备上的 Git 没有配置 SSH 签名密钥，所以对团队设置和插件的更改先留在本设备上，等配置好密钥后再同步。",
   "a .gitattributes file in the repository would change this binary file; it stays on this device until .gitattributes is fixed": "仓库里的 .gitattributes 会改动这个二进制文件；在修好 .gitattributes 之前，它只留在这台设备上",

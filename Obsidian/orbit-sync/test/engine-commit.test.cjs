@@ -453,7 +453,7 @@ test("Sync removes an old temporary file from the team folder without publishing
   assert.equal(s.remoteText(file), null);
 });
 
-test("a device that signs every commit with OpenPGP keeps signing them, and commits nothing when it cannot", async () => {
+test("a device that signs every commit with OpenPGP keeps signing them, and what needs no signature goes out without one while it cannot", async () => {
   const s = scratchRepos();
   try {
     const gpg = path.join(s.root, "gpg.sh");
@@ -463,9 +463,10 @@ test("a device that signs every commit with OpenPGP keeps signing them, and comm
     await bob.commit();
     sign("cat > /dev/null; exit 2");
     bob.edit("a\nbob\n");
-    const tip = branchOf(s, "collab");
-    assert.equal((await bob.commit()).state, "error");
-    assert.equal(branchOf(s, "collab"), tip, "nothing goes out unsigned");
+    assert.equal((await bob.commit()).state, "synced");
+    assert.equal(s.remoteText(NOTE), "a\nbob\n");
+    assert.doesNotMatch(s.git(s.remote, "cat-file", "commit", "collab"), /^gpgsig/m);
+    bob.engine.signing.failure.at = 0;
     sign("cat > /dev/null; echo '[GNUPG:] SIG_CREATED D 1 8 00 0 0' >&2; echo '-----BEGIN PGP SIGNATURE-----'; echo; echo 'c3ludGhldGlj'; echo '-----END PGP SIGNATURE-----'");
     bob.edit("a\nbob again\n");
     await bob.commit();

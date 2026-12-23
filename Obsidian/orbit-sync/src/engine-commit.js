@@ -14,12 +14,6 @@ const { isTaken } = require("./replace-file");
 
 const INDEX = "orbit-sync-index-", LOCK_NOTE = "orbit-sync/index-lock", COMMIT_HOOKS = ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit"];
 const LETTER_CASE = "the new letter case waits, because a file here is not synced yet or you may not rename it; the text syncs as usual";
-const SIGNING_ERROR = new RegExp(
-  "failed to write commit object|gpg failed to sign|Couldn't load public key|ssh-keygen|signing failed"
-  + "|signingkey|defaultKeyCommand|Load key|incorrect passphrase|agent refused operation",
-  "i",
-);
-const signingFailed = err => SIGNING_ERROR.test(`${err?.stderr || ""}\n${err?.message || ""}`);
 const pad = v => String(v).padStart(2, "0");
 
 function zoneOf(d) {
@@ -178,6 +172,7 @@ class CommitPart {
     let made = { commit: index.parent };
     for (const move of moves) {
       made = await this.commitTree(move, { parent: made.commit, lend: work => this.withPrivateIndex(move.tree, work) }, how);
+      how.sign = made.signed;
       for (const report of move.reports) moved.set(report, made.commit);
     }
     if (last?.tree !== staged.tree) {
@@ -195,23 +190,21 @@ class CommitPart {
     if (edits.length) await this.fs.writeFile(file, `${texts.join("\n\n")}\n`);
     for (const h of edits) await index.lend(env => this.runHook(h, h === "commit-msg" ? [file] : [file, "message"], env));
     const message = edits.length ? ["-F", file] : texts.flatMap(text => ["-m", text]);
-    return { title, commit: await this.git.trimmed(["commit-tree", tree, ...(index.parent ? ["-p", index.parent] : []), ...(sign ? ["-S"] : []), ...message], { env }) };
+    return { title, ...await this.signing.commit([tree, ...(index.parent ? ["-p", index.parent] : []), ...message], { sign, env }) };
   }
 
   async commitChecked(repo, index, paths, { signing, needsSigning, holdUnsigned, groups, pages }) {
-    let staged = await index.treeOf(paths, groups), made;
+    let staged = await index.treeOf(paths, groups);
     if (!staged.named.length) return null;
     const hooks = await this.commitHooks();
     if (hooks.includes("pre-commit")) await this.runPreCommit(index);
-    let signed = signing.sign || (signing.usable && staged.paths.some(p => this.hooks.signersFile?.(p) === true));
-    try { made = await this.commitSteps(staged, index, { pages, hooks, sign: signed || (signing.wanted && !signing.ssh) }); }
-    catch (err) {
-      if (!signed || !signingFailed(err)) throw err;
-      this.noteSigningFailure(err);
-      signed = false;
-      const unsigned = staged.paths.filter(needsSigning);
-      if (unsigned.length) holdUnsigned(unsigned, true);
-      staged = await index.treeOf(paths.filter(p => !unsigned.includes(p)), groups);
+    const sign = signing.sign || signing.signOther || (signing.usable && staged.paths.some(p => this.hooks.signersFile?.(p) === true));
+    let made = await this.commitSteps(staged, index, { pages, hooks, sign });
+    const unsigned = sign && !made.signed ? staged.paths.filter(needsSigning) : [];
+    if (unsigned.length) {
+      holdUnsigned(unsigned, true);
+      const back = new Set([...unsigned, ...await this.heldConflicts.takeBack(unsigned)]);
+      staged = await index.treeOf(paths.filter(p => !back.has(p)), groups);
       if (!staged.named.length) return null;
       made = await this.commitSteps(staged, index, { pages, hooks, sign: false });
     }
@@ -220,8 +213,8 @@ class CommitPart {
     await this.setIndex(staged.entries.map(e => [e.path, e.now]));
     await this.moveBranch(repo, made.commit, index.parent, `commit: ${made.title}`);
     if (hooks.includes("post-commit")) await this.runHook("post-commit").catch(() => {});
-    return { ...staged, commit: made.commit, moved: made.moved, signed };
+    return { ...staged, commit: made.commit, moved: made.moved, signed: made.signed && signing.ssh };
   }
 }
 
-module.exports = { CommitPart, INDEX, LETTER_CASE, signingFailed };
+module.exports = { CommitPart, INDEX, LETTER_CASE };

@@ -363,6 +363,14 @@ test("an added line stands below the line it was written under; where that line 
   assert.match(record.theirs, /- 合同\n/);
 });
 
+test("a sub-item never hangs under an item that is not its own when the other member deleted its parent and moved it one level up: the parent comes back with it", () => {
+  const [other, parent, last] = ["- 客户希望先看样品。", "- 展厅的灯要重新布线。", "- 茶水"], place = "地点在三楼会议室。", own = `    - 周四之前交稿。${place}`;
+  const { text: kept, conflicts } = merge(text([other, parent, `    - 周五之前交稿。${place}`, last]), text([other, parent, own, last]), text([other, `- 周一之前交稿。${place}`, last]));
+  assert.deepEqual([kept, conflicts.map(({ ours, theirs }) => [ours, theirs])], [text([other, parent, own, last]), [[text([parent, own]), text([`- 周一之前交稿。${place}`])]]]);
+  const [first, changed, taken] = ["- 预算还没有定下来。", "- 预算还没有定下来。财务部明天给出答复。", "- 先照去年的数目来做。周五之前交稿。"], item = `    - 周五之前交稿。${place}`;
+  assert.equal(merge(text([first, other, parent, item, last]), text([changed, other, parent, item, last]), text([taken, other, `- ${place}`, last])).text, text([changed, other, parent, item, last]));
+});
+
 test("where a line cannot be told for certain, ours stays whole and the record keeps theirs whole", () => {
   const record = asks(["- 张三负责报价，周五前"], ["- 会议改到周三下午两点"], ["- 客户取消了订单"]);
   assert.deepEqual([record.base, record.ours, record.theirs], ["- 张三负责报价，周五前\n", "- 会议改到周三下午两点\n", "- 客户取消了订单\n"]);

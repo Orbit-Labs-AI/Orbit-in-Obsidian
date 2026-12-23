@@ -78,8 +78,12 @@ class AccessHost {
     this.protectionRules = this.ruleFile("protection", parseProtection);
     this.accessRules = this.ruleFile("access", async text => {
       await this.protectionRules.turn;
-      return parseEditRules(text, { privateFolder: this.protectionRules.last?.value?.privateFolder || "" });
+      return parseEditRules(text, { privateFolder: this.privateFolder || "" });
     });
+  }
+  get privateFolder() {
+    const { last } = this.protectionRules;
+    return last ? last.value?.privateFolder || "" : null;
   }
   teamFile(name) { return vaultPaths.teamConfigPath(vaultPaths.rootNames(this.app), name); }
   get file() { return this.teamFile("access.json"); }

@@ -178,9 +178,10 @@ class OrbitIdentityPlugin extends Plugin {
   set reviewService(v) { this._reviewService = v; }
   get guide() { return (this._guide ||= new (require("./guide").GuideService)(this)); }
   set guide(v) { this._guide = v; }
+  get places() { return (this._places ||= require("../../orbit-collab-core/team-places").teamPlaces(this.app, () => this.access)); }
   get moves() {
     return (this._moves ||= new (require("../../orbit-collab-core/path-moves").PathMoves)({
-      app: this.app, actor: () => this.getActor(), onChange: () => this.emit("orbit-moves:changed"),
+      app: this.app, places: this.places, actor: () => this.getActor(), onChange: () => this.emit("orbit-moves:changed"),
     }));
   }
   set moves(v) { this._moves = v; }
@@ -189,7 +190,7 @@ class OrbitIdentityPlugin extends Plugin {
       const { DocumentLifecycle } = require("../../orbit-collab-core/document-lifecycle");
       this._lifecycle = new DocumentLifecycle({
         app: this.app, moves: this.moves, tracked: p => this.trackedPath(p), documents: () => this.workspaceService?.documents,
-        canWrite: () => {
+        places: this.places, canWrite: () => {
           try { if (this.disposed || this.storeMoving || !this.layoutStarted) return false; this.workspaceService.assertWrite(); return true; }
           catch { return false; }
         },
@@ -252,7 +253,7 @@ class OrbitIdentityPlugin extends Plugin {
         const s = liveComments(this);
         return (typeof s?.journalSource === "function" ? s.journalSource(vals, docId) : s?.sourceFor(vals, docId)) || null;
       },
-      actor: () => this.getActor(), isAdmin: l => this.isAdmin(l), onChange: d => this.journalChanged(d), storeEvents: true,
+      actor: () => this.getActor(), isAdmin: l => this.isAdmin(l), onChange: d => this.journalChanged(d), storeEvents: true, assertShared: patch => this.places.assertShared(patch),
       noteRemovals: files => require("../../orbit-core/collab/store-removals").noteRemovals(app, files),
     });
     this._reminderService = null;
@@ -359,6 +360,7 @@ class OrbitIdentityPlugin extends Plugin {
       deviceId: () => (this.disposed ? null : this.deviceId()),
       build: this.suiteBuild(),
       moves: Object.freeze({ version: 1, ...bindLazy(() => this.moves, ["resolve", "history", "names", "list", "trail", "livesOn", "leftFrom", "isCommitted", "isLater", "current"]), ready: path => this.moves.isRead(path) }),
+      places: Object.freeze({ version: 1, ...bindLazy(() => this.places, ["has", "learn"]) }),
       documentLifecycle: Object.freeze({
         version: 1,
         status: (p, record) => this.lifecycleCall(() => this.lifecycle.status(p, record), { state: "unknown", path: p, from: p, at: null, by: null, commit: null }),
@@ -459,7 +461,7 @@ class OrbitIdentityPlugin extends Plugin {
     this.closeDocuments = documentsMod().openTaskStore(this.app, {
       owner: this, logger: this.logger, actor: () => this.getActor(), device: () => this.deviceId(),
       isAdmin: login => this.isAdmin(login), wroteAsAdmin: (login, line) => teamAdminMod().wroteAsAdmin(this, login, line), adminsKnown: () => this.adminsKnown(), adminsUnavailable: () => Boolean(this.issues?.admins),
-      moves: () => (this.disposed ? null : this.moves),
+      moves: () => (this.disposed ? null : this.moves), places: () => this.places,
       folder: () => (this.layoutConfirmed || currentLayout() === 2 ? place("tasksDb") : ""),
       exclusive: work => this.withStore(work),
       onProblem: text => this.setIssue("documents", text ? new Error(text) : null),
@@ -1497,7 +1499,7 @@ class OrbitIdentityPlugin extends Plugin {
   validateNotePath(p, settings = this.settings, { physical = true } = {}) {
     if (settings === this.settings && !this.settingsTrusted) throw refuse(t("Local exclusion settings could not be read. Repair and save preferences before file operations."), "NOT_READY");
     const segs = relativeSegments(p);
-    if (!/\.md$/i.test(p) || segs.some(s => s.startsWith(".") || PROTECTED_FOLDER.test(s))) throw refuse(t("Choose a Markdown (.md) path outside hidden, private, and archive folders."), "HIDDEN_PATH");
+    if (!/\.md$/i.test(p) || this.places.isInFolder(p) || segs.some(s => s.startsWith(".") || PROTECTED_FOLDER.test(s))) throw refuse(t("Choose a Markdown (.md) path outside hidden, private, and archive folders."), "HIDDEN_PATH");
     if (!require("../../orbit-core/storage/vault-paths").safeNotePath(p)) throw refuse(t("The collaboration protocol does not allow this note path."), "HIDDEN_PATH");
     if (physical) mdMod().assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), p);
     const lower = foldPath(p);

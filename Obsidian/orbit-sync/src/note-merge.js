@@ -14,12 +14,18 @@ function joinNote(path, base, ours, theirs, at = Date.now()) {
   return { text: ours, conflicts: [{ kind: "text", line: 0, from: 0, to: ours.length, quote: "", prefix: "", suffix: "", base, ours, theirs }] };
 }
 
+function afterThoseHeard(states) {
+  const left = [...states], order = [];
+  while (left.length) order.push(...left.splice(Math.max(0, left.findIndex(({ from }) => !left.some(({ view }) => from.includes(view)))), 1));
+  return order;
+}
+
 function typings(all, disk) {
   const isKnown = all.some(({ base }) => base === disk), states = all.map(state => (isKnown && state.base !== disk ? { ...state, short: true } : state));
   const [lead, ...others] = [...states].sort((a, b) => a.short - b.short || b.fresh - a.fresh);
   if (!lead) return [];
   const here = new Set(states.map(({ view }) => view)), own = state => ({ ...state, base: state.from.every(view => here.has(view)) ? state.heard : state.base });
-  return (lead.short ? states.map(own) : [lead, ...others.map(state => ({ ...state, base: state.told }))]).filter(({ base, text }) => base !== text);
+  return (lead.short ? afterThoseHeard(states).map(own) : [lead, ...others.map(state => ({ ...state, base: state.told }))]).filter(({ base, text }) => base !== text);
 }
 
 function joinTyping(path, raw, ...groups) {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { createTeam, release, syncFile, LIST, SYNC } from "./held-device.mjs";
+import { createTeam, notices, release, syncFile, LIST, SYNC } from "./held-device.mjs";
 
 const SPLIT = "orbit-split-explorer", SHARED = `Tools/obsidian/plugins/${SPLIT}.json`, DATA = `.obsidian/plugins/${SPLIT}/data.json`, ACCESS = "Tools/obsidian/access.json";
 const PEOPLE = ["maint", "carol"], members = [...PEOPLE, "bob", "dave"].map(id => ({ id, label: id })), json = value => `${JSON.stringify(value, null, 2)}\n`;
@@ -38,7 +38,7 @@ async function change(device, more) {
   device.write(DATA, json({ ...read(device, DATA), ...more }));
   await device.config.serial(() => device.config.applySettings(SPLIT));
 }
-const lockKey = (device, isLocked) => { device.engine.signingFailure = isLocked ? { at: Date.now() + 3600000, message: "the key is locked" } : null; };
+const lockKey = (device, isLocked) => { device.engine.signing.failure = isLocked ? { at: Date.now() + 3600000, message: "the key is locked" } : null; };
 
 test("an option that a maintainer changes while another maintainer's version of the same settings lands goes out together with it", async t => {
   const { team, push, device } = signedTeam(t), maint = device("maint"), { engine } = maint, { moveBranch } = engine;
@@ -139,3 +139,53 @@ for (const [who, next] of [["a maintainer", { ...RULES, hers: true }], ["somebod
     assert.deepEqual(bob.status(), []);
   });
 }
+
+function lockable(team, maint) {
+  const key = path.join(team.s.root, "maint_key"), lock = `${key}.locked`, signer = path.join(team.s.root, "signer.sh");
+  fs.writeFileSync(signer, `#!/bin/sh\nif [ "$2" = sign ] && [ -e '${lock}' ]; then echo 'Load key "${key}": incorrect passphrase supplied to decrypt private key' >&2; exit 1; fi\nexec ssh-keygen "$@"\n`, { mode: 0o755 });
+  team.s.git(maint.dir, "config", "gpg.ssh.program", signer);
+  return { key, lock, async tryAgain() { if (maint.engine.signing.failure) maint.engine.signing.failure.at -= 61000; await maint.cycle(); } };
+}
+
+test("a setting that waits because its key is locked goes out with one conflict record, also when signing was tried again between the colleague's changes", async t => {
+  const { team, push, device } = signedTeam(t), maint = device("maint"), { key, lock, tryAgain } = lockable(team, maint);
+  await maint.start();
+  fs.writeFileSync(lock, "");
+  await change(maint, { width: 300 });
+  await maint.cycle();
+  assert.ok(maint.engine.signing.failure, "the commit was tried and could not be signed");
+  for (const width of [101, 102, 103]) {
+    push("carol", { [SHARED]: json({ ...OWN, width }) });
+    await maint.cycle();
+    await tryAgain();
+    assert.equal(JSON.parse(team.remote(SHARED)).width, width);
+  }
+  const early = recordsAt(team);
+  fs.unlinkSync(lock);
+  for (let round = 0; round < 2; round++) await tryAgain();
+  assert.equal(JSON.parse(team.remote(SHARED)).width, 300);
+  assert.deepEqual([early, recordsAt(team)], [[], [`${SHARED} width 200 300 103 maint carol`]]);
+});
+
+test("a conflict record that was on its way when the key turned out to be locked waits on the device again with its setting, and the member reads once which key it is", async t => {
+  const { team, push, device } = signedTeam(t), maint = device("maint"), { key, lock, tryAgain } = lockable(team, maint);
+  const told = () => maint.config.problems.get("signing-key") || "", onTheWay = () => team.s.git(maint.dir, "ls-files", "-co", "--exclude-standard").split("\n").filter(p => p.includes("conflicts/"));
+  await maint.start();
+  fs.writeFileSync(lock, "");
+  await change(maint, { width: 300 });
+  await maint.cycle();
+  push("carol", { [SHARED]: json({ ...OWN, width: 101 }) });
+  await maint.cycle();
+  maint.write("Notes/plan.md", "his words\n");
+  await maint.restart();
+  await maint.cycle();
+  assert.ok(maint.engine.signing.failure, "signing was tried again after the restart");
+  assert.deepEqual([team.remote("Notes/plan.md"), JSON.parse(team.remote(SHARED)).width, recordsAt(team), onTheWay()], ["his words\n", 101, [], []]);
+  assert.ok(told().includes(key), told());
+  push("carol", { [SHARED]: json({ ...OWN, width: 102 }) });
+  await maint.cycle();
+  fs.unlinkSync(lock);
+  await tryAgain();
+  assert.deepEqual([JSON.parse(team.remote(SHARED)).width, recordsAt(team), told()], [300, [`${SHARED} width 200 300 102 maint carol`], ""]);
+  assert.equal(notices.filter(text => String(text).includes(key)).length, 1);
+});
