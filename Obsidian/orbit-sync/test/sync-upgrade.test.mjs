@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { execFile, execFileSync } from "node:child_process";
 
 import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
+import { QUIET_GIT_CONFIG } from "../../orbit-testkit/quiet-git.cjs";
 
 const require = createRequire(import.meta.url);
 const Module = require("node:module");
@@ -64,7 +65,7 @@ function makeGitEnv(home) {
     GIT_TERMINAL_PROMPT: "0",
     LC_ALL: "C",
   };
-  fs.writeFileSync(env.GIT_CONFIG_GLOBAL, "");
+  fs.writeFileSync(env.GIT_CONFIG_GLOBAL, QUIET_GIT_CONFIG);
   return env;
 }
 
@@ -1107,14 +1108,20 @@ async function artifactDevice(s, dir) {
 
 function makeStubWindow() {
   const prev = globalThis.window;
+  const timers = new Set();
   const stub = {
     addEventListener() {},
     removeEventListener() {},
-    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    setTimeout: (fn, ms) => {
+      const timer = setTimeout(fn, ms);
+      timers.add(timer);
+      return timer;
+    },
     clearTimeout: id => clearTimeout(id),
   };
   globalThis.window = stub;
   return () => {
+    for (const timer of timers) clearTimeout(timer);
     if (prev === undefined) delete globalThis.window;
     else globalThis.window = prev;
   };
