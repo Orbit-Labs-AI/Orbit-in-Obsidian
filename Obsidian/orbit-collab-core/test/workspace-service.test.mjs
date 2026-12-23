@@ -196,6 +196,13 @@ async function pendingObservation(f, id) {
   assert.ok(f.service.flushPlan, "an observation waits for its flush");
 }
 
+test("a history record that a compaction leaves out is written down as removed by Orbit", () => {
+  const { service } = workspaceFixture(), local = new Map(), record = "Collaboration/log/history/2026-11/00000000-0000-4000-8000-000000000001.json";
+  Object.assign(service.app, { loadLocalStorage: key => local.get(key) ?? null, saveLocalStorage: (key, value) => { local.set(key, value); } });
+  service.historyStore.noteRemovals([[record, "{}\n"]]);
+  assert.deepEqual(require("../../orbit-core/collab/store-removals.js").storeRemovals(service.app).noted([record]), [record]);
+});
+
 test("the first scan announces the whole index: the event's records and documents are null", async () => {
   const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n", "Notes/b.md": "Prose only\n" });
   await f.service.scan();
