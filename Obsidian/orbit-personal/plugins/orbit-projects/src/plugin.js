@@ -2,6 +2,8 @@
 const { Plugin, Modal, Setting, Notice, MarkdownView } = require("obsidian");
 const { ensureKitStyles, releaseKitStyles } = require("../../../../orbit-core/ui/kit-styles");
 const { t, configureI18n, registerCatalogs } = require("../../../../orbit-core/runtime/i18n");
+const { renamedPath } = require("../../../../orbit-core/storage/vault-paths");
+const { typingModal } = require("../../../../orbit-core/ui/composition");
 const { requestRefusal } = require("../../../../orbit-core/runtime/request-errors");
 const { reportRecord } = require("../../../../orbit-core/runtime/report");
 const { cacheAge } = require("../../../../orbit-core/runtime/cache-age");
@@ -9,20 +11,20 @@ const { actionError } = require("../../../../orbit-core/ui/action-error");
 const { place, within } = require("../../../core/store-layout");
 const {
   normalizeFolder, normalizeRepo, pathKey, repoKey, movedPath, matchProject, checkedFolder, loadBindings, changeBindings,
-  loadPublications, savePublication, readSnapshot, writeSnapshot,
+  readPublications, savePublication, readSnapshot, writeSnapshot,
 } = require("./bindings");
 const { resolveAuth } = require("./auth");
 const { GitHubClient, githubWords, parseGitHubUrl } = require("./github");
-const { preparePublishPayload } = require("./publish");
+const { deviceNotes, publishNote } = require("./publish-run");
 const { VIEW_TYPE, ProjectsView, safeHttpUrl, stateWord } = require("./view");
 registerCatalogs([() => require("../../../../orbit-core/locales/personal/common"), () => require("./catalog")]);
 const STORE_READ_DELAY_MS = 300, LIST_REUSE_MS = 60000, NEWS_ROWS = 20;
-class BindProjectModal extends Modal {
+class BindProjectModal extends typingModal(Modal) {
   constructor(app, plugin, opts = {}) { super(app); this.plugin = plugin; this.opts = opts; }
   onOpen() {
     ensureKitStyles(this.contentEl, "base", this.plugin);
-    let repo = this.opts.existing?.repo || "";
-    let folder = this.opts.folder ?? this.opts.existing?.folder ?? "";
+    const { existing } = this.opts;
+    let repo = existing?.repo || "", folder = this.opts.folder ?? existing?.folder ?? "";
     this.contentEl.textContent = "";
     new Setting(this.contentEl)
       .setName(t("Repository (account/repo)"))
@@ -32,23 +34,34 @@ class BindProjectModal extends Modal {
       .addText(c => c.setValue(folder).onChange(v => { folder = v; }));
     new Setting(this.contentEl)
       .addButton(b => b.setButtonText(t("Cancel")).onClick(() => this.close()))
-      .addButton(b => b.setButtonText(t("Save binding")).setCta().onClick(async () => {
-        try {
-          await this.plugin.bindProject({
-            repo,
-            folder,
-            previousId: this.opts.existing?.id,
-            previousRepo: this.opts.existing?.repo,
-            previousFolder: this.opts.existing?.folder,
-          });
-          new Notice(t("Project binding saved."));
-          this.close();
-        } catch (err) {
-          new Notice(String(err?.message || err));
-        }
-      }));
+      .addButton(b => b.setButtonText(t("Save binding")).setCta().onClick(() => this.save({ repo, folder })));
+  }
+  async save({ repo, folder }) {
+    if (this.saving) return;
+    this.saving = true;
+    const { existing } = this.opts;
+    try {
+      await this.plugin.bindProject({ repo, folder, previousId: existing?.id, previousRepo: existing?.repo, previousFolder: existing?.folder });
+      new Notice(t("Project binding saved."));
+      this.close();
+    } catch (error) { this.plugin.say(error, "bind-folder"); }
+    finally { this.saving = false; }
   }
   onClose() { if (this.contentEl) this.contentEl.textContent = ""; }
+}
+class SameNoteModal extends Modal {
+  constructor(app, plugin, ref, answer) { super(app); Object.assign(this, { plugin, ref, answer }); }
+  onOpen() {
+    ensureKitStyles(this.contentEl, "base", this.plugin);
+    const choose = answer => () => { this.answer(answer); this.close(); };
+    new Setting(this.contentEl)
+      .setName(t("Is this the note that was published as {ref}?", { ref: this.ref }))
+      .setDesc(t("A note with this name was published and then deleted. Updating replaces the text of that issue."));
+    new Setting(this.contentEl)
+      .addButton(b => b.setButtonText(t("Publish as a new issue")).onClick(choose("new")))
+      .addButton(b => b.setButtonText(t("Update {ref}", { ref: this.ref })).setCta().onClick(choose("same")));
+  }
+  onClose() { this.answer(""); this.contentEl.textContent = ""; }
 }
 class OrbitProjectsPlugin extends Plugin {
   async onload() {
@@ -60,6 +73,7 @@ class OrbitProjectsPlugin extends Plugin {
     this.lists = new Map();
     this.drafts = new Map();
     this.acting = new Set();
+    this.publishing = new Set();
     this.notifyDrops = [];
     this.notifyListeners = new Set();
     this.auth = { token: "", source: "none", host: "github.com" };
@@ -122,7 +136,11 @@ class OrbitProjectsPlugin extends Plugin {
     const touched = (...paths) => {
       if (paths.some(path => typeof path === "string" && (path === place("projects") || within(path, place("publications"))))) this.readStoreSoon();
     };
-    for (const name of ["create", "modify", "delete"]) this.registerEvent(vault.on(name, file => touched(file?.path)));
+    for (const name of ["create", "modify"]) this.registerEvent(vault.on(name, file => touched(file?.path)));
+    this.registerEvent(vault.on("delete", file => {
+      touched(file?.path);
+      deviceNotes(this.app).noteDeleted(file.path, this.publications);
+    }));
     this.registerEvent(vault.on("rename", (file, from) => {
       touched(file?.path, from);
       this.moves = (this.moves || Promise.resolve()).then(() => this.followMove(from, file.path)).catch(error => this.say(error, "folder-moved"));
@@ -135,7 +153,7 @@ class OrbitProjectsPlugin extends Plugin {
   async loadStore() {
     const reading = this.storeRead = {};
     const bindings = await loadBindings(this.app.vault).then(projects => ({ projects, problem: "" }), error => ({ projects: null, problem: error.message }));
-    const publications = await loadPublications(this.app.vault);
+    const publications = await readPublications(this.app.vault).then(found => found.records, () => this.publications);
     if (this.unloaded || reading !== this.storeRead) return;
     const known = () => JSON.stringify([this.boundProjects, this.bindingsProblem, this.publications]), before = known();
     if (bindings.projects) this.boundProjects = bindings.projects;
@@ -150,12 +168,20 @@ class OrbitProjectsPlugin extends Plugin {
     this.bindingsProblem = "";
   }
   async followMove(from, to) {
-    if (this.unloaded || !this.boundProjects.some(p => movedPath(p.folder, from, to))) return;
-    await this.saveProjects(projects => projects.map(p => {
+    if (this.unloaded) return;
+    deviceNotes(this.app).noteMoved(from, to);
+    const moved = this.publications.map(record => ({ ...record, path: renamedPath(record.path, to, from) })).filter(record => record.path);
+    for (const record of moved) await savePublication(this.app.vault, record);
+    if (moved.length) {
+      this.storeRead = null;
+      this.publications = this.publications.map(record => moved.find(({ id }) => id === record.id) || record);
+    }
+    const isBound = this.boundProjects.some(p => movedPath(p.folder, from, to));
+    if (isBound) await this.saveProjects(projects => projects.map(p => {
       const folder = movedPath(p.folder, from, to);
       return folder ? { ...p, id: `${p.repo}:${folder}`, folder } : p;
     }));
-    this.emitChanged("bindings");
+    if (isBound || moved.length) this.emitChanged("bindings");
   }
   onunload() { this.unloaded = true; clearTimeout(this.storeTimer); this.withdrawNotifyProviders(); this.github?.dispose(); releaseKitStyles(this); }
   projects() { return (this.boundProjects || []).map(p => ({ ...p })); }
@@ -305,18 +331,22 @@ class OrbitProjectsPlugin extends Plugin {
     this.emitChanged("bindings", [wanted]);
     return this.projects();
   }
+  askSameNote({ repo, number }) { return new Promise(resolve => { new SameNoteModal(this.app, this, `${repo}#${number}`, resolve).open(); }); }
   async publishActiveNote() {
-    const file = this.app.workspace?.getActiveViewOfType?.(MarkdownView)?.file; if (!file) return null;
-    const proj = this.projectOf(file.path); if (!proj) throw requestRefusal(t("No project bound for this folder."), "NOT_FOUND");
-    const payload = preparePublishPayload(await this.app.vault.cachedRead(file), file.basename);
-    const existing = this.publications.find(p => p.path === normalizeFolder(file.path) && p.repo === proj.repo);
-    const res = await this.withLogin(token => this.github.publishIssue(proj.repo, { ...payload, number: existing?.number || 0 }, { token }), { required: true });
-    const rec = await savePublication(this.app.vault, { id: existing?.id, path: file.path, repo: proj.repo, number: res.data?.number
-      || existing?.number || 0, kind: "issue", url: res.data?.html_url || "", title: payload.title });
-    this.publications = [rec, ...this.publications.filter(p => p.id !== rec.id)];
-    this.emitChanged("publish", [rec.id]);
-    new Notice(t("Note published."));
-    return rec;
+    const file = this.app.workspace?.getActiveViewOfType?.(MarkdownView)?.file;
+    if (!file) throw requestRefusal(t("Open a note first, then publish it."), "NOT_FOUND");
+    if (this.publishing.has(file)) throw requestRefusal(t("This note is being published already."), "CONFLICT");
+    this.publishing.add(file);
+    try {
+      const done = await publishNote(this, file);
+      if (!done || this.unloaded) return null;
+      const { record, stayed } = done, ref = `${record.repo}#${record.number}`;
+      this.storeRead = null;
+      this.publications = [record, ...this.publications.filter(({ id }) => id !== record.id)];
+      this.emitChanged("publish", [record.id]);
+      new Notice(stayed ? t("Note published as {ref}. Left out: {count} pictures or embedded notes of this vault.", { ref, count: stayed }) : t("Note published as {ref}.", { ref }));
+      return record;
+    } finally { this.publishing.delete(file); }
   }
   lookup(url) {
     const info = parseGitHubUrl(url);

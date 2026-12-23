@@ -111,8 +111,8 @@ describe("Orbit Projects (Personal opt-in network add-on)", () => {
 
     const pub = await bindings.savePublication(vault, { path: "Projects/App/spec.md", repo: "acme/app", number: 12, url: "https://github.com/acme/app/issues/12", title: "Spec" });
     assert.ok(vault.files.has(`${place("publications")}/${pub.id}.json`));
-    const pubs = await bindings.loadPublications(vault);
-    assert.equal(pubs.length, 1);
+    const pubs = await bindings.readPublications(vault);
+    assert.equal(pubs.records.length, 1);
 
     const snapP = bindings.snapshotPath(".obsidian/plugins/orbit-projects", "acme/app");
     assert.equal(snapP, ".obsidian/plugins/orbit-projects/snapshots/acme_app.json");

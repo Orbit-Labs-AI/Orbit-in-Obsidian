@@ -22,6 +22,7 @@ export function projectsApp({ language = "en", personal = {} } = {}) {
   Object.assign(app.vault, { on, getAllLoadedFiles: () => folders().map(path => ({ path, children: [] })) });
   Object.assign(app, {
     emit, leaves,
+    orbitDiagnostics: { records: [], push(record) { this.records.push(record); } },
     plugins: { plugins: { "orbit-personal": { settings: { language }, ...personal } } },
     loadLocalStorage: key => stored.get(key) ?? null,
     saveLocalStorage: (key, value) => { if (value === null) stored.delete(key); else stored.set(key, value); },

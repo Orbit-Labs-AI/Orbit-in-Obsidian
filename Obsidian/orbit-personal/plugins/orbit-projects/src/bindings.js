@@ -90,26 +90,31 @@ function checkedFolder(vault, folder) {
   return spelled;
 }
 
-async function loadPublications(vault) {
-  const dir = place("publications"), adapter = vault?.adapter; if (!adapter) return [];
-  try {
-    if (typeof adapter.exists === "function" && !(await adapter.exists(dir))) return [];
-    const listed = await adapter.list(dir), out = [];
-    for (const file of (listed?.files || []).filter(f => f.endsWith(".json")).sort()) {
-      try { const rec = JSON.parse(await adapter.read(file)); if (rec && typeof rec.path === "string" && rec.repo) out.push(rec); } catch {}
-    }
-    return out.sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
-  } catch { return []; }
+function publicationFrom(raw, id) {
+  const repo = isPlain(raw) && !(raw.schema > SCHEMA) ? normalizeRepo(raw.repo) : "";
+  if (!repo || typeof raw.path !== "string") return null;
+  return {
+    schema: SCHEMA, id, path: normalizeFolder(raw.path), repo, number: Number(raw.number) || 0, kind: raw.kind === "pr" ? "pr" : "issue",
+    url: String(raw.url || ""), title: String(raw.title || ""), updatedAt: String(raw.updatedAt || ""),
+  };
 }
-async function savePublication(vault, record) {
-  const dir = place("publications"), id = record?.id || newId();
-  const clean = {
-    schema: 1, id, path: normalizeFolder(record.path), repo: normalizeRepo(record.repo), number: Number(record.number) || 0,
-      kind: record.kind === "pr" ? "pr" : "issue", url: String(record.url || ""), title: String(record.title || ""), updatedAt: record.updatedAt
-      || new Date().toISOString() };
-  await ensureFolder(vault, dir);
-  await vault.adapter.write(`${dir}/${id}.json`, `${JSON.stringify(clean, null, 2)}\n`);
-  return clean;
+async function readPublications(vault) {
+  const dir = place("publications"), { adapter } = vault, records = [], unreadable = [];
+  if (!(await adapter.exists(dir))) return { records, unreadable };
+  const files = (await adapter.list(dir)).files.filter(file => file.endsWith(".json"));
+  await Promise.all(files.map(async file => {
+    const id = file.slice(dir.length + 1, -".json".length);
+    const found = await readRecord({ read: path => fileText(adapter, path) }, file, raw => publicationFrom(raw, id));
+    if (found.value) records.push(found.value);
+    else if (found.unreadable) unreadable.push(file);
+  }));
+  return { records: records.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), unreadable };
+}
+async function savePublication(vault, { id = newId(), updatedAt = new Date().toISOString(), ...rest }) {
+  const record = publicationFrom({ ...rest, updatedAt }, id);
+  await ensureFolder(vault, place("publications"));
+  await atomicWriteFile(vault.adapter, `${place("publications")}/${id}.json`, `${JSON.stringify(record, null, 2)}\n`);
+  return record;
 }
 const snapshotPath = (pluginDir, key) => `${normalizeFolder(pluginDir || ".obsidian/plugins/orbit-projects")}/snapshots/${String(key
   || "cache").replace(/[^a-zA-Z0-9._-]+/g, "_")}.json`;
@@ -129,5 +134,5 @@ async function writeSnapshot(adapter, pluginDir, key, data) {
 }
 module.exports = {
   normalizeFolder, normalizeRepo, normalizeProject, pathKey, repoKey, movedPath, matchProjectWithTier, matchProject, checkedFolder,
-  loadBindings, changeBindings, loadPublications, savePublication, snapshotPath, readSnapshot, writeSnapshot,
+  loadBindings, changeBindings, readPublications, savePublication, snapshotPath, readSnapshot, writeSnapshot,
 };
