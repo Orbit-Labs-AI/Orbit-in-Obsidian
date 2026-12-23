@@ -18,7 +18,7 @@ const {
 } = require("./ui");
 const { statusPatch, shownOf, asStored, storedLinks } = require("./task-change");
 const { taskRefusal } = require("./task-rights");
-const { writeTask } = require("./task-write");
+const { writeTask, eachTask } = require("./task-write");
 const {
   BoardModal, kitButton, sortableList, savingControl, relatedLinkState, addRelation, removeRelation,
   relatedTasks,
@@ -208,7 +208,7 @@ class TaskDetailPane {
       plugin, app: host.app || plugin.app, id, host, embedded: Boolean(opts.embedded),
       error: "", expanded: false, disposed: false, focusCommentId: typeof opts.commentId === "string" ? opts.commentId : "",
       drawnSections: new Map(), sectionOwners: new Map(), inputs: null, pendingFocus: null,
-      pickers: {}, drafts: opts.pickerDrafts || {},
+      pickers: {}, pickersOf: "", drafts: opts.pickerDrafts || {},
       renderOwner: host.renderOwner || new Component(),
     });
     if (!host.renderOwner) this.renderOwner.load();
@@ -256,7 +256,8 @@ class TaskDetailPane {
   }
 
   pickerDrafts() {
-    return { ...this.drafts, ...Object.fromEntries(Object.entries(this.pickers).map(([field, el]) => [field, el.editDraft()])) };
+    const typed = Object.fromEntries(Object.entries(this.pickers).map(([field, el]) => [field, el.editDraft()]));
+    return { ...this.drafts, [this.pickersOf]: { ...this.drafts[this.pickersOf], ...typed } };
   }
 
   releasePickers() {
@@ -522,9 +523,11 @@ class TaskDetailPane {
         onApply: ids => {
           this.pendingFocus = "subtasks-adopt";
           void this.attempt("Add existing tasks", async () => {
-            const failed = [], byId = taskRelations(this.plugin.snapshot()).byId;
-            for (const id of ids) { try { await addRelation(this.plugin, "parent", rec.id, id); } catch (err) { failed.push(`${plainTitleOf(byId.get(id) || { values: {} })}: ${errorText(err)}`); } }
-            if (failed.length) throw new Error(t("These tasks could not become subtasks: {items}", { items: failed.join(t(", ")) }));
+            const failed = [], left = await eachTask(this.plugin, ids, (id, actor) => addRelation(this.plugin, "parent", rec.id, id, actor), {
+              failed: (err, title) => { failed.push(`${title}: ${errorText(err)}`); },
+            });
+            const told = [failed.length ? t("These tasks could not become subtasks: {items}", { items: failed.join(t(", ")) }) : "", left].filter(Boolean);
+            if (told.length) throw new Error(told.join(" "));
           }, adopt);
         },
       }), { icon: "list-tree", focus: "subtasks-adopt" });
@@ -570,7 +573,10 @@ class TaskDetailPane {
         kind: "related", ends: tk => [rec.id, tk.id], exclude: [rec.id, ...ids], multiple: true, title: "Related tasks",
         onApply: chosen => {
           this.pendingFocus = "related-add";
-          void this.attempt("Add related tasks", async () => { for (const id of chosen) await addRelation(this.plugin, "related", rec.id, id); }, add);
+          void this.attempt("Add related tasks", async () => {
+            const left = await eachTask(this.plugin, chosen, (id, actor) => addRelation(this.plugin, "related", rec.id, id, actor));
+            if (left) throw new Error(left);
+          }, add);
         },
       }), { focus: "related-add" });
     }
@@ -637,6 +643,8 @@ class TaskDetailPane {
   renderProperties(rec, snap, writable, native, rel, linked) {
     const v = rec.values, inline = isInlineTask(rec), editable = writable && !native && !inline;
     const list = element(this.side, "dl", "orbit-ui-props orbit-board-props");
+    this.pickersOf = snap.actor || "";
+    const drafts = this.drafts[this.pickersOf] ||= {};
     const row = (field, label, fill) => {
       element(list, "dt", "", label).dataset.field = field;
       const cell = element(list, "dd");
@@ -687,8 +695,8 @@ class TaskDetailPane {
         const el = makeRichField(f, this.plugin, cell, v[f], next => this.saveField(f, next, null, rec, "", el));
         if (el.restoreDraft) {
           this.pickers[f] = el;
-          el.restoreDraft(this.drafts[f]);
-          delete this.drafts[f];
+          el.restoreDraft(drafts[f]);
+          delete drafts[f];
         }
         el.classList.add(`orbit-board-prop-${cls}`);
         const target = el.querySelector?.("input, select");

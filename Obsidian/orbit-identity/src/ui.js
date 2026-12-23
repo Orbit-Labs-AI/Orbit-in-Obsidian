@@ -2,6 +2,7 @@
 
 const { Modal, Notice } = require("obsidian");
 const { t } = require("../../orbit-core/runtime/i18n");
+const { composingKey, typingModal } = require("../../orbit-core/ui/composition");
 
 const kitMod = () => require("../../orbit-core/ui/ui-kit");
 const controlsMod = () => require("../../orbit-core/ui/controls");
@@ -137,7 +138,7 @@ function diagnosticText(d) {
   return `${t(msg)}${typeof d?.path === "string" ? ` (${d.path})` : ""}`;
 }
 
-class OrbitModal extends (Modal || class {}) {
+class OrbitModal extends typingModal(Modal || class {}) {
   constructor(plugin) { super(plugin.app); Object.assign(this, { plugin, busy: false, closed: false, revisions: {}, ends: [], refs: [] }); }
   onOpen() { this.closed = false; this.plugin.dialogs?.add(this); }
   frame(title, { narrow = false, cls = "" } = {}) {
@@ -147,7 +148,7 @@ class OrbitModal extends (Modal || class {}) {
     this.titleEl.setText(title);
     if (typeof this.submit === "function") {
       this.contentEl.addEventListener("keydown", e => {
-        if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing) { e.preventDefault(); if (!this.problem) void this.submit(); }
+        if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !composingKey(e)) { e.preventDefault(); if (!this.problem && !this.authorOnly?.away) void this.submit(); }
       });
     }
   }
@@ -171,7 +172,7 @@ class OrbitModal extends (Modal || class {}) {
     const inp = box.createEl("input", { type: "text", attr: { id, autocomplete: "off", placeholder, "data-field": field, ...attr } });
     inp.value = value;
     inp.addEventListener("input", () => { onInput(inp.value); this.render(); });
-    if (enterSubmit) inp.addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); if (!this.problem) void this.submit(); } });
+    if (enterSubmit) inp.addEventListener("keydown", e => { if (e.key === "Enter" && !composingKey(e)) { e.preventDefault(); if (!this.problem) void this.submit(); } });
     if (help) this.help(box, help);
     return { box, inp };
   }
@@ -186,6 +187,7 @@ class OrbitModal extends (Modal || class {}) {
     return true;
   }
   watch(cb) { this.unsubscribe = this.plugin.subscribe(() => { if (!this.closed) cb(); }); cb(); }
+  showToAuthor() { this.authorOnly = require("../../orbit-core/collab/open-draft").showToAuthor(this, { actor: () => this.plugin.getActor() }); }
   focusAfterOpen(el) { void Promise.resolve().then(() => { if (!this.closed) el?.focus?.(); }); }
   async runBusy(btn, work, onUpdate = () => this.render()) {
     if (this.busy) return undefined;
@@ -199,6 +201,7 @@ class OrbitModal extends (Modal || class {}) {
   clear() { for (const end of this.ends.splice(0)) end.disconnect(); this.contentEl.empty(); }
   onClose() {
     this.closed = true;
+    this.authorOnly?.end();
     this.unsubscribe?.();
     for (const ref of this.refs.splice(0)) this.app.workspace.offref(ref);
     this.clear();

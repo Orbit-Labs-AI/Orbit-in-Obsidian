@@ -238,7 +238,7 @@ class Journal {
   serialize(fn) { return this._chain("_q", fn); }
   _assertOpen() { ensure(!this._disposed, CLOSED); }
   _change(fn) { return this.serialize(() => { this._assertOpen(); return fn(); }); }
-  _assertActor(actor) { ensure(this.actor() === actor, C.ACCOUNT_CHANGED); }
+  _assertActor(actor) { ensure(this.actor() === actor, C.ACCOUNT_CHANGED, "CONFLICT"); }
   _assertOwnerOrAdmin(owner, actor) { ensure(owner === actor || this.isAdmin(actor), ADMIN_LOST); }
   get stats() { return this._stats; }
   errors() { return clone(this.diagnostics); }
@@ -1595,7 +1595,7 @@ class Journal {
     if (expectedHeads !== undefined) {
       ensure(
         Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(prev?.heads || []),
-        "This record changed during your action. Refresh and review before saving; your draft is not discarded.",
+        "This record changed during your action. Refresh and review before saving; your draft is not discarded.", "CONFLICT",
       );
     }
     const conflicts = Object.keys(prev?.conflicts || {});
@@ -1609,7 +1609,7 @@ class Journal {
     const values = { ...(prev?.values || { owner: actor }), ...clone(patch), ...(prev ? {} : auth || {}) };
     C.validateFields(kind, values, true);
     C.validateRecord(kind, id, values);
-    ensure(!this.archived(kind, id) && !(["ballot", "comment"].includes(kind) && values.decisionId && this.archived("decision", values.decisionId)), C.ARCHIVED);
+    ensure(!this.archived(kind, id) && !(["ballot", "comment"].includes(kind) && values.decisionId && this.archived("decision", values.decisionId)), C.ARCHIVED, "CONFLICT");
     if (prev) {
       for (const f of C.frozenFields(kind)) {
         if (has(patch, f)) ensure(stable(patch[f]) === stable(C.fieldValue(kind, prev.values, f)), `${f} is immutable. Create a new record for a revised definition.`);
@@ -1685,7 +1685,7 @@ class Journal {
         walkChain(values.parentId, "Comment parents would form a cycle.", pid => {
           const par = reqRec("comment", pid);
           ensure(["taskId", "decisionId", "documentId"].every(k => (par.values[k] || "") === (values[k] || "")), "Reply must belong to the same topic.");
-          if (!prev) ensure(!par.values.resolved, "Reopen the resolved thread before replying.");
+          if (!prev) ensure(!par.values.resolved, "Reopen the resolved thread before replying.", "CONFLICT");
           return par.values.parentId;
         });
       } else if (kind === "reaction") {
@@ -1829,7 +1829,7 @@ class Journal {
       const rec = this.get(kind, id);
       if (needRec) ensure(rec, ITEM_GONE);
       if (ownerMsg) ensure(rec.values.owner === actor || this.isAdmin(actor), ownerMsg);
-      if (headsMsg) ensure(Array.isArray(heads) && stable([...heads].sort()) === stable(rec.heads), headsMsg);
+      if (headsMsg) ensure(Array.isArray(heads) && stable([...heads].sort()) === stable(rec.heads), headsMsg, "CONFLICT");
       return fn(actor, rec, () => {
         this._assertActor(actor);
         if (ownerMsg) this._assertOwnerOrAdmin(rec.values.owner, actor);

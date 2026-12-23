@@ -23,12 +23,11 @@ test("Identity and Sync exempt only a roster member's managed pages from folder 
   ];
   const deny = { owners: ["bob"], editors: [] };
   const access = { schema: 1, enforce: true, rules: { "Team/": deny, "Other/": deny } };
-  const f = createPageHost({ files: Object.fromEntries(paths), access });
+  const f = await createPageHost(t, { files: Object.fromEntries(paths), access });
   const { plugin } = f;
   plugin.settings.memberRoot = root;
   const { WorkspaceService } = f.load("orbit-collab-core/workspace.js");
   const ws = plugin.workspaceService = new WorkspaceService(plugin);
-  t.after(() => { ws.dispose(); plugin.access.dispose(); });
   ws.scope = f.load("orbit-collab-core/markdown.js").validateScope({ version: 1, watchedFolders: ["Team", "Other"], excludedFolders: [] });
   await ws.scan();
   const host = plugin.access;
@@ -49,11 +48,10 @@ test("Identity and Sync exempt only a roster member's managed pages from folder 
   host.state.protection = { paths: [live], allow: [] };
   assert.equal(host.can("edit", live).reason, "protected");
   host.state.protection = null;
-  f.disk.set(live, page({ Owner: "bob" }));
-  f.fileAt(live).stat.mtime++;
+  await f.vault.modify(f.fileAt(live), page({ Owner: "bob" }));
   assert.equal(host.can("edit", live).reason, "folder", "the indexed marker no longer proves the page is managed");
   assert.ok(host.can("edit", live).pendingBoardPage, "only a guarded Board operation may check the pending page");
-  assert.throws(() => ws.assertEditDoc(live, ws.documentSnapshot(live, f.disk.get(live))), /Access rules|@bob/);
+  assert.throws(() => ws.assertEditDoc(live, ws.documentSnapshot(live, f.disk.text(live))), /Access rules|@bob/);
   await ws.scan();
   assert.equal(host.can("edit", live).reason, "folder");
   assert.ok(!host.can("edit", live).pendingBoardPage);

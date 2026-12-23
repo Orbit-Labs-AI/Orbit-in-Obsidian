@@ -109,7 +109,7 @@ test("the publish dialog starts from the page's store record, and opening it wri
   const app = createMockApp({ files: { ...STORE, "Docs/page.md": page, [`${FOLDER}/${ID}.json`]: JSON.stringify(record({ path: "docs/kept/page.md", pr: 7 })) } });
   const file = app.vault.getAbstractFileByPath("Docs/page.md");
   const plugin = {
-    app,
+    app, actor: () => "alice",
     connection: { state: () => ({ login: "alice", connected: true }) },
     projectOf: () => ({ id: "docs", name: "Docs", folder: "Docs", repo: "org/repo" }),
     frontmatterOf: target => app.metadataCache.getFileCache(target)?.frontmatter || {},

@@ -1,0 +1,181 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { createTeam } from "../../orbit-testkit/devices.mjs";
+
+const PLAN = "notes/plan.md", PROPERTIES = "---\nadded: 2026-12-14\nAuthor:\n  - bob\n---\n";
+const TEXT = `${PROPERTIES}\n${Array.from({ length: 30 }, (_, i) => `Line ${i + 1} of the plan.`).join("\n")}\n`;
+const zeros = count => "\0".repeat(count);
+
+async function teamOf(t, files = { [PLAN]: TEXT }) {
+  const told = [], hooks = device => (device.name === "bob" ? { onEmptied: found => told.push(found) } : {});
+  const team = await createTeam(t, { devices: ["alice", "bob"], files: { "README.md": "init\n", ...files }, hooks }), [alice, bob] = team.devices;
+  await team.run(["alice", "bob"]);
+  return {
+    team, alice, bob, told,
+    comesBack(left, p = PLAN) { bob.disk.outside.write(p, left); bob.restart(); },
+    waiting: () => (bob.status().heldEmptied?.files || []).map(file => file.path),
+    async decide(choose) {
+      bob.engine.stopped = false;
+      try { return await team.clock.until(choose(bob.engine)); } finally { bob.engine.stop(); }
+    },
+    keptAside() {
+      const root = path.join(bob.folder, ".git/orbit-sync/kept");
+      return fs.existsSync(root) ? fs.readdirSync(root, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => fs.readFileSync(path.join(entry.parentPath, entry.name), "utf8")) : [];
+    },
+  };
+}
+
+for (const [how, left] of Object.entries({
+  "empty": () => "",
+  "filled with zeros": text => zeros(Buffer.byteLength(text)),
+  "with its first part and then zeros": text => text.slice(0, 200) + zeros(Buffer.byteLength(text) - 200),
+  "with nothing but its properties": () => PROPERTIES,
+})) {
+  test(`a note that comes back ${how} from a save that was cut off waits for the member, and the team keeps its text`, async t => {
+    const { team, alice, bob, told, comesBack, waiting } = await teamOf(t), saved = `${TEXT}A line that Bob saved and that is synced.\n`, now = left(`${saved}The line that Bob was typing.\n`);
+    bob.write(PLAN, saved);
+    await team.run(["bob"]);
+    comesBack(now);
+    bob.write("notes/other.md", "Something else that Bob wrote.\n");
+    await bob.sync("startup");
+    await team.run(["bob", "alice"]);
+    assert.equal(alice.text(PLAN), saved);
+    assert.equal(alice.text("notes/other.md"), "Something else that Bob wrote.\n", "everything else goes out");
+    assert.deepEqual(bob.status().heldEmptied.files.map(({ path: p, here, team: there }) => [p, here, there]), [[PLAN, Buffer.byteLength(now), Buffer.byteLength(saved)]]);
+    assert.deepEqual(told, [{ count: 1, paths: [PLAN] }], "told once");
+    bob.restart();
+    await bob.sync("startup");
+    assert.deepEqual(waiting(), [PLAN], "the question outlives a restart");
+    assert.equal(told.length, 1);
+    assert.equal(bob.text(PLAN), now, "nothing on this device is touched before the member decides");
+  });
+}
+
+test("Restore brings the committed text back and keeps what the file held; Publish sends the file as it is", async t => {
+  const { team, alice, bob, comesBack, waiting, decide, keptAside } = await teamOf(t, { [PLAN]: TEXT, "notes/old.md": TEXT });
+  bob.disk.outside.write("notes/old.md", "");
+  comesBack(zeros(40));
+  await bob.sync("startup");
+  assert.deepEqual(waiting().sort(), ["notes/old.md", PLAN]);
+  assert.equal(await decide(engine => engine.restoreEmptied([PLAN])), 1);
+  assert.equal(bob.text(PLAN), TEXT);
+  assert.deepEqual(keptAside(), [zeros(40)]);
+  assert.deepEqual(waiting(), ["notes/old.md"]);
+  await decide(engine => engine.publishEmptied(["notes/old.md"]));
+  await team.run(["alice"]);
+  assert.deepEqual([alice.text("notes/old.md"), alice.text(PLAN), bob.status().heldEmptied], ["", TEXT, null]);
+  assert.equal(bob.git("status", "--porcelain"), "");
+});
+
+test("a page that a member empties while Sync is running goes out as ever, also as the first change after a start", async t => {
+  const { team, alice, bob, told } = await teamOf(t);
+  bob.restart();
+  await bob.sync("startup");
+  bob.write(PLAN, "");
+  await bob.sync("change");
+  await team.run(["alice"]);
+  assert.deepEqual([alice.text(PLAN), told], ["", []]);
+});
+
+test("a page that already was empty, and a new one, are no question", async t => {
+  const { team, alice, bob, told } = await teamOf(t, { [PLAN]: "\n" });
+  bob.disk.outside.write("notes/new.md", "");
+  bob.disk.outside.write(PLAN, "");
+  bob.restart();
+  await bob.sync("startup");
+  await team.run(["alice"]);
+  assert.deepEqual([alice.text(PLAN), alice.text("notes/new.md"), told], ["", "", []]);
+});
+
+test("words typed into an emptied page do not publish it, not after a restart either; once its text is back it goes out by itself", async t => {
+  const { team, alice, bob, comesBack, waiting } = await teamOf(t);
+  comesBack("");
+  await bob.sync("startup");
+  bob.write(PLAN, "Where is my text?\n");
+  await bob.sync("change");
+  bob.restart();
+  await bob.sync("startup");
+  await team.run(["alice"]);
+  assert.deepEqual([waiting(), alice.text(PLAN)], [[PLAN], TEXT]);
+  const recovered = `${TEXT}Taken from File Recovery.\n`;
+  bob.write(PLAN, recovered);
+  await bob.sync("change");
+  await team.run(["alice"]);
+  assert.deepEqual([bob.status().heldEmptied, alice.text(PLAN)], [null, recovered]);
+});
+
+test("an emptied page that is then deleted still waits, and Restore brings it back", async t => {
+  const { team, alice, bob, comesBack, waiting, decide } = await teamOf(t);
+  comesBack("");
+  await bob.sync("startup");
+  bob.remove(PLAN);
+  await bob.sync("change");
+  await team.run(["alice"]);
+  assert.deepEqual([waiting(), alice.text(PLAN)], [[PLAN], TEXT]);
+  await decide(engine => engine.restoreEmptied());
+  assert.deepEqual([bob.text(PLAN), bob.status().heldEmptied], [TEXT, null]);
+});
+
+test("when the team changes a page that waits, its version comes in place, the damaged file is kept aside and no copy lies beside the page", async t => {
+  const { team, alice, bob, comesBack, keptAside } = await teamOf(t), newer = `${TEXT}A line from Alice.\n`;
+  comesBack(zeros(40));
+  await bob.sync("startup");
+  alice.write(PLAN, newer);
+  await team.run(["alice", "bob"]);
+  await team.converged();
+  assert.equal(bob.text(PLAN), newer);
+  assert.deepEqual(bob.paths().filter(p => p.startsWith("notes/")), [PLAN]);
+  assert.deepEqual([keptAside(), bob.status().heldEmptied], [[zeros(40)], null]);
+  assert.deepEqual(bob.status().accessNotes.map(note => [note.path, note.kind]), [[PLAN, "kept"]]);
+});
+
+test("a page that is held back for another reason at the first look is judged as soon as it may go out", async t => {
+  const { team, alice, bob, comesBack, waiting } = await teamOf(t);
+  comesBack("");
+  const { hooks } = bob.engine;
+  hooks.filterCommit = list => ({ stage: list.map(item => item.path).filter(p => p !== PLAN), revert: [] });
+  await bob.sync("startup");
+  assert.deepEqual(waiting(), []);
+  delete hooks.filterCommit;
+  await bob.sync("manual");
+  await team.run(["alice"]);
+  assert.deepEqual([waiting(), alice.text(PLAN)], [[PLAN], TEXT]);
+});
+
+test("while the list of waiting files cannot be read nothing goes out, and a damaged one is set aside and judged anew", { skip: process.platform === "win32" || process.getuid() === 0 }, async t => {
+  const { team, alice, bob, comesBack, waiting } = await teamOf(t), list = path.join(bob.folder, ".git/orbit-sync/emptied.json");
+  comesBack("");
+  await bob.sync("startup");
+  bob.restart();
+  bob.write("notes/other.md", "Something else.\n");
+  fs.chmodSync(list, 0);
+  assert.deepEqual([(await bob.sync("startup")).state, bob.status().message], ["waiting", "Orbit Sync cannot read yet which files wait for your decision, so it commits nothing until it can. Your files stay as they are."]);
+  fs.chmodSync(list, 0o644);
+  fs.writeFileSync(list, JSON.stringify({ schema: 1, paths: { [PLAN]: null } }));
+  await bob.sync("manual");
+  await team.run(["alice"]);
+  assert.deepEqual([bob.status().state, waiting(), alice.text(PLAN), alice.text("notes/other.md")], ["synced", [PLAN], TEXT, "Something else.\n"]);
+  assert.equal(fs.readdirSync(path.dirname(list)).filter(name => name.startsWith("emptied.json.unreadable-")).length, 1);
+});
+
+test("a dispute about a page stays on record while the page waits", async t => {
+  const { bob, comesBack, waiting } = await teamOf(t), conflict = { kind: "text", line: 1, from: 0, to: 4, quote: "", prefix: "", suffix: "", base: "a", ours: "Bob's words", theirs: "b" };
+  comesBack("");
+  await bob.sync("startup");
+  await bob.engine.heldConflicts.keep([{ path: PLAN, conflict, theirs: Buffer.from(TEXT), theirsPath: PLAN }], bob.time.now());
+  for (let i = 0; i < 3; i++) { bob.write("notes/other.md", `${i}\n`); await bob.sync("change"); }
+  assert.deepEqual([waiting(), bob.engine.heldConflicts.count(PLAN)], [[PLAN], 1]);
+});
+
+test("a picture that comes back empty waits, and one that replaces it goes out", async t => {
+  const picture = "notes/map.png", png = `\u0001PNG\0\0first\0picture`, other = `\u0001PNG\0\0another\0one`, { team, alice, comesBack, bob, waiting } = await teamOf(t, { [picture]: png });
+  comesBack("", picture);
+  await bob.sync("startup");
+  assert.deepEqual(waiting(), [picture]);
+  bob.write(picture, other);
+  await bob.sync("change");
+  await team.run(["alice"]);
+  assert.deepEqual([alice.text(picture), bob.status().heldEmptied], [other, null]);
+});

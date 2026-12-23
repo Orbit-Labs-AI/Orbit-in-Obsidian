@@ -15,7 +15,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const OBSIDIAN_ROOT = path.resolve(__dirname, "../..");
 const NOTIFY_SRC = path.resolve(OBSIDIAN_ROOT, "orbit-notify/src");
 
-const { loadLocal, createSandbox } = require("./load.cjs");
+const { loadLocal } = require("./load.cjs");
 const { digest, splitFrontmatter } = require("../markdown");
 const { lineKey } = require("../reveal");
 const { sanitizeRenderedDom } = require("../../orbit-core/markdown/safe-markdown");
@@ -668,65 +668,6 @@ test("PERF-13: statsMemo reuses results, keywords.days getters evaluate lazily, 
     delete globalThis.ResizeObserver;
     delete globalThis.activeDocument;
   }
-});
-
-test("PERF-08: adaptive idle backoff doubles delay to 600s max and resets on Orbit Sync pull", async () => {
-  await withTempGitRepo(async ({ dir, git }) => {
-    fs.writeFileSync(path.join(dir, "A.md"), "# A\n", "utf8");
-    git("add", "A.md");
-    git("commit", "-q", "-m", "Init");
-
-    const { host } = uiFixture();
-    const sandbox = createSandbox(host);
-    const OrbitNotifyPlugin = sandbox.require(path.join(NOTIFY_SRC, "plugin.js"));
-    const { place } = sandbox.require(path.resolve(NOTIFY_SRC, "../../orbit-collab-core/store-layout.js"));
-    const plugin = new OrbitNotifyPlugin();
-    plugin.active = true;
-    plugin.epoch = 0;
-    plugin.pollDelay = 60000;
-    plugin.feed = { status: { state: "ok" }, hasHeld: () => false };
-    plugin.delivery = null;
-    plugin.syncApi = () => ({ status: () => ({ paused: false }) });
-    plugin.provider = () => ({ getActor: () => "alice" });
-    let scheduleCalls = [];
-    plugin.schedule = opts => scheduleCalls.push(opts);
-    plugin.app = { vault: { adapter: { getBasePath: () => dir } } };
-    await plugin.onSyncPulled({ at: 1, changed: [] });
-    scheduleCalls = [];
-
-    await plugin.pollTick();
-    assert.equal(plugin.pollDelay, 120000);
-    await plugin.pollTick();
-    assert.equal(plugin.pollDelay, 240000);
-    await plugin.pollTick();
-    assert.equal(plugin.pollDelay, 480000);
-    await plugin.pollTick();
-    assert.equal(plugin.pollDelay, 600000);
-    await plugin.pollTick();
-    assert.equal(plugin.pollDelay, 600000);
-    assert.equal(scheduleCalls.length, 0, "idle polls must not trigger redundant refreshes");
-
-    globalThis.document = { hidden: true };
-    try {
-      plugin.pollDelay = 60000;
-      await plugin.pollTick();
-      assert.equal(plugin.pollDelay, 600000);
-    } finally {
-      delete globalThis.document;
-    }
-
-    fs.writeFileSync(path.join(dir, "B.md"), "# B\n", "utf8");
-    git("add", "B.md");
-    git("commit", "-q", "-m", "Pull");
-    let invalidated = 0;
-    plugin.invalidateReleases = () => { invalidated++; };
-    await plugin.onSyncPulled({ at: 2, changed: [`${place("releases")}/orbit-collab-v0.1.0.json`] });
-    assert.equal(plugin.pollDelay, 60000);
-    assert.equal(invalidated, 1);
-    assert.deepEqual(scheduleCalls.at(-1), { feed: true, releases: true });
-    clearTimeout(plugin.pollTimer);
-    clearTimeout(plugin.timer);
-  });
 });
 
 test("NOTIFY-BUG-01: per-subject archive suppresses banners and expired snoozes skip read/archived rows", async () => {

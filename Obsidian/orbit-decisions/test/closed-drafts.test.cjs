@@ -299,13 +299,14 @@ describe("New decision while the account changes or a save runs", () => {
     assert.match(words(modal), /Private question/, "an account that cannot be read for a moment changes nothing");
     await accountIs(host, "bob");
     assert.doesNotMatch(words(modal), /Private/);
-    assert.match(words(modal), /Another account started this decision/);
+    assert.match(words(modal), /@alice started this dialog/);
     modal.submit(true);
     await accountIs(host, null);
     assert.doesNotMatch(words(modal), /Private/, "nor does it bring the words back");
     await accountIs(host, "alice");
     assert.deepEqual(modal.typed(), typed);
     assert.equal(host.device.counts.mutate, 0);
+    assert.deepEqual([modal.feedback.textContent, [...host.counts.notices]], ["", []], "the key that the next account pressed says nothing to anybody");
     modal.submit(true);
     await host.settle(12);
     assert.deepEqual(host.api.list("decision").map(({ values }) => [values.title, values.owner, values.rationale]), [["Private question", "alice", "Private background"]]);
@@ -323,6 +324,22 @@ describe("New decision while the account changes or a save runs", () => {
     host.click(undoOf(host));
     await host.settle();
     assert.equal(onlyModal(host).titleInput.value, "Private question");
+  });
+
+  it("says what was created when its save ends under another account, and never offers the form again", async t => {
+    const { host, modal } = await openForm(t);
+    let fail;
+    host.plugin.saveReference = () => new Promise((_, reject) => { fail = () => reject(new Error("The note is gone.")); });
+    host.type(modal.titleInput, "Which one?");
+    modal.submit(true);
+    await host.settle(12);
+    await accountIs(host, "bob");
+    fail();
+    await host.settle(12);
+    await accountIs(host, "alice");
+    assert.deepEqual(host.api.list("decision").map(({ values }) => [values.title, values.owner]), [["Which one?", "alice"]]);
+    assert.match(words(modal), /Decision created/);
+    assert.equal(modal.contentEl.querySelectorAll("form").length, 0);
   });
 
   it("takes no typing while it saves, and goes on where it was when the save has failed", async t => {

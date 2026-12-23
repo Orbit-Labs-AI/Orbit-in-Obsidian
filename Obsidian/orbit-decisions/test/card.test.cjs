@@ -337,6 +337,21 @@ describe("the decision card in a note (card.js)", () => {
     assert.ok(card.metaEl.textContent.includes("Robert"));
   });
 
+  it("a vote whose page is deleted opens again on its card as soon as Orbit has read that it was kept", async () => {
+    const h = createHarness();
+    let fact = null;
+    h.records.set(`decision/${ID}`, decisionRecord());
+    Object.assign(h.api, { documentLifecycle: { version: 1, status: path => ({ state: "deleted", path }) }, references: { version: 1, ready: () => true, recordState: () => fact } });
+    h.app.plugins.plugins["orbit-decisions"] = { api: { version: 1, documentBound: () => ({ path: "Notes/n.md", at: 1, by: "bob", commit: "" }) } };
+    const card = h.mount();
+    await settle(timers);
+    assert.ok(card.metaEl.textContent.includes("Document deleted"));
+    fact = { state: "kept" };
+    h.workspace.trigger("orbit-references:changed", {});
+    await settle(timers);
+    assert.ok(!card.metaEl.textContent.includes("Document deleted"));
+  });
+
   it("an Identity build that fires orbit-collab:changed without keys still redraws the card", async () => {
     const h = createHarness();
     h.records.set(`decision/${ID}`, decisionRecord());

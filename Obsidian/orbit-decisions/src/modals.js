@@ -5,6 +5,7 @@ const { t, language } = require("../../orbit-core/runtime/i18n");
 const { frameBatched } = require("../../orbit-core/runtime/schedule");
 const { newId } = require("../../orbit-core/runtime/ids");
 const { dateField } = require("../../orbit-core/ui/date-picker");
+const { composingKey, typingModal } = require("../../orbit-core/ui/composition");
 const { openTrajectory, openDecisionHistory, reviewsByDecision } = require("../../orbit-core/collab/trajectory");
 const { journalListing } = require("../../orbit-core/collab/journal-listing");
 const { documentStateChip, documentStateKey } = require("../../orbit-core/collab/document-state");
@@ -81,7 +82,7 @@ function sortedGroups(records, votes) {
   };
 }
 
-class OpenDecisionModal extends Modal {
+class OpenDecisionModal extends typingModal(Modal) {
   constructor(plugin, initial = "") { super(plugin.app); Object.assign(this, { plugin, initial }); }
 
   onOpen() {
@@ -269,7 +270,7 @@ class ApplyOutcomeModal extends Modal {
   onClose() { closeModal(this); }
 }
 
-class CreateDecisionModal extends Modal {
+class CreateDecisionModal extends typingModal(Modal) {
   constructor(plugin, source, actor, defaults = {}, done = null, draft = null) {
     super(plugin.app);
     Object.assign(this, { plugin, source, actor, defaults, done, draft, expand: !!defaults.expand });
@@ -280,9 +281,9 @@ class CreateDecisionModal extends Modal {
   onOpen() {
     this.opened = true;
     this.draft ||= this.newDraft();
-    this.scope?.register?.(["Mod"], "Enter", () => { this.submit(true); return false; });
-    this.identityRef = this.app.workspace?.on?.("orbit-identity:changed", () => this.show());
-    this.show();
+    this.scope?.register?.(["Mod"], "Enter", e => { if (composingKey(e)) return true; this.submit(true); return false; });
+    this.buildForm(this.draft.creation.typed);
+    this.authorOnly = require("../../orbit-core/collab/open-draft").showToAuthor(this, { actor: () => P.provider(this.app)?.getActor(), author: this.actor, head: () => this.hero });
   }
 
   newDraft() {
@@ -293,23 +294,8 @@ class CreateDecisionModal extends Modal {
     return draft;
   }
 
-  show() {
-    const account = P.provider(this.app)?.getActor(), own = account ? account === this.actor : this.own !== false;
-    if (this.createdId || this.own === own) return;
-    this.readForm();
-    closeModal(this);
-    this.own = own;
-    this.form = null;
-    if (own) { this.buildForm(this.draft.creation.typed); return; }
-    openHero(this, ["orbit-decisions-create-modal"], "New decision");
-    el(this.contentEl, "p", "od-note", t("Another account started this decision. Its text is kept here and comes back with that account."), { role: "status" });
-    const foot = el(this.contentEl, "footer", "orbit-ui-modal-footer");
-    spacer(foot);
-    kb(foot, "Close", () => this.close(), "q");
-  }
-
   buildForm(f) {
-    const d = this.defaults, hero = openHero(this, ["orbit-decisions-create-modal"], d.taskId ? "Propose a decision" : "New decision");
+    const d = this.defaults, hero = this.hero = openHero(this, ["orbit-decisions-create-modal"], d.taskId ? "Propose a decision" : "New decision");
     const where = this.source?.path ? t(this.source.replace ? "Replaces the selected list in {path}" : "Inserted into {path}", { path: this.source.path.replace(/\.md$/i, "") })
       : d.taskId ? t("Linked to the task “{title}”", { title: d.title || t("Untitled task") }) : "";
     if (where) el(hero, "p", "orbit-ui-meta", where);
@@ -317,7 +303,7 @@ class CreateDecisionModal extends Modal {
     const form = this.form = el(this.contentEl, "form", "orbit-decisions-form od-col od-lg", undefined, { on: { submit: e => { e.preventDefault(); this.submit(true); } } });
     this.titleInput = U.titleField(form, {
       value: f.title,
-      on: { keydown: e => { if (e.key === "Enter" && !e.isComposing && !(e.metaKey || e.ctrlKey)) { e.preventDefault(); this.rows[0]?.focus(); } } },
+      on: { keydown: e => { if (e.key === "Enter" && !composingKey(e) && !(e.metaKey || e.ctrlKey)) { e.preventDefault(); this.rows[0]?.focus(); } } },
     });
     this.presetInput = { value: f.preset };
     const ed = this.optionEditor = U.buildOptionEditor(form, {
@@ -366,7 +352,6 @@ class CreateDecisionModal extends Modal {
     this.openButton = kb(foot, "Start voting", null, "p", "", "start-voting");
     this.openButton.type = "submit";
     this.summarize();
-    if (this.busy) this.setBusy(true);
     this.titleInput.focus();
   }
 
@@ -430,7 +415,7 @@ class CreateDecisionModal extends Modal {
   }
 
   submit(open) {
-    if (this.busy || this.createdId || !this.form) return;
+    if (this.busy || this.createdId || !this.form || this.authorOnly.away) return;
     this.openNow = open;
     void this.plugin.guard(() => busy(open ? this.openButton : this.createButton, () => this.create(), {
       onSlow: () => report(this.feedback, t("Still saving…"), "info"),
@@ -448,6 +433,7 @@ class CreateDecisionModal extends Modal {
       const id = newId();
       const record = await require("./owner-gate").writeNewDecision(this.plugin, api, this.actor, id, def, this.source?.assertCurrent);
       this.createdId = id;
+      this.authorOnly?.end();
       this.finish(record);
       if (!this.opened || !this.plugin.active) {
         U.showToast({
@@ -494,7 +480,7 @@ class CreateDecisionModal extends Modal {
     this.readForm();
     this.opened = false;
     this.form = null;
-    if (this.identityRef) this.app.workspace.offref?.(this.identityRef);
+    this.authorOnly?.end();
     closeModal(this);
     if (!this.busy) this.leave();
     try { restore?.focus?.(); } catch {}
@@ -518,7 +504,7 @@ class QuickVote {
     const doc = globalThis.activeDocument || globalThis.document, win = doc.defaultView || globalThis;
     Object.assign(this, { doc, win, marker: el(doc.body, "span", "orbit-decisions-quick-anchor", undefined, { "aria-hidden": "true" }) });
     const keys = typeof Scope === "function" && this.app?.keymap && this.app.scope ? new Scope(this.app.scope) : null;
-    keys?.register(["Mod"], "Enter", () => { void this.submit(); return false; });
+    keys?.register(["Mod"], "Enter", e => { if (composingKey(e)) return true; void this.submit(); return false; });
     this.overlay = require("../../orbit-core/ui/overlay").floating(this.marker, panel => this.build(panel), {
       kind: "dialog", className: "orbit-decisions-quick", width: QUICK_WIDTH, offset: 6, dismiss: { outside: false },
       reference: () => this.placeMarker(), initialFocus: () => this.firstFocus(), owner: this.owner,
@@ -537,7 +523,7 @@ class QuickVote {
     U.ico(head, "vote");
     const title = el(head, "span", "", t(this.replace ? "Turn the list into a vote" : "Start a vote"), { id: `${panel.id}-title` });
     panel.setAttribute("aria-labelledby", title.id);
-    const plainEnter = e => e.key === "Enter" && !e.isComposing && e.keyCode !== 229 && !e.metaKey && !e.ctrlKey;
+    const plainEnter = e => e.key === "Enter" && !composingKey(e) && !e.metaKey && !e.ctrlKey;
     this.question = U.titleField(panel, {
       value: this.initial.title, data: { field: "question" },
       on: { input: () => this.say(""), keydown: e => { if (plainEnter(e)) { e.preventDefault(); if (B.optionLines(opts.value).length >= 2) void this.submit(); else opts.focus(); } } },

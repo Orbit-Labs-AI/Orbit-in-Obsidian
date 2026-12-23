@@ -5,6 +5,7 @@ const kit = require("../../orbit-collab-core/ui-kit");
 const graph = require("../../orbit-collab-core/task-graph");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { newId } = require("../../orbit-core/runtime/ids");
+const { composingKey, typingModal } = require("../../orbit-core/ui/composition");
 const { place } = require("../../orbit-collab-core/store-layout");
 const {
   element, input, conflicted, same, copy, changedFields, assertUnchanged, errorText, chip, openMenu, kitControls,
@@ -113,7 +114,7 @@ function createDetailHost(plugin, container, { title = "", close, openTask, open
   return host;
 }
 
-class BoardModal extends Modal {
+class BoardModal extends typingModal(Modal) {
   constructor(plugin) {
     super(plugin.app);
     this.plugin = plugin;
@@ -140,8 +141,8 @@ class BoardModal extends Modal {
         if (this.primary && !this.primary.disabled && this.contentEl.contains(this.primary)) this.primary.click();
         return true;
       };
-      if (typeof this.scope?.register === "function") this.scope.register(['Mod'], 'Enter', () => { run(); return false; });
-      else this.modalEl.addEventListener?.("keydown", e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.defaultPrevented && run()) e.preventDefault(); });
+      if (typeof this.scope?.register === "function") this.scope.register(['Mod'], 'Enter', e => { if (composingKey(e)) return true; run(); return false; });
+      else this.modalEl.addEventListener?.("keydown", e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.defaultPrevented && !composingKey(e) && run()) e.preventDefault(); });
     }
   }
   footer(p = this.contentEl) { return buildFooter(p); }
@@ -149,6 +150,10 @@ class BoardModal extends Modal {
   setStatus(n, msg, tone) { applyStatus(n, msg, tone); }
   attempt(l, a, c) { return runHostAttempt(this, this.plugin, l, a, c); }
   watch(cb) { this.unsubscribe?.(); this.unsubscribe = this.plugin.subscribe(() => { if (!this.disposed) cb(); }); }
+  showToAuthor() {
+    this.authorOnly = require("../../orbit-core/collab/open-draft").showToAuthor(this, { actor: () => this.plugin.provider()?.getActor(), head: () => this.hero });
+  }
+  get draftActor() { return this.authorOnly?.author || undefined; }
   discard() { this.discarded = true; this.close(); }
   finishSave() {
     this.saving = false;
@@ -162,6 +167,7 @@ class BoardModal extends Modal {
   onClose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.authorOnly?.end();
     if (this.draftActor && this.plugin.active && !this.saved && !this.discarded) this.reopen = this.reopenDraft?.();
     this.unsubscribe?.();
     this.plugin.modals.delete(this);
@@ -210,6 +216,7 @@ class SaveViewModal extends BoardModal {
     this.watch(update);
     update();
     this.name.focus();
+    this.showToAuthor();
   }
   async submit() {
     const api = await this.plugin.readyProvider(true), name = this.name.value.trim();
@@ -275,6 +282,7 @@ class ScopeModal extends BoardModal {
       }, save);
     });
     watched.focus();
+    this.showToAuthor();
   }
 }
 
@@ -427,8 +435,8 @@ async function editRelation(plugin, id, change, actor) {
   catch (error) { throw error.refused ? memberError(about(error.refused.title, errorText(error)), error) : error; }
 }
 
-async function addRelation(plugin, kind, from, to) {
-  const snap = plugin.snapshot(), actor = snap.actor, refused = relationRefuser(snap, plugin)(kind, from, to);
+async function addRelation(plugin, kind, from, to, actor = plugin.snapshot().actor) {
+  const snap = plugin.snapshot(), refused = relationRefuser(snap, plugin)(kind, from, to);
   if (refused) throw new Error(refused);
   const find = id => taskIndexOf(snap.tasks)?.byId.get(id);
   if (kind === "parent") return editRelation(plugin, to, { set: { parentId: from }, shown: { parentId: find(to)?.values.parentId || "" } }, actor);
@@ -439,8 +447,8 @@ async function addRelation(plugin, kind, from, to) {
   return editRelation(plugin, store, { add: { related: [other] } }, actor);
 }
 
-async function removeRelation(plugin, kind, from, to) {
-  const snap = plugin.snapshot(), actor = snap.actor, find = id => taskIndexOf(snap.tasks)?.byId.get(id);
+async function removeRelation(plugin, kind, from, to, actor = plugin.snapshot().actor) {
+  const snap = plugin.snapshot(), find = id => taskIndexOf(snap.tasks)?.byId.get(id);
   if (kind === "parent") return editRelation(plugin, to, task => task.values.parentId === from ? [{ set: { parentId: "" }, shown: { parentId: from } }] : [], actor);
   if (kind === "blocks") return editRelation(plugin, to, { remove: { blockedBy: [from] } }, actor);
   const storing = [[from, to], [to, from]].filter(([id, peer]) => (find(id)?.values?.related || []).includes(peer));

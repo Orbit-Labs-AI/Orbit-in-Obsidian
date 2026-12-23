@@ -55,6 +55,7 @@ Your choices stay on this device. To share a view, choose **Save current view…
 - A subtask or label that you are still typing is saved too. A new project name needs Enter, so that a slip makes no new project.
 - **Cycle** only says how often something is due. Orbit makes no new task from it.
 - If you close the dialog without saving, **Undo** brings your text back for 10 seconds. **Cancel** drops it.
+- If the Git account changes while the dialog is open, it hides your text and says whose dialog it is. Your text is there again when your account is back. If the other account closes the dialog, **Undo** waits for you.
 
 ## From a mention to a task
 

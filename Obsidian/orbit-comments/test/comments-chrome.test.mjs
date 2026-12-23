@@ -2,24 +2,23 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
-import { loadMargin, railScene, topicOf, tick } from "./helpers-margin.mjs";
+import { commentsHost } from "./helpers-host.mjs";
+import { railScene, topicOf } from "./helpers-margin.mjs";
 
 const require = createRequire(import.meta.url);
 const buttons = require("../../orbit-core/comments/comment-panel.js");
 
 const WAIT_PAST_HOT_DELAY_MS = 260;
-const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const rect = (left, top, width, height) => ({ left, top, right: left + width, bottom: top + height, width, height });
 
-function foldedRail({ autoFold = true } = {}) {
-  const { margin } = loadMargin();
-  const scene = railScene({ topics: [topicOf("t1")], settings: { marginAutoFold: autoFold }, width: 1400, contentRight: 800 });
+function foldedRail(t, { autoFold = true } = {}) {
+  const scene = railScene(t, { topics: [topicOf("t1")], settings: { marginAutoFold: autoFold }, width: 1400, contentRight: 800 });
   scene.plugin.sidebarCalls = [];
   scene.plugin.showSidebar = async options => { scene.plugin.sidebarCalls.push(options); return null; };
-  const rail = new margin.MarginRail(scene.plugin, scene.adapter);
+  const rail = new scene.margin.MarginRail(scene.plugin, scene.adapter);
   rail.sync(); rail.write(rail.read());
-  rail.chip.rect = rect(1372, 0, 24, 40);
-  rail.changes.rect = rect(1372, 44, 24, 24);
+  scene.dom.place(rail.chip, rect(1372, 0, 24, 40));
+  scene.dom.place(rail.changes, rect(1372, 44, 24, 24));
   return { scene, rail };
 }
 
@@ -60,12 +59,12 @@ test("the comments button goes to the sidebar while the sidebar is shown, in a n
   assert.equal(buttons.commentsButtonAction({ mode: "wide" }), "margin");
 });
 
-test("while the Comments sidebar is shown, a pointer resting at the page's right edge or on either button leaves the margin folded and both buttons shown", async () => {
-  const { rail } = foldedRail();
+test("while the Comments sidebar is shown, a pointer resting at the page's right edge or on either button leaves the margin folded and both buttons shown", async t => {
+  const { scene, rail } = foldedRail(t);
   rail.setHandedOff(true);
   for (const [x, y] of [[1390, 300], [1384, 20], [1384, 56]]) {
     rest(rail, x, y);
-    await wait(WAIT_PAST_HOT_DELAY_MS);
+    await scene.clock.advance(WAIT_PAST_HOT_DELAY_MS);
     assert.equal(rail.unfolded, false, `resting at ${x},${y}`);
     assert.equal(rail.chip.hidden, false, `comments button at ${x},${y}`);
     assert.equal(rail.changes.hidden, false, `history button at ${x},${y}`);
@@ -73,31 +72,31 @@ test("while the Comments sidebar is shown, a pointer resting at the page's right
   rail.destroy();
 });
 
-test("with the sidebar closed, a pointer resting on the history button keeps both buttons, and resting elsewhere on the edge still unfolds the margin", async () => {
-  const { rail } = foldedRail();
+test("with the sidebar closed, a pointer resting on the history button keeps both buttons, and resting elsewhere on the edge still unfolds the margin", async t => {
+  const { scene, rail } = foldedRail(t);
   rest(rail, 1384, 56);
-  await wait(WAIT_PAST_HOT_DELAY_MS);
+  await scene.clock.advance(WAIT_PAST_HOT_DELAY_MS);
   assert.equal(rail.unfolded, false);
   assert.equal(rail.changes.hidden, false);
   assert.equal(rail.chip.hidden, false);
   rest(rail, 1390, 400);
-  await wait(WAIT_PAST_HOT_DELAY_MS);
+  await scene.clock.advance(WAIT_PAST_HOT_DELAY_MS);
   assert.equal(rail.unfolded, true);
   rail.destroy();
 });
 
-test("while the sidebar is shown, the comments button opens the sidebar on the note with the focus instead of unfolding the margin", async () => {
-  const { scene, rail } = foldedRail();
+test("while the sidebar is shown, the comments button opens the sidebar on the note with the focus instead of unfolding the margin", async t => {
+  const { scene, rail } = foldedRail(t);
   rail.setHandedOff(true);
-  rail.chip.emit("click", { detail: 1 });
-  await tick(); await tick();
+  scene.dom.click(rail.chip);
+  await scene.clock.settle();
   assert.equal(rail.unfolded, false);
   assert.deepEqual(scene.plugin.sidebarCalls, [{ path: "a.md", focus: true }]);
   rail.destroy();
 });
 
-test("with the margin's auto-fold off, both buttons still show while the sidebar is shown", () => {
-  const { rail } = foldedRail({ autoFold: false });
+test("with the margin's auto-fold off, both buttons still show while the sidebar is shown", t => {
+  const { scene, rail } = foldedRail(t, { autoFold: false });
   assert.equal(rail.changes.hidden, true);
   rail.setHandedOff(true);
   assert.equal(rail.chip.hidden, false);
@@ -107,10 +106,8 @@ test("with the margin's auto-fold off, both buttons still show while the sidebar
   rail.destroy();
 });
 
-const path = require("node:path");
 const quotes = require("../../orbit-core/comments/comment-panel.js");
 const { quoteMarkdown } = require("../../orbit-core/collab/excerpt.js");
-const { host, cm, documentFixture, loadLocal, coreDir } = await import("./helpers-margin.mjs");
 
 const NOTE = ["# Title", "", "Some **bold text** and ~~gone~~ and *slanted* here.", "", "| A | B |", "| - | - |", "| 1 | 2 |", "| 3 | 4 |", "", "> [!tip] Hint", "> first", "> second", "", "$$", "x^2", "$$", "", "Tail with ![[pic.png]] inside."].join("\n");
 const at = (text, needle, shift = 0) => text.indexOf(needle) + shift;
@@ -165,11 +162,13 @@ test("a composer's or popover's quote uses the open note only when its hash matc
   assert.deepEqual(quotes.anchorQuote({ kind: "document", path: "n.md" }, { text: NOTE, hash: "h1" }), { markdown: "", full: "", source: "none" });
 });
 
-function foldScene() {
-  const doc = documentFixture(), box = doc.createElement("div");
-  doc.body.appendChild(box);
-  const { foldQuote } = loadLocal(path.join(coreDir, "comment-panel.js"), host, { overrides: cm });
-  return { doc, box, foldQuote };
+function foldScene(t, full, height) {
+  const host = commentsHost(t), { doc, clock, dom } = host;
+  const box = doc.body.createDiv();
+  dom.place(box, { height });
+  dom.place(box.createDiv(), { height: full });
+  const { foldQuote } = host.core("comment-panel.js");
+  return { box, clock, foldQuote };
 }
 
 test("a thread that is no longer followed names the reason: removed, replaced with its surroundings, or found more than once", () => {
@@ -179,40 +178,38 @@ test("a thread that is no longer followed names the reason: removed, replaced wi
   assert.match(ended("ambiguous"), /This passage appears more than once in the document\./);
 });
 
-test("a quote taller than its clamp becomes foldable; a click on it opens it in place and a second click folds it, and each change is reported", async () => {
-  const { box, foldQuote } = foldScene();
-  box.scrollHeight = 300; box.clientHeight = 100;
+test("a quote taller than its clamp becomes foldable; a click on it opens it in place and a second click folds it, and each change is reported", async t => {
+  const { box, clock, foldQuote } = foldScene(t, 300, 100);
   const changes = [];
   const fold = foldQuote(box, { onToggle: (open, info) => changes.push([open, info.user]) });
-  await wait(5);
+  await clock.frame();
   assert.equal(fold.foldable, true);
-  box.emit("click");
+  box.click();
   assert.equal(fold.expanded, true);
   assert.equal(box.classList.contains("is-expanded"), true);
-  box.emit("click");
+  box.click();
   assert.equal(fold.expanded, false);
   assert.deepEqual(changes, [[true, true], [false, true]]);
   fold.dispose();
 });
 
-test("a quote that fits is not foldable and a click on it is left to the card", async () => {
-  const { box, foldQuote } = foldScene();
-  box.scrollHeight = 60; box.clientHeight = 60;
+test("a quote that fits is not foldable and a click on it is left to the card", async t => {
+  const { box, clock, foldQuote } = foldScene(t, 60, 60);
   const fold = foldQuote(box);
-  await wait(5);
+  await clock.frame();
   assert.equal(fold.foldable, false);
-  let stopped = false;
-  box.emit("click", { stopPropagation() { stopped = true; } });
+  let stopped = true;
+  box.parentNode.addEventListener("click", () => { stopped = false; });
+  box.click();
   assert.equal(fold.expanded, false);
   assert.equal(stopped, false);
   fold.dispose();
 });
 
-test("a quote drawn again with its remembered open state starts open", async () => {
-  const { box, foldQuote } = foldScene();
-  box.scrollHeight = 300; box.clientHeight = 300;
+test("a quote drawn again with its remembered open state starts open", async t => {
+  const { box, clock, foldQuote } = foldScene(t, 300, 300);
   const fold = foldQuote(box, { expanded: true });
-  await wait(5);
+  await clock.frame();
   assert.equal(fold.expanded, true);
   assert.equal(fold.foldable, true);
   assert.equal(box.classList.contains("is-expanded"), true);

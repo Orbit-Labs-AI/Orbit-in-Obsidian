@@ -37,6 +37,7 @@ const PROJECTS_CATALOGS = Object.freeze([
   () => require("../../orbit-core/locales/shared/timeline"),
   () => require("../../orbit-core/locales/shared/diff-view"),
   () => EXTRA_ZH,
+  () => require("../../orbit-core/locales/shared/drafts"),
 ]);
 
 const ensureCatalogs = () => registerCatalogs(PROJECTS_CATALOGS);
