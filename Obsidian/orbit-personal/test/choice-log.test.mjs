@@ -191,6 +191,20 @@ describe("Choices that change on two devices", () => {
   });
 });
 
+describe("A choice on a device whose clock is behind", () => {
+  it("keeps what is written here although a sync copy carries a later time", async () => {
+    const { app, svc, choice, file, onDisk } = await service(), later = new Date(Date.now() + 3600000).toISOString();
+    app.files.set(file.replace(/\.json$/, " (conflict).json"), JSON.stringify({ ...onDisk(), title: "In the copy", updatedAt: later }));
+    await svc.reload();
+    await svc.update(choice.id, { title: "Mine" });
+    await svc.reload();
+    assert.equal(svc.get(choice.id).title, "Mine");
+    await svc.remove(choice.id);
+    await svc.reload();
+    assert.equal(svc.get(choice.id), null, "a deletion holds as well");
+  });
+});
+
 describe("Choices whose file cannot be read", () => {
   it("stay on screen as last known, are named as a problem, and their file is never replaced", async () => {
     const { app, plugin, svc, choice, file } = await service();

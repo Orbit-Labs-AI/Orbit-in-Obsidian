@@ -27,6 +27,7 @@ const longText = (v, max = 10000) => fitting(String(v || ""), max);
 const wording = label => String(label ?? "").replace(/\s+/g, " ").trim();
 const optionShape = o => typeof o?.id === "string" && typeof o.label === "string";
 const choiceOf = data => data?.schema === 1 && UUID.test(data.id || "") && typeof data.title === "string" && Array.isArray(data.options) && data.options.every(optionShape) ? Object.freeze(data) : null;
+const stampAfter = record => new Date(Math.max(Date.now(), (Date.parse(record.updatedAt) || 0) + 1)).toISOString();
 const headOf = record => `${record.rev || 1}@${record.updatedAt}`;
 const isNewer = (a, b) => ((Date.parse(a.updatedAt) || 0) - (Date.parse(b.updatedAt) || 0) || (a.rev || 1) - (b.rev || 1) || JSON.stringify(a).localeCompare(JSON.stringify(b))) > 0;
 
@@ -199,7 +200,7 @@ class ChoiceService {
     } else {
       status = cur.status;
     }
-    const now = new Date().toISOString();
+    const now = stampAfter(cur);
     const next = {
       ...cur,
       title: patch.title !== undefined ? (line(patch.title) || cur.title) : cur.title,
@@ -245,7 +246,7 @@ class ChoiceService {
     return this.enqueue(async () => {
       const cur = await this.latest(id, r => Boolean(r.deleted) !== deleted);
       if (!cur) return null;
-      const now = new Date().toISOString(), summary = deleted ? "deleted" : "restored";
+      const now = stampAfter(cur), summary = deleted ? "deleted" : "restored";
       return this.persist({ ...cur, deleted, updatedAt: now, history: [...(cur.history || []).slice(-49), { at: now, type: summary, summary }], rev: (cur.rev || 1) + 1 });
     });
   }
