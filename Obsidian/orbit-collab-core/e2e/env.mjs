@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { PLUGIN_FOLDERS } from '../plugins.mjs';
+import { environmentWithoutGit } from '../../orbit-testkit/quiet-git.cjs';
 
 const run = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -25,7 +26,7 @@ export const READY_BUILD = process.env.ORBIT_E2E_BUILD || '';
 export const DEFAULT_DEVICES = [{ name: 'maint', login: MAINTAINER }, { name: 'bob1', login: 'bob' }, { name: 'bob2', login: 'bob' }];
 
 export function gitEnv(home) {
-  return { ...process.env, HOME: home, GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'maintenance.auto', GIT_CONFIG_VALUE_0: 'false', GIT_CONFIG_KEY_1: 'gc.auto', GIT_CONFIG_VALUE_1: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(home, '.gitconfig'), GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' };
+  return { ...environmentWithoutGit(), HOME: home, GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'maintenance.auto', GIT_CONFIG_VALUE_0: 'false', GIT_CONFIG_KEY_1: 'gc.auto', GIT_CONFIG_VALUE_1: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(home, '.gitconfig'), GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' };
 }
 export async function git(cwd, args, home, extraEnv = {}) {
   const { stdout } = await run('git', args, { cwd, env: { ...gitEnv(home), ...extraEnv }, maxBuffer: 64 * 1024 * 1024 });
@@ -206,7 +207,7 @@ export async function extractTree(ref, target) {
   const repo = path.resolve(OBSIDIAN_SRC, '..');
   await mkdir(target, { recursive: true });
   const archive = path.join(target, 'tree.tar');
-  await run('git', ['-C', repo, 'archive', '--format=tar', '-o', archive, ref, 'Obsidian', 'LICENSE', 'Pi/pi-notify/shared/notification.js'], { maxBuffer: 16 * 1024 * 1024 });
+  await run('git', ['-C', repo, 'archive', '--format=tar', '-o', archive, ref, 'Obsidian', 'LICENSE', 'Pi/pi-notify/shared/notification.js'], { env: environmentWithoutGit(), maxBuffer: 16 * 1024 * 1024 });
   await run('tar', ['-xf', archive, '-C', target]);
   await rm(archive, { force: true });
   return path.join(target, 'Obsidian');

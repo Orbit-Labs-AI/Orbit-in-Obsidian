@@ -358,7 +358,7 @@ test("another device tells by the unchanged text which page took the name of one
   const beside = pages().find(p => p.startsWith("notes/one (conflict bob "));
   assert.deepEqual(pages(), [OLD, PLAN, beside, ONE].sort());
   assert.deepEqual([OLD, PLAN, beside, ONE].map(text), [FIVE(TEXT), files[DRAFT], FIVE(files[ONE]), files[TWO]]);
-  assert.deepEqual(records().map(({ path, kind, deletedBy }) => [path, kind, deletedBy]), [[beside, "deleted", "theirs"]]);
+  assert.deepEqual(records().map(({ path, kind, deletedBy, base }) => [path, kind, deletedBy, base]), [[beside, "deleted", "theirs", ONE]], "the card names the page that was deleted");
 });
 
 test("a page that takes the name of another one within one commit takes no edit of that one", async t => {
@@ -369,7 +369,7 @@ test("a page that takes the name of another one within one commit takes no edit 
   await meet("bob", "alice");
   const beside = pages().find(p => p.includes("(conflict bob "));
   assert.deepEqual([pages(), text(PLAN), text(beside)], [[beside, PLAN].sort(), draft, edited(TEXT)]);
-  assert.deepEqual(records().map(({ path, kind, deletedBy }) => [path, kind, deletedBy]), [[beside, "deleted", "ours"]]);
+  assert.deepEqual(records().map(({ path, kind, deletedBy, base }) => [path, kind, deletedBy, base]), [[beside, "deleted", "ours", PLAN]]);
 });
 
 test("a page that one member moved and another deleted stays at its new place with one question", async t => {
@@ -379,5 +379,5 @@ test("a page that one member moved and another deleted stays at its new place wi
   bob.remove(PLAN);
   await meet("bob");
   assert.deepEqual([pages(), text(MOVED)], [[MOVED], TEXT]);
-  assert.deepEqual(records().map(({ path, kind, deletedBy }) => [path, kind, deletedBy]), [[MOVED, "deleted", "ours"]]);
+  assert.deepEqual(records().map(({ path, kind, deletedBy, base }) => [path, kind, deletedBy, base]), [[MOVED, "deleted", "ours", ""]]);
 });

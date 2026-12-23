@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { kitRulesInStylesheet, readKitStyleRules } from "../../orbit-core/build/bundler.mjs";
 import { createClock } from "../../orbit-testkit/clock.mjs";
+import { gitEnvironment } from "../../orbit-testkit/quiet-git.cjs";
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -357,10 +358,10 @@ const todosMod = loadLocal(path.join(NOTIFY_SRC, "todos.js"), defaultHost);
 
 function withTempGitRepo(fn) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-notify-test-"));
-  const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+  const env = gitEnvironment();
+  const git = (...args) => execFileSync("git", args, { cwd: dir, env, encoding: "utf8" }).trim();
   git("init", "-q");
   git("config", "user.name", "Alice");
-  git("config", "maintenance.auto", "false");
   git("config", "user.email", "123+alice@users.noreply.github.com");
   return Promise.resolve()
     .then(() => fn({ dir, git }))

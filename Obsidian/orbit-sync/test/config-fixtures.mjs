@@ -4,7 +4,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { execFile, execFileSync } from "node:child_process";
 import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
-import { QUIET_GIT_CONFIG } from "../../orbit-testkit/quiet-git.cjs";
+import { gitEnvironment } from "../../orbit-testkit/quiet-git.cjs";
 
 export const require = createRequire(import.meta.url);
 const Module = require("node:module");
@@ -32,6 +32,7 @@ export const memoStore = trust;
 export const { ConfigSync } = require("../src/config-sync");
 export const configApply = require("../src/config-apply");
 const { GitRecords } = require("../src/git-records");
+const { oneAtATime } = require("./engine-helpers.cjs");
 
 export function installWindow() {
   const previous = globalThis.window;
@@ -52,8 +53,7 @@ export function dropUnsavedMemos() {
 
 export function scratch() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-config-"));
-  const env = { ...process.env, HOME: root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(root, "gitconfig"), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" };
-  fs.writeFileSync(env.GIT_CONFIG_GLOBAL, QUIET_GIT_CONFIG);
+  const env = gitEnvironment(root);
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: "pipe" });
   const remote = path.join(root, "remote.git");
   git(root, "init", "-q", "--bare", "-b", "collab", remote);
@@ -89,7 +89,7 @@ export function scratch() {
 
 export function countingGit(dir, env) {
   const calls = [];
-  const git = createGit({ execFile: (binary, args, options, done) => { calls.push(args.filter(arg => !arg.startsWith("-c") && !/^core\.|^color\.|^advice\./.test(arg)).join(" ")); return execFile(binary, args, options, done); }, cwd: dir, binary: "git", env });
+  const git = createGit({ execFile: (binary, args, options, done) => { calls.push(args.filter(arg => !arg.startsWith("-c") && !/^core\.|^color\.|^advice\./.test(arg)).join(" ")); return execFile(binary, args, options, done); }, cwd: dir, binary: "git", env, land: oneAtATime() });
   return { git, calls };
 }
 

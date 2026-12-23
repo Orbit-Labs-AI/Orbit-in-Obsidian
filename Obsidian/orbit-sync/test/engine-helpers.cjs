@@ -5,7 +5,7 @@ const path = require("node:path");
 const { execFileSync, execFile } = require("node:child_process");
 const { SyncEngine } = require("../src/engine");
 const { createGit } = require("../src/git");
-const { QUIET_GIT_CONFIG } = require("../../orbit-testkit/quiet-git.cjs");
+const { gitEnvironment } = require("../../orbit-testkit/quiet-git.cjs");
 
 function settle() { return new Promise(resolve => setImmediate(resolve)); }
 
@@ -42,7 +42,7 @@ function fakeClock(start = 1_700_000_000_000) {
 }
 
 function reposIn(root) {
-  const env = { ...process.env, HOME: root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(root, "gitconfig"), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" };
+  const env = gitEnvironment(root);
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: "pipe" });
   const [remote, maint, bob] = ["remote.git", "maint", "bob"].map(name => path.join(root, name));
   const clone = login => {
@@ -79,7 +79,6 @@ function gitWith(env, dir, before) {
 
 function scratchRepos(prefix = "orbit-sync-engine-") {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix)), s = reposIn(root), { git, maint, remote } = s;
-  fs.writeFileSync(s.env.GIT_CONFIG_GLOBAL, QUIET_GIT_CONFIG);
   git(root, "init", "-q", "--bare", "-b", "collab", remote);
   s.clone("maint");
   git(maint, "checkout", "-q", "-b", "collab");
@@ -104,6 +103,11 @@ async function seededRepos(t, name, build) {
   return s;
 }
 
+function oneAtATime() {
+  let last = Promise.resolve();
+  return work => (last = last.then(work, work));
+}
+
 function gitCalls(env, dir, calls) {
   const spawn = (binary, args, ...rest) => {
     const entry = withoutOptions(args);
@@ -111,7 +115,7 @@ function gitCalls(env, dir, calls) {
     calls.push(entry);
     return execFile(binary, args, ...rest);
   };
-  return createGit({ execFile: spawn, cwd: dir, binary: "git", env });
+  return createGit({ execFile: spawn, cwd: dir, binary: "git", env, land: oneAtATime() });
 }
 
 function engineFor(s, dir, { hooks = {}, settings = {}, clock, calls = null, git = null } = {}) {
@@ -119,4 +123,4 @@ function engineFor(s, dir, { hooks = {}, settings = {}, clock, calls = null, git
   return new SyncEngine({ git: runner, fs: fs.promises, root: dir, hooks, settings: { fetchMs: 10000, auditDelayMs: 0, ...settings }, ...(clock ? { clock } : {}) });
 }
 
-module.exports = { fakeClock, scratchRepos, seededRepos, engineFor, gitCalls, settle, gitWith };
+module.exports = { fakeClock, scratchRepos, seededRepos, engineFor, gitCalls, oneAtATime, settle, gitWith };

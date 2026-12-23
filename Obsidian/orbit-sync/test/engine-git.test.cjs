@@ -7,6 +7,7 @@ const { pathToFileURL } = require("node:url");
 const { EventEmitter } = require("node:events");
 const { execFile } = require("node:child_process");
 const { createGit, classify, GitError, MUTATING_TIMEOUT_MS } = require("../src/git");
+const { environmentWithoutGit } = require("../../orbit-testkit/quiet-git.cjs");
 const { fakeClock, settle, scratchRepos, engineFor } = require("./engine-helpers.cjs");
 
 test("a shell's Git repository never receives vault edits even when its branch and upstream names match", async t => {
@@ -22,6 +23,22 @@ test("a shell's Git repository never receives vault edits even when its branch a
   assert.equal(engine.status().state, "synced", engine.status().detail);
   assert.equal(other.head(other.remote), original);
   assert.equal(vault.remoteText(note), "only for vault members\n");
+});
+
+test("the commit that brought a record is the oldest one that added it, on either side of a merge, with the parents that tell a merge from a change", async t => {
+  const s = scratchRepos(), folder = "Collaboration/state/conflicts", [merged, plain] = ["in a merge", "in a change"].map(name => `${folder}/${name}.json`);
+  t.after(s.cleanup);
+  s.git(s.bob, "checkout", "-q", "-b", "aside");
+  s.write(s.bob, "notes/b.md", "b\n");
+  s.git(s.bob, "add", "-A"); s.git(s.bob, "commit", "-q", "-m", "aside");
+  s.commitAs(s.maint, "a change", { [plain]: "{}\n" });
+  s.git(s.bob, "fetch", "-q");
+  const change = s.git(s.bob, "rev-parse", "origin/collab").trim(), aside = s.head(s.bob);
+  s.git(s.bob, "merge", "-q", "--no-commit", "origin/collab");
+  s.write(s.bob, merged, "{}\n");
+  s.git(s.bob, "add", "-A"); s.git(s.bob, "commit", "-q", "-m", "the merge");
+  const added = await engineFor(s, s.bob).addedIn([merged, plain, `${folder}/none.json`]), base = s.git(s.bob, "rev-parse", `${change}^`).trim();
+  assert.deepEqual([...added].sort(), [["in a change.json", { sha: change, parents: [base] }], ["in a merge.json", { sha: s.head(s.bob), parents: [aside, change] }]]);
 });
 
 test("a shallow clone cannot treat the start of its history as the commit that recorded a conflict", async t => {
@@ -220,7 +237,7 @@ test("Git that exits before reading its input rejects the call without an uncaug
   const listener = error => uncaught.push(error);
   process.on("uncaughtException", listener);
   try {
-    const git = createGit({ execFile, cwd: os.tmpdir(), binary: "git", env: { ...process.env, GIT_DIR: "/nonexistent-orbit-sync-repo" } });
+    const git = createGit({ execFile, cwd: os.tmpdir(), binary: "git", env: { ...environmentWithoutGit(), GIT_DIR: "/nonexistent-orbit-sync-repo" } });
     const input = Buffer.alloc(8 * 1048576, 0x61);
     const failure = await git.run(["update-index", "--add", "-z", "--stdin"], { input }).catch(error => error);
     assert.equal(failure?.name, "GitError");

@@ -28,7 +28,7 @@ const { HeldFiles } = require("./held-files");
 const { MaintainerTerms, changesFrom, changesIn } = require("./maintainer-terms");
 
 const READ_RETRY_MS = [60000, 300000, 900000], RELOAD_QUIET_MS = 10000, READ_FAILED = Symbol("read failed");
-const SIGNERS_PIN = "orbit-sync/signers-pin.json", STATE_FILE = "config-state.json";
+const SIGNERS_PIN = "orbit-sync/signers-pin.json", STATE_FILE = "config-state.json", LIST_AT_ODDS = "maintainer-list";
 const IDLE_MS = 5000, RETRY_MS = 3000, CAPTURE_MS = 2000, ROLE_POLL_MS = 2000, ROLE_WAIT_MS = 120000, GITIGNORE_EVERY_MS = 30000;
 const RELOAD_SLOW_MS = 15000, RELOAD_TRIES = 3, RELOAD_LATE_MS = 120000, MAX_ATTEMPTS = 3, GIT_PLUGIN = "obsidian-git";
 const ROLLED_BACK = Symbol.for("orbit-sync.rolled-back"), STARTUP_DONE = Symbol.for("orbit-sync.startup-done");
@@ -736,11 +736,11 @@ class ConfigSync {
   whatContradicts(p, apart) {
     return apart ? ` ${t("Two changes by maintainers contradict each other in {path} ({settings}); one of them is in use. Save the file again if the other one should count.", { path: p, settings: apart.join(", ") || t("the whole file") })}` : "";
   }
-  reportUntrusted(p, { login, reason, apart }) {
+  reportUntrusted(p, { login, reason, apart }, key = `untrusted-${p}`) {
     const why = this.whyRefused(p, login, reason)
       || t("A change to {path} by @{login} was not applied: only {maintainers} change the team settings.", { path: p, login: login || "?", maintainers: this._maint() });
     const text = why + this.whatContradicts(p, apart);
-    this.problems.set(`untrusted-${p}`, text);
+    this.problems.set(key, text);
     this._notice(`untrusted:${p}:${login}`, text);
   }
 
@@ -767,8 +767,9 @@ class ConfigSync {
       }
       if (this.git && (this.authorityList === null || !this.state.maintainerChanges)) await this.trustAuthority();
     } catch (e) { return unread(e); }
-    if (who?.trusted && who.reason) this.reportUntrusted(p, who);
-    else if (who?.trusted) this.problems.delete(`untrusted-${p}`);
+    if (who?.trusted) this.problems.delete(`untrusted-${p}`);
+    if (who?.trusted && who.reason) this.reportUntrusted(p, who, LIST_AT_ODDS);
+    else this.problems.delete(LIST_AT_ODDS);
     if (text == null && who && !who.untracked && !who.sha) {
       const shallow = await this.isShallow();
       if (shallow) this.invalidateTrust([p]);

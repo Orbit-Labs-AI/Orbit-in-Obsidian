@@ -10,7 +10,7 @@ const { SyncEngine } = require("../src/engine");
 const { createGit } = require("../src/git");
 const protection = require("../src/protection");
 const { parseProtection } = require("../../orbit-core/collab/team-rules");
-const { QUIET_GIT_CONFIG } = require("../../orbit-testkit/quiet-git.cjs");
+const { gitEnvironment } = require("../../orbit-testkit/quiet-git.cjs");
 
 const INDEX = "Memory/Folders/file-index.md";
 const TEAM_INDEX = "# File index\n\n- 产品/\n";
@@ -21,8 +21,7 @@ const MINUTE_MS = 60000;
 
 function scratch() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-sync-guards-"));
-  const env = { ...process.env, HOME: root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(root, "gitconfig"), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" };
-  fs.writeFileSync(env.GIT_CONFIG_GLOBAL, QUIET_GIT_CONFIG);
+  const env = gitEnvironment(root);
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: "pipe" });
   const remote = path.join(root, "remote.git");
   git(root, "init", "-q", "--bare", "-b", "collab", remote);

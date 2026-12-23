@@ -7,6 +7,8 @@ import { execFileSync } from 'node:child_process';
 import { checkVersion, parseVersion, releaseNotes, validateRelease, TOOLS } from './release-policy.mjs';
 import { syncOrbitCore } from './sync-orbit-core.mjs';
 
+for (const name of Object.keys(process.env)) if (/^GIT_/i.test(name)) delete process.env[name];
+
 const pluginsModule = new URL('../Obsidian/orbit-collab-core/plugins.mjs', import.meta.url);
 const pluginList = fs.existsSync(pluginsModule) ? (await import(pluginsModule)).PLUGIN_FOLDER_NAMES : null;
 

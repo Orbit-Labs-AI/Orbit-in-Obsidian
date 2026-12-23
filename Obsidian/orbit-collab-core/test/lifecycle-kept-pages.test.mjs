@@ -217,6 +217,38 @@ test("what went with a page comes back, and nothing leaves the archive, when Git
   assert.deepEqual([isOpen(alice), alice.has(to), alice.textOf(PAGE), restores(alice), alice.has("Notes/a 2.md")], [true, true, longer, ["alice:applied"], false]);
 });
 
+async function keptBesideTheNextPage(t) {
+  const all = await team(t), { alice, bob, history, vote, remove, exchange } = all, base = history.head, COPY = "Notes/a (conflict bob).md", next = "the next page\n";
+  await vote(alice);
+  await remove(alice);
+  alice.put(PAGE, next);
+  bob.put(PAGE, next);
+  for (const device of [alice, bob]) device.put(COPY, longer);
+  const hers = history.commit([["A", PAGE, next]], { parents: [history.commit([["D", PAGE, text]], { parents: [base], minute: 1 })], minute: 2 });
+  const merge = history.add([], { parents: [hers, history.commit([], { login: "bob", parents: [base], minute: 1 })], minute: 3 });
+  await exchange();
+  return { ...all, next, page: { path: COPY, was: PAGE, commit: merge } };
+}
+
+test("what went with a deleted page comes back when the member keeps it beside the next page of its name", async t => {
+  const { alice, exchange, next, page } = await keptBesideTheNextPage(t);
+  assert.equal(isOpen(alice), false);
+  await alice.service.keepPage(page);
+  await exchange();
+  assert.deepEqual([isOpen(alice), restores(alice), alice.textOf(PAGE), alice.textOf(page.path)], [true, ["alice:applied"], next, longer]);
+});
+
+test("the answer that a page stays beside the next page of its name brings back nothing of that next page, which somebody deleted since", async t => {
+  const { alice, history, vote, remove, exchange, next, page } = await keptBesideTheNextPage(t), now = Date.now;
+  t.mock.method(Date, "now", () => now() + 20 * 60000);
+  await vote(alice, OLD_VOTE);
+  await remove(alice);
+  history.add([["D", PAGE, next]]);
+  await exchange();
+  await alice.service.keepPage(page);
+  assert.deepEqual([isOpen(alice), isOpen(alice, OLD_VOTE)], [true, false]);
+});
+
 test("the member is told to look for it in the menu when nothing could be brought back", async t => {
   const { alice } = await keptPage(t, "alice");
   alice.gate.faults.fail("write", { code: "EACCES", times: Infinity });

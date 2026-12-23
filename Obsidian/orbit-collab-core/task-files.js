@@ -18,7 +18,7 @@ const { withoutMark } = require("../orbit-core/storage/note-text");
 const openEditor = require("../orbit-core/storage/open-editor");
 const { atomicWriteFile } = require("../orbit-core/storage/vault-paths");
 const { stable } = require("./history-record");
-const { madeTwice, ownTaskId } = require("./mention-tasks");
+const { freeTaskId, madeTwice } = require("./mention-tasks");
 const { whyNotSettled, withSyncHold } = require("./sync-hold");
 
 const rewriteNote = (app, file, edit) => openEditor.rewriteNote(app, file, withoutMark(edit));
@@ -69,7 +69,7 @@ class TaskFiles {
       this.scheduleRepair();
     }
   }
-  needsRepair(data, text, p, title) { return Boolean(this.workspace.staleRelations(data, this.workspace.metaHints(text, p))) || staleParentLabel(text, title); }
+  needsRepair(data, text, p, title) { return Boolean(this.workspace.staleRelations(data, { hints: this.workspace.metaHints(text, p) })) || staleParentLabel(text, title); }
   async repairRelations() {
     const actor = this.workspace.actor;
     if (this.workspace.disposed || !validLogin(actor)) return;
@@ -101,7 +101,7 @@ class TaskFiles {
             for (const id of ids) {
               const task = parsePersonalTasks(next)?.tasks.find(i => i.data.id === id);
               if (!task || !this.needsRepair(task.data, task.text, p, title(task.data.parentId))) continue;
-              const patch = this.workspace.staleRelations(task.data, this.workspace.metaHints(task.text, p)) || {};
+              const patch = this.workspace.staleRelations(task.data, { hints: this.workspace.metaHints(task.text, p) }) || {};
               next = updatePersonalTask(next, id, patch, this.workspace.taskContext(p, { ...task.data, ...patch }));
             }
             this.workspace.prepareWritten(p, next);
@@ -171,12 +171,15 @@ class TaskFiles {
     return this.workspace.enqueue(async () => {
       this.workspace.assertActor(actor);
       await this.workspace.readyAccess();
-      const twice = ({ data }) => {
-        const other = this.workspace.records.get(data.id);
-        return Boolean(other) && other.source.path !== page && madeTwice(data, other.values);
-      };
+      const elsewhere = id => { const other = this.workspace.records.get(id); return other && other.source.path !== page ? other : null; };
+      const twice = ({ data }) => { const other = elsewhere(data.id); return Boolean(other) && madeTwice(data, other.values); };
       const ids = await this.rewriteSetAside(actor, page, (raw, tasks) => {
-        const renamed = new Map(tasks.filter(twice).map(({ data }) => [data.id, ownTaskId(data.id, actor)]));
+        const used = new Set(tasks.map(({ data }) => data.id)), renamed = new Map();
+        for (const { data } of tasks.filter(twice)) {
+          const id = freeTaskId(data.id, actor, next => used.has(next) || Boolean(elsewhere(next)));
+          used.add(id);
+          renamed.set(data.id, id);
+        }
         return renamed.size ? { ids: [...renamed.values()], text: renumberTasks(raw, renamed, data => (renamed.has(data.parentId) ? { path: page } : this.workspace.taskContext(page, data))) } : null;
       });
       if (!ids) fail("Only the owner of this note can do this, and only while two tasks share an ID.");

@@ -147,7 +147,7 @@ A failure prints `replay: "inside writeFile state.json"`; as an option it repeat
 
 ## Git and devices
 
-`createGitLab(t)` works in a home of its own and never reads your Git configuration.
+`createGitLab(t)` works in a home of its own and never reads your Git configuration. A test that runs Git itself passes `env: gitEnvironment()` of `quiet-git.cjs`: a home of its own, no background maintenance, and none of the `GIT_*` variables that a Git hook, `git rebase --exec` or `git bisect run` hands on, so Git never works in the repository that started the tests. `environmentWithoutGit()` is your own environment without those variables, for a tool or an app that a test starts. `rule-git-environment.test.mjs` refuses any other environment.
 
 ```js
 import { test } from "node:test";

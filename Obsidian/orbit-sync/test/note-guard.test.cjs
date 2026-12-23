@@ -9,6 +9,7 @@ const { saveOpenNote } = require("../../orbit-core/storage/open-editor");
 const { execFile } = require("node:child_process");
 const { SyncEngine } = require("../src/engine");
 const { createGit } = require("../src/git");
+const { environmentWithoutGit } = require("../../orbit-testkit/quiet-git.cjs");
 const { scratchRepos, engineFor } = require("./engine-helpers.cjs");
 const { NoteHost, wait } = require("./note-view.cjs");
 
@@ -316,7 +317,7 @@ test("where typing meets another version, that version is on record before the n
 });
 
 test("where no Git repository can be used, typing that meets another version is saved, and that version goes to File recovery with one notice", async t => {
-  const env = { ...process.env, GIT_CEILING_DIRECTORIES: os.tmpdir() }, theirs = TEXT.replace("初稿。", "程序改写。"), mine = TEXT.replace("初稿。", "成员改写。");
+  const env = { ...environmentWithoutGit(), GIT_CEILING_DIRECTORIES: os.tmpdir() }, theirs = TEXT.replace("初稿。", "程序改写。"), mine = TEXT.replace("初稿。", "成员改写。");
   for (const binary of ["git", "no-such-git"]) {
     const at = await note(t), recovered = [], told = [];
     Object.assign(at.plugin, { engine: new SyncEngine({ git: createGit({ execFile, cwd: at.host.root, binary, env }), fs: fs.promises, root: at.host.root }), tellKept: (...args) => told.push(args) });

@@ -200,7 +200,7 @@ added: 2026-12-23
 | 名称 | 给出什么 |
 | --- | --- |
 | `api.references.intercept("archive", files)` | 供自己归档文件的插件使用：`applied` 或 `cancelled`（插件不再移动），或者 `native`（插件继续） |
-| `api.references.keepPage({ path, was })` | 成员选择保留现在位于 `path` 的页面；有人删除或归档它时，它在 `was`。归档里的页面不作处理。恢复当初随它处理的内容，并告诉成员恢复了什么，或者为什么没能恢复 |
+| `api.references.keepPage({ path, was, commit })` | 成员选择保留现在位于 `path` 的页面；有人删除或归档它时，它在 `was`。页面留在同名新页面旁边时，`commit` 是把它保留下来的那次合并：新页面后来发生的事不算在内。归档里的页面不作处理。恢复当初随它处理的内容，并告诉成员恢复了什么，或者为什么没能恢复 |
 | `api.references.recordState(kind, id)` | 操作对一个条目的决定：`kept`、`archived` 或 `deleted` |
 | `api.moves.resolve(path, { sure, since, event, at })` | 页面现在在哪里：那里有文件时就是原路径，否则是新路径；页面已经不在，或者暂时还不知道时，是 `null`。要保存这个答案，先等待 `current()`，并传入 `sure`。传入记录中一个事件的时间和 ID，得到这条记录所指的页面现在的位置；再用 `at` 传入之后某个事件的 `{ since, event, names }`，得到那个页面当时的位置。`names` 是那个事件写到的页面：带来它的那次提交如果同时给页面改了名，就由它们决定是哪个位置。两处都可以不传事件，改传 `commit`：指那次提交里在这个路径上的页面 |
 | `api.moves.trail(path, { since, gone, ahead, here })` | 供不能指到别的页面的记录使用：当时在这个路径上的页面，现在可能在哪些位置。带 `here: true` 时只列它确实所在的位置，页面已删除就一个也不列 |

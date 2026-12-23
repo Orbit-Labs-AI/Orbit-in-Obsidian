@@ -158,7 +158,7 @@ Source: `engine.js`, `engine-commit.js`, `move-steps.js`, `new-records.js`, `ren
 
 ## Conflict records
 
-1. The record is part of the merge, so every member gets it, and so is its end. `pointer` names the value in a JSON file, or the task and its part. For a file with two new names, `base`, `ours` and `theirs` hold the old name and the two new ones. If a text is above 20 KB, the other version lies beside the file as a copy instead, `copyPath`.
+1. The record is part of the merge, so every member gets it, and so is its end. `pointer` names the value in a JSON file, or the task and its part. For a file with two new names, `base`, `ours` and `theirs` hold the old name and the two new ones. For a `deleted` file that stands beside the next page of its name, `base` holds the name that was deleted, so that `keep` finds what went with it. If a text is above 20 KB, the other version lies beside the file as a copy instead, `copyPath`.
 
 | `kind` | In the vault now | `keep` | `theirs` | `both` |
 | --- | --- | --- | --- | --- |
@@ -174,7 +174,7 @@ Source: `engine.js`, `engine-commit.js`, `move-steps.js`, `new-records.js`, `ren
 3. A choice for a passage or a property goes through `rewriteNote` (see [Open notes](#open-notes)), never into an editor, so words that are typed in the open note stay. For every other choice they are saved first. The record goes last; if that fails, the same choice again only finishes it. A deleted file and a copy go to the trash.
 4. Every choice, `keep` too, needs the right to edit the file, or the task; `theirs` for `deleted` needs the right to delete. While the rules or the account are not known, every choice is refused. See [rights](rights.md).
 5. Any member can write into the store. `copyPath` therefore counts only if it is the name that Orbit Sync gives a copy of this file.
-6. The record keeps the path from the time of the conflict. The card, the rights and every choice follow the file to its present name (`placeOf` in `conflicts.js`, over `api.moves`), also when another file has the old name by now. While it is not known where the file is, every choice waits. If the file is gone, `keep` closes the conflict.
+6. The record keeps the path from the time of the conflict. The card, the rights and every choice follow the file to its present name (`placeOf` in `conflicts.js`, over `api.moves`), also when another file has the old name by now. Which file is meant is told by the merge that brought the record; only for a record that came without a merge does its time count. While it is not known where the file is, every choice waits. If the file is gone, `keep` closes the conflict.
 
 ## Open notes
 
