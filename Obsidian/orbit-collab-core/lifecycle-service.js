@@ -22,7 +22,7 @@ const { syncRuns, withSyncHold, settleHold } = require("./sync-hold");
 const { stateOnDisk } = require("./operation-state");
 const { documentIdIn, evidenceOf, filesBelow, takeInOneTurn } = require("./file-evidence");
 const { _p: { at } } = require("./path-moves");
-const { pathKey, plan, scan, evaluate, isLocked, pointersOf, mayMissUses, createRegistry, builtInProviders, graphOf, _ } = require("./reference-providers");
+const { pathKey, plan, scan, evaluate, isLocked, pointersOf, mayMissUses, unshown, createRegistry, builtInProviders, graphOf, _ } = require("./reference-providers");
 const { directories, loadRecords, statK } = require("./lifecycle-load");
 const { promotedKey, resolveFacts, stampFor, unfinished } = require("./lifecycle-facts");
 const { STEP_DO, STEP_UNDO, ownRecord, readForUndo, requireReadable } = require("./lifecycle-items");
@@ -707,7 +707,7 @@ class LifecycleService {
       if (await saveOpenNote(this.app, file) === "changed") throw refused(t(OPEN_NOTE_CHANGED), "CONFLICT");
     }
   }
-  async choose({ action, paths, choices, to }) {
+  async choose({ action, paths, choices, to }, confirmed = null) {
     const { desc: impact, g, tgt: { roots, files, seen, actor, heads } } = await this._impact({ action, paths, choices }), disk = roots.flatMap(r => [...seen.get(r.path).files.keys()]);
     this.assertIndexed(disk, files);
     const long = [...disk, ...roots.map(r => r.path)].find(p => p.length > MAX_PATH);
@@ -717,6 +717,7 @@ class LifecycleService {
     const attB = exp
       ? p => { const rp = roots[0].path, mir = exp.endsWith("/" + rp), b = mir ? exp.slice(0, exp.length - rp.length - 1) : dir(exp); return (b ? b + "/" : "") + (mir ? p : base(p)); }
       : dest || this.archDest(roots);
+    for (const e of confirmed ? unshown(impact.attachments, confirmed) : []) { e.choice = "keep"; seen.delete(e.path); }
     const taken = new Set();
     const attachments = impact.attachments.collected.map(e => {
       const p = attB(e.path), d = p.lastIndexOf("."), s = p.lastIndexOf("/");
@@ -725,7 +726,7 @@ class LifecycleService {
       return { path: e.path, to: kept ? "" : goal, choice: kept ? "keep" : e.choice, evidence: seen.get(e.path) };
     });
     return {
-      impact, seen, actor, heads,
+      impact, g, seen, actor, heads,
       plan: planOf({
         roots: roots.map(({ path }) => ({ path, to: dest ? dest(path) : "", evidence: seen.get(path) })), attachments,
         items: impact.items.map(i => this.opItem(i, g.nodes.get(i.key))), belongs: this.belongsIn(impact), docOf: p => this.recordAtPath(p), newId,
@@ -859,9 +860,9 @@ class LifecycleService {
     if (to !== "" && (action !== "archive" || paths?.length !== 1 || !safePath(to, "", { excludeSpecialFolders: false }) || inStore(to) || !archivedPath(dir(to), this.app))) {
       throw refused(t("Choose one document or folder and a destination inside the archive. Nothing was changed."), "INVALID_ARGUMENT");
     }
-    const ask = () => this.choose({ action, paths, choices, to }), first = await ask(), tgt = iGraphs.get(shown)?.tgt;
-    const confirmed = tgt ? { ...tgt, impact: shown } : first;
-    return this.commitOp({ action, agent, dryRun, actor: confirmed.actor, first, again: async () => { const now = await ask(); this.assertShown(confirmed, now); return now; } });
+    const ask = known => this.choose({ action, paths, choices, to }, known), first = await ask(), { g, tgt } = iGraphs.get(shown) || {};
+    const confirmed = tgt ? { ...tgt, g, impact: shown } : first;
+    return this.commitOp({ action, agent, dryRun, actor: confirmed.actor, first, again: async () => { const now = await ask(confirmed); this.assertShown(confirmed, now); return now; } });
   }
   async dropEmpty(d) {
     const f = this.fileAt(d), ad = this.app.vault.adapter, root = ad?.getBasePath?.();
@@ -1491,7 +1492,7 @@ class LifecycleService {
       return error?.code ? refuse(error) : "native";
     }
     if (!impact.affected) {
-      const { tgt } = iGraphs.get(impact);
+      const { g, tgt } = iGraphs.get(impact);
       if (action !== "delete" || !tgt.files.some(path => this.recordAtPath(path))) return "native";
       if (!quiet) {
         const gone = [], isGone = at0 => gone.some(p => sWithin(at0, nfc(p)));
@@ -1500,7 +1501,7 @@ class LifecycleService {
           const holder = [...tgt.seen].find(([p]) => sWithin(path, p))?.[1], files = [...holder?.files || []].filter(([at0]) => sWithin(at0, nfc(path)) && !isGone(at0));
           const shown = { ...impact }, seen = new Map([[path, { files: new Map(files) }]]);
           for (const a of impact.attachments.collected) if (a.users.some(p => sWithin(p, path))) seen.set(a.path, tgt.seen.get(a.path));
-          iGraphs.set(shown, { tgt: { ...tgt, seen } });
+          iGraphs.set(shown, { g, tgt: { ...tgt, seen } });
           try { const isDone = await this.applyQuiet({ action, paths: [path] }, shown); gone.push(path); return isDone; }
           catch (error) { this.tell(err(error)); throw error; }
         });
