@@ -94,8 +94,8 @@ function harness(t) {
   const writes = [];
   const watcher = new env.win.MutationObserver(records => writes.push(...records));
   const watch = () => {
-    const decorateView = ext.decorateView;
-    ext.decorateView = function (view) { calls.push(view.file.path); return decorateView.call(this, view); };
+    const { drawing } = ext, { decorateView } = drawing;
+    drawing.decorateView = function (view) { calls.push(view.file.path); return decorateView.call(this, view); };
     for (const view of views) watcher.observe(view.containerEl, { subtree: true, childList: true, attributes: true });
   };
   const takeWrites = view => {
@@ -146,7 +146,7 @@ test("a decoration whose result equals what is drawn writes nothing to the DOM",
   const h = harness(t);
   await h.round();
   h.watch();
-  for (const view of h.views) h.ext.decorateView(view);
+  for (const view of h.views) h.ext.drawing.decorateView(view);
   await h.flush();
   assert.equal(h.calls.length, 2);
   assert.deepEqual(h.takeWrites(), []);

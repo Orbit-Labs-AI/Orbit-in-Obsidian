@@ -63,7 +63,7 @@ const watch = (host, path) => host.eval((path, keys) => {
   for (const source of [window.app.workspace, window.app.metadataCache, window.app.vault]) wrap(source, 'trigger', before => function (name, ...args) { const prev = state.cause; state.cause = name + (args[0]?.path ? ' ' + args[0].path : ''); try { return before.call(this, name, ...args); } finally { state.cause = prev; } });
   wrap(extension, 'queueDecorate', before => function (...args) { state.pending.push(state.cause || new Error().stack.split('\n').slice(2, 3).map(line => line.trim().replace(/^at (async )?/, '').replace(/ \(.*$/, '')).join('')); return before.apply(this, args); });
   wrap(extension, 'decorate', before => function (...args) { const round = { t: now(), causes: state.pending.splice(0), views: [] }; state.round = round; try { return before.apply(this, args); } finally { state.round = null; state.rounds.push(round); } });
-  wrap(extension, 'decorateView', before => function (view, ...rest) { state.decorations += 1; if (named(view) !== 'page' && !state.modified.has(view?.file?.path)) state.strays += 1; (state.round ? state.round.views : state.direct).push(named(view)); return before.call(this, view, ...rest); });
+  wrap(extension?.drawing || extension, 'decorateView', before => function (view, ...rest) { state.decorations += 1; if (named(view) !== 'page' && !state.modified.has(view?.file?.path)) state.strays += 1; (state.round ? state.round.views : state.direct).push(named(view)); return before.call(this, view, ...rest); });
   const tick = () => {
     if (state.stopped) return;
     state.frames += 1;
@@ -180,7 +180,7 @@ export default {
         && await bob.eval(() => (window.app.plugins.plugins['orbit-identity']?.api?.getMembers?.() || []).some(member => member.id === 'maint'))) break;
       await sleep(2000);
     }
-    ctx.require(await bob.eval(() => typeof window.app.plugins.plugins['orbit-identity']?.extension?.decorateView === 'function'), 'this build has no per-view decoration');
+    ctx.require(await bob.eval(() => { const extension = window.app.plugins.plugins['orbit-identity']?.extension; return typeof (extension?.drawing || extension)?.decorateView === 'function'; }), 'this build has no per-view decoration');
 
     await ctx.step('existing page, mouse', async () => {
       await create(bob, EXISTING, page('bob'));

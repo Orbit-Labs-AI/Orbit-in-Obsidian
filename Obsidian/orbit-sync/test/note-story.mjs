@@ -7,6 +7,7 @@ import { explore } from "../../orbit-testkit/schedule.mjs";
 import { createVault } from "../../orbit-testkit/vault.mjs";
 
 const require = createRequire(import.meta.url);
+const { rewriteNote } = require("../../orbit-core/storage/open-editor.js");
 const { OpenNotes } = require("../src/open-notes.js");
 const { HeldConflicts } = require("../src/held-conflicts.js");
 const { joinNote } = require("../src/note-merge.js");
@@ -56,7 +57,7 @@ export function createStory(seed) {
 async function openTeam({ program, step, clock }) {
   const { disk } = program({ files: { "notes/a.md": START, "notes/b.md": windows(START), ".git/HEAD": "ref\n" } }), vault = createVault(disk, { clock });
   await vault.load();
-  const views = [], cards = [], at = { disk, vault, views, cards, words: new Map(), removed: new Set(), store: [], recovery: [], story: [], torn: new Set(), fault: "" };
+  const views = [], cards = [], at = { app: null, disk, vault, views, cards, words: new Map(), removed: new Set(), store: [], recovery: [], story: [], torn: new Set(), fault: "" };
   const note = (path, encode) => ({ file: vault.getAbstractFileByPath(path), encode, head: START, remote: START, synced: START, to: "" });
   at.notes = [note("notes/a.md", text => text), note("notes/b.md", windows)];
   at.textOf = one => { const raw = disk.text(one.file.path); return raw === null ? null : plain(raw); };
@@ -95,6 +96,7 @@ async function openTeam({ program, step, clock }) {
       embedRegistry: { embedByExtension: { md: (context, file) => new Card(host, file) } },
     }, describeApp),
   };
+  at.app = host.app;
   class View extends NoteView {}
   class Card extends NoteCard {}
   let turn = Promise.resolve();
@@ -200,8 +202,10 @@ const ACTS = {
     const one = at.notes[note];
     at.words.set(word, one);
     at.tell(`${word} is written by a plugin in ${one.file.path}`);
-    const leave = text => { at.words.delete(word); return text; };
-    return at.vault.process(one.file, text => (at.torn.has(text) ? leave(text) : one.encode(withWord(plain(text), { word, ...place })))).catch(leave);
+    return rewriteNote(at.app, one.file, text => (at.torn.has(text) ? assert.fail("a torn file") : one.encode(withWord(plain(text), { word, ...place })))).catch(error => {
+      at.words.delete(word);
+      at.tell(`${word} is not written: ${error.message}`);
+    });
   },
   push(at, { note, word, ...place }) {
     const one = at.notes[note];

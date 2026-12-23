@@ -92,7 +92,7 @@ test("an unavailable account, an ongoing operation and a waiting team return act
     await assert.rejects(h.request(operation), { code: "NOT_READY" }, operation);
   }
   h.state.actor = "carol";
-  h.extension.normalizing = h.plugin.cleaning = h.plugin.storeClaimed = true;
+  h.extension.pagePeople.normalizing = h.plugin.cleaning = h.plugin.storeClaimed = true;
   for (const operation of ["document.normalizeAll", "maintenance.clean", "store.migrate"]) {
     await assert.rejects(h.request(operation, operation === "store.migrate" ? {} : { dryRun: false }), { code: "CONFLICT" }, operation);
   }

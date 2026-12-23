@@ -86,8 +86,8 @@ The folder rules are the team file `Tools/obsidian/access.json`. Orbit Identity 
 | Move, rename, copy or delete in the file lists | The same, for all that is in a folder. A copy is asked at the new place, and no protected file is copied. The top of the vault and its folders: [maintainers](split-view.md#who-may-change-what) | `policy.js` (`mayChange`) | Drag, menu, keys, paste | None | The same; both ends of a move are held together (`pairMoves`) |
 | [Archive, delete or restore](lifecycle.md) with all that belongs to it | Who may move or delete every file. An attachment they may not move stays; each task, vote and thread asks for its own right | `lifecycle-service.js` (`assertMay`) | Dialog, menu, Obsidian's own delete | `document.archive`, `document.delete`, `document.restore` | The same |
 | Finish what stopped halfway | The member who ran it, or an admin | `lifecycle-service.js` (`mayFinish`) | Clean-up dialog | `lifecycle.retry` | The same |
-| Authors, reviewers, order of the properties | Who may edit the page; for all pages at once, maintainers | `identity-extension.js` (`assertNoteEdit`, `normalizeAll`) | Fields, commands | `document.author`, `document.authors`, `document.reviewers`, `document.normalize`, `document.normalizeAll` | As the text |
-| Hand the page to another owner | Its owner or an admin; an author while it has no owner | `identity-extension.js` (`setOwner`) | Field | `document.owner` | As the text |
+| Authors, reviewers, order of the properties | Who may edit the page; for all pages at once, maintainers | `page-people.js` (`assertNoteEdit`, `normalizeAll`) | Fields, commands | `document.author`, `document.authors`, `document.reviewers`, `document.normalize`, `document.normalizeAll` | As the text |
+| Hand the page to another owner | Its owner or an admin; an author while it has no owner | `page-people.js` (`setOwner`) | Field | `document.owner` | As the text |
 | Permission, editors, priority, assignees and linked vote of a page | The first two: its owner or an admin. The others: who may edit the page | `permissions.js` (`assertCanEdit`), `document-store.js` (`saveDocument`) | Dialog, menu, Board | `document.update` | Store. With `enforce` a change in another member's record file is held (`page-policies.js`, `foreignWriter`) |
 | The link line of a card | Who may change the text | `tweet-card/src/controls.js` (`refusalOf`) | Controls | `cards.switch`, `cards.resize` | As the text |
 | The section of a note or folder, and other rules in `.split-explorer` | Everybody; if this file is protected or the team shares the setting `rules`, maintainers. For a note also the right to its text | `policy.js` (`mayWriteRules`, `mayChange`) | Menu, commands, drops, settings | None | As any file |
@@ -129,7 +129,7 @@ The folder rules are the team file `Tools/obsidian/access.json`. Orbit Identity 
 | Tie-breaker, format of decisions | Everybody while there is none, then only the tie-breaker | `team-admin.js` (`saveTeamPatch`) | Settings | `team.set` | Store |
 | Move the store | The tie-breaker | `store-ops.js` (`moveClaimedStore`) | Settings | `store.migrate` | Store |
 | Clean up shared files, compact the history of tasks | Admins | `maintenance.js` (`clean`), `request-router.js` (`dispatchRequest`) | Clean-up dialog | `maintenance.clean` with `shared`, `history.compact` | Store |
-| Folders that Orbit reads; places on the whiteboard | Everybody | `workspace.js` (`configure`, `setBoardLayout`) | Board, **Scan scope…** | None; `board.layout.set` | Store |
+| Folders that Orbit reads; places on the whiteboard | Everybody | `workspace.js` (`configure`), `board-positions.js` (`setBoardLayout`) | Board, **Scan scope…** | None; `board.layout.set` | Store |
 
 ## Orbit Sync and GitHub
 

@@ -143,6 +143,7 @@ class MoveEngine {
     if (err instanceof WriteRefused) return this._refused(err.reason);
     if (err instanceof StalePreviewError) new Notice(getT().stalePlan);
     else if (err instanceof ItemChanged) new Notice(translate('{path} was moved, removed or replaced in the meantime, so nothing was done to it.', { path: err.path }));
+    else if (err?.code === 'CONFLICT') new Notice(err.message);
     else return false;
     return true;
   }
@@ -653,13 +654,7 @@ class MoveEngine {
           continue;
         }
         this._checkEdit(file, p);
-        const { saveOpenNote, OPEN_NOTE_CHANGED } = require('../storage/open-editor');
-        if (await saveOpenNote(this.app, file) === 'changed') {
-          new Notice(translate(OPEN_NOTE_CHANGED));
-          continue;
-        }
-        this._checkEdit(file, p);
-        await this.app.vault.process(file, (current) => {
+        await require('../storage/open-editor').rewriteNote(this.app, file, (current) => {
           this._checkEdit(file, p);
           targets.length = 0;
           return relinkMoved(current, before, p, opts);

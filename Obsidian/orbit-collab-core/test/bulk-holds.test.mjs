@@ -8,7 +8,7 @@ const obsidian = {
   Setting: class {}, setIcon() {}, parseYaml: () => ({}), stringifyYaml: () => "",
 };
 const { source } = loader.createSandbox(obsidian);
-const { IdentityExtension } = source("orbit-collab-core/identity-extension.js"), { WorkspaceService } = source("orbit-collab-core/workspace.js");
+const { IdentityExtension } = source("orbit-collab-core/identity-extension.js"), { TaskObservation } = source("orbit-collab-core/task-observation.js");
 
 function syncStandIn({ refuses = false, holds = [] } = {}) {
   const log = [];
@@ -33,24 +33,22 @@ test("normalizing all documents holds sync, reads the notes only then, and chang
     const work = extension.normalizeAll({ dryRun: false });
     if (refuses) await assert.rejects(work, /could not stop first/); else await work;
     assert.deepEqual(log, refuses ? [] : ["hold normalizing document properties", "list", "release"]);
-    assert.equal(extension.normalizing, false);
+    assert.equal(extension.busy(), false);
   }
 });
 
-function workspaceWith(sync, compact, { stops = "" } = {}) {
-  const workspace = Object.create(WorkspaceService.prototype);
-  Object.defineProperty(workspace, "actor", { value: "alice" });
-  Object.assign(workspace, {
-    app: sync.app, historyStore: { locked: compact }, assertWrite() {}, assertActor() {}, quiet: async () => {}, ensureFolder: async () => {}, audit: async () => {}, warn() {},
-  });
-  if (stops) Object.assign(workspace.historyStore, {
+function observationWith(sync, compact, { stops = "" } = {}) {
+  const historyStore = { locked: compact }, observation = new TaskObservation({ app: sync.app, actor: "alice", assertWrite() {}, assertActor() {}, quiet: async () => {}, ensureFolder: async () => {}, warn() {} });
+  Object.defineProperty(observation, "historyStore", { value: historyStore });
+  observation.audit = async () => {};
+  if (stops) Object.assign(historyStore, {
     locked: work => work(), refresh: async () => {}, packs: new Map(), loose: new Map([["a.json", {}]]), saveCacheSoon() {},
     readLooseSized: async () => ({ bytes: 9, raw: "{}", record: { schema: 1, id: "a", action: "task-created", at: "2026-11-02T08:00:00.000Z", observedBy: "alice", taskId: "t" } }),
     writePack: stops === "writing" ? compact : async (observer, records) => ({ pack: { id: "p", bytes: 9 }, indexBytes: 9, records }),
     assertShared: stops === "asking Git" ? compact : async () => {},
     read: compact, adapter: { exists: async () => true },
   });
-  return workspace;
+  return observation;
 }
 
 test("a history compaction that stops while it removes records keeps sync waiting and the next one finishes it; one that has removed nothing yet lets sync go on", async () => {
@@ -58,16 +56,16 @@ test("a history compaction that stops while it removes records keeps sync waitin
   const halfDone = /^Error: History compaction stopped before it finished: The disk is full\. Run the compaction again to finish it\. Sync stays paused until this is finished/;
   for (const stops of ["", "writing", "asking Git"]) {
     const untouched = syncStandIn();
-    await assert.rejects(workspaceWith(untouched, broken, { stops }).compactHistory(), /^Error: The disk is full$/, stops);
+    await assert.rejects(observationWith(untouched, broken, { stops }).compactHistory(), /^Error: The disk is full$/, stops);
     assert.deepEqual(untouched.log, [hold, "release"]);
   }
   const earlier = [{ operationId: "history-compaction", dead: true }];
   for (const [holds, stops] of [[[], "removing"], [earlier, ""], [earlier, "writing"], [earlier, "asking Git"]]) {
     const sync = syncStandIn({ holds });
-    await assert.rejects(workspaceWith(sync, broken, { stops }).compactHistory(), halfDone, stops);
+    await assert.rejects(observationWith(sync, broken, { stops }).compactHistory(), halfDone, stops);
     assert.deepEqual(sync.log, [hold, "leave"]);
   }
   const whole = syncStandIn();
-  assert.equal((await workspaceWith(whole, async () => ({ packs: [], removed: 0 })).compactHistory()).sync, "paused");
+  assert.equal((await observationWith(whole, async () => ({ packs: [], removed: 0 })).compactHistory()).sync, "paused");
   assert.deepEqual(whole.log, [hold, "release"]);
 });

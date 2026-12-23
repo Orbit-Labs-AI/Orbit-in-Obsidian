@@ -6,7 +6,7 @@ const { isDeepStrictEqual } = require("node:util");
 const { t, language, registerCatalogs } = require("../../orbit-core/runtime/i18n");
 const { splitFrontmatter } = require("../../orbit-core/markdown/frontmatter");
 const { editRefusal } = require("../../orbit-core/collab/edit-refusal");
-const { OPEN_NOTE_CHANGED, saveOpenNote } = require("../../orbit-core/storage/open-editor");
+const { OPEN_NOTE_CHANGED, rewriteNote, saveOpenNote } = require("../../orbit-core/storage/open-editor");
 const { resolveAnchor, normalized } = require("../../orbit-collab-core/comment-anchor");
 const kit = require("../../orbit-core/ui/ui-kit");
 const { formatJson } = require("../../orbit-core/storage/json-layout");
@@ -388,7 +388,6 @@ class ConflictStore {
       if (!rec.theirs && !rec.copyPath && choice === "both") fail("The other version is empty.");
       if (!rec.theirs && rec.copyPath) fail("The other version is too long to insert here. Compare it with the copy {path}.", { path: rec.copyPath });
       if (choice === "both" && rec.kind !== "text") fail("Only one version of a setting can stay.");
-      await this.saveTyping(file);
       const result = await this.rewrite(file, rec, (text, raw) => this.editFor(rec, choice, text, raw));
       return this.finishChoice(rec, { choice, result: fingerprint(result) });
     }
@@ -406,7 +405,8 @@ class ConflictStore {
   }
   async rewrite(file, rec, change) {
     const updates = [];
-    const result = await this.app.vault.process(file, raw => {
+    let result = "";
+    await rewriteNote(this.app, file, raw => {
       const text = normalized(raw), edit = change(text, raw);
       if (!edit) throw new Error(t("The passage changed since the conflict. Open the note and edit it by hand."));
       const { from, to, insert } = edit, next = spliced(text, edit);
@@ -419,7 +419,7 @@ class ConflictStore {
         const shift = pos.from >= to ? insert.length - (to - from) : 0;
         updates.push([other, { ...other, ...passageAt(next, pos.from + shift, pos.to + shift) }]);
       }
-      return (leadBom(raw) ? "\uFEFF" : "") + (/\r\n/.test(raw) ? next.replace(/\n/g, "\r\n") : next);
+      return (result = (leadBom(raw) ? "\uFEFF" : "") + (/\r\n/.test(raw) ? next.replace(/\n/g, "\r\n") : next));
     });
     for (const [record, position] of updates) this.positions.set(record, position);
     return result;

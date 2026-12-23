@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const paths = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { parseYaml } = require("obsidian");
-const { saveOpenNote, OPEN_NOTE_CHANGED, plain } = require("../orbit-core/storage/open-editor");
+const { rewriteNote, saveOpenNote, OPEN_NOTE_CHANGED, plain } = require("../orbit-core/storage/open-editor");
 const { validLogin } = require("../orbit-core/runtime/login");
 const { todayIso } = require("../orbit-core/runtime/dates");
 const { assertPhysicalPath, splitFrontmatter, hiddenPath } = require("./markdown");
@@ -391,7 +391,7 @@ class MemberFolders {
     const v = this.plugin.access?.can?.("edit", b.path, { actor: a });
     if (v && v.ok === false && v.enforced) return false;
     this.guard(a, b.path, true);
-    await this.app.vault.process(b, c => c.replace(LEG_LINK, `$1${LINK}$2`));
+    await rewriteNote(this.app, b, c => c.replace(LEG_LINK, `$1${LINK}$2`));
     return true;
   }
   async relocateMembers(a) {

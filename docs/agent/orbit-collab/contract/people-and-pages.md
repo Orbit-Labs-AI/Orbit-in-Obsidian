@@ -8,7 +8,7 @@ English | [简体中文](people-and-pages.zh-CN.md)
 
 How Orbit knows who its member is, what a member's card and folders are, which properties a page has and who writes them, and what the team records about a page outside its text, such as its permission. Orbit Identity does this work and answers the other plugins. Who may do what stands on the page `rights`. The [guide for members](../../../human/en-US/orbit-collab/pages.md) explains what they see.
 
-Source: `plugin.js`, `dialogs.js`, `team-admin.js` and `guide.js` in `Obsidian/orbit-identity/src`; `identity-extension.js` and `member-folders.js` in `Obsidian/orbit-collab-core`; `people.js`, `properties.js`, `document-metadata.js`, `document-facts.js`, `document-store.js`, `document-records.js` and `document-owners.js` in `Obsidian/orbit-core/collab`; `Obsidian/orbit-core/node/git-config-stamp.js`
+Source: `plugin.js`, `dialogs.js`, `team-admin.js` and `guide.js` in `Obsidian/orbit-identity/src`; `identity-extension.js`, `page-people.js`, `note-attribution.js`, `people-drawing.js` and `member-folders.js` in `Obsidian/orbit-collab-core`; `people.js`, `properties.js`, `document-metadata.js`, `document-facts.js`, `document-store.js`, `document-records.js` and `document-owners.js` in `Obsidian/orbit-core/collab`; `Obsidian/orbit-core/node/git-config-stamp.js`
 
 ## Records
 
