@@ -182,7 +182,7 @@ State only what the changelogs and the pull request support; do not invent featu
 
 A team gets a build through its own vault: a maintainer commits the files there, and Orbit Sync brings them to every computer within minutes. This is so for a release and for a development build. On that day every other computer still runs the build from before, and that build judges the new files. What the new build repairs does not help there yet; the order of these steps does.
 
-Begin when the [release checks](#release-checks) pass and the scenario `upgrade` of the [testing guide](../Obsidian/orbit-collab-core/docs/testing.md) has run from the build that the team has now. Below, `<branch>` is the branch that the vault syncs, and `<release>` is your commit from step 2. Whenever Git refuses a pull or a push because both sides have new commits, run `git pull --no-rebase --no-edit` and go on.
+Begin when the [release checks](#release-checks) pass and the scenario `upgrade` of the [testing guide](../Obsidian/orbit-collab-core/docs/testing.md) has run from the build that the team has now. Below, `<checkout>` is a checkout of the commit that you release, `<branch>` the branch that the vault syncs, and `<release>` your commit from step 2. Whenever Git refuses a pull or a push because both sides have new commits, run `git pull --no-rebase --no-edit` and go on.
 
 1. On all other computers of the maintainers, choose **Sync now**, wait until the status bar shows the time, and quit Obsidian. Leave it closed until step 4. Only maintainers' computers send plugin files. If an old build there takes the new files for wrong ones, it puts its own back, and after a restart it sends them to the whole team.
 2. Quit Obsidian on this computer too. In the folder of the vault, fetch the newest state and put the build in:
@@ -203,13 +203,13 @@ Begin when the [release checks](#release-checks) pass and the scenario `upgrade`
    Put all of it into one commit:
 
    ```sh
-   git add .obsidian/plugins Tools/obsidian/*-plugins.json Collaboration/records/releases
+   git add '.obsidian/plugins/orbit-*' 'Tools/obsidian/*-plugins.json' Collaboration/records/releases
    git commit -m "feat(orbit): install <version>"
    git show --stat
    ```
 
-   The commit holds the builds, the lists and the record, and nothing else. Above all, `sync.json` must not change in the same push: the old build may then refuse all new files until Obsidian restarts. If the list is right, run `git push`.
-3. Start Obsidian here and look at three things. If something is wrong, [go back](#going-back) now.
+   The commit holds the builds, the lists and the record, and nothing else. Above all, `sync.json` must not change in the same push: the old build may then refuse all new files until Obsidian restarts. If all is as it should be, run `git push`.
+3. Start Obsidian here and look at three things. Put right what is wrong before you go on, or [go back](#going-back).
 	- The sync status names no plugin under **Team settings**.
 	- **Members' Orbit builds** in the settings of Orbit Identity shows the new build for this computer.
 	- `git log --stat` shows what this computer has sent by itself since. `Collaboration/catalog.json` is normal. Look into any other change in `Tools/` or `.obsidian/`, because the whole team gets it.
@@ -219,10 +219,10 @@ Begin when the [release checks](#release-checks) pass and the scenario `upgrade`
 
    ```sh
    git fetch
-   git diff --stat <release> origin/<branch> -- .obsidian/plugins Tools/obsidian/*-plugins.json
+   git diff --stat <release> origin/<branch> -- '.obsidian/plugins/orbit-*' 'Tools/obsidian/*-plugins.json'
    ```
 
-   This prints nothing. If it names files, a maintainer's computer was started before step 4 and has sent its old ones: quit Obsidian there. Here, quit it too, run `git pull --ff-only` and `git checkout <release> -- .obsidian/plugins Tools/obsidian/*-plugins.json`, commit and push. Then do step 4 there. Devices that have the new build keep it all the while.
+   This must print nothing. If it names files, a maintainer's computer was started before step 4 and has sent its old ones: quit Obsidian there. Here, quit it too, run `git pull --ff-only` and `git checkout <release> -- '.obsidian/plugins/orbit-*' 'Tools/obsidian/*-plugins.json'`, commit and push. Then do step 4 there. Devices that have the new build keep it all the while.
 
    **Members' Orbit builds** shows which devices are behind. It names the build of Orbit Identity, which loads first. If a device stays behind, restart Obsidian there once more; if that does not help, do step 4 there.
 
@@ -230,8 +230,8 @@ Begin when the [release checks](#release-checks) pass and the scenario `upgrade`
 
 Repair a small fault and release the next build instead: going back is one more day like this for everybody. If it has to be:
 
-1. Ask everybody to close the files of the vault that are open in other programs, such as Word. Wait until no sync status says **the team's version could not be saved here yet: another program has the file open, or this device cannot create it; Orbit Sync tries again by itself**. An old build may not know that such a file waits. It then sends the old file, and somebody's change is gone.
-2. Go through the 6 steps again. In step 2, install nothing: after the pull, run `git revert --no-edit <release>` and push. The old files and their checksums come back together, and the release record goes.
+1. Ask everybody to close the files of the vault that are open in other programs, such as Word, and to choose **Sync now**. Wait until no sync status says **the team's version could not be saved here yet: another program has the file open, or this device cannot create it; Orbit Sync tries again by itself**. An old build may not know that such a file waits. It then sends the old file, and somebody's change is gone.
+2. Go through the 6 steps again. In step 2, install nothing: after the pull, run `git revert --no-edit <release>` and push. The old files and their checksums come back together, and the release record goes. For step 6, `<release>` is then this new commit.
 3. Where the status bar then says **Sync paused**, run **Resume sync**.
 
 What people have written stays. If Orbit Sync no longer works on a computer, the old build does not reach it by itself: do step 4 there. The tag and the GitHub Release stay too; say in the notes that the build was taken back.
