@@ -29,7 +29,7 @@ export function createWorkspace(vault, { app = printsAs({ vault }, describeApp),
     activeLeaf = null;
     layoutReady = false;
     #recent = null;
-    #lastFile = null;
+    #navigated = null;
     #callbacks = [];
     #layout = {};
     #save = vault.classes.debounce(() => vault.writeConfigJson("workspace", this.getLayout()), 1000, true);
@@ -37,7 +37,7 @@ export function createWorkspace(vault, { app = printsAs({ vault }, describeApp),
       const view = this.activeLeaf?.view;
       return view?.editor && view.getMode() === "source" ? view : null;
     }
-    getActiveFile() { return this.activeLeaf?.view.file ?? this.#lastFile; }
+    getActiveFile() { return this.#navigated?.view.file ?? null; }
     getActiveViewOfType(Type) { return this.activeLeaf?.view instanceof Type ? this.activeLeaf.view : null; }
     getMostRecentLeaf() { return this.#recent; }
     getLeavesOfType(type) { return [...leaves].filter(leaf => leaf.getViewState().type === type); }
@@ -159,7 +159,7 @@ export function createWorkspace(vault, { app = printsAs({ vault }, describeApp),
       if (leaf) {
         const root = leaf.getRoot();
         if (root === this.rootSplit || windows.has(root)) this.#recent = leaf;
-        if (leaf.view.file) this.#lastFile = leaf.view.file;
+        if (leaf.view.navigation) this.#navigated = leaf;
         if (leaf.parent.type === "tabs") {
           leaf.parent.currentTab = leaf.parent.children.indexOf(leaf);
           for (const other of leaf.parent.children) other.containerEl.toggle(leaf === other);
@@ -194,7 +194,7 @@ export function createWorkspace(vault, { app = printsAs({ vault }, describeApp),
     async #clear() {
       for (const leaf of [...leaves]) await leaf.detach();
       this.containerEl.empty();
-      this.#lastFile = null;
+      this.#navigated = null;
     }
     async dispose() {
       for (const timer of timers) clock.clearTimeout(timer);

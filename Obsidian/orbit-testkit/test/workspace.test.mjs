@@ -65,6 +65,18 @@ test("an active file in two panes follows a save; closing the last pane saves ou
   assert.equal(ws.getLeavesOfType("markdown").length, 0);
 });
 
+test("while a side panel is active, the active file is what the last used pane shows, and none once that note is deleted", async t => {
+  const { vault, ws } = await setup(t);
+  await ws.loadLayout();
+  const file = vault.getFileByPath("a.md");
+  await ws.getLeaf(false).openFile(file);
+  await ws.getRightLeaf(false).setViewState({ type: "panel", active: true });
+  assert.equal(ws.getActiveFile()?.path, "a.md");
+  await vault.delete(file);
+  await ws.idle();
+  assert.ok(ws.getActiveFile() === null, "a deleted note is still the active file");
+});
+
 test("a pop-out owns its document; opening, unregistering and restoring a view balances the hooks", async t => {
   const { ws, dom } = await setup(t);
   await ws.loadLayout();

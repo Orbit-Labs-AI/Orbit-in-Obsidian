@@ -66,7 +66,7 @@ export function createLeafClasses(workspace, views, { nextId, track }) {
   }
 
   class Placeholder extends views.View {
-    constructor(leaf, type, state) { super(leaf); Object.assign(this, { type, state }); }
+    constructor(leaf, type, state) { super(leaf); Object.assign(this, { type, state, navigation: type === "empty" }); }
     getViewType() { return this.type; }
     getState() { return this.state; }
     async setState(state) { this.state = state; }
@@ -127,13 +127,25 @@ export function createLeafClasses(workspace, views, { nextId, track }) {
       await this.setViewState({ type: "markdown", state: { ...options.state, file: file.path }, active: options.active !== false });
       if (options.eState) this.setEphemeralState(options.eState);
     }
+    async #leave() {
+      await this.#close();
+      const root = this.getRoot();
+      this.remove();
+      workspace.afterDetach(this, root);
+    }
     detach() {
-      return this.#detaching ??= this.#queue(async () => {
+      return this.#detaching ??= this.#queue(() => this.#leave()).catch(error => { this.#detaching = null; throw error; });
+    }
+    dropFile(file) {
+      return this.#queue(async () => {
+        if (this.view.file !== file) return;
         await this.#close();
-        const root = this.getRoot();
-        this.remove();
-        workspace.afterDetach(this, root);
-      }).catch(error => { this.#detaching = null; throw error; });
+        this.#state = { type: "empty" };
+        this.view = new Placeholder(this, "empty", {});
+        if (this.parent.children.length > 1) { await this.#leave(); return; }
+        if (workspace.activeLeaf === this) workspace.setActiveLeaf(this);
+        workspace.trigger("layout-change");
+      });
     }
   }
   return { WorkspaceItem, WorkspaceSplit, WorkspaceLeaf };

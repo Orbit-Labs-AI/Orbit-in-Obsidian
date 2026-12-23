@@ -229,11 +229,11 @@ test("the Enter that ends a composition does not send the reply", () => {
 
 ## Markdown 视图
 
-`obsidian/views.mjs` 的 `await createMarkdownView(vault, file, { mode: "live" })` 打开实时预览。源码模式用 `"source"`，阅读模式用 `"preview"`。输入会调用 `requestSave()`；推进时钟 2,000 毫秒或直接 `await view.save()` 即可保存。`setViewData(text, false)` 本身不请求保存。视图会等上一次保存结束，写入失败会恢复原来的保存基线。遇到外部写入，默认按编辑器中的位置比较 LF 和 CRLF 文本，合并双方各一段且互不重叠的改动。合并成功后，视图才把保留原换行符的磁盘文本作为新的保存基线。改动有重叠时，请传入自定义的 `merge(base, draft, outside)`；合并失败时，原来的基线和草稿都不变。用完调用 `view.unload()`。
+`obsidian/views.mjs` 的 `await createMarkdownView(vault, file, { mode: "live" })` 打开实时预览。源码模式用 `"source"`，阅读模式用 `"preview"`。输入会调用 `requestSave()`；推进时钟 2,000 毫秒或直接 `await view.save()` 即可保存。读取和保存都经过 `view.app.vault`，Orbit 同步就在这里介入。`setViewData(text, false)` 本身不请求保存，只替换有差别的行，光标留在原处。视图会等上一次保存结束，写入失败会恢复原来的保存基线。遇到外部写入，默认按编辑器中的位置比较 LF 和 CRLF 文本，合并双方各一段且互不重叠的改动。合并成功后，视图才把保留原换行符的磁盘文本作为新的保存基线。改动有重叠时，请传入自定义的 `merge(base, draft, outside)`；合并失败时，原来的基线和草稿都不变。和 Obsidian 一样，上次保存的文本为空时不合并，外部写入的文本会取代正在输入的内容。用完调用 `view.unload()`。
 
 ## 工作区与窗格
 
-`obsidian/workspace.mjs` 的 `createWorkspace(vault, { dom })` 创建尚未加载布局的工作区。先在 `workspace.app.viewRegistry` 注册视图，再 `await workspace.loadLayout()`，用 `await vault.clock.advance(0)` 触发排队的回调。用 `await workspace.getLeaf("tab").openFile(file)` 打开文件；改用 `"window"` 即可弹出新窗口；`workspace.moveLeafToPopout(leaf)` 把已打开的标签页移进新窗口。和 Obsidian 一样，视图先原样跟过去，等插件调用 `leaf.rebuildView()` 才换成新视图，并把旧视图的临时状态（例如还没保存的文字）交给它。恢复布局时，隐藏标签页等到 `loadIfDeferred()` 或 `revealLeaf(leaf)` 才创建视图。`createLeafBySplit(leaf, direction, before)` 把一个窗格连同它占的空间一分为二。最后 `await workspace.dispose()` 关闭视图和窗口。
+`obsidian/workspace.mjs` 的 `createWorkspace(vault, { dom })` 创建尚未加载布局的工作区。先在 `workspace.app.viewRegistry` 注册视图，再 `await workspace.loadLayout()`，用 `await vault.clock.advance(0)` 触发排队的回调。用 `await workspace.getLeaf("tab").openFile(file)` 打开文件；改用 `"window"` 即可弹出新窗口；`workspace.moveLeafToPopout(leaf)` 把已打开的标签页移进新窗口。和 Obsidian 一样，视图先原样跟过去，等插件调用 `leaf.rebuildView()` 才换成新视图，并把旧视图的临时状态（例如还没保存的文字）交给它。恢复布局时，隐藏标签页等到 `loadIfDeferred()` 或 `revealLeaf(leaf)` 才创建视图。同一篇笔记开在两个窗格里时，一边输入的文字 10 毫秒后就出现在另一边，这时还没有保存。笔记删除后，它的窗格变为空白；旁边还有别的标签页时，这个标签页会关闭。Obsidian 会先回到这个标签页之前显示的笔记，工具包不记录标签页历史。`createLeafBySplit(leaf, direction, before)` 把一个窗格连同它占的空间一分为二。最后 `await workspace.dispose()` 关闭视图和窗口。
 
 ## Obsidian 宿主
 
