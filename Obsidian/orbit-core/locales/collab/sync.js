@@ -122,6 +122,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Another branch is checked out. Orbit Sync syncs only its own branch on this device; switch back to sync.": "当前检出的是另一个分支。Orbit 同步在这台设备上只同步自己的分支；切换回去后才会同步。",
   "A commit to push has a file name that Windows cannot use. Rename the file, then sync again.": "待推送的提交中有 Windows 无法使用的文件名。请重命名该文件后再同步。",
   "renamed to a name that is not synced": "被重命名为不会同步的名称",
+  "waits for another page that had this name or took it; once that one can be synced, both go out by themselves": "在等另一个用过或接手了这个名称的页面；那一页能同步后，两页会自动一起同步",
   "the new letter case waits, because a file here is not synced yet or you may not rename it; the text syncs as usual": "新的大小写还没有同步：这里有文件尚未同步，或者你无权给它改名；内容照常同步",
   "the team writes this name in another letter case, but another program holds it here; Orbit Sync tries again, and the text syncs as usual": "团队里这个名称的大小写和这里的不同，但有别的程序正占用它；Orbit 同步会再试，内容照常同步",
   "Set aside as copies": "另存为副本的文件",
