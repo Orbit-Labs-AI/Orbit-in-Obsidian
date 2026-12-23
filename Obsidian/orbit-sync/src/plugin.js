@@ -903,6 +903,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         signedOnly: cfg("signedOnly", false),
         signersFile: cfg("signersFile", false),
         foreignSigners: cfg("foreignSigners", false),
+        onSigning: failure => this.configSync?.tellSigning?.(failure),
         afterRevert: ps => this.configSync?.afterRevert?.(ps),
         keepsLocal: cfg("keepsLocal", false),
         countedVersion: cfg("countedVersion", undefined),

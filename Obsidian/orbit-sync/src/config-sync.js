@@ -46,6 +46,7 @@ const timeoutMessage = id => t("{plugin} did not respond; your settings are safe
 const errTag = e => String(e?.code || e?.name || "Error");
 const changedMeanwhile = p => new Error(t("{path} changed during the save; Orbit kept the new version, so check it before trying again.", { path: p }));
 const unsettled = () => Object.assign(new Error(t("this device cannot confirm yet who wrote it")), { code: "UNSETTLED" });
+const KEY_FAILS = "Git cannot sign with the key {key} on this device, so changes that need a signature wait here and all others go out without one. Unlock the key, start the SSH agent or password manager that holds it, or correct Git's signing settings; the waiting changes then go out by themselves.";
 const HEAD_BOUND = ["headState", "signers", "manifests"], HEAD_TRIES = 3;
 const sha1 = s => createHash("sha1").update(s).digest("hex");
 const spellingsOf = p => {
@@ -279,6 +280,11 @@ class ConfigSync {
   roster() { const m = this._idApi()?.getMembers?.(); return Array.isArray(m) ? m : []; }
   members() { const m = this.roster(); return m.length ? m : this.state.maintainerNames || []; }
   deviceTrusted() { return !!this.login && this.trustedMaintainers().includes(String(this.login).toLowerCase()); }
+  tellSigning(failure) {
+    const text = failure ? t(KEY_FAILS, { key: failure.key }) : "";
+    this._setProblem("signing-key", text);
+    if (text) this._notice(`signing-key:${failure.key}`, text, 15000);
+  }
   signedOnly(p) { return Boolean(policy.classify(p, this.configDir)) || this.isTrustAuthorityPath(p, SIGNED_TEAM_FILES); }
   signersFile(p) { return this.deviceTrusted() && this.isTrustAuthorityPath(p, SIGNERS_NAMES); }
   async foreignSigners(p, ours, theirs) {
@@ -1178,8 +1184,8 @@ class ConfigSync {
     if (unsigned.length) {
       res.stage = res.stage.filter(p => !unsigned.includes(p));
       res.held.push(...unsigned);
-      this.problems.set("signing", signing.failure
-        ? t("Git could not sign on this device ({error}), so changes to the team settings and plugins stay here until it can.", { error: signing.failure })
+      this._setProblem("signing", signing.failing
+        ? ""
         : signing.required === null
           ? t(
             "Orbit Sync could not tell whether the team requires signed maintainer commits ({error}), and Git on this device cannot sign, so changes to the team settings and plugins stay here until it can tell or sign.",

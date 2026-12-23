@@ -3,6 +3,8 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+const net = require("node:net");
 const { scratchRepos, engineFor, fakeClock } = require("./engine-helpers.cjs");
 
 test("one failed Git signing configuration read holds protected files but not ordinary notes", async t => {
@@ -116,7 +118,7 @@ test("when the signing key cannot be used, a team change stays on the device wit
     const events = [], clock = fakeClock(Date.now());
     s.commitAs(s.maint, "team settings", { ".obsidian/app.json": "{}\n" });
     s.git(s.maint, "config", "gpg.format", "ssh"); s.git(s.maint, "config", "user.signingkey", path.join(s.root, "missing_key"));
-    const maint = engineFor(s, s.maint, { clock, settings: { log: { warn: (event, data) => events.push([event, data]) } },
+    const maint = engineFor(s, s.maint, { clock, settings: { log: { error: (event, error) => events.push([event, error]) } },
       hooks: { signingRequired: () => true, signedOnly: file => file.startsWith(".obsidian/") } });
     await maint.cycle("manual");
     s.write(s.maint, "notes/plan.md", "plan\n");
@@ -196,4 +198,85 @@ test("REV-1: a commit of the signers file is signed whenever the device can sign
     await maint.cycle("change");
     assert.equal(details.at(-1)[1].signed, false, "an ordinary commit without a requirement stays unsigned");
   } finally { s.cleanup(); }
+});
+
+const TEAM_FILE = ".obsidian/app.json";
+const away = (...files) => { for (const file of files) fs.renameSync(file, `${file}.away`); };
+const back = (...files) => { for (const file of files) fs.renameSync(`${file}.away`, file); };
+const passphrase = (key, from, to) => execFileSync("ssh-keygen", ["-q", "-p", "-P", from, "-N", to, "-f", key], { stdio: "pipe" });
+function agentWith(t, s, ...keys) {
+  const pid = Number(/SSH_AGENT_PID=(\d+)/.exec(execFileSync("ssh-agent", ["-s", "-a", s.env.SSH_AUTH_SOCK], { env: s.env, encoding: "utf8" }))[1]);
+  t.after(() => process.kill(pid));
+  for (const key of keys) execFileSync("ssh-add", ["-q", key], { env: s.env, stdio: "pipe" });
+}
+const WAYS = {
+  "its key file is gone": (t, s, key) => { away(key, `${key}.pub`); return { mend: () => back(key, `${key}.pub`) }; },
+  "only the public half of its key is left": (t, s, key) => { away(key); return { use: `${key}.pub`, mend: () => back(key) }; },
+  "its key has a passphrase and no agent holds it": (t, s, key) => { passphrase(key, "", "secret"); return { mend: () => passphrase(key, "secret", "") }; },
+  "the agent does not hold its key": (t, s, key) => {
+    agentWith(t, s);
+    away(key);
+    return { use: `key::${fs.readFileSync(`${key}.pub`, "utf8").trim()}`, named: "maint", mend: () => { back(key); execFileSync("ssh-add", ["-q", key], { env: s.env, stdio: "pipe" }); } };
+  },
+  "the agent does not answer": async (t, s, key) => {
+    const callers = new Set(), agent = net.createServer(socket => { callers.add(socket); socket.on("error", () => {}); });
+    const end = () => new Promise(resolve => { for (const socket of callers) socket.destroy(); agent.close(resolve); });
+    t.after(end);
+    await new Promise(resolve => agent.listen(s.env.SSH_AUTH_SOCK, resolve));
+    away(key);
+    return { use: `${key}.pub`, asked: () => callers.size, mend: async () => { await end(); back(key); agentWith(t, s, key); away(key); } };
+  },
+  "gpg.ssh.program does not start": (t, s, key) => {
+    s.git(s.maint, "config", "gpg.ssh.program", path.join(s.root, "no-such-program"));
+    return { use: key, mend: () => s.git(s.maint, "config", "--unset", "gpg.ssh.program") };
+  },
+  "gpg.format names no format": (t, s) => {
+    s.git(s.maint, "config", "commit.gpgsign", "true"); s.git(s.maint, "config", "gpg.format", "sssh");
+    return { mend: () => s.git(s.maint, "config", "gpg.format", "ssh") };
+  },
+};
+for (const [way, breakIt] of Object.entries(WAYS)) {
+  test(`while ${way}, notes go out, a team change waits, the member is told once, and the change goes out signed by itself afterwards`, async t => {
+    const s = scratchRepos(), key = keyOf(s, "maint"), allowed = allowedFor(s, [["maint@users.noreply.github.com", key]]), told = [], clock = fakeClock(Date.now());
+    t.after(s.cleanup);
+    s.env.SSH_AUTH_SOCK = path.join(s.root, "agent");
+    s.commitAs(s.maint, "team settings", { [TEAM_FILE]: "{}\n" });
+    s.git(s.maint, "config", "gpg.format", "ssh");
+    const { use = key, named = use, asked = () => 1, mend } = await breakIt(t, s, key);
+    s.git(s.maint, "config", "user.signingkey", use);
+    const maint = engineFor(s, s.maint, { clock, settings: { signLimitMs: 2000 }, hooks: { signingRequired: () => true, signedOnly: file => file === TEAM_FILE, onSigning: failure => told.push(failure?.key ?? null) } });
+    t.after(() => maint.stop());
+    s.write(s.maint, TEAM_FILE, "{\"a\":1}\n");
+    for (const note of ["one", "two", "three"]) {
+      s.write(s.maint, `notes/${note}.md`, `${note}\n`);
+      maint.touch(`notes/${note}.md`);
+      await maint.cycle("change");
+      assert.deepEqual([maint.status().state, s.remoteText(`notes/${note}.md`), s.remoteText(TEAM_FILE), told], ["synced", `${note}\n`, "{}\n", [named]]);
+      clock.sleep(61000);
+    }
+    assert.ok(asked() > 0);
+    assert.match(maint.status().skipped.find(item => item.path === TEAM_FILE).reason, /signing is unavailable/);
+    await mend();
+    clock.sleep(120000);
+    await maint.cycle("timer");
+    assert.deepEqual([s.remoteText(TEAM_FILE), verdict(s, "collab", allowed), told], ["{\"a\":1}\n", "G", [named, null]]);
+  });
+}
+
+test("a member who signs his own commits in a team that asks for no signature sends everything while his key cannot be used, and other settings for signing count at once", async t => {
+  const s = scratchRepos(), key = keyOf(s, "bob"), allowed = allowedFor(s, [["bob@users.noreply.github.com", key]]), told = [];
+  t.after(s.cleanup);
+  s.env.SSH_AUTH_SOCK = "";
+  s.commitAs(s.bob, "team settings", { [TEAM_FILE]: "[]\n" });
+  for (const [option, value] of [["gpg.format", "ssh"], ["user.signingkey", `${key}.other`], ["commit.gpgsign", "true"]]) s.git(s.bob, "config", option, value);
+  const bob = engineFor(s, s.bob, { clock: fakeClock(Date.now()), hooks: { signingRequired: () => false, signedOnly: file => file === TEAM_FILE, onSigning: failure => told.push(failure?.key ?? null) } });
+  t.after(() => bob.stop());
+  s.write(s.bob, "notes/plan.md", "plan\n");
+  s.write(s.bob, TEAM_FILE, "{}\n");
+  await bob.cycle("manual");
+  assert.deepEqual([s.remoteText("notes/plan.md"), s.remoteText(TEAM_FILE), verdict(s, "collab", allowed)], ["plan\n", "{}\n", "N"]);
+  s.git(s.bob, "config", "user.signingkey", key);
+  s.write(s.bob, "notes/plan.md", "a better plan\n");
+  await bob.cycle("manual");
+  assert.deepEqual([s.remoteText("notes/plan.md"), verdict(s, "collab", allowed), told], ["a better plan\n", "G", [`${key}.other`, null]]);
 });
