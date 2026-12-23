@@ -25,7 +25,7 @@ const UNSAVED_NOTE = "Save the source before capturing a comment.";
 const NOTE_SAVE_MS = 4000, NOTE_LOOK_MS = 250;
 const BUS_KINDS = Object.freeze(["store.records", "vault.content", "vault.metadata", "identity.actor", "settings", "git.head"]);
 const LEAVES = Object.freeze(["tab", "split", "window", "current"]);
-const API_PASS = ["query", "capture", "add", "edit", "remove", "displayQuote", "resolve", "reattach", "react", "reactions", "threads", "thread", "threadsRevision"];
+const API_PASS = ["query", "displayQuote", "reactions", "threadsRevision"], API_ASKED = ["capture", "add", "edit", "remove", "resolve", "reattach", "react", "threads", "thread"];
 const DEFAULT_SETTINGS = Object.freeze({ margin: true, marginAutoFold: true, marginWidth: 280, showResolved: false });
 const MARGIN_WIDTH = Object.freeze({ min: 220, max: 400, step: 10 });
 const DEVICE_PREFIX = "orbit-comments-";
@@ -143,7 +143,7 @@ class CommentsCorePlugin extends Plugin {
         ctx.addChild(new PassageBubble(el, this, ctx.sourcePath, { text: info.text, lineStart: info.lineStart, lineEnd: info.lineEnd }));
       }
     }));
-    const c = () => this.requireProvider().comments;
+    const c = () => this.requireProvider().comments, asked = work => require("../ui/action-error").inActionWords(work);
     const api = {
       version: 1,
       open: o => (this.ensureProvider(), this.open(o)),
@@ -152,11 +152,12 @@ class CommentsCorePlugin extends Plugin {
       openDiscussion: o => this.openDiscussion(o),
       reveal: r => (this.ensureProvider(), this.reveal(r)),
       openThread: r => (this.ensureProvider(), this.openThread(r)),
-      changeRange: async (id, a, o) => { const r = await c().changeRange(id, a, o); this.forgetCommentRange?.(id); return r; },
+      changeRange: (id, a, o) => asked(async () => { const r = await c().changeRange(id, a, o); this.forgetCommentRange?.(id); return r; }),
       canChangeRange: id => safe(() => Boolean(this.provider()?.comments?.canChangeRange?.(id)), false),
       startRangeChange: id => this.startRangeChange(id),
     };
     for (const m of API_PASS) api[m] = (...a) => c()[m](...a);
+    for (const m of API_ASKED) api[m] = (...a) => asked(() => c()[m](...a));
     this.api = Object.freeze(api);
     this.ensureProvider();
     const signal = this.startupAbort.signal, after = Array.isArray(this.adapter?.after) ? [...this.adapter.after] : [];
@@ -317,7 +318,7 @@ class CommentsCorePlugin extends Plugin {
   async run(action) {
     try { await action(); return true; }
     catch (err) {
-      if (this.active) new Notice(t("{field}: {value}", { field: t("Document comments"), value: t(err?.message || this.wording("attention")) }));
+      if (this.active) new Notice(t("{field}: {value}", { field: t("Document comments"), value: err?.message ? panelMod().failedText(this.app, err, "command") : t(this.wording("attention")) }));
       return false;
     }
   }

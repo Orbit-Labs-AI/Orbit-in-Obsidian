@@ -325,17 +325,19 @@ function unfoldPreview(view, line) {
   if (own) expandCallouts(own.el, () => true);
 }
 
+const unavailable = path => require("../runtime/error-text").memberError(t("The note {path} is unavailable. It may have been moved or deleted.", { path: path || "?" }));
+
 async function revealInNote(app, { path, line, endLine, from, to, quote, lineKey: lineHash, blockKey: blockHash, blockId, heading, flash = true } = {}, { flashMs = FLASH_MS, newLeaf = false, focus = true } = {}) {
   const file = typeof path === "string" && path ? app.vault.getAbstractFileByPath(path) : null;
   if (!file || file.children !== undefined || typeof file.extension !== "string") {
-    throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path: path || "?" }));
+    throw unavailable(path);
   }
   const leaf = leafFor(app, file, newLeaf);
   try { await leaf.loadIfDeferred?.(); } catch {}
   const already = leaf.view?.file?.path === file.path;
   let text;
   try { text = await app.vault.cachedRead(file); }
-  catch { throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path })); }
+  catch { throw unavailable(path); }
   const target = { line, endLine, from, to, quote, lineKey: lineHash, blockKey: blockHash, blockId, heading };
   let found = resolveTarget(text, target);
   if (!already) await leaf.openFile(file, { active: focus, eState: { line: found.line } });

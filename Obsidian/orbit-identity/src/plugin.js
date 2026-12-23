@@ -385,7 +385,10 @@ class OrbitIdentityPlugin extends Plugin {
         declarations: () => this.referencesService()?.registry.declarations() || [],
       }),
     };
-    const reviews = Object.freeze({ version: 1, ...bindLazy(() => this.reviewService, ["list", "get", "check", "transition", "timeline", "ensureDecision", "request", "pageOf", "owns", "endOf"]) });
+    const reviews = Object.freeze({
+      version: 1, ...bindLazy(() => this.reviewService, ["list", "get", "check", "timeline", "ensureDecision", "request", "pageOf", "owns", "endOf"]),
+      transition: (...a) => require("../../orbit-core/ui/action-error").inActionWords(() => this.reviewService.transition(...a)),
+    });
     const accessApi = Object.freeze({
       version: 1,
       ...bindMethods(this.access, ["effective", "rules", "enforce", "set", "remove", "setEnforce", "openDialog", "history", "askToEdit"]),

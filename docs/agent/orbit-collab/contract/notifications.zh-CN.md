@@ -258,8 +258,9 @@ added: 2026-12-23
 | **暂时无法核对留言列表，未发送留言，请稍后重试。** | 通知，第 6 条，有文件读不出来时 | 什么都没有发出 |
 | **这条发布记录已不可用。** | 版本发布，第 1 条不再成立 | 条目仍在 |
 | **此设备无法读取此任务。** | 标记，第 8 条 | 待办保持未处理 |
+| **没有完成（{code}）。详细信息已记入 Orbit 诊断。** | 系统拒绝了操作，例如文件正被别的程序占用 | 卡片原来显示的内容 |
 
-请求在账号已更换时回答 `CONFLICT`，有内容读不出来时回答 `NOT_READY`，要撤回别人的通知时回答 `FORBIDDEN`，通知已不存在时回答 `NOT_FOUND`。诊断记录会写明原因：`notify.failed`、`notify.state-empty`、`notify.notice-read-failed`、`notify.notice-prune-failed`、`notify.notice-delivery-failed`、`notify.provider-failed`、`reminders.store-failed`、`reminders.history-failed`。
+请求在账号已更换时回答 `CONFLICT`，有内容读不出来时回答 `NOT_READY`，要撤回别人的通知时回答 `FORBIDDEN`，通知已不存在时回答 `NOT_FOUND`。诊断记录会写明原因：`notify.action-failed`、`notify.failed`、`notify.state-empty`、`notify.notice-read-failed`、`notify.notice-prune-failed`、`notify.notice-delivery-failed`、`notify.provider-failed`、`reminders.store-failed`、`reminders.history-failed`。
 
 ## 接口
 

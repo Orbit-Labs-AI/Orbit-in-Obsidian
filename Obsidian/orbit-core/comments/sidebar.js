@@ -8,7 +8,7 @@ const kit = require("../collab/ui-kit");
 const { chip } = require("../ui/controls");
 const { leafVisible, rebuildView, rebuildWhenMoved } = require("../runtime/visibility");
 const { BLOCK_LABELS } = require("./structure-mode");
-const { safe, node, placeInOrder, setLabel, iconAction, kitBtn, threadQuote, quoteRenderer, followStatus, renderPassageChanges } = require("./comment-panel");
+const { safe, failedText, node, placeInOrder, setLabel, iconAction, kitBtn, threadQuote, quoteRenderer, followStatus, renderPassageChanges } = require("./comment-panel");
 
 const SIDEBAR_VIEW = "orbit-comments-sidebar";
 const PAGE = 30;
@@ -177,7 +177,7 @@ class CommentsSidebarView extends ItemView {
     let threads;
     const thaw = this.state !== "open";
     try { threads = await service.pathThreads(path, { thaw }); }
-    catch (e) { if (ticket === this.loading) this.showStatus(e?.message || "The comments could not be read."); return; }
+    catch (e) { if (ticket === this.loading) this.showStatus(failedText(this.app, e, "read-list")); return; }
     if (ticket !== this.loading || path !== this.path) return;
     if (typeof this.plugin?.sourceSnapshots?.get?.(path)?.text !== "string") {
       const f = this.app.vault.getAbstractFileByPath(path);

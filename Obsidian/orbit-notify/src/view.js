@@ -597,14 +597,14 @@ class ReminderView extends ItemView {
   act(ctrl, fn) {
     this.viewError = "";
     return loading().runBusy(ctrl?.nodeType === 1 ? ctrl : null, fn, WAITS)
-      .catch(e => { if (this.alive) { this.leaveFormer(); this.viewError = e?.message || ERR.unavailable; } })
+      .catch(e => { if (this.alive) { this.leaveFormer(); this.viewError = failText(e, this.app, "header"); } })
       .finally(() => { if (this.alive) void this.render(true); });
   }
   rowAction(actor, api, error, fn, name = "") {
     const id = `${error.dataset.row || ""}\0${name}`;
     return e => {
       const ctrl = e?.currentTarget?.nodeType === 1 ? e.currentTarget : null;
-      const run = this.running.get(id) || this.startAction(id, error, async () => {
+      const run = this.running.get(id) || this.startAction(id, error, name, async () => {
         if (!this.plugin.sameIdentity(actor, api)) throw new Error(ERR.changed);
         const rev = this.plugin.markRevision || 0, res = await fn(ctrl, e?.type ? e : null);
         if (typeof res?.note === "string" && this.alive) this.viewNote = res.note;
@@ -614,11 +614,11 @@ class ReminderView extends ItemView {
       return loading().runBusy(hasCls(ctrl, "orbit-notify-row") ? null : ctrl, () => run, WAITS);
     };
   }
-  startAction(id, error, work) {
+  startAction(id, error, name, work) {
     let slow = false;
     this.sayOn(error, "");
     const run = loading().runBusy(null, work, { onSlow: () => { slow = true; this.sayOn(error, t("Still working…"), "info"); } })
-      .then(() => { if (slow) this.sayOn(error, ""); }, e => this.sayOn(error, failText(e)))
+      .then(() => { if (slow) this.sayOn(error, ""); }, e => this.sayOn(error, failText(e, this.app, name.split(":")[0])))
       .finally(() => { this.running.delete(id); });
     this.running.set(id, run);
     return run;
@@ -1401,7 +1401,7 @@ class ReminderView extends ItemView {
   overflow(parent, entries, error) {
     if (!entries.length) return;
     const id = parent.closest?.(".orbit-notify-row")?.dataset.id || "";
-    const safe = fn => () => { try { fn(); } catch (e) { this.sayOn(error, t(e?.message || ERR.unavailable)); } };
+    const safe = fn => () => { try { fn(); } catch (e) { this.sayOn(error, failText(e, this.app, "menu")); } };
     const menus = this.building || (this.menus ||= new Map());
     if (id) menus.set(id, [...(menus.get(id) || []), ...entries.map(([l, , fn, a]) => ({ action: a || "", label: t(l), run: safe(fn) }))]);
     const el = iconBtn(parent, "more-horizontal", "More actions", e => {
@@ -1488,8 +1488,8 @@ class ReminderView extends ItemView {
       const rel = p.releaseOf(row.targetId);
       if (rel?.prompt) {
         add("copy", "Copy update prompt", async ctrl => {
-          const say = (l, title = "") => { if (ctrl) { ctrl.textContent = t(l); ctrl.title = title; this.defer(() => { if (ctrl.isConnected) { ctrl.textContent = t("Copy update prompt"); ctrl.title = ""; } }, 3000); } };
-          try { await p.copyReleasePrompt(row.targetId); say("Copied"); } catch (e) { say("Could not copy", t(e?.message || "")); throw e; }
+          const say = l => { if (ctrl) { ctrl.textContent = t(l); this.defer(() => { if (ctrl.isConnected) ctrl.textContent = t("Copy update prompt"); }, 3000); } };
+          try { await p.copyReleasePrompt(row.targetId); say("Copied"); } catch (e) { say("Could not copy"); throw e; }
           return false;
         }, { primary: true });
       }

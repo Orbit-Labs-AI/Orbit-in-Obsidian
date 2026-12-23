@@ -258,8 +258,9 @@ A card can stand for several rows:
 | **The notice list could not be checked, so nothing was sent. Please try again.** | Notices, rule 6, when files cannot be read | Nothing was posted |
 | **This release record is no longer available.** | Releases, rule 1, no longer holds | The row stays |
 | **This task cannot be read on this device.** | Marks, rule 8 | The to-do stays open |
+| **This did not work ({code}). Orbit's diagnostics hold the details.** | The system refused an action, for example because another program holds the file | What the card showed before |
 
-Requests answer `CONFLICT` when the account has changed, `NOT_READY` while something cannot be read, `FORBIDDEN` when somebody else's notice is to be withdrawn and `NOT_FOUND` when it is gone. The diagnostics name the cause: `notify.failed`, `notify.state-empty`, `notify.notice-read-failed`, `notify.notice-prune-failed`, `notify.notice-delivery-failed`, `notify.provider-failed`, `reminders.store-failed`, `reminders.history-failed`.
+Requests answer `CONFLICT` when the account has changed, `NOT_READY` while something cannot be read, `FORBIDDEN` when somebody else's notice is to be withdrawn and `NOT_FOUND` when it is gone. The diagnostics name the cause: `notify.action-failed`, `notify.failed`, `notify.state-empty`, `notify.notice-read-failed`, `notify.notice-prune-failed`, `notify.notice-delivery-failed`, `notify.provider-failed`, `reminders.store-failed`, `reminders.history-failed`.
 
 ## Interface
 

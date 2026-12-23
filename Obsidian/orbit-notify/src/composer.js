@@ -2,7 +2,7 @@
 const kit = require("../../orbit-core/collab/ui-kit");
 const { displayName, plainText } = require("../../orbit-collab-core/notifications");
 const { t } = require("../../orbit-core/runtime/i18n");
-const { HOUR, ERR, node, activityRows, attrs } = require("./common");
+const { HOUR, ERR, node, activityRows, attrs, failText } = require("./common");
 const loading = () => require("../../orbit-core/ui/loading");
 const { LOAD_TIMEOUT_CODE } = require("../../orbit-core/ui/load-state");
 
@@ -139,7 +139,7 @@ class ReplyBoxes {
       if (draft.version === version) drafts.close(draft);
     }, { deadlineMs: SEND_DEADLINE_MS }).catch(e => {
       if (!drafts.current(draft) || draft.version !== version) return;
-      drafts.sending(draft, false, e?.code === LOAD_TIMEOUT_CODE ? "It is not certain that the reply was sent. Look at the thread before you send it again." : e?.message || ERR.unavailable);
+      drafts.sending(draft, false, e?.code === LOAD_TIMEOUT_CODE ? "It is not certain that the reply was sent. Look at the thread before you send it again." : failText(e, this.view.app, "reply"));
     });
   }
   close(box) {
