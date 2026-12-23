@@ -3,13 +3,17 @@ const { Plugin, Modal, Setting, Notice, MarkdownView } = require("obsidian");
 const { ensureKitStyles, releaseKitStyles } = require("../../../../orbit-core/ui/kit-styles");
 const { t, configureI18n, registerCatalogs } = require("../../../../orbit-core/runtime/i18n");
 const { requestRefusal } = require("../../../../orbit-core/runtime/request-errors");
-const { normalizeFolder, normalizeRepo, matchProject, loadBindings, saveBindings, loadPublications, savePublication, readSnapshot, writeSnapshot
+const { place, within } = require("../../../core/store-layout");
+const {
+  normalizeFolder, normalizeRepo, pathKey, repoKey, movedPath, matchProject, checkedFolder, loadBindings, changeBindings,
+  loadPublications, savePublication, readSnapshot, writeSnapshot,
 } = require("./bindings");
 const { resolveAuth } = require("./auth");
 const { GitHubClient, parseGitHubUrl } = require("./github");
 const { preparePublishPayload } = require("./publish");
 const { VIEW_TYPE, ProjectsView } = require("./view");
 registerCatalogs([() => require("../../../../orbit-core/locales/personal/common"), () => require("./catalog")]);
+const STORE_READ_DELAY_MS = 300;
 class BindProjectModal extends Modal {
   constructor(app, plugin, opts = {}) { super(app); this.plugin = plugin; this.opts = opts; }
   onOpen() {
@@ -47,6 +51,7 @@ class OrbitProjectsPlugin extends Plugin {
   async onload() {
     this.unloaded = false;
     this.boundProjects = [];
+    this.bindingsProblem = "";
     this.publications = [];
     this.repoCache = new Map();
     this.notifyDrops = [];
@@ -55,7 +60,7 @@ class OrbitProjectsPlugin extends Plugin {
       token: "", source: "none", host: "github.com" };
       this.lastSync = "";
     configureI18n(() => this.app?.plugins?.plugins?.["orbit-personal"]?.settings?.language || "zh-CN");
-    this.github = new GitHubClient();
+    this.github ||= new GitHubClient();
     this.registerView(VIEW_TYPE, leaf => new ProjectsView(leaf, this));
     this.addCommand({ id: "open-projects", name: t("Open Orbit Projects"), callback: () => void this.open() });
     this.addCommand({ id: "bind-folder", name: t("Bind folder"), callback: () => this.openBindModal({}) });
@@ -68,14 +73,57 @@ class OrbitProjectsPlugin extends Plugin {
       this.refreshViews();
     }));
     this.registerEvent(this.app.workspace.on("orbit-notify:loaded", () => this.registerNotifyProviders()));
-    this.boundProjects = await loadBindings(this.app.vault);
-    this.publications = await loadPublications(this.app.vault);
+    this.watchVault();
+    await this.loadStore();
     if (this.unloaded) return;
     this.refreshViews();
-    this.auth = await resolveAuth(this.app);
+    if (this.unloaded) return;
+    this.auth = await this.signIn();
     if (this.unloaded) return;
     this.registerNotifyProviders();
     this.registerRouter();
+  }
+  signIn() { return resolveAuth(this.app); }
+  watchVault() {
+    const { vault } = this.app;
+    if (typeof vault?.on !== "function") return;
+    const touched = (...paths) => {
+      if (paths.some(path => typeof path === "string" && (path === place("projects") || within(path, place("publications"))))) this.readStoreSoon();
+    };
+    for (const name of ["create", "modify", "delete"]) this.registerEvent(vault.on(name, file => touched(file?.path)));
+    this.registerEvent(vault.on("rename", (file, from) => {
+      touched(file?.path, from);
+      this.moves = (this.moves || Promise.resolve()).then(() => this.followMove(from, file.path)).catch(error => { if (!this.unloaded) new Notice(String(error?.message || error)); });
+    }));
+  }
+  readStoreSoon() {
+    clearTimeout(this.storeTimer);
+    this.storeTimer = setTimeout(() => void this.loadStore(), STORE_READ_DELAY_MS);
+  }
+  async loadStore() {
+    const reading = this.storeRead = {};
+    const bindings = await loadBindings(this.app.vault).then(projects => ({ projects, problem: "" }), error => ({ projects: null, problem: error.message }));
+    const publications = await loadPublications(this.app.vault);
+    if (this.unloaded || reading !== this.storeRead) return;
+    const known = () => JSON.stringify([this.boundProjects, this.bindingsProblem, this.publications]), before = known();
+    if (bindings.projects) this.boundProjects = bindings.projects;
+    this.bindingsProblem = bindings.problem;
+    this.publications = publications;
+    if (known() !== before) this.emitChanged("bindings");
+  }
+  async saveProjects(change) {
+    const projects = await changeBindings(this.app.vault, change);
+    this.storeRead = null;
+    this.boundProjects = projects;
+    this.bindingsProblem = "";
+  }
+  async followMove(from, to) {
+    if (this.unloaded || !this.boundProjects.some(p => movedPath(p.folder, from, to))) return;
+    await this.saveProjects(projects => projects.map(p => {
+      const folder = movedPath(p.folder, from, to);
+      return folder ? { ...p, id: `${p.repo}:${folder}`, folder } : p;
+    }));
+    this.emitChanged("bindings");
   }
   ensureRouter() {
     if (!this.app || typeof this.app !== "object") return null;
@@ -101,7 +149,7 @@ class OrbitProjectsPlugin extends Plugin {
     this.dropRoute?.();
     this.dropRoute = this.ensureRouter()?.register("projects.openItem", p => this.open(p), this) || null;
   }
-  onunload() { this.unloaded = true; this.withdrawNotifyProviders(); this.dropRoute?.(); this.github?.dispose(); releaseKitStyles(this); }
+  onunload() { this.unloaded = true; clearTimeout(this.storeTimer); this.withdrawNotifyProviders(); this.dropRoute?.(); this.github?.dispose(); releaseKitStyles(this); }
   projects() { return (this.boundProjects || []).map(p => ({ ...p })); }
   projectOf(vaultPath) { return matchProject(this.boundProjects || [], vaultPath); }
   connected() { return Boolean(this.auth?.token); }
@@ -175,45 +223,26 @@ class OrbitProjectsPlugin extends Plugin {
     return true;
   }
   openBindModal(opts = {}) { new BindProjectModal(this.app, this, opts).open(); }
-  async bindProject({
-    repo,
-    folder = "",
-    name = "",
-    branch = "main",
-    isDefault = false,
-    remove = false,
-    previousId = "",
-    previousRepo = "",
-    previousFolder = undefined,
-  }) {
-    const cleanRepo = normalizeRepo(repo);
-    if (!cleanRepo) throw requestRefusal("Invalid repository format (expected account/repo).", "INVALID_ARGUMENT");
-    const cleanFolder = normalizeFolder(folder);
-    const prevId = typeof previousId === "string" ? previousId.trim() : "";
-    const prevRepo = previousRepo ? normalizeRepo(previousRepo) : "";
-    const hasPrevFolder = previousFolder !== undefined && previousFolder !== null;
-    const prevFolder = hasPrevFolder ? normalizeFolder(previousFolder) : null;
-    const next = this.boundProjects.filter(p => {
-      if (p.repo === cleanRepo && p.folder === cleanFolder) return false;
-      if (prevId && p.id === prevId) return false;
-      if (prevRepo && hasPrevFolder && p.repo === prevRepo && p.folder === prevFolder) return false;
-      if (!prevRepo && hasPrevFolder && p.folder === prevFolder) return false;
-      if (prevRepo && !hasPrevFolder && p.repo === prevRepo) return false;
-      return true;
+  async bindProject({ repo, folder, name, branch, isDefault, remove = false, previousId = "", previousRepo = "", previousFolder } = {}) {
+    const wanted = normalizeRepo(repo);
+    if (!wanted) throw requestRefusal(t("Invalid repository format (expected account/repo)."), "INVALID_ARGUMENT");
+    const home = remove ? normalizeFolder(folder) : checkedFolder(this.app.vault, folder);
+    const sameRepo = (p, other) => repoKey(p.repo) === repoKey(other), sameFolder = (p, other) => pathKey(p.folder) === pathKey(other);
+    const isFormer = p => (previousId && p.id === previousId)
+      || ((previousRepo || previousFolder != null) && (!previousRepo || sameRepo(p, normalizeRepo(previousRepo))) && (previousFolder == null || sameFolder(p, previousFolder)));
+    await this.saveProjects(projects => {
+      if (remove) {
+        const kept = projects.filter(p => !(isFormer(p) || (sameRepo(p, wanted) && (folder == null || sameFolder(p, home)))));
+        if (kept.length === projects.length) throw requestRefusal(t("No folder is connected to {repo}.", { repo: wanted }), "NOT_FOUND");
+        return kept;
+      }
+      const former = projects.find(isFormer) || projects.find(p => sameFolder(p, home));
+      const kept = former && sameRepo(former, wanted) ? former : { isDefault: former?.isDefault };
+      return [...projects.filter(p => !isFormer(p) && !sameFolder(p, home)), {
+        id: `${wanted}:${home}`, repo: wanted, folder: home, name: name || kept.name, branch: branch || kept.branch, isDefault: isDefault ?? kept.isDefault,
+      }];
     });
-    if (!remove) {
-      next.push({
-        id: `${cleanRepo}:${cleanFolder}`,
-        repo: cleanRepo,
-        folder: cleanFolder,
-        name: name || cleanRepo.split("/")[1],
-        branch,
-        host: "github.com",
-        isDefault,
-      });
-    }
-    this.boundProjects = await saveBindings(this.app.vault, next);
-    this.emitChanged("bindings", [cleanRepo]);
+    this.emitChanged("bindings", [wanted]);
     return this.projects();
   }
   async publishActiveNote() {

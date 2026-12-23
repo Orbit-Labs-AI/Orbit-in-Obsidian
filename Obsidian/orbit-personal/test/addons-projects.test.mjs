@@ -77,7 +77,7 @@ function mockHttps(responder) {
 describe("Orbit Projects (Personal opt-in network add-on)", () => {
   it("stores bindings in Orbit/projects.json, publications in Orbit/data/publications/, snapshots in plugin dir, with 4-tier nested longest-prefix match (OC-94)", async () => {
     const vault = makeMemoryVault();
-    const saved = await bindings.saveBindings(vault, [
+    const saved = await bindings.changeBindings(vault, () => [
       { repo: "acme/root-repo", folder: "" },
       { repo: "acme/app", folder: "Projects/App" },
       { repo: "acme/app-docs", folder: "Projects/App/Docs" },
@@ -526,7 +526,7 @@ describe("Orbit Projects (Personal opt-in network add-on)", () => {
     globalThis.document = env.doc;
     try {
       const vault = makeMemoryVault();
-      await bindings.saveBindings(vault, [{ id: "acme/old:Site", repo: "acme/old", folder: "Site" }]);
+      await bindings.changeBindings(vault, () => [{ id: "acme/old:Site", repo: "acme/old", folder: "Site" }]);
       let revealed = null;
       const fakeLeaf = { view: null };
       let viewRenders = 0;

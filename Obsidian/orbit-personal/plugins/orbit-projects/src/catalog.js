@@ -42,4 +42,10 @@ module.exports = Object.freeze({
   "Project binding saved.": "项目绑定已保存。",
   "Open Orbit Projects": "打开 Orbit 项目",
   "New issue title...": "新议题标题…",
+  "Invalid repository format (expected account/repo).": "仓库格式不对，请写成 账号/仓库名。",
+  "{path} cannot be read, so the connected folders stay as they are. Repair the file, then try again.": "{path} 读不出来，已连接的文件夹保持不变。请先修好这个文件，再试一次。",
+  "{path} is being changed by another program, so nothing was saved. Try again in a moment.": "另一个程序正在修改 {path}，这次没有保存。请稍后再试。",
+  "Choose a folder with notes of yours, not one that Orbit or Obsidian keeps for itself.": "请选择放你自己笔记的文件夹，不要选 Orbit 或 Obsidian 自用的文件夹。",
+  "There is no folder {path} in this vault.": "这个仓库里没有文件夹 {path}。",
+  "No folder is connected to {repo}.": "没有文件夹连接到 {repo}。",
 });
