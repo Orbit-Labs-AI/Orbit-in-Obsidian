@@ -882,20 +882,20 @@ class CommentsService {
 
   async open(id, { source = false, anchor = null } = {}) {
     const rec = this.comment(id);
-    if (!rec) throw new Error("Comment is unavailable.");
+    if (!rec) throw err("Comment is unavailable.", "NOT_FOUND");
     const topic = commentTopic(rec.values);
     if (topic.kind !== "document") {
       if (source && topic.kind === "task") return this.workspace.openSource(topic.id);
       const consumer = this.app.plugins.plugins[topic.kind === "task" ? "orbit-board" : "orbit-decisions"]?.api;
-      if (consumer?.version !== 1) throw new Error("Enable the topic plugin before opening this discussion.");
+      if (consumer?.version !== 1) throw err("Enable the topic plugin before opening this discussion.", "PLUGIN_DISABLED");
       const details = topic.kind === "task" ? consumer.openTask : consumer.openDecision;
       if (typeof details === "function") return details.call(consumer, topic.id, { commentId: id });
-      if (typeof consumer.openDiscussion !== "function") throw new Error("Update the topic plugin to open adjacent discussions.");
+      if (typeof consumer.openDiscussion !== "function") throw err("Update the topic plugin to open adjacent discussions.", "PLUGIN_DISABLED");
       return consumer.openDiscussion(topic.id, { anchor });
     }
     if (!source) {
       const api = this.app.plugins.plugins["orbit-comments"]?.api;
-      if (api?.version !== 1) throw new Error("Enable Orbit Comments to open document comments.");
+      if (api?.version !== 1) throw err("Enable Orbit Comments to open document comments.", "PLUGIN_DISABLED");
       return typeof api.reveal === "function" ? api.reveal({ topicId: topic.id, commentId: id }) : api.open({ topicId: topic.id, anchor });
     }
     await this.refresh();
