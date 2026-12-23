@@ -1,9 +1,9 @@
 "use strict";
 
-const { Component, MarkdownRenderer } = require("obsidian");
+const { Component } = require("obsidian");
 const { t } = require("../runtime/i18n");
 const { vaultMediaFilter } = require("../markdown/vault-media");
-const { sanitizeRenderedDom, safeUrl, escapeHtmlOutsideCode } = require("../markdown/safe-markdown");
+const { sanitizeRenderedDom, safeUrl, escapeHtmlOutsideCode, renderEscaped } = require("../markdown/safe-markdown");
 const ensureKitStyles = (doc, layer) => require("../ui/kit-styles-runtime").ensureKitStyles(doc, layer);
 
 const SAFE_AUTOLINK = /^<(?:https?:\/\/|mailto:)[^\s<>]+>$/i;
@@ -83,7 +83,7 @@ function liveMarkdown(app, owner, target, sourcePath = "", { vaultMedia = false 
     current = job; owner.addChild(job.component);
     try {
       const path = typeof sourcePath === "function" ? sourcePath() : sourcePath;
-      await MarkdownRenderer.render(app, escapeInlineHtml(text || ""), job.target, path, job.component);
+      await renderEscaped(app, escapeInlineHtml(text || ""), job.target, path, job.component);
       sanitizeCommentDom(job.target, vaultMedia ? { keepMedia: vaultMediaFilter(app) } : undefined);
       if (!alive || current !== job) { release(job); return false; }
       target.replaceChildren(); target.appendChild(job.target); swap(job);

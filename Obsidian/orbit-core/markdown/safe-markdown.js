@@ -17,7 +17,7 @@ const PLAIN_LINE_BLOCK_TRIGGER = /^ {4,}|\t|^ {0,3}(?:[-+](?:[ \t]|$)|-(?:[ \t]*
 const STRICT_REMOVED_ATTRS = new Set(["srcdoc", "formaction", "xlink:href", "action", "ping", "background", "poster", "srcset", "style"]);
 const STRICT_LINK_ATTRS = new Set(["href", "data-href"]);
 const TAG_START = /[A-Za-z/!?]/, MATH_LT = "\\lt ";
-const BREAK = "\u2060", TAG_OR_IMAGE = /<(?=[a-z/!?])|!(?=\[)/gi, TAG_OR_IMAGE_IN_BLOCK = /<(?!br *\/?>|(?<=<<)[a-z]\w*>>)(?=[a-z/!?])|!(?=\[)/gi;
+const BREAK = "\u2060", TAG_OR_IMAGE = /<(?=[a-z/!?])|!(?=\[)/gi;
 const EMBED = /!\[\[(?:(?!\[\[|\]\]|!\[)[^<\n\r\u2028\u2029])+\]\]/y;
 const CONTAINERS = /^(?:[ \t>]|(?:[-*+]|\d+[.)])(?=[ \t])|\[[^\]\n]\](?=[ \t])|\[[\^!][^\]\n]*\][:+-]?)*/;
 const REFERENCE = /\[((?:\\[^]|[^\[\]\\])+)\]:\s*(?:<([^>\[\]]*)>|([^\s\[\]]+))/g;
@@ -27,7 +27,7 @@ const NAMED_ENTITIES = Object.freeze({ colon: ":", sol: "/", amp: "&", lt: "<", 
 const getObsidian = () => { try { return require("obsidian"); } catch { return null; } };
 const referenceKey = label => label.replace(/\s+/g, " ").trim().toLowerCase().toUpperCase();
 const startsTagOrImage = (last, next) => last === "!" ? next === "[" : last === "<" && TAG_START.test(next);
-const keptApart = (text, parts = TAG_OR_IMAGE) => text.replace(parts, found => found + BREAK);
+const keptApart = text => text.replace(TAG_OR_IMAGE, found => found + BREAK);
 const codePoint = (n) => (n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "");
 
 function decodeEntities(text) {
@@ -172,7 +172,7 @@ function escapeLines({ parts, lines, kinds }, policy) {
     const eol = parts[2 * index + 1] || "", kind = kinds[index];
     if (kind !== "text") {
       flush();
-      out.push(kind === "kept" ? line : keptApart(kind === "math" ? policy.math(line) : line, TAG_OR_IMAGE_IN_BLOCK), eol);
+      out.push(kind === "kept" ? line : keptApart(kind === "math" ? policy.math(line) : line), eol);
       return;
     }
     const depth = (/^[ \t>]*/.exec(line)[0].match(/>/g) || []).length;
@@ -235,6 +235,11 @@ function joinBreaks(root) {
     else if (node.textContent.includes(BREAK)) node.textContent = node.textContent.replaceAll(BREAK, "");
   }
 }
+function renderEscaped(app, escaped, container, sourcePath, component) {
+  const { MarkdownRenderer, MarkdownPreviewRenderer: steps } = getObsidian(), first = root => joinBreaks(root);
+  steps?.registerPostProcessor(first, -Infinity);
+  try { return MarkdownRenderer.render(app, escaped, container, sourcePath, component); } finally { steps?.unregisterPostProcessor(first); }
+}
 function sanitizeRenderedDom(root, { extraBlockedTags = [], policy = "default", vaultMedia = false } = {}) {
   if (!root || typeof root.querySelectorAll !== "function") return root;
   joinBreaks(root);
@@ -273,7 +278,7 @@ async function renderSafeMarkdown(app, markdown, container, sourcePath = "", com
   let rendered = false;
   try {
     const mr = getObsidian()?.MarkdownRenderer;
-    if (typeof mr?.render === "function") { replaceContent(container, []); await mr.render(app, escaped, container, String(sourcePath || ""), component); rendered = true; }
+    if (typeof mr?.render === "function") { replaceContent(container, []); await renderEscaped(app, escaped, container, String(sourcePath || ""), component); rendered = true; }
     else if (typeof mr?.renderMarkdown === "function") { replaceContent(container, []); await mr.renderMarkdown(escaped, container, String(sourcePath || ""), component); rendered = true; }
   } catch { rendered = false; }
   if (!rendered && typeof doc?.createElement === "function") { const p = doc.createElement("p"); p.textContent = source; replaceContent(container, [p]); }
@@ -309,4 +314,4 @@ function liveMarkdown(app, owner, target, sourcePath = "", { className = "orbit-
   return { update, dispose };
 }
 
-module.exports = { sanitizeRenderedDom, renderSafeMarkdown, liveMarkdown, escapeHtmlOutsideCode, safeUrl, splitPlainTextParagraphs, BLOCKED_TAGS };
+module.exports = { sanitizeRenderedDom, renderSafeMarkdown, liveMarkdown, escapeHtmlOutsideCode, renderEscaped, safeUrl, splitPlainTextParagraphs, BLOCKED_TAGS };

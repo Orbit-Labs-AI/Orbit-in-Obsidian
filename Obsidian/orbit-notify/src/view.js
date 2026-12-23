@@ -1,8 +1,8 @@
 "use strict";
 const commentCopy = () => require("../../orbit-core/ui/comment-copy");
-const { ItemView, Menu, Component, MarkdownRenderer, Keymap } = require("obsidian");
+const { ItemView, Menu, Component, Keymap } = require("obsidian");
 const kit = require("../../orbit-core/collab/ui-kit");
-const { sanitizeRenderedDom, escapeHtmlOutsideCode } = require("../../orbit-core/markdown/safe-markdown");
+const { sanitizeRenderedDom, escapeHtmlOutsideCode, renderEscaped } = require("../../orbit-core/markdown/safe-markdown");
 const { displayName, activityText, reminderText, plainText, plainTitle } = require("../../orbit-collab-core/notifications");
 const { MENTION_CATEGORIES, MENTION_REASONS, SECTION_INFO, todoSection, activitySection } = require("../../orbit-collab-core/notify-sections");
 const { mentionSpans } = require("../../orbit-core/collab/markdown");
@@ -1561,7 +1561,7 @@ class ReminderView extends ItemView {
       this.observer?.observe(body);
       const target = doc.createElement("div");
       entry.ready = this.rendering(() => (
-        this.excerpts.has(key) ? MarkdownRenderer.render(this.app, escapeHtmlOutsideCode(source.text), target, source.sourcePath || "", component) : null
+        this.excerpts.has(key) ? renderEscaped(this.app, escapeHtmlOutsideCode(source.text), target, source.sourcePath || "", component) : null
       )).then(() => {
         if (!this.excerpts.has(key)) return;
         sanitizeRenderedDom(target);
