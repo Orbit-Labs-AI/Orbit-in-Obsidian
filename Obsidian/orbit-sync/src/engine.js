@@ -12,15 +12,16 @@ const { isProtected, topOf, keptFolder, KEPT_DIR } = require("./protection");
 const { isGitattributes } = require("./config-policy");
 const { doubtful, lostFiles } = require("./deletions");
 const { mergeFile, conflictsIn, copyPath, extension } = require("./merge");
-const { knownMoves, movesToMerge } = require("./known-moves");
+const { movesToMerge } = require("./known-moves");
 const { HalfMoves, HALF_MOVES } = require("./half-moves");
+const { Renames } = require("./renames");
 const { SCRATCH } = require("./held-files");
 const layoutMod = require("../../orbit-collab-core/store-layout");
 const { storePath, place, inLayout, inStore, currentLayout } = layoutMod;
 const { AGENT_FOLDERS, PRIVATE_FOLDER, TEAM_CONFIG, agentFolderOf } = require("../../orbit-collab-core/vault-paths");
 const { AccessPart, SyncStop, SyncWait, SPECIAL, HASH_RE } = require("./engine-access");
 const { CommitPart, INDEX, signingFailed } = require("./engine-commit");
-const { BEHIND_LINK, IS_LINK, TOO_LARGE, UNREADABLE } = require("./commit-index");
+const { BEHIND_LINK, IS_LINK, OWN_REPOSITORY, TOO_LARGE, UNREADABLE } = require("./commit-index");
 const { EmptiedFiles, EMPTIED } = require("./emptied-files");
 const { HeldConflicts } = require("./held-conflicts");
 const { PullPart, NOT_HERE_YET } = require("./engine-pull");
@@ -323,7 +324,7 @@ class SyncEngine {
       cyclePhases: {}, remoteProbe: null, probeLive: false, lastFetch: null, fetchFallbackMs: 0,
       countsKey: "", countsValue: null, upstreamCache: null, gitCfgCache: null, cycleToken: 0,
       lastTips: { head: "", remote: "" }, lastActivity: c.now(), deleteCheck: null, selfWriteExpiry: Infinity, composeSince: 0,
-      heldConflicts: new HeldConflicts(this.conflictDesk()), emptied: new EmptiedFiles(), halfMoves: new HalfMoves(),
+      heldConflicts: new HeldConflicts(this.conflictDesk()), emptied: new EmptiedFiles(), halfMoves: new HalfMoves(), renames: new Renames(),
     });
     this.resetStats();
   }
@@ -1077,21 +1078,21 @@ class SyncEngine {
     this._log("warn", "sync.signing-unavailable", { error: msg });
   }
 
-  async setAside(named) {
-    const acc = new Map(), typing = new Set();
+  async setAside(paths) {
+    const waiting = new Map(this.emptied.paths().map(p => [p.toLowerCase(), p])), named = paths.map(p => waiting.get(p.toLowerCase()) || p), acc = new Map(), typing = new Set();
     for (const e of this.accessHeld?.values() || []) {
       for (const p of [e.path, e.from].filter(Boolean)) if (e.reason === "typing") typing.add(p); else acc.set(p.toLowerCase(), p);
     }
-    for (const p of this.emptied.paths()) acc.set(p.toLowerCase(), p);
+    for (const p of named) if (this.emptied.has(p) && !await this.emptied.isWrittenIn(this, p)) acc.set(p.toLowerCase(), p);
     const blocked = [...new Set(named.map(p => acc.get(p.toLowerCase())).filter(Boolean))], free = named.filter(p => !acc.has(p.toLowerCase()) && !typing.has(p));
     if (blocked.length) await this.keepHeldForPull(blocked);
     if (!free.length) return [];
     const { tracked } = await this.trackedFiles(this.repo), inHead = new Set(free.filter(p => tracked.has(p)));
     const unknown = free.filter(p => !this.held.has(p) && !inHead.has(p)), ignored = unknown.length ? await this.ignoredPaths(unknown) : new Set();
     if (ignored.size) await this.keepHeldForPull(unknown.filter(p => ignored.has(nfc(p))));
-    const isTeamFolder = p => [...tracked].some(f => f.startsWith(`${p}/`)), paths = free.filter(p => this.held.has(p) && !isTeamFolder(p));
+    const isTeamFolder = p => [...tracked].some(f => f.startsWith(`${p}/`)), ours = free.filter(p => this.held.has(p) && !isTeamFolder(p));
     const login = await this.localLogin(), now = new Date(this.clock.now()), moved = [];
-    for (const p of paths) {
+    for (const p of ours) {
       let copy = copyPath(p, login, now);
       for (let n = 2; await this.lexists(copy); n++) copy = copyPath(p, `${login} ${n}`, now);
       const theirs = inHead.has(p) ? (await this.git.run(["cat-file", "--filters", `HEAD:${p}`])).stdout : null;
@@ -1100,8 +1101,9 @@ class SyncEngine {
       moved.push({ path: p, copy });
     }
     if (moved.length) {
+      const restored = moved.map(i => i.path).filter(p => inHead.has(p)), told = moved.filter(i => !this.isConfig(i.path) && !inStore(i.path));
       this.set({ setAside: [...this.state.setAside, ...moved].slice(-50) });
-      const restored = moved.map(i => i.path).filter(p => inHead.has(p));
+      if (told.length) this.announce("onSetAside", told);
       if (restored.length) await this.hooks.afterRevert?.(restored);
     }
     return moved;
@@ -1171,10 +1173,11 @@ class SyncEngine {
   async commitThrough(index, repo, { flush = false } = {}) {
     this.dirty = this.unsavedNotes.size > 0; this.lastFull = this.clock.now(); this.windowOpen = this.windowRecordsOnly = false; this.commitSeq = this.writeSeq; this.heldConflicts.beginStep();
     await this.readPrivateNames();
+    await this.settleNotes();
     await this.settlePending();
     await this.heldConflicts.sort();
     if (!this.auditState) await this.loadAudit().catch(() => {});
-    const kept = await this.keptConfig();
+    const kept = await this.keptConfig(), { turn } = this.renames;
     const entries = parseStatus(await this.git.text(["status", "--porcelain=v1", "-z", "--untracked-files=all"]));
     this.hooks.removals?.settle(entries.flatMap(e => [...(deletedOf(e) ? [e.path] : []), ...(e.from ? [e.from] : [])]));
     if (!entries.length) {
@@ -1185,6 +1188,7 @@ class SyncEngine {
       await this.halfMoves.end(this, []);
       await this.settleAccess(new Map());
       await this.heldConflicts.release(new Set(), new Set());
+      if (this.renames.isOpen) { const { head: parent, tracked } = await this.trackedFiles(repo); this.renames.carriedOut({}, { parent, turn, tracked, waits: () => false }); }
       return 0;
     }
     const unmerged = entries.filter(e => UNMERGED.has(e.x + e.y));
@@ -1224,7 +1228,7 @@ class SyncEngine {
         let p = item.path;
         if (candidates.has(p)) continue;
         if (p.endsWith("/")) {
-          skipped.push({ path: p, reason: this.privatePath(p) ? "inside the private folder" : "a Git repository of its own" });
+          skipped.push({ path: p, reason: this.privatePath(p) ? "inside the private folder" : OWN_REPOSITORY });
           continue;
         }
         const added = !tracked.has(p) && item.x !== "D", deleted = deletedOf(item);
@@ -1331,7 +1335,7 @@ class SyncEngine {
     const unread = await this.holdEmptied(changed.filter(p => going.has(p)), changed.filter(p => !going.has(p)));
     if (unread.size) { for (const p of unread) skipped.push({ path: p, reason: UNREADABLE }); this.setSkipped(skipped); }
     stage = stage.filter(p => !unread.has(p) && !this.emptied.has(p));
-    const told = new Map([...(this.renames || []), ...entries.filter(e => e.from && e.x === "R").map(e => [e.path, { from: e.from }])]);
+    const told = new Map([...this.renames.pages(), ...entries.filter(e => e.from && e.x === "R").map(e => [e.path, e.from])]);
     const waiting = taken => [...skipped.map(i => i.path), ...candidates.keys()].filter(p => !tracked.has(p) && !taken.get(p) && !p.endsWith("/"));
     const halves = (gone, taken) => this.halfMoves.find(this, { gone, told, waiting: waiting(taken), sent: new Map([...taken].filter(([p, entry]) => entry && !tracked.has(p)).map(([p, entry]) => [p, entry.sha])) });
     stage = await this.holdDeletions(stage, candidates, tracked, index, halves);
@@ -1358,13 +1362,17 @@ class SyncEngine {
     this.held = new Set([...skipped, ...keptHere].map(i => i.path).concat(list.map(i => i.path).filter(p => !staging.has(p) && !reverting.includes(p) && !deferred.has(p))));
     const unstaged = [...stagedByHand].filter(p => this.held.has(p) || temporary.has(p) || (staging.has(p) && !now.has(p) && !index.left.has(p)));
     if (unstaged.length) await this.git.chunked(["reset", "-q"], unstaged);
-    if (!stage.some(p => now.has(p))) return 0;
+    const settleRenames = made => {
+      const sent = new Set(made?.paths), unsent = new Set([...skipped.map(i => i.path), ...candidates.keys()].filter(p => !sent.has(p)));
+      this.renames.carriedOut(made || {}, { parent, turn, tracked, waits: p => unsent.has(p) });
+    };
+    if (!stage.some(p => now.has(p))) { settleRenames(null); return 0; }
     this.working();
     const made = await this.commitChecked(repo, index, stage, { signing, needsSigning, holdUnsigned, groups: filtered?.checkedGroups });
+    settleRenames(made);
     if (!made) return 0;
     await this.tips(repo);
     this.noteCommitted(made.paths);
-    for (const p of made.added) { const seen = this.renames?.get(p); if (seen) seen.commit ||= made.commit; }
     try {
       this.hooks.afterCommit?.(made.named, {
         before: parent, after: made.commit, added: made.added, modified: made.modified, deleted: made.deleted, at: this.clock.now(), signed: made.signed,
@@ -1570,7 +1578,6 @@ class SyncEngine {
     }
     const typing = await this.composeWait(list);
     if (typing) throw new SyncWait("The team changed a note you are typing in: it syncs as soon as the input method has finished.", typing.join("\n"));
-    await this.expectNotes(before, target, incoming);
     let held = await this.stageHeldForPull(before, target, list), announced = null, waits = [], here;
     const lost = this.hooks.turnsLost?.();
     const written = new Map(incoming.entries.map(f => [f.path, f.now?.sha || ""]));
@@ -1589,7 +1596,6 @@ class SyncEngine {
     } catch (err) {
       if (announced) this.announce("pulled", { ...announced, after: before, added: [], modified: [], deleted: [], changed: [], failed: true, at: this.clock.now() });
       if (err?.code === "TIMEOUT") this._log("warn", "sync.merge-timeout", { before, target });
-      this.hooks.notes?.expect(new Map());
       await this.unstageHeld(held);
       throw err;
     }
@@ -1600,7 +1606,6 @@ class SyncEngine {
     this.markSelfWrite(changed, 2000, written);
     try {
       await runAll([
-        () => this.settleGoneNotes(),
         async () => {
           const kept = await this.verifyPulledObsidian(changed, before, here);
           await this.dropSpareCopies(aside.filter(i => kept.includes(i.path)));
@@ -1675,18 +1680,6 @@ class SyncEngine {
     if (saved.length) this.dirty = this.changedDuring = true;
     if (failed.length) { this.dirty = true; this._log("warn", "sync.notes-unsaved", { count: failed.length, paths: failed.slice(0, 20) }); }
   }
-  async expectNotes(before, target, changes) {
-    const { notes } = this.hooks, open = new Set(notes?.paths() || []), leaving = changes.deleted.filter(p => open.has(p));
-    const moves = leaving.length ? await knownMoves(this.git, { base: before, side: target, changes }) : new Map();
-    notes?.expect(new Map(leaving.map(p => [p, moves.get(p) || ""])));
-  }
-  async settleGoneNotes() {
-    const gone = await this.hooks.notes?.settle() || [], back = gone.filter(i => !i.to && !i.failed);
-    if (!gone.length) return;
-    this.dirty = this.changedDuring = true;
-    this._log("info", "sync.open-notes-gone", { moved: gone.filter(i => i.to).length, back: back.length, failed: gone.filter(i => i.failed).length, paths: gone.map(i => i.path).slice(0, 20) }, { keep: true });
-    await this.recordEditorConflicts(back.map(({ path: p }) => ({ path: p, conflict: { kind: "deleted", deletedBy: "theirs" }, theirs: Buffer.alloc(0), theirsPath: p })), this.clock.now());
-  }
   async meetPulledNotes(changed, before, alone) {
     await this.meetNotes();
     if (alone) return;
@@ -1696,7 +1689,7 @@ class SyncEngine {
   async recordEditorConflicts(list, at) {
     try { await this.heldConflicts.keep(list, at); } catch (err) { this._log("warn", "sync.editor-conflict-failed", { error: String(err?.name || "Error") }); }
   }
-  async _authorLine(rev, p = "") { return (await this.git.text(["log", "-1", "--format=%ae%x00%an", rev, ...(p ? ["--", p] : [])], { ok: [0, 128] })).trim(); }
+  async _authorLine(rev, p = "", ...flags) { return (await this.git.text(["log", "-1", ...flags, "--format=%ae%x00%an", rev, ...(p ? ["--", p] : [])], { ok: [0, 128] })).trim(); }
   async authorsFor(rev, paths, members = []) {
     const out = new Map(), uniq = [...new Set(paths.filter(Boolean))];
     if (!uniq.length) return out;
@@ -1757,7 +1750,7 @@ class SyncEngine {
     for (const [p, entries] of byPath) {
       const limit = Math.min(entries.length, 100);
       for (let i = 0; i < limit; i++) {
-        const { conflict: c, theirs, theirsPath } = entries[i], item = this.makeConflictItem(p, c, at, oursLogin, authors.get(theirsPath || p) || "");
+        const { conflict: c, theirs, theirsPath } = entries[i], logins = [oursLogin, authors.get(theirsPath || p) || ""], item = this.makeConflictItem(p, c, at, ...(c.kind === "moved" ? logins.reverse() : logins));
         items.push({ item, copy: this.capConflictItem(item, theirs, at) ? theirs : null });
       }
       if (entries.length > limit) {
@@ -1906,20 +1899,27 @@ class SyncEngine {
     };
     if (moves.length) {
       const [left, right] = await Promise.all([this.treeEntries(ours, [...settled]), this.treeEntries(theirs, [...settled])]);
+      const spareName = async (p, login) => {
+        let copy = copyPath(p, login, new Date(at));
+        for (let n = 2; touched.has(copy) || await this.present(tree, copy); n++) copy = copyPath(p, `${login}-${n}`, new Date(at));
+        return copy;
+      };
       const collision = async (p, extra, rev) => {
         if (!extra) return;
         if (!extra.mode.startsWith("100")) throw new SyncStop("blocked", "Orbit Sync could not verify both renamed files, so neither version was replaced.");
-        const login = await author(rev, p);
-        let copy = copyPath(p, login, new Date(at));
-        for (let n = 2; touched.has(copy) || await this.present(tree, copy); n++) copy = copyPath(p, `${login}-${n}`, new Date(at));
+        const copy = await spareName(p, await author(rev, p));
         await putEntry(copy, extra.mode, extra.sha);
         const item = await record(p, { kind: "binary", copyPath: copy });
         if (rev === ours) [item.oursLogin, item.theirsLogin] = [item.theirsLogin, item.oursLogin];
       };
+      const remover = async (rev, p) => { const line = await this._authorLine(`${mergeBase}..${rev}`, p, "--diff-filter=D"); if (line) authorCache.get(rev).set(p, loginOf(...line.split("\0"), members)); };
       for (const r of moves) {
-        const names = { oursPath: r.ours || r.base, theirsPath: r.theirs || r.base }, a = left.get(names.oursPath), b = right.get(names.theirsPath), target = r.ours || r.theirs;
-        const base = await this.blobAt(`${mergeBase}:${r.base}`), next = [r.ours && left.get(r.base), r.theirs && right.get(r.base)].filter(Boolean);
-        if (next.length > 1) settled.delete(r.base); else if (next.length) await putEntry(r.base, next[0].mode, next[0].sha); else await drop(r.base);
+        const names = { oursPath: r.ours || r.base, theirsPath: r.theirs || r.base }, a = r.ours !== null && left.get(names.oursPath), b = r.theirs !== null && right.get(names.theirsPath);
+        const base = await this.blobAt(`${mergeBase}:${r.base}`), next = [r.ours !== "" && left.get(r.base), r.theirs !== "" && right.get(r.base)].filter(Boolean);
+        if (next.length > 1) await merge(r.base, null, await blob(next[0]), await blob(next[1]), next[0].mode); else if (next.length) await putEntry(r.base, next[0].mode, next[0].sha); else await drop(r.base);
+        if (!a && !b) continue;
+        const target = r.ours || r.theirs || await spareName(r.base, await author(a ? ours : theirs, r.base));
+        if (r.ours === null || r.theirs === null) await remover(r.ours === null ? ours : theirs, r.base);
         if (!r.ours || !r.theirs || r.ours === r.theirs) {
           const dev = deviceFile(target), keep = dev && ((await deviceSide(target, dev)) === "ours" ? a : b);
           if (dev) await (keep ? putEntry(target, keep.mode, keep.sha) : drop(target));
@@ -1957,10 +1957,11 @@ class SyncEngine {
         continue;
       }
       const aside = /^(.*[^/])~[^/~]+$/.exec(p);
-      if (aside && !base && !(mine && other) && !(await this.present(ours, p)) && !(await this.present(theirs, p))) {
+      if (aside && !(mine && other) && !(await this.present(ours, p)) && !(await this.present(theirs, p))) {
         const keep = mine || other, orig = aside[1], copy = copyPath(orig, await author(mine ? ours : theirs, orig), new Date(at));
         await drop(p); await putEntry(copy, fileMode(keep.mode), keep.sha); touched.add(orig);
-        await record(orig, { kind: "moved", copyPath: copy });
+        const item = await record(orig, { kind: "moved", copyPath: copy });
+        if (!mine) [item.oursLogin, item.theirsLogin] = [item.theirsLogin, item.oursLogin];
         continue;
       }
       if (base && !mine !== !other) { await keepOne(p, { base: await blob(base), mine, other }); continue; }
@@ -2125,7 +2126,9 @@ class SyncEngine {
     const settled = new Set([...restore.map(i => i.path), ...held.map(i => i.path), ...aside]);
     const sources = [...candidates.values()].filter(i => tracked.has(i.path) && deletedOf(i) && !settled.has(i.path)).map(i => i.path);
     if (fresh.length && sources.length && !guard.hold) {
-      for (const [src] of await this._pairByHashOrName(fresh, sources, { exclude: settled, multiName: true })) { settled.add(src); restore.push({ path: src, deleted: true }); }
+      const places = await this.halfMoves.pair(this, { gone: sources, waiting: fresh, told: this.renames.pages() }), alike = await this._pairByHashOrName(fresh, sources, { exclude: settled, multiName: true });
+      const back = new Set([...places.keys(), ...alike.map(([src]) => src)]);
+      for (const src of sources) if (back.has(src)) { settled.add(src); restore.push({ path: src, deleted: true }); }
     }
     const now = this.clock.now(), folder = keptFolder(now);
     if (!restore.length && !aside.length && !held.length) return [];

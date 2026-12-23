@@ -52,7 +52,7 @@ If you both changed the same words, one text stays in the note and a card keeps 
 - If somebody has changed the passage since, no button overwrites it. Open the note, put it right by hand, then choose the text that stands in the note.
 - Between two devices of your own, the card offers **Keep current** and **Use the other device's**.
 - Pictures, PDFs and drawings cannot be joined. Both versions stay, one of them as a copy with “conflict” and the date in its name, and the card asks which one you keep.
-- If somebody deleted what you changed, the file stays, and the card offers **Keep the file** and **Delete the file**.
+- If somebody deleted what you changed, the file stays, and the card offers **Keep the file** and **Delete the file**. If there is a new page under its name by now, that one keeps the name. Yours stands beside it, with “conflict” in its name.
 - If you both gave a file a new name, it is there under both names. Compare the two, delete one, then choose **Got it**.
 - If another program on your computer changes the words that you are typing, yours stay. A notice tells you where the other version is saved.
 
@@ -72,7 +72,7 @@ The status lists them under **Not synced**, with the reason. Everything else syn
 
 If another program has a file open, such as a Word document, that file waits. It syncs by itself when you close it there.
 
-**Set aside as copies** lists files of yours that did not sync and stood where the team has now put a file. Yours is still there, with “conflict” in its name.
+**Set aside as copies** lists files of yours that did not sync and stood where the team has now put a file. Yours is still there, with “conflict” in its name, and a notice tells you.
 
 **Not synced: no permission** lists files that only others may change. Your version stays on your device. **Ask to edit** sends the owner a task, and **Discard my change** brings the team's version back. If you get the right, your version goes out by itself.
 
@@ -89,7 +89,7 @@ What Orbit removes itself, such as an old notice or a settled conflict, goes to 
 
 ## Files that came back empty
 
-**Emptied files waiting for you** lists files that were empty or full of zeros after a start, as after a power cut. The others still have the text. **Restore the file** brings it back. **Publish as it is** sends the file as it is now.
+**Emptied files waiting for you** lists files that were empty or full of zeros after a start, as after a power cut. The others still have the text. **Restore the file** brings it back. **Publish as it is** sends the file as it is now. If you write in such a file and somebody else changes it before you have decided, their version takes its place. Yours stays beside it, with “conflict” in its name.
 
 ## Pause
 
