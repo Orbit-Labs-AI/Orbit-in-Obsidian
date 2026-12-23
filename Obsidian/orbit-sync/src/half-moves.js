@@ -2,7 +2,6 @@
 
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { blobOid, catCheck, isObj, lfBytes } = require("./git");
-const { cameFrom } = require("./known-moves");
 const { holdsMostOf, shareOf } = require("./page-lines");
 const { isGone } = require("./replace-file");
 
@@ -56,9 +55,8 @@ class HalfMoves {
   async find(host, { gone, waiting, sent, told }) {
     const here = waiting.filter(p => !host.privatePath(p) && !TRASH.test(p)), at = new Set(here), leaving = new Set(gone.filter(p => !inStore(p))), places = new Map();
     for (const [from, to] of this.places) if (at.has(to) && !await host.fs.lstat(host.workFile(from)).then(Boolean, () => false)) places.set(from, to);
-    if (leaving.size) for (const p of here) places.set(cameFrom(told, p, leaving), p);
-    places.delete("");
-    const went = new Set([...sent.keys()].map(p => cameFrom(told, p, leaving))), rest = [...leaving].filter(p => !places.has(p) && !went.has(p)), fresh = here.filter(p => this.isFresh(p));
+    for (const p of here) if (leaving.has(told.get(p))) places.set(told.get(p), p);
+    const went = new Set([...sent.keys()].map(p => told.get(p))), rest = [...leaving].filter(p => !places.has(p) && !went.has(p)), fresh = here.filter(p => this.isFresh(p));
     if (rest.length && fresh.length) for (const [from, to] of await placesOf(host, { leaving: rest, fresh, sent: new Set(sent.values()) })) places.set(from, to);
     await this.keep(host, places);
     return new Set([...leaving].filter(p => places.has(p)));
