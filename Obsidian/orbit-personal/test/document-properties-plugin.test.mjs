@@ -41,3 +41,14 @@ test("the command puts the open note in order, keeps the line just typed in it, 
   await clock.advance(3000);
   assert.equal(text(REPORT), `${BEFORE}Typed a moment ago.\n`);
 });
+
+test("the command that takes the change back names a note whose properties changed since", async t => {
+  const { host, app, clock, ask, text } = await started(t, { [REPORT]: BEFORE });
+  await ask({ operation: "document.normalize", path: REPORT });
+  const changed = text(REPORT).replace("updated: 2026-12-22", "updated: 2026-12-24");
+  await clock.until(app.vault.modify(app.vault.getFileByPath(REPORT), changed));
+  app.commands.executeCommandById("orbit-personal:undo-normalize-document-properties");
+  await clock.advance(3000);
+  assert.equal(text(REPORT), changed);
+  assert.ok(host.messages.some(message => message.includes("已恢复 0 篇") && message.includes(REPORT)), host.messages.join(" | "));
+});

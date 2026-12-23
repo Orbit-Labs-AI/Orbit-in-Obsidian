@@ -98,7 +98,7 @@ class PropertyDialog {
     this.handle.primary.disabled = true;
     this.box.replaceChildren();
     banner(this.box, { tone: skipped.length ? "warning" : "success", live: true, text: t("{count} note(s) changed.", { count: report.written }), actions: report.written ? [undo] : [],
-      fix: skipped.length ? t("Left as they were, because they changed meanwhile: {files}", { files: skipped.join(", ") }) : "" });
+      fix: skipped.length ? t("Left as they were, because they changed meanwhile or their files are in use: {files}", { files: skipped.join(", ") }) : "" });
     this.listNotes(this.box.createDiv({ cls: "orbit-personal-properties-notes" }), report.rows.filter(row => row.written));
   }
   async undo() {
@@ -106,7 +106,7 @@ class PropertyDialog {
       const { restored, skipped } = await this.service.undo();
       this.show(this.box, await this.service.survey());
       this.box.prepend(banner(this.box, { tone: skipped.length ? "warning" : "success", live: true, text: t("{count} note(s) have their former properties again.", { count: restored }),
-        fix: skipped.length ? t("Left as they are, because their properties changed since: {files}", { files: skipped.join(", ") }) : "" }).el);
+        fix: skipped.length ? t("Left as they are, because their properties changed since or their files are in use: {files}", { files: skipped.join(", ") }) : "" }).el);
     } catch (error) { this.plugin.notifyError(error); }
   }
 }
