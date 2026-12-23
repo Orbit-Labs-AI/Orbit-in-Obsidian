@@ -220,6 +220,37 @@ test("a page moved out of the archive by hand brings its tasks and choices back,
   assert.equal(isPutAway(d, ofB), false);
 });
 
+test("a page brought back from the trash, or out of the archive by another program, brings its tasks and choices back, and a new page of that name does not", async t => {
+  const d = await createDevice(t, { files: { "P/a.md": "a", "P/b.md": "b", "P/c.md": "c", "P/d.md": "d" } }), outside = d.disk.outside;
+  const [ofA, ofB, ofC, ofD, pick] = [await task(d, "A", { note: "P/a.md" }), await task(d, "B", { note: "P/b.md" }), await task(d, "C", { note: "P/c.md" }), await task(d, "D", { note: "P/d.md" }), await choice(d, "A", ["P/a.md"])];
+  const pickD = await choice(d, "D", ["P/d.md"]), state = () => [isPutAway(d, ofA), statusOf(d, pick), isPutAway(d, ofB), isPutAway(d, ofC), isPutAway(d, ofD)];
+  await d.request({ operation: "document.delete", paths: ["P/a.md", "P/b.md"] });
+  await archive(d, "P/c.md", "P/d.md");
+  await d.settle();
+  assert.deepEqual(state(), [true, "archived", true, true, true]);
+  outside.rename(".trash/a.md", "P/a.md");
+  outside.write("P/b.md", "a new page");
+  outside.rename(`${MONTH}/c.md`, "P/c.md");
+  await d.settle();
+  assert.deepEqual(state(), [false, "open", true, false, true]);
+  d.end();
+  outside.rename(`${MONTH}/d.md`, "P/d.md");
+  await d.restart();
+  assert.deepEqual([...state(), statusOf(d, pickD)], [false, "open", true, false, false, "open"]);
+  await d.on(d.records.workspaceService.updateTask(ofD, { archived: true }));
+  await d.restart();
+  assert.equal(isPutAway(d, ofD), true, "what comes back once stays as the person leaves it");
+});
+
+test("a relative link that was typed and not saved yet still leads to its page from the archive", async t => {
+  const d = await createDevice(t, { files: { "P/a.md": "a\n", "P/b.md": "b" } }), leaf = d.app.workspace.getLeaf("tab");
+  await d.on(leaf.openFile(d.item("P/a.md"), { state: { mode: "source", source: true } }));
+  leaf.view.editor.setValue("a\n[b](b.md)\n");
+  await archive(d, "P/a.md");
+  await d.settle();
+  assert.equal(d.text(`${MONTH}/a.md`), "a\n[b](../../P/b.md)\n");
+});
+
 test("each device keeps its own archive records, and restores what another device or an earlier version archived", async t => {
   const earlier = JSON.stringify([{ id: "e1", action: "archive", at: "2026-10-01T00:00:00.000Z", moves: [{ from: "P/a.md", to: "Archive/2026-10/a.md" }], archivedTasks: [], archivedChoices: [] }]);
   const other = JSON.stringify([{ id: "o1", action: "archive", at: "2026-10-02T00:00:00.000Z", moves: [{ from: "P/b.md", to: "Archive/2026-10/b.md" }], tasks: [], choices: [], roots: [{ from: "P/b.md", to: "Archive/2026-10/b.md" }] }]);
