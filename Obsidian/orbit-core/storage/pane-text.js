@@ -4,6 +4,7 @@ const { plain } = require("./note-text");
 
 const isComposing = view => { try { return view?.editor?.cm?.composing === true; } catch { return false; } };
 const holdsNothing = view => !view.saving && !view.dirty && plain(view.getViewData()) === plain(view.lastSavedData);
+const leftBehind = new WeakMap();
 
 function smallestChange(a, b) {
   let s = 0, ea = a.length, eb = b.length;
@@ -34,7 +35,7 @@ function hostTransaction(cm) {
   try { return require("@codemirror/state").Transaction || null; } catch { return null; }
 }
 
-function changeEditor(editor, text, addToHistory) {
+function changeEditor({ editor }, text) {
   const cm = editor.cm, changes = minimalChanges(editor.getValue(), text);
   if (!changes.length) return;
   if (typeof cm?.dispatch !== "function") {
@@ -44,19 +45,36 @@ function changeEditor(editor, text, addToHistory) {
   const Tr = hostTransaction(cm);
   cm.dispatch({
     changes: changes.length === 1 ? changes[0] : changes, filter: false, userEvent: "set",
-    ...(Tr?.addToHistory?.of ? { annotations: [Tr.addToHistory.of(addToHistory)] } : {}),
+    ...(Tr?.addToHistory?.of ? { annotations: [Tr.addToHistory.of(false)] } : {}),
   });
 }
 
+function withNews(held, shown, text) {
+  if (held === shown) return text;
+  let ahead = 0;
+  const own = minimalChanges(held, shown).map(({ from, to, insert }) => {
+    const start = from + ahead;
+    ahead += insert.length - (to - from);
+    return { start, end: start + insert.length, ahead };
+  });
+  const news = minimalChanges(shown, text);
+  if (news.some(({ from, to }) => own.some(({ start, end }) => from < end && to > start))) return text;
+  return news.reduceRight((out, { from, to, insert }) => {
+    const by = own.filter(({ end }) => end <= from).at(-1)?.ahead || 0;
+    return out.slice(0, from - by) + insert + out.slice(to - by);
+  }, held);
+}
+
+function bringIntoEditor(view, shown, text) {
+  const isOwn = !holdsNothing(view) || leftBehind.get(view) === shown, next = isOwn ? withNews(view.editor.getValue(), shown, text) : text;
+  changeEditor(view, next);
+  if (next === text) leftBehind.delete(view); else leftBehind.set(view, text);
+}
+
 function showText(view, text) {
-  const { editor } = view, shown = plain(view.getViewData());
+  const shown = plain(view.getViewData());
   if (isComposing(view)) return shown === text;
-  if (typeof editor?.getValue === "function") {
-    try {
-      if (!holdsNothing(view)) changeEditor(editor, shown, true);
-      changeEditor(editor, text, false);
-    } catch {}
-  }
+  if (typeof view.editor?.getValue === "function") { try { bringIntoEditor(view, shown, text); } catch {} }
   if (shown === text) return true;
   view.data = text;
   try { view.setViewData(text, false); } catch {}

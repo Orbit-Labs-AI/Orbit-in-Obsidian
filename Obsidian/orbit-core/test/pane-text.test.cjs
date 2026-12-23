@@ -17,7 +17,8 @@ function pane(text, { mode = "source", behind = text, saved = text, dirty = fals
   return view;
 }
 const dispatched = view => view.log.filter(entry => entry !== "setViewData");
-const undoable = view => dispatched(view).filter(spec => !spec.annotations.some(annotation => annotation.addToHistory === false)).map(spec => spec.changes);
+const undoable = view => dispatched(view).filter(spec => !spec.annotations.some(annotation => annotation.addToHistory === false));
+const behind = view => { assert.deepEqual(undoable(view), []); return view.sides.source; };
 
 test("a pane takes in each changed place as the smallest range, past every editor filter, without an undo step and without scrolling", () => {
   const view = pane("line1\nline2\nline3\nline4\nline5\n");
@@ -40,32 +41,43 @@ test("a pair of surrogates is never split", () => {
 test("a text that arrives in Reading view goes into the editor behind it as well, without an undo step", () => {
   const view = pane("old\n", { mode: "preview" });
   assert.equal(showText(view, "new\n"), true);
-  assert.deepEqual(view.sides, { source: "new\n", preview: "new\n" });
-  assert.deepEqual([dispatched(view).length, undoable(view)], [1, []]);
+  assert.deepEqual([behind(view), view.getViewData()], ["new\n", "new\n"]);
 });
 
 test("the editor behind Reading view follows a text that Reading view shows already, without an undo step", () => {
   const view = pane("new\n", { mode: "preview", behind: "old\n" });
   assert.equal(showText(view, "new\n"), true);
-  assert.deepEqual(view.sides, { source: "new\n", preview: "new\n" });
-  assert.deepEqual([dispatched(view).length, undoable(view)], [1, []]);
+  assert.deepEqual([behind(view), view.getViewData()], ["new\n", "new\n"]);
 });
 
-test("a box that the member has just ticked in Reading view is an undo step in the editor behind it, and what arrives with it is none", () => {
-  const before = "- [ ] task\n\nlast\n", ticked = before.replace("[ ]", "[x]");
-  for (const arrived of [ticked, `${ticked}team\n`]) {
-    const view = pane(ticked, { mode: "preview", behind: before, saved: before });
-    assert.equal(showText(view, arrived), true);
-    assert.deepEqual(view.sides, { source: arrived, preview: arrived });
-    assert.deepEqual(undoable(view), [{ from: 3, to: 4, insert: "x" }]);
+test("a box that the member ticks in Reading view stays out of the editor behind it, before and after its save, while what arrives goes in: so Obsidian makes the tick alone an undo step on the way back", () => {
+  const before = "- [ ] one\n- [ ] two\n- [ ] three\n", tick = text => text.replace("[ ] two", "[x] two");
+  for (const arrive of [text => `team\n${text}`, text => `${text}team\n`, text => text.replace("one", "one, team").replace("[ ] three", "[x] three"), text => text.replace("two\n", "two, team\n")]) {
+    const view = pane(tick(before), { mode: "preview", behind: before, saved: before });
+    assert.equal(showText(view, tick(before)), true);
+    assert.deepEqual([behind(view), dispatched(view)], [before, []], "the save of the tick");
+    view.lastSavedData = tick(before);
+    assert.equal(showText(view, arrive(tick(before))), true);
+    assert.deepEqual([behind(view), view.getViewData()], [arrive(before), arrive(tick(before))]);
   }
 });
 
-test("words that stand only in the editor behind Reading view can be brought back by an undo after a text has arrived", () => {
-  const view = pane("saved\n", { mode: "preview", behind: "saved\ntyped\n", dirty: true });
-  assert.equal(showText(view, "saved\nteam\n"), true);
-  assert.deepEqual(view.sides, { source: "saved\nteam\n", preview: "saved\nteam\n" });
-  assert.deepEqual(undoable(view), [{ from: 6, to: 12, insert: "" }]);
+test("a box ticked in Reading view that somebody else changes again leaves nothing in the editor behind it that differs from Reading view", () => {
+  const before = "- [ ] one\n- [ ] two\nend\n", ticked = before.replace("[ ] one", "[x] one");
+  for (const arrived of [before, "- [ ] two\n- [x] one\nend\n", "end\n"]) {
+    const view = pane(ticked, { mode: "preview", behind: before, saved: before });
+    assert.equal(showText(view, arrived), true);
+    assert.deepEqual([behind(view), view.getViewData()], [arrived, arrived]);
+  }
+});
+
+test("words that stand only in the editor behind Reading view stay there when a text arrives, so an undo brings them back after Obsidian has taken them out", () => {
+  for (const arrive of [text => `team\n${text}`, text => text.replace("saved\n", "saved\nteam\n")]) {
+    const view = pane("saved\n", { mode: "preview", behind: "saved\ntyped\n", dirty: true });
+    assert.equal(showText(view, arrive("saved\n")), true);
+    assert.equal(view.getViewData(), arrive("saved\n"));
+    assert.deepEqual([...behind(view).split("\n")].sort(), ["", "saved", "team", "typed"]);
+  }
 });
 
 test("Reading view shows a text also when the editor behind it does not take it", () => {

@@ -577,7 +577,7 @@ test("a property that a member changes in Reading view is an undo step of its ow
     if (!isEarly) await at.outside(approve);
     await at.view.leaf.toggleMode();
     assert.deepEqual([at.disk(), at.view.getViewData()], Array(2).fill(settle(front) + BOTH));
-    assert.deepEqual(at.view.undoSteps, [front + TEXT, shown]);
+    assert.deepEqual(at.view.undoSteps, [front + TEXT, front + BOTH]);
   }
 });
 
