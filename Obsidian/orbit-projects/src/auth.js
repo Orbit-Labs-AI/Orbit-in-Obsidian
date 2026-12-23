@@ -430,7 +430,7 @@ function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = n
         [
           "token",
           t("Paste a token"),
-          t("A fine-grained token with these repository permissions: Checks and Commit statuses (read), Issues and Pull requests (read and write), and Contents (read, or read and write to merge and to publish pages)."),
+          t("A fine-grained token with these repository permissions: Issues and Pull requests (read and write), and Contents (read, or read and write to merge and to publish pages). GitHub does not let fine-grained tokens read the results of checks. To see them, use the GitHub CLI or a classic token with the repo scope."),
           github ? "" : "primary",
           t("Connect"),
           true,
