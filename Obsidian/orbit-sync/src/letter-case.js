@@ -2,10 +2,10 @@
 
 const { LAYOUTS, storePath } = require("../../orbit-collab-core/store-layout");
 const { lsTreeNames, parseStatus, pathKey } = require("./git");
+const { nameOf, namesOnDisk, nfc, placesOn } = require("./disk-names");
 const { isEvent, nameKey, readRecord } = require("./new-records");
 
-const nfc = name => name.normalize("NFC"), nameOf = path => path.slice(path.lastIndexOf("/") + 1), folderOf = path => path.slice(0, Math.max(0, path.lastIndexOf("/")));
-const placesOn = path => path.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/")), keysOn = path => placesOn(path).map(pathKey);
+const keysOn = path => placesOn(path).map(pathKey);
 
 function respelt(path, names) { const keys = keysOn(path); return path.split("/").map((part, i) => names.get(keys[i]) ?? part).join("/"); }
 
@@ -16,29 +16,16 @@ function withoutPlace(moves, paths) {
   return [...moves].filter(([, to]) => taken.has(to) || !taken.add(to)).map(([from]) => from);
 }
 
-function diskNames(engine) {
-  const folders = new Map(), read = async folder => {
-    const found = new Map();
-    for (const name of await engine.fs.readdir(engine.workFile(folder)).catch(() => [])) found.set(pathKey(name), found.has(pathKey(name)) ? "" : nfc(name));
-    return found;
-  };
-  return async path => {
-    const folder = folderOf(path), name = nameOf(path);
-    if (!folders.has(folder)) folders.set(folder, read(folder));
-    return (await folders.get(folder)).get(pathKey(name)) === nfc(name);
-  };
-}
-
 async function treeWith(engine, tree, moves) {
   const entries = await engine.treeEntries(tree, [...moves.keys()]), [made] = await engine.treesOf([[...[...moves.keys()].map(from => [from, null]), ...[...moves].map(([from, to]) => [to, entries.get(from)])]], tree);
   return made;
 }
 
 async function newSpelling(engine, respellings, tracked) {
-  const isOnDisk = diskNames(engine), places = new Map();
+  const nameOn = namesOnDisk(engine), places = new Map();
   for (const { from, to } of respellings) {
     const old = from.split("/");
-    for (const place of placesOn(to).filter((path, i) => nameOf(path) !== old[i])) if (await isOnDisk(place)) places.set(pathKey(place), place);
+    for (const place of placesOn(to).filter((path, i) => nameOf(path) !== old[i])) if (await nameOn(place) === nfc(nameOf(place))) places.set(pathKey(place), place);
   }
   const names = new Map([...places].map(([key, place]) => [key, nameOf(place)])), wanted = movesTo(names, tracked), files = new Set([...wanted.keys()].map(pathKey));
   const stay = wanted.size ? [...withoutPlace(wanted, tracked), ...await engine.keepSpelling(wanted, tracked)] : [], waiting = new Set(stay.flatMap(keysOn).filter(key => names.delete(key)));
@@ -54,10 +41,10 @@ async function isWrittenAbout(engine, pages) {
   return false;
 }
 
-async function commitSpelling(engine, repo) {
+async function commitSpelling(engine, repo, found) {
   const { renames } = engine, { turn } = renames, { head: parent, tracked, lower } = await engine.trackedFiles(repo), folders = engine.foldersOf(tracked);
   renames.spell({ tracked, lower, spellFolders: p => engine.spellFolders(p, folders) });
-  const { moves, waits, isWaiting } = await newSpelling(engine, renames.respellings(turn), tracked);
+  const { moves, waits, isWaiting } = await newSpelling(engine, [...found, ...renames.respellings(turn)], tracked);
   if (moves.size && await isWrittenAbout(engine, moves.keys())) {
     engine.dirty = true;
     return { names: [], waits };

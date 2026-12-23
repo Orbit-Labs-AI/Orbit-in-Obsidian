@@ -14,6 +14,7 @@ const { isTaken } = require("./replace-file");
 
 const INDEX = "orbit-sync-index-", LOCK_NOTE = "orbit-sync/index-lock", COMMIT_HOOKS = ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit"];
 const LETTER_CASE = "the new letter case waits, because a file here is not synced yet or you may not rename it; the text syncs as usual";
+const DISK_NAME = "the team writes this name in another letter case, but another program holds it here; Orbit Sync tries again, and the text syncs as usual", SPELLINGS = new Set([LETTER_CASE, DISK_NAME]);
 const pad = v => String(v).padStart(2, "0");
 
 function zoneOf(d) {
@@ -160,9 +161,15 @@ class CommitPart {
     });
   }
 
+  async namesOnDisk(repo) {
+    try { return this.diskNames.isDue ? await this.diskNames.look(this, await this.trackedFiles(repo)) : { news: [], stuck: [] }; }
+    catch (err) { this._log("warn", "sync.disk-names-unread", { error: String(err?.code || err?.name || "Error") }); return { news: [], stuck: [] }; }
+  }
+
   async commitSpelling(repo) {
-    const { names, waits } = this.renames.respellings().length ? await require("./letter-case").commitSpelling(this, repo) : { names: [], waits: [] };
-    this.unspelt = waits.map(path => ({ path, reason: LETTER_CASE }));
+    const { news, stuck } = await this.namesOnDisk(repo), isAsked = news.length > 0 || this.renames.respellings().length > 0;
+    const { names, waits } = isAsked ? await require("./letter-case").commitSpelling(this, repo, news) : { names: [], waits: [] };
+    this.unspelt = [...waits.map(path => ({ path, reason: LETTER_CASE })), ...stuck.map(path => ({ path, reason: DISK_NAME }))];
     return names;
   }
 
@@ -217,4 +224,4 @@ class CommitPart {
   }
 }
 
-module.exports = { CommitPart, INDEX, LETTER_CASE };
+module.exports = { CommitPart, INDEX, SPELLINGS };
