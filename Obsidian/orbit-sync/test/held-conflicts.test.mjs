@@ -194,7 +194,7 @@ describe("the conflict of a change that waits on this device", () => {
     await team.run(["maint", "bob", "bob"]);
     const records = () => team.lab.remotePaths().filter(name => RECORD.test(name)).map(name => JSON.parse(team.lab.remoteText(name)));
     assert.deepEqual([bob.text(PLAN), team.lab.remoteText(PLAN), bob.engine.heldConflicts.count(PLAN), records().length], [page("Monday"), page("Friday"), 1, 0]);
-    return { team, bob, records, protection, asked, allow: () => Object.assign(guard, { rules: rulesFor(["bob"]), key: "open" }) };
+    return { team, maint, bob, records, protection, asked, allow: () => Object.assign(guard, { rules: rulesFor(["bob"]), key: "open" }) };
   }
 
   for (const [what, disturb] of Object.entries({
@@ -244,4 +244,20 @@ describe("the conflict of a change that waits on this device", () => {
       assert.deepEqual([bob.engine.heldConflicts.count(PLAN), bob.status().heldAccess], [0, []]);
     });
   }
+
+  it("waits with every record while the disk refuses them, also when the team goes on and Obsidian starts again; other notes go out meanwhile", async t => {
+    const at = await waits(t), { team, maint, bob, records } = at;
+    at.allow();
+    bob.faults.fail("writeFile", { path: RECORD, times: 1000, code: "EPERM" });
+    bob.write("other.md", "Another note.\n");
+    await bob.sync();
+    maint.write(PLAN, page("Sunday"));
+    await team.run(["maint", "bob", "bob"]);
+    bob.restart();
+    await bob.sync("startup");
+    assert.deepEqual([bob.text(PLAN), team.lab.remoteText(PLAN), team.lab.remoteText("other.md"), bob.engine.heldConflicts.count(PLAN), records().length], [page("Monday"), page("Sunday"), "Another note.\n", 2, 0]);
+    bob.faults.clear();
+    for (let sync = 0; sync < 2; sync++) await bob.sync();
+    assert.deepEqual([team.lab.remoteText(PLAN), records().map(({ theirs }) => /Friday|Sunday/.exec(theirs)?.[0]).sort(), bob.engine.heldConflicts.count(PLAN)], [page("Monday"), ["Friday", "Sunday"], 0]);
+  });
 });
