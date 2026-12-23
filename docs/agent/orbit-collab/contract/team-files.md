@@ -147,7 +147,7 @@ A build is the `main.js`, `manifest.json` and `styles.css` of a plugin. The two 
 3. No older build of a listed plugin goes out by accident: when its files all come from one earlier commit, a maintainer's device puts the approved ones back. To go back to an older build, change its files and the list together.
 4. A new build is loaded when nobody is disturbed: 5 seconds without a key or a click, no dialog, menu or unsent text, no sync and no other work that holds Orbit Sync. A plugin whose view is in front or that has unsaved work waits. One plugin follows the other, Orbit Identity first and Orbit Sync last.
 5. If a new build does not start, the one that ran before comes back, on this device only, until the next update or another version of Obsidian.
-6. Orbit Sync's own update waits beside the running build and is written right before its reload, or at the next start. When the team goes back to a build that does not know which [files of a pull](sync.md#a-pull) are still to come, that is 0.1.0-dev.22 or older, it waits until those files are here, and the status names them. A newer build never waits for them.
+6. Orbit Sync's own update waits beside the running build and is written right before its reload, or at the next start. When the team goes back to a build that does not know which [files of a pull](sync.md#a-pull) are still to come, it waits until those files are here, and the status names them. A newer build never waits for them.
 7. A plugin that does not answer within 30 seconds is named, and the others go on.
 
 ## What a device keeps back
@@ -271,4 +271,5 @@ The diagnostics name the cause, for example `sync.config-held`, `protect.kept`, 
 
 - The builds of 0.0 know neither `protection.json` nor `access.json`.
 - Builds before 0.1.0-dev.18 do not pin `allowed_signers`.
+- Builds before 0.1.0-dev.23 do not know which files of a pull are still to come and would send the old ones. So a device goes back to such a build only when none is missing.
 - Builds before 0.1.0-dev.23 also take `projects.json` and `registries.json` from a member, and forget at a restart what they kept back. A device that comes from such a build takes over what it finds and checks every team file once.
