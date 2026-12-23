@@ -29,6 +29,7 @@ const DEFS = {
         } };
 const SCOPES = {
   reviews: ["waiting", [[true, "Waiting for review"], [false, "All"]], true], choices: ["choiceScope", [...Object.entries(CHOICE_STATES), ["all", "All"]], "open"] };
+const SEARCH = { tasks: "Search tasks…", choices: "Search choices…", comments: "Search comments…" };
 const DEV = "orbit-board-view";
 
 const viewOptions = {
@@ -67,7 +68,7 @@ const viewOptions = {
     const bar = this.bar = kit.toolbar(root), end = bar.end, sub = kit.toolbar(root, { sub: true });
     this.tabsControl = kit.segmented(bar.start, { label: t("Board tabs"), value: this.mode, onChange: id => this.selectTab(id),
       options: TABS.map(([id, l]) => ({ id, label: t(l), count: "" })) });
-    this.searchControl = kit.search(end, { placeholder: t("Search tasks…"), delay: 150, onInput: () => this.applySearch() });
+    this.searchControl = kit.search(end, { placeholder: t(SEARCH.tasks), delay: 150, onInput: () => this.applySearch() });
     this.search = this.searchControl.input;
     const ib = (icon, label, onClick) => kit.iconButton(end, { icon, label: t(label), onClick });
     this.filterBtn = ib("list-filter", "Filter", () => this.openFilters(this.filterBtn));
@@ -90,6 +91,8 @@ const viewOptions = {
   renderHeader(snap) {
     const m = this.mode, isT = m === "tasks", isC = m === "choices";
     this.tabsControl.set(m);
+    this.search.placeholder = t(SEARCH[m] || "Search…");
+    this.search.setAttribute("aria-label", this.search.placeholder);
     this.renderCounts(snap);
     this.filterBtn.hidden = !isT && !this.activeFilters(m);
     this.layoutCtrl.el.hidden = !isT;

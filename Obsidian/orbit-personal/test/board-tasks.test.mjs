@@ -207,3 +207,36 @@ describe("The scan scope in Board", () => {
     assert.equal(env.doc.querySelector(".orbit-ui-popover textarea").value, "Projects");
   });
 });
+
+describe("The other tabs of Board", () => {
+  it("name what the search field searches", async () => {
+    const { openView } = await start(), view = await openView(), shown = [];
+    for (const tab of ["tasks", "choices", "reviews", "comments"]) { view.selectTab(tab); shown.push(view.search.placeholder); }
+    assert.deepEqual(shown, ["Search tasks…", "Search choices…", "Search…", "Search comments…"]);
+  });
+
+  it("say that the comments cannot be read, instead of staying empty", async () => {
+    const { openView, api } = await start(), view = await openView();
+    api.comments = { threads: async () => { throw new Error("locked"); } };
+    view.selectTab("comments");
+    await settle();
+    assert.match(view.board.textContent, /Could not load/);
+  });
+
+  it("keep the comments on screen while they are read again", async () => {
+    const { openView, api, plugin } = await start(), view = await openView();
+    const threads = [{ id: "t", path: "Notes/A.md", state: "open", comments: [{ id: "c", body: "Check this", createdAt: "2026-12-01T00:00:00.000Z" }] }];
+    let gate = null;
+    api.comments = { threads: async () => { await gate?.promise; return { threads }; } };
+    view.selectTab("comments");
+    await settle();
+    gate = deferred();
+    plugin.changed("comments");
+    view.refreshSafely();
+    await settle();
+    assert.match(view.board.textContent, /Check this/);
+    gate.resolve();
+    await settle();
+    assert.match(view.board.textContent, /Check this/);
+  });
+});

@@ -557,13 +557,14 @@ const detailPane = {
 
   renderComments() {
     const api = this.plugin.provider()?.comments, gen = (this.cGen = (this.cGen || 0) + 1);
-    if (!api?.threads) return kit.empty(this.board, { icon: "message-square", text: t("No comments yet.") });
-    void Promise.resolve(api.threads({ limit: 80 })).then(pg => {
+    const only = text => { this.board.replaceChildren(); kit.empty(this.board, { icon: "message-square", text: t(text) }); };
+    if (!api?.threads) return only("No comments yet.");
+    void Promise.resolve().then(() => api.threads({ limit: 80 })).then(pg => {
       if (gen !== this.cGen || this.mode !== "comments" || !this.board?.isConnected) return;
       const q = u.qText(this.state.filters.query), ths = (pg?.threads || []).filter(th => !q || `${th.path} ${th.anchor?.quote || ""} ${(th.comments
         || []).map(c => c.body).join(" ")}`.toLocaleLowerCase().includes(q));
+      if (!ths.length) return only("No comments yet.");
       this.board.replaceChildren();
-      if (!ths.length) return kit.empty(this.board, { icon: "message-square", text: t("No comments yet.") });
       const list = u.mkList(this.board, "20px minmax(0,1fr) 144px 76px", this.opt("density", "comments") === "compact");
       for (const th of ths) {
         const lst = (th.comments || []).at(-1);
@@ -571,7 +572,10 @@ const detailPane = {
           ic: "message-square", tone: th.state === "resolved" ? "green" : "accent", title: u.fr(lst?.body || th.anchor?.quote || th.path),
           meta: u.fr(String(th.path || "").replace(/\.md$/i, "")), at: lst?.createdAt || "" });
       }
-    }).catch(() => {});
+    }).catch(error => {
+      this.plugin.logger?.error?.("board.comments-failed", error);
+      if (gen === this.cGen && this.mode === "comments" && this.board?.isConnected) only("Could not load.");
+    });
   },
 };
 

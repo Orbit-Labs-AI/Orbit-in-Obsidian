@@ -208,7 +208,8 @@ class OrbitBoardView extends ItemView {
         this.taskList?.dispose();
         this.laneList?.dispose();
         this.taskList = this.laneList = null;
-        for (const n of [...this.board.children]) if (m !== "choices" || !snap.available || n !== this.quick) n.remove();
+        const stays = !snap.available || m !== this.board.dataset.mode ? [] : m === "comments" ? [...this.board.children] : m === "choices" ? [this.quick] : [];
+        for (const n of [...this.board.children]) if (!stays.includes(n)) n.remove();
         this.board.className = "ob-cols is-scroll";
         }
       this.frame = fr;
