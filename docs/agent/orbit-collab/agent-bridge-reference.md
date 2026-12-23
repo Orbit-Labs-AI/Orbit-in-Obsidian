@@ -135,7 +135,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 
 | Operation | Parameters | Answer and rules |
 | --- | --- | --- |
-| `workspace.query` | `member`, `status`, `kind`, `text`, `includeArchived` | Tasks, to-dos and mentions from the pages, the newest first. `member` is a login or `@me`: what concerns this member. `kind` is `task`, `todo`, `document-task`, `mention` or `request`. `text` looks in title and path. `includeArchived` adds archived tasks |
+| `workspace.query` | `member`, `status`, `kind`, `text`, `includeArchived` | Tasks, to-dos and mentions from the pages, the newest first. `member` is a login or `@me`: what concerns this member. `kind` is `task`, `todo`, `document-task`, `mention` or `request`. `text` looks in title and path. `includeArchived` adds archived tasks, also those archived with their page, which have `lifecycle` |
 | `workspace.scan` | none | Reads changed pages now. Answers `{ items, diagnostics, quarantined, persistence }`: how many items, and the pages that are set aside because they cannot be read |
 | `workspace.canvas` | `ids`, `title` | Writes 1 to 200 items into a new canvas in the store. Answers `{ path, count, snapshot }` |
 | `task.create` | `values` | Makes a task in the task page of the first assignee, else of the operator. `values` needs a `title`; `children` makes subtasks, at most 100 of `{ id }` or `{ title }`. Answers the task; its `children` say for each whether it is `ok` |

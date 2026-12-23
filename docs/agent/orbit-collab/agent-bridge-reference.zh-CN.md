@@ -135,7 +135,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 
 | 请求 | 参数 | 回答和规则 |
 | --- | --- | --- |
-| `workspace.query` | `member`、`status`、`kind`、`text`、`includeArchived` | 页面里的任务、待办和提及，最新的在前。`member` 是登录名或 `@me`：与这位成员有关的内容。`kind` 是 `task`、`todo`、`document-task`、`mention` 或 `request`。`text` 在标题和路径里查找。`includeArchived` 加上已归档的任务 |
+| `workspace.query` | `member`、`status`、`kind`、`text`、`includeArchived` | 页面里的任务、待办和提及，最新的在前。`member` 是登录名或 `@me`：与这位成员有关的内容。`kind` 是 `task`、`todo`、`document-task`、`mention` 或 `request`。`text` 在标题和路径里查找。`includeArchived` 加上已归档的任务，包括随页面归档的，它们带有 `lifecycle` |
 | `workspace.scan` | 无 | 马上读取有变化的页面。回答 `{ items, diagnostics, quarantined, persistence }`：有多少条目，以及哪些页面因为读不出来而被搁置 |
 | `workspace.canvas` | `ids`、`title` | 把 1 到 200 个条目写进协作存储里的一张新画布。回答 `{ path, count, snapshot }` |
 | `task.create` | `values` | 在第一位被指派人的任务页里新建任务，没有指派人时在操作者的任务页里。`values` 必须有 `title`；`children` 建立子任务，最多 100 个 `{ id }` 或 `{ title }`。回答任务；它的 `children` 写明每个子任务是否 `ok` |

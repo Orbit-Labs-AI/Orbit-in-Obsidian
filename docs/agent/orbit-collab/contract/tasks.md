@@ -228,7 +228,7 @@ One rule (`relatedTo`) for Board, for `workspace.query` with a `member` and for 
 2. A to-do concerns its assignees.
 3. A mention concerns the people that its own lines name, until a task has taken it up. One that names everybody counts only when asked for (`broadcast`), and not for a member to whom the page is assigned.
 4. The line of names above a vote belongs to the vote and is nobody's mention.
-5. Somebody in `waiting` counts like an assignee here, so the item stays on their lists. The same rule (`isAssigned`) puts its discussion among theirs, announces comments on it to them, and counts it in their profile.
+5. Somebody in `waiting` counts like an assignee here, so the item stays on their lists. The same rule (`isAssigned`) puts its discussion among theirs, announces comments on it to them, and counts it in their profile. The profile leaves out what went with its page.
 
 ## Whiteboard and canvas
 
@@ -272,7 +272,7 @@ Of Orbit Identity, in `api.workspace`:
 
 | Name | Gives |
 | --- | --- |
-| `query({ member, status, kind, text, includeArchived })` | Items, the newest first. `includeArchived` adds archived tasks, never archived pages |
+| `query({ member, status, kind, text, includeArchived })` | Items, the newest first. `includeArchived` adds archived tasks, never archived pages. A task archived with its page counts as archived and has `lifecycle`; one deleted with its page is never among them |
 | `snapshot()` | All items as they are now, with `get`, `has` and `changes(since)` |
 | `createTask(values, id, options)` | A task. `children` makes subtasks: at most 100 of `{ id }` or `{ title }`, each with its own result |
 | `updateTask(id, patch, options)`, `toggleTask(id, expectedHeads)` | The changed task. `expectedHeads` refuses when the task has changed since |

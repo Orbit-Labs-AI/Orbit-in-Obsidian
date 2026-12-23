@@ -110,6 +110,11 @@ function taskWithPage(app, task) {
   return { ...task, values: { ...task.values, archived: true }, lifecycle };
 }
 
+function tasksWithPages(app, tasks) {
+  const shown = tasks.map(task => taskWithPage(app, task));
+  return shown.some((task, i) => task !== tasks[i]) ? shown.filter(Boolean) : tasks;
+}
+
 function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
   if (!lifecycle || !record || typeof record.id !== "string" || !record.values) return null;
   const page = reviewPagePath(record.values);
@@ -153,4 +158,4 @@ function deletedThread(app, id, lifecycle = documentLifecycle(app)) {
   return typeof location?.path === "string" && location.path ? deletedDocument(app, location.path, lifecycle) : null;
 }
 
-module.exports = { documentLifecycle, deletedDocument, awaitedPage, standingPage, documentEvents, reviewPagePath, reviewPage, fateUnread, taskWithPage, boundDecision, decisionDiscussionHidden, decisionFrozen, documentArchived, deletedThread };
+module.exports = { documentLifecycle, deletedDocument, awaitedPage, standingPage, documentEvents, reviewPagePath, reviewPage, fateUnread, taskWithPage, tasksWithPages, boundDecision, decisionDiscussionHidden, decisionFrozen, documentArchived, deletedThread };

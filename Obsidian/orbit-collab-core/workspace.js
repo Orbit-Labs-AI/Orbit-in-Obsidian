@@ -32,6 +32,7 @@ const taskGraphMod = () => require("./task-graph");
 const taskTreeMod = () => require("../orbit-core/tasks/task-tree");
 const unsettledMod = () => require("./unsettled-tasks");
 const pageLinksMod = () => require("../orbit-core/collab/page-links");
+const taskWithPage = (app, task) => require("../orbit-core/collab/notification-links").taskWithPage(app, task);
 const whenTaskLinked = task => pageLinksMod().whenTaskLinked(task);
 const stable = v => require("./history-record").stable(v);
 
@@ -528,7 +529,8 @@ class WorkspaceService {
     const needle = text ? text.toLowerCase() : "", out = [];
     const relFn = member ? relevanceMod().relatedTo : null;
     for (const entry of candidates) {
-      const r = entry.record;
+      const r = taskWithPage(this.app, entry.record);
+      if (!r) continue;
       if ((status && r.values.status !== status) || (kind && r.nativeKind !== kind) || (!includeArchived && r.values.archived)) continue;
       if ((needle && !entry.searchLower.includes(needle)) || (relFn && !relFn(r, who, ctx))) continue;
       const item = this.view(r);
