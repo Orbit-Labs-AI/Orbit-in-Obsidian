@@ -247,6 +247,29 @@ test("last words reach the team also when every quick check starts at the moment
   } finally { bob.stop(); s.cleanup(); }
 });
 
+test("while a colleague works in the same note, a file that a commit had to leave out is tried again after two minutes, and that costs one look for changed files every two minutes", async () => {
+  const s = scratchRepos(), clock = fakeClock(Date.now()), calls = [];
+  let writing = false;
+  const bob = engineFor(s, s.bob, { clock, calls, hooks: { active: () => true, hot: () => true, notes: { composing: () => [], isHalfWritten: path => writing && path === NOTE } } });
+  const looks = () => calls.filter(([command]) => command === "status").length;
+  const pass = async seconds => { for (let second = 0; second < seconds; second++) { await clock.advance(1000); await bob.running; } };
+  try {
+    await bob.start(); await bob.running;
+    writing = true;
+    s.write(s.bob, NOTE, "a\nbob's last words\n");
+    bob.touch(NOTE);
+    await pass(10);
+    assert.equal(s.remoteText(NOTE), "a\n", "the commit left the note out");
+    writing = false;
+    await pass(125);
+    assert.equal(s.remoteText(NOTE), "a\nbob's last words\n");
+    const before = looks(), { commits, cycles } = bob.stats;
+    await pass(240);
+    assert.deepEqual([looks() - before, bob.stats.commits - commits], [2, 0], "four quiet minutes: two looks, no commit");
+    assert.ok(bob.stats.cycles - cycles > 70, "the quick checks keep their pace");
+  } finally { bob.stop(); s.cleanup(); }
+});
+
 test("the team-active poll is for an active person only", async () => {
   const { clock, engine } = scheduled({ active: false });
   engine.teamActiveUntil = clock.now() + 2 * 60000;

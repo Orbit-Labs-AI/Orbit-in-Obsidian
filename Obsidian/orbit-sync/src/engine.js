@@ -805,7 +805,7 @@ class SyncEngine {
       await this.refreshPending();
       await this.loadRecords();
       await this.finishPull(repo);
-      const full = reason !== "hot" && (this.dirty || FORCED.has(reason) || this.clock.now() - this.lastFull >= FULL_CHECK_MS);
+      const full = this.clock.now() - this.lastFull >= FULL_CHECK_MS || (reason !== "hot" && (this.dirty || FORCED.has(reason)));
       const commitStep = async flush => {
         this.checkRetired();
         await this.meetNotes(); await this.onBranch(repo);
