@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { createTeam, eachOrder, build, release, listOf, file, notices, syncFile, SYNC, MANIFEST, LIST, APP } from "./held-device.mjs";
-import { require } from "./config-fixtures.mjs";
+import { countingGit, require } from "./config-fixtures.mjs";
 
-const { t } = require("../../orbit-core/runtime/i18n");
+const { t } = require("../../orbit-core/runtime/i18n"), { committedHere } = require("../src/git");
 
 const MAIN = file("tasks"), STYLES = file("tasks", "styles.css"), SNIPPET = ".obsidian/snippets/team.css", THEME = ".obsidian/themes/Team/theme.css";
 const V1 = build("tasks", "v1").files, V2 = build("tasks", "v2").files, V3 = build("tasks", "v3").files;
@@ -464,6 +464,46 @@ test("a plugin that a member builds on her own device stays where it runs when s
     await carol.cycle();
     assert.deepEqual([carol.read(GALLERY), carol.plugins.plugins.gallery?.version, keptAside(carol)], [`gallery ${version}\n`, version, []]);
     assert.equal(carol.config.problems.get(`untrusted-${GALLERY}`), t(IN_PLACE, { path: GALLERY, login: "carol" }));
+  }
+}));
+
+test("a plugin that a member committed on her own device stays where it runs when a pull --rebase makes her commit again on top of newer ones", () => withTeam(byHand, async team => {
+  const carol = team.device("carol", { enabled: ["tasks", "gallery"] });
+  written(carol, "v1");
+  await carol.start();
+  team.push("somebody else is faster", { "note.md": "note\n" }, "bob");
+  team.s.git(carol.dir, "add", "-f", ".obsidian/plugins/gallery");
+  team.s.git(carol.dir, "commit", "-qm", "the member's plugin");
+  team.s.git(carol.dir, "pull", "-q", "--rebase", "origin", "collab");
+  await carol.cycle();
+  await carol.restart();
+  assert.deepEqual([carol.read(GALLERY), carol.plugins.plugins.gallery?.version, keptAside(carol)], ["gallery v1\n", "v1", []]);
+}));
+
+test("a build counts as committed on this device when a Git command made its commit here, not when one took a teammate's", () => withTeam(byHand, async ({ s }) => {
+  s.git(s.maint, "checkout", "-q", "-b", "news");
+  const theirs = s.commit(s.maint, "a teammate's build", build("gallery", "v1").files, "bob");
+  s.git(s.maint, "checkout", "-q", "collab");
+  s.commit(s.maint, "somebody else is faster", { "note.md": "note\n" });
+  s.git(s.maint, "push", "-q", "origin", "collab", "news");
+  const note = git => git("commit", "-q", "--allow-empty", "-m", "a note"), rebase = (git, branch) => git("pull", "-q", "--rebase", "origin", branch), ways = {
+    "a commit": [true, (git, own) => own()],
+    "a commit that a pull --rebase made again": [true, (git, own) => { own(); rebase(git, "collab"); }],
+    "a commit that a cherry-pick made": [true, git => { note(git); git("cherry-pick", theirs); }],
+    "a commit that a cherry-pick took as it is": [false, git => git("cherry-pick", "--ff", theirs)],
+    "a commit that a pull brought": [false, git => git("pull", "-q", "--ff-only", "origin", "news")],
+    "a commit that a pull --rebase put below a note": [false, git => { note(git); rebase(git, "news"); }],
+    "a teammate's commit that a pull --rebase made again": [false, git => { git("merge", "-q", "--no-ff", "--no-edit", "origin/news"); rebase(git, "collab"); }],
+  };
+  for (const [what, [expected, act]] of Object.entries(ways)) {
+    const dir = s.clone(what.replaceAll(" ", "-")), git = (...args) => s.git(dir, ...args);
+    git("reset", "-q", "--hard", "HEAD~1");
+    act(git, () => {
+      for (const [p, text] of Object.entries(build("gallery", "v1").files)) s.write(dir, p, text);
+      git("add", ".obsidian/plugins/gallery");
+      git("commit", "-qm", "the member's plugin");
+    });
+    assert.equal(await committedHere(countingGit(dir, s.env).git, "HEAD", GALLERY), expected, what);
   }
 }));
 
