@@ -25,6 +25,9 @@ module.exports = {
     "以 @{login} 的名义对 {path} 所做的修改未应用：缺少这位维护者的有效签名。请在维护者的设备上重新修改。",
   "The list of maintainers in {path} does not match the people in charge ({maintainers}). One of them has to save the file with exactly these names; after that, the list can be changed again.":
     "{path} 里的维护者名单和实际负责的人不一致，目前负责的是 {maintainers}。请其中一位先把名单改成这几位并保存，之后再增减。",
+  "Two changes by maintainers contradict each other in {path} ({settings}); one of them is in use. Save the file again if the other one should count.":
+    "维护者的两次修改在 {path} 里互相矛盾（{settings}），目前以其中一次为准。如果应以另一次为准，请重新保存这个文件。",
+  "the whole file": "整个文件",
   "Could not put back {path}: {error}": "无法恢复 {path}：{error}",
   "Could not check who changed {path}: {error}": "无法确认 {path} 由谁修改：{error}",
   "{path} stays on this device: only {maintainers} change the team settings.": "{path} 只保留在本设备：团队设置只由 {maintainers} 修改。",
