@@ -21,6 +21,7 @@ const ORD = {
 
 const base = p => String(p || "").split("/").at(-1).replace(/\.md$/i, "");
 const dirOf = p => { const s = String(p || ""), i = s.lastIndexOf("/"); return i < 0 ? "" : s.slice(0, i); };
+const reviewOf = (app, path) => { try { return reviewsApi(app)?.get?.(path) || null; } catch { return null; } };
 const recOf = (api, k, id) => { try { return id ? api?.get?.(k, id) || null : null; } catch { return null; } };
 const due = v => (v ? dateText(String(v).slice(0, 10)) || String(v) : "");
 const ttl = (s, n = 120) => plainTitle(s, n) || t("Untitled");
@@ -199,7 +200,7 @@ class NotifyView extends ItemView {
     const p = this.plugin, lg = language();
     if (tab !== "todo") return JSON.stringify(tab === "comments" ? [r.id, r.read, r.state, r.gone, r.text, r.quote, r.path, r.startLine, r.at,
       lg] : [r.id, r.read, r.delivery, r.summary, r.at, r.paths, r.tasks, lg]);
-    const tk = r.kind === "task" ? recOf(p.provider(), "task", r.targetId)?.values : null, rev = r.kind === "page" ? reviewsApi(this.app)?.get?.(r.targetId) : null;
+    const tk = r.kind === "task" ? recOf(p.provider(), "task", r.targetId)?.values : null, rev = r.kind === "page" ? reviewOf(this.app, r.targetId) : null;
     return JSON.stringify([r.id, r.kind, r.title, r.reason, r.due, r.archivedAt, p.todoRead(r.id), p.snoozedUntil(r) > Date.now(), tk?.title,
       tk?.priority, rev?.state || r.review, rev?.next, lg]);
   }
@@ -263,7 +264,7 @@ class NotifyView extends ItemView {
 
     if (tab === "todo") {
       const arc = r.archivedAt !== undefined, k = r.kind, pg = k === "page", late = k === "task" && r.reason === "Overdue";
-      const tk = k === "task" ? recOf(p.provider(), "task", r.targetId) : null, rev = pg ? reviewsApi(this.app)?.get?.(r.targetId) : null, st = rev?.state || r.review || "pending";
+      const tk = k === "task" ? recOf(p.provider(), "task", r.targetId) : null, rev = pg ? reviewOf(this.app, r.targetId) : null, st = rev?.state || r.review || "pending";
       cls = arc || p.snoozedUntil(r) > Date.now() ? "is-ended" : ""; sec = arc ? "archived" : todoSection(r); kind = k;
       rd = arc || p.todoRead(r.id); readFn = arc ? null : v => p.markTodos([r.id], v);
       if (pg) stateChip(top, st);

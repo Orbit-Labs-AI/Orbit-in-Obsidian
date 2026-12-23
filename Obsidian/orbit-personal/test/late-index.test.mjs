@@ -77,3 +77,15 @@ test("a tag that a text uses stays in the properties also when Obsidian has not 
   const { tags } = await d.request({ operation: "document.normalizeAll" });
   assert.deepEqual(tags.map(({ tag, redundant }) => [tag, redundant]), [["harness", false]]);
 });
+
+test("a page that an agent has just written and sent for review stands in Notify at once, with its buttons", async t => {
+  const d = await createDevice(t, { files: PAGES, plugins: [RECORDS, NOTIFY], indexDelay: 5000 });
+  await d.settle(10_000);
+  const view = await d.on(d.app.plugins.plugins[NOTIFY].openInbox("todo"));
+  await d.on(d.app.vault.create("Notes/New.md", "Text.\n"));
+  await d.request({ operation: "review.request", path: "Notes/New.md" });
+  await d.settle(1500);
+  assert.equal(d.app.metadataCache.getCache("Notes/New.md"), null, "Obsidian has not read the page yet");
+  const cards = [...view.contentEl.querySelectorAll(".on-row")].map(card => [card.querySelector(".on-title").textContent, card.textContent.includes("Approve")]);
+  assert.deepEqual(cards.sort(), [["Draft", true], ["New", true]]);
+});

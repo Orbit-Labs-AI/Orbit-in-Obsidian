@@ -81,6 +81,7 @@ class ReviewService {
   }
   get(p) {
     const f = this.file(p), cache = this.app.metadataCache.getFileCache(f), info = reviewState(cache?.frontmatter);
+    if (!cache && this.index.has(f.path)) return this.index.get(f.path);
     if (!cache) throw new Error(t("Obsidian is still reading this page. Try again in a moment."));
     return info ? this.row(f, info) : null;
   }
