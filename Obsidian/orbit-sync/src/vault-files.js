@@ -94,7 +94,8 @@ class VaultFiles {
     for (const { name: id } of await this.entriesIn(at(TAKEN))) {
       for (const p of await this.namesUnder(at(TAKEN, id))) {
         const { file, fresh, claim, spent, discard } = await this.placesOf(id, p), target = nodePath.join(keptIn, ...p.split("/"));
-        if (await isThere(this.fs, spent) || await sameFile(this.fs, fresh, file) || await sameFile(this.fs, claim, file)) { await discard().catch(() => {}); continue; }
+        const neverLeft = this.inConfig(p) && await isThere(this.fs, file) && await isThere(this.fs, fresh);
+        if (neverLeft || await isThere(this.fs, spent) || await sameFile(this.fs, fresh, file) || await sameFile(this.fs, claim, file)) { await discard().catch(() => {}); continue; }
         if (await place(this.fs, claim, file, discard).then(() => true, () => false)) { back.push(p); continue; }
         await this.fs.mkdir(nodePath.dirname(target), { recursive: true });
         if (await move(this.fs, claim, target).then(() => true, () => false)) kept.push(p); else left.add(id);

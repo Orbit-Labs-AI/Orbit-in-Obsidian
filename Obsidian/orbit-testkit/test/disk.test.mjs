@@ -212,6 +212,11 @@ describe("disks of other computers", () => {
     }
   });
 
+  it("a disk that does not number its files gives every one the number 0", async () => {
+    const disk = createMemoryDisk({ "a.md": "a", "b.md": "b" }, { numbersFiles: false }), { promises } = disk.fs;
+    assert.deepEqual([(await promises.stat(disk.at("a.md"))).ino, (await promises.stat(disk.at("b.md"), { bigint: true })).ino], [0, 0n]);
+  });
+
   it("gives product modules its own platform, path module and fs", () => {
     const disk = createMemoryDisk({}, { platform: "win32" });
     const sandbox = loader.createSandbox({}, { builtins: disk.builtins(), globals: disk.globals() });

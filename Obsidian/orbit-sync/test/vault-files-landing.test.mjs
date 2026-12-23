@@ -17,8 +17,8 @@ const link = target => ({ ...text(target), mode: LINK });
 const submodule = { mode: GITLINK, sha: "5".repeat(40), content: null };
 const change = (path, was, now) => ({ path, was, now });
 
-function vaultOf(files, changes, { platform = "darwin", crlf = false } = {}) {
-  const disk = createMemoryDisk({ ".git/": "", ...files }, { platform }), fs = disk.fs.promises, byPath = new Map(changes.map(f => [f.path, f.now]));
+function vaultOf(files, changes, { platform = "darwin", crlf = false, numbersFiles } = {}) {
+  const disk = createMemoryDisk({ ".git/": "", ...files }, { platform, numbersFiles }), fs = disk.fs.promises, byPath = new Map(changes.map(f => [f.path, f.now]));
   const stored = content => (crlf ? content.replace(/\n/g, "\r\n") : content);
   const git = {
     refused: new Set(),
@@ -250,6 +250,16 @@ describe("the files of a pull", () => {
     for (const release of free) release();
   });
 
+  it("cost no text on a disk that gives every file the number 0", async () => {
+    const at = vaultOf(BEFORE, EVERYTHING, { numbersFiles: false }), TAKEN = ".git/orbit-sync/landing/taken/0/team/b.md";
+    at.disk.outside.write(TAKEN, "only here\n");
+    at.disk.outside.write(".git/orbit-sync/landing/fresh/0/team/b.md", "two by the team\n");
+    assert.deepEqual((await at.vault.returnTaken(at.disk.at(KEPT))).kept, ["team/b.md"]);
+    assert.equal(at.disk.text(`${KEPT}/team/b.md`), "only here\n");
+    assert.deepEqual(await at.land(), { mine: [], waits: [], lent: [], codes: [] });
+    isAfter(at);
+  });
+
   it("are never written through a folder that is a link to another place", async () => {
     const at = vaultOf({ "elsewhere/keep.md": "keep\n" }, [change("shared/keep.md", null, text("by the team\n")), change("shared/new.md", null, text("new\n"))]);
     at.disk.outside.symlink("elsewhere", "shared");
@@ -345,6 +355,18 @@ describe("the settings files and plugin builds of a pull", () => {
       assert.ok(points > 40, `${points} points`);
     });
   }
+
+  it("leave nothing behind to keep when Obsidian or Orbit Sync itself writes them anew at the next start, before the first sync", async () => {
+    await everyCrash({
+      start: () => vaultOf(INSTALLED, RELEASE),
+      run: at => at.land(),
+      check: async at => {
+        for (const { path } of REPLACED) at.disk.outside.replace(path, "written at the start\n");
+        assert.deepEqual((await at.vault.returnTaken(at.disk.at(KEPT))).kept, []);
+        for (const { path } of REPLACED) assert.equal(at.disk.text(path), "written at the start\n");
+      },
+    });
+  });
 
   it("are never away for a moment, whoever looks", async () => {
     const at = vaultOf(INSTALLED, RELEASE), empty = [];

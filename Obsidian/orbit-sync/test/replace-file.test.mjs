@@ -152,7 +152,7 @@ describe("a file that is replaced", () => {
 });
 
 describe("a file that is replaced at once, so that its name is never empty", () => {
-  const DISKS = { "a Mac": () => createMemoryDisk(FILES), Windows: () => createMemoryDisk(FILES, { platform: "win32" }), ...Object.fromEntries([...NEVER_LINKS, "EISDIR", "UNKNOWN", "EMLINK"].map(code => [`a disk that keeps no second names (${code})`, () => refuseLinks(createMemoryDisk(FILES), code)])) };
+  const DISKS = { "a Mac": () => createMemoryDisk(FILES), Windows: () => createMemoryDisk(FILES, { platform: "win32" }), "a disk that gives every file the number 0": () => createMemoryDisk(FILES, { numbersFiles: false }), ...Object.fromEntries([...NEVER_LINKS, "EISDIR", "UNKNOWN", "EMLINK"].map(code => [`a disk that keeps no second names (${code})`, () => refuseLinks(createMemoryDisk(FILES), code)])) };
 
   for (const [name, open] of Object.entries(DISKS)) {
     it(`is the new one afterwards, with the new one's permissions, and was the old or the new one at every moment (${name})`, async () => {
@@ -189,6 +189,14 @@ describe("a file that is replaced at once, so that its name is never empty", () 
     assert.deepEqual(disk.tree(), { [NEW]: FILES[NEW] });
     assert.equal(await atOnce(disk), true);
     assert.deepEqual(disk.tree(), { [NOTE]: FILES[NEW] });
+  });
+
+  it("takes an empty place without taking away what appears there in that moment", async () => {
+    const disk = createMemoryDisk({ [NEW]: FILES[NEW] }), moved = [];
+    disk.faults.before("*", { path: NOTE, nth: 2 }, () => disk.outside.write(NOTE, SAVED));
+    disk.faults.before("rename", { path: NOTE, times: Infinity }, ({ label }) => moved.push(label));
+    assert.equal(await atOnce(disk), false);
+    assert.deepEqual([disk.tree(), moved], [{ [NOTE]: SAVED, [NEW]: FILES[NEW] }, []]);
   });
 
   it("never costs a text that another program writes into it at any moment, not even one that comes while it is replaced", async () => {
@@ -269,6 +277,9 @@ describe("a file that is replaced at once, so that its name is never empty", () 
     assert.deepEqual([disk.text(NOTE), mode()], [FILES[NOTE], 0o444]);
     release();
     await disk.fs.promises.unlink(disk.at(OLD));
+    disk.faults.fail("rename", { path: `${NEW}.next`, code: "EBUSY", nth: 2 });
+    await assert.rejects(atOnce(disk), { code: "EBUSY" });
+    assert.deepEqual([disk.tree(), mode()], [FILES, 0o444], "also when the mark was taken off already");
     assert.equal(await atOnce(disk), true);
     assert.deepEqual([disk.tree(), mode()], [{ [NOTE]: FILES[NEW] }, 0o644]);
   });

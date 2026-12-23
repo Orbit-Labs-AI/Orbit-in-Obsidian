@@ -49,7 +49,7 @@ class Entry {
   isSymbolicLink() { return this.kind === "link"; }
 }
 
-export function createMemoryFiles({ platform = "darwin", ignoresCase = platform !== "linux", now = Date.now } = {}) {
+export function createMemoryFiles({ platform = "darwin", ignoresCase = platform !== "linux", now = Date.now, numbersFiles = true } = {}) {
   const path = platform === "win32" ? nodePath.win32 : nodePath.posix;
   const foldName = name => {
     if (!ignoresCase) return name;
@@ -144,7 +144,8 @@ export function createMemoryFiles({ platform = "darwin", ignoresCase = platform 
     if (lockedElsewhere.has(node)) throw systemError("EBUSY", syscall, String(target), dest);
   };
   const sizeOf = node => (node.kind === "file" ? node.data.length : node.kind === "link" ? Buffer.byteLength(node.target) : 64 + 32 * node.children.size);
-  const statOf = (node, options) => new (options?.bigint ? ExactStats : Stats)(node, sizeOf(node), BigInt(node.ino) + (platform === "win32" ? WINDOWS_FILE_NUMBERS : 0n));
+  const numberOf = node => (numbersFiles ? BigInt(node.ino) + (platform === "win32" ? WINDOWS_FILE_NUMBERS : 0n) : 0n);
+  const statOf = (node, options) => new (options?.bigint ? ExactStats : Stats)(node, sizeOf(node), numberOf(node));
 
   const openForWriting = (target, flag, syscall) => {
     const exclusive = flag.includes("x");

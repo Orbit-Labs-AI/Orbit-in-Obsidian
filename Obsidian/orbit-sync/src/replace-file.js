@@ -23,11 +23,16 @@ async function secondName(fs, from, to) {
   try { await fs.link(from, to); return true; } catch (err) { if (isTaken(err)) throw err; return false; }
 }
 
-async function oneFile(fs, a, b) {
-  const [x, y] = await Promise.all([a, b].map(file => fs.stat(file, { bigint: true })));
-  return x.ino === y.ino && x.dev === y.dev;
+async function fileNumber(fs, file) {
+  const { dev, ino } = await fs.stat(file, { bigint: true });
+  return ino ? `${dev}:${ino}` : "";
 }
-const sameFile = (fs, a, b) => oneFile(fs, a, b).catch(() => false);
+
+async function oneFile(fs, a, b) {
+  const [x, y] = await Promise.all([a, b].map(file => fileNumber(fs, file)));
+  return x && y ? x === y : null;
+}
+const sameFile = (fs, a, b) => oneFile(fs, a, b).then(Boolean, () => false);
 
 async function sameBytes(fs, a, b) {
   const [x, y] = await Promise.all([a, b].map(file => fs.readFile(file)));
@@ -35,9 +40,10 @@ async function sameBytes(fs, a, b) {
 }
 
 async function keepBeside(fs, file, claim) {
-  try { await fs.link(file, claim); return oneFile; } catch (err) { if (isGone(err) || isTaken(err)) throw err; }
-  try { await fs.copyFile(file, claim); return sameBytes; } catch (err) { await fs.unlink(claim).catch(() => {}); throw err; }
+  try { await fs.link(file, claim); return true; } catch (err) { if (isGone(err) || isTaken(err)) throw err; }
+  try { await fs.copyFile(file, claim); return false; } catch (err) { await fs.unlink(claim).catch(() => {}); throw err; }
 }
+const isStillThere = async (fs, file, claim, linked) => (linked ? await oneFile(fs, file, claim) : null) ?? sameBytes(fs, file, claim);
 
 async function renameOver(fs, from, to) {
   try { await fs.rename(from, to); }
@@ -58,6 +64,11 @@ async function occupy(fs, from, to) {
 }
 
 async function place(fs, from, to, discard = file => fs.unlink(file)) { if (await occupy(fs, from, to)) await discard(from).catch(() => {}); }
+
+async function fill(fs, { file, fresh, holds }) {
+  if (!await holds(null)) return false;
+  try { await place(fs, fresh, file); return true; } catch (err) { if (isTaken(err)) return false; throw err; }
+}
 
 async function replaceFile(fs, { file, fresh = null, claim, holds, discard = taken => fs.unlink(taken), retire = discard }) {
   await fs.mkdir(nodePath.dirname(claim), { recursive: true });
@@ -88,21 +99,22 @@ async function versionOf(fs, file) {
 async function replaceAtOnce(fs, places) {
   const { file, fresh, claim, holds, discard = taken => fs.unlink(taken), retire = discard } = places, next = `${fresh}.next`;
   const there = await fs.lstat(file).catch(err => { if (isGone(err)) return null; throw err; });
-  if (!there?.isFile()) return replaceFile(fs, places);
+  if (!there) return fill(fs, places);
+  if (!there.isFile()) return replaceFile(fs, places);
   await fs.mkdir(nodePath.dirname(claim), { recursive: true });
-  const unchanged = await keepBeside(fs, file, claim);
+  const linked = await keepBeside(fs, file, claim);
   let doubled = false, replaced = false, version = "";
   try {
     doubled = await secondName(fs, fresh, next).catch(() => false);
     version = await versionOf(fs, fresh);
-    if (!await holds(claim) || !await unchanged(fs, file, claim)) return false;
+    if (!await holds(claim) || !await isStillThere(fs, file, claim, linked)) return false;
     await renameOver(fs, doubled ? next : fresh, file);
     replaced = true;
   } finally {
     if (!replaced) await discard(claim).catch(() => {});
     if (!replaced && doubled) await fs.unlink(next).catch(() => {});
   }
-  let savedLate = unchanged === oneFile;
+  let savedLate = linked;
   try { savedLate &&= !await holds(claim); }
   finally { if (savedLate) await fs.unlink(fresh).catch(() => {}); }
   if (savedLate) {
@@ -120,4 +132,4 @@ async function removeEmptyFolders(fs, root, p) {
   }
 }
 
-module.exports = { replaceFile, replaceAtOnce, place, move, sameFile, isGone, isTaken, isThere, removeEmptyFolders };
+module.exports = { replaceFile, replaceAtOnce, place, move, fileNumber, sameFile, isGone, isTaken, isThere, removeEmptyFolders };

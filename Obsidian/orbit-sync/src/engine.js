@@ -25,7 +25,7 @@ const { EmptiedFiles, EMPTIED } = require("./emptied-files");
 const { HeldConflicts } = require("./held-conflicts");
 const { PullPart, NOT_HERE_YET } = require("./engine-pull");
 const { VaultFiles } = require("./vault-files");
-const { sameFile, removeEmptyFolders } = require("./replace-file");
+const { fileNumber, sameFile, removeEmptyFolders } = require("./replace-file");
 const { FileLock, PauseFile, isTaken, takeTurn } = require("./holds");
 
 const storeCanon = p => layoutMod.canonicalPath(p), within = (p, f) => layoutMod.within(p, f);
@@ -2136,8 +2136,8 @@ class SyncEngine {
         const st = await this.fs.lstat(this.workFile(i.path));
         if (i.deleted && st.isDirectory()) continue;
         if (!st.isFile() || i.deleted) { failed.set(i.path, maintMsg("changed while it was kept aside")); continue; }
+        restInos.add(await fileNumber(this.fs, this.workFile(i.path)));
         copied.set(i.path, st);
-        if (st.ino) restInos.add(`${st.dev}:${st.ino}`);
       } catch { if (!i.deleted) failed.set(i.path, maintMsg("could not be kept aside")); }
     }
     const [hashes, entries] = await Promise.all([this.hashFiles([...copied.keys()]), this.treeEntries("HEAD", restore.map(i => i.path))]);
@@ -2165,7 +2165,7 @@ class SyncEngine {
       } catch { copied.delete(p); failed.set(p, maintMsg("could not be kept aside")); }
     }
     const sameIno = new Set();
-    for (const p of aside) { const st = await this.fs.stat(this.workFile(p)).catch(() => null); if (st?.ino && restInos.has(`${st.dev}:${st.ino}`)) sameIno.add(p); }
+    for (const p of aside) { const number = await fileNumber(this.fs, this.workFile(p)).catch(() => ""); if (number && restInos.has(number)) sameIno.add(p); }
     const wanted = restore.map(i => i.path).filter(p => !failed.has(p) && !repeated.has(p)), missing = wanted.filter(p => delSet.has(p)), changed = wanted.filter(p => !delSet.has(p));
     for (const p of [...wanted, ...aside]) this.noteRestore(p, now);
     if (missing.length) await this.wantBack(missing);
