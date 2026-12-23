@@ -116,7 +116,7 @@ added: 2026-12-23
 | 操作 | 谁可以 | 在哪里检查 | 界面 | Agent 桥接 | Orbit Sync 提交时 |
 | --- | --- | --- | --- | --- | --- |
 | 发出或撤回通知 | 所有成员，以自己的名义，也可以写上共同发送者。只有发出它的成员能撤回 | `orbit-notify/src/notices.js`（`postNotice`、`withdrawNotice`） | 看板 | `notify.notice`、`notify.review`、`notify.withdraw` | 协作存储 |
-| 重新发送页面里的提及 | 页面的所有者、作者、维护者，以及 `orbit_notify_senders` 列出的人，前提是可以改正文 | `resend.js`（`mayResend`）、`orbit-notify/src/plugin.js`（`resendMentions`） | 命令、菜单 | `notify.resend` | 协作存储 |
+| 重新发送页面里的提及 | 页面的所有者、作者、维护者，以及 `orbit_notify_senders` 列出的人，前提是可以改正文 | `resend.js`（`mayResend`）、`orbit-notify/src/agent-requests.js`（`resendMentions`） | 命令、菜单 | `notify.resend` | 协作存储 |
 | 宣布新版本 | 维护者 | `releases.js`（`trustedRelease`） | 无 | 无 | 协作存储 |
 
 ## 团队文件

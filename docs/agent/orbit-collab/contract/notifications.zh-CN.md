@@ -8,7 +8,7 @@ added: 2026-12-23
 
 成员在 Orbit Notify 的收件箱和横幅里会看到什么：条目来自哪些记录，会告诉谁，什么时候算已读，点击后打开什么。提交和事件怎样变成条目，见[团队动态](activity.zh-CN.md)页；投票或页面什么时候在等某个人，见 `decisions` 页和 `reviews` 页。成员会看到什么，见[成员指南](../../../human/zh-CN/orbit-collab/notifications.md)。
 
-源码：`Obsidian/orbit-notify/src` 中的 `plugin.js`、`view.js`、`todos.js`、`notices.js`、`releases.js`、`delivery-store.js`、`agent-board.js` 和 `navigate.js`；`Obsidian/orbit-core/collab` 中的 `notifications.js`、`notices.js`、`identities.js`、`resend.js` 和 `notification-links.js`；`Obsidian/orbit-collab-core` 中的 `reminders.js`、`reminder-targets.js`、`restarts.js`、`notify-sections.js` 和 `native-notification.js`
+源码：`Obsidian/orbit-notify/src` 中的 `plugin.js`、`refresh-cycle.js`、`view.js`、`item-facts.js`、`todos.js`、`notices.js`、`releases.js`、`delivery-store.js`、`agent-board.js`、`agent-requests.js` 和 `navigate.js`；`Obsidian/orbit-core/collab` 中的 `notifications.js`、`notices.js`、`identities.js`、`resend.js` 和 `notification-links.js`；`Obsidian/orbit-collab-core` 中的 `reminders.js`、`reminder-targets.js`、`restarts.js`、`notify-sections.js` 和 `native-notification.js`
 
 ## 记录
 

@@ -116,7 +116,7 @@ The folder rules are the team file `Tools/obsidian/access.json`. Orbit Identity 
 | Action | Who may | Checked in | Interface | Agent bridge | Orbit Sync at commit |
 | --- | --- | --- | --- | --- | --- |
 | Send or withdraw a notice | Every member in their own name, also with co-senders. Only the sender withdraws it | `orbit-notify/src/notices.js` (`postNotice`, `withdrawNotice`) | Board | `notify.notice`, `notify.review`, `notify.withdraw` | Store |
-| Send the mentions of a page again | Owner, authors, maintainers and whom `orbit_notify_senders` lists, if they may change the text | `resend.js` (`mayResend`), `orbit-notify/src/plugin.js` (`resendMentions`) | Command, menu | `notify.resend` | Store |
+| Send the mentions of a page again | Owner, authors, maintainers and whom `orbit_notify_senders` lists, if they may change the text | `resend.js` (`mayResend`), `orbit-notify/src/agent-requests.js` (`resendMentions`) | Command, menu | `notify.resend` | Store |
 | Announce a release | Maintainers | `releases.js` (`trustedRelease`) | None | None | Store |
 
 ## Team files
