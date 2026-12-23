@@ -93,7 +93,7 @@ test("checkpoints stay on the device across a restart, and the walk continues fr
   assert.ok(mark.includes("c2"));
   node.comments.follower.dispose();
   const stored = node.app.loadLocalStorage("orbit-comments-anchor-follow");
-  assert.equal(stored.v, 4); assert.deepEqual(Object.keys(stored.items), [id]);
+  assert.equal(stored.v, 5); assert.deepEqual(Object.keys(stored.items), [id]);
   const again = createAnchorFollower(node.app), root = node.comments.journal.get("comment", id);
   assert.equal(again.mark(id), mark);
   calls.length = 0;
@@ -433,7 +433,7 @@ test("checkpoints that an earlier build stored are not continued: every thread i
   const { node, id } = await rewritten(base => listSource(base, [{ id: "c2", at: 2, text: AFTER }]));
   node.comments.follower.dispose();
   const stored = node.app.loadLocalStorage("orbit-comments-anchor-follow");
-  node.app.saveLocalStorage("orbit-comments-anchor-follow", { ...stored, v: 1 });
+  node.app.saveLocalStorage("orbit-comments-anchor-follow", { ...stored, v: stored.v - 1 });
   const again = createAnchorFollower(node.app), root = node.comments.journal.get("comment", id);
   assert.equal((await again.follow(root, { path: "Notes/a.md", raw: AFTER, hash: "" })).state, "pending");
   again.dispose();

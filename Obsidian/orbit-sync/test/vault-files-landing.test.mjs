@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 
+import { createClock } from "../../orbit-testkit/clock.mjs";
 import { everyCrash } from "../../orbit-testkit/crash.mjs";
 import { createMemoryDisk } from "../../orbit-testkit/disk.mjs";
 import { printsAs } from "../../orbit-testkit/print.mjs";
+import { createVault } from "../../orbit-testkit/vault.mjs";
 
 const { VaultFiles } = createRequire(import.meta.url)("../src/vault-files.js");
 
@@ -17,8 +19,8 @@ const link = target => ({ ...text(target), mode: LINK });
 const submodule = { mode: GITLINK, sha: "5".repeat(40), content: null };
 const change = (path, was, now) => ({ path, was, now });
 
-function vaultOf(files, changes, { platform = "darwin", crlf = false, numbersFiles } = {}) {
-  const disk = createMemoryDisk({ ".git/": "", ...files }, { platform, numbersFiles }), fs = disk.fs.promises, byPath = new Map(changes.map(f => [f.path, f.now]));
+function vaultOf(files, changes, { platform = "darwin", crlf = false, numbersFiles, clock } = {}) {
+  const disk = createMemoryDisk({ ".git/": "", ...files }, { platform, numbersFiles, ...(clock ? { clock } : {}) }), fs = disk.fs.promises, byPath = new Map(changes.map(f => [f.path, f.now]));
   const stored = content => (crlf ? content.replace(/\n/g, "\r\n") : content);
   const git = {
     refused: new Set(),
@@ -39,7 +41,7 @@ function vaultOf(files, changes, { platform = "darwin", crlf = false, numbersFil
     },
     trimmed: async args => oid(disk.text(disk.nameOf(args.at(-1)))),
   };
-  const vault = new VaultFiles({ fs, git, clock: { setTimeout: work => setImmediate(work) }, root: disk.at(""), gitDir: disk.at(".git"), inConfig: p => p.startsWith(".obsidian/") });
+  const vault = new VaultFiles({ fs, git, clock: { now: () => (clock ?? Date).now(), setTimeout: work => setImmediate(work) }, root: disk.at(""), gitDir: disk.at(".git"), inConfig: p => p.startsWith(".obsidian/") });
   const land = async ({ id = ID, ...options } = {}) => { await vault.stage(id, disk.at(INDEX), changes.filter(f => f.now)); return vault.land(id, changes, options); };
   const seen = () => Object.fromEntries(disk.paths().filter(name => !name.startsWith(".git/")).map(name => [name, disk.fs.lstatSync(disk.at(name)).isSymbolicLink() ? `-> ${disk.fs.readlinkSync(disk.at(name))}` : disk.text(name)]));
   return printsAs({ disk, gate: disk.gate, vault, git, land, seen, left: () => disk.paths(".git").filter(name => !name.startsWith(`${KEPT}/`)), restart: () => { disk.restart(); vault.fs = disk.fs.promises; } }, () => "a vault in memory");
@@ -494,7 +496,7 @@ describe("the settings files and plugin builds of a pull", () => {
 
   it("land at the second try when a virus scanner on Windows holds an installed file for a moment", async () => {
     const at = vaultOf(INSTALLED, RELEASE, { platform: "win32" }), free = [LIST, BUILD, MANIFEST].map(path => at.disk.outside.lock(path));
-    at.vault.clock = { setTimeout: work => { for (const release of free) release(); setImmediate(work); } };
+    at.vault.clock = { now: () => Date.now(), setTimeout: work => { for (const release of free) release(); setImmediate(work); } };
     assert.deepEqual(await at.land(), { mine: [], waits: [], lent: [], codes: [] });
     assert.deepEqual([await putBack(at), at.seen(), at.left()], [[], LANDED, []]);
   });
@@ -509,6 +511,31 @@ describe("the settings files and plugin builds of a pull", () => {
     assert.equal(at.disk.fs.statSync(at.disk.at(RUN)).mode & 0o777, 0o644);
     assert.deepEqual([await putBack(at), at.left()], [[], []]);
   });
+
+  const RELOADS = {
+    "only files newer than its own last save (1.15.1)": () => {},
+    "the files whatever their time (1.16.2)": obsidian => Object.defineProperty(obsidian, "configTs", { get: () => -1, set() {} }),
+  };
+  for (const [rule, follow] of Object.entries(RELOADS)) for (const passed of [0, 15]) {
+    it(`are read by Obsidian although it saved a setting ${passed} ms after Git had prepared them, and that setting stays: it reads ${rule}`, async () => {
+      const APP = ".obsidian/app.json", LOOKS = ".obsidian/appearance.json", pretty = value => JSON.stringify(value, null, 2), clock = createClock();
+      const at = vaultOf({ [APP]: pretty({ tabSize: 4 }), [LOOKS]: pretty({ accentColor: "red", showRibbon: true }) }, [change(APP, text(pretty({ tabSize: 4 })), text(pretty({ tabSize: 8 })))], { clock });
+      const obsidian = createVault(at.disk, { clock }), runs = () => ["tabSize", "accentColor"].map(key => obsidian.getConfig(key));
+      follow(obsidian);
+      await clock.until(obsidian.setupConfig());
+      await clock.until(obsidian.requestSaveConfig.run());
+      obsidian.setConfig("accentColor", "blue");
+      const { stage } = at.vault;
+      at.vault.stage = async (...args) => { await stage.apply(at.vault, args); await clock.advance(passed); await obsidian.requestSaveConfig.run(); };
+      assert.deepEqual((await clock.until(at.land())).mine, []);
+      obsidian.reloadConfig();
+      await clock.until(obsidian.reloadConfig.run());
+      assert.deepEqual(runs(), [8, "blue"]);
+      obsidian.setConfig("foldIndent", false);
+      await clock.until(obsidian.requestSaveConfig.run());
+      assert.deepEqual([JSON.parse(at.disk.text(APP)).tabSize, JSON.parse(at.disk.text(LOOKS)).accentColor], [8, "blue"]);
+    });
+  }
 
   it("never cost what is saved into them while they are replaced, and nothing stands still when it cannot be put back at once", async () => {
     const at = vaultOf(INSTALLED, RELEASE, { platform: "win32" }), saved = "installed just now\n";
