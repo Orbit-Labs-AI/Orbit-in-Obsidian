@@ -17,7 +17,7 @@ const { holdsNothingOf } = require("./note-merge");
 const { keptFolder, isProtected, topOf } = require("./protection");
 const { mergeCommitsAuthored, loadSigners, verifyCommitSignature, authorityOf, parseLog } = require("./trust");
 const {
-  chunksOf, catBlobs: gitCatBlobs, lsTreeBlobs, lsTreeNames, BLOB_BATCH_BYTES,
+  chunksOf, catBlobs: gitCatBlobs, lsTreeBlobs, lsTreeNames, pathKey, BLOB_BATCH_BYTES,
   parseStatus, ensureWrite, copyFileSafe, isAncestor, isObj, revParseHead, loginOf, OID_RE,
 } = require("./git");
 
@@ -458,10 +458,12 @@ class AccessPart {
     }
     const changed = new Set(await list()), touched = [...owner.keys()].filter(p => changed.has(p)), unsent = await this.unsentSettings([...changed].filter(p => !owner.has(p)), before);
     if (!touched.length && !unsent.size) return null;
+    const respelt = new Map(), keys = new Map(touched.map(p => [pathKey(p), p]));
+    for (const p of changed) { const own = keys.get(pathKey(p)); if (own && own !== p && await this.sameFile(own, p)) respelt.set(own, p); }
     const [status, theirs, bases, pending] = await Promise.all([
-      this.statusOf(touched), this.treeEntries(target, touched), this.treeEntries(before, touched), this.loadPending(),
+      this.statusOf(touched), this.treeEntries(target, [...touched, ...respelt.values()]), this.treeEntries(before, touched), this.loadPending(),
     ]);
-    const prep = { paths: [], base: new Map(), from: new Map(), added: [], orphans: [] }, at = this.clock.now();
+    const prep = { paths: [], base: new Map(), from: new Map(), added: [], orphans: [], respelt: [] }, at = this.clock.now();
     const merge = (p, base, from = "") => {
       prep.paths.push(p);
       prep.base.set(p, base);
@@ -469,7 +471,7 @@ class AccessPart {
       if (!pending.has(p)) { pending.set(p, { base, at, ...(from ? { from } : {}) }); prep.added.push(p); }
     };
     for (const p of touched) {
-      const e = owner.get(p), st = status.get(p), pulled = theirs.get(p), was = bases.get(p);
+      const now = theirs.has(p) ? p : respelt.get(p) || p, e = owner.get(p), st = status.get(p), pulled = theirs.get(now), was = bases.get(p);
       if (!st || (pulled && SPECIAL.has(pulled.mode))) continue;
       if (st.x === "D" || st.y === "D") {
         if (e.action === "move" && !e.guess && e.from === p && pulled && was) {
@@ -477,16 +479,18 @@ class AccessPart {
             this._log("info", "sync.access-move-source-back", { path: p, to: e.path }, { keep: true });
             continue;
           }
-          merge(e.path, was.sha, p);
+          merge(e.path, was.sha, now);
         } else if ((e.action === "delete" || e.guess) && pulled) this.noteAccess({ path: p, kind: "restored" });
         continue;
       }
       if (!pulled) { if (was && !e.unjudged) prep.orphans.push(p); continue; }
-      merge(p, pending.has(p) ? pending.get(p).base : was?.sha || "");
+      merge(now, pending.has(p) ? pending.get(p).base : was?.sha || "");
+      if (now !== p) prep.respelt.push({ from: p, to: now, waits: pending.get(p) });
     }
     for (const [p, base] of unsent) merge(p, pending.has(p) ? pending.get(p).base : base);
     if (!prep.paths.length && !prep.orphans.length) return null;
     for (const p of prep.orphans) this.heldOrphans.set(p, at);
+    for (const { from, to } of prep.respelt) { pending.delete(from); await this.heldConflicts.follow(from, to); }
     if (prep.added.length || prep.orphans.length) await this.writePending();
     return prep;
   }
@@ -495,6 +499,7 @@ class AccessPart {
     if (!prep) return;
     for (const p of prep.orphans) this.heldOrphans.delete(p);
     for (const p of prep.added) this.pendingHeld.delete(p);
+    for (const { from, to, waits } of prep.respelt) { if (waits) this.pendingHeld.set(from, waits); await this.heldConflicts.follow(to, from); }
     await this.writePending();
   }
 
