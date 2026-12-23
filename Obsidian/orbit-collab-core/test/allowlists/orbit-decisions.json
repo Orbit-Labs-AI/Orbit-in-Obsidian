@@ -79,5 +79,10 @@
       ".orbit-decisions-vote-row",
       "body .orbit-decisions-repair-choices > button"
     ]
+  },
+  "store-file-removal": {
+    "orbit-decisions/src/plugin.js": [
+      "fileManager.trashFile(…)"
+    ]
   }
 }

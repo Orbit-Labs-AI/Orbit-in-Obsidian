@@ -28,7 +28,7 @@ const safeDir = p => typeof p === "string" && p.length > 0 && p.length <= 512 &&
   && p.split("/").every(s => s && s === s.trim() && s !== "." && s !== ".." && s[0] !== ".");
 const kOf = v => String(v).normalize("NFKC").toLowerCase();
 const under = (p, f) => { const a = kOf(String(f).replace(/\/+$/, "")), b = kOf(String(p).replace(/\/+$/, "")); return Boolean(a) && (b === a || b.startsWith(`${a}/`)); };
-const die = m => { throw new Error(m); };
+const die = (m, code) => { throw Object.assign(new Error(m), code && { code }); };
 const isBoard = (s, tok, l) => {
   const fm = splitFrontmatter(s, parseYaml).properties;
   return Object.hasOwn(fm || {}, "orbit_folder_token") || Object.hasOwn(fm || {}, "orbit_member")
@@ -106,7 +106,7 @@ class MemberFolders {
     const r = this.plugin.journal.get("member", l);
     if (r && Object.keys(r.conflicts || {}).length) die(t("Resolve member-card conflicts before managing folders."));
     const ms = this.plugin.getMembers(), m = ms.find(i => i.id === l);
-    if (!validLogin(l) || !m) die(t("Select a registered member."));
+    if (!validLogin(l) || !m) die(t("Select a registered member."), "INVALID_ARGUMENT");
     return validateAlias(lbl ?? m.label ?? l, l, ms);
   }
   async lookup(p) {

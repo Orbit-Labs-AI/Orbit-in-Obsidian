@@ -111,9 +111,9 @@ const cachedEntry = v => Array.isArray(v) && v.length === 6 && RECORD_ID.test(v[
   && Array.isArray(v[3]) && v[3].every(i => typeof i === "string") && typeof v[4] === "string" && validLogin(v[5]);
 
 class HistoryStore {
-  constructor(adapter, { cache = "", logger = null } = {}) {
+  constructor(adapter, { cache = "", logger = null, noteRemovals = () => {} } = {}) {
     Object.assign(this, {
-      adapter, loose: new Map(), packs: new Map(), bodies: new Map(), problems: new Map(),
+      adapter, noteRemovals, loose: new Map(), packs: new Map(), bodies: new Map(), problems: new Map(),
       lock: Promise.resolve(), cacheLock: Promise.resolve(), cachePath: typeof cache === "string" ? cache : "",
       cached: null, cacheTimer: null, logger, listedAt: 0, stale: true, revision: 0,
       watchers: new Set(), justAdded: new Map(), itemIndex: null, indexDirty: true,
@@ -382,13 +382,14 @@ class HistoryStore {
     });
   }
   async repeating(changes, observer) {
-    const index = this.ensureItemIndex(), found = new Set();
+    const index = this.ensureItemIndex(), found = new Set(), copies = new Map();
+    const copyAt = async location => { if (!copies.has(location)) copies.set(location, await this.copy(location)); return copies.get(location); };
     for (const [id, change] of changes) {
       const about = [...index.get(id) || []].sort((a, b) => cmpTime(a.entry.at, b.entry.at) || cmp(a.entry.id, b.entry.id)), runs = new ChangeRuns();
       const own = about.findLastIndex(({ entry, location }) => OBSERVATIONS.has(entry.action) && (location.pack?.observer ?? entry.observedBy) === observer);
       if (own < 0) continue;
       for (const { entry, location } of about.slice(own)) {
-        const record = OBSERVATIONS.has(entry.action) ? await this.copy(location) : null;
+        const record = OBSERVATIONS.has(entry.action) ? await copyAt(location) : null;
         if (record) runs.repeats(id, changeIn(record, id), Date.parse(entry.at)); else runs.end({ taskId: id });
       }
       if (runs.repeats(id, change, Infinity)) found.add(id);

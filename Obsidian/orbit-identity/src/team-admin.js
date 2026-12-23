@@ -149,27 +149,27 @@ const teamText = async (adapter, target) => (await adapter.exists(target) ? adap
 
 async function writeTeamPatch(plugin, patch) {
   const actor = plugin.getActor(), adapter = plugin.app.vault.adapter, target = place("team"), at = new Date().toISOString();
-  if (!actor) fail("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing.");
+  if (!actor) throw refuse(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."), "NOT_READY");
   assertPhysicalPath(adapter.getBasePath?.(), target);
   let text = null, current = null;
   try {
     text = await teamText(adapter, target);
     current = text === null ? { ...TEAM_DEFAULTS, tieBreaker: keptTieBreaker(plugin) } : validateTeam(JSON.parse(text));
-  } catch (error) { fail("The team settings in {path} are invalid. Repair or remove the file before changing them: {error}", { path: target, error: messageOf(error) }); }
+  } catch (error) { throw refuse(t("The team settings in {path} are invalid. Repair or remove the file before changing them: {error}", { path: target, error: messageOf(error) }), "NOT_READY"); }
   if (current.tieBreaker && actor !== current.tieBreaker) throw refuse(t("Only the tie-breaker @{login} can change the team settings.", { login: current.tieBreaker }), "FORBIDDEN");
   const next = { ...current };
   if (Object.hasOwn(patch, "tieBreaker")) next.tieBreaker = patch.tieBreaker;
   if (Object.hasOwn(patch, "decisionFormat") && patch.decisionFormat !== current.decisionFormat) {
-    if (patch.decisionFormat < current.decisionFormat) fail("Decision editing stays on once the team uses decision format 2.");
-    if (!plugin.getMembers().length) fail("Orbit knows no team members yet, so it cannot check that everyone is ready. Decision format 2 stays off.");
-    if (plugin.journal.errors().length) fail("Fix the collaboration journal's diagnostics before switching the decision format.");
+    if (patch.decisionFormat < current.decisionFormat) throw refuse(t("Decision editing stays on once the team uses decision format 2."), "CONFLICT");
+    if (!plugin.getMembers().length) throw refuse(t("Orbit knows no team members yet, so it cannot check that everyone is ready. Decision format 2 stays off."), "NOT_READY");
+    if (plugin.journal.errors().length) throw refuse(t("Fix the collaboration journal's diagnostics before switching the decision format."), "NOT_READY");
     await readDevicesState(plugin);
     const { waiting } = buildReadinessSummary(plugin);
     if (waiting.length && patch.force !== true) {
-      fail(
+      throw refuse(t(
         "Not every member runs a build that reads decision format 2 yet: {members}. Wait until they update Orbit, or pass force: true.",
         { members: waiting.map(l => `@${l}`).join(", ") },
-      );
+      ), "NOT_READY");
     }
     Object.assign(next, { decisionFormat: patch.decisionFormat, decisionFormatBy: actor, decisionFormatAt: at });
   }
@@ -183,7 +183,7 @@ async function writeTeamPatch(plugin, patch) {
   await plugin.ensureFolders(parentFolders(target));
   assertPhysicalPath(adapter.getBasePath?.(), target);
   const latest = await teamText(adapter, target);
-  if (plugin.disposed || plugin.getActor() !== actor) fail("Your Git identity changed. Review it and try again.");
+  if (plugin.disposed || plugin.getActor() !== actor) throw refuse(t("Your Git identity changed. Review it and try again."), "CONFLICT");
   if (latest !== text || place("team") !== target) throw refuse(t("The team settings changed while yours were being saved. Nothing was saved; review them and try again."), "CONFLICT");
   await adapter.write(target, `${JSON.stringify(value, null, 2)}\n`);
   const before = JSON.stringify([plugin.teamState.settings, plugin.teamState.problem]);

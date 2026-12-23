@@ -116,6 +116,17 @@ test("the raw events of own appends keep the history that was read; a longer fil
   assert.ok((await d.history()).some(entry => entry.id === "other"));
 });
 
+test("old months of this device's history go in the way the edition removes shared files", async t => {
+  const { d } = await alone(t), old = `.split-explorer-history/2026-01-${d.plugin.deviceId}.jsonl`, removed = [];
+  d.disk.outside.write(old, JSON.stringify({ v: 1, id: "old", device: d.plugin.deviceId, time: "2026-01-20T10:00:00.000Z", clock: 1, type: "snapshot", state: {} }) + "\n");
+  d.plugin.suite = { ...d.plugin.suite, removeHistory: async path => { removed.push(path); } };
+  await d.on(d.plugin.history.pruneHistory("2026-06"));
+  assert.deepEqual([removed, Boolean(d.disk.text(old))], [[old], true]);
+  d.plugin.suite = null;
+  await d.on(d.plugin.history.pruneHistory("2026-06"));
+  assert.ok(!d.disk.text(old), "without an edition the file itself goes");
+});
+
 test("concurrent history loads share one read, and the start-up tidy prunes at most once a month", async t => {
   const { d, asked } = await alone(t);
   await d.settle();

@@ -172,31 +172,31 @@ class AgentRequests {
   accessManaged(api) { return safely(() => api?.access?.enforce?.() === true || Object.keys(api?.access?.rules?.() || {}).length > 0, true); }
   async resendMentions(path, { notice = true } = {}) {
     const api = this.plugin.provider(), actor = api?.getActor();
-    if (!actor || !this.plugin.current(actor, api)) throw new Error(ERR.identity);
-    const file = fileOf(this.plugin.app, path);
-    if (!(file instanceof TFile) || file.extension !== "md" || !this.plugin.allowed(file.path, api)) throw new Error("Choose a Markdown page that Orbit may read.");
+    if (!actor || !this.plugin.current(actor, api)) throw refuse(ERR.identity, "NOT_READY");
+    const file = fileOf(this.plugin.app, path), isPage = file instanceof TFile && file.extension === "md";
+    if (!isPage || !this.plugin.allowed(file.path, api)) throw refuse("Choose a Markdown page that Orbit may read.", isPage ? "HIDDEN_PATH" : "NOT_FOUND");
     const refusal = require("../../orbit-core/collab/edit-refusal").editRefusal(safely(() => api.access?.can?.("edit", file.path) || null), { managed: this.accessManaged(api) });
-    if (refusal?.pending) throw new Error(refusal.reason === "loading" ? "Access rules are still loading. Wait a moment and try again." : ERR.identity);
+    if (refusal?.pending) throw refuse(refusal.reason === "loading" ? "Access rules are still loading. Wait a moment and try again." : ERR.identity, "NOT_READY");
     if (refusal) {
       const members = memberList(api), owners = refusal.owners.map(l => `@${members.find(m => m.id === l)?.label || l}`);
-      throw new Error(owners.length
+      throw refuse(owners.length
         ? t("{owners} in charge of this page: only they can send its mentions again.", { owners: owners.join("、") })
-        : t("You may not edit this page, so you cannot send its mentions again."));
+        : t("You may not edit this page, so you cannot send its mentions again."), "FORBIDDEN");
     }
     const raw = await this.plugin.app.vault.read(file);
     let properties = {}, body = raw;
-    try { ({ properties, body } = mdMod().splitFrontmatter(raw, parseYaml)); } catch { throw new Error("Fix this page's properties first."); }
+    try { ({ properties, body } = mdMod().splitFrontmatter(raw, parseYaml)); } catch { throw refuse("Fix this page's properties first.", "CONFLICT"); }
     if (!actMod().mayResend(actor, properties || {}, await this.plugin.maintainerLogins())) {
-      throw new Error("Only the page's owner and contributors, the team's maintainers and the members its orbit_notify_senders lists can send its mentions again.");
+      throw refuse("Only the page's owner and contributors, the team's maintainers and the members its orbit_notify_senders lists can send its mentions again.", "FORBIDDEN");
     }
     const spans = mdMod().mentionSpans(body, api.getMembers());
-    if (!spans.length) throw new Error("This page mentions nobody.");
+    if (!spans.length) throw refuse("This page mentions nobody.", "CONFLICT");
     const comments = api.comments;
-    if (typeof comments?.capture !== "function" || typeof comments.add !== "function") throw new Error(ERR.identity);
+    if (typeof comments?.capture !== "function" || typeof comments.add !== "function") throw refuse(ERR.identity, "NOT_READY");
     const names = spans.some(s => s.all) ? ["@所有人"] : [...new Set(spans.filter(s => !s.all && s.login && s.login !== actor).map(s => s.login))].map(l => `@${l}`);
-    if (!names.length) throw new Error("This page mentions nobody.");
+    if (!names.length) throw refuse("This page mentions nobody.", "CONFLICT");
     const anchor = await comments.capture({ path: file.path, expectedHash: mdMod().digest(raw), from: 0, to: 0 });
-    if (!this.plugin.current(actor, api)) throw new Error(ERR.changed);
+    if (!this.plugin.current(actor, api)) throw refuse(ERR.changed, "CONFLICT");
     const rec = await comments.add({ topicKind: "document", text: `${names.join(" ")} ${t("Please read the mentions on this page again.")}`, anchor, expectedSourceHash: anchor.documentHash });
     if (notice) new Notice(t("This page's mentions go out again as a comment on the page."));
     return { path: file.path, commentId: rec?.id || "" };
