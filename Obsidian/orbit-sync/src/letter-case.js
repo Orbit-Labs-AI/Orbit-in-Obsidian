@@ -60,13 +60,16 @@ async function commitSpelling(engine, repo) {
   return { names: made ? [...moves.values()] : [], waits };
 }
 
-function respeltSince({ added, deleted }, isFixed) {
-  const old = new Map(deleted.flatMap(placesOn).map(place => [pathKey(place), place])), fixed = new Set([...added, ...deleted].filter(isFixed).flatMap(keysOn)), found = new Map();
+async function changesSince(engine, base, side) {
+  const changes = await engine.pulledFiles(base, side), [added, deleted] = [changes.added, changes.deleted].map(paths => paths.filter(path => !engine.isOwnFile(path))), found = new Map();
+  const fixed = new Set([...changes.added, ...changes.deleted].filter(path => engine.isOwnFile(path)).flatMap(keysOn)), old = new Map(deleted.flatMap(placesOn).map(place => [pathKey(place), place]));
   for (const place of added.flatMap(placesOn)) {
     const key = pathKey(place), was = old.get(key);
     if (was && nameOf(was) !== nameOf(place) && !fixed.has(key)) found.set(key, { was, now: nameOf(place) });
   }
-  return found;
+  const there = new Set(found.size ? [...await lsTreeNames(engine.git, side, [...found.values()].map(({ was }) => was))].flatMap(placesOn) : []);
+  for (const [key, { was }] of found) if (there.has(was)) found.delete(key);
+  return { side, changes, added, was: new Map([...found].map(([key, { was }]) => [key, nameOf(was)])), names: new Map([...found].map(([key, { now }]) => [key, now])) };
 }
 
 async function withNames(engine, tree, names) {
@@ -75,17 +78,23 @@ async function withNames(engine, tree, names) {
   return moves.size ? treeWith(engine, tree, moves) : null;
 }
 
-async function atFork(engine, base, side) {
-  const changes = await engine.pulledFiles(base, side), found = respeltSince(changes, p => engine.isOwnFile(p)), asItIs = { side, changes, paths: changes.paths, names: new Map() };
-  if (!found.size) return asItIs;
-  const there = new Set([...await lsTreeNames(engine.git, side, [...found.values()].map(({ was }) => was))].flatMap(placesOn));
-  for (const [key, { was }] of found) if (there.has(was)) found.delete(key);
-  const made = await withNames(engine, side, new Map([...found].map(([key, { was }]) => [key, nameOf(was)])));
-  if (!made) return asItIs;
-  const [email, name] = (await engine._authorLine(side)).split("\0");
-  const commit = await engine.git.trimmed(["commit-tree", made.tree, "-p", side, "-m", "Names at the fork"], { env: { GIT_AUTHOR_NAME: name || email, GIT_AUTHOR_EMAIL: email } });
+async function sideWith(engine, base, side, names) {
+  const { changes } = side, made = names.size ? await withNames(engine, side.side, names) : null;
+  if (!made) return { ...side, paths: changes.paths };
+  const [email, name] = (await engine._authorLine(side.side)).split("\0");
+  const commit = await engine.git.trimmed(["commit-tree", made.tree, "-p", side.side, "-m", "Names at the fork"], { env: { GIT_AUTHOR_NAME: name || email, GIT_AUTHOR_EMAIL: email } });
   const then = await engine.pulledFiles(base, commit);
-  return { side: commit, changes: then, paths: [...changes.paths, ...then.paths], names: new Map([...found].map(([key, { now }]) => [key, now])) };
+  return { ...side, side: commit, changes: then, paths: [...changes.paths, ...then.paths] };
+}
+
+function newOnBoth(ours, theirs) {
+  const names = new Map(theirs.added.flatMap(path => placesOn(respelt(path, theirs.was))).map(place => [pathKey(place), nameOf(place)]));
+  return new Map(ours.added.flatMap(path => placesOn(respelt(path, ours.was))).filter(place => names.has(pathKey(place)) && names.get(pathKey(place)) !== nameOf(place)).map(place => [pathKey(place), names.get(pathKey(place))]));
+}
+
+async function atFork(engine, base, ours, theirs) {
+  const [mine, other] = await Promise.all([ours, theirs].map(side => changesSince(engine, base, side)));
+  return Promise.all([sideWith(engine, base, mine, new Map([...mine.was, ...newOnBoth(mine, other)])), sideWith(engine, base, other, other.was)]);
 }
 
 function newNames(ours, theirs, moves) {

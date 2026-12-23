@@ -1809,7 +1809,7 @@ class SyncEngine {
     const theirs = this.lastTips.remote || await this.git.trimmed(["rev-parse", repo.tracking]);
     const mergeBase = await this.git.trimmed(["merge-base", before, theirs], { ok: [0, 1] });
     if (!mergeBase) throw new SyncStop("blocked", "Sync found no shared history with the team repository; your notes are safe here, so clone the repository into a new folder and copy your changes there.", `${repo.remote}/${repo.remoteBranch}`);
-    const { atFork, newNames, respelt, withNames } = require("./letter-case"), [mine, other] = await Promise.all([before, theirs].map(side => atFork(this, mergeBase, side)));
+    const { atFork, newNames, respelt, withNames } = require("./letter-case"), [mine, other] = await atFork(this, mergeBase, before, theirs);
     const res = await this.git.run(["-c", "merge.renames=false", "merge-tree", "--write-tree", "-z", "--messages", mine.side, other.side], { ok: [0, 1] });
     const { tree, stages, joined } = parseMergeTree(res.stdout.toString("utf8")), moves = await movesToMerge(this.git, { base: mergeBase, ours: mine, theirs: other, told: this.renames }), names = newNames(mine, other, moves);
     return this.withPrivateIndex(tree, async env => {

@@ -91,6 +91,21 @@ for (const [what, steps, act, expected] of [
   }
 }
 
+for (const [what, act, first, last, expected] of [
+  ["move one page to the same place", async ({ alice, bob, rename, his }) => { await rename(["Notes/Weekly.md", "Notes/Old Ones/WEEKLY.md"]); alice.edit("Notes/Old Ones/WEEKLY.md", byAlice); await his("Notes/Weekly.md", "Notes/Old Ones/weekly.md"); bob.edit("Notes/Old Ones/weekly.md", byBob); }, "Notes/Old Ones/weekly.md", "Notes/Old Ones/WEEKLY.md", byBob(byAlice(WEEK))],
+  ["begin a page of one name", async ({ alice, bob }) => { alice.write("Notes/Ideas.md", "An idea.\n"); bob.write("Notes/ideas.md", "An idea.\n"); }, "Notes/ideas.md", "Notes/Ideas.md", "An idea.\n"],
+  ["begin a folder of one name", async ({ alice, bob }) => { alice.write("Ideas/Mine.md", "Mine.\n"); alice.write("Ideas/Idea.md", "An idea.\n"); bob.write("ideas/Idea.md", "An idea.\n"); }, "ideas/Idea.md", "Ideas/Idea.md", "An idea.\n"],
+]) {
+  for (const order of [["alice", "bob"], ["bob", "alice"]]) {
+    test(`two members who ${what} at the same moment, spelled with other letter cases, stop no device: it is one, named as it reached the team first (${order.join(", then ")})`, async t => {
+      const at = await teamOf(t), { lab, pages, meet } = at, [place, other] = order[0] === "bob" ? [first, last] : [last, first];
+      await act({ ...at, his: await at.bobs() });
+      await meet(...order);
+      assert.deepEqual([lab.remoteText(place), lab.remoteText(other), Object.keys(pages()).filter(path => path.includes("/conflicts/"))], [expected, null, []]);
+    });
+  }
+}
+
 test("when two members give one folder two new spellings, the one that reached the team first stays, for the pages and for what is new in it", async t => {
   const { alice, bob, rename, bobs, pages, meet } = await teamOf(t), his = await bobs();
   await rename(["Notes", "notes"]);
