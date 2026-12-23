@@ -239,7 +239,7 @@ The rule is one sentence: the PDF looks like the note on screen.
 - **The same renderer, the same styles.** Obsidian's own renderer draws the note into a hidden window, inside the same elements as Reading view. The app's stylesheets are copied from their text. Rules for `screen` are kept, rules for `print` dropped, unless the person asks for the print rules of the theme.
 - **Paper is CSS.** Page size, margins, header and footer are an `@page` rule. Tables, formulas and long lines of code are made to fit.
 - **Text in every script.** On macOS, the app draws Chinese, Japanese and Korean text with a hidden system font that a PDF cannot hold. The print window names public fonts after every font list (`src/print-document.js`).
-- **After printing**, the file's bookmarks and character tables are corrected in an addition at its end (`src/print-document.js`, `src/cjk-text.js`), so that a search finds the characters that were written and not a radical that looks the same.
+- **After printing**, the file's bookmarks and character tables are corrected in an addition at its end (`src/print-document.js`, `src/cjk-text.js`), so that a search finds the characters that were written and not a radical that looks the same. The name of the font decides where fonts draw a radical in different ways.
 - **The preview is the file.** Export waits for the preview of the options as they stand. The file is that preview, or its page range printed again. A page range belongs to one export and is not remembered.
 - **One PDF for each note** exports whole notes and never replaces a file.
 - **Obsidian's own export is replaced, not removed.** Orbit PDF replaces one method of the note view while it is on and puts it back when it is turned off.

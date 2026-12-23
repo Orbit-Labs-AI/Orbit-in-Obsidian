@@ -518,7 +518,7 @@ The six offline plugins send nothing. Orbit in Obsidian Personal starts one othe
 - As long as one of your devices still runs 0.0.11, it can lose one of two changes made to the same task at the same time.
 - File recovery keeps its snapshots under the name that a note had, so they do not follow a rename.
 - The versions of Obsidian Sync, the snapshots of File recovery and the PDF export use parts of Obsidian that are not public. A new version of Obsidian can change them. Orbit PDF handles 1.15.0 to 1.16.2. Headers, footers and the color of the page need an Obsidian installer with Electron 33 or newer.
-- On macOS, the PingFang fonts stand in a PDF as outlines. Choose another font, such as Songti SC, if you need a regular one. With Songti SC, 口 is copied as 又, because the font gives both one shape.
+- On macOS, the PingFang fonts stand in a PDF as outlines. Choose another font, such as Songti SC, if you need a regular one.
 - The plugins are made for the desktop app. On a phone, Obsidian syncs the files but Orbit is not tested there.
 
 ## Development
