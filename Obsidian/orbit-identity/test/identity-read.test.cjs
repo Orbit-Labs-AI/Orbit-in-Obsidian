@@ -215,7 +215,7 @@ test("a login that depends on the branch is read again after a switch of branche
   const { execFileSync } = require("node:child_process");
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "orbit-git-branch-")));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const { identityStamp } = loadLocal(path.resolve(__dirname, "../../orbit-core/node/git-config-stamp.js"), {});
+  const { identityStamp } = createSandbox({}).source("orbit-core/node/git-config-stamp.js");
   const vault = path.join(root, "vault"), env = { PATH: process.env.PATH, HOME: root, GIT_CONFIG_NOSYSTEM: "1" };
   const git = (...args) => execFileSync("git", ["-C", vault, ...args], { env, encoding: "utf8" }).trim();
   fs.mkdirSync(vault);

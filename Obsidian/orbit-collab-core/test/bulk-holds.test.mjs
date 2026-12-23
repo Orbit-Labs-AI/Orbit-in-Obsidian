@@ -33,7 +33,7 @@ test("normalizing all documents holds sync, reads the notes only then, and chang
     const work = extension.normalizeAll({ dryRun: false });
     if (refuses) await assert.rejects(work, /could not stop first/); else await work;
     assert.deepEqual(log, refuses ? [] : ["hold normalizing document properties", "list", "release"]);
-    assert.equal(extension.normalizing, false);
+    assert.equal(extension.busy(), false);
   }
 });
 

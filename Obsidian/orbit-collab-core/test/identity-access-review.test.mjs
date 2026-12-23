@@ -677,6 +677,7 @@ test("V3-06: request-router and Identity dialogs enforce AccessHost", async () =
   const fakePlugin = {
     app: makeMemoryApp({ "Notes/doc.md": "---\n---\n" }),
     assertActive() {},
+    validateNotePath() {},
     access: {
       async ready() {},
       assert(action, targetPath) {
@@ -1065,14 +1066,12 @@ test("Clean up deletes only the index snapshots index/<login>.json of other logi
   assert.equal(app.files.has(`${index}/alice.json`), true);
 });
 
-test("V3-29, V2-COMP-03, PERF-14: identity-extension defers on sectionOf=null, protects Agent folders, warms git cache non-blocking, preserves initial-FM undo", async (t) => {
+test("V3-29, V2-COMP-03, PERF-14: identity-extension defers on sectionOf=null, protects Agent folders, preserves initial-FM undo", async (t) => {
   const prevObserver = globalThis.MutationObserver;
   globalThis.MutationObserver = class { observe() {} disconnect() {} };
   t.after(() => { globalThis.MutationObserver = prevObserver; });
-  let lsFilesCalls = 0;
   const fakeChildProcess = {
     execFile(cmd, args, opts, cb) {
-      lsFilesCalls++;
       setTimeout(() => cb(null, Buffer.from("Notes/tracked.md\0", "utf8")), 10);
     },
   };
@@ -1090,11 +1089,7 @@ test("V3-29, V2-COMP-03, PERF-14: identity-extension defers on sectionOf=null, p
     "node:child_process": fakeChildProcess,
   };
 
-  const { IdentityExtension, untracked } = loadLocal(path.join(collabDir, "identity-extension.js"), obsidian, { overrides });
-
-  const warm = await untracked("/tmp/synthetic-git-repo", "Notes/new.md", { warmOnly: true });
-  assert.equal(warm, null);
-  assert.equal(lsFilesCalls, 1);
+  const { IdentityExtension } = loadLocal(path.join(collabDir, "identity-extension.js"), obsidian, { overrides });
 
   const app = makeMemoryApp({
     "CustomAgent/pending.md": "# Title\n\nBody\n",
@@ -1138,9 +1133,9 @@ test("V3-29, V2-COMP-03, PERF-14: identity-extension defers on sectionOf=null, p
   assert.equal(typeof listener, "function");
 
   const noteFile = app.vault.getAbstractFileByPath("CustomAgent/pending.md");
-  ext.episodes.set(noteFile.path, { before: "", timer: null, ended: false });
+  ext.attribution.episodes.set(noteFile.path, { before: "", timer: null, ended: false });
   let externalCalls = 0;
-  ext.externalChange = () => { externalCalls++; };
+  ext.attribution.externalChange = () => { externalCalls++; };
   const initialFmText = "---\nadded: 2026-11-14\nupdated: 2026-11-14\n---\n";
   const bodyOnlyDoc = { lines: 1, line: () => ({ text: "Body", to: 4 }), toString: () => "Body\n" };
   listener({
@@ -1172,15 +1167,15 @@ test("V3-29, V2-COMP-03, PERF-14: identity-extension defers on sectionOf=null, p
   assert.equal(externalCalls, 0);
 
   let scheduledRetry = false;
-  ext.schedule = () => { scheduledRetry = true; };
-  ext.localCreates.set(noteFile.path, { actor: "alice", file: noteFile });
-  await ext.attribute(noteFile);
+  ext.attribution.schedule = () => { scheduledRetry = true; };
+  ext.attribution.localCreates.set(noteFile.path, { actor: "alice", file: noteFile });
+  await ext.attribution.attribute(noteFile);
   assert.equal(scheduledRetry, true);
   assert.equal(app.files.get(noteFile.path), "# Title\n\nBody\n");
 
   app.plugins.plugins["orbit-split-explorer"]._loaded = true;
   currentSection = "agent";
-  await ext.attribute(noteFile);
+  await ext.attribution.attribute(noteFile);
   const fmAfter = props.parse(app.files.get(noteFile.path)).frontmatter;
   assert.equal(Object.hasOwn(fmAfter, "Author"), false);
   assert.equal(Object.hasOwn(fmAfter, "orbit_owner"), false);
@@ -1317,13 +1312,12 @@ test("V3-15 (#73): ReviewService closes & reopens review decisions across non-ad
   await journal.dispose();
 });
 
-test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded OrbitLiveEditor views; liveMentionExtension remaps without full doc.toString()", async (t) => {
+test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded OrbitLiveEditor views; the mentions of an editor remap without full doc.toString()", async (t) => {
   const obsidian = makeObsidian({
     editorLivePreviewField: { id: "live-preview" },
     editorInfoField: { id: "editor-info" },
   });
   const facetToken = { id: "orbit-live-editor-facet" };
-  let capturedMentionClass = null;
   let capturedAccessClass = null;
   let decorationMapCalls = 0;
 
@@ -1356,8 +1350,7 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
     EditorView: class {},
     ViewPlugin: {
       fromClass(cls) {
-        if (cls.prototype && Object.hasOwn(cls.prototype, "scheduleRescan")) capturedMentionClass = cls;
-        else capturedAccessClass = cls;
+        capturedAccessClass = cls;
         return { cls };
       },
     },
@@ -1406,7 +1399,7 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
     "../orbit-core/ui/live-editor": liveEditorMod,
     "../../orbit-core/ui/live-editor": liveEditorMod,
   };
-  const { liveMentionExtension } = loadLocal(path.join(collabDir, "identity-extension.js"), obsidian, {
+  const { PeopleDrawing } = loadLocal(path.join(collabDir, "people-drawing.js"), obsidian, {
     overrides: extOverrides,
   });
   const { AccessHost } = loadLocal(path.join(identitySrcDir, "access.js"), obsidian, {
@@ -1450,21 +1443,16 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
   const doc1 = makeDoc(lines);
   const visibleRanges = [{ from: doc1.line(3).from, to: doc1.line(5).to }];
 
-  const extPlugin = {
-    disposed: false,
-    mentionViews: new Set(),
+  const drawing = new PeopleDrawing({
+    disposed: () => false,
     allowed: () => true,
-    plugin: {
-      getMembers: () => [
-        { id: "alice", label: "Alice", aliases: [] },
-        { id: "bob", label: "Bob", aliases: [] },
-      ],
-    },
-  };
+    members: () => [
+      { id: "alice", label: "Alice", aliases: [] },
+      { id: "bob", label: "Bob", aliases: [] },
+    ],
+  });
   const liveField = obsidian.editorLivePreviewField;
   const infoField = obsidian.editorInfoField;
-  liveMentionExtension(extPlugin);
-  assert.ok(capturedMentionClass);
 
   const embeddedMentionView = {
     state: {
@@ -1476,8 +1464,8 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
     },
     visibleRanges,
   };
-  const embeddedMentionInstance = new capturedMentionClass(embeddedMentionView);
-  assert.equal(extPlugin.mentionViews.size, 0);
+  const embeddedMentionInstance = drawing.mentionsIn(embeddedMentionView);
+  assert.equal(drawing.mentionViews.size, 0);
   assert.equal(embeddedMentionInstance.decorations.empty, true);
   embeddedMentionInstance.destroy();
 
@@ -1531,9 +1519,9 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
     visibleRanges,
     dispatch(tr) { dispatchedEffects.push(tr); },
   };
-  const normalMentionInstance = new capturedMentionClass(normalMentionView);
+  const normalMentionInstance = drawing.mentionsIn(normalMentionView);
   t.after(() => normalMentionInstance.destroy());
-  assert.equal(extPlugin.mentionViews.size, 1);
+  assert.equal(drawing.mentionViews.size, 1);
   const initialMarks = normalMentionInstance.decorations.marks;
   assert.equal(initialMarks.some(m => (m.widget?.login || m.attributes?.["data-orbit-login"]) === "bob"), false);
   assert.equal(initialMarks.filter(m => (m.widget?.login || m.attributes?.["data-orbit-login"]) === "alice").length, 1);
@@ -1698,8 +1686,7 @@ test("PERF-14 regression: withCreationProperties injects frontmatter synchronous
     "node:child_process": fakeChildProcess,
   };
 
-  const { IdentityExtension, untracked } = loadLocal(path.join(collabDir, "identity-extension.js"), obsidian, { overrides });
-  assert.equal(await untracked(basePath, "Notes/fresh-card.md", { warmOnly: true }), null);
+  const { IdentityExtension } = loadLocal(path.join(collabDir, "identity-extension.js"), obsidian, { overrides });
 
   const app = makeMemoryApp({}, { basePath });
   app.dirs.add("Notes");
@@ -1747,7 +1734,7 @@ test("PERF-14 regression: withCreationProperties injects frontmatter synchronous
   assert.equal(fmNew.Owner, "alice");
   assert.ok(fmNew.added);
 
-  const untouched = await ext.withCreationProperties("Notes/tracked.md", "正文\n", { actor: "alice" });
+  const untouched = await ext.attribution.withCreationProperties("Notes/tracked.md", "正文\n", { actor: "alice" });
   assert.equal(untouched, "正文\n");
 });
 

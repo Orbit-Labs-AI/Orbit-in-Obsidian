@@ -8,7 +8,7 @@ English | [简体中文](people-and-pages.zh-CN.md)
 
 How Orbit knows who its member is, what a member's card and folders are, which properties a page has and who writes them, and what the team records about a page outside its text, such as its permission. Orbit Identity does this work and answers the other plugins. Who may do what stands on the page `rights`. The [guide for members](../../../human/en-US/orbit-collab/pages.md) explains what they see.
 
-Source: `plugin.js`, `dialogs.js`, `team-admin.js` and `guide.js` in `Obsidian/orbit-identity/src`; `identity-extension.js` and `member-folders.js` in `Obsidian/orbit-collab-core`; `people.js`, `properties.js`, `document-metadata.js`, `document-facts.js`, `document-store.js`, `document-records.js` and `document-owners.js` in `Obsidian/orbit-core/collab`; `Obsidian/orbit-core/node/git-config-stamp.js`
+Source: `plugin.js`, `dialogs.js`, `team-admin.js` and `guide.js` in `Obsidian/orbit-identity/src`; `identity-extension.js`, `page-people.js`, `note-attribution.js`, `people-drawing.js` and `member-folders.js` in `Obsidian/orbit-collab-core`; `people.js`, `properties.js`, `document-metadata.js`, `document-facts.js`, `document-store.js`, `document-records.js` and `document-owners.js` in `Obsidian/orbit-core/collab`; `Obsidian/orbit-core/node/git-config-stamp.js`
 
 ## Records
 
@@ -92,7 +92,7 @@ The page on the [store](store.md) gives the path of each place.
 
 ### How properties are written
 
-1. `plan` works out the new properties. It changes only what stands between the two `---` lines; the text below stays byte for byte.
+1. `plan` works out the new properties. It changes only what stands between the two `---` lines; the text below stays byte for byte. Blanks and tabs behind the closing `---` do not matter, as in Obsidian from 1.16.2 on, and are left out when Orbit writes the properties (`closesFrontmatter` in `orbit-core/markdown/frontmatter.js`).
 2. The properties that Orbit knows come first, in the order of `ORDER`. All others follow with their lines as they were, last those that Orbit cannot read.
 3. In those that Orbit knows a date becomes `YYYY-MM-DD`, a list has one entry in each line, and a login is in lower case without `@`. One that is empty goes unless the page must have it.
 4. A value that cannot be read with certainty, such as `11/10/2026` or a name that is no login, stays as it was written.
@@ -188,7 +188,7 @@ A line counts only in a file with the login of its `actor`. Nothing that somebod
 
 1. An earlier owner can only narrow. Every way in which the page may have come to its present owner is worked out by itself, and the strictest result counts. So nobody opens a page by claiming that it was once theirs.
 2. A restriction therefore stays when the page changes hands. An editor whom an earlier owner took out stays out, and one whom only the earlier owner let in waits until the new owner names them. A hand-over by an admin changes nobody's right.
-3. The next change of `permission` or `editors` records both as the page showed them, and that settles it.
+3. The next change of `permission` or `editors` records both as the page showed them, and that settles it. An admin who limits somebody else's page to its participants always records the editors shown, so these stay when the page changes hands.
 4. An owner who was entered by hand starts anew: what the earlier one had set no longer counts.
 5. With more than 200 possible ways the page counts as `owner` until its owner or an admin chooses again.
 6. A line stands behind the one that it names in `after`, whatever the clocks say. Only between other lines the time decides.
@@ -201,6 +201,8 @@ A line counts only in a file with the login of its `actor`. Nothing that somebod
 3. `gone` tells the two apart without a clock. Where it is missing, the times decide.
 4. As long as the renamed page has not arrived on a device, the page at the old place keeps the record there. So a restriction is never open in between.
 5. A deletion through Orbit writes `delete`, and the next page of that name begins without the record. When the page itself comes back, `restore` brings back the record with its `documentId`.
+   - A deletion counts for nothing when somebody else renamed the page at the same time and it lives on under the new name, whether it was renamed in Obsidian or by Git.
+   - A page that was deleted and written anew before the next commit is one page to Git. When it is renamed outside Obsidian later, it has the record again.
 6. The lines cannot tell a page that was made anew after a deletion from one whose `Owner` was changed by hand. If an admin had restricted it, the restriction stays until the owner or an admin changes it.
 
 When Orbit Sync commits, it asks the same rules about the committed lines (`foldDocuments`; the page `team-files`).

@@ -70,9 +70,9 @@ test("a member keeps proof of layout support even when their only build is older
 });
 
 test("a device whose account activity cannot be read still holds the clean-up back", async t => {
-  const h = devices(t, 2, [[old, supported, 40]]);
-  h.disk.set(h.place("index") + "/bob.json", "{}");
-  h.disk.set(h.place("accounts") + "/bob/notify--" + old + ".json", "<<<<<<< HEAD");
+  const h = await devices(t, 2, [[old, supported, 40]]);
+  h.disk.outside.write(h.place("index") + "/bob.json", "{}");
+  h.disk.outside.write(h.place("accounts") + "/bob/notify--" + old + ".json", "<<<<<<< HEAD");
   await h.scan();
   const items = (await h.request("maintenance.clean", { dryRun: true, shared: true })).items;
   assert.equal(items.find(i => i.what === "dead-index").action, "wait");

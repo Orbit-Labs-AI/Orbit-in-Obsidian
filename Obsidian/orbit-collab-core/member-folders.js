@@ -361,7 +361,8 @@ class MemberFolders {
       await this.save(a, st);
     }
     for (const k of KINDS) {
-      if (st.map.folders[k].pending) { await this.recover(a, st, k); await this.locate(a, st, k); }
+      if (st.map.folders[k].pending) await this.recover(a, st, k);
+      await this.locate(a, st, k);
       const e = st.map.folders[k], tgt = tgtOf(k);
       if (e.path !== tgt) { e.pending = { from: e.path, to: tgt }; await this.save(a, st); await this.recover(a, st, k, pre.get(k)); }
       else await this.owned(a, tgt, st.map, k);
