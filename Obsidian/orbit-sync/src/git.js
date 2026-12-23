@@ -283,7 +283,17 @@ function parseStatus(raw) {
     if ("RC".includes(e.x) || "RC".includes(e.y)) e.from = fields[++i];
     entries.push(e);
   }
-  return entries;
+  return oncePerPath(entries);
+}
+
+function oncePerPath(entries) {
+  const gone = new Set(entries.flatMap(e => (e.x === "R" ? [e.from] : e.x === "D" ? [e.path] : [])));
+  const back = new Set(entries.filter(e => e.x === "?" && gone.has(e.path)).map(e => e.path));
+  if (!back.size) return entries;
+  return entries.filter(e => e.x !== "D" || !back.has(e.path)).map(e => {
+    if (back.has(e.path)) return { ...e, x: "M", y: "M" };
+    return back.has(e.from) ? { x: "A", y: e.y, path: e.path } : e;
+  });
 }
 
 function nameStatus(fields) {
