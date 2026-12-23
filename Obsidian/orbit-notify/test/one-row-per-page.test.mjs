@@ -91,6 +91,33 @@ describe("one unread row for each page and author, with all that was written sin
     assert.deepEqual(rows(bob), [["Weekly.md", 3, 0, false]]);
   });
 
+  it("two pages that swap their names keep a row each, with their own lines only", async t => {
+    const other = count => mine("# Reading notes", "The first chapter is about history.", "The second chapter is about trade.", ...LINES.slice(0, count).map(line => `${line} Really.`));
+    const { bob, rows, takes } = await devices(t, { [AGENDA]: upTo(0), [PLAN]: other(0) });
+    await takes("alice", { [AGENDA]: upTo(1) }, { session: SESSION });
+    await takes("alice", { [PLAN]: other(1) }, { session: OTHER_SESSION });
+    for (const changes of [{ [AGENDA]: null, [DRAFT]: upTo(1) }, { [PLAN]: null, [AGENDA]: other(1) }, { [DRAFT]: null, [PLAN]: upTo(1) }]) await takes("carol", changes);
+    await takes("alice", { [PLAN]: upTo(3) }, { session: THIRD_SESSION });
+    await takes("alice", { [AGENDA]: other(4) }, { session: "d4e5f6a1b2c3" });
+    assert.deepEqual([rows(bob), bob.banners.length], [[[AGENDA, 4, 0, false], [PLAN, 3, 0, false]], 2]);
+  });
+
+  it("a rename that a colleague made offline, and that is merged while the author goes on, keeps the row", async t => {
+    const { team, bob, pull, rows, takes } = await devices(t, { [DRAFT]: upTo(0) }), { lab } = team;
+    const folder = lab.clone("carol", "carol-offline"), git = (...args) => lab.git(folder, ...args);
+    await takes("alice", { [DRAFT]: upTo(1) }, { session: SESSION });
+    git("mv", DRAFT, PLAN);
+    git("commit", "-q", "-m", "docs: carol renames");
+    await takes("alice", { [DRAFT]: upTo(2) }, { session: SESSION });
+    git("pull", "-q", "--no-rebase", "--no-edit", "origin", lab.branch);
+    git("push", "-q", "origin", lab.branch);
+    await pull(bob);
+    for (const [count, session] of [[3, SESSION], [4, OTHER_SESSION]]) {
+      await takes("alice", { [PLAN]: upTo(count) }, { session });
+      assert.deepEqual([rows(bob), bob.banners.length], [[[PLAN, count, 0, false]], 1]);
+    }
+  });
+
   it("a page of three words that is renamed and changed is one page for the inbox, before and after the row is there", async t => {
     const short = ["Ask Ben today."];
     for (const before of [0, 1]) {
