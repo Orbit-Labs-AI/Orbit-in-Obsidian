@@ -195,7 +195,7 @@ added: 2026-12-23
 | `api.references.recordState(kind, id)` | 操作对一个条目的决定：`kept`、`archived` 或 `deleted` |
 | `api.moves.resolve(path, { sure })` | 页面现在在哪里：那里有文件时就是原路径，否则是新路径；页面已经不在，或者暂时还不知道时，是 `null`。要保存这个答案，先等待 `current()`，并传入 `sure` |
 | `api.moves.trail(path, { since, gone, here })` | 供不能指到别的页面的记录使用：当时在这个路径上的页面，现在可能在哪些位置。带 `here: true` 时只列它确实所在的位置，页面已删除就一个也不列 |
-| `api.documentLifecycle` | `status(path)`、`history(path)`、`deletionsAt(path, since)`、`deletedPaths()` |
+| `api.documentLifecycle` | `status(path)`、`history(path)`、`deletionsAt(path, since)`、`deletedPaths()`。`status(path, { since, event })` 说明一条记录所指的那一页后来怎样了；那一页已经删除、最后的名称又被另一页使用时，`path` 为空 |
 | `orbit-moves:changed`、`orbit-identity:lifecycle`、`orbit-references:changed`、`orbit-lifecycle:health` | 页面移动了；状态变了；操作或文件有增减；一次检查结束了 |
 
 `document.archive`、`document.delete`、`document.restore` 和 `lifecycle.…` 这些请求，见[桥接参考](../agent-bridge-reference.md)（英文）。除 `lifecycle.retry` 外，会写入的请求只有在 `dryRun` 为 `false` 时才真正执行，否则只说明会做什么。

@@ -134,7 +134,7 @@ export function reviewTeam(t, { files = { [PAGE]: pageText(["bob"]) }, members =
     };
     if (access) plugin.access = new (load("orbit-identity/src/access.js").AccessHost)(plugin);
     const journal = new (load("orbit-core/collab/journal.js").Journal)({
-      adapter: vault.adapter, actor: () => actor, isAdmin, checkIgnore: async () => false, logger: { warn() {}, span: () => ({ end() {} }) },
+      adapter: vault.adapter, actor: () => actor, isAdmin, externalDocument: () => ({ values: { permission: "team", owner: "" }, conflicts: {} }), checkIgnore: async () => false, logger: { warn() {}, span: () => ({ end() {} }) },
       onChange: () => app.workspace.trigger("orbit-collab:changed"),
     });
     const moves = new (load("orbit-collab-core/path-moves.js").PathMoves)({ app, actor: () => actor, index: null, git: NOTHING_COMMITTED });
