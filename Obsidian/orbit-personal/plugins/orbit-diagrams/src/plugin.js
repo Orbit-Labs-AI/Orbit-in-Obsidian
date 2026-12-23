@@ -1,6 +1,6 @@
 "use strict";
 const obsidian = require("obsidian");
-const { MarkdownRenderChild, Plugin, Modal, Notice, PluginSettingTab, Setting, setIcon } = obsidian;
+const { MarkdownRenderChild, Plugin, Modal, Notice, PluginSettingTab, Setting, debounce, setIcon } = obsidian;
 const { configureI18n, t } = require("../../../../orbit-core/runtime/i18n");
 const { SETTINGS_NOT_SAVED, readPluginData, savePluginData } = require("../../../../orbit-core/runtime/plugin-data");
 const { fencedBlocks } = require("../../../../orbit-core/markdown/fences");
@@ -358,6 +358,7 @@ class OrbitDiagramsPlugin extends Plugin {
     super(...args);
     this.fullViews = new Set();
     this.watching = new Set();
+    this.folderMaps = new Set();
   }
   async onload() {
     this.unloaded = false;
@@ -376,7 +377,16 @@ class OrbitDiagramsPlugin extends Plugin {
     globalThis[LIVE] = this;
     this.applyTheme();
     this.registerMarkdownCodeBlockProcessor("heatmap", (s, el) => this.renderHeatmapBlock(s, el));
-    this.registerMarkdownCodeBlockProcessor("orbit-folders", (s, el) => renderFolderMap(el, this.app, s, this.lang()));
+    this.registerMarkdownCodeBlockProcessor("orbit-folders", (s, el, ctx) => this.mountFolderMap(s, el, ctx));
+    const redrawFolders = debounce(() => {
+      for (const draw of this.folderMaps) draw();
+    }, 400, true);
+    this.register(() => redrawFolders.cancel());
+    this.registerEvent(this.app.workspace.on("orbit-split-view:changed", redrawFolders));
+    this.app.workspace.onLayoutReady?.(() => {
+      if (this.unloaded) return;
+      for (const event of ["create", "delete", "rename"]) this.registerEvent(this.app.vault.on(event, redrawFolders));
+    });
     this.registerMarkdownPostProcessor?.((el, ctx) => this.attachToolsIn(el, ctx));
     this.registerEvent(this.app.workspace.on("css-change", () => {
       if (!this.unloaded) this.refreshTheme();
@@ -664,6 +674,15 @@ class OrbitDiagramsPlugin extends Plugin {
     observer.observe(el, { childList: true, subtree: true });
     const child = new MarkdownRenderChild(el);
     child.onunload = stop;
+    ctx.addChild(child);
+  }
+  mountFolderMap(source, el, ctx) {
+    const draw = () => renderFolderMap(el, this.app, source, this.lang());
+    draw();
+    if (typeof ctx?.addChild !== "function") return;
+    this.folderMaps.add(draw);
+    const child = new MarkdownRenderChild(el);
+    child.onunload = () => this.folderMaps.delete(draw);
     ctx.addChild(child);
   }
   renderHeatmapBlock(source, el) {

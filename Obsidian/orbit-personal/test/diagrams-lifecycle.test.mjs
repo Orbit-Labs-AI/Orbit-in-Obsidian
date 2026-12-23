@@ -190,6 +190,29 @@ describe("drawing", () => {
   });
 });
 
+describe("a folder map in an open note", () => {
+  it("follows new, renamed and deleted folders and notes, until the note is closed", async t => {
+    const kit = await startDiagrams(t, { files: { "Notes/a.md": "", "Projects/p.md": "" } }), el = kit.dom.document.body.createDiv(), children = [];
+    kit.codeBlockProcessors.get("orbit-folders")("", el, { addChild: child => { children.push(child); child.load(); } });
+    const rows = () => [...el.querySelectorAll(".orbit-folder-map__item")].map(row => row.textContent);
+    assert.deepEqual(rows(), ["Notes1", "Projects1"]);
+    await kit.vault.createFolder("Reading");
+    await kit.vault.create("Reading/b.md", "");
+    await kit.vault.rename(kit.vault.getFolderByPath("Projects"), "Work");
+    await kit.clock.advance(1000);
+    assert.deepEqual(rows(), ["Notes1", "Reading1", "Work1"]);
+    kit.app.plugins.plugins["orbit-split-explorer"] = { api: { paneFolders: () => ({ upper: ["Work"], middle: ["Notes"], agent: [] }) } };
+    kit.app.workspace.trigger("orbit-split-view:changed");
+    await kit.clock.advance(1000);
+    assert.deepEqual(rows(), ["Work1", "Notes1"]);
+    children[0].unload();
+    await kit.vault.createFolder("Later");
+    delete kit.app.plugins.plugins["orbit-split-explorer"];
+    await kit.clock.advance(1000);
+    assert.deepEqual(rows(), ["Work1", "Notes1"]);
+  });
+});
+
 describe("checking the diagrams of a note", () => {
   it("reads code blocks as Obsidian does, in quotes and lists too, and no example inside another block", async t => {
     const note = ["---", "x: 1", "---", "> [!note]", "> ~~~heatmap", "> columns [A]", "> row R [1]", "> ~~~", "- item", "  ```mermaid", "  graph TD; A-->B", "  ```", "````md", "```heatmap", "broken", "```", "````", "", "    ```heatmap", "    broken", "    ```"].join("\n");
