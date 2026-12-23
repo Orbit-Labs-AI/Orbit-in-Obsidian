@@ -1,8 +1,9 @@
 "use strict";
 const obs = require("obsidian");
 const { MarkdownRenderer, MarkdownView, Component, Platform } = obs;
-const fs = require("fs");
+const fs = require("fs"), zlib = require("zlib");
 const { t } = require("../../../../orbit-core/runtime/i18n");
+const { plainIdeographs } = require("./cjk-text");
 
 const PAPER = {
   A3: [297, 420], A4: [210, 297], A5: [148, 210], B5: [176, 250], Letter: [215.9, 279.4], Legal: [215.9, 355.6], Tabloid: [279.4, 431.8] };
@@ -255,8 +256,7 @@ function fileStamp(fp) {
   try { const s = fs.statSync(fp, { bigint: true }); return s.size > 0n ? [s.ino, s.size, s.mtimeNs, s.ctimeNs].join(":") : ""; } catch { return ""; }
 }
 
-async function repairOutline(fp, hs) {
-  if (!hs.length) return false;
+async function repairPdf(fp, hs) {
   const data = await fs.promises.readFile(fp), txt = data.toString("latin1");
   const xAt = +(/startxref\s+(\d+)\s+%%EOF\s*$/.exec(txt.slice(-2048))?.[1] ?? -1);
   if (xAt < 0 || !txt.startsWith("xref", xAt)) return false;
@@ -274,15 +274,23 @@ async function repairOutline(fp, hs) {
     return e < 0 ? null : txt.slice(a, e);
     };
   const ref = (s, k) => { const m = new RegExp(`/${k} (\\d+) 0 R`).exec(s || ""); return m ? +m[1] : null; };
-  const outs = obj(ref(obj(+rt), "Outlines")); if (!outs) return false;
-  const items = [], walk = (n, d) => {
+  const chg = [];
+  for (const n of new Set([...txt.matchAll(/\/ToUnicode (\d+) 0 R/g)].map(m => +m[1]))) {
+    const a = offs.get(n), b = a === undefined ? -1 : txt.indexOf("stream", a), dict = b < 0 ? "" : txt.slice(a, b), len = /\/Length (\d+)(?! \d+ R)/.exec(dict)?.[1];
+    if (!len || !/\/Filter\s*\/FlateDecode\b/.test(dict) || /\/DecodeParms\b/.test(dict)) continue;
+    const from = b + (txt[b + 6] === "\r" ? 8 : 7), cmap = zlib.inflateSync(data.subarray(from, from + +len)).toString("latin1"), mended = plainIdeographs(cmap);
+    if (mended === cmap) continue;
+    const z = zlib.deflateSync(Buffer.from(mended, "latin1")).toString("latin1");
+    chg.push({ n, s: `${n} 0 obj\n<</Filter /FlateDecode\n/Length ${z.length}>> stream\n${z}\nendstream\n` });
+  }
+  const outs = hs.length ? obj(ref(obj(+rt), "Outlines")) : null, items = [], walk = (n, d) => {
     for (let cur = n, s; cur !== null && items.length < 5e4 && (s = obj(cur)); cur = ref(s, "Next")) {
       const ti = s.indexOf("/Title"); items.push({ n: cur, s, t: ti < 0 ? null : readPdfStr(s, ti + 6) });
       const ch = ref(s, "First"); if (ch !== null && d < 64) walk(ch, d + 1);
     }
   };
-  walk(ref(outs, "First"), 0);
-  const sq = v => `${v}`.replace(/\s+/g, ""), chg = [];
+  if (outs) walk(ref(outs, "First"), 0);
+  const sq = v => `${v}`.replace(/\s+/g, "");
   const enc = v => `<FEFF${Buffer.from(v, "utf16le").swap16().toString("hex").toUpperCase()}>`;
   for (let nx = 0, i = 0; i < items.length; i++) {
     const it = items[i]; if (!it.t) continue;
@@ -625,7 +633,7 @@ class PrintDocument {
             ? "The PDF file was not written. Check that the page range fits the document."
             : "The PDF file was not written."));
         }
-        try { await repairOutline(filepath, hs); } catch (e) { console.error("Orbit PDF", e); }
+        try { await repairPdf(filepath, hs); } catch (e) { console.error("Orbit PDF", e); }
         res(fs.statSync(filepath).size);
       };
       this.cancelPrint?.();
