@@ -137,13 +137,15 @@ class WorkspaceService {
       await this.loadDb();
       await this.scanInternal();
     });
-    if (!this.disposed) this.started = true;
+    if (this.disposed) return;
+    this.started = true;
+    void this.historyStore.prune().catch(error => this.plugin.logger?.warn?.("history.prune-failed", { error: error?.code || error?.name }));
   }
   watch() {
     const { vault, metadataCache } = this.app;
     if (this.watching || typeof vault?.on !== "function") return;
     this.watching = true;
-    this.offQuit = onQuit(this.app, () => this.saving);
+    this.offQuit = onQuit(this.app, () => this.saving.then(() => this.historyStore.lock));
     const on = (source, name, react) => { this.plugin.registerEvent?.(source.on(name, (...given) => { if (!this.disposed) react(...given); })); };
     for (const name of ["create", "modify", "delete"]) on(vault, name, file => this.fileChanged([file?.path]));
     on(vault, "rename", (file, old) => {
@@ -443,7 +445,8 @@ class WorkspaceService {
     const [left, right] = event === "changed" ? changedPair(b, a) : [b, a];
     if (event === "changed" && !Object.keys(left).length && !Object.keys(right).length) return;
     void this.historyStore.append([{ v: 1, at, id, event, ...(left && Object.keys(left).length ? { before: left } : {}),
-      ...(right && Object.keys(right).length ? { after: right } : {}) }]).catch(() => {});
+      ...(right && Object.keys(right).length ? { after: right } : {}) }])
+      .catch(error => this.plugin.logger?.warn?.("history.write-failed", { error: error?.code || error?.name }));
   }
   assertRelations(id, next, before = null) {
     const added = key => next[key].filter(other => !before?.[key].includes(other)), kept = (key, fresh) => next[key].filter(other => !fresh.includes(other));
