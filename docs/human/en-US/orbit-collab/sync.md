@@ -67,6 +67,7 @@ The status lists them under **Not synced**, with the reason. Everything else syn
 | **larger than 50 MB**, **executable program** | Keep the file outside the vault and put a link into your note |
 | **a Git repository of its own** | Sync this folder with its own repository |
 | **new top-level entry; only the maintainers add these**, **inside a new hidden folder** | Move the file into a folder of the team, or ask a maintainer |
+| **renamed to a name that is not synced** | The others keep the page under this old name. Give the page a name, or a place, that syncs |
 | **inside the private folder** | Nothing. What lies in the folder `私有` at the top of the vault never leaves your device |
 
 If another program has a file open, such as a Word document, that file waits. It syncs by itself when you close it there.
@@ -81,8 +82,12 @@ If another program has a file open, such as a Word document, that file waits. It
 
 If more than 100 files vanish from your device at once, or shared records of Orbit such as comments and decisions, the others keep them until you decide in the sync status:
 
-- **Restore the files** brings them back.
+- **Restore the files** brings them back. If one cannot be written just now, it follows by itself, and nobody loses it meanwhile.
 - **Confirm deletion** deletes them for everybody. Never choose it for shared records, unless a maintainer cleaned them up on purpose.
+
+## Files that came back empty
+
+**Emptied files waiting for you** lists files that were empty or full of zeros after a start, as after a power cut. The others still have the text. **Restore the file** brings it back. **Publish as it is** sends the file as it is now.
 
 ## Pause
 

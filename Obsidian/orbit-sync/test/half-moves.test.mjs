@@ -39,6 +39,69 @@ for (const [what, place, reason, shown = place] of [
   });
 }
 
+for (const [what, place, seen] of [["was renamed in Obsidian to a name that others cannot have", "notes/What next?.md", true], ["came into a hidden folder", ".drafts/plan.md", false]]) {
+  test(`a page that ${what} and was written in stays with the team after every restart, until it has a place that can be synced or its old one again`, async t => {
+    const { team, bob, pages, listed, move } = await teamOf(t), RECORD = ".git/orbit-sync/half-moves.json";
+    move(PLAN, place, { seen });
+    bob.edit(place, text => `${text}Written after the move.\n`);
+    await bob.sync("change");
+    for (const start of [1, 2]) {
+      bob.restart();
+      bob.edit("notes/other.md", text => `${text}${start}\n`);
+      await bob.sync("startup");
+      assert.deepEqual([pages(), listed().find(([p]) => p === PLAN)?.[1], team.lab.remoteText("notes/other.md").split("\n").length], [[PLAN], HALF, 2 + start], `start ${start}`);
+    }
+    bob.restart();
+    move(place, "notes/next.md", { seen: false });
+    await bob.sync("startup");
+    assert.deepEqual([pages(), bob.disk.exists(RECORD)], [["notes/next.md"], false]);
+  });
+}
+
+test("a deletion that a member makes after the page was back at its place goes out, although the copy still waits", async t => {
+  const { bob, pages, move } = await teamOf(t), COPY = "notes/plan?.md";
+  move(PLAN, COPY);
+  await bob.sync("change");
+  bob.write(PLAN, TEXT);
+  await bob.sync("change");
+  bob.restart();
+  await bob.sync("startup");
+  bob.remove(PLAN);
+  await bob.sync("change");
+  assert.deepEqual([pages(), bob.text(COPY)], [[], TEXT]);
+});
+
+test("a page that another program renames to an impossible name and changes is known by its lines, the one it resembles most and no other", async t => {
+  const day = n => `---\nadded: 2026-12-0${n}\n---\n\n${["Plan", "Done", "Open", "Tomorrow"].map(part => `## ${part}\n\n${part} of day ${n}.\n`).join("\n")}`, days = { "notes/day 1.md": day(1), "notes/day 2.md": day(2) };
+  const { bob, pages, move } = await teamOf(t, { files: { ...days, "notes/own.md": "Something else altogether.\n", "notes/blank.md": "\n\n \n" } });
+  move("notes/day 2.md", "notes/day 2?.md", { seen: false });
+  bob.edit("notes/day 2?.md", text => text.replace("Done of day 2.", "Done of day 2, and more."));
+  for (const name of ["day 1", "own", "blank"]) bob.remove(`notes/${name}.md`);
+  await bob.sync("change");
+  assert.deepEqual(pages(), ["notes/day 2.md"]);
+});
+
+test("a page that Obsidian renamed to a name that goes out leaves its old name, although a page much like it waits", async t => {
+  const { bob, pages, move } = await teamOf(t);
+  move(PLAN, "notes/roadmap.md");
+  bob.edit("notes/roadmap.md", text => `${text}Written after the rename.\n`);
+  bob.write("notes/plan?.md", `${TEXT}A copy of another program.\n`);
+  await bob.sync("change");
+  assert.deepEqual(pages(), ["notes/roadmap.md"]);
+});
+
+test("another engine of the same vault respects a page that waits, which it did not see leave", async t => {
+  const { team, bob, pages, move } = await teamOf(t), { engineFor } = loader.createSandbox({}).source("orbit-sync/test/engine-helpers.cjs"), other = engineFor({ env: team.lab.env }, bob.folder);
+  t.after(() => other.stop());
+  await other.cycle("startup");
+  move(PLAN, "notes/What next?.md");
+  bob.write("notes/What next?.md", "Written anew from the first word to the last.\n");
+  await bob.sync("change");
+  await other.cycle("manual");
+  await other.cycle("manual");
+  assert.deepEqual(pages(), [PLAN]);
+});
+
 test("a folder of many pages that gets an impossible name is no deletion on this device either", async t => {
   const files = Object.fromEntries(Array.from({ length: 120 }, (_, i) => [`questions/q${i}.md`, `Question ${i} of the team.\n`])), { team, bob, pages, listed, move } = await teamOf(t, { files });
   move("questions", "questions?", { seen: false });
