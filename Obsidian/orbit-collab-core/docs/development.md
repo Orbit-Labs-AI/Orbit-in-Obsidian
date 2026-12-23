@@ -128,7 +128,7 @@ Install only with permission, from the checked commit. Close the target vault fi
 node Obsidian/orbit-collab-core/install.mjs "/path/to/vault" --enable
 ```
 
-By default `install.mjs` takes all 10 builds from the checkout. `--enable` adds their IDs to `community-plugins.json`. Without it the enabled list stays as it was. Add `--replace` to update existing plugin folders. The installer replaces only `main.js`, `manifest.json` and `styles.css` there, leaving settings alone.
+By default `install.mjs` takes all 10 builds from the checkout. `--enable` adds their IDs to `community-plugins.json`. Without it the enabled list stays as it was. Add `--replace` to update existing plugin folders. The installer replaces only `main.js`, `manifest.json` and `styles.css` there, leaving settings alone. It refuses a vault that runs the Personal edition.
 
 - For a separate output directory, build with `--out <dir>` after the normal build and install with `--from <dir>`. Use `--config <name>` for a configuration folder other than `.obsidian`. Repeat `--plugin <id-or-folder>` to select plugins.
 - `orbit-core/build/install-lib.mjs` stages and verifies the files before replacement. On failure, read the result before retrying. If the installer could not restore every file, keep the vault closed and recover the originals from the folder it names.

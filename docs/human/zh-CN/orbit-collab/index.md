@@ -38,23 +38,23 @@ git config user.email "<id>+<login>@users.noreply.github.com"
 1. 只有知识库是 Git 仓库时，Orbit 才能认出你。在知识库的文件夹里打开终端，如果它还不是仓库，先运行 `git init`，再用[上面](#加入团队)的命令告诉 Git 你是谁。
 2. 用 Obsidian 打开一次这个知识库，安装程序才能找到它。然后退出 Obsidian。
 3. 在[发布页面](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases)上打开最新的、名为“Orbit in Obsidian Team”的一项。下载 `orbit-installer-macos-linux.zip`，Windows 则下载 `orbit-installer-windows.zip`，然后解压。
-4. 启动安装程序，选择你的知识库。怎样启动要看那一项是什么：开发版在 GitHub 上标为“Pre-release”。
+4. 启动安装程序，选择你的知识库。
 
-| 系统 | 正式版 | 标为“Pre-release” |
-| --- | --- | --- |
-| macOS | 双击 `Install-Orbit.command` | 运行 `bash install.sh --pre` |
-| Windows | 双击 `Install-Orbit.cmd` | 运行 `.\Install-Orbit.cmd -Pre` |
-| Linux | 运行 `bash install.sh` | 运行 `bash install.sh --pre` |
+| 系统 | 怎样启动 |
+| --- | --- |
+| macOS | 双击 `Install-Orbit.command`。如果 macOS 不让你打开它，就运行 `bash install.sh` |
+| Windows | 双击 `Install-Orbit.cmd` |
+| Linux | 运行 `bash install.sh`。它需要 `curl` 和 `python3` |
 
-“运行”是指在解压后的文件夹里打开终端，输入这条命令。在 Linux 上，安装程序需要 `curl` 和 `python3`。
+“运行”是指在解压后的文件夹里打开终端，输入这条命令。
 
 5. 用 Obsidian 打开知识库。如果它询问，选择“信任仓库作者并启用插件”。如果没有询问，到 Obsidian 的设置里看看“第三方插件”是否已经启用。
 
-- 如果安装程序说没有可用的版本，是因为启动时没有加 `--pre`。这时它只找正式版。
-- 它会用这次发布的校验和核对每个下载的文件。你的设置和其他插件保持不变。任何一步失败，它都会把一切恢复原样。
-- 要更新，再运行一次。要移除插件，运行时加上 `--uninstall`。插件的设置和你的笔记都会保留。
+- 安装程序会用这次发布的校验和核对每个下载的文件。你的设置和其他插件保持不变。任何一步失败，它都会把一切恢复原样。
+- 要更新，用最新的一项再做一遍第 3 步和第 4 步，不要用以前下载的安装程序。开发版在 GitHub 上标为“Pre-release”，它的安装程序每次都只安装它自己那一版。
+- 要移除插件，运行安装程序时加上 `--uninstall`。插件的设置和你的笔记都会保留。
 - 如果仓库是私有的，先用 `gh auth login` 登录，或者把令牌放进 `GITHUB_TOKEN`。
-- 它不会安装到团队的知识库里，因为那里的插件由 Orbit Sync 带来；也不会安装到正在使用个人效率版的知识库里。
+- 安装程序会拒绝团队的知识库，因为那里的插件由 Orbit Sync 带来；也会拒绝正在使用个人效率版的知识库。
 
 想和别人共享这个知识库，请接着看[建立团队知识库](maintainers.md#建立团队知识库)。
 
@@ -63,7 +63,7 @@ git config user.email "<id>+<login>@users.noreply.github.com"
 | macOS 和 Linux | Windows | 作用 |
 | --- | --- | --- |
 | `--vault <folder>` | `-Vault <folder>` | 直接使用这个知识库，不再询问 |
-| `--pre` | `-Pre` | 也考虑开发版 |
+| `--pre` | `-Pre` | 安装最新的版本，开发版也算在内 |
 | `--version <version>` | `-Version <version>` | 只安装指定的版本 |
 | `--dry-run` | `-DryRun` | 核对下载的文件，显示会改动什么，但不做任何改动 |
 | `--downgrade` | `-Downgrade` | 允许安装比现有版本更旧的版本 |
