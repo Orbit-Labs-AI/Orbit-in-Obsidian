@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { formatJson } = require("../storage/json-layout.js");
+const { formatJson, obsidianText } = require("../storage/json-layout.js");
 const again = text => formatJson(JSON.parse(text), text);
 
 const CANVAS = [
@@ -25,4 +25,10 @@ test("any other JSON keeps its own indentation, its single line and its last lin
     const text = JSON.stringify(value, null, step) + end;
     assert.equal(again(text), text);
   }
+});
+
+test("two texts of one canvas are the same in Obsidian's rows, whatever program wrote them; an empty canvas is no text, and what is no JSON stays as it is", () => {
+  for (const step of [0, 2, "\t"]) assert.equal(obsidianText(JSON.stringify(JSON.parse(CANVAS), null, step)), CANVAS);
+  for (const empty of ["", "{}", "{ }"]) assert.equal(obsidianText(empty), "");
+  for (const broken of [CANVAS.slice(0, -5), "<<<<<<< ours", "null"]) assert.equal(obsidianText(broken), broken);
 });

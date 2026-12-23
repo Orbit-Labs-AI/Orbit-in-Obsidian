@@ -1,12 +1,15 @@
 "use strict";
 
-const { plain } = require("../../orbit-core/storage/open-editor");
+const { isCanvas, plainIn } = require("../../orbit-core/storage/note-text");
+const { plain, textOf: textInPane } = require("../../orbit-core/storage/open-editor");
 const { showText } = require("../../orbit-core/storage/pane-text");
 
 const joinNote = (...args) => require("./note-merge").joinNote(...args);
 const isCard = view => typeof view.getViewData !== "function";
-const textOf = view => plain(isCard(view) ? view.data : view.getViewData());
-const isUnsaved = view => textOf(view) !== plain(view.lastSavedData);
+const inView = (view, text) => plainIn(view.file?.path, text);
+const textOf = view => (isCard(view) ? plain(view.data) : textInPane(view));
+const isUnsaved = view => textOf(view) !== inView(view, view.lastSavedData);
+const showIn = (view, text) => (isCanvas(view.file.path) ? require("./canvas-view").showInCanvas : showText)(view, text);
 
 function moved(view, from, to, text) {
   if (text === from) return to;
@@ -18,12 +21,12 @@ class PaneTalk {
   constructor() { Object.assign(this, { known: new WeakMap(), short: new WeakMap(), fresh: new WeakMap(), count: 0, speaker: null }); }
 
   knownOf(view) {
-    const known = this.known.get(view), base = plain(view.lastSavedData), at = known?.base === view.lastSavedData ? known : { told: plain(view.data), heard: base, from: [] };
+    const known = this.known.get(view), base = inView(view, view.lastSavedData), at = known?.base === view.lastSavedData ? known : { told: inView(view, view.data), heard: base, from: [] };
     return { told: isCard(view) ? plain(view.data) : at.told, heard: at.heard, from: at.from };
   }
   freshOf(view) { return this.fresh.get(view) || 0; }
   stateOf(view) {
-    return { view, base: plain(view.lastSavedData), text: textOf(view), ...this.knownOf(view), short: this.short.has(view), fresh: this.freshOf(view), known: this.known.get(view) };
+    return { view, base: inView(view, view.lastSavedData), text: textOf(view), ...this.knownOf(view), short: this.short.has(view), fresh: this.freshOf(view), known: this.known.get(view) };
   }
   note(view, { told, heard, from = [] }, base = view.lastSavedData) { this.known.set(view, { told, heard, from, base }); }
   settle(view, text) { this.note(view, { told: text, heard: text }); }
@@ -75,7 +78,7 @@ class PaneTalk {
 
   show(view, text, base, meeting) {
     const { told, heard } = this.knownOf(view), isTakenBack = this.freshOf(view) === meeting.at;
-    if (!showText(view, text)) { this.short.set(view, meeting); return false; }
+    if (!showIn(view, text)) { this.short.set(view, meeting); return false; }
     this.note(view, isTakenBack ? { told: moved(view, meeting.text, text, told), heard: moved(view, meeting.text, text, heard) } : { told: textOf(view), heard: text }, base);
     if (!isTakenBack) meeting.text = text;
     if (this.short.get(view) === meeting) this.short.delete(view);
