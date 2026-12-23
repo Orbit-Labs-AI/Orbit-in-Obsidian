@@ -161,9 +161,9 @@ class LifecycleMonitor {
       dec = await this.declarations();
       exp = expiredBatches(this.ops(), { retentionDays: dec.retentionDays, exists: p => this.service.exists(p), reverted: this.service.facts().reverted });
     } catch (e) { errs.push("archive: " + err(e)); }
-    const dirs = [resolveTop(rootNames(this.app), "attachments"), ...(dec?.registries || []).map(s => s.files)];
     const findings = [
-      ...asUnused(this.trF, dirs),
+      ...asUnused(this.trF, resolveTop(rootNames(this.app), "attachments"), A(dec?.registries)),
+      ...(A(dec?.errors).length ? [{ type: "registry-unreadable", path: dec.path, reason: dec.errors.join(", ").slice(0, 200), written: "person" }] : []),
       ...reg.flatMap(e => e.findings),
       ...exp.map(e => ({ type: "expired-batch", operation: e.operation, count: e.count, paths: e.paths, days: e.days, written: "person" })),
     ];

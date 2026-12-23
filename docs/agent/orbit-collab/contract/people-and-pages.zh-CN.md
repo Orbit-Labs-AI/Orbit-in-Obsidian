@@ -248,7 +248,7 @@ Orbit Sync 提交时按同样的规则判断，依据是已提交的行（`foldD
 | `preferences()`、`memberRoot()` | 整套插件的语言；新成员文件夹所在的位置 |
 | `renderPerson()`、`personColor()`、`pickMember()`、`pickMembers()`、`openMember()` | 成员的圆形头像和颜色；选择器；在看板里显示这位成员 |
 | `properties` | `properties.js` 的函数；`plan(text, { path })` 会自己找出分区 |
-| `request()` | [Agent 的请求](../agent-bridge-reference.md) |
+| `request()` | [Agent 的请求](../agent-bridge-reference.zh-CN.md) |
 | `access`、`moves`、`documentLifecycle`、`references`、`reviews`、`comments`、`workspace` | 另有专页的部分：`rights`、`lifecycle`、`reviews`、`comments`、`tasks` |
 
 读写协作日志记录的函数见[协作日志](journal.zh-CN.md)。页面的共享记录用 `document-store.js` 里的 `readDocument(app, path)` 和 `taskStoreOf(app)`；后者给出 `saveDocument`、`ownerChanged`、`documentRemoved` 和 `documentReturned`。

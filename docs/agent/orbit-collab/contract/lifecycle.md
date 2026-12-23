@@ -49,9 +49,11 @@ Source: `Obsidian/orbit-collab-core/` (`lifecycle-service.js`, `lifecycle-steps.
 ## Which page it is
 
 1. A name is not a page. Orbit reads from Git's history, and for the running session from Obsidian, which page stood at a path and where it went. A page that comes to a name later is another page.
-2. A page stays the same when it is renamed or moved, and when it is cut and pasted: the same text is removed and added in one commit, or by the same author within 1 hour. Only one page may fit, and no empty one.
-3. The order of the commits decides, never a clock, apart from this hour.
-4. When another page now carries the `orbit_document_id` of a deleted page, the page has moved there. Identity records this in the place `documents` once the deletion is on the remote.
+2. A page stays the same when it is renamed or moved, when the same text is put back at its old path, and when it is cut and pasted: the same text is removed and added in one commit, or by the same author within 1 hour. Only one page may fit, and no empty one.
+3. The order of the commits decides, never a clock, apart from this hour and rule 5.
+4. A decision, comment, review, setting or task belongs to the page that its writer knew by that name. It goes with this page when it is renamed, and not with the next page of the name.
+5. A task in a member's task note does not say when a page was linked. If the name changed hands between the making of the task and its last edit, the task belongs to every page that may be meant, and goes with none of them alone.
+6. When another page now carries the `orbit_document_id` of a deleted page, the page has moved there. Identity records this in the place `documents` once the deletion is on the remote.
 
 | State of a path | When |
 | --- | --- |
@@ -74,7 +76,7 @@ Source: `Obsidian/orbit-collab-core/` (`lifecycle-service.js`, `lifecycle-steps.
 
 1. An item stays while one of its pages is live. One without a page, such as a subtask, stays while an item it is related to stays.
 2. Unless somebody chooses otherwise, everything is archived, also when the page is deleted. What depends on a kept item is kept too.
-3. A kept item stays in its lists without a page. But a decision counts as archived while all pages with its block, or the page it reviews, are deleted, also if it was kept.
+3. A kept item stays in its lists without a page, and a kept vote stays open. A decision that nobody kept counts as archived while all pages with its block are deleted. A review cannot be kept without its page.
 4. A task or decision that the member may not change stays as it is; the dialog names who may. A decision or thread can be deleted only together with its page, by its owner or an admin.
 5. An attachment stays while a live note or canvas uses it. While Orbit cannot read one of the canvases, every attachment stays.
 6. A plugin adds its own kind of item with `api.references.register`.
@@ -103,7 +105,8 @@ After its next start, Orbit judges an unfinished operation by the files alone:
 
 1. If Obsidian ends in the middle, or one of Orbit's own records cannot be written, Orbit Sync waits on this device until the operation is over or the member presses **Resume**. So the team receives it as one change.
 2. The same device goes on, at its next start or every minute while it runs. Under another account it does not: the record ends `partial` or `rolled-back`, and a notice says so.
-3. The member who ran the operation, or a maintainer, can finish it with **Try again ({count})** in **Rebuild caches and clean up**. This confirms the same files, never new content: an unchanged file goes, a changed one leaves the operation. In a deletion a missing file counts as deleted, unless it was renamed. Once the pages are back, there is nothing to try again.
+3. The member who ran the operation, or a maintainer, can finish it with **Try again ({count})** in **Rebuild caches and clean up**. This confirms the same files, never new content: an unchanged file goes, a changed one leaves the operation. In a deletion a missing file counts as deleted, unless it was renamed. Once the pages are back, there is nothing to try again. A second try that is cut off is finished like the first, by the same device.
+4. If the first record of an operation cannot be written, the operation is refused and stays undone.
 
 ## When a page comes back
 
@@ -146,10 +149,10 @@ After its next start, Orbit judges an unfinished operation by the files alone:
 | `leak` | An item whose pages have all gone, and nobody decided about it | **Review {count} item(s)** or `lifecycle.settle` |
 | `partial-operation` | An operation that is not finished | **Try again ({count})** or `lifecycle.retry` |
 | `forked` | A page stands in the archive and, renamed or rewritten, also in the vault | Delete one of the two |
-| `orphan-attachment` | A file in the attachment folder that no note or canvas uses | Archive or delete it |
+| `orphan-attachment` | A file in the attachment folder that no note or canvas uses, apart from a registry | Archive or delete it |
 | `dangling-record`, `cycle` | A link to a record that does not exist; tasks that only refer to one another | Correct the task or decision |
 | `unreadable-operation` | An operation that cannot be read | Repair it with Git |
-| `registry-missing`, `registry-changed`, `registry-unregistered`, `registry-unreadable` | A row without its file or with another size, a file without a row, a registry that is not valid | Correct the registry |
+| `registry-missing`, `registry-changed`, `registry-unregistered`, `registry-unreadable` | A row without its file or with another size, a file without a row, a registry or an entry of `registries.json` that is not valid | Correct the registry or the entry |
 | `expired-batch` | An archive older than `retentionDays`, with files that are still there | Delete them |
 
 Each line of the action log is one `action`: `registry.update`, `operation.resume`, `operation.revert` when what belonged to a page came back, or `collect` for the daily removal. It names `target`, `cause` and `undo`. `changes` holds at most 200 changes, for a registry with the values before and after, or the whole row if it went.
@@ -165,7 +168,7 @@ Each line of the action log is one `action`: `registry.update`, `operation.resum
 ```
 
 1. A registry is a JSON file of the team with a row in `assets` for each file of a folder. Orbit corrects `path`, `original_names` and `related_notes` and leaves the other values alone.
-2. `files` names the folder, by default the one of the registry. Notes in the folders of `excluded` do not count, by default `Archive`, `私有` and `系统/私有`. At most 8 registries count. An entry with a mistake is left out without a notice.
+2. `files` names the folder, by default the one of the registry. Notes in the folders of `excluded` do not count, by default `Archive`, `私有` and `系统/私有`. At most 8 registries count. An entry with a mistake is left out, and the maintainers are told.
 3. A row follows its file to a new path or a new letter case, unless the size differs or another row has the path. `original_names` keeps the old name.
 4. `related_notes` lists the notes outside the folder that link or embed the file, with a Markdown link or a wikilink.
 5. A row goes only when its file was deleted as an attachment of a page.
@@ -196,6 +199,7 @@ For agents, `CONFLICT` says that a file was not what Orbit expected and nothing 
 | `api.moves.resolve(path, { sure })` | Where the page is: the path itself while a file is there, else its new path, or `null` when it is gone or not known yet. Before storing the answer, await `current()` and pass `sure` |
 | `api.moves.trail(path, { since, gone, here })` | For a record that must not land on another page: the places where the page may be that had this path then. With `here: true` only places where it is, none once it was deleted |
 | `api.moves.livesOn(path, { since, gone, removed })` | Whether that page is still somewhere although a member (`removed.by`) deleted it at `removed.path`. A new page that Git takes for the deleted one does not count |
+| `api.moves.isLater({ sha, at }, { since, event, gone })` | Whether a commit came after a record was written; `null` until the history has been read |
 | `api.documentLifecycle` | `status(path)`, `history(path)`, `deletionsAt(path, since)`, `deletedPaths()` |
 | `orbit-moves:changed`, `orbit-identity:lifecycle`, `orbit-references:changed`, `orbit-lifecycle:health` | Pages moved; a state changed; operations or files came or went; a check ended |
 

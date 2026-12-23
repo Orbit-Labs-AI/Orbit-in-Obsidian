@@ -1,6 +1,7 @@
 "use strict";
 
 const { reportUncaught } = require("../runtime/frame");
+const { composingKey } = require("./composition");
 
 const ROW_NAV_CLASS = "orbit-ui-row-nav";
 const MOVE_KEYS = new Set(["ArrowDown", "ArrowUp", "Home", "End"]);
@@ -57,7 +58,7 @@ function rowNav(container, { rowSelector, onOpen = null, onToggle = null, onEsca
   }
 
   function onKeydown(event) {
-    if (disposed || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (disposed || event.defaultPrevented || composingKey(event) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const row = rowOf(event.target);
     if (!row || event.target !== row) return;
     if (MOVE_KEYS.has(event.key)) { event.preventDefault(); move(row, event.key); return; }

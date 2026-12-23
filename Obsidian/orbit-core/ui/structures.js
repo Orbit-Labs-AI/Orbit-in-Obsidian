@@ -2,6 +2,7 @@
 const obsidian = require("obsidian");
 const { t, registerCatalogs } = require("../runtime/i18n");
 const kit = require("./ui-kit");
+const { composingKey, typingModal } = require("./composition");
 
 const STRUCTURES_CATALOG = () => require("../locales/shared/structures");
 registerCatalogs?.([STRUCTURES_CATALOG]);
@@ -97,7 +98,7 @@ function meta(parent, items = [], { className = "" } = {}) {
 }
 
 function dialog(host, { title = "", hero, size = "default", footer = true, status = true, className = "", primary, cancel, focus, onOpen, onClose } = {}) {
-  const ownsModal = !(host?.modalEl && host?.contentEl), modal = ownsModal ? new obsidian.Modal(host) : host;
+  const ownsModal = !(host?.modalEl && host?.contentEl), modal = ownsModal ? new (typingModal(obsidian.Modal))(host) : host;
   let keyHandler = null, built = false, pressing = false, loading = null, openGen = 0;
   const stopLoad = () => { loading?.state.destroy(); loading?.surface.destroy(); loading = null; };
   const handle = {
@@ -182,7 +183,7 @@ function dialog(host, { title = "", hero, size = "default", footer = true, statu
     }
     if (typeof modal.scope?.register === "function") {
       keyHandler = modal.scope.register(["Mod"], "Enter", e => {
-        if (e?.isComposing || docOf(modal.contentEl)?.activeElement?.closest?.(".orbit-ui-composer, [data-mod-enter]")) return true;
+        if (composingKey(e) || docOf(modal.contentEl)?.activeElement?.closest?.(".orbit-ui-composer, [data-mod-enter]")) return true;
         const p = handle.primary;
         if (!p || p.disabled || p.getAttribute("aria-disabled") === "true" || !modal.contentEl.contains(p)) return true;
         p.click();
