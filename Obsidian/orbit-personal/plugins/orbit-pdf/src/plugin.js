@@ -12,6 +12,7 @@ registerCatalogs([
   () => require("../../../../orbit-core/locales/personal/common"),
   () => require("../../../../orbit-core/locales/personal/ui-dialogs"),
   () => require("../../../../orbit-core/locales/personal/pdf"),
+  () => require("./catalog"),
 ]);
 
 const cleanName = s => `${s}`.replace(/[\\/:*?"<>|]/g, " ").trim() || "export";
@@ -46,7 +47,9 @@ module.exports = class OrbitPdfPlugin extends Plugin {
     configureI18n(() => resolveLang(this.app));
     Object.defineProperty(this, "internals", { enumerable: false, get: () => P });
     Object.assign(this, { cssCache: new Map(), cssVersion: 0, dialogs: new Set(), localized: [], unloaded: false });
-    this.register(() => { for (const d of [...this.dialogs]) d.close(); });
+    const closeDialogs = () => { for (const d of [...this.dialogs]) d.close(); };
+    this.register(closeDialogs);
+    this.registerDomEvent(window, "pagehide", closeDialogs);
     await this.loadSettings();
     if (this.unloaded) return;
     this.addSettingTab(this.settingTab = new PdfSettingsTab(this.app, this));
@@ -135,18 +138,18 @@ module.exports = class OrbitPdfPlugin extends Plugin {
       new Notice(t("The PDF could not be made: {error}", { error: e?.message ? t(e.message) : `${e}` })); }
   }
 
-  async exportSeparately(files, s, folder, onProg) {
+  async exportSeparately(files, s, folder, { onProgress, stopped } = {}) {
     const dir = path.normalize(`${folder ?? ""}`);
     if (!path.isAbsolute(dir)) throw new Error("The folder dialog is not available.");
-    const used = new Set(); let count = 0;
-    for (let i = 0; i < files.length; i++) {
-      onProg?.(i + 1, files.length);
-      const base = cleanName(files[i].basename); let nm = base;
-      for (let n = 2; used.has(nm.toLowerCase()); n++) nm = `${base} ${n}`;
-      used.add(nm.toLowerCase());
-      await this.exportFile(files[i], path.join(dir, `${nm}.pdf`), s); count++;
+    const key = name => name.normalize("NFC").toLowerCase(), taken = new Set((await fs.promises.readdir(dir)).map(key)), failed = []; let count = 0;
+    for (let i = 0; i < files.length && !stopped?.(); i++) {
+      onProgress?.(i + 1, files.length);
+      const base = cleanName(files[i].basename); let nm = `${base}.pdf`;
+      for (let n = 2; taken.has(key(nm)); n++) nm = `${base} ${n}.pdf`;
+      try { await this.exportFile(files[i], path.join(dir, nm), s); taken.add(key(nm)); count++; }
+      catch (error) { console.error("Orbit PDF", error); failed.push({ file: files[i], error }); }
     }
-    return count;
+    return { count, failed };
   }
 
   async pick(isSave, base) {

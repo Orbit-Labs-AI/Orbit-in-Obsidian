@@ -53,3 +53,38 @@ export async function openedDialog(world, paths, title) {
   await world.settle(1000);
   return dialog;
 }
+
+const NOTES = { "Set/One.md": "# One\n", "Set/Two.md": "# Two\n", "Out/keep.txt": "" };
+const PAGES = Object.freeze({ A4: 3, A5: 6 });
+
+export function gate() {
+  let open;
+  const opened = new Promise(resolve => { open = resolve; });
+  return { opened, open };
+}
+
+export async function dialogApp(paths = ["Set/One.md"], options = {}) {
+  const asked = { save: [], folder: [], opened: [] };
+  const electron = {
+    shell: { openPath: async target => { asked.opened.push(target); return ""; } },
+    remote: {
+      getCurrentWindow: () => null,
+      dialog: {
+        showSaveDialog: async () => { asked.save.push(1); return await options.save?.() ?? { canceled: false, filePath: world.at("Out/Result.pdf") }; },
+        showOpenDialog: async () => { asked.folder.push(1); return { canceled: false, filePaths: [world.at("Out")] }; },
+      },
+    },
+  };
+  const world = await pdfApp({ files: NOTES, electron, pages: ({ pageSize }) => PAGES[pageSize] ?? 3, ...options });
+  const dialog = await openedDialog(world, paths);
+  const { document } = world.host.dom.window;
+  const root = document.querySelector(".orbit-pdf-dialog");
+  const button = text => [...root.querySelectorAll("button")].find(node => node.textContent.trim() === text);
+  const select = (option, value) => {
+    const node = [...root.querySelectorAll("select")].find(item => [...item.options ?? item.querySelectorAll("option")].some(entry => entry.value === option));
+    node.value = value;
+    node.dispatchEvent(new world.host.dom.window.Event("change", { bubbles: true }));
+  };
+  const type = (node, text) => { node.focus(); node.value = text; node.dispatchEvent(new world.host.dom.window.Event("input", { bubbles: true })); };
+  return { ...world, asked, dialog, root, button, select, type };
+}
