@@ -24,6 +24,18 @@ async function scene(t, { files = {}, path = NOTE, ...options } = {}) {
 const texts = service => service.store.list().map(record => record.values.text).sort();
 
 describe("comments of Orbit in Obsidian Personal beside an open note", () => {
+  it("a comment moves to the passage that another device chose for it although a note is saved in the same moment", async t => {
+    const { app, ui, clock, wait, service, post, host } = await scene(t, { files: { "Other.md": "# Other\n\nAnother sentence to comment on.\n" } });
+    const { id } = await post("First paragraph"), other = app.vault.getFileByPath("Other.md"), { captureAnchor } = host.source("orbit-core/collab/comment-anchor.js");
+    await wait(service.request("comment.post", { path: "Other.md", selector: { quote: "Another sentence" }, text: "?", agent: AGENT }));
+    await clock.advance(500);
+    const from = TEXT.indexOf("Second"), anchor = captureAnchor(NOTE, TEXT, { from, to: from + 16 });
+    const stop = service.subscribe(() => { stop(); app.vault.trigger("modify", other); });
+    await wait(service.store.append(id, { anchor, authors: ["me"] }, { parents: service.store.get(id).heads }));
+    await clock.advance(1000);
+    assert.equal(ui.location(id).from, from);
+  });
+
   it("finds a rewritten passage again when File recovery opens its snapshots only after the comments were read", async t => {
     const { app, ui, clock, wait, service, file, post } = await scene(t), { id } = await post("First paragraph about the budget.");
     const rewritten = TEXT.replace("First paragraph about the budget.", "Opening words, with other numbers in them.");

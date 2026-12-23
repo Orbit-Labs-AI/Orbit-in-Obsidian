@@ -4,6 +4,7 @@ const { discussionTopics } = require("../../../../orbit-core/comments/comment-to
 const { digest } = require("../../../../orbit-core/markdown/markdown");
 const { captureAnchor, validateAnchor, normalized, commentPath } = require("../../../../orbit-core/collab/comment-anchor");
 const { captureOrigin, captureRange, legacyEnd } = require("../../../../orbit-core/collab/comment-origin");
+const { storeRetry } = require("../../../../orbit-core/storage/store-retry");
 const { t } = require("../../../../orbit-core/runtime/i18n");
 const { inStore, ROOT } = require("../../../core/store-layout");
 const { newId } = require("../../../core/constants");
@@ -15,14 +16,25 @@ const sameHeads = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length ===
 const conflictsOf = r => Object.keys(r?.conflicts || {});
 const commentable = p => typeof p === "string" && commentPath(p) && !inStore(p);
 const captureKey = a => a && typeof a === "object" ? [a.path, a.kind, a.from, a.to, a.textHash, a.documentHash].join("|") : "";
-const locSig = e => e ? `${e.status}|${e.path}|${e.from}|${e.to}|${e.documentHash}|${e.line}|${e.lastLine}|${e.follow?.state || ""}|${e.follow?.changed ? 1 : 0}` : "";
+const locSig = e => e ? `${e.status}|${e.path}|${e.from}|${e.to}|${e.documentHash}|${e.line}|${e.lastLine}|${e.mode}|${e.exact}|${e.deleted ? 1 : 0}|${e.follow?.state || ""}|${e.follow?.changed ? 1 : 0}` : "";
+
+function headsBesidesMoves({ heads, history }) {
+  const events = new Map(history.map(e => [e.id, e])), found = new Set(), elsewhere = a => JSON.stringify({ ...a, path: "" });
+  const anchorBefore = e => { for (let prev = events.get(e.parents[0]); prev; prev = events.get(prev.parents[0])) if (prev.patch.anchor) return prev.patch.anchor; return null; };
+  const isMove = e => e.parents.length > 0 && Object.keys(e.patch).every(k => k === "anchor" || k === "authors") && elsewhere(e.patch.anchor) === elsewhere(anchorBefore(e));
+  const visit = id => { const e = events.get(id); if (isMove(e)) e.parents.forEach(visit); else found.add(id); };
+  heads.forEach(visit);
+  return [...found];
+}
+const unchangedSince = (record, heads) => sameHeads(record.heads, heads) || sameHeads(headsBesidesMoves(record), heads);
 
 class CommentInterface {
   constructor(plugin) {
     Object.assign(this, {
       plugin, app: plugin.app, version: 1, locations: new Map(), pathTopics: new Map(), documents: new Map(),
-      reading: new Map(), captures: new Map(), dirtyPaths: null, locationsVersion: 0, running: null, pending: false, timer: null, started: false, disposed: false,
+      reading: new Map(), captures: new Map(), dirtyPaths: null, locationsVersion: 0, running: null, pending: false, timer: null, undoTimer: null, started: false, disposed: false,
     });
+    this.retry = storeRetry(() => this.refresh().catch(() => {}));
   }
   get service() { return this.plugin.commentService || null; }
   get store() { return this.service?.store || null; }
@@ -53,10 +65,10 @@ class CommentInterface {
   bump() { this.locationsVersion++; if (!this.disposed) this.app.workspace.trigger(EVENT, { locations: true }); }
   schedule(delay = 150, path = "") {
     if (this.disposed) return;
-    if (path) { if (this.dirtyPaths) this.dirtyPaths.add(path); }
+    if (path) this.dirtyPaths?.add(path);
     else this.dirtyPaths = null;
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => { this.timer = null; void this.refresh().catch(e => this.plugin.logger?.warn?.("comments.locations-failed",
+    this.timer = setTimeout(() => { this.timer = null; void this.refresh({ touched: true }).catch(e => this.plugin.logger?.warn?.("comments.locations-failed",
       { error: e?.name || "Error" })); }, delay);
   }
   created(p) {
@@ -68,7 +80,7 @@ class CommentInterface {
   touched(p) {
     if (!commentable(p)) return;
     if (this.documents.has(p)) void this.readDocument(p);
-    if (this.pathTopics.has(p)) { if (!this.dirtyPaths) this.dirtyPaths = new Set(); this.schedule(150, p); }
+    if (this.pathTopics.has(p)) this.schedule(150, p);
   }
   document(p) {
     if (!this.healthy() || !commentable(p)) return null;
@@ -80,7 +92,8 @@ class CommentInterface {
     if (!commentable(p)) return null;
     if (this.reading.has(p)) return this.reading.get(p);
     const task = (async () => {
-      const raw = await this.service?.rawOf(p);
+      let raw = null;
+      try { raw = await this.service?.rawOf(p); } catch { return this.documents.get(p) || null; }
       if (this.disposed) return null;
       if (typeof raw !== "string") { if (this.documents.delete(p)) this.bump(); return null; }
       return this.remember(p, raw, true);
@@ -97,39 +110,40 @@ class CommentInterface {
     return doc;
   }
   location(id) {
-    const known = this.locations.get(id);
-    if (known) return known;
-    const root = this.service?.rootOf(id);
-    return root ? { status: "pending", path: this.service.pathOf(root) } : { status: "detached" };
+    const root = this.service?.rootOf(id), known = this.locations.get(id);
+    if (!root) return { status: "detached" };
+    const path = this.service.pathOf(root), doc = this.documents.get(path);
+    return known?.path === path && (known.status === "deleted" || !doc || doc.documentHash === known.documentHash) ? known : { status: "pending", path };
   }
   topicsOn(p) { return [...(this.pathTopics.get(p) || [])]; }
-  async refresh(options = {}) {
-    if (options?.scan) this.dirtyPaths = null;
+  async refresh({ scan = false, touched = false } = {}) {
+    if (!touched) this.dirtyPaths = null;
+    if (scan) await Promise.all([...this.reading.values()]);
     if (this.running) { this.pending = true; return this.running; }
     this.running = (async () => {
       do {
         this.pending = false;
         if (!this.healthy()) return;
-        const partial = this.dirtyPaths && this.locations.size ? new Set(this.dirtyPaths) : null;
-        this.dirtyPaths = null;
-        const next = partial ? new Map(this.locations) : new Map();
-        const byPath = partial ? new Map([...this.pathTopics].map(([k, v]) => [k, new Set(v)])) : new Map();
-        if (partial) for (const p of partial) byPath.delete(p);
-        const texts = new Map();
-        let changed = false;
+        const partial = this.dirtyPaths;
+        this.dirtyPaths = new Set();
+        const next = new Map(), byPath = new Map(), texts = new Map();
+        let changed = false, unread = false;
         for (const root of this.service.roots()) {
           if (this.disposed) return;
-          const p = this.service.pathOf(root);
-          if (partial && !partial.has(p) && this.locations.has(root.id)) continue;
-          if (!texts.has(p)) texts.set(p, await this.service.rawOf(p));
-          const raw = texts.get(p), { location, mode } = await this.service.resolveLocation(root, p, raw);
-          const entry = Object.freeze({ ...location, path: p, mode, documentHash: typeof raw === "string" ? digest(raw) : "", deleted: typeof raw !== "string" });
-          if (locSig(entry) !== locSig(this.locations.get(root.id))) changed = true;
-          next.set(root.id, entry);
-          if (typeof raw === "string") { if (!byPath.has(p)) byPath.set(p, new Set()); byPath.get(p).add(root.id); }
+          const p = this.service.pathOf(root), known = this.locations.get(root.id);
+          let entry = known;
+          if (!partial || partial.has(p) || known?.path !== p) {
+            if (!texts.has(p)) texts.set(p, await this.textAt(p));
+            const text = texts.get(p);
+            unread ||= text.unread;
+            entry = text.unread ? (known?.path === p ? known : null) : await this.placed(root, p, text, known);
+          }
+          if (entry && locSig(entry) !== locSig(known)) changed = true;
+          if (entry) next.set(root.id, entry);
+          if (entry?.status !== "deleted") { if (!byPath.has(p)) byPath.set(p, new Set()); byPath.get(p).add(root.id); }
         }
-        if (!partial && next.size !== this.locations.size) changed = true;
-        for (const [p, raw] of texts) if (typeof raw === "string" && commentable(p)) {
+        if (next.size !== this.locations.size || byPath.size !== this.pathTopics.size) changed = true;
+        for (const [p, { raw, unread: missed }] of texts) if (!missed && raw !== null && commentable(p)) {
           const prev = this.documents.get(p);
           if (this.remember(p, raw, false) !== prev) changed = true;
           }
@@ -143,6 +157,21 @@ class CommentInterface {
       } while (this.pending && !this.disposed);
     })().finally(() => { this.running = null; });
     return this.running;
+  }
+  async textAt(p) {
+    try {
+      const raw = await this.service.rawOf(p);
+      return { raw, hash: raw === null ? "" : digest(raw), unread: false };
+    } catch { return { raw: null, hash: "", unread: true }; }
+  }
+  async placed(root, p, { raw, hash }, known) {
+    try {
+      const { location, mode } = await this.service.resolveLocation(root, p, raw, hash);
+      return Object.freeze({ ...location, path: p, mode, documentHash: hash });
+    } catch (error) {
+      this.service.misplaced(root, p, error);
+      return known?.path === p ? known : null;
+    }
   }
   query(filters = {}) {
     if (!this.healthy()) return [];

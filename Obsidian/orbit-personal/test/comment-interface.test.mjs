@@ -92,6 +92,35 @@ describe("the comment interface of Orbit in Obsidian Personal (the core's commen
     assert.deepEqual(store.get(reply.id).values.authors, ["me"]);
   });
 
+  it("says that a comment waits for its place while its note is newer than the place, so its mark stays meanwhile", async () => {
+    const { app, plugin, ui } = await setup();
+    const { id } = await plugin.commentService.request("comment.post", { path: NOTE, selector: { quote: "First paragraph about the budget." }, text: "Final?", agent: AGENT });
+    await ui.refresh();
+    app.put(NOTE, `Intro.\n\n${TEXT}`);
+    await ui.readDocument(NOTE);
+    assert.deepEqual(ui.location(id), { status: "pending", path: NOTE });
+    await ui.refresh();
+    assert.equal(ui.location(id).line, 4);
+    ui.dispose();
+  });
+
+  it("keeps the places of comments while their note cannot be read, and places the others", async () => {
+    const { app, plugin, ui } = await setup();
+    app.put("Other.md", "# Other\n\nAnother sentence to comment on.\n");
+    const ask = (path, quote) => plugin.commentService.request("comment.post", { path, selector: { quote }, text: "?", agent: AGENT });
+    const held = await ask(NOTE, "budget"), other = await ask("Other.md", "Another sentence to comment on.");
+    await ui.refresh();
+    const before = ui.location(held.id), { cachedRead } = app.vault;
+    app.vault.cachedRead = async file => { if (file.path === NOTE) throw Object.assign(new Error("locked"), { code: "EBUSY" }); return cachedRead(file); };
+    app.put("Other.md", "# Other\n\nMore.\n\nAnother sentence to comment on.\n");
+    await ui.refresh();
+    await ui.readDocument(NOTE);
+    assert.ok(ui.location(held.id) === before, "the place is kept");
+    assert.ok(ui.document(NOTE), "the note still takes comments");
+    assert.equal(ui.location(other.id).line, 4);
+    ui.dispose();
+  });
+
   it("finds a thread again when its note comes back: a created file on a thread's path refreshes the places", async () => {
     const { app, plugin, ui } = await setup();
     const thread = await plugin.commentService.request("comment.post", { path: NOTE, selector: { quote: "First paragraph about the budget." }, text: "Final?", agent: AGENT });

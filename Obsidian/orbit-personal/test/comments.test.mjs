@@ -67,6 +67,7 @@ describe("comments in Orbit in Obsidian Personal: the agent interface", () => {
       const thread = await service.request("comment.post", { path: NOTE, selector: { block: { kind } }, text: `About the ${kind}.`, agent: AGENT });
       assert.equal(thread.anchor.mode, "structure", kind);
       assert.equal(thread.anchor.block, block, kind);
+      assert.equal(thread.anchor.status, "attached", "a structure of a note that nobody changed stands where it was chosen");
     }
     const whole = await service.request("comment.post", { path: NOTE, selector: { document: true }, text: "Overall fine.", agent: AGENT });
     assert.equal(whole.anchor.mode, "document");
@@ -137,6 +138,8 @@ describe("comments in Orbit in Obsidian Personal: the agent interface", () => {
     await service.start();
     const picked = await service.request("comment.select", { path: NOTE, selector: { quote: "same words", occurrence: 2 } });
     assert.deepEqual([picked.startLine, picked.endLine, picked.quote], [5, 5, "same words"]);
+    const section = await service.request("comment.select", { path: NOTE, selector: { start: { quote: "same words", occurrence: 1 }, end: { quote: "here\n", occurrence: 1 } } });
+    assert.deepEqual([section.startLine, section.endLine], [3, 3], "a selection that ends with its line break ends on that line");
     let error = null;
     try { await service.request("comment.select", { path: NOTE, selector: { quote: "same words" } }); } catch (caught) { error = caught; }
     assert.equal(error?.code, "ORBIT_COMMENT_SELECTOR_AMBIGUOUS");
@@ -202,6 +205,8 @@ describe("comments in Orbit in Obsidian Personal: the store", () => {
       const text = app.files.get(NOTE);
       await app.vault.delete(app.vault.getAbstractFileByPath(NOTE));
       assert.equal((await service.thread(thread.id)).document.state, "deleted");
+      const listed = async document => (await service.request("comment.threads", { document })).threads.map(item => item.id);
+      assert.deepEqual([await listed("live"), await listed("any"), await listed("deleted")], [[], [thread.id], [thread.id]], "an agent finds the threads of a note that is gone when it asks for them");
       app.put(NOTE, text);
       const back = await service.thread(thread.id);
       assert.deepEqual([back.path, back.document.state, back.anchor.status], [NOTE, "live", "attached"], "brought back at its path, from the trash, by Git or by Sync");
@@ -439,5 +444,36 @@ describe("comments in Orbit in Obsidian Personal: notes that move or cannot be r
     const thread = await post(service);
     await renamed;
     assert.deepEqual([thread.path, thread.document.state, thread.anchor.status], ["Plan.md", "live", "attached"]);
+  });
+
+  it("says that a thread waits, not that its note is gone, while the note cannot be read, and refuses a reply with that reason", async () => {
+    const { app, service } = setup({ files: { [NOTE]: TEXT, "Other.md": "# Other\n\nText.\n" } });
+    await service.start();
+    const { id, comments } = await post(service);
+    await post(service, "Other.md", "Text.");
+    const cachedRead = app.vault.cachedRead;
+    app.vault.cachedRead = async file => { if (file.path === NOTE) throw failing("EBUSY"); return cachedRead(file); };
+    const { threads } = await service.request("comment.threads", {});
+    assert.deepEqual(threads.map(thread => [thread.path, thread.document.state, thread.anchor.status]).sort(), [[NOTE, "live", "pending"], ["Other.md", "live", "attached"]]);
+    assert.equal(await codeOf(service.request("comment.reply", { threadId: id, text: "Yes.", agent: AGENT, expectedHeads: comments[0].heads })), "NOT_READY");
+  });
+
+  it("lists every other thread when the place of one cannot be worked out", async () => {
+    const { service, plugin } = setup();
+    await service.start();
+    const [broken, fine] = [await post(service), await post(service, NOTE, "timeline")], resolve = service.resolveLocation;
+    service.resolveLocation = function (root, ...rest) { if (root.id === broken.id) throw new TypeError("no place"); return resolve.call(this, root, ...rest); };
+    const { threads } = await service.request("comment.threads", {});
+    assert.deepEqual(new Map(threads.map(thread => [thread.id, thread.anchor.status])), new Map([[fine.id, "attached"], [broken.id, "pending"]]));
+    assert.deepEqual(plugin.warnings.map(warning => warning.event), ["comments.place-failed"]);
+  });
+
+  it("remembers the line of a lost passage, so the note opens there", async () => {
+    const { app, service } = setup();
+    await service.start();
+    const { id } = await post(service, NOTE, "First paragraph about the budget.");
+    app.put(NOTE, "# Plan\n\nNothing alike stands here.\n\nSecond paragraph about the timeline.\n");
+    const { anchor } = await service.thread(id);
+    assert.deepEqual([anchor.detached, anchor.lastLine], [true, 3]);
   });
 });

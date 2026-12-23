@@ -1,7 +1,9 @@
 "use strict";
 const { MarkdownView, TFile } = require("obsidian");
+const { digest } = require("../../../../orbit-core/markdown/markdown");
+const { inActionWords } = require("../../../../orbit-core/ui/action-error");
 const { captureAnchor, resolveAnchor, validateAnchor, normalized, lineAt } = require("../../../../orbit-core/collab/comment-anchor");
-const { captureOrigin, captureRange, resolveRange, versionOf, excerpt } = require("../../../../orbit-core/collab/comment-origin");
+const { captureOrigin, captureRange, resolveRange, excerpt } = require("../../../../orbit-core/collab/comment-origin");
 const { resolveSelector } = require("../../../../orbit-core/collab/comment-selector");
 const { threadModel, threadFilter, threadMatches, byActivity, afterCursor, cursorOf
 } = require("../../../../orbit-core/collab/comment-read-model");
@@ -13,7 +15,7 @@ const { CommentStore, PERSON, coded } = require("./comment-store");
 const { createAnchorFollower } = require("../../../../orbit-core/collab/anchor-follow");
 
 const OPERATIONS = Object.freeze({
-  "comment.threads": ["path", "state", "writer", "since", "limit", "cursor", "author"],
+  "comment.threads": ["path", "state", "writer", "since", "limit", "cursor", "author", "document"],
   "comment.thread": ["id"],
   "comment.select": ["path", "selector"],
   "comment.post": ["path", "selector", "text", "agent"],
@@ -74,7 +76,11 @@ class CommentService {
   async rawOf(p) {
     const f = this.page(p);
     if (!f) return null;
-    try { const raw = await this.app.vault.cachedRead(f); return typeof raw === "string" ? raw : null; } catch { return null; }
+    try {
+      const raw = await this.app.vault.cachedRead(f);
+      if (typeof raw === "string") return raw;
+    } catch (error) { if (!this.page(p)) return null; this.plugin.logger?.warn?.("comments.note-unread", { path: p, reason: error?.code || error?.name || "Error" }); }
+    throw coded("This note could not be read. Try again in a moment.", "NOT_READY");
   }
   async sourceOf(p) {
     if (typeof p !== "string" || !p) throw coded("path names a note of the vault.", "INVALID_ARGUMENT");
@@ -82,19 +88,21 @@ class CommentService {
     if (!file) throw coded(`No note ${p} in this vault.`, "NOT_FOUND");
     return { file, raw: await this.app.vault.cachedRead(file) };
   }
-  locate(root, raw) {
+  locate(root, raw, hash) {
     const anchor = root.values.anchor, range = root.values.range || null;
     const mode = range?.mode === "structure" ? "structure" : "text";
     if (raw === null) return { location: { status: "deleted" }, mode };
     if (anchor.kind === "document") return { location: { status: "attached", from: 0, to: 0, line: 0, exact: true }, mode: "text" };
-    const legacy = resolveAnchor(anchor, raw);
-    return { location: range ? resolveRange(range, raw, legacy, { key: anchor.path }) : legacy, mode };
+    const words = resolveAnchor(anchor, raw, [], { documentHash: hash });
+    return { location: range ? resolveRange(range, raw, words, { key: hash, anchor }) : words, mode };
   }
-  async followed(root, path, raw, location) {
+  async followed(root, path, raw, hash, location) {
     if (raw === null || root.values.anchor.kind === "document" || (location.status === "attached" && location.exact)) return location;
     let follow = null;
-    try { follow = await (this.follower ||= createAnchorFollower(this.app, { onCaughtUp: () => this.changed({ follow: true }) })).follow(root,
-      { path, raw, hash: versionOf(raw).hash });
+    try {
+      this.follower ||= createAnchorFollower(this.app, { onCaughtUp: () => this.changed({ follow: true }),
+        onError: error => this.plugin.logger?.warn?.("comments.follow-failed", { path, reason: error?.name || "Error" }) });
+      follow = await this.follower.follow(root, { path, raw, hash });
     } catch {
       return location;
       }
@@ -102,24 +110,37 @@ class CommentService {
     const { from, to, ...summary } = follow;
     if (follow.state === "pending" || follow.state === "not-followed") return { ...location, follow: summary };
     if (follow.state === "ended") return {
-      status: "detached", follow: summary, ...(location.fallback ? { fallback: location.fallback } : {}) };
+      status: follow.reason === "ambiguous" ? "ambiguous" : "detached", follow: summary, ...(location.fallback ? { fallback: location.fallback } : {}) };
     const text = normalized(raw);
     return { status: "attached", from, to, line: lineAt(text, from), exact: follow.state === "unchanged" && location.exact === true,
       quote: text.slice(from, to), strong: true, follow: summary };
   }
-  async resolveLocation(root, path, raw) {
-    const { location: placed, mode } = this.locate(root, raw);
-    const location = await this.followed(root, path, raw, placed);
+  async resolveLocation(root, path, raw, hash = raw === null ? "" : digest(raw)) {
+    const { location: placed, mode } = this.locate(root, raw, hash);
+    const location = await this.followed(root, path, raw, hash, placed);
+    if (location.status === "attached") this.lastLines.set(root.id, location.line);
+    else if (raw !== null) location.lastLine = location.fallback?.line ?? this.lastLines.get(root.id) ?? lineAt(normalized(raw), root.values.anchor.from);
     return { location, mode };
+  }
+  misplaced(root, path, error) {
+    this.plugin.logger?.warn?.("comments.place-failed", { path, id: root.id, reason: error?.code || error?.name || "Error" });
   }
   async models(roots) {
     const byPath = new Map(), out = [];
     for (const r of roots) { const p = this.pathOf(r); if (!byPath.has(p)) byPath.set(p, []); byPath.get(p).push(r); }
     for (const [p, list] of byPath) {
-      const raw = await this.rawOf(p), text = raw === null ? null : normalized(raw);
+      let raw = null, readable = true;
+      try { raw = await this.rawOf(p); } catch { readable = false; }
+      const text = raw === null ? null : normalized(raw), hash = raw === null ? "" : digest(raw);
+      const document = { state: raw === null && readable ? "deleted" : "live", path: p };
       for (const root of list) {
-        const { location, mode } = await this.resolveLocation(root, p, raw);
-        out.push(threadModel(root, this.repliesOf(root.id), { path: p, location, text, textKey: p, mode, document: { state: raw === null ? "deleted" : "live", path: p } }));
+        const describe = (location, mode, shown) => threadModel(root, this.repliesOf(root.id), { path: p, location, text: shown, textKey: hash, mode, document });
+        const waiting = () => describe({ status: "pending" }, root.values.range?.mode || "text", null);
+        if (!readable) { out.push(waiting()); continue; }
+        try {
+          const { location, mode } = await this.resolveLocation(root, p, raw, hash);
+          out.push(describe(location, mode, text));
+        } catch (error) { this.misplaced(root, p, error); out.push(waiting()); }
       }
     }
     return out;
@@ -148,8 +169,8 @@ class CommentService {
     }
   async select({ path, selector } = {}) {
     const { file, raw } = await this.sourceOf(path), text = normalized(raw), target = resolveSelector(raw, selector), whole = target.mode === "document";
-    return { path: file.path, documentHash: versionOf(raw).hash, mode: target.mode, from: whole ? 0 : target.from, to: whole ? 0 : target.to,
-      startLine: whole ? null : lineAt(text, target.from) + 1, endLine: whole ? null : lineAt(text, target.to) + 1, quote: whole ? "" : excerpt(text,
+    return { path: file.path, documentHash: digest(raw), mode: target.mode, from: whole ? 0 : target.from, to: whole ? 0 : target.to,
+      startLine: whole ? null : lineAt(text, target.from) + 1, endLine: whole ? null : lineAt(text, Math.max(target.from, target.to - 1)) + 1, quote: whole ? "" : excerpt(text,
         target.from, target.to), length: whole ? 0 : target.to - target.from };
   }
   async createThread({ file, raw, from, to, mode = "text", text, agent = null }) {
@@ -233,7 +254,7 @@ class CommentService {
       };
       checkTarget();
       const raw = await this.app.vault.read(file);
-      if (versionOf(raw).hash !== expectedSourceHash) throw coded("The source changed. Read the note again.", "CONFLICT");
+      if (digest(raw) !== expectedSourceHash) throw coded("The source changed. Read the note again.", "CONFLICT");
       const origin = await this.replyOrigin(root, path, raw);
       if (await this.app.vault.read(file) !== raw) throw coded("The source changed. Read the note again.", "CONFLICT");
       checkTarget();
@@ -334,7 +355,7 @@ class CommentService {
     const raw = await this.app.vault.cachedRead(file);
     const { location } = await this.resolveLocation(root, file.path, raw);
     const attached = location.status === "attached" && location.to > location.from;
-    const opened = await revealInNote(this.app, { path: file.path, line: attached ? location.line : 0, flash: false }, { focus: true });
+    const opened = await revealInNote(this.app, { path: file.path, line: attached ? location.line : location.lastLine ?? 0, flash: false }, { focus: true });
     const view = opened?.leaf?.view instanceof MarkdownView ? opened.leaf.view : this.app.workspace.getActiveViewOfType(MarkdownView);
     if (attached && view?.editor && view.file?.path === file.path) {
       const editor = view.editor, from = editor.offsetToPos(location.from), to = editor.offsetToPos(location.to);
