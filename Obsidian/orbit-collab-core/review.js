@@ -395,7 +395,7 @@ class ReviewService {
     if (!info.next.includes(to)) throw refusal(t(VERDICTS.includes(to) ? "Only the page's reviewers can approve, request changes or reopen it." : "You cannot edit this page."), "FORBIDDEN");
     const writeLegacy = legacyReview(parsed.frontmatter);
     this.refusedProperties(file, raw, writeLegacy ? legacyPatch(to, info.round, info.decisionId || newId()) : null);
-    const decision = await this.decisionFor(info, actor, { propose: request, vote: Boolean(CHOICES[to]) }), decisionId = decision.id;
+    const decision = await this.reopened(await this.decisionFor(info, actor, { propose: request, vote: Boolean(CHOICES[to]) }), info, actor), decisionId = decision.id;
     if (CHOICES[to] && this.callouts.get(p)?.decisionId !== decisionId) {
       const restart = Boolean(!info.decisionId && this.callouts.get(p)?.decisionId), standing = replay(decision, this.ballotsOf(decision));
       raw = await this.rewrite(file, fm => { this.signedIn(actor); return reviewAttachment(fm, standing, decisionId, restart); }, raw);
@@ -502,11 +502,7 @@ class ReviewService {
         if (this.file(p) !== file || await this.app.vault.read(file) !== raw) throw new Error(t("This review changed. Review the page again before choosing."));
         this.assertRequest(info, parsed.frontmatter, actor);
       };
-      const decision = await this.decisionFor(info, actor, { propose, beforeWrite });
-      if (propose && info.state === "pending" && replay(decision, this.ballotsOf(decision)).state === "approved") {
-        await beforeWrite();
-        await this.verdict(decision.id, "pending", actor);
-      }
+      const decision = await this.reopened(await this.decisionFor(info, actor, { propose, beforeWrite }), info, actor, beforeWrite);
       if (!existingInfo || decision.id !== info.decisionId || callout?.decisionId !== decision.id) {
         const restart = Boolean(!info.decisionId && callout?.decisionId);
         const nextText = await this.rewrite(file, fm => {
@@ -543,6 +539,12 @@ class ReviewService {
       allowOther: false, eligible: info.reviewers, quorum: 1, closesAt: "", status: "open", outcome: "",
       rationale, taskId: "", priority: "none",
     }, { expectedHeads: [], beforeWrite, notBefore: Math.max(before, vacatedAt(info.path, { moves: api.moves, lifecycle: api.documentLifecycle })) });
+  }
+  async reopened(decision, info, actor, beforeWrite = null) {
+    if (info.state !== "pending" || replay(decision, this.ballotsOf(decision)).state !== "approved") return decision;
+    await beforeWrite?.();
+    await this.verdict(decision.id, "pending", actor);
+    return this.plugin.api.get("decision", decision.id);
   }
   latest(decision) {
     let last;
