@@ -100,6 +100,22 @@ for (const [way, open] of Object.entries(WAYS)) {
   });
 }
 
+for (const [how, add] of [
+  ["the edit dialog", async (f, id) => { const dialog = editor(f, id); dialog.setField("links", [...dialog.links, BUDGET]); dialog.form.emit("submit"); await until(() => dialog.disposed || dialog.error); assert.ok(dialog.disposed, dialog.live.textContent); }],
+  ["the task details", async (f, id) => { const { pane } = details(f, id); pane.changeItems("links", [], [BUDGET]); await f.settle(); assert.equal(pane.error, ""); }],
+  ["the Board's interface", async (f, id) => { const { links } = f.shown(id).values; await f.plugin.publicApi().updateTask(id, { links: [...links, BUDGET] }, { shown: { links } }); }],
+]) test(`the next page of a name can be linked in ${how} beside the renamed page that the task was made for`, async t => {
+  const f = await realServiceFixture({ notes: { ...PAGES, [BUDGET]: "这期的预算\n" } });
+  t.after(() => f.cleanup());
+  const { id } = await f.createTask({ title: "跟进", links: [BUDGET, GUIDE] }), note = f.memberNote("alice"), stored = () => parsePersonalTasks(f.memory.texts.get(note)).tasks[0].data.links, before = minutes => Date.now() - minutes * 60000;
+  f.memory.put(note, f.memory.texts.get(note).replace(/"(created|updated)At":"[^"]+"/g, (_, step) => `"${step}At":"${new Date(before(120)).toISOString()}"`));
+  await f.service.scan();
+  await indexed(t, f, [commit(1, written(BUDGET, 1)), { ...commit(2, renamed(BUDGET, MOVED)), at: before(60) }, { ...commit(3, written(BUDGET, 3)), at: before(59) }]);
+  assert.deepEqual([f.shown(id).values.links, stored()], [[MOVED, GUIDE], [BUDGET, GUIDE]]);
+  await add(f, id);
+  assert.deepEqual([[...f.shown(id).values.links].sort(), [...stored()].sort()], [[BUDGET, GUIDE, MOVED].sort(), [BUDGET, GUIDE, MOVED].sort()]);
+});
+
 test("a task in a shared record shows the page it was made for, also when another page has that page's old name", async t => {
   const f = await realServiceFixture({ notes: { ...PAGES, [BUDGET]: "这期的预算\n" } });
   t.after(() => f.cleanup());

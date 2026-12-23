@@ -33,7 +33,8 @@ const holdMod = () => require("./sync-hold");
 const taskGraphMod = () => require("./task-graph");
 const taskTreeMod = () => require("../orbit-core/tasks/task-tree");
 const unsettledMod = () => require("./unsettled-tasks");
-const whenTaskLinked = task => require("../orbit-core/collab/page-links").whenTaskLinked(task);
+const pageLinksMod = () => require("../orbit-core/collab/page-links");
+const whenTaskLinked = task => pageLinksMod().whenTaskLinked(task);
 const stable = v => historyMod().stable(v);
 
 const fail = msg => { throw new Error(msg); };
@@ -48,7 +49,6 @@ const errMsg = e => (e instanceof Error ? e.message : String(e));
 const errName = e => e?.name || "Error";
 const toTime = v => { const at = Date.parse(v || ""); return Number.isFinite(at) ? at : 0; };
 const pushMap = (map, k, v) => { let a = map.get(k); if (!a) map.set(k, (a = [])); a.push(v); };
-const storedLinks = (shown, moved) => [...new Set(shown.flatMap(p => (moved && has(moved, p) ? moved[p] : [p])))];
 const mtimeMsOf = s => (
   typeof s?.mtimeMs === "number" && Number.isFinite(s.mtimeMs) ? s.mtimeMs
     : typeof s?.mtime === "number" && Number.isFinite(s.mtime) ? s.mtime
@@ -1844,7 +1844,10 @@ class WorkspaceService {
         const { updatePersonalTask } = personalMod();
         const known = live.values.links || [], hints = repairs ? this.metaHints(live.source.text, file.path) : [];
         const base = { ...(repairs ? this.staleRelations(live.values, hints) : null), ...patch };
-        const followed = p => { const at = known.indexOf(p); return at < 0 ? this.follow(p) : this.follow(p, whenTaskLinked(live), hints.length === known.length ? hints[at] : null); };
+        const followed = p => {
+          const at = known.indexOf(p), next = at < 0 ? p : this.follow(p, whenTaskLinked(live), hints.length === known.length ? hints[at] : null), isBeside = next !== p && patch.links.includes(next) && !known.includes(next);
+          return at < 0 || isBeside ? this.follow(p) : next;
+        };
         if (repairs && patch.links) base.links = [...new Set(patch.links.map(followed))];
         let next = updatePersonalTask(raw, rec.id, base, this.taskContext(file.path, { ...live.values, ...base }));
         if (next !== raw) {
@@ -1903,7 +1906,7 @@ class WorkspaceService {
     assertCanEdit(rec, actor, patch);
     this.assertEditDoc(rec.source.path, this.documents.get(rec.source.path), actor);
     if (options.expectedHeads && !sameJson(options.expectedHeads, rec.heads)) fail("Task changed after display; review before saving.");
-    if (patch.links) patch.links = storedLinks(patch.links, options.movedLinks || rec.movedLinks);
+    if (patch.links) patch.links = pageLinksMod().storedLinks(patch.links, options.movedLinks || rec.movedLinks);
     this.validateRelations(id, { ...rec.values, ...patch }, rec.values);
     const stored = Array.isArray(rec.values.related) ? rec.values.related : [], related = patch.related || stored;
     const relatedNoop = has(patch, "related") && !options.beforeWrite && Object.keys(patch).length === 1 && stable(stored) === stable(related);

@@ -27,4 +27,9 @@ function linkedPages(record, placeOf) {
   }));
 }
 
-module.exports = { linkedPages, whenLinked, whenTaskLinked, whenWritten };
+function storedLinks(shown, moved) {
+  const isAlsoShown = (path, stored) => stored !== path && shown.includes(stored);
+  return [...new Set(shown.flatMap(path => (Object.hasOwn(moved || {}, path) && !moved[path].some(stored => isAlsoShown(path, stored)) ? moved[path] : [path])))];
+}
+
+module.exports = { storedLinks, linkedPages, whenLinked, whenTaskLinked, whenWritten };
