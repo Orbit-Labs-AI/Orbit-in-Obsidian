@@ -80,7 +80,7 @@ Source: `Obsidian/tweet-card/src/`, `Obsidian/diagrams/src/`, `Obsidian/orbit-co
 - **Retry** and **Refresh cards in this note** ask at once.
 - An older answer stays on screen while a card asks and when it fails. Only `gone` replaces it, and removes it from the cache. Text alone never replaces a full X post.
 - At GitHub's limit the public address is not asked until the time GitHub names.
-- GitHub cards without an answer ask by themselves when GitHub answers Orbit Projects again, and all of them when its account or connection changes. Nothing of the former account stays on screen.
+- GitHub cards without an answer ask by themselves when GitHub answers Orbit Projects again and enough requests are left, and all of them when its account or connection changes. Nothing of the former account stays on screen.
 
 ## Who draws a diagram
 

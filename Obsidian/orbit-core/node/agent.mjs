@@ -82,7 +82,7 @@ function helpText(defaultMode) {
     'Usage: node agent.mjs --vault <registered-name> --path <absolute-vault-root> --input <request.json> [--mode collab|personal|auto]',
     'Obsidian must be running with its CLI and the Orbit plugins enabled. decision.* goes to Orbit Decisions, '
       + 'notify.* to Orbit Notify, sync.* to Orbit Sync, projects.* to Orbit Projects, everything else to Orbit Identity '
-      + `(or Orbit in Obsidian Personal in personal mode). ${shared} See CONTRACT.md.`,
+      + `(or Orbit in Obsidian Personal in personal mode). ${shared} docs/agent/orbit-collab/agent-bridge-reference.md describes every request.`,
   ].join('\n');
 }
 
