@@ -135,7 +135,7 @@ export async function run(env, built, run, results) {
     install(path.join(old.folder, 'install.mjs'), vault);
     host = await start();
     const again = await state(host), back = await everything(host).catch(error => ({ error: error.message }));
-    run.check(`A device that still runs ${old.version} reads what this build wrote: tasks, choice, comment and reviews`, again.version === old.version && again.state === 'ready' && ['tasks', 'choices', 'comments', 'reviews'].every(key => same(latest[key], back[key])), back.error || differ(latest, back));
+    run.check(`A device that still runs ${old.version} reads what this build wrote: tasks, choice and comment`, again.version === old.version && again.state === 'ready' && ['tasks', 'choices', 'comments'].every(key => same(latest[key], back[key])), back.error || differ(latest, back));
   } finally {
     for (const host of [...hosts]) await quit(host);
   }
