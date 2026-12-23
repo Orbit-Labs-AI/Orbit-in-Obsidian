@@ -247,7 +247,11 @@ class PageStays {
   }
   names(path, record = null) {
     const page = record ? this.pageSince(path, record) : this.latest(path);
-    return page ? [page, ...this.wayTo(page).reverse().map(({ before }) => before)].map(stay => ({ path: stay.path, took: this.takeover(stay) })) : [];
+    return page ? [page, ...this.wayTo(page).reverse().map(({ before }) => before)].map(stay => ({ path: stay.path, took: this.takeover(stay), next: this.successor(stay)?.came || null })) : [];
+  }
+  successor(page) {
+    const own = this.takeover(page);
+    return this.at(page.path).filter(stay => stay !== page && knows(stay.came, page.came)).sort(byArrival).find(stay => this.takeover(stay) !== own);
   }
   takeover(page) {
     const isPast = step => knows(page.came, step), isSame = path => nfc(path) === nfc(page.path), own = this.wayTo(page).find(({ before }) => isSame(before.path))?.before;

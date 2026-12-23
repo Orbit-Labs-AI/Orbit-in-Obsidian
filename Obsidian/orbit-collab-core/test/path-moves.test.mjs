@@ -813,6 +813,8 @@ describe("a history that several members wrote at once", () => {
         assert.deepEqual(names(moves, NEW), [[NEW, null], [P, 3]], "under its next name it still knows the one that it took");
         assert.deepEqual(names(moves, P), [[P, null], [OLD, null], [P, null]], "a page that comes back to its own name takes it from nobody");
         assert.deepEqual(moves.names("Never seen.md"), [{ path: "Never seen.md", took: null }]);
+        const passed = (path, n) => moves.names(path, n && { since: 0, commit: sha(n) }).map(({ path: name, next }) => [name, next && Number(next.sha)]);
+        assert.deepEqual([passed(NEW), passed(P), passed(P, 1), passed(P, 3), passed(P, 4)], [[[NEW, null], [P, 9]], [[P, null], [OLD, null], [P, 3]], [[P, 3]], [[P, 9]], [[P, 7]]], "in which commit another page took the name after it");
       }
     }
   });

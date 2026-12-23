@@ -206,7 +206,8 @@ class PathMoves {
     return this.pages.way(p).filter(m => m.from !== m.to).map(({ from, to, by }) => ({ from, to, at: by.at, login: by.login || null, sha: by.sha || null }));
   }
   names(p, record) {
-    const names = this.ready ? this.pages.names(p, record).map(({ path, took }) => ({ path, took: took?.sha ? { sha: took.sha, at: took.at } : null })) : [];
+    const inGit = step => (step?.sha ? { sha: step.sha, at: step.at } : null);
+    const names = this.ready ? this.pages.names(p, record).map(({ path, took, next }) => ({ path, took: inGit(took), next: inGit(next) })) : [];
     return names.length ? names : [{ path: p, took: null }];
   }
   cameBack(p) { return !this.pages.isLeft(p) && this.pages.way(p).some(({ from, to }) => nfc(from) === nfc(to) || archivedPath(from, this.app)); }
