@@ -23,6 +23,65 @@ async function startedLog(notes = {}, { at = NOON, folder = "", root = temporary
 const saved = folder => readFileSync(path.join(folder, "log.jsonl"), "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line));
 const flat = entries => entries.flatMap(entry => entry.changes.map(change => [entry.source, ...change].join(" ")));
 
+describe("The change log keeps what it saw", () => {
+  it("writes the changes of both sources in the order in which they happened, so a page renamed in the same minute keeps its edit", async () => {
+    const run = await startedLog({ "Draft.md": "one", "Log.md": "x" });
+    run.log.push(LOCAL, ["M", "Log.md"]);
+    run.log.push(OUTSIDE, ["M", "Draft.md"]);
+    run.log.push(LOCAL, ["R", "Plan.md", "Draft.md"]);
+    run.log.push(OUTSIDE, ["M", "Log.md"]);
+    await run.log.flush();
+    const rows = pageRows(run.log.entries);
+    assert.deepEqual(rows.filter(row => row.path === "Draft.md"), []);
+    assert.deepEqual(rows.filter(row => row.path === "Plan.md").map(row => [row.source, row.action]).sort(), [[LOCAL, "moved"], [OUTSIDE, "edited"]]);
+    await run.log.dispose();
+  });
+
+  it("writes a minute after the first change of a batch, also while changes keep arriving", async t => {
+    const run = await startedLog({ "Draft.md": "one" });
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    for (let second = 0; second < 64; second += 4) { run.log.push(LOCAL, ["M", "Draft.md"]); t.mock.timers.tick(4000); }
+    assert.ok(run.log.entries.length > 0, "nothing was written after a minute of steady typing");
+    t.mock.timers.reset();
+    await run.log.dispose();
+  });
+
+  it("keeps changes that could not be written and writes them with the next batch", async () => {
+    const run = await startedLog({ "Draft.md": "one" }), real = run.log.folder;
+    writeFileSync(path.join(real, "blocked"), "");
+    run.log.folder = path.join(real, "blocked", "log");
+    run.log.push(LOCAL, ["M", "Draft.md"]);
+    await run.log.flush();
+    run.log.folder = real;
+    run.log.push(LOCAL, ["D", "Draft.md"]);
+    await run.log.flush();
+    assert.deepEqual(flat(saved(real)), ["local M Draft.md", "local D Draft.md"]);
+    await run.log.dispose();
+  });
+
+  it("starts a new line after a line that a crash cut off", async () => {
+    const root = temporary(), folder = path.join(root, "log");
+    mkdirSync(folder, { recursive: true });
+    appendFileSync(path.join(folder, "log.jsonl"), `${JSON.stringify({ id: "a", at: NOON - HOUR, source: LOCAL, changes: [["M", "Draft.md"]] })}\n{"id":"b","at":17`);
+    const run = await startedLog({ "Draft.md": "one" }, { root, folder });
+    run.log.push(LOCAL, ["D", "Draft.md"]);
+    await run.log.dispose();
+    const again = await startedLog({}, { root, folder });
+    assert.deepEqual(flat(again.log.entries.slice(0, again.log.loaded)), ["local M Draft.md", "local D Draft.md"]);
+    await again.log.dispose();
+  });
+
+  it("writes the open batch when Obsidian quits and lets the quit wait for it", async () => {
+    const run = await startedLog({ "Draft.md": "one" }), waiting = [];
+    run.log.push(LOCAL, ["M", "Draft.md"]);
+    run.app.workspace.trigger("quit", { addPromise: work => waiting.push(work) });
+    assert.equal(waiting.length, 1, "the quit waits for the write");
+    await Promise.all(waiting);
+    assert.deepEqual(flat(saved(run.folder)), ["local M Draft.md"]);
+    await run.log.dispose();
+  });
+});
+
 describe("The change log tells the person's changes from the others", () => {
   it("counts a note you type in as yours for half a minute, in every window, and an agent's edit of the open note as outside", async () => {
     const run = await startedLog({ "Draft.md": "one", "Open.md": "one" });
@@ -46,6 +105,22 @@ describe("The change log tells the person's changes from the others", () => {
     run.write("From an agent.md", "text");
     await run.log.flush();
     assert.deepEqual(flat(run.log.entries), ["local A Untitled.md", "outside A From an agent.md"]);
+    await run.log.dispose();
+  });
+
+  it("counts a file you add, rename or delete right after your own input as yours, also in a second window", async () => {
+    const run = await startedLog({ "Draft.md": "one", "Old.md": "one", "Kept.md": "one" }), second = { name: "second" };
+    run.app.workspace.trigger("window-open", {}, { document: second });
+    run.plugin.act("keydown", second);
+    run.pass(1000);
+    run.rename("Draft.md", "Plan.md");
+    run.write("Kept.md", "the links that Obsidian rewrites after the rename");
+    run.pass(10000);
+    run.rename("Old.md", "Moved by a sync tool.md");
+    run.plugin.act("pointerdown");
+    run.remove("Plan.md");
+    await run.log.flush();
+    assert.deepEqual(flat(run.log.entries), ["local R Plan.md Draft.md", "local M Kept.md", "outside R Moved by a sync tool.md Old.md", "local D Plan.md"]);
     await run.log.dispose();
   });
 });

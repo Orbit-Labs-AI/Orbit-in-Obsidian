@@ -8,6 +8,8 @@ const { yieldTurn } = require("../../../../orbit-core/runtime/schedule");
 const { inStore, storeRoot } = require("../../../core/store-layout");
 const { isPersonalTaskPath } = require("../../../core/personal-tasks");
 const { reviewState } = require("../../../core/review-state");
+const { onQuit } = require("../../../../orbit-core/runtime/quit");
+const { readDeviceFile, readDeviceJson, writeDeviceFile } = require("./device-file");
 const { t } = require("./todos");
 
 const LOCAL = "local", OUTSIDE = "outside", SOURCES = Object.freeze([LOCAL, OUTSIDE]);
@@ -48,14 +50,7 @@ function normalizeDay(day, raw) {
 }
 const touch = (d, p, fl) => { const r = (d.pages[p] ||= [0, 0, 0, 0, 0]); r[4] |= fl; return r; };
 const noteWords = s => countWords(visibleText(String(s).replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, "")));
-const readJson = f => fsp.readFile(f, "utf8").then(JSON.parse).catch(() => null);
-
-async function atomicWrite(file, text) {
-  const tmp = `${file}.tmp.${process.pid}.${Math.random().toString(36).slice(2, 8)}`;
-  await fsp.mkdir(paths.dirname(file), { recursive: true });
-  await fsp.writeFile(tmp, text, "utf8");
-  try { await fsp.rename(tmp, file); } catch (e) { await fsp.rm(tmp, { force: true }).catch(() => {}); throw e; }
-}
+const readJson = f => readDeviceJson(f).catch(() => null);
 
 class ChangeLog {
   constructor({ app, folder, records = () => null, clock = Date.now }) {
@@ -137,7 +132,8 @@ class ChangeLog {
     on(ws, "editor-change", (_editor, info) => { if (info?.file?.path) this.typed.set(info.file.path, this.clock()); });
     on(ws, "file-open", f => this.onOpen(f));
     this.watchInput(plugin);
-    on(ws, "quit", () => { void this.flush(); });
+    plugin.register(onQuit(this.app, () => { this.closing = true; return this.disposed ? null : this.flush(); }));
+    if (typeof window !== "undefined") plugin.registerDomEvent(window, "pagehide", () => { this.closing = true; if (!this.disposed) void this.flush(); });
     this.reviews = new Map();
     for (const f of vault.getMarkdownFiles()) {
       if (this.tracks(f)) {
@@ -155,7 +151,8 @@ class ChangeLog {
   }
 
   async load() {
-    const raw = await fsp.readFile(this.fp("log.jsonl"), "utf8").catch(e => (e.code === "ENOENT" ? "" : Promise.reject(e)));
+    const raw = await readDeviceFile(this.fp("log.jsonl"));
+    this.cutOff = Boolean(raw) && !raw.endsWith("\n");
     for (const line of raw.split("\n")) if (line.trim()) try {
       const v = JSON.parse(line), src = SOURCES.includes(v.source) ? v.source : v.by === "me" ? LOCAL : OUTSIDE;
       if (v?.id && v.at > 0 && v.changes?.length) this.entries.push({ id: v.id, at: v.at, source: src, changes: v.changes });
@@ -171,17 +168,24 @@ class ChangeLog {
   }
 
   writeDisk(snap = false) {
-    const lines = this.buf.splice(0);
+    let lines = this.buf.splice(0);
     if (snap) this.dirty = false;
     if (!lines.length && !snap) return this.wt;
     const body = snap ? JSON.stringify({ at: this.clock(), excluded: [storeRoot()], files: Object.fromEntries([...this.files].map(([p, s]) => [p,
       this.words.has(p) ? [...s, this.words.get(p)] : s])) }) : "";
     return (this.wt = this.wt.then(async () => {
       await fsp.mkdir(this.folder, { recursive: true });
-      if (lines.length) await fsp.appendFile(this.fp("log.jsonl"), lines.join(""), "utf8");
-      if (body) await atomicWrite(this.fp("snapshot.json"), body);
-    }).catch(() => {}));
+      if (lines.length) await fsp.appendFile(this.fp("log.jsonl"), (this.cutOff ? "\n" : "") + lines.join(""), "utf8");
+      if (lines.length) this.cutOff = false;
+      lines = [];
+      if (body) await writeDeviceFile(this.fp("snapshot.json"), body);
+    }).catch(() => {
+      this.buf = [...lines, ...this.buf];
+      this.dirty = true;
+      this.later();
+    }));
   }
+  later() { if (!this.disposed) this.qt ||= setTimeout(() => { if (!this.disposed) void this.flush(); }, 60000); }
 
   moveWords(fr, to) {
     if (this.words.has(fr) && fr !== to) {
@@ -193,8 +197,8 @@ class ChangeLog {
   push(src, ch, at = this.clock()) {
     if (this.disposed) return;
     this.pend.push([src, ch, at]);
-    clearTimeout(this.qt);
-    this.qt = setTimeout(() => { if (!this.disposed) void this.flush(); }, 60000);
+    if (this.closing) void this.flush();
+    else this.later();
   }
 
   reconcile() {
@@ -262,18 +266,17 @@ class ChangeLog {
   flush() {
     clearTimeout(this.qt);
     this.qt = null;
-    const all = this.pend.splice(0);
-    for (const src of SOURCES) {
-      const ls = all.filter(x => x[0] === src);
-      if (!ls.length) continue;
-      let maxAt = ls[0][2];
-      const changes = new Array(ls.length);
-      for (let i = 0; i < ls.length; i++) {
-        if (ls[i][2] > maxAt) maxAt = ls[i][2];
-        changes[i] = ls[i][1];
-      }
-      this.append(src, maxAt, changes);
+    const all = this.pend.splice(0), runs = [], joinable = new Map();
+    for (const [src, change, at] of all) {
+      const places = "ADR".includes(change[0]), last = runs.at(-1);
+      let run = places ? (last?.src === src ? last : null) : joinable.get(src);
+      if (!run) runs.push(run = { src, at, changes: [] });
+      if (places) joinable.clear();
+      joinable.set(src, run);
+      run.at = Math.max(run.at, at);
+      run.changes.push(change);
     }
+    for (const run of runs) this.append(run.src, run.at, run.changes);
     return this.writeDisk(all.length > 0 || this.dirty);
   }
 
@@ -418,7 +421,7 @@ class ChangeStats {
     if (!this.dirty) return this.wt;
     this.dirty = false;
     const cut = addDays(dayKey(Date.now()), -400), days = Object.fromEntries([...this.days].filter(([k]) => k >= cut).sort());
-    return (this.wt = this.wt.then(() => atomicWrite(this.file, JSON.stringify({ version: 2, days }))).catch(() => {}));
+    return (this.wt = this.wt.then(() => writeDeviceFile(this.file, JSON.stringify({ version: 2, days }))).catch(() => {}));
   }
   readView({ from, to } = {}) {
     const last = DAY_KEY.test(to || "") ? to : dayKey(Date.now()), first = DAY_KEY.test(from || "") ? from : addDays(last, -400);
