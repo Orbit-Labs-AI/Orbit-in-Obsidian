@@ -49,6 +49,10 @@ const uniq = (l, fn) => [...new Set(A(l).map(fn).filter(Boolean))];
 const pointersOf = n => (n.home?.subject ? [n.home.key, ...n.refs] : n.refs);
 const attUsers = (g, k, live) => [...(g.usersOf.get(k) || [])].filter(live).length;
 const mayMissUses = known => Boolean(known.unchecked?.length || known.linksUnread);
+function unshown(attachments, { impact, g }) {
+  const shown = new Set(impact.attachments.collected.map(({ key }) => key));
+  return g && mayMissUses(g) ? attachments.collected.filter(({ key }) => !shown.has(key)) : [];
+}
 const allow = (n, c) => (c === "keep" ? n.may.keep || n.may.rescue : c === "delete" ? n.may.delete : n.may.archive);
 const isLocked = (n, reason) => !n.may.archive && reason !== "home" && reason !== "owner";
 
@@ -429,6 +433,6 @@ function graphOf(c, reg) {
 const _ = { T, O, A, nfc, low, norm, base, dir, stem, sub, err, isMd, isDir, cmp, iso, byIso, safe, push, add, cut, day: todayIso, KIND };
 
 module.exports = {
-  CATEGORIES, keyOf, pathKey, buildGraph, evaluate, isLocked, plan, scan, pointersOf, mayMissUses,
+  CATEGORIES, keyOf, pathKey, buildGraph, evaluate, isLocked, plan, scan, pointersOf, mayMissUses, unshown,
   createRegistry, builtInProviders, validProvider, graphOf, _,
 };

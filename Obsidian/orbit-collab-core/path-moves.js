@@ -68,7 +68,7 @@ class PathMoves {
   note(from, to) {
     const step = { from, to, login: this.actor?.() || null, at: Date.now() };
     this.noted.push(step);
-    this.pages.note(step);
+    step.stay = this.pages.note(step);
     this.turn++;
     this.chg();
   }
@@ -79,6 +79,7 @@ class PathMoves {
   noteCreation(p) {
     if (this.dead || typeof p !== "string" || !p || hiddenPath(p) || !this.pages.isLeft(p)) return;
     this.note("", p);
+    void this.refresh();
   }
   chg() { try { this.onChange(); } catch {} }
   refresh() {
@@ -109,9 +110,21 @@ class PathMoves {
     if (!head) return false;
     if (isNews && this.ready && head !== this.own) this.hold(UNREAD);
     const unread = await this.unreadAt(head, landing), settle = () => { if (!this.ag) this.hold(unread); };
-    if (isNews) return this.readTo(head, settle);
-    settle();
-    return false;
+    const isNew = isNews && await this.readTo(head, settle);
+    if (!isNews) settle();
+    return await this.settleArrivals(head) || isNew;
+  }
+  async settleArrivals(head) {
+    const { pages } = this;
+    this.noted = this.noted.filter(({ from, stay }) => from || (stay && !stay.came.sha));
+    const open = this.noted.filter(({ from, stay, asked }) => !from && asked !== head && pages.isOnlyNoted(stay)), specsOf = ({ to }) => [...new Set([to, nfc(to)])].map(path => `${head}:${path}`);
+    if (!open.length) return false;
+    const found = await this.git.blobs(open.flatMap(specsOf), { check: true }).catch(() => null);
+    if (!found || pages !== this.pages) return false;
+    open.forEach(step => { step.asked = head; });
+    const settled = open.filter(step => specsOf(step).some(spec => found.get(spec)?.present) && pages.forget(step.stay));
+    this.noted = this.noted.filter(step => !settled.includes(step));
+    return settled.length > 0;
   }
   async unreadAt(head, landing) {
     if (!landing || landing.target === head || Date.now() - landing.at >= LANDING_MS || this.pages.hasRead(landing.target)) return null;
@@ -125,7 +138,7 @@ class PathMoves {
     if (this.dead) return false;
     const pages = base ? known : new PageStays(), before = pages.changes;
     pages.record(commits, { head, graph: [...graph].reverse() });
-    if (pages !== this.pages) for (const step of this.noted) if (!step.from || !pages.isLeft(step.from)) pages.note(step);
+    if (pages !== this.pages) for (const step of this.noted) if (!step.from || !pages.isLeft(step.from)) step.stay = pages.note(step);
     const ch = pages !== this.pages || pages.changes !== before;
     Object.assign(this, { pages, saved: null, ready: true });
     this.turn++;
@@ -177,7 +190,8 @@ class PathMoves {
   whereabouts(p, { since = null, until = null, gone = null, event = "", commit = "" } = {}) {
     const file = at(this.app, p), here = file && { state: "here", at: file.path || p, ends: [] }, isDated = since !== null || gone !== null;
     if (here && !isDated) return here;
-    const pages = isDated ? this.pages.pagesFor(p, { since: since ?? 0, until, gone, event, commit }) : [], { touches, ...found } = this.pages.whereabouts(p, x => has(this.app, x), pages.length ? pages : undefined), isSeen = !this.ready && !this.unread && found.state === "moved";
+    const livesAt = ({ state, at: last, places }) => { const live = state === "split" && last ? places.filter(x => !archivedPath(x, this.app)) : []; return live.length === 1 ? live[0] : last; };
+    const pages = isDated ? this.pages.pagesFor(p, { since: since ?? 0, until, gone, event, commit }) : [], { touches, ...told } = this.pages.whereabouts(p, x => has(this.app, x), pages.length ? pages : undefined), found = { ...told, at: livesAt(told) }, isSeen = !this.ready && !this.unread && found.state === "moved";
     if (!isSeen && this.isUnread(touches)) return { ...found, state: "unread", at: null, last: found.at };
     if (here && (!pages.length || nfc(found.at) === nfc(p))) return here;
     return { ...found, at: found.at && (at(this.app, found.at).path || found.at) };
@@ -209,6 +223,7 @@ class PathMoves {
   trail(p, record) { return this.ready ? this.pages.placesSince(p, record) : [p]; }
   isCommitted(p) { return this.ready && this.pages.isCommitted(p); }
   livesOn(p, record) { return this.ready && this.pages.livesOn(p, record); }
+  wasLastPage(from, record, now) { return this.ready && this.pages.wasLastPage(from, record, now); }
   isLater(step, record) { return this.ready ? this.pages.isLater(step, record) : null; }
   dispose() {
     if (!this.dead && this.uns > 0) this.saveIndex();

@@ -110,9 +110,20 @@ class PageStays {
   }
 
   note({ from, to, login, at }) {
-    if (!from && !this.isLeft(to)) return;
+    if (!from && !this.isLeft(to)) return null;
     const by = { sha: null, login, email: "", at, node: this.head, turn: ++this.turns };
-    this.enter(to, by, from ? this.leave(from, by) : []);
+    return this.enter(to, by, from ? this.leave(from, by) : []);
+  }
+  isOnlyNoted(arrival) {
+    const isInGit = exit => Boolean(exit.by.sha || exit.to?.came.sha);
+    return !arrival.came.sha && isHere(arrival) && this.at(arrival.path).every(stay => stay === arrival || stay.left.some(isInGit));
+  }
+  forget(arrival) {
+    if (!this.isOnlyNoted(arrival)) return false;
+    this.paths.set(nfc(arrival.path), this.at(arrival.path).filter(stay => stay !== arrival));
+    this.all = this.all.filter(stay => stay !== arrival);
+    this.changes++;
+    return true;
   }
   isLeft(path) {
     const stays = this.at(path);
@@ -215,6 +226,11 @@ class PageStays {
     if (page) go(page);
     const [taken] = [...stays].filter(stay => nfc(stay.path) === nfc(removed.path)).sort(byArrival);
     return [...stays].some(stay => isHere(stay) && stay !== taken);
+  }
+  wasLastPage(from, record, { path, was }) {
+    const page = this.pageSince(from, record), isOver = next => next !== page && next.seen && !isHere(next) && page.left.some(exit => knows(next.came, exit.by));
+    if (!page || isHere(page) || this.at(from).some(isOver)) return false;
+    return nfc(from) === nfc(was) || this.endsOf(page, new Set()).some(({ stay, exit }) => !exit && nfc(stay.path) === nfc(path));
   }
   departures(path) { return [...new Set(this.at(path).flatMap(stay => stay.left))].sort(byStep); }
   latest(path) { return [...this.at(path)].sort((a, b) => isHere(a) - isHere(b) || byArrival(a, b)).at(-1) || null; }

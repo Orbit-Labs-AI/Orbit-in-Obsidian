@@ -382,6 +382,7 @@ class OrbitIdentityPlugin extends Plugin {
         collect: dryRef("collect"),
         settle: dryRef("settle"),
         restore: dryRef("restore"),
+        keepPage: refAsync((s, i) => s.keepPage(i)),
         archive: dryApply("archive"),
         delete: dryApply("delete"),
         intercept: refAsync((s, action, files) => s?.intercept(action, files) ?? "native"),
@@ -559,14 +560,7 @@ class OrbitIdentityPlugin extends Plugin {
     try { plan = await service.restoreOffer({ path: file.path }); } catch (err) { new Notice(String(err?.message || err)); return; }
     if (!await require("../../orbit-collab-core/lifecycle-dialog").openRestoreDialog(service, { path: file.path, plan })) return;
     try {
-      const { operations, left = [] } = await service.restore({ path: file.path, dryRun: false, shown: plan });
-      const name = file.name || file.path, errors = new Set([...operations.flatMap(o => o.errors.map(e => t(e.error))), ...left.map(row => t(row.reason))]);
-      if (errors.size) {
-        const lines = [t("Restored {name}, but Orbit could not bring everything back: {errors}", { name, errors: [...errors].slice(0, 3).join("; ") })];
-        const actors = service.retryActors(operations);
-        if (actors.length) lines.push(t("Orbit on the devices of {people} will try again after syncing. A maintainer’s device can take over after a day.", { people: actors.map(a => "@" + a).join(t(", ")) }));
-        new Notice(lines.join("\n"), 0);
-      } else new Notice(t("Restored {name} with what went with it.", { name }));
+      service.tellRestored(file.name || file.path, await service.restore({ path: file.path, dryRun: false, shown: plan }));
     } catch (err) {
       new Notice(String(err?.message || err));
     }
