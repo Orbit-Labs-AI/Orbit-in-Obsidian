@@ -554,34 +554,32 @@ class WorkspaceService {
   }
   async migrateFromMarkdown(path = place("tasks"), { dryRun = false } = {}) {
     return this.save(async () => {
-      const adapter = this.app.vault.adapter;
-      if (!await adapter.exists(path)) return {
-        tasks: [], keptText: "", stats: {
-          imported: 0, skipped: 0, preservedBlocks: 0 }, applied: false };
-      const raw = await adapter.read(path);
-      const { tasks, keptText, stats } = extractLegacyMarkdown(raw);
-      let imported = 0, skipped = 0;
-      const out = [];
+      const { adapter } = this.app.vault, raw = await fileText(adapter, path);
+      if (raw === null) return { tasks: [], keptText: "", stats: { imported: 0, skipped: 0, preservedBlocks: 0 }, applied: false };
+      const { tasks, keptText, stats } = extractLegacyMarkdown(raw), isStored = item => this.lastChange.has(item.id), out = [];
       for (const item of tasks) {
-        if (this.dbRecords.has(item.id)) { skipped++; continue; }
-        const values = normalizeValues(item);
-        const rec = freezeRecord({ id: item.id, source: { kind: "db", path: place("tasksDb"), line: -1, ref: item.id }, heads: ["1"], values });
-        out.push(rec);
-        imported++;
-        if (!dryRun) {
-          await this.appendDbEvent({ schema: 1, op: "migrate", id: item.id, at: values.updatedAt, rev: 1, values, source: rec.source });
-          this.dbRecords.set(item.id, rec);
-        }
+        if (isStored(item)) continue;
+        const values = normalizeValues(item), source = { kind: "db", path: place("tasksDb"), line: -1, ref: item.id };
+        const record = freezeRecord({ id: item.id, source, heads: ["1"], values });
+        out.push(record);
+        if (dryRun) continue;
+        await this.appendDbEvent({ schema: 1, op: "migrate", id: item.id, at: values.updatedAt, rev: 1, values, source });
+        this.dbRecords.set(item.id, record);
       }
-      if (!dryRun && imported) {
-        await adapter.write(path, keptText.trim() ? `${keptText}\n` : "");
+      const applied = !dryRun && tasks.length > 0;
+      if (applied) {
+        const without = text => {
+          const left = extractLegacyMarkdown(text);
+          if (!left.tasks.every(isStored)) throw new Error(t("{path} changed while Orbit carried the tasks over; run it again.", { path }));
+          return left.keptText.trim() ? `${left.keptText}\n` : "";
+        };
+        const file = this.app.vault.getAbstractFileByPath(path);
+        if (file instanceof TFile) await rewriteNote(this.app, file, withoutMark(without)); else await adapter.write(path, without(raw));
         this.fileCache.delete(path);
-        this.vaultRecords.clear();
-        for (const entry of this.fileCache.values()) for (const r of entry.records) this.vaultRecords.set(r.id, r);
+        this.vaultRecords = new Map([...this.vaultRecords].filter(([, record]) => record.source.path !== path));
         this.rebuild();
       }
-      return { tasks: out, keptText, stats: {
-        imported, skipped, preservedBlocks: stats.preservedBlocks }, applied: !dryRun && imported > 0 };
+      return { tasks: out, keptText, stats: { imported: out.length, skipped: tasks.length - out.length, preservedBlocks: stats.preservedBlocks }, applied };
     });
   }
   history(id, limit = 50) { return this.historyStore.query(id, limit); }
