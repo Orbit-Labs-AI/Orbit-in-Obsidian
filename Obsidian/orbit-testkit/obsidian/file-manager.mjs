@@ -1,3 +1,5 @@
+import { nameOf, normalizePath, parentOf } from "../adapter.mjs";
+import { extensionOf } from "../vault.mjs";
 import { frontMatterInfo, splitLink } from "./notes.mjs";
 import { parseYaml, stringifyYaml } from "./yaml.mjs";
 import { printsAs } from "../print.mjs";
@@ -40,6 +42,10 @@ function updateText(text, changes) {
   });
 }
 
+const UNTITLED = "Untitled";
+const CREATABLE = new Set(["md", "canvas", "base"]);
+const typeIn = name => extensionOf(nameOf(name));
+
 export function createFileManager(vault, cache, { confirmLinks } = {}) {
   let updates = null;
   let queue = Promise.resolve();
@@ -76,6 +82,29 @@ export function createFileManager(vault, cache, { confirmLinks } = {}) {
   }
 
   const manager = {
+    getNewFileParent(source) {
+      const place = vault.getConfig("newFileLocation");
+      const path = place === "folder" ? vault.getConfig("newFileFolderPath") : place === "current" ? parentOf(source) || "/" : "/";
+      return vault.getFolderByPath(path) ?? vault.getRoot();
+    },
+    createNewMarkdownFile(parent, name, text) { return this.createNewFile(parent, name, "md", text); },
+    async createNewFile(parent, name, extension, text = "") {
+      const asked = extension || typeIn(name ?? "");
+      const type = CREATABLE.has(asked) ? asked : "md";
+      const wanted = name?.trim() || UNTITLED;
+      const stem = normalizePath(typeIn(wanted) === type ? wanted.slice(0, -type.length - 1) : wanted);
+      const path = vault.getAvailablePath((parent ?? vault.getRoot()).getParentPrefix() + stem, type);
+      const folder = await this.getOrCreateFolder(parentOf(path));
+      return vault.create(folder.getParentPrefix() + nameOf(path), text);
+    },
+    async getOrCreateFolder(path) {
+      if (!path || path === "/") return vault.getRoot();
+      const known = vault.getAbstractFileByPathInsensitive(path);
+      return known instanceof vault.classes.TFolder ? known : vault.createFolder(path);
+    },
+    async createNewFolder(parent) {
+      return vault.createFolder(vault.getAvailablePath((parent ?? vault.getRoot()).getParentPrefix() + UNTITLED));
+    },
     async processFrontMatter(file, change, options) {
       if (file.extension === "md") await vault.process(file, text => changeFrontMatter(text, change), options);
     },

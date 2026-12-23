@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { loadPlugin } from "./load-plugin.mjs";
+import { createMemoryDisk } from "../../orbit-testkit/disk.mjs";
+import { createVault } from "../../orbit-testkit/vault.mjs";
+import { loadModules } from "./modules.mjs";
 
-const { isHiddenPath, parseShowList, hiddenVisibility, linesForShow, revealHidden } = loadPlugin([
-  "isHiddenPath", "parseShowList", "hiddenVisibility", "linesForShow", "revealHidden",
-]);
+const { core } = loadModules();
+const { parseShowList, hiddenVisibility, linesForShow, revealHidden } = core("hidden");
+const { isHiddenPath } = core("settings-core");
 
 const shown = (lines, path, configDir = ".obsidian") => hiddenVisibility(path, parseShowList(lines), configDir).shown;
 
@@ -85,76 +87,65 @@ test("showing or hiding adds a line only when the others would not already do it
   assert.deepEqual(linesForShow(["/.CLAUDE/"], ".claude", false), ["!/.claude"], "an earlier spelling goes");
 });
 
-function adapter(errors = {}) {
-  const calls = [];
-  return {
-    calls,
-    async reconcileFileInternal(realPath, path) {
-      calls.push(["index", realPath, path]);
-      if (errors[path]) throw Object.assign(new Error(errors[path]), { code: errors[path] });
-    },
-  };
+async function revealing(t, files, shows) {
+  const vault = createVault(createMemoryDisk(files));
+  const { adapter } = vault;
+  const deletions = [];
+  const original = adapter.reconcileDeletion;
+  adapter.reconcileDeletion = revealHidden(function (...args) {
+    assert.ok(this === adapter);
+    deletions.push(args);
+    return original.apply(this, args);
+  }, shows);
+  t.after(() => vault.adapter.unwatch());
+  await vault.load();
+  deletions.length = 0;
+  const listed = () => vault.getAllLoadedFiles().map(item => item.path).filter(isHiddenPath).sort();
+  return { vault, adapter, deletions, listed, faults: vault.disk.faults };
 }
 
-test("listed hidden paths are indexed instead of deleted", async () => {
-  const original = async function (...args) { this.calls.push(["delete", ...args]); };
-  const fake = adapter();
-  const wrapped = revealHidden(original, (path) => path.startsWith(".claude"));
-  await wrapped.call(fake, ".claude", ".claude", false);
-  assert.deepEqual(fake.calls, [["index", ".claude", ".claude"]]);
+test("listed hidden paths are indexed instead of deleted", async t => {
+  const { vault, deletions, listed } = await revealing(t, { ".claude/notes.md": "text", ".env": "secret" }, path => path.startsWith(".claude"));
+  assert.deepEqual(listed(), [".claude", ".claude/notes.md"]);
+  assert.deepEqual(deletions, []);
+  await vault.adapter.write(".claude/later.md", "more");
+  assert.equal(await vault.read(vault.getFileByPath(".claude/later.md")), "more");
+  assert.deepEqual(deletions, []);
 });
 
-test("a path hidden while indexing is pending goes through the original deletion", async () => {
-  const { promise, resolve } = Promise.withResolvers();
+test("a path hidden while indexing is pending goes through the original deletion", async t => {
   let visible = true;
-  const fake = {
-    calls: [],
-    reconcileFileInternal(realPath, path) {
-      this.calls.push(["index", realPath, path]);
-      return promise;
-    },
-  };
-  const original = async function (...args) {
-    this.calls.push(["delete", ...args]);
-    return "deleted";
-  };
-  const wrapped = revealHidden(original, (path) => visible && path === ".claude");
-  const pending = wrapped.call(fake, "/vault/.claude", ".claude", false);
-  assert.deepEqual(fake.calls, [["index", "/vault/.claude", ".claude"]], "deletion waits for indexing");
+  const { adapter, deletions, listed, faults } = await revealing(t, { ".claude/notes.md": "text" }, () => visible);
+  const hold = faults.hold("lstat", { path: ".claude" });
+  const pending = adapter.reconcileDeletion(".claude", ".claude", false);
+  await hold.reached;
+  assert.deepEqual(deletions, [], "deletion waits for indexing");
   visible = false;
-  resolve("indexed");
-  assert.equal(await pending, "deleted");
-  assert.deepEqual(fake.calls, [
-    ["index", "/vault/.claude", ".claude"],
-    ["delete", "/vault/.claude", ".claude", false],
-  ]);
+  hold.release();
+  await pending;
+  assert.deepEqual(deletions, [[".claude", ".claude", false]]);
+  await adapter.reconcileDeletion(".claude", ".claude", true);
+  assert.deepEqual(listed(), []);
 });
 
-test("other paths, and listed ones gone from disk, still go through the original deletion", async () => {
-  const original = async function (...args) { this.calls.push(["delete", ...args]); };
-  const fake = adapter({ ".claude/gone.md": "ENOENT" });
-  const wrapped = revealHidden(original, (path) => path.startsWith(".claude"));
-  await wrapped.call(fake, "notes/old.md", "notes/old.md", true);
-  await wrapped.call(fake, ".github", ".github", true);
-  await wrapped.call(fake, ".claude/gone.md", ".claude/gone.md", false);
-  assert.deepEqual(fake.calls, [
-    ["delete", "notes/old.md", "notes/old.md", true],
-    ["delete", ".github", ".github", true],
-    ["index", ".claude/gone.md", ".claude/gone.md"],
-    ["delete", ".claude/gone.md", ".claude/gone.md", false],
-  ]);
+test("other paths, and listed ones gone from disk, still go through the original deletion", async t => {
+  const { vault, adapter, deletions, listed } = await revealing(t, { "notes/old.md": "", ".claude/gone.md": "", ".claude/kept.md": "" }, path => path.startsWith(".claude"));
+  vault.disk.outside.remove("notes/old.md");
+  vault.disk.outside.remove(".claude/gone.md");
+  await adapter.reconcileDeletion("notes/old.md", "notes/old.md", true);
+  await adapter.reconcileDeletion(".github", ".github", true);
+  await adapter.reconcileDeletion(".claude/gone.md", ".claude/gone.md");
+  assert.deepEqual(deletions, [["notes/old.md", "notes/old.md", true], [".github", ".github", true], [".claude/gone.md", ".claude/gone.md"]]);
+  assert.equal(vault.getAbstractFileByPath("notes/old.md"), null);
+  assert.deepEqual(listed(), [".claude", ".claude/kept.md"]);
 });
 
-test("an unexpected error while indexing falls back to the original deletion", async () => {
-  const original = async function (...args) { this.calls.push(["delete", ...args]); };
-  const fake = adapter({ ".claude": "EACCES" });
-  const wrapped = revealHidden(original, () => true);
-  const error = console.error;
-  console.error = () => {};
-  try {
-    await wrapped.call(fake, ".claude", ".claude");
-  } finally {
-    console.error = error;
-  }
-  assert.deepEqual(fake.calls, [["index", ".claude", ".claude"], ["delete", ".claude", ".claude"]]);
+test("an unexpected error while indexing falls back to the original deletion", async t => {
+  t.mock.method(console, "error", () => {});
+  const { adapter, deletions, listed, faults } = await revealing(t, { ".claude/notes.md": "text" }, () => true);
+  faults.fail("lstat", { path: ".claude", code: "EACCES" });
+  await adapter.reconcileDeletion(".claude", ".claude");
+  faults.assertUsed();
+  assert.deepEqual(deletions, [[".claude", ".claude"]]);
+  assert.deepEqual(listed(), []);
 });

@@ -451,6 +451,7 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
       };
       const planned = Object.fromEntries(PLANNING.map(name => [name, mine(host[name])]));
       return {
+        source: clock,
         now: () => wallMs + offsetMs,
         monotonic: () => monotonicMs,
         random,
