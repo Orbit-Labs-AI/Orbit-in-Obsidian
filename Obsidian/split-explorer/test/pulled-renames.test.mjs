@@ -102,6 +102,13 @@ test("a rename that arrives while the move index is still read is followed once 
   assert.deepEqual(d.notices().filter(notice => !notice.startsWith("Moved 1 item")), []);
 });
 
+test("a folder and a folder inside it that both have a rule keep them when a member renames the outer one", async t => {
+  const d = await open(t, pages, "/Work\n!/Work/Specs\n");
+  await d.receive(Object.fromEntries(["a", "spec", "Specs/s", "Specs/t", "Specs/u"].flatMap(page => [["Work/" + page + ".md", null], ["Team/" + page + ".md", pages["Work/" + page + ".md"]]])), {});
+  assert.deepEqual(d.lines(), ["/Team", "!/Team/Specs"]);
+  assert.equal(d.plugin.api.sectionOf("Team/Specs/s.md"), "human");
+});
+
 test("a page that the maintainer moves on, alone or with its folder, before its rule has followed keeps its rule", async t => {
   const d = await open(t);
   d.stopReading();
