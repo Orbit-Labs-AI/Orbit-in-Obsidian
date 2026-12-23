@@ -7,6 +7,7 @@ const { fencedBlocks } = require("../../../../orbit-core/markdown/fences");
 const { SVG_NS, readTheme, buildPalette, mermaidConfig, obsidianConfig, parseHeatmap, drawHeatmap } = require("./heatmap");
 const { collectFolderMap, renderFolderMap } = require("./folder-map");
 const MAX_CACHE_BYTES = 4 * 1024 * 1024, LIVE = Symbol.for("orbit-personal-diagrams.live"), DEFAULTS = Object.freeze({ theme: true, fit: true, fullView: true });
+const SIZING = ["width", "height", "max-width", "max-height", "margin", "display", "transform", "cursor", "user-select", "touch-action", "outline", "opacity"];
 const CHECKED = ["mermaid", "heatmap", "orbit-folders"];
 const settingsOf = saved => Object.fromEntries(Object.entries(DEFAULTS).map(([key, value]) => [key, typeof saved?.[key] === "boolean" ? saved[key] : value]));
 const COPY = Object.freeze({
@@ -202,7 +203,7 @@ class FullViewModal extends Modal {
     clone.setAttribute("viewBox", `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
     clone.setAttribute("width", String(vb.w));
     clone.setAttribute("height", String(vb.h));
-    clone.removeAttribute?.("style");
+    for (const name of SIZING) clone.style?.removeProperty?.(name);
     stage.appendChild(clone);
     this.stage = stage;
     this.view = clone;

@@ -147,6 +147,21 @@ describe("the buttons of a diagram", () => {
   });
 });
 
+describe("the full-size view", () => {
+  it("keeps the colours that a drawing carries in its own style, and drops only the size", async t => {
+    const kit = await startDiagrams(t), box = diagram(kit), svg = box.querySelector("svg");
+    svg.setAttribute("style", "--_s: var(--pele-surface, #f3f3f3); color: red; max-width: 100%; height: auto");
+    kit.read(kit.dom.document.body);
+    box.querySelector('[data-action="full"]').click();
+    const [view] = kit.modals, shown = view.view.style;
+    assert.equal(shown.getPropertyValue("--_s"), "var(--pele-surface, #f3f3f3)");
+    assert.equal(shown.color, "red");
+    assert.equal(shown.getPropertyValue("max-width"), "");
+    assert.equal(shown.height, "");
+    view.close();
+  });
+});
+
 describe("drawing", () => {
   it("draws a diagram with links to click anew each time, and gives a kept one everything that Obsidian asks for", async t => {
     const kit = await startDiagrams(t), engine = await kit.plugin.ensureMermaid(), before = kit.engine.renders.length;
