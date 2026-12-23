@@ -107,3 +107,30 @@ test("a damaged line moves into the store with the rest of the history", async t
   assert.equal(d.text(OLD_PLACE), null);
   assert.deepEqual(d.text(NEW_PLACE).trim().split("\n").map(line => line.slice(0, 16)), [ENTRY(1).slice(0, 16), '{"v":1,"id":"cut', ENTRY(2).slice(0, 16)]);
 });
+
+const RULES = "/Work/Specs\n/Tools\n";
+const items = (d, ...paths) => paths.map(path => d.item(path));
+
+test("an archived folder comes back with Undo as it was: its links, its rule and the links to it", async t => {
+  const files = { ".split-explorer": RULES, "Work/Specs/n.md": "[k](../keep.md#part) ![[../sea.png]]", "Work/keep.md": "k", "Work/sea.png": "sea", "Work/Index.md": "[[n]] [n](Specs/n.md)" };
+  const d = await open(t, { files });
+  await d.on(d.splitView.archiveItems(items(d, "Work/Specs")));
+  await d.settle();
+  assert.equal(d.text("Archive/Work/Specs/n.md"), "[k](../../../Work/keep.md#part) ![[../../../Work/sea.png]]");
+  await d.on(d.splitView.undoLast());
+  await d.settle();
+  assert.deepEqual(Object.fromEntries(d.paths().map(path => [path, d.text(path)])), files);
+});
+
+test("a quit in the middle of a drop keeps the rule with the moved folder, and Undo takes it back", async t => {
+  const d = await open(t, { files: { ".split-explorer": RULES, "Work/Specs/n.md": "n", "Work/a.md": "a", "Other/b.md": "b" }, language: "zh-CN" });
+  const hold = d.faults.hold("rename", { path: "Work/a.md" });
+  d.splitView.moveToFolder(items(d, "Work/Specs", "Work/a.md"), d.item("Other")).catch(() => {});
+  await d.on(hold.reached);
+  await d.restart();
+  assert.deepEqual([d.text(".split-explorer"), d.text("Work/a.md")], ["/Other/Specs\n/Tools\n", "a"]);
+  assert.deepEqual(d.notices(), ["已补记上次中断前完成的移动，其余项目仍留在原处。"]);
+  await d.on(d.splitView.undoLast());
+  await d.settle();
+  assert.deepEqual([d.text(".split-explorer"), d.text("Work/Specs/n.md")], [RULES, "n"]);
+});
