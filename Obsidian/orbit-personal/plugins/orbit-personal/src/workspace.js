@@ -577,7 +577,8 @@ class WorkspaceService {
     return this.save(async () => {
       const { adapter } = this.app.vault, raw = await fileText(adapter, path);
       if (raw === null) return { tasks: [], keptText: "", stats: { imported: 0, skipped: 0, preservedBlocks: 0 }, applied: false };
-      const { tasks, keptText, stats } = extractLegacyMarkdown(raw), isStored = item => this.lastChange.has(item.id), out = [];
+      const { tasks, keptText, stats } = extractLegacyMarkdown(raw), out = [];
+      const isStored = item => this.lastChange.has(item.id) && !(Date.parse(item.updatedAt) > this.lastChange.get(item.id));
       for (const item of tasks) {
         if (isStored(item)) continue;
         const values = normalizeValues(item), source = { kind: "db", path: place("tasksDb"), line: -1, ref: item.id };
