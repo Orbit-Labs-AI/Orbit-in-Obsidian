@@ -423,6 +423,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const provided = this.provided ? this.provided.rows(actor) : { todo: [], activity: [] };
     const all = [...rows.filter(r => !frozen(r)), ...conflicts, ...releases, ...provided.todo];
     this.noteSince?.(all);
+    this.followReads(all, actor, api);
     (this.providedActivityOf ||= new WeakMap()).set(all, provided.activity);
     return {
       api, actor, rows: all, providedActivity: provided.activity,
@@ -890,7 +891,7 @@ for (const [load, prop, names] of [
   [bulletinMod, "Bulletin", "bulletinState saveBulletin bulletinChecks requireActor bulletinData readBulletin bulletinEvents bulletinRecords"
     + " bulletinPending checkBulletinRows settleBulletinRow bulletinShows markVisit openBulletinItem openBulletinChanges openBulletin bulletinStart"],
   [todosMod, "Lists", "actorOf arrivals activityRead deletedSubject activity activityEntries providedEntries mentionRows coveredBy tellerOf toldByReminder mentionEntries"
-    + " mentionTimes livePath placeOf liveRow accountOf marksOf markActivity noteSince todoRead markTodos settleTodo markDelivered markAllTodosRead archiveTodos restoreTodo"
+    + " mentionTimes livePath placeOf liveRow accountOf marksOf markActivity noteSince todoRead markTodos followReads settleTodo markDelivered markAllTodosRead archiveTodos restoreTodo"
     + " pageOf pageTarget priorPageIds archivedAt snapshotRow todoList deleteConfirmed endState todos"],
   [navMod, "Navigation", "routeBoard sameIdentity requireSame openMode headRow nearNote noted openHistory landed openConflict openTarget"
     + " openMention openProvided requirePage editSpan openActivity placesRead thawed goActivity openNotice openEditHistory openTopic"

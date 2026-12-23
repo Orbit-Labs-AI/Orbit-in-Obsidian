@@ -314,9 +314,15 @@ class Lists {
       keys.push(`t:${id}`);
       earliest = Math.max(earliest, this.todoSince?.get(id) || 0, snoozedAt + 1);
     }
-    if (keys.length && !read) store.setMany(Object.fromEntries(keys.map(k => [k, null])));
+    if (keys.length && !read) store.setMany(Object.fromEntries(keys.map(k => [k, 0])));
     else if (keys.length) markNow(store, keys, earliest > Date.now() ? earliest : undefined);
     if (!quiet && ids.length) this.changed();
+  }
+  followReads(rows, actor, api) {
+    const store = this.store(actor), stamp = id => store.stamp(`t:${id}`);
+    const wasRead = row => this.priorPageIds(row, actor, api).some(({ id, since }) => store.get(`t:${id}`) === 1 && !(stamp(id) < since) && stamp(id) > stamp(row.id));
+    const ids = rows.filter(r => r.kind === "page" && !r.acknowledged && !this.todoRead(r.id, actor) && wasRead(r)).map(r => r.id);
+    if (ids.length) safely(() => this.markTodos(ids, true, { actor, quiet: true }));
   }
   settleTodo(actor, id, archiveFrom = null) {
     if (!this.accountOf(actor)) return;
@@ -402,18 +408,13 @@ class Lists {
       const arch = this.archivedAt(row, store, { api, actor });
       if (arch !== undefined) {
         if (keep) {
-          if (store.get(`a:${row.id}`) === undefined) writes[`a:${row.id}`] = arch; else store.touch(`a:${row.id}`);
+          const since = sinceOf(row);
+          if (holds(store.get(`a:${row.id}`), since)) store.touch(`a:${row.id}`); else writes[`a:${row.id}`] = holds(arch, since) ? arch : since;
           const sk = subjectKey(row);
           if (sk) store.touch(`as:${sk}`);
         }
         done.push({ ...row, archivedAt: arch });
-      } else {
-        if (keep && row.kind === "page" && store.get(`t:${row.id}`) === undefined
-          && this.priorPageIds(row, actor, api).some(({ id: oldId, since }) => store.get(`t:${oldId}`) === 1 && !(store.stamp(`t:${oldId}`) < since))) {
-          writes[`t:${row.id}`] = 1;
-        }
-        open.push(row);
-      }
+      } else open.push(row);
     }
     for (const row of acked) {
       remember({ ...row, acknowledged: true });
