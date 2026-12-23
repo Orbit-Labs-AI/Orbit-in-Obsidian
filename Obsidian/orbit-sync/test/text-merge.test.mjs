@@ -287,6 +287,37 @@ test("a task that one member rewords and the other ticks stays one task where bo
   clean(list([0, first], [0, next], [0, last]), list([1, first], [0, reworded], [0, last]), list([1, first], [1, next], [0, last]), list([1, first], [1, reworded], [0, last]));
 });
 
+test("a deletion beside a line that both sides changed alike asks or holds, with blank lines between the items as without", () => {
+  const items = ["张三负责报价，周五前交给客户", "李四负责合同，周五前交给客户", "小周负责海报，周五前交给客户", "小林负责周报，周五前交给客户", "王五负责官网，周五前交给客户"], task = (done, words) => `- [${done ? "x" : " "}] ${words}`;
+  for (const gap of [[], [""]]) {
+    const note = (...lines) => lines.flatMap(line => [line, ...gap]), open = items.map(words => task(false, words)), [first, second, third] = open, done = open.map(line => line.replace("[ ]", "[x]"));
+    for (const [base, ours, theirs] of [
+      [note(first, second, third), note(done[0], done[1], third), note(done[0], third)],
+      [note(first, second, third), note(done[0], third), note(done[0], done[1], third)],
+      [note(first, second, third, open[3]), note(first, third, done[3]), note(done[1], third, done[3])],
+      [note(first, second, third, open[3]), note(done[1], third, done[3]), note(first, third, done[3])],
+    ]) {
+      const { text: merged, conflicts } = merge(text(base), text(ours), text(theirs));
+      assert.equal(merged, text(ours));
+      assert.equal(conflicts.length, 1);
+    }
+    const [head, draft, offer, contract, tail] = ["收集客户的需求", "写出方案的初稿", "找供应商要报价", "和法务签好合同", "安排现场的验收"], redraft = "写出方案的完整初稿";
+    const { text: merged, conflicts } = merge(text(note(head, draft, offer, contract, tail)), text(note(`${head}，周五前`, redraft, offer, tail)), text(note(head, redraft, contract, tail)));
+    assert.deepEqual([filled(rows(merged)), conflicts.length], [[`${head}，周五前`, redraft, tail], 0]);
+  }
+});
+
+test("where both sides changed one line alike, their other changes meet no question, however much the lines resemble each other", () => {
+  const items = ["张三负责报价，周五前交给客户", "李四负责合同，周五前交给客户", "小周负责海报，周五前交给客户", "小林负责周报，周五前交给客户"];
+  for (const gap of [[], [""]]) {
+    const note = (...lines) => lines.flatMap(line => [`- ${line}`, ...gap]), [first, second, third, fourth] = items;
+    for (const alike of [`${second}，加急`, "合同已经签好"]) {
+      clean(note(...items), note(`${first}确认`, alike, third, fourth), note(first, alike, `${third}确认`, fourth), note(`${first}确认`, alike, `${third}确认`, fourth));
+      clean(note(...items), note(first, alike, third, "周报先不做"), note(`${first}确认`, alike, third, fourth), note(`${first}确认`, alike, third, "周报先不做"));
+    }
+  }
+});
+
 test("a shared paragraph takes its blank lines with it on a retry after a deletion", () => {
   const base = ["正文", ""], theirs = ["报价", "合同", "", ...base], once = ["报价", "合同", ""];
   clean(base, [""], theirs, once);

@@ -69,7 +69,7 @@ function link(a, b, to = new Array(a.list.length).fill(-1)) {
 function align([base, ...sides]) {
   const maps = sides.map(side => link(base, side)), [x, y] = sides.map((side, s) => side.list.length - 2 * matched(maps[s]));
   const near = x === y ? Number(join(sides[1].list) < join(sides[0].list)) : Number(y < x), far = 1 - near, on = link(sides[near], sides[far]);
-  const through = link(base, sides[far], maps[near].map(j => (j < 0 ? -1 : on[j])));
+  const through = link(base, sides[far], maps[near].map((j, i) => (j < 0 || blank(base.list[i]) ? -1 : on[j])));
   if (matched(through) >= matched(maps[far])) maps[far] = through;
   return { maps, near, on };
 }
@@ -168,6 +168,14 @@ class LineAlignment {
     return paired;
   }
 
+  pairAlikeInStep(lists, maps, on) {
+    const { near } = this, far = 1 - near, places = placesOf({ lists, maps }), below = new Map(places[near].map((j, i) => [j, i]));
+    for (const [j, k] of on.entries()) {
+      const i = k >= 0 && lists[near + 1][j] === lists[far + 1][k] ? below.get(j) : undefined;
+      if (places[far][i] === k && maps[near][i] < 0 && maps[far][i] < 0) { maps[near][i] = j; maps[far][i] = k; }
+    }
+  }
+
   hunk(piece) {
     const { at, end } = piece, { near } = this, far = 1 - near;
     const inside = (to, from, s) => to.slice(at[from], end[from]).map(j => (j < at[s] || j >= end[s] ? -1 : j - at[s]));
@@ -178,6 +186,7 @@ class LineAlignment {
     maps[near].forEach((j, i) => { if (j >= 0 && on[j] >= 0 && maps[far][i] < 0 && !crosses(maps[far], i, on[j])) maps[far][i] = on[j]; });
     this.pairEdited(piece, far + 1, maps[far], j => !explained.has(j)).forEach(i => unsure.add(i));
     start.forEach((to, s) => to.forEach((j, i) => { if (j >= 0 && maps[s][i] < 0 && !crosses(maps[s], i, j)) maps[s][i] = j; }));
+    this.pairAlikeInStep(lists, maps, on);
     const joined = joinAdditions(lists, maps, near, on), [old, ...sides] = this.shown.map((list, s) => list.slice(at[s], end[s]));
     return joined && { ...joined, at, places: placesOf(joined), sure: joined.from.map(i => !unsure.has(i)), written: [joined.from.map((i, n) => old[i] ?? joined.lists[0][n]), ...sides] };
   }
