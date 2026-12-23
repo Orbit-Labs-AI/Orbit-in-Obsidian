@@ -71,6 +71,12 @@ test("this device's own file is read again when something else has replaced it, 
   assert.deepEqual(await f.seen(), [[CARD, 4]]);
 });
 
+test("a position without a place or a time is refused as an invalid argument, and nothing is written", async t => {
+  const f = await whiteboard(t);
+  for (const nodes of [null, [{ id: CARD, x: 1, y: 8 }], [{ id: CARD, x: 1, y: NaN, at: NOW }]]) await assert.rejects(f.boards.setBoardLayout({ nodes }), { code: "INVALID_ARGUMENT", message: /^Provide nodes/ });
+  assert.equal(f.disk.exists(f.files.own), false);
+});
+
 test("two moves in a row are written one after the other, and one that still waits when the account changes is refused", async t => {
   const f = await whiteboard(t), move = (id, x) => f.boards.setBoardLayout({ nodes: [{ id, x, y: 8, at: NOW }] });
   await Promise.all([move(CARD, 1), move(OTHER, 2)]);

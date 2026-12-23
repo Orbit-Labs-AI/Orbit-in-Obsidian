@@ -11,7 +11,7 @@ const { changedPair, observedItem, stable } = require("./history-record");
 
 const historyMod = () => require("./history-store");
 const OBSERVED = "Observed source state, not proof that the observing member authored external changes.";
-const fail = msg => { throw new Error(msg); };
+const fail = (msg, code) => { throw Object.assign(new Error(msg), code && { code }); };
 const clone = v => JSON.parse(JSON.stringify(v));
 const errMsg = e => (e instanceof Error ? e.message : String(e));
 const errName = e => e?.name || "Error";
@@ -316,7 +316,7 @@ class TaskObservation {
     return id;
   }
   async history(id, limit = 50) {
-    if (!Number.isInteger(limit) || limit < 1 || limit > 500) fail("History limit must be 1–500.");
+    if (!Number.isInteger(limit) || limit < 1 || limit > 500) fail("History limit must be 1–500.", "INVALID_ARGUMENT");
     return this.historyStore.query(id, limit);
   }
   schedulePacking() {

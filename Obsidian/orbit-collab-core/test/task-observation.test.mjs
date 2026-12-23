@@ -72,6 +72,11 @@ test("a change that Orbit made is told by its own record only; so is one that ex
   assert.deepEqual(await f.recorded(), [["By Orbit", "By hand"]]);
 });
 
+test("a question for no records or for more than 500 is refused as an invalid argument", async t => {
+  const f = await observed(t);
+  for (const limit of [0, 501, 2.5, "10"]) await assert.rejects(f.observation.history(undefined, limit), { code: "INVALID_ARGUMENT", message: /1–500/ });
+});
+
 test("a request to write what waits first lets a look that is under way finish", async t => {
   const f = await observed(t);
   f.disk.outside.write(TASK_PAGE, f.disk.text(TASK_PAGE).replaceAll("Task 1", "Renamed"));

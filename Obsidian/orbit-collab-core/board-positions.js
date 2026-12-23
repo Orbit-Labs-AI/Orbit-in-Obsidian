@@ -9,7 +9,7 @@ const {
   MAX_NODES, fileName, fileOwner, fold: foldLayout, merge: mergeLayout, node: layoutNode, parse: parseLayout, serialize: serializeLayout,
 } = require("./board-layout");
 
-const fail = msg => { throw new Error(msg); };
+const fail = (msg, code) => { throw Object.assign(new Error(msg), code && { code }); };
 const stampOf = stat => { const ms = statMtimeMs(stat); return ms > 0 ? `${stat.size}:${ms}` : ""; };
 
 class BoardPositions {
@@ -63,7 +63,7 @@ class BoardPositions {
       await this.workspace.indexReady();
       this.workspace.assertActor(actor);
       if (!Array.isArray(nodes) || nodes.length > MAX_NODES || nodes.some(i => !layoutNode(i))) {
-        fail("Provide nodes as a list of { id, x, y, at }: a task id, two finite numbers and an ISO time.");
+        fail("Provide nodes as a list of { id, x, y, at }: a task id, two finite numbers and an ISO time.", "INVALID_ARGUMENT");
       }
       const device = deviceIdOf(this.workspace.app) || fail("This device has no Orbit device ID yet. Reload Orbit Identity, then move the card again.");
       const adapter = this.workspace.adapter, folder = this.boardFolder(), p = `${folder}/${fileName(actor, device)}`;
