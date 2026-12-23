@@ -280,3 +280,21 @@ test("a member who signs his own commits in a team that asks for no signature se
   await bob.cycle("manual");
   assert.deepEqual([s.remoteText("notes/plan.md"), verdict(s, "collab", allowed), told], ["a better plan\n", "G", [`${key}.other`, null]]);
 });
+
+test("a key that fails between the two commits of a page that was renamed and rewritten lets both out, and the team change beside them waits", async t => {
+  const s = scratchRepos(), key = keyOf(s, "maint"), signer = path.join(s.root, "signer.sh"), once = path.join(s.root, "signed-once"), clock = fakeClock(Date.now());
+  t.after(s.cleanup);
+  s.commitAs(s.maint, "team settings", { [TEAM_FILE]: "{}\n" });
+  fs.writeFileSync(signer, `#!/bin/sh\nif [ -e '${once}' ]; then exit 1; fi\ntouch '${once}'\nexec ssh-keygen "$@"\n`, { mode: 0o755 });
+  for (const [option, value] of [["gpg.format", "ssh"], ["user.signingkey", key], ["gpg.ssh.program", signer]]) s.git(s.maint, "config", option, value);
+  const maint = engineFor(s, s.maint, { clock, hooks: { signingRequired: () => true, signedOnly: file => file === TEAM_FILE } });
+  t.after(() => maint.stop());
+  fs.renameSync(path.join(s.maint, "notes/a.md"), path.join(s.maint, "notes/b.md"));
+  maint.renames.note([["notes/a.md", "notes/b.md"]], clock.now());
+  s.write(s.maint, "notes/b.md", "other words\n");
+  s.write(s.maint, TEAM_FILE, "{\"a\":1}\n");
+  await maint.cycle("change");
+  assert.ok(fs.existsSync(once) && maint.signing.failure, "the first signature succeeded and the second did not");
+  assert.deepEqual([maint.status().state, s.remoteText("notes/a.md"), s.remoteText("notes/b.md"), s.remoteText(TEAM_FILE)], ["synced", null, "other words\n", "{}\n"]);
+  assert.match(s.git(s.remote, "log", "--format=", "--name-status", "-2", "collab"), /M\tnotes\/b\.md\s+R100\tnotes\/a\.md\tnotes\/b\.md/);
+});
