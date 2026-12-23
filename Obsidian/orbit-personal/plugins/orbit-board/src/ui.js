@@ -114,10 +114,7 @@ function relIdx(ts = []) {
 
 const subProg = (r, ts = []) => (Number.isFinite(r.progress?.total) ? r.progress : relIdx(ts).progressById.get(r.id) || { done: 0, total: 0 });
 const blockersOf = (r, ts = []) => relIdx(ts).blockersById.get(r.id) || [];
-const relTasks = (snap, r) => {
-  const g = graph.relatedOf(r);
-  return g.length ? g : [...(relIdx(snap?.tasks || []).relatedById.get(r?.id) || [])];
-  };
+const relTasks = (snap, r) => [...(relIdx(snap?.tasks || []).relatedById.get(r?.id) || [])];
 const descOf = (id, ts) => {
   const ch = relIdx(ts).childrenByParent, out = new Set(), st = [id];
   while (st.length) for (const c of ch.get(st.pop()) || []) if (c.id !== id && !out.has(c.id)) {
@@ -268,13 +265,17 @@ const pickerReasons = (ts, k, ends, row) => {
 async function modRel(p, add, k, a, b) {
   const snap = p.snapshot(), { byId } = relIdx(snap.tasks);
   if (add) { const ref = relationRefusal(snap, k, a, b); if (ref) throw new Error(ref); }
-  const id = k === "related" ? (add ? (holdsRel(byId.get(a)) ? a : holdsRel(byId.get(b)) ? b : "") : ((byId.get(a)?.values?.related || []).includes(b) ? a : b)) : b;
-  if (!id) throw new Error(t("Checkboxes of notes cannot hold related tasks."));
-  const f = k === "parent" ? "parentId" : k === "blocks" ? "blockedBy" : "related", ot = id === a ? b : a, api = await p.readyProvider(true), r = api.get("task", id);
-  if (!r) throw new Error(NO_TASK);
-  const cur = f === "parentId" ? r.values.parentId || "" : [...(r.values[f] || [])];
-  const next = f === "parentId" ? (add ? a : cur === a ? "" : cur) : (add ? (cur.includes(ot) ? cur : [...cur, ot]) : cur.filter(x => x !== ot));
-  if (!same(next, cur)) await api.workspace.updateTask(id, { [f]: next }, { expectedHeads: r.heads });
+  const holds = x => (byId.get(x)?.values?.related || []).includes(x === a ? b : a);
+  const ends = k !== "related" ? [b] : add ? [a, b].filter(x => holdsRel(byId.get(x))).slice(0, 1) : [a, b].filter(holds);
+  if (add && !ends.length) throw new Error(t("Checkboxes of notes cannot hold related tasks."));
+  const f = k === "parent" ? "parentId" : k === "blocks" ? "blockedBy" : "related", api = await p.readyProvider(true);
+  for (const id of ends) {
+    const ot = id === a ? b : a, r = api.get("task", id);
+    if (!r) throw new Error(NO_TASK);
+    const cur = f === "parentId" ? r.values.parentId || "" : [...(r.values[f] || [])];
+    const next = f === "parentId" ? (add ? a : cur === a ? "" : cur) : (add ? (cur.includes(ot) ? cur : [...cur, ot]) : cur.filter(x => x !== ot));
+    if (!same(next, cur)) await api.workspace.updateTask(id, { [f]: next }, { expectedHeads: r.heads });
+  }
 }
 
 function reconcile(body, map, items, { idOf, sigOf, make, fill, before }) {

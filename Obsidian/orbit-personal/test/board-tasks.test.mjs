@@ -114,3 +114,24 @@ describe("Putting a task into place by hand", () => {
     }
   });
 });
+
+describe("Related tasks", () => {
+  it("show on both ends whichever task keeps the relation, and go away on both", async () => {
+    const { workspace, openView, field, click, button } = await start(), view = await openView();
+    const [a, b, c] = [await workspace.createTask({ title: "A" }), await workspace.createTask({ title: "B" }), await workspace.createTask({ title: "C" })];
+    await workspace.updateTask(a.id, { related: [b.id] });
+    await workspace.updateTask(b.id, { related: [a.id] });
+    await workspace.updateTask(c.id, { related: [a.id] });
+    await board.draw();
+    view.openTaskPane(a.id);
+    const related = () => [...view.detailEl.querySelectorAll(".ob-sec")].find(node => node.querySelector("h4")?.textContent === "Related tasks");
+    const names = () => [...related().querySelectorAll(".ob-rel-b")].map(node => node.textContent).sort();
+    assert.deepEqual(names(), ["B", "C"]);
+    click(button(related().querySelectorAll(".ob-rel").find(node => node.textContent.includes("B")), "Remove"));
+    await settle(20);
+    await board.draw();
+    assert.deepEqual(names(), ["C"]);
+    assert.deepEqual([workspace.get(a.id).values.related, workspace.get(b.id).values.related], [[], []]);
+    assert.ok(field);
+  });
+});
