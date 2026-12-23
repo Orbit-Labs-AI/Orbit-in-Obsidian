@@ -4,6 +4,7 @@ const { MarkdownView, editorInfoField, editorLivePreviewField } = require("obsid
 const { language, t } = require("../orbit-core/runtime/i18n");
 const { frontmatterEnd, textFrontmatterEnd } = require("../orbit-core/markdown/frontmatter");
 const { isFenceClose, parseFenceOpen } = require("../orbit-core/markdown/fences");
+const { composingKey } = require("../orbit-core/ui/composition");
 const { fillIcon } = require("../orbit-core/ui/ui-kit");
 const { documentAuthors, documentOwner } = require("../orbit-core/collab/document-metadata");
 const { readDocument } = require("../orbit-core/collab/document-store");
@@ -376,7 +377,7 @@ class PeopleDrawing {
     for (const [el, h] of this.keyContainers) if (!el.isConnected) { el.removeEventListener("keydown", h, true); this.keyContainers.delete(el); }
     if (this.keyContainers.has(container)) return;
     const handler = e => {
-      if (e.isComposing || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (composingKey(e) || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
       const tgt = e.target, row = tgt?.closest?.(".metadata-property.orbit-property-person");
       const ctrl = row?.querySelector(".metadata-property-value > .orbit-author-control");
       if (!ctrl) return;
