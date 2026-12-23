@@ -38,4 +38,5 @@ module.exports = Object.freeze({
   "Mermaid diagrams and heatmaps in your theme colors with full-size zoom.": "使用当前主题配色渲染 Mermaid 图表与热力图，支持全屏缩放。",
   "Connects vault folders to GitHub pull requests, issues and publishing.": "将仓库文件夹绑定到 GitHub 拉取请求、议题与一键发布。",
   "Turns links on their own line into rich preview cards.": "将独占一行的链接自动展示为富预览卡片。",
+  "The history shows the newest {count} versions. Older changes may be missing.": "历史只显示最近 {count} 个版本，更早的改动可能没有列出。",
 });

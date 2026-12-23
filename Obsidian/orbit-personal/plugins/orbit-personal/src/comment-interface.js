@@ -43,6 +43,7 @@ class CommentInterface {
     plugin.registerEvent(vault.on("rename", (f, old) => { if (this.documents.delete(old)) this.bump(); this.touched(f?.path); this.schedule(); }));
     plugin.registerEvent(vault.on("delete", f => { if (this.documents.delete(f?.path)) this.bump(); this.schedule(); }));
     plugin.registerEvent(vault.on("create", f => this.created(f?.path)));
+    plugin.registerEvent(workspace.on("orbit-history-source:changed", () => this.schedule(0)));
     plugin.registerEvent(workspace.on("file-open", f => { if (f?.path) void this.readDocument(f.path); }));
     this.unsubscribe = this.service.subscribe(d => { if (!d?.locations) this.schedule(0); });
     for (const leaf of workspace.getLeavesOfType?.("markdown") || []) { const p = leaf.view?.file?.path; if (p) void this.readDocument(p); }

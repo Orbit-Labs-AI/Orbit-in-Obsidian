@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { requireWithObsidian } from "./helpers/obsidian.mjs";
+import { renderEnv } from "../../orbit-core/test/helpers/render-dom.mjs";
 
 const require = requireWithObsidian(import.meta.url);
 const { GitSource, locateOutput, vaultChange } = require("../plugins/orbit-personal/src/history-git.js");
@@ -12,8 +13,8 @@ const { TextCache } = require("../plugins/orbit-personal/src/history-cache.js");
 const sha = index => index.toString(16).padStart(40, "0");
 const HOUR = 3600000, BASE = Date.UTC(2026, 10, 1);
 
-function fakeReader({ top = "/repo", prefix = "", shallow = false, head = sha(9), commits = [], blobs = {}, ignored = [], locate = null } = {}) {
-  const calls = { run: [], noteLog: [], blobs: [], ignored: [], disposed: 0 };
+function fakeReader({ top = "/repo", prefix = "", shallow = false, head = sha(9), commits = [], blobs = {}, ignored = [], arrived = [], locate = null } = {}) {
+  const calls = { run: [], reachable: [], noteLog: [], blobs: [], ignored: [], disposed: 0 };
   const reader = {
     calls,
     async run(args, options) {
@@ -23,6 +24,7 @@ function fakeReader({ top = "/repo", prefix = "", shallow = false, head = sha(9)
     },
     async head() { return head; },
     async ignored(path) { calls.ignored.push(path); return ignored.includes(path); },
+    async reachable(base, to) { calls.reachable.push([base, to]); return new Set(arrived); },
     async noteLog(path, limit) { calls.noteLog.push({ path, limit }); return commits; },
     async blobs(specs) { calls.blobs.push([...specs]); return new Map(specs.map(spec => [spec, Object.hasOwn(blobs, spec) ? blobs[spec] : { missing: true }])); },
     dispose() { calls.disposed++; },
@@ -98,6 +100,17 @@ describe("the Git source of a note's history", () => {
     const created = await gitSource(fresh).source.history("Plan.md", 10, { file, read: async () => "new\n" });
     assert.deepEqual(created.changes.map(change => [change.editor, change.base]), [["working", ""]]);
     assert.equal(created.state, "ok");
+  });
+
+  it("looks for the repository again after a try that failed, but not after an answer", async () => {
+    let broken = true;
+    const reader = fakeReader({ head: sha(1), locate: async () => { if (broken) throw new Error("git rev-parse timed out."); return { code: 0, stdout: Buffer.from("/repo\n\nfalse\n") }; } });
+    const { source } = gitSource(reader);
+    assert.equal((await source.history("Plan.md", 10)).state, "failed");
+    broken = false;
+    assert.equal((await source.history("Plan.md", 10)).state, "untracked");
+    await source.history("Plan.md", 10);
+    assert.equal(reader.calls.run.length, 2);
   });
 });
 
@@ -244,6 +257,39 @@ describe("one timeline of a note's history", () => {
     session.dispose();
   });
 
+  it("counts a commit as new that was made before the last look but arrived after it, for example from another device that was offline", async () => {
+    const commit = (n, at, parents) => ({ sha: sha(n), parents: parents.map(sha), at, login: "x", message: "", paths: [{ status: parents.length ? "M" : "A", path: "A.md", oldPath: parents.length ? "A.md" : "" }] });
+    const stored = new Map(), device = { ...app, loadLocalStorage: key => stored.get(key) ?? null, saveLocalStorage: (key, value) => stored.set(key, value), vault: { ...app.vault, adapter: { getBasePath: () => "/repo" } } };
+    const none = stubSource([], {}, "absent");
+    const look = async reader => {
+      const session = new HistorySession(device, { git: gitSource(reader, { app: device }).source, sync: none, recovery: none });
+      try { return (await session.history("A.md", { limit: 100 })).changes.map(change => [change.head, change.afterLook]); } finally { session.dispose(); }
+    };
+    const first = commit(1, BASE, []), offline = commit(2, BASE + HOUR, [1]);
+    await look(fakeReader({ head: sha(1), commits: [first] }));
+    const later = fakeReader({ head: sha(3), commits: [first, offline], arrived: [sha(2), sha(3)] });
+    assert.deepEqual(await look(later), [[`git:${sha(2)}`, true], [`git:${sha(1)}`, false]]);
+    assert.deepEqual(later.calls.reachable, [[sha(1), sha(3)]]);
+    assert.deepEqual(await look(fakeReader({ head: sha(3), commits: [first, offline] })), [[`git:${sha(2)}`, false], [`git:${sha(1)}`, false]]);
+  });
+
+  it("says that a saved note over 1 MiB is not compared, instead of showing its text as added or removed", async () => {
+    const file = { path: "A.md", stat: { mtime: BASE } }, large = { ...app, vault: { ...app.vault, getAbstractFileByPath: () => file, cachedRead: async () => "汉".repeat(400000) } };
+    const git = stubSource([], { "git:a": "one\n" }), session = new HistorySession(large, { git, sync: stubSource([]), recovery: stubSource([]) });
+    const change = { path: "A.md", oldPath: "A.md", base: "git:a", head: `working:${BASE}`, editor: "working", at: new Date(BASE).toISOString() };
+    await assert.rejects(session.read(change), /over 1 MiB/);
+    assert.equal((await session.texts([change])).size, 0);
+    session.dispose();
+  });
+
+  it("says where a history of many versions stops once the page has read as much as it shows", async () => {
+    const changes = Array.from({ length: 301 }, (_, i) => ({ path: "A.md", oldPath: "A.md", base: `sync:${i}`, head: `sync:${i + 1}`, editor: "sync", at: new Date(BASE + i * HOUR).toISOString() }));
+    const session = new HistorySession(app, { git: stubSource([], {}, "absent"), sync: stubSource(changes), recovery: stubSource([], {}, "absent") });
+    const stops = async limit => (await session.history("A.md", { limit })).notes.filter(note => note.includes("newest"));
+    assert.deepEqual([await stops(100), await stops(300)], [[], ["The history shows the newest 300 versions. Older changes may be missing."]]);
+    session.dispose();
+  });
+
   it("explains an empty history by what would give the note one, and notes what limits a shown history", () => {
     const reasons = reasonsOf({ git: "no-repository", sync: "absent", recovery: "absent" });
     assert.equal(reasons.length, 3);
@@ -263,6 +309,9 @@ describe("one timeline of a note's history", () => {
     assert.equal(lanes.name("sync"), "Sync");
     assert.equal(lanes.name("git"), "Git");
     assert.notEqual(lanes.hue("git"), lanes.hue("sync"));
+    const { doc } = renderEnv(), written = agent => { const head = doc.createElement("div"); lanes.author(head, { agent }); return head.textContent; };
+    assert.match(written({ harness: "Claude Code", model: "Opus 5.5" }), /Claude Code\/Opus 5\.5/, "a comment by an agent names its agent on the version it was written on");
+    assert.equal(written(null), "", "the person's own comment names nobody");
   });
 
   it("keeps at most its byte limit of texts, oldest first out", () => {
