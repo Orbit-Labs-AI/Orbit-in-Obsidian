@@ -573,3 +573,18 @@ for (const refused of [false, true]) {
     isKept(at, "deletes");
   });
 }
+
+test("what is typed once a pull is over, before Obsidian has noticed that the team changed only the letter case of the note's name, is kept", async t => {
+  const at = await scene(t, { queued: true }), capital = "notes/Page.md", { s } = at;
+  if (!fs.existsSync(path.join(s.bob, "NOTES/PAGE.md"))) { t.skip("this disk tells the two names apart"); return; }
+  s.git(s.maint, "pull", "-q", "--ff-only", "origin", "collab");
+  s.git(s.maint, "mv", PAGE, MOVED); s.git(s.maint, "mv", MOVED, capital);
+  s.git(s.maint, "commit", "-q", "-m", "a capital letter"); s.git(s.maint, "push", "-q", "origin", "collab");
+  await at.engine.cycle("timer");
+  assert.equal(at.engine.status().state, "synced");
+  at.view.type(TYPED);
+  await at.host.noticedRemoval(PAGE);
+  await wait(30);
+  await at.commit(); await at.commit();
+  assert.deepEqual([at.team(capital), at.team(PAGE), conflictsOf(at)], [OLD + TYPED, null, []]);
+});

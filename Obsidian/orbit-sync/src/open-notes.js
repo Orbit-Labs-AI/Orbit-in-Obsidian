@@ -6,6 +6,7 @@ const { isComposing } = require("../../orbit-core/storage/pane-text");
 const { PaneTalk, isCard, isUnsaved, textOf } = require("./pane-talk");
 
 const joinTyping = (...args) => require("./note-merge").joinTyping(...args);
+const pathKey = path => require("./git").pathKey(path);
 const NO_STYLE = { bom: false, crlf: false };
 const isTyped = ({ base, text }) => base !== text;
 const quietly = work => work.then(() => {}, () => {});
@@ -262,9 +263,9 @@ class OpenNotes {
   }
 
   async settle() {
-    for (const file of [...this.leaving.keys()]) {
+    for (const [file, to] of [...this.leaving]) {
       try {
-        if ((await this.meet(file)).text === undefined) continue;
+        if ((await this.meet(file)).text === undefined || (to && pathKey(to) === pathKey(file.path))) continue;
         for (const known of [this.leaving, this.left]) known.delete(file);
       } catch { this.gone.push({ path: file.path, failed: true }); }
     }
