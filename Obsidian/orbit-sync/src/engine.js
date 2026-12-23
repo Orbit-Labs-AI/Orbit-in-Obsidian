@@ -13,7 +13,7 @@ const { isGitattributes } = require("./config-policy");
 const { doubtful, lostFiles, removalOf } = require("./deletions");
 const { mergeFile, copyPath, extension } = require("./merge");
 const { knownMoves, movesToMerge } = require("./known-moves");
-const { HalfMoves } = require("./half-moves");
+const { HalfMoves, HALF_MOVES } = require("./half-moves");
 const { SCRATCH } = require("./held-files");
 const layoutMod = require("../../orbit-collab-core/store-layout");
 const { storePath, place, inLayout, inStore, currentLayout } = layoutMod;
@@ -1189,7 +1189,7 @@ class SyncEngine {
       this.held = new Set(); this.heldDeletions = new Set(); this.deleteGrant = new Set(); this.deleteCheck = null;
       this.clearLazy();
       await this.holdEmptied([]);
-      this.halfMoves.end([]);
+      await this.halfMoves.end(this, []);
       await this.settleAccess(new Map());
       await this.heldConflicts.release(new Set(), new Set());
       return 0;
@@ -1340,7 +1340,7 @@ class SyncEngine {
     stage = stage.filter(p => !unread.has(p) && !this.emptied.has(p));
     const told = new Map([...(this.renames || []), ...entries.filter(e => e.from && e.x === "R").map(e => [e.path, { from: e.from }])]);
     const waiting = taken => [...skipped.map(i => i.path), ...candidates.keys()].filter(p => !tracked.has(p) && !taken.get(p) && !p.endsWith("/"));
-    const halves = (gone, taken) => this.halfMoves.find(this, { gone, told, waiting: waiting(taken), sent: new Set([...taken].filter(([p, entry]) => entry && !tracked.has(p)).map(([, entry]) => entry.sha)) });
+    const halves = (gone, taken) => this.halfMoves.find(this, { gone, told, waiting: waiting(taken), sent: new Map([...taken].filter(([p, entry]) => entry && !tracked.has(p)).map(([p, entry]) => [p, entry.sha])) });
     stage = await this.holdDeletions(stage, candidates, tracked, index, halves);
     stage = await this.accessStep(stage, candidates, tracked, entries, index);
     let deferred = new Set();
@@ -1354,7 +1354,7 @@ class SyncEngine {
     const now = await index.take(stage), barred = [...index.left].filter(([, reason]) => reason).map(([path, reason]) => ({ path, reason }));
     if (barred.length) { skipped.push(...barred); this.setSkipped(skipped); }
     const half = await halves(stage.filter(p => now.get(p) === null), now);
-    this.halfMoves.end(waiting(now));
+    await this.halfMoves.end(this, waiting(now));
     if (half.size) {
       stage = stage.filter(p => !half.has(p));
       if (barred.some(i => i.reason === UNREADABLE)) this.dirty = true;
@@ -1495,7 +1495,7 @@ class SyncEngine {
   }
 
   async holdEmptied(paths, later) {
-    await this.emptied.load(this).catch(err => { throw new SyncWait(UNREAD_EMPTIED, `${this._gitRel(EMPTIED)} (${err?.code || "Error"})`); });
+    for (const [record, file] of [[this.emptied, EMPTIED], [this.halfMoves, HALF_MOVES]]) await record.load(this).catch(err => { throw new SyncWait(UNREAD_EMPTIED, `${this._gitRel(file)} (${err?.code || "Error"})`); });
     const { fresh, unread } = await this.emptied.hold(this, paths, later), files = this.emptied.list(), shown = files.slice(0, MAX_EMPTIED);
     if (JSON.stringify(shown) !== JSON.stringify(this.state.heldEmptied?.files || [])) this.set({ heldEmptied: files.length ? { count: files.length, files: shown } : null });
     if (fresh.length) {
