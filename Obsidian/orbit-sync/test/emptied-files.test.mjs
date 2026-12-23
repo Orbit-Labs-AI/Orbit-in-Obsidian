@@ -15,6 +15,7 @@ async function teamOf(t, files = { [PLAN]: TEXT }) {
   return {
     team, alice, bob, told, beside,
     comesBack(left, p = PLAN) { bob.disk.outside.write(p, left); bob.restart(); },
+    rename(from, to, device = bob) { device.rename(from, to); device.engine.noteRenames([[from, to]]); },
     waiting: () => (bob.status().heldEmptied?.files || []).map(file => file.path),
     async decide(choose) {
       bob.engine.stopped = false;
@@ -68,6 +69,85 @@ test("Restore brings the committed text back and keeps what the file held; Publi
   assert.deepEqual([alice.text("notes/old.md"), alice.text(PLAN), bob.status().heldEmptied], ["", TEXT, null]);
   assert.equal(bob.git("status", "--porcelain"), "");
 });
+
+const REPORT = "Collaboration/reports/runs/2026-12/build.md";
+for (const [where, from, to] of [["of the shared folder", REPORT, REPORT.replace("build", "Build report")], ["anywhere else", PLAN, "archive/Plan W52.md"]]) {
+  for (const [how, left] of Object.entries({ "empty": "", "filled with zeros": zeros(40) })) {
+    test(`a page ${where} that is renamed in Obsidian and comes out ${how} before the next commit waits for the member, and the team keeps it under its earlier name`, async t => {
+      const { team, alice, bob, told, waiting, decide, rename, keptAside } = await teamOf(t, { [from]: TEXT, "notes/old.md": TEXT });
+      rename(from, to);
+      bob.write(to, left);
+      bob.write("notes/other.md", "Something else that Bob wrote.\n");
+      await bob.sync("change");
+      bob.restart();
+      await bob.sync("startup");
+      await team.run(["alice"]);
+      assert.deepEqual([waiting(), alice.text(from), alice.text(to), alice.text("notes/other.md")], [[to], TEXT, null, "Something else that Bob wrote.\n"]);
+      assert.deepEqual([told, bob.status().skipped, bob.status().heldDeletes], [[{ count: 1, paths: [to] }], [], null], "one question, and no other");
+      assert.equal(await decide(engine => engine.restoreEmptied([to])), 1);
+      await team.run(["alice", "bob"]);
+      await team.converged();
+      assert.deepEqual([alice.text(from), alice.text(to), keptAside(), bob.status().heldEmptied], [null, TEXT, [left], null]);
+    });
+  }
+}
+
+test("a renamed page that is published as it is goes out empty under its new name alone", async t => {
+  const { team, alice, bob, waiting, decide, rename } = await teamOf(t);
+  rename(PLAN, "notes/b.md");
+  bob.write("notes/b.md", "");
+  await bob.sync("change");
+  assert.deepEqual(waiting(), ["notes/b.md"]);
+  await decide(engine => engine.publishEmptied(["notes/b.md"]));
+  await team.run(["alice"]);
+  await team.converged();
+  assert.deepEqual([alice.text(PLAN), alice.text("notes/b.md"), bob.status().heldEmptied], [null, "", null]);
+});
+
+test("the question about an emptied page goes along with each rename, also back to the first name, and after a deletion Restore writes the text at the last one", async t => {
+  const { team, alice, bob, told, comesBack, waiting, decide, rename } = await teamOf(t), sync = async () => { await bob.sync("change"); await team.run(["alice"]); return [waiting(), alice.paths().filter(p => p.startsWith("notes/"))]; };
+  comesBack("");
+  await bob.sync("startup");
+  for (const [from, to] of [[PLAN, "notes/b.md"], ["notes/b.md", "notes/c.md"], ["notes/c.md", PLAN], [PLAN, "notes/d.md"]]) {
+    rename(from, to);
+    assert.deepEqual(await sync(), [[to], [PLAN]], to);
+  }
+  assert.deepEqual([alice.text(PLAN), told.length], [TEXT, 1], "told once");
+  bob.remove("notes/d.md");
+  bob.engine.noteDeletion("notes/d.md");
+  assert.deepEqual(await sync(), [["notes/d.md"], [PLAN]]);
+  await decide(engine => engine.restoreEmptied());
+  assert.deepEqual([await sync(), alice.text("notes/d.md")], [[[], ["notes/d.md"]], TEXT]);
+});
+
+test("a page that is renamed and written anew, one that was empty before, and an empty new page at a name that a renamed one left are no question", async t => {
+  const { team, alice, bob, told, rename } = await teamOf(t, { [PLAN]: TEXT, "notes/blank.md": PROPERTIES });
+  rename(PLAN, "notes/b.md");
+  bob.write("notes/b.md", "Another plan.\n");
+  rename("notes/blank.md", "notes/c.md");
+  bob.write(PLAN, "");
+  await bob.sync("change");
+  await team.run(["alice"]);
+  assert.deepEqual([["notes/b.md", "notes/c.md", PLAN].map(p => alice.text(p)), told], [["Another plan.\n", PROPERTIES, ""], []]);
+});
+
+for (const [what, change, theirs] of [
+  ["changes", alice => alice.write(PLAN, `${TEXT}A line from Alice.\n`), { [PLAN]: `${TEXT}A line from Alice.\n` }],
+  ["moves", (alice, rename) => rename(PLAN, "notes/archive/plan.md", alice), { "notes/archive/plan.md": TEXT }],
+  ["deletes", alice => alice.remove(PLAN), {}],
+]) {
+  test(`when the team ${what} a page that waits empty under a new name here, no empty page goes out: the empty file is kept aside`, async t => {
+    const { team, alice, bob, keptAside, rename } = await teamOf(t);
+    rename(PLAN, "notes/b.md");
+    bob.write("notes/b.md", zeros(40));
+    await bob.sync("change");
+    change(alice, rename);
+    await team.run(["alice", "bob", "alice", "bob"]);
+    await team.converged();
+    assert.deepEqual(Object.fromEntries(alice.paths().filter(p => p.startsWith("notes/")).map(p => [p, alice.text(p)])), theirs);
+    assert.deepEqual([keptAside(), bob.status().heldEmptied], [[zeros(40)], null]);
+  });
+}
 
 test("a page that a member empties while Sync is running goes out as ever, also as the first change after a start", async t => {
   const { team, alice, bob, told } = await teamOf(t);

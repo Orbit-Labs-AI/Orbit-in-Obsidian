@@ -90,7 +90,7 @@ What Orbit removes itself, such as an old notice or a settled conflict, goes to 
 
 ## Files that came back empty
 
-**Emptied files waiting for you** lists files that were empty or full of zeros after a start, as after a power cut. The others still have the text. **Restore the file** brings it back. **Publish as it is** sends the file as it is now. If you write in such a file and somebody else changes it before you have decided, their version takes its place. Yours stays beside it, with “conflict” in its name.
+**Emptied files waiting for you** lists files that were empty or full of zeros after a start, as after a power cut. The others still have the text. **Restore the file** brings it back. **Publish as it is** sends the file as it is now. A page that comes out empty right after you renamed it is listed too, and the others keep it under its old name until you decide. If you write in such a file and somebody else changes it before you have decided, their version takes its place. Yours stays beside it, with “conflict” in its name.
 
 ## Pause
 
