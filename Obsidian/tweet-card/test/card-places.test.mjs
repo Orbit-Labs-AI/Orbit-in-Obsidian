@@ -75,6 +75,15 @@ for (const [where, into, quote] of [["an embed of the page", embed, ""], ["a cal
   });
 }
 
+for (const [outside, isFound] of [["Report|300", true], ["Report", true], ["Report|400", false]]) test("a card in a callout " + (isFound ? "changes its own line" : "changes nothing") + " when the same link also stands outside it as " + outside, async t => {
+  const other = card.replace("Report", outside);
+  const line = other + "\n\n> " + card.replace("Report", "Report|400");
+  const { plugin, host, disk, notices } = await rendered(t, { into: callout, line, label: "Report|400" });
+  assert.equal(await plugin.resizeCard(host, 520), isFound);
+  assert.equal(disk.text(path), pageWith(isFound ? other + "\n\n> " + card.replace("Report", "Report|520") : line));
+  assert.equal(notices.length, isFound ? 0 : 1);
+});
+
 test("a card whose section Obsidian no longer shows changes nothing", async t => {
   let info = section;
   const { plugin, host, disk, notices } = await rendered(t, { info: () => info });
