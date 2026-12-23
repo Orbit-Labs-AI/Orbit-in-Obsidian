@@ -50,7 +50,7 @@ async function commitSpelling(engine, repo) {
   let made = null;
   if (moves.size) {
     const staged = await treeWith(engine, parent, moves), index = { parent, treeOf: async () => staged, lend: work => engine.withPrivateIndex(staged.tree, work) };
-    made = await engine.commitChecked(repo, index, [], { signing: await engine.signingMode(), needsSigning: () => false, pages: new Map() });
+    made = await engine.commitChecked(repo, index, [], { signing: await engine.signing.mode(), needsSigning: () => false, pages: new Map() });
   }
   renames.tookSpelling({ commit: made?.commit, moves, isWaiting }, turn);
   if (made) {
