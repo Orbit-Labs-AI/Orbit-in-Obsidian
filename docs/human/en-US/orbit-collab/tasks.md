@@ -69,7 +69,7 @@ Point at a mention in the tab **Mentions & requests**:
 
 The page keeps its text; it only gets a mark such as `^orbit-…`, by which Orbit finds the place again. The mention is then no longer open. If a colleague was faster, the dialog keeps what you wrote and offers **Open the created task**. If you both convert it before your devices have synced, each of you gets a task.
 
-Earlier versions gave both tasks the same ID, and one of the two task notes could then no longer be changed. If yours is such a note, open **Identity and members** and choose **Keep both tasks**.
+Earlier versions gave both tasks the same ID, and one of the two task notes could then no longer be changed. If yours is such a note, open **Identity and members** and choose **Keep both tasks**. Both tasks keep every word. What you wrote in your task on another computer that was offline stays with you, too.
 
 ## Change a task
 
