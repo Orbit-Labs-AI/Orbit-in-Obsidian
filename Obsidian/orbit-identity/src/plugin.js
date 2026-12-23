@@ -354,7 +354,7 @@ class OrbitIdentityPlugin extends Plugin {
       isAdmin: l => this.isAdmin(l === undefined ? this.getActor() : l),
       deviceId: () => (this.disposed ? null : this.deviceId()),
       build: this.suiteBuild(),
-      moves: Object.freeze({ version: 1, ...bindLazy(() => this.moves, ["resolve", "history", "list", "trail", "leftFrom", "isLater", "current"]), ready: path => this.moves.isRead(path) }),
+      moves: Object.freeze({ version: 1, ...bindLazy(() => this.moves, ["resolve", "history", "list", "trail", "leftFrom", "isCommitted", "isLater", "current"]), ready: path => this.moves.isRead(path) }),
       documentLifecycle: Object.freeze({
         version: 1,
         status: (p, record) => this.lifecycleCall(() => this.lifecycle.status(p, record), { state: "unknown", path: p, from: p, at: null, by: null, commit: null }),

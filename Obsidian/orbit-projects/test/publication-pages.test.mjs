@@ -186,6 +186,32 @@ test("a record stays when a clock that is hours wrong makes it look like the rec
   }
 });
 
+for (const [what, page, history] of [
+  ["deleted", BUDGET, [commit(50, [deleted(BUDGET, 1)])]],
+  ["renamed and then deleted", OLD, [commit(50, [renamed(BUDGET, OLD, 1)]), commit(60, [deleted(OLD, 1)])]],
+]) test("a published page that was " + what + " and is put back may still be that page until its commit is read: the dialog says that it cannot tell, and both records stay", async t => {
+  const commits = [commit(1, [added(BUDGET, 1)]), ...history, commit(70, [added(page, 1)])], read = commits.length - 1;
+  const records = [{ page: BUDGET, path: "docs/budget.md", pr: 5, at: at(2) }];
+  for (const isSeen of [true, false]) {
+    const h = await device(t, { pages: [page], read, commits, records });
+    if (isSeen) h.moves.noteCreation(page);
+    assert.ok((await h.offered(page)).text.includes(UNSURE));
+    h.git.read = commits.length;
+    const { path, pull, text } = await h.offered(page);
+    assert.deepEqual([path, pull, text.includes(UNSURE)], ["docs/budget.md", "5", false]);
+    h.git.read = read;
+  }
+  const h = await device(t, { pages: [page], read, commits, records });
+  await h.publish(page);
+  assert.deepEqual(h.kept(), [5, 90]);
+});
+
+test("a page beside a deleted published page is offered as new without a doubt before its own commit is read", async t => {
+  const h = await device(t, { pages: [COPY], commits: [commit(1, [added(BUDGET, 1)]), commit(50, [deleted(BUDGET, 1)])], records: [{ page: BUDGET, path: "docs/budget.md", pr: 5, at: at(2) }] });
+  const { path, pull, text } = await h.offered(COPY);
+  assert.deepEqual([path, pull, text.includes(UNSURE)], ["docs/Costs.md", "", false]);
+});
+
 test("a page renamed in this session keeps its publication before the rename is committed", async t => {
   const h = await device(t, { pages: [OLD], commits: [commit(1, [added(BUDGET, 1)])], records: [{ page: BUDGET, path: "docs/budget.md", pr: 5, at: at(2) }] });
   h.moves.noteRename(BUDGET, OLD);

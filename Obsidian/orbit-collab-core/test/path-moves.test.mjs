@@ -354,6 +354,23 @@ describe("the places where the page may be that a record names by its path", () 
     moves.dispose();
   });
 
+  it("tell a page that a commit brought from one that was only just put there", async () => {
+    const git = fakeGit([commit(1, [add(A, 1)]), commit(2, [remove(A, 1)]), commit(3, [add(A, 2)])]), moves = new PathMoves({ app: appWith(), git, index: null });
+    git.moveHead(0);
+    assert.equal(moves.isCommitted(A), false, "nothing is known before the index has been read");
+    await moves.start();
+    assert.deepEqual([moves.isCommitted(A), moves.isCommitted(B)], [true, false]);
+    git.moveHead(1);
+    await moves.refresh();
+    assert.equal(moves.isCommitted(A), false);
+    moves.noteCreation(A);
+    assert.equal(moves.isCommitted(A), false);
+    git.moveHead(2);
+    await moves.refresh();
+    assert.equal(moves.isCommitted(A), true);
+    moves.dispose();
+  });
+
   it("are up to date once every commit has been read, and the index says so when Git does not answer", async () => {
     const git = fakeGit([commit(1, [add(A, 1)]), commit(2, [rename(A, B, 1)])]);
     git.moveHead(0);

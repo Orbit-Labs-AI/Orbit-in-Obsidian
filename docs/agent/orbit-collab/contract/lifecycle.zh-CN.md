@@ -198,6 +198,7 @@ added: 2026-12-23
 | `api.references.recordState(kind, id)` | 操作对一个条目的决定：`kept`、`archived` 或 `deleted` |
 | `api.moves.resolve(path, { sure })` | 页面现在在哪里：那里有文件时就是原路径，否则是新路径；页面已经不在，或者暂时还不知道时，是 `null`。要保存这个答案，先等待 `current()`，并传入 `sure` |
 | `api.moves.trail(path, { since, gone, here })` | 供不能指到别的页面的记录使用：当时在这个路径上的页面，现在可能在哪些位置。带 `here: true` 时只列它确实所在的位置，页面已删除就一个也不列 |
+| `api.moves.isCommitted(path)` | 现在这个路径上的页面，是不是由一次已经读过的提交带来的。刚写到或刚放回这里的页面是 `false`：读到它的提交之前，无法知道它是不是原来那一页 |
 | `api.moves.isLater({ sha, at }, { since, event, gone })` | 一次提交是否在写下记录之后；还没读完历史时是 `null` |
 | `api.documentLifecycle` | `status(path)`、`history(path)`、`deletionsAt(path, since)`、`deletedPaths()`。`status(path, { since, event })` 说明一条记录所指的那一页后来怎样了；那一页已经删除、最后的名称又被另一页使用时，`path` 为空 |
 | `orbit-moves:changed`、`orbit-identity:lifecycle`、`orbit-references:changed`、`orbit-lifecycle:health` | 页面移动了；状态变了；操作或文件有增减；一次检查结束了 |

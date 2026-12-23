@@ -51,16 +51,23 @@ async function movesRead(app) {
   if (!moves) return true;
   try { return typeof moves.trail === "function" && await moves.current() === true; } catch { return false; }
 }
-function pagesOf(app, record, clockError = 0) {
-  const { page } = record, moves = movesOf(app);
+function standingAt(app, paths) {
   const spelled = path => [path, path.normalize("NFC"), path.normalize("NFD")].find(name => app.vault.getAbstractFileByPath(name));
-  const standing = paths => [...new Set(paths.map(spelled).filter(Boolean))], named = standing([page]);
+  return [...new Set(paths.map(spelled).filter(Boolean))];
+}
+function pagesOf(app, record, clockError = 0) {
+  const { page } = record, moves = movesOf(app), standing = paths => standingAt(app, paths), named = standing([page]);
   try {
     const places = moves?.trail ? moves.trail(page, { since: Date.parse(record.at) + clockError, here: true }) : [page], pages = standing(places);
     if (pages.length || named.length || !places.length) return pages;
     const last = moves?.resolve?.(page, { sure: true });
     return last ? standing([last]) : [];
   } catch { return named; }
+}
+function mayBeBack(app, record, page) {
+  const moves = movesOf(app);
+  try { return Boolean(moves) && moves.isCommitted?.(page) !== true && standingAt(app, moves.trail(record.page, { since: Date.parse(record.at) })).includes(page); }
+  catch { return true; }
 }
 const isOnly = (pages, page) => pages.length === 1 && pages[0] === page;
 const isPublicationPath = path => storeLayout().placeOf(path)?.key === "publications";
@@ -121,7 +128,7 @@ async function publicationOf(plugin, page) {
   for (const { record } of entries) {
     const pages = pagesOf(plugin.app, record);
     if (isOnly(pages, page) && (complete || record.page === page)) { if (!found || newer(record, found)) found = record; }
-    else if (!complete || pages.includes(page)) doubt = true;
+    else if (!complete || pages.includes(page) || (!pages.length && mayBeBack(plugin.app, record, page))) doubt = true;
   }
   return { record: found, unsure: !found && doubt };
 }
