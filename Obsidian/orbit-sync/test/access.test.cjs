@@ -519,7 +519,7 @@ test("engine: a pull that changes the source of a held move merges into the move
   } finally { s.cleanup(); }
 });
 
-test("engine: a pull that deletes or moves away a held note leaves the member's file where it is, as a new held file (review S9)", async () => {
+test("engine: a pull that deletes a held note leaves the member's file where it is, as a new held file, and one that renames a held note takes the member's text along, still held", async () => {
   const s = scratch();
   try {
     const bob = engine(s.env, s.bob, { access: rulesOf(RULES) });
@@ -535,22 +535,21 @@ test("engine: a pull that deletes or moves away a held note leaves the member's 
     assert.equal(s.git(s.bob, "rev-parse", "HEAD").trim(), s.git(s.remote, "rev-parse", "collab").trim(), "the pull went through");
     assert.equal(s.read(s.bob, "产品/规则/说明.md"), "bob 改过的说明。\n", "the member's text stays at its path");
     assert.equal(fs.statSync(path.join(s.bob, "产品/规则/说明.md")).ino, ino, "it never left its place, so Obsidian keeps its tab open");
-    assert.equal(s.read(s.bob, "产品/规则/丢弃页.md"), "原文。bob 的修改。\n");
-    assert.equal(s.read(s.bob, "产品/规则/改名页.md"), "原文。\n", "the team's renamed note arrived");
+    assert.equal(s.read(s.bob, "产品/规则/丢弃页.md"), null);
+    assert.equal(s.read(s.bob, "产品/规则/改名页.md"), "原文。bob 的修改。\n", "the member's text is in the renamed note");
     assert.deepEqual(s.git(s.bob, "status", "--porcelain", "--untracked-files=all").split("\n").filter(line => /conflict/i.test(line)), [], "nothing was set aside as a copy");
     assert.equal(fs.existsSync(path.join(s.bob, ".git/orbit-sync/held-aside")), false, "nothing was moved aside");
-    assert.deepEqual(bob.status().accessNotes.map(note => [note.kind, note.path]).sort(), [["orphan", "产品/规则/丢弃页.md"], ["orphan", "产品/规则/说明.md"]]);
+    assert.deepEqual(bob.status().accessNotes.map(note => [note.kind, note.path]), [["orphan", "产品/规则/说明.md"]]);
     const deleted = heldRecords(s.bob).map(name => JSON.parse(fs.readFileSync(path.join(s.bob, ".git/orbit-sync/held-conflicts", name), "utf8")));
-    assert.deepEqual(deleted.map(item => [item.kind, item.deletedBy, item.path, item.theirsLogin]).sort(), [["deleted", "theirs", "产品/规则/丢弃页.md", "maint"], ["deleted", "theirs", "产品/规则/说明.md", "maint"]]);
+    assert.deepEqual(deleted.map(item => [item.kind, item.deletedBy, item.path, item.theirsLogin]), [["deleted", "theirs", "产品/规则/说明.md", "maint"]]);
     await bob.cycle("manual");
-    assert.deepEqual(bob.status().heldAccess.map(item => [item.path, item.action, Boolean(item.orphan)]).sort(), [["产品/规则/丢弃页.md", "create", true], ["产品/规则/说明.md", "create", true]]);
-    assert.equal(s.remoteText("产品/规则/说明.md"), null, "nothing of it published");
-    assert.equal(s.remoteText("产品/规则/丢弃页.md"), null);
+    assert.deepEqual(bob.status().heldAccess.map(item => [item.path, item.action, Boolean(item.orphan)]).sort(), [["产品/规则/改名页.md", "edit", false], ["产品/规则/说明.md", "create", true]]);
+    assert.deepEqual(["说明", "丢弃页", "改名页"].map(name => s.remoteText(`产品/规则/${name}.md`)), [null, null, "原文。\n"], "nothing of it published");
     const again = engine(s.env, s.bob, { access: rulesOf(RULES) });
     await again.cycle("manual");
-    assert.equal(again.status().heldAccess.every(item => item.orphan), true);
-    await again.discardHeld(["产品/规则/说明.md", "产品/规则/丢弃页.md"]);
-    assert.equal(s.read(s.bob, "产品/规则/说明.md"), null);
+    assert.deepEqual(again.status().heldAccess.map(item => [item.path, Boolean(item.orphan)]).sort(), [["产品/规则/改名页.md", false], ["产品/规则/说明.md", true]]);
+    await again.discardHeld(["产品/规则/说明.md", "产品/规则/改名页.md"]);
+    assert.deepEqual(["说明", "改名页"].map(name => s.read(s.bob, `产品/规则/${name}.md`)), [null, "原文。\n"]);
     assert.deepEqual(heldRecords(s.bob), [], "the records go with the discarded change");
     assert.equal(fs.existsSync(path.join(s.bob, ".git/orbit-sync/held-merges.json")), false);
   } finally { s.cleanup(); }

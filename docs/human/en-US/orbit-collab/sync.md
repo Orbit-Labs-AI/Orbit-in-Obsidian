@@ -75,7 +75,7 @@ If another program has a file open, such as a Word document, that file waits. It
 
 **Set aside as copies** lists files of yours that did not sync and stood where the team has now put a file. Yours is still there, with “conflict” in its name, and a notice tells you.
 
-**Not synced: no permission** lists files that only others may change. Your version stays on your device. **Ask to edit** sends the owner a task, and **Discard my change** brings the team's version back. If you get the right, your version goes out by itself.
+**Not synced: no permission** lists files that only others may change. Your version stays on your device. **Ask to edit** sends the owner a task, and **Discard my change** brings the team's version back. If you get the right, your version goes out by itself. If the owner renames the page, your version goes along and still waits.
 
 **Kept aside (managed by the maintainers)** means that you changed a file of the team's settings, or another file that only maintainers change. The team's version is back, and yours was saved in `.git/orbit-sync/kept/`.
 
@@ -90,7 +90,7 @@ What Orbit removes itself, such as an old notice or a settled conflict, goes to 
 
 ## Files that came back empty
 
-**Emptied files waiting for you** lists files that were empty or full of zeros after a start, as after a power cut. The others still have the text. **Restore the file** brings it back. **Publish as it is** sends the file as it is now. If you write in such a file and somebody else changes it before you have decided, their version takes its place. Yours stays beside it, with “conflict” in its name.
+**Emptied files waiting for you** lists files that were empty or full of zeros after a start, as after a power cut. The others still have the text. **Restore the file** brings it back. **Publish as it is** sends the file as it is now. A page that comes out empty right after you renamed it is listed too, and the others keep it under its old name until you decide. If you write in such a file and somebody else changes it before you have decided, their version takes its place. Yours stays beside it, with “conflict” in its name.
 
 ## Pause
 

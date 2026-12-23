@@ -4,6 +4,7 @@ const nodePath = require("node:path");
 const { plain } = require("../../orbit-core/storage/open-editor");
 const { ensureWrite } = require("./git");
 const { GitRecords } = require("./git-records");
+const { copyPath } = require("./merge");
 const { joinNote, isDispute } = require("./note-merge");
 const { keptFolder } = require("./protection");
 const { isGone } = require("./replace-file");
@@ -126,6 +127,18 @@ class HeldConflicts {
     for (const id of ids) { this.unsorted.delete(id); this.steps.delete(id); }
     const left = (this.index.get(p) || []).filter(id => !ids.includes(id));
     if (left.length) this.index.set(p, left); else this.index.delete(p);
+    this.desk.changed();
+  }
+
+  async follow(from, to) {
+    const index = await this.load(), ids = index.get(from) || [];
+    for (const id of ids) {
+      const item = await this.read(id, "json");
+      if (item) await this.write(id, "json", { ...item, path: to, ...(item.copyPath ? { copyPath: copyPath(to, item.theirsLogin, new Date(item.at)) } : {}) });
+    }
+    if (!ids.length) return;
+    index.set(to, [...(index.get(to) || []), ...ids]);
+    index.delete(from);
     this.desk.changed();
   }
 
