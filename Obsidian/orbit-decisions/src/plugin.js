@@ -280,7 +280,7 @@ class OrbitDecisionsPlugin extends Plugin {
       await api.mutate("ballot", `${id}--${actor}`, { decisionId: id, choices: list, otherText: "", withdrawn: false }, { expectedHeads: own ? own.heads : [], beforeWrite: live });
       this.refreshViews();
       return { decisionId: id, choices: list };
-    } catch (e) { throw new Error(errorMessage(e)); }
+    } catch (e) { throw require("../../orbit-core/runtime/error-text").worded(e, errorMessage); }
   }
 
   async thawDecision(api, id) {

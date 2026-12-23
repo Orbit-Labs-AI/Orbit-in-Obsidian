@@ -57,8 +57,8 @@ function pagesOf(app, record, clockError = 0) {
   const spelled = path => [path, path.normalize("NFC"), path.normalize("NFD")].find(name => app.vault.getAbstractFileByPath(name));
   const standing = paths => [...new Set(paths.map(spelled).filter(Boolean))], named = standing([page]);
   try {
-    const pages = moves?.trail ? standing(moves.trail(page, { since: Date.parse(record.at) + clockError })) : named;
-    if (pages.length || named.length) return pages;
+    const places = moves?.trail ? moves.trail(page, { since: Date.parse(record.at) + clockError, here: true }) : [page], pages = standing(places);
+    if (pages.length || named.length || !places.length) return pages;
     const last = moves?.resolve?.(page, { sure: true });
     return last ? standing([last]) : [];
   } catch { return named; }

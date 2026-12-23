@@ -893,6 +893,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         signingRequired: cfg("signingRequired", false),
         signedOnly: cfg("signedOnly", false),
         signersFile: cfg("signersFile", false),
+        foreignSigners: cfg("foreignSigners", false),
         afterRevert: ps => this.configSync?.afterRevert?.(ps),
         keepsLocal: cfg("keepsLocal", false),
         settleConfig: cfg("settleConfig", null),
@@ -1423,14 +1424,14 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       return list();
     }
     if (action === "dismiss") { this.engine.clearAccessNotes(); this.render(); return list(); }
-    if (!ACCESS_ACTIONS.includes(action)) throw new Error("action must be list, discard, restore, keep, ask, dismiss or clear.");
+    if (!ACCESS_ACTIONS.includes(action)) refuse("action must be list, discard, restore, keep, ask, dismiss or clear.");
     const many = Array.isArray(paths);
     const wanted = many ? [...new Set(paths.filter(i => typeof i === "string" && i))] : typeof path === "string" && path ? [path] : [];
     if (!wanted.length) {
-      throw new Error(`sync.access ${action} needs the path of a held change (path), or several (paths).`);
+      refuse(`sync.access ${action} needs the path of a held change (path), or several (paths).`);
     }
     const entries = wanted.map(i => this.engine.heldEntry(i));
-    if (entries.some(e => !e)) throw new Error(many ? `sync.access ${action}: every path must name a held change.` : `No change is held at ${wanted[0]}.`);
+    if (entries.some(e => !e)) refuse(many ? `sync.access ${action}: every path must name a held change.` : `No change is held at ${wanted[0]}.`, "NOT_FOUND");
     if (action === "keep") return { ...list(), kept: many ? wanted : wanted[0] };
     if (action === "ask") {
       const asked = [];
@@ -1446,7 +1447,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       }
       return { ...list(), asked: many ? asked : asked[0] };
     }
-    if (action === "restore" && entries.some(e => e.action !== "delete")) throw new Error("restore brings back a held deletion; use discard for other changes.");
+    if (action === "restore" && entries.some(e => e.action !== "delete")) refuse("restore brings back a held deletion; use discard for other changes.");
     const result = await this.discardHeld(many ? wanted : wanted[0]);
     return { ...list(), result };
   }
@@ -1506,7 +1507,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   async openConflict(id) {
     if (!this.store.get(id)) await this.store.load();
     const rec = this.store.get(id);
-    if (!rec) throw new Error(t("This conflict was already resolved."));
+    if (!rec) throw require("../../orbit-core/runtime/error-text").memberError(t("This conflict was already resolved."));
     try { await this.revealConflict(rec); } catch {}
     new (require("./conflicts").ConflictModal)(this, rec).open();
     return { ok: true };

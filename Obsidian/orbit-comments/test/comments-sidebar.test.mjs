@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { commentsHost } from "./helpers-host.mjs";
 import { threadScene } from "./helpers-threads.mjs";
 
 async function sidebar(t, ids = ["t1"]) {
@@ -226,4 +227,32 @@ test("an old sidebar read cannot restore cards after close", async t => {
   resolve(rows);
   await loading;
   assert.equal(view.cards.size, 0);
+});
+
+test("a change of the language draws the sidebar's buttons, filters and search again and keeps what was chosen and typed in them", async t => {
+  const host = commentsHost(t), { app } = host;
+  await host.start();
+  host.source("plugin.js");
+  host.core("edition.js").useEdition(host.source("team-adapter.js").TEAM_ADAPTER);
+  const { SIDEBAR_VIEW, CommentsSidebarView } = host.core("sidebar.js"), leaf = app.workspace.getLeaf(), { rebuildView } = leaf;
+  let language = "zh-CN";
+  host.box.source("orbit-core/runtime/i18n.js").configureI18n(() => language);
+  app.viewRegistry.registerView(SIDEBAR_VIEW, tab => new CommentsSidebarView(tab, { app, provider: () => null }));
+  leaf.rebuildView = async () => { const kept = leaf.getEphemeralState(); await rebuildView.call(leaf); leaf.setEphemeralState(kept); };
+  await leaf.setViewState({ type: SIDEBAR_VIEW });
+  const labels = () => {
+    const { contentEl, searchBox } = leaf.view, named = [...contentEl.querySelectorAll("button[aria-label], [role=group][aria-label]")].map(el => el.getAttribute("aria-label"));
+    return [...named, ...[...contentEl.querySelectorAll("[data-group=state] button")].map(el => el.textContent), searchBox.input.placeholder];
+  };
+  assert.ok(labels().length > 8 && labels().every(label => /[\u4e00-\u9fff]/.test(label)), labels().join());
+  leaf.view.stateControl.el.querySelector("[data-id=resolved]").click();
+  leaf.view.flagButtons.get("mine").click();
+  leaf.view.searchBox.input.value = "Budget";
+  language = "en";
+  app.workspace.trigger("orbit-language:changed");
+  await host.clock.settle();
+  const { state, flags, searchBox, flagButtons } = leaf.view;
+  assert.ok(labels().every(label => !/[\u4e00-\u9fff]/.test(label)), labels().join());
+  assert.deepEqual([state, [...flags], searchBox.input.value, flagButtons.get("mine").getAttribute("aria-pressed")], ["resolved", ["mine"], "Budget", "true"]);
+  await leaf.detach();
 });

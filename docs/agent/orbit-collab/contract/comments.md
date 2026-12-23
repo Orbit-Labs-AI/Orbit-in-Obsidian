@@ -42,7 +42,7 @@ Board and Decisions keep the replies that are written there in the same way, und
 3. `range` adds the full length and both ends of a passage, so it can be longer than `quote`. With `mode: "structure"` it stands for a whole structure: a paragraph, a list, an item, code, a formula, a table, a callout, a quote, an embed, a footnote, an HTML block, a divider, a hidden comment, or a heading with its section.
 4. `origin` says what a comment or a reply on a page was written on, and never changes: the version (SHA-256 of the file and Git's blob ID), the passage as it stood, cut to 1,000 characters, its lines and headings.
 5. `authors` names the member, after `agent` if an agent wrote the comment; `agent` then holds its harness and model. The journal sets both.
-6. A text has at most 10,000 characters. Pictures and media from outside the vault are never loaded; of a picture its description is shown.
+6. A text has at most 10,000 characters. Pictures and media from outside the vault are never loaded; of a picture its description is shown. Code is shown, highlighted, drawn and copied as it was written.
 
 ## Threads
 
@@ -58,10 +58,10 @@ Board and Decisions keep the replies that are written there in the same way, und
 ### The page of a thread
 
 1. A thread with a `documentKey` belongs to the one page with this ID. If several have it, the thread is `ambiguous`.
-2. Every other thread belongs to the file at `path`, and goes along when that file is renamed or moved, here or by a commit.
+2. Every other thread belongs to the page that had the name `path` when it was written. It goes along when this page is renamed or moved, here or by a commit, and stays with it when another page gets the name.
 3. When the file disappears, the thread waits until a move of it is known.
 4. A page that comes back to its last place has its thread again: with the same ID or the same text at once, with another text once the moves have been read and name no other place.
-5. When one pull moves a page and puts another page at its old place, the thread does not go along. With a `documentKey` it is `detached` until Obsidian starts again; without one it stays at the old place, on the other page.
+5. When a page is deleted, its threads go on with the first page that is written at its name afterwards, unless the same text is put back there. A page that comes back with other text is a new page: if another page had the name in between, the threads are on that one, wherever it is now.
 
 ### States
 
@@ -86,7 +86,7 @@ A passage is followed through every committed version of its page, from the vers
 | C2 | The passage was edited, or replaced at its place | Stays on what stands there now |
 | C3 | The structure gained or lost items, rows or sentences | Covers the whole structure |
 | C4 | The passage was moved | Goes along to the one place that is surely it |
-| C5 | The page was renamed or moved | Goes along |
+| C5 | The page was renamed or moved | Goes along, also when another page has the old name |
 | C6 | A paragraph, list item or quote became another of these | Stays |
 | C7 | The chosen words are gone, their block still stands | Now covers the block, and says so |
 | E1 | The passage was removed, was replaced without a clear successor, or stands at several equal places | Ends: `removed`, `replaced` or `ambiguous` |
@@ -187,7 +187,7 @@ The same rules hold in comments and in notes.
 | **This comment changed while you were editing it. Compare your text with the latest version, then save again.** | Drafts, rule 8 |
 | **What you are writing in comments cannot be kept on this device right now. Send it, or copy it before you close Obsidian.** | Drafts, rule 9 |
 
-The diagnostics name the cause: `comments.read-failed`, `comments.place-failed`, `comments.follow-failed`, `comments.hints-write-failed`, `comments.thread-failed`, `changes.read-failed`.
+The diagnostics name the cause: `comments.action-failed`, `comments.read-failed`, `comments.place-failed`, `comments.follow-failed`, `comments.hints-write-failed`, `comments.thread-failed`, `changes.read-failed`.
 
 When a comment request of an agent is refused, nothing was written, and the code says why: `CONFLICT` when the comment, its thread, its page or the own reaction changed after it was read, or the thread is resolved; `FORBIDDEN` when the operator may not do it; `NOT_FOUND` when the comment or the quoted passage does not exist (`detail`: `ORBIT_COMMENT_SELECTOR_NOT_FOUND`); `INVALID_ARGUMENT` when the request itself is wrong, such as a quote that stands at several places (`detail`: `ORBIT_COMMENT_SELECTOR_AMBIGUOUS`).
 
@@ -207,6 +207,8 @@ Other plugins use `app.plugins.plugins["orbit-comments"].api`, version 1. Every 
 | `capture`, `add`, `edit`, `remove`, `resolve`, `react`, `changeRange`, `reattach` | The writes, with the versions of [Threads](#threads), rule 4. `reattach` also moves a thread to another page |
 | `reactions(id)`, `displayQuote(id)` | The counts and the member's own reaction; the passage as Markdown |
 | `canChangeRange(id)`, `startRangeChange(id)` | Whether the member may change the range; begins it |
+
+What `open`, `reveal`, `openThread`, `threads`, `thread` and the writes refuse, they refuse in the language of the interface: the error has the sentence as `memberMessage`, and the `code` if there is one.
 
 | Event | Says |
 | --- | --- |

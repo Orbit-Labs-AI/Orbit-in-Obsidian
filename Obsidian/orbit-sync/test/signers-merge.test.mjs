@@ -1,0 +1,66 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { createTeam, syncFile, SYNC, APP } from "./held-device.mjs";
+
+const SIGNERS = "Tools/obsidian/allowed_signers", members = ["maint", "bob"].map(id => ({ id, label: id }));
+
+function signingTeam(t) {
+  const team = createTeam({ [SYNC]: syncFile(["maint"]), [APP]: "{\"a\":1}" }), { s } = team;
+  t.after(() => team.cleanup());
+  const key = name => {
+    const file = path.join(s.root, `${name}_key`);
+    execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", name, "-f", file], { stdio: "pipe" });
+    return { file, line: `maint@users.noreply.github.com ${fs.readFileSync(`${file}.pub`, "utf8").trim()}\n` };
+  };
+  const signs = (dir, { file }) => { for (const [option, value] of [["gpg.format", "ssh"], ["user.signingkey", file]]) s.git(dir, "config", option, value); };
+  const push = (dir, message, text, ...options) => {
+    s.git(dir, "pull", "-q", "--ff-only", "origin", "collab");
+    s.write(dir, SIGNERS, text);
+    s.git(dir, "add", "-A");
+    s.git(dir, "commit", "-q", "-m", message, ...options);
+    s.git(dir, "push", "-q", "origin", "HEAD:collab");
+  };
+  const old = key("old");
+  signs(s.maint, old);
+  push(s.maint, "signatures from now on", `# the team's keys\n${old.line}\n# spare keys\n`, "-S");
+  return { team, key, signs, push, old };
+}
+const keysAt = async device => (await device.config.signersStatus()).fingerprints.length;
+const conflicts = ({ s }) => s.git(s.remote, "ls-tree", "-r", "--name-only", "collab").split("\n").filter(p => p.includes("conflicts/")).map(p => JSON.parse(s.git(s.remote, "show", `collab:${p}`)));
+
+for (const [who, leaked] of [["a member writes into the signers file", false], ["somebody adds with the old key", true]]) {
+  test(`a key that ${who} while a maintainer ${leaked ? "replaces that key" : "adds one"} is not admitted by the merge that the maintainer's device signs, and waits for his decision`, async t => {
+    const { team, key, signs, push, old } = signingTeam(t), next = key("next"), foreign = key("foreign"), { s } = team;
+    const maint = team.device("maintainer", { login: "maint", members }), login = leaked ? "maint" : "mallory";
+    signs(maint.dir, old);
+    await maint.start();
+    const bob = await team.device("bob", { members }).start();
+    maint.write(SIGNERS, `# the team's keys\n${leaked ? "" : old.line}${next.line}\n# spare keys\n`);
+    s.git(maint.dir, "commit", "-q", "-S", "-am", "another key, offline");
+    signs(maint.dir, next);
+    const hers = s.clone("mallory");
+    signs(hers, old);
+    push(hers, "a key of her own", `# the team's keys\n${old.line}\n# spare keys\n${foreign.line}`, "--author", `${login} <${login}@users.noreply.github.com>`, ...(leaked ? ["-S"] : []));
+    for (let round = 0; round < 2; round++) for (const device of [maint, bob]) await device.cycle();
+    assert.deepEqual([await keysAt(maint), await keysAt(bob)], leaked ? [1, 1] : [2, 2]);
+    assert.equal(team.remote(SIGNERS), maint.read(SIGNERS));
+    assert.ok(!team.remote(SIGNERS).includes(foreign.line.trim()) && team.remote(SIGNERS).includes(next.line.trim()), "the file holds the maintainer's version");
+    assert.deepEqual(conflicts(team).map(({ path: p, kind, theirs, theirsLogin }) => [p, kind, theirs.includes(foreign.line.trim()), theirsLogin]), [[SIGNERS, "text", true, login]]);
+  });
+}
+
+test("two devices of a maintainer that each add a key are still joined by themselves", async t => {
+  const { team, key, signs, push, old } = signingTeam(t), next = key("next"), spare = key("spare"), { s } = team;
+  const maint = team.device("maintainer", { login: "maint", members });
+  signs(maint.dir, old);
+  await maint.start();
+  const bob = await team.device("bob", { members }).start();
+  maint.write(SIGNERS, `# the team's keys\n${old.line}${next.line}\n# spare keys\n`);
+  s.git(maint.dir, "commit", "-q", "-S", "-am", "a second key, offline");
+  push(s.maint, "a third key, on the other device", `# the team's keys\n${old.line}\n# spare keys\n${spare.line}`, "-S");
+  for (let round = 0; round < 2; round++) for (const device of [maint, bob]) await device.cycle();
+  assert.deepEqual([await keysAt(maint), await keysAt(bob), conflicts(team).length], [3, 3, 0]);
+});

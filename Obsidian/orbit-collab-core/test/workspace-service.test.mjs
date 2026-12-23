@@ -191,9 +191,9 @@ async function pendingObservation(f, id) {
   const member = memberPath("alice");
   const edit = async title => { f.put(member, personal.updatePersonalTask(f.files.get(member), id, { title })); await f.service.scan(); await f.service.quiet(); };
   await edit("Typed in the editor once");
-  await f.service.flushHistory();
+  await f.service.observation.flushHistory();
   await edit("Typed in the editor twice");
-  assert.ok(f.service.flushPlan, "an observation waits for its flush");
+  assert.ok(f.service.observation.flushPlan, "an observation waits for its flush");
 }
 
 test("a history record that a compaction leaves out is written down as removed by Orbit", () => {
@@ -422,7 +422,7 @@ test("a pull's named notes are read again at once, even when Obsidian's stat has
 async function listedTaskHistory() {
   const f = workspaceFixture(), taskId = "task-pulled";
   f.service.listen();
-  for (const action of ["task-update-intent", "task-update-completed"]) await f.service.appendHistory("alice", { action, actor: "alice", taskId }, () => {});
+  for (const action of ["task-update-intent", "task-update-completed"]) await f.service.observation.appendHistory("alice", { action, actor: "alice", taskId }, () => {});
   const listed = (await f.service.history(taskId, 500)).map(record => record.id).sort();
   return { f, taskId, listed };
 }
@@ -436,7 +436,7 @@ function recordFromAnotherDevice(f, taskId) {
 for (const where of ["on the Board", "in the note"]) test(`a task ticked in its note, reopened ${where} and ticked in the note again keeps every step in its history, and its next reopening counts`, async t => {
   const NOTE = "Notes/Test.md", f = workspaceFixture({ [NOTE]: "- [ ] Test @alice ^orbit-472ba644-c1ef-4c67-a284-eb1e0718818d\n" }), { service } = f;
   t.after(() => service.dispose());
-  const { taskStartsOf } = f.load("../restarts.js"), settled = async () => { await service.scan(); await service.quiet(); await service.flushHistory(); await new Promise(resolve => setTimeout(resolve, 5)); };
+  const { taskStartsOf } = f.load("../restarts.js"), settled = async () => { await service.scan(); await service.quiet(); await service.observation.flushHistory(); await new Promise(resolve => setTimeout(resolve, 5)); };
   await settled();
   const { id } = service.list()[0];
   const inNote = async (from, to) => { f.put(NOTE, f.files.get(NOTE).replace(from, to)); await settled(); };
@@ -504,10 +504,10 @@ test("a failed history lookup postpones the observation instead of duplicating o
   t.after(() => f.service.dispose());
   await f.service.scan();
   await f.service.quiet();
-  const baseline = f.service.localIndexPath("alice"), before = f.files.get(baseline);
+  const baseline = f.service.observation.localIndexPath("alice"), before = f.files.get(baseline);
   f.put(path, "- [x] Alpha @alice\n");
   await f.service.scan();
-  await f.service.flushHistory();
+  await f.service.observation.flushHistory();
   const files = new Map(f.files);
   files.set(baseline, before);
   const other = workspaceFixture({}, { files });
@@ -516,16 +516,16 @@ test("a failed history lookup postpones the observation instead of duplicating o
   assert.equal(records().length, 1);
   await other.service.scan();
   await other.service.quiet();
-  assert.ok(other.service.flushPlan);
+  assert.ok(other.service.observation.flushPlan);
   other.failures.read.set(records()[0], Object.assign(new Error("busy"), { code: "EBUSY" }));
-  await other.service.flushHistory().catch(e => other.service.historyFailed(e));
+  await other.service.observation.flushHistory().catch(e => other.service.observation.historyFailed(e));
   assert.equal(records().length, 1);
-  assert.ok(other.service.persistRetryTimer);
-  assert.equal(other.service.persisted.items[0].values.status, "todo");
+  assert.ok(other.service.observation.persistRetryTimer);
+  assert.equal(other.service.observation.persisted.items[0].values.status, "todo");
   other.failures.read.clear();
-  await other.service.schedulePersist();
-  await other.service.flushHistory();
-  assert.equal(other.service.persisted.items[0].values.status, "done");
+  await other.service.observation.schedulePersist();
+  await other.service.observation.flushHistory();
+  assert.equal(other.service.observation.persisted.items[0].values.status, "done");
   assert.equal(records().length, 1);
 });
 
@@ -540,7 +540,7 @@ test("a Board edit and its scan never wait for history persistence", async () =>
   f.service.historyStore.repeated = (...args) => { asked++; return repeated(...args); };
   const held = deferred();
   void f.service.historyStore.locked(() => held.promise);
-  const flush = f.service.flushHistory();
+  const flush = f.service.observation.flushHistory();
   const events = f.changes().length;
   const outcome = await Promise.race([
     f.service.updateTask(two.id, { title: "Task two edited on the Board" }, { expectedHeads: f.service.get(two.id).heads }).then(() => "updated"),
@@ -576,8 +576,8 @@ test("a persistent journal error warns on its retry schedule, not on every note 
   assert.equal(warnings().length, 2);
   await clock.advance(10000);
   f.plugin.settingsTrusted = false;
-  await f.service.schedulePersist();
-  await f.service.schedulePersist();
+  await f.service.observation.schedulePersist();
+  await f.service.observation.schedulePersist();
   assert.equal(warnings().length, 3);
   assert.match(warnings()[2], /Local exclusions/);
   assert.equal(f.changes().at(-1).payload.persistence, warnings()[2]);
@@ -587,11 +587,11 @@ test("a persistent journal error warns on its retry schedule, not on every note 
   assert.equal(warnings().length, 4);
   f.plugin.settingsTrusted = true;
   f.plugin.journal.errors = () => [];
-  await f.service.schedulePersist();
+  await f.service.observation.schedulePersist();
   assert.equal(f.changes().at(-1).payload.persistence, "");
-  assert.equal(f.service.persistRetryTimer, null);
+  assert.equal(f.service.observation.persistRetryTimer, null);
   f.plugin.journal.errors = blocked;
-  await f.service.schedulePersist();
+  await f.service.observation.schedulePersist();
   assert.equal(warnings().length, 5);
   await clock.advance(30000);
   assert.equal(warnings().length, 6);
@@ -603,11 +603,14 @@ test("a failed history write never blocks task edits; it is reported apart and r
   await f.service.quiet();
   await pendingObservation(f, one.id);
   f.failures.rename = 1;
-  await f.service.flushHistory().catch(error => f.service.historyFailed(error));
+  await f.service.observation.flushHistory().catch(error => f.service.observation.historyFailed(error));
   assert.deepEqual(f.service.diagnostics, []);
   assert.match(f.service.persistenceIssue, /EBUSY/);
   assert.match(f.changes().at(-1).payload.persistence, /EBUSY/);
-  assert.ok(f.service.persistRetryTimer, "the history write is retried");
+  assert.ok(f.service.observation.persistRetryTimer, "the history write is retried");
+  await f.service.scan();
+  await f.service.quiet();
+  assert.equal(f.service.persistenceIssue, "", "the next scan tries again too, although no note has changed");
   const edited = await f.service.updateTask(one.id, { priority: "high" }, { expectedHeads: f.service.get(one.id).heads });
   assert.equal(edited.values.priority, "high");
   f.service.dispose();
@@ -772,7 +775,7 @@ test("narrowing the shared scope never deletes a stored task relation", async ()
   await f.service.updateTask(task.id, { related: [docId] }, { expectedHeads: f.service.get(task.id).heads });
   f.service.scope = md.validateScope({ version: 1, watchedFolders: ["Notes"], excludedFolders: ["Notes/Project"] });
   await f.service.scan();
-  await f.service.repairRelations();
+  await f.service.taskFiles.repairRelations();
   const stored = personal.parsePersonalTasks(f.files.get(memberPath("alice"))).tasks.find(entry => entry.data.id === task.id).data.related;
   assert.deepEqual(stored, [docId]);
   assert.deepEqual(f.service.get(task.id).relatedIds, []);
@@ -791,7 +794,7 @@ async function linkedTask(t, pages, link) {
   return Object.assign(f, {
     shown: () => f.service.get(id).values.links,
     stored: () => personal.parsePersonalTasks(f.files.get(note)).tasks[0].data.links,
-    async settle() { f.service.vaultGeneration++; await f.service.scan(); await f.service.repairRelations(); },
+    async settle() { f.service.vaultGeneration++; await f.service.scan(); await f.service.taskFiles.repairRelations(); },
     write: edit => f.put(note, edit(f.files.get(note))),
   });
 }
@@ -1017,12 +1020,12 @@ test("while a pull lands, a task shows and stores the link that it was given whe
   await moves.refresh();
   assert.deepEqual(shown(), [BUDGET, WORK]);
   await f.service.updateTask(budget.id, { title: "Read this year's budget" });
-  await f.service.repairRelations();
+  await f.service.taskFiles.repairRelations();
   assert.deepEqual(stored(), [BUDGET, PLAN], "nothing is stored while the files land");
   moves.git.head = head;
   f.fireWorkspace("orbit-sync:pulled", { before: commitOf(3).sha, after: commitOf(5).sha });
   await moves.refresh();
-  await f.service.repairRelations();
+  await f.service.taskFiles.repairRelations();
   assert.deepEqual([shown(), stored()], [[BUDGET, WORK], [BUDGET, WORK]]);
 });
 
@@ -1092,7 +1095,7 @@ test("a member's note stays editable when a colleague removes the parent of one 
   const whole = f.files.get(f.A);
   await f.look(() => f.put(f.A, personal.removeBlocks(whole, [f.parent]).raw));
   assert.deepEqual(f.place(f.child), [0, [], 0, f.parent], "the subtask stands at the top and keeps its stored parent");
-  await f.service.repairRelations();
+  await f.service.taskFiles.repairRelations();
   await f.look(() => f.put(f.A, whole));
   assert.deepEqual([f.place(f.parent), f.place(f.child)], [[0, [f.child], 1, ""], [1, [], 0, f.parent]], "it hangs under its parent again");
   assert.ok(f.files.get(f.B) === note, "nothing was written into bob's note meanwhile");
@@ -1166,8 +1169,63 @@ test("a history record renamed from its temporary name causes no repair, no reli
   f.fire("rename", { path: record, extension: "json" }, `${record}.tmp`);
   assert.equal(f.service.historyStore.stale, true, "an event in the history folders makes the reader list them again");
   assert.equal(f.service.vaultGeneration, generation);
-  assert.equal(f.service.repairTimer, null);
+  assert.equal(f.service.taskFiles.repairTimer, null);
   assert.equal(f.changes().length, events);
+});
+
+test("vault events, each scan and the end of the service reach the parts that own the whiteboard and the task pages", async () => {
+  const clock = createClock(), done = { version: 1, id: newId(), owner: "alice", title: "Finished", status: "done", assignees: ["alice"], editors: [], permission: "team", priority: "none" };
+  const f = workspaceFixture({ [memberPath("alice")]: frontmatterNote({ Owner: "alice", orbit_kind: "personal-tasks" }, personal.appendTask("", done, "")) }, { clock }), { boards, taskFiles } = f.service;
+  f.service.listen();
+  await f.service.scan();
+  assert.ok(taskFiles.repairTimer, "the first scan found a finished task in the member's page");
+  const peer = boards.boardFolder() + "/bob--22222222-2222-4222-8222-222222222222.jsonl", told = () => f.events.filter(event => event.name === "orbit-board-layout:changed").length;
+  for (const [index, kind] of ["create", "modify"].entries()) {
+    f.put(peer, JSON.stringify({ id: done.id, x: index, y: 1, at: "2026-11-21T10:00:00.000Z" }) + "\n");
+    f.fire(kind, f.objects.get(peer));
+    await clock.advance(300);
+    assert.equal(told(), index + 1, kind);
+  }
+  f.fire("modify", f.objects.get(peer));
+  f.service.dispose();
+  assert.deepEqual([boards.boardTimer, taskFiles.repairTimer], [null, null]);
+});
+
+test("the tasks of a page that is moved into an archive count as archived at once, and no longer when the page is back", async () => {
+  const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n" });
+  f.service.listen();
+  await f.service.scan();
+  const [{ id }] = f.service.list(), raw = f.files.get("Notes/a.md"), known = () => [f.service.has(id), f.service.archivedIds.has(id)];
+  f.drop("Notes/a.md");
+  f.put("Archive/a.md", raw);
+  f.fire("rename", f.objects.get("Archive/a.md"), "Notes/a.md");
+  assert.deepEqual(known(), [false, true]);
+  f.drop("Archive/a.md");
+  f.put("Notes/a.md", raw);
+  await f.service.scan();
+  assert.deepEqual(known(), [true, false]);
+  f.service.dispose();
+});
+
+test("a task page that cannot be read since the start keeps its card's place and its relations: the last session knew it", async () => {
+  const id = newId(), path = "Notes/launch.md", at = "2026-11-21T10:00:00.000Z", before = workspaceFixture({ [path]: frontmatterNote({ Owner: "alice", orbit_kind: "document-task", orbit_document_id: id }, "# Launch\n") });
+  await before.service.scan();
+  const task = await before.service.createTask({ title: "Beside it", related: [id] });
+  await before.service.setBoardLayout({ nodes: [{ id, x: 40, y: 40, at }] });
+  await before.service.quiet();
+  await before.service.observation.flushHistory();
+  await before.service.observation.flushBaseline();
+  before.service.dispose();
+  const f = workspaceFixture({}, { files: before.files, stats: before.stats });
+  f.put(path, f.files.get(path) + "\n<<<<<<< HEAD\none\n=======\ntwo\n>>>>>>> theirs\n");
+  await f.service.scan();
+  await f.service.quiet();
+  await f.service.scan();
+  assert.deepEqual([f.service.quarantined().map(entry => entry.path), f.service.has(id)], [[path], false]);
+  assert.deepEqual(f.service.get(task.id).relatedIds, [id]);
+  await f.service.setBoardLayout({ nodes: [] });
+  assert.deepEqual((await f.service.boardLayout()).nodes.map(node => node.id), [id]);
+  f.service.dispose();
 });
 
 test("discussion projections list the comments again only after the journal or the records changed", async () => {
@@ -1177,7 +1235,7 @@ test("discussion projections list the comments again only after the journal or t
   const listed = f.counts.comments;
   await f.service.syncDiscussionProjections();
   assert.equal(f.counts.comments, listed);
-  f.service.discussionSignature = null;
+  f.service.projectDiscussionsAgain();
   await f.service.syncDiscussionProjections();
   assert.equal(f.counts.comments, listed + 1, "Identity's reset after a failed projection still forces a pass");
 });
@@ -1248,7 +1306,7 @@ test("a whiteboard save cannot change accounts in the queue or while creating th
   t.after(() => f.service.dispose());
   const nodes = [{ id: newId(), x: 32, y: 96, at: new Date().toISOString() }];
   const gate = deferred();
-  f.service.boardQueue = gate.promise;
+  f.service.boards.boardQueue = gate.promise;
   const write = f.service.setBoardLayout({ nodes });
   f.as("bob");
   gate.resolve();
@@ -1264,7 +1322,7 @@ test("a whiteboard save cannot change accounts in the queue or while creating th
 test("a whiteboard move waits for an unreadable device instead of treating it as an empty layout", async t => {
   const f = workspaceFixture();
   t.after(() => f.service.dispose());
-  const peer = f.service.boardFolder() + "/bob--22222222-2222-4222-8222-222222222222.jsonl";
+  const peer = f.service.boards.boardFolder() + "/bob--22222222-2222-4222-8222-222222222222.jsonl";
   const id = newId(), at = new Date().toISOString();
   f.put(peer, JSON.stringify({ id, x: 88, y: 96, at }));
   f.failures.read.set(peer, new Error("Busy layout"));
@@ -1280,13 +1338,13 @@ test("a whiteboard move waits for an unreadable device instead of treating it as
 test("a whiteboard save checks the team's positions after preparing the layout folder", async t => {
   const f = workspaceFixture();
   t.after(() => f.service.dispose());
-  const peer = f.service.boardFolder() + "/bob--22222222-2222-4222-8222-222222222222.jsonl";
+  const peer = f.service.boards.boardFolder() + "/bob--22222222-2222-4222-8222-222222222222.jsonl";
   const id = newId(), at = new Date().toISOString();
   const ensure = f.service.ensureFolder.bind(f.service);
   f.service.ensureFolder = async p => {
     await ensure(p);
     f.put(peer, JSON.stringify({ id, x: 88, y: 96, at }));
-    f.service.boardFileChanged(peer);
+    f.service.boards.boardFileChanged(peer);
   };
   await f.service.setBoardLayout({ nodes: [{ id, x: 200, y: 96, at, base: null }] });
   assert.equal(f.writes.length, 0);
@@ -1337,14 +1395,14 @@ test("after a history flush the next change compares projections without rebuild
   f.put("Notes/n00.md", "- [x] Task 0 @alice\n");
   await f.service.scan();
   await f.service.quiet();
-  await f.service.flushHistory();
+  await f.service.observation.flushHistory();
   let rebuilt = 0;
-  const projection = f.service.projection.bind(f.service);
-  f.service.projection = record => { if (!f.service.projections.has(record)) rebuilt++; return projection(record); };
+  const projection = f.service.observation.projection.bind(f.service.observation);
+  f.service.observation.projection = record => { if (!f.service.observation.projections.has(record)) rebuilt++; return projection(record); };
   f.put("Notes/n01.md", "- [x] Task 1 @alice\n");
   await f.service.scan();
   await f.service.quiet();
-  assert.ok(f.service.flushPlan, "the change waits for a flush");
+  assert.ok(f.service.observation.flushPlan, "the change waits for a flush");
   assert.ok(rebuilt <= 2, `only the changed item is projected again (${rebuilt})`);
 });
 
@@ -1362,7 +1420,7 @@ test("a pending history flush never keeps a Node process alive", async () => {
   const one = await f.service.createTask({ title: "Task one" });
   await f.service.quiet();
   await pendingObservation(f, one.id);
-  assert.equal(f.service.flushPlan.timer.hasRef(), false);
+  assert.equal(f.service.observation.flushPlan.timer.hasRef(), false);
   f.service.dispose();
 });
 
@@ -1477,7 +1535,7 @@ test("the clean-up of a task that a merge left in two notes removes a copy only 
   for (const [inPage, kept] of [["Numbers of the first week.\n\nResult: 412 sign-ups.", true], ["Numbers of the first week.", false]]) {
     const f = workspaceFixture({ [live]: note("Numbers of the first week."), [page]: note(inPage) });
     await f.service.scan();
-    await f.service.tidyTaskFiles({ now: Date.parse("2026-12-22T00:00:00Z") });
+    await f.service.taskFiles.tidyTaskFiles({ now: Date.parse("2026-12-22T00:00:00Z") });
     assert.equal(f.files.get(page).includes(id), kept, inPage);
     assert.equal(f.files.get(page).includes("412 sign-ups"), kept, inPage);
     assert.ok(f.files.get(live).includes(id));
@@ -1491,16 +1549,16 @@ test("a flush whose plan a later scan replaced does nothing", async () => {
   const one = await f.service.createTask({ title: "Task one" });
   await f.service.quiet();
   await pendingObservation(f, one.id);
-  const superseded = f.service.flushPlan;
+  const superseded = f.service.observation.flushPlan;
   const member = memberPath("alice");
   f.put(member, personal.updatePersonalTask(f.files.get(member), one.id, { title: "Typed a third time" }));
   await f.service.scan();
   await f.service.quiet();
-  const current = f.service.flushPlan;
+  const current = f.service.observation.flushPlan;
   assert.notEqual(current, superseded);
   const writes = f.writes.length;
-  await f.service.flushHistory({ plan: superseded });
-  assert.equal(f.service.flushPlan, current);
+  await f.service.observation.flushHistory({ plan: superseded });
+  assert.equal(f.service.observation.flushPlan, current);
   assert.equal(f.writes.length, writes);
   f.service.dispose();
 });

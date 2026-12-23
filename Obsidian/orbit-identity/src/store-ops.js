@@ -142,7 +142,7 @@ async function onLayoutSwitched(plugin, layout) {
   const ws = plugin.workspaceService;
   plugin.teamState = { ...plugin.teamState, stat: undefined };
   plugin.devices.clear();
-  ws.persisted = null;
+  ws.forgetBaseline();
   await reloadAccountStates();
   try { await ws.loadScope(); } catch {}
   if (plugin.getActor() && !plugin.storeMoving) { try { await ws.ensureStore(); } catch {} }

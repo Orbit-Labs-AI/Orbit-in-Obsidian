@@ -242,8 +242,7 @@ class CommentsService {
     const bound = this.bindings.get(id), root = this.comment(id), isBound = bound?.signature === sig && typeof bound.gone === "string";
     const written = isBound ? { since: bound.since, gone: bound.gone } : root && (root.values.anchor === anchor || anchorIdentity(root.values.anchor) === sig) ? whenWritten(root, "anchor") : null;
     const page = written && this.lifecycleStatus(isBound ? bound.path : anchor.path, written);
-    if (!page || page.state === "unknown") return null;
-    return page.state === "deleted" && this.app.vault.getAbstractFileByPath(page.path) ? { ...page, path: "" } : page;
+    return page && page.state !== "unknown" ? page : null;
   }
 
   documentDeleted(id, anchor = this.comment(id)?.values.anchor) {
@@ -884,20 +883,20 @@ class CommentsService {
 
   async open(id, { source = false, anchor = null } = {}) {
     const rec = this.comment(id);
-    if (!rec) throw new Error("Comment is unavailable.");
+    if (!rec) throw err("Comment is unavailable.", "NOT_FOUND");
     const topic = commentTopic(rec.values);
     if (topic.kind !== "document") {
       if (source && topic.kind === "task") return this.workspace.openSource(topic.id);
       const consumer = this.app.plugins.plugins[topic.kind === "task" ? "orbit-board" : "orbit-decisions"]?.api;
-      if (consumer?.version !== 1) throw new Error("Enable the topic plugin before opening this discussion.");
+      if (consumer?.version !== 1) throw err("Enable the topic plugin before opening this discussion.", "PLUGIN_DISABLED");
       const details = topic.kind === "task" ? consumer.openTask : consumer.openDecision;
       if (typeof details === "function") return details.call(consumer, topic.id, { commentId: id });
-      if (typeof consumer.openDiscussion !== "function") throw new Error("Update the topic plugin to open adjacent discussions.");
+      if (typeof consumer.openDiscussion !== "function") throw err("Update the topic plugin to open adjacent discussions.", "PLUGIN_DISABLED");
       return consumer.openDiscussion(topic.id, { anchor });
     }
     if (!source) {
       const api = this.app.plugins.plugins["orbit-comments"]?.api;
-      if (api?.version !== 1) throw new Error("Enable Orbit Comments to open document comments.");
+      if (api?.version !== 1) throw err("Enable Orbit Comments to open document comments.", "PLUGIN_DISABLED");
       return typeof api.reveal === "function" ? api.reveal({ topicId: topic.id, commentId: id }) : api.open({ topicId: topic.id, anchor });
     }
     await this.refresh();

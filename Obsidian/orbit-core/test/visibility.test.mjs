@@ -11,6 +11,7 @@ import {
   documentOf,
   leafVisible,
   pollWhileVisible,
+  rebuildView,
   rebuildWhenMoved,
   whenVisible,
   windowHidden,
@@ -396,8 +397,22 @@ describe("orbit-core runtime/visibility", () => {
     assert.doesNotThrow(() => rebuildWhenMoved(null)());
   });
 
+  it("rebuildView opens the tab of a view once more with its state, once however often it is asked meanwhile, and leaves a tab alone that shows another view", async t => {
+    const { clock, leaf, opened } = await tabInPopout(t, () => {});
+    const first = leaf.view;
+    rebuildView(first);
+    rebuildView(first);
+    await clock.advance(0);
+    assert.deepEqual(opened, ["pop-out", "pop-out"]);
+    assert.deepEqual(leaf.view.getState(), { tab: "tasks" });
+    rebuildView(first);
+    rebuildView(null);
+    await clock.advance(0);
+    assert.equal(opened.length, 2);
+  });
+
   it("visibility.js keeps visibility only: frame, idle and turn timing come from frame.js", () => {
     const exported = Object.keys(createRequire(import.meta.url)("../runtime/visibility.js")).sort();
-    assert.deepEqual(exported, ["POLL_MIN_INTERVAL_MS", "VISIBILITY_WORKSPACE_EVENTS", "documentOf", "leafVisible", "pollWhileVisible", "rebuildWhenMoved", "whenVisible", "windowHidden", "windowOf"]);
+    assert.deepEqual(exported, ["POLL_MIN_INTERVAL_MS", "VISIBILITY_WORKSPACE_EVENTS", "documentOf", "leafVisible", "pollWhileVisible", "rebuildView", "rebuildWhenMoved", "whenVisible", "windowHidden", "windowOf"]);
   });
 });

@@ -234,7 +234,7 @@ class DocumentLifecycle {
       if (f?.event === "archived") return mk("archived", f.to, f);
       if (f?.event === "deleted") {
         const l = this.liveId(f.documentId || this.bids.get(f.blob) || "", f.path);
-        return l ? found(l, f) : this.isTrk(f.path) ? mk("deleted", f.path, f) : mk("unknown", fr);
+        return l ? found(l, f) : this.isTrk(f.path) ? mk("deleted", record && has(app, f.path) ? "" : f.path, f) : mk("unknown", fr);
       }
       return mk("unknown", fr);
     } catch { return mk("unknown", fr); }
