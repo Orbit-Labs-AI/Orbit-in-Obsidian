@@ -178,3 +178,32 @@ describe("An action that fails", () => {
     assert.equal([...app.files.keys()].some(path => path.endsWith(".canvas")), false);
   });
 });
+
+describe("The scan scope in Board", () => {
+  const open = view => { view.openScopeModal(); board.env.frame(); return board.env.doc.querySelector(".orbit-ui-popover"); };
+  const submit = async form => { form.dispatchEvent(board.env.event("submit", { bubbles: true })); await settle(20); };
+
+  it("changes only the folders the person changed, closes when it is saved, and keeps what an agent excluded meanwhile", async () => {
+    const { workspace, openView, type, env } = await start(), view = await openView();
+    await workspace.configure({ watchedFolders: ["Notes"], excludedFolders: ["Notes/Old"] });
+    const form = open(view).querySelector("form"), [include, exclude] = form.querySelectorAll("textarea");
+    await workspace.configure({ excludedFolders: ["Notes/Old", "Notes/Private"] });
+    type(include, "Notes\nProjects");
+    type(exclude, "");
+    await submit(form);
+    assert.deepEqual([...workspace.scope.watchedFolders], ["Notes", "Projects"]);
+    assert.deepEqual([...workspace.scope.excludedFolders], ["Notes/Private"]);
+    assert.equal(env.doc.querySelector(".orbit-ui-popover"), null);
+    assert.equal(board.toasts().length, 0);
+  });
+
+  it("offers folders that were typed and not saved again", async () => {
+    const { openView, type, env, click, button } = await start(), view = await openView();
+    type(open(view).querySelector("textarea"), "Projects");
+    env.key(env.doc.querySelector(".orbit-ui-popover textarea"), "Escape");
+    assert.equal(env.doc.querySelector(".orbit-ui-popover"), null);
+    click(button(board.toasts().at(-1), "Undo"));
+    await settle(20);
+    assert.equal(env.doc.querySelector(".orbit-ui-popover textarea").value, "Projects");
+  });
+});

@@ -120,22 +120,40 @@ function relBlock(p, title, items, { onAdd, onOpen, onRemove, check, w = true } 
 }
 
 const detailPane = {
-  openScopeModal(anc = this.moreBtn) {
-    const p = this.plugin;
-    kit.popover(anc || this.contentEl, box => {
-      const ws = p.provider()?.workspace;
-      if (!ws) { u.el(box, "p", "orbit-ui-banner", u.NO_API); return; }
-      const fm = u.el(box, "form", "ob-form"), lns = n => n.value.split("\n").map(x => x.trim().replace(/^\/+|\/+$/g, "")).filter(Boolean);
-      const bx = (l, vs) => fld(fm, l, f => Object.assign(u.el(f, "textarea"), { rows: 3, value: vs.join("\n") }));
-      const inc = bx("Include folders", ws.scope.watchedFolders.includes("") ? [] : ws.scope.watchedFolders), exc = bx("Exclude folders", ws.scope.excludedFolders);
+  openScopeModal(anc = this.moreBtn, typed = null) {
+    const p = this.plugin, ws = p.provider()?.workspace, box = {};
+    let saved = false;
+    const listed = text => [...new Set(text.split("\n").map(x => x.trim().replace(/^\/+|\/+$/g, "")).filter(Boolean))];
+    const texts = () => Object.fromEntries(Object.entries(box).map(([k, n]) => [k, n.value]));
+    kit.popover(anc || this.contentEl, (root, close) => {
+      if (!ws) { u.el(root, "p", "orbit-ui-banner", u.NO_API); return; }
+      const fm = u.el(root, "form", "ob-form"), base = { watchedFolders: [...ws.scope.watchedFolders], excludedFolders: [...ws.scope.excludedFolders] };
+      for (const [k, l] of [["watchedFolders", "Include folders"], ["excludedFolders", "Exclude folders"]]) {
+        box[k] = fld(fm, l, f => Object.assign(u.el(f, "textarea"), { rows: 3, value: typed?.[k] ?? base[k].join("\n") }));
+      }
       const sv = Object.assign(u.btn(fm, "Save and scan", null, "primary"), { type: "submit" });
       fm.addEventListener("submit", e => {
         e.preventDefault();
-        void p.run("Save and scan", async () => { const a = p.provider(),
-          f = lns(inc); if (!a) throw new Error(u.NO_API); await a.request({ operation: "scope.set", watchedFolders: f.length ? f : [""],
-          excludedFolders: lns(exc) }); }, sv);
+        void this.runTask("Save and scan", async () => {
+          const a = p.provider(), patch = {};
+          if (!a) throw new Error(u.NO_API);
+          for (const [k, n] of Object.entries(box)) {
+            const mine = listed(n.value), now = [...a.workspace.scope[k]];
+            const next = [...new Set([...now.filter(x => mine.includes(x) || !base[k].includes(x)), ...mine.filter(x => !base[k].includes(x))])];
+            if (!u.same(next, now)) patch[k] = next;
+          }
+          if (Object.keys(patch).length) await a.request({ operation: "scope.set", ...patch });
+          saved = true;
+          close();
+        }, sv);
       });
-    }, { placement: "bottom-end", width: 280 });
+    }, {
+      placement: "bottom-end", width: 280, onClose: reason => {
+        const kept = texts();
+        if (saved || !ws || reason === "unload" || !Object.entries(kept).some(([k, text]) => !u.same(listed(text), [...ws.scope[k]]))) return;
+        this.offerUndo(() => this.openScopeModal(this.moreBtn, kept));
+      },
+    });
   },
 
   openDet(tab, detail) {
@@ -152,10 +170,11 @@ const detailPane = {
     if (draft) this.offerUnsaved({ ...this.detail, draft });
     this.form = null;
   },
-  offerUnsaved(detail) {
+  offerUndo(reopen) {
     const { plugin } = this;
-    offerDraft(this.contentEl, { owner: plugin, authors: ["me"], actor: () => "me", run: undo => plugin.run("Undo", undo), reopen: () => plugin.openUnsaved(detail) });
+    offerDraft(this.contentEl, { owner: plugin, authors: ["me"], actor: () => "me", run: undo => plugin.run("Undo", undo), reopen });
   },
+  offerUnsaved(detail) { this.offerUndo(() => this.plugin.openUnsaved(detail)); },
   closeDetail() {
     if (!this.detail) return;
     this.leaveDetail();
