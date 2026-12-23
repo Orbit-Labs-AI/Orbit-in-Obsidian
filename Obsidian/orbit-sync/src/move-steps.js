@@ -9,8 +9,9 @@ const isOver = (stay, turn) => stay.left <= turn;
 function pagesOf(change, ways, mayShow) {
   const pages = [];
   for (const [to, { first, steps, freed }] of ways) {
-    const from = steps[0]?.was, { now } = change.get(to) || {}, { was } = change.get(first) || {}, isNew = !was && hasText(now) && mayShow(from);
-    if (from && isFile(now) && isPage(from) && isPage(to) && (isNew || hasText(was))) pages.push({ from, to, was: was || now, isNew, reports: [...steps], came: isNew ? freed : null });
+    if (!steps.length) continue;
+    const from = steps[0].was, { now } = change.get(to) || {}, { was } = change.get(first) || {}, isNew = !was && hasText(now) && mayShow(from);
+    if (isFile(now) && isPage(from) && isPage(to) && (isNew || hasText(was))) pages.push({ from, to, was: was || now, isNew, reports: [...steps], came: isNew ? freed : null });
   }
   const olds = new Set(pages.filter(({ isNew }) => !isNew).map(({ from }) => from)), ends = new Set(pages.map(({ to }) => to));
   const isKept = name => Boolean(change.get(name)?.was && change.get(name).now) && !olds.has(name) && !ends.has(name);

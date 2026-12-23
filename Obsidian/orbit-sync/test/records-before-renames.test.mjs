@@ -11,8 +11,8 @@ const lines = what => `${Array.from({ length: 12 }, (_, i) => `Line ${i + 1} of 
 const PLAN = "notes/plan.md", MOVED = "archive/plan of 2026.md", DRAFT = "notes/draft.md", OTHER = "notes/other.md", BETWEEN = "notes/plan, old.md";
 const eventName = event => `Collaboration/log/events/2026-12/${event}.json`;
 
-async function teamOf(t, options = {}) {
-  const team = await createTeam(t, { devices: ["alice", "bob"], ...options, files: { "README.md": "init\n", "archive/README.md": "Old pages.\n", [PLAN]: lines("the plan"), [DRAFT]: lines("the draft"), [OTHER]: "Other.\n" } }), { lab, clock } = team, [alice, bob] = team.devices, names = new Map();
+async function teamOf(t, { files = {}, ...options } = {}) {
+  const team = await createTeam(t, { devices: ["alice", "bob"], ...options, files: { ...files, "README.md": "init\n", "archive/README.md": "Old pages.\n", [PLAN]: lines("the plan"), [DRAFT]: lines("the draft"), [OTHER]: "Other.\n" } }), { lab, clock } = team, [alice, bob] = team.devices, names = new Map();
   await team.run(["alice", "bob"]);
   let seen = lab.tip();
   const pause = () => clock.advance(200);
@@ -58,6 +58,16 @@ test("a comment written right before its page is renamed stays with this page wh
   await rename(DRAFT, PLAN);
   const after = await record("after", PLAN);
   assert.deepEqual(await commit(), [["A before", `R100 ${PLAN} ${MOVED}`], [`R100 ${DRAFT} ${PLAN}`], ["A after"]]);
+  await meet();
+  await everywhere([[before, MOVED], [after, PLAN]]);
+});
+
+test("a comment written right before its page is renamed stays with this page when a new page begins under its name before the commit", async t => {
+  const { rename, write, record, commit, meet, everywhere } = await teamOf(t), before = await record("before", PLAN);
+  await rename(PLAN, MOVED);
+  await write(PLAN, lines("the next plan"));
+  const after = await record("after", PLAN);
+  assert.deepEqual(await commit(), [["A before", `R100 ${PLAN} ${MOVED}`], ["A after", `A ${PLAN}`]]);
   await meet();
   await everywhere([[before, MOVED], [after, PLAN]]);
 });
@@ -127,14 +137,16 @@ for (const [when, op, count, stage] of [["its second commit is made", "git commi
   });
 }
 
-test("a name in the private folder never reaches the team, although a comment was written about the page while it was there", async t => {
-  const HERE = "Private/plan.md", { alice, rename, record, commit } = await teamOf(t, { hooks: { privateFolder: () => "Private" } });
-  await rename(PLAN, HERE);
-  await record("private", HERE);
-  await rename(HERE, MOVED);
-  assert.deepEqual(await commit(), [["A private", `R100 ${PLAN} ${MOVED}`]]);
-  assert.doesNotMatch(alice.git("log", "--name-only", "--format="), /Private/);
-});
+for (const [where, folder, options] of [["in the private folder", "Private", { hooks: { privateFolder: () => "Private" } }], ["that Git ignores", "Scratch", { files: { ".gitignore": "Scratch/\n" } }]]) {
+  test(`a name ${where} never reaches the team, although a comment was written about the page while it was there`, async t => {
+    const HERE = `${folder}/plan.md`, { alice, rename, record, commit } = await teamOf(t, options);
+    await rename(PLAN, HERE);
+    await record("about it", HERE);
+    await rename(HERE, MOVED);
+    assert.deepEqual(await commit(), [["A about it", `R100 ${PLAN} ${MOVED}`]]);
+    assert.ok(!alice.git("log", "--name-only", "--format=").includes(`${folder}/`));
+  });
+}
 
 for (const [what, from, to] of [["a page", PLAN, "notes/Plan.md"], ["its folder", "notes", "Notes"]]) {
   const NEW = PLAN.replace(from, to);

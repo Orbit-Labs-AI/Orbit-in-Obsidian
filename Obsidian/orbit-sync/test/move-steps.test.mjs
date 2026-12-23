@@ -4,7 +4,7 @@ import loader from "../../orbit-testkit/loader.cjs";
 
 const sandbox = loader.createSandbox(), { MAX_STEPS, moveSteps } = sandbox.source("orbit-sync/src/move-steps.js"), { nameKey } = sandbox.source("orbit-sync/src/new-records.js"), { Renames } = sandbox.source("orbit-sync/src/renames.js");
 const EMPTY = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", file = (sha, mode = "100644") => (sha ? { mode, sha: sha.repeat(40).slice(0, 40) } : null);
-const change = (path, was, now) => ({ path, was: file(was), now: file(now) }), everyName = () => true;
+const change = (path, was, now) => ({ path, was: file(was), now: file(now) }), everyName = name => name.length > 0;
 
 function waysOf(reports) {
   const renames = new Renames();
@@ -33,6 +33,7 @@ for (const [what, entries, reports, steps] of [
 const RENAMED = [change("a.md", "a", ""), change("b.md", "", "x")], REUSED = [change("a.md", "a", "x"), change("b.md", "", "a"), change("d.md", "d", "")], TWICE = [change("a.md", "a", ""), change("b.md", "", "a")];
 for (const [what, entries, reports, records, steps] of [
   ["written before the rename goes out with it, one written afterwards follows", RENAMED, [["a.md", "b.md", 10]], [["before", 9, "a.md"], ["after", 11, "b.md"]], [["+before", "-a.md", "b.md=a"]]],
+  ["about a page whose name a new page gets at once goes out with the rename, one about the new page follows it", [change("a.md", "a", "n"), change("b.md", "", "a")], [["a.md", "b.md", 10]], [["before", 9, "a.md"], ["after", 11, "a.md"]], [["+before", "-a.md", "b.md=a"]]],
   ["written in the same moment as the rename is taken for the later one, because Obsidian reports a rename that is done", REUSED, [["a.md", "b.md", 10], ["d.md", "a.md", 10]], [["same", 10, "a.md"]], [["-a.md", "b.md=a"], ["-d.md", "a.md=d"]]],
   ["about another page, or about a page that stays, waits for the ordinary commit", RENAMED, [["a.md", "b.md", 10]], [["other", 9, "c.md"]], [["-a.md", "b.md=a"]]],
   ["about a page that was only renamed needs no commit of its own", TWICE, [["a.md", "b.md", 10]], [["before", 9, "a.md"], ["after", 11, "b.md"]], []],

@@ -145,9 +145,9 @@ class CommitPart {
     const names = [...ways].flatMap(([to, { steps }]) => steps.flatMap(({ was, now }) => [was, now]).filter(name => name !== to && isPage(name))), keys = new Set(names.map(nameKey));
     const records = names.length ? (await newRecords(entries, blobs => this.catBlobs(blobs))).filter(record => [...record.names].some(name => keys.has(name))) : [];
     if (!records.length) return {};
-    const changed = new Set(entries.map(({ path }) => path)), unchanged = await this.treeEntries(parent, [...new Set([...names, ...ways.keys()])].filter(name => !changed.has(name)));
-    const rules = (await this.hooks.protection?.())?.rules, guard = this.accessGuardNow, refused = guard?.rules ? this.pathRefusals(names, () => "create", guard) : new Map(), tops = new Set([...changed].map(topOf));
-    const mayShow = name => isPage(name) && !this.privateUnknown && !this.privatePath(name) && !refused.has(name) && !isProtected(name, rules) && (!rules?.topLevel || tops.has(topOf(name)));
+    const changed = new Set(entries.map(({ path }) => path)), unchanged = await this.treeEntries(parent, [...new Set([...names, ...ways.keys()])].filter(name => !changed.has(name))), unseen = names.filter(name => !changed.has(name) && !unchanged.has(name));
+    const rules = (await this.hooks.protection?.())?.rules, guard = this.accessGuardNow, tops = new Set([...changed].map(topOf)), ignored = unseen.length ? await this.ignoredPaths(unseen) : new Set(), refused = guard?.rules ? this.pathRefusals(names, () => "create", guard) : new Map();
+    const mayShow = name => isPage(name) && !this.privateUnknown && !this.privatePath(name) && !ignored.has(name) && !refused.has(name) && !isProtected(name, rules) && (!rules?.topLevel || tops.has(topOf(name)));
     return { records, unchanged, mayShow };
   }
 

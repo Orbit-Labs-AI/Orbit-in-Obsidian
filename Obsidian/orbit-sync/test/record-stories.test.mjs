@@ -59,7 +59,7 @@ async function openDesk() {
       const { turn } = renames, parent = commits.at(-1).sha, tracked = new Set(tree.keys()), names = [...new Set([...tree.keys(), ...files.keys()])].filter(path => tree.get(path) !== files.get(path)), moved = new Map();
       const entries = names.map(path => ({ path, was: entryOf(tree.get(path)), now: entryOf(files.get(path)) })), changed = new Set(names), blobs = new Map(names.filter(isRecord).map(path => [blobOf(files.get(path)), Buffer.from(files.get(path).replace(/^\d+:/, ""))]));
       for (const text of [...tree.values(), ...files.values()]) texts.set(blobOf(text), text);
-      const unchanged = new Map([...tree].filter(([path]) => !changed.has(path)).map(([path, text]) => [path, entryOf(text)])), steps = moveSteps(entries, renames.waysSince(turn), { records: await newRecords(entries, async () => blobs), unchanged, mayShow: () => true });
+      const unchanged = new Map([...tree].filter(([path]) => !changed.has(path)).map(([path, text]) => [path, entryOf(text)])), steps = moveSteps(entries, renames.waysSince(turn), { records: await newRecords(entries, async () => blobs), unchanged, mayShow: name => name.length > 0 });
       for (const { pairs, reports } of steps) {
         const next = new Map(tree);
         for (const [path, entry] of pairs) if (entry) next.set(path, texts.get(entry.sha)); else next.delete(path);
