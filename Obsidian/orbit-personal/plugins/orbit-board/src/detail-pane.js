@@ -191,6 +191,7 @@ const detailPane = {
       });
       if (this.form !== form) return;
       form.latestBox?.remove();
+      const refocus = saved.id === detail.id ? null : this.focusedField();
       if (saved.id !== detail.id) {
         const keys = Object.keys(later), stored = fieldsOf(saved);
         this.form = null;
@@ -198,11 +199,22 @@ const detailPane = {
       }
       this.showStatus(t("Saved"), "success");
       this.renderDetail(true);
+      refocus?.();
       this.renderData(true);
     } catch (error) {
       if (this.form !== form) { const draft = form.draft(); if (draft) this.offerUnsaved({ ...detail, draft }); }
       throw error;
     }
+  },
+  focusedField() {
+    const fields = () => [...this.detailEl.querySelectorAll(".ob-form input, .ob-form textarea, .ob-form select")], held = this.detailEl.ownerDocument.activeElement, at = fields().indexOf(held);
+    if (at < 0) return () => {};
+    const { selectionStart, selectionEnd } = held;
+    return () => {
+      const field = fields()[at];
+      field?.focus({ preventScroll: true });
+      if (Number.isInteger(selectionStart)) field?.setSelectionRange?.(selectionStart, selectionEnd);
+    };
   },
   showLatest(form, fm, keys, latest) {
     const text = key => {
@@ -288,7 +300,7 @@ const detailPane = {
     const td = u.isTodo(r), wr = snap.canWrite, ed = wr && !td, v = r ? r.values : { ...u.DEF_TASK, ...d }, stored = taskFields(v, td);
     const shape = JSON.stringify([wr, td, Boolean(v.archived), ed || Boolean(v.cycle), u.hasSourceNote(r)]);
     if (this.form?.shape === shape) { this.form.follow(stored); if (r) this.drawTaskRest(r, snap); return; }
-    const kept = this.form?.draft() || this.detail.draft;
+    const refocus = this.form && this.focusedField(), kept = this.form?.draft() || this.detail.draft;
     this.detail.draft = null;
     const ex = [...(u.hasSourceNote(r) ? [["file-text", "Open source", () => void this.runTask("Open source", () => u.openSrc(this.plugin, r))]] : []),
       ...(r ? [["link", "Copy link", () => void this.runTask("Copy link", () => this.copyTaskLink(r))]] : [])];
@@ -339,6 +351,7 @@ const detailPane = {
     if (kept) form.restore(kept);
     this.detailRest = rest;
     r ? this.drawTaskRest(r, snap) : tIn.focus();
+    refocus?.();
   },
   drawTaskRest(r, snap) {
     const w = this.detailRest, idx = u.relIdx(snap.tasks), td = u.isTodo(r), wr = snap.canWrite, ed = wr && !td;
@@ -430,7 +443,7 @@ const detailPane = {
     }
     const stored = choiceFields(c || NEW_CHOICE), shape = JSON.stringify([Boolean(c), c?.status === "archived"]);
     if (this.form?.shape === shape) { this.form.follow(stored); if (c) this.drawChoiceRest(c); return; }
-    const kept = this.form?.draft() || this.detail.draft;
+    const refocus = this.form && this.focusedField(), kept = this.form?.draft() || this.detail.draft;
     this.detail.draft = null;
     const { fm, rest, tIn, g } = this.detShell(c ? "Choices" : "New choice", stored.title, "Title", false), prS = sFld(g, "Priority", PRIOS, stored.priority);
     let { options, tasks, notes } = stored;
@@ -501,6 +514,7 @@ const detailPane = {
     if (kept) form.restore(kept);
     this.detailRest = rest;
     if (c) this.drawChoiceRest(c);
+    refocus?.();
   },
   drawChoiceRest(c) {
     this.detailRest.replaceChildren();

@@ -40,3 +40,39 @@ describe("Obsidian quits right after Save was pressed in Board", () => {
   });
 });
 
+describe("The field that is being typed in", () => {
+  it("keeps the focus and the cursor when the task is archived elsewhere, and when a new task becomes a stored one", async t => {
+    const { clock, dom, wait, openBoard, service } = await vault(t), task = await wait(service().workspace.createTask({ title: "Trip", description: "By train" })), view = await openBoard();
+    const note = () => view.detailEl.querySelector("textarea"), typing = () => dom.document.activeElement === note();
+    view.openTaskPane(task.id);
+    dom.click(note());
+    note().setSelectionRange(3, 3);
+    dom.press("n");
+    await wait(service().workspace.updateTask(task.id, { archived: true }));
+    await clock.advance(500);
+    assert.ok(typing());
+    dom.press("t");
+    assert.equal(note().value, "By nttrain");
+    view.dropDetail();
+    view.openTaskPane(null);
+    dom.type("Pack", view.detailEl.querySelector(".ob-t-in"));
+    const saving = view.savePane;
+    view.savePane = function (...given) { dom.type("Socks", note()); return saving.apply(this, given); };
+    dom.click(button(view.detailEl, "Create task"));
+    dom.type(" and", note());
+    await clock.advance(500);
+    assert.ok(view.detail.id && typing());
+    dom.press("!");
+    assert.equal(note().value, "Socks and!");
+  });
+
+  it("does not take the letters over into another task that opens", async t => {
+    const { clock, dom, wait, openBoard, service } = await vault(t), first = await wait(service().workspace.createTask({ title: "First" })), second = await wait(service().workspace.createTask({ title: "Second" })), view = await openBoard();
+    view.openTaskPane(first.id);
+    dom.click(view.detailEl.querySelector(".ob-t-in"));
+    view.openTaskPane(second.id);
+    await clock.advance(100);
+    assert.notEqual(dom.document.activeElement.className, "ob-t-in");
+  });
+});
+
