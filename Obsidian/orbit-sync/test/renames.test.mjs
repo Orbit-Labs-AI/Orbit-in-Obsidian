@@ -188,9 +188,10 @@ test("while a copy of a page waits, the page itself may be back at its place: th
   assert.deepEqual(pages(), {});
 });
 
-test("what is not committed yet is known after a restart, in its order, for every page that the team still has under its old name", async () => {
+test("what is not committed yet is known after a restart, in its order, for every page that the team still has under its old name, or whose card still waits", async () => {
   let saved = null;
-  const inHead = new Set([PLAN, DRAFT]), host = {
+  const inHead = new Set([PLAN, DRAFT]), cards = new Map(), host = {
+    heldConflicts: { load: async () => cards },
     openJson: async (rel, parse) => ({ value: saved && parse(JSON.parse(saved)) }), writeJson: async (rel, value) => { saved = JSON.stringify(value); }, removeJson: async () => { saved = null; },
     git: { run: async args => ({ code: 0, stderr: "", stdout: Buffer.from(args.slice(args.indexOf("--") + 1).filter(name => inHead.has(name)).map(name => `${name}\0`).join("")) }) },
   };
@@ -203,6 +204,12 @@ test("what is not committed yet is known after a restart, in its order, for ever
   await next.save(host);
   inHead.delete(PLAN);
   assert.deepEqual(told(await restarted()), { "last.md": DRAFT });
+  inHead.delete(DRAFT);
+  assert.deepEqual(told(await restarted()), {});
+  cards.set(FINAL, ["card"]);
+  assert.deepEqual(told(await restarted()), { "last.md": DRAFT });
+  inHead.add(DRAFT);
+  cards.clear();
   next.carriedOut({ commit: "1", added: [OLD, "last.md"], deleted: [PLAN, DRAFT] }, { parent: "0", turn: next.turn, tracked: inHead, waits: () => false });
   await next.save(host);
   assert.deepEqual([saved, told(await restarted())], [null, {}]);

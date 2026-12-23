@@ -145,6 +145,7 @@ class AccessPart {
     const skip = new Set(this.emptied.paths());
     for (const e of held.values()) { skip.add(e.path); if (e.from) skip.add(e.from); }
     const out = stage.filter(p => !skip.has(p)), changed = new Set([...skip, ...candidates.keys(), ...entries.flatMap(e => [e.path, e.from])]);
+    await this.followCards(tracked);
     await index.take(out.filter(p => this.heldConflicts.count(p)));
     const { files, waits } = await this.heldConflicts.release(new Set(out.filter(p => !index.left.has(p))), changed);
     for (const p of waits) held.set(p, { path: p, action: actionOf(p), owners: [], reason: "merge", mixed: false });
@@ -409,7 +410,7 @@ class AccessPart {
 
   async placeHere(page, known = page) {
     const to = this.renames.placeOf(page);
-    return to && pathKey(to) !== pathKey(known) && !isAway(this, to) && !this.emptied.concerns(page) && await this.fs.lstat(this.workFile(to)).then(st => st.isFile(), () => false) ? to : "";
+    return to && pathKey(to) !== pathKey(known) && !isAway(this, to) && !this.emptied.concerns(page) && await this.fs.lstat(this.workFile(to)).then(st => st.isFile(), () => false) && !(await this.ignoredPaths([to])).size ? to : "";
   }
 
   renamePairs(ctx, actor, staged = []) {
@@ -673,6 +674,13 @@ class AccessPart {
     await this.writePending();
     const index = moved.length ? await this.heldConflicts.load() : new Map(), records = moved.map(({ p }) => [...(index.get(p) || [])]);
     for (const [i, { p, to }] of moved.entries()) await this.heldConflicts.follow(p, to, records[i]);
+  }
+
+  async followCards(tracked) {
+    for (const p of [...(await this.heldConflicts.load()).keys()].filter(name => !tracked.has(name))) {
+      const to = this.renames.nextOf(p);
+      if (to && (pathKey(to) === pathKey(p) || !await this.lexists(p))) await this.heldConflicts.follow(p, to);
+    }
   }
 
   async dropPending(paths) {
