@@ -345,6 +345,16 @@ test("a note explains only the version that Orbit removed", async t => {
   assert.deepEqual((await store.sync())?.paths, [publication]);
 });
 
+test("a comment's position that Orbit rewrote and then removed before the next commit goes out unasked, and a lost one still waits", async t => {
+  const store = await openStore(t), { s } = store, [anchor, lost] = Object.keys(REMOVABLE).filter(p => p.includes("/anchors/"));
+  s.write(s.bob, anchor, text({ id: "e", folder: "a later position" }));
+  await store.removeByOrbit([anchor]);
+  assert.equal(await store.sync(), null);
+  assert.deepEqual([store.left([anchor]), store.notices], [0, []]);
+  store.remove([lost]);
+  assert.deepEqual((await store.sync())?.paths, [lost]);
+});
+
 test("a removal that failed explains no later loss of the same file", async t => {
   const store = await openStore(t), { s } = store, [publication] = Object.keys(REST).filter(p => p.includes("/publications/"));
   noteRemovals(store.app, [[publication, REST[publication]]], Date.now() - 120000);
