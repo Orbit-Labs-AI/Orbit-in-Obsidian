@@ -19,6 +19,8 @@ function splitWidth(label) {
   return { name: label.slice(0, m.index), width: Number(m[1]) };
 }
 
+const shownWidth = (text) => Number(/\|(\d{2,4})$/.exec(text ?? '')?.[1]) || null;
+
 function parseNamedAt(str, pos) {
   if (str[pos] !== '[') return null;
   let i = pos + 1;
@@ -272,5 +274,5 @@ function fetchable(href) {
 
 module.exports = {
   LINE_PREFIX, protectedLines, uniqueLink, insideBlock, postIdOf, splitWidth, parseLinkLine, isCard, matchLinkLine, escapeLabel,
-  linkMarkdown, switchLink, resizeLink, sameUrl, safeUrl, sectionDigest, ipFamily, isPublicIP, fetchable,
+  linkMarkdown, switchLink, resizeLink, shownWidth, sameUrl, safeUrl, sectionDigest, ipFamily, isPublicIP, fetchable,
 };

@@ -4,6 +4,7 @@ const { Component } = require("obsidian");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { createLiveEditor } = require("../../orbit-core/ui/live-editor");
 const { dateField } = require("../../orbit-core/ui/date-picker");
+const { composingKey } = require("../../orbit-core/ui/composition");
 const { chip: kitChip, banner: kitBanner } = require("../../orbit-core/ui/controls");
 const { pickTasks, chipList, taskItem } = require("../../orbit-core/collab/pickers");
 const kit = require("../../orbit-core/collab/ui-kit");
@@ -360,7 +361,7 @@ function buildOptionEditor(p, { sortable = false, presets = null, onPreset = nul
     const input = el(row, "input", "", undefined, { type: "text", value: label, on: {
       input: () => onInput?.(),
       keydown: e => {
-        if (e.isComposing) return;
+        if (composingKey(e)) return;
         if (sortable && e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
           e.preventDefault();
           reorder(entry, rows.indexOf(entry) + (e.key === "ArrowUp" ? -1 : 1));

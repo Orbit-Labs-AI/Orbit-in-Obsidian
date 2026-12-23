@@ -45,7 +45,7 @@ added: 2026-12-23
 3. 要在另一个插件里打开什么，用路由：`router.js` 的 `getRouter(app).open(route, payload)`。没有插件提供这个路由时，它返回 `false`。Orbit Board 注册了 `board.openTask`、`board.openDecision` 和 `board.openSection`，Orbit Identity 注册了 `changes.open`，Orbit Projects 注册了 `projects.openItem`。
 4. `app.workspace` 上的事件告诉别的插件发生了什么，例如 `orbit-workspace:changed`。各个契约页列出自己主题的事件。等待一个没人发出的事件，会被 `rule-event-senders` 查出来。
 5. 每个插件都是一个打包文件，每个模块在里面都有自己的一份，所以两个插件从不共用模块里的变量。整个应用或整个窗口只能有一份的东西，例如调度器、变更总线和界面组件库的样式表，挂在应用或窗口上，用 `Symbol.for("orbit.startup.v1")` 这样的键，所有打包文件都用同一份。每个键归一个模块所有，由 `rule-registry-keys` 检查。
-6. Agent 通过 [Agent 桥](agent-bridge-reference.md)（英文）访问插件。
+6. Agent 通过 [Agent 桥](agent-bridge-reference.zh-CN.md)访问插件。
 
 ## 启动
 
@@ -94,6 +94,7 @@ added: 2026-12-23
 2. 每个打包文件都带有构建标识 `<suite version>+<BUILD>`。`BUILD` 写在 `orbit-identity/src/plugin.js` 里。
 3. 界面组件库的样式表作为文字放在打包文件里。插件的 `styles.css` 只写插件自己的规则；重复了组件库的规则，构建会停下。
 4. 每个窗口里，组件库的每个样式层最多有一个 `<style>` 元素，由第一个需要这一层的部件加上。两个构建版本相遇时，保留较新的那份。最后一个使用组件库的插件卸载时，把它们一并移除。
+5. 有几个文件是构建写出的副本（`Obsidian/orbit-core/build/outputs.mjs` 里的 `GENERATED_MIRRORS`）：两个版本的 `native-notification.js` 来自 `Obsidian/` 以外的 `Pi/pi-notify/shared/notification.js`，`orbit-comments/styles.css` 来自 `orbit-core/comments/styles.css`。要改就改来源，不要改副本。
 
 ## 什么存在哪里
 

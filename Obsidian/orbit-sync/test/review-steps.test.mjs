@@ -57,6 +57,42 @@ for (const step of ["request", "approved", "changes-requested"]) {
   });
 }
 
+for (const enforce of [false, true]) test(`a verdict given before the history is read does not cut a renamed page off from its review when the next report has its old name; folder rules ${enforce ? "on" : "off"}`, async t => {
+  const team = teamOf(t, {}, enforce), carol = await team.device("carol"), git = recordedHistory(team), OLD = "Docs/report W50.md";
+  await git.commit(["A", PAGE]);
+  await carol.run(reviews => reviews.request(PAGE));
+  await git.commit(["M", PAGE]);
+  carol.rename(PAGE, OLD);
+  await git.commit(["R", PAGE, OLD]);
+  carol.write(PAGE, pageText(["bob"], { owner: "carol", body: "Next week" }));
+  await git.commit(["A", PAGE]);
+  const bob = await team.device("bob", { indexed: false }), before = bob.text(OLD);
+  assert.deepEqual([bob.review(OLD), bob.review()], ["pending, round 1", "pending, round 1"]);
+  for (const file of [OLD, PAGE]) assert.match(await bob.refused(reviews => reviews.transition(file, "changes-requested")), /could not be verified/);
+  await git.follow(bob);
+  await bob.step("changes-requested", { file: OLD });
+  await judge(bob, before, OLD);
+  await git.commit(["M", OLD]);
+  assert.deepEqual([carol.review(OLD), carol.row(OLD).requester, carol.row(OLD).waiting, carol.review()], ["changes-requested, round 1", "carol", true, "pending, round 1"]);
+});
+
+test("a reviewer without edit rights can sync a verdict on a waiting page that was deleted and goes on under another name", async t => {
+  const team = teamOf(t), carol = await team.device("carol"), bob = await team.device("bob"), git = recordedHistory(team), NEXT = "Docs/report v2.md";
+  await git.commit(["A", PAGE]);
+  await carol.run(reviews => reviews.request(PAGE));
+  await git.commit(["M", PAGE]);
+  const text = carol.text();
+  carol.remove(PAGE);
+  await git.commit(["D", PAGE]);
+  carol.write(NEXT, text.replace("Body", "Revised"));
+  await git.commit(["A", NEXT]);
+  const before = bob.text(NEXT);
+  await bob.step("changes-requested", { file: NEXT, expected: "pending" });
+  await judge(bob, before, NEXT);
+  await git.commit(["M", NEXT]);
+  assert.deepEqual([carol.review(NEXT), carol.row(NEXT).requester, carol.row(NEXT).waiting], ["changes-requested, round 1", "carol", true]);
+});
+
 test("the requester may report a revision of an agent's page after losing folder rights", async t => {
   const team = teamOf(t, { authors: ["agent"] }, false);
   const alice = await team.device("alice"), bob = await team.device("bob");

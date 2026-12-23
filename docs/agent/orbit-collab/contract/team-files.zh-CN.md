@@ -258,7 +258,7 @@ added: 2026-12-23
 | `replaceTeamFile(adapter, path, expected, next, options)` | 一步写完团队文件，而且只在文件仍是读到的内容时才写；在 `Obsidian/orbit-collab-core/team-file.js` 里 |
 | `onExternalSettingsChange()`、`hasUnsavedWork()` | 插件提供它们，就能不重新加载便接收设置，也不会在工作途中被重新加载 |
 | `status()` | `kept`、`heldAccess`、`heldTotal`、`accessNotes`、`accessError`、`crossed`、`privateSort`、`teamLayoutPending`、`accountTabsPending` |
-| `sync.access`、`sync.signers` | 暂留的修改和审计；固定点。见[桥接参考](../agent-bridge-reference.md)（英文） |
+| `sync.access`、`sync.signers` | 暂留的修改和审计；固定点。见[桥接参考](../agent-bridge-reference.zh-CN.md) |
 
 ## 旧版本
 

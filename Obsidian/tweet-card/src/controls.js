@@ -3,7 +3,7 @@
 const { Menu, Notice, editorInfoField, setIcon } = require('obsidian');
 const { t, registerCatalogs } = require('../../orbit-core/runtime/i18n');
 const { STRINGS, lang } = require('./strings');
-const { uniqueLink, insideBlock, parseLinkLine, isCard, switchLink, resizeLink, sameUrl, safeUrl, sectionDigest } = require('./links');
+const { uniqueLink, insideBlock, parseLinkLine, isCard, switchLink, resizeLink, shownWidth, sameUrl, safeUrl, sectionDigest } = require('./links');
 const { tryGet, pluginApi, makeButton, setCardWidth, widthRange } = require('./render');
 
 registerCatalogs([() => require('../../orbit-core/locales/collab/cards'), () => require('../../orbit-core/locales/shared/common')]);
@@ -95,9 +95,10 @@ async function rewriteNote(plugin, path, find, edit) {
   };
   check();
   const { saveOpenNote, OPEN_NOTE_CHANGED } = require('../../orbit-core/storage/open-editor');
+  const { processNote } = require('../../orbit-core/storage/note-text');
   if (plugin.app.workspace?.getLeavesOfType && await saveOpenNote(plugin.app, file) === 'changed') throw refused(t(OPEN_NOTE_CHANGED));
   let changed = false;
-  await plugin.app.vault.process(file, text => {
+  await processNote(plugin.app.vault, file, text => {
     check();
     const lines = text.split('\n');
     const found = find(lines, text);
@@ -172,13 +173,15 @@ const resizeNoteLine = (plugin, path, lineNo, width) => rewriteNoteLine(
 
 const switchCard = (plugin, host, on) => editLine(plugin, host, ...switchOp(plugin, on));
 
+const isAsWide = (link, { where, width }) => link.width === width || (!where.section && shownWidth(link.label) === width);
+
 async function resizeCard(plugin, host, width) {
   const card = host.orbitCard;
   if (!card) return false;
   const val = width === null ? null : Math.round(width);
   const changed = val !== card.width && await editLine(
     plugin, host,
-    link => isCard(link, plugin.settings.namedLinks) && (Boolean(card.where?.view) || link.width === card.width),
+    link => isCard(link, plugin.settings.namedLinks) && (Boolean(card.where.view) || isAsWide(link, card)),
     text => resizeLink(text, val, shortUrl),
   );
   if (changed) card.width = val;

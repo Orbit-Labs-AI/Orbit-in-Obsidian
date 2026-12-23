@@ -61,6 +61,21 @@ const SPECS = {
   "lifecycle.settle": "choices dryRun agent",
   "lifecycle.health": "refresh",
   "lifecycle.log": "since limit device",
+  "comment.query": "path member text",
+  "comment.threads": "path state author writer since limit cursor document",
+  "comment.thread": "id",
+  "comment.select": "path selector",
+  "comment.post": "path selector text agent",
+  "comment.reply": "threadId parentId text agent expectedHeads",
+  "comment.state": "id resolved deleted agent expectedHeads",
+  "comment.capture": "path expectedHash from to mode",
+  "comment.add": "topicKind topicId text parentId anchor expectedHeads expectedTopicHeads expectedParentHeads expectedSourceHash agent",
+  "comment.edit": "id patch expectedHeads expectedTopicHeads expectedSourceHash agent resolve",
+  "comment.resolve": "id resolved expectedHeads expectedTopicHeads expectedSourceHash agent resolve",
+  "comment.reattach": "id anchor expectedHeads expectedTopicHeads expectedSourceHash agent resolve",
+  "comment.react": "id value expectedHeads expectedCommentHeads expectedTopicHeads expectedSourceHash resolve",
+  "comment.reactions": "id",
+  "comment.open": "id source anchor",
 };
 
 const OPERATION_FIELDS = Object.freeze(
