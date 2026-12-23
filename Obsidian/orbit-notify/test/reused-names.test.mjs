@@ -40,6 +40,26 @@ async function ready(team, name = "bob", options = {}) {
   };
 }
 
+async function reviewed(t) {
+  let asked = [];
+  const team = createTeam(t, HOME), listed = () => {
+    const { computeReminders } = bob.source("orbit-collab-core/reminders.js");
+    const pages = asked.map(path => ({ path, info: { state: "pending", reviewers: ["bob"], decisionId: "", round: 1, authors: ["alice"] } }));
+    return computeReminders({ actor: "bob", members: bob.api.getMembers(), pages, takenAt: path => bob.api.moves.names(path)[0].took, now: new Date(team.clock.now()) }).rows;
+  };
+  const bob = await ready(team, "bob", { reminders: () => (asked.length ? listed() : []) }), { plugin, api } = bob;
+  const todos = async (...paths) => {
+    asked = paths;
+    bob.app.workspace.trigger("orbit-reminders:changed");
+    await bob.cycle();
+    await team.clock.advance(3 * MINUTE);
+    await bob.cycle();
+    const { rows } = await team.clock.until(plugin.snapshot({ fresh: true })), { open, archived } = plugin.todoList(rows, api, "bob", team.clock.now());
+    return { rows, open: open.map(row => [row.targetId, plugin.todoRead(row.id, "bob")]), archived: archived.map(row => row.targetId) };
+  };
+  return { team, bob, plugin, api, todos };
+}
+
 describe("an inbox row and the page it was written about, when another page takes the name", () => {
   it("a mention and an edit stay with the renamed page, open it, and stay unread when the other page is deleted", async t => {
     const team = createTeam(t, HOME), bob = await ready(team), rows = path => [["edit", path, false], ["mention", path, false]];
@@ -162,24 +182,34 @@ describe("an inbox row and the page it was written about, when another page take
     }
   });
 
+  it("three weekly reports in a row, each archived before the next, ask the reader once each, and what one device has read is read on the other", async t => {
+    const team = createTeam(t, HOME), both = [await ready(team), await ready(team, "bag")], [desk, bag] = both, mentions = () => both.map(device => device.seen("mention").map(([, path, read]) => [path, read]).sort());
+    const takes = async changes => {
+      team.commit("alice", changes);
+      for (const device of both) {
+        await device.pulled();
+        await team.clock.until(device.moves.refresh());
+      }
+      await team.clock.advance(6 * MINUTE);
+      for (const device of both) await device.cycle();
+    };
+    const past = [];
+    for (const week of [50, 51, 52]) {
+      const text = ASKED.replace("three parts", `parts for week ${week}`), rung = both.map(device => device.banners.length), archive = `Archive/2026/Weekly ${week}.md`;
+      await takes({ "Weekly.md": text });
+      assert.deepEqual(mentions(), [0, 1].map(() => [...past, ["Weekly.md", false]]));
+      assert.deepEqual(both.map((device, index) => device.banners.length - rung[index]), [1, 1]);
+      desk.read(desk.rows().find(row => row.kind === "mention" && !row.read).id);
+      await team.share(desk, bag);
+      await takes({ "Weekly.md": null, [archive]: text });
+      past.push([archive, true]);
+      assert.deepEqual(mentions(), [past, past]);
+    }
+  });
+
   for (const done of ["opened", "archived"]) {
     it(`the review of the next page of a name is open, unread and raises a banner, when the request for the page before it was ${done}`, async t => {
-      let asked = [];
-      const team = createTeam(t, HOME), listed = () => {
-        const { computeReminders } = bob.source("orbit-collab-core/reminders.js");
-        const pages = asked.map(path => ({ path, info: { state: "pending", reviewers: ["bob"], decisionId: "", round: 1, authors: ["alice"] } }));
-        return computeReminders({ actor: "bob", members: bob.api.getMembers(), pages, takenAt: path => bob.api.moves.names(path)[0].took, now: new Date(team.clock.now()) }).rows;
-      };
-      const bob = await ready(team, "bob", { reminders: () => (asked.length ? listed() : []) }), { plugin, api } = bob;
-      const todos = async (...paths) => {
-        asked = paths;
-        bob.app.workspace.trigger("orbit-reminders:changed");
-        await bob.cycle();
-        await team.clock.advance(3 * MINUTE);
-        await bob.cycle();
-        const { rows } = await team.clock.until(plugin.snapshot({ fresh: true })), { open, archived } = plugin.todoList(rows, api, "bob", team.clock.now());
-        return { rows, open: open.map(row => [row.targetId, plugin.todoRead(row.id, "bob")]), archived: archived.map(row => row.targetId) };
-      };
+      const { team, bob, plugin, todos } = await reviewed(t);
       await bob.takes("alice", { [OLD]: page(["# Week 50"]) });
       const first = await todos(OLD), before = bob.banners.length;
       assert.deepEqual([first.open, before], [[[OLD, false]], 1]);
@@ -197,6 +227,18 @@ describe("an inbox row and the page it was written about, when another page take
       assert.deepEqual((await todos("June.md")).open, [["June.md", true]], "the request that was opened stays opened when its page is renamed");
     });
   }
+
+  it("a review that was put off does not hold back the request for the next page of its name", async t => {
+    const { team, bob, plugin, api, todos } = await reviewed(t);
+    await bob.takes("alice", { [OLD]: page(["# Week 50"]) });
+    const first = await todos(OLD), before = bob.banners.length;
+    await team.clock.until(plugin.delivery.snooze("bob", first.rows[0].id, 72 * HOUR, first.rows, api));
+    await bob.takes("alice", { [OLD]: null, [NEW]: page(["# Week 50"]) });
+    await todos();
+    await team.clock.advance(HOUR);
+    await bob.takes("alice", { [OLD]: page(["# Week 51"]) });
+    assert.deepEqual([(await todos(OLD)).open, bob.banners.length - before], [[[OLD, false]], 1]);
+  });
 
   it("a page that was deleted and written anew keeps the mention unread", async t => {
     const team = createTeam(t, HOME), bob = await ready(team);
