@@ -163,6 +163,7 @@ A card can stand for several rows:
 7. A row belongs to the page it was written about, not to the name. It follows that page when it is renamed, also when another page takes the old name, and shows, opens and counts nothing of that other page. While its own page is deleted, a row counts as read. A page that was deleted and written anew under the same name goes on as that page.
 8. A to-do whose record this device cannot read stays open, without buttons.
 9. A mark belongs to the member who acted. If another account is open by the time it is written, nothing is marked.
+10. The to-do of a review has another ID under each name of its page. A mark under a name counts for the page only from the time it took the name until another page has it, and of all marks of one kind the newest counts. This holds for `a:`, `t:`, `z:` and `b:` and for this device's receipts. Orbit Notify copies the newest mark to the ID of the present name, with its own time, so an older build finds it too.
 
 ## Banners
 
@@ -285,5 +286,6 @@ Requests answer `CONFLICT` when the account has changed, `NOT_READY` while somet
 - Builds before 0.1.0-dev.18 do not know notices. 0.1.0-dev.18 ignores address records: it shows such a notice to the members named in it, with the poster as its only sender.
 - Builds before 0.1.0-dev.17 sent mentions again by raising `orbit_notify_round` in the page. Every build still announces such a change once, if somebody who may do this made it.
 - Up to 0.1.0-dev.22 a snooze never reminds of a to-do that had been opened before, and it can remind again on each device.
+- Up to 0.1.0-dev.22 a mark under an earlier name of a page counts without an end: whoever archives or opens the review of the next page of that name does the same to the review of the renamed page.
 - Rows older than `feed:parts` have [one mark for the whole row](activity.md#older-builds).
 - Builds before 0.0.6 refuse preferences that name `task` in `kinds`. The file therefore names it only when it is off, and the switch stays locked while a member still has such a build.

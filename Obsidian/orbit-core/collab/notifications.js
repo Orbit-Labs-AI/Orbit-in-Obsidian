@@ -627,10 +627,14 @@ class NotificationDelivery {
   refresh(actor, input, ctx) {
     return this.serial(async () => {
       if (!validLogin(actor) || !this.current(actor, ctx)) return { ...this.unavailable(actor, ctx), count: 0 };
-      const { reminders = [], teller = () => "reminder", told = () => false, waits = () => false } = Array.isArray(input) ? { reminders: input } : object(input) ? input : {};
+      const { reminders = [], teller = () => "reminder", told = () => false, waits = () => false, followed = () => null } = Array.isArray(input) ? { reminders: input } : object(input) ? input : {};
       const rows = validRows(reminders), now = this.clock(), st = this.state;
       const b = new BucketDraft(st.actors[actor] || emptyActor(), !Object.hasOwn(st.actors, actor));
       let baseline = false;
+      for (const r of rows) {
+        const e = followed(r, id => (b.receipts[id]?.status === "pending" ? null : b.receipts[id]));
+        if (e && e.id !== r.id) b.setReceipt(r.id, receipt(e.status, Math.max(e.at, startOf(r)), e.until));
+      }
       if (b.rebaseline) {
         for (const r of rows) if (!b.receipts[r.id]) b.setReceipt(r.id, receipt("baseline", now));
         b.set("rebaseline", false);
@@ -658,9 +662,9 @@ class NotificationDelivery {
         }
       }
       for (const r of rows) {
-        const sn = shared.snooze(r.id), e = b.receipts[r.id];
+        const sn = shared.snooze(r.id, startOf(r)), e = b.receipts[r.id];
         if (!sn || !Number.isSafeInteger(sn.until) || (e?.status === "snoozed" && e.until === sn.until)) continue;
-        if (!e || e.at < sn.at || (e.status === "baseline" && sn.until > now)) b.setReceipt(r.id, receipt("snoozed", now, sn.until));
+        if (!e || e.at < sn.at || (["baseline", "pending"].includes(e.status) && sn.until > now)) b.setReceipt(r.id, receipt("snoozed", now, sn.until));
       }
       const banner = [...groups.values()];
       banner.sort((a, b0) => (b0.row.kind === "agent") - (a.row.kind === "agent") || b0.row.at - a.row.at);
@@ -687,7 +691,7 @@ class NotificationDelivery {
         const task = r.kind === "task" && TASK_REMINDERS.has(r.category), who = QUIET.has(r.category) ? teller(r) : "reminder";
         if (who === "later" && !e) continue;
         const announced = who !== "reminder";
-        const snoozed = e?.status === "snoozed", sn = snoozed ? shared.snooze(r.id) : null, asked = snoozed ? sn?.at ?? e.at : 0;
+        const snoozed = e?.status === "snoozed", sn = snoozed ? shared.snooze(r.id, start) : null, asked = snoozed ? sn?.at ?? e.at : 0;
         if (snoozed && sn && shared.deliveredAt(r.id) > sn.at) {
           quiet.push({ activity: false, row: r });
           continue;

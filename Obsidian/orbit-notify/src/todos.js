@@ -17,6 +17,14 @@ const outlivesReadMark = at => isInt(at) && at <= Date.now() - READ_MARK_DAYS * 
 const sortedJson = v => (isObj(v) ? JSON.stringify(Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]]))) : JSON.stringify(v ?? null));
 const sinceOf = r => { const t = Date.parse(r?.since || ""); return Number.isFinite(t) ? t : NaN; };
 const holds = (t, since) => isInt(t) && !(t < since);
+const markIn = (store, kind) => id => {
+  const key = `${kind}${id}`, value = store.get(key);
+  return value === undefined ? null : { value, at: kind === "a:" ? value : store.stamp(key), kept: store.stamp(key) };
+};
+const setAt = (store, key, value, at) => {
+  if (store.get(key) === value) store.set(key, null, at - 1);
+  store.set(key, value, at);
+};
 const subjectKey = r => (
   r && (r.kind === "task" || r.kind === "decision") && typeof r.targetId === "string" && r.targetId
     ? digest(JSON.stringify([r.kind, r.targetId, r.category || "", ...(isAcceptance(r) ? ["acceptance"] : [])])) : ""
@@ -318,11 +326,27 @@ class Lists {
     else if (keys.length) markNow(store, keys, earliest > Date.now() ? earliest : undefined);
     if (!quiet && ids.length) this.changed();
   }
-  followReads(rows, actor, api) {
-    const store = this.store(actor), stamp = id => store.stamp(`t:${id}`);
-    const wasRead = row => this.priorPageIds(row, actor, api).some(({ id, since }) => store.get(`t:${id}`) === 1 && !(stamp(id) < since) && stamp(id) > stamp(row.id));
-    const ids = rows.filter(r => r.kind === "page" && !r.acknowledged && !this.todoRead(r.id, actor) && wasRead(r)).map(r => r.id);
-    if (ids.length) safely(() => this.markTodos(ids, true, { actor, quiet: true }));
+  marksOfPage(row, read, { actor, api } = {}) {
+    const names = [{ id: row.id, since: sinceOf(row) }, ...this.priorPageIds(row, actor || this.actorOf() || "", api || this.provider?.())];
+    return names.flatMap(({ id, since, until }) => {
+      const mark = read(id);
+      return holds(mark?.at, since) && !(mark.at >= until) ? [{ ...mark, id }] : [];
+    }).sort((a, b) => b.at - a.at);
+  }
+  followMarks(rows, actor, api) {
+    const store = this.accountOf(actor);
+    if (store) safely(() => {
+      for (const row of rows) {
+        if (row.kind !== "page") continue;
+        const last = ["a:", "t:", "z:", "b:"].map(kind => ({ kind, ...this.marksOfPage(row, markIn(store, kind), { actor, api })[0] }));
+        let from = sinceOf(row) || 0;
+        for (const { kind, value, at, kept } of last.filter(({ id }) => id && id !== row.id).sort((a, b) => a.at - b.at)) {
+          from = Math.max(at, from);
+          setAt(store, `${kind}${row.id}`, kind === "a:" ? from : value, Math.max(kept, from));
+          from += 1;
+        }
+      }
+    });
   }
   settleTodo(actor, id, archiveFrom = null) {
     if (!this.accountOf(actor)) return;
@@ -354,7 +378,7 @@ class Lists {
     const drop = k => { if (store.get(k) !== undefined) vals[k] = null; };
     drop(`a:${id}`);
     if (sk) drop(`as:${sk}`);
-    if (row?.kind === "page") for (const { id: oldId } of this.priorPageIds(row, actor, this.provider?.())) drop(`a:${oldId}`);
+    if (row?.kind === "page") for (const { id: name } of this.marksOfPage(row, markIn(store, "a:"), { actor })) drop(`a:${name}`);
     if (Object.keys(vals).length) store.setMany(vals);
     this.changed();
   }
@@ -365,21 +389,14 @@ class Lists {
     if (!row || row.kind !== "page" || !actor || typeof row.targetId !== "string" || !row.targetId) return [];
     const tag = row.category === "page-revise" ? "page-changes" : row.category === "page-rereview" ? "page-revised" : "page";
     const round = row.round > 1 || tag !== "page" ? [row.round || 1] : [], asked = row.round > 1 ? sinceOf(row) : NaN, out = new Map();
-    for (const { path, took } of namesOfPage(api?.moves, row.targetId).slice(1)) {
-      if (path !== row.targetId && !out.has(path)) out.set(path, { id: digest(JSON.stringify([actor, tag, path, ...round])), since: took && !(took.at <= asked) ? took.at : asked });
+    for (const { path, took, next } of namesOfPage(api?.moves, row.targetId, whenNamed(row)).slice(1)) {
+      if (path !== row.targetId && !out.has(path)) out.set(path, { id: digest(JSON.stringify([actor, tag, path, ...round])), since: took && !(took.at <= asked) ? took.at : asked, until: next?.at });
     }
     return [...out.values()];
   }
   archivedAt(row, store = this.store(), { api = null, actor = "" } = {}) {
-    const since = sinceOf(row), own = store.get(`a:${row.id}`);
-    if (holds(own, since)) return own;
-    const sk = subjectKey(row), shared = sk ? store.get(`as:${sk}`) : undefined;
-    if (holds(shared, since)) return shared;
-    if (row?.kind === "page") {
-      const rApi = api || this.provider?.(), who = actor || this.actorOf() || "";
-      for (const { id: oldId, since: from } of this.priorPageIds(row, who, rApi)) { const prev = store.get(`a:${oldId}`); if (holds(prev, from)) return prev; }
-    }
-    return undefined;
+    const [last] = this.marksOfPage(row, markIn(store, "a:"), { actor, api }), sk = subjectKey(row), shared = sk ? store.get(`as:${sk}`) : undefined;
+    return last ? last.at : holds(shared, sinceOf(row)) ? shared : undefined;
   }
   snapshotRow(id, store = this.store()) {
     const val = store.get(`s:${id}`);

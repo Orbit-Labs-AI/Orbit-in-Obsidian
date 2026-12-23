@@ -73,7 +73,7 @@ Click the bell in the ribbon, or run **Open notification inbox**. **To-do {count
 | Get a card back | **Mark as unread** in the menu of a card under **Read**; **Restore** under **Archived** |
 | Be reminded later | **Remind in 1 hour** or **Remind tomorrow** in the menu of a to-do. A banner comes at that time, unless you have opened the to-do before |
 
-Your other computers know this after the next sync. News older than 30 days counts as read, and a settled to-do stays under **Archived** for 30 days.
+Your other computers know this after the next sync. News older than 30 days counts as read, and a settled to-do stays under **Archived** for 30 days. When the page of a review is renamed, its to-do stays as you left it.
 
 ## Answer a comment
 

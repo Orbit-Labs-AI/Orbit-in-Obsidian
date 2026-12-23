@@ -281,7 +281,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         report: text => { this.lastError = text; this.changed(); },
         shared: {
           seen: (id, act, start = 0) => { const s = this.store(); return [`b:${id}`, `${act ? "r" : "t"}:${id}`].some(key => s.get(key) === 1 && !(start && s.stamp(key) < start)); },
-          snooze: id => { const s = this.store(), u = s.get(`z:${id}`); return Number.isSafeInteger(u) ? { until: u, at: s.stamp(`z:${id}`) } : null; },
+          snooze: (id, start = 0) => { const s = this.store(), until = s.get(`z:${id}`), at = s.stamp(`z:${id}`); return isInt(until) && at >= start ? { until, at } : null; },
           deliveredAt: id => (this.store().get(`b:${id}`) === 1 ? this.store().stamp(`b:${id}`) : 0),
           delivered: ids => safely(() => this.markDelivered(ids)),
           read: row => this.activityRead(row), readReminder: (id, since) => this.todoRead(id, undefined, since),
@@ -293,6 +293,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   deliver({ actor, api, rows }) {
     return this.delivery.refresh(actor, {
       reminders: this.reminderRows(rows), teller: this.tellerOf(actor, api), told: r => this.toldByReminder(actor, api, rows, r), waits: r => this.waitsForPage(r),
+      followed: (r, read) => this.marksOfPage(r, read, { actor, api })[0],
     }, api);
   }
   async ingestAged(actor, rows, api, now = Date.now()) {
@@ -423,7 +424,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const provided = this.provided ? this.provided.rows(actor) : { todo: [], activity: [] };
     const all = [...rows.filter(r => !frozen(r)), ...conflicts, ...releases, ...provided.todo];
     this.noteSince?.(all);
-    this.followReads(all, actor, api);
+    this.followMarks(all, actor, api);
     (this.providedActivityOf ||= new WeakMap()).set(all, provided.activity);
     return {
       api, actor, rows: all, providedActivity: provided.activity,
@@ -891,7 +892,7 @@ for (const [load, prop, names] of [
   [bulletinMod, "Bulletin", "bulletinState saveBulletin bulletinChecks requireActor bulletinData readBulletin bulletinEvents bulletinRecords"
     + " bulletinPending checkBulletinRows settleBulletinRow bulletinShows markVisit openBulletinItem openBulletinChanges openBulletin bulletinStart"],
   [todosMod, "Lists", "actorOf arrivals activityRead deletedSubject activity activityEntries providedEntries mentionRows coveredBy tellerOf toldByReminder mentionEntries"
-    + " mentionTimes livePath placeOf liveRow accountOf marksOf markActivity noteSince todoRead markTodos followReads settleTodo markDelivered markAllTodosRead archiveTodos restoreTodo"
+    + " mentionTimes livePath placeOf liveRow accountOf marksOf markActivity noteSince todoRead markTodos marksOfPage followMarks settleTodo markDelivered markAllTodosRead archiveTodos restoreTodo"
     + " waitsForPage pageOf pageTarget priorPageIds archivedAt snapshotRow todoList deleteConfirmed endState todos"],
   [navMod, "Navigation", "routeBoard sameIdentity requireSame openMode headRow nearNote noted openHistory landed openConflict openTarget"
     + " openMention openProvided requirePage editSpan openActivity placesRead thawed goActivity openNotice openEditHistory openTopic"
