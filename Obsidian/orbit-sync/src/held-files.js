@@ -169,10 +169,10 @@ class HeldFiles {
     const res = await this.config.verifyObsidian(p, { context, checkWorktree: false, hint }), login = res.login || "", listed = !trust.OFF_LIST.has(res.reason);
     if (trust.UNVERIFIABLE_REASONS.has(res.reason)) return { unverifiable: true, reason: "unverified", why: res.reason };
     if (res.trusted || res.deleted || (res.untracked && listed)) return { passes: true };
-    const stranger = this.config.rosterKnown() && !this.config.trustedMaintainers().includes(login.toLowerCase()), sha = res.reason === "contested" ? "" : res.sha || "";
+    const stranger = this.config.rosterKnown() && !this.config.trustedMaintainers().includes(login.toLowerCase()), isOutdated = res.reason === trust.OTHER_MAINTAINERS;
     return {
-      reason: listed ? "untrusted" : "manifest", sha, login,
-      publish: listed && Boolean(sha) && stranger && (this.publishes.get(p) || 0) < TRIES_PER_SESSION,
+      reason: listed ? "untrusted" : "manifest", sha: res.sha || "", login, ...(isOutdated ? { why: res.reason } : {}),
+      publish: listed && Boolean(res.sha) && stranger && !isOutdated && (this.publishes.get(p) || 0) < TRIES_PER_SESSION,
     };
   }
   async isListed(p, oid, context) {
@@ -202,12 +202,12 @@ class HeldFiles {
   }
 
   toldKey(p, entry) { return entry.reason === "load-failed" ? `reload-${this.buildOf(p)}` : `${entry.reason === "unverified" ? "unverified" : "untrusted"}-${p}`; }
-  tellHeld(p, entry, { login = "", sha = "", quiet = false } = {}) {
+  tellHeld(p, entry, { login = "", sha = "", why = "", quiet = false } = {}) {
     const id = this.buildOf(p), key = this.toldKey(p, entry);
     const text = {
       untrusted: () => (this.refusedBuild(p, entry)
         ? t("Orbit Sync moved {path} to {folder} so Obsidian will not load the unapproved file.", { path: p, folder: `.git/${KEPT_DIR}/` })
-        : this.config.whyRefused(p, login) || (entry.found
+        : this.config.whyRefused(p, login, why) || (entry.found
         ? t("{path} was changed by @{login} and has no version from the maintainers; this device keeps it as it is and neither applies nor shares it.", { path: p, login: login || "?" })
         : (sha
           ? t("{path} was changed by @{login}, who does not maintain the team settings; the maintainers' version was put back.", { path: p, login: login || "?" })
@@ -230,7 +230,7 @@ class HeldFiles {
     let ok = true;
     await this.held.put(plans.map(({ path, entry }) => [path, entry]));
     for (const { path, entry, write, login, sha, why, expected } of plans) {
-      if (!write || await this.putHeld(path, entry, expected)) this.tellHeld(path, entry, { login, sha, quiet });
+      if (!write || await this.putHeld(path, entry, expected)) this.tellHeld(path, entry, { login, sha, why, quiet });
       else ok = false;
       if (entry.reason !== "waiting") this.config._log("warn", "sync.config-held", { path, reason: entry.reason, found: Boolean(entry.found), ...(why ? { why } : {}) });
     }
@@ -367,7 +367,7 @@ class HeldFiles {
         const entry = this.held.get(p), head = heads.get(p), id = this.buildOf(p), state = await this.diskState(p, head);
         if (p === this.config.appearancePath && this.config.keepsAppearance && !state.atHead && state.disk !== entry.disk && await this.config.captureAppearance()) state.disk = entry.disk;
         const verdict = standsAt(entry, head, app) ? null : await this.judgeHead(p, context);
-        const step = nextStep(entry, { head, ...state, own, build: Boolean(id), app, verdict }), said = { login: verdict?.login, sha: verdict?.sha, quiet: true };
+        const step = nextStep(entry, { head, ...state, own, build: Boolean(id), app, verdict }), said = { login: verdict?.login, sha: verdict?.sha, why: verdict?.why, quiet: true };
         if (step === "accept") {
           if (id === this.selfId && !entry.found && entry.disk !== head) waiting.push([p, { head, disk: entry.disk, reason: "waiting" }]);
           else wanted.push(p);
