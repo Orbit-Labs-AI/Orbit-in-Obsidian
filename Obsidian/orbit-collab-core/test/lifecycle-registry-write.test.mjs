@@ -36,16 +36,18 @@ test("a pulled registry keeps its notes while the new files are still missing fr
   assert.deepEqual(rowsOf(device).map(item => item.related_notes), [[], []]);
 });
 
-test("a registry keeps a note that shows its picture by the bare name while Obsidian has not read the links of that note", async t => {
-  const note = "Notes/new.md", picture = "Attachments/shots/new.png", registry = manifest([row(picture, [note])]);
-  const device = await maintainer(t, { pace: 100, files: { [REGISTRY]: registry, [picture]: "png" } }), monitor = device.service.monitor();
-  device.put(note, "![[new.png]]");
+test("the registry follows a moved picture only once Obsidian has read the links, so that every note that shows it is listed", async t => {
+  const note = "Notes/new.md", moved = "Attachments/new.png";
+  const device = await maintainer(t, { pace: 100 }), monitor = device.service.monitor(), registry = device.textOf(REGISTRY);
+  await device.vault.rename(device.file("Attachments/old.png"), moved);
+  device.put(note, "![](../Attachments/new.png)");
   device.forgetLinks(note);
-  const { registries: [unread] } = await monitor.health({ refresh: true });
+  const pass = () => monitor.settleRegistries({ cause: "pass:test", write: true, parse: ["Notes/other.md"] });
+  const [unread] = await pass();
   assert.deepEqual([unread.state, unread.reason, device.textOf(REGISTRY)], ["pending", "index", registry]);
   device.readLinks();
-  assert.equal((await monitor.health({ refresh: true })).registries[0].state, "current");
-  assert.equal(device.textOf(REGISTRY), registry);
+  assert.equal((await pass())[0].state, "updated");
+  assert.deepEqual(rowsOf(device).map(item => [item.path, item.related_notes]), [[moved, [note]]]);
 });
 
 function onDiskThatIgnoresCase(device) {
