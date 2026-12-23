@@ -11,6 +11,7 @@ const { mergeFile } = require("./merge");
 const { nextStep, standsAt } = require("./held-config");
 const { pluginActive } = require("./plugin-active");
 const { keptFolder, KEPT_DIR } = require("./protection");
+const { flushFile } = require("../../orbit-core/storage/vault-paths");
 
 const SCRATCH = "orbit-sync-write-", NOTHING = Buffer.alloc(0), EMPTY_BLOB = trust.gitBlobOid(NOTHING);
 const TRIES_PER_SESSION = 3, SELF_WRITE_MS = 3000;
@@ -110,6 +111,7 @@ class HeldFiles {
           const mode = link ? 0o644 : await fs.stat(target).then(s => s.mode & 0o777, () => 0o644);
           await fs.mkdir(folder, { recursive: true });
           await fs.writeFile(scratch, bytes, { mode });
+          await flushFile(fs, scratch);
         }
         const was = link ? Buffer.from(await fs.readlink(target)) : await fs.readFile(target).catch(e => { if (e.code !== "ENOENT") throw e; return null; });
         if (expected !== undefined && expected !== (was ? trust.gitBlobOid(was) : "")) return changed();

@@ -44,6 +44,7 @@ const MANIFEST_NAMES = new Set(trust.MANIFEST_FILES), SIGNERS_NAMES = new Set(["
 const msgOf = e => String(e?.message || e || "");
 const timeoutMessage = id => t("{plugin} did not respond; your settings are safe and the other plugins can still update. Restart Obsidian to try again.", { plugin: id });
 const errTag = e => String(e?.code || e?.name || "Error");
+const changedMeanwhile = p => new Error(t("{path} changed during the save; Orbit kept the new version, so check it before trying again.", { path: p }));
 const unsettled = () => Object.assign(new Error(t("this device cannot confirm yet who wrote it")), { code: "UNSETTLED" });
 const HEAD_BOUND = ["headState", "signers", "manifests"], HEAD_TRIES = 3;
 const sha1 = s => createHash("sha1").update(s).digest("hex");
@@ -1358,7 +1359,7 @@ class ConfigSync {
       if (team == null) throw new Error(`git show HEAD:${this.appearancePath} failed`);
       const disk = recordProblem ? null : await this.adapter.read(this.appearancePath).catch(() => null);
       if (disk === team) return false;
-      await this.adapter.write(this.appearancePath, team);
+      await this.putText(this.appearancePath, team);
       return true;
     } catch (e) {
       if (recordProblem) this.problems.set("appearance-write", t("Could not put back {path}: {error}", { path: this.appearancePath, error: msgOf(e) }));
@@ -1740,7 +1741,6 @@ class ConfigSync {
     if (res.error) throw new Error(res.error);
     const { localPath, sharedPath } = res;
     if (res.changed) {
-      const adapter = this.adapter;
       const update = text => {
         let local;
         try { local = !text && res.local === null ? null : JSON.parse(text); }
@@ -1749,15 +1749,7 @@ class ConfigSync {
         if (!policy.same(local, res.local)) Object.assign(res, res.plan(local));
         return res.changed ? policy.formatJson(res.merged, false) : text;
       };
-      if (res.local === null) await ensureParentDirs(adapter, localPath);
-      if (adapter.process) {
-        if (res.local === null) await adapter.append(localPath, "");
-        await adapter.process(localPath, update);
-      } else {
-        const current = await adapter.exists(localPath) ? await adapter.read(localPath) : "";
-        const next = update(current);
-        if (next !== current) await adapter.write(localPath, next);
-      }
+      await this.changeText(localPath, update);
       if (res.changed) { res.attempts.applied(); this.selfWritten.set(localPath, policy.formatJson(res.merged, false)); }
     }
     this._setProblem(`unsafe-${id}`, res.removed.length && t("Not shared from {plugin}: {keys} look like a device path or a secret.", { plugin: id, keys: res.removed.join(", ") }));
@@ -1925,9 +1917,16 @@ class ConfigSync {
   async writeJson(p, val) {
     const text = policy.formatJson(val, !p.startsWith(`${this.configDir}/`));
     try { if (await this.adapter.exists(p) && await this.adapter.read(p) === text) return; } catch {}
-    await ensureParentDirs(this.adapter, p);
-    await this.adapter.write(p, text);
+    await this.putText(p, text);
     if (p.endsWith("/data.json")) this.selfWritten.set(p, text);
+  }
+  async putText(p, text) { if (await this.putFile(p, Buffer.from(text, "utf8")) === false) throw changedMeanwhile(p); }
+  async changeText(p, change) {
+    for (let left = MAX_ATTEMPTS; left > 0; left--) {
+      const bytes = await this._readBytes(p), text = bytes ? bytes.toString("utf8") : "", next = change(text);
+      if (next === text || await this.putFile(p, Buffer.from(next, "utf8"), bytes ? trust.gitBlobOid(bytes) : "") !== false) return;
+    }
+    throw changedMeanwhile(p);
   }
   async ownWrite(p) {
     const text = this.selfWritten.get(p);
