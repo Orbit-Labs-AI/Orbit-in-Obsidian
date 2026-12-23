@@ -7,8 +7,6 @@ const { startupScheduler } = require("../runtime/startup");
 const { assertPhysicalPath, ensureParentDirs, statMtimeMs } = require("../storage/vault-paths");
 const factsMod = () => require("./document-facts");
 const { FIELD_CHECKS, POLICY_FIELDS, createDocumentRecords } = require("./document-records");
-const { KeptSettings } = require("./kept-settings");
-const { OwnPlaces } = require("./own-places");
 const { NOT_LOADED, canEdit } = require("./permissions");
 const { monthFolder, monthOf, place, within } = require("./store-layout");
 
@@ -56,7 +54,7 @@ class DocumentStore {
   constructor(app, host) {
     const { storeRetry } = require("../storage/store-retry");
     Object.assign(this, {
-      app, host, places: host.places || new OwnPlaces(), kept: new KeptSettings(app), complete: false, trouble: "", root: null, files: new Map(), renames: [], owed: [], telling: false, tail: Promise.resolve(), shown: null, rights: null, seq: 0,
+      app, host, complete: false, trouble: "", root: null, files: new Map(), renames: [], owed: [], telling: false, tail: Promise.resolve(), shown: null, rights: null, seq: 0,
       readRetry: storeRetry(() => this.refresh()), paymentRetry: storeRetry(() => this.refresh()),
       gatherTimer: null, closing: false, disposed: false, lifetime: new AbortController(), refs: [], reported: new Set(),
     });
@@ -69,6 +67,8 @@ class DocumentStore {
   }
   get pages() { return (this._pages ||= factsMod().pageFacts(this.app, path => this.app.workspace?.trigger?.(DOCUMENTS_CHANGED, { paths: [path] }))); }
   get moves() { return this.host.moves?.() || null; }
+  get places() { return (this._places ||= this.host.places?.() || new (require("./own-places").OwnPlaces)()); }
+  get kept() { return (this._kept ||= new (require("./kept-settings").KeptSettings)(this.app)); }
   get adapter() { return this.app.vault.adapter; }
   get folder() { return typeof this.host.folder === "function" ? this.host.folder() : place("tasksDb"); }
   get actor() { try { const login = this.host.actor?.(); return validLogin(login) ? login : ""; } catch { return ""; } }

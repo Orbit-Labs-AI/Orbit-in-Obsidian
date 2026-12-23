@@ -87,7 +87,7 @@ export function openDevice(vault, login, { admins = [], adminsKnown = () => true
   device.open = () => {
     const close = openTaskStore(app, {
       actor: () => device.actor, device: () => DEVICES[login], isAdmin: who => admins.includes(who), adminsKnown,
-      moves: () => index, places, logger: { warn: (event, data) => warnings.push({ event, ...data }) }, ...host,
+      moves: () => index, places: () => places, logger: { warn: (event, data) => warnings.push({ event, ...data }) }, ...host,
     });
     device.close = async () => { await close(); index.dispose(); };
     return device;

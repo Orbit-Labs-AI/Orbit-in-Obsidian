@@ -460,7 +460,7 @@ class OrbitIdentityPlugin extends Plugin {
     this.closeDocuments = documentsMod().openTaskStore(this.app, {
       owner: this, logger: this.logger, actor: () => this.getActor(), device: () => this.deviceId(),
       isAdmin: login => this.isAdmin(login), wroteAsAdmin: (login, line) => teamAdminMod().wroteAsAdmin(this, login, line), adminsKnown: () => this.adminsKnown(), adminsUnavailable: () => Boolean(this.issues?.admins),
-      moves: () => (this.disposed ? null : this.moves), places: this.places,
+      moves: () => (this.disposed ? null : this.moves), places: () => this.places,
       folder: () => (this.layoutConfirmed || currentLayout() === 2 ? place("tasksDb") : ""),
       exclusive: work => this.withStore(work),
       onProblem: text => this.setIssue("documents", text ? new Error(text) : null),
