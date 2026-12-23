@@ -278,7 +278,7 @@ Requests answer `CONFLICT` when the account has changed, `NOT_READY` while somet
 | `notify.board`, `notify.get`, `notify.ack`, `notify.identities` | Requests: what an agent or its member finds, page by page |
 | `notify.notice`, `notify.review`, `notify.withdraw`, `notify.resend` | Requests: posting, reporting, withdrawing, sending mentions again |
 
-`orbit-notify:changed` tells of any change, `orbit-reminders:changed` of new reminders. The requests are described in the [bridge reference](../agent-bridge-reference.md).
+`orbit-notify:changed` tells of any change, `orbit-reminders:changed` that the reminders, or what is known about them, have changed. The requests are described in the [bridge reference](../agent-bridge-reference.md).
 
 ## Older builds
 

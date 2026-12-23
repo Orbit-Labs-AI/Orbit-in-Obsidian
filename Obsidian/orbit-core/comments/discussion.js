@@ -857,7 +857,7 @@ function renderDiscussion(parent, options = {}) {
       if (h.actor !== actor && !canAdmin(live, actor)) throw new Error(wordingOf("deleter-only-restore"));
       if (typeof live.comments?.undo === "function") await live.comments.undo(record.id);
       else if (typeof live.restore === "function") await live.restore(h.receipt);
-      else throw new Error("Update Orbit Identity to delete comments.");
+      else throw new Error(wordingOf("delete-missing"));
     }, record.id, { topic: mode !== "receipt", lifecycle: mode !== "receipt", control }).then(done => { if (done) settleFocus("more", record.id); });
   }
 
@@ -868,7 +868,7 @@ function renderDiscussion(parent, options = {}) {
       if (revision(cur) !== revision(record)) throw new Error("Comment changed. Review it before deleting.");
       if (typeof live.comments?.remove === "function") await live.comments.remove(cur.id, { expectedHeads: cur.heads });
       else if (typeof live.purge === "function") await live.purge("comment", cur.id, { expectedHeads: cur.heads });
-      else throw new Error("Update Orbit Identity to delete comments.");
+      else throw new Error(wordingOf("delete-missing"));
       draft.confirm = null;
       if (draft.parentId && !live.get("comment", draft.parentId)) resetReply();
       if (draft.editId && !live.get("comment", draft.editId)) dropEdit(draft.editId);
@@ -1393,7 +1393,7 @@ function renderDiscussion(parent, options = {}) {
     S.staleKind = writable ? staleState(api) : "";
     if (safe(() => renderRows(api, list, { writable, archived }), true)) {
       ui.status.hidden = false;
-      setText(ui.status, t("Comments need attention. Refresh Identity and review diagnostics."));
+      setText(ui.status, t(wordingOf("attention")));
     }
     ui.empty.hidden = !writable || resolved || !ui.editorBox.hidden || ui.thread.children.length > 0;
     for (const st of rowStates.values()) {

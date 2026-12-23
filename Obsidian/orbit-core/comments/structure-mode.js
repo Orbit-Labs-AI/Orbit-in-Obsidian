@@ -4,6 +4,7 @@ const { t } = require("../runtime/i18n");
 const { nextFrame, reportUncaught } = require("../runtime/frame");
 const { composingKey } = require("../ui/composition");
 const { normalized } = require("../collab/comment-anchor");
+const { wordingOf } = require("./edition");
 const { extentOf, parseStructure } = require("../collab/structure");
 const { safe, node } = require("./comment-panel");
 
@@ -160,7 +161,7 @@ class StructureMode {
     const snap = this.reading ? plugin.sourceSnapshots?.get(this.path) : null;
     const raw = this.reading ? snap?.text : view.editor?.getValue?.();
     if (typeof raw !== "string" || (this.reading && snap.file !== this.file)) {
-      throw new Error(t("Comments are not available for this note: it is outside the shared workspace."));
+      throw new Error(t(wordingOf("outside")));
     }
     this.scroller = this.reading ? plugin.scrollerOf?.(view) || null : view.editor?.cm?.scrollDOM || null;
     if (!this.scroller) throw new Error(t("Open a Markdown note first."));

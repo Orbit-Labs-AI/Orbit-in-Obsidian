@@ -97,7 +97,7 @@ updated: 2026-12-23
 3. GraphQL 在 github.com 上位于 `<api>/graphql`；在 GitHub Enterprise 上位于 `/api/graphql`，而不是 `/api/v3`。
 4. 普通 API、GraphQL 和搜索各有自己的请求次数上限，另外还有次级限流。Orbit Projects 在后台分别留出 300、300 和 5 次不用；遇到次级限流时等待 60 秒，之后逐渐加长，最多 10 分钟（`orbit-core/projects/rate.js`）。
 5. 分支没有移动时，带 `If-None-Match` 的 `GET /repos/{o}/{r}/git/ref/heads/{branch}` 返回 `304`。别的主机或代理可能忽略这个条件。如果有 3 次回答说有变化，SHA 却相同，Orbit Sync 就不再这样询问，直到团队设置改变或 Obsidian 重新启动。
-6. 细粒度令牌需要这些权限：显示检查结果要 Checks 和 Commit statuses（读取），评论、审阅和标签要 Issues 和 Pull requests（写入），发布要 Contents（写入）。
+6. 细粒度令牌需要这些权限：显示检查结果要 Checks 和 Commit statuses（读取），评论、审阅、表情回应、分配和标签要 Issues 和 Pull requests（写入）；Contents 用来读取分支和提交（读取），合并和发布则要写入。**粘贴令牌**旁边的说明写着同样的权限（`orbit-projects/src/auth.js`）。
 7. GitHub 把压缩过的 `200` 的 ETag 标为弱标签（`W/"x"`），在 `304` 里则写成 `"x"`。因此 `orbit-core/projects/pages.js` 比较标签时去掉 `W/`，这也是 RFC 9110 对 `If-None-Match` 的要求。如果按文字比较，每个 `304` 之后都会再发一次完整请求（见过：2026-12，2 台设备保存的内容里，同一页有两种写法）。
 8. 议题列表的 `next` 链接在 `page=<n>` 旁边带有 `after=<cursor>`，而且没有 `last`；拉取请求列表有页码和 `last`。读取页面时，照链接原样使用（见过：2026-12 保存的链接）。
 9. `GET /search/issues` 不给 ETag，所以每次查询都计入搜索的次数上限（见过：2026-12，2 台设备保存的内容）。

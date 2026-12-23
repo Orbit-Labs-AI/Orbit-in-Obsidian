@@ -1,7 +1,7 @@
 "use strict";
 
 const { Component, ItemView, MarkdownView } = require("obsidian");
-const { eventsOf } = require("./edition");
+const { eventsOf, wordingOf } = require("./edition");
 const { t, language } = require("../runtime/i18n");
 const { nextFrame } = require("../runtime/frame");
 const kit = require("../collab/ui-kit");
@@ -22,11 +22,11 @@ const placeOf = th => (th.anchor.mode === "document" ? -1 : Number.isInteger(th.
 
 function noteStatus(api, path) {
   const service = api?.comments;
-  if (!service) return "Enable Orbit Identity to read comments.";
+  if (!service) return wordingOf("service-missing");
   if (!path) return "Open a note to see its comments.";
   if (typeof service.pathThreads !== "function" || service.healthy?.() === false) return WAITING;
   if (service.document?.(path)) return "";
-  return api.workspace?.allowedSource?.(path) === false ? "This note is outside the shared workspace, so it has no comments." : WAITING;
+  return api.workspace?.allowedSource?.(path) === false ? wordingOf("outside") : WAITING;
 }
 
 class CommentsSidebarView extends ItemView {

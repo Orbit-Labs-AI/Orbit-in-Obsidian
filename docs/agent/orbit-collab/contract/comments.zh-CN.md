@@ -230,7 +230,7 @@ Agent 的评论请求被拒绝时没有写入任何内容，代码说明原因�
 | `service(app)` | 带有评论的接口；还没就绪时是 `null` | 没有评论 |
 | `connect(plugin)` | 登记评论服务，并设置 `plugin.service` 和 `plugin.unregister` | |
 | `can(action, record, actor)` | 成员能不能在任务或决策的讨论里写 | 谁都可以，除非记录有冲突 |
-| `text(key)` | 涉及人和角色的文字，用英文 | `DEFAULT_TEXTS` 里的中性说法 |
+| `text(key)` | 涉及人和角色的文字，以及提到本版本的插件或共享工作区的文字，用英文 | `DEFAULT_TEXTS` 里的中性说法 |
 | `catalogs` | 译文。错误的原文只有在其中能找到时才显示 | 显示笼统的提示 |
 | `edition` | 值为 `team` 时，正文标记上的登录名带 `@` | 不带 `@` |
 | `host` | 以哪个插件的语言设置为准 | 用 Obsidian 的语言 |
@@ -247,7 +247,7 @@ Agent 的评论请求被拒绝时没有写入任何内容，代码说明原因�
 
 1. `service(app)` 给出 `version: 1`、`getActor`、`get`、`list`、`refresh` 和 `comments`；后者也有 `version: 1`，还有 `document`、`location`、`query`、`pathThreads`、`revision`、`canWrite`、`capture`、`add`、`edit`、`resolve` 和 `refresh`。
 2. 其余的都可以没有，对应的部分就不显示：回应、**撤销**、**重新选择范围**、永久删除、已打包和读不出来的评论、人的名称和头像。
-3. 这个文件夹里的代码不引用协作日志、权限规则、存储布局、译文表和 Git，只通过适配器使用 Identity 和 Orbit Sync。它有几条提示，在团队版和个人版里都还写着 Identity。
+3. 这个文件夹里的代码不引用协作日志、权限规则、存储布局、译文表和 Git，只通过适配器使用 Identity 和 Orbit Sync。那里的文字不提只有团队版才有的插件，由 `rule-comments-core` 检查。
 
 ## 旧版本
 

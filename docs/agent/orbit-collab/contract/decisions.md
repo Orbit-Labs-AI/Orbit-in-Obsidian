@@ -198,7 +198,7 @@ A request of an agent gives the word in the second column as `detail`.
 
 | Name | Gives |
 | --- | --- |
-| `decisionState(record, ballots, { team, now, heldBallots })` | The state of a vote: `phase`, `deadline`, `extensions`, `tally`, `result`, `outcome`, `decidedBy`, `waiting` |
+| `decisionState(record, ballots, { team, now, heldBallots })` | The state of a vote: `phase`, `deadline`, `counting`, `extensions`, `tally`, `result`, `outcome`, `decidedBy`, `waiting` |
 | `voteOf(api, record, { now, patch, ballot })` | The same from Identity's records, also as it would be after a change |
 | `voteWakeAt(state)`, `voteWakeDelay(state, now)` | When the state changes next; how long a timer may wait |
 | `voteStatus`, `voteNote`, `heldNote` | The words that every view shows for a state |

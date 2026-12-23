@@ -5,7 +5,7 @@ const S = {
   card: n => ({ fn: `$ => $.all('.workspace-leaf.mod-active .tweet-card-host').find(host => host.textContent.includes('#${n}'))`, describe: `the card of #${n}` }),
   menuButton: n => ({ fn: `$ => $.all('.workspace-leaf.mod-active .tweet-card-host').find(host => host.textContent.includes('#${n}'))?.querySelector('.tweet-card-menu')`, describe: `the menu button of the card #${n}` }),
   asLink: { fn: `$ => $.menuItem('显示为链接')`, describe: 'the menu item 显示为链接' },
-  width: { fn: `$ => { const items = ['加宽', '变窄', '恢复默认宽度'].map(title => $.menuItem(title)); return items.every(Boolean) ? $.rect(...items) : null; }`, describe: 'the menu items 加宽, 变窄 and 恢复默认宽度' },
+  width: { fn: `$ => { const items = ['加宽', '变窄', '默认宽度'].map(title => $.menuItem(title)); return items.every(Boolean) ? $.rect(...items) : null; }`, describe: 'the menu items 加宽, 变窄 and 默认宽度' },
   inline: { fn: `$ => $.passage('lightboat-studio/calendar-ios#9', $.q('.workspace-leaf.mod-active .cm-content'))`, describe: 'the short link pasted inside a sentence' },
 };
 const ISSUE = 'https://github.com/lightboat-studio/calendar-ios/issues/12', OTHER = 'https://github.com/lightboat-studio/calendar-ios/issues/9';
@@ -53,8 +53,8 @@ export default [
     },
     steps: [
       { target: S.menuButton(15), text: '把指针移到卡片上，点右上角的菜单按钮（也可以右键卡片）。' },
-      { target: S.asLink, text: '选“显示为链接”，卡片就变回一行链接；要换回卡片，把光标放在这一行，运行命令“把当前行的链接显示为卡片 / 链接”。' },
-      { target: S.width, text: '“加宽”“变窄”和“恢复默认宽度”调整卡片的宽度；也可以像图片一样拖动卡片边缘的细手柄，双击手柄恢复默认宽度。' },
+      { target: S.asLink, text: '选“显示为链接”，卡片就变回一行链接；要换回卡片，把光标放在这一行，运行命令“切换卡片 / 链接”。' },
+      { target: S.width, text: '“加宽”“变窄”和“默认宽度”调整卡片的宽度；也可以像图片一样拖动卡片边缘的细手柄，双击手柄恢复默认宽度。' },
     ],
     clip: { target: $ => $.rect($.all('.workspace-leaf.mod-active .tweet-card-host').find(host => host.textContent.includes('#15')), $.menu()), extend: { top: 34, left: 16, right: 16, bottom: 6 } },
   },
