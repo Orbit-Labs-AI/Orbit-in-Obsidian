@@ -13,6 +13,7 @@ const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const KEEP_MONTHS = 24, WAITING_MAX = 1000;
 const TEXT_LIMIT = 240, TEXT_DIGEST = /^sha256:[0-9a-f]{64}$/;
 const recordedText = text => typeof text === "string" && text.length > TEXT_LIMIT && !TEXT_DIGEST.test(text) ? `sha256:${createHash("sha256").update(text).digest("hex")}` : text;
+const monthsBefore = (month, count) => { const [year, index] = month.split("-").map(Number); return new Date(Date.UTC(year, index - 1 - count, 1)).toISOString().slice(0, 7); };
 const plain = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const empty = v => v === undefined || v === null || v === "" || v === false || (Array.isArray(v) && !v.length);
 const compareIso = (a, b) => (Date.parse(a) - Date.parse(b)) || (a < b ? -1 : a > b ? 1 : 0);
@@ -96,9 +97,10 @@ class HistoryStore {
   }
   prune() {
     return this.locked(async () => {
-      const device = this.device?.(), files = (await this.list()).map(path => ({ path, ...deviceFileOf("history", path) })), newest = files.at(-1)?.month;
-      if (!device || !newest) return;
-      const [year, month] = newest.split("-").map(Number), oldest = new Date(Date.UTC(year, month - 1 - KEEP_MONTHS, 1)).toISOString().slice(0, 7);
+      const device = this.device?.(), files = (await this.list()).map(path => ({ path, ...deviceFileOf("history", path) }));
+      const now = new Date().toISOString().slice(0, 7), [former, newest] = [...new Set(files.map(file => file.month))].filter(month => month <= now).slice(-2);
+      if (!device || !newest || former !== monthsBefore(newest, 1)) return;
+      const oldest = monthsBefore(newest, KEEP_MONTHS);
       for (const file of files) if (file.device === device && file.month < oldest) {
         await this.adapter.remove(file.path);
         this.files.delete(file.path);

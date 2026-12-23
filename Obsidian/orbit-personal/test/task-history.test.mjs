@@ -59,9 +59,23 @@ describe("the task history", () => {
 
   it("removes this device's files after 24 months, never another device's, and never by a wrong clock", async t => {
     t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2039-01-01T00:00:00Z") });
-    const { app, history } = store(Object.fromEntries([["2026-12", DEVICE_ID], ["2024-12", DEVICE_ID], ["2024-11", DEVICE_ID], ["2024-11", OTHER_DEVICE]].map(([month, device]) => [fileFor(device, month), text(line("x"))])));
+    const { app, history } = store(Object.fromEntries([["2026-12", DEVICE_ID], ["2026-11", DEVICE_ID], ["2024-12", DEVICE_ID], ["2024-11", DEVICE_ID], ["2024-11", OTHER_DEVICE]].map(([month, device]) => [fileFor(device, month), text(line("x"))])));
     await history.prune();
-    assert.deepEqual([...app.files.keys()].sort(), [fileFor(DEVICE_ID, "2024-12"), fileFor(DEVICE_ID, "2026-12"), fileFor(OTHER_DEVICE, "2024-11")].sort());
+    assert.deepEqual([...app.files.keys()].sort(), [fileFor(DEVICE_ID, "2024-12"), fileFor(DEVICE_ID, "2026-11"), fileFor(DEVICE_ID, "2026-12"), fileFor(OTHER_DEVICE, "2024-11")].sort());
+  });
+
+  it("keeps the real months after a change was saved while a clock was years or months ahead, also once the clock is right again", async t => {
+    t.mock.timers.enable({ apis: ["Date"] });
+    for (const wrong of ["2039-01", "2027-12"]) {
+      const months = ["2026-12", "2026-11", "2025-01", "2024-12"], ahead = wrong === "2039-01" ? OTHER_DEVICE : DEVICE_ID;
+      const { app, history } = store(Object.fromEntries([...months.map(month => [month, DEVICE_ID]), [wrong, ahead], ["2024-10", DEVICE_ID]].map(([month, device]) => [fileFor(device, month), text(line("x"))])));
+      t.mock.timers.setTime(Date.parse(`${wrong}-15T00:00:00Z`));
+      await history.prune();
+      assert.ok(app.files.has(fileFor(DEVICE_ID, "2024-10")), "no month counts that does not follow on another one");
+      t.mock.timers.setTime(Date.parse("2026-12-20T00:00:00Z"));
+      await history.prune();
+      assert.deepEqual([...app.files.keys()].sort(), [...months.map(month => fileFor(DEVICE_ID, month)), fileFor(ahead, wrong)].sort());
+    }
   });
 
   it("names the fields that a change changed and not the file that the task is stored in", async () => {
