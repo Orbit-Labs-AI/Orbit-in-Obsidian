@@ -143,6 +143,24 @@ test("what is not committed yet is known after a restart, in its order, for ever
   assert.deepEqual([saved, told(await restarted())], [null, {}]);
 });
 
+test("the renames of a whole folder are gathered into one save, and one reported while that save is written gets the next", async () => {
+  const { renames } = reports(), written = [], { open } = renames;
+  let looks = 0, late;
+  renames.open = (...args) => { looks++; return open.apply(renames, args); };
+  const host = {
+    openJson: async () => ({ value: null }), removeJson: async () => {},
+    writeJson: async (rel, value) => {
+      written.push(value.renames.length);
+      if (written.length > 1) return;
+      renames.note([[PLAN, OLD]], 2);
+      late = renames.save(host);
+    },
+  };
+  await Promise.all(Array.from({ length: 300 }, (_, i) => { renames.note([[`notes/${i}.md`, `archive/2026/${i}.md`]], 1); return renames.save(host); }));
+  await late;
+  assert.deepEqual([written, looks], [[300, 301], 2]);
+});
+
 test("the last report of each name is at hand for the rules on links, for as long as asked, and nothing that is no rename is kept", () => {
   const renames = new Renames();
   renames.note([[PLAN, OLD], { from: DRAFT, to: FINAL }, [PLAN, PLAN], ["", OLD], [PLAN], null], 10);

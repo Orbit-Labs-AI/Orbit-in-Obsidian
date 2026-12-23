@@ -19,7 +19,7 @@ function chainsOf(reports) {
 }
 
 class Renames {
-  constructor() { Object.assign(this, { list: [], turn: 0, settled: new Set(), reading: null, saving: Promise.resolve(), saved: "[]" }); }
+  constructor() { Object.assign(this, { list: [], turn: 0, settled: new Set(), reading: null, saving: Promise.resolve(), queued: null, saved: "[]" }); }
 
   note(pairs, at) {
     for (const pair of pairs) {
@@ -46,6 +46,7 @@ class Renames {
 
   save(host) {
     const write = async () => {
+      this.queued = null;
       await this.load(host);
       const known = new Set([...chainsOf(this.open()).values()].filter(({ first }) => first).flatMap(({ steps }) => steps));
       const rows = this.list.filter(report => known.has(report)).map(({ from, to, at }) => [from, to, at]), text = JSON.stringify(rows);
@@ -54,7 +55,7 @@ class Renames {
       else await host.removeJson(FILE);
       this.saved = text;
     };
-    return (this.saving = this.saving.then(write, write));
+    return (this.queued ||= this.saving = this.saving.then(write, write));
   }
 
   last(since = 0) {
