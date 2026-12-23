@@ -297,26 +297,25 @@ describe("the pages stored with an owner's edit", () => {
   }
 
   it("an agent that replaces a page by the next page of its old name in one request gets the next page, and keeps the other links", async t => {
-    const team = voteTeam(t, { format: 2 }), alice = await team.device("alice"), id = await alice.decide({ links: [page(old), page(other)] }), before = Date.now();
-    team.pass(MINUTE);
-    const renamed = Date.now();
-    team.pass(MINUTE);
+    const team = voteTeam(t, { format: 2 }), before = team.now(), alice = await team.device("alice", { files: { [old]: "The next page" } }), id = await alice.decide({ links: [page(old), page(other)] });
+    await team.pass(MINUTE);
+    const renamed = team.now();
+    await team.pass(MINUTE);
     const pages = [[before, { [old]: "first", [other]: "costs" }], [renamed, { [shown]: "first", [old]: "next", [other]: "costs" }]];
     alice.api.moves = indexOf(...pages);
-    const { host, request } = await alice.screen();
-    host.app.vault.getAbstractFileByPath = path => (path === old ? Object.assign(new host.obsidian.TFile(), { path, extension: "md" }) : null);
+    const { request } = await alice.screen();
     const { decision, changed } = await request({ operation: "decision.link", id, expectedHeads: alice.heads(id), add: [page(old)], remove: [page(shown)] });
     assert.deepEqual([decision.links.map(link => link.target).sort(), changed], [[old, other].sort(), ["links"]]);
-    team.pass(MINUTE);
-    alice.api.moves = indexOf(...pages, [Date.now(), { [shown]: "first", "Notes/This year.md": "next", [other]: "costs" }]);
+    await team.pass(MINUTE);
+    alice.api.moves = indexOf(...pages, [team.now(), { [shown]: "first", "Notes/This year.md": "next", [other]: "costs" }]);
     assert.deepEqual((await request({ operation: "decision.get", id })).links.map(link => link.target).sort(), ["Notes/This year.md", other].sort());
   });
 
   it("an agent removes the page that it is shown under a name, and not the page that was stored under it", async t => {
-    const team = voteTeam(t, { format: 2 }), alice = await team.device("alice"), id = await alice.decide({ links: [page(shown), page(old)] }), before = Date.now();
-    team.pass(MINUTE);
-    alice.api.moves = indexOf([before, { [shown]: "first", [old]: "next" }], [Date.now(), { [other]: "first", [shown]: "next" }]);
-    team.pass(MINUTE);
+    const team = voteTeam(t, { format: 2 }), before = team.now(), alice = await team.device("alice"), id = await alice.decide({ links: [page(shown), page(old)] });
+    await team.pass(MINUTE);
+    alice.api.moves = indexOf([before, { [shown]: "first", [old]: "next" }], [team.now(), { [other]: "first", [shown]: "next" }]);
+    await team.pass(MINUTE);
     const { request } = await alice.screen();
     assert.deepEqual((await request({ operation: "decision.get", id })).links.map(link => link.target), [other, shown]);
     const { decision } = await request({ operation: "decision.link", id, expectedHeads: alice.heads(id), remove: [page(shown)] });
@@ -382,15 +381,13 @@ describe("an owner's change that waits for its turn", () => {
   }
 
   it("a deleted decision takes its own note along, and writes down that Orbit removed it", async t => {
-    const team = voteTeam(t), alice = await team.device("alice"), id = await alice.decide(), { host, app, request } = await alice.screen();
-    const { place } = host.load("orbit-core/collab/store-layout.js"), { storeRemovals } = host.load("orbit-core/collab/store-removals.js");
-    const { decisionBlock, REFERENCE_HEADING } = host.load("orbit-decisions/src/blocks.js"), text = `${REFERENCE_HEADING}\n\n${decisionBlock(id)}\n`;
-    const file = Object.assign(new host.obsidian.TFile(), { path: `${place("decisions")}/${id}.md` }), local = new Map(), trashed = [];
-    Object.assign(app.vault, { getAbstractFileByPath: p => (p === file.path ? file : null), read: async () => text, adapter: { read: async () => text } });
-    Object.assign(app, { fileManager: { trashFile: async note => { trashed.push(note.path); } }, loadLocalStorage: key => local.get(key) ?? null, saveLocalStorage: (key, value) => { local.set(key, value); } });
+    const team = voteTeam(t), alice = await team.device("alice"), id = await alice.decide(), { app, disk, source, request, createNote } = await alice.screen();
+    const { place } = source("orbit-core/collab/store-layout.js"), { storeRemovals } = source("orbit-core/collab/store-removals.js"), { decisionBlock, REFERENCE_HEADING } = source("orbit-decisions/src/blocks.js");
+    const note = `${place("decisions")}/${id}.md`, text = `${REFERENCE_HEADING}\n\n${decisionBlock(id)}\n`, trashed = path.join(app.vault.adapter.trashFolder, `${id}.md`);
+    await createNote(note, text);
     await request({ operation: "decision.delete", id, expectedHeads: alice.heads(id) });
-    assert.deepEqual(trashed, [file.path]);
-    assert.deepEqual([...storeRemovals(app).explained(new Map([[file.path, text]]))], [file.path]);
+    assert.deepEqual([disk.exists(note), disk.builtins().fs.readFileSync(trashed, "utf8")], [false, text]);
+    assert.deepEqual([...storeRemovals(app).explained(new Map([[note, text]]))], [note]);
   });
 
   it("is refused when the archive arrives with the very read that precedes the write", async t => {
