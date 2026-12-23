@@ -8,7 +8,7 @@ English | [简体中文](lifecycle.zh-CN.md)
 
 What happens when a page is renamed, archived, deleted or restored: how Orbit recognizes it, what goes and comes back with it, what an interruption leaves behind, and what devices repair by themselves. What members see is in the guide `files`, who may do what on the page `rights`, how Orbit Sync waits on the page `sync`.
 
-Source: `Obsidian/orbit-collab-core/` (`lifecycle-service.js`, `lifecycle-steps.js`, `lifecycle-records.js`, `lifecycle-monitor.js`, `lifecycle-registries.js`, `reference-providers.js`, `document-lifecycle.js`, `path-moves.js`, `link-guard.js`), `Obsidian/orbit-core/collab/document-state.js`
+Source: `Obsidian/orbit-collab-core/` (`lifecycle-service.js`, `lifecycle-steps.js`, `lifecycle-regained.js`, `lifecycle-records.js`, `lifecycle-monitor.js`, `lifecycle-registries.js`, `reference-providers.js`, `document-lifecycle.js`, `path-moves.js`, `link-guard.js`), `Obsidian/orbit-core/collab/document-state.js`
 
 ## Records
 
@@ -117,6 +117,7 @@ After its next start, Orbit judges an unfinished operation by the files alone:
 5. A device of the member who ran the operation does this at once, a maintainer's after 1 day. It writes a `restore`.
 6. A page with other words brings back nothing by itself. The member who ran the operation is told once and can choose **Restore with what went with it…** in its menu. Until then a deleted page has the permission of a new one.
 7. One page takes back one removal or, if two members removed it at once, both. If pages with the same words went from one place one after another, nothing comes back by itself; the menu brings back what went with the last.
+8. An item of several pages needs only one of them. If all had gone and another operation archived it with the last one, it comes back with the first that returns, even if that page went without a record. The `restore` names this page and that operation, whose own pages stay where they are. An item that a member chose to delete comes back only with a page of the operation that deleted it.
 
 ## Restoring
 

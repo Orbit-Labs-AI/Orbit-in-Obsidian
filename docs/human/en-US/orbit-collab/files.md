@@ -115,6 +115,7 @@ If a file changes after you have confirmed, it stays, and a message names it. If
 | In the trash | Take it out of Obsidian's trash, the system's trash or Git. What went with it follows by itself |
 
 - The restore dialog shows where each page goes and what comes with it. If another file has the old place, the page comes back beside it, for example as `Launch plan 2.md`.
+- A task or decision of several pages that have all gone comes back with the first of them. The other pages stay where they are.
 - Orbit knows a page by its text, not by its name. If a page comes back with other words, Orbit tells you and waits. Choose **Restore with what went with it…** if it is the same page.
 
 ## What you may not change

@@ -8,7 +8,7 @@ added: 2026-12-23
 
 页面改名、归档、删除或恢复时会怎样：Orbit 怎样认出它，哪些内容随它一起处理、一起恢复，中途断掉会留下什么，设备又会自行修复什么。成员看到什么见指南 `files`，谁能做什么见 `rights` 页，Orbit Sync 怎样等待见 `sync` 页。
 
-源码：`Obsidian/orbit-collab-core/`（`lifecycle-service.js`、`lifecycle-steps.js`、`lifecycle-records.js`、`lifecycle-monitor.js`、`lifecycle-registries.js`、`reference-providers.js`、`document-lifecycle.js`、`path-moves.js`、`link-guard.js`）、`Obsidian/orbit-core/collab/document-state.js`
+源码：`Obsidian/orbit-collab-core/`（`lifecycle-service.js`、`lifecycle-steps.js`、`lifecycle-regained.js`、`lifecycle-records.js`、`lifecycle-monitor.js`、`lifecycle-registries.js`、`reference-providers.js`、`document-lifecycle.js`、`path-moves.js`、`link-guard.js`）、`Obsidian/orbit-core/collab/document-state.js`
 
 ## 记录
 
@@ -117,6 +117,7 @@ added: 2026-12-23
 5. 这件事由执行操作的成员的设备马上做；维护者的设备要等 1 天。做完会写一条 `restore`。
 6. 文字不同的页面不会自动带回任何内容。执行操作的成员会收到一次提示，可以在页面菜单里选择**恢复（连同一起处理的内容）…**。在此之前，删除后又回来的页面，权限和新页面一样。
 7. 一个页面只撤回一次移除；如果两位成员同时移除了它，就两次都撤回。如果从同一个位置先后移走过几个文字相同的页面，就不会自动恢复任何内容；用菜单恢复的，是最后那一次带走的内容。
+8. 属于几个页面的条目，只要其中一页回来就够了。如果这些页面都已移走，条目随最后一页被另一次操作归档，那么最先回来的那一页就会把它带回来，即使那一页移走时没有留下记录。写下的 `restore` 记的是这一页和那次操作，那次操作自己的页面留在原处。成员选择删除的条目，只随删除它的那次操作里的页面回来。
 
 ## 恢复
 
