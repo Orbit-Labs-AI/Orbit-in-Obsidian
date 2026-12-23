@@ -79,7 +79,7 @@ Source: `Obsidian/orbit-collab-core/` (`lifecycle-service.js`, `lifecycle-steps.
 2. Unless somebody chooses otherwise, everything is archived, also when the page is deleted. What depends on a kept item is kept too.
 3. A kept item stays in its lists without a page, and a kept vote stays open. A decision that nobody kept counts as archived while all pages with its block are deleted. A review cannot be kept without its page.
 4. A task or decision that the member may not change stays as it is; the dialog names who may. A decision or thread can be deleted only together with its page, by its owner or an admin.
-5. An attachment stays while a live note or canvas uses it. While Orbit cannot read one of the canvases, every attachment stays.
+5. An attachment stays while a live note or canvas uses it. While Orbit cannot read one of the canvases, or Obsidian has not read the links of every note, every attachment stays; the dialog says why.
 6. A plugin adds its own kind of item with `api.references.register`.
 
 ## Archiving and deleting
@@ -174,7 +174,7 @@ Each line of the action log is one `action`: `registry.update`, `operation.resum
 3. A row follows its file to a new path or a new letter case, unless the size differs or another row has the path. `original_names` keeps the old name.
 4. `related_notes` lists the notes outside the folder that link or embed the file, with a Markdown link or a wikilink.
 5. A row goes only when its file was deleted as an attachment of a page.
-6. The file is written only if it is still what Orbit read. Otherwise the correction is planned again.
+6. The file is written only if it is still what Orbit read. Otherwise the correction is planned again. While Obsidian has not read the links of every note, it waits.
 
 ## Links and labels
 
@@ -199,7 +199,7 @@ For agents, `CONFLICT` says that a file was not what Orbit expected and nothing 
 | --- | --- |
 | `api.references.intercept("archive", files)` | For a plugin that archives files itself: `applied` or `cancelled` (it moves nothing), or `native` (it goes on) |
 | `api.references.recordState(kind, id)` | What an operation says about an item: `kept`, `archived` or `deleted` |
-| `api.moves.resolve(path, { sure, since, event, at })` | Where the page is: the path itself while a file is there, else its new path, or `null` when it is gone or not known yet. Before storing the answer, await `current()` and pass `sure`. With the time and the ID of a record's event, where the page is that this record meant; with `at`, `{ since, event }` of a later one, where that page stood then |
+| `api.moves.resolve(path, { sure, since, event, at })` | Where the page is: the path itself while a file is there, else its new path, or `null` when it is gone or not known yet. Before storing the answer, await `current()` and pass `sure`. With the time and the ID of a record's event, where the page is that this record meant; with `at`, `{ since, event, names }` of a later one, where that page stood then. `names` are the pages that the later event names: they decide when the commit that brought it renamed the page as well |
 | `api.moves.trail(path, { since, gone, here })` | For a record that must not land on another page: the places where the page may be that had this path then. With `here: true` only places where it is, none once it was deleted |
 | `api.moves.isCommitted(path)` | Whether a commit that has been read brought the page that is at this path. `false` for a page that was only just written or put back there: until its commit is read, nothing tells whether it is the page that was there before |
 | `api.moves.livesOn(path, { since, gone, removed })` | Whether that page is still somewhere although a member (`removed.by`) deleted it at `removed.path`. A new page that Git takes for the deleted one does not count |

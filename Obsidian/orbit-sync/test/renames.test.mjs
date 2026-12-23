@@ -46,7 +46,7 @@ test("a report counts for the commit that carried it out and for no other, with 
 
 test("a rename that is held back stays news until its commit, also when the page is renamed again meanwhile", () => {
   const { commit, note, pages } = reports([PLAN, "what?.md"], [DRAFT, OLD]);
-  commit("1", { added: [OLD], deleted: [DRAFT], waiting: ["what?.md"] });
+  commit("1", { added: [OLD], deleted: [DRAFT], waiting: ["what?.md", PLAN] });
   assert.deepEqual([pages("1"), pages()], [{ [OLD]: DRAFT }, { "what?.md": PLAN }]);
   note(["what?.md", FINAL]);
   commit("2", { added: [FINAL], deleted: [PLAN] });
@@ -96,6 +96,51 @@ test("a rename that somebody committed by hand belongs to that commit, not to th
   tracked.delete(PLAN);
   commit("2", { modified: [OLD] });
   assert.deepEqual([pages("0"), pages("2")], [{ [OLD]: PLAN }, {}]);
+});
+
+test("a deletion counts in its turn: whatever gets the name afterwards is another page", () => {
+  const { renames, note, pages } = reports([PLAN, OLD]);
+  renames.noteDeletion(OLD, 5);
+  assert.deepEqual(pages(), {});
+  note([DRAFT, OLD]);
+  assert.deepEqual(pages(), { [OLD]: DRAFT });
+  renames.noteDeletion(PLAN, 6);
+  renames.noteDeletion("Collaboration/state/flags/a.json", 7);
+  note([PLAN, FINAL]);
+  assert.deepEqual([pages(), renames.last().has("")], [{ [OLD]: DRAFT }, false]);
+});
+
+test("a page that moved in a commit of its own counts for that commit, and the edit that followed says nothing about it", () => {
+  const { renames, pages, tracked } = reports([PLAN, OLD], [DRAFT, PLAN]);
+  renames.carriedOut({ commit: "3", moved: new Map([[OLD, "1"], [PLAN, "2"]]), added: [OLD], modified: [PLAN], deleted: [DRAFT] }, { parent: "0", turn: renames.turn, tracked, waits: () => false });
+  renames.note([["other.md", OLD]], 9);
+  assert.deepEqual(["1", "2", "3"].map(pages), [{ [OLD]: PLAN }, { [PLAN]: DRAFT }, {}]);
+});
+
+test("while a copy of a page waits, the page itself may be back at its place: then the copy is another page", () => {
+  const { commit, pages } = reports([PLAN, "what?.md"]);
+  commit(undefined, { waiting: ["what?.md"] });
+  assert.deepEqual(pages(), {});
+});
+
+test("what is not committed yet is known after a restart, in its order, for every page that the team still has under its old name", async () => {
+  let saved = null;
+  const inHead = new Set([PLAN, DRAFT]), host = {
+    openJson: async (rel, parse) => ({ value: saved && parse(JSON.parse(saved)) }), writeJson: async (rel, value) => { saved = JSON.stringify(value); }, removeJson: async () => { saved = null; },
+    git: { run: async args => ({ code: 0, stderr: "", stdout: Buffer.from(args.slice(args.indexOf("--") + 1).filter(name => inHead.has(name)).map(name => `${name}\0`).join("")) }) },
+  };
+  const restarted = async () => { const renames = new Renames(); await renames.load(host); return renames; }, told = renames => Object.fromEntries([...renames.pages()].filter(([, page]) => page));
+  const { renames } = reports([PLAN, OLD], [DRAFT, PLAN], [NEW, "a.md"], [PLAN, FINAL]);
+  await Promise.all([renames.save(host), renames.save(host)]);
+  const next = await restarted();
+  assert.deepEqual(told(next), { [OLD]: PLAN, [FINAL]: DRAFT });
+  next.note([[FINAL, "last.md"]], 20);
+  await next.save(host);
+  inHead.delete(PLAN);
+  assert.deepEqual(told(await restarted()), { "last.md": DRAFT });
+  next.carriedOut({ commit: "1", added: [OLD, "last.md"], deleted: [PLAN, DRAFT] }, { parent: "0", turn: next.turn, tracked: inHead, waits: () => false });
+  await next.save(host);
+  assert.deepEqual([saved, told(await restarted())], [null, {}]);
 });
 
 test("the last report of each name is at hand for the rules on links, for as long as asked, and nothing that is no rename is kept", () => {

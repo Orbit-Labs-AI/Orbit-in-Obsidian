@@ -72,6 +72,26 @@ test("on a maintainer device with an SSH signing key, Orbit Sync signs its own c
   } finally { s.cleanup(); }
 });
 
+test("both commits of a page that was renamed and changed are signed, and neither when the key cannot be used", async t => {
+  const s = scratchRepos(), key = keyOf(s, "maint"), allowed = allowedFor(s, [["maint@users.noreply.github.com", key]]);
+  t.after(s.cleanup);
+  s.git(s.maint, "config", "gpg.format", "ssh"); s.git(s.maint, "config", "user.signingkey", key);
+  const maint = engineFor(s, s.maint, { hooks: { signingRequired: () => true } });
+  await maint.cycle("manual");
+  const renames = async (from, to) => {
+    require("node:fs").renameSync(path.join(s.maint, from), path.join(s.maint, to));
+    maint.noteRenames([[from, to]]);
+    s.write(s.maint, to, `${s.read(s.maint, to)}${to}\n`);
+    maint.touch(to);
+    await maint.cycle("change");
+    assert.deepEqual([s.remoteText(from), s.remoteText(to)], [null, s.read(s.maint, to)]);
+    return [s.git(s.remote, "show", `collab~1:${to}`) === s.git(s.remote, "show", `collab~2:${from}`), verdict(s, "collab~1", allowed), verdict(s, "collab", allowed)];
+  };
+  assert.deepEqual(await renames("notes/a.md", "notes/b.md"), [true, "G", "G"]);
+  s.git(s.maint, "config", "user.signingkey", path.join(s.root, "missing_key"));
+  assert.deepEqual(await renames("notes/b.md", "notes/c.md"), [true, "N", "N"]);
+});
+
 test("the merge commit that Orbit Sync writes in memory is signed too", async () => {
   const s = scratchRepos();
   try {
