@@ -138,7 +138,7 @@ function parsePersonalTasks(raw) {
     const content = contentRange(block, blockMasked);
     tasks.push({ data, start, end: close.end, metadataEnd, closeStart: close.start, section: section.status, text: block, blockMasked,
       primaryStart: metadataEnd + anchors[0].index, primaryEnd: metadataEnd + anchors[0].index + anchorLine.trimEnd().length,
-      checkbox: primary[1], description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "" });
+      checkbox: primary[1], shown: primary[2].trim(), description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "" });
   }
   if ([...regionMasked.matchAll(/^<!-- orbit-task:end [^\r\n]+ -->\r?$/gm)].length !== tasks.length) throw new Error("Unmatched personal task delimiters; preserve all blocks.");
   return { begin, end, headings, tasks };
@@ -205,14 +205,18 @@ function updatePersonalTask(raw, id, patch) {
   if (data.status !== task.section) return insertBlocks(raw.slice(0, task.start) + raw.slice(lineEndOffset(raw, task.end)), [{ data, text: block }]);
   return raw.slice(0, task.start) + block + raw.slice(task.end);
 }
+function writtenValues({ data, checkbox, shown, description }) {
+  const isTicked = checkbox.toLowerCase() === "x", status = isTicked === (data.status === "done") ? data.status : isTicked ? "done" : "todo";
+  return { ...data, title: shown || data.title, status, description };
+}
 function extractLegacyMarkdown(raw) {
   const parsed = parsePersonalTasks(raw);
   if (!parsed) return { tasks: [], keptText: raw, stats: { imported: 0, preservedBlocks: 0 } };
   const keptText = [raw.slice(0, parsed.begin.start).trimEnd(), raw.slice(parsed.end.end).trimStart()].filter(Boolean).join("\n\n");
-  return { tasks: parsed.tasks.map(x => ({ ...x.data, description: x.description })), keptText, stats: {
+  return { tasks: parsed.tasks.map(writtenValues), keptText, stats: {
     imported: parsed.tasks.length, preservedBlocks: keptText ? 1 : 0
   } };
 }
 module.exports = {
   STATUSES, PRIORITIES, FIELDS, BEGIN, END, MANAGED_NOTICE, validDueDate, taskDocumentKind, isPersonalTaskPath, stableJson, taskData,
-    parsePersonalTasks, emptyRegion, taskListText, quarterPageText, taskBlock, updatePersonalTask, removeBlocks, insertBlocks, extractLegacyMarkdown };
+    parsePersonalTasks, emptyRegion, taskListText, quarterPageText, taskBlock, updatePersonalTask, removeBlocks, insertBlocks, writtenValues, extractLegacyMarkdown };

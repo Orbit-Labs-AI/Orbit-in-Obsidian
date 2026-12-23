@@ -33,6 +33,15 @@ describe("the old task list", () => {
     assert.ok(app.files.get(place("tasks")).trimEnd().endsWith("After."));
   });
 
+  it("keeps the words and the tick that were typed into the line of a task", async () => {
+    const app = memoryApp();
+    app.put(place("tasks"), list(block(FIRST, "Call"), block(SECOND, "Pay")).replace("- [ ] Call ^", "- [ ] Call after lunch ^").replace("- [ ] Pay ^", "- [x] Pay ^"));
+    const service = await started(app), shown = () => service.list().map(({ values }) => [values.title, values.status]).sort();
+    assert.deepEqual(shown(), [["Call after lunch", "todo"], ["Pay", "done"]]);
+    await service.migrateAllLegacy();
+    assert.deepEqual(shown(), [["Call after lunch", "todo"], ["Pay", "done"]]);
+  });
+
   it("is not split at markers that stand as an example in a closed code block", () => {
     const example = `\`\`\`\n<!-- orbit-content:end -->\n<!-- orbit-task:end ${FIRST} -->\n\`\`\``, parsed = tasks.parsePersonalTasks(list(block(FIRST, "Example", example), block(SECOND, "Next")));
     assert.deepEqual(parsed.tasks.map(task => task.description), [example, ""]);

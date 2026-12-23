@@ -6,7 +6,7 @@ const { t } = require("../../../../orbit-core/runtime/i18n");
 const { place, inStore, within, monthOf, monthFolder, stateFile, stateFileOf, ensureFolder } = require("../../../core/store-layout");
 const { revealInNote } = require("../../../core/reveal");
 const { newId } = require("../../../core/constants");
-const { STATUSES, PRIORITIES, validDueDate, taskDocumentKind, isPersonalTaskPath, parsePersonalTasks, extractLegacyMarkdown
+const { STATUSES, PRIORITIES, validDueDate, taskDocumentKind, isPersonalTaskPath, parsePersonalTasks, writtenValues, extractLegacyMarkdown
 } = require("../../../core/personal-tasks");
 const { refusal } = require("../../../core/task-graph");
 const { fileText, isAbsent } = require("../../../../orbit-core/storage/absent");
@@ -349,7 +349,7 @@ class WorkspaceService {
       if (parsed) {
         for (const item of parsed.tasks) {
           if (this.dbRecords.has(item.data.id)) continue;
-          const values = normalizeValues({ ...item.data, description: item.description });
+          const values = normalizeValues(writtenValues(item));
           out.push(freezeRecord({ id: item.data.id, source: { kind: "personal", path: file.path, line: 0, ref: item.data.id }, heads: [digest(item.text)], values }));
         }
       }
