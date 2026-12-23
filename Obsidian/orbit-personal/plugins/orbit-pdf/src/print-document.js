@@ -45,7 +45,7 @@ const BASE_CSS = [
   ":is(.copy-code-button,.heading-collapse-indicator,.list-collapse-indicator,.markdown-embed-link,.file-embed-link,.edit-block-button,.mod-footer,.metadata-add-button,.metadata-property-warning-icon,.multi-select-pill-remove-button,.multi-select-input,.table-col-drag-handle,.table-row-drag-handle,.table-col-btn,.table-row-btn,pre.frontmatter,.pp .collapse-indicator),&.nt .pt,&.np .pp{display:none}",
   ":is(.el-table,.table-wrapper){overflow:visible;mask-image:none}:is(pre,.markdown-embed,.markdown-embed-content,.callout-content,.math-block,.mermaid){overflow:visible;max-height:none}",
   ".markdown-embed-content>.markdown-preview-view{overflow:visible;height:auto}.mermaid>svg{height:auto;max-width:100%}&.wc :is(pre,pre>code){white-space:pre-wrap;overflow-wrap:anywhere}",
-  ":is(img,video){max-width:100%}:is(h1,h2,h3,h4,h5,h6,.el-h1,.el-h2,.el-h3,.el-h4,.el-h5,.el-h6,.mod-header){break-after:avoid}",
+  ".pp .multi-select-pill-content{margin-inline-end:var(--pill-padding-x)}:is(img,video){max-width:100%}:is(h1,h2,h3,h4,h5,h6,.el-h1,.el-h2,.el-h3,.el-h4,.el-h5,.el-h6,.mod-header){break-after:avoid}",
   "&.sg .pd+.pd{margin-top:3em}&.bhr:not(.sg) .markdown-preview-sizer>.el-hr{height:0;margin:0;padding:0;overflow:hidden;visibility:hidden}}",
 ].join("").replace(/([^;}])([;}])/g, "$1!important$2") + `
 #p{img:not([height]){height:auto}:is(p,li){orphans:2;widows:2}:is(h1,h2,h3,h4,h5,h6,.inline-title),&.av :is(img,video,canvas,figure,tr,pre,.callout,.math-block,.mermaid,.image-embed){break-inside:avoid}&:not(.sg){.pd+.pd{break-before:page}:is(.page-break,.pagebreak,.pdf-page-break){break-after:page}}&.bh1:not(.sg) .markdown-preview-sizer>.el-h1:not(.pf),&.bh2:not(.sg) .markdown-preview-sizer>.el-h2:not(.pf){break-before:page}&.bhr:not(.sg) .markdown-preview-sizer>.el-hr{break-after:page}}`;
@@ -395,18 +395,26 @@ class PrintDocument {
     m(m(box, "properties-heading"), "properties-title").textContent = t("Properties");
     const list = m(m(box, "content"), "properties");
     for (const k of ks) {
-      const v = fm[k]; let tp = "";
-      try { const w = tm?.getAssignedWidget?.(k); if (typeof w === "string") tp = w; } catch {}
+      const v = fm[k]; let tp = "", icon = "";
+      try { const w = tm?.getTypeInfo?.(k, v)?.expected; if (typeof w?.type === "string") { tp = w.type; icon = w.icon; } } catch {}
+      if (!tp) try { const w = tm?.getAssignedWidget?.(k); if (typeof w === "string") tp = w; } catch {}
       if (!tp) tp = k === "tags" || k === "aliases" ? k : Array.isArray(v) ? "multitext" : typeof v === "boolean" ? "checkbox" : typeof v === "number" ? "number" : "text";
-      const row = m(list, "property", "div", { "data-property-key": k, "data-property-type": tp }), ke = m(row, "property-key"), ve = m(row, "property-value");
-      try { obs.setIcon(m(ke, "property-icon", "span"), `lucide-${ICONS[tp] || "text"}`); } catch {}
+      const row = m(list, "property", "div", { "data-property-key": k, "data-property-type": tp }), ke = m(row, "property-key"), ve = m(row, "property-value", "div", { "data-property-type": tp });
+      try { obs.setIcon(m(ke, "property-icon", "span"), icon || `lucide-${ICONS[tp] || "text"}`); } catch {}
       m(ke, "property-key-input", "input", { type: "text", value: k, readonly: "" });
       if (Array.isArray(v)) {
         const ps = this.el(ve, "div", "multi-select-container");
-        for (const x of v) this.el(this.el(ps, "div", "multi-select-pill"), "div", "multi-select-pill-content").textContent = `${x}`; }
+        for (const x of v) this.propText(this.el(this.el(ps, "div", "multi-select-pill"), "div", "multi-select-pill-content"), x); }
       else if (typeof v === "boolean") m(ve, "input-checkbox", "input", v ? { type: "checkbox", checked: "" } : { type: "checkbox" });
-      else m(ve, "input-longtext").textContent = `${v ?? ""}`;
+      else this.propText(m(ve, "input-longtext"), v);
     }
+  }
+
+  propText(p, v) {
+    const s = v && typeof v === "object" ? JSON.stringify(v) : `${v ?? ""}`, link = /^\s*\[\[([^[\]|]+)(?:\|([^[\]]+))?\]\]\s*$/.exec(s);
+    if (link) this.el(p, "a", "internal-link", { "data-href": link[1].trim() }).textContent = (link[2] || link[1]).trim();
+    else if (/^https?:\/\/\S+$/i.test(s)) this.el(p, "a", "external-link", { href: s }).textContent = s;
+    else p.textContent = s;
   }
 
   async settle() {
@@ -447,14 +455,18 @@ class PrintDocument {
       ancs.set(d.file.path, { doc: d.el.id, hs });
       [...d.sz.children].find(c => !c.classList.contains("mod-ui") && !c.classList.contains("markdown-preview-pusher"))?.classList.add("pf");
     }
+    const split = lt => { try { return obs.parseLinktext(lt); } catch { return { path: lt, subpath: "" }; } };
+    const target = (lk, from) => (lk.path ? this.app.metadataCache.getFirstLinkpathDest(lk.path, from.path) : from);
+    const embedOf = n => n.parentElement?.closest(".markdown-embed[src]");
+    const source = (n, d) => { const e = embedOf(n), from = e ? source(e, d) : d.file; return (e && target(split(ga(e, "src")), from)) || from; };
     for (const d of this.docs) for (const a of qsa(d.sz, "a.internal-link")) {
-      const lt = ga(a, "data-href") || ga(a, "href") || "";
-      let p = { path: lt, subpath: "" }; try { p = obs.parseLinktext(lt); } catch {}
-      const dst = p.path ? this.app.metadataCache.getFirstLinkpathDest(p.path, d.file.path) : d.file;
+      const p = split(ga(a, "data-href") || ga(a, "href") || ""), from = source(a, d), dst = target(p, from), emb = embedOf(a);
       const inf = { path: dst?.path || "", sub: p.subpath || "", anc: "" }, kn = dst ? ancs.get(dst.path) : null;
-      if (kn) { inf.anc = kn.doc;
-      if (inf.sub && !inf.sub.startsWith("#^")) inf.anc = kn.hs.get(normH(inf.sub.split("#").filter(Boolean).pop())) || inf.anc;
-      }
+      const key = inf.sub && !inf.sub.startsWith("#^") ? normH(inf.sub.split("#").filter(Boolean).pop()) : "";
+      const near = key && emb && dst === from ? qsa(emb, "h1,h2,h3,h4,h5,h6").find(h => embedOf(h) === emb && normH(ga(h, "data-heading") || h.textContent) === key) : null;
+      if (near) inf.anc = near.id ||= `pe-${this.links.length}`;
+      else if (kn) inf.anc = (key && kn.hs.get(key)) || kn.doc;
+      a.classList.toggle("is-unresolved", !dst);
       this.linkInfo.set(a, inf); this.links.push(a);
     }
     this.callouts = qsa(this.root, ".callout.is-collapsed");
