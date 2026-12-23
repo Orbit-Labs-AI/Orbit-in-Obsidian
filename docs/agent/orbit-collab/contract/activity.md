@@ -110,7 +110,7 @@ The read position stays before a change that waits, so a restart loses nothing. 
 1. `visit:head` and `visit:at` are the commit and the time of the reading that the member saw, not of the click.
 2. They are written for the member whose list was on the screen: with **Mark all as seen**, and when the tab is closed on **Since your last visit** after its list was in front for at least 5 seconds.
 3. Nothing is written when the page only opened in the background, when the tab moves to another window, or when Orbit Notify is updated, reloaded or switched off.
-4. The visit never goes back: one that is older than the saved one is not written, on any device of the account. A visit from a clock that runs ahead therefore holds until the other clocks have passed it.
+4. The visit never goes back: one that is older than the saved one is not written, on any device of the account. A saved visit more than 10 minutes in the future comes from a clock that ran ahead and holds nothing back: the next visit replaces it.
 
 ## How a day is counted
 
