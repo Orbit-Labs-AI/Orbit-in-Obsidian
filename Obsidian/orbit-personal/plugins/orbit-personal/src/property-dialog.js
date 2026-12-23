@@ -46,7 +46,7 @@ class PropertyDialog {
   }
 
   show(box, survey) {
-    Object.assign(this, { survey, tags: new Set(survey.tags.filter(use => use.redundant).map(use => tagKey(use.tag))), fields: new Set() });
+    Object.assign(this, { box, survey, tags: new Set(survey.tags.filter(use => use.redundant).map(use => tagKey(use.tag))), fields: new Set() });
     box.replaceChildren();
     this.sum = box.createEl("p", { cls: "orbit-ui-meta orbit-personal-properties-sum", attr: { role: "status" } });
     this.choices(box, t("Tags"), survey.tags.map(use => ({
@@ -56,8 +56,7 @@ class PropertyDialog {
     this.choices(box, t("Other properties"), survey.fields.map(use => ({
       name: use.field, chosen: this.fields, key: use.field, note: [t("{count} note(s)", { count: use.notes }), use.examples.join(", ")],
     })), t("They are yours, so they stay unless you switch them on to remove them."));
-    const list = disclosure(box, { title: t("Notes that change"), onToggle: open => { if (open) this.listNotes(); } });
-    Object.assign(this, { list, noteList: list.body });
+    this.list = disclosure(box, { title: t("Notes that change"), className: "orbit-personal-properties-notes", onToggle: open => { if (open) this.listNotes(this.list.body, this.rows()); } });
     this.count();
   }
   choices(box, title, items, help) {
@@ -76,17 +75,16 @@ class PropertyDialog {
     const changed = this.rows().filter(row => row.changes.length).length;
     this.sum.setText(changed ? t("{changed} of {count} notes with properties change.", { changed, count: this.survey.rows.length }) : t("The properties of every note are in order."));
     this.handle.primary.disabled = !changed;
-    if (this.list.open) this.listNotes();
+    if (this.list.open) this.listNotes(this.list.body, this.rows());
   }
-  listNotes() {
-    const rows = this.rows();
-    this.noteList.replaceChildren();
+  listNotes(box, rows) {
+    box.replaceChildren();
     for (const row of rows.slice(0, SHOWN_NOTES)) {
-      const item = this.noteList.createDiv({ cls: "orbit-personal-property" }), text = item.createDiv({ cls: "orbit-personal-property-text" });
+      const item = box.createDiv({ cls: "orbit-personal-property" }), text = item.createDiv({ cls: "orbit-personal-property-text" });
       text.createDiv({ cls: "orbit-personal-property-name", text: row.path });
       text.createDiv({ cls: "orbit-ui-meta", text: changeText(row) });
     }
-    if (rows.length > SHOWN_NOTES) this.noteList.createDiv({ cls: "orbit-ui-meta", text: t("and {count} more", { count: rows.length - SHOWN_NOTES }) });
+    if (rows.length > SHOWN_NOTES) box.createDiv({ cls: "orbit-ui-meta", text: t("and {count} more", { count: rows.length - SHOWN_NOTES }) });
   }
 
   async apply() {
@@ -96,24 +94,20 @@ class PropertyDialog {
     return false;
   }
   done(report) {
-    const skipped = report.rows.filter(row => row.skipped).map(row => row.path);
-    this.result(skipped.length ? "warning" : "success", t("{count} note(s) changed.", { count: report.written }),
-      skipped.length ? t("Left as they were, because they changed meanwhile: {files}", { files: skipped.join(", ") }) : "",
-      report.written ? [{ label: t("Undo"), action: "undo", onClick: () => { void this.undo(); } }] : []);
+    const skipped = report.rows.filter(row => row.skipped).map(row => row.path), undo = { label: t("Undo"), action: "undo", onClick: () => { void this.undo(); } };
+    this.handle.primary.disabled = true;
+    this.box.replaceChildren();
+    banner(this.box, { tone: skipped.length ? "warning" : "success", live: true, text: t("{count} note(s) changed.", { count: report.written }), actions: report.written ? [undo] : [],
+      fix: skipped.length ? t("Left as they were, because they changed meanwhile: {files}", { files: skipped.join(", ") }) : "" });
+    this.listNotes(this.box.createDiv({ cls: "orbit-personal-properties-notes" }), report.rows.filter(row => row.written));
   }
   async undo() {
     try {
       const { restored, skipped } = await this.service.undo();
-      this.result(skipped.length ? "warning" : "success", t("{count} note(s) have their former properties again.", { count: restored }), skipped.length ? t("Left as they are, because their properties changed since: {files}", { files: skipped.join(", ") }) : "");
+      this.show(this.box, await this.service.survey());
+      this.box.prepend(banner(this.box, { tone: skipped.length ? "warning" : "success", live: true, text: t("{count} note(s) have their former properties again.", { count: restored }),
+        fix: skipped.length ? t("Left as they are, because their properties changed since: {files}", { files: skipped.join(", ") }) : "" }).el);
     } catch (error) { this.plugin.notifyError(error); }
-  }
-  result(tone, text, fix = "", actions = []) {
-    const { handle } = this;
-    handle.primary.disabled = true;
-    this.notice?.remove();
-    this.notice = banner(handle.body, { tone, text, fix, actions, live: true });
-    handle.body.prepend(this.notice.el);
-    handle.load(() => this.service.survey(), { render: (box, survey) => this.show(box, survey) });
   }
 }
 

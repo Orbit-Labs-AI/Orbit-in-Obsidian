@@ -32,9 +32,12 @@ test("the dialog lists what would change, removes only what is switched on, and 
   assert.deepEqual(Object.keys(NOTES).map(text), Object.values(before), "looking and choosing write nothing");
   await act('[data-action="primary"]');
   assert.equal(text("Harness/Codex start.md"), "---\nadded: 2026-12-13\nupdated: 2026-12-13\n---\nText.\n");
-  assert.equal(root.querySelector('[data-action="primary"]').disabled, true, "nothing is left to change");
+  assert.equal(root.querySelector('[data-action="primary"]').disabled, true);
+  assert.equal(root.querySelectorAll("[data-name]").length, 0, "the result takes the place of the choices");
+  assert.match(root.querySelector(".orbit-personal-properties-notes").textContent, /Codex start\.md.*captured → added.*Pi start\.md/s);
   await act('[data-action="undo"]');
   assert.deepEqual(Object.keys(NOTES).map(text), Object.values(before));
+  assert.deepEqual(["codex", "version"].map(isOn), ["true", "false"], "the choices stand there again as at first");
   assert.deepEqual(errors, []);
   assert.equal(plugin.dialogs.size, 1);
   await act('[data-action="cancel"]');
