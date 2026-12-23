@@ -35,6 +35,16 @@ for (const [how, act] of [
 }
 
 for (const [what, from, to] of [["a page", "Notes/Weekly.md", "Notes/weekly.md"], ["a folder", "Notes", "notes"]]) {
+  test(`a colleague's edit follows when Finder gives ${what} a new letter case and Obsidian reports the old names as deleted and the new ones as begun`, async t => {
+    const { lab, alice, bob, pages, pagesOn, meet } = await teamOf(t), files = pagesOn(alice).filter(path => path.startsWith(from)), now = path => to + path.slice(from.length);
+    alice.disk.outside.rename(from, to);
+    for (const path of files) { alice.engine.noteDeletion(path); alice.engine.touch(path); alice.engine.touch(now(path)); }
+    bob.edit("Notes/Weekly.md", text => text.replace("Line 2 of", "Bob's line 2 of"));
+    await meet("bob", "alice", "bob");
+    assert.deepEqual([pages(), pagesOn(alice), lab.remoteText(now("Notes/Weekly.md"))], [pagesOn(bob), pagesOn(bob), WEEK.replace("Line 2 of", "Bob's line 2 of")]);
+    assert.deepEqual([pages().length, files.map(now).every(path => pages().includes(path))], [4, true]);
+  });
+
   test(`a device whose disk still shows an earlier letter case of ${what} takes the team's, and sends nothing back`, async t => {
     const { lab, alice, bob, pages, pagesOn, listed, meet } = await teamOf(t);
     alice.rename(from, to);
