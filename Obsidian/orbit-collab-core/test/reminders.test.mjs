@@ -482,6 +482,28 @@ test("the fallback dialog keeps its rows while nothing they show changes, and ma
   service.dispose();
 });
 
+test("a review that was acknowledged for one page does not count for the next page that takes its name", async t => {
+  const f = fixture({ device: null, notify: true }), path = "Docs/Weekly.md", page = { path, state: "pending", round: 1, reviewers: ["alice"], authors: ["bob"] };
+  let names = null;
+  f.plugin.moves = { names: () => names };
+  f.plugin.reviewService = { list: () => [page], describe() {} };
+  const service = await started(new ReminderService(f.plugin)), listed = () => service.list().map(({ since, acknowledged }) => [since || "", acknowledged]);
+  t.after(() => service.dispose());
+  const takes = at => { names = [{ path, took: at && { sha: "a".repeat(40), at } }]; f.app.workspace.trigger("orbit-moves:changed"); };
+  await service.acknowledge(service.list()[0].id);
+  assert.deepEqual(listed(), [["", true]], "what is not known yet changes nothing");
+  takes(0);
+  assert.deepEqual(listed(), [["", true]]);
+  const later = Date.now() + 1000;
+  takes(later);
+  assert.deepEqual(listed(), [[new Date(later).toISOString(), false]]);
+  await service.acknowledge(service.list()[0].id);
+  assert.equal(service.list()[0].acknowledged, true);
+  Object.assign(page, { round: 2, since: new Date(later + 1000).toISOString() });
+  f.app.workspace.trigger("orbit-reviews:changed");
+  assert.equal(service.list()[0].since, page.since, "a later round began after that");
+});
+
 test("review to-dos read the review service's written front matter, so a step shows in the reminders before Obsidian indexes the page", async () => {
   const f = fixture({ device: null, notify: true });
   const file = { path: "Agent/p.md", extension: "md" };
