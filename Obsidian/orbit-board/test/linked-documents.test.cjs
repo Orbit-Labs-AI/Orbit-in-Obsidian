@@ -149,6 +149,15 @@ for (const [way, unlink] of [
   }
 });
 
+test("an agent that names the next page of a name in place of the renamed page gets that page, and one that sends the links it read changes none", async t => {
+  const { f, id, links } = await renamedAndReplaced(t, [BUDGET, GUIDE]), update = values => f.service.updateTask(id, values);
+  await update({ title: "只改标题", links: f.shown(id).values.links });
+  assert.deepEqual(links()[0], [MOVED, GUIDE].sort());
+  const other = await renamedAndReplaced(t, [BUDGET, GUIDE]);
+  await other.f.service.updateTask(other.id, { links: [BUDGET, GUIDE] });
+  assert.deepEqual(other.links(), [[BUDGET, GUIDE].sort(), [BUDGET, GUIDE].sort()]);
+});
+
 test("a task in a shared record shows the page it was made for, also when another page has that page's old name", async t => {
   const f = await realServiceFixture({ notes: { ...PAGES, [BUDGET]: "这期的预算\n" } });
   t.after(() => f.cleanup());
