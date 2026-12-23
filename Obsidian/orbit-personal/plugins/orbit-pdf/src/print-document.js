@@ -580,7 +580,7 @@ class PrintDocument {
         const room = e.clientWidth; if (!e.closest(".fit") && room > 0 && e.scrollWidth > room + 1) shrink(e, room, () => room * e.scrollWidth / e.clientWidth);
       }
     }
-    g.pageHeight = g.single ? clamp(r.getBoundingClientRect().height * g.scale / PX + g.top + g.bottom + 1, 20, MAX_PAGE_MM) : g.height;
+    g.pageHeight = g.single ? clamp(this.printedHeight(r) * g.scale / PX + g.top + g.bottom + 1, 20, MAX_PAGE_MM) : g.height;
     rp(r, "width");
     const now = window.moment?.(), vars = {
       title: this.title, date: now ? now.format("YYYY-MM-DD") : new Date().toISOString().slice(0, 10), time: now ? now.format("HH:mm") : "", vault: app.vault.getName() };
@@ -591,6 +591,23 @@ class PrintDocument {
       const c = tplContent(s[px + sf], vars); if (c) pcss += `@${e}-${al}{content:${c};text-align:${al};${box}}`;
     }
     this.pageS.textContent = `${pcss}}`; this.geom = g;
+  }
+
+  printedHeight(r) {
+    const lines = [];
+    for (const table of qsa(r, "table.fit")) {
+      const width = `${PRINTED_LINE_PX / num(table.style.getPropertyValue("zoom"), 1)}px`;
+      for (const cell of qsa(table, "td,th")) {
+        const now = this.win.getComputedStyle(cell);
+        for (const side of ["top", "right", "bottom", "left"].map(s => `border-${s}-width`)) {
+          if (num(now.getPropertyValue(side), 0) > 0) lines.push([cell, side, width, cell.style.getPropertyValue(side), cell.style.getPropertyPriority(side)]);
+        }
+      }
+    }
+    for (const [cell, side, width] of lines) sp(cell, side, width, "important");
+    const { height } = r.getBoundingClientRect();
+    for (const [cell, side, , ...own] of lines) sp(cell, side, ...own);
+    return height;
   }
 
   print(filepath, s, open) {
