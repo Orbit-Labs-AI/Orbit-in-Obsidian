@@ -16,8 +16,8 @@ const groups = view => [...view.board.querySelectorAll(".orbit-ui-group")].map(n
 const rows = view => [...view.board.querySelectorAll(".ob-row,.ob-card")].map(node => node.querySelector(".ob-title,.ob-card-t").textContent);
 
 const order = workspace => workspace.list().map(task => [task.values.title, task.values.rank]).sort((a, b) => a[1] - b[1]).map(([title]) => title);
-const drop = (view, box, clientY) => {
-  const event = Object.assign(board.env.event("drop", { bubbles: true }), { clientY, dataTransfer: { getData: () => board.plugin.dragged } });
+const drop = (box, clientY) => {
+  const { dragged } = board.plugin, event = Object.assign(board.env.event("drop", { bubbles: true }), { clientY, dataTransfer: { getData: () => dragged } });
   box.dispatchEvent(event);
 };
 
@@ -65,5 +65,52 @@ describe("Dates in Board", () => {
     t.after(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
     t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 9, 25, 0, 30) });
     assert.deepEqual([day(0), day(1), day(-1)], ["2026-10-25", "2026-10-26", "2026-10-24"]);
+  });
+});
+
+describe("Putting a task into place by hand", () => {
+  it("works between tasks that have the same rank, as tasks from an agent do, and writes no more tasks than needed", async () => {
+    const { workspace, openView } = await start(), view = await openView(), tasks = [];
+    for (const title of ["A", "B", "C", "D", "E"]) tasks.push(await workspace.createTask({ title, createdAt: `2026-12-0${6 - tasks.length}T00:00:00.000Z` }));
+    view.setOpt("sort", "rank", "tasks");
+    await board.draw();
+    const before = new Map(workspace.list().map(task => [task.id, task.heads[0]]));
+    await view.reorder(tasks[4].id, { key: "todo", before: tasks[1].id, heads: tasks[4].heads });
+    assert.deepEqual(order(workspace), ["A", "E", "B", "C", "D"]);
+    assert.equal(workspace.list().filter(task => task.heads[0] !== before.get(task.id)).length, 2);
+    await view.reorder(tasks[0].id, { key: "todo", heads: workspace.get(tasks[0].id).heads });
+    assert.deepEqual(order(workspace), ["E", "B", "C", "D", "A"]);
+  });
+
+  it("stops at a neighbour that changed meanwhile and says that only part of the order was saved", async () => {
+    const { workspace, openView } = await start(), view = await openView(), tasks = [];
+    for (const title of ["A", "B", "C"]) tasks.push(await workspace.createTask({ title, createdAt: `2026-12-0${6 - tasks.length}T00:00:00.000Z` }));
+    view.setOpt("sort", "rank", "tasks");
+    await board.draw();
+    const update = workspace.updateTask.bind(workspace);
+    let first = true;
+    workspace.updateTask = async (id, ...rest) => { const done = await update(id, ...rest); if (first) { first = false; await update(tasks[0].id, { rank: 9000 }); } return done; };
+    await assert.rejects(view.reorder(tasks[2].id, { key: "todo", before: tasks[1].id, heads: tasks[2].heads }), /Only part of the order was saved/);
+    assert.equal(workspace.get(tasks[0].id).values.rank, 9000);
+  });
+
+  it("a drop below the last row that is drawn goes there, not to the end of a long group", async () => {
+    const { workspace, openView } = await start(), view = await openView(), ids = [];
+    for (let index = 0; index < 40; index++) ids.push((await workspace.createTask({ title: `Task ${index}`, rank: (index + 1) * 1024 })).id);
+    const moved = await workspace.createTask({ title: "Moved", status: "in-progress", rank: 5 });
+    view.setOpt("sort", "rank", "tasks");
+    await board.draw();
+    for (const layout of ["list", "board"]) {
+      view.setLayout(layout);
+      await workspace.updateTask(moved.id, { status: "in-progress", rank: 5 });
+      await board.draw();
+      const box = layout === "list" ? view.taskList.groups.get("todo").el : view.laneList.lanes.get("todo").el;
+      assert.equal(box.querySelectorAll(".ob-row,.ob-card").length, 30);
+      Object.assign(board.plugin, { dragged: moved.id, dragHeads: workspace.get(moved.id).heads });
+      drop(box, 1e9);
+      await settle(20);
+      const names = order(workspace);
+      assert.equal(names.indexOf("Moved"), 30, layout);
+    }
   });
 });

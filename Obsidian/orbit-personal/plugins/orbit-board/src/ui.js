@@ -195,9 +195,23 @@ function compareTasks(by, upd, dir) {
 
 const between = (a, b) => {
   const lo = a ? rank(a) : null, hi = b ? rank(b) : null, v = lo === null ? (hi === null ? 1024 : hi - 1024) : hi === null ? lo + 1024 : (lo + hi) / 2;
-  if (!Number.isFinite(v) || (lo !== null && v <= lo) || (hi !== null && v >= hi)) throw new Error("Ranks full.");
+  if (!Number.isFinite(v) || (lo !== null && v <= lo) || (hi !== null && v >= hi)) throw new Error("The target position changed or is filtered out. Retry the move.");
   return v;
   };
+function rankPlan(order, at) {
+  const spread = (from, to) => {
+    const lo = from ? rank(order[from - 1]) : null, hi = to + 1 < order.length ? rank(order[to + 1]) : null, count = to - from + 1;
+    const step = lo === null || hi === null ? 1024 : (hi - lo) / (count + 1), start = lo ?? (hi === null ? 0 : hi - step * (count + 1));
+    const plan = order.slice(from, to + 1).map((task, i) => ({ task, rank: start + step * (i + 1) }));
+    const line = [lo ?? -Infinity, ...plan.map(p => p.rank), hi ?? Infinity];
+    return line.every((v, i) => !i || v > line[i - 1]) ? plan : null;
+  };
+  for (let n = 0; n < order.length; n++) {
+    const plan = (at >= n && spread(at - n, at)) || (at + n < order.length && spread(at, at + n));
+    if (plan) return plan;
+  }
+  return spread(0, order.length - 1);
+}
 const nextRank = ts => between({ values: { rank: Math.max(0, ...ts.map(rank)) } }, null);
 const firstRank = ts => between(null, { values: { rank: Math.min(0, ...ts.map(rank)) } });
 const assertUnchanged = (base, cur, fs) => {
@@ -296,6 +310,6 @@ const tCell = (r, at) => {
 
 module.exports = {
   VIEW_TYPE, DRAG_TYPE, CLOSED, STARTING, NO_API, NO_TASK, canShow, DEF_TASK, isTodo, holdsRel, hasSourceNote, getRouter, el, inp, sel, btn, tCase, same, fr, qText, srcMd,
-    renderMarkdown, hierarchy, matches, rank, compareTasks, collator, between, nextRank, firstRank, assertUnchanged, errorText, day, isOverdue, dueLabel,
+    renderMarkdown, hierarchy, matches, rank, compareTasks, collator, between, rankPlan, nextRank, firstRank, assertUnchanged, errorText, day, isOverdue, dueLabel,
     relIdx, subProg, blockersOf, relTasks, descOf, docLinks, noteName, fieldName, openSrc, chip, openMenu, selIn, relationRefusal, pickerReasons, modRel,
     plainTitle, reconcile, mkList, mkRow, ico, tCell };
