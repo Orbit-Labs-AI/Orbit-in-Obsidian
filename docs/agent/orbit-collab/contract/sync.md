@@ -159,7 +159,7 @@ Source: `engine.js`, `engine-commit.js`, `move-steps.js`, `renames.js`, `engine-
 | `frontmatter` | Our property, or our field of a task | It stays | Theirs takes its place | |
 | `json` | Our value | It stays | Theirs takes its place | |
 | `binary` | Our file and the copy | The copy goes | The copy takes the file's place | Both stay |
-| `deleted` | The file, though one side deleted it | It stays | It goes | |
+| `deleted` | The file, though one side deleted it | It stays, and [what went with it](lifecycle.md#when-a-page-comes-back) comes back | It goes | |
 | `moved` | A folder with the name of our file, and our file as a copy | Both stay | | |
 | `special` | Both names of a file, or our link or submodule | It stays | | |
 

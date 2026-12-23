@@ -370,6 +370,8 @@ class ConflictStore {
     if (refused) throw new Error(refusalText(refused));
     if (choice === "keep") {
       if (rec.kind !== "moved") await this.dropCopy(rec, await this.checkCopy(rec));
+      const kept = rec.kind === "deleted" && this.placeOf(rec);
+      if (kept) await this.identity?.references?.keepPage?.({ path: kept, was: rec.path });
       return this.remove(rec);
     }
     const file = this.fileOf(rec), successor = file ? null : this.app.vault.getAbstractFileByPath(rec.path), saved = this.appliedChoice(rec);

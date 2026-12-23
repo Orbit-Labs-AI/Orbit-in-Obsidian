@@ -38,6 +38,14 @@ for (const [who, rename] of Object.entries(RENAMES)) test(`a conflict goes along
   assert.deepEqual(c.trashed.filter(path => !path.includes("(conflict ")), [newName("notes/deleted.md")]);
 });
 
+test("Identity hears the present name of a page that stays and the one that it had when the conflict arose", async t => {
+  const c = await withMoves(t), file = "notes/deleted.md", heard = [];
+  c.app.plugins.plugins["orbit-identity"].api.references = { keepPage: async page => { heard.push(page); } };
+  await RENAMES["the member, a moment ago"](c, file, newName(file));
+  await c.choose(file, "keep");
+  assert.deepEqual([heard, c.text(newName(file)), c.closed(file)], [[{ path: newName(file), was: file }], VERSIONS[file].ours, true]);
+});
+
 test("a page that has the old name by now is neither changed nor deleted, and its rights do not count", async t => {
   const c = await withMoves(t), other = "Somebody else's page\n";
   for (const file of FILES) {

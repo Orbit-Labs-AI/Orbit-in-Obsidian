@@ -114,6 +114,21 @@ test("a file that is still there after its deletion was asked for leaves the con
   assert.equal(c.closed(DELETED), false);
 });
 
+test("Identity hears which page stays before the card of a deleted file closes, and hears of no other choice", async t => {
+  const heard = [], can = () => ({ ok: true });
+  let c;
+  for (const references of [{ keepPage: async page => { heard.push([page, c.closed(DELETED)]); } }, {}]) {
+    c = await createConflicts(t, { identity: { version: 1, access: { can }, references } });
+    for (const file of [PASSAGE, PROPERTY, SETTING, PICTURE]) await c.choose(file, "keep");
+    assert.deepEqual(heard.splice(0), []);
+    await c.choose(DELETED, "keep");
+    assert.deepEqual([heard.splice(0), c.closed(DELETED), c.text(DELETED)], [references.keepPage ? [[{ path: DELETED, was: DELETED }, false]] : [], true, VERSIONS[DELETED].ours]);
+    const other = await createConflicts(t, { identity: { version: 1, access: { can }, references } });
+    await other.choose(DELETED, "theirs");
+    assert.deepEqual([heard, other.closed(DELETED)], [[], true]);
+  }
+});
+
 test("a setting takes the other value only while it holds the one that the conflict kept", async t => {
   const chosen = await createConflicts(t);
   chosen.put(SETTING, chosen.text(SETTING).replace("anna", "carol"));

@@ -174,6 +174,7 @@ module.exports = Object.assign({}, require("./common"), require("../shared/notif
   "Try again ({count})": "重试（{count}）",
   "Restore with what went with it…": "恢复（连同一起处理的内容）…",
   "Restore this archived document with what went with it": "恢复此已归档文档（连同一起处理的内容）",
+  "{name} stays, but Orbit could not bring back what went with it: {error} Choose Restore with what went with it… in its menu to try again.": "「{name}」保留了下来，但当初一起处理的内容没能恢复：{error} 可以在它的菜单中选择「恢复（连同一起处理的内容）…」再试。",
   "Restored {name} with what went with it.": "已恢复「{name}」及与它一起处理的内容。",
   "Restored {name}, but Orbit could not bring everything back: {errors}": "已恢复「{name}」，但部分相关内容未能恢复：{errors}",
   "{path} is taken. Your attachment is still at {archive}.": "「{path}」已被占用，原附件仍在「{archive}」。",

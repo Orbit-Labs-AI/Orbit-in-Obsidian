@@ -222,6 +222,7 @@ class PathMoves {
   trail(p, record) { return this.ready ? this.pages.placesSince(p, record) : [p]; }
   isCommitted(p) { return this.ready && this.pages.isCommitted(p); }
   livesOn(p, record) { return this.ready && this.pages.livesOn(p, record); }
+  wasLastPage(from, record, now) { return this.ready && this.pages.wasLastPage(from, record, now); }
   isLater(step, record) { return this.ready ? this.pages.isLater(step, record) : null; }
   dispose() {
     if (!this.dead && this.uns > 0) this.saveIndex();

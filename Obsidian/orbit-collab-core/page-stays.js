@@ -227,6 +227,11 @@ class PageStays {
     const [taken] = [...stays].filter(stay => nfc(stay.path) === nfc(removed.path)).sort(byArrival);
     return [...stays].some(stay => isHere(stay) && stay !== taken);
   }
+  wasLastPage(from, record, { path, was }) {
+    const page = this.pageSince(from, record), isOver = next => next !== page && next.seen && !isHere(next) && page.left.some(exit => knows(next.came, exit.by));
+    if (!page || isHere(page) || this.at(from).some(isOver)) return false;
+    return nfc(from) === nfc(was) || this.endsOf(page, new Set()).some(({ stay, exit }) => !exit && nfc(stay.path) === nfc(path));
+  }
   departures(path) { return [...new Set(this.at(path).flatMap(stay => stay.left))].sort(byStep); }
   latest(path) { return [...this.at(path)].sort((a, b) => isHere(a) - isHere(b) || byArrival(a, b)).at(-1) || null; }
   way(path) { return this.wayTo(this.latest(path)).map(({ before, stay, by, pasted }) => ({ from: before.path, to: stay.path, by, pasted })); }
