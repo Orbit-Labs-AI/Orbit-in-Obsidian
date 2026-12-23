@@ -130,16 +130,18 @@ class HeldConflicts {
     this.desk.changed();
   }
 
-  async follow(from, to) {
-    const index = await this.load(), ids = index.get(from) || [];
+  async follow(from, to, only = null) {
+    const index = await this.load(), ids = only || index.get(from) || [];
     for (const id of ids) {
       const item = await this.read(id, "json");
       if (item) await this.write(id, "json", { ...item, path: to, ...(item.copyPath ? { copyPath: copyPath(to, item.theirsLogin, new Date(item.at)) } : {}) });
     }
-    if (!ids.length) return;
+    if (!ids.length) return ids;
+    const left = (index.get(from) || []).filter(id => !ids.includes(id));
     index.set(to, [...(index.get(to) || []), ...ids]);
-    index.delete(from);
+    if (left.length) index.set(from, left); else index.delete(from);
     this.desk.changed();
+    return ids;
   }
 
   async release(going, changed) {

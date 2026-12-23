@@ -180,10 +180,9 @@ class PullPart {
       const { path: from, base } = f, path = places.get(from), now = team.get(path), known = pending.get(path);
       if (!now || (known && known.base !== base)) continue;
       if (!known) { pending.set(path, { base, at: this.clock.now() }); await this.writePending(); }
-      const carried = await this.inFileQueue(() => this.vaultFiles.carry(from, path, now.sha)).catch(() => null);
-      if (!carried) { if (!known) await this.dropPending([path]); continue; }
+      const records = await this.heldConflicts.follow(from, path), carried = await this.inFileQueue(() => this.vaultFiles.carry(from, path, now.sha)).catch(() => null);
+      if (!carried) { await this.heldConflicts.follow(path, from, records); if (!known) await this.dropPending([path]); continue; }
       this.heldOrphans.delete(from);
-      await this.heldConflicts.follow(from, path);
       own.delete(f);
       own.add({ ...f, path, now });
       if (!carried.gone) waits.push({ ...f, seen: [...(f.seen || []), carried.oid] });
