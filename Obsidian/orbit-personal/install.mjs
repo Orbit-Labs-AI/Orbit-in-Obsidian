@@ -12,7 +12,7 @@ const OLD_ID = 'orbit-identity';
 const CARRIED = ['language', 'remindersEnabled', 'textWidthSlider', 'textWidthDefault', 'textWidthSliderLength'];
 const OTHER_SUITE = ['orbit-sync', 'orbit-decisions', 'orbit-comments'];
 const STORE = 'Orbit', MARKER = { schema: 1, store: 'orbit-personal', layout: 1 };
-const WORK = '.orbit-personal-install-', JOURNAL = 'journal.json';
+const WORK = '.orbit-personal-install-', JOURNAL = 'journal.json', LONGEST_RUN_MS = 10 * 60_000;
 const usage = 'Usage: node install.mjs <vault> [--from <build folder>] [--config <name>] [--projects <folder>] [--exclude <folder>]... [--with-network] [--enable]';
 const fail = message => { console.error(`Orbit in Obsidian Personal: ${message}`); process.exit(1); };
 
@@ -30,7 +30,7 @@ for (let index = 0; index < args.length; index++) {
   else vaultArg = name;
 }
 if (!vaultArg) fail(usage);
-const IDS = options.withNetwork ? [...CORE_IDS, ...NETWORK_IDS] : CORE_IDS;
+const CHOSEN_IDS = options.withNetwork ? [...CORE_IDS, ...NETWORK_IDS] : CORE_IDS;
 
 const kind = async file => { try { const stat = await lstat(file); return stat.isSymbolicLink() ? 'link' : stat.isDirectory() ? 'folder' : stat.isFile() ? 'file' : 'other'; } catch (error) { if (error.code === 'ENOENT') return null; throw error; } };
 const holdsProgram = async folder => { for (const name of FILES) if (await kind(path.join(folder, name)) !== null) return true; return false; };
@@ -49,6 +49,9 @@ if (await kind(vaultArg) !== 'folder') fail('The vault must be an existing folde
 const vault = await realpath(vaultArg), config = path.join(vault, configName), pluginsFolder = path.join(config, 'plugins');
 if (await kind(config) !== 'folder') fail(`The vault has no ${configName} folder (open it in Obsidian once), or it is a link. Nothing was installed.`);
 const from = path.resolve(options.from ?? path.join(tool, 'dist'));
+const isInstalled = async id => await kind(path.join(pluginsFolder, id)) === 'folder' && holdsProgram(path.join(pluginsFolder, id));
+const IDS = [...CHOSEN_IDS];
+if (await kind(pluginsFolder) === 'folder') for (const id of NETWORK_IDS) if (!IDS.includes(id) && await isInstalled(id)) IDS.push(id);
 for (const id of IDS) for (const file of FILES) {
   if (await kind(path.join(from, id, file)) !== 'file') fail(`Missing build file ${id}/${file} in ${from}. Run "node build.mjs" first, or point --from at an unpacked release. Nothing was installed.`);
 }
@@ -102,7 +105,8 @@ async function takeBackEarlierRuns() {
     try { journal = JSON.parse(await readFile(path.join(work, JOURNAL), 'utf8')); }
     catch (error) { if (!isMissing(error)) fail(`An earlier installation was cut off, and its record ${path.join(work, JOURNAL)} cannot be read (${error.message}). Nothing was installed.`); }
     if (journal) {
-      if (isRunning(journal.pid)) fail(`Another installation into this vault is still running (process ${journal.pid}). Nothing was installed.`);
+      const { mtimeMs } = await lstat(path.join(work, JOURNAL));
+      if (isRunning(journal.pid) && Math.abs(Date.now() - mtimeMs) < LONGEST_RUN_MS) fail(`Another installation into this vault is still running (process ${journal.pid}). Nothing was installed.`);
       const failures = await undo(work, journal);
       if (failures.length) fail(`An earlier installation was cut off. ${notPutBack(work, failures)}`);
       found = true;
@@ -249,7 +253,7 @@ if (projects !== null) {
 const manual = 'Turn the installed plugins on in Settings → Community plugins, Orbit in Obsidian Personal first; reload them there after an update.';
 if (enabled !== null) {
   const kept = enabled.filter(id => id !== OLD_ID || !update), replaced = update && enabled.includes(OLD_ID) && !enabled.includes('orbit-personal');
-  const next = options.enable ? [...kept.filter(id => !IDS.includes(id)), ...IDS] : replaced ? enabled.map(id => id === OLD_ID ? 'orbit-personal' : id) : kept;
+  const next = options.enable ? [...kept.filter(id => !CHOSEN_IDS.includes(id)), ...CHOSEN_IDS] : replaced ? enabled.map(id => id === OLD_ID ? 'orbit-personal' : id) : kept;
   if (JSON.stringify(next) !== JSON.stringify(enabled)) await change(enabledFile, next);
   const added = IDS.filter(id => !enabled.includes(id) && next.includes(id));
   report.push(added.length ? `Added ${added.join(', ')} to community-plugins.json. Restart Obsidian to load the plugins.`
