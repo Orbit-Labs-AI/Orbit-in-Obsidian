@@ -118,9 +118,11 @@ class OrbitProjectsPlugin extends Plugin {
     try { return await work(token); }
     catch (error) {
       if (error?.status !== 401 || !token) throw error;
-      this.auth = { ...this.auth, token: "", source: "none" };
-      await this.connect();
-      if (!this.auth.token || this.auth.token === token) throw error;
+      const drop = () => { if (this.auth.token === token) this.auth = { ...this.auth, token: "", source: "none" }; };
+      drop();
+      if (!this.auth.token) await this.connect();
+      drop();
+      if (!this.auth.token) throw error;
       return work(this.auth.token);
     }
   }
@@ -170,18 +172,25 @@ class OrbitProjectsPlugin extends Plugin {
   async followMove(from, to) {
     if (this.unloaded) return;
     deviceNotes(this.app).noteMoved(from, to);
-    const moved = this.publications.map(record => ({ ...record, path: renamedPath(record.path, to, from) })).filter(record => record.path);
-    for (const record of moved) await savePublication(this.app.vault, record);
-    if (moved.length) {
-      this.storeRead = null;
-      this.publications = this.publications.map(record => moved.find(({ id }) => id === record.id) || record);
-    }
-    const isBound = this.boundProjects.some(p => movedPath(p.folder, from, to));
-    if (isBound) await this.saveProjects(projects => projects.map(p => {
+    const steps = await Promise.allSettled([this.moveBindings(from, to), this.movePublications(from, to)]);
+    if (steps.some(step => step.value)) this.emitChanged("bindings");
+    for (const { reason } of steps) if (reason) throw reason;
+  }
+  async moveBindings(from, to) {
+    if (!this.boundProjects.some(p => movedPath(p.folder, from, to))) return false;
+    await this.saveProjects(projects => projects.map(p => {
       const folder = movedPath(p.folder, from, to);
       return folder ? { ...p, id: `${p.repo}:${folder}`, folder } : p;
     }));
-    if (isBound || moved.length) this.emitChanged("bindings");
+    return true;
+  }
+  async movePublications(from, to) {
+    const moved = this.publications.map(record => ({ ...record, path: renamedPath(record.path, to, from) })).filter(record => record.path);
+    for (const record of moved) await savePublication(this.app.vault, record);
+    if (!moved.length) return false;
+    this.storeRead = null;
+    this.publications = this.publications.map(record => moved.find(({ id }) => id === record.id) || record);
+    return true;
   }
   onunload() { this.unloaded = true; clearTimeout(this.storeTimer); this.withdrawNotifyProviders(); this.github?.dispose(); releaseKitStyles(this); }
   projects() { return (this.boundProjects || []).map(p => ({ ...p })); }

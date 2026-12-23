@@ -41,6 +41,16 @@ describe("what GitHub answers", () => {
     client.dispose();
   });
 
+  it("reads a renamed repository at its new address, and sends the login nowhere else", async () => {
+    let location = "https://api.github.com/repositories/42/issues/1";
+    const { client, github } = clientFor(request => (request.path === `${ROOT}/issues/1` ? { status: 301, headers: { location }, json: { message: "Moved Permanently" } } : { json: issue(1) }));
+    assert.equal((await client.request(`https://api.github.com${ROOT}/issues/1`, { token: "synthetic-login" })).data.number, 1);
+    location = "https://elsewhere.example/issues/1";
+    await assert.rejects(() => client.request(`https://api.github.com${ROOT}/issues/1`, { token: "synthetic-login" }), { status: 301 });
+    assert.deepEqual([...new Set(github.requests.map(r => new URL(r.url).host))], ["api.github.com"]);
+    client.dispose();
+  });
+
   it("takes a page of another server for no list and for no published note", async () => {
     const { client } = clientFor(() => ({ status: 200, text: "<html>Sign in to this network</html>" }));
     await assert.rejects(() => client.fetchRepoItems(REPO), { code: "incomplete" });
@@ -146,6 +156,21 @@ describe("the lists of a connected repository", () => {
     await plugin.refreshRepo(REPO);
     assert.equal(plugin.itemsOf(REPO).pulls.length, 1);
     assert.equal(github.requests.at(-1).token, "new-login");
+    plugin.onunload();
+  });
+
+  it("keeps a new login when an answer to the old one comes late", async () => {
+    const logins = ["old-login", "new-login", "third-login"], late = [];
+    const { plugin } = await bound(request => (request.token === "old-login" ? new Promise(resolve => late.push(() => resolve({ status: 401, json: {} }))) : { json: issue(2) }), {
+      signIn: async () => ({ token: logins.shift(), source: "gh", host: "github.com" }),
+    });
+    const first = plugin.fetchCard(`https://github.com/${REPO}/issues/2`), second = plugin.fetchCard(`https://github.com/${REPO}/issues/2`);
+    await settle();
+    late[0]();
+    await first;
+    late[1]();
+    assert.equal((await second).number, 2);
+    assert.equal(plugin.auth.token, "new-login");
     plugin.onunload();
   });
 

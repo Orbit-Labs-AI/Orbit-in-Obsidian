@@ -5,7 +5,7 @@ const { t } = require("../../../../orbit-core/runtime/i18n");
 const { checksSummary } = require("../../../../orbit-core/projects/entities");
 const { incomplete, readPages } = require("../../../../orbit-core/projects/pages");
 const { readChecks } = require("../../../../orbit-core/projects/repo-states");
-const MAX_RESPONSE_BYTES = 4 * 1024 * 1024, LIST_SIZE = 30, PAGE_SIZE = 100, MAX_PAGES = 10, ETAGS_KEPT = 200;
+const MAX_RESPONSE_BYTES = 4 * 1024 * 1024, LIST_SIZE = 30, PAGE_SIZE = 100, MAX_PAGES = 10, ETAGS_KEPT = 200, MAX_HOPS = 3;
 const API = "https://api.github.com";
 const GH_URL = /^https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)(?:\/(pull|issues)\/(\d+))?(?:[/?#]\S*)?$/i;
 const GQL_ITEMS = `query($o:String!,$n:String!){repository(owner:$o,name:$n){pullRequests(first:30,orderBy:{field:UPDATED_AT,direction:DESC}){totalCount nodes{number title state isDraft url updatedAt body additions deletions changedFiles reviewDecision author{login} labels(first:8){nodes{name}} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}} issues(first:30,orderBy:{field:UPDATED_AT,direction:DESC}){totalCount nodes{number title state url updatedAt body author{login} labels(first:8){nodes{name}} comments{totalCount}}}}}`;
@@ -56,7 +56,7 @@ class GitHubClient {
     this.etags = new Map();
     }
   dispose() { this.agent.destroy(); this.etags.clear(); }
-  async request(url, { method = "GET", token = "", body = null, cacheKey = "" } = {}) {
+  async request(url, { method = "GET", token = "", body = null, cacheKey = "", hops = 0 } = {}) {
     const key = method === "GET" ? (cacheKey || url) : "", cached = key ? this.etags.get(key) : null;
     const headers = { "User-Agent": "Orbit-Projects/0.0.10", Accept: "application/vnd.github+json", "Accept-Encoding": "br, gzip, deflate" };
     if (token) headers.Authorization = `Bearer ${token}`;
@@ -70,6 +70,10 @@ class GitHubClient {
       if (method !== "GET" || !error.lostKept) throw error;
       for (const idle of Object.values(this.agent.freeSockets).flat()) idle.destroy();
       res = await send();
+    }
+    const { location = "" } = res.headers;
+    if (method === "GET" && res.status !== 304 && res.status >= 300 && res.status < 400 && location.startsWith(`${API}/`) && hops < MAX_HOPS) {
+      return this.request(location, { token, cacheKey: key, hops: hops + 1 });
     }
     if (res.status === 304 && cached) return { status: 304, notModified: true, data: cached.data, links: cached.links, etag: cached.etag };
     let data = null;

@@ -176,6 +176,19 @@ describe("a published note that moves or goes away", () => {
     assert.deepEqual(sent(), ["POST ", "PATCH /11", "POST "]);
   });
 
+  it("keeps its folder connected when only its record cannot be saved, and says so", async () => {
+    await publish("Site/plan.md");
+    const { write } = app.vault.adapter;
+    app.vault.adapter.write = async (path, text) => {
+      if (path.startsWith(FOLDER)) throw Object.assign(new Error("EBUSY: resource busy"), { code: "EBUSY" });
+      return write(path, text);
+    };
+    app.move("Site", "Web");
+    await settle();
+    assert.equal(plugin.projectOf("Web/plan.md")?.repo, REPO);
+    assert.match(notices.at(-1), /EBUSY/);
+  });
+
   it("asks before a new note of the same name replaces the issue of a deleted one", async () => {
     await publish("Site/plan.md");
     app.drop("Site/plan.md");
