@@ -146,15 +146,16 @@ function editProperties(raw, page, changes, eol) {
 
 function createdProperties(input, actor, authorship) {
   const fm = { ...input }, owner = documentOwner(fm), named = has(fm, "Author") || has(fm, "orbit_author");
+  const authors = has(fm, "Author") || fm.orbit_author ? canonicalAuthors(fm) : [];
   delete fm.orbit_author;
   delete fm.orbit_owner;
   if (has(fm, "origin") || has(fm, "orbit_reviewers")) {
-    fm.Author = named ? canonicalAuthors(fm) : [];
+    fm.Author = authors;
     if (owner && !has(fm, "Owner")) fm.Owner = owner;
     if (!fm.origin) fm.origin = "agent";
     return fm;
   }
-  fm.Author = named ? canonicalAuthors(fm) : [authorship === "operator" ? actor : AGENT_ID];
+  fm.Author = named ? authors : [authorship === "operator" ? actor : AGENT_ID];
   if (!has(fm, "Owner")) fm.Owner = owner || actor;
   for (const [k, v] of Object.entries(pageProperties(fm.Owner))) if (!has(fm, k)) fm[k] = v;
   return fm;

@@ -93,3 +93,11 @@ test("a page an agent creates names the agent as author and the member as owner 
   assert.deepEqual(createdProperties({ Types: ["Plan"] }, "alice", "operator"), { Types: ["Plan"], Author: ["alice"], Owner: "alice", Agent: [], Reviewer: ["alice"] });
   assert.deepEqual(createdProperties({ Author: ["bob"], orbit_owner: "carol", origin: "agent" }, "alice", "agent"), { Author: ["bob"], origin: "agent", Owner: "carol" });
 });
+
+test("a page created with the old orbit_author alone has that member as author and owner, and a name that is no login is refused, not dropped", () => {
+  assert.deepEqual(createdProperties({ orbit_author: "@Bob" }, "alice", "agent"), { Author: ["bob"], Owner: "bob", Agent: [], Reviewer: ["bob"], Types: [] });
+  assert.deepEqual(createdProperties({ orbit_author: "bob", origin: "agent" }, "alice", "agent"), { origin: "agent", Author: ["bob"], Owner: "bob" });
+  assert.deepEqual(createdProperties({ orbit_author: "bob", Author: [] }, "alice", "agent").Author, [], "an explicit empty list stands");
+  assert.deepEqual(createdProperties({ orbit_author: null }, "alice", "agent"), { Author: [], Owner: "alice", Agent: [], Reviewer: ["alice"], Types: [] }, "an empty field names nobody");
+  assert.throws(() => createdProperties({ orbit_author: "Bob Smith" }, "alice", "agent"), /GitHub logins/);
+});
