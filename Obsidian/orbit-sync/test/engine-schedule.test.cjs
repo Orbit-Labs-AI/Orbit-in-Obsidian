@@ -198,6 +198,24 @@ test("last words whose commit meets the quick check of a note two people work in
   assert.deepEqual(cycles.slice(3), [["hot", 10500], ["hot", 14000], ["hot", 17500]], "nothing waits any more: the quick checks go on at their pace");
 });
 
+test("a record of the store written during a quick check leaves 0.4 s after it, not with the next check", async () => {
+  const { clock, engine, started } = scheduled({ hooks: { hot: () => true } }), cycles = [];
+  engine.cycle = async reason => {
+    cycles.push([reason, clock.now() - started]);
+    if (reason !== "hot") { engine.dirty = false; engine.windowOpen = engine.windowRecordsOnly = false; }
+    await new Promise(done => clock.setTimeout(done, 1000));
+    engine.state.state = "synced";
+    return engine.settings.fetchMs;
+  };
+  engine.dirty = false;
+  void engine.sync("hot");
+  await settle();
+  await clock.advance(200);
+  engine.touch(EVENT);
+  await clock.advance(6200);
+  assert.deepEqual(cycles, [["hot", 0], ["change", 1400], ["hot", 5400]]);
+});
+
 test("a file that cannot go out yet is tried once with the next check; then the quick checks stay quick", async () => {
   for (const probe of [false, true]) {
     const { clock, engine } = scheduled({ hooks: { hot: () => true } }), cycles = [];

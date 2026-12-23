@@ -38,6 +38,14 @@ describe("a task that one side moved to another note while the other side change
     assert.match(task.text, /文档：\[计划\]\(<\.\.\/团队\/成员与分工\/Bob B \(@bob\)\/计划\.md>\)/);
   });
 
+  it("takes the change with it also when an earlier build wrote the task without its creator or its time", async () => {
+    for (const missing of [["createdBy"], ["createdAt"], ["createdBy", "createdAt"]]) {
+      const made = { createdBy: "bob", ...Object.fromEntries(missing.map(field => [field, undefined])) }, start = note(OLD, [2], [1, made]);
+      const { old, moved } = await rejoin({ base: start, ours: without(start, 1), theirs: change(start, 1, { due: "2026-12-31" }), moved: note(NEW, [1, made]) });
+      assert.deepEqual([[...own(old).keys()], own(moved).get(id(1)).data.due], [[id(2)], "2026-12-31"], `without ${missing.join(" and ")}`);
+    }
+  });
+
   it("asks at the new place when both changed the same part, and names both notes for the authors", async () => {
     const { asked, moved } = await rejoin({ base, ours: without(base, 1), theirs: change(base, 1, { due: "2026-12-31" }), moved: note(NEW, [1, { due: "2026-12-30" }]) });
     assert.deepEqual(asked, [[NEW, [["due", '"due":"2026-12-31"']], { oursPath: NEW, theirsPath: OLD }]]);
