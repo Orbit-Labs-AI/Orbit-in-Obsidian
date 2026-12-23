@@ -9,6 +9,7 @@ const { execFileSync, execFile } = require("node:child_process");
 const SRC = path.resolve(__dirname, "../..");
 const { assertLinearCost } = require("../../orbit-core/test/helpers/cpu-growth.mjs");
 const { createClock } = require("../../orbit-testkit/clock.mjs");
+const { QUIET_GIT_CONFIG } = require("../../orbit-testkit/quiet-git.cjs");
 const guard = require("../src/access-guard");
 const access = require("../../orbit-collab-core/access");
 const props = require("../../orbit-collab-core/properties");
@@ -247,7 +248,7 @@ test("guard and rules: the committed note's policy, and restricted folders", () 
 function scratch() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-sync-access-"));
   const env = { ...process.env, HOME: root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(root, "gitconfig"), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" };
-  fs.writeFileSync(env.GIT_CONFIG_GLOBAL, "");
+  fs.writeFileSync(env.GIT_CONFIG_GLOBAL, QUIET_GIT_CONFIG);
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: "pipe" });
   const remote = path.join(root, "remote.git");
   git(root, "init", "-q", "--bare", "-b", "collab", remote);

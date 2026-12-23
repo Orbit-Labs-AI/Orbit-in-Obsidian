@@ -529,6 +529,16 @@ describe("orbit-core runtime/diagnostics", () => {
     }
   });
 
+  it("this device's files of old months go in the way the host removes files, and nobody else's go", async () => {
+    const root = "log/diagnostics", [old, other, recent] = ["2026-01/alice--mac1", "2026-01/bob--pc", "2026-11/alice--mac1"].map(name => `${root}/${name}.jsonl`), removed = [];
+    const adapter = memoryAdapter(new Map([old, other, recent].map(path => [path, ""])));
+    adapter.list = async folder => (folder === root ? { files: [], folders: [`${root}/2026-01`, `${root}/2026-11`] } : { files: [...adapter.files.keys()].filter(path => path.startsWith(`${folder}/`)), folders: [] });
+    adapter.remove = async () => { throw new Error("removed without the host"); };
+    const write = fileWriter({ adapter, folder: () => root, login: "alice", device: "mac1", remove: async path => { removed.push(path); } });
+    await write("2026-12", "", [{ v: 1, ts: "2026-12-14T00:00:00Z", level: "warn", event: "w" }]);
+    assert.deepEqual(removed, [old]);
+  });
+
   it("the file writer uses the records it is given and checks the month file once per session", async () => {
     const adapter = memoryAdapter();
     const write = fileWriter({ adapter, folder: () => "log/diagnostics", login: "alice", device: "mac1" });

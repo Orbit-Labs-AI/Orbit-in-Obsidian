@@ -101,7 +101,7 @@ Create `Tools/obsidian/protection.json`:
 
 The team gets the plugin files that lie in your vault.
 
-1. Put the new files there. For Orbit, close Obsidian and run the installer with `--team-vault`, on Windows with `-TeamVault`. Any other plugin you update in Obsidian.
+1. Put the new files there. For Orbit, follow the order of [the day of the update](../../../releases.md#the-day-of-the-update): otherwise a computer of yours that still runs the old version can take the new one back for the whole team. Close Obsidian and run the installer with `--team-vault`, on Windows with `-TeamVault`. Any other plugin you update in Obsidian.
 2. If `Tools/obsidian/collaboration-plugins.json` or `Tools/obsidian/team-plugins.json` names the plugin, enter the new checksums. Until they fit, the new files wait on your device.
 3. The files and the list go out with the next sync. Each device loads the new build when its member pauses.
 
@@ -122,7 +122,7 @@ The checksums come from `shasum -a 256 .obsidian/plugins/orbit-board/main.js` an
 
 - To go back to an older build, put its files in place and change the list with them. Without the list, Orbit Sync brings the newer build back.
 - If a build does not start on a device, this device goes on with the one before. The others are not affected.
-- `Collaboration/state/devices/` holds a small file for each device with the build it runs.
+- **Members' Orbit builds** in the settings of Orbit Identity shows the build of each device.
 
 ## Sign your changes
 

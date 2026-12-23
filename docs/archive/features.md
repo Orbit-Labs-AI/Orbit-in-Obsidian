@@ -142,7 +142,7 @@ When two members edit the same file concurrently, Orbit Sync applies format-awar
 ### Private Folder Auto-Sorting & Sync Safety Guards
 
 - **Automatic `私有/` isolation**: Orbit Sync maintains managed `.gitignore` rules so `私有/` (and matching private folder names) plus plugin caches never enter Git history or reach teammates, and sorts marked private files out of shared paths.
-- **Mass-deletion guardrail**: Holds suspicious deletions, including a collaboration folder dragged out of place. Other work can still sync. **Restore the files** brings the missing originals back. When you restore a page, its discussions and votes return for everyone without a separate deletion prompt.
+- **Mass-deletion guardrail**: Holds suspicious deletions, including a collaboration folder dragged out of place or a single shared record that Orbit did not remove itself. Other work can still sync. **Restore the files** brings the missing originals back. When you restore a page, its discussions and votes return for everyone without a separate deletion prompt.
 - **Case and Unicode path collision halt**: On case-insensitive macOS/Windows filesystems, if a pull discovers two paths differing only in letter case or Unicode normalization, Orbit Sync halts the pull immediately and names the colliding paths until a maintainer removes one (`OC-33 A`), preventing silent overwrites.
 - **Local hold for unauthorized edits**: Under enforced edit rules, a member's local changes inside a restricted folder, or in a note that its owner restricted, are held safely under `.git/orbit-sync/` rather than discarded, letting the member discard or request permission without losing work.
 

@@ -178,6 +178,66 @@ The publishing agent writes the title and the notes itself, from the dated secti
 
 State only what the changelogs and the pull request support; do not invent features, numbers or checks.
 
+## The day of the update
+
+A team gets a build through its own vault: a maintainer commits the files there, and Orbit Sync brings them to every computer within minutes. This is so for a release and for a development build. On that day every other computer still runs the build from before, and that build judges the new files. What the new build repairs does not help there yet; the order of these steps does.
+
+Begin when the [release checks](#release-checks) pass and the scenario `upgrade` of the [testing guide](../Obsidian/orbit-collab-core/docs/testing.md) has run from the build that the team has now. Below, `<checkout>` is a checkout of the commit that you release, `<branch>` the branch that the vault syncs, and `<release>` your commit from step 2. Whenever Git refuses a pull or a push because both sides have new commits, run `git pull --no-rebase --no-edit` and go on.
+
+1. On all other computers of the maintainers, choose **Sync now**, wait until the status bar shows the time, and quit Obsidian. Leave it closed until step 4. Only maintainers' computers send plugin files. If an old build there takes the new files for wrong ones, it puts its own back, and after a restart it sends them to the whole team.
+2. Quit Obsidian on this computer too. In the folder of the vault, fetch the newest state and put the build in:
+
+   ```sh
+   git pull --ff-only
+   node "<checkout>/Obsidian/orbit-collab-core/install.mjs" . --replace
+   ```
+
+   Write the checksums of the new files into the [lists of builds](agent/orbit-collab/contract/team-files.md#builds), and add a [release record](agent/orbit-collab/contract/notifications.md#releases), so that every member's inbox names the version. This loop names the files whose checksum is in no list, so it must print nothing:
+
+   ```sh
+   for file in .obsidian/plugins/orbit-*/{main.js,manifest.json,styles.css}; do
+     grep -q "$(shasum -a 256 "$file" | cut -c1-64)" Tools/obsidian/*-plugins.json || echo "$file"
+   done
+   ```
+
+   Put all of it into one commit:
+
+   ```sh
+   git add '.obsidian/plugins/orbit-*' 'Tools/obsidian/*-plugins.json' Collaboration/records/releases
+   git commit -m "feat(orbit): install <version>"
+   git show --stat
+   ```
+
+   The commit holds the builds, the lists and the record, and nothing else. Above all, `sync.json` must not change in the same push: the old build may then refuse all new files until Obsidian restarts. If all is as it should be, run `git push`.
+3. Start Obsidian here and look at three things. Put right what is wrong before you go on, or [go back](#going-back).
+	- The sync status names no plugin under **Team settings**.
+	- **Members' Orbit builds** in the settings of Orbit Identity shows the new build for this computer.
+	- `git log --stat` shows what this computer has sent by itself since. `Collaboration/catalog.json` is normal. Look into any other change in `Tools/` or `.obsidian/`, because the whole team gets it.
+4. On each other computer of a maintainer, run `git pull --ff-only` in the vault while Obsidian is still closed. Then start Obsidian and look as in step 3. Do this also on a computer that you turn on only weeks later.
+5. Ask every member to restart Obsidian once, as soon as the inbox names the new version. The guide says [what they see](human/en-US/orbit-collab/updates.md). Without the restart, a plugin that stays in front keeps its old build, and so does Orbit Sync, which loads last.
+6. An hour later and on the next day, look whether the team still has your files:
+
+   ```sh
+   git fetch
+   git diff --stat <release> origin/<branch> -- '.obsidian/plugins/orbit-*' 'Tools/obsidian/*-plugins.json'
+   ```
+
+   This must print nothing. If it names files, a maintainer's computer was started before step 4 and has sent its old ones: quit Obsidian there. Here, quit it too, run `git pull --ff-only` and `git checkout <release> -- '.obsidian/plugins/orbit-*' 'Tools/obsidian/*-plugins.json'`, commit and push. Then do step 4 there. Devices that have the new build keep it all the while.
+
+   **Members' Orbit builds** shows which devices are behind. It names the build of Orbit Identity, which loads first. If a device stays behind, restart Obsidian there once more; if that does not help, do step 4 there.
+
+### Going back
+
+Repair a small fault and release the next build instead: going back is one more day like this for everybody. If it has to be:
+
+1. Ask everybody to close the files of the vault that are open in other programs, such as Word, and to choose **Sync now**. Wait until no sync status says **the team's version could not be saved here yet: another program has the file open, or this device cannot create it; Orbit Sync tries again by itself**. An old build may not know that such a file waits. It then sends the old file, and somebody's change is gone.
+2. Go through the 6 steps again. In step 2, install nothing: after the pull, run `git revert --no-edit <release>` and push. The old files and their checksums come back together, and the release record goes. For step 6, `<release>` is then this new commit.
+3. Where the status bar then says **Sync paused**, run **Resume sync**.
+
+What people have written stays. If Orbit Sync no longer works on a computer, the old build does not reach it by itself: do step 4 there. The tag and the GitHub Release stay too; say in the notes that the build was taken back.
+
 ## Older builds
 
 Both editions used to be developed in `Orbit-Labs-AI/Orbit-Tools`. The releases up to `orbit-collab-v0.0.9` and `orbit-personal-v0.0.8` and the pre-releases up to `orbit-collab-v0.1.0-dev.17` are on [its releases page](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases). Their tags and commits are in this repository too, with the same hashes. A pull request number in a commit message from that time belongs to that repository: open `https://github.com/Orbit-Labs-AI/Orbit-Tools/pull/<number>`.
+
+Up to 0.1.0-dev.22, Orbit Sync forgets at a restart which plugin files it has put back, refuses the builds that arrive in one push with a changed `sync.json`, and does not know which files of a pull still wait. The steps for [the day of the update](#the-day-of-the-update) avoid all three.

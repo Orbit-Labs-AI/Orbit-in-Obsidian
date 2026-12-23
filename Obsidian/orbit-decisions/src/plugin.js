@@ -280,7 +280,7 @@ class OrbitDecisionsPlugin extends Plugin {
       await api.mutate("ballot", `${id}--${actor}`, { decisionId: id, choices: list, otherText: "", withdrawn: false }, { expectedHeads: own ? own.heads : [], beforeWrite: live });
       this.refreshViews();
       return { decisionId: id, choices: list };
-    } catch (e) { throw new Error(errorMessage(e)); }
+    } catch (e) { throw require("../../orbit-core/runtime/error-text").worded(e, errorMessage); }
   }
 
   async thawDecision(api, id) {
@@ -466,7 +466,8 @@ class OrbitDecisionsPlugin extends Plugin {
     const keys = await api.purge("decision", id, { expectedHeads, beforeWrite: gate });
     const file = this.app.vault.getAbstractFileByPath(`${place("decisions")}/${id}.md`);
     if (file instanceof TFile) {
-      try { if (notes().generatedReference(await this.app.vault.read(file), id)) await this.app.fileManager.trashFile(file); }
+      const { removeRecord } = require("../../orbit-core/collab/store-removals");
+      try { if (notes().generatedReference(await this.app.vault.read(file), id)) await removeRecord(this.app, file.path, () => this.app.fileManager.trashFile(file)); }
       catch (e) { if (notice) this.notify(t("The decision was deleted, but its note could not be moved to the trash: {message}", { message: errorMessage(e) }), "warning"); }
     }
     if (notice) this.offerUndo(id);

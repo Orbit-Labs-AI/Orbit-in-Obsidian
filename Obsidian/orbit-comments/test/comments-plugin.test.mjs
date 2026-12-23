@@ -5,6 +5,7 @@ import path from "node:path";
 import { bundleCommonJs } from "../../orbit-core/build/bundler.mjs";
 import { createEditor } from "../../orbit-testkit/obsidian/editor.mjs";
 import { commentsHost, installIdentity } from "./helpers-host.mjs";
+import { serviceScene } from "./helpers-service.mjs";
 
 const passage = (path, from, to) => ({ anchor: { kind: "range", path, from, to } });
 const keepText = (plugin, place, text) => { const { draft } = plugin.composeDrafts.open(place); draft.text = text; plugin.composeDrafts.keep(draft); };
@@ -28,6 +29,62 @@ test("An unsent comment draft survives a reload of Orbit Comments and stays with
   await scene.clock.frame();
   assert.equal(third.composeDrafts.size, 0);
   third.unload();
+});
+
+const BUSY = "EBUSY: resource busy or locked, open 'C:\\Users\\alice\\a.md'";
+const busy = () => Object.assign(new Error(BUSY), { code: "EBUSY", errno: -4082, syscall: "open" });
+
+test("What another plugin asks of the comments is refused in the reader's language with its code, and a failure of the system without its text", async t => {
+  const { host, plugin, api } = await serviceScene(t, { "a.md": "# Plan\n\nText.\n" }), failed = asked => asked.then(() => null, error => error);
+  host.box.source("orbit-core/runtime/i18n.js").configureI18n({ language: "zh-CN" });
+  for (const [asked, code] of [[plugin.api.resolve("missing", true, { expectedHeads: [] }), "NOT_FOUND"], [plugin.api.openThread({ topicId: "missing" }), undefined], [plugin.api.open({}), undefined]]) {
+    const refused = await failed(asked);
+    assert.match(refused.memberMessage, /[\u4e00-\u9fff]/);
+    assert.deepEqual([refused.message, refused.code, refused.cause], [refused.memberMessage, code, undefined]);
+  }
+  const cause = busy();
+  api.comments.add = async () => { throw cause; };
+  const lost = await failed(plugin.api.add({ text: "Reply" }));
+  assert.deepEqual([lost.memberMessage, lost.code, lost.cause === cause], ["没有完成（EBUSY）。详细信息已记入 Orbit 诊断。", "EBUSY", true]);
+});
+
+test("A half-typed reply in the list of comments stays when the language changes", async t => {
+  const { host, plugin, workspace, app, clock } = await serviceScene(t, { "a.md": "# Plan\n\nText.\n" }), { SIDEBAR_VIEW } = host.core("sidebar.js");
+  const expectedSourceHash = [...workspace.documents.values()].find(document => document.source.path === "a.md").source.documentHash;
+  const anchor = await plugin.api.capture({ path: "a.md", expectedHash: expectedSourceHash, from: 0, to: 0 });
+  await plugin.api.add({ topicKind: "document", text: "First", anchor, expectedSourceHash });
+  const note = app.workspace.getLeaf("tab"), leaf = app.workspace.getRightLeaf(false);
+  await note.openFile(app.vault.getFileByPath("a.md"));
+  app.workspace.setActiveLeaf(note);
+  await leaf.setViewState({ type: SIDEBAR_VIEW });
+  await clock.advance(1000);
+  [...leaf.view.contentEl.querySelectorAll("button")].find(button => button.textContent.trim() === "Reply").click();
+  await clock.advance(1000);
+  const before = leaf.view, field = before.contentEl.querySelector("textarea");
+  field.value = "Half a sentence";
+  field.dispatchEvent(new field.ownerDocument.defaultView.Event("input", { bubbles: true }));
+  await clock.advance(300);
+  for (let turn = 0; turn < 2; turn++) app.workspace.trigger("orbit-language:changed");
+  await clock.advance(1500);
+  assert.ok(leaf.view !== before, "the list is drawn again");
+  assert.equal(leaf.view.contentEl.querySelector("textarea")?.value, "Half a sentence");
+});
+
+test("A command and the list of comments say in plain words that the system refused them, and the diagnostics get the cause", async t => {
+  const { host, plugin, api, app, clock } = await serviceScene(t, { "a.md": "# Plan\n\nText.\n" }), sink = host.box.source("orbit-core/runtime/diagnostics.js").sinkOf(app);
+  const plain = "This did not work (EBUSY). Orbit's diagnostics hold the details.", causes = () => sink.recent(500, { plugin: "orbit" }).filter(record => record.event === "comments.action-failed").map(record => [record.data.action, record.data.error.message]);
+  await plugin.run(async () => { throw busy(); });
+  assert.equal([...host.doc.querySelectorAll(".notice")].at(-1).textContent, "Document comments: " + plain);
+  assert.deepEqual(causes(), [["command", BUSY]]);
+  const { CommentsSidebarView } = host.core("sidebar.js"), view = new CommentsSidebarView(app.workspace.getLeaf(), plugin);
+  view.load();
+  host.cleanup.push(async () => { await view.onClose(); view.unload(); });
+  api.comments.pathThreads = async () => { throw busy(); };
+  await view.onOpen();
+  view.setPath("a.md");
+  await clock.settle();
+  assert.equal(view.status.textContent, plain);
+  assert.deepEqual(causes().at(-1), ["read-list", BUSY]);
 });
 
 test("The note views wait for Identity's journal before their first refresh", async t => {

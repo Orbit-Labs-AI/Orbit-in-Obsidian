@@ -145,16 +145,17 @@ async function openTeam({ program, step, clock }) {
     await notes.meetAll();
   }
   at.sync = () => exclusive(async () => {
-    const { failed } = await notes.meetAll(), staged = new Set();
+    const { failed } = await notes.meetAll(), staged = new Set(), skipped = new Set();
     held.beginStep();
     await held.sort();
     for (const one of at.notes) {
       const { path } = one.file, text = at.textOf(one);
-      if (text === null || text === one.head || failed.includes(path) || held.waits(path) || notes.isHalfWritten?.(path)) continue;
+      if (text === null || text === one.head) continue;
+      if (failed.includes(path) || held.waits(path) || notes.isHalfWritten?.(path)) { skipped.add(path); continue; }
       one.head = text;
       staged.add(path);
     }
-    await held.release(staged, new Set());
+    await held.release(staged, skipped);
     for (const one of at.notes) await pull(one);
   });
   at.open = async (one, mode) => { const view = new View(host, mode); views.push(view); await view.leaf.openFile(one.file); };

@@ -37,10 +37,11 @@ async function hereSince(adapter, path) {
   try { return statMtimeMs(await adapter.stat(path)); } catch { return NaN; }
 }
 
-async function removeNotice(adapter, item, logger) {
-  await adapter.remove(item.path);
+async function removeNotice(app, item, logger) {
+  const { removeRecord } = require("../../orbit-core/collab/store-removals");
+  await removeRecord(app, item.path);
   if (item.addressesPath) {
-    try { await adapter.remove(item.addressesPath); }
+    try { await removeRecord(app, item.addressesPath); }
     catch (e) { logger?.warn?.("notify.notice-addresses-remove-failed", { error: errCode(e) }); }
   }
 }
@@ -175,7 +176,7 @@ class Notices {
       for (const orphan of orphans) if (orphan.record.by === actor && now - await hereSince(adapter, orphan.path) > 2 * DAY) targets.push(orphan);
       for (const item of targets) {
         if (this.provider()?.getActor?.() !== actor) return;
-        try { await removeNotice(adapter, item, this.logger); removed++; }
+        try { await removeNotice(this.app, item, this.logger); removed++; }
         catch (e) { this.logger?.warn("notify.notice-prune-failed", { path: item.path, error: errCode(e) }); }
       }
     };
@@ -262,7 +263,7 @@ class Notices {
     if (!item) throw refuse("This notice is no longer on the message board.", "NOT_FOUND");
     if (item.record.by !== actor) throw refuse("Only the member who sent a notice can withdraw it.", "FORBIDDEN");
     if (!this.current(actor, api)) throw refuse("Identity changed. Refresh before acting on notifications.", "CONFLICT");
-    await removeNotice(this.app.vault.adapter, item, this.logger);
+    await removeNotice(this.app, item, this.logger);
     if (this.noticesMemo) {
       const list = this.noticesMemo.list.filter(e => e.record.id !== id);
       this.noticesMemo = { at: 0, list, index: new Map(list.map(e => [e.record.id, e])) };

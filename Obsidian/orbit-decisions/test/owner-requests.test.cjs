@@ -291,6 +291,41 @@ describe("the pages stored with an owner's edit", () => {
     }
   });
 
+  function indexOf(...turns) {
+    const placesAt = time => turns.findLast(([from]) => from <= time)[1];
+    return {
+      current: async () => true, ready: () => true,
+      resolve(path, { since = Infinity, at = null } = {}) { const named = placesAt(since)[path], places = placesAt(at ? at.since : Infinity); return Object.keys(places).find(place => places[place] === named) ?? null; },
+    };
+  }
+
+  it("an agent that replaces a page by the next page of its old name in one request gets the next page, and keeps the other links", async t => {
+    const team = voteTeam(t, { format: 2 }), alice = await team.device("alice"), id = await alice.decide({ links: [page(old), page(other)] }), before = Date.now();
+    team.pass(MINUTE);
+    const renamed = Date.now();
+    team.pass(MINUTE);
+    const pages = [[before, { [old]: "first", [other]: "costs" }], [renamed, { [shown]: "first", [old]: "next", [other]: "costs" }]];
+    alice.api.moves = indexOf(...pages);
+    const { host, request } = await alice.screen();
+    host.app.vault.getAbstractFileByPath = path => (path === old ? Object.assign(new host.obsidian.TFile(), { path, extension: "md" }) : null);
+    const { decision, changed } = await request({ operation: "decision.link", id, expectedHeads: alice.heads(id), add: [page(old)], remove: [page(shown)] });
+    assert.deepEqual([decision.links.map(link => link.target).sort(), changed], [[old, other].sort(), ["links"]]);
+    team.pass(MINUTE);
+    alice.api.moves = indexOf(...pages, [Date.now(), { [shown]: "first", "Notes/This year.md": "next", [other]: "costs" }]);
+    assert.deepEqual((await request({ operation: "decision.get", id })).links.map(link => link.target).sort(), ["Notes/This year.md", other].sort());
+  });
+
+  it("an agent removes the page that it is shown under a name, and not the page that was stored under it", async t => {
+    const team = voteTeam(t, { format: 2 }), alice = await team.device("alice"), id = await alice.decide({ links: [page(shown), page(old)] }), before = Date.now();
+    team.pass(MINUTE);
+    alice.api.moves = indexOf([before, { [shown]: "first", [old]: "next" }], [Date.now(), { [other]: "first", [shown]: "next" }]);
+    team.pass(MINUTE);
+    const { request } = await alice.screen();
+    assert.deepEqual((await request({ operation: "decision.get", id })).links.map(link => link.target), [other, shown]);
+    const { decision } = await request({ operation: "decision.link", id, expectedHeads: alice.heads(id), remove: [page(shown)] });
+    assert.deepEqual([decision.links.map(link => link.target), alice.get(id).values.links], [[other], [page(other)]]);
+  });
+
   it("Remove in the dialog still addresses the stored link when the displayed path is uncertain", async t => {
     const team = voteTeam(t, { format: 2 }), alice = await team.device("alice");
     alice.api.moves = { current: async () => false, resolve: () => shown };
@@ -349,6 +384,18 @@ describe("an owner's change that waits for its turn", () => {
       assert.ok(alice.get(id) && !alice.journal.hidden("decision", id), "neither account deleted the decision");
     });
   }
+
+  it("a deleted decision takes its own note along, and writes down that Orbit removed it", async t => {
+    const team = voteTeam(t), alice = await team.device("alice"), id = await alice.decide(), { host, app, request } = await alice.screen();
+    const { place } = host.load("orbit-core/collab/store-layout.js"), { storeRemovals } = host.load("orbit-core/collab/store-removals.js");
+    const { decisionBlock, REFERENCE_HEADING } = host.load("orbit-decisions/src/blocks.js"), text = `${REFERENCE_HEADING}\n\n${decisionBlock(id)}\n`;
+    const file = Object.assign(new host.obsidian.TFile(), { path: `${place("decisions")}/${id}.md` }), local = new Map(), trashed = [];
+    Object.assign(app.vault, { getAbstractFileByPath: p => (p === file.path ? file : null), read: async () => text, adapter: { read: async () => text } });
+    Object.assign(app, { fileManager: { trashFile: async note => { trashed.push(note.path); } }, loadLocalStorage: key => local.get(key) ?? null, saveLocalStorage: (key, value) => { local.set(key, value); } });
+    await request({ operation: "decision.delete", id, expectedHeads: alice.heads(id) });
+    assert.deepEqual(trashed, [file.path]);
+    assert.deepEqual([...storeRemovals(app).explained(new Map([[file.path, text]]))], [file.path]);
+  });
 
   it("is refused when the archive arrives with the very read that precedes the write", async t => {
     const team = voteTeam(t), alice = await team.device("alice"), other = await team.device("alice");
@@ -423,12 +470,12 @@ describe("a decision whose page was deleted", () => {
   it("a ballot in flight cannot be cast after its page was deleted", async t => {
     const team = voteTeam(t), alice = await team.device("alice"), id = await alice.decide(), bob = await team.device("bob");
     const screen = await bob.screen(), gate = bob.holdNextWrite();
-    const vote = refusalOf(() => screen.plugin.vote(id, ["a"]));
+    const vote = assert.rejects(screen.plugin.vote(id, ["a"]), { code: "archived", message: /Restore the page/ });
     await screen.host.settle();
     assert.equal(bob.counts.mutate, 1);
     deletePageOf(screen, id);
     gate.resolve();
-    assert.match(await vote, /Restore the page/);
+    await vote;
     assert.equal(bob.journal.list("ballot").length, 0);
   });
 

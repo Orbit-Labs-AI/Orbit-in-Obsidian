@@ -191,14 +191,14 @@ describe("while a page's permission cannot be told yet", () => {
     const priorities = () => items(alice).map(record => record.values.priority);
     assert.deepEqual(priorities(), ["high", "high"]);
     await alice.workspace.quiet();
-    await alice.workspace.flushHistory();
+    await alice.workspace.observation.flushHistory();
     await alice.workspace.writeSourceCache();
     const history = () => alice.paths("Collaboration/log/history").map(path => alice.textOf(path)), before = history();
     assert.ok(before.length, "the page already has a history");
     await withoutRecords(alice, async () => {
       await started(alice, { documents: false });
       await settled(alice);
-      await alice.workspace.flushHistory();
+      await alice.workspace.observation.flushHistory();
       assert.deepEqual(priorities(), ["high", "high"]);
       assert.deepEqual(history(), before);
     });
@@ -206,7 +206,7 @@ describe("while a page's permission cannot be told yet", () => {
     await settled(alice);
     assert.deepEqual(priorities(), ["high", "high"]);
     await alice.workspace.quiet();
-    await alice.workspace.flushHistory();
+    await alice.workspace.observation.flushHistory();
     assert.deepEqual(history(), before);
   });
 });

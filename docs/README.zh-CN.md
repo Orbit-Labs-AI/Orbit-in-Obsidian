@@ -17,6 +17,7 @@ updated: 2026-12-23
 | [你的名字和你的页面](human/zh-CN/orbit-collab/pages.md) | Orbit 怎样认出你，谁写了页面，由谁负责，谁可以编辑 |
 | [文件与文件夹](human/zh-CN/orbit-collab/files.md) | 怎样查找、移动、归档、删除和找回文件 |
 | [同步](human/zh-CN/orbit-collab/sync.md) | 你的修改怎样传给其他人，遇到冲突或不同步的文件怎么办 |
+| [新版本到来时](human/zh-CN/orbit-collab/updates.md) | Orbit 更新时你要做什么，期间会看到什么，怎样知道更新好了 |
 | [任务与看板](human/zh-CN/orbit-collab/tasks.md) | 怎样新建、查找和修改任务 |
 | [评论与修改记录](human/zh-CN/orbit-collab/comments.md) | 怎样在正文旁边讨论页面，谁改过页面 |
 | [决策与页面审阅](human/zh-CN/orbit-collab/decisions.md) | 怎样投票，页面怎样通过审阅 |
@@ -50,7 +51,7 @@ updated: 2026-12-23
 | [测试包](../Obsidian/orbit-testkit/README.zh-CN.md) | Obsidian、磁盘、时钟、Git 和 GitHub 的替身，附有示例 |
 | [界面组件库](agent/orbit-collab/ui-kit.zh-CN.md) | 界面有哪些组件，使用它们的代码要做什么 |
 | [平台说明](agent/orbit-collab/platform-notes.zh-CN.md) | Obsidian、Electron、Git 和 GitHub 的哪些行为是代码所依赖的 |
-| [发布流程](releases.zh-CN.md) | 版本号、更新日志、发布检查和发布 |
+| [发布流程](releases.zh-CN.md) | 版本号、更新日志、发布检查、发布，以及团队收到新构建版本的那一天 |
 | [更新日志](../Obsidian/orbit-collab-core/CHANGELOG.zh-CN.md) | 每个版本改了什么。各个插件的更新日志只列出自己的版本号 |
 
 ### 契约

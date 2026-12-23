@@ -98,5 +98,10 @@
     "orbit-decisions/test/security-and-standalone.test.cjs": [
       "app app"
     ]
+  },
+  "store-file-removal": {
+    "orbit-decisions/src/plugin.js": [
+      "fileManager.trashFile(…)"
+    ]
   }
 }
