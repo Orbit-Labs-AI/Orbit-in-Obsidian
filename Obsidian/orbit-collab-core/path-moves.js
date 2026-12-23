@@ -191,7 +191,7 @@ class PathMoves {
   history(p) {
     return this.pages.way(p).filter(m => m.from !== m.to).map(({ from, to, by }) => ({ from, to, at: by.at, login: by.login || null, sha: by.sha || null }));
   }
-  cameBack(p) { return this.pages.way(p).some(({ from, to }) => nfc(from) === nfc(to) || archivedPath(from, this.app)); }
+  cameBack(p) { return !this.pages.isLeft(p) && this.pages.way(p).some(({ from, to }) => nfc(from) === nfc(to) || archivedPath(from, this.app)); }
   list() { return this.pages.moves().map(moveOf); }
   departures(p, { since = null } = {}) {
     return this.pages.departures(p).filter(exit => exit.to && nfc(exit.to.path) !== nfc(p) && (since === null || stepOf(exit).at >= since)).reverse()

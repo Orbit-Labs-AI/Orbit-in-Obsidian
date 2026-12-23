@@ -1,7 +1,7 @@
 "use strict";
 
 const { live } = require("./lifecycle-records");
-const { nfc, keyOf, shapeOf } = require("./lifecycle-steps");
+const { nfc, parentOf, isAt, keyOf, shapeOf } = require("./lifecycle-steps");
 const { evaluate, pointersOf } = require("./reference-providers");
 
 function archivedBy(operation, { states, revived, pending }) {
@@ -28,4 +28,15 @@ function regained(operations, facts, graphOf, isBack) {
   return new Map(taken.map(([operation, items]) => [operation.id, withPageAgain(operation, items, graph, isBack)]).filter(([, part]) => part));
 }
 
-module.exports = { regained };
+const placeIn = ({ path, to }) => nfc(to || path);
+
+function isGivenBack(path, returns, placesSince) {
+  const page = nfc(path), isThere = ({ at }) => placesSince(path, { since: Date.parse(at), here: true }).some(place => nfc(place) === page);
+  const listsPages = (restore, folder) => restore.documents.some(document => placeIn(document) !== folder && isAt(placeIn(document), folder));
+  for (let place = page; place; place = parentOf(place)) {
+    if (returns.get(place)?.some(restore => (place === page || !listsPages(restore, place)) && isThere(restore))) return true;
+  }
+  return false;
+}
+
+module.exports = { regained, isGivenBack };

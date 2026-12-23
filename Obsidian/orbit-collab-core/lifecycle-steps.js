@@ -323,5 +323,5 @@ function returning(operation, documents) {
 }
 
 module.exports = {
-  BLANK, hashOf, nfc, isAt, isRow, isPage, keyOf, attachmentKey, planOf, receiptRow, plannedRow, shapeOf, evidenceFor, isTaken, isSame, sameDocument, holds, begin, byFacts, byPerson, byRetry, perform, abandoned, rivalOf, whereIs, returning,
+  BLANK, hashOf, nfc, parentOf, isAt, isRow, isPage, keyOf, attachmentKey, planOf, receiptRow, plannedRow, shapeOf, evidenceFor, isTaken, isSame, sameDocument, holds, begin, byFacts, byPerson, byRetry, perform, abandoned, rivalOf, whereIs, returning,
 };

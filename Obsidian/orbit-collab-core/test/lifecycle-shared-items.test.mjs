@@ -173,3 +173,50 @@ test("a page that is dragged out of the archive brings back what went with it al
   await exchange();
   assert.deepEqual([...sees(), alice.has(OTHER)], [true, true, true, false]);
 });
+
+const NEIGHBOUR = "Plan/c.md", folder = { ...files, [NEIGHBOUR]: "gamma\n" };
+const removed = async (device, history, minute) => { await device.vault.trash(device.file(PLAN), true); history.commit([["D", PLAN, files[PLAN]]], { minute }); await device.settle(); };
+const awayAndBack = async (device, history, path, page) => {
+  const { to } = (await take(device, "archive", path)).documents.find(document => document.path === page);
+  history.commit([["R", to, folder[page], page]], { minute: -40 });
+  await device.settle();
+  await device.service.restore({ path });
+  history.commit([["R", page, folder[page], to]], { minute: 1 });
+  await device.settle();
+};
+const restoredBefore = {
+  "the page before it was restored once": async (device, history) => { await awayAndBack(device, history, PLAN, PLAN); await makes["a decision"](device); await removed(device, history, 2); },
+  "its folder was restored once, when the page before it was already deleted": async (device, history) => { await makes["a decision"](device); await removed(device, history, -50); await awayAndBack(device, history, "Plan", NEIGHBOUR); },
+};
+for (const [when, prepare] of Object.entries(restoredBefore)) test("a new page brings back nothing that belonged to the page before it, also when " + when, async t => {
+  const history = createHistory();
+  history.commit(Object.entries(folder).map(([path, text]) => ["A", path, text]), { minute: -60 });
+  const device = await startDevice(t, folder, { ...team, git: history.git });
+  await prepare(device, history);
+  await take(device, "archive", OTHER);
+  const count = restored(device).length;
+  assert.equal(device.shows("decision", ITEM), false);
+  device.put(PLAN, "somebody else's words\n");
+  await device.settle();
+  assert.deepEqual([device.shows("decision", ITEM), restored(device).length], [false, count], "before the new page is committed");
+  history.commit([["A", PLAN, "somebody else's words\n"]], { minute: 3 });
+  await device.settle();
+  assert.deepEqual([device.shows("decision", ITEM), restored(device).length], [false, count], "and after");
+});
+
+test("a decision comes back when a colleague had restored its first page just before the last one was archived elsewhere", async t => {
+  const history = createHistory(), options = { ...team, git: history.git };
+  history.commit(Object.entries(files).map(([path, text]) => ["A", path, text]), { minute: -60 });
+  const alice = await startDevice(t, files, options), bob = await startDevice(t, files, { ...options, login: "bob" }), sync = connect(alice, bob), { isActive } = await makes["a decision"](alice);
+  const { to } = (await take(alice, "archive", PLAN)).documents[0];
+  history.commit([["R", to, files[PLAN], PLAN]], { minute: -40 });
+  sync();
+  await bob.settle();
+  await bob.service.restore({ path: PLAN });
+  await take(alice, "archive", OTHER);
+  assert.equal(isActive(alice), false);
+  history.commit([["R", PLAN, files[PLAN], to]], { login: "bob", minute: 1 });
+  sync();
+  await alice.settle();
+  assert.deepEqual([isActive(alice), alice.has(PLAN), alice.has(OTHER)], [true, true, false]);
+});
