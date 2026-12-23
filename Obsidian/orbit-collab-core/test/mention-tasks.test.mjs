@@ -179,3 +179,17 @@ test("a task that was copied by hand into a colleague's note is no second conver
   assert.deepEqual(heldBy(bob), [[noteOf("bob"), "duplicate-id"]]);
   await assert.rejects(bob.workspace.keepBothTasks(noteOf("bob")), /only while two tasks share an ID/);
 });
+
+test("when the colleague's half of a mention that was converted twice has moved to her page of the quarter, that page is set aside and she opens it herself", async t => {
+  const { devices: [alice, bob], sync, shared } = await lockedByEarlierVersion(t), quarter = noteOf("alice").replace("任务与待办", "已完成任务 2026 Q3"), live = alice.textOf(noteOf("alice"));
+  alice.put(quarter, live);
+  alice.put(noteOf("alice"), live.replace(/<!-- orbit-task:\{[^]*?<!-- orbit-task:end [^\n]*\n/, ""));
+  sync();
+  await scanned(alice, bob);
+  for (const device of [alice, bob]) assert.deepEqual(device.workspace.setAside().map(entry => [entry.path, entry.stage, entry.owner]), [[quarter, "converted-twice", "alice"]]);
+  await assert.rejects(bob.workspace.keepBothTasks(quarter), /Only the owner of this note/);
+  await alice.workspace.keepBothTasks(quarter);
+  sync();
+  await scanned(alice, bob);
+  for (const device of [alice, bob]) assert.deepEqual([heldBy(device), device.workspace.get(shared).source.path, made(device).map(([path]) => path)], [[], noteOf("bob"), [quarter, noteOf("bob")].sort()]);
+});
