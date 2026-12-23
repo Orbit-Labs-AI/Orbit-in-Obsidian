@@ -25,11 +25,11 @@ function clockedStore() {
   };
 }
 
-async function notifyHost({ root = temporary(), data = null, notes = {}, store = clockedStore(), banner = () => ({ ok: true }) } = {}) {
+async function notifyHost({ root = temporary(), data = null, notes = {}, store = clockedStore(), banner = () => ({ ok: true }), locked = { now: false } } = {}) {
   const world = eventVault(root, notes), folder = path.join(root, ".obsidian", "plugins", "orbit-notify"), file = path.join(folder, "data.json");
   mkdirSync(folder, { recursive: true });
   if (data !== null) writeFileSync(file, typeof data === "string" ? data : JSON.stringify(data));
-  const inVault = name => path.join(root, ...name.split("/"));
+  const inVault = name => { if (locked.now && name.endsWith("data.json")) throw Object.assign(new Error("busy"), { code: "EBUSY" }); return path.join(root, ...name.split("/")); };
   Object.assign(world.app.vault.adapter, {
     read: async name => readFileSync(inVault(name), "utf8"), readBinary: async name => readFileSync(inVault(name)),
     exists: async name => existsSync(inVault(name)), writeBinary: async (name, bytes) => writeFileSync(inVault(name), Buffer.from(bytes)), write: async (name, text) => writeFileSync(inVault(name), text),
@@ -37,7 +37,7 @@ async function notifyHost({ root = temporary(), data = null, notes = {}, store =
   const banners = [], state = { rows: [] }, api = { version: 1, ready: () => true, get: () => null, request: async () => state.rows };
   const plugin = Object.assign(Object.create(OrbitNotifyPlugin.prototype), {
     app: world.app, active: true, manifest: { id: "orbit-notify", name: "Orbit Notify", dir: ".obsidian/plugins/orbit-notify" }, device: {}, epoch: 0, lastError: "", listedPages: new Set(), providers: new Map(),
-    loadData: async () => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null), saveData: async value => { writeFileSync(file, JSON.stringify(value, undefined, 2)); },
+    loadData: async () => (inVault("data.json") && existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null), saveData: async value => { writeFileSync(file, JSON.stringify(value, undefined, 2)); },
     notifier: { notify: input => { banners.push(input); return banner(input); }, requestPermission: async () => ({ ok: true }) },
     announce() {}, schedule() {}, store: () => store, ensureStore: async () => store,
     provider: () => api,
@@ -77,6 +77,23 @@ describe("Notify's own files", () => {
     const copies = readdirSync(run.folder).filter(name => name.startsWith("data.unreadable-"));
     assert.equal(copies.length, 1);
     assert.equal(readFileSync(path.join(run.folder, copies[0]), "utf8"), damaged);
+  });
+
+  it("takes over the notices and choices of an earlier version when data.json could not be read at the first start", async () => {
+    const first = notice("From the earlier version"), settings = { schema: 5, enabled: false, previews: false, kinds: { review: false, agent: true } };
+    const data = { ...settings, notices: [first], receipts: { [first.id]: "submitted" } }, titles = run => run.plugin.noticeList().map(item => item.summary).sort();
+    for (const isRestarted of [true, false]) {
+      const locked = { now: true }, run = await notifyHost({ data, locked });
+      await run.plugin.delivery.ingest(notice("Second"));
+      locked.now = false;
+      if (isRestarted) await run.plugin.openDelivery();
+      await run.plugin.delivery.settings({ previews: true });
+      assert.deepEqual(titles(run), ["From the earlier version", "Second"], `restarted: ${isRestarted}`);
+      assert.deepEqual(run.settings(), { ...settings, previews: true });
+      await run.plugin.openDelivery();
+      assert.deepEqual(titles(run), ["From the earlier version", "Second"]);
+      assert.equal(run.plugin.delivery.receipt(first.id), "submitted");
+    }
   });
 
   it("takes back a notice and a setting that could not be saved, so that the next try is not a duplicate", async () => {

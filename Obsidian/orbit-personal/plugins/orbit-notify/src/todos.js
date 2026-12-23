@@ -1,7 +1,7 @@
 "use strict";
 
 const { digest } = require("../../../../orbit-core/markdown/markdown");
-const { savePluginData } = require("../../../../orbit-core/runtime/plugin-data");
+const { readPluginData, savePluginData } = require("../../../../orbit-core/runtime/plugin-data");
 const { readDeviceJson, writeDeviceFile } = require("./device-file");
 const { visibleText } = require("../../../../orbit-core/stats/stats");
 const { t, language } = require("../../../../orbit-core/runtime/i18n");
@@ -48,10 +48,16 @@ const noticesOf = v => (Array.isArray(v?.notices) ? v.notices.filter(n => isObj(
 const receiptsOf = v => (isObj(v?.receipts) ? { ...v.receipts } : {});
 
 class Delivery {
-  constructor(p, { settings = null, file = "", stored = null, unread = false } = {}) {
-    const kept = stored || (unread ? null : settings);
-    Object.assign(this, { p, file, unread, config: settingsFrom(settings), list: noticesOf(kept), receipts: receiptsOf(kept), tail: Promise.resolve() });
-    if (!stored && !unread && (settings?.notices || settings?.receipts)) void this.p.run(() => this.moveOut(), false);
+  constructor(p, { settings = null, settingsUnread = false, file = "", stored = null, unread = false } = {}) {
+    Object.assign(this, { p, file, unread, settingsUnread, config: settingsFrom(settings), list: [], receipts: {}, tail: Promise.resolve() });
+    this.takeIn(stored);
+    this.takeIn(settings);
+    if (settings?.notices || settings?.receipts) void this.p.run(() => this.moveOut(), false);
+  }
+  takeIn(kept) {
+    const known = new Set(this.list.map(n => n.id));
+    this.list = [...this.list, ...noticesOf(kept).filter(n => !known.has(n.id))].sort((a, b) => b.at - a.at);
+    this.receipts = { ...receiptsOf(kept), ...this.receipts };
   }
   queue(work) { const run = this.tail.then(work); this.tail = run.catch(() => {}); return run; }
   settled() { return this.tail; }
@@ -60,9 +66,7 @@ class Delivery {
   async write() {
     if (!this.file) return;
     if (this.unread) {
-      const stored = await readDeviceJson(this.file), known = new Set(this.list.map(n => n.id));
-      this.list = [...this.list, ...noticesOf(stored).filter(n => !known.has(n.id))].sort((a, b) => b.at - a.at);
-      this.receipts = { ...receiptsOf(stored), ...this.receipts };
+      this.takeIn(await readDeviceJson(this.file));
       this.unread = false;
     }
     await writeDeviceFile(this.file, `${JSON.stringify({ notices: this.list, receipts: this.receipts })}\n`);
@@ -75,9 +79,22 @@ class Delivery {
   receipt(id) { return this.receipts[id] || ""; }
   notices() { return this.list.map(n => ({ ...n, delivery: this.receipts[n.id] || "" })); }
   settings(pt) {
-    const before = this.config;
-    this.config = settingsFrom({ ...before, ...pt, kinds: { ...before.kinds, ...pt?.kinds } });
-    return this.queue(() => savePluginData(this.p, this.config)).catch(e => { this.config = before; throw e; });
+    let before = this.config;
+    const change = () => { this.config = settingsFrom({ ...before, ...pt, kinds: { ...before.kinds, ...pt?.kinds } }); };
+    change();
+    return this.queue(async () => {
+      const found = this.settingsUnread && await this.readSettings();
+      if (found) { before = found; change(); }
+      await savePluginData(this.p, this.config);
+    }).catch(e => { this.config = before; throw e; });
+  }
+  async readSettings() {
+    const { state, data } = await readPluginData(this.p);
+    if (state === "unreadable") return null;
+    this.takeIn(data);
+    await this.write();
+    this.settingsUnread = false;
+    return settingsFrom(data);
   }
   async ingest(inp) {
     if (this.receipts[inp.id]) return "duplicate";

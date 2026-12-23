@@ -314,8 +314,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   async openDelivery() {
     const root = this.app.vault.adapter?.getBasePath?.(), device = root && this.localDeviceId();
     const file = device ? paths.join(root, this.app.vault.configDir, "plugins", this.manifest?.id || "orbit-notify", "delivery", `${device}.json`) : "";
-    const [{ data }, stored] = await Promise.all([readPluginData(this), file ? readDeviceJson(file).catch(() => undefined) : null]);
-    this.delivery = new Delivery(this, { settings: data, file, stored, unread: stored === undefined });
+    const [{ state, data }, stored] = await Promise.all([readPluginData(this), file ? readDeviceJson(file).catch(() => undefined) : null]);
+    this.delivery = new Delivery(this, { settings: data, settingsUnread: state === "unreadable", file, stored, unread: stored === undefined });
   }
   store() { return this.stateStore?.store || (this.memory ||= memStore()); }
   ensureStore(api = this.provider()) {
