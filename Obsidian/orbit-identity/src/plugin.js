@@ -178,9 +178,10 @@ class OrbitIdentityPlugin extends Plugin {
   set reviewService(v) { this._reviewService = v; }
   get guide() { return (this._guide ||= new (require("./guide").GuideService)(this)); }
   set guide(v) { this._guide = v; }
+  get places() { return (this._places ||= require("../../orbit-collab-core/team-places").teamPlaces(this.app, () => this.access)); }
   get moves() {
     return (this._moves ||= new (require("../../orbit-collab-core/path-moves").PathMoves)({
-      app: this.app, actor: () => this.getActor(), onChange: () => this.emit("orbit-moves:changed"),
+      app: this.app, places: this.places, actor: () => this.getActor(), onChange: () => this.emit("orbit-moves:changed"),
     }));
   }
   set moves(v) { this._moves = v; }
@@ -459,7 +460,7 @@ class OrbitIdentityPlugin extends Plugin {
     this.closeDocuments = documentsMod().openTaskStore(this.app, {
       owner: this, logger: this.logger, actor: () => this.getActor(), device: () => this.deviceId(),
       isAdmin: login => this.isAdmin(login), wroteAsAdmin: (login, line) => teamAdminMod().wroteAsAdmin(this, login, line), adminsKnown: () => this.adminsKnown(), adminsUnavailable: () => Boolean(this.issues?.admins),
-      moves: () => (this.disposed ? null : this.moves),
+      moves: () => (this.disposed ? null : this.moves), places: this.places,
       folder: () => (this.layoutConfirmed || currentLayout() === 2 ? place("tasksDb") : ""),
       exclusive: work => this.withStore(work),
       onProblem: text => this.setIssue("documents", text ? new Error(text) : null),
@@ -1497,7 +1498,7 @@ class OrbitIdentityPlugin extends Plugin {
   validateNotePath(p, settings = this.settings, { physical = true } = {}) {
     if (settings === this.settings && !this.settingsTrusted) throw refuse(t("Local exclusion settings could not be read. Repair and save preferences before file operations."), "NOT_READY");
     const segs = relativeSegments(p);
-    if (!/\.md$/i.test(p) || segs.some(s => s.startsWith(".") || PROTECTED_FOLDER.test(s))) throw refuse(t("Choose a Markdown (.md) path outside hidden, private, and archive folders."), "HIDDEN_PATH");
+    if (!/\.md$/i.test(p) || this.places.isInFolder(p) || segs.some(s => s.startsWith(".") || PROTECTED_FOLDER.test(s))) throw refuse(t("Choose a Markdown (.md) path outside hidden, private, and archive folders."), "HIDDEN_PATH");
     if (!require("../../orbit-core/storage/vault-paths").safeNotePath(p)) throw refuse(t("The collaboration protocol does not allow this note path."), "HIDDEN_PATH");
     if (physical) mdMod().assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), p);
     const lower = foldPath(p);

@@ -32,9 +32,10 @@ const whole = (value, end = Infinity) => Number.isSafeInteger(value) && value >=
 const namesIn = commits => new Set(commits.flatMap(({ changes }) => changes.filter(isOfPages).flatMap(({ path, oldPath }) => [path, oldPath].filter(Boolean).map(nfc))));
 
 class PageStays {
-  constructor() { Object.assign(this, { graph: new CommitGraph(), head: null, paths: new Map(), all: [], cuts: new Map(), brought: new Map(), turns: 0, left: 0, changes: 0 }); }
+  constructor(isOwn = () => false) { Object.assign(this, { isOwn, graph: new CommitGraph(), head: null, paths: new Map(), all: [], cuts: new Map(), brought: new Map(), turns: 0, left: 0, changes: 0 }); }
 
   at(path) { return this.paths.get(nfc(path)) || []; }
+  staysHere(stay) { return !stay.came.sha && this.isOwn(stay.path); }
   keep(path, by, seen) {
     const stay = { path, came: by, seen, prev: [], left: [] };
     if (this.at(path).length) this.changes++;
@@ -161,8 +162,8 @@ class PageStays {
   aheadOf(path, by) {
     const stays = this.at(path), shown = newest(stays.filter(stay => isHere(stay) && stay.seen && !stay.came.sha)), endOf = stay => this.endsOf(stay, new Set())[0].stay;
     const isInGit = stay => (stay.came.sha || !(stay.seen || endOf(stay).came.sha)) && !stay.left.some(exit => exit.by.sha) && knows(shown.came, stay.came);
-    const page = shown && this.head ? stays.find(stay => isInGit(stay) && !cameFrom(shown, stay)) : null, to = page ? endOf(page).path : "";
-    return page && { head: this.head.sha, to: nfc(to) === nfc(path) ? "" : to, by };
+    const page = shown && this.head ? stays.find(stay => isInGit(stay) && !cameFrom(shown, stay)) : null, end = page && endOf(page);
+    return page && { head: this.head.sha, to: nfc(end.path) === nfc(path) || this.staysHere(end) ? "" : end.path, by };
   }
   isFirstAfter(read, { by, to }) {
     const [before] = by.node.parents, isStep = ({ by: step }) => step.node === before && step.at === by.at && step.login === by.login;
@@ -222,7 +223,7 @@ class PageStays {
       if (seen.has(stay)) return;
       seen.add(stay);
       for (const exit of [...stay.left].sort(byStep)) if (exit.to) go(exit.to);
-      if (mayBe(stay)) places.set(nfc(stay.path), stay.path);
+      if (mayBe(stay) && !this.staysHere(stay)) places.set(nfc(stay.path), stay.path);
     };
     if (page) go(page);
     return places.size || (here && page) ? [...places.values()] : [path];
@@ -243,7 +244,7 @@ class PageStays {
     };
     if (page) go(page);
     const [taken] = [...stays].filter(stay => nfc(stay.path) === nfc(removed.path)).sort(byArrival);
-    return [...stays].some(stay => isHere(stay) && stay !== taken);
+    return [...stays].some(stay => isHere(stay) && stay !== taken && !this.staysHere(stay));
   }
   wasLastPage(from, record, { path, was }) {
     const page = this.pageSince(from, record), isOver = next => next !== page && next.seen && !isHere(next) && page.left.some(exit => knows(next.came, exit.by));
@@ -295,9 +296,9 @@ class PageStays {
     const events = [...this.brought].map(([id, by]) => [id, commit(by)]);
     return { head: this.head?.sha || "", graph: this.graph.rows(), commits, stays: rows, events };
   }
-  static from({ head, graph, commits, stays, events }) {
+  static from({ head, graph, commits, stays, events }, isOwn) {
     need([graph, commits, stays, events].every(Array.isArray) && graph.every((row, at) => Array.isArray(row) && SHA.test(row[0]) && row.slice(1).every(parent => whole(parent, at))));
-    const pages = new PageStays(), cuts = new Map();
+    const pages = new PageStays(isOwn), cuts = new Map();
     pages.graph = CommitGraph.from(graph);
     const nodes = [...pages.graph.nodes.values()], by = commits.map(row => {
       need(Array.isArray(row) && row.length === 4 && whole(row[0], nodes.length) && typeof row[1] === "string" && typeof row[2] === "string" && Number.isFinite(row[3]));
