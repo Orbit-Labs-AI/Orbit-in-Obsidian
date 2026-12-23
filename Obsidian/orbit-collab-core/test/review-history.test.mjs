@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MINUTE, PAGE, pageText, reviewTeam } from "./helpers/review-team.mjs";
 import { recordedHistory } from "./helpers/review-history.mjs";
+import { decisionAbout, threadOn, uuid } from "./helpers/lifecycle-devices.mjs";
 
 const OLD = "Docs/report W50.md", UNREAD = "Nobody has read this", REWRITTEN = "Rewritten from top to bottom";
 const check = (device, path) => device.run(reviews => reviews.check(path));
@@ -74,6 +75,46 @@ for (const [name, change, status] of [
   await waits(session, NEXT);
 });
 
+test("the timeline of a page lists its own comments, also once it was written anew, and none of a deleted page that had its name before", async t => {
+  const { team, alice, git } = await approvedReport(t), EARLIER = uuid(1), LATER = uuid(2);
+  const say = (id, path) => team.settle(alice.plugin.api.mutate("comment", id, threadOn(id, path)));
+  const rootsOn = (device, path) => [...device.load("orbit-core/collab/history-paths.js").reviewRoots(device.plugin.api, device.journal.list("comment"), path).keys()];
+  const lists = (...ids) => { for (const device of team.devices) assert.deepEqual([rootsOn(device, PAGE), rootsOn(device, OLD)], [[], ids], device.name); };
+  await say(EARLIER, PAGE);
+  alice.rename(PAGE, OLD);
+  await git.commit(["R", PAGE, OLD]);
+  lists(EARLIER);
+  alice.remove(OLD);
+  await git.commit(["D", OLD]);
+  alice.write(OLD, pageText(["bob"], { body: UNREAD }));
+  await git.commit(["A", OLD]);
+  lists();
+  await say(LATER, OLD);
+  alice.remove(OLD);
+  await git.commit(["D", OLD]);
+  alice.write(OLD, pageText(["bob"], { body: REWRITTEN }));
+  await git.commit(["A", OLD]);
+  lists(LATER);
+});
+
+test("the change history of a decision lists the renames of its page, also after that page was deleted, and none of the page that has its name now", async t => {
+  const { team, alice, git } = await approvedReport(t), DECISION = uuid(3), DRAFT = "Docs/draft.md";
+  for (const device of team.devices) device.journal.team = () => ({ decisionFormat: 2 });
+  await team.settle(alice.plugin.api.mutate("decision", DECISION, decisionAbout(PAGE)));
+  alice.rename(PAGE, OLD);
+  await git.commit(["R", PAGE, OLD]);
+  alice.remove(OLD);
+  await git.commit(["D", OLD]);
+  alice.write(DRAFT, pageText(["bob"], { body: UNREAD }));
+  await git.commit(["A", DRAFT]);
+  alice.rename(DRAFT, PAGE);
+  await git.commit(["R", DRAFT, PAGE]);
+  for (const device of team.devices) {
+    const { events } = await team.settle(device.load("orbit-core/collab/trajectory.js").decisionTimeline(device.plugin.api, DECISION));
+    assert.deepEqual(events.filter(({ type }) => type === "moved").map(({ from, to }) => [from, to]), [[PAGE, OLD]], device.name);
+  }
+});
+
 test("a copy of a copy, made after the original was deleted, stays unapproved when the first copy gets its own review", async t => {
   const session = await renamedReport(t), { alice, git } = session, FIRST = "Docs/copy.md", SECOND = "Docs/copy of the copy.md";
   alice.write(FIRST, alice.text(OLD).replace("Body", UNREAD));
@@ -121,7 +162,7 @@ test("a report that a merge keeps although a colleague deleted it keeps its revi
   await git.commit(["D", PAGE]);
   for (const device of team.devices) {
     assert.equal(device.review(), "approved, round 1", device.name);
-    await assert.rejects(check(device, PAGE), { code: "NOT_READY" }, device.name);
+    await assert.rejects(check(device, PAGE), { code: "CONFLICT" }, device.name);
   }
   await alice.run(reviews => reviews.request(PAGE));
   await git.commit(["M", PAGE]);

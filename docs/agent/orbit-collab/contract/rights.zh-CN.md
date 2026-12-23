@@ -86,8 +86,8 @@ added: 2026-12-23
 | 在文件列表里移动、改名、复制或删除 | 同上，文件夹里的全部内容都要通过。复制按新位置判断，受保护的文件不能复制。知识库最上层和一级文件夹：[维护者](split-view.zh-CN.md#谁可以改什么) | `policy.js`（`mayChange`） | 拖动、菜单、按键、粘贴 | 无 | 同上；移动的两端一起暂留（`pairMoves`） |
 | [归档、删除或恢复](lifecycle.zh-CN.md)，连同关联内容 | 可以移动或删除每一个文件的人。不能移动的附件留在原处；每个任务、投票和讨论各自检查权限 | `lifecycle-service.js`（`assertMay`） | 对话框、菜单、Obsidian 自己的删除 | `document.archive`、`document.delete`、`document.restore` | 同上 |
 | 完成中途停下的操作 | 执行它的成员，或管理员 | `lifecycle-service.js`（`mayFinish`） | 清理对话框 | `lifecycle.retry` | 同上 |
-| 作者、审阅人、属性的顺序 | 可以编辑页面的人；一次处理所有页面，只有维护者可以 | `identity-extension.js`（`assertNoteEdit`、`normalizeAll`） | 属性字段、命令 | `document.author`、`document.authors`、`document.reviewers`、`document.normalize`、`document.normalizeAll` | 同正文 |
-| 把页面交给另一位所有者 | 所有者或管理员；页面没有所有者时，作者也可以 | `identity-extension.js`（`setOwner`） | 属性字段 | `document.owner` | 同正文 |
+| 作者、审阅人、属性的顺序 | 可以编辑页面的人；一次处理所有页面，只有维护者可以 | `page-people.js`（`assertNoteEdit`、`normalizeAll`） | 属性字段、命令 | `document.author`、`document.authors`、`document.reviewers`、`document.normalize`、`document.normalizeAll` | 同正文 |
+| 把页面交给另一位所有者 | 所有者或管理员；页面没有所有者时，作者也可以 | `page-people.js`（`setOwner`） | 属性字段 | `document.owner` | 同正文 |
 | 页面的编辑权限、编辑者、优先级、负责人和关联投票 | 前两项：所有者或管理员。其他：可以编辑页面的人 | `permissions.js`（`assertCanEdit`）、`document-store.js`（`saveDocument`） | 对话框、菜单、看板 | `document.update` | 协作存储。开启 `enforce` 时，改动其他成员的记录文件会暂留（`page-policies.js`，`foreignWriter`） |
 | 卡片的链接行 | 可以改正文的人 | `tweet-card/src/controls.js`（`refusalOf`） | 控件 | `cards.switch`、`cards.resize` | 同正文 |
 | 笔记或文件夹的分区，以及 `.split-explorer` 里的其他规则 | 所有人；这个文件受保护，或者团队共享了 `rules` 设置时，只有维护者。对笔记，还要可以改它的正文 | `policy.js`（`mayWriteRules`、`mayChange`） | 菜单、命令、拖放、设置 | 无 | 同其他文件 |
@@ -116,7 +116,7 @@ added: 2026-12-23
 | 操作 | 谁可以 | 在哪里检查 | 界面 | Agent 桥接 | Orbit Sync 提交时 |
 | --- | --- | --- | --- | --- | --- |
 | 发出或撤回通知 | 所有成员，以自己的名义，也可以写上共同发送者。只有发出它的成员能撤回 | `orbit-notify/src/notices.js`（`postNotice`、`withdrawNotice`） | 看板 | `notify.notice`、`notify.review`、`notify.withdraw` | 协作存储 |
-| 重新发送页面里的提及 | 页面的所有者、作者、维护者，以及 `orbit_notify_senders` 列出的人，前提是可以改正文 | `resend.js`（`mayResend`）、`orbit-notify/src/plugin.js`（`resendMentions`） | 命令、菜单 | `notify.resend` | 协作存储 |
+| 重新发送页面里的提及 | 页面的所有者、作者、维护者，以及 `orbit_notify_senders` 列出的人，前提是可以改正文 | `resend.js`（`mayResend`）、`orbit-notify/src/agent-requests.js`（`resendMentions`） | 命令、菜单 | `notify.resend` | 协作存储 |
 | 宣布新版本 | 维护者 | `releases.js`（`trustedRelease`） | 无 | 无 | 协作存储 |
 
 ## 团队文件
@@ -129,7 +129,7 @@ added: 2026-12-23
 | 拍板成员、决策格式 | 没有拍板成员时是所有人，有了之后只有他自己 | `team-admin.js`（`saveTeamPatch`） | 设置 | `team.set` | 协作存储 |
 | 迁移协作存储 | 拍板成员 | `store-ops.js`（`moveClaimedStore`） | 设置 | `store.migrate` | 协作存储 |
 | 清理共享文件、压缩任务的历史 | 管理员 | `maintenance.js`（`clean`）、`request-router.js`（`dispatchRequest`） | 清理对话框 | `maintenance.clean`（带 `shared`）、`history.compact` | 协作存储 |
-| Orbit 读取哪些文件夹；白板上的位置 | 所有人 | `workspace.js`（`configure`、`setBoardLayout`） | 看板、**扫描范围…** | 无；`board.layout.set` | 协作存储 |
+| Orbit 读取哪些文件夹；白板上的位置 | 所有人 | `workspace.js`（`configure`）、`board-positions.js`（`setBoardLayout`） | 看板、**扫描范围…** | 无；`board.layout.set` | 协作存储 |
 
 ## Orbit Sync 和 GitHub
 
@@ -180,7 +180,7 @@ added: 2026-12-23
 | `api.access.openDialog(path)`、`askToEdit(path, owner)` | **负责人与权限**；给负责人的一个任务 |
 | `orbit-access:changed` | 规则、管理员、登录名或某项编辑权限变了：请重新询问 |
 
-代码块 `orbit-access` 在页面里显示规则：全部规则，或者第一行所写路径的规则。Agent 用 `access.get` 和 `access.check` [询问](../agent-bridge-reference.md)（英文）。
+代码块 `orbit-access` 在页面里显示规则：全部规则，或者第一行所写路径的规则。Agent 用 `access.get` 和 `access.check` [询问](../agent-bridge-reference.zh-CN.md)。
 
 ## 旧版本
 

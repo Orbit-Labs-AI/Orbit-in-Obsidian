@@ -63,6 +63,15 @@ function closedFolders(t) {
   return { open, close: folder => { closed.add(folder); fs.chmodSync(folder, 0o555); } };
 }
 
+function readFrom(device, op, fits) {
+  const read = new Set(), inode = name => fs.lstatSync(path.join(device.folder, name), { throwIfNoEntry: false })?.ino;
+  const inside = name => (fs.lstatSync(path.join(device.folder, name), { throwIfNoEntry: false })?.isDirectory() ? device.disk.paths(name) : [name]);
+  let reads = true;
+  device.faults.after(op, { times: Infinity }, ({ to }) => { if (reads && fits.test(to)) read.add(inode(to)); });
+  for (const refused of ["unlink", "rename", "rm"]) device.faults.before(refused, { times: Infinity }, entry => { if (read.size && inside(entry.path).some(name => read.has(inode(name)))) busy(); });
+  return () => { reads = false; read.clear(); };
+}
+
 async function alone(t, { files = START, ...options } = {}) {
   const team = await createTeam(t, { devices: ["bob"], files, ...options }), bob = team.device("bob");
   await bob.sync();
@@ -542,6 +551,52 @@ describe("a file that another program keeps open during a pull", () => {
     unlock();
     await first.cycle("manual");
     assert.deepEqual([teamsText(team, PLAN), bob.text(PLAN)], ["plan 2\n", "plan 2\n"]);
+  });
+});
+
+describe("a file that another program on Windows opens in the moment in which a pull replaces or removes it", () => {
+  const GONE = "team/gone.md", TAKEN = /landing\/taken\//, quiet = bob => [bob.status().state, bob.status().skipped, bob.status().accessNotes];
+
+  for (const [what, act] of Object.entries({ deleted: maint => maint.remove(GONE), moved: maint => maint.rename(GONE, "archive/gone.md") })) {
+    it(`stays ${what} for everybody, however long it is read, also after a restart`, async t => {
+      const { team, bob } = await together(t), maint = team.device("maint"), stopReading = readFrom(bob, "rename", TAKEN);
+      act(maint);
+      await maint.sync();
+      for (const reason of ["timer", "timer", "manual", "startup"]) {
+        if (reason === "startup") bob.restart();
+        await bob.sync(reason);
+        assert.deepEqual([bob.text(GONE), ...quiet(bob)], [null, "synced", [], []], reason);
+      }
+      stopReading();
+      await bob.sync("timer");
+      await team.converged();
+      assert.deepEqual([teamsText(team, GONE), teamsText(team, "archive/gone.md"), commitsBy(team, "bob")], [null, what === "moved" ? START[GONE] : null, []]);
+      nothingLeft(bob);
+    });
+  }
+
+  it("never comes back in its old version when the member moves the new one away", async t => {
+    const { team, bob } = await together(t), stopReading = readFrom(bob, "rename", TAKEN), MOVED = "team/moved.md";
+    team.lab.push("maint", { [PAGES[0]]: page(PAGES[0], 1) });
+    await bob.sync("timer");
+    stopReading();
+    bob.rename(PAGES[0], MOVED);
+    await bob.sync("change");
+    await team.converged();
+    assert.deepEqual([teamsText(team, PAGES[0]), teamsText(team, MOVED), ...quiet(bob)], [null, page(PAGES[0], 1), "synced", [], []]);
+    nothingLeft(bob);
+  });
+
+  it("does not stop the sync while it stays open after it arrived", async t => {
+    const { team, bob } = await together(t), stopReading = readFrom(bob, "link", /^team\/a\.md$/);
+    team.lab.push("maint", pages(1));
+    await bob.sync("timer");
+    bob.edit("mine.md", text => `${text}bob\n`);
+    await bob.sync("change");
+    assert.deepEqual([quiet(bob), teamsText(team, "mine.md"), bob.text(PAGES[0])], [["synced", [], []], "mine\nbob\n", page(PAGES[0], 1)]);
+    stopReading();
+    await team.converged();
+    nothingLeft(bob);
   });
 });
 

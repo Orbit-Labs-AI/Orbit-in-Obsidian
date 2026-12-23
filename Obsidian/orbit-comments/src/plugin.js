@@ -74,6 +74,7 @@ const COMMENT_CATALOGS = Object.freeze([
   () => require("../../orbit-core/locales/collab/board-panels"),
   () => require("../../orbit-core/locales/collab/board-posts"),
   () => require("../../orbit-core/locales/shared/loading"),
+  () => require("../../orbit-core/locales/shared/structures"),
   () => require("../../orbit-core/locales/collab/plugin-data"),
   () => require("../../orbit-core/locales/shared/controls"),
   COMMENT_LOCAL_CATALOG,

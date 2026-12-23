@@ -84,6 +84,7 @@ registerCatalogs([
   () => require("../../orbit-core/locales/shared/controls"),
   () => require("../../orbit-core/locales/shared/overlay"),
   () => require("../../orbit-core/locales/shared/loading"),
+  () => require("../../orbit-core/locales/shared/structures"),
   () => require("../../orbit-core/locales/shared/plugin-data"),
   LOCAL_CATALOG,
   () => require("../../orbit-core/locales/shared/comment-copy"),
@@ -369,7 +370,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (isObj(saved.kinds) && JSON.stringify({ ...st.kinds, ...saved.kinds }) !== JSON.stringify(st.kinds)) patch.kinds = saved.kinds;
     if (!Object.keys(patch).length) return;
     try { await this.delivery.settings(patch); this.publishSettings(); }
-    catch (e) { this.lastError = e?.message || "Invalid notification preferences."; }
+    catch (e) { this.fail(e); }
     this.settingsTab?.refreshTeam?.();
     this.changed();
   }
@@ -462,11 +463,12 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     catch (e) { if (this.active) new Notice(t(this.fail(e))); }
   }
   fail(e) {
-    const msg = e?.message || ERR.unavailable;
-    if (msg !== this.lastError) this.logger?.warn("notify.failed", { error: msg });
-    this.lastError = msg;
+    const cause = e?.message || ERR.unavailable, words = require("../../orbit-core/ui/action-error").actionWords(e || cause);
+    if (!this.lastError || cause !== this.failedWith) this.logger?.warn("notify.failed", { error: cause });
+    this.failedWith = cause;
+    this.lastError = words === t(cause) ? cause : words;
     this.changed();
-    return msg;
+    return this.lastError;
   }
   loadDevice() {
     const val = readLocal(this.app, DEVICE);
@@ -697,7 +699,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       if (!comment || comment.deleted) throw new Error("This comment is no longer available.");
       let res;
       try { res = await api.add({ topicKind: "document", topicId: row.topicId, parentId: row.commentId, text, expectedParentHeads: [...(comment.heads || [])], ...meta }); }
-      catch (e) { throw new Error(t("The reply was not sent. {reason}", { reason: t(String(e?.message || "")) }).trim()); }
+      catch (e) {
+        const { actionWords } = require("../../orbit-core/ui/action-error"), { worded } = require("../../orbit-core/runtime/error-text");
+        throw worded(e, cause => t("The reply was not sent. {reason}", { reason: actionWords(cause) }));
+      }
       mark();
       return res;
     });

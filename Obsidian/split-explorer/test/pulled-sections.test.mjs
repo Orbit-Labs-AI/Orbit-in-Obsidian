@@ -128,14 +128,14 @@ test("a rename in the first pull waits for the account and the move index to loa
   });
   const d = await open(t, "maint", { [rules]: "/Work/spec.md\n" }, { identity });
   d.clock.setTimeout(() => { identity.state.actor = "maint"; }, 100);
-  d.clock.setTimeout(() => { ready = true; }, 300);
+  d.clock.setTimeout(() => { ready = true; d.app.workspace.trigger("orbit-moves:changed"); }, 300);
   await d.pull({ "Work/spec.md": null, "Work/New.md": "the spec" });
   assert.equal(d.text(rules), "/Work/New.md\n");
   assert.deepEqual(d.notices(), []);
 });
 
-test("a failed move lookup leaves the rule alone and tells the maintainer why", async t => {
-  const identity = identityWith({ actor: "maint", moves: { current: async () => false } });
+test("a move lookup that breaks leaves the rule alone and tells the maintainer why", async t => {
+  const identity = identityWith({ actor: "maint", moves: { current: async () => true, history: () => { throw new Error("The index is damaged."); } } });
   const d = await open(t, "maint", { [rules]: "/Work/spec.md\n" }, { identity });
   await d.pull({ "Work/spec.md": null, "Work/New.md": "the spec" });
   assert.equal(d.text(rules), "/Work/spec.md\n");

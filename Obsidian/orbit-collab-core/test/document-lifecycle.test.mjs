@@ -13,6 +13,7 @@ const T0 = Date.parse("2026-11-01T00:00:00.000Z");
 const commit = (n, changes) => ({ sha: sha(n), email: "alice@users.noreply.github.com", login: "alice", at: T0 + n * 60000, changes });
 const add = (path, n) => ({ status: "A", oldPath: "", path, oldBlob: "", newBlob: blob(n) });
 const remove = (path, n) => ({ status: "D", oldPath: path, path, oldBlob: blob(n), newBlob: "" });
+const rename = (oldPath, path, n) => ({ status: "R", oldPath, path, oldBlob: blob(n), newBlob: blob(n) });
 const settle = async () => { for (let round = 0; round < 6; round += 1) await new Promise(resolve => setImmediate(resolve)); };
 
 function fakeGit(history, { texts = new Map() } = {}) {
@@ -169,6 +170,17 @@ describe("DocumentLifecycle", () => {
     await read();
     assert.ok(saved.model);
     await read();
+  });
+
+  it("tells a record about a deleted page no place that another page has now, and whoever asks for the name alone still where the page ended", async () => {
+    const history = [commit(1, [add("Notes/report.md", 1)]), commit(3, [rename("Notes/report.md", "Notes/last week.md", 1)]), commit(4, [remove("Notes/last week.md", 1)])];
+    const setup = await lifecycleOn(history), written = { since: T0 + 2 * 60000 }, ended = path => ({ state: "deleted", path, commit: sha(4) });
+    const asked = record => { const { state, path, commit: made } = setup.lifecycle.status("Notes/report.md", record); return { state, path, commit: made }; };
+    assert.deepEqual([asked(written), asked()], [ended("Notes/last week.md"), ended("Notes/last week.md")]);
+    setup.app.files.add("Notes/last week.md");
+    await commitAndRefresh(setup, 5, [add("Notes/last week.md", 2)]);
+    assert.deepEqual([asked(written), asked()], [ended(""), ended("Notes/last week.md")]);
+    setup.moves.dispose(); setup.lifecycle.dispose();
   });
 
   it("never calls a page deleted that is merely missing here", async () => {

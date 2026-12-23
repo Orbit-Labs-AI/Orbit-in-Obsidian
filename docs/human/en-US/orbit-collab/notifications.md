@@ -33,14 +33,14 @@ Click the bell in the ribbon, or run **Open notification inbox**. **To-do {count
 | A task that is assigned to you | **Complete**, or **Submit for acceptance** if somebody should look at it first. Without a date it also has **Set due date** in the menu; for a checkbox in a page, write the date in the page |
 | A task of yours that somebody submitted for acceptance | **Complete**. If something is missing, click the card and change the status of the task |
 | A page with the status `review` that is assigned to you | **Open document** |
-| A vote in which you have not voted, or which was changed after you did | **Cast your vote**; the to-do then moves to **Archived**, even if you do not vote. If you choose one of 2 to 6 options and cannot write an answer of your own, the options are in the card |
+| A vote in which you have not voted, or which was changed after you did | **Cast your vote**. The to-do stays until you have voted. If you choose one of 2 to 6 options and cannot write an answer of your own, the options are in the card |
 | A vote that you have drafted but not started | **Start voting** |
 | A vote of yours that has no deadline, when everybody has voted | **End voting** |
 | A tie, or a vote without a result, when the decision is yours | Click the card |
 | A page that waits for your review | **Approve**, **Request changes** |
 | Your page, when a reviewer wants changes | **Mark revised**, **Open document** |
 | Two versions of a passage that Orbit Sync could not combine, if one of them is yours | Compare both and choose |
-| A new version of Orbit that this computer does not have yet | **Copy update prompt** copies the text for your agent, **View release notes** says what is new. The menu has **Open the update guide** and **Restart Obsidian** |
+| [A new version](updates.md) of Orbit that this computer does not have yet | **Copy update prompt** copies the text for your agent, **View release notes** says what is new. The menu has **Open the update guide** and **Restart Obsidian** |
 | A pull request on GitHub that waits for your review | **Open item** |
 
 - Overdue tasks stand at the top, then what came last.
@@ -127,7 +127,7 @@ If somebody has missed a mention, open the page and run **Send this page's menti
 | A banner, although the card is there | See [Banners](#banners). Focus on a Mac and Do not disturb on Windows hide banners as well |
 | **Waiting for Orbit Identity. The list updates when it is ready.** | Normal for a moment after a start. If it stays, run **Open identity and collaboration status** to see what is wrong |
 | **Git activity is unavailable. Reminders still arrive.** | Orbit cannot read the history of the vault. To-dos and mentions still come, edits and answers do not. Orbit tries again by itself; **Retry** does it at once |
-| **{count} banners could not be sent. The notifications are still here.** | Your system refused them. Allow Obsidian to send notifications in its settings |
+| **{count} banners could not be sent. The notifications are still here.** | Your system refused them. Allow Obsidian to send notifications in its settings, then click **Retry** |
 | A message that the notification state could not be loaded | Another program holds a file of Orbit Notify, or it is damaged. Delete nothing and restart Obsidian. If it comes back, ask a maintainer |
 
 ## Commands
@@ -139,7 +139,7 @@ If somebody has missed a mention, open the page and run **Send this page's menti
 | **Send this page's mentions again** | [Reminds](#send-mentions-again) everybody whom the page in front mentions |
 | **Enable system notifications** | Asks your system to allow banners, if it has not been asked yet |
 | **Send test banner** | Shows a banner as a check |
-| **Retry failed banners** | For banners that your system refused. The inbox has the items in any case |
+| **Retry failed banners** | Shows the banners that your system refused, once it allows them. The inbox has the items in any case |
 | **Open team activity** | Opens [Team activity](activity.md) |
 
 ## Settings

@@ -1,6 +1,7 @@
 "use strict";
 
-const { meet, plain, inStyle, showing, panesOf, takenIn } = require("../../orbit-core/storage/open-editor");
+const { registerCapabilities } = require("../../orbit-core/runtime/capabilities");
+const { meet, plain, inFile, inStyle, showing, panesOf, takenIn } = require("../../orbit-core/storage/open-editor");
 const { isComposing } = require("../../orbit-core/storage/pane-text");
 const { PaneTalk, isCard, isUnsaved, textOf } = require("./pane-talk");
 
@@ -39,8 +40,17 @@ class OpenNotes {
     if (typeof native === "function") creators.md = create;
     for (const leaf of workspace?.getLeavesOfType?.("canvas") || []) for (const node of leaf.view?.canvas?.nodes?.values?.() || []) this.welcome(node.child);
     for (const view of workspace?.getLeavesOfType ? this.open() : []) this.takeStock(view);
-    const watch = vault?.on?.("delete", file => this.noteDeletion(file));
+    const watch = vault?.on?.("delete", file => this.noteDeletion(file)), release = registerCapabilities(this.app, {
+      providerId: "orbit-sync",
+      capabilities: {
+        openNotes: {
+          save: file => (this.statesOf(file).length || this.stuck.has(file) ? this.meet(file) : Promise.resolve({ answer: "clean" })),
+          rewrite: (file, edit) => this.rewrite(file, edit),
+        },
+      },
+    });
     return () => {
+      release();
       if (creators?.md === create) creators.md = native;
       for (const restore of this.guarded.values()) restore();
       this.guarded.clear();
@@ -138,8 +148,9 @@ class OpenNotes {
   }
 
   meet(file, guests) { return this.inTurn(file, () => this.meetNow(file, guests)); }
+  rewrite(file, edit) { return this.inTurn(file, () => this.meetNow(file, undefined, edit)); }
 
-  async meetNow(file, guests = () => []) {
+  async meetNow(file, guests = () => [], edit = null) {
     const onRecord = this.onRecord.get(file) || new Map(), meeting = {};
     this.onRecord.set(file, onRecord);
     for (;;) {
@@ -150,13 +161,15 @@ class OpenNotes {
           join: (raw, panes, unfinished) => {
             states = this.statesOf(file).map(state => ({ ...state, shown: panes.includes(state.view) }));
             others = guests();
-            const isHeld = unfinished === undefined || [...states, ...others].some(({ view }) => this.stuck.get(file)?.has(view));
+            const isHeld = unfinished === undefined || [...(this.stuck.get(file) || [])].some(view => [...others, ...this.statesOf(view.file), ...[...this.left.values()].flat()].some(state => state.view === view));
             const out = joinTyping(path, isHeld ? raw : unfinished, states, others);
             disputes = out.disputes;
             const open = [...disputes].filter(([key]) => !onRecord.has(key));
-            if (!open.length) for (const state of states) this.talk.counted(state, meeting);
-            if (!open.length && out.text !== plain(raw)) this.writing.add(file);
-            return { text: out.text, open };
+            if (open.length) return { open };
+            const joined = inFile(raw, out.text), whole = edit ? edit(joined, raw) : joined;
+            for (const state of states) this.talk.counted(state, meeting);
+            if (whole !== raw) this.writing.add(file);
+            return { text: plain(whole), whole, kept: out.text };
           },
           show: (pane, text, base) => this.talk.show(pane, text, base, meeting),
           keep: open => this.keep(path, open, onRecord),
@@ -164,6 +177,7 @@ class OpenNotes {
         if (met.answer === "moved") continue;
         this.stuck.delete(file);
         this.styles.set(file, met.style);
+        this.writing.delete(file);
         for (const state of states) this.filed(file, state, met.text, meeting);
         await this.close(file, onRecord, disputes);
         if (file.deleted && this.leaving.get(file)) await this.rescue(file);

@@ -54,7 +54,7 @@ Orbit Cards changes a note only when you paste, switch or resize, and only if yo
 
 | The card says | Why | What you can do |
 | --- | --- | --- |
-| **Could not load post.** or **Could not load link.** | No answer came, or no usable one | Click **Retry**. After 1 minute or more the card also tries again when you open the note |
+| **Could not load post.** or **Could not load link.** | No answer came, or no usable one | Click **Retry**. After 1 minute or more the card also tries again when you open the note. With Orbit Projects connected, a GitHub card loads by itself once GitHub can be reached again, or once it allows you more requests |
 | **Post unavailable.** or **Page unavailable.** | It is gone, or not public | Check the link. For a private repository, connect Orbit Projects |
 | **Connect GitHub for details** | Orbit Projects is on but not connected, and GitHub gives nothing without an account | Connect Orbit Projects |
 | **Blocked: private or reserved address (e.g. fake-IP DNS).** | The address leads into a private network. A proxy program with fake-IP DNS makes every web page look like that; X posts and GitHub still work | Open the page in the browser, or take the site out of fake-IP DNS in the proxy program |

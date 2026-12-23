@@ -28,6 +28,7 @@ The upper pane holds the folders that everybody needs, the middle pane the other
 - **Unified view**, beside the tabs at the top of the sidebar, puts all files into one list. **Split view** brings the panes back.
 - If the panes are gone, click **Split view** or run **Show Agent section**.
 - This device remembers the heights, the folded panes and the folder that each pane shows.
+- Icons that you set with the plugin Iconic show in the panes, too.
 
 ## When you cannot find a file
 
@@ -42,7 +43,7 @@ The upper pane holds the folders that everybody needs, the middle pane the other
 
 ## New notes and folders
 
-- The menu of a file or folder also makes a new note or folder in that place.
+- The menu of a file or folder also makes a new note or folder in that place. It stays in the list where you made it.
 - A link such as `[[Work/Meetings/retro]]` makes the note in `Work/Meetings`, and the folders that are missing.
 - While you are in a note, Obsidian's own command for a new note uses the place that you set in Obsidian. If you may not write there, the note goes to the folder of the upper pane, or else to your own folder.
 - Just after the start of Obsidian, a new note can take up to 5 seconds, until Orbit knows your rights.
@@ -88,12 +89,13 @@ If a task, a decision, a comment or a picture would lose its only page, a dialog
 
 | Choice | What happens to the item |
 | --- | --- |
-| **Keep** | It stays. An open mention becomes a task |
+| **Keep** | It stays, and a vote stays open without the page. An open mention becomes a task. A review has no **Keep**, because it cannot go on without its page |
 | **Archive** | It goes to the archive and comes back with the page. This is chosen at first, also when you delete |
 | **Delete** | It is deleted. Only for a deletion, and only where you may delete the item |
 
 - **Whole group** sets a group; **Keep all**, **Archive all** and **Delete all** set everything.
 - Checkboxes written in the page go with it.
+- Tasks, votes, comments and settings belong to the page, not to its name. If `report.md` was renamed to `report W50.md` and you archive the next `report.md`, what belongs to the page of week 50 stays with it.
 - What also belongs to another page stays. You find it under **Still linked to other documents**.
 - What only somebody else may change is kept, and the dialog names this person.
 - **Cancel** changes nothing.

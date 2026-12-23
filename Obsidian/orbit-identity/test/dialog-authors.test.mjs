@@ -130,6 +130,18 @@ describe("a dialog of Orbit Identity while the Git account changes", () => {
     assert.equal(d.store.recordsAt(PLAN).length, 1);
   });
 
+  it("a rule that the system does not let Orbit save is refused in plain words, with what was typed kept and the cause in the diagnostics", async t => {
+    const d = await device(t), modal = await d.open(({ access }) => access.openDialog("Notes")), records = [], busy = "EBUSY: resource busy or locked, open 'C:\\Users\\alice\\access.json'";
+    d.app.orbitDiagnostics = { push: record => records.push([record.event, record.data.action, record.data.error.message]) };
+    await d.type(fieldOf(modal, "rule-duty").querySelector("input"), "Minutes");
+    d.access.set = async () => { throw Object.assign(new Error(busy), { code: "EBUSY", errno: -4082, syscall: "open" }); };
+    modal.contentEl.querySelector('[data-action="save-rule"]').click();
+    await d.clock.advance(1000);
+    assert.equal(modal.contentEl.querySelector(".orbit-identity-inline-error").textContent, "This did not work (EBUSY). Orbit's diagnostics hold the details.");
+    assert.equal(fieldOf(modal, "rule-duty").querySelector("input").value, "Minutes");
+    assert.deepEqual(records, [["identity.action-failed", "folder-rule", busy]]);
+  });
+
   it("Owners and permissions keeps an unsaved duty for the account that typed it, also when the rules change meanwhile", async t => {
     const d = await device(t), modal = await d.open(({ access }) => access.openDialog("Notes")), duty = () => fieldOf(modal, "rule-duty").querySelector("input");
     await d.type(duty(), "Private words");
