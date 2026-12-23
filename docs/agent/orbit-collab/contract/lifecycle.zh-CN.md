@@ -201,6 +201,7 @@ added: 2026-12-23
 | `api.references.recordState(kind, id)` | 操作对一个条目的决定：`kept`、`archived` 或 `deleted` |
 | `api.moves.resolve(path, { sure, since, event, at })` | 页面现在在哪里：那里有文件时就是原路径，否则是新路径；页面已经不在，或者暂时还不知道时，是 `null`。要保存这个答案，先等待 `current()`，并传入 `sure`。传入记录中一个事件的时间和 ID，得到这条记录所指的页面现在的位置；再用 `at` 传入之后某个事件的 `{ since, event, names }`，得到那个页面当时的位置。`names` 是那个事件写到的页面：带来它的那次提交如果同时给页面改了名，就由它们决定是哪个位置 |
 | `api.moves.trail(path, { since, gone, here })` | 供不能指到别的页面的记录使用：当时在这个路径上的页面，现在可能在哪些位置。带 `here: true` 时只列它确实所在的位置，页面已删除就一个也不列 |
+| `api.moves.names(path, { since, commit })` | 一个页面有过的名称，最新的在前：`{ path, took }`。如果它是从另一个已经改名或移走的页面那里接过这个名称的，`took` 就是接过时的那次提交（`sha`、`at`），否则是 `null`。这只看提交的先后，所以每台设备的答案都一样。删除后重新写成的页面，或者改回原来名称的页面，不算接过别人的名称 |
 | `api.moves.isCommitted(path)` | 现在这个路径上的页面，是不是由一次已经读过的提交带来的。刚写到或刚放回这里的页面是 `false`：读到它的提交之前，无法知道它是不是原来那一页 |
 | `api.moves.livesOn(path, { since, gone, removed })` | 成员（`removed.by`）在 `removed.path` 删除了这个页面后，它是否还在别处。Git 误认作被删页面的新页面不算 |
 | `api.moves.isLater({ sha, at }, { since, event, gone })` | 一次提交是否在写下记录之后；还没读完历史时是 `null` |
