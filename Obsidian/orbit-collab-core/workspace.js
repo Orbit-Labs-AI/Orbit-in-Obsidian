@@ -43,16 +43,7 @@ const editorHashOf = (raw, h) => (raw.includes("\r\n") || raw.charCodeAt(0) === 
 const errMsg = e => (e instanceof Error ? e.message : String(e));
 const errName = e => e?.name || "Error";
 const pushMap = (map, k, v) => { let a = map.get(k); if (!a) map.set(k, (a = [])); a.push(v); };
-const mtimeMsOf = s => (
-  typeof s?.mtimeMs === "number" && Number.isFinite(s.mtimeMs) ? s.mtimeMs
-    : typeof s?.mtime === "number" && Number.isFinite(s.mtime) ? s.mtime
-      : s?.mtime instanceof Date ? s.mtime.getTime() : NaN
-);
-const stampOf = (s, withCtime) => {
-  const ms = mtimeMsOf(s);
-  if (!Number.isFinite(ms) || ms <= 0) return withCtime ? null : "";
-  return withCtime ? `${s.size}:${ms}:${s.ctime ?? 0}` : `${s.size}:${ms}`;
-};
+const stampOf = s => { const ms = statMtimeMs(s); return ms > 0 ? `${s.size}:${ms}:${s.ctime ?? 0}` : null; };
 
 const CHANGE_BUS_KEY = Symbol.for("orbit.changes.v1");
 const VOLATILE_KEYS = ["documentHash", "editorHash", "line", "endLine", "primaryLine"];
