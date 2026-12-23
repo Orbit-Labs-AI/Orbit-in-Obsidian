@@ -135,7 +135,7 @@ describe("background loads and messages of the plugin", () => {
     const host = await decisionHost(t), { plugin } = host, thaws = [];
     host.api.thaw = spec => { thaws.push(spec); return Promise.reject(new Error("Pack missing")); };
     assert.equal(await plugin.warmDecision(ID), false);
-    assert.equal(plugin.warmDecision(ID), null, "a view's next render does not read the pack again");
+    assert.ok(plugin.warmDecision(ID) === null, "a view's next render does not read the pack again");
     await host.advance(MINUTE);
     assert.equal(await plugin.warmDecision(ID), false);
     assert.equal(await plugin.warmDecision(ID, { retry: true }), false);

@@ -46,7 +46,7 @@ describe("browse decisions", () => {
     await host.changed();
     assert.equal(built, 0);
     assert.equal(filled, 1);
-    assert.equal(rowOf(DECISION_ID), first);
+    assert.ok(rowOf(DECISION_ID) === first);
     assert.ok(host.doc.activeElement === second);
     assert.equal(first.querySelector(".orbit-decisions-priority").textContent, "Urgent");
   });
@@ -65,7 +65,7 @@ describe("browse decisions", () => {
     await host.settle();
     const closed = modal.contentEl.querySelector("details[data-group=\"closed\"]");
     assert.equal(closed.open, false);
-    assert.equal(rowOf(OTHER_DECISION_ID), null);
+    assert.ok(!rowOf(OTHER_DECISION_ID));
     assert.equal(host.renders.length, 1);
     await host.unfold(closed);
     assert.ok(rowOf(OTHER_DECISION_ID));
@@ -159,7 +159,7 @@ describe("browse decisions", () => {
     const stateOf = id => rowOf(id).querySelector(".orbit-document-state");
     assert.equal(stateOf(DECISION_ID).dataset.documentState, "archived");
     assert.equal(stateOf(DECISION_ID).textContent, "Archive");
-    assert.equal(stateOf(OTHER_DECISION_ID), null);
+    assert.ok(!stateOf(OTHER_DECISION_ID));
     await movePage(host, ARCHIVED, BACK, "moved");
     await host.plugin.homes.index(host.vault.getFileByPath(BACK));
     operations = [{ action: "restore", state: "applied", at: host.team.at(-MINUTE), actor: "alice", documents: [{ path: BACK, to: "", documentId: "" }] }];

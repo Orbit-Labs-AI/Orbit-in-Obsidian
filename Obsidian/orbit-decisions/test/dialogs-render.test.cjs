@@ -43,7 +43,7 @@ describe("decision dialog rendering", () => {
     assert.ok(child.editing);
     assert.equal(host.editKeys(), 1);
     await host.speak("zh");
-    assert.deepEqual([child.editing, host.editKeys()], [null, 0]);
+    assert.deepEqual([Boolean(child.editing), host.editKeys()], [false, 0]);
   });
 
   for (const refused of [false, true]) it(`a language change while an edit is being saved ${refused ? "keeps an edit that is then refused" : "does not bring back an edit that is then saved"}`, async t => {

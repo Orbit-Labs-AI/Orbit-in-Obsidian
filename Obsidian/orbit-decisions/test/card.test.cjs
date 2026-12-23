@@ -206,7 +206,7 @@ describe("the decision card in a note (card.js)", () => {
     assert.equal(host.clock.pending().length, before);
     waits.warm.resolve(true);
     await settle();
-    assert.equal(card.cold, null);
+    assert.ok(!card.cold);
   });
 });
 

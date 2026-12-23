@@ -81,7 +81,7 @@ describe("what the plugin is built from, and what it does alone", () => {
   it("without Orbit Identity and Orbit Board nothing fails: controls that need them are disabled, and a linked task still opens at its source", async t => {
     const host = await decisionHost(t, { identity: false, files: { "Notes/x.md": "" } }), { app, source } = host;
     const providers = source("orbit-decisions/src/providers.js"), { taskChooser } = source("orbit-decisions/src/ui.js"), { purgedDecision } = source("orbit-decisions/src/vote-view.js");
-    assert.equal(providers.provider(app), null);
+    assert.ok(providers.provider(app) === null);
     assert.equal(providers.canPickMembers(null), false);
     assert.equal(purgedDecision(app, DECISION_ID), false);
     for (const taskId of ["", "t1"]) {

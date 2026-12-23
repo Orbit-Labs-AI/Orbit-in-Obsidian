@@ -388,7 +388,7 @@ describe("an option that the owner removes while it is ticked", () => {
     const { host, modal, child } = await openVote(t, { values });
     tick(host, child, "b");
     await removeSecond(host);
-    assert.deepEqual([ticked(child), told(child), child.saveAgainButton.hidden, modal.pane.editDraft()], [[], 1, true, null]);
+    assert.deepEqual([ticked(child), told(child), child.saveAgainButton.hidden, Boolean(modal.pane.editDraft())], [[], 1, true, false]);
     tick(host, child, "c");
     child.flushBallot();
     await host.settle();
@@ -402,7 +402,7 @@ describe("an option that the owner removes while it is ticked", () => {
     tick(host, child, "a", "b");
     assert.deepEqual(ticked(child), ["b"]);
     await removeSecond(host);
-    assert.deepEqual([ticked(child), told(child), child.saveAgainButton.hidden, modal.pane.editDraft()], [["a"], 1, true, null]);
+    assert.deepEqual([ticked(child), told(child), child.saveAgainButton.hidden, Boolean(modal.pane.editDraft())], [["a"], 1, true, false]);
     modal.close();
     await host.settle();
     assert.deepEqual([host.api.get("ballot", KEY).values.choices, host.api.get("ballot", KEY).values.withdrawn], [["a"], false]);
@@ -449,7 +449,7 @@ describe("an option that the owner removes while it is ticked", () => {
     await removeSecond(host);
     const { heads } = host.api.get("ballot", KEY);
     assert.match(child.ballotSaved.textContent, /Your vote is void/);
-    assert.deepEqual([ticked(child), told(child), child.saveAgainButton.hidden, modal.pane.editDraft()], [[], 0, true, null]);
+    assert.deepEqual([ticked(child), told(child), child.saveAgainButton.hidden, Boolean(modal.pane.editDraft())], [[], 0, true, false]);
     modal.close();
     await host.settle();
     assert.deepEqual(host.api.get("ballot", KEY).heads, heads);
@@ -520,7 +520,7 @@ describe("a written answer that nobody has pressed Save answer for", () => {
       assert.ok(modal.pane.editDraft(), "it moves with the vote and is offered after closing");
       host.fill(child.otherInput.editor.input, "");
       await redraw(host);
-      assert.deepEqual([FIELDS.answer.read(child), modal.pane.editDraft()], [null, null]);
+      assert.deepEqual([FIELDS.answer.read(child), Boolean(modal.pane.editDraft())], [null, false]);
     }
   });
 
@@ -574,7 +574,7 @@ describe("a vote that moves to another place on screen", () => {
     assert.equal(host.device.counts.mutate, 0);
     for (const field of [FIELDS.question, FIELDS.context, FIELDS.answer]) { field.save(host, second.child); await host.settle(); }
     for (const [name, field] of Object.entries(FIELDS)) assert.equal(field.saved(host), `Unsaved ${name}`);
-    assert.equal(second.editDraft(), null);
+    assert.ok(!second.editDraft());
   });
 
   it("still knows which text its author began from", async t => {

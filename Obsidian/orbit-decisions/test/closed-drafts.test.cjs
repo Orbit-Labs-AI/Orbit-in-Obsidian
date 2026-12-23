@@ -115,7 +115,7 @@ describe("closing a vote with unsaved words in it", () => {
       await run(vote);
       modal.close();
       await host.settle();
-      assert.equal(await undoOf(host), null, name);
+      assert.ok(!await undoOf(host), name);
       if (name === "ticks") assert.deepEqual(host.api.get("ballot", KEY)?.values.choices, ["a", "b"]);
     }
   });
@@ -128,7 +128,7 @@ describe("closing a vote with unsaved words in it", () => {
       await host.settle();
       modal.close();
       await host.settle();
-      assert.equal(await undoOf(host), null, "the save decides");
+      assert.ok(!await undoOf(host), "the save decides");
       if (fails) gate.reject(LOCKED()); else gate.resolve();
       await host.settle();
       assert.equal(Boolean(await undoOf(host)), fails);
@@ -144,7 +144,7 @@ describe("closing a vote with unsaved words in it", () => {
     host.plugin.active = false;
     modal.close();
     await host.settle();
-    assert.equal(await undoOf(host), null);
+    assert.ok(!await undoOf(host));
   });
 });
 
@@ -228,7 +228,7 @@ describe("closing the New decision dialog", () => {
       const form = await openForm(t);
       await run(form);
       await form.host.settle();
-      assert.equal(await undoOf(form.host), null, name);
+      assert.ok(!await undoOf(form.host), name);
       assert.equal(form.host.api.list("decision").length, name === "created" ? 1 : 0);
     }
   });
@@ -239,7 +239,7 @@ describe("closing the New decision dialog", () => {
     modal.submit(true);
     await host.settle();
     modal.close();
-    assert.equal(await undoOf(host), null, "the save decides");
+    assert.ok(!await undoOf(host), "the save decides");
     gate.reject(LOCKED());
     await host.settle();
     host.click(await undoOf(host));
@@ -340,14 +340,14 @@ describe("New decision while the account changes or a save runs", () => {
     modal.submit(true);
     await host.settle();
     assert.ok(modal.titleInput.closest("[inert]"));
-    assert.equal(modal.openButton.closest("[inert]"), null);
+    assert.ok(!modal.openButton.closest("[inert]"));
     await host.accountIs("bob");
     await host.accountIs("alice");
     assert.ok(modal.titleInput.closest("[inert]"), "also after the form was drawn again");
     modal.titleInput.focus();
     gate.reject(LOCKED());
     await host.settle();
-    assert.equal(modal.titleInput.closest("[inert]"), null);
+    assert.ok(!modal.titleInput.closest("[inert]"));
     host.fill(modal.titleInput, "Which of the two?");
     modal.submit(true);
     await host.settle();

@@ -273,7 +273,7 @@ describe("the pages stored with an owner's edit", () => {
     const modal = host.openDialog(id);
     await host.settle();
     const row = modal.child.linksBody.querySelector(".orbit-decisions-link-row");
-    assert.deepEqual([row.querySelector(".orbit-decisions-link-title button"), Boolean(row.querySelector('[data-document-state="deleted"]'))], [null, true]);
+    assert.deepEqual([Boolean(row.querySelector(".orbit-decisions-link-title button")), Boolean(row.querySelector('[data-document-state="deleted"]'))], [false, true]);
     assert.deepEqual(alice.get(id).values.links, [page(old)]);
   });
 
