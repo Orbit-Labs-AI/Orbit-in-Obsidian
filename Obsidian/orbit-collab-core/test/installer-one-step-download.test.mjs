@@ -4,7 +4,10 @@ import { createServer } from "node:https";
 import { existsSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
-import { LABEL, TEAM, run, shellInstaller, teamInstaller } from "./helpers/one-step-installer.mjs";
+import { packageRelease } from "../../installer/package-release.mjs";
+import { INSTALL, LABEL, PS1, TEAM, run, shellInstaller, supported, teamInstaller } from "./helpers/one-step-installer.mjs";
+
+const NOWHERE = Object.freeze({ ORBIT_INSTALL_API: "https://127.0.0.1:9", ORBIT_INSTALL_WEB: "https://127.0.0.1:9" });
 
 function download(check) {
   return async t => {
@@ -20,6 +23,7 @@ function download(check) {
       { tag_name: `orbit-collab-v${LABEL}`, prerelease: true, draft: false },
       { tag_name: "translator-v9.9.9", prerelease: false, draft: false },
       { tag_name: "orbit-collab-v0.1.0-dev.19", prerelease: true, draft: true },
+      { tag_name: "orbit-personal-v0.0.11", prerelease: false, draft: false },
     ];
     const files = readdirSync(release);
     const assets = files.map((name, index) => ({ id: 100 + index, name }));
@@ -46,7 +50,7 @@ function download(check) {
     const base = `https://127.0.0.1:${server.address().port}`;
     const env = { ORBIT_INSTALL_API: base, ORBIT_INSTALL_WEB: base, CURL_CA_BUNDLE: path.join(certs, "cert.pem"), SSL_CERT_FILE: path.join(certs, "cert.pem") };
     t.after(() => new Promise(resolve => server.close(resolve)));
-    await check({ env, requests, install, vault });
+    await check({ env, requests, install, release, root, vault });
   };
 }
 
@@ -60,6 +64,35 @@ shellInstaller(() => {
     assert.equal(pre.code, 0, pre.out);
     assert.match(pre.out, new RegExp(`orbit-collab-v${LABEL.replace(/\./g, "\\.")}`));
     assert.ok(existsSync(path.join(target, ".obsidian", "plugins", "orbit-diagrams", "main.js")));
+  }));
+
+  it("the installer in the archive of a development build installs that build when it is started without an option", download(async ({ install, release, root, vault, env }) => {
+    const unpacked = path.join(root, "unpacked"), target = vault("Double Click");
+    await run("unzip", ["-q", path.join(release, "orbit-installer-macos-linux.zip"), "-d", unpacked]);
+    const done = await install(["--vault", target, "--yes"], { env, script: path.join(unpacked, "install.sh") });
+    assert.equal(done.code, 0, done.out);
+    assert.ok(done.out.includes(`(orbit-collab-v${LABEL})`), done.out);
+    for (const id of TEAM.plugins) assert.ok(existsSync(path.join(target, ".obsidian", "plugins", id, "main.js")), id);
+  }));
+
+  it("the installer of a development build takes another release only when an option asks for one, and that of a full release takes the newest full one", download(async ({ install, requests, root, vault, env }) => {
+    const installerOf = label => path.join(packageRelease({ out: path.join(root, label), from: path.join(root, "builds"), label }).out, "install.sh");
+    const development = installerOf("0.1.0-dev.17"), full = installerOf("0.0.8");
+    const target = vault("Which Release");
+    for (const [script, options, tag] of [
+      [development, [], "orbit-collab-v0.1.0-dev.17"],
+      [development, ["--edition", "team"], "orbit-collab-v0.1.0-dev.17"],
+      [development, ["--pre"], `orbit-collab-v${LABEL}`],
+      [development, ["--version", "0.1.0-dev.17", "--pre"], "orbit-collab-v0.1.0-dev.17"],
+      [development, ["--version", "latest"], "orbit-collab-v0.0.9"],
+      [development, ["--edition", "personal"], "orbit-personal-v0.0.11"],
+      [full, [], "orbit-collab-v0.0.9"],
+    ]) {
+      requests.length = 0;
+      const { out } = await install(["--vault", target, "--dry-run", ...options], { env, script });
+      const asked = requests.map(item => item.path.split("/releases/tags/")[1]).filter(Boolean);
+      assert.deepEqual(asked, [tag], `${path.basename(path.dirname(script))} ${options.join(" ")}: ${out}`);
+    }
   }));
 
   it("an overridden API receives no token without explicit permission", download(async ({ install, vault, env, requests }) => {
@@ -79,11 +112,23 @@ shellInstaller(() => {
   }));
 
   it("unreachable and insecure downloads leave the vault unchanged", download(async ({ install, vault, env }) => {
-    const offline = await install(["--vault", vault("No Network"), "--yes"], { env: { ...env, ORBIT_INSTALL_API: "https://127.0.0.1:9", ORBIT_INSTALL_WEB: "https://127.0.0.1:9" } });
+    const offline = await install(["--vault", vault("No Network"), "--yes"], { env: { ...env, ...NOWHERE } });
     assert.equal(offline.code, 4, offline.out);
     assert.match(offline.out, /cannot reach .* Nothing was changed/);
     const plain = await install(["--vault", vault("Plain HTTP"), "--yes"], { env: { ...env, ORBIT_INSTALL_API: "http://127.0.0.1:9" } });
     assert.notEqual(plain.code, 0);
     assert.match(plain.out, /only HTTPS addresses/);
   }));
+});
+
+it("without a connection the installer of a development build says that it needs the network or a token, not that its own build is missing, and with --pre it looks for the newest one", async t => {
+  const { install, release, vault } = teamInstaller(t);
+  const script = path.join(release, path.basename(supported ? INSTALL : PS1)), target = vault("No Connection");
+  for (const [options, wanted] of [[[], new RegExp(`cannot reach release ${LABEL} of ${TEAM.product} in `, "i")], [["--pre"], /cannot reach (?:the releases of |\S+'s releases)/i]]) {
+    const result = await install(["--vault", target, "--yes", ...options], { env: NOWHERE, script });
+    assert.equal(result.code, 4, result.out);
+    assert.match(result.out, wanted);
+    assert.match(result.out, /no network, or a private repository without a token \(set GITHUB_TOKEN or run gh auth login\)\. Nothing was changed\./);
+    assert.equal(existsSync(path.join(target, ".obsidian", "plugins")), false);
+  }
 });

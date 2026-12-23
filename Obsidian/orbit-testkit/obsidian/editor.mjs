@@ -1,10 +1,19 @@
 import { printsAs } from "../print.mjs";
+import { createUndoHistory } from "./undo-history.mjs";
 import { parseYaml } from "./yaml.mjs";
 
 export const lf = text => text.toString().replace(/\r\n?/g, "\n");
 const setting = value => typeof value === "function" ? value() : value;
 const range = (anchor, head = anchor) => ({ anchor, head, from: Math.min(anchor, head), to: Math.max(anchor, head), empty: anchor === head });
 const selectionOf = (ranges, mainIndex = 0) => ({ ranges, mainIndex, main: ranges[mainIndex] });
+const isUndoable = ({ annotations = [] }) => ![annotations].flat().some(({ type, value }) => type === "addToHistory" && value === false);
+
+export function difference(before, after) {
+  let from = 0, tail = 0;
+  while (from < before.length && before[from] === after[from]) from++;
+  while (tail < Math.min(before.length, after.length) - from && before.at(-1 - tail) === after.at(-1 - tail)) tail++;
+  return { from, to: before.length - tail, insert: after.slice(from, after.length - tail) };
+}
 
 function documentOf(text) {
   const lines = text.split("\n");
@@ -57,8 +66,13 @@ function filterProperties(old, text, changes, ranges) {
 }
 
 export function createEditor({ text = "", livePreview = false, propertiesInDocument = "visible", onChange, contentDOM } = {}) {
-  let focused = false;
-  let state = { doc: documentOf(lf(text)), selection: selectionOf([range(0)]) };
+  let focused = false, state, history;
+  function open(text) {
+    state = { doc: documentOf(lf(text)), selection: selectionOf([range(0)]) };
+    history = createUndoHistory(state.doc.toString());
+    if (contentDOM) contentDOM.textContent = state.doc.toString();
+  }
+  open(text);
   const posToOffset = ({ line, ch }) => {
     if (line < 0) return 0;
     if (line >= state.doc.lines) return state.doc.length;
@@ -71,7 +85,7 @@ export function createEditor({ text = "", livePreview = false, propertiesInDocum
     return { line: line.number - 1, ch: offset - line.from };
   };
 
-  function dispatch(spec = {}) {
+  function change(spec, record) {
     const old = state.doc.toString();
     const changes = [spec.changes ?? []].flat(Infinity).map(({ from, to = from, insert = "" }) => ({ from, to, insert: lf(insert) }))
       .sort((a, b) => a.from - b.from);
@@ -91,13 +105,19 @@ export function createEditor({ text = "", livePreview = false, propertiesInDocum
     if (spec.filter !== false && !cm.composing && spec.userEvent !== "set" && setting(livePreview) && setting(propertiesInDocument) !== "source") {
       const result = filterProperties(old, text, changes, ranges);
       if (!result) return;
+      if (result.text !== text) changes.push({ from: old.length, to: old.length, insert: result.text.slice(text.length) });
       ({ text, ranges } = result);
     }
     state = { doc: old === text ? state.doc : documentOf(text), selection: selectionOf(ranges, main) };
-    if (text !== old) {
-      if (contentDOM) contentDOM.textContent = text;
-      if (spec.userEvent !== "set") onChange?.(text, spec);
-    }
+    if (text === old) return;
+    record(changes);
+    if (contentDOM) contentDOM.textContent = text;
+    if (spec.userEvent !== "set") onChange?.(text, spec);
+  }
+  const dispatch = (spec = {}) => change(spec, changes => history.record(changes, isUndoable(spec)));
+  function step(kind) {
+    const text = history.move(kind);
+    if (text !== null) change({ changes: difference(state.doc.toString(), text), userEvent: kind, filter: false }, () => {});
   }
 
   const cm = {
@@ -108,13 +128,16 @@ export function createEditor({ text = "", livePreview = false, propertiesInDocum
     scrollDOM: contentDOM?.parentElement,
     contentDOM,
     dispatch,
+    setState: ({ doc }) => open(doc),
     focus() { focused = true; contentDOM?.focus(); },
-    Transaction: { addToHistory: { of: value => ({ value }) } },
+    Transaction: { addToHistory: { of: value => ({ type: "addToHistory", value }) } },
   };
   const editor = {
     cm, posToOffset, offsetToPos,
     getValue: () => state.doc.toString(),
     setValue: insert => dispatch({ changes: { from: 0, to: state.doc.length, insert } }),
+    undo: () => step("undo"),
+    redo: () => step("redo"),
     getLine: n => n >= state.doc.lines ? "" : state.doc.line(n + 1).text,
     lineCount: () => state.doc.lines,
     lastLine: () => state.doc.lines - 1,

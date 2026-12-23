@@ -50,7 +50,6 @@ const decisionOf = (snap, rel, id) => (rel.decisions ||= new Map((snap?.decision
 
 const realTasks = snap => snap.tasks.filter(tk => !MENTION_KINDS.includes(tk.nativeKind));
 const usedLabels = snap => [...new Set(snap.tasks.filter(tk => !conflicted(tk)).flatMap(tk => tk.values.labels || []))].sort();
-const isInlineTask = rec => Boolean(rec?.source && !rec.source.managed && !rec.source.documentTask);
 
 const priorityEntries = () => PRIORITY_ORDER.map(id => [id, titleCase(id)]);
 const permEntries = () => PERMISSIONS.map(id => [id, PERMISSION_LABELS[id]]);
@@ -241,7 +240,7 @@ function documentControls(plugin, parent, record, { compact = false, owner } = {
 }
 
 module.exports = {
-  clampMarkdown, decisionOf, docState, documentControls, isInlineTask, makeRichField,
+  clampMarkdown, decisionOf, docState, documentControls, makeRichField,
   nextPanelSerial, openSourceById, permEntries, personChip, pickRelatedTasks, priorityEntries, qBtn,
   renderDocList, statusChoices, taskListRow, taskRelations, taskRow,
 };

@@ -1,11 +1,11 @@
 {
   "agent-folder-literal": {
-    "orbit-collab-core/identity-extension.js": [
+    "orbit-collab-core/page-people.js": [
       "Agent/templates"
     ]
   },
   "hand-made-button": {
-    "orbit-collab-core/identity-extension.js": [
+    "orbit-collab-core/people-drawing.js": [
       "createElement(\"button\")",
       "createElement(\"button\")",
       "role=\"button\""
@@ -172,9 +172,6 @@
     ]
   },
   "module-size": {
-    "orbit-collab-core/identity-extension.js": [
-      "more than 1000 lines"
-    ],
     "orbit-collab-core/lifecycle-service.js": [
       "more than 1000 lines"
     ],
@@ -301,9 +298,6 @@
     "orbit-collab-core/test/identity-start.test.mjs": [
       "app app"
     ],
-    "orbit-collab-core/test/lifecycle-compat.test.mjs": [
-      "app without a name"
-    ],
     "orbit-collab-core/test/lifecycle-monitor.test.mjs": [
       "app app"
     ],
@@ -331,13 +325,7 @@
     "orbit-collab-core/test/rendered-mentions.test.mjs": [
       "app app"
     ],
-    "orbit-collab-core/test/restarts.test.mjs": [
-      "app app"
-    ],
     "orbit-collab-core/test/review.test.mjs": [
-      "app app"
-    ],
-    "orbit-collab-core/test/store-catalog.test.mjs": [
       "app app"
     ],
     "orbit-collab-core/test/store-tasks-upgrade.test.mjs": [

@@ -43,7 +43,6 @@ const receiptHome = (p, e) => (layout2Event(p) ? spelledLike(p, recordPath(2, "a
 const BOARD = MEMBER_FILE("个人看板\\.md");
 const DECISION_TAG = /(?:^|\s)#(?:decision|decision-needed|决策|待决策)(?![\w/-])/;
 const MARKERS = /(?:^|\s)\^orbit-[A-Za-z0-9-]+(?=\s*$)|<!--\s*orbit-(?:status:[a-z-]+|(?:container-)?id:[0-9a-f-]{36})\s*-->/g;
-const FRONTMATTER = /^(?:\uFEFF)?---\r?\n(?:([\s\S]*?)\r?\n)?(?:---|\.\.\.)(?:\r?\n|$)/;
 const REGULAR = /^100(?:644|755)$/;
 const CHUNK = 100, SIMILAR = 0.8;
 const ASSISTED = /^Assisted-by:[ \t]*\S/mi;
@@ -510,18 +509,10 @@ async function analyzeBatch({
   const names = [actor, self.label, self.alias, ...(Array.isArray(self.aliases) ? self.aliases : [])]
     .filter(n => typeof n === "string" && n.trim()).map(n => n.trim().normalize("NFKC").toLowerCase());
   const parsePage = raw => {
-    let properties = {}, body = raw, offset = 0, prefix = "";
-    try {
-      ({ properties, body, offset, prefix } = splitFrontmatter(raw, parseYaml));
-    } catch {
-      properties = {};
-      const m = FRONTMATTER.exec(raw);
-      if (m) {
-        prefix = m[0];
-        body = raw.slice(prefix.length);
-        offset = prefix.split("\n").length - 1;
-      }
-    }
+    const read = parse => splitFrontmatter(raw, parse);
+    let page;
+    try { page = read(parseYaml); } catch { page = read(null); }
+    const { properties, body, offset, prefix } = page;
     const lines = body.split("\n");
     return {
       properties: plain(properties) ? properties : {},

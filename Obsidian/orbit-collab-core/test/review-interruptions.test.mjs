@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PAGE, pageText, reviewTeam } from "./helpers/review-team.mjs";
+import { recordedHistory } from "./helpers/review-history.mjs";
 
 async function reviewer(t) {
   const team = reviewTeam(t), alice = await team.device("alice");
@@ -28,6 +29,31 @@ test("a member who types on through every save keeps each word, and the line fol
   await team.pass(2000);
   assert.match(bob.line(), /success/);
   assert.ok(bob.text().endsWith("word 0\nword 1\nword 2\nword 3\nword 4\n"));
+});
+
+test("an approved page that was written anew stays unapproved when the request for its review breaks off", async t => {
+  const team = reviewTeam(t), alice = await team.device("alice"), bob = await team.device("bob"), git = recordedHistory(team), { mutate } = alice.plugin.api, { process } = alice.app.vault;
+  const waits = async round => { for (const device of team.devices) assert.deepEqual([device.review(), (await device.run(reviews => reviews.check(PAGE))).state], [`pending, round ${round}`, "pending"], device.name); };
+  await git.commit(["A", PAGE]);
+  await alice.run(reviews => reviews.request(PAGE));
+  await git.commit(["M", PAGE]);
+  await bob.step("approved");
+  await git.commit(["M", PAGE]);
+  alice.write(PAGE, pageText(["bob"], { body: "Nobody has read this" }));
+  await git.commit(["M", PAGE]);
+  alice.plugin.api.mutate = () => { throw new Error("disk full"); };
+  assert.equal(await alice.refused(reviews => reviews.request(PAGE)), "disk full");
+  alice.plugin.api.mutate = mutate;
+  await git.commit(["M", PAGE]);
+  await waits(1);
+  alice.app.vault.process = () => { throw new Error("the page is locked"); };
+  assert.equal(await alice.refused(reviews => reviews.request(PAGE)), "the page is locked");
+  alice.app.vault.process = process;
+  await git.commit(["M", PAGE]);
+  await waits(2);
+  await alice.run(reviews => reviews.request(PAGE));
+  await git.commit(["M", PAGE]);
+  await waits(2);
 });
 
 test("a step that still waits when the account changes is not recorded for anybody, and the member reads why", async t => {

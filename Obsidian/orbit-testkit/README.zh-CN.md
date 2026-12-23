@@ -56,7 +56,7 @@ test("diagnostics carry the device's own time", async () => {
 });
 ```
 
-`advance(ms)` 执行到期的回调，中间会等待 promise 和文件操作；`until(promise)` 把时间推进到这个 promise 需要的地方，如果已经没有任何事情能唤醒它，就立刻失败。`sleepComputer(ms)`、`setWallClock(time)` 和 `hide()` 分别模拟合上笔记本、校正系统时间和最小化窗口。无法通过沙箱加载的代码，用 `clock.install(t)` 替换进程的全局变量。测试结束时会自动恢复，也可以提前调用它返回的恢复函数。嵌套安装时，无论按什么顺序清理，始终使用最近安装且仍然有效的时钟。`queueMicrotask` 仍与 Promise 回调共用原生微任务队列，无需推进时钟。
+`advance(ms)` 执行到期的回调，中间会等待 promise 和文件操作，真实文件也算；`until(promise)` 把时间推进到这个 promise 需要的地方，如果已经没有任何事情能唤醒它，就立刻失败。时钟不会等真实的子进程；要等，就把它的 promise 交给 `clock.track()`。`sleepComputer(ms)`、`setWallClock(time)` 和 `hide()` 分别模拟合上笔记本、校正系统时间和最小化窗口。无法通过沙箱加载的代码，用 `clock.install(t)` 替换进程的全局变量。测试结束时会自动恢复，也可以提前调用它返回的恢复函数。嵌套安装时，无论按什么顺序清理，始终使用最近安装且仍然有效的时钟。`queueMicrotask` 仍与 Promise 回调共用原生微任务队列，无需推进时钟。
 
 ## 磁盘与故障
 
@@ -225,7 +225,7 @@ test("the Enter that ends a composition does not send the reply", () => {
 
 ## 编辑器
 
-`obsidian/editor.mjs` 的 `createEditor({ text, livePreview: true, onChange })` 提供编辑器和 `editor.cm.dispatch(spec)`。换行统一成 LF 后按 UTF-16 码元计数。实时预览中，改动隐藏属性的事务可能整笔被丢弃，之后要检查 `editor.getValue()`。设 `filter: false` 可绕过过滤。这里模拟文本和选区，不运行 CodeMirror 扩展，也不保留撤销历史。
+`obsidian/editor.mjs` 的 `createEditor({ text, livePreview: true, onChange })` 提供编辑器和 `editor.cm.dispatch(spec)`。换行统一成 LF 后按 UTF-16 码元计数。实时预览中，改动隐藏属性的事务可能整笔被丢弃，之后要检查 `editor.getValue()`。设 `filter: false` 可绕过过滤。`editor.undo()` 和 `editor.redo()` 每次撤销或重做一个事务，与 CodeMirror 中两次编辑相隔半秒以上时一致。带 `annotations: [cm.Transaction.addToHistory.of(false)]` 的事务不算一步：它会留下，前后的步骤随之移位。视图用 `setViewData(text, false)` 写入的内容算一步；打开另一个文件时历史从头开始。这里不运行 CodeMirror 扩展。
 
 ## Markdown 视图
 

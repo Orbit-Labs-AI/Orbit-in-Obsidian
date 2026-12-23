@@ -1,12 +1,12 @@
 "use strict";
 
-const { MarkdownRenderer, Menu } = require("obsidian");
+const { Menu } = require("obsidian");
 const { normalize, blocks, displayLines } = require("../../orbit-collab-core/excerpt");
 const { canEdit } = require("../../orbit-collab-core/permissions");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const relevance = require("../../orbit-collab-core/relevance");
 const { vaultMediaFilter } = require("../../orbit-core/markdown/vault-media");
-const { sanitizeRenderedDom, escapeHtmlOutsideCode: coreEscapeHtml } = require("../../orbit-core/markdown/safe-markdown");
+const { sanitizeRenderedDom, escapeHtmlOutsideCode: coreEscapeHtml, renderEscaped } = require("../../orbit-core/markdown/safe-markdown");
 const { PRIORITIES } = require("../../orbit-core/collab/core-constants");
 const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
 const { parentsOf } = require("../../orbit-core/tasks/task-tree");
@@ -159,7 +159,7 @@ function sanitizeBoardMarkdown(root, app) {
 function renderMarkdown(plugin, parent, text, sourcePath, owner) {
   const target = element(parent, "div", "orbit-board-rich markdown-rendered");
   const draw = async () => {
-    await MarkdownRenderer.render(plugin.app, escapeHtmlOutsideCode(text || ""), target, sourcePath || "", owner);
+    await renderEscaped(plugin.app, escapeHtmlOutsideCode(text || ""), target, sourcePath || "", owner);
     sanitizeBoardMarkdown(target, plugin.app);
     for (const m of target.querySelectorAll?.(".orbit-mention") || []) {
       if (m.nextSibling?.nodeType === 3) m.nextSibling.textContent = m.nextSibling.textContent.replace(/^\s+(?=[：，。；、！？）】」』])/u, "");
@@ -543,8 +543,8 @@ function openMenu(plugin, entries, event, anchor, view = null) {
   return menu;
 }
 
-function followPath(api, path) {
-  try { const next = typeof api?.moves?.resolve === "function" ? api.moves.resolve(path) : null; return next && safeNotePath(next) ? next : path; }
+function followPath(api, path, written = {}) {
+  try { const next = typeof api?.moves?.resolve === "function" ? api.moves.resolve(path, written) : null; return next && safeNotePath(next) ? next : path; }
   catch { return path; }
 }
 function followTasks(api, tasks) {
@@ -552,7 +552,7 @@ function followTasks(api, tasks) {
   const out = tasks.map(r => {
     const note = r?.values?.note;
     if (r?.source || typeof note !== "string" || !note) return r;
-    const next = followPath(api, note);
+    const next = followPath(api, note, require("../../orbit-core/collab/page-links").whenTaskLinked(r));
     if (next === note) return r;
     changed = true;
     return { ...r, values: { ...r.values, note: next } };

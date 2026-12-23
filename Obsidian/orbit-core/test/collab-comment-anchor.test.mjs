@@ -1,31 +1,21 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
+import loader from "../../orbit-testkit/loader.cjs";
+import { countWork, countingCrypto } from "./helpers/count-work.mjs";
 
-const require = createRequire(import.meta.url);
-const crypto = require("node:crypto");
-const anchors = require("../collab/comment-anchor.js");
-const { digest } = require("../markdown/markdown.js");
+const { source } = loader.createSandbox({});
+const anchors = source("orbit-core/collab/comment-anchor.js");
+const { digest } = source("orbit-core/markdown/markdown.js");
 
-function measure(run) {
-  const update = crypto.Hash.prototype.update;
-  const indexOf = String.prototype.indexOf;
-  const work = { fullHashes: 0, newlineScans: 0 };
-  crypto.Hash.prototype.update = function (data, ...rest) {
-    if (typeof data === "string" && data.length > 100000) work.fullHashes++;
-    return update.call(this, data, ...rest);
+function counted() {
+  const { hashed, builtins } = countingCrypto();
+  const fresh = loader.createSandbox({}, { builtins }).source("orbit-core/collab/comment-anchor.js");
+  const measure = run => {
+    hashed.length = 0;
+    const newlineScans = countWork(String.prototype, "indexOf", () => { run(); }, (_, [found]) => (found === "\n" ? 1 : 0));
+    return { fullHashes: hashed.filter(text => text.length > 100000).length, newlineScans };
   };
-  String.prototype.indexOf = function (needle, ...rest) {
-    if (needle === "\n") work.newlineScans++;
-    return indexOf.call(this, needle, ...rest);
-  };
-  try {
-    run();
-  } finally {
-    crypto.Hash.prototype.update = update;
-    String.prototype.indexOf = indexOf;
-  }
-  return work;
+  return { anchors: fresh, hashed, measure };
 }
 
 function largeNote(seed, lines = 12000) {
@@ -38,7 +28,7 @@ function rangeAnchor(text, line, path = "Notes/n.md") {
 }
 
 describe("quote selectors on large notes", () => {
-  const { resolveSelector } = require("../collab/comment-selector.js");
+  const { resolveSelector } = source("orbit-core/collab/comment-selector.js");
   const text = "start:X " + "X ".repeat(650) + "end:X!";
   it("a late match still makes a contextual quote ambiguous", () => {
     assert.throws(() => resolveSelector(text, { quote: "X", prefix: ":" }), { code: "ORBIT_COMMENT_SELECTOR_AMBIGUOUS", message: /occurs 2 times/ });
@@ -62,6 +52,7 @@ describe("quote selectors on large notes", () => {
 
 describe("comment anchors on large notes", () => {
   it("a document anchor attaches without hashing or reading the note", () => {
+    const { anchors, measure } = counted();
     const text = largeNote("doc");
     const anchor = anchors.captureAnchor("Notes/n.md", text, {});
     let result = null;
@@ -71,6 +62,7 @@ describe("comment anchors on large notes", () => {
   });
 
   it("threads of two large notes resolved in turn hash each note once and index its lines once", () => {
+    const { anchors, measure } = counted();
     const a = largeNote("a"), b = largeNote("b");
     const listA = Array.from({ length: 10 }, (_, index) => rangeAnchor(a, 100 + index * 900));
     const listB = Array.from({ length: 10 }, (_, index) => rangeAnchor(b, 100 + index * 900));
@@ -86,6 +78,7 @@ describe("comment anchors on large notes", () => {
   });
 
   it("a note's hash given by its caller is used when the note needs no normalization", () => {
+    const { anchors, measure } = counted();
     const text = largeNote("given");
     const anchor = rangeAnchor(text, 500);
     const edited = `Changed first line\n${text}`;
@@ -102,6 +95,7 @@ describe("comment anchors on large notes", () => {
 
 describe("comment anchor caches", () => {
   it("the cached notes stay within DOC_CACHE_MAX_CHARS, so the oldest note is hashed again once the budget is spent", () => {
+    const { anchors, measure } = counted();
     const noteLength = 250000;
     const notes = Array.from({ length: Math.ceil(anchors.DOC_CACHE_MAX_CHARS / noteLength) + 1 }, (_, index) => `${String(index).padStart(6, "0")} ${"word ".repeat(noteLength / 5)}`.slice(0, noteLength));
     const anchor = text => anchors.captureAnchor("Notes/n.md", text, { from: 0, to: 12 });
@@ -114,20 +108,13 @@ describe("comment anchor caches", () => {
 
 describe("anchor revisions", () => {
   it("an anchor's revision hash is computed once per anchor object, also for anchors never validated before", () => {
+    const { anchors, hashed } = counted();
     const text = "Intro text before the passage that the member chose to discuss today.";
     const anchor = { ...anchors.captureAnchor("Notes/n.md", text, { from: 6, to: 30 }) };
-    const update = crypto.Hash.prototype.update;
-    let hashes = 0;
-    crypto.Hash.prototype.update = function (...args) { hashes++; return update.apply(this, args); };
-    let first, second;
-    try {
-      first = anchors.anchorHash(anchor);
-      second = anchors.anchorHash(anchor);
-    } finally {
-      crypto.Hash.prototype.update = update;
-    }
-    assert.equal(first, second);
-    assert.equal(hashes, 1);
+    hashed.length = 0;
+    const first = anchors.anchorHash(anchor);
+    assert.equal(anchors.anchorHash(anchor), first);
+    assert.equal(hashed.length, 1);
     assert.equal(anchors.anchorHash({ ...anchor }), first);
   });
 

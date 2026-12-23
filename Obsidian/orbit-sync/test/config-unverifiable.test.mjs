@@ -1,6 +1,6 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import nodePath from "node:path";
 import { scratch, createGit, trust, require, installWindow, configSyncFor, pluginManager, syncFile, sha256 } from "./config-fixtures.mjs";
@@ -83,7 +83,7 @@ test("a member's oversized versions of sync.json leave the maintainers readable,
   } finally { restore(); s.cleanup(); }
 });
 
-test("the maintainers' history reads a version of sync.json only when a list it has read names that version's author", async () => {
+test("the maintainers' history reads a version of sync.json only when a list it has read names its author or the author of the version that replaced it", async () => {
   const s = scratch();
   trust.clearTrustCaches();
   try {
@@ -95,7 +95,7 @@ test("the maintainers' history reads a version of sync.json only when a list it 
     const chain = await trust.maintainerAuthority(git, { ...chainOptions, context: { signatures: new Map() } });
     assert.deepEqual(chain.maintainers, ["maint", "carol", "dave"]);
     const read = blobBytesRead(reads).reduce((sum, bytes) => sum + bytes, 0);
-    assert.ok(read < 100000, `${read} bytes of sync.json versions read`);
+    assert.ok(read < 200000, `${read} bytes of sync.json versions read: no more than bob's last version, which maint replaced`);
   } finally { s.cleanup(); }
 });
 
@@ -126,6 +126,21 @@ test("when the versions of sync.json the maintainers' history must read exceed S
     const chain = await trust.maintainerAuthority(git, { ...chainOptions, context: { signatures: new Map() } });
     assert.equal(chain.error, "unreadable");
     assert.ok(blobBytesRead(reads).every(bytes => bytes < 1024), blobBytesRead(reads).join(", "));
+  } finally { s.cleanup(); }
+});
+
+test("versions by a member that a maintainer replaced never make the maintainers' history unreadable, however much they hold, and add nobody", async () => {
+  const s = scratch();
+  trust.clearTrustCaches();
+  try {
+    const versions = [["maint", syncFile(["maint"])]], size = trust.SYNC_LIST_MAX_BYTES - 200;
+    for (let mark = 0; mark <= trust.SYNC_LISTS_MAX_BYTES / size; mark++) versions.push(["bob", padded(["maint", "bob"], mark, size)], ["maint", syncFile(["maint"], { [`n${mark}`]: { policy: "local" } })]);
+    versions.push(["bob", padded(["maint", "bob"], "last", size)], ["maint", syncFile(["maint", "bob"])]);
+    const data = text => `data ${Buffer.byteLength(text)}\n${text}\n`, who = (author, at) => `${author} <${author}@users.noreply.github.com> ${1700000000 + at * 60} +0000`;
+    const stream = versions.map(([author, text], at) => `commit refs/heads/collab\nauthor ${who(author, at)}\ncommitter ${who(author, at)}\n${data("a version")}M 100644 inline ${SYNC}\n${data(text)}`);
+    execFileSync("git", ["fast-import", "--quiet", "--force"], { cwd: s.maint, env: s.env, input: stream.join("") });
+    const { git } = gitWith(s.maint, s.env), chain = await trust.maintainerAuthority(git, { ...chainOptions, context: { signatures: new Map() } });
+    assert.deepEqual([chain.error, chain.maintainers], [null, ["maint"]]);
   } finally { s.cleanup(); }
 });
 

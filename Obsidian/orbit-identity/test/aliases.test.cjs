@@ -117,31 +117,36 @@ test("a member circle names its member for Obsidian's tooltip only, and a circle
 test("reading-view decoration keeps excluded nodes untouched and uses the alias roster", async t => {
   const { extension, document } = await open(t), root = document.createElement("div");
   const text = root.createEl("p", { text: "Hi @阿青" }), link = root.createEl("a", { text: "@Builder" }), code = root.createEl("code", { text: "@Builder" });
-  extension.renderMentions(root, { sourcePath: NOTE });
+  extension.drawing.renderMentions(root, { sourcePath: NOTE });
   const person = text.querySelector(".orbit-mention .orbit-person");
   assert.deepEqual([person.textContent, person.title, text.textContent], ["@Alice Chen", "Alice Chen · @alice", "Hi @Alice Chen"]);
   for (const kept of [link, code]) assert.deepEqual([kept.textContent, kept.childElementCount], ["@Builder", 0]);
 });
 
+function registered({ plugin, extension }) {
+  const found = [];
+  plugin.registerEditorExtension = registration => found.push(registration);
+  extension.registerEditor();
+  return found;
+}
+
 test("Live Preview feature-detects host modules and uses the same per-login colors", async t => {
   for (const missing of [undefined, {}]) {
-    const host = await open(t, { overrides: { "@codemirror/view": missing } });
-    assert.equal(host.load("orbit-collab-core/identity-extension.js").liveMentionExtension(host.extension), null);
+    assert.deepEqual(registered(await open(t, { overrides: { "@codemirror/view": missing } })), []);
   }
   const overrides = {
-    "@codemirror/view": { ViewPlugin: { fromClass: Class => Class }, Decoration: { none: [], mark: spec => ({ range: (from, to) => ({ from, to, spec }) }), set: values => values } },
+    "@codemirror/view": { ViewPlugin: { define: (create, spec) => ({ create, spec }) }, Decoration: { none: [], mark: spec => ({ range: (from, to) => ({ from, to, spec }) }), set: values => values } },
     "@codemirror/state": { StateEffect: { define: () => ({ of: value => ({ value }) }) } },
     "@codemirror/language": { syntaxTree: () => ({ resolveInner: () => ({ name: "Paragraph" }) }) },
   };
-  const { load, extension, people, members, obsidian } = await open(t, { overrides }), text = "@阿青";
-  const Mentions = load("orbit-collab-core/identity-extension.js").liveMentionExtension(extension);
-  const mentions = new Mentions({
+  const host = await open(t, { overrides }), { extension, people, members, obsidian } = host, text = "@阿青";
+  const [{ create, spec }] = registered(host), mentions = create({
     state: { doc: { length: text.length, toString: () => text }, field: field => (field === obsidian.editorLivePreviewField ? true : { file: { path: NOTE } }) },
     visibleRanges: [{ from: 0, to: text.length }],
   });
-  const { attributes } = mentions.decorations[0].spec;
+  const { attributes } = spec.decorations(mentions)[0].spec;
   assert.equal(attributes.title, "Alice Chen · @alice");
   assert.equal(attributes.style, "--orbit-person-hue:" + people.personColor("alice", members));
   mentions.destroy();
-  assert.equal(extension.mentionViews.size, 0);
+  assert.equal(extension.drawing.mentionViews.size, 0);
 });

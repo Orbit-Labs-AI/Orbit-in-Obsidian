@@ -165,6 +165,8 @@ function openSteps(operation) {
   return [...roots, ...operation.attachments.filter(entry => !entry.done)].filter(isOpen).map(({ path, to }) => ({ path, to }));
 }
 
+const isGone = ({ path, to }, was, here, host) => !here && !to && Boolean(was.words) && !host.isElsewhere(path);
+
 async function byFacts(operation, host) {
   const problems = [], wait = new Set();
   let current = operation;
@@ -188,12 +190,25 @@ async function byPerson(operation, host) {
     if (moved && was.words && moved.words === was.words) { current = received(current, step.path, moved); continue; }
     const here = await host.look(step.path);
     if (isPlanned(step, was, here)) continue;
-    if (!here && !step.to && was.words && !host.isElsewhere(step.path)) { current = received(current, step.path, was); continue; }
+    if (isGone(step, was, here, host)) { current = received(current, step.path, was); continue; }
     problems.push({ target: step.path, reason: here ? "changed" : "gone", files: changedFiles(current, step.path, here) });
     current = dropped(current, step.path);
     if (current.state === "rolled-back") break;
   }
   return { operation: current, problems, wait: new Set() };
+}
+
+async function byRetry(operation, host) {
+  const start = await byFacts(operation, host), wait = new Set(start.wait), problems = [];
+  let current = start.operation;
+  for (const problem of start.problems) {
+    const step = openSteps(current).find(({ path }) => path === problem.target), was = evidenceFor(current, step.path);
+    const here = await host.look(step.path).catch(error => ({ error }));
+    if (!isGone(step, was, here, host)) { problems.push(problem); continue; }
+    current = received(current, step.path, was);
+    wait.delete(nfc(step.path));
+  }
+  return { operation: current, problems, wait };
 }
 
 async function carryOut(start, host) {
@@ -263,7 +278,7 @@ function closed(operation, errors) {
 }
 
 function abandoned(operation, errors) {
-  const { rows, roots } = shapeOf(operation), isBegun = rows.size > 0 && roots.some(({ path }) => isTaken(operation, path));
+  const { rows, roots } = shapeOf(operation), isBegun = operation.state === "partial" || (rows.size > 0 && roots.some(({ path }) => isTaken(operation, path)));
   return withState(operation, isBegun ? "partial" : "rolled-back", errors);
 }
 
@@ -307,5 +322,5 @@ function returning(operation, documents) {
 }
 
 module.exports = {
-  BLANK, hashOf, nfc, isAt, isRow, isPage, keyOf, attachmentKey, planOf, receiptRow, plannedRow, shapeOf, evidenceFor, isTaken, isSame, sameDocument, holds, begin, byFacts, byPerson, perform, abandoned, rivalOf, whereIs, returning,
+  BLANK, hashOf, nfc, isAt, isRow, isPage, keyOf, attachmentKey, planOf, receiptRow, plannedRow, shapeOf, evidenceFor, isTaken, isSame, sameDocument, holds, begin, byFacts, byPerson, byRetry, perform, abandoned, rivalOf, whereIs, returning,
 };

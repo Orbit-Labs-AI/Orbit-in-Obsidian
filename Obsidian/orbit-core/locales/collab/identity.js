@@ -118,7 +118,6 @@ module.exports = Object.assign({}, require("./common"), {
   "Refresh your own Git identity first.": "请先刷新你的身份。",
   "This note was moved or replaced, or your account changed, before the change was saved. Nothing was changed; open the note and try again.": "保存前，这篇笔记被移动或替换，或者你的账号变了。没有修改任何内容，请重新打开笔记再试。",
   "This document is excluded by the shared scope.": "此文档已被扫描范围排除。",
-  "Save the document's unsaved text before changing its author.": "请先保存文档中尚未保存的文字，再修改作者。",
   "Author changed while choosing; review the property again.": "选择期间作者已改变，请重新检查属性。",
   "The owner changed while choosing; review the property again.": "选择期间负责人已改变，请重新检查属性。",
   "Only the page's owner or a maintainer can hand the page to another member.": "只有页面的负责人或维护者可以把页面转交给其他成员。",

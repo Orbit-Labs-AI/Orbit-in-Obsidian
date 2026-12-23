@@ -174,6 +174,12 @@ it("the public vote action refuses old buttons for a changed question, choices, 
   assert.deepEqual(saved()?.values.choices, ["a"]);
 });
 
+it("the public vote action refuses in words for the member, so that the plugin that asked can show them", async t => {
+  const { id, plugin } = await scene(t);
+  const refused = await plugin.vote(id, ["unknown"]).then(() => null, error => error);
+  assert.ok(refused.memberMessage && refused.memberMessage === refused.message && !refused.cause, refused.message);
+});
+
 it("a vote sent through the two-argument API still checks the wording at the write", async t => {
   const { host, id, edit, plugin, saved } = await scene(t);
   const gate = host.device.holdNextWrite();

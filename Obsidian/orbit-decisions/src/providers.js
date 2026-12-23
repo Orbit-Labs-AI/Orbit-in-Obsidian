@@ -57,7 +57,7 @@ const need = (ok, code, msg, values) => { if (!ok) throw coded(code, msg, values
 const must = (ok, msg) => { if (!ok) throw new Error(msg); };
 const queued = (plugin, fn) => (typeof plugin?.enqueue === "function" ? plugin.enqueue(fn) : fn());
 const pluginApi = (app, id) => app?.plugins?.plugins?.[id]?.api || null;
-const routerOf = app => app?.[require("../../orbit-core/runtime/shared").ORBIT_SHARED_KEY]?.router || null;
+const routerOf = app => require("../../orbit-core/runtime/router").getRouter(app);
 const canPickMembers = api => typeof api?.pickMembers === "function";
 
 function provider(app) {
@@ -135,15 +135,14 @@ function boardProvider(app) {
 
 function canOpenTask(app, api, taskId) {
   if (!taskId) return false;
-  if (routerOf(app)?.has?.("board.openTask") || boardProvider(app)) return true;
+  if (routerOf(app).has("board.openTask") || boardProvider(app)) return true;
   const p = typeof api?.workspace?.openSource === "function" && api.get?.("task", taskId)?.source?.path;
   return !!p && !!app?.vault?.getAbstractFileByPath?.(p);
 }
 
 async function openLinkedTask(app, api, taskId) {
   must(taskId, "This decision has no available task link. Refresh its journal first.");
-  const r = routerOf(app);
-  if (typeof r?.open === "function" && await r.open("board.openTask", { id: taskId })) return true;
+  if (await routerOf(app).open("board.openTask", { id: taskId })) return true;
   const board = boardProvider(app);
   if (board) return board.openTask(taskId);
   must(canOpenTask(app, api, taskId), "Enable Orbit Board with API v1 to open the linked task.");

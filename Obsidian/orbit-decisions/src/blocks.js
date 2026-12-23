@@ -2,6 +2,7 @@
 
 const { TFile } = require("obsidian");
 const { t, language } = require("../../orbit-core/runtime/i18n");
+const { rewriteNote } = require("../../orbit-core/storage/open-editor");
 const { safePath, archivedPath } = require("../../orbit-core/storage/vault-paths");
 const { DECISION_OPTIONS_MAX, OPTION_LABEL_MAX_CHARS, RECORD_TITLE_MAX_CHARS } = require("../../orbit-core/collab/core-constants");
 const { parseDecisionBlock, isDecisionFence } = require("../../orbit-core/collab/decisions-tally");
@@ -214,8 +215,8 @@ function insertBlock(source, id) {
 
 async function removePlacement(app, { path, block, inserted, replaced }) {
   const tries = [[inserted, replaced], [`${block}\n`, ""], [block, ""]];
-  const hitOf = s => tries.map(([n, r]) => [s.indexOf(n), n, r]).find(([i]) => i >= 0);
-  const view = app.workspace.getLeavesOfType("markdown").map(l => l.view).find(v => v?.file?.path === path && v.editor);
+  const hitOf = (s, inNote = text => text) => tries.map(pair => pair.map(inNote)).map(([n, r]) => [s.indexOf(n), n, r]).find(([i]) => i >= 0);
+  const view = app.workspace.getLeavesOfType("markdown").map(l => l.view).find(v => v?.file?.path === path && v.editor && v.getMode?.() !== "preview");
   if (view) {
     const ed = view.editor, s = ed.getValue(), hit = hitOf(s);
     must(hit && s.indexOf(hit[1], hit[0] + 1) < 0, "The vote's block is no longer in the note.");
@@ -224,14 +225,11 @@ async function removePlacement(app, { path, block, inserted, replaced }) {
   }
   const file = app.vault.getAbstractFileByPath(path);
   must(file instanceof TFile, "The note is no longer there.");
-  let removed = false;
-  await app.vault.process(file, s => {
-    const hit = hitOf(s);
-    if (!hit) return s;
-    removed = true;
+  await rewriteNote(app, file, s => {
+    const hit = hitOf(s, text => (s.includes("\r\n") ? text.replace(/\n/g, "\r\n") : text));
+    must(hit, "The vote's block is no longer in the note.");
     return s.slice(0, hit[0]) + hit[2] + s.slice(hit[0] + hit[1].length);
   });
-  must(removed, "The vote's block is no longer in the note.");
 }
 
 const restoreEditor = s => { try { s.editor.focus?.(); s.editor.setSelection?.(s.from, s.to); } catch {} };
