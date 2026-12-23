@@ -13,7 +13,7 @@ const FILES = {
   "Collaboration/team/team.json": json({ schema: 1, tieBreaker: "alice", decisionFormat: 2, decisionFormatBy: "alice", decisionFormatAt: "2026-11-01T00:00:00.000Z" }),
   "Collaboration/team/scope.json": json({ version: 1, rosterSource: "Team.md", watchedFolders: [""], excludedFolders: ["Tools", "Collaboration"] }),
   "Team.md": "| Login | Name |\n| --- | --- |\n| `alice` | Alice |\n| `bob` | Bob |\n",
-  "Guides/Update.md": page("alice", [], "# Update"), [PLAN]: page("alice", [], "# Plan"), [REPORT]: page("alice", ["Reviewer:", "  - bob"], "# Report"),
+  "Guides/Update.md": page("alice", [], "# Update"), [PLAN]: page("alice", [], "# Plan\n\n@bob please check the budget."), [REPORT]: page("alice", ["Reviewer:", "  - bob"], "# Report"),
 };
 const NEEDS = { projects: "orbit-projects", sync: "orbit-sync" };
 
@@ -35,6 +35,7 @@ test("a refusal before anything was written says what is wrong with the request,
   const git = createGitLab(t, { files: FILES }), alice = await device(git, "alice", hosts), bob = await device(git, "bob", hosts);
   const { value: task } = await alice.send("task.create", { values: { title: "Ship it", assignees: ["alice"] } });
   assert.deepEqual([Boolean(task), await alice.send("review.request", { path: REPORT })].map(answer => answer.code || answer), [true, "accepted"]);
+  const mention = (await alice.send("workspace.query", {})).value.find(({ nativeKind }) => nativeKind === "mention");
   const low = { priority: "low" }, before = [alice.texts(), bob.texts()], wrong = [];
   for (const [who, operation, params, expected] of [
     [bob, "document.create", { path: PLAN }, "CONFLICT"], [bob, "document.create", { path: "Nowhere/x.md" }, "NOT_FOUND"], [bob, "document.create", { path: "Notes/x.md", authorship: "x" }, "INVALID_ARGUMENT"],
@@ -50,6 +51,8 @@ test("a refusal before anything was written says what is wrong with the request,
     [alice, "task.create", { values: {} }, "INVALID_ARGUMENT"], [alice, "task.create", { values: { title: "x", assignees: ["zoe"] } }, "INVALID_ARGUMENT"],
     [alice, "task.toggle", { id: task.id, expectedHeads: ["old"] }, "CONFLICT"], [alice, "task.toggle", { id: task.id }, "INVALID_ARGUMENT"], [alice, "task.toggle", { id: "x", expectedHeads: [] }, "NOT_FOUND"],
     [alice, "task.accept", { id: "x" }, "NOT_FOUND"], [alice, "task.accept", { id: "x", values: { x: 1 } }, "INVALID_ARGUMENT"],
+    [alice, "task.link", { id: mention.id, taskId: task.id, expectedHeads: ["old"] }, "CONFLICT"], [alice, "task.link", { id: mention.id, taskId: task.id }, "INVALID_ARGUMENT"],
+    [alice, "task.link", { id: "x", taskId: task.id, expectedHeads: task.heads }, "NOT_FOUND"], [alice, "task.link", { id: mention.id, taskId: "x", expectedHeads: [] }, "NOT_FOUND"],
     [alice, "workspace.canvas", { ids: [] }, "INVALID_ARGUMENT"], [alice, "workspace.canvas", { ids: ["x"] }, "NOT_FOUND"],
     [alice, "team.set", { decisionFormat: 1 }, "CONFLICT"], [alice, "reminders.ack", { id: "x" }, "NOT_FOUND"], [alice, "comment.query", {}, "PLUGIN_DISABLED"],
     [alice, "projects.set", {}, "INVALID_ARGUMENT"], [alice, "projects.set", { projects: { X: {} } }, "INVALID_ARGUMENT"],

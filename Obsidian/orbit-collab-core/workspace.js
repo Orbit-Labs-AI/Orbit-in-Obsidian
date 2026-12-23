@@ -2040,8 +2040,8 @@ class WorkspaceService {
   }
   async linkMention(id, taskId, expectedHeads, link = true, { beforeWrite, notes } = {}) {
     this.assertWrite();
-    if (typeof id !== "string" || !id || typeof taskId !== "string" || !taskId) fail("Provide the mention id and the taskId.");
-    if (!Array.isArray(expectedHeads)) fail("Query the task, then provide expectedHeads for a guarded update.");
+    if (typeof id !== "string" || !id || typeof taskId !== "string" || !taskId) fail("Provide the mention id and the taskId.", "INVALID_ARGUMENT");
+    if (!Array.isArray(expectedHeads)) fail("Query the task, then provide expectedHeads for a guarded update.", "INVALID_ARGUMENT");
     let mentions = this.mentionsWith(id, taskId, link);
     const task = this.get(taskId), mention = this.get(id);
     if (mentions && link && !mention.source.stable && sameJson(task.heads, expectedHeads)) {
@@ -2055,15 +2055,15 @@ class WorkspaceService {
   }
   mentionsWith(id, taskId, link) {
     const task = this.get(taskId);
-    if (!task || isCand(task)) fail("Native task not found; refresh the watched folders.");
-    if (!task.source.personal) fail("Only tasks in member task notes can link mentions.");
+    if (!task || isCand(task)) fail("Native task not found; refresh the watched folders.", "NOT_FOUND");
+    if (!task.source.personal) fail("Only tasks in member task notes can link mentions.", "INVALID_ARGUMENT");
     const cur = Array.isArray(task.values.mentions) ? task.values.mentions : [];
     if (!link) return cur.includes(id) ? cur.filter(x => x !== id) : null;
     const mention = this.get(id);
-    if (!mention || !isCand(mention)) fail("Select a mention or decision-request candidate.");
+    if (!mention || !isCand(mention)) fail("Select a mention or decision-request candidate.", "NOT_FOUND");
     if (cur.includes(id)) return null;
     const holder = this.findRecord(i => i.source.managed && i.id !== taskId && (i.values.sourceId === id || (i.values.mentions || []).includes(id)));
-    if (holder) fail(holder.values.sourceId === id ? "This mention was converted to a task already." : "This mention is linked to another task already. Unlink it there first.");
+    if (holder) fail(holder.values.sourceId === id ? "This mention was converted to a task already." : "This mention is linked to another task already. Unlink it there first.", "CONFLICT");
     return [...cur, id];
   }
   promotedTask(id) { return this.findRecord(i => i.source.managed && i.values.sourceId === id); }
