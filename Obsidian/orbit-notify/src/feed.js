@@ -190,10 +190,12 @@ class ActivityFeed {
       },
     };
     const maintainers = await this.maintainers().catch(() => []);
+    const isAnnounced = (id, path, commit) => (this.delivery.state.actors[actor]?.inbox || [])
+      .some(row => row.kind === "mention" && partsOf(row).includes(id) && this.placeOf(row, api) === this.placeOf({ path, at: started, head: commit }, api));
     const analyze = (from, to, extra) => analyzeBatch({
       git, actor, members: api.getMembers(), base: from, head: to, allowed: p => this.allowed(p, api),
       parseYaml: this.parseYaml, journal, locate: id => api.comments?.location?.(id) ?? null, maintainers,
-      takenAt: (p, commit) => namesOfPage(api.moves, p, { commit, since: started })[0].took, ...extra,
+      takenAt: (p, commit) => namesOfPage(api.moves, p, { commit, since: started })[0].took, isAnnounced, ...extra,
     });
     const analyzePage = async (from, page, scope) => {
       const to = page.last, last = commits[index.get(to)], names = page.names, was = await page.nameAt(from);
@@ -204,7 +206,7 @@ class ActivityFeed {
         span = commits.filter(c => through.has(c.sha) && !before.has(c.sha)
           && (c.paths || []).some(e => names.has(e.path) || names.has(e.oldPath)));
       } else span = await git.log(from, to, { details: true, paths: [...names] });
-      const over = was ? { paths: [page.path], renamed: was === page.path ? null : { path: page.path, oldPath: was } } : { paths: [...names] };
+      const over = was ? { paths: [page.path], renamed: was === page.path ? null : { path: page.path, oldPath: was } } : { paths: [...page.written] };
       return { ...await analyze(from, to, { scope: { ...scope, ...over }, commits: was ? page.commitsUnder(was, span) : span, limits: UNLIMITED }), was };
     };
     if (mem.eventsTo !== head) {
@@ -327,7 +329,7 @@ class ActivityFeed {
       const own = unit.paths.map(p => editId(p, key));
       const isSamePage = row => (mem.unnamed ? row.id === previous?.id : this.placeOf(row, api) === this.placeOf({ path: unit.path, at: unit.at, head: unit.last }, api));
       let ep = this.episode(actor, unit, pending, read, own, page.names, isSamePage);
-      if (ep) for (const name of [ep.path, ep.change.path]) page.names.add(name);
+      if (ep) page.include(ep.path, ep.change.path);
       const extraNotices = [];
       const compared = async from => {
         const net = await analyzePage(from, page, { ...scope, key });

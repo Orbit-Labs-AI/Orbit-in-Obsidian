@@ -58,7 +58,7 @@ A counted day:
 5. An unread row takes in the author's next change of the same page when that began less than 24 hours after the row's last commit, also when somebody renamed the page in between. It keeps its ID and raises no second banner. The page is compared with itself, under the name that it had in the commit where the row begins. When the page is back at its old text, the row goes. A new page that has the name of a renamed one is another page. When Identity could not read the names for 10 minutes, a change that goes on stays in its row, and each other change keeps a row of its own.
 6. Once the row has been read, the next text starts a new one. It shows the difference from the commit that the reader saw, on whichever device that was.
 7. A commit that changes the text of more than 20 pages does not wait and gives one row with their number. Mentions and assignments in it keep their own rows.
-8. A row's ID is a SHA-256 of the reader and what the row is about, so all devices of an account find the same rows. For a mention that is the page's path, the text of the line and which of the equal lines it is. If the page took its name from another page that had moved away, the commit in which it did so is part of the ID: the next weekly report that asks in the same words has a mention of its own, unread and with a banner.
+8. A row's ID is a SHA-256 of the reader and what the row is about, so all devices of an account find the same rows. For a mention that is the page's path, the text of the line and which of the equal lines it is. If the page took its name from another page that had moved away, the commit in which it did so is part of the ID: the next weekly report that asks in the same words has a mention of its own, unread and with a banner. A mention of this page that the inbox already holds without that commit in its ID, from an older build or from a time when Identity could not read the names, keeps its ID and is not announced again.
 9. A mention is announced once; moving or correcting its line announces nothing. A line less than 80 % like every removed line with a mention is new, unless the page says `orbit_notify_rewrites: false`: then only a higher number of mentions counts.
 10. A row says `agent: true` when the page is an agent's, or when a commit of the sender behind it has an `Assisted-by` trailer.
 
@@ -110,7 +110,7 @@ The read position stays before a change that waits, so a restart loses nothing. 
 1. `visit:head` and `visit:at` are the commit and the time of the reading that the member saw, not of the click.
 2. They are written for the member whose list was on the screen: with **Mark all as seen**, and when the tab is closed on **Since your last visit** after its list was in front for at least 5 seconds.
 3. Nothing is written when the page only opened in the background, when the tab moves to another window, or when Orbit Notify is updated, reloaded or switched off.
-4. The visit never goes back: one that is older than the saved one is not written, on any device of the account. A visit from a clock that runs ahead therefore holds until the other clocks have passed it.
+4. The visit never goes back: one that is older than the saved one is not written, on any device of the account. A saved visit more than 10 minutes in the future comes from a clock that ran ahead and holds nothing back: the next visit replaces it.
 
 ## How a day is counted
 
