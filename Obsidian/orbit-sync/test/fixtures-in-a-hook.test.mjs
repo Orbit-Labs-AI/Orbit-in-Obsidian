@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 
 import { createGitLab, environmentWithoutGit } from "../../orbit-testkit/git.mjs";
 
@@ -13,9 +13,10 @@ const SETS_UP = {
 };
 
 for (const [name, script] of Object.entries(SETS_UP)) test(`${name} leave alone the repository that a Git hook was started for`, t => {
-  const lab = createGitLab(t), theirs = lab.clone("developer"), git = path.join(theirs, ".git");
+  const lab = createGitLab(t, { branch: "main" }), theirs = lab.clone("developer"), git = path.join(theirs, ".git");
   const state = () => [lab.git(theirs, "for-each-ref"), lab.git(lab.remote, "for-each-ref"), fs.readFileSync(path.join(git, "config"), "utf8"), fs.readFileSync(path.join(git, "index"), "hex"), lab.git(theirs, "count-objects")];
-  const before = state(), hook = { GIT_DIR: git, GIT_WORK_TREE: theirs, GIT_INDEX_FILE: path.join(git, "index"), GIT_PREFIX: "", GIT_AUTHOR_NAME: "developer" };
-  execFileSync(process.execPath, ["--input-type=module", "-e", script], { cwd: theirs, env: { ...environmentWithoutGit(), ...hook }, stdio: "pipe" });
+  const before = state(), hook = { GIT_DIR: git, GIT_INDEX_FILE: path.join(git, "index"), GIT_PREFIX: "", GIT_AUTHOR_NAME: "developer" };
+  const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], { cwd: theirs, env: { ...environmentWithoutGit(), ...hook }, encoding: "utf8" });
   assert.deepEqual(state(), before);
+  assert.equal(run.status, 0, run.stderr);
 });
