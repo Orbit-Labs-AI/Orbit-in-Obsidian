@@ -1,7 +1,8 @@
 "use strict";
 const { documentLifecycle, deletedDocument, deletedThread, boundDecision, rowId, cluster, missedByFeed } = require("../../orbit-collab-core/notifications");
-const { partsOf, headMark, hasHeadMarks, markHeads } = require("../../orbit-core/collab/activity-parts");
+const { partsOf, whenNamed, headMark, hasHeadMarks, markHeads } = require("../../orbit-core/collab/activity-parts");
 const { notifyRound, mentionText } = require("../../orbit-core/collab/activity");
+const { namesOf } = require("../../orbit-collab-core/notify-sections");
 const { digest, archivedPath, protectedPath } = require("../../orbit-core/collab/markdown");
 const { DAY, READ_MARK_DAYS, SEEN_MAX, isMention, isNews, isAcceptance, SNAPSHOT_MAX, HASH, CANDIDATES, ERR, basename, fileOf, record, snapshotOf, shareable, isObj, safely, mapGet, sameDeps } = require("./common");
 
@@ -78,8 +79,8 @@ class Lists {
         const th = deletedThread(this.app, row.topicId, lc);
         if (th) return th;
       }
-      const p = row.kind === "agent" && row.paths?.length ? row.paths[0] : row.origin || row.path;
-      return typeof p === "string" && p ? deletedDocument(this.app, p, lc) : null;
+      const p = row.origin || (row.kind === "agent" && row.paths?.[0]) || row.path;
+      return typeof p === "string" && p ? deletedDocument(this.app, p, lc, whenNamed(row)) : null;
     });
   }
   activity(actor) {
@@ -129,7 +130,8 @@ class Lists {
       if (r.kind !== "mention" || (timed && !Number.isFinite(r.at))) continue;
       const at = Number.isFinite(r.at) ? r.at : 0;
       for (const id of partsOf(r)) newer(ids, id, at);
-      for (const p of new Set([r.path, r.origin])) if (p) { newer(pageMax, p, at); if (r.line > 0) newer(lines, `${p}\u0000${r.line}`, at); }
+      for (const p of [r.path, r.origin]) if (p) newer(pageMax, p, at);
+      if (r.line > 0) for (const p of namesOf(r)) newer(lines, `${p}\u0000${r.line}`, at);
       if (r.origin && r.origin !== r.path) mapGet(origins, r.path, () => new Set()).add(r.origin);
     }
     return { ids, lines, origins, pageMax, comments };
@@ -246,20 +248,23 @@ class Lists {
     });
     return times;
   }
-  livePath(path, api) {
-    if (typeof path !== "string" || !path || fileOf(this.app, path)) return path;
+  livePath(path, api, named = null) {
+    if (typeof path !== "string" || !path || (!named && fileOf(this.app, path))) return path;
     return safely(() => {
-      const f = api?.moves?.version === 1 && typeof api.moves.resolve === "function" ? api.moves.resolve(path) : null;
-      return typeof f === "string" && f && fileOf(this.app, f) ? f : path;
+      const f = api?.moves?.version === 1 && typeof api.moves.resolve === "function" ? api.moves.resolve(path, named || {}) : null;
+      if (typeof f === "string" && f && fileOf(this.app, f)) return f;
+      const gone = named && deletedDocument(this.app, path, undefined, named);
+      return gone ? gone.path : path;
     }, path);
   }
+  placeOf(row, api) { return this.livePath(row.origin || row.path, api, whenNamed(row)); }
   liveRow(row, api) {
     if (!row || ["notice", "release", "message"].includes(row.kind)) return row;
-    const p = this.livePath(row.path, api), paths = isArr(row.paths) ? row.paths.map(x => this.livePath(x, api)) : row.paths;
+    const origin = row.origin || row.path, p = this.placeOf(row, api), paths = isArr(row.paths) ? row.paths.map(path => this.livePath(path, api, whenNamed(row))) : row.paths;
     if (p === row.path && (!isArr(paths) || paths.every((x, i) => x === row.paths[i]))) return row;
-    const next = { ...row, origin: row.origin || row.path, path: p, ...(isArr(paths) ? { paths } : {}) };
+    const next = { ...row, origin, path: p, ...(p !== origin && fileOf(this.app, origin) ? { reused: true } : {}), ...(isArr(paths) ? { paths } : {}) };
     for (const pre of ["doc:", "thread:document:"]) {
-      if (p !== row.path && String(row.group).startsWith(`${pre}${row.path}:`)) next.group = `${pre}${p}${row.group.slice(pre.length + row.path.length)}`;
+      if (p !== row.path && String(row.group).startsWith(`${pre}${row.path}:`)) next.group = `${pre}${p || row.id}${row.group.slice(pre.length + row.path.length)}`;
     }
     if (row.kind === "agent" && isArr(paths) && row.group === `agent:page:${row.paths[0]}`) next.group = `agent:page:${paths[0]}`;
     return next;
@@ -343,7 +348,8 @@ class Lists {
     if (Object.keys(vals).length) store.setMany(vals);
     this.changed();
   }
-  pageTarget(p, api) { const live = this.livePath(p, api); return typeof live === "string" && live && !archivedPath(live, this.app) && !protectedPath(live) ? live : ""; }
+  pageOf(row, api) { return this.pageTarget(row.origin || row.targetId, api, whenNamed(row)); }
+  pageTarget(p, api, named = null) { const live = this.livePath(p, api, named); return typeof live === "string" && live && !archivedPath(live, this.app) && !protectedPath(live) ? live : ""; }
   priorPageIds(row, actor, api) {
     if (!row || row.kind !== "page" || !actor || typeof row.targetId !== "string" || !row.targetId) return [];
     const tag = row.category === "page-revise" ? "page-changes" : row.category === "page-rereview" ? "page-revised" : "page";
@@ -377,7 +383,7 @@ class Lists {
     if (memo && sameDeps(memo.deps, deps) && Math.abs(now - memo.now) < 30000 && (memo.recorded || !keep)) return memo.result;
     const listed = this.todos(rows), acked = rows.filter(r => r.acknowledged && !isNews(r));
     this.noteSince(listed);
-    const subj = r => `${r.kind}:${r.kind === "page" ? this.pageTarget(r.targetId, api) || r.targetId : r.targetId}`;
+    const subj = r => `${r.kind}:${r.kind === "page" ? this.pageOf(r, api) || r.targetId : r.targetId}`;
     const subjects = new Set([...listed, ...acked].map(subj)), ids = new Set([...listed, ...acked].map(r => r.id));
     const titles = { ...this.device.titles }, writes = {}, open = [], done = [], kept = [];
     let titlesDirty = false;
@@ -423,14 +429,14 @@ class Lists {
       const drop = () => { dropSnap(); if (store.get(`a:${id}`) !== undefined) writes[`a:${id}`] = null; };
       if (now - (arch ?? seen) >= ARCHIVE_KEEP || subjects.has(subj(item)) || item.kind === "release") { drop(); continue; }
       if (item.kind === "page") {
-        const rawLive = this.livePath(item.targetId, api);
+        const rawLive = this.livePath(item.targetId, api, whenNamed(item));
         if (rawLive && (archivedPath(rawLive, this.app) || protectedPath(rawLive))) { dropSnap(); continue; }
       }
       if (isNews(item)) continue;
       const ended = this.endState(item, api, actor);
       if (ended === "held") { kept.push(item); open.push({ ...item, held: this.heldHold(api, item.kind, item.targetId) }); continue; }
       if (ended === "removed") { if (this.deleteConfirmed(item, api)) drop(); continue; }
-      const livePage = item.kind === "page" ? this.pageTarget(item.targetId, api) : "";
+      const livePage = item.kind === "page" ? this.pageOf(item, api) : "";
       const res = livePage && livePage !== item.targetId
         ? { ...item, origin: item.origin || item.targetId, targetId: livePage, sourcePath: livePage, title: basename(livePage) } : item;
       kept.push(item);
@@ -447,7 +453,7 @@ class Lists {
   deleteConfirmed(item, api) {
     const missing = p => typeof p === "string" && Boolean(p) && !fileOf(this.app, p) && !deletedDocument(this.app, p);
     if (item.kind === "page") {
-      const r = this.livePath(item.targetId, api);
+      const r = this.livePath(item.targetId, api, whenNamed(item));
       return api?.moves?.ready?.() !== false && !archivedPath(r, this.app) && !protectedPath(r) && missing(r);
     }
     if (item.kind === "task") return missing(item.sourcePath) || this.gone(api, "task", item.targetId, false, "");
@@ -462,7 +468,7 @@ class Lists {
     const id = item.targetId;
     if (item.kind === "sync") return "completed";
     if (item.kind === "page") {
-      const p = this.pageTarget(id, api);
+      const p = this.pageOf(item, api);
       if (!p || !fileOf(this.app, p)) return "removed";
       const rev = this.review(api, p);
       if (!rev) return "ended";

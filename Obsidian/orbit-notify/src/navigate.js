@@ -2,6 +2,7 @@
 const { openPlace, clickMode } = require("../../orbit-core/collab/reveal");
 const { PROVIDED_KIND } = require("./providers");
 const { t } = require("../../orbit-core/runtime/i18n");
+const { whenNamed } = require("../../orbit-core/collab/activity-parts");
 const { isNews, CANDIDATES, ERR, basename, fileOf, mdFile, record, reviewUi, safely, isObj, activityRows } = require("./common");
 
 const nav = () => require("../../orbit-collab-core/reminder-targets");
@@ -84,7 +85,10 @@ class Navigation {
       },
     };
   }
+  async placesRead(api) { if (safely(() => api.moves.ready()) === false) await Promise.resolve(safely(() => api.moves.current())).catch(() => false); }
   async openActivity(actor, entry, api, event = null, { page = false } = {}) {
+    this.requireSame(actor, api);
+    await this.placesRead(api);
     this.requireSame(actor, api);
     const id = typeof entry === "string" ? entry : this.headRow(entry).id;
     const inbox = new Map((this.delivery?.inbox(actor) || []).map(r => [r.id, r]));
@@ -145,7 +149,7 @@ class Navigation {
     const board = this.boardApi(), item = this.noticeOf(row);
     if (!item) throw new Error("This notice was withdrawn or has expired.");
     if (typeof board?.openNotices === "function") return board.openNotices(item.record.id);
-    const p = this.livePath(item.record.paths?.[0], api);
+    const p = this.livePath(item.record.paths?.[0], api, { since: Date.parse(item.record.at) });
     return p && this.allowed(p, api) && fileOf(this.app, p) ? nav().revealPage(this.app, p, opts) : null;
   }
   async openEditHistory({ path, change }, api) { return changeViews().openChanges(this.app, this.requirePage(path, api), { change }); }
@@ -208,9 +212,10 @@ class Navigation {
       );
       if (routed !== undefined) return routed;
     }
-    const resolved = row.kind === "page" ? this.livePath(row.targetId, api) : "";
+    if (row.kind === "page") await this.placesRead(api);
+    const resolved = row.kind === "page" ? this.livePath(row.origin || row.targetId, api, whenNamed(row)) : "";
     const p = row.kind === "page" ? resolved : CANDIDATES.has(row.category) || row.category === "document-review" ? record(api, "task", row.targetId)?.source?.path : "";
-    if (p && !this.allowed(p, api)) throw new Error(ERR.page);
+    if ((p || row.kind === "page") && !this.allowed(p, api)) throw new Error(ERR.page);
     if (CANDIDATES.has(row.category) && !p) throw new Error("This mention is no longer available.");
     if (row.kind === "document") await this.thawed(api, "comment", row.commentId || row.targetId);
     const targetRow = row.kind === "page" && resolved && resolved !== row.targetId ? { ...row, targetId: resolved, sourcePath: resolved } : row;

@@ -202,7 +202,7 @@ added: 2026-12-23
 | `api.moves.isCommitted(path)` | 现在这个路径上的页面，是不是由一次已经读过的提交带来的。刚写到或刚放回这里的页面是 `false`：读到它的提交之前，无法知道它是不是原来那一页 |
 | `api.moves.livesOn(path, { since, gone, removed })` | 成员（`removed.by`）在 `removed.path` 删除了这个页面后，它是否还在别处。Git 误认作被删页面的新页面不算 |
 | `api.moves.isLater({ sha, at }, { since, event, gone })` | 一次提交是否在写下记录之后；还没读完历史时是 `null` |
-| `api.documentLifecycle` | `status(path)`、`history(path)`、`deletionsAt(path, since)`、`deletedPaths()`。`status(path, { since, event })` 说明一条记录所指的那一页后来怎样了；那一页已经删除、最后的名称又被另一页使用时，`path` 为空 |
+| `api.documentLifecycle` | `status(path)`、`history(path)`、`deletionsAt(path, since)`、`deletedPaths()`。`status(path, { since, event })` 说明一条记录所指的那一页后来怎样了；那一页已经删除、最后的名称又被另一页使用时，`path` 为空。`status`、`resolve` 和 `trail` 也接受 `{ since, commit }`：指那个提交里在这个路径上的页面，只有 Git 里没有这个提交时才看时间 |
 | `orbit-moves:changed`、`orbit-identity:lifecycle`、`orbit-references:changed`、`orbit-lifecycle:health` | 页面移动了；状态变了；操作或文件有增减；一次检查结束了 |
 
 `document.archive`、`document.delete`、`document.restore` 和 `lifecycle.…` 这些请求，见[桥接参考](../agent-bridge-reference.zh-CN.md)。除 `lifecycle.retry` 外，会写入的请求只有在 `dryRun` 为 `false` 时才真正执行，否则只说明会做什么。

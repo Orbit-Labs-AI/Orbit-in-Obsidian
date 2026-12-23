@@ -139,6 +139,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         const store = this.store(actor), keys = ids.map(id => `r:${id}`).filter(key => store.get(key) === undefined);
         if (keys.length) { store.setMany(Object.fromEntries(keys.map(key => [key, 1]))); this.changed(); }
       },
+      placeOf: (row, api) => this.placeOf(row, api),
       onStart: actor => {
         const s = this.store(actor);
         if (s.memory) { (this.pendingStart ||= {})[actor] ||= Date.now(); return; }
@@ -889,10 +890,10 @@ for (const [load, prop, names] of [
   [bulletinMod, "Bulletin", "bulletinState saveBulletin bulletinChecks requireActor bulletinData readBulletin bulletinEvents bulletinRecords"
     + " bulletinPending checkBulletinRows settleBulletinRow bulletinShows markVisit openBulletinItem openBulletinChanges openBulletin bulletinStart"],
   [todosMod, "Lists", "actorOf arrivals activityRead deletedSubject activity activityEntries providedEntries mentionRows coveredBy tellerOf toldByReminder mentionEntries"
-    + " mentionTimes livePath liveRow accountOf marksOf markActivity noteSince todoRead markTodos settleTodo markDelivered markAllTodosRead archiveTodos restoreTodo"
-    + " pageTarget priorPageIds archivedAt snapshotRow todoList deleteConfirmed endState todos"],
+    + " mentionTimes livePath placeOf liveRow accountOf marksOf markActivity noteSince todoRead markTodos settleTodo markDelivered markAllTodosRead archiveTodos restoreTodo"
+    + " pageOf pageTarget priorPageIds archivedAt snapshotRow todoList deleteConfirmed endState todos"],
   [navMod, "Navigation", "routeBoard sameIdentity requireSame openMode headRow nearNote noted openHistory landed openConflict openTarget"
-    + " openMention openProvided requirePage editSpan openActivity thawed goActivity openNotice openEditHistory openTopic"
+    + " openMention openProvided requirePage editSpan openActivity placesRead thawed goActivity openNotice openEditHistory openTopic"
     + " openPath openPlaceRecord openRecord openDecision openTask openReminder"],
   [releasesMod, "Releases", "invalidateReleases releases readReleases trustedReleases upToDate releaseRows ingestReleases releaseOf openRelease"
     + " releasePrompt copyReleasePrompt restartObsidian"],

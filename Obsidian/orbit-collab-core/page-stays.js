@@ -131,7 +131,13 @@ class PageStays {
     go(page);
     return ends;
   }
-  pageSince(path, { since = 0, gone = null, slack = 0, event = "" } = {}) {
+  pageIn(path, commit) {
+    const read = { sha: commit, node: this.graph.of(commit) }, isPast = by => knows(read, by);
+    return (read.node && this.at(path).find(stay => (!stay.seen || isPast(stay.came)) && !stay.left.some(exit => isPast(exit.by)))) || null;
+  }
+  pageSince(path, { since = 0, gone = null, slack = 0, event = "", commit = "" } = {}) {
+    const read = this.pageIn(path, commit);
+    if (read) return read;
     const stays = [...this.at(path)].sort(byArrival), known = gone ? stays.flatMap(stay => stay.left).find(exit => exit.by.sha === gone)?.by : null, timed = gone === null || (gone !== "" && !known), came = this.brought.get(event);
     const from = since - since % 1000 - (timed ? slack : 0), endOf = exit => (exit.to && nfc(exit.to.path) === nfc(path) ? exit.by : stepOf(exit));
     const isLater = exit => (exit.by.sha ? Boolean(came) || !(timed || exit.pasted) || endOf(exit).at >= from : exit.by.at > since);
