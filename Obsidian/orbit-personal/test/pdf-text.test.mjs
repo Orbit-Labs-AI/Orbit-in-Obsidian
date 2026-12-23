@@ -21,10 +21,12 @@ endbfchar
 endbfrange
 `;
 
-function smallPdf(cmap) {
+const FONTS = Object.freeze({ type0: name => ["<</Type /Font\n/Subtype /Type0\n/BaseFont /AAAAAA+" + name + "\n/ToUnicode 5 0 R>>"], type3: name => ["<</Type /Font\n/Subtype /Type3\n/ToUnicode 5 0 R\n/FontDescriptor 6 0 R>>", "<</Type /FontDescriptor\n/FontName /BAAAAA+" + name + ">>"] });
+
+function smallPdf(cmap, [font, ...more] = ["<</Type /Font\n/ToUnicode 5 0 R>>"]) {
   const stream = zlib.deflateSync(Buffer.from(cmap, "latin1")).toString("latin1");
   const objects = ["<</Type /Catalog\n/Pages 2 0 R>>", "<</Type /Pages\n/Count 1\n/Kids [3 0 R]>>", "<</Type /Page\n/Parent 2 0 R\n/Resources <</Font <</F1 4 0 R>>>>>>",
-    "<</Type /Font\n/ToUnicode 5 0 R>>", `<</Filter /FlateDecode\n/Length ${stream.length}>> stream\n${stream}\nendstream`];
+    font, `<</Filter /FlateDecode\n/Length ${stream.length}>> stream\n${stream}\nendstream`, ...more];
   let text = "%PDF-1.4\n", table = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
   objects.forEach((body, index) => { table += `${String(text.length).padStart(10, "0")} 00000 n \n`; text += `${index + 1} 0 obj\n${body}\nendobj\n`; });
   const at = text.length;
@@ -52,13 +54,26 @@ async function printed(bytes) {
   }
 }
 
+function cmapInUse(text) {
+  const object = objectInUse(text, 5), start = object.indexOf("stream\n") + 7, length = Number(/\/Length (\d+)/.exec(object)[1]);
+  return zlib.inflateSync(Buffer.from(object.slice(start, start + length), "latin1")).toString("latin1");
+}
+const hex = text => text.charCodeAt(0).toString(16).toUpperCase();
+const mapped = text => `1 beginbfchar\n<0011> <${hex(text)}>\nendbfchar\n`;
+
 describe("the text inside an exported PDF", () => {
   it("holds the characters that were written, not the radicals that share their shape in the font, so a search finds them", async () => {
     const bytes = smallPdf(CMAP), text = await printed(bytes);
     assert.ok(text.startsWith(bytes.toString("latin1")), "the printed file stays as it is in front of the addition");
-    const object = objectInUse(text, 5), start = object.indexOf("stream\n") + 7, length = Number(/\/Length (\d+)/.exec(object)[1]);
-    const cmap = zlib.inflateSync(Buffer.from(object.slice(start, start + length), "latin1")).toString("latin1");
-    assert.equal(cmap, CMAP.replace("<2F00> <2F00>", "<2F00> <4E00>").replace("<00662EDA>", "<00669875>").replace("<0020> <0022> <2F41>", "<0020> <0022> [<6534> <6587> <6597>]"));
+    assert.equal(cmapInUse(text), CMAP.replace("<2F00> <2F00>", "<2F00> <4E00>").replace("<00662EDA>", "<00669875>").replace("<0020> <0022> <2F41>", "<0020> <0022> [<6534> <6587> <6597>]"));
+  });
+
+  it("holds the character that the font itself draws in the radical's place: Songti, Heiti, Hiragino and Libian give some of them another one", async () => {
+    const cases = [["STSongti-SC-Regular", "⼜口"], ["STSongti-SC-Black", "⼜又"], ["PingFangSC-Regular", "⼜又"], ["STHeitiSC-Light", "⺫目"], ["STHeitiTC-Medium", "⼲广"], ["STHeitiSC-Medium", "⾶飘"], ["STHeitiSC-Light", "⼝口"],
+      ["HiraginoSans-W4", "⼾戸"], ["HiraMinProN-W3", "⿊黒"], ["HiraginoSansGB-W3", "⿊黑"], ["STLibianSC-Regular", "⾇舜"], ["STKaitiSC-Regular", "⾇舛"]];
+    for (const [name, [radical, character]] of cases) for (const font of [FONTS.type0(name), FONTS.type3(name)]) {
+      assert.equal(cmapInUse(await printed(smallPdf(mapped(radical), font))), mapped(character), `${radical} in ${name}`);
+    }
   });
 
   it("leaves a file without such characters byte for byte as it was printed", async () => {

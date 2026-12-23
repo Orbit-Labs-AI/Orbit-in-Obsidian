@@ -274,11 +274,14 @@ async function repairPdf(fp, hs) {
     return e < 0 ? null : txt.slice(a, e);
     };
   const ref = (s, k) => { const m = new RegExp(`/${k} (\\d+) 0 R`).exec(s || ""); return m ? +m[1] : null; };
-  const chg = [];
-  for (const n of new Set([...txt.matchAll(/\/ToUnicode (\d+) 0 R/g)].map(m => +m[1]))) {
+  const chg = [], fontAt = at => {
+    const dict = txt.slice(txt.lastIndexOf(" obj", at), txt.indexOf("endobj", at));
+    return /\/BaseFont\s*\/([^\s/<>[\]()]+)/.exec(dict)?.[1] || /\/FontName\s*\/([^\s/<>[\]()]+)/.exec(obj(ref(dict, "FontDescriptor")))?.[1] || "";
+  };
+  for (const [n, at] of new Map([...txt.matchAll(/\/ToUnicode (\d+) 0 R/g)].map(m => [+m[1], m.index]))) {
     const a = offs.get(n), b = a === undefined ? -1 : txt.indexOf("stream", a), dict = b < 0 ? "" : txt.slice(a, b), len = /\/Length (\d+)(?! \d+ R)/.exec(dict)?.[1];
     if (!len || !/\/Filter\s*\/FlateDecode\b/.test(dict) || /\/DecodeParms\b/.test(dict)) continue;
-    const from = b + (txt[b + 6] === "\r" ? 8 : 7), cmap = zlib.inflateSync(data.subarray(from, from + +len)).toString("latin1"), mended = plainIdeographs(cmap);
+    const from = b + (txt[b + 6] === "\r" ? 8 : 7), cmap = zlib.inflateSync(data.subarray(from, from + +len)).toString("latin1"), mended = plainIdeographs(cmap, fontAt(at));
     if (mended === cmap) continue;
     const z = zlib.deflateSync(Buffer.from(mended, "latin1")).toString("latin1");
     chg.push({ n, s: `${n} 0 obj\n<</Filter /FlateDecode\n/Length ${z.length}>> stream\n${z}\nendstream\n` });
