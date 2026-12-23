@@ -154,6 +154,7 @@ class VaultFiles {
       if ([f.was, f.now].some(e => e?.mode === GITLINK)) continue;
       const there = await this.look(this.at(f.path), f.path, versionsOf(f)).catch(() => ({})), other = f.now ? await this.inPlaceOfFolder(f.path, folders) : "";
       if (there.oid === null) found.set(f.path, there.raw);
+      if (there.folder && f.now && (await this.namesUnder(this.at(f.path)).catch(() => [])).some(name => !going.has(`${f.path}/${name}`))) found.set(f.path, "");
       if (other && !going.has(other)) found.set(other, "");
     }
     return found;
@@ -183,7 +184,7 @@ class VaultFiles {
       if (now?.mode === GITLINK || (!now && was?.mode !== GITLINK)) return DONE;
       const empty = await this.fs.rmdir(file).then(() => true, () => false);
       if (!now) return DONE;
-      if (!empty) return WAITS;
+      if (!empty) return isPlain(now) && now.sha !== oidOf(was) ? MINE : WAITS;
     } else if (there.oid === oidOf(now) && fitsMode(there.executable, now)) {
       if (!now) await removeEmptyFolders(this.fs, this.root, p);
       return DONE;

@@ -236,12 +236,19 @@ describe("the files of a pull", () => {
     assert.deepEqual([...(await at.vault.changed([change("shared/new.md", null, text("new\n"))])).keys()], ["shared"], "what is in the way is named");
   });
 
-  it("take the place of an empty folder, and leave one with other files in it alone", async () => {
-    const changes = [change("empty", null, text("a file\n")), change("full", null, text("a file\n")), change("module", submodule, null), change("used-module", submodule, null)];
-    const at = vaultOf({ "empty/": "", "full/own.md": "own\n", "module/": "", "used-module/own.md": "own\n" }, changes);
-    assert.deepEqual(pathsOf((await at.land()).waits), ["full"]);
-    assert.deepEqual(at.seen(), { empty: "a file\n", "full/own.md": "own\n", "used-module/own.md": "own\n" });
+  it("take the place of an empty folder, and name one with other files in it as the member's own, before and while they land", async () => {
+    const changes = [change("empty", null, text("a file\n")), change("full", null, text("a file\n")), change("module", submodule, null), change("used-module", submodule, null), change("was-folder/x.md", text("x\n"), null), change("was-folder", null, text("now a file\n"))];
+    const at = vaultOf({ "empty/": "", "full/own.md": "own\n", "module/": "", "used-module/own.md": "own\n", "was-folder/x.md": "x\n" }, changes);
+    assert.deepEqual([...(await at.vault.changed(changes)).keys()], ["full"]);
+    const { mine, waits } = await at.land();
+    assert.deepEqual([pathsOf(mine), waits], [["full"], []]);
+    assert.deepEqual(at.seen(), { empty: "a file\n", "full/own.md": "own\n", "used-module/own.md": "own\n", "was-folder": "now a file\n" });
     assert.equal(at.disk.exists("module"), false);
+  });
+
+  it("wait where a folder stands in the place of a page that only has to come back", async () => {
+    const at = vaultOf({ "team/b.md/own.md": "own\n" }, [change("team/b.md", text("two\n"), text("two\n"))]), { mine, waits } = await at.land();
+    assert.deepEqual([mine, pathsOf(waits), at.seen()], [[], ["team/b.md"], { "team/b.md/own.md": "own\n" }]);
   });
 
   it("take over a text that was saved under the old name, but only where the new page is as the team wrote it", async () => {

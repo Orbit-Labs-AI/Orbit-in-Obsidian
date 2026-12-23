@@ -11,7 +11,7 @@ const { managedPath, noteKind, notePolicy, judgeChange, renameIndex } = require(
 const { GitRecords } = require("./git-records");
 const { HeldSince } = require("./held-since");
 const { CLOSED, PagePolicies, allowRecordMoves, foreignWriter, guardRecordMove } = require("./page-policies");
-const { mergeFile } = require("./merge");
+const { copyPath, mergeFile } = require("./merge");
 const { holdsNothingOf } = require("./note-merge");
 const { keptFolder, isProtected } = require("./protection");
 const { mergeCommitsAuthored, loadSigners, verifyCommitSignature, authorityOf, parseLog } = require("./trust");
@@ -62,6 +62,11 @@ function parseDiffFiles(toks) {
     }
   }
   return out;
+}
+
+function besideFolder(p, content, login, now) {
+  const path = copyPath(p, login, now);
+  return { content: null, copies: [{ path, content }], conflicts: [{ kind: "moved", copyPath: path }] };
 }
 
 class AccessPart {
@@ -484,10 +489,11 @@ class AccessPart {
     if (theirs === null) return 0;
     for (let i = 0, kept = "[]"; i < MERGE_TRIES; i++) {
       const { conflicts, done } = await this.inFileQueue(async () => {
-        let ours;
-        try { ours = await this.fs.readFile(this.workFile(p)); } catch (err) { if (["ENOENT", "ENOTDIR", "EISDIR"].includes(err?.code)) return { conflicts: [], done: true }; throw err; }
-        let res = mergeFile({ path: p, base, ours, theirs, now });
-        if (res.copies.length) res = mergeFile({ path: p, base, ours, theirs, theirsLogin: await this.lastAuthor(theirsPath), now });
+        let ours = null;
+        try { ours = await this.fs.readFile(this.workFile(p)); } catch (err) { if (!["ENOENT", "ENOTDIR", "EISDIR"].includes(err?.code)) throw err; if (err.code !== "EISDIR" || base?.equals(theirs)) return { conflicts: [], done: true }; }
+        let res = ours ? mergeFile({ path: p, base, ours, theirs, now }) : besideFolder(p, theirs, await this.lastAuthor(theirsPath), now);
+        if (!ours) this.dirty = true;
+        else if (res.copies.length) res = mergeFile({ path: p, base, ours, theirs, theirsLogin: await this.lastAuthor(theirsPath), now });
         if (JSON.stringify(res.conflicts) !== kept) return { conflicts: res.conflicts, done: false };
         for (const c of res.copies) await ensureWrite(this.fs, this.workFile(c.path), c.content);
         return { conflicts: res.conflicts, done: res.content === null || res.content.equals(ours) || await this.replaceText(p, ours, res.content) };
