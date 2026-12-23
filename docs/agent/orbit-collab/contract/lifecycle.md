@@ -197,7 +197,7 @@ For agents, `CONFLICT` says that a file was not what Orbit expected and nothing 
 | `api.references.intercept("archive", files)` | For a plugin that archives files itself: `applied` or `cancelled` (it moves nothing), or `native` (it goes on) |
 | `api.references.recordState(kind, id)` | What an operation says about an item: `kept`, `archived` or `deleted` |
 | `api.moves.resolve(path, { sure })` | Where the page is: the path itself while a file is there, else its new path, or `null` when it is gone or not known yet. Before storing the answer, await `current()` and pass `sure` |
-| `api.moves.trail(path, { since, gone })` | For a record that must not land on another page: the places where the page may be that had this path then |
+| `api.moves.trail(path, { since, gone, here })` | For a record that must not land on another page: the places where the page may be that had this path then. With `here: true` only places where it is, none once it was deleted |
 | `api.moves.isLater({ sha, at }, { since, event, gone })` | Whether a commit came after a record was written; `null` until the history has been read |
 | `api.documentLifecycle` | `status(path)`, `history(path)`, `deletionsAt(path, since)`, `deletedPaths()` |
 | `orbit-moves:changed`, `orbit-identity:lifecycle`, `orbit-references:changed`, `orbit-lifecycle:health` | Pages moved; a state changed; operations or files came or went; a check ended |

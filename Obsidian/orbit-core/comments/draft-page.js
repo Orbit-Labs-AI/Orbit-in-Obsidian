@@ -16,7 +16,7 @@ class DraftPages {
   knows(path) { return safe(() => this.moves.ready(path)) === true; }
   goneFrom(path) { return safe(() => this.moves.leftFrom(path).gone) ?? undefined; }
   trail({ path, since, gone }) {
-    const places = this.knows(path) && safe(() => this.moves.trail(path, { since, gone }));
+    const places = this.knows(path) && safe(() => this.moves.trail(path, { since, gone, here: true }));
     return places && places.every(place => this.knows(place)) ? places : null;
   }
   withKey(key) { return (safe(() => this.comments.documents()) || []).filter(d => d.documentKey === key).map(d => d.path); }
@@ -28,8 +28,8 @@ class DraftPages {
   }
 
   replaced({ path, file, gone }) {
-    const left = this.goneFrom(path);
-    return Boolean(file && this.fileAt(path) !== file) || (gone !== undefined && left !== undefined && left !== gone);
+    const left = this.goneFrom(path), cameBack = gone !== undefined && left !== undefined && left !== gone;
+    return Boolean(file) && !cameBack && this.fileAt(path) !== file;
   }
 
   placeOf(bound) {
