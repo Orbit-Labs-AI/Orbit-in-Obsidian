@@ -274,11 +274,14 @@ async function repairPdf(fp, hs) {
     return e < 0 ? null : txt.slice(a, e);
     };
   const ref = (s, k) => { const m = new RegExp(`/${k} (\\d+) 0 R`).exec(s || ""); return m ? +m[1] : null; };
-  const chg = [];
-  for (const n of new Set([...txt.matchAll(/\/ToUnicode (\d+) 0 R/g)].map(m => +m[1]))) {
+  const chg = [], fontAt = at => {
+    const dict = txt.slice(txt.lastIndexOf(" obj", at), txt.indexOf("endobj", at));
+    return /\/BaseFont\s*\/([^\s/<>[\]()]+)/.exec(dict)?.[1] || /\/FontName\s*\/([^\s/<>[\]()]+)/.exec(obj(ref(dict, "FontDescriptor")))?.[1] || "";
+  };
+  for (const [n, at] of new Map([...txt.matchAll(/\/ToUnicode (\d+) 0 R/g)].map(m => [+m[1], m.index]))) {
     const a = offs.get(n), b = a === undefined ? -1 : txt.indexOf("stream", a), dict = b < 0 ? "" : txt.slice(a, b), len = /\/Length (\d+)(?! \d+ R)/.exec(dict)?.[1];
     if (!len || !/\/Filter\s*\/FlateDecode\b/.test(dict) || /\/DecodeParms\b/.test(dict)) continue;
-    const from = b + (txt[b + 6] === "\r" ? 8 : 7), cmap = zlib.inflateSync(data.subarray(from, from + +len)).toString("latin1"), mended = plainIdeographs(cmap);
+    const from = b + (txt[b + 6] === "\r" ? 8 : 7), cmap = zlib.inflateSync(data.subarray(from, from + +len)).toString("latin1"), mended = plainIdeographs(cmap, fontAt(at));
     if (mended === cmap) continue;
     const z = zlib.deflateSync(Buffer.from(mended, "latin1")).toString("latin1");
     chg.push({ n, s: `${n} 0 obj\n<</Filter /FlateDecode\n/Length ${z.length}>> stream\n${z}\nendstream\n` });
@@ -304,8 +307,10 @@ async function repairPdf(fp, hs) {
   chg.sort((a, b) => a.n - b.n);
   let body = txt.endsWith("\n") ? "" : "\n", tbl = "xref\n0 1\n0000000000 65535 f \n";
   for (const it of chg) { tbl += `${it.n} 1\n${`${data.length + body.length}`.padStart(10, "0")} 00000 n \n`; body += `${it.s}endobj\n`; }
-  await fs.promises.appendFile(fp, Buffer.from(`${body}${tbl}trailer\n<</Size ${sz}\n/Root ${rt} 0 R\n${inf
-    ? `/Info ${inf} 0 R\n` : ""}/Prev ${xAt}>>\nstartxref\n${data.length + body.length}\n%%EOF\n`, "latin1"));
+  const addition = Buffer.from(`${body}${tbl}trailer\n<</Size ${sz}\n/Root ${rt} 0 R\n${inf
+    ? `/Info ${inf} 0 R\n` : ""}/Prev ${xAt}>>\nstartxref\n${data.length + body.length}\n%%EOF\n`, "latin1");
+  try { await fs.promises.appendFile(fp, addition); }
+  catch (error) { await fs.promises.truncate(fp, data.length); throw error; }
   return true;
 }
 
@@ -577,7 +582,7 @@ class PrintDocument {
         const room = e.clientWidth; if (!e.closest(".fit") && room > 0 && e.scrollWidth > room + 1) shrink(e, room, () => room * e.scrollWidth / e.clientWidth);
       }
     }
-    g.pageHeight = g.single ? clamp(r.getBoundingClientRect().height * g.scale / PX + g.top + g.bottom + 1, 20, MAX_PAGE_MM) : g.height;
+    g.pageHeight = g.single ? clamp(this.printedHeight(r) * g.scale / PX + g.top + g.bottom + 1, 20, MAX_PAGE_MM) : g.height;
     rp(r, "width");
     const now = window.moment?.(), vars = {
       title: this.title, date: now ? now.format("YYYY-MM-DD") : new Date().toISOString().slice(0, 10), time: now ? now.format("HH:mm") : "", vault: app.vault.getName() };
@@ -588,6 +593,23 @@ class PrintDocument {
       const c = tplContent(s[px + sf], vars); if (c) pcss += `@${e}-${al}{content:${c};text-align:${al};${box}}`;
     }
     this.pageS.textContent = `${pcss}}`; this.geom = g;
+  }
+
+  printedHeight(r) {
+    const lines = [];
+    for (const table of qsa(r, "table.fit")) {
+      const width = `${PRINTED_LINE_PX / num(table.style.getPropertyValue("zoom"), 1)}px`;
+      for (const cell of qsa(table, "td,th")) {
+        const now = this.win.getComputedStyle(cell);
+        for (const side of ["top", "right", "bottom", "left"].map(s => `border-${s}-width`)) {
+          if (num(now.getPropertyValue(side), 0) > 0) lines.push([cell, side, width, cell.style.getPropertyValue(side), cell.style.getPropertyPriority(side)]);
+        }
+      }
+    }
+    for (const [cell, side, width] of lines) sp(cell, side, width, "important");
+    const { height } = r.getBoundingClientRect();
+    for (const [cell, side, , ...own] of lines) sp(cell, side, ...own);
+    return height;
   }
 
   print(filepath, s, open) {

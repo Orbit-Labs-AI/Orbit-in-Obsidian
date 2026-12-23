@@ -71,6 +71,8 @@ A footnote[^1] here, and a link to [[#Parts]].
 `,
   'Notes/Other.md': '# Other title\n\nSee [[#Second part]] below.\n\n## Second part\n\nEMBEDDED-TEXT of the second part.\n',
   'Notes/Wide.md': [9, 14, 20].map(table).join('\n\n') + `\n\n> [!info] 标注\n${table(12).split('\n').map(line => `> ${line}`).join('\n')}\n\n$$\n${Array.from({ length: 30 }, (_, n) => `a_{${n}}x^{${n}}`).join('+')}\n$$\n`,
+  'Notes/Rows.md': `${table(16)}\n${Array.from({ length: 40 }, (_, line) => row(16, n => 'word '.repeat(1 + (line * n) % 4))).join('\n')}\n\nAFTER-ROWS\n`,
+  'Notes/Fonts.md': '目录与广告，飘来，又一口。\n',
   'Notes/Base.md': '![[List.base]]\n\nAFTER-BASE\n',
   'Notes/List.base': 'views:\n  - type: table\n    name: Everything\n    filters:\n      and:\n        - file.folder == "Set"\n    order: [file.name]\n',
   'Notes/Long.md': Array.from({ length: 12 }, (_, index) => `# Section ${index + 1}\n\n${paragraphs(`section ${index + 1}`, 9)}`).join('\n\n'),
@@ -199,6 +201,14 @@ export async function run(env, built, run, results) {
       run.check(`Wide tables and formulas end inside the margin (${name})`, wide.text.includes('Column20') && wide.pages.every(page => page.right <= limit), { right: wide.pages.map(page => Math.round(page.right * 10) / 10), limit });
     }
     await picture(host, at('wide.pdf'), 1, path.join(shots, 'pdf-wide.png'));
+    await exportNotes(host, 'Notes/Rows.md', at('rows.pdf'), { pageSize: 'Single' });
+    const rows = await read(host, at('rows.pdf'));
+    run.check('One long page is one page with a wide table of many rows too', rows.count === 1 && rows.text.includes('AFTER-ROWS'), { pages: rows.count, height: rows.pages[0].height });
+    for (const font of ['Songti SC', 'Heiti SC']) {
+      await exportNotes(host, 'Notes/Fonts.md', at('font.pdf'), { fontFamily: `"${font}"` });
+      const { text } = await read(host, at('font.pdf'));
+      run.check(`Text set in ${font} is in the file as it was written`, text.includes('目录与广告，飘来，又一口。'), text);
+    }
     await exportNotes(host, 'Notes/Base.md', at('base.pdf'));
     const base = await read(host, at('base.pdf'));
     run.check('An embedded Base is printed with its rows and without its buttons', ['Everything', '10Ten', 'AFTER-BASE'].every(text => base.text.includes(text)) && !/Sort|Filter|Search/.test(base.text), base.text);

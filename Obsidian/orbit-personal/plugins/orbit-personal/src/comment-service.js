@@ -61,6 +61,7 @@ class CommentService {
   setAside() { return [...this.store.setAside.values()]; }
   roots() { return this.store.roots(); }
   repliesOf(rootId) { return this.store.repliesOf(rootId); }
+  emptied(root) { return [root, ...this.repliesOf(root.id)].every(r => r.values.deleted && !Object.keys(r.conflicts).length); }
   rootOf(id) { const r = this.store.get(id); return r && r.values.documentId === id && !r.values.parentId ? r : null; }
   pathOf(root) {
     const cur = root?.values?.anchor?.path || "";
@@ -162,7 +163,7 @@ class CommentService {
       "author")) throw coded("Orbit in Obsidian Personal has one person: filter with writer (agent or human) instead of author.", "INVALID_ARGUMENT");
     const spec = threadFilter(filters);
     if (!this.healthy()) throw coded("Comments are not ready. Try again once the vault has loaded.", "NOT_READY");
-    const roots = this.roots().filter(r => !spec.path || this.onPath(r, spec.path));
+    const roots = this.roots().filter(r => !this.emptied(r) && (!spec.path || this.onPath(r, spec.path)));
     const models = (await this.models(roots)).filter(th => threadMatches(th, spec)).sort(byActivity);
     const page = models.filter(th => afterCursor(th, spec.cursor)).slice(0, spec.limit), last = page.at(-1);
     return { threads: page, next: last && models.indexOf(last) < models.length - 1 ? cursorOf(last) : null, total: models.length, revision: this.threadsRevision() };
@@ -172,8 +173,8 @@ class CommentService {
     if (!root) throw coded("No thread has this ID.", "NOT_FOUND");
     return (await this.models([root]))[0];
   }
-  async pathThreads(path) {
-    return typeof path === "string" && path && this.healthy() ? this.models(this.roots().filter(r => this.pathOf(r) === path)) : [];
+  async pathThreads(path, { undoable = () => false } = {}) {
+    return typeof path === "string" && path && this.healthy() ? this.models(this.roots().filter(r => this.pathOf(r) === path && (!this.emptied(r) || undoable(r)))) : [];
     }
   async select({ path, selector } = {}) {
     const { file, raw } = await this.sourceOf(path), text = normalized(raw), target = resolveSelector(raw, selector), whole = target.mode === "document";

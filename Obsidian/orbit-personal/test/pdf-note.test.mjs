@@ -51,6 +51,20 @@ describe("what is wider than the page", () => {
   });
 });
 
+describe("one long page", () => {
+  it("counts the lines of a shrunken table as thick as they are printed, and leaves the table as it was", async () => {
+    const lines = side => `border-${side}-width: 1px`;
+    const { host, job, page } = await printedNote(`<table class="fit" style="zoom: 0.4"><tr><td style="${lines("top")}; ${lines("left")}">a</td><td>b</td></tr></table><table><tr><td style="${lines("top")}">c</td></tr></table>`);
+    const styles = () => [...page.querySelectorAll("td")].map(cell => ["top", "left"].map(side => cell.style.getPropertyValue(`border-${side}-width`)).join("|")), before = styles();
+    let measured = null;
+    page.getBoundingClientRect = () => { measured = styles(); return { height: 700 }; };
+    assert.equal(job.printedHeight(page), 700);
+    assert.deepEqual(measured, ["2.5px|2.5px", "|", "1px|"]);
+    assert.deepEqual(styles(), before);
+    await host.dispose();
+  });
+});
+
 describe("a font typed by name", () => {
   it("is used whatever signs its name holds, alone or in a list", async () => {
     const { host, plugin } = await printedNote(), { cjkFallbackFonts, fontList } = plugin.internals;

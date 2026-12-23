@@ -95,14 +95,14 @@ class HistorySession {
   }
   file(path) { return this.app?.vault?.getAbstractFileByPath?.(path) || null; }
   readFile(file) { const v = this.app.vault; return typeof v.cachedRead === "function" ? v.cachedRead(file) : v.read(file); }
-  async history(path, { limit }) {
+  async history(path, { limit, apart = false }) {
     this.path = path;
     const file = this.file(path), opened = Boolean(this.looks) && !this.looks.has(path);
     if (opened) this.looks.set(path, lastLook(this.app, "", path));
     const [git, sync, recovery] = await Promise.all([
-      this.git.history(path, limit, { file, read: item => this.readFile(item), seen: this.looks?.get(path).head || "" }),
-      this.sync.history(path, limit),
-      this.recovery.history(path, limit),
+      this.git.history(path, limit, { file, read: item => this.readFile(item), seen: this.looks?.get(path).head || "", apart }),
+      this.sync.history(path, limit, { apart }),
+      this.recovery.history(path, limit, { apart }),
     ]);
     if (opened && git.head) markSeen(this.app, "", path, Date.now(), git.head);
     this.git.follow(() => { if (!this.disposed) this.onChange(); });
@@ -110,7 +110,7 @@ class HistorySession {
     const state = { git: git.state, sync: sync.state, recovery: recovery.state, shallow: Boolean(git.shallow) };
     const full = merged.length > limit || git.full || sync.full || recovery.full, notes = merged.length ? notesOf(state) : [];
     if (full && limit >= VIEW_HISTORY_LIMIT) notes.push(t("The history shows the newest {count} versions. Older changes may be missing.", { count: limit }));
-    return { changes: merged.slice(0, limit), full, revision: [git.revision, sync.revision, recovery.revision].join("|"), state, notes };
+    return { changes: apart ? merged : merged.slice(0, limit), full, revision: [git.revision, sync.revision, recovery.revision].join("|"), state, notes };
   }
   async versionTexts(requests) {
     const out = new Map(), git = [];
@@ -239,7 +239,7 @@ function historyVersionSource(app, { open = null, now = () => Date.now(), setTim
   const listOf = async (session, path) => {
     const known = lists.get(path);
     if (known && now() - known.at < LIST_MS) return known.snapshots;
-    const snapshots = snapshotsOf((await session.history(path, { limit: FOLLOW_LIMIT }))?.changes);
+    const snapshots = snapshotsOf((await session.history(path, { limit: FOLLOW_LIMIT, apart: true }))?.changes);
     lists.set(path, { at: now(), snapshots });
     while (lists.size > 64) lists.delete(lists.keys().next().value);
     return snapshots;

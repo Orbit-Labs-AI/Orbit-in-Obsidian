@@ -104,6 +104,23 @@ describe("comments of Orbit in Obsidian Personal beside an open note", () => {
     assert.deepEqual([...margin().cards.keys()], [kept.id]);
   });
 
+  it("a deleted comment without a reply leaves the sidebar, the list for agents and the Board once Undo has ended, and one with a reply stays", async t => {
+    const { ui, clock, wait, service, post, sidebar } = await scene(t), [gone, kept] = [await post("First paragraph"), await post("Second paragraph")];
+    await wait(service.request("comment.reply", { threadId: kept.id, parentId: kept.id, text: "An answer", agent: AGENT, expectedHeads: service.store.get(kept.id).heads }));
+    const side = await sidebar(), shown = () => side.shown.map(thread => thread.id);
+    for (const { id } of [gone, kept]) await wait(ui.remove(id, { expectedHeads: service.store.get(id).heads }));
+    await clock.advance(1000);
+    assert.deepEqual(shown(), [gone.id, kept.id]);
+    side.cards.get(gone.id).el.querySelector(".orbit-discussion-undo").click();
+    await clock.advance(500);
+    assert.equal(service.store.get(gone.id).values.deleted, false);
+    await wait(ui.remove(gone.id, { expectedHeads: service.store.get(gone.id).heads }));
+    await clock.advance(9000);
+    assert.deepEqual([shown(), side.countEl.textContent], [[kept.id], "1"]);
+    assert.deepEqual((await wait(service.request("comment.threads", {}))).threads.map(thread => thread.id), [kept.id]);
+    assert.equal((await wait(service.request("comment.thread", { id: gone.id }))).thread.deleted, true);
+  });
+
   it("a comment moves to the passage that another device chose for it although a note is saved in the same moment", async t => {
     const { app, ui, clock, wait, service, post, host } = await scene(t, { files: { "Other.md": "# Other\n\nAnother sentence to comment on.\n" } });
     const { id } = await post("First paragraph"), other = app.vault.getFileByPath("Other.md"), { captureAnchor } = host.source("orbit-core/collab/comment-anchor.js");
@@ -114,6 +131,25 @@ describe("comments of Orbit in Obsidian Personal beside an open note", () => {
     await wait(service.store.append(id, { anchor, authors: ["me"] }, { parents: service.store.get(id).heads }));
     await clock.advance(1000);
     assert.equal(ui.location(id).from, from);
+  });
+
+  it("follows a passage that is rewritten step by step in the same sitting in which the comment was written", async t => {
+    const { app, ui, clock, wait, service, file, post } = await scene(t), rows = [], { id } = await post("First paragraph about the budget.");
+    app.internalPlugins.getEnabledPluginById = name => (name === "file-recovery" ? { db: { transaction: () => ({ store: { index: () => ({ getAll: async path => rows.filter(row => row.path === path) }) } }) } } : null);
+    const keep = data => { rows.push({ path: NOTE, ts: clock.now(), data }); };
+    keep(TEXT);
+    const steps = ["First paragraph about all the costs.", "First words about all the costs of it.", "Opening words, with all the costs of it in them."];
+    for (const step of steps) {
+      await clock.advance(5 * 60000);
+      const text = TEXT.replace("First paragraph about the budget.", step);
+      await wait(app.vault.modify(file, text));
+      keep(text);
+      await clock.advance(1000);
+      await wait(service.follower.idle());
+      await clock.advance(1000);
+      const place = ui.location(id);
+      assert.deepEqual([place.status, place.follow?.state, text.slice(place.from, place.to)], ["attached", "followed", step]);
+    }
   });
 
   it("finds a rewritten passage again when File recovery opens its snapshots only after the comments were read", async t => {
