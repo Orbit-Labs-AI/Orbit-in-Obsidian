@@ -67,8 +67,8 @@ Without Node.js, copy the plugin folders from `dist/` into `<vault>/.obsidian/pl
 
 Run the installer of the new version on the same vault and restart Obsidian. With Obsidian Sync, update one device first and let it finish syncing before you start the others.
 
-- **From 0.0.2 to 0.0.8**, the first start takes your tasks from `Orbit/任务.md` and its quarter pages into `Orbit/data/tasks/`. Text of your own in these pages stays there.
-- **From 0.0.1**, update to 0.0.8 first ([earlier releases](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases)) and start Obsidian once. Later versions no longer move the folder `Collaboration/` and the task list of 0.0.1.
+- **From 0.0.2 to 0.0.9**, the first start takes your tasks from `Orbit/任务.md` and its quarter pages into `Orbit/data/tasks/`. Text of your own in these pages stays there.
+- **From 0.0.1**, update to 0.0.9 first ([all releases](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases)) and start Obsidian once. Later versions no longer move the folder `Collaboration/` and the task list of 0.0.1.
 
 ## What you get
 
@@ -351,7 +351,7 @@ A request is one JSON object of at most 1 MiB, with the name of the request in `
 | `reminders.list` | – | The to-dos |
 | `scope.get`, `scope.set` | `watchedFolders`, `excludedFolders` | The folders whose checkboxes are read |
 | `workspace.canvas` | `ids` (1 to 200 tasks), `title` | `path` of the canvas, `count` |
-| `workspace.migrate` | `path` of a task list of 0.0.2 to 0.0.8, `dryRun` | `tasks`, `keptText`, `stats`, `applied` |
+| `workspace.migrate` | `path` of a task list of 0.0.2 to 0.0.9, `dryRun` | `tasks`, `keptText`, `stats`, `applied` |
 | `board.layout.get`, `board.layout.set` | `nodes` | The positions on the whiteboard |
 
 The fields of a task are `title` (at most 300 characters), `description`, `status` (`backlog`, `todo`, `in-progress`, `in-review`, `done`, `canceled`), `priority` (`none`, `low`, `medium`, `high`, `urgent`), `due` (`YYYY-MM-DD`), `labels`, `project`, `cycle`, `parentId`, `related`, `blockedBy`, `links`, `note`, `rank` and `archived`. A field that no task has is refused. For example:

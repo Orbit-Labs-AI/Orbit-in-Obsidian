@@ -67,8 +67,8 @@ node install.mjs "/path/to/your vault" --enable
 
 对同一个库运行新版本的安装程序，然后重启 Obsidian。使用 Obsidian Sync 时，先更新一台设备，等它同步完，再启动其他设备。
 
-- **从 0.0.2 到 0.0.8 更新**：第一次启动时，会把 `Orbit/任务.md` 和它的季度页里的任务移到 `Orbit/data/tasks/`。你自己写在这些页面里的文字留在原处。
-- **从 0.0.1 更新**：先更新到 0.0.8（[早期版本](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases)），启动一次 Obsidian。之后的版本不再移动 0.0.1 的 `Collaboration/` 文件夹和任务清单。
+- **从 0.0.2 到 0.0.9 更新**：第一次启动时，会把 `Orbit/任务.md` 和它的季度页里的任务移到 `Orbit/data/tasks/`。你自己写在这些页面里的文字留在原处。
+- **从 0.0.1 更新**：先更新到 0.0.9（[所有版本](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases)），启动一次 Obsidian。之后的版本不再移动 0.0.1 的 `Collaboration/` 文件夹和任务清单。
 
 ## 功能
 
@@ -351,7 +351,7 @@ node agent.mjs --vault "<库名>" --path "/path/to/your vault" --input request.j
 | `reminders.list` | – | 待办 |
 | `scope.get`、`scope.set` | `watchedFolders`、`excludedFolders` | 读取哪些文件夹里的复选框 |
 | `workspace.canvas` | `ids`（1 到 200 个任务）、`title` | 画布的 `path`、`count` |
-| `workspace.migrate` | 0.0.2 到 0.0.8 的任务清单的 `path`、`dryRun` | `tasks`、`keptText`、`stats`、`applied` |
+| `workspace.migrate` | 0.0.2 到 0.0.9 的任务清单的 `path`、`dryRun` | `tasks`、`keptText`、`stats`、`applied` |
 | `board.layout.get`、`board.layout.set` | `nodes` | 白板上的位置 |
 
 任务的字段有 `title`（最多 300 个字符）、`description`、`status`（`backlog`、`todo`、`in-progress`、`in-review`、`done`、`canceled`）、`priority`（`none`、`low`、`medium`、`high`、`urgent`）、`due`（`YYYY-MM-DD`）、`labels`、`project`、`cycle`、`parentId`、`related`、`blockedBy`、`links`、`note`、`rank` 和 `archived`。任务没有的字段会被拒绝。例如：

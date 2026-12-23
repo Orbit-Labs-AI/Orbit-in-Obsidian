@@ -50,7 +50,7 @@ Orbit in Obsidian 个人效率版服务于一个人和他自己的库。每一�
 | `root` | `Orbit` | – |
 | `marker` | `Orbit/store.json` | `{"schema": 1, "store": "orbit-personal", "layout": 1, "migratedSchema": 2}` |
 | `readme` | `Orbit/README.md` | 一页说明，写明这个文件夹里有什么 |
-| `tasks` | `Orbit/任务.md` | 0.0.2 到 0.0.8 的任务清单，只读取一次 |
+| `tasks` | `Orbit/任务.md` | 0.0.2 到 0.0.9 的任务清单，只读取一次 |
 | `projects` | `Orbit/projects.json` | `{schema: 1, projects}`：连接到 GitHub 的文件夹 |
 | `canvases` | `Orbit/画布` | 从看板导出的画布 |
 | `data` | `Orbit/data` | – |
@@ -274,8 +274,8 @@ Split View 由 `orbit-core/split-explorer/` 的核心和一个适配器组成：
 
 ## 早期版本的库
 
-- **0.0.2 到 0.0.8** 把任务保存在 `Orbit/任务.md` 和季度页里，这些页面按属性 `orbit_kind: tasks` 查找。第一次启动会把任务移到 `Orbit/data/tasks/`，并从页面里去掉；页面上的其他文字保留。标记文件里的 `migratedSchema: 2` 表示已经完成。
-- **0.0.1** 把记录保存在 `Collaboration/`，插件 ID 是 `orbit-identity`。安装程序会替换这个插件，并带上它的语言、提醒和正文宽度设置，以及已排除的文件夹。现在已经没有代码移动 0.0.1 的记录；0.0.8 还会移动。
+- **0.0.2 到 0.0.9** 把任务保存在 `Orbit/任务.md` 和季度页里，这些页面按属性 `orbit_kind: tasks` 查找。第一次启动会把任务移到 `Orbit/data/tasks/`，并从页面里去掉；页面上的其他文字保留。标记文件里的 `migratedSchema: 2` 表示已经完成。
+- **0.0.1** 把记录保存在 `Collaboration/`，插件 ID 是 `orbit-identity`。安装程序会替换这个插件，并带上它的语言、提醒和正文宽度设置，以及已排除的文件夹。现在已经没有代码移动 0.0.1 的记录；0.0.9 还会移动。
 - 开启 Obsidian Sync 时，第一次启动最多等一分钟，直到 Sync 没有内容要下载。这样，第二台设备收到的是现有的存储，而不是自己再建一个。
 
 ## 代码规则

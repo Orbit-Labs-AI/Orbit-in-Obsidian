@@ -50,7 +50,7 @@ Paths come from `place(key)` in `core/store-layout.js`. No other module spells o
 | `root` | `Orbit` | – |
 | `marker` | `Orbit/store.json` | `{"schema": 1, "store": "orbit-personal", "layout": 1, "migratedSchema": 2}` |
 | `readme` | `Orbit/README.md` | One page that says what the folder holds |
-| `tasks` | `Orbit/任务.md` | The task list of 0.0.2 to 0.0.8, read once |
+| `tasks` | `Orbit/任务.md` | The task list of 0.0.2 to 0.0.9, read once |
 | `projects` | `Orbit/projects.json` | `{schema: 1, projects}`: the folders connected to GitHub |
 | `canvases` | `Orbit/画布` | Canvases exported from Board |
 | `data` | `Orbit/data` | – |
@@ -274,8 +274,8 @@ A refusal has a code that stays the same, such as `CONFLICT`, `NOT_FOUND`, `NOT_
 
 ## Vaults of earlier versions
 
-- **0.0.2 to 0.0.8** kept the tasks in `Orbit/任务.md` and in quarter pages, which are found by the property `orbit_kind: tasks`. The first start takes them into `Orbit/data/tasks/` and removes them from the pages; other text on the pages stays. `migratedSchema: 2` in the marker says that this is done.
-- **0.0.1** kept its records in `Collaboration/` and used the plugin ID `orbit-identity`. The installer replaces that plugin and carries over its settings for language, reminders and text width and its excluded folders. No code moves the records of 0.0.1 any more; 0.0.8 still did.
+- **0.0.2 to 0.0.9** kept the tasks in `Orbit/任务.md` and in quarter pages, which are found by the property `orbit_kind: tasks`. The first start takes them into `Orbit/data/tasks/` and removes them from the pages; other text on the pages stays. `migratedSchema: 2` in the marker says that this is done.
+- **0.0.1** kept its records in `Collaboration/` and used the plugin ID `orbit-identity`. The installer replaces that plugin and carries over its settings for language, reminders and text width and its excluded folders. No code moves the records of 0.0.1 any more; 0.0.9 still did.
 - With Obsidian Sync turned on, a first start waits for at most a minute until Sync has nothing left to download, so that a second device receives the store instead of making one.
 
 ## Code rules
