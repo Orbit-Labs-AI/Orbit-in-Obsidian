@@ -7,7 +7,7 @@ const MASS_DELETE = 100, STORE_BLOB_BYTES = 16 * 1048576;
 const PACKED_IN = new Map([["events", "packs"], ["history", "historyPacks"]]), PACKS = new Set(PACKED_IN.values());
 const place = p => placeOf(p)?.key;
 const nameOf = p => p.slice(p.lastIndexOf("/") + 1);
-const isPage = p => !/\.jsonl?$/i.test(p);
+const isPage = p => !/\.jsonl?$/i.test(p), isRecord = p => inStore(p) && !isPage(p);
 const indexOf = body => body.replace(/\.json$/, ".index.json");
 
 function doubtful(deleted) {
@@ -82,11 +82,16 @@ function missingRecords(was, ...replacements) {
   return p => !paths.get(was.get(p))?.some(to => sameRecord(p, to));
 }
 
-async function lostFiles(engine, { deleted, written, tracked }) {
+function movedPages({ half, moves }, was, added) {
+  const isTaskPage = p => place(p) === "tasks";
+  return p => half.has(p) || (moves.has(p) ? !isTaskPage(p) || isTaskPage(moves.get(p)) : !isTaskPage(p) && added.has(was.get(p)));
+}
+
+async function lostFiles(engine, { deleted, half, moves, written, tracked }) {
   const doubted = doubtful(deleted), gone = new Set(deleted), was = await engine.headBlobs(doubted), now = new Map([...written].filter(([p]) => !tracked.has(p)));
   const added = new Set(now.values()), stored = doubted.filter(inStore), own = await removedByOrbit(engine, stored, was);
-  const records = stored.filter(p => !own.has(p));
-  let lost = doubted.filter(p => !inStore(p) && !added.has(was.get(p)));
+  const records = stored.filter(p => !own.has(p)), isMoved = movedPages({ half, moves }, was, added);
+  let lost = doubted.filter(p => !inStore(p) && !isMoved(p));
   if (!records.length) return lost;
   const names = new Set(records.map(nameOf)), staying = [...tracked].filter(p => !gone.has(p));
   const twins = staying.filter(p => names.has(nameOf(p)) && inStore(p) && !written.has(p));
@@ -98,7 +103,7 @@ async function lostFiles(engine, { deleted, written, tracked }) {
     const ids = await recordsIn(engine, bodies, written);
     lost = lost.filter(p => !PACKED_IN.has(place(p)) || !ids.has(nameOf(p).replace(/\.json$/, "")));
   }
-  return lost;
+  return lost.some(isRecord) ? lost : lost.filter(p => !isMoved(p));
 }
 
-module.exports = { MASS_DELETE, doubtful, lostFiles };
+module.exports = { MASS_DELETE, doubtful, isRecord, lostFiles };
