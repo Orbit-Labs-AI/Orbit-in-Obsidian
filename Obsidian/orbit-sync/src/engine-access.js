@@ -35,7 +35,7 @@ class SyncWait extends Error {
 
 const UNREAD_MERGES = "Orbit Sync cannot read yet which changes are still to be merged, so it commits nothing until it can. Your files stay as they are.";
 const TEXT = /\.(?:md|canvas)$/i, ID_FILE = /^[0-9a-f-]{36}$/, HASH_RE = /^[0-9a-f]{40,64}$/;
-const MERGE_TRIES = 5, RENAME_MS = 3600000, RENAME_MAX = 5000, AUDIT_DELAY_MS = 5000;
+const MERGE_TRIES = 5, RENAME_MS = 3600000, AUDIT_DELAY_MS = 5000;
 const PENDING = "orbit-sync/held-merges.json", AUDIT = "orbit-sync/access-audit.json";
 const ASIDE = "orbit-sync/held-aside";
 const MAX_LISTED = 200, MAX_CROSSED = 50, MAX_NOTES = 20, BLOB_MAX = 2 * 1048576;
@@ -220,7 +220,7 @@ class AccessPart {
 
   async judgeRefused(refused, { context, actor, guard, staged, tracked, policies, index }) {
     const head = this.lastTips?.head || await revParseHead(this.git), team = await this.accessContext();
-    const renames = `${this.renameVersion || 0}:${staged.length ? JSON.stringify(staged) : ""}`, keys = new Map();
+    const renames = `${this.renames.turn}:${staged.length ? JSON.stringify(staged) : ""}`, keys = new Map();
     for (const p of refused.keys()) {
       const stamp = await this.fs.lstat(this.workFile(p)).then(s => `${s.mtimeMs}:${s.ctimeMs}:${s.size}`, () => "-");
       keys.set(p, `${head}\0${guard.key || ""}\0${actor}\0${renames}\0${team.key}\0${stamp}`);
@@ -300,7 +300,7 @@ class AccessPart {
     const seen = new Map(), guessed = new Set();
     for (const [to, i] of this.heldMoves || []) { seen.set(to, i.from); if (i.guess) guessed.add(to); }
     for (const pair of staged) if (!seen.has(pair.to)) seen.set(pair.to, pair.from);
-    for (const [to, i] of this.renames || []) if (!seen.has(to)) seen.set(to, i.from);
+    for (const [to, from] of this.renames.pages()) if (!seen.has(to)) seen.set(to, from);
     const pairs = [], used = new Set(), deleting = new Set(deletes);
     const take = (from, to, guess) => { pairs.push([from, to, guess]); used.add(from); used.add(to); };
     for (const to of creates) {
@@ -372,32 +372,17 @@ class AccessPart {
   }
   clearAccessNotes() { this.set({ accessNotes: [] }); return []; }
 
-  noteRenames(pairs) {
-    if (!Array.isArray(pairs) || !pairs.length) return;
-    this.renames ||= new Map();
-    const at = this.clock.now();
-    for (const pair of pairs) {
-      const [from, to] = Array.isArray(pair) ? pair : [pair?.from, pair?.to];
-      if (typeof from !== "string" || typeof to !== "string" || !from || !to || from === to) continue;
-      this.renames.delete(to);
-      this.renames.set(to, { from, at });
-    }
-    while (this.renames.size > RENAME_MAX) this.renames.delete(this.renames.keys().next().value);
-    this.renameVersion = (this.renameVersion || 0) + 1;
-  }
+  noteRenames(pairs) { if (Array.isArray(pairs)) this.renames.note(pairs, this.clock.now()); }
 
   renamePairs(ctx, actor, staged = []) {
     if (!actor) return [];
-    const now = this.clock.now(), pairs = [...staged];
-    for (const [to, item] of [...(this.renames || [])]) {
-      if (now - item.at > RENAME_MS) { this.renames.delete(to); continue; }
-      for (let step = 0, from = item.from; step < 6 && from; step++, from = this.renames.get(from)?.from) pairs.push({ from, to });
-    }
+    const last = this.renames.last(this.clock.now() - RENAME_MS), pairs = [...staged];
+    for (const [to, { from: first }] of last) for (let step = 0, from = first; step < 6 && from; step++, from = last.get(from)?.from) pairs.push({ from, to });
     return pairs.filter(p => { try { return access.can(ctx, actor, "move", p.from, { to: p.to }).ok; } catch { return false; } });
   }
 
   renameTree(tracked) {
-    const committed = [...(this.renames || [])].filter(([to, i]) => tracked.has(to) && !tracked.has(i.from));
+    const committed = [...this.renames.last(this.clock.now() - RENAME_MS)].filter(([to, i]) => tracked.has(to) && !tracked.has(i.from));
     if (!committed.length) return tracked;
     const tree = new Set(tracked);
     for (const [to, i] of committed) { tree.delete(to); tree.add(i.from); }
@@ -569,6 +554,7 @@ class AccessPart {
   readJson(rel, parse) { return this.records.read(rel, parse); }
   openJson(rel, parse) { return this.records.open(rel, parse); }
   writeJson(rel, val) { return this.records.write(rel, val); }
+  removeJson(rel) { return this.records.remove(rel); }
 
   async openAccessRecord(rel, kind) {
     const { value, aside } = await this.openJson(rel, v => (isObj(v) ? v : null));
@@ -603,7 +589,7 @@ class AccessPart {
 
   async savePending() {
     if (!this.pendingHeld?.size && !this.heldAside?.size && !this.heldOrphans?.size && !this.heldMoves?.size) {
-      await this.fs.unlink(this._gitRel(PENDING)).catch(() => {});
+      await this.removeJson(PENDING).catch(() => {});
       return;
     }
     await this.writeJson(PENDING, {

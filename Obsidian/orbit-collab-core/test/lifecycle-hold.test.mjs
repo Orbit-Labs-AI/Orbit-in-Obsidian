@@ -465,6 +465,30 @@ for (const loss of ["an unload", "a locked record"]) test(`trying a failed delet
   bob.stop();
 });
 
+test("trying a failed archive again keeps sync waiting when an unload stops it half way, and Orbit finishes it by itself", async t => {
+  const storage = new Map(), lock = { isShut: true }, moves = async (from, to) => {
+    if (lock.isShut) throw Object.assign(new Error("locked by another program"), { code: "EBUSY" });
+    bob.disk.outside.rename(from, to);
+    service.dispose();
+  };
+  const { lab, clock, bob, service, records } = await vault(t, { storage, moves });
+  bob.start();
+  await clock.until(service.start());
+  const { operation } = await clock.until(service.apply({ action: "archive", paths: TWO })), [record] = records(), copies = () => JSON.parse(lab.remoteText(record)).documents.map(({ to }) => lab.remoteText(to));
+  await clock.advance(20_000);
+  assert.deepEqual([operation.state, bob.status().state, teamSees(lab)], ["partial", "synced", ["one\n", "other\n"]]);
+  lock.isShut = false;
+  await clock.until(assert.rejects(service.retry(operation.id), /Sync stays paused until this is finished/));
+  await clock.advance(2 * MINUTE);
+  assert.deepEqual([bob.text(NOTE), bob.status().state, teamSees(lab)], [null, "paused", ["one\n", "other\n"]]);
+  const again = lifecycleOf(bob, syncOf(bob), { storage, moves: async (from, to) => bob.disk.outside.rename(from, to) });
+  t.after(() => again.dispose());
+  await clock.until(again.start());
+  await clock.advance(1.2 * MINUTE);
+  assert.deepEqual([bob.status().state, teamSees(lab), stateOf(lab.remoteText(record)), copies()], ["synced", [null, null], "applied", ["one\n", "other\n"]]);
+  bob.stop();
+});
+
 test("a retry that another account finds unfinished goes no further: its record says what was done, and sync goes on", async t => {
   const storage = new Map(), deletes = lockedAtFirst(async path => { bob.disk.outside.remove(path); service.dispose(); });
   const { lab, clock, bob, service, records } = await vault(t, { storage, deletes });

@@ -109,8 +109,10 @@ test("a folder of many pages that gets an impossible name is no deletion on this
   assert.deepEqual([pages().length, bob.status().heldDeletes, listed().filter(([, reason]) => reason === HALF).length], [120, null, 120]);
 });
 
+const parsed = parseProtection(JSON.stringify({ schema: 1, paths: ["Guides/"], allow: [], topLevel: false, gitHook: false, privateFolder: "" }));
+const ANEW = "Written anew.\n\nFrom the first word.\n\nTo the last one.\n", MORE = text => `${text}Bob's own line.\n`;
+
 test("a page that is moved into a protected folder before the device knows whose it is stays for the team, and comes back to its place once it is known", async t => {
-  const parsed = parseProtection(JSON.stringify({ schema: 1, paths: ["Guides/"], allow: [], topLevel: false, gitHook: false, privateFolder: "" }));
   let hold = true;
   const { team, bob, pages, move } = await teamOf(t, { hooks: { protection: async () => ({ rules: rulesFor(parsed, hold ? "" : "bob"), hold }) } });
   move(PLAN, "Guides/plan.md", { seen: false });
@@ -122,9 +124,69 @@ test("a page that is moved into a protected folder before the device knows whose
   assert.deepEqual([pages(), bob.text(PLAN), bob.text("Guides/plan.md")], [[PLAN], TEXT, null]);
 });
 
-test("a renamed page whose new file cannot be read for a moment goes out whole with the next cycle", { skip: process.platform === "win32" || process.getuid() === 0 }, async t => {
+for (const [how, { seen, edit, late = false }] of Object.entries({
+  "Obsidian reported the move and the page was written anew": { seen: true, edit: () => ANEW },
+  "only its lines tell, as another program moved and changed it": { seen: false, edit: MORE },
+  "only the record of this device tells, as the page was written anew and Obsidian was restarted before the account was known": { seen: true, edit: () => ANEW, late: true },
+})) {
+  test(`a page that a member moves into a folder of the maintainers under another name comes back to its place and never leaves the team (${how})`, async t => {
+    let known = !late;
+    const PLACE = "Guides/My plan.md", { team, bob, pages, move } = await teamOf(t, { hooks: { protection: async () => ({ rules: rulesFor(parsed, known ? "bob" : ""), hold: !known }) } });
+    move(PLAN, PLACE, { seen });
+    if (late) await bob.sync("change");
+    bob.edit(PLACE, edit);
+    if (late) { bob.restart(); await bob.sync("startup"); known = true; }
+    for (const reason of ["change", "timer"]) { bob.edit("notes/other.md", MORE); await bob.sync(reason); assert.deepEqual(pages(), [PLAN], reason); }
+    await team.converged();
+    assert.deepEqual([bob.text(PLAN), bob.text(PLACE)], [TEXT, null]);
+    const kept = bob.disk.paths(".git/orbit-sync/kept").filter(p => p.endsWith("/My plan.md"));
+    assert.deepEqual(kept.map(p => bob.text(p)), [edit(TEXT)]);
+    bob.remove(PLAN);
+    await bob.sync("change");
+    assert.deepEqual(pages(), [], "a deletion after that is one");
+  });
+}
+
+test("a page that waits because of its name goes on waiting under its next one, also after a restart and when nothing of its old text is left", async t => {
+  const { bob, pages, listed, move } = await teamOf(t), ONE = "notes/What next?.md", TWO = "archive/What is next?.md";
+  move(PLAN, ONE);
+  bob.write(ONE, ANEW);
+  await bob.sync("change");
+  bob.restart();
+  move(ONE, TWO);
+  await bob.sync("startup");
+  bob.restart();
+  await bob.sync("startup");
+  assert.deepEqual([pages(), listed().map(([p]) => p)], [[PLAN], [TWO, PLAN]]);
+  move(TWO, "archive/next.md");
+  await bob.sync("change");
+  assert.deepEqual(pages(), ["archive/next.md"]);
+});
+
+test("a page that waits stays with the team when the record of its move is damaged and nothing else tells where it came from", async t => {
+  const { bob, pages, move } = await teamOf(t), WAITS = "notes/What next?.md";
+  move(PLAN, WAITS);
+  bob.write(WAITS, ANEW);
+  await bob.sync("change");
+  bob.disk.outside.write(".git/orbit-sync/half-moves.json", "\0".repeat(90));
+  bob.restart();
+  for (const reason of ["startup", "manual"]) { await bob.sync(reason); assert.deepEqual(pages(), [PLAN], reason); }
+});
+
+test("a page begun at the old name of one that waits is a page of its own: its deletion goes out", async t => {
+  const { bob, pages, move } = await teamOf(t), WAITS = "notes/plan?.md";
+  move(PLAN, WAITS);
+  await bob.sync("change");
+  bob.write(PLAN, "Another page, begun by Bob.\n");
+  await bob.sync("change");
+  bob.remove(PLAN);
+  await bob.sync("change");
+  assert.deepEqual([pages(), bob.text(WAITS)], [[], TEXT]);
+});
+
+for (const seen of [true, false]) test(`a renamed page whose new file cannot be read for a moment goes out whole with the next cycle (${seen ? "in Obsidian" : "in the file manager"})`, { skip: process.platform === "win32" || process.getuid() === 0 }, async t => {
   const { team, bob, pages, move } = await teamOf(t), NEW = "notes/roadmap.md", file = path.join(bob.folder, NEW);
-  move(PLAN, NEW);
+  move(PLAN, NEW, { seen });
   fs.chmodSync(file, 0);
   await bob.sync("change");
   assert.deepEqual(pages(), [PLAN]);
