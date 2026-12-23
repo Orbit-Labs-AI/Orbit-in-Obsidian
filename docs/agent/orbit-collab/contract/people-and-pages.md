@@ -152,6 +152,7 @@ Every change is a line. A device appends only to its own file, and each device w
 
 - `op` is `update`, `move` (with the old path in `from`), `owner` (a hand-over, with `from` and `to`), `delete` or `restore`.
 - `doc` is the ID of the record. `after` is the beginning of the SHA-256 of the line that the writer had seen last. `gone` is the commit with which an earlier page of that name went away, `""` if there was none.
+- `ahead` stands in a line only while Git still has another page at `path` than the writer's device: `{ "head": "<commit>", "to": "<path>", "by": "<login>" }`. `head` is the last commit that the device had read. `to` is where that other page had gone, `""` if it was deleted. `by` is the member.
 
 ### Reading
 
@@ -201,7 +202,7 @@ A line counts only in a file with the login of its `actor`. Nothing that somebod
 
 1. A rename in Obsidian writes a `move` on that device. A rename by Git, by an agent or outside Obsidian is found in Git's history (the page [lifecycle](lifecycle.md)).
 2. A record belongs to the page that had the name when the line was written, not to the name. A new page with the old name begins without it.
-3. `gone` tells the two apart without a clock. Where it is missing, the times decide.
+3. `gone` tells the two apart without a clock, and `ahead` does it for a rename that is not committed yet ([Which page it is](lifecycle.md#which-page-it-is), rule 4). Where `gone` is missing, the times decide.
 4. As long as the renamed page has not arrived on a device, the page at the old place keeps the record there. So a restriction is never open in between.
 5. A deletion through Orbit writes `delete`, and the next page of that name begins without the record. When the page itself comes back, `restore` brings back the record with its `documentId`.
    - A deletion counts for nothing when somebody else renamed the page at the same time and it lives on under the new name, whether it was renamed in Obsidian or by Git. Once it is deleted there too, the record is closed.
@@ -271,4 +272,4 @@ The [journal](journal.md) describes the functions for its records. For the share
 - Up to 0.1.0-dev.16 a page had its owner in `orbit_owner`, its reviewers in `orbit_reviewers`, and `origin: agent` for an agent's page. Orbit still reads them where the new property is missing. `document.normalizeAll` with `final: true` moves them once for the whole vault; a page without an owner then gets the first member in `Author`.
 - Still older are `orbit_author`, `author`, `authors`, `agent` and `agents`. They are folded into `Author` and `Agent` when Orbit next writes the properties, unless a value is no login.
 - Up to 0.1.0-dev.19 the fields of the shared record stood in the page, as `orbit_permission`, `orbit_editors`, `orbit_priority`, `orbit_assignees`, `orbit_decision` and `orbit_document_id`. Each still counts as long as the record has no value for it.
-- 0.1.0-dev.20 to 0.1.0-dev.22 write lines without `doc`, `after` and `gone`, which still count, and read all lines. They keep nobody out of a page by them.
+- 0.1.0-dev.20 to 0.1.0-dev.22 write lines without `doc`, `after`, `gone` and `ahead`, which still count, and read all lines. They keep nobody out of a page by them.

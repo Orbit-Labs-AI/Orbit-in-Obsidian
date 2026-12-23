@@ -187,11 +187,11 @@ class PathMoves {
     return isUnread;
   }
   isReused(p) { return this.isUnread(names => names.has(nfc(p))) || this.pages.departures(p).length > 0; }
-  whereabouts(p, { since = null, until = null, gone = null, event = "", commit = "" } = {}) {
+  whereabouts(p, { since = null, until = null, gone = null, ahead = null, writer = "", event = "", commit = "" } = {}) {
     const file = at(this.app, p), here = file && { state: "here", at: file.path || p, ends: [] }, isDated = since !== null || gone !== null;
     if (here && !isDated) return here;
     const livesAt = ({ state, at: last, places }) => { const live = state === "split" && last ? places.filter(x => !archivedPath(x, this.app)) : []; return live.length === 1 ? live[0] : last; };
-    const pages = isDated ? this.pages.pagesFor(p, { since: since ?? 0, until, gone, event, commit }) : [], { touches, ...told } = this.pages.whereabouts(p, x => has(this.app, x), pages.length ? pages : undefined), found = { ...told, at: livesAt(told) }, isSeen = !this.ready && !this.unread && found.state === "moved";
+    const pages = isDated ? this.pages.pagesFor(p, { since: since ?? 0, until, gone, ahead, writer, event, commit }) : [], { touches, ...told } = this.pages.whereabouts(p, x => has(this.app, x), pages.length ? pages : undefined), found = { ...told, at: livesAt(told) }, isSeen = !this.ready && !this.unread && found.state === "moved";
     if (!isSeen && this.isUnread(touches)) return { ...found, state: "unread", at: null, last: found.at };
     if (here && (!pages.length || nfc(found.at) === nfc(p))) return here;
     return { ...found, at: found.at && (at(this.app, found.at).path || found.at) };
@@ -218,8 +218,8 @@ class PathMoves {
   }
   leftFrom(p) {
     if (!this.ready) return null;
-    const steps = this.pages.departures(p).map(exit => exit.by);
-    return { gone: steps.filter(by => by.sha).sort(inOrder).at(-1)?.sha || "", reused: steps.length > 0 };
+    const steps = this.pages.departures(p).map(exit => exit.by), ahead = this.pages.aheadOf(p, this.actor?.() || "");
+    return { gone: steps.filter(by => by.sha).sort(inOrder).at(-1)?.sha || "", reused: steps.length > 0, ...(ahead ? { ahead } : {}) };
   }
   trail(p, record) { return this.ready ? this.pages.placesSince(p, record) : [p]; }
   isCommitted(p) { return this.ready && this.pages.isCommitted(p); }
