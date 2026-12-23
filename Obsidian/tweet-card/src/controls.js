@@ -95,7 +95,7 @@ async function rewriteLink(plugin, path, find, edit) {
   };
   check();
   let changed = false;
-  await require('../../orbit-core/storage/open-editor').rewriteNote(plugin.app, file, text => {
+  await require('../../orbit-core/storage/open-editor').rewriteNote(plugin.app, file, require('../../orbit-core/storage/note-text').withoutMark(text => {
     check();
     const lines = text.split('\n');
     const found = find(lines, text);
@@ -108,7 +108,7 @@ async function rewriteLink(plugin, path, find, edit) {
     if (section) section.digest = sectionDigest(lf(next));
     changed = true;
     return next;
-  });
+  }));
   return changed;
 }
 
