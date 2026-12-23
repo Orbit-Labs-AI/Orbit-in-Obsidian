@@ -4,6 +4,7 @@ const nodePath = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { flushFile } = require("../../orbit-core/storage/vault-paths");
 const { blobOid, ensureWrite, lfBytes, pathKey } = require("./git");
+const { FoldersOnTheWay } = require("./folders-on-the-way");
 const { replaceFile, place, move, sameFile, isGone, isThere, removeEmptyFolders } = require("./replace-file");
 
 const FRESH = "fresh", TAKEN = "taken", SPENT = "spent", GITLINK = "160000", AGAIN_MS = 100;
@@ -131,23 +132,17 @@ class VaultFiles {
     }
   }
 
-  async inPlaceOfFolder(p, known) {
-    const parts = p.split("/");
-    for (let i = 1; i < parts.length; i++) {
-      const folder = parts.slice(0, i).join("/");
-      if (!known.has(folder)) known.set(folder, await this.fs.lstat(this.at(folder)).then(st => st.isDirectory(), isGone));
-      if (!known.get(folder)) return folder;
-    }
-    return "";
+  async isOutOfReach(p, { path }) {
+    return await isThere(this.fs, this.at(p)) || !await this.fs.stat(this.at(path)).then(() => true, () => false);
   }
 
   async changed(files) {
-    const found = new Map(), folders = new Map(), going = new Set(files.filter(f => !f.now).map(f => f.path));
+    const found = new Map(), folders = new FoldersOnTheWay(this), going = new Set(files.filter(f => !f.now).map(f => f.path));
     for (const f of await this.pairNames(files)) {
       if ([f.was, f.now].some(e => e?.mode === GITLINK)) continue;
-      const there = await this.look(this.at(f.path), f.path, versionsOf(f)).catch(() => ({})), other = f.now ? await this.inPlaceOfFolder(f.path, folders) : "";
+      const there = await this.look(this.at(f.path), f.path, versionsOf(f)).catch(() => ({})), other = f.now ? await folders.obstacle(f.path).catch(() => null) : null;
       if (there.oid === null) found.set(f.path, there.raw);
-      if (other && !going.has(other)) found.set(other, "");
+      if (other && !going.has(other.path)) found.set(other.path, "");
     }
     return found;
   }
@@ -170,7 +165,8 @@ class VaultFiles {
     const { path: p, was, now } = f, { file, fresh, claim, discard } = await this.placesOf(id, p), versions = versionsOf(f);
     if (again && await isThere(this.fs, claim)) return WAITS;
     if (f.from) await this.respell(f.from, p);
-    if (!now && await this.inPlaceOfFolder(p, folders)) return DONE;
+    const other = await folders.obstacle(p);
+    if (!now && other) return await this.isOutOfReach(p, other) ? WAITS : DONE;
     const there = await this.look(file, p, versions);
     if (there.folder) {
       if (now?.mode === GITLINK || (!now && was?.mode !== GITLINK)) return DONE;
@@ -183,7 +179,7 @@ class VaultFiles {
     }
     const isLent = there.oid === null && lends.get(p) === there.raw;
     if (there.oid === null && !isLent && !cut) return MINE;
-    if (now && (await this.inPlaceOfFolder(p, folders) || !await isThere(this.fs, fresh))) return WAITS;
+    if (now && (other || !await isThere(this.fs, fresh))) return WAITS;
     const holds = async taken => {
       if (taken === null) return true;
       const { oid = null, raw } = await this.look(taken, p, versions);
@@ -199,7 +195,7 @@ class VaultFiles {
     const mine = [], lent = [], codes = new Set();
     let waits = deletionsFirst(await this.pairNames(files));
     for (const again of [false, true]) {
-      const folders = new Map(), left = [];
+      const folders = new FoldersOnTheWay(this), left = [];
       if (again) await new Promise(resolve => this.clock.setTimeout(resolve, AGAIN_MS));
       for (const f of waits) {
         let state = WAITS;

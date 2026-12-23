@@ -60,7 +60,8 @@ async function replaceFile(fs, { file, fresh = null, claim, holds, discard = tak
 
 async function removeEmptyFolders(fs, root, p) {
   for (let parts = p.split("/").slice(0, -1); parts.length; parts.pop()) {
-    try { await fs.rmdir(nodePath.join(root, ...parts)); } catch { return; }
+    const folder = nodePath.join(root, ...parts);
+    try { if (!(await fs.lstat(folder)).isDirectory()) return; await fs.rmdir(folder); } catch { return; }
   }
 }
 

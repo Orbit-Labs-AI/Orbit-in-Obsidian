@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { everyCrash } from "../../orbit-testkit/crash.mjs";
 import { createMemoryDisk } from "../../orbit-testkit/disk.mjs";
 
-const { replaceFile, place } = createRequire(import.meta.url)("../src/replace-file.js");
+const { replaceFile, place, removeEmptyFolders } = createRequire(import.meta.url)("../src/replace-file.js");
 
 const NOTE = "notes/a.md", NEW = "scratch/new/a.md", OLD = "scratch/old/a.md";
 const FILES = { [NOTE]: "the old text\n", [NEW]: "the new text\n" };
@@ -143,6 +143,18 @@ describe("a file that is replaced", () => {
     disk.outside.write(`${NOTE}/inside.md`, "inside\n");
     assert.equal(await replaceFile(disk.fs.promises, { file: disk.at(NOTE), fresh: disk.at(NEW), claim: disk.at(OLD), holds: async () => false }), false);
     assert.equal(disk.text(`${NOTE}/inside.md`), "inside\n");
+  });
+});
+
+describe("the folders that a deleted file leaves empty", () => {
+  it("go, up to the first one that is a link: on Windows that would remove the junction with everything it shows", async () => {
+    const disk = createMemoryDisk({ "team/one/two/": "", "elsewhere/deep/": "", "elsewhere/keep.md": "keep\n" });
+    disk.outside.symlink("../elsewhere", "team/junction");
+    disk.faults.before("rmdir", { path: "team/junction", times: Infinity }, () => disk.outside.remove("team/junction"));
+    await removeEmptyFolders(disk.fs.promises, disk.at(""), "team/junction/deep/a.md");
+    assert.deepEqual([disk.exists("elsewhere/deep"), disk.text("team/junction/keep.md")], [false, "keep\n"]);
+    await removeEmptyFolders(disk.fs.promises, disk.at(""), "team/one/two/a.md");
+    assert.deepEqual([disk.exists("team/one"), disk.exists("team/junction")], [false, true]);
   });
 });
 

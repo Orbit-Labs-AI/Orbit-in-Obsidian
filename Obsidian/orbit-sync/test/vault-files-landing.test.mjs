@@ -22,7 +22,9 @@ function vaultOf(files, changes, { platform = "darwin", crlf = false } = {}) {
   const stored = content => (crlf ? content.replace(/\n/g, "\r\n") : content);
   const git = {
     refused: new Set(),
-    async run(args, { env, input }) {
+    goesThrough: new Set(),
+    async run(args, { env, input } = {}) {
+      if (args[0] === "check-ignore") return { code: git.goesThrough.has(args.at(-1).split("/")[1]) ? 1 : 128 };
       assert.deepEqual(args.slice(0, 1), ["checkout-index"]);
       const at = name => disk.nameOf(`${env.GIT_WORK_TREE}${platform === "win32" ? "\\" : "/"}${name}`);
       let code = 0;
@@ -234,6 +236,34 @@ describe("the files of a pull", () => {
     assert.deepEqual(at.disk.paths("elsewhere"), ["elsewhere/keep.md"]);
     assert.equal(at.disk.text("elsewhere/keep.md"), "keep\n");
     assert.deepEqual([...(await at.vault.changed([change("shared/new.md", null, text("new\n"))])).keys()], ["shared"], "what is in the way is named");
+  });
+
+  it("land through a link that Git goes through, as a junction on Windows, and the link itself stays when its last file goes", async () => {
+    const files = { "elsewhere/one.md": "one\n", "elsewhere/two.md": "two\n", "elsewhere/deep/three.md": "three\n" };
+    const at = vaultOf(files, [change("shared/one.md", text("one\n"), text("one by the team\n")), change("shared/two.md", text("two\n"), null), change("shared/deep/three.md", text("three\n"), null), change("shared/new/four.md", null, text("four\n"))]);
+    at.disk.outside.symlink("elsewhere", "shared");
+    at.git.goesThrough.add("shared");
+    at.disk.faults.before("rmdir", { path: "shared", times: Infinity }, () => at.disk.outside.remove("shared"));
+    assert.deepEqual(await at.land(), { mine: [], waits: [], lent: [], codes: [] });
+    assert.deepEqual(at.disk.tree("elsewhere"), { "elsewhere/new/four.md": "four\n", "elsewhere/one.md": "one by the team\n" });
+    const last = [change("shared/one.md", text("one by the team\n"), null), change("shared/new/four.md", text("four\n"), null)];
+    assert.deepEqual((await at.vault.land("2", last)).waits, []);
+    assert.deepEqual([at.disk.paths("elsewhere"), at.disk.fs.lstatSync(at.disk.at("shared")).isSymbolicLink()], [[], true]);
+  });
+
+  it("wait to be deleted while they lie behind a link or on a disk that is not connected, and are gone where a file has the place of their folder", async () => {
+    const goes = ["shared/a.md", "shared/b.md", "away/c.md", "plan/d.md"].map(name => change(name, text("old\n"), null)), at = vaultOf({ "elsewhere/a.md": "old\n", plan: "a file\n" }, goes);
+    at.disk.outside.symlink("elsewhere", "shared");
+    at.disk.outside.symlink("not here", "away");
+    at.git.goesThrough.add("away");
+    assert.deepEqual(pathsOf((await at.land()).waits), ["away/c.md", "shared/a.md"]);
+    assert.equal(at.disk.text("elsewhere/a.md"), "old\n");
+    at.disk.outside.remove("shared");
+    at.disk.outside.rename("elsewhere", "shared");
+    at.disk.outside.remove("away");
+    at.disk.outside.write("away/c.md", "old\n");
+    assert.deepEqual((await at.land()).waits, []);
+    assert.deepEqual(at.seen(), { plan: "a file\n" });
   });
 
   it("take the place of an empty folder, and leave one with other files in it alone", async () => {

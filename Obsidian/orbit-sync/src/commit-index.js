@@ -2,6 +2,7 @@
 
 const nodePath = require("node:path");
 const { catCheck, rawChanges } = require("./git");
+const { FoldersOnTheWay } = require("./folders-on-the-way");
 const { isGone } = require("./replace-file");
 
 const IS_LINK = "symbolic link", TOO_LARGE = "larger than 50 MB", CHANGED = "";
@@ -80,14 +81,10 @@ class CommitIndex {
   }
 
   async unreadable(paths) {
-    const at = p => nodePath.join(this.root, ...p.split("/")), links = new Map([["", false]]), found = new Map();
-    const behindLink = async folder => {
-      if (!links.has(folder)) links.set(folder, await behindLink(folder.slice(0, Math.max(0, folder.lastIndexOf("/")))) || await this.fs.lstat(at(folder)).then(st => st.isSymbolicLink(), () => false));
-      return links.get(folder);
-    };
+    const folders = new FoldersOnTheWay(this), found = new Map();
     for (const p of paths) {
-      if (await behindLink(p.slice(0, Math.max(0, p.lastIndexOf("/"))))) found.set(p, BEHIND_LINK);
-      else if (!await canRead(this.fs, at(p))) found.set(p, UNREADABLE);
+      if ((await folders.obstacle(p).catch(() => null))?.isLink) found.set(p, BEHIND_LINK);
+      else if (!await canRead(this.fs, nodePath.join(this.root, ...p.split("/")))) found.set(p, UNREADABLE);
     }
     return found;
   }
