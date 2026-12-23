@@ -25,7 +25,7 @@ function repo() {
   const put = (file, text) => { const full = path.join(root, file); fs.mkdirSync(path.dirname(full), { recursive: true }); fs.writeFileSync(full, text); };
   const commit = message => { clock += 60; g("add", "-A"); g("commit", "-q", "--allow-empty", "-m", message); return g("rev-parse", "HEAD"); };
   const merge = (...args) => { clock += 60; g("merge", "-q", "--no-ff", "-m", "sync", ...args); return g("rev-parse", "HEAD"); };
-  return { g, put, commit, merge, source: createGitHistorySource({ git }), blob: file => g("rev-parse", "HEAD:" + file), now: () => clock * 1000 };
+  return { root, g, put, commit, merge, source: createGitHistorySource({ git }), blob: file => g("rev-parse", "HEAD:" + file), now: () => clock * 1000 };
 }
 
 function thread(file, text, needle, { at, blob, from = text.indexOf(needle) }) {
@@ -33,8 +33,8 @@ function thread(file, text, needle, { at, blob, from = text.indexOf(needle) }) {
   return { id: "t1", values: { anchor, origin: { version: { blob, hash: digest(text) }, state: "range", from, to: from + needle.length } }, history: [{ at: new Date(at).toISOString() }] };
 }
 
-async function followed(source, root, file, text) {
-  const store = new Map(), app = { loadLocalStorage: key => store.get(key), saveLocalStorage: (key, value) => store.set(key, value) };
+async function followed(source, root, file, text, store = new Map()) {
+  const app = { loadLocalStorage: key => store.get(key), saveLocalStorage: (key, value) => store.set(key, value) };
   registerHistorySource(app, source);
   const follower = createAnchorFollower(app);
   let answer = null;
@@ -261,6 +261,27 @@ test("a page renamed twice on one device while another edits it under its first 
   const { versions } = await r.source.versions("Notes/c.md", probe(comment)), now = dated(second), answer = await followed(r.source, comment, "Notes/c.md", now);
   assert.deepEqual([first, second].map(text => versions.some(version => version.text === text)), [true, true]);
   assert.equal(now.slice(answer.from, answer.to), "周五");
+});
+
+test("a comment followed up to a commit stays on its words when a merge makes that commit stand for another page's text", async () => {
+  const r = repo(), store = new Map(), passage = "这一段说的是音乐。", one = "Notes/One.md", three = "Notes/Three.md", away = "Archive/One.md";
+  const other = "# 一\n\n发布日的安排。\n\n预算的安排。\n", page = "# 三\n\n" + passage + "\n\n这一段说的是灯光。\n", edited = page + "\n同事加的一行。\n", last = edited + "\n合并后的一行。\n";
+  r.put(one, other); r.put(three, page); const base = r.commit("both pages");
+  const comment = thread(three, page, passage, { at: r.now(), blob: r.blob(three) }), place = text => ["unchanged", text.indexOf(passage), text.indexOf(passage) + passage.length];
+  const stands = async (file, text, kept) => { const answer = await followed(r.source, comment, file, text, kept); assert.deepEqual([answer.state, answer.from, answer.to], place(text)); };
+  fs.mkdirSync(path.join(r.root, "Archive")); r.g("mv", one, away); r.commit("one page archived");
+  r.g("checkout", "-q", "-b", "alice"); r.g("mv", three, one); r.commit("its name goes to the commented page");
+  r.g("checkout", "-q", "main");
+  await stands(three, page, store);
+  fs.mkdirSync(path.join(r.root, "Notes"), { recursive: true }); r.g("mv", away, one); r.put(three, edited); r.commit("the page put back, the commented one edited");
+  assert.equal(store.get("orbit-comments-anchor-follow").items.t1.version, base);
+  r.g("checkout", "-q", "alice"); assert.throws(() => r.merge("main"));
+  r.put(one, edited); r.put("Notes/One 2.md", other); fs.rmSync(path.join(r.root, three), { force: true }); r.commit("sync");
+  assert.equal((await r.source.versions(one, probe(comment), { base, after: base })).start?.text, other);
+  await stands(one, edited, store);
+  r.put(one, last); r.commit("a later edit");
+  await stands(one, last, store);
+  await stands(one, last);
 });
 
 test("a page that is moved away in the commit that starts a new page under its name keeps its history, and the new page has its own", async () => {
