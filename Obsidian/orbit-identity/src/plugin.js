@@ -1217,7 +1217,7 @@ class OrbitIdentityPlugin extends Plugin {
     if (["comment", "decision"].includes(kind) && !decComment && taskId && this.workspaceService?.get(taskId)) await this.workspaceService.pinTask(taskId);
     const guarded = { ...options, expectedHeads: options?.expectedHeads ?? prev?.heads ?? [] };
     if (decComment) {
-      const { assertDecisionDiscussion } = require("../../orbit-core/collab/notification-links");
+      const { assertDecisionDiscussion } = require("../../orbit-core/collab/decision-discussion");
       const check = () => assertDecisionDiscussion(this.app, this.journal.get("decision", decComment));
       check();
       const before = guarded.beforeWrite;

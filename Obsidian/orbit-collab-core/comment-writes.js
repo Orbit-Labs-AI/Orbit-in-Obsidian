@@ -100,7 +100,7 @@ class CommentWrites {
   }
 
   async verifyTopic(cur, actor, expectedHash, checkHash, msg = "Source revision changed. Refresh before commenting.") {
-    if (cur.kind === "decision") decisionLinks().assertDecisionDiscussion(this.service.app, cur);
+    if (cur.kind === "decision") require("../orbit-core/collab/decision-discussion").assertDecisionDiscussion(this.service.app, cur);
     assertCanEdit(cur, actor);
     if (!cur.source) return;
     if (checkHash && cur.source.documentHash !== expectedHash) throw outdated(msg);

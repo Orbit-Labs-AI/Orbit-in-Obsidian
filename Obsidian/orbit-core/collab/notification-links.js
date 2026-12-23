@@ -118,12 +118,6 @@ function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
 const decisionDiscussionHidden = (app, record, lifecycle) => Boolean(record && !record.archived && boundDecision(app, record, lifecycle));
 const decisionFrozen = (app, record) => Boolean(record?.archived || decisionDiscussionHidden(app, record));
 
-function assertDecisionDiscussion(app, record) {
-  if (!decisionFrozen(app, record)) return;
-  const message = record.archived ? require("./core-constants").ARCHIVED : "The page with this decision was deleted. Your changes were not sent; restore the page first.";
-  throw Object.assign(new Error(message), { code: "archived" });
-}
-
 function documentArchived(record, bound) {
   if (!record || !bound || record.archived) return record;
   return { ...record, archived: { actor: bound.by || "", at: bound.at ? new Date(bound.at).toISOString() : "", derived: "document-deleted", path: bound.path } };
@@ -148,4 +142,4 @@ function deletedThread(app, id, lifecycle = documentLifecycle(app)) {
   return typeof location?.path === "string" && location.path ? deletedDocument(app, location.path, lifecycle) : null;
 }
 
-module.exports = { documentLifecycle, deletedDocument, awaitedPage, standingPage, documentEvents, reviewPagePath, reviewPage, boundDecision, decisionDiscussionHidden, decisionFrozen, assertDecisionDiscussion, documentArchived, deletedThread };
+module.exports = { documentLifecycle, deletedDocument, awaitedPage, standingPage, documentEvents, reviewPagePath, reviewPage, boundDecision, decisionDiscussionHidden, decisionFrozen, documentArchived, deletedThread };

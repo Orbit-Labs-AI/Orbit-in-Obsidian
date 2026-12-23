@@ -44,4 +44,4 @@ node Obsidian/orbit-collab-core/build.mjs --check
 node scripts/sync-orbit-core.mjs --check
 ```
 
-The first command runs the tests of this folder, the second checks that the built plugins are up to date. The third, run on the branch `orbit-personal`, checks that this folder is the same as on `orbit-collab`.
+The first command runs the tests of this folder, the second checks that the built plugins are up to date. The third, run on the branch `orbit-personal`, checks that this folder and `Obsidian/orbit-testkit` are the same as on `orbit-collab`.
