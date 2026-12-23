@@ -12,7 +12,7 @@ const { loadLocal } = require("./load.cjs");
 const effect = { define() { const type = { of: value => ({ value, is: other => other === type }) }; return type; } };
 const codemirror = {
   "@codemirror/view": {
-    ViewPlugin: { fromClass: Class => Class }, WidgetType: class {}, Decoration: { none: {} },
+    ViewPlugin: { define: create => create }, WidgetType: class {}, Decoration: { none: {} },
     EditorView: { updateListener: { of: listener => listener } },
   },
   "@codemirror/state": { StateEffect: effect, RangeSet: {} },
@@ -72,7 +72,8 @@ function setup(t) {
   };
   const app = plugin.app, reported = [];
   app.orbitDiagnostics = { push: record => reported.push(record) };
-  return { extension, plugin, members, reported, render, open, pass: () => t.mock.timers.tick(100), IdentityExtension };
+  const edit = dispatch => editorExtensions[0]({ dom: env.element("div", { parent: env.doc.body }), state: { field: () => null }, dispatch });
+  return { extension, plugin, members, reported, edit, render, open, pass: () => t.mock.timers.tick(100), IdentityExtension };
 }
 
 const pills = root => root.querySelectorAll(".orbit-mention").map(node => node.textContent);
@@ -100,7 +101,7 @@ test("disabling Identity removes the people controls in every window and a reloa
   const row = other.element("div", { className: "metadata-property", parent: container, attributes: { "data-property-key": "author" } });
   other.element("div", { className: "metadata-property-value", parent: row });
   const calls = [];
-  extension.setAuthors = async () => { calls.push("old"); };
+  extension.pagePeople.setAuthors = async () => { calls.push("old"); };
   pass();
   assert.ok(row.querySelector(".orbit-author-remove"));
   extension.dispose();
@@ -109,7 +110,7 @@ test("disabling Identity removes the people controls in every window and a reloa
   assert.ok(!row.classList.contains("orbit-property-person"));
   const live = new IdentityExtension(plugin);
   t.after(() => live.dispose());
-  live.setAuthors = async p => { calls.push(p); };
+  live.pagePeople.setAuthors = async p => { calls.push(p); };
   live.registerEditor();
   pass();
   row.querySelector(".orbit-author-remove").dispatchEvent(other.event("click", { bubbles: true }));
@@ -117,9 +118,9 @@ test("disabling Identity removes the people controls in every window and a reloa
 });
 
 test("open editors draw their mentions again when the member list changes, and only then", t => {
-  const { extension, members, render, pass } = setup(t);
+  const { extension, members, edit, render, pass } = setup(t);
   let drawn = 0;
-  extension.mentionViews.add({ dispatch() { drawn += 1; } });
+  edit(() => { drawn += 1; });
   pass();
   assert.equal(drawn, 1);
   extension.decorate();

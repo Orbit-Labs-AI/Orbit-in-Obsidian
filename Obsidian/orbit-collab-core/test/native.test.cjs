@@ -205,6 +205,19 @@ test("dragging the card of a document task changes only its own properties in a 
   assert.match(changed, /^\uFEFF---\r\n[\s\S]*\r\nreviewed_with: Bob and Carol\r\n[\s\S]*\r\n---\r\n# Manual\r\n$/);
   assert.doesNotMatch(changed, /[^\r]\n/);
 });
+test("linking a mention, checking off a to-do and changing properties leave every other line of a page with Windows line ends and a byte order mark as it was", async () => {
+  const page = ["---", "orbit_kind: document-task", "orbit_status: todo", "reviewed_with: Bob and Carol", "---", "Ask @bob about the room", "", "- [ ] Order paper @alice", "\t```js", "\tif (a<b) order();", "\t```", "", "> Quote", "last line", ""];
+  const f = await markedNote(page.join("\r\n")), recordOf = test => f.service.list().find(test), task = await f.service.createTask({ title: "Room" });
+  const mention = recordOf(record => record.nativeKind === "mention"), todo = recordOf(record => record.nativeKind === "todo"), notes = [];
+  await f.service.linkMention(mention.id, task.id, task.heads, true, { notes });
+  await f.service.updateTask(todo.id, { status: "done" }, { expectedHeads: f.service.get(todo.id).heads });
+  const { documentHash } = await f.service.updateDocument("Notes/a.md", { rank: 5 }, f.service.documents.get("Notes/a.md").source.documentHash);
+  await f.service.updateDocument("Notes/a.md", { labels: ["paper"] }, documentHash);
+  const written = f.files.get("Notes/a.md"), added = /^(?:updated: \d{4}-\d\d-\d\d|orbit_rank: 5|orbit_labels:|  - paper)$/;
+  assert.deepEqual([notes, f.service.get(task.id).values.mentions], [[], [mention.id]]);
+  assert.ok(written.startsWith("\uFEFF---\r\n") && !/[^\r]\n/.test(written), "the mark and the line ends stay");
+  assert.deepEqual(written.slice(1).split("\r\n").filter(line => !added.test(line)), page.map(line => line === "Ask @bob about the room" ? line + " ^orbit-" + mention.id : line.replace("- [ ] Order paper @alice", "- [x] Order paper @alice ^orbit-" + todo.id)));
+});
 test("native source writes reject stale heads and stale raw file content", async () => {
   const f = fixture({ "Notes/a.md": "- [ ] Before @alice" }); await f.service.scan(); const old = f.service.list()[0];
   f.put("Notes/a.md", "- [ ] Different @alice");
@@ -311,8 +324,8 @@ test("automatic attribution requires captured local creation intent, not an untr
   } });
   const f = fixture({ "Notes/imported.md": "Imported prose", "Notes/new.md": "New prose" }); f.app.vault.adapter.getBasePath = () => "/synthetic/vault";
   const extension = new IdentityExtension(f.plugin); extension.ready = true;
-  await extension.attribute(f.objects.get("Notes/imported.md")); assert.equal(gitReads, 0); assert.equal(f.files.get("Notes/imported.md"), "Imported prose");
-  extension.localCreates.set("Notes/new.md", { actor: "alice", file: f.objects.get("Notes/new.md") }); await extension.attribute(f.objects.get("Notes/new.md"));
+  await extension.attribution.attribute(f.objects.get("Notes/imported.md")); assert.equal(gitReads, 0); assert.equal(f.files.get("Notes/imported.md"), "Imported prose");
+  extension.attribution.localCreates.set("Notes/new.md", { actor: "alice", file: f.objects.get("Notes/new.md") }); await extension.attribution.attribute(f.objects.get("Notes/new.md"));
   const properties = require("../properties").parse(f.files.get("Notes/new.md")).frontmatter;
   assert.deepEqual(properties.Author, ["alice"]); assert.equal(properties.Owner, "alice"); assert.equal(properties.orbit_owner, undefined);
   assert.equal(properties.orbit_author, undefined); assert.equal(properties.tags, undefined); assert.equal(gitReads, 1);
@@ -410,11 +423,11 @@ test("creation intent belongs to a file object and creator, not a reusable path"
     "node:child_process": { execFile() { throw new Error("No Git lookup is allowed for another file lifetime"); } }
   } });
   const f = fixture({ "Notes/new.md": "Local draft" }); const extension = new IdentityExtension(f.plugin); extension.ready = true;
-  const original = f.objects.get("Notes/new.md"); extension.localCreates.set(original.path, { file: original, actor: "alice" });
+  const original = f.objects.get("Notes/new.md"); extension.attribution.localCreates.set(original.path, { file: original, actor: "alice" });
   const imported = new TFile(original.path, "Imported"); f.objects.set(imported.path, imported); f.files.set(imported.path, "Imported");
-  await extension.attribute(imported); assert.equal(f.files.get(imported.path), "Imported"); assert.equal(extension.localCreates.size, 0);
-  extension.localCreates.set(imported.path, { file: imported, actor: "bob" }); await extension.attribute(imported);
-  assert.equal(f.files.get(imported.path), "Imported"); assert.equal(extension.localCreates.size, 0);
+  await extension.attribution.attribute(imported); assert.equal(f.files.get(imported.path), "Imported"); assert.equal(extension.attribution.localCreates.size, 0);
+  extension.attribution.localCreates.set(imported.path, { file: imported, actor: "bob" }); await extension.attribution.attribute(imported);
+  assert.equal(f.files.get(imported.path), "Imported"); assert.equal(extension.attribution.localCreates.size, 0);
 });
 
 test("native mutation preconditions are rechecked after asynchronous intent logging", async () => {

@@ -1,7 +1,7 @@
 "use strict";
 const { createHash } = require("node:crypto");
 const { TFile, parseYaml, Notice } = require("obsidian");
-const { saveOpenNote, OPEN_NOTE_CHANGED, hasUnsavedText, plain } = require("../orbit-core/storage/open-editor");
+const { rewriteNote, hasUnsavedText, plain } = require("../orbit-core/storage/open-editor");
 const { archivedPath, splitFrontmatter } = require("./markdown");
 const { newId } = require("../orbit-core/runtime/ids");
 const { canEdit } = require("./permissions");
@@ -28,9 +28,10 @@ function wordsBelow(text) {
 const titleOf = p => String(p).split("/").at(-1).replace(/\.md$/i, "");
 const digest = s => createHash("sha256").update(plain(s)).digest("hex");
 const isReviewCandidate = fm => reviewersOf(fm).length > 0;
-const { startedAt, pageOfReview, vacatedAt } = require("./review-pages");
+const { heirOf, startedAt, pageOfReview, vacatedAt } = require("./review-pages");
 class ReviewRefusal extends Error { constructor(text) { super(text); this.memberMessage = text; } }
-const notReady = error => Object.assign(error instanceof ReviewRefusal ? error : new Error(t("The review could not be verified. Try again when Orbit Identity is ready.")), { code: "NOT_READY" });
+const notReady = error => (error instanceof ReviewRefusal && error.code ? error : Object.assign(error instanceof ReviewRefusal ? error : new Error(t("The review could not be verified. Try again when Orbit Identity is ready.")), { code: "NOT_READY" }));
+const unclearPage = () => Object.assign(new ReviewRefusal(t("Orbit cannot tell whether this is still the page that was approved, because its history says that it was deleted. Request the review again.")), { code: "CONFLICT" });
 const propsRefusal = (path, refused) => new ReviewRefusal(
   t("The properties of {path} were left as they are because of {reason}. Fix them by hand.", {
     path, reason: t(props.REFUSALS[refused] || props.REFUSALS.syntax),
@@ -46,7 +47,7 @@ class ReviewService {
   constructor(plugin) {
     Object.assign(this, {
       plugin, app: plugin.app, queues: new Map(), written: new WeakMap(), pages: null,
-      repairs: new Map(), tried: new WeakMap(), departures: new Map(),
+      repairs: new Map(), tried: new WeakMap(), departures: new Map(), reading: new Set(),
       watching: false, indexComplete: false, callouts: new Map(), hooks: new Map(), unread: new Map(), warming: null, disposed: false,
     });
   }
@@ -184,36 +185,46 @@ class ReviewService {
     const { api } = this.plugin, holders = new Set(this.hooks.get(decision.id));
     if (candidate) holders.add(candidate);
     const reviewAt = p => { const id = this.callouts.get(p)?.decisionId; return id ? api.get("decision", id) : null; };
-    const lastStepAt = d => Date.parse(this.latestAt(d)) || 0, isApproved = d => replay(d, this.ballotsOf(d)).state === "approved";
+    const lastStepAt = d => Date.parse(this.latestAt(d)) || 0, lastEvent = d => this.latest(d)?.id || "", isApproved = d => replay(d, this.ballotsOf(d)).state === "approved";
     const isReviewed = p => { const file = this.app.vault.getAbstractFileByPath(p); return !this.app.metadataCache.getFileCache(file) || isReviewCandidate(this.frontmatterOf(file)); };
-    return { ...pageOfReview(decision, [...holders], { moves: api.moves, lifecycle: api.documentLifecycle, locate: p => this.locate(p), reviewAt, lastStepAt, isApproved, isReviewed, lineLeft: (p, commit) => this.lineLeft(decision.id, p, commit) }), holders };
+    return { ...pageOfReview(decision, [...holders], { moves: api.moves, lifecycle: api.documentLifecycle, locate: p => this.locate(p), reviewAt, lastStepAt, lastEvent, isApproved, isReviewed, wentOn: (own, commit, p) => this.wentOn(decision.id, own, commit, p) }), holders };
   }
-  lineLeft(id, p, commit) {
-    const key = [id, p, commit].join("\0");
-    if (!this.departures.has(key)) { this.departures.set(key, null); void this.readDeparture(key, id, p, commit); }
+  wentOn(id, own, commit, p) {
+    const key = [id, own, commit, p].join("\0");
+    if (!this.departures.has(key)) {
+      this.departures.set(key, null);
+      const read = this.readDeparture(key, id, [`${commit}^:${own}`, `${commit}:${own}`, `${commit}:${p}`]).finally(() => this.reading.delete(read));
+      this.reading.add(read);
+    }
     return this.departures.get(key);
   }
-  async readDeparture(key, id, p, commit) {
-    const before = `${commit}^:${p}`, after = `${commit}:${p}`;
+  async readDeparture(key, id, specs) {
     try {
-      const texts = await this.plugin.moves.git.blobs([before, after]), [was, is] = [before, after].map(spec => texts.get(spec)?.text || ""), hadLine = text => calloutOf(text)?.decisionId === id;
+      const texts = await this.plugin.moves.git.blobs(specs), [was, is, there] = specs.map(spec => { const text = texts.get(spec)?.text || ""; return { hasLine: calloutOf(text)?.decisionId === id, words: wordsBelow(text) }; });
       if (this.disposed) return;
-      this.departures.set(key, hadLine(was) && !hadLine(is) && wordsBelow(was) !== wordsBelow(is));
+      this.departures.set(key, heirOf({ was, is, there }));
       this.app.workspace?.trigger?.("orbit-reviews:changed");
     } catch { this.departures.delete(key); }
   }
+  async settled(file, fm) {
+    const look = () => this.describe(file, fm), info = look();
+    if (!info?.isGuess) return info;
+    await this.plugin.api?.moves?.current?.();
+    look();
+    await Promise.all(this.reading);
+    return look();
+  }
   decisionsByPage() {
-    const api = this.plugin.api, pages = new Map();
+    const api = this.plugin.api, pages = new Map(), guesses = new Set();
     let list = [];
     try { list = typeof api?.list === "function" ? api.list("decision") : []; } catch {}
     for (const d of list) {
       if (d.archived || !isReviewDecision(d.values)) continue;
-      const { page: p, holders } = this.placeOf(d);
-      if (!p || (holders.size && !holders.has(p))) continue;
-      const known = pages.get(p);
-      if (!known || cmpTime(startedAt(d), startedAt(known)) > 0) pages.set(p, d);
+      const { page: p, guesses: maybe } = this.placeOf(d), known = pages.get(p);
+      for (const other of maybe) guesses.add(other);
+      if (p && (!known || cmpTime(startedAt(d), startedAt(known)) > 0)) pages.set(p, d);
     }
-    return pages;
+    return { pages, guesses };
   }
   decisionOf(p, fm, byPage = null, calloutOverride = undefined) {
     const api = this.plugin.api, hook = (calloutOverride !== undefined ? calloutOverride : this.callouts.get(p))?.decisionId;
@@ -221,9 +232,12 @@ class ReviewService {
     for (const id of [hook, legacy]) {
       if (!id) continue;
       const d = api?.get?.("decision", id);
-      if (d && !d.archived) return this.placeOf(d, p).page === p ? { decision: d } : { copied: true };
+      if (!d || d.archived) continue;
+      const { page, guesses } = this.placeOf(d, p), isGuess = guesses.includes(p);
+      return page === p ? { decision: d, isGuess } : { copied: true, isGuess };
     }
-    return { decision: (byPage || this.decisionsByPage()).get(p) || null };
+    const { pages, guesses } = byPage || this.decisionsByPage();
+    return { decision: pages.get(p) || null, isGuess: guesses.has(p) };
   }
   ballotsOf(d) {
     try {
@@ -264,13 +278,13 @@ class ReviewService {
   describe(file, fm = this.frontmatterOf(file), byPage = null, calloutOverride = undefined) {
     const callout = calloutOverride !== undefined ? calloutOverride : this.callouts.get(file.path);
     if (callout === null && !legacyReview(fm)) return null;
-    const { decision, copied } = this.decisionOf(file.path, fm, byPage, callout);
+    const { decision, copied, isGuess } = this.decisionOf(file.path, fm, byPage, callout);
     let held = 0;
     try { held = decision ? heldBallotsOf(this.plugin.api?.held?.(), decision.id) : 0; } catch {}
     const state = reviewState(fm, { decision, ballots: decision ? this.ballotsOf(decision) : [], callout, held });
     if (!state) return null;
     const isRewritten = state.state === "approved" && Boolean(decision && callout) && !legacyReview(fm) && callout.decisionId !== decision.id;
-    const info = copied ? unboundReview(state) : isRewritten ? { ...state, state: "pending" } : state;
+    const info = { ...(copied ? unboundReview(state) : isRewritten ? { ...state, state: "pending" } : state), ...(isGuess ? { isGuess } : {}) };
     const actor = this.plugin.getActor();
     let requester = "";
     try {
@@ -310,6 +324,7 @@ class ReviewService {
       await this.plugin.api?.moves?.current?.();
       const file = this.file(p);
       const { parsed } = await this.readFresh(file);
+      await this.settled(file, parsed.frontmatter);
       return this.checked(file, parsed.frontmatter);
     } catch (error) {
       throw notReady(error);
@@ -322,7 +337,8 @@ class ReviewService {
     const { state, decisionId, round } = row, api = this.plugin.api;
     const decision = decisionId ? api.get("decision", decisionId) : null;
     const live = decision && !decision.archived && isReviewDecision(decision.values) && !api.isCold?.("decision", decisionId);
-    if (live && state === "approved" && !this.placeOf(decision, file.path).isSure) throw notReady();
+    const { isSure, isUnclear } = live && state === "approved" ? this.placeOf(decision, file.path) : { isSure: true };
+    if (!isSure) throw isUnclear ? unclearPage() : notReady();
     const ballots = live ? this.ballotsOf(decision) : [];
     const conflicted = [decision, ...ballots].some(r => Object.keys(r?.conflicts || {}).length > 0);
     const unverified = state === "approved" && (!live || !decision.history?.length || replay(decision, ballots).state !== state);
@@ -339,8 +355,8 @@ class ReviewService {
   owns(p, id) {
     const decision = typeof id === "string" && !this.disposed ? this.plugin.api?.get?.("decision", id) : null;
     if (!decision || !isReviewDecision(decision.values)) return null;
-    const { page, isSure } = this.placeOf(decision, p);
-    return page === p || (isSure ? false : null);
+    const { page, isSure, isElsewhere } = this.placeOf(decision, p);
+    return (page === p && !isElsewhere) || (isSure ? false : null);
   }
   endOf(id) {
     const decision = typeof id === "string" && !this.disposed ? this.plugin.api?.get?.("decision", id) : null;
@@ -369,8 +385,9 @@ class ReviewService {
     const actor = this.signedIn(pressedBy), file = this.file(p);
     let { raw, parsed } = await this.readFresh(file);
     await this.settleEditors(file, raw);
-    const info = this.describe(file, parsed.frontmatter);
+    const info = await this.settled(file, parsed.frontmatter);
     if (!info) throw new Error(t("This page is not under review."));
+    if (info.isGuess) throw notReady();
     if (info.incomplete) throw new Error(t(HELD_VERDICT_TEXT));
     if (expected && info.state !== expected) throw new Error(t("This review changed. Review the page again before choosing."));
     if (!MOVES[info.state].includes(to)) throw new Error(t("This review step is not available now."));
@@ -451,12 +468,9 @@ class ReviewService {
   }
 
   async rewrite(file, change, expectedRaw = null) {
-    const p = file.path;
-    if (this.app.workspace?.getLeavesOfType && await saveOpenNote(this.app, file) === "changed") throw new Error(t(OPEN_NOTE_CHANGED));
-    await this.settleEditors(file, expectedRaw);
-    const expectedDigest = expectedRaw === null ? null : digest(expectedRaw);
+    const p = file.path, expectedDigest = expectedRaw === null ? null : digest(expectedRaw);
     let written = "", replaced = "";
-    await this.app.vault.process(file, raw => {
+    await rewriteNote(this.app, file, raw => {
       replaced = raw;
       if (this.disposed || this.file(p) !== file || (expectedDigest && digest(raw) !== expectedDigest)) throw new Error(t("This review changed. Review the page again before choosing."));
       const read = props.parse(raw);
@@ -474,11 +488,12 @@ class ReviewService {
     return this.enqueue(p, async () => {
       await this.ready();
       const actor = propose ? this.signedIn(askedBy) : askedBy || this.plugin.getActor(), file = this.file(p), { raw, parsed } = await this.readFresh(file);
-      const existingInfo = this.describe(file, parsed.frontmatter);
+      const existingInfo = await this.settled(file, parsed.frontmatter);
       const info = existingInfo || (isReviewCandidate(parsed.frontmatter) ? this.describe(file, parsed.frontmatter, null, PENDING_CALLOUT) : null);
       if (!info) throw new Error(t("This page is not under review."));
       const callout = this.callouts.get(p), attached = info.decisionId && callout?.decisionId === info.decisionId && this.plugin.api.get("decision", info.decisionId);
       if (!propose && attached && !attached.archived) return info;
+      if (info.isGuess) throw notReady();
       this.assertRequest(info, parsed.frontmatter, actor);
       await this.settleEditors(file, raw);
       this.refusedProperties(file, raw);
@@ -487,6 +502,10 @@ class ReviewService {
         this.assertRequest(info, parsed.frontmatter, actor);
       };
       const decision = await this.decisionFor(info, actor, { propose, beforeWrite });
+      if (propose && info.state === "pending" && replay(decision, this.ballotsOf(decision)).state === "approved") {
+        await beforeWrite();
+        await this.verdict(decision.id, "pending", actor);
+      }
       if (!existingInfo || decision.id !== info.decisionId || callout?.decisionId !== decision.id) {
         const restart = Boolean(!info.decisionId && callout?.decisionId);
         const nextText = await this.rewrite(file, fm => {
@@ -506,14 +525,14 @@ class ReviewService {
     await this.thawDecision(info.decisionId);
     this.signedIn(actor);
     const api = this.plugin.api, existing = info.decisionId ? api.get("decision", info.decisionId) : null;
-    const replace = vote && existing && !existing.archived && missingReviewer(existing.values?.eligible, info.reviewers, actor);
+    const replace = vote && existing && !existing.archived && (missingReviewer(existing.values?.eligible, info.reviewers, actor) || this.placeOf(existing, info.path).isElsewhere);
     if (existing && !existing.archived && !replace) return existing;
     const requester = replace ? info.requester : propose ? actor : "";
     const marks = replace ? require("../orbit-core/collab/review-replay").standingMarks(info, existing, this.ballotsOf(existing)) : "";
     const link = info.path.replace(/\.md$/i, ""), suffix = requester ? ` · @${requester}` : "";
     const rationale = `审阅 [[${link}|${info.title}]]${marks}${suffix}`;
     if (replace) {
-      const next = this.decisionsByPage().get(info.path);
+      const next = this.decisionsByPage().pages.get(info.path);
       if (next && next.id !== existing.id && next.values.owner === actor && next.values.status === "open" && next.values.rationale === rationale
         && next.values.eligible?.join(",") === info.reviewers.join(",") && !this.ballotsOf(next).length) return next;
     }
@@ -524,11 +543,12 @@ class ReviewService {
       rationale, taskId: "", priority: "none",
     }, { expectedHeads: [], beforeWrite, notBefore: Math.max(before, vacatedAt(info.path, { moves: api.moves, lifecycle: api.documentLifecycle })) });
   }
-  latestAt(decision) {
+  latest(decision) {
     let last;
-    for (const rec of [decision, ...this.ballotsOf(decision)]) for (const e of rec.history || []) if (e.at && (!last || cmpTime(e.at, last) > 0)) last = e.at;
+    for (const rec of [decision, ...this.ballotsOf(decision)]) for (const e of rec.history || []) if (e.at && (!last || cmpTime(e.at, last.at) > 0)) last = e;
     return last;
   }
+  latestAt(decision) { return this.latest(decision)?.at; }
   moveDecision(decision, patch, actor) {
     this.signedIn(actor);
     const { conflicts = {}, values = {} } = decision, others = Object.keys(conflicts).filter(f => !Object.hasOwn(patch, f));

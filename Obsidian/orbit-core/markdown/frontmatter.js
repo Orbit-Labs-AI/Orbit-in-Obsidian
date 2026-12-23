@@ -79,6 +79,25 @@ function parseSimpleFrontmatterYaml(yamlText) {
   }
   return result;
 }
+const closesFrontmatter = line => /^(?:---|\.\.\.)[ \t]*\r?$/.test(line);
+const opensFrontmatter = line => /^\uFEFF?---\r?$/.test(line ?? "");
+const frontmatterLastLine = lines => (opensFrontmatter(lines[0]) ? lines.findIndex((line, at) => at > 0 && closesFrontmatter(line)) : -1);
+function frontmatterEnd(doc) {
+  if (doc.lines < 2 || !opensFrontmatter(doc.line(1).text)) return 0;
+  for (let n = 2, last = Math.min(doc.lines, 2000); n <= last; n++) if (closesFrontmatter(doc.line(n).text)) return doc.line(n).to;
+  return 0;
+}
+function textFrontmatterEnd(text) {
+  const src = String(text ?? ""), nl0 = src.indexOf("\n");
+  if (nl0 < 0 || !opensFrontmatter(src.slice(0, nl0))) return 0;
+  for (let n = 1, off = nl0 + 1; n < 2000 && off <= src.length; n++) {
+    const nl = src.indexOf("\n", off), end = nl < 0 ? src.length : nl;
+    if (closesFrontmatter(src.slice(off, end))) return end;
+    if (nl < 0) break;
+    off = nl + 1;
+  }
+  return 0;
+}
 const withoutBlock = (source, bomLen) => ({ properties: {}, frontmatter: "", hasFrontmatter: false, body: source.slice(bomLen), prefix: "", offset: 0 });
 function splitFrontmatter(raw, parseYaml = parseSimpleFrontmatterYaml) {
   const source = String(raw ?? ""), bomLen = source.charCodeAt(0) === 0xfeff ? 1 : 0;
@@ -126,4 +145,4 @@ function bodyEquivalent(a, b, parseYaml = null) {
   return norm(a) === norm(b);
 }
 
-module.exports = { MAX_FRONTMATTER_LINE, parseYamlKeyLine, parseSimpleFrontmatterYaml, splitFrontmatter, bodyEquivalent };
+module.exports = { MAX_FRONTMATTER_LINE, parseYamlKeyLine, parseSimpleFrontmatterYaml, opensFrontmatter, closesFrontmatter, frontmatterLastLine, frontmatterEnd, textFrontmatterEnd, splitFrontmatter, bodyEquivalent };

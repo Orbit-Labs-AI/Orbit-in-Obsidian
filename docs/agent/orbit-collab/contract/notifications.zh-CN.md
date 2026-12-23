@@ -278,7 +278,7 @@ added: 2026-12-23
 | `notify.board`、`notify.get`、`notify.ack`、`notify.identities` | 请求：Agent 或它的成员能看到什么，分页给出 |
 | `notify.notice`、`notify.review`、`notify.withdraw`、`notify.resend` | 请求：发通知、交报告、撤回、重新发送提及 |
 
-`orbit-notify:changed` 表示有任何变化，`orbit-reminders:changed` 表示有新的提醒。请求的说明见[桥接参考](../agent-bridge-reference.md)（英文）。
+`orbit-notify:changed` 表示有任何变化，`orbit-reminders:changed` 表示有新的提醒。请求的说明见[桥接参考](../agent-bridge-reference.zh-CN.md)。
 
 ## 旧版本
 

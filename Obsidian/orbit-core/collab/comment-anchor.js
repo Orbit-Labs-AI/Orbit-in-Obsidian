@@ -1,5 +1,6 @@
 "use strict";
 
+const { closesFrontmatter } = require("../markdown/frontmatter");
 const { digest } = require("../markdown/markdown");
 const { safePath, excludedFolderPath, archivedPath } = require("../storage/vault-paths");
 const editionRules = () => require("../runtime/comment-edition");
@@ -139,8 +140,8 @@ const commonPrefix = (a, b) => { let n = 0; while (n < a.length && n < b.length 
 function frontMatterEnd(text) {
   if (!text.startsWith("---\n")) return 0;
   for (let pos = 4; pos <= text.length;) {
-    const nl = text.indexOf("\n", pos), end = nl === -1 ? text.length : nl, line = text.slice(pos, end);
-    if (line === "---" || line === "...") return end;
+    const nl = text.indexOf("\n", pos), end = nl === -1 ? text.length : nl;
+    if (closesFrontmatter(text.slice(pos, end))) return end;
     if (nl === -1) break;
     pos = nl + 1;
   }

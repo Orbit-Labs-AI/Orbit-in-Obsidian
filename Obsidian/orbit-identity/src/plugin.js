@@ -354,7 +354,7 @@ class OrbitIdentityPlugin extends Plugin {
       isAdmin: l => this.isAdmin(l === undefined ? this.getActor() : l),
       deviceId: () => (this.disposed ? null : this.deviceId()),
       build: this.suiteBuild(),
-      moves: Object.freeze({ version: 1, ...bindLazy(() => this.moves, ["resolve", "history", "list", "trail", "leftFrom", "current"]), ready: path => this.moves.isRead(path) }),
+      moves: Object.freeze({ version: 1, ...bindLazy(() => this.moves, ["resolve", "history", "list", "trail", "leftFrom", "isLater", "current"]), ready: path => this.moves.isRead(path) }),
       documentLifecycle: Object.freeze({
         version: 1,
         status: (p, record) => this.lifecycleCall(() => this.lifecycle.status(p, record), { state: "unknown", path: p, from: p, at: null, by: null, commit: null }),
@@ -1041,7 +1041,7 @@ class OrbitIdentityPlugin extends Plugin {
   hasUnsavedWork() {
     if (this.disposed) return false;
     return Boolean(this.storeClaimed || this.storeMoving || this.teamSaving || this.cleaning || this.references?.applying
-      || this.extension?.normalizing || this.extension?.contributions?.size || this.workspaceService?.busy?.() || this._openWork?.busy);
+      || this.extension?.busy?.() || this.workspaceService?.busy?.() || this._openWork?.busy);
   }
 
   team() { return { ...TEAM_DEFAULTS, ...this.teamState.settings }; }

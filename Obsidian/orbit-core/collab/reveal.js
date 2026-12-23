@@ -1,6 +1,7 @@
 "use strict";
 
 const { createHash } = require("node:crypto");
+const { frontmatterLastLine } = require("../markdown/frontmatter");
 const { normalize, lineAt, noteModel, startsOf, blocksOf, widenModelLines } = require("./excerpt");
 const { FLASH_MS, CHANGE_MS, FLASH, CHANGE, FLASH_DURATION_PROPERTY, FLASH_TIMER_PROPERTY, ensureFlashStyle, flashElement } = require("./flash");
 const { t } = require("../runtime/i18n");
@@ -40,12 +41,7 @@ function contentKeys(text, start, end = start) {
 }
 
 function topLine(lines) {
-  let start = 0;
-  if (lines[0] === "---") {
-    let end = 1;
-    while (end < lines.length && lines[end] !== "---" && lines[end] !== "...") end++;
-    if (end < lines.length) start = end + 1;
-  }
+  let start = frontmatterLastLine(lines) + 1;
   while (start < lines.length - 1 && !lines[start].trim()) start++;
   return start;
 }
