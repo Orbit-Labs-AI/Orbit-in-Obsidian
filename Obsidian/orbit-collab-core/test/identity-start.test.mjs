@@ -128,7 +128,7 @@ describe("Identity's start", () => {
     assert.equal(h.calls.workspaceStart, 1);
     assert.equal(h.calls.suggest, 1);
     assert.equal(h.calls.postProcessor, 1);
-    assert.equal(h.app.vault.create, extension.wrappedCreate);
+    assert.equal(h.app.vault.create, extension.attribution.wrappedCreate);
     assert.equal(extension.ready, false);
     assert.deepEqual(h.signals, ["identity:workspace"]);
     extension.dispose();

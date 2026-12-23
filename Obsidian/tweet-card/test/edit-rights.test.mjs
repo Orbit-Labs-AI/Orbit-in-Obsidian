@@ -208,7 +208,7 @@ test("an agent's edit never lands in a page that moved into a protected folder w
     await vault.rename(file, moved);
     return process(file, edit);
   });
-  await assert.rejects(plugin.api.request(request), { code: "refused" });
+  await assert.rejects(plugin.api.request(request), { code: "CONFLICT" });
   assert.equal(disk.text(moved), note);
 });
 

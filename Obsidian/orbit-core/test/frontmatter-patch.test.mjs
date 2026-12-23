@@ -7,9 +7,9 @@ import { forAll } from "../../orbit-testkit/random.mjs";
 const { source } = loader.createSandbox({ parseYaml, stringifyYaml });
 const { createdProperties, patchProperties } = source("orbit-core/collab/frontmatter-patch.js");
 const { splitFrontmatter } = source("orbit-core/markdown/frontmatter.js");
-const { plain, processNote } = source("orbit-core/storage/note-text.js");
+const { plain, withoutMark } = source("orbit-core/storage/note-text.js");
 const propertiesOf = raw => splitFrontmatter(raw, parseYaml).properties;
-const savedIn = (raw, changes) => processNote({ process: (_, edit) => edit(raw) }, null, text => patchProperties(text, changes));
+const savedIn = (raw, changes) => withoutMark(text => patchProperties(text, changes))(raw);
 const windows = text => text.replace(/\n/g, "\r\n");
 
 test("a change goes into an empty front matter block, and a ... terminator stays", () => {

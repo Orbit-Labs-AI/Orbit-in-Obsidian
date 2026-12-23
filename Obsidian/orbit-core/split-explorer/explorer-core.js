@@ -2611,7 +2611,7 @@ class SplitExplorerCorePlugin extends Plugin {
 
   _writeFrontMatter(file, path, change) {
     this.moves._checkEdit(file, path);
-    return this.app.fileManager.processFrontMatter(file, (fm) => {
+    return require('../storage/open-editor').rewriteProperties(this.app, file, (fm) => {
       this.moves._checkEdit(file, path);
       return change(fm);
     });

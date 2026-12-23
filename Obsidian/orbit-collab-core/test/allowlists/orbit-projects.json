@@ -5,11 +5,6 @@
       "reads splitActive of orbit-split-explorer"
     ]
   },
-  "registry-key-owner": {
-    "orbit-projects/src/plugin.js": [
-      "Symbol.for(\"orbit.shared.v1\")"
-    ]
-  },
   "store-file-removal": {
     "orbit-projects/src/plugin.js": [
       "a.remove(…)"
