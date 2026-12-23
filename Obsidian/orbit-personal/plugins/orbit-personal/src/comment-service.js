@@ -2,6 +2,7 @@
 const { MarkdownView, TFile } = require("obsidian");
 const { digest } = require("../../../../orbit-core/markdown/markdown");
 const { inActionWords } = require("../../../../orbit-core/ui/action-error");
+const { storeRetry } = require("../../../../orbit-core/storage/store-retry");
 const { captureAnchor, resolveAnchor, validateAnchor, normalized, lineAt } = require("../../../../orbit-core/collab/comment-anchor");
 const { captureOrigin, captureRange, resolveRange, excerpt } = require("../../../../orbit-core/collab/comment-origin");
 const { resolveSelector } = require("../../../../orbit-core/collab/comment-selector");
@@ -39,7 +40,14 @@ class CommentService {
     Object.assign(this, { plugin, app: plugin.app, listeners: new Set(), disposed: false, follower: null, lastLines: new Map(), moving: Promise.resolve() });
     this.store = new CommentStore(this.app, { onChange: d => this.changed(d), logger: plugin.logger });
   }
-  start() { return this.store.load().then(() => { if (!this.disposed) this.changed({ entities: [], loaded: true }); }); }
+  start() { return this.store.load().catch(error => this.loadLater(error)).then(() => { if (!this.disposed) this.changed({ entities: [], loaded: true }); }); }
+  loadLater(error) {
+    this.plugin.logger?.warn?.("comments.load-failed", { error: error?.code || error?.name || "Error" });
+    return new Promise(done => {
+      this.loading = storeRetry(() => this.store.load().then(done, () => this.loading.schedule()));
+      this.loading.schedule();
+    });
+  }
   ready() { return this.store.load(); }
   healthy() { return !this.disposed && this.store.loaded; }
   subscribe(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
@@ -367,6 +375,7 @@ class CommentService {
   }
   dispose() {
     this.disposed = true;
+    this.loading?.reset();
     this.store.dispose();
     this.follower?.dispose?.();
     this.follower = null;

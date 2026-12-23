@@ -343,6 +343,26 @@ describe("comments in Orbit in Obsidian Personal: the store", () => {
     service.dispose(); fresh.dispose();
   });
 
+  it("reads the comments again by itself when their folder cannot be listed at the start", async t => {
+    const { app, plugin, service } = setup();
+    await service.start();
+    const { id } = await service.request("comment.post", { path: NOTE, selector: { quote: "budget" }, text: "Kept", agent: AGENT });
+    const fresh = new CommentService(plugin), { list } = app.vault.adapter, seen = [];
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    app.vault.adapter.list = async () => { throw failing("EPERM"); };
+    fresh.subscribe(detail => seen.push(detail.loaded));
+    const started = fresh.start(), turns = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+    await turns();
+    t.mock.timers.tick(2000);
+    await turns();
+    assert.deepEqual([fresh.healthy(), seen], [false, []]);
+    app.vault.adapter.list = list;
+    t.mock.timers.tick(10000);
+    await started;
+    assert.deepEqual([fresh.rootOf(id)?.values.text, seen], ["Kept", [true]]);
+    fresh.dispose();
+  });
+
   it("writes a comment although its file is locked for a moment, and leaves nothing behind when the disk refuses it", async () => {
     const { app, service, events } = setup();
     await service.start();
