@@ -302,4 +302,3 @@ describe("The routes that the plugins share", () => {
     assert.deepEqual([router.has("changes.open"), router.has("board.openTask")], [false, true]);
   });
 });
-
