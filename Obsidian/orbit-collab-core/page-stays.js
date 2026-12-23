@@ -15,6 +15,11 @@ const byStep = (a, b) => inOrder(stepOf(a), stepOf(b));
 const byArrival = (a, b) => inOrder(a.came, b.came) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 const isHere = stay => !stay.left.length;
 const hasText = blob => Boolean(blob) && !EMPTY_FILES.has(blob);
+const isRemoval = (exit, stay, { path, by }) => {
+  if (nfc(stay.path) !== nfc(path)) return false;
+  const own = stay.left.filter(other => other.by.login === by), deleted = own.filter(({ to, pasted }) => !to || pasted);
+  return (deleted.length ? deleted : own).includes(exit);
+};
 const isRecord = path => /\.jsonl?$/i.test(path) && inStore(path), isOfPages = ({ path, oldPath }) => !(isRecord(path) && isRecord(oldPath || path));
 const eventIn = ({ status, path }) => (status === "A" && placeOf(path)?.key === "events" && /([0-9a-f-]{36})\.json$/i.exec(path)?.[1]) || "";
 const once = (list, key) => [...new Map(list.map(item => [key(item), item])).values()];
@@ -146,6 +151,18 @@ class PageStays {
     };
     if (page) go(page);
     return places.size || (here && page) ? [...places.values()] : [path];
+  }
+  livesOn(path, { removed, ...record }) {
+    const page = this.pageSince(path, record), stays = new Set(), leads = (exit, stay) => exit.to && !isRemoval(exit, stay, removed);
+    const go = stay => {
+      if (stays.has(stay)) return;
+      stays.add(stay);
+      for (const before of stay.prev) if (before.left.some(exit => exit.to === stay && leads(exit, before))) go(before);
+      for (const exit of stay.left) if (leads(exit, stay)) go(exit.to);
+    };
+    if (page) go(page);
+    const [taken] = [...stays].filter(stay => nfc(stay.path) === nfc(removed.path)).sort(byArrival);
+    return [...stays].some(stay => isHere(stay) && stay !== taken);
   }
   departures(path) { return this.at(path).flatMap(stay => stay.left).sort(byStep); }
   way(path) {

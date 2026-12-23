@@ -55,7 +55,7 @@ class DocumentStore {
     this.ready = new Promise(resolve => { this.becameReady = resolve; });
     this.records = createDocumentRecords({
       exists: path => Boolean(app.vault.getAbstractFileByPath?.(path)),
-      moves: { trail: (path, seen) => this.moves?.trail(path, seen) || [path], leftFrom: path => this.moves?.leftFrom(path) || null },
+      moves: { trail: (path, seen) => this.moves?.trail(path, seen) || [path], leftFrom: path => this.moves?.leftFrom(path) || null, livesOn: (path, seen) => this.moves?.livesOn(path, seen) === true },
       wroteAsAdmin: line => this.wroteAsAdmin(line),
     });
   }
