@@ -19,14 +19,15 @@ async function pair(t, relative = account, old = state(2000), current = state(10
   const { source } = createSandbox(vault.classes, { builtins: disk.builtins(), globals: clock.globals() });
   source("orbit-collab-core/store-layout.js").setLayout(2);
   const { tidyLegacy } = source("orbit-collab-core/store-move.js");
-  const tidy = () => clock.until(tidyLegacy({ vault }));
+  const local = new Map(), app = { vault, loadLocalStorage: key => local.get(key) ?? null, saveLocalStorage: (key, value) => { local.set(key, value); } };
+  const tidy = () => clock.until(tidyLegacy(app)), removals = source("orbit-core/collab/store-removals.js").storeRemovals(app);
   const expectBoth = async () => {
     const result = await tidy();
     assert.equal(disk.text(from), old);
     assert.equal(disk.text(to), current);
     assert.deepEqual(result.kept.map(entry => entry.reason), ["clash"]);
   };
-  return { disk, from, to, tidy, expectBoth };
+  return { disk, from, to, tidy, expectBoth, removals };
 }
 
 test("an unreadable modification time does not retire the newer account state", async t => {
@@ -53,7 +54,7 @@ test("a handwritten note inside the old index is not a derived snapshot", async 
 });
 
 test("the newer account state wins when both files and times are known", async t => {
-  const { disk, from, to, tidy } = await pair(t);
+  const { disk, from, to, tidy, removals } = await pair(t);
   assert.equal((await tidy()).moved, 1);
   assert.equal(disk.exists(from), false);
   assert.equal(disk.text(to), state(2000));
@@ -61,4 +62,5 @@ test("the newer account state wins when both files and times are known", async t
   assert.equal((await tidy()).removed, 1);
   assert.equal(disk.exists(from), false);
   assert.equal(disk.text(to), state(2000));
+  assert.deepEqual([...removals.explained(new Map([[from, state(1000)]]))], [from], "the older copy is written down as removed by Orbit");
 });

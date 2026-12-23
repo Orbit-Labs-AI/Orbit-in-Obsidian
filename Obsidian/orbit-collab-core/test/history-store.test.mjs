@@ -97,6 +97,15 @@ describe("the history of observed changes", () => {
     assert.deepEqual([...await store.repeated(new Map([["task", change], ["unknown", change]]), "alice")], expected ? ["task"] : []);
   });
 
+  it("a question about many tasks reads each history file once", async t => {
+    const tasks = Array.from({ length: 40 }, (_, n) => `task-${n}`), records = [observed(1, tasks), observed(2, tasks, "done", "todo", "bob"), observed(3, tasks, "todo", "done", "bob")];
+    const h = history(t, records), store = h.open();
+    await store.query();
+    const before = h.paths.map(h.reads), asked = new Map(tasks.map(id => [id, h.changeIn(records[0], id)]));
+    assert.deepEqual([...await store.repeated(asked, "alice")], tasks);
+    assert.deepEqual(h.paths.map((path, n) => h.reads(path) - before[n]), [1, 1, 1]);
+  });
+
   it("finds the repetition although a pull moves the record into a pack while the flush asks", async t => {
     const record = done(1), h = history(t, [record]), [path] = h.paths, store = h.open(), packer = h.elsewhere();
     await store.query();

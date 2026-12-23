@@ -24,7 +24,7 @@ const live = o => o?.state === "applied" || o?.state === "partial";
 const isLater = (a, b) => !b.restores.includes(a.id) && (a.restores.includes(b.id) || (Date.parse(a.at) - Date.parse(b.at) || (a.id > b.id ? 1 : -1)) > 0);
 const st = (v, m) => typeof v === "string" && v.length <= m && !CTL.test(v);
 const pt = v => st(v, 1024) && v.length > 0 && v[0] !== "/" && !v.split("/").includes("..");
-const chk = (ok, r = "invalid") => { if (!ok) throw new Error(r); };
+const chk = (ok, r = "invalid", code) => { if (!ok) throw Object.assign(new Error(r), code && { code }); };
 const keys = (v, ks) => chk(O(v) && Object.keys(v).sort().join() === [...ks].sort().join(), "unexpected keys");
 const pick = (o, ks) => Object.fromEntries(ks.map(k => [k, o[k]]));
 const isoOk = v => ISO.test(T(v)) && Number.isFinite(Date.parse(v));
