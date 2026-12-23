@@ -1530,6 +1530,7 @@ class LifecycleService {
     const refuse = error => { if (quiet) return { failed: error }; this.tell(err(error)); return "cancelled"; };
     try {
       if (action === "delete" && (await this.plugin.places?.among(ps))?.length === ps.length) return "native";
+      await this.plugin.places?.assertNone(ps);
       for (const p of ps) this.assertMay(action, await this.everyFile(p), to ? x => to + x.slice(p.length) : null);
     } catch (error) { return refuse(error); }
     if (!this.actor() || ps.every(p => archivedPath(p, this.app)) || this.plugin.storeMoving || this.applying) return "native";

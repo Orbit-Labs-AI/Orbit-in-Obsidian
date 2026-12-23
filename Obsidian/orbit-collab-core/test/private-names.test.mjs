@@ -48,6 +48,7 @@ for (const [what, folder] of [["the folder 私有", "私有"], ["the private fol
     assert.ok(answers.every(said => said.startsWith("refused: ")), answers.join("\n"));
     await clock.until(vault.modify(vault.getAbstractFileByPath(there), `${text(there)}\n- [ ] @bob please check this\n`));
     await pass(20);
+    assert.equal(await clock.until(identity.references.intercept("archive", [vault.getAbstractFileByPath(there)])), "cancelled");
     assert.equal(await clock.until(identity.references.intercept("delete", [vault.getAbstractFileByPath(there)])), "native");
     await pass(900);
 
