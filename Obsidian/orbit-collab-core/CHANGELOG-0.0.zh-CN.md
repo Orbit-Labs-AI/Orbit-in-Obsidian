@@ -34,7 +34,7 @@
 - **负责人关闭讨论。** `topicState` 还返回 `responsible`（任务的所有者和负责人、决策的所有者）和 `closedBy`：任务或决策主题的最新评论是负责人已解决的根评论时，即使其他成员的对话仍未解决，主题也算已解决；之后的任何新评论（包括回复）都会重新打开它。看板的**解决讨论**只写负责人自己的评论（先解决其未解决的根评论；除非其中一条已是最新的评论，再添加一条已解决的结束说明），所以 0.0.7 之前的版本读取这些记录不会出错；在这些版本中，每段对话都解决后主题才显示为已解决。
 - **子任务跟随所在列。** 通过拖动或**设为子任务…**成为子任务的任务，会像在列之间移动一样，取新所在列在当前分组字段上的值；**未分配**和**其他负责人**不会改变它的负责人。
 - **逾期待办在前。** Notify 待办的各分区先列出已逾期的待办，其余按时间从新到旧。
-- **Tweet Card 按设备保存。** TeamHub 把 `settings.cacheSize` 和 `settings.refreshHours` 与帖子缓存一起留在各自的设备上（`tools/obsidian/sync.json` 中的 `local`；端到端测试环境与之一致）。Tweet Card 的文件没有变化。
+- **Tweet Card 按设备保存。** TeamHub 把 `settings.cacheSize` 和 `settings.refreshHours` 与帖子缓存一起留在各自的设备上（`tools/obsidian/sync.json` 中的 `local`；e2e 测试环境与之一致）。Tweet Card 的文件没有变化。
 - **许可证。** 仓库的 `LICENSE`（每个构建都内嵌它）和 README 中的署名改为 Orbit Labs，不再是“Orbit Labs contributors”。Translator、Pi Metrics 和 Rich Markdown 的副本在它们下次发布时修改。
 
 ## 0.0.6 — 2026-10-29
@@ -53,10 +53,10 @@
 
 「Feature 1」轮：Diagrams 加入套件，笔记打开时插件更新也能加载，套件有了自己的版本号。
 
-- **Diagrams 加入套件。** Obsidian 插件 Diagrams（`orbit-diagrams`，曾单独发布为 0.0.1）从本版起随 Orbit Collab 发布，版本为 0.0.2。Orbit Identity 和 Orbit Sync 运行时，它跟随套件的语言和团队设置。与 Split Explorer 一样，它的 `main.js` 就是源码，不使用核心模块（[Diagrams in the suite](CONTRACT.md#diagrams-in-the-suite)，英文）。
+- **Diagrams 加入套件。** Obsidian 插件 Diagrams（`orbit-diagrams`，曾单独发布为 0.0.1）从本版起随 Orbit Collab 发布，版本为 0.0.2。Orbit Identity 和 Orbit Sync 运行时，它跟随套件的语言和团队设置。与 Split Explorer 一样，它的 `main.js` 就是源码，不使用核心模块（[卡片和图表](../../docs/agent/orbit-collab/contract/cards-and-diagrams.zh-CN.md)）。
 - **笔记打开时插件更新也能加载。** Orbit Sync 的空闲检查不再把 Obsidian 自己的输入区域（标签页标题、页内标题、属性、查找栏）当作未保存的文字，因此同步来的插件构建会在下次停下操作时重新加载，而不是只能等到重启。新增的一条状态文字位于共享翻译（`locales/sync-config.js`），因此每个打包插件的构建都多了这一行。
 - **套件版本（新增 `suite.json`）。** Orbit Collab 有了自己的版本：`suite.json` 记录每次套件发布的版本、日期和其中每个插件的版本，本包的版本与套件版本相同。插件只在发布的文件有变化时升版本；Identity 携带套件版本，设备记录因此写出套件构建号。发布策略检查以上全部规则（[Orbit Collab 的版本（英文）](../../docs/releases.md#orbit-collab-versions)）。
-- **Agent 桥接不再损坏大段文字。** `agent.mjs` 不再通过 Obsidian CLI 传送请求。Obsidian 的 CLI 服务端把长参数分段解码（macOS 上每段 8 KiB），跨两段的字符会变成 U+FFFD，请求却仍报告成功：2026-10-27 一次 42 KB 的 `document.create` 把 `操作` 写成了 `操` 加三个 U+FFFD 字符。现在桥接程序按严格的 UTF-8 读取请求（无效字节直接拒绝），交给 Obsidian 一份私有临时副本，只发送 ASCII 代码；这段代码先校验副本的 SHA-256，插件才收到请求；不一致时以代码 `damaged` 失败，不写入任何内容。已安装的插件版本即可使用：更新 Orbit Tools 检出即可，无需更新插件（见[传输（英文）](CONTRACT.md#agent-querywrite-interface)）。
+- **Agent 桥接不再损坏大段文字。** `agent.mjs` 不再通过 Obsidian CLI 传送请求。Obsidian 的 CLI 服务端把长参数分段解码（macOS 上每段 8 KiB），跨两段的字符会变成 U+FFFD，请求却仍报告成功：2026-10-27 一次 42 KB 的 `document.create` 把 `操作` 写成了 `操` 加三个 U+FFFD 字符。现在桥接程序按严格的 UTF-8 读取请求（无效字节直接拒绝），交给 Obsidian 一份私有临时副本，只发送 ASCII 代码；这段代码先校验副本的 SHA-256，插件才收到请求；不一致时以代码 `damaged` 失败，不写入任何内容。已安装的插件版本即可使用：更新 Orbit Tools 检出即可，无需更新插件（见[传输](../../docs/agent/orbit-collab/agent-bridge-reference.zh-CN.md)）。
 - **状态栏顺序固定、不再重复。** 每个插件为自己的状态栏条目设置 CSS 顺序：文档优先级标记紧跟笔记的条目，Orbit 分组位于右端（身份、待办计数、Orbit Sync），重新加载后也不变。Notify 新增的**待办**计数就是其待办标签页的未完成列表，由 `todoList(…, {record: false})` 计算，不写入任何数据；Identity 的提醒计数（`reminders.js`，现为**提醒：{count}**）成为备用显示，Notify 运行时隐藏。Orbit Sync 同步这台设备时，Obsidian Git 的状态栏条目会隐藏。改名的提醒文字位于共享翻译（`locales/identity.js`），因此每个打包插件的构建都会变化。
 - **桥接结果改为文件返回。** 桥接程序的结果也不再经过 CLI 的输出：Obsidian 在请求副本旁边最后、原子地写出结果文件，桥接程序最多等两分钟读取它。2026-10-27 慢请求（多行任务修改、带链接更新的改名）尚在运行时，CLI 已无输出返回，桥接程序报告没有结果，实际写入却已成功。
 
@@ -145,7 +145,7 @@ Orbit 协作套件共享核心的首个发布：为六个 Obsidian 插件提供�
 - 团队设置和设备就绪记录的格式：`Journal` 构造选项新增 `team`（Identity 的 `team()`，即 `{tieBreaker, decisionFormat}`）；`core.js` 导出 `validateTeam`、`validateDevice`、`TEAM_PATH`、`DEVICES_ROOT`、`TEAM_DEFAULTS`、`DECISION_FORMAT`、`DEFINITION`、`RECHECK_FIELDS`、`LINK_RELATIONS` 和 `definitionChangedAt`。
 - `tallyDecision` 新增 `ballots[i].at`、`ballots[i].preEdit`、`editedAt`、`void`（当前定义不再接受的选票及原因：`eligibility`、`deadline`、`option-removed`、`other-disabled` 或 `mode`）和 `result`（`kind`、`winner` 或 `tied`、`empty`、`belowQuorum`）；其余字段含义不变。只有修改投票所问的内容（`RECHECK_FIELDS`：`title`、`options`、`mode`、`allowOther`）才会把之前的选票标为 `preEdit`；修改截止时间、最少人数或投票人名单不会。
 - 新增提醒：给拍板成员（未指定时为所有者）的 `decision-tie` 和 `decision-unanswered`，给所有者和有资格成员的 `decision-ended`，以及给选票受修改影响的投票人的 `decision-edited`；所有者修改投票中决策所问的内容时，Git 动态为有资格的成员产生 `decision-edited` 行。Git 动态按先父后子的顺序应用决策事件的前序事件，时间相同的事件不再导致结果或修改判断错误。
-- 计算出的投票状态：截止时间到达时不会写入任何内容。`decisionState(record, ballots, {team, now})`（与 `voteDeadline`、`TALLY_FIELDS`、`EXTENSION_DAYS` 一同导出）返回 `{phase, deadline, extensions, unanswered, tally, result, outcome, decidedBy, waiting, conflicted}`：`phase` 为 `draft`、`voting`、`ended` 或 `closed`；在决策格式 2 下，截止时无人投票或投票人数不足的投票每次顺延 3 天，直到当前时间之后的第一个截止时间；所有者在决定截止的那一步之后修改了计票相关的内容时，投票在修改时截止；已截止的单选投票以票数最高的唯一选项为 `outcome`，平票时以拍板成员的选择为 `outcome`。选票计入到截止时间为止（`tallyDecision(..., {deadline})`；格式 2 下顺延期间 `mutate` 也接受选票）；打包时，草稿、已结束的投票，以及已截止且无需任何人处理的投票都算已完结；每条拍板记录都按其自身的时间判断投票当时是否已截止，因此结果与设备何时加载无关。`Journal.tiebreak` 要求投票已截止（“投票尚未截止，还没有需要拍板的平票。”“所有者已经结束了这次投票。”）。
+- 计算出的投票状态：截止时间到达时不会写入任何内容。`decisionState(record, ballots, {team, now})`（与 `voteDeadline`、`TALLY_FIELDS`、`EXTENSION_DAYS` 一同导出）返回 `{phase, deadline, extensions, unanswered, tally, result, outcome, decidedBy, waiting, conflicted}`：`phase` 为 `draft`、`voting`、`ended` 或 `closed`；在决策格式 2 下，截止时无人投票或投票人数不足的投票每次顺延 3 天，直到当前时间之后的第一个截止时间；所有者在决定截止的那一步之后修改了计票相关的内容时，投票在修改时截止；已截止的单选投票以票数最高的唯一选项为 `outcome`，平票时则是拍板成员的选择。选票计入到截止时间为止（`tallyDecision(..., {deadline})`；格式 2 下顺延期间 `mutate` 也接受选票）；打包时，草稿、已结束的投票，以及已截止且无需任何人处理的投票都算已完结；每条拍板记录都按其自身的时间判断投票当时是否已截止，因此结果与设备何时加载无关。`Journal.tiebreak` 要求投票已截止（“投票尚未截止，还没有需要拍板的平票。”“所有者已经结束了这次投票。”）。
 - 拍板记录只在其选择仍处于平票、且写于投票最近一次开始和最近一次定义修改之后（`tiebreakSince`）时才有效；有效记录中以最新的为准，已失效的记录不妨碍写入新的拍板记录。设备时钟偏慢时，`mutate` 也会把重新开始投票或修改定义的事件时间排在该投票最近一条可能有效的拍板记录（拍板成员写入的，`latestTiebreakAt`）之后，把选票时间排在该投票最近一次修改所问内容之后、截止时间之前（`stampAfter`，选项 `notBefore`）。两台所有者设备留下的 `status`、`outcome` 或 `closesAt` 冲突，可用 `resolve: true` 并给出这些冲突字段来解决；选择定义字段的某个已有版本时，格式 1 下也可以。`core.js` 导出 `tiebreakSince`、`latestWith` 和 `stampAfter`；团队设置可以带有 `changedBy` 和 `changedAt`。
 
 ### 修复
@@ -174,7 +174,7 @@ Orbit 协作套件共享核心的首个发布：为六个 Obsidian 插件提供�
 
 - 讨论直接在每张卡片下方、任务详情中及 Comments 侧栏中行内展开，不再使用相邻面板和右边缘面板。输入框是 Obsidian 自带的嵌入式 Markdown 编辑器（实时预览模式，通过功能检测启用，`live-editor.js`），回退方案是自动增高的文本框加实时预览；Cmd/Ctrl+Enter 发布，Escape 收起，不打断中文输入法输入。回复是按层级缩进的扁平行，较长的讨论可折叠到 **展开全部 N 条评论** 之后；只有草稿撰写期间主题或身份发生变化时才显示审阅提示。
 - 提及的归属改为按结构确定：标题、列表项、段落、标注块首行或整篇文档上的 @提及覆盖整个块，只是继承提及的子块不再作为单独条目；其中的待办仍是嵌套在该块下的任务。记录新增 `source.structure`、`source.headings`、`source.headingLink`、`childIds` 及跨文件统计的已完成／总数 `progress`；`values.priority` 来自文档的 `orbit_priority` 或 Tasks 优先级表情。标注块标题去掉 `[!type]` 标记。
-- 每项成员任务下新增一行易读信息（父任务、负责人、优先级、截止日期、来源链接），并将任务评论以 `@login · 时间：内容` 列表项投影在 `评论：` 下，按时间排序，回复缩进，已删除评论隐藏。标签固定为中文，时间使用团队时间（UTC+08:00），各设备写入的字节完全相同。每次日志刷新时按任务更新投影，并发编辑后自动重试，不弹出提示；移动状态不再留下多余空行。
+- 每项成员任务下新增一行易读信息（父任务、负责人、优先级、截止日期、来源链接），并将任务评论以 `@login · time：text` 列表项投影在 `评论：` 下，按时间排序，回复缩进，已删除评论隐藏。标签固定为中文，时间使用团队时间（UTC+08:00），各设备写入的字节完全相同。每次日志刷新时按任务更新投影，并发编辑后自动重试，不弹出提示；移动状态不再留下多余空行。
 - 接受提及时，如果接受者是负责人，任务记入其本人文档；未分配的子任务存放在父任务所在的任务文档中。已接受的任务保留 `sourceHeading`，用于来源链接。
 - 在实时预览（别名标签）、源码模式和阅读视图中高亮成员提及。`personColor` 为每位名册成员分配十种精选色相之一，所有插件的头像、提及标签和评论下划线共用；`personInitials` 使用别名的第一个汉字或各单词首字母。已打开的笔记不再阻止别名文件夹重命名：先保存未保存的编辑器，再自动重试重命名。
 - 新增 `PRIORITIES`、`normalizePriority`、`canChangePolicy`、`documentPolicy`（未设置权限时为 `team`）、`documentPriority` 和 `documentLogins`，用于任务与文档的优先级／权限。`discussionTopics` 生成的 Posts 主题新增 `kind`、`topicKind`、`path`、`headings`、`authors`、`mentioned`、`commentCount`、`lastActivity`、`latest` 和 `relevance`。
@@ -189,7 +189,7 @@ Orbit 协作套件共享核心的首个发布：为六个 Obsidian 插件提供�
 
 - 定义规范的多贡献者 `Author`、有权威性的 `Author: []`、只追加的 `document.author` 及独立明确的 `orbit_owner`。旧标量 `orbit_author` 仅在 `Author` 缺失时兼容读取；贡献者绝不获得所有权。原生人工创建写入日期／Author／所有者，不添加人员标签；Agent `document.create` 默认空贡献者列表，操作者只作审计记录。
 - 扩展协议，说明显式 `orbit_kind: document-task`、frontmatter `orbit_assignees`／`orbit_status`／`orbit_due`／`orbit_decision`、整篇文档身份及受保护的 `document.update`。保留正文、编辑审阅 `status: review` 及 `Author`（包括 `[]`）；工作流更新记录审计操作者，不追加贡献者。显式追加贡献者使用 `document.author`。不推断状态／结果、不自动转换任务、不猜测截止日期；行内重复规则仍交给可选 Tasks API。
-- 新增 Identity 管理的 ReminderService，提供本地收件箱、常驻状态计数／提示、**Show my reminders**、`reminders.list` 和 `reminders.ack`，不自动弹出提醒 Notice。根据本地可用共享数据，为当前操作者生成指派、缺失截止日期、三天内到期／逾期每日提醒、审阅、决策参与及评论提及提醒。已指派且未归档的文档，即使执行状态已完成／已取消，仍保留待审阅提醒。
+- 新增 Identity 管理的 ReminderService，提供本地收件箱、常驻状态计数／提示、**Show my reminders**、`reminders.list` 和 `reminders.ack`，不自动弹出提醒 Notice。根据本地可用共享数据，为当前操作者生成指派、缺失截止日期、3 天内到期／逾期每日提醒、审阅、决策参与及评论提及提醒。已指派且未归档的文档，即使执行状态已完成／已取消，仍保留待审阅提醒。
 - 明确文档／选区评论提及规则：要求可选 CommentsService 提供已验证、允许的来源绑定，且根评论未解决、无冲突，不推断来源重新关联或编辑。提醒列表 `kind` 增加 `document`，通过可选 `orbit-comments` API 打开；`task`／`decision` 仍通过 Board／Decisions 打开，整篇文档任务／审阅提醒仍使用 `task`。
 - 说明操作者／范围失效及诊断错误会立即清空并重新渲染可见收件箱，避免保留旧操作者内容。明确操作的错误／验证 Notice 与提醒分开保留。
 - 说明设备本地 `reminders.json` 已展示／已确认回执及每日／版本键。`remindersEnabled` 默认为 `true`，控制新条目状态提示及其 `shown` 回执记录，不影响收件箱、待处理计数或共享状态。已有应用内提醒，但不提供推送／邮件／离线远程投递、共享确认状态或已验证多设备验收。0.0.2 保持未发布，验证／发布门槛不变。

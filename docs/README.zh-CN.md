@@ -77,8 +77,6 @@ updated: 2026-12-23
 | [项目](agent/orbit-collab/contract/projects.zh-CN.md) | 绑定、账号、对 GitHub 的请求，以及发布 |
 | [卡片和图表](agent/orbit-collab/contract/cards-and-diagrams.zh-CN.md) | 卡片向网络请求什么，什么留在设备上，以及热力图和文件夹地图 |
 
-这些页面都还没有写到的内容，在[旧契约](../Obsidian/orbit-collab-core/CONTRACT.md)里（英文）。其中有些已经过时，请对照代码核实。
-
 ### 各个包
 
 每个包的 README 写明这个包做什么、代码在哪里，以及怎样构建和测试。
