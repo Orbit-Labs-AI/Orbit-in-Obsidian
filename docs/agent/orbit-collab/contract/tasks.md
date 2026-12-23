@@ -214,7 +214,7 @@ A dialog of Board with fields belongs to the account that opened it (`showToAuth
 
 1. A device of the page's owner moves finished tasks into `已完成任务 <YYYY> Q<n>.md` beside the task page. The quarter is that of the last change in UTC+08:00.
 2. It looks at most once a day, and only when the task page has more than 256 KiB or a task that has been closed and unchanged for 90 days.
-3. A task moves when it is done or canceled and has not changed for 30 days, and all its subtasks too. It stays when a task that stays waits for it or for one below it, when another note or an exported canvas links to its block, and when the owner may not edit it.
+3. A task moves when it is done or canceled and has not changed for 30 days, and all its subtasks too. It stays when a task that stays waits for it or for one below it, when another note or an exported canvas links to its block, and when the owner may not edit it. As long as Obsidian has not read the links of every note, or an exported canvas cannot be read, nothing moves and the day does not count; once Obsidian's index is complete, the device looks again.
 4. A period page is a task page like any other: its tasks keep their IDs and can be changed. A task that is opened again comes back, with the whole tree it stands in.
 5. The two files are written while Orbit Sync waits, so that they reach the others in one commit. If the second write fails, the first is taken back.
 6. If a merge leaves a task in both pages, the copy in the period page goes only if no word in it differs. Otherwise that page is set aside.

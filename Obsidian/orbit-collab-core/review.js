@@ -10,6 +10,7 @@ const props = require("./properties");
 let _gitHist = null;
 const gitHist = () => (_gitHist ||= require("./git-history"));
 const { t } = require("../orbit-core/runtime/i18n");
+const { isIndexComplete } = require("../orbit-core/runtime/metadata-index");
 const { ACCOUNT_CHANGED, isReviewDecision } = require("../orbit-core/collab/core-constants");
 const {
   reviewState, reviewersOf, legacyReview, legacyPatch, readCallout, reviewRequester, missingReviewer, replay,
@@ -48,7 +49,7 @@ class ReviewService {
     Object.assign(this, {
       plugin, app: plugin.app, queues: new Map(), written: new WeakMap(), pages: null,
       repairs: new Map(), tried: new WeakMap(), departures: new Map(), reading: new Set(),
-      watching: false, indexComplete: false, callouts: new Map(), hooks: new Map(), unread: new Map(), warming: null, disposed: false,
+      watching: false, callouts: new Map(), hooks: new Map(), unread: new Map(), warming: null, disposed: false,
     });
   }
   dispose() {
@@ -69,7 +70,6 @@ class ReviewService {
     const cache = this.app.metadataCache, vault = this.app.vault;
     if (typeof this.plugin.registerEvent !== "function" || typeof cache?.on !== "function" || typeof vault?.on !== "function") return false;
     this.plugin.registerEvent(cache.on("changed", (file, data) => this.indexed(file, data)));
-    this.plugin.registerEvent(cache.on("resolved", () => { if (!this.indexComplete) { this.indexComplete = true; this.pages = null; } }));
     this.plugin.registerEvent(vault.on("delete", file => { this.written.delete(file); this.pages?.delete(file); this.dropCallout(file?.path); }));
     this.plugin.registerEvent(vault.on("rename", (file, oldPath) => { this.dropCallout(oldPath); this.dropCallout(file?.path); }));
     this.watching = true;
@@ -110,7 +110,7 @@ class ReviewService {
   pageFiles() {
     if (!this.pages) {
       const files = this.app.vault.getMarkdownFiles().filter(f => isReviewCandidate(this.frontmatterOf(f)));
-      if (!this.watch() || !this.indexComplete) { this.warm(files); return files; }
+      if (!this.watch() || !isIndexComplete(this.app)) { this.warm(files); return files; }
       this.pages = new Set(files);
     }
     const files = [...this.pages].filter(f => f.extension === "md" && this.app.vault.getAbstractFileByPath(f.path) === f);
