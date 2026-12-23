@@ -46,7 +46,8 @@ class PageStays {
     return stays.map(stay => { const exit = { by, to: null, blob, pasted: false }; stay.left.push(exit); return { stay, exit }; });
   }
   enter(path, by, from = [], pasted = false) {
-    const noted = by.sha && this.at(path).find(stay => !stay.came.sha && this.records(by, stay)), stay = noted || this.keep(path, by, true);
+    const noted = by.sha ? this.at(path).filter(stay => !stay.came.sha && this.records(by, stay)) : [], isSame = stay => this.originsOf(stay).some(page => from.some(before => before.stay === page));
+    const stay = noted.find(isSame) || noted[0] || this.keep(path, by, true);
     Object.assign(stay, { came: by, seen: true });
     if (from.length) this.changes++;
     for (const { stay: before, exit } of from) {
@@ -57,9 +58,10 @@ class PageStays {
     }
     return stay;
   }
+  originsOf(noted) { return noted.prev.flatMap(before => (before.came.sha ? [before] : this.originsOf(before))); }
   records(commit, noted) {
-    const origins = stay => stay.prev.flatMap(before => (before.came.sha ? [before] : origins(before))), pages = origins(noted);
-    return !pages.length || pages.some(page => page.left.some(exit => exit.by.sha && knows(commit, exit.by)));
+    const pages = this.originsOf(noted), isOver = noted.left.some(({ to }) => to?.came.sha);
+    return !isOver && (!pages.length || pages.some(page => page.left.some(exit => exit.by.sha && knows(commit, exit.by))));
   }
   putBack(blob, by, path) {
     const isBack = (stay, cut) => stay.left.some(exit => exit.by === cut && exit.to && knows(by, exit.to.came));
@@ -107,6 +109,7 @@ class PageStays {
     const stays = this.at(path);
     return stays.length > 0 && !stays.some(isHere);
   }
+  isCommitted(path) { return this.at(path).some(stay => isHere(stay) && Boolean(stay.came.sha)); }
   hasRead(sha) { return Boolean(this.graph.of(sha)); }
   isLater({ sha = "", at }, { since = 0, event = "", gone = "" } = {}) {
     const seen = this.brought.get(event)?.node || this.graph.of(gone), node = this.graph.of(sha);
@@ -128,7 +131,13 @@ class PageStays {
     go(page);
     return ends;
   }
-  pageSince(path, { since = 0, gone = null, slack = 0, event = "" } = {}) {
+  pageIn(path, commit) {
+    const read = { sha: commit, node: this.graph.of(commit) }, isPast = by => knows(read, by);
+    return (read.node && this.at(path).find(stay => (!stay.seen || isPast(stay.came)) && !stay.left.some(exit => isPast(exit.by)))) || null;
+  }
+  pageSince(path, { since = 0, gone = null, slack = 0, event = "", commit = "" } = {}) {
+    const read = this.pageIn(path, commit);
+    if (read) return read;
     const stays = [...this.at(path)].sort(byArrival), known = gone ? stays.flatMap(stay => stay.left).find(exit => exit.by.sha === gone)?.by : null, timed = gone === null || (gone !== "" && !known), came = this.brought.get(event);
     const from = since - since % 1000 - (timed ? slack : 0), endOf = exit => (exit.to && nfc(exit.to.path) === nfc(path) ? exit.by : stepOf(exit));
     const isLater = exit => (exit.by.sha ? Boolean(came) || !(timed || exit.pasted) || endOf(exit).at >= from : exit.by.at > since);

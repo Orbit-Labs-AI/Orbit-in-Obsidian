@@ -1441,7 +1441,7 @@ test("every reason why the store refuses to change a task has a Chinese sentence
   const prototype = Object.getPrototypeOf(workspaceFixture().service);
   const reasons = [...new Set(steps.flatMap(name => {
     assert.equal(typeof prototype[name], "function", name);
-    return [...String(prototype[name]).matchAll(/(?:fail\((?:t\()?|Msg: |requireFile\([^"]+, |refreshSource\(rec, )"((?:[^"\\]|\\.)+)"/g)].map(match => match[1]);
+    return [...String(prototype[name]).matchAll(/(?:(?:fail|memberError)\((?:t\()?|Msg: |requireFile\([^"]+, |refreshSource\(rec, )"((?:[^"\\]|\\.)+)"/g)].map(match => match[1]);
   }))];
   assert.ok(reasons.length > 35, String(reasons.length));
   assert.deepEqual(reasons.filter(reason => !/[\u3400-\u9fff]/.test(known[reason] || "")), []);
@@ -1832,4 +1832,18 @@ test("a note open in Reading view takes a task edit after a pull changed it, and
   view.shown = `${bob.note()}typed`;
   await assert.rejects(bob.service.updateTask(CALL, { status: "todo" }), /unsaved or newer text/);
   bob.service.dispose();
+});
+
+test("a note that another one of the same size and time replaced while Obsidian was closed is read again at the start", async () => {
+  const files = new Map(), stats = new Map(), note = "Notes/a.md";
+  const first = workspaceFixture({ [note]: "- [ ] Alpha @alice\n" }, { files, stats });
+  await first.service.start();
+  await first.service.writeSourceCache();
+  first.service.dispose();
+  await turns(5);
+  files.set(note, "- [ ] Gamma @alice\n");
+  stats.set(note, { ...stats.get(note), ctime: stats.get(note).ctime + 1 });
+  const second = workspaceFixture({}, { files, stats });
+  await second.service.start();
+  assert.deepEqual(second.service.list().map(record => record.values.title), ["Gamma"]);
 });

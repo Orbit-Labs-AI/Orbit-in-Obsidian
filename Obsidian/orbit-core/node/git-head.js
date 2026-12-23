@@ -9,6 +9,7 @@ const HEAD_SIGNATURES_KEY = Symbol.for("orbit.gitHistory.headSignatures.v1");
 const CONFIG_CACHE_KEY = Symbol.for("orbit.gitHistory.configCache.v1");
 const HEAD_POLL_ACTIVE_MS = 2000, HEAD_POLL_IDLE_MS = 16000, HEAD_POLL_IDLE_AFTER_MS = 30000, HEAD_POLL_MIN_MS = 100;
 const HEAD_OUTSIDE_GRACE_MS = 1500, HEAD_SIGNATURE_MAX_AGE_MS = 1000;
+const TELLS_OF_HEAD = /^(?:HEAD(?:\.lock)?|packed-refs)$/;
 
 const headIo = files => files.promises || { stat: async f => files.statSync(f), readFile: async (f, enc) => files.readFileSync(f, enc) };
 
@@ -246,9 +247,11 @@ function headPoller({ root, files, clock, gitFallback, changeBusOf, onStop }) {
         }, 250);
         fsDeb?.unref?.();
       };
-      for (const wp of new Set([dirs.dir, paths.join(dirs.commonDir, "refs", "heads")])) {
+      const inGitDir = (kind, name) => { if (!name || name === paths.basename(dirs.dir) || TELLS_OF_HEAD.test(name)) trigger(); };
+      const places = [[dirs.dir, inGitDir], [paths.join(dirs.commonDir, "refs", "heads"), trigger], [paths.join(dirs.commonDir, "reftable"), trigger]];
+      for (const [folder, listener] of places) {
         try {
-          const w = fs.watch(wp, { persistent: false }, trigger);
+          const w = fs.watch(folder, { persistent: false }, listener);
           w.on?.("error", () => {});
           detachers.push(() => { try { w.close(); } catch {} });
         } catch {}

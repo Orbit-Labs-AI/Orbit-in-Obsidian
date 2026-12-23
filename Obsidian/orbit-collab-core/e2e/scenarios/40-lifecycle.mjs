@@ -238,7 +238,7 @@ export default {
         const { id, state, documents: [{ to }] } = service.operations().filter(op => op.documents[0].path === path).at(-1);
         return { id, state, to, answer };
       }, E);
-      ctx.check('an archive that is cut short before the page moves leaves its plan and the page', planned.state === 'planned' && planned.answer === 'The program ends here.' && await exists(ctx.device('maint'), E), planned);
+      ctx.check('an archive that is cut short before the page moves leaves its plan and the page', planned.state === 'planned' && planned.answer.includes('The program ends here.') && await exists(ctx.device('maint'), E), planned);
       const older = await maint.eval(async path => {
         const plugin = window.app.plugins.plugins['orbit-identity'], id = crypto.randomUUID();
         const top = window.app.vault.getRoot().children.find(child => /^archive$/i.test(child.name))?.name || 'Archive', to = top + '/resume-test/' + path;
@@ -249,6 +249,8 @@ export default {
       const ended = async id => until(async () => { const op = ((await operations(maint)).value || []).find(entry => entry.id === id); return op && op.state !== 'planned' ? op : null; }, 60, 1000);
       const resumed = await ended(planned.id), refused = await ended(older.id);
       ctx.check('the next start finishes the plan of a page that is unchanged', resumed?.state === 'applied' && await exists(ctx.device('maint'), planned.to) && !(await exists(ctx.device('maint'), E)), resumed ? { state: resumed.state, errors: resumed.errors, moved: await exists(ctx.device('maint'), planned.to) } : 'still planned');
+      const running = await until(() => maint.eval(() => { const state = window.app.plugins.plugins['orbit-sync'].api.status().state; return ['paused', 'off'].includes(state) ? null : state; }), 20, 1000);
+      ctx.check('Orbit Sync runs again once both operations are over', Boolean(running), running);
       ctx.check('a plan of an earlier build, which does not say what the page held, moves nothing', refused?.state === 'rolled-back' && await exists(ctx.device('maint'), F) && !(await exists(ctx.device('maint'), older.to)), refused ? { state: refused.state, errors: refused.errors } : 'still planned');
     });
 

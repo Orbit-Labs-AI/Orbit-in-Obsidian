@@ -142,7 +142,7 @@ If a page is deleted before its approval and written again, its review goes on: 
 
 - Later edits do not take the approval away. If the page should be read again, choose **Reopen review** in its menu on the Board. Its reviewers and all who may edit it can do this.
 - The Board lists approved pages when **Related to me** is off, and only those that changed in the last 30 days.
-- A page keeps its approval when it is renamed or moved. The same holds when it was deleted and is put back unchanged. A copy, another page with the old name, and a page that was deleted and written again need a review of their own.
+- A page keeps its approval when it is renamed or moved. The same holds when it was deleted and is put back unchanged. A copy, another page with the old name, and a page that was deleted and written again need a review of their own. If an approved page is changed a little and copied between two syncs, Orbit cannot tell which of the two was read, and both wait for a review.
 - A page that waits for its review cannot be [published to GitHub](projects.md#publish-a-page).
 
 ## What agents can do

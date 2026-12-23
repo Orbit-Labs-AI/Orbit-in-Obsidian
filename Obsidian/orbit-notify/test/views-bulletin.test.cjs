@@ -151,6 +151,21 @@ test("the newest 100 commits draw while the rest of the log is still being read"
   await view.onClose();
 });
 
+test("the rows of team activity ask Git for their versions in batches, not one row at a time", async t => {
+  const commits = commitsOf(150).map((commit, index) => ({ ...commit, paths: [{ status: "M", path: `Topic ${index}/Page.md`, oldPath: "" }] }));
+  const env = await viewsEnv(t, { files: Object.fromEntries(commits.map(({ paths }) => [paths[0].path, "text"])) }), asked = [];
+  const { plugin } = boardPlugin(env, { git: { markdownLog: async () => ({ commits, more: false }) } });
+  plugin.readBlobs = async specs => { asked.push(specs.length); return new Map(specs.map(spec => [spec, { text: spec }])); };
+  const view = openView(env, env.BulletinView, plugin);
+  view.range = "week";
+  await view.onOpen();
+  await env.clock.advance(1000);
+  while (view.cursor < view.queue.length) await view.more();
+  assert.equal(view.body.querySelectorAll(".orbit-notify-feed-row").length, 150);
+  assert.deepEqual(asked, [120, 120, 60]);
+  await view.onClose();
+});
+
 test("a refresh keeps the rows on screen with a progress line until the new rows replace them", async t => {
   const env = await viewsEnv(t, pages(6));
   let release = null;

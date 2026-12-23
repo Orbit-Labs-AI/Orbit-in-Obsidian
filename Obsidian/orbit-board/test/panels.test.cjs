@@ -2,22 +2,18 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createBoardFixture } = require("./helpers/board-test-env.cjs");
-const { ticks } = require("./helpers/board-b-dom.cjs");
+const { createBoardFixture, NOW } = require("./helpers/board-test-env.cjs");
 
 const NOTE = "Projects/Launch.md";
 
 const MINUTE = 60000;
 
 async function voteFixture(t, minutes) {
-  const { createClock } = await import("../../orbit-testkit/clock.mjs");
-  const clock = createClock({ now: "2026-12-01T08:00:00Z" });
-  clock.install(t);
   const f = await createBoardFixture();
   const id = "11111111-1111-4111-8111-111111111111";
   f.state.decisions = [f.makeRecord("decision", id, {
     title: "Ship?", owner: "alice", status: "open", mode: "single", quorum: 1, eligible: ["alice", "bob"],
-    closesAt: new Date(Date.now() + minutes * MINUTE).toISOString(), options: [{ id: "a", label: "Yes" }, { id: "b", label: "No" }],
+    closesAt: new Date(NOW + minutes * MINUTE).toISOString(), options: [{ id: "a", label: "Yes" }, { id: "b", label: "No" }],
   })];
   f.state.ballots = [f.makeRecord("ballot", id + "--bob", { decisionId: id, owner: "bob", choices: ["a"], withdrawn: false, otherText: "" })];
   f.state.tasks = [f.makeRecord("task", "t1", { title: "Prepare", status: "todo", owner: "alice", decisionId: id })];
@@ -33,11 +29,11 @@ async function voteFixture(t, minutes) {
   const phases = () => [
     row().dataset.counting ? "counting" : row().dataset.status,
     Boolean(row().querySelector('[data-action="vote"]')),
-    modal.side.querySelectorAll("dd").find(n => n.dataset.field === "decisionId").querySelector(".orbit-ui-chip").textContent,
+    [...modal.side.querySelectorAll("dd")].find(n => n.dataset.field === "decisionId").querySelector(".orbit-ui-chip").textContent,
     summary.chips.querySelector(".orbit-ui-chip").textContent,
     count(),
   ];
-  return { ...f, clock, modal, summary, phases, count };
+  return { ...f, modal, summary, phases, count };
 }
 
 test("Redrawing a vote keeps its original deadline and updates the linked task, summary, row and count through counting", async t => {
@@ -119,7 +115,7 @@ test("Revealing a discussion opens its folded group for this visit only and keep
   f.view.selectTab("posts", "");
   f.view.setFolded(key, true, "posts");
   f.bumpRevision();
-  const stored = () => f.localStore.get("orbit-board-view:alice")?.tabs?.posts?.folded?.[key];
+  const stored = () => f.app.loadLocalStorage("orbit-board-view:alice")?.tabs?.posts?.folded?.[key];
   assert.equal(stored(), true);
   f.view.focusPost = { kind: "task", id: "t1" };
   f.bumpRevision();
@@ -139,7 +135,7 @@ test("Opening a review in a group the member folded opens the group for the visi
   const page = "Agents/Weekly report.md";
   f.identityApi.reviews = {
     version: 1,
-    list: () => [{ path: page, title: "Weekly report", state: "approved", round: 1, updated: Date.now() - 3600000, next: ["pending"], reviewers: ["alice"], authors: ["bob"], requester: "bob" }],
+    list: () => [{ path: page, title: "Weekly report", state: "approved", round: 1, updated: NOW - 3600000, next: ["pending"], reviewers: ["alice"], authors: ["bob"], requester: "bob" }],
     get: () => null,
   };
   f.view.setFolded("reviews:approved", true, "reviews");
@@ -149,8 +145,8 @@ test("Opening a review in a group the member folded opens the group for the visi
   f.flushRaf();
   const row = f.view.board.querySelector(".orbit-board-review");
   assert.ok(row, "the row is drawn");
-  assert.equal(f.doc.activeElement, row);
-  assert.equal(f.localStore.get("orbit-board-view:alice")?.tabs?.reviews?.folded?.["reviews:approved"], true, "the saved fold is unchanged");
+  assert.ok(f.doc.activeElement === row);
+  assert.equal(f.app.loadLocalStorage("orbit-board-view:alice")?.tabs?.reviews?.folded?.["reviews:approved"], true, "the saved fold is unchanged");
 });
 
 test("A header redraw keeps the filter chips in place, so keyboard focus on them survives", async t => {
@@ -172,13 +168,10 @@ test("A header redraw keeps the filter chips in place, so keyboard focus on them
 test("Two Board views share this device's choices: a choice made in one is not undone by the other", async t => {
   const f = await createBoardFixture();
   t.after(() => f.cleanup());
-  const [, factory] = [...f.plugin._views.entries()][0];
-  const second = factory({ app: f.app });
-  await second.onOpen();
-  t.after(() => second.onClose());
+  const second = await f.openTab();
   f.view.setLayout("board");
   second.setOpt("density", "compact", "tasks");
-  const stored = f.localStore.get("orbit-board-view:alice")?.tabs?.tasks;
+  const stored = f.app.loadLocalStorage("orbit-board-view:alice")?.tabs?.tasks;
   assert.equal(stored.layout, "board");
   assert.equal(stored.density, "compact");
   assert.equal(second.opt("layout", "tasks"), "board");
@@ -202,7 +195,7 @@ test("Convert to task shows a busy state at once and starts one promotion howeve
   assert.equal(calls, 1);
   assert.equal(convert.getAttribute("aria-disabled"), "true");
   release();
-  await ticks();
+  await f.settle();
   assert.notEqual(convert.getAttribute("aria-disabled"), "true");
 });
 
@@ -248,22 +241,19 @@ test("A decision row's signature leaves out what the row does not show", async t
 test("Reviews draw a group's icon only when the group is first drawn", async t => {
   const f = await createBoardFixture();
   t.after(() => f.cleanup());
-  const updated = Date.now() - 60000;
+  const updated = NOW - 60000;
   f.identityApi.reviews = { version: 1, list: () => [{ path: "Agents/A.md", title: "A", state: "pending", round: 1, updated, next: [], reviewers: ["alice"], authors: ["bob"], requester: "bob" }], get: () => null };
   f.view.selectTab("reviews", "@involved");
   assert.ok(f.view.board.querySelector(".orbit-board-review"));
-  let created = 0;
-  const create = f.doc.createElement;
-  f.doc.createElement = tag => { created += 1; return create(tag); };
-  t.after(() => { f.doc.createElement = create; });
+  const { created } = f.dom.counts;
   f.view.renderReviews(f.plugin.snapshot());
-  assert.equal(created, 0);
+  assert.equal(f.dom.counts.created - created, 0);
 });
 
 test("A due date reads month and day in the current year and the full date otherwise", async t => {
   const f = await createBoardFixture();
   t.after(() => f.cleanup());
-  const year = new Date().getFullYear();
+  const year = new Date(NOW).getFullYear();
   const { dueLabel } = f.uiModule;
   const local = dueLabel(`${year}-03-05`), other = dueLabel(`${year - 1}-03-05`);
   assert.doesNotMatch(local, new RegExp(String(year)));

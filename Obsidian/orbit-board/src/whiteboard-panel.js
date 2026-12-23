@@ -5,7 +5,7 @@ const kit = require("../../orbit-collab-core/ui-kit");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const graph = require("../../orbit-collab-core/task-graph");
 const { statusChip } = require("../../orbit-collab-core/pickers");
-const { element, assigneesOf, dueLabel, isOverdue, MENTION_KINDS, errorText, plainTitleOf, memberLabelMap, kitControls } = require("./ui");
+const { element, assigneesOf, waitingOf, dueLabel, isOverdue, MENTION_KINDS, errorText, plainTitleOf, memberLabelMap, kitControls } = require("./ui");
 const { addRelation, removeRelation } = require("./modals");
 
 const CARD = Object.freeze({ width: 240, height: 96 });
@@ -244,11 +244,11 @@ function placeCard(card, p) {
 }
 
 function patchCard(view, card, task) {
-  const wb = view.wb, v = task.values, st = statusChip(task), people = assigneesOf(task);
+  const wb = view.wb, v = task.values, st = statusChip(task), people = assigneesOf(task), waiting = waitingOf(task);
   const labels = memberLabelMap(wb?.snapshot), err = wb?.errors?.get(task.id) || "";
   const sig = JSON.stringify([
     plainTitleOf(task), v.status || "", st.text, st.tone,
-    v.due ? [dueLabel(v.due), isOverdue(v)] : null, people, people.map(l => labels.get(l) || ""), err, language(),
+    v.due ? [dueLabel(v.due), isOverdue(v)] : null, people, waiting, people.map(l => labels.get(l) || ""), err, language(),
   ]);
   card._wbTask = task;
   if (card.dataset.wbSig === sig) return;
@@ -260,7 +260,7 @@ function patchCard(view, card, task) {
   const meta = element(card, "div", "orbit-board-wb-meta"), kitChip = kitControls().chip;
   kitChip(meta, { text: st.text, tone: st.tone, size: "s" });
   if (v.due) kitChip(meta, { text: dueLabel(v.due), tone: isOverdue(v) ? "red" : "gray", size: "s" }).classList.add("orbit-board-due");
-  if (people.length) view.renderPeople(meta, people, wb.snapshot, { max: 3 });
+  if (people.length || waiting.length) view.renderPeople(meta, people, wb.snapshot, { max: 3, waiting });
   if (err) {
     const line = element(card, "p", "orbit-board-wb-error");
     line.textContent = line.title = err;

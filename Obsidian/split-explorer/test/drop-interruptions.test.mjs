@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { team, identityWith, syncWith, watchConfirm } from "./vault-device.mjs";
+import { team, identityWith, syncWith } from "./vault-device.mjs";
 
 const RULES = "/Work/Specs\n/Tools\n";
 
@@ -134,29 +134,24 @@ test("a plugin that is loaded again in the middle of a drop records the drop onc
   const hold = d.faults.hold("rename", { path: "Work/a.md" });
   const running = drop(d).catch(() => {});
   await d.on(hold.reached);
-  d.plugin.unload();
-  const Plugin = d.source("split-explorer/src/plugin.js");
-  const again = new Plugin(d.app, { id: d.plugin.manifest.id, version: d.plugin.manifest.version });
-  d.app.plugins.plugins[again.manifest.id] = again;
-  const loading = again.onload();
+  await d.host.unload(d.plugin.manifest.id);
+  const loading = d.reload();
   hold.release();
   await d.on(Promise.all([loading, running]));
   await d.clock.advance(4000);
   const lines = d.disk.paths().filter(path => path.includes("log/explorer/")).flatMap(path => d.text(path).trim().split("\n").map(line => JSON.parse(line)));
   assert.equal(lines.filter(entry => entry.type === "drop").length, 1);
   assert.equal(d.text(".split-explorer"), "/Other/Specs\n/Tools\n");
-  await d.on(again.undoLast());
+  await d.on(d.plugin.undoLast());
   await d.clock.advance(2000);
   assert.deepEqual(places(d), ["n", "a", "last"]);
   assert.equal(d.text(".split-explorer"), RULES);
-  again.unload();
 });
 
 async function revert(d, action, entry) {
   if (action === "Undo") return d.plugin.undoLast();
-  const confirmed = watchConfirm(d);
   await d.plugin.restore(entry);
-  return confirmed()();
+  return d.confirm();
 }
 
 for (const action of ["Undo", "Restore"]) test("an interrupted " + action + " keeps rules with their folders and retries only the remaining moves", async t => {
@@ -287,7 +282,8 @@ test("with relative links and automatic updates a drop and its Undo leave every 
     config: { alwaysUpdateLinks: true, newLinkFormat: "relative" },
     files: { [note]: lines.join("\r\n"), "Ref/z.md": "z", "Ref/r.md": "[多](<../Work/多 链接.md>) [n](../Work/Specs/n.md)", "Brand/logo.png": "png" },
   });
-  const targets = path => d.app.metadataCache.getFileCache(d.item(path)).links.concat(d.app.metadataCache.getFileCache(d.item(path)).embeds)
+  const linksIn = ({ links = [], embeds = [] }) => [...links, ...embeds];
+  const targets = path => linksIn(d.app.metadataCache.getFileCache(d.item(path)))
     .map(link => d.app.metadataCache.getFirstLinkpathDest(link.link.split("#")[0], path)?.path ?? "nothing");
   const before = [targets(note), targets("Ref/r.md")];
   await d.on(d.plugin.moveToFolder(d.items("Work/Specs", note, "Work/a.md"), d.item("Other")));

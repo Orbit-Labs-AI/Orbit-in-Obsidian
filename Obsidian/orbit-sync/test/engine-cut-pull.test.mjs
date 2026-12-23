@@ -46,7 +46,7 @@ const commitsBy = (team, login) => team.lab.git(team.lab.remote, "log", "--no-me
 const teamsText = (team, name) => team.lab.remoteText(name);
 const clean = device => device.git("status", "--porcelain", "--untracked-files=all").trim();
 const recordOf = device => JSON.parse(device.text(RECORD));
-const nothingLeft = device => assert.deepEqual([RECORD, PENDING, LOCK, ".git/orbit-sync/landing", ".git/orbit-sync/index-lock"].filter(name => device.disk.exists(name)), []);
+const nothingLeft = device => assert.deepEqual([RECORD, `${RECORD}.copy`, PENDING, `${PENDING}.copy`, LOCK, ".git/orbit-sync/landing", ".git/orbit-sync/index-lock"].filter(name => device.disk.exists(name)), []);
 
 function followsTeam(team, device, names, where) {
   assert.equal(device.status().state, "synced", `${where}: ${device.status().message} ${device.status().detail}`);
@@ -114,6 +114,32 @@ describe("a pull that is cut off", () => {
       nothingLeft(bob);
     });
   }
+
+  for (const [what, stops] of [["Windows refuses to replace Git's index", async (team, bob) => { bob.faults.fail("rename", { path: ".git/index", code: "EPERM", times: 4 }); assert.equal((await bob.sync("timer")).state, "error"); }], ["Obsidian ends", (team, bob) => cutOff(team, bob, "with all files in place")]]) {
+    it(`keeps what the member deletes from its pages after they have arrived, when ${what} before the last step`, async t => {
+      const text = "# Plan\n\n- one\n- two\n", grown = `${text}- three, by the colleague\n- four, by the colleague\n`, names = ["team/a.md", "team/b.md", "team/c.md"];
+      const { team, bob } = await together(t, { files: { ...START, ...Object.fromEntries(names.map(name => [name, text])) } });
+      team.lab.push("maint", Object.fromEntries([...names, "team/new.md"].map(name => [name, grown])));
+      await stops(team, bob);
+      const own = { "team/a.md": grown.replace("- four, by the colleague\n", ""), "team/b.md": "# Plan\n", "team/c.md": grown, "team/new.md": "# Plan\n\n- one\n" };
+      for (const [name, wanted] of Object.entries(own)) { assert.equal(bob.text(name), grown, "the page has arrived"); bob.write(name, wanted); }
+      await team.clock.advance(65_000);
+      await team.converged();
+      for (const [name, wanted] of Object.entries(own)) assert.deepEqual([bob.text(name), teamsText(team, name)], [wanted, wanted], name);
+      assert.deepEqual(bob.paths().filter(name => /conflict/.test(name)), []);
+      nothingLeft(bob);
+    });
+  }
+
+  it("gives a page the team's version when it holds its old version again, as after a discard in a Git panel", async t => {
+    const { team, bob } = await alone(t), change = changeOf(team, 1), old = bob.text("team/a.md");
+    team.lab.push("maint", change);
+    await cutOff(team, bob, "with all files in place");
+    bob.write("team/a.md", old);
+    await bob.sync("startup");
+    followsTeam(team, bob, Object.keys(change), "discarded");
+    assert.deepEqual(commitsBy(team, "bob"), []);
+  });
 
   it("never leaves half a page behind, so a line written into it afterwards costs the team none of its sections", async t => {
     const list = "任务清单：\n- [ ] 列出本周进展和待办\n- [ ] 确认分工和负责人\n- [ ] 发给团队\n", NOTE = "office/计划.md";
@@ -301,17 +327,35 @@ describe("the record of a pull", () => {
     assert.deepEqual(record.files, Object.fromEntries(Object.keys(change).sort(byName).map(name => [name, { was: entry(before, name), now: entry(target, name), before }])));
   });
 
-  for (const [what, spoil, state] of [["cannot be read for a moment", bob => bob.faults.fail("readFile", { path: RECORD, times: 3, code: "EBUSY" }), "waiting"], ["is damaged", bob => bob.disk.outside.write(RECORD, "{\"schema\":1,"), "blocked"]]) {
+  const whileFilesWait = async t => {
+    const { team, bob } = await alone(t), { open, close } = closedFolders(t), change = changeOf(team, 1);
+    team.lab.push("maint", change);
+    close(path.join(bob.folder, "team"));
+    await bob.sync("timer");
+    open();
+    assert.deepEqual(Object.keys(recordOf(bob).files).sort(), Object.keys(change).sort());
+    bob.restart();
+    bob.edit("mine.md", text => `${text}bob\n`);
+    return { team, bob, change };
+  };
+
+  for (const [what, damaged] of [["is cut off", "{\"schema\":1,"], ["is full of zeros", "\0".repeat(200)], ["is empty", ""]]) {
+    it(`is taken from its copy when it ${what}: the files that wait still get the team's version, and nothing goes back in its old one`, async t => {
+      const { team, bob, change } = await whileFilesWait(t);
+      bob.disk.outside.write(RECORD, damaged);
+      await bob.sync("startup");
+      followsTeam(team, bob, Object.keys(change), "with the first sync");
+      assert.deepEqual(commitsBy(team, "bob"), ["mine.md"]);
+      assert.deepEqual(bob.disk.paths(".git/orbit-sync").filter(name => name.includes("pull.json")).map(name => bob.text(name)), [damaged], "the damaged one is kept aside");
+    });
+  }
+
+  for (const [what, spoil, state] of [
+    ["cannot be read for a moment", bob => bob.faults.fail("readFile", { path: RECORD, times: 3, code: "EBUSY" }), "waiting"],
+    ["is damaged together with its copy", bob => { for (const name of [RECORD, `${RECORD}.copy`]) bob.disk.outside.write(name, "{\"schema\":1,"); }, "blocked"],
+  ]) {
     it(`stops every commit while it ${what}, and says so`, async t => {
-      const { team, bob } = await alone(t), { open, close } = closedFolders(t), change = changeOf(team, 1);
-      team.lab.push("maint", change);
-      close(path.join(bob.folder, "team"));
-      await bob.sync("timer");
-      open();
-      assert.deepEqual(Object.keys(recordOf(bob).files).sort(), Object.keys(change).sort());
-      const record = bob.text(RECORD);
-      bob.restart();
-      bob.edit("mine.md", text => `${text}bob\n`);
+      const { team, bob, change } = await whileFilesWait(t), record = bob.text(RECORD);
       spoil(bob);
       await bob.sync("startup");
       assert.equal(bob.status().state, state);

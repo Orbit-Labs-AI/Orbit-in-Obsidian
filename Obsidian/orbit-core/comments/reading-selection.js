@@ -1,6 +1,6 @@
 "use strict";
 
-const { normalized } = require("../collab/comment-anchor");
+const { linesIn } = require("./rendered-sections");
 const { exactSectionMap, formattedSectionMap, stackedRanges, attachedRanges, documentAnchors, documentOf, lineStarts } = require("./comment-ranges");
 const { t } = require("../runtime/i18n");
 const { nextFrame } = require("../runtime/frame");
@@ -8,18 +8,11 @@ const { safe, listen } = require("./comment-panel");
 
 const BLOCK_CONTENT = "pre, .math-block, .internal-embed, .image-embed, .media-embed, img, video, audio, iframe";
 const SKIP_TEXT = "button, .orbit-comment-panel, .orbit-discussion, .orbit-live-editor, .orbit-comment-selection, .orbit-comment-reading-marks, mjx-assistive-mml";
+const SHOWN = "img, video, audio, iframe, mjx-container";
+const LINE_START = /^[\s>]*(?:#{1,6}\s+|(?:[-*+]|\d{1,9}[.)])\s+(?:\[.\]\s+)?)?/, BARE = /^[\s*_~=|]*$/;
 const MARKUP = /[\s#>*_`~=+|$!\[\]()-]/g;
 const CJK = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]/u;
-const normalizedSources = new Map(), mappings = new WeakMap(), topEntries = new WeakMap();
-
-function normalizedSource(text) {
-  if (typeof text !== "string") return normalized(text);
-  if (normalizedSources.has(text)) return normalizedSources.get(text);
-  const v = normalized(text);
-  normalizedSources.set(text, v);
-  while (normalizedSources.size > 8) normalizedSources.delete(normalizedSources.keys().next().value);
-  return v;
-}
+const mappings = new WeakMap(), topEntries = new WeakMap();
 
 const sameNodes = (a, b) => a.length === b.length && a.every((n, i) => n === b[i]);
 
@@ -36,6 +29,34 @@ function offsetOf(nodes, node, offset) {
     n += tNode.textContent.length;
   }
   return null;
+}
+
+function lengthBefore(nodes, container, offset) {
+  const point = container.ownerDocument.createRange();
+  point.setStart(container, offset);
+  return nodes.reduce((sum, node) => sum + (point.comparePoint(node, 0) < 0 ? node.textContent.length : 0), 0);
+}
+
+function shownPart(range, inSection) {
+  const { startContainer: from, endContainer: to, commonAncestorContainer: root } = range, isText = node => node.nodeType === 3;
+  const chosen = node => node.textContent.slice(node === from ? range.startOffset : 0, node === to ? range.endOffset : undefined).trim();
+  if (isText(from) && isText(to) && chosen(from) && chosen(to)) return range;
+  const walker = from.ownerDocument.createTreeWalker(root, 5), shown = [];
+  walker.currentNode = from;
+  for (let node = from; node && range.comparePoint(node, 0) <= 0; node = walker.nextNode()) {
+    const el = isText(node) ? node.parentElement : node;
+    if (!range.intersectsNode(node) || el.closest(SKIP_TEXT)) continue;
+    const item = el.closest(SHOWN) || (isText(node) && chosen(node) ? node : null);
+    if (item) shown.push(item);
+  }
+  const first = shown.find(inSection), last = shown.findLast(inSection);
+  if (!first) return null;
+  const part = range.cloneRange();
+  if (!isText(first)) part.setStartBefore(first);
+  else if (first !== from) part.setStart(first, 0);
+  if (!isText(last)) part.setEndAfter(last);
+  else if (last !== to) part.setEnd(last, last.textContent.trimEnd().length);
+  return part;
 }
 
 function domRange(doc, nodes, from, to) {
@@ -90,14 +111,30 @@ function sectionBounds(snap, info) {
   return { from, to: Math.max(from, end) };
 }
 
+function besideText({ nodes, rendered, renderMapping: map, snapshot }, bounds, container, offset, side) {
+  if (typeof map?.sourceRange !== "function") return null;
+  const at = lengthBefore(nodes, container, offset);
+  const from = (at > 0 ? map.sourceRange(0, at)?.to : null) ?? bounds.from, to = (at < rendered.length ? map.sourceRange(at, rendered.length)?.from : null) ?? bounds.to;
+  const lines = [];
+  let pos = from;
+  for (const line of snapshot.text.slice(from, to).split("\n")) {
+    const lead = LINE_START.exec(line)[0].length;
+    lines.push(BARE.test(line.slice(lead)) ? null : { start: pos + lead, end: pos + line.trimEnd().length });
+    pos += line.length + 1;
+  }
+  const line = side === "start" ? lines.at(-1) || lines.find(Boolean) : lines[0] || lines.findLast(Boolean);
+  return line ? line[side] : null;
+}
+
 function sectionMap(entry, snap, fresh = false) {
-  const cached = mappings.get(entry);
-  const same = cached && cached.snapshot === snap && cached.text === snap.text && cached.source === entry.info.text;
+  const info = linesIn(entry, snap);
+  if (!info) return null;
+  const cached = mappings.get(entry), same = cached && cached.snapshot === snap && cached.text === snap.text;
   if (same && !fresh && cached.nodes.every(n => n.isConnected !== false)) return cached;
   const nodes = textNodes(entry.el), rendered = nodes.map(n => n.textContent).join("");
   if (same && cached.rendered === rendered && sameNodes(cached.nodes, nodes)) return cached;
-  const info = { ...entry.info, text: normalizedSource(entry.info.text) }, mapping = exactSectionMap(snap.text, info, rendered);
-  const res = { snapshot: snap, text: snap.text, source: entry.info.text, nodes, rendered, mapping, renderMapping: mapping || formattedSectionMap(snap.text, info, rendered) };
+  const mapping = exactSectionMap(snap.text, info, rendered);
+  const res = { snapshot: snap, text: snap.text, info, nodes, rendered, mapping, renderMapping: mapping || formattedSectionMap(snap.text, info, rendered) };
   mappings.set(entry, res);
   return res;
 }
@@ -132,14 +169,16 @@ class ReadingMarks {
   entryAt(sel) { for (const e of this.entries) if (e.el.contains(sel.anchorNode) && e.el.contains(sel.focusNode)) return e; return null; }
   entryOf(n) { for (const e of this.entries) if (e.el.contains(n)) return e; return null; }
 
-  edge(entry, ctx, container, offset, side) {
+  edge(ctx, container, offset, side) {
     const at = offsetOf(ctx.nodes, container, offset);
     if (at !== null && ctx.mapping) return { at: at + ctx.mapping.from, exact: true };
     if (at !== null && typeof ctx.renderMapping?.sourceRange === "function") {
       const m = side === "start" ? ctx.renderMapping.sourceRange(at, Math.min(ctx.rendered.length, at + 1)) : ctx.renderMapping.sourceRange(Math.max(0, at - 1), at);
       if (m) return { at: side === "start" ? m.from : m.to, exact: true };
     }
-    const bounds = sectionBounds(ctx.snapshot, entry.info), src = ctx.snapshot.text.slice(bounds.from, bounds.to);
+    const bounds = sectionBounds(ctx.snapshot, ctx.info), src = ctx.snapshot.text.slice(bounds.from, bounds.to);
+    const beside = at === null ? besideText(ctx, bounds, container, offset, side) : null;
+    if (beside !== null) return { at: beside, exact: false };
     if (at !== null) {
       const probe = side === "start" ? ctx.rendered.slice(at, at + 24) : ctx.rendered.slice(Math.max(0, at - 24), at);
       const hit = probe.trim().length >= 2 || CJK.test(probe) ? src.indexOf(probe) : -1;
@@ -149,15 +188,17 @@ class ReadingMarks {
   }
 
   context(entry, fresh = false) {
-    const api = this.plugin.provider(), snap = this.plugin.sourceSnapshots.get(entry.path);
-    if (!this.alive || !entry.el.isConnected || !snap || (entry.file && snap.file !== entry.file)
-      || documentOf(api?.comments, entry.path)?.documentHash !== snap.hash) return null;
-    return { api, snapshot: snap, ...sectionMap(entry, snap, fresh) };
+    const api = this.plugin.provider(), snap = this.plugin.sourceSnapshots.get(entry.path), doc = documentOf(api?.comments, entry.path);
+    if (!this.alive || !entry.el.isConnected || !snap || !doc || (entry.file && snap.file !== entry.file)) return null;
+    const placed = doc.documentHash === snap.hash ? sectionMap(entry, snap, fresh) : null;
+    if (!placed) this.plugin.awaitDrawing?.();
+    return { api, snapshot: snap, info: null, ...placed };
   }
 
   select() {
     const doc = this.doc, tb = this.toolbar, src = this.source, sel = doc.getSelection?.();
-    const range = sel?.rangeCount && !sel.isCollapsed ? sel.getRangeAt(0).cloneRange() : null;
+    const chosen = sel?.rangeCount && !sel.isCollapsed ? sel.getRangeAt(0).cloneRange() : null;
+    const range = chosen && this.entryOf(chosen.startContainer) ? shownPart(chosen, node => this.entryOf(node)) : null;
     const first = range ? this.entryOf(range.startContainer) : null, last = range ? this.entryOf(range.endContainer) : null;
     if (!first || !last || first.path !== last.path || first.el.closest?.(".markdown-preview-view") !== last.el.closest?.(".markdown-preview-view")) {
       if (doc.activeElement !== tb.control || tb.snapshot?.source !== src) tb.hide(src);
@@ -165,21 +206,23 @@ class ReadingMarks {
     }
     const sCtx = this.context(first, true), eCtx = last === first ? sCtx : this.context(last, true);
     if (!sCtx || !eCtx || sCtx.snapshot !== eCtx.snapshot) { tb.hide(src); return; }
+    const placed = Boolean(sCtx.info && eCtx.info);
     let start, end;
-    if (first === last && typeof sCtx.renderMapping?.sourceRange === "function") {
+    if (placed && first === last && typeof sCtx.renderMapping?.sourceRange === "function") {
       const rFrom = offsetOf(sCtx.nodes, range.startContainer, range.startOffset), rTo = offsetOf(sCtx.nodes, range.endContainer, range.endOffset);
       const mapped = rFrom !== null && rTo !== null && rTo > rFrom ? sCtx.renderMapping.sourceRange(rFrom, rTo) : null;
       if (mapped && mapped.to > mapped.from) { start = { at: mapped.from, exact: true }; end = { at: mapped.to, exact: true }; }
     }
-    if (!start) { start = this.edge(first, sCtx, range.startContainer, range.startOffset, "start"); end = this.edge(last, eCtx, range.endContainer, range.endOffset, "end"); }
-    const valid = sel.rangeCount === 1 && end.at > start.at && Boolean(sCtx.snapshot.text.slice(start.at, end.at).trim());
+    if (placed && !start) { start = this.edge(sCtx, range.startContainer, range.startOffset, "start"); end = this.edge(eCtx, range.endContainer, range.endOffset, "end"); }
+    const valid = placed && sel.rangeCount === 1 && end.at > start.at && Boolean(sCtx.snapshot.text.slice(start.at, end.at).trim());
     const anchor = Object.assign(() => (this.alive && first.el.isConnected ? range.getBoundingClientRect() : null), { ownerDocument: doc });
     tb.show({
       source: src, path: first.path, element: first.el, anchor, refused: !valid,
       activate: () => this.plugin.run(async () => {
+        if (!placed) throw new Error(t("Rendered passage is stale. Reopen the source before commenting."));
         if (!valid) throw new Error(t("Select text inside the note to comment on it."));
         const cur = this.context(first, true);
-        if (!cur || cur.snapshot !== sCtx.snapshot) throw new Error(t("Source or identity changed. Capture the passage again."));
+        if (!cur?.info || cur.snapshot !== sCtx.snapshot) throw new Error(t("Source or identity changed. Capture the passage again."));
         await this.plugin.captureReading(first.path, sCtx.snapshot, start.at, end.at, anchor, first.el);
       }),
     });
@@ -226,8 +269,8 @@ class ReadingMarks {
       const box = entry.el.getBoundingClientRect?.();
       if (box && (((box.width ?? box.right - box.left) <= 0 && (box.height ?? box.bottom - box.top) <= 0) || box.bottom < 0 || box.top > height)) continue;
       const ctx = this.context(entry);
-      if (!ctx) continue;
-      const clip = clipOf(entry.el), mapping = ctx.renderMapping || ctx.mapping, bounds = sectionBounds(ctx.snapshot, entry.info), whole = blockContent(entry.el, ctx.rendered);
+      if (!ctx?.info) continue;
+      const clip = clipOf(entry.el), mapping = ctx.renderMapping || ctx.mapping, bounds = sectionBounds(ctx.snapshot, ctx.info), whole = blockContent(entry.el, ctx.rendered);
       for (const seg of segments) {
         const start = Math.max(seg.from, bounds.from), end = Math.min(seg.to, bounds.to);
         if (end <= start || !ctx.snapshot.text.slice(start, end).replace(MARKUP, "")) continue;
@@ -297,12 +340,11 @@ class ReadingMarks {
   }
 }
 
-function trackReadingSelection(container, plugin, path, info, owner, expectedFile = null) {
-  const doc = container.ownerDocument;
+function trackReadingSelection(entry, plugin, owner) {
+  const doc = entry.el.ownerDocument;
   plugin.readingMarks ||= new Map();
   let marks = plugin.readingMarks.get(doc);
   if (!marks?.alive) plugin.readingMarks.set(doc, (marks = new ReadingMarks(plugin, doc)));
-  const entry = { el: container, path, info, file: expectedFile };
   marks.add(entry);
   owner.register(() => marks.remove(entry));
 }
@@ -311,10 +353,13 @@ function readingThreadsAt(plugin, path, range) {
   const api = plugin.provider?.(), snap = plugin.sourceSnapshots?.get(path);
   const entry = api && snap && range ? [...(plugin.readingSections?.get(path) || [])].find(x => x.el.contains(range.startContainer)) : null;
   if (!entry) return [];
-  const { nodes, mapping, renderMapping } = sectionMap(entry, snap), active = renderMapping || mapping;
-  const start = active ? offsetOf(nodes, range.startContainer, range.startOffset) : null;
+  const placed = sectionMap(entry, snap);
+  if (!placed) return [];
+  const { nodes, mapping, renderMapping } = placed, active = renderMapping || mapping;
+  const part = !active || range.collapsed ? range : shownPart(range, node => entry.el.contains(node));
+  const start = active && part ? offsetOf(nodes, part.startContainer, part.startOffset) : null;
   if (start === null) return [];
-  const end = range.collapsed ? start : (entry.el.contains(range.endContainer) ? offsetOf(nodes, range.endContainer, range.endOffset) : null) ?? (active.renderedLength ?? active.length);
+  const end = range.collapsed ? start : offsetOf(nodes, part.endContainer, part.endOffset) ?? lengthBefore(nodes, part.endContainer, part.endOffset);
   const mapped = typeof active.sourceRange === "function" ? active.sourceRange(start, Math.max(start, end)) : { from: active.from + start, to: active.from + Math.max(start, end) };
   if (!mapped) return [];
   return documentAnchors(api, path, snap.hash)

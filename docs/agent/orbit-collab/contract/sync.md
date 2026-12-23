@@ -8,7 +8,7 @@ English | [简体中文](sync.zh-CN.md)
 
 How Orbit Sync shares the vault through Git: when it commits, pulls and pushes, how it merges, what it asks the members, and whose turn it is when several programs write at once. [Team files](team-files.md) says what it holds back because of the team's rules. The [guide](../../../human/en-US/orbit-collab/sync.md) is for members.
 
-Source: `engine.js`, `engine-commit.js`, `engine-pull.js`, `git.js`, `deletions.js`, `merge.js`, `conflicts.js`, `open-notes.js`, `presence.js`, `landing.js`, `holds.js` and `plugin.js` in `Obsidian/orbit-sync/src`; `Obsidian/orbit-core/storage/open-editor.js`, `Obsidian/orbit-core/collab/store-removals.js`, `Obsidian/orbit-collab-core/sync-hold.js`, `Obsidian/orbit-identity/src/sync-takeover.js`
+Source: `engine.js`, `engine-commit.js`, `move-steps.js`, `renames.js`, `engine-pull.js`, `git.js`, `deletions.js`, `merge.js`, `conflicts.js`, `open-notes.js`, `presence.js`, `landing.js`, `holds.js` and `plugin.js` in `Obsidian/orbit-sync/src`; `Obsidian/orbit-core/storage/open-editor.js`, `Obsidian/orbit-core/collab/store-removals.js`, `Obsidian/orbit-collab-core/sync-hold.js`, `Obsidian/orbit-identity/src/sync-takeover.js`
 
 ## Records
 
@@ -24,6 +24,7 @@ Source: `engine.js`, `engine-commit.js`, `engine-pull.js`, `git.js`, `deletions.
 | Conflicts in files that are not committed yet: open notes and [held changes](team-files.md#held-changes) | `.git/orbit-sync/held-conflicts/` | When the file is committed or the conflict is over |
 | Files that lost their text in a crash | `.git/orbit-sync/emptied.json` | When the member has decided, or the text is back |
 | Pages whose new place is not synced, with their old one | `.git/orbit-sync/half-moves.json` | When the new place syncs, or the old one is in use again |
+| Renames that Obsidian reported and that are not committed yet | `.git/orbit-sync/renames.json` | When their commit is made, or the page is back at its old place |
 | Versions kept aside | `.git/orbit-sync/kept/<UTC time>/<path>` | At a clean-up, after 30 days |
 
 ```json
@@ -37,7 +38,7 @@ Source: `engine.js`, `engine-commit.js`, `engine-pull.js`, `git.js`, `deletions.
 ```
 
 1. Without `device.json` the device syncs. While the file is damaged or cannot be read, sync is off. Only the member's own choice replaces a damaged one, and the old file stays beside it.
-2. A record in `.git/orbit-sync/` is replaced as a whole, so a power cut leaves the old one or the new one. What cannot be read is unknown, never empty: what depends on it waits, and it is read again. A damaged JSON file becomes `<file>.unreadable-<time>`, and a new one begins. Only a damaged `pull.json` stays, and stops all commits.
+2. A record in `.git/orbit-sync/` is replaced as a whole, so a power cut leaves the old one or the new one. What cannot be read is unknown, never empty: what depends on it waits, and it is read again. A damaged JSON file becomes `<file>.unreadable-<time>`, and a new one begins. `pull.json`, `held-merges.json` and `half-moves.json`, which nothing else could tell again, have a copy, `<file>.copy`: it takes the place of a damaged file. Only when `pull.json` and its copy are both damaged do they stay, and all commits stop.
 
 ## Git
 
@@ -77,10 +78,12 @@ Source: `engine.js`, `engine-commit.js`, `engine-pull.js`, `git.js`, `deletions.
 | Stays here | Which |
 | --- | --- |
 | Only a new file | A name that Windows does not allow, or that differs from another only in letter case; programs, such as `.exe`, `.dmg` and `.app`; a hidden folder at the top of the vault in which the team has nothing |
-| Any file | Above 50 MB; a symbolic link, or what lies behind a linked folder; what cannot be read; a binary file that `.gitattributes` would change; a repository inside the vault; the private folder |
+| Any file | Above 50 MB; a symbolic link, or what lies behind a linked folder, which is one that Git does not go through or that leads nowhere; what cannot be read; a binary file that `.gitattributes` would change; a repository inside the vault, also a new submodule; the private folder |
 
-6. A deletion waits while the new place of the page is not in the commit. So the team keeps the old name, and a move never goes out by half. A page in the private folder or in `.trash` counts as deleted.
-7. A file whose text is gone when Orbit Sync first looks after a start, or that ends in zeros, as after a power cut, waits too. `status().heldEmptied` names them. The member restores the team's version or publishes the file as it is.
+6. A deletion waits while the new place of the page is not in the commit. So the team keeps the old name, and a move never goes out by half. The new place is known from `half-moves.json`, from what Obsidian reported, or by the text; while a new file cannot be read, every page that left in the same step waits. A page in the private folder or in `.trash` counts as deleted.
+7. A file whose text is gone when Orbit Sync first looks after a start, or that ends in zeros, as after a power cut, waits too. `status().heldEmptied` names them. The member restores the team's version or publishes the file as it is. If the team changes the file first, its version comes in place: what the member has written there since stays beside it as a conflict copy, and a file without such words goes to `kept/`.
+8. A page that was renamed and changed in the same step goes out in two commits. The first moves the old bytes to the new name, together with every other page that Obsidian reported as renamed; the second holds the rest. So every device, every build and Git itself know the move for certain, and a change made elsewhere follows the page. The branch moves once, over both. Both carry the same time and the same `Orbit-Editing` lines, so they count as one step. A page that takes the name of another one moves after it, in a commit of its own, up to 8 in a row.
+9. One commit is enough when only the name changed. It also stays at one when the member may put a page at the new place but not change it there, and when another program renamed the file: Orbit Sync never guesses a move. A rename that waits for its commit outlasts a restart.
 
 ## Deletions that wait
 
@@ -95,9 +98,9 @@ Source: `engine.js`, `engine-commit.js`, `engine-pull.js`, `git.js`, `deletions.
 2. If both sides have new commits, they are [merged](#merging) inside Git first. Only the finished commit reaches the vault, so no note ever holds conflict markers.
 3. If two names of the pull would be one file on Mac or Windows, nothing is pulled.
 4. Files that changed here since the last commit step are committed first, at most 3 times. After that they are merged in place.
-5. Git writes the new files completely into `landing/`, and `pull.json` names every path with its old and its new version. Then the files are replaced one by one: the old one is taken away and compared with these versions, and the new one takes its place. So Orbit Sync never leaves half a page. An old file that another program still reads is marked in `landing/spent/`, never returns, and goes later.
-6. A file that holds anything else stays, and the team's change is merged into it. A file that this device does not sync and that is in the way becomes a conflict copy; one that Git ignores goes to `kept/`.
-7. A file that cannot be replaced, for example because another program has it open, waits in `pull.json` and is listed as not synced. The others arrive. Every commit step tries again, and until then nothing of this file is committed.
+5. Git writes the new files completely into `landing/`, and `pull.json` names every path with its old and its new version, and for a settings or plugin file that is new in Git also what this device had there. Then the files are replaced one by one: the old one is taken away and compared with these versions, and the new one takes its place. So Orbit Sync never leaves half a page, also on another disk, where it copies the file beside its place first. `pull.json` also notes which version has arrived. An old file that another program still reads is marked in `landing/spent/`, never returns, and goes later. In `<config>` the old file keeps its place until the new one replaces it in one step, because Obsidian reads these files before Orbit Sync can put one back.
+6. A file that holds anything else stays, and the team's change is merged into it; if the new version had arrived already, what the member deleted from it stays deleted, except where that gives exactly the old version, which nobody can tell from a discard in a Git panel. A file that this device does not sync and that is in the way becomes a conflict copy, with a notice; one that Git ignores goes to `kept/`. What is saved under the old name of a page while the pull moves it goes along to the new name. Where a folder has taken the place of a file, the team's version becomes a copy beside it, with a `moved` record.
+7. A file that cannot be replaced, for example because another program has it open or a virus scanner has taken its new version, waits in `pull.json` and is listed as not synced. So does a changed or deleted file behind a [linked folder](#what-a-commit-holds). The others arrive. Every commit step tries again, and until then nothing of this file is committed.
 8. The branch moves last. Then the pulled team files are checked, and open notes take in the change.
 
 | Cut off | The next cycle |
@@ -105,7 +108,7 @@ Source: `engine.js`, `engine-commit.js`, `engine-pull.js`, `git.js`, `deletions.
 | While a commit is made | Commits again, because the branch has not moved |
 | Between commit and push | Pushes |
 | While two histories are merged | Merges again, because the vault has not changed |
-| While files are replaced | Puts back what was taken away and finishes the pull. The beginning of a new text counts as not written |
+| While files are replaced | Puts back what was taken away and finishes the pull. A new text of which bytes are lost to zeros, as after a power cut, counts as not written; a shortened one is the member's edit |
 | The same, and somebody has moved the branch since | Gives the files in `pull.json` the version of the new commit |
 | During a push | Learns from a fetch whether the push arrived |
 
@@ -134,15 +137,16 @@ Source: `engine.js`, `engine-commit.js`, `engine-pull.js`, `git.js`, `deletions.
 | `diagnostics` | The lines of both |
 | `index`, `anchors`, `members`, `catalog` | Key by key; where they clash, the newer file as a whole |
 
-2. A line counts as the new form of another only when nothing else comes into question: the same kind of line, the same block ID and enough words in common (`similar()` in `text-align.js`). Otherwise ours stays and the record keeps theirs, in whole lines.
-3. Within a line, changes to different sentences are joined. In one sentence, 2 unchanged words or Chinese characters must stand between them.
-4. New lines of both sides stay, ours first; the same line at the same place stands once. A new line that would land under another heading or list item than its author's is a conflict.
+2. A line counts as the new form of another only when nothing else comes into question: the same kind of line, the same block ID and enough words in common (`similar()` in `text-align.js`). If a passage has as many lines as before, of the same kinds, its lines also count by their place. Otherwise ours stays and the record keeps theirs, in whole lines. Where several neighbouring lines changed, each is settled by itself: the record holds only those that both sides changed.
+3. Within a line, changes to different sentences are joined. In one sentence, 2 unchanged words or Chinese characters must stand between them. Words are joined only if no neighbouring line changed too.
+4. New lines of both sides stay, ours first; the same line at the same place stands once. Paragraphs that a blank line kept apart stay apart. A new line that would land under another heading or list item than its author's is a conflict.
 5. The number of a list item is not part of its text. The list is numbered again afterwards. Fenced code is merged by whole lines.
 6. In front matter the keys in `SET_KEYS`, such as `Author` and `tags`, are merged as sets, and `updated` takes the later date. A key that one side deleted and the other changed stays.
 7. A file that one side deleted and the other changed stays, with a record. A file that both renamed differently stays under both names, with a record.
-8. A change follows a page that the other side moved, if the move is known: a commit moved the same bytes, Obsidian reported it on this device, or both names are one file on Mac and Windows. Otherwise the page stays in its place, with a `deleted` record. A change of a task follows it into another note.
-9. When two reviewers decide at the same time, the review line of the page is no conflict: a request for changes wins over an approval.
-10. Line ends and a byte order mark follow ours.
+8. A change follows a page that the other side moved, if the move is known: a commit moved the same bytes, as [every rename in Obsidian](#what-a-commit-holds) does, Obsidian reported it on this device, or both names are one file on Mac and Windows. Otherwise the page stays in its place, with a `deleted` record. A change of a task follows it into another note.
+9. A name is not the page. Once a page was deleted or renamed, the next one of that name is a page of its own and keeps the name. The old page, if the other side moved or changed it, stays at its new place, or beside the new page as `<name> (conflict <login> <time>)`, with a `deleted` record that names who deleted it. If both sides began a new page there, the two are merged without the old one as their base. The same bytes at the old place are the same page again. A commit speaks of the page that had the name when it was made, so what a member did to the old page while offline never touches the new one. Within one commit the pages are told apart by their unchanged bytes and, on the device where it happened, by Obsidian's reports, taken in their order (`renames.js`).
+10. When two reviewers decide at the same time, the review line of the page is no conflict: a request for changes wins over an approval.
+11. Line ends and a byte order mark follow ours.
 
 ## Conflict records
 
@@ -158,19 +162,20 @@ Source: `engine.js`, `engine-commit.js`, `engine-pull.js`, `git.js`, `deletions.
 | `moved` | A folder with the name of our file, and our file as a copy | Both stay | | |
 | `special` | Both names of a file, or our link or submodule | It stays | | |
 
-2. A choice touches only what the conflict left: a passage between its recorded neighbours, a value that is still ours, a file that equals the version in the commit that brought the record. If it has changed since, or Git cannot tell, nothing happens and the card says why. `keep` then closes the conflict.
+2. A choice touches only what the conflict left: a passage between its recorded neighbours, a value that is still ours, a file that equals the version in the commit that brought the record. If it has changed since, or Git cannot tell, nothing happens and the card says why. `keep` then closes the conflict. The cards of one task can be settled in any order.
 3. A choice for a passage or a property goes through `rewriteNote` (see [Open notes](#open-notes)), never into an editor, so words that are typed in the open note stay. For every other choice they are saved first. The record goes last; if that fails, the same choice again only finishes it. A deleted file and a copy go to the trash.
 4. Every choice, `keep` too, needs the right to edit the file, or the task; `theirs` for `deleted` needs the right to delete. While the rules or the account are not known, every choice is refused. See [rights](rights.md).
 5. Any member can write into the store. `copyPath` therefore counts only if it is the name that Orbit Sync gives a copy of this file.
+6. The record keeps the path from the time of the conflict. The card, the rights and every choice follow the file to its present name (`placeOf` in `conflicts.js`, over `api.moves`), also when another file has the old name by now. While it is not known where the file is, every choice waits. If the file is gone, `keep` closes the conflict.
 
 ## Open notes
 
 1. An open note and its file are brought together in one way, `meet()`: read the file, join it with what the panes hold, write it back, all in one `vault.process()`. The text that is compared is the text that is replaced.
 2. A plugin changes a note only with `rewriteNote(app, file, edit)`, and its properties also with `rewriteProperties(app, file, change)`. `edit(text, saved)` gets the text with the words that are typed and not saved yet, and returns the whole new text or throws to refuse. The panes show it in the same step, without an undo step. If the typed words and the file do not fit together, nothing is written, and the error has the code `CONFLICT`; while Orbit Sync is on, they are merged instead. A plugin never uses `view.save()` or `vault.modify()` and never writes a text that it read earlier. Only the links that follow a rename are written with `vault.process()`.
-3. While Orbit Sync is on, it stands in for Obsidian's own save and reload, in panes and in canvas cards: what is typed and what the file holds are [merged](#merging). That adds no undo step and leaves cursor and scroll position alone.
+3. While Orbit Sync is on, it stands in for Obsidian's own save and reload, in panes and in canvas cards: what is typed and what the file holds are [merged](#merging). That adds no undo step and leaves cursor and scroll position alone. In Reading view the editor behind it takes the text in too, so one undo after going back to editing takes back the member's own last change: what was typed, or a box ticked in Reading view.
 4. Where both changed the same words, the typed ones stay. First the other version is saved on this device. The team's version then leaves with the note as a conflict record; any other goes to `kept/`, or without Git to Obsidian's File recovery, with a notice.
 5. While an input method is composing, the pane follows later. A pull that changes this note waits for it, 10 seconds at most.
-6. When a pull renames, moves or archives an open note, every tab of it goes along, with or without unsaved words, also when Obsidian sees first that the old file is gone. The tab keeps its editor: cursor, scroll position and undo stay, and words typed meanwhile are merged. The move must be known: one commit took the same bytes to another place. A note that was moved and rewritten in one commit counts as deleted. When the team has deleted a note while somebody was typing, it comes back with a `deleted` record.
+6. When a pull renames, moves or archives an open note, every tab of it goes along, with or without unsaved words, also when only capital letters of the name change, or when Obsidian sees first that the old file is gone. The tab keeps its editor: cursor, scroll position and undo stay, and words typed meanwhile are merged. The move must be known: one commit took the same bytes to another place, as [every rename in Obsidian](#what-a-commit-holds) does. A note that another program moved and rewrote in one commit counts as deleted. When the team has deleted a note while somebody was typing, it comes back with a `deleted` record. This holds until Obsidian closes the tab, also when the pull fails at its last step or the old file goes only later.
 7. When a save fails, the words stay in the pane or the card. The next commit step tries again, also after the tab or the canvas has been closed.
 
 ## Who is editing

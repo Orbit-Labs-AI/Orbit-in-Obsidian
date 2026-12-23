@@ -16,21 +16,30 @@ function mergeDisjoint(base, draft, outside) {
   return outside.slice(0, a.from + offset) + a.insert + outside.slice(a.to + offset);
 }
 
-function changedLines(before, after) {
-  const { from, to, insert } = difference(before, after);
-  if (!before.slice(from, to).includes("\n") && !insert.includes("\n")) return { from, to, insert };
-  const start = before.slice(0, from).lastIndexOf("\n") + 1, next = before.indexOf("\n", to), end = next < 0 ? before.length : next;
-  return { from: start, to: end, insert: after.slice(start, after.length - before.length + end) };
+function changedLines(doc, text) {
+  const next = text.split(/\r?\n/g), count = doc.lines;
+  let first = 0, last = count - 1, end = next.length - 1;
+  while (first < count && first < next.length && doc.line(first + 1).text === next[first]) first++;
+  if (first === count && first === next.length) return [];
+  while (last > first && end > first && doc.line(last + 1).text === next[end]) { last--; end--; }
+  const insert = next.slice(first, end + 1).join("\n"), { to } = doc.line(last + 1);
+  if (first === count) return { from: to, insert: "\n" + insert };
+  if (first === next.length) return { from: doc.line(first).to, to };
+  const { from, text: old } = doc.line(first + 1);
+  if (first < last || first < end) return { from, to, insert };
+  const changed = difference(old, insert);
+  return { from: from + changed.from, to: from + changed.to, insert: changed.insert };
 }
 
 export function createViewClasses(vault, { notice = () => {}, merge = mergeDisjoint } = {}) {
   const { clock, classes: { Component, debounce } } = vault;
+  const inBackground = work => { work.catch(error => clock.setTimeout(() => { throw error; }, 0)); };
 
   class View extends Component {
     constructor(leaf) {
       super();
       this.leaf = leaf;
-      this.app = leaf?.workspace.app;
+      this.app = leaf?.workspace.app ?? { vault };
       this.containerEl = leaf?.containerEl.createDiv("workspace-leaf-content");
       this.navigation = false;
       this.icon = "file";
@@ -69,8 +78,12 @@ export function createViewClasses(vault, { notice = () => {}, merge = mergeDisjo
     navigation = true;
     getDisplayText() { return this.file?.basename ?? super.getDisplayText(); }
     getState() { return this.file ? { file: this.file.path } : {}; }
+    onload() {
+      super.onload();
+      this.registerEvent(this.app.vault.on("delete", file => inBackground(this.onDelete(file))));
+    }
     async setState(state) {
-      const file = vault.getFileByPath(state.file);
+      const file = this.app.vault.getFileByPath(state.file);
       if (!file || file === this.file) return;
       if (this.file) await this.onUnloadFile(this.file);
       this.file = file;
@@ -78,6 +91,7 @@ export function createViewClasses(vault, { notice = () => {}, merge = mergeDisjo
     }
     async onLoadFile() {}
     async onUnloadFile() {}
+    async onDelete(file) { if (file === this.file) await this.leaf?.dropFile(file); }
     async onClose() {
       if (this.file) await this.onUnloadFile(this.file);
       this.file = null;
@@ -90,13 +104,13 @@ export function createViewClasses(vault, { notice = () => {}, merge = mergeDisjo
     data = null;
     dirty = false;
     isPlaintext = true;
-    #save = debounce(() => this.save().catch(error => clock.setTimeout(() => { throw error; }, 0)), SAVE_DELAY);
+    #save = debounce(() => inBackground(this.save()), SAVE_DELAY);
     requestSave = () => { this.dirty = true; this.#save(); };
     get saving() { return this.savePromise !== null; }
     onload() {
       super.onload();
       this.register(() => this.#save.cancel());
-      this.registerEvent(vault.on("modify", this.onModify, this));
+      this.registerEvent(this.app.vault.on("modify", this.onModify, this));
     }
     async onUnloadFile(file) { await this.save(true); await super.onUnloadFile(file); }
     async onLoadFile(file) { await super.onLoadFile(file); await this.loadFileInternal(file, true); }
@@ -118,34 +132,34 @@ export function createViewClasses(vault, { notice = () => {}, merge = mergeDisjo
       }
     }
     async writeData(file, text, previous) {
+      const { vault, fileManager } = this.app;
       try {
         await vault.adapter.promise.catch(() => {});
         await vault.modify(file, text);
       } catch (error) {
         this.lastSavedData = previous;
         notice("Failed to save " + file.path + ": " + error.message);
-        this.app?.fileManager.storeTextFileBackup?.(file.path, text);
+        fileManager?.storeTextFileBackup?.(file.path, text);
         throw error;
       }
     }
     onModify(file) {
       if (this.saving || file !== this.file) return;
-      this.loadFileInternal(file, false).catch(error => clock.setTimeout(() => { throw error; }, 0));
+      inBackground(this.loadFileInternal(file, false));
     }
     async loadFileInternal(file, initial) {
+      const { vault } = this.app;
       const outside = file.saving ? await vault.cachedRead(file) : await vault.read(file);
-      const previous = this.lastSavedData;
-      if (!initial && previous === outside) return;
-      const draft = !initial && previous !== null && this.dirty ? this.getViewData() : null;
-      if (draft !== outside) {
-        let text = outside;
-        if (draft !== null && draft !== previous && this.isPlaintext) {
-          text = merge(previous, draft, outside);
-          notice("File changed: " + file.path);
-        }
-        this.setData(text, initial);
+      const previous = initial ? "" : this.lastSavedData;
+      if (previous && previous === outside) return;
+      const draft = previous && this.dirty ? this.getViewData() : null;
+      let text = outside;
+      if (draft !== null && draft !== previous && draft !== outside && this.isPlaintext) {
+        text = merge(previous, draft, outside);
+        notice("File changed: " + file.path);
       }
       this.lastSavedData = outside;
+      if (draft !== outside) this.setData(text, initial);
     }
     setData(text, initial) {
       if (this.data === text && !initial) return;
@@ -178,9 +192,8 @@ export function createViewClasses(vault, { notice = () => {}, merge = mergeDisjo
         sourceMode: mode === "source" || (mode !== "live" && !vault.getConfig("livePreview")),
         get: () => this.editor.getValue(),
         set(text, clear) {
-          const before = cm.state.doc.toString(), after = text.replace(/\r\n?/g, "\n");
-          if (clear) cm.setState({ doc: after });
-          else if (before !== after) cm.dispatch({ changes: changedLines(before, after), userEvent: "set" });
+          if (clear) cm.setState({ doc: text });
+          else cm.dispatch({ changes: changedLines(cm.state.doc, text), userEvent: "set" });
         },
       };
       let rendered = "";
@@ -201,6 +214,7 @@ export function createViewClasses(vault, { notice = () => {}, merge = mergeDisjo
     onload() {
       super.onload();
       this.register(() => this.#preview.cancel());
+      if (this.leaf) this.registerEvent(this.leaf.workspace.on("quick-preview", this.onExternalDataChange, this));
     }
     getViewType() { return "markdown"; }
     getMode() { return this.currentMode.type; }
@@ -231,6 +245,7 @@ export function createViewClasses(vault, { notice = () => {}, merge = mergeDisjo
       this.data = text;
       this.leaf?.workspace.onQuickPreview(this.file, text);
     }
+    onExternalDataChange(file, text) { if (file === this.file) this.setData(text, false); }
   }
   return { View, ItemView, FileView, TextFileView, MarkdownView };
 }

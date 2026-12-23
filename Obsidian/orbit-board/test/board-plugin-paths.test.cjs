@@ -2,13 +2,11 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { createSandbox } = require("../../orbit-collab-core/test/load.cjs");
 const path = require("node:path");
-const { createBoardFixture, createHost } = require("./helpers/board-test-env.cjs");
+const { createBoardFixture, loadedAlone, fire, DATA_FILE } = require("./helpers/board-test-env.cjs");
 const { ACTION_DEADLINE_MS, DATA_WAIT_MS } = require("../src/read-model.js");
 
 const never = () => new Promise(() => {});
-const settle = () => new Promise(resolve => setImmediate(resolve));
 const tasksOf = makeRecord => [
   makeRecord("task", "t1", { title: "First", status: "todo", priority: "low", owner: "alice", assignee: "alice", rank: 1000 }),
   makeRecord("task", "t2", { title: "Second", status: "todo", priority: "high", owner: "alice", assignee: "alice", rank: 2000 }),
@@ -32,12 +30,12 @@ test("A view never waits for Identity's refresh: onOpen paints the header and th
   t.after(() => f.cleanup());
   f.state.tasks = tasksOf(f.makeRecord);
   f.bumpRevision();
-  const second = f.plugin._views.get(f.VIEW_TYPE)({ app: f.app });
+  const second = f.newView();
   let opened = false;
   const opening = second.onOpen().then(() => { opened = true; });
   assert.ok(second.contentEl.querySelector(".orbit-board-bar"), "the header is drawn in the same task");
   assert.ok(second.board.querySelector(".orbit-board-task-row"), "the rows are drawn in the same task");
-  await Promise.resolve();
+  await f.settle();
   assert.equal(opened, true);
   await opening;
   assert.equal(f.calls.refresh, 0);
@@ -63,8 +61,8 @@ test("Opening a task reads the shared records at once, also while Identity's ref
 test("New task opens its dialog without waiting for a refresh", async t => {
   const f = await createBoardFixture({ refresh: never });
   t.after(() => f.cleanup());
-  f.plugin._commands.find(command => command.id === "new-task").callback();
-  await Promise.resolve();
+  f.app.commands.findCommand("orbit-board:new-task").callback();
+  await f.settle();
   assert.equal(f.plugin.modals.size, 1);
   assert.equal([...f.plugin.modals][0].constructor.name, "TaskEditorModal");
   assert.equal(f.calls.refresh, 0);
@@ -75,9 +73,9 @@ test("Refresh shared tasks reads Identity again even right after another refresh
   const f = await createBoardFixture();
   t.after(() => f.cleanup());
   await f.plugin.readyProvider(true);
-  const command = f.plugin._commands.find(item => item.id === "refresh-board");
+  const command = f.app.commands.findCommand("orbit-board:refresh-board");
   command.callback();
-  await settle();
+  await f.settle();
   assert.equal(f.calls.refresh, 2);
 });
 
@@ -98,7 +96,7 @@ test("A task that is not indexed yet waits for the first scan, then opens", asyn
   const f = await createBoardFixture({ snapshot: { revision: 0, tasks: [] } });
   t.after(() => f.cleanup());
   const result = f.plugin.api.openTask("t1");
-  await settle();
+  await f.settle();
   assert.equal(f.plugin.modals.size, 0);
   f.state.tasks = tasksOf(f.makeRecord);
   f.bumpRevision();
@@ -117,17 +115,15 @@ test("Before Identity's first scan the Board shows a skeleton, no empty list and
   f.state.actor = "alice";
   f.state.tasks = tasksOf(f.makeRecord);
   f.bumpRevision();
-  assert.equal(f.view.board.querySelector(".orbit-ui-skeleton"), null);
+  assert.ok(!f.view.board.querySelector(".orbit-ui-skeleton"));
   assert.equal(f.view.board.querySelectorAll(".orbit-board-task-row").length, 3);
 });
 
 test("A first scan that never comes ends in an error with Retry, and records that arrive later still show", async t => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   const f = await createBoardFixture({ snapshot: { revision: 0, tasks: [] } });
   t.after(() => f.cleanup());
   assert.ok(f.view.board.querySelector(".orbit-ui-skeleton"));
-  t.mock.timers.tick(DATA_WAIT_MS);
-  await Promise.resolve(); await Promise.resolve();
+  await f.clock.advance(DATA_WAIT_MS);
   assert.ok(f.view.board.querySelector(".orbit-ui-error-state"), "the load ends in an error state");
   assert.ok(f.view.board.querySelector('[data-action="retry"]'));
   f.view.board.querySelector('[data-action="retry"]').click();
@@ -198,13 +194,12 @@ test("A workspace event with a record delta replaces only the named tasks and ke
 });
 
 test("A review state that arrives from another device redraws the Reviews tab", async t => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   const f = await createBoardFixture();
   t.after(() => f.cleanup());
   f.view.selectTab("reviews");
   const bodies = countCalls(f.view, "renderBody");
   f.plugin.reviewPageChanged("Docs/Plan.md", { origin: "agent", orbit_reviewers: ["alice"], status: "review" });
-  t.mock.timers.tick(250);
+  await f.clock.advance(250);
   f.view.renderData(false);
   assert.equal(bodies.calls, 1);
 });
@@ -277,13 +272,13 @@ test("The active tab's count is drawn at once and the other tabs' after the firs
   f.state.tasks = tasksOf(f.makeRecord);
   f.bumpRevision();
   assert.deepEqual(drawn, ["tasks"]);
-  f.flushRaf(); await settle();
+  f.flushRaf(); await f.settle();
   assert.deepEqual(drawn.slice(1).sort(), ["decisions", "mentions", "notices", "posts", "reviews"]);
   assert.equal(f.view.tabs.get("tasks").querySelector(".orbit-ui-count")?.textContent, "3");
   drawn.length = 0;
   f.app.workspace.trigger("orbit-comments:changed");
   f.view.renderData(false);
-  f.flushRaf(); await settle();
+  f.flushRaf(); await f.settle();
   assert.deepEqual(drawn.sort(), ["posts", "reviews"]);
 });
 
@@ -309,14 +304,13 @@ test("A busy action marks its control through the kit, refuses a second start an
 });
 
 test("An action that outlives its deadline releases its control, still refuses a second start and reports its late failure", async t => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   const f = await createBoardFixture();
   t.after(() => f.cleanup());
   const button = f.doc.createElement("button");
   f.view.contentEl.appendChild(button);
   let fail = null;
   const running = f.plugin.run("Save view", () => new Promise((resolve, reject) => { fail = reject; }), button, f.view);
-  t.mock.timers.tick(ACTION_DEADLINE_MS);
+  await f.clock.advance(ACTION_DEADLINE_MS);
   assert.equal(await running, false);
   assert.equal(button.classList.contains("is-pressed"), false);
   assert.match(f.view.statusText.textContent, /Still working/);
@@ -324,7 +318,7 @@ test("An action that outlives its deadline releases its control, still refuses a
   assert.equal(await f.plugin.run("Save view", () => { second += 1; }, button, f.view), false);
   assert.equal(second, 0);
   fail(new Error("Write failed"));
-  await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+  await f.settle();
   assert.match(f.view.statusText.textContent, /Write failed/);
   assert.equal(f.view.statusLine.dataset.tone, "error");
 });
@@ -335,22 +329,20 @@ test("A failed action shows its error in the view's status line, never as a toas
   assert.equal(await f.plugin.run("Save view", () => { throw new Error("Boom"); }, null, f.view), false);
   assert.equal(f.view.statusLine.hidden, false);
   assert.match(f.view.statusText.textContent, /Boom/);
-  assert.equal(f.host.Notice.messages.length, 0);
+  assert.equal(f.notices.length, 0);
 });
 
 test("The ribbon item's id does not depend on the interface language; its tooltip, the commands and the tabs follow a language switch", async t => {
   const f = await createBoardFixture({ language: "zh-CN" });
   t.after(() => f.cleanup());
-  f.app.workspace.getLeavesOfType = () => [{ view: f.view }];
-  assert.equal(f.plugin.ribbon.title, "Orbit Board");
-  assert.equal(f.plugin.ribbon.attributes["aria-label"], "打开 Orbit 看板");
-  assert.equal(f.plugin._commands.find(command => command.id === "open-board").name, "打开看板");
+  const ribbon = () => { const [{ id, buttonEl }] = f.app.workspace.leftRibbon.items; return [id, buttonEl.getAttribute("aria-label")]; };
+  assert.deepEqual(ribbon(), ["orbit-board:Orbit Board", "打开 Orbit 看板"]);
+  assert.match(f.app.commands.findCommand("orbit-board:open-board").name, /打开看板$/);
   assert.equal(f.view.tabs.get("tasks").textContent.includes("Tasks"), false);
   f.app.plugins.plugins["orbit-identity"].settings.language = "en";
   f.app.workspace.trigger("orbit-language:changed", "en");
-  assert.equal(f.plugin.ribbon.title, "Orbit Board");
-  assert.equal(f.plugin.ribbon.attributes["aria-label"], "Open Orbit Board");
-  assert.equal(f.plugin._commands.find(command => command.id === "open-board").name, "Open board");
+  assert.deepEqual(ribbon(), ["orbit-board:Orbit Board", "Open Orbit Board"]);
+  assert.match(f.app.commands.findCommand("orbit-board:open-board").name, /Open board$/);
   assert.ok(f.view.tabs.get("tasks").textContent.includes("Tasks"));
   assert.equal(f.view.contentEl.querySelectorAll(".orbit-board-bar").length, 1);
 });
@@ -359,13 +351,13 @@ const boardModules = sandbox => sandbox.loaded()
   .filter(file => path.dirname(file) === path.resolve(__dirname, "../src"))
   .map(file => path.basename(file));
 
-test("Board tabs, dialogs and the view load without the plugin or another tab", () => {
+test("Board tabs, dialogs and the view load without the plugin or another tab", t => {
   const modules = [
     "tasks-panel", "mentions-panel", "reviews-panel", "posts-panel", "decisions-panel", "notices-panel",
     "notice-dialog", "decision-summary", "task-parts", "task-editor", "task-detail", "board-view",
   ];
   for (const name of modules) {
-    const sandbox = createSandbox(createHost());
+    const sandbox = loadedAlone(t);
     sandbox.source(`orbit-board/src/${name}.js`);
     const hosts = boardModules(sandbox).filter(file => file !== `${name}.js` && /^(?:plugin|board-view|.*-panel)\.js$/.test(file));
     assert.deepEqual(hosts, [], name);
@@ -373,15 +365,10 @@ test("Board tabs, dialogs and the view load without the plugin or another tab", 
   }
 });
 
-test("Loading the plugin evaluates no view panel, dialog or view option until a view or dialog needs it", async () => {
-  const sandbox = createSandbox(createHost());
-  const Plugin = sandbox.source("orbit-board/src/plugin.js");
-  const app = { workspace: { on: () => ({}), getLeavesOfType: () => [], getActiveFile: () => null }, vault: { adapter: { exists: async () => false }, on: () => ({}), getName: () => "Vault" },
-    metadataCache: { on: () => ({}) }, plugins: { plugins: {} } };
-  const plugin = new Plugin(app, { id: "orbit-board", version: "test" });
-  await plugin.onload();
+test("Loading the plugin evaluates no view panel, dialog or view option until a view or dialog needs it", async t => {
+  const sandbox = loadedAlone(t);
+  await sandbox.kit.load({ ...sandbox.source("orbit-board/manifest.json"), Plugin: sandbox.source("orbit-board/src/plugin.js") });
   assert.deepEqual(boardModules(sandbox).filter(file => !["plugin.js", "catalog.js"].includes(file)), []);
-  plugin.onunload();
 });
 
 test("View choices never go to data.json, and only a maintainer saves the team's default view", async t => {
@@ -401,51 +388,51 @@ async function teamFixture(t) {
   const f = await createBoardFixture({ initialData: { layout: "table", projectRoot: "产品与研发", future: "keep" } });
   t.after(() => f.cleanup());
   f.plugin.teamEditable = () => true;
-  f.app.vault.adapter.read = async () => JSON.stringify(f.plugin._saved);
-  return f;
+  return { ...f, saved: () => JSON.parse(f.disk.text(DATA_FILE)) };
 }
 
 test("Unreadable team defaults keep the project folder and cannot be overwritten with built-in defaults", async t => {
-  const { plugin, view } = await teamFixture(t);
-  const read = plugin.loadData;
-  const saves = countCalls(plugin, "saveData");
-  plugin.loadData = async () => undefined;
-  await plugin.onExternalSettingsChange();
+  const { plugin, view, disk, clock, saved } = await teamFixture(t);
+  const written = disk.text(DATA_FILE), torn = written.slice(0, 20);
+  disk.outside.write(DATA_FILE, torn);
+  await clock.until(plugin.onExternalSettingsChange());
   assert.deepEqual([plugin.teamPrefs.tabs.tasks.layout, plugin.prefs.projectRoot], ["table", "产品与研发"]);
-  await assert.rejects(plugin.saveTeamPrefs(view.teamData()), /cannot be read/);
-  assert.equal(saves.calls, 0);
-  plugin.loadData = read;
+  await assert.rejects(clock.until(plugin.saveTeamPrefs(view.teamData())), /cannot be read/);
+  assert.equal(disk.text(DATA_FILE), torn);
+  disk.outside.write(DATA_FILE, written);
   await plugin.onExternalSettingsChange();
   await plugin.saveTeamPrefs({ ...view.teamData(), layout: "board" });
-  assert.deepEqual([plugin._saved.layout, plugin._saved.projectRoot, plugin._saved.future], ["board", "产品与研发", "keep"]);
+  assert.deepEqual([saved().layout, saved().projectRoot, saved().future], ["board", "产品与研发", "keep"]);
 });
 
 test("A team default save reports a dropped write and reloads a competing write instead of claiming success", async t => {
-  const { plugin, view } = await teamFixture(t);
+  const { plugin, view, disk } = await teamFixture(t);
   plugin.saveData = async () => {};
   const save = () => plugin.saveTeamPrefs({ ...view.teamData(), layout: "board" });
   assert.equal(await plugin.run("Save as team default", save, null, view), false);
   assert.match(view.statusText.textContent, /not saved/);
   assert.equal(plugin.teamPrefs.tabs.tasks.layout, "table");
-  plugin.saveData = async () => { plugin._saved = { layout: "list", projectRoot: "New project folder" }; };
+  plugin.saveData = async () => { disk.outside.write(DATA_FILE, JSON.stringify({ layout: "list", projectRoot: "New project folder" })); };
   await assert.rejects(save(), /changed/);
   assert.deepEqual([plugin.teamPrefs.tabs.tasks.layout, plugin.prefs.projectRoot], ["list", "New project folder"]);
 });
 
 test("A team default save checks the maintainer again after reading the file", async t => {
-  const { plugin, app, view } = await teamFixture(t);
-  const saves = countCalls(plugin, "saveData");
-  app.vault.adapter.read = async () => { plugin.teamEditable = () => false; return JSON.stringify(plugin._saved); };
+  const { plugin, view, disk } = await teamFixture(t), saves = countCalls(plugin, "saveData");
+  disk.faults.after("readFile", { path: DATA_FILE }, () => { plugin.teamEditable = () => false; });
   await assert.rejects(plugin.saveTeamPrefs(view.teamData()), /maintainer/);
   assert.equal(saves.calls, 0);
 });
 
-test("An open Board stays open across a plugin reload: unloading detaches no Board tab", async () => {
+test("An open Board stays open across a plugin reload: unloading detaches no Board tab", async t => {
   const f = await createBoardFixture();
-  let detached = 0;
-  f.app.workspace.detachLeavesOfType = () => { detached += 1; };
-  await f.cleanup();
-  assert.equal(detached, 0);
+  t.after(() => f.cleanup());
+  const { leaf } = f.view;
+  await f.kit.unload("orbit-board");
+  assert.ok(f.app.workspace.getLeavesOfType(f.VIEW_TYPE)[0] === leaf);
+  await f.reloadPlugin();
+  await f.settle();
+  assert.ok(leaf.view !== f.view && leaf.view.contentEl.querySelector(".orbit-board-bar"));
 });
 
 test("A discussion link that falls back to the task's details leaves no focus target behind", async t => {
@@ -453,8 +440,6 @@ test("A discussion link that falls back to the task's details leaves no focus ta
   t.after(() => f.cleanup());
   f.state.tasks = tasksOf(f.makeRecord);
   f.bumpRevision();
-  f.app.workspace.getLeavesOfType = () => [{ view: f.view }];
-  f.app.workspace.revealLeaf = async () => {};
   assert.equal(await f.plugin.api.openThread({ topicKind: "task", topicId: "t1" }), true);
   assert.equal(f.view.focusPost, null);
   assert.equal(f.plugin.modals.size, 1);
@@ -470,7 +455,7 @@ test("Converting a mention opens from the displayed record without a refresh, an
   f.bumpRevision();
   void f.plugin.promote(mention);
   void f.plugin.promote(mention);
-  await settle();
+  await f.settle();
   assert.equal(f.plugin.modals.size, 1);
   assert.equal(f.calls.refresh, 0);
   closeModals(f.plugin);
@@ -479,7 +464,6 @@ test("Converting a mention opens from the displayed record without a refresh, an
 test("Comments announcing readiness keeps the threads its own instance drew; a new instance remounts them", async t => {
   const f = await createBoardFixture({ snapshot: { tasks: [] } });
   t.after(() => f.cleanup());
-  f.app.workspace.getLeavesOfType = () => [{ view: f.view }];
   f.state.tasks = tasksOf(f.makeRecord);
   f.bumpRevision();
   const invalidations = countCalls(f.view, "invalidate");
@@ -515,7 +499,6 @@ test("A tab count that fails shows no number and reaches diagnostics once per er
 });
 
 test("A provider that reloads shows the skeleton again with its own deadline, never an endless one", async t => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   const f = await createBoardFixture({ snapshot: { tasks: [] } });
   t.after(() => f.cleanup());
   f.state.tasks = tasksOf(f.makeRecord);
@@ -525,8 +508,7 @@ test("A provider that reloads shows the skeleton again with its own deadline, ne
   f.app.workspace.trigger("orbit-identity:changed");
   f.view.renderData(false);
   assert.ok(f.view.board.querySelector(".orbit-ui-skeleton"));
-  t.mock.timers.tick(DATA_WAIT_MS);
-  await Promise.resolve(); await Promise.resolve();
+  await f.clock.advance(DATA_WAIT_MS);
   assert.ok(f.view.board.querySelector(".orbit-ui-error-state"));
 });
 
@@ -547,8 +529,8 @@ test("A Board tab that is not shown redraws nothing on changes, and redraws once
   assert.equal(f.view.board.querySelectorAll(".orbit-board-task-row").length, 3);
 });
 
-test("A journal payload counts only when it names known record kinds; store paths or anything else mean a full read", () => {
-  const { journalKindsOf } = require("../src/read-model.js");
+test("A journal payload counts only when it names known record kinds; store paths or anything else mean a full read", t => {
+  const { journalKindsOf } = loadedAlone(t).source("orbit-board/src/read-model.js");
   assert.deepEqual([...journalKindsOf({ keys: ["comment/c1", "task/t1"], places: ["events"] })].sort(), ["comment", "task"]);
   assert.deepEqual([...journalKindsOf({ kinds: ["ballot"] })], ["ballot"]);
   assert.equal(journalKindsOf({ keys: ["Collaboration/log/events/2026-11/e1.json"] }), null);
@@ -557,8 +539,8 @@ test("A journal payload counts only when it names known record kinds; store path
   assert.equal(journalKindsOf(undefined), null);
 });
 
-test("A workspace delta is applied only when every event since the last read named its records", () => {
-  const { ReadModel, recordDeltaOf } = require("../src/read-model.js");
+test("A workspace delta is applied only when every event since the last read named its records", t => {
+  const { ReadModel, recordDeltaOf } = loadedAlone(t).source("orbit-board/src/read-model.js");
   assert.deepEqual(recordDeltaOf({ recordsRevision: 4, records: { changed: ["a"], removed: ["b"], headsOnly: true } }), { revision: 4, ids: ["a", "b"] });
   assert.deepEqual(recordDeltaOf({ recordsRevision: 4, records: { changed: ["a"], removed: [], headsOnly: ["c"] } }), { revision: 4, ids: ["a", "c"] });
   assert.deepEqual(recordDeltaOf({ recordsRevision: 4, records: null }), { revision: 4, ids: null });
@@ -579,8 +561,8 @@ test("A workspace delta is applied only when every event since the last read nam
   assert.equal(model.workspaceDelta(7, workspace, 1), null);
 });
 
-test("Only frozen records prove a re-listed part unchanged", () => {
-  const { frozenSameList } = require("../src/read-model.js");
+test("Only frozen records prove a re-listed part unchanged", t => {
+  const { frozenSameList } = loadedAlone(t).source("orbit-board/src/read-model.js");
   const a = Object.freeze({ id: "a" }), b = Object.freeze({ id: "b" }), loose = { id: "c" };
   assert.equal(frozenSameList([a, b], [a, b]), true);
   assert.equal(frozenSameList([a, loose], [a, loose]), false);
@@ -597,9 +579,9 @@ test("A drag whose end never reaches the Board stops blocking redraws at the nex
   f.plugin.dragged = "t1";
   f.bumpRevision();
   assert.equal(f.view.board.querySelectorAll(".orbit-board-task-row").length, 0, "no redraw while the drag lasts");
-  f.doc.emit("pointermove", { buttons: 1 });
+  fire(f.doc, "pointermove", { buttons: 1 });
   assert.equal(f.plugin.dragged, "t1");
-  f.doc.emit("pointermove", { buttons: 0 });
+  fire(f.doc, "pointermove", { buttons: 0 });
   assert.equal(f.plugin.dragged, null);
   assert.equal(f.view.board.querySelectorAll(".orbit-board-task-row").length, 3);
 });
@@ -610,9 +592,9 @@ test("A drop the panel handles keeps its own guard; a dragend the panel never sa
   f.state.tasks = tasksOf(f.makeRecord);
   f.plugin.dragged = "t2";
   f.bumpRevision();
-  f.doc.emit("dragend");
+  fire(f.doc, "dragend");
   assert.equal(f.plugin.dragged, "t2", "a panel's drop handler still reads the dragged task during the event");
-  await new Promise(resolve => setTimeout(resolve, 0));
+  await f.settle();
   assert.equal(f.plugin.dragged, null);
   assert.equal(f.view.board.querySelectorAll(".orbit-board-task-row").length, 3);
 });
@@ -620,16 +602,14 @@ test("A drop the panel handles keeps its own guard; a dragend the panel never sa
 test("A drag holds back the redraws of the Board view it started in, never those of another Board view", async t => {
   const f = await createBoardFixture({ snapshot: { tasks: [] } });
   t.after(() => f.cleanup());
-  const second = f.plugin._views.get(f.VIEW_TYPE)({ app: f.app });
-  await second.onOpen();
-  t.after(() => second.onClose());
+  const second = await f.openTab();
   f.plugin.holdDrag(f.view, "t1");
   f.state.tasks = tasksOf(f.makeRecord);
   f.bumpRevision();
   second.renderData(false);
   assert.equal(f.view.board.querySelectorAll(".orbit-board-task-row").length, 0, "the view that started the drag keeps its rows");
   assert.equal(second.board.querySelectorAll(".orbit-board-task-row").length, 3, "another Board view draws the change");
-  f.doc.emit("pointermove", { buttons: 0 });
+  fire(f.doc, "pointermove", { buttons: 0 });
   assert.equal(f.plugin.dragged, null);
   assert.equal(f.view.board.querySelectorAll(".orbit-board-task-row").length, 3);
 });
@@ -637,16 +617,14 @@ test("A drag holds back the redraws of the Board view it started in, never those
 test("Closing the Board view that started a drag releases the drag", async t => {
   const f = await createBoardFixture({ snapshot: { tasks: [] } });
   t.after(() => f.cleanup());
-  const second = f.plugin._views.get(f.VIEW_TYPE)({ app: f.app });
-  await second.onOpen();
+  const second = await f.openTab();
   f.plugin.holdDrag(second, "t2");
-  await second.onClose();
+  await second.leaf.detach();
   assert.equal(f.plugin.dragged, null);
   assert.equal(f.plugin.dragView, null);
 });
 
 test("Task History shows placeholder rows while it reads, an error with Retry when the read fails, and the rows once Retry reads them", async t => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   const f = await createBoardFixture({ snapshot: { tasks: [] } });
   t.after(() => f.cleanup());
   f.state.tasks = tasksOf(f.makeRecord);
@@ -657,8 +635,7 @@ test("Task History shows placeholder rows while it reads, an error with Retry wh
   f.workspace.history = never;
   void renderActivity(f.plugin, f.app, "t1", list, () => generation === 1);
   assert.ok(list.querySelector(".orbit-ui-skeleton"), "the read shows placeholder rows at once");
-  t.mock.timers.tick(DATA_WAIT_MS);
-  await Promise.resolve(); await Promise.resolve();
+  await f.clock.advance(DATA_WAIT_MS);
   assert.ok(list.querySelector('[data-action="retry"]'), "a read that never ends turns into an error with Retry");
   let reads = 0;
   f.workspace.history = async () => { reads += 1; if (reads === 1) throw new Error("History could not be read."); return []; };
@@ -667,7 +644,7 @@ test("Task History shows placeholder rows while it reads, an error with Retry wh
   assert.equal(failed.phase, "error");
   assert.ok(list.textContent.includes("History could not be read."));
   list.querySelector('[data-action="retry"]').click();
-  await settle();
+  await f.settle();
   assert.equal(reads, 2);
   assert.equal(list.querySelectorAll(".orbit-board-activity-row").length, 1);
   assert.ok(list.textContent.includes("Created the task"));
@@ -696,19 +673,18 @@ test("Task History lists a completion seen again after the task was reopened on 
 
 test("Due today, overdue badges and counts follow local midnight and a sleeping window without a task change", async t => {
   const midnight = new Date(2026, 2, 8).getTime();
-  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: midnight - 100 });
-  const f = await createBoardFixture();
+  const f = await createBoardFixture({ now: midnight - 100 });
   t.after(() => f.cleanup());
-  const { view } = f;
+  const { view } = f, sleepUntil = time => f.clock.sleepComputer(time.getTime() - f.clock.now());
   f.state.tasks = tasksOf(f.makeRecord);
   for (const [i, r] of f.state.tasks.entries()) r.values.due = ["2026-03-07", "2026-03-08", "2026-03-08"][i];
   f.bumpRevision();
   view.setFilter("due", ["today"], "tasks");
   view.renderData(true);
-  const rows = () => view.board.querySelectorAll(".orbit-board-task-row").map(r => r.orbitItem.record.id).sort();
+  const rows = () => [...view.board.querySelectorAll(".orbit-board-task-row")].map(r => r.orbitItem.record.id).sort();
   assert.deepEqual(rows(), ["t1"]);
   const counts = countCalls(view, "drawCount");
-  t.mock.timers.tick(100);
+  await f.clock.advance(100);
   assert.deepEqual(rows(), ["t2", "t3"]);
   assert.ok(counts.args.some(([tab]) => tab === "tasks"));
   view.renderData(true);
@@ -716,20 +692,20 @@ test("Due today, overdue badges and counts follow local midnight and a sleeping 
   view.setFilter("due", ["overdue"], "tasks");
   view.renderData(true);
   assert.deepEqual(rows(), ["t1"]);
-  t.mock.timers.setTime(new Date(2026, 2, 9, 8).getTime());
-  f.doc.emit("visibilitychange");
+  f.dom.hide();
+  sleepUntil(new Date(2026, 2, 9, 8));
+  f.dom.show();
   assert.deepEqual(rows(), ["t1", "t2", "t3"]);
   assert.ok(view.board.querySelector(".is-overdue"));
-  await f.cleanup();
+  await f.closeBoard();
   const refresh = countCalls(view, "refreshVisible");
-  t.mock.timers.setTime(new Date(2026, 2, 10, 8).getTime());
-  f.win.emit("focus");
-  t.mock.timers.tick(15 * 60000);
+  sleepUntil(new Date(2026, 2, 10, 8));
+  fire(f.win, "focus");
+  await f.clock.advance(15 * 60000);
   assert.equal(refresh.calls, 0);
 });
 
 test("A closed dialog reports its late refusal once, even after the busy deadline", async t => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   const f = await createBoardFixture();
   t.after(() => f.cleanup());
   const editor = new f.taskModalsModule.TaskEditorModal(f.plugin);
@@ -737,12 +713,12 @@ test("A closed dialog reports its late refusal once, even after the busy deadlin
   let refuse;
   const attempt = editor.attempt("Save task", () => new Promise((_, reject) => { refuse = reject; }), editor.save);
   editor.close();
-  t.mock.timers.tick(ACTION_DEADLINE_MS);
+  await f.clock.advance(ACTION_DEADLINE_MS);
   await attempt;
   refuse(new Error("Save refused"));
-  await settle();
-  assert.equal(f.host.Notice.messages.length, 1);
-  assert.match(f.host.Notice.messages[0], /Save refused/);
+  await f.settle();
+  assert.equal(f.notices.length, 1);
+  assert.match(f.notices[0], /Save refused/);
 });
 
 for (const state of ["closed", "hidden"]) {
@@ -751,13 +727,13 @@ for (const state of ["closed", "hidden"]) {
     t.after(() => f.cleanup());
     let refuse;
     const move = f.plugin.run("Move task", () => new Promise((_, reject) => { refuse = reject; }), null, f.view);
-    if (state === "closed") await f.view.onClose();
+    if (state === "closed") await f.closeBoard();
     else f.view.contentEl.isShown = () => false;
     const refresh = countCalls(f.view, "refreshSafely");
     refuse(new Error("Move refused"));
     assert.equal(await move, false);
-    assert.equal(f.host.Notice.messages.length, 1);
-    assert.match(f.host.Notice.messages[0], /Move refused/);
+    assert.equal(f.notices.length, 1);
+    assert.match(f.notices[0], /Move refused/);
     assert.equal(refresh.calls, 0);
   });
 }
@@ -767,7 +743,7 @@ test("Task History offers Retry in the member's language and sends a failed read
     const f = await createBoardFixture({ language });
     t.after(() => f.cleanup());
     const list = f.doc.createElement("div"), records = [];
-    f.win.app = { orbitDiagnostics: records };
+    f.app.orbitDiagnostics = records;
     const reason = "Read failed at /private/客户/history.json";
     f.workspace.history = async () => { throw new Error(reason); };
     await f.activityModule.renderActivity(f.plugin, f.app, "t1", list, () => true);

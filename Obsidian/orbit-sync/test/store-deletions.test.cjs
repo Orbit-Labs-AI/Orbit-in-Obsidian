@@ -377,6 +377,19 @@ test("history that is lost while a compaction goes out waits, whatever the compa
   assert.deepEqual([store.left(HISTORY), store.left(SEEN_TWICE)], [0, 0]);
 });
 
+for (const [when, isHere] of [["arrived before", true], ["arrives after", false]]) {
+  test(`a teammate's new version of a missing page that ${when} its deletion was confirmed stays for everybody`, async t => {
+    const store = await openStore(t), { s } = store, [page] = Object.keys(NOTES), newer = "- [x] Anna's task\n";
+    store.remove([page]);
+    assert.deepEqual((await store.sync())?.paths, [page]);
+    s.commitAs(s.maint, "anna goes on", { [page]: newer });
+    if (isHere) await store.sync();
+    await store.act(() => store.engine.confirmDeletions());
+    assert.equal(await store.sync(), null);
+    assert.deepEqual([s.read(s.bob, page), s.remoteText(page)], [newer, newer]);
+  });
+}
+
 test("pages and records are counted apart, and what somebody confirms goes out", async t => {
   const store = await openStore(t);
   store.remove({ ...EVENTS, ...PAGES });

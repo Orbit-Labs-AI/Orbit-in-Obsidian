@@ -56,12 +56,12 @@
   "render": {
     "board": {
       "open": {
-        "elements": 929,
+        "elements": 861,
         "layoutReads": 0,
         "threadsMounted": 0
       },
       "scopeAll": {
-        "elements": 584,
+        "elements": 546,
         "layoutReads": 0,
         "threadsMounted": 0
       },

@@ -112,7 +112,7 @@ function mountDecisionSummary(host, plugin, app, id, opts = {}) {
 
 class DecisionSummaryModal extends BoardModal {
   constructor(plugin, id) { super(plugin); this.id = id; }
-  onOpen() { this.mount("Linked decision", "narrow"); this.stopSummary = mountDecisionSummary(this, this.plugin, this.app, this.id); }
+  draw() { this.mount("Linked decision", "narrow"); this.stopSummary = mountDecisionSummary(this, this.plugin, this.app, this.id); }
   onClose() { this.stopSummary?.(); super.onClose(); }
 }
 

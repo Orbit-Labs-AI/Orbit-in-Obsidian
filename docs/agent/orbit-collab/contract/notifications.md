@@ -160,7 +160,7 @@ A card can stand for several rows:
 4. Archiving changes neither the task nor the vote. An archived deadline stays away on the following days. An archived `assignment` comes back as a `deadline`, an archived review with the next round.
 5. A to-do that ended elsewhere leaves the open ones by itself. For 30 days it stands under **Archived** with its end, such as **Completed** or **No longer assigned**. If its task, page, decision or comment was deleted, it is not shown.
 6. A snooze lasts from 1 minute to 30 days, and the to-do stays in its section. At the end one banner reminds, unless the reader has opened the to-do since or another device has reminded already.
-7. A row follows its page when that is renamed. While the page is deleted, its rows count as read.
+7. A row belongs to the page it was written about, not to the name. It follows that page when it is renamed, also when another page takes the old name, and shows, opens and counts nothing of that other page. While its own page is deleted, a row counts as read. A page that was deleted and written anew under the same name goes on as that page.
 8. A to-do whose record this device cannot read stays open, without buttons.
 9. A mark belongs to the member who acted. If another account is open by the time it is written, nothing is marked.
 

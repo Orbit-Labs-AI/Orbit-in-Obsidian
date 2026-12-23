@@ -5,6 +5,8 @@ const assert = require("node:assert/strict");
 const { createGate } = require("../../orbit-testkit/gate.mjs");
 const { realServiceFixture } = require("./helpers/real-service.cjs");
 
+const FINISHED_AFTER_MS = 1000;
+
 async function queueFixture(t) {
   const f = await realServiceFixture();
   const gate = createGate(), mutate = f.identityApi.mutate;
@@ -12,7 +14,7 @@ async function queueFixture(t) {
   const hold = gate.faults.hold("mutate");
   t.after(async () => { hold.release(); await f.cleanup(); });
   const create = async (title, values = {}) => (await f.createTask({ title, assignees: ["alice"], ...values })).id;
-  const finish = async () => { hold.release(); await f.settle(); await f.settle(); };
+  const finish = async () => { hold.release(); await f.clock.advance(FINISHED_AFTER_MS); };
   return { f, gate, hold, create, finish };
 }
 
@@ -21,13 +23,11 @@ async function cardFixture(t) {
   const { f, create } = fixture;
   const id = await create("Launch");
   f.view.setLayout("board");
-  const lane = status => f.view.board.querySelectorAll(".orbit-board-lane").find(el => el.dataset.group === status);
-  const card = () => f.view.board.querySelectorAll(".orbit-board-card").find(el => el.dataset.taskId === id);
-  const drag = status => {
-    const data = new Map(), dataTransfer = { setData: (k, v) => data.set(k, v), getData: k => data.get(k) };
-    card().emit("dragstart", { dataTransfer });
-    lane(status).emit("drop", { dataTransfer, clientX: 900, clientY: 900 });
-    f.plugin.notifySoon.flush();
+  const lane = status => [...f.view.board.querySelectorAll(".orbit-board-lane")].find(el => el.dataset.group === status);
+  const card = () => [...f.view.board.querySelectorAll(".orbit-board-card")].find(el => el.dataset.taskId === id);
+  const drag = async status => {
+    assert.ok(f.dom.drag(card(), lane(status)), `${status} takes the card`);
+    await f.settle();
   };
   return { ...fixture, id, drag, inLane: status => lane(status).contains(card()) };
 }
@@ -35,10 +35,10 @@ async function cardFixture(t) {
 for (const target of ["in-review", "todo"]) {
   test(`A second drag to ${target} follows the first move's own revision, even back to the starting lane`, async t => {
     const { f, id, hold, drag, inLane, finish } = await cardFixture(t);
-    drag("in-progress");
+    await drag("in-progress");
     await hold.reached;
     assert.ok(inLane("in-progress"));
-    drag(target);
+    await drag(target);
     await finish();
     assert.equal(f.stored(id).values.status, target);
     assert.ok(inLane(target));
@@ -49,9 +49,9 @@ for (const target of ["in-review", "todo"]) {
 test("A drag based on a refused preview cannot move the task", async t => {
   const { f, gate, id, hold, drag, finish } = await cardFixture(t);
   gate.faults.fail("mutate");
-  drag("in-progress");
+  await drag("in-progress");
   await hold.reached;
-  drag("in-review");
+  await drag("in-review");
   await finish();
   assert.equal(f.stored(id).values.status, "todo");
   assert.equal(gate.log.length, 1);
@@ -61,9 +61,9 @@ test("A drag based on a refused preview cannot move the task", async t => {
 test("A colleague's revision after the first drag still blocks a queued second move", async t => {
   const { f, gate, id, hold, drag, finish } = await cardFixture(t);
   gate.faults.after("mutate", {}, () => f.change("bob", id, { status: "done" }));
-  drag("in-progress");
+  await drag("in-progress");
   await hold.reached;
-  drag("in-review");
+  await drag("in-review");
   await finish();
   assert.equal(f.stored(id).values.status, "done");
   assert.equal(gate.log.length, 1);
@@ -76,8 +76,11 @@ test("Two Alt+Down presses advance two places before the first rank write finish
   for (const title of ["First", "Second", "Third"]) ids.push(await create(title, { rank: 1024 * (ids.length + 1) }));
   f.view.setLayout("list");
   f.view.setSort("tasks", "rank");
-  const rows = () => f.view.board.querySelectorAll(".orbit-board-task-row");
-  const down = () => rows().find(el => el.dataset.taskId === ids[0]).emit("keydown", { key: "ArrowDown", altKey: true });
+  const rows = () => [...f.view.board.querySelectorAll(".orbit-board-task-row")];
+  const down = () => {
+    rows().find(el => el.dataset.taskId === ids[0]).focus();
+    f.dom.press("ArrowDown", { alt: true });
+  };
   down();
   await hold.reached;
   await f.settle();
@@ -95,11 +98,11 @@ test("Quick label edits apply only each token change, keeping a colleague's addi
   t.after(() => modal.close());
   gate.faults.after("mutate", {}, () => f.change("bob", id, { labels: ["alpha", "colleague"] }));
   const input = modal.side.querySelector(".orbit-picker-token-input");
-  const enter = text => { input.value = text; input.emit("input"); input.emit("keydown", { key: "Enter" }); };
+  const enter = text => f.dom.type(`${text}\n`, input);
   enter("alpha");
   await hold.reached;
   enter("beta");
-  input.emit("keydown", { key: "Backspace" });
+  f.dom.press("Backspace");
   enter("gamma");
   await finish();
   assert.deepEqual([...f.stored(id).values.labels], ["alpha", "colleague", "gamma"]);
@@ -114,12 +117,7 @@ for (const [field, selector] of [["labels", ".orbit-picker-token-input"], ["proj
     const modal = new f.taskModalsModule.TaskDetailModal(f.plugin, id);
     modal.open();
     t.after(() => modal.close());
-    const enter = () => {
-      const input = modal.side.querySelector(selector);
-      input.value = "Design";
-      input.emit("input");
-      input.emit("keydown", { key: "Enter" });
-    };
+    const enter = () => f.dom.type("Design\n", modal.side.querySelector(selector));
     enter();
     await hold.reached;
     await finish();
@@ -139,7 +137,7 @@ test("Two refused label changes leave only the last saved labels, not the first 
   modal.open();
   t.after(() => modal.close());
   const input = modal.side.querySelector(".orbit-picker-token-input");
-  const enter = text => { input.value = text; input.emit("input"); input.emit("keydown", { key: "Enter" }); };
+  const enter = text => f.dom.type(`${text}\n`, input);
   enter("a");
   await hold.reached;
   enter("b");
@@ -157,10 +155,10 @@ test("Two prerequisite removals do not restore one another or discard a newly ad
   modal.open();
   t.after(() => modal.close());
   gate.faults.after("mutate", {}, () => f.change("bob", id, { blockedBy: [b, c] }));
-  const remove = modal.pane.prerequisites.querySelectorAll(".orbit-ui-list-remove");
-  remove[0].click();
+  const remove = [...modal.pane.prerequisites.querySelectorAll(".orbit-ui-list-remove")];
+  f.dom.click(remove[0]);
   await hold.reached;
-  remove[1].click();
+  f.dom.click(remove[1]);
   await finish();
   assert.deepEqual([...f.stored(id).values.blockedBy], [c]);
 });

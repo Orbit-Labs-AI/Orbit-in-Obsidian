@@ -1,7 +1,7 @@
 "use strict";
 
 const { META, stableJson, metadataLine, sameTaskBlock, retitled } = require("./task-note-format");
-const { MANAGED, same, readNote, taskIn, blockOf, rewritten, withTask } = require("./task-block");
+const { MANAGED, same, readNote, taskIn, blockOf, regionOf, rewritten, withTask } = require("./task-block");
 
 const DATA = /^<!-- orbit-task:(\{.*\}) -->$/, ANCHOR = /[ \t]\^orbit-([0-9a-f-]{36})$/, NAMED = /^<!-- orbit-(?:task:end|comments:begin|comments:end) ([0-9a-f-]{36})\b/;
 const MARKER = new RegExp(`[ \\t]*${MANAGED.source}[^\\n]*?-->`, "g");
@@ -91,7 +91,7 @@ function disputeOf(record) {
   const placeIn = raw => {
     if (typeof pointed !== "string") return { from: 0, to: raw.length };
     const task = taskIn(raw, id);
-    return task ? { from: task.start, to: task.end } : null;
+    return task ? regionOf(task, part?.text) : null;
   };
   const known = { id, title, placeIn, keys: [] };
   if (typeof part === "string") return { ...known, ...field(part, versions, known) };

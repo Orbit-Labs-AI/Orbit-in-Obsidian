@@ -100,7 +100,7 @@ test("clean budget probe environments still record bundle and render inputs on a
     "Obsidian/orbit-board/manifest.json": '{"id":"orbit-board","name":"test"}',
     "Obsidian/orbit-board/main.js": "module.exports = class { load() {} unload() {} };",
     [plugin]: "module.exports = 1;",
-    [fixture]: 'exports.createDomFixture = () => { throw new Error("board fixture reached"); };',
+    [fixture]: 'exports.createBoardFixture = () => { throw new Error("board fixture reached"); };',
   });
   await run();
   assert.deepEqual(await list("--changed"), []);

@@ -11,6 +11,7 @@ const { mergeFile } = require("./merge");
 const { nextStep, standsAt } = require("./held-config");
 const { pluginActive } = require("./plugin-active");
 const { keptFolder, KEPT_DIR } = require("./protection");
+const { flushFile } = require("../../orbit-core/storage/vault-paths");
 
 const SCRATCH = "orbit-sync-write-", NOTHING = Buffer.alloc(0), EMPTY_BLOB = trust.gitBlobOid(NOTHING);
 const TRIES_PER_SESSION = 3, SELF_WRITE_MS = 3000;
@@ -89,11 +90,11 @@ class HeldFiles {
     return { disk, atHead: disk === head || (Boolean(head) && digest?.lf === head), link: digest?.link === true };
   }
   async writeFile(p, bytes, expected) {
-    const root = this.git?.cwd, engine = this.plugin.engine, gitDir = root && await engine?.locate?.();
+    const root = this.git?.cwd, engine = this.plugin.engine, gitDir = root && await Promise.resolve(engine?.locate?.()).catch(() => false);
     const written = new Map([[p, bytes === null ? "" : trust.gitBlobOid(bytes)]]);
     this.config.memo.disk.delete(p);
     const changed = () => { engine?.markDirty?.(); return false; };
-    if (!root) {
+    if (!root || gitDir === false) {
       const was = await this.config._readBytes(p);
       if (expected !== undefined && expected !== (was ? trust.gitBlobOid(was) : "")) return changed();
       if (bytes) await this.config._writeBytes(p, bytes);
@@ -110,6 +111,7 @@ class HeldFiles {
           const mode = link ? 0o644 : await fs.stat(target).then(s => s.mode & 0o777, () => 0o644);
           await fs.mkdir(folder, { recursive: true });
           await fs.writeFile(scratch, bytes, { mode });
+          await flushFile(fs, scratch);
         }
         const was = link ? Buffer.from(await fs.readlink(target)) : await fs.readFile(target).catch(e => { if (e.code !== "ENOENT") throw e; return null; });
         if (expected !== undefined && expected !== (was ? trust.gitBlobOid(was) : "")) return changed();
@@ -292,7 +294,7 @@ class HeldFiles {
         .catch(() => ({ path: p, entry: { head, disk: state.disk, reason: "unverified", found: true }, write: false }));
       if (!plan) { taken.push(p); continue; }
       plans.push(plan);
-      if (id && plan.write && plan.entry.disk && !ran.includes(plan.entry.disk) && this.runs(id)) switched.add(id);
+      if (id && plan.write && plan.entry.disk && (!this.heldSettled || !ran.includes(plan.entry.disk)) && this.runs(id)) switched.add(id);
       again ||= plan.entry.reason === "unverified" || (own === true && verdict.publish === true);
     }
     const applied = [...taken, ...plans.filter(i => i.entry.reason === "waiting").map(i => i.path)];
@@ -573,6 +575,14 @@ class HeldFiles {
       const next = head ? await this.blobBytes(head) : null, previous = disk ? await this.blobBytes(disk) : null;
       prepared.push({ p, head, disk, next, previous, switched: state.atHead });
     }
+    const main = prepared.find(({ p }) => p.endsWith("/main.js"))?.next, left = main ? await this.plugin.engine?.unknownTo?.(main) || [] : [];
+    if (left.length) {
+      this.problems.set("own-build-waits", t(
+        "Orbit Sync goes back to an earlier build once these files of the team are on this device: {paths}. Another program may have them open; close them there. Your files are safe.",
+        { paths: left.slice(0, 5).join(", ") },
+      ));
+      return false;
+    }
     for (const { p, disk } of prepared) this.held.remember(p, disk);
     if (this.held.unsaved) await this.held.save();
     try {
@@ -593,6 +603,7 @@ class HeldFiles {
   }
   async takeOwnUpdate() {
     await this.config.ensureState();
+    this.problems.delete("own-build-waits");
     if (!this.waitingFiles().length) return true;
     try { return await this.underLock(() => this.switchOwnBuild()); }
     catch (e) {

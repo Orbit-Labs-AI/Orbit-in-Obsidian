@@ -128,10 +128,13 @@ function ownContentEnd(lines, { start, end, bodyEnd = end }) {
   while (at > start && !lines[at].replace(QUOTE_PREFIX, "").trim()) at--;
   return at;
 }
+const idsInRows = (lines, { start, end }) => lines.slice(start, end + 1).filter(line => line.includes("^"))
+  .flatMap(line => splitTableCells(line.slice(quoteMarks(line).length))).map(cell => BLOCK_ID.exec(cell)?.[1]).filter(Boolean);
 function besideTable(lines, { start, end, home }) {
-  const line = home ? end + 2 : idBelow(lines, end), text = lines[line] || "", id = standalone(text), depth = quoteDepth(lines[start]);
-  if (!home) return id ? { anchor: id, line } : null;
+  const below = home ? -1 : idBelow(lines, end);
+  if (below >= 0) return { anchor: standalone(lines[below]), line: below };
   if (inQuote(lines[end + 1])) return null;
+  const line = end + 2, text = lines[line] || "", id = standalone(text), depth = quoteDepth(lines[start]);
   const alongside = quoteDepth(text) === depth, markerId = alongside && loneMarker(text);
   if (markerId) return { markerId, line };
   return id.startsWith("orbit-") && (text[0] === "^" || (alongside && depth)) ? { anchor: id, line } : null;
@@ -246,11 +249,14 @@ function nameHomes(lines, nodes) {
   if (!lines.some(line => line.includes("^"))) return;
   const ids = new Map(), runs = new Int32Array(lines.length);
   for (let i = 0; i < lines.length; i++) runs[i] = i && lines[i].trim() && lines[i - 1].trim() ? runs[i - 1] : i;
+  const texts = new Set(nodes.flatMap(({ type, start, ownEnd, ownText }) => (type === "paragraph" && (ownEnd > start || !/^\[!/.test(ownText)) ? [ownEnd] : type === "list" && ownText.trim() ? [start] : [])));
+  const goesOn = line => texts.has(line - 1) && quoteDepth(lines[line]) <= quoteDepth(lines[line - 1]);
+  const idsIn = table => (goesOn(table.start) ? [BLOCK_ID.exec(lines[table.end])?.[1]] : idsInRows(lines, table));
   const homeOf = node => node.home || node, keyOf = (home, line) => (home.type === "blockquote" ? runs[line] : home.type === "list" ? -1 - home.start : null);
   for (const node of nodes) {
     const { type, start } = node, home = homeOf(node), key = keyOf(home, start), single = type === "heading" || node.callout || (type === "list" && node.ownLines[1] !== start + 1);
     const text = type === "paragraph" ? node.ownText : single ? lines[start] : "", title = type === "paragraph" && /^\[!/.test(text) ? lines[start] : "";
-    const id = key === null ? "" : (BLOCK_ID.exec(text) || BLOCK_ID.exec(title))?.[1];
+    const own = key === null ? [] : type === "table" ? idsIn(node) : [(BLOCK_ID.exec(text) || BLOCK_ID.exec(title))?.[1]], id = own.at(home.type === "blockquote" ? -1 : 0);
     if (id && (home.type === "blockquote" || !ids.has(key))) ids.set(key, id);
   }
   for (const node of nodes) {
@@ -258,7 +264,10 @@ function nameHomes(lines, nodes) {
     const id = standalone(lines[idsBelow(lines, node.end).at(-1) ?? node.end + 1]);
     if (id) ids.set(runs[node.end], id);
   }
-  for (const node of nodes) node.known = ids.get(keyOf(homeOf(node), node.start));
+  for (const node of nodes) {
+    const home = homeOf(node);
+    node.known = home.type === "table" ? standalone(lines[idBelow(lines, node.end)]) || idsIn(node).at(-1) : ids.get(keyOf(home, node.start));
+  }
 }
 
 function structuralBlocks(lines) {

@@ -144,7 +144,7 @@ ssh-keygen -lf ~/.ssh/orbit_signing.pub
 5. On another device, look under **Maintainer key** whether your fingerprint stands there.
 
 - If a device cannot tell which key is yours, it says so and takes no change of the team's files. Its member compares the fingerprints and chooses **Trust this key** at the right one. Notes sync all the time.
-- Read the whole file before you change it. A line that somebody else has added does not count, but with your change you would approve it.
+- If somebody else has added a line, it does not count, and the status names the key. Your own change of the file then waits on your device: remove the line, or choose **Trust this key** in the settings of Orbit Sync if you know the key.
 - If somebody without a valid key changed the file at the same time as you, your version stays, and a conflict card shows you theirs.
 - For a second device or maintainer, add a line. For a new key, add its line, give Git the new key, then remove the old line.
 - Have at least two keys. If the only one is lost, every member has to trust a new one by hand, and you have to commit the team's files again.
@@ -180,7 +180,7 @@ Only a vault that began with a build of 0.0 needs this: its shared records still
 | **Another device keeps rewriting Orbit Sync's block in .gitignore; update Orbit Sync on every maintainer device.** | Update Orbit on your other devices |
 | **The team requires signed maintainer commits and Git on this device has no SSH signing key, so changes to the team settings and plugins stay here until one is configured.** | Do step 1 of [Sign your changes](#sign-your-changes) here, and add the key |
 | **The list of maintainers in {path} does not match the people in charge ({maintainers}). One of them has to save the file with exactly these names; after that, the list can be changed again.** | Write exactly these names into the file and save it. If they are there already, change something else as well, such as an empty line |
-| **This device cannot verify the first maintainer list in this history. The previous list is unchanged; ask a maintainer to check the vault history.** | Find out who replaced the history or merged another vault into it |
+| **This device cannot verify the first maintainer list in this history. The previous list is unchanged; ask a maintainer to check the vault history.** | If somebody committed the first `sync.json` who is not in it, change something in the file and save it, such as an empty line. Otherwise find out who replaced the history or merged another vault into it |
 | **The remote history was rewritten. Orbit Sync does not merge the old history back; ask a maintainer how to move this device to the new history.** | Put the old history back on GitHub. If you cannot, everybody saves what is not pushed yet and clones the vault again |
 | **The upstream branch is missing, so your changes stay here until a maintainer checks the remote.** | Restore the branch on GitHub |
 | **Sync stopped: {names} differ only in letter case or form. A maintainer removes one of the two names with Git; this device then syncs again by itself.** | Delete one of the two files on github.com |

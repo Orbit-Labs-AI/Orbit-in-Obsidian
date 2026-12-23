@@ -3,9 +3,10 @@
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { pathKey, rawChanges } = require("./git");
 
-const COMMIT = "\x01\0", FORMAT = "--format=%x01%x00%H", STEPS = 6, EMPTY = new Set(["e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"]);
+const COMMIT = "\x01\0", FORMAT = "--format=%x01%x00%H", EMPTY = new Set(["e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"]);
 const isFile = entry => /^100/.test(entry?.mode || "");
-const isPage = entry => isFile(entry) && !EMPTY.has(entry.sha);
+const hasText = entry => isFile(entry) && !EMPTY.has(entry.sha), isPage = path => !path.startsWith(".") && !inStore(path);
+const addedIn = changes => changes.entries.filter(e => !e.was && isFile(e.now)).map(e => e.path), byKey = paths => new Map(paths.map(p => [pathKey(p), p]));
 
 function commonEnd(a, b) {
   const x = a.split("/").reverse(), y = b.split("/").reverse(), at = x.findIndex((part, i) => part !== y[i]);
@@ -17,55 +18,89 @@ function nearest(path, others) {
   return (others.length === 1 || most > 0) && ends.filter(end => end === most).length === 1 ? others[ends.indexOf(most)] : "";
 }
 
-function cameFrom(told, to, left, commit = "") {
-  const before = p => { const seen = told.get(p); return seen && (!seen.commit || seen.commit === commit) ? seen.from : ""; };
-  let from = before(to);
-  for (let step = 1; from && !left.has(from) && step < STEPS; step++) from = before(from);
-  return left.has(from) ? from : "";
-}
-
-function seenMoves(entries, told, commit) {
-  const left = new Set(entries.filter(e => e.was).map(e => e.path)), moves = new Map();
-  for (const { path: to, was } of entries) {
-    const from = was ? "" : cameFrom(told, to, left, commit);
-    if (from) moves.set(from, to);
-  }
+function seenMoves(entries, pages) {
+  const left = new Set(entries.filter(e => e.was).map(e => e.path)), respelled = byKey(entries.filter(e => !e.now).map(e => e.path)), moves = new Map();
+  const note = (from, to) => { if (from !== to && left.has(from) && !moves.has(from)) moves.set(from, to); };
+  for (const { path, now } of entries) if (now) note(pages.get(path), path);
+  for (const { path, was } of entries) if (!was && !pages.has(path)) note(respelled.get(pathKey(path)), path);
   return moves;
 }
 
-function movesIn(entries, told, commit) {
-  const moves = seenMoves(entries, told, commit), taken = new Set(moves.values()), equal = new Map();
-  for (const { path, was, now } of entries) {
-    if ((was && now) || !isPage(was || now) || moves.has(path) || taken.has(path)) continue;
-    const { sha } = was || now;
-    if (!equal.has(sha)) equal.set(sha, { gone: [], fresh: [] });
-    equal.get(sha)[now ? "fresh" : "gone"].push(path);
-  }
+function pairEqual(moves, leaving, arriving) {
+  const taken = new Set(moves.values()), equal = new Map(), group = sha => { if (!equal.has(sha)) equal.set(sha, { gone: [], fresh: [] }); return equal.get(sha); };
+  for (const { path, was } of leaving) if (hasText(was) && !moves.has(path)) group(was.sha).gone.push(path);
+  for (const { path, now } of arriving) if (hasText(now) && !taken.has(path)) group(now.sha).fresh.push(path);
   for (const { gone, fresh } of equal.values()) for (const from of fresh.length ? gone : []) {
     const to = nearest(from, fresh);
     if (to && nearest(to, gone) === from) moves.set(from, to);
   }
+}
+
+function movesIn(entries, pages) {
+  const moves = seenMoves(entries, pages), fresh = entries.filter(e => !e.was), reused = entries.filter(e => e.was && e.now), asked = new Set();
+  for (let leaving = entries.filter(e => !e.now); leaving.length;) {
+    pairEqual(moves, leaving, fresh);
+    pairEqual(moves, leaving, reused);
+    const targets = new Set(moves.values());
+    leaving = reused.filter(e => targets.has(e.path) && !asked.has(e.path));
+    for (const { path } of leaving) asked.add(path);
+  }
   return moves;
 }
 
-async function knownMoves(git, { base, side, changes, told = new Map() }) {
-  const fresh = changes.entries.filter(e => !e.was && isFile(e.now)).map(e => e.path), added = new Set(fresh), named = new Map(fresh.map(p => [pathKey(p), p]));
-  if (!fresh.length) return new Map();
-  const log = await git.text(["log", "--no-show-signature", "--no-merges", "--topo-order", "--reverse", "--no-renames", `--diff-filter=AD${told.size ? "M" : ""}`, "--raw", "--no-abbrev", "-z", FORMAT, `${base}..${side}`, "--"]);
-  const places = new Map(), pages = new Map();
+async function followPages(git, revisions, { told = null, otherPages = async () => () => false } = {}) {
+  const log = await git.text(["log", "--no-show-signature", "--no-merges", "--topo-order", "--reverse", "--no-renames", "--diff-filter=ADM", "--raw", "--no-abbrev", "-z", FORMAT, ...revisions, "--"]);
+  const places = new Map(), pages = new Map(), lost = new Map(), taken = new Set();
   for (const [commit, ...fields] of log.split(COMMIT).map(part => part.split("\0").filter(Boolean))) {
-    const { entries } = rawChanges(fields.map((field, i) => (i ? field : field.slice(1)))), moves = movesIn(entries, told, commit);
-    for (const { path: from, now } of entries) {
-      if (now && !moves.has(from)) continue;
-      const page = pages.has(from) ? pages.get(from) : places.has(from) ? null : from, to = moves.get(from) || "";
+    const { entries } = rawChanges(fields.map((field, i) => (i ? field : field.slice(1)))), moves = movesIn(entries, told?.pages(commit) || new Map()), targets = new Set(moves.values());
+    const left = entries.filter(({ path, was, now }) => was && (!now || moves.has(path) || targets.has(path))), isOther = left.length ? await otherPages(commit) : null;
+    const leaving = left.filter(({ path }) => !isOther(path)).map(({ path, was: { sha } }) => ({ from: path, sha, page: pages.has(path) ? pages.get(path) : places.has(path) ? null : path }));
+    for (const { from } of leaving) { pages.delete(from); taken.delete(pathKey(from)); }
+    for (const { from, sha, page } of leaving) {
+      const to = moves.get(from) || "";
       if (page === null) continue;
-      pages.delete(from);
       places.set(page, to);
-      if (to) pages.set(to, page);
+      if (to) pages.set(to, page); else lost.set(pathKey(from), { page, sha });
+    }
+    for (const { path, was, now } of entries) {
+      if (!now || (was && !targets.has(path))) continue;
+      const before = targets.has(path) || !hasText(now) ? null : lost.get(pathKey(path));
+      if (before?.sha !== now.sha) { taken.add(pathKey(path)); continue; }
+      places.set(before.page, path);
+      pages.set(path, before.page);
     }
   }
+  return { places, taken };
+}
+
+async function forksOf(git, base, side) {
+  const forks = new Map(), lines = (await git.text(["rev-list", "--parents", "--topo-order", "--reverse", `${base}..${side}`, "--"])).split("\n").filter(Boolean);
+  for (const [commit, ...parents] of lines.map(line => line.split(" "))) {
+    const from = new Set(parents.flatMap(parent => [...(forks.get(parent) || [parent])]));
+    forks.set(commit, from.has(base) ? new Set([base]) : from);
+  }
+  return forks;
+}
+
+function pagesSinceFork(git, base, side) {
+  const seen = new Map();
+  let forks = null;
+  return async commit => {
+    const from = [...((await (forks ||= forksOf(git, base, side))).get(commit) || [])].sort(), key = from.join(" ");
+    if (!from.length || from.includes(base)) return () => false;
+    if (!seen.has(key)) seen.set(key, await followPages(git, [base, "--not", ...from]));
+    const { places, taken } = seen.get(key);
+    return path => taken.has(pathKey(path)) || (places.has(path) && places.get(path) !== path);
+  };
+}
+
+async function knownMoves(git, { base, side, changes, told = null }) {
+  const fresh = addedIn(changes), added = new Set(fresh), named = byKey(fresh);
+  const { places, taken } = await followPages(git, [`${base}..${side}`], { told, otherPages: pagesSinceFork(git, base, side) });
   return new Map(changes.entries.filter(e => isFile(e.was)).flatMap(({ path, now }) => {
-    const place = places.get(path), to = added.has(place) ? place : now ? "" : named.get(pathKey(path));
+    const place = places.get(path), isGone = place !== undefined && place !== path;
+    if (!added.has(place) && isGone && isPage(path) && taken.has(pathKey(path))) return [[path, null]];
+    const to = added.has(place) ? place : now ? "" : named.get(pathKey(path));
     return to ? [[path, to]] : [];
   }));
 }
@@ -84,15 +119,20 @@ async function movesToMerge(git, { base, ours, theirs, told }) {
   if (left.some(p => !known.every(moves => moves.has(p)))) {
     const likely = await Promise.all([ours, theirs].map(({ side }) => likelyMoves(git, base, side))), taken = known.map(moves => new Set(moves.values()));
     for (const p of left) {
-      const ends = known.map((moves, i) => moves.get(p) || (taken[i].has(likely[i].get(p)) ? "" : likely[i].get(p)));
+      const ends = known.map((moves, i) => (moves.has(p) ? moves.get(p) : taken[i].has(likely[i].get(p)) ? "" : likely[i].get(p)));
       if (ends.every(Boolean)) known.forEach((moves, i) => moves.set(p, ends[i]));
     }
   }
-  return both.map(p => ({ base: p, ours: known[0].get(p) || "", theirs: known[1].get(p) || "" })).filter(move => {
-    const ends = [move.ours, move.theirs].filter(Boolean), free = ends.length > 0 && !ends.some(p => places.has(p));
+  const respelled = [ours, theirs].map(({ changes }) => byKey(addedIn(changes)));
+  return both.map(p => {
+    const next = known.every(moves => moves.get(p) === null) ? respelled.map(names => names.get(pathKey(p)) || "") : [];
+    const [mine, other] = next.some(Boolean) ? next : known.map(moves => (moves.has(p) ? moves.get(p) : ""));
+    return { base: p, ours: mine, theirs: other };
+  }).filter(({ ours: mine, theirs: other }) => {
+    const ends = [mine, other].filter(Boolean), free = [mine, other].some(place => place !== "") && !ends.some(p => places.has(p));
     if (free) ends.forEach(p => places.add(p));
     return free;
   });
 }
 
-module.exports = { cameFrom, knownMoves, movesToMerge };
+module.exports = { hasText, isFile, isPage, knownMoves, movesToMerge };

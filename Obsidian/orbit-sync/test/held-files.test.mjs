@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { createTeam, eachOrder, build, release, listOf, file, notices, syncFile, SYNC, MANIFEST, LIST, APP } from "./held-device.mjs";
+import { createTeam, eachOrder, build, release, listOf, file, never, notices, syncFile, SYNC, MANIFEST, LIST, APP } from "./held-device.mjs";
 import { countingGit, require } from "./config-fixtures.mjs";
 
 const { t } = require("../../orbit-core/runtime/i18n"), { committedHere } = require("../src/git");
@@ -49,9 +49,9 @@ for (const order of eachOrder) {
     await carol.cycle();
     await carol.quit();
     carol.open();
-    const written = [], put = carol.config.putFile.bind(carol.config), undo = carol.engine.checkoutHead.bind(carol.engine);
+    const written = [], put = carol.config.putFile.bind(carol.config), undo = carol.engine.undoEdits.bind(carol.engine);
     carol.config.putFile = async (p, bytes) => { await put(p, bytes); written.push(carol.read(p)); };
-    carol.engine.checkoutHead = async paths => { await undo(paths); written.push(...paths.map(carol.read)); };
+    carol.engine.undoEdits = async (paths, tree) => { const done = await undo(paths, tree); written.push(...paths.map(carol.read)); return done; };
     await carol.start(order);
     await carol.cycle();
     assert.deepEqual([MAIN, SNIPPET, THEME].map(carol.read), [V1[MAIN], base[SNIPPET], base[THEME]]);
@@ -540,6 +540,27 @@ for (const own of ["v1", "v0"]) test(`a plugin that was installed by hand (${own
   await bob.restart();
   assert.deepEqual([bob.read(GALLERY), bob.plugins.plugins.gallery?.version, keptAside(bob), galleryIn(bob)], [`gallery ${own}\n`, own, [], before]);
 }));
+
+const QUITS = {
+  "after his own files made way": (device, quit) => { const { engine } = device, aside = engine.setAside.bind(engine); engine.setAside = async paths => { await aside(paths); return quit(); }; },
+  "after the files of the pull are here": (device, quit) => { const run = device.git.run; device.git.run = (args, ...rest) => (args[0] === "update-ref" ? quit() : run(args, ...rest)); },
+  "before it checks who wrote them": (device, quit) => { device.config.verifyPulledObsidian = quit; },
+  "before it puts the plugin back": (device, quit) => { device.config.putFile = quit; },
+};
+for (const [own, moment] of [["v1", Object.keys(QUITS)[1]], ...Object.keys(QUITS).map(name => ["v0", name])]) {
+  test(`a plugin that was installed by hand (${own}) stays as it is when Obsidian quits in the pull that brings a member's build v1 of it, ${moment}`, () => withTeam(byHand, async team => {
+    const bob = team.device("bob", { enabled: ["tasks", "gallery"] });
+    written(bob, own);
+    await bob.start();
+    const before = galleryIn(bob);
+    team.push("a member shares her plugin", build("gallery", "v1").files, "carol");
+    await new Promise(resolve => { QUITS[moment](bob, () => { resolve(); return never(); }); void bob.engine.cycle("manual"); });
+    await bob.restart(undefined, { clean: false });
+    await bob.cycle();
+    assert.deepEqual([bob.read(GALLERY), bob.plugins.plugins.gallery?.version, keptAside(bob)], [`gallery ${own}\n`, own, []]);
+    assert.deepEqual(galleryIn(bob).filter(name => !/conflict/.test(name)), before);
+  }));
+}
 
 test("a plugin file that comes with a member's build and was not here before is kept out, also beside files that were", () => withTeam(byHand, async team => {
   const bob = team.device("bob", { enabled: ["tasks", "gallery"] }), { [file("gallery", "styles.css")]: styles, ...own } = build("gallery", "v1").files;

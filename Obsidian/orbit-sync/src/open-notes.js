@@ -6,6 +6,7 @@ const { isComposing } = require("../../orbit-core/storage/pane-text");
 const { PaneTalk, isCard, isUnsaved, textOf } = require("./pane-talk");
 
 const joinTyping = (...args) => require("./note-merge").joinTyping(...args);
+const pathKey = path => require("./git").pathKey(path);
 const NO_STYLE = { bom: false, crlf: false };
 const isTyped = ({ base, text }) => base !== text;
 const quietly = work => work.then(() => {}, () => {});
@@ -31,6 +32,7 @@ class OpenNotes {
   files() { return new Set([...[...this.open(), ...this.saving, ...this.unsaved, ...this.embeds].map(view => view.file), ...this.opening.values()].filter(Boolean)); }
   paths() { return [...new Set([...this.files()].map(file => file.path))]; }
   isHalfWritten(path) { return [...this.writing, ...this.stuck.keys()].some(file => file.path === path); }
+  isGone(file) { return file.deleted && !this.leaving.has(file); }
 
   guard(View) {
     this.wrap(View?.prototype, ["loadFileInternal", "writeData", "setData"], ["onInternalDataChange", "onDelete"]);
@@ -116,7 +118,7 @@ class OpenNotes {
     if (showing(view, file)) view.dirty = true;
     this.saving.add(view);
     const modify = async () => {
-      try { do await this.meet(file); while (view.leaf?.working && showing(view, file) && isUnsaved(view)); }
+      try { do await this.meet(file); while (!this.isGone(file) && view.leaf?.working && showing(view, file) && isUnsaved(view)); }
       catch (error) { view.dirty = true; this.unsaved.add(view); this.plugin.engine?.markDirty?.(); throw error; }
       finally { this.saving.delete(view); }
     };
@@ -179,6 +181,7 @@ class OpenNotes {
         this.writing.delete(file);
         for (const state of states) this.filed(file, state, met.text, meeting);
         await this.close(file, onRecord, disputes);
+        if (await this.hasNewName(file)) await this.rescue(file);
         return met;
       } catch (error) {
         if (error?.code === "ENOENT") {
@@ -244,8 +247,10 @@ class OpenNotes {
   }
 
   expect(moves) {
-    this.leaving.clear(); this.left.clear(); this.gone = [];
-    for (const file of this.files()) if (moves.has(file.path)) this.leaving.set(file, moves.get(file.path));
+    const open = this.files();
+    for (const [file, states] of this.left) if (!states.some(isTyped)) this.left.delete(file);
+    for (const file of this.leaving.keys()) if (!open.has(file) && !this.left.has(file)) this.leaving.delete(file);
+    for (const file of open) if (moves.has(file.path)) this.leaving.set(file, moves.get(file.path));
   }
 
   noteDeletion(file) {
@@ -253,27 +258,35 @@ class OpenNotes {
     const typed = this.statesOf(file).filter(isTyped);
     if (!typed.length) return;
     this.left.set(file, typed);
-    void this.meet(file).catch(() => { for (const { text } of this.left.get(file) || []) void this.app.fileManager?.storeTextFileBackup?.(file.path, text); });
+    void this.meet(file).catch(() => {
+      for (const { text } of this.left.get(file) || []) void this.app.fileManager?.storeTextFileBackup?.(file.path, text);
+      this.plugin.engine?.markDirty?.();
+    });
   }
 
   async settle() {
-    for (const file of [...this.leaving.keys()]) {
-      try { await this.meet(file); } catch { this.gone.push({ path: file.path, failed: true }); }
+    for (const [file, to] of [...this.leaving]) {
+      try {
+        if ((await this.meet(file)).text === undefined || (to && pathKey(to) === pathKey(file.path))) continue;
+        for (const known of [this.leaving, this.left]) known.delete(file);
+      } catch { this.gone.push({ path: file.path, failed: true }); }
     }
     return this.gone.splice(0);
   }
 
   async onDelete(view, native, [file]) {
-    if (view.file === file && this.leaving.get(file)) {
-      try { await this.meet(file); } catch { return; }
-      if (this.following.has(view)) return;
-    }
-    await native.call(view, file);
+    if (view.file === file && this.leaving.get(file)) { try { await this.meet(file); } catch { return; } }
+    if (view.file !== file || (this.following.get(view) || file) === file) await native.call(view, file);
+  }
+
+  async hasNewName(file) {
+    const to = this.leaving.get(file);
+    return Boolean(to) && (file.deleted || pathKey(to) === pathKey(file.path)) && Boolean(await this.fileAt(to));
   }
 
   async rescue(file) {
     const to = this.leaving.get(file), states = () => this.statesOf(file), target = to ? await this.fileAt(to) : null;
-    if (!target) return states().some(isTyped) && !(file.deleted && to === undefined) ? this.bringBack(file) : { answer: "clean" };
+    if (!target) return states().some(isTyped) && !this.isGone(file) ? this.bringBack(file) : { answer: "clean" };
     const isMoved = states().some(isTyped);
     for (let used = []; states().some(isTyped); used = []) {
       await this.meet(target, () => (used = states()));
@@ -297,7 +310,7 @@ class OpenNotes {
     this.following.set(view, target);
     try {
       await null;
-      while (showing(view, file) && (view.saving || isUnsaved(view))) await (view.saving ? quietly(view.savePromise) : this.meet(file));
+      while (!this.isGone(file) && showing(view, file) && (view.saving || isUnsaved(view))) await (view.saving ? quietly(view.savePromise) : this.meet(file));
       if (showing(view, file)) await view.leaf.openFile(target, { active: false });
     } catch (error) { this.plugin.log?.warn?.("sync.tab-left-behind", { path: target.path, error: String(error?.name || "Error") }); }
     finally { this.following.delete(view); }
@@ -316,7 +329,8 @@ class OpenNotes {
     if (!typed) return { answer: "clean" };
     await vault.create(path, inStyle(joinTyping(path, typed.base, states).text, this.styles.get(file) || NO_STYLE));
     for (const state of states) this.released(file, state);
-    if (this.leaving.has(file)) this.gone.push({ path });
+    if (this.leaving.has(file)) this.gone.push({ path, deleted: this.leaving.get(file) !== null });
+    this.leaving.delete(file);
     await this.meetNow(file);
     return { answer: "saved" };
   }

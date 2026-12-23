@@ -8,7 +8,7 @@ added: 2026-12-23
 
 评论是什么，属于哪个页面和哪段原文，怎样跟着原文走，还没发出去的文字怎么办，以及怎样读取页面的修改记录。成员看到的样子见[指南](../../../human/zh-CN/orbit-collab/comments.md)。改动怎样保存，见[协作日志](journal.zh-CN.md)；谁能做什么，见[权限](rights.zh-CN.md)页。
 
-源码：`Obsidian/orbit-collab-core/comments.js`、`Obsidian/orbit-collab-core/comment-writes.js`、`Obsidian/orbit-collab-core/anchor-hints.js`、`Obsidian/orbit-core/collab/anchor-track.js`、`Obsidian/orbit-core/comments/draft-page.js`、`Obsidian/orbit-core/comments/edition.js`、`Obsidian/orbit-core/collab/changes.js`
+源码：`Obsidian/orbit-collab-core/comments.js`、`Obsidian/orbit-collab-core/comment-writes.js`、`Obsidian/orbit-collab-core/anchor-hints.js`、`Obsidian/orbit-core/collab/anchor-track.js`、`Obsidian/orbit-core/comments/draft-page.js`、`Obsidian/orbit-core/comments/edition.js`、`Obsidian/orbit-core/comments/rendered-sections.js`、`Obsidian/orbit-core/collab/changes.js`
 
 ## 记录
 
@@ -54,6 +54,7 @@ added: 2026-12-23
 6. 页面不在了或者无法确定时，不接受新的文字、回复和回应。讨论的发起人仍可以解决和重新打开讨论，删除和恢复自己在其中的评论；管理员可以处理全部评论。
 7. 页面已删除或在归档里时，讨论不出现在界面的任何列表里。请求 `comment.threads` 带上 `document: "any"` 仍会给出它。页面回来，讨论也回来。
 8. 这台设备读不出来的评论，在讨论里仍占一条，没有文字，只写明原因。
+9. 页面别处改动时，阅读视图会保留已经画好的段落。因此每有一份新保存的文字，Orbit 都重新向 Obsidian 询问一个段落在哪几行，而且只有 Obsidian 显示的正是这份文字时才采用。在那之前，这个段落上不写评论，旁边也不出现标记、评论卡片或选框；大约 13 秒内 Orbit 会自己再看几次。嵌入到别处的页面片段不带页面的其余部分，要评论其中的段落，请到原页面上评论。
 
 ### 讨论属于哪个页面
 

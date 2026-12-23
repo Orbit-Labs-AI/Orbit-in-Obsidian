@@ -207,7 +207,7 @@ export default {
         await new Promise(resolve => setTimeout(resolve, 500));
         const items = [...document.querySelectorAll('.menu .menu-item')];
         const titles = items.map(entry => entry.querySelector('.menu-item-title')?.textContent?.trim() || '');
-        const remove = items.find(entry => /^(删除|Delete)$/.test(entry.querySelector('.menu-item-title')?.textContent?.trim() || ''));
+        const remove = items.find(entry => /^(删除(文件)?|Delete( file)?)$/.test(entry.querySelector('.menu-item-title')?.textContent?.trim() || ''));
         if (!remove) return { titles, clicked: false, view: view.getViewType() };
         remove.click();
         return { titles, clicked: true, view: view.getViewType() };

@@ -7,8 +7,8 @@ export const taskId = n => `${String(n).padStart(8, "0")}-0000-4000-8000-0000000
 export const periodPage = period => TASK_PAGE.replace("任务与待办", `已完成任务 ${period}`);
 const FRONT = "---\nOwner: alice\norbit_kind: personal-tasks\n---\n";
 
-export async function startVault(t, { now, fill = () => {} }) {
-  const host = createObsidian({ clock: createClock({ now }) }), { source } = host.sandbox(), store = source("orbit-collab-core/store-layout.js");
+export async function startVault(t, { now, fill = () => {}, metadataDelay = 0 }) {
+  const host = createObsidian({ clock: createClock({ now }), metadataDelay }), { source } = host.sandbox(), store = source("orbit-collab-core/store-layout.js");
   t.after(() => host.dispose());
   store.setStoreRoot("Collaboration");
   store.setLayout(2);
@@ -24,8 +24,8 @@ export async function startVault(t, { now, fill = () => {} }) {
   return { clock, disk, vault, source, service };
 }
 
-export async function taskPages(t, { now, pages, files = {} }) {
-  const f = await startVault(t, { now, fill(disk, source) {
+export async function taskPages(t, { now, pages, files = {}, metadataDelay }) {
+  const f = await startVault(t, { now, metadataDelay, fill(disk, source) {
     const { appendTask } = source("orbit-core/collab/personal-tasks.js");
     const task = ({ id, title = `Task ${id}`, status = "todo", at, ...more }) => ({ version: 1, id: taskId(id), owner: "alice", title, status, assignees: ["alice"], permission: "team", editors: [], priority: "none", createdAt: at, updatedAt: at, ...more });
     for (const [path, tasks] of Object.entries(pages)) disk.outside.write(path, tasks.reduce((text, values) => appendTask(text, task(values), ""), FRONT));

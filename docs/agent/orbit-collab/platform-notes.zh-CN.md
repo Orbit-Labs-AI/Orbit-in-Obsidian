@@ -30,12 +30,16 @@ updated: 2026-12-23
 2. 磁盘出错时，`adapter.exists(path)` 一律返回 `false`，文件被锁定（`EBUSY`）或没有访问权限（`EPERM`）也一样。`stat()` 只在路径不存在时返回 `null`，其他情况抛错；`list()` 和 `read()` 会抛错（在 1.15.1 里读到）。代码要因为“缺少某样东西”而行动时，用 `orbit-core/storage/absent.js` 的 `isAbsent()` 或 `fileText()` 判断。把读不了的文件夹当成空的，曾经让 Orbit Sync 把搬到一半的协作存储共享出去（见过）。
 3. Obsidian 在 `adapter.queue(work)` 里逐个执行文件操作：每次读取、写入、`process()`、`stat()` 和更新索引都要排队。一次操作超过 60 秒，Obsidian 就放弃它、继续下一个，尽管那项工作可能还在进行。`vault.process()` 在同一次排队里读取、取得新正文、写入，所以 Obsidian 自己的操作不会插进来；但改动文件的 Git 命令会，页面随后就变回旧正文，只多出这次编辑。编辑器的保存也要排队，所以可能落在一次更晚开始的拉取之后。改名连同更新链接在另一个队列 `fileManager.updateQueue` 里排队；Obsidian 询问是否更新链接时，这个队列一直被占着。
 4. `orbit-sync/src/landing.js` 让 Orbit Sync 能在两个队列里排队。`write(work)` 在文件队列里执行改动文件的工作；这项工作依赖的检查，要放在同一个 `write()` 里。`holdRenames()` 最多等正在进行的改名 10 秒，之后让后面的改名等待，直到索引显示拉取的文件，最多 30 秒。顺序固定：先是引擎的锁，再是改名队列，最后是文件队列。需要 Orbit Sync 停下来的工作，先取得[占用](contract/sync.zh-CN.md#占用)，再做第一次文件操作。占着其中一个队列的代码，从不等待引擎（`hold()`、`pause()`、`idle()`、`sync()`）；`write()` 里的工作从不调用适配器，否则会等待自己。这两个队列都是 Obsidian 1.15.1 的内部实现；缺少其中一个时，工作立即执行，诊断记录会说明这一点。
+5. Obsidian 从内存写 `app.json`、`appearance.json`、`core-plugins.json` 和 `community-plugins.json`，在调用 `app.vault`、`app.internalPlugins` 或 `app.plugins` 的 `requestSaveConfig()` 之后 0.5 到 1 秒写入。每次启动后，即使什么都没改，它也会写一次；插件清单则从不重新读取（在 1.15.1 和 1.16.2 里读到）。拉取如果恰好落在这一秒内，旧文件就会盖在上面，维护者的设备还会把它们发给全队。`requestSaveConfig.run()` 会立即写入正在等待的内容并返回 Promise，没有等待的保存时什么都不返回；Obsidian 关闭时也这样调用。`orbit-sync/src/landing.js` 的 `write()` 在排队之前，三个都会调用。
+5. Obsidian 在任何插件运行之前就读取 `community-plugins.json`、`app.json` 和 `appearance.json`，大约一秒后再按内存里的内容保存一次。那时不在的文件按空文件处理，里面原有的内容就没有了，所有插件都一直关着；缺少 `main.js` 或 `manifest.json` 的插件则加载不了（在 1.15.1 和 1.16.2 里读到）。事后 Orbit 的任何部分都补救不了。因此 Orbit Sync 替换设置文件夹里的文件时，从不让它的名称空着（`orbit-sync/src/replace-file.js` 的 `replaceAtOnce`）。
+6. `adapter.write()`、`adapter.process()`、`vault.process()` 和插件的 `saveData()` 先清空文件，再用第二次操作写入内容（`fs.promises.writeFile`，在 1.15.1 里读到）。Obsidian 在两者之间退出，文件就是空的，或者只有半个。必须经得起这种情况的内容，要先写在旁边再改名：`orbit-core/storage/vault-paths.js` 的 `atomicWriteFile`，设置文件夹里则用 Orbit Sync 的 `putFile`。Orbit 插件自己的设置仍用 `saveData()` 保存，因为 Obsidian 会记下这次写入的时间；损坏的文件由 `plugin-data.js` 保留并提示。
 
 ### 链接
 
 1. `fileManager.renameFile()` 先记下整个知识库的每个链接及其在正文中的位置，位置取自元数据缓存；然后改名；再把每个链接写到记下的位置，不看那里现在是什么，遇到第一个写不了的页面就停下（在 1.15.1 里读到）。期间被拉取或其他程序改过的页面，正文会被链接覆盖：2026-12-08，一次发生在拉取期间的改名损坏了 12 个页面（见过）。
 2. 因此，Orbit Identity 从加载到卸载期间替换 `metadataCache.updateInternalLinks`（`orbit-collab-core/link-guard.js`）。只有记下的正文还在原处，它才写入链接，并在写入的同一次 `vault.process` 里检查；笔记正文、笔记属性和白板卡片都这样处理。跳过的页面如果还链接到旧位置，会有通知点名。写不了的页面不会拦住其他页面；改名随后以 `LINKS_NOT_UPDATED` 失败，`error.paths` 列出这些页面，但文件已经到了新位置。计算位置时不算字节顺序标记。
 3. Obsidian 修改标题的对话框不受这层保护：它用 `vault.process` 改写自己页面里的链接。
+4. 元数据缓存每次处理完排队的链接，就会发出 `resolved`。Obsidian 第一次读取知识库时，两个文件之间也会这样，所以这个事件不能说明所有链接都已知道。能说明的是 `metadataCache.isCacheClean()`；`onCleanCache(work)` 会在那时执行传入的工作（在 1.15.1 和 1.16.2 里读到）。两者都是内部实现，只有 `orbit-core/runtime/metadata-index.js` 使用它们；缺少其中一个时，按索引还没建完处理。每次有文件改动后，索引也会有片刻不完整，所以马上需要答案的地方用 `isIndexCompleteSoon(app)`，它最多等 3 秒。
 
 ### 打开的笔记
 
@@ -70,7 +74,9 @@ updated: 2026-12-23
 3. Mac 休眠时 `performance.now()` 会停，Windows 休眠时却不停。诊断记录会拿它和挂钟时间比较，也监听 Electron 的 `suspend` 和 `resume`（`orbit-core/runtime/diagnostics.js`）。
 4. 被其他窗口挡住的窗口也会漏掉帧，除非程序启动时带上 `--disable-renderer-backgrounding`、`--disable-backgrounding-occluded-windows` 和 `--disable-background-timer-throttling`。端到端测试环境启动 Obsidian 时带着这些参数，在 macOS 上还用 `open -g`，这样不会抢走焦点。因此它对后台窗口测得的时间偏短。
 5. 输入法组字时，它的按键仍然触发 `keydown`。用来关掉候选框的 Escape，`key` 是 `Escape`，`isComposing` 为 true（见过：在 Chrome 里用 DevTools 开始组字，没有用真正的输入法试过）。Obsidian 像对待其他按键一样把它交给按键作用域，对话框会通过 `Modal.onEscapeKey` 关闭（在 1.15.1 和 1.16.2 里读到）。所以由 `orbit-core/ui/composition.js` 里的 `composingKey` 认出这类按键，`typingModal` 则覆盖这个方法。
-5. 在 Windows 上，别的程序能不能重命名或删除一个文件，由打开它的程序决定，而且对这个文件的每个名称都一样。杀毒软件和搜索索引会打开刚写好或刚改名的文件，所以可能 `fs.rename` 成功，紧接着的 `fs.unlink` 却以 `EPERM` 或 `EBUSY` 失败。删除也可能已经成功，名称却还在，而且谁都打不开，直到最后一个读它的程序关闭它。因此，先取走再删除文件的代码，必须记下这个文件已经用完；Orbit Sync 在 `orbit-sync/src/vault-files.js` 里这样做。以上是 Windows 文档的说法；测试模拟了这种情况，没有在 Windows 电脑上实测。
+6. 在 Windows 上，别的程序能不能重命名或删除一个文件，由打开它的程序决定，而且对这个文件的每个名称都一样。杀毒软件和搜索索引会打开刚写好或刚改名的文件，所以可能 `fs.rename` 成功，紧接着的 `fs.unlink` 却以 `EPERM` 或 `EBUSY` 失败。删除也可能已经成功，名称却还在，而且谁都打不开，直到最后一个读它的程序关闭它。因此，先取走再删除文件的代码，必须记下这个文件已经用完；Orbit Sync 在 `orbit-sync/src/vault-files.js` 里这样做。以上是 Windows 文档的说法；测试模拟了这种情况，没有在 Windows 电脑上实测。
+7. 在 Windows 上，`fs.rename` 到一个已有的文件时，和 Mac 上一样，一步就替换掉它。别的程序打开着旧文件又不允许删除时，会以 `EPERM` 或 `EBUSY` 拒绝；旧文件标为只读时，会以 `EPERM` 拒绝。Git for Windows 会先去掉只读标记，`orbit-sync/src/replace-file.js` 的 `renameOver` 也这样做。普通 `stat()` 给出的 `ino` 在那里是舍入过的数，两个文件可能相同；只有 `stat(file, { bigint: true })` 能分清它们（Node 文档的说法）。测试模拟了这两种情况，都没有在 Windows 电脑上实测。
+8. 在 Mac 上，Obsidian 退出后，它启动的进程会继续运行。在 Windows 上，这些进程随它一起结束，因为 Node 把它们放进一个由 Windows 关闭的作业里（从 libuv 的源码得知，没有在 Windows 电脑上核对）。所以，改写知识库文件的 Git 命令在那里可能停在删掉旧文件、还没写好新文件的时候。因此 Orbit Sync 只让 Git 写进它自己的文件夹，再由自己把文件放进知识库。
 
 ## Git
 
@@ -81,6 +87,7 @@ updated: 2026-12-23
 5. `git cat-file --batch` 返回的内容可能超过 Orbit Sync 从一个进程接收的 256 MiB，超出时按普通失败处理。因此 `orbit-sync/src/git.js` 的 `catBlobs` 按大小分批读取。
 6. `git diff --no-renames` 把改名的文件列为删除和新增。事件 `orbit-sync:pulling` 和 `orbit-sync:pulled` 也是这种形式。
 7. 用 `git commit-graph write --reachable --changed-paths` 写好之后，历史再长，`git log -- <path>` 也很快。Orbit Sync 每天整理仓库时写一次。
+8. 在 Windows 上，文件夹可以是目录联接（`mklink /J`）。Git for Windows 把它当作普通文件夹，只有真正的符号链接才算链接；Node 的 `lstat` 却把两者都报告为符号链接，而 `rmdir` 删掉的是联接本身，不管目标里还有什么。对 Git 不会走进去的文件夹，`git check-ignore -q -- ./<folder>/x` 返回 128；`orbit-sync/src/folders-on-the-way.js` 就这样询问，Orbit Sync 里凡是需要知道的地方都问这个模块。以上在 Git for Windows 和 libuv 的源代码里读到；测试模拟了这种情况，没有在 Windows 电脑上核对。
 
 ## GitHub
 

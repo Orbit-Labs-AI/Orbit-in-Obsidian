@@ -501,7 +501,7 @@ describe("Orbit Comments & Discussion regression suite", () => {
       }),
     };
     const marks = new ReadingMarks(plugin, doc);
-    const section = doc.createElement("p"); const textNode = doc.createElement("text"); textNode.textContent = rendered; textNode.parentElement = section; section.appendChild(textNode); doc.body.appendChild(section);
+    const section = doc.createElement("p"); const textNode = Object.assign(doc.createElement("text"), { nodeType: 3 }); textNode.textContent = rendered; textNode.parentElement = section; section.appendChild(textNode); doc.body.appendChild(section);
     doc.createTreeWalker = () => { let seen = false; return { nextNode: () => { if (seen) return null; seen = true; return textNode; } }; };
     doc.createRange = () => ({ setStart() {}, setEnd() {}, getClientRects: () => [{ left: 10, right: 80, width: 70, top: 88, bottom: 104 }] });
     const entry = { el: section, path: "a.md", info };

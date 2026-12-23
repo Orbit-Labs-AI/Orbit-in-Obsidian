@@ -855,6 +855,36 @@
     "scroll 70 false false"
    ]
   ],
+  "nested style rules count for the elements they name, in the order they are written": [
+   [
+    "a order 1",
+    "a visibility visible",
+    "b visibility hidden",
+    "b position static",
+    "h position absolute",
+    "a flex-grow 3",
+    "d flex-grow 4",
+    "a opacity 0.5",
+    "e order 5",
+    "z order 6",
+    "f order 7",
+    "b order 0"
+   ],
+   [
+    "a order 1",
+    "a visibility visible",
+    "b visibility hidden",
+    "b position static",
+    "h position absolute",
+    "a flex-grow 3",
+    "d flex-grow 4",
+    "a opacity 0.5",
+    "e order 5",
+    "z order 6",
+    "f order 7",
+    "b order 2"
+   ]
+  ],
   "computed style knows inline values, inheritance and defaults": [
    "block",
    "flex",

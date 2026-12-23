@@ -418,7 +418,7 @@ class BulletinView extends ItemView {
     let drawn = 0;
     while (drawn < PAGE && this.cursor < this.queue.length) {
       const ahead = this.queue.slice(this.cursor, this.cursor + 2 * PAGE).filter(i => !this.folded(i.group.key)).map(i => i.row);
-      const pending = this.plugin.bulletinPending(ahead, this.checks);
+      const pending = this.plugin.bulletinPending(ahead.slice(0, 1), this.checks).length ? this.plugin.bulletinPending(ahead, this.checks) : [];
       if (pending.length) { await this.plugin.checkBulletinRows(pending, this.checks); if (drawing !== this.drawing) return; }
       const { group, row } = this.queue[this.cursor++];
       if (this.folded(group.key)) { group.skipped.push(row); this.ensureGroup(group); continue; }
