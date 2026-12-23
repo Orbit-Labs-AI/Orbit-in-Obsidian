@@ -44,7 +44,8 @@ In the index an item is a `task`, `todo`, `document-task`, `mention` or `request
 5. Inside such an item other blocks with names are no items of their own; their people join it. Checkboxes, requests and blocks with an Orbit ID stay items.
 6. `#decision`, `#decision-needed`, `#决策` or `#待决策` makes a block a request.
 7. `ownMentions` holds the people that the item's own lines name, and `broadcast` says that these name everybody. `assignees` also holds the people of the blocks around it: a checkbox below a heading with `@alice` is hers.
-8. A page is an item as a whole when its first line holds only names, or when the page has assignees.
+8. A page is an item as a whole when its first line holds only names, or when the page has assignees or somebody in `waiting`.
+9. `waiting` holds those whom only an earlier owner had assigned to the page ([the shared record](people-and-pages.md#the-shared-record-of-a-page)). They stand beside `assignees`, never in it, and may not edit the item.
 
 ## IDs
 
@@ -227,6 +228,7 @@ One rule (`relatedTo`) for Board, for `workspace.query` with a `member` and for 
 2. A to-do concerns its assignees.
 3. A mention concerns the people that its own lines name, until a task has taken it up. One that names everybody counts only when asked for (`broadcast`), and not for a member to whom the page is assigned.
 4. The line of names above a vote belongs to the vote and is nobody's mention.
+5. Somebody in `waiting` counts like an assignee here, so the item stays on their lists.
 
 ## Whiteboard and canvas
 

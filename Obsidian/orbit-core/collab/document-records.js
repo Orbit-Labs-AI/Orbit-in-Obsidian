@@ -7,7 +7,7 @@ const { NOBODY, PASTS_MAX, pastsOf } = require("./document-owners");
 const { PERMISSIONS, PRIORITIES } = require("./permissions");
 
 const KIND = "doc-meta", DAY = 864e5, LIST_MAX = 100, LOCAL = "";
-const POLICY_FIELDS = Object.freeze(["permission", "editors"]);
+const POLICY_FIELDS = Object.freeze(["permission", "editors"]), ASSIGNED_FIELDS = Object.freeze(["assignees", "waiting"]), LOGIN_FIELDS = Object.freeze(["editors", ...ASSIGNED_FIELDS]);
 const OPS = new Set(["update", "move", "delete", "restore", "owner"]);
 const WRITER = /(?:^|\/)([^/]+?)--[^/]+\.jsonl$/, GONE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})?$/;
 const STRICTNESS = Object.freeze({ team: 0, participants: 1, owner: 2 });
@@ -16,7 +16,7 @@ const loginList = value => Array.isArray(value) && value.length <= LIST_MAX && v
 const reference = value => value === "" || isUuid(value);
 const FIELD_CHECKS = Object.freeze({
   permission: value => PERMISSIONS.includes(value), editors: loginList, priority: value => PRIORITIES.includes(value),
-  assignees: loginList, decisionId: reference, documentId: reference,
+  assignees: loginList, waiting: loginList, decisionId: reference, documentId: reference,
 });
 
 const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
@@ -50,7 +50,7 @@ function parseLines(text) {
 }
 
 function fieldValue(field, value) {
-  if (field === "editors" || field === "assignees") return Array.isArray(value) ? Object.freeze(loginsOf(value)) : undefined;
+  if (LOGIN_FIELDS.includes(field)) return Array.isArray(value) ? Object.freeze(loginsOf(value)) : undefined;
   if (FIELD_CHECKS[field](value)) return value;
   return field === "permission" && typeof value === "string" && value ? "owner" : undefined;
 }
@@ -141,6 +141,10 @@ function fold(entries, livesOn) {
 }
 
 const participantsOf = ({ editors, assignees }) => [...editors, ...assignees];
+function divided(rights, { assignees, waiting }, owner = "") {
+  const given = [...new Set([...assignees, ...waiting])], named = [owner, ...participantsOf(rights)], stays = login => rights.permission === "team" || named.includes(login);
+  return { ...rights, assignees: Object.freeze(given.filter(stays)), waiting: Object.freeze(given.filter(login => !stays(login))) };
+}
 const mayEdit = (rights, login) => rights.permission === "team" || (rights.permission === "participants" && participantsOf(rights).includes(login));
 
 function follow(place, line, { inCharge, entitled }) {
@@ -171,7 +175,7 @@ function replay(docs, start, trusted) {
     if (line.op !== "update") continue;
     const here = entitled || isAt(places.get(doc), line.path);
     for (const [field, value] of Object.entries(line.patch)) {
-      if (POLICY_FIELDS.includes(field) ? inCharge : field === "assignees" ? entitled : here) rights[field] = value;
+      if (POLICY_FIELDS.includes(field) ? inCharge : ASSIGNED_FIELDS.includes(field) ? entitled : here) rights[field] = value;
     }
   }
   return { rights, places };
@@ -180,10 +184,11 @@ function replay(docs, start, trusted) {
 function narrower(one, other) {
   const { permission, editors, assignees } = one.rights;
   if (permission !== other.rights.permission) return STRICTNESS[permission] > STRICTNESS[other.rights.permission] ? one : other;
-  if (permission !== "participants") return one;
+  if (permission === "team") return one;
   const both = logins => Object.freeze(logins.filter(login => participantsOf(other.rights).includes(login)));
-  return { ...one, rights: { ...one.rights, editors: both(editors), assignees: both(assignees) } };
+  return { ...one, rights: { ...one.rights, editors: permission === "owner" ? editors : both(editors), assignees: both(assignees) } };
 }
+const longer = (one, other) => (other.had.size > one.had.size ? other : one);
 
 function unclear({ found, rights }, docs, isInCharge) {
   const last = docs.flatMap(doc => doc.lines).reduce((order, line) => (line.op === "owner" ? Math.max(order, line.order) : order), -1);
@@ -194,7 +199,7 @@ function unclear({ found, rights }, docs, isInCharge) {
 function startOf(page) {
   return {
     permission: page.permission || "team", editors: Object.freeze(loginsOf(page.editors)), priority: page.priority || "none",
-    assignees: Object.freeze(loginsOf(page.assignees)), decisionId: page.decisionId || "", documentId: page.documentId || "",
+    assignees: Object.freeze(loginsOf(page.assignees)), waiting: Object.freeze([]), decisionId: page.decisionId || "", documentId: page.documentId || "",
   };
 }
 
@@ -259,10 +264,11 @@ function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin 
     const hear = (had, trusted) => judge(path, page, line => trusted(line) || line.order <= (had.get(line.actor) ?? -1), isHere);
     for (const doc of claimed) for (const had of pastsOf(doc.lines, owner, wroteAsAdmin) || [null]) put(tellers, had, doc);
     if (tellers.has(null) || tellers.size > PASTS_MAX) return unclear(hear(NOBODY, isInCharge), claimed, isInCharge);
-    const tell = trusted => [...tellers].map(([had, docs]) => ({ docs, ...hear(had, trusted) })).filter(({ docs, found }) => found.some(doc => docs.includes(doc)));
+    const tell = trusted => [...tellers].map(([had, docs]) => ({ had, docs, ...hear(had, trusted) })).filter(({ docs, found }) => found.some(doc => docs.includes(doc)));
     const sure = tell(isInCharge), unsure = claimed.some(doc => [...doc.lines, ...doc.near].some(line => isInCharge(line) !== mayHaveBeen(line))) ? tell(mayHaveBeen) : [];
-    const none = { found: [], rights: startOf(page) }, told = sure.length ? [...sure, ...unsure] : [...unsure, none], [first] = told;
-    return { ...told.reduce(narrower), disputed: told.some(({ rights }) => POLICY_FIELDS.some(field => JSON.stringify(rights[field]) !== JSON.stringify(first.rights[field]))) };
+    const none = { had: NOBODY, found: [], rights: startOf(page) }, told = sure.length ? [...sure, ...unsure] : [...unsure, none], [first] = told;
+    const answer = told.reduce(narrower);
+    return { ...answer, rights: divided(answer.rights, told.reduce(longer).rights, owner), disputed: told.some(({ rights }) => POLICY_FIELDS.some(field => JSON.stringify(rights[field]) !== JSON.stringify(first.rights[field]))) };
   }
   function inherited(path, page) {
     const { rights, disputed } = answerFor(path, page);

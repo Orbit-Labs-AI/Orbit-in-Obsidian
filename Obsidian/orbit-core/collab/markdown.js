@@ -170,8 +170,9 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
     documentOwn.all ||= ownFound.all;
     documentOwn.logins = [...new Set([...documentOwn.logins, ...ownFound.logins])];
   }
+  const waiting = managed || personal ? [] : (known?.recorded?.waiting || []).filter(l => !assignedDocument.includes(l)), holdsDocument = documentTask || waiting.length > 0;
 
-  if (!managed && !personal && (assignedDocument.length || documentTask) && body.trim()) {
+  if (!managed && !personal && (assignedDocument.length || holdsDocument) && body.trim()) {
     const doc = { type: "document", start: 0, end: lines.length - 1, ownText: String(fm.orbit_title || path.split("/").at(-1).replace(/\.md$/i, "")), parent: null };
     if (isDeclaration) {
       const idx = nodes.findIndex(n => n.start === firstLine && n.type === "paragraph" && n.end === firstLine);
@@ -249,7 +250,7 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
 
     if (managed && (checkbox === null || anchor !== `orbit-${fm.orbit_id}`)) continue;
     if (managed && primaryFound) throw new Error("Task note has multiple primary anchors; preserve both and resolve before editing.");
-    if (checkbox === null && !assigned.length && !request && !(documentTask && node.type === "document")) continue;
+    if (checkbox === null && !assigned.length && !request && !(holdsDocument && node.type === "document")) continue;
 
     const clean = cleanText(node), name = anchor || normalized(clean), counter = duplicateCounter(name);
     const key = `${path}\0${name}`, nth = counter.count++;
@@ -306,7 +307,7 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
     });
     if (!managed && !wholeTask) {
       const ownInfo = node.type === "document" ? documentOwn : ownPeopleOfSpans(assignmentSpans);
-      record.ownMentions = [...ownInfo.logins];
+      record.ownMentions = node.type === "document" ? [...new Set([...ownInfo.logins, ...waiting])] : [...ownInfo.logins];
       if (ownInfo.all) record.broadcast = true;
     }
     node.record = record;
@@ -320,6 +321,10 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
     n.record.assignees = [...new Set([...n.record.assignees, ...(n.folded || [])])];
     n.record.ownMentions = [...new Set([...n.record.ownMentions, ...(n.foldedOwn || [])])];
     if (n.foldedAll) n.record.broadcast = true;
+  }
+  if (waiting.length) for (const record of records) {
+    const left = waiting.filter(l => !record.assignees.includes(l));
+    if (left.length) record.waiting = left;
   }
   const persistent = records.filter(r => r.source.stable).map(r => r.id), used = new Set(persistent);
   if (used.size !== persistent.length) throw new Error("Duplicate task IDs or multiple primary anchors; keep both and resolve before editing.");

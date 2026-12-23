@@ -5,7 +5,7 @@ const { renderPerson, pickMembers, validateAlias, mentionToken, MAX_ALIAS_LENGTH
 const { t } = require("../../orbit-core/runtime/i18n");
 const { splitFrontmatter } = require("../../orbit-collab-core/markdown");
 const { readDocument, taskStoreOf, DOCUMENTS_CHANGED } = require("../../orbit-core/collab/document-store");
-const { PRIORITIES, PERMISSIONS, canEdit, canChangePolicy, assertCanEdit } = require("../../orbit-collab-core/permissions");
+const { PRIORITIES, PERMISSIONS, WAITS_FOR_OWNER, canEdit, canChangePolicy, assertCanEdit } = require("../../orbit-collab-core/permissions");
 const {
   PRIORITY_LABELS, PERMISSION_LABELS, OrbitModal, refuse, fail, div, span, pluginApi, openNote, fmtTime,
   messageOf, hasConflicts, memberLabel, button, iconBtn, setLabel, chip, bannerBox, banner,
@@ -498,7 +498,7 @@ class MemberProfileModal extends IdentityModal {
 }
 
 class DocumentPolicyModal extends IdentityModal {
-  constructor(plugin, file) { super(plugin); Object.assign(this, { file, base: null, draft: null }); }
+  constructor(plugin, file) { super(plugin); Object.assign(this, { file, base: null, draft: null, answers: new Map() }); }
   onOpen() {
     super.onOpen();
     this.frame(t("Document priority and permission"));
@@ -605,6 +605,8 @@ class DocumentPolicyModal extends IdentityModal {
         this.update();
       }), { quiet: true, small: true, icon: "user-plus" })
       : null;
+    this.waitingLabel = this.form.createEl("dt", { text: t("Waiting for the owner") });
+    this.waitingCell = this.form.createEl("dd", { attr: { "data-field": "waiting" } });
     this.renderEditors(policy, members);
     this.update();
   }
@@ -629,6 +631,25 @@ class DocumentPolicyModal extends IdentityModal {
       });
     }
     if (!this.draft.editors.length) span(this.editorsList, "orbit-identity-muted", t("No editors chosen"));
+    this.renderWaiting(policy, members);
+  }
+  renderWaiting(policy, members) {
+    const left = (this.base.waiting || []).filter(login => this.answers.get(login) !== "remove");
+    this.waitingLabel.hidden = this.waitingCell.hidden = this.draft.permission !== "participants" || !left.length;
+    this.waitingCell.empty();
+    const list = div(this.waitingCell, "orbit-identity-people-list");
+    const answer = (login, value) => {
+      this.answers.set(login, value);
+      this.renderWaiting(policy, members);
+      this.update();
+      this.saveButton.focus();
+    };
+    for (const login of left) {
+      const isConfirmed = this.answers.get(login) === "confirm";
+      const tag = personTag(list, login, members, { note: isConfirmed ? t("Confirmed") : "", remove: policy ? () => answer(login, "remove") : null });
+      if (policy && !isConfirmed) button(tag, t("Confirm"), () => answer(login, "confirm"), { quiet: true, small: true, hook: `confirm-${login}` });
+    }
+    this.help(this.waitingCell, t(WAITS_FOR_OWNER));
   }
   refreshDraft(doc) {
     const patch = this.patch(), editors = new Set(doc.editors);
@@ -646,6 +667,11 @@ class DocumentPolicyModal extends IdentityModal {
     if (this.draft.priority !== v.priority) out.priority = this.draft.priority;
     if (this.draft.permission !== v.permission) out.permission = this.draft.permission;
     if (JSON.stringify([...this.draft.editors].sort()) !== JSON.stringify([...v.editors].sort())) out.editors = [...this.draft.editors];
+    const answered = (v.waiting || []).filter(login => this.answers.has(login));
+    if (answered.length) {
+      out.waiting = v.waiting.filter(login => !this.answers.has(login));
+      out.assignees = [...v.assignees, ...answered.filter(login => this.answers.get(login) === "confirm")];
+    }
     return out;
   }
   update() { if (this.saveButton) this.saveButton.disabled = this.busy || !Object.keys(this.patch()).length; }

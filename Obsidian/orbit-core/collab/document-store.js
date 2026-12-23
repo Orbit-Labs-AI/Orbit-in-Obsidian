@@ -32,6 +32,12 @@ function assertPolicyRevision(expected, doc) {
   if (expected !== undefined && expected !== doc.revision) throw refusal(CHANGED_MEANWHILE, "CONFLICT");
 }
 
+function keepAssigned(fields, { editors, assignees, waiting }, isLimited) {
+  const isEditor = login => (fields.editors || editors).includes(login);
+  if (isLimited || fields.waiting) fields.assignees ||= [...assignees, ...waiting.filter(isEditor)];
+  if (fields.assignees) fields.waiting ??= waiting.filter(login => !isEditor(login) && !fields.assignees.includes(login));
+}
+
 function checkedPatch(path, patch) {
   const keys = patch && typeof patch === "object" && !Array.isArray(patch) ? Object.keys(patch) : [];
   if (typeof path !== "string" || !path || !keys.length || keys.some(key => !Object.hasOwn(FIELD_CHECKS, key) || !FIELD_CHECKS[key](patch[key]))) {
@@ -261,10 +267,9 @@ class DocumentStore {
       assertPolicyRevision(revision, before);
       if (rights && !inCharge) throw refusal(OWNER_ONLY, "FORBIDDEN");
       if (!inCharge && !canEdit(before, actor, { admin: false })) throw refusal(NOT_EDITOR, "FORBIDDEN");
-      if (rights && (fields.permission || before.permission) === "participants") {
-        fields.assignees ||= [...before.assignees];
-        if (facts.owner !== actor) fields.editors ||= [...before.editors];
-      }
+      const isLimited = rights && (fields.permission || before.permission) === "participants";
+      if (isLimited && facts.owner !== actor) fields.editors ||= [...before.editors];
+      keepAssigned(fields, before, isLimited);
       await this.append(this.records.linesFor("update", path, { patch: fields, page: facts }, this.stamp(actor)));
       this.announce();
       return this.read(path, facts);

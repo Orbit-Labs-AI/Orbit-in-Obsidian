@@ -17,7 +17,7 @@ const line = (login, minute, patch, extra = {}) => lineOf(login, PLAN, patch, { 
 const files = byLogin => new Map(Object.entries(byLogin).map(([login, text]) => [fileOf(login, at(0)), text]));
 const restricted = line("alice", 0, { permission: "owner", priority: "high" });
 const readAs = (texts, options = {}) => foldDocuments(texts, { exists: path => [PLAN, BOBS].includes(path), isAdmin: login => login === "carol", ...options });
-const rightsOf = ({ permission, editors, assignees }) => ({ permission, editors, assignees });
+const rightsOf = ({ permission, editors, assignees, waiting }) => ({ permission, editors, assignees, waiting });
 
 async function open(t, vault, login, options = {}) {
   const device = openDevice(vault, login, options), store = taskStoreOf(device.app);
@@ -121,6 +121,11 @@ describe("a page that changes hands", () => {
         for (const other of others) assert.deepEqual(other, answer, "every device and the check at commit time agree");
         return [answer.permission, ...answer.editors];
       },
+      people: () => {
+        const page = devices.bob.page(), { permission, assignees, waiting } = page;
+        assert.deepEqual([...assignees, ...waiting].filter(login => canEdit(page, login, { admin: false })), permission === "owner" ? [] : [...assignees], "nobody who waits may edit");
+        return { assignees: [...assignees], waiting: [...waiting] };
+      },
     };
   };
 
@@ -141,6 +146,76 @@ describe("a page that changes hands", () => {
     await save("carol", { permission: "participants" });
     await handOver("alice", "bob");
     assert.deepEqual(rights(), ["participants", "bob", "dave"]);
+  });
+
+  const DAVE_WAITS = { assignees: [], waiting: ["dave"] };
+  const givenAway = async t => {
+    const all = await team(t);
+    await all.save("carol", { permission: "participants", editors: ["bob"] });
+    await all.save("alice", { assignees: ["dave"] });
+    assert.deepEqual(all.people(), { assignees: ["dave"], waiting: [] });
+    await all.handOver("alice", "bob");
+    assert.deepEqual(all.people(), DAVE_WAITS);
+    return all;
+  };
+
+  it("a member to whom only the earlier owner had given the page may not edit it any more, but waits for the new owner, whatever else is saved", async t => {
+    const saves = {
+      "the new owner names an editor": ["bob", { editors: ["bob", "erin"] }], "the new owner limits it once more": ["bob", { permission: "participants" }],
+      "the new owner keeps it to themselves": ["bob", { permission: "owner" }], "a maintainer names an editor": ["carol", { editors: ["erin"] }], "somebody changes the priority": ["bob", { priority: "high" }],
+    };
+    for (const [name, [login, patch]] of Object.entries(saves)) {
+      const { save, handOver, people } = await givenAway(t);
+      await save(login, patch);
+      assert.deepEqual(people(), DAVE_WAITS, name);
+      await save("bob", { permission: "participants" });
+      assert.deepEqual(people(), DAVE_WAITS, `${name}, and the new owner limits it afterwards`);
+      await handOver("bob", "frank");
+      assert.deepEqual(people(), DAVE_WAITS, `${name}, and the page changes hands again`);
+    }
+  });
+
+  it("another assignment leaves those who wait alone, and naming one of them, as an assignee or as an editor, ends the waiting", async t => {
+    const { save, people, rights } = await givenAway(t);
+    await save("bob", { assignees: ["erin"] });
+    assert.deepEqual(people(), { assignees: ["erin"], waiting: ["dave"] });
+    await save("bob", { assignees: ["erin", "dave"] });
+    assert.deepEqual(people(), { assignees: ["erin", "dave"], waiting: [] });
+    await save("bob", { assignees: ["erin"] });
+    assert.deepEqual(people(), { assignees: ["erin"], waiting: [] }, "who is taken off afterwards does not wait again");
+    const other = await givenAway(t);
+    await other.save("bob", { editors: ["bob", "dave"] });
+    assert.deepEqual([other.people(), other.rights()], [{ assignees: ["dave"], waiting: [] }, ["participants", "bob", "dave"]]);
+    assert.deepEqual(rights(), ["participants", "bob"]);
+  });
+
+  it("the new owner can take somebody who waits off the page, and a page that is opened to the team keeps everybody on it", async t => {
+    const { save, people } = await givenAway(t);
+    await save("bob", { waiting: [] });
+    assert.deepEqual(people(), { assignees: [], waiting: [] });
+    const other = await givenAway(t);
+    await other.save("bob", { editors: ["bob"] });
+    assert.deepEqual(other.people(), DAVE_WAITS);
+    await other.save("bob", { permission: "team" });
+    assert.deepEqual(other.people(), { assignees: ["dave"], waiting: [] });
+    await other.save("bob", { assignees: ["erin"] });
+    assert.deepEqual(other.people(), { assignees: ["erin"], waiting: [] }, "and there they are taken off like anybody else");
+  });
+
+  it("a hand-over leaves everybody on the page whom its owner had left there, confirmed or waiting, and brings nobody back whom the owner had taken off", async t => {
+    const pages = {
+      "a maintainer had given it to one of them": [{ permission: "participants", editors: ["bob"], assignees: ["dave", "erin"] }, { assignees: ["erin", "frank"] }, { assignees: ["erin"], waiting: ["frank"] }],
+      "one of them gets the page": [{ permission: "participants", editors: ["erin"] }, { assignees: ["bob", "dave"] }, { assignees: ["bob"], waiting: ["dave"] }],
+      "one of them is an editor of a page that is its owner's alone": [{ permission: "owner", editors: ["dave"] }, { editors: ["dave", "frank"], assignees: ["frank", "erin"] }, { assignees: ["frank"], waiting: ["erin"] }],
+      "a maintainer's choice comes back into force": [{ permission: "owner", assignees: ["erin"] }, { permission: "participants", assignees: ["frank"] }, { assignees: [], waiting: ["frank"] }],
+    };
+    for (const [name, [byCarol, byAlice, expected]] of Object.entries(pages)) {
+      const { save, handOver, people } = await team(t);
+      await save("carol", byCarol);
+      await save("alice", byAlice);
+      await handOver("alice", "bob");
+      assert.deepEqual(people(), expected, name);
+    }
   });
 
   it("an owner who only limits their page to its editors says nothing about who they are, so a maintainer's choice that they had not seen stays", async t => {
@@ -195,10 +270,13 @@ describe("a page that changes hands", () => {
     assert.equal(readBoth({ alice: line("alice", 3, { permission: "team" }, second), bob: left, carol: line("carol", 2, { permission: "owner" }, second) + line("carol", 4, {}, toBob) }), "team", "a maintainer handed this one over as it was");
   });
 
-  it("a page of which two records tell keeps what its owner last chose when it changes hands", () => {
+  it("a page of which two records tell keeps what its owner last chose, and whom they had given it, when it changes hands", () => {
     const again = { doc: documentIdFor(PLAN, 1) }, handedOver = { op: "owner", from: "alice", to: "bob" };
     const texts = files({ alice: restricted + line("alice", 1, { permission: "team" }, again) + line("alice", 2, {}, handedOver) + line("alice", 2, {}, { ...again, ...handedOver }) });
     assert.deepEqual([readAs(texts).read(PLAN, "alice").permission, readAs(texts).read(PLAN, "bob").permission], ["team", "team"]);
+    const given = files({ carol: line("carol", 0, { permission: "participants" }), alice: line("alice", 1, { assignees: ["dave"] }, again) + line("alice", 2, {}, { ...again, ...handedOver }) });
+    const { assignees, waiting } = readAs(given).read(PLAN, "bob");
+    assert.deepEqual([assignees, waiting], [[], ["dave"]], "only one of them tells of the hand-over");
   });
 
   it("claims without end close a page until somebody in charge chooses again, and then it stays as they chose", () => {

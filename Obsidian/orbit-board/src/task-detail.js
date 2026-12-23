@@ -12,7 +12,7 @@ const { pickDecision, statusChip, formatFrequency, PRIORITY_TONES } = require(".
 const {
   TASK_FIELDS, element, input, select, titleCase, conflicted, dateTime, taskTitle, friendly, fileName,
   richText, sourceMarkdown, renderMarkdown, fieldLabel, fieldValue, renderConflicts,
-  assigneesOf, errorText, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation, commentsApi,
+  assigneesOf, waitingOf, WAITS_FOR_OWNER, errorText, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation, commentsApi,
   commentsPlaceholder, localDay, followTasks, chip, kitControls, memberLabelMap, compareTasks, rank,
   adminState, MENTION_KINDS, documentLinks, noteName, holdsRelated, plainTitleOf,
 } = require("./ui");
@@ -384,7 +384,7 @@ class TaskDetailPane {
   sections({ snapshot: snap, relations: rel, record: rec, refusal, cold, linked }) {
     const v = rec.values, native = MENTION_KINDS.includes(rec.nativeKind), writable = !refusal;
     const base = JSON.stringify([
-      rec.heads, v, rec.assignees, rec.conflicts, rec.progress, rec.source, rec.relatedIds, rec.nativeKind,
+      rec.heads, v, rec.assignees, waitingOf(rec), rec.conflicts, rec.progress, rec.source, rec.relatedIds, rec.nativeKind,
       native, snap.canWrite, snap.actor, snap.reason, refusal?.text || "",
     ]);
     const sig = extra => `${base}\u0000${JSON.stringify(extra)}`;
@@ -420,7 +420,7 @@ class TaskDetailPane {
       }],
       ["properties", sig([
         stateOf(v.parentId ? rel.byId.get(v.parentId) : null), decisions, cold?.loading || false, cold?.error || "",
-        adminState(this.app).admin, [v.owner, ...assigneesOf(rec)].filter(Boolean).map(l => labels.get(l) || l), localDay(), language(),
+        adminState(this.app).admin, [v.owner, ...assigneesOf(rec), ...waitingOf(rec)].filter(Boolean).map(l => labels.get(l) || l), localDay(), language(),
       ]), () => {
         this.releasePickers();
         this.side.replaceChildren();
@@ -672,8 +672,10 @@ class TaskDetailPane {
       : cell => { const st = statusChip(rec); chip(cell, st.text, st.tone, true); });
     row("assignee", "Assigned to", cell => {
       const choose = writable && !native ? () => pickAssignees(this.plugin, rec, a => this.attempt("Assign members", a)) : null;
-      const people = assigneesOf(rec);
-      for (const id of people.length ? people : [""]) personChip(this.plugin, cell, id, choose).dataset.focusKey = `prop-assignee-${id}`;
+      const people = assigneesOf(rec), waiting = waitingOf(rec);
+      for (const id of people.length || (waiting.length && !choose) ? people : [""]) personChip(this.plugin, cell, id, choose).dataset.focusKey = `prop-assignee-${id}`;
+      for (const id of waiting) personChip(this.plugin, cell, id).classList.add("is-waiting");
+      if (waiting.length) element(cell, "p", "orbit-board-help", WAITS_FOR_OWNER);
     });
     row("priority", "Priority", editable ? picker("priority", priorityEntries(), v.priority || "none") : cell => text(cell, t(titleCase(v.priority || "none")), !PRIORITY_TONES[v.priority]));
     row("due", "Due date", cell => {

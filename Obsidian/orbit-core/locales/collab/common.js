@@ -7,6 +7,7 @@ module.exports = Object.assign({}, require("../shared/common"), {
   "A file of the shared log cannot be read at the moment, so nothing was changed. Try again shortly.": "共享日志里有一个文件暂时无法读取，因此没有做任何改动。请稍后重试。",
   "A file of the shared log cannot be read at the moment. Orbit reads it again by itself.": "共享日志里有一个文件暂时无法读取，Orbit 会自动重新读取。",
   "Document permissions are still loading. Wait a moment and try again.": "文档权限还在加载，请稍等片刻再试。",
+  "Assigned by an earlier owner, and may edit again once the owner confirms.": "由以前的所有者指派，所有者确认后才能再次编辑。",
   "{path} changed during the save; Orbit kept the new version, so check it before trying again.": "保存前 {path} 已有改动，新版文件已保留，请核对后重试。",
   "Orbit Sync cannot verify the team settings yet; no changes were made. Try again shortly.": "Orbit Sync 暂时无法验证团队设置，未做任何更改，请稍后重试。",
   "Orbit Sync could not read device.json and left it unchanged.": "Orbit 同步无法读取 device.json，已保留原文件。",

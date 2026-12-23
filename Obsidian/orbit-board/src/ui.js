@@ -2,7 +2,7 @@
 
 const { MarkdownRenderer, Menu } = require("obsidian");
 const { normalize, blocks, displayLines } = require("../../orbit-collab-core/excerpt");
-const { canEdit } = require("../../orbit-collab-core/permissions");
+const { canEdit, WAITS_FOR_OWNER } = require("../../orbit-collab-core/permissions");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const relevance = require("../../orbit-collab-core/relevance");
 const { vaultMediaFilter } = require("../../orbit-core/markdown/vault-media");
@@ -18,7 +18,7 @@ const INVOLVED = "@involved";
 const MEMBER_ROOT = "团队/成员与分工";
 const COMMENTS_MISSING = "Enable Orbit Comments to read and write comments.";
 const TASK_FIELDS = ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission"];
-const { MENTION_KINDS, assigneesOf } = relevance;
+const { MENTION_KINDS, assigneesOf, waitingOf } = relevance;
 const PERMISSION_LABELS = { team: "Team", participants: "Participants", owner: "Owner only" };
 const STATUS_LABELS = { backlog: "Backlog", todo: "Todo", "in-progress": "In progress", "in-review": "In review", done: "Done", canceled: "Canceled", archived: "Archived" };
 const DEFAULT_TASK = {
@@ -310,7 +310,7 @@ function taskIndexOf(tasks) {
   let stamp = 2166136261;
   for (const rec of tasks) {
     const v = rec?.values || {};
-    for (const s of [rec?.id, rec?.heads?.[0], rec?.nativeKind, v.status, v.priority, v.parentId, v.due, v.project, v.title, v.sourceId]) stamp = mix(stamp, s);
+    for (const s of [rec?.id, rec?.heads?.[0], rec?.nativeKind, v.status, v.priority, v.parentId, v.due, v.project, v.title, v.sourceId, waitingOf(rec).join()]) stamp = mix(stamp, s);
     stamp = Math.imul(stamp ^ ((v.archived ? 1 : 0) | (conflicted(rec) ? 2 : 0) | ((rec?.assignees?.length || (v.assignee ? 1 : 0)) << 2)
       | ((v.blockedBy?.length || 0) << 6) | ((v.related?.length || 0) << 10) | ((v.mentions?.length || 0) << 14) | ((v.labels?.length || 0) << 18)), 16777619) >>> 0;
   }
@@ -379,13 +379,13 @@ function compileTaskFilter(state, actor, context = {}) {
         if (!login) return false;
         const ok = MENTION_KINDS.includes(task.nativeKind)
           ? relevance.mentionRelated(task, login, { converted: context.converted, assignedDocuments: context.assigned(login), broadcast: context.broadcast === true })
-          : member === "@me" ? relevance.taskRelated(v.archived ? { ...task, values: { ...v, archived: false } } : task, login) : assigneesOf(task).includes(login);
+          : member === "@me" ? relevance.taskRelated(v.archived ? { ...task, values: { ...v, archived: false } } : task, login) : relevance.isAssigned(task, login);
         if (!ok) return false;
       }
     }
     if ((prioritySet && !prioritySet.has(v.priority || "none")) || (projectSet && !projectSet.has(v.project || "")) || (cycleSet && !cycleSet.has(v.cycle || ""))) return false;
     if (labelSet && !(Array.isArray(v.labels) && v.labels.some(l => labelSet.has(l)))) return false;
-    if (people.length) { const a = assigneesOf(task); if (!(peopleUnassigned && !a.length) && !a.some(p => peopleSet?.has(p))) return false; }
+    if (people.length) { const a = assigneesOf(task); if (!(peopleUnassigned && !a.length) && ![...a, ...waitingOf(task)].some(p => peopleSet?.has(p))) return false; }
     if (dueKinds.length && !dueKinds.some(k => (
       k === "none" ? !v.due
         : k === "overdue" ? (Boolean(v.due) && v.due < today && v.status !== "done" && v.status !== "canceled")
@@ -565,7 +565,7 @@ module.exports = {
   MEMBER_ROOT, COMMENTS_MISSING, pluginApi, element, input, options, select, property, titleCase, conflicted, same, copy,
   display, short, dateTime, taskTitle, friendly, stripMd, plainTitleOf, plainLine, fileName, inlineMark, richText, sourceMarkdown, renderMarkdown, escapeHtmlOutsideCode,
   sanitizeBoardMarkdown, fieldLabel, fieldValue, canWriteTask, hierarchy, emptyFilters, relations, memberIndex, memberEntries,
-  memberLabelMap, assigneesOf, hasOnlyUnregisteredAssignees, matches, compileTaskFilter, taskIndexOf, descendantsOf,
+  memberLabelMap, assigneesOf, waitingOf, WAITS_FOR_OWNER, hasOnlyUnregisteredAssignees, matches, compileTaskFilter, taskIndexOf, descendantsOf,
   documentLinks, taskFields, noteName, rank, compareTasks, collator, between, nextRank, firstRank, changedFields, changedElsewhere, assertUnchanged,
   renderConflicts, canShowStatus, errorText, unpinnedText, localDay, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
   commentsApi, retireComments, commentsPlaceholder, chip, openMenu, selectionWithin, followPath, followTasks, adminState,
