@@ -161,13 +161,13 @@ class PageStays {
     const read = this.graph.of(head), signs = exit => [nfc(exit.to?.path) === nfc(to), this.isFirstAfter(read, exit), isBy(by, exit.by) && Math.abs(exit.by.at - since) <= SOON_MS];
     return (this.pageIn(path, head)?.left || []).filter(exit => exit.by.sha && signs(exit).filter(Boolean).length > 1);
   }
-  pageSince(path, { since = 0, gone = null, ahead = null, slack = 0, event = "", commit = "" } = {}) {
+  pageSince(path, { since = 0, gone = null, ahead = null, writer = "", slack = 0, event = "", commit = "" } = {}) {
     const read = this.pageIn(path, commit);
     if (read) return read;
     const stays = [...this.at(path)].sort(byArrival), last = gone ? stays.flatMap(stay => stay.left).find(exit => exit.by.sha === gone) : null, timed = gone === null || (gone !== "" && !last), came = this.brought.get(event);
     const known = [last, ...(ahead ? this.exitsAhead(path, ahead, since) : [])].filter(Boolean);
-    const from = since - since % 1000 - (timed ? slack : 0), endOf = exit => (exit.to && nfc(exit.to.path) === nfc(path) ? exit.by : stepOf(exit));
-    const isLater = exit => (exit.by.sha ? Boolean(came) || !(timed || exit.pasted) || endOf(exit).at >= from : exit.by.at > since);
+    const endOf = exit => (exit.to && nfc(exit.to.path) === nfc(path) ? exit.by : stepOf(exit)), isPast = step => step.at < since - since % 1000 - (timed && !isBy(writer, step) ? slack : 0);
+    const isLater = exit => (exit.by.sha ? Boolean(came) || !(timed || exit.pasted) || !isPast(endOf(exit)) : exit.by.at > since);
     const isSeen = exit => (came ? exit.by !== came && Boolean(exit.by.sha) && knows(came, exit.by) : known.some(({ by }) => knows(by, exit.by)));
     const distance = stay => (!came || knows(came, stay.came) ? 0 : knows(stay.came, came) ? 1 : 2);
     return stays.filter(stay => !stay.left.some(isSeen) && (isHere(stay) || stay.left.some(isLater))).sort((a, b) => distance(a) - distance(b) || byArrival(a, b))[0] || null;
