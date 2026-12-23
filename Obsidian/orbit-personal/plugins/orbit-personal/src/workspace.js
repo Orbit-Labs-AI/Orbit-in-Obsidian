@@ -11,7 +11,11 @@ const { STATUSES, PRIORITIES, validDueDate, taskDocumentKind, isPersonalTaskPath
 const { refusal } = require("../../../core/task-graph");
 const { fileText, isAbsent } = require("../../../../orbit-core/storage/absent");
 const { storeRetry } = require("../../../../orbit-core/storage/store-retry");
+const { archivedPath } = require("../../../../orbit-core/storage/vault-paths");
+const { rewriteNote } = require("../../../../orbit-core/storage/open-editor");
+const { withoutMark } = require("../../../../orbit-core/storage/note-text");
 const { appendLines, parseLines } = require("./device-lines");
+const { TITLE_LIMIT, oneLine, shownTitle, checkboxesIn, findCheckbox, editCheckbox } = require("./checkbox-lines");
 const { HistoryStore, observedItem, changedPair, stable } = require("./history-store");
 const boardLayout = require("./board-layout");
 const { canvasData } = require("./canvas");
@@ -19,11 +23,9 @@ const { canvasData } = require("./canvas");
 const SCOPE_LIMIT = 5000, MAX_NOTE_BYTES = 2 * 1048576, READ_BATCH = 32;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const DEFAULT_SCOPE = Object.freeze({ schema: 1, watchedFolders: Object.freeze([]), excludedFolders: Object.freeze([]) });
-const CHECKBOX_LINE = /^(\s*(?:[-*+]|\d+[.)])\s+\[)([^\]])(\]\s+)(.*?)(\r?)$/;
-const BLOCK_ID_TAIL = /\s+\^orbit-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s*$/;
+const BOX_MARKS = Object.freeze({ todo: " ", done: "x", canceled: "-" });
 const deterministicUuid = seed => digest(seed).slice(0, 30).replace(/^(.{8})(.{4})(.{3})(.{3})(.{12})$/, "$1-$2-4$3-8$4-$5");
 const hiddenSegment = p => String(p || "").split("/").some(s => s.startsWith("."));
-const isArchivePath = p => String(p || "").split("/").some(s => s.toLowerCase() === "archive");
 const normFolder = f => String(f || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
 const STOPPED = "Orbit in Obsidian Personal is not running. Enable it and try again.";
 const CHANGED_ELSEWHERE = "Task changed after display; review before saving.";
@@ -34,7 +36,7 @@ const compareIso = (a, b) => (Date.parse(a || "") || 0) - (Date.parse(b || "") |
 
 function normalizeValues(raw = {}, prev = null) {
   const base = prev || {};
-  const title = String(raw.title ?? base.title ?? "").replace(/[\r\n\0]+/g, " ").trim().slice(0, 300);
+  const title = shownTitle(raw.title ?? base.title);
   if (!title) throw new Error(t("Task title is required."));
   const status = raw.status !== undefined ? raw.status : (base.status || "todo");
   if (!STATUSES.includes(status)) throw new Error(t("Personal task has an unsupported orbit_status."));
@@ -169,8 +171,9 @@ class WorkspaceService {
     if (typeof path !== "string" || !path.endsWith(".md") || hiddenSegment(path)) return false;
     if (inStore(path)) return path === place("tasks") || isPersonalTaskPath(path, this.app);
     if (this.scope.excludedFolders.some(f => within(path, f))) return false;
-    if (this.scope.watchedFolders.length) return this.scope.watchedFolders.some(f => within(path, f));
-    return !isArchivePath(path);
+    const { watchedFolders } = this.scope;
+    if (watchedFolders.some(folder => within(path, folder) && archivedPath(folder, this.app))) return true;
+    return (!watchedFolders.length || watchedFolders.some(folder => within(path, folder))) && !archivedPath(path, this.app);
   }
   dbFile() {
     return `${place("tasksDb")}/${monthOf(new Date().toISOString())}/local--${this.plugin.deviceId?.() || "local"}.jsonl`;
@@ -306,23 +309,10 @@ class WorkspaceService {
       out.push(freezeRecord({ id, source: { kind: "document-task", path: file.path, line: 0, ref: file.path }, heads: [digest(raw)], values }));
       return out;
     }
-    const lines = raw.split(/\r?\n/);
-    let inFm = lines[0]?.trim() === "---", fence = "";
-    for (let i = inFm ? 1 : 0; i < lines.length; i++) {
-      const line = lines[i];
-      if (inFm) { if (line.trim() === "---" || line.trim() === "...") inFm = false; continue; }
-      const fmFence = /^\s*(`{3,}|~{3,})/.exec(line);
-      if (fmFence) { if (!fence) fence = fmFence[1][0]; else if (fmFence[1][0] === fence) fence = ""; continue; }
-      if (fence) continue;
-      const m = CHECKBOX_LINE.exec(line);
-      if (!m) continue;
-      const mark = m[2].toLowerCase(), rest = m[4].trim();
-      const bid = BLOCK_ID_TAIL.exec(rest), title = rest.replace(BLOCK_ID_TAIL, "").trim();
-      if (!title) continue;
-      const id = bid ? bid[1] : deterministicUuid(`cb:${file.path}:${i}:${title}`);
-      const status = mark === "x" ? "done" : mark === "-" ? "canceled" : "todo";
-      const values = normalizeValues({ title, status, note: file.path });
-      out.push(freezeRecord({ id, source: { kind: "checkbox", path: file.path, line: i, ref: `${file.path}:${i}` }, heads: [digest(`${file.path}:${i}:${line}`)], values }));
+    for (const box of checkboxesIn(raw)) {
+      const { line, mark } = box, ref = `${file.path}:${line}`, status = mark.toLowerCase() === "x" ? "done" : mark === "-" ? "canceled" : "todo";
+      out.push(freezeRecord({ id: box.id || deterministicUuid(`cb:${ref}:${box.seed}`), source: { kind: "checkbox", path: file.path, line, ref, ...(box.id ? { named: true } : {}), ...(box.anchor ? { blockId: box.anchor } : {}) },
+        heads: [digest(`${ref}:${box.text.replace(/\r$/, "")}`)], values: normalizeValues({ title: box.title, status, note: file.path }) }));
     }
     return out;
   }
@@ -430,6 +420,7 @@ class WorkspaceService {
     return this.enqueue(async () => {
       const id = forcedId && UUID.test(forcedId) ? forcedId : newId();
       if (this.records.has(id)) throw new Error(t("Task already exists; nothing was overwritten."));
+      if (oneLine(values.title).length > TITLE_LIMIT) throw new Error(t("Enter a title of 1–300 characters on one line."));
       const norm = normalizeValues(values);
       this.assertRelations(id, norm);
       const at = this.stampFor(id);
@@ -447,58 +438,33 @@ class WorkspaceService {
       if (!current) throw new Error(t("Personal task no longer exists."));
       if (expectedHeads && !sameHeads(current.heads, expectedHeads)) throw conflict();
       const patch = typeof change === "function" ? change(current.values) : change || {};
-      if (current.source.kind === "checkbox") {
-        const badField = Object.keys(patch || {}).find(k => !["status", "title", "updatedAt"].includes(k));
-        if (badField) throw new Error(t("Checkboxes in notes only support changing title or status."));
-        const file = this.app.vault.getAbstractFileByPath(current.source.path);
-        if (!(file instanceof TFile)) throw new Error(t("Source is unavailable."));
-        const mark = patch.status === "done" ? "x" : patch.status === "canceled" ? "-" : patch.status !== undefined ? " " : null;
-        const nextTitle = patch.title !== undefined ? String(patch.title || "").replace(/[\r\n\0]+/g, " ").trim() : null;
-        if (nextTitle === "") throw new Error(t("Task title is required."));
-        const parseCb = line => {
-          const m = CHECKBOX_LINE.exec(line || "");
-          if (!m) return null;
-          const rest = m[4].trim();
-          const bid = BLOCK_ID_TAIL.exec(rest);
-          return { bid: bid ? bid[1] : "", title: rest.replace(BLOCK_ID_TAIL, "").trim() };
-        };
-        let targetIdx = -1;
-        await this.app.vault.process(file, raw => {
-          const lines = raw.split("\n");
-          const atCur = parseCb(lines[current.source.line]);
-          if (atCur && (atCur.bid === current.id || (!atCur.bid && atCur.title === current.values.title))) {
-            targetIdx = current.source.line;
-          } else {
-            let inFm = (lines[0] || "").trim() === "---", fence = "";
-            const titleHits = [];
-            for (let i = inFm ? 1 : 0; i < lines.length; i++) {
-              const l = lines[i];
-              if (inFm) { if (l.trim() === "---" || l.trim() === "...") inFm = false; continue; }
-              const fmFence = /^\s*(`{3,}|~{3,})/.exec(l);
-              if (fmFence) { if (!fence) fence = fmFence[1][0]; else if (fmFence[1][0] === fence) fence = ""; continue; }
-              if (fence) continue;
-              const info = parseCb(l);
-              if (!info) continue;
-              if (info.bid && info.bid === current.id) { targetIdx = i; break; }
-              if (!info.bid && info.title === current.values.title) titleHits.push(i);
-            }
-            if (targetIdx < 0 && titleHits.length === 1) targetIdx = titleHits[0];
-          }
-          if (targetIdx < 0) throw conflict();
-          lines[targetIdx] = lines[targetIdx].replace(CHECKBOX_LINE, (_, p1, p2, p3, p4, p5) => {
-            const trimmed = p4.replace(/\s+$/, "");
-            const bid = BLOCK_ID_TAIL.exec(trimmed)?.[0] || "";
-            return `${p1}${mark ?? p2}${p3}${nextTitle !== null ? `${nextTitle}${bid}` : p4}${p5}`;
-          });
-          return lines.join("\n");
-        });
-        this.fileCache.delete(file.path);
-        await this.scanInternal();
-        return this.records.get(id) || (this.fileCache.get(file.path)?.records || []).find(r => r.source.line === targetIdx) || current;
-      }
+      if (patch.title !== undefined && oneLine(patch.title).length > TITLE_LIMIT) throw new Error(t("Enter a title of 1–300 characters on one line."));
+      if (current.source.kind === "checkbox") return this.writeCheckbox(current, patch);
       this.assertRelations(id, normalizeValues(patch, current.values), current.values);
       return this.writeTask(current, patch, this.stampFor(id));
     });
+  }
+  async writeCheckbox(current, patch) {
+    if (Object.keys(patch).some(key => !["status", "title", "updatedAt"].includes(key))) throw new Error(t("Checkboxes in notes only support changing title or status."));
+    const { path } = current.source, file = this.app.vault.getAbstractFileByPath(path), entry = this.fileCache.get(path);
+    if (!(file instanceof TFile)) throw new Error(t("Source is unavailable."));
+    const title = patch.title === undefined || oneLine(patch.title) === current.values.title ? null : oneLine(patch.title);
+    if (title === "") throw new Error(t("Task title is required."));
+    const mark = patch.status === undefined ? null : BOX_MARKS[patch.status];
+    if (mark === undefined) throw new Error(t("A checkbox in a note is open, done or canceled. Use a task for any other status."));
+    const alike = (entry?.records || []).filter(record => record.values.title === current.values.title && !record.source.named);
+    const place = Math.max(0, alike.findIndex(record => record.id === current.id)), tasks = this.app.plugins?.plugins?.["obsidian-tasks-plugin"]?.apiV1;
+    let line = -1;
+    await rewriteNote(this.app, file, withoutMark(raw => {
+      const box = findCheckbox(raw, { id: current.id, title: current.values.title }, place, Math.max(1, alike.length));
+      if (!box) throw conflict();
+      const edited = editCheckbox(raw, box, { mark, title }, { tasks, path });
+      line = edited.line;
+      return edited.raw;
+    }));
+    if (entry) entry.stamp = "";
+    await this.scanInternal();
+    return this.records.get(current.id) || this.fileCache.get(path)?.records.find(record => record.source.line === line) || current;
   }
   toggleTask(id, expectedHeads) {
     return this.updateTask(id, ({ status }) => ({ status: status === "done" ? "todo" : "done" }), expectedHeads ? { expectedHeads } : {});

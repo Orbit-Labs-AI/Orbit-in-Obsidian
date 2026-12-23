@@ -40,4 +40,5 @@ module.exports = Object.freeze({
   "Turns links on their own line into rich preview cards.": "将独占一行的链接自动展示为富预览卡片。",
   "Some task files cannot be read right now, so tasks may be missing or out of date. Orbit tries again by itself.": "有任务文件暂时读不出来，任务可能不全或不是最新的。Orbit 会自动重试。",
   "The task was not saved, because its file could not be written. Try again.": "任务没有保存：写不进任务文件。请再试一次。",
+  "A checkbox in a note is open, done or canceled. Use a task for any other status.": "笔记里的复选框只有未完成、已完成和已取消三种状态。要用别的状态，请新建任务。",
 });
