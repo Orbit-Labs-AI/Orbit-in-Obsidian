@@ -7,7 +7,7 @@ const { normalized, anchorHash, weightedLength, EVIDENCE_MIN, commonPrefix, ANCH
 const { extendedEnds } = require("./comment-origin");
 
 const CACHE_MAX = 256, LAST_MAX = 600, TRAIL_MAX = 20, CHUNK = 128, SLICE_MS = 12, NOTIFY_MS = 1000, SAVE_MS = 2000;
-const STORE_KEY = "orbit-comments-anchor-follow", STORE_VERSION = 4, ENTRY_MAX = 32768, ENTRIES_MAX = 512, STORE_MAX_BYTES = 512 * 1024, HITS_MAX = 2000, TEXT_CAP = 2048;
+const STORE_KEY = "orbit-comments-anchor-follow", STORE_VERSION = 5, ENTRY_MAX = 32768, ENTRIES_MAX = 512, STORE_MAX_BYTES = 512 * 1024, HITS_MAX = 2000, TEXT_CAP = 2048;
 const PROOF = Object.freeze({ around: 3, above: 2, below: 1 }), NEEDED = Object.freeze({ far: PROOF.around, earlier: PROOF.above, later: PROOF.below });
 const PENDING = Object.freeze({ state: "pending" });
 
@@ -102,6 +102,7 @@ function standsIn(anchor, range = null) {
 
 const startIn = (basis, text) => (basis.to <= text.length && text.startsWith(basis.quote, basis.from) ? { from: basis.from, to: basis.to } : null);
 
+const blobOf = version => version.blob ?? null;
 const revisionOf = source => { try { return String(source.revision?.() || ""); } catch { return ""; } };
 const yieldSlice = () => new Promise(resolve => {
   if (typeof setImmediate === "function") setImmediate(resolve);
@@ -185,7 +186,7 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
     if (point && (point.key !== key || point.unreadable)) point = null;
     const slice = { start: Date.now() };
     let tracker = null;
-    const kept = version => { point = { ...point, version, state: lean(tracker.result().checkpoint) }; keep(id, point); };
+    const kept = (version, blob) => { point = { ...point, version, blob, state: lean(tracker.result().checkpoint) }; keep(id, point); };
     for (;;) {
       if (disposed) return false;
       const started = Date.now();
@@ -193,7 +194,8 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
       if (disposed) return false;
       if (!history) return unreadable(id, key, revisionOf(source));
       if (point && !history.start) point = tracker = null;
-      let version = point?.version;
+      if (point && point.blob !== blobOf(history.start)) { point = tracker = null; continue; }
+      let version = point?.version, blob = point?.blob;
       if (point && !tracker) {
         const { start } = history, certain = await certainOf(source, path, probe, point);
         if (disposed) return false;
@@ -211,19 +213,19 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
         }
         if (!start) return unreadable(id, key, revisionOf(source));
         tracker = createTracker({ base: { id: history.base.id, text: baseText, from: start.from, to: start.to }, kind: basis.kind, mode: basis.mode });
-        version = history.base.id;
+        version = history.base.id; blob = blobOf(history.base);
         point = { key, base: version, baseAt: history.base.at ?? null };
       }
       let longest = 0;
       for (const next of history.versions) {
         const begun = Date.now(), previous = slice.start;
         if (!await advance(tracker, { id: next.id, text: next.text === null ? null : normalized(next.text) }, slice)) return false;
-        longest = Math.max(longest, Date.now() - begun); version = next.id;
+        longest = Math.max(longest, Date.now() - begun); version = next.id; blob = blobOf(next);
         const due = Date.now() - slice.start >= SLICE_MS;
-        if (due || previous !== slice.start) { kept(version); saveSoon(); }
+        if (due || previous !== slice.start) { kept(version, blob); saveSoon(); }
         if (due) { await yieldSlice(); slice.start = Date.now(); if (disposed) return false; }
       }
-      kept(version);
+      kept(version, blob);
       try { perf?.("comments.follow-chunk", Date.now() - started, { versions: history.versions.length, total: history.total ?? null, step: longest }); } catch {}
       if (!history.more || !history.versions.length) break;
       if (Date.now() - slice.start >= SLICE_MS) { await yieldSlice(); slice.start = Date.now(); }
@@ -285,7 +287,7 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
       if (known) return known;
       const history = await fetchVersions(source, path, { blob: basis.blob, hash: basis.hash, at: basis.at }, { base: point.base, after: point.version, limit: 0 });
       if (!history || !history.start || (history.start.text !== null && typeof history.start.text !== "string")) return retry();
-      if (history.more) { enqueue(root.id, job); return PENDING; }
+      if (history.more || point.blob !== blobOf(history.start)) { enqueue(root.id, job); return PENDING; }
       const certain = await certainOf(source, path, { blob: basis.blob, hash: basis.hash, at: basis.at }, point);
       if (point.state.ended && !certain) return retry();
       tries.delete(root.id);
