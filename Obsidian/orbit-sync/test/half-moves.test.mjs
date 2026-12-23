@@ -235,6 +235,34 @@ test("a page whose open pane is not saved yet keeps back the pages that took ove
   assert.deepEqual([pages(), alice.text(PLAN), alice.text(NEW)], [[PLAN, NEW], TWO[DRAFT], TEXT]);
 });
 
+for (const seen of [true, false]) test(`renames in which each page takes the name of the one before go out at once beside pages that wait (${seen ? "in Obsidian" : "in the file manager"})`, async t => {
+  const IDEA = "notes/idea.md", WAITS = "notes/What next?.md", { team, bob, pages, listed, move } = await teamOf(t, { files: { ...TWO, [IDEA]: TEXT.replaceAll("plan", "idea") } });
+  move(PLAN, WAITS, { seen });
+  await bob.sync("change");
+  bob.write("notes/Is it new?.md", "A new page that waits too.\n");
+  move(DRAFT, "notes/first.md", { seen });
+  move(IDEA, DRAFT, { seen });
+  await bob.sync("change");
+  assert.deepEqual([pages(), team.lab.remoteText("notes/first.md"), team.lab.remoteText(DRAFT), team.lab.remoteText(PLAN)], [[DRAFT, "notes/first.md", PLAN], TWO[DRAFT], TEXT.replaceAll("plan", "idea"), TEXT]);
+  assert.deepEqual(listed().map(([p]) => p), ["notes/Is it new?.md", WAITS, PLAN]);
+});
+
+for (const seen of [true, false]) test(`what the team writes in a page whose name was taken stays, and so does every text of the pages that wait (${seen ? "in Obsidian" : "in the file manager"})`, async t => {
+  const { team, alice, bob, move } = await teamOf(t, { files: TWO }), WAITS = "notes/What next?.md";
+  move(PLAN, WAITS, { seen });
+  move(DRAFT, PLAN, { seen });
+  await bob.sync("change");
+  alice.edit(PLAN, MORE);
+  await alice.sync("change");
+  await team.run(["bob", "alice"]);
+  move(WAITS, "notes/next.md", { seen });
+  await team.run(["bob", "alice", "bob"]);
+  await team.converged();
+  const texts = team.lab.remotePaths().map(p => team.lab.remoteText(p));
+  assert.equal(alice.text(PLAN), MORE(TEXT));
+  for (const text of [TEXT, TWO[DRAFT]]) assert.ok(texts.includes(text));
+});
+
 test("other pages go out as usual beside a page that waits, also one that is rewritten or deleted", async t => {
   const { team, bob, pages, move } = await teamOf(t, { files: TWO });
   move(PLAN, "notes/What next?.md", { seen: false });
