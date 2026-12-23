@@ -30,6 +30,7 @@ const relevanceMod = () => require("./relevance");
 const taskGraphMod = () => require("./task-graph");
 const taskTreeMod = () => require("../orbit-core/tasks/task-tree");
 const unsettledMod = () => require("./unsettled-tasks");
+const pageLinksMod = () => require("../orbit-core/collab/page-links");
 const whenTaskLinked = task => pageLinksMod().whenTaskLinked(task);
 const stable = v => require("./history-record").stable(v);
 
