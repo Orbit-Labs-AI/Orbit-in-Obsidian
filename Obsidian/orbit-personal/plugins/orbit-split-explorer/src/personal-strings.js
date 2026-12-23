@@ -21,6 +21,8 @@ for (const [k, e, z] of [
   ['projectMenu', 'Open project workspace', '打开项目工作区'],
   ['archiveSafely', 'Archive safely…', '安全归档…'],
   ['archiveSafelyFailed', m => (m ? `Archive failed: ${m}` : 'Archive failed.'), m => (m ? `归档失败：${m}` : '归档失败。')],
+  ['archivedSafely', n => `Archived ${n} ${n === 1 ? 'file' : 'files'}.`, n => `已归档 ${n} 个文件。`],
+  ['archiveLeft', ps => `Not archived: ${ps}`, ps => `未能归档：${ps}`],
   ['languageService', n => `Orbit Personal: ${n}`, n => `跟随 Orbit：${n}`],
   ['explain', { store: s => `${s}: Orbit data.`, storeFolder: (s, f) => `${s}: ${f}.` }, { store: s => `${s}：Orbit 数据。`, storeFolder: (s, f) => `${s}：${f}。` }],
   ['historyIntro', `In ${E}, kept 24m.`, `记于 ${E}，保留 24 月。`],

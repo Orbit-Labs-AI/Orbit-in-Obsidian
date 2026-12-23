@@ -33,3 +33,77 @@ test("a double click on Approve approves the page under the pointer and no other
   await d.settle();
   assert.equal(d.text(second), WAITING);
 });
+
+const archiveItem = (d, ...paths) => {
+  const items = [];
+  const item = { setSection: () => item, setTitle: title => { item.title = title; return item; }, setIcon: () => item, onClick: run => { item.run = run; return item; }, setChecked: () => item };
+  const menu = { addItem(fill) { const made = Object.create(item); for (const key of ["setSection", "setIcon", "setChecked"]) made[key] = () => made;
+    made.setTitle = title => { made.title = title; return made; }; made.onClick = run => { made.run = run; return made; }; items.push(made); fill(made); return menu; }, addSeparator: () => menu, items };
+  d.splitView.suite.addLifecycleMenu(menu, paths.map(path => d.item(path)));
+  return items[0];
+};
+
+test("Archive safely says how many notes went into the archive, and names what stayed", async t => {
+  const d = await open(t, { files: { "Work/a.md": "a", "Work/b.md": "b", "Work/c.md": "c" }, language: "zh-CN" });
+  await d.on(archiveItem(d, "Work/a.md").run());
+  d.faults.fail("rename", { path: "Work/b.md", code: "EBUSY" });
+  await d.on(archiveItem(d, "Work/b.md", "Work/c.md").run());
+  assert.deepEqual(d.notices(), ["已归档 1 个文件。", "已归档 1 个文件。\n未能归档：Work/b.md"]);
+});
+
+const ENTRY = (n, type = "snapshot") => JSON.stringify({ v: 1, id: `e${n}`, time: `2026-11-0${n}T00:00:00.000Z`, device: "aaaaaaaa", type, state: { vault: null, device: [], properties: {} } });
+const OLD_PLACE = ".split-explorer-history/2026-11-aaaaaaaa.jsonl", NEW_PLACE = "Orbit/data/explorer/2026-11/aaaaaaaa.jsonl";
+const STORE = JSON.stringify({ schema: 2, store: "orbit-personal", layout: 1 });
+
+const heldOnce = (owner, name, { after = false } = {}) => {
+  const run = owner[name], hold = {};
+  hold.reached = new Promise(resolve => { hold.reach = resolve; });
+  const released = new Promise(resolve => { hold.release = resolve; });
+  owner[name] = async function (...args) {
+    owner[name] = run;
+    const found = after ? await run.apply(this, args) : null;
+    hold.reach();
+    await released;
+    return after ? found : run.apply(this, args);
+  };
+  return hold;
+};
+const bringStore = d => {
+  d.disk.outside.write("Orbit/store.json", STORE);
+  d.app.workspace.trigger("orbit-store:changed");
+};
+
+test("the change history moves into the store when the store arrives while Split View still tidies its history", async t => {
+  const d = await createDevice(t, { plugins: [SPLIT_VIEW], files: { "Orbit/store.json": "{}", [OLD_PLACE]: ENTRY(1) + "\n" } });
+  const { splitView } = d, tidying = heldOnce(splitView.history, "pruneHistory"), following = heldOnce(splitView, "hasHistory");
+  d.app.saveLocalStorage("split-explorer-history-pruned", "2020-01");
+  splitView.tidying = splitView.tidyHistory();
+  await d.on(tidying.reached);
+  bringStore(d);
+  await d.on(following.reached);
+  tidying.release();
+  await d.settle();
+  following.release();
+  await d.settle();
+  assert.equal(d.text(OLD_PLACE), null);
+  assert.equal(JSON.parse(d.text(NEW_PLACE)).id, "e1");
+});
+
+test("the history shows what is in the store as soon as the store is there, although an earlier reading is still under way", async t => {
+  const d = await createDevice(t, { plugins: [SPLIT_VIEW], files: { "Orbit/store.json": "{}", [NEW_PLACE]: ENTRY(1) + "\n" } });
+  const { splitView } = d, reading = heldOnce(splitView.history, "historyFiles", { after: true });
+  splitView.forgetHistory();
+  const first = splitView.loadHistory();
+  await d.on(reading.reached);
+  bringStore(d);
+  await d.settle();
+  reading.release();
+  await d.on(first);
+  assert.deepEqual((await d.on(splitView.loadHistory())).map(entry => entry.id), ["e1"]);
+});
+
+test("a damaged line moves into the store with the rest of the history", async t => {
+  const d = await open(t, { files: { [OLD_PLACE]: `${ENTRY(1)}\n{"v":1,"id":"cut\n${ENTRY(2)}\n` } });
+  assert.equal(d.text(OLD_PLACE), null);
+  assert.deepEqual(d.text(NEW_PLACE).trim().split("\n").map(line => line.slice(0, 16)), [ENTRY(1).slice(0, 16), '{"v":1,"id":"cut', ENTRY(2).slice(0, 16)]);
+});

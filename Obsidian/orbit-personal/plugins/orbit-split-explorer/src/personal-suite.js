@@ -6,7 +6,8 @@ const { archivedPath: archived } = require('../../../../orbit-core/storage/vault
 const C = require('../../../../orbit-core/split-explorer/constants');
 const { treeOrder } = require('../../../../orbit-core/split-explorer/classifier');
 const { errorInfo, inside } = require('../../../../orbit-core/split-explorer/disk-move');
-const { historyFileInfo: hfi, parseHistory: ph, storedEntry: se } = require('../../../../orbit-core/split-explorer/history');
+const { formatList, historyFileInfo: hfi, parseHistory: ph, storedEntry: se } = require('../../../../orbit-core/split-explorer/history');
+const { splitText } = require('../../../../orbit-core/split-explorer/rules');
 const { place, inStore, isMarker } = require('../../../core/store-layout');
 const { ORDER: PO } = require('../../../core/property-order');
 const { PERSONAL_SWITCHER_EXAMPLES: EX, getT, isChinese } = require('./personal-strings');
@@ -40,31 +41,34 @@ function PersonalSuite(p) {
     try { const m = ad && (await ad.exists(M)) && JSON.parse(await ad.read(M)); return isMarker(m) || m?.store === ID ? R : null; }
     catch { return null; }
   };
-  const moveHistory = async () => {
+  const moveHistory = async ({ isTidying = false } = {}) => {
     const ad = app()?.vault?.adapter, d = C.HISTORY_DIR;
     if (!p.historyStore || mv || p.unloading || !ad) return false;
     mv = true;
     try {
-      await p.tidying; if (!p.historyStore || !(await ad.exists(d))) return false;
+      if (!isTidying) await p.tidying;
+      if (!p.historyStore || !(await ad.exists(d))) return false;
       await p.historyWrite; let n = 0;
-      const rd = async x => ((await ad.exists(x)) ? ph(await ad.read(x)) : []);
+      const rd = async x => ((await ad.exists(x)) ? splitText(await ad.read(x)).filter(l => l.trim()).map(line => ({ line, entry: ph(line)[0] })) : []);
       for (const f of (await ad.list(d)).files ?? []) {
         const i = hfi(f); if (!i || !f.endsWith('.jsonl')) continue;
         const to = `${p.historyStore}/${HP}/${i.month}/${i.device}.jsonl`;
-        const seen = new Set((await rd(to)).map(e => e.id)), ls = (await rd(f)).filter(e => e.type !== 'moved' && !seen.has(e.id)).map(e => JSON.stringify(se(e)));
+        const seen = new Set((await rd(to)).map(({ line, entry }) => entry?.id ?? line));
+        const ls = (await rd(f)).filter(({ line, entry }) => entry?.type !== 'moved' && !seen.has(entry?.id ?? line)).map(({ line, entry }) => (entry ? JSON.stringify(se(entry)) : line));
         if (ls.length) await p.appendHistory(to, ls);
         await ad.remove(f); n++;
       }
       const r = await ad.list(d); if (!r.files?.length && !r.folders?.length) await ad.rmdir?.(d, true);
-      if (n) { p.historyCache = null; p.historyExists = await p.hasHistory(); p.historyChanged?.(); }
+      if (n) { p.forgetHistory(); p.historyExists = await p.hasHistory(); }
       return n > 0;
-    } catch { return false; } finally { mv = false; }
+    } catch (e) { suite.report('warn', 'history.move', undefined, { error: errorInfo(e) }); return false; } finally { mv = false; }
   };
   const updateStore = async () => {
     if (p.unloading) return;
     const st = await findStore(); if (p.unloading) return;
     if (st !== p.historyStore) {
-      Object.assign(p, { historyStore: st, historyFolder: null, historyCache: null });
+      Object.assign(p, { historyStore: st, historyFolder: null });
+      p.forgetHistory();
       p.historyExists = await p.hasHistory();
       await p.loadHistory();
       p.notifyHistoryViews?.();
@@ -73,19 +77,23 @@ function PersonalSuite(p) {
   };
   const ref = obs.debounce(() => { void updateStore(); }, 300, true);
   const onStart = () => { rev.reviewsChanged(); void moveHistory(); };
+  const tell = text => { if (typeof obs.Notice === 'function') new obs.Notice(text); };
   const lcMenu = (m, xs, own = z => z) => {
     const lc = cap(app(), 'lifecycle') ?? rec()?.lifecycle, ar = p.archivePath?.() || '';
     const paths = typeof lc?.apply === 'function' ? xs.filter(x => x?.path && !inStore(x.path) && !archived(x.path, app()) && !(ar && inside(x.path, ar))).map(x => x.path) : [];
-    if (paths.length) add(m, own, getT().archiveSafely, 'archive-restore', () => Promise.resolve(lc.apply({ action: 'archive', paths })).catch(e => {
+    if (paths.length) add(m, own, getT().archiveSafely, 'archive-restore', () => Promise.resolve(lc.apply({ action: 'archive', paths })).then(r => {
+      const t = getT(), left = (r?.failed ?? []).map(x => x.path);
+      if (r?.applied) tell([t.archivedSafely(r.moves.length), ...(left.length ? [t.archiveLeft(formatList(left, 5))] : [])].join('\n'));
+    }).catch(e => {
       p.report('warn', 'lifecycle.archive', undefined, { paths, error: errorInfo(e) });
-      if (typeof obs.Notice === 'function') new obs.Notice(getT().archiveSafelyFailed(typeof e?.message === 'string' ? e.message.trim().slice(0, 200) : ''));
+      tell(getT().archiveSafelyFailed(typeof e?.message === 'string' ? e.message.trim().slice(0, 200) : ''));
     }));
   };
 
-  return {
+  const suite = {
     ...rev, plugin: p, get app() { return p.app; },
     onLoad: () => p.diagnostics?.attach?.(C.PLUGIN_ID),
-    onStart, onPluginEnabled: onStart, markMoved: moveHistory, moveHistory, findStore, updateStore, suiteLanguage: lang, addLifecycleMenu: lcMenu,
+    onStart, onPluginEnabled: onStart, markMoved: () => moveHistory({ isTidying: true }), moveHistory, findStore, updateStore, suiteLanguage: lang, addLifecycleMenu: lcMenu,
     onUnload: () => { ref?.cancel?.(); rev.unloadReviews(); p.diagnostics?.detach?.(C.PLUGIN_ID); },
     showGitSettings: () => false, historyKeepMonths: () => 24, historyPlace: () => HP, isStoreRoot: x => x === R, menuSources: () => MS,
     switcherExamples: () => EX[isChinese() ? 'zh' : 'en'],
@@ -137,6 +145,7 @@ function PersonalSuite(p) {
         (sinkOf(app()) ?? p.diagnostics)?.push?.({ plugin: C.PLUGIN_ID, build: p.manifest?.version ?? '', level: level || 'info', event: `${event
           || ''}`, ...(Number.isFinite(ms) ? { ms } : {}), ...(data !== undefined ? { data } : {}) }); } catch {} },
   };
+  return suite;
 }
 
 module.exports = { STORE_ROOT: R, STORE_MARKER: M, HISTORY_PLACE: HP, PersonalSuite };
