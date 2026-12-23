@@ -2,15 +2,6 @@
 
 const { getShared } = require("./shared");
 
-const ROUTES = Object.freeze({
-  BOARD_OPEN_TASK: "board.openTask",
-  BOARD_OPEN_DECISION: "board.openDecision",
-  BOARD_OPEN_CHOICE: "board.openChoice",
-  BOARD_OPEN_SECTION: "board.openSection",
-  CHANGES_OPEN: "changes.open",
-  PROJECTS_OPEN_ITEM: "projects.openItem",
-});
-
 function createRouter() {
   const handlers = new Map(), byOwner = new Map();
   const unregister = (route, entry) => {
@@ -19,7 +10,6 @@ function createRouter() {
     if (owned) { owned.delete(entry); if (!owned.size) byOwner.delete(entry.owner); }
   };
   return Object.freeze({
-    routes: ROUTES,
     register(route, handler, owner = null) {
       const key = String(route || "").trim();
       if (!key) throw new TypeError("OrbitRouter.register requires a non-empty route.");
@@ -48,4 +38,4 @@ function getRouter(app) {
   return (shared.router ||= createRouter());
 }
 
-module.exports = { ROUTES, createRouter, getRouter };
+module.exports = { getRouter };

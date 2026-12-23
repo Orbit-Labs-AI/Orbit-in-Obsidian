@@ -218,7 +218,7 @@ class OrbitIdentityPlugin extends Plugin {
       journalQueue: Promise.resolve(), listeners: new Set(), dialogs: new Set(), issues: {}, timers: new Map(),
       pendingStorePaths: null, membersSettled: false, adminList: null, syncFileAdmins: null, device: null,
       settingsTrusted: false, storeMoving: false, storeClaimed: false, storeState: { phase: "", done: 0, total: 0, result: null, error: "" },
-      commentsService: null, closeDocuments: null, _sharedRegistered: false,
+      commentsService: null, closeDocuments: null,
       teamState: { settings: { ...TEAM_DEFAULTS }, stat: null, problem: "" }, devices: new Map(),
     });
     permMod().configurePermissions({ isAdmin: l => this.isAdmin(l) });
@@ -418,14 +418,6 @@ class OrbitIdentityPlugin extends Plugin {
     this.registerEvent(workspace.on("orbit-documents:changed", () => { this.renderDocumentBadge(); this.access?.changed(); }));
     this.register(this.bus.subscribe(["git.head"], d => this.headMoved(d)));
     void Promise.resolve(this.workspaceService.whenPublished()).then(() => this.signalMilestone("identity:workspace"));
-    try {
-      routerMod().getRouter(this.app).register(
-        "changes.open",
-        (payload = {}, options = {}) => changesMod().openChanges(this.app, payload?.path || "", { ...payload, ...options }),
-        this
-      );
-      this._sharedRegistered = true;
-    } catch {}
     this.startDocumentUi();
     this.startReferences();
     this.textWidth?.start();
@@ -1645,7 +1637,7 @@ class OrbitIdentityPlugin extends Plugin {
       ...DISPOSABLE_FIELDS.map(field => [field, () => this[field]?.dispose?.()]),
       ["journal", () => void this.journal?.dispose?.()?.catch?.(() => {})],
       ["intercept", () => this.lifecycleIntercept?.()],
-      ["shared", () => { if (this._sharedRegistered) sharedMod().releaseSharedOwner(this.app, this); }],
+      ["shared", () => sharedMod().releaseSharedOwner(this.app, this)],
       ["head", () => this.stopHead?.()],
       ["notice", () => this.syncNotice?.hide()],
     ];
@@ -1654,7 +1646,7 @@ class OrbitIdentityPlugin extends Plugin {
     for (const [k, fn] of steps) this.unloadStep(k, fn);
     Object.assign(this, {
       commentsService: null, commentsRegistration: null, lifecycleIntercept: null, references: null,
-      liveLinks: null, closeDocuments: null, _sharedRegistered: false,
+      liveLinks: null, closeDocuments: null,
       stopHead: null, syncNotice: null, actor: null, api: undefined, identityRequested: false,
     });
     for (const timer of this.timers?.values?.() || []) window.clearTimeout(timer);
