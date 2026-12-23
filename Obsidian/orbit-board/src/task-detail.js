@@ -19,7 +19,7 @@ const {
 } = require("./ui");
 const { statusPatch, shownOf, asStored, storedLinks } = require("./task-change");
 const { taskRefusal } = require("./task-rights");
-const { writeTask } = require("./task-write");
+const { writeTask, eachTask } = require("./task-write");
 const {
   BoardModal, kitButton, sortableList, savingControl, relatedLinkState, addRelation, removeRelation,
   relatedTasks,
@@ -524,9 +524,11 @@ class TaskDetailPane {
         onApply: ids => {
           this.pendingFocus = "subtasks-adopt";
           void this.attempt("Add existing tasks", async () => {
-            const failed = [], byId = taskRelations(this.plugin.snapshot()).byId;
-            for (const id of ids) { try { await addRelation(this.plugin, "parent", rec.id, id); } catch (err) { failed.push(`${plainTitleOf(byId.get(id) || { values: {} })}: ${errorText(err)}`); } }
-            if (failed.length) throw new Error(t("These tasks could not become subtasks: {items}", { items: failed.join(t(", ")) }));
+            const failed = [], left = await eachTask(this.plugin, ids, (id, actor) => addRelation(this.plugin, "parent", rec.id, id, actor), {
+              failed: (err, title) => { failed.push(`${title}: ${errorText(err)}`); },
+            });
+            const told = [failed.length ? t("These tasks could not become subtasks: {items}", { items: failed.join(t(", ")) }) : "", left].filter(Boolean);
+            if (told.length) throw new Error(told.join(" "));
           }, adopt);
         },
       }), { icon: "list-tree", focus: "subtasks-adopt" });
@@ -572,7 +574,10 @@ class TaskDetailPane {
         kind: "related", ends: tk => [rec.id, tk.id], exclude: [rec.id, ...ids], multiple: true, title: "Related tasks",
         onApply: chosen => {
           this.pendingFocus = "related-add";
-          void this.attempt("Add related tasks", async () => { for (const id of chosen) await addRelation(this.plugin, "related", rec.id, id); }, add);
+          void this.attempt("Add related tasks", async () => {
+            const left = await eachTask(this.plugin, chosen, (id, actor) => addRelation(this.plugin, "related", rec.id, id, actor));
+            if (left) throw new Error(left);
+          }, add);
         },
       }), { focus: "related-add" });
     }
