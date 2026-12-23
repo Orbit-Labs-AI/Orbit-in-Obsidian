@@ -59,8 +59,9 @@ class PaneTalk {
       const joined = joinNote(view.file.path, speaker.told, at, after);
       return joined.conflicts.length ? null : joined.text;
     };
-    const [told, heard, next] = isOld ? [null] : [known.told, known.heard, textOf(view)].map(withNews);
-    if ([told, heard, next].includes(null) || !show(next)) { this.short.set(view, true); return; }
+    const [told, next] = isOld ? [null] : [known.told, textOf(view)].map(withNews);
+    if ([told, next].includes(null) || !show(next)) { this.short.set(view, true); return; }
+    const heard = withNews(known.heard) ?? joinNote(view.file.path, speaker.told, after, known.heard).text;
     view.data = told;
     this.note(view, { told, heard, from: [...new Set([...known.from, speaker.view])] });
   }
