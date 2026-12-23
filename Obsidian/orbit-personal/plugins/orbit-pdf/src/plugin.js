@@ -61,7 +61,7 @@ module.exports = class OrbitPdfPlugin extends Plugin {
     }
     const ws = this.app.workspace, add = (m, title, run) => m.addItem(i => i.setSection("action").setTitle(title).setIcon("lucide-file-down").onClick(run));
     this.registerEvent(ws.on("css-change", () => { this.cssCache.clear(); this.cssVersion++; }));
-    this.registerEvent(ws.on("orbit-language:changed", () => this.relabel()));
+    for (const e of ["orbit-language:changed", "orbit-personal:loaded"]) this.registerEvent(ws.on(e, () => this.relabel()));
     this.registerEvent(ws.on("file-menu", (m, f, src, leaf) => {
       if (f instanceof TFolder) return add(m, t("Export the folder to PDF…"), () => this.openDialog(this.notesIn(f), f.isRoot() ? this.app.vault.getName() : f.name));
       if (!(f instanceof TFile) || f.extension !== "md") return;
@@ -92,7 +92,7 @@ module.exports = class OrbitPdfPlugin extends Plugin {
     const pr = MarkdownView.prototype, orig = pr.printToPdf, p = this;
     if (!(this.builtinPatched = typeof orig === "function")) return;
     const rep = function () {
-      return p.settings.replaceBuiltin && this.file ? (p.openDialog([this.file]), undefined) : orig.apply(this, arguments);
+      return !p.unloaded && p.settings.replaceBuiltin && this.file ? (p.openDialog([this.file]), undefined) : orig.apply(this, arguments);
       };
     pr.printToPdf = rep;
     this.register(() => { if (pr.printToPdf === rep) pr.printToPdf = orig; });
