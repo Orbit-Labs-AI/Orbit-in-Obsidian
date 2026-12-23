@@ -1,7 +1,7 @@
 "use strict";
 
 const { TFile } = require("obsidian");
-const { safePath } = require("../../orbit-core/storage/vault-paths");
+const { safePath, ARCHIVE_FOLDER_SEGMENT, EXCLUDED_FOLDER_SEGMENT } = require("../../orbit-core/storage/vault-paths");
 const { documentLifecycle, deletedDocument, standingPage } = require("../../orbit-core/collab/notification-links");
 const { place } = require("../../orbit-core/collab/store-layout");
 const { isUuid } = require("../../orbit-core/runtime/ids");
@@ -10,6 +10,8 @@ const { provider } = require("./providers");
 const STORAGE_KEY = "orbit-decisions-homes";
 const HOMES_GIT_BATCH = 40;
 const BLOCK_SECTIONS = new Set(["code", "list", "callout", "blockquote"]);
+const isPrivate = p => p.split("/").some(part => EXCLUDED_FOLDER_SEGMENT.test(part) && !ARCHIVE_FOLDER_SEGMENT.test(part));
+const mayCount = p => safePath(p, "md", { excluded: isPrivate });
 const isObj = v => !!v && typeof v === "object" && !Array.isArray(v);
 const msg = e => e?.message || "Error";
 const stampOf = f => (Number.isFinite(f?.stat?.mtime) && Number.isFinite(f?.stat?.size) ? `${f.stat.mtime}:${f.stat.size}` : "");
@@ -31,15 +33,15 @@ class DecisionHomes {
     try { saved = this.app.loadLocalStorage?.(STORAGE_KEY) ?? null; } catch {}
     if (!isObj(saved) || saved.schema !== 1) return;
     for (const [p, ids] of Object.entries(isObj(saved.paths) ? saved.paths : {})) {
-      if (!safePath(p) || !Array.isArray(ids)) continue;
+      if (!mayCount(p) || !Array.isArray(ids)) continue;
       const kept = ids.filter(id => isUuid(id)).map(id => id.toLowerCase());
       if (kept.length) this.byPath.set(p, new Set(kept));
     }
     for (const p of Array.isArray(saved.checked) ? saved.checked : []) {
-      if (typeof p === "string" && safePath(p)) this.checked.set(p, { deletion: saved.deletions?.[p] || "" });
+      if (mayCount(p)) this.checked.set(p, { deletion: saved.deletions?.[p] || "" });
     }
     if (!saved.visibleOnly) return;
-    for (const [p, s] of Object.entries(isObj(saved.stamps) ? saved.stamps : {})) if (safePath(p) && typeof s === "string" && s) this.stamps.set(p, s);
+    for (const [p, s] of Object.entries(isObj(saved.stamps) ? saved.stamps : {})) if (mayCount(p) && typeof s === "string" && s) this.stamps.set(p, s);
   }
 
   save() { if (!this.disposed && this.saveTimer === null) this.saveTimer = setTimeout(() => { this.saveTimer = null; this.flush(); }, 1000); }
@@ -80,7 +82,7 @@ class DecisionHomes {
     if (ids.length && !this.disposed) this.onChange(ids);
   }
 
-  indexable(f) { return f instanceof TFile && f.extension === "md" && safePath(f.path); }
+  indexable(f) { return f instanceof TFile && f.extension === "md" && mayCount(f.path); }
 
   async readNote(file, stamp) {
     try {
@@ -150,8 +152,8 @@ class DecisionHomes {
   }
 
   rename(file, prev) {
-    if (!file?.path || !safePath(file.path)) { this.remove(prev); return; }
-    if (safePath(prev)) {
+    if (!mayCount(file?.path)) { this.remove(prev); return; }
+    if (mayCount(prev)) {
       const ids = this.byPath.get(prev) || [], stamp = this.stamps.get(prev) || "";
       this.set(prev, [], "");
       this.set(file.path, ids, stamp);
@@ -211,7 +213,7 @@ class DecisionHomes {
     if (typeof lc?.deletedPaths !== "function") return false;
     let learned = this.leaveOldPlaces(lc), deleted = [];
     try { deleted = lc.deletedPaths() || []; } catch {}
-    const pages = deleted.filter(p => typeof p === "string" && /\.md$/i.test(p) && safePath(p));
+    const pages = deleted.filter(mayCount);
     const unread = known => pages.filter(p => this.byPath.has(p) === known).map(p => [p, this.endOf(p, lc)])
       .filter(([p, end]) => end && this.checked.get(p)?.deletion !== end.deletion);
     learned = await this.readDeleted(unread(true), lc) || learned;
