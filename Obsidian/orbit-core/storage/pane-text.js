@@ -3,7 +3,8 @@
 const { plain } = require("./note-text");
 
 const isComposing = view => { try { return view?.editor?.cm?.composing === true; } catch { return false; } };
-const inSource = view => typeof view.getMode !== "function" || view.getMode() === "source";
+const holdsNothing = view => !view.saving && !view.dirty && plain(view.getViewData()) === plain(view.lastSavedData);
+const leftBehind = new WeakMap();
 
 function smallestChange(a, b) {
   let s = 0, ea = a.length, eb = b.length;
@@ -48,10 +49,33 @@ function changeEditor({ editor }, text) {
   });
 }
 
+function withNews(held, shown, text) {
+  if (held === shown) return text;
+  let ahead = 0;
+  const own = minimalChanges(held, shown).map(({ from, to, insert }) => {
+    const start = from + ahead;
+    ahead += insert.length - (to - from);
+    return { start, end: start + insert.length, ahead };
+  });
+  const news = minimalChanges(shown, text);
+  if (news.some(({ from, to }) => own.some(({ start, end }) => from < end && to > start))) return text;
+  return news.reduceRight((out, { from, to, insert }) => {
+    const by = own.filter(({ end }) => end <= from).at(-1)?.ahead || 0;
+    return out.slice(0, from - by) + insert + out.slice(to - by);
+  }, held);
+}
+
+function bringIntoEditor(view, shown, text) {
+  const isOwn = !holdsNothing(view) || leftBehind.get(view) === shown, next = isOwn ? withNews(view.editor.getValue(), shown, text) : text;
+  changeEditor(view, next);
+  if (next === text) leftBehind.delete(view); else leftBehind.set(view, text);
+}
+
 function showText(view, text) {
-  if (plain(view.getViewData()) === text) return true;
-  if (isComposing(view)) return false;
-  if (inSource(view) && typeof view.editor?.getValue === "function") { try { changeEditor(view, text); } catch {} }
+  const shown = plain(view.getViewData());
+  if (isComposing(view)) return shown === text;
+  if (typeof view.editor?.getValue === "function") { try { bringIntoEditor(view, shown, text); } catch {} }
+  if (shown === text) return true;
   view.data = text;
   try { view.setViewData(text, false); } catch {}
   if (plain(view.getViewData()) === text) return true;
@@ -59,4 +83,4 @@ function showText(view, text) {
   return false;
 }
 
-module.exports = { showText, isComposing };
+module.exports = { showText, isComposing, holdsNothing };
