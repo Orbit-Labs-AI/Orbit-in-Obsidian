@@ -75,6 +75,7 @@ class ProjectsView extends ItemView {
   getDisplayText() { return t("Orbit Projects"); }
   getIcon() { return "git-pull-request"; }
   async onOpen() {
+    this.closed = false;
     ensureKitStyles(this.contentEl, "base", this.plugin);
     this.onKey = e => this.handleKey(e);
     this.contentEl.addEventListener("keydown", this.onKey);

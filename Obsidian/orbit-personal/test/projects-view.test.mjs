@@ -86,6 +86,8 @@ describe("a comment that is being written", () => {
     const again = new ProjectsView({ app }, plugin);
     again.contentEl = env.doc.createElement("div");
     await again.onOpen();
+    await again.onClose();
+    await again.onOpen();
     await again.openItem(first);
     assert.equal(again.contentEl.querySelector(".orbit-proj-detail__actions input").value, "Not sent yet");
   });
