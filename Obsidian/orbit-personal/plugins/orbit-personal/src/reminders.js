@@ -177,7 +177,7 @@ class ReminderService {
   }
   keepAlive(rows) {
     const s = this.storeReady ? this.store : null, now = Date.now();
-    if (!s) return;
+    if (!s?.writable) return;
     for (const r of rows || []) for (const k of [RECEIPT.shown + r.id, RECEIPT.acknowledged + r.id, ...(r.kind === "page"
       ? [SINCE + digest(r.targetId)] : [])]) if (s.has(k) && now - s.stamp(k) > TOUCH_AFTER) s.touch(k);
   }
@@ -189,8 +189,9 @@ class ReminderService {
     const unseen = pending.filter(r => !this.receipt("shown", r.id));
     if (unseen.length) {
       this.status?.setAttribute("title", t("Orbit: {count} new reminder(s). Open Show my reminders to review them.", { count: unseen.length }));
-      await this.record("shown", unseen.map(r => r.id));
-      }
+      try { await this.record("shown", unseen.map(r => r.id)); }
+      catch (error) { this.plugin.logger?.warn?.("reminders.shown-failed", { error: error?.code || error?.name }); }
+    }
   }
   async acknowledge(id) {
     if (!this.list().some(x => x.id === id)) throw new Error(t("Reminder changed or disappeared; refresh before acknowledging it."));
