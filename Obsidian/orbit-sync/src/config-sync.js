@@ -66,12 +66,16 @@ class ConfigSync {
       memo: trust.emptyMemo(), authorityList: null, authorityMemo: null, memoTimer: null, memoDirty: false,
       createdAt: Date.now(), beforeRevert: null, running: false, queue: Promise.resolve(), headTops: null,
       protectionCache: undefined, accessCache: undefined, accessFailed: null, rulesSeen: undefined, rulesTurn: 0, syncStale: false, retries: new Map(), unread: {},
-      signersPin: null, signersView: null, trustEpoch: 0,
+      signersPin: null, signersView: null, trustEpoch: 0, buildsDue: false,
     });
     this.undoAttempts = new UndoAttempts(MAX_ATTEMPTS, this.problems);
   }
 
-  settleConfig(options) { return this.heldFiles.settleConfig(options); }
+  async settleConfig(options) {
+    const kept = await this.heldFiles.settleConfig(options);
+    if (this.buildsDue && !this.held.blocked) void this.serial(async () => { await this.checkBuilds(); this.scheduleReloads(); }).catch(() => {});
+    return kept;
+  }
   lendHeld() { return this.heldFiles.lendHeld(); }
   takeOwnUpdate() { return this.heldFiles.takeOwnUpdate(); }
   restoreTrusted(p, options) { return this.heldFiles.restoreTrusted(p, options); }
@@ -1482,9 +1486,10 @@ class ConfigSync {
   }
   async checkBuilds() {
     const plugins = this.app.plugins;
-    if (this.held.blocked || typeof plugins?.loadManifests !== "function") return;
+    this.buildsDue = Boolean(this.held.blocked);
+    if (this.buildsDue || typeof plugins?.loadManifests !== "function") return;
     try { await plugins.loadManifests(); } catch { return; }
-    await this.heldFiles.forgetGone();
+    await this.heldFiles.forgetGone().catch(e => this.warnOnce("config.held-unsettled", { error: errTag(e) }));
     const started = Math.floor(globalThis.performance?.timeOrigin || 0), ctx = this._newCtx();
     for (const [id, inst] of Object.entries(plugins.plugins || {})) {
       let changed = Boolean(plugins.manifests?.[id]?.version && inst?.manifest?.version && plugins.manifests[id].version !== inst.manifest.version);

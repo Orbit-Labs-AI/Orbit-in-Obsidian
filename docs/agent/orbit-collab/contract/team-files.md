@@ -166,7 +166,7 @@ A device can keep a version of a setting or build that differs from the team's. 
 3. Of a plugin file that no maintainer ever committed, the device keeps the version it had, also when Git did not know the file yet. If the file is new to the device, it moves to the kept folder, so that Obsidian cannot load it. A build whose commit was made on this device stays, also after `git pull --rebase`. Any other file of this kind stays where it is, neither applied nor shared.
 4. A failed check deletes no file, turns off no plugin that runs and stops no note.
 5. A change that a maintainer makes to a kept file on their own device wins: a build goes out, a setting is merged with the team's newer version.
-6. While `held-config.json` cannot be read or saved, changes of settings and builds wait and notes go out. A damaged one is renamed, and the device checks the team files once more.
+6. While `held-config.json` cannot be read or saved, changes of settings and builds wait and notes go out. The start goes on without it. Its check of the running plugins follows with the first sync that can read the file, so a build that was taken back does not run on. A damaged one is renamed, and the device checks the team files once more.
 
 ## Protected paths
 
