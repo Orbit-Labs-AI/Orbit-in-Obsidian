@@ -28,7 +28,7 @@ class PersonalSettingsTab extends PluginSettingTab {
 
     new Setting(container).setName(t("Document properties")).setHeading();
     new Setting(container).setName(t("Normalize all document properties"))
-      .setDesc(t("Gives every note the same properties (added, updated, Agent and Types) and takes out tags that only repeat a title or a folder. You see every change before it is made, and you can undo it."))
+      .setDesc(t("Gives the notes that have properties the same ones (added, updated, Agent and Types) and takes out tags that only repeat a title or a folder. You see every change before it is made, and you can undo it."))
       .addButton(control => control.setButtonText(t("Look through the notes")).onClick(() => plugin.openProperties()));
 
     new Setting(container).setName(t("Text width")).setHeading();

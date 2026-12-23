@@ -27,7 +27,7 @@ class PropertyDialog {
     Object.assign(this, { plugin, service: plugin.propertyService, survey: null, tags: new Set(), fields: new Set() });
     this.handle = dialog(plugin.app, {
       title: t("Normalize all document properties"),
-      hero: t("Every note uses the same properties: added, updated, Agent and Types. Only what stands between the two lines of dashes changes, never the text below."),
+      hero: t("Notes that have properties all use the same ones: added, updated, Agent and Types. Only what stands between the two lines of dashes changes, never the text below."),
       className: "orbit-personal-dialog orbit-personal-properties",
       cancel: t("Close"),
       primary: { label: t("Apply"), run: () => this.apply() },
