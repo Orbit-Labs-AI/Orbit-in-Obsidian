@@ -8,6 +8,8 @@ const { safe, listen } = require("./comment-panel");
 
 const BLOCK_CONTENT = "pre, .math-block, .internal-embed, .image-embed, .media-embed, img, video, audio, iframe";
 const SKIP_TEXT = "button, .orbit-comment-panel, .orbit-discussion, .orbit-live-editor, .orbit-comment-selection, .orbit-comment-reading-marks, mjx-assistive-mml";
+const SHOWN = "img, video, audio, iframe, mjx-container";
+const LINE_START = /^[\s>]*(?:#{1,6}\s+|(?:[-*+]|\d{1,9}[.)])\s+(?:\[.\]\s+)?)?/, BARE = /^[\s*_~=|]*$/;
 const MARKUP = /[\s#>*_`~=+|$!\[\]()-]/g;
 const CJK = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]/u;
 const mappings = new WeakMap(), topEntries = new WeakMap();
@@ -27,6 +29,34 @@ function offsetOf(nodes, node, offset) {
     n += tNode.textContent.length;
   }
   return null;
+}
+
+function lengthBefore(nodes, container, offset) {
+  const point = container.ownerDocument.createRange();
+  point.setStart(container, offset);
+  return nodes.reduce((sum, node) => sum + (point.comparePoint(node, 0) < 0 ? node.textContent.length : 0), 0);
+}
+
+function shownPart(range, inSection) {
+  const { startContainer: from, endContainer: to, commonAncestorContainer: root } = range, isText = node => node.nodeType === 3;
+  const chosen = node => node.textContent.slice(node === from ? range.startOffset : 0, node === to ? range.endOffset : undefined).trim();
+  if (isText(from) && isText(to) && chosen(from) && chosen(to)) return range;
+  const walker = from.ownerDocument.createTreeWalker(root, 5), shown = [];
+  walker.currentNode = from;
+  for (let node = from; node && range.comparePoint(node, 0) <= 0; node = walker.nextNode()) {
+    const el = isText(node) ? node.parentElement : node;
+    if (!range.intersectsNode(node) || el.closest(SKIP_TEXT)) continue;
+    const item = el.closest(SHOWN) || (isText(node) && chosen(node) ? node : null);
+    if (item) shown.push(item);
+  }
+  const first = shown.find(inSection), last = shown.findLast(inSection);
+  if (!first) return null;
+  const part = range.cloneRange();
+  if (!isText(first)) part.setStartBefore(first);
+  else if (first !== from) part.setStart(first, 0);
+  if (!isText(last)) part.setEndAfter(last);
+  else if (last !== to) part.setEnd(last, last.textContent.trimEnd().length);
+  return part;
 }
 
 function domRange(doc, nodes, from, to) {
@@ -81,6 +111,21 @@ function sectionBounds(snap, info) {
   return { from, to: Math.max(from, end) };
 }
 
+function besideText({ nodes, rendered, renderMapping: map, snapshot }, bounds, container, offset, side) {
+  if (typeof map?.sourceRange !== "function") return null;
+  const at = lengthBefore(nodes, container, offset);
+  const from = (at > 0 ? map.sourceRange(0, at)?.to : null) ?? bounds.from, to = (at < rendered.length ? map.sourceRange(at, rendered.length)?.from : null) ?? bounds.to;
+  const lines = [];
+  let pos = from;
+  for (const line of snapshot.text.slice(from, to).split("\n")) {
+    const lead = LINE_START.exec(line)[0].length;
+    lines.push(BARE.test(line.slice(lead)) ? null : { start: pos + lead, end: pos + line.trimEnd().length });
+    pos += line.length + 1;
+  }
+  const line = side === "start" ? lines.at(-1) || lines.find(Boolean) : lines[0] || lines.findLast(Boolean);
+  return line ? line[side] : null;
+}
+
 function sectionMap(entry, snap, fresh = false) {
   const info = linesIn(entry, snap);
   if (!info) return null;
@@ -132,6 +177,8 @@ class ReadingMarks {
       if (m) return { at: side === "start" ? m.from : m.to, exact: true };
     }
     const bounds = sectionBounds(ctx.snapshot, ctx.info), src = ctx.snapshot.text.slice(bounds.from, bounds.to);
+    const beside = at === null ? besideText(ctx, bounds, container, offset, side) : null;
+    if (beside !== null) return { at: beside, exact: false };
     if (at !== null) {
       const probe = side === "start" ? ctx.rendered.slice(at, at + 24) : ctx.rendered.slice(Math.max(0, at - 24), at);
       const hit = probe.trim().length >= 2 || CJK.test(probe) ? src.indexOf(probe) : -1;
@@ -150,7 +197,8 @@ class ReadingMarks {
 
   select() {
     const doc = this.doc, tb = this.toolbar, src = this.source, sel = doc.getSelection?.();
-    const range = sel?.rangeCount && !sel.isCollapsed ? sel.getRangeAt(0).cloneRange() : null;
+    const chosen = sel?.rangeCount && !sel.isCollapsed ? sel.getRangeAt(0).cloneRange() : null;
+    const range = chosen && this.entryOf(chosen.startContainer) ? shownPart(chosen, node => this.entryOf(node)) : null;
     const first = range ? this.entryOf(range.startContainer) : null, last = range ? this.entryOf(range.endContainer) : null;
     if (!first || !last || first.path !== last.path || first.el.closest?.(".markdown-preview-view") !== last.el.closest?.(".markdown-preview-view")) {
       if (doc.activeElement !== tb.control || tb.snapshot?.source !== src) tb.hide(src);
@@ -308,9 +356,10 @@ function readingThreadsAt(plugin, path, range) {
   const placed = sectionMap(entry, snap);
   if (!placed) return [];
   const { nodes, mapping, renderMapping } = placed, active = renderMapping || mapping;
-  const start = active ? offsetOf(nodes, range.startContainer, range.startOffset) : null;
+  const part = !active || range.collapsed ? range : shownPart(range, node => entry.el.contains(node));
+  const start = active && part ? offsetOf(nodes, part.startContainer, part.startOffset) : null;
   if (start === null) return [];
-  const end = range.collapsed ? start : (entry.el.contains(range.endContainer) ? offsetOf(nodes, range.endContainer, range.endOffset) : null) ?? (active.renderedLength ?? active.length);
+  const end = range.collapsed ? start : offsetOf(nodes, part.endContainer, part.endOffset) ?? lengthBefore(nodes, part.endContainer, part.endOffset);
   const mapped = typeof active.sourceRange === "function" ? active.sourceRange(start, Math.max(start, end)) : { from: active.from + start, to: active.from + Math.max(start, end) };
   if (!mapped) return [];
   return documentAnchors(api, path, snap.hash)
