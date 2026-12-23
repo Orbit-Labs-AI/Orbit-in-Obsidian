@@ -278,6 +278,26 @@ test("a change that the edit rules hold back stays on this device together with 
   assert.ok(at.team(PAGE).includes(secret));
 });
 
+test("a dispute stays on record while its note is still being written or could not be saved, and goes to the team together with the note", async t => {
+  for (const reason of ["still being written", "not saved"]) {
+    const at = await scene(t, { queued: true }), { notes } = at.plugin, { isHalfWritten, meetAll } = notes, from = OLD.indexOf("第一段");
+    let waiting = true;
+    at.view.dispatch({ changes: { from, to: from + 3, insert: "第一段，成员改写" }, userEvent: "input.type" });
+    at.publish({ [PAGE]: NEW });
+    await at.pull();
+    if (reason === "still being written") notes.isHalfWritten = p => (waiting && p === PAGE) || isHalfWritten.call(notes, p);
+    else notes.meetAll = async () => { const met = await meetAll.call(notes); return waiting ? { ...met, failed: [PAGE] } : met; };
+    for (let step = 0; step < 2; step++) {
+      await at.commit();
+      assert.deepEqual([at.engine.heldConflicts.count(PAGE), at.team(), conflictsOf(at).length], [1, NEW, 0], reason);
+    }
+    waiting = false;
+    await at.commit();
+    assert.match(at.team(), /成员改写/, reason);
+    assert.deepEqual(conflictsOf(at).map(item => [item.path, /已经批准/.test(item.theirs)]), [[PAGE, true]], reason);
+  }
+});
+
 test("a held note that is open in two panes takes the team's change in once, with what is typed meanwhile, and stays held", async t => {
   const { parseAccess } = require("../../orbit-collab-core/access"), own = OLD.replace("第二段。", "第二段，成员的修改。");
   const at = await scene(t, { queued: true, afterFastForward: host => host.views[1].type(TYPED) }), second = await at.host.show(PAGE, "source");
