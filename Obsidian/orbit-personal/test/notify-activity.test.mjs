@@ -122,3 +122,26 @@ describe("The list of My activity", () => {
     assert.deepEqual(rows.map(row => [row.path, row.at]).sort(), [["Weekly 50.md", 4], ["Weekly.md", 3]]);
   });
 });
+
+describe("My activity in a window of its own", () => {
+  it("stays there and is the tab that Open my activity goes to, and is drawn anew in its new window", async () => {
+    const env = renderEnv(), rootSplit = {}, rightSplit = {}, floating = {}, opened = [], revealed = [];
+    const workspace = { rootSplit, rightSplit, on: () => ({}), offref() {}, getLeavesOfType: () => [leaf], getLeaf: () => { opened.push("tab"); return leaf; }, setActiveLeaf() {}, revealLeaf: async item => { revealed.push(item === leaf); } };
+    const app = { workspace }, leaf = { app, getRoot: () => floating, detached: 0, detach() { leaf.detached++; }, rebuilt: 0, async rebuildView() { leaf.rebuilt++; } };
+    const plugin = Object.assign(Object.create(OrbitNotifyPlugin.prototype), { app, active: true, device: {}, activityData: async () => ({ at: Date.now(), events: [] }) });
+    const view = leaf.view = new ActivityView(leaf, plugin);
+    view.contentEl = env.element("div", { parent: env.doc.body });
+    let moved = null;
+    view.contentEl.onWindowMigrated = fn => { moved = fn; return () => {}; };
+    await view.onOpen();
+    await later(20);
+    assert.equal(leaf.detached, 0);
+    assert.ok(view.body, "the tab is drawn");
+    await plugin.openActivity();
+    assert.deepEqual([opened, revealed], [[], [true]]);
+    moved();
+    await later(5);
+    assert.equal(leaf.rebuilt, 1);
+    await view.onClose();
+  });
+});

@@ -8,7 +8,7 @@ const { TABS, todoSection, noticeSection, commentSection } = require("./notify-s
 const { renderAgentTags } = require("../../../../orbit-core/collab/agent-tags");
 const { stateChip, performStep, reviewsApi } = require("../../../../orbit-core/ui/trajectory");
 const { dateText } = require("./stats-view");
-const { leafVisible, whenVisible } = require("../../../../orbit-core/runtime/visibility");
+const { leafVisible, rebuildWhenMoved, whenVisible } = require("../../../../orbit-core/runtime/visibility");
 
 const VIEW = "orbit-notify-inbox", INT = "a, button, input, textarea, select, [contenteditable]";
 const PANES = {
@@ -42,6 +42,7 @@ class NotifyView extends ItemView {
   getIcon() { return "bell"; }
 
   async onOpen() {
+    rebuildWhenMoved(this);
     this.alive = true; this.contentEl.classList.add("orbit-notify-inbox");
     this.registerEvent(this.app.workspace.on("orbit-notify:changed", () => this.queue()));
     this.registerEvent(this.app.workspace.on("orbit-language:changed", () => {

@@ -7,7 +7,7 @@ const { openPlace } = require("../../../core/reveal");
 const { runBusy, skeleton, statusLine } = require("../../../../orbit-core/ui/loading");
 const { LOCAL, OUTSIDE, SOURCES } = require("./change-log");
 const R = require("./activity-rows");
-const { leafVisible, whenVisible } = require("../../../../orbit-core/runtime/visibility");
+const { leafVisible, rebuildWhenMoved, whenVisible } = require("../../../../orbit-core/runtime/visibility");
 const { createStatsBoard, boardState, dateText, RANGES: STATS_RANGES } = require("./stats-view");
 const { ownModel } = require("./stats-own");
 
@@ -20,6 +20,8 @@ const TONES = {
 const S_IC = {
   [LOCAL]: "keyboard", [OUTSIDE]: "globe" }, srcLbl = id => t(id === LOCAL ? "Me" : "Outside"), rLbl = id => t(RANGES.find(([k]) => k === id)?.[1] || "");
 
+const inSidebar = (ws, leaf) => { const root = leaf.getRoot?.(); return Boolean(root) && (root === ws.leftSplit || root === ws.rightSplit); };
+
 class ActivityView extends ItemView {
   constructor(leaf, plugin) {
     super(leaf);
@@ -31,8 +33,9 @@ class ActivityView extends ItemView {
 
   async onOpen() {
     this.closed = false;
+    rebuildWhenMoved(this);
     this.contentEl.classList.add("orbit-notify-activity");
-    if (this.leaf.getRoot?.() !== this.app.workspace.rootSplit) {
+    if (inSidebar(this.app.workspace, this.leaf)) {
       return void setTimeout(() => void this.plugin.openActivity({ focus: false }).then(() => this.leaf.detach()), 0);
     }
     this.registerEvent(this.app.workspace.on("orbit-notify:changed", () => this.queueFeed()));
@@ -287,7 +290,7 @@ class Activity {
   async openActivity({ focus = true, tab = null } = {}) {
     if (!this.active) return null;
     const ws = this.app.workspace;
-    let lf = ws.getLeavesOfType(ACTIVITY).find(l => l.getRoot?.() === ws.rootSplit);
+    let lf = ws.getLeavesOfType(ACTIVITY).find(l => !inSidebar(ws, l));
     if (!lf) { lf = ws.getLeaf("tab"); await lf.setViewState({ type: ACTIVITY, active: focus }); }
     else if (lf.view instanceof ActivityView && focus) void (lf.view.mode === "stats" ? lf.view.board?.read() : lf.view.read());
     if (tab && lf.view instanceof ActivityView) lf.view.setMode(tab);
