@@ -152,6 +152,32 @@ describe("what the reader did with a review and the names its page had", () => {
     assert.deepEqual([rang(desk), rang(laptop), (await desk.list()).open], [1, 0, [["Report.md", false]]]);
   });
 
+  it("what was done with a review on two devices stays with its page when its rename and the next page of its name arrive in one pull", async t => {
+    const { team, devices: [desk, laptop], waiting } = await readers(t, "desk", "laptop");
+    await waiting([NAME], { [NAME]: FIRST });
+    await desk.does("opened", NAME);
+    await laptop.does("put off", NAME);
+    team.commit("alice", { [NAME]: null, "Weekly 50.md": FIRST });
+    await team.clock.advance(MINUTE);
+    await waiting(["Weekly 50.md", NAME], { [NAME]: SECOND });
+    await team.share(desk, laptop);
+    const expected = { open: [["Weekly 50.md", true], [NAME, false]], archived: [] }, before = rang(laptop);
+    assert.deepEqual([await desk.list(), await laptop.list()], [expected, expected]);
+    team.clock.sleepComputer(DAY);
+    await laptop.cycle();
+    assert.deepEqual(laptop.banners.slice(before).map(text => text.split(":")[0]), ["Weekly 50"]);
+  });
+
+  it("a review that is archived at once on a device whose clock is behind leaves the review of the page that had the name before open", async t => {
+    const { team, devices: [desk], waiting } = await readers(t);
+    await waiting([NAME], { [NAME]: FIRST });
+    team.commit("alice", { [NAME]: null, "Weekly 50.md": FIRST });
+    team.commit("alice", { [NAME]: SECOND }, { at: team.clock.now() + 10 * MINUTE });
+    await desk.sees(["Weekly 50.md", NAME]);
+    await desk.does("archived", NAME);
+    assert.deepEqual(await desk.list(), { open: [["Weekly 50.md", false]], archived: [NAME] });
+  });
+
   it("a review that was opened on a device that did not know the new name yet counts as opened", async t => {
     const { team, devices: [desk, laptop], waiting } = await readers(t, "desk", "laptop");
     await waiting([NAME], { [NAME]: FIRST });
