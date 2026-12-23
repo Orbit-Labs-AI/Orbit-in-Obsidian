@@ -24,6 +24,21 @@ test("a nested repository appears once under Not synced without exposing private
   assert.ok(skipped.some(i => i.path === "Private/" && i.reason === "inside the private folder"));
 });
 
+test("a submodule that somebody adds in the terminal is named under Not synced with its reason, and costs no full look in every cycle after that", async t => {
+  const s = scratchRepos(), design = "references/design";
+  t.after(s.cleanup);
+  const engine = engineFor(s, s.bob);
+  t.after(() => engine.stop());
+  await engine.cycle("manual");
+  s.git(s.bob, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", s.remote, design);
+  engine.touch("references");
+  for (const reason of ["change", "timer"]) {
+    await engine.cycle(reason);
+    assert.deepEqual([engine.status().state, engine.status().skipped.map(i => [i.path.replace(/\/$/, ""), i.reason]), engine.dirty], ["synced", [[design, "a Git repository of its own"]], false], reason);
+  }
+  assert.equal(s.git(s.remote, "ls-tree", "collab", "--", design), "");
+});
+
 test("different renames keep each parent's exact text and report both destinations once, even with a conflicting edit", async t => {
   const s = scratchRepos(), edited = "notes/plan.md", plain = "notes/budget.md";
   t.after(s.cleanup);

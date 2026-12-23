@@ -19,7 +19,7 @@ function reports(...pairs) {
       renames.carriedOut({ commit: sha, added, modified, deleted }, { parent, turn, tracked, waits: name => waiting.includes(name) });
       for (const name of added) tracked.add(name);
       for (const name of deleted) tracked.delete(name);
-      parent = sha;
+      parent = sha || parent;
     },
   };
 }
@@ -66,6 +66,20 @@ test("a rename is no news about a commit that was made before it, only about one
   commit("2", { modified: [PLAN], deleted: [DRAFT] });
   note([PLAN, OLD]);
   assert.deepEqual([pages("1"), pages("2"), pages("by hand")], [{}, { [PLAN]: DRAFT }, { [OLD]: PLAN }]);
+});
+
+test("a page that is back at its place, or gone, when a commit step ends without it leaves no news behind", () => {
+  const { commit, note, pages } = reports([PLAN, "Guides/plan.md"], [NEW, "a.md"]);
+  commit(undefined);
+  note([PLAN, OLD]);
+  commit("1", { added: [OLD], deleted: [PLAN] });
+  assert.deepEqual([pages("0"), pages("1"), pages()], [{}, { [OLD]: PLAN }, {}]);
+});
+
+test("a waiting page whose old name was given to a new page in the meantime has no page left with the team", () => {
+  const { commit, pages } = reports([PLAN, "what?.md"]);
+  commit("1", { modified: [PLAN], waiting: ["what?.md"] });
+  assert.deepEqual([pages("1"), pages()], [{ "what?.md": PLAN }, {}]);
 });
 
 test("a page that was deleted before any commit had it leaves its first name free for the next page", () => {
