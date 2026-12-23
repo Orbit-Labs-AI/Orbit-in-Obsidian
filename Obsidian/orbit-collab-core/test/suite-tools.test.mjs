@@ -7,9 +7,10 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { PLUGIN_FOLDERS, PLUGIN_IDS, pluginIdOf } from "../plugins.mjs";
-import { BUILD_FILES } from "../../installer/editions.mjs";
+import { BUILD_FILES, EDITIONS } from "../../installer/editions.mjs";
 import { SUITE_ROOTS } from "../../orbit-core/build/comments.mjs";
 import { createFolderDisk } from "../../orbit-testkit/disk.mjs";
+import { tree } from "./helpers/one-step-installer.mjs";
 import { SUITE_FOLDERS } from "./run-suites.mjs";
 
 const run = promisify(execFile);
@@ -48,7 +49,7 @@ function suiteTools(t) {
     return path.join(root, "out");
   }
 
-  return { root, tool, vaultAt, buildFolder };
+  return { root, outside, tool, vaultAt, buildFolder };
 }
 
 const exists = target => lstat(target).then(() => true, () => false);
@@ -143,6 +144,38 @@ test("a later conflict, missing build or linked target stops the entire selectio
     assert.equal(result.stdout, "");
     assert.equal(await readFile(path.join(vault, ".obsidian", "community-plugins.json"), "utf8"), '["other"]\n');
   }
+});
+
+test("the installer refuses a vault that runs the Personal edition, for the whole suite and for one plugin, before it writes anything", async t => {
+  const { outside, tool, vaultAt, buildFolder } = suiteTools(t);
+  const out = buildFolder();
+  const { product } = EDITIONS[EDITIONS.team.other];
+  for (const id of EDITIONS.team.refuses) {
+    for (const file of BUILD_FILES) {
+      const vault = vaultAt({ communityPlugins: JSON.stringify([id, "orbit-board"]) });
+      outside.write(`vault/.obsidian/plugins/${id}/${file}`, "personal");
+      outside.write("vault/.obsidian/plugins/orbit-board/main.js", "personal");
+      const before = tree(vault);
+      for (const selection of [[], ["--plugin", "orbit-diagrams"]]) {
+        const result = await tool(INSTALLER, [vault, "--from", out, "--replace", "--enable", ...selection]);
+        assert.equal(result.code, 1, `${id}/${file} ${selection.join(" ")}: ${result.stdout}`);
+        assert.ok(result.stderr.startsWith("Orbit in Obsidian Team installer: ") && result.stderr.includes(`runs ${product}: it has the plugin ${id}.`), result.stderr);
+        assert.match(result.stderr, /Nothing was installed\..*--edition personal --uninstall/);
+        assert.deepEqual(tree(vault), before);
+      }
+      await rm(vault, { recursive: true });
+    }
+  }
+});
+
+test("the settings that a removed Personal edition leaves behind do not stop the installer, and they stay", async t => {
+  const { outside, tool, vaultAt, buildFolder } = suiteTools(t);
+  const vault = vaultAt();
+  for (const id of EDITIONS.team.refuses) outside.write(`vault/.obsidian/plugins/${id}/data.json`, "kept");
+  const result = await tool(INSTALLER, [vault, "--from", buildFolder(), "--enable"]);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(await installedIds(vault), [...PLUGIN_IDS, ...EDITIONS.team.refuses].sort());
+  for (const id of EDITIONS.team.refuses) assert.deepEqual(tree(path.join(vault, ".obsidian", "plugins", id)), { "data.json": "kept" });
 });
 
 test("a malformed community-plugins.json stops the installer with its own message before any plugin is written", async t => {
