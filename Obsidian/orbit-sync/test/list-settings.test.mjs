@@ -87,6 +87,34 @@ test("a maintainer's own change of a list goes out without the paths of the devi
   assert.deepEqual([at.team(), at.data(), at.config.problems.has("unsafe-alpha")], [{ folders: ["Work"] }, { folders: ["Work"] }, false]);
 });
 
+test("a maintainer's change of one entry of a list leaves the value that a colleague shares in another entry, where this device has a path of its own", async t => {
+  const own = { id: 1, format: "pdf", folder: MINE }, shared = { ...own, folder: "Exports" }, second = { id: 2, format: "a4" };
+  const at = device(t, "maintainer", { team: { targets: [{ id: 1, format: "pdf" }, second] }, local: { targets: [own, second] } });
+  await at.pull({ targets: [shared, second] });
+  await at.save({ targets: [own, { ...second, format: "png" }] });
+  assert.deepEqual([at.team(), at.data()], [{ targets: [shared, { ...second, format: "png" }] }, { targets: [own, { ...second, format: "png" }] }]);
+  const texts = at.texts();
+  await at.look();
+  assert.deepEqual([at.texts(), at.told()], [texts, []]);
+  await at.save({ targets: [{ ...own, folder: "Mine" }, second] });
+  assert.deepEqual(at.team(), { targets: [{ ...own, folder: "Mine" }, second] });
+});
+
+const pdf = { id: 1, format: "pdf" }, a4 = { id: 2, format: "a4" }, TEAM = [{ ...pdf, folder: "Exports" }, a4];
+for (const [name, team, local, result] of [
+  ["the changed entry itself keeps the team's value", TEAM, [{ ...pdf, format: "png", folder: MINE }, a4], [{ ...pdf, format: "png", folder: "Exports" }, a4]],
+  ["the team's value follows its entry to a new place", TEAM, [a4, { id: 3 }, { ...pdf, folder: MINE }], [a4, { id: 3 }, { ...pdf, folder: "Exports" }]],
+  ["an entry without a name keeps the team's value when another one is added", [{ format: "pdf", folder: "Exports" }], [{ format: "a4" }, { format: "pdf", folder: MINE }], [{ format: "a4" }, { format: "pdf", folder: "Exports" }]],
+  ["the empty field that the team lists for a key stays empty", [{ url: "a", apiKey: "" }], [{ url: "a", apiKey: "synthetic" }, { url: "b" }], [{ url: "a", apiKey: "" }, { url: "b" }]],
+  ["a value in a list inside an entry stays", [{ id: 1, to: [{ id: 7, folder: "Exports" }] }], [{ id: 1, to: [{ id: 7, folder: MINE }, { id: 8 }] }], [{ id: 1, to: [{ id: 7, folder: "Exports" }, { id: 8 }] }]],
+  ["the value goes with an entry that is removed, and never into another one", TEAM, [a4, { id: 3, format: "pdf", folder: MINE }], [a4, { id: 3, format: "pdf" }]],
+  ["a field that is cleared here is cleared for the team", TEAM, [{ ...pdf, folder: "" }, a4], [{ ...pdf, folder: "" }, a4]],
+]) test(`in a list that a maintainer changes, ${name}`, async t => {
+  const at = device(t, "maintainer", { team: { list: team }, local: { list: team } });
+  await at.save({ list: local });
+  assert.deepEqual([at.team(), at.data()], [{ list: result }, { list: local }]);
+});
+
 test("a list that a member changes goes back with a notice, and a path of the device stays in it", async t => {
   const team = { folders: ["Notes"] }, at = device(t, "member", { team, local: team });
   await at.save({ folders: ["Notes", MINE, "Work"] });
@@ -99,7 +127,7 @@ test("a path that stands in the team's list by mistake leaves the team's file an
   assert.deepEqual([at.team(), at.data()], [{ folders: ["Notes"] }, { folders: ["Notes", MINE] }]);
 });
 
-const pdf = { id: 1, format: "pdf" }, a4 = { id: 2, format: "a4" }, merged = (local, team) => policy.merge({ list: local }, { list: team }, ENTRY, { list: policy.scrub({ list: local }).value.list }).list;
+const merged = (local, team) => policy.merge({ list: local }, { list: team }, ENTRY, { list: policy.scrub({ list: local }).value.list }).list;
 
 for (const [name, local, team, result] of [
   ["a path follows the entry before it", ["a", MINE, "b"], ["b", "new", "a"], ["b", "new", "a", MINE]],

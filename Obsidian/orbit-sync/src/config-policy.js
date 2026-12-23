@@ -164,18 +164,33 @@ function pairEntries(listed, team) {
   return pairs;
 }
 
+const entriesOf = list => list.map(mine => {
+  const { value, removed } = scrub([mine]);
+  return { mine, shared: value[0], alone: !value.length, mixed: removed.length > 0, at: -1 };
+});
+
 function keepOwnEntries(here, team) {
-  const entries = here.map(mine => {
-    const { value, removed } = scrub([mine]);
-    return { mine, shared: value[0], alone: !value.length, mixed: removed.length > 0, at: -1 };
-  });
-  const pairs = pairEntries(entries.filter(e => !e.alone), team), slots = Array.from({ length: team.length + 1 }, () => []);
+  const entries = entriesOf(here), pairs = pairEntries(entries.filter(e => !e.alone), team), slots = Array.from({ length: team.length + 1 }, () => []);
   let slot = 0;
   for (const e of entries) {
     if (e.alone) slots[slot].push(e.mine);
     else slot = e.at >= 0 ? e.at + 1 : slot || team.length;
   }
   return [...slots[0], ...team.flatMap((x, i) => [pairs.has(i) ? onDevice(pairs.get(i), x) : x, ...slots[i + 1]])];
+}
+
+function keepTeamFields(here, team) {
+  if (Array.isArray(here) && Array.isArray(team)) {
+    const entries = entriesOf(here);
+    if (!entries.some(e => e.mixed)) return here;
+    pairEntries(entries.filter(e => !e.alone), team);
+    return entries.map(e => (e.mixed && e.at >= 0 ? keepTeamFields(e.mine, team[e.at]) : e.mine));
+  }
+  if (!isObj(here) || !isObj(team)) return here;
+  return Object.fromEntries(Object.entries(here).map(([k, x]) => {
+    if (!Object.hasOwn(team, k)) return [k, x];
+    return [k, Object.hasOwn(scrub({ [k]: x }).value, k) ? keepTeamFields(x, team[k]) : team[k]];
+  }));
 }
 
 function merge(local, shared, entry, previous) {
@@ -200,7 +215,7 @@ function threeWay(base, local, remote) {
     const before = own(base, k), here = own(local, k), there = own(remote, k);
     if (isObj(here) && isObj(there) && (before === undefined || isObj(before))) out[k] = threeWay(before || {}, here, there);
     else {
-      const v = changedHere(k, here, before) ? here : there;
+      const v = changedHere(k, here, before) ? keepTeamFields(here, there) : there;
       if (v !== undefined) out[k] = clone(v);
     }
   }
