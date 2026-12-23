@@ -297,7 +297,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Discard all {count}": "全部放弃（{count} 处）",
   "paired by file name": "按文件名配对",
   "waits because of {path}": "因为 {path} 而一起等待",
-  "Pages that took over a name from each other wait together, so that the team loses none of them. Give the page its old name back, or ask the person in charge; until then every page stays on this device as it is.": "先后用过同一个名称的页面会一起等待，这样团队不会丢失其中任何一页。请把页面改回原来的名称，或者联系负责人；在这之前，每一页都原样留在这台设备上。",
+  "Pages that took over a name from each other wait together, so that the team loses none of them. Give the page they wait for its old name back, or ask the person in charge; until then every page stays on this device as it is.": "先后用过同一个名称的页面会一起等待，这样团队不会丢失其中任何一页。请把它们在等的那一页改回原来的名称，或者联系负责人；在这之前，每一页都原样留在这台设备上。",
   "the team deleted this note, or moved it where Orbit Sync could not follow; your version stays here as a new file": "团队删除了这篇笔记，或者移动后 Orbit 同步无法确定它的新位置；你的版本作为新文件留在原处",
   "{count} conflicts with the team's version, recorded when it syncs": "与团队版本有 {count} 处冲突，同步时一并记录",
   "{path}: the team changed this file, so the pull brought it back; your deletion no longer applies.": "{path}：团队修改了这个文件，拉取时已恢复；你的删除不再生效。",

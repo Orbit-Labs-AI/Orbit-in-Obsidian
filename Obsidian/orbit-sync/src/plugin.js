@@ -391,7 +391,7 @@ class SyncPanel extends Modal {
       else smallBtn(a, t("Discard my change"), () => { const tied = together(i); new DiscardModal(p, tied.length > 1 ? tied : i, () => this.render()).open(); }, "discard", "quiet danger");
     }
     if (held.some(i => i.reason === "rules" && together(i).length > 1)) {
-      meta(box, t("Pages that took over a name from each other wait together, so that the team loses none of them. Give the page its old name back, or ask the person in charge; until then every page stays on this device as it is."));
+      meta(box, t("Pages that took over a name from each other wait together, so that the team loses none of them. Give the page they wait for its old name back, or ask the person in charge; until then every page stays on this device as it is."));
     }
     if ((info.heldTotal || 0) > held.length) meta(box, t("and {count} more", { count: info.heldTotal - held.length }));
     if (held.some(i => i.mixed)) {

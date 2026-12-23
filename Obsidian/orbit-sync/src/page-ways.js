@@ -92,7 +92,8 @@ function holdTogether(held, ways, { stage, actionOf }) {
   for (const { from, to, guess } of ways) {
     if (!causeOf(to)) continue;
     if (actionOf(from) === "delete") held.delete(from);
-    held.set(to, { ...entryOf(to, "move", [from, to], own.has(to) ? to : from), from, ...(guess ? { guess: true } : {}) });
+    const takesName = !own.has(from) && own.has(to) && left.has(to);
+    held.set(to, { ...entryOf(to, "move", [from, to], own.has(to) ? to : from), from, ...(takesName ? { because: to } : {}), ...(guess ? { guess: true } : {}) });
   }
   for (const p of stage) if (!held.has(p) && causeOf(p) && !moved.has(p) && !(left.has(p) && actionOf(p) === "delete")) held.set(p, entryOf(p, actionOf(p), [p]));
 }
