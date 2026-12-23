@@ -77,6 +77,29 @@ test("the answer that a page stays brings back nothing of an older page that had
   assert.deepEqual([isOpen(alice), isOpen(alice, OLD_VOTE)], [true, false]);
 });
 
+test("the answer that a renamed page stays brings back nothing of another page that had its earlier name since", async t => {
+  const { alice, bob, history, vote, remove, merge, exchange } = await team(t), now = Date.now, other = "another page\n";
+  let minutes = 0;
+  t.mock.method(Date, "now", () => now() + minutes * 60000);
+  await alice.vault.rename(alice.file(PAGE), NEW);
+  history.add([["R", NEW, text, PAGE]]);
+  await exchange();
+  minutes = 10;
+  alice.put(PAGE, other);
+  history.add([["A", PAGE, other]]);
+  await vote(alice, OLD_VOTE);
+  await remove(alice);
+  history.add([["D", PAGE, other]]);
+  await exchange();
+  minutes = 20;
+  await vote(alice, VOTE, NEW);
+  await remove(alice, NEW);
+  bob.put(NEW, longer);
+  await merge([["alice", ["D", NEW, text]]]);
+  await alice.service.keepPage({ path: NEW });
+  assert.deepEqual([isOpen(alice), isOpen(alice, OLD_VOTE)], [true, false]);
+});
+
 test("nothing comes back and nobody is told when the page that stays was deleted without Orbit", async t => {
   const { alice, bob, merge, vote } = await team(t);
   await vote(alice);
@@ -152,6 +175,36 @@ test("what went with an archived page comes back when it lives on under the name
   await exchange();
   assert.deepEqual([alice, bob].map(device => [isOpen(device), device.textOf(NEW), device.has(to), device.has(PAGE)]), [[true, longer, true, false], [true, longer, true, false]]);
   assert.deepEqual([restores(alice), alice.notices], [["alice:applied"], ["Restored a new name.md with what went with it."]]);
+});
+
+test("a page that a colleague renamed while its folder was archived brings back only what belongs to it, and the archive keeps the folder", async t => {
+  const { alice, bob, history, vote, exchange } = await team(t), base = history.head;
+  await vote(alice);
+  await vote(alice, OLD_VOTE, OTHER);
+  const { documents } = (await alice.service.apply({ action: "archive", paths: ["Notes"] })).operation, placeOf = page => documents.find(({ path }) => path === page).to, kept = [PAGE, OTHER].map(placeOf);
+  await bob.vault.rename(bob.file(PAGE), NEW);
+  bob.put(NEW, longer);
+  const archived = [PAGE, OTHER].map((page, at) => ["R", kept[at], files[page], page]);
+  history.add([], { parents: [history.commit(archived, { parents: [base], minute: 1 }), history.commit([["R", NEW, longer, PAGE]], { login: "bob", parents: [base], minute: 1 })], minute: 2 });
+  await exchange();
+  assert.deepEqual([isOpen(alice), isOpen(alice, OLD_VOTE)], [false, false]);
+  await alice.service.keepPage({ path: NEW, was: PAGE });
+  await exchange();
+  assert.deepEqual([alice, bob].map(device => [isOpen(device), isOpen(device, OLD_VOTE), device.textOf(NEW), kept.map(device.has)]), Array(2).fill([true, false, longer, [true, true]]));
+});
+
+test("a page that two members keep before they hear of each other goes again with its vote, and comes back with it", async t => {
+  const { alice, bob, exchange, remove } = await keptPage(t, "alice", { admins: ["alice", "bob"] });
+  await Promise.all([alice, bob].map(device => device.service.keepPage({ path: PAGE })));
+  await exchange();
+  assert.deepEqual([alice, bob].map(device => [isOpen(device), restores(device).sort()]), Array(2).fill([true, ["alice:applied", "bob:applied"]]));
+  await remove(alice);
+  await exchange();
+  assert.deepEqual([alice, bob].map(device => isOpen(device)), [false, false]);
+  alice.put(PAGE, longer);
+  await alice.settle();
+  await exchange();
+  assert.deepEqual([alice, bob].map(device => isOpen(device)), [true, true]);
 });
 
 test("what went with a page comes back, and nothing leaves the archive, when Git saw its archiving as a deletion", async t => {
