@@ -127,8 +127,8 @@ export function createMemoryFiles({ platform = "darwin", ignoresCase = platform 
     parent.node.children.delete(foldName(name));
     touch(parent.node);
   };
-  const guardLocked = (at, syscall, target, dest) => {
-    if (platform === "win32" && lockedElsewhere.has(foldName(at))) throw systemError("EBUSY", syscall, String(target), dest);
+  const guardLocked = (node, syscall, target, dest) => {
+    if (lockedElsewhere.has(node)) throw systemError("EBUSY", syscall, String(target), dest);
   };
   const sizeOf = node => (node.kind === "file" ? node.data.length : node.kind === "link" ? Buffer.byteLength(node.target) : 64 + 32 * node.children.size);
   const statOf = (node, options) => {
@@ -142,7 +142,7 @@ export function createMemoryFiles({ platform = "darwin", ignoresCase = platform 
     if (found.entry) {
       if (exclusive) throw systemError("EEXIST", syscall, String(target));
       if (found.entry.node.kind === "folder") throw systemError("EISDIR", syscall, String(target));
-      if (flag.startsWith("r") === false) guardLocked(found.at, syscall, target);
+      if (flag.startsWith("r") === false) guardLocked(found.entry.node, syscall, target);
       return { node: found.entry.node, at: found.at, created: false };
     }
     if (flag.startsWith("r")) throw systemError("ENOENT", syscall, String(target));
@@ -160,7 +160,16 @@ export function createMemoryFiles({ platform = "darwin", ignoresCase = platform 
   };
 
   const removeTree = (found, target, syscall) => {
-    guardLocked(found.at, syscall, target);
+    const { node } = found.entry;
+    guardLocked(node, syscall, target);
+    if (node.kind === "folder" && lockedElsewhere.size) {
+      const refusals = [];
+      for (const { name } of [...node.children.values()]) {
+        const inside = path.join(found.at, name);
+        try { removeTree(walk(inside, syscall, { followLast: false }), inside, syscall); } catch (error) { refusals.push(error); }
+      }
+      if (refusals.length) throw refusals[0];
+    }
     detach(found.parent, found.name);
     announce("rename", found.at);
   };
@@ -253,11 +262,11 @@ export function createMemoryFiles({ platform = "darwin", ignoresCase = platform 
       const source = need(from, "rename", { followLast: false });
       const target = walk(to, "rename", { followLast: false });
       const { node } = source.entry;
-      guardLocked(source.at, "rename", from, String(to));
+      guardLocked(node, "rename", from, String(to));
       if (node.kind === "folder" && target.trail.some(folder => folder.node === node)) throw systemError("EINVAL", "rename", String(from), String(to));
       if (target.entry && target.entry.node !== node) {
-        guardLocked(target.at, "rename", from, String(to));
         const other = target.entry.node;
+        guardLocked(other, "rename", from, String(to));
         if (platform === "win32" && other.kind === "folder") throw systemError("EPERM", "rename", String(from), String(to));
         if (other.kind === "folder" && node.kind !== "folder") throw systemError("EISDIR", "rename", String(from), String(to));
         if (other.kind !== "folder" && node.kind === "folder") throw systemError("ENOTDIR", "rename", String(from), String(to));
@@ -387,9 +396,9 @@ export function createMemoryFiles({ platform = "darwin", ignoresCase = platform 
       return () => listeners.delete(listener);
     },
     lockElsewhere(target) {
-      const key = foldName(need(target, "open").at);
-      lockedElsewhere.add(key);
-      return () => lockedElsewhere.delete(key);
+      const { node } = need(target, "open").entry;
+      lockedElsewhere.add(node);
+      return () => lockedElsewhere.delete(node);
     },
   };
 }
