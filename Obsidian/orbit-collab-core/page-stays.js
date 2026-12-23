@@ -17,6 +17,7 @@ const newest = stays => [...stays].sort(byArrival).at(-1) || null;
 const cameFrom = (stay, page) => { const last = newest(stay.prev); return last?.came.sha ? stay.prev.includes(page) : Boolean(last) && (last === page || cameFrom(last, page)); };
 const isBy = (login, step) => Boolean(login) && step.login === login;
 const isHere = stay => !stay.left.length;
+const exitsOf = inGit => stay => (inGit ? stay.left.filter(exit => exit.by.sha) : stay.left);
 const isElsewhere = stay => stay.left.some(exit => exit.to && nfc(exit.to.path) !== nfc(stay.path));
 const hasText = blob => Boolean(blob) && !EMPTY_FILES.has(blob);
 const isRemoval = (exit, stay, { path, by }) => {
@@ -174,16 +175,16 @@ class PageStays {
     const isKnown = exit => (this.isFirstAfter(read, exit) ? isThere(exit) || isOwn(exit) : isThere(exit) && isOwn(exit) && isSoon(exit));
     return (this.pageIn(path, head)?.left || []).filter(exit => exit.by.sha && isKnown(exit));
   }
-  pageSince(path, { since = 0, gone = null, ahead = null, writer = "", slack = 0, event = "", commit = "" } = {}) {
+  pageSince(path, { since = 0, gone = null, ahead = null, writer = "", slack = 0, event = "", commit = "", inGit = false } = {}) {
     const read = this.pageIn(path, commit);
     if (read) return read;
-    const stays = [...this.at(path)].sort(byArrival), last = gone ? stays.flatMap(stay => stay.left).find(exit => exit.by.sha === gone) : null, timed = gone === null || (gone !== "" && !last), came = this.brought.get(event);
+    const stays = [...this.at(path)].filter(stay => !inGit || stay.came.sha).sort(byArrival), exits = exitsOf(inGit), last = gone ? stays.flatMap(exits).find(exit => exit.by.sha === gone) : null, timed = gone === null || (gone !== "" && !last), came = this.brought.get(event);
     const known = [last, ...(ahead ? this.exitsAhead(path, ahead, since) : [])].filter(Boolean);
     const endOf = exit => (exit.to && nfc(exit.to.path) === nfc(path) ? exit.by : stepOf(exit)), isPast = step => step.at < since - since % 1000 - (timed && !isBy(writer, step) ? slack : 0);
     const isLater = exit => (exit.by.sha ? Boolean(came) || !(timed || exit.pasted) || !isPast(endOf(exit)) : exit.by.at > since);
     const isSeen = exit => (came ? exit.by !== came && Boolean(exit.by.sha) && knows(came, exit.by) : known.some(({ by }) => knows(by, exit.by)));
     const distance = stay => (!came || knows(came, stay.came) ? 0 : knows(stay.came, came) ? 1 : 2);
-    return stays.filter(stay => !stay.left.some(isSeen) && (isHere(stay) || stay.left.some(isLater))).sort((a, b) => distance(a) - distance(b) || byArrival(a, b))[0] || null;
+    return stays.filter(stay => !exits(stay).some(isSeen) && (!exits(stay).length || exits(stay).some(isLater))).sort((a, b) => distance(a) - distance(b) || byArrival(a, b))[0] || null;
   }
   turnsAt(path, record) {
     const stays = [...this.at(path)].sort(byArrival), turns = [];
@@ -218,12 +219,12 @@ class PageStays {
   }
 
   placesSince(path, { here = false, ...record } = {}) {
-    const page = this.pageSince(path, record), places = new Map(), seen = new Set();
+    const page = this.pageSince(path, record), exits = exitsOf(record.inGit), places = new Map(), seen = new Set();
     const mayBe = here ? isHere : stay => !stay.left.some(exit => exit.by.sha) || !stay.left.some(exit => exit.to);
     const go = stay => {
       if (seen.has(stay)) return;
       seen.add(stay);
-      for (const exit of [...stay.left].sort(byStep)) if (exit.to) go(exit.to);
+      for (const exit of [...exits(stay)].sort(byStep)) if (exit.to) go(exit.to);
       if (mayBe(stay) && !this.staysHere(stay)) places.set(nfc(stay.path), stay.path);
     };
     if (page) go(page);

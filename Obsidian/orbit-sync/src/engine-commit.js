@@ -123,10 +123,9 @@ class CommitPart {
   }
 
   movedPages(turn) {
-    if (this.state.accessError?.kind === "step") return new Map();
-    const ways = this.renames.waysSince(turn), guard = this.accessGuardNow, ends = ([to, { first }]) => [to, first].filter(Boolean);
+    const ways = this.renames.waysSince(turn), guard = this.accessGuardNow, isUnjudged = this.state.accessError?.kind === "step", ends = ([to, { first }]) => [to, first].filter(Boolean);
     const refused = guard?.rules ? this.pathRefusals([...new Set([...ways].flatMap(ends))], () => "edit", guard) : new Map();
-    return new Map([...ways].filter(way => !ends(way).some(p => refused.has(p))));
+    return new Map([...ways].map(([to, way]) => [to, { ...way, isWhole: isUnjudged || ends([to, way]).some(p => refused.has(p)) }]));
   }
 
   async moveTrees({ entries }, parent, ways) {

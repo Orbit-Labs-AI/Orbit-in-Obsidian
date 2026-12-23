@@ -7,11 +7,11 @@ const MAX_STEPS = 8, START = -Infinity, END = Infinity, LAST = Number.MAX_SAFE_I
 
 function pagesOf(change, ways, mayShow) {
   const pages = [], users = new Map();
-  for (const [to, { first, steps, freed }] of ways) {
+  for (const [to, { first, steps, freed, isWhole }] of ways) {
     if (!steps.length) continue;
     const from = steps[0].was, { now } = change.get(to) || {}, { was } = change.get(first) || {};
     if (from === to || !isFile(now) || !isPage(from) || !isPage(to) || !hasText(was || now)) continue;
-    const page = { from, to, was: was || now, isNew: !was, reports: [...steps] };
+    const page = { from, to, was: isWhole ? now : was || now, isNew: !was, reports: [...steps] };
     page.visits = visitsOf(page, freed);
     for (const visit of page.visits) if (!(users.get(visit.name)?.came > visit.came)) users.set(visit.name, { page, came: visit.came });
     pages.push(page);

@@ -106,7 +106,9 @@ class Renames {
 
   pagesSince(turn) { return new Map([...pagesOf(this.open()), ...pagesOf(this.open(turn))]); }
 
-  waysSince(turn) { return new Map([...chainsOf(this.open()), ...chainsOf(this.open(turn))]); }
+  ways() { return chainsOf(this.open()); }
+
+  waysSince(turn) { return new Map([...this.ways(), ...chainsOf(this.open(turn))]); }
 
   movedSince(turn, isTaken) {
     return [...chainsOf(this.open())].filter(([, { first, steps }]) => first && steps.at(-1).turn > turn && !steps.some(({ now }) => isTaken(now))).map(([name]) => name);
