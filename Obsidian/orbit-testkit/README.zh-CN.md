@@ -209,7 +209,7 @@ test("the Enter that ends a composition does not send the reply", () => {
 有 66 段小程序在 Chrome 里用真实的点击、按键、输入法和拖动跑过，测试要求这个 DOM 的回答与录下的完全一致（`test/helpers/record-dom-answers.mjs` 可以重新录制）。因此 `children` 会随文档变化，也不是数组；`style.width = 10` 不起作用；有焦点的元素被移除时会收到 `blur`；`focus()` 对隐藏、禁用或 inert 的元素无效。
 
 - 像人一样操作：`click`、`rightClick`、`hover`、`type`、`press("Enter", { mod: true })`、`compose`、`paste`、`choose`、`drag`、`dropFiles`、`scroll`、`leaveWindow`、`comeBack`。它们只碰得到显示出来的东西，碰不到时会说明原因。监听函数抛错，这个动作就抛错；其他错误会让时钟的下一步失败。`element.click()` 仍然是代码自己触发的点击。
-- 尺寸与样式：`<style>` 元素和 `dom.css(".row", { height: "28px" })` 都生效，包括权重、变量和媒体查询。布局很简单：块上下排列，flex 行左右排列，一个字符 8×20 像素。`dom.place(element, { left, top, width, height })` 可以手动指定位置。外观不要在这里测。
+- 尺寸与样式：`<style>` 元素和 `dom.css(".row", { height: "28px" })` 都生效，包括权重、嵌套、变量和媒体查询。布局很简单：块上下排列，flex 行左右排列，一个字符 8×20 像素。`dom.place(element, { left, top, width, height })` 可以手动指定位置。外观不要在这里测。
 - 窗口：`openWindow()` 打开第二个窗口，它像弹出窗口一样有自己的一套类；`resize`、`setMedia({ dark: true })`、`hide` 和 `setOnline` 改变周围环境。
 - 残留：先 `const before = dom.snapshot()`，之后用 `dom.leftovers(before)` 列出留下的每个监听函数、观察器、元素和类名。
 
@@ -238,6 +238,10 @@ test("the Enter that ends a composition does not send the reply", () => {
 ## Obsidian 宿主
 
 `obsidian.mjs` 的 `createObsidian({ files })` 返回 `app`、`obsidian` 模块、`clock`、`dom`、`disk` 和 `sandbox()`。用 `await host.load("orbit-notify")` 在恢复布局前单独加载真实插件，或用 `await host.start(["orbit-identity", "orbit-notify"])` 按指定顺序启动。各插件共享窗口，但模块缓存独立。宿主登记编辑器扩展，不执行扩展，也不渲染 Markdown。菜单、通知、对话框控件和设置使用测试 DOM。最后调用 `await host.dispose()`。
+
+## 按键与作用域
+
+`app.keymap` 与 Obsidian 1.15.1 一致。每个窗口有自己的一叠按键作用域（scope），最上面的一个比获得焦点的输入框先看到按键。由其中第一条匹配的登记决定，只有返回 `false` 才不让按键到达输入框。这个作用域不认识的按键交给它的 parent，不会落到叠在下面的那一个。对话框打开时带着自己的作用域，并把焦点移到第一个控件；关闭时两者都还回去。测试里用 `host.dom.press("Enter", { mod: true })` 按键，不要直接调用处理函数。`host.openScopes()` 列出此刻打开的作用域，`compose()` 收尾时会指出测试留下的那些。
 
 ## 离线 HTTP
 

@@ -52,6 +52,12 @@ describe("a device that has never known the team and cannot verify who maintains
     }
   });
 
+  it("keeps notes in the private folder that the committed rules name on this device, also when the vault has a file in it already", async t => {
+    const s = withBase(t, { "Private/README.md": "what this folder is for\n" }), bob = newDevice(s, shallow(s));
+    assert.deepEqual(await leaves(s, bob, "shallow"), [NOTE]);
+    assert.equal(bob.skipped()[DIARY], "held until this device can verify who maintains the team");
+  });
+
   it("follows the team's rules as soon as the missing history is there and Obsidian has restarted", async t => {
     const s = withBase(t), folder = shallow(s), bob = newDevice(s, folder);
     await leaves(s, bob, "shallow");

@@ -304,6 +304,18 @@ describe("the ballot follows the same rules", () => {
     }
   });
 
+  it("words whose tick was taken off while Other was open stay in the field, and are no unsaved answer when Other is closed and opened again", () => {
+    for (const mode of ["multiple", "single"]) for (const before of [null, own("r1", ["other"], "Three lines")]) {
+      const { draft, ballot } = ballotOf(before), saved = own("r2", ["a"]);
+      if (!before) ballot.answer({ choices: ["other"], otherText: "Three lines" });
+      ballot.answer({ choices: ["a"] });
+      over(ballot.press(), "saved", saved);
+      ballot.meet(saved);
+      for (const ids of [["a"], ["a", "other"]]) ballot.fit(offering(ids, { mode }));
+      assert.deepEqual([ballot.choices, ballot.otherText, draft.unsaved], [["a"], "Three lines", false], mode);
+    }
+  });
+
   it("words that can no longer be sent also stay when the ballot returns to a written answer that was saved before", () => {
     for (const back of [ballot => ballot.fit(offering(["a"])), ballot => ballot.restore()]) {
       const { draft, ballot } = ballotOf(own("r1", ["other"], "Tea"));

@@ -135,7 +135,7 @@ class AccessPart {
       }
     }
     await this.rememberMoves(held);
-    const skip = new Set();
+    const skip = new Set(this.emptied.paths());
     for (const e of held.values()) { skip.add(e.path); if (e.from) skip.add(e.from); }
     const out = stage.filter(p => !skip.has(p));
     await this.settleAccess(held);
@@ -440,13 +440,13 @@ class AccessPart {
       const e = owner.get(p), st = status.get(p), pulled = theirs.get(p), was = bases.get(p);
       if (!st || (pulled && SPECIAL.has(pulled.mode))) continue;
       if (st.x === "D" || st.y === "D") {
-        if (e.action === "move" && e.from === p && pulled && was) {
+        if (e.action === "move" && !e.guess && e.from === p && pulled && was) {
           if (changed.has(e.path) || pending.has(e.path)) {
             this._log("info", "sync.access-move-source-back", { path: p, to: e.path }, { keep: true });
             continue;
           }
           merge(e.path, was.sha, p);
-        } else if (e.action === "delete" && pulled) this.noteAccess({ path: p, kind: "restored" });
+        } else if ((e.action === "delete" || e.guess) && pulled) this.noteAccess({ path: p, kind: "restored" });
         continue;
       }
       if (!pulled) { if (was) prep.orphans.push(p); continue; }

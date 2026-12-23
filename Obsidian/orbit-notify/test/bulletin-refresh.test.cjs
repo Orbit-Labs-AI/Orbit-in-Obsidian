@@ -1,18 +1,18 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { viewsEnv, identityApi, memoryStore, inboxPlugin, openView, FIXTURE_NOW_MS } = require("./views-env.cjs");
+const { viewsEnv, identityApi, accountStore, inboxPlugin, openView, FIXTURE_NOW_MS } = require("./views-env.cjs");
 
-async function activity(run) {
-  const env = await viewsEnv();
-  const store = memoryStore(), api = identityApi(), plugin = inboxPlugin(env, { api, store });
+async function activity(t, run) {
+  const env = await viewsEnv(t);
+  const store = accountStore(env), api = identityApi(), plugin = inboxPlugin(env, { api, store });
   plugin.ensureAccount = async () => store;
   plugin.device.bulletin = env.bulletinState(null);
-  try { await run({ env, store, api, plugin }); }
-  finally { env.done(); }
+  await run({ env, store, api, plugin });
+
 }
 
-test("refresh replaces edited activity text without rebuilding unchanged rows", () => activity(async ({ env, api, plugin }) => {
+test("refresh replaces edited activity text without rebuilding unchanged rows", t => activity(t, async ({ env, api, plugin }) => {
   const before = [
     { type: "thread", id: "c1", path: "Notes/Plan.md", topic: { kind: "document", id: "c1" }, text: "Friday" },
     { type: "decision", id: "d1", title: "Friday?" },
@@ -27,20 +27,20 @@ test("refresh replaces edited activity text without rebuilding unchanged rows", 
   const row = selector => view.body.querySelector(".orbit-notify-feed-row" + selector);
   try {
     await view.onOpen();
-    await env.settle();
+    await env.clock.frame(2);
     const kept = row("[data-id=t2]");
     assert.ok(kept);
     assert.match(row("[data-kind=thread]").textContent, /Friday/);
     events = [{ ...before[0], text: "Monday" }, { ...before[1], title: "Monday?" }, { ...before[2], assignee: "carol" }, { ...before[3], summary: "Monday" }, before[4]];
     await view.read();
-    await env.settle();
+    await env.clock.frame(2);
     for (const kind of ["thread", "decision", "release"]) assert.match(row(`[data-kind=${kind}]`).textContent, /Monday/);
     assert.match(row("[data-id=t1]").textContent, /Carol/);
     assert.ok(row("[data-id=t2]") === kept, "an unchanged task keeps its row");
   } finally { await view.onClose(); }
 }));
 
-test("closing an older visit cannot replace the newer visit and commit on another device", () => activity(async ({ plugin, store }) => {
+test("closing an older visit cannot replace the newer visit and commit on another device", t => activity(t, async ({ plugin, store }) => {
   const visit = FIXTURE_NOW_MS - 20000, later = visit + 10000;
   const write = plugin.markVisit("first", visit);
   store.setMany({ "visit:head": "second", "visit:at": later });
@@ -52,7 +52,7 @@ test("closing an older visit cannot replace the newer visit and commit on anothe
   assert.equal(store.get("visit:at"), FIXTURE_NOW_MS);
 }));
 
-test("a failed page comparison is retried on the next read and a properties-only edit disappears", () => activity(async ({ plugin }) => {
+test("a failed page comparison is retried on the next read and a properties-only edit disappears", t => activity(t, async ({ plugin }) => {
   const row = { type: "edited", base: "first", last: "second", start: "Plan.md", gitPath: "Plan.md" };
   let tries = 0;
   plugin.readBlobs = async specs => {
