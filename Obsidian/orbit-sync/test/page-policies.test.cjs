@@ -164,6 +164,25 @@ for (const busy of [1, 2]) test(`an edit that waits only because the rename inde
   assert.equal(bob.engine.status().state, "synced");
 });
 
+test("an edit that waits only because the rename index is busy stays in the vault when the team deletes its page, and then goes out with a note about the deletion", async t => {
+  const s = await team(t), app = { vault: { adapter: { getBasePath: () => s.bob }, getAbstractFileByPath: path => (s.read(s.bob, path) === null ? null : { path }) } }, moves = new PathMoves({ app, index: null });
+  t.after(() => moves.dispose());
+  let isBusy = false;
+  const index = { ready: path => !isBusy && moves.isRead(path), leftFrom: path => moves.leftFrom(path), current: async () => !isBusy && moves.current(), trail: (...args) => moves.trail(...args) };
+  const bob = device(t, s, { hooks: { moves: () => index, pageRefused: () => false, pulling: detail => moves.pullBegins(detail), pulled: detail => moves.pullEnds(detail) } });
+  await moves.start();
+  await bob.sync();
+  s.commitAs(s.maint, "alice deletes the page", { [OPEN]: null });
+  edit(s, OPEN);
+  isBusy = true;
+  await bob.sync();
+  assert.deepEqual([/by bob/.test(s.read(s.bob, OPEN)), s.remoteText(OPEN)], [true, null]);
+  isBusy = false;
+  await bob.sync();
+  const notes = s.git(s.remote, "ls-tree", "-r", "--name-only", "collab").split("\n").filter(path => path.includes("/conflicts/")).map(path => JSON.parse(s.remoteText(path)));
+  assert.deepEqual([bob.held(), isPublished(s, OPEN), notes.map(({ path, kind }) => [path, kind])], [[], true, [[OPEN, "deleted"]]]);
+});
+
 test("while a pull that did not get through is still announced, only the pages it moves wait, and before the first read no page does", async t => {
   const s = await team(t), app = { vault: { adapter: { getBasePath: () => s.bob }, getAbstractFileByPath: () => null } }, moves = new PathMoves({ app, index: null });
   t.after(() => moves.dispose());
