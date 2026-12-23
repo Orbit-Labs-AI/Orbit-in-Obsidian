@@ -25,13 +25,14 @@ test("a to-do whose task was completed elsewhere settles by itself: it leaves th
   assert.deepEqual(result.archived.map(row => [row.id, row.ended, row.settled]), [[done, "completed", true]]);
 });
 
-test("a to-do that was done while its member waited for the page's new owner ends as completed, not as given to somebody else", async t => {
-  const done = id("done");
+test("a mention that leaves the to-dos of a member who waits for the page's new owner ends as completed, and as given to somebody else only when the member is off it", async t => {
+  const waits = id("waits"), off = id("off"), mention = (key, people) => ({ ...task(key, "", "todo"), nativeKind: "mention", assignees: [], ...people });
+  const snapshot = targetId => ({ kind: "task", category: "assignment", targetId });
   const { archived } = await settled(t, {
-    records: { task: [{ ...task("t1", "", "done"), assignees: [], waiting: [READER] }] },
-    marks: { ["s:" + done]: { kind: "task", category: "assignment", targetId: "t1" } },
+    records: { task: [mention("m1", { waiting: [READER] }), mention("m2", { waiting: ["carol"] })] },
+    marks: { ["s:" + waits]: snapshot("m1"), ["s:" + off]: snapshot("m2") },
   });
-  assert.deepEqual(archived.map(row => [row.id, row.ended]), [[done, "completed"]]);
+  assert.deepEqual(Object.fromEntries(archived.map(row => [row.id, row.ended])), { [waits]: "completed", [off]: "unassigned" });
 });
 
 test("a vote archived by the action that answered it ends like a to-do that settled elsewhere: nothing waits, so there is nothing to restore", async t => {
