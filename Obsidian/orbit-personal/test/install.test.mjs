@@ -67,19 +67,16 @@ async function installRelease(version, vault, extra = EVERYTHING, disk = null) {
 }
 
 const oldVault = () => vaultWith(`vault-${copies++}`, {
-  ...Object.fromEntries(["orbit-board", "orbit-notify", "orbit-split-explorer", "orbit-tweet-card"].flatMap(id => [
+  ...Object.fromEntries(["orbit-personal", "orbit-board", "orbit-notify", "orbit-split-explorer", "orbit-tweet-card"].flatMap(id => [
     [`.obsidian/plugins/${id}/main.js`, `${id} old`],
-    [`.obsidian/plugins/${id}/manifest.json`, JSON.stringify({ id, version: "0.0.1" })],
+    [`.obsidian/plugins/${id}/manifest.json`, JSON.stringify({ id, version: "0.0.11" })],
     [`.obsidian/plugins/${id}/data.json`, JSON.stringify({ of: id })],
   ])),
-  ".obsidian/plugins/orbit-identity/manifest.json": JSON.stringify({ id: "orbit-identity", name: "Orbit in Obsidian Personal", version: "0.0.1" }),
-  ".obsidian/plugins/orbit-identity/main.js": "the record service of 0.0.1",
-  ".obsidian/plugins/orbit-identity/data.json": JSON.stringify({ language: "en", excludedFolders: ["Old"] }),
   ".obsidian/plugins/orbit-notify/activity/device/log.jsonl": "{}\n",
   ".obsidian/plugins/orbit-tweet-card/cache.json": '{"schema":1,"entries":[]}',
   ".obsidian/plugins/dataview/main.js": "another plugin",
-  [LIST]: JSON.stringify(["dataview", "orbit-identity", "orbit-board"]),
-  "Orbit/data/scope.json": JSON.stringify({ version: 1, watchedFolders: ["Notes"], excludedFolders: ["Private"] }),
+  [LIST]: JSON.stringify(["dataview", "orbit-board", "orbit-personal"]),
+  "Orbit/data/scope.json": JSON.stringify({ schema: 1, watchedFolders: ["Notes"], excludedFolders: ["Private"] }),
   "Orbit/store.json": JSON.stringify({ schema: 1, store: "orbit-personal", layout: 1 }),
   "Notes/Plan.md": "# Plan\n",
 });
@@ -92,26 +89,50 @@ async function withCopy(vault, use) {
 
 const WRITTEN = [
   ...ALL_PLUGINS.flatMap(id => ["main.js", "manifest.json", "styles.css"].map(name => `plugins/${id}/${name}`)),
-  "plugins/orbit-personal/data.json", "Orbit/data/scope.json", "plugins/orbit-board/data.json", "community-plugins.json", "plugins/orbit-identity",
+  "Orbit/data/scope.json", "plugins/orbit-board/data.json", "community-plugins.json",
 ];
 
 describe("the installation is one step: all of it, or the vault as it was", () => {
   before(async () => { temp = await mkdtemp(path.join(os.tmpdir(), "orbit-personal-install-")); });
   after(async () => { if (temp) await rm(temp, { recursive: true, force: true }); });
 
-  it("updates 0.0.1 and older plugins from the unpacked release alone, with settings, scan scope and the enabled list, and keeps every data.json and every other file", async () => {
+  it("updates an earlier version from the unpacked release alone, with scan scope and the enabled list, and keeps every data.json and every other file", async () => {
     const vault = await oldVault(), before = await tree(vault), result = await installRelease("new", vault), after = await tree(vault);
     assert.equal(result.code, 0, result.out);
     for (const id of ALL_PLUGINS) assert.equal(after[`.obsidian/plugins/${id}/main.js`], `${id} new`);
-    for (const kept of ["plugins/orbit-notify/data.json", "plugins/orbit-split-explorer/data.json", "plugins/orbit-tweet-card/data.json", "plugins/orbit-notify/activity/device/log.jsonl", "plugins/orbit-tweet-card/cache.json", "plugins/dataview/main.js"]) {
+    for (const kept of ["plugins/orbit-personal/data.json", "plugins/orbit-notify/data.json", "plugins/orbit-split-explorer/data.json", "plugins/orbit-tweet-card/data.json", "plugins/orbit-notify/activity/device/log.jsonl", "plugins/orbit-tweet-card/cache.json", "plugins/dataview/main.js"]) {
       assert.equal(after[`.obsidian/${kept}`], before[`.obsidian/${kept}`], kept);
     }
     assert.equal(after["Notes/Plan.md"], "# Plan\n");
-    assert.deepEqual(JSON.parse(after[".obsidian/plugins/orbit-personal/data.json"]), { language: "en" });
     assert.deepEqual(JSON.parse(after[".obsidian/plugins/orbit-board/data.json"]), { of: "orbit-board", projectRoot: "Projects" });
-    assert.deepEqual(JSON.parse(after["Orbit/data/scope.json"]), { version: 1, watchedFolders: ["Notes"], excludedFolders: ["Private", "Old", "Archive"] });
+    assert.deepEqual(JSON.parse(after["Orbit/data/scope.json"]), { schema: 1, watchedFolders: ["Notes"], excludedFolders: ["Private", "Archive"] });
     assert.deepEqual(JSON.parse(after[LIST]), ["dataview", ...ALL_PLUGINS]);
-    assert.equal(Object.keys(after).some(name => name.includes("orbit-identity") || name.includes(".orbit-personal-install-")), false, "neither the old plugin nor a working folder stays");
+    assert.equal(Object.keys(after).some(name => name.includes(".orbit-personal-install-")), false, "no working folder stays");
+  });
+
+  it("leaves the scan scope alone unless --exclude adds to it, in the form of every version and with every folder that Board takes", async () => {
+    const scopes = [{ schema: 1, watchedFolders: ["Notes"], excludedFolders: ["Private"] }, { version: 1, watchedFolders: [""], excludedFolders: ["Private"] }, { schema: 1, watchedFolders: [], excludedFolders: [".trash", "A: B"] }];
+    for (const scope of scopes) {
+      const vault = await oldVault(), file = path.join(vault, "Orbit/data/scope.json"), text = JSON.stringify(scope);
+      await writeFile(file, text);
+      const result = await installRelease("new", vault, ["--enable"]);
+      assert.equal(result.code, 0, result.out);
+      assert.equal(await readFile(file, "utf8"), text);
+    }
+    const vault = await oldVault(), file = path.join(vault, "Orbit/data/scope.json");
+    await writeFile(file, JSON.stringify(scopes[1]));
+    assert.equal((await installRelease("new", vault, ["--exclude", "Archive"])).code, 0);
+    assert.deepEqual(JSON.parse(await readFile(file, "utf8")), { schema: 1, watchedFolders: [""], excludedFolders: ["Private", "Archive"] });
+  });
+
+  it("refuses a vault of 0.0.1, whose records no code moves any more, and says which version comes first", async () => {
+    const vault = await vaultWith(`vault-${copies++}`, {
+      ".obsidian/plugins/orbit-identity/manifest.json": JSON.stringify({ id: "orbit-identity", name: "Orbit in Obsidian Personal", version: "0.0.1" }),
+      ".obsidian/plugins/orbit-identity/main.js": "the record service of 0.0.1", "Collaboration/store.json": "{}",
+    }), before = await tree(vault), result = await installRelease("new", vault);
+    assert.equal(result.code, 1);
+    assert.match(result.out, /0\.0\.1.*Install 0\.0\.9 first/s);
+    assert.deepEqual(await tree(vault), before);
   });
 
   it("updates an installed release a second time and changes only the program files", async () => {
@@ -123,11 +144,10 @@ describe("the installation is one step: all of it, or the vault as it was", () =
     assert.deepEqual(changed.sort(), ALL_PLUGINS.flatMap(id => ["main.js", "manifest.json", "styles.css"].map(name => `.obsidian/plugins/${id}/${name}`)).sort());
   });
 
-  it("puts everything back when any single write fails, from the first program file to the removal of 0.0.1", { timeout: 120_000 }, async () => {
+  it("puts everything back when any single write fails, from the first program file to the list of enabled plugins", { timeout: 120_000 }, async () => {
     const vault = await oldVault(), before = await tree(vault);
     await Promise.all(WRITTEN.map(target => withCopy(vault, async copy => {
-      const busy = target === "plugins/orbit-identity" ? "before/.obsidian/plugins/orbit-identity" : target;
-      const result = await installRelease("new", copy, EVERYTHING, { busy: [{ path: busy }] });
+      const result = await installRelease("new", copy, EVERYTHING, { busy: [{ path: target }] });
       assert.equal(result.code, 1, `${target}: ${result.out}`);
       assert.match(result.out, /as it was before/, target);
       assert.match(result.out, /Close Obsidian/, target);
@@ -204,7 +224,7 @@ describe("the installation is one step: all of it, or the vault as it was", () =
   it("does not touch the work of an installer that is still running", async () => {
     const vault = await oldVault(), work = path.join(vault, ".obsidian/.orbit-personal-install-other");
     await mkdir(work, { recursive: true });
-    await writeFile(path.join(work, "journal.json"), JSON.stringify({ version: 1, pid: process.pid, files: [], folders: [], moved: [] }));
+    await writeFile(path.join(work, "journal.json"), JSON.stringify({ version: 1, pid: process.pid, files: [], folders: [] }));
     const before = await tree(vault), result = await installRelease("new", vault);
     assert.equal(result.code, 1);
     assert.match(result.out, /still running/);
@@ -214,7 +234,7 @@ describe("the installation is one step: all of it, or the vault as it was", () =
   it("takes back an installation that was cut off long ago, although another program has its process number by now", async () => {
     const vault = await oldVault(), before = await tree(vault), work = path.join(vault, ".obsidian/.orbit-personal-install-other"), journal = path.join(work, "journal.json");
     await mkdir(work, { recursive: true });
-    await writeFile(journal, JSON.stringify({ version: 1, pid: process.pid, files: [], folders: [], moved: [] }));
+    await writeFile(journal, JSON.stringify({ version: 1, pid: process.pid, files: [], folders: [] }));
     const past = new Date(Date.now() - 3_600_000);
     await utimes(journal, past, past);
     const result = await installRelease("new", vault), after = await tree(vault);

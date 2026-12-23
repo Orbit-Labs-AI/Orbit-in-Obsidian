@@ -9,7 +9,6 @@ const CORE_IDS = ['orbit-personal', 'orbit-board', 'orbit-notify', 'orbit-split-
 const NETWORK_IDS = ['orbit-projects', 'orbit-tweet-card'];
 const FILES = ['main.js', 'manifest.json', 'styles.css'];
 const OLD_ID = 'orbit-identity';
-const CARRIED = ['language', 'remindersEnabled', 'textWidthSlider', 'textWidthDefault', 'textWidthSliderLength'];
 const OTHER_SUITE = ['orbit-sync', 'orbit-decisions', 'orbit-comments'];
 const STORE = 'Orbit', MARKER = { schema: 1, store: 'orbit-personal', layout: 1 };
 const WORK = '.orbit-personal-install-', JOURNAL = 'journal.json', LONGEST_RUN_MS = 10 * 60_000;
@@ -80,14 +79,9 @@ async function putBack(work, { name, before, next }) {
   await store(staged, await readFile(path.join(work, 'before', name)));
   await rename(staged, file);
 }
-async function putFolderBack(work, name) {
-  const saved = path.join(work, 'before', name);
-  if (await kind(saved) === 'folder') await rename(saved, placeOf(name));
-}
-async function undo(work, { files, folders, moved }) {
+async function undo(work, { files, folders }) {
   const failures = [];
   const attempt = async (name, step) => { try { await step(); } catch (error) { failures.push(`${name} (${error.message})`); } };
-  for (const name of moved.toReversed()) await attempt(name, () => putFolderBack(work, name));
   for (const change of files.toReversed()) await attempt(change.name, () => putBack(work, change));
   for (const name of folders.toReversed()) await rmdir(placeOf(name)).catch(() => {});
   return failures;
@@ -116,9 +110,9 @@ async function takeBackEarlierRuns() {
   return found;
 }
 
-async function apply({ files, folders, moved }) {
+async function apply({ files, folders }) {
   const work = await mkdtemp(path.join(config, WORK));
-  const journal = { version: 1, pid: process.pid, files: files.map(({ name, before, next }) => ({ name, before: digest(before), next: digest(next) })), folders, moved };
+  const journal = { version: 1, pid: process.pid, files: files.map(({ name, before, next }) => ({ name, before: digest(before), next: digest(next) })), folders };
   let stopped = null, started = false;
   const stop = () => { stopped ??= new Error('The installation was stopped'); };
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
@@ -129,7 +123,6 @@ async function apply({ files, folders, moved }) {
       await store(path.join(work, 'next', name), next);
       if (before !== null) await store(path.join(work, 'before', name), before);
     }
-    for (const name of moved) await mkdir(path.dirname(path.join(work, 'before', name)), { recursive: true });
     await writeFile(path.join(work, 'journal.new'), JSON.stringify(journal));
     proceed();
     started = true;
@@ -139,10 +132,6 @@ async function apply({ files, folders, moved }) {
       proceed();
       if (digest(await bytesOf(placeOf(name))) !== digest(before)) throw new Error(`${name} changed during the installation`);
       await rename(path.join(work, 'next', name), placeOf(name)).catch(error => { throw Object.assign(new Error(`${name} could not be written (${error.message})`), { code: error.code }); });
-    }
-    for (const name of moved) {
-      proceed();
-      await rename(placeOf(name), path.join(work, 'before', name)).catch(error => { throw Object.assign(new Error(`${name} could not be removed (${error.message})`), { code: error.code }); });
     }
     for (const { name, next } of files) if (digest(await bytesOf(placeOf(name))) !== digest(next)) throw new Error(`${name} was not written completely`);
     proceed();
@@ -168,14 +157,10 @@ const isObject = value => value !== null && typeof value === 'object' && !Array.
 
 const oldFolder = path.join(pluginsFolder, OLD_ID), oldKind = await kind(oldFolder);
 if (!['folder', null].includes(oldKind)) fail(`The plugin folder ${OLD_ID} is a link or a file. Nothing was installed.`);
-const update = oldKind === 'folder' && await holdsProgram(oldFolder);
-let oldSettings = null;
-if (update) {
-  for (const file of ['manifest.json', 'data.json']) if (!['file', null].includes(await kind(path.join(oldFolder, file)))) fail(`${OLD_ID}/${file} in the vault is not a regular file. Nothing was installed.`);
+if (oldKind === 'folder' && await holdsProgram(oldFolder)) {
   const manifest = await readJson(path.join(oldFolder, 'manifest.json'));
-  if (!isObject(manifest) || manifest.id !== OLD_ID || manifest.name !== 'Orbit in Obsidian Personal') fail(`This vault has the plugin ${OLD_ID} of the Orbit suite for shared vaults, which Orbit in Obsidian Personal must not be mixed with. Nothing was installed.`);
-  oldSettings = await readJson(path.join(oldFolder, 'data.json'));
-  if (oldSettings !== null && !isObject(oldSettings)) fail(`${OLD_ID}/data.json is not a settings object. Nothing was installed.`);
+  if (isObject(manifest) && manifest.name === 'Orbit in Obsidian Personal') fail('This vault holds version 0.0.1, and this version no longer moves its records. Install 0.0.9 first, start Obsidian once, then install this version. Nothing was installed.');
+  fail(`This vault has the plugin ${OLD_ID} of the Orbit suite for shared vaults, which Orbit in Obsidian Personal must not be mixed with. Nothing was installed.`);
 }
 for (const id of IDS) {
   const target = path.join(pluginsFolder, id);
@@ -185,7 +170,7 @@ for (const id of IDS) {
 const settings = { 'orbit-personal': await readJson(path.join(pluginsFolder, 'orbit-personal/data.json')), 'orbit-board': await readJson(path.join(pluginsFolder, 'orbit-board/data.json')) };
 for (const [id, data] of Object.entries(settings)) if (data !== null && !isObject(data)) fail(`${id}/data.json is not a settings object. Nothing was installed.`);
 const enabledFile = path.join(config, 'community-plugins.json');
-const enabled = options.enable || update ? (await readJson(enabledFile) ?? (options.enable ? [] : null)) : null;
+const enabled = options.enable ? await readJson(enabledFile) ?? [] : null;
 if (enabled !== null && (!Array.isArray(enabled) || enabled.some(id => typeof id !== 'string'))) fail('community-plugins.json is not a list of plugin IDs. Nothing was installed.');
 
 const storeName = (await readdir(vault)).find(name => name.toLowerCase() === STORE.toLowerCase());
@@ -207,17 +192,16 @@ if (storeName) {
 
 const dataFolder = path.join(storeFolder, 'data'), scopeFile = path.join(dataFolder, 'scope.json');
 if (!['folder', null].includes(await kind(dataFolder)) || !['file', null].includes(await kind(scopeFile))) fail(`${STORE}/data or its scope.json is a link or not what it should be. Nothing was installed.`);
-const scope = await readJson(scopeFile);
 const folderList = value => Array.isArray(value) && value.length <= 100 && value.every(item => item === '' || safeFolder(item));
-if (scope !== null && !(isObject(scope) && scope.version === 1 && folderList(scope.watchedFolders) && folderList(scope.excludedFolders))) fail(`${STORE}/data/scope.json is not a scan scope that Orbit can read. Repair or delete it. Nothing was installed.`);
-const carriedFolders = Array.isArray(oldSettings?.excludedFolders) ? oldSettings.excludedFolders.filter(safeFolder) : [];
-const before = scope?.excludedFolders ?? [], allExcluded = [...new Set([...before, ...carriedFolders, ...excluded])];
+const scope = excluded.length ? await readJson(scopeFile) : null;
+if (scope !== null && !(isObject(scope) && [scope.schema, scope.version].includes(1) && folderList(scope.watchedFolders) && folderList(scope.excludedFolders))) fail(`${STORE}/data/scope.json is not a scan scope that Orbit can read, so --exclude cannot add to it. Nothing was installed.`);
+const before = scope?.excludedFolders ?? [], allExcluded = [...new Set([...before, ...excluded])];
 if (allExcluded.length > 100) fail('With the folders that are excluded already, the list would hold more than 100. Nothing was installed.');
 const writeScope = allExcluded.length > before.length;
 
 const report = [`Installed ${IDS.join(', ')} in ${pluginsFolder}`];
 if (takenBack) report.unshift('An earlier installation was cut off. Its changes were taken back first.');
-const files = [], folders = [], moved = [];
+const files = [], folders = [];
 const change = async (file, next) => {
   const before = await bytesOf(file), bytes = Buffer.isBuffer(next) ? next : Buffer.from(`${JSON.stringify(next, null, 2)}\n`);
   if (digest(before) !== digest(bytes)) files.push({ name: nameOf(file), before, next: bytes });
@@ -231,33 +215,22 @@ for (const id of IDS) {
   await folder(path.join(pluginsFolder, id));
   for (const file of FILES) await change(path.join(pluginsFolder, id, file), await readFile(path.join(from, id, file)));
 }
-const carried = update ? Object.fromEntries(CARRIED.filter(key => oldSettings && Object.hasOwn(oldSettings, key)).map(key => [key, oldSettings[key]])) : {};
-if (settings['orbit-personal'] === null && Object.keys(carried).length) {
-  await change(path.join(pluginsFolder, 'orbit-personal/data.json'), carried);
-  report.push(`Carried ${Object.keys(carried).join(', ')} over from version 0.0.1 in orbit-personal/data.json.`);
-}
-if (update) {
-  moved.push(nameOf(oldFolder));
-  report.push(`Removed the plugin folder ${OLD_ID} of version 0.0.1. The plugins move the vault's records into ${STORE}/ at their next start.`);
-}
 if (writeScope) {
   await folder(storeFolder);
   await folder(dataFolder);
-  await change(scopeFile, { version: 1, watchedFolders: scope?.watchedFolders ?? [''], excludedFolders: allExcluded });
+  await change(scopeFile, { schema: 1, watchedFolders: scope?.watchedFolders ?? [''], excludedFolders: allExcluded });
   report.push(`Notes in ${allExcluded.join(', ')} are not read for checkboxes (${STORE}/data/scope.json).`);
 }
 if (projects !== null) {
   await change(path.join(pluginsFolder, 'orbit-board/data.json'), { ...(settings['orbit-board']), projectRoot: projects });
   report.push('Set projectRoot in orbit-board/data.json.');
 }
-const manual = 'Turn the installed plugins on in Settings → Community plugins, Orbit in Obsidian Personal first; reload them there after an update.';
 if (enabled !== null) {
-  const kept = enabled.filter(id => id !== OLD_ID || !update), replaced = update && enabled.includes(OLD_ID) && !enabled.includes('orbit-personal');
-  const next = options.enable ? [...kept.filter(id => !CHOSEN_IDS.includes(id)), ...CHOSEN_IDS] : replaced ? enabled.map(id => id === OLD_ID ? 'orbit-personal' : id) : kept;
+  const next = [...enabled.filter(id => !CHOSEN_IDS.includes(id)), ...CHOSEN_IDS];
   if (JSON.stringify(next) !== JSON.stringify(enabled)) await change(enabledFile, next);
   const added = IDS.filter(id => !enabled.includes(id) && next.includes(id));
   report.push(added.length ? `Added ${added.join(', ')} to community-plugins.json. Restart Obsidian to load the plugins.`
-    : options.enable ? 'The plugins are already in community-plugins.json. Restart Obsidian to load the new version.' : manual);
-} else report.push(manual);
-await apply({ files, folders, moved });
+    : 'The plugins are already in community-plugins.json. Restart Obsidian to load the new version.');
+} else report.push('Turn the installed plugins on in Settings → Community plugins, Orbit in Obsidian Personal first; reload them there after an update.');
+await apply({ files, folders });
 console.log(report.join('\n'));
