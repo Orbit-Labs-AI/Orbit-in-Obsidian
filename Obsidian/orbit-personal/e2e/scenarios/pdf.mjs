@@ -71,6 +71,8 @@ A footnote[^1] here, and a link to [[#Parts]].
 `,
   'Notes/Other.md': '# Other title\n\nSee [[#Second part]] below.\n\n## Second part\n\nEMBEDDED-TEXT of the second part.\n',
   'Notes/Wide.md': [9, 14, 20].map(table).join('\n\n') + `\n\n> [!info] 标注\n${table(12).split('\n').map(line => `> ${line}`).join('\n')}\n\n$$\n${Array.from({ length: 30 }, (_, n) => `a_{${n}}x^{${n}}`).join('+')}\n$$\n`,
+  'Notes/Base.md': '![[List.base]]\n\nAFTER-BASE\n',
+  'Notes/List.base': 'views:\n  - type: table\n    name: Everything\n    filters:\n      and:\n        - file.folder == "Set"\n    order: [file.name]\n',
   'Notes/Long.md': Array.from({ length: 12 }, (_, index) => `# Section ${index + 1}\n\n${paragraphs(`section ${index + 1}`, 9)}`).join('\n\n'),
   'Set/2 Two.md': '# Two\n\nSECOND-NOTE and [[1 One#Deep]]\n',
   'Set/1 One.md': '# One\n\nFIRST-NOTE\n\n## Deep\n\ntext\n',
@@ -197,6 +199,9 @@ export async function run(env, built, run, results) {
       run.check(`Wide tables and formulas end inside the margin (${name})`, wide.text.includes('Column20') && wide.pages.every(page => page.right <= limit), { right: wide.pages.map(page => Math.round(page.right * 10) / 10), limit });
     }
     await picture(host, at('wide.pdf'), 1, path.join(shots, 'pdf-wide.png'));
+    await exportNotes(host, 'Notes/Base.md', at('base.pdf'));
+    const base = await read(host, at('base.pdf'));
+    run.check('An embedded Base is printed with its rows and without its buttons', ['Everything', '10Ten', 'AFTER-BASE'].every(text => base.text.includes(text)) && !/Sort|Filter|Search/.test(base.text), base.text);
     const compared = await compareWithNote(host);
     run.check('Every block stands where the note view has it, with the same type and colors', compared.shown === compared.printed && compared.shown > 10 && compared.differences.length === 0, compared);
 

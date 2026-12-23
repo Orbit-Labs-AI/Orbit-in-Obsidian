@@ -74,6 +74,11 @@ describe("Orbit PDF's print window", () => {
     }
   });
 
+  it("reads a page range typed with a Chinese input method, full-width digits and signs included", async () => {
+    const { parsePageRange } = requireWithObsidian(import.meta.url)("../plugins/orbit-pdf/src/print-document.js");
+    for (const typed of ["２－３，５", "2～3、5", "2到3；5", "2–3, 5"]) assert.equal(parsePageRange(typed, 9).text, "2-3, 5", typed);
+  });
+
   it("reports a failed print although a PDF saved a moment ago is at the same place, and leaves that file as it is", async () => {
     const require = requireWithObsidian(import.meta.url);
     const { PrintDocument } = require("../plugins/orbit-pdf/src/print-document.js");
