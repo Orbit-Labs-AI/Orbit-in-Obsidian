@@ -1,5 +1,6 @@
 "use strict";
 
+const { frontmatterLastLine } = require("../markdown/frontmatter");
 const { KINDS, SIGNATURE_SIZE, MAX_HEADINGS, MAX_TITLE } = require("./comment-records");
 
 const FENCE = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
@@ -61,6 +62,7 @@ const closingFence = (l, m) => {
   const h = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(l);
   return Boolean(h) && h[1][0] === m[0] && h[1].length >= m.length;
 };
+const isProse = kind => kind === "paragraph" || kind === "item" || kind === "quote";
 const sameList = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 const endOf = (src, line) => src.starts[line] + src.lines[line].length;
 const extentOf = b => ({
@@ -82,7 +84,7 @@ function linesOf(text) {
 
 function parseRange(src, first, last) {
   const { lines } = src, out = [];
-  const make = (kind, line, endLine, extra = {}) => ({ kind, line, endLine, ...extra });
+  const make = (kind, line, endLine, extra = {}) => ({ kind, line, endLine, children: [], ...extra });
   const scan = (from, pred) => { let e = from; while (e + 1 <= last && pred(lines[e + 1])) e++; return e; };
   const scanUntil = (from, pred) => { let e = from; while (e <= last && !pred(lines[e])) e++; return Math.min(e, last); };
 
@@ -146,7 +148,7 @@ function parseRange(src, first, last) {
         }
         cur.endLine = e;
         const children = items.map(en => {
-          const ib = make("item", en.line, Math.min(en.endLine, e), { children: [] });
+          const ib = make("item", en.line, Math.min(en.endLine, e));
           if (ib.endLine > ib.line) ib.children = parseRange(src, ib.line + 1, ib.endLine);
           return ib;
         });
@@ -220,7 +222,7 @@ function parseStructure(text, key = "") {
     if (hit.text === text) { cache.delete(k); cache.set(k, hit); return hit.structure; }
   }
   const src = linesOf(text), all = [];
-  const matterEnd = src.lines[0] === "---" ? src.lines.findIndex((l, i) => i > 0 && (l === "---" || l === "...")) : -1;
+  const matterEnd = frontmatterLastLine(src.lines);
   const flat = parseRange(src, matterEnd + 1, src.lines.length - 1);
   const root = { kind: "document", line: matterEnd + 1, endLine: src.lines.length - 1, children: [], parent: null, headings: [], level: 0 };
   const stack = [root];
@@ -365,6 +367,6 @@ function resolveStructure(anchor, text, { structure = null, key = "" } = {}) {
 }
 
 module.exports = {
-  KINDS, MAX_HEADINGS, MAX_TITLE, SIGNATURE_SIZE, parseStructure, blockAt, headingsAt,
+  KINDS, MAX_HEADINGS, MAX_TITLE, SIGNATURE_SIZE, parseStructure, isProse, blockAt, headingsAt,
   extentOf, blockText, fingerprint, signatureOf, similarity, structureAnchor, resolveStructure, fallbackFor,
 };

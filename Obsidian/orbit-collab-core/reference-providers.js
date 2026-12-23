@@ -1,7 +1,12 @@
 "use strict";
 
 const { isReviewDecision } = require("../orbit-core/collab/core-constants");
+const { linkedPages, whenTaskLinked, whenWritten } = require("../orbit-core/collab/page-links");
+const { canEdit } = require("../orbit-core/collab/permissions");
+const { waitsFor } = require("../orbit-core/collab/review-waits");
 const { todayIso } = require("../orbit-core/runtime/dates");
+const { KIND, T, O, A } = require("./lifecycle-records");
+const { linkedPath } = require("./review-pages");
 
 const F = Object.freeze;
 const S = s => s.split(" ");
@@ -11,12 +16,8 @@ const RSTATES = S("active archived hidden");
 const CHOICES = S("keep archive delete");
 const FOLLOWS = S("rename archive restore delete");
 const WR = ["person", "derived"];
-const KIND = /^[a-z][a-z-]{0,31}$/;
 const ISO0 = /^\d{4}-\d{2}-\d{2}T/;
 
-const T = v => (typeof v === "string" ? v : "");
-const O = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
-const A = v => (Array.isArray(v) ? v : []);
 const nfc = p => (typeof p === "string" ? p.normalize("NFC") : "");
 const low = v => String(v).toLowerCase();
 const norm = p => nfc(String(p)).toLowerCase();
@@ -47,7 +48,13 @@ const ref = v => (typeof v === "string" ? v : v?.kind && v.id ? keyOf(v.kind, v.
 const uniq = (l, fn) => [...new Set(A(l).map(fn).filter(Boolean))];
 const pointersOf = n => (n.home?.subject ? [n.home.key, ...n.refs] : n.refs);
 const attUsers = (g, k, live) => [...(g.usersOf.get(k) || [])].filter(live).length;
+const mayMissUses = known => Boolean(known.unchecked?.length || known.linksUnread);
+function unshown(attachments, { impact, g }) {
+  const shown = new Set(impact.attachments.collected.map(({ key }) => key));
+  return g && mayMissUses(g) ? attachments.collected.filter(({ key }) => !shown.has(key)) : [];
+}
 const allow = (n, c) => (c === "keep" ? n.may.keep || n.may.rescue : c === "delete" ? n.may.delete : n.may.archive);
+const isLocked = (n, reason) => !n.may.archive && reason !== "home" && reason !== "owner";
 
 function buildGraph({ documents = [], records = [], links = [], uses = [] } = {}) {
   const docs = new Map(), nodes = new Map();
@@ -126,7 +133,7 @@ function evaluate(g, { removed = new Set(), pins = new Set(), archived = new Set
   return { live, dead, docLive, livePointers: n => pointersOf(n).filter(docLive).length };
 }
 
-function plan(g, { action = "archive", paths = [], choices = new Map(), facts = {} } = {}) {
+function plan(g, { action = "archive", paths = [], choices = new Map(), facts = {}, refused = () => null } = {}) {
   const rem = new Set();
   for (const t of uniq(paths, pathKey)) {
     if (g.docs.has(t)) rem.add(t);
@@ -145,7 +152,7 @@ function plan(g, { action = "archive", paths = [], choices = new Map(), facts = 
   const aft = evaluate(g, { removed: rem, pins, archived: arch }), dp = r => g.docs.get(r)?.path || r;
   const items = [], shared = [], links = [], attachments = { collected: [], shared: [] };
   for (const k of lost) {
-    const n = g.nodes.get(k), r = base.dead.get(k) || "owner", locked = !n.may.archive && r !== "home" && r !== "owner";
+    const n = g.nodes.get(k), r = base.dead.get(k) || "owner", locked = isLocked(n, r);
     const v = exp.get(k), kept = aft.live.has(k);
     const choice = r === "owner" ? (kept ? "keep" : "archive")
       : r === "home" && !n.may.rescue ? "archive" : CHOICES.includes(v) && allow(n, v) ? v : kept || !n.may.archive ? "keep" : "archive";
@@ -173,9 +180,11 @@ function plan(g, { action = "archive", paths = [], choices = new Map(), facts = 
     if (!ub) continue;
     const users = [...(g.usersOf.get(k) || [])].filter(u => rem.has(u)).map(dp);
     if (ua) attachments.shared.push({ key: k, path: n.path, before: ub, after: ua, users });
+    else if (mayMissUses(g)) Object.assign(attachments, { unchecked: g.unchecked, linksUnread: g.linksUnread });
     else {
-      const v = exp.get("attachment:" + k);
-      attachments.collected.push({ key: k, path: n.path, before: ub, after: 0, users, choice: v === "keep" || v === "archive" || (v === "delete" && action === "delete") ? v : "archive" });
+      const v = exp.get("attachment:" + k), no = refused(n.path);
+      const choice = no || v === "keep" ? "keep" : v === "archive" || (v === "delete" && action === "delete") ? v : "archive";
+      attachments.collected.push({ key: k, path: n.path, before: ub, after: 0, users, choice, ...(no ? { locked: true, incharge: A(no.owners)[0] || "" } : {}) });
     }
   }
   const counts = Object.fromEntries(CATEGORIES.map(c => [c, { items: 0, keep: 0, archive: 0, delete: 0 }]));
@@ -183,7 +192,7 @@ function plan(g, { action = "archive", paths = [], choices = new Map(), facts = 
   for (const a of attachments.collected) { counts.attachments.items++; counts.attachments[a.choice]++; }
   return {
     action, documents: [...rem].map(k => g.docs.get(k)).filter(Boolean).map(({ path, state }) => ({ path, state })),
-    items, shared, attachments, links, counts, affected: items.length > 0 || attachments.collected.length > 0,
+    items, shared, attachments, links, counts, affected: items.length > 0 || mayMissUses(attachments) || attachments.collected.some(a => !a.locked),
   };
 }
 
@@ -243,14 +252,21 @@ function scan(g, { facts = {} } = {}) {
       out.push({ type: "leak", key: k, kind: n.kind, id: n.id, reason: r, written: n.written, owner: n.owner || n.incharge });
     }
   }
-  for (const d of g.docs.values()) if (d.attachment && d.state === "live" && !d.managed && !attUsers(g, d.key, st.docLive)) {
+  if (!mayMissUses(g)) for (const d of g.docs.values()) if (d.attachment && d.state === "live" && !d.managed && !attUsers(g, d.key, st.docLive)) {
     out.push({ type: "orphan-attachment", path: d.path, users: [...(g.usersOf.get(d.key) || [])].map(u => g.docs.get(u)?.path || u) });
   }
   return out;
 }
 
 const done = s => s === "done" || s === "canceled";
-const fol = (c, p) => (typeof p === "string" && p ? safe(() => c.resolve?.(p) || p, p) : "");
+const fol = (c, p, written = null) => (typeof p === "string" && p ? safe(() => c.resolve?.(p, written) ?? p, p) : "");
+const placesIn = (c, p, written) => safe(() => c.places?.(p, written), null) ?? [fol(c, p, written)];
+function pagesOfTask(c, task) {
+  const { links, note } = task.values || {}, moved = task.movedLinks || {}, written = whenTaskLinked(task);
+  const pagesOf = (shown, stored) => stored.flatMap(path => (path === shown ? placesIn(c, path, written) : [shown]));
+  const linked = A(links).flatMap(shown => pagesOf(shown, Object.hasOwn(moved, shown) ? moved[shown] : [shown]));
+  return [...linked, ...(note && note !== T(task.source?.path) ? pagesOf(note, [task.movedNote || note]) : [])];
+}
 const nat = c => A(c.native).filter(r => r && typeof r.id === "string");
 const nk = r => (r.nativeKind === "mention" || r.nativeKind === "request" ? "mention" : "task");
 const J = (c, k) => A(c.journal?.[k]);
@@ -298,25 +314,23 @@ function builtInProviders() {
   const K = keyOf, ks = (k, xs) => A(xs).map(x => K(k, x));
   return [
     def("task", "tasks", "person", c => {
-      const all = nat(c), recs = all.filter(r => r.nativeKind === "task" || (!r.nativeKind && r.kind === "task"));
+      const all = nat(c), recs = all.filter(r => nk(r) === "task");
       const seen = new Set(recs.map(r => r.id));
-      const dbs = A(c.tasksDb).filter(r => r && typeof r.id === "string" && !seen.has(r.id));
-      dbs.forEach(r => seen.add(r.id));
       const jt = J(c, "task").filter(r => r && !seen.has(r.id)), kids = new Map();
-      for (const r of [...all, ...dbs, ...jt]) { const p = T(r.parentId || r.values?.parentId); if (p) push(kids, p, r.id); }
-      return [...recs, ...dbs, ...jt].map(r => {
+      for (const r of [...all, ...jt]) { const p = T(r.parentId || r.values?.parentId); if (p) push(kids, p, r.id); }
+      return [...recs, ...jt].map(r => {
         const v = r.values || {}, src = T(r.source?.path), isN = Boolean(src), nt = isN && c.taskNotePath?.(src) === true;
         return {
           id: r.id, title: v.title, owner: v.owner, people: A(r.assignees).length ? r.assignees : v.assignee ? [v.assignee] : [],
           state: v.archived === true ? "archived" : "active", status: v.status,
           home: isN ? { path: src, subject: c.personalTaskPath?.(src) !== true && !nt } : null,
-          refs: [...A(v.links), ...(v.note && v.note !== src ? [v.note] : [])].map(l => fol(c, l)),
+          refs: pagesOfTask(c, r),
           chain: [
             ...ks("task", kids.get(r.id)), ...ks("task", v.related), ...ks("task", v.blockedBy),
             ...(v.decisionId ? [K("decision", v.decisionId)] : []), ...ks("mention", v.mentions),
           ],
-          may: { archive: !isN || safe(() => (c.canEdit ? c.canEdit(src) !== false : true), false) },
-          incharge: T(v.assignee) || T(v.owner),
+          may: { archive: canEdit(r, c.actor) && (!isN || safe(() => (c.canEdit ? c.canEdit(src) !== false : true), false)) },
+          incharge: (v.permission !== "owner" && T(v.assignee)) || T(v.owner),
           detail: { step: isN && !nt ? "fact" : "field" },
         };
       });
@@ -332,13 +346,13 @@ function builtInProviders() {
       for (const x of A(c.reviews)) if (T(x?.decisionId) && T(x?.path)) push(hooks, x.decisionId, x.path);
       return J(c, "decision").map(r => {
         const v = r.values || {}, own = T(v.owner || r.owner), ok = canOwn(c, own);
-        const m = isReviewDecision(v) ? /\[\[([^\]|#]+)/.exec(T(v.rationale))?.[1]?.trim() : "", pg = m ? (isMd(m) ? m : m + ".md") : "";
+        const pg = isReviewDecision(v) ? linkedPath(v.rationale) : "";
         return {
           id: r.id, category: pg ? "reviews" : "decisions", title: v.title, owner: own, people: v.eligible,
           state: r.archived ? "archived" : "active", status: v.status,
-          refs: [...(pg ? [pg] : []), ...(hooks.get(r.id) || []), ...A(v.links).filter(l => l?.kind === "page").map(l => l.target), ...A(c.decisionHomes?.(r.id))].map(x => fol(c, x)),
+          refs: [fol(c, pg, whenWritten(r, "rationale")), ...linkedPages(r, c.moves, (p, written) => fol(c, p, written)).values(), ...[...(hooks.get(r.id) || []), ...A(c.decisionHomes?.(r.id))].map(x => fol(c, x))],
           chain: [...(v.taskId ? [K("task", v.taskId)] : []), ...A(v.links).filter(l => l?.kind === "task" || l?.kind === "decision").map(l => K(l.kind, l.target))],
-          may: { archive: ok, delete: ok }, incharge: own,
+          may: { keep: !pg, archive: ok, delete: ok }, incharge: own,
         };
       });
     }, ["moves", "flag", "unflag", "purge"]),
@@ -348,7 +362,7 @@ function builtInProviders() {
     }))),
     def("comment", "comments", "person", c => J(c, "comment").map(r => {
       const v = r.values || {}, own = T(v.owner || r.owner), rt = !v.parentId, dr = rt && v.documentId === r.id;
-      const p = dr ? fol(c, T(v.anchor?.path)) : "", q = dr ? cut(v.anchor?.quote || v.anchor?.exact || v.anchor?.text, 24) : "";
+      const p = dr ? fol(c, T(v.anchor?.path), whenWritten(r, "anchor")) : "", q = dr ? cut(v.anchor?.quote || v.anchor?.exact || v.anchor?.text, 24) : "";
       return {
         id: r.id, title: [cut(v.text, 60), q ? `· 「${q}」` : ""].join(" ").trim(), owner: own, people: own ? [own] : [],
         state: v.deleted === true || r.hidden ? "hidden" : "active", status: v.resolved ? "resolved" : "open",
@@ -370,7 +384,11 @@ function builtInProviders() {
         for (const l of A(ps).slice(0, 50)) if (typeof l === "string" && l) o.push({ id: `${K(k, id)}>${l}`, owner: l, people: [l], of: K(k, id), may: NK });
       };
       for (const r of actNat(c)) put(nk(r), r.id, r.assignees);
-      for (const r of A(c.reviews)) if (r && T(r.path) && (r.state === "requested" || r.state === "changes-requested")) put("review", r.path, r.reviewers);
+      for (const r of A(c.reviews)) if (r && T(r.path)) {
+        const info = { ...r, reviewers: A(r.reviewers), authors: A(r.authors) };
+        const people = new Set([...info.reviewers, ...info.authors, r.requester]);
+        put("review", r.path, [...people].filter(actor => waitsFor(info, actor, r.requester)));
+      }
       for (const r of openDec(c)) put("decision", r.id, r.values?.eligible);
       return o;
     }),
@@ -415,12 +433,12 @@ function graphOf(c, reg) {
     note(e.to, { attachment: e.attachment === true });
     (e.attachment ? uses : links).push({ from: e.from, to: e.to });
   }
-  return buildGraph({ documents: [...docs.values()], records, links, uses });
+  return { ...buildGraph({ documents: [...docs.values()], records, links, uses }), unchecked: A(c.unchecked), linksUnread: c.linksUnread === true, canvasChange: c.canvasChange };
 }
 
 const _ = { T, O, A, nfc, low, norm, base, dir, stem, sub, err, isMd, isDir, cmp, iso, byIso, safe, push, add, cut, day: todayIso, KIND };
 
 module.exports = {
-  CATEGORIES, keyOf, pathKey, buildGraph, evaluate, plan, scan, pointersOf,
+  CATEGORIES, keyOf, pathKey, buildGraph, evaluate, isLocked, plan, scan, pointersOf, mayMissUses, unshown,
   createRegistry, builtInProviders, validProvider, graphOf, _,
 };

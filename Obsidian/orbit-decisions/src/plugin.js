@@ -1,6 +1,6 @@
 "use strict";
 
-const { Plugin, MarkdownView, EditorSuggest, TFile } = require("obsidian");
+const { Plugin, MarkdownView, EditorSuggest, TFile, Notice } = require("obsidian");
 const { t, configureI18n, registerCatalogs, languageResolver } = require("../../orbit-core/runtime/i18n");
 const { createLogger } = require("../../orbit-core/runtime/diagnostics");
 const { startupScheduler } = require("../../orbit-core/runtime/startup");
@@ -25,6 +25,7 @@ registerCatalogs([
   () => require("../../orbit-core/locales/collab/identity"),
   () => require("../../orbit-core/locales/collab/reviews"),
   () => require("../../orbit-core/locales/collab/ui-dialogs"),
+  () => require("../../orbit-core/locales/shared/drafts"),
 ]);
 
 let modalsMod = null, requestsMixed = false;
@@ -33,6 +34,8 @@ const dialogs = () => require("./dialog/shell");
 const notes = () => require("./blocks");
 const views = () => require("./vote-view");
 const ui = () => require("./ui");
+const gates = () => require("./owner-gate");
+const repairs = () => require("./conflict-repair");
 const blockedAtLine = (...a) => require("../../orbit-core/collab/placement").blockedAtLine(...a);
 const reviewsOf = app => require("../../orbit-core/collab/trajectory").reviewsByDecision(app);
 
@@ -76,8 +79,11 @@ class DecisionSlashSuggest extends EditorSuggest {
     void this.plugin.guard(() => {
       const view = this.app.workspace.getActiveViewOfType(MarkdownView);
       must(view && view.editor === ctx.editor, "Return to the original Markdown editor.");
-      const api = requireIdentity(this.app), { splitLinePrefix, lineInsertPrefix, captureSource } = notes();
-      ctx.editor.replaceRange("", ctx.start, ctx.end);
+      const api = requireIdentity(this.app), { splitLinePrefix, lineInsertPrefix, captureSource, checkPlacement, NOTE_CHANGED } = notes();
+      const current = this.onTrigger(ctx.editor.getCursor(), ctx.editor, view.file);
+      must(view.file === ctx.file && current && current.start.line === ctx.start.line && current.start.ch === ctx.start.ch && current.query === ctx.query, NOTE_CHANGED);
+      checkPlacement(this.app, view.file.path, { exempt: true });
+      ctx.editor.replaceRange("", current.start, current.end);
       ctx.editor.setCursor(ctx.start);
       const lineText = ctx.editor.getLine(ctx.start.line) || "", empty = !splitLinePrefix(lineText).body.trim();
       const range = empty ? { from: { line: ctx.start.line, ch: 0 }, to: { line: ctx.start.line, ch: lineText.length } } : { from: ctx.start, to: ctx.start };
@@ -157,15 +163,15 @@ class OrbitDecisionsPlugin extends Plugin {
   }
 
   watchHomes() {
-    this.homes = new DecisionHomes(this);
+    this.homes = new DecisionHomes(this, ids => this.homesChanged(ids));
     const cache = this.app.metadataCache, vault = this.app.vault;
-    if (typeof cache?.on === "function") this.registerEvent(cache.on("changed", f => { void this.homes?.index(f).then(c => { if (c) this.refreshViews(); }); }));
+    if (typeof cache?.on === "function") this.registerEvent(cache.on("changed", f => { void this.homes?.index(f); }));
     if (typeof vault?.on === "function") {
       this.registerEvent(vault.on("rename", (f, prev) => this.homes?.rename(f, prev)));
-      this.registerEvent(vault.on("delete", f => { if (this.homes?.remove(f)) this.refreshViews(); }));
+      this.registerEvent(vault.on("delete", f => { this.homes?.remove(f); }));
     }
-    this.registerEvent(this.app.workspace.on("orbit-identity:lifecycle", () => { if (this.homes?.scanned) this.scheduleHomes("decisions:backfill", () => this.learnPlacements()); }));
-    this.scheduleHomes("decisions:homes", async ({ signal }) => { if (await this.homes?.scan({ signal }) && this.active) this.refreshViews(); await this.learnPlacements(); });
+    this.registerEvent(this.app.workspace.on("orbit-identity:lifecycle", () => { if (this.homes?.scanned) this.scheduleHomes("decisions:backfill", () => this.homes?.fromGit()); }));
+    this.scheduleHomes("decisions:homes", async ({ signal }) => { await this.homes?.scan({ signal }); await this.homes?.fromGit(); });
   }
 
   scheduleHomes(label, task) {
@@ -174,11 +180,10 @@ class OrbitDecisionsPlugin extends Plugin {
     });
   }
 
-  async learnPlacements() {
-    if (!this.active || !this.homes || !await this.homes.fromGit() || !this.active) return false;
-    this.app.workspace.trigger("orbit-collab:changed");
+  homesChanged(ids) {
+    if (!this.active) return;
     this.refreshViews();
-    return true;
+    this.app.workspace.trigger("orbit-collab:changed", { keys: ids.map(id => `decision/${id}`), places: [] });
   }
 
   watchViews() {
@@ -189,7 +194,7 @@ class OrbitDecisionsPlugin extends Plugin {
       }));
     } catch (e) { this.logger?.warn?.("decisions.change-bus-missing", { error: e?.message || "Error" }); }
     this.registerEvent(ws.on("orbit-collab:changed", d => { if (!d || typeof d !== "object" || !Object.hasOwn(d, "keys")) this.recordsChanged(null); }));
-    for (const ev of ["orbit-identity:changed", "orbit-identity:lifecycle"]) this.registerEvent(ws.on(ev, () => this.cardsChanged()));
+    for (const ev of ["orbit-identity:changed", "orbit-identity:lifecycle", "orbit-references:changed"]) this.registerEvent(ws.on(ev, () => this.cardsChanged()));
     this.registerEvent(ws.on("orbit-language:changed", () => { this.relabelCommands(); this.cardsChanged(); }));
   }
 
@@ -204,6 +209,21 @@ class OrbitDecisionsPlugin extends Plugin {
     const close = modal.onClose.bind(modal);
     modal.onClose = () => { this.modals.delete(modal); close(); };
     return modal;
+  }
+
+  journalReady(api) {
+    const milestone = "identity:journal";
+    if (this.startup?.reached?.(milestone)) return true;
+    if (!this.startup?.when) return null;
+    const waits = this.journalWaits ||= new WeakMap();
+    if (!waits.has(api)) {
+      waits.set(api, false);
+      void this.startup.when(milestone, { signal: this.lifetime?.signal }).then(ready => {
+        waits.set(api, ready || null);
+        if (this.active) this.refreshViews();
+      });
+    }
+    return waits.get(api);
   }
 
   warmDecision(id, { retry = false } = {}) {
@@ -234,15 +254,18 @@ class OrbitDecisionsPlugin extends Plugin {
     return run;
   }
 
-  async vote(id, choices) {
+  async vote(id, choices, { shown } = {}) {
     try {
       const actor = provider(this.app)?.getActor?.() || "", api = requireIdentity(this.app, actor);
       must(this.active, P.CLOSED_BALLOT);
-      if (typeof id === "string" && id) await this.thawDecision(api, id);
-      const { hasConflicts, pageDeleted, voteState, isReviewDecision } = views();
-      const d = typeof id === "string" && id ? api.get("decision", id) : null;
+      must(typeof id === "string" && id, P.MISSING_CONFLICT);
+      const { hasConflicts, voteState, isReviewDecision, ballotWording } = views();
+      const seen = shown || api.get("decision", id)?.values, wording = seen && ballotWording(seen);
+      await this.thawDecision(api, id);
+      const d = api.get("decision", id);
       must(d && !hasConflicts(d), P.MISSING_CONFLICT);
-      must(!d.archived && !pageDeleted(this.app, d), "This decision is archived. Unarchive it to vote again.");
+      const live = gates().ballotGate(this, api, id, actor, wording || ballotWording(d.values));
+      live();
       must(!isReviewDecision(this.app, d), "Answer a review on its page: approve it or request changes.");
       const v = d.values, vote = voteState(api, d);
       must(vote?.phase === "voting", vote?.phase === "draft" ? "Voting has not started yet." : "Voting has ended.");
@@ -254,73 +277,83 @@ class OrbitDecisionsPlugin extends Plugin {
       must(v.mode === "multiple" || list.length === 1, "Choose the required number of options.");
       const own = api.get("ballot", `${id}--${actor}`);
       must(!hasConflicts(own), "Your ballot has conflicts. Review More before saving.");
-      await api.mutate("ballot", `${id}--${actor}`, { decisionId: id, choices: list, otherText: "", withdrawn: false }, { expectedHeads: own ? own.heads : [] });
+      await api.mutate("ballot", `${id}--${actor}`, { decisionId: id, choices: list, otherText: "", withdrawn: false }, { expectedHeads: own ? own.heads : [], beforeWrite: live });
       this.refreshViews();
       return { decisionId: id, choices: list };
-    } catch (e) { throw new Error(errorMessage(e)); }
+    } catch (e) { throw require("../../orbit-core/runtime/error-text").worded(e, errorMessage); }
   }
 
-  async thawDecision(api, id) { if (views().coldDecision(api, id) && typeof api.thaw === "function") await api.thaw({ keys: [`decision/${id}`] }); }
+  async thawDecision(api, id) {
+    if (views().coldDecision(api, id) && typeof api.thaw === "function") await api.thaw({ keys: [`decision/${id}`] });
+    views().needReadable(api, id);
+  }
 
-  async loadOwned(id, expectedHeads, actor, { ownerOnly = false, ownerErr }) {
+  async loadOwned(id, expectedHeads, actor, { ownerErr }) {
     const api = requireIdentity(this.app, actor);
     await this.thawDecision(api, id);
     const d = api.get("decision", id), me = api.getActor();
     need(d, "not-found", "Decision unavailable.");
-    need(ownerOnly ? d.values.owner === me : manages(api, d, me), "not-owner", ownerErr);
-    need(views().sameHeads(expectedHeads, d.heads), "stale", "The decision changed during this action. Review the refreshed record and try again.");
+    need(manages(api, d, me), "not-owner", ownerErr);
+    need(views().sameHeads(expectedHeads, d.heads), "stale", P.STALE_DECISION);
     return { api, d, me };
   }
 
   endVote(id, { expectedHeads, choice = "", actor } = {}) {
     return this.enqueue(async () => {
       const { api, d, me } = await this.loadOwned(id, expectedHeads, actor, { ownerErr: "Only the decision owner can end the vote." });
-      const { effective, voteState, teamOf, endPlan, tieBreakerOf } = views(), now = Date.now();
-      const plan = endPlan(effective(this.app, d), voteState(api, d, now), {
-        actor: me, tieBreaker: tieBreakerOf(api), choice, review: reviewsOf(this.app).has(id),
-        stopTie: teamOf(api).decisionFormat >= 2, admin: d.values.owner !== me, now,
+      const { effective, voteState, teamOf, endPlan, tieBreakerOf, stable } = views();
+      const planned = () => {
+        gates().needActor(this, api, me);
+        const now = Date.now(), cur = api.get("decision", id), state = voteState(api, cur, now);
+        const plan = endPlan(effective(this.app, cur), state, {
+          actor: me, tieBreaker: tieBreakerOf(api), choice, review: reviewsOf(this.app).has(id),
+          stopTie: teamOf(api).decisionFormat >= 2, admin: manages(api, cur, me), now,
+        });
+        if (!plan.ok) throw P.endRefusal(plan, api);
+        need(!choice || plan.choice, "stale", P.VOTES_CHANGED);
+        return { patch: plan.patch, cur, state, now };
+      };
+      const { patch } = planned();
+      let pending;
+      return api.mutate("decision", id, patch, {
+        expectedHeads: d.heads,
+        onPending: record => { pending = record; },
+        beforeWrite: () => {
+          const { patch: current, cur, state, now } = planned();
+          need(current.status === patch.status && current.outcome === patch.outcome, "stale", P.VOTES_CHANGED);
+          if (patch.status !== "closed") return;
+          const closed = pending && voteState(api, { ...cur, ...pending }, now);
+          need(closed && stable(state.tally.ballots) === stable(closed.tally.ballots), "stale", "Voting stays open because the closing time would change which ballots count. Check the device clocks and try again.");
+        },
       });
-      if (!plan.ok) throw P.endRefusal(plan, api);
-      need(!choice || plan.choice, "stale", "The votes changed while you chose. Review them and end the vote again.");
-      return api.mutate("decision", id, plan.patch, { expectedHeads: d.heads });
     });
   }
 
-  repairVote(id, { expectedHeads, actor, patch } = {}) {
+  repairVote(id, { expectedHeads, actor, patch, proposal = null } = {}) {
     return this.enqueue(async () => {
-      const { api, d } = await this.loadOwned(id, expectedHeads, actor, { ownerOnly: true, ownerErr: "Only the decision owner can resolve its conflict." });
-      const { repairable, REPAIRABLE, optionIds } = views();
-      need(repairable(d), "conflict", "Only a conflict in the status, result or deadline can be resolved here.");
-      const fields = Object.keys(patch || {});
-      need(
-        !fields.some(f => !REPAIRABLE.includes(f)) && !Object.keys(d.conflicts).some(f => !fields.includes(f)),
-        "invalid", "Choose a value for every conflicting field: {fields}.", { fields: Object.keys(d.conflicts).join(", ") },
-      );
-      const kept = { ...d.values, ...patch }, ids = optionIds(kept);
-      need(kept.status !== "closed" || kept.mode === "multiple" || ids.includes(kept.outcome), "invalid", "Choose a result for a closed vote.");
-      need(kept.status === "closed" || !kept.outcome, "invalid", "An open vote has no result: choose Closed, or no result.");
-      return api.mutate("decision", id, patch, { expectedHeads: d.heads, resolve: true });
+      const notOwner = "Only the decision owner can resolve its conflict.", { api, d, me } = await this.loadOwned(id, expectedHeads, actor, { ownerErr: notOwner });
+      const gate = gates().ownerGate(this, api, id, me, { conflicted: true, reviewed: true, notOwner }), check = () => repairs().checkRepair(api, gate(), patch, proposal);
+      check();
+      return api.mutate("decision", id, patch, { expectedHeads: d.heads, resolve: true, beforeWrite: check });
     });
   }
 
   quickVote(source, { title = "", options = [] } = {}) {
     const actor = requireIdentity(this.app).getActor(), { cursorRect, restoreEditor } = notes();
+    const more = v => new (forms().CreateDecisionModal)(this, source, actor, { title: v.title, options: v.labels, closesAt: v.closesAt, expand: true, typed: !!(v.title || v.labels.length) }).open();
     return new (forms().QuickVote)(this.app, {
-      title, options, replace: source.replace, anchor: () => cursorRect(source.editor, source.from), owner: this,
-      onSubmit: v => this.createInPlace(source, actor, v),
-      onMore: v => new (forms().CreateDecisionModal)(this, source, actor, { title: v.title, options: v.labels, closesAt: v.closesAt, expand: true }).open(),
-      onCancel: () => restoreEditor(source),
+      title, options, replace: source.replace, anchor: () => cursorRect(source.editor, source.from), owner: this, actor,
+      onSubmit: v => this.createInPlace(source, actor, v), onMore: more, onCancel: () => restoreEditor(source),
+      onLeave: v => this.offerDraft(source.editor?.cm?.dom || globalThis.activeDocument || globalThis.document, [actor], () => more(v)),
     }).open();
   }
 
   async createInPlace(source, actor, values) {
     must(!values.closesAt || Date.parse(values.closesAt) > Date.now(), "Choose a deadline in the future.");
-    source.assertCurrent();
     const api = requireIdentity(this.app, actor);
     must(this.active, P.DISABLED_MSG);
-    source.assertCurrent();
     const id = newId(), rec = views().newDecisionValues({ title: values.title, options: values.labels.map((label, i) => ({ id: `option-${i + 1}`, label })), closesAt: values.closesAt || "" });
-    await this.enqueue(() => api.mutate("decision", id, rec));
+    await gates().writeNewDecision(this, api, actor, id, rec, source.assertCurrent);
     let placed = null;
     try { placed = notes().insertBlock(source, id); } catch (e) { new (forms().CreatedModal)(this, id, e).open(); }
     if (placed) this.offerStartUndo(id, placed);
@@ -336,9 +369,9 @@ class OrbitDecisionsPlugin extends Plugin {
   notify(text, tone = "neutral") { return ui().showToast({ text, tone, owner: this }); }
 
   async undoStart(id, placement) {
-    const d = requireIdentity(this.app).get("decision", id);
+    const api = requireIdentity(this.app), actor = api.getActor(), d = api.get("decision", id);
     must(d, "This vote is no longer available.");
-    await this.enqueue(() => this.deleteDecision(id, d.heads, { notice: false }));
+    await this.enqueue(() => this.deleteDecision(id, d.heads, { api, actor, notice: false }));
     try { await notes().removePlacement(this.app, placement); this.notify(t("Vote removed.")); }
     catch (e) { this.notify(t("The vote was deleted, but its block could not be taken out of the note: {message}", { message: errorMessage(e) }), "warning"); }
   }
@@ -350,7 +383,12 @@ class OrbitDecisionsPlugin extends Plugin {
       item.setTitle(offer.parsed.ok ? t("Turn into a vote") : t("Turn into a vote: {reason}", { reason: t(LIST_REASONS[offer.parsed.code] || "the list cannot become options") }));
       item.setIcon?.("vote");
       if (!offer.parsed.ok) { item.setDisabled?.(true); return; }
-      item.onClick(() => { void this.guard(() => this.listToVote(editor, info, offer)); });
+      item.onClick(() => { void this.guard(() => {
+        const current = this.listOffer(editor, info);
+        must(current?.parsed.ok && current.file === offer.file && current.path === offer.path && current.lines === offer.lines
+          && current.parsed.question === offer.parsed.question, notes().NOTE_CHANGED);
+        this.listToVote(editor, info, current);
+      }); });
     });
   }
 
@@ -362,7 +400,7 @@ class OrbitDecisionsPlugin extends Plugin {
     const { listItem, parseListSelection } = notes();
     if (!lines.some(listItem) || blockedAtLine(editor, from.line)) return null;
     const parsed = parseListSelection(lines, from.line > 0 ? editor.getLine(from.line - 1) : "");
-    return parsed.code === "no-list" ? null : { parsed, start: from.line };
+    return parsed.code === "no-list" ? null : { parsed, start: from.line, file, path: file.path, lines: lines.join("\n") };
   }
 
   listToVote(editor, info, { parsed, start }) {
@@ -421,13 +459,15 @@ class OrbitDecisionsPlugin extends Plugin {
     return !!f && this.openFile(f.path, f.line > 0 ? { eState: { line: f.line } } : {});
   }
 
-  async deleteDecision(id, expectedHeads, { notice = true } = {}) {
-    const api = requireIdentity(this.app);
+  async deleteDecision(id, expectedHeads, { api, actor, notice = true }) {
+    const gate = gates().ownerGate(this, api, id, actor, { conflicted: true, reviewed: true, notOwner: "Only the owner can delete this decision." });
     must(typeof api.purge === "function", "Update Orbit Identity to delete decisions.");
-    const keys = await api.purge("decision", id, { expectedHeads });
+    gate();
+    const keys = await api.purge("decision", id, { expectedHeads, beforeWrite: gate });
     const file = this.app.vault.getAbstractFileByPath(`${place("decisions")}/${id}.md`);
     if (file instanceof TFile) {
-      try { if (notes().generatedReference(await this.app.vault.read(file), id)) await this.app.fileManager.trashFile(file); }
+      const { removeRecord } = require("../../orbit-core/collab/store-removals");
+      try { if (notes().generatedReference(await this.app.vault.read(file), id)) await removeRecord(this.app, file.path, () => this.app.fileManager.trashFile(file)); }
       catch (e) { if (notice) this.notify(t("The decision was deleted, but its note could not be moved to the trash: {message}", { message: errorMessage(e) }), "warning"); }
     }
     if (notice) this.offerUndo(id);
@@ -445,6 +485,18 @@ class OrbitDecisionsPlugin extends Plugin {
     });
   }
 
+  unsavedVotes() { return [...this.renderers].filter(view => view.unsavedDrafts?.()).map(view => view.id); }
+
+  offerVote(target, id, drafts, reopen = null) {
+    return this.offerDraft(target, drafts.map(draft => draft.actor), async () => {
+      if (!reopen || this.unsavedVotes().includes(id) || await reopen(drafts) === false) this.openDecision(id, { editDraft: drafts });
+    });
+  }
+
+  offerDraft(target, authors, reopen, expired = null) {
+    return require("../../orbit-core/collab/closed-draft").offerDraft(target, { owner: this, authors, reopen, expired, run: fn => this.guard(fn), actor: () => provider(this.app)?.getActor() });
+  }
+
   async proposeFromTask(id) {
     const api = requireIdentity(this.app), { hasConflicts, priorityOf } = views();
     let task = api.get("task", id), note = "";
@@ -453,21 +505,35 @@ class OrbitDecisionsPlugin extends Plugin {
       try { task = await api.workspace.pinTask(id, { expectedHeads: task.heads }) || api.get("task", id) || task; }
       catch (e) { note = t("The source line was not pinned, so editing its text later may unlink this decision: {message}", { message: errorMessage(e) }); }
     }
-    new (forms().CreateDecisionModal)(this, null, api.getActor(), {
+    if (!this.active) return null;
+    return new Promise(done => new (forms().CreateDecisionModal)(this, null, api.getActor(), {
       title: task.values.title, taskId: id, eligible: task.assignees || (task.values.assignee ? [task.values.assignee] : []),
       draft: true, priority: priorityOf(task.values), note,
-    }).open();
+    }, done).open());
   }
 
   commentsChanged(unloading) { if (unloading) P.retireComments(this.app); for (const r of [...this.renderers]) r.mountDiscussion(true); }
 
+  get commentDrafts() {
+    const { discussionDrafts, NOT_KEPT } = require("../../orbit-core/comments/draft-store");
+    this.keptReplies ||= discussionDrafts(this.app, () => provider(this.app)?.getActor(), kept => {
+      if (!kept && this.active) new Notice(t(NOT_KEPT), 10000);
+    });
+    return this.keptReplies.open("orbit-decisions");
+  }
+
+  hasUnsavedWork() {
+    return Boolean(this.active && (this.keptReplies?.busy() || require("../../orbit-core/collab/closed-draft").waitsForUndo(this) || this.unsavedVotes().length || [...this.modals].some(modal => modal.unsaved)));
+  }
+
   openDiscussion(id, { anchor = null } = {}) {
-    must(this.active && provider(this.app)?.get("decision", id), "Decision unavailable.");
+    const api = provider(this.app);
+    views().needReadable(api, id);
+    must(this.active && api?.get("decision", id), "Decision unavailable.");
     const comments = P.commentsApi(this.app);
     must(typeof comments?.openDiscussion === "function", t(P.COMMENTS_MISSING));
     const r = [...this.renderers].find(c => c.id === id && c.alive && c.root?.isConnected !== false && (typeof c.root?.isShown !== "function" || c.root.isShown()));
     if (anchor) {
-      this.commentDrafts ||= new Map();
       try { return comments.openDiscussion({ app: this.app, owner: this, anchor, drafts: this.commentDrafts, topicKind: "decision", topicId: id, sourcePath: r?.sourcePath || "" }); } catch {}
     }
     if (r?.discussionCleanup?.open) { r.discussionCleanup.open({ scroll: true }); return true; }
@@ -482,7 +548,7 @@ class OrbitDecisionsPlugin extends Plugin {
   openDecision(id, o = {}) {
     must(this.active, P.DISABLED_MSG);
     new (dialogs().DecisionModal)(this, notes().blockId(JSON.stringify({ id })), {
-      discussion: o?.discussion === true, ballot: o?.ballot === true, commentId: o?.commentId || "",
+      discussion: o?.discussion === true, ballot: o?.ballot === true, commentId: o?.commentId || "", editDraft: o?.editDraft || null,
     }).open();
     return true;
   }
@@ -496,7 +562,7 @@ class OrbitDecisionsPlugin extends Plugin {
   async guard(action, feedback = null) {
     if (feedback) ui().report(feedback, "");
     try { return await action(); } catch (e) {
-      this.logger?.warn?.("decisions.action-failed", { code: typeof e?.code === "string" ? e.code : "", error: e?.message || String(e) });
+      this.logger?.warn?.("decisions.action-failed", { code: typeof e?.code === "string" ? e.code : "", error: (e?.cause || e)?.message || String(e) });
       if (feedback && feedback.isConnected !== false) ui().report(feedback, errorMessage(e), "error"); else P.notifyError(e);
       return false;
     }
@@ -522,6 +588,8 @@ class OrbitDecisionsPlugin extends Plugin {
     modalsMod?.openQuickVote()?.close();
     for (const m of [...this.modals]) m.close();
     for (const r of [...this.renderers]) r.unload();
+    this.keptReplies?.dispose();
+    this.keptReplies = null;
     try { require("../../orbit-core/ui/overlay").closeOverlays?.(this); }
     catch (e) { this.logger?.warn?.("decisions.overlays-close-failed", { error: e?.message || "Error" }); }
     require("../../orbit-core/ui/kit-styles-runtime").releaseKitStyles(this);

@@ -23,13 +23,15 @@ const STEPS = {
   windows: "Open Settings → System → Notifications and turn on notifications for Obsidian.",
   other: "Allow Obsidian in your system notification settings.",
 };
+const OPEN_IN = ["reuse", "current", "tab"];
 const FEED_STATUS = { idle: ["Checking Git activity…", ""], ok: ["Git activity up to date", "ok"], unavailable: ["Git activity unavailable", "warning"] };
 const CANDIDATES = new Set(["mention-candidate", "decision-request-candidate"]);
+const IDENTITY_READY = "identity:reminders";
 const REFRESH_EVENTS = Object.freeze([
   "orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-identity:loaded",
-  "orbit-comments:changed", "orbit-identity:lifecycle", "orbit-reminders:changed",
+  "orbit-comments:changed", "orbit-identity:lifecycle", "orbit-reminders:changed", "orbit-references:changed",
 ]);
-const REDRAW_EVENTS = Object.freeze(["orbit-reviews:changed", "orbit-moves:changed", "orbit-language:changed", "orbit-references:changed"]);
+const REDRAW_EVENTS = Object.freeze(["orbit-reviews:changed", "orbit-moves:changed", "orbit-language:changed"]);
 const EPOCH_EVENTS = Object.freeze([...REFRESH_EVENTS, ...REDRAW_EVENTS]);
 const BULLETIN_GROUPINGS = Object.freeze(["day", "member", "folder"]);
 const BULLETIN_TYPES = Object.freeze([
@@ -62,6 +64,7 @@ const mdFile = (app, p) => { const f = fileOf(app, p); return f && f.extension =
 const platform = () => { const p = safely(() => require("obsidian").Platform); return p?.isMacOS ? "mac" : p?.isWin ? "windows" : "other"; };
 const record = (api, kind, id) => (id ? safely(() => api?.get?.(kind, id) || null) : null);
 const reviewUi = () => require("../../orbit-core/collab/trajectory");
+const failText = (e, app, action) => require("../../orbit-core/ui/action-error").actionError(e, { app }, "notify.action-failed", action);
 const quietDelta = p => isObj(p) && ["changed", "removed"].every(k => Array.isArray(p[k]) && !p[k].length);
 const workspaceQuiet = d => isObj(d) && quietDelta(d.records) && quietDelta(d.documents);
 const sameDeps = (a, b) => Array.isArray(a) && a.length === b.length && a.every((v, i) => v === b[i]);
@@ -81,7 +84,7 @@ const attrs = (el, map) => {
   for (const [k, v] of Object.entries(map)) if (v === null || v === undefined) el.removeAttribute(k); else el.setAttribute(k, String(v));
   return el;
 };
-const rowIds = row => (row.rows || [row]).map(i => i.id);
+const activityRows = row => row.rows || [row];
 const headSigOf = root => require("../../orbit-collab-core/git-history").headSignature(root, { maxAgeMs: 0 }).then(s => (s === "none" ? "" : s));
 const readLocal = (app, key) => safely(() => (
   typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage(key) : JSON.parse(globalThis.localStorage?.getItem(`${app?.appId}-${key}`) || "null")
@@ -99,18 +102,20 @@ function outcomeText(id, options, fallback) {
   if (found) return found;
   return OUTCOME_FALLBACK[id] ? t(OUTCOME_FALLBACK[id]) : fallback !== undefined ? fallback : plainTitle(id || "", 40);
 }
-async function readJsonCached(adapter, cache, path, maxBytes, parse) {
+async function readJsonCached(adapter, cache, path, maxBytes, parse, onReadError) {
   try {
     const st = await adapter.stat(path), stamp = `${st?.mtime}:${st?.size}`;
     let entry = cache.get(path);
     if (entry?.stamp !== stamp) {
-      if (!(st?.size <= maxBytes)) throw new Error("Record too large.");
+      if (!st) throw new Error("Record not found.");
+      if (!(st.size <= maxBytes)) { cache.delete(path); return null; }
       const text = await adapter.read(path);
-      entry = { stamp, text, record: parse(JSON.parse(text), path) };
+      try { entry = { stamp, text, record: parse(JSON.parse(text), path) }; }
+      catch { cache.delete(path); return null; }
       cache.set(path, entry);
     }
     return entry.record ? entry : null;
-  } catch { cache.delete(path); return null; }
+  } catch (error) { cache.delete(path); onReadError?.(error); return null; }
 }
 function bulletinState(v) {
   const list = (items, test, max) => (Array.isArray(items) ? [...new Set(items.filter(test))].slice(0, max) : null);
@@ -139,15 +144,6 @@ function glyph(parent, name, cls = "") {
   el.setAttribute("aria-hidden", "true");
   kit().fillIcon(el, name);
   return el;
-}
-
-function ballotsByDecision(list) {
-  const index = new Map();
-  for (const b of Array.isArray(list) ? list : []) {
-    const k1 = b?.values?.decisionId, k2 = typeof b?.id === "string" && b.id.includes("--") ? b.id.slice(0, b.id.lastIndexOf("--")) : "";
-    for (const k of new Set([k1, k2].filter(v => typeof v === "string" && v))) mapGet(index, k, () => []).push(b);
-  }
-  return index;
 }
 
 function snapshotOf(id, item) {
@@ -222,9 +218,9 @@ function cycleRunner(runCycle) {
 module.exports = {
   VIEW, BULLETIN, HOUR, DAY, SHARE_MIN, SEEN_MAX, READ_MARK_DAYS, SNAPSHOT_MAX, HASH,
   REFRESH_GATHER_MS, COUNT_SOON_MS, SNOOZE_SLACK_MS, PANES, COLLAB_SECTIONS, SETTINGS_URL, NEEDS, STEPS,
-  FEED_STATUS, CANDIDATES, REFRESH_EVENTS, REDRAW_EVENTS, EPOCH_EVENTS, ERR, isObj, safely, mapGet, errCode,
-  pluginApi, isMention, isNews, isAcceptance, memberList, basename, fileOf, mdFile, platform, record, reviewUi,
-  workspaceQuiet, sameDeps, pickEntries, dayIso, hasMentionFor, attrs, rowIds, headSigOf, readLocal, writeLocal,
-  commentRef, outcomeText, readJsonCached, bulletinState, BoundedMap, node, glyph, ballotsByDecision,
+  OPEN_IN, FEED_STATUS, CANDIDATES, IDENTITY_READY, REFRESH_EVENTS, REDRAW_EVENTS, EPOCH_EVENTS, ERR, isObj, safely, mapGet, errCode,
+  pluginApi, isMention, isNews, isAcceptance, memberList, basename, fileOf, mdFile, platform, record, reviewUi, failText,
+  workspaceQuiet, sameDeps, pickEntries, dayIso, hasMentionFor, attrs, activityRows, headSigOf, readLocal, writeLocal,
+  commentRef, outcomeText, readJsonCached, bulletinState, BoundedMap, node, glyph,
   snapshotOf, shareable, dueText, leadingEdge, cycleRunner,
 };

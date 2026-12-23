@@ -4,9 +4,9 @@
       "role=\"button\""
     ]
   },
-  "installer-safety": {
-    "orbit-identity/install.sh": [
-      "refuses a symlinked vault"
+  "module-size": {
+    "orbit-identity/src/plugin.js": [
+      "more than 1000 lines"
     ]
   },
   "onload-await-before-registration": {
@@ -14,10 +14,23 @@
       "OrbitIdentityPlugin.onload: await this.loadData"
     ]
   },
+  "plugin-private-read": {
+    "orbit-identity/src/guide.js": [
+      "reads configSync of orbit-sync"
+    ],
+    "orbit-identity/src/tour.js": [
+      "reads ribbon of [id]"
+    ]
+  },
   "private-control-style": {
     "orbit-identity/styles.css": [
       ".orbit-member-row-login",
       ".orbit-member-row-name"
+    ]
+  },
+  "store-file-removal": {
+    "orbit-identity/src/maintenance.js": [
+      "adapter.remove(…)"
     ]
   }
 }

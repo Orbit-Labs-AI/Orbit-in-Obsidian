@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 import { createListenerRegistry, createStubDocument } from "../../orbit-collab-core/test/helpers/stub-dom.mjs";
+import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
 
 const require = createRequire(import.meta.url);
 const Module = require("node:module");
@@ -141,29 +142,30 @@ export function makeApp({ layoutReady = true, files = new Map(), plugins = {} } 
   vault.getAbstractFileByPath = () => null;
   vault.adapter = {
     exists: async path => files.has(path),
-    read: async path => { if (!files.has(path)) throw new Error(`ENOENT ${path}`); return files.get(path); },
+    read: async path => { if (!files.has(path)) throw Object.assign(new Error(`ENOENT ${path}`), { code: "ENOENT" }); return files.get(path); },
     write: async (path, text) => { files.set(path, text); },
+    copy: async (from, to) => { files.set(to, files.get(from)); },
     list: async () => ({ files: [], folders: [] }),
   };
   const storage = new Map();
-  return {
+  return printsAs({
     workspace, vault, files,
     plugins: { plugins, enabledPlugins: new Set(Object.keys(plugins)), manifests: {} },
     loadLocalStorage: key => (storage.has(key) ? storage.get(key) : null),
     saveLocalStorage: (key, value) => { if (value) storage.set(key, value); else storage.delete(key); },
-  };
+  }, describeApp);
 }
 
 export function makeEngine(overrides = {}) {
   const engine = {
-    state: { state: "synced", message: "", detail: "", at: 1, ahead: 0, behind: 0, skipped: [], heldDeletes: null, heldAccess: [], heldTotal: 0, accessNotes: [], accessError: null, waitingMerge: [], crossed: [], paused: null, branch: "collab", upstream: "origin/collab", setAside: [] },
+    state: { state: "synced", message: "", detail: "", at: 1, ahead: 0, behind: 0, skipped: [], heldDeletes: null, heldAccess: [], heldTotal: 0, accessNotes: [], accessError: null, crossed: [], paused: null, branch: "collab", upstream: "origin/collab", setAside: [] },
     stopped: false, running: null, syncs: [], wakes: [], reconnects: [], hooks: {},
     status() { return { ...this.state, running: Boolean(this.running) }; },
     set(patch) { Object.assign(this.state, patch); this.hooks.onStatus?.(this.status()); },
     sync(reason) { this.syncs.push(reason); return Promise.resolve(this.status()); },
     wake(reason) { this.wakes.push(reason); },
     reconnect(reason) { this.reconnects.push(reason); },
-    touch() {}, markDirty() {}, stop() { this.stopped = true; },
+    touch() {}, markDirty() {}, stop() { this.stopped = true; }, retire() { this.stop(); return Promise.resolve(this.running); },
     ...overrides,
   };
   return engine;

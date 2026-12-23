@@ -9,5 +9,12 @@
       "orbit-ui-btn",
       "orbit-ui-chip"
     ]
+  },
+  "plugin-private-read": {
+    "split-explorer/src/collab/policy.js": [
+      "reads getActor of orbit-identity",
+      "reads referencesService of orbit-identity",
+      "reads settings of orbit-identity"
+    ]
   }
 }

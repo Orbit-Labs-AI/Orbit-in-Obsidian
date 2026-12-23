@@ -13,6 +13,7 @@ const T0 = Date.parse("2026-11-01T00:00:00.000Z");
 const commit = (n, changes) => ({ sha: sha(n), email: "alice@users.noreply.github.com", login: "alice", at: T0 + n * 60000, changes });
 const add = (path, n) => ({ status: "A", oldPath: "", path, oldBlob: "", newBlob: blob(n) });
 const remove = (path, n) => ({ status: "D", oldPath: path, path, oldBlob: blob(n), newBlob: "" });
+const rename = (oldPath, path, n) => ({ status: "R", oldPath, path, oldBlob: blob(n), newBlob: blob(n) });
 const settle = async () => { for (let round = 0; round < 6; round += 1) await new Promise(resolve => setImmediate(resolve)); };
 
 function fakeGit(history, { texts = new Map() } = {}) {
@@ -151,10 +152,55 @@ describe("DocumentLifecycle", () => {
     setup.moves.dispose(); setup.lifecycle.dispose();
   });
 
+  it("lists the deletions at a path, without a page that was put back with its text within the hour, also after a restart", async () => {
+    const history = [commit(1, [add("Notes/a.md", 1), add("Notes/b.md", 2)]), commit(2, [remove("Notes/a.md", 1), remove("Notes/b.md", 2)]), commit(30, [add("Notes/a.md", 1), add("Notes/b.md", 3)]), commit(40, [remove("Notes/a.md", 1)])];
+    const app = appWith(["Notes/b.md"]), git = fakeGit(history), saved = { model: null }, index = { read: async () => saved, write: async model => { saved.model = structuredClone(model); } };
+    const read = async () => {
+      const moves = new PathMoves({ app, git, index }), lifecycle = new DocumentLifecycle({ app, moves });
+      await moves.restoreIndex();
+      await moves.refresh();
+      await settle();
+      const commits = (path, since) => lifecycle.deletionsAt(path, since).map(({ commit: made }) => history.findIndex(({ sha: id }) => id === made));
+      assert.deepEqual([commits("Notes/a.md"), commits("Notes/b.md"), commits("Notes/b.md", history[2].at), commits("Notes/none.md")], [[3], [1], [], []]);
+      moves.saveIndex();
+      await settle();
+      lifecycle.dispose();
+      moves.dispose();
+    };
+    await read();
+    assert.ok(saved.model);
+    await read();
+  });
+
+  it("tells a record about a deleted page no place that another page has now, and whoever asks for the name alone still where the page ended", async () => {
+    const history = [commit(1, [add("Notes/report.md", 1)]), commit(3, [rename("Notes/report.md", "Notes/last week.md", 1)]), commit(4, [remove("Notes/last week.md", 1)])];
+    const setup = await lifecycleOn(history), written = { since: T0 + 2 * 60000 }, ended = path => ({ state: "deleted", path, commit: sha(4) });
+    const asked = record => { const { state, path, commit: made } = setup.lifecycle.status("Notes/report.md", record); return { state, path, commit: made }; };
+    assert.deepEqual([asked(written), asked()], [ended("Notes/last week.md"), ended("Notes/last week.md")]);
+    setup.app.files.add("Notes/last week.md");
+    await commitAndRefresh(setup, 5, [add("Notes/last week.md", 2)]);
+    assert.deepEqual([asked(written), asked()], [ended(""), ended("Notes/last week.md")]);
+    setup.moves.dispose(); setup.lifecycle.dispose();
+  });
+
   it("never calls a page deleted that is merely missing here", async () => {
     const setup = await lifecycleOn([commit(1, [add("Notes/kept.md", 1)])]);
     assert.equal(setup.lifecycle.status("Notes/kept.md").state, "unknown");
     assert.deepEqual(setup.lifecycle.deletedPaths(), []);
+    setup.moves.dispose(); setup.lifecycle.dispose();
+  });
+
+  it("tells a page that Git has and this vault lacks, also at a new name and while a pull lands, from one that Git never had or deleted", async () => {
+    const setup = await lifecycleOn([commit(1, [add("Notes/kept.md", 1), add("Notes/gone.md", 2)]), commit(2, [remove("Notes/gone.md", 2)])], { paths: ["Notes/kept.md"] });
+    const awaited = path => setup.lifecycle.status(path).awaited === true;
+    assert.deepEqual(["Notes/kept.md", "Notes/gone.md", "Notes/copy.md"].map(awaited), [false, false, false]);
+    setup.app.emitWorkspace("orbit-sync:pulling", { before: sha(2), target: sha(3) });
+    setup.app.files.delete("Notes/kept.md");
+    assert.equal(awaited("Notes/kept.md"), true, "while the pull lands");
+    await commitAndRefresh(setup, 3, [rename("Notes/kept.md", "Notes/new.md", 1)]);
+    assert.equal(awaited("Notes/kept.md"), true, "before the new name is here");
+    setup.app.files.add("Notes/new.md");
+    assert.deepEqual([setup.lifecycle.status("Notes/kept.md").state, awaited("Notes/kept.md")], ["moved", false]);
     setup.moves.dispose(); setup.lifecycle.dispose();
   });
 });

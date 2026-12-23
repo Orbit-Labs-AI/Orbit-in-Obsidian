@@ -2,6 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { describeDocument, describeElement, printsAs } = require("../../../orbit-testkit/print.mjs");
 
 const DECISIONS_SRC = path.resolve(__dirname, "../../src");
 
@@ -175,6 +176,7 @@ class MockNode {
   scrollIntoView() {}
   focus() {}
 }
+printsAs(MockNode, describeElement);
 
 function createMockDocument() {
   const doc = {
@@ -183,6 +185,7 @@ function createMockDocument() {
     createTextNode: text => new MockNode("#text", doc, text),
     getElementById: () => null,
   };
+  printsAs(doc, describeDocument);
   doc.head = new MockNode("head", doc);
   return doc;
 }
@@ -258,7 +261,6 @@ const SHARED_SINGLETONS = new Set([
   path.join(OBSIDIAN_ROOT, "orbit-core/runtime/i18n.js"),
   path.join(OBSIDIAN_ROOT, "orbit-core/runtime/diagnostics.js"),
   path.join(OBSIDIAN_ROOT, "orbit-core/runtime/schedule.js"),
-  path.join(OBSIDIAN_ROOT, "orbit-core/collab/core.js"),
   path.join(OBSIDIAN_ROOT, "orbit-core/collab/core-constants.js"),
   path.join(OBSIDIAN_ROOT, "orbit-core/collab/decisions-tally.js"),
   path.join(OBSIDIAN_ROOT, "orbit-core/collab/permissions.js"),

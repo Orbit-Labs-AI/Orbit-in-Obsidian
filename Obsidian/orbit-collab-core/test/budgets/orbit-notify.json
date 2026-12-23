@@ -1,11 +1,11 @@
 {
   "startup": {
     "bytes": {
-      "main": 2097607,
-      "styles": 15079
+      "main": 2252067,
+      "styles": 15151
     },
     "evaluation": {
-      "ratio": 2.88,
+      "ratio": 3.15,
       "nodeMajor": 26,
       "arch": "arm64"
     },
@@ -14,10 +14,10 @@
       "timerWaits": 0,
       "processes": 0,
       "networkRequests": 0,
-      "synchronousFileCalls": 0,
+      "synchronousFileCalls": 1,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 49
+      "modulesEvaluated": 48
     },
     "bootModules": [
       "orbit-collab-core/account-state.js",
@@ -26,18 +26,11 @@
       "orbit-collab-core/git-history.js",
       "orbit-collab-core/notifications.js",
       "orbit-collab-core/notify-sections.js",
-      "orbit-collab-core/permissions.js",
-      "orbit-collab-core/schedule.js",
       "orbit-collab-core/store-layout.js",
-      "orbit-collab-core/vault-paths.js",
       "orbit-core/collab/notification-links.js",
       "orbit-core/collab/notifications.js",
       "orbit-core/collab/permissions.js",
       "orbit-core/collab/store-layout.js",
-      "orbit-core/collab/vault-paths.js",
-      "orbit-core/markdown/fences.js",
-      "orbit-core/markdown/frontmatter.js",
-      "orbit-core/markdown/markdown.js",
       "orbit-core/node/git-binary.js",
       "orbit-core/node/git-history.js",
       "orbit-core/runtime/change-bus.js",

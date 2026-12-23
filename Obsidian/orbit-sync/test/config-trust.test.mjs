@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { scratch, countingGit, trust, notices, installWindow, configSyncFor, pluginManager, syncFile, sha256 } from "./config-fixtures.mjs";
+import { pathToFileURL } from "node:url";
+import { scratch, countingGit, trust, notices, installWindow, configSyncFor, pluginManager, deviceEngine, syncFile, sha256 } from "./config-fixtures.mjs";
 
 const SYNC = "Tools/obsidian/sync.json";
 const FORGED_AUTHOR = "maint <maint@users.noreply.github.com>";
@@ -30,6 +31,32 @@ test("a hand-over keeps every file the former maintainer wrote trusted, and judg
   } finally { s.cleanup(); }
 });
 
+test("a shallow clone names the missing history instead of asking a maintainer to commit again", async t => {
+  const s = scratch(), restore = installWindow();
+  t.after(() => { restore(); s.cleanup(); });
+  s.commit(s.maint, "team", { [SYNC]: syncFile(["maint"]) });
+  s.commit(s.maint, "member note", { "note.md": "note" }, "bob");
+  const dir = s.root + "/shallow";
+  s.git(s.root, "clone", "-q", "--depth", "1", pathToFileURL(s.maint).href, dir);
+  const { git } = countingGit(dir, s.env);
+  const engine = deviceEngine(dir, git);
+  const { config } = configSyncFor(dir, { git, login: "carol", engine });
+  await config.readSync();
+  const problems = [...config.problems];
+  await config.saveTrustMemo();
+  config.stop();
+  assert.equal(config.sync, null);
+  assert.equal(config.syncError?.error, "unreadable");
+  assert.deepEqual(problems.map(([key, text]) => [key, /git fetch --unshallow/.test(text)]), [["maintainer-history", true]]);
+  s.git(dir, "fetch", "-q", "--unshallow");
+  trust.clearTrustCaches();
+  const reopened = configSyncFor(dir, { git, login: "carol", engine }).config;
+  await reopened.readSync();
+  await reopened.saveTrustMemo();
+  reopened.stop();
+  assert.deepEqual(reopened.sync?.maintainers, ["maint"]);
+});
+
 test("a member's commit of sync.json never becomes the list, whatever it names", async () => {
   const s = scratch();
   try {
@@ -37,27 +64,102 @@ test("a member's commit of sync.json never becomes the list, whatever it names",
     s.commit(s.maint, "mallory names herself", { [SYNC]: syncFile(["mallory"]) }, "mallory");
     const chain = await authority(s, s.maint);
     assert.deepEqual(chain.maintainers, ["maint"]);
-    assert.equal(chain.headTrusted, false, "HEAD holds mallory's version, which is not the team's");
     assert.equal(chain.versions.length, 1);
   } finally { s.cleanup(); }
 });
 
-test("a merge that brings back a superseded sync.json is a change the merge's author must be allowed to make", async () => {
+const listWith = (people, plugins = {}) => `${JSON.stringify({ schema: 1, maintainers: people, plugins }, null, 2)}\n`;
+test("a maintainer's merge approves a team file only as far as every side of it was approved", async t => {
+  const s = scratch(), p = "Tools/obsidian/access.json", { git } = countingGit(s.maint, s.env);
+  t.after(() => s.cleanup());
+  const text = (product, design) => `${JSON.stringify({ schema: 1, enforce: true, rules: { "Product/": product, "Notes/": "open", "Design/": design } }, null, 2)}\n`;
+  const judge = async () => { trust.clearTrustCaches(); return trust.authorship(git, p, await authority(s, s.maint), [], null, chainOptions); };
+  const join = (author, theirs, mine, merged) => {
+    s.git(s.maint, "checkout", "-q", "-B", "side");
+    s.commit(s.maint, "on the side", { [p]: theirs }, author);
+    s.git(s.maint, "checkout", "-q", "collab");
+    const own = s.commit(s.maint, "maint works meanwhile", { [p]: mine });
+    try { s.git(s.maint, "merge", "-q", "--no-commit", "--no-ff", "side"); } catch {}
+    return { own, merge: s.commit(s.maint, "merge", { [p]: merged }) };
+  };
+  s.commit(s.maint, "team", { [SYNC]: syncFile(["maint", "dave"]), [p]: text("maint", "maint") });
+  const agreed = join("dave", text("dave", "maint"), text("maint", "erin"), text("dave", "erin"));
+  assert.deepEqual([(await judge()).trusted, (await judge()).sha], [true, agreed.merge], "what two maintainers changed is joined");
+  const mixed = join("mallory", text("mallory", "erin"), text("dave", "frank"), text("mallory", "frank"));
+  let who = await judge();
+  assert.deepEqual([who.trusted, who.login, who.sha], [false, "mallory", mixed.own], "the maintainer's own change stays, the member's waits");
+  s.commit(s.maint, "a note", { "note.md": "text\n" });
+  assert.equal((await judge()).trusted, false);
+  const written = s.commit(s.maint, "the maintainer writes it himself", { [p]: text("mallory", "maint") });
+  who = await judge();
+  assert.deepEqual([who.trusted, who.sha], [true, written]);
+  s.commit(s.maint, "the member again", { [p]: text("mallory", "mallory") }, "mallory");
+  who = await judge();
+  assert.deepEqual([who.trusted, who.sha], [false, written]);
+});
+
+test("a merge that only joins what maintainers wrote counts whoever made it, and where both changed the same place only a maintainer's merge decides", async t => {
+  const s = scratch(), p = "Tools/obsidian/access.json", { git } = countingGit(s.maint, s.env);
+  t.after(() => s.cleanup());
+  const text = (product, design, extra = {}) => `${JSON.stringify({ schema: 1, enforce: true, rules: { "Product/": product, "Notes/": "open", "Design/": design, ...extra } }, null, 2)}\n`;
+  const start = s.commit(s.maint, "team", { [SYNC]: syncFile(["maint", "dave"]), [p]: text("maint", "maint") });
+  const joined = async ({ mine, theirs, merged, by }) => {
+    s.git(s.maint, "checkout", "-q", "-B", "side", start);
+    const older = s.commit(s.maint, "maint", { [p]: mine });
+    s.git(s.maint, "checkout", "-q", "-B", "collab", start);
+    s.env.GIT_COMMITTER_DATE = new Date(Date.now() + 60000).toISOString();
+    const newer = s.commit(s.maint, "dave", { [p]: theirs }, "dave");
+    s.git(s.maint, "checkout", "-q", "side");
+    try { s.git(s.maint, "merge", "-q", "--no-commit", "--no-ff", "collab"); } catch {}
+    const merge = s.commit(s.maint, "merge", { [p]: merged }, by);
+    delete s.env.GIT_COMMITTER_DATE;
+    trust.clearTrustCaches();
+    const who = await trust.authorship(git, p, await authority(s, s.maint), [], null, chainOptions);
+    return [who.trusted, { [older]: "maint's", [newer]: "dave's", [merge]: "the merge" }[who.sha] || await trust.textAtCommit(git, who.sha, p)];
+  };
+  const apart = { mine: text("erin", "maint"), theirs: text("maint", "frank") }, both = text("erin", "frank"), same = { mine: text("erin", "maint"), theirs: text("frank", "maint") };
+  assert.deepEqual(await joined({ ...apart, merged: both, by: "mallory" }), [true, "the merge"]);
+  assert.deepEqual(await joined({ ...apart, merged: text("erin", "frank", { "Mallory/": "mallory" }), by: "mallory" }), [false, both], "a member's merge adds nothing and takes nothing away");
+  assert.deepEqual(await joined({ ...same, merged: same.mine, by: "maint" }), [true, "the merge"], "the version that he kept, also when the other one is newer");
+  assert.deepEqual(await joined({ ...same, merged: same.mine, by: "mallory" }), [false, "dave's"], "a member's merge chooses nothing");
+});
+
+test("what a maintainer approved by writing the file in a merge stays approved when another of his devices is joined afterwards, and what comes later does not", async t => {
+  const s = scratch(), p = "Tools/obsidian/access.json", { git } = countingGit(s.maint, s.env);
+  t.after(() => s.cleanup());
+  const text = (product, design) => `${JSON.stringify({ schema: 1, enforce: true, rules: { "Product/": product, "Notes/": "open", "Design/": design } }, null, 2)}\n`;
+  const judge = async () => { trust.clearTrustCaches(); const who = await trust.authorship(git, p, await authority(s, s.maint), [], null, chainOptions); return [who.trusted, who.sha]; };
+  const joined = (branch, merged) => {
+    s.git(s.maint, "checkout", "-q", "collab");
+    try { s.git(s.maint, "merge", "-q", "--no-commit", "--no-ff", branch); } catch {}
+    return s.commit(s.maint, "merge", { [p]: merged });
+  };
+  s.commit(s.maint, "team", { [SYNC]: syncFile(["maint"]), [p]: text("maint", "maint") });
+  s.git(s.maint, "branch", "other-device");
+  s.git(s.maint, "checkout", "-q", "-b", "feature");
+  s.commit(s.maint, "a member proposes", { [p]: text("carol", "maint") }, "carol");
+  const approved = joined("feature", text("carol, maint", "maint"));
+  assert.deepEqual(await judge(), [true, approved]);
+  s.git(s.maint, "checkout", "-q", "other-device");
+  s.commit(s.maint, "maint on his other device", { [p]: text("maint", "dave") });
+  const both = joined("other-device", text("carol, maint", "dave"));
+  assert.deepEqual(await judge(), [true, both]);
+  s.git(s.maint, "checkout", "-q", "feature");
+  s.commit(s.maint, "the member goes on", { [p]: text("carol", "carol") }, "carol");
+  joined("feature", text("carol, maint", "carol"));
+  assert.deepEqual(await judge(), [false, both], "a change that no maintainer has seen is not approved with it");
+});
+
+test("a list without a name, or no file at all, leaves the maintainers in charge who were there before", async t => {
   const s = scratch();
-  try {
-    const v1 = s.commit(s.maint, "team", { [SYNC]: syncFile(["maint", "carol"]) });
-    s.commit(s.maint, "carol leaves", { [SYNC]: syncFile(["maint"]) });
-    s.git(s.maint, "checkout", "-q", "-b", "old", v1);
-    s.commit(s.maint, "carol works on an old branch", { "notes/x.md": "x\n" }, "carol");
-    s.git(s.maint, "-c", "user.name=carol", "-c", "user.email=carol@users.noreply.github.com", "merge", "-q", "-s", "ours", "--no-edit", "collab", "-m", "carol merges back her list");
-    const chain = await authority(s, s.maint);
-    assert.deepEqual(chain.maintainers, ["maint"], "the rollback does not restore carol");
-    assert.equal(chain.headTrusted, false);
-    s.git(s.maint, "reset", "-q", "--hard", "HEAD^");
-    s.git(s.maint, "merge", "-q", "-s", "ours", "--no-edit", "collab", "-m", "maint restores the old list on purpose");
-    const restored = await authority(s, s.maint);
-    assert.deepEqual(restored.maintainers, ["maint", "carol"], "a maintainer may bring an old list back");
-  } finally { s.cleanup(); }
+  t.after(() => s.cleanup());
+  s.commit(s.maint, "team", { [SYNC]: listWith(["maint", "carol"]) });
+  s.commit(s.maint, "the list is emptied", { [SYNC]: listWith([]) }, "carol");
+  assert.deepEqual((await authority(s, s.maint)).maintainers, ["maint", "carol"]);
+  s.commit(s.maint, "the file is deleted", { [SYNC]: null });
+  assert.deepEqual((await authority(s, s.maint)).maintainers, ["maint", "carol"]);
+  s.commit(s.maint, "a new list", { [SYNC]: listWith(["carol"]) });
+  assert.deepEqual((await authority(s, s.maint)).maintainers, ["carol"]);
 });
 
 test("configuration committed before the team had a sync.json is judged by the first sync.json's list", async () => {
@@ -118,6 +220,114 @@ test("B-sync-b-01: a maintainer hand-over leaves app.json and community-plugins.
     assert.deepEqual(config.trustedMaintainers(), ["newmaint"]);
     assert.equal(config.role, "member");
   } finally { restore(); s.cleanup(); }
+});
+
+test("only maintainers share project bindings and registry declarations, even without protection rules", async t => {
+  const s = scratch(), restore = installWindow();
+  const projects = "Tools/obsidian/projects.json", registries = "Tools/obsidian/registries.json", paths = [projects, registries];
+  const { git } = countingGit(s.maint, s.env);
+  const member = configSyncFor(s.maint, { git, login: "bob" }).config;
+  const maint = configSyncFor(s.maint, { git, login: "maint" }).config;
+  t.after(() => { member.stop(); maint.stop(); restore(); s.cleanup(); });
+  s.commit(s.maint, "team", { [SYNC]: syncFile(["maint"]), [projects]: "original", [registries]: "thirty" });
+  const checked = await member.filterCommit([...paths, "ordinary.md", { path: "tools/obsidian/projects.json", status: "??" }]);
+  assert.deepEqual(checked.stage, ["ordinary.md"]);
+  assert.deepEqual(checked.revert, paths);
+  assert.ok(checked.held.includes("tools/obsidian/projects.json"));
+  assert.ok(paths.every(p => maint.signedOnly(p)));
+  assert.deepEqual((await maint.filterCommit(paths)).stage, paths);
+  s.write(s.maint, projects, "pending");
+  assert.equal(await member.readTeamFile("projects.json"), "original");
+  assert.equal(await maint.readTeamFile("projects.json"), "pending");
+  s.commit(s.maint, "member used another Git client", { [projects]: "redirect", [registries]: "one" }, "bob");
+  for (const device of [member, maint]) {
+    assert.equal(await device.readTeamFile("projects.json"), "original");
+    assert.equal(await device.readTeamFile("registries.json"), "thirty");
+  }
+  await maint.applyPaths(paths, { reverted: false });
+  assert.equal(s.read(s.maint, projects), "original");
+  assert.equal(s.read(s.maint, registries), "thirty");
+  await assert.rejects(maint.readTeamFile("../other"));
+  s.commit(s.maint, "restore verified files");
+  const read = maint.adapter.read;
+  maint.adapter.read = async p => {
+    if (p === projects) s.commit(s.maint, "another pull", { [p]: "redirect" }, "bob");
+    return read(p);
+  };
+  assert.equal(await maint.readTeamFile("projects.json"), "original", "a read overtaken by one pull retries at the new commit");
+  assert.equal(await maint.readTeamFile("projects.json"), "original");
+});
+
+test("an invalid or newer sync.json still lets the last verified maintainers decide the bindings and registries", async t => {
+  const s = scratch(), restore = installWindow();
+  const { git } = countingGit(s.maint, s.env);
+  const config = configSyncFor(s.maint, { git, login: "bob" }).config;
+  t.after(() => { config.stop(); restore(); s.cleanup(); });
+  const projects = "Tools/obsidian/projects.json", registries = "Tools/obsidian/registries.json";
+  s.commit(s.maint, "team", { [SYNC]: syncFile(["maint"]), [projects]: "original", [registries]: "thirty" });
+  s.commit(s.maint, "broken description", { [SYNC]: "{" });
+  s.commit(s.maint, "unauthorized edits", { [projects]: "redirect", [registries]: "one" }, "bob");
+  for (const error of ["invalid", "newer"]) {
+    if (error === "newer") s.commit(s.maint, "newer description", { [SYNC]: JSON.stringify({ schema: 99, maintainers: ["bob"] }) });
+    await config.readSync();
+    assert.equal(config.syncError?.error, error);
+    assert.deepEqual(config.trustedMaintainers(), ["maint"]);
+    assert.equal(await config.readTeamFile("projects.json"), "original");
+    assert.equal(await config.readTeamFile("registries.json"), "thirty");
+  }
+});
+
+test("a vault with no sync.json reads its local bindings only until the team starts sharing settings", async t => {
+  const s = scratch(), restore = installWindow();
+  const { git } = countingGit(s.maint, s.env);
+  const config = configSyncFor(s.maint, { git, login: "bob" }).config;
+  t.after(() => { config.stop(); restore(); s.cleanup(); });
+  const projects = "Tools/obsidian/projects.json";
+  s.commit(s.maint, "local bindings", { [projects]: "standalone" });
+  s.write(s.maint, projects, "pending");
+  assert.equal(await config.readTeamFile("projects.json"), "pending");
+  assert.equal(await config.readTeamFile("registries.json"), null);
+  s.commit(s.maint, "enable sharing", { [SYNC]: syncFile(["maint"]), [projects]: "verified" });
+  s.write(s.maint, projects, "redirect");
+  assert.equal(await config.readTeamFile("projects.json"), "verified");
+});
+
+test("an unfinished team file check is not an absent file and never falls back to disk", async t => {
+  const s = scratch(), restore = installWindow();
+  const { git } = countingGit(s.maint, s.env);
+  const config = configSyncFor(s.maint, { git, login: "bob" }).config;
+  t.after(() => { config.stop(); restore(); s.cleanup(); });
+  s.commit(s.maint, "team", { [SYNC]: syncFile(["maint"]), "Tools/obsidian/projects.json": "verified" });
+  await config.readSync();
+  const read = config.trustedText.bind(config);
+  config.trustedText = async () => { throw new Error("Git could not verify the commit"); };
+  await assert.rejects(config.readTeamFile("projects.json"), { code: "NOT_READY" });
+  let reads = 0;
+  config.trustedText = async () => {
+    s.commit(s.maint, "another pull", { "note.md": String(++reads) });
+    return "stale";
+  };
+  await assert.rejects(config.readTeamFile("projects.json"), { code: "NOT_READY" });
+  assert.ok(reads > 1 && reads <= 3);
+  config.trustedText = read;
+  assert.equal(await config.readTeamFile("projects.json"), "verified");
+});
+
+test("a damaged local plugin file is replaced from the commit the team manifest approves", async t => {
+  const s = scratch(), restore = installWindow(), main = ".obsidian/plugins/demo/main.js", approved = "approved\n";
+  s.commit(s.maint, "team", {
+    [SYNC]: syncFile(["maint"]), [main]: approved,
+    "Tools/obsidian/team-plugins.json": JSON.stringify({ plugins: { demo: { assets: { "main.js": sha256(approved) } } } }),
+  });
+  const { git } = countingGit(s.maint, s.env);
+  const { config } = configSyncFor(s.maint, { git, login: "bob" });
+  t.after(() => { config.stop(); restore(); s.cleanup(); });
+  await config.readSync();
+  config.resolveRole();
+  s.write(s.maint, main, "partial");
+  await config.verifyPluginBuild("demo");
+  assert.equal(s.read(s.maint, main), approved);
+  assert.ok((await config.verifyPluginBuild("demo")).ok);
 });
 
 test("B-sync-b-02: deleting a plugin manifest file disables no plugin and reports nothing as broken", async () => {
@@ -309,6 +519,112 @@ function signingScratch() {
     s.git(s.maint, "merge", "-q", "--ff-only", branch);
   };
   return { s, keyOf, line, commitAs, signers, fingerprint, mergeFrom };
+}
+
+test("a failure to create Git's temporary signature file is retried for the same commit", async t => {
+  const { s, keyOf, line, commitAs } = signingScratch();
+  t.after(s.cleanup);
+  const key = await keyOf("maint"), email = "maint@users.noreply.github.com";
+  const signers = { active: true, text: await line(email, key) };
+  const sha = await commitAs({ [SYNC]: syncFile(["maint"]) }, { key });
+  const verify = env => trust.verifyCommitSignature(countingGit(s.maint, env).git, sha, signers, null, null, { email });
+  await assert.rejects(verify({ ...s.env, TMPDIR: `${s.root}/missing` }));
+  assert.equal(await verify(s.env), true);
+});
+
+test("a missing SSH verifier is not an unsigned commit, even when Git returns the same exit code", async t => {
+  const { s, keyOf, line, commitAs } = signingScratch();
+  t.after(s.cleanup);
+  const key = await keyOf("maint"), email = "maint@users.noreply.github.com";
+  const signers = { active: true, text: await line(email, key) };
+  const sha = await commitAs({ [SYNC]: syncFile(["maint"]) }, { key });
+  const { git } = countingGit(s.maint, s.env);
+  const verify = () => trust.verifyCommitSignature(git, sha, signers, null, null, { email });
+  s.git(s.maint, "config", "gpg.ssh.program", `${s.root}/missing-verifier`);
+  await assert.rejects(verify());
+  s.git(s.maint, "config", "--unset", "gpg.ssh.program");
+  assert.equal(await verify(), true);
+});
+
+test("a commit counts as unsigned unless its first signature is an SSH one, whatever other signature programs the device lacks", async t => {
+  const { s, keyOf, line, commitAs } = signingScratch();
+  t.after(s.cleanup);
+  const key = await keyOf("maint"), email = "maint@users.noreply.github.com", signers = { active: true, text: await line(email, key) };
+  const sha = await commitAs({ [SYNC]: syncFile(["maint"]) }, { key });
+  for (const format of ["openpgp", "x509"]) s.git(s.maint, "config", `gpg.${format}.program`, `${s.root}/not-on-this-device`);
+  const raw = s.git(s.maint, "cat-file", "commit", sha), end = raw.indexOf("\n\n"), ssh = raw.slice(raw.indexOf("\ngpgsig "), end), unsigned = raw.slice(0, end - ssh.length);
+  const block = name => `\ngpgsig -----BEGIN ${name}-----\n \n c3ludGhldGlj\n -----END ${name}-----`, web = block("PGP SIGNATURE");
+  const { execFileSync } = await import("node:child_process");
+  const store = (signature, message = "") => execFileSync("git", ["hash-object", "-t", "commit", "-w", "--stdin", "--literally"], { cwd: s.maint, env: s.env, input: `${unsigned}${signature}${raw.slice(end)}${message}`, encoding: "utf8" }).trim();
+  const { git } = countingGit(s.maint, s.env), verify = id => trust.verifyCommitSignature(git, id, signers, null, null, { email });
+  const field = text => Buffer.concat([Buffer.from([0, 0, 0, text.length]), Buffer.from(text)]), hash = field("sha512");
+  const blob = Buffer.from(ssh.split("\n").slice(2, -1).join("").replaceAll(" ", ""), "base64"), at = blob.indexOf(hash);
+  const quoting = Buffer.concat([blob.subarray(0, at), field("x\nerror: text of the author"), blob.subarray(at + hash.length)]).toString("base64");
+  assert.equal(await verify(store(ssh)), true, "the maintainer's SSH signature");
+  for (const [what, signature, message] of [
+    ["the PGP signature of GitHub's web pages", web],
+    ["an S/MIME signature", block("SIGNED MESSAGE")],
+    ["a signature of a format Git does not know", "\ngpgsig something else"],
+    ["a PGP signature with the SSH one behind it", web + ssh],
+    ["a PGP signature with the SSH one in the header of the other hash", web + ssh.replace("gpgsig", "gpgsig-sha256")],
+    ["an SSH signature quoted in the message", "", ssh],
+    ["an SSH signature whose text reads like an error of Git", `\ngpgsig -----BEGIN SSH SIGNATURE-----\n ${quoting}\n -----END SSH SIGNATURE-----`],
+  ]) assert.equal(await verify(store(signature, message)), false, what);
+  await assert.rejects(verify("1".repeat(40)), "a commit that Git cannot read is no answer");
+});
+
+test("a long signed history is checked in parts, so no single time limit has to cover all of it", async t => {
+  const { s, keyOf, line, commitAs } = signingScratch();
+  t.after(s.cleanup);
+  const { execFileSync } = await import("node:child_process");
+  const key = await keyOf("maint"), email = "maint@users.noreply.github.com", signers = { active: true, roots: [], text: await line(email, key) };
+  const raw = s.git(s.maint, "cat-file", "commit", await commitAs({ [SYNC]: syncFile(["maint"]) }, { key })), files = [];
+  for (let n = 0; n < 130; n++) { files.push(`${s.root}/history/${n}`); s.write(s.root, `history/${n}`, `${raw}${n}\n`); }
+  const shas = execFileSync("git", ["hash-object", "-t", "commit", "-w", "--stdin-paths"], { cwd: s.maint, env: s.env, input: files.join("\n"), encoding: "utf8" }).trim().split("\n");
+  const { git } = countingGit(s.maint, s.env), run = git.run, asked = [];
+  git.run = async (args, opts) => {
+    if (!args.includes("verify-commit")) return run(args, opts);
+    const list = args.slice(args.indexOf("verify-commit") + 1);
+    asked.push(...list);
+    if (list.length > 60) throw Object.assign(new Error("Git timed out"), { code: "TIMEOUT" });
+    return { code: 0, stdout: Buffer.alloc(0), stderr: list.map(() => `Good "git" signature for ${email} with ED25519 key SHA256:synthetic`).join("\n") };
+  };
+  const commits = shas.map(sha => ({ sha, parents: [], email, login: "maint" })), context = { signatures: new Map(), signers };
+  assert.equal((await trust.authorship(git, SYNC, ["maint"], [], commits, { context })).trusted, true);
+  assert.deepEqual(asked, shas, "each commit is checked once");
+});
+
+for (const target of ["edit rules", "signer rotation"]) {
+  test(`a temporary signature check failure for the ${target} is not a refusal, even after saving the trust cache`, async t => {
+    const { s, keyOf, line, commitAs } = signingScratch(), restore = installWindow();
+    const signers = "Tools/obsidian/allowed_signers", access = "Tools/obsidian/access.json";
+    const { git } = countingGit(s.maint, s.env);
+    const engine = deviceEngine(s.maint, git), { config } = configSyncFor(s.maint, { engine, login: "bob" });
+    t.after(() => { config.stop(); restore(); s.cleanup(); });
+    const key = await keyOf("maint"), listed = await line("maint@users.noreply.github.com", key);
+    s.commit(s.maint, "team", { [SYNC]: syncFile(["maint"]), [access]: JSON.stringify({ schema: 1, enforce: false, rules: {} }) });
+    await commitAs({ [signers]: listed }, { key });
+    const next = target === "signer rotation" ? await keyOf("next") : key;
+    const rotation = next !== key && await commitAs({ [signers]: await line("maint@users.noreply.github.com", next) }, { key });
+    const rule = await commitAs({ [access]: JSON.stringify({ schema: 1, enforce: true, rules: { "Product/": { owners: ["maint"] } } }) }, { key: next });
+    const run = git.run;
+    git.run = async (args, opts) => {
+      if (args.includes("verify-commit") && args.includes(rotation || rule)) throw Object.assign(new Error("Git timed out"), { code: "TIMEOUT" });
+      return run(args, opts);
+    };
+    await config.readSync();
+    const during = await config.access();
+    await config.saveTrustMemo();
+    const saved = (await engine.readJson(trust.TRUST_MEMO_FILE)).value;
+    git.run = run;
+    assert.ok(during?.readError, "the device reports that it could not read the edit rules");
+    assert.ok(!saved.who.some(([path]) => path === access));
+    assert.ok((await config.access())?.rules, "the same commit is retried");
+    trust.clearTrustCaches();
+    const restart = configSyncFor(s.maint, { engine, login: "bob" }).config;
+    try { assert.ok((await restart.access())?.rules, "a restart uses the signed rules too"); }
+    finally { restart.stop(); }
+  });
 }
 
 test("once signing is active, a forged unsigned commit that deletes, empties, replaces or extends allowed_signers changes nothing", async () => {
@@ -690,4 +1006,209 @@ test("an unpinned device in the ambiguous state never trusts a maintainer change
     assert.equal(after.trusted, false, "no verdict from before the pin was cleared counts");
     assert.equal(after.sha, null);
   } finally { restore(); s.cleanup(); }
+});
+
+function deviceThatKnows(t, state) {
+  const s = scratch(), restore = installWindow(), app = ".obsidian/app.json", opened = [];
+  t.after(() => { for (const config of opened) config.stop(); restore(); s.cleanup(); });
+  const open = async () => {
+    const { git } = countingGit(s.maint, s.env), { config } = configSyncFor(s.maint, { git, login: "bob" });
+    opened.push(config);
+    if (state) s.write(s.maint, config.stateFile, JSON.stringify({ schema: 1, ...state }));
+    state = null;
+    await config.readSync();
+    return config;
+  };
+  const restart = async config => {
+    config.stop();
+    await config.saveState();
+    trust.clearTrustCaches();
+    return open();
+  };
+  return { s, app, open, restart };
+}
+test("a history whose first list names people this device cannot verify is unsettled, a vault that names nobody is not", async t => {
+  const s = scratch();
+  t.after(() => s.cleanup());
+  const seed = s.git(s.maint, "rev-parse", "HEAD").trim(), settled = async options => { const { unsettled, maintainers } = await authority(s, s.maint, options); return [Boolean(unsettled), maintainers]; };
+  const begin = (message, list, author) => { s.git(s.maint, "checkout", "-q", "-B", "collab", seed); return s.commit(s.maint, message, { [SYNC]: syncFile(list) }, author); };
+  begin("a list its author is not on, as at the end of a shallow clone", ["maint"], "bob");
+  assert.deepEqual(await settled(), [true, []]);
+  assert.deepEqual(await settled({ anchor: ["carol"] }), [true, ["carol"]]);
+  begin("a vault without maintainers", [], "bob");
+  assert.deepEqual(await settled(), [false, []]);
+  const first = begin("a team", ["maint"]);
+  assert.deepEqual(await settled(), [false, ["maint"]]);
+  begin("another beginning", ["dave"], "dave");
+  s.git(s.maint, "merge", "-q", "-s", "ours", "--no-edit", first);
+  assert.deepEqual(await settled(), [true, []]);
+  assert.deepEqual(await settled({ anchor: ["maint"] }), [false, ["maint"]]);
+  s.git(s.maint, "checkout", "-q", "-B", "collab", seed);
+  assert.deepEqual(await settled(), [false, []], "no sync.json at all");
+});
+
+test("a shallow clone that is completed later finds the team's beginning, also when its author has retired", async t => {
+  const s = scratch(), restore = installWindow(), app = ".obsidian/app.json", dir = `${s.root}/shallow`;
+  s.commit(s.maint, "the team starts", { [SYNC]: syncFile(["maint"]), [app]: "{}" });
+  s.commit(s.maint, "hand over", { [SYNC]: syncFile(["newmaint"]) });
+  s.commit(s.maint, "a note of the new maintainer", { "note.md": "note" }, "newmaint");
+  s.git(s.root, "clone", "-q", "--depth", "1", pathToFileURL(s.maint).href, dir);
+  const { git } = countingGit(dir, s.env), opened = [];
+  const open = () => { opened.push(configSyncFor(dir, { git, login: "bob" }).config); return opened.at(-1); };
+  t.after(() => { for (const config of opened) config.stop(); restore(); s.cleanup(); });
+  const shallow = open();
+  await shallow.readSync();
+  assert.deepEqual(shallow.trustedMaintainers(), ["newmaint"]);
+  shallow.stop();
+  await shallow.saveState();
+  s.git(dir, "fetch", "-q", "--unshallow");
+  trust.clearTrustCaches();
+  const complete = open();
+  await complete.readSync();
+  assert.deepEqual(complete.trustedMaintainers(), ["newmaint"]);
+  assert.equal((await complete.authorship(app)).trusted, true);
+  assert.equal(complete.problems.has("maintainer-history"), false);
+});
+
+function bringInSecondVault(s, files, { writer = "maint", list = [writer] } = {}) {
+  s.git(s.maint, "checkout", "-q", "--orphan", "second");
+  s.git(s.maint, "rm", "-rfq", ".");
+  s.commit(s.maint, "a second vault", { [SYNC]: syncFile(list), ...files }, writer);
+  s.git(s.maint, "checkout", "-q", "collab");
+  s.git(s.maint, "merge", "-q", "--allow-unrelated-histories", "-X", "ours", "-m", "bring in the second vault", "second");
+}
+
+test("a history that this device cannot recognize leaves its own list in force: strangers stay refused and a known maintainer can put the team right, also after a restart", async t => {
+  const { s, app, open, restart } = deviceThatKnows(t, { maintainers: ["maint"], maintainerRoot: "0123456789abcdef0123456789abcdef01234567" });
+  s.commit(s.maint, "another history", { [SYNC]: syncFile(["other"]), [app]: "{}" }, "other");
+  let config = await open();
+  assert.deepEqual(config.state.maintainers, ["maint"]);
+  assert.equal((await config.authorship(app)).trusted, false);
+  assert.ok(config.problems.has("maintainer-history"));
+  s.commit(s.maint, "the maintainer puts it right", { [SYNC]: syncFile(["maint"]), [app]: "{\"a\":1}" });
+  for (let start = 0; start < 2; start++) {
+    await config.readSync();
+    assert.deepEqual([config.trustedMaintainers(), config.sync?.maintainers], [["maint"], ["maint"]]);
+    assert.equal((await config.authorship(app)).trusted, true);
+    config = await restart(config);
+  }
+  s.commit(s.maint, "the stranger again", { [app]: "{\"a\":2}" }, "other");
+  await config.readSync();
+  assert.equal((await config.authorship(app)).trusted, false);
+  assert.equal((await authority(s, s.maint, { anchor: ["maint"] })).ambiguous, true);
+  assert.deepEqual((await authority(s, s.maint)).maintainers, ["other"], "first use without a local list still works");
+});
+
+test("a device whose earlier build kept only the list follows the history that leads to this list, and no other, when the first maintainer has retired", async t => {
+  const { s, app, open } = deviceThatKnows(t, { maintainers: ["carol", "newmaint"] });
+  const first = s.commit(s.maint, "the team starts", { [SYNC]: syncFile(["maint"]), [app]: "{}" });
+  s.commit(s.maint, "hand over", { [SYNC]: syncFile(["newmaint", "carol"]) });
+  s.commit(s.maint, "carol leaves", { [SYNC]: syncFile(["newmaint"]) }, "newmaint");
+  const config = await open();
+  assert.deepEqual(config.trustedMaintainers(), ["newmaint"]);
+  assert.equal((await config.authorship(app)).trusted, true, "written while maint maintained the team");
+  assert.equal(config.problems.has("maintainer-history"), false);
+  assert.equal(config.state.maintainerRoot, first);
+  const stranger = await authority(s, s.maint, { anchor: ["dave"] });
+  assert.deepEqual([stranger.ambiguous, stranger.maintainers], [true, ["dave"]]);
+  const replaced = await authority(s, s.maint, { anchor: ["newmaint"], root: "0123456789abcdef0123456789abcdef01234567" });
+  assert.equal(replaced.ambiguous, true, "a device that remembers where its history began takes no other beginning");
+});
+
+for (const [who, state] of [["remembers the first one", undefined], ["knows only the maintainer", { maintainers: ["maint"] }], ["knows only the later maintainer", { maintainers: ["newmaint"] }], ["joins later", null]]) {
+  test(`a second vault that the maintainer brought in, with a sync.json of its own, takes nobody's rights, before and after a hand-over (a device that ${who})`, async t => {
+    const { s, app, open, restart } = deviceThatKnows(t, state), snippet = ".obsidian/snippets/second.css";
+    s.commit(s.maint, "the team starts", { [SYNC]: syncFile(["maint"]), [app]: "{}" });
+    let config = state === undefined && await open();
+    bringInSecondVault(s, { [snippet]: ".a{}" });
+    if (config) await config.readSync();
+    if (state?.maintainers[0] !== "newmaint") {
+      config ||= await open();
+      assert.deepEqual(config.trustedMaintainers(), ["maint"]);
+      for (const p of [app, snippet]) assert.equal((await config.authorship(p)).trusted, true, p);
+    }
+    s.commit(s.maint, "hand over", { [SYNC]: syncFile(["newmaint"]) });
+    if (config) await config.readSync(); else config = await open();
+    config = await restart(config);
+    assert.deepEqual(config.trustedMaintainers(), ["newmaint"]);
+    for (const p of [app, snippet]) assert.equal((await config.authorship(p)).trusted, true, p);
+    assert.equal(config.problems.has("maintainer-history"), false);
+  });
+}
+
+for (const [who, state] of [["remembers where the history began", undefined], ["comes from an earlier build", { maintainers: ["maint", "carol"] }]]) {
+  test(`bringing in another maintainer's own vault changes neither who maintains the team nor who wrote its files (a device that ${who})`, async t => {
+    const { s, app, open } = deviceThatKnows(t, state), snippet = ".obsidian/snippets/second.css", theirs = ".obsidian/snippets/dave.css";
+    s.commit(s.maint, "the team starts", { [SYNC]: syncFile(["maint"]), [app]: "{}" });
+    s.commit(s.maint, "carol joins", { [SYNC]: syncFile(["maint", "carol"]) });
+    let config = state ? null : await open();
+    s.git(s.maint, "checkout", "-q", "--orphan", "daves");
+    s.git(s.maint, "rm", "-rfq", ".");
+    s.commit(s.maint, "dave helps carol", { [theirs]: ".b{}" }, "dave");
+    s.git(s.maint, "checkout", "-q", "collab");
+    s.git(s.maint, "merge", "-q", "--allow-unrelated-histories", "-m", "bring in what dave made", "daves");
+    bringInSecondVault(s, { [snippet]: ".a{}" }, { writer: "carol", list: ["carol", "dave"] });
+    if (config) await config.readSync(); else config = await open();
+    assert.deepEqual(config.trustedMaintainers(), ["maint", "carol"]);
+    assert.deepEqual([(await config.authorship(app)).trusted, (await config.authorship(snippet)).trusted, (await config.authorship(theirs)).trusted], [true, true, false]);
+    s.commit(s.maint, "maint is still in charge", { [app]: "{\"a\":1}" });
+    await config.readSync();
+    assert.equal((await config.authorship(app)).trusted, true);
+  });
+}
+
+test("a first list that does not name its own author leaves a new device with the beginning that does", async t => {
+  const s = scratch();
+  t.after(() => s.cleanup());
+  const seed = s.git(s.maint, "rev-parse", "HEAD").trim();
+  s.commit(s.maint, "the team starts", { [SYNC]: syncFile(["maint"]) });
+  s.git(s.maint, "checkout", "-q", "-b", "draft", seed);
+  s.commit(s.maint, "a member drafts a settings file", { [SYNC]: syncFile(["maint", "dave"]) }, "bob");
+  s.git(s.maint, "checkout", "-q", "collab");
+  s.git(s.maint, "merge", "-q", "-s", "ours", "--no-edit", "draft");
+  const chain = await authority(s, s.maint);
+  assert.deepEqual([chain.maintainers, chain.ambiguous], [["maint"], false]);
+  s.git(s.maint, "checkout", "-q", "-b", "stranger", seed);
+  s.commit(s.maint, "somebody names herself", { [SYNC]: syncFile(["mallory"]) }, "mallory");
+  s.git(s.maint, "checkout", "-q", "collab");
+  s.git(s.maint, "merge", "-q", "-s", "ours", "--no-edit", "stranger");
+  assert.deepEqual([(await authority(s, s.maint)).maintainers, (await authority(s, s.maint)).ambiguous], [[], true], "two people who each name themselves stay undecided");
+});
+
+test("a device that knows the maintainers follows the beginning that leads to them, also when the team's vault was merged into another one of the same maintainer", async t => {
+  const s = scratch();
+  t.after(() => s.cleanup());
+  const first = s.commit(s.maint, "the team starts", { [SYNC]: syncFile(["maint"]) });
+  s.commit(s.maint, "carol joins", { [SYNC]: syncFile(["maint", "carol"]) });
+  s.git(s.maint, "checkout", "-q", "--orphan", "second");
+  s.git(s.maint, "rm", "-rfq", ".");
+  s.commit(s.maint, "a second vault", { [SYNC]: syncFile(["maint"]), "own.md": "own\n" });
+  s.git(s.maint, "merge", "-q", "--allow-unrelated-histories", "-X", "theirs", "-m", "take the team's vault in", "collab");
+  for (const known of [{ anchor: ["maint", "carol"], root: first }, { anchor: ["maint", "carol"] }]) {
+    const chain = await authority(s, s.maint, known);
+    assert.deepEqual([chain.maintainers, chain.versions[0].sha], [["maint", "carol"], first]);
+  }
+});
+
+test("a verified hand-over survives a restart even when the first maintainer has retired", async t => {
+  const s = scratch(), restore = installWindow();
+  const app = ".obsidian/app.json";
+  s.commit(s.maint, "first", { [SYNC]: syncFile(["maint"]), [app]: "{}" });
+  s.commit(s.maint, "hand over", { [SYNC]: syncFile(["newmaint"]) });
+  const { git } = countingGit(s.maint, s.env);
+  const open = () => configSyncFor(s.maint, { git, login: "bob" }).config;
+  const first = open();
+  const save = first.saveState.bind(first);
+  let saved;
+  first.saveState = () => (saved = save());
+  await first.readSync();
+  await saved;
+  first.stop();
+  trust.clearTrustCaches();
+  const second = open();
+  t.after(() => { second.stop(); restore(); s.cleanup(); });
+  await second.readSync();
+  assert.deepEqual(second.trustedMaintainers(), ["newmaint"]);
+  assert.equal((await second.authorship(app)).trusted, true);
+  assert.equal(second.problems.has("maintainer-history"), false);
 });

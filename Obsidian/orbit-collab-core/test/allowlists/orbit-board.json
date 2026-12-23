@@ -1,11 +1,23 @@
 {
+  "foreign-method": {
+    "orbit-board/src/board-view.js": [
+      "runs methods of decisionsPanel",
+      "runs methods of mentionsPanel",
+      "runs methods of noticesPanel",
+      "runs methods of postsPanel",
+      "runs methods of reviewsPanel",
+      "runs methods of tasksPanel",
+      "runs methods of viewOptions",
+      "runs methods of whiteboardPanel"
+    ]
+  },
   "kit-class-scope": {
     "orbit-board/styles/10-board.css": [
       ".orbit-ui-popover .orbit-ui-pop-icon > .orbit-person"
     ]
   },
   "kit-control-class": {
-    "orbit-board/src/plugin.js": [
+    "orbit-board/src/board-view.js": [
       "orbit-ui-banner"
     ],
     "orbit-board/src/tasks-panel.js": [
@@ -29,6 +41,16 @@
       ".orbit-board-lane-header:is(:hover, :focus-within) > .orbit-ui-icon-btn { opacity }"
     ]
   },
+  "module-size": {
+    "orbit-board/src/tasks-panel.js": [
+      "more than 1000 lines"
+    ]
+  },
+  "plugin-private-read": {
+    "orbit-board/src/ui.js": [
+      "reads settings of orbit-identity"
+    ]
+  },
   "private-control-style": {
     "orbit-board/styles/10-board.css": [
       ".orbit-board :is(.orbit-board-row, .orbit-board-card).is-drop-into",
@@ -45,6 +67,11 @@
       ".orbit-board-activity-row",
       ".orbit-board-check-row",
       ".orbit-board-modal button.orbit-board-person"
+    ]
+  },
+  "registry-key-owner": {
+    "orbit-board/src/plugin.js": [
+      "Symbol.for(\"orbit.startup.v1\")"
     ]
   }
 }

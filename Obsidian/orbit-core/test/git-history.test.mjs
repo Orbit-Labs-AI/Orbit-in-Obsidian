@@ -5,7 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 
+import { gitEnvironment } from "../../orbit-testkit/quiet-git.cjs";
+
 const require = createRequire(import.meta.url);
+const loader = require("../../orbit-testkit/loader.cjs");
 const {
   GitHistory,
   trustedGit,
@@ -105,7 +108,7 @@ describe("git-history hardening & performance", () => {
   it("reads updated HEAD immediately across rapid commits and supports packed-refs and detached HEAD", async () => {
     const { execFileSync } = await import("node:child_process");
     const tmp = await mkdtemp(path.join(os.tmpdir(), "orbit-git-fast-head-"));
-    const git = (...args) => execFileSync("git", ["-C", tmp, "-c", "user.name=Alice", "-c", "user.email=1+alice@users.noreply.github.com", ...args], { encoding: "utf8" }).trim();
+    const git = (...args) => execFileSync("git", ["-C", tmp, "-c", "user.name=Alice", "-c", "user.email=1+alice@users.noreply.github.com", ...args], { env: gitEnvironment(), encoding: "utf8" }).trim();
     try {
       git("init", "-b", "main");
       await writeFile(path.join(tmp, "a.md"), "# One\n");
@@ -192,7 +195,7 @@ describe("git-history shared result ring", () => {
   it("runs the command on the commit it resolved, never on a later HEAD", async () => {
     const { calls, execFile } = scriptedGit(args => args[0] === "rev-parse" ? Buffer.from(`${SHA_A}\n`) : Buffer.alloc(0));
     const git = new GitHistory({ root: "/vault", execFile, resultCache: ring.createGitResultCache() });
-    await git.noteLog("notes/a.md", 10, { moves: [] });
+    await git.noteLog("notes/a.md", 10);
     await git.histories("notes");
     await git.markdownLog({});
     await git.dayIndex({});
@@ -340,6 +343,62 @@ describe("git-history HEAD watcher", () => {
     stop();
   });
 
+  describe("told by the file system", () => {
+    const watched = async (names, { layout = () => {} } = {}) => {
+      const repo = fakeRepository("/watched"), clock = fakeClock(), listeners = new Map();
+      layout(repo);
+      const files = { ...require("node:fs"), ...repo.fs, watch(folder, options, listener) {
+        listeners.set(path.relative("/watched", folder), listener);
+        return { on() {}, close() { listeners.delete(path.relative("/watched", folder)); } };
+      } };
+      const { watchHead } = loader.createSandbox({}, { builtins: { fs: files } }).source("orbit-core/node/git-history.js");
+      const stop = watchHead({ root: "/watched", timers: clock, onChange: () => {} });
+      await clock.advance(history.HEAD_POLL_IDLE_AFTER_MS + history.HEAD_POLL_IDLE_MS * 4);
+      const before = repo.counts.reads;
+      for (const [folder, name] of names) listeners.get(path.normalize(folder))("rename", name);
+      await clock.advance(1000);
+      const read = repo.counts.reads > before;
+      stop();
+      assert.equal(listeners.size, 0);
+      return read;
+    };
+
+    it("rests while programs only take their locks and write their own files in .git", async () => {
+      for (const name of ["orbit-sync.lock", "orbit-sync", "index.lock", "index", "FETCH_HEAD", "COMMIT_EDITMSG"]) assert.equal(await watched([[".git", name]]), false, name);
+    });
+
+    it("looks at once when Git locks or writes HEAD, packs the branches or moves one, and when the system names no file", async () => {
+      for (const at of [[".git", "HEAD"], [".git", "HEAD.lock"], [".git", "packed-refs"], [".git/refs/heads", "main"], [".git", null], [".git", ".git"]]) assert.equal(await watched([at]), true, at.join("/"));
+    });
+
+    it("looks at once when a branch moves in a repository that keeps its branches in a reftable", async () => {
+      assert.equal(await watched([[".git/reftable", "tables.list"]], { layout: repo => repo.write(".git/reftable/tables.list", "one") }), true);
+    });
+  });
+
+  it("hears of a commit on a branch in a folder at once, without a timed look", async () => {
+    const { execFileSync } = await import("node:child_process");
+    const root = await mkdtemp(path.join(os.tmpdir(), "orbit-git-nested-"));
+    const git = (...args) => execFileSync("git", ["-C", root, "-c", "user.name=Alice", "-c", "user.email=1+alice@users.noreply.github.com", ...args], { env: gitEnvironment(), encoding: "utf8" }).trim();
+    let stop = () => {};
+    try {
+      git("init", "-q", "-b", "team/notes/alice");
+      git("commit", "-q", "--allow-empty", "-m", "one");
+      const told = [], timers = { now: () => performance.now(), clearTimeout, setTimeout: (work, ms) => (ms < history.HEAD_POLL_ACTIVE_MS ? setTimeout(work, ms) : null) };
+      stop = watchHead({ root, timers, onChange: move => told.push(move.after) });
+      await new Promise(resolve => setTimeout(resolve, 300));
+      for (let turn = 0; turn < 10 && !told.length; turn++) {
+        git("commit", "-q", "--allow-empty", "-m", `more ${turn}`);
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+      assert.ok(told.length > 0, "ten commits passed unheard");
+      assert.equal(told.at(-1), git("rev-parse", "HEAD"));
+    } finally {
+      stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("headSignature shares one read between concurrent callers and reuses a fresh one", async () => {
     const repo = fakeRepository("/sig-vault");
     let now = 0;
@@ -408,29 +467,11 @@ describe("git-history Git binary", () => {
   });
 });
 
-describe("git-ignores", () => {
-  it("asks the resolved Git without the inherited GIT_DIR and maps exit codes to true, false and null", async () => {
-    const { gitIgnores } = require("../node/git-ignores.js");
-    const seen = [];
-    const run = code => (binary, args, options, callback) => { seen.push({ binary, args, options }); queueMicrotask(() => callback(code ? Object.assign(new Error("x"), { code }) : null)); };
-    const previous = process.env.GIT_DIR;
-    process.env.GIT_DIR = "/elsewhere/.git";
-    try {
-      assert.equal(await gitIgnores("/vault", ["a.pack"], { execFile: run(0), binary: "git" }), true);
-      assert.equal(await gitIgnores("/vault", ["a.pack"], { execFile: run(1), binary: "git" }), false);
-      assert.equal(await gitIgnores("/vault", ["a.pack"], { execFile: run(128), binary: "git" }), null);
-    } finally { if (previous === undefined) delete process.env.GIT_DIR; else process.env.GIT_DIR = previous; }
-    assert.equal(seen[0].options.env.GIT_DIR, undefined);
-    assert.deepEqual(seen[0].args, ["-C", "/vault", "check-ignore", "--no-index", "-q", "--", "a.pack"]);
-    assert.equal(await gitIgnores("", ["a"], { execFile: run(0) }), null);
-  });
-});
-
 describe("git-history parsers", () => {
   it("a path named ORBIT-COMMIT is a path, never a commit header", async () => {
     const { execFileSync } = await import("node:child_process");
     const tmp = await mkdtemp(path.join(os.tmpdir(), "orbit-git-marker-"));
-    const git = (...args) => execFileSync("git", ["-C", tmp, "-c", "user.name=Alice", "-c", "user.email=1+alice@users.noreply.github.com", ...args], { encoding: "utf8" }).trim();
+    const git = (...args) => execFileSync("git", ["-C", tmp, "-c", "user.name=Alice", "-c", "user.email=1+alice@users.noreply.github.com", ...args], { env: gitEnvironment(), encoding: "utf8" }).trim();
     try {
       git("init", "-b", "main");
       git("commit", "--allow-empty", "-m", "root");
@@ -453,100 +494,100 @@ describe("git-history parsers", () => {
   });
 });
 
-describe("git-history moves index", () => {
-  const history = require("../node/git-history.js");
-  const blob = n => n.toString(16).padStart(40, "b");
-  const commit = (n, at, changes) => ({ sha: n.toString(16).padStart(40, "c"), email: "1+alice@users.noreply.github.com", login: "alice", at, changes });
-  const commits = [
-    commit(1, 1000, [{ status: "A", path: "a.md", oldPath: "", oldBlob: "", newBlob: blob(1) }]),
-    commit(2, 2000, [{ status: "R", path: "b.md", oldPath: "a.md", oldBlob: blob(1), newBlob: blob(1) }]),
-    commit(3, 3000, [{ status: "D", path: "", oldPath: "b.md", oldBlob: blob(1), newBlob: "" }]),
-    commit(4, 4000, [{ status: "A", path: "c/b.md", oldPath: "", oldBlob: "", newBlob: blob(1) }]),
-    commit(5, 5000, [{ status: "A", path: "d.md", oldPath: "", oldBlob: "", newBlob: blob(2) }]),
-  ];
-
-  it("trackMoves continued from its state finds the moves of one pass over the whole history", () => {
-    const whole = history.movesOf(commits);
-    assert.equal(whole.length, 2);
-    for (let split = 0; split <= commits.length; split++) {
-      const first = history.trackMoves(commits.slice(0, split));
-      const second = history.trackMoves(commits.slice(split), JSON.parse(JSON.stringify(first.state)));
-      assert.deepEqual([...first.moves, ...second.moves], whole, `split at ${split}`);
-    }
-  });
-
-  function stubReader(heads) {
-    const ranges = [];
-    return {
-      ranges,
-      head: async () => heads.current,
-      isAncestor: async (a, b) => heads.ancestors.has(`${a}>${b}`),
-      changes: async (base, head) => { ranges.push([base, head]); return commits.slice(base ? commits.findIndex(item => item.sha === base) + 1 : 0, commits.findIndex(item => item.sha === head) + 1); },
-    };
-  }
-
-  it("an index restored from its store reads only the commits after the head it saved", async () => {
-    const saved = { value: null, writes: 0 };
-    const store = { read: async () => saved.value, write: async value => { saved.writes++; saved.value = JSON.parse(JSON.stringify(value)); } };
-    const heads = { current: commits[2].sha, ancestors: new Set([`${commits[2].sha}>${commits[4].sha}`]) };
-    const firstReader = stubReader(heads);
-    const first = await history.createMovesIndex({ git: firstReader, store }).update();
-    assert.equal(first.full, true);
-    assert.deepEqual(firstReader.ranges, [[null, commits[2].sha]]);
-    heads.current = commits[4].sha;
-    const secondReader = stubReader(heads);
-    const index = history.createMovesIndex({ git: secondReader, store });
-    const second = await index.update();
-    assert.deepEqual(secondReader.ranges, [[commits[2].sha, commits[4].sha]]);
-    assert.equal(second.restored, true);
-    assert.deepEqual(index.moves(), history.movesOf(commits));
-    assert.equal(saved.writes, 2);
-    assert.deepEqual(await index.update(), { restored: false, full: false, base: commits[4].sha, head: commits[4].sha, commits: [], added: [] });
-    const unchanged = history.createMovesIndex({ git: stubReader(heads), store });
-    assert.equal((await unchanged.update()).restored, true);
-    assert.deepEqual(unchanged.moves(), history.movesOf(commits));
-  });
-
-  it("reads the whole history again when the saved head is no longer an ancestor, or the store holds another shape", async () => {
-    for (const value of [{ version: history.MOVES_INDEX_VERSION, head: commits[1].sha, moves: [], state: { open: [], count: 2 } }, { version: 0 }, "garbage", null]) {
-      const heads = { current: commits[4].sha, ancestors: new Set() };
-      const reader = stubReader(heads);
-      const index = history.createMovesIndex({ git: reader, store: { read: async () => value, write: async () => {} } });
-      const result = await index.update();
-      assert.equal(result.full, true);
-      assert.deepEqual(reader.ranges, [[null, commits[4].sha]]);
-      assert.deepEqual(index.moves(), history.movesOf(commits));
-    }
-  });
-});
-
 describe("git-history note log", () => {
-  it("follows a rename named by the moves chain with path-limited logs, the same history --follow gives", async () => {
+  for (const [current, edited] of [["main", 60], ["offline", 60], ["main", 15]]) it(`an offline edit under the old name made ${edited > 30 ? "after" : "before"} a rename survives the merge into ${current}`, async t => {
+    const { execFileSync } = await import("node:child_process");
+    const root = await mkdtemp(path.join(os.tmpdir(), "orbit-note-merge-"));
+    const reader = new GitHistory({ root, shareCache: false });
+    t.after(async () => { reader.dispose(); await rm(root, { recursive: true, force: true }); });
+    let minute = 0, login = "alice";
+    const git = (...args) => {
+      const at = new Date(Date.UTC(2026, 10, 1, 8, minute)).toISOString();
+      return execFileSync("git", ["-C", root, "-c", "user.name=" + login, "-c", "user.email=1+" + login + "@users.noreply.github.com", "-c", "commit.gpgsign=false", ...args],
+        { encoding: "utf8", env: { ...gitEnvironment(), GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at } }).trim();
+    };
+    const old = "Old.md", file = "New.md", text = "A line that will stay.\n".repeat(30);
+    git("init", "-q", "-b", "main");
+    await writeFile(path.join(root, old), text);
+    git("add", old); git("commit", "-qm", "create");
+    const base = git("rev-parse", "HEAD");
+    git("branch", "offline");
+    minute = 30;
+    git("mv", old, file); git("commit", "-qm", "rename");
+    const rename = git("rev-parse", "HEAD");
+    git("checkout", "-q", "offline");
+    minute = edited; login = "bob";
+    await writeFile(path.join(root, old), text + "Offline line.\n");
+    git("commit", "-qam", "offline edit");
+    const edit = git("rev-parse", "HEAD");
+    git("checkout", "-q", current);
+    minute = 120; login = "alice";
+    git("merge", "-q", "--no-ff", "-m", "sync", current === "main" ? "offline" : "main");
+    const merged = git("rev-parse", "HEAD");
+    assert.ok(git("show", "HEAD:" + file).endsWith("Offline line."));
+    await writeFile(path.join(root, old), "A different page.\n");
+    git("add", old); git("commit", "-qm", "reuse old name");
+    const list = await reader.noteLog(file, 10);
+    assert.deepEqual(list.map(c => c.sha), edited > 30 ? [base, rename, edit] : [base, edit, rename]);
+    const bob = list.find(c => c.sha === edit);
+    assert.deepEqual([bob.login, bob.paths[0].path, bob.parents[0], bob.message.trim()], ["bob", old, base, "offline edit"]);
+    assert.equal(list.find(c => c.sha === rename).paths[0].oldPath, old);
+    assert.deepEqual((await reader.noteLog(file, 2)).map(c => c.sha), list.slice(-2).map(c => c.sha));
+    const { readHistory, readChange } = require("../collab/changes.js");
+    const seen = { head: rename, actor: "alice", path: file, at: Date.UTC(2026, 10, 2) };
+    const found = await readHistory({}, file, { git: reader, look: seen });
+    assert.deepEqual(found.changes.filter(c => c.afterLook).map(c => c.editor), ["bob"]);
+    assert.ok((await readChange(null, found.changes.find(c => c.head === edit), { git: reader })).after.endsWith("Offline line.\n"));
+    assert.equal((await reader.noteLog(file, 10, { rev: merged })).length, 3);
+    const timeline = await reader.fileLog(file, 10);
+    assert.deepEqual(timeline.map(c => c.sha), list.map(c => c.sha).reverse());
+    const row = timeline.find(c => c.sha === edit);
+    assert.deepEqual(row && [row.path, row.login, row.subject, row.added, row.removed], [old, "bob", "offline edit", 1, 0]);
+    const moved = timeline.find(c => c.sha === rename);
+    assert.deepEqual(moved && [moved.oldPath, moved.path, moved.added, moved.removed], [old, file, 0, 0]);
+  });
+
+  it("the shared lineage follows renames with literal path logs, even without a separate moves index", async () => {
     const childProcess = await import("node:child_process");
     const history = require("../node/git-history.js");
     const tmp = await mkdtemp(path.join(os.tmpdir(), "orbit-git-notelog-"));
-    const git = (...args) => childProcess.execFileSync("git", ["-C", tmp, "-c", "user.name=Alice", "-c", "user.email=1+alice@users.noreply.github.com", ...args], { encoding: "utf8" }).trim();
+    const git = (...args) => childProcess.execFileSync("git", ["-C", tmp, "-c", "user.name=Alice", "-c", "user.email=1+alice@users.noreply.github.com", ...args], { env: gitEnvironment(), encoding: "utf8" }).trim();
     try {
       git("init", "-b", "main");
       await writeFile(path.join(tmp, "a.md"), "# Plan\n\nOne line of text that stays the same.\n");
+      await writeFile(path.join(tmp, "b[12].md"), "An unrelated page used this name.\n");
       git("add", ".");
       git("commit", "-m", "create");
-      git("mv", "a.md", "b.md");
+      const initial = git("rev-parse", "HEAD");
+      git("rm", "-q", "b[12].md");
+      git("commit", "-m", "delete the previous occupant");
+      const beforeRename = git("rev-parse", "HEAD");
+      git("mv", "a.md", "b[12].md");
       git("commit", "-m", "rename");
       const renameSha = git("rev-parse", "HEAD");
-      await writeFile(path.join(tmp, "b.md"), "# Plan\n\nOne line of text that stays the same.\nAnd one more.\n");
+      await writeFile(path.join(tmp, "b[12].md"), "# Plan\n\nOne line of text that stays the same.\nAnd one more.\n");
       git("commit", "-am", "edit");
+      await writeFile(path.join(tmp, "b1.md"), "A different note.\n");
+      git("add", "."); git("commit", "-m", "unrelated note");
       const argsSeen = [];
       const execFile = (binary, argv, options, callback) => { argsSeen.push(argv); return childProcess.execFile(binary, argv, options, callback); };
-      const shape = commits => commits.map(commit => [commit.sha, commit.paths.map(entry => [entry.status, entry.path, entry.oldPath])]);
-      const followed = await new GitHistory({ root: tmp, resultCache: history.createGitResultCache() }).noteLog("b.md", 10);
-      const chained = await new GitHistory({ root: tmp, execFile, resultCache: history.createGitResultCache() })
-        .noteLog("b.md", 10, { moves: [{ from: "a.md", to: "b.md", sha: renameSha, at: 0, login: "alice" }] });
-      assert.deepEqual(shape(chained), shape(followed));
-      assert.equal(chained.length, 3);
+      const reader = new GitHistory({ root: tmp, execFile, resultCache: history.createGitResultCache() });
+      const head = git("rev-parse", "HEAD~1");
+      const expected = [[initial, "A", "a.md", ""], [renameSha, "R", "b[12].md", "a.md"], [head, "M", "b[12].md", "b[12].md"]];
+      const shape = commits => commits.map(({ sha, paths: [entry] }) => [sha, entry.status, entry.path, entry.oldPath]);
+      const { createGitLineage } = require("../node/git-lineage.js");
+      const lineage = createGitLineage(reader);
+      const [direct] = await lineage.noteLog("b[12].md", head, 10);
+      assert.deepEqual(shape(direct), expected);
+      const versions = await lineage.lineage("b[12].md", head);
+      assert.deepEqual(versions.map(v => v.sha), expected.map(row => row[0]));
+      assert.equal(versions[0].blob, git("rev-parse", initial + ":a.md"));
+      assert.deepEqual(shape(await reader.noteLog("b[12].md", 10)), expected);
+      assert.deepEqual(shape(await reader.noteLog("b[12].md", 2)), expected.slice(1));
+      assert.deepEqual((await reader.fileLog("b[12].md")).map(c => c.sha), [head, renameSha, initial]);
       assert.ok(argsSeen.every(argv => !argv.includes("--follow")));
-      const unchained = await new GitHistory({ root: tmp, resultCache: history.createGitResultCache() }).noteLog("b.md", 10, { moves: [] });
-      assert.deepEqual(unchained.map(commit => commit.paths[0].status), ["A", "M"]);
+      assert.ok(argsSeen.some(argv => argv.at(-1) === ":(literal)a.md" && argv.includes(beforeRename)));
+      reader.dispose();
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }
@@ -641,7 +682,7 @@ describe("git-history blob heads", () => {
     const { execFileSync } = await import("node:child_process");
     const history = require("../node/git-history.js");
     const tmp = await mkdtemp(path.join(os.tmpdir(), "orbit-git-blob-parent-"));
-    const git = (...args) => execFileSync("git", ["-C", tmp, "-c", "user.name=Alice", "-c", "user.email=1+alice@users.noreply.github.com", ...args], { encoding: "utf8" }).trim();
+    const git = (...args) => execFileSync("git", ["-C", tmp, "-c", "user.name=Alice", "-c", "user.email=1+alice@users.noreply.github.com", ...args], { env: gitEnvironment(), encoding: "utf8" }).trim();
     try {
       git("init", "-b", "main");
       await writeFile(path.join(tmp, "gone.md"), "last words\n");
@@ -666,7 +707,7 @@ describe("git-history blob heads", () => {
     const { execFileSync } = await import("node:child_process");
     const history = require("../node/git-history.js");
     const tmp = await mkdtemp(path.join(os.tmpdir(), "orbit-git-blob-head-"));
-    const git = (...args) => execFileSync("git", ["-C", tmp, "-c", "user.name=Alice", "-c", "user.email=1+alice@users.noreply.github.com", ...args], { encoding: "utf8" }).trim();
+    const git = (...args) => execFileSync("git", ["-C", tmp, "-c", "user.name=Alice", "-c", "user.email=1+alice@users.noreply.github.com", ...args], { env: gitEnvironment(), encoding: "utf8" }).trim();
     try {
       git("init", "-b", "main");
       await writeFile(path.join(tmp, "big.md"), `---\norbit_document_id: x\n---\n${"y".repeat(5000)}\n`);

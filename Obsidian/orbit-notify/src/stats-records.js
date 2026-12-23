@@ -3,7 +3,7 @@ const { lineDelta, hiddenLines, visibleKey, termCounts, dayTerms, pathKey, dayKe
 const { parseTrailers } = require("../../orbit-core/collab/editing");
 const { mentionSpans, hiddenPath, protectedPath, archivedPath, splitFrontmatter, digest } = require("../../orbit-core/collab/markdown");
 const { inStore } = require("../../orbit-collab-core/store-layout");
-const { isPersonalTaskPath, MEMBER_FILE } = require("../../orbit-core/collab/personal-tasks");
+const { isPersonalTaskPath, MEMBER_FILE } = require("../../orbit-core/collab/task-note-format");
 const { agentFolderOf } = require("../../orbit-collab-core/vault-paths");
 const { reviewRequester, roundAt } = require("../../orbit-core/collab/review-state");
 const { agentAuthored } = require("../../orbit-core/collab/document-metadata");
@@ -161,7 +161,7 @@ function dayBuilder({
 } = {}) {
   const records = new Map(), renames = new Map(), blobMoves = new Map(), pending = [];
   const seriesOf = (day, id) => mapGet(mapGet(records, day, () => new Map()), id, () => ({
-    commits: 0, hours: new Array(24).fill(0), files: 0, pages: new Map(), props: new Set(), terms: new Map(), mentions: new Map(),
+    commits: 0, at: 0, hours: new Array(24).fill(0), files: 0, pages: new Map(), props: new Set(), terms: new Map(), mentions: new Map(),
   }));
   const dayOf = at => { if (!Number.isFinite(at) || at <= 0) return ""; const d = dayKey(at); return !days || days.has(d) ? d : ""; };
   const entryOf = (series, p) => mapGet(series.pages, p, () => new Array(FLAGS + 1).fill(0));
@@ -191,8 +191,11 @@ function dayBuilder({
       const day = dayOf(commit?.at), counted = day ? (commit.files || []).filter(f => f?.path && !skip(f.path)) : [];
       if (!counted.length) return;
       const series = seriesOf(day, commit.login || ""), msg = String(commit.message || "");
-      series.commits++;
-      series.hours[new Date(commit.at).getHours()]++;
+      if (series.at !== commit.at) {
+        series.commits++;
+        series.hours[new Date(commit.at).getHours()]++;
+      }
+      series.at = commit.at;
       const typed = new Set(parseTrailers(msg).map(i => i.path)), assisted = ASSISTED_BY.test(msg);
       for (const file of counted) {
         if (pace) await pace();

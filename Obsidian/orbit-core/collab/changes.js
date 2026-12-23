@@ -123,13 +123,14 @@ function movedPaths(app, from) {
   });
 }
 
-function computeChanges(commits, path) {
+function computeChanges(commits, path, arrived = null) {
   const changes = [];
   let open = null;
   for (const c of commits) {
     const entry = c.paths[0] || { status: "M", path, oldPath: path }, editor = c.login || "";
     const session = parseTrailers(c.message).find(i => i.path === entry.path)?.session || "";
     const joins = open && open.editor === editor && editor && c.parents[0] === open.head
+      && (!arrived || arrived.has(open.head) === arrived.has(c.sha))
       && (c.at - open.last < VIEW_GAP || (session && session === open.session));
     if (!joins) {
       open = {
@@ -147,16 +148,30 @@ function computeChanges(commits, path) {
     if (entry.status === "D") open = null;
   }
   return changes.reverse().map(({ last: _l, session: _s, at, firstAt, ...ch }) => ({
-    ...ch, at: new Date(at).toISOString(), firstAt: new Date(firstAt).toISOString(),
+    ...ch, at: new Date(at).toISOString(), firstAt: new Date(firstAt).toISOString(), ...(arrived && { afterLook: arrived.has(ch.head) }),
   }));
 }
 
-async function readHistory(app, path, { limit = LIMIT, git: given = null } = {}) {
+async function readHistory(app, path, { limit = LIMIT, git: given = null, look = null } = {}) {
   const count = Number.isSafeInteger(limit) && limit > 0 ? limit : LIMIT;
   const { state, git, pooled } = await resolveGitState(app, given);
   return runPooled(app, state, git, pooled, async r => {
-    const commits = await r.noteLog(path, count);
-    return { changes: computeChanges(commits, path), full: commits.length >= count };
+    const head = await r.head();
+    const commits = await r.noteLog(path, count, { rev: head || "HEAD" });
+    if (look && !look.path) {
+      for (const c of [...commits].reverse()) {
+        const rename = c.paths.find(p => p.status === "R" && p.oldPath);
+        if (!rename) continue;
+        const prior = lastLook(app, look.actor, rename.oldPath);
+        if (prior.path) { look = prior; break; }
+      }
+    }
+    let arrived = null;
+    if (head && SHA.test(look?.head || "")) {
+      try { arrived = look.head === head ? new Set() : await r.reachable(look.head, head); }
+      catch { report(app, "info", "changes.previous-head-unavailable"); }
+    }
+    return { changes: computeChanges(commits, path, arrived), full: commits.length >= count, head, look, base: arrived ? look.head : "" };
   });
 }
 const listChanges = async (app, path, options = {}) => (await readHistory(app, path, options)).changes;
@@ -165,7 +180,8 @@ async function readChange(app, change, { git: given = null } = {}) {
   if (!validChange(change)) throw new Error(t("This change is unavailable."));
   return withGit(app, async git => {
     let oldPath = typeof change.oldPath === "string" ? change.oldPath : change.path;
-    const specs = [change.base && oldPath ? `${change.base}:${oldPath}` : "", `${change.head}:${change.path}`].filter(Boolean);
+    const headSpec = `${change.head}:${change.path}`;
+    const specs = [change.base && oldPath ? `${change.base}:${oldPath}` : "", headSpec].filter(Boolean);
     let blobs = await git.blobs(specs);
     if (change.base && oldPath && blobs.get(`${change.base}:${oldPath}`)?.missing) {
       let resolved = "";
@@ -185,8 +201,8 @@ async function readChange(app, change, { git: given = null } = {}) {
       if (oldPath) blobs = new Map([...blobs, ...await git.blobs([`${change.base}:${oldPath}`])]);
     }
     const baseSpec = change.base && oldPath ? `${change.base}:${oldPath}` : "";
-    const before = baseSpec ? blobText(blobs, baseSpec) : "", after = blobText(blobs, `${change.head}:${change.path}`);
-    if (before === null && blobs.get(baseSpec)?.tooLarge) throw new Error(t("This note is over 1 MiB, so its changes are not shown."));
+    if (blobs.get(baseSpec)?.tooLarge || blobs.get(headSpec)?.tooLarge) throw new Error(t("This note is over 1 MiB, so its changes are not shown."));
+    const before = baseSpec ? blobText(blobs, baseSpec) : "", after = blobText(blobs, headSpec);
     return { before: before ?? "", after, oldPath };
   }, given);
 }
@@ -210,11 +226,7 @@ function sizes(diff) {
   }
   return { added, removed };
 }
-function frontmatterEnd(lines) {
-  if (lines[0] !== "---") return -1;
-  for (let i = 1; i < lines.length; i++) if (lines[i] === "---" || lines[i] === "...") return i;
-  return -1;
-}
+const frontmatterEnd = lines => require("../markdown/frontmatter").frontmatterLastLine(lines);
 function headMarks(diff) {
   const cached = diff?.hunks ? headMarksCache.get(diff.hunks) : null, ready = diff.hunks.length === 0 || diff.hunks[0].words !== null;
   if (cached && cached.aLen === diff.a.length && cached.bLen === diff.b.length && cached.hunksLen === diff.hunks.length && cached.wordsReady === ready) {
@@ -450,7 +462,7 @@ function storedSeen(app) {
   if (v.notes && typeof v.notes === "object") {
     for (const [k, at] of Object.entries(v.notes)) if (Number.isSafeInteger(at)) notes.set(k, at);
   }
-  return { since: v.since, notes };
+  return { since: v.since, notes, heads: v.heads || {} };
 }
 function seenRegistry(app) {
   if (!app || typeof app !== "object") return null;
@@ -469,23 +481,41 @@ function flushSeen(app, reg = app?.[SEEN_REG]) {
   if (reg.timer) { clearTimeout(reg.timer); reg.timer = null; }
   if (!reg.marks.size && reg.since === null) return;
   const stored = storedSeen(app), notes = stored?.notes || new Map();
-  for (const [k, at] of reg.marks) if (!(notes.get(k) >= at)) notes.set(k, at);
+  const heads = new Map(Object.entries(stored?.heads || {}));
+  for (const [k, at] of reg.marks) {
+    if (notes.get(k) > at) continue;
+    notes.set(k, at);
+    heads.set(k, reg.heads?.get(k));
+  }
   const since = stored?.since ?? reg.since ?? Date.now(), kept = [...notes].sort((a, b) => b[1] - a[1]).slice(0, SEEN_MAX);
-  try { app.saveLocalStorage?.(SEEN_KEY, { since, notes: Object.fromEntries(kept) }); reg.marks.clear(); reg.since = null; }
+  const revisions = kept.filter(([k]) => SHA.test(heads.get(k) || "")).map(([k]) => [k, heads.get(k)]);
+  try {
+    app.saveLocalStorage?.(SEEN_KEY, { since, notes: Object.fromEntries(kept), ...(revisions.length && { heads: Object.fromEntries(revisions) }) });
+    reg.marks.clear(); reg.heads?.clear(); reg.since = null;
+  }
   catch { scheduleSeenSave(app, reg); }
 }
-function lastSeen(app, actor, path) {
+function lastLook(app, actor, path) {
   const reg = seenRegistry(app), stored = storedSeen(app);
   if (!stored && reg && reg.since === null) { reg.since = Date.now(); scheduleSeenSave(app, reg); }
   const base = stored || { since: reg?.since ?? Date.now(), notes: new Map() };
-  const marks = [...new Set([`${actor || ""}\0${path}`, `\0${path}`])].flatMap(k => [base.notes.get(k), reg?.marks.get(k)]).filter(Number.isSafeInteger);
-  return marks.length ? Math.max(...marks) : base.since;
+  let found;
+  for (const k of [`${actor || ""}\0${path}`, `\0${path}`]) {
+    for (const [at, head] of [[reg?.marks.get(k), reg?.heads?.get(k)], [base.notes.get(k), base.heads?.[k]]]) {
+      if (Number.isSafeInteger(at) && (!found || at > found.at)) found = { actor, at, path, head: SHA.test(head || "") ? head : "" };
+    }
+  }
+  return found || { actor, at: base.since };
 }
-function markSeen(app, actor, path, at = Date.now()) {
+const lastSeen = (app, actor, path) => lastLook(app, actor, path).at;
+const afterLook = (c, since) => c.afterLook ?? timeOf(c.at) > since;
+function markSeen(app, actor, path, at = Date.now(), head = "") {
   const reg = seenRegistry(app);
   if (!reg || typeof path !== "string" || !path || !Number.isSafeInteger(at)) return;
   const k = `${actor || ""}\0${path}`;
-  if (!(reg.marks.get(k) >= at)) reg.marks.set(k, at);
+  if (reg.marks.get(k) > at) return;
+  reg.marks.set(k, at);
+  (reg.heads ||= new Map()).set(k, head);
   scheduleSeenSave(app, reg);
 }
 
@@ -544,7 +574,7 @@ function compareStamps(a, b) {
 }
 const hubOf = app => (app[HUB] == null ? (app[HUB] = { version: 1, owners: [], active: null }) : app[HUB]?.version === 1 && Array.isArray(app[HUB].owners) ? app[HUB] : null);
 let ChangesView = null;
-const viewClass = () => (ChangesView ||= require("./changes-view").ChangesView);
+const viewClass = () => (ChangesView ||= require("./changes-view").changesViewClass(module.exports));
 
 function activate(app, hub, owner) {
   const saved = [];
@@ -593,22 +623,25 @@ const leafPath = (app, leaf) => { try { const s = leaf?.getViewState?.()?.state?
 async function openChanges(app, path, options = {}) {
   if (typeof path !== "string" || !path) throw new Error(t("This change is unavailable."));
   const where = followPath(app, path), actor = actorOf(app), ws = app.workspace;
-  const since = Number.isSafeInteger(options?.since) ? options.since : lastSeen(app, actor, where);
+  const look = Number.isSafeInteger(options?.since) ? null : options.look || lastLook(app, actor, where);
+  const since = look ? look.at : options.since;
   const find = () => ws.getLeavesOfType(VIEW).find(l => leafPath(app, l) === where), existing = find();
   if (!app?.[HUB]?.active && !app?.viewRegistry?.getViewCreatorByType?.(VIEW)) {
     const host = HOSTS.map(id => app?.plugins?.plugins?.[id]).find(p => p && p._loaded !== false);
     if (!host || !registerChangesView(host)) throw new Error(t("Enable Orbit Identity to see the changes of a note."));
   }
   const leaf = existing || find() || ws.getLeaf("tab");
-  await leaf.setViewState({ type: VIEW, active: true, state: { path: where, since, ...(validChange(options?.change) ? { change: options.change } : {}) } });
+  await leaf.setViewState({ type: VIEW, active: true, state: { path: where, since, ...(look && { look }), ...(validChange(options?.change) ? { change: options.change } : {}) } });
   try { await ws.revealLeaf?.(leaf); } catch { report(app, "info", "changes.reveal-failed"); }
-  markSeen(app, actor, where);
+  if (typeof getCapability(app, "changes")?.open === "function" && actor === actorOf(app)) {
+    markSeen(app, actor, where, Date.now(), lastLook(app, actor, where).head);
+  }
   try { options?.onSeen?.(); } catch (err) { report(app, "warn", "changes.on-seen-failed", { data: { error: err?.name || "Error" } }); }
   return leaf;
 }
 
 module.exports = {
-  revealChange, openChanges, registerChangesView, listChanges, movedPaths, readChange, lastSeen, markSeen, flushSeen,
+  revealChange, openChanges, registerChangesView, listChanges, movedPaths, readChange, lastSeen, lastLook, afterLook, markSeen, flushSeen,
   headMarks, lineMap, sizes, validChange, laneLayout, rangeKeys, netChange, changeSummary, propertyChanges, headingsOf,
   trailAt, lineOwners, hunkOwners, diffModel, VIEW_TYPE: VIEW, readHistory, readTexts, computeChanges, startupTurn,
   followPath, report, actorOf, identityApi, frontmatterEnd, keyOf, timeOf, titleOf, NOTE_CHANGES_LIMIT: LIMIT,

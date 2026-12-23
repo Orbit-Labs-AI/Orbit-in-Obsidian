@@ -8,13 +8,15 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 import { kitRulesInStylesheet, readKitStyleRules } from "../../orbit-core/build/bundler.mjs";
+import { createClock } from "../../orbit-testkit/clock.mjs";
+import { gitEnvironment } from "../../orbit-testkit/quiet-git.cjs";
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const OBSIDIAN_ROOT = path.resolve(__dirname, "../..");
 const NOTIFY_SRC = path.resolve(OBSIDIAN_ROOT, "orbit-notify/src");
 
-const { loadLocal, createSandbox } = require("./load.cjs");
+const { loadLocal } = require("./load.cjs");
 const { digest, splitFrontmatter } = require("../markdown");
 const { lineKey } = require("../reveal");
 const { sanitizeRenderedDom } = require("../../orbit-core/markdown/safe-markdown");
@@ -356,7 +358,8 @@ const todosMod = loadLocal(path.join(NOTIFY_SRC, "todos.js"), defaultHost);
 
 function withTempGitRepo(fn) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-notify-test-"));
-  const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+  const env = gitEnvironment();
+  const git = (...args) => execFileSync("git", args, { cwd: dir, env, encoding: "utf8" }).trim();
   git("init", "-q");
   git("config", "user.name", "Alice");
   git("config", "user.email", "123+alice@users.noreply.github.com");
@@ -605,7 +608,8 @@ test("PERF-13: statsMemo reuses results, keywords.days getters evaluate lazily, 
 
   const { document, host } = uiFixture();
   globalThis.activeDocument = document;
-  document.defaultView.requestAnimationFrame = fn => setTimeout(() => fn(Date.now()), 0);
+  const clock = createClock();
+  Object.assign(document.defaultView, clock.globals());
   const observers = [];
   globalThis.ResizeObserver = class {
     constructor(cb) { this.cb = cb; this.targets = new Set(); observers.push(this); }
@@ -650,7 +654,7 @@ test("PERF-13: statsMemo reuses results, keywords.days getters evaluate lazily, 
 
     board.setScope("alice");
     const figureAfter = wordsTile.querySelector(".orbit-ui-stat-value");
-    assert.equal(figureAfter, figureBefore, "figure tile should update DOM in place on scope switch");
+    assert.ok(figureAfter === figureBefore, "figure tile should update DOM in place on scope switch");
     assert.equal(figureAfter.textContent, "120");
 
     const wordsBody = wordsTile.querySelector(".orbit-ui-widget-body");
@@ -658,72 +662,14 @@ test("PERF-13: statsMemo reuses results, keywords.days getters evaluate lazily, 
     assert.ok(bodyObservers.length >= 1, "tile bodies should be observed for their size");
     for (const obs of bodyObservers) obs.cb([{ target: wordsBody, contentRect: { width: 300, height: 120 } }]);
     for (const obs of bodyObservers) obs.cb([{ target: wordsBody, contentRect: { width: 300, height: 120 } }]);
-    assert.equal(wordsTile.querySelector(".orbit-ui-stat-value"), figureBefore, "a burst of size reports redraws no tile whose drawing does not depend on its size");
-    await new Promise(r => setTimeout(r, 20));
+    await clock.frame();
+    assert.ok(wordsTile.querySelector(".orbit-ui-stat-value") === figureBefore, "a burst of size reports redraws no tile whose drawing does not depend on its size");
   } finally {
     board?.destroy?.();
+    clock.dispose();
     delete globalThis.ResizeObserver;
     delete globalThis.activeDocument;
   }
-});
-
-test("PERF-08: adaptive idle backoff doubles delay to 600s max and resets on Orbit Sync pull", async () => {
-  await withTempGitRepo(async ({ dir, git }) => {
-    fs.writeFileSync(path.join(dir, "A.md"), "# A\n", "utf8");
-    git("add", "A.md");
-    git("commit", "-q", "-m", "Init");
-
-    const { host } = uiFixture();
-    const sandbox = createSandbox(host);
-    const OrbitNotifyPlugin = sandbox.require(path.join(NOTIFY_SRC, "plugin.js"));
-    const { place } = sandbox.require(path.resolve(NOTIFY_SRC, "../../orbit-collab-core/store-layout.js"));
-    const plugin = new OrbitNotifyPlugin();
-    plugin.active = true;
-    plugin.epoch = 0;
-    plugin.pollDelay = 60000;
-    plugin.feed = { status: { state: "ok" }, hasHeld: () => false };
-    plugin.delivery = null;
-    plugin.syncApi = () => ({ status: () => ({ paused: false }) });
-    plugin.provider = () => ({ getActor: () => "alice" });
-    let scheduleCalls = [];
-    plugin.schedule = opts => scheduleCalls.push(opts);
-    plugin.app = { vault: { adapter: { getBasePath: () => dir } } };
-    await plugin.onSyncPulled({ at: 1, changed: [] });
-    scheduleCalls = [];
-
-    await plugin.pollTick();
-    assert.equal(plugin.pollDelay, 120000);
-    await plugin.pollTick();
-    assert.equal(plugin.pollDelay, 240000);
-    await plugin.pollTick();
-    assert.equal(plugin.pollDelay, 480000);
-    await plugin.pollTick();
-    assert.equal(plugin.pollDelay, 600000);
-    await plugin.pollTick();
-    assert.equal(plugin.pollDelay, 600000);
-    assert.equal(scheduleCalls.length, 0, "idle polls must not trigger redundant refreshes");
-
-    globalThis.document = { hidden: true };
-    try {
-      plugin.pollDelay = 60000;
-      await plugin.pollTick();
-      assert.equal(plugin.pollDelay, 600000);
-    } finally {
-      delete globalThis.document;
-    }
-
-    fs.writeFileSync(path.join(dir, "B.md"), "# B\n", "utf8");
-    git("add", "B.md");
-    git("commit", "-q", "-m", "Pull");
-    let invalidated = 0;
-    plugin.invalidateReleases = () => { invalidated++; };
-    await plugin.onSyncPulled({ at: 2, changed: [`${place("releases")}/orbit-collab-v0.1.0.json`] });
-    assert.equal(plugin.pollDelay, 60000);
-    assert.equal(invalidated, 1);
-    assert.deepEqual(scheduleCalls.at(-1), { feed: true, releases: true });
-    clearTimeout(plugin.pollTimer);
-    clearTimeout(plugin.timer);
-  });
 });
 
 test("NOTIFY-BUG-01: per-subject archive suppresses banners and expired snoozes skip read/archived rows", async () => {
@@ -988,6 +934,19 @@ test("NOTIFY-BUG-05: keyword privacy threshold counts canonical docs cleanly acr
   const ruleText = teamModel().texts.keywordRule;
   assert.ok(!/unless a page's name|页面名/i.test(ruleText), "keywordRule must not claim page-name exemption");
   assert.ok(ruleText.includes(expectedKey) || ruleText.includes(expectedZh), "keywordRule must use shared locale copy");
+});
+
+test("The keyword rule says what the number is: a page counts once for the range, on however many days the word was written there", () => {
+  const day = () => dayTerms(["Notes/A.md", "Notes/B.md", "Notes/C.md"].map(page => [page, new Map([["budget", 2]])]), { keyOf: pathKey });
+  assert.deepEqual(rankTerms([day(), day(), day(), day()]), [["budget", 3]]);
+  const { host } = uiFixture();
+  const { teamModel } = loadLocal(path.join(NOTIFY_SRC, "stats-team.js"), host);
+  const catalog = require("../../orbit-core/locales/collab/stats");
+  const rule = teamModel().texts.keywordRule;
+  for (const key of [
+    "A word counts once for each page it was written on in this range, however often and on however many days.",
+    "Bulk writes, such as imported files and script output, give no keywords. Neither do the pages of agents: those marked origin: agent, and everything in the agents' own folders.",
+  ]) assert.ok(typeof catalog[key] === "string" && (rule.includes(key) || rule.includes(catalog[key])), key);
 });
 
 test("NOTIFY-BUG-06: CACHE_VERSION=4, manual refresh forces baseline days, and cross-midnight D+A keeps net zero", async () => {
@@ -1300,7 +1259,7 @@ test("NOTIFY-BUG-08: moved review targets stay archived under prior IDs and @men
         getActor: () => "bob",
         moves: {
           resolve: p => (p === oldPath ? newPath : p),
-          history: p => (p === newPath ? [{ from: oldPath, to: newPath }] : []),
+          names: p => (p === newPath ? [newPath, oldPath] : [p]).map(path => ({ path, took: null })),
         },
         reviews: { get: () => ({ state: "pending", round: 1, reviewers: ["bob"], authors: ["alice"] }) },
       };

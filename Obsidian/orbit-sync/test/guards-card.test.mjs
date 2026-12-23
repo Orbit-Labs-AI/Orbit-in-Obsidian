@@ -98,6 +98,18 @@ test("The panes mark only the words that differ, with one line of context withou
   assert.deepEqual(panes.map(pane => pane.querySelectorAll(".orbit-sync-pane-context").map(item => item.textContent)), [["Schedule\n", "\nnext"], ["Schedule\n", "\nnext"]]);
 });
 
+test("a double rename names both saved versions without offering to discard either one", () => {
+  const rec = passage({ kind: "special", base: "notes/Plan.md", path: "notes/Summer.md", ours: "notes/Summer.md", theirs: "notes/Winter.md" });
+  const card = renderConflictCard(page().host, rec, { viewer: "bob" });
+  const meta = card.querySelector(".orbit-sync-card-meta span").textContent;
+  assert.match(meta, /Summer\.md/);
+  assert.match(meta, /Winter\.md/);
+  assert.doesNotMatch(meta, /notes\//);
+  assert.deepEqual(actions(card), [["keep", t("Got it"), ""]]);
+  const link = renderConflictCard(page().host, { ...rec, base: "", ours: "", theirs: "" });
+  assert.equal(link.querySelector(".orbit-sync-card-meta span").textContent, t("The link or submodule changed on both sides; this version stays."));
+});
+
 test("Files and settings speak in plain words: no raw JSON, and a deleted file offers keep or delete", () => {
   const structured = page();
   const json = renderConflictCard(structured.host, passage({ kind: "json", path: "s/app.json", pointer: ["layout"], ours: "{\n  \"a\": 1\n}", theirs: "{\n  \"a\": 2\n}" }), { viewer: "bob" });
@@ -140,4 +152,48 @@ test("A failed resolution shows its reason and lets the member choose again", as
   assert.equal(card.querySelector(".orbit-sync-card-error").textContent, t("This conflict was already resolved."));
   assert.equal(theirs.disabled, false);
   assert.equal(keep.getAttribute("aria-disabled"), null);
+});
+
+test("A member who may not settle a conflict reads who can, and has no choice to press", async () => {
+  for (const fields of [{}, { kind: "deleted", deletedBy: "theirs" }]) {
+    const { host } = page();
+    const choices = [];
+    const card = renderConflictCard(host, passage(fields), { viewer: "bob", onResolve: async choice => { choices.push(choice); }, onOpen: async () => {}, refusal: async () => "@anna in charge" });
+    await settle();
+    const buttons = [...card.querySelectorAll("button")], open = buttons.at(-1);
+    assert.deepEqual(buttons.map(button => [button.dataset.action, button.disabled]), [...buttons.slice(0, -1).map(button => [button.dataset.action, true]), ["open-note", false]]);
+    assert.equal(open.dataset.action, "open-note");
+    assert.equal([...card.querySelectorAll(".orbit-sync-card-note")].at(-1).textContent, "@anna in charge");
+    for (const button of buttons.slice(0, -1)) button.click();
+    await settle();
+    assert.deepEqual(choices, []);
+  }
+});
+
+test("A card whose member may choose, or whose rules cannot be read yet, keeps its choices", async () => {
+  for (const refusal of [async () => "", async () => { throw new Error("not yet"); }]) {
+    const { host } = page();
+    const card = renderConflictCard(host, passage(), { viewer: "bob", refusal });
+    await settle();
+    assert.deepEqual([...card.querySelectorAll("button")].map(button => button.disabled), [false, false, false]);
+    assert.equal(card.querySelector(".orbit-sync-card-note"), null);
+  }
+});
+
+test("A conflict inside a task is drawn from its description alone: the task, the part, both versions, what the choice decides, and only the choices that it offers", () => {
+  const owner = { id: "00000001-0000-4000-8000-000000000000", title: "Ship it" }, field = (key, quote, theirs) => passage({ kind: "frontmatter", pointer: [owner, key], quote, ours: quote, theirs, prefix: '<!-- orbit-task:{"assignees":["bob"],', suffix: ',"id":"1"} -->' });
+  const shown = (rec, options = {}) => {
+    const card = renderConflictCard(page().host, rec, { viewer: "bob", titleOf: () => "", ...options });
+    assert.doesNotMatch(card.textContent, /[{}"]|orbit-task|[0-9a-f]{8}-/);
+    return [card.querySelector(".orbit-sync-card-field")?.textContent, [...card.querySelectorAll(".orbit-sync-pane-text")].map(pane => pane.textContent), actions(card).map(([action]) => action), [...card.querySelectorAll(".orbit-sync-card-note, .orbit-sync-card-effect")].map(line => line.textContent)];
+  };
+  const about = part => [t("Task"), "Ship it", t(part)].join(" · "), rest = t("Only this part is left to choose; every other change to the task is already merged.");
+  assert.deepEqual(shown(field("due", '"due":"2026-12-30"', '"due":"2026-12-31"')), [about("Due date"), ["2026-12-30", "2026-12-31"], ["keep", "theirs"], [rest]]);
+  assert.deepEqual(shown(field("due", '"due":"2026-12-30"', "")), [about("Due date"), ["2026-12-30", t("(removed in this version)")], ["keep", "theirs"], [rest]]);
+  assert.deepEqual(shown(passage({ kind: "frontmatter", pointer: [owner, { text: "line" }], quote: "Ship it today", ours: "Ship it today", theirs: "Ship it on Friday" })), [about("Line in the note"), ["Ship it today", "Ship it on Friday"], ["keep", "theirs"], [rest]]);
+  assert.deepEqual(shown(passage({ pointer: [owner, { text: "description" }], prefix: "<!-- orbit-content:begin -->\n", suffix: "<!-- orbit-content:end -->\n" })), [about("Description"), ["The meeting is on Tuesday.\n", "The meeting is on Friday.\n"], ["keep", "theirs", "both"], [rest]]);
+  assert.deepEqual(shown(field("parentId", '"parentId":""', '"parentId":"00000002-0000-4000-8000-000000000000"')), [about("Parent task"), [], ["keep"], [t("The other version cannot be shown here, so it cannot be taken. The note stays as it is.")]]);
+  assert.deepEqual(shown(field("parentId", '"parentId":""', '"parentId":"00000002-0000-4000-8000-000000000000"'), { titleOf: () => "Release" }).slice(1, 3), [[t("(removed in this version)"), "Release"], ["keep", "theirs"]]);
+  assert.deepEqual(shown(passage({ kind: "frontmatter", pointer: [owner], quote: "", ours: "", theirs: "", copyPath: "产品/计划/Release plan (conflict maint 2026-11-20 0900).md" })), [about("Whole task"), [], ["keep", "open-copy"], [t("The other version is long; it was saved as a copy next to the note.")]]);
+  assert.deepEqual(shown(passage({ kind: "frontmatter", pointer: [owner, { text: "line" }], quote: "Ship it today", ours: "Ship it today", theirs: "Ship it on Friday" }), { viewer: "maint" })[2], ["theirs", "keep"]);
 });

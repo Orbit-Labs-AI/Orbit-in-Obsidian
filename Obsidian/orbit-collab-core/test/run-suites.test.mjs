@@ -93,6 +93,21 @@ describe("one runner for every Collab test folder", () => {
     assert.throws(() => parseRunnerArguments(["orbit-personal"]), /Unknown test folder orbit-personal/);
   });
 
+  it("keeps optional selector values distinct from folders and never passes suite flags to Node", () => {
+    const options = parseRunnerArguments(["--changed", "main", "--module", "a folder", "--alone", "--shuffle", "0", "--slowest", "2", "orbit-board", "--test-reporter=tap"]);
+    assert.deepEqual(options, {
+      folders: ["orbit-board"], list: false, lowerRatchets: false, passThrough: ["--test-reporter=tap"],
+      changed: "main", modules: ["a folder"], alone: true, shuffle: 0, slowest: 2,
+    });
+    const defaults = parseRunnerArguments(["--changed", "orbit-sync", "--slowest", "--shuffle"]);
+    assert.deepEqual(defaults.folders, ["orbit-sync"]);
+    assert.equal(defaults.changed, "HEAD");
+    assert.ok(defaults.slowest > 0 && Number.isInteger(defaults.shuffle));
+    assert.throws(() => parseRunnerArguments(["--module", "--alone"]), /--module/);
+    assert.throws(() => parseRunnerArguments(["--slowest", "0"]), /--slowest/);
+    assert.throws(() => parseRunnerArguments(["--shuffle", "-1"]), /--shuffle/);
+  });
+
   it("runs the longest test files first, so the slowest file starts at once", () => {
     const sizes = suiteTestFiles().map(file => readFileSync(file).length);
     assert.deepEqual(sizes, [...sizes].sort((left, right) => right - left));
@@ -124,6 +139,28 @@ describe("the leak guard of the test runner", () => {
   it("counts the long timers still armed once the work the last test queued for the next turn has run, as a frame that fires clears its fallback timer", async t => {
     const folder = plantedFolder(t);
     const file = plant(folder, "frame.test.mjs", `test("requests a frame with a fallback", () => { const fallback = setTimeout(() => {}, ${ARMED_FOR_AN_HOUR_MS}); setTimeout(() => clearTimeout(fallback), 0); });`);
+    const result = await runPlanted(file, { [LINGERING_BUDGET_VARIABLE]: path.join(folder, "budget.json") });
+    assert.equal(result.code, 0, result.stdout);
+  });
+
+  it("counts no server that the last test closed, even when a busy machine makes the guard's first wait end before the event loop has let go of it", async t => {
+    const folder = plantedFolder(t);
+    const file = plant(folder, "server.test.mjs", [
+      `import { once } from "node:events";`,
+      `import net from "node:net";`,
+      `async function keepBusy(turns) { for (; turns; turns--) { await null; for (const end = performance.now() + 0.02; performance.now() < end;); } }`,
+      `test("closes its server from the close event of a connection", async () => {`,
+      `  const server = net.createServer(connection => connection.on("error", () => {})).listen(0, "127.0.0.1");`,
+      `  await once(server, "listening");`,
+      `  const socket = net.connect(server.address().port, "127.0.0.1");`,
+      `  const [connection] = await once(server, "connection");`,
+      `  connection.destroy();`,
+      `  socket.destroy();`,
+      `  await Promise.all([once(connection, "close"), once(socket, "close")]);`,
+      `  await new Promise(resolve => server.close(resolve));`,
+      `  void keepBusy(1000);`,
+      `});`,
+    ].join("\n"));
     const result = await runPlanted(file, { [LINGERING_BUDGET_VARIABLE]: path.join(folder, "budget.json") });
     assert.equal(result.code, 0, result.stdout);
   });

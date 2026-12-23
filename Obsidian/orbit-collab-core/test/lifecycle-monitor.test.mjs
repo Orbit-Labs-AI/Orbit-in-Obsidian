@@ -5,7 +5,9 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const R = require("../lifecycle-service.js");
 const { LifecycleMonitor, electDevice, buildRank, compareRank, digestOf, lastStamp, AWAY_MS } = R;
+const PTYPES = "leak partial-operation forked orphan-attachment unreadable-operation registry-missing registry-changed registry-unregistered registry-unreadable expired-batch cycle dangling-record".split(" ");
 const { place } = require("../store-layout.js");
+const { teamFileUnavailable } = require("../team-file.js");
 
 const NOTICE_KEY = /^[A-Za-z0-9._:-]{1,128}$/;
 const DECLARATION = JSON.stringify({ version: 1, registries: [{ id: "attachments", path: "Attachments/清单.json", format: "teamhub-attachments" }] });
@@ -44,7 +46,7 @@ function setup({ actor = "maint", device = "dev-a", admins = ["maint"], devices 
   const posted = [], local = new Map(), issues = [];
   const app = {
     vault: { adapter, configDir: ".obsidian", getRoot: () => ({ children: children("") }), cachedRead: async file => store.get(file.path) },
-    metadataCache: { resolvedLinks: {} },
+    metadataCache: { resolvedLinks: {}, isCacheClean: () => true },
     workspace: { on: () => ({}), offref: () => {}, trigger: () => {} },
     loadLocalStorage: key => local.get(key) ?? null, saveLocalStorage: (key, value) => local.set(key, value),
     plugins: { plugins: { "orbit-notify": { api: { postNotice: async notice => { posted.push({ ...notice, from: "member" }); return { notice: { id: "n" + posted.length } }; },
@@ -64,6 +66,24 @@ function setup({ actor = "maint", device = "dev-a", admins = ["maint"], devices 
 const manifestPaths = store => JSON.parse(store.get("Attachments/清单.json")).assets.map(entry => [entry.path, entry.related_notes]);
 
 describe("the lifecycle monitor", () => {
+  it("a registry change comes from the verified team file, even if the disk cache says otherwise", async () => {
+    const { monitor, store } = setup();
+    const path = "Tools/obsidian/registries.json";
+    store.set(path, JSON.stringify({ version: 1, archive: { retentionDays: 1 }, registries: [] }));
+    assert.equal((await monitor.declarations()).retentionDays, 1);
+    monitor.app.plugins.enabledPlugins = new Set(["orbit-sync"]);
+    await assert.rejects(monitor.declarations());
+    const api = { readTeamFile: async name => { assert.equal(name, "registries.json"); return DECLARATION; } };
+    monitor.app.plugins.plugins["orbit-sync"] = { api };
+    const verified = await monitor.declarations();
+    assert.equal(verified.retentionDays, 30);
+    assert.equal(verified.registries[0]?.id, "attachments");
+    store.delete(path);
+    assert.equal((await monitor.declarations()).registries.length, 1);
+    api.readTeamFile = async () => { throw Error("git unavailable"); };
+    await assert.rejects(monitor.declarations());
+  });
+
   it("every device elects the same acting device from the maintainers' device records, and an older build never wins", () => {
     const records = [
       { login: "maint", device: "zeta", build: "0.1.0+2026.12.04-dev.19" },
@@ -91,6 +111,22 @@ describe("the lifecycle monitor", () => {
     assert.ok(digest.body.length <= 2000);
     assert.equal(digestOf([...findings].reverse(), { now: Date.parse("2026-12-04T23:00:00.000Z") }).key, digest.key);
     assert.equal(digestOf([{ type: "dangling" }, { type: "registry-history" }]), null);
+  });
+
+  it("the digest says in the interface language what was found and what helps, for every type, and fits into a notice", () => {
+    const i18n = require("../../orbit-core/runtime/i18n.js"), findings = PTYPES.map(type => ({ type, count: 123456 }));
+    try {
+      for (const [language, line] of [["en", "- 3 × Registry rows whose file is gone: Bring the files back or remove their rows from the registry."], ["zh-CN", "- 3 项登记表里文件已不在的行：找回这些文件，或从登记表中移除它们的行。"]]) {
+        i18n.configureI18n({ language, catalogs: [require("../../orbit-core/locales/collab/lifecycle.js")] });
+        assert.equal(digestOf([{ type: "registry-missing", count: 3 }]).body.split("\n")[1], line);
+        const { body } = digestOf(findings), lines = body.split("\n");
+        assert.ok(body.length < 1990, String(body.length));
+        assert.equal(lines.length, PTYPES.length + 2);
+        assert.match(lines.at(-1), /lifecycle\.scan/);
+        for (const text of lines) assert.equal(/\p{Script=Han}/u.test(text), language === "zh-CN", text);
+        for (const text of lines) assert.ok(!PTYPES.some(type => text.includes("× " + type) || text.includes("项" + type)), text);
+      }
+    } finally { i18n.configureI18n({ language: "zh-CN", catalogs: [] }); }
   });
 
   it("the acting maintainers' device repairs a registry once, logs the repair with its undo and posts one digest", async () => {
@@ -210,13 +246,39 @@ it("a maintainer device not seen for 48 hours is skipped, so a retired device ne
   it("background repairs wait while Orbit Sync has commits to pull or a merge to finish", async () => {
     const { monitor, store } = setup({ findings: [] });
     const before = store.get("Attachments/清单.json");
-    monitor.app.plugins.plugins["orbit-sync"] = { api: { status: () => ({ behind: 2, conflicts: 0, waitingMerge: [] }) } };
+    monitor.app.plugins.plugins["orbit-sync"] = { api: { readTeamFile: async () => DECLARATION, status: () => ({ behind: 2, conflicts: 0, waitingMerge: [] }) } };
     const health = await monitor.pass("test");
     assert.equal(health.acting, true);
     assert.deepEqual(health.registries.map(entry => entry.state), ["pending"]);
     assert.equal(store.get("Attachments/清单.json"), before);
-    monitor.app.plugins.plugins["orbit-sync"] = { api: { status: () => ({ behind: 0, conflicts: 0, waitingMerge: [] }) } };
+    monitor.app.plugins.plugins["orbit-sync"] = { api: { readTeamFile: async () => DECLARATION, status: () => ({ behind: 0, conflicts: 0, waitingMerge: [] }) } };
     assert.deepEqual((await monitor.pass("test")).registries.map(entry => entry.state), ["updated"]);
+    monitor.dispose();
+  });
+
+  for (const [what, api] of [["still runs its older build during an update", {}], ["cannot verify the team's files yet", { readTeamFile: async () => { throw teamFileUnavailable(); } }]]) {
+    it("while Orbit Sync " + what + ", the check asks nobody to look and goes on by itself", async () => {
+      for (const [actor, registry] of [["maint", "updated"], ["bob", "pending"]]) {
+        const { monitor, issues } = setup({ actor }), { plugins } = monitor.app, status = () => ({ behind: 0, conflicts: 0 });
+        monitor.retryMs = 5;
+        plugins.enabledPlugins = new Set(["orbit-sync"]);
+        plugins.plugins["orbit-sync"] = { api: { status, ...api } };
+        assert.equal((await monitor.pass("start", { trace: true })).state, "failed");
+        assert.deepEqual(issues, [["lifecycle-monitor", null]]);
+        plugins.plugins["orbit-sync"] = { api: { status, readTeamFile: async () => DECLARATION } };
+        for (let waited = 0; monitor.healthValue.errors.length && waited < 3000; waited += 10) await new Promise(resolve => setTimeout(resolve, 10));
+        assert.deepEqual([monitor.healthValue.errors, monitor.healthValue.registries.map(entry => entry.state)], [[], [registry]]);
+        monitor.dispose();
+      }
+    });
+  }
+
+  it("a check that cannot be made for another reason asks a person to look, and names only that reason", async () => {
+    const { monitor, issues } = setup();
+    monitor.app.plugins.enabledPlugins = new Set(["orbit-sync"]);
+    monitor.service.scan = async () => { throw new Error("The disk does not answer."); };
+    await monitor.pass("start", { trace: true });
+    assert.deepEqual(issues, [["lifecycle-monitor", "scan: The disk does not answer."]]);
     monitor.dispose();
   });
 
@@ -226,15 +288,35 @@ it("a maintainer device not seen for 48 hours is skipped, so a retired device ne
     const health = await monitor.pass("test", { trace: true });
     assert.deepEqual([health.counts["orphan-attachment"], health.counts["unused-file"], health.needPerson], [1, 2, 1]);
     assert.equal(posted.length, 1);
-    assert.match(posted[0].body, /1 × orphan-attachment/);
+    assert.match(posted[0].body, /1 × Attachments that no note or canvas uses/);
     monitor.dispose();
+  });
+
+  it("a registry's own file is no attachment that nobody uses, whatever its name, and asks nobody to look", async () => {
+    const orphan = path => ({ type: "orphan-attachment", path, written: "person" });
+    const { monitor } = setup({ ops: [], findings: [orphan("Attachments/清单.json"), orphan("Attachments/x.png")] });
+    const health = await monitor.pass("test", { trace: true });
+    assert.deepEqual(health.findings.filter(({ path }) => path).map(({ type, path }) => [type, path]), [["unused-file", "Attachments/清单.json"], ["orphan-attachment", "Attachments/x.png"]]);
+    monitor.dispose();
+  });
+
+  it("a mistake in registries.json is reported to the maintainers with the name of the entry, and the other entries go on", async () => {
+    const entry = { id: "attachments", path: "Attachments/清单.json", format: "teamhub-attachments" };
+    for (const [text, reason] of [[JSON.stringify({ version: 1, registries: [entry, { ...entry, id: "guides", owner: "maint" }] }), "guides"], ["{ not JSON", "not JSON"]]) {
+      const { monitor, store, posted } = setup();
+      store.set("Tools/obsidian/registries.json", text);
+      const health = await monitor.pass("test", { trace: true });
+      assert.deepEqual(health.findings.filter(({ type }) => type === "registry-unreadable"), [{ type: "registry-unreadable", path: "Tools/obsidian/registries.json", reason, written: "person" }]);
+      assert.deepEqual([health.state, health.registries.map(({ id, state }) => [id, state]), posted.length], ["attention", reason === "guides" ? [["attachments", "updated"]] : [], 1]);
+      monitor.dispose();
+    }
   });
 
   it("a repair deferred while Orbit Sync is behind is written by itself once the sync is ready, with no vault event, and the log names the pass", async () => {
     const { monitor, store } = setup({ findings: [] });
     monitor.retryMs = 5;
     let behind = 1;
-    monitor.app.plugins.plugins["orbit-sync"] = { api: { status: () => ({ behind, conflicts: 0, waitingMerge: [] }), conflicts: () => [] } };
+    monitor.app.plugins.plugins["orbit-sync"] = { api: { readTeamFile: async () => DECLARATION, status: () => ({ behind, conflicts: 0, waitingMerge: [] }), conflicts: () => [] } };
     const first = await monitor.pass("pull");
     assert.deepEqual(first.registries.map(entry => [entry.state, entry.reason]), [["pending", "sync-behind"]]);
     assert.equal(first.counts["registry-pending"], 1);
@@ -253,7 +335,7 @@ it("a maintainer device not seen for 48 hours is skipped, so a retired device ne
   it("a conflict on another file does not hold a registry repair; a conflict on the registry file itself does", async () => {
     const { monitor, store } = setup({ findings: [] });
     let conflicts = [{ path: "Attachments/清单.json" }];
-    monitor.app.plugins.plugins["orbit-sync"] = { api: { status: () => ({ behind: 0, conflicts: conflicts.length, waitingMerge: [] }), conflicts: () => conflicts } };
+    monitor.app.plugins.plugins["orbit-sync"] = { api: { readTeamFile: async () => DECLARATION, status: () => ({ behind: 0, conflicts: conflicts.length, waitingMerge: [] }), conflicts: () => conflicts } };
     const held = await monitor.pass("test");
     assert.deepEqual(held.registries.map(entry => [entry.state, entry.reason]), [["pending", "sync-conflict"]]);
     conflicts = [{ path: "公司/别的页.md" }];

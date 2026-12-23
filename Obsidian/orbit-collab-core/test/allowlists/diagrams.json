@@ -9,11 +9,6 @@
       "DiagramsPlugin.onload: onLayoutReady("
     ]
   },
-  "onload-await-before-registration": {
-    "diagrams/src/plugin.js": [
-      "DiagramsPlugin.onload: await this.loadData"
-    ]
-  },
   "private-control-style": {
     "diagrams/styles.css": [
       "body :is(button.orbit-diagrams-icon-btn, button.orbit-diagrams-btn):disabled",

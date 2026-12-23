@@ -107,7 +107,7 @@ export default {
       const pushed = await until(async () => { await syncNow(maint); return JSON.parse((await remoteHas(ctx, SETTINGS)) || 'null')?.showHidden === !start; });
       const info = await remoteInfo(ctx, allowed, SETTINGS);
       ctx.check('maint pushed showHidden:' + !start, Boolean(pushed), info);
-      const failure = await maint.eval(() => window.app.plugins.plugins['orbit-sync'].engine?.signingFailure ?? null);
+      const failure = await maint.eval(() => window.app.plugins.plugins['orbit-sync'].engine?.signing.failure ?? null);
       ctx.check('Orbit Sync signed that commit', info.split('|')[2] === 'G', { info, failure });
       signedSha = await lastTouch(ctx, SETTINGS);
       ctx.check('bob1 receives it', Boolean(await arrives(ctx, bob1, ctx.device('bob1'), signedSha)));

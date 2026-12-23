@@ -1,7 +1,8 @@
 "use strict";
 
-const { agentFolderOf } = require("../../orbit-core/collab/vault-paths");
+const { agentFolderOf, isNeverMappedPath } = require("../../orbit-core/collab/vault-paths");
 const { t } = require("../../orbit-core/runtime/i18n");
+const memberError = text => require("../../orbit-core/runtime/error-text").memberError(text);
 
 const SCHEMA = 1;
 const FILE = "projects.json";
@@ -13,29 +14,31 @@ const UNSAFE = /[\\:*?"<>|#^[\]\u0000-\u001f\u007f]/;
 const FORBIDDEN = new Set(["archive", "store", "private"]);
 const plain = v => Boolean(v && typeof v === "object" && !Array.isArray(v));
 const byteLen = s => new TextEncoder().encode(s).length;
+const folderKey = s => String(s || "").normalize("NFC").toLowerCase().normalize("NFC");
+const sameProject = (a, b) => Boolean(a && b && ["name", "folder", "repo", "docs"].every(k => a[k] === b[k]));
 
 const safeSegs = (s, max) => typeof s === "string" && Boolean(s) && s.length <= max && !UNSAFE.test(s)
   && s.split("/").every(p => p && p === p.trim() && !p.startsWith("."));
-const safeFolder = f => safeSegs(f, 512) && f === f.trim() && !FORBIDDEN.has(agentFolderOf(f));
+const safeFolder = f => safeSegs(f, 512) && !isNeverMappedPath(f) && f === f.trim() && !FORBIDDEN.has(agentFolderOf(f));
 
 function validate(value) {
   if (!plain(value) || value.schema !== SCHEMA || !plain(value.projects)) {
     throw new Error(t("The projects file needs schema 1 and a projects object."));
   }
   const ids = Object.keys(value.projects);
-  if (ids.length > MAX_PROJECTS) throw new Error(t("At most {count} projects can be bound.", { count: MAX_PROJECTS }));
+  if (ids.length > MAX_PROJECTS) throw memberError(t("At most {count} projects can be bound.", { count: MAX_PROJECTS }));
   const projects = {};
   const seen = new Set();
   for (const id of ids.sort()) {
     const v = value.projects[id];
-    if (!ID.test(id)) throw new Error(t("Project id \"{id}\" must be 1 to 40 lowercase letters, digits and hyphens.", { id: String(id).slice(0, 60) }));
-    if (!plain(v)) throw new Error(t("Project {id} must be an object.", { id }));
+    if (!ID.test(id)) throw memberError(t("Project id \"{id}\" must be 1 to 40 lowercase letters, digits and hyphens.", { id: String(id).slice(0, 60) }));
+    if (!plain(v)) throw memberError(t("Project {id} must be an object.", { id }));
     const name = typeof v.name === "string" ? v.name.trim() : "";
-    if (!name || name.length > 60) throw new Error(t("Project {id} needs a name of 1 to 60 characters.", { id }));
-    if (!safeFolder(v.folder)) throw new Error(t("Project {id} needs a vault folder outside Archive, hidden folders and the collaboration store.", { id }));
-    if (typeof v.repo !== "string" || !REPO.test(v.repo) || /\/\.{1,2}$/.test(v.repo)) throw new Error(t("Project {id} needs a repository as owner/name.", { id }));
-    if (v.docs !== undefined && !safeSegs(v.docs, 200)) throw new Error(t("Project {id} has an invalid repository folder for published pages.", { id }));
-    const low = v.folder.toLowerCase();
+    if (!name || name.length > 60) throw memberError(t("Project {id} needs a name of 1 to 60 characters.", { id }));
+    if (!safeFolder(v.folder)) throw memberError(t("Project {id} needs a vault folder outside Archive, hidden folders and the collaboration store.", { id }));
+    if (typeof v.repo !== "string" || !REPO.test(v.repo) || /\/\.{1,2}$/.test(v.repo)) throw memberError(t("Project {id} needs a repository as owner/name.", { id }));
+    if (v.docs !== undefined && !safeSegs(v.docs, 200)) throw memberError(t("Project {id} has an invalid repository folder for published pages.", { id }));
+    const low = folderKey(v.folder);
     if (seen.has(low)) throw new Error(t("Two projects bind the same folder."));
     seen.add(low);
     projects[id] = { name, folder: v.folder, repo: v.repo, ...(v.docs !== undefined ? { docs: v.docs } : {}) };
@@ -51,12 +54,12 @@ function serialize(value, check = true) {
 }
 
 function parse(text) {
-  if (text === null || text === undefined) return { projects: {}, problem: null };
+  if (text === null || text === undefined) return { projects: {}, error: null };
   try {
     if (typeof text !== "string" || byteLen(text) > MAX_BYTES) throw new Error(t("The projects file is larger than 16 KiB."));
-    return { projects: validate(JSON.parse(text)).projects, problem: null };
+    return { projects: validate(JSON.parse(text)).projects, error: null };
   } catch (e) {
-    return { projects: {}, problem: e instanceof SyntaxError ? t("The projects file is not valid JSON.") : e.message };
+    return { projects: {}, error: e instanceof SyntaxError ? new Error(t("The projects file is not valid JSON.")) : e };
   }
 }
 
@@ -68,7 +71,7 @@ function projectOf(projects, vaultPath) {
     map = new Map();
     for (const [id, p] of Object.entries(projects)) {
       if (typeof p?.folder !== "string" || !p.folder) continue;
-      const low = p.folder.toLowerCase();
+      const low = folderKey(p.folder);
       const root = low.split("/")[0];
       const bucket = map.get(root) || [];
       bucket.push({ low, prefix: `${low}/`, len: low.length, res: { id, ...p } });
@@ -79,7 +82,7 @@ function projectOf(projects, vaultPath) {
   }
   const clean = vaultPath.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
   if (!clean) return null;
-  const low = clean.toLowerCase();
+  const low = folderKey(clean);
   return map.get(low.split("/")[0])?.find(e => low === e.low || low.startsWith(e.prefix))?.res || null;
 }
 
@@ -114,13 +117,14 @@ function renameFolder(projects, from, to) {
   const fromClean = from.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
   const toClean = to.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
   if (!fromClean || !toClean || fromClean === toClean) return null;
-  const fromLow = fromClean.toLowerCase();
+  const fromLow = folderKey(fromClean);
+  const depth = fromClean.split("/").length;
   let changed = false;
   const next = {};
   for (const [id, p] of Object.entries(projects || {})) {
-    const pLow = String(p.folder || "").toLowerCase();
+    const pLow = folderKey(p.folder);
     const inside = pLow === fromLow || pLow.startsWith(`${fromLow}/`);
-    next[id] = inside ? { ...p, folder: toClean + p.folder.slice(fromClean.length) } : p;
+    next[id] = inside ? { ...p, folder: [toClean, ...p.folder.split("/").slice(depth)].join("/") } : p;
     changed ||= inside;
   }
   return changed ? next : null;
@@ -140,5 +144,5 @@ function suggestBindings(app, existing = {}) {
 
 module.exports = {
   SCHEMA, FILE, MAX_PROJECTS, MAX_BYTES,
-  safeFolder, normalizeRepoInput, suggestId, validate, serialize, parse, projectOf, renameFolder, suggestBindings,
+  folderKey, sameProject, safeFolder, normalizeRepoInput, suggestId, validate, serialize, parse, projectOf, renameFolder, suggestBindings,
 };

@@ -36,9 +36,11 @@ const reviewTone = (host, number) => host.eval(number => {
   return row ? row.querySelector('.orbit-projects-review .orbit-ui-chip')?.dataset.tone || '' : null;
 }, number);
 
+const drawn = card => card && Object.fromEntries(Object.entries(card).filter(([name]) => !['fetchedAt', 'stale'].includes(name)));
+
 export default {
   name: 'projects', fixture: 'teamhub', devices: ['maint', 'bob1'], timeout: 600000,
-  title: 'Bind a project to a repository → the member reviews, answers card addresses and publishes by language within the owners\' rules; nothing from GitHub enters the vault',
+  title: 'Bind a repository, review a pull request and publish a page only when the member may edit it',
   async run(ctx) {
     const maint = ctx.hosts.maint, bob = ctx.hosts.bob1, bobDevice = ctx.device('bob1'), maintDevice = ctx.device('maint');
     const mock = await startMockGitHub({ token: TOKEN });
@@ -120,7 +122,8 @@ export default {
       const reviewsBefore = mock.requests.filter(request => request.method === 'POST' && request.path.endsWith('/pulls/3/reviews')).length;
       const approved = await bob.eval(async () => {
         const plugin = window.app.plugins.plugins['orbit-projects'];
-        try { await plugin.postToGitHub(plugin.project('demo'), 3, { action: 'approve', body: '' }); return { ok: true }; } catch (error) { return { error: String(error?.message || error) }; }
+        const project = plugin.project('demo'), revision = plugin.data.item({ repo: project.repo, number: 3 });
+        try { await plugin.postToGitHub(project, 3, { action: 'approve', body: '', revision }); return { ok: true }; } catch (error) { return { error: String(error?.message || error) }; }
       });
       const reviews = mock.requests.filter(request => request.method === 'POST' && request.path.endsWith('/pulls/3/reviews'));
       ctx.check('Approve posts one review to the stand-in with the token', approved.ok && reviews.length - reviewsBefore === 1 && reviews.at(-1).tokenOk === true && reviews.at(-1).body?.event === 'APPROVE', { approved, posted: reviews.length - reviewsBefore });
@@ -150,9 +153,9 @@ export default {
       }, CARDS);
       const fetched = mock.requests.slice(cardsFrom).filter(request => CARD_PATHS.includes(request.path));
       ctx.check('a repository address answers kind repo with what Cards draws (name, description, stars, language)',
-        same(first.repo, { repo: 'acme/widgets', kind: 'repo', title: 'acme/widgets', text: 'A synthetic repository for tests', stars: 7, language: 'JavaScript' }), first.repo);
+        same(drawn(first.repo), { repo: 'acme/widgets', kind: 'repo', title: 'acme/widgets', text: 'A synthetic repository for tests', stars: 7, language: 'JavaScript' }), first.repo);
       ctx.check('a commit address answers kind commit with what Cards draws (SHA, first message line, author, date)',
-        same(first.commit, { repo: 'acme/widgets', kind: 'commit', sha: SAMPLE_COMMIT, title: 'Fix the widget loader when the cache is cold', author: 'maint', updated: mock.state.commits[SAMPLE_COMMIT].date }), first.commit);
+        same(drawn(first.commit), { repo: 'acme/widgets', kind: 'commit', sha: SAMPLE_COMMIT, title: 'Fix the widget loader when the cache is cold', author: 'maint', updated: mock.state.commits[SAMPLE_COMMIT].date }), first.commit);
       ctx.check('a pull request\'s sub-page (/pull/3/files) answers the pull request', first.files?.kind === 'pull' && first.files.number === 3 && first.files.repo === 'acme/widgets'
         && first.files.title === 'Add the protocol page' && first.files.state === 'open', first.files);
       ctx.check('each card address cost one GET with the token', CARD_PATHS.every(path => fetched.filter(request => request.method === 'GET' && request.path === path).length === 1)

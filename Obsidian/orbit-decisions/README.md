@@ -1,21 +1,33 @@
+---
+added: 2026-10-20
+updated: 2026-12-23
+---
+
 # Orbit Decisions
 
-English | [简体中文](README.zh-CN.md) · [Feature catalog](../../docs/human/en-US/orbit-collab/features.md) · [Collaboration Workflows guide](../../docs/human/en-US/orbit-collab/collaboration-workflows.md) · [Protocol](../orbit-collab-core/CONTRACT.md) · [Changelog](CHANGELOG.md)
+English | [简体中文](README.zh-CN.md)
 
-Decentralized single-choice and multiple-choice team voting inside Markdown notes and embedded Board detail views for **Orbit in Obsidian Team** (`0.1.0-dev.20`).
+Orbit Decisions lets a team vote in its pages. A question and its options stand as a card in the page where they are discussed, and everybody can see who chose what. Each device computes the result from the same shared records, so nobody has to count and no server is needed. The votes behind page reviews open here as well.
 
-## Key capabilities
+It is one of the 10 plugins of Orbit in Obsidian Team. It needs Orbit Identity, and Orbit Comments for the discussion of a vote.
 
-- **Fast inline creation**: Start a vote anywhere via the `/投票` slash command or turn an existing Markdown list into ballot options from the context menu, inserting a live embedded ballot card directly in the note.
-- **Deterministic Format 2 tallying**: Evaluates ballots from append-only journal events with configurable quorum, deadlines, counting grace periods, automatic extensions, in-place option revision with re-review prompts, and explicit tie-breaking by the designated team tie-breaker (`team.json`).
-- **Embedded detail pane (`OC-39`)**: Exposes `api.mountDecisionDetail` so decisions clicked in Orbit Board or Orbit Notify open inside Board's Master-Detail panel alongside full option rationales, revision/ballot history, linked decisions/tasks, and embedded discussion threads.
-- **Auditability & archiving**: Supports linking superseded/related decisions, read-only archiving of settled votes, and 12 `decision.*` Agent Bridge operations.
+## Where to look
 
-## Build and install
+- [Guide for members](../../docs/human/en-US/orbit-collab/decisions.md): vote, start and end a vote, review a page.
+- [Contract on decisions](../../docs/agent/orbit-collab/contract/decisions.md): records, which votes count, when a vote ends, ties, the block in a page.
+- [Contract on page reviews](../../docs/agent/orbit-collab/contract/reviews.md): states, steps, and to which page a review belongs.
+- [Changelog](CHANGELOG.md).
+
+The plugin is in `src/`. The files that count votes and name their states, `decisions-tally.js` and `vote-status.js`, are in `collab/` of [Orbit Core](../orbit-core/README.md), because the Board and Orbit Notify use them too. The steps of a page review are in `review.js` of [Orbit Collab Core](../orbit-collab-core/README.md).
+
+## Build, test, install
+
+From the repository root:
 
 ```sh
 node Obsidian/orbit-collab-core/build.mjs
+node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-decisions
 bash Obsidian/orbit-decisions/install.sh "/path/to/your vault"
 ```
 
-Full documentation: [Collaboration Workflows Guide](../../docs/human/en-US/orbit-collab/collaboration-workflows.md) and [CONTRACT.md](../orbit-collab-core/CONTRACT.md).
+The installer copies `main.js`, `manifest.json` and `styles.css`. Enable the plugin in Obsidian afterwards.

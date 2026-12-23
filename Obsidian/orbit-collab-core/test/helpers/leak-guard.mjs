@@ -14,10 +14,14 @@ import {
   testFileKey,
 } from "./lingering.mjs";
 import { lowerJsonFile, lowersRatchets } from "./ratchet.mjs";
+import "../../../orbit-testkit/comparisons.mjs";
+import { guardProcess } from "../../../orbit-testkit/process-guard.mjs";
 
 export const TRACKED_TIMER_PRUNE_SIZE = 1024;
+const TURNS_TO_CLOSE_HANDLES = 2;
 
 const originalSetTimeout = globalThis.setTimeout;
+guardProcess({ file: testFileKey(process.argv[1] ?? "") });
 const baseline = resourceCounts(process.getActiveResourcesInfo());
 const trackedTimers = new Set();
 let pruneAtSize = TRACKED_TIMER_PRUNE_SIZE;
@@ -46,7 +50,7 @@ trackTimers("setInterval", "interval");
 
 after(async () => {
   await new Promise(resolve => originalSetTimeout(resolve, 0));
-  await new Promise(resolve => setImmediate(resolve));
+  for (let turn = 0; turn < TURNS_TO_CLOSE_HANDLES; turn++) await new Promise(resolve => setImmediate(resolve));
   const timers = lingeringTimers([...trackedTimers]);
   for (const entry of timers) entry.timer.unref();
   const measured = lingeringCounts({ baseline, resources: process.getActiveResourcesInfo(), timers });

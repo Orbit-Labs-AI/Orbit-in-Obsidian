@@ -3,6 +3,7 @@ import { writeFile, mkdir, rm, open as openFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { environmentWithoutGit } from '../../orbit-testkit/quiet-git.cjs';
 import { Aborted, assertActive, whileActive, scopedSleep as sleep } from './scope.mjs';
 
 export const OBSIDIAN_APP = process.env.ORBIT_E2E_OBSIDIAN_APP || '/Applications/Obsidian.app';
@@ -61,8 +62,18 @@ const TRASH_MAIN = `(() => {
   globalThis.__orbitE2eTrash = true;
   return true;
 })()`;
+const LINKS_MAIN = `(() => {
+  if (globalThis.__orbitE2eLinks) return true;
+  const { shell } = process.mainModule.require('electron');
+  const opened = globalThis.__orbitE2eLinks = [];
+  shell.openExternal = async url => { opened.push(String(url)); };
+  shell.openPath = async target => { opened.push(String(target)); return ''; };
+  shell.showItemInFolder = target => { opened.push(String(target)); };
+  return true;
+})()`;
+export const OFFLINE_RULES = 'MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost';
 const inMainProcess = script => `(() => { try { return window.require('@electron/remote').require('vm').runInThisContext(${JSON.stringify(script)}) === true; } catch { return false; } })()`;
-const PREPARE = [...(VISIBLE ? [] : [inMainProcess(VEIL_MAIN)]), inMainProcess(TRASH_MAIN)];
+const PREPARE = [...(VISIBLE ? [] : [inMainProcess(VEIL_MAIN)]), inMainProcess(TRASH_MAIN), inMainProcess(LINKS_MAIN)];
 
 const STUB = `(() => {
   if (window.__e2eStub) return;
@@ -229,15 +240,15 @@ export class Host {
     if ((await profileProcesses(userdata)).length) throw new Error(`An instance with ${userdata} is already running.`);
     await mkdir(home, { recursive: true }); await mkdir(userdata, { recursive: true });
     const args = ['-ApplePersistence', 'NO', '-ApplePersistenceIgnoreState', 'YES', `--user-data-dir=${userdata}`, `--remote-debugging-port=${port}`, '--use-mock-keychain',
-      '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling'];
+      '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling', `--host-resolver-rules=${OFFLINE_RULES}`];
     live.add(this);
     this.pid = 0;
     this.lastLaunch = { launchedAt: Date.now(), earlyAttach, late: null };
     if (process.platform === 'darwin') {
-      execFileSync('open', ['-n', '-g', ...HIDDEN, '-a', OBSIDIAN_APP, '--env', `HOME=${home}`, '--env', 'ORBIT_PROJECTS_ALLOW_HTTP=1', '--env', 'ORBIT_E2E_ALLOW_HTTP=1', '--stdout', log, '--stderr', log, '--args', ...args]);
+      execFileSync('open', ['-n', '-g', ...HIDDEN, '-a', OBSIDIAN_APP, '--env', `HOME=${home}`, '--env', 'ORBIT_PROJECTS_ALLOW_HTTP=1', '--env', 'ORBIT_E2E_ALLOW_HTTP=1', '--stdout', log, '--stderr', log, '--args', ...args], { env: environmentWithoutGit() });
     } else {
       const out = await openFile(log, 'a');
-      const child = spawn(BINARY, args, { env: { ...process.env, HOME: home, USERPROFILE: home, ORBIT_PROJECTS_ALLOW_HTTP: '1', ORBIT_E2E_ALLOW_HTTP: '1' }, detached: true, stdio: ['ignore', out.fd, out.fd] });
+      const child = spawn(BINARY, args, { env: { ...environmentWithoutGit(), HOME: home, USERPROFILE: home, ORBIT_PROJECTS_ALLOW_HTTP: '1', ORBIT_E2E_ALLOW_HTTP: '1' }, detached: true, stdio: ['ignore', out.fd, out.fd] });
       child.unref();
     }
     for (const end = Date.now() + LAUNCH_WAIT_MS; !this.pid && Date.now() < end;) {

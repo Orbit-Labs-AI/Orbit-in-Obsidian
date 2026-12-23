@@ -2,12 +2,11 @@
 
 const { Notice, Plugin, PluginSettingTab, Setting, debounce, loadMermaid, moment, requireApiVersion, setIcon, setTooltip } = require('obsidian');
 
-const LIVE = Symbol.for('orbit-diagrams.live');
-const SVG_NS = 'http://www.w3.org/2000/svg';
-const ID_TOKEN = '\0oid\0';
-const LAZY_MARGIN = '300px 0px';
-const FOLDER_MAP = 'orbit-folders';
-const FRONT_MATTER = /^-{3}\s*[\n\r][\s\S]*?[\n\r]-{3}\s*[\n\r]+/;
+const { configureI18n, t: translate } = require('../../orbit-core/runtime/i18n');
+const { readPluginData, savePluginData, SETTINGS_NOT_SAVED } = require('../../orbit-core/runtime/plugin-data');
+const C = require('./constants');
+const { FOLDER_MAP, LAZY_MARGIN, LIVE, hashKey, heatmapSource, lruGet, parseSvg, perf, releaseDiagnostics, showErr, warn, winOf } = C;
+
 const BODY_CLASSES = ['', '-theme', '-fit', '-pele', '-full'].map((s) => `orbit-diagrams${s}`);
 const DEFAULTS = Object.freeze({ theme: true, fit: true, fullView: true, language: 'zh' });
 const SUITE_EVENTS = ['identity:preferences', 'language:changed', 'identity:loaded', 'identity:changed', 'sync:team-settings'];
@@ -54,46 +53,15 @@ for (const [key, [en, zh]] of Object.entries(WORDS)) {
 }
 
 const frame = () => require('../../orbit-core/runtime/frame');
-const winOf = (el) => el?.ownerDocument?.defaultView || window;
 const isPeleRenderer = (v) => Boolean(v) && typeof v.mount === 'function' && typeof v.render === 'function';
 const peleOf = (m) => (typeof m?.registerExternalDiagrams === 'function' ? null : isPeleRenderer(globalThis.pele) ? globalThis.pele : null);
-const canCache = (text, opts) => !opts?.math && !opts?.sanitize && !/^\s*click\s/m.test(text);
 const distFromView = (r, h) => (!r ? 0 : r.bottom < 0 ? -r.bottom : r.top > h ? r.top - h : 0);
-
-function unquote(str) {
-  const text = String(str ?? '').trim();
-  return text.length > 1 && text[0] === '"' && text.endsWith('"') ? text.slice(1, -1) : text;
-}
 
 function sanitizeSettings(saved) {
   const out = { ...DEFAULTS };
   for (const k of ['theme', 'fit', 'fullView']) if (typeof saved?.[k] === 'boolean') out[k] = saved[k];
   if (/^(auto|en|zh)$/.test(saved?.language)) out.language = saved.language;
   return out;
-}
-
-function hashKey(input) {
-  const str = String(input ?? '');
-  let a = 2166136261;
-  let b = 2654435769;
-  for (let i = 0; i < str.length; i += 1) {
-    const code = str.charCodeAt(i);
-    a = Math.imul(a ^ code, 16777619);
-    b = Math.imul(b ^ (code + i), 2246822519);
-  }
-  return `${(a >>> 0).toString(36)}-${(b >>> 0).toString(36)}-${str.length}`;
-}
-
-function lruGet(map, key) {
-  const v = map.get(key);
-  if (v !== undefined) { map.delete(key); map.set(key, v); }
-  return v;
-}
-
-function lruSet(map, key, val, limit) {
-  map.delete(key);
-  map.set(key, val);
-  if (map.size > limit) map.delete(map.keys().next().value);
 }
 
 function createByteLru() {
@@ -119,49 +87,18 @@ function createByteLru() {
   return cache;
 }
 
-function parseSvg(doc, html) {
-  if (typeof DOMParser === 'undefined' || !doc?.importNode) return null;
-  const n = new DOMParser().parseFromString(html, 'text/html').body?.firstElementChild;
-  return n ? doc.importNode(n, true) : null;
-}
-
-function showErr(el, err) {
-  const b = el.ownerDocument.createElement('div');
-  b.className = 'pele pele-error';
-  b.textContent = String(err?.message || err);
-  el.replaceChildren(b);
-}
-
-function heatmapSource(text) {
-  const head = FRONT_MATTER.exec(text);
-  const body = head ? text.slice(head[0].length) : text;
-  const first = body.split(/\r?\n/).find((l) => l.trim() && !/^\s*%%/.test(l));
-  if (!first || !/^\s*heatmap\b/i.test(first)) return null;
-  const title = head ? /^\s*title\s*:\s*(.+?)\s*$/m.exec(head[0])?.[1] : '';
-  return { body, title: title ? unquote(title) : '' };
-}
-
-function diagnose(plugin, level, event, ms, data) {
-  const sink = plugin?.app?.orbitDiagnostics;
-  if (!sink || Number(sink.version) < 1 || typeof sink.push !== 'function') return;
-  const id = plugin.manifest?.id || 'orbit-diagrams';
+function peleKey(plugin, text, options) {
+  if (options?.math || options?.sanitize || /^\s*click\s/m.test(text)) return null;
   try {
-    if (!plugin.diagnosticsAttached && !plugin.unloaded) { sink.attach?.(id); plugin.diagnosticsAttached = sink; }
-    sink.push({ plugin: id, build: plugin.manifest?.version, level, event, ms, data });
-  } catch {}
+    const key = JSON.stringify(options ?? {}, (_, value) => {
+      if (typeof value === 'function' || typeof value === 'symbol' || typeof value === 'number' && !Number.isFinite(value)) throw new TypeError();
+      if (value && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype) throw new TypeError();
+      return value;
+    });
+    return hashKey(`p\0${Number(plugin.settings.theme)}\0${key}\0${text}`);
+  } catch { return null; }
 }
 
-const warn = (p, ev, data) => diagnose(p, 'warn', `diagrams.${ev}`, undefined, data);
-const perf = (p, ev, t0, data) => { const ms = performance.now() - t0; if (ms >= 100) diagnose(p, 'perf', `diagrams.${ev}`, ms, data); };
-
-function releaseDiagnostics(plugin) {
-  const sink = plugin.diagnosticsAttached;
-  if (!sink) return;
-  plugin.diagnosticsAttached = null;
-  try { Promise.resolve(sink.detach?.(plugin.manifest?.id || 'orbit-diagrams')).catch(() => {}); } catch {}
-}
-
-const peleKey = (p, text, opts) => hashKey(`p\0${Number(Boolean(p.settings?.theme))}\0${opts?.fontSize || ''}\0${opts?.config ? JSON.stringify(opts.config) : ''}\0${text}`);
 const onScreen = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.bottom > 0 && r.top < (el.ownerDocument.defaultView?.innerHeight || 0); };
 
 function isPele() {
@@ -182,13 +119,11 @@ function installPeleWrapper(plugin, pele) {
   }
   const mount = (el, text, opts) => {
     if (plugin.unloaded) return pele.mount(el, text, opts);
-    const handle = new DiagramHandle(plugin, el, text, opts);
-    plugin.handles.set(el, handle);
-    return handle;
+    return new DiagramHandle(plugin, el, text, opts);
   };
   const render = (text, opts) => {
-    if (plugin.unloaded || !canCache(text, opts)) return pele.render(text, opts);
-    const key = peleKey(plugin, text, opts);
+    const key = plugin.unloaded ? null : peleKey(plugin, text, opts);
+    if (!key) return pele.render(text, opts);
     const hit = plugin.svgLru.get(key);
     if (hit) return { ...hit, svg: require('./full-view').isolateSvgText(hit.svg) };
     const result = pele.render(text, opts);
@@ -231,13 +166,20 @@ class DiagramHandle {
   constructor(plugin, element, text, opts) {
     Object.assign(this, { plugin, element, given: opts || {}, inner: null });
     this.options = this.wrapOpts(opts);
-    plugin.mountedHandles?.add(this);
+    plugin.handles.get(element)?.destroy();
     if (plugin.deferrable(element)) {
       this.pending = text;
       plugin.defer(this);
     } else {
       this.begin(text);
+      if (element.isConnected) plugin.mountedHandles.add(this);
     }
+    plugin.handles.set(element, this);
+  }
+
+  live() {
+    return !this.destroyed && !this.plugin.unloaded && this.element.isConnected
+      && this.plugin.handles.get(this.element) === this;
   }
 
   wrapOpts(opts = {}) {
@@ -266,14 +208,15 @@ class DiagramHandle {
       this.inner = new (require('./heatmap').HeatmapMount)(plugin, el, text, this.options);
     } else {
       const opts = plugin.mountOptions(this.options);
-      const cacheKey = canCache(text, opts) ? peleKey(plugin, text, opts) : null;
-      const hit = cacheKey && opts.zoom === false && plugin.svgLru.get(cacheKey);
+      const { onRender, ...drawing } = opts;
+      const cacheKey = opts.zoom === false ? peleKey(plugin, text, drawing) : null;
+      const hit = cacheKey && plugin.svgLru.get(cacheKey);
       const node = hit && parseSvg(el.ownerDocument, hit.svg);
       if (node) {
         require('./full-view').isolateCopy(node);
         el.replaceChildren(node);
         const result = { ...hit, svg: node.outerHTML || hit.svg };
-        opts.onRender?.(result);
+        onRender?.(result);
         this.inner = {
           source: text,
           result,
@@ -295,7 +238,7 @@ class DiagramHandle {
   }
 
   start() {
-    if (this.destroyed) return;
+    if (!this.live()) return;
     if (this.pending !== undefined) {
       this.plugin.undefer(this);
       try {
@@ -320,11 +263,13 @@ class DiagramHandle {
 
   update(text, opts) {
     const plugin = this.plugin;
+    if (this.destroyed && !plugin.unloaded) return;
     if (opts) {
       this.given = opts;
       this.options = this.wrapOpts(opts);
     }
     if (!this.inner) {
+      if (plugin.unloaded) return this.begin(text);
       this.pending = text;
       if (this.failure !== undefined) {
         this.failure = undefined;
@@ -344,16 +289,18 @@ class DiagramHandle {
   }
 
   restyle() {
+    if (!this.live() || !this.inner) return;
     this.stale = false;
-    if (!this.inner) return;
     if (this.heatmap) this.inner.update(this.source, this.options);
     else this.update(this.source);
   }
 
   refresh() {
+    if (this.destroyed && !this.inner) return;
+    if (this.live()) this.plugin.mountedHandles.add(this);
     if (!this.inner) {
       if (this.failure === undefined) {
-        if (this.plugin.unloaded) this.start();
+        if (this.plugin.unloaded) this.begin(this.pending);
         else this.plugin.defer(this);
       }
       return;
@@ -366,7 +313,10 @@ class DiagramHandle {
     this.destroyed = true;
     this.plugin.undefer(this);
     this.plugin.mountedHandles?.delete(this);
-    this.inner?.destroy();
+    if (this.plugin.handles.get(this.element) === this) this.plugin.handles.delete(this.element);
+    const inner = this.inner;
+    this.inner = null;
+    inner?.destroy();
   }
 }
 
@@ -405,15 +355,24 @@ class DiagramsSettingTab extends PluginSettingTab {
       }
       return setting;
     };
-    const save = async (next) => {
-      const prev = { ...plugin.settings };
-      plugin.settings = next;
-      await plugin.saveData(next);
+    const save = async (change) => {
+      if (plugin.unloaded) return;
+      if (plugin.settingsUnreadable) return this.display();
+      const prev = plugin.settings;
+      const next = plugin.settings = { ...prev, ...change };
       plugin.settingsChanged(prev);
-      this.display();
+      try {
+        const result = await savePluginData(plugin, next);
+        if (result === 'changed' && plugin.settings === next) await plugin.onExternalSettingsChange();
+      } catch (error) {
+        if (plugin.unloaded) return;
+        new Notice(error?.code === SETTINGS_NOT_SAVED ? translate(error.message) : translate('The settings were not saved: the settings file could not be written.'));
+        if (plugin.settings === next) await plugin.onExternalSettingsChange();
+      }
+      if (!plugin.unloaded && plugin.settings === next) this.display();
     };
     const toggle = (k, name, desc) => mark(
-      add(name, desc).addToggle((c) => c.setValue(s[k]).onChange((v) => save({ ...s, [k]: v }))),
+      add(name, desc).addToggle((c) => c.setValue(s[k]).onChange((v) => save({ [k]: v }))),
       k,
     );
 
@@ -428,12 +387,12 @@ class DiagramsSettingTab extends PluginSettingTab {
     const suite = plugin.identityLanguage();
     const names = { auto: t.languageAuto, en: 'English', zh: '简体中文' };
     const lang = add(t.language, suite ? t.languageSuite.replace('%', names[suite]) : t.languageDesc)
-      .addDropdown((d) => d.addOptions(names).setValue(suite ?? s.language).setDisabled(Boolean(suite)).onChange((v) => save({ ...s, language: v })));
+      .addDropdown((d) => d.addOptions(names).setValue(suite ?? s.language).setDisabled(Boolean(suite)).onChange((v) => save({ language: v })));
     if (!suite) mark(lang, 'language');
     mark(
       add(t.reset, t.resetDesc).addButton((btn) => {
         btn.buttonEl.classList.add('orbit-diagrams-btn');
-        btn.setButtonText(t.resetButton).onClick(() => save({ ...DEFAULTS }));
+        btn.setButtonText(t.resetButton).onClick(() => save(DEFAULTS));
       }),
       ...Object.keys(DEFAULTS),
     );
@@ -443,16 +402,24 @@ class DiagramsSettingTab extends PluginSettingTab {
 
 class DiagramsPlugin extends Plugin {
   async onload() {
-    this.settings = sanitizeSettings(await this.loadData());
+    configureI18n(() => this.t() === STRINGS.zh ? 'zh' : 'en');
+    this.shownWords = this.t();
+    this.redrawCmd = this.addCommand({
+      id: 'redraw', name: this.shownWords.redraw,
+      callback: () => { if (this.settings && !this.unloaded) this.redrawAll(true); },
+    });
+    const { state, data } = await readPluginData(this);
     if (this.unloaded) return;
-    for (const k of ['widths', 'watchers', 'deferred', 'lazyObservers', 'folderTexts']) this[k] = new Map();
-    for (const k of ['sources', 'mountedHandles', 'heatmaps', 'queued', 'folderMaps']) this[k] = new Set();
+    this.settings = sanitizeSettings(data);
+    this.settingsUnreadable = state === 'unreadable';
+    for (const k of ['sources', 'heatmapTargets', 'watchers', 'deferred', 'lazyObservers', 'folderTexts']) this[k] = new Map();
+    for (const k of ['mountedHandles', 'heatmaps', 'queued', 'folderMaps']) this[k] = new Set();
     const svgLru = createByteLru();
     Object.assign(this, {
       handles: new WeakMap(), palettes: new WeakMap(), fontsWatched: new WeakSet(),
       svgLru, renderCache: svgLru.map, styleVersion: 0, themeEpoch: 0, fontEpoch: 0,
       checkRunId: 0, checkQueue: Promise.resolve(), api: { check: (path) => this.check(path) },
-      lifetime: new AbortController(), folderRevision: 0, shownWords: this.t(), peleMode: isPele(),
+      lifetime: new AbortController(), folderRevision: 0, peleMode: isPele(),
     });
     globalThis[LIVE] = this;
 
@@ -496,7 +463,7 @@ class DiagramsPlugin extends Plugin {
       onTheme();
     });
 
-    this.redrawCmd = this.addCommand({ id: 'redraw', name: this.t().redraw, callback: () => this.redrawAll(true) });
+    this.followLanguage();
     this.settingTab = new DiagramsSettingTab(this.app, this);
     this.addSettingTab(this.settingTab);
     for (const event of SUITE_EVENTS) on(`orbit-${event}`, () => this.suiteChanged());
@@ -515,6 +482,8 @@ class DiagramsPlugin extends Plugin {
     this.unloaded = true;
     if (globalThis[LIVE] === this) delete globalThis[LIVE];
     this.lifetime?.abort();
+    this.restyles?.abort();
+    for (const map of this.folderMaps || []) map.onunload?.();
     this.cancelQueuedFrame?.();
     this.cancelThemeFrame?.();
     if (this.peleMode) {
@@ -531,6 +500,9 @@ class DiagramsPlugin extends Plugin {
     }
     for (const obs of this.lazyObservers?.values() || []) obs.disconnect();
     this.deferred?.clear();
+    this.sources?.clear();
+    this.heatmapTargets?.clear();
+    if (this.heatmapParses) this.heatmapParses.length = 0;
     this.svgLru?.clear();
     this.checkCache?.clear();
     if (!this.peleMode && this.watchers?.size) {
@@ -554,6 +526,10 @@ class DiagramsPlugin extends Plugin {
   sig() { return JSON.stringify([this.paletteFor(document).palette, this.settings.theme, this.settings.fit]); }
   attachPele(pele) { if (!this.unloaded && !this.peleOriginal && installPeleWrapper(this, pele) && this.layoutStarted) this.claim(); }
   foldersChanged() { this.folderRevision += 1; this.redrawFolderMaps(); }
+  folderMapError() {
+    const key = 'The folder map could not be drawn; the note is unchanged.';
+    return this.t() === STRINGS.zh ? require('../../orbit-core/locales/shared/diagrams')[key] : key;
+  }
   folderMapText(src) { return require('./folder-map').folderMapTextFor(this, src); }
   check(path) { return require('./folder-map').runCheck(this, path); }
 
@@ -601,11 +577,11 @@ class DiagramsPlugin extends Plugin {
       mc.syncWatchers(this);
       this.purge({ unknownOnly: true });
     }
-    this.registerMarkdownPostProcessor((el) => {
+    this.registerMarkdownPostProcessor(require('../../orbit-core/runtime/post-processor').guardedPostProcessor(this.app, this.manifest?.id || 'orbit-diagrams', (el) => {
       if (this.unloaded) return;
       if (el.classList?.contains('mermaid')) this.queue(el);
       this.scan(el);
-    });
+    }));
     return true;
   }
 
@@ -626,7 +602,7 @@ class DiagramsPlugin extends Plugin {
   }
 
   t() {
-    const ch = this.settings.language;
+    const ch = this.settings?.language ?? DEFAULTS.language;
     return STRINGS[this.identityLanguage() ?? (ch === 'auto' ? (moment.locale().startsWith('zh') ? 'zh' : 'en') : ch)] || STRINGS.en;
   }
 
@@ -672,8 +648,10 @@ class DiagramsPlugin extends Plugin {
 
   async onExternalSettingsChange() {
     if (this.unloaded || !this.settings) return;
-    let data;
-    try { data = await this.loadData(); } catch { return; }
+    const { state, data } = await readPluginData(this);
+    if (this.unloaded) return;
+    this.settingsUnreadable = state === 'unreadable';
+    if (this.settingsUnreadable) return;
     const next = sanitizeSettings(data);
     if (JSON.stringify(next) === JSON.stringify(this.settings)) return;
     const prev = this.settings;
@@ -699,6 +677,7 @@ class DiagramsPlugin extends Plugin {
     const signature = this.sig();
     if (signature !== this.signature) {
       this.signature = signature;
+      this.sources.clear();
       this.svgLru.clear();
       const mc = this.mc();
       this.mermaid.initialize(this.settings.theme ? mc.mermaidConfig(this.paletteFor(document).palette) : mc.obsidianConfig());
@@ -747,13 +726,15 @@ class DiagramsPlugin extends Plugin {
       if (entry.isIntersecting) near.set(handle, distFromView(entry.boundingClientRect, height));
       else near.delete(handle);
     }
-    if (near.size) this.inSlices(win, [...near].sort((a, b) => a[1] - b[1]).map(([h]) => h), (h) => h.start());
+    if (near.size) this.inSlices(win, [...near].sort((a, b) => a[1] - b[1]).map(([h]) => h), (h) => {
+      if (this.deferred.get(h.element) === h && winOf(h.element) === win) h.start();
+    });
   }
 
-  inSlices(win, handles, step) {
+  inSlices(win, handles, step, signal = this.lifetime.signal) {
     if (this.unloaded || !handles.length) return Promise.resolve();
     const fail = (err) => warn(this, 'mount-error', { engine: 'pele', name: err?.name });
-    return frame().sliceWork(handles, (h) => { try { step(h); } catch (err) { fail(err); } }, { win, signal: this.lifetime.signal }).catch(fail);
+    return frame().sliceWork(handles, (h) => { try { step(h); } catch (err) { fail(err); } }, { win, signal }).catch(fail);
   }
 
   pruneSoon() {
@@ -766,7 +747,11 @@ class DiagramsPlugin extends Plugin {
 
   pruneDeferred() {
     for (const [el, handle] of [...this.deferred]) if (!el.isConnected) this.undefer(handle);
-    for (const h of [...this.mountedHandles]) if (!this.deferred.has(h.element) && !h.element?.isConnected) this.mountedHandles.delete(h);
+    for (const h of [...this.mountedHandles]) {
+      if (this.deferred.has(h.element) || h.element?.isConnected) continue;
+      if (h.heatmap) h.inner?.park();
+      this.mountedHandles.delete(h);
+    }
   }
 
   undefer(handle) {
@@ -786,9 +771,10 @@ class DiagramsPlugin extends Plugin {
   }
 
   drawHeatmap(model, id) {
-    for (const doc of this.documents()) {
+    const target = this.heatmapTargets.get(id);
+    for (const doc of target?.doc ? [target.doc, ...this.documents()] : this.documents()) {
       const svg = doc.getElementById(id);
-      if (svg) return require('./heatmap').drawHeatmap(model, svg, this.paletteFor(document).palette, this.widths.get(id) || 640);
+      if (svg) return require('./heatmap').drawHeatmap(model, svg, this.paletteFor(doc).palette, target?.width || 640);
     }
   }
 
@@ -942,6 +928,7 @@ class DiagramsPlugin extends Plugin {
   restyleAll(all) {
     this.styleVersion += 1;
     if (this.unloaded) return;
+    const run = (this.restyles ||= frame().createRenderRun()).begin();
     const now = new Map();
     let unknown = false;
     for (const doc of this.documents()) {
@@ -952,6 +939,7 @@ class DiagramsPlugin extends Plugin {
           continue;
         }
         if (!handle.inner) continue;
+        this.mountedHandles.add(handle);
         if (this.deferrable(div) && !onScreen(div)) {
           handle.stale = true;
           this.defer(handle);
@@ -962,7 +950,9 @@ class DiagramsPlugin extends Plugin {
         now.get(win).push(handle);
       }
     }
-    for (const [win, handles] of now) this.inSlices(win, handles, (handle) => handle.restyle());
+    for (const [win, handles] of now) this.inSlices(win, handles, (handle) => {
+      if (this.mountedHandles.has(handle) && winOf(handle.element) === win) handle.restyle();
+    }, run.signal);
     if (unknown && this.peleWrapped) this.claim();
   }
 
@@ -1001,10 +991,7 @@ class DiagramsPlugin extends Plugin {
   }
 }
 
-DiagramsPlugin.C = {
-  LIVE, SVG_NS, ID_TOKEN, LAZY_MARGIN, FOLDER_MAP, FRONT_MATTER,
-  winOf, unquote, hashKey, lruGet, lruSet, parseSvg, showErr, heatmapSource, diagnose, warn, perf,
-};
+DiagramsPlugin.C = C;
 DiagramsPlugin.DiagramsSettingTab = DiagramsSettingTab;
 DiagramsPlugin.DiagramHandle = DiagramHandle;
 module.exports = DiagramsPlugin;

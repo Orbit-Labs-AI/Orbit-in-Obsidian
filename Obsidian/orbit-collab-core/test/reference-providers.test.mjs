@@ -43,6 +43,24 @@ describe("reference providers", () => {
     assert.equal(result.shared[0].after, 1);
   });
 
+  it("ask where a task's page went only for the paths that the workspace could not follow", () => {
+    const [A, B, C, D, E, TWIN] = ["A", "B", "C", "D", "E", "Twin"].map(name => "Notes/" + name + ".md"), asked = [];
+    const task = { ...nativeTask(UUID(1), { links: [B, C, D], note: E }), movedLinks: { [B]: [A], [C]: [C, A] }, movedNote: A };
+    const ctx = { ...context({ files: [TASKS, A, B, C, D, E, TWIN], native: [task] }), places: path => { asked.push(path); return [path, TWIN]; } };
+    const refsOf = native => graphOf({ ...ctx, native: [native] }, createRegistry(builtInProviders())).nodes.get("task:" + UUID(1)).refs;
+    assert.deepEqual([refsOf(task), asked.splice(0)], [[B, C, TWIN, D, E], [C, D]]);
+    assert.deepEqual([refsOf({ ...task, movedLinks: undefined, movedNote: undefined, values: { ...task.values, links: [B] } }), asked], [[B, TWIN, E], [B, E]], "unclear paths stay unclear");
+  });
+
+  it("never let an old Board copy replace a journal task or add a stale link to an archive plan", () => {
+    const old = "Notes/Old.md", current = "Notes/Current.md", id = UUID(1);
+    const ctx = context({ files: [old, current], journal: { task: [{ id, values: { title: "Current", links: [current] } }] } });
+    ctx.tasksDb = [{ id, title: "Copy", links: [old] }, { id: UUID(2), title: "Gone", links: [old] }];
+    const graph = graphOf(ctx, createRegistry(builtInProviders()));
+    assert.deepEqual(graph.nodes.get("task:" + id).refs, [current]);
+    assert.equal(graph.nodes.has("task:" + UUID(2)), false);
+  });
+
   it("chain a parent to its subtasks and a task to its decision", () => {
     const parent = nativeTask(UUID(1)), child = { ...nativeTask(UUID(2), { links: ["Notes/A.md"], decisionId: UUID(9) }), parentId: UUID(1) };
     const ctx = context({ files: [TASKS, "Notes/A.md"], native: [parent, child], journal: { decision: [{ id: UUID(9), values: { title: "D", options: [], owner: "bob", taskId: UUID(2), links: [] }, heads: [] }] } });
@@ -65,7 +83,7 @@ describe("reference providers", () => {
           { id: UUID(5), values: { documentId: UUID(4), parentId: UUID(4), owner: "alice" } },
         ],
       },
-      reviews: [{ path: page, title: "Spec", reviewers: ["bob"], state: "requested", decisionId: UUID(3) }],
+      reviews: [{ path: page, title: "Spec", reviewers: ["bob"], state: "pending", decisionId: UUID(3) }],
     });
     const graph = graphOf(ctx, createRegistry(builtInProviders()));
     const result = plan(graph, { paths: [page] });

@@ -1,11 +1,13 @@
 "use strict";
-const { createHash } = require("node:crypto");
+
 const { newId } = require("../orbit-core/runtime/ids");
 const { validLogin } = require("../orbit-core/runtime/login");
 const { gitIgnores } = require("../orbit-core/node/git-ignores");
 const { assertPhysicalPath } = require("./markdown");
 const { place, recordAt, currentLayout, monthFolder, within } = require("./store-layout");
 const { t } = require("../orbit-core/runtime/i18n");
+const { ChangeRuns } = require("./history-runs");
+const { OBSERVATIONS, changeIn, changedPair, compactedFrom, entryOf, observedItem, plain, recordedText, stable } = require("./history-record");
 
 const HISTORY_ROOT_OF = () => place("history"), PACK_ROOT_OF = () => place("historyPacks");
 const baseName = file => file.slice(file.lastIndexOf("/") + 1);
@@ -14,10 +16,16 @@ const mtimeOf = info => (_vp ||= require("../orbit-core/storage/vault-paths")).s
 let _docAst = null;
 const cmpTime = (a, b) => (_docAst ||= require("../orbit-core/markdown/doc-ast")).compareIsoTime(a, b);
 
+const missing = e => e?.code === "ENOENT" || /^ENOENT\b/.test(e?.message);
+async function listingAt(adapter, root) {
+  try { return await adapter.list(root); }
+  catch (e) { if (missing(e)) return null; throw e; }
+}
+
 async function historyFiles(adapter) {
-  const root = HISTORY_ROOT_OF();
-  if (!await adapter.exists(root)) return null;
-  const listing = await adapter.list(root), files = [...listing.files];
+  const listing = await listingAt(adapter, HISTORY_ROOT_OF());
+  if (!listing) return null;
+  const files = [...listing.files];
   if (currentLayout() === 2) {
     const months = listing.folders.filter(f => monthFolder(baseName(f)));
     const lists = await Promise.all(months.map(f => adapter.list(f)));
@@ -31,67 +39,17 @@ const PACK_LIMITS = Object.freeze({ minAge: 30 * DAY_MS, minFiles: 200, maxRecor
 const BODY_CACHE_BYTES = 16 * MIB, CACHE_SAVE_MS = 5000, LISTING_REUSE_MS = 600000;
 const LOOSE = /^[0-9a-f-]{36}\.json$/, TEMPORARY = /^[0-9a-f-]{36}\.json\.tmp$/, RECORD_ID = /^[0-9a-f-]{36}$/;
 const PACK_INDEX = /^([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.index\.json$/;
-const ITEM_FIELDS = ["id", "kind", "nativeKind", "assignees", "parentId"];
-const VALUE_FIELDS = ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "archived", "owner", "permission", "editors"];
-const SOURCE_FIELDS = ["path", "text", "checkbox", "checkStatus", "blockId", "managed", "documentTask", "structure"];
-const MEMBER_META = /^<!-- orbit-task:\{[^\r\n]*\} -->(?:\r?\n)?/gm, MEMBER_LINE = /^[^\r\n]*<!-- orbit-meta -->\r?(?:\n|$)/gm;
-const MEMBER_COMMENTS = /^<!-- orbit-comments:begin [0-9a-f-]{36} [0-9a-f]{64} -->\r?\n[\s\S]*?^<!-- orbit-comments:end [0-9a-f-]{36} -->(?:\r?\n)?/gm;
-const TEXT_LIMIT = 240, TEXT_DIGEST = /^sha256:[0-9a-f]{64}$/;
-const OBSERVATION_ACTIONS = new Set(["source-observation", "initial-index"]);
+
 const REMOVAL_ACTIONS = Object.freeze({ "moved-to-archive": "archived", "source-deleted": "deleted" });
 
-const recordedText = text => (typeof text === "string" && text.length > TEXT_LIMIT && !TEXT_DIGEST.test(text) ? `sha256:${createHash("sha256").update(text).digest("hex")}` : text);
-const plain = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const clone = v => JSON.parse(JSON.stringify(v));
 const ensure = (ok, msg) => { if (!ok) throw new Error(msg); };
-const pick = (obj, keys) => { const r = {}; for (const k of keys) if (obj[k] !== undefined) r[k] = obj[k]; return r; };
-const stable = v => {
-  if (Array.isArray(v)) return `[${v.map(stable).join(",")}]`;
-  if (!plain(v)) return JSON.stringify(v) ?? "null";
-  return `{${Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => `${JSON.stringify(k)}:${stable(v[k])}`).join(",")}}`;
-};
+
 const isoTime = v => { try { return typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(v) && new Date(v).toISOString() === v; } catch { return false; } };
 const sameKeys = (v, keys) => plain(v) && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k));
 const inOrder = list => list.every((it, i) => !i || cmpTime(list[i - 1].at, it.at) < 0 || (list[i - 1].at === it.at && cmp(list[i - 1].id, it.id) < 0));
 const tmpOf = p => `${p}.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`;
-
-function observedItem(item) {
-  if (!plain(item)) return null;
-  const r = pick(item, ITEM_FIELDS);
-  if (plain(item.values)) r.values = pick(item.values, VALUE_FIELDS);
-  if (plain(item.source)) r.source = pick(item.source, SOURCE_FIELDS);
-  if (item.source?.personal === true && typeof r.source.text === "string") r.source.text = r.source.text.replace(MEMBER_META, "").replace(MEMBER_LINE, "").replace(MEMBER_COMMENTS, "");
-  if (typeof r.source?.text === "string") r.source.text = recordedText(r.source.text);
-  return r;
-}
-
-function changedPair(before, after) {
-  const left = { id: before?.id ?? after?.id }, right = { id: after?.id ?? before?.id };
-  for (const k of ITEM_FIELDS) {
-    if (k === "id" || stable(before?.[k]) === stable(after?.[k])) continue;
-    if (before?.[k] !== undefined) left[k] = before[k];
-    if (after?.[k] !== undefined) right[k] = after[k];
-  }
-  for (const [part, keys] of [["values", VALUE_FIELDS], ["source", SOURCE_FIELDS]]) {
-    const a = plain(before?.[part]) ? before[part] : {}, b = plain(after?.[part]) ? after[part] : {}, l = {}, r = {};
-    let any = false;
-    for (const k of keys) {
-      if (stable(a[k]) === stable(b[k])) continue;
-      any = true;
-      if (a[k] !== undefined) l[k] = a[k];
-      if (b[k] !== undefined) r[k] = b[k];
-    }
-    if (any) { left[part] = l; right[part] = r; }
-  }
-  return [left, right];
-}
-
-function sameChange(record, id, pair) {
-  const find = l => (Array.isArray(l) ? l.find(i => plain(i) && i.id === id) : undefined);
-  const b = find(record?.before), a = find(record?.after);
-  return Boolean(b && a) && stable(changedPair(observedItem(b), observedItem(a))) === stable(pair);
-}
 
 function involved(before, after, observer) {
   const sides = [before, after].filter(plain).map(i => ({
@@ -103,13 +61,6 @@ function involved(before, after, observer) {
   if (sides.some(s => s.assignees.length || s.owner)) return false;
   if (sides.some(s => s.authors.includes(observer))) return true;
   return !sides.some(s => s.authors.length);
-}
-
-function entryOf(record) {
-  const items = new Set();
-  for (const list of [record.before, record.after]) if (Array.isArray(list)) for (const i of list) if (plain(i) && typeof i.id === "string") items.add(i.id);
-  if (Array.isArray(record.ids)) for (const id of record.ids) if (typeof id === "string") items.add(id);
-  return { id: record.id, at: record.at, action: record.action, items: [...items], taskId: typeof record.taskId === "string" ? record.taskId : "" };
 }
 
 function recordProblem(record, name) {
@@ -160,9 +111,9 @@ const cachedEntry = v => Array.isArray(v) && v.length === 6 && RECORD_ID.test(v[
   && Array.isArray(v[3]) && v[3].every(i => typeof i === "string") && typeof v[4] === "string" && validLogin(v[5]);
 
 class HistoryStore {
-  constructor(adapter, { cache = "", logger = null } = {}) {
+  constructor(adapter, { cache = "", logger = null, noteRemovals = () => {} } = {}) {
     Object.assign(this, {
-      adapter, loose: new Map(), packs: new Map(), bodies: new Map(), problems: new Map(),
+      adapter, noteRemovals, loose: new Map(), packs: new Map(), bodies: new Map(), problems: new Map(),
       lock: Promise.resolve(), cacheLock: Promise.resolve(), cachePath: typeof cache === "string" ? cache : "",
       cached: null, cacheTimer: null, logger, listedAt: 0, stale: true, revision: 0,
       watchers: new Set(), justAdded: new Map(), itemIndex: null, indexDirty: true,
@@ -183,6 +134,11 @@ class HistoryStore {
     }
     this.justAdded.delete(clean);
     this.loose.delete(clean);
+    this.cached?.delete(clean);
+    this.bodies.delete(clean);
+    const pack = this.packs.get(clean);
+    if (pack) this.bodies.delete(pack.body);
+    this.packs.delete(clean);
     this.stale = true;
     this.changed();
   }
@@ -237,12 +193,22 @@ class HistoryStore {
   locked(op) { const run = this.lock.then(op); this.lock = run.catch(() => {}); return run; }
   read(p) { assertPhysicalPath(this.adapter.getBasePath?.(), p); return this.adapter.read(p); }
   async readLoose(file) { const r = await this.readLooseSized(file); return r ? r.record : r; }
+  async stamp(file) {
+    try {
+      const s = await this.adapter.stat?.(file);
+      return s ? `${s.size}:${mtimeOf(s)}` : "";
+    } catch { return ""; }
+  }
+  async damaged(file, message) {
+    this.problems.set(file, { message, stamp: await this.stamp(file) });
+  }
   async readLooseSized(file) {
     let raw;
-    try { raw = await this.read(file); } catch (e) { if (!await this.adapter.exists(file)) { this.stale = true; return undefined; } throw e; }
+    try { raw = await this.read(file); } catch (e) { if (missing(e)) { this.stale = true; return undefined; } throw e; }
     let record = null; try { record = JSON.parse(raw); } catch {}
     const prob = recordProblem(record, baseName(file).slice(0, -5));
-    if (prob) { this.problems.set(file, prob); return null; }
+    if (prob) { await this.damaged(file, prob); return null; }
+    this.problems.delete(file);
     return { record, bytes: Buffer.byteLength(raw), raw };
   }
   ensureItemIndex() {
@@ -267,17 +233,40 @@ class HistoryStore {
     this.indexDirty = false;
     return idx;
   }
-  async refresh({ reuse = false, keepBodies = null } = {}) {
-    const adapter = this.adapter;
-    if (reuse && !this.stale && Date.now() - this.listedAt < LISTING_REUSE_MS) return;
+  skipUnreadable(file, error) {
+    if (!["EACCES", "EPERM", "EBUSY", "EIO"].includes(error?.code)) return false;
+    const repeated = this.problems.get(file)?.retry;
+    this.problems.set(file, { message: error.code, retry: true });
+    return repeated;
+  }
+  async refresh({ reuse = false, keepBodies = null, skipUnreadable } = {}) {
+    if (reuse && !this.stale && Date.now() - this.listedAt < LISTING_REUSE_MS) {
+      for (const [file, problem] of this.problems) if (problem.retry || problem.stamp !== await this.stamp(file)) { this.stale = true; break; }
+      if (!this.stale) return;
+    }
+    const revision = this.revision;
     this.stale = false;
-    let listed;
-    try { listed = await historyFiles(adapter); } catch (e) { this.stale = true; throw e; }
-    this.listedAt = Date.now();
+    try {
+      await this.readListing(keepBodies, skipUnreadable);
+      this.listedAt = Date.now();
+      if (revision !== this.revision) this.stale = true;
+    } catch (e) {
+      this.stale = this.indexDirty = true;
+      throw e;
+    }
+  }
+  async readListing(keepBodies, skipUnreadable) {
+    const adapter = this.adapter, listed = await historyFiles(adapter);
     const hRoot = HISTORY_ROOT_OF(), pRoot = PACK_ROOT_OF();
     const files = (listed || []).filter(p => within(p, hRoot) && LOOSE.test(baseName(p)));
     const present = new Set(files), cache = await this.loadCache();
-    let fresh = files.filter(f => !this.loose.has(f)), changed = false;
+    for (const file of this.problems.keys()) {
+      this.loose.delete(file);
+      cache.delete(file);
+      this.packs.delete(file);
+      this.bodies.delete(file);
+    }
+    let fresh = files.filter(f => !this.loose.has(f)), changed = this.problems.size > 0;
     for (const f of this.loose.keys()) if (!present.has(f)) { this.loose.delete(f); changed = true; }
     let reused = 0;
     fresh = fresh.filter(f => {
@@ -288,24 +277,41 @@ class HistoryStore {
       return false;
     });
     const span = fresh.length ? this.logger?.span?.("history.load") : null;
-    for (let s = 0; s < fresh.length; s += 64) await Promise.all(fresh.slice(s, s + 64).map(async f => {
-      const sized = keepBodies ? await this.readLooseSized(f) : null;
-      const r = keepBodies ? (sized ? sized.record : sized) : await this.readLoose(f);
-      if (keepBodies && sized) keepBodies.set(f, sized);
-      if (r !== undefined) { this.loose.set(f, r && { ...entryOf(r), observedBy: r.observedBy, file: f }); changed = true; }
-    }));
+    for (let s = 0; s < fresh.length; s += 64) {
+      const batch = fresh.slice(s, s + 64);
+      const results = await Promise.allSettled(batch.map(f => this.readLooseSized(f)));
+      const failed = results.find((r, i) => r.status === "rejected" && !skipUnreadable?.(batch[i], r.reason));
+      if (failed) throw failed.reason;
+      results.forEach(({ value }, i) => {
+        if (value === undefined) return;
+        const f = batch[i], r = value?.record;
+        if (value) keepBodies?.set(f, value);
+        this.loose.set(f, r ? { ...entryOf(r), observedBy: r.observedBy, file: f } : null);
+        changed = true;
+      });
+    }
     span?.end({ read: fresh.length, reused, files: files.length });
     if (fresh.length || cache.size !== this.loose.size) {
       this.cached = new Map([...this.loose].filter(([, e]) => e).map(([f, e]) => [f, [e.id, e.at, e.action, e.items, e.taskId, e.observedBy]]));
       this.saveCacheSoon();
     }
-    const indexes = await adapter.exists(pRoot) ? (await adapter.list(pRoot)).files.filter(p => within(p, pRoot) && PACK_INDEX.test(baseName(p))) : [];
+    const indexes = (await listingAt(adapter, pRoot))?.files.filter(p => within(p, pRoot) && PACK_INDEX.test(baseName(p))) || [];
     const known = new Set(indexes);
     for (const f of this.packs.keys()) if (!known.has(f)) { this.packs.delete(f); changed = true; }
     for (const f of indexes) if (!this.packs.has(f)) {
-      let pack = null;
-      try { pack = parsePackIndex(await this.read(f), f); } catch (e) { if (!await adapter.exists(f)) continue; this.problems.set(f, e.message); }
+      let raw, pack = null;
+      try { raw = await this.read(f); }
+      catch (e) {
+        if (missing(e)) { this.stale = true; continue; }
+        if (skipUnreadable?.(f, e)) continue;
+        throw e;
+      }
+      try { pack = parsePackIndex(raw, f); this.problems.delete(f); }
+      catch (e) { await this.damaged(f, e.message); }
       this.packs.set(f, pack); changed = true;
+    }
+    for (const file of this.problems.keys()) {
+      if (!present.has(file) && !known.has(file) && !known.has(file.replace(/\.json$/, ".index.json"))) this.problems.delete(file);
     }
     if (changed) this.indexDirty = true;
   }
@@ -314,9 +320,10 @@ class HistoryStore {
     if (cached) { this.bodies.delete(pack.body); this.bodies.set(pack.body, cached); return cached.records; }
     let raw;
     try { raw = await this.read(pack.body); }
-    catch (e) { if (await this.adapter.exists(pack.body)) throw e; this.problems.set(pack.body, "the pack body is missing"); return null; }
+    catch (e) { if (!missing(e)) throw e; }
     let records = null;
-    try { records = parsePackBody(raw, pack); this.problems.delete(pack.body); } catch (e) { this.problems.set(pack.body, e.message); }
+    if (raw === undefined) await this.damaged(pack.body, "the pack body is missing");
+    else try { records = parsePackBody(raw, pack); this.problems.delete(pack.body); } catch (e) { await this.damaged(pack.body, e.message); }
     this.bodies.set(pack.body, { records, bytes: records ? pack.bytes : 0 });
     let total = 0; for (const e of this.bodies.values()) total += e.bytes;
     for (const [p, e] of this.bodies) { if (total <= BODY_CACHE_BYTES || p === pack.body) break; this.bodies.delete(p); total -= e.bytes; }
@@ -325,10 +332,11 @@ class HistoryStore {
   async copy(loc) { return loc.file ? (await this.readLoose(loc.file) || null) : ((await this.packRecords(loc.pack))?.[loc.index] || null); }
   query(id = "", limit = 50) {
     return this.locked(async () => {
-      await this.refresh({ reuse: true });
+      const skipUnreadable = this.skipUnreadable.bind(this);
+      await this.refresh({ reuse: true, skipUnreadable });
       const records = await this.matching(id, limit);
       if (!this.stale) return records;
-      await this.refresh();
+      await this.refresh({ skipUnreadable });
       return this.matching(id, limit);
     });
   }
@@ -341,15 +349,22 @@ class HistoryStore {
       for (const e of this.loose.values()) if (e) add(e, { file: e.file });
       for (const p of this.packs.values()) if (p) p.entries.forEach((e, index) => add(e, { pack: p, index }));
     }
-    const ordered = [...groups.values()].sort((a, b) => cmpTime(b.entry.at, a.entry.at) || cmp(a.entry.id, b.entry.id)), out = [];
+    const ordered = [...groups.values()].sort((a, b) => cmpTime(b.entry.at, a.entry.at) || cmp(a.entry.id, b.entry.id)), out = [], skipped = new Set();
     for (const { entry, locations } of ordered) {
       if (out.length >= limit) break;
       const copies = [];
-      for (const loc of locations) { const c = await this.copy(loc); if (c) copies.push(c); }
+      for (const loc of locations) {
+        const file = loc.file || loc.pack.body;
+        if (skipped.has(file)) continue;
+        try { const c = await this.copy(loc); if (c) copies.push(c); }
+        catch (error) {
+          if (!this.skipUnreadable(file, error)) throw error;
+          skipped.add(file);
+        }
+      }
       if (!copies.length) continue;
       let copy = copies[0];
       if (copies.length > 1 && new Set(copies.map(stable)).size > 1) {
-        const { compactedFrom } = require("./history-compact");
         copy = copies.reduce((s, n) => (JSON.stringify(n).length < JSON.stringify(s).length ? n : s));
         if (!copies.every(o => compactedFrom(copy, o))) throw new Error(`History record ${entry.id} has differing copies; keep both and review.`);
       }
@@ -357,28 +372,29 @@ class HistoryStore {
     }
     return out;
   }
-  latest(ids, observer) {
+  repeated(changes, observer) {
     return this.locked(async () => {
       await this.refresh({ reuse: true });
-      const wanted = new Set(ids), best = new Map();
-      const consider = (e, by, loc) => {
-        if (by !== observer || !OBSERVATION_ACTIONS.has(e.action)) return;
-        for (const id of e.items) {
-          if (!wanted.has(id)) continue;
-          const cur = best.get(id);
-          if (!cur || cmpTime(cur.entry.at, e.at) < 0 || (cur.entry.at === e.at && cmp(cur.entry.id, e.id) < 0)) best.set(id, { entry: e, location: loc });
-        }
-      };
-      for (const e of this.loose.values()) if (e) consider(e, e.observedBy, { file: e.file });
-      for (const p of this.packs.values()) if (p) p.entries.forEach((e, index) => consider(e, p.observer, { pack: p, index }));
-      const result = new Map(), read = new Map();
-      for (const [id, { entry, location }] of best) {
-        if (!read.has(entry.id)) read.set(entry.id, await this.copy(location));
-        const rec = read.get(entry.id);
-        if (rec) result.set(id, rec);
-      }
-      return result;
+      const found = await this.repeating(changes, observer);
+      if (!this.stale) return found;
+      await this.refresh();
+      return this.repeating(changes, observer);
     });
+  }
+  async repeating(changes, observer) {
+    const index = this.ensureItemIndex(), found = new Set(), copies = new Map();
+    const copyAt = async location => { if (!copies.has(location)) copies.set(location, await this.copy(location)); return copies.get(location); };
+    for (const [id, change] of changes) {
+      const about = [...index.get(id) || []].sort((a, b) => cmpTime(a.entry.at, b.entry.at) || cmp(a.entry.id, b.entry.id)), runs = new ChangeRuns();
+      const own = about.findLastIndex(({ entry, location }) => OBSERVATIONS.has(entry.action) && (location.pack?.observer ?? entry.observedBy) === observer);
+      if (own < 0) continue;
+      for (const { entry, location } of about.slice(own)) {
+        const record = OBSERVATIONS.has(entry.action) ? await copyAt(location) : null;
+        if (record) runs.repeats(id, changeIn(record, id), Date.parse(entry.at)); else runs.end({ taskId: id });
+      }
+      if (runs.repeats(id, change, Infinity)) found.add(id);
+    }
+    return found;
   }
   removedItems() {
     return this.locked(async () => {
@@ -403,7 +419,7 @@ class HistoryStore {
   async removeLoose(file, copy) {
     const cur = await this.readLoose(file);
     if (cur === undefined) { this.loose.delete(file); this.indexDirty = true; return false; }
-    if (!cur || (stable(cur) !== stable(copy) && !require("./history-compact").compactedFrom(copy, cur))) {
+    if (!cur || (stable(cur) !== stable(copy) && !compactedFrom(copy, cur))) {
       throw new Error(`History record ${file} differs from its packed copy; both are kept for review.`);
     }
     assertPhysicalPath(this.adapter.getBasePath?.(), file);
@@ -428,6 +444,12 @@ class HistoryStore {
     this.indexDirty = true;
     return { pack, records: stored, indexBytes: Buffer.byteLength(index) };
   }
+  async assertShared(packs, ignored = list => gitIgnores(this.adapter.getBasePath?.(), list)) {
+    if (!packs.length || await ignored(packs.flatMap(p => [p.file, p.body])) === false) return;
+    throw new Error(
+      t("Git ignores the history pack folder {path}, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.", { path: `${PACK_ROOT_OF()}/` }),
+    );
+  }
   async removeTemporary(now, check) {
     if (typeof this.adapter.stat !== "function") return 0;
     const listed = await historyFiles(this.adapter), root = HISTORY_ROOT_OF();
@@ -440,18 +462,8 @@ class HistoryStore {
     }
     return removed;
   }
-  pack(observer, { now = Date.now(), prepare = async () => {}, check = async () => {}, limits = PACK_LIMITS, ignored = list => gitIgnores(this.adapter.getBasePath?.(), list) } = {}) {
+  pack(observer, { now = Date.now(), prepare = async () => {}, check = async () => {}, limits = PACK_LIMITS, ignored } = {}) {
     return this.locked(async () => {
-      let guarded = false;
-      const guard = async pack => {
-        if (guarded) return;
-        if (await ignored([pack.file, pack.body]) === true) {
-          throw new Error(
-            t("Git ignores the history pack folder {path}, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.", { path: `${PACK_ROOT_OF()}/` }),
-          );
-        }
-        guarded = true;
-      };
       ensure(validLogin(observer), "Packing needs a valid observer login.");
       const summary = { candidates: 0, packs: [], packed: 0, removed: 0, skipped: [], temporary: await this.removeTemporary(now, check) };
       await this.refresh();
@@ -462,10 +474,11 @@ class HistoryStore {
       const fileById = new Map(own.map(e => [e.id, e.file])), known = new Map();
       for (const p of this.packs.values()) if (p) p.entries.forEach((e, i) => { if (!known.has(e.id)) known.set(e.id, { pack: p, index: i }); });
       await prepare(); await check();
+      await this.assertShared([...new Set(own.filter(e => known.has(e.id)).map(e => known.get(e.id).pack))], ignored);
       const records = [];
       for (const e of own) {
         const packed = known.has(e.id) ? await this.copy(known.get(e.id)) : null;
-        if (packed) { await check(); await guard(known.get(e.id).pack); if (await this.removeLoose(e.file, packed)) summary.removed++; continue; }
+        if (packed) { await check(); if (await this.removeLoose(e.file, packed)) summary.removed++; continue; }
         const rec = await this.readLoose(e.file); if (rec) records.push(rec);
       }
       records.sort((a, b) => cmpTime(a.at, b.at) || cmp(a.id, b.id));
@@ -473,7 +486,7 @@ class HistoryStore {
         await check();
         const { pack, records: stored } = await this.writePack(observer, chunk, new Date(now).toISOString());
         summary.packs.push(pack.id); summary.packed += stored.length;
-        await guard(pack);
+        await this.assertShared([pack], ignored);
         for (const rec of stored) {
           await check();
           if (await this.removeLoose(fileById.get(rec.id) || recordAt("history", rec.id, rec.at), rec)) summary.removed++;
@@ -484,6 +497,6 @@ class HistoryStore {
   }
 }
 
-module.exports = { HistoryStore, observedItem, involved, stable, entryOf, changedPair, sameChange, recordedText, packChunks, PACK_LIMITS };
+module.exports = { HistoryStore, observedItem, involved, stable, entryOf, changedPair, changeIn, recordedText, packChunks, PACK_LIMITS };
 Object.defineProperty(module.exports, "HISTORY_ROOT", { get: HISTORY_ROOT_OF, enumerable: true });
 Object.defineProperty(module.exports, "PACK_ROOT", { get: PACK_ROOT_OF, enumerable: true });

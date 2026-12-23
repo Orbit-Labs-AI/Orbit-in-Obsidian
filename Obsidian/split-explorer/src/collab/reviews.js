@@ -247,15 +247,13 @@ class ReviewController {
   }
 
   reviewPages(pane) {
-    const { newestFirst, switcher, hiddenExtensions } = this.plugin.settings;
-    const key = `${this.reviewVersion}:${this.plugin.classifier?.generation ?? 0}:${switcher}:${newestFirst}:${hiddenExtensions?.join(',') ?? ''}`;
+    const { newestFirst, switcher } = this.plugin.settings;
+    const key = `${this.reviewVersion}:${this.plugin.classifier?.generation ?? 0}:${switcher}:${newestFirst}`;
     if (this.reviewPagesCache?.key !== key) this.reviewPagesCache = { key };
     if (!this.reviewPagesCache[pane]) {
       const tops = this.plugin.paneTops(pane);
       const pages = [];
       for (const [file, wait] of this.waitingNotes) {
-        if (this.plugin.hidesExtension?.(file)) continue;
-        if (this.plugin.classifier?.sectionOf && this.plugin.classifier.sectionOf(file) !== HUMAN) continue;
         const sl = file.path.indexOf('/');
         if (sl < 0 ? pane === 'upper' : tops.has(file.path.slice(0, sl))) pages.push({ file, ...wait });
       }
@@ -299,7 +297,7 @@ class ReviewController {
       this.reviewLists.set(v, st);
       this.watchReviewList(v, el);
       this.watchReviewKeys(v);
-      box.addClass?.('split-explorer-reviewing');
+      this.plugin.paneBoxOf(v).addClass?.('split-explorer-reviewing');
     }
     this.renderReviewList(v);
   }
@@ -311,7 +309,7 @@ class ReviewController {
     st.observer?.disconnect?.();
     st.rowMap?.clear?.();
     st.el.remove?.();
-    this.plugin.containerOf(v)?.removeClass?.('split-explorer-reviewing');
+    this.plugin.paneBoxOf(v)?.removeClass?.('split-explorer-reviewing');
     if (v.navFileContainerEl) {
       v.navFileContainerEl.scrollTop = st.scroll;
       v.tree?.infinityScroll?.compute?.();

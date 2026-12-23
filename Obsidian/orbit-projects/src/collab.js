@@ -1,6 +1,7 @@
 "use strict";
 
 const { t } = require("../../orbit-core/runtime/i18n");
+const { cacheAge } = require("../../orbit-core/runtime/cache-age");
 const { viewSnapshot } = require("../../orbit-core/storage/view-snapshot");
 
 const REVIEW_PROVIDER_ID = "orbit-projects:reviews";
@@ -38,7 +39,7 @@ function pullTransitions(prev, cur) {
 function createCollab({ plugin, now = () => Date.now(), focused = () => true }) {
   const subs = { rev: new Set(), news: new Set() };
   let providedTo = null;
-  let lastPollAt = 0;
+  let lastPoll = null;
   let polling = null;
   let newsAccount = null;
   let newsSnap = null;
@@ -53,6 +54,11 @@ function createCollab({ plugin, now = () => Date.now(), focused = () => true }) 
   };
   const bound = () => new Set(plugin.projects().map(p => lower(p.repo)));
 
+  function recent(rows) {
+    const cutoff = now() - NEWS_KEEP_MS;
+    return rows.filter(r => validRow(r) && r.at >= cutoff).slice(-MAX_NEWS_ROWS);
+  }
+
   function syncNews() {
     const acct = plugin.data.account();
     if (acct === newsAccount) return Boolean(newsSnap);
@@ -62,13 +68,13 @@ function createCollab({ plugin, now = () => Date.now(), focused = () => true }) 
     const stored = newsSnap?.read()?.model;
     news = {
       seen: stored?.seen && typeof stored.seen === "object" && !Array.isArray(stored.seen) ? { ...stored.seen } : {},
-      rows: Array.isArray(stored?.rows) ? stored.rows.filter(validRow) : [],
+      rows: Array.isArray(stored?.rows) ? recent(stored.rows) : [],
     };
     return Boolean(newsSnap);
   }
 
   function reviewRows() {
-    const inbox = !disposed && plugin.active && plugin.settings?.source ? plugin.data.inbox() : null;
+    const inbox = !disposed && plugin.active && plugin.settings?.source && plugin.connected() ? plugin.data.inbox() : null;
     if (!inbox) return [];
     const set = bound();
     return inbox.rows.filter(r => set.has(lower(r.repo))).map(r => ({
@@ -86,6 +92,7 @@ function createCollab({ plugin, now = () => Date.now(), focused = () => true }) 
   function newsRows() {
     if (disposed || !plugin.active || !syncNews()) return [];
     const set = bound();
+    news.rows = recent(news.rows);
     return news.rows.filter(r => set.has(lower(r.repo))).map(r => ({
       id: r.id,
       section: "activity",
@@ -131,16 +138,26 @@ function createCollab({ plugin, now = () => Date.now(), focused = () => true }) 
       }
     },
     poll({ force = false } = {}) {
-      if (disposed || !plugin.active || polling || (!force && (now() - lastPollAt < REVIEW_POLL_INTERVAL_MS || !focused())) || !plugin.connected()) {
-        return polling;
-      }
-      const repos = [...new Set(plugin.projects().map(p => p.repo))];
+      if (disposed || !plugin.active || polling || (!force && !focused()) || !plugin.connected()) return polling;
+      const repos = [...bound()].sort();
       if (!repos.length) return null;
-      polling = plugin.data.reviewRequests({ repos }, { background: !force })
-        .then(r => { if (r !== null) lastPollAt = now(); return r; })
-        .catch(e => { if (!QUIET_FAILURES.has(errCode(e))) plugin.logger?.warn?.("projects.inbox-failed", { code: errCode(e) }); return null; })
-        .finally(() => { polling = null; });
-      return polling;
+      const key = JSON.stringify([plugin.data.account(), repos]);
+      const at = now();
+      const previous = lastPoll?.key === key ? lastPoll : null;
+      if (!force && cacheAge(previous?.at, at) < REVIEW_POLL_INTERVAL_MS) return null;
+      const attempt = { key, at };
+      lastPoll = attempt;
+      const run = plugin.data.reviewRequests({ repos }, { background: !force })
+        .catch(e => {
+          const code = errCode(e);
+          if (!disposed && lastPoll === attempt && previous?.code !== code && !QUIET_FAILURES.has(code)) plugin.logger?.warn?.("projects.inbox-failed", { code });
+          attempt.code = code;
+          if (code === "offline" && lastPoll === attempt) lastPoll = previous;
+          return null;
+        })
+        .finally(() => { if (polling === run) polling = null; });
+      polling = run;
+      return run;
     },
     observe({ reason, keys = [] } = {}) {
       if (disposed) return;
@@ -198,8 +215,7 @@ function createCollab({ plugin, now = () => Date.now(), focused = () => true }) 
         changed = true;
       }
       if (!changed) return;
-      const cutoff = now() - NEWS_KEEP_MS;
-      news.rows = news.rows.filter(r => r.at >= cutoff).slice(-MAX_NEWS_ROWS);
+      news.rows = recent(news.rows);
       const ks = Object.keys(news.seen);
       if (ks.length > MAX_NEWS_BASELINE) {
         ks.sort((a, b) => (news.seen[a]?.at || 0) - (news.seen[b]?.at || 0));
@@ -207,6 +223,16 @@ function createCollab({ plugin, now = () => Date.now(), focused = () => true }) 
       }
       newsSnap.write(news);
       if (added) tell(subs.news);
+    },
+    reset() {
+      polling = null;
+      lastPoll = null;
+      newsSnap?.dispose();
+      newsSnap = null;
+      newsAccount = null;
+      news = { seen: {}, rows: [] };
+      tell(subs.rev);
+      tell(subs.news);
     },
     refreshRows() { tell(subs.rev); tell(subs.news); },
     dispose() {

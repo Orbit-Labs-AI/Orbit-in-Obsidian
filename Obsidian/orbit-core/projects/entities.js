@@ -54,15 +54,15 @@ function slimItem(r, repo) {
   };
   if (Number.isInteger(r.comments)) e.comments = r.comments;
   if (obj(r.head)) e.head = { ref: str(r.head.ref), sha: str(r.head.sha) };
-  if (obj(r.base)) e.base = { ref: str(r.base.ref) };
+  if (obj(r.base)) e.base = { ref: str(r.base.ref), sha: str(r.base.sha) };
   if (Array.isArray(r.requested_reviewers)) e.requested = loginsOf(r.requested_reviewers);
   if (Array.isArray(r.requested_teams)) e.requestedTeams = r.requested_teams.map(t => str(t?.slug)).filter(Boolean).slice(0, 20);
   if (Number.isInteger(r.additions)) e.additions = r.additions;
   if (Number.isInteger(r.deletions)) e.deletions = r.deletions;
   if (Number.isInteger(r.changed_files)) e.changedFiles = r.changed_files;
-  if (r.locked === true) {
-    e.locked = true;
-    if (str(r.active_lock_reason)) e.lockReason = str(r.active_lock_reason);
+  if (typeof r.locked === "boolean") {
+    e.locked = r.locked;
+    e.lockReason = r.locked && str(r.active_lock_reason) || null;
   }
   if (typeof r.mergeable_state === "string" || typeof r.mergeable === "boolean") {
     e.merge = {
@@ -74,11 +74,26 @@ function slimItem(r, repo) {
   return e;
 }
 
-function mergeEntity(prev, next) {
-  if (!prev) return next;
+function revisionKey(e) {
+  return e?.head?.sha ? `${e.head.sha}:${e.base?.sha || ""}:${e.base?.ref || ""}` : "";
+}
+
+function mergeEntity(prev, next, cachedReviews) {
   const out = { ...prev, ...next };
-  for (const k of KEEP_FIELDS) if (next[k] === undefined && prev[k] !== undefined) out[k] = prev[k];
-  if (out.checks?.sha && out.head?.sha && out.checks.sha !== out.head.sha) out.checks = { ...out.checks, stale: true };
+  if (prev) {
+    for (const k of KEEP_FIELDS) if (next[k] === undefined && prev[k] !== undefined) out[k] = prev[k];
+    if (prev.review?.reviewedBy && out.review && !out.review.reviewedBy) {
+      out.review = { ...out.review, reviewedBy: prev.review.reviewedBy };
+    }
+    if (revisionKey(prev) !== revisionKey(out)) {
+      for (const k of ["merge", "additions", "deletions", "changedFiles"]) if (next[k] === undefined) delete out[k];
+    }
+  }
+  if (out.kind === "pull" && !out.review?.reviewedBy && Array.isArray(cachedReviews)) {
+    const saved = reviewSummary(cachedReviews, { requested: arr(out.requested), requestedTeams: arr(out.requestedTeams) });
+    out.review = { ...saved, ...out.review };
+  }
+  if (out.checks && (out.checks.stale || !out.head?.sha || out.checks.sha !== out.head.sha)) delete out.checks;
   return out;
 }
 
@@ -149,10 +164,12 @@ function checksSummary(runs, sha = "", at = 0) {
   return summarizeChecks(c, sha, at);
 }
 
-function reviewSummary(reviews, { requested = [], requestedTeams = [], decision, at = 0 } = {}) {
+function reviewSummary(reviews, { requested = [], requestedTeams = [], decision, at = 0, participants = [] } = {}) {
   const latest = {};
+  const reviewedBy = new Set(participants);
   for (const r of arr(reviews)) {
     const l = str(r?.author).toLowerCase();
+    if (l) reviewedBy.add(l);
     if (l && OPINION_STATES.has(r.state)) latest[l] = r.state;
   }
   for (const [l, s] of Object.entries(latest)) if (s === "DISMISSED") delete latest[l];
@@ -160,7 +177,12 @@ function reviewSummary(reviews, { requested = [], requestedTeams = [], decision,
   const derived = st.includes("CHANGES_REQUESTED") ? "changes_requested"
     : st.includes("APPROVED") ? "approved"
     : (requested.length || requestedTeams.length ? "review_required" : null);
-  return { decision: decision === undefined ? derived : decision, latest, requested: [...requested], requestedTeams: [...requestedTeams], at };
+  return { decision: decision === undefined ? derived : decision, latest, reviewedBy: [...reviewedBy], requested: [...requested], requestedTeams: [...requestedTeams], at };
+}
+
+function reviewedBy(e, login, session) {
+  return Boolean(login && (session?.has(itemKey(e.repo, e.number))
+    || arr(e.review?.reviewedBy).includes(login) || Object.hasOwn(e.review?.latest || {}, login)));
 }
 
 const cardOf = e => (e ? {
@@ -184,7 +206,7 @@ function pullStateQuery(repo, numbers, variant = "counts") {
   const fields = wanted.map(n => `p${n}: pullRequest(number: ${n}){...S}`).join(" ");
   return {
     numbers: wanted,
-    query: `query($owner:String!,$name:String!){rateLimit{cost remaining resetAt}repository(owner:$owner,name:$name){${fields}}}fragment S on PullRequest{number isDraft state merged mergedAt closedAt updatedAt reviewDecision mergeable headRefOid additions deletions changedFiles comments{totalCount}reviewRequests(first:20){nodes{requestedReviewer{__typename ...on User{login}...on Mannequin{login}...on Team{slug}}}}latestOpinionatedReviews(first:20){nodes{state author{login}}}commits(last:1){nodes{commit{oid statusCheckRollup{state ${variant === "counts" ? COUNTS_FIELDS : ""}}}}}}`,
+    query: `query($owner:String!,$name:String!){rateLimit{cost remaining resetAt}repository(owner:$owner,name:$name){${fields}}}fragment S on PullRequest{number isDraft state merged mergedAt closedAt updatedAt reviewDecision mergeable headRefOid baseRefName baseRefOid additions deletions changedFiles comments{totalCount}reviewRequests(first:20){nodes{requestedReviewer{__typename ...on User{login}...on Mannequin{login}...on Team{slug}}}}latestOpinionatedReviews(first:20){nodes{state author{login}}}commits(last:1){nodes{commit{oid statusCheckRollup{state ${variant === "counts" ? COUNTS_FIELDS : ""}}}}}}`,
     variables: { owner, name },
   };
 }
@@ -228,7 +250,8 @@ function parsePullStates(data, numbers, at) {
       if (l && r.state && r.state !== "DISMISSED") latest[l] = String(r.state);
     }
     const commit = node.commits?.nodes?.[0]?.commit || null;
-    const sha = String(commit?.oid || node.headRefOid || "");
+    if (node.headRefOid && commit?.oid && node.headRefOid !== commit.oid) { states.set(n, null); continue; }
+    const sha = String(node.headRefOid || commit?.oid || "");
     const next = {
       draft: Boolean(node.isDraft),
       state: node.merged || node.state === "MERGED" ? "merged" : node.state === "CLOSED" ? "closed" : "open",
@@ -237,6 +260,7 @@ function parsePullStates(data, numbers, at) {
       closedAt: str(node.closedAt) || null,
       comments: Number.isInteger(node.comments?.totalCount) ? node.comments.totalCount : undefined,
       headSha: sha,
+      ...(node.baseRefName ? { base: { ref: str(node.baseRefName), sha: str(node.baseRefOid) } } : {}),
       review: { decision: DECISIONS[node.reviewDecision] || null, latest, requested, requestedTeams, at },
       checks: checksOf(commit?.statusCheckRollup || null, sha, at),
       merge: { mergeable: ["MERGEABLE", "CONFLICTING", "UNKNOWN"].includes(node.mergeable) ? node.mergeable : "UNKNOWN" },
@@ -253,7 +277,7 @@ function pullThreadsQuery(repo, number) {
   const th = "reviewThreads(first:40){nodes{id isResolved isOutdated path line originalLine comments(first:20){nodes{id body bodyHTML createdAt url author{login}}}}}";
   const cm = "commits(last:30){nodes{commit{oid messageHeadline committedDate author{name user{login}}statusCheckRollup{state}}}}";
   return {
-    query: `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issueOrPullRequest(number:$number){__typename ...on Issue{id ${rx}}...on PullRequest{id ${rx} ${th} ${cm}}}}}`,
+    query: `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issueOrPullRequest(number:$number){__typename ...on Issue{id ${rx}}...on PullRequest{id headRefOid baseRefName baseRefOid ${rx} ${th} ${cm}}}}}`,
     variables: { owner, name, number },
   };
 }
@@ -263,6 +287,9 @@ function parsePullExtras(data) {
   if (!obj(pr)) return null;
   return {
     nodeId: str(pr.id),
+    headSha: str(pr.headRefOid),
+    baseSha: str(pr.baseRefOid),
+    baseRef: str(pr.baseRefName),
     reactions: arr(pr.reactionGroups)
       .filter(g => Object.hasOwn(REACTION_REST, g?.content))
       .map(g => ({ content: g.content, rest: REACTION_REST[g.content], count: +g.reactors?.totalCount || 0, reacted: Boolean(g.viewerHasReacted) })),
@@ -284,7 +311,7 @@ const isSchemaError = errors => arr(errors).some(e => /undefinedField|FIELD_ERRO
 
 module.exports = {
   REPO_RE, FAILED_CONCLUSIONS, SKIPPED_CONCLUSIONS, PULL_STATE_BATCH, REACTION_REST,
-  repoKey, itemKey, slimItem, mergeEntity, sameValue, slimComment, slimReview, slimFile,
-  slimCheckRun, slimStatus, checksSummary, reviewSummary, cardOf, inboxRowOf,
+  repoKey, itemKey, slimItem, revisionKey, mergeEntity, sameValue, slimComment, slimReview, slimFile,
+  slimCheckRun, slimStatus, checksSummary, reviewSummary, reviewedBy, cardOf, inboxRowOf,
   pullStateQuery, parsePullStates, pullThreadsQuery, parsePullExtras, isSchemaError,
 };

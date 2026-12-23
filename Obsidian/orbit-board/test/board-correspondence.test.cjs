@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createBoardFixture } = require("./helpers/board-test-env.cjs");
+const { createBoardFixture, NOW } = require("./helpers/board-test-env.cjs");
 
 const countOf = (f, tab) => f.view.tabs.get(tab)?.querySelector(".orbit-ui-count")?.textContent || "";
 const sections = (todo = {}, activity = {}) => ({ actor: "alice", todo: { tasks: 0, decisions: 0, reviews: 0, system: 0, ...todo }, activity: { mentions: 0, discussions: 0, progress: 0, edits: 0, notices: 0, ...activity } });
@@ -94,7 +94,7 @@ test("Reviews lists the pull requests that Orbit Notify counts in its Reviews se
   f.view.drawStaleCounts();
   assert.equal(countOf(f, "reviews"), "1");
   rows[0].click();
-  await new Promise(resolve => setTimeout(resolve, 0));
+  await f.settle();
   assert.deepEqual(opened, [requests[0].id]);
   f.view.selectTab("reviews", "");
   f.flushRaf();
@@ -182,12 +182,12 @@ test("the message board lists announcements, messages to me and what I or my age
   assert.deepEqual([...row("n2").querySelectorAll(".orbit-ui-agent-tags .orbit-ui-chip")].map(chip => chip.textContent), ["@Claude Code/Opus 5.5", "@Agent", "@carol"]);
   assert.equal(row("n1").classList.contains("is-unread"), true);
   assert.equal(row("n3").querySelector('[data-action="withdraw"]') !== null, true, "the sender can withdraw");
-  assert.equal(row("n1").querySelector('[data-action="withdraw"]'), null, "nobody else can");
+  assert.ok(!row("n1").querySelector('[data-action="withdraw"]'), "nobody else can");
   row("n3").querySelector('[data-action="withdraw"]').click();
-  await new Promise(resolve => setImmediate(resolve));
+  await f.settle();
   assert.deepEqual(withdrawn, ["n3"]);
   row("n1").querySelector('[data-action="archive"]').click();
-  await new Promise(resolve => setImmediate(resolve));
+  await f.settle();
   assert.deepEqual(marked, [[["r1"], true]]);
 });
 
@@ -205,7 +205,7 @@ test("the message board's number on Related to me counts its unread notices, and
   assert.equal(countOf(f, "notices"), "3");
 });
 
-test("a task that a lifecycle operation archived lists under Archived with its page's state chip; a task deleted with its page leaves the Board; a kept task stays open (qa-20)", async t => {
+test("a task that a lifecycle operation archived lists under Archived with its page's state chip; a task deleted with its page leaves the Board; a kept task stays open", async t => {
   const f = await tasksFixture(t);
   const facts = { t1: { state: "archived", ops: ["op-1"], at: "2026-12-03T10:00:00.000Z", actor: "maint" }, t2: { state: "deleted", ops: ["op-2"], at: "2026-12-03T10:00:00.000Z", actor: "maint" },
     t3: { state: "kept", ops: [], at: "2026-12-03T10:00:00.000Z", actor: "maint" } };
@@ -222,19 +222,23 @@ test("a task that a lifecycle operation archived lists under Archived with its p
   assert.ok(!back.values.archived && !back.lifecycle, "a restore brings the task back to its open list");
 });
 
-test("a decision with a ballot this device cannot read says that its result waits for it, and Board shows how many tasks and decisions it cannot read (lifecycle-1, lifecycle-2)", async t => {
+test("a decision with a ballot this device cannot read says that its result waits for it, and Board shows how many tasks and decisions it cannot read", async t => {
   const f = await createBoardFixture();
   t.after(() => f.cleanup());
   const decision = f.makeRecord("decision", "d1", { title: "Pick a name", status: "open", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], owner: "alice", mode: "single", quorum: 1, eligible: [], allowOther: false });
   const ballots = [f.makeRecord("ballot", "d1--alice", { decisionId: "d1", choices: ["a"], owner: "alice" })];
   const held = { records: [{ key: "ballot:d1--bob", kind: "ballot", id: "d1--bob", hold: "newer", reason: "" }, { key: "task:t9", kind: "task", id: "t9", hold: "held", reason: "" }] };
   const plain = f.decisionsModule.decisionState(decision, ballots, {});
-  assert.ok(!/cannot be read|无法读取/.test(plain.note?.text || ""), "without held ballots there is no such note");
+  assert.equal(plain.held, null, "without held ballots there is no such note");
   const waiting = f.decisionsModule.decisionState(decision, ballots, { heldBallots: id => (id === "d1" ? 1 : 0) });
-  assert.match(waiting.note?.text || "", /cannot be read|无法读取/);
+  assert.match(waiting.held?.text || "", /cannot be read|无法读取/);
   assert.ok(waiting.vote?.tally?.held > 0 || waiting.vote?.result?.incomplete === true, "the tally knows a ballot is held");
   f.identityApi.held = () => held;
-  assert.equal(f.decisionsModule.heldBallotsFor(f.app).of("d1"), 1);
+  const heldBallots = f.decisionsModule.heldBallotsFor(f.app).of;
+  assert.equal(heldBallots("d1"), 1);
+  const state = f.decisionsModule.decisionState(decision, ballots, { heldBallots });
+  assert.equal(f.decisionsModule.decisionWaits(decision, "bob", state, { ballots }), false);
+  assert.equal(f.decisionsModule.decisionWaits(decision, "carol", state, { ballots }), true);
   f.view.selectTab("tasks", "");
   f.flushRaf();
   f.bumpRevision(() => {});
@@ -242,7 +246,30 @@ test("a decision with a ballot this device cannot read says that its result wait
   assert.match(f.view.heldLine.textContent, /1/);
   f.identityApi.held = () => ({ records: [] });
   f.bumpRevision(() => {});
-  assert.equal(f.view.heldLine, null, "the line leaves once everything can be read");
+  assert.ok(!f.view.heldLine, "the line leaves once everything can be read");
+});
+
+test("a running vote with a ballot this device cannot read still says when voting closes, and an ended one what its result waits for", async t => {
+  const f = await createBoardFixture({ language: "en" });
+  t.after(() => f.cleanup());
+  const vote = (id, values) => f.makeRecord("decision", id, { title: id, status: "open", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], owner: "alice", mode: "single", quorum: 1, eligible: [], allowOther: false, outcome: "", ...values });
+  const day = 86400000, at = days => new Date(NOW + days * day).toISOString();
+  f.state.team = { decisionFormat: 1, tieBreaker: "" };
+  f.state.decisions = [vote("running", { closesAt: at(2) }), vote("ended", { closesAt: at(-2) }), vote("concluded", { status: "closed", outcome: "a" })];
+  f.state.ballots = f.state.decisions.map(({ id }) => f.makeRecord("ballot", `${id}--alice`, { decisionId: id, choices: ["a"], owner: "alice", otherText: "", withdrawn: false }));
+  f.identityApi.held = () => ({ records: f.state.decisions.map(({ id }) => ({ key: `ballot:${id}--bob`, kind: "ballot", id: `${id}--bob` })) });
+  f.bumpRevision();
+  f.view.selectTab("decisions", "");
+  f.flushRaf();
+  const ctx = f.view.decisionContext(f.plugin.snapshot()), text = id => {
+    const record = f.state.decisions.find(decision => decision.id === id), state = ctx.states.get(id);
+    return f.view.decisionText(record, state, state.vote?.tally, {});
+  };
+  assert.match(text("running"), /^Closes /);
+  assert.match(ctx.states.get("running").held.text, /cannot be read/);
+  assert.match(text("ended"), /cannot be read/);
+  assert.equal(text("concluded"), "Outcome: A");
+  assert.equal(ctx.states.get("concluded").held, null);
 });
 
 test("a review whose verdict this device cannot read says that the review waits for it", async t => {
@@ -257,11 +284,11 @@ test("a review whose verdict this device cannot read says that the review waits 
   assert.match(row.textContent, /cannot be read|无法读取/);
 });
 
-test("qa-26: on Related to me the message board's number counts the unread notices it lists under Announcements and Messages to me, never one under Sent, and is Notify's Notices number when Notify gives one", async t => {
+test("on Related to me the message board's number counts the unread notices it lists under Announcements and Messages to me, never one under Sent, and is Notify's Notices number when Notify gives one", async t => {
   const f = await tasksFixture(t);
   const agent = { harness: "Claude Code", model: "Opus 5.5" };
-  const notice = (id, by, to, { read = false, row = `row-${id}`, byAgent = false } = {}) => ({ id, row, path: `Collaboration/notices/2026-12/${id}.json`, mine: by === "alice", everyone: to[0] === "*", agent: byAgent, read, expires: Date.now() + 86400000,
-    record: { schema: 1, id, at: new Date(Date.now() - 60000).toISOString(), by, authors: byAgent ? ["agent", by] : [by], agent: byAgent ? agent : null, to, title: `Notice ${id}`, body: `About ${id}.`, paths: [], tasks: [], decisions: [] } });
+  const notice = (id, by, to, { read = false, row = `row-${id}`, byAgent = false } = {}) => ({ id, row, path: `Collaboration/notices/2026-12/${id}.json`, mine: by === "alice", everyone: to[0] === "*", agent: byAgent, read, expires: NOW + 86400000,
+    record: { schema: 1, id, at: new Date(NOW - 60000).toISOString(), by, authors: byAgent ? ["agent", by] : [by], agent: byAgent ? agent : null, to, title: `Notice ${id}`, body: `About ${id}.`, paths: [], tasks: [], decisions: [] } });
   const items = [notice("n1", "bob", ["*"]), notice("n2", "bob", ["alice"], { read: true }), notice("n3", "alice", ["alice"], { byAgent: true }),
     notice("n4", "alice", ["*"], { row: "" }), notice("n5", "alice", ["*"], { row: "", read: true, byAgent: true })];
   let shown = null;
@@ -278,9 +305,9 @@ test("qa-26: on Related to me the message board's number counts the unread notic
   assert.match(f.view.tabs.get("notices").title, /2/);
 });
 
-test("qa-26: the message board lists Notify's other Notices rows, a release under Announcements, Orbit's own notice under From Orbit and an earlier agent report under Messages to me, opens them through Notify and counts them as it counts notices", async t => {
+test("the message board lists Notify's other Notices rows, a release under Announcements, Orbit's own notice under From Orbit and an earlier agent report under Messages to me, opens them through Notify and counts them as it counts notices", async t => {
   const f = await tasksFixture(t);
-  const opened = [], at = Date.now();
+  const opened = [], at = NOW;
   const item = (kind, row, fields) => ({ id: `${kind}:${row}`, kind, row, path: "", record: null, body: "", by: "", paths: [], mine: false, everyone: false, agent: false, read: false, open: kind !== "orbit", expires: 0, ...fields });
   const items = [item("release", "r1", { title: "Orbit 0.1.0", body: "The message board and Notices agree.", by: "bob", at: at - 60000, everyone: true }),
     item("orbit", "r2", { title: "Orbit could not read the team's history.", at: at - 120000 }),
@@ -295,9 +322,9 @@ test("qa-26: the message board lists Notify's other Notices rows, a release unde
   assert.equal(f.view.board.querySelector('.orbit-board-notice[data-notice="report:r3"]').closest(".orbit-ui-group").dataset.group, "archive", "the report I read waits under Archived");
   assert.equal(countOf(f, "notices"), "2", "the number counts the unread rows it lists");
   f.view.board.querySelector('.orbit-board-notice[data-notice="release:r1"] [data-action="open"]').click();
-  await new Promise(resolve => setTimeout(resolve, 0));
+  await f.settle();
   assert.deepEqual(opened, ["r1"], "Open runs the Notify row's own open");
-  assert.equal(f.view.board.querySelector('.orbit-board-notice[data-notice="orbit:r2"] [data-action="open"]'), null, "Orbit's own notice has no Open, as in Notify");
+  assert.ok(!f.view.board.querySelector('.orbit-board-notice[data-notice="orbit:r2"] [data-action="open"]'), "Orbit's own notice has no Open, as in Notify");
 });
 
 
@@ -342,7 +369,7 @@ function groupsOn(f, tab, idOf) {
   return out;
 }
 
-test("Tasks on Related to me: a waiting group at the top that is exactly Notify's Tasks set, the rest in progress or waiting for others, done folded below (real history)", async t => {
+test("Tasks on Related to me: a waiting group at the top that is exactly Notify's Tasks set, the rest in progress or waiting for others, done folded below", async t => {
   const { f } = await realHistory(t, REAL_KEYS);
   f.view.setOpt("showDone", true, "tasks");
   const groups = groupsOn(f, "tasks", { selector: ".orbit-board-task-row", id: row => row.orbitItem?.record?.id || "" });
@@ -353,7 +380,7 @@ test("Tasks on Related to me: a waiting group at the top that is exactly Notify'
   assert.equal(countOf(f, "tasks"), "2", "the tab's number is the size of the waiting group");
 });
 
-test("Reviews on Related to me: the waiting group holds the pages and the pull-request review requests that Notify counts; a page Notify does not count is folded under Other reviews (real history)", async t => {
+test("Reviews on Related to me: the waiting group holds the pages and the pull-request review requests that Notify counts; a page Notify does not count is folded under Other reviews", async t => {
   const { f } = await realHistory(t, REAL_KEYS);
   const groups = groupsOn(f, "reviews", { selector: ".orbit-board-review", id: row => row.dataset.path || `request:${row.dataset.request}` });
   assert.deepEqual(groups["@waiting"].rows, ["Agent/Three.md", "Notes/One.md", `request:${"r".repeat(64)}`]);
@@ -362,7 +389,7 @@ test("Reviews on Related to me: the waiting group holds the pages and the pull-r
   assert.equal(countOf(f, "reviews"), "3");
 });
 
-test("Decisions on Related to me: an empty waiting group says so in one line, and the member's answered votes are listed as Open and answered (real history)", async t => {
+test("Decisions on Related to me: an empty waiting group says so in one line, and the member's answered votes are listed as Open and answered", async t => {
   const { f, me } = await realHistory(t, REAL_KEYS);
   f.bumpRevision(state => { state.decisions = [f.makeRecord("decision", "d-answered", { title: "Answered vote", status: "open", owner: me, eligible: [me, "bob"], options: [{ id: "a", label: "A" }] })]; });
   const groups = groupsOn(f, "decisions", { selector: ".orbit-board-decision", id: row => String(row.dataset.focusKey || "").replace(/-card$/, "") });
@@ -373,7 +400,7 @@ test("Decisions on Related to me: an empty waiting group says so in one line, an
   assert.equal(countOf(f, "decisions"), "");
 });
 
-test("Mentions on Related to me: the waiting group holds the mentions Notify counts unread, with the Board's actions; older candidates are folded under Mentions not yet turned into tasks (real history)", async t => {
+test("Mentions on Related to me: the waiting group holds the mentions Notify counts unread, with the Board's actions; older candidates are folded under Mentions not yet turned into tasks", async t => {
   const { f, me, marked } = await realHistory(t, REAL_KEYS);
   const groups = groupsOn(f, "mentions", { selector: ".orbit-board-mention", id: row => String(row.dataset.focusKey || "").replace(/-row$/, "") });
   assert.deepEqual(groups["@waiting"].rows, ["m-feed", "m-reminder"]);
@@ -382,12 +409,12 @@ test("Mentions on Related to me: the waiting group holds the mentions Notify cou
   f.view.drawStaleCounts();
   assert.equal(countOf(f, "mentions"), "2");
   f.view.markMentionRead("m-feed");
-  await new Promise(resolve => setTimeout(resolve, 0));
+  await f.settle();
   assert.deepEqual(marked, [[["feed-row"], true]], "handling a waiting mention on the Board marks Notify's row read");
   assert.ok(me);
 });
 
-test("Discussions on Related to me: a resolved thread with unread comments that Notify counts is in the waiting group, and opening it marks Notify's rows read (real history)", async t => {
+test("Discussions on Related to me: a resolved thread with unread comments that Notify counts is in the waiting group, and opening it marks Notify's rows read", async t => {
   const { f, marked } = await realHistory(t, REAL_KEYS);
   const groups = groupsOn(f, "posts", { selector: ".orbit-board-post", id: row => String(row.dataset.focusKey || "").replace(/-open$/, "") });
   assert.deepEqual(groups["@waiting"].rows, ["task:t-acceptance"]);
@@ -396,12 +423,12 @@ test("Discussions on Related to me: a resolved thread with unread comments that 
   f.view.drawStaleCounts();
   assert.equal(countOf(f, "posts"), "1");
   f.view.board.querySelector('[data-group="@waiting"] .orbit-board-post').click();
-  await new Promise(resolve => setTimeout(resolve, 0));
+  await f.settle();
   assert.deepEqual(marked, [[["c-row-1", "c-row-2"], true]]);
 });
 
 const entryOf = (id, keys, title, kind = "task") => ({ id, keys, kind, title, text: `${title}: a sentence from Orbit Notify`, sender: "bob", at: 1764700000000 + Number(id.slice(1)) });
-test("on Related to me every waiting group draws one card for each row of Notify's set, from Notify's own row when the Board has no item for it, and the tab's number is the number of cards drawn (RC4: Mentions 3, group empty)", async t => {
+test("on Related to me every waiting group draws one card for each row of Notify's set, from Notify's own row when the Board has no item for it, and the tab's number is the number of cards drawn", async t => {
   const keys = { tasks: [...REAL_KEYS.tasks, "task:t-elsewhere"], decisions: ["decision:d-packed"], reviews: [...REAL_KEYS.reviews, "page:Notes/Gone.md"],
     mentions: [...REAL_KEYS.mentions, "topic:document:c-9"], discussions: [...REAL_KEYS.discussions, "topic:document:d-gone"] };
   const entries = {
@@ -423,41 +450,38 @@ test("on Related to me every waiting group draws one card for each row of Notify
     assert.equal(group.querySelector(".orbit-ui-count")?.textContent, String(entries[section].length), `${tab}: the group's number is its cards`);
     assert.equal(countOf(f, tab), String(entries[section].length), `${tab}: the tab's number is the group's`);
     assert.equal(extra.length, entries[section].length - own, `${tab}: the rows the Board has no item for are drawn from Notify's own row`);
-    assert.equal(group.querySelector(".orbit-board-group-note"), null, `${tab}: no empty-group line above cards`);
+    assert.ok(!group.querySelector(".orbit-board-group-note"), `${tab}: no empty-group line above cards`);
   }
   const opened = [];
   f.app.plugins.plugins["orbit-notify"].api.openItem = async id => { opened.push(id); };
   f.view.selectTab("mentions", "@me"); f.flushRaf();
   f.view.board.querySelector('.orbit-ui-group[data-group="@waiting"] .orbit-board-entry').click();
-  await new Promise(resolve => setTimeout(resolve, 0));
+  await f.settle();
   assert.deepEqual(opened, ["e11"], "a card drawn from Notify's row opens that row through Notify");
 });
 
-test("on Related to me the Board layout keeps the chosen grouping, so the To do column is there and draws its cards in pages of 30; the list opens with Waiting for me (RC4 board scenario)", async t => {
+test("on Related to me the Board layout keeps the chosen grouping, so the To do column is there and draws its cards in pages of 30; the list opens with Waiting for me", async t => {
   const many = Array.from({ length: 40 }, (_, index) => `task:p-${index}`);
   const { f, me } = await realHistory(t, { ...REAL_KEYS, tasks: [...REAL_KEYS.tasks, ...many] });
   f.bumpRevision(state => { state.tasks = [...state.tasks, ...Array.from({ length: 40 }, (_, index) => f.makeRecord("task", `p-${index}`, { title: `Paged ${index}`, status: "todo", priority: "none", owner: "bob", assignee: me }))]; });
   f.view.selectTab("tasks", "@me");
   f.view.setGroup("status");
   f.view.setLayout("board");
-  const settle = async () => { for (let round = 0; round < 30; round++) { f.flushRaf(); await new Promise(resolve => setTimeout(resolve, 0)); } };
-  await settle();
+  await f.settle();
   const lanes = [...f.view.board.querySelectorAll(".orbit-board-lane")].map(lane => lane.dataset.group);
   assert.ok(lanes.includes("todo") && !lanes.some(key => key.startsWith("@")), JSON.stringify(lanes));
   assert.equal(f.view.board.querySelectorAll('.orbit-board-lane[data-group="todo"] .orbit-board-lane-body .orbit-board-card').length, 30, "the To do column draws its first page");
   f.view.setLayout("list");
-  await settle();
+  await f.settle();
   const groups = [...f.view.board.querySelectorAll(".orbit-ui-group")].map(group => group.dataset.group);
   assert.equal(groups[0], "@waiting", JSON.stringify(groups));
   assert.equal(f.view.board.querySelectorAll('.orbit-ui-group[data-group="@waiting"] .orbit-board-task-row').length, 30, "the waiting group draws its first page of 30");
 });
 
-test("Orbit Notify's changes redraw a Board tab only when what that tab draws from Notify changed, also after a change that turns back before the Board is idle (RC4 workspace: a redraw in an idle minute)", async t => {
+test("Orbit Notify's changes redraw a Board tab only when what that tab draws from Notify changed, also after a change that turns back before the Board is idle", async t => {
   const { f } = await realHistory(t, REAL_KEYS, { entries: { tasks: [{ id: "e1", keys: ["task:t-acceptance"], kind: "task", title: "t-acceptance", text: "", sender: "", at: 1 }, { id: "e2", keys: ["task:t-open"], kind: "task", title: "t-open", text: "", sender: "", at: 2 }] } });
   f.view.selectTab("tasks", "@me");
   f.flushRaf();
-  const win = f.view.contentEl.ownerDocument.defaultView;
-  if (win && typeof win.setTimeout !== "function") Object.assign(win, { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) });
   const api = f.app.plugins.plugins["orbit-notify"].api, first = api.sections();
   let current = first;
   api.sections = () => current;
@@ -466,7 +490,7 @@ test("Orbit Notify's changes redraw a Board tab only when what that tab draws fr
   let draws = 0;
   const body = f.view.renderBody.bind(f.view);
   f.view.renderBody = (...args) => { draws++; return body(...args); };
-  const idle = () => new Promise(resolve => setTimeout(resolve, 2300));
+  const idle = () => f.clock.advance(2300);
   api.heldPaths = () => ["Notes/Held.md"];
   publish({ mentions: [...first.keys.mentions, "line:Notes/Other.md:3"] });
   await idle();
@@ -484,7 +508,6 @@ test("on Related to me the Board layout marks the cards of Notify's Tasks set in
   const tasksEntries = [{ id: "e1", keys: ["task:t-acceptance"], kind: "task", title: "t-acceptance", text: "", sender: "", at: 1 }, { id: "e2", keys: ["task:t-open"], kind: "task", title: "t-open", text: "", sender: "", at: 2 },
     { id: "e3", keys: ["task:t-elsewhere"], kind: "task", title: "A task the Board does not list", text: "", sender: "", at: 3 }];
   const { f } = await realHistory(t, { ...REAL_KEYS, tasks: [...REAL_KEYS.tasks, "task:t-elsewhere"] }, { entries: { tasks: tasksEntries }, todo: { tasks: 3 } });
-  const settle = async () => { for (let round = 0; round < 20; round++) { f.flushRaf(); await new Promise(resolve => setTimeout(resolve, 0)); } };
   const read = () => ({
     marked: [...new Set([...f.view.board.querySelectorAll(".orbit-board-card")].filter(card => card.querySelector(".orbit-board-card-waiting")).map(card => card.dataset.taskId))].sort(),
     unmarked: [...f.view.board.querySelectorAll(".orbit-board-card")].filter(card => !card.querySelector(".orbit-board-card-waiting")).map(card => card.dataset.taskId).sort(),
@@ -494,7 +517,7 @@ test("on Related to me the Board layout marks the cards of Notify's Tasks set in
   f.view.selectTab("tasks", "@me");
   f.view.setGroup("status");
   f.view.setLayout("board");
-  await settle();
+  await f.settle();
   let seen = read();
   assert.deepEqual(seen.marked, ["t-acceptance", "t-open"], "the cards of the set carry the mark");
   assert.ok(seen.unmarked.includes("t-in-review") && !seen.unmarked.includes("t-open"), JSON.stringify(seen));
@@ -503,15 +526,15 @@ test("on Related to me the Board layout marks the cards of Notify's Tasks set in
   f.view.drawStaleCounts();
   assert.equal(countOf(f, "tasks"), String(seen.marked.length + 1), "the tab's number is the marked cards plus the line");
   f.view.setGroup("priority");
-  await settle();
+  await f.settle();
   seen = read();
   assert.deepEqual(seen.marked, ["t-acceptance", "t-open"], "in every grouping");
   f.view.waitingLine.querySelector('[data-action="waiting-list"]').click();
-  await settle();
+  await f.settle();
   assert.equal(f.view.layout, "list", "the line opens the list");
   f.view.setLayout("board");
   f.view.selectTab("tasks", "");
-  await settle();
+  await f.settle();
   seen = read();
   assert.deepEqual([seen.marked, seen.line], [[], ""], "outside Related to me no card has the mark and there is no line");
 });
@@ -521,7 +544,7 @@ test("with every row of the set on a card there is no line above the columns", a
   const { f } = await realHistory(t, REAL_KEYS, { entries: { tasks: tasksEntries } });
   f.view.selectTab("tasks", "@me");
   f.view.setLayout("board");
-  for (let round = 0; round < 20; round++) { f.flushRaf(); await new Promise(resolve => setTimeout(resolve, 0)); }
+  await f.settle();
   assert.equal(Boolean(f.view.waitingLine?.isConnected), false);
   assert.equal(f.view.board.querySelectorAll(".orbit-board-card-waiting").length, 2);
 });

@@ -2,7 +2,7 @@
 
 const { TFile, parseYaml } = require("obsidian");
 const { splitFrontmatter } = require("../../orbit-collab-core/markdown");
-const { documentPolicy } = require("../../orbit-collab-core/document-metadata");
+const { readDocument } = require("../../orbit-core/collab/document-store");
 const { place, currentLayout } = require("../../orbit-collab-core/store-layout");
 const { LATE_CATEGORIES } = require("../../orbit-collab-core/reminders");
 const { sinkOf, diagnosticsFile } = require("../../orbit-core/runtime/diagnostics");
@@ -15,46 +15,21 @@ const coded = (message, code) => Object.assign(new Error(message), { code });
 const sameHeads = (a, b) => Array.isArray(a) && Array.isArray(b) && JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 
 async function docForPath(app, p) {
-  if (typeof p !== "string" || !p) return null;
-  const file = app.vault.getAbstractFileByPath?.(p);
-  let fm = file ? app.metadataCache?.getFileCache?.(file)?.frontmatter : null;
-  if (!fm && file && ((typeof TFile === "function" && file instanceof TFile) || file.extension === "md") && typeof app.vault.read === "function") {
+  const file = typeof p === "string" && p ? app.vault.getAbstractFileByPath?.(p) : null;
+  if (!((typeof TFile === "function" && file instanceof TFile) || file?.extension === "md")) return null;
+  let fm = app.metadataCache?.getFileCache?.(file)?.frontmatter || null;
+  if (!fm && typeof app.vault.read === "function") {
     try { fm = splitFrontmatter(await app.vault.read(file), parseYaml).properties; }
     catch { fm = null; }
   }
-  if (!fm) return null;
-  const policy = documentPolicy(fm, "team");
-  return { ...policy.values, assignees: policy.assignees };
+  return readDocument(app, p, fm);
 }
 
 async function assertWriteAccess(plugin, action, p, doc) {
+  plugin.validateNotePath(p);
   if (!plugin.access) return;
   await plugin.access.ready?.();
   plugin.access.assert(action, p, doc === undefined ? {} : { doc });
-}
-
-async function assertTaskWriteAccess(plugin, id) {
-  const task = plugin.api?.get?.("task", id);
-  if (task?.source?.path) await assertWriteAccess(plugin, "edit", task.source.path, await docForPath(plugin.app, task.source.path));
-  return task;
-}
-
-async function assertTaskCreateAccess(plugin, values) {
-  if (!plugin.access) return;
-  const checkTarget = async p => {
-    if (typeof p !== "string" || !p) return;
-    const exists = Boolean(plugin.app?.vault?.getAbstractFileByPath?.(p)) || Boolean(await plugin.app?.vault?.adapter?.exists?.(p));
-    await assertWriteAccess(plugin, exists ? "edit" : "create", p, exists ? await docForPath(plugin.app, p) : null);
-  };
-  if (typeof values?.path === "string" && values.path) { await checkTarget(values.path); return; }
-  if (values?.parentId) {
-    const parent = plugin.workspaceService?.get?.(values.parentId);
-    if (parent?.source?.path) await assertWriteAccess(plugin, "edit", parent.source.path, await docForPath(plugin.app, parent.source.path));
-    return;
-  }
-  const actor = (Array.isArray(values?.assignees) && values.assignees[0]) || values?.assignee || plugin.getActor?.();
-  const target = (actor && plugin.memberTaskFile?.(actor)?.path) || (actor ? plugin.extension?.memberFolders?.folderPaths?.(actor)?.tasksPath : "");
-  if (target) await checkTarget(target);
 }
 
 async function readyReferences(plugin) {
@@ -140,8 +115,8 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     }
     case "review.list": return plugin.reviewService.list();
     case "review.timeline": return plugin.reviewService.timeline(args.path);
-    case "review.revised": await plugin.access?.ready?.(); return plugin.reviewService.transition(args.path, "revised", { expected: "changes-requested" });
-    case "review.request": await plugin.access?.ready?.(); return plugin.reviewService.request(args.path);
+    case "review.revised": return plugin.reviewService.transition(args.path, "revised", { expected: "changes-requested" });
+    case "review.request": return plugin.reviewService.request(args.path);
     case "journal.receipts": try { await plugin.thaw({ hidden: true }); } catch {} return plugin.journal.receiptList();
     case "journal.restore": return plugin.restore(args.receipt);
     case "journal.capacity": return plugin.journal.capacity();
@@ -189,16 +164,17 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "document.create": await assertWriteAccess(plugin, "create", args.path, null); return ws.createDocument(args.path, args.content || "", { authorship: args.authorship ?? "agent" });
     case "document.author": return ext.setAuthor(args.path, args.member);
     case "document.owner": return ext.setOwner(args.path, args.to);
-    case "document.reviewers": return ext.setReviewers(args.path, args.set);
+    case "document.reviewers": return ext.setReviewers(args.path, { set: args.set ?? null });
     case "document.authors": return ext.setAuthors(args.path, { add: args.add, remove: args.remove, set: args.set });
     case "document.normalize": return ext.normalizeDocument(args.path, { final: args.final === true });
-    case "document.normalizeAll": return ext.normalizeAll({ dryRun: dry(), final: args.final === true, folder: args.folder ?? "", limit: args.limit });
+    case "document.normalizeAll": return ext.normalizeAll(args);
     case "document.update":
       if (typeof ws.updateDocument !== "function") throw refuse(t("Document updates are unavailable. Update the collaboration plugins together."), "PLUGIN_DISABLED");
       await assertWriteAccess(plugin, "edit", args.path, await docForPath(plugin.app, args.path));
+      if (args.policyRevision !== undefined) return ws.updateDocument(args.path, args.patch, args.expectedHash, { policyRevision: args.policyRevision });
       return ws.updateDocument(args.path, args.patch, args.expectedHash);
     case "maintenance.status": return require("./maintenance").status(plugin);
-    case "maintenance.clean": return require("./maintenance").clean(plugin, { dryRun: dry(), shared: args.shared ?? false });
+    case "maintenance.clean": return require("./maintenance").clean(plugin, args);
     case "access.get": case "access.check": case "access.set": case "access.remove": return plugin.access.request(operation, args);
     case "board.layout.get":
       if (typeof ws.boardLayout !== "function") throw coded(t("Update Orbit Identity to save the whiteboard layout."), "ORBIT_BOARD_LAYOUT_UNSUPPORTED");
@@ -211,10 +187,9 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
       if (typeof ws.compactHistory !== "function") throw refuse(t("History compaction is unavailable. Update the collaboration plugins together."), "PLUGIN_DISABLED");
       return ws.compactHistory({ dryRun: dry() });
     case "history.query": return ws.history(args.id, args.limit || 50);
-    case "task.create": await assertTaskCreateAccess(plugin, args.values); return ws.createTask(args.values);
+    case "task.create": return ws.createTask(args.values);
     case "task.update": {
       if (!plugin.api.get("task", args.id)) throw refuse(t("Task no longer exists; update cannot create it."), "NOT_FOUND");
-      await assertTaskWriteAccess(plugin, args.id);
       if (!Array.isArray(args.expectedHeads)) throw refuse(t("Query the task, then provide expectedHeads for a guarded update."), "INVALID_ARGUMENT");
       if (!sameHeads(plugin.api.get("task", args.id)?.heads, args.expectedHeads)) {
         throw refuse(t("The task changed since you read it. Query it again and decide on the new state."), "CONFLICT");
@@ -222,7 +197,6 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
       return plugin.api.mutate("task", args.id, args.patch, { expectedHeads: args.expectedHeads });
     }
     case "task.toggle": {
-      await assertTaskWriteAccess(plugin, args.id);
       if (args.done !== undefined) {
         if (typeof args.done !== "boolean") throw refuse(t("done is true or false: the state the task should have."), "INVALID_ARGUMENT");
         const task = plugin.api.get("task", args.id);
@@ -231,8 +205,8 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
       }
       return ws.toggleTask(args.id, args.expectedHeads);
     }
-    case "task.accept": await assertTaskWriteAccess(plugin, args.id); return ws.promote(args.id, args.values);
-    case "task.link": case "task.unlink": await assertTaskWriteAccess(plugin, args.id); return ws.linkMention(args.id, args.taskId, args.expectedHeads, operation === "task.link");
+    case "task.accept": return ws.promote(args.id, args.values);
+    case "task.link": case "task.unlink": return ws.linkMention(args.id, args.taskId, args.expectedHeads, operation === "task.link");
     case "lifecycle.impact": return (await ref()).impact({ action: args.action ?? "archive", paths: args.paths, choices: choices() });
     case "lifecycle.scan": return (await ref()).scan();
     case "lifecycle.collect": return (await ref()).collect({ dryRun: dry() });
@@ -242,9 +216,9 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "lifecycle.log": return (await lifecycleMonitor(plugin)).log({ since: args.since ?? "", limit: args.limit ?? 100, device: args.device ?? "" });
     case "document.archive": return (await ref()).apply({ action: "archive", paths: args.paths, choices: choices(), to: args.to ?? "", dryRun: dry(), agent: args.agent ?? null });
     case "document.delete": return (await ref()).apply({ action: "delete", paths: args.paths, choices: choices(), dryRun: dry(), agent: args.agent ?? null });
-    case "document.restore": return (await ref()).restore({ path: args.path ?? "", operation: args.operationId ?? "", dryRun: dry() });
+    case "document.restore": return (await ref()).restore({ path: args.path ?? "", operation: args.operationId ?? "", accept: args.accept ?? [], dryRun: dry() });
     default: throw coded(t("Unknown Identity request operation."), "ORBIT_REQUEST_UNKNOWN_OPERATION");
   }
 }
 
-module.exports = { dispatchRequest, assertTaskCreateAccess };
+module.exports = { dispatchRequest };

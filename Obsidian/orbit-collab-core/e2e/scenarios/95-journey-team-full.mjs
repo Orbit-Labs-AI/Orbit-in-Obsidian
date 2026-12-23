@@ -127,7 +127,7 @@ export default {
   fixture: 'teamhub',
   devices: ['maint', 'bob1', 'bob2'],
   timeout: 1200000,
-  title: 'Flagship 10-hop Team journey: note+7-props -> comment -> history follow -> notify jump -> Board task & 1:1 parity -> decision vote -> Projects bind/PR -> lifecycle archive/restore -> plugin reload -> concurrent merge',
+  title: 'Across 3 devices, comment, assign a task, vote, review a pull request, restore a page and merge edits after reload',
   async run(ctx) {
     const { maint, bob1, bob2 } = ctx.hosts;
     const allHosts = [maint, bob1, bob2];
@@ -367,7 +367,8 @@ export default {
 
       const approved = await bob1.eval(async () => {
         const plugin = window.app.plugins.plugins['orbit-projects'];
-        try { await plugin.postToGitHub(plugin.project('journey'), 3, { action: 'approve', body: '' }); return { ok: true }; }
+        const project = plugin.project('journey'), revision = plugin.data.item({ repo: project.repo, number: 3 });
+        try { await plugin.postToGitHub(project, 3, { action: 'approve', body: '', revision }); return { ok: true }; }
         catch (error) { return { ok: false, error: String(error?.message || error) }; }
       });
       ctx.check('bob1 approves PR #3 against mock GitHub', approved.ok === true, approved);

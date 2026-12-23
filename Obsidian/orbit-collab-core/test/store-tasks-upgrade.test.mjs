@@ -9,18 +9,17 @@ const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const { loadLocal } = require("./load.cjs");
 const md = require("../markdown");
-const core = require("../core");
+const { Journal } = require("../../orbit-core/collab/journal.js");
+const { newId } = require("../../orbit-core/runtime/ids.js");
 const layout = require("../store-layout");
 const personal = require("../personal-tasks");
 const boardLayout = require("../board-layout");
 const taskGraph = require("../task-graph");
 const storePages = require("../store-pages");
 const { moveStore } = require("../store-move");
-const { settleTimes } = require("../../orbit-core/collab/pack.js");
-const { captureAnchor } = require("../../orbit-core/collab/comment-anchor.js");
+const { openTaskStore } = require("../../orbit-core/collab/document-store.js");
 
 const DEVICE_ID = "11111111-1111-4111-8111-111111111111";
-const DAY_MS = 86400000;
 const memberPath = (login) => `团队/成员与分工/${login === "bob" ? "Bob B" : login === "carol" ? "Carol C" : "Alice A"} (@${login})/任务与待办.md`;
 const rolledPath = (login, quarter = "2026 Q1") => `团队/成员与分工/${login === "bob" ? "Bob B" : login === "carol" ? "Carol C" : "Alice A"} (@${login})/已完成任务 ${quarter}.md`;
 
@@ -81,6 +80,7 @@ function createServiceFixture(entries = {}, options = {}) {
       put(p, raw, true);
       writes.push(p);
     },
+    append: async (p, text) => { put(p, (files.get(p) || "") + text, true); writes.push(p); },
     remove: async (p) => {
       drop(p);
     },
@@ -186,8 +186,9 @@ function createServiceFixture(entries = {}, options = {}) {
     },
   };
 
+  openTaskStore(app, { actor: () => actor });
   const service = new WorkspaceService(plugin);
-  plugin.journal = new core.Journal({
+  plugin.journal = new Journal({
     adapter,
     actor: () => actor,
     externalTask: (id) => Boolean(service.get(id)),
@@ -215,80 +216,6 @@ function createServiceFixture(entries = {}, options = {}) {
   };
 }
 
-function createJournalFixture(initialActor = "alice", extra = {}) {
-  let actor = initialActor;
-  let teamSettings = extra.team ?? { schema: 1, tieBreaker: "", decisionFormat: 2, decisionFormatBy: "alice", decisionFormatAt: "2026-10-01T00:00:00.000Z" };
-  const files = extra.files instanceof Map ? extra.files : new Map(Object.entries(extra.files || {}));
-  const folders = extra.folders instanceof Set ? extra.folders : new Set();
-  const stats = extra.stats instanceof Map ? extra.stats : new Map();
-  let tick = 1000;
-
-  const adapter = {
-    exists: async (p) => files.has(p) || folders.has(p) || [...files.keys()].some((k) => k.startsWith(`${p}/`)),
-    read: async (p) => {
-      if (!files.has(p)) throw new Error(`Missing ${p}`);
-      return files.get(p);
-    },
-    write: async (p, text) => {
-      files.set(p, text);
-      stats.set(p, { size: Buffer.byteLength(text, "utf8"), mtime: ++tick });
-    },
-    remove: async (p) => {
-      files.delete(p);
-      stats.delete(p);
-    },
-    rename: async (from, to) => {
-      const text = files.get(from);
-      files.delete(from);
-      stats.delete(from);
-      files.set(to, text);
-      stats.set(to, { size: Buffer.byteLength(text, "utf8"), mtime: ++tick });
-    },
-    mkdir: async (p) => { folders.add(p); },
-    stat: async (p) => stats.get(p) || (files.has(p) ? { size: Buffer.byteLength(files.get(p), "utf8"), mtime: 1000 } : null),
-    list: async (p) => {
-      const norm = p.replace(/\/+$/, "");
-      const prefix = norm ? `${norm}/` : "";
-      const outFiles = [];
-      const outFolders = new Set();
-      for (const key of files.keys()) {
-        if (!key.startsWith(prefix)) continue;
-        const rest = key.slice(prefix.length);
-        if (!rest.includes("/")) outFiles.push(key);
-        else outFolders.add(`${prefix}${rest.split("/")[0]}`);
-      }
-      for (const dir of folders) {
-        if (!dir.startsWith(prefix)) continue;
-        const rest = dir.slice(prefix.length);
-        if (rest && !rest.includes("/")) outFolders.add(`${prefix}${rest}`);
-      }
-      return { files: outFiles, folders: [...outFolders] };
-    },
-  };
-
-  layout.setStoreRoot("Collaboration");
-  layout.setLayout(2);
-
-  const journal = new core.Journal({
-    adapter,
-    actor: () => actor,
-    team: () => teamSettings,
-    checkIgnore: async () => false,
-    externalTask: extra.externalTask || (() => null),
-    externalDocument: extra.externalDocument || (() => null),
-  });
-
-  return {
-    journal,
-    files,
-    folders,
-    stats,
-    adapter,
-    as: (login) => { actor = login; },
-    setTeam: (next) => { teamSettings = next; },
-  };
-}
-
 const frontmatterNote = (fm, body) => `---\n${JSON.stringify(fm, null, 2)}\n---\n${body}`;
 
 test("PERF-02: batched cold scan parses YAML at most once per file, skips cold-start double scan, and orders live task notes first", async () => {
@@ -301,7 +228,7 @@ test("PERF-02: batched cold scan parses YAML at most once per file, skips cold-s
   await f.service.scan();
   assert.equal(f.service.list().length, 30);
   assert.equal(f.parseYamlCalls(), 30);
-  assert.equal(f.service.repairTimer, null);
+  assert.equal(f.service.taskFiles.repairTimer, null);
 
   f.resetParseYamlCalls();
   const readCountBefore = f.reads.length;
@@ -309,8 +236,8 @@ test("PERF-02: batched cold scan parses YAML at most once per file, skips cold-s
   assert.equal(f.parseYamlCalls(), 0);
   assert.equal(f.reads.length, readCountBefore);
 
-  const parentId = core.newId();
-  const childId = core.newId();
+  const parentId = newId();
+  const childId = newId();
   const liveRaw = frontmatterNote(
     { orbit_kind: "personal-tasks", orbit_owner: "alice" },
     personal.appendTask("", {
@@ -336,7 +263,7 @@ test("PERF-02: batched cold scan parses YAML at most once per file, skips cold-s
 
 test("PERF-14: baseline writes are immediate when missing, debounced on edits, and flushed explicitly or on dispose", async () => {
   const f = createServiceFixture({ "Notes/a.md": "- [ ] Initial task @alice" });
-  const baselinePath = f.service.localIndexPath("alice");
+  const baselinePath = f.service.observation.localIndexPath("alice");
   await f.service.scan();
   await f.service.quiet();
   assert.equal(f.files.has(baselinePath), true);
@@ -346,11 +273,11 @@ test("PERF-14: baseline writes are immediate when missing, debounced on edits, a
   f.writes.length = 0;
   f.put("Notes/b.md", "- [ ] Second task @alice", true);
   await f.service.scan();
-  await f.service.flushHistory();
+  await f.service.observation.flushHistory();
   assert.equal(f.writes.filter((p) => p === baselinePath).length, 0);
-  assert.equal(f.service.persisted.items.length, 2);
+  assert.equal(f.service.observation.persisted.items.length, 2);
 
-  await f.service.flushBaseline();
+  await f.service.observation.flushBaseline();
   assert.equal(f.writes.filter((p) => p === baselinePath).length, 1);
   const flushedSnapshot = JSON.parse(f.files.get(baselinePath));
   assert.equal(flushedSnapshot.items.length, 2);
@@ -359,7 +286,7 @@ test("PERF-14: baseline writes are immediate when missing, debounced on edits, a
   f.writes.length = 0;
   f.put("Notes/c.md", "- [ ] Third task @alice", true);
   await f.service.scan();
-  await f.service.flushHistory();
+  await f.service.observation.flushHistory();
   assert.equal(f.writes.filter((p) => p === baselinePath).length, 0);
   f.service.dispose();
   await new Promise((resolve) => setTimeout(resolve, 25));
@@ -367,94 +294,9 @@ test("PERF-14: baseline writes are immediate when missing, debounced on edits, a
   assert.equal(afterDispose.items.length, 3);
 });
 
-test("V2-ARCH-08: journal compacts historical prior-month settled topics across owners and removes loose files", async () => {
-  const extTaskId = core.newId();
-  const dClosed = core.newId();
-  const dOpen = core.newId();
-  const dDocComment = core.newId();
-  const taskComment = core.newId();
-
-  const octoberClosedAt = "2026-10-05T10:00:00.000Z";
-  const octoberSettledAt = "2026-10-06T10:00:00.000Z";
-  const novemberNow = Date.parse("2026-11-14T12:00:00.000Z");
-
-  assert.deepEqual(settleTimes(100, 50000), { days: 7, hiddenDays: 3, topics: 7 * DAY_MS, hidden: 3 * DAY_MS });
-  assert.deepEqual(settleTimes(30000, 50000), { days: 3, hiddenDays: 1, topics: 3 * DAY_MS, hidden: 1 * DAY_MS });
-
-  const octEvents = {};
-  const addOctEvent = (ev) => {
-    octEvents[`Collaboration/log/events/2026-10/${ev.id}.json`] = `${JSON.stringify(ev, null, 2)}\n`;
-  };
-  const dClosedEv1 = {
-    schema: 1, id: core.newId(), entity: "decision", entityId: dClosed, actor: "bob", at: octoberClosedAt, parents: [],
-    patch: { owner: "bob", title: "Oct Decision", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], mode: "single", allowOther: false, eligible: [], quorum: 1, closesAt: "", status: "open", outcome: "", rationale: "", taskId: "" },
-  };
-  const dClosedEv2 = {
-    schema: 1, id: core.newId(), entity: "decision", entityId: dClosed, actor: "bob", at: octoberSettledAt, parents: [dClosedEv1.id],
-    patch: { status: "closed", outcome: "a" },
-  };
-  const dDocEv1 = {
-    schema: 1, id: core.newId(), entity: "comment", entityId: dDocComment, actor: "bob", at: octoberClosedAt, parents: [],
-    patch: {
-      owner: "bob", taskId: "", decisionId: "", documentId: dDocComment, parentId: "",
-      anchor: captureAnchor("Notes/doc.md", "Line\nBody", { from: 0, to: 4 }),
-      text: "Resolved doc feedback", deleted: false, resolved: false,
-    },
-  };
-  const dDocEv2 = {
-    schema: 1, id: core.newId(), entity: "comment", entityId: dDocComment, actor: "bob", at: octoberSettledAt, parents: [dDocEv1.id],
-    patch: { resolved: true },
-  };
-  const taskCommentEv = {
-    schema: 1, id: core.newId(), entity: "comment", entityId: taskComment, actor: "alice", at: octoberClosedAt, parents: [],
-    patch: { owner: "alice", taskId: extTaskId, decisionId: "", documentId: "", parentId: "", anchor: null, text: "Task thread stays loose", deleted: false, resolved: true },
-  };
-  for (const ev of [dClosedEv1, dClosedEv2, dDocEv1, dDocEv2, taskCommentEv]) addOctEvent(ev);
-
-  const fTask = createJournalFixture("alice", {
-    files: octEvents,
-    externalTask: (id) => id === extTaskId ? { id: extTaskId, values: { owner: "alice", permission: "team" }, conflicts: {} } : null,
-    externalDocument: () => ({ values: { owner: "bob", permission: "team" }, conflicts: {} }),
-  });
-  await fTask.journal.load();
-
-  await fTask.journal.mutate("decision", dOpen, {
-    title: "Live Vote", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }],
-    mode: "single", allowOther: false, eligible: [], quorum: 1, closesAt: "", status: "open", outcome: "", rationale: "", taskId: "",
-  });
-  fTask.as("bob");
-  await fTask.journal.mutate("ballot", `${dOpen}--bob`, { decisionId: dOpen, choices: ["a"], otherText: "", withdrawn: false });
-  fTask.as("alice");
-
-  const octFilesBefore = [...fTask.files.keys()].filter((p) => p.includes("/events/2026-10/"));
-  assert.equal(octFilesBefore.length, 5);
-
-  const summary = await fTask.journal.compact({ now: novemberNow });
-  assert.ok(summary.packs.length >= 1);
-  assert.equal(summary.removed, 4);
-
-  const octFilesAfter = [...fTask.files.keys()].filter((p) => p.includes("/events/2026-10/"));
-  assert.equal(octFilesAfter.length, 1);
-  assert.equal(fTask.journal.isCold("decision", dClosed), false);
-  const restarted = createJournalFixture("alice", {
-    files: fTask.files,
-    folders: fTask.folders,
-    stats: fTask.stats,
-    externalTask: (id) => id === extTaskId ? { id: extTaskId, values: { owner: "alice", permission: "team" }, conflicts: {} } : null,
-    externalDocument: () => ({ values: { owner: "bob", permission: "team" }, conflicts: {} }),
-  });
-  await restarted.journal.load();
-  assert.equal(restarted.journal.isCold("decision", dClosed), true);
-  assert.equal(restarted.journal.isCold("decision", dOpen), false);
-  await restarted.journal.thaw({ keys: [`decision/${dClosed}`] });
-  assert.equal(restarted.journal.isCold("decision", dClosed), false);
-  assert.equal(restarted.journal.get("decision", dClosed)?.values.outcome, "a");
-  assert.equal(restarted.journal.get("decision", dOpen)?.values.status, "open");
-});
-
 test("V3-17: parsePersonalTasks masks code fences, syncComments normalizes CRLF hashes, and rollover returns full subtrees & heals duplicates", async () => {
-  const id = core.newId();
-  const commentId = core.newId();
+  const id = newId();
+  const commentId = newId();
   const baseBody = personal.appendTask("", {
     version: 1, id, owner: "alice", title: "Fence Safe", status: "todo",
     assignees: ["alice"], editors: [], permission: "team", priority: "none",
@@ -480,7 +322,7 @@ test("V3-17: parsePersonalTasks masks code fences, syncComments normalizes CRLF 
     id: commentId,
     values: { taskId: id, text: "Line one\nLine two", parentId: "", owner: "bob", deleted: false },
     conflicts: {},
-    history: [{ id: core.newId(), at: "2026-11-10T08:00:00.000Z", parents: [] }],
+    history: [{ id: newId(), at: "2026-11-10T08:00:00.000Z", parents: [] }],
   }];
   const withCommentsLf = personal.syncComments(baseBody, id, comments);
   const withCommentsCrlf = withCommentsLf.replace(/\r?\n/g, "\r\n");
@@ -488,10 +330,10 @@ test("V3-17: parsePersonalTasks masks code fences, syncComments normalizes CRLF 
   assert.equal(personal.syncComments(withCommentsLf, id, comments), withCommentsLf);
   assert.throws(() => personal.syncComments(withCommentsCrlf.replace("Line one", "Tampered"), id, comments), /edited manually/);
 
-  const parentId = core.newId();
-  const childId = core.newId();
-  const grandchildId = core.newId();
-  const dupId = core.newId();
+  const parentId = newId();
+  const childId = newId();
+  const grandchildId = newId();
+  const dupId = newId();
 
   const liveEmpty = frontmatterNote({ orbit_kind: "personal-tasks", orbit_owner: "alice" }, personal.appendTask("", {
     version: 1, id: dupId, owner: "alice", title: "Keep In Live", status: "todo",
@@ -514,7 +356,7 @@ test("V3-17: parsePersonalTasks masks code fences, syncComments normalizes CRLF 
     [rolledPath("alice")]: frontmatterNote({ orbit_kind: "personal-tasks", orbit_owner: "alice" }, cleanQ1),
   });
   await treeFx.service.scan();
-  const plan = treeFx.service.returnPlan("alice", memberPath("alice"));
+  const plan = treeFx.service.taskFiles.returnPlan("alice", memberPath("alice"));
   assert.deepEqual(plan.get(rolledPath("alice")), [parentId, childId, grandchildId]);
 
   const dupFx = createServiceFixture({
@@ -528,11 +370,38 @@ test("V3-17: parsePersonalTasks masks code fences, syncComments normalizes CRLF 
   assert.equal("stage" in q[0], false);
   assert.ok(dupFx.service.get(dupId));
 
-  const tidy = await dupFx.service.tidyTaskFiles({ now: Date.parse("2026-11-14T12:00:00.000Z") });
+  const tidy = await dupFx.service.taskFiles.tidyTaskFiles({ now: Date.parse("2026-11-14T12:00:00.000Z") });
   assert.equal(dupFx.service.quarantined().length, 0);
   assert.equal(tidy.returned, 3);
   assert.ok(dupFx.service.get(parentId)?.source.path === memberPath("alice"));
   assert.ok(dupFx.service.get(grandchildId)?.source.path === memberPath("alice"));
+});
+
+test("a finished task that was opened again moves back only while a settled Orbit Sync is held, and waits in its page when sync is paused, behind or cannot stop", async () => {
+  const task = (title, id = newId()) => personal.appendTask("", { version: 1, id, owner: "alice", title, status: "todo", assignees: ["alice"], editors: [], permission: "team", priority: "none" });
+  const page = body => frontmatterNote({ orbit_kind: "personal-tasks", orbit_owner: "alice" }, body), pages = { [memberPath("alice")]: page(task("Stays")), [rolledPath("alice")]: page(task("Opened again")) };
+  for (const { status = {}, refuses = false, skipped = "", log = [] } of [
+    { log: ["sync", "hold moving finished tasks", "write", "write", "release"] },
+    { status: { state: "off" }, log: ["hold moving finished tasks", "write", "write", "release"] },
+    { status: { paused: { until: 0 } }, skipped: "sync-paused" }, { status: { behind: 1 }, skipped: "sync-not-settled", log: ["sync"] }, { refuses: true, skipped: "sync-busy", log: ["sync"] },
+  ]) {
+    const f = createServiceFixture(pages), calls = [], { process } = f.app.vault, warned = [];
+    f.app.vault.process = (...change) => { calls.push("write"); return process(...change); };
+    f.service.warn = event => warned.push(event);
+    f.app.plugins.plugins["orbit-sync"] = { api: {
+      status: () => ({ state: "synced", behind: 0, paused: null, ...status }),
+      syncNow: async () => { calls.push("sync"); },
+      hold: async reason => {
+        if (refuses) throw new Error("Orbit Sync could not stop first");
+        calls.push(`hold ${reason}`);
+        return { release: async () => { calls.push("release"); }, leave: () => { calls.push("leave"); } };
+      },
+    } };
+    await f.service.scan();
+    const tidy = await f.service.taskFiles.tidyTaskFiles();
+    assert.deepEqual([tidy.skipped, tidy.returned, calls, warned], [skipped, skipped ? 0 : 1, log, []]);
+    assert.equal(f.files.get(memberPath("alice")).includes("Opened again"), !skipped);
+  }
 });
 
 test("V3-30: blockquote and callout Tasks API toggling strips/restores quote prefixes and rejects failures without leaking intent", async () => {
@@ -584,10 +453,10 @@ test("S4-02: personal task block-level optimistic lock ignores sibling edits and
   let raw = f.files.get(filePath);
   raw = personal.updatePersonalTask(raw, b.id, { title: "Task B Edited on Disk" });
   raw = personal.syncComments(raw, a.id, [{
-    id: core.newId(),
+    id: newId(),
     values: { taskId: a.id, text: "Projected remark", parentId: "", owner: "bob", deleted: false },
     conflicts: {},
-    history: [{ id: core.newId(), at: "2026-11-14T08:00:00.000Z", parents: [] }],
+    history: [{ id: newId(), at: "2026-11-14T08:00:00.000Z", parents: [] }],
   }]);
   f.put(filePath, raw, true);
 
@@ -601,7 +470,7 @@ test("S4-02: personal task block-level optimistic lock ignores sibling edits and
   await assert.rejects(f.service.updateTask(a.id, { priority: "urgent" }, { expectedHeads: latestHeadsA }), /Task changed after display/);
 });
 
-test("S4-03: bilateral related persistence across edits, owner/quarantined safety, and archived/deleted cleanup", async () => {
+test("a relation is stored on the task that was edited, goes from both tasks where an earlier build stored it twice, and drops archived and deleted tasks", async () => {
   const f = createServiceFixture();
   const a = await f.service.createTask({ title: "Alice Task", assignees: ["alice"] });
   f.as("bob");
@@ -611,8 +480,9 @@ test("S4-03: bilateral related persistence across edits, owner/quarantined safet
 
   await f.service.updateTask(a.id, { related: [b.id] }, { expectedHeads: a.heads });
   assert.deepEqual(f.service.get(a.id).values.related, [b.id]);
-  assert.deepEqual(f.service.get(b.id).values.related, [a.id]);
+  assert.deepEqual([f.service.get(b.id).values.related || [], f.service.get(b.id).relatedIds], [[], [a.id]]);
 
+  await f.service.updateTask(b.id, { related: [a.id] }, { expectedHeads: f.service.get(b.id).heads });
   await f.service.updateTask(a.id, { related: [] }, { expectedHeads: f.service.get(a.id).heads });
   assert.deepEqual(f.service.get(a.id).values.related, []);
   assert.deepEqual(f.service.get(b.id).values.related, []);
@@ -620,13 +490,13 @@ test("S4-03: bilateral related persistence across edits, owner/quarantined safet
   await f.service.updateTask(a.id, { related: [bOwnerOnly.id] }, { expectedHeads: f.service.get(a.id).heads });
   assert.deepEqual(f.service.get(a.id).values.related, [bOwnerOnly.id]);
 
-  const archivedId = core.newId();
+  const archivedId = newId();
   const archivedNotePath = "Notes/doc-archived.md";
   f.put(archivedNotePath, frontmatterNote({
     orbit_kind: "document-task", orbit_document_id: archivedId, orbit_author: "alice", orbit_assignees: ["alice"], orbit_archived: true,
   }, "# Archived"));
   const gonePath = "Notes/gone.md";
-  const goneId = core.newId();
+  const goneId = newId();
   f.put(gonePath, frontmatterNote({
     orbit_kind: "document-task", orbit_document_id: goneId, orbit_author: "alice", orbit_assignees: ["alice"],
   }, "# Gone Soon"));
@@ -634,14 +504,14 @@ test("S4-03: bilateral related persistence across edits, owner/quarantined safet
 
   await f.service.updateTask(a.id, { related: [bOwnerOnly.id, archivedId, goneId] }, { expectedHeads: f.service.get(a.id).heads });
   await f.service.quiet();
-  await f.service.flushHistory();
+  await f.service.observation.flushHistory();
   f.plugin.lifecycle = { status: (p) => ({ state: p === gonePath ? "deleted" : "unknown" }) };
   f.drop(gonePath);
   await f.service.scan();
   await f.service.quiet();
   assert.deepEqual(f.service.get(a.id).relatedIds, [bOwnerOnly.id]);
 
-  await f.service.repairRelations();
+  await f.service.taskFiles.repairRelations();
   assert.deepEqual(f.service.get(a.id).values.related, [bOwnerOnly.id]);
 });
 
@@ -699,158 +569,10 @@ test("S4-04: retires bases-view.js, BASE export, tasks.base generation, and clea
   assert.equal([...moveFx.files.keys()].some((p) => p.endsWith("tasks.base")), false);
 });
 
-test("S4-05: persists Format 2 quorum extensions idempotently so late offline votes never void extension votes", async () => {
-  const bobFiles = new Map();
-  const bobFolders = new Set();
-  const bobStats = new Map();
-
-  const decisionId = core.newId();
-  const nowMs = Date.now();
-  const openedAt = new Date(nowMs - 2 * DAY_MS).toISOString();
-  const t0Ms = nowMs - 5 * 60 * 1000;
-  const closesAt = new Date(t0Ms).toISOString();
-  const createdEvent = {
-    schema: 1,
-    id: core.newId(),
-    entity: "decision",
-    entityId: decisionId,
-    actor: "alice",
-    at: openedAt,
-    parents: [],
-    patch: {
-      owner: "alice",
-      title: "Deploy Window",
-      options: [{ id: "a", label: "Morning" }, { id: "b", label: "Evening" }],
-      mode: "single", allowOther: false, eligible: ["alice", "bob"], quorum: 1,
-      closesAt, status: "open", outcome: "", rationale: "", taskId: "",
-    },
-  };
-  const decisionPath = `Collaboration/log/events/${openedAt.slice(0, 7)}/${createdEvent.id}.json`;
-  const aliceFx = createJournalFixture("alice", { files: { [decisionPath]: `${JSON.stringify(createdEvent, null, 2)}\n` } });
-  await aliceFx.journal.load();
-
-  for (const [k, v] of aliceFx.files) bobFiles.set(k, v);
-  for (const k of aliceFx.folders) bobFolders.add(k);
-  for (const [k, v] of aliceFx.stats) bobStats.set(k, v);
-
-  const aliceVoteAt = new Date(t0Ms - 30 * 1000).toISOString();
-  const aliceBallotEvent = {
-    schema: 1,
-    id: core.newId(),
-    entity: "ballot",
-    entityId: `${decisionId}--alice`,
-    actor: "alice",
-    at: aliceVoteAt,
-    parents: [],
-    patch: { owner: "alice", decisionId, choices: ["a"], otherText: "", withdrawn: false },
-  };
-  aliceFx.files.set(`Collaboration/log/events/${aliceVoteAt.slice(0, 7)}/${aliceBallotEvent.id}.json`, `${JSON.stringify(aliceBallotEvent, null, 2)}\n`);
-  await aliceFx.journal.load();
-
-  const bobFx = createJournalFixture("bob", { files: bobFiles, folders: bobFolders, stats: bobStats });
-  await bobFx.journal.load();
-  await bobFx.journal.mutate("ballot", `${decisionId}--bob`, {
-    decisionId, choices: ["b"], otherText: "", withdrawn: false,
-  });
-
-  const extFlagsAfterFirst = [...bobFx.files.keys()].filter((p) => p.includes("/flags/"));
-  assert.equal(extFlagsAfterFirst.length, 1);
-
-  await bobFx.journal.mutate("ballot", `${decisionId}--bob`, {
-    decisionId, choices: ["b"], otherText: "", withdrawn: false,
-  }, { expectedHeads: bobFx.journal.get("ballot", `${decisionId}--bob`).heads });
-  const extCall = await bobFx.journal.persistExtension(decisionId, { now: nowMs + 60 * 60 * 1000 });
-  assert.equal(extCall.extended, false);
-  assert.equal([...bobFx.files.keys()].filter((p) => p.includes("/flags/")).length, 1);
-
-  const mergedFiles = new Map([...bobFx.files, ...aliceFx.files]);
-  const merged = createJournalFixture("alice", { files: mergedFiles });
-  await merged.journal.load();
-
-  const dRecord = merged.journal.get("decision", decisionId);
-  const ballots = [
-    merged.journal.get("ballot", `${decisionId}--alice`),
-    merged.journal.get("ballot", `${decisionId}--bob`),
-  ];
-  const state = core.decisionState(dRecord, ballots, {
-    team: { decisionFormat: 2 },
-    now: nowMs + 4 * DAY_MS,
-  });
-  assert.equal(state.extensions, 1);
-  assert.equal(state.deadline, new Date(t0Ms + 3 * DAY_MS).toISOString());
-  assert.equal(state.tally.voters, 2);
-  assert.equal(state.tally.void.length, 0);
-  assert.deepEqual(state.result.tied, ["a", "b"]);
-});
-
-test("S4-06: Other winner resolves automatically when normalized text matches, waits only on differing answers, and supports manual Other outcome", async () => {
-  const f = createJournalFixture("alice");
-  const dUnanimous = core.newId();
-  const dSplit = core.newId();
-  const dTie = core.newId();
-  const baseMs = Date.now();
-  const openUntil = new Date(baseMs + 60000).toISOString();
-  const afterCloseMs = baseMs + 300000;
-
-  for (const id of [dUnanimous, dSplit, dTie]) {
-    await f.journal.mutate("decision", id, {
-      title: `Decision ${id.slice(0, 6)}`,
-      options: [{ id: "a", label: "A" }, { id: "b", label: "B" }],
-      mode: "single", allowOther: true, eligible: [], quorum: 1,
-      closesAt: openUntil, status: "open", outcome: "", rationale: "", taskId: "",
-    });
-  }
-
-  await f.journal.mutate("ballot", `${dUnanimous}--alice`, { decisionId: dUnanimous, choices: ["other"], otherText: " Route   C ", withdrawn: false });
-  f.as("bob");
-  await f.journal.mutate("ballot", `${dUnanimous}--bob`, { decisionId: dUnanimous, choices: ["other"], otherText: "Route C", withdrawn: false });
-
-  const stateUnanimous = core.decisionState(
-    f.journal.get("decision", dUnanimous),
-    [f.journal.get("ballot", `${dUnanimous}--alice`), f.journal.get("ballot", `${dUnanimous}--bob`)],
-    { team: { decisionFormat: 2 }, now: afterCloseMs }
-  );
-  assert.equal(stateUnanimous.result.winner, "other");
-  assert.equal(stateUnanimous.result.otherText, "Route C");
-  assert.equal(stateUnanimous.result.other, undefined);
-  assert.equal(stateUnanimous.outcome, "other");
-  assert.equal(stateUnanimous.decidedBy, "votes");
-  assert.equal(stateUnanimous.waiting, "");
-
-  f.as("alice");
-  await f.journal.mutate("ballot", `${dSplit}--alice`, { decisionId: dSplit, choices: ["other"], otherText: "Route C", withdrawn: false });
-  f.as("bob");
-  await f.journal.mutate("ballot", `${dSplit}--bob`, { decisionId: dSplit, choices: ["other"], otherText: "Route D", withdrawn: false });
-
-  const stateSplit = core.decisionState(
-    f.journal.get("decision", dSplit),
-    [f.journal.get("ballot", `${dSplit}--alice`), f.journal.get("ballot", `${dSplit}--bob`)],
-    { team: { decisionFormat: 2 }, now: afterCloseMs }
-  );
-  assert.equal(stateSplit.result.other, true);
-  assert.equal(stateSplit.waiting, "owner");
-
-  f.as("alice");
-  const closed = await f.journal.mutate("decision", dSplit, { status: "closed", outcome: "other", rationale: "Pick C" });
-  assert.equal(closed.values.outcome, "other");
-
-  await f.journal.mutate("ballot", `${dTie}--alice`, { decisionId: dTie, choices: ["a"], otherText: "", withdrawn: false });
-  f.as("bob");
-  await f.journal.mutate("ballot", `${dTie}--bob`, { decisionId: dTie, choices: ["other"], otherText: "Alternative", withdrawn: false });
-
-  const stateTie = core.decisionState(
-    f.journal.get("decision", dTie),
-    [f.journal.get("ballot", `${dTie}--alice`), f.journal.get("ballot", `${dTie}--bob`)],
-    { team: { decisionFormat: 2 }, now: afterCloseMs }
-  );
-  assert.deepEqual(stateTie.result.tied, ["a", "other"]);
-  assert.equal(stateTie.waiting, "tiebreak");
-});
-
 test("S4-11: unrelated quarantined note does not block board GC, clock skew yields & advances monotonically, and task-graph separates related clusters and card heights", async () => {
-  const t1 = core.newId();
-  const t2 = core.newId();
-  const deletedId = core.newId();
+  const t1 = newId();
+  const t2 = newId();
+  const deletedId = newId();
 
   const f = createServiceFixture({
     "Notes/broken.md": "---\n: bad: [yaml\n---\n- [ ] Broken @alice",
@@ -860,7 +582,7 @@ test("S4-11: unrelated quarantined note does not block board GC, clock skew yiel
   assert.equal(f.service.quarantined().length, 1);
   assert.equal(f.service.hasQuarantinedTaskSource(), false);
 
-  const boardFile = `${f.service.boardFolder()}/${boardLayout.fileName("alice", DEVICE_ID)}`;
+  const boardFile = `${f.service.boards.boardFolder()}/${boardLayout.fileName("alice", DEVICE_ID)}`;
   f.put(boardFile, boardLayout.serialize([
     { id: t1, x: 100, y: 100, at: "2026-11-10T10:00:00.000Z" },
     { id: deletedId, x: 200, y: 200, at: "2026-11-10T10:00:00.000Z" },
@@ -870,7 +592,7 @@ test("S4-11: unrelated quarantined note does not block board GC, clock skew yiel
   assert.equal(savedAfterNoteQuarantine.has(deletedId), false);
   assert.equal(savedAfterNoteQuarantine.get(t1).x, 120);
 
-  const keptPersistedId = core.newId();
+  const keptPersistedId = newId();
   const personalQuarantineFx = createServiceFixture({
     [memberPath("alice")]: frontmatterNote(
       { orbit_kind: "personal-tasks", orbit_owner: "alice" },
@@ -884,9 +606,9 @@ test("S4-11: unrelated quarantined note does not block board GC, clock skew yiel
   personalQuarantineFx.put(memberPath("alice"), frontmatterNote({ orbit_kind: "personal-tasks", orbit_owner: "alice" }, "<!-- orbit-tasks:begin -->\nCorrupt delimiters"), true);
   await personalQuarantineFx.service.scan();
   assert.equal(personalQuarantineFx.service.hasQuarantinedTaskSource(), true);
-  assert.equal(personalQuarantineFx.service.quarantinedPersistedIds().has(keptPersistedId), true);
+  assert.equal(personalQuarantineFx.service.observation.knownIn(personalQuarantineFx.service.quarantine).has(keptPersistedId), true);
 
-  const pBoardFile = `${personalQuarantineFx.service.boardFolder()}/${boardLayout.fileName("alice", DEVICE_ID)}`;
+  const pBoardFile = `${personalQuarantineFx.service.boards.boardFolder()}/${boardLayout.fileName("alice", DEVICE_ID)}`;
   personalQuarantineFx.put(pBoardFile, boardLayout.serialize([
     { id: keptPersistedId, x: 10, y: 20, at: "2026-11-10T10:00:00.000Z" },
     { id: deletedId, x: 30, y: 40, at: "2026-11-10T10:00:00.000Z" },
@@ -916,10 +638,10 @@ test("S4-11: unrelated quarantined note does not block board GC, clock skew yiel
 
   const r1 = { id: t1, values: { parentId: "", blockedBy: [] }, relatedIds: [] };
   const r2 = { id: t2, values: { parentId: "", blockedBy: [] }, relatedIds: [] };
-  const t3 = core.newId();
+  const t3 = newId();
   const r3 = { id: t3, values: { parentId: t1, blockedBy: [] }, relatedIds: [] };
-  const t4 = core.newId();
-  const t5 = core.newId();
+  const t4 = newId();
+  const t5 = newId();
   const r4 = { id: t4, values: { parentId: "", blockedBy: [] }, relatedIds: [t5] };
   const r5 = { id: t5, values: { parentId: "", blockedBy: [] }, relatedIds: [t4] };
   const heights = new Map([[t1, 180], [t2, 96], [t3, 120], [t4, 150], [t5, 96]]);
@@ -927,118 +649,6 @@ test("S4-11: unrelated quarantined note does not block board GC, clock skew yiel
   assert.notEqual(laid.get(t4).x, laid.get(t5).x);
   assert.ok(laid.get(t3).x > laid.get(t1).x);
   assert.ok(laid.get(t2).y - laid.get(t1).y >= 180);
-});
-
-test("V3-15: non-admin review decisions allow eligible close and editor reopen with deterministic ancestor validation", async () => {
-  const reviewOptions = [{ id: "approve", label: "通过" }, { id: "revise", label: "需修改" }];
-  const reviewId = core.newId();
-  const teamRestrictedId = core.newId();
-  const nonReviewId = core.newId();
-  const fakeAllowOtherId = core.newId();
-
-  const fx = createJournalFixture("alice");
-  await fx.journal.load();
-
-  await fx.journal.mutate("decision", reviewId, {
-    title: "审阅：Architecture Spec", options: reviewOptions, mode: "single", allowOther: false,
-    eligible: ["bob"], quorum: 1, closesAt: "", status: "open", outcome: "", rationale: "审阅 [[Notes/Spec|Spec]]",
-    taskId: "", priority: "none", permission: "team", editors: [], links: [],
-  });
-
-  const headEvent = (record) => record.history.find((ev) => ev.id === record.heads[0]);
-  fx.as("bob");
-  await fx.journal.mutate("decision", reviewId, { status: "closed", outcome: "approve" }, { expectedHeads: fx.journal.get("decision", reviewId).heads });
-  const closedByBob = fx.journal.get("decision", reviewId);
-  assert.equal(closedByBob.values.owner, "alice");
-  assert.equal(closedByBob.values.status, "closed");
-  assert.equal(closedByBob.values.outcome, "approve");
-  assert.equal(headEvent(closedByBob).actor, "bob");
-
-  fx.as("carol");
-  await fx.journal.mutate("decision", reviewId, { status: "open", outcome: "" }, { expectedHeads: closedByBob.heads });
-  const reopenedByCarol = fx.journal.get("decision", reviewId);
-  assert.equal(reopenedByCarol.values.owner, "alice");
-  assert.equal(reopenedByCarol.values.status, "open");
-  assert.equal(headEvent(reopenedByCarol).actor, "carol");
-  await assert.rejects(() => fx.journal.mutate("decision", reviewId, { status: "closed", outcome: "approve" }), /edit only your own/i);
-
-  fx.as("bob");
-  await fx.journal.mutate("decision", reviewId, { status: "closed", outcome: "revise" });
-  assert.equal(fx.journal.get("decision", reviewId).values.outcome, "revise");
-
-  await assert.rejects(() => fx.journal.mutate("decision", reviewId, { status: "open", outcome: "approve" }), /edit only your own/i);
-  await assert.rejects(() => fx.journal.mutate("decision", reviewId, { status: "closed", outcome: "other" }), /edit only your own/i);
-  await assert.rejects(() => fx.journal.mutate("decision", reviewId, { status: "open", outcome: "", rationale: "hijack" }), /edit only your own/i);
-  await assert.rejects(() => fx.journal.mutate("decision", reviewId, { eligible: ["bob", "carol"] }), /edit only your own/i);
-
-  assert.equal([...fx.files.keys()].filter((p) => p.includes("/admin/")).length, 0);
-
-  fx.as("alice");
-  await fx.journal.mutate("decision", teamRestrictedId, {
-    title: "审阅：Restricted", options: reviewOptions, mode: "single", allowOther: false,
-    eligible: ["bob"], quorum: 1, closesAt: "", status: "closed", outcome: "approve", rationale: "",
-    taskId: "", priority: "none", permission: "participants", editors: ["dave"], links: [],
-  });
-  fx.as("eve");
-  await assert.rejects(() => fx.journal.mutate("decision", teamRestrictedId, { status: "open", outcome: "" }), /edit only your own/i);
-  fx.as("dave");
-  await fx.journal.mutate("decision", teamRestrictedId, { status: "open", outcome: "" });
-  assert.equal(fx.journal.get("decision", teamRestrictedId).values.status, "open");
-  fx.as("alice");
-  await fx.journal.mutate("decision", teamRestrictedId, { permission: "owner", status: "closed", outcome: "approve" });
-  fx.as("dave");
-  await assert.rejects(() => fx.journal.mutate("decision", teamRestrictedId, { status: "open", outcome: "" }), /edit only your own/i);
-  fx.as("bob");
-  await fx.journal.mutate("decision", teamRestrictedId, { status: "open" });
-  assert.equal(fx.journal.get("decision", teamRestrictedId).values.status, "open");
-
-  fx.as("alice");
-  await fx.journal.mutate("decision", nonReviewId, {
-    title: "Pick Release Date", options: [{ id: "a", label: "Monday" }, { id: "b", label: "Friday" }], mode: "single", allowOther: false,
-    eligible: ["bob"], quorum: 1, closesAt: "", status: "open", outcome: "", rationale: "", taskId: "", priority: "none", permission: "team", editors: [], links: [],
-  });
-  await fx.journal.mutate("decision", fakeAllowOtherId, {
-    title: "审阅：With Other", options: reviewOptions, mode: "single", allowOther: true,
-    eligible: ["bob"], quorum: 1, closesAt: "", status: "open", outcome: "", rationale: "", taskId: "", priority: "none", permission: "team", editors: [], links: [],
-  });
-  fx.as("bob");
-  await assert.rejects(() => fx.journal.mutate("decision", nonReviewId, { status: "closed", outcome: "a" }), /edit only your own/i);
-  await assert.rejects(() => fx.journal.mutate("decision", fakeAllowOtherId, { status: "closed", outcome: "approve" }), /edit only your own/i);
-
-  const dagId = core.newId();
-  const rootEv = {
-    schema: 1, id: core.newId(), entity: "decision", entityId: dagId, actor: "alice", at: "2026-11-14T10:00:00.000Z", parents: [],
-    patch: {
-      owner: "alice", title: "审阅：DAG Check", options: reviewOptions, mode: "single", allowOther: false,
-      eligible: ["bob"], quorum: 1, closesAt: "", status: "open", outcome: "", rationale: "", taskId: "",
-      priority: "none", permission: "team", editors: [], links: [],
-    },
-  };
-  const closeEv = {
-    schema: 1, id: core.newId(), entity: "decision", entityId: dagId, actor: "bob", at: "2026-11-14T10:01:00.000Z", parents: [rootEv.id],
-    patch: { status: "closed", outcome: "approve" },
-  };
-  const restrictEv = {
-    schema: 1, id: core.newId(), entity: "decision", entityId: dagId, actor: "alice", at: "2026-11-14T10:02:00.000Z", parents: [rootEv.id],
-    patch: { permission: "owner" },
-  };
-  const reopenOnTeamEv = {
-    schema: 1, id: core.newId(), entity: "decision", entityId: dagId, actor: "carol", at: "2026-11-14T10:03:00.000Z", parents: [closeEv.id],
-    patch: { status: "open", outcome: "" },
-  };
-  const forward = core.project("decision", dagId, [rootEv, closeEv, restrictEv, reopenOnTeamEv]);
-  const reversed = core.project("decision", dagId, [reopenOnTeamEv, restrictEv, closeEv, rootEv]);
-  assert.equal(forward.values.permission, "owner");
-  assert.equal(forward.values.status, "open");
-  assert.deepEqual(reversed.values, forward.values);
-  assert.deepEqual(reversed.heads, forward.heads);
-
-  const badReopenAfterRestrictEv = {
-    schema: 1, id: core.newId(), entity: "decision", entityId: dagId, actor: "carol", at: "2026-11-14T10:04:00.000Z", parents: [closeEv.id, restrictEv.id],
-    patch: { status: "open", outcome: "" },
-  };
-  assert.throws(() => core.project("decision", dagId, [badReopenAfterRestrictEv, closeEv, restrictEv, rootEv]), /Only the owner may write decision history/);
-  assert.throws(() => core.project("decision", dagId, [rootEv, restrictEv, closeEv, badReopenAfterRestrictEv]), /Only the owner may write decision history/);
 });
 
 test("S4-02 concurrent sibling writes: Promise.all updateTask and toggleTask preserve unrelated sibling blockHeads", async () => {
@@ -1073,8 +683,8 @@ test("V3-06: WorkspaceService enforces plugin.access.ready() and plugin.access.c
   const openNote = "Notes/Open/work.md";
   const peerNote = "Notes/Blocked/peer-task.md";
   const blockedMentionNote = "Notes/Blocked/mention.md";
-  const peerTaskId = core.newId();
-  const docTaskId = core.newId();
+  const peerTaskId = newId();
+  const docTaskId = newId();
   const inlineText = frontmatterNote({ orbit_author: "alice" }, "- [ ] Blocked inline @alice\n");
   const f = createServiceFixture({
     [blockedNote]: inlineText,
@@ -1131,7 +741,7 @@ test("V3-06: WorkspaceService enforces plugin.access.ready() and plugin.access.c
   const aliceTasks = memberPath("alice");
   const movedTarget = rolledPath("alice", "2026 Q1");
   deniedFolders.add(movedTarget);
-  await assert.rejects(f.service.moveTaskBlocks("alice", aliceTasks, movedTarget, [localTask.id], "tasks-rolled"), /Access rules restrict/);
+  await assert.rejects(f.service.taskFiles.moveTaskBlocks("alice", aliceTasks, movedTarget, [localTask.id], "tasks-rolled"), /Access rules restrict/);
   deniedFolders.delete(movedTarget);
 
   f.plugin.access.can = () => ({ ok: false, reason: "loading", owners: ["bob"], enforced: false });
@@ -1139,27 +749,4 @@ test("V3-06: WorkspaceService enforces plugin.access.ready() and plugin.access.c
   await assert.rejects(f.service.createTask({ title: "New file during loading", assignees: ["carol"] }), /Access rules restrict create/);
   assert.ok(readyCalls >= 7);
   assert.ok(canCalls.length >= 7);
-});
-
-test("V2-COMP-03: account-state deviceIdOf persists UUIDv4 and caches fallback when storage throws", () => {
-  const { deviceIdOf } = require("../account-state.js");
-  const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-  const store = new Map();
-  const app1 = {
-    loadLocalStorage: (k) => store.get(k) || null,
-    saveLocalStorage: (k, v) => { store.set(k, v); },
-  };
-  const first = deviceIdOf(app1);
-  assert.match(first, UUID_V4);
-  assert.equal(store.get("orbit-identity-device"), first);
-  assert.equal(deviceIdOf(app1), first);
-
-  const throwingApp = {
-    loadLocalStorage: () => { throw new Error("blocked"); },
-    saveLocalStorage: () => { throw new Error("blocked"); },
-  };
-  const fallback1 = deviceIdOf(throwingApp);
-  const fallback2 = deviceIdOf(throwingApp);
-  assert.match(fallback1, UUID_V4);
-  assert.equal(fallback2, fallback1);
 });

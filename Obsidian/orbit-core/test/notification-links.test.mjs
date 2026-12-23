@@ -13,6 +13,31 @@ function appWith({ files = [], statuses = {}, location = null, throwing = false 
   };
 }
 
+describe("a task and the page it goes with", () => {
+  const task = Object.freeze({ id: "t1", values: Object.freeze({ title: "Prepare it", archived: false }) });
+  const withFate = (fate, more = {}) => ({ plugins: { plugins: { "orbit-identity": { api: { references: { recordState: (kind, id) => (kind === "task" && id === "t1" ? fate : null), ...more } } } } } });
+
+  it("counts as archived with who archived the page and when, is gone when it was deleted, and is untouched otherwise", () => {
+    const shown = links.taskWithPage(withFate({ state: "archived", at: "2026-12-20T08:00:00.000Z", actor: "bob" }), task);
+    assert.deepEqual(shown, { id: "t1", values: { title: "Prepare it", archived: true }, lifecycle: { state: "archived", at: "2026-12-20T08:00:00.000Z", by: "bob" } });
+    assert.equal(links.taskWithPage(withFate({ state: "deleted" }), task), null);
+    for (const app of [withFate({ state: "kept" }), withFate(null), {}]) assert.equal(links.taskWithPage(app, task), task);
+  });
+
+  it("leaves a list without the deleted ones, and the list itself when no page took a task with it", () => {
+    const list = [task, { id: "t2", values: {} }];
+    assert.deepEqual(links.tasksWithPages(withFate({ state: "deleted" }), list).map(item => item.id), ["t2"]);
+    assert.deepEqual(links.tasksWithPages(withFate({ state: "archived" }), list).map(item => item.values.archived === true), [true, false]);
+    assert.ok(links.tasksWithPages(withFate(null), list) === list);
+  });
+
+  it("is untouched while Orbit has not read what became of its pages", () => {
+    const app = withFate({ state: "deleted" }, { ready: () => false });
+    assert.deepEqual([links.fateUnread(app), links.taskWithPage(app, task)], [true, task]);
+    assert.equal(links.fateUnread({}), false);
+  });
+});
+
 describe("deleted pages and their threads", () => {
   it("a thread whose page moved to a page that exists is not deleted, even when the comment service says deleted", () => {
     const app = appWith({ files: ["New/a.md"], statuses: { "Old/a.md": { state: "moved", path: "New/a.md" } }, location: { status: "deleted", path: "Old/a.md", at: 1000, by: "bob" } });

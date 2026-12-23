@@ -8,12 +8,10 @@ const isObj = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const LAYOUT_FILE = `${AGENT_FOLDERS.tools[0].toLowerCase()}/${TEAM_CONFIG}/layout.json`;
 const LAYOUT_SCHEMA = 1, LAYOUT_MAX_CHARS = 262144, TABS_MAX_CHARS = 30000, TABS_MAX_LEAVES = 40;
 const LAYOUT_CAPTURE_DELAY_MS = 4000, OWN_APPLY_QUIET_MS = 6000, STARTUP_QUIET_MS = 8000, CAPTURE_DEFERRALS_MAX = 30;
-const TABS_SAVE_INTERVAL_MS = 10 * 60000, TABS_BLUR_SAVE_GAP_MS = 2 * 60000, PRELOAD_WAIT_MS = 0, ENGINE_WAIT_TRIES = 120;
+const TABS_SAVE_INTERVAL_MS = 10 * 60000, TABS_BLUR_SAVE_GAP_MS = 2 * 60000, ENGINE_WAIT_TRIES = 120;
 const TABS_APPLIED_STORAGE_KEY = "orbit-sync-workspace-applied", VERIFIED_LAYOUT_STORAGE_KEY = "orbit-sync-team-layout";
-const LAYOUT_ACCOUNT_STORAGE_KEY = "orbit-sync-layout-account";
-const SIDES = Object.freeze(["left", "right"]), VOLATILE = new Set(["file", "query", "searchQuery", "showSearch"]);
+const SIDES = Object.freeze(["left", "right"]), PAGE_KEYS = Object.freeze(["file", "path"]), VOLATILE = new Set([...PAGE_KEYS, "query", "searchQuery", "showSearch"]);
 const CAPTURED_KEYS = ["id", "type", "direction", "width", "collapsed", "currentTab", "pinned", "group"];
-const ACCOUNT_TABS_FILE = /^workspace--([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.json$/;
 const RIBBON_ALIASES = Object.freeze({
   "orbit-notify:Orbit 通知": "orbit-notify:Orbit Notify",
   "orbit-notify:Orbit notifications": "orbit-notify:Orbit Notify",
@@ -26,6 +24,7 @@ const msgOf = e => String(e?.message || e || "Error");
 const settled = p => Promise.resolve(p).catch(() => null);
 const canonical = v => (Array.isArray(v) ? v.map(canonical) : isObj(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canonical(v[k])])) : v);
 const dropVolatile = s => Object.fromEntries(Object.entries(s).filter(([k]) => !VOLATILE.has(k)));
+const namesPage = s => isObj(s) && PAGE_KEYS.some(k => typeof s[k] === "string" && s[k] !== "");
 const ribbonOf = l => (isObj(l?.["left-ribbon"]?.hiddenItems) ? l["left-ribbon"].hiddenItems : null);
 const ribbonKey = id => (Object.hasOwn(RIBBON_ALIASES, id) ? RIBBON_ALIASES[id] : id);
 const flushDispose = st => { if (st) void Promise.resolve(st.flush?.()).catch(() => {}).finally(() => st.dispose?.()); };
@@ -37,7 +36,8 @@ function projectNode(n, keys, governed) {
   if (Array.isArray(n.children)) out.children = n.children.map(c => projectNode(c, keys, governed)).filter(Boolean);
   if (isObj(n.state)) {
     const inner = isObj(n.state.state) ? dropVolatile(n.state.state) : null;
-    out.state = governed ? { type: n.state.type ?? null, state: inner } : { ...n.state, ...(inner ? { state: inner } : {}) };
+    const title = namesPage(n.state.state) && n.state.title !== undefined ? { title: n.state.type } : {};
+    out.state = governed ? { type: n.state.type ?? null, state: inner } : { ...n.state, ...title, ...(inner ? { state: inner } : {}) };
   }
   return out;
 }
@@ -156,22 +156,28 @@ function validLayoutFile(v) {
   return { left: v.left, right: v.right, ...(isObj(v["left-ribbon"]) ? { "left-ribbon": v["left-ribbon"] } : {}) };
 }
 
-function stripMain(main, exists = null) {
+function filesOf(main) {
+  const files = new Set();
+  walkTree(main, n => { const file = n.state?.state?.file; if (typeof file === "string") files.add(file); });
+  return [...files];
+}
+
+function stripMain(main, isKept) {
   let leaves = 0;
   const walk = n => {
     if (!isObj(n)) return null;
     if (n.type === "leaf") {
       const st = isObj(n.state) ? n.state : {}, inner = isObj(st.state) ? st.state : {};
       if (typeof st.type !== "string" || ++leaves > TABS_MAX_LEAVES) return null;
-      if (inner.file !== undefined && (typeof inner.file !== "string" || (exists && !exists(inner.file)))) return null;
+      if (inner.file !== undefined && (typeof inner.file !== "string" || !isKept(inner.file))) return null;
       const kept = Object.fromEntries(["file", "mode", "source"].filter(k => inner[k] !== undefined).map(k => [k, inner[k]]));
       return { id: n.id, type: "leaf", ...(n.pinned ? { pinned: true } : {}), state: { type: st.type, state: kept } };
     }
-    const children = (Array.isArray(n.children) ? n.children : []).map(walk).filter(Boolean);
+    const all = (Array.isArray(n.children) ? n.children : []).map(walk), children = all.filter(Boolean);
     if (!children.length) return null;
     const out = { id: n.id, type: n.type, children };
     for (const k of ["direction", "dimension", "currentTab", "stacked"]) if (n[k] !== undefined) out[k] = n[k];
-    if (typeof out.currentTab === "number" && out.currentTab >= children.length) out.currentTab = 0;
+    if (typeof out.currentTab === "number") out.currentTab = all[out.currentTab] ? all.slice(0, out.currentTab).filter(Boolean).length : 0;
     return out;
   };
   const v = walk(main);
@@ -186,30 +192,28 @@ function hasGhostLeaf(s) {
 const readStorage = (app, k) => { try { return typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage(k) : null; } catch { return null; } };
 const writeStorage = (app, k, v) => { try { if (typeof app?.saveLocalStorage === "function") app.saveLocalStorage(k, v); } catch {} };
 
-function readVerifiedLayout(app) {
+function verifiedRecord(app) {
   let v = readStorage(app, VERIFIED_LAYOUT_STORAGE_KEY);
   if (typeof v === "string") { try { v = JSON.parse(v); } catch { return null; } }
-  return isObj(v) && v.v === 1 && isObj(v.layout) ? validLayoutFile({ ...v.layout, schema: LAYOUT_SCHEMA }) : null;
+  const layout = isObj(v) && v.v === 1 && isObj(v.layout) ? validLayoutFile({ ...v.layout, schema: LAYOUT_SCHEMA }) : null;
+  return layout ? { layout, source: typeof v.source === "string" ? v.source : null } : null;
 }
 
-function rememberVerifiedLayout(app, team) {
+const readVerifiedLayout = app => verifiedRecord(app)?.layout || null;
+
+function rememberVerifiedLayout(app, team, source = null) {
   const layout = isObj(team) ? validLayoutFile({ ...team, schema: LAYOUT_SCHEMA }) : null;
   if (!layout) return false;
-  const known = readVerifiedLayout(app);
-  if (known && JSON.stringify(canonical(known)) === JSON.stringify(canonical(layout))) return false;
-  writeStorage(app, VERIFIED_LAYOUT_STORAGE_KEY, { v: 1, at: Date.now(), layout });
+  const known = verifiedRecord(app);
+  if (known && known.source === source && JSON.stringify(canonical(known.layout)) === JSON.stringify(canonical(layout))) return false;
+  writeStorage(app, VERIFIED_LAYOUT_STORAGE_KEY, { v: 1, at: Date.now(), layout, source });
   return true;
-}
-
-function withinWait(promise, ms) {
-  let timer = null;
-  return Promise.race([settled(promise), new Promise(r => { timer = setTimeout(() => r(null), ms); })]).finally(() => clearTimeout(timer));
 }
 
 class LayoutSync {
   constructor(plugin) {
     Object.assign(this, {
-      plugin, app: plugin.app, state: null, stateKey: "", ownApply: 0, captureTimer: null, tabsTimer: null,
+      plugin, app: plugin.app, state: null, stateKey: "", ownApply: 0, captureTimer: null, tabsTimer: null, tabsSaving: null,
       tabsSavedAt: 0, tabsChanged: false, pendingTeam: false, blocked: "", stopped: false,
       preloadWrapper: null, preloaded: null, ribbonWatch: null, lastSidebarKey: "", pendingTabs: null,
     });
@@ -229,13 +233,13 @@ class LayoutSync {
     if (e.own) e.target[e.prop] = e.original;
     else delete e.target[e.prop];
   }
-  preload({ storeReady = null } = {}) {
+  preload() {
     const ws = this.app?.workspace;
     if (this.preloadWrapper || !this.desktop || !ws || ws.layoutReady || typeof ws.readWorkspaceFile !== "function") return false;
     const self = this;
     this.wrap("preloadWrapper", ws, "readWorkspaceFile", orig => async function (...args) {
       self.unwrap("preloadWrapper");
-      return self.mergeAtLoad(await orig.apply(this, args), storeReady);
+      return self.mergeAtLoad(await orig.apply(this, args));
     });
     return true;
   }
@@ -245,53 +249,35 @@ class LayoutSync {
     const main = stripMain(val.main, p => Boolean(this.app.vault.getAbstractFileByPath?.(p)));
     return main ? { main, active: typeof val.active === "string" ? val.active : "", at } : null;
   }
-  async mergeAtLoad(layout, storeReady = null) {
+  savedSidebars(layout) {
+    const known = verifiedRecord(this.app);
+    if (!layout || !known || sameTeamLayout(layout, known.layout)) return null;
+    const role = this.config?.role, source = known.source ?? (role === "maintainer" ? this.config.login : "");
+    if (!source || role === "member" || (this.config?.login && this.config.login !== source)) return known.layout;
+    this.resumeCapture = { source, key: captureKey(known.layout) };
+    return null;
+  }
+  mergeAtLoad(layout) {
     if (this.stopped || !isObj(layout) || !isObj(layout.left) || !isObj(layout.right)) return layout;
-    let merged = layout, team = false, tabs = false, closed = false;
-    try { const v = readVerifiedLayout(this.app); if (v && !sameTeamLayout(layout, v)) { merged = withTeamLayout(layout, v); team = true; } } catch {}
+    let merged = layout, team = false, closed = false;
+    try { const v = this.savedSidebars(layout); if (v) { merged = withTeamLayout(layout, v); team = true; } } catch {}
     try {
       const right = sidebarTabs().withoutTabs(merged.right, sidebarTabs().closedTypes(sidebarTabs().readRecord(this.app)));
       if (JSON.stringify(right) !== JSON.stringify(merged.right)) { merged = { ...merged, right }; closed = true; }
     } catch {}
-    const newest = await withinWait(this.newestAccountTabs(storeReady), PRELOAD_WAIT_MS);
-    if (newest && !this.stopped) {
-      merged = { ...merged, main: newest.main };
-      if (newest.active) merged.active = newest.active;
-      else delete merged.active;
-      this.markApplied(newest.at);
-      tabs = true;
-    }
-    this.preloaded = { team, tabs };
-    this.preloadClosedTabs = closed;
-    if (team || tabs || closed) this.note("sync.layout-preloaded", { team, tabs, closed });
+    this.preloaded = { team, closed };
+    if (team || closed) this.note("sync.layout-preloaded", this.preloaded);
     return merged;
-  }
-  async newestAccountTabs(storeReady = null) {
-    const { LOGIN, validateStateFile } = require("../../orbit-core/storage/account-state");
-    const login = readStorage(this.app, LAYOUT_ACCOUNT_STORAGE_KEY);
-    if (typeof login !== "string" || !LOGIN.test(login)) return null;
-    await (typeof storeReady === "function" ? storeReady() : storeReady);
-    const { deviceIdOf } = require("../../orbit-collab-core/account-state"), { place } = require("../../orbit-collab-core/store-layout");
-    const adapter = this.app.vault?.adapter;
-    if (typeof adapter?.list !== "function" || typeof adapter?.read !== "function") return null;
-    const device = deviceIdOf(this.app), applied = this.appliedAt();
-    const names = ((await adapter.list(`${place("accounts")}/${login}`))?.files || []).map(p => [p, String(p).split("/").pop()])
-      .filter(([, n]) => { const owner = ACCOUNT_TABS_FILE.exec(n)?.[1]; return owner && owner !== device; });
-    const files = await Promise.all(names.map(([p, n]) => adapter.read(p).then(t => validateStateFile(JSON.parse(t), n, { requireLogin: true }), () => null).catch(() => null)));
-    let best = null;
-    for (const f of files) {
-      const e = f?.entries?.main;
-      if (Array.isArray(e) && isObj(e[0]?.main) && e[1] > applied && (!best || best.at < e[1])) best = { value: e[0], at: e[1] };
-    }
-    return best ? this.extractTabs(best.value, best.at) : null;
   }
   start() {
     this.startedAt = Date.now();
     this.tabsSavedAt = 0;
     this.tabsChanged = false;
     this.endPreload();
+    if (!this.preloaded) this.savedSidebars(this.currentLayout());
     this.lastSidebarKey = this.currentKey();
     this.layoutRef = this.app.workspace.on("layout-change", () => this.onLayoutChange());
+    this.offQuit = require("../../orbit-core/runtime/quit").onQuit(this.app, () => this.flushTabs());
     this.onBlur = () => { if (this.tabsChanged) this.scheduleTabs(TABS_BLUR_SAVE_GAP_MS); };
     window.addEventListener("blur", this.onBlur);
     const ribbon = this.app.workspace?.leftRibbon, self = this;
@@ -304,8 +290,9 @@ class LayoutSync {
     }
   }
   stop() {
-    try { if (this.tabsChanged) this.saveTabs(this.state); } catch { this.tabsChanged = false; }
+    const state = this.state, saved = this.tabsChanged ? this.saveTabs(state) : this.tabsSaving;
     this.stopped = true;
+    this.offQuit?.();
     this.endPreload();
     this.unwrap("ribbonWatch");
     if (this.layoutRef) this.app.workspace.offref(this.layoutRef);
@@ -313,8 +300,8 @@ class LayoutSync {
     window.clearTimeout(this.captureTimer);
     window.clearTimeout(this.tabsTimer);
     this.captureTimer = this.tabsTimer = null;
-    const state = this.state;
     this.state = null;
+    if (saved) return saved.then(() => flushDispose(state));
     flushDispose(state);
   }
   async accountState() {
@@ -326,7 +313,6 @@ class LayoutSync {
     flushDispose(this.state);
     try { this.state = new AccountState(this.app, { login: account, namespace: "workspace", device }); } catch { this.state = null; return null; }
     this.stateKey = key;
-    if (readStorage(this.app, LAYOUT_ACCOUNT_STORAGE_KEY) !== account) writeStorage(this.app, LAYOUT_ACCOUNT_STORAGE_KEY, account);
     await this.state.load();
     return this.state;
   }
@@ -336,7 +322,22 @@ class LayoutSync {
   syncPaused() { return this.plugin.engine?.state?.state === "paused"; }
   report(e, err) { try { this.plugin.log?.warn?.(e, { error: msgOf(err) }); } catch {} }
   note(e, data) { try { this.plugin.log?.info?.(e, data); } catch {} }
-  onLayoutChange() { if (!this.stopped && this.desktop) { this.captureDeferrals = 0; this.deferCapture(LAYOUT_CAPTURE_DELAY_MS); } }
+  onLayoutChange() {
+    if (this.stopped || !this.desktop) return;
+    this.captureAccount = this.config?.login;
+    this.captureDeferrals = 0;
+    this.deferCapture(LAYOUT_CAPTURE_DELAY_MS);
+  }
+  flushTabs() {
+    const account = this.captureAccount || (this.tabsChanged && this.state?.login);
+    const current = () => !this.stopped && account === this.config?.login && !this.syncPaused() && !this.captureWait();
+    if (!account || !current()) return this.tabsSaving && this.tabsSaving.then(() => this.state?.flush());
+    return this.accountState().then(async state => {
+      if (!current()) return;
+      await this.saveTabs(state);
+      return state.flush();
+    }).catch(e => this.report("sync.tabs-save-failed", e));
+  }
   deferCapture(wait) {
     if (!this.layoutRef || this.stopped) return;
     window.clearTimeout(this.captureTimer);
@@ -355,38 +356,41 @@ class LayoutSync {
     if (wait > 0) { if ((this.captureDeferrals = (this.captureDeferrals || 0) + 1) <= CAPTURE_DEFERRALS_MAX) this.deferCapture(wait); return; }
     const layout = this.currentLayout();
     if (!layout || this.syncPaused()) return;
-    await this.captureTeam(layout);
+    if (this.config?.role === "maintainer") await this.config.serial(() => this.captureTeam(layout));
     if (this.stopped || this.syncPaused() || !(await this.accountState().catch(() => null)) || this.stopped) return;
     this.tabsChanged = true;
     this.scheduleTabs(TABS_SAVE_INTERVAL_MS);
   }
   async captureTeam(layout) {
     const config = this.config, sidebars = sidebarsOf(layout);
-    if (config.role !== "maintainer" || !config.sync || !sidebars || this.pendingTeam || hasGhostLeaf(sidebars)) return;
+    if (this.stopped || config.role !== "maintainer" || !config.sync || !sidebars || this.pendingTeam || hasGhostLeaf(sidebars)) return;
     sidebars.right = sidebarTabs().withoutTabs(sidebars.right, sidebarTabs().DEVICE_TABS);
     const key = captureKey(sidebars), file = this.layoutPath();
     let exists;
     try { exists = await this.app.vault.adapter.exists(file); } catch (e) { this.report("sync.layout-capture-failed", e); return; }
-    if (exists && key === this.lastSidebarKey) return;
+    if (exists && key === this.lastSidebarKey && !this.resumeCapture) return;
     let cur = null;
     if (exists) {
       let raw;
       try { raw = await config.trustedJson(file); }
       catch (e) { config.problems?.set?.("layout", t("{path} could not be checked ({error}); the team layout is captured again at the next change.", { path: file, error: msgOf(e) })); return; }
-      if (this.stopped || config.isReloading?.() || this.syncPaused()) return;
+      if (this.stopped || this.pendingTeam || config.role !== "maintainer" || config.isReloading?.() || this.syncPaused()) return;
       cur = validLayoutFile(raw);
       if (!cur) { config.problems?.set?.("layout", t("{path} cannot be read or is invalid; the team layout is not captured until it is fixed.", { path: file })); return; }
     }
     config.problems?.delete?.("layout");
+    if (this.resumeCapture && (!cur || this.resumeCapture.source !== config.login || captureKey(cur) !== this.resumeCapture.key)) {
+      await this.refreshTeam();
+      return;
+    }
     if (!cur || captureKey(cur) !== key) {
-      await config.serial(async () => {
-        const span = this.plugin.log?.span?.("sync.layout-write");
-        try { await config.writeJson(file, { schema: LAYOUT_SCHEMA, by: config.login, ...sidebars }); }
-        finally { span?.end?.(); }
-      });
-      rememberVerifiedLayout(this.app, sidebars);
+      const span = this.plugin.log?.span?.("sync.layout-write");
+      try { await config.writeJson(file, { schema: LAYOUT_SCHEMA, by: config.login, ...sidebars }); }
+      finally { span?.end?.(); }
       this.plugin.engine?.touch();
     }
+    rememberVerifiedLayout(this.app, sidebars, config.login);
+    this.resumeCapture = null;
     this.lastSidebarKey = key;
   }
   scheduleTabs(gapMs) {
@@ -395,18 +399,39 @@ class LayoutSync {
     if (wait <= 0) { window.clearTimeout(this.tabsTimer); this.tabsTimer = null; this.saveTabs(this.state); }
     else if (!this.tabsTimer) this.tabsTimer = window.setTimeout(() => { this.tabsTimer = null; if (this.tabsChanged) this.saveTabs(this.state); }, wait);
   }
+  isOfAccount(state) { return Boolean(state) && !state.disposed && (!state.login || state.login === this.config?.login?.toLowerCase()); }
   saveTabs(state) {
-    if (!state || state.disposed) return false;
-    const layout = this.currentLayout();
-    if (!layout) return false;
+    const layout = this.isOfAccount(state) ? this.currentLayout() : null;
+    if (!layout) return Promise.resolve(false);
     this.tabsChanged = false;
-    const main = stripMain(layout.main);
-    if (!main || JSON.stringify(state.get("main")?.main ?? null) === JSON.stringify(main)) return false;
+    this.captureAccount = null;
+    const saving = Promise.resolve(this.tabsSaving).then(() => this.writeTabs(state, layout))
+      .catch(e => { this.report("sync.tabs-save-failed", e); return false; })
+      .finally(() => { if (this.tabsSaving === saving) this.tabsSaving = null; });
+    return (this.tabsSaving = saving);
+  }
+  async writeTabs(state, layout) {
+    const { places } = this.plugin, saved = state.get("main")?.main;
+    try { await places.learn([...filesOf(layout.main), ...filesOf(saved)]); } catch { this.tryTabsLater(); return false; }
+    if (!this.isOfAccount(state)) return false;
+    const isShared = p => !places.has(p), main = stripMain(layout.main, isShared);
+    if (!main) return this.withdrawTabs(state, isShared);
+    if (JSON.stringify(saved ?? null) === JSON.stringify(main)) return false;
     this.tabsSavedAt = Date.now();
-    try { state.set("main", { main, active: typeof layout.active === "string" ? layout.active : "" }); }
-    catch (e) { this.report("sync.tabs-save-failed", e); return false; }
+    state.set("main", { main, active: typeof layout.active === "string" ? layout.active : "" });
     this.markApplied(state.stamp("main"));
     return true;
+  }
+  withdrawTabs(state, isShared) {
+    const own = state.entries("main").get("main");
+    if (own?.device !== state.device || filesOf(own.value?.main).every(isShared)) return false;
+    state.delete("main");
+    return true;
+  }
+  tryTabsLater() {
+    this.tabsSavedAt = Date.now();
+    this.tabsChanged = true;
+    this.scheduleTabs(TABS_BLUR_SAVE_GAP_MS);
   }
   appliedAt() { return Number(readStorage(this.app, TABS_APPLIED_STORAGE_KEY)) || 0; }
   markApplied(at) { writeStorage(this.app, TABS_APPLIED_STORAGE_KEY, String(at || 0)); }
@@ -460,10 +485,14 @@ class LayoutSync {
     let raw;
     try { raw = await this.config.trustedJson(this.layoutPath()); } catch { return null; }
     if (this.stopped) return null;
-    const team = validLayoutFile(raw);
-    if (team) rememberVerifiedLayout(this.app, team);
+    const team = validLayoutFile(raw), source = this.config.role === "maintainer" ? this.config.login : "";
+    const differs = Boolean(team) && !sameTeamLayout(this.currentLayout(), team);
+    const resume = differs && source && this.resumeCapture?.source === source && this.resumeCapture.key === captureKey(team);
+    const pending = differs && !resume;
+    if (team) rememberVerifiedLayout(this.app, team, pending ? "" : source);
     else if (raw === null && this.config.git && readStorage(this.app, VERIFIED_LAYOUT_STORAGE_KEY) !== null) writeStorage(this.app, VERIFIED_LAYOUT_STORAGE_KEY, null);
-    const pending = Boolean(team) && !sameTeamLayout(this.currentLayout(), team);
+    if (resume) this.onLayoutChange();
+    else this.resumeCapture = null;
     if (pending !== this.pendingTeam) { this.pendingTeam = pending; this.plugin.render?.(); }
     return team;
   }
@@ -498,8 +527,8 @@ class LayoutSync {
 }
 
 module.exports = {
-  LayoutSync, LAYOUT_SCHEMA, TABS_SAVE_INTERVAL_MS, TABS_BLUR_SAVE_GAP_MS, PRELOAD_WAIT_MS,
-  VERIFIED_LAYOUT_STORAGE_KEY, LAYOUT_ACCOUNT_STORAGE_KEY, TABS_APPLIED_STORAGE_KEY,
+  LayoutSync, LAYOUT_SCHEMA, TABS_SAVE_INTERVAL_MS, TABS_BLUR_SAVE_GAP_MS,
+  VERIFIED_LAYOUT_STORAGE_KEY, TABS_APPLIED_STORAGE_KEY,
   hasGhostLeaf, sidebarsOf, sameTeamLayout, withTeamLayout, mergeRibbon, captureKey,
   readVerifiedLayout, rememberVerifiedLayout,
 };

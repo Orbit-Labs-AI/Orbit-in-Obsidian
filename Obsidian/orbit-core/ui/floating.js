@@ -2,6 +2,7 @@
 
 const { Scope } = require("obsidian");
 const { frameScheduler } = require("../runtime/frame");
+const { composingKey } = require("./composition");
 const ensureKitStyles = (doc, layer) => require("./kit-styles-runtime").ensureKitStyles(doc, layer);
 
 const OVERLAY_OFFSET_PX = 8;
@@ -22,11 +23,13 @@ const overlayDocs = () => {
   return (globalThis[OVERLAY_DOCUMENTS_KEY] = { documents: new Set() }).documents;
 };
 
+const closedDocument = doc => !doc || doc.defaultView === null || Boolean(doc.defaultView?.closed);
+
 function liveDocuments() {
   const docs = [], set = overlayDocs();
   for (const ref of [...set]) {
     const doc = typeof ref?.deref === "function" ? ref.deref() : ref;
-    if (!doc || doc.defaultView === null || doc.defaultView?.closed) set.delete(ref);
+    if (closedDocument(doc)) set.delete(ref);
     else docs.push(doc);
   }
   return docs;
@@ -42,6 +45,10 @@ const contains = (node, target) => Boolean(node && target && (node === target ||
 const isVisible = node => !node.hidden && (typeof node.getClientRects !== "function" || node.getClientRects().length > 0);
 const focusNode = node => node?.focus?.({ preventScroll: true });
 const focusablesIn = el => [...el.querySelectorAll(FOCUSABLE)].filter(n => n.tabIndex >= 0 && !n.disabled && isVisible(n));
+
+function hasLastingToast(owner = bundleOwner) {
+  return liveDocuments().some(doc => doc[TOASTS_KEY]?.toasts?.some(entry => ownedBy(entry, owner) && entry.el.getAttribute("data-lasting") === "true"));
+}
 
 function closeOverlays(owner = bundleOwner) {
   let closed = 0;
@@ -73,7 +80,7 @@ function overlayPosition({ box, width, height, viewportWidth, viewportHeight, pl
   return { left: Math.round(left), top: Math.round(top), side: up ? "top" : "bottom" };
 }
 
-const within = (entry, target) => contains(entry.el, target) || contains(entry.anchor, target) || contains(entry.referenceNode?.(), target);
+const within = (entry, target) => contains(entry.el, target) || contains(entry.referenceNode?.() || entry.anchor, target);
 const topmost = (reg, tooltips = true) => {
   for (let i = reg.stack.length - 1; i >= 0; i--) if (tooltips || reg.stack[i].kind !== "tooltip") return reg.stack[i];
   return null;
@@ -116,7 +123,7 @@ function listen(doc, reg) {
     if (top && !within(top, target) && dismissOnPress(top, event)) top.close("outside");
   };
   const onKeyDown = event => {
-    if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229 || topmost(reg)?.composing || searchClaimsEscape(doc, reg)) return;
+    if (event.key !== "Escape" || event.defaultPrevented || composingKey(event) || topmost(reg)?.composing || searchClaimsEscape(doc, reg)) return;
     if (!escapeTopmost(reg)) return;
     event.preventDefault(); event.stopPropagation();
   };
@@ -312,7 +319,7 @@ function floating(anchor, build, options = {}) {
     if (typeof Scope === "function" && host?.keymap && host.scope) {
       scope = new Scope(host.scope);
       scope.register([], "Escape", event => {
-        if (event?.isComposing || topmost(reg)?.composing || searchClaimsEscape(doc, reg)) return true;
+        if (composingKey(event) || topmost(reg)?.composing || searchClaimsEscape(doc, reg)) return true;
         escapeTopmost(reg);
         return false;
       });
@@ -341,5 +348,5 @@ function floating(anchor, build, options = {}) {
 
 module.exports = {
   OVERLAY_OFFSET_PX, OVERLAY_VIEWPORT_MARGIN_PX, OVERLAY_KINDS, TOASTS_KEY, bundleOwner,
-  floating, closeOverlays, overlayPosition, documentOf, contains, trackDocument,
+  floating, closeOverlays, hasLastingToast, overlayPosition, documentOf, closedDocument, contains, trackDocument,
 };

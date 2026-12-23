@@ -2,6 +2,8 @@
 
 const PERMISSIONS = Object.freeze(["team", "participants", "owner"]);
 const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
+const NOT_LOADED = "Document permissions are still loading. Wait a moment and try again.";
+const WAITS_FOR_OWNER = "Assigned by an earlier owner, and may edit again once the owner confirms.";
 let adminResolver = null;
 function configurePermissions({ isAdmin } = {}) { adminResolver = typeof isAdmin === "function" ? isAdmin : null; }
 function isAdmin(login) {
@@ -20,10 +22,14 @@ function canEdit(record, actor, { admin = true } = {}) {
 }
 function canChangePolicy(record, actor) { return canEdit(record, actor) && ((record.values || record).owner === actor || isAdmin(actor)); }
 function assertCanEdit(record, actor, patch = {}) {
-  if (!canEdit(record, actor)) throw new Error("You do not have permission to edit this item.");
+  if (!canEdit(record, actor)) {
+    const { requestRefusal } = require("../runtime/request-errors");
+    if (record?.state === "loading") throw requestRefusal(NOT_LOADED, "NOT_READY");
+    throw requestRefusal("You do not have permission to edit this item.", !record ? "NOT_FOUND" : Object.keys(record.conflicts || {}).length ? "CONFLICT" : "FORBIDDEN");
+  }
   const value = record.values || record;
   if (["permission", "editors"].some(field => Object.prototype.hasOwnProperty.call(patch, field)) && value.owner !== actor && !isAdmin(actor)) {
-    throw new Error("Only the owner can change permissions.");
+    throw require("../runtime/request-errors").requestRefusal("Only the owner can change permissions.", "FORBIDDEN");
   }
 }
-module.exports = { PERMISSIONS, PRIORITIES, normalizePriority, canEdit, canChangePolicy, assertCanEdit, configurePermissions, isAdmin };
+module.exports = { PERMISSIONS, PRIORITIES, NOT_LOADED, WAITS_FOR_OWNER, normalizePriority, canEdit, canChangePolicy, assertCanEdit, configurePermissions, isAdmin };

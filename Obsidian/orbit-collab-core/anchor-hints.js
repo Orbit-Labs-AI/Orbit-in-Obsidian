@@ -1,9 +1,10 @@
 "use strict";
 
 const { digest } = require("../orbit-core/markdown/markdown");
-const { assertPhysicalPath } = require("../orbit-core/storage/vault-paths");
-const { commentPath, normalized, anchorHash } = require("./comment-anchor");
+const { assertPhysicalPath, atomicWriteFile, queueFileChange } = require("../orbit-core/storage/vault-paths");
+const { commentPath, normalized, anchorHash, safeSlice, ANCHOR_CONTEXT: CONTEXT } = require("./comment-anchor");
 const { place, within } = require("./store-layout");
+const { removeRecord } = require("../orbit-core/collab/store-removals");
 
 const HINTS_ROOT_OF = () => place("anchors");
 const missingFolder = error => error?.code === "ENOENT" || /\bENOENT\b|no such file or directory/i.test(String(error?.message || ""));
@@ -16,20 +17,10 @@ const KEYS = "anchorHash,at,device,documentHash,documentKey,from,path,prefix,quo
 const SOURCES = new Set(["selected", "mapped", "confirmed"]);
 const MAX_OFFSET = 1048576;
 const MAX_QUOTE = 4000;
-const CONTEXT = 64;
 const MAX_BYTES = 16384;
 const DAY = 864e5;
 
 const hintPath = (topicId, writer, device) => `${HINTS_ROOT_OF()}/${topicId}--${writer}--${device}.json`;
-const isHi = c => c >= 0xd800 && c <= 0xdbff;
-const isLo = c => c >= 0xdc00 && c <= 0xdfff;
-
-function safeSlice(text, start, end) {
-  let s = Math.max(0, start), e = Math.min(text.length, end);
-  if (s > 0 && s < text.length && isLo(text.charCodeAt(s)) && isHi(text.charCodeAt(s - 1))) s++;
-  if (e > s && e < text.length && isHi(text.charCodeAt(e - 1)) && isLo(text.charCodeAt(e))) e--;
-  return text.slice(s, e);
-}
 
 function canonicalTime(value, now = Date.now()) {
   try { return typeof value === "string" && new Date(value).toISOString() === value && Date.parse(value) <= now + DAY; }
@@ -68,15 +59,6 @@ const fileName = path => {
   const root = HINTS_ROOT_OF();
   return typeof path === "string" && path.length > root.length && within(path, root) ? path.slice(root.length + 1) : "";
 };
-
-async function ensureDir(adapter, folder) {
-  if (await adapter.exists(folder)) return;
-  let cur = "";
-  for (const part of String(folder).split("/").filter(Boolean)) {
-    cur = cur ? `${cur}/${part}` : part;
-    if (!await adapter.exists(cur)) { try { await adapter.mkdir(cur); } catch {} }
-  }
-}
 
 class AnchorHints {
   constructor(app, { onChange = () => {}, onRemoved = () => {}, onError = () => {} } = {}) {
@@ -170,40 +152,35 @@ class AnchorHints {
     if (dropped) try { this.onRemoved(dropped); } finally { this.onChange(); }
   }
 
-  async write(hint) {
+  async write(hint, { current = () => true } = {}) {
     validateHint(hint);
-    const adapter = this.adapter, path = hintPath(hint.topicId, hint.writer, hint.device), text = `${JSON.stringify(hint, null, 2)}\n`;
+    const path = hintPath(hint.topicId, hint.writer, hint.device), text = `${JSON.stringify(hint, null, 2)}\n`, epoch = this.epoch;
     if (Buffer.byteLength(text, "utf8") > MAX_BYTES) throw new Error("Hint too large.");
-    const base = adapter.getBasePath?.();
-    assertPhysicalPath(base, path);
-    await ensureDir(adapter, HINTS_ROOT_OF());
-    let written = false;
-    if (base) {
-      try {
-        const fs = require("node:fs"), paths = require("node:path"), target = paths.join(base, ...path.split("/"));
-        const tmp = `${target}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-        await fs.promises.mkdir(paths.dirname(target), { recursive: true });
-        await fs.promises.writeFile(tmp, text, "utf8");
-        try { await fs.promises.rename(tmp, target); written = true; }
-        finally { if (!written) await fs.promises.rm(tmp, { force: true }).catch(() => {}); }
-      } catch { written = false; }
+    const live = () => !this.disposed && this.epoch === epoch && current();
+    if (await atomicWriteFile(this.adapter, path, text, { current: live }) === false) return null;
+    if (!this.disposed && this.epoch === epoch) {
+      const name = fileName(path);
+      this.nextGen(name);
+      this.set(name, hint);
     }
-    if (!written) await adapter.write(path, text);
-    const name = fileName(path);
-    this.nextGen(name);
-    this.set(name, hint);
     return path;
   }
 
-  async remove(topicId, writer, device, { notify = true } = {}) {
-    const path = hintPath(topicId, writer, device), name = fileName(path);
-    assertPhysicalPath(this.adapter.getBasePath?.(), path);
-    this.nextGen(name);
-    const dropped = this.drop(name);
-    try { if (await this.adapter.exists(path)) await this.adapter.remove(path); }
-    catch (error) { if (dropped && !this.disposed) this.set(name, dropped); throw error; }
-    if (dropped && notify) this.onChange();
-    return Boolean(dropped);
+  remove(topicId, writer, device, { notify = true, current = () => true, expected } = {}) {
+    const path = hintPath(topicId, writer, device), name = fileName(path), epoch = this.epoch;
+    const get = () => this.byTopic.get(topicId)?.get(name);
+    const prior = expected || get();
+    return queueFileChange(path, async () => {
+      assertPhysicalPath(this.adapter.getBasePath?.(), path);
+      const exists = await this.adapter.exists(path);
+      if (this.disposed || this.epoch !== epoch || prior !== get() || !current()) return false;
+      this.nextGen(name);
+      const dropped = this.drop(name);
+      try { if (exists) await removeRecord(this.app, path); }
+      catch (error) { if (dropped && !this.disposed && this.epoch === epoch && !get()) this.set(name, dropped); throw error; }
+      if (dropped && notify) this.onChange();
+      return Boolean(dropped);
+    });
   }
 
   dispose() { this.disposed = true; this.clearState(); }

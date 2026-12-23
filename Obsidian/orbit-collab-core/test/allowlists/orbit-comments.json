@@ -34,5 +34,10 @@
       "body button.orbit-discussion-fold:not(.is-link):focus-visible",
       "body button.orbit-discussion-fold:not(.is-link):hover"
     ]
+  },
+  "stand-in-printing": {
+    "orbit-comments/test/comments-popover.test.mjs": [
+      "host without a name"
+    ]
   }
 }

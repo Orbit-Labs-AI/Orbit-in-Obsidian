@@ -1,18 +1,18 @@
 #!/usr/bin/env node
 "use strict";
 
-import { lstat, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { installPlugin } from "../orbit-core/build/install-lib.mjs";
+import { BUILD_FILES, EDITIONS } from "../installer/editions.mjs";
+import { installPlugins } from "../orbit-core/build/install-lib.mjs";
 import { PLUGIN_FOLDERS, PLUGIN_IDS, pluginIdOf } from "./plugins.mjs";
 
 const coreDir = path.dirname(fileURLToPath(import.meta.url));
 const obsidianRoot = path.resolve(coreDir, "..");
 
 const USAGE = "Usage: node install.mjs <vault> [--from <dir>] [--config <name>] [--plugin <id-or-folder>]... [--replace] [--enable]";
-const ENABLED_LIST_FILE = "community-plugins.json";
 
 function fail(message) {
   console.error(`Orbit in Obsidian Team installer: ${message}`);
@@ -21,10 +21,8 @@ function fail(message) {
 
 async function statOrNull(target) {
   try { return await lstat(target); }
-  catch (error) { if (error.code === "ENOENT") return null; throw error; }
+  catch (error) { if (error.code === "ENOENT" || error.code === "ENOTDIR") return null; throw error; }
 }
-
-const singleFolderName = name => typeof name === "string" && name !== "" && name !== "." && name !== ".." && !/[/\\\0\r\n]/.test(name);
 
 const args = process.argv.slice(2);
 if (args.includes("--help") || args.includes("-h")) {
@@ -56,7 +54,6 @@ for (let i = 0; i < args.length; i++) {
 }
 
 if (!vaultPath) fail(USAGE);
-if (!singleFolderName(configDirName)) fail("The config directory must be a single directory name.");
 
 const unknown = requested.filter(name => !pluginIdOf(name));
 if (unknown.length) fail(`${unknown.join(", ")} ${unknown.length === 1 ? "is" : "are"} not a plugin of Orbit in Obsidian Team. Name one of: ${PLUGIN_IDS.join(", ")}.`);
@@ -76,58 +73,25 @@ const missing = [];
 for (const id of targets) {
   const dir = await sourceDirOf(id);
   if (!dir) { missing.push(id); continue; }
-  let manifest = null;
-  try { manifest = JSON.parse(await readFile(path.join(dir, "manifest.json"), "utf8")); }
-  catch { fail(`${path.join(dir, "manifest.json")} is not a readable plugin manifest.`); }
-  if (manifest?.id !== id) fail(`${dir} holds ${manifest?.id || "no plugin ID"}, not ${id}.`);
-  sources.push(dir);
+  sources.push({ sourceDir: dir, id });
 }
 if (missing.length) fail(`No build of ${missing.join(", ")} in ${fromDir ? path.resolve(fromDir) : obsidianRoot}. Nothing was installed. Build them first, or name the plugins to install with --plugin.`);
 
-let enabledFile = "";
-let enabledList = null;
-if (enable) {
-  const vaultReal = await realpath(path.resolve(vaultPath)).catch(() => null);
-  if (!vaultReal) fail("The vault must already exist as a real non-symlink directory.");
-  const configStat = await statOrNull(path.join(vaultReal, configDirName));
-  if (configStat && (configStat.isSymbolicLink() || !configStat.isDirectory())) fail(`The vault config directory ${configDirName} must not be a symlink.`);
-  enabledFile = path.join(vaultReal, configDirName, ENABLED_LIST_FILE);
-  const st = await statOrNull(enabledFile);
-  if (st) {
-    if (st.isSymbolicLink() || !st.isFile()) fail(`Refusing symlinked or non-regular ${ENABLED_LIST_FILE}.`);
-    let parsed = null;
-    try { parsed = JSON.parse(await readFile(enabledFile, "utf8")); }
-    catch { parsed = null; }
-    if (!Array.isArray(parsed) || parsed.some(item => typeof item !== "string")) fail(`${ENABLED_LIST_FILE} must be a JSON array of plugin IDs. Nothing was installed.`);
-    enabledList = parsed;
-  } else {
-    enabledList = [];
+async function refuseOtherEdition() {
+  const { product, refuses, other } = EDITIONS.team, theirs = EDITIONS[other].product;
+  for (const id of refuses) for (const name of BUILD_FILES) {
+    if (!await statOrNull(path.join(vaultPath, configDirName, "plugins", id, name))) continue;
+    throw new Error(`This vault runs ${theirs}: it has the plugin ${id}. ${product} is never installed beside it, because it would replace the plugins that both editions share. Nothing was installed. Keep ${theirs} in this vault, or remove it first with the installer in Obsidian/installer (--edition ${other} --uninstall).`);
   }
 }
 
-async function writeEnabledList(list) {
-  const staged = `${enabledFile}.${process.pid}.tmp`;
-  try {
-    await writeFile(staged, `${JSON.stringify(list, null, 2)}\n`, { flag: "wx" });
-    await rename(staged, enabledFile);
-  } catch (error) {
-    await rm(staged, { force: true });
-    throw error;
-  }
-}
-
-const installed = [];
+const cancellation = new AbortController();
+const cancel = () => cancellation.abort(new Error("Installation interrupted."));
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, cancel);
 try {
-  for (const sourceDir of sources) {
-    const result = await installPlugin({ sourceDir, vaultPath, configDirName, replace });
-    installed.push(result);
-    console.log(`Installed ${result.id}${result.version ? ` (${result.version})` : ""} in ${result.target}`);
-  }
-  if (enable) {
-    const next = [...enabledList];
-    for (const item of installed) if (!next.includes(item.id)) next.push(item.id);
-    await writeEnabledList(next);
-  }
+  await refuseOtherEdition();
+  const installed = await installPlugins({ sources, vaultPath, configDirName, replace, enable, signal: cancellation.signal });
+  for (const result of installed) console.log(`Installed ${result.id}${result.version ? ` (${result.version})` : ""} in ${result.target}`);
 } catch (error) {
   fail(error instanceof Error ? error.message : String(error));
 }

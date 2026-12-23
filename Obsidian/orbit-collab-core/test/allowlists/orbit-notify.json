@@ -1,4 +1,18 @@
 {
+  "foreign-method": {
+    "orbit-notify/src/agent-board.js": [
+      "runs methods of Notices"
+    ],
+    "orbit-notify/src/plugin.js": [
+      "runs methods of AgentBoard",
+      "runs methods of Bulletin",
+      "runs methods of Lists",
+      "runs methods of Navigation",
+      "runs methods of Notices",
+      "runs methods of Releases",
+      "runs methods of Stats"
+    ]
+  },
   "hand-made-button": {
     "orbit-notify/src/plugin.js": [
       "role=\"button\""
@@ -19,6 +33,29 @@
       "body button.orbit-ui-btn.orbit-notify-feed-more { margin }"
     ]
   },
+  "module-only-reexports": {
+    "orbit-notify/src/stats-view.js": [
+      "only re-exports"
+    ],
+    "orbit-notify/src/stats-widgets.js": [
+      "only re-exports"
+    ]
+  },
+  "module-size": {
+    "orbit-notify/src/view.js": [
+      "more than 1000 lines"
+    ]
+  },
+  "module-unreached": {
+    "orbit-notify/src/stats-widgets.js": [
+      "no plugin loads it"
+    ]
+  },
+  "plugin-private-read": {
+    "orbit-notify/src/settings-tab.js": [
+      "reads storeReadiness of orbit-identity"
+    ]
+  },
   "private-control-style": {
     "orbit-notify/styles.css": [
       ".orbit-notify-row",
@@ -27,6 +64,19 @@
       ".orbit-notify-row:hover",
       "body button.orbit-notify-topic",
       "body button.orbit-notify-topic:focus-visible"
+    ]
+  },
+  "stand-in-printing": {
+    "orbit-notify/test/integration.test.cjs": [
+      "view ItemView",
+      "view ItemView",
+      "view ItemView"
+    ],
+    "orbit-notify/test/plugin-refresh.test.cjs": [
+      "app app"
+    ],
+    "orbit-notify/test/scroll-sync.test.cjs": [
+      "view ItemView"
     ]
   }
 }

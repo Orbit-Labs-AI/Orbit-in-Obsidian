@@ -10,7 +10,7 @@ const require = createRequire(import.meta.url);
 const OBSIDIAN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const NOTIFY_SRC = path.join(OBSIDIAN_ROOT, "orbit-notify/src");
 
-const { addDays, dayKey, dayStart } = require("../stats");
+const { addDays, dayKey, dayStart, scoreOf } = require("../stats");
 const { StatsEngine, STATS_IDENTITY_WAIT_MS, STATS_PARTIAL_INTERVAL_MS, STATS_READ_IDLE_DEADLINE_MS, STATS_TIMEOUT_CODE } = require(path.join(NOTIFY_SRC, "stats-engine.js"));
 const { STATS_CACHE_VERSION, STATS_CACHE_SAVE_DELAY_MS, rulesDigest, legacyRulesDigest, createStatsCache } = require(path.join(NOTIFY_SRC, "stats-cache.js"));
 const { createStatsLock, STATS_PREEMPTED_CODE } = require(path.join(NOTIFY_SRC, "stats-lock.js"));
@@ -28,7 +28,6 @@ const nextSha = () => (++shaSerial).toString(16).padStart(40, "0");
 function fakeGit({ start = Date.now() } = {}) {
   const commits = [];
   const calls = { head: 0, dayIndex: 0, log: 0, isAncestor: 0, commitBefore: 0, fileEvents: 0, addedFiles: 0, patchLog: 0, patchCommits: 0, blobs: 0, ignored: 0 };
-  const gates = [];
   const git = {
     calls,
     commits,
@@ -87,10 +86,8 @@ function fakeGit({ start = Date.now() } = {}) {
     },
     async ignored() { calls.ignored++; return git.ignoredAnswers.length ? git.ignoredAnswers.shift() : true; },
     gate() {
-      let open;
-      const gate = new Promise(resolve => { open = resolve; });
-      gates.push(open);
-      return { wait: () => gate, open: () => open() };
+      const gate = Promise.withResolvers(), reached = Promise.withResolvers();
+      return { reached: reached.promise, wait: () => { reached.resolve(); return gate.promise; }, open: gate.resolve };
     },
   };
   return git;
@@ -242,7 +239,7 @@ describe("statistics engine: the day cache", () => {
       const gate = git.gate();
       git.patchDelay = () => gate.wait();
       const stale = engine.backfill();
-      await settle(20);
+      await gate.reached;
       const oldGeneration = engine.cache.current;
       host.ignoreFilters = ["Drafts/"];
       git.patchDelay = null;
@@ -459,6 +456,98 @@ describe("statistics engine: the day index", () => {
     } finally { cleanup(dir); }
   });
 
+  async function restoredYear(run) {
+    const now = new Date(2026, 4, 16, 18).getTime(), today = dayKey(now), first = addDays(today, -370);
+    const { git, engine, dir, logs } = makeHost({ timers: fakeTimers(now) });
+    try {
+      seed(git, { days: 371, perDay: 1, now });
+      await engine.load({ days: 7 });
+      const gen = engine.cache.current;
+      await gen.index.cover(git, git.headSha(), first);
+      gen.index = createDayIndex({ restored: gen.index.snapshot(), now: () => now });
+      assert.ok(!gen.days.has(first));
+      await run({ now, today, first, engine, git, gen, logs });
+    } finally { engine.dispose(); cleanup(dir); }
+  }
+
+  it("a new commit during the history lookup still lets the backfill count every restored day", () => restoredYear(async ({ now, git, engine }) => {
+    const walk = git.dayIndex, files = [];
+    git.dayIndex = async options => {
+      git.dayIndex = walk;
+      const rows = await walk(options);
+      git.commit({ at: now, path: "Notes/New.md" });
+      await engine.load({ days: 7 });
+      return rows;
+    };
+    git.addedFiles = async ({ head }) => { files.push(head); return []; };
+    const result = await engine.backfill();
+    assert.equal(result.days, 371);
+    assert.equal(files.at(-1), git.headSha(), "the file history belongs to the same commit as the day lists");
+    assert.equal((await engine.load({ days: 7 })).heat.length, 371);
+  }));
+
+  it("an incomplete backfill fails with diagnostics and the next attempt can finish", () => restoredYear(async ({ now, first, git, engine, gen, logs }) => {
+    const walk = git.dayIndex;
+    let attempts = 0;
+    git.dayIndex = async options => {
+      const rows = await walk(options);
+      if (++attempts <= 5) await gen.index.cover(git, git.commit({ at: now }), first);
+      return rows;
+    };
+    await assert.rejects(engine.backfill(), error => error.message === READ_FAILED);
+    assert.ok(attempts > 1 && attempts <= 3, "bounded retries");
+    assert.ok(logs.some(e => e.event === "notify.stats-failed" && e.data.phase === "backfill-days"));
+    git.dayIndex = walk;
+    assert.equal((await engine.backfill()).days, 371);
+  }));
+
+  const DAY_MS = 24 * HOUR_MS;
+  for (const [title, { active, cards = {}, days }] of Object.entries({
+    "quiet weeks count as quiet days": { active: { alice: [50, 49, 1, 0], bob: [50, 0] }, cards: { alice: 51, bob: 51 }, days: { alice: 7, bob: 7 } },
+    "quiet weeks count as quiet days for members without a card": { active: { alice: [50, 49, 1, 0], bob: [50, 0] }, days: { alice: 7, bob: 7 } },
+    "days before the vault's first commit do not count": { active: { alice: [3, 1, 0], bob: [0] }, cards: { alice: 3, bob: 3 }, days: { alice: 4, bob: 4 } },
+    "days before a new member's card do not count": { active: { alice: [50, 0], bob: [2, 0] }, cards: { alice: 51, bob: 2 }, days: { alice: 7, bob: 3 } },
+    "a member who wrote before the card was made counts from the first commit": { active: { alice: [50, 0], bob: [40, 5, 0] }, cards: { alice: 51, bob: 2 }, days: { alice: 7, bob: 7 } },
+  })) it(`${title}, before the past year is counted as after it`, async () => {
+    const now = new Date(2026, 4, 16, 18).getTime(), logins = Object.keys(active), scheduler = fakeScheduler(), git = fakeGit();
+    const member = login => ({ id: login, history: [{ at: new Date(now - cards[login] * DAY_MS).toISOString() }] });
+    const api = identityApi({ members: logins.map(id => ({ id, label: id })), lists: { member: Object.keys(cards).map(member) } });
+    const written = logins.flatMap(login => active[login].map(back => ({ login, at: now - back * DAY_MS, path: `Notes/${login}.md`, text: `${login} `.repeat(900) })));
+    for (const change of written.sort((a, b) => a.at - b.at)) git.commit(change);
+    const { engine, dir } = makeHost({ git, api, scheduler, timers: fakeTimers(now) });
+    scheduler.reached = () => true;
+    try {
+      const read = async () => {
+        const result = await engine.load({ days: 7 });
+        const own = login => [result.scores.series[login].score, scoreOf(result.days.slice(-days[login]).map(day => day.series[login]), records.SCORE).score];
+        return { scores: logins.map(own), team: result.scores.total, previous: result.scores.previous };
+      };
+      const before = await read();
+      for (const [score, expected] of before.scores) assert.equal(score, expected);
+      assert.ok(before.team > 0);
+      await engine.backfill();
+      assert.deepEqual(await read(), before);
+    } finally { engine.dispose(); cleanup(dir); }
+  });
+
+  it("a commit already dated tomorrow is counted after midnight and after restoring the index", async () => {
+    const midnight = new Date(2026, 4, 17).getTime(), tomorrow = dayKey(midnight), first = addDays(tomorrow, -3);
+    const git = fakeGit();
+    let now = midnight - 120000;
+    git.commit({ at: now });
+    const early = git.commit({ at: midnight + 180000 });
+    const index = createDayIndex({ now: () => now });
+    await index.cover(git, early, first);
+    now = midnight + HOUR_MS;
+    const head = git.commit({ at: now });
+    await index.cover(git, head, first);
+    assert.deepEqual(index.entry(tomorrow).shas, [head, early]);
+    const restored = createDayIndex({ restored: index.snapshot(), now: () => now });
+    assert.equal(restored.entry(tomorrow).commits, 2);
+    await restored.shasFor(git, head, [tomorrow]);
+    assert.deepEqual(restored.entry(tomorrow).shas, [head, early]);
+  });
+
   it("restored keys need one narrow walk before a stale day is counted", async () => {
     const git = fakeGit();
     const now = Date.now(), today = dayKey(now);
@@ -485,7 +574,7 @@ describe("statistics engine: the host contract", () => {
       git.patchDelay = () => gate.wait();
       const controller = new AbortController();
       const reading = engine.load({ days: 30, signal: controller.signal });
-      await settle(20);
+      await gate.reached;
       const chunksStarted = git.calls.patchLog;
       controller.abort();
       await assert.rejects(reading, error => error.name === "AbortError");
@@ -513,7 +602,7 @@ describe("statistics engine: the host contract", () => {
       git.patchDelay = () => gate.wait();
       const controller = new AbortController();
       const reading = engine.load({ days: 30, signal: controller.signal });
-      await settle(20);
+      await gate.reached;
       assert.ok(signals.some(([name]) => name === "patchLog"), "a chunk's patch log is running");
       assert.ok(signals.some(([name]) => name === "fileEvents"));
       for (const [name, signal] of signals) assert.equal(signal?.aborted, false, `${name} runs under a live signal`);
@@ -539,7 +628,7 @@ describe("statistics engine: the host contract", () => {
       let paused = 0;
       git.patchDelay = async () => { if (paused++ === 0) await gate.wait(); };
       const backfill = engine.backfill().then(result => { order.push("backfill"); return result; });
-      await settle(20);
+      await gate.reached;
       assert.equal(engine.lock.running, "background");
       git.patchDelay = null;
       const read = engine.load({ days: 30 }).then(result => { order.push("read"); return result; });
@@ -636,7 +725,7 @@ describe("statistics engine: the host contract", () => {
       const gate = git.gate();
       git.patchDelay = () => gate.wait();
       const reading = engine.load({ days: 7 });
-      await settle(20);
+      await gate.reached;
       engine.dispose();
       await assert.rejects(reading, /Orbit Notify is unloading\./);
       gate.open();
@@ -652,9 +741,10 @@ describe("statistics engine: the host contract", () => {
       seed(git, { days: 14 });
       const timers = fakeTimers();
       const { engine, logs } = makeHost({ dir, git, api: null, timers });
-      git.patchDelay = () => new Promise(() => {});
+      const gate = git.gate();
+      git.patchDelay = () => gate.wait();
       const reading = engine.load({ days: 7 });
-      await settle(20);
+      await gate.reached;
       timers.advance(STATS_READ_IDLE_DEADLINE_MS - 1);
       await settle(5);
       let settledEarly = false;

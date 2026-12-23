@@ -3,6 +3,7 @@ const { PLACES, LEGACY_ROOT, ROOT } = require("./store-layout");
 const canonicalRoot = layout => (layout === 2 ? ROOT : LEGACY_ROOT);
 
 const CATALOG_SCHEMA = 1;
+const DOCUMENT_STORE = "Identity (document store)";
 const PLACE_INFO = Object.freeze({
   readme: ["md", 0, "Identity (ensureStore)", "kept", "Store index page."],
   scope: ["json", 1, "Board (workspace.configure)", "kept", "Watched/excluded folders and rosterSource: {version, rosterSource, watchedFolders, excludedFolders, maxFiles, maxFileBytes}."],
@@ -10,7 +11,7 @@ const PLACE_INFO = Object.freeze({
   members: ["json", 1, "Identity (roster scan)", "rewritten when roster changes", "Login-only roster projection: {schema, source, sourceHash, members}."],
   memberFolders: ["json", 1, "Identity (member folders)", "kept", "Member folder maps and pending ops: <login>.json."],
   tasks: ["md", 0, "Board and agents (task.*)", "kept", "Earlier single-task notes <uuid>.md (orbit_kind: task)."],
-  tasksDb: ["jsonl", 1, "Identity / Board (OrbitStore)", "append-only per device and month; compacted into packs", "Structured task DB and document metadata records <YYYY-MM>/<login>--<device>.jsonl."],
+  tasksDb: ["jsonl", 1, DOCUMENT_STORE, "append-only per device and month, never rewritten", "What the team set for a page: permission, editors, priority, assignees, linked decision and pinned ID, <YYYY-MM>/<login>--<device>.jsonl. Old Board task copies are read-only."],
   tasksBase: ["base", 0, "Builds before 0.1.0-dev.8", "retired", "Legacy task Bases file retired in 0.1.0-dev.8."],
   decisions: ["md", 0, "Decisions", "kept", "Reference notes of decisions <uuid>.md; definition lives in journal."],
   canvases: ["canvas", 0, "Board (Canvas export)", "kept", "Canvas snapshots <uuid>.canvas."],
@@ -66,9 +67,9 @@ const LIFECYCLE = Object.freeze({
     "restored via operation", "never deleted by lifecycle",
   ],
   tasksDb: [
-    "Identity / Board", "tasks, subtasks, blockers, decisions and document metadata by path",
-    "records follow Path moves when read", "archived flag set in append-only log",
-    "archived flag cleared in append-only log", "soft-deleted tombstone in append-only log",
+    DOCUMENT_STORE, "pages by path and linked decisions",
+    "a move line or Path moves", "follows the move into the archive",
+    "follows the move back or a restore line after deletion", "a delete line retires the page record",
   ],
   tasksBase: ["builds before 0.1.0-dev.8", "the tasks folder", "unchanged", "unchanged", "unchanged", "no longer written"],
   decisions: ["Decisions", "its decision", "kept with its decision", "follows its decision", "follows its decision", "trashed and recreated by restore"],

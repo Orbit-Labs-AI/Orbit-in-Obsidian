@@ -154,7 +154,7 @@ export default {
     for (const host of [maint, bob]) await syncNow(host);
     if (!(await watch(maint)) || !(await watch(bob))) throw new Blocked('the Board view has no renderBody to count list draws with');
     const sources = host => host.eval(() => { try { return window.app.plugins.plugins['orbit-board']?.revisions?.() || null; } catch { return null; } });
-    const lastMoves = host => host.eval(() => { try { const list = window.app.plugins.plugins['orbit-identity']?.moves?.moves || []; return { count: list.length, last: list.slice(-4).map(move => `${move.sha ? move.sha.slice(0, 7) : 'session'} ${move.from} -> ${move.to}`) }; } catch { return null; } });
+    const lastMoves = host => host.eval(() => { try { const list = window.app.plugins.plugins['orbit-identity']?.moves?.list?.() || []; return { count: list.length, last: list.slice(-4).map(move => `${move.sha ? move.sha.slice(0, 7) : 'session'} ${move.from} -> ${move.to}`) }; } catch { return null; } });
     const sourcesBefore = { maint: await sources(maint), bob: await sources(bob) };
     const before = { maint: (await state(maint)).revision, bob: (await state(bob)).revision };
     for (let cycle = 0; cycle < 6; cycle++) {
@@ -166,7 +166,7 @@ export default {
     ctx.check('the Board draws its list on neither device in that minute', drawn.maint === 0 && drawn.bob === 0, drawn.maint || drawn.bob ? { ...drawn, callers: { maint: await callers(maint), bob: await callers(bob) }, sources: { before: sourcesBefore, after: { maint: await sources(maint), bob: await sources(bob) } }, lastMoves: { maint: await lastMoves(maint), bob: await lastMoves(bob) } } : drawn);
     for (const host of [maint, bob]) await host.eval(unwatchBoardDraws);
 
-    const limit = createRequire(import.meta.url)('../../../orbit-sync/src/engine.js').MASS_DELETE;
+    const limit = createRequire(import.meta.url)('../../../orbit-sync/src/deletions.js').MASS_DELETE;
     ctx.require(Number.isInteger(limit) && limit > 0, 'Orbit Sync exports no MASS_DELETE limit');
     const old = oldHistory(limit + 1);
     await commitOld(maint, maintDevice, old.files, 'docs(sync): synthetic task history of an older build', 20 * DAY);
@@ -222,15 +222,15 @@ export default {
     await syncNow(bob); await syncNow(maint); await syncNow(bob);
     const rollBase = await head(bobDevice);
     const tidy = () => bob.eval(async () => {
-      const workspace = window.app.plugins.plugins['orbit-identity'].api.workspace;
-      if (typeof workspace.tidyTaskFiles !== 'function') return { missing: true };
-      workspace.tidyAfter = 0;
-      return workspace.tidyTaskFiles();
+      const { taskFiles } = window.app.plugins.plugins['orbit-identity'].api.workspace;
+      if (typeof taskFiles?.tidyTaskFiles !== 'function') return { missing: true };
+      taskFiles.tidyAfter = 0;
+      return taskFiles.tidyTaskFiles();
     });
     let rolled = null;
     for (let attempt = 0; attempt < 4; attempt++) {
       rolled = await tidy();
-      if (rolled?.missing) throw new Blocked('this build has no workspace.tidyTaskFiles()');
+      if (rolled?.missing) throw new Blocked('this build has no workspace.taskFiles.tidyTaskFiles()');
       if (rolled?.rolled) break;
       await sleep(5000); await syncNow(bob);
     }

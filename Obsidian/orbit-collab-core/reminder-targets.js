@@ -2,10 +2,9 @@
 
 const { archivedPath, protectedPath } = require("./markdown");
 const { t } = require("../orbit-core/runtime/i18n");
-const { CALLOUT: REVIEW_CALLOUT } = require("./review-state");
+const { calloutRow } = require("./review-state");
 const { revealInNote, lineKey, blockKey } = require("./reveal");
 const { place } = require("./store-layout");
-const { parseFenceOpen, isFenceClose } = require("../orbit-core/markdown/fences");
 const taskPlace = record => require("./relevance").taskPlace(record);
 let _router = null;
 const routerOf = app => (_router ||= require("../orbit-core/runtime/router")).getRouter(app);
@@ -13,8 +12,8 @@ const routerOf = app => (_router ||= require("../orbit-core/runtime/router")).ge
 const CANDIDATE_CATEGORIES = new Set(["mention-candidate", "decision-request-candidate"]);
 const pluginApi = (app, id) => { const api = app.plugins?.plugins?.[id]?.api; return api?.version === 1 ? api : null; };
 const OPEN = {
-  "orbit-board": ["openTask", "board.openTask", "Enable Orbit Board to open this task."],
-  "orbit-decisions": ["openDecision", "decisions.openDecision", "Enable Orbit Decisions to open this decision."],
+  "orbit-board": ["openTask", "Enable Orbit Board to open this task.", "board.openTask"],
+  "orbit-decisions": ["openDecision", "Enable Orbit Decisions to open this decision."],
 };
 
 function findVaultFile(app, filePath) {
@@ -30,30 +29,17 @@ function findVaultFile(app, filePath) {
 }
 
 async function openDetails(app, id, targetId, options) {
-  const [method, route, missing] = OPEN[id];
-  const r = app ? routerOf(app) : null;
-  if (r?.has?.(route)) return r.open(route, { id: targetId, ...(options || {}) });
+  const [method, missing, route] = OPEN[id], router = routerOf(app);
+  if (route && router.has(route)) return router.open(route, { id: targetId, ...(options || {}) });
   const api = pluginApi(app, id);
   if (typeof api?.[method] !== "function") throw new Error(t(missing));
   return api[method](targetId, options);
 }
 
-function findReviewCalloutLine(text) {
-  const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
-  let fence = null;
-  for (let i = 0; i < lines.length; i++) {
-    if (fence) { if (isFenceClose(lines[i], fence)) fence = null; continue; }
-    const opened = parseFenceOpen(lines[i]);
-    if (opened) { fence = opened; continue; }
-    if (REVIEW_CALLOUT.test(lines[i])) return i;
-  }
-  return undefined;
-}
-
 async function revealPage(app, path, options) {
   const file = findVaultFile(app, path);
   let line;
-  try { if (file) line = findReviewCalloutLine(await app.vault.cachedRead(file)); } catch { line = undefined; }
+  try { if (file) line = calloutRow(await app.vault.cachedRead(file)); } catch { line = undefined; }
   return revealInNote(app, { path: file?.path || path, line }, options);
 }
 

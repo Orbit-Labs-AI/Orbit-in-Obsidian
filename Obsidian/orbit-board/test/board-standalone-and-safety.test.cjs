@@ -4,11 +4,11 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { createBoardFixture, createDomFixture, createHost, loadBoard } = require("./helpers/board-test-env.cjs");
+const { createBoardFixture } = require("./helpers/board-test-env.cjs");
 
 const BOARD_ROOT = path.resolve(__dirname, "..");
 
-test("V2-COMP-01: orbit-board carries the kit's styles in its bundle and keeps only its own rules in styles.css, standalone without orbit-identity", async () => {
+test("the Board's bundle carries the kit's styles, and its own stylesheet holds only its own rules", async () => {
   const stylesCss = fs.readFileSync(path.join(BOARD_ROOT, "styles.css"), "utf8");
   assert.equal(stylesCss.includes("orbit-core-styles"), false, "styles.css carries no generated core block");
   assert.equal(/--orbit-ui-radius-s\s*:/.test(stylesCss), false, "only the kit's tokens layer declares the --orbit-ui-* tokens");
@@ -50,7 +50,7 @@ test("V2-COMP-01: orbit-board carries the kit's styles in its bundle and keeps o
   }
 });
 
-test("S4-04: retired bases-view and Open task Bases menu entry are completely removed", () => {
+test("no module of the Board mentions the removed Bases view", () => {
   for (const file of fs.readdirSync(path.join(BOARD_ROOT, "src"))) {
     if (!file.endsWith(".js")) continue;
     const text = fs.readFileSync(path.join(BOARD_ROOT, "src", file), "utf8");
@@ -60,7 +60,7 @@ test("S4-04: retired bases-view and Open task Bases menu entry are completely re
   }
 });
 
-test("V2-COMP-02: Board operates gracefully without orbit-identity, orbit-decisions, or orbit-comments", async t => {
+test("without Orbit Identity, Orbit Decisions and Orbit Comments the Board opens every tab and dialog, and says why it cannot write", async t => {
   const f = await createBoardFixture({
     withIdentity: false,
     withDecisions: false,
@@ -91,17 +91,15 @@ test("V2-COMP-02: Board operates gracefully without orbit-identity, orbit-decisi
   const optsBtn = f.view.moreButton;
   assert.ok(optsBtn, "More actions button should exist");
   optsBtn.click();
-  const menu = f.host.Menu.last;
-  assert.ok(menu, "Menu should open");
-  const exportItem = menu.items.find(item => item.icon === "layout-dashboard");
-  const scanItem = menu.items.find(item => item.icon === "folder-search");
+  const exportItem = f.menuItem("Export visible items to Canvas");
+  const scanItem = f.menuItem("Scan scope…");
   assert.equal(exportItem?.disabled, true, "Export to Canvas should be disabled without snapshot");
   assert.equal(scanItem?.disabled, true, "Scan scope should be disabled without workspace");
 
   const { SaveViewModal, ScopeModal } = f.modalsModule;
   const saveModal = new SaveViewModal(f.plugin, f.view);
   saveModal.onOpen();
-  const savePrimary = saveModal.modalEl.querySelector("button.mod-cta") || saveModal.modalEl.querySelectorAll("button").at(-1);
+  const savePrimary = saveModal.modalEl.querySelector("button.mod-cta") || [...saveModal.modalEl.querySelectorAll("button")].at(-1);
   assert.equal(savePrimary?.disabled, true, "Save current view must disable saving when read-only/unavailable");
   saveModal.onClose();
 
@@ -114,22 +112,22 @@ test("V2-COMP-02: Board operates gracefully without orbit-identity, orbit-decisi
   editor.onOpen();
   assert.equal(editor.locked, true, "TaskEditorModal must lock in read-only/standalone mode");
   const assigneeWrap = editor.modalEl.querySelector('[data-field="assignee"]');
-  assert.equal(assigneeWrap?.querySelector("button"), null, "Locked TaskEditorModal hides assignee picker button");
+  assert.ok(!assigneeWrap?.querySelector("button"), "Locked TaskEditorModal hides assignee picker button");
   editor.onClose();
 
   const fLive = await createBoardFixture({ withIdentity: true, canWrite: true });
+  t.after(() => fLive.cleanup());
   const liveEditor = new fLive.taskModalsModule.TaskEditorModal(fLive.plugin, null, {});
   liveEditor.onOpen();
   delete fLive.app.plugins.plugins["orbit-identity"];
   const liveChooseBtn = liveEditor.modalEl.querySelector('[data-field="assignee"] button');
   assert.ok(liveChooseBtn, "Editable modal renders assignee button");
   liveChooseBtn.click();
-  await new Promise(resolve => setTimeout(resolve, 10));
+  await fLive.settle();
   liveEditor.onClose();
-  await fLive.cleanup();
 
-  assert.throws(() => f.plugin.api.createTask({ title: "X" }), /Orbit Identity|workspace|enable/i);
-  assert.throws(() => f.plugin.api.updateTask("t-1", { title: "Y" }), /Orbit Identity|workspace|enable/i);
+  await assert.rejects(f.plugin.api.createTask({ title: "X" }), /Orbit Identity|workspace|enable/i);
+  await assert.rejects(f.plugin.api.updateTask("t-1", { title: "Y" }), /Orbit Identity|workspace|enable/i);
   assert.deepEqual(f.plugin.api.history("t-1"), []);
   assert.deepEqual(f.plugin.api.query({}), []);
   await assert.rejects(() => f.plugin.api.exportCanvas([]), /Orbit Identity|workspace|enable|snapshot/i);
@@ -158,23 +156,31 @@ test("V2-COMP-02: Board operates gracefully without orbit-identity, orbit-decisi
   summaryModal.onOpen();
   assert.equal(summaryModal.primary?.disabled, true, "Open voting controls must disable when orbit-decisions is absent");
   summaryModal.onClose();
-  await fNoDec.cleanup();
-
-  await f.cleanup();
 });
 
-test("V3-22: escapeHtmlOutsideCode and sanitizeBoardMarkdown/renderMarkdown block unsafe HTML, tracking media, and obsidian:// links", async () => {
-  const { doc } = createDomFixture();
+test("Rendered Board images come from the current vault, and stay hidden when its root is unavailable", async t => {
+  const base = "app://" + "k3v9".repeat(9) + "/Users/me/Orbit%20Notes/";
+  const f = await createBoardFixture({ renderHook: async (_app, _md, box) => { box.innerHTML = '<img src="' + base + 'notes/shot.png?3" alt="shot">'; } });
+  t.after(() => f.cleanup());
+  for (const adapter of [{ getResourcePath: path => base + path }, {}]) {
+    const root = f.doc.createElement("div");
+    f.uiModule.renderMarkdown({ app: { vault: { adapter } } }, root, "![[shot.png]]", "notes/a.md", f.plugin);
+    await f.settle();
+    assert.equal(root.querySelectorAll("img").length, adapter.getResourcePath ? 1 : 0);
+  }
+});
+
+test("HTML, media from other servers and obsidian:// links in a text never reach the Board, and code keeps its characters", async t => {
   const renderedInputs = [];
-  const host = createHost({
+  const f = await createBoardFixture({
     renderHook: async (_app, text, el) => {
       renderedInputs.push(text);
       if (text.includes("<")) el.innerHTML = text;
       else el.textContent = text;
     },
   });
-  const { uiModule } = loadBoard(host);
-  const { escapeHtmlOutsideCode, sanitizeBoardMarkdown, renderMarkdown } = uiModule;
+  t.after(() => f.cleanup());
+  const { doc, plugin } = f, { escapeHtmlOutsideCode, sanitizeBoardMarkdown, renderMarkdown } = f.uiModule;
 
   const md = [
     "Prose <script>alert(1)</script> and <img src=x onerror=alert(2)>",
@@ -187,7 +193,7 @@ test("V3-22: escapeHtmlOutsideCode and sanitizeBoardMarkdown/renderMarkdown bloc
     "<node attr='1'/>",
     "~~~",
   ].join("\n");
-  const escaped = escapeHtmlOutsideCode(md);
+  const escaped = escapeHtmlOutsideCode(md).replaceAll("\u2060", "");
   assert.match(escaped, /&lt;script>alert\(1\)&lt;\/script>/);
   assert.match(escaped, /&lt;img src=x onerror=alert\(2\)>/);
   assert.match(escaped, /&lt;img\nsrc='https:\/\/track\.example\/p\.png'>/);
@@ -197,17 +203,14 @@ test("V3-22: escapeHtmlOutsideCode and sanitizeBoardMarkdown/renderMarkdown bloc
   assert.ok(escaped.includes("<div onclick='bad()'>verbatim fence</div>"));
   assert.ok(escaped.includes("<node attr='1'/>"));
 
-  const app = { document: doc };
-  const owner = new host.Component();
-  owner.load();
   const cleanHost = doc.createElement("div");
-  renderMarkdown(app, cleanHost, "Plain **bold** text", "note.md", owner);
-  await new Promise(resolve => setTimeout(resolve, 10));
+  renderMarkdown(plugin, cleanHost, "Plain **bold** text", "note.md", plugin);
+  await f.settle();
   assert.equal(renderedInputs[0], "Plain **bold** text");
 
   const htmlHost = doc.createElement("div");
-  renderMarkdown(app, htmlHost, "Hi <script>boom()</script>", "note.md", owner);
-  await new Promise(resolve => setTimeout(resolve, 10));
+  renderMarkdown(plugin, htmlHost, "Hi <script>boom()</script>", "note.md", plugin);
+  await f.settle();
   assert.equal(renderedInputs[1], "Hi &lt;script>boom()&lt;/script>");
 
   const root = doc.createElement("div");
@@ -217,7 +220,10 @@ test("V3-22: escapeHtmlOutsideCode and sanitizeBoardMarkdown/renderMarkdown bloc
     '<iframe src="https://evil.example"></iframe>',
     '<svg onload="alert(1)"><image href="https://track.example/svg.png"></image></svg>',
     '<img src="https://track.example/pixel.png" alt="tracker" onerror="alert(1)">',
-    '<img src="app://obsidian.md/vault/local.png" alt="local">',
+    '<img src="app://obsidian.md/vault/local.png" alt="program">',
+    '<img src="app://live/Vault/local.png?4" srcset="app://other/Vault/foreign.png 2x" alt="local">',
+    '<img src="app://live/Vault2/other.png" alt="other vault">',
+    '<img src="app://live/Vault/../outside.png" alt="outside">',
     '<video src="https://track.example/v.mp4"></video>',
     '<audio src="https://track.example/a.mp3"></audio>',
     '<a href="obsidian://open?vault=secret" onclick="alert(1)">Bad Obsidian</a>',
@@ -232,17 +238,18 @@ test("V3-22: escapeHtmlOutsideCode and sanitizeBoardMarkdown/renderMarkdown bloc
     '<a href="#heading">Safe Anchor</a>',
     '<a href="notes/todo.md">Safe Relative</a>',
   ].join("");
-  sanitizeBoardMarkdown(root);
+  sanitizeBoardMarkdown(root, { vault: { adapter: { getResourcePath: file => "app://live/Vault/" + file } } });
 
   assert.equal(root.querySelectorAll("script, style, iframe, video, audio, image").length, 0);
-  const imgs = root.querySelectorAll("img");
+  const imgs = [...root.querySelectorAll("img")];
   assert.equal(imgs.length, 1);
-  assert.equal(imgs[0].getAttribute("src"), "app://obsidian.md/vault/local.png");
+  assert.equal(imgs[0].getAttribute("src"), "app://live/Vault/local.png?4");
+  assert.equal(imgs[0].getAttribute("srcset"), null);
   for (const svg of root.querySelectorAll("svg")) {
     assert.equal(svg.getAttribute("onload"), null);
     assert.equal(svg.querySelectorAll("image, script").length, 0);
   }
-  const links = root.querySelectorAll("a");
+  const links = [...root.querySelectorAll("a")];
   assert.equal(links.length, 11);
   for (const link of links) {
     assert.equal(link.getAttribute("onclick"), null);
@@ -257,5 +264,26 @@ test("V3-22: escapeHtmlOutsideCode and sanitizeBoardMarkdown/renderMarkdown bloc
   assert.equal(links[9].getAttribute("href"), "#heading");
   assert.equal(links[10].getAttribute("href"), "notes/todo.md");
 
-  owner.unload();
+});
+
+test("new task paths take the current member folder from Identity's API or its earlier settings", async t => {
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  const identity = f.app.plugins.plugins["orbit-identity"];
+  const target = () => f.uiModule.memberTaskNotePath(f.app, {}, "bob");
+  identity.settings.memberRoot = "Old";
+  assert.equal(target(), "Old/bob (@bob)/任务与待办.md");
+  identity.api.memberRoot = () => "New";
+  assert.equal(target(), "New/bob (@bob)/任务与待办.md");
+});
+
+test("A task has one home: neither the board menu nor the plugin's API offers to copy tasks into a second store", async t => {
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  f.view.selectTab("tasks", "");
+  f.view.openBoardMenu({ detail: 1, clientX: 1, clientY: 1 });
+  const titles = [...f.kit.menus].at(-1).items.map(item => item.title);
+  assert.ok(titles.includes("Refresh"), "the board menu is open");
+  assert.deepEqual(titles.filter(title => /migrat|database/i.test(title)), []);
+  assert.deepEqual(Object.keys(f.plugin.api).filter(name => /migrat/i.test(name)), []);
 });

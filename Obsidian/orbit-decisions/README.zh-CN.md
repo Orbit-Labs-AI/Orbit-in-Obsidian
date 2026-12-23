@@ -1,21 +1,33 @@
+---
+added: 2026-10-20
+updated: 2026-12-23
+---
+
 # Orbit Decisions
 
-[English](README.md) | 简体中文 · [功能全景手册](../../docs/human/zh-CN/orbit-collab/features.md) · [协作工作流指南](../../docs/human/zh-CN/orbit-collab/collaboration-workflows.md) · [协议规范（英文）](../orbit-collab-core/CONTRACT.md) · [更新日志](CHANGELOG.zh-CN.md)
+[English](README.md) | 简体中文
 
-**Orbit in Obsidian 团队协作版**（`0.1.0-dev.20`）的去中心化团队投票与决策插件，支持在笔记内嵌投票卡片及看板内嵌决策详情视图中完成单选、多选、修订复核与平局裁决。
+Orbit Decisions 让团队直接在页面里投票。问题和选项以卡片的形式放在讨论它们的页面里，每个人都能看到谁选了什么。每台设备都根据同样的共享记录算出结果，不需要有人计票，也不需要服务器。页面审阅背后的投票，也在这里打开。
 
-## 核心能力
+它是 Orbit in Obsidian 团队版的 10 个插件之一。它需要 Orbit Identity；要讨论一个投票，还需要 Orbit Comments。
 
-- **行内零摩擦发起投票**：在任意笔记输入 `/投票` 快速发起，或选中已有列表右键 **将列表转为投票**，直接在正文插入实时互动投票卡片。
-- **确定性格式二计票规则**：基于纯追加事件日志离线收敛计票，支持法定人数、截止时间、计票宽限期、自动延期、就地修订选项并触发重新复核，以及指定平局裁决人（`team.json`）显式拍板。
-- **看板内嵌详情视图（`OC-39`）**：通过 `api.mountDecisionDetail` 接入 Orbit Board 主从详栏，从看板或 Orbit Notify 点击决策直接展开完整背景、各选项理由、修订与投票轨迹、关联任务与内嵌讨论串。
-- **决策溯源与归档**：支持关联前置/替代决策、只读归档已定案投票，并暴露 12 项 `decision.*` Agent 桥接操作。
+## 相关文档
 
-## 构建与安装
+- [成员指南](../../docs/human/zh-CN/orbit-collab/decisions.md)：投票、发起和结束投票、审阅页面。
+- [决策契约](../../docs/agent/orbit-collab/contract/decisions.zh-CN.md)：记录、哪些票算数、投票何时结束、平票、页面里的投票块。
+- [页面审阅契约](../../docs/agent/orbit-collab/contract/reviews.zh-CN.md)：状态、步骤，以及审阅属于哪个页面。
+- [更新日志](CHANGELOG.zh-CN.md)。
+
+插件的源码在 `src/`。计票和给状态命名的 `decisions-tally.js` 和 `vote-status.js` 在 [Orbit Core](../orbit-core/README.zh-CN.md) 的 `collab/` 里，因为看板和 Orbit Notify 也要用。页面审阅的各个步骤在 [Orbit Collab Core](../orbit-collab-core/README.zh-CN.md) 的 `review.js` 里。
+
+## 构建、测试、安装
+
+在仓库根目录运行：
 
 ```sh
 node Obsidian/orbit-collab-core/build.mjs
+node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-decisions
 bash Obsidian/orbit-decisions/install.sh "/path/to/your vault"
 ```
 
-完整说明见 [任务看板、页边批注、决策与通知](../../docs/human/zh-CN/orbit-collab/collaboration-workflows.md) 与 [CONTRACT.md](../orbit-collab-core/CONTRACT.md)。
+安装脚本会复制 `main.js`、`manifest.json` 和 `styles.css`。之后请在 Obsidian 里启用这个插件。

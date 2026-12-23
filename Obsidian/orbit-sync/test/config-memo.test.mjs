@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { scratch, countingGit, installWindow, configSyncFor, pluginManager, deviceEngine, syncFile, sha256, memoStore, trust } from "./config-fixtures.mjs";
+import { createTeam } from "./held-device.mjs";
 
 const SYNC = "Tools/obsidian/sync.json";
 const PLUGINS = ["alpha", "beta", "gamma"];
@@ -119,6 +120,68 @@ test("a pulled plugin update re-verifies that plugin and the manifests, not ever
   } finally { trust.authorship = authorship; restore(); s.cleanup(); }
 });
 
+test("on a maintainer's device, a pulled change of one team setting judges that file again and no other", async t => {
+  const pluginSetting = id => `Tools/obsidian/plugins/${id}.json`, { authorship } = trust, judged = new Set();
+  const team = createTeam({ [SYNC]: syncFile(["maint", "carol"]), ".obsidian/app.json": "{}", [pluginSetting("alpha")]: '{"width":1}', [pluginSetting("beta")]: '{"width":1}' });
+  t.after(() => { trust.authorship = authorship; team.cleanup(); });
+  trust.authorship = (git, file, ...rest) => { judged.add(file); return authorship(git, file, ...rest); };
+  const maint = await team.device("maintainer", { login: "maint" }).start();
+  await maint.cycle();
+  const before = new Set(judged);
+  for (const file of [SYNC, ".obsidian/app.json", pluginSetting("beta")]) assert.ok(before.has(file), file);
+  judged.clear();
+  team.push("alpha is wider", { [pluginSetting("alpha")]: '{"width":2}' }, "carol");
+  await maint.cycle();
+  assert.equal(maint.read(pluginSetting("alpha")), '{"width":2}');
+  assert.deepEqual([...judged].filter(file => before.has(file)), [pluginSetting("alpha")]);
+});
+
+test("a pull that brings a change of sync.json together with new builds takes the builds, and so does every later start", async () => {
+  const s = scratch();
+  const restore = installWindow();
+  try {
+    s.commit(s.maint, "team", teamFiles({}));
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    const bob = s.clone("bob");
+    const first = await session(s, bob);
+    const before = s.git(bob, "rev-parse", "HEAD").trim();
+    s.commit(s.maint, "the team settings change", { [SYNC]: syncFile(["maint"], { alpha: { policy: "shared" } }) });
+    s.commit(s.maint, "install v2", { ...teamFiles({ alpha: "v2", beta: "v2", gamma: "v2" }), [SYNC]: syncFile(["maint"], { alpha: { policy: "shared" } }) });
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    pull(s, bob);
+    const changed = s.git(bob, "diff", "--name-only", "--no-renames", before, "HEAD").split("\n").filter(Boolean);
+    assert.deepEqual(await first.config.verifyPulledObsidian(changed, before), []);
+    await first.config.saveTrustMemo();
+    first.config.stop();
+    const next = await session(s, bob);
+    next.config.stop();
+    for (const id of PLUGINS) assert.equal(s.read(bob, `.obsidian/plugins/${id}/main.js`), buildOf(id, "v2").main);
+    assert.deepEqual([...next.config.problems.keys()].filter(key => key.startsWith("untrusted-")), []);
+  } finally { restore(); s.cleanup(); }
+});
+
+test("a start does not believe the hashes that an earlier build remembered for the version before the update", async () => {
+  const s = scratch();
+  const restore = installWindow();
+  try {
+    s.commit(s.maint, "team", teamFiles({}));
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    const bob = s.clone("bob"), file = path.join(bob, ".git", ...memoStore.TRUST_MEMO_FILE.split("/"));
+    (await session(s, bob)).config.stop();
+    const stale = JSON.parse(fs.readFileSync(file, "utf8")).facts;
+    s.commit(s.maint, "install v2", teamFiles({ alpha: "v2", beta: "v2", gamma: "v2" }));
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    pull(s, bob);
+    (await session(s, bob)).config.stop();
+    const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+    fs.writeFileSync(file, JSON.stringify({ ...saved, facts: stale, rules: 1, scope: "1:.obsidian" }));
+    const next = await session(s, bob);
+    next.config.stop();
+    assert.deepEqual([...next.config.problems.keys()].filter(key => key.startsWith("untrusted-")), []);
+    assert.equal(s.read(bob, ".obsidian/plugins/alpha/main.js"), buildOf("alpha", "v2").main);
+  } finally { restore(); s.cleanup(); }
+});
+
 test("a plugin reload after an update spawns no Git process when its files are already verified", async () => {
   const s = scratch();
   const restore = installWindow();
@@ -179,6 +242,23 @@ test("the device's verified state survives a corrupt file: it is read as nothing
     const saved = JSON.parse(fs.readFileSync(path.join(bob, ".git", ...memoStore.TRUST_MEMO_FILE.split("/")), "utf8"));
     assert.equal(saved.head, s.git(bob, "rev-parse", "HEAD").trim());
     assert.deepEqual(saved.maintainers, ["maint"]);
+  } finally { restore(); s.cleanup(); }
+});
+
+test("a remembered verdict without a maintainer's version is judged again at the next start, because earlier builds also kept one that was reached while no key was in force", async () => {
+  const s = scratch();
+  const restore = installWindow();
+  try {
+    const file = "Tools/obsidian/protection.json", rules = JSON.stringify({ schema: 1, paths: ["Guides/"] });
+    s.commit(s.maint, "team", { ...teamFiles({}), [file]: rules });
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    const bob = s.clone("bob"), store = path.join(bob, ".git", trust.TRUST_MEMO_FILE);
+    await session(s, bob);
+    const memo = JSON.parse(fs.readFileSync(store, "utf8"));
+    memo.who = [...memo.who.filter(([name]) => name !== file), [file, { trusted: false, login: "maint", sha: null }]];
+    fs.writeFileSync(store, JSON.stringify(memo));
+    const { config } = await session(s, bob);
+    assert.equal(await config.trustedText(file), rules);
   } finally { restore(); s.cleanup(); }
 });
 

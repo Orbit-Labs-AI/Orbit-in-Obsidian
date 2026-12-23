@@ -32,7 +32,7 @@ export default [
     async prepare({ host }) { await arrange(host); await waitFor(host, S.agentMark, { label: 'the folded Agent pane' }); },
     steps: [
       { target: S.row('upper'), text: '上栏放公司、团队、知识与指南。点左边的图标只看那个文件夹，再点一下看这一栏的全部。', badge: 'right' },
-      { target: S.row('middle'), text: '中栏放产品与研发、市场与增长、商务与销售、品牌与设计和其他职能，用法和上栏一样。', badge: 'right' },
+      { target: S.row('middle'), text: '中栏放产品与研发、市场与增长、品牌与设计和其他职能，用法和上栏一样。', badge: 'right' },
       { target: S.row('agent'), text: '下栏是 Agent 和插件维护的文件，默认收起；点这一行的机器人图标展开。', badge: 'right' },
     ],
     clip: S.sidebar,

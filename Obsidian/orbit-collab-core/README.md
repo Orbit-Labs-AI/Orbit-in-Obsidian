@@ -1,33 +1,31 @@
+---
+added: 2026-10-20
+updated: 2026-12-23
+---
+
 # Orbit Collab Core
 
-English | [简体中文](README.zh-CN.md) · [Feature catalog](../../docs/human/en-US/orbit-collab/features.md) · [Overview](../../docs/human/en-US/orbit-collab/index.md) · [Protocol](CONTRACT.md) · [Changelog](CHANGELOG.md)
+English | [简体中文](README.zh-CN.md)
 
-Build coordinator, shared Team collaboration services, suite manifest (`suite.json`), and local Agent Bridge contract for **Orbit in Obsidian Team** (`0.1.0-dev.20` in development; plugin manifests remain at `0.0.9` until `0.1.0` releases). This package is build and domain support—not an installable Obsidian plugin.
+This package builds and tests the 10 plugins of Orbit in Obsidian Team. It is not an Obsidian plugin. Install the plugins, not this folder.
 
-## What it provides
-
-- **Suite manifest and bundler (`suite.json`, `build.mjs`, `install.mjs`)**: Compiles all ten Team plugins from `src/` into pure-ASCII, zero-comment CommonJS bundles (`main.js`, `styles.css`) over [`Obsidian/orbit-core`](../orbit-core/README.md) and installs them into an authorized vault.
-- **Unified central collaboration store (`Collaboration/`)**: Coordinates Layout 2's five top-level groups (`team/`, `records/`, `log/`, `state/`, `reports/`), including the `0.1.0-dev.20` structured task database (`records/tasks-db/`) with lossless migration from legacy member task notes (`OC-39`), publication records (`OC-36 B`), and 1:1 Board/Notify section alignment (`OC-38 B`).
-- **Document lifecycle, reviews, and reminders**: Houses the 12-provider reference graph, transactional archive/delete/restore, automatic attachment manifest updates, multi-round agent page reviews, cross-device reminder receipts, and Git history sources.
-- **Local Agent Bridge**: Routes validated JSON operations from [`Obsidian/orbit-core/node/agent.mjs`](../orbit-core/README.md) to `orbit-identity` and peer plugins. See [CONTRACT.md](CONTRACT.md) and the [Agent Bridge Reference](../../docs/agent/orbit-collab/agent-bridge-reference.md).
+Orbit Identity uses the shared services here for the workspace (`workspace.js`), page reviews (`review.js`) and reminders (`reminders.js`). Code that both editions use belongs in [Orbit Core](../orbit-core/README.md).
 
 ## Build, install and distribution
 
-Requirements: **Node.js 22.19+** (no npm runtime dependencies) and **Obsidian Desktop 1.5.0+** (`1.14.0+` for Diagrams and Orbit Split View).
+Use Node.js 22.19 or newer. From the repository root:
 
 ```sh
 node Obsidian/orbit-collab-core/build.mjs
-node Obsidian/orbit-collab-core/install.mjs "/path/to/your vault" --enable
-```
-
-End users install packaged releases via the one-step installers in `Obsidian/installer/`. Update all installed Team plugins together.
-
-## Verification and release status
-
-```sh
 node Obsidian/orbit-collab-core/build.mjs --check
 node Obsidian/orbit-collab-core/test/run-suites.mjs
 node --test scripts/release-policy.test.mjs
 ```
 
-See [docs/development.md](docs/development.md), [docs/testing.md](docs/testing.md), and the [Release Policy](../../docs/releases.md).
+`plugins.mjs` maps plugin IDs to source folders. `suite.json` records the suite and plugin versions. Edit the sources and rebuild rather than editing `main.js`. Follow the [development guide](docs/development.md) to set the build stamp and [install the checked build](docs/development.md#installing-a-build) with `install.mjs`.
+
+## Where to look
+
+- [Testing](docs/testing.md): select offline tests, reproduce a failure and run isolated Obsidian instances.
+- [Test kit](../orbit-testkit/README.md): runnable examples for clocks, disks, Git and plugin hosts.
+- [Changelog](CHANGELOG.md) and [release workflow](../../docs/releases.md).

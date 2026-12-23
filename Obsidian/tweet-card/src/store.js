@@ -1,6 +1,7 @@
 'use strict';
 
 const { DEFAULTS } = require('./settings');
+const cacheAge = (at, now) => require('../../orbit-core/runtime/cache-age').cacheAge(at, now);
 
 const CACHE_VERSION = 3;
 const RETRY_MAX = 5 * 60e3;
@@ -23,6 +24,8 @@ const retryAfter = (f) => (
     : Math.min(60e3 * 2 ** ((f.count || 1) - 1), RETRY_MAX)
 );
 
+const cacheable = (id, entry) => !id.startsWith('github:') || entry?.public === true;
+
 const section = (saved, key) => {
   const val = saved?.v === CACHE_VERSION ? saved[key] : null;
   return val && typeof val === 'object' && !Array.isArray(val) ? val : {};
@@ -33,7 +36,7 @@ class CardStore {
     Object.assign(this, {
       providers, persist, persistHeights,
       entries: new Map(), heights: new Map(), failures: new Map(), loading: new Map(),
-      queue: [], active: 0, deadlines: new Set(),
+      queue: [], active: new Set(),
       limit: DEFAULTS.cacheSize, staleAfter: DEFAULTS.refreshHours * 3600e3, offline: false, app: null, savedCount: 0,
     });
     this.hydrate(saved);
@@ -52,42 +55,54 @@ class CardStore {
       if (!this.heights.has(k) && Number.isFinite(h) && h > 0) this.heights.set(k, h);
     }
     capMap(this.heights, 500);
+    return list.some(([id, entry]) => !cacheable(id, entry));
   }
 
   valid(id, entry) {
     const prov = (this.providers || require('./registry').byId).get(id.slice(0, id.indexOf(':')));
-    return Boolean(prov && entry && Number.isFinite(entry.fetched) && prov.valid(entry.data));
+    return Boolean(prov && entry && cacheable(id, entry) && Number.isFinite(entry.fetched) && prov.valid(entry.data));
   }
 
-  recentFailure(id) {
+  get offline() { return this._offline; }
+
+  set offline(value) {
+    this._offline = Boolean(value);
+    if (this._offline) this.cancelRequests();
+  }
+
+  recentFailure(id, now) {
     const f = this.failures.get(id);
-    return f && Date.now() - f.at < retryAfter(f) ? f : null;
+    return f && cacheAge(f.at, now) < retryAfter(f) ? f : null;
   }
 
   peek(ref) {
     const entry = this.entries.get(ref.id);
-    if (!entry) return this.recentFailure(ref.id);
-    entry.used = Date.now();
+    const now = Date.now();
+    if (!entry) return this.recentFailure(ref.id, now);
+    entry.used = now;
     touch(this.entries, ref.id, entry);
     const ttl = ref.provider.ttl?.(ref.key) ?? this.staleAfter;
-    const stale = !this.offline && Date.now() - entry.fetched > ttl && !this.recentFailure(ref.id);
+    const stale = !this.offline && cacheAge(entry.fetched, now) > ttl && !this.recentFailure(ref.id, now);
     return { state: 'ok', data: entry.data, stale };
   }
 
   load(ref, opts = {}) {
+    if (this.disposed) return Promise.resolve({ state: 'error' });
     if (this.offline) return Promise.resolve({ state: 'offline' });
     const force = Boolean(opts?.force);
     if (force) this.failures.delete(ref.id);
     if (this.loading.has(ref.id)) return this.loading.get(ref.id);
     const previous = this.entries.get(ref.id) || null;
-    const task = async () => {
+    const current = () => this.loading.get(ref.id) === job;
+    const task = async (signal) => {
+      if (this.offline || signal.aborted || !current()) return { state: 'error' };
       const t0 = Date.now();
       try {
-        const res = await ref.provider.fetch(ref, { app: this.app, store: this, previous, force });
-        this.report?.(Date.now() - t0, res.state, null, ref.provider.id);
+        const res = await ref.provider.fetch(ref, { app: this.app, store: this, previous, force, signal });
+        if (!signal.aborted) this.report?.(Date.now() - t0, res.state, null, ref.provider.id);
         return res;
       } catch (err) {
-        this.report?.(Date.now() - t0, 'error', err, ref.provider.id);
+        if (!signal.aborted) this.report?.(Date.now() - t0, 'error', err, ref.provider.id);
         throw err;
       }
     };
@@ -95,8 +110,9 @@ class CardStore {
       this.queue.push({ task, resolve, reject, ref });
       this.pump();
     })
-      .then((res) => this.settle(ref, res), () => this.fail(ref, 'error'))
-      .finally(() => this.loading.delete(ref.id));
+      .catch(() => ({ state: 'error' }))
+      .then((res) => current() ? this.settle(ref, res) : { state: this.offline ? 'offline' : 'error' })
+      .finally(() => { if (current()) this.loading.delete(ref.id); });
     this.loading.set(ref.id, job);
     return job;
   }
@@ -122,15 +138,17 @@ class CardStore {
       this.fail(ref, 'error');
       return { state: 'ok', data: entry.data };
     }
+    this.failures.delete(id);
+    if (!cacheable(id, res)) return { state: 'ok', data: res.data };
     const saved = {
       data: res.data,
+      ...(res.public ? { public: true } : {}),
       fetched: now,
       used: now,
       ...(res.partial ? { partial: true } : {}),
       ...(res.etag ? { etag: res.etag } : {}),
     };
     touch(this.entries, id, saved);
-    this.failures.delete(id);
     this.trim();
     this.persist();
     return { state: 'ok', data: res.data };
@@ -138,53 +156,62 @@ class CardStore {
 
   fail(ref, state) {
     const prev = this.failures.get(ref.id);
-    const failure = { state, at: Date.now(), count: prev?.state === state ? prev.count + 1 : 1 };
+    const at = Date.now();
+    const repeated = prev?.state === state && Number.isFinite(cacheAge(prev.at, at));
+    const failure = { state, at, count: repeated ? prev.count + 1 : 1 };
     touch(this.failures, ref.id, failure);
     return failure;
   }
 
   pump() {
-    while (!this.disposed && this.active < MAX_PARALLEL && this.queue.length) {
+    while (!this.disposed && !this.offline && this.active.size < MAX_PARALLEL && this.queue.length) {
       const job = this.queue.shift();
-      this.active += 1;
-      let open = true;
+      const controller = new AbortController();
       const release = () => {
-        if (!open) return false;
-        open = false;
+        if (!this.active.delete(cancel)) return false;
         clearTimeout(deadline);
-        this.deadlines.delete(deadline);
-        this.active -= 1;
         this.pump();
         return true;
       };
-      const deadline = setTimeout(() => {
+      const cancel = (err) => {
         if (!release()) return;
-        const err = new Error('timeout');
-        if (job.ref) this.report?.(FETCH_JOB_DEADLINE_MS, 'error', err, job.ref.provider.id);
+        controller.abort(err);
+        if (err) this.report?.(FETCH_JOB_DEADLINE_MS, 'error', err, job.ref.provider.id);
         job.reject(err);
-      }, FETCH_JOB_DEADLINE_MS);
-      this.deadlines.add(deadline);
-      Promise.resolve().then(job.task).then(
+      };
+      const deadline = setTimeout(() => cancel(new Error('timeout')), FETCH_JOB_DEADLINE_MS);
+      this.active.add(cancel);
+      Promise.resolve().then(() => job.task(controller.signal)).then(
         (v) => { if (release()) job.resolve(v); },
         (e) => { if (release()) job.reject(e); },
       );
     }
   }
 
+  cancelRequests() {
+    this.loading.clear();
+    for (const job of this.queue.splice(0)) job.resolve({ state: 'error' });
+    for (const cancel of this.active) cancel();
+  }
+
   dispose() {
     this.disposed = true;
-    for (const timer of this.deadlines) clearTimeout(timer);
-    this.deadlines.clear();
-    this.queue.length = 0;
+    this.cancelRequests();
   }
 
   trim() {
     capMap(this.entries, Math.max(this.limit, 50));
     const now = Date.now();
-    for (const [id, f] of this.failures) {
-      if (now - f.at >= retryAfter(f)) this.failures.delete(id);
+    for (const id of this.failures.keys()) {
+      if (!this.recentFailure(id, now)) this.failures.delete(id);
     }
     capMap(this.failures, 500);
+  }
+
+  invalidateRequests(provider) {
+    for (const map of [this.failures, this.loading]) {
+      for (const id of map.keys()) if (id.startsWith(`${provider}:`)) map.delete(id);
+    }
   }
 
   forget(ids) {
@@ -212,6 +239,7 @@ class CardStore {
     const all = [...this.entries.entries()];
     let size = 0;
     for (let i = all.length - 1; i >= 0 && parts.length < this.limit; i -= 1) {
+      if (!cacheable(...all[i])) continue;
       const part = `${JSON.stringify(all[i][0])}:${JSON.stringify(all[i][1])}`;
       if (size + part.length > CACHE_FILE_MAX_CHARS) break;
       size += part.length + 1;

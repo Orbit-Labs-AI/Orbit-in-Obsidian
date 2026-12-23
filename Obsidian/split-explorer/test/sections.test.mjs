@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { loadPlugin } from "./load-plugin.mjs";
+import { sidebarWith } from "../../orbit-testkit/obsidian/file-explorer.mjs";
+import { loadModules } from "./modules.mjs";
+import { identityWith, PANES, PLUGIN_ID, team } from "./vault-device.mjs";
 
-const { sections } = loadPlugin(["sections"]);
 const {
-  followLayers, SectionLayout, SECTIONS_KEY, SECTIONS_ACCOUNT_KEY, receiverOf, visibleSizes, receiverGrows, moveBoundary,
+  SECTIONS_KEY, SECTIONS_ACCOUNT_KEY, receiverOf, visibleSizes, receiverGrows, moveBoundary,
   dimensionsFromVisible, unfoldDimensions, restoreDimensions, sameDimensions, sharesOf, mergeShares, readRecord,
-} = sections;
+} = loadModules().core("sections");
 
 const close = (actual, expected, tolerance = 0.01) => assert.ok(actual.every((value, at) => Math.abs(value - expected[at]) <= tolerance), `${JSON.stringify(actual)} ≉ ${JSON.stringify(expected)}`);
 
@@ -99,188 +100,191 @@ test("a stored record is read only in its own version and shape; anything else i
   assert.equal(readRecord({ v: 1, sizes: { upper: 50 }, folded: [] }).sizes, null);
 });
 
-test("a new device starts with the Agent pane folded", () => {
-  const { plugin } = fixture();
-  const layout = new SectionLayout(plugin);
-  layout.load();
-  assert.deepEqual(layout.foldedKeys(), ["agent"]);
-});
+const layoutWith = sizes => sidebarWith(...Object.values(PANES).map((type, at) => [type, sizes[at]]));
+const FOLDED = "split-explorer-pane-folded";
+const HEIGHT = "--split-explorer-folded-height";
 
-function fixture({ storage = new Map(), login = null, dims = [30, 25, 45] } = {}) {
-  const calls = { setDimension: [], saveLayout: 0 };
-  const el = () => {
-    const classes = new Set();
-    const style = new Map();
-    return { dataset: {}, toggleClass: (name, on) => (on ? classes.add(name) : classes.delete(name)), removeClass: (...names) => names.forEach((name) => classes.delete(name)), hasClass: (name) => classes.has(name),
-      style: { setProperty: (key, value) => style.set(key, value), removeProperty: (key) => style.delete(key), getPropertyValue: (key) => style.get(key) ?? "" } };
-  };
-  const split = { children: [] };
-  const types = ["file-explorer", "split-explorer-middle", "split-explorer-agent"];
-  const leaves = {};
-  const build = (values) => {
-    split.children = values.map((dimension, at) => {
-      const group = { dimension, parent: split, containerEl: el(), children: [], setDimension(value) { calls.setDimension.push([at, Math.round(value * 100) / 100]); this.dimension = value; } };
-      const leaf = { parent: group, view: {} };
-      group.children.push(leaf);
-      leaves[types[at]] = [leaf];
-      return group;
-    });
-  };
-  build(dims);
-  const plugin = {
-    login, unloading: false, splitActive: true, rows: new Map(), isPanes: () => true, isUnified: () => false,
-    app: {
-      loadLocalStorage: (key) => (storage.has(key) ? storage.get(key) : null),
-      saveLocalStorage: (key, value) => (value === null ? storage.delete(key) : storage.set(key, JSON.parse(JSON.stringify(value)))),
-      workspace: { getLeavesOfType: (type) => leaves[type] ?? [], requestSaveLayout: () => { calls.saveLayout += 1; } },
+async function sidebar(t, { login = null, sizes = [30, 25, 45], ...options } = {}) {
+  const calls = { dimensions: 0, saves: 0 };
+  const { d, identity } = await team(t, {
+    identity: identityWith({ actor: login }), layout: layoutWith(sizes), settings: { switcher: "Work\n\nOther" },
+    onProgram({ app: { workspace } }) {
+      const { prototype } = workspace.classes.WorkspaceSplit;
+      const save = workspace.requestSaveLayout.bind(workspace);
+      prototype.setDimension = function (value) { calls.dimensions += 1; return Object.getPrototypeOf(prototype).setDimension.call(this, value); };
+      workspace.requestSaveLayout = () => { calls.saves += 1; save(); };
     },
-  };
-  return { plugin, split, calls, storage, rebuild: build };
+    ...options,
+  });
+  const groups = () => d.app.workspace.leftSplit.children;
+  const written = () => { const { dimensions, saves } = calls; Object.assign(calls, { dimensions: 0, saves: 0 }); return [dimensions, saves]; };
+  const stored = account => d.app.loadLocalStorage(SECTIONS_KEY + (account ? ":" + account : ""));
+  return { d, identity, groups, written, stored, sizes: () => groups().map(group => Math.round(group.dimension)) };
 }
 
-test("the sizes a member gave the panes come back after the sidebar is rebuilt with other sizes, and only then", () => {
-  const { plugin, split, calls, storage, rebuild } = fixture({ login: "Bob" });
-  const layout = new SectionLayout(plugin);
-  layout.load();
-  layout.apply();
-  assert.deepEqual(calls.setDimension, [], "the first sizes seen are taken as the member's, without a write");
-  assert.deepEqual(storage.get(`${SECTIONS_KEY}:bob`).sizes, { upper: 30, middle: 25, agent: 45 });
-  assert.equal(storage.get(SECTIONS_ACCOUNT_KEY), "bob");
-  layout.apply();
-  assert.deepEqual(calls.setDimension, [], "nothing changed, nothing is written");
-  split.children[0].dimension = 40;
-  split.children[1].dimension = 15;
-  layout.apply();
-  assert.deepEqual(calls.setDimension, [], "a change of the same tab groups is the member's own and is kept");
-  assert.deepEqual(storage.get(`${SECTIONS_KEY}:bob`).sizes, { upper: 40, middle: 15, agent: 45 });
-  rebuild([70, 15, 15]);
-  layout.apply();
-  assert.deepEqual(split.children.map((group) => Math.round(group.dimension)), [40, 15, 45], "a rebuilt sidebar gets the member's sizes back");
-  assert.equal(calls.saveLayout, 1);
+test("a new device starts with the Agent pane folded", async t => {
+  const { d } = await sidebar(t);
+  assert.deepEqual(d.plugin.sections.foldedKeys(), ["agent"]);
+  assert.ok(d.view("agent").leaf.parent.containerEl.hasClass(FOLDED));
 });
 
-test("each account on a device has its own sizes and folds, and a device remembers its last account until the login is known", () => {
-  const storage = new Map();
-  const first = fixture({ storage, login: "alice" });
-  const alice = new SectionLayout(first.plugin);
-  alice.load();
-  alice.apply();
-  alice.setFolded("agent", false);
-  alice.setFolded("middle", true);
-  const second = fixture({ storage, login: null, dims: [20, 20, 60] });
-  const early = new SectionLayout(second.plugin);
-  early.load();
-  assert.deepEqual(early.foldedKeys(), ["middle"], "before the login is known the last account's choices apply");
-  second.plugin.login = "carol";
-  early.apply();
-  assert.deepEqual(early.foldedKeys(), ["agent"], "another account starts from its own record, here the old build's default");
-  assert.ok(storage.has(`${SECTIONS_KEY}:alice`) && storage.has(`${SECTIONS_KEY}:carol`));
+test("the sizes a member gave the panes come back after the sidebar is rebuilt with other sizes, and only then", async t => {
+  const { d, groups, written, stored, sizes } = await sidebar(t, { login: "Bob" });
+  assert.deepEqual(sizes(), [30, 25, 45]);
+  assert.equal(written()[1], 0, "the first sizes seen are taken as the member's, without a write");
+  assert.deepEqual(stored().sizes, { upper: 30, middle: 25, agent: 45 }, "remembered for the device while the login is still being read");
+  d.plugin.applySections();
+  assert.deepEqual(written(), [0, 0], "nothing changed, nothing is written");
+  groups()[0].setDimension(40);
+  groups()[1].setDimension(15);
+  written();
+  d.plugin.applySections();
+  assert.deepEqual(written(), [0, 0], "a change of the same tab groups is the member's own and is kept");
+  assert.deepEqual(stored("bob").sizes, { upper: 40, middle: 15, agent: 45 });
+  assert.equal(d.app.loadLocalStorage(SECTIONS_ACCOUNT_KEY), "bob");
+  await d.on(d.app.workspace.changeLayout(layoutWith([70, 15, 15])));
+  assert.deepEqual(sizes(), [40, 15, 45], "a rebuilt sidebar gets the member's sizes back");
+  assert.equal(written()[1], 1);
 });
 
-test("folding writes no pane size, and a folded pane draws at its header with the receiver's grow set", () => {
-  const { plugin, split, calls } = fixture();
-  const layout = new SectionLayout(plugin);
-  layout.load();
-  layout.setFolded("agent", false);
-  layout.setFolded("agent", true);
-  assert.deepEqual(calls.setDimension, []);
-  assert.ok(split.children[2].containerEl.hasClass("split-explorer-pane-folded"));
-  assert.equal(split.children[2].containerEl.style.getPropertyValue("--split-explorer-folded-height"), "36px");
-  layout.dispose();
-  assert.ok(!split.children[2].containerEl.hasClass("split-explorer-pane-folded"), "unloading removes the fold");
-  assert.equal(split.children[2].containerEl.style.getPropertyValue("--split-explorer-folded-height"), "");
+test("each account on a device has its own sizes and folds, and a device remembers its last account until the login is known", async t => {
+  const { d, identity, stored } = await sidebar(t, { login: "alice" });
+  const folded = () => d.plugin.sections.foldedKeys();
+  d.plugin.setSectionFolded("agent", false);
+  d.plugin.setSectionFolded("middle", true);
+  identity.state.actor = null;
+  await d.restart();
+  assert.deepEqual(folded(), ["middle"], "before the login is known the last account's choices apply");
+  identity.state.actor = "carol";
+  d.app.workspace.trigger("orbit-identity:changed");
+  await d.settle();
+  assert.deepEqual(folded(), ["agent"], "another account starts from the device's first record, not from the last account's");
+  d.plugin.setSectionFolded("upper", true);
+  assert.deepEqual([stored("alice").folded, stored("carol").folded], [["middle"], ["agent", "upper"]]);
 });
 
-test("the dividers and the pane marks leave the tab order while a dialog, a menu or a popover covers them, and come back when it closes", () => {
-  const names = ["modal-container", "menu", "suggestion-container", "orbit-ui-overlay"];
-  const body = { children: [], querySelector(selector) { return this.children.find((child) => selector.includes(":scope > ." + child.cls)) ?? null; } };
-  const separator = { inert: false }, mark = { inert: false };
-  const doc = { body, querySelectorAll: () => [separator, mark] };
-  assert.equal(followLayers(doc), false);
-  for (const name of names) {
-    body.children = [{ cls: name }];
-    followLayers(doc);
-    assert.deepEqual([separator.inert, mark.inert], [true, true], name + " covers them");
-    body.children = [];
-    followLayers(doc);
-    assert.deepEqual([separator.inert, mark.inert], [false, false], name + " closed");
-  }
-  body.children = [{ cls: "workspace" }];
-  assert.equal(followLayers(doc), false, "the workspace itself covers nothing");
-  const observers = [];
-  globalThis.MutationObserver = class { constructor(fn) { this.fn = fn; observers.push(this); } observe(target, options) { this.target = target; this.options = options; } disconnect() { this.off = true; } };
-  globalThis.document = doc;
-  try {
-    const { plugin } = fixture({ login: "bob" });
-    const layout = new SectionLayout(plugin);
-    layout.watchLayers();
-    layout.watchLayers();
-    assert.equal(observers.length, 1, "one observer");
-    assert.equal(observers[0].target, body);
-    assert.deepEqual(observers[0].options, { childList: true });
-    body.children = [{ cls: "modal-container" }];
-    observers[0].fn();
-    assert.deepEqual([separator.inert, mark.inert], [true, true]);
-    layout.dispose();
-    assert.equal(observers[0].off, true);
-    assert.deepEqual([separator.inert, mark.inert], [false, false], "an unload leaves nothing out of reach");
-  } finally {
-    delete globalThis.MutationObserver;
-    delete globalThis.document;
-  }
+test("folding writes no pane size, and a folded pane draws at its header with the receiver's grow set", async t => {
+  const { d, groups, written } = await sidebar(t);
+  const el = groups()[2].containerEl;
+  const row = el.querySelector(".split-explorer-row");
+  const box = (top, height) => ({ left: 0, top, width: 200, height });
+  groups().forEach((group, at) => d.dom.place(group.containerEl, box(at * 300, 300)));
+  d.dom.place(row, box(600, 34));
+  d.plugin.setSectionFolded("agent", false);
+  assert.ok(!el.hasClass(FOLDED));
+  written();
+  d.plugin.setSectionFolded("agent", true);
+  assert.deepEqual(written(), [0, 0]);
+  assert.ok(el.hasClass(FOLDED));
+  assert.equal(el.style.getPropertyValue(HEIGHT), "36px");
+  assert.ok(groups()[1].containerEl.hasClass("split-explorer-pane-receiver"));
+  await d.host.unload(PLUGIN_ID);
+  assert.ok(!el.hasClass(FOLDED), "unloading removes the fold");
+  assert.equal(el.style.getPropertyValue(HEIGHT), "");
 });
 
-test("disposing SectionLayout mid-drag removes is-grabbing and is-active classes and aborts pointer listeners", () => {
-  const { plugin, split } = fixture({ dims: [50, 50, 0] });
-  const makeClassEl = () => {
-    const classes = new Set();
-    return {
-      addClass: (...names) => names.forEach((n) => classes.add(n)),
-      removeClass: (...names) => names.forEach((n) => classes.delete(n)),
-      hasClass: (n) => classes.has(n),
-    };
-  };
-  const body = makeClassEl();
-  const winListeners = new Map();
-  const win = {
-    addEventListener(type, fn, opts) {
-      if (!winListeners.has(type)) winListeners.set(type, new Set());
-      winListeners.get(type).add(fn);
-      opts?.signal?.addEventListener("abort", () => winListeners.get(type)?.delete(fn), { once: true });
-    },
-    requestAnimationFrame: (fn) => { fn(); return 1; },
-    cancelAnimationFrame: () => {},
-  };
-  const doc = { body, defaultView: win };
-  const handle = { ...makeClassEl(), ownerDocument: doc, setPointerCapture: () => {} };
-  split.children[0].resizeHandleEl = handle;
-  for (let i = 0; i < split.children.length; i++) {
-    split.children[i].containerEl.getBoundingClientRect = () => ({ top: i * 300, height: 300 });
-  }
-  const layout = new SectionLayout(plugin);
-  layout.folded.clear();
-  let prevented = 0;
-  layout.onPointerDown({
-    button: 0,
-    clientY: 300,
-    pointerId: 1,
-    target: handle,
-    preventDefault: () => { prevented += 1; },
-    stopPropagation: () => {},
-    stopImmediatePropagation: () => {},
+for (const [version, place] of [["1.15.1", "with the list in one box"], ["1.16.2", "beside the box of the list"]]) {
+  test(`a pane has one toolbar, the plugin's own, and folds to its height when Obsidian ${version} puts its toolbar ${place}`, async t => {
+    const { d, groups } = await sidebar(t, { version, styled: true });
+    d.dom.document.head.createEl("style", { text: ".nav-header { padding: 8px; } .nav-buttons-container { height: 24px; } .search-input-container { height: 30px; }" });
+    const parts = groups().map(({ containerEl }) => ({
+      group: containerEl, row: containerEl.querySelector(".split-explorer-row"), list: containerEl.querySelector(".nav-files-container"),
+      header: containerEl.querySelector(".nav-header"), buttons: containerEl.querySelector(".nav-buttons-container"),
+    }));
+    const top = el => el.getBoundingClientRect().top;
+    const height = el => el.getBoundingClientRect().height;
+    assert.equal(parts[0].header.parentElement === parts[0].list.parentElement, version === "1.15.1");
+    d.plugin.setSectionFolded("agent", false);
+    for (const { group, row, header, buttons } of parts) {
+      assert.ok(!d.dom.isShown(buttons), "Obsidian's buttons are hidden");
+      assert.equal(height(header), 0);
+      assert.equal(top(row), top(group), "nothing stands above the pane's own row");
+    }
+
+    const { group, row, header, list } = parts[1];
+    const search = header.createDiv("search-input-container");
+    assert.ok(top(row) < top(search) && top(search) < top(list), "the search field opens between the row and the list");
+    const head = Math.ceil(height(row)) + 2 + "px";
+    for (const round of ["the first fold", "a fold measured again", "a second fold"]) {
+      if (round === "a fold measured again") d.plugin.applySections();
+      else d.plugin.setSectionFolded("middle", true);
+      assert.equal(group.style.getPropertyValue(HEIGHT), head, round);
+      assert.ok(!d.dom.isShown(search) && !d.dom.isShown(list), round);
+      if (round !== "the first fold") d.plugin.setSectionFolded("middle", false);
+    }
+
+    await d.host.unload(PLUGIN_ID);
+    assert.ok(d.dom.isShown(parts[0].buttons), "an unload gives Obsidian's toolbar back");
   });
-  assert.equal(prevented, 1);
-  assert.ok(layout.drag);
-  assert.equal(handle.hasClass("is-active"), true);
-  assert.equal(body.hasClass("is-grabbing"), true);
-  assert.equal(winListeners.get("pointermove")?.size, 1);
-  assert.equal(winListeners.get("pointerup")?.size, 1);
+}
 
-  layout.dispose();
-  assert.equal(layout.drag, null);
-  assert.equal(handle.hasClass("is-active"), false);
-  assert.equal(body.hasClass("is-grabbing"), false);
-  assert.equal(winListeners.get("pointermove")?.size, 0);
-  assert.equal(winListeners.get("pointerup")?.size, 0);
-  assert.equal(winListeners.get("pointercancel")?.size, 0);
+test("each change between panes and lists on Obsidian 1.16.2 shows one toolbar: the plugin's row in a pane, Obsidian's buttons in the lists", async t => {
+  const { d } = await sidebar(t, { version: "1.16.2", styled: true });
+  const toolbars = () => {
+    const { containerEl } = d.view("upper");
+    return { rows: containerEl.querySelectorAll(".split-explorer-row").length, buttons: d.dom.isShown(containerEl.querySelector(".nav-buttons-container")) };
+  };
+  assert.deepEqual(toolbars(), { rows: 1, buttons: false });
+  for (const round of [1, 2]) {
+    await d.on(d.plugin.updateSettings({ layout: "lists" }));
+    await d.settle();
+    assert.deepEqual(toolbars(), { rows: 0, buttons: true }, `lists, round ${round}`);
+    await d.on(d.plugin.updateSettings({ layout: "panes" }));
+    await d.settle();
+    assert.deepEqual(toolbars(), { rows: 1, buttons: false }, `panes, round ${round}`);
+  }
+});
+
+test("the dividers and the pane marks leave the tab order while a dialog, a menu or a popover covers them, and come back when it closes", async t => {
+  const { d, groups } = await sidebar(t);
+  const { Menu, Modal } = d.host.obsidian;
+  const { document } = d.dom;
+  d.plugin.setSectionFolded("agent", false);
+  const parts = [...groups().slice(0, 2).map(group => group.resizeHandleEl), ...document.querySelectorAll(".split-explorer-pane-mark")];
+  assert.equal(parts.length, 5);
+  const inert = async expected => {
+    await d.clock.settle();
+    const shown = parts.filter(part => part.isConnected);
+    return shown.length > 0 && shown.every(part => part.inert === expected);
+  };
+  assert.ok(await inert(false));
+  const plain = name => () => { const el = document.body.createDiv(name); return () => el.remove(); };
+  for (const [name, open] of Object.entries({
+    dialog: () => { const dialog = new Modal(d.app); dialog.open(); return () => dialog.close(); },
+    menu: () => { const menu = new Menu(); menu.showAtPosition({ x: 0, y: 0 }); return () => menu.hide(); },
+    suggestions: plain("suggestion-container"),
+    popover: plain("orbit-ui-overlay"),
+  })) {
+    const close = open();
+    assert.ok(await inert(true), name + " covers them");
+    close();
+    assert.ok(await inert(false), name + " closed");
+  }
+  plain("workspace")();
+  assert.ok(await inert(false), "the workspace itself covers nothing");
+  assert.equal(d.dom.observers().filter(({ kind, targets }) => kind === "MutationObserver" && targets[0] === document.body).length, 1, "one observer");
+  new Modal(d.app).open();
+  assert.ok(await inert(true));
+  await d.host.unload(PLUGIN_ID);
+  assert.ok(await inert(false), "an unload leaves nothing out of reach");
+});
+
+test("disposing SectionLayout mid-drag removes is-grabbing and is-active classes and aborts pointer listeners", async t => {
+  const { d, groups } = await sidebar(t);
+  const { document, window } = d.dom;
+  const moving = () => d.dom.listeners().filter(({ type }) => ["pointermove", "pointerup", "pointercancel"].includes(type)).length;
+  d.plugin.setSectionFolded("agent", false);
+  groups().forEach((group, at) => d.dom.place(group.containerEl, { left: 0, top: at * 300, width: 200, height: 300 }));
+  const handle = groups()[0].resizeHandleEl;
+  const before = moving();
+  const event = new window.PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, clientY: 300, pointerId: 1 });
+  handle.dispatchEvent(event);
+  assert.ok(event.defaultPrevented);
+  assert.ok(handle.hasClass("is-active"));
+  assert.ok(document.body.hasClass("is-grabbing"));
+  assert.equal(moving(), before + 3);
+  await d.host.unload(PLUGIN_ID);
+  assert.ok(!handle.hasClass("is-active"));
+  assert.ok(!document.body.hasClass("is-grabbing"));
+  assert.equal(moving(), before);
 });

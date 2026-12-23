@@ -128,7 +128,7 @@ describe("Identity's start", () => {
     assert.equal(h.calls.workspaceStart, 1);
     assert.equal(h.calls.suggest, 1);
     assert.equal(h.calls.postProcessor, 1);
-    assert.equal(h.app.vault.create, extension.wrappedCreate);
+    assert.equal(h.app.vault.create, extension.attribution.wrappedCreate);
     assert.equal(extension.ready, false);
     assert.deepEqual(h.signals, ["identity:workspace"]);
     extension.dispose();
@@ -326,6 +326,27 @@ describe("Identity's start", () => {
     assert.deepEqual([...h.signals].sort(), ["identity:journal", "identity:workspace"]);
     extension.dispose();
     assert.deepEqual([...h.resets].sort(), ["identity:journal", "identity:workspace"]);
+  });
+
+  it("a note's inherited workspace and Split View's load state follow its API or the previous build", t => {
+    const h = harness(), extension = extensionOf(h), file = { path: "Notes/a.md" };
+    t.after(() => extension.dispose());
+    h.app.vault.getAbstractFileByPath = p => p === file.path ? file : null;
+    h.app.plugins.enabledPlugins.add("orbit-split-explorer");
+    const split = { _loaded: true, settings: { property: "workspace" }, classifier: { inheritedSection: () => "agent" } };
+    h.app.plugins.plugins["orbit-split-explorer"] = split;
+    assert.equal(extension.locationOf(file.path), "agent");
+    split.settings.property = "other";
+    assert.equal(extension.locationOf(file.path), null);
+    split.api = { isLoaded: () => false, sectionOf: () => "agent", inheritedWorkspace: f => f === file ? "human" : null };
+    assert.equal(extension.sectionOf(file.path), null);
+    split.api.isLoaded = () => true;
+    split._loaded = false;
+    assert.equal(extension.sectionOf(file.path), "agent");
+    assert.equal(extension.locationOf(file.path), "human");
+    split.settings.property = "workspace";
+    split.api.inheritedWorkspace = () => null;
+    assert.equal(extension.locationOf(file.path), null, "no inherited workspace is conclusive");
   });
 
   it("reports an Orbit Split View that stays enabled but unloaded, and clears the report once it loads", { timeout: 5000 }, async () => {

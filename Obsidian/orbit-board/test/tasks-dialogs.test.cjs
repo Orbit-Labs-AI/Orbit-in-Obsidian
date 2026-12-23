@@ -2,7 +2,8 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { syntheticTasks, countingTasks, settle, tasksFixture } = require("./helpers/tasks-fixture.cjs");
+const { fire } = require("./helpers/board-test-env.cjs");
+const { syntheticTasks, countingTasks, tasksFixture } = require("./helpers/tasks-fixture.cjs");
 
 const TASK_COUNT = 3000;
 const READS_PER_TASK_LIMIT = 8;
@@ -14,7 +15,7 @@ function openDetails(fixture, id) {
 }
 
 function labelsInput(modal) {
-  const cell = modal.side.querySelectorAll("dd").find(node => node.dataset.field === "labels");
+  const cell = [...modal.side.querySelectorAll("dd")].find(node => node.dataset.field === "labels");
   return cell?.querySelector("input") || null;
 }
 
@@ -34,7 +35,7 @@ test("Board's dialogs are announced as modal dialogs named by their title", asyn
   }
 });
 
-test("New task's subtask row offers Add only once a title is typed, so Tab from the title reaches Create in at most 14 presses (qa-12)", async t => {
+test("New task's subtask row offers Add only once a title is typed, so Tab from the title reaches Create in at most 14 presses", async t => {
   const f = await tasksFixture();
   t.after(() => f.cleanup());
   const editor = new f.taskModalsModule.TaskEditorModal(f.plugin, null, {});
@@ -44,11 +45,36 @@ test("New task's subtask row offers Add only once a title is typed, so Tab from 
   const input = line.querySelector("input"), add = line.querySelector("button");
   assert.equal(add.disabled, true, "Add waits for a title, so the keyboard skips it");
   input.value = "Draft the outline";
-  input.emit("input");
+  fire(input, "input");
   assert.equal(add.disabled, false, "a typed title enables Add");
   input.value = "  ";
-  input.emit("input");
+  fire(input, "input");
   assert.equal(add.disabled, true);
+  editor.close();
+});
+
+test("Create keeps a new project in the editor until the member confirms the name", async t => {
+  const f = await tasksFixture();
+  t.after(() => f.cleanup());
+  const editor = new f.taskModalsModule.TaskEditorModal(f.plugin, null, { title: "Launch" });
+  editor.open();
+  const more = editor.contentEl.querySelector("details.orbit-board-more");
+  more.open = true;
+  fire(more, "toggle");
+  const input = editor.fields.project.el.querySelector("input");
+  input.value = "Winter campaign";
+  fire(input, "input");
+  fire(input, "blur");
+  more.open = false;
+  const saved = [];
+  editor.attempt = () => saved.push(editor.draft().project);
+  fire(editor.form, "submit");
+  assert.deepEqual(saved, []);
+  assert.ok(more.open && f.doc.activeElement === input);
+  assert.equal(input.value, "Winter campaign");
+  fire(input, "keydown", { key: "Enter" });
+  fire(editor.form, "submit");
+  assert.deepEqual(saved, ["Winter campaign"]);
   editor.close();
 });
 
@@ -103,15 +129,15 @@ test("A linked decision that cannot be loaded shows the failure with Retry in th
   editor.open();
   const more = editor.contentEl.querySelector("details.orbit-board-more");
   more.open = true;
-  more.emit("toggle");
+  fire(more, "toggle");
   assert.match(editor.decisionBox.textContent, /Loading decision/);
-  await settle(f);
+  await f.settle();
   assert.doesNotMatch(editor.decisionBox.textContent, /Loading decision/);
   assert.match(editor.decisionBox.textContent, /Could not load this decision/);
-  const retry = editor.decisionBox.querySelectorAll("button").find(button => button.dataset.focusKey === "editor-decision-retry");
+  const retry = [...editor.decisionBox.querySelectorAll("button")].find(button => button.dataset.focusKey === "editor-decision-retry");
   assert.ok(retry, "Retry is offered");
   retry.click();
-  await settle(f);
+  await f.settle();
   assert.equal(thaws, 2, "Retry loads the decision again");
   editor.close();
 });
@@ -140,11 +166,22 @@ test("Copy link in task details writes through the clipboard of the dialog's own
   f.state.tasks = [f.makeRecord("task", "t1", { title: "Copy me", status: "todo", owner: "alice", assignee: "alice", note: "Notes/copy.md" }, { heads: ["h1"] })];
   f.bumpRevision();
   const modal = openDetails(f, "t1");
-  const button = modal.footerStart.querySelectorAll("button").find(node => node.textContent.includes("Copy link"));
+  const button = [...modal.footerStart.querySelectorAll("button")].find(node => node.textContent.includes("Copy link"));
   await modal.copyLink(f.plugin.snapshot().tasks[0], button);
   assert.equal(writes.length, 1);
   assert.match(writes[0], /Notes\/copy/);
   modal.close();
+});
+
+test("Copy link of a to-do in a quote copies the ID that Obsidian knows the quote by, not a link to the whole note", async t => {
+  const f = await tasksFixture();
+  t.after(() => f.cleanup());
+  f.state.tasks = [f.makeRecord("task", "t1", { title: "Pack", status: "todo", owner: "alice", note: "Notes/copy.md" }, { heads: ["h1"], nativeKind: "todo", source: { path: "Notes/copy.md", text: "> - [ ] Pack", line: 1, blockId: "", linkId: "numbers" } })];
+  f.bumpRevision();
+  const modal = openDetails(f, "t1");
+  await modal.copyLink(f.plugin.snapshot().tasks[0], null);
+  modal.close();
+  assert.match(f.dom.clipboard.text, /Notes\/copy(?:\.md)?#\^numbers/);
 });
 
 test("Converting one mention twice opens one dialog, and its details keep Create personal task off while that dialog is open", async t => {
@@ -163,7 +200,7 @@ test("Converting one mention twice opens one dialog, and its details keep Create
   assert.equal(editors().length, 1);
   const details = new TaskDetailModal(f.plugin, "m1");
   details.open();
-  const promote = () => details.footerEnd.querySelectorAll("button").find(node => node.textContent.includes("Create personal task"));
+  const promote = () => [...details.footerEnd.querySelectorAll("button")].find(node => node.textContent.includes("Create personal task"));
   assert.equal(promote().disabled, true);
   editors()[0].close();
   assert.equal(await first, null);
@@ -173,7 +210,6 @@ test("Converting one mention twice opens one dialog, and its details keep Create
 });
 
 test("History shows a loading state while it reads, and a read that never ends turns into an error with Retry", async t => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   const f = await tasksFixture();
   t.after(() => f.cleanup());
   let reads = 0;
@@ -182,19 +218,19 @@ test("History shows a loading state while it reads, and a read that never ends t
   f.bumpRevision();
   const modal = openDetails(f, "t1");
   modal.history.open = true;
-  modal.history.emit("toggle");
+  fire(modal.history, "toggle");
   assert.ok(modal.activityEl.querySelector(".orbit-ui-skeleton"), "a loading state shows at once");
-  t.mock.timers.tick(f.taskModalsModule.ACTIVITY_DEADLINE_MS);
-  await settle(f);
-  assert.equal(modal.activityEl.querySelector(".orbit-ui-skeleton"), null);
+  await f.clock.advance(f.taskModalsModule.ACTIVITY_DEADLINE_MS);
+  await f.settle();
+  assert.ok(!modal.activityEl.querySelector(".orbit-ui-skeleton"));
   assert.match(modal.activityEl.textContent, /took too long/);
-  const retry = modal.activityEl.querySelectorAll("button").find(node => node.dataset.action === "retry-history");
+  const retry = [...modal.activityEl.querySelectorAll("button")].find(node => node.dataset.action === "retry-history");
   assert.ok(retry);
   retry.click();
   assert.equal(reads, 2);
   assert.ok(modal.activityEl.querySelector(".orbit-ui-skeleton"));
-  t.mock.timers.tick(f.taskModalsModule.ACTIVITY_DEADLINE_MS);
-  await settle(f);
+  await f.clock.advance(f.taskModalsModule.ACTIVITY_DEADLINE_MS);
+  await f.settle();
   modal.close();
 });
 
@@ -208,16 +244,16 @@ test("History reads only when it opens, and of two overlapping reads only the ne
   const modal = openDetails(f, "t1");
   assert.equal(reads.length, 0, "a closed History reads nothing");
   modal.history.open = true;
-  modal.history.emit("toggle");
+  fire(modal.history, "toggle");
   assert.equal(reads.length, 1);
   f.bumpRevision(state => { state.tasks[0].values = { ...state.tasks[0].values, title: "Watch history again" }; state.tasks[0].heads = ["h2"]; });
   modal.update();
   assert.equal(reads.length, 2, "a changed task reads its open History again");
   reads[1]([]);
-  await settle(f);
+  await f.settle();
   assert.match(modal.activityEl.textContent, /Created the task/);
   reads[0]([{ id: "a1", action: "task-update-completed", at: "2026-11-11T00:00:00.000Z", actor: "alice" }]);
-  await settle(f);
+  await f.settle();
   assert.doesNotMatch(modal.activityEl.textContent, /Updated the task/, "the older read draws nothing");
   modal.close();
 });
@@ -239,6 +275,7 @@ test("After an inline property save redraws its control, keyboard focus returns 
   f.state.tasks = [f.makeRecord("task", "t1", { title: "Due soon", status: "todo", owner: "alice", assignee: "alice", due: "2026-12-01" }, { heads: ["h1"] })];
   f.bumpRevision();
   const modal = openDetails(f, "t1");
+  modal.side.querySelector('[data-focus-key="prop-due"]').focus();
   modal.pendingFocus = "prop-due";
   f.bumpRevision(state => { state.tasks[0].values = { ...state.tasks[0].values, due: "2026-12-02" }; state.tasks[0].heads = ["h2"]; });
   modal.update();
@@ -258,11 +295,11 @@ test("A packed linked decision shows its title in the task editor once it has lo
   editor.open();
   const more = editor.contentEl.querySelector("details.orbit-board-more");
   more.open = true;
-  more.emit("toggle");
+  fire(more, "toggle");
   assert.match(editor.decisionBox.textContent, /Loading decision/);
   f.bumpRevision(state => { state.decisions.push(f.makeRecord("decision", "d-cold", { title: "Ship on Friday", status: "closed", owner: "bob" })); });
   finish();
-  await settle(f);
+  await f.settle();
   assert.match(editor.decisionBox.textContent, /Ship on Friday/);
   editor.close();
 });

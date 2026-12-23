@@ -3,7 +3,10 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { loadLocal } = require("./load.cjs");
-const md = require("../markdown"), personal = require("../personal-tasks"), core = require("../core");
+const { openTaskStore, readDocument } = require("../../orbit-core/collab/document-store");
+const md = require("../markdown"), personal = require("../personal-tasks");
+const { Journal } = require("../../orbit-core/collab/journal");
+const { newId } = require("../../orbit-core/runtime/ids");
 const parseYaml = text => { try { return JSON.parse(text); } catch { return require("../properties").parse(`---\n${text}\n---\n`).frontmatter; } };
 class TFile { constructor(path, body) { this.path = path; this.extension = path.split(".").at(-1); this.stat = { size: Buffer.byteLength(body) }; } }
 const host = { TFile, parseYaml, stringifyYaml: value => JSON.stringify(value, null, 2) };
@@ -14,7 +17,8 @@ function fixture(entries = {}, initialActor = "alice") {
   const put = (p, raw) => { files.set(p, raw); if (!objects.has(p)) objects.set(p, new TFile(p, raw)); objects.get(p).stat.size = Buffer.byteLength(raw); };
   for (const [p, raw] of Object.entries(entries)) put(p, raw);
   const adapter = { exists: async p => files.has(p) || folders.has(p), read: async p => { reads.push(p); if (!files.has(p)) throw new Error("Missing"); return files.get(p); },
-    write: async (p, raw) => { put(p, raw); writes.push(p); }, rename: async (from, to) => { put(to, files.get(from)); files.delete(from); objects.delete(from); }, list: async p => ({ files: [...files.keys()].filter(file => file.startsWith(`${p}/`) && !file.slice(p.length + 1).includes("/")), folders: [] }) };
+    write: async (p, raw) => { put(p, raw); writes.push(p); }, rename: async (from, to) => { put(to, files.get(from)); files.delete(from); objects.delete(from); }, append: async (p, text) => { put(p, (files.get(p) || "") + text); writes.push(p); },
+    list: async p => { const inside = [...files.keys()].filter(f => f.startsWith(`${p}/`)).map(f => f.slice(p.length + 1)); return { files: inside.filter(f => !f.includes("/")).map(f => `${p}/${f}`), folders: [...new Set(inside.filter(f => f.includes("/")).map(f => `${p}/${f.split("/")[0]}`))] }; } };
   const vault = { adapter, getMarkdownFiles: () => [...objects.values()].filter(file => file.extension === "md"), getAbstractFileByPath: p => objects.get(p) || null,
     read: file => adapter.read(file.path), createFolder: async p => folders.add(p), on: () => ({}),
     create: async (p, raw) => { if (files.has(p)) throw new Error("Exists"); put(p, raw); writes.push(p); return objects.get(p); },
@@ -23,8 +27,9 @@ function fixture(entries = {}, initialActor = "alice") {
   const plugin = { app, getActor: () => actor, validateNotePath(p) { if (!md.safePath(p) || p.startsWith("Notes/Restricted/")) throw new Error("Excluded"); },
     registerEvent() {}, getMembers: () => [{ id: "alice", label: "Alice A" }, { id: "bob", label: "Bob B" }],
     extension: { async ensureMemberFolders(login) { folderCalls.push(login); const tasksPath = memberPath(login), memberFolder = tasksPath.slice(0, tasksPath.lastIndexOf("/")); folders.add(memberFolder); return { memberFolder, tasksPath, weeklyFolder: `团队/进展汇报/周报/${login}`, boardPath: `${memberFolder}/看板.md` }; } } };
+  openTaskStore(app, { actor: () => actor });
   const service = new WorkspaceService(plugin);
-  plugin.journal = new core.Journal({ adapter, actor: () => actor, externalTask: id => Boolean(service.get(id)) });
+  plugin.journal = new Journal({ adapter, actor: () => actor, externalTask: id => Boolean(service.get(id)) });
   service.scope = md.validateScope({ version: 1, watchedFolders: ["Notes"], excludedFolders: [] });
   return { service, plugin, app, files, objects, writes, reads, put, folderCalls, as: login => { actor = login; } };
 }
@@ -92,7 +97,7 @@ test("status moves the entire task, rich manual content and comments, preserving
   const second = await f.service.createTask({ title: "Second", assignees: ["bob"] });
   const p = first.source.path; f.put(p, `${f.files.get(p)}\n# Outside managed region\nKeep me exactly.\n`);
   await f.service.scan();
-  const c = [comment(core.newId(), first.id, "Discussion\nwith continuation")]; commentsFor(f, c); await f.service.syncTaskComments(first.id);
+  const c = [comment(newId(), first.id, "Discussion\nwith continuation")]; commentsFor(f, c); await f.service.syncTaskComments(first.id);
   const before = f.files.get(p), secondBlock = personal.parsePersonalTasks(before).tasks.find(task => task.data.id === second.id).text;
   await update(f, first.id, { status: "in-review", priority: "high" });
   const after = f.files.get(p), moved = personal.parsePersonalTasks(after).tasks.find(task => task.data.id === first.id);
@@ -107,7 +112,7 @@ test("parentId supports subtasks and rejects missing parents, self-links and cyc
   assert.equal(child.parentId, root.id); assert.equal(child.depth, 1);
   await assert.rejects(update(f, root.id, { parentId: child.id }), /cycle/);
   await assert.rejects(update(f, child.id, { parentId: child.id }), /itself/);
-  await assert.rejects(f.service.createTask({ title: "Orphan", parentId: core.newId() }), /Task unavailable/);
+  await assert.rejects(f.service.createTask({ title: "Orphan", parentId: newId() }), /Task unavailable/);
   await update(f, child.id, { parentId: "" }); assert.equal(f.service.get(child.id).depth, 0);
 });
 
@@ -125,7 +130,7 @@ test("an explicitly restricted member document is not bypassed by appending a ne
   const p = memberPath("bob"), raw = fm({ orbit_author: "bob", orbit_permission: "owner" }, "Manual member content\n");
   const f = fixture({ [p]: raw });
   await assert.rejects(f.service.createTask({ title: "Do not append", assignees: ["bob"] }), /permission/); assert.equal(f.files.get(p), raw);
-  const uncertain = fixture({ "Notes/doc.md": fm({ author: "Alice Smith" }, "Manual") });
+  const uncertain = fixture({ "Notes/doc.md": fm({ author: "Alice Smith" }, "Manual") }); await uncertain.service.scan();
   const unchanged = uncertain.files.get("Notes/doc.md");
   await assert.rejects(uncertain.service.updateDocument("Notes/doc.md", { permission: "owner" }, md.digest(unchanged)), /Only the owner can change permissions/);
   assert.equal(uncertain.files.get("Notes/doc.md"), unchanged);
@@ -160,7 +165,7 @@ test("the final callback rechecks identity, scope, file lifetime, full document 
 
 test("comment projection nests replies, retains tombstones, is deterministic and never scans into duplicate tasks", async () => {
   const f = fixture(); const task = await f.service.createTask({ title: "Discussion", description: "User-editable content @bob" });
-  const parent = core.newId(), reply = core.newId();
+  const parent = newId(), reply = newId();
   const comments = [comment(reply, task.id, "Reply", parent, "alice"), comment(parent, task.id, "Old private wording", "", "bob", true)];
   commentsFor(f, comments); await f.service.syncTaskComments(task.id);
   const raw = f.files.get(task.source.path); assert.match(raw, /评论：\n- （已删除）\n  - @alice：Reply/); assert.ok(!raw.includes("Old private wording"));
@@ -172,7 +177,7 @@ test("comment projection nests replies, retains tombstones, is deterministic and
 
 test("rich comment fences render as nested content and projection never replaces the editable content region", async () => {
   const f = fixture(); const task = await f.service.createTask({ title: "Rich comments", description: "Manual text" });
-  commentsFor(f, [comment(core.newId(), task.id, "```js\nconst answer = 42;\n```\n\n$$\nx+y\n$$")]);
+  commentsFor(f, [comment(newId(), task.id, "```js\nconst answer = 42;\n```\n\n$$\nx+y\n$$")]);
   await f.service.syncTaskComments(task.id); const raw = f.files.get(task.source.path);
   assert.ok(raw.includes("- @bob：\n  \n  ```js\n  const answer = 42;\n  ```"));
   const projection = /<!-- orbit-comments:begin [^\n]+\n[\s\S]*?<!-- orbit-comments:end [^\n]+\n/.exec(raw)[0];
@@ -182,12 +187,12 @@ test("rich comment fences render as nested content and projection never replaces
 });
 
 test("manually edited projections and invalid comment trees fail closed without overwriting content", async () => {
-  const f = fixture(); const task = await f.service.createTask({ title: "Discussion" }); const id = core.newId();
+  const f = fixture(); const task = await f.service.createTask({ title: "Discussion" }); const id = newId();
   const comments = [comment(id, task.id, "Projected")]; commentsFor(f, comments); await f.service.syncTaskComments(task.id);
   const edited = f.files.get(task.source.path).replace("@bob：Projected", "@bob：MANUAL"); f.put(task.source.path, edited); await f.service.scan();
   await assert.rejects(f.service.syncTaskComments(task.id), /edited manually/); assert.equal(f.files.get(task.source.path), edited);
   assert.throws(() => personal.projectComments([comment(id, task.id, "Cycle", id)], task.id), /cycle/);
-  assert.throws(() => personal.projectComments([comment(id, task.id, "Missing", core.newId())], task.id), /parent is missing/);
+  assert.throws(() => personal.projectComments([comment(id, task.id, "Missing", newId())], task.id), /parent is missing/);
 });
 
 test("external checkbox and metadata status changes reconcile and move blocks without guessing conflicts", async () => {
@@ -204,7 +209,7 @@ test("external checkbox and metadata status changes reconcile and move blocks wi
 });
 
 test("legacy managed notes and inline todos retain their original location and guarded editing", async () => {
-  const id = core.newId(), p = `Agent/collaboration/tasks/${id}.md`;
+  const id = newId(), p = `Agent/collaboration/tasks/${id}.md`;
   const old = fm({ orbit_kind: "task", orbit_id: id, orbit_author: "alice", orbit_title: "Legacy", orbit_status: "todo", orbit_assignees: ["bob"], custom: "Preserve" }, `# Legacy\n\n- [ ] Legacy ^orbit-${id}\n\nUnrelated prose.\n`);
   const f = fixture({ [p]: old, "Notes/a.md": "- [ ] Inline @alice\n  - [ ] Child" }); await f.service.scan();
   await update(f, id, { priority: "high", status: "done", permission: "owner" });
@@ -216,17 +221,29 @@ test("legacy managed notes and inline todos retain their original location and g
   f.as("bob"); await assert.rejects(update(f, id, { status: "todo" }), /permission/);
 });
 
-test("document permissions are owner-only and use full-document CAS without reformatting other JSON/YAML fields", async () => {
-  const raw = '---\n{ "orbit_author" : "alice", "custom" : [1, 2], "orbit_priority" : "low" }\n---\n# Manual\n\nParagraph @bob\n';
+test("document permissions are owner-only, are recorded beside the page and never in it, and use full-document CAS", async () => {
+  const raw = '---\n{ "orbit_author" : "alice", "custom" : [1, 2], "orbit_priority" : "low" }\n---\n# Manual\n\nParagraph @bob\n', edited = `${raw}More\n`;
   const f = fixture({ "Notes/doc.md": raw }); await f.service.scan();
+  const facts = () => { const { permission, priority, editors } = readDocument(f.app, "Notes/doc.md", { orbit_author: "alice", orbit_priority: "low" }); return [permission, priority, editors]; };
   const result = await f.service.updateDocument("Notes/doc.md", { priority: "urgent", permission: "owner", editors: ["bob"] }, md.digest(raw));
-  const changed = f.files.get("Notes/doc.md"); assert.equal(result.documentHash, md.digest(changed));
-  assert.ok(changed.includes('"custom" : [1, 2]')); assert.ok(changed.endsWith("# Manual\n\nParagraph @bob\n"));
-  assert.equal(md.splitFrontmatter(changed, parseYaml).properties.orbit_permission, "owner");
+  assert.deepEqual([f.files.get("Notes/doc.md"), result.documentHash, facts()], [raw, md.digest(raw), ["owner", "urgent", ["bob"]]]);
+  f.put("Notes/doc.md", edited);
   await assert.rejects(f.service.updateDocument("Notes/doc.md", { priority: "low" }, md.digest(raw)), /changed/);
-  f.as("bob"); await assert.rejects(f.service.updateDocument("Notes/doc.md", { priority: "low" }, md.digest(changed)), /permission/);
+  f.as("bob"); await assert.rejects(f.service.updateDocument("Notes/doc.md", { priority: "low" }, md.digest(edited)), /permission/);
   f.as("alice"); const audit = f.service.audit.bind(f.service); f.service.audit = async data => { const id = await audit(data); f.as("bob"); return id; };
-  await assert.rejects(f.service.updateDocument("Notes/doc.md", { priority: "low" }, md.digest(changed)), /Identity changed/); assert.equal(f.files.get("Notes/doc.md"), changed);
+  await assert.rejects(f.service.updateDocument("Notes/doc.md", { priority: "low" }, md.digest(edited)), /Identity changed/);
+  assert.deepEqual([f.files.get("Notes/doc.md"), facts()], [edited, ["owner", "urgent", ["bob"]]]);
+});
+
+test("the execution properties of a document task stay in its page, without reformatting other JSON/YAML fields", async () => {
+  const raw = '---\n{ "orbit_kind" : "document-task", "orbit_author" : "alice", "custom" : [1, 2] }\n---\n# Manual\n\nParagraph @bob\n';
+  const f = fixture({ "Notes/doc.md": raw }); await f.service.scan();
+  const result = await f.service.updateDocument("Notes/doc.md", { status: "in-review", priority: "high" }, md.digest(raw)), changed = f.files.get("Notes/doc.md");
+  const { orbit_status: status, orbit_priority: priority } = md.splitFrontmatter(changed, parseYaml).properties;
+  assert.deepEqual([result.documentHash, status, priority], [md.digest(changed), "in-review", undefined]);
+  assert.ok(changed.includes('"custom" : [1, 2]') && changed.endsWith("# Manual\n\nParagraph @bob\n"));
+  const { values } = f.service.list().find(item => item.nativeKind === "document-task");
+  assert.deepEqual([values.status, values.priority], ["in-review", "high"]);
 });
 
 test("inline todos under an assigned section remain editable without treating the structural heading as a task relation", async () => {
@@ -236,7 +253,7 @@ test("inline todos under an assigned section remain editable without treating th
 });
 
 test("pinned accepted sources and canonical task IDs survive source and member-folder renames", async () => {
-  const sourceId = core.newId(), raw = `Discuss @bob ^orbit-${sourceId}`;
+  const sourceId = newId(), raw = `Discuss @bob ^orbit-${sourceId}`;
   const f = fixture({ "Notes/source.md": raw }); await f.service.scan(); const task = await f.service.promote(sourceId);
   const rename = (from, to) => { const file = f.objects.get(from); f.objects.delete(from); f.files.delete(from); file.path = to; f.objects.set(to, file); f.files.set(to, from === "Notes/source.md" ? raw : taskRaw); };
   const taskRaw = f.files.get(task.source.path); rename("Notes/source.md", "Notes/renamed.md"); rename(task.source.path, "团队/成员与分工/New Alias (@bob)/任务与待办.md");
@@ -250,14 +267,14 @@ test("personal writes preserve CRLF and outside managed lines, and repeated meta
   await update(f, task.id, { priority: "high", description: "Replacement\nwith math $x$" });
   const once = f.files.get(p); assert.ok(!/(?<!\r)\n/.test(once)); assert.ok(once.endsWith("Manual @bob\r\n"));
   await update(f, task.id, { priority: "high" }); assert.equal(f.files.get(p), once);
-  commentsFor(f, [comment(core.newId(), task.id, "First\nSecond")]); await f.service.syncTaskComments(task.id);
+  commentsFor(f, [comment(newId(), task.id, "First\nSecond")]); await f.service.syncTaskComments(task.id);
   const projected = f.files.get(p); assert.ok(projected.includes("- @bob：First\r\n  Second\r\n"));
   await f.service.syncTaskComments(task.id); assert.equal(f.files.get(p), projected);
 });
 
 test("pulled comments project after their task arrives later, without rewriting on idle refresh", async () => {
   const f = fixture(), task = await f.service.createTask({ title: "Arrives later" }), raw = f.files.get(task.source.path);
-  commentsFor(f, [comment(core.newId(), task.id, "Pulled reply")]);
+  commentsFor(f, [comment(newId(), task.id, "Pulled reply")]);
   f.files.delete(task.source.path); f.objects.delete(task.source.path); await f.service.scan();
   await f.service.syncDiscussionProjections();
   f.put(task.source.path, raw); await f.service.scan(); await f.service.syncDiscussionProjections();

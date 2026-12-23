@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { environmentWithoutGit } from '../../../orbit-testkit/quiet-git.cjs';
 import { syncNow, waitSynced, writeNote, readNote, pollUntil } from '../lib.mjs';
 
 const STAMP = Date.now().toString(36);
@@ -24,7 +25,7 @@ function toolCheck(ctx, device, label) {
   const tools = process.env.ORBIT_E2E_TEAMHUB_TOOLS;
   if (!tools || !existsSync(path.join(tools, 'teamhub.py'))) { ctx.note(label + ': TeamHub tool not given (ORBIT_E2E_TEAMHUB_TOOLS); the manifest is compared byte for byte instead'); return null; }
   try {
-    const out = execFileSync('python3', ['-B', path.join(tools, 'teamhub.py'), '--root', device.vault, 'attachments', '--check'], { env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', PYTHONDONTWRITEBYTECODE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+    const out = execFileSync('python3', ['-B', path.join(tools, 'teamhub.py'), '--root', device.vault, 'attachments', '--check'], { env: { ...environmentWithoutGit(), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', PYTHONDONTWRITEBYTECODE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
     ctx.check(label + ': python3 Tools/teamhub.py attachments --check passes on the device vault', true, out.trim());
     return true;
   } catch (error) {

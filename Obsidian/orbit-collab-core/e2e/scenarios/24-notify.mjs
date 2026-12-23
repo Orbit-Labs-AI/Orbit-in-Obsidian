@@ -117,11 +117,11 @@ const grid = host => host.eval(() => {
 const theme = (host, dark) => host.eval(dark => { document.body.classList.toggle('theme-dark', dark); document.body.classList.toggle('theme-light', !dark); return true; }, dark);
 
 export default {
-  name: 'notify', fixture: 'teamhub', title: 'Notify 0.1.0-dev.6: quiet start, paged panes, exact clicks, open-in setting, team activity on the UI kit', devices: ['maint', 'bob1', 'bob2'], timeout: 900000,
+  name: 'notify', fixture: 'teamhub', title: 'Notify starts quietly, pages the inbox, opens linked items and filters the team activity feed', devices: ['maint', 'bob1', 'bob2'], timeout: 900000,
   async run(ctx) {
     const { maint, bob1, bob2 } = ctx.hosts;
     const started = await until(async () => {
-      const states = await Promise.all([maint, bob1, bob2].map(host => host.eval(() => Boolean(window.app.plugins.plugins['orbit-notify']?.cycled))));
+      const states = await Promise.all([maint, bob1, bob2].map(host => host.eval(() => Boolean(window.app.plugins.plugins['orbit-notify']?.refreshCycle.cycled))));
       return states.every(Boolean) ? { states } : null;
     }, { tries: 90, wait: 1000 });
     const start = ['maint', 'bob1', 'bob2'].map(name => ctx.setup?.[name]?.start || null);
@@ -492,11 +492,11 @@ export default {
       await wait(500);
       await plugins.enablePlugin('orbit-notify');
       const fresh = plugins.plugins['orbit-notify'];
-      for (let i = 0; i < 80 && !fresh?.cycled; i++) await wait(250);
+      for (let i = 0; i < 80 && !fresh?.refreshCycle.cycled; i++) await wait(250);
       await wait(1500);
       const after = { head: fresh?.store?.().get('visit:head'), at: fresh?.store?.().get('visit:at') };
       const failed = (window.app.orbitDiagnostics?.recent?.(Number(window.app.orbitDiagnostics?.capacity) || fallback) || []).filter(record => record.plugin === 'orbit-notify' && record.event === 'notify.failed' && Date.parse(record.ts) >= started).map(record => record.data?.error || '');
-      return { seen, before, after, calls, closes, cycled: Boolean(fresh?.cycled), failed };
+      return { seen, before, after, calls, closes, cycled: Boolean(fresh?.refreshCycle.cycled), failed };
     }, DIAGNOSTICS_RING_FALLBACK);
     ctx.check('a reload of Notify asks for no visit and leaves the visit marks as they were', reload.seen.range === 'visit' && reload.seen.shownHead && reload.seen.activeMs >= 5000 && reload.closes.length > 0 && reload.closes.every(close => close.unloading)
       && !reload.calls.length && reload.after.head === reload.before.head && reload.after.at === reload.before.at && reload.cycled && !reload.failed.length, reload);
@@ -536,29 +536,28 @@ export default {
     ctx.check('a deleted page is listed once, as its deletion: maint\'s of the page alice edited, alice\'s of the page she edited and deleted',
       JSON.stringify(rowsOf(P)) === JSON.stringify([['deleted', 'maint']]) && JSON.stringify(rowsOf(Q)) === JSON.stringify([['deleted', 'alice']]), { P: rowsOf(P), Q: rowsOf(Q), rows: gone.rows?.map(row => [row.kind, row.login, row.path]) });
     const retry = await bob1.eval(async (key, milestone) => {
-      const plugin = window.app.plugins.plugins['orbit-notify'], startup = window.app[Symbol.for(key)], wait = ms => new Promise(r => setTimeout(r, ms));
-      if (typeof startup?.reset !== 'function' || typeof startup.signal !== 'function' || typeof plugin.awaitIdentity !== 'function') return { unsupported: { scheduler: typeof startup?.reset === 'function', awaitIdentity: typeof plugin.awaitIdentity === 'function' } };
+      const plugin = window.app.plugins.plugins['orbit-notify'], cycle = plugin.refreshCycle, startup = window.app[Symbol.for(key)], wait = ms => new Promise(r => setTimeout(r, ms));
+      if (typeof startup?.reset !== 'function' || typeof startup.signal !== 'function') return { unsupported: { scheduler: typeof startup?.reset === 'function' } };
       const logger = plugin.logger, warn = logger.warn, ownProvider = Object.hasOwn(plugin, 'provider'), provider = plugin.provider;
-      for (let i = 0; i < 40 && plugin.refreshing; i++) await wait(250);
-      const saved = { cycled: plugin.cycled, lastError: plugin.lastError }, logged = [], out = { waitingBefore: Boolean(plugin.identityWait), reached: startup.reached(milestone) };
+      for (let i = 0; i < 40 && cycle.cycles.running; i++) await wait(250);
+      const { lastError } = plugin, logged = [], out = { waitingBefore: Boolean(cycle.identityWait), reached: startup.reached(milestone) };
       logger.warn = event => { logged.push(event); };
       try {
         startup.reset(milestone);
-        plugin.cycled = false;
         await plugin.run(() => { throw new TypeError('e2e: a fault that does not pass'); }, false);
-        out.fault = { logged: logged.splice(0), waiting: Boolean(plugin.identityWait) };
+        out.fault = { logged: logged.splice(0), waiting: Boolean(cycle.identityWait) };
         await plugin.run(() => { throw Object.assign(new Error('Local reminders are not ready.'), { notReady: true }); }, false);
-        out.waiting = { logged: logged.splice(0), waiting: Boolean(plugin.identityWait) };
+        out.waiting = { logged: logged.splice(0), waiting: Boolean(cycle.identityWait) };
         plugin.provider = () => null;
         try { await plugin.refresh(); out.identity = { error: '' }; } catch (error) { out.identity = { error: error?.message || '', notReady: error?.notReady === true }; }
       } finally {
         if (ownProvider) plugin.provider = provider; else delete plugin.provider;
         logger.warn = warn;
         if (out.reached) startup.signal(milestone);
-        Object.assign(plugin, saved); plugin.changed();
+        plugin.lastError = lastError; plugin.changed();
       }
-      for (let i = 0; i < 20 && plugin.identityWait; i++) await wait(250);
-      out.waitingAfter = Boolean(plugin.identityWait);
+      for (let i = 0; i < 20 && cycle.identityWait; i++) await wait(250);
+      out.waitingAfter = Boolean(cycle.identityWait);
       return out;
     }, STARTUP_REGISTRY_KEY, REMINDERS_MILESTONE);
     ctx.check('at a start, a failure that passes (Identity\'s reminders not ready yet) waits for the milestone quietly and any other is logged at once', !retry.unsupported && !retry.waitingBefore && retry.reached

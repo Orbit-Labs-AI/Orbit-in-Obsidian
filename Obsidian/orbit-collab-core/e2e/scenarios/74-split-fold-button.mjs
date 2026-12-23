@@ -30,7 +30,7 @@ async function closeUp(ctx, host, name, rows) {
 
 export default {
   name: 'split-fold-button', fixture: 'teamhub', devices: ['bob1'], timeout: 300000,
-  title: 'Orbit Split View: the fold button of a pane head takes no room and stays hidden until the pointer nears the left edge or it has keyboard focus, then widens beside the icons, and stays shown on a folded pane',
+  title: 'Reveal the Split View fold button by pointer or keyboard and keep it visible on a folded pane',
   async run(ctx) {
     const bob = ctx.hosts.bob1;
     await sleep(3000);

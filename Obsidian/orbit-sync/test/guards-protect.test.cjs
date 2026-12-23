@@ -9,17 +9,19 @@ const { execFileSync, execFile } = require("node:child_process");
 const { SyncEngine } = require("../src/engine");
 const { createGit } = require("../src/git");
 const protection = require("../src/protection");
+const { parseProtection } = require("../../orbit-core/collab/team-rules");
+const { gitEnvironment } = require("../../orbit-testkit/quiet-git.cjs");
 
 const INDEX = "Memory/Folders/file-index.md";
 const TEAM_INDEX = "# File index\n\n- 产品/\n";
 const RULES_JSON = JSON.stringify({ schema: 1, paths: ["AGENTS.md", "Memory/"], allow: ["Memory/Members/{login}.md", "Memory/Members/{login}/"], topLevel: true });
 const LOOP_REASON = "managed by the maintainers; it keeps changing on this device, so it stays uncommitted";
+
 const MINUTE_MS = 60000;
 
 function scratch() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-sync-guards-"));
-  const env = { ...process.env, HOME: root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(root, "gitconfig"), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" };
-  fs.writeFileSync(env.GIT_CONFIG_GLOBAL, "");
+  const env = gitEnvironment(root);
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: "pipe" });
   const remote = path.join(root, "remote.git");
   git(root, "init", "-q", "--bare", "-b", "collab", remote);
@@ -50,23 +52,111 @@ function scratch() {
   return { root, env, git, remote, maint, bob, write, read, remoteText, publish, keptCopies, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
 }
 
+test("the member hook follows the same file, folder and allowance rules as Sync in the C locale", t => {
+  const s = scratch();
+  t.after(s.cleanup);
+  const rules = protection.rulesFor({
+    paths: ["Guides/", "Été/Équipe/", "Memory/", "Été/Édition.md", "O'Brien [R&D]*/"],
+    allow: ["Memory/{login}/", "Memory/Été/"], gitHook: true, topLevel: false,
+  }, "bob");
+  const hook = path.join(s.bob, ".git/hooks/pre-commit");
+  fs.writeFileSync(hook, protection.hookScript(rules, ["maint"]), { mode: 0o755 });
+  const oid = s.git(s.bob, "rev-parse", "HEAD:AGENTS.md").trim();
+  const refused = p => {
+    s.git(s.bob, "read-tree", "HEAD");
+    s.git(s.bob, "update-index", "--add", "--cacheinfo", "100644", oid, p);
+    try { s.git(s.bob, "commit", "-q", "-m", "a change"); return false; }
+    catch (err) { assert.match(String(err.stderr), /managed by the maintainers/); return true; }
+  };
+  const bad = [];
+  for (const p of ["Guides", "Guides2", "éTÉ/ÉQuiPe/a.md", "Été/Édition.md".normalize("NFD"),
+    "Memory/BOB", "Memory/éTÉ/a.md", "Memory/Other", "O'Brien [R&D]*/x.md", "O'Brien R/x.md"]) {
+    if (refused(p) !== protection.isProtected(p, rules)) bad.push(p);
+  }
+  assert.deepEqual(bad, []);
+});
+
+test("the hook names a spelling it cannot compare without refusing names outside that rule", t => {
+  const s = scratch();
+  t.after(s.cleanup);
+  const rules = protection.rulesFor({ paths: ["Memory/Σύνολο/"], allow: [], gitHook: true, topLevel: false }, "bob");
+  fs.writeFileSync(path.join(s.bob, ".git/hooks/pre-commit"), protection.hookScript(rules, ["maint"]), { mode: 0o755 });
+  s.write(s.bob, "公开/笔记.md", "notes\n");
+  s.git(s.bob, "add", "公开");
+  s.git(s.bob, "commit", "-q", "-m", "an ordinary note");
+  const file = "Memory/Σύνολο/test.md";
+  s.write(s.bob, file, "notes\n");
+  s.git(s.bob, "add", "Memory");
+  assert.throws(() => s.git(s.bob, "commit", "-q", "-m", "another spelling"), err =>
+    String(err.stderr).includes(file) && String(err.stderr).includes("cannot verify this spelling"));
+});
+
+test("an allowance in a protected folder still needs an existing top-level entry", t => {
+  const s = scratch();
+  t.after(s.cleanup);
+  const rules = protection.rulesFor({ paths: ["New/"], allow: ["New/{login}/"], gitHook: true, topLevel: true }, "bob");
+  fs.writeFileSync(path.join(s.bob, ".git/hooks/pre-commit"), protection.hookScript(rules, ["maint"]), { mode: 0o755 });
+  s.write(s.bob, "New/bob/notes.md", "notes\n");
+  s.git(s.bob, "add", "New");
+  assert.throws(() => s.git(s.bob, "commit", "-q", "-m", "new folder"), /new top-level entry/);
+});
+
 function protectedEngine(s, { guard = {}, fsApi = fs.promises, failCheckout = "", start = Date.parse("2026-11-22T08:00:00Z") } = {}) {
   const calls = [], reports = [], events = [];
   let now = start;
   const spawn = (binary, args, ...rest) => {
     calls.push(args.filter(arg => !/^(?:-c|--literal-pathspecs)$/.test(arg) && !arg.includes("=")));
-    if (failCheckout && args.includes("checkout") && args.includes(failCheckout)) return execFile(process.execPath, ["-e", "process.exit(1)"], ...rest);
     return execFile(binary, args, ...rest);
   };
   const git = createGit({ execFile: spawn, cwd: s.bob, binary: "git", env: s.env });
-  const rules = protection.rulesFor(protection.parseProtection(RULES_JSON), "bob");
+  const rules = protection.rulesFor(parseProtection(RULES_JSON), "bob");
   const log = { info: (event, data) => events.push({ level: "info", event, data }), warn: (event, data) => events.push({ level: "warn", event, data }), perf() {}, error() {} };
   const engine = new SyncEngine({ git, fs: fsApi, root: s.bob, clock: { now: () => now }, hooks: { protection: () => ({ rules, ...guard }), onProtected: report => reports.push(report) }, settings: { fetchMs: 1000, auditDelayMs: 0, log } });
-  const checkouts = file => calls.filter(args => args[0] === "checkout" && args.includes(file)).length;
+  const replaced = [], replace = engine.replaceText.bind(engine);
+  engine.replaceText = (p, ...rest) => {
+    replaced.push(p);
+    if (p === failCheckout) throw new Error("locked");
+    return replace(p, ...rest);
+  };
+  const checkouts = file => replaced.filter(p => p === file).length;
   const skippedReason = file => engine.status().skipped.find(item => item.path === file)?.reason ?? null;
   const loops = () => events.filter(item => item.event === "protect.loop");
   return { engine, calls, reports, events, checkouts, skippedReason, loops, advance: ms => { now += ms; } };
 }
+
+for (const file of [INDEX, "公开/.gitattributes"]) {
+  test(`an outside save after the last backup check survives rollback of ${file}`, async t => {
+    const s = scratch();
+    t.after(s.cleanup);
+    if (file !== INDEX) { s.publish(file, "# team\n"); s.git(s.bob, "pull", "-q", "--ff-only"); }
+    const { engine } = protectedEngine(s), latest = "# saved at replacement\n";
+    engine.hooks.filterCommit = entries => require("../src/config-policy").filterPaths(entries, { maintainer: false });
+    s.write(s.bob, file, "# first draft\n");
+    let saved = false;
+    const write = () => { s.write(s.bob, file, latest); saved = true; };
+    const replace = engine.replaceText.bind(engine);
+    engine.replaceText = (p, ...rest) => { if (p === file) write(); return replace(p, ...rest); };
+    await engine.cycle("manual");
+    assert.ok(saved);
+    assert.equal(s.read(s.bob, file), latest);
+    assert.deepEqual(s.keptCopies(file).map(c => c.text), ["# first draft\n"]);
+    assert.ok(engine.status().skipped.some(item => item.path === file));
+  });
+}
+
+test("an attributes file stays in place if its backup fails, tracked or not", async t => {
+  const s = scratch(), tracked = "公开/.gitattributes", fresh = "公开/sub/.gitattributes";
+  t.after(s.cleanup);
+  s.publish(tracked, "# team\n"); s.git(s.bob, "pull", "-q", "--ff-only");
+  const { engine } = protectedEngine(s, { fsApi: { ...fs.promises, async copyFile() { throw new Error("disk full"); } } });
+  engine.hooks.filterCommit = entries => require("../src/config-policy").filterPaths(entries, { maintainer: false });
+  for (const p of [tracked, fresh]) s.write(s.bob, p, "# local\n");
+  await engine.cycle("manual");
+  for (const p of [tracked, fresh]) {
+    assert.equal(s.read(s.bob, p), "# local\n");
+    assert.ok(engine.status().skipped.some(item => item.path === p));
+  }
+});
 
 test("A protected file that comes back with exactly the text that was restored once is held, not restored again, until HEAD's version of it changes", async () => {
   const s = scratch();
@@ -261,6 +351,20 @@ test("A new file in a protected folder moves to kept/ and never reaches the inde
     assert.deepEqual(run.reports.map(report => [report.moved, report.topLevel]), [[["Memory/Log/2026-11.md"], ["Agent/notes.md"]]]);
   } finally {
     s.cleanup();
+  }
+});
+
+test("A new file in a protected folder is told apart from one that is restored also where plain file numbers are rounded or missing", async t => {
+  for (const ino of [2 ** 60, 0]) {
+    const s = scratch(), fresh = "Memory/Log/mine.md";
+    t.after(s.cleanup);
+    const rounded = op => async (file, options) => { const st = await fs.promises[op](file, options); return options?.bigint ? (ino ? st : Object.assign(st, { ino: 0n })) : Object.assign(st, { ino }); };
+    const { engine } = protectedEngine(s, { fsApi: { ...fs.promises, stat: rounded("stat"), lstat: rounded("lstat") } });
+    s.write(s.bob, INDEX, "# mine\n");
+    s.write(s.bob, fresh, "a draft\n");
+    await engine.cycle("manual");
+    assert.equal(s.read(s.bob, fresh), null, `number ${ino}`);
+    assert.deepEqual(s.keptCopies(fresh).map(copy => copy.text), ["a draft\n"]);
   }
 });
 

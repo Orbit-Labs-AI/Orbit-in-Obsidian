@@ -221,7 +221,7 @@ body.split-explorer-unified .mod-left-split {
     color: var(--text-on-accent);
   }
 }
-.split-explorer-reviewing > :is(.nav-files-container, .nav-header) { display: none; }
+.split-explorer-reviewing :is(.nav-files-container, .nav-header) { display: none; }
 .split-explorer-review-list {
   flex: 1 1 auto; min-height: 0; overflow: hidden auto; padding: var(--size-4-1) var(--size-4-3) var(--size-4-6);
   & > .split-explorer-review-row { align-items: center; gap: var(--size-4-2); padding-inline-start: var(--size-4-2); }

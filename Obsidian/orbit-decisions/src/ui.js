@@ -4,6 +4,7 @@ const { Component } = require("obsidian");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { createLiveEditor } = require("../../orbit-core/ui/live-editor");
 const { dateField } = require("../../orbit-core/ui/date-picker");
+const { composingKey } = require("../../orbit-core/ui/composition");
 const { chip: kitChip, banner: kitBanner } = require("../../orbit-core/ui/controls");
 const { pickTasks, chipList, taskItem } = require("../../orbit-core/collab/pickers");
 const kit = require("../../orbit-core/collab/ui-kit");
@@ -179,7 +180,7 @@ function mountDiscussion(host, { force = false, missingText = "", extra = {} } =
   if (!api) { if (missingText) el(host.discussionEl, "p", "od-note", t(missingText)); return; }
   host.discussionCleanup = api.renderDiscussion(host.discussionEl, {
     app: host.plugin.app, owner: host, topicKind: "decision", topicId: host.id,
-    sourcePath: host.sourcePath, drafts: host.discussionDrafts, notify: () => host.refreshSoon?.(), ...extra,
+    sourcePath: host.sourcePath, drafts: host.plugin.commentDrafts, notify: () => host.refreshSoon?.(), ...extra,
   });
   if (host.discussionCleanup?.toggle && host.headerActions) host.headerActions.appendChild(host.discussionCleanup.toggle);
 }
@@ -207,8 +208,7 @@ function busy(control, task, { onSlow = null } = {}) {
   const { runBusy } = require("../../orbit-core/ui/loading"), { LOAD_TIMEOUT_CODE } = require("../../orbit-core/ui/load-state");
   let run = null;
   return runBusy(control, () => (run = task())).catch(err => {
-    if (err?.code !== LOAD_TIMEOUT_CODE) throw err;
-    if (!onSlow) throw new Error("Loading took too long.");
+    if (err?.code !== LOAD_TIMEOUT_CODE || !onSlow) throw err;
     onSlow();
     return run;
   });
@@ -284,7 +284,7 @@ function renderMarkdown(owner, p, text, app, sourcePath = "") {
   owner.markdownViews.set(p, entry);
   const target = el(p, "div", "orbit-ui-markdown od-md"), scratch = p.ownerDocument.createElement("div");
   const cur = () => owner.markdownViews.get(p) === entry;
-  renderSafeMarkdown(app, source, scratch, sourcePath, component, { policy: "strict" }).then(() => {
+  renderSafeMarkdown(app, source, scratch, sourcePath, component, { policy: "strict", ensureStyles: require("../../orbit-core/ui/kit-styles-runtime").ensureKitStyles }).then(() => {
     if (!cur()) return;
     while (scratch.firstChild) target.appendChild(scratch.firstChild);
     if (!target.firstChild && scratch.textContent) target.textContent = scratch.textContent;
@@ -361,7 +361,7 @@ function buildOptionEditor(p, { sortable = false, presets = null, onPreset = nul
     const input = el(row, "input", "", undefined, { type: "text", value: label, on: {
       input: () => onInput?.(),
       keydown: e => {
-        if (e.isComposing) return;
+        if (composingKey(e)) return;
         if (sortable && e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
           e.preventDefault();
           reorder(entry, rows.indexOf(entry) + (e.key === "ArrowUp" ? -1 : 1));
@@ -449,7 +449,8 @@ function buildRuleFields(grid, { app, mode = "single", closesAt = "", deadlineHe
     if (!canPickMembers(api)) { btn.disabled = true; btn.title = t(NO_IDENTITY); }
   };
   renderVoters();
-  return { modeInput, deadlineInput, timeInput, quorumInput, people, state };
+  const setVoters = logins => { state.eligible = [...logins]; renderVoters(); };
+  return { modeInput, deadlineInput, timeInput, quorumInput, people, state, setVoters };
 }
 
 module.exports = {

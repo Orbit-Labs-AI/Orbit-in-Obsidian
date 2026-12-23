@@ -13,6 +13,8 @@ const TEXTS = Object.freeze({
   "service-missing": "Enable matching Orbit Identity before using document comments.",
   "attention": "Comments need attention. Refresh Identity and review diagnostics.",
   "range-denied": "Only members who may edit the document can change a comment's range.",
+  "outside": "Comments are not available for this note: it is outside the shared workspace.",
+  "delete-missing": "Update Orbit Identity to delete comments.",
 });
 const COMMENT_RECORD_KEY = /^(?:comments?|reactions?|members?)[/:]/;
 const KIND_SEPARATOR = /[/:]/;
@@ -41,11 +43,12 @@ const TEAM_ADAPTER = Object.freeze({
   get catalogs() { return require("../../orbit-core/collab/thread-catalogs").THREAD_CATALOGS; },
   events: Object.freeze({
     thread: Object.freeze(["orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-comments:changed"]),
-    sidebar: Object.freeze(["orbit-comments:changed", "orbit-collab:changed", "orbit-identity:changed"]),
+    sidebar: Object.freeze(["orbit-comments:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-moves:changed"]),
     service: Object.freeze(["orbit-identity:loaded", "orbit-identity:changed"]),
     legacy: Object.freeze(["orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed"]),
     posted: Object.freeze(["orbit-comments:changed", "orbit-collab:changed"]),
   }),
+  followPath: (app, path) => require("../../orbit-core/collab/changes").followPath(app, path),
   touches: touchesComments,
   carriesPayload,
   warming(app) { return typeof app?.plugins?.plugins?.[HOST]?.api?.warming === "function"; },

@@ -3,12 +3,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { absolutePath } from "./helpers/source-walk.mjs";
-import { REFERENCE, OPERATIONS_BEGIN, OPERATIONS_END, CODES_BEGIN, CODES_END, answeredOperations, contractRows, declarationProblems, generatedBlock, renderCodes, renderOperations } from "./helpers/bridge-reference.mjs";
+import { REFERENCES, REGENERATE, answeredOperations, declarationProblems, referenceProblems, rewrite } from "./helpers/bridge-reference.mjs";
 
-const REFERENCE_RULE = "The agent bridge reference lists every operation a router answers, with the parameters the router accepts, and the stable request codes, exactly as they are generated from the routers and CONTRACT.md (qa-8).";
+const REFERENCE_RULE = "The agent bridge reference has, in both languages, one row with an answer for every request a router declares, with exactly the parameters the router accepts, and the stable request codes.";
 const DECLARED_RULE = "Every operation a router answers declares the parameters it accepts, apart from those its plugin checks itself, and no router declares an operation it does not answer.";
-const DOCUMENTED_RULE = "Every operation a router answers is described in a request table of CONTRACT.md.";
-const REGENERATE = "run node Obsidian/orbit-collab-core/test/helpers/bridge-reference.mjs --write after changing a router's operations or a request table of CONTRACT.md";
 
 describe("agent bridge reference", () => {
   it("the declaration check finds a planted undeclared operation and a planted stale declaration", () => {
@@ -21,18 +19,33 @@ describe("agent bridge reference", () => {
     ]);
   });
 
+  it("the page check finds planted faults in a row and in the codes, and writes only parameters and codes", () => {
+    const declared = new Map([["demo.get", []], ["demo.set", ["id", "to"]], ["demo.new", ["id"]]]), codes = [["GONE", "It is gone."], ["LATE", "It is late."]];
+    const page = (none, comma, meanings) => [
+      "| Operation | Parameters | Answer |", "| --- | --- | --- |",
+      `| \`demo.get\` | ${none} | \`"a" \\| "b"\` |`, `| \`demo.set\` | \`id\`${comma}\`to\` | Done |`,
+      "", "Text with `demo.set` | and a line.", "", "| Code | Meaning |", "| --- | --- |", ...codes.map(([code], index) => `| \`${code}\` | ${meanings[index]} |`), "", "End",
+    ].join("\n");
+    const [english, chinese] = REFERENCES, good = page("none", ", ", ["It is gone.", "It is late."]);
+    const faulty = good.replace("| none |", "| `old` |").replace("Done |", " |").replace("It is late.", "It is early.").replace("\n\nText", "\n| `demo.old` | none | Done |\n| `demo.get` | none | Twice |\n\nText");
+    assert.deepEqual(referenceProblems(good, english, declared, codes), ["demo.new has no row"]);
+    assert.deepEqual(referenceProblems(faulty, english, declared, codes), [
+      "line 3: demo.get takes no parameters", "line 4: demo.set has no answer", "line 5: no router declares demo.old",
+      "line 6: demo.get has a second row", "demo.new has no row", "LATE has another meaning",
+    ]);
+    assert.equal(rewrite(good.replace("| none |", "| `old` |").replace("It is late.", "It is early."), english, declared, codes), good);
+    const translated = page("无", "、", ["不见了。", "晚了。"]).replace("| Operation |", "| 请求 |").replace("| Code |", "| 代码 |");
+    assert.equal(rewrite(translated.replace("| 无 |", "| none |"), chinese, declared, codes), translated);
+    assert.deepEqual(referenceProblems(translated.replace("晚了。", ""), chinese, declared, codes), ["demo.new has no row", "LATE has another meaning"]);
+    const renamed = [["NEW", "It is new."], codes[1]];
+    assert.match(rewrite(translated, chinese, declared, renamed), /\| `NEW` \|  \|\n\| `LATE` \| 晚了。 \|\n\nEnd/);
+  });
+
   it(DECLARED_RULE, () => {
     assert.deepEqual(declarationProblems(answeredOperations()), []);
   });
 
-  it(DOCUMENTED_RULE, () => {
-    const rows = contractRows();
-    assert.deepEqual([...answeredOperations().keys()].filter(operation => !rows.has(operation)).sort(), []);
-  });
-
   it(REFERENCE_RULE, () => {
-    const text = readFileSync(absolutePath(REFERENCE), "utf8");
-    assert.equal(generatedBlock(text, OPERATIONS_BEGIN, OPERATIONS_END), renderOperations(), REGENERATE);
-    assert.equal(generatedBlock(text, CODES_BEGIN, CODES_END), renderCodes(), REGENERATE);
+    for (const reference of REFERENCES) assert.deepEqual(referenceProblems(readFileSync(absolutePath(reference.file), "utf8"), reference), [], `${reference.file}: ${REGENERATE}`);
   });
 });

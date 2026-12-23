@@ -2,14 +2,15 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const path = require("node:path");
-const { syntheticTasks, settle, tasksFixture, drainFrames, countCalls, turns } = require("./helpers/tasks-fixture.cjs");
+const { fire } = require("./helpers/board-test-env.cjs");
+const { realServiceFixture } = require("./helpers/real-service.cjs");
+const { syntheticTasks, tasksFixture, countCalls } = require("./helpers/tasks-fixture.cjs");
 
 const FIRST_PAINT_ROWS = 24;
 const TASK_LIST_CACHE_LIMIT = 3;
 
 function rows(f) {
-  return f.view.board.querySelectorAll(".orbit-board-task-row");
+  return [...f.view.board.querySelectorAll(".orbit-board-task-row")];
 }
 
 function rowOf(f, id) {
@@ -17,11 +18,11 @@ function rowOf(f, id) {
 }
 
 function cardOf(f, id) {
-  return f.view.board.querySelectorAll(".orbit-board-card").find(node => node.dataset.taskId === id) || null;
+  return [...f.view.board.querySelectorAll(".orbit-board-card")].find(node => node.dataset.taskId === id) || null;
 }
 
 function laneOf(f, key) {
-  return f.view.board.querySelectorAll(".orbit-board-lane").find(node => node.dataset.group === key) || null;
+  return [...f.view.board.querySelectorAll(".orbit-board-lane")].find(node => node.dataset.group === key) || null;
 }
 
 function threadStub(f) {
@@ -42,11 +43,6 @@ function threadStub(f) {
     return cleanup;
   };
   return calls;
-}
-
-function transfer() {
-  const data = new Map();
-  return { get types() { return [...data.keys()]; }, setData(key, value) { data.set(key, String(value)); }, getData(key) { return data.get(key) || ""; }, setDragImage() {}, effectAllowed: "move", dropEffect: "" };
 }
 
 function gatedMutate(f) {
@@ -85,18 +81,18 @@ test("Task rows draw a discussion toggle with its comment count and mount no thr
   ];
   f.view.selectTab("tasks", "");
   f.bumpRevision();
-  await drainFrames(f);
+  await f.clock.frame(12);
   assert.equal(calls.mounts, 0, "no row mounts a thread on its own");
-  const toggle = rowOf(f, "task-1").querySelectorAll("button").find(node => node.dataset.action === "open-discussion");
+  const toggle = [...rowOf(f, "task-1").querySelectorAll("button")].find(node => node.dataset.action === "open-discussion");
   assert.ok(toggle, "the row shows the discussion toggle");
   assert.equal(toggle.textContent, "2");
-  const empty = rowOf(f, "task-2").querySelectorAll("button").find(node => node.dataset.action === "open-discussion");
+  const empty = [...rowOf(f, "task-2").querySelectorAll("button")].find(node => node.dataset.action === "open-discussion");
   assert.equal(empty.textContent, "", "a deleted comment is not counted");
   toggle.click();
   assert.equal(calls.mounts, 1);
   assert.equal(calls.opens, 1, "the thread opens at once");
   f.bumpRevision();
-  await drainFrames(f);
+  await f.clock.frame(12);
   assert.equal(calls.mounts, 1, "a refresh keeps the open thread and mounts no other");
   assert.equal(rowOf(f, "task-1").querySelectorAll(".orbit-discussion").length, 1);
 });
@@ -106,61 +102,17 @@ test("Opening a long task list builds at most the view's first-paint rows at onc
   t.after(() => f.cleanup());
   assert.ok(rows(f).length > 0, "the first rows show at once");
   assert.ok(rows(f).length <= FIRST_PAINT_ROWS, `${rows(f).length} rows were built at once`);
-  await drainFrames(f);
+  await f.clock.frame(12);
   assert.ok(rows(f).length > FIRST_PAINT_ROWS, "the rest of the first page follows");
 });
 
-const MODEL_ROW_PX = 36;
-const MODEL_VIEW_PX = 800;
-const MODEL_MARGIN_PX = 600;
-
-function laidOutObserver(win, rowSelector) {
-  const observers = new Set(), queued = [];
-  const view = { scrolledPx: 0 };
-  win.IntersectionObserver = class {
-    constructor(callback) { this.callback = callback; this.targets = new Map(); observers.add(this); }
-    observe(target) { this.targets.set(target, null); }
-    unobserve(target) { this.targets.delete(target); }
-    disconnect() { this.targets.clear(); observers.delete(this); }
-  };
-  const inView = target => {
-    const parent = target.parentNode;
-    if (!parent || target.hidden) return false;
-    const above = parent.children.slice(0, parent.children.indexOf(target)).filter(node => node.matches?.(rowSelector)).length;
-    return above * MODEL_ROW_PX - view.scrolledPx <= MODEL_VIEW_PX + MODEL_MARGIN_PX;
-  };
-  return {
-    view,
-    measure() {
-      for (const observer of [...observers]) {
-        const entries = [];
-        for (const [target, last] of observer.targets) {
-          const now = inView(target);
-          if (now === last) continue;
-          observer.targets.set(target, now);
-          entries.push({ target, isIntersecting: now });
-        }
-        if (entries.length) queued.push(() => observer.callback(entries, observer));
-      }
-    },
-    deliver() { for (const run of queued.splice(0)) run(); },
-  };
-}
-
-async function renderedFrames(f, layout, count = 40) {
-  for (let index = 0; index < count; index++) {
-    f.flushRaf();
-    layout.measure();
-    await turns(4);
-    layout.deliver();
-    await turns(2);
-  }
-}
+const PAGE_ROWS = 30, ROW_PX = 36, VIEW_PX = 800;
 
 test("A list group of 5,000 tasks draws a next page only once the rows above its end are drawn, so it builds the pages its view needs and no more", async t => {
   const f = await tasksFixture();
   t.after(() => f.cleanup());
-  const layout = laidOutObserver(f.win, ".orbit-board-task-row");
+  f.dom.css(".orbit-board-columns", { height: `${VIEW_PX}px`, overflow: "auto" });
+  f.dom.css(".orbit-board-task-row", { height: `${ROW_PX}px` });
   f.state.tasks = Array.from({ length: 5000 }, (_, index) => {
     const record = f.makeRecord("task", `task-${index}`, { title: `Task ${index}`, status: "todo", priority: "none", owner: "alice", assignee: "alice", rank: (index + 1) * 1024 }, { heads: [`h-${index}`] });
     record.assignees = ["alice"];
@@ -169,24 +121,26 @@ test("A list group of 5,000 tasks draws a next page only once the rows above its
   f.view.selectTab("tasks", "");
   f.view.layout = "list";
   f.bumpRevision();
-  await renderedFrames(f, layout);
-  assert.equal(rows(f).length, 60, "the first page and the one its end marker asked for while within the margin");
-  layout.view.scrolledPx = 60 * MODEL_ROW_PX;
-  await renderedFrames(f, layout);
-  assert.equal(rows(f).length, 120, "scrolling to the end draws the pages that come into reach");
+  await f.clock.frame(40);
+  assert.equal(rows(f).length, 2 * PAGE_ROWS, "the first page and the one its end marker asked for while within the margin");
+  for (const pages of [3, 4]) {
+    f.view.board.scrollTop = f.view.board.scrollHeight;
+    await f.clock.frame(40);
+    assert.equal(rows(f).length, pages * PAGE_ROWS, "scrolling to the end draws the page that comes into reach");
+  }
 });
 
 test("A refresh that changes nothing draws no task row again", async t => {
   const f = await listFixture(fixture => syntheticTasks(fixture, 120));
   t.after(() => f.cleanup());
-  await drainFrames(f);
+  await f.clock.frame(12);
   const before = rows(f);
   const draws = countCalls(f.view, "drawTaskRow");
   f.bumpRevision();
-  await drainFrames(f);
+  await f.clock.frame(12);
   draws.restore();
   assert.equal(draws.calls, 0);
-  assert.deepEqual(rows(f), before);
+  assert.ok(rows(f).length === before.length && rows(f).every((row, index) => row === before[index]), "every row is kept");
 });
 
 test("A row redraws when what it shows changes, such as the title of the task that blocks it", async t => {
@@ -212,12 +166,30 @@ test("While a write is pending the row shows the record the journal projects for
   };
   const edit = f.view.editTask(f.plugin.snapshot().tasks[0], { priority: "high" }, null, "Change priority");
   assert.equal(rowOf(f, "t1").dataset.priority, "high", "the row answers the click at once");
-  await settle(f);
+  await f.settle();
   assert.equal(calls.length, 1);
   f.view.renderData(false);
   assert.equal(rowOf(f, "t1").dataset.priority, "urgent");
   gates[0].resolve();
   assert.equal(await edit, true);
+});
+
+test("Dropping below the last visible list row places the task before the next page, not at the end of the group", async t => {
+  const f = await listFixture(env => Array.from({ length: 200 }, (_, i) => env.makeRecord("task", "t" + i, {
+    title: "Task " + i, status: "todo", owner: "alice", assignee: "alice", rank: (i + 1) * 1024,
+  }, { heads: ["h" + i] })));
+  t.after(() => f.cleanup());
+  f.view.setSort("tasks", "rank");
+  await f.clock.frame(12);
+  const { gates, calls } = gatedMutate(f);
+  const [first] = rows(f), shown = rows(f).length;
+  assert.ok(shown < 200, "the group has more pages");
+  assert.ok(f.dom.drag(first, first.closest(".orbit-ui-group"), { at: { x: 100, y: 9000 } }));
+  await f.settle();
+  gates[0].resolve();
+  await f.settle();
+  const rank = calls[0].patch.rank;
+  assert.ok(rank > shown * 1024 && rank < (shown + 1) * 1024, "drop rank: " + rank);
 });
 
 test("A dropped card shows in its new column before the write lands, and a refused write puts it back", async t => {
@@ -231,39 +203,99 @@ test("A dropped card shows in its new column before the write lands, and a refus
   f.view.layout = "board";
   f.bumpRevision();
   const { gates } = gatedMutate(f);
-  const dt = transfer();
-  cardOf(f, "t1").emit("dragstart", { dataTransfer: dt });
-  laneOf(f, "done").emit("drop", { dataTransfer: dt, clientX: 120, clientY: 160 });
-  await settle(f);
+  assert.ok(f.dom.drag(cardOf(f, "t1"), laneOf(f, "done")));
+  await f.settle();
   assert.ok(laneOf(f, "done").contains(cardOf(f, "t1")), "the card shows in Done while the write is pending");
   gates[0].reject(new Error("The task changed since it was displayed. Review its current column and retry the move."));
-  await settle(f);
+  await f.settle();
   assert.ok(laneOf(f, "todo").contains(cardOf(f, "t1")), "a refused move puts the card back");
   assert.match(f.view.statusText.textContent, /changed since it was displayed/);
 });
 
+const REFUSED_AT_ONCE = {
+  "a colleague changed the task while the menu was open": {
+    before: (f, id) => f.change("bob", id, { status: "in-progress" }),
+    message: /changed since it was displayed/,
+    kept: "in-progress",
+  },
+  "the task's note holds words that are not saved yet": {
+    async before(f) {
+      const leaf = f.app.workspace.getLeaf("tab");
+      await f.clock.until(leaf.openFile(f.app.vault.getFileByPath(f.memberNote("alice"))));
+      leaf.view.editor.setValue(leaf.view.editor.getValue() + "\nnot saved yet\n");
+    },
+    message: /unsaved or newer text/,
+    kept: "todo",
+  },
+};
+for (const layout of ["list", "table", "board"]) for (const [reason, { before, message, kept }] of Object.entries(REFUSED_AT_ONCE)) {
+  test(`A change refused at once leaves the saved status on screen: ${layout}, ${reason}`, async t => {
+    const f = await realServiceFixture();
+    t.after(() => f.cleanup());
+    const { id } = await f.createTask({ title: "Shared", assignees: ["alice"], status: "todo" });
+    f.view.setOpt("layout", layout, "tasks");
+    f.view.setOpt("groupBy", "priority", "tasks");
+    f.view.renderData(true);
+    await f.settle();
+    const drawn = () => (layout === "board" ? cardOf : rowOf)(f, id);
+    const opened = f.shown(id);
+    await before(f, id);
+    await f.view.editTask(opened, { status: "done" }, null, "Change status");
+    await f.settle();
+    assert.match(f.view.statusText.textContent, message);
+    assert.equal(f.stored(id).values.status, kept);
+    assert.equal(drawn().dataset.status, kept);
+    assert.equal(drawn().classList.contains("is-closed"), false);
+  });
+}
+
+const LEFT_BEFORE_THE_REFUSAL = {
+  "archived from its menu": { act: f => f.view.runTask("Archive", () => f.view.archiveTask(f.plugin.snapshot().tasks[0], true)) },
+  "the whiteboard opened before the refusal": {
+    act: f => { const edit = f.view.editTask(f.plugin.snapshot().tasks[0], { status: "done" }, null, "Change status"); f.view.setLayout("whiteboard"); return edit; },
+    back: (f, layout) => f.view.setLayout(layout),
+  },
+};
+for (const layout of ["list", "table", "board"]) for (const [way, { act, back }] of Object.entries(LEFT_BEFORE_THE_REFUSAL)) {
+  test(`A task whose change is refused at once looks as before: ${layout}, ${way}`, async t => {
+    const f = await listFixture(fixture => [fixture.makeRecord("task", "t1", { title: "Plan", status: "todo", priority: "none", owner: "alice", assignee: "alice" }, { heads: ["h1"] })]);
+    t.after(() => f.cleanup());
+    f.view.setLayout(layout);
+    f.view.setGroup("priority");
+    await f.settle();
+    const drawn = () => (layout === "board" ? cardOf : rowOf)(f, "t1");
+    const look = () => [drawn().className, drawn().dataset.status, drawn().dataset.sig, drawn().textContent];
+    const before = look();
+    let refused = 0;
+    f.identityApi.mutate = async () => { refused += 1; throw new Error("The note is read-only."); };
+    await act(f);
+    await f.settle();
+    back?.(f, layout);
+    await f.settle();
+    assert.equal(refused, 1);
+    assert.deepEqual(look(), before);
+  });
+}
+
 test("Arrow keys move between rows without reading layout", async t => {
   const f = await listFixture(fixture => syntheticTasks(fixture, 12));
   t.after(() => f.cleanup());
-  const prototype = Object.getPrototypeOf(f.doc.body);
-  let reads = 0;
-  prototype.getClientRects = () => { reads += 1; return [{}]; };
-  t.after(() => { delete prototype.getClientRects; });
   const [first, second] = rows(f);
   first.focus();
-  first.emit("keydown", { key: "ArrowDown", target: first });
-  assert.equal(f.doc.activeElement, second);
-  assert.equal(reads, 0);
+  const { layoutReads } = f.dom.counts;
+  f.dom.press("ArrowDown");
+  assert.ok(f.doc.activeElement === second);
+  assert.equal(f.dom.counts.layoutReads, layoutReads);
 });
 
 test("A drag whose row left the page ends at the next pointer press, so the Board draws again", async t => {
   const f = await listFixture(fixture => syntheticTasks(fixture, 6));
   t.after(() => f.cleanup());
   const row = rows(f)[0];
-  row.emit("dragstart", { dataTransfer: transfer(), target: row });
+  fire(row, "dragstart", { dataTransfer: new f.dom.DataTransfer() });
   assert.ok(f.plugin.dragged);
   row.remove();
-  f.doc.emit("pointerdown", { target: f.doc.body });
+  fire(f.doc.body, "pointerdown");
   assert.equal(f.plugin.dragged, null);
 });
 
@@ -282,13 +314,11 @@ test("Switching layouts and groupings keeps only a few task lists cached", async
 test("Before Identity's first workspace scan the task list shows a loading state instead of saying that no task matches", async t => {
   const f = await tasksFixture({ snapshot: { revision: 0, tasks: [] } });
   t.after(() => f.cleanup());
-  const { startupScheduler } = require(path.resolve(__dirname, "../../orbit-core/runtime/startup.js"));
-  t.after(() => startupScheduler(f.app).signal("identity:workspace"));
   f.view.renderData(true);
   assert.ok(f.view.board.querySelector(".orbit-ui-skeleton"), "a skeleton shows while the workspace loads");
-  assert.equal(f.view.board.querySelector(".orbit-ui-empty"), null);
+  assert.ok(!f.view.board.querySelector(".orbit-ui-empty"));
   f.bumpRevision();
-  assert.equal(f.view.board.querySelector(".orbit-ui-skeleton"), null);
+  assert.ok(!f.view.board.querySelector(".orbit-ui-skeleton"));
   assert.ok(f.view.board.querySelector(".orbit-ui-empty"), "an empty workspace says so once it has loaded");
 });
 
@@ -298,10 +328,10 @@ test("A row whose task took a new revision without a visible change drags with t
   const before = rowOf(f, "t1");
   f.bumpRevision(state => { state.tasks[0].heads = ["h2"]; });
   const row = rowOf(f, "t1");
-  assert.equal(row, before, "the row is kept");
-  row.emit("dragstart", { dataTransfer: transfer(), target: row });
-  assert.deepEqual(f.plugin.dragHeads, ["h2"]);
-  row.emit("dragend", { target: row });
+  assert.ok(row === before, "the row is kept");
+  fire(row, "dragstart", { dataTransfer: new f.dom.DataTransfer() });
+  assert.deepEqual(f.plugin.dragShown.heads, ["h2"]);
+  fire(row, "dragend");
 });
 
 test("An inline to-do is not draggable, and its priority and due date refuse edits in place and say why", async t => {
@@ -309,7 +339,7 @@ test("An inline to-do is not draggable, and its priority and due date refuse edi
   t.after(() => f.cleanup());
   const row = rowOf(f, "i1");
   assert.equal(row.draggable, false);
-  const control = id => row.querySelectorAll("button").find(node => node.dataset.focusKey === `i1-${id}`);
+  const control = id => [...row.querySelectorAll("button")].find(node => node.dataset.focusKey === `i1-${id}`);
   for (const id of ["priority", "due"]) {
     assert.equal(control(id).getAttribute("aria-disabled"), "true", id);
     assert.match(control(id).getAttribute("aria-label"), /Inline tasks keep their original Markdown/, id);
@@ -324,7 +354,47 @@ test("A refused edit stays visible: the cell's control says why it is refused", 
   f.state.tasks = [f.makeRecord("task", "t1", { title: "Bob's", status: "todo", owner: "alice", assignee: "alice" }, { heads: ["h1"], source: { path: "团队/Bob (@bob)/任务与待办.md", managed: true, personal: true, line: 2 } })];
   f.view.selectTab("tasks", "");
   f.bumpRevision();
-  const status = rowOf(f, "t1").querySelectorAll("button").find(node => node.dataset.focusKey === "t1-status");
+  const status = [...rowOf(f, "t1").querySelectorAll("button")].find(node => node.dataset.focusKey === "t1-status");
   assert.equal(status.getAttribute("aria-disabled"), "true");
   assert.match(status.getAttribute("aria-label"), /Bob|bob/);
+});
+
+test("A shared card handed to another assignee leaves only its source lane, even when nested on drop", async t => {
+  const f = await realServiceFixture();
+  t.after(() => f.cleanup());
+  const task = await f.createTask({ title: "Shared", assignees: ["alice", "bob", "carol"] });
+  f.view.setOpt("groupBy", "assignee", "tasks");
+  f.view.layout = "board";
+  f.view.renderData(true);
+  const sort = f.view.sortFor("tasks");
+  assert.ok(f.dom.drag(laneOf(f, "alice").querySelector(".orbit-board-card"), laneOf(f, "bob")));
+  await f.settle();
+  assert.deepEqual([...f.stored(task.id).assignees], ["bob", "carol"]);
+  assert.equal(f.view.sortFor("tasks"), sort);
+  const parent = await f.createTask({ title: "Parent", assignees: ["bob"] });
+  await f.view.nestTask(f.shown(task.id), parent.id, "bob", "carol");
+  assert.deepEqual([...f.stored(task.id).assignees], ["bob"]);
+  assert.equal(f.stored(task.id).values.parentId, parent.id);
+});
+
+test("Fixed Related to me groups explain why Alt+Down is unavailable without starting a drag or changing sort", async t => {
+  const f = await realServiceFixture();
+  t.after(() => f.cleanup());
+  const tasks = [await f.createTask({ title: "First", assignees: ["alice"] }), await f.createTask({ title: "Second", assignees: ["alice"] })];
+  const counts = { actor: "alice", todo: { tasks: 2 }, activity: {}, keys: { tasks: tasks.map(r => "task:" + r.id) } };
+  f.app.plugins.plugins["orbit-notify"] = { api: { version: 1, sections: () => counts } };
+  f.view.selectTab("tasks", "@me");
+  f.view.renderData(true);
+  const row = rows(f)[0], sort = f.view.sortFor("tasks");
+  row.focus();
+  f.dom.press("ArrowDown", { alt: true });
+  await f.settle();
+  assert.equal(f.view.sortFor("tasks"), sort);
+  assert.match(f.view.statusText.textContent, /fixed groups/);
+  assert.equal(row.draggable, false);
+  fire(row, "dragstart", { dataTransfer: new f.dom.DataTransfer() });
+  assert.ok(!f.plugin.dragged);
+  f.view.layout = "table";
+  f.view.renderData(true);
+  assert.ok(rows(f)[0].draggable);
 });

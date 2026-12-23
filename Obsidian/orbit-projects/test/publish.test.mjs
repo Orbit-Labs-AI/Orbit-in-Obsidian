@@ -1,18 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { assertLinearCost } from "../../orbit-core/test/helpers/cpu-growth.mjs";
 import { createMockApp, installObsidianMock, obsidianState } from "./helpers/mock-env.mjs";
+import { projectModules } from "./helpers/project-session.mjs";
 
 installObsidianMock();
 const require = createRequire(import.meta.url);
 const publish = require("../src/publish.js");
 
-test("SLICE7-14: CommonMark inline code scanner is linear time and leaves multi-backtick spans intact", () => {
-  const hostile = "` `` ``` ```` ".repeat(4000) + " [secret](<Folder/Private Note.md>)";
-  const t0 = performance.now();
-  const res = publish.prepare(hostile);
-  const dt = performance.now() - t0;
-  assert.ok(dt < 500, `Expected linear runtime (<500ms), took ${dt.toFixed(1)}ms`);
+test("CommonMark inline code scanner is linear time and leaves multi-backtick spans intact", () => {
+  const res = assertLinearCost("inline code spans", 500, 4000, size => {
+    const hostile = "` `` ``` ```` ".repeat(size) + " [secret](<Folder/Private Note.md>)";
+    return () => publish.prepare(hostile);
+  });
   assert.ok(!res.text.includes("Folder/Private Note.md"));
   assert.equal(res.removed.links, 1);
 
@@ -27,7 +28,7 @@ test("SLICE7-14: CommonMark inline code scanner is linear time and leaves multi-
   assert.ok(prepared.text.includes("strip"));
 });
 
-test("SLICE7-14: angle-bracket links, attachments, adjacent links, nested embeds, and single-quoted card titles rewrite cleanly", () => {
+test("angle-bracket links, attachments, adjacent links, nested embeds, and single-quoted card titles rewrite cleanly", () => {
   const input = [
     "---",
     "orbit_status: final",
@@ -90,7 +91,7 @@ function publishHarness(initialNote) {
   return { app, file, plugin, pushed, frontmatterWrites };
 }
 
-test("SLICE7-16: publishing records the hash of the page as it stands, and a page without orbit_published is not written", async () => {
+test("publishing records the hash of the page as it stands, and a page without orbit_published is not written", async () => {
   const initialNote = [
     "---",
     "title: 'My Page'",
@@ -113,7 +114,7 @@ test("SLICE7-16: publishing records the hash of the page as it stands, and a pag
   assert.equal(result.record.hash, parsed.hash);
 });
 
-test("SLICE7-16: publishing a page that carries orbit_published removes that property, and the hash is computed after processFrontMatter normalizes custom YAML properties", async () => {
+test("publishing a page that carries orbit_published removes that property, and the hash is computed after processFrontMatter normalizes custom YAML properties", async () => {
   const initialNote = [
     "---",
     "title: 'My Page'",
@@ -139,7 +140,27 @@ test("SLICE7-16: publishing a page that carries orbit_published removes that pro
   assert.notEqual(parsed.hash, publish.textHash(publish.prepare(initialNote).text));
 });
 
-test("SLICE7-17: orphan remote branch created during publish is deleted when putContent or createPull fails, preserved once PR exists", async () => {
+test("publication keeps the failed step and branch visible but reports a filesystem cause separately", async () => {
+  const load = projectModules(), publish = load("publish"), i18n = load("orbit-core/runtime/i18n");
+  const { readableError } = load("orbit-core/runtime/error-text");
+  load("catalog").ensureCatalogs();
+  for (const language of ["en", "zh-CN"]) {
+    i18n.configureI18n({ language });
+    const { plugin, file } = publishHarness("Synthetic page");
+    const raw = new Error("EACCES: open '/Users/reader/客户/plan.md'");
+    (await plugin.client()).repo = async () => { throw raw; };
+    await assert.rejects(publish.publishPage(plugin, file, { target: "docs/plan.md" }), error => {
+      const logged = [];
+      const message = readableError(error, cause => logged.push(cause.message));
+      assert.doesNotMatch(error.message, /客户|EACCES|Users/);
+      assert.match(message, language === "en" ? /Publishing stopped.*branch/ : /发布.*分支/);
+      assert.deepEqual(logged, [raw.message]);
+      return true;
+    });
+  }
+});
+
+test("publication failure never deletes a remote ref by name, even after an ambiguous upload or PR response", async () => {
   const makeHarness = ({ failPut = false, failPull = false, failFrontmatter = false, failRecord = false, page = "Hello\n" } = {}) => {
     const deleted = [];
     const created = [];
@@ -175,12 +196,12 @@ test("SLICE7-17: orphan remote branch created during publish is deleted when put
   const h1 = makeHarness({ failPut: true });
   await assert.rejects(() => publish.publishPage(h1.plugin, h1.file, { target: "docs/note.md" }));
   assert.equal(h1.created.length, 1);
-  assert.deepEqual(h1.deleted, h1.created);
+  assert.deepEqual(h1.deleted, []);
 
   const h2 = makeHarness({ failPull: true });
   await assert.rejects(() => publish.publishPage(h2.plugin, h2.file, { target: "docs/note.md" }));
   assert.equal(h2.created.length, 1);
-  assert.deepEqual(h2.deleted, h2.created);
+  assert.deepEqual(h2.deleted, []);
 
   const h3 = makeHarness({ failRecord: true });
   await assert.rejects(() => publish.publishPage(h3.plugin, h3.file, { target: "docs/note.md" }));
@@ -193,7 +214,7 @@ test("SLICE7-17: orphan remote branch created during publish is deleted when put
   assert.deepEqual(h4.deleted, []);
 });
 
-test("B-projects-08: hidden and vault-bound text never leaves the vault: comments to the end of the page or around code, reference definitions, HTML sources and vault links", () => {
+test("hidden and vault-bound text never leaves the vault: comments to the end of the page or around code, reference definitions, HTML sources and vault links", () => {
   const unclosed = publish.prepare("Intro\n\n%% private plan\nSecret line\n\nMore secret");
   assert.equal(unclosed.text, "Intro\n");
   assert.equal(unclosed.removed.comments, 1);
@@ -216,7 +237,7 @@ test("B-projects-08: hidden and vault-bound text never leaves the vault: comment
   assert.ok(code.text.includes("%% stays in code"));
 });
 
-test("B-projects-08: a comment that spans lines is removed as Obsidian hides it, so pages published before keep their hash", () => {
+test("a comment that spans lines is removed as Obsidian hides it, so pages published before keep their hash", () => {
   const { text } = publish.prepare("a %%x\ny%% b");
   assert.equal(text, "a  b\n");
 });
@@ -227,7 +248,7 @@ function dialogHarness({ clientDelay = null, pulls = [], failPulls = false, fron
   let clientCalls = 0;
   const client = { openPulls: async () => { if (failPulls) throw new Error("offline"); return pulls; } };
   const plugin = {
-    app,
+    app, actor: () => "alice",
     connection: { state: () => ({ login: "alice", connected: true }) },
     projectOf: () => ({ id: "docs", name: "Docs", folder: "Docs", repo: "org/repo" }),
     frontmatterOf: () => frontmatter,
@@ -239,7 +260,7 @@ function dialogHarness({ clientDelay = null, pulls = [], failPulls = false, fron
   return { app, file, plugin, clientCalls: () => clientCalls, client };
 }
 
-test("B-projects-12: the publish dialog opens before GitHub answers, opens once per page, and shows a failed pull-request list with Retry", async () => {
+test("the publish dialog opens before GitHub answers, opens once per page, and shows a failed pull-request list with Retry", async () => {
   let release;
   const pending = new Promise(resolve => { release = resolve; });
   const harness = dialogHarness({ clientDelay: pending });
@@ -250,7 +271,7 @@ test("B-projects-12: the publish dialog opens before GitHub answers, opens once 
   const select = modal.contentEl.querySelector('select[data-field="pull"]');
   assert.ok(select.children.some(option => option.value === "loading"));
   const again = await publish.openPublishDialog(harness.plugin, harness.file);
-  assert.equal(again, modal);
+  assert.ok(again === modal, "a second click returns the same open dialog");
   assert.equal(obsidianState.openModals.length, 1, "a second click does not open a second dialog");
   release(null);
   await new Promise(resolve => setTimeout(resolve, 0));
@@ -267,7 +288,7 @@ test("B-projects-12: the publish dialog opens before GitHub answers, opens once 
 });
 
 test("republishing a page starts from its last publication: the same path and, while it is open, the same pull request", async () => {
-  const pull = { number: 7, title: "docs: note", head: { ref: "docs/note-20261101" }, user: { login: "alice" } };
+  const pull = { number: 7, title: "docs: note", head: { ref: "docs/note-20261101", repo: { full_name: "org/repo" } }, user: { login: "alice" } };
   const harness = dialogHarness({ pulls: [pull], frontmatter: { orbit_published: "org/repo:docs/kept/note.md@0123456789ab#7" } });
   const modal = await publish.openPublishDialog(harness.plugin, harness.file);
   await new Promise(resolve => setImmediate(resolve));
@@ -276,7 +297,7 @@ test("republishing a page starts from its last publication: the same path and, w
   modal.close();
 });
 
-test("P-projects-17: publishing a new page reads the taken branch names in one request instead of probing them one by one, and sends independent requests together", async () => {
+test("publishing a new page reads the taken branch names in one request instead of probing them one by one, and sends independent requests together", async () => {
   const app = createMockApp({ files: { "Docs/page.md": "Hello\n" } });
   const file = app.vault.getAbstractFileByPath("Docs/page.md");
   const log = [];
@@ -339,7 +360,7 @@ test("a refused page sends nothing to GitHub", async () => {
   const app = createMockApp({ files: { "Docs/r.md": "---\nstatus: review\n---\nHello\n" } });
   const file = app.vault.getAbstractFileByPath("Docs/r.md");
   let clients = 0;
-  const plugin = { app, connection: { state: () => ({ login: "alice" }) }, projectOf: () => ({ repo: "o/r", folder: "Docs" }), frontmatterOf: () => ({ status: "review" }), editRefusal: () => null, connected: () => true, client: async () => { clients++; return null; } };
+  const plugin = { app, connection: { state: () => ({ login: "alice" }) }, projectOf: () => ({ repo: "o/r", folder: "Docs" }), identity: () => ({ reviews: { check: async () => ({ state: "pending" }) } }), frontmatterOf: () => ({}), editRefusal: () => null, connected: () => true, client: async () => { clients++; return null; } };
   await assert.rejects(() => publish.publishPage(plugin, file, { target: "docs/r.md" }), /review/);
   assert.equal(clients, 0);
 });

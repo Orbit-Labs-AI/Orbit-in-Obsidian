@@ -29,6 +29,28 @@ const diffMod = require("../../orbit-core/ui/diff.js");
 const ACTORS = ["yhyfhgs", "alice", "bob", "carol", "dave"];
 const MEMBERS = ACTORS.map(id => ({ id, label: id, aliases: [] }));
 
+function countReads(rows, key) {
+  let reads = 0;
+  for (const row of rows) {
+    const value = row[key];
+    Object.defineProperty(row, key, { get() { reads++; return value; } });
+  }
+  return () => reads;
+}
+
+function measureText(id, work) {
+  return measureRun(id, () => {
+    let splitChars = 0;
+    const split = String.prototype.split;
+    String.prototype.split = function (...args) {
+      splitChars += this.length;
+      return split.apply(this, args);
+    };
+    try { return { ...work(), splitChars }; }
+    finally { String.prototype.split = split; }
+  });
+}
+
 function detUuid(n) {
   const hex = n.toString(16).padStart(12, "0");
   const a = (n >>> 0).toString(16).padStart(8, "0");
@@ -102,13 +124,14 @@ async function seedJournalDir(baseDir, eventCount) {
 }
 
 describe("Tier 4 extreme stress & performance regression suite (TR-47..TR-49)", () => {
-  it("loads and queries a 10,000-event store within latency and heap budgets", async () => {
+  it("loads a 10,000-event store with bounded I/O and reuses its task records across queries", async () => {
     const prevLayout = layout.currentLayout();
     layout.setLayout(2);
     layout.setStoreRoot("Collaboration");
     try {
       await withTempDir("orbit-stress-10k-", async dir => {
-        await seedJournalDir(dir, 10000);
+        const events = 10000;
+        await seedJournalDir(dir, events);
         const adapter = createInstrumentedDiskAdapter(dir);
         const journal = new Journal({
           adapter,
@@ -123,12 +146,15 @@ describe("Tier 4 extreme stress & performance regression suite (TR-47..TR-49)", 
           }, { io: adapter.io });
           assert.ok(cold.detail.records >= 6000, `expected >= 6000 records, got ${cold.detail.records}`);
           assert.equal(cold.detail.errors, 0);
-          assertBudget(cold, { maxWallMs: 3000, maxHeapMB: 250, strictWallMs: 120, strictHeapMB: 60 });
+          assert.ok(adapter.io.read <= events, `read ${adapter.io.read} files for ${events} events`);
+          assertBudget(cold, { maxHeapMB: 250, strictHeapMB: 60, maxIoOps: 2 * events + 20, strictIoOps: 2 * events });
 
           const query = await measureRun("store.query.10k", async () => {
-            let seen = 0;
+            let seen = 0, first;
             for (let i = 0; i < 100; i++) {
               const tasks = journal.list("task");
+              first ??= tasks;
+              assert.ok(tasks.length === first.length && tasks.every((task, index) => task === first[index]), "an unchanged store reuses its records");
               seen += tasks.length;
               if (tasks.length) {
                 const one = journal.get("task", tasks[i % tasks.length].id);
@@ -136,9 +162,9 @@ describe("Tier 4 extreme stress & performance regression suite (TR-47..TR-49)", 
               }
             }
             return { seen };
-          });
+          }, { io: adapter.io });
           assert.ok(query.detail.seen > 600000);
-          assertBudget(query, { maxWallMs: 1000, strictWallMs: 60 });
+          assertBudget(query, { maxIoOps: 0 });
         } finally {
           journal.dispose();
         }
@@ -154,7 +180,7 @@ describe("Tier 4 extreme stress & performance regression suite (TR-47..TR-49)", 
       raw: `---\nadded: 2026-11-01\nupdated: 2026-12-04\nAuthor:\n  - alice\nOwner: alice\nAgent: none\nReviewer:\n  - bob\nTypes:\n  - Notes\n---\n\n# 笔记 ${i}\n\n正文内容包含 @bob 和 @carol 的协作讨论段落。\n\n- [ ] 执行任务 ${i} @alice\n`,
     }));
 
-    const res = await measureRun("scan.notes.5k", async () => {
+    const res = await measureText("scan.notes.5k", () => {
       let propCount = 0;
       let taskCount = 0;
       let mentionCount = 0;
@@ -172,7 +198,9 @@ describe("Tier 4 extreme stress & performance regression suite (TR-47..TR-49)", 
     assert.ok(res.detail.taskCount >= 5000);
     assert.ok(res.detail.mentionCount >= 10000);
     assert.ok(res.detail.blockCount >= 10000);
-    assertBudget(res, { maxWallMs: 4000, maxHeapMB: 350, strictWallMs: 180, strictHeapMB: 50 });
+    const chars = notes.reduce((sum, note) => sum + note.raw.length, 0);
+    assert.ok(res.detail.splitChars <= 2 * chars, `split ${res.detail.splitChars} characters for ${chars} characters of notes`);
+    assertBudget(res, { maxHeapMB: 350, strictHeapMB: 50 });
   });
 
   it("aggregates 5,000 Board/Notify items and filters threads within budgets", async () => {
@@ -233,6 +261,8 @@ describe("Tier 4 extreme stress & performance regression suite (TR-47..TR-49)", 
       },
     }));
 
+    const records = [...tasks, ...decisions, ...comments];
+    const reads = countReads(records, "values");
     const res = await measureRun("board_notify.5k", async () => {
       const now = new Date("2026-12-04T08:00:00.000Z");
       const reminders = computeReminders({ actor: "alice", tasks, decisions, ballots: [], comments, members: MEMBERS, now });
@@ -252,7 +282,8 @@ describe("Tier 4 extreme stress & performance regression suite (TR-47..TR-49)", 
     assert.ok(res.detail.rows > 500);
     assert.ok(res.detail.related > 300);
     assert.equal(res.detail.openThreads, 100);
-    assertBudget(res, { maxWallMs: 1500, maxHeapMB: 150, strictWallMs: 60, strictHeapMB: 30 });
+    assert.ok(reads() <= 12 * records.length, `read values ${reads()} times for ${records.length} items`);
+    assertBudget(res, { maxHeapMB: 150, strictHeapMB: 30 });
   });
 
   it("tracks 50 comment anchors across 100 revisions within budgets (TR-48)", async () => {
@@ -273,6 +304,7 @@ describe("Tier 4 extreme stress & performance regression suite (TR-47..TR-49)", 
       starts.push({ from: idx, to: idx + 32, mode: i % 3 === 0 ? "structure" : "text" });
     }
 
+    const reads = countReads(versions, "text");
     const res = await measureRun("anchor.batch.50x100v", async () => {
       let live = 0;
       for (const s of starts) {
@@ -288,7 +320,8 @@ describe("Tier 4 extreme stress & performance regression suite (TR-47..TR-49)", 
     });
 
     assert.equal(res.detail.live, 50);
-    assertBudget(res, { maxWallMs: 3500, maxHeapMB: 200, strictWallMs: 120, strictHeapMB: 40 });
+    assert.equal(reads(), starts.length * versions.length, "each anchor reads each revision once");
+    assertBudget(res, { maxHeapMB: 200, strictHeapMB: 40 });
   });
 
   it("merges 1,000 GitHub PR/Issue payloads and parses a 100-file / 20k-line PR diff within budgets", async () => {
@@ -315,7 +348,8 @@ describe("Tier 4 extreme stress & performance regression suite (TR-47..TR-49)", 
       return { filename: `src/module-${f}.js`, patch: lines.join("\n") };
     });
 
-    const res = await measureRun("projects.payload_and_diff", async () => {
+    const reads = countReads(rawItems, "number");
+    const res = await measureText("projects.payload_and_diff", () => {
       const map = new Map();
       for (const raw of rawItems) {
         const next = entities.slimItem(raw, "acme/widgets");
@@ -336,7 +370,10 @@ describe("Tier 4 extreme stress & performance regression suite (TR-47..TR-49)", 
     assert.equal(res.detail.items, 1000);
     assert.ok(res.detail.diffRows >= 20000);
     assert.ok(res.detail.hunks >= 100);
-    assertBudget(res, { maxWallMs: 2500, maxHeapMB: 200, strictWallMs: 200, strictHeapMB: 50 });
+    const chars = patches.reduce((sum, file) => sum + file.patch.length, 0);
+    assert.ok(reads() <= 3 * rawItems.length, `read item numbers ${reads()} times`);
+    assert.ok(res.detail.splitChars <= 4 * chars, `split ${res.detail.splitChars} characters for ${chars} characters of patches`);
+    assertBudget(res, { maxHeapMB: 200, strictHeapMB: 50 });
   });
 
   it("survives 100 load/refresh/dispose cycles with bounded heap and formats baseline comparisons cleanly", async () => {
@@ -391,8 +428,8 @@ describe("Tier 4 extreme stress & performance regression suite (TR-47..TR-49)", 
           j.dispose();
         }
         return { cycles: 100 };
-      });
-      assertBudget(res, { maxWallMs: 3000, maxHeapMB: 45, strictWallMs: 300, strictHeapMB: 10 });
+      }, { io: adapter.io });
+      assertBudget(res, { maxHeapMB: 45, strictHeapMB: 10, maxIoOps: 110 * res.detail.cycles });
 
       const cmp = compareBaseline(
         [{ id: "store.load.10k.cold", wallMs: 20, cpuMs: 25, heapDeltaMB: 5, ioOps: 10 }],

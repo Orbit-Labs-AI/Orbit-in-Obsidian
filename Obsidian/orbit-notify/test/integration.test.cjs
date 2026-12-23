@@ -1,4 +1,5 @@
 "use strict";
+const { notifyHost } = require("./helpers/notify.cjs");
 const test = require("node:test"), assert = require("node:assert/strict");
 const path = require("node:path"), fs = require("node:fs");
 const { loadLocal, createSandbox } = require("../../orbit-collab-core/test/load.cjs");
@@ -6,7 +7,9 @@ const loadNotify = host => {
   const sandbox = createSandbox(host), src = name => path.resolve(__dirname, "../src", name);
   return { Notify: sandbox.require(src("plugin.js")), ReminderView: sandbox.require(src("view.js")).ReminderView, BulletinView: sandbox.require(src("bulletin.js")).BulletinView };
 };
-const { Journal, newId, ROOT } = require("../../orbit-collab-core/core");
+const { Journal } = require("../../orbit-core/collab/journal");
+const { newId } = require("../../orbit-core/runtime/ids");
+const ROOT = require("../../orbit-core/collab/core-constants").ROOT_OF();
 const { NotificationDelivery } = require("../../orbit-collab-core/notifications");
 const { collectReminders } = loadLocal(path.resolve(__dirname, "../../orbit-collab-core/reminders.js"), { Modal: class {} });
 class Adapter {
@@ -68,12 +71,18 @@ test("notification implementation is the generated pi-notify mirror with its com
 });
 test("inbox clears the previous identity's content before an asynchronous snapshot", async () => {
   const { ReminderView } = loadNotify({ Plugin: class {}, ItemView: class { constructor(content) { this.contentEl = content; } }, PluginSettingTab: class {}, Notice: class {} });
-  let cleared = 0, finish;
-  const content = { replaceChildren() { cleared++; } }, api = { getActor: () => "bob" };
-  const plugin = { provider: () => api, current: () => true, snapshot: () => new Promise(resolve => { finish = resolve; }) };
+  const events = [], api = { getActor: () => "bob" };
+  let finish;
+  const content = { replaceChildren() { events.push("clear"); } };
+  const plugin = { provider: () => api, current: () => true, snapshot: () => new Promise(resolve => { events.push("snapshot"); finish = resolve; }) };
   const view = new ReminderView(content, plugin); view.alive = true; view.actor = "alice";
-  const pending = view.render(); assert.equal(cleared, 1);
-  view.alive = false; finish({ rows: [], actor: "bob", api }); await pending; assert.equal(cleared, 1);
+  const pending = view.render();
+  assert.deepEqual(events, ["clear", "snapshot"]);
+  await view.onClose();
+  events.push("closed");
+  finish({ rows: [], actor: "bob", api });
+  await pending;
+  assert.deepEqual(events, ["clear", "snapshot", "clear", "closed"]);
 });
 test("Obsidian adapter rechecks live provider and opens right sidebar, not a modal", async () => {
   const Plugin = loadLocal(path.resolve(__dirname, "../src/plugin.js"), { Plugin: class {}, ItemView: class {}, PluginSettingTab: class {}, Notice: class {} });
@@ -104,6 +113,10 @@ test("a reload or an unload of Notify marks no team activity as seen; the member
   assert.deepEqual(reload.marks, []); assert.equal(reload.plugin.unloading, true);
   delete reload.plugin.markVisit;
   await assert.rejects(reload.plugin.markVisit("abc"), /unloading/);
+  const moved = setup(); moved.view.openedIn = {}; moved.view.contentEl = { ownerDocument: {} };
+  await moved.view.onClose(); assert.deepEqual(moved.marks, []);
+  const detached = setup(); detached.view.openedIn = {};
+  await detached.view.onClose(); assert.deepEqual(detached.marks, []);
   const own = setup(); await own.view.onClose(); assert.deepEqual(own.marks, ["abc"]);
   const glance = setup(); glance.view.activeMs = 1000; await glance.view.onClose(); assert.deepEqual(glance.marks, []);
   const week = setup(); week.view.range = "week"; await week.view.onClose(); assert.deepEqual(week.marks, []);
@@ -133,8 +146,6 @@ test("at a start only a failure that passes by itself (Identity not ready yet) w
   await plugin.run(() => { throw Object.assign(new Error("Local reminders are not ready."), { notReady: true }); }, false);
   assert.equal(warnings.length, 1); assert.deepEqual(waits.map(options => options.after), [["identity:reminders"]]);
   plugin.delivery = { state: {} };
-  const { cycleRunner } = require("../src/common");
-  plugin.cycles = cycleRunner(() => plugin.cycle());
   await assert.rejects(plugin.refresh(), error => error.notReady === true && /Enable Orbit Identity/.test(error.message));
   let failure = new Error("Local reminders are not ready.");
   const api = { version: 1, getActor: () => "bob", errors: () => [], workspace: { diagnostics: [] }, request: async () => { throw failure; } };
@@ -142,7 +153,7 @@ test("at a start only a failure that passes by itself (Identity not ready yet) w
   await assert.rejects(plugin.snapshot(), error => error === failure && error.notReady === true);
   failure = new TypeError("A fault in Identity.");
   await assert.rejects(plugin.snapshot(), error => error === failure && error.notReady === undefined);
-  plugin.cycles.dispose();
+  plugin.refreshCycle.dispose();
 });
 test("mentionEntries produces non-circular entries safe for ReminderView dataKey serialization", () => {
   const Notify = loadLocal(path.resolve(__dirname, "../src/plugin.js"), { Plugin: class {}, ItemView: class {}, PluginSettingTab: class {}, Notice: class {} });
@@ -153,4 +164,38 @@ test("mentionEntries produces non-circular entries safe for ReminderView dataKey
   assert.equal(entries.length, 1);
   assert.doesNotThrow(() => JSON.stringify(entries[0]));
   assert.notEqual(entries[0].rows[0], entries[0]);
+});
+
+function besideBoard(t) {
+  const { app, source } = notifyHost(t);
+  const { Navigation } = source("orbit-notify/src/navigate.js");
+  const asked = [], board = {};
+  for (const method of ["openTask", "openDecision"]) board[method] = async (id, options) => { asked.push({ method, id, options }); return true; };
+  const notify = Object.assign(Object.create(Navigation.prototype), { app, boardApi: () => board, provider: () => null });
+  return { notify, asked, router: source("orbit-core/runtime/router.js").getRouter(app) };
+}
+
+test("opening a decision forwards ballot, discussion and comment focus to the Board", async t => {
+  const { notify, asked, router } = besideBoard(t), payloads = [];
+  router.register("board.openDecision", payload => { payloads.push(payload); });
+  assert.equal(await notify.openDecision("dec-42", { ballot: true, discussion: true, commentId: "c-7" }), true);
+  assert.deepEqual(payloads, [{ id: "dec-42", ballot: true, discussion: true, focusCommentId: "c-7" }]);
+  assert.deepEqual(asked, []);
+});
+
+test("a decision that the Board declines to open is not asked for a second time", async t => {
+  const { notify, asked, router } = besideBoard(t);
+  router.register("board.openDecision", () => false);
+  assert.equal(await notify.openDecision("dec-42"), false);
+  assert.deepEqual(asked, []);
+});
+
+test("an earlier Board whose routes are not found while an update runs opens tasks and decisions through its api", async t => {
+  const { notify, asked } = besideBoard(t);
+  await notify.openTask("task-7", { commentId: "c-7" });
+  await notify.openDecision("dec-42", { ballot: true });
+  assert.deepEqual(asked, [
+    { method: "openTask", id: "task-7", options: { view: "detail", commentId: "c-7" } },
+    { method: "openDecision", id: "dec-42", options: { view: "detail", ballot: true } },
+  ]);
 });

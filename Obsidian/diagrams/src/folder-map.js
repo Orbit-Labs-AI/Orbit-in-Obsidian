@@ -1,7 +1,7 @@
 'use strict';
 
-const { Component, MarkdownRenderChild, MarkdownRenderer } = require('obsidian');
-const { C } = require('./plugin');
+const { Component, MarkdownRenderChild, MarkdownRenderer, Notice } = require('obsidian');
+const C = require('./constants');
 const { agentFolderOf, isNeverMappedPath } = require('../../orbit-core/collab/vault-paths');
 const { fencedBlocks } = require('../../orbit-core/markdown/fences');
 
@@ -172,6 +172,7 @@ class FolderMap extends MarkdownRenderChild {
   onunload() {
     this.unloaded = true;
     this.version += 1;
+    this.cancelPending?.();
     this.observer?.disconnect();
     this.plugin.folderMaps.delete(this);
     this.drawn?.unload();
@@ -186,43 +187,69 @@ class FolderMap extends MarkdownRenderChild {
 
   async draw() {
     const plugin = this.plugin;
-    const dead = () => this.unloaded || plugin.unloaded;
-    if (dead()) return;
+    if (this.unloaded || plugin.unloaded) return;
     this.stale = false;
     const t0 = performance.now();
     const text = plugin.folderMapText(this.source);
     if (text === this.text) return;
     this.text = text;
     const ver = ++this.version;
+    this.cancelPending?.();
+    const current = () => !this.unloaded && !plugin.unloaded && ver === this.version;
     const host = this.containerEl;
     const old = host.firstElementChild;
+    const forget = (err) => {
+      if (!current()) return;
+      this.text = null;
+      this.stale = true;
+      if (!err || !host.isConnected) return;
+      C.warn(plugin, 'folder-map-error', { name: err.name });
+      if (!this.drawn) C.showErr(host, plugin.folderMapError());
+      else if (!this.warned && typeof Notice === 'function') new Notice(plugin.folderMapError());
+      this.warned = true;
+    };
     const handle = this.drawn && plugin.peleMode && plugin.handles.get(old?.querySelector('.mermaid'));
     if (handle) {
-      try { handle.update(text); } catch (err) { C.warn(plugin, 'folder-map-error', { name: err?.name }); }
-      return C.perf(plugin, 'folder-map', t0, { folders: (text.match(/\["/g) || []).length });
+      try {
+        handle.update(text);
+        if (handle.error) return forget(handle.error);
+      } catch (err) { return forget(err); }
+    } else {
+      const next = host.createDiv({ cls: 'orbit-folder-map-body' });
+      const comp = new Component();
+      if (old) next.addClass('is-pending');
+      let cancelFrames;
+      const drop = this.cancelPending = () => {
+        if (this.cancelPending !== drop) return;
+        this.cancelPending = null;
+        cancelFrames?.();
+        comp.unload();
+        next.remove();
+      };
+      try {
+        comp.load();
+        await MarkdownRenderer.render(plugin.app, `\`\`\`mermaid\n${text}\n\`\`\``, next, this.sourcePath, comp);
+        if (old && current() && host.isConnected) {
+          const { nextFrame } = require('../../orbit-core/runtime/frame');
+          const win = host.ownerDocument?.defaultView;
+          await new Promise((resolve) => {
+            let cancel = nextFrame(win, () => { cancel = nextFrame(win, resolve); });
+            cancelFrames = () => { cancel(); resolve(); };
+          });
+        }
+        if (!current() || !host.isConnected || next.parentElement !== host) { drop(); return forget(); }
+        if (old?.querySelector('svg') && !next.querySelector('svg')) throw new Error('missing-drawing');
+      } catch (err) {
+        drop();
+        return forget(err);
+      }
+      this.cancelPending = null;
+      old?.remove();
+      next.removeClass('is-pending');
+      this.drawn?.unload();
+      this.drawn = comp;
     }
-    const next = host.createDiv({ cls: 'orbit-folder-map-body' });
-    const comp = new Component();
-    if (old) next.addClass('is-pending');
-    comp.load();
-    let failed = false;
-    try { await MarkdownRenderer.render(plugin.app, `\`\`\`mermaid\n${text}\n\`\`\``, next, this.sourcePath, comp); }
-    catch (err) { failed = true; C.warn(plugin, 'folder-map-error', { name: err?.name }); }
-    const drop = () => { comp.unload(); next.remove(); };
-    const forget = () => { this.text = null; this.stale = true; };
-    if (dead() || ver !== this.version) return drop();
-    if (!host.isConnected) { drop(); return forget(); }
-    if (old) {
-      const { nextFrame } = require('../../orbit-core/runtime/frame');
-      const win = host.ownerDocument?.defaultView;
-      await new Promise((resolve) => nextFrame(win, () => nextFrame(win, resolve)));
-    }
-    if (dead() || ver !== this.version) return drop();
-    for (const child of [...host.children]) if (child !== next) child.remove();
-    next.removeClass('is-pending');
-    this.drawn?.unload();
-    this.drawn = comp;
-    if (failed) forget();
+    this.warned = false;
     C.perf(plugin, 'folder-map', t0, { folders: (text.match(/\["/g) || []).length });
   }
 }
@@ -269,41 +296,52 @@ async function validateChart(plugin, src, line, count, isFile) {
   } else {
     const tmp = document.body.createDiv({ cls: 'mermaid orbit-diagrams-temp' });
     tmp.style.cssText = 'width:700px;visibility:hidden;position:absolute';
+    const remove = () => tmp.remove();
+    plugin.lifetime.signal.addEventListener('abort', remove, { once: true });
     try {
       const type = plugin.mermaid.detectType(src);
       await plugin.mermaid.render(`mcheck${Math.random().toString(16).slice(2, 12)}`, src, tmp);
       rec = { eng, ok: true, type };
     } catch (err) {
       rec = { eng, ok: false, error: String(err?.message || err).split('\n').slice(0, 3).join(' ') };
-    } finally { tmp.remove(); }
+    } finally {
+      plugin.lifetime.signal.removeEventListener('abort', remove);
+      remove();
+    }
   }
-  C.lruSet(cache, key, rec, 256);
+  if (!plugin.unloaded) C.lruSet(cache, key, rec, 256);
   return toEntry(rec, line, count, isFile);
 }
 
 function runCheck(plugin, pathOrText) {
   const input = String(pathOrText ?? '');
-  const runId = (plugin.checkRunId = (plugin.checkRunId || 0) + 1);
-  const setReport = (val) => {
-    (typeof window !== 'undefined' ? window : globalThis).orbitDiagramsCheck = val;
-  };
-  setReport({ status: 'running', runId, path: input });
+  const runId = plugin.checkRunId + 1;
+  const failure = error => ({ path: input, blocks: 0, failed: 1, results: [{ line: 0, ok: false, error }] });
+  const cancelled = { status: 'cancelled', runId, ...failure('Diagrams was unloaded.') };
+  if (plugin.unloaded) return Promise.resolve(cancelled);
+  plugin.checkRunId = runId;
+  const target = typeof window !== 'undefined' ? window : globalThis;
+  const running = target.orbitDiagramsCheck = { status: 'running', runId, path: input };
   const finish = (result) => {
-    const full = { status: 'done', runId, ...result };
-    if (plugin.checkRunId === runId) setReport(full);
+    const full = plugin.unloaded ? cancelled : { status: 'done', runId, ...result };
+    if (target.orbitDiagramsCheck === running) target.orbitDiagramsCheck = full;
     return full;
   };
-  const fail = (error) => finish({ path: input, blocks: 0, failed: 1, results: [{ line: 0, ok: false, error }] });
+  const fail = (error) => finish(failure(error));
 
   const run = async () => {
+    if (plugin.unloaded) return cancelled;
     const vault = plugin.app.vault;
     const file = vault.getAbstractFileByPath(input);
     if (file && !('extension' in file)) return fail('Folder, not a note.');
     if (!file && !input.includes('\n') && /\.(md|canvas)$/i.test(input.trim())) return fail('Note not found.');
     if (!(await plugin.loadRenderer())) return fail('Renderer unavailable.');
+    if (plugin.unloaded) return cancelled;
     if (!plugin.peleMode && plugin.app.loadLocalStorage?.('mermaid-vault-trust') !== true) return fail('Vault not trusted.');
+    const source = file ? await vault.cachedRead(file) : input;
+    if (plugin.unloaded) return cancelled;
     const blocks = file
-      ? fencedBlocks(await vault.cachedRead(file)).flatMap((b) => {
+      ? fencedBlocks(source).flatMap((b) => {
         const lang = String(b.info || '').trim().split(/\s+/)[0].toLowerCase();
         return lang === 'mermaid' || lang === C.FOLDER_MAP ? [{ line: b.line + 1, lang, src: b.body, n: b.body.split('\n').length }] : [];
       })
@@ -312,6 +350,7 @@ function runCheck(plugin, pathOrText) {
     const lookup = file ? vaultLookup(vault) : null;
     const results = [];
     for (const block of blocks) {
+      if (plugin.unloaded) return cancelled;
       if (block.lang !== C.FOLDER_MAP) {
         results.push(await validateChart(plugin, block.src, block.line, block.n, Boolean(file)));
         continue;
@@ -330,7 +369,15 @@ function runCheck(plugin, pathOrText) {
   };
 
   const settled = () => run().catch((err) => fail(firstLine(err)));
-  return (plugin.checkQueue = (plugin.checkQueue || Promise.resolve()).then(settled, settled));
+  const { signal } = plugin.lifetime;
+  let cancel;
+  const stopped = new Promise(resolve => {
+    cancel = () => resolve(finish());
+    signal.addEventListener('abort', cancel, { once: true });
+  });
+  const queued = plugin.checkQueue.then(settled, settled);
+  plugin.checkQueue = Promise.race([queued, stopped]).finally(() => signal.removeEventListener('abort', cancel));
+  return plugin.checkQueue;
 }
 
 module.exports = { parseFolderMap, validateFolderMapSource, folderByName, folderMapText, folderMapTextFor, FolderMap, runCheck };

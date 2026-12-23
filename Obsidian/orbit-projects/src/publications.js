@@ -3,6 +3,7 @@
 const { newId, isUuid } = require("../../orbit-core/runtime/ids");
 const { validLogin } = require("../../orbit-core/runtime/login");
 const { t } = require("../../orbit-core/runtime/i18n");
+const { removeRecord } = require("../../orbit-core/collab/store-removals");
 const storeLayout = () => require("../../orbit-core/collab/store-layout");
 
 const PUBLICATION_SCHEMA = 1;
@@ -10,6 +11,7 @@ const PUBLICATION_KEYS = Object.freeze(["schema", "id", "at", "by", "page", "rep
 const PUBLICATION_BYTES_MAX = 8192;
 const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
 const HASH = /^[0-9a-f]{12}$/;
+const DAY = 864e5;
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/;
 const mdPath = v => typeof v === "string" && v.length > 0 && v.length <= 1024
   && /\.md$/i.test(v) && !/[\\\x00-\x1f]/.test(v) && v.split("/").every(p => p && p !== "." && p !== "..");
@@ -41,15 +43,34 @@ function createPublication({ by, page, repo, path, hash, pr, at = new Date().toI
 }
 
 const newer = (a, b) => Date.parse(a.at) > Date.parse(b.at) || (Date.parse(a.at) === Date.parse(b.at) && a.id > b.id);
-const followPage = (app, path) => {
-  try {
-    const api = app?.plugins?.plugins?.["orbit-identity"]?.api;
-    const next = api?.version === 1 ? api.moves?.resolve?.(path) : "";
-    return typeof next === "string" && next ? next : path;
-  } catch {
-    return path;
-  }
+const movesOf = app => {
+  const api = app?.plugins?.plugins?.["orbit-identity"]?.api;
+  return api?.version === 1 ? api.moves || null : null;
 };
+async function movesRead(app) {
+  const moves = movesOf(app);
+  if (!moves) return true;
+  try { return typeof moves.trail === "function" && await moves.current() === true; } catch { return false; }
+}
+function standingAt(app, paths) {
+  const spelled = path => [path, path.normalize("NFC"), path.normalize("NFD")].find(name => app.vault.getAbstractFileByPath(name));
+  return [...new Set(paths.map(spelled).filter(Boolean))];
+}
+function pagesOf(app, record, clockError = 0) {
+  const { page } = record, moves = movesOf(app), standing = paths => standingAt(app, paths), named = standing([page]);
+  try {
+    const places = moves?.trail ? moves.trail(page, { since: Date.parse(record.at) + clockError, here: true }) : [page], pages = standing(places);
+    if (pages.length || named.length || !places.length) return pages;
+    const last = moves?.resolve?.(page, { sure: true });
+    return last ? standing([last]) : [];
+  } catch { return named; }
+}
+function mayBeBack(app, record, page) {
+  const moves = movesOf(app);
+  try { return Boolean(moves) && moves.isCommitted?.(page) !== true && standingAt(app, moves.trail(record.page, { since: Date.parse(record.at) })).includes(page); }
+  catch { return true; }
+}
+const isOnly = (pages, page) => pages.length === 1 && pages[0] === page;
 const isPublicationPath = path => storeLayout().placeOf(path)?.key === "publications";
 
 async function publicationsFolder(plugin) {
@@ -95,27 +116,50 @@ async function readPublications(plugin) {
 async function latestPublications(plugin) {
   const latest = new Map();
   for (const { record } of await readPublications(plugin)) {
-    const page = followPage(plugin.app, record.page);
+    const [page] = pagesOf(plugin.app, record);
     const known = latest.get(page);
-    if (!known || newer(record, known)) latest.set(page, record);
+    if (page && (!known || newer(record, known))) latest.set(page, record);
   }
   return latest;
 }
 
-async function recordPublication(plugin, fields) {
-  const record = createPublication(fields);
+async function publicationOf(plugin, page) {
+  const entries = await readPublications(plugin), complete = await movesRead(plugin.app);
+  let found = null, doubt = false;
+  for (const { record } of entries) {
+    const pages = pagesOf(plugin.app, record);
+    if (isOnly(pages, page) && (complete || record.page === page)) { if (!found || newer(record, found)) found = record; }
+    else if (!complete || pages.includes(page) || (!pages.length && mayBeBack(plugin.app, record, page))) doubt = true;
+  }
+  return { record: found, unsure: !found && doubt };
+}
+
+async function recordPublication(plugin, fields, check = null) {
+  let record = createPublication(fields);
+  if (!fields.at) {
+    const stamp = Math.max(Date.parse(record.at), (plugin.lastPublicationTime || 0) + 1);
+    plugin.lastPublicationTime = stamp;
+    record = createPublication({ ...record, at: new Date(stamp).toISOString() });
+  }
   const adapter = plugin.app.vault.adapter;
   const folder = await publicationsFolder(plugin);
   const path = `${folder}/${record.id}.json`;
+  const previous = await readPublications(plugin), complete = await movesRead(plugin.app);
   const cache = (plugin.publicationCache ||= new Map());
-  if (!(await adapter.exists(folder))) await adapter.mkdir(folder);
+  if (!(await adapter.exists(folder))) {
+    check?.();
+    try { await adapter.mkdir(folder); }
+    catch (err) { if (!(await adapter.exists(folder))) throw err; }
+  }
+  check?.();
   await adapter.write(path, `${JSON.stringify(record, null, 2)}\n`);
   cache.set(path, { path, record, stamp: "" });
-  const page = followPage(plugin.app, record.page);
   let removed = 0;
-  for (const entry of await readPublications(plugin)) {
-    if (entry.record.id === record.id || followPage(plugin.app, entry.record.page) !== page) continue;
-    try { await adapter.remove(entry.path); cache.delete(entry.path); removed++; } catch {}
+  for (const entry of complete ? previous : []) {
+    if (!newer(record, entry.record) || ![-DAY, 0, DAY].every(clockError => isOnly(pagesOf(plugin.app, entry.record, clockError), record.page))) continue;
+    check?.();
+    try { await removeRecord(plugin.app, entry.path); cache.delete(entry.path); removed++; }
+    catch { plugin.logger?.warn?.("projects.publish-cleanup-failed", { code: "record" }); }
   }
   return { record, path, removed };
 }
@@ -124,6 +168,6 @@ const publicationInfo = r => Object.freeze({ repo: r.repo, path: r.path, hash: r
 
 module.exports = {
   PUBLICATION_SCHEMA, PUBLICATION_KEYS, PUBLICATION_BYTES_MAX,
-  validPublication, createPublication, followPage, isPublicationPath,
-  publicationsFolder, readPublications, latestPublications, recordPublication, publicationInfo,
+  validPublication, createPublication, isPublicationPath,
+  publicationsFolder, readPublications, latestPublications, publicationOf, recordPublication, publicationInfo,
 };

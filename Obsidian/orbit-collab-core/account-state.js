@@ -1,12 +1,13 @@
 "use strict";
 
-const { ReplicatedState, reloadLiveStates, DEVICE, LOGIN, FUTURE } = require("../orbit-core/storage/account-state");
+const { ReplicatedState, reloadLiveStates, validateStateFile, DEVICE, LOGIN } = require("../orbit-core/storage/account-state");
 const { newId } = require("../orbit-core/runtime/ids");
 const { place } = require("./store-layout");
 
 const generatedDeviceIds = new WeakMap();
 let fallbackDeviceId = null;
-const DAY = 864e5;
+const DAY = 864e5, RETENTION_DAYS = 180;
+const PERMANENT = new Map([["identity", ["onboarding.v1"]], ["notify", ["visit:", "feed:"]], ["workspace", []]]);
 const accountFolder = login => `${place("accounts")}/${login}`;
 const accountPath = (login, ns, device) => `${accountFolder(login)}/${ns}--${device}.json`;
 const isObj = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
@@ -15,8 +16,9 @@ class AccountState extends ReplicatedState {
   constructor(app, options = {}) {
     const login = String(options?.login || "").trim();
     if (!LOGIN.test(login)) throw new Error("Account state needs a valid login.");
-    super(app, { ...options, login, folderOf: accountFolder, statePathOf: accountPath });
+    super(app, { retentionDays: RETENTION_DAYS, ...options, login, forever: PERMANENT.get(options.namespace), folderOf: accountFolder, statePathOf: accountPath });
     this.isAccountState = true;
+    this.refreshAfter = DAY;
   }
   entries(prefix = "") {
     this.trimMerged();
@@ -29,21 +31,18 @@ class AccountState extends ReplicatedState {
   touch(key) { const v = this.get(key); return v === undefined ? false : this.setMany({ [key]: v }); }
   setMany(values, at) {
     if (this.disposed || !isObj(values)) return false;
-    const explicit = at !== undefined && at !== null, nowMs = this.clock(), updates = [];
-    for (const [k, v] of Object.entries(values)) {
-      const cur = this.merged.get(k), ownAt = this.own.get(k)?.at || 0;
-      const stamp = explicit && Number.isFinite(Number(at)) ? Math.floor(Number(at)) : nowMs;
-      const targetAt = explicit ? Math.min(Math.max(stamp, ownAt + 1), nowMs + FUTURE) : Math.min(Math.max(nowMs, ownAt + 1, (cur?.at || 0) + 1), nowMs + FUTURE);
-      if (explicit && cur && cur.at > targetAt) continue;
-      if (cur && JSON.stringify(cur.value) === JSON.stringify(v) && targetAt - cur.at < DAY) continue;
-      updates.push([k, v, targetAt]);
-    }
-    if (!updates.length) return false;
-    const before = new Map(updates.map(([k]) => [k, this.own.get(k)])), byTime = new Map();
-    for (const [k, v, t] of updates) { const g = byTime.get(t); if (g) g.push([k, v]); else byTime.set(t, [[k, v]]); }
-    for (const [t, g] of byTime) super.setMany(g, t);
+    const before = new Map(Object.keys(values).map(k => [k, this.own.get(k)]));
+    super.setMany(values, at == null ? undefined : Number(at));
     return [...before].some(([k, prev]) => this.own.get(k) !== prev);
   }
+}
+
+function accountFileExpired(text, path, now = Date.now()) {
+  let state;
+  try { state = validateStateFile(JSON.parse(text), path.slice(path.lastIndexOf("/") + 1), { requireLogin: true }); } catch { return false; }
+  const permanent = PERMANENT.get(state.namespace);
+  return Boolean(permanent) && path === accountPath(state.login, state.namespace, state.device)
+    && Object.entries(state.entries).every(([key, [, at]]) => at < now - RETENTION_DAYS * DAY && !permanent.some(prefix => key.startsWith(prefix)));
 }
 
 function deviceIdOf(app) {
@@ -59,4 +58,4 @@ function deviceIdOf(app) {
 
 const reloadAccountStates = () => reloadLiveStates(s => s?.isAccountState === true || s instanceof AccountState);
 
-module.exports = { AccountState, reloadAccountStates, accountPath, deviceIdOf };
+module.exports = { AccountState, accountFileExpired, reloadAccountStates, accountPath, deviceIdOf };

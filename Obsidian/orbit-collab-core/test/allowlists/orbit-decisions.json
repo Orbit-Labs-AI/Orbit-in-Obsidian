@@ -1,12 +1,24 @@
 {
+  "foreign-method": {
+    "orbit-decisions/src/plugin.js": [
+      "runs methods of DecisionRequests"
+    ]
+  },
   "hand-made-button": {
     "orbit-decisions/src/ui.js": [
       "element(…, \"button\")"
     ]
   },
-  "installer-safety": {
-    "orbit-decisions/install.sh": [
-      "refuses a symlinked vault"
+  "import-cycle": {
+    "orbit-decisions/src/blocks.js": [
+      "requires ./ui"
+    ],
+    "orbit-decisions/src/ui.js": [
+      "requires ./vote-view"
+    ],
+    "orbit-decisions/src/vote-view.js": [
+      "requires ./blocks",
+      "requires ./ui"
     ]
   },
   "kit-class-scope": {
@@ -42,6 +54,16 @@
       "body button.orbit-ui-btn.orbit-decisions-older { width }"
     ]
   },
+  "module-size": {
+    "orbit-decisions/src/dialog/shell.js": [
+      "more than 1000 lines"
+    ]
+  },
+  "module-unreached": {
+    "orbit-decisions/src/tasks.js": [
+      "no plugin loads it"
+    ]
+  },
   "private-control-style": {
     "orbit-decisions/styles.css": [
       ".orbit-decisions-link-row",
@@ -56,6 +78,11 @@
       ".orbit-decisions-option-row[data-drop=\"before\"]",
       ".orbit-decisions-vote-row",
       "body .orbit-decisions-repair-choices > button"
+    ]
+  },
+  "store-file-removal": {
+    "orbit-decisions/src/plugin.js": [
+      "fileManager.trashFile(…)"
     ]
   }
 }

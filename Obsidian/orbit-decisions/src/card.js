@@ -5,9 +5,8 @@ const { t, language } = require("../../orbit-core/runtime/i18n");
 const { frameBatched } = require("../../orbit-core/runtime/schedule");
 const { createLoadState, isSettledPhase } = require("../../orbit-core/ui/load-state");
 const { loadSurface } = require("../../orbit-core/ui/loading");
-const { journalListing, decisionRecords } = require("../../orbit-core/collab/trajectory");
+const { journalListing, decisionRecords } = require("../../orbit-core/collab/journal-listing");
 const { boundDecision } = require("../../orbit-core/collab/notification-links");
-const { HELD_VOTE_TEXT } = require("../../orbit-core/collab/decisions-tally");
 const U = require("./ui");
 const V = require("./vote-view");
 const { provider } = require("./providers");
@@ -22,7 +21,7 @@ function decisionChip(record, api) {
 class DecisionCardChild extends MarkdownRenderChild {
   constructor(containerEl, plugin, id, sourcePath = "") {
     super(containerEl);
-    Object.assign(this, { plugin, id, sourcePath, discussionDrafts: new Map(), alive: false, linkedFrom: new Set(), cold: null });
+    Object.assign(this, { plugin, id, sourcePath, alive: false, linkedFrom: new Set(), cold: null });
   }
 
   get app() { return this.plugin.app; }
@@ -77,8 +76,8 @@ class DecisionCardChild extends MarkdownRenderChild {
         language(), api.getActor(), api.errors().length, team.decisionFormat, team.tieBreaker,
         raw?.heads || null, rec?.archived || null, names, Object.keys(rec?.conflicts || {}),
         rec?.tiebreak || null, raw ? boundDecision(this.app, raw) : null,
-        vote ? [vote.phase, !!vote.counting, vote.waiting || "", vote.deadline || "", vote.extensions || 0, vote.outcome || ""] : null,
-        decisionRecords(api, "ballot", this.id).map(b => [b.id, b.heads]), sup, V.coldDecision(api, this.id), this.coldPhase(),
+        vote ? [vote.phase, !!vote.counting, vote.waiting || "", vote.deadline || "", vote.extensions || 0, vote.outcome || "", vote.tally?.held > 0] : null,
+        decisionRecords(api, "ballot", this.id).map(b => [b.id, b.heads]), sup, raw ? null : V.missingDecision(this.plugin, api, this.id), this.coldPhase(),
       ]);
     } catch { return null; }
   }
@@ -130,7 +129,8 @@ class DecisionCardChild extends MarkdownRenderChild {
   }
 
   showMissing(api) {
-    if (api && !api.errors().length && V.coldDecision(api, this.id)) {
+    const missing = V.missingDecision(this.plugin, api, this.id);
+    if (missing.state === "cold") {
       this.missingEl.hidden = true;
       this.coldEl.hidden = false;
       if (!this.cold) {
@@ -143,13 +143,7 @@ class DecisionCardChild extends MarkdownRenderChild {
     }
     this.endColdLoad();
     this.missingEl.hidden = false;
-    const held = api?.held?.("decision", this.id) || null;
-    this.missingEl.textContent = t(
-      !api ? "Enable Orbit Identity to show this decision."
-        : api.errors().length ? "Decision unavailable"
-        : held ? (held.hold === "newer" ? "A newer Orbit build changed this decision. Update Orbit to show it." : "This decision cannot be read on this device. A maintainer can find it in Rebuild caches and clean up.")
-        : "This decision was deleted.",
-    );
+    this.missingEl.textContent = t(missing.message);
   }
 
   refresh(key = this.cardKey()) {
@@ -169,7 +163,7 @@ class DecisionCardChild extends MarkdownRenderChild {
     if (!d) { this.showMissing(api); return; }
     this.endColdLoad();
     this.missingEl.hidden = true;
-    const v = d.values, archived = !!d.archived, vote = V.voteState(api, d);
+    const v = d.values, archived = !!d.archived, now = Date.now(), vote = V.voteState(api, d, now);
     const shown = V.shownValues(v, vote), tally = !V.hasConflicts(d) ? vote?.tally || null : null;
     const st = archived ? { state: "archived", label: "Archived", tone: "gray" } : V.stateLabel(vote);
     renderMarkdown(this, this.titleEl, v.title || t("Decision"), this.app, this.sourcePath);
@@ -179,17 +173,17 @@ class DecisionCardChild extends MarkdownRenderChild {
     this.root.classList.toggle("is-muted", shown.status === "closed" || archived);
     this.metaEl.replaceChildren();
     if (archived) el(this.metaEl, "span", "", V.archivedText(api, d.archived));
-    const note = archived ? null : V.stateNote(vote, api, d);
+    const note = archived ? null : V.stateNote(vote, api, d), unread = V.heldNote(vote);
     if (note) chip(this.metaEl, note.text, note.tone);
     else if (vote?.deadline && ["draft", "voting", "ended"].includes(vote.phase)) {
       el(this.metaEl, "span", "", t(vote.phase === "ended" ? "Ended {date}" : "Closes {date}", { date: V.dateLabel(vote.deadline) }));
     }
     if (tally && shown.status !== "draft") {
       el(this.metaEl, "span", "", V.voteCountText(v, tally));
-      if (tally.held > 0) el(this.metaEl, "span", "", t(HELD_VOTE_TEXT));
+      if (unread) el(this.metaEl, "span", "", unread.text);
     }
     if (shown.status === "closed" && shown.outcome) chip(this.metaEl, t("Outcome: {label}", { label: V.outcomeLabel(v, shown.outcome) }), "green");
-    else if (shown.status === "closed" && v.mode === "multiple" && tally) chip(this.metaEl, t("Result: {counts}", { counts: V.countsLine(v, tally) }), "green");
+    else if (shown.status === "closed" && v.mode === "multiple" && tally && !tally.result.incomplete) chip(this.metaEl, t("Result: {counts}", { counts: V.countsLine(v, tally) }), "green");
     else if (vote?.phase === "voting" && tally && V.voteResult(v, tally).tied?.length) chip(this.metaEl, t("Tied"), "orange");
     const sup = this.incoming(api).find(e => e.relation === "supersedes");
     if (sup) el(this.metaEl, "span", "", t("Superseded by {title}", { title: V.plainLabel(sup.record.values?.title || t("Untitled decision"), 60) }));
@@ -204,8 +198,8 @@ class DecisionCardChild extends MarkdownRenderChild {
     if (this.threadArchived !== undefined && this.threadArchived !== archived) this.discussionCleanup?.refresh?.();
     this.threadArchived = archived;
     clearTimeout(this.deadlineTimer);
-    const delay = V.nextDeadlineDelay(vote);
-    if (Number.isFinite(delay)) this.deadlineTimer = setTimeout(() => this.refresh(), delay);
+    const delay = V.voteWakeDelay(vote, now);
+    if (delay !== null) this.deadlineTimer = setTimeout(() => this.refresh(), delay);
   }
 }
 

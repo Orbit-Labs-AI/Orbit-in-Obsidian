@@ -1,6 +1,6 @@
 'use strict';
 
-const { C } = require('./plugin');
+const C = require('./constants');
 
 const SEQ = {
   light: ['#e8f1fd', '#9ec5f4', '#5598e7', '#256abf', '#0d366b'],
@@ -337,7 +337,6 @@ function drawHeatmap(model, svg, palette, width) {
 }
 
 function heatmapDefinition() {
-  const parsed = new Map();
   const db = {
     model: null, title: '', accTitle: '', accDescr: '',
     clear: () => Object.assign(db, { model: null, title: '', accTitle: '', accDescr: '' }),
@@ -355,15 +354,22 @@ function heatmapDefinition() {
         const model = parseHeatmap(text);
         for (const k of ['title', 'accTitle', 'accDescr']) if (db[k] && !model[k]) model[k] = db[k];
         db.model = model;
-        C.lruSet(parsed, text, model, 128);
+        const plugin = globalThis[C.LIVE];
+        if (!plugin) return;
+        const parsed = plugin.heatmapParses ||= [];
+        parsed.push({ text, model });
+        if (parsed.length > 128) parsed.shift();
       },
     },
     renderer: {
       draw: (text, id, _ver, diag) => {
         const plugin = globalThis[C.LIVE];
         if (!plugin) throw new Error('No Diagrams');
-        const hit = text && parsed.get(text);
-        if (text) parsed.delete(text);
+        const parsed = plugin.heatmapParses || [];
+        const title = plugin.heatmapTargets.get(id)?.title;
+        let index = parsed.findIndex(item => item.text === text && item.model.title === title);
+        if (index < 0) index = parsed.findIndex(item => item.text === text);
+        const hit = index < 0 ? null : parsed.splice(index, 1)[0].model;
         const model = hit || (text ? parseHeatmap(text) : null) || diag?.db?.model || db.model;
         if (model) plugin.drawHeatmap(model, id);
       },
@@ -380,22 +386,26 @@ function roomOf(el) {
 class HeatmapMount {
   constructor(plugin, element, source, options) {
     Object.assign(this, { plugin, element, source, options: options || {}, drawn: null, id: `orbit-heatmap-${++hmSeq}` });
-    this.observe();
     this.draw();
-    if (!this.parked && !this.destroyed) plugin.heatmaps.add(this);
-    plugin.watchFonts(element.ownerDocument);
+    this.observe();
   }
 
   observe() {
     const { plugin, element: el } = this;
-    if (plugin.unloaded) return;
+    if (this.destroyed || plugin.unloaded || !el.isConnected) return this.park();
     const win = C.winOf(el);
-    if (this.parked) { this.parked = false; plugin.heatmaps.add(this); }
+    if (!plugin.heatmaps.has(this)) {
+      if (this.parked) this.parked = false;
+      plugin.heatmaps.add(this);
+      plugin.watchFonts(el.ownerDocument);
+    }
     if (win === this.win || !win.ResizeObserver) return;
     this.observer?.disconnect();
     this.win = win;
-    this.observer = new win.ResizeObserver((es) => (el.isConnected ? this.refresh(false, es?.[es.length - 1]?.contentRect?.width) : this.park()));
-    this.observer.observe(el);
+    const observer = this.observer = new win.ResizeObserver((es) => {
+      if (observer === this.observer) this.refresh(false, es?.[es.length - 1]?.contentRect?.width);
+    });
+    observer.observe(el);
   }
 
   stop() { this.observer?.disconnect(); this.observer = this.win = null; this.plugin.heatmaps.delete(this); }

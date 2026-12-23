@@ -1,21 +1,24 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 
-const require = createRequire(import.meta.url);
-const testDir = path.dirname(fileURLToPath(import.meta.url));
-const { loadLocal } = require("./load.cjs");
-
-class Modal { constructor(app) { this.app = app; } open() {} close() {} }
-class FakeStore { load() { return Promise.resolve(this); } }
-const host = { Modal, setIcon() {} };
-const reminders = loadLocal(path.join(testDir, "../reminders.js"), host, { overrides: { "./account-state": { AccountState: FakeStore } } });
-const { reviewState } = loadLocal(path.join(testDir, "../../orbit-core/collab/review-state.js"), host);
-const { computeReminders, ReminderService } = reminders;
+import { createClock } from "../../orbit-testkit/clock.mjs";
+import { createObsidian } from "../../orbit-testkit/obsidian.mjs";
 
 const NOW = "2026-12-03T12:00:00.000Z";
+const started = createObsidian();
+after(() => started.dispose());
+const { source } = started.sandbox();
+const { computeReminders } = source("orbit-collab-core/reminders.js"), { reviewState } = source("orbit-core/collab/review-state.js");
+
+function reminders(t, plugin = {}) {
+  const host = createObsidian({ clock: createClock({ now: NOW }) }), { ReminderService } = host.sandbox().source("orbit-collab-core/reminders.js");
+  const service = new ReminderService({ app: host.app, api: { getActor: () => "alice" }, getActor: () => "alice", deviceId: () => "11111111-1111-4111-8111-111111111111", ...plugin });
+  t.after(async () => {
+    service.dispose();
+    await host.dispose();
+  });
+  return { ...host, service };
+}
 const ev = (id, at, patch, parents = []) => ({ id, at, actor: "bob", parents, patch });
 const task = (id, values, history, extra = {}) => ({ id, kind: "task", nativeKind: "task", values: { title: `Task ${id}`, status: "todo", owner: "bob", ...values }, conflicts: {}, ...(history ? { history } : {}), ...extra });
 const decision = (id, values, history) => ({ id, kind: "decision", heads: [history.at(-1).id], conflicts: {},
@@ -72,6 +75,24 @@ test("a to-do that started again carries the time of its start from the record's
   });
 });
 
+test("a slow device reopens a vote and reassigns a task strictly after their effective ancestors", () => {
+  const later = "2026-12-02T10:10:00.000Z", slow = "2026-12-02T10:07:00.000Z";
+  const vote = decision("vote", {}, [
+    ev("c", slow, { status: "open" }, ["b"]),
+    ev("b", later, { status: "closed" }, ["a"]),
+    ev("a", "2026-12-02T10:00:00.000Z", { status: "open" }),
+  ]);
+  const item = task("task", { assignee: "alice" }, [
+    ev("a", later, { status: "done", assignee: "bob" }),
+    ev("b", slow, { status: "todo" }, ["a"]),
+    ev("c", slow, { assignee: "alice" }, ["b"]),
+  ]);
+  const rows = computeReminders({ actor: "alice", tasks: [item], decisions: [vote], members: MEMBERS, now: new Date(NOW) }).rows;
+  assert.equal(rows.find(row => row.category === "vote")?.since, "2026-12-02T10:10:00.001Z");
+  assert.equal(rows.find(row => row.targetId === "task")?.since, "2026-12-02T10:10:00.002Z");
+  assert.equal(vote.history[0].at, slow);
+});
+
 test("a task's start: only a move of its deadline starts its deadline to-do again, an intent counts once it completed, and a first record starts nothing", () => {
   const due = task("t-due", { assignee: "alice", due: "2026-12-30" }, [ev("k1", "2026-11-20T10:00:00.000Z", { status: "todo", assignee: "alice", due: "2026-12-02" }), ev("k2", "2026-12-01T08:00:00.000Z", { due: "2026-12-30" }, ["k1"])]);
   const own = task("t-own", { assignee: "alice", due: "2026-12-30" }, null, { assignees: ["alice"], source: { path: "Tasks/Own.md", line: 1 } });
@@ -100,26 +121,22 @@ test("a later review round carries the time it was requested (the round-2 shape 
   assert.deepEqual([second.state, second.round, second.since], ["pending", 2, "2026-12-03T06:44:25.779Z"]);
 });
 
-test("Identity's acknowledge and shown receipts count only when made at or after the reminder's start, and a new one is stamped at that start at the earliest", async () => {
-  const values = new Map(), service = new ReminderService({ app: { vault: { configDir: ".obsidian" } } });
-  Object.assign(service, { storeReady: true, store: { get: key => values.get(key), setMany: object => { for (const [key, value] of Object.entries(object)) values.set(key, value); }, flush: async () => {} } });
-  service.accountStore = () => service.store;
-  const start = Date.now() + 60000, row = { id: "a".repeat(64), since: new Date(start).toISOString() };
-  values.set(`reminder.ack:${row.id}`, start - 86400000);
+test("Identity's acknowledge and shown receipts count only when made at or after the reminder's start, and a new one is stamped at that start at the earliest", async t => {
+  const { clock, service } = reminders(t), start = clock.now() + 60000, row = { id: "a".repeat(64), since: new Date(start).toISOString() };
+  await clock.until(service.awaitReceipts());
+  service.store.set(`reminder.ack:${row.id}`, start - 86400000);
   assert.equal(service.receiptHolds("acknowledged", row), false, "an acknowledgment from before the start does not hold");
   assert.equal(service.receiptHolds("acknowledged", { id: row.id }), true, "without a start it holds as before");
   await service.record("acknowledged", [row.id], { since: new Map([[row.id, start]]) });
-  assert.equal(values.get(`reminder.ack:${row.id}`), start, "a device whose clock runs behind still writes a receipt that holds");
+  assert.equal(service.store.get(`reminder.ack:${row.id}`), start, "a device whose clock runs behind still writes a receipt that holds");
   assert.equal(service.receiptHolds("acknowledged", row), true);
 });
 
-test("the reminder service reads a source task's history once, keeps teammate reopen records alongside own records, and lists the start after it loaded", async () => {
+test("the reminder service reads a source task's history once, keeps teammate reopen records alongside own records, and lists the start after it loaded", async t => {
   const subscribers = new Set(), historyStore = { revision: 0, subscribe: fn => { subscribers.add(fn); return () => subscribers.delete(fn); } };
   const calls = [];
   const workspaceService = { historyStore, history: async (id, limit) => { calls.push([id, limit]); return [...SOURCE_HISTORY, { ...SOURCE_HISTORY[1], id: "r-9", observedBy: "bob", at: "2026-12-03T09:00:00.000Z" }]; } };
-  const service = new ReminderService({ app: { vault: { configDir: ".obsidian" }, workspace: { trigger() {} } }, api: { getActor: () => "alice" }, workspaceService });
-  service.started = true;
-  service.schedule = () => {};
+  const { service } = reminders(t, { workspaceService });
   assert.equal(service.historyOf("t-source"), null);
   service.watchHistory();
   await service.historyLoading;

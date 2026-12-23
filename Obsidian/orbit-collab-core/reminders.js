@@ -5,12 +5,13 @@ const { digest, mentions, archivedPath } = require("./markdown");
 const { t } = require("../orbit-core/runtime/i18n");
 const kit = () => require("./ui-kit");
 const { reviewState, reviewRequester, waitsFor } = require("./review-state");
-const { decisionState } = require("../orbit-core/collab/decisions-tally");
+const { notificationVotes, voteInputs } = require("./notification-votes");
 const { isReviewDecision, VOTE_GRACE_MS } = require("../orbit-core/collab/core-constants");
 const { dateText, ACCEPTANCE } = require("./notifications");
-const { documentLifecycle, boundDecision, deletedThread } = require("../orbit-core/collab/notification-links");
+const { documentLifecycle, boundDecision, deletedThread, tasksWithPages } = require("../orbit-core/collab/notification-links");
+const { namesOfPage } = require("../orbit-core/collab/activity-parts");
 const { AccountState } = require("./account-state");
-const { taskRelated, mentionRelated, convertedMentions, decisionTodos, assignedDocuments: assignedDocumentsOf } = require("./relevance");
+const { isAssigned, taskRelated, mentionRelated, convertedMentions, assignedDocuments: assignedDocumentsOf } = require("./relevance");
 const restarts = () => require("./restarts");
 const targets = () => require("./reminder-targets");
 
@@ -21,10 +22,10 @@ const RECEIPT = Object.freeze({ shown: "reminder.shown:", acknowledged: "reminde
 const TOUCH_AFTER = 60 * DAY, MIGRATE_MAX = 5000, LEGACY_DAYS = 90, PENDING = Symbol("pending");
 const LATE_CATEGORIES = Object.freeze(["decision-close"]);
 const STORE_FIRST_LOAD_WAIT_MS = 300, HISTORY_LIMIT = 200, HISTORY_DELAY_MS = 1000, RECEIPT_WRITE_WAIT_MS = 10000;
-const STORE_RETRY_MS = 30000, STORE_RETRY_MAX_MS = 600000, REFRESH_DELAY_MS = 500, BOUNDARY_RECHECK_MAX_MS = 15 * 60000, DIALOG_MAX_ROWS = 200;
-const REMINDERS_CHANGED = "orbit-reminders:changed", ONBOARDING_KEY = "onboarding.v1";
+const REFRESH_DELAY_MS = 500, BOUNDARY_RECHECK_MAX_MS = 15 * 60000, DIALOG_MAX_ROWS = 200;
+const REMINDERS_CHANGED = "orbit-reminders:changed";
 const SERVICE_EVENTS = Object.freeze(["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-identity:lifecycle"]);
-const INPUT_EVENTS = Object.freeze(["orbit-moves:changed", "orbit-reviews:changed"]);
+const INPUT_EVENTS = Object.freeze(["orbit-moves:changed", "orbit-reviews:changed", "orbit-references:changed"]);
 const VAULT_EVENTS = Object.freeze(["create", "delete", "rename"]);
 const REVIEW_KEYS = Object.freeze(["origin", "status", "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision", "Reviewer", "Author", "orbit_author"]);
 
@@ -99,8 +100,8 @@ function membersSignature(members) {
 }
 
 function computeReminders({
-  actor, tasks = [], decisions = [], ballots = [], comments = [], members = [],
-  documentTopic = () => null, pages = [], team = {}, bound = () => null, history = () => null, now = new Date(),
+  actor, tasks = [], decisions = [], ballots = [], heldBallots = null, comments = [], members = [],
+  documentTopic = () => null, takenAt = () => null, pages = [], team = {}, bound = () => null, history = () => null, now = new Date(),
 }) {
   if (!actor) return { rows: [], nextChangeAt: Infinity };
   const rst = restarts(), mSig = membersSignature(members);
@@ -108,15 +109,10 @@ function computeReminders({
   const soonKey = dateKey(soon), nowMs = now.getTime();
   let nextChangeAt = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
   const changesAt = at => { if (Number.isFinite(at) && at > nowMs && at < nextChangeAt) nextChangeAt = at; };
-  const tasksById = new Map(), decsById = new Map(), ballotsById = new Map(), ballotsByDec = new Map();
+  const tasksById = new Map(), decsById = new Map();
+  const votes = notificationVotes(ballots, { team, heldBallots, now }), ballotsById = votes.byId;
   for (const r of tasks) if (r?.id) tasksById.set(r.id, r);
   for (const r of decisions) if (r?.id) decsById.set(r.id, r);
-  for (const r of ballots) {
-    if (!r?.id) continue;
-    ballotsById.set(r.id, r);
-    const dId = r.values?.decisionId || String(r.id).split("--")[0];
-    if (dId) { let b = ballotsByDec.get(dId); if (!b) ballotsByDec.set(dId, (b = [])); b.push(r); }
-  }
   const memberIds = members.filter(m => m && m.agent !== true && m.id && m.id !== "agent").map(m => m.id);
   const rows = [], assignedDocs = assignedDocumentsOf(tasks, actor);
   const reviews = pages.filter(p => typeof p?.path === "string").map(p => ({ page: p, info: p.info || reviewState(p.frontmatter) })).filter(({ info }) => info);
@@ -131,7 +127,7 @@ function computeReminders({
 
   for (const rec of tasks) {
     if (!clean(rec) || rec.values.archived) continue;
-    const assigned = rec.assignees || (rec.values.assignee ? [rec.values.assignee] : []), owner = rec.values.owner, createdBy = rec.values.createdBy;
+    const { owner, createdBy } = rec.values;
     const cand = rec.nativeKind === "mention" || rec.nativeKind === "request";
     if (cand ? !mentionRelated(rec, actor, { converted, assignedDocuments: rec.source?.structure === "document" ? null : assignedDocs }) : !taskRelated(rec, actor)) continue;
     const submitted = !cand && rec.values.status === "in-review" && (typeof owner === "string" && owner !== "" || typeof createdBy === "string" && createdBy !== "");
@@ -143,7 +139,7 @@ function computeReminders({
       return rst.sinceField(rst.taskSince(starts, cat));
     };
     if (submitted && (owner === actor || createdBy === actor)) add("task", rec, ACCEPTANCE, [rec.id, "acceptance"], "assignment", undefined, since("assignment"));
-    if (!cand && !assigned.includes(actor)) continue;
+    if (!cand && !isAssigned(rec, actor)) continue;
     if (rec.source?.structure === "document" && rec.values.documentReview && !reviewed.has(rec.source.path)) {
       add("task", rec, "Document review pending", [rec.id, "document-review"], "document-review", undefined, since("document-review"));
     }
@@ -164,10 +160,10 @@ function computeReminders({
   }
   for (const rec of decisions) {
     if (!clean(rec) || rec.archived || isRevDec(rec) || bound(rec)) continue;
-    const v = rec.values, st = v.status === "open" ? decisionState(rec, ballotsByDec.get(rec.id) || [], { team, now }) : null;
+    const v = rec.values, st = v.status === "open" ? votes.of(rec) : null;
     if (st) changesAt(Date.parse(st.deadline || "") + (st.counting ? VOTE_GRACE_MS : 0));
     const start = rst.decisionStart(rec);
-    for (const todo of decisionTodos(rec, st, actor, { team, memberIds, ballot: ballotsById.get(`${rec.id}--${actor}`) || null })) {
+    for (const todo of votes.todos(rec, st, actor, memberIds)) {
       const reason = decisionReason(todo, st, team, v), since = rst.sinceField(rst.decisionSince(start, todo.category, st?.tally?.editedAt));
       add("decision", rec, reason, [rec.id, ...todo.key], todo.category, v.title, todo.category === "draft" || todo.category === "decision-close" ? since
         : { due: todo.due, ...(todo.category === "decision-edited" && v.owner !== actor ? { sender: v.owner } : {}), ...since });
@@ -189,10 +185,11 @@ function computeReminders({
     if (!clean(topic) || (dec && bound(dec))) continue;
     add(dec ? "decision" : doc ? "document" : "task", topic, "Mentioned in a comment", [rec.id, "comment-mention"], "comment-mention", topic.values.title, { sender: rec.values.owner, commentId: rec.id });
   }
-  const reqOf = info => { const r = info.decisionId ? decsById.get(info.decisionId) || null : null; return clean(r) ? reviewRequester(info, r, ballotsById.get(`${r.id}--${r.values.owner}`)) : ""; };
+  const reqOf = info => { const r = info.decisionId ? decsById.get(info.decisionId) || null : null; return r ? reviewRequester(info, r, ballotsById.get(`${r.id}--${r.values.owner}`)) : ""; };
   for (const { page, info } of reviews) {
     const title = page.path.split("/").at(-1).replace(/\.md$/i, "");
-    const base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round, ...(info.round > 1 && info.since ? { since: info.since } : {}) };
+    const asked = (info.round > 1 && info.since) || "", taken = takenAt(page.path)?.at || 0, since = taken > (Date.parse(asked) || 0) ? new Date(taken).toISOString() : asked;
+    const base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round, ...(since ? { since } : {}), ...(asked ? { asked } : {}) };
     if (info.reviewers.includes(actor) && info.state === "pending") {
       rows.push({
         id: reminderId(actor, ["page", page.path, ...(info.round > 1 ? [info.round] : [])]),
@@ -219,7 +216,7 @@ class ReminderService {
     Object.assign(this, {
       plugin, app: plugin.app, disposed: false, started: false, state: { schema: 1, shown: {}, acknowledged: {} },
       queue: Promise.resolve(), modals: new Set(), store: null, storeActor: undefined, storeReady: false, legacyBlocked: false,
-      storeDevice: null, storeLoading: null, storeFailures: 0, storeRetryTimer: null, timer: null, boundaryTimer: null,
+      storeDevice: null, storeLoading: null, timer: null, boundaryTimer: null,
       listing: null, inputsEpoch: 0, reviewPaths: new Set(), reported: new Set(),
       histories: new Map(), historyWanted: new Set(), historyLoading: null, historyTimer: null, historyWatch: null,
     });
@@ -362,7 +359,9 @@ class ReminderService {
     try { ignored = this.app.vault.getConfig?.("userIgnoreFilters") ?? null; } catch {}
     const d = new Date(now);
     const membersSig = (api.getMembers() || []).map(m => `${m?.id || ""}:${m?.agent ? 1 : 0}`).join(",");
-    const pagesSig = pages.map(p => `${p.path}:${p.info ? `${p.info.state}:${p.info.round}:${p.info.decisionId || ""}` : JSON.stringify(p.frontmatter)}`).join("|");
+    const pagesSig = pages.map(({ path, info, frontmatter }) => info
+      ? [path, info.state, info.round, info.decisionId, info.reviewers, info.authors, info.since]
+      : [path, frontmatter]);
     return JSON.stringify([
       this.inputsEpoch, journal, ws.recordsRevision, dateKey(d), d.getTimezoneOffset(), api.getActor(),
       api.team?.() || {}, membersSig, ws.scope ?? null, this.plugin.settings?.excludedFolders ?? null,
@@ -378,7 +377,7 @@ class ReminderService {
   computeListing(pages, now) {
     const api = this.plugin.api, ws = this.plugin.workspaceService, allowed = new Map();
     const allowedSrc = p => { if (!allowed.has(p)) allowed.set(p, ws.allowedSource(p)); return allowed.get(p); };
-    const tasks = this.taskRecords().filter(r => !r.source || allowedSrc(r.source.path));
+    const tasks = tasksWithPages(this.app, this.taskRecords().filter(r => !r.source || allowedSrc(r.source.path)));
     const lifecycle = documentLifecycle(this.app), boundCache = new Map();
     const bound = r => { if (!lifecycle) return null; if (!boundCache.has(r.id)) boundCache.set(r.id, boundDecision(this.app, r, lifecycle)); return boundCache.get(r.id); };
     const documentTopic = r => {
@@ -391,8 +390,8 @@ class ReminderService {
     };
     return computeReminders({
       actor: api.getActor(), tasks, decisions: api.list("decision"), ballots: api.list("ballot"),
-      comments: api.list("comment"), members: api.getMembers(), documentTopic, pages,
-      team: api.team?.() || {}, bound, history: id => this.historyOf(id), now: new Date(now),
+      comments: api.list("comment"), members: api.getMembers(), documentTopic, takenAt: p => namesOfPage(this.plugin.moves, p)[0].took, pages,
+      ...voteInputs(api), bound, history: id => this.historyOf(id), now: new Date(now),
     });
   }
   reviewPages() {
@@ -451,34 +450,33 @@ class ReminderService {
   }
   openStore(actor) {
     const old = this.store;
-    clearTimeout(this.storeRetryTimer);
-    Object.assign(this, { store: null, storeReady: false, storeActor: actor, storeDevice: null, storeLoading: null, storeFailures: 0, storeRetryTimer: null });
+    Object.assign(this, { store: null, storeReady: false, storeActor: actor, storeDevice: null, storeLoading: null });
     if (old) void old.dispose();
     let device = null;
     try { device = this.plugin.deviceId?.() || null; } catch {}
     if (!actor || !device || !this.app?.vault) return;
     let store;
-    try { store = new AccountState(this.app, { login: actor, namespace: "identity", device, forever: [ONBOARDING_KEY], onChange: ks => { if (receiptKeys(ks)) this.remoteChanged(); } }); }
+    try {
+      store = new AccountState(this.app, {
+        login: actor, namespace: "identity", device,
+        onChange: ks => { if (receiptKeys(ks)) this.remoteChanged(); },
+        onReadRecovery: () => { if (this.store === store && !this.storeReady && !this.disposed) void this.loadStore(store); },
+      });
+    }
     catch (e) { this.reportOnce("reminders.store-failed", e); return; }
     Object.assign(this, { store, storeDevice: device });
     void this.loadStore(store);
   }
   loadStore(store) {
     if (this.storeLoading) return this.storeLoading;
-    const loading = Promise.resolve().then(() => store.load()).then(() => {
+    const loading = Promise.resolve().then(() => store.retryLoad()).then(() => {
       if (this.store !== store || this.disposed || this.storeReady) return;
       this.migrate(store, this.storeDevice);
-      this.storeReady = true; this.storeFailures = 0;
+      this.storeReady = true;
       if (this.listing) this.remoteChanged();
     }, e => {
       if (this.store !== store || this.disposed) return;
-      this.storeFailures++;
       this.reportOnce("reminders.store-load-failed", e);
-      clearTimeout(this.storeRetryTimer);
-      this.storeRetryTimer = unrefTimer(setTimeout(() => {
-        this.storeRetryTimer = null;
-        if (this.store === store && !this.disposed && !this.storeReady) void this.loadStore(store);
-      }, Math.min(STORE_RETRY_MAX_MS, STORE_RETRY_MS * 2 ** (this.storeFailures - 1))));
     }).finally(() => { if (this.storeLoading === loading) this.storeLoading = null; });
     this.storeLoading = loading;
     return loading;
@@ -519,7 +517,6 @@ class ReminderService {
     if (store === PENDING) {
       if (!wait) return false;
       const pending = this.store;
-      clearTimeout(this.storeRetryTimer); this.storeRetryTimer = null;
       await settledWithin(this.loadStore(pending), RECEIPT_WRITE_WAIT_MS);
       store = this.store === pending && this.storeReady ? pending : this.accountStore();
       if (store === PENDING) throw notReadyError();
@@ -573,7 +570,7 @@ class ReminderService {
   }
   async acknowledge(id) {
     const row = this.list().find(i => i.id === id);
-    if (!row) throw new Error(t("Reminder changed or disappeared; refresh before acknowledging it."));
+    if (!row) throw Object.assign(new Error(t("Reminder changed or disappeared; refresh before acknowledging it.")), { code: "NOT_FOUND" });
     await this.record("acknowledged", [id], { wait: true, since: new Map([[id, Date.parse(row.since || "")]]) });
     this.remoteChanged();
     return { id, acknowledged: true, deviceLocal: !this.store };
@@ -585,7 +582,7 @@ class ReminderService {
       const moved = resolveMovedPage(this.app, row.targetId, this.plugin?.moves);
       if (moved) cur = list.find(i => i.kind === "page" && i.targetId === moved && i.category === row.category);
     }
-    if (!cur) throw new Error(t("Reminder changed or disappeared; refresh before opening it."));
+    if (!cur) throw Object.assign(new Error(t("Reminder changed or disappeared; refresh before opening it.")), { code: "NOT_FOUND" });
     if (cur.kind === "page") {
       const target = resolveMovedPage(this.app, cur.targetId, this.plugin?.moves), file = target ? this.app.vault.getAbstractFileByPath(target) : null;
       if (!file || file.extension !== "md" || file.path !== target) throw new Error(t("This page is no longer available."));
@@ -600,8 +597,8 @@ class ReminderService {
   }
   dispose() {
     this.disposed = true;
-    for (const tm of [this.timer, this.boundaryTimer, this.storeRetryTimer, this.historyTimer]) clearTimeout(tm);
-    this.timer = this.boundaryTimer = this.storeRetryTimer = this.historyTimer = null;
+    for (const tm of [this.timer, this.boundaryTimer, this.historyTimer]) clearTimeout(tm);
+    this.timer = this.boundaryTimer = this.historyTimer = null;
     this.historyWatch?.stop?.(); this.historyWatch = null;
     if (this.store) { void this.store.dispose(); this.store = null; this.storeReady = false; }
     for (const m of [...this.modals]) m.close();
@@ -653,5 +650,5 @@ module.exports = {
   revealPage: (...a) => targets().revealPage(...a),
   revealSource: (...a) => targets().revealSource(...a),
   revealThread: (...a) => targets().revealThread(...a),
-  REMINDERS_CHANGED, STORE_FIRST_LOAD_WAIT_MS, RECEIPT_WRITE_WAIT_MS, STORE_RETRY_MS, STORE_RETRY_MAX_MS, REFRESH_DELAY_MS, BOUNDARY_RECHECK_MAX_MS, DIALOG_MAX_ROWS,
+  REMINDERS_CHANGED, STORE_FIRST_LOAD_WAIT_MS, RECEIPT_WRITE_WAIT_MS, REFRESH_DELAY_MS, BOUNDARY_RECHECK_MAX_MS, DIALOG_MAX_ROWS,
 };

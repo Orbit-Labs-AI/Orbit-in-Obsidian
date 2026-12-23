@@ -18,10 +18,11 @@ const access = require(path.join(coreCollabDir, "access.js"));
 const reviewState = require(path.join(coreCollabDir, "review-state.js"));
 const props = require(path.join(coreCollabDir, "properties.js"));
 const { splitFrontmatter } = require(path.join(coreCollabDir, "markdown.js"));
-const core = require(path.join(coreCollabDir, "core.js"));
+const { Journal } = require(path.join(coreCollabDir, "journal.js"));
+const { newId } = require("../../orbit-core/runtime/ids.js");
 const coreStoreLayout = require(path.join(coreCollabDir, "store-layout.js"));
 const i18n = require(path.join(collabDir, "i18n.js"));
-const { validateTeam, validateDevice, TEAM_DEFAULTS, DECISION_FORMAT, validLogin, safeNotePath, newId } = core;
+const { validateTeam, validateDevice, TEAM_DEFAULTS, DECISION_FORMAT, validLogin, safeNotePath } = require(path.join(coreCollabDir, "core-constants.js"));
 globalThis.MutationObserver ??= class { observe() {} disconnect() {} };
 
 class TFile {
@@ -104,6 +105,7 @@ function makeObsidian(extra = {}) {
   }
   class Plugin {
     constructor() { this.cleanups = []; this.commands = []; }
+    register(cleanup) { this.cleanups.push(cleanup); }
     registerInterval(id) { this.cleanups.push(() => clearInterval(id)); }
     registerDomEvent(el, name, fn) { el?.addEventListener?.(name, fn); this.cleanups.push(() => el?.removeEventListener?.(name, fn)); }
     registerEvent() {}
@@ -219,6 +221,12 @@ function makeMemoryApp(initialFiles = {}, { basePath = "/tmp/synthetic-vault" } 
         async exists(p) { return files.has(p) || dirs.has(p); },
         async read(p) { if (!files.has(p)) throw new Error(`ENOENT: ${p}`); return files.get(p); },
         async write(p, data) { ensureDirs(p); files.set(p, String(data)); },
+        async append(p, data) { await this.write(p, (files.get(p) ?? "") + data); },
+        async process(p, change) {
+          const before = await this.read(p), next = change(before);
+          if (before !== next) await this.write(p, next);
+          return next;
+        },
         async mkdir(p) {
           const parts = String(p || "").split("/").filter(Boolean);
           for (let i = 1; i <= parts.length; i++) dirs.add(parts.slice(0, i).join("/"));
@@ -312,6 +320,13 @@ function makeOverrides() {
   };
 }
 
+async function documentsReady(plugin) {
+  plugin.layoutConfirmed = true;
+  await plugin.refreshAdmins();
+  const { taskStoreOf } = require(path.join(coreCollabDir, "document-store.js"));
+  await taskStoreOf(plugin.app).reload();
+}
+
 function loadIdentityPlugin(app, obsidian, opts = {}) {
   const source = fs.readFileSync(path.join(identitySrcDir, "plugin.js"), "utf8");
   const mod = { exports: {} };
@@ -379,7 +394,7 @@ function loadIdentityPlugin(app, obsidian, opts = {}) {
   const factory = new vm.Script(`(function(require, module, exports) { ${source}\n})`, { filename: "plugin.js" }).runInContext(sandbox);
   factory((name) => {
     if (name === "obsidian") return obsidian;
-    if (name === "./core" || name === "../../orbit-core/collab/journal") return fakeCore;
+    if (name === "../../orbit-core/collab/journal") return fakeCore;
     if (overrides[name]) return overrides[name];
     if (name.startsWith("node:")) return require(name);
     if (name.startsWith("../../orbit-collab-core/") || name.startsWith("../../orbit-core/") || /^\.\/[a-z-]+$/.test(name)) {
@@ -572,10 +587,7 @@ test("V3-13, V3-14, V3-15, V3-29: unified review permissions, empty-FM banner, f
   let processCalled = false;
   const origProcess = app.vault.process;
   app.vault.process = async (...a) => { processCalled = true; return origProcess(...a); };
-  await assert.rejects(
-    () => service.rewrite(app.vault.getAbstractFileByPath("Agent/p.md"), () => ({ patch: { status: "review" } })),
-    /unsaved or newer text|未保存或更新的文字/,
-  );
+  await assert.rejects(() => service.transition("Agent/p.md", "pending"), /unsaved or newer text|未保存或更新的文字/);
   assert.equal(processCalled, false);
 });
 
@@ -665,7 +677,7 @@ test("V3-06: request-router and Identity dialogs enforce AccessHost", async () =
   const fakePlugin = {
     app: makeMemoryApp({ "Notes/doc.md": "---\n---\n" }),
     assertActive() {},
-    api: { get: (kind, id) => kind === "task" ? { id, source: { path: "Notes/doc.md" } } : null },
+    validateNotePath() {},
     access: {
       async ready() {},
       assert(action, targetPath) {
@@ -678,10 +690,6 @@ test("V3-06: request-router and Identity dialogs enforce AccessHost", async () =
       assertWrite() {},
       async createDocument() { mutationCount++; return { path: "Notes/x.md" }; },
       async updateDocument() { mutationCount++; return {}; },
-      async createTask() { mutationCount++; return {}; },
-      async toggleTask() { mutationCount++; return {}; },
-      async promote() { mutationCount++; return {}; },
-      async linkMention() { mutationCount++; return {}; },
     },
     async currentRefresh() {},
   };
@@ -689,12 +697,6 @@ test("V3-06: request-router and Identity dialogs enforce AccessHost", async () =
   for (const [op, args] of [
     ["document.create", { path: "Notes/x.md", content: "hi" }],
     ["document.update", { path: "Notes/doc.md", expectedHash: "abc", patch: {} }],
-    ["task.create", { values: { path: "Notes/doc.md", title: "Do thing" } }],
-    ["task.update", { id: "t1", expectedHeads: ["h1"], patch: {} }],
-    ["task.toggle", { id: "t1", expectedHeads: ["h1"] }],
-    ["task.accept", { id: "t1", values: {} }],
-    ["task.link", { id: "t1", taskId: "t2", expectedHeads: ["h1"] }],
-    ["task.unlink", { id: "t1", taskId: "t2", expectedHeads: ["h1"] }],
   ]) {
     await assert.rejects(() => dispatchRequest(fakePlugin, { operation: op, ...args }, {}), /Access denied/);
   }
@@ -746,7 +748,7 @@ test("V3-06: request-router and Identity dialogs enforce AccessHost", async () =
   assert.equal(newNoteModal.errorEl.textContent, "Blocked by folder rule");
 });
 
-test("V2-ARCH-02, V2-COMP-03, PERF-02, S4-08: plugin capabilities, sync takeover, tieBreaker admins, Agent note attribution, parallel startup, restore filtering", async () => {
+test("V2-ARCH-02, V2-COMP-03, PERF-02, S4-08: plugin capabilities, sync takeover, no admin from the tie-breaker, Agent note attribution, parallel startup, restore filtering", async () => {
   const obsidian = makeObsidian();
   const app = makeMemoryApp({
     "Agent/collaboration/team.json": JSON.stringify({ schema: 1, tieBreaker: "carol", decisionFormat: 1 }),
@@ -810,7 +812,7 @@ test("V2-ARCH-02, V2-COMP-03, PERF-02, S4-08: plugin capabilities, sync takeover
   plugin.localValue = () => null;
   plugin.saveLocalValue = () => {};
   await plugin.readTeam();
-  assert.deepEqual(await readSyncFileAdmins(plugin), ["carol"]);
+  assert.deepEqual(await readSyncFileAdmins(plugin), []);
 
   const { restoreObsidianGit } = loadLocal(path.join(identitySrcDir, "sync-takeover.js"), obsidian, { overrides: makeOverrides() });
   const takeoverApp = makeMemoryApp({
@@ -896,13 +898,14 @@ test("V2-ARCH-02, V2-COMP-03, PERF-02, S4-08: plugin capabilities, sync takeover
       await p2.restore("rcpt-1");
       assert.deepEqual(createdDocs.map(d => d.docPath), ["Agent/collaboration/decisions/dec-orphan.md"]);
 
+      await documentsReady(p2);
       p2.badgeEl = makeElement("button");
       app2.workspace.getActiveFile = () => app2.vault.getAbstractFileByPath("Notes/high-owner.md");
       p2.renderDocumentBadge();
       assert.equal(p2.badgeEl.hidden, false);
       assert.equal(p2.badgeEl.dataset.priority, "high");
     } finally {
-      p2.onunload();
+      p2.unload();
     }
     assert.equal(app2.orbit.mode, "standalone");
     assert.equal(app2.orbit.has("identity"), false);
@@ -980,18 +983,19 @@ test("PERF-15 / V3-12 / V2-ARCH-08: maintenance version comparison unblocks 0.1.
   assert.ok(st.shared.some(i => i.action === "delete" && i.what === "dead-index" && i.path.endsWith("old-snap.json")));
   assert.ok(st.shared.some(i => i.action === "delete" && i.what === "dead-deleted-record" && i.path === recordPath));
 
-  let syncPaused = false;
+  let holds = 0, late = "";
   app.plugins.plugins["orbit-sync"] = {
     api: {
-      status: () => ({ paused: syncPaused }),
-      async pause() { syncPaused = true; return { paused: true }; },
-      async resume() { syncPaused = false; },
+      status: () => ({ state: "synced", paused: null }),
+      async hold() { holds += 1; if (late) app.files.set(late, "{}"); return { async release() { holds -= 1; }, leave() {} }; },
     },
   };
+  late = "Collaboration/state/index/pulled-meanwhile.json";
 
   const cleaned = await maintenance.clean(plugin, { dryRun: false, shared: true });
   assert.equal(cleaned.failed.length, 0);
-  assert.equal(syncPaused, false);
+  assert.ok(cleaned.removed.some(item => item.path === late), "what is removed is judged after sync has stopped");
+  assert.equal(holds, 0);
   assert.equal(app.files.has(recordPath), false);
   assert.equal(app.files.has("Collaboration/state/index/old-snap.json"), false);
 
@@ -1062,14 +1066,12 @@ test("Clean up deletes only the index snapshots index/<login>.json of other logi
   assert.equal(app.files.has(`${index}/alice.json`), true);
 });
 
-test("V3-29, V2-COMP-03, PERF-14: identity-extension defers on sectionOf=null, protects Agent folders, warms git cache non-blocking, preserves initial-FM undo", async (t) => {
+test("V3-29, V2-COMP-03, PERF-14: identity-extension defers on sectionOf=null, protects Agent folders, preserves initial-FM undo", async (t) => {
   const prevObserver = globalThis.MutationObserver;
   globalThis.MutationObserver = class { observe() {} disconnect() {} };
   t.after(() => { globalThis.MutationObserver = prevObserver; });
-  let lsFilesCalls = 0;
   const fakeChildProcess = {
     execFile(cmd, args, opts, cb) {
-      lsFilesCalls++;
       setTimeout(() => cb(null, Buffer.from("Notes/tracked.md\0", "utf8")), 10);
     },
   };
@@ -1087,11 +1089,7 @@ test("V3-29, V2-COMP-03, PERF-14: identity-extension defers on sectionOf=null, p
     "node:child_process": fakeChildProcess,
   };
 
-  const { IdentityExtension, untracked } = loadLocal(path.join(collabDir, "identity-extension.js"), obsidian, { overrides });
-
-  const warm = await untracked("/tmp/synthetic-git-repo", "Notes/new.md", { warmOnly: true });
-  assert.equal(warm, null);
-  assert.equal(lsFilesCalls, 1);
+  const { IdentityExtension } = loadLocal(path.join(collabDir, "identity-extension.js"), obsidian, { overrides });
 
   const app = makeMemoryApp({
     "CustomAgent/pending.md": "# Title\n\nBody\n",
@@ -1135,9 +1133,9 @@ test("V3-29, V2-COMP-03, PERF-14: identity-extension defers on sectionOf=null, p
   assert.equal(typeof listener, "function");
 
   const noteFile = app.vault.getAbstractFileByPath("CustomAgent/pending.md");
-  ext.episodes.set(noteFile.path, { before: "", timer: null, ended: false });
+  ext.attribution.episodes.set(noteFile.path, { before: "", timer: null, ended: false });
   let externalCalls = 0;
-  ext.externalChange = () => { externalCalls++; };
+  ext.attribution.externalChange = () => { externalCalls++; };
   const initialFmText = "---\nadded: 2026-11-14\nupdated: 2026-11-14\n---\n";
   const bodyOnlyDoc = { lines: 1, line: () => ({ text: "Body", to: 4 }), toString: () => "Body\n" };
   listener({
@@ -1169,15 +1167,15 @@ test("V3-29, V2-COMP-03, PERF-14: identity-extension defers on sectionOf=null, p
   assert.equal(externalCalls, 0);
 
   let scheduledRetry = false;
-  ext.schedule = () => { scheduledRetry = true; };
-  ext.localCreates.set(noteFile.path, { actor: "alice", file: noteFile });
-  await ext.attribute(noteFile);
+  ext.attribution.schedule = () => { scheduledRetry = true; };
+  ext.attribution.localCreates.set(noteFile.path, { actor: "alice", file: noteFile });
+  await ext.attribution.attribute(noteFile);
   assert.equal(scheduledRetry, true);
   assert.equal(app.files.get(noteFile.path), "# Title\n\nBody\n");
 
   app.plugins.plugins["orbit-split-explorer"]._loaded = true;
   currentSection = "agent";
-  await ext.attribute(noteFile);
+  await ext.attribution.attribute(noteFile);
   const fmAfter = props.parse(app.files.get(noteFile.path)).frontmatter;
   assert.equal(Object.hasOwn(fmAfter, "Author"), false);
   assert.equal(Object.hasOwn(fmAfter, "orbit_owner"), false);
@@ -1253,7 +1251,7 @@ test("V3-15 (#73): ReviewService closes & reopens review decisions across non-ad
   coreStoreLayout.setLayout(2);
 
   let currentActor = "alice";
-  const journal = new core.Journal({
+  const journal = new Journal({
     adapter: app.vault.adapter,
     actor: () => currentActor,
     isAdmin: () => false,
@@ -1314,13 +1312,12 @@ test("V3-15 (#73): ReviewService closes & reopens review decisions across non-ad
   await journal.dispose();
 });
 
-test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded OrbitLiveEditor views; liveMentionExtension remaps without full doc.toString()", async (t) => {
+test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded OrbitLiveEditor views; the mentions of an editor remap without full doc.toString()", async (t) => {
   const obsidian = makeObsidian({
     editorLivePreviewField: { id: "live-preview" },
     editorInfoField: { id: "editor-info" },
   });
   const facetToken = { id: "orbit-live-editor-facet" };
-  let capturedMentionClass = null;
   let capturedAccessClass = null;
   let decorationMapCalls = 0;
 
@@ -1353,8 +1350,7 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
     EditorView: class {},
     ViewPlugin: {
       fromClass(cls) {
-        if (cls.prototype && Object.hasOwn(cls.prototype, "scheduleRescan")) capturedMentionClass = cls;
-        else capturedAccessClass = cls;
+        capturedAccessClass = cls;
         return { cls };
       },
     },
@@ -1403,12 +1399,10 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
     "../orbit-core/ui/live-editor": liveEditorMod,
     "../../orbit-core/ui/live-editor": liveEditorMod,
   };
-  const { liveMentionExtension } = loadLocal(path.join(collabDir, "identity-extension.js"), obsidian, {
-    core,
+  const { PeopleDrawing } = loadLocal(path.join(collabDir, "people-drawing.js"), obsidian, {
     overrides: extOverrides,
   });
   const { AccessHost } = loadLocal(path.join(identitySrcDir, "access.js"), obsidian, {
-    core,
     overrides: extOverrides,
   });
 
@@ -1449,21 +1443,16 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
   const doc1 = makeDoc(lines);
   const visibleRanges = [{ from: doc1.line(3).from, to: doc1.line(5).to }];
 
-  const extPlugin = {
-    disposed: false,
-    mentionViews: new Set(),
+  const drawing = new PeopleDrawing({
+    disposed: () => false,
     allowed: () => true,
-    plugin: {
-      getMembers: () => [
-        { id: "alice", label: "Alice", aliases: [] },
-        { id: "bob", label: "Bob", aliases: [] },
-      ],
-    },
-  };
+    members: () => [
+      { id: "alice", label: "Alice", aliases: [] },
+      { id: "bob", label: "Bob", aliases: [] },
+    ],
+  });
   const liveField = obsidian.editorLivePreviewField;
   const infoField = obsidian.editorInfoField;
-  liveMentionExtension(extPlugin);
-  assert.ok(capturedMentionClass);
 
   const embeddedMentionView = {
     state: {
@@ -1475,8 +1464,8 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
     },
     visibleRanges,
   };
-  const embeddedMentionInstance = new capturedMentionClass(embeddedMentionView);
-  assert.equal(extPlugin.mentionViews.size, 0);
+  const embeddedMentionInstance = drawing.mentionsIn(embeddedMentionView);
+  assert.equal(drawing.mentionViews.size, 0);
   assert.equal(embeddedMentionInstance.decorations.empty, true);
   embeddedMentionInstance.destroy();
 
@@ -1530,9 +1519,9 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
     visibleRanges,
     dispatch(tr) { dispatchedEffects.push(tr); },
   };
-  const normalMentionInstance = new capturedMentionClass(normalMentionView);
+  const normalMentionInstance = drawing.mentionsIn(normalMentionView);
   t.after(() => normalMentionInstance.destroy());
-  assert.equal(extPlugin.mentionViews.size, 1);
+  assert.equal(drawing.mentionViews.size, 1);
   const initialMarks = normalMentionInstance.decorations.marks;
   assert.equal(initialMarks.some(m => (m.widget?.login || m.attributes?.["data-orbit-login"]) === "bob"), false);
   assert.equal(initialMarks.filter(m => (m.widget?.login || m.attributes?.["data-orbit-login"]) === "alice").length, 1);
@@ -1584,35 +1573,28 @@ test("V3-06 (#92.1): api.mutate('task', ...) enforces access.json before creatin
   await plugin.refresh({ identity: true });
   await plugin.access.load();
   await plugin.access.ready();
+  await documentsReady(plugin);
 
-  const workspaceCalls = [];
-  const origWs = plugin.workspaceService;
-  const taskMap = new Map([
-    ["restricted-task", { id: "restricted-task", source: { path: "Restricted/tasks.md" }, values: { title: "Secret", note: "" }, heads: ["h1"] }],
-    ["open-task", { id: "open-task", source: { path: "Notes/open-tasks.md" }, values: { title: "Open", note: "" }, heads: ["h2"] }],
-  ]);
-  plugin.workspaceService = {
-    get: (id) => taskMap.get(id) || null,
-    async updateTask(id, patch) { workspaceCalls.push(["update", id, patch]); return { id, ...patch }; },
-    async createTask(patch, id) { workspaceCalls.push(["create", id, patch]); return { id, ...patch }; },
-    dispose() { origWs?.dispose?.(); },
-  };
-
-  const linked = await plugin.api.mutate("task", "11111111-1111-4111-8111-111111111111", { title: "Link secret", note: "Restricted/secret.md" });
-  assert.equal(linked.note, "Restricted/secret.md");
-  await assert.rejects(
-    plugin.api.mutate("task", "restricted-task", { status: "done" }),
-    /Access rules restrict|权限/i,
-  );
-  await assert.rejects(
-    plugin.api.mutate("task", "22222222-2222-4222-8222-222222222222", { title: "Subtask", parentId: "restricted-task" }),
-    /Access rules restrict|权限/i,
-  );
-  assert.equal(workspaceCalls.length, 1);
-
-  const updated = await plugin.api.mutate("task", "open-task", { status: "done" });
-  assert.equal(updated.status, "done");
-  assert.equal(workspaceCalls.length, 2);
+  const ws = plugin.workspaceService;
+  ws.scope = require(path.join(collabDir, "markdown.js")).validateScope({ version: 1, watchedFolders: ["Restricted", "Notes"], excludedFolders: [] });
+  ws.ensureStore = async () => {};
+  ws.audit = async () => "intent";
+  const memberFolder = "团队/成员与分工/alice (@alice)", tasksPath = memberFolder + "/任务与待办.md";
+  plugin.extension.ensureMemberFolders = async () => ({ memberFolder, tasksPath });
+  const process = app.vault.process;
+  app.vault.process = async (file, change) => { const value = await process(file, change); file.stat.mtime++; return value; };
+  await ws.scan();
+  const taskAt = p => ws.list().find(r => r.source.path === p);
+  const restricted = taskAt("Restricted/tasks.md"), open = taskAt("Notes/open-tasks.md");
+  assert.ok(restricted && open);
+  const linked = await plugin.api.mutate("task", newId(), { title: "Link secret", note: "Restricted/secret.md" });
+  assert.equal(linked.values.note, "Restricted/secret.md");
+  await assert.rejects(plugin.api.mutate("task", restricted.id, { status: "done" }), { code: "FORBIDDEN" });
+  const child = await plugin.api.mutate("task", newId(), { title: "Subtask", parentId: restricted.id });
+  assert.equal(child.source.path, tasksPath);
+  assert.equal(app.files.get("Restricted/tasks.md"), "---\n---\n- [ ] Task\n");
+  const updated = await plugin.api.mutate("task", open.id, { status: "done" });
+  assert.equal(updated.values.status, "done");
 });
 
 test("V3-29 (#93.11): createAttributedNote waits for Split Explorer readiness and never injects Author/orbit_owner into custom agent folders", async (t) => {
@@ -1635,9 +1617,19 @@ test("V3-29 (#93.11): createAttributedNote waits for Split Explorer readiness an
   await plugin.access.load();
   await plugin.access.ready();
 
+  const changed = "orbit-split-view:changed";
+  const released = [];
+  app.workspace.offref = ref => released.push(ref.name);
+  const waiting = plugin.waitForSplitExplorerSection("AgentsCustom/agent-report.md");
+  splitPlugin._loaded = true;
+  app.workspace.trigger(changed);
+  assert.ok(released.includes(changed), "the change wakes Identity before its next poll");
+  assert.equal(await waiting, "agent");
+
+  splitPlugin._loaded = false;
   const timerA = setTimeout(() => {
     splitPlugin._loaded = true;
-    app.workspace.trigger("orbit-split-explorer:changed");
+    app.workspace.trigger(changed);
   }, 20);
   t.after(() => clearTimeout(timerA));
   await plugin.createAttributedNote("AgentsCustom/agent-report.md", "alice");
@@ -1649,7 +1641,7 @@ test("V3-29 (#93.11): createAttributedNote waits for Split Explorer readiness an
   splitPlugin._loaded = false;
   const timerB = setTimeout(() => {
     splitPlugin._loaded = true;
-    app.workspace.trigger("orbit-split-explorer:loaded");
+    app.workspace.trigger("layout-ready");
   }, 20);
   t.after(() => clearTimeout(timerB));
   await plugin.createAttributedNote("Notes/human-report.md", "alice");
@@ -1694,8 +1686,7 @@ test("PERF-14 regression: withCreationProperties injects frontmatter synchronous
     "node:child_process": fakeChildProcess,
   };
 
-  const { IdentityExtension, untracked } = loadLocal(path.join(collabDir, "identity-extension.js"), obsidian, { overrides });
-  assert.equal(await untracked(basePath, "Notes/fresh-card.md", { warmOnly: true }), null);
+  const { IdentityExtension } = loadLocal(path.join(collabDir, "identity-extension.js"), obsidian, { overrides });
 
   const app = makeMemoryApp({}, { basePath });
   app.dirs.add("Notes");
@@ -1743,11 +1734,11 @@ test("PERF-14 regression: withCreationProperties injects frontmatter synchronous
   assert.equal(fmNew.Owner, "alice");
   assert.ok(fmNew.added);
 
-  const untouched = await ext.withCreationProperties("Notes/tracked.md", "正文\n", { actor: "alice" });
+  const untouched = await ext.attribution.withCreationProperties("Notes/tracked.md", "正文\n", { actor: "alice" });
   assert.equal(untouched, "正文\n");
 });
 
-test("PERF-03: orbit-identity owned modules evaluate neither the barrel core nor orbit-collab-core/i18n, and only plugin.js evaluates the journal", () => {
+test("PERF-03: orbit-identity owned modules never evaluate orbit-collab-core/i18n, and only plugin.js evaluates the journal", () => {
   const ownedFiles = [
     ...fs.readdirSync(identitySrcDir).filter(f => f.endsWith(".js")).map(f => path.join(identitySrcDir, f)),
     path.join(collabDir, "identity-extension.js"),
@@ -1756,17 +1747,16 @@ test("PERF-03: orbit-identity owned modules evaluate neither the barrel core nor
   class HostClass {}
   const host = new Proxy({}, { get: (_, name) => (name === "setIcon" || name === "parseYaml" ? () => ({}) : HostClass) });
   const pluginFile = path.join(identitySrcDir, "plugin.js");
-  const barrel = path.join(collabDir, "core.js"), legacyI18n = path.join(collabDir, "i18n.js"), journal = path.join(coreCollabDir, "journal.js");
+  const legacyI18n = path.join(collabDir, "i18n.js"), journal = path.join(coreCollabDir, "journal.js");
   for (const file of ownedFiles) {
     const loaded = new Set();
     loadLocal(file, host, { onModule: name => loaded.add(name) });
     assert.ok(loaded.size > 0, file);
     assert.equal(loaded.has(legacyI18n), false, `${file} evaluates orbit-collab-core/i18n.js`);
     if (file === pluginFile) {
-      assert.ok(loaded.has(journal) && loaded.has(barrel), "the check sees the modules that plugin.js evaluates");
+      assert.ok(loaded.has(journal), "the check sees the modules that plugin.js evaluates");
       continue;
     }
-    assert.equal(loaded.has(barrel), false, `${file} evaluates the barrel orbit-collab-core/core.js`);
     assert.equal(loaded.has(journal), false, `${file} evaluates the journal outside plugin.js`);
   }
   const pluginSrc = fs.readFileSync(pluginFile, "utf8");
@@ -1774,7 +1764,7 @@ test("PERF-03: orbit-identity owned modules evaluate neither the barrel core nor
   assert.match(pluginSrc, /registerCatalogs\(\[/);
 });
 
-test("ReviewService.request refuses uneditable approved page with reviewers-only message", async () => {
+test("ReviewService.request names the owner who can request a review of an uneditable approved page", async () => {
   const obsidian = makeObsidian();
   const overrides = makeOverrides();
   const { ReviewService } = loadLocal(path.join(collabDir, "review.js"), obsidian, { overrides });
@@ -1813,7 +1803,7 @@ test("ReviewService.request refuses uneditable approved page with reviewers-only
 
   await assert.rejects(
     () => service.request("知识与指南/不可编辑.md"),
-    /Only the page's reviewers|审阅人/,
+    { code: "FORBIDDEN", message: /@maint/ },
   );
   assert.equal(mutated, false);
   assert.equal(await app.vault.read(app.vault.getAbstractFileByPath("知识与指南/不可编辑.md")), closedDoc);

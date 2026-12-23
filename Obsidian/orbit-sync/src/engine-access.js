@@ -3,14 +3,29 @@
 const nodePath = require("node:path");
 const { randomUUID } = require("node:crypto");
 const access = require("../../orbit-collab-core/access");
-const { managedPath, boardPage, boardKind, memberFolderOk, noteKind, notePolicy, judgeChange, renameIndex } = require("./access-guard");
-const { mergeFile } = require("./merge");
-const { keptFolder } = require("./protection");
+const { boardPageExempt } = require("../../orbit-core/collab/board-page");
+const { parseEditRules } = require("../../orbit-core/collab/team-rules");
+const { readRules } = require("../../orbit-core/storage/rule-file");
+const { plain } = require("../../orbit-core/storage/open-editor");
+const { inStore } = require("../../orbit-collab-core/store-layout");
+const { managedPath, noteKind, notePolicy, judgeChange, renameIndex } = require("./access-guard");
+const { GitRecords } = require("./git-records");
+const { isAway } = require("./half-moves");
+const { HeldSince } = require("./held-since");
+const { CLOSED, PagePolicies, allowRecordMoves, foreignWriter, guardRecordMove } = require("./page-policies");
+const { PageWays, holdTogether, tiedEntries } = require("./page-ways");
+const { copyPath, mergeFile } = require("./merge");
+const { holdsNothingOf } = require("./note-merge");
+const { keptFolder, isProtected, topOf } = require("./protection");
 const { mergeCommitsAuthored, loadSigners, verifyCommitSignature, authorityOf, parseLog } = require("./trust");
 const {
-  chunksOf, catBlobs: gitCatBlobs, lsTreeBlobs, lsTreeNames, BLOB_BATCH_BYTES,
-  parseStatus, ensureWrite, copyFileSafe, isAncestor, revParseHead, loginOf, OID_RE, lf,
+  chunksOf, catBlobs: gitCatBlobs, lsTreeBlobs, lsTreeNames, pathKey, BLOB_BATCH_BYTES,
+  parseStatus, ensureWrite, copyFileSafe, isAncestor, isObj, revParseHead, loginOf, OID_RE,
 } = require("./git");
+
+class SyncStop extends Error {
+  constructor(state, message, detail = "") { super(message); this.state = state; this.detail = detail; }
+}
 
 class SyncWait extends Error {
   constructor(message, detail = "") {
@@ -21,15 +36,16 @@ class SyncWait extends Error {
   }
 }
 
+const UNREAD_MERGES = "Orbit Sync cannot read yet which changes are still to be merged, so it commits nothing until it can. Your files stay as they are.";
 const TEXT = /\.(?:md|canvas)$/i, ID_FILE = /^[0-9a-f-]{36}$/, HASH_RE = /^[0-9a-f]{40,64}$/;
-const RENAME_MS = 3600000, RENAME_MAX = 5000, AUDIT_DELAY_MS = 5000;
+const MERGE_TRIES = 5, RENAME_MS = 3600000, AUDIT_DELAY_MS = 5000;
 const PENDING = "orbit-sync/held-merges.json", AUDIT = "orbit-sync/access-audit.json";
-const HELD_CONFLICTS = "orbit-sync/held-conflicts", ASIDE = "orbit-sync/held-aside";
+const ASIDE = "orbit-sync/held-aside";
 const MAX_LISTED = 200, MAX_CROSSED = 50, MAX_NOTES = 20, BLOB_MAX = 2 * 1048576;
-const EDITOR_TRIES = 3, EDITOR_RETRY_MS = 50, EDITOR_BUDGET_MS = 1000, TYPING_LIST_MS = 120000, TYPING_FILE_MS = 600000;
 const SPECIAL = new Set(["120000", "160000"]);
 const nameOf = p => String(p).split("/").pop();
-const buf = t => (t === null ? null : Buffer.from(t, "utf8"));
+const changedWhileKeeping = () => new Error("The file changed while it was being kept aside. Try again.");
+const sameKeptFile = (a, b) => b.isFile() && a.dev === b.dev && a.ino === b.ino && a.mtimeMs === b.mtimeMs && a.size === b.size;
 const toRel = rel => rel.split("/").join(nodePath.sep);
 const errName = e => String(e?.name || "Error");
 const errCode = e => String(e?.code || e?.name || "Error");
@@ -49,6 +65,11 @@ function parseDiffFiles(toks) {
     }
   }
   return out;
+}
+
+function besideFolder(p, content, login, now) {
+  const path = copyPath(p, login, now);
+  return { content: null, copies: [{ path, content }], conflicts: [{ kind: "moved", copyPath: path }] };
 }
 
 class AccessPart {
@@ -88,7 +109,7 @@ class AccessPart {
     return found;
   }
 
-  async holdAccess(stage, candidates, tracked, entries = []) {
+  async holdAccess(stage, candidates, tracked, entries, index) {
     const pending = await this.loadPending();
     this.accessGuardNow = null;
     const guard = this.hooks.access ? await this.hooks.access() : null;
@@ -99,34 +120,43 @@ class AccessPart {
       this.set({
         accessError: {
           kind: "read", at: since, error: String(guard.readError.error || "Error"),
-          file: String(guard.readError.path || ""), kept: Boolean(guard.rules),
+          file: String(guard.readError.path || ""), kept: Boolean(guard.rules), ...(guard.unknown ? { unknown: true } : {}),
         },
       });
     } else if (this.state.accessError?.kind === "read") this.set({ accessError: null });
     const actionOf = this.actionOf(candidates, tracked), held = new Map();
     for (const p of stage) {
-      if (pending.has(p)) {
-        held.set(p, { path: p, action: actionOf(p), owners: [], reason: pending.get(p).kind === "editor" ? "typing" : "merge", mixed: false });
-      }
+      const reason = pending.has(p) ? "merge" : this.waitsForNote(p) ? "typing" : "";
+      if (reason) held.set(p, { path: p, action: actionOf(p), owners: [], reason, mixed: false });
     }
+    if (guard?.unknown) this.holdUnjudged(stage, actionOf, held);
     if (guard?.rules) {
       if (this._lastRulesObj !== guard.rules) { this._lastRulesObj = guard.rules; this._rulesRev = (this._rulesRev || 0) + 1; }
       const admins = Array.isArray(guard.admins) ? guard.admins : [], actor = typeof guard.actor === "string" ? guard.actor : "";
       const ctx = { rules: guard.rules, rulesRevision: this._rulesRev, enforce: true, protection: null, admins };
-      const refused = this.pathRefusals(stage, actionOf, guard, held);
+      const policies = await this.pagePolicies(stage, tracked, { admins, wroteAsAdmin: guard.wroteAsAdmin }), refused = this.pathRefusals(stage, actionOf, guard, held, { policies, tracked });
       if (refused.size) {
+        await allowRecordMoves(refused, stage, actionOf, { tracked, actor, engine: this });
         const staged = entries.filter(e => e.from && "RC".includes(e.x)).map(e => ({ from: e.from, to: e.path }));
-        for (const [p, e] of await this.judgeRefused(refused, { context: ctx, actor, guard, staged, tracked })) held.set(p, e);
-        await this.pairMoves(held, stage, actionOf, staged);
+        for (const [p, e] of await this.judgeRefused(refused, { context: ctx, actor, guard, staged, tracked, policies, index })) held.set(p, e);
+        await this.holdWays(held, stage, actionOf, staged);
       }
     }
     await this.rememberMoves(held);
-    const skip = new Set();
+    const skip = new Set(this.emptied.paths());
     for (const e of held.values()) { skip.add(e.path); if (e.from) skip.add(e.from); }
-    const out = stage.filter(p => !skip.has(p));
+    const out = stage.filter(p => !skip.has(p)), changed = new Set([...skip, ...candidates.keys(), ...entries.flatMap(e => [e.path, e.from])]);
+    await this.followCards(tracked);
+    await index.take(out.filter(p => this.heldConflicts.count(p)));
+    const { files, waits } = await this.heldConflicts.release(new Set(out.filter(p => !index.left.has(p))), changed);
+    for (const p of waits) held.set(p, { path: p, action: actionOf(p), owners: [], reason: "merge", mixed: false });
+    if (waits.size) this.dirty = true;
     await this.settleAccess(held);
-    out.push(...await this.releaseHeldConflicts(new Set(out), skip));
-    return out;
+    return [...out.filter(p => !waits.has(p)), ...files];
+  }
+
+  holdUnjudged(stage, actionOf, held, since = this.clock.now()) {
+    for (const p of stage) if (!held.has(p) && !managedPath(p)) held.set(p, { path: p, action: actionOf(p), owners: [], reason: "unread", mixed: false, since });
   }
 
   actionOf(candidates, tracked) {
@@ -136,21 +166,70 @@ class AccessPart {
     };
   }
 
-  pathRefusals(stage, actionOf, guard, held = new Map()) {
+  async pagePolicies(paths, tracked, { admins, wroteAsAdmin = login => admins.includes(login) }) {
+    const pages = paths.filter(p => /\.md$/i.test(p) && !managedPath(p) && tracked.has(p));
+    if (!pages.length) return new Map();
+    this.policies ||= new PagePolicies({ headBlobs: list => this.headBlobs(list), readBlobs: (list, options) => this.catBlobs(list, options) });
+    await this.policies.follow({ tracked, wroteAsAdmin, moves: await this.hooks.moves?.(), pages });
+    const texts = await this.catBlobs(pages.map(p => `HEAD:${p}`));
+    return new Map(pages.map(p => [p, this.policies.of(p, texts.get(`HEAD:${p}`))]));
+  }
+
+  refusalsUntilRead(stage, actionOf, guard, held, { tracked, waitingForMoves = new Set() }) {
+    const closed = isClosed => new Map(stage.filter(isClosed).map(p => [p, CLOSED])), isRefused = p => this.hooks.pageRefused?.(p, actionOf(p)) === true;
+    const refusals = isClosed => this.pathRefusals(stage, actionOf, guard, held, { policies: closed(isClosed), tracked }), known = refusals(isRefused);
+    return new Map([...refusals(p => waitingForMoves.has(p) || isRefused(p))].map(([p, e]) => [p, known.has(p) ? e : { ...e, unjudged: true }]));
+  }
+
+  get unjudgedPages() { return new Set([...(this.accessHeld?.values() || [])].filter(e => e.unjudged).flatMap(e => [e.path, e.from])); }
+
+  pathRefusals(stage, actionOf, guard, held = new Map(), { policies = new Map(), tracked = [] } = {}) {
     const admins = Array.isArray(guard.admins) ? guard.admins : [], actor = typeof guard.actor === "string" ? guard.actor : "";
     const ctx = { rules: guard.rules, enforce: true, protection: null, admins }, refused = new Map();
     for (const p of stage) {
-      if ((held.has(p) && held.get(p).reason !== "typing") || managedPath(p)) continue;
-      const action = actionOf(p);
+      if (held.has(p) && held.get(p).reason !== "typing") continue;
+      const action = actionOf(p), writer = foreignWriter(p, actor), doc = policies.get(p) || null;
+      if (writer) refused.set(p, { path: p, action, owners: [writer], reason: actor ? "rules" : "account" });
+      if (writer || managedPath(p)) continue;
       if (actor) {
-        const v = access.can(ctx, actor, action, p);
+        const v = access.can(ctx, actor, action, p, { doc });
         if (!v.ok) refused.set(p, { path: p, action, owners: v.owners, reason: "rules" });
-      } else if (access.restricts(guard.rules, p)) {
+      } else if (access.restricts(guard.rules, p) || (doc && doc.permission !== "team")) {
         const owners = access.effective(guard.rules, p).owners;
-        refused.set(p, { path: p, action, owners: owners.length ? owners : [...admins], reason: "account" });
+        refused.set(p, { path: p, action, owners: owners.length ? owners : doc?.owner ? [doc.owner] : [...admins], reason: "account" });
       }
     }
-    return refused;
+    return guardRecordMove(refused, stage, actionOf, { tracked, actor });
+  }
+
+  async refusedMoves(moves, tracked) {
+    const rules = (await this.hooks.protection?.())?.rules, guard = await this.hooks.access?.(), froms = [...moves.keys()];
+    if (guard?.unknown) return froms;
+    const policies = guard?.rules ? await this.pagePolicies(froms, tracked, { admins: Array.isArray(guard.admins) ? guard.admins : [], wroteAsAdmin: guard.wroteAsAdmin }) : new Map();
+    const refused = guard?.rules ? this.pathRefusals([...moves].flat(), p => (moves.has(p) ? "delete" : "create"), guard, new Map(), { policies, tracked }) : policies;
+    return froms.filter(from => [from, moves.get(from)].some(p => refused.has(p) || isProtected(p, rules)) || (rules?.topLevel && topOf(from) !== topOf(moves.get(from))));
+  }
+
+  async keepSpelling(moves, tracked) {
+    const waiting = await this.heldPaths(), froms = [...moves.keys()], refused = await this.refusedMoves(moves, tracked).catch(() => froms);
+    const isStill = p => ![waiting, this.unsettled, this.halfMoves.places].some(known => known.has(p)) && !this.emptied.concerns(p) && !this.heldConflicts.waits(p) && !this.heldConflicts.count(p);
+    return [...refused, ...froms.filter(p => this.isOwnFile(p) || !isStill(p))];
+  }
+
+  isOwnFile(p) { return this.isJudged(p) || inStore(p); }
+
+  async refusalAt(p, action) {
+    const waiting = { reason: "loading", owners: [], pending: true };
+    try {
+      const protection = await this.hooks.protection?.(), guard = await this.hooks.access?.();
+      if (isProtected(p, protection?.rules)) return protection.hold ? waiting : { reason: "protected", owners: [], pending: false };
+      const refused = guard?.rules ? this.pathRefusals([p], () => action, guard).get(p) : null;
+      if (!refused) return null;
+      const context = { rules: guard.rules, enforce: true, protection: null, admins: guard.admins }, team = await this.accessContext();
+      const before = await this.blobAt(`HEAD:${p}`), doc = before && /\.md$/i.test(p) ? this.policies?.of(p, before) : undefined;
+      const { held } = this.verdictOf({ path: p, action, before, after: null, actor: guard.actor, context, follows: null, team, doc });
+      return held ? { reason: guard.actor ? "folder" : "unknown", owners: refused.owners, pending: !guard.actor } : null;
+    } catch { return waiting; }
   }
 
   async rememberMoves(held) {
@@ -166,9 +245,9 @@ class AccessPart {
     await this.writePending();
   }
 
-  async judgeRefused(refused, { context, actor, guard, staged, tracked }) {
+  async judgeRefused(refused, { context, actor, guard, staged, tracked, policies, index }) {
     const head = this.lastTips?.head || await revParseHead(this.git), team = await this.accessContext();
-    const renames = `${this.renameVersion || 0}:${staged.length ? JSON.stringify(staged) : ""}`, keys = new Map();
+    const renames = `${this.renames.turn}:${staged.length ? JSON.stringify(staged) : ""}`, keys = new Map();
     for (const p of refused.keys()) {
       const stamp = await this.fs.lstat(this.workFile(p)).then(s => `${s.mtimeMs}:${s.ctimeMs}:${s.size}`, () => "-");
       keys.set(p, `${head}\0${guard.key || ""}\0${actor}\0${renames}\0${team.key}\0${stamp}`);
@@ -176,10 +255,13 @@ class AccessPart {
     this.accessVerdicts ||= new Map();
     for (const p of [...this.accessVerdicts.keys()]) if (!refused.has(p)) this.accessVerdicts.delete(p);
     const fresh = [...refused.keys()].filter(p => this.accessVerdicts.get(p)?.key !== keys.get(p));
-    const readable = fresh.filter(p => refused.get(p).action !== "create" && TEXT.test(p));
-    let blobs = new Map(), unread = false;
+    const readable = fresh.filter(p => refused.get(p).action !== "create" && TEXT.test(p)), allowed = new Set();
+    let blobs = new Map(), now = new Map(), unread = false;
     if (readable.length) {
-      try { blobs = await this.catBlobs(readable.map(p => `${head}:${p}`)); }
+      try {
+        now = await index.take(readable.filter(p => refused.get(p).action === "edit"));
+        blobs = await this.catBlobs([...readable.map(p => `${head}:${p}`), ...[...now.values()].filter(Boolean).map(e => e.sha)]);
+      }
       catch (err) { unread = true; this._log("warn", "sync.access-read-failed", { count: readable.length, error: errName(err) }); }
     }
     const follows = fresh.some(p => refused.get(p).action === "edit")
@@ -188,26 +270,21 @@ class AccessPart {
     for (const p of fresh) {
       if (unread && readable.includes(p)) continue;
       const item = refused.get(p), before = blobs.get(`${head}:${p}`) || null;
-      const after = item.action === "edit" && before ? await this.readBounded(p) : null;
-      const verdict = this.verdictOf({ path: p, action: item.action, before, after, actor, context, follows, team });
-      this.accessVerdicts.set(p, { key: keys.get(p), verdict });
+      const after = item.action !== "edit" ? null : now.has(p) ? blobs.get(now.get(p)?.sha) || null : before;
+      const verdict = this.verdictOf({ path: p, action: item.action, before, after, actor, context, follows, team, doc: policies.get(p) });
+      if (verdict.held) this.accessVerdicts.set(p, { key: keys.get(p), verdict }); else allowed.add(p);
     }
     const out = new Map();
     for (const [p, item] of refused) {
-      const entry = this.accessVerdicts.get(p), v = entry?.key === keys.get(p) ? entry.verdict : null;
-      if (v?.held !== false) out.set(p, { ...item, mixed: Boolean(v?.mixed) });
+      const entry = this.accessVerdicts.get(p);
+      if (!allowed.has(p)) out.set(p, { ...item, mixed: entry?.key === keys.get(p) && Boolean(entry.verdict.mixed) });
     }
     return out;
   }
 
-  verdictOf({ path, action, before, after, actor, context, follows, team }) {
-    const board = team.memberRoot ? boardPage(path, team.memberRoot) : null;
-    if (board && memberFolderOk(board, team.members)) {
-      if (action === "create" && actor && board.login === actor) return { held: false };
-      if (action === "edit" && before && noteKind(before, board.page) === boardKind(board.page)) return { held: false };
-    }
-    const doc = before && actor && /\.md$/i.test(path) ? notePolicy(before) : null;
-    if (doc && access.can(context, actor, action, path, { doc }).ok) return { held: false };
+  verdictOf({ path, action, before, after, actor, context, follows, team, doc = before && /\.md$/i.test(path) ? notePolicy(before) : null }) {
+    const asked = doc && actor ? access.can(context, actor, action, path, { doc }) : null;
+    if (asked?.ok || (asked?.reason !== "document" && boardPageExempt(path, action, actor, team, page => noteKind(before, page)))) return { held: false };
     if (action === "edit" && before && after) {
       const j = judgeChange({
         before, after, actor, follows, members: team.memberSet,
@@ -239,58 +316,19 @@ class AccessPart {
     } catch { return null; }
   }
 
-  async pairMoves(held, stage, actionOf, staged) {
-    const creates = [], deletes = [];
-    for (const p of stage) {
-      if (managedPath(p)) continue;
-      const a = actionOf(p);
-      if (a === "create") creates.push(p); else if (a === "delete") deletes.push(p);
-    }
-    if (!creates.length || !deletes.length || ![...creates, ...deletes].some(p => held.has(p))) return;
-    const seen = new Map(), guessed = new Set();
-    for (const [to, i] of this.heldMoves || []) { seen.set(to, i.from); if (i.guess) guessed.add(to); }
-    for (const pair of staged) if (!seen.has(pair.to)) seen.set(pair.to, pair.from);
-    for (const [to, i] of this.renames || []) if (!seen.has(to)) seen.set(to, i.from);
-    const pairs = [], used = new Set(), deleting = new Set(deletes);
-    const take = (from, to, guess) => { pairs.push([from, to, guess]); used.add(from); used.add(to); };
-    for (const to of creates) {
-      const from = seen.get(to);
-      if (from && deleting.has(from) && !used.has(from)) take(from, to, guessed.has(to) && this.heldMoves.get(to)?.from === from);
-    }
-    const rC = creates.filter(p => !used.has(p)), rD = deletes.filter(p => !used.has(p));
-    if (rC.length && rD.length && [...rC, ...rD].some(p => held.has(p))) {
-      const stamps = await Promise.all(rC.map(p => this.fs.lstat(this.workFile(p)).then(s => `${s.mtimeMs}:${s.size}`, () => "-")));
-      const key = JSON.stringify([this.lastTips?.head || "", rC, rD, stamps]);
-      if (this.pairCache?.key !== key) this.pairCache = { key, pairs: await this._pairByHashOrName(rC, rD) };
-      for (const [from, to, guess] of this.pairCache.pairs) if (!used.has(from) && !used.has(to)) take(from, to, guess);
-    }
-    for (const [from, to, guess] of pairs) {
-      const a = held.get(from), b = held.get(to);
-      if (!a && !b) continue;
-      held.delete(from);
-      const rs = [a?.reason, b?.reason];
-      held.set(to, {
-        path: to, from, ruled: b ? to : from, action: "move",
-        owners: [...new Set([...(a?.owners || []), ...(b?.owners || [])])],
-        reason: rs.includes("account") ? "account" : rs.includes("merge") ? "merge" : "rules",
-        mixed: false, ...(guess ? { guess: true } : {}),
-      });
-    }
+  async holdWays(held, stage, actionOf, staged) {
+    await this.loadPending();
+    holdTogether(held, await (this.pageWays ||= new PageWays()).of(this, { stage, actionOf, held, staged }), { stage, actionOf });
   }
 
   async settleAccess(held) {
-    const before = this.accessHeld || new Map(), now = this.clock.now();
     await this.loadPending();
-    for (const [p, e] of held) {
-      const old = before.get(p);
-      e.since = old?.action === e.action ? old.since : now;
-      if (this.heldOrphans.has(p)) e.orphan = true;
-    }
+    const { added, released } = await (this.heldSince ||= new HeldSince()).update(this, held);
+    for (const [p, e] of held) if (this.heldOrphans.has(p)) e.orphan = true;
     this.accessHeld = held;
     let orphans = false;
     for (const p of [...this.heldOrphans.keys()]) if (!held.has(p)) { this.heldOrphans.delete(p); orphans = true; }
     if (orphans) await this.writePending();
-    const added = [...held.keys()].filter(p => !before.has(p)), released = [...before.keys()].filter(p => !held.has(p));
     this.showHeld();
     if (added.length) {
       this._log("info", "sync.access-held", {
@@ -305,30 +343,22 @@ class AccessPart {
 
   showHeld() {
     const listed = this.heldList(), total = [...(this.accessHeld?.values() || [])].filter(e => e.reason !== "typing").length;
-    const now = this.clock.now();
-    const waiting = [...(this.pendingHeld || [])]
-      .filter(([, i]) => i.kind === "editor" && now - i.at >= TYPING_LIST_MS)
-      .map(([p, i]) => ({ path: p, since: i.at })).sort((a, b) => a.since - b.since).slice(0, MAX_LISTED);
-    const same = JSON.stringify(listed) === JSON.stringify(this.state.heldAccess || [])
-      && total === (this.state.heldTotal || 0)
-      && JSON.stringify(waiting) === JSON.stringify(this.state.waitingMerge || []);
-    if (!same) this.set({ heldAccess: listed, heldTotal: total, waitingMerge: waiting });
+    if (JSON.stringify(listed) !== JSON.stringify(this.state.heldAccess || []) || total !== (this.state.heldTotal || 0)) this.set({ heldAccess: listed, heldTotal: total });
   }
 
   heldList() {
-    const counts = this.heldConflictIndex || new Map();
     return [...(this.accessHeld?.values() || [])]
       .filter(e => e.reason !== "typing")
       .sort((a, b) => a.since - b.since || a.path.localeCompare(b.path)).slice(0, MAX_LISTED)
       .map(e => ({
         path: e.path, action: e.action, owners: [...(e.owners || [])], since: e.since, reason: e.reason,
-        ...(e.from ? { from: e.from } : {}), ...(e.mixed ? { mixed: true } : {}),
+        ...(e.from ? { from: e.from } : {}), ...(e.mixed ? { mixed: true } : {}), ...(e.because ? { because: e.because } : {}),
         ...(e.guess ? { guess: true } : {}), ...(e.orphan ? { orphan: true } : {}),
-        ...(counts.get(e.path)?.length ? { conflicts: counts.get(e.path).length } : {}),
+        ...(this.heldConflicts.count(e.path) ? { conflicts: this.heldConflicts.count(e.path) } : {}),
       }));
   }
 
-  heldEntry(p) { return [...(this.accessHeld?.values() || [])].find(e => e.path === p || e.from === p) || null; }
+  heldEntry(p) { return this.accessHeld?.get(p) || [...(this.accessHeld?.values() || [])].find(e => e.from === p) || null; }
   noteAccess(n) {
     const rest = (this.state.accessNotes || []).filter(i => i.path !== n.path || i.kind !== n.kind);
     this.set({ accessNotes: [{ ...n, at: this.clock.now() }, ...rest].slice(0, MAX_NOTES) });
@@ -336,34 +366,32 @@ class AccessPart {
   clearAccessNotes() { this.set({ accessNotes: [] }); return []; }
 
   noteRenames(pairs) {
-    if (!Array.isArray(pairs) || !pairs.length) return;
-    this.renames ||= new Map();
-    const at = this.clock.now();
-    for (const pair of pairs) {
-      const [from, to] = Array.isArray(pair) ? pair : [pair?.from, pair?.to];
-      if (typeof from !== "string" || typeof to !== "string" || !from || !to || from === to) continue;
-      this.renames.delete(to);
-      this.renames.set(to, { from, at });
-    }
-    while (this.renames.size > RENAME_MAX) this.renames.delete(this.renames.keys().next().value);
-    this.renameVersion = (this.renameVersion || 0) + 1;
+    if (!Array.isArray(pairs)) return;
+    this.renames.note(pairs, this.clock.now());
+    void this.saveRenames();
+  }
+  noteDeletion(path) { this.renames.noteDeletion(path, this.clock.now()); }
+  async saveRenames() {
+    if (this.gitDir) await this.renames.save(this).catch(err => this._log("warn", "sync.renames-unsaved", { error: errCode(err) }));
+  }
+
+  async placeHere(page, known = page) {
+    const to = this.renames.placeOf(page) || [...this.heldMoves || []].find(([, { from, guess }]) => from === page && !guess)?.[0];
+    return to && pathKey(to) !== pathKey(known) && !isAway(this, to) && !this.emptied.concerns(page) && await this.fs.lstat(this.workFile(to)).then(st => st.isFile(), () => false) && !(await this.ignoredPaths([to])).size ? to : "";
   }
 
   renamePairs(ctx, actor, staged = []) {
     if (!actor) return [];
-    const now = this.clock.now(), pairs = [...staged];
-    for (const [to, item] of [...(this.renames || [])]) {
-      if (now - item.at > RENAME_MS) { this.renames.delete(to); continue; }
-      for (let step = 0, from = item.from; step < 6 && from; step++, from = this.renames.get(from)?.from) pairs.push({ from, to });
-    }
+    const last = this.renames.last(this.clock.now() - RENAME_MS), pairs = [...staged];
+    for (const [to, report] of last) for (let step = 0, at = report; step < 6 && at; step++, at = last.get(at.from)) pairs.push({ from: at.was, to });
     return pairs.filter(p => { try { return access.can(ctx, actor, "move", p.from, { to: p.to }).ok; } catch { return false; } });
   }
 
   renameTree(tracked) {
-    const committed = [...(this.renames || [])].filter(([to, i]) => tracked.has(to) && !tracked.has(i.from));
+    const committed = [...this.renames.last(this.clock.now() - RENAME_MS).values()].filter(({ was, now }) => tracked.has(now) && !tracked.has(was));
     if (!committed.length) return tracked;
     const tree = new Set(tracked);
-    for (const [to, i] of committed) { tree.delete(to); tree.add(i.from); }
+    for (const { was, now } of committed) { tree.delete(now); tree.add(was); }
     return tree;
   }
 
@@ -384,20 +412,27 @@ class AccessPart {
       .filter(e => e.action === "move" && e.from && changed.has(e.from) && !changed.has(e.path)).map(e => e.path);
   }
 
-  async stageHeldForPull(before, target, list) {
-    if (!this.accessHeld?.size) return null;
-    const owner = new Map();
-    for (const e of this.accessHeld.values()) {
-      if (e.reason === "typing") continue;
-      owner.set(e.path, e);
-      if (e.from) owner.set(e.from, e);
+  async unsentSettings(paths, before) {
+    const own = [], bases = new Map();
+    for (const p of paths) if (this.held.has(p) && this.isJudged(p) && await this.hooks.keepsLocal?.(p) !== true) own.push(p);
+    const was = own.length ? await this.treeEntries(before, own) : null;
+    for (const p of own) {
+      const counted = await Promise.resolve(this.hooks.countedVersion?.(p)).catch(() => ({ blob: was.get(p)?.sha || "" }));
+      if (counted) bases.set(p, counted.blob);
     }
-    const changed = new Set(await list()), touched = [...owner.keys()].filter(p => changed.has(p));
-    if (!touched.length) return null;
+    return bases;
+  }
+
+  async stageHeldForPull(before, target, list) {
+    const waiting = [...this.accessHeld?.values() || []].filter(e => e.reason !== "typing"), owner = new Map([...waiting.map(e => [e.path, e]), ...waiting.filter(e => e.from).map(e => [e.from, e])]);
+    const changed = new Set(await list()), touched = [...owner.keys()].filter(p => changed.has(p)), unsent = await this.unsentSettings([...changed].filter(p => !owner.has(p)), before);
+    if (!touched.length && !unsent.size) return null;
+    const respelt = new Map(), keys = new Map(touched.map(p => [pathKey(p), p]));
+    for (const p of changed) { const own = keys.get(pathKey(p)); if (own && own !== p && await this.sameFile(own, p)) respelt.set(own, p); }
     const [status, theirs, bases, pending] = await Promise.all([
-      this.statusOf(touched), this.treeEntries(target, touched), this.treeEntries(before, touched), this.loadPending(),
+      this.statusOf(touched), this.treeEntries(target, [...touched, ...respelt.values()]), this.treeEntries(before, touched), this.loadPending(),
     ]);
-    const prep = { paths: [], base: new Map(), from: new Map(), added: [], sources: [], aside: [] }, at = this.clock.now();
+    const prep = { paths: [], base: new Map(), from: new Map(), added: [], orphans: [], respelt: [] }, at = this.clock.now();
     const merge = (p, base, from = "") => {
       prep.paths.push(p);
       prep.base.set(p, base);
@@ -405,210 +440,99 @@ class AccessPart {
       if (!pending.has(p)) { pending.set(p, { base, at, ...(from ? { from } : {}) }); prep.added.push(p); }
     };
     for (const p of touched) {
-      const e = owner.get(p), st = status.get(p), pulled = theirs.get(p), was = bases.get(p);
+      const now = theirs.has(p) ? p : respelt.get(p) || p, e = owner.get(p), st = status.get(p), pulled = theirs.get(now), was = bases.get(p);
       if (!st || (pulled && SPECIAL.has(pulled.mode))) continue;
-      if (st.x === "D" || st.y === "D") {
-        if (e.action === "move" && e.from === p && pulled && was) {
-          if (changed.has(e.path) || pending.has(e.path)) {
+      if (st.x === "D" || st.y === "D" || (e.from === p && pulled)) {
+        if (e.action === "move" && !e.guess && e.from === p && pulled && was) {
+          if ((changed.has(e.path) && owner.get(e.path).from !== e.path) || pending.has(e.path)) {
             this._log("info", "sync.access-move-source-back", { path: p, to: e.path }, { keep: true });
             continue;
           }
-          prep.sources.push({ path: p, mode: pulled.mode, sha: pulled.sha });
-          merge(e.path, was.sha, p);
-        } else if (e.action === "delete" && pulled) this.noteAccess({ path: p, kind: "restored" });
+          merge(e.path, was.sha, now);
+        } else if ((e.action === "delete" || e.guess) && pulled) this.noteAccess({ path: p, kind: "restored" });
         continue;
       }
-      if (!pulled) { if (was) prep.aside.push(p); continue; }
-      merge(p, pending.has(p) ? pending.get(p).base : was?.sha || "");
+      if (!pulled) { if (was && !e.unjudged) prep.orphans.push(p); continue; }
+      merge(now, pending.has(p) ? pending.get(p).base : was?.sha || "");
+      if (now !== p) prep.respelt.push({ from: p, to: now, waits: pending.get(p) });
     }
-    if (!prep.paths.length && !prep.sources.length && !prep.aside.length) return null;
-    if (prep.added.length) await this.writePending();
-    const index = [...prep.paths.filter(p => !prep.from.has(p)).map(p => [p, theirs.get(p)]), ...prep.sources.map(i => [i.path, i])];
-    if (index.length) {
-      await this.git.run(["update-index", "-z", "--index-info"], { input: Buffer.from(index.map(([p, i]) => `${i.mode} ${i.sha}\t${p}\0`).join(""), "utf8") });
-    }
-    if (prep.aside.length) {
-      try { await this.putAside(prep); } catch (err) { await this.unstageHeld(prep).catch(() => {}); throw err; }
-    }
+    for (const [p, base] of unsent) merge(p, pending.has(p) ? pending.get(p).base : base);
+    if (!prep.paths.length && !prep.orphans.length) return null;
+    for (const p of prep.orphans) this.heldOrphans.set(p, at);
+    for (const { from, to } of prep.respelt) { pending.delete(from); await this.heldConflicts.follow(from, to); }
+    if (prep.added.length || prep.orphans.length) await this.writePending();
     return prep;
   }
 
   async unstageHeld(prep) {
     if (!prep) return;
-    const paths = [...prep.paths.filter(p => !prep.from.has(p)), ...prep.sources.map(i => i.path)];
-    if (paths.length) { try { await this.git.chunked(["reset", "-q"], paths); } catch {} }
-    await this.dropPending(prep.added || []);
-    if (prep.aside?.length) await this.restoreAside(prep.aside, { pulled: false });
+    for (const p of prep.orphans) this.heldOrphans.delete(p);
+    for (const p of prep.added) this.pendingHeld.delete(p);
+    for (const { from, to, waits } of prep.respelt) { if (waits) this.pendingHeld.set(from, waits); await this.heldConflicts.follow(to, from); }
+    await this.writePending();
   }
 
-  async settleHeld(prep, session) {
+  async settleHeld(prep) {
     if (!prep) return;
-    if (prep.aside?.length) await this.restoreAside(prep.aside, { pulled: true });
-    if (!prep.paths.length) return;
-    const at = this.clock.now(), records = [];
-    for (const p of prep.paths) {
-      try {
-        const res = await this.mergeHeld(p, prep.base.get(p) || "", session, at, prep.from.get(p) || p);
-        records.push(...res.records);
-        if (res.done) await this.dropPending([p]);
-        this._log("info", "sync.access-merged", {
-          path: p, done: res.done, conflicts: res.records.length, ...(prep.from.has(p) ? { from: prep.from.get(p) } : {}),
-        }, { keep: true });
-      } catch (err) { this._log("warn", "sync.access-merge-failed", { path: p, error: errName(err) }); }
-    }
-    if (records.length) await this.recordEditorConflicts(records, at, { local: true });
+    const at = this.clock.now();
+    for (const p of prep.paths) await this.finishMerge(p, prep.base.get(p) || "", at, prep.from.get(p) || p);
   }
 
-  async mergeHeld(p, baseSha, session, at, theirsPath = p, { deadline = Infinity, settle = false } = {}) {
-    const file = this.workFile(p), theirs = await this.blobAt(`HEAD:${theirsPath}`);
-    if (theirs === null) return { done: true, records: [] };
-    const base = baseSha ? await this.blobAt(baseSha) : null;
-    if (session?.paths?.includes?.(p)) {
-      const res = await this.mergeHeldEditor(p, { base, theirs, theirsPath, session, at, deadline });
-      if (res) return res;
-    }
-    let disk = null, stat = null;
-    try { stat = await this.fs.stat(file); disk = await this.fs.readFile(file); } catch { disk = null; }
-    if (disk === null) return { done: true, records: [] };
-    let res = mergeFile({ path: p, base, ours: disk, theirs, now: new Date(at) });
-    if (res.copies.length) res = mergeFile({ path: p, base, ours: disk, theirs, theirsLogin: await this.lastAuthor(theirsPath), now: new Date(at) });
-    if (res.content === null) return { done: true, records: [] };
-    const records = res.conflicts.map(conflict => ({ path: p, conflict, theirs, theirsPath }));
-    const now = await this.fs.stat(file).catch(() => null);
-    if (!now || now.mtimeMs !== stat.mtimeMs || now.size !== stat.size) return { done: false, records: [] };
-    for (const c of res.copies) await ensureWrite(this.fs, this.workFile(c.path), c.content);
-    if (!res.content.equals(disk)) {
-      await this.fs.writeFile(file, res.content);
-      if (settle) return { done: false, records: [] };
-    }
-    return { done: true, records };
+  async finishMerge(p, base, at, page) {
+    try {
+      const { path, conflicts } = await this.mergeHeld(p, base, at, page);
+      await this.dropPending([path]);
+      this._log("info", "sync.access-merged", { path, conflicts, ...(page === path ? {} : { from: page }) }, { keep: true });
+    } catch (err) { this._log("warn", "sync.access-merge-failed", { path: p, error: errName(err) }); }
   }
 
-  async mergeHeldEditor(p, { base, theirs, theirsPath, session, at, deadline = Infinity }) {
-    const baseText = base === null ? null : lf(base.toString("utf8")), theirsText = lf(theirs.toString("utf8"));
-    for (let i = 0; i < EDITOR_TRIES; i++) {
-      if (i) { if (this.clock.now() >= deadline) break; await this.sleep(EDITOR_RETRY_MS); }
-      let disk;
-      try { disk = await this.fs.readFile(this.workFile(p)); } catch { return { done: true, records: [] }; }
-      const open = await session.read(p);
-      if (!open || typeof open.text !== "string") return null;
-      const diskText = lf(disk.toString("utf8")), editorText = lf(open.text);
-      const out = this.mergeOpen({
-        path: p, baseText, theirsText, saves: [diskText, ...(Array.isArray(open.seen) ? open.seen : [])],
-        editor: editorText, editorBase: typeof open.base === "string" ? lf(open.base) : null, at,
+  async teamVersion(p) {
+    const { blob, commit } = (this.isJudged(p) && await this.hooks.countedVersion?.(p)) || { blob: `HEAD:${p}`, commit: "HEAD" };
+    return { theirs: blob ? await this.blobAt(blob) : null, commit };
+  }
+
+  async mergeHeld(noted, baseSha, at, page = noted) {
+    const { theirs, commit } = await this.teamVersion(page), base = baseSha ? await this.blobAt(baseSha) : null, now = new Date(at);
+    let p = noted;
+    if (theirs === null) return { path: p, conflicts: 0 };
+    for (let i = 0, kept = "[]"; i < MERGE_TRIES; i++) {
+      const { conflicts, done, to } = await this.inFileQueue(async () => {
+        const to = await this.placeHere(page, p);
+        if (to) return { to };
+        let ours = null;
+        try { ours = await this.fs.readFile(this.workFile(p)); } catch (err) { if (!["ENOENT", "ENOTDIR", "EISDIR"].includes(err?.code)) throw err; if (err.code !== "EISDIR" || base?.equals(theirs)) return { conflicts: [], done: true }; }
+        let res = ours ? mergeFile({ path: p, base, ours, theirs, now }) : besideFolder(p, theirs, await this.lastAuthor(page, commit), now);
+        if (!ours) this.dirty = true;
+        else if (res.copies.length) res = mergeFile({ path: p, base, ours, theirs, theirsLogin: await this.lastAuthor(page, commit), now });
+        if (JSON.stringify(res.conflicts) !== kept) return { conflicts: res.conflicts, done: false };
+        for (const c of res.copies) await ensureWrite(this.fs, this.workFile(c.path), c.content);
+        return { conflicts: res.conflicts, done: res.content === null || res.content.equals(ours) || await this.replaceText(p, ours, res.content) };
       });
-      if (!out) return { done: true, records: [] };
-      const records = out.conflicts.map(conflict => ({ path: p, conflict, theirs, theirsPath }));
-      if (out.text === diskText && out.text === editorText) return { done: true, records };
-      let written;
-      try { written = await session.write(p, out.text, editorText); } catch { written = "changed"; }
-      if (written === "changed") continue;
-      return written ? { done: true, records } : { done: false, records: [] };
+      if (to) { await this.followPages(); p = to; continue; }
+      if (done) return { path: p, conflicts: conflicts.length };
+      const theirsLogin = conflicts.length ? await this.authorAt(page, commit) : "";
+      await this.heldConflicts.keep(conflicts.map(conflict => ({ path: p, conflict, theirs, theirsLogin })), at);
+      kept = JSON.stringify(conflicts);
     }
-    this._log("info", "sync.editor-merge-deferred", { path: p, tries: EDITOR_TRIES, held: true }, { keep: true });
-    return { done: false, records: [] };
+    throw new Error("The file changed each time it was merged.");
   }
 
-  async deferEditorMerge(p, before) {
-    const pending = await this.loadPending();
-    if (pending.has(p)) return;
-    pending.set(p, { base: (await this.treeEntries(before, [p])).get(p)?.sha || "", at: this.clock.now(), kind: "editor" });
-    await this.writePending();
-    this._log("info", "sync.editor-merge-deferred", { path: p, tries: EDITOR_TRIES }, { keep: true });
+  async mergeOverwritten(paths, before) {
+    const bases = await this.treeEntries(before, paths), pending = await this.loadPending(), at = this.clock.now(), lost = [];
+    for (const p of paths) {
+      const [disk, ...texts] = await Promise.all([this.fs.readFile(this.workFile(p)).catch(() => null), this.blobAt(`${before}:${p}`), this.blobAt(`HEAD:${p}`)]);
+      if (disk && !pending.has(p) && texts.every(Boolean) && holdsNothingOf(...[disk, ...texts].map(text => plain(text.toString("utf8"))))) lost.push(p);
+    }
+    for (const p of lost) pending.set(p, { base: bases.get(p)?.sha || "", at });
+    if (lost.length) await this.writePending();
+    for (const p of lost) await this.finishMerge(p, pending.get(p).base, at, p);
+    return lost.length > 0;
   }
 
-  async settleDeferredForPull(list, session) {
-    const pending = await this.loadPending(), deferred = [...pending].filter(([, i]) => i.kind === "editor");
-    if (!deferred.length) return;
-    const changed = new Set(await list()), touched = deferred.filter(([p]) => changed.has(p));
-    if (!touched.length) return;
-    const at = this.clock.now(), deadline = at + EDITOR_BUDGET_MS, records = [];
-    let left = 0;
-    for (const [p, item] of touched) {
-      const late = at - item.at >= TYPING_FILE_MS;
-      const res = await this.mergeHeld(p, item.base, late ? null : session, at, p, { deadline, settle: late });
-      records.push(...res.records);
-      if (res.done) pending.delete(p); else left++;
-    }
-    await this.writePending();
-    if (records.length) await this.recordEditorConflicts(records, at, { local: true });
-    this._log("info", "sync.editor-merge-before-pull", { count: touched.length, merged: touched.length - left }, { keep: true });
-    if (left) {
-      throw new SyncWait(
-        "A note you are typing in was changed again by the team; it merges and syncs as soon as you pause typing.",
-        touched.map(([p]) => p).join("\n"),
-      );
-    }
-    throw Object.assign(new Error("A merged note is committed before the pull."), { commitFirst: true });
-  }
+  waitsForNote(p) { return this.unsavedNotes.has(p) || this.heldConflicts.waits(p) || Boolean(this.hooks.notes?.isHalfWritten?.(p)); }
 
-  async mergeDeferred(p) {
-    const res = await this.exclusive(async () => {
-      await this.locate();
-      const pending = await this.loadPending(), item = pending.get(p);
-      if (!item || item.kind !== "editor") throw new Error("This note does not wait for a merge.");
-      const at = this.clock.now(), session = await this.openEditors("", "", async () => [p]);
-      let out;
-      try { out = await this.mergeHeld(p, item.base, session, at, p, { deadline: at + EDITOR_BUDGET_MS }); }
-      finally { try { session?.close?.(); } catch {} }
-      if (!out.done) {
-        out = await this.mergeHeld(p, item.base, null, at, p, { settle: true });
-        if (!out.done) item.at = Math.min(item.at, at - TYPING_FILE_MS);
-      }
-      if (out.records.length) await this.recordEditorConflicts(out.records, at, { local: true });
-      if (out.done) pending.delete(p);
-      await this.writePending();
-      this.showHeld();
-      this._log("info", "sync.editor-merge-now", { path: p, done: out.done }, { keep: true });
-      return { path: p, merged: out.done };
-    });
-    await this.sync("manual");
-    return res;
-  }
-
-  mergeOpen({ path, baseText, theirsText, saves = [], editor = null, editorBase = null, at }) {
-    const now = new Date(at);
-    const step = (from, ours, theirs) => {
-      const r = mergeFile({ path, base: buf(from), ours: buf(ours), theirs: buf(theirs), now });
-      return r.copies.length || r.content === null ? null : lf(r.content.toString("utf8"));
-    };
-    let merged = theirsText;
-    for (const text of saves.map(lf)) {
-      if (text === merged || text === baseText) continue;
-      if ((merged = step(baseText, text, merged)) === null) return null;
-    }
-    const from = editorBase ?? baseText;
-    if (editor !== null && editor !== merged && editor !== from) {
-      const before = merged;
-      if ((merged = step(from, editor, before)) === null) return null;
-      if (from !== baseText) {
-        const again = step(baseText, merged, theirsText);
-        if (again !== null && again !== merged && (merged = step(baseText, editor, before)) === null) return null;
-      }
-    }
-    const conflicts = merged === theirsText ? [] : mergeFile({ path, base: buf(baseText), ours: buf(merged), theirs: buf(theirsText), now }).conflicts;
-    return { text: merged, conflicts };
-  }
-
-  async lastAuthor(p) {
-    try { return (await this.authorsFor("HEAD", [p], (await this.hooks.members?.()) || [])).get(p) || ""; }
-    catch { return ""; }
-  }
-
-  async putAside(prep) {
-    const dir = this._gitRel(ASIDE), now = this.clock.now();
-    const planned = prep.aside.map(p => ({ path: p, id: randomUUID() })), moved = [];
-    for (const i of planned) this.heldAside.set(i.path, { file: i.id, at: now });
-    await this.writePending();
-    await this.fs.mkdir(dir, { recursive: true });
-    for (const i of planned) {
-      try { await this.moveFile(this.workFile(i.path), nodePath.join(dir, i.id)); moved.push(i); }
-      catch (err) { this.heldAside.delete(i.path); this._log("warn", "sync.access-aside-failed", { path: i.path, error: errCode(err) }); }
-    }
-    if (moved.length !== planned.length) await this.writePending();
-    prep.aside = moved;
-    if (moved.length) this._log("info", "sync.access-aside", { count: moved.length, paths: moved.map(i => i.path).slice(0, 20) }, { keep: true });
-  }
+  async authorAt(p, commit) { return (await this.authorsFor(commit, [p], (await this.hooks.members?.()) || [])).get(p) || ""; }
+  async lastAuthor(p, commit = "HEAD") { return this.authorAt(p, commit).catch(() => ""); }
 
   async restoreAside(items, { pulled }) {
     const dir = this._gitRel(ASIDE), now = this.clock.now(), orphans = [];
@@ -633,7 +557,7 @@ class AccessPart {
       try {
         const oursLogin = await this.localLogin(), list = [];
         for (const p of orphans) list.push({ item: this.makeConflictItem(p, { kind: "deleted", deletedBy: "theirs" }, now, oursLogin, await this.lastAuthor(p)), copy: null });
-        await this.keepHeldConflicts(list);
+        await this.heldConflicts.add(list);
       } catch (err) { this._log("warn", "sync.access-orphan-record-failed", { count: orphans.length, error: errName(err) }); }
     }
   }
@@ -649,37 +573,32 @@ class AccessPart {
     }
   }
 
-  async writeJson(rel, val) {
-    const file = this._gitRel(rel), tmp = `${file}.tmp`;
-    await ensureWrite(this.fs, tmp, `${JSON.stringify(val, null, 2)}\n`);
-    await this.fs.rename(tmp, file);
+  get records() {
+    return new GitRecords({ fs: this.fs, at: rel => this._gitRel(rel), now: () => this.clock.now(), log: (...args) => this._log(...args) });
+  }
+  readJson(rel, parse) { return this.records.read(rel, parse); }
+  openJson(rel, parse) { return this.records.open(rel, parse); }
+  writeJson(rel, val) { return this.records.write(rel, val); }
+  removeJson(rel) { return this.records.remove(rel); }
+
+  async openAccessRecord(rel, kind) {
+    const { value, aside } = await this.openJson(rel, v => (isObj(v) ? v : null));
+    if (aside) this.set({ accessError: { kind, at: this.clock.now(), file: `.git/${rel}` } });
+    return value || {};
   }
 
-  async readJson(rel) {
-    let text;
-    try { text = await this.fs.readFile(this._gitRel(rel), "utf8"); } catch (e) { return e?.code === "ENOENT" ? { missing: true } : { unreadable: true }; }
-    try { return { value: JSON.parse(text) }; } catch { return { unreadable: true }; }
-  }
-
-  async keepUnreadable(rel, kind) {
-    const file = this._gitRel(rel), stamp = new Date(this.clock.now()).toISOString().replace(/:/g, "-");
-    await this.fs.rename(file, `${file}.unreadable-${stamp}`).catch(() => {});
-    this.set({ accessError: { kind, at: this.clock.now(), file: `.git/${rel}` } });
-    this._log("warn", "sync.access-file-unreadable", { file: `.git/${rel}` });
-  }
+  async refreshPending() { if (this.pendingUnsaved) await this.writePending(); else this.pendingHeld = null; }
 
   async loadPending() {
     if (this.pendingHeld) return this.pendingHeld;
+    const v = await this.openAccessRecord(PENDING, "pending").catch(err => { throw new SyncWait(UNREAD_MERGES, `${this._gitRel(PENDING)} (${errCode(err)})`); });
     this.pendingHeld = new Map();
     this.heldAside = new Map();
     this.heldOrphans = new Map();
     this.heldMoves = new Map();
-    const read = await this.readJson(PENDING);
-    if (read.unreadable) await this.keepUnreadable(PENDING, "pending");
-    const v = read.value || {};
     const fill = (src, dest, parse) => { for (const [k, i] of Object.entries(src || {})) { const val = parse(i); if (val !== null) dest.set(k, val); } };
     fill(v.paths, this.pendingHeld, i => (typeof i?.base === "string"
-      ? { base: i.base, at: num(i.at), ...(typeof i.from === "string" && i.from ? { from: i.from } : {}), ...(i.kind === "editor" ? { kind: "editor" } : {}) }
+      ? { base: i.base, at: num(i.at), ...(typeof i.from === "string" && i.from ? { from: i.from } : {}), ...(i.kind === "editor" ? { kind: i.kind } : {}) }
       : null));
     fill(v.aside, this.heldAside, i => (typeof i?.file === "string" && ID_FILE.test(i.file) ? { file: i.file, at: num(i.at) } : null));
     fill(v.orphans, this.heldOrphans, num);
@@ -688,8 +607,14 @@ class AccessPart {
   }
 
   async writePending() {
+    this.pendingUnsaved = true;
+    await this.savePending();
+    this.pendingUnsaved = false;
+  }
+
+  async savePending() {
     if (!this.pendingHeld?.size && !this.heldAside?.size && !this.heldOrphans?.size && !this.heldMoves?.size) {
-      await this.fs.unlink(this._gitRel(PENDING)).catch(() => {});
+      await this.removeJson(PENDING).catch(() => {});
       return;
     }
     await this.writeJson(PENDING, {
@@ -698,6 +623,26 @@ class AccessPart {
       ...(this.heldOrphans?.size ? { orphans: Object.fromEntries(this.heldOrphans) } : {}),
       ...(this.heldMoves?.size ? { moves: Object.fromEntries(this.heldMoves) } : {}),
     });
+  }
+
+  async followPages() {
+    const pending = await this.loadPending(), moved = [];
+    for (const [p, { from: page = p, ...item }] of pending) {
+      const to = await this.placeHere(page, p);
+      if (to) moved.push({ p, to, item: to === page ? item : { ...item, from: page } });
+    }
+    for (const { p } of moved) pending.delete(p);
+    for (const { to, item } of moved) pending.set(to, item);
+    await this.writePending();
+    const index = moved.length ? await this.heldConflicts.load() : new Map(), records = moved.map(({ p }) => [...(index.get(p) || [])]);
+    for (const [i, { p, to }] of moved.entries()) await this.heldConflicts.follow(p, to, records[i]);
+  }
+
+  async followCards(tracked) {
+    for (const p of [...(await this.heldConflicts.load()).keys()].filter(name => !tracked.has(name))) {
+      const to = this.renames.nextOf(p);
+      if (to && (pathKey(to) === pathKey(p) || !await this.lexists(p))) await this.heldConflicts.follow(p, to);
+    }
   }
 
   async dropPending(paths) {
@@ -716,142 +661,68 @@ class AccessPart {
       if (kept.length) await this.restoreAside(kept, { pulled: false });
       if (gone.length) await this.restoreAside(gone, { pulled: true });
     }
+    await this.landLate();
     if (!pending.size) return;
-    const at = this.clock.now(), deadline = at + EDITOR_BUDGET_MS, records = [];
-    const late = i => i.kind === "editor" && at - i.at >= TYPING_FILE_MS;
-    const session = await this.openEditors("", "", async () => [...pending].filter(([, i]) => !late(i)).map(([p]) => p));
-    let changed = false;
-    try {
-      for (const [p, item] of [...pending]) {
-        try {
-          const res = await this.mergeHeld(p, item.base, late(item) ? null : session, at, item.from || p, { deadline, settle: late(item) });
-          records.push(...res.records);
-          if (res.done) { pending.delete(p); changed = true; }
-        } catch (err) { this._log("warn", "sync.access-merge-failed", { path: p, error: errName(err) }); }
-      }
-    } finally { try { session?.close?.(); } catch {} }
-    if (changed) await this.writePending();
-    if (records.length) await this.recordEditorConflicts(records, at, { local: true });
+    const at = this.clock.now();
+    for (const [p, item] of [...pending]) await this.finishMerge(p, item.base, at, item.from || p);
     this.showHeld();
   }
 
-  async heldConflicts() {
-    if (this.heldConflictIndex) return this.heldConflictIndex;
-    const index = new Map(), dir = this._gitRel(HELD_CONFLICTS);
-    for (const name of await this.fs.readdir(dir).catch(() => [])) {
-      const m = /^([0-9a-f-]{36})\.json$/.exec(name);
-      if (!m) continue;
-      try {
-        const item = JSON.parse(await this.fs.readFile(nodePath.join(dir, name), "utf8"));
-        if (typeof item?.path === "string") pushMap(index, item.path, m[1]);
-      } catch {}
-    }
-    return (this.heldConflictIndex = index);
-  }
-
-  async keepHeldConflicts(items) {
-    const index = await this.heldConflicts(), dir = this._gitRel(HELD_CONFLICTS);
-    await this.fs.mkdir(dir, { recursive: true });
-    for (const { item, copy } of items) {
-      if (copy) await this.fs.writeFile(nodePath.join(dir, `${item.id}.copy`), copy);
-      await this.writeJson(`${HELD_CONFLICTS}/${item.id}.json`, item);
-      pushMap(index, item.path, item.id);
-    }
-    this.showHeld();
-  }
-
-  async _unlinkIds(dir, ids) {
-    for (const id of ids) {
-      await this.fs.unlink(nodePath.join(dir, `${id}.json`)).catch(() => {});
-      await this.fs.unlink(nodePath.join(dir, `${id}.copy`)).catch(() => {});
-    }
-  }
-
-  async releaseHeldConflicts(staging, skip) {
-    const index = await this.heldConflicts();
-    if (!index.size) return [];
-    const dir = this._gitRel(HELD_CONFLICTS), out = [];
-    let changed = false;
-    for (const [p, ids] of [...index]) {
-      if (skip.has(p)) continue;
-      if (staging.has(p)) {
-        const items = [];
-        for (const id of ids) {
-          try {
-            const item = JSON.parse(await this.fs.readFile(nodePath.join(dir, `${id}.json`), "utf8"));
-            const copy = item.copyPath ? await this.fs.readFile(nodePath.join(dir, `${id}.copy`)).catch(() => null) : null;
-            items.push({ item, copy });
-          } catch {}
-        }
-        try { out.push(...await this.writeConflicts(items)); }
-        catch (err) { this._log("warn", "sync.access-conflict-release-failed", { path: p, error: errName(err) }); continue; }
-        if (items.length) {
-          this._log("info", "sync.conflict", { count: items.length, held: "released", items: items.map(e => ({ path: e.item.path, kind: e.item.kind })) }, { keep: true });
-          try { this.hooks.onConflicts?.(items.map(e => e.item)); } catch {}
-        }
-      }
-      await this._unlinkIds(dir, ids);
-      index.delete(p);
-      changed = true;
-    }
-    if (changed) this.showHeld();
-    return out;
-  }
-
-  async dropHeldConflicts(paths) {
-    const index = await this.heldConflicts(), dir = this._gitRel(HELD_CONFLICTS);
-    for (const p of paths) { await this._unlinkIds(dir, index.get(p) || []); index.delete(p); }
-  }
-
-  async _backupKept(p, keptRoot, { useLstat = false, throwOnChange = false } = {}) {
-    const file = this.workFile(p), statFn = useLstat ? "lstat" : "stat";
+  async _backupKept(p, keptRoot) {
+    const file = this.workFile(p), copy = nodePath.join(keptRoot, ...p.split("/"));
     let before;
-    try { before = await this.fs[statFn](file); } catch { return "skip"; }
-    if (!before.isFile()) return "skip";
-    await copyFileSafe(this.fs, file, nodePath.join(keptRoot, ...p.split("/")));
-    const after = await this.fs[statFn](file);
-    if (after.mtimeMs !== before.mtimeMs || after.size !== before.size) {
-      if (throwOnChange) throw new Error("The file changed while it was being kept aside. Try again.");
-      return "changed";
-    }
-    return "ok";
+    try { before = await this.fs.lstat(file); } catch (err) { if (err?.code === "ENOENT") return null; throw err; }
+    if (!before.isFile()) return;
+    await copyFileSafe(this.fs, file, copy);
+    if (sameKeptFile(before, await this.fs.lstat(file))) return { before, copy };
+  }
+
+  async replaceKept(p, kept, entry) {
+    if (entry && SPECIAL.has(entry.mode)) return false;
+    const next = entry ? (await this.git.run(["cat-file", "--filters", `--path=${p}`, entry.sha])).stdout : null;
+    const was = kept ? await this.fs.readFile(kept.copy) : null;
+    if (kept && !sameKeptFile(kept.before, await this.fs.lstat(this.workFile(p)))) return false;
+    if (!await this.replaceText(p, was, next, { kept: kept?.copy, mode: entry?.mode })) return false;
+    return Boolean(entry) || !await this.lexists(p);
   }
 
   async discardHeld(pathArg) {
     const wanted = Array.isArray(pathArg) ? pathArg : [pathArg];
     const result = await this.exclusive(async () => {
       await this.locate();
-      if (await this.pausedUntil()) throw new Error("Sync is paused; resume it, then discard the change.");
-      const entries = [...new Map(wanted.map(p => this.heldEntry(p)).filter(Boolean).map(e => [e.path, e])).values()];
-      if (!entries.length) throw new Error("This change is not held.");
-      const restore = [], remove = [];
-      for (const e of entries) {
-        if (e.action === "move") { restore.push(e.from); remove.push(e.path); }
-        else (e.action === "create" ? remove : restore).push(e.path);
-      }
-      const folder = keptFolder(this.clock.now()), keptRoot = this._gitRel(folder), kept = [];
-      for (const item of [...restore, ...remove]) if (await this._backupKept(item, keptRoot, { throwOnChange: true }) === "ok") kept.push(item);
-      const inHead = await lsTreeNames(this.git, "HEAD", restore), back = restore.filter(i => inHead.has(i));
-      if (back.length) await this.git.chunked(["checkout", "HEAD"], back);
-      for (const item of remove) await this._removeWorkFile(item);
-      if (remove.length) await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], remove);
-      const all = [...restore, ...remove];
+      await this.assertGoing("Sync is paused; resume it, then discard the change.");
+      const [first, ...more] = wanted.map(p => this.heldEntry(p)).filter(Boolean);
+      if (!first) throw new Error("This change is not held.");
+      const entries = tiedEntries([...this.accessHeld.values()], [first, ...more].map(e => e.path));
+      const folder = keptFolder(this.clock.now()), keptRoot = this._gitRel(folder), kept = new Map(), here = new Set(entries.filter(e => e.action !== "delete").map(e => e.path));
+      const all = [...new Set(entries.flatMap(e => [e.from, e.path]).filter(Boolean))], head = await this.treeEntries("HEAD", all), [back, remove] = [true, false].map(isBack => all.filter(p => head.has(p) === isBack));
+      if (entries.some(e => head.has(e.from || e.path) === (e.action === "create"))) throw changedWhileKeeping();
+      await this.inFileQueue(async () => {
+        for (const p of all) {
+          const copy = await this._backupKept(p, keptRoot);
+          if (copy === undefined || (copy === null) === here.has(p)) throw changedWhileKeeping();
+          if (copy) kept.set(p, copy);
+        }
+        for (const p of all) if (!await this.replaceKept(p, kept.get(p), head.get(p))) throw changedWhileKeeping();
+      });
+      await this.git.chunked(["reset", "-q"], all);
       await this.dropPending(all);
-      await this.dropHeldConflicts(all);
+      await this.heldConflicts.drop(all);
       for (const e of entries) {
         this.accessHeld.delete(e.path);
         this.accessVerdicts?.delete(e.path);
         this.heldOrphans?.delete(e.path);
         this.heldMoves?.delete(e.path);
       }
+      await this.heldSince?.update(this, this.accessHeld);
       if (this.heldOrphans) await this.writePending();
       this.showHeld();
-      const folderStr = kept.length ? `.git/${folder}` : "";
+      const folderStr = kept.size ? `.git/${folder}` : "";
       this._log("info", "sync.access-discarded", {
         count: entries.length, actions: [...new Set(entries.map(e => e.action))],
-        kept: kept.length, restored: back.length, removed: remove.length, folder: folderStr,
+        kept: kept.size, restored: back.length, removed: remove.length, folder: folderStr,
       }, { keep: true });
-      return { path: entries[0].path, action: entries[0].action, count: entries.length, kept: folderStr, restored: back, removed: remove };
+      return { path: first.path, action: first.action, count: entries.length, kept: folderStr, restored: back, removed: remove };
     });
     await this.sync("manual");
     return result;
@@ -859,21 +730,24 @@ class AccessPart {
 
   async keepHeldForPull(paths) {
     const folder = keptFolder(this.clock.now()), keptRoot = this._gitRel(folder);
-    const inHead = await lsTreeNames(this.git, "HEAD", paths), kept = [];
+    const head = await this.treeEntries("HEAD", paths), kept = [];
     await this.loadPending();
     for (const p of paths) {
-      if (await this._backupKept(p, keptRoot, { useLstat: true }) !== "ok") continue;
-      if (inHead.has(p)) await this.git.run(["checkout", "HEAD", "--", p]);
-      else await this._removeWorkFile(p, { ignoreMissing: false });
+      const gone = await this.inFileQueue(async () => {
+        const copy = await this._backupKept(p, keptRoot);
+        return copy && this.replaceKept(p, copy, head.get(p));
+      });
+      if (!gone) continue;
       for (const e of [...(this.accessHeld?.values() || [])]) if (e.path === p || e.from === p) { this.accessHeld.delete(e.path); this.heldMoves.delete(e.path); }
       this.pendingHeld.delete(p);
       this.heldOrphans.delete(p);
       this.accessVerdicts?.delete(p);
-      await this.dropHeldConflicts([p]);
+      await this.heldConflicts.drop([p]);
       this.noteAccess({ path: p, kind: "kept", kept: `.git/${folder}` });
       kept.push(p);
     }
     if (kept.length) {
+      await this.heldSince?.update(this, this.accessHeld);
       await this.writePending();
       this.showHeld();
       this._log("info", "sync.access-kept-for-pull", { count: kept.length, paths: kept.slice(0, 20), folder: `.git/${folder}` }, { keep: true });
@@ -883,9 +757,7 @@ class AccessPart {
 
   async loadAudit() {
     if (this.auditState) return this.auditState;
-    const read = await this.readJson(AUDIT);
-    if (read.unreadable) await this.keepUnreadable(AUDIT, "audit");
-    const v = read.value || {};
+    const v = await this.openAccessRecord(AUDIT, "audit");
     this.auditState = {
       cursor: typeof v.cursor === "string" && HASH_RE.test(v.cursor) ? v.cursor : "",
       crossed: Array.isArray(v.crossed) ? v.crossed.filter(i => i && typeof i.commit === "string" && typeof i.path === "string").slice(0, MAX_CROSSED) : [],
@@ -954,11 +826,12 @@ class AccessPart {
       versions.push(c.sha);
     }
     const left = new Set(shas);
-    for (const v of versions) {
+    for (const [i, v] of versions.entries()) {
       if (!left.size) break;
       const below = new Set((await this.git.text(["rev-list", "--ancestry-path", `${v}..${head}`], { ok: [0, 128] })).split("\n").filter(Boolean));
-      const rules = await this.rulesIn(v, guard.path);
-      for (const s of [...left]) if (below.has(s)) { out.set(s, rules); left.delete(s); }
+      let rules;
+      for (const usable of versions.slice(i)) if ((rules = await this.rulesIn(usable, guard.path)) !== undefined) break;
+      for (const s of [...left]) if (below.has(s)) { out.set(s, rules || null); left.delete(s); }
     }
     for (const s of left) out.set(s, null);
     return out;
@@ -967,13 +840,10 @@ class AccessPart {
   async rulesIn(sha, p) {
     this.auditRules ||= new Map();
     if (this.auditRules.has(sha)) return this.auditRules.get(sha);
-    let val = null;
-    const blob = await this.blobAt(`${sha}:${p}`);
-    if (blob !== null) {
-      const folder = (await Promise.resolve().then(() => this.hooks.privateFolder?.()).catch(() => "")) || "";
-      const parsed = access.parseAccess(blob.toString("utf8"), { privateFolder: folder });
-      if (!parsed.errors.some(e => e.path === "") && parsed.enforce) val = { rules: parsed.rules };
-    }
+    const privateFolder = (await Promise.resolve().then(() => this.hooks.privateFolder?.()).catch(() => "")) || "";
+    const read = await readRules(async () => (await this.blobAt(`${sha}:${p}`))?.toString("utf8") ?? null, text => parseEditRules(text, { privateFolder }));
+    if (read.state === "unusable" && read.text === null) throw read.error;
+    const val = read.state === "unusable" ? undefined : read.value?.enforce ? { rules: read.value.rules } : null;
     this.auditRules.set(sha, val);
     return val;
   }
@@ -1062,7 +932,6 @@ class AccessPart {
 }
 
 module.exports = {
-  AccessPart, SyncWait, SPECIAL, HASH_RE,
-  EDITOR_TRIES, EDITOR_RETRY_MS, EDITOR_BUDGET_MS, TYPING_LIST_MS, TYPING_FILE_MS,
+  AccessPart, SyncStop, SyncWait, SPECIAL, HASH_RE,
   BLOB_BATCH_BYTES, chunksOf,
 };

@@ -59,7 +59,7 @@ export default {
       const positional = await run([AGENT, 'path=' + devices.maint.vault, 'identity.get', '{}'], { ...process.env, HOME: devices.maint.home });
       ctx.check('qa-8: a positional operation is refused as the reference says, before anything is sent', positional.code !== 0 && /Use --help for the exact arguments/.test(positional.stderr + positional.stdout), (positional.stderr || positional.stdout).slice(0, 200));
       const row = referenceRow(reference, 'identity.get');
-      ctx.check('qa-8: identity.get answers what the reference documents (the actor and the member roster)', identity.ok && Boolean(row) && /Actor and merged member roster/.test(row.text) && 'actor' in (identity.value || {}) && 'members' in (identity.value || {}), identity.value && Object.keys(identity.value));
+      ctx.check('qa-8: identity.get answers what the reference documents (the actor and the member roster)', identity.ok && Boolean(row) && ['actor', 'members'].every(key => row.text.includes(key) && key in (identity.value || {})), identity.value && Object.keys(identity.value));
       ctx.check('qa-8: a success prints the result itself, as the reference documents (no envelope)', identity.ok && /no envelope/.test(reference) && !('ok' in (identity.value || {})) && !('result' in (identity.value || {})), identity.raw.slice(0, 120));
     });
 

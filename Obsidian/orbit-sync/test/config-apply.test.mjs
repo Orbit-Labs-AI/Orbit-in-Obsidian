@@ -1,22 +1,45 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { scratch, countingGit, installWindow, configSyncFor, pluginManager, configApply, syncFile, deviceEngine, require } from "./config-fixtures.mjs";
+import { createClock } from "../../orbit-testkit/clock.mjs";
+import { createAdapter } from "../../orbit-testkit/adapter.mjs";
+import { createMemoryDisk } from "../../orbit-testkit/disk.mjs";
+import { scratch, countingGit, installWindow, configSyncFor, pluginManager, configApply, policy, syncFile, deviceEngine, require } from "./config-fixtures.mjs";
 import { createStubDocument, createListenerRegistry } from "../../orbit-collab-core/test/helpers/stub-dom.mjs";
 
 const { applyCommunityPlugins, applyAppConfig, pluginBusy, APP_CONFIG_RELOAD_WAIT_MS } = configApply;
-const { parseProtection, rulesFor } = require("../src/protection");
+const { rulesFor } = require("../src/protection");
+const { parseProtection } = require("../../orbit-core/collab/team-rules");
 
 test("only plugins outside the team's list are turned off; a listed plugin that is not verified keeps running or stays off", async () => {
   const plugins = pluginManager(["kept", "unlisted", "orbit-sync"]);
   plugins.manifests.fresh = { id: "fresh", version: "1.0.0", dir: ".obsidian/plugins/fresh" };
   plugins.manifests.held = { id: "held", version: "1.0.0", dir: ".obsidian/plugins/held" };
   const result = await applyCommunityPlugins({ plugins, vault: { adapter: { stat: async () => null } } }, ["kept", "fresh", "held"],
-    { apiVersion: "1.15.1", self: "orbit-sync", verified: new Set(["fresh"]) });
+    { apiVersion: "1.15.1", self: "orbit-sync", verify: async () => new Set(["fresh"]) });
   assert.deepEqual(plugins.disabled, ["unlisted"]);
   assert.deepEqual(plugins.enabled, ["fresh"]);
   assert.deepEqual(result.skipped, [{ id: "held", reason: "unverified" }]);
   assert.deepEqual([...plugins.enabledPlugins], ["kept", "fresh", "held", "orbit-sync"], "Obsidian's list stays the team's file, so a save rewrites nothing");
 });
+
+for (const moment of ["checked", "turned on"]) {
+  test(`a plugin that a maintainer turns off while the plugins of a pulled list are ${moment} is taken off that list, not off the one before`, async () => {
+    const plugins = pluginManager(["kept", "unwanted", "orbit-sync"]), enable = plugins.enablePlugin, saved = [];
+    plugins.manifests.fresh = { id: "fresh", version: "1.0.0", dir: ".obsidian/plugins/fresh" };
+    const turnsOff = async at => {
+      if (at !== moment) return;
+      plugins.enabledPlugins.delete("unwanted");
+      await plugins.disablePlugin("unwanted");
+      saved.push([...plugins.enabledPlugins]);
+    };
+    plugins.enablePlugin = async id => { await turnsOff("turned on"); return enable(id); };
+    await applyCommunityPlugins({ plugins, vault: { adapter: { stat: async () => null } } }, ["kept", "unwanted", "fresh", "orbit-sync"],
+      { apiVersion: "1.15.1", self: "orbit-sync", verify: async () => { await turnsOff("checked"); return new Set(["kept", "fresh"]); } });
+    assert.deepEqual(saved, [["kept", "fresh", "orbit-sync"]], "what Obsidian saves then holds the team's new plugin");
+    assert.deepEqual([...plugins.enabledPlugins], ["kept", "fresh", "orbit-sync"]);
+    assert.deepEqual(plugins.enabled, ["fresh"]);
+  });
+}
 
 test("app.json and appearance.json apply as soon as Obsidian's reload finishes, without a fixed wait", async () => {
   const timers = [], restore = installWindow();
@@ -71,6 +94,29 @@ test("a plugin reload waits for a draft in an embedded live editor and for an op
     config.plugin.api = { status: () => ({ state: "syncing" }) };
     assert.equal(config.idle(null), false, "never in the middle of a sync cycle");
   } finally { if (previous === undefined) delete globalThis.document; else globalThis.document = previous; }
+});
+
+test("a lasting draft notice blocks only its plugin, while a timed notice blocks every reload", async t => {
+  const { createEnvironment, loadOrbitModule } = await import("../../orbit-core/test/helpers/kit-dom.mjs");
+  const screen = createEnvironment(), { toast } = loadOrbitModule("ui/overlay.js");
+  const { config, plugins } = reloadDevice(t, ["comments", "other"]);
+  delete config.idle;
+  config.plugin.inputDocuments = [screen.doc];
+  const draft = toast(screen.doc.body, { text: "Not sent", timeoutMs: 0 });
+  plugins.plugins.comments.hasUnsavedWork = () => draft.el.isConnected;
+  for (const id of ["comments", "other"]) config.reloads.set(id, { settings: false });
+  screen.flushFrames();
+  toast(screen.doc.body, { text: "Undo" });
+  assert.equal(config.idle(null), false);
+  screen.tick(5000);
+  assert.ok(draft.el.isConnected);
+  await config.runReloads();
+  assert.deepEqual(plugins.enabled, ["other"]);
+  assert.ok(config.reloads.has("comments"));
+  draft.close("dismiss");
+  screen.tick(5000);
+  await config.runReloads();
+  assert.deepEqual(plugins.enabled, ["other", "comments"]);
 });
 
 test("a data.json that Orbit Sync itself just wrote is not applied again as the member's change", async () => {
@@ -264,7 +310,7 @@ test("on the trust start, the team list is applied once Obsidian has loaded ever
   } finally { restore(); }
 });
 
-test("a plugin whose load truly failed on the trust start gets its one retry once Obsidian is done, and a load that never settles is not started twice", async () => {
+test("a plugin whose load truly failed on the trust start gets its one retry once Obsidian is done, and a load that never settles is not started twice", async t => {
   const restore = installWindow();
   try {
     const ids = ["orbit-identity", "orbit-sync", "orbit-tweet-card", "orbit-projects"];
@@ -279,24 +325,248 @@ test("a plugin whose load truly failed on the trust start gets its one retry onc
     const stuck = startingObsidian(["orbit-sync", "slow"]);
     stuck.plugins["orbit-sync"] = { id: "orbit-sync", _loaded: true };
     stuck.loadingPluginId = "slow";
-    const started = Date.now();
-    const late = await applyCommunityPlugins(appOf(stuck), ["orbit-sync", "slow"], { apiVersion: "1.15.1", self: "orbit-sync", settleMs: 300 });
-    assert.ok(Date.now() - started >= 250, "the wait is bounded, not skipped");
+    const clock = createClock();
+    clock.install(t);
+    const late = await clock.until(applyCommunityPlugins(appOf(stuck), ["orbit-sync", "slow"], { apiVersion: "1.15.1", self: "orbit-sync", settleMs: 300 }), { maxMs: 300 });
+    assert.equal(clock.monotonic(), 300, "the wait is bounded, not skipped");
     assert.deepEqual(stuck.loads, [], "a plugin Obsidian is still loading is not loaded a second time");
     assert.deepEqual(late.enabled, []);
   } finally { restore(); }
 });
 
-test("an ordinary start, where Obsidian has loaded every plugin, applies the team list at once", async () => {
+test("an ordinary start, where Obsidian has loaded every plugin, applies the team list at once", async t => {
   const restore = installWindow();
   try {
     const ids = ["orbit-identity", "orbit-sync", "orbit-tweet-card"];
     const plugins = startingObsidian(ids);
     await plugins.setEnable(true);
-    const started = Date.now();
-    const result = await applyCommunityPlugins(appOf(plugins), ids, { apiVersion: "1.15.1", self: "orbit-sync" });
-    assert.ok(Date.now() - started < 50, "nothing waits");
+    const clock = createClock();
+    clock.install(t);
+    const result = await clock.until(applyCommunityPlugins(appOf(plugins), ids, { apiVersion: "1.15.1", self: "orbit-sync" }), { maxMs: 0 });
     assert.deepEqual(result.enabled, []);
     assert.deepEqual(countsOf(plugins.loads), Object.fromEntries(ids.map(id => [id, 1])));
   } finally { restore(); }
+});
+
+function reloadDevice(t, ids = ["alpha"]) {
+  const restore = installWindow(), plugins = pluginManager(ids);
+  const { config } = configSyncFor("/nonexistent", { plugins });
+  config.idle = () => true;
+  config.sync = { plugins: {} };
+  config.sharedList = ids;
+  config.verifyPluginBuild = async () => ({ ok: true });
+  t.after(() => { config.stop(); restore(); });
+  return { config, plugins };
+}
+
+test("after unloading a plugin, two failed loads still leave a real third attempt with its views", async t => {
+  const { config, plugins } = reloadDevice(t);
+  let attempts = 0, restored = "";
+  const app = config.app, leaf = { getRoot: () => app.workspace.rootSplit, getViewState: () => ({ type: "alpha-view" }) };
+  app.workspace.rootSplit = { children: [leaf] };
+  app.workspace.getLeaf = () => ({ setViewState: async state => { restored = state.type; } });
+  const start = plugins.enablePlugin;
+  plugins.enablePlugin = async id => {
+    app.workspace.rootSplit.children = [];
+    if (++attempts < 3) return false;
+    app.viewRegistry = { viewByType: { "alpha-view": true } };
+    return start(id);
+  };
+  plugins.disablePlugin = async id => { plugins.disabled.push(id); delete plugins.plugins[id]; app.workspace.rootSplit.children = []; };
+  config.reloads.set("alpha", { settings: false });
+  for (let n = 0; n < 3; n++) await config.runReloads();
+  assert.deepEqual([attempts, plugins.disabled, Boolean(plugins.plugins.alpha), restored], [3, ["alpha"], true, "alpha-view"]);
+  assert.equal(config.problems.has("reload-alpha"), false);
+});
+
+test("a failed reload never brings back a plugin the team has since removed", async t => {
+  const { config, plugins } = reloadDevice(t);
+  let attempts = 0;
+  plugins.enablePlugin = async () => { attempts++; return false; };
+  config.reloads.set("alpha", { settings: false });
+  await config.runReloads();
+  config.sharedList = [];
+  plugins.enabledPlugins.delete("alpha");
+  await config.runReloads();
+  assert.deepEqual([attempts, config.reloads.size], [1, 0]);
+});
+
+test("Apply team settings now retries a failed enable even when the build did not change", async t => {
+  const { config, plugins } = reloadDevice(t);
+  const { Setting } = require("obsidian");
+  let apply;
+  const chain = function () { return this; };
+  const methods = { setName: chain, setDesc: chain, setHeading: chain, addButton(build) {
+    build({ setButtonText: chain, setDisabled: chain, onClick: fn => { apply = fn; } });
+    return this;
+  } };
+  Object.assign(Setting.prototype, methods);
+  t.after(() => { for (const key of Object.keys(methods)) delete Setting.prototype[key]; });
+  config.renderSigners = () => {};
+  config.settingsAction = (_button, _render, action) => action();
+  config._verifyConfig = async () => ({ ok: true, val: ["alpha"] });
+  config.applyAll = () => config.applyCommunity();
+  delete plugins.plugins.alpha;
+  const start = plugins.enablePlugin;
+  let attempts = 0;
+  plugins.enablePlugin = async id => (++attempts === 1 ? false : start(id));
+  await config.applyCommunity();
+  await config.applyCommunity();
+  assert.equal(attempts, 1);
+  config.renderSettings({ createDiv: () => ({ empty() {}, createEl() {} }) });
+  await apply();
+  assert.deepEqual([attempts, Boolean(plugins.plugins.alpha), config.problems.has("plugins-failed")], [2, true, false]);
+});
+
+test("a late live settings reply clears only its timeout, and the next successful update clears a rejected timeout", async t => {
+  const clock = createClock();
+  clock.install(t);
+  const { config, plugins } = reloadDevice(t);
+  const path = ".obsidian/plugins/alpha/data.json", disk = createMemoryDisk({ [path]: '{"size":1}' });
+  t.after(() => disk.end());
+  config.app.vault.adapter = createAdapter(disk);
+  config.role = "member";
+  config.sync = policy.parseSync(syncFile(["maint"], { alpha: { policy: "shared" } }));
+  let size = 1;
+  config.trustedJson = async () => ({ size });
+  const apply = () => { size++; return config.serial(() => config.applySettings("alpha")); };
+  const late = async () => {
+    const started = Promise.withResolvers(), reply = Promise.withResolvers();
+    plugins.plugins.alpha.onExternalSettingsChange = () => { started.resolve(); return reply.promise; };
+    const updating = apply();
+    await started.promise;
+    await clock.advance(31000);
+    await updating;
+    assert.ok(config.problems.has("reload-alpha"));
+    return reply;
+  };
+  (await late()).resolve();
+  await clock.advance(1);
+  assert.equal(config.problems.has("reload-alpha"), false);
+  (await late()).reject(new Error("failed"));
+  await clock.advance(1);
+  assert.ok(config.problems.has("reload-alpha"));
+  plugins.plugins.alpha.onExternalSettingsChange = async () => {};
+  await apply();
+  assert.equal(config.problems.has("reload-alpha"), false);
+  const last = await late();
+  config.problems.set("reload-alpha", "new failure");
+  last.resolve();
+  await clock.advance(1);
+  assert.equal(config.problems.get("reload-alpha"), "new failure");
+  assert.equal(JSON.parse(disk.text(path)).size, size);
+});
+
+test("a plugin that finishes loading after the deadline no longer asks for a restart", async t => {
+  const clock = createClock();
+  clock.install(t);
+  const { config, plugins } = reloadDevice(t);
+  const reply = Promise.withResolvers(), start = plugins.enablePlugin;
+  delete plugins.plugins.alpha;
+  config._verifyConfig = async () => ({ ok: true, val: ["alpha"] });
+  plugins.enablePlugin = async id => { await reply.promise; return start(id); };
+  const enabling = config.applyCommunity();
+  await clock.advance(31000);
+  await enabling;
+  assert.ok(config.problems.has("reload-alpha"));
+  reply.resolve();
+  await clock.advance(1);
+  assert.deepEqual(plugins.enabled, ["alpha"]);
+  assert.equal(config.problems.has("reload-alpha"), false);
+});
+
+test("a late unload is not a successful reload if the wanted plugin is still off", async t => {
+  const clock = createClock();
+  clock.install(t);
+  const { config, plugins } = reloadDevice(t);
+  const reply = Promise.withResolvers(), disable = plugins.disablePlugin;
+  plugins.disablePlugin = async id => { await reply.promise; return disable(id); };
+  config.reloads.set("alpha", { settings: false });
+  const reloading = config.runReloads();
+  await clock.advance(31000);
+  await reloading;
+  reply.resolve();
+  await clock.advance(1);
+  assert.equal(Boolean(plugins.plugins.alpha), false);
+  assert.ok(config.problems.has("reload-alpha"));
+});
+
+test("a plugin that never finishes loading cannot block another reload or start twice", async t => {
+  const clock = createClock();
+  clock.install(t);
+  const { config, plugins } = reloadDevice(t, ["alpha", "beta"]);
+  let calls = 0, passed = false;
+  const start = plugins.enablePlugin;
+  plugins.enablePlugin = async id => {
+    if (id !== "alpha") return start(id);
+    calls++;
+    return new Promise(() => {});
+  };
+  config.reloads.set("alpha", { settings: false });
+  config.reloads.set("beta", { settings: false });
+  const work = config.runReloads().then(() => { passed = true; });
+  await clock.advance(31000);
+  assert.equal(passed, true);
+  await work;
+  assert.ok(config.problems.get("reload-alpha")?.includes("alpha"));
+  await config.runReloads();
+  assert.deepEqual([calls, plugins.enabled], [1, ["beta"]]);
+});
+
+test("a reload waits for drafts, focus and overlays in any pop-out, including background windows", t => {
+  const before = globalThis.document;
+  t.after(() => { if (before === undefined) delete globalThis.document; else globalThis.document = before; });
+  globalThis.document = documentWith([]);
+  const { config, app } = configSyncFor("/nonexistent", {});
+  const doc = documentWith([field({ text: "in progress" })]);
+  app.workspace.floatingSplit = { children: [{ doc }, { doc: documentWith([]) }] };
+  assert.equal(config.hasDrafts(), true);
+  doc.querySelectorAll = () => [];
+  doc.activeElement = { matches: () => true };
+  assert.equal(config.idle(null), false);
+  doc.activeElement = null;
+  doc.querySelector = () => ({});
+  assert.equal(config.idle(null), false);
+  app.workspace.floatingSplit.children.shift();
+  assert.equal(config.idle(null), true);
+});
+
+for (const [when, step] of [["between its unload and its load", "loadManifests"], ["while it still unloads", "disablePlugin"]]) {
+  test(`a plugin whose reload has begun is on again when Orbit Sync itself is unloaded ${when}`, async t => {
+    const { config, plugins } = reloadDevice(t), { plugin } = config, reached = Promise.withResolvers(), go = Promise.withResolvers(), run = plugins[step];
+    plugin.unloading = new AbortController();
+    plugins[step] = async (...args) => { reached.resolve(); await go.promise; return run(...args); };
+    config.reloads.set("alpha", { settings: false });
+    const work = config.runReloads();
+    await reached.promise;
+    plugin.unloading.abort();
+    config.stop();
+    go.resolve();
+    await work;
+    assert.ok(plugins.plugins.alpha);
+    plugin.unloading.abort();
+    config.running = true;
+    config.reloads.set("alpha", { settings: false });
+    await config.runReloads();
+    assert.equal(plugins.disabled.length, 1, "none begins once it goes away");
+  });
+}
+
+test("Orbit Sync restarts for its own update only after the plugin it is reloading is back", async t => {
+  const clock = createClock();
+  clock.install(t);
+  const { config, plugins } = reloadDevice(t, ["alpha", "orbit-sync"]), reached = Promise.withResolvers(), go = Promise.withResolvers(), manifests = plugins.loadManifests, seen = [];
+  config.reloadSelf = () => { config.reloads.delete("orbit-sync"); seen.push(Boolean(plugins.plugins.alpha)); };
+  plugins.loadManifests = async () => { reached.resolve(); await go.promise; return manifests(); };
+  config.reloads.set("alpha", { settings: false });
+  config.reloads.set("orbit-sync", { settings: false });
+  const work = config.runReloads();
+  await reached.promise;
+  config.scheduleReloads();
+  await clock.advance(4000);
+  assert.deepEqual(seen, []);
+  go.resolve();
+  await work;
+  await clock.advance(4000);
+  assert.deepEqual(seen, [true]);
 });

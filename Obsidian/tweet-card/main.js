@@ -23,15 +23,17 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 "use strict";
-const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.11-dev.22";
+const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.23-dev.23";
 const __orbitModules = {
 "tweet-card/src/plugin.js": (module, exports) => {
 'use strict';
 
-const { MarkdownView, Plugin, debounce } = require('obsidian');
+const { MarkdownView, Notice, Plugin, debounce } = require('obsidian');
+const { configureI18n, t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { readPluginData, savePluginData, SETTINGS_NOT_SAVED } = __orbitUse("orbit-core/runtime/plugin-data.js");
 const { lang, setLanguage } = __orbitUse("tweet-card/src/strings.js");
-const { applyStyle, setCardWidth, tryGet, pluginApi } = __orbitUse("tweet-card/src/render.js");
-const { matchLinkLine, fetchable } = __orbitUse("tweet-card/src/links.js");
+const { applyStyle, setCardWidth, tryGet, pluginApi, link } = __orbitUse("tweet-card/src/render.js");
+const { protectedLines, matchLinkLine, fetchable } = __orbitUse("tweet-card/src/links.js");
 const { CardStore } = __orbitUse("tweet-card/src/store.js");
 const { DEFAULTS, DETECT_KEYS, sanitizeSettings, TweetCardSettingTab } = __orbitUse("tweet-card/src/settings.js");
 const { refreshCards, editorExtension, renderLinks, pasteLink } = __orbitUse("tweet-card/src/live-preview.js");
@@ -49,11 +51,14 @@ const SUITE_EVENTS = ['identity:preferences', 'language:changed', 'identity:load
 
 const agentErr = (msg, code) => Object.assign(new Error(msg), { code });
 const sameAnswer = (a, b) => b?.state === 'ok' && JSON.stringify(a.data) === JSON.stringify(b.data);
+const nameOf = (id) => id.slice(id.lastIndexOf(':') + 1);
+const identityActor = (app) => tryGet(() => pluginApi(app, 'orbit-identity')?.getActor?.()) || '';
 
 class TweetCardPlugin extends Plugin {
   onload() {
+    configureI18n(() => lang.locale);
     Object.assign(this, {
-      settings: sanitizeSettings(null), hydrated: false, renderedBeforeReady: false, _managedVault: false,
+      settings: sanitizeSettings(null), hydrated: false, renderedBeforeReady: false, _managedVault: null,
       epochs: { x: 0, github: 0, web: 0 },
       waiting: new Map(), hosts: new Set(), nearObservers: new Map(), listening: new Map(), timers: new Set(),
       writeChain: Promise.resolve(), heightTimer: null,
@@ -74,7 +79,7 @@ class TweetCardPlugin extends Plugin {
     ];
     this.commandLabels = cmds.map(([id, lbl, spec]) => [this.addCommand({ id, name: lang.T[lbl], ...spec }), lbl]);
     this.registerEditorExtension(editorExtension(this));
-    this.registerMarkdownPostProcessor((el, ctx) => renderLinks(this, el, ctx));
+    this.registerMarkdownPostProcessor(__orbitUse("orbit-core/runtime/post-processor.js").guardedPostProcessor(this.app, this.manifest?.id || 'orbit-tweet-card', (el, ctx) => renderLinks(this, el, ctx)));
     this.addSettingTab((this.settingTab = new TweetCardSettingTab(this.app, this)));
     const events = [
       ['editor-paste', (e, ed, info) => this.paste(e, ed, info)],
@@ -91,7 +96,7 @@ class TweetCardPlugin extends Plugin {
       }],
       ['orbit-projects:changed', (d) => this.projectsChanged(d)],
       ['orbit-access:changed', () => this.refreshControls()],
-      ...SUITE_EVENTS.map((ev) => [`orbit-${ev}`, () => this.suiteChanged()]),
+      ...SUITE_EVENTS.map((ev) => [`orbit-${ev}`, () => this.suiteChanged(ev)]),
     ];
     for (const [ev, fn] of events) this.registerEvent(this.app.workspace.on(ev, fn));
     this.api = { request: (input) => this.agentRequest(input) };
@@ -133,22 +138,18 @@ class TweetCardPlugin extends Plugin {
         return null;
       }
     };
-    const [saved, cache] = await Promise.all([
-      this.loadData().then((d) => ({ data: d || {}, failed: false }), (err) => {
-        this.warn('tweet-card.settings-read', err);
-        return { data: {}, failed: true };
-      }),
-      readCache(),
-    ]);
+    const [saved, cache] = await Promise.all([readPluginData(this), readCache()]);
     if (this.unloaded) return;
-    this.settings = sanitizeSettings(saved.data.settings);
-    this.settingsUnreadable = saved.failed;
-    this.store.hydrate(cache);
+    this.settings = sanitizeSettings(saved.data?.settings);
+    this.settingsUnreadable = saved.state === 'unreadable';
+    const purge = this.store.hydrate(cache);
     this.projectsConnection = this.projectsConnected();
+    this.actor = identityActor(this.app);
     this.hydrated = true;
     this.syncUi(this.renderedBeforeReady ? 'detect' : null);
-    if (this.store.savedCount > this.store.limit) this.saveCache();
-    void this.probeManagedVault();
+    if (purge) void this.writeCache();
+    else if (this.store.savedCount > this.store.limit) this.saveCache();
+    await this.probeManagedVault();
   }
 
   syncUi(scope) { this.applySettings(); this.restyle(); if (scope) this.refreshViews(scope); this.redrawSettings(); }
@@ -170,7 +171,13 @@ class TweetCardPlugin extends Plugin {
 
   async saveSettings() {
     await this.ready;
-    if (!this.settingsUnreadable && !this.unloaded) await this.saveData({ settings: this.settings });
+    if (this.unloaded || this.settingsUnreadable) return;
+    try {
+      const result = await savePluginData(this, { settings: { ...this.settings } });
+      if (result === 'changed') await this.onExternalSettingsChange();
+    } catch (error) {
+      if (!this.unloaded) new Notice(error?.code === SETTINGS_NOT_SAVED ? t(error.message) : t('The settings were not saved: the settings file could not be written.'));
+    }
   }
 
   setOffline(on) {
@@ -198,8 +205,15 @@ class TweetCardPlugin extends Plugin {
 
   redrawSettings() { if (this.settingTab?.containerEl?.isConnected) this.settingTab.display(); }
 
-  suiteChanged() {
+  suiteChanged(ev) {
     if (this.unloaded || !this.hydrated) return;
+    if (ev === 'identity:changed') {
+      const actor = identityActor(this.app);
+      if (actor !== this.actor || (!actor && this.projectsConnection)) {
+        this.actor = actor;
+        this.projectsChanged({ reason: 'connection' });
+      }
+    }
     const prev = lang.locale;
     this.applySettings();
     if (lang.locale !== prev) this.refreshViews('content');
@@ -209,14 +223,11 @@ class TweetCardPlugin extends Plugin {
   async onExternalSettingsChange() {
     await this.ready;
     if (this.unloaded || !this.hydrated) return;
-    let saved;
-    try {
-      saved = await this.loadData();
-    } catch (err) {
-      console.error('[Tweet Card] settings read failed', err);
-      return;
-    }
-    const next = sanitizeSettings(saved?.settings);
+    const { state, data } = await readPluginData(this);
+    if (this.unloaded) return;
+    this.settingsUnreadable = state === 'unreadable';
+    if (this.settingsUnreadable) return;
+    const next = sanitizeSettings(data?.settings);
     const changed = Object.keys(next).filter((k) => next[k] !== this.settings[k]);
     if (!changed.length) return;
     this.settings = next;
@@ -243,6 +254,7 @@ class TweetCardPlugin extends Plugin {
       void this.writeCache();
     }
     this.store?.dispose();
+    for (const h of this.hosts || []) this.unwatch(h);
     for (const t of this.timers || []) clearTimeout(t);
     for (const o of this.nearObservers?.values() || []) o.disconnect();
     for (const d of this.listening?.values() || []) d();
@@ -254,18 +266,24 @@ class TweetCardPlugin extends Plugin {
   }
 
   async probeManagedVault() {
-    const adapter = this.app?.vault?.adapter;
-    if (typeof adapter?.exists !== 'function') return;
-    for (const p of managedMarkers()) {
-      const found = await adapter.exists(p).catch(() => false);
-      if (this.unloaded) return;
-      if (!found) continue;
-      if (!this._managedVault) {
-        this._managedVault = true;
-        this.refreshControls();
+    this.markerError = false;
+    const vault = this.app.vault;
+    let found = null;
+    try {
+      const markers = managedMarkers(this.app);
+      if (markers.some(p => vault.getAbstractFileByPath?.(p))) found = true;
+      else {
+        const results = await Promise.all(markers.map(async p => vault.adapter.exists(p)));
+        if (results.some(Boolean)) found = true;
+        else if (results.every(v => v === false)) found = false;
       }
-      return;
+    } catch (err) {
+      this.warn('tweet-card.vault-check', err);
     }
+    if (this.unloaded) return;
+    this.markerError = found === null;
+    this._managedVault = found;
+    if (!this.markerError) this.refreshControls();
   }
 
   applySettings() {
@@ -298,6 +316,12 @@ class TweetCardPlugin extends Plugin {
     for (const o of this.nearObservers.values()) o.unobserve(host);
     this.waiting.delete(host);
     this.hosts.delete(host);
+    if (host.orbitCard?.ref.provider.id === 'github') {
+      const { url } = host.orbitCard.ref;
+      delete host.orbitCard;
+      host.empty();
+      link(host, url, 'external-link', url);
+    }
   }
 
   mount(host, ref, onChange, where, width = null, opts = {}) {
@@ -305,7 +329,7 @@ class TweetCardPlugin extends Plugin {
     host.orbitCard = card;
     this.waiting.delete(host);
     setCardWidth(host, width, ref.provider.minWidth);
-    if (!where?.view) this.hosts.add(host);
+    if (!where?.view || ref.provider.id === 'github') this.hosts.add(host);
     const force = Boolean(opts?.force);
     const { provider } = ref;
     const current = () => host.orbitCard === card && !this.unloaded;
@@ -313,7 +337,7 @@ class TweetCardPlugin extends Plugin {
       if (!current()) return;
       card.shown = res;
       if (!res) provider.renderLoading(host, ref);
-      else if (res.state === 'ok') provider.render(host, res.data, this.settings, ref);
+      else if (res.state === 'ok') provider.render(host, res.data, { ...this.settings, offline: this.offline }, ref);
       else provider.renderStatus(host, res.state, ref, RETRYABLE.has(res.state) ? () => this.retry(host) : null);
       addControls(this, host);
       card.onChange?.();
@@ -328,7 +352,7 @@ class TweetCardPlugin extends Plugin {
     const load = () => {
       if (!current() || (where?.view && !host.isConnected)) return;
       this.store.load(ref, { force }).then((res) => {
-        if (!known || res.state === 'ok') show(res);
+        if (!known || res.state === 'ok' || res.state === 'gone') show(res);
       });
     };
     if (!where?.view) this.whenNear(host, load);
@@ -412,6 +436,7 @@ class TweetCardPlugin extends Plugin {
   refreshControls() { if (!this.unloaded) for (const h of this.mountedHosts()) addControls(this, h); }
 
   refreshViews(scope = 'content', providerId = null) {
+    const previous = scope === 'detect' ? [...this.hosts] : null;
     for (const id of Object.keys(this.epochs)) {
       if (!providerId || id === providerId) this.epochs[id] += 1;
     }
@@ -421,8 +446,12 @@ class TweetCardPlugin extends Plugin {
       v.editor?.cm?.dispatch({ effects: refreshCards.of(null) });
       if (scope === 'detect') v.previewMode?.rerender(true);
     });
-    if (scope === 'detect') {
-      for (const h of [...this.hosts, ...this.waiting.keys()]) this.unwatch(h);
+    if (previous) {
+      for (const h of previous) {
+        if (!this.hosts.has(h) || h.orbitCard?.where?.view) continue;
+        if (h.isConnected) this.remount(h);
+        else this.unwatch(h);
+      }
       return;
     }
     for (const h of [...this.hosts]) {
@@ -439,28 +468,38 @@ class TweetCardPlugin extends Plugin {
     const flipped = connected !== this.projectsConnection;
     this.projectsConnection = connected;
     if (reason === 'connection' || (!reason && flipped)) {
-      for (const id of [...this.store.failures.keys()]) {
-        if (id.startsWith('github:')) this.store.failures.delete(id);
-      }
+      this.store.invalidateRequests('github');
       return this.refreshViews('content', 'github');
     }
+    if (reason === 'status' && detail.keys?.length) return this.askAgain(new Set(detail.keys));
     if (reason && !PROJECTS_REASONS.has(reason)) return;
     const keys = reason && Array.isArray(detail.keys) && detail.keys.length
       ? new Set(detail.keys.map((k) => String(k).toLowerCase()))
       : null;
     for (const h of this.mountedHosts()) {
       const { ref, shown } = h.orbitCard;
-      if (ref.provider.id !== 'github' || (keys && !keys.has(ref.key.slice(ref.key.indexOf(':') + 1)))) continue;
+      if (ref.provider.id !== 'github' || (keys && !keys.has(nameOf(ref.key)))) continue;
       const ans = ref.provider.local?.(ref, this.app);
       if (ans && !sameAnswer(ans, shown)) this.remount(h);
+    }
+  }
+
+  askAgain(names) {
+    for (const id of this.store.failures.keys()) if (id.startsWith('github:') && names.has(nameOf(id))) this.store.failures.delete(id);
+    for (const h of this.mountedHosts()) {
+      const { ref } = h.orbitCard;
+      if (ref.provider.id === 'github' && names.has(nameOf(ref.key))) this.remount(h);
     }
   }
 
   cardIdsOf(text) {
     const ids = new Set();
     let resolve = null;
-    for (const line of String(text).split('\n')) {
-      const m = matchLinkLine(line, this.settings.namedLinks);
+    const lines = String(text).split('\n');
+    const blocked = protectedLines(lines);
+    for (let i = 0; i < lines.length; i += 1) {
+      if (blocked[i]) continue;
+      const m = matchLinkLine(lines[i], this.settings.namedLinks);
       const ref = m && (resolve ||= __orbitUse("tweet-card/src/registry.js").resolve)(m.url, m.title === 'card');
       if (ref) ids.add(ref.id);
     }
@@ -469,10 +508,14 @@ class TweetCardPlugin extends Plugin {
 
   refreshCardsOf(text) {
     const ids = this.cardIdsOf(text);
-    this.store.forget([...ids]);
+    const unmounted = new Set(ids);
     for (const h of this.mountedHosts()) {
-      if (ids.has(h.orbitCard.ref.id)) this.remount(h, { force: true, keep: h.orbitCard.shown });
+      const { ref, shown } = h.orbitCard;
+      if (!ids.has(ref.id)) continue;
+      unmounted.delete(ref.id);
+      this.remount(h, { force: true, keep: shown });
     }
+    this.store.forget(unmounted);
     return ids.size;
   }
 
@@ -534,6 +577,8 @@ const {
   renderLinkCard, renderLinkLoading, renderLinkStatus,
 } = __orbitUse("tweet-card/src/render.js");
 const x = __orbitUse("tweet-card/src/providers/x.js").provider;
+const { GITHUB_WEB, webUrl } = __orbitUse("orbit-core/projects/web-origin.js");
+const { cacheAge } = __orbitUse("orbit-core/runtime/cache-age.js");
 
 const HOUR = 3600e3;
 const MAX_WEB_BYTES = 512 * 1024;
@@ -565,8 +610,8 @@ function ghLimitFor(ctx) {
 }
 
 function ghTarget(href) {
-  const u = tryGet(() => new URL(href));
-  if (!u || !/^https?:$/.test(u.protocol) || u.port || !/^(www\.)?github\.com$/i.test(u.hostname)) return null;
+  const u = webUrl(href);
+  if (u?.origin !== GITHUB_WEB) return null;
   const [owner, rawRepo, kind, ref, ...rest] = u.pathname.split('/').filter(Boolean);
   const repo = String(rawRepo || '').replace(/\.git$/i, '');
   if (!GH_NAME.test(owner || '') || !GH_NAME.test(repo) || GH_RESERVED.has(owner.toLowerCase())) return null;
@@ -587,6 +632,11 @@ const ghSuffix = (t, full) => (
 function ghShort(_key, url) {
   const t = ghTarget(url);
   return t ? `${t.owner}/${t.repo}${ghSuffix(t)}` : '';
+}
+
+function ghProjectsUrl(t) {
+  const suffix = { repo: '', issue: `/issues/${t.number}`, pr: `/pull/${t.number}`, commit: `/commit/${t.sha}` }[t.kind];
+  return `${GITHUB_WEB}/${t.owner}/${t.repo}${suffix}`;
 }
 
 function ghProjects(app) {
@@ -646,7 +696,7 @@ async function ghPublicFetch(t, prev, ctx, suggest) {
     ...(prev?.etag ? { 'If-None-Match': prev.etag } : {}),
   };
   const url = `https://api.github.com/repos/${encodeURIComponent(t.owner)}/${encodeURIComponent(t.repo)}${sub}`;
-  const res = await fixedHostRequest(url, { headers });
+  const res = await fixedHostRequest(url, { headers, signal: ctx.signal });
   const head = headersOf(res);
   if (res.status === 304 && prev) return { state: 'same' };
   if (res.status === 404 || res.status === 410) return suggest ? { state: 'connect' } : { state: 'gone' };
@@ -660,10 +710,23 @@ async function ghPublicFetch(t, prev, ctx, suggest) {
   if (res.status === 403 && suggest) return { state: 'connect' };
   const json = res.status === 200 ? jsonOf(res) : null;
   if (!json || typeof json !== 'object') throw new Error(`HTTP ${res.status}`);
-  return { state: 'ok', data: ghItem(t, json, true), etag: head.etag || undefined };
+  return { state: 'ok', data: ghItem(t, json, true), public: true, etag: head.etag || undefined };
 }
 
 const ghTtl = (key) => (key.startsWith('commit:') ? 365 * 24 * HOUR : key.startsWith('repo:') ? 24 * HOUR : HOUR);
+
+function ghLookup(api, t, key) {
+  const hit = tryGet(() => api.lookup(ghProjectsUrl(t)));
+  if (!hit || typeof hit !== 'object') return null;
+  const fetchedAt = Number.isFinite(hit.fetchedAt) ? hit.fetchedAt : Number.isFinite(hit.checkedAt) ? hit.checkedAt : null;
+  const stale = Boolean(hit.stale) || (fetchedAt !== null && cacheAge(fetchedAt) > ghTtl(key));
+  return {
+    state: 'ok',
+    data: ghItem(t, hit, false),
+    stale,
+    ...(fetchedAt !== null ? { fetchedAt } : {}),
+  };
+}
 
 const ghFrame = (ref) => {
   const short = ghShort(ref.key, ref.url);
@@ -686,28 +749,23 @@ const githubProvider = linkProvider({
     return t ? `${t.kind}:${`${t.owner}/${t.repo}`.toLowerCase()}${ghSuffix(t, true)}` : null;
   },
   local(ref, app) {
-    const { enabled, api } = ghProjects(app);
-    const hit = enabled && api && tryGet(() => api.lookup(ref.url));
-    if (!hit || typeof hit !== 'object') return null;
-    const fetchedAt = Number.isFinite(hit.fetchedAt) ? hit.fetchedAt : Number.isFinite(hit.checkedAt) ? hit.checkedAt : null;
-    const stale = Boolean(hit.stale) || (fetchedAt !== null && Date.now() - fetchedAt > ghTtl(ref.key));
-    return {
-      state: 'ok',
-      data: ghItem(ghTarget(ref.url), hit, false),
-      stale,
-      ...(fetchedAt !== null ? { fetchedAt } : {}),
-    };
+    const t = ghTarget(ref.url);
+    if (!t) return null;
+    const { api } = ghProjects(app);
+    if (!api || (api.connected && tryGet(() => api.connected()) !== true)) return null;
+    return ghLookup(api, t, ref.key);
   },
   async fetch(ref, ctx = {}) {
     const t = ghTarget(ref.url);
+    if (!t) throw new Error('projects-miss');
     const { enabled, api } = ghProjects(ctx.app);
     const connected = Boolean(api && tryGet(() => api.connected?.()) === true);
     if (!enabled || !connected) return ghPublicFetch(t, ctx.previous, ctx, enabled && !connected);
-    const hit = !ctx.force ? tryGet(() => api.lookup(ref.url)) : null;
-    if (hit && typeof hit === 'object' && !hit.stale) return { state: 'ok', data: ghItem(t, hit, false) };
+    const hit = ctx.force ? null : ghLookup(api, t, ref.key);
+    if (hit && !hit.stale) return { state: 'ok', data: hit.data };
     let ans;
     try {
-      ans = await api.fetchCard(ref.url, ctx.force ? { force: true, status: true } : { status: true });
+      ans = await api.fetchCard(ghProjectsUrl(t), ctx.force ? { force: true, status: true } : { status: true });
     } catch (err) {
       if (err?.status === 404 || err?.status === 410) return { state: 'gone' };
       throw err instanceof Error ? err : new Error('projects-miss');
@@ -752,7 +810,10 @@ function hostText(href) {
 }
 
 function decodeHtml(bytes, type) {
-  const head = new TextDecoder('latin1').decode(bytes.subarray(0, 1024));
+  const { bomEncoding, headMetadata } = __orbitUse("tweet-card/src/fetch.js");
+  const bom = bomEncoding(bytes);
+  if (bom) return new TextDecoder(bom).decode(bytes);
+  const head = headMetadata(new TextDecoder('latin1').decode(bytes.subarray(0, 4096)));
   const label = /charset=["']?([\w-]+)/i.exec(type)?.[1]
     || /<meta[^>]+charset=["']?([\w-]+)/i.exec(head)?.[1]
     || 'utf-8';
@@ -779,12 +840,13 @@ const webProvider = linkProvider({
     u.hash = '';
     return u.href;
   },
-  async fetch(ref) {
+  async fetch(ref, { signal } = {}) {
     if (!fetchable(ref.key)) return { state: 'gone' };
-    const { request, headersOf, isRefusal } = __orbitUse("tweet-card/src/fetch.js");
+    const { request, headersOf, isRefusal, headMetadata } = __orbitUse("tweet-card/src/fetch.js");
     let res;
     try {
       res = await request(ref.key, {
+        signal,
         headers: {
           Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
           'Accept-Language': lang.T === STRINGS.zh ? 'zh-CN,zh;q=0.9,en;q=0.8' : 'en;q=0.9,*;q=0.5',
@@ -805,11 +867,8 @@ const webProvider = linkProvider({
     if (!/text\/html|application\/xhtml\+xml/i.test(type)) {
       return { state: 'ok', data: { v: 1, site: host, title: '', text: '' } };
     }
-    const html = decodeHtml(new Uint8Array(res.arrayBuffer).subarray(0, MAX_WEB_BYTES), type)
-      .replace(/<script\b[^>]*>[\s\S]*?(?:<\/script\s*>|$)/gi, '');
-    const bodyIdx = html.search(/<body[\s>]/i);
-    const cut = bodyIdx >= 0 ? bodyIdx : html.search(/<\/head\s*>/i);
-    const doc = new DOMParser().parseFromString(cut >= 0 ? html.slice(0, cut) : html, 'text/html');
+    const html = decodeHtml(new Uint8Array(res.arrayBuffer).subarray(0, MAX_WEB_BYTES), type);
+    const doc = new DOMParser().parseFromString(headMetadata(html), 'text/html');
     const values = new Map();
     for (const el of doc.querySelectorAll('meta')) {
       const content = el.getAttribute('content');
@@ -888,15 +947,22 @@ function nodeDeps() {
   } catch { return null; }
 }
 
-function withTimeout(promise, ms) {
-  if (!(ms > 0)) return Promise.reject(new Error('timeout'));
-  const settled = Promise.resolve(promise);
-  settled.catch(() => {});
-  let timer;
-  return Promise.race([
-    settled,
-    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), ms); }),
-  ]).finally(() => clearTimeout(timer));
+async function withTimeout(ms, parent, run) {
+  if (!(ms > 0)) throw new Error('timeout');
+  if (parent?.aborted) throw abortErr(parent);
+  const ctl = new AbortController();
+  const abort = () => ctl.abort(abortErr(parent));
+  parent?.addEventListener('abort', abort, { once: true });
+  const timer = setTimeout(() => ctl.abort(new Error('timeout')), ms);
+  try {
+    return await Promise.race([
+      new Promise((_, reject) => ctl.signal.addEventListener('abort', () => reject(abortErr(ctl.signal)), { once: true })),
+      run(ctl.signal),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    parent?.removeEventListener('abort', abort);
+  }
 }
 
 async function resolvePublicAddrs(host, dns, signal) {
@@ -941,9 +1007,68 @@ function defaultHeaders(headers) {
   return out;
 }
 
-function headComplete(chunks) {
-  const s = Buffer.concat(chunks).toString('latin1').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
-  return !/<script\b[^>]*>/i.test(s) && /(?:<\/head\s*>|<body[\s>])/i.test(s);
+function bomEncoding(bytes) {
+  if (bytes[0] === 255 && bytes[1] === 254) return 'utf-16le';
+  if (bytes[0] === 254 && bytes[1] === 255) return 'utf-16be';
+  if (bytes[0] === 239 && bytes[1] === 187 && bytes[2] === 191) return 'utf-8';
+  return null;
+}
+
+function headScanner(collect) {
+  let tag = '', naming = false, value = '', rawEnd = '', comment = null;
+  let start = 0, title = 0;
+  return (text) => {
+    for (let i = 0; i < text.length; i += 1) {
+      const ch = text[i];
+      if (comment !== null) {
+        if (ch === '>' && (!comment || comment === '-' || comment.endsWith('--') || comment === '--!')) comment = null;
+        else comment = (comment + ch).slice(-3);
+        continue;
+      }
+      if (!tag || (naming && ch === '<')) {
+        if (ch === '<') { tag = '<'; start = i; naming = true; }
+        continue;
+      }
+      if (naming) {
+        if (!/[\s>]/.test(ch) && (ch !== '/' || tag === '<')) {
+          if (tag.length < 10) tag += ch.toLowerCase();
+          if (rawEnd && !rawEnd.startsWith(tag)) tag = '';
+          if (tag === '<!--') { tag = ''; comment = ''; }
+          continue;
+        }
+        naming = false;
+        if (rawEnd && rawEnd !== tag) { tag = ''; continue; }
+      }
+      if (value === '=') {
+        if (/\s/.test(ch)) continue;
+        value = ch === '"' || ch === "'" ? ch : 'unquoted';
+      } else if (value === 'unquoted') {
+        if (/\s/.test(ch)) value = '';
+      } else if (value) {
+        if (ch === value) value = '';
+        continue;
+      } else if (ch === '=') value = '=';
+      if (ch !== '>') continue;
+      value = '';
+      if (rawEnd) {
+        if (rawEnd === '</title') collect?.(text.slice(title, i + 1));
+        rawEnd = '';
+      } else if (tag === '</head' || tag === '<body') return true;
+      else if (tag === '<meta') collect?.(text.slice(start, i + 1));
+      else if (tag === '<script' || tag === '<style' || tag === '<title') {
+        rawEnd = '</' + tag.slice(1);
+        title = start;
+      }
+      tag = '';
+    }
+    return false;
+  };
+}
+
+function headMetadata(html) {
+  const tags = [];
+  headScanner(tag => tags.push(tag))(html);
+  return tags.join('');
 }
 
 function singleHop({ url, headers, addrs, maxBytes, truncate, stopAtHead, signal, transport, zlib }) {
@@ -976,6 +1101,8 @@ function singleHop({ url, headers, addrs, maxBytes, truncate, stopAtHead, signal
           response.destroy();
           return end(null, { status, headers: rawHeaders, buffer: Buffer.alloc(0) });
         }
+        const scan = stopAtHead ? headScanner() : null;
+        let decoder;
         const chunks = [];
         let total = 0;
         const reply = (close = false) => end(null, { status, headers: rawHeaders, buffer: Buffer.concat(chunks) }, close);
@@ -989,11 +1116,18 @@ function singleHop({ url, headers, addrs, maxBytes, truncate, stopAtHead, signal
           }
           chunks.push(buf);
           total += buf.length;
-          if (stopAtHead && headComplete(chunks)) reply(true);
+          if (scan && total >= 3) {
+            const bytes = !decoder && chunks.length > 1 ? Buffer.concat(chunks) : buf;
+            decoder ??= new TextDecoder(bomEncoding(bytes) || 'utf-8');
+            if (scan(decoder.decode(bytes, { stream: true }))) reply(true);
+          }
         };
         let resEnded = false;
-        const enc = String(rawHeaders['content-encoding'] || '').toLowerCase().trim();
-        dec = zlib?.[DECODERS[enc]]?.() || null;
+        const enc = (headersOf(response)['content-encoding'] || '').toLowerCase().trim();
+        if (enc && !/^(?:identity|none|utf-?8)$/.test(enc)) {
+          if (!Object.hasOwn(DECODERS, enc) || !zlib?.[DECODERS[enc]]) return end(new Error('unsupported-content-encoding'));
+          dec = zlib[DECODERS[enc]]();
+        }
         const out = dec || response;
         out.on('data', onData);
         out.on('end', () => reply());
@@ -1014,78 +1148,70 @@ function singleHop({ url, headers, addrs, maxBytes, truncate, stopAtHead, signal
   });
 }
 
-async function nodeRequest(url, opts, deps) {
+async function nodeRequest(url, opts, deps, signal) {
   const validate = typeof opts.validateUrl === 'function' ? opts.validateUrl : fetchable;
-  const ms = posNum(opts.timeout, TIMEOUT_MS);
   const maxBytes = posNum(opts.maxBytes, MAX_BYTES);
   const maxRedirects = posNum(opts.maxRedirects, MAX_REDIRECTS, 0);
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(new Error('timeout')), ms);
   let cur = url;
   let headers = opts.headers;
   let hops = 0;
-  try {
-    while (true) {
-      if (!validate(cur)) throw new Error('blocked-url');
-      const u = new URL(cur);
-      const transport = u.protocol === 'http:' ? deps.http?.request : deps.https?.request;
-      if (typeof transport !== 'function') throw new Error('node-http-unavailable');
-      const addrs = await resolvePublicAddrs(u.hostname, deps.dns, ctl.signal);
-      const hop = await singleHop({
-        url: cur,
-        headers,
-        addrs,
-        maxBytes,
-        truncate: Boolean(opts.truncate),
-        stopAtHead: Boolean(opts.stopAtHead),
-        signal: ctl.signal,
-        transport,
-        zlib: deps.zlib,
-      });
-      if (!REDIRECTS.has(hop.status) || !String(hop.headers?.location || '').trim()) {
-        return makeResponse(hop.status, hop.headers, hop.buffer);
-      }
-      if (++hops > maxRedirects) throw new Error('too-many-redirects');
-      const next = new URL(hop.headers.location, cur).href;
-      if (!validate(next)) throw new Error('blocked-redirect');
-      if (headers && u.origin !== new URL(next).origin) {
-        const stripped = Object.entries(headers).filter(([k]) => !/^(?:authorization|cookie|proxy-authorization)$/i.test(k));
-        headers = Object.fromEntries(stripped);
-      }
-      cur = next;
+  while (true) {
+    if (!validate(cur)) throw new Error('blocked-url');
+    const u = new URL(cur);
+    const transport = u.protocol === 'http:' ? deps.http?.request : deps.https?.request;
+    if (typeof transport !== 'function') throw new Error('node-http-unavailable');
+    const addrs = await resolvePublicAddrs(u.hostname, deps.dns, signal);
+    const hop = await singleHop({
+      url: cur,
+      headers,
+      addrs,
+      maxBytes,
+      truncate: Boolean(opts.truncate),
+      stopAtHead: Boolean(opts.stopAtHead),
+      signal,
+      transport,
+      zlib: deps.zlib,
+    });
+    if (!REDIRECTS.has(hop.status) || !String(hop.headers?.location || '').trim()) {
+      return makeResponse(hop.status, hop.headers, hop.buffer);
     }
-  } finally {
-    clearTimeout(timer);
+    if (++hops > maxRedirects) throw new Error('too-many-redirects');
+    const next = new URL(hop.headers.location, cur).href;
+    if (!validate(next)) throw new Error('blocked-redirect');
+    if (headers && u.origin !== new URL(next).origin) {
+      const stripped = Object.entries(headers).filter(([k]) => !/^(?:authorization|cookie|proxy-authorization)$/i.test(k));
+      headers = Object.fromEntries(stripped);
+    }
+    cur = next;
   }
 }
 
-const obsRequest = (url, headers, ms) => withTimeout(
-  requestUrl(headers ? { url, headers, throw: false } : { url, throw: false }),
-  ms,
-);
+const obsRequest = (url, headers, ms, signal) => withTimeout(ms, signal, () =>
+  requestUrl(headers ? { url, headers, throw: false } : { url, throw: false }));
 
 async function request(url, opts = {}) {
   const deps = nodeDeps();
-  if (deps) return nodeRequest(url, opts, deps);
+  const ms = posNum(opts.timeout, TIMEOUT_MS);
+  if (deps) return withTimeout(ms, opts.signal, signal => nodeRequest(url, opts, deps, signal));
   const validate = typeof opts.validateUrl === 'function' ? opts.validateUrl : fetchable;
   if (!validate(url)) throw new Error('blocked-url');
-  const res = await obsRequest(url, opts.headers, posNum(opts.timeout, TIMEOUT_MS));
+  const res = await obsRequest(url, opts.headers, ms, opts.signal);
   if (opts.maxBytes && res?.arrayBuffer?.byteLength > opts.maxBytes && !opts.truncate) {
     throw new Error('response-too-large');
   }
   return res;
 }
 
-function fixedHostRequest(url, { headers, timeout = TIMEOUT_MS } = {}) {
+function fixedHostRequest(url, { headers, timeout = TIMEOUT_MS, signal } = {}) {
   let u;
   try { u = new URL(url); } catch { return Promise.reject(new Error('blocked-url')); }
   if (u.protocol !== 'https:' || u.username || u.password || u.port || !FIXED_HOSTS.has(u.hostname)) {
     return Promise.reject(new Error('blocked-url'));
   }
-  return obsRequest(url, headers, timeout);
+  return obsRequest(url, headers, timeout, signal);
 }
 
-module.exports = { request, fixedHostRequest, isRefusal, jsonOf, headersOf };
+module.exports = { request, fixedHostRequest, isRefusal, jsonOf, headersOf, bomEncoding, headMetadata };
 
 },
 "tweet-card/src/links.js": (module, exports) => {
@@ -1109,6 +1235,8 @@ function splitWidth(label) {
   if (slashes % 2) return { name: label, width: null };
   return { name: label.slice(0, m.index), width: Number(m[1]) };
 }
+
+const shownWidth = (text) => Number(/\|(\d{2,4})$/.exec(text ?? '')?.[1]) || null;
 
 function parseNamedAt(str, pos) {
   if (str[pos] !== '[') return null;
@@ -1204,6 +1332,32 @@ function matchLinkLine(text, named) {
   return isCard(link, named) ? link : null;
 }
 
+function protectedLines(lines, count = lines.length) {
+  const classify = __orbitUse("orbit-core/markdown/fences.js").lineClassifier();
+  const blocked = new Uint8Array(count);
+  const propertiesEnd = __orbitUse("orbit-core/markdown/frontmatter.js").frontmatterLastLine(lines);
+  for (let i = 0; i < count; i += 1) {
+    if (i <= propertiesEnd || classify(i ? lines[i] : lines[i].replace(/^\uFEFF/, '')).protected) blocked[i] = 1;
+  }
+  return blocked;
+}
+
+function uniqueLink(lines, section, matches) {
+  const last = Math.min(section?.lineEnd ?? lines.length - 1, lines.length - 1);
+  const blocked = protectedLines(lines, last + 1);
+  let found = null;
+  for (let i = section?.lineStart ?? 0; i <= last; i += 1) {
+    if (blocked[i]) continue;
+    const link = parseLinkLine(lines[i]);
+    if (!link || !matches(link)) continue;
+    if (found) return null;
+    found = { index: i, link };
+  }
+  return found;
+}
+
+const insideBlock = (text, line) => Boolean(protectedLines(text.split('\n'), line + 1)[line]);
+
 function sectionDigest(str) {
   let h1 = 0x811c9dc5;
   let h2 = 0x9e3779b1;
@@ -1215,10 +1369,15 @@ function sectionDigest(str) {
   return `${str.length}:${h1.toString(36)}:${h2.toString(36)}`;
 }
 
+function withoutWidth({ name }) {
+  const prefix = splitWidth(name).name;
+  return prefix === name ? name : prefix + '\\' + name.slice(prefix.length);
+}
+
 function switchLink(text, on, named, short) {
   const link = parseLinkLine(text);
-  if (!link) return null;
-  const label = link.bare ? escapeLabel(short(link.url)) : on ? link.label : link.name;
+  if (!link || (link.title && link.title !== 'card' && link.title !== 'nocard')) return null;
+  const label = link.bare ? escapeLabel(short(link.url)) : on ? link.label : withoutWidth(link);
   const title = on ? 'card' : link.id && (link.bare || named) ? 'nocard' : '';
   return { from: link.start, to: link.end, insert: linkMarkdown(label, link.url, title), url: link.url };
 }
@@ -1231,7 +1390,7 @@ function resizeLink(text, width, short) {
     const insert = linkMarkdown(`${escapeLabel(short(link.url))}${size}`, link.url, 'card');
     return { from: link.start, to: link.end, insert, url: link.url };
   }
-  return { from: link.start + 1, to: link.start + 1 + link.label.length, insert: `${link.name}${size}`, url: link.url };
+  return { from: link.start + 1, to: link.start + 1 + link.label.length, insert: size ? link.name + size : withoutWidth(link), url: link.url };
 }
 
 function sameUrl(a, b) {
@@ -1325,9 +1484,437 @@ function fetchable(href) {
 }
 
 module.exports = {
-  LINE_PREFIX, postIdOf, splitWidth, parseLinkLine, isCard, matchLinkLine, escapeLabel,
-  linkMarkdown, switchLink, resizeLink, sameUrl, safeUrl, sectionDigest, ipFamily, isPublicIP, fetchable,
+  LINE_PREFIX, protectedLines, uniqueLink, insideBlock, postIdOf, splitWidth, parseLinkLine, isCard, matchLinkLine, escapeLabel,
+  linkMarkdown, switchLink, resizeLink, shownWidth, sameUrl, safeUrl, sectionDigest, ipFamily, isPublicIP, fetchable,
 };
+
+},
+"orbit-core/markdown/frontmatter.js": (module, exports) => {
+"use strict";
+
+const MAX_FRONTMATTER_LINE = 4096;
+const PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function unquoteScalar(raw) {
+  const s = String(raw ?? "").trim();
+  if (s.length >= 2 && s[0] === '"' && s.at(-1) === '"') { try { return JSON.parse(s); } catch { return s.slice(1, -1); } }
+  if (s.length >= 2 && s[0] === "'" && s.at(-1) === "'") return s.slice(1, -1).replace(/''/g, "'");
+  return s;
+}
+function parseYamlKeyLine(line) {
+  const text = String(line ?? "");
+  if (!text || text.length > MAX_FRONTMATTER_LINE || /^\s*(?:#|$)/.test(text) || /^\s/.test(text)) return null;
+  let colon = -1;
+  if (text[0] === '"' || text[0] === "'") {
+    const q = text[0];
+    for (let i = 1; i < text.length; i++) {
+      if (q === '"' && text[i] === "\\") { i++; continue; }
+      if (text[i] === q) { const after = /^\s*:/.exec(text.slice(i + 1)); if (after) colon = i + after[0].length; break; }
+    }
+  } else colon = text.indexOf(":");
+  if (colon <= 0) return null;
+  const key = unquoteScalar(text.slice(0, colon));
+  return !key || PROTO_KEYS.has(key) ? null : { key, rest: text.slice(colon + 1).trim() };
+}
+function splitFlowItems(inner) {
+  const out = [];
+  let cur = "", quote = "", escaped = false;
+  for (const ch of inner) {
+    if (escaped) { cur += ch; escaped = false; continue; }
+    if (quote === '"' && ch === "\\") { cur += ch; escaped = true; continue; }
+    if (quote) { cur += ch; if (ch === quote) quote = ""; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; cur += ch; continue; }
+    if (ch === ",") { const v = unquoteScalar(cur); if (v) out.push(v); cur = ""; continue; }
+    cur += ch;
+  }
+  const last = unquoteScalar(cur);
+  if (last) out.push(last);
+  return out;
+}
+function parseSimpleFrontmatterYaml(yamlText) {
+  const result = {}, lines = String(yamlText ?? "").split(/\r?\n/);
+  let currentListKey = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.length > MAX_FRONTMATTER_LINE) { currentListKey = null; continue; }
+    const item = /^\s+-\s*(.*)$/.exec(line) || /^-(?:\s+(.*))?$/.exec(line);
+    if (item && currentListKey && !PROTO_KEYS.has(currentListKey)) {
+      if (!Array.isArray(result[currentListKey])) result[currentListKey] = [];
+      result[currentListKey].push(unquoteScalar(item[1] || ""));
+      continue;
+    }
+    const kv = parseYamlKeyLine(line);
+    if (!kv) { if (!/^\s*(?:#|$)/.test(line)) currentListKey = null; continue; }
+    const { key, rest } = kv;
+    if (PROTO_KEYS.has(key)) { currentListKey = null; continue; }
+    if (rest === "" || rest === "[]") { result[key] = []; currentListKey = rest === "" ? key : null; continue; }
+    currentListKey = null;
+    if (/^[|>][+-]?\d*$/.test(rest)) {
+      const folded = rest[0] === ">", blockLines = [];
+      let baseIndent = -1;
+      while (i + 1 < lines.length) {
+        const next = lines[i + 1];
+        if (!next.trim()) { blockLines.push(""); i++; continue; }
+        const indent = /^ +/.exec(next)?.[0].length || 0;
+        if (!indent) break;
+        if (baseIndent < 0) baseIndent = indent;
+        blockLines.push(next.slice(Math.min(indent, baseIndent)));
+        i++;
+      }
+      while (blockLines.length && blockLines.at(-1) === "") blockLines.pop();
+      result[key] = folded ? blockLines.join(" ").replace(/\s+/g, " ").trim() : blockLines.join("\n");
+      continue;
+    }
+    result[key] = rest === "true" ? true : rest === "false" ? false : (rest === "null" || rest === "~") ? null
+      : /^-?\d+(?:\.\d+)?$/.test(rest) ? Number(rest)
+      : rest.startsWith("[") && rest.endsWith("]") ? splitFlowItems(rest.slice(1, -1)) : unquoteScalar(rest);
+  }
+  return result;
+}
+const closesFrontmatter = line => /^(?:---|\.\.\.)[ \t]*\r?$/.test(line);
+const opensFrontmatter = line => /^\uFEFF?---\r?$/.test(line ?? "");
+const frontmatterLastLine = lines => (opensFrontmatter(lines[0]) ? lines.findIndex((line, at) => at > 0 && closesFrontmatter(line)) : -1);
+function frontmatterEnd(doc) {
+  if (doc.lines < 2 || !opensFrontmatter(doc.line(1).text)) return 0;
+  for (let n = 2, last = Math.min(doc.lines, 2000); n <= last; n++) if (closesFrontmatter(doc.line(n).text)) return doc.line(n).to;
+  return 0;
+}
+function textFrontmatterEnd(text) {
+  const src = String(text ?? ""), nl0 = src.indexOf("\n");
+  if (nl0 < 0 || !opensFrontmatter(src.slice(0, nl0))) return 0;
+  for (let n = 1, off = nl0 + 1; n < 2000 && off <= src.length; n++) {
+    const nl = src.indexOf("\n", off), end = nl < 0 ? src.length : nl;
+    if (closesFrontmatter(src.slice(off, end))) return end;
+    if (nl < 0) break;
+    off = nl + 1;
+  }
+  return 0;
+}
+const withoutBlock = (source, bomLen) => ({ properties: {}, frontmatter: "", hasFrontmatter: false, body: source.slice(bomLen), prefix: "", offset: 0 });
+function splitFrontmatter(raw, parseYaml = parseSimpleFrontmatterYaml) {
+  const source = String(raw ?? ""), bomLen = source.charCodeAt(0) === 0xfeff ? 1 : 0;
+  if (source.charCodeAt(bomLen) !== 45 || source.charCodeAt(bomLen + 1) !== 45 || source.charCodeAt(bomLen + 2) !== 45) return withoutBlock(source, bomLen);
+  const firstNl = source.indexOf("\n", bomLen);
+  if (firstNl < 0) return withoutBlock(source, bomLen);
+  let firstEnd = firstNl;
+  if (firstEnd > bomLen && source.charCodeAt(firstEnd - 1) === 13) firstEnd--;
+  for (let i = bomLen + 3; i < firstEnd; i++) {
+    const c = source.charCodeAt(i);
+    if (c !== 32 && c !== 9) return withoutBlock(source, bomLen);
+  }
+  let at = firstNl + 1, lineIdx = 1, closeStart = -1, prefixEnd = -1;
+  while (at <= source.length) {
+    const nl = source.indexOf("\n", at), end = nl < 0 ? source.length : nl;
+    let trimEnd = end;
+    if (trimEnd > at && source.charCodeAt(trimEnd - 1) === 13) trimEnd--;
+    if (trimEnd - at >= 3) {
+      const c0 = source.charCodeAt(at);
+      if ((c0 === 45 && source.charCodeAt(at + 1) === 45 && source.charCodeAt(at + 2) === 45)
+        || (c0 === 46 && source.charCodeAt(at + 1) === 46 && source.charCodeAt(at + 2) === 46)) {
+        let onlyWs = true;
+        for (let i = at + 3; i < trimEnd; i++) { const c = source.charCodeAt(i); if (c !== 32 && c !== 9) { onlyWs = false; break; } }
+        if (onlyWs) { closeStart = at; prefixEnd = nl < 0 ? source.length : nl + 1; break; }
+      }
+    }
+    if (nl < 0) break;
+    at = nl + 1;
+    lineIdx++;
+  }
+  if (closeStart < 0) return withoutBlock(source, bomLen);
+  const from = firstNl + 1, to = closeStart;
+  let fmSlice = source.slice(from, to);
+  if (fmSlice.endsWith("\n")) fmSlice = fmSlice.slice(0, -1);
+  if (fmSlice.endsWith("\r")) fmSlice = fmSlice.slice(0, -1);
+  const fmText = fmSlice.includes("\r") ? fmSlice.replace(/\r\n/g, "\n") : fmSlice;
+  const prefix = source.slice(0, prefixEnd), body = source.slice(prefixEnd), offset = lineIdx + 1;
+  if (!fmText) return { properties: {}, frontmatter: "", hasFrontmatter: true, body, prefix, offset, from, to };
+  const properties = typeof parseYaml === "function" ? parseYaml(fmText) || {} : {};
+  if (!properties || Array.isArray(properties) || typeof properties !== "object") throw new Error("Frontmatter must be an object.");
+  return { properties, frontmatter: fmText, hasFrontmatter: true, body, prefix, offset, from, to };
+}
+function bodyEquivalent(a, b, parseYaml = null) {
+  const norm = text => splitFrontmatter(text, parseYaml).body.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\n+$/, "");
+  return norm(a) === norm(b);
+}
+
+module.exports = { MAX_FRONTMATTER_LINE, parseYamlKeyLine, parseSimpleFrontmatterYaml, opensFrontmatter, closesFrontmatter, frontmatterLastLine, frontmatterEnd, textFrontmatterEnd, splitFrontmatter, bodyEquivalent };
+
+},
+"orbit-core/markdown/fences.js": (module, exports) => {
+"use strict";
+
+const OBSIDIAN_COMMENT_SCAN_MAX_CHARS = 4096;
+const QUOTE_PREFIX = /^(?:[ \t]{0,3}>[ \t]?)*/;
+const FENCE_MARKER = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
+
+function parseFenceOpen(line) {
+  const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(String(line || ""));
+  return m && !(m[1][0] === "`" && (m[2] || "").includes("`")) ? { char: m[1][0], length: m[1].length, info: m[2] || "" } : null;
+}
+function isFenceClose(line, open) {
+  if (!open) return false;
+  const m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(String(line || ""));
+  return Boolean(m && m[1][0] === open.char && m[1].length >= open.length);
+}
+const isMathFenceLine = line => /^ {0,3}\$\$/.test(String(line || ""));
+function mathClose(text, from = 0, end = text.length) {
+  for (let i = text.indexOf("$$", from); i >= 0 && i < end; i = text.indexOf("$$", i + 1)) {
+    let slashes = 0;
+    for (let j = i - 1; j >= 0 && text[j] === "\\"; j--) slashes++;
+    if (slashes % 2 === 0) return i;
+  }
+  return -1;
+}
+const closesMathBlock = line => mathClose(String(line ?? "")) >= 0;
+function opensMathBlock(line) {
+  const text = String(line ?? ""), opener = /^ {0,3}\$\$/.exec(text);
+  return Boolean(opener) && !closesMathBlock(text.slice(opener[0].length));
+}
+function codeSpanEnd(text, start) {
+  let open = start;
+  while (open < text.length && text[open] === "`") open++;
+  const run = open - start;
+  for (let at = text.indexOf("`", open); at >= 0; at = text.indexOf("`", at)) {
+    let close = at;
+    while (close < text.length && text[close] === "`") close++;
+    if (close - at === run) return close;
+    at = close;
+  }
+  return open;
+}
+function obsidianCommentMarks(line) {
+  const text = String(line ?? ""), first = text.indexOf("%%");
+  if (first < 0) return 0;
+  const skipsCode = text.includes("`");
+  let count = 0;
+  for (let at = skipsCode ? 0 : first; at < text.length;) {
+    if (skipsCode && text[at] === "`") { at = codeSpanEnd(text, at); continue; }
+    if (text[at] === "%" && text[at + 1] === "%") { count++; at += 2; continue; }
+    at++;
+  }
+  return count;
+}
+const startsObsidianComment = line => /^\s*%%/.test(String(line ?? ""));
+
+const ITEM_PREFIX = /^( {0,3}(?:[-*+]|\d{1,9}[.)])(?: {1,4}(?! )|[ \t]))(?:\[[^\]]\][ \t]+)?/;
+const QUOTE = /^ {0,3}> ?/;
+const TAB = 4;
+const indentOf = text => /^[ \t]*/.exec(text)[0].length;
+const columnAfter = (column, char) => column + (char === "\t" ? TAB - column % TAB : 1);
+const columnsOf = text => Array.from(text).reduce(columnAfter, 0);
+function takeColumns(text, width) {
+  let at = 0, columns = 0;
+  while (columns < width && (text[at] === " " || text[at] === "\t")) columns = columnAfter(columns, text[at++]);
+  return { columns, rest: text.slice(at) };
+}
+const isDeep = text => takeColumns(text, TAB).columns === TAB;
+function inContainers(line, scope) {
+  const levels = [];
+  let rest = line;
+  for (const level of scope) {
+    if (level === ">") {
+      const quote = QUOTE.exec(rest);
+      if (!quote) break;
+      rest = rest.slice(quote[0].length);
+      levels.push(level);
+    } else {
+      const inner = takeColumns(rest, level), least = Math.min(level, TAB);
+      if (inner.columns < least && inner.rest && !(inner.columns && scope[levels.length + 1] === ">" && inner.rest[0] === ">")) break;
+      rest = inner.rest;
+      levels.push(rest ? Math.min(level, Math.max(least, inner.columns)) : level);
+    }
+  }
+  return { rest, levels };
+}
+const OWN_START = /^ {0,3}(?:(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)|#{1,6}(?:[ \t]|$)|`{3}|~{3}|(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$)/;
+const OWN_BLOCK = /^ {0,3}(?:>|%%(?!.*%%)|<!--(?!.*-->))/;
+const hasText = line => /[^\s>]/.test(line);
+function leaves({ rest, levels }, scope, above, open) {
+  if (levels.length === scope.length) return false;
+  return scope.includes(">", levels.length) || !hasText(above) || !rest.trim() || OWN_START.test(rest) || (!open && OWN_BLOCK.test(rest));
+}
+function blockTracker() {
+  let scope = [], open = null;
+  return (line, above) => {
+    const inside = inContainers(line, scope), left = leaves(inside, scope, above, open);
+    if (left) open = null;
+    if (left || inside.levels.length === scope.length) scope = inside.levels;
+    const outer = scope.length;
+    let { rest } = inside;
+    if (open) {
+      const fenceClose = isFenceClose(rest, open);
+      if (fenceClose) open = null;
+      return { code: { open, fenceOpen: false, fenceClose } };
+    }
+    for (;;) {
+      const quote = QUOTE.exec(rest), marker = quote || ITEM_PREFIX.exec(rest);
+      if (!marker) break;
+      scope.push(quote ? ">" : columnsOf(marker[1]));
+      rest = rest.slice(marker[0].length);
+    }
+    const code = parseFenceOpen(rest);
+    if (!code) return { scope, content: rest };
+    open = {
+      ...code, kind: "code", marker: code.char.repeat(code.length), info: code.info.trim(),
+      scope: scope.slice(), indent: indentOf(rest), itemStart: scope.slice(outer).some(level => level !== ">"),
+    };
+    return { code: { open, fenceOpen: true, fenceClose: false } };
+  };
+}
+function fenceTracker() {
+  const track = blockTracker();
+  let above = "";
+  return line => {
+    const { code = null } = track(line, above);
+    above = line;
+    return code;
+  };
+}
+function scanComments(content, offset, scope, start, open, f) {
+  const first = indentOf(content);
+  let at = f.mathEnd === undefined ? 0 : f.mathEnd - offset;
+  while (at < content.length || open) {
+    if (!open) {
+      if (content[at] === "`") { at = codeSpanEnd(content, at); continue; }
+      const html = content.startsWith("<!--", at);
+      if (!html && !content.startsWith("%%", at)) { at++; continue; }
+      open = { kind: html ? "html" : "comment", start, scope: scope.slice(), inline: at !== first };
+    }
+    const html = open.kind === "html", close = html ? "-->" : "%%";
+    const end = content.indexOf(close, at + (open.start === start ? html ? 4 : 2 : 0));
+    if (open.start < start || !open.inline) {
+      f.protected = f.inComment = true;
+      f.hidden = !html;
+    }
+    const to = end < 0 ? content.length : end + close.length;
+    (f.comments ||= []).push([offset + at, offset + to]);
+    if (end < 0) break;
+    open = null;
+    at = to;
+  }
+  return open;
+}
+const breaksInlineComment = text => !text.trim() || parseFenceOpen(text) || isMathFenceLine(text) || /^ {0,3}(?:<!--|%%[ \t]*\S)/.test(text);
+function endsAbove(open, inside, above) {
+  if (open.kind === "indented") return Boolean(inside.rest.trim()) && !isDeep(inside.rest);
+  return leaves(inside, open.scope, above, open) || Boolean(open.inline && breaksInlineComment(inside.rest));
+}
+function lineClassifier() {
+  const track = blockTracker();
+  let open = null, index = 0, line = "", indented = false;
+  return raw => {
+    const i = index++, above = line;
+    line = String(raw ?? "").replace(/\r$/, "");
+    const f = { protected: false, inFence: false, inMath: false, inComment: false, hidden: false, isFenceEdge: false, open: null };
+    const inside = open && inContainers(line, open.scope);
+    if (open && endsAbove(open, inside, above)) open = null;
+    const { scope, content, code } = open ? { scope: open.scope, content: inside.rest } : track(line, above);
+    if (code) {
+      if (code.fenceOpen) code.open.start = i;
+      f.inFence = f.protected = true;
+      f.isFenceEdge = code.fenceOpen || code.fenceClose;
+      return Object.assign(f, code);
+    }
+    const offset = line.length - content.length, text = content.trim();
+    f.stripped = content;
+    if (text) indented = isDeep(content) && (indented || !hasText(above));
+    if (!open && indented && (parseFenceOpen(text) || isMathFenceLine(text))) open = { kind: "indented", start: i, scope: scope.slice(), fence: parseFenceOpen(text) };
+    if (open?.kind === "indented") {
+      const { fence, start } = open;
+      if (fence ? start < i && isFenceClose(text, fence) : mathClose(text, start < i ? 0 : 2) >= 0) open = null;
+      f.inFence = f.protected = true;
+      f.open = open;
+      return f;
+    }
+    if (open?.kind === "math" || (!open && isMathFenceLine(content))) {
+      f.inMath = f.protected = true;
+      const close = mathClose(content, open ? 0 : content.indexOf("$$") + 2);
+      if (close < 0) {
+        if (!open) { f.fenceOpen = f.isFenceEdge = true; open = { kind: "math", start: i, scope: scope.slice() }; }
+        f.open = open;
+        return f;
+      }
+      f.fenceClose = f.isFenceEdge = true;
+      f.mathEnd = offset + close + 2;
+      open = null;
+    }
+    if (open || content.includes("<!--") || content.includes("%%")) open = scanComments(content, offset, scope, i, open, f);
+    f.open = open;
+    return f;
+  };
+}
+const scanLineProtection = lines => Array.from(lines, lineClassifier());
+function unquoteFenceLine(line) {
+  const raw = String(line || ""), prefix = QUOTE_PREFIX.exec(raw)[0];
+  return { depth: (prefix.match(/>/g) || []).length, rest: raw.slice(prefix.length) };
+}
+function fenceOpener(line) {
+  const { depth, rest } = unquoteFenceLine(line), m = FENCE_MARKER.exec(rest);
+  return m && !(m[2][0] === "`" && m[3].includes("`")) ? { depth, indent: m[1].length, marker: m[2], info: m[3].trim() } : null;
+}
+function fenceCloses(open, line) {
+  const { depth, rest } = unquoteFenceLine(line), m = FENCE_MARKER.exec(rest);
+  return depth === open.depth && Boolean(m) && m[2][0] === open.marker[0] && m[2].length >= open.marker.length && !m[3].trim();
+}
+const fenceLeft = (open, line) => unquoteFenceLine(line).depth < open.depth;
+function fencedBlocks(text) {
+  const { body: source, offset } = __orbitUse("orbit-core/markdown/frontmatter.js").splitFrontmatter(String(text ?? ""), null);
+  const lines = source.split(/\r?\n/), blocks = [], flags = scanLineProtection(lines);
+  for (let i = 0; i < lines.length; i++) {
+    const open = flags[i].open;
+    if (!flags[i].fenceOpen || open?.kind !== "code") continue;
+    const body = [];
+    let end = i;
+    while (end + 1 < lines.length && flags[end + 1].inFence && !flags[end + 1].fenceOpen) {
+      end++;
+      if (flags[end].fenceClose) break;
+      const { rest } = inContainers(lines[end], open.scope);
+      body.push(rest.slice(Math.min(indentOf(rest), open.indent)));
+    }
+    blocks.push({ line: i + offset, end: end + offset, info: open.info, body: body.join("\n") });
+    i = end;
+  }
+  return blocks;
+}
+
+module.exports = {
+  OBSIDIAN_COMMENT_SCAN_MAX_CHARS, takeColumns, parseFenceOpen, isFenceClose, isMathFenceLine, opensMathBlock, closesMathBlock,
+  codeSpanEnd, obsidianCommentMarks, startsObsidianComment, lineClassifier, scanLineProtection, mathClose, fenceTracker, unquoteFenceLine, fenceOpener, fenceCloses, fenceLeft, fencedBlocks,
+};
+
+},
+"orbit-core/runtime/cache-age.js": (module, exports) => {
+"use strict";
+
+function cacheAge(at, now = Date.now()) {
+  return Number.isFinite(at) && at > 0 && at <= now ? now - at : Infinity;
+}
+
+module.exports = { cacheAge };
+
+},
+"orbit-core/projects/web-origin.js": (module, exports) => {
+"use strict";
+
+const GITHUB_WEB = "https://github.com";
+
+function webUrl(raw) {
+  let u;
+  try { u = new URL(raw); } catch { return null; }
+  if (!/^https?:$/.test(u.protocol) || u.username || u.password) return null;
+  if (!u.port && /^(www\.)?github\.com$/i.test(u.hostname)) {
+    u.protocol = "https:";
+    u.hostname = "github.com";
+  }
+  return u;
+}
+
+function webBase(apiBase) {
+  const u = webUrl(apiBase);
+  return !u || u.origin === "https://api.github.com" ? GITHUB_WEB : u.origin;
+}
+
+module.exports = { GITHUB_WEB, webUrl, webBase };
 
 },
 "tweet-card/src/providers/x.js": (module, exports) => {
@@ -1373,27 +1960,27 @@ const emptyPost = (id, url) => ({
   edited: false, latest: null, replies: null, likes: null,
 });
 
-async function fetchX(url, deadlineAt) {
+async function fetchX(url, deadlineAt, signal) {
   const { fixedHostRequest, jsonOf } = __orbitUse("tweet-card/src/fetch.js");
-  const res = await fixedHostRequest(url, { timeout: deadlineAt - Date.now() });
+  const res = await fixedHostRequest(url, { timeout: deadlineAt - Date.now(), signal });
   return { status: res.status, json: res.status === 200 ? jsonOf(res) : null };
 }
 
-async function fetchPost(id, deadlineAt = Date.now() + X_FETCH_BUDGET_MS) {
+async function fetchPost(id, deadlineAt = Date.now() + X_FETCH_BUDGET_MS, signal) {
   const url = `https://cdn.syndication.twimg.com/tweet-result?id=${id}&lang=en&token=${syndicationToken(id)}`;
-  const { status, json } = await fetchX(url, deadlineAt);
+  const { status, json } = await fetchX(url, deadlineAt, signal);
   if (status === 404) return { state: 'gone' };
   const raw = unwrap(json);
   if (raw?.__typename === 'TweetTombstone' || raw?.tombstone) return { state: 'gone' };
   if (raw?.id_str && raw.user) return { state: 'ok', post: prunePost(raw) };
-  const fallback = await fetchOEmbed(id, deadlineAt).catch(() => null);
+  const fallback = await fetchOEmbed(id, deadlineAt, signal).catch(() => null);
   if (fallback) return fallback;
   throw new Error(`syndication HTTP ${status}`);
 }
 
-async function fetchOEmbed(id, deadlineAt) {
+async function fetchOEmbed(id, deadlineAt, signal) {
   const url = `https://publish.x.com/oembed?omit_script=1&dnt=true&url=${encodeURIComponent(statusUrl(id))}`;
-  const { status, json: data } = await fetchX(url, deadlineAt);
+  const { status, json: data } = await fetchX(url, deadlineAt, signal);
   if (status === 404) return { state: 'gone' };
   if (typeof data?.html !== 'string') return null;
   const doc = new DOMParser().parseFromString(data.html, 'text/html');
@@ -1644,6 +2231,20 @@ function prunePost(raw, quoted) {
   };
 }
 
+function withoutPictures(post) {
+  if (!post || post.unavailable) return post;
+  const { user, card, article, media } = post;
+  return {
+    ...post,
+    user: { ...user, avatar: '' },
+    media: [],
+    mediaOnX: media.length > 0,
+    card: card && { ...card, image: '', ...(card.choices ? { choices: card.choices.map((c) => ({ ...c, image: '' })) } : {}) },
+    article: article && { ...article, image: '' },
+    quote: withoutPictures(post.quote),
+  };
+}
+
 const ratioOf = (m) => (m.w > 0 && m.h > 0 ? m.w / m.h : 16 / 9);
 const growOf = (share) => String(Math.round(share * 10000));
 const compositions = (n) => (
@@ -1769,6 +2370,13 @@ function renderMedia(parent, post, interactive, opts) {
   });
 }
 
+function renderMediaLink(parent, post, linked) {
+  const line = div(parent, 'text');
+  if (linked) link(line, post.url, tc('entity'), lang.T.showMedia);
+  else line.appendText(lang.T.showMedia);
+  line.appendText(` \u00b7 ${lang.T.offlineCard}`);
+}
+
 function renderEmbed(parent, kind, item, fallbackUrl, linked = true) {
   if (kind === 'preview' && item.kind === 'poll') {
     const box = div(parent, 'poll');
@@ -1806,6 +2414,7 @@ function renderEmbed(parent, kind, item, fallbackUrl, linked = true) {
 }
 
 function renderAttachments(box, item, opts, interactive) {
+  if (item.mediaOnX && opts.showMedia) renderMediaLink(box, item, interactive);
   if (interactive && item.media.length && opts.showMedia) renderMedia(box, item, true, opts);
   if (interactive && item.card && opts.showPreviews) renderEmbed(box, 'preview', item.card, item.url);
   if (item.article && opts.showPreviews) renderEmbed(box, 'article', item.article, item.url, interactive);
@@ -1925,11 +2534,11 @@ const provider = {
   minWidth: 280,
   match: postIdOf,
   valid: (d) => d?.v === SCHEMA,
-  async fetch(ref) {
-    const r = await fetchPost(ref.key);
+  async fetch(ref, { signal } = {}) {
+    const r = await fetchPost(ref.key, undefined, signal);
     return r.state === 'ok' ? { state: 'ok', data: r.post, partial: r.partial } : r;
   },
-  render: renderPost,
+  render: (host, post, opts) => renderPost(host, opts.offline ? withoutPictures(post) : post, opts),
   renderLoading,
   renderStatus: (host, st, ref, retry) => renderStatus(host, st, ref.url, retry),
   shortText,
@@ -2223,7 +2832,7 @@ const PAIRS = {
   linkFailed: ['Could not load link.', '\u65e0\u6cd5\u52a0\u8f7d\u94fe\u63a5\u3002'],
   connectGitHub: ['Connect GitHub for details', '\u8fde\u63a5 GitHub \u67e5\u770b\u8be6\u60c5'],
   linkRefused: ['Blocked: private or reserved address (e.g. fake-IP DNS).', '\u5df2\u62d2\u7edd\uff1a\u79c1\u6709\u6216\u4fdd\u7559\u5730\u5740\uff08\u5982 fake-IP DNS\uff09\u3002'],
-  rulesLoading: ['Editing rules are loading.', '\u7f16\u8f91\u89c4\u5219\u52a0\u8f7d\u4e2d\u3002'],
+  rulesLoading: ['Editing rules are not ready, so the note stays unchanged.', '\u7f16\u8f91\u6743\u9650\u5c1a\u672a\u786e\u8ba4\uff0c\u7b14\u8bb0\u672a\u6539\u52a8\u3002'],
   accountUnknown: ['Orbit Identity has not identified your GitHub account.', 'Orbit Identity \u5c1a\u672a\u8bc6\u522b\u4f60\u7684 GitHub \u8d26\u53f7\u3002'],
   showAsLink: ['Show as link', '\u663e\u793a\u4e3a\u94fe\u63a5'],
   copyLink: ['Copy link', '\u590d\u5236\u94fe\u63a5'],
@@ -2234,7 +2843,6 @@ const PAIRS = {
   wider: ['Wider', '\u52a0\u5bbd'],
   narrower: ['Narrower', '\u53d8\u7a84'],
   defaultWidth: ['Default width', '\u9ed8\u8ba4\u5bbd\u5ea6'],
-  lineNotFound: ['Link line not found.', '\u672a\u627e\u5230\u94fe\u63a5\u884c\u3002'],
   noteChanged: ['Note changed; try again.', '\u7b14\u8bb0\u5df2\u53d8\u52a8\uff0c\u8bf7\u91cd\u8bd5\u3002'],
   noEditRight: ['Cannot edit this page.| Owners: {0}.', '\u65e0\u7f16\u8f91\u6743\u9650\u3002|\u8d1f\u8d23\u4eba\uff1a{0}\u3002'],
   ghOpen: ['Open', '\u5f00\u653e'],
@@ -2276,14 +2884,91 @@ setLanguage('auto');
 module.exports = { STRINGS, lang, setLanguage };
 
 },
+"orbit-core/runtime/post-processor.js": (module, exports) => {
+"use strict";
+
+const { errorFields } = __orbitUse("orbit-core/runtime/error-fields.js");
+const { reportRecord } = __orbitUse("orbit-core/runtime/report.js");
+
+const POST_PROCESSOR_FAILED_EVENT = "markdown.post-processor-failed";
+const POST_PROCESSOR_REPORT_INTERVAL_MS = 60000;
+const POST_PROCESSOR_MESSAGES_KEPT = 50;
+const reports = new WeakMap();
+
+const steadyNow = () => (typeof globalThis.performance?.now === "function" ? globalThis.performance.now() : Date.now());
+
+function report(app, plugin, error, at) {
+  const fields = errorFields(error), holder = app && typeof app === "object" ? app : globalThis, key = `${plugin}\u0000${fields.message}`;
+  let known = reports.get(holder);
+  if (!known) reports.set(holder, (known = new Map()));
+  const last = known.get(key);
+  if (last && at - last.at < POST_PROCESSOR_REPORT_INTERVAL_MS) { last.suppressed += 1; return; }
+  known.delete(key);
+  known.set(key, { at, suppressed: 0 });
+  while (known.size > POST_PROCESSOR_MESSAGES_KEPT) known.delete(known.keys().next().value);
+  const data = last?.suppressed ? { suppressed: last.suppressed, error: fields } : { error: fields };
+  reportRecord(app, { plugin, level: "error", event: POST_PROCESSOR_FAILED_EVENT, data }, error);
+}
+
+function guardedPostProcessor(app, plugin, fn, { now = steadyNow } = {}) {
+  if (typeof plugin !== "string" || !plugin) throw new TypeError("guardedPostProcessor needs the plugin's ID.");
+  if (typeof fn !== "function") throw new TypeError("guardedPostProcessor needs a post-processor function.");
+  const failed = error => { report(app, plugin, error, now()); };
+  return function guarded(...args) {
+    let result;
+    try { result = fn.apply(this, args); } catch (error) { failed(error); return undefined; }
+    return typeof result?.then === "function" ? Promise.resolve(result).catch(failed) : result;
+  };
+}
+
+module.exports = { POST_PROCESSOR_FAILED_EVENT, POST_PROCESSOR_REPORT_INTERVAL_MS, POST_PROCESSOR_MESSAGES_KEPT, guardedPostProcessor };
+
+},
+"orbit-core/runtime/report.js": (module, exports) => {
+"use strict";
+
+function reportRecord(app, record, error) {
+  try {
+    if (typeof app?.orbitDiagnostics?.push === "function") { app.orbitDiagnostics.push(record); return; }
+  } catch {}
+  globalThis.console?.error?.(error ?? record);
+}
+
+module.exports = { reportRecord };
+
+},
+"orbit-core/runtime/error-fields.js": (module, exports) => {
+"use strict";
+
+const ERROR_NAME_MAX_CHARS = 60, ERROR_CODE_MAX_CHARS = 60, ERROR_MESSAGE_MAX_CHARS = 500, ERROR_STACK_MAX_CHARS = 2000;
+const cut = (value, limit) => (value.length > limit ? `${value.slice(0, limit - 1)}\u2026` : value);
+
+function errorFields(error) {
+  if (!error || typeof error !== "object") return { message: cut(String(error), ERROR_MESSAGE_MAX_CHARS) };
+  const fields = {
+    name: cut(String(error.name || "Error"), ERROR_NAME_MAX_CHARS),
+    message: cut(String(error.message || ""), ERROR_MESSAGE_MAX_CHARS),
+  };
+  if (error.code !== undefined) fields.code = cut(String(error.code), ERROR_CODE_MAX_CHARS);
+  if (typeof error.stack === "string") fields.stack = cut(error.stack, ERROR_STACK_MAX_CHARS);
+  return fields;
+}
+
+module.exports = { ERROR_NAME_MAX_CHARS, ERROR_CODE_MAX_CHARS, ERROR_MESSAGE_MAX_CHARS, ERROR_STACK_MAX_CHARS, errorFields };
+
+},
 "tweet-card/src/controls.js": (module, exports) => {
 'use strict';
 
 const { Menu, Notice, editorInfoField, setIcon } = require('obsidian');
+const { t, registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
 const { STRINGS, lang } = __orbitUse("tweet-card/src/strings.js");
-const { parseLinkLine, isCard, switchLink, resizeLink, sameUrl, safeUrl, sectionDigest } = __orbitUse("tweet-card/src/links.js");
+const { uniqueLink, insideBlock, parseLinkLine, isCard, switchLink, resizeLink, shownWidth, sameUrl, safeUrl, sectionDigest } = __orbitUse("tweet-card/src/links.js");
 const { tryGet, pluginApi, makeButton, setCardWidth, widthRange } = __orbitUse("tweet-card/src/render.js");
 
+registerCatalogs([() => __orbitUse("orbit-core/locales/collab/cards.js"), () => __orbitUse("orbit-core/locales/shared/common.js")]);
+
+const EDITOR_BUFFER = Symbol('fileless editor');
 const STEP = 80;
 const DEAD_ZONE = 3;
 const UNREADABLE = Object.freeze({ reason: 'loading', owners: Object.freeze([]), pending: true });
@@ -2301,13 +2986,7 @@ const stop = (e) => {
   e.stopPropagation();
 };
 
-function managedMarkers() {
-  const { AGENT_FOLDERS, TEAM_CONFIG } = __orbitUse("orbit-core/collab/vault-paths.js");
-  return [
-    ...AGENT_FOLDERS.tools.flatMap((t) => [`${t}/${TEAM_CONFIG}/access.json`, `${t}/${TEAM_CONFIG}/sync.json`]),
-    ...AGENT_FOLDERS.store.map((s) => `${s}/team.json`),
-  ];
-}
+const managedMarkers = (app) => __orbitUse("orbit-core/collab/vault-paths.js").managedVaultMarkers(app);
 
 function isManagedVault(plugin) {
   if (plugin?._managedVault) return true;
@@ -2316,20 +2995,24 @@ function isManagedVault(plugin) {
   if (app?.orbit?.isCollab?.()) return true;
   if (['orbit-identity', 'orbit-sync'].some((id) => ps?.enabledPlugins?.has?.(id) || ps?.plugins?.[id])) return true;
   const vault = app?.vault;
-  return Boolean(typeof vault?.getAbstractFileByPath === 'function' && managedMarkers().some((p) => vault.getAbstractFileByPath(p)));
+  return Boolean(typeof vault?.getAbstractFileByPath === 'function' && managedMarkers(app).some((p) => vault.getAbstractFileByPath(p)));
 }
 
-const resizable = (host) => Boolean(host.orbitCard?.where?.view || /\.md$/i.test(host.orbitCard?.where?.sourcePath || ''));
+const inOwnText = (host) => Boolean(host.orbitCard?.where?.view || host.orbitCard?.where?.inPage?.(host));
+const resizable = (host) => inOwnText(host) && Boolean(host.orbitCard.where.view || /\.md$/i.test(host.orbitCard.where.sourcePath));
 
-function notePath(host) {
-  const w = host.orbitCard?.where;
-  if (!w) return '';
-  if (w.view) return tryGet(() => w.view.state.field(editorInfoField, false)?.file?.path) || '';
-  return w.sourcePath || '';
+function editorTarget(info) {
+  return tryGet(() => {
+    const file = info?.file;
+    return file === null ? EDITOR_BUFFER : file?.path;
+  });
 }
 
 function refusalOf(plugin, path) {
-  if (!path) return null;
+  if (plugin?.markerError) void plugin.probeManagedVault();
+  if (plugin?.unloaded || plugin?._managedVault === null) return lang.T.rulesLoading;
+  if (path === EDITOR_BUFFER) return null;
+  if (!path) return tryGet(() => !isManagedVault(plugin)) ? null : lang.T.rulesLoading;
   const access = pluginApi(plugin?.app, 'orbit-identity')?.access;
   let refused;
   if (typeof access?.editRefusal === 'function') {
@@ -2353,109 +3036,110 @@ function refusalOf(plugin, path) {
   return lang.T.noEditRight(list);
 }
 
-const refusal = (plugin, host) => refusalOf(plugin, notePath(host));
+function refusal(plugin, host) {
+  const where = host.orbitCard?.where;
+  const target = where?.view ? editorTarget(tryGet(() => where.view.state.field(editorInfoField, false))) : where?.sourcePath;
+  return refusalOf(plugin, target);
+}
+
+const refused = message => Object.assign(new Error(message), { code: 'refused' });
+const titleTaken = () => t('This link already has a title, so the note is unchanged.');
+const noMatch = () => t('Cards could not identify a single matching link, so the note is unchanged.');
+
+async function rewriteLink(plugin, path, find, edit) {
+  const file = noteFile(plugin, path);
+  if (!file) throw Object.assign(new Error('No note at this path.'), { code: 'not-found' });
+  const check = () => {
+    const denied = file.path !== path ? lang.T.noteChanged : refusalOf(plugin, path);
+    if (denied) throw refused(denied);
+  };
+  check();
+  let changed = false;
+  await __orbitUse("orbit-core/storage/open-editor.js").rewriteNote(plugin.app, file, __orbitUse("orbit-core/storage/note-text.js").withoutMark(text => {
+    check();
+    const lines = text.split('\n');
+    const found = find(lines, text);
+    if (!found) throw Object.assign(new Error(noMatch()), { code: 'not-found' });
+    const { index, link, section } = found;
+    const change = edit(lines[index], link);
+    if (!change) return text;
+    lines[index] = applyChange(lines[index], change);
+    const next = lines.join('\n');
+    if (section) section.digest = sectionDigest(lf(next));
+    changed = true;
+    return next;
+  }));
+  return changed;
+}
 
 async function editLine(plugin, host, accept, edit) {
   const { ref, where } = host.orbitCard || {};
   if (!ref || !host.isConnected) return false;
-  const denied = refusal(plugin, host);
-  if (denied) {
-    new Notice(denied);
-    return false;
-  }
-  let change = null;
-  let stale = false;
-  if (where?.view) {
+  const matches = link => sameUrl(link.url, ref.url) && accept(link);
+  try {
+    if (!inOwnText(host)) throw refused(noMatch());
+    if (!where.view) {
+      return await rewriteLink(plugin, where.sourcePath, (lines, text) => {
+        const sec = where.section;
+        const section = sec && sectionDigest(lf(text)) === sec.digest ? sec : null;
+        const found = uniqueLink(lines, section, matches);
+        return found && { ...found, section };
+      }, edit);
+    }
+    const denied = refusal(plugin, host);
+    if (denied) throw refused(denied);
     const { view } = where;
     const line = tryGet(() => view.state.doc.lineAt(view.posAtDOM(host)));
-    const link = line && parseLinkLine(line.text);
-    if (link && sameUrl(link.url, ref.url) && accept(link) && (change = edit(line.text))) {
-      view.dispatch({
-        changes: { from: line.from + change.from, to: line.from + change.to, insert: change.insert },
-        userEvent: 'input',
-      });
-    }
-  } else {
-    const file = noteFile(plugin, where?.sourcePath);
-    const sec = where?.section;
-    if (file) {
-      await plugin.app.vault.process(file, (text) => {
-        const cur = Boolean(sec) && sectionDigest(lf(text)) === sec.digest;
-        stale = Boolean(sec) && !cur;
-        const lines = text.split('\n');
-        const last = cur ? Math.min(sec.lineEnd, lines.length - 1) : lines.length - 1;
-        const found = [];
-        for (let i = cur ? sec.lineStart : 0; i <= last; i += 1) {
-          const link = parseLinkLine(lines[i]);
-          if (link && sameUrl(link.url, ref.url) && accept(link)) found.push(i);
-        }
-        change = found.length === 1 ? edit(lines[found[0]]) : null;
-        if (!change) return text;
-        lines[found[0]] = applyChange(lines[found[0]], change);
-        const next = lines.join('\n');
-        if (sec && cur) sec.digest = sectionDigest(lf(next));
-        return next;
-      }).catch(() => {
-        change = null;
-      });
-    }
+    const link = line && !insideBlock(view.state.doc.toString(), line.number - 1) && parseLinkLine(line.text);
+    if (!link || !matches(link)) throw refused(noMatch());
+    const change = edit(line.text);
+    view.dispatch({
+      changes: { from: line.from + change.from, to: line.from + change.to, insert: change.insert },
+      userEvent: 'input',
+    });
+    return true;
+  } catch (error) {
+    new Notice(['refused', 'CONFLICT'].includes(error?.code) ? error.message : error?.code === 'not-found' ? noMatch()
+      : t('Cards could not save the change; check the note before trying again.'));
+    return false;
   }
-  if (!change) new Notice(stale ? lang.T.noteChanged : lang.T.lineNotFound);
-  return Boolean(change);
 }
 
-async function rewriteNoteLine(plugin, path, lineNo, accept, edit) {
-  const file = noteFile(plugin, path);
-  if (!file) throw Object.assign(new Error('No note at this path.'), { code: 'not-found' });
-  const denied = refusalOf(plugin, path);
-  if (denied) throw Object.assign(new Error(denied), { code: 'refused' });
-  let found = false;
-  let change = null;
-  await plugin.app.vault.process(file, (text) => {
-    const lines = text.split('\n');
-    const line = lines[lineNo - 1];
-    const link = typeof line === 'string' ? parseLinkLine(line) : null;
-    found = Boolean(link);
-    change = link && accept(link) ? edit(line) : null;
-    if (!change) return text;
-    lines[lineNo - 1] = applyChange(line, change);
-    return lines.join('\n');
-  });
-  if (!found) throw Object.assign(new Error('No link stands alone on this line.'), { code: 'not-found' });
-  return Boolean(change);
+function rewriteNoteLine(plugin, path, lineNo, accept, edit) {
+  const line = { lineStart: lineNo - 1, lineEnd: lineNo - 1 };
+  return rewriteLink(plugin, path, lines => uniqueLink(lines, line, () => true),
+    (text, link) => accept(link) ? edit(text) : null);
 }
 
-const switchOp = (named, on) => [
-  (l) => isCard(l, named) !== on,
-  (t) => switchLink(t, on, named, shortUrl),
+const switchOp = (plugin, on) => [
+  link => isCard(link, plugin.settings.namedLinks) !== on,
+  text => {
+    const change = switchLink(text, on, plugin.settings.namedLinks, shortUrl);
+    if (!change) throw refused(titleTaken());
+    return change;
+  },
 ];
 
-const switchNoteLine = (plugin, path, lineNo, on) => rewriteNoteLine(
-  plugin, path, lineNo, ...switchOp(plugin.settings.namedLinks, on),
+const switchNoteLine = (plugin, path, lineNo, on) => rewriteNoteLine(plugin, path, lineNo, ...switchOp(plugin, on));
+
+const resizeNoteLine = (plugin, path, lineNo, width) => rewriteNoteLine(
+  plugin, path, lineNo,
+  link => isCard(link, plugin.settings.namedLinks) && link.width !== width,
+  text => resizeLink(text, width, shortUrl),
 );
 
-const resizeNoteLine = (plugin, path, lineNo, width) => {
-  const named = plugin.settings.namedLinks;
-  return rewriteNoteLine(
-    plugin, path, lineNo,
-    (l) => isCard(l, named) && l.width !== width,
-    (t) => resizeLink(t, width, shortUrl),
-  );
-};
+const switchCard = (plugin, host, on) => editLine(plugin, host, ...switchOp(plugin, on));
 
-const switchCard = (plugin, host, on) => editLine(
-  plugin, host, ...switchOp(plugin.settings.namedLinks, on),
-);
+const isAsWide = (link, { where, width }) => link.width === width || (!where.section && shownWidth(link.label) === width);
 
 async function resizeCard(plugin, host, width) {
   const card = host.orbitCard;
   if (!card) return false;
   const val = width === null ? null : Math.round(width);
-  const named = plugin.settings.namedLinks;
   const changed = val !== card.width && await editLine(
     plugin, host,
-    (l) => isCard(l, named) && (Boolean(card.where?.view) || l.width === card.width),
-    (t) => resizeLink(t, val, shortUrl),
+    link => isCard(link, plugin.settings.namedLinks) && (Boolean(card.where.view) || isAsWide(link, card)),
+    text => resizeLink(text, val, shortUrl),
   );
   if (changed) card.width = val;
   setCardWidth(host, card.width, card.ref.provider.minWidth);
@@ -2521,16 +3205,17 @@ function toggleLine(plugin, checking, editor, info) {
   const lineNo = editor.getCursor().line;
   const text = editor.getLine(lineNo);
   const link = parseLinkLine(text);
-  if (!link) return false;
+  if (!link || insideBlock(editor.getValue(), lineNo)) return false;
   if (checking) return true;
-  const denied = refusalOf(plugin, info?.file?.path);
+  const denied = refusalOf(plugin, editorTarget(info));
   if (denied) {
     new Notice(denied);
     return true;
   }
   const named = plugin.settings.namedLinks;
   const change = switchLink(text, !isCard(link, named), named, shortUrl);
-  editor.replaceRange(change.insert, { line: lineNo, ch: change.from }, { line: lineNo, ch: change.to });
+  if (!change) new Notice(titleTaken());
+  else editor.replaceRange(change.insert, { line: lineNo, ch: change.from }, { line: lineNo, ch: change.to });
   return true;
 }
 
@@ -2554,7 +3239,7 @@ function addControls(plugin, host) {
   }
 }
 
-function startResize(plugin, event, host, handle) {
+function startResize(plugin, event, host, handle, drag) {
   if (event.button !== 0 || !event.isPrimary) return;
   stop(event);
   const denied = refusal(plugin, host);
@@ -2562,6 +3247,7 @@ function startResize(plugin, event, host, handle) {
     new Notice(denied);
     return;
   }
+  drag.cancel?.();
   const doc = host.ownerDocument;
   const win = doc.defaultView;
   const card = host.orbitCard;
@@ -2583,19 +3269,23 @@ function startResize(plugin, event, host, handle) {
     if (!frame) frame = win.requestAnimationFrame(draw);
   };
   const finish = (next) => {
-    if (next.type === 'keydown' ? next.key !== 'Escape' : next.pointerId !== event.pointerId) return;
-    if (next.type === 'keydown') stop(next);
+    if (next && (next.type === 'keydown' ? next.key !== 'Escape' : next.pointerId !== event.pointerId)) return;
+    if (next?.type === 'keydown') stop(next);
+    drag.cancel = null;
+    tryGet(() => handle.releasePointerCapture(event.pointerId));
     for (const [t, fn] of listeners) doc.removeEventListener(t, fn, true);
     if (frame) win.cancelAnimationFrame(frame);
     host.removeClass('is-resizing');
     doc.body.removeClass('tweet-card-resizing');
-    if (next.type === 'pointerup' && moved && width !== now) {
+    if (host.orbitCard !== card) return;
+    if (next?.type === 'pointerup' && moved && width !== now) {
       draw();
       resizeCard(plugin, host, width);
     } else {
       setCardWidth(host, card.width, card.ref.provider.minWidth);
     }
   };
+  drag.cancel = () => finish();
   const listeners = [
     ['pointermove', move],
     ['pointerup', finish],
@@ -2612,10 +3302,11 @@ function startResize(plugin, event, host, handle) {
 
 function listen(plugin, doc) {
   if (plugin.listening.has(doc)) return;
+  const drag = {};
   const handlers = [
     ['pointerdown', (e, h) => {
       const rh = e.target.closest('.tweet-card-resize');
-      if (rh) startResize(plugin, e, h, rh);
+      if (rh) startResize(plugin, e, h, rh, drag);
     }],
     ['dblclick', (e, h) => {
       if (!e.target.closest('.tweet-card-resize')) return;
@@ -2649,14 +3340,653 @@ function listen(plugin, doc) {
     return [type, listener];
   });
   plugin.listening.set(doc, () => {
+    drag.cancel?.();
     for (const [t, fn] of added) doc.removeEventListener(t, fn, { capture: true });
   });
 }
 
 module.exports = {
-  managedMarkers, refusalOf, switchCard, resizeCard, switchNoteLine, resizeNoteLine,
+  managedMarkers, editorTarget, refusalOf, switchCard, resizeCard, switchNoteLine, resizeNoteLine,
   openMenu, lineMenu, toggleLine, addControls, listen,
 };
+
+},
+"orbit-core/storage/note-text.js": (module, exports) => {
+"use strict";
+
+const bare = raw => raw.replace(/^\uFEFF/, "");
+const plain = text => String(text ?? "").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+
+const isCanvas = path => /\.canvas$/i.test(path);
+const plainIn = (path, text) => (isCanvas(path) ? __orbitUse("orbit-core/storage/json-layout.js").obsidianText(plain(text)) : plain(text));
+
+const withoutMark = edit => (raw, ...rest) => {
+  const text = bare(raw), next = edit(text, ...rest);
+  return raw === text ? next : "\uFEFF" + next;
+};
+
+module.exports = { bare, plain, plainIn, isCanvas, withoutMark };
+
+},
+"orbit-core/storage/json-layout.js": (module, exports) => {
+"use strict";
+
+const flat = value => typeof value !== "object";
+
+function obsidianRows(value) {
+  if (flat(value) || value === null) return [JSON.stringify(value)];
+  const list = Array.isArray(value), entries = list ? value.map(item => ["", item]) : Object.entries(value).map(([key, item]) => [`${JSON.stringify(key)}:`, item]);
+  if (entries.every(([, item]) => flat(item))) return [JSON.stringify(value)];
+  const rows = entries.flatMap(([name, item], index) => {
+    const own = obsidianRows(item);
+    own[0] = name + own[0];
+    if (index < entries.length - 1) own[own.length - 1] += ",";
+    return own.map(row => `\t${row}`);
+  });
+  return [list ? "[" : "{", ...rows, list ? "]" : "}"];
+}
+
+function formatJson(value, like) {
+  const step = /\n([ \t]+)\S/.exec(like), indent = !step ? (/\n/.test(like.trim()) ? 2 : 0) : step[1][0] === "\t" ? "\t" : step[1].length;
+  const text = /^\{\n\t"(?:[^"\\\n]|\\.)*":\S/.test(like) ? obsidianRows(value).join("\n") : JSON.stringify(value, null, indent);
+  return like.endsWith("\n") ? `${text}\n` : text;
+}
+
+function obsidianText(text) {
+  try {
+    const value = JSON.parse(text);
+    return Object.keys(value).length ? obsidianRows(value).join("\n") : "";
+  } catch { return text; }
+}
+
+module.exports = { formatJson, obsidianText };
+
+},
+"orbit-core/storage/open-editor.js": (module, exports) => {
+"use strict";
+
+const { getCapability } = __orbitUse("orbit-core/runtime/capabilities.js");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { bare, plain, isCanvas, plainIn, withoutMark } = __orbitUse("orbit-core/storage/note-text.js");
+
+const OPEN_NOTE_CHANGED = "This note changed a moment ago. Try again in a moment.";
+const ROUNDS = 20;
+const cutShort = new WeakMap();
+
+const shownText = view => typeof view.getViewData === "function" ? view.getViewData() : view.editor?.getValue?.();
+const styleOf = raw => ({ bom: raw.startsWith("\uFEFF"), crlf: raw.includes("\r\n") });
+const inStyle = (text, { bom, crlf }) => (bom ? "\uFEFF" : "") + (crlf ? text.replace(/\n/g, "\r\n") : text);
+const inFile = (path, raw, text) => (text === plainIn(path, raw) ? raw : inStyle(text, styleOf(raw)));
+const textOf = view => plainIn(view.file?.path, view.getViewData());
+const showing = (view, file) => Boolean(file) && view?.file === file && typeof view.lastSavedData === "string" && typeof view.getViewData === "function";
+const openPanes = app => [...new Set(["markdown", "canvas"].flatMap(type => app.workspace?.getLeavesOfType?.(type) || []).map(leaf => leaf.view).filter(view => showing(view, view?.file)))];
+const panesOf = (app, file) => openPanes(app).filter(view => view.file === file);
+const isTorn = (found, { was, wanted }) => found !== was && found !== wanted && wanted.startsWith(found.replace(/\uFFFD+$/, ""));
+const noteChanged = () => Object.assign(new Error(t(OPEN_NOTE_CHANGED)), { code: "CONFLICT" });
+
+function takenIn(view, text) {
+  const now = view.getViewData(), same = textOf(view) === text;
+  Object.assign(view, { lastSavedData: same ? now : text, dirty: !same });
+}
+
+function savedAlone(raw, panes) {
+  const disk = plain(raw), typed = panes.find(view => view.dirty && plain(view.lastSavedData) === disk && textOf(view) !== disk), text = typed ? textOf(typed) : disk;
+  return panes.every(view => [disk, text].includes(textOf(view))) ? { text } : null;
+}
+
+const paneText = () => __orbitUse("orbit-core/storage/pane-text.js");
+const showInPane = (view, text) => paneText().showText(view, text);
+
+async function meet(app, file, { join = savedAlone, show = showInPane, keep = null } = {}) {
+  const { path } = file;
+  for (let round = 0; round < ROUNDS; round++) {
+    let met = null, open = [], shown = [], writing = false, takeBack = null;
+    try {
+      await app.vault.process(file, found => {
+        if (file.path !== path) return found;
+        const cut = cutShort.get(file), torn = cut && isTorn(found, cut) ? cut : null, raw = torn ? torn.was : found;
+        const panes = panesOf(app, file), out = join(raw, panes, torn?.kept);
+        met = { answer: "changed", style: styleOf(raw) };
+        open = out?.open || [];
+        if (!out || open.length) return found;
+        const { text, whole = inFile(path, raw, text), kept = text } = out, base = bare(raw), isTyped = shown => shown !== plainIn(path, raw);
+        shown = panes.map(pane => {
+          const level = show(pane, text, base);
+          if (level && plain(pane.data) !== text) pane.loadFrontmatter?.(text);
+          Object.assign(pane, { data: pane.getViewData() }, level ? { lastSavedData: base, dirty: isTyped(text) } : {});
+          return [pane, level ? text : textOf(pane)];
+        });
+        if (kept !== text) takeBack = pane => { if (textOf(pane) === text && show(pane, kept, base)) pane.dirty = isTyped(kept); };
+        Object.assign(met, { answer: whole === raw ? "clean" : "saved", text });
+        writing = whole !== found;
+        if (writing) cutShort.set(file, { was: raw, wanted: whole, kept });
+        return whole;
+      });
+    } catch (error) {
+      if (writing && takeBack) for (const [pane] of shown) if (showing(pane, file)) takeBack(pane);
+      throw Object.assign(error, { cut: writing });
+    }
+    if (!met) return { answer: "moved" };
+    if (met.text !== undefined) {
+      cutShort.delete(file);
+      for (const [pane, text] of shown) if (showing(pane, file)) takenIn(pane, text);
+    }
+    if (!open.length) return met;
+    await keep(open);
+  }
+  throw noteChanged();
+}
+
+function hasUnsavedText(leaves, file, raw) {
+  const expected = plain(raw);
+  return leaves.some(leaf => {
+    const view = leaf?.view;
+    if (view?.file?.path !== file.path) return false;
+    const shown = shownText(view);
+    return typeof shown === "string" ? plain(shown) !== expected : typeof view.getViewData === "function" || typeof view.editor?.getValue === "function";
+  });
+}
+
+function unsavedTexts(app) {
+  const texts = [];
+  app.workspace?.iterateAllLeaves?.(({ view }) => {
+    if (!view?.file || !((view.dirty ?? true) || view.saving)) return;
+    const text = shownText(view);
+    if (typeof text === "string") texts.push({ path: view.file.path, text });
+  });
+  return texts;
+}
+
+const savesOf = (app, file) => panesOf(app, file).filter(view => view.saving).map(view => Promise.resolve(view.savePromise).catch(() => {}));
+
+async function meetAlone(app, file, join) {
+  for (let round = 0; ; round++) {
+    for (const save of savesOf(app, file)) await save;
+    const met = await meet(app, file, { join });
+    if (met.text !== undefined || round === ROUNDS || !savesOf(app, file).length) return met;
+  }
+}
+
+const keeperOf = app => getCapability(app, "openNotes") || {
+  save: async file => (!isCanvas(file.path) && panesOf(app, file).length ? meetAlone(app, file) : { answer: "clean" }),
+  rewrite: (file, edit) => meetAlone(app, file, (raw, panes) => {
+    const { text: kept } = savedAlone(raw, panes.filter(view => !paneText().holdsNothing(view))) || {};
+    if (kept === undefined) return null;
+    const whole = edit(inFile(file.path, raw, kept), raw);
+    return { text: plain(whole), whole, kept };
+  }),
+};
+
+const saveOpenNote = async (app, file) => (await keeperOf(app).save(file)).answer;
+
+async function rewriteNote(app, file, edit) {
+  if ((await keeperOf(app).rewrite(file, edit)).text === undefined) throw noteChanged();
+}
+
+function rewriteProperties(app, file, change) {
+  const vault = Object.create(app.vault, { process: { value: (note, edit) => rewriteNote(app, note, withoutMark(edit)) } });
+  return app.fileManager.processFrontMatter.call(Object.create(app.fileManager, { vault: { value: vault } }), file, change);
+}
+
+module.exports = { OPEN_NOTE_CHANGED, saveOpenNote, rewriteNote, rewriteProperties, shownText, unsavedTexts, hasUnsavedText, meet, plain, inStyle, inFile, showing, openPanes, panesOf, textOf, takenIn };
+
+},
+"orbit-core/storage/pane-text.js": (module, exports) => {
+"use strict";
+
+const { plain } = __orbitUse("orbit-core/storage/note-text.js");
+
+const isComposing = view => { try { return view?.editor?.cm?.composing === true; } catch { return false; } };
+const holdsNothing = view => !view.saving && !view.dirty && plain(view.getViewData()) === plain(view.lastSavedData);
+const leftBehind = new WeakMap();
+
+function boxAround(text, at) {
+  for (let from = Math.max(0, at - 3); from < at; from++) {
+    const [box = ""] = /^\[[^\]\n]\] ?/.exec(text.slice(from, from + 4)) || [];
+    if (from + box.length > at) return { before: at - from, after: from + box.length - at };
+  }
+  return { before: 0, after: 0 };
+}
+
+function smallestChange(a, b) {
+  let s = 0, ea = a.length, eb = b.length;
+  const max = Math.min(ea, eb), hi = c => c >= 0xd800 && c <= 0xdbff, lo = c => c >= 0xdc00 && c <= 0xdfff;
+  while (s < max && a.charCodeAt(s) === b.charCodeAt(s)) s++;
+  while (ea > s && eb > s && a.charCodeAt(ea - 1) === b.charCodeAt(eb - 1)) { ea--; eb--; }
+  if (s > 0 && hi(a.charCodeAt(s - 1)) && (lo(a.charCodeAt(s)) || lo(b.charCodeAt(s)))) s--;
+  if (ea < a.length && lo(a.charCodeAt(ea)) && ((ea > s && hi(a.charCodeAt(ea - 1))) || eb === s || hi(b.charCodeAt(eb - 1)))) { ea++; eb++; }
+  const before = Math.max(boxAround(a, s).before, boxAround(b, s).before), after = Math.max(boxAround(a, ea).after, boxAround(b, eb).after);
+  return { from: s - before, to: ea + after, insert: b.slice(s - before, eb + after) };
+}
+
+function splitWhereUndoLands({ from, to, insert }, rest, next) {
+  const at = insert.indexOf("\n\n") + 1 || /^[^]*\[[^\]\n]\] /.exec(insert)?.[0].length;
+  if (at) return [{ from, to, insert: insert.slice(0, at) }, ...(at < insert.length ? [{ from: to, to, insert: insert.slice(at) }] : [])];
+  return (insert + rest).endsWith("-->\n") && next === "\n" ? { from, to: to + rest.length, insert: insert + rest } : { from, to, insert };
+}
+
+const staysItself = (line, { from, to }) => line.startsWith("<!--") || (2 * (to - from) <= line.length && !line.slice(from, to).includes("^"));
+
+function minimalChanges(a, b) {
+  if (a === b) return [];
+  const { diffKeys } = __orbitUse("orbit-core/runtime/diff-keys.js");
+  const al = a.match(/[^\n]*\n|[^\n]+/g) || [], bl = b.match(/[^\n]*\n|[^\n]+/g) || [], starts = new Array(al.length + 1);
+  starts[0] = 0;
+  for (let i = 0; i < al.length; i++) starts[i + 1] = starts[i] + al[i].length;
+  const changes = diffKeys(al, bl).flatMap(({ a0, a1, b0, b1 }) => {
+    const f = starts[a0], end = starts[a1], next = al[a1] || "";
+    if (b0 === b1 && f > 0 && next.trim()) return { from: f - 1, to: end - 1, insert: "" };
+    if (a1 - a0 === b1 - b0) {
+      const lines = al.slice(a0, a1).map((line, i) => smallestChange(line, bl[b0 + i]));
+      if (lines.every((change, i) => staysItself(al[a0 + i], change))) return lines.map(({ from, to, insert }, i) => ({ from: starts[a0 + i] + from, to: starts[a0 + i] + to, insert })).filter(({ from, to, insert }) => to > from || insert);
+    }
+    const sm = smallestChange(a.slice(f, end), bl.slice(b0, b1).join("")), change = { from: f + sm.from, to: f + sm.to, insert: sm.insert };
+    return a.slice(change.from, change.to).includes("\n") ? splitWhereUndoLands(change, a.slice(change.to, end), next) : change;
+  });
+  return changes.length ? changes : [smallestChange(a, b)];
+}
+
+function hostTransaction(cm) {
+  if (cm?.Transaction) return cm.Transaction;
+  try { const tr = cm?.state?.update?.({}); if (tr?.constructor?.addToHistory?.of) return tr.constructor; } catch {}
+  try { return require("@codemirror/state").Transaction || null; } catch { return null; }
+}
+
+function cursorBehindSplit({ state }, changes) {
+  const { ranges = [] } = state?.selection || {}, [{ from, to } = {}] = ranges;
+  const split = ranges.length === 1 ? changes.findIndex((change, i) => change.from < from && change.to === to && changes[i + 1]?.from === to) : -1;
+  return split < 0 ? {} : { selection: { anchor: changes.slice(0, split + 2).reduce((at, change) => at + change.insert.length - (change.to - change.from), to) } };
+}
+
+function changeEditor({ editor }, text) {
+  const cm = editor.cm, changes = minimalChanges(editor.getValue(), text);
+  if (!changes.length) return;
+  if (typeof cm?.dispatch !== "function") {
+    for (const c of changes.reverse()) editor.replaceRange(c.insert, editor.offsetToPos(c.from), editor.offsetToPos(c.to));
+    return;
+  }
+  const Tr = hostTransaction(cm);
+  cm.dispatch({
+    changes: changes.length === 1 ? changes[0] : changes, filter: false, userEvent: "set", ...cursorBehindSplit(cm, changes),
+    ...(Tr?.addToHistory?.of ? { annotations: [Tr.addToHistory.of(false)] } : {}),
+  });
+}
+
+function withNews(held, shown, text) {
+  if (held === shown) return text;
+  let ahead = 0;
+  const own = minimalChanges(held, shown).map(({ from, to, insert }) => {
+    const start = from + ahead;
+    ahead += insert.length - (to - from);
+    return { start, end: start + insert.length, ahead };
+  });
+  const news = minimalChanges(shown, text);
+  if (news.some(({ from, to }) => own.some(({ start, end }) => from < end && to > start))) return text;
+  return news.reduceRight((out, { from, to, insert }) => {
+    const by = own.filter(({ end }) => end <= from).at(-1)?.ahead || 0;
+    return out.slice(0, from - by) + insert + out.slice(to - by);
+  }, held);
+}
+
+function bringIntoEditor(view, shown, text) {
+  const isOwn = !holdsNothing(view) || leftBehind.get(view) === shown, next = isOwn ? withNews(view.editor.getValue(), shown, text) : text;
+  changeEditor(view, next);
+  if (next === text) leftBehind.delete(view); else leftBehind.set(view, text);
+}
+
+function showText(view, text) {
+  const shown = plain(view.getViewData());
+  if (isComposing(view)) return shown === text;
+  if (typeof view.editor?.getValue === "function") { try { bringIntoEditor(view, shown, text); } catch {} }
+  if (shown === text) return true;
+  view.data = text;
+  try { view.setViewData(text, false); } catch {}
+  if (plain(view.getViewData()) === text) return true;
+  view.data = view.getViewData();
+  return false;
+}
+
+module.exports = { showText, isComposing, holdsNothing };
+
+},
+"orbit-core/runtime/diff-keys.js": (module, exports) => {
+"use strict";
+
+const MAX_EDITS = 1000;
+const SCRATCH_KEEP = 65536;
+const SCRATCH_DEF = 256;
+
+let sA = new Int32Array(SCRATCH_DEF), sB = new Int32Array(SCRATCH_DEF);
+let sVf = new Int32Array(SCRATCH_DEF * 2), sVb = new Int32Array(SCRATCH_DEF * 2);
+const sSnake = new Int32Array(6);
+let sBusy = false;
+
+function findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, off, budget, out) {
+  const n = a1 - a0, m = b1 - b0, delta = n - m, odd = (delta & 1) !== 0;
+  const maxD = Math.min(Math.ceil((n + m) / 2), Math.ceil(budget / 2));
+  vf[off + 1] = 0; vb[off + 1] = 0;
+  for (let d = 0; d <= maxD; d++) {
+    for (let k = -d; k <= d; k += 2) {
+      const xs0 = (k === -d || (k !== d && vf[off + k - 1] < vf[off + k + 1])) ? vf[off + k + 1] : vf[off + k - 1] + 1;
+      let x = xs0, y = xs0 - k;
+      while (x < n && y < m && A[a0 + x] === B[b0 + y]) { x++; y++; }
+      vf[off + k] = x;
+      if (odd) {
+        const c = delta - k;
+        if (c >= -(d - 1) && c <= d - 1 && x >= n - vb[off + c]) {
+          if (2 * d - 1 > budget) return false;
+          out[0] = a0 + xs0; out[1] = b0 + xs0 - k; out[2] = a0 + x; out[3] = b0 + y; out[4] = d; out[5] = d - 1;
+          return true;
+        }
+      }
+    }
+    if (2 * d > budget) continue;
+    for (let c = -d; c <= d; c += 2) {
+      const us0 = (c === -d || (c !== d && vb[off + c - 1] < vb[off + c + 1])) ? vb[off + c + 1] : vb[off + c - 1] + 1;
+      let u = us0, v = us0 - c;
+      while (u < n && v < m && A[a1 - u - 1] === B[b1 - v - 1]) { u++; v++; }
+      vb[off + c] = u;
+      if (!odd) {
+        const k = delta - c;
+        if (k >= -d && k <= d && vf[off + k] >= n - u) {
+          out[0] = a0 + n - u; out[1] = b0 + m - v; out[2] = a0 + n - us0; out[3] = b0 + m - (us0 - c); out[4] = d; out[5] = d;
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function pushHunk(out, a0, a1, b0, b1) {
+  if (a0 === a1 && b0 === b1) return;
+  const last = out.at(-1);
+  if (last && last.a1 === a0 && last.b1 === b0) { last.a1 = a1; last.b1 = b1; }
+  else out.push({ a0, a1, b0, b1 });
+}
+
+function bisect(A, B, a0, a1, b0, b1, vf, vb, off, budget, out, snake, sftA, sftB) {
+  while (a0 < a1 && b0 < b1 && A[a0] === B[b0]) { a0++; b0++; }
+  while (a1 > a0 && b1 > b0 && A[a1 - 1] === B[b1 - 1]) { a1--; b1--; }
+  const n = a1 - a0, m = b1 - b0;
+  if (!n && !m) return true;
+  if (!n || !m) {
+    if (n + m > budget) return false;
+    pushHunk(out, a0 + sftA, a1 + sftA, b0 + sftB, b1 + sftB);
+    return true;
+  }
+  if (!findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, off, budget, snake)) return false;
+  const [x0, y0, x1, y1, lb, rb] = snake;
+  return bisect(A, B, a0, x0, b0, y0, vf, vb, off, lb, out, snake, sftA, sftB)
+    && bisect(A, B, x1, a1, y1, b1, vf, vb, off, rb, out, snake, sftA, sftB);
+}
+
+function growInt32(buf, need) {
+  if (buf.length >= need) return buf;
+  let sz = buf.length || SCRATCH_DEF;
+  while (sz < need) sz *= 2;
+  return new Int32Array(sz);
+}
+
+function diffKeys(a, b, maxEdits = MAX_EDITS, keyOf = null) {
+  let start = 0, endA = a.length, endB = b.length;
+  const eq = keyOf ? (x, y) => x === y || keyOf(x) === keyOf(y) : (x, y) => x === y;
+  while (start < endA && start < endB && eq(a[start], b[start])) start++;
+  while (endA > start && endB > start && eq(a[endA - 1], b[endB - 1])) { endA--; endB--; }
+  const n = endA - start, m = endB - start;
+  if (!n && !m) return [];
+  const whole = [{ a0: start, a1: endA, b0: start, b1: endB }];
+  if (!n || !m || (n === 1 && m === 1) || maxEdits <= 0) return whole;
+  const limit = Math.min(n + m, maxEdits), off = Math.ceil(limit / 2) + 1, vLen = 2 * off + 3;
+  const use = !sBusy;
+  if (use) sBusy = true;
+  try {
+    let A, B, vf, vb, snake;
+    if (use) {
+      A = sA = growInt32(sA, n); B = sB = growInt32(sB, m);
+      vf = sVf = growInt32(sVf, vLen); vb = sVb = growInt32(sVb, vLen); snake = sSnake;
+    } else {
+      A = new Int32Array(n); B = new Int32Array(m); vf = new Int32Array(vLen); vb = new Int32Array(vLen); snake = new Int32Array(6);
+    }
+    const ids = new Map();
+    let nextId = 0;
+    const intern = (src, dst, count) => {
+      for (let i = 0; i < count; i++) {
+        const k = keyOf ? keyOf(src[start + i]) : src[start + i];
+        let id = ids.get(k);
+        if (id === undefined) { id = nextId++; ids.set(k, id); }
+        dst[i] = id;
+      }
+    };
+    intern(a, A, n); intern(b, B, m);
+    const out = [];
+    return bisect(A, B, 0, n, 0, m, vf, vb, off, limit, out, snake, start, start) ? out : whole;
+  } finally {
+    if (use) {
+      sBusy = false;
+      if (sA.length > SCRATCH_KEEP || sB.length > SCRATCH_KEEP || sVf.length > SCRATCH_KEEP) {
+        sA = new Int32Array(SCRATCH_DEF); sB = new Int32Array(SCRATCH_DEF);
+        sVf = new Int32Array(SCRATCH_DEF * 2); sVb = new Int32Array(SCRATCH_DEF * 2);
+      }
+    }
+  }
+}
+
+module.exports = { diffKeys, MAX_EDITS };
+
+},
+"orbit-core/runtime/i18n.js": (module, exports) => {
+"use strict";
+
+const DEFAULT_LANGUAGE = "zh-CN";
+const PLACEHOLDER = /\{([a-zA-Z0-9_]+)\}/;
+const PLACEHOLDER_SPLIT = /\{([a-zA-Z0-9_]+)\}/g;
+const TEMPLATE_CACHE_LIMIT = 2000;
+
+const registered = [], chineseTexts = new Map(), templateParts = new Map();
+let mergedCatalogs = new WeakSet(), evaluatedCount = 0, activeLanguage = DEFAULT_LANGUAGE, activeProvider = null;
+
+function normalizeLanguage(value) {
+  const tag = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return !tag || tag.startsWith("zh") ? "zh-CN" : "en";
+}
+
+function registerCatalogs(nextCatalogs) {
+  for (const s of nextCatalogs || []) if (s && (typeof s === "object" || typeof s === "function") && !registered.includes(s)) registered.push(s);
+}
+
+function resetCatalogs(nextCatalogs = []) {
+  registered.length = 0; chineseTexts.clear(); mergedCatalogs = new WeakSet(); evaluatedCount = 0;
+  registerCatalogs(nextCatalogs);
+}
+
+function configureI18n(config = {}) {
+  if (typeof config === "function") { activeProvider = config; return; }
+  const { language: nextLanguage, catalogs: nextCatalogs } = config || {};
+  if (typeof nextLanguage === "function") activeProvider = nextLanguage;
+  else if (nextLanguage !== undefined) { activeProvider = null; activeLanguage = normalizeLanguage(nextLanguage); }
+  if (Array.isArray(nextCatalogs)) resetCatalogs(nextCatalogs);
+}
+
+function language() {
+  if (typeof activeProvider === "function") { try { return normalizeLanguage(activeProvider()); } catch { return activeLanguage; } }
+  return activeLanguage;
+}
+
+function hasChineseText(template) {
+  if (chineseTexts.has(template)) return true;
+  while (evaluatedCount < registered.length) {
+    const src = registered[evaluatedCount++];
+    let cat = null;
+    try { cat = typeof src === "function" ? src() : src; } catch {}
+    if (!cat || typeof cat !== "object" || mergedCatalogs.has(cat)) continue;
+    mergedCatalogs.add(cat);
+    for (const key of Object.keys(cat)) if (!chineseTexts.has(key)) chineseTexts.set(key, cat[key]);
+    if (chineseTexts.has(template)) return true;
+  }
+  return false;
+}
+
+function fill(text, vars) {
+  if (!PLACEHOLDER.test(text)) return text;
+  let parts = templateParts.get(text);
+  if (!parts) {
+    parts = text.split(PLACEHOLDER_SPLIT);
+    if (templateParts.size >= TEMPLATE_CACHE_LIMIT) templateParts.clear();
+    templateParts.set(text, parts);
+  }
+  let out = parts[0];
+  for (let i = 1; i < parts.length; i += 2) {
+    const key = parts[i];
+    const val = Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : undefined;
+    out += (val === undefined ? `{${key}}` : String(val)) + parts[i + 1];
+  }
+  return out;
+}
+
+function t(template, vars) {
+  const source = String(template ?? "");
+  const text = language() !== "en" && hasChineseText(source) ? chineseTexts.get(source) : source;
+  return vars && typeof vars === "object" ? fill(String(text), vars) : text;
+}
+
+const hasTranslation = template => hasChineseText(String(template ?? ""));
+
+function catalogText(message) {
+  if (hasTranslation(message)) return t(message);
+  if (language() !== "en") for (const text of chineseTexts.values()) if (message === text) return message;
+  return "";
+}
+
+function obsidianLanguageOf(app) {
+  try { const tag = require("obsidian")?.getLanguage?.(); if (typeof tag === "string" && tag) return tag; } catch {}
+  try { const tag = app?.vault?.getConfig?.("language"); if (typeof tag === "string" && tag) return tag; } catch {}
+  try { const tag = globalThis.localStorage?.getItem?.("language"); if (typeof tag === "string" && tag) return tag; } catch {}
+  return "";
+}
+
+function languageResolver(app, { preferredBy = "" } = {}) {
+  let seen = null, resolved = "";
+  return () => {
+    let pref = "";
+    if (preferredBy) {
+      try {
+        const owner = app?.plugins?.plugins?.[preferredBy];
+        const v = typeof owner?.api?.preferences === "function" ? owner.api.preferences()?.language : owner?.settings?.language;
+        if (typeof v === "string") pref = v;
+      } catch {}
+    }
+    if (resolved && pref === seen) return resolved;
+    seen = pref;
+    resolved = normalizeLanguage(pref || obsidianLanguageOf(app) || DEFAULT_LANGUAGE);
+    return resolved;
+  };
+}
+
+module.exports = { t, language, configureI18n, registerCatalogs, resetCatalogs, hasTranslation, catalogText, languageResolver, normalizeLanguage };
+
+},
+"orbit-core/runtime/capabilities.js": (module, exports) => {
+"use strict";
+
+const MODES = Object.freeze(["collab", "standalone", "personal"]);
+const REGISTRY_KEY = Symbol.for("orbit.capabilities.registry");
+const REGISTRY = (globalThis[REGISTRY_KEY] ||= new WeakMap());
+
+function freezeCapabilityMap(entries) {
+  const view = {};
+  for (const [name, entry] of entries) {
+    Object.defineProperty(view, name, { enumerable: true, configurable: false, value: entry.value });
+  }
+  return Object.freeze(view);
+}
+
+function makeOrbitHandle(state) {
+  return Object.freeze({
+    get mode() { return state.mode; },
+    get modes() { return MODES; },
+    get capabilities() {
+      if (!state.cachedMap) state.cachedMap = freezeCapabilityMap(state.entries);
+      return state.cachedMap;
+    },
+    has(name) { return state.entries.has(String(name || "")); },
+    capability(name) { return state.entries.get(String(name || ""))?.value ?? null; },
+    ownerOf(name) { return state.entries.get(String(name || ""))?.providerId ?? ""; },
+    list() {
+      if (!state.cachedKeys) state.cachedKeys = Object.freeze([...state.entries.keys()]);
+      return state.cachedKeys;
+    },
+    isCollab() { return state.mode === "collab"; },
+    isStandalone() { return state.mode === "standalone"; },
+    isPersonal() { return state.mode === "personal"; },
+  });
+}
+
+function stateFor(holder) {
+  let state = REGISTRY.get(holder);
+  if (!state) {
+    state = { mode: "standalone", modeOwner: null, modeProvider: null, entries: new Map(), cachedMap: null, cachedKeys: null, handle: null };
+    state.handle = makeOrbitHandle(state);
+    REGISTRY.set(holder, state);
+    try { Object.defineProperty(holder, "orbit", { enumerable: true, configurable: false, get() { return state.handle; } }); }
+    catch { if (!holder.orbit) holder.orbit = state.handle; }
+  }
+  return state;
+}
+
+function orbitOf(app) {
+  if (!app || typeof app !== "object") {
+    return makeOrbitHandle({ mode: "standalone", modeOwner: null, entries: new Map(), cachedMap: null, cachedKeys: null });
+  }
+  return stateFor(app).handle;
+}
+
+function capabilityValue(rawValue) {
+  if (typeof rawValue !== "object" || Object.isFrozen(rawValue)) return rawValue;
+  const proto = Object.getPrototypeOf(rawValue);
+  if (proto !== Object.prototype && proto !== null) return rawValue;
+  return Object.freeze(Object.create(proto, Object.getOwnPropertyDescriptors(rawValue)));
+}
+
+function registerCapabilities(app, { mode = "", providerId = "", capabilities = {}, ownerToken = null } = {}) {
+  if (!app || typeof app !== "object") throw new TypeError("registerCapabilities needs the Obsidian app.");
+  const state = stateFor(app);
+  const pid = String(providerId || "").trim();
+  if (!pid) throw new Error("registerCapabilities requires a non-empty providerId.");
+  const token = ownerToken || Symbol(pid);
+  if (mode) {
+    if (!MODES.includes(mode)) throw new Error(`Invalid Orbit mode: ${String(mode)}`);
+    const sameProvider = state.modeProvider?.token === state.modeOwner && state.modeProvider?.providerId === pid;
+    if (state.modeOwner && state.modeOwner !== token && !sameProvider && state.mode !== mode) {
+      throw new Error(`Orbit mode is already owned (${state.mode}); cannot switch to ${mode} from ${pid}.`);
+    }
+  }
+  const additions = [];
+  for (const [rawKey, rawValue] of Object.entries(capabilities || {})) {
+    const key = String(rawKey || "").trim();
+    if (!key) throw new Error("Capability name must not be empty.");
+    if (rawValue === undefined || rawValue === null) continue;
+    const existing = state.entries.get(key);
+    if (existing && existing.token !== token && existing.providerId !== pid) {
+      throw new Error(`Capability "${key}" is already registered by ${existing.providerId}.`);
+    }
+    additions.push([key, capabilityValue(rawValue)]);
+  }
+  if (mode) { state.mode = mode; state.modeOwner = token; state.modeProvider = { token, providerId: pid }; }
+  const ownedKeys = [];
+  for (const [key, value] of additions) { state.entries.set(key, { providerId: pid, token, value }); ownedKeys.push(key); }
+  const invalidate = () => { state.cachedMap = state.cachedKeys = null; };
+  invalidate();
+  return function unregister() {
+    for (const key of ownedKeys) if (state.entries.get(key)?.token === token) state.entries.delete(key);
+    if (state.modeOwner === token) { state.modeOwner = state.modeProvider = null; state.mode = "standalone"; }
+    invalidate();
+  };
+}
+
+const getCapability = (app, name) => orbitOf(app).capability(name);
+
+module.exports = { MODES, orbitOf, getCapability, registerCapabilities };
 
 },
 "orbit-core/collab/edit-refusal.js": (module, exports) => {
@@ -2714,7 +4044,7 @@ const AGENT_FOLDERS = Object.freeze({
 });
 
 const TEAM_CONFIG = "obsidian";
-const ROOT_FOLDERS_NEVER_MAPPED = Object.freeze([...AGENT_FOLDERS.archive, "\u79c1\u6709"]);
+const PRIVATE_FOLDER = "\u79c1\u6709", ROOT_FOLDERS_NEVER_MAPPED = Object.freeze([...AGENT_FOLDERS.archive, PRIVATE_FOLDER]);
 const lower = v => String(v).toLowerCase();
 
 function resolveTop(rootNamesList, key) {
@@ -2735,6 +4065,16 @@ function rootNames(app) {
 }
 
 const teamConfigPath = (rootNamesList, file) => `${resolveTop(rootNamesList, "tools")}/${TEAM_CONFIG}/${file}`;
+
+function managedVaultMarkers(app) {
+  const names = rootNames(app);
+  const roots = key => [...new Set([...AGENT_FOLDERS[key], ...names.filter(n => agentFolderOf(n) === key)])];
+  return [
+    ...roots("tools").flatMap(root => ["access", "sync", "protection"].map(name => `${root}/${TEAM_CONFIG}/${name}.json`)),
+    ...roots("store").flatMap(root => [`${root}/store.json`, `${root}/team/team.json`]),
+    "Agent/collaboration/team.json",
+  ];
+}
 
 const AGENT_KEYS = new Map();
 for (const [key, names] of Object.entries(AGENT_FOLDERS)) {
@@ -2765,8 +4105,367 @@ function spellAs(path, rootNamesList) {
 }
 
 module.exports = {
-  AGENT_FOLDERS, TEAM_CONFIG, ROOT_FOLDERS_NEVER_MAPPED, isNeverMappedPath,
-  resolveTop, rootNames, teamConfigPath, agentFolderOf, within, spellAs,
+  AGENT_FOLDERS, PRIVATE_FOLDER, TEAM_CONFIG, ROOT_FOLDERS_NEVER_MAPPED, isNeverMappedPath,
+  resolveTop, rootNames, teamConfigPath, managedVaultMarkers, agentFolderOf, within, spellAs,
+};
+
+},
+"orbit-core/locales/shared/common.js": (module, exports) => {
+"use strict";
+
+module.exports = {
+  "Orbit could not read the saved state on this device; the file is unchanged and Orbit will try again.": "Orbit \u6682\u65f6\u8bfb\u4e0d\u5230\u8fd9\u53f0\u8bbe\u5907\u4fdd\u5b58\u7684\u72b6\u6001\uff0c\u539f\u6587\u4ef6\u672a\u6539\u52a8\uff0c\u7a0d\u540e\u4f1a\u81ea\u52a8\u91cd\u8bd5\u3002",
+  "Orbit could not read the saved state from another device; the file is unchanged and Orbit will try again.": "Orbit \u6682\u65f6\u8bfb\u4e0d\u5230\u53e6\u4e00\u53f0\u8bbe\u5907\u4fdd\u5b58\u7684\u72b6\u6001\uff0c\u539f\u6587\u4ef6\u672a\u6539\u52a8\uff0c\u7a0d\u540e\u4f1a\u81ea\u52a8\u91cd\u8bd5\u3002",
+  "The saved state on this device changed during the save, so Orbit kept the file and will try again.": "\u4fdd\u5b58\u65f6\u8fd9\u53f0\u8bbe\u5907\u4e0a\u7684\u72b6\u6001\u6587\u4ef6\u53d1\u751f\u4e86\u53d8\u5316\uff0cOrbit \u5df2\u4fdd\u7559\u539f\u6587\u4ef6\uff0c\u7a0d\u540e\u4f1a\u91cd\u8bd5\u3002",
+  "Tasks": "\u4efb\u52a1",
+  "Task": "\u4efb\u52a1",
+  "Backlog": "\u5f85\u89c4\u5212",
+  "To do": "\u5f85\u5904\u7406",
+  "In progress": "\u8fdb\u884c\u4e2d",
+  "In review": "\u5f85\u9a8c\u6536",
+  "Done": "\u5df2\u5b8c\u6210",
+  "Canceled": "\u5df2\u53d6\u6d88",
+  "backlog": "\u5f85\u89c4\u5212",
+  "todo": "\u5f85\u5904\u7406",
+  "in-progress": "\u8fdb\u884c\u4e2d",
+  "in-review": "\u5f85\u9a8c\u6536",
+  "done": "\u5df2\u5b8c\u6210",
+  "canceled": "\u5df2\u53d6\u6d88",
+  "None": "\u65e0",
+  "Low": "\u4f4e",
+  "Medium": "\u4e2d",
+  "High": "\u9ad8",
+  "Urgent": "\u7d27\u6025",
+  "none": "\u65e0",
+  "low": "\u4f4e",
+  "medium": "\u4e2d",
+  "high": "\u9ad8",
+  "urgent": "\u7d27\u6025",
+  "Archived": "\u5df2\u5f52\u6863",
+  "Unknown": "\u672a\u77e5",
+  "Yes": "\u662f",
+  "No": "\u5426",
+  "Save": "\u4fdd\u5b58",
+  "Cancel": "\u53d6\u6d88",
+  "Close": "\u5173\u95ed",
+  "Refresh": "\u5237\u65b0",
+  "All": "\u5168\u90e8",
+  "Show more": "\u5c55\u5f00",
+  "Show less": "\u6536\u8d77",
+  "Copied": "\u5df2\u590d\u5236",
+  "Enable Orbit Board to open this task.": "\u8bf7\u542f\u7528 Orbit Board \u4ee5\u6253\u5f00\u8fd9\u9879\u4efb\u52a1\u3002",
+  "Clear": "\u6e05\u9664",
+  "Conflict": "\u51b2\u7a81",
+  "Just now": "\u521a\u521a",
+  "More": "\u66f4\u591a",
+  "Remove {name}": "\u79fb\u9664 {name}",
+  "Yesterday": "\u6628\u5929",
+  "Add": "\u6dfb\u52a0",
+  "Not set": "\u672a\u8bbe\u7f6e",
+  "Today": "\u4eca\u5929",
+  "Search\u2026": "\u641c\u7d22\u2026",
+  "New task": "\u65b0\u5efa\u4efb\u52a1",
+  ", ": "\u3001",
+  "Archive": "\u5f52\u6863",
+  "Enable local reminders": "\u542f\u7528\u672c\u673a\u63d0\u9192",
+  "Local reminders are not ready.": "\u672c\u673a\u63d0\u9192\u5c1a\u672a\u5c31\u7eea\u3002",
+  "My reminders": "\u6211\u7684\u63d0\u9192",
+  "No pending reminders.": "\u6682\u65e0\u5f85\u5904\u7406\u7684\u63d0\u9192\u3002",
+  "Orbit: {count} new reminder(s). Open Show my reminders to review them.": "Orbit\uff1a\u6709 {count} \u6761\u65b0\u63d0\u9192\u3002\u8bf7\u8fd0\u884c\u201c\u67e5\u770b\u6211\u7684\u63d0\u9192\u201d\u547d\u4ee4\u67e5\u770b\u3002",
+  "Reminders unavailable": "\u63d0\u9192\u6682\u4e0d\u53ef\u7528",
+  "Reminders: {count}": "\u63d0\u9192\uff1a{count}",
+  "Reminder changed or disappeared; refresh before acknowledging it.": "\u63d0\u9192\u5df2\u66f4\u6539\u6216\u6d88\u5931\uff1b\u8bf7\u5237\u65b0\u540e\u518d\u6807\u4e3a\u5df2\u8bfb\u3002",
+  "Reminder changed or disappeared; refresh before opening it.": "\u63d0\u9192\u5df2\u66f4\u6539\u6216\u6d88\u5931\uff1b\u8bf7\u5237\u65b0\u540e\u518d\u6253\u5f00\u3002",
+  "Show my reminders": "\u67e5\u770b\u6211\u7684\u63d0\u9192",
+  "Showing the first 200 reminders. Acknowledge reviewed items to see more.": "\u5f53\u524d\u663e\u793a\u524d 200 \u6761\u63d0\u9192\u3002\u628a\u5df2\u67e5\u770b\u7684\u63d0\u9192\u6807\u4e3a\u5df2\u8bfb\u540e\u53ef\u67e5\u770b\u66f4\u591a\u3002",
+  "Untitled": "\u672a\u547d\u540d",
+  "Overdue": "\u5df2\u903e\u671f",
+  "Due soon": "\u5373\u5c06\u5230\u671f",
+  "Open item": "\u6253\u5f00\u6761\u76ee",
+  "An unexpected error occurred.": "\u53d1\u751f\u4e86\u610f\u5916\u9519\u8bef\u3002",
+  "Provide a JSON request object.": "\u8bf7\u63d0\u4f9b JSON \u8bf7\u6c42\u5bf9\u8c61\u3002",
+  "Task no longer exists; update cannot create it.": "\u4efb\u52a1\u5df2\u4e0d\u5b58\u5728\uff0c\u66f4\u65b0\u64cd\u4f5c\u4e0d\u4f1a\u521b\u5efa\u4efb\u52a1\u3002",
+  "Query the task, then provide expectedHeads for a guarded update.": "\u8bf7\u5148\u67e5\u8be2\u4efb\u52a1\uff0c\u518d\u63d0\u4f9b expectedHeads \u8fdb\u884c\u53d7\u4fdd\u62a4\u7684\u66f4\u65b0\u3002",
+  "Orbit \u00b7 Needs attention": "Orbit \u00b7 \u9700\u8981\u5904\u7406",
+  "Local settings were not saved: {error}": "\u672c\u673a\u8bbe\u7f6e\u672a\u4fdd\u5b58\uff1a{error}",
+  "Language": "\u8bed\u8a00",
+  "Simplified Chinese": "\u7b80\u4f53\u4e2d\u6587",
+  "Vault root": "\u4ed3\u5e93\u6839\u76ee\u5f55",
+  "Reminders": "\u63d0\u9192",
+  "Acknowledge": "\u6807\u4e3a\u5df2\u8bfb",
+  "Text width": "\u6b63\u6587\u5bbd\u5ea6",
+  "Text width: {px} px ({value})": "\u6b63\u6587\u5bbd\u5ea6\uff1a{px} px\uff08{value}\uff09",
+  "Text width: {px} px ({value}). Click the number to go back to the default width ({fallback}).": "\u6b63\u6587\u5bbd\u5ea6\uff1a{px} px\uff08{value}\uff09\u3002\u70b9\u51fb\u6570\u503c\u6062\u590d\u4e3a\u9ed8\u8ba4\u5bbd\u5ea6\uff08{fallback}\uff09\u3002",
+  "This note sets its own width: {px} px ({value}, {property}). The slider still sets this device's width for other notes; click the number to go back to the default width ({fallback}).":
+    "\u6b64\u7b14\u8bb0\u8bbe\u7f6e\u4e86\u81ea\u5df1\u7684\u5bbd\u5ea6\uff1a{px} px\uff08{value}\uff0c{property}\uff09\u3002\u6ed1\u5757\u4ecd\u4f1a\u8c03\u6574\u672c\u673a\u5176\u4ed6\u7b14\u8bb0\u7684\u5bbd\u5ea6\uff1b\u70b9\u51fb\u6570\u503c\u53ef\u6062\u590d\u4e3a\u9ed8\u8ba4\u5bbd\u5ea6\uff08{fallback}\uff09\u3002",
+  "Make text wider": "\u52a0\u5bbd\u6b63\u6587",
+  "Make text narrower": "\u6536\u7a84\u6b63\u6587",
+  "Reset text width": "\u6062\u590d\u9ed8\u8ba4\u6b63\u6587\u5bbd\u5ea6",
+  "Show the text width slider": "\u663e\u793a\u6b63\u6587\u5bbd\u5ea6\u6ed1\u5757",
+  "The width of devices that have not chosen their own: 0 is Obsidian's 700 px, each step adds 10 px, 100 is 1700 px.": "\u5c1a\u672a\u81ea\u884c\u8c03\u6574\u7684\u8bbe\u5907\u4f7f\u7528\u6b64\u5bbd\u5ea6\uff1a0 \u5373 Obsidian \u9ed8\u8ba4\u7684 700 px\uff0c\u6bcf\u4e00\u7ea7\u589e\u52a0 10 px\uff0c100 \u4e3a 1700 px\u3002",
+  "Slider length": "\u6ed1\u5757\u957f\u5ea6",
+  "Length of the status-bar slider in pixels (60\u2013240).": "\u72b6\u6001\u680f\u6ed1\u5757\u7684\u957f\u5ea6\uff0c\u5355\u4f4d\u4e3a\u50cf\u7d20\uff0860\u2013240\uff09\u3002",
+  "The width applies only while Obsidian's \u201cReadable line length\u201d is on (Settings \u2192 Editor). A note can set its own width with the property editor-width (0\u2013100).":
+    "\u53ea\u6709\u5728 Obsidian \u7684\u201c\u7f29\u51cf\u680f\u5bbd\u201d\uff08\u8bbe\u7f6e \u2192 \u7f16\u8f91\u5668\uff09\u5f00\u542f\u65f6\uff0c\u5bbd\u5ea6\u624d\u4f1a\u751f\u6548\u3002\u7b14\u8bb0\u53ef\u4ee5\u7528\u5c5e\u6027 editor-width\uff080\u2013100\uff09\u8bbe\u7f6e\u81ea\u5df1\u7684\u5bbd\u5ea6\u3002",
+  "Open the getting started guide": "\u6253\u5f00\u65b0\u624b\u6307\u5357",
+  "{count} note(s) could not be read for tasks and are set aside, so their tasks may be out of date: {files}": "\u6709 {count} \u7bc7\u7b14\u8bb0\u65e0\u6cd5\u8bfb\u53d6\u4efb\u52a1\uff0c\u5df2\u6682\u65f6\u6401\u7f6e\uff0c\u5176\u4e2d\u7684\u4efb\u52a1\u53ef\u80fd\u4e0d\u662f\u6700\u65b0\u7684\uff1a{files}",
+  "Your first task": "\u7b2c\u4e00\u4e2a\u4efb\u52a1",
+  "Getting started": "\u65b0\u624b\u6307\u5357",
+  "Close the guide": "\u5173\u95ed\u6307\u5357",
+  "What arrived": "\u5df2\u5b89\u88c5\u7684\u63d2\u4ef6",
+  "Your first steps": "\u4f60\u7684\u7b2c\u4e00\u6b65",
+  "Information": "\u8bf4\u660e",
+  "Open the guide": "\u6253\u5f00\u6307\u5357",
+  "Show {count} more": "\u518d\u663e\u793a {count} \u6761",
+  "Restore": "\u6062\u590d",
+  "Filter": "\u7b5b\u9009",
+  "Preview unavailable. Your text is kept.": "\u65e0\u6cd5\u9884\u89c8\uff1b\u6587\u5b57\u5df2\u4fdd\u7559\u3002",
+  "Open task": "\u6253\u5f00\u4efb\u52a1",
+  "Table": "\u8868\u683c",
+  "Note": "\u5173\u8054\u7b14\u8bb0",
+  "Find a note to link\u2026": "\u67e5\u627e\u8981\u5173\u8054\u7684\u7b14\u8bb0\u2026",
+  "Copy link": "\u590d\u5236\u94fe\u63a5",
+  "Change order": "\u8c03\u6574\u987a\u5e8f",
+  "Move up": "\u4e0a\u79fb",
+  "Move down": "\u4e0b\u79fb",
+  "Remove": "\u79fb\u9664",
+  "This board link names an unknown list.": "\u6b64\u770b\u677f\u94fe\u63a5\u6307\u5b9a\u4e86\u4e0d\u5b58\u5728\u7684\u5217\u8868\u3002",
+  "List": "\u5217\u8868",
+  "These notes cannot be read and are skipped until they are fixed: {names}": "\u4ee5\u4e0b\u7b14\u8bb0\u65e0\u6cd5\u8bfb\u53d6\uff0c\u4fee\u590d\u524d\u6682\u4e0d\u8ba1\u5165\uff1a{names}",
+  "Dismiss": "\u5173\u95ed\u63d0\u793a",
+  "{field}: {value}": "{field}\uff1a{value}",
+  "Changes": "\u6539\u52a8",
+  "Loading\u2026": "\u6b63\u5728\u52a0\u8f7d\u2026",
+  "Orbit notifications": "Orbit \u901a\u77e5",
+  "Notifications": "\u901a\u77e5",
+  "Unread": "\u672a\u8bfb",
+  "Mark as read": "\u6807\u4e3a\u5df2\u8bfb",
+  "Mark as unread": "\u6807\u4e3a\u672a\u8bfb",
+  "The right sidebar is unavailable.": "\u53f3\u4fa7\u8fb9\u680f\u4e0d\u53ef\u7528\u3002",
+  "Written by an agent": "Agent \u64b0\u5199",
+  "The note {path} is unavailable. It may have been moved or deleted.": "\u7b14\u8bb0 {path} \u4e0d\u53ef\u7528\uff0c\u53ef\u80fd\u5df2\u88ab\u79fb\u52a8\u6216\u5220\u9664\u3002",
+  "Notices": "\u901a\u77e5",
+  "Drag to resize the sections": "\u62d6\u52a8\u8c03\u6574\u5206\u533a\u9ad8\u5ea6",
+  "Open": "\u6253\u5f00",
+  "Range": "\u8303\u56f4",
+  "Content": "\u5185\u5bb9",
+  "Folder": "\u6587\u4ef6\u5939",
+  "Name": "\u540d\u79f0",
+  "Link": "\u5173\u8054",
+  "Drag to reorder": "\u62d6\u52a8\u8c03\u6574\u987a\u5e8f",
+  "More actions": "\u66f4\u591a\u64cd\u4f5c",
+  "Unknown status.": "\u672a\u77e5\u7684\u72b6\u6001\u3002",
+  "Invalid title.": "\u6807\u9898\u65e0\u6548\u3002",
+  "Send": "\u53d1\u9001",
+  "Edit": "\u7f16\u8f91",
+  "Undo": "\u64a4\u9500",
+  "Properties": "\u5c5e\u6027",
+  "Choose": "\u9009\u62e9",
+  "Apply": "\u5e94\u7528",
+  "Showing {count} of {total}. Type to narrow the list.": "\u663e\u793a {total} \u9879\u4e2d\u7684 {count} \u9879\uff0c\u8f93\u5165\u6587\u5b57\u53ef\u7f29\u5c0f\u8303\u56f4\u3002",
+  "Nothing matches \u201c{query}\u201d.": "\u6ca1\u6709\u4e0e\u201c{query}\u201d\u5339\u914d\u7684\u5185\u5bb9\u3002",
+  "Nothing to choose yet.": "\u6682\u65f6\u6ca1\u6709\u53ef\u9009\u5185\u5bb9\u3002",
+  "{count} chosen": "\u5df2\u9009 {count} \u9879",
+  "Untitled task": "\u672a\u547d\u540d\u4efb\u52a1",
+  "Find a task\u2026": "\u67e5\u627e\u4efb\u52a1\u2026",
+  "No other tasks yet.": "\u8fd8\u6ca1\u6709\u5176\u4ed6\u4efb\u52a1\u3002",
+  "Link documents": "\u5173\u8054\u6587\u6863",
+  "No notes to link.": "\u6ca1\u6709\u53ef\u5173\u8054\u7684\u7b14\u8bb0\u3002",
+  "Create \u201c{name}\u201d": "\u65b0\u5efa\u201c{name}\u201d",
+  "Interval": "\u95f4\u9694",
+  "Unit": "\u5355\u4f4d",
+  "Does not repeat": "\u4e0d\u91cd\u590d",
+  "Custom interval\u2026": "\u81ea\u5b9a\u4e49\u95f4\u9694\u2026",
+  "days": "\u5929",
+  "weeks": "\u5468",
+  "months": "\u4e2a\u6708",
+  "Every day": "\u6bcf\u5929",
+  "Every week": "\u6bcf\u5468",
+  "Every month": "\u6bcf\u6708",
+  "Every {count} days": "\u6bcf {count} \u5929",
+  "Every {count} weeks": "\u6bcf {count} \u5468",
+  "Every {count} months": "\u6bcf {count} \u4e2a\u6708",
+  "Section": "\u7ae0\u8282",
+  "Paragraph": "\u6bb5\u843d",
+  "Quote": "\u5f15\u7528",
+  "Document deleted": "\u6587\u6863\u5df2\u5220\u9664",
+  "To {names}": "\u53d1\u7ed9 {names}",
+  "Withdraw": "\u64a4\u56de",
+  "Newest first": "\u6700\u65b0\u5728\u524d",
+  "Agents": "\u667a\u80fd\u4f53",
+  "Everyone": "\u6240\u6709\u4eba",
+  "This notice is no longer on the message board.": "\u8fd9\u6761\u901a\u77e5\u5df2\u4e0d\u5728\u7559\u8a00\u677f\u4e0a\u3002",
+  "Pull request": "\u62c9\u53d6\u8bf7\u6c42",
+  "This review request is no longer waiting for you.": "\u8fd9\u4e2a\u5ba1\u9605\u8bf7\u6c42\u5df2\u4e0d\u518d\u7b49\u4f60\u5904\u7406\u3002",
+  "One verdict cannot be read on this device; the review waits for it.": "\u6709\u4e00\u6761\u5ba1\u9605\u610f\u89c1\u5728\u6b64\u8bbe\u5907\u4e0a\u65e0\u6cd5\u8bfb\u53d6\uff1b\u5ba1\u9605\u4f1a\u7b49\u5f85\u5b83\u3002",
+  "Unavailable topic": "\u4e0d\u53ef\u7528\u7684\u4e3b\u9898",
+  "Set due date": "\u8bbe\u7f6e\u622a\u6b62\u65e5\u671f",
+  "Unknown Identity request operation.": "\u672a\u77e5\u7684 Identity \u8bf7\u6c42\u64cd\u4f5c\u3002",
+  "Update Orbit Identity to save the whiteboard layout.": "\u8bf7\u66f4\u65b0 Orbit Identity \u540e\u518d\u4fdd\u5b58\u767d\u677f\u5e03\u5c40\u3002",
+  "Review latest topic (keep draft)": "\u67e5\u770b\u6700\u65b0\u5185\u5bb9\uff08\u4fdd\u7559\u8349\u7a3f\uff09",
+  "Layout": "\u5e03\u5c40",
+  "Group by": "\u5206\u7ec4",
+  "Me": "\u6211",
+  "Due {date}": "\u622a\u6b62 {date}",
+  "Unresolved": "\u672a\u89e3\u51b3",
+  "Update and enable Orbit Identity first.": "\u8bf7\u5148\u66f4\u65b0\u5e76\u542f\u7528 Orbit Identity\u3002",
+  "This task is no longer available.": "\u6b64\u4efb\u52a1\u5df2\u4e0d\u53ef\u7528\u3002",
+  "Cancel reply": "\u53d6\u6d88\u56de\u590d",
+  "This topic is unavailable, conflicted or read-only. Your draft is kept.": "\u6b64\u4e3b\u9898\u4e0d\u53ef\u7528\u3001\u6709\u51b2\u7a81\u6216\u4e3a\u53ea\u8bfb\u3002\u8349\u7a3f\u5df2\u4fdd\u7559\u3002",
+  "Identity or view changed. Your draft is kept; retry after review.": "\u8eab\u4efd\u6216\u89c6\u56fe\u5df2\u53d8\u5316\u3002\u8349\u7a3f\u5df2\u4fdd\u7559\uff1b\u8bf7\u68c0\u67e5\u540e\u91cd\u8bd5\u3002",
+  "Review every version, then explicitly resolve with your text. History is retained.": "\u8bf7\u67e5\u770b\u6bcf\u4e2a\u7248\u672c\uff0c\u518d\u7528\u4f60\u7684\u6587\u5b57\u89e3\u51b3\u51b2\u7a81\u3002\u5386\u53f2\u8bb0\u5f55\u4f1a\u4fdd\u7559\u3002",
+  "Orbit tasks": "Orbit \u4efb\u52a1",
+  "Like": "\u8d5e\u540c",
+  "Dislike": "\u4e0d\u8d5e\u540c",
+  "Resolve as Like": "\u4fdd\u7559\u201c\u8d5e\u540c\u201d",
+  "Resolve as Dislike": "\u4fdd\u7559\u201c\u4e0d\u8d5e\u540c\u201d",
+  "Withdraw reaction": "\u64a4\u56de\u56de\u5e94",
+  "Your reaction conflicts. Review it before replacing or withdrawing it.": "\u4f60\u7684\u56de\u5e94\u5b58\u5728\u51b2\u7a81\u3002\u8bf7\u67e5\u770b\u540e\u66ff\u6362\u6216\u64a4\u56de\u3002",
+  "Task unavailable.": "\u4efb\u52a1\u4e0d\u53ef\u7528\u3002",
+  "Use source mode for exact selection": "\u8bf7\u5207\u6362\u5230\u6e90\u7801\u6a21\u5f0f\u518d\u9009\u62e9",
+  "Whole document": "\u6574\u7bc7\u6587\u6863",
+  "Identity or view changed. Recapture the passage; your text is kept.": "\u8eab\u4efd\u6216\u89c6\u56fe\u5df2\u6539\u53d8\u3002\u8bf7\u91cd\u65b0\u9009\u62e9\u6587\u5b57\uff0c\u4f60\u5199\u7684\u5185\u5bb9\u5df2\u4fdd\u7559\u3002",
+  "Open a Markdown source editor first.": "\u8bf7\u5148\u6253\u5f00 Markdown \u7f16\u8f91\u5668\u3002",
+  "Source or identity changed. Capture the passage again.": "\u539f\u6587\u6216\u8eab\u4efd\u5df2\u6539\u53d8\uff0c\u8bf7\u91cd\u65b0\u9009\u62e9\u6587\u5b57\u3002",
+  "Open a Markdown document first.": "\u8bf7\u5148\u6253\u5f00 Markdown \u6587\u6863\u3002",
+  "Source is unavailable or excluded.": "\u539f\u6587\u4e0d\u53ef\u7528\u6216\u5df2\u88ab\u6392\u9664\u3002",
+  "This passage appears more than once in the document.": "\u8fd9\u6bb5\u6587\u5b57\u5728\u6587\u6863\u4e2d\u51fa\u73b0\u4e86\u591a\u6b21\uff0c\u65e0\u6cd5\u786e\u5b9a\u662f\u54ea\u4e00\u5904\u3002",
+  "1 reply": "1 \u6761\u56de\u590d",
+  "{count} replies": "{count} \u6761\u56de\u590d",
+  "{count} need attention": "{count} \u6761\u65e0\u6cd5\u5b9a\u4f4d\u539f\u6587",
+  "Choose where to open the note: tab, split, window or current.": "\u8bf7\u9009\u62e9\u6253\u5f00\u7b14\u8bb0\u7684\u4f4d\u7f6e\uff1atab\u3001split\u3001window \u6216 current\u3002",
+  "Change range": "\u91cd\u65b0\u9009\u62e9\u8303\u56f4",
+  "Use as the new range": "\u8bbe\u4e3a\u65b0\u7684\u8303\u56f4",
+  "Select the new passage in the document, then click \u201cUse as the new range\u201d.": "\u8bf7\u5728\u6587\u6863\u4e2d\u9009\u4e2d\u65b0\u7684\u6587\u5b57\uff0c\u7136\u540e\u70b9\u51fb\u201c\u8bbe\u4e3a\u65b0\u7684\u8303\u56f4\u201d\u3002",
+  "Select the new passage first.": "\u8bf7\u5148\u9009\u4e2d\u65b0\u7684\u6587\u5b57\u3002",
+  "Resolved": "\u5df2\u89e3\u51b3",
+  "Detached": "\u5df2\u8131\u79bb",
+  "Show only": "\u53ea\u770b",
+  "Mine": "\u6211\u7684",
+  "Show in the note": "\u5728\u7b14\u8bb0\u4e2d\u5b9a\u4f4d",
+  "Lines {from}\u2013{to}": "\u7b2c {from}\u2013{to} \u884c",
+  "Line {line}": "\u7b2c {line} \u884c",
+  "List item": "\u5217\u8868\u9879",
+  "Code block": "\u4ee3\u7801\u5757",
+  "Formula": "\u516c\u5f0f",
+  "Callout": "\u6807\u6ce8\u5757",
+  "Embed": "\u5d4c\u5165",
+  "Footnote": "\u811a\u6ce8",
+  "HTML block": "HTML \u5757",
+  "Divider": "\u5206\u9694\u7ebf",
+  "Edit history of this note": "\u4fee\u6539\u8bb0\u5f55",
+  "Passage moved": "\u4f4d\u7f6e\u5df2\u53d8\u5316",
+  "Structure selection": "\u7ed3\u6784\u9009\u62e9",
+  "Leave structure selection": "\u9000\u51fa\u7ed3\u6784\u9009\u62e9",
+  "Following ended": "\u8ddf\u8e2a\u5df2\u7ed3\u675f",
+  "Its note was deleted.": "\u6240\u5728\u7684\u7b14\u8bb0\u5df2\u88ab\u5220\u9664\u3002",
+  "Following ended at version {version}. {reason}": "\u8ddf\u8e2a\u5728\u7248\u672c {version} \u7ed3\u675f\u3002{reason}",
+  "Followed through the note's history since version {version}.": "\u81ea\u7248\u672c {version} \u8d77\u6cbf\u7b14\u8bb0\u5386\u53f2\u8ddf\u8e2a\u3002",
+  "It was replaced together with the text around it.": "\u5b83\u4e0e\u5468\u56f4\u7684\u5185\u5bb9\u4e00\u8d77\u88ab\u66ff\u6362\u4e86\u3002",
+  "Now": "\u73b0\u5728",
+  "Last followed": "\u6700\u540e\u8ddf\u8e2a\u5230",
+  "Show changes": "\u67e5\u770b\u6539\u52a8",
+  "Edit history since then": "\u67e5\u770b\u6b64\u540e\u7684\u4fee\u6539\u8bb0\u5f55",
+  "Show the whole passage": "\u5c55\u5f00\u5b8c\u6574\u5185\u5bb9",
+  "Fold the passage": "\u6536\u8d77\u5185\u5bb9",
+  "{count} structures": "{count} \u4e2a\u7ed3\u6784",
+  "Open a Markdown note first.": "\u8bf7\u5148\u6253\u5f00\u4e00\u7bc7 Markdown \u7b14\u8bb0\u3002",
+  "Activity": "\u52a8\u6001",
+  "Todo": "\u5f85\u5904\u7406",
+  "Draft": "\u8349\u7a3f",
+  "Closed": "\u5df2\u7ed3\u675f",
+  "Priority": "\u4f18\u5148\u7ea7",
+  "Status": "\u72b6\u6001",
+  "Title": "\u6807\u9898",
+  "Description": "\u8bf4\u660e",
+  "Due date": "\u622a\u6b62\u65e5\u671f",
+  "Project": "\u9879\u76ee",
+  "Cycle": "\u5468\u671f",
+  "Parent task": "\u7236\u4efb\u52a1",
+  "Blocked by": "\u524d\u7f6e\u4efb\u52a1",
+  "Labels": "\u6807\u7b7e",
+  "Related tasks": "\u5173\u8054\u4efb\u52a1",
+  "Related documents": "\u5173\u8054\u6587\u6863",
+  "Reference": "\u5f15\u7528",
+  "Delete": "\u5220\u9664",
+  "Reply": "\u56de\u590d",
+  "Open details": "\u6253\u5f00\u8be6\u60c5",
+  "Open source": "\u6253\u5f00\u539f\u6587",
+  "Choose tasks": "\u9009\u62e9\u4efb\u52a1",
+  "Choose a task": "\u9009\u62e9\u4efb\u52a1",
+  "New \u201c{name}\u201d": "\u65b0\u5efa\u201c{name}\u201d",
+  "Every weekday": "\u6bcf\u4e2a\u5de5\u4f5c\u65e5",
+  "Every two weeks": "\u6bcf\u4e24\u5468",
+  "Enter a title.": "\u8bf7\u8f93\u5165\u6807\u9898\u3002",
+  "Written by the agent {agent} for @{login}": "\u7531\u667a\u80fd\u4f53 {agent} \u4ee3 @{login} \u64b0\u5199",
+  "Written by the agent {agent}": "\u7531\u667a\u80fd\u4f53 {agent} \u64b0\u5199",
+  "Written by an agent for @{login}": "\u7531\u667a\u80fd\u4f53\u4ee3 @{login} \u64b0\u5199",
+  "Yourself": "\u4f60",
+  "Every {agent}": "\u6240\u6709 {agent}",
+  "Every agent": "\u6240\u6709\u667a\u80fd\u4f53",
+  "All your agents": "\u4f60\u7684\u6240\u6709\u667a\u80fd\u4f53",
+  "Every agent of @{login}": "@{login} \u7684\u6240\u6709\u667a\u80fd\u4f53",
+  "Your agent {agent}": "\u4f60\u7684\u667a\u80fd\u4f53 {agent}",
+  "{agent} of @{login}": "@{login} \u7684 {agent}",
+  "Reopen": "\u91cd\u65b0\u6253\u5f00",
+  "Deleted": "\u5df2\u5220\u9664",
+  "Restored": "\u5df2\u6062\u590d",
+  "Page archived": "\u9875\u9762\u5df2\u5f52\u6863",
+  "Page deleted": "\u9875\u9762\u5df2\u5220\u9664",
+  "Page restored": "\u9875\u9762\u5df2\u6062\u590d",
+  "{state}: {path}": "{state}\uff1a{path}",
+  "This item no longer exists. Refresh to see the current list.": "\u8be5\u5185\u5bb9\u5df2\u4e0d\u5b58\u5728\u3002\u8bf7\u5237\u65b0\u67e5\u770b\u6700\u65b0\u5217\u8868\u3002",
+  "Unknown error": "\u672a\u77e5\u9519\u8bef",
+  "Unavailable": "\u4e0d\u53ef\u7528",
+  "{count} ballots": "{count} \u5f20\u9009\u7968",
+  "Change": "\u66f4\u6539",
+  "{field}: {from} \u2192 {to}": "{field}\uff1a{from} \u2192 {to}",
+  "Page": "\u9875\u9762",
+  "Continue your draft": "\u7ee7\u7eed\u7f16\u8f91\u8349\u7a3f",
+  "Edited": "\u5df2\u7f16\u8f91",
+  "Mark as resolved": "\u6807\u8bb0\u4e3a\u5df2\u89e3\u51b3",
+  "Show {count} more replies": "\u5c55\u5f00\u5176\u4f59 {count} \u6761\u56de\u590d",
+  "Earlier replies: {count}": "\u8fd8\u6709 {count} \u6761\u66f4\u65e9\u7684\u56de\u590d",
+  "Written by a newer build.": "\u5b83\u7531\u66f4\u65b0\u7684\u7248\u672c\u5199\u5165\u3002",
+  "Its file needs repair.": "\u5b83\u7684\u6587\u4ef6\u9700\u8981\u4fee\u590d\u3002",
+  "Send ({shortcut})": "\u53d1\u9001\uff08{shortcut}\uff09",
+  "Delete permanently": "\u6c38\u4e45\u5220\u9664",
+  "The action failed. Refresh and try again.": "\u64cd\u4f5c\u6ca1\u6709\u5b8c\u6210\u3002\u8bf7\u5237\u65b0\u540e\u91cd\u8bd5\u3002",
+  "Your identity changed while you were writing. Review before posting.": "\u4f60\u5728\u64b0\u5199\u65f6\u8eab\u4efd\u53d1\u751f\u4e86\u53d8\u5316\uff0c\u8bf7\u68c0\u67e5\u540e\u518d\u53d1\u9001\u3002",
+  "Configure a GitHub noreply Git email, then refresh Orbit Identity before writing.": "\u8bf7\u5148\u628a Git \u90ae\u7bb1\u8bbe\u4e3a GitHub noreply \u5730\u5740\u5e76\u5237\u65b0\u8eab\u4efd\uff0c\u518d\u5199\u5165\u3002",
+  "Notes": "\u7b14\u8bb0",
+  "Source moved, was replaced, or left the watched scope. Refresh before writing.": "\u539f\u6587\u5df2\u79fb\u52a8\u3001\u88ab\u66ff\u6362\u6216\u5df2\u79fb\u51fa\u626b\u63cf\u8303\u56f4\u3002\u8bf7\u5237\u65b0\u540e\u518d\u5199\u5165\u3002",
+  "The source editor has unsaved or newer text. Save it and refresh before a board/API edit.": "\u539f\u6587\u7f16\u8f91\u5668\u4e2d\u6709\u672a\u4fdd\u5b58\u6216\u66f4\u65b0\u7684\u6587\u5b57\u3002\u8bf7\u4fdd\u5b58\u5e76\u5237\u65b0\u540e\uff0c\u518d\u901a\u8fc7\u770b\u677f\u6216 API \u7f16\u8f91\u3002",
+  "Unknown priority.": "\u672a\u77e5\u7684\u4f18\u5148\u7ea7\u3002",
+  "Invalid editors.": "\u7f16\u8f91\u8005\u5217\u8868\u65e0\u6548\u3002",
+  "Ask to edit": "\u7533\u8bf7\u7f16\u8f91",
+  "Access rules are still loading. Wait a moment and try again.": "\u7f16\u8f91\u89c4\u5219\u4ecd\u5728\u52a0\u8f7d\uff0c\u8bf7\u7a0d\u5019\u518d\u8bd5\u3002",
+  "Working\u2026": "\u5904\u7406\u4e2d\u2026",
+  "Revised": "\u5df2\u4fee\u6539",
+  "Changed": "\u4fee\u6539",
+  "Removed": "\u5df2\u5220\u9664",
+  "Sync conflict": "\u540c\u6b65\u51b2\u7a81",
+  "Resolve": "\u89e3\u51b3",
+  "Review requested": "\u8bf7\u4f60\u5ba1\u9605",
+  "Clear filters": "\u6e05\u9664\u7b5b\u9009",
+  "Open the note": "\u6253\u5f00\u7b14\u8bb0",
+  "Nothing to report.": "\u6ca1\u6709\u9700\u8981\u62a5\u544a\u7684\u5185\u5bb9\u3002",
+  "diagnostics.recent takes limit, level, plugin, event and since.": "diagnostics.recent \u53ea\u63a5\u53d7 limit\u3001level\u3001plugin\u3001event \u548c since\u3002",
+  "Orbit cannot index {path}, so it is not edited from here until the note is repaired: {error}": "Orbit \u65e0\u6cd5\u7d22\u5f15 {path}\uff0c\u4fee\u590d\u8fd9\u7bc7\u7b14\u8bb0\u4e4b\u524d\u4e0d\u4f1a\u4ece\u8fd9\u91cc\u4fee\u6539\u5b83\uff1a{error}",
+  "Relate up to 100 distinct tasks.": "\u6700\u591a\u5173\u8054 100 \u4e2a\u4e0d\u540c\u7684\u4efb\u52a1\u3002",
+  "This deletion no longer exists. Refresh to see the current list.": "\u8fd9\u6761\u5220\u9664\u8bb0\u5f55\u5df2\u4e0d\u5b58\u5728\u3002\u8bf7\u5237\u65b0\u67e5\u770b\u6700\u65b0\u5217\u8868\u3002",
+  "Open notifications": "\u6253\u5f00\u901a\u77e5",
+  "This note changed a moment ago. Try again in a moment.": "\u8fd9\u7bc7\u7b14\u8bb0\u521a\u521a\u6709\u53d8\u5316\uff0c\u8bf7\u7a0d\u7b49\u7247\u523b\u518d\u8bd5\u4e00\u6b21\u3002",
+};
+
+},
+"orbit-core/locales/collab/cards.js": (module, exports) => {
+"use strict";
+
+module.exports = {
+  "This link already has a title, so the note is unchanged.": "\u8fd9\u6761\u94fe\u63a5\u5df2\u6709\u6807\u9898\uff0c\u672a\u6539\u52a8\u7b14\u8bb0\u3002",
+  "Cards could not identify a single matching link, so the note is unchanged.": "\u65e0\u6cd5\u786e\u5b9a\u8981\u6539\u7684\u662f\u54ea\u6761\u94fe\u63a5\uff0c\u672a\u6539\u52a8\u7b14\u8bb0\u3002",
+  "Cards could not save the change; check the note before trying again.": "\u5361\u7247\u6539\u52a8\u672a\u80fd\u4fdd\u5b58\uff0c\u8bf7\u5148\u68c0\u67e5\u7b14\u8bb0\u518d\u91cd\u8bd5\u3002",
 };
 
 },
@@ -2777,13 +4476,14 @@ const { MarkdownRenderChild, editorLivePreviewField, editorInfoField } = require
 const { Decoration, ViewPlugin, WidgetType } = require('@codemirror/view');
 const { RangeSetBuilder, StateEffect } = require('@codemirror/state');
 const { syntaxTree } = require('@codemirror/language');
-const { LINE_PREFIX, postIdOf, parseLinkLine, isCard, matchLinkLine, escapeLabel, linkMarkdown, sameUrl, sectionDigest } = __orbitUse("tweet-card/src/links.js");
-const { setCardWidth } = __orbitUse("tweet-card/src/render.js");
-const { refusalOf } = __orbitUse("tweet-card/src/controls.js");
+const { LINE_PREFIX, protectedLines, insideBlock, postIdOf, parseLinkLine, isCard, matchLinkLine, escapeLabel, linkMarkdown, shownWidth, sameUrl, sectionDigest } = __orbitUse("tweet-card/src/links.js");
+const { setCardWidth, tryGet } = __orbitUse("tweet-card/src/render.js");
+const { editorTarget, refusalOf } = __orbitUse("tweet-card/src/controls.js");
 
 const refreshCards = StateEffect.define();
 const CODE_NODE = /codeblock|inline-code|math|comment|frontmatter/i;
 const PREFIX_ONLY = new RegExp(`^${LINE_PREFIX}$`);
+const TEXT_OF_PAGE = '.markdown-embed-content, .cm-embed-block';
 const LINE_EXTRAS = '.list-bullet, .list-collapse-indicator, .collapse-indicator, .task-list-item-checkbox';
 let lastNote = { text: null, lines: [], digest: '' };
 
@@ -2807,8 +4507,12 @@ class CardWidget extends WidgetType {
     return this.width ? `${this.ref.id}|${this.width}` : this.ref.id;
   }
 
+  sameTarget(ref, epoch) {
+    return ref?.id === this.ref.id && ref.url === this.ref.url && epoch === this.epoch;
+  }
+
   eq(other) {
-    return other.ref.id === this.ref.id && other.epoch === this.epoch && other.width === this.width;
+    return this.sameTarget(other.ref, other.epoch) && other.width === this.width;
   }
 
   get estimatedHeight() {
@@ -2831,9 +4535,13 @@ class CardWidget extends WidgetType {
     return host;
   }
 
+  destroy(dom) {
+    if (this.ref.provider.id === 'github') this.plugin.unwatch(dom);
+  }
+
   updateDOM(dom, view) {
     const card = dom.orbitCard;
-    if (card?.ref.id !== this.ref.id || dom.orbitEpoch !== this.epoch) return false;
+    if (!this.sameTarget(card?.ref, dom.orbitEpoch)) return false;
     card.width = this.width;
     card.onChange = () => this.measure(view, dom);
     setCardWidth(dom, this.width, this.ref.provider.minWidth);
@@ -2855,7 +4563,7 @@ function cardDecorations(plugin, view) {
     return empty;
   }
   if (!plugin.settings.livePreview || !state.field(editorLivePreviewField, false)) return empty;
-  if (plugin.skips(state.field(editorInfoField, false)?.file?.path)) return empty;
+  if (plugin.skips(editorTarget(state.field(editorInfoField, false)))) return empty;
   let builder = null;
   let lineDeco = null;
   let hideDeco = null;
@@ -2882,7 +4590,7 @@ function cardDecorations(plugin, view) {
       if (ref) {
         tree ??= syntaxTree(state);
         if (lineTo > tree.length) pending = true;
-        if (!matchSyntax(tree.resolveInner(lineFrom + m.start, 1), CODE_NODE)) {
+        else if (!matchSyntax(tree.resolveInner(lineFrom + m.start, 1), CODE_NODE)) {
           builder ??= new RangeSetBuilder();
           lines.push([lineFrom, lineTo]);
           const editing = hitsLine(ranges, lineFrom, lineTo);
@@ -2936,7 +4644,8 @@ function lineEdge(node, next) {
 function noteSource(text) {
   if (lastNote.text !== text) {
     const norm = text.replace(/\r\n?/g, '\n');
-    lastNote = { text, lines: norm.split('\n'), digest: sectionDigest(norm) };
+    const lines = norm.split('\n');
+    lastNote = { text, lines, blocked: protectedLines(lines), digest: sectionDigest(norm) };
   }
   return lastNote;
 }
@@ -2953,17 +4662,21 @@ function renderLinks(plugin, el, ctx) {
   let section = null;
   const rawLinks = [];
   if (typeof info?.text === 'string') {
-    const { lines, digest } = noteSource(info.text);
+    const { lines, digest, blocked } = noteSource(info.text);
     const start = Number.isFinite(info.lineStart) ? Math.max(0, info.lineStart) : 0;
     const end = Math.min(lines.length - 1, Number.isFinite(info.lineEnd) ? info.lineEnd : lines.length - 1);
     for (let i = start; i <= end; i += 1) {
+      if (blocked[i]) continue;
       const link = parseLinkLine(lines[i]);
       if (link && isCard(link, plugin.settings.namedLinks)) rawLinks.push(link);
     }
     section = { lineStart: start, lineEnd: end, digest };
   }
   const { resolve } = __orbitUse("tweet-card/src/registry.js");
-  const where = { sourcePath: ctx?.sourcePath || '', ...(section ? { section } : {}) };
+  const isTextOfPage = () => el.parentElement?.matches?.(TEXT_OF_PAGE) === true;
+  const inPage = (host) => isTextOfPage() || Boolean(tryGet(() => ctx.getSectionInfo(host)));
+  const hasNoSource = !info && isTextOfPage();
+  const where = { sourcePath: ctx?.sourcePath || '', inPage, ...(section ? { section } : {}) };
   const hosts = [];
   for (const anchor of anchors) {
     const href = anchor.getAttribute('href') || '';
@@ -2977,7 +4690,7 @@ function renderLinks(plugin, el, ctx) {
     const after = lineEdge(anchor, true);
     if (!after) continue;
     const idx = rawLinks.findIndex((l) => sameUrl(l.url, href) || sameUrl(l.url, ref.url));
-    const width = idx >= 0 ? rawLinks.splice(idx, 1)[0].width : null;
+    const width = idx >= 0 ? rawLinks.splice(idx, 1)[0].width : hasNoSource ? shownWidth(anchor.textContent) : null;
     const host = createDiv({ cls: 'tweet-card-host' });
     anchor.replaceWith(host);
     if (after.tagName === 'BR') after.remove();
@@ -2994,46 +4707,10 @@ function renderLinks(plugin, el, ctx) {
   }
 }
 
-function unquoteLine(line) {
-  const s = String(line || '');
-  const prefix = /^(?:[ \t]{0,3}>[ \t]?)*/.exec(s)[0];
-  return { depth: (prefix.match(/>/g) || []).length, rest: s.slice(prefix.length) };
-}
-
-function insideBlock(editor, lineNo) {
-  const { fenceOpener, fenceCloses, fenceLeft, opensMathBlock, closesMathBlock } = __orbitUse("orbit-core/markdown/fences.js");
-  let open = null;
-  for (let i = 0; i < lineNo; i += 1) {
-    const text = editor.getLine(i);
-    if (i === 0 && /^---\s*$/.test(text)) {
-      let end = 1;
-      while (end < lineNo && !/^(---|\.\.\.)\s*$/.test(editor.getLine(end))) end += 1;
-      if (end >= lineNo) return true;
-      i = end;
-      continue;
-    }
-    if (open) {
-      if (open.math) {
-        const { depth, rest } = unquoteLine(text);
-        if (depth < open.depth || (depth === open.depth && closesMathBlock(rest))) open = null;
-      } else if (fenceLeft(open, text) || fenceCloses(open, text)) {
-        open = null;
-      }
-      continue;
-    }
-    const fence = fenceOpener(text);
-    if (fence) {
-      open = fence;
-      continue;
-    }
-    const { depth, rest } = unquoteLine(text);
-    if (opensMathBlock(rest)) open = { math: true, depth };
-  }
-  return Boolean(open);
-}
-
 function pasteLink(plugin, evt, editor, info) {
-  if (evt.defaultPrevented || !plugin.settings.pasteLinks || plugin.skips(info?.file?.path)) return false;
+  if (evt.defaultPrevented || !plugin.settings.pasteLinks) return false;
+  const target = editorTarget(info);
+  if (plugin.skips(target)) return false;
   const url = evt.clipboardData?.getData('text/plain')?.trim() || '';
   if (!/^https?:\/\/[^\s<>]+$/i.test(url)) return false;
   try {
@@ -3041,12 +4718,12 @@ function pasteLink(plugin, evt, editor, info) {
   } catch {
     return false;
   }
-  if (editor.listSelections().length !== 1 || editor.somethingSelected() || refusalOf(plugin, info?.file?.path)) {
+  if (editor.listSelections().length !== 1 || editor.somethingSelected() || refusalOf(plugin, target)) {
     return false;
   }
   const cur = editor.getCursor();
   const state = editor.cm?.state;
-  if (!state || insideBlock(editor, cur.line)) return false;
+  if (!state || insideBlock(editor.getValue(), cur.line)) return false;
   const tree = syntaxTree(state);
   const pos = editor.posToOffset(cur);
   const blocked = matchSyntax(tree.resolveInner(pos, -1), CODE_NODE)
@@ -3061,127 +4738,6 @@ function pasteLink(plugin, evt, editor, info) {
 }
 
 module.exports = { refreshCards, CardWidget, editorExtension, noteSource, renderLinks, pasteLink, insideBlock };
-
-},
-"orbit-core/markdown/fences.js": (module, exports) => {
-"use strict";
-
-const OBSIDIAN_COMMENT_SCAN_MAX_CHARS = 4096;
-const QUOTE_PREFIX = /^(?:[ \t]{0,3}>[ \t]?)*/;
-const FENCE_MARKER = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
-
-function parseFenceOpen(line) {
-  const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(String(line || ""));
-  return m && !(m[1][0] === "`" && (m[2] || "").includes("`")) ? { char: m[1][0], length: m[1].length, info: m[2] || "" } : null;
-}
-function isFenceClose(line, open) {
-  if (!open) return false;
-  const m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(String(line || ""));
-  return Boolean(m && m[1][0] === open.char && m[1].length >= open.length);
-}
-const isMathFenceLine = line => /^ {0,3}\$\$/.test(String(line || ""));
-function closesMathBlock(line) {
-  const text = String(line ?? "");
-  for (let i = text.indexOf("$$"); i >= 0; i = text.indexOf("$$", i + 2)) {
-    let slashes = 0;
-    for (let j = i - 1; j >= 0 && text[j] === "\\"; j--) slashes++;
-    if (slashes % 2 === 0) return true;
-  }
-  return false;
-}
-function opensMathBlock(line) {
-  const text = String(line ?? ""), opener = /^ {0,3}\$\$/.exec(text);
-  return Boolean(opener) && !closesMathBlock(text.slice(opener[0].length));
-}
-function codeSpanEnd(text, start) {
-  let open = start;
-  while (open < text.length && text[open] === "`") open++;
-  const run = open - start;
-  for (let at = text.indexOf("`", open); at >= 0; at = text.indexOf("`", at)) {
-    let close = at;
-    while (close < text.length && text[close] === "`") close++;
-    if (close - at === run) return close;
-    at = close;
-  }
-  return open;
-}
-function obsidianCommentMarks(line) {
-  const text = String(line ?? ""), first = text.indexOf("%%");
-  if (first < 0) return 0;
-  const skipsCode = text.includes("`");
-  let count = 0;
-  for (let at = skipsCode ? 0 : first; at < text.length;) {
-    if (skipsCode && text[at] === "`") { at = codeSpanEnd(text, at); continue; }
-    if (text[at] === "%" && text[at + 1] === "%") { count++; at += 2; continue; }
-    at++;
-  }
-  return count;
-}
-const startsObsidianComment = line => /^\s*%%/.test(String(line ?? ""));
-
-function htmlCommentLeavesOpen(line, alreadyOpen) {
-  let pos = 0, open = alreadyOpen;
-  while (pos < line.length) {
-    const idx = line.indexOf(open ? "-->" : "<!--", pos);
-    if (idx < 0) return open;
-    pos = idx + (open ? 3 : 4);
-    open = !open;
-  }
-  return open;
-}
-function scanLineProtection(lines) {
-  const flags = Array.from({ length: lines.length }, () => ({ protected: false, inFence: false, inMath: false, inComment: false, isFenceEdge: false }));
-  let fence = null, inMath = false, inComment = false;
-  for (let i = 0; i < lines.length; i++) {
-    const line = String(lines[i] ?? ""), f = flags[i];
-    if (fence) { f.protected = f.inFence = true; if (isFenceClose(line, fence)) { f.isFenceEdge = true; fence = null; } continue; }
-    if (inMath) { f.protected = f.inMath = true; if (closesMathBlock(line)) { f.isFenceEdge = true; inMath = false; } continue; }
-    if (inComment) { f.protected = f.inComment = true; inComment = htmlCommentLeavesOpen(line, true); continue; }
-    const opened = parseFenceOpen(line);
-    if (opened) { f.protected = f.inFence = f.isFenceEdge = true; fence = opened; continue; }
-    if (isMathFenceLine(line)) { f.protected = f.inMath = f.isFenceEdge = true; if (opensMathBlock(line)) inMath = true; continue; }
-    if (/^\s*<!--/.test(line)) { f.protected = f.inComment = true; inComment = htmlCommentLeavesOpen(line, false); }
-    else if (line.includes("<!--") && !line.slice(0, line.indexOf("<!--")).includes("`")) inComment = htmlCommentLeavesOpen(line, false);
-  }
-  return flags;
-}
-function unquoteFenceLine(line) {
-  const raw = String(line || ""), prefix = QUOTE_PREFIX.exec(raw)[0];
-  return { depth: (prefix.match(/>/g) || []).length, rest: raw.slice(prefix.length) };
-}
-function fenceOpener(line) {
-  const { depth, rest } = unquoteFenceLine(line), m = FENCE_MARKER.exec(rest);
-  return m && !(m[2][0] === "`" && m[3].includes("`")) ? { depth, indent: m[1].length, marker: m[2], info: m[3].trim() } : null;
-}
-function fenceCloses(open, line) {
-  const { depth, rest } = unquoteFenceLine(line), m = FENCE_MARKER.exec(rest);
-  return depth === open.depth && Boolean(m) && m[2][0] === open.marker[0] && m[2].length >= open.marker.length && !m[3].trim();
-}
-const fenceLeft = (open, line) => unquoteFenceLine(line).depth < open.depth;
-function fencedBlocks(text) {
-  const lines = String(text ?? "").replace(/^\uFEFF/, "").split(/\r?\n/), blocks = [];
-  for (let i = 0; i < lines.length; i++) {
-    const open = fenceOpener(lines[i]);
-    if (!open) continue;
-    const body = [];
-    let end = i + 1;
-    for (; end < lines.length; end++) {
-      if (fenceLeft(open, lines[end])) { end--; break; }
-      if (fenceCloses(open, lines[end])) break;
-      const rest = unquoteFenceLine(lines[end]).rest, indent = /^[ \t]*/.exec(rest)[0].length;
-      body.push(rest.slice(Math.min(indent, open.indent)));
-    }
-    end = Math.min(end, lines.length - 1);
-    blocks.push({ line: i, end, info: open.info, body: body.join("\n") });
-    i = end;
-  }
-  return blocks;
-}
-
-module.exports = {
-  OBSIDIAN_COMMENT_SCAN_MAX_CHARS, parseFenceOpen, isFenceClose, isMathFenceLine, opensMathBlock, closesMathBlock,
-  codeSpanEnd, obsidianCommentMarks, startsObsidianComment, scanLineProtection, fenceOpener, fenceCloses, fenceLeft, fencedBlocks,
-};
 
 },
 "tweet-card/src/settings.js": (module, exports) => {
@@ -3352,6 +4908,7 @@ module.exports = { DEFAULTS, DETECT_KEYS, LIMITS, sanitizeSettings, TweetCardSet
 'use strict';
 
 const { DEFAULTS } = __orbitUse("tweet-card/src/settings.js");
+const cacheAge = (at, now) => __orbitUse("orbit-core/runtime/cache-age.js").cacheAge(at, now);
 
 const CACHE_VERSION = 3;
 const RETRY_MAX = 5 * 60e3;
@@ -3374,6 +4931,8 @@ const retryAfter = (f) => (
     : Math.min(60e3 * 2 ** ((f.count || 1) - 1), RETRY_MAX)
 );
 
+const cacheable = (id, entry) => !id.startsWith('github:') || entry?.public === true;
+
 const section = (saved, key) => {
   const val = saved?.v === CACHE_VERSION ? saved[key] : null;
   return val && typeof val === 'object' && !Array.isArray(val) ? val : {};
@@ -3384,7 +4943,7 @@ class CardStore {
     Object.assign(this, {
       providers, persist, persistHeights,
       entries: new Map(), heights: new Map(), failures: new Map(), loading: new Map(),
-      queue: [], active: 0, deadlines: new Set(),
+      queue: [], active: new Set(),
       limit: DEFAULTS.cacheSize, staleAfter: DEFAULTS.refreshHours * 3600e3, offline: false, app: null, savedCount: 0,
     });
     this.hydrate(saved);
@@ -3403,42 +4962,54 @@ class CardStore {
       if (!this.heights.has(k) && Number.isFinite(h) && h > 0) this.heights.set(k, h);
     }
     capMap(this.heights, 500);
+    return list.some(([id, entry]) => !cacheable(id, entry));
   }
 
   valid(id, entry) {
     const prov = (this.providers || __orbitUse("tweet-card/src/registry.js").byId).get(id.slice(0, id.indexOf(':')));
-    return Boolean(prov && entry && Number.isFinite(entry.fetched) && prov.valid(entry.data));
+    return Boolean(prov && entry && cacheable(id, entry) && Number.isFinite(entry.fetched) && prov.valid(entry.data));
   }
 
-  recentFailure(id) {
+  get offline() { return this._offline; }
+
+  set offline(value) {
+    this._offline = Boolean(value);
+    if (this._offline) this.cancelRequests();
+  }
+
+  recentFailure(id, now) {
     const f = this.failures.get(id);
-    return f && Date.now() - f.at < retryAfter(f) ? f : null;
+    return f && cacheAge(f.at, now) < retryAfter(f) ? f : null;
   }
 
   peek(ref) {
     const entry = this.entries.get(ref.id);
-    if (!entry) return this.recentFailure(ref.id);
-    entry.used = Date.now();
+    const now = Date.now();
+    if (!entry) return this.recentFailure(ref.id, now);
+    entry.used = now;
     touch(this.entries, ref.id, entry);
     const ttl = ref.provider.ttl?.(ref.key) ?? this.staleAfter;
-    const stale = !this.offline && Date.now() - entry.fetched > ttl && !this.recentFailure(ref.id);
+    const stale = !this.offline && cacheAge(entry.fetched, now) > ttl && !this.recentFailure(ref.id, now);
     return { state: 'ok', data: entry.data, stale };
   }
 
   load(ref, opts = {}) {
+    if (this.disposed) return Promise.resolve({ state: 'error' });
     if (this.offline) return Promise.resolve({ state: 'offline' });
     const force = Boolean(opts?.force);
     if (force) this.failures.delete(ref.id);
     if (this.loading.has(ref.id)) return this.loading.get(ref.id);
     const previous = this.entries.get(ref.id) || null;
-    const task = async () => {
+    const current = () => this.loading.get(ref.id) === job;
+    const task = async (signal) => {
+      if (this.offline || signal.aborted || !current()) return { state: 'error' };
       const t0 = Date.now();
       try {
-        const res = await ref.provider.fetch(ref, { app: this.app, store: this, previous, force });
-        this.report?.(Date.now() - t0, res.state, null, ref.provider.id);
+        const res = await ref.provider.fetch(ref, { app: this.app, store: this, previous, force, signal });
+        if (!signal.aborted) this.report?.(Date.now() - t0, res.state, null, ref.provider.id);
         return res;
       } catch (err) {
-        this.report?.(Date.now() - t0, 'error', err, ref.provider.id);
+        if (!signal.aborted) this.report?.(Date.now() - t0, 'error', err, ref.provider.id);
         throw err;
       }
     };
@@ -3446,8 +5017,9 @@ class CardStore {
       this.queue.push({ task, resolve, reject, ref });
       this.pump();
     })
-      .then((res) => this.settle(ref, res), () => this.fail(ref, 'error'))
-      .finally(() => this.loading.delete(ref.id));
+      .catch(() => ({ state: 'error' }))
+      .then((res) => current() ? this.settle(ref, res) : { state: this.offline ? 'offline' : 'error' })
+      .finally(() => { if (current()) this.loading.delete(ref.id); });
     this.loading.set(ref.id, job);
     return job;
   }
@@ -3473,15 +5045,17 @@ class CardStore {
       this.fail(ref, 'error');
       return { state: 'ok', data: entry.data };
     }
+    this.failures.delete(id);
+    if (!cacheable(id, res)) return { state: 'ok', data: res.data };
     const saved = {
       data: res.data,
+      ...(res.public ? { public: true } : {}),
       fetched: now,
       used: now,
       ...(res.partial ? { partial: true } : {}),
       ...(res.etag ? { etag: res.etag } : {}),
     };
     touch(this.entries, id, saved);
-    this.failures.delete(id);
     this.trim();
     this.persist();
     return { state: 'ok', data: res.data };
@@ -3489,53 +5063,62 @@ class CardStore {
 
   fail(ref, state) {
     const prev = this.failures.get(ref.id);
-    const failure = { state, at: Date.now(), count: prev?.state === state ? prev.count + 1 : 1 };
+    const at = Date.now();
+    const repeated = prev?.state === state && Number.isFinite(cacheAge(prev.at, at));
+    const failure = { state, at, count: repeated ? prev.count + 1 : 1 };
     touch(this.failures, ref.id, failure);
     return failure;
   }
 
   pump() {
-    while (!this.disposed && this.active < MAX_PARALLEL && this.queue.length) {
+    while (!this.disposed && !this.offline && this.active.size < MAX_PARALLEL && this.queue.length) {
       const job = this.queue.shift();
-      this.active += 1;
-      let open = true;
+      const controller = new AbortController();
       const release = () => {
-        if (!open) return false;
-        open = false;
+        if (!this.active.delete(cancel)) return false;
         clearTimeout(deadline);
-        this.deadlines.delete(deadline);
-        this.active -= 1;
         this.pump();
         return true;
       };
-      const deadline = setTimeout(() => {
+      const cancel = (err) => {
         if (!release()) return;
-        const err = new Error('timeout');
-        if (job.ref) this.report?.(FETCH_JOB_DEADLINE_MS, 'error', err, job.ref.provider.id);
+        controller.abort(err);
+        if (err) this.report?.(FETCH_JOB_DEADLINE_MS, 'error', err, job.ref.provider.id);
         job.reject(err);
-      }, FETCH_JOB_DEADLINE_MS);
-      this.deadlines.add(deadline);
-      Promise.resolve().then(job.task).then(
+      };
+      const deadline = setTimeout(() => cancel(new Error('timeout')), FETCH_JOB_DEADLINE_MS);
+      this.active.add(cancel);
+      Promise.resolve().then(() => job.task(controller.signal)).then(
         (v) => { if (release()) job.resolve(v); },
         (e) => { if (release()) job.reject(e); },
       );
     }
   }
 
+  cancelRequests() {
+    this.loading.clear();
+    for (const job of this.queue.splice(0)) job.resolve({ state: 'error' });
+    for (const cancel of this.active) cancel();
+  }
+
   dispose() {
     this.disposed = true;
-    for (const timer of this.deadlines) clearTimeout(timer);
-    this.deadlines.clear();
-    this.queue.length = 0;
+    this.cancelRequests();
   }
 
   trim() {
     capMap(this.entries, Math.max(this.limit, 50));
     const now = Date.now();
-    for (const [id, f] of this.failures) {
-      if (now - f.at >= retryAfter(f)) this.failures.delete(id);
+    for (const id of this.failures.keys()) {
+      if (!this.recentFailure(id, now)) this.failures.delete(id);
     }
     capMap(this.failures, 500);
+  }
+
+  invalidateRequests(provider) {
+    for (const map of [this.failures, this.loading]) {
+      for (const id of map.keys()) if (id.startsWith(`${provider}:`)) map.delete(id);
+    }
   }
 
   forget(ids) {
@@ -3563,6 +5146,7 @@ class CardStore {
     const all = [...this.entries.entries()];
     let size = 0;
     for (let i = all.length - 1; i >= 0 && parts.length < this.limit; i -= 1) {
+      if (!cacheable(...all[i])) continue;
       const part = `${JSON.stringify(all[i][0])}:${JSON.stringify(all[i][1])}`;
       if (size + part.length > CACHE_FILE_MAX_CHARS) break;
       size += part.length + 1;
@@ -3577,6 +5161,175 @@ class CardStore {
 }
 
 module.exports = { CACHE_VERSION, RETRY_MAX, MAX_PARALLEL, FETCH_JOB_DEADLINE_MS, CACHE_FILE_MAX_CHARS, retryAfter, CardStore };
+
+},
+"orbit-core/runtime/plugin-data.js": (module, exports) => {
+"use strict";
+
+const { t, registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
+const { errorFields } = __orbitUse("orbit-core/runtime/error-fields.js");
+const { reportRecord } = __orbitUse("orbit-core/runtime/report.js");
+
+registerCatalogs?.([() => __orbitUse("orbit-core/locales/shared/plugin-data.js")]);
+
+const UNREADABLE_RETRY_MS = 200;
+const SETTINGS_NOT_SAVED = "ORBIT_SETTINGS_NOT_SAVED";
+const saving = new WeakMap(), mentioned = new WeakMap();
+
+const pause = () => new Promise(resolve => setTimeout(resolve, UNREADABLE_RETRY_MS));
+const folderOf = plugin => plugin.manifest?.dir || `${plugin.app.vault.configDir}/plugins/${plugin.manifest?.id}`;
+const fileOf = plugin => `${folderOf(plugin)}/data.json`;
+const canonical = text => { try { return JSON.stringify(JSON.parse(text)); } catch { return null; } };
+const report = (plugin, event, data, error) => reportRecord(plugin.app, { plugin: plugin.manifest?.id || "orbit", level: "error", event, data }, error);
+
+async function textOnDisk(plugin) {
+  try { return await plugin.app.vault.adapter.read(fileOf(plugin)); }
+  catch (error) { if (error?.code === "ENOENT") return null; throw error; }
+}
+
+const fingerprint = bytes => require("crypto").createHash("sha256").update(new Uint8Array(bytes)).digest("hex").slice(0, 12);
+
+async function keepUnreadable(plugin) {
+  const { adapter } = plugin.app.vault;
+  let copy = "", key = "unopened", failure = null;
+  try {
+    const bytes = await adapter.readBinary(fileOf(plugin));
+    key = fingerprint(bytes);
+    const target = `${folderOf(plugin)}/data.unreadable-${key}.json`;
+    if (!(await adapter.exists(target))) await adapter.writeBinary(target, bytes);
+    copy = target;
+  } catch (error) { failure = error; }
+  let known = mentioned.get(plugin.app);
+  if (!known) mentioned.set(plugin.app, (known = new Set()));
+  const mention = `${plugin.manifest?.id}:${key}:${Boolean(copy)}`;
+  if (known.has(mention)) return copy;
+  known.add(mention);
+  report(plugin, "settings.unreadable", { copy, ...(failure ? { error: errorFields(failure) } : {}) }, failure);
+  const name = plugin.manifest?.name || plugin.manifest?.id || "Orbit";
+  new (require("obsidian").Notice)(copy
+    ? t("{plugin}: the settings file cannot be read, so the settings in use stay. The file was kept as {path}.", { plugin: name, path: copy })
+    : t("{plugin}: the settings file cannot be read and could not be copied, so the settings in use stay and the file is left alone.", { plugin: name }), 0);
+  return copy;
+}
+
+async function retryUnreadable(read, failed) {
+  const first = await read();
+  if (!failed(first)) return first;
+  await pause();
+  return read();
+}
+
+async function readPluginData(plugin) {
+  const load = async () => { try { return await plugin.loadData(); } catch { return undefined; } };
+  const data = await retryUnreadable(load, value => value === undefined);
+  if (data === undefined) return { state: "unreadable", data: null, copy: await keepUnreadable(plugin) };
+  return data === null ? { state: "missing", data: null } : { state: "ok", data };
+}
+
+function notSaved(plugin, message, data, cause) {
+  report(plugin, "settings.not-saved", { ...data, ...(cause ? { error: errorFields(cause) } : {}) }, cause);
+  return Object.assign(new Error(message), { code: SETTINGS_NOT_SAVED });
+}
+
+async function formerText(plugin) {
+  const read = async () => { try { return { text: await textOnDisk(plugin) }; } catch (error) { return { error }; } };
+  const broken = found => Boolean(found.error) || (found.text !== null && canonical(found.text) === null);
+  const found = await retryUnreadable(read, broken);
+  if (broken(found) && !(await keepUnreadable(plugin))) {
+    throw notSaved(plugin, "The settings were not saved: the settings file cannot be read, and no copy of it could be kept.", {}, found.error);
+  }
+  return found.text ?? null;
+}
+
+async function hasUnreadableData(plugin) {
+  const { adapter } = plugin.app.vault;
+  if (!adapter?.list) return false;
+  try {
+    const { files } = await adapter.list(folderOf(plugin));
+    return files.some(path => /\/data\.unreadable-[0-9a-f]{12}\.json$/.test(path));
+  } catch (error) {
+    if (error?.code === "ENOENT") return false;
+    report(plugin, "settings.list-failed", {}, error);
+    return true;
+  }
+}
+
+async function setAsideUnreadableData(plugin, copy) {
+  const { adapter } = plugin.app.vault;
+  if (!copy || canonical(await adapter.read(copy)) !== null) return "changed";
+  const kept = new Uint8Array(await adapter.readBinary(copy));
+  const file = fileOf(plugin), staged = `${copy}.pending-${Date.now().toString(36)}`;
+  await adapter.rename(file, staged);
+  let same = false;
+  try {
+    const bytes = new Uint8Array(await adapter.readBinary(staged));
+    same = bytes.length === kept.length && bytes.every((b, i) => b === kept[i]);
+  } finally {
+    if (!same) await adapter.rename(staged, file);
+  }
+  if (!same) return "changed";
+  await adapter.remove(staged);
+  return "kept";
+}
+
+const pending = plugin => notSaved(plugin, "The settings were not saved: permissions are not ready yet. Your file is safe.", { state: "waiting" });
+
+async function replacement(plugin, recover) {
+  const read = await readPluginData(plugin);
+  if (read.state === "ok") return null;
+  if (read.state === "unreadable" && !read.copy) {
+    throw notSaved(plugin, "The settings were not saved: the settings file cannot be read, and no copy of it could be kept.", {});
+  }
+  const policy = recover();
+  if (policy === "local") return read;
+  if (policy !== "sync") throw pending(plugin);
+  try {
+    if (read.copy && await setAsideUnreadableData(plugin, read.copy) === "changed") return null;
+  } catch (error) {
+    throw notSaved(plugin, "The settings were not saved: the settings file could not be written.", { state: "recovery" }, error);
+  }
+  throw notSaved(plugin, "The damaged file is safe. Try again after Sync restores the team settings.", { state: "restoring" });
+}
+
+async function save(plugin, data, text, { recover, check } = {}) {
+  const refused = (state, cause) => notSaved(plugin, "The settings were not saved: the settings file could not be written.", { state }, cause);
+  const replacing = recover && await replacement(plugin, recover);
+  if (recover && !replacing) return "changed";
+  const expected = replacing?.copy ? await plugin.app.vault.adapter.read(replacing.copy) : null;
+  const former = await formerText(plugin), wanted = canonical(text);
+  if (replacing && (former !== expected || (former !== null && canonical(former) !== null))) return "changed";
+  if (recover && recover() !== "local") throw pending(plugin);
+  check?.();
+  await plugin.saveData(data);
+  let now;
+  try { now = await textOnDisk(plugin); } catch (error) { throw refused("unread", error); }
+  if (now !== null && canonical(now) === wanted) return "saved";
+  if (now === null || now === former) throw refused("unchanged");
+  if (canonical(now) !== null) return "changed";
+  if (former !== null && text.startsWith(now)) { try { await plugin.app.vault.adapter.write(fileOf(plugin), former); } catch {} }
+  throw refused("partial");
+}
+
+async function savePluginData(plugin, data, options) {
+  const text = JSON.stringify(data, undefined, 2);
+  if (text === undefined) throw new TypeError("savePluginData needs settings that JSON can hold.");
+  const run = (saving.get(plugin) || Promise.resolve()).then(() => save(plugin, data, text, options));
+  saving.set(plugin, run.catch(() => {}));
+  return run;
+}
+
+module.exports = { UNREADABLE_RETRY_MS, SETTINGS_NOT_SAVED, retryUnreadable, readPluginData, savePluginData, hasUnreadableData };
+
+},
+"orbit-core/locales/shared/plugin-data.js": (module, exports) => {
+"use strict";
+
+module.exports = {
+  "{plugin}: the settings file cannot be read, so the settings in use stay. The file was kept as {path}.": "{plugin}\uff1a\u8bbe\u7f6e\u6587\u4ef6\u8bfb\u4e0d\u51fa\u6765\uff0c\u7ee7\u7eed\u4f7f\u7528\u73b0\u5728\u7684\u8bbe\u7f6e\u3002\u539f\u6587\u4ef6\u5df2\u53e6\u5b58\u4e3a {path}\u3002",
+  "{plugin}: the settings file cannot be read and could not be copied, so the settings in use stay and the file is left alone.": "{plugin}\uff1a\u8bbe\u7f6e\u6587\u4ef6\u8bfb\u4e0d\u51fa\u6765\uff0c\u4e5f\u65e0\u6cd5\u53e6\u5b58\u4e00\u4efd\uff0c\u7ee7\u7eed\u4f7f\u7528\u73b0\u5728\u7684\u8bbe\u7f6e\uff0c\u4e0d\u4f1a\u6539\u52a8\u8fd9\u4e2a\u6587\u4ef6\u3002",
+  "The settings were not saved: the settings file could not be written.": "\u8bbe\u7f6e\u6ca1\u6709\u4fdd\u5b58\uff1a\u5199\u4e0d\u8fdb\u8bbe\u7f6e\u6587\u4ef6\u3002",
+  "The settings were not saved: the settings file cannot be read, and no copy of it could be kept.": "\u8bbe\u7f6e\u6ca1\u6709\u4fdd\u5b58\uff1a\u539f\u6765\u7684\u8bbe\u7f6e\u6587\u4ef6\u8bfb\u4e0d\u51fa\u6765\uff0c\u4e5f\u65e0\u6cd5\u53e6\u5b58\u4e00\u4efd\u3002",
+};
 
 }
 };

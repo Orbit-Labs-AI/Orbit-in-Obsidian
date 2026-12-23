@@ -104,12 +104,12 @@ test("a page that carries orbit_published from an earlier build keeps it until i
 });
 
 test("the publish dialog starts from the page's store record, and opening it writes nothing", async () => {
-  const pull = { number: 7, title: "docs: page", head: { ref: "docs/page-20261101" }, user: { login: "alice" } };
+  const pull = { number: 7, title: "docs: page", head: { ref: "docs/page-20261101", repo: { full_name: "org/repo" } }, user: { login: "alice" } };
   const page = "---\norbit_published: org/repo:docs/old/page.md@0123456789ab#3\n---\n\nHello\n";
   const app = createMockApp({ files: { ...STORE, "Docs/page.md": page, [`${FOLDER}/${ID}.json`]: JSON.stringify(record({ path: "docs/kept/page.md", pr: 7 })) } });
   const file = app.vault.getAbstractFileByPath("Docs/page.md");
   const plugin = {
-    app,
+    app, actor: () => "alice",
     connection: { state: () => ({ login: "alice", connected: true }) },
     projectOf: () => ({ id: "docs", name: "Docs", folder: "Docs", repo: "org/repo" }),
     frontmatterOf: target => app.metadataCache.getFileCache(target)?.frontmatter || {},

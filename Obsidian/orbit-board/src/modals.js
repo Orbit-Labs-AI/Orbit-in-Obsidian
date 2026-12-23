@@ -2,15 +2,18 @@
 
 const { Modal, Component, setIcon } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
-const { canEdit } = require("../../orbit-collab-core/permissions");
 const graph = require("../../orbit-collab-core/task-graph");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { newId } = require("../../orbit-core/runtime/ids");
+const { composingKey, typingModal } = require("../../orbit-core/ui/composition");
 const { place } = require("../../orbit-collab-core/store-layout");
 const {
   element, input, conflicted, same, copy, changedFields, assertUnchanged, errorText, chip, openMenu, kitControls,
-  plainTitleOf, taskIndexOf, docPolicyOf, noteAccessRefusal, assertNoteAccess, isQuarantinedTask, holdsRelated,
+  plainTitleOf, taskIndexOf, isQuarantinedTask, holdsRelated,
 } = require("./ui");
+const { memberError } = require("../../orbit-core/runtime/error-text");
+const { taskRefusal } = require("./task-rights");
+const { writeTask } = require("./task-write");
 
 const VARIANTS = ["primary", "soft", "quiet", "danger", "link"];
 let dialogSerial = 0, listSerial = 0;
@@ -60,11 +63,34 @@ function applyStatus(node, msg, tone = "warning") {
   node.hidden = !msg;
 }
 
+const controlChanges = new WeakMap();
+
+function savingControl(control, previous, action, key = "value") {
+  const submitted = control[key], token = { submitted };
+  const input = control.querySelector?.("input"), typed = input?.value;
+  return async () => {
+    const shown = controlChanges.get(control)?.submitted ?? previous;
+    controlChanges.set(control, token);
+    try { return await action(submitted, shown); }
+    catch (error) {
+      if (controlChanges.get(control) === token && same(control[key], submitted)) {
+        const later = input?.value;
+        control[key] = previous;
+        if (input && later !== typed) input.value = later;
+      }
+      throw error;
+    } finally { if (controlChanges.get(control) === token) controlChanges.delete(control); }
+  };
+}
+
 function runHostAttempt(host, plugin, label, action, ctrl) {
   return plugin.run(label, async () => {
     host.error = "";
     try { await action(); }
-    catch (err) { host.error = t("{field}: {value}", { field: t(label), value: errorText(err) }); }
+    catch (err) {
+      if (host.disposed) throw err;
+      host.error = t("{field}: {value}", { field: t(label), value: errorText(err) });
+    }
     if (!host.disposed) host.showError?.(host.error);
   }, ctrl);
 }
@@ -88,13 +114,17 @@ function createDetailHost(plugin, container, { title = "", close, openTask, open
   return host;
 }
 
-class BoardModal extends Modal {
+class BoardModal extends typingModal(Modal) {
   constructor(plugin) {
     super(plugin.app);
     this.plugin = plugin;
     this.disposed = false;
     this.renderOwner = new Component();
     this.renderOwner.load();
+  }
+  onOpen() {
+    this.draw();
+    this.hasInitialInputFocus = !this.contentEl.contains(this.contentEl.ownerDocument.activeElement);
   }
   mount(title, size = "") {
     this.disposed = false;
@@ -115,8 +145,8 @@ class BoardModal extends Modal {
         if (this.primary && !this.primary.disabled && this.contentEl.contains(this.primary)) this.primary.click();
         return true;
       };
-      if (typeof this.scope?.register === "function") this.scope.register(['Mod'], 'Enter', () => { run(); return false; });
-      else this.modalEl.addEventListener?.("keydown", e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.defaultPrevented && run()) e.preventDefault(); });
+      if (typeof this.scope?.register === "function") this.scope.register(['Mod'], 'Enter', e => { if (composingKey(e)) return true; run(); return false; });
+      else this.modalEl.addEventListener?.("keydown", e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.defaultPrevented && !composingKey(e) && run()) e.preventDefault(); });
     }
   }
   footer(p = this.contentEl) { return buildFooter(p); }
@@ -124,7 +154,31 @@ class BoardModal extends Modal {
   setStatus(n, msg, tone) { applyStatus(n, msg, tone); }
   attempt(l, a, c) { return runHostAttempt(this, this.plugin, l, a, c); }
   watch(cb) { this.unsubscribe?.(); this.unsubscribe = this.plugin.subscribe(() => { if (!this.disposed) cb(); }); }
-  onClose() { this.disposed = true; this.unsubscribe?.(); this.plugin.modals.delete(this); this.renderOwner.unload(); this.contentEl.replaceChildren(); }
+  showToAuthor() {
+    this.authorOnly = require("../../orbit-core/collab/open-draft").showToAuthor(this, { actor: () => this.plugin.provider()?.getActor(), head: () => this.hero });
+  }
+  get draftActor() { return this.authorOnly?.author || undefined; }
+  discard() { this.discarded = true; this.close(); }
+  finishSave() {
+    this.saving = false;
+    if (this.disposed) this.offerUndo();
+  }
+  offerUndo() {
+    const { plugin, draftActor, reopen } = this;
+    this.reopen = null;
+    if (reopen && !this.saved) plugin.offerDraft(this.contentEl, draftActor, reopen);
+  }
+  onClose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.authorOnly?.end();
+    if (this.draftActor && this.plugin.active && !this.saved && !this.discarded) this.reopen = this.reopenDraft?.();
+    this.unsubscribe?.();
+    this.plugin.modals.delete(this);
+    this.renderOwner.unload();
+    this.contentEl.replaceChildren();
+    if (!this.saving) this.offerUndo();
+  }
 }
 
 class SaveViewModal extends BoardModal {
@@ -135,7 +189,7 @@ class SaveViewModal extends BoardModal {
     const prev = plugin.snapshot().views.find(r => r.id === view.selectedViewId);
     this.previous = prev ? copy(prev) : null;
   }
-  onOpen() {
+  draw() {
     this.mount("Save a shared view", "narrow");
     element(this.hero, "p", "orbit-board-dialog-lead", "Saves the current filters, grouping and sort for the whole team; @me means each reader.");
     const form = element(this.contentEl, "form", "orbit-board-dialog-form");
@@ -166,6 +220,7 @@ class SaveViewModal extends BoardModal {
     this.watch(update);
     update();
     this.name.focus();
+    this.showToAuthor();
   }
   async submit() {
     const api = await this.plugin.readyProvider(true), name = this.name.value.trim();
@@ -188,7 +243,7 @@ class SaveViewModal extends BoardModal {
 }
 
 class ScopeModal extends BoardModal {
-  onOpen() {
+  draw() {
     this.mount("Scan scope", "narrow");
     const svc = this.plugin.provider()?.workspace;
     element(
@@ -216,15 +271,22 @@ class ScopeModal extends BoardModal {
     const save = this.primary = kitButton(end, "Save and scan", null, { mods: ["primary"] });
     save.type = "submit";
     const lines = n => n.value.split("\n").map(p => p.trim().replace(/^\/+|\/+$/g, "")).filter(Boolean);
+    const expected = copy(svc.scope);
+    const lists = () => {
+      const folders = lines(watched);
+      return { watchedFolders: folders.length ? folders : [""], excludedFolders: lines(excluded) };
+    };
+    const shown = lists();
     form.addEventListener("submit", e => {
       e.preventDefault();
       void this.attempt("Save and scan", async () => {
-        const api = await this.plugin.readyProvider(true), folders = lines(watched);
-        await api.workspace.configure({ version: 1, watchedFolders: folders.length ? folders : [""], excludedFolders: lines(excluded) });
+        const api = await this.plugin.readyProvider(true);
+        await api.workspace.configure(changedFields(shown, lists()), { expected });
         this.close();
       }, save);
     });
     watched.focus();
+    this.showToAuthor();
   }
 }
 
@@ -266,7 +328,7 @@ function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, remove
       const ck = input(item, "checkbox", row.check.checked);
       ck.className = "orbit-ui-list-check"; ck.disabled = Boolean(row.check.disabled);
       ck.setAttribute("aria-label", row.check.label || row.hint || ""); ck.dataset.focusKey = `${focusKey}-${row.id}-check`;
-      ck.addEventListener("change", () => act("Toggle task", () => row.check.onChange(ck.checked), ck));
+      ck.addEventListener("change", () => act("Toggle task", savingControl(ck, row.check.checked, row.check.onChange, "checked"), ck));
     } else if (row.icon) setIcon(element(item, "span", "orbit-ui-list-icon"), row.icon);
     const title = kit.el(item, row.onOpen ? "button" : "span", "orbit-ui-list-title");
     if (row.onOpen) { title.type = "button"; title.addEventListener("click", () => act(row.openLabel || "Open details", () => row.onOpen(row.id))); }
@@ -333,32 +395,29 @@ function draftTasks(tasks, draft, adopted = []) {
   return found ? merged : [...merged, { id: draft.id, conflicts: {}, values: { parentId: "", blockedBy: [], related: [], ...draft.values } }];
 }
 
-function sideState(snapshot, plugin, task) {
-  if (!task) return { writable: false, reason: t("Unavailable task") };
-  if (conflicted(task)) return { writable: false, reason: t("Task has unresolved conflicts: {title}", { title: plainTitleOf(task) }) };
-  if (isQuarantinedTask(snapshot, task)) return { writable: false, reason: t("Stored in a quarantined note: {title}", { title: plainTitleOf(task) }) };
-  if (snapshot && !snapshot.canWrite) return { writable: false, reason: t(snapshot.reason || "Read-only") };
-  if (!canEdit(task, snapshot?.actor)) return { writable: false, reason: t("You may not edit “{title}”.", { title: plainTitleOf(task) }) };
-  const api = plugin?.provider?.() || null;
-  const ref = task.source?.path && api ? noteAccessRefusal(plugin.app, api, task.source.path, { action: "edit", actor: snapshot?.actor, doc: docPolicyOf(task) }) : null;
-  return ref ? { writable: false, reason: ref.text } : { writable: true, reason: "" };
+const about = (title, reason) => t("{field}: {value}", { field: title, value: reason });
+
+function keptRelation(snapshot, task, refusal) {
+  const title = plainTitleOf(task);
+  return isQuarantinedTask(snapshot, task) ? t("Stored in quarantined note “{title}” and cannot be removed until repaired.", { title })
+    : t("Stored on “{title}” and cannot be removed: {reason}", { title, reason: refusal.text });
 }
 
 function relatedLinkState(snapshot, plugin, record, otherId) {
   const other = taskIndexOf(snapshot?.tasks)?.byId.get(otherId) || null;
   const fromHas = Boolean((record?.values?.related || []).includes(otherId)), toHas = Boolean((other?.values?.related || []).includes(record?.id));
-  const fromSt = sideState(snapshot, plugin, record), toSt = sideState(snapshot, plugin, other);
-  if ((fromHas && fromSt.writable) || (toHas && toSt.writable)) return { canRemove: true, reason: "", other, fromHas, toHas };
+  const mine = taskRefusal(plugin, record, snapshot), theirs = taskRefusal(plugin, other, snapshot);
+  if ((fromHas && !mine) || (toHas && !theirs)) return { canRemove: true, reason: "", other, fromHas, toHas };
   const reason = (!other || (!fromHas && !toHas)) ? t("Stored on an unavailable task and cannot be removed here.")
-    : isQuarantinedTask(snapshot, other) ? t("Stored in quarantined note “{title}” and cannot be removed until repaired.", { title: plainTitleOf(other) })
-    : !toSt.writable ? t("Stored on “{title}” and cannot be removed: {reason}", { title: plainTitleOf(other), reason: toSt.reason }) : fromSt.reason;
+    : theirs ? keptRelation(snapshot, other, theirs) : mine.text;
   return { canRemove: false, reason, other, fromHas, toHas };
 }
 
-function relationRefuser(snapshot, tasks = snapshot.tasks) {
+function relationRefuser(snapshot, plugin, tasks = snapshot.tasks) {
   const prepared = graph.prepare(tasks), mapOf = list => new Map(list.filter(r => r?.id).map(r => [r.id, r]));
   const byId = mapOf(tasks), stored = tasks === snapshot.tasks ? byId : mapOf(snapshot.tasks);
-  const editable = r => { const s = stored.get(r.id); return !s || (!conflicted(s) && !isQuarantinedTask(snapshot, s) && canEdit(s, snapshot.actor)); };
+  const refusalOf = r => { const task = stored.get(r.id); return task ? taskRefusal(plugin, task, snapshot) : null; };
+  const editable = r => !refusalOf(r);
   return (kind, from, to) => {
     const reason = from === to ? graph.REASONS.self : prepared.refusal(kind, from, to);
     if (reason) return t(reason);
@@ -368,54 +427,47 @@ function relationRefuser(snapshot, tasks = snapshot.tasks) {
       const ok = [src, tgt].some(r => (!stored.get(r.id) || holdsRelated(stored.get(r.id))) && editable(r));
       return ok ? "" : t("Neither task can hold this relation for you: you may not edit them, or they are inline to-dos or older tasks.");
     }
-    if (!editable(tgt)) return t("You may not edit “{title}”.", { title: plainTitleOf(tgt) });
+    const refusal = refusalOf(tgt);
+    if (refusal) return about(plainTitleOf(tgt), refusal.text);
     if (kind === "parent" && (src.values.permission === "owner" || src.values.permission === "participants") && !editable(src)) return t("You may not add subtasks to “{title}”.", { title: plainTitleOf(src) });
     return "";
   };
 }
 
-async function editRelation(plugin, id, field, change, shown) {
-  for (let i = 0; ; i++) {
-    const api = await plugin.readyProvider(true), task = api.get("task", id);
-    if (!task || conflicted(task)) throw new Error(t("The task is missing or has unresolved conflicts. Refresh and resolve it before moving."));
-    if (isQuarantinedTask(plugin.snapshot(), task)) throw new Error(t("Stored in a quarantined note: {title}", { title: plainTitleOf(task) }));
-    if (!canEdit(task, api.getActor())) throw new Error(t("You may not edit “{title}”.", { title: plainTitleOf(task) }));
-    if (task.source?.path) await assertNoteAccess(plugin.app, api, task.source.path, { action: "edit", doc: docPolicyOf(task) });
-    const cur = field === "parentId" ? task.values.parentId || "" : [...(task.values[field] || [])];
-    if (shown !== undefined && !same(cur, shown)) throw new Error(t("“{title}” changed since it was displayed. Review it and try again.", { title: plainTitleOf(task) }));
-    const next = change(cur);
-    if (same(next, cur)) return false;
-    try { await api.mutate("task", id, { [field]: next }, { expectedHeads: task.heads }); return true; }
-    catch (err) { if (i >= 2 || !/changed/i.test(String(err?.message || ""))) throw err; }
-  }
+async function editRelation(plugin, id, change, actor) {
+  try { return Boolean((await writeTask(plugin, id, change, { actor })).before); }
+  catch (error) { throw error.refused ? memberError(about(error.refused.title, errorText(error)), error) : error; }
 }
 
-async function addRelation(plugin, kind, from, to) {
-  const snap = plugin.snapshot(), refused = relationRefuser(snap)(kind, from, to);
+async function addRelation(plugin, kind, from, to, actor = plugin.snapshot().actor) {
+  const snap = plugin.snapshot(), refused = relationRefuser(snap, plugin)(kind, from, to);
   if (refused) throw new Error(refused);
   const find = id => taskIndexOf(snap.tasks)?.byId.get(id);
-  if (kind === "parent") return editRelation(plugin, to, "parentId", () => from, find(to)?.values.parentId || "");
-  if (kind === "blocks") return editRelation(plugin, to, "blockedBy", l => l.includes(from) ? l : [...l, from]);
-  const [store, other] = [[from, to], [to, from]].find(([id]) => holdsRelated(find(id)) && sideState(snap, plugin, find(id)).writable) || [];
+  if (kind === "parent") return editRelation(plugin, to, { set: { parentId: from }, shown: { parentId: find(to)?.values.parentId || "" } }, actor);
+  if (kind === "blocks") return editRelation(plugin, to, { add: { blockedBy: [from] } }, actor);
+  if (relatedTasks(snap, find(from)).includes(to)) return false;
+  const [store, other] = [[from, to], [to, from]].find(([id]) => holdsRelated(find(id)) && !taskRefusal(plugin, find(id), snap)) || [];
   if (!store) throw new Error(t("Neither task can hold this relation for you: you may not edit them, or they are inline to-dos or older tasks."));
-  return editRelation(plugin, store, "related", l => l.includes(other) ? l : [...l, other]);
+  return editRelation(plugin, store, { add: { related: [other] } }, actor);
 }
 
-async function removeRelation(plugin, kind, from, to) {
-  if (kind === "parent") return editRelation(plugin, to, "parentId", v => v === from ? "" : v);
-  if (kind === "blocks") return editRelation(plugin, to, "blockedBy", l => l.filter(id => id !== from));
+async function removeRelation(plugin, kind, from, to, actor = plugin.snapshot().actor) {
   const snap = plugin.snapshot(), find = id => taskIndexOf(snap.tasks)?.byId.get(id);
+  if (kind === "parent") return editRelation(plugin, to, task => task.values.parentId === from ? [{ set: { parentId: "" }, shown: { parentId: from } }] : [], actor);
+  if (kind === "blocks") return editRelation(plugin, to, { remove: { blockedBy: [from] } }, actor);
   const storing = [[from, to], [to, from]].filter(([id, peer]) => (find(id)?.values?.related || []).includes(peer));
   if (!storing.length) {
-    const ref = [find(to), find(from)].filter(Boolean).map(r => sideState(snap, plugin, r)).find(s => !s.writable);
-    if (ref) throw new Error(ref.reason);
+    const held = [find(to), find(from)].filter(Boolean).map(task => [task, taskRefusal(plugin, task, snap)]).find(([, refusal]) => refusal);
+    if (held) throw memberError(about(plainTitleOf(held[0]), held[1].text));
     return false;
   }
-  const editable = [], refused = [];
-  for (const [id, peer] of storing) { const s = sideState(snap, plugin, find(id)); (s.writable ? editable : refused).push(s.writable ? [id, peer] : s.reason); }
-  if (!editable.length) throw new Error(refused[0] || t("You do not have permission to edit this item."));
-  let changed = false;
-  for (const [id, peer] of editable) if (await editRelation(plugin, id, "related", l => l.filter(x => x !== peer))) changed = true;
+  let changed = false, kept = "";
+  for (const [id, peer] of storing) {
+    const refusal = taskRefusal(plugin, find(id), snap);
+    if (refusal) kept ||= keptRelation(snap, find(id), refusal);
+    else if (await editRelation(plugin, id, { remove: { related: [peer] } }, actor)) changed = true;
+  }
+  if (kept) throw new Error(kept);
   return changed;
 }
 
@@ -427,6 +479,6 @@ function relatedTasks(snapshot, record, idx) {
 }
 
 module.exports = {
-  BoardModal, SaveViewModal, ScopeModal, kitButton, kitField, createDetailHost, sortableList,
+  BoardModal, SaveViewModal, ScopeModal, kitButton, kitField, createDetailHost, sortableList, savingControl,
   draftTasks, relatedLinkState, relationRefuser, addRelation, removeRelation, relatedTasks,
 };

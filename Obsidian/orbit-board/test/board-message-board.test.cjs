@@ -2,15 +2,13 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createBoardFixture, createHost, loadBoard } = require("./helpers/board-test-env.cjs");
-const days = loadBoard(createHost()).decisionsModule;
+const { createBoardFixture, loadedAlone, fire, NOW } = require("./helpers/board-test-env.cjs");
+
+const PANEL = "orbit-board/src/notices-panel.js";
 
 const HOUR = 3600000, DAY = 86400000;
-const tick = () => new Promise(resolve => setImmediate(resolve));
 
 function messageBoard(f, items, { marked = [], opened = [] } = {}) {
-  const leaves = f.app.workspace.getLeavesOfType;
-  f.app.workspace.getLeavesOfType = type => (type === f.VIEW_TYPE ? [{ view: f.view }] : leaves(type));
   f.app.plugins.plugins["orbit-notify"] = { api: { version: 1, sections: () => null, notices: () => ({ actor: "alice", items }), postNotice: async () => ({}), withdrawNotice: async () => ({}),
     openActivity: async id => { opened.push(`activity:${id}`); return null; },
     markRead: async (ids, read) => {
@@ -21,8 +19,8 @@ function messageBoard(f, items, { marked = [], opened = [] } = {}) {
     } } };
   f.plugin.openNote = async path => { opened.push(path); };
 }
-const notice = (id, { at = Date.now() - HOUR, read = false, by = "bob", to = ["alice"], body = `Body of ${id}`, paths } = {}) => ({
-  id, kind: "notice", row: `row-${id}`, path: `Collaboration/notices/2026-12/${id}.json`, mine: by === "alice", everyone: to[0] === "*", agent: false, read, expires: Date.now() + DAY,
+const notice = (id, { at = NOW - HOUR, read = false, by = "bob", to = ["alice"], body = `Body of ${id}`, paths } = {}) => ({
+  id, kind: "notice", row: `row-${id}`, path: `Collaboration/notices/2026-12/${id}.json`, mine: by === "alice", everyone: to[0] === "*", agent: false, read, expires: NOW + DAY,
   record: { schema: 1, id, at: new Date(at).toISOString(), by, authors: [by], to, title: `Notice ${id}`, body, ...(paths ? { paths } : {}) } });
 const rowOf = (f, id) => [...f.view.board.querySelectorAll(".orbit-board-notice")].find(node => node.dataset.notice === id) || null;
 const groupsOf = f => [...f.view.board.querySelectorAll(".orbit-ui-group")].map(group => group.dataset.group);
@@ -54,8 +52,8 @@ test("a click opens a message board row in place with its whole text, who sent i
   const f = await boardWith(t, [notice("n1", { body, to: ["alice", "carol"], paths: ["Notes/Plan.md"] })], { marked, opened });
   let row = rowOf(f, "n1");
   assert.equal(row.getAttribute("aria-expanded"), "false");
-  assert.equal(row.querySelector(".orbit-board-notice-full"), null);
-  row.click(); await tick();
+  assert.ok(!row.querySelector(".orbit-board-notice-full"));
+  row.click(); await f.settle();
   row = rowOf(f, "n1");
   const full = row.querySelector(".orbit-board-notice-full");
   assert.equal(row.getAttribute("aria-expanded"), "true");
@@ -66,27 +64,27 @@ test("a click opens a message board row in place with its whole text, who sent i
   assert.deepEqual(marked, [[["row-n1"], true]], "reading it marks it read, as before");
   assert.deepEqual(opened, [], "a click no longer jumps away");
   assert.equal(row.dataset.place, "fresh", "a row read here stays where it is");
-  row.click(); await tick();
+  row.click(); await f.settle();
   row = rowOf(f, "n1");
   assert.equal(row.getAttribute("aria-expanded"), "false");
-  assert.equal(row.querySelector(".orbit-board-notice-full"), null);
+  assert.ok(!row.querySelector(".orbit-board-notice-full"));
   assert.equal(marked.length, 1, "folding it marks nothing");
 });
 
 test("Enter and Space open and fold a row and keep the focus on it; several rows stay open, also after the list is drawn again", async t => {
-  const f = await boardWith(t, [notice("n1"), notice("n2", { at: Date.now() - 2 * HOUR })]);
-  const key = (id, name) => { const row = rowOf(f, id); row.emit("keydown", { key: name, target: row }); };
-  key("n1", "Enter"); await tick();
+  const f = await boardWith(t, [notice("n1"), notice("n2", { at: NOW - 2 * HOUR })]);
+  const key = (id, name) => { const row = rowOf(f, id); fire(row, "keydown", { key: name }); };
+  key("n1", "Enter"); await f.settle();
   assert.equal(f.doc.activeElement?.dataset?.notice, "n1", "the focus stays on the row");
-  key("n2", " "); await tick();
+  key("n2", " "); await f.settle();
   assert.deepEqual([...f.view.board.querySelectorAll(".orbit-board-notice.is-open")].map(row => row.dataset.notice).sort(), ["n1", "n2"]);
   f.app.workspace.trigger("orbit-notify:changed");
   f.view.renderData();
   assert.deepEqual([...f.view.board.querySelectorAll(".orbit-board-notice.is-open")].map(row => row.dataset.notice).sort(), ["n1", "n2"], "the open state survives a redraw");
-  key("n1", " "); await tick();
+  key("n1", " "); await f.settle();
   assert.deepEqual([...f.view.board.querySelectorAll(".orbit-board-notice.is-open")].map(row => row.dataset.notice), ["n2"]);
   const inside = rowOf(f, "n2").querySelector(".orbit-board-notice-full");
-  rowOf(f, "n2").emit("click", { target: inside }); await tick();
+  inside.click(); await f.settle();
   assert.equal(rowOf(f, "n2").getAttribute("aria-expanded"), "true", "a click inside the opened text does not fold it");
 });
 
@@ -96,48 +94,49 @@ test("the jump to a row's page is its own named button among the row's hover act
   const jump = rowOf(f, "n1").querySelector('[data-action="open"]');
   assert.ok(jump.closest(".orbit-board-hover-actions"), "hidden until the pointer comes near or the row has the focus");
   assert.match(jump.getAttribute("aria-label") || "", /Plan/);
-  jump.click(); await tick(); await tick();
+  jump.click(); await f.settle();
   assert.deepEqual(opened, ["Notes/Plan.md"]);
   assert.deepEqual(marked, [[["row-n1"], true]]);
   assert.equal(rowOf(f, "n1").getAttribute("aria-expanded"), "false");
   const several = rowOf(f, "n2").querySelector('[data-action="open"]');
   assert.equal(several.getAttribute("aria-haspopup"), "menu");
-  assert.equal(rowOf(f, "n3").querySelector('[data-action="open"]'), null, "a notice that names nothing has no jump");
+  assert.ok(!rowOf(f, "n3").querySelector('[data-action="open"]'), "a notice that names nothing has no jump");
 });
 
 test("rows group by day, newest first; read rows wait under Archived by day; Archive moves a row there, Mark as unread brings it back, and Archive read moves the rows read here", async t => {
-  const now = Date.now(), marked = [];
-  const items = [notice("a", { at: now - 60000 }), notice("b", { at: now - 3 * DAY }), notice("c", { at: now - 40 * DAY }),
-    notice("d", { at: now - 2 * HOUR, read: true }), notice("e", { at: now - 10 * DAY, read: true }), notice("mine", { by: "alice", to: ["bob"] })];
+  const marked = [];
+  const items = [notice("a", { at: NOW - 60000 }), notice("b", { at: NOW - 3 * DAY }), notice("c", { at: NOW - 40 * DAY }),
+    notice("d", { at: NOW - 2 * HOUR, read: true }), notice("e", { at: NOW - 10 * DAY, read: true }), notice("mine", { by: "alice", to: ["bob"] })];
   items.at(-1).row = ""; items.at(-1).read = true;
-  const f = await boardWith(t, items, { marked });
-  const fresh = [...new Set([now - 60000, now - 3 * DAY, now - 40 * DAY].map(at => days.dayKey(at, now)))].map(key => `day:${key}`);
+  const f = await boardWith(t, items, { marked }), days = f.moduleOf(PANEL);
+  const fresh = [...new Set([NOW - 60000, NOW - 3 * DAY, NOW - 40 * DAY].map(at => days.dayKey(at, NOW)))].map(key => `day:${key}`);
   assert.deepEqual(groupsOf(f), [...fresh, "sent", "archive"]);
   assert.equal(f.view.board.querySelector('.orbit-ui-group[data-group="archive"]').classList.contains("is-open"), false, "Archived starts folded");
   unfold(f);
   assert.deepEqual([...f.view.board.querySelectorAll('.orbit-ui-group[data-group="archive"] .orbit-board-notice-day')].map(node => node.dataset.day),
-    [...new Set([now - 2 * HOUR, now - 10 * DAY].map(at => days.dayKey(at, now)))]);
-  rowOf(f, "a").querySelector('[data-action="archive"]').click(); await tick();
+    [...new Set([NOW - 2 * HOUR, NOW - 10 * DAY].map(at => days.dayKey(at, NOW)))]);
+  rowOf(f, "a").querySelector('[data-action="archive"]').click(); await f.settle();
   assert.deepEqual(marked.at(-1), [["row-a"], true]);
   assert.equal(rowOf(f, "a").dataset.place, "archive");
-  rowOf(f, "a").querySelector('[data-action="unread"]').click(); await tick();
+  rowOf(f, "a").querySelector('[data-action="unread"]').click(); await f.settle();
   assert.deepEqual(marked.at(-1), [["row-a"], false]);
   assert.equal(rowOf(f, "a").dataset.place, "fresh", "Mark as unread takes it out of the archive");
-  rowOf(f, "b").click(); await tick();
+  rowOf(f, "b").click(); await f.settle();
   assert.equal(rowOf(f, "b").dataset.place, "fresh");
   assert.equal(f.view.archiveReadButton.hidden, false);
   assert.match(f.view.archiveReadButton.textContent, /1/);
-  f.view.archiveReadButton.click(); await tick();
+  f.view.archiveReadButton.click(); await f.settle();
   assert.equal(rowOf(f, "b").dataset.place, "archive", "one act archives everything read");
   assert.equal(rowOf(f, "a").dataset.place, "fresh", "an unread row stays first");
   assert.equal(f.view.archiveReadButton.hidden, true);
-  rowOf(f, "c").click(); await tick();
+  rowOf(f, "c").click(); await f.settle();
   f.view.selectTab("tasks", ""); f.view.selectTab("notices", "@me"); unfold(f);
   assert.equal(rowOf(f, "c").dataset.place, "archive", "after the member leaves the message board, what was read there waits under Archived");
   assert.equal(f.view.archiveReadButton.hidden, true);
 });
 
-test("a day groups the rows of its calendar day; the week starts on Monday; older rows group by month", () => {
+test("a day groups the rows of its calendar day; the week starts on Monday; older rows group by month", t => {
+  const days = loadedAlone(t).source(PANEL);
   const now = new Date(2026, 11, 4, 12).getTime(), at = (month, day, hour = 9) => new Date(2026, month, day, hour).getTime();
   assert.deepEqual([at(11, 4), at(11, 5), at(11, 3), at(11, 1), at(10, 30), at(10, 29), at(9, 5)].map(time => days.dayKey(time, now)),
     ["today", "today", "yesterday", "week", "week", "2026-11", "2026-10"]);
@@ -147,7 +146,8 @@ test("a day groups the rows of its calendar day; the week starts on Monday; olde
   assert.equal(days.dayTitle("week", { t: text => `<${text}>` }), "<Earlier this week>");
 });
 
-test("unread rows and rows read during this visit stand first; read rows go to the archive; a row archived here stays there until it is read", () => {
+test("unread rows and rows read during this visit stand first; read rows go to the archive; a row archived here stays there until it is read", t => {
+  const days = loadedAlone(t).source(PANEL);
   const item = (id, read, row = `r-${id}`) => ({ id, read, row, record: { at: new Date(2026, 11, 4, Number(id.slice(1))).toISOString() } });
   const items = [item("n1", false), item("n2", true), item("n3", false), item("n4", true, "")];
   const state = { kept: new Set(), archived: new Set(["n3"]) };
@@ -192,7 +192,7 @@ test("several senders of one notice come from Notify's identities when it gives 
   const row = rowOf(f, "n1");
   assert.ok(row, "the row draws");
   assert.match(row.textContent, /bob/i);
-  row.click(); await tick();
+  row.click(); await f.settle();
   assert.match(rowOf(f, "n1").querySelector(".orbit-board-notice-people").textContent, /bob/i);
 });
 
@@ -209,9 +209,9 @@ test("a notice from Orbit itself shows Orbit as its sender wherever a sender sho
   assert.equal(from.textContent, "Orbit");
   assert.match(from.getAttribute("aria-label"), /Orbit/);
   assert.doesNotMatch(row.querySelector(".orbit-ui-meta").textContent, /carol/i, "the posting member is not named as the sender");
-  assert.equal(row.querySelector('[data-action="withdraw"]'), null);
+  assert.ok(!row.querySelector('[data-action="withdraw"]'));
   assert.equal(row.querySelector(".orbit-board-kind").getAttribute("aria-label"), "Orbit notice");
-  row.click(); await tick();
+  row.click(); await f.settle();
   const people = rowOf(f, "s1").querySelector(".orbit-board-notice-people").textContent;
   assert.match(people, /From:\s*Orbit/);
   assert.doesNotMatch(people, /carol/i);

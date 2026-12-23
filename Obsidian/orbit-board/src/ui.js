@@ -1,33 +1,38 @@
 "use strict";
 
-const { MarkdownRenderer, Menu } = require("obsidian");
+const { Menu } = require("obsidian");
 const { normalize, blocks, displayLines } = require("../../orbit-collab-core/excerpt");
-const { canEdit } = require("../../orbit-collab-core/permissions");
+const { canEdit, WAITS_FOR_OWNER } = require("../../orbit-collab-core/permissions");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const relevance = require("../../orbit-collab-core/relevance");
-const { sanitizeRenderedDom, escapeHtmlOutsideCode: coreEscapeHtml } = require("../../orbit-core/markdown/safe-markdown");
+const { vaultMediaFilter } = require("../../orbit-core/markdown/vault-media");
+const { sanitizeRenderedDom, escapeHtmlOutsideCode: coreEscapeHtml, renderEscaped } = require("../../orbit-core/markdown/safe-markdown");
 const { PRIORITIES } = require("../../orbit-core/collab/core-constants");
 const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
+const { parentsOf } = require("../../orbit-core/tasks/task-tree");
 
 const VIEW_TYPE = "orbit-board";
 const DRAG_TYPE = "application/x-orbit-board-task";
 const OTHER_ASSIGNEES = "@unregistered";
+const INVOLVED = "@involved";
 const MEMBER_ROOT = "团队/成员与分工";
 const COMMENTS_MISSING = "Enable Orbit Comments to read and write comments.";
 const TASK_FIELDS = ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission"];
-const { MENTION_KINDS, assigneesOf } = relevance;
+const { MENTION_KINDS, assigneesOf, waitingOf } = relevance;
 const PERMISSION_LABELS = { team: "Team", participants: "Participants", owner: "Owner only" };
 const STATUS_LABELS = { backlog: "Backlog", todo: "Todo", "in-progress": "In progress", "in-review": "In review", done: "Done", canceled: "Canceled", archived: "Archived" };
 const DEFAULT_TASK = {
   title: "", description: "", status: "todo", assignee: "", priority: "none", labels: [],
   project: "", cycle: "", due: "", note: "", decisionId: "", blockedBy: [], rank: 1024, archived: false, parentId: "", permission: "team",
 };
-const FIELD_LABELS = { parentId: "Parent task", decisionId: "Linked decision", taskId: "Linked task", blockedBy: "Blocked by", permission: "Permissions", assignee: "Assigned to", due: "Due date" };
+const FIELD_LABELS = {
+  parentId: "Parent task", decisionId: "Linked decision", taskId: "Linked task", blockedBy: "Blocked by", permission: "Permissions",
+  assignee: "Assigned to", assignees: "Assigned to", due: "Due date", links: "Related documents", related: "Related tasks",
+};
 const PRIORITY_RANK = Object.freeze(Object.fromEntries(PRIORITIES.map((id, i) => [id, i])));
 const NATURAL_ORDER = { priority: "desc", due: "asc", updated: "desc", title: "asc", created: "desc" };
 const ZERO_PROGRESS = Object.freeze({ done: 0, total: 0 });
 const FRIENDLY_ID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b[0-9a-f]{40,64}\b/gi;
-const LOCAL_ASSET = /^app:\/\/obsidian\.md\//i;
 const SAFE_LINKS = new Set(["http:", "https:", "mailto:"]);
 const UNSAFE_MEDIA = ["VIDEO", "AUDIO", "SOURCE", "TRACK", "IMAGE", "FEIMAGE"];
 
@@ -94,6 +99,7 @@ const richText = (r, full = false) => String((full ? r.source?.text || r.values.
 const fieldLabel = f => t(FIELD_LABELS[f] || titleCase(f));
 const emptyFilters = () => ({ assignee: "", status: "", priority: "", label: "", project: "", cycle: "", query: "" });
 const documentLinks = r => r?.source?.personal ? [...(r.values.links || [])] : (r?.values?.note && r.values.note !== r.source?.path ? [r.values.note] : []);
+const taskFields = r => ({ ...r.values, assignees: assigneesOf(r), links: documentLinks(r), related: r.values.related || [] });
 const rank = r => Number.isFinite(r.values.rank) ? r.values.rank : 0;
 const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const isOverdue = v => Boolean(v?.due) && v.due < localDay() && v.status !== "done" && v.status !== "canceled";
@@ -123,24 +129,18 @@ function sourceMarkdown(record) {
 
 const urlParts = v => { const c = String(v ?? "").replace(/[\u0000-\u0020\u007f]+/g, ""), m = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(c); return { c, s: m ? `${m[1].toLowerCase()}:` : "", rel: c.startsWith("//") }; };
 const safeLink = v => { const u = urlParts(v); return !u.c || (!u.rel && (!u.s || SAFE_LINKS.has(u.s))); };
-const safeMedia = v => { const u = urlParts(v); return Boolean(u.c) && !u.rel && (!u.s || LOCAL_ASSET.test(u.c)); };
-const badSrcset = v => v.split(",").map(p => p.trim().split(/\s+/)[0]).filter(Boolean).some(u => !safeMedia(u));
 
-function sanitizeBoardMarkdown(root) {
+function sanitizeBoardMarkdown(root, app) {
   if (typeof root?.querySelectorAll !== "function") return root;
-  const saved = new WeakMap();
-  for (const img of Array.from(root.querySelectorAll("img"))) {
-    const { c } = urlParts(img.getAttribute?.("src") || "");
-    if (c && LOCAL_ASSET.test(c)) saved.set(img, c);
-  }
-  sanitizeRenderedDom(root, { extraBlockedTags: UNSAFE_MEDIA });
+  let media;
+  const keepMedia = value => (media ||= vaultMediaFilter(app))(value);
+  sanitizeRenderedDom(root, { extraBlockedTags: UNSAFE_MEDIA, vaultMedia: true });
   for (const node of Array.from(root.querySelectorAll("*"))) {
     if (!node?.parentNode) continue;
     const tag = String(node.tagName || "").toUpperCase();
     if (tag === "IMG") {
-      const prev = saved.get(node);
-      if (prev && !node.getAttribute?.("src")) node.setAttribute?.("src", prev);
-      if (!safeMedia(node.getAttribute?.("src") || "") || badSrcset(node.getAttribute?.("srcset") || "")) {
+      node.removeAttribute?.("srcset");
+      if (!keepMedia(node.getAttribute?.("src"))) {
         const alt = String(node.getAttribute?.("alt") || "").trim();
         node.ownerDocument?.createTextNode ? node.replaceWith(node.ownerDocument.createTextNode(alt ? `[${alt}]` : "")) : node.remove();
         continue;
@@ -149,22 +149,27 @@ function sanitizeBoardMarkdown(root) {
     for (const a of Array.from(node.attributes || [])) {
       const n = String(a.name || "").toLowerCase(), val = String(a.value || "");
       if (n === "background" || (["href", "xlink:href", "action", "formaction", "data-href"].includes(n) && !safeLink(val))
-        || (["src", "poster", "data"].includes(n) && !safeMedia(val)) || (n === "srcset" && badSrcset(val))) node.removeAttribute(a.name);
+        || n === "srcset" || (["src", "poster", "data"].includes(n) && !keepMedia(val))) node.removeAttribute(a.name);
     }
     if (tag === "A" && /^https?:/i.test(node.getAttribute?.("href") || "")) node.setAttribute?.("rel", "noopener noreferrer");
   }
   return root;
 }
 
-function renderMarkdown(app, parent, text, sourcePath, owner) {
+function renderMarkdown(plugin, parent, text, sourcePath, owner) {
   const target = element(parent, "div", "orbit-board-rich markdown-rendered");
-  void Promise.resolve(MarkdownRenderer.render(app, escapeHtmlOutsideCode(text || ""), target, sourcePath || "", owner)).then(() => {
-    sanitizeBoardMarkdown(target);
+  const draw = async () => {
+    await renderEscaped(plugin.app, escapeHtmlOutsideCode(text || ""), target, sourcePath || "", owner);
+    sanitizeBoardMarkdown(target, plugin.app);
     for (const m of target.querySelectorAll?.(".orbit-mention") || []) {
       if (m.nextSibling?.nodeType === 3) m.nextSibling.textContent = m.nextSibling.textContent.replace(/^\s+(?=[：，。；、！？）】」』])/u, "");
       if (m.previousSibling?.nodeType === 3) m.previousSibling.textContent = m.previousSibling.textContent.replace(/(?<=[（【「『])\s+$/u, "");
     }
-  }, () => { target.textContent = t("Preview unavailable. Open the source to read this content."); });
+  };
+  draw().catch(error => {
+    target.textContent = t("Preview unavailable. Open the source to read this content.");
+    plugin.reportOnce?.("board.markdown-failed", error);
+  });
   return target;
 }
 
@@ -204,6 +209,7 @@ function noteAccessRefusal(app, api, path, { action = "edit", actor, to, doc } =
   let v = null;
   try { v = api.access.can(action, path, { ...(resolved !== undefined ? { actor: resolved } : {}), ...(to ? { to } : {}), ...(doc ? { doc } : {}) }); }
   catch { return { text: t("Access rules are still loading. Wait a moment and try again."), verdict: { ok: false, reason: "loading", enforced: true }, owners: [] }; }
+  if (v?.reason === "folder" && v.pendingBoardPage) return null;
   if (!v || v.ok || (v.enforced === false && !["loading", "protected", "manage", "unknown"].includes(v.reason))) return null;
   let text = "";
   if (typeof api.access.refusalText === "function") try { text = api.access.refusalText(v, action, path); } catch {}
@@ -220,14 +226,18 @@ function noteAccessRefusal(app, api, path, { action = "edit", actor, to, doc } =
 }
 
 async function assertNoteAccess(app, api, path, opts = {}) {
-  if (typeof api?.access?.can !== "function" || !path) return null;
   let ref = noteAccessRefusal(app, api, path, opts);
   if (ref?.verdict?.reason === "loading" && typeof api.access.ready === "function") {
     try { await api.access.ready(); } catch {}
     ref = noteAccessRefusal(app, api, path, opts);
   }
-  if (ref) throw new Error(ref.text);
+  if (ref) throw require("../../orbit-core/runtime/error-text").memberError(ref.text);
   return null;
+}
+
+function projectRootOf(value) {
+  const path = typeof value === "string" ? value.trim().replace(/^\/+|\/+$/g, "") : "";
+  return path && path.length <= 512 && !/[\\:*?\x22<>|\u0000-\u001f]/.test(path) && path.split("/").every(p => p && p !== "." && p !== ".." && !p.startsWith(".")) ? path : "项目";
 }
 
 function memberTaskNotePath(app, snapshot, login) {
@@ -235,40 +245,32 @@ function memberTaskNotePath(app, snapshot, login) {
   if (!norm) return "";
   const known = snapshot?.tasks?.find(r => r.source?.personal && String(r.source.path || "").toLowerCase().endsWith(` (@${norm})/任务与待办.md`));
   if (known) return friendly(known.source.path);
-  const label = memberLabelMap(snapshot).get(login) || login, root = app?.plugins?.plugins?.["orbit-identity"]?.settings?.memberRoot;
+  const label = memberLabelMap(snapshot).get(login) || login, identity = app?.plugins?.plugins?.["orbit-identity"];
+  const root = typeof identity?.api?.memberRoot === "function" ? identity.api.memberRoot() : identity?.settings?.memberRoot;
   return `${typeof root === "string" && root ? root : MEMBER_ROOT}/${label} (@${login})/任务与待办.md`;
 }
 
 function taskCreateTargetPath(app, api, snapshot, values = {}, { candidate = null } = {}) {
   const actor = snapshot?.actor || api?.getActor?.() || "", assignees = Array.isArray(values?.assignees) ? values.assignees : (values?.assignee ? [values.assignee] : []);
-  if (candidate) return memberTaskNotePath(app, snapshot, assignees.includes(actor) ? actor : assignees[0] || actor);
+  if (candidate) return memberTaskNotePath(app, snapshot, require("../../orbit-collab-core/mention-tasks").holderOf(assignees, actor));
   const parent = !assignees.length && values?.parentId ? taskIndexOf(snapshot?.tasks)?.byId.get(values.parentId) : null;
   return parent?.source?.personal && parent.source.path ? parent.source.path : memberTaskNotePath(app, snapshot, assignees[0] || actor);
 }
 
-function canWriteTask(record, actor, resolve = false, api = null, app = null) {
+function canWriteTask(record, actor, resolve = false) {
   if (!record || record.lifecycle) return false;
-  const allowed = resolve && !record.conflicts?.permission && !record.conflicts?.owner ? canEdit({ ...record, conflicts: {} }, actor) : canEdit(record, actor);
-  return allowed && !(api && record.source?.path && noteAccessRefusal(app, api, record.source.path, { action: "edit", actor, doc: docPolicyOf(record) }));
+  return resolve && !record.conflicts?.permission && !record.conflicts?.owner ? canEdit({ ...record, conflicts: {} }, actor) : canEdit(record, actor);
 }
 
-function hierarchy(records) {
-  const byId = new Map(records.map(r => [r.id, r])), children = new Map(), seen = new Set(), out = [];
-  for (const r of records) {
-    const p = r.values.parentId !== r.id && byId.has(r.values.parentId) ? r.values.parentId : "";
-    (children.get(p) || children.set(p, []).get(p)).push(r);
+function hierarchy(records, parents = parentsOf(records)) {
+  const children = new Map(), out = [];
+  for (const r of records) { const p = parents.get(r.id); (children.get(p) || children.set(p, []).get(p)).push(r); }
+  const stack = (children.get("") || []).map(r => [r, 0]).reverse();
+  while (stack.length) {
+    const [r, d] = stack.pop();
+    out.push({ record: r, depth: d });
+    stack.push(...(children.get(r.id) || []).map(c => [c, d + 1]).reverse());
   }
-  const walk = roots => {
-    const stack = roots.map(r => [r, 0]).reverse();
-    while (stack.length) {
-      const [r, d] = stack.pop();
-      if (seen.has(r.id)) continue;
-      seen.add(r.id); out.push({ record: r, depth: d });
-      stack.push(...(children.get(r.id) || []).map(c => [c, d + 1]).reverse());
-    }
-  };
-  walk(children.get("") || []);
-  for (const r of records) if (!seen.has(r.id)) walk([r]);
   return out;
 }
 
@@ -308,7 +310,7 @@ function taskIndexOf(tasks) {
   let stamp = 2166136261;
   for (const rec of tasks) {
     const v = rec?.values || {};
-    for (const s of [rec?.id, rec?.heads?.[0], rec?.nativeKind, v.status, v.priority, v.parentId, v.due, v.project, v.title, v.sourceId]) stamp = mix(stamp, s);
+    for (const s of [rec?.id, rec?.heads?.[0], rec?.nativeKind, v.status, v.priority, v.parentId, v.due, v.project, v.title, v.sourceId, waitingOf(rec).join()]) stamp = mix(stamp, s);
     stamp = Math.imul(stamp ^ ((v.archived ? 1 : 0) | (conflicted(rec) ? 2 : 0) | ((rec?.assignees?.length || (v.assignee ? 1 : 0)) << 2)
       | ((v.blockedBy?.length || 0) << 6) | ((v.related?.length || 0) << 10) | ((v.mentions?.length || 0) << 14) | ((v.labels?.length || 0) << 18)), 16777619) >>> 0;
   }
@@ -377,13 +379,13 @@ function compileTaskFilter(state, actor, context = {}) {
         if (!login) return false;
         const ok = MENTION_KINDS.includes(task.nativeKind)
           ? relevance.mentionRelated(task, login, { converted: context.converted, assignedDocuments: context.assigned(login), broadcast: context.broadcast === true })
-          : member === "@me" ? relevance.taskRelated(v.archived ? { ...task, values: { ...v, archived: false } } : task, login) : assigneesOf(task).includes(login);
+          : member === "@me" ? relevance.taskRelated(v.archived ? { ...task, values: { ...v, archived: false } } : task, login) : relevance.isAssigned(task, login);
         if (!ok) return false;
       }
     }
     if ((prioritySet && !prioritySet.has(v.priority || "none")) || (projectSet && !projectSet.has(v.project || "")) || (cycleSet && !cycleSet.has(v.cycle || ""))) return false;
     if (labelSet && !(Array.isArray(v.labels) && v.labels.some(l => labelSet.has(l)))) return false;
-    if (people.length) { const a = assigneesOf(task); if (!(peopleUnassigned && !a.length) && !a.some(p => peopleSet?.has(p))) return false; }
+    if (people.length) { const a = assigneesOf(task); if (!(peopleUnassigned && !a.length) && ![...a, ...waitingOf(task)].some(p => peopleSet?.has(p))) return false; }
     if (dueKinds.length && !dueKinds.some(k => (
       k === "none" ? !v.due
         : k === "overdue" ? (Boolean(v.due) && v.due < today && v.status !== "done" && v.status !== "canceled")
@@ -434,15 +436,21 @@ function compareTasks(sortBy, updatedAt, direction) {
 function between(before, after) {
   const lo = before ? rank(before) : null, hi = after ? rank(after) : null;
   const val = lo === null ? (hi === null ? 1024 : hi - 1024) : hi === null ? lo + 1024 : lo / 2 + hi / 2;
-  if (!Number.isFinite(val) || (lo !== null && val <= lo) || (hi !== null && val >= hi)) throw new Error("These ranks have no space between them. Edit a task's Rank to separate them, then retry.");
+  if (!Number.isFinite(val) || (lo !== null && val <= lo) || (hi !== null && val >= hi)) throw new Error("There is no space between these positions. Refresh the list and try again.");
   return val;
 }
 const nextRank = tasks => between({ values: { rank: tasks.reduce((m, r) => conflicted(r) ? m : Math.max(m, rank(r)), 0) } }, null);
-const firstRank = tasks => between(null, { values: { rank: tasks.reduce((m, r) => conflicted(r) ? m : Math.min(m, rank(r)), 0) } });
+function firstRank(tasks, id = "") {
+  const lowest = tasks.reduce((m, r) => conflicted(r) ? m : Math.min(m, rank(r)), 0);
+  const offset = (parseInt(id.slice(0, 6), 16) || 0) / 0x40000;
+  return between(null, { values: { rank: lowest } }) - offset;
+}
+
+const changedElsewhere = fields => new Error(t("Changed elsewhere: {fields}. Your inputs are kept. Review the latest values and explicitly reload before saving.", { fields: [...new Set(fields.map(fieldLabel))].join(", ") }));
 
 function assertUnchanged(base, current, fields) {
   const changed = fields.filter(f => !same(base[f], current[f]));
-  if (changed.length) throw new Error(t("Changed elsewhere: {fields}. Your inputs are kept. Review the latest values and explicitly reload before saving.", { fields: changed.map(fieldLabel).join(", ") }));
+  if (changed.length) throw changedElsewhere(changed);
 }
 
 function renderConflicts(parent, record, snapshot) {
@@ -461,11 +469,20 @@ function renderConflicts(parent, record, snapshot) {
   }
 }
 
+function canShowStatus(view) {
+  const el = view?.contentEl;
+  return Boolean(view?.statusLine?.isConnected && el?.isConnected
+    && require("../../orbit-core/runtime/visibility").leafVisible(view)
+    && (typeof el.isShown === "function" ? el.isShown() : el.offsetParent !== null));
+}
+
 function errorText(error) {
   const src = error instanceof Error ? error.message : "The action could not be completed.";
   const msg = t(src, error instanceof Error && error.values && typeof error.values === "object" ? error.values : {});
   return friendly((msg !== src || language() === "en" || /[㐀-鿿]/u.test(msg)) ? msg : t("The action could not be completed. Review the current item and diagnostics before retrying; your input is kept."));
 }
+
+const unpinnedText = reason => t("The source was not pinned ({reason}). If its text changes, the task may lose its link to it.", { reason: errorText(new Error(reason)).replace(/[。.]+$/u, "") });
 
 const dueFormats = new Map();
 function dueLabel(value) {
@@ -526,8 +543,8 @@ function openMenu(plugin, entries, event, anchor, view = null) {
   return menu;
 }
 
-function followPath(api, path) {
-  try { const next = typeof api?.moves?.resolve === "function" ? api.moves.resolve(path) : null; return next && safeNotePath(next) ? next : path; }
+function followPath(api, path, written = {}) {
+  try { const next = typeof api?.moves?.resolve === "function" ? api.moves.resolve(path, written) : null; return next && safeNotePath(next) ? next : path; }
   catch { return path; }
 }
 function followTasks(api, tasks) {
@@ -535,7 +552,7 @@ function followTasks(api, tasks) {
   const out = tasks.map(r => {
     const note = r?.values?.note;
     if (r?.source || typeof note !== "string" || !note) return r;
-    const next = followPath(api, note);
+    const next = followPath(api, note, require("../../orbit-core/collab/page-links").whenTaskLinked(r));
     if (next === note) return r;
     changed = true;
     return { ...r, values: { ...r.values, note: next } };
@@ -544,14 +561,14 @@ function followTasks(api, tasks) {
 }
 
 module.exports = {
-  VIEW_TYPE, DRAG_TYPE, OTHER_ASSIGNEES, TASK_FIELDS, MENTION_KINDS, PERMISSION_LABELS, DEFAULT_TASK,
+  VIEW_TYPE, DRAG_TYPE, OTHER_ASSIGNEES, INVOLVED, TASK_FIELDS, MENTION_KINDS, PERMISSION_LABELS, DEFAULT_TASK,
   MEMBER_ROOT, COMMENTS_MISSING, pluginApi, element, input, options, select, property, titleCase, conflicted, same, copy,
   display, short, dateTime, taskTitle, friendly, stripMd, plainTitleOf, plainLine, fileName, inlineMark, richText, sourceMarkdown, renderMarkdown, escapeHtmlOutsideCode,
   sanitizeBoardMarkdown, fieldLabel, fieldValue, canWriteTask, hierarchy, emptyFilters, relations, memberIndex, memberEntries,
-  memberLabelMap, assigneesOf, hasOnlyUnregisteredAssignees, matches, compileTaskFilter, taskIndexOf, descendantsOf,
-  documentLinks, noteName, rank, compareTasks, collator, between, nextRank, firstRank, changedFields, assertUnchanged,
-  renderConflicts, errorText, localDay, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
+  memberLabelMap, assigneesOf, waitingOf, WAITS_FOR_OWNER, hasOnlyUnregisteredAssignees, matches, compileTaskFilter, taskIndexOf, descendantsOf,
+  documentLinks, taskFields, noteName, rank, compareTasks, collator, between, nextRank, firstRank, changedFields, changedElsewhere, assertUnchanged,
+  renderConflicts, canShowStatus, errorText, unpinnedText, localDay, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
   commentsApi, retireComments, commentsPlaceholder, chip, openMenu, selectionWithin, followPath, followTasks, adminState,
-  kitLoading, kitControls, docPolicyOf, noteAccessRefusal, assertNoteAccess, memberTaskNotePath,
+  kitLoading, kitControls, docPolicyOf, noteAccessRefusal, assertNoteAccess, projectRootOf, memberTaskNotePath,
   taskCreateTargetPath, isQuarantinedTask, holdsRelated,
 };

@@ -3,6 +3,7 @@
 const HIDDEN_DELAY_MS = 1000;
 const FALLBACK_MS = 16;
 const FRAME_BATCH_FALLBACK_MS = 100;
+const WAKE_RECHECK_MS = 15 * 60000;
 
 const hiddenWindow = win => { try { return win?.document?.hidden === true; } catch { return false; } };
 const closedWindow = win => { try { return win?.closed === true; } catch { return true; } };
@@ -59,6 +60,8 @@ function frameBatched(fn, getWindow = null) {
   return call;
 }
 
+const wakeDelay = (at, now = Date.now()) => (Number.isFinite(at) ? Math.min(WAKE_RECHECK_MS, Math.max(0, at - now)) : null);
+
 const yieldQueues = new WeakMap();
 
 function yieldTurnOn(host = globalThis) {
@@ -90,4 +93,4 @@ function yieldTurnOn(host = globalThis) {
 
 const yieldTurn = () => yieldTurnOn(globalThis);
 
-module.exports = { FRAME_BATCH_FALLBACK_MS, HIDDEN_DELAY_MS, frameBatched, hiddenWindow, yieldTurn, yieldTurnOn };
+module.exports = { FRAME_BATCH_FALLBACK_MS, HIDDEN_DELAY_MS, WAKE_RECHECK_MS, frameBatched, hiddenWindow, wakeDelay, yieldTurn, yieldTurnOn };

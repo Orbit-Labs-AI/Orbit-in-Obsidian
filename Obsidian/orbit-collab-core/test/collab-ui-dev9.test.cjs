@@ -80,28 +80,28 @@ describe("0.1.0-dev.9 Collab UI bug fixes and cache invalidation", () => {
 
       view.selectTab("decisions", "alice");
       view.selectTab("mentions", "alice");
-      assert.equal(view.panelList?.list, mentionList, "mentions panel list reused across tab switch");
+      assert.ok(view.panelList?.list === mentionList, "mentions panel list reused across tab switch");
 
       view.selectTab("tasks", "");
       view.layout = "list";
       view.renderData(true);
-      assert.equal(view.board.querySelector('[data-task-id="task-1"]'), firstRow, "list row DOM preserved across layout & tab switches");
+      assert.ok(view.board.querySelector('[data-task-id="task-1"]') === firstRow, "list row DOM preserved across layout & tab switches");
 
       view.layout = "board";
       view.renderData(true);
-      assert.equal(view.board.querySelector('[data-task-id="task-1"]'), firstCard, "kanban card DOM preserved across layout switches");
+      assert.ok(view.board.querySelector('[data-task-id="task-1"]') === firstCard, "kanban card DOM preserved across layout switches");
 
-      const scrollListeners = view.board.listeners.get("scroll")?.size || 0;
-      const dragendListeners = view.board.listeners.get("dragend")?.size || 0;
-      assert.ok(scrollListeners <= 1, `expected <= 1 scroll listener on view.board, got ${scrollListeners}`);
-      assert.ok(dragendListeners <= 1, `expected <= 1 dragend listener on view.board, got ${dragendListeners}`);
+      for (const type of ["scroll", "dragend"]) {
+        const count = f.dom.listeners().filter(entry => entry.element === view.board && entry.type === type).length;
+        assert.ok(count <= 1, `expected <= 1 ${type} listener on view.board, got ${count}`);
+      }
 
       view.invalidate();
       assert.equal(view.taskLists.size, 0, "invalidate clears cached taskLists");
       assert.equal(view.boardLanesByField.size, 0, "invalidate clears cached boardLanesByField");
       assert.equal(view.panelLists.size, 0, "invalidate clears cached panelLists");
     } finally {
-      f.cleanup();
+      await f.cleanup();
     }
   });
 
@@ -179,7 +179,7 @@ describe("0.1.0-dev.9 Collab UI bug fixes and cache invalidation", () => {
       assert.ok(html.includes("Open team RFC"), "the closed decision that holds the member's active ballot is drawn under Related to me");
       assert.equal(html.includes("Withdrawn ballot RFC"), false, "the closed decision whose ballot was withdrawn is not drawn under Related to me");
     } finally {
-      f.cleanup();
+      await f.cleanup();
     }
   });
 
@@ -195,25 +195,6 @@ describe("0.1.0-dev.9 Collab UI bug fixes and cache invalidation", () => {
         ballots: [],
       },
     });
-    const originalSetTimeout = globalThis.setTimeout;
-    const originalClearTimeout = globalThis.clearTimeout;
-    const scheduled = [];
-    const cleared = [];
-    globalThis.setTimeout = (fn, delay) => {
-      const t = { fn, delay };
-      scheduled.push(t);
-      return t;
-    };
-    globalThis.clearTimeout = handle => {
-      if (handle) cleared.push(handle);
-    };
-
-    const origDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
-    Object.defineProperty(globalThis, "navigator", {
-      configurable: true,
-      value: { clipboard: { writeText: async () => {} } },
-    });
-
     try {
       f.identityApi.refresh = async () => {};
       const taskRec = f.makeRecord("task", "task-copy", { title: "Copy link check", status: "todo", owner: "alice", assignee: "alice", assignees: ["alice"], note: "Notes/task.md" });
@@ -230,16 +211,11 @@ describe("0.1.0-dev.9 Collab UI bug fixes and cache invalidation", () => {
       btn.appendChild(lbl);
       await modal.copyLink(taskRec, btn);
       assert.equal(lbl.textContent, "Copied");
-      assert.ok(modal.copyLinkTimer, "copyLinkTimer scheduled");
-      const timerRef = modal.copyLinkTimer;
       modal.close();
-      assert.ok(cleared.includes(timerRef), "copyLinkTimer cleared on close()");
+      await f.clock.advance(60_000);
+      assert.equal(lbl.textContent, "Copied", "no timer writes into the closed dialog");
     } finally {
-      if (origDescriptor) Object.defineProperty(globalThis, "navigator", origDescriptor);
-      else delete globalThis.navigator;
-      globalThis.setTimeout = originalSetTimeout;
-      globalThis.clearTimeout = originalClearTimeout;
-      f.cleanup();
+      await f.cleanup();
     }
   });
 
@@ -301,7 +277,7 @@ describe("0.1.0-dev.9 Collab UI bug fixes and cache invalidation", () => {
         errors: () => [],
         getMembers: () => [{ login: "alice" }, { login: "bob" }],
       };
-      const app = { plugins: { plugins: { "orbit-identity": { api } } }, workspace: { on: () => () => {} } };
+      const app = { plugins: { plugins: { "orbit-identity": { api } } }, workspace: { on: () => ({}), offref() {} } };
       const plugin = { app, modals: new Set(), renderers: new Set(), registerEvent() {}, openDecision() {}, resolve() {} };
 
       const cardEl = createMockDocument().createElement("div");

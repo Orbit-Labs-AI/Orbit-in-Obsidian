@@ -3,17 +3,17 @@
 const props = require("../../orbit-collab-core/properties");
 const { diffKeys } = require("../../orbit-collab-core/diff");
 const { inStore } = require("../../orbit-collab-core/store-layout");
-const { documentOwner, documentLogins } = require("../../orbit-collab-core/document-metadata");
+const { MAX_LINE, notePolicy: policyOf } = require("../../orbit-core/collab/note-policy");
 const reviewMod = require("../../orbit-collab-core/review-state");
-const { reviewState, bannerLine, withBanner, legacyReview, legacyPatch, readCallout, MOVES, VERDICTS } = reviewMod;
+const { reviewState, bannerLine, planReview, legacyReview, legacyPatch, readCallout, MOVES, VERDICTS } = reviewMod;
 const { mayResend } = require("../../orbit-core/collab/resend");
 const REVIEW_OPTION_IDS = reviewMod.OPTIONS.map(o => o.id).join(",");
 const { layout } = require("../../orbit-core/collab/placement");
 const { lf } = require("./git");
 
-const DEFAULT_MEMBER_ROOT = "团队/成员与分工", MANAGED_NOTICE = "> [!info] 由 Orbit 自动维护，请在看板中编辑任务。";
-const MAX_TEXT = 2 * 1048576, MAX_LINE = 4096, decoder = new TextDecoder("utf-8", { fatal: true });
-const LOGIN_TAIL = / \(@([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)\)$/i, UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const { boardPage, boardKind, boardNoteKind, memberFolderOk, memberRootOf, DEFAULT_MEMBER_ROOT } = require("../../orbit-core/collab/board-page");
+const MAX_TEXT = 2 * 1048576, decoder = new TextDecoder("utf-8", { fatal: true });
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const FENCE = "```orbit-decision", CLOSE = "```", DECISION_ID = /^\{"id":"([0-9a-f-]{36})"\}$/;
 const MENTION = /^(?:@所有人|@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?(?: @[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)*)$/;
 const BLOCK_PREFIX = /^(?:[ \t]{0,3}>[ \t]?)*[ \t]*$/, QUOTE_BLANK = /^(?:[ \t]{0,3}>[ \t]?)+$/;
@@ -21,31 +21,7 @@ const RESERVED_MENTIONS = new Set(["all", "everyone"]);
 const LINK = /(!?)\[\[([^[\]\n]+)\]\]|(!?)\[([^[\]\n]*)\]\(((?:[^()\n]|\([^()\n]*\))*)\)|"file"\s*:\s*"((?:[^"\\\n]|\\.)*)"/g;
 
 const managedPath = p => (typeof p !== "string" || !p ? "" : inStore(p) ? "store" : /^attachments\/清单\.json$/i.test(p) ? "index" : "");
-const boardKind = page => (page === "个人看板.md" ? "personal-board" : "personal-tasks");
-const folderKey = v => String(v).normalize("NFKC").toLowerCase();
 const stemOf = p => String(p).split("/").pop().replace(/\.md$/i, "");
-
-function boardPage(path, memberRoot) {
-  if (typeof path !== "string" || typeof memberRoot !== "string" || !memberRoot) return null;
-  const root = memberRoot.replace(/\/+$/, "");
-  if (path.length <= root.length + 1 || path.slice(0, root.length).toLowerCase() !== root.toLowerCase() || path[root.length] !== "/") return null;
-  const rest = path.slice(root.length + 1).split("/");
-  if (rest.length !== 2) return null;
-  const login = LOGIN_TAIL.exec(rest[0])?.[1], page = rest[1];
-  if (!login || !(page === "任务与待办.md" || page === "个人看板.md" || /^已完成任务 \d{4} Q[1-4]\.md$/.test(page))) return null;
-  return { login: login.toLowerCase(), folder: rest[0], page };
-}
-
-function memberFolderOk(board, members) {
-  const m = board && Array.isArray(members) && members.find(x => x?.id === board.login);
-  return Boolean(m && typeof m.label === "string" && m.label) && folderKey(board.folder) === folderKey(`${m.label} (@${m.id})`);
-}
-
-function memberRootOf(settings) {
-  const v = settings && typeof settings === "object" ? settings.memberRoot : undefined;
-  return typeof v === "string" && v.length > 0 && v.length <= 512 && !/[\\:*?"<>|\u0000-\u001f]/.test(v)
-    && v.split("/").every(p => p && p === p.trim() && p !== "." && p !== ".." && !p.startsWith(".")) ? v : DEFAULT_MEMBER_ROOT;
-}
 
 function textOf(v) {
   if (v === null || v === undefined) return null;
@@ -57,11 +33,6 @@ function textOf(v) {
 function parsed(text) {
   const span = props.span(text);
   return span?.lines.some(l => l.length > MAX_LINE) ? { span, entries: [], frontmatter: {}, refused: "long" } : props.parse(text);
-}
-
-function readFm(text) {
-  const v = textOf(text), r = v === null ? null : parsed(v);
-  return r?.span && !r.refused ? { v, fm: r.frontmatter } : null;
 }
 
 function frontOf(text) {
@@ -77,24 +48,9 @@ function frontOf(text) {
   return { has: true, values, raw, body, fm, lines };
 }
 
-function notePolicy(text) {
-  const hit = readFm(text);
-  if (!hit) return null;
-  const fm = hit.fm;
-  return {
-    owner: documentOwner(fm) || "",
-    permission: typeof fm.orbit_permission === "string" && fm.orbit_permission ? fm.orbit_permission : "team",
-    editors: documentLogins(fm.orbit_editors),
-    assignees: documentLogins(fm.orbit_assignees),
-  };
-}
+function notePolicy(text, plain) { return policyOf(textOf(text), plain); }
 
-function noteKind(text, page = "") {
-  const hit = readFm(text);
-  if (!hit) return "";
-  if (Object.hasOwn(hit.fm, "orbit_kind")) return typeof hit.fm.orbit_kind === "string" ? hit.fm.orbit_kind : "";
-  return page && hit.v.includes(MANAGED_NOTICE) ? boardKind(page) : "";
-}
+function noteKind(text, page = "") { return boardNoteKind(textOf(text), page); }
 
 const rawBytes = v => (Buffer.isBuffer(v) ? v : Buffer.from(String(v), "utf8"));
 const sameRaw = (a, b) => a != null && b != null && rawBytes(a).equals(rawBytes(b));
@@ -107,39 +63,62 @@ function keyExempt(key, before, after, { actor = "", frontmatter = null, maintai
   return Number.isSafeInteger(now) && now === round + 1 && mayResend(actor, frontmatter && typeof frontmatter === "object" ? frontmatter : {}, maintainers);
 }
 
-function pageDecision(d, path) {
-  return Boolean(d?.exists === true && !d.deleted && !d.archived && typeof path === "string" && path)
-    && typeof d.rationale === "string" && d.rationale.startsWith(`审阅 [[${path.replace(/\.md$/i, "")}|`)
+function liveReview(d) {
+  return d?.exists === true && !d.deleted && !d.archived && typeof d.rationale === "string" && d.rationale.startsWith("审阅 [[")
     && Array.isArray(d.options) && d.options.join(",") === REVIEW_OPTION_IDS;
+}
+
+function pageDecision(d, path) {
+  if (!liveReview(d) || !path || d.isOwn === false) return false;
+  return d.isOwn === true || d.rationale.startsWith(`审阅 [[${path.replace(/\.md$/i, "")}|`);
 }
 
 function reviewMove(before, after, { actor, requester = "", decisionOf = null, path = "" }) {
   if (!actor) return "";
   const old = parsed(before), next = parsed(after);
   if (!old.span || old.refused || !next.span || next.refused) return "";
-  const legacy = legacyReview(old.frontmatter), info = reviewState(old.frontmatter, { callout: readCallout(before) });
+  const legacy = legacyReview(old.frontmatter), callout = readCallout(before);
+  if (!legacy && !callout && !readCallout(after)?.decisionId) return "";
+  let info = reviewState(old.frontmatter, { callout: callout || reviewMod.PENDING_CALLOUT });
   if (!info) return "";
-  const ask = id => { try { return typeof id === "string" && UUID.test(id) ? decisionOf?.(id) || null : null; } catch { return null; } };
+  const ask = id => { try { return typeof id === "string" && UUID.test(id) ? decisionOf?.(id, path) || null : null; } catch { return null; } };
   const target = frontOf(after);
-  const same = txt => { if (txt === null) return false; const m = frontOf(txt); return !m.refused && sameValues(m.values, target.values) && m.body === target.body; };
-  const replaceable = id => { if (!id) return true; const d = ask(id); return Boolean(d) && (d.exists !== true || d.deleted === true || d.archived === true); };
-  const newDec = id => replaceable(info.decisionId) && pageDecision(ask(id), path);
-  const nextDec = (legacy ? next.frontmatter.orbit_review_decision : readCallout(after)?.decisionId) || undefined;
-  let asked = "";
-  try { asked = typeof requester === "function" ? String(requester(info) || "") : String(requester || ""); } catch {}
+  const same = change => {
+    const planned = planReview(before, path, change);
+    if (planned.refused) return false;
+    const match = frontOf(planned.text);
+    return !match.refused && sameValues(match.values, target.values) && match.body === target.body;
+  };
+  const oldDec = ask(info.decisionId), nextDec = (legacy ? next.frontmatter.orbit_review_decision : readCallout(after)?.decisionId) || undefined;
+  const copied = liveReview(oldDec) && oldDec.isOwn === false;
+  const replacement = nextDec !== info.decisionId && liveReview(oldDec) && reviewMod.missingReviewer(oldDec.eligible, info.reviewers, actor)
+    && ask(nextDec)?.owner === actor && ask(nextDec)?.eligible?.join(",") === info.reviewers.join(",");
+  if (copied || replacement) {
+    if (nextDec === info.decisionId) return "";
+    info = reviewMod.unboundReview(info);
+  }
+  const replaceable = !info.decisionId || (oldDec && (!oldDec.exists || oldDec.deleted || oldDec.archived));
+  const newDec = id => replaceable && pageDecision(ask(id), path);
+  const askedBy = review => { try { return String((typeof requester === "function" ? requester(review) : requester) || ""); } catch { return ""; } }, asked = askedBy(info);
+  if (!legacy && liveReview(oldDec) && oldDec.isOwn && nextDec === info.decisionId && oldDec.review
+    && reviewMod.staleBanner({ ...info, ...oldDec.review }, callout, actor)) {
+    const to = oldDec.review.state;
+    const mayWrite = reviewMod.STATES.some(state => reviewMod.canStepReview({ ...info, state }, to, actor, { requester: asked }));
+    if (mayWrite && same({ banner: bannerLine(to, info.reviewers, actor, nextDec) })) return to;
+  }
   for (const to of MOVES[info.state] || []) {
     if (!reviewMod.canStepReview(info, to, actor, { requester: asked })) continue;
     let id = info.decisionId || undefined;
     if (VERDICTS.includes(to) && nextDec !== id) { if (!newDec(nextDec)) continue; id = nextDec; }
-    const planned = props.plan(before, legacy ? { patch: legacyPatch(to, info.round, id) } : {});
-    if (!planned.refused && same(withBanner(planned.text, bannerLine(to, info.reviewers, actor, legacy ? "" : id, { legacy })))) return to;
+    const patch = legacy ? legacyPatch(to, info.round, id) : null;
+    if (same({ patch, banner: bannerLine(to, info.reviewers, actor, legacy ? "" : id, { legacy }) })) return to;
   }
-  const canAttach = info.authors.includes(actor) || ((!info.authors.length || info.reviewers.includes(actor)) && ask(nextDec)?.owner === actor);
-  if (nextDec !== (info.decisionId || undefined) && newDec(nextDec) && canAttach) {
-    const planned = props.plan(before, legacy ? { patch: { orbit_review_decision: nextDec } } : {});
-    const txt = planned.refused ? null : legacy ? planned.text : withBanner(planned.text, bannerLine(info.state, info.reviewers, "", nextDec));
-    if (same(txt)) return "request";
-  }
+  const attached = ask(nextDec), isRestored = !legacy && !info.decisionId && attached?.isOwn === true;
+  const allowed = reviewMod.canRequestReview(info, actor, { requester: isRestored ? askedBy({ ...info, decisionId: nextDec }) : asked }) || (legacy && !info.authors.length);
+  const canAttach = allowed && (info.authors.includes(actor) || attached?.owner === actor || isRestored);
+  const standings = isRestored && attached.review ? [info, attached.review] : [info];
+  if (nextDec !== (info.decisionId || undefined) && newDec(nextDec) && canAttach
+    && standings.some(standing => same(reviewMod.reviewAttachment(old.frontmatter, standing, nextDec, copied)))) return "request";
   return "";
 }
 

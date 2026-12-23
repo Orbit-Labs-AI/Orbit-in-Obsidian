@@ -36,6 +36,7 @@ $Editions = [ordered]@{
     Other = 'team'
   }
 }
+$PinnedRelease = ''
 $BuildFiles = @('main.js', 'manifest.json', 'styles.css')
 $Checksums = 'SHA256SUMS'
 $ApiDefault = 'https://api.github.com'
@@ -44,20 +45,93 @@ $ApiBase = if ($env:ORBIT_INSTALL_API) { $env:ORBIT_INSTALL_API } else { $ApiDef
 $WebBase = if ($env:ORBIT_INSTALL_WEB) { $env:ORBIT_INSTALL_WEB } else { $WebDefault }
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
 
+if (-not ('OrbitInstallFiles' -as [type])) {
+  Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+public static class OrbitInstallFiles {
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  private static extern bool MoveFileEx(string source, string target, uint flags);
+
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  private static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  private static extern uint GetFinalPathNameByHandle(SafeFileHandle file, StringBuilder path, uint size, uint flags);
+
+  [StructLayout(LayoutKind.Sequential)]
+  private struct FileAttributeTagInfo {
+    public uint FileAttributes;
+    public uint ReparseTag;
+  }
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int type, out FileAttributeTagInfo info, uint size);
+
+  public static bool IsCloudPlaceholder(string name) {
+    using (SafeFileHandle file = CreateFile(name, 0, 7, IntPtr.Zero, 3, 0x02000000 | 0x00200000, IntPtr.Zero)) {
+      FileAttributeTagInfo info;
+      if (file.IsInvalid || !GetFileInformationByHandleEx(file, 9, out info, (uint)Marshal.SizeOf(typeof(FileAttributeTagInfo))))
+        throw new Win32Exception(Marshal.GetLastWin32Error());
+      return (info.ReparseTag & ~0x0000F000u) == 0x9000001Au;
+    }
+  }
+
+  public static string DirectoryPath(string name) {
+    if (name.Length > Path.GetPathRoot(name).Length) name = name.TrimEnd('\\');
+    using (SafeFileHandle dir = CreateFile(name, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+      if (dir.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+      StringBuilder buffer = new StringBuilder(32768);
+      uint length = GetFinalPathNameByHandle(dir, buffer, (uint)buffer.Capacity, 0);
+      if (length == 0 || length >= buffer.Capacity) throw new Win32Exception(Marshal.GetLastWin32Error());
+      string path = buffer.ToString();
+      if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) path = @"\\" + path.Substring(8);
+      else if (path.StartsWith(@"\\?\", StringComparison.Ordinal)) path = path.Substring(4);
+      string root = Path.GetPathRoot(path);
+      if (String.IsNullOrEmpty(root)) throw new IOException("Cannot identify the volume of " + name);
+      return path.Length > root.Length ? path.TrimEnd('\\') : root;
+    }
+  }
+
+  public static void Replace(string source, string target) {
+    if (!MoveFileEx(source, target, 1)) throw new Win32Exception(Marshal.GetLastWin32Error());
+  }
+}
+'@
+}
+
 class InstallStop : System.Exception {
   [int]$Code
   InstallStop([string]$m, [int]$c) : base($m) { $this.Code = $c }
 }
 
 function Stop-Install([string]$m, [int]$c = 1) { throw [InstallStop]::new($m, $c) }
-function Stop-U([string]$m, [int]$c = 1) { Stop-Install "$m Nothing was changed." $c }
+function Stop-U([string]$m, [int]$c = 1) { if ($script:Installing) { Stop-Install $m $c }; Stop-Install "$m Nothing was changed." $c }
+function Stop-FileError([string]$Path, [System.Exception]$Cause) {
+  Stop-U "Cannot access $Path ($($Cause.GetBaseException().Message)). Close Obsidian and run the installer again."
+}
 function Say([string]$t) { Write-Host $t }
 function P { [System.IO.Path]::Combine([string[]]$args) }
 function Has([string]$p, [string]$t = 'Any') { Test-Path -LiteralPath $p -PathType $t }
 function Mkdir([string]$p) { [System.IO.Directory]::CreateDirectory($p) | Out-Null }
 function Rm-Quiet([string]$p) { if (Has $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue } }
-function Rm-Empty([string]$p) { if ((Has $p) -and -not (Get-ChildItem -LiteralPath $p -Force)) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue } }
-function Real-Dir([string]$p) { (Get-Item -LiteralPath $p -Force).FullName.TrimEnd('\') }
+function Rm-Empty([string]$p) {
+  try { if ((Has $p) -and -not (Get-ChildItem -LiteralPath $p -Force)) { [System.IO.Directory]::Delete($p) } }
+  catch { Write-Warning "Could not remove the empty folder $p." }
+}
+function Real-Dir([string]$p) {
+  $full = (Get-Item -LiteralPath $p -Force).FullName
+  try { [OrbitInstallFiles]::DirectoryPath($full) }
+  catch {
+    if ($full.Length -gt [System.IO.Path]::GetPathRoot($full).Length) { return $full.TrimEnd('\') }
+    return $full
+  }
+}
 function Read-Json([string]$p) { ConvertFrom-Json -InputObject ([System.IO.File]::ReadAllText($p, $Utf8)) }
 function Staged-Name([string]$d) { P $d ('.orbit-new.' + [guid]::NewGuid().ToString('N')) }
 function Is-Interactive { if ($Yes) { return $false }; try { [Environment]::UserInteractive -and -not [Console]::IsInputRedirected } catch { $false } }
@@ -65,7 +139,7 @@ function Is-Interactive { if ($Yes) { return $false }; try { [Environment]::User
 function Version-Key([string]$t) {
   $m = [regex]::Match($t, '^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$')
   if (-not $m.Success) { return $null }
-  [pscustomobject]@{ C = @([int]$m.Groups[1].Value, [int]$m.Groups[2].Value, [int]$m.Groups[3].Value); P = $(if ($m.Groups[4].Success) { $m.Groups[4].Value.Split('.') } else { @() }) }
+  [pscustomobject]@{ C = @([int]$m.Groups[1].Value, [int]$m.Groups[2].Value, [int]$m.Groups[3].Value); P = @(if ($m.Groups[4].Success) { $m.Groups[4].Value.Split('.') }) }
 }
 
 function Cmp-Ver($a, $b) {
@@ -83,27 +157,29 @@ function Cmp-Ver($a, $b) {
 
 function Read-Plugins([string]$p) {
   if (-not (Has $p)) { return ,@() }
-  $txt = [System.IO.File]::ReadAllText($p, $Utf8).Trim()
+  try { $txt = [System.IO.File]::ReadAllText($p, $Utf8).Trim() }
+  catch { Stop-FileError $p $_.Exception }
   if (-not $txt.StartsWith('[')) { Stop-U "$p is not a list of plugin IDs; fix or remove it." }
-  $v = ConvertFrom-Json -InputObject $txt
-  $it = if ($null -ne $v) { @($v) } else { @() }
+  $it = (ConvertFrom-Json -InputObject ('{"items":' + $txt + '}')).items
   foreach ($x in $it) { if ($x -isnot [string]) { Stop-U "$p is not a list of plugin IDs; fix or remove it." } }
   return ,$it
 }
 
 function Write-Plugins([string]$p, [string[]]$it) {
   $json = if ($it.Count -eq 0) { '[]' } else { ConvertTo-Json -InputObject @($it) }
-  $staged = Staged-Name (Split-Path -Parent $p)
   $bytes = $Utf8.GetBytes($json + [char]10)
-  $s = [System.IO.File]::Open($staged, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write)
+  $s = [System.IO.File]::Open($p, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write)
   try { $s.Write($bytes, 0, $bytes.Length) } finally { $s.Dispose() }
-  if (Has $p) { [System.IO.File]::Replace($staged, $p, $null) } else { [System.IO.File]::Move($staged, $p) }
 }
 
 function Assert-Path([string]$p, [bool]$dir) {
   if (-not (Has $p)) { return }
   $it = Get-Item -LiteralPath $p -Force
-  if ($it.Attributes -band [IO.FileAttributes]::ReparsePoint) { Stop-U "$p is a link; refusing to write through it." }
+  if ($it.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    try { $cloud = [OrbitInstallFiles]::IsCloudPlaceholder($it.FullName) }
+    catch { Stop-FileError $p $_.Exception }
+    if (-not $cloud) { Stop-U "$p is a link; refusing to write through it." }
+  }
   if ($dir -and -not $it.PSIsContainer) { Stop-U "$p is not a folder." }
   if (-not $dir -and $it.PSIsContainer) { Stop-U "$p is not a regular file." }
 }
@@ -141,30 +217,146 @@ function Team-Reason([string]$v) {
 
 function Assert-Vault {
   Assert-Path $configDir $true; Assert-Path $pluginsDir $true; Assert-Path $enabledFile $false
-  $null = Read-Plugins $enabledFile
+  $enabled = Read-Plugins $enabledFile
+  $installed = $false
   foreach ($id in $Plugins) {
-    Assert-Path (P $pluginsDir $id) $true
-    foreach ($n in ($BuildFiles + 'data.json')) { Assert-Path (P $pluginsDir $id $n) $false }
+    $dir = P $pluginsDir $id
+    Assert-Path $dir $true
+    foreach ($n in ($BuildFiles + 'data.json')) { Assert-Path (P $dir $n) $false }
+    if ($Editions[$OtherEdition].Refuses -ccontains $id -and (Has (P $dir 'main.js') Leaf)) { $installed = $true }
+  }
+  foreach ($id in $Refuses) {
+    $dir = P $pluginsDir $id
+    Assert-Path $dir $true
+    $present = -not $installed -and $enabled -ccontains $id
+    foreach ($name in $BuildFiles) {
+      if (Has (P $dir $name)) { $present = $true; break }
+    }
+    if ($present) {
+      $hint = if ($Edition -eq 'personal' -and $id -eq 'orbit-identity') { ' (orbit-identity is also the record service of Orbit Personal 0.0.1, whose own install.mjs updates such a vault)' } else { '' }
+      $tail = "and removing it here would delete plugins that both editions share. Nothing was changed. " +
+        "Keep $OtherProduct in this vault, or remove it first with its own installer (-Edition $OtherEdition -Uninstall) and run this one again."
+      Stop-Install "This vault runs ${OtherProduct}: it has the plugin $id$hint. $Product is never installed beside $OtherProduct, $tail"
+    }
   }
 }
 
-function Put-File([string]$Source, [string]$Target, [string]$Id) {
+function Same-File([string]$Dest, [string]$Source) {
+  Assert-Path $Dest $false
+  if (-not $Source) { return (-not (Has $Dest)) }
+  if (-not (Has $Dest Leaf)) { return $false }
+  return ((Get-FileHash -Algorithm SHA256 -LiteralPath $Source).Hash -eq (Get-FileHash -Algorithm SHA256 -LiteralPath $Dest).Hash)
+}
+
+function Assert-SameFile([string]$Dest, [string]$Source) {
+  if (-not (Same-File $Dest $Source)) { Stop-Install "Verification failed for $Dest." }
+}
+
+function Save-Original([string]$Source, [string]$Old) {
+  if (Has $Source Leaf) {
+    try {
+      [System.IO.File]::Copy($Source, $Old, $false)
+      Assert-SameFile $Old $Source
+    } catch [InstallStop] { throw }
+    catch { Stop-FileError $Source $_.Exception }
+  }
+}
+
+function Set-ReadOnly([string]$Path, [bool]$Value) {
+  $item = Get-Item -LiteralPath $Path -Force
+  if ($item.IsReadOnly -ne $Value) { $item.IsReadOnly = $Value }
+}
+
+function Put-File([string]$Source, [string]$Target) {
   $dir = Split-Path -Parent $Target
   Assert-Path $dir $true; Assert-Path $Target $false
+  if (Has $Target Leaf) { Set-ReadOnly $Target $false }
+  if (-not $Source) { [System.IO.File]::Delete($Target); return }
   $staged = Staged-Name $dir
-  $script:StagedFiles += $staged
   try {
     [System.IO.File]::Copy($Source, $staged, $false)
-    Move-Item -LiteralPath $staged -Destination $Target -Force
-  } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
-    Stop-Install "A file of $Id is in use or cannot be written ($($_.Exception.Message)). Close Obsidian and run the installer again."
+    Assert-SameFile $staged $Source
+    [OrbitInstallFiles]::Replace($staged, $Target)
+  } finally {
+    if (Has $staged) { Remove-Item -LiteralPath $staged -Force -ErrorAction Stop }
   }
-  $it = Get-Item -LiteralPath $Target -Force
-  if (($it.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $it.PSIsContainer) { Stop-Install "$Target is not a regular file after the copy; refusing it." }
+}
+
+function Ensure-Folder([string]$Path) {
+  if (-not (Has $Path)) { $script:Created += $Path; Mkdir $Path }
+}
+
+function Change-File([string]$Dest, [string]$Old, [string]$Next) {
+  if (-not (Has $Old Leaf)) { $Old = '' }
+  try {
+    Assert-SameFile $Dest $Old
+    if (-not $Old -and -not $Next) { return }
+    $readOnly = $Old -and (Get-Item -LiteralPath $Dest -Force).IsReadOnly
+    $script:Touched += [pscustomobject]@{ Dest = $Dest; Old = $Old; Next = $Next; ReadOnly = $readOnly }
+    Put-File $Next $Dest
+  } catch [InstallStop] { throw }
+  catch { Stop-FileError $Dest $_.Exception }
+}
+
+function Restore-Changes {
+  $restored = $true
+  for ($i = $script:Touched.Count - 1; $i -ge 0; $i--) {
+    $change = $script:Touched[$i]
+    try {
+      Assert-Path $configDir $true; Assert-Path $pluginsDir $true; Assert-Path (Split-Path -Parent $change.Dest) $true
+      if (-not (Same-File $change.Dest $change.Old)) {
+        Put-File $change.Old $change.Dest
+        Assert-SameFile $change.Dest $change.Old
+      }
+      if ($change.Old) { Set-ReadOnly $change.Dest $change.ReadOnly }
+    } catch { $restored = $false; [Console]::Error.WriteLine("Cannot restore $($change.Dest): $($_.Exception.Message)") }
+  }
+  for ($i = $script:Created.Count - 1; $i -ge 0; $i--) {
+    try { if (Has $script:Created[$i]) { [System.IO.Directory]::Delete($script:Created[$i]) } }
+    catch { $restored = $false; [Console]::Error.WriteLine($_.Exception.Message) }
+  }
+  return $restored
+}
+
+function Invoke-Changes {
+  Wait-Obsidian $target; Assert-Vault
+  Mkdir $backup
+  $savedList = P $backup 'community-plugins.json'
+  Save-Original $enabledFile $savedList
+  $items = Read-Plugins $savedList
+  if ($Uninstall) {
+    $next = @($items | Where-Object { $Plugins -cnotcontains $_ })
+  } else {
+    $next = @($items) + @($Plugins | Where-Object { $items -cnotcontains $_ })
+  }
+  $count = [Math]::Abs($next.Count - $items.Count)
+  $nextList = P $work 'next-list'
+  if ($count) { Write-Plugins $nextList $next }
+  foreach ($id in $Plugins) {
+    $dir = P $pluginsDir $id
+    if (Has $dir) {
+      $sv = P $backup $id; Mkdir $sv
+      foreach ($n in $BuildFiles) { Save-Original (P $dir $n) (P $sv $n) }
+    }
+  }
+  $script:Installing = $true
+  if (-not $Uninstall) { Ensure-Folder $configDir; Ensure-Folder $pluginsDir }
+  foreach ($id in $Plugins) {
+    $dir = P $pluginsDir $id
+    if (-not $Uninstall) { Ensure-Folder $dir }
+    foreach ($n in $BuildFiles) {
+      $source = if ($Uninstall) { '' } else { P $stage $id $n }
+      Change-File (P $dir $n) (P $backup $id $n) $source
+    }
+  }
+  if ($count) { Change-File $enabledFile $savedList $nextList }
+  foreach ($change in $script:Touched) { Assert-SameFile $change.Dest $change.Next }
+  $script:Installing = $false
+  return $count
 }
 
 function Select-Vault {
-  $cfg = P $env:APPDATA 'obsidian\obsidian.json'; $known = @()
+  $cfg = P $env:APPDATA 'obsidian\obsidian.json'; $known = @(); $byPath = @{}
   if (Has $cfg) {
     $reg = Read-Json $cfg
     if ($null -ne $reg -and $reg.PSObject.Properties['vaults']) {
@@ -172,14 +364,22 @@ function Select-Vault {
         $e = $pr.Value
         if ($null -eq $e -or -not $e.PSObject.Properties['path']) { continue }
         $p = [string]$e.path
-        if ($p -and (Has $p Container)) { $known += [pscustomobject]@{ Path = (Real-Dir $p); Open = [bool]($e.PSObject.Properties['open'] -and $e.open) } }
+        if ($p -and (Has $p Container)) {
+          $real = Real-Dir $p
+          if (-not $byPath.ContainsKey($real)) {
+            $byPath[$real] = [pscustomobject]@{ Path = $real; Open = $false }
+            $known += $byPath[$real]
+          }
+          if ($e.PSObject.Properties['open'] -and $e.open) { $byPath[$real].Open = $true }
+        }
       }
     }
   }
   if ($Vault) {
     if (-not (Has $Vault Container)) { Stop-Install "The vault folder $Vault does not exist." }
-    $r = Real-Dir $Vault; $m = @($known | Where-Object { $_.Path -eq $r })
-    return [pscustomobject]@{ Path = $r; Open = ($m.Count -gt 0 -and $m[0].Open) }
+    $r = Real-Dir $Vault
+    if ($byPath.ContainsKey($r)) { return $byPath[$r] }
+    return [pscustomobject]@{ Path = $r; Open = $false }
   }
   if (-not (Has $cfg)) { Stop-Install 'Obsidian has no vault on this computer yet. Open or create a vault in Obsidian once, or pass -Vault <folder>.' }
   if ($known.Count -eq 0) { Stop-Install 'None of the vaults that Obsidian lists exists on this computer. Pass -Vault <folder>.' }
@@ -210,7 +410,7 @@ function Expand-Plugin([string]$arc, [string]$id, [string]$st) {
   try { $zip = [System.IO.Compression.ZipFile]::OpenRead($arc) } catch { Stop-U "$leaf is not a readable zip archive." 5 }
   try {
     foreach ($e in $zip.Entries) {
-      if ($ok -notcontains $e.FullName) { Stop-U "$leaf holds an unexpected entry ($($e.FullName)); refusing it." 5 }
+      if ($ok -notcontains $e.FullName) { Stop-U "$leaf holds an unexpected entry ($($e.FullName)); refusing it.$personalHint" 5 }
       if ($e.PSObject.Properties['ExternalAttributes'] -and ((($e.ExternalAttributes -shr 16) -band 0xF000) -eq 0xA000)) { Stop-U "$leaf holds a symbolic link; refusing it." 5 }
     }
     $dir = P $st $id; Mkdir $dir
@@ -222,9 +422,7 @@ $work = $null
 $installing = $false
 $backup = $null
 $created = @()
-$script:StagedFiles = @()
-$configCreated = $false
-$pluginsCreated = $false
+$script:Touched = @()
 $exitCode = 0
 $Plugins = @()
 $pluginsDir = ''
@@ -237,10 +435,12 @@ try {
   $Repo = $info.Repo
   $Product = $info.Product
   $TagPrefix = $info.TagPrefix
-  $Plugins = if (-not $Uninstall -and -not $WithNetwork -and $info.Contains('DefaultPlugins')) { $info.DefaultPlugins } else { $info.Plugins }
+  $personalHint = if ($Edition -eq 'personal') { ' For a trusted single-archive Personal release, unpack it separately and follow its README for install.mjs instead.' } else { '' }
+  $Plugins = if (-not $WithNetwork -and $info.Contains('DefaultPlugins')) { $info.DefaultPlugins } else { $info.Plugins }
   $Refuses = @($info.Refuses)
   $OtherEdition = $info.Other
   $OtherProduct = $Editions[$OtherEdition].Product
+  if (-not $Pre -and -not $PSBoundParameters.ContainsKey('Version') -and $PinnedRelease.StartsWith($TagPrefix)) { $Version = $PinnedRelease.Substring($TagPrefix.Length) }
   if ($Version -ne 'latest' -and $Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { Stop-Install 'The version must look like 0.1.0 or 0.1.0-dev.18, or be latest.' }
   if (-not $ApiBase.StartsWith('https://') -or -not $WebBase.StartsWith('https://')) { Stop-Install 'Only HTTPS addresses are allowed.' }
   if ($ApiBase -ne $ApiDefault -or $WebBase -ne $WebDefault) { Say "Orbit installer: using the release addresses $ApiBase and $WebBase (ORBIT_INSTALL_API, ORBIT_INSTALL_WEB)." }
@@ -251,17 +451,9 @@ try {
   $configDir = P $vaultPath '.obsidian'
   $pluginsDir = P $configDir 'plugins'
   $enabledFile = P $configDir 'community-plugins.json'
-  Assert-Vault
   $teamReason = Team-Reason $vaultPath
   if ($teamReason -and $Edition -ne 'team') { Stop-Install "This is a team vault ($teamReason): $Product is for one person's vault and is never mixed with Orbit in Obsidian Team. Nothing was changed." }
-  foreach ($id in $Refuses) {
-    if (Has (P $pluginsDir $id)) {
-      $hint = if ($Edition -eq 'personal' -and $id -eq 'orbit-identity') { ' (orbit-identity is also the record service of Orbit Personal 0.0.1, whose own install.mjs updates such a vault)' } else { '' }
-      $tail = "and removing it here would delete plugins that both editions share. Nothing was changed. " +
-        "Keep $OtherProduct in this vault, or remove it first with its own installer (-Edition $OtherEdition -Uninstall) and run this one again."
-      Stop-Install "This vault runs ${OtherProduct}: it has the plugin $id$hint. $Product is never installed beside $OtherProduct, $tail"
-    }
-  }
+  Assert-Vault
   if ($teamReason) {
     if ($Uninstall) {
       Stop-U (
@@ -285,12 +477,8 @@ try {
     foreach ($id in $Plugins) { foreach ($n in $BuildFiles) { if (Has (P $pluginsDir $id $n) Leaf) { Say "  remove $id/$n"; $removed++ } } }
     if ($DryRun) { Say 'Dry run: nothing was changed.' }
     else {
-      Wait-Obsidian $target; Assert-Vault
-      if (Has $enabledFile) {
-        $items = Read-Plugins $enabledFile; $kept = @($items | Where-Object { $Plugins -notcontains $_ })
-        if ($kept.Count -ne $items.Count) { Write-Plugins $enabledFile $kept }
-      }
-      foreach ($id in $Plugins) { foreach ($n in $BuildFiles) { Rm-Quiet (P $pluginsDir $id $n) }; Rm-Empty (P $pluginsDir $id) }
+      $null = Invoke-Changes
+      foreach ($id in $Plugins) { Rm-Empty (P $pluginsDir $id) }
       Say "Removed $removed files and disabled the plugins. Their settings (data.json) were kept."
     }
   } else {
@@ -298,21 +486,24 @@ try {
     if ($Offline) {
       if (-not (Has $Offline Container)) { Stop-Install "The offline folder $Offline does not exist." }
       $sourceDir = Real-Dir $Offline
-      if (-not (Has (P $sourceDir $Checksums) Leaf)) { Stop-U "$sourceDir has no $Checksums file." }
+      if (-not (Has (P $sourceDir $Checksums) Leaf)) { Stop-U "$sourceDir has no $Checksums file.$personalHint" }
       $tag = 'offline'
     } else {
       $script:Token = Get-Token; $relFile = P $work 'release.json'
+      $unreachable = 'no network, or a private repository without a token (set GITHUB_TOKEN or run gh auth login).'
       if ($Version -ne 'latest') {
         $tag = "${TagPrefix}${Version}"
-        if (-not (Fetch "$ApiBase/repos/$Repo/releases/tags/$tag" $relFile 'application/vnd.github+json')) { Stop-U "No release $Version of $Product in $Repo." 4 }
+        if (-not (Fetch "$ApiBase/repos/$Repo/releases/tags/$tag" $relFile 'application/vnd.github+json')) {
+          Stop-U "Cannot reach release $Version of $Product in ${Repo}: no such release, $unreachable" 4
+        }
       } else {
         $best = $null
         for ($pg = 1; $pg -le 20; $pg++) {
           $pf = P $work "releases-$pg.json"
           if (-not (Fetch "$ApiBase/repos/$Repo/releases?per_page=100&page=$pg" $pf 'application/vnd.github+json')) {
-            Stop-U "Cannot reach the releases of ${Repo}: no network, or a private repository without a token (set GITHUB_TOKEN or run gh auth login)." 4
+            Stop-U "Cannot reach the releases of ${Repo}: $unreachable" 4
           }
-          $list = @(Read-Json $pf)
+          $list = @((Read-Json $pf))
           foreach ($r in $list) {
             $name = [string]$r.tag_name
             if (-not $name.StartsWith($TagPrefix) -or $r.draft -or ($r.prerelease -and -not $Pre)) { continue }
@@ -330,7 +521,7 @@ try {
         $aid = [string]$a.id; $an = [string]$a.name
         if ($aid -match '^\d+$' -and $an -match '^[0-9A-Za-z.+_-]+$' -and -not $assets.ContainsKey($an)) { $assets[$an] = $aid }
       }
-      if (-not $assets.ContainsKey($Checksums)) { Stop-U "Release $tag has no $Checksums file, so it cannot be verified." 4 }
+      if (-not $assets.ContainsKey($Checksums)) { Stop-U "Release $tag has no $Checksums file, so it cannot be verified.$personalHint" 4 }
     }
     $assetUrl = { param([string]$n); if ($script:Token) { "$ApiBase/repos/$Repo/releases/assets/$($assets[$n])" } else { "$WebBase/$Repo/releases/download/$tag/$n" } }
     if (-not $Offline -and -not (Fetch (& $assetUrl $Checksums) (P $sourceDir $Checksums) 'application/octet-stream')) { Stop-U "Cannot download $Checksums." 4 }
@@ -373,23 +564,8 @@ try {
     if ($older.Count -gt 0 -and -not $Downgrade) { Stop-U ("The release is older than what the vault has (" + ($older -join ', ') + '). Pass -Downgrade to install it anyway.') }
     if ($DryRun) { Say 'Dry run: every archive was verified; nothing was changed.' }
     else {
-      Wait-Obsidian $target; Assert-Vault; Mkdir $backup; $installing = $true
-      if (-not (Has $configDir)) { Mkdir $configDir; $configCreated = $true }
-      if (-not (Has $pluginsDir)) { Mkdir $pluginsDir; $pluginsCreated = $true }
-      if (Has $enabledFile) { Copy-Item -LiteralPath $enabledFile -Destination (P $backup 'community-plugins.json') }
-      else { [System.IO.File]::WriteAllText((P $backup '.no-community-plugins'), '', $Utf8) }
-      foreach ($it in $plan) {
-        $dir = P $pluginsDir $it.Id
-        if (Has $dir) {
-          $sv = P $backup $it.Id; Mkdir $sv
-          foreach ($n in $BuildFiles) { if (Has (P $dir $n) Leaf) { Copy-Item -LiteralPath (P $dir $n) -Destination (P $sv $n) } }
-        } else { Mkdir $dir; $created += $it.Id }
-        foreach ($n in $BuildFiles) { Put-File (P $stage $it.Id $n) (P $dir $n) $it.Id }
-      }
-      $items = Read-Plugins $enabledFile; $added = @($Plugins | Where-Object { $items -notcontains $_ })
-      if ($added.Count -gt 0 -or -not (Has $enabledFile)) { Write-Plugins $enabledFile (@($items) + $added) }
-      $installing = $false
-      Say "Installed $($plan.Count) plugins of $Product; $($added.Count) newly enabled. Settings already in the vault were kept."
+      $addedCount = Invoke-Changes
+      Say "Installed $($plan.Count) plugins of $Product; $addedCount newly enabled. Settings already in the vault were kept."
       Say "Next: open the vault in Obsidian and, if it asks, trust the vault's plugins. The $Product guide then opens and takes you through the first steps."
     }
   }
@@ -398,22 +574,13 @@ try {
 } catch {
   Write-Host ('Orbit installer: ' + $_.Exception.Message) -ForegroundColor Red; $exitCode = 1
 } finally {
+  $restored = $true
   if ($installing) {
-    Write-Host 'Orbit installer: the installation failed; putting the vault back as it was.' -ForegroundColor Red
-    foreach ($s in $script:StagedFiles) { Rm-Quiet $s }
-    foreach ($id in $Plugins) {
-      foreach ($n in $BuildFiles) {
-        $sv = P $backup $id $n
-        if (Has $sv) { Rm-Quiet (P $pluginsDir $id $n); Copy-Item -LiteralPath $sv -Destination (P $pluginsDir $id $n) -Force -ErrorAction SilentlyContinue }
-        elseif ((Has (P $backup $id)) -or ($created -contains $id)) { Rm-Quiet (P $pluginsDir $id $n) }
-      }
-    }
-    foreach ($id in $created) { Rm-Empty (P $pluginsDir $id) }
-    if (Has (P $backup 'community-plugins.json')) { Rm-Quiet $enabledFile; Copy-Item -LiteralPath (P $backup 'community-plugins.json') -Destination $enabledFile -Force -ErrorAction SilentlyContinue }
-    elseif (Has (P $backup '.no-community-plugins')) { Rm-Quiet $enabledFile }
-    if ($pluginsCreated) { Rm-Empty $pluginsDir }; if ($configCreated) { Rm-Empty $configDir }
+    $restored = Restore-Changes
+    if (-not $restored) { [Console]::Error.WriteLine("Orbit installer: could not restore every file; recover the originals from $backup") }
+    else { [Console]::Error.WriteLine('Orbit installer: the operation failed; the previous installation was restored.') }
     if ($exitCode -eq 0) { $exitCode = 1 }
   }
-  if ($work -and (Has $work)) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
+  if ($restored -and $work -and (Has $work)) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Continue }
 }
 exit $exitCode

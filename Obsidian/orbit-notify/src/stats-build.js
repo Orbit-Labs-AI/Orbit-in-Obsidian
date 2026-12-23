@@ -85,12 +85,13 @@ function mentionResolver(rosterList, inRoster) {
   });
 }
 
-function buildStats({ records = {}, facts = [], roster = [], range = {}, now = Date.now(), marks = {}, project = null, head = "", tz = 0, note = "", measureStamp = "" } = {}) {
+function buildStats({ records = {}, history = null, facts = [], roster = [], range = {}, now = Date.now(), marks = {}, project = null, head = "", tz = 0, note = "", measureStamp = "" } = {}) {
   const isMap = records instanceof Map, getRec = day => (isMap ? records.get(day) : records?.[day]), known = day => Boolean(getRec(day)?.series);
   const span = Math.max(1, Math.min(400, Math.trunc(Number(range?.days)) || 30));
   const to = typeof range?.to === "string" && DAY_KEY.test(range.to) ? range.to : dayKey(now);
   const from = addDays(to, -(span - 1)), previousTo = addDays(from, -1), previousFrom = addDays(from, -span);
-  const rangeDays = dayRange(from, to), previousDays = dayRange(previousFrom, previousTo);
+  const rangeDays = dayRange(from, to), previousDays = dayRange(previousFrom, previousTo), yearFrom = addDays(to, -370);
+  const told = typeof history === "string", pastCounted = !told || dayRange(maxDay(history, yearFrom), from).every(known);
 
   const rosterList = [], seenRoster = new Set();
   for (const raw of roster || []) {
@@ -107,12 +108,13 @@ function buildStats({ records = {}, facts = [], roster = [], range = {}, now = D
   let firstKnown = "";
   const noteFirst = (day, id = "") => { if (DAY_KEY.test(day)) { firstKnown = minDay(firstKnown, day); if (validLogin(id)) firstSeen.set(id, minDay(firstSeen.get(id) || "", day)); } };
   for (const [day, rec] of isMap ? records : Object.entries(records || {})) {
+    if (told ? DAY_KEY.test(day) && known(day) : hasHistory(day, rec)) firstKnown = minDay(firstKnown, day);
     if (!hasHistory(day, rec)) continue;
-    firstKnown = minDay(firstKnown, day);
     for (const [id, data] of Object.entries(rec?.series || {})) {
       if (validLogin(id) && data && (num(data.commits) > 0 || num(data.files) > 0 || Object.keys(data.pages || {}).length > 0 || (isArr(data.mentions) && data.mentions.length > 0))) noteFirst(day, id);
     }
   }
+  if (told) firstKnown = maxDay(firstKnown, history);
   for (const fact of facts || []) {
     if (!Number.isFinite(fact?.at)) continue;
     const day = dayKey(fact.at);
@@ -263,7 +265,10 @@ function buildStats({ records = {}, facts = [], roster = [], range = {}, now = D
   const current = totalsOf(rangeDays), metricsOf = (d, id) => d.series.get(id) || emptyMetrics(METRICS), daysOf = (list, id) => list.map(day => metricsOf(measure(day), id));
   const ids = new Set(rosterIds);
   for (const [id, m] of current.series) if (METRICS.some(k => m[k] > 0)) ids.add(id);
-  const startDay = id => minDay(sinceMap.get(id) || "", firstSeen.get(id) || "");
+  const startDay = id => {
+    const since = sinceMap.get(id) || "", seen = firstSeen.get(id) || "", start = minDay(since, seen);
+    return pastCounted || start === since ? start : firstKnown;
+  };
   const memberWindow = (id, wFrom, wTo) => {
     const base = firstKnown ? maxDay(wFrom, firstKnown) : wFrom, mStart = startDay(id), start = mStart ? maxDay(base, mStart) : base;
     return start > wTo ? [] : dayRange(start, wTo);
@@ -273,10 +278,6 @@ function buildStats({ records = {}, facts = [], roster = [], range = {}, now = D
   const labelOf = id => { const l = rosterById.get(id)?.label; return typeof l === "string" && l.trim() ? l.trim() : id; };
   const order = (a, b) => scores.get(b).score - scores.get(a).score || labelOf(a).localeCompare(labelOf(b));
   const seriesIds = [...rosterIds.filter(id => ids.has(id)).sort(order), ...[...ids].filter(id => !inRoster.has(id)).sort(order)];
-  const series = seriesIds.map(id => {
-    const item = rosterById.get(id);
-    return { id, label: labelOf(id), hue: inRoster.has(id) ? num(item?.hue) : personColor(id, rosterList), roster: inRoster.has(id), ...(item?.agent === true ? { agent: true } : {}) };
-  });
   const bySeries = fill => Object.fromEntries(seriesIds.map(id => [id, fill(id)])), averaged = list => Math.round(mean(list));
   const humanRosterIds = rosterIds.filter(id => !agentAccountIds.has(id));
   const basePool = humanRosterIds.length ? humanRosterIds : seriesIds.filter(id => id !== "" && !agentAccountIds.has(id));
@@ -287,6 +288,11 @@ function buildStats({ records = {}, facts = [], roster = [], range = {}, now = D
     return active.length ? active : (fallbackEmpty && firstKnown ? [] : basePool);
   };
 
+  const counted = new Set(activePool(to, false));
+  const series = seriesIds.map(id => {
+    const item = rosterById.get(id);
+    return { id, label: labelOf(id), hue: inRoster.has(id) ? num(item?.hue) : personColor(id, rosterList), roster: inRoster.has(id), counted: counted.has(id), ...(item?.agent === true ? { agent: true } : {}) };
+  });
   const days = rangeDays.map(day => { const d = measure(day); return { day, total: d.total, series: bySeries(id => metricsOf(d, id)) }; });
   const totals = { total: current.total, series: bySeries(id => current.series.get(id) || emptyMetrics(METRICS)) };
   let previous = null, previousScores = null;
@@ -355,8 +361,7 @@ function buildStats({ records = {}, facts = [], roster = [], range = {}, now = D
 
   const heat = [];
   if (firstKnown) {
-    const heatFrom = addDays(to, -370);
-    for (const day of dayRange(firstKnown > heatFrom ? firstKnown : heatFrom, to)) {
+    for (const day of dayRange(maxDay(firstKnown, yearFrom), to)) {
       if (!known(day)) continue;
       const data = measure(day), scored = {};
       for (const [id, m] of data.series) scored[id] = dayScoreOf(m, SCORE);
@@ -373,7 +378,7 @@ function buildStats({ records = {}, facts = [], roster = [], range = {}, now = D
     version: 1, generatedAt: now, tz, head: String(head || ""), range: { days: span, from, to, previousFrom, previousTo },
     series, metrics: [...METRICS], days, totals, previous,
     scores: {
-      table: SCORE, total: averaged(activePool(to, false).map(id => scores.get(id).score)),
+      table: SCORE, total: averaged([...counted].map(id => scores.get(id).score)),
       series: Object.fromEntries(seriesIds.map(id => [id, scores.get(id)])), own: null, previous: previousScores,
       daily: { total: avgSeries(daily), series: daily }, rolling: { total: avgSeries(rolling), series: rolling },
     },

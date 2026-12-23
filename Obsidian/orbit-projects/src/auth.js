@@ -1,20 +1,19 @@
 "use strict";
 
-const { DEFAULT_BASE, GitHubError, createClient, isGitHubCom, normalizeBase } = require("./github");
+const { DEFAULT_BASE, GitHubError, createClient, isGitHubCom, normalizeBase, RETRY_MAX_MS: RETRY_MS, retryDelay, retryPending } = require("./github");
 const { t } = require("../../orbit-core/runtime/i18n");
+const { memberError } = require("../../orbit-core/runtime/error-text");
+const { cacheAge } = require("../../orbit-core/runtime/cache-age");
 
 const SECRET_ID = "orbit-projects-github";
 const SOURCES = Object.freeze(["auto", "token", "gh", "git"]);
-const RETRY_MS = 300000;
-const TRANSIENT_RETRY_FIRST_MS = 15000;
-const TRANSIENT_RETRY_MAX_MS = 300000;
 const PROBE_MEMO_MS = 600000;
 const CONNECT_DEADLINE_MS = 60000;
 const TRANSIENT_CODES = new Set(["offline", "rate", "failed"]);
 const LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 
 const plausible = v => typeof v === "string" && v.length >= 8 && v.length <= 1024 && !/[\s\u0000-\u001f\u007f]/.test(v);
-const coded = (m, code) => Object.assign(new Error(m), { code });
+const coded = (m, code) => Object.assign(memberError(m), { code });
 const secretKeyFor = (a = "") => (LOGIN_RE.test(String(a || "").trim()) ? `${SECRET_ID}-${String(a).trim().toLowerCase()}` : SECRET_ID);
 const legacyKeyFor = (a = "") => (String(a || "").trim() ? `${SECRET_ID}:${String(a).trim().toLowerCase()}` : "");
 const secretIdsFor = a => [...new Set([secretKeyFor(a), legacyKeyFor(a), SECRET_ID].filter(Boolean))];
@@ -23,6 +22,7 @@ class GitHubIdentityMismatchError extends Error {
   constructor(viewer, actor) {
     super(t("This GitHub account is @{viewer}, but you are @{actor} in the vault. Connect with your own account.", { viewer: viewer || "?", actor: actor || "?" }));
     this.name = "GitHubIdentityMismatchError";
+    this.memberMessage = this.message;
     this.code = "actor-mismatch";
     this.viewer = String(viewer || "");
     this.actor = String(actor || "");
@@ -120,6 +120,16 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
   let activeSecretId = "";
   let failed = null;
   let generation = 0;
+  let attemptId = 0;
+  let pendingConnect = null;
+  let session = new AbortController();
+  const stale = () => coded(t("The GitHub connection changed. Check the account and try again."), "session-changed");
+  const scoped = (send, signal, valid) => async q => {
+    if (signal.aborted || !valid()) throw stale();
+    const result = await send({ ...q, signal: q.signal ? AbortSignal.any([q.signal, signal]) : signal });
+    if (signal.aborted || !valid()) throw stale();
+    return result;
+  };
   let inflight = new Map();
   const mem = new Map();
   const restoring = new Map();
@@ -128,16 +138,28 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
   const getMem = a => mem.get(mk(a)) || (a ? mem.get("__default__") : null) || null;
   const setMem = (a, v) => (v ? mem.set(mk(a), v) : mem.delete(mk(a)));
   const reset = () => { token = null; login = base = source = resolvedSource = activeActor = activeSecretId = ""; inflight = new Map(); };
-  const clearAll = (dropProbes = true) => { generation++; restoring.clear(); if (dropProbes) probes.clear(); failed = null; reset(); };
+  const clearAll = (dropProbes = true) => {
+    generation++;
+    attemptId++;
+    pendingConnect?.abort();
+    pendingConnect = null;
+    session.abort();
+    session = new AbortController();
+    restoring.clear();
+    if (dropProbes) probes.clear();
+    failed = null;
+    reset();
+  };
   const norm = v => normalizeBase(v, { allowLoopbackHttp: allowLoopbackHttp() });
-  const sameActor = a => !a || !activeActor || activeActor.toLowerCase() === String(a).toLowerCase();
+  const sameActor = a => activeActor.toLowerCase() === String(a || "").toLowerCase();
   const liveFor = (w, at, a, tgt, req) => Boolean(token && base === at && source === w && (!tgt ? !req : login.toLowerCase() === tgt.toLowerCase()) && sameActor(a));
-  const lockedOut = (w, at) => Boolean(failed && failed.source === w && failed.base === at && now() < failed.until);
+  const lockedOut = (w, at) => Boolean(failed && failed.source === w && failed.base === at
+    && (failed.code === "rate" ? now() < failed.until : retryPending(failed.until, now())));
 
   function invalidate(msg = "", code = "auth") {
     if (!token && !source) return;
     const [ps, pb] = [source, base];
-    reset();
+    clearAll();
     failed = { source: ps, base: pb, at: now(), until: now() + RETRY_MS, transient: false, streak: 1, message: msg || t("GitHub rejected the token. Reconnect your account."), code };
     try { onInvalidate?.({ source: ps, base: pb, code, message: failed.message }); } catch {}
   }
@@ -154,7 +176,7 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
   async function authenticate(wanted, at, { pasted, actor, expected, request, requireActor }) {
     if (!SOURCES.includes(wanted)) throw new Error(t("Choose how to connect to GitHub."));
     if (wanted !== "token" && !isGitHubCom(at)) {
-      throw new Error(t("The GitHub CLI and the Git credential work only with github.com. Paste a token for {host}.", { host: new URL(at).host }));
+      throw memberError(t("The GitHub CLI and the Git credential work only with github.com. Paste a token for {host}.", { host: new URL(at).host }));
     }
     if (wanted === "auto") {
       if (requireActor && !actor) throw idReqErr();
@@ -208,6 +230,7 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
   };
 
   return {
+    generation: () => generation,
     state: () => ({ source, resolvedSource: resolvedSource || source, login, base, actor: activeActor, connected: Boolean(token) }),
     usable(w, apiBase, actor = "") {
       const at = norm(apiBase);
@@ -221,7 +244,7 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
       if (!at || !isGitHubCom(at)) return Promise.resolve({ available: false, sources: [] });
       const k = `${at}|${String(actor || "").toLowerCase()}|${allowProcess}`;
       const memo = probes.get(k);
-      if (memo && !fresh && now() - memo.at < PROBE_MEMO_MS) return memo.result;
+      if (memo && !fresh && cacheAge(memo.at, now()) < PROBE_MEMO_MS) return memo.result;
       const result = (async () => {
         const found = (readSecret(app, actor) || getMem(actor))?.base === at ? ["token"] : [];
         if (allowProcess) {
@@ -234,18 +257,24 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
       probes.set(k, { at: now(), result });
       return result;
     },
-    async connect({ source: w, token: pasted, apiBase, actor = "", expectedActor = "", allowAccountMismatch = false, request, requireActor = true }) {
+    async connect({ source: w, token: pasted, apiBase, actor = "", expectedActor = "", allowAccountMismatch = false, request, requireActor = true, current = () => true }) {
       const at = norm(apiBase);
       if (!at) throw new Error(t("The GitHub API address is not valid."));
       const expected = allowAccountMismatch && LOGIN_RE.test(String(expectedActor || "").trim()) ? String(expectedActor).trim() : "";
-      const out = await authenticate(w, at, { pasted: w === "token" ? pasted ?? "" : undefined, actor, expected, request, requireActor });
+      const id = ++attemptId;
+      pendingConnect?.abort();
+      pendingConnect = new AbortController();
+      const valid = () => id === attemptId && current();
+      const send = scoped(request || http, pendingConnect.signal, valid);
+      const out = await authenticate(w, at, { pasted: w === "token" ? pasted ?? "" : undefined, actor, expected, request: send, requireActor });
+      if (!valid()) throw stale();
       let kept = true;
       let sid = out.secretId;
       if (w === "token") {
         kept = writeSecret(app, { base: at, token: out.value }, actor);
         setMem(actor, kept ? null : { base: at, token: out.value });
         sid = secretKeyFor(actor);
-      } else if (source === "token") {
+      } else if (source === "token" && out.resolved !== "token") {
         writeSecret(app, null, actor, activeSecretId === SECRET_ID);
         setMem(actor, null);
       }
@@ -259,13 +288,15 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
       if (liveFor(w, at, actor, target, requireActor)) return Promise.resolve(login);
       const k = [w, at, String(actor || "").toLowerCase(), target.toLowerCase(), Boolean(requireActor)].join("|");
       if (restoring.has(k)) return restoring.get(k);
+      if (token || restoring.size) clearAll(false);
       reset();
       if (!at || !w || (!force && lockedOut(w, at))) return Promise.resolve(null);
       const started = generation;
       const attempt = (async () => {
         try {
           if (requireActor && !actor) throw idReqErr();
-          const out = await authenticate(w, at, { actor, expected: expectedActor, request, requireActor });
+          const send = scoped(request || http, session.signal, () => started === generation);
+          const out = await authenticate(w, at, { actor, expected: expectedActor, request: send, requireActor });
           if (started !== generation) return liveFor(w, at, actor, target, requireActor) ? login : null;
           commit(out, w, at, actor, out.secretId);
           return login;
@@ -274,10 +305,10 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
           reset();
           const tr = err instanceof GitHubError && TRANSIENT_CODES.has(err.code);
           const streak = tr && failed?.transient && failed.source === w && failed.base === at ? failed.streak + 1 : 1;
-          const wait = tr ? Math.min(TRANSIENT_RETRY_MAX_MS, TRANSIENT_RETRY_FIRST_MS * 2 ** (streak - 1)) : RETRY_MS;
+          const wait = tr ? retryDelay(streak) : RETRY_MS;
           failed = {
             source: w, base: at, at: now(), until: Math.max(now() + wait, tr && +err?.reset > now() ? +err.reset : 0),
-            transient: tr, streak, message: err?.message || t("GitHub could not be reached."), code: err?.code || "",
+            transient: tr, streak, message: require("./action-error").projectError(app, err, "restore"), code: err?.code || "",
           };
           return null;
         }
@@ -289,11 +320,14 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
     noteOnline() { if (failed?.transient) failed.until = 0; },
     invalidate,
     resetSession() { clearAll(false); },
+    forgetReads() { inflight = new Map(); },
     client({ request, ...o } = {}) {
       if (!token) return null;
+      const started = generation;
+      const valid = () => generation === started;
       return createClient({
-        ...o, request: request || http, allowLoopbackHttp: allowLoopbackHttp(),
-        apiBase: base, token, inflight, onAuthError: e => invalidate(e?.message || "", "auth"),
+        ...o, request: scoped(request || http, session.signal, valid), allowLoopbackHttp: allowLoopbackHttp(),
+        apiBase: base, token, inflight, onAuthError: e => { if (valid()) invalidate(e?.message || "", "auth"); },
       });
     },
     disconnect(actor = "") {
@@ -367,7 +401,7 @@ function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = n
             ? t("Connected as @{login} for this session; Obsidian cannot keep the token.", { login: r.login })
             : t("Connected as @{login}.", { login: r.login }));
         } catch (err) {
-          status.set(err?.message || t("GitHub could not be reached."), { tone: "error" });
+          status.set(require("./action-error").projectError(app, err, "connect"), { tone: "error" });
           if (err?.code === "actor-mismatch" && err.viewer) {
             mmBox.hidden = false;
             const offer = banner(mmBox, {
@@ -396,7 +430,7 @@ function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = n
         [
           "token",
           t("Paste a token"),
-          t("A fine-grained token with read access to issues, pull requests and contents, and write access to pull requests and contents for publishing."),
+          t("A fine-grained token with these repository permissions: Issues and Pull requests (read and write), and Contents (read, or read and write to merge and to publish pages). GitHub does not let fine-grained tokens read the results of checks. To see them, use the GitHub CLI or a classic token with the repo scope."),
           github ? "" : "primary",
           t("Connect"),
           true,
@@ -438,6 +472,6 @@ function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = n
 }
 
 module.exports = {
-  SECRET_ID, SOURCES, RETRY_MS, TRANSIENT_RETRY_FIRST_MS, TRANSIENT_RETRY_MAX_MS, PROBE_MEMO_MS, CONNECT_DEADLINE_MS,
+  SECRET_ID, SOURCES, RETRY_MS, PROBE_MEMO_MS, CONNECT_DEADLINE_MS,
   GitHubIdentityMismatchError, secretKeyFor, createConnection, confirmApiHost, openConnectDialog,
 };

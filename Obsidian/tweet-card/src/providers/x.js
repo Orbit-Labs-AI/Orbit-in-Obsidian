@@ -40,27 +40,27 @@ const emptyPost = (id, url) => ({
   edited: false, latest: null, replies: null, likes: null,
 });
 
-async function fetchX(url, deadlineAt) {
+async function fetchX(url, deadlineAt, signal) {
   const { fixedHostRequest, jsonOf } = require('../fetch');
-  const res = await fixedHostRequest(url, { timeout: deadlineAt - Date.now() });
+  const res = await fixedHostRequest(url, { timeout: deadlineAt - Date.now(), signal });
   return { status: res.status, json: res.status === 200 ? jsonOf(res) : null };
 }
 
-async function fetchPost(id, deadlineAt = Date.now() + X_FETCH_BUDGET_MS) {
+async function fetchPost(id, deadlineAt = Date.now() + X_FETCH_BUDGET_MS, signal) {
   const url = `https://cdn.syndication.twimg.com/tweet-result?id=${id}&lang=en&token=${syndicationToken(id)}`;
-  const { status, json } = await fetchX(url, deadlineAt);
+  const { status, json } = await fetchX(url, deadlineAt, signal);
   if (status === 404) return { state: 'gone' };
   const raw = unwrap(json);
   if (raw?.__typename === 'TweetTombstone' || raw?.tombstone) return { state: 'gone' };
   if (raw?.id_str && raw.user) return { state: 'ok', post: prunePost(raw) };
-  const fallback = await fetchOEmbed(id, deadlineAt).catch(() => null);
+  const fallback = await fetchOEmbed(id, deadlineAt, signal).catch(() => null);
   if (fallback) return fallback;
   throw new Error(`syndication HTTP ${status}`);
 }
 
-async function fetchOEmbed(id, deadlineAt) {
+async function fetchOEmbed(id, deadlineAt, signal) {
   const url = `https://publish.x.com/oembed?omit_script=1&dnt=true&url=${encodeURIComponent(statusUrl(id))}`;
-  const { status, json: data } = await fetchX(url, deadlineAt);
+  const { status, json: data } = await fetchX(url, deadlineAt, signal);
   if (status === 404) return { state: 'gone' };
   if (typeof data?.html !== 'string') return null;
   const doc = new DOMParser().parseFromString(data.html, 'text/html');
@@ -311,6 +311,20 @@ function prunePost(raw, quoted) {
   };
 }
 
+function withoutPictures(post) {
+  if (!post || post.unavailable) return post;
+  const { user, card, article, media } = post;
+  return {
+    ...post,
+    user: { ...user, avatar: '' },
+    media: [],
+    mediaOnX: media.length > 0,
+    card: card && { ...card, image: '', ...(card.choices ? { choices: card.choices.map((c) => ({ ...c, image: '' })) } : {}) },
+    article: article && { ...article, image: '' },
+    quote: withoutPictures(post.quote),
+  };
+}
+
 const ratioOf = (m) => (m.w > 0 && m.h > 0 ? m.w / m.h : 16 / 9);
 const growOf = (share) => String(Math.round(share * 10000));
 const compositions = (n) => (
@@ -436,6 +450,13 @@ function renderMedia(parent, post, interactive, opts) {
   });
 }
 
+function renderMediaLink(parent, post, linked) {
+  const line = div(parent, 'text');
+  if (linked) link(line, post.url, tc('entity'), lang.T.showMedia);
+  else line.appendText(lang.T.showMedia);
+  line.appendText(` · ${lang.T.offlineCard}`);
+}
+
 function renderEmbed(parent, kind, item, fallbackUrl, linked = true) {
   if (kind === 'preview' && item.kind === 'poll') {
     const box = div(parent, 'poll');
@@ -473,6 +494,7 @@ function renderEmbed(parent, kind, item, fallbackUrl, linked = true) {
 }
 
 function renderAttachments(box, item, opts, interactive) {
+  if (item.mediaOnX && opts.showMedia) renderMediaLink(box, item, interactive);
   if (interactive && item.media.length && opts.showMedia) renderMedia(box, item, true, opts);
   if (interactive && item.card && opts.showPreviews) renderEmbed(box, 'preview', item.card, item.url);
   if (item.article && opts.showPreviews) renderEmbed(box, 'article', item.article, item.url, interactive);
@@ -592,11 +614,11 @@ const provider = {
   minWidth: 280,
   match: postIdOf,
   valid: (d) => d?.v === SCHEMA,
-  async fetch(ref) {
-    const r = await fetchPost(ref.key);
+  async fetch(ref, { signal } = {}) {
+    const r = await fetchPost(ref.key, undefined, signal);
     return r.state === 'ok' ? { state: 'ok', data: r.post, partial: r.partial } : r;
   },
-  render: renderPost,
+  render: (host, post, opts) => renderPost(host, opts.offline ? withoutPictures(post) : post, opts),
   renderLoading,
   renderStatus: (host, st, ref, retry) => renderStatus(host, st, ref.url, retry),
   shortText,

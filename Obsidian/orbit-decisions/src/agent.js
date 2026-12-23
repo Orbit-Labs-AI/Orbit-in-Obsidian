@@ -6,11 +6,15 @@ const { safePath, archivedPath, safeNotePath } = require("../../orbit-core/stora
 const { inStore } = require("../../orbit-core/collab/store-layout");
 const { newId } = require("../../orbit-core/runtime/ids");
 const { validLogin } = require("../../orbit-core/runtime/login");
-const { reviewsByDecision, journalListing, decisionRecords } = require("../../orbit-core/collab/trajectory");
+const { reviewsByDecision } = require("../../orbit-core/collab/trajectory");
+const { journalListing, decisionRecords } = require("../../orbit-core/collab/journal-listing");
 const { placeBlock } = require("../../orbit-core/collab/placement");
 const V = require("./vote-view");
 const P = require("./providers");
-const { decisionBlock, editRefusal } = require("./blocks");
+const { decisionBlock, checkPlacement } = require("./blocks");
+const { withoutMark } = require("../../orbit-core/storage/note-text");
+const { rewriteNote, saveOpenNote, OPEN_NOTE_CHANGED } = require("../../orbit-core/storage/open-editor");
+const { needActor, needLive, ownerGate, writeTiebreak, writeOwner, writeNewDecision, EXPIRED_DRAFT } = require("./owner-gate");
 
 const { has, hasConflicts, voteState, teamOf, sameHeads, checkTask, checkQuorum } = V;
 const { provider, manages, followPage, followedLinks, coded, need } = P;
@@ -31,22 +35,17 @@ function checkKeys(obj, allowed, msg) {
   ok(!unknown.length, msg, { keys: unknown.join(", "), allowed: allowed.join(", ") });
 }
 
-function parseRawOptions(raw, { collapse = false } = {}) {
+function parseRawOptions(raw, current = []) {
   ok(Array.isArray(raw), "values.options must list the options, as labels or {id, label}.");
-  const clean = s => (collapse ? s.replace(/\s+/g, " ").trim() : s.trim());
-  const rows = raw.map(x => (
-    typeof x === "string" ? { label: clean(x) }
-      : isObj(x) && typeof x.label === "string" && Object.keys(x).every(k => k === "id" || k === "label")
-        ? { id: x.id, label: clean(x.label) } : null
-  ));
-  ok(!rows.some(r => r === null), "Each option is a label or {id, label}.");
-  for (const r of rows) {
+  return raw.map(x => {
+    const r = typeof x === "string" ? { label: x } : x;
+    ok(isObj(r) && typeof r.label === "string" && Object.keys(r).every(k => k === "id" || k === "label"), "Each option is a label or {id, label}.");
     ok(
       r.id === undefined || (typeof r.id === "string" && V.OPTION_ID.test(r.id) && r.id !== "other"),
       "Option IDs use a-z, 0-9 and \"-\" (at most 32, never \"other\"): {id}.", { id: String(r.id) },
     );
-  }
-  return rows;
+    return V.optionRow(current, r.id ?? V.matchOptionId(current, r.label), r.label);
+  });
 }
 
 function checkExtra(input, target) {
@@ -85,9 +84,8 @@ function editPatch(d, input, now = Date.now()) {
   ok(!given("title") || typeof input.title === "string", "title must be text.");
   let rows = null;
   if (given("options")) {
-    rows = parseRawOptions(input.options, { collapse: true });
+    rows = parseRawOptions(input.options, v.options);
     ok(!rows.some(r => !r.label), "Each option needs a label.");
-    for (const r of rows) if (r.id === undefined) r.id = (v.options || []).find(o => o.label.trim() === r.label)?.id;
     const ids = rows.map(r => r.id).filter(Boolean);
     ok(new Set(ids).size === ids.length, "Option IDs must differ.");
   }
@@ -175,7 +173,7 @@ class DecisionRequests {
     const rec = api.get("decision", id), state = voteState(api, rec);
     const breaks = !!req.choice && state?.phase === "ended"
       && ((state.waiting === "tiebreak" && (V.tieBreakerOf(api) || rec?.values.owner) === actor) || (state.waiting === "owner" && !!state.result?.other));
-    if (manages(api, rec, actor) && !hasConflicts(rec) && (state?.phase === "ended" || state?.phase === "closed") && !breaks) {
+    if (manages(api, rec, actor) && !hasConflicts(rec) && (state?.phase === "ended" || state?.phase === "closed") && state.waiting !== "held" && !breaks) {
       const d = await this.describeWithRef(api, rec);
       return { decision: d, state: d.state, ended: true };
     }
@@ -187,10 +185,8 @@ class DecisionRequests {
   }
 
   async deleteRequest(api, req, actor) {
-    const d = await this.getRecord(api, req.id);
-    need(manages(api, d, actor), "not-owner", "Only the owner can delete this decision.");
-    need(sameHeads(req.expectedHeads, d.heads), "stale", "The decision changed. Query it again and pass its current expectedHeads.");
-    const keys = await this.enqueue(() => this.deleteDecision(d.id, d.heads, { notice: false }));
+    const { d } = await this.ownerRecord(api, req.id, req.expectedHeads, actor, { conflicted: true, reviewed: true, notOwner: "Only the owner can delete this decision." });
+    const keys = await this.enqueue(() => this.deleteDecision(d.id, d.heads, { api, actor, notice: false }));
     let receipt = "";
     try { receipt = api.hidden?.("decision", d.id)?.receipt || ""; } catch {}
     return { receipt, keys };
@@ -227,24 +223,19 @@ class DecisionRequests {
   }
 
   async ownerAction(api, op, req, actor) {
-    const id = await this.resolveDecision(api, req.id), d = api.get("decision", id);
-    need(d && manages(api, d, actor) && !hasConflicts(d), d ? "not-owner" : "not-found", "Only the decision owner can perform this action on a conflict-free record.");
-    need(sameHeads(req.expectedHeads, d.heads), "stale", "Provide the current decision expectedHeads after reviewing it.");
-    if (op === "decision.open") return this.reopenVote(api, d, req);
-    if (op === "decision.conclude") return this.enqueue(() => api.mutate("decision", id, { status: "closed", outcome: req.outcome, rationale: req.rationale || "" }, { expectedHeads: d.heads }));
+    const { d, write } = await this.ownerRecord(api, req.id, req.expectedHeads, actor);
+    if (op === "decision.open") return this.reopenVote(api, d, req, write);
+    if (op === "decision.conclude") return write({ status: "closed", outcome: req.outcome, rationale: req.rationale || "" });
     const settled = v => (v?.phase === "ended" || v?.phase === "closed") && !!v.outcome, state = voteState(api, d);
     ok(req.confirmed === true && settled(state) && d.values.taskId, "Explicit confirmation, a result of an ended vote and a linked task are required.");
     ok(
       req.patch && !Object.keys(req.patch).some(k => k !== "status" && k !== "assignee" && k !== "assignees") && Array.isArray(req.expectedTaskHeads),
       "Supply only the reviewed task status/people patch and current expectedTaskHeads.",
     );
+    const stale = "Decision changed before task application. Review the current outcome again.", gate = ownerGate(this, api, d.id, actor, { heads: d.heads, stale });
     const beforeWrite = () => {
-      need(this.active && P.requireIdentity(this.app, actor) === api, "stale", "Decision or Identity provider changed before application.");
-      const cur = api.get("decision", d.id), now = voteState(api, cur);
-      need(
-        cur && !hasConflicts(cur) && manages(api, cur, actor) && settled(now) && now.outcome === state.outcome && sameHeads(cur.heads, d.heads),
-        "stale", "Decision changed before task application. Review the current outcome again.",
-      );
+      const now = voteState(api, gate());
+      need(settled(now) && now.outcome === state.outcome, "stale", stale);
     };
     const intent = await api.workspace.audit({ action: "apply-decision-intent", actor, decisionId: d.id, taskId: d.values.taskId, outcome: state.outcome, patch: req.patch });
     beforeWrite();
@@ -256,10 +247,12 @@ class DecisionRequests {
   async resolveDecision(api, value) {
     const text = typeof value === "string" ? value.trim().toLowerCase() : "";
     ok(/^[0-9a-f-]{8,36}$/.test(text), "id must be a decision ID or a unique prefix of at least 8 characters.");
-    const ids = new Set(api.list("decision").map(r => r.id));
+    const ids = V.heldDecisionIds(api);
+    for (const r of api.list("decision")) ids.add(r.id);
     try { for (const x of api.coldTopics?.({ kind: "decision" })?.topics || []) ids.add(x.id); } catch {}
     const matches = text.length === 36 ? (ids.has(text) || V.coldDecision(api, text) ? [text] : []) : [...ids].filter(id => id.startsWith(text));
     if (!matches.length) {
+      if (text.length === 36) V.needReadable(api, text);
       let hidden = null;
       try { hidden = text.length === 36 ? api.hidden?.("decision", text) : null; } catch {}
       need(!hidden, "deleted", "This decision was deleted; journal.restore with receipt {receipt} brings it back.", { receipt: hidden?.receipt });
@@ -274,7 +267,7 @@ class DecisionRequests {
     const v = r?.values || {};
     return {
       id: r.id, title: v.title, mode: v.mode, eligible: v.eligible, quorum: v.quorum, closesAt: v.closesAt,
-      priority: V.priorityOf(v), owner: v.owner, status: v.status, taskId: v.taskId || "", links: followedLinks(api, v).links || [],
+      priority: V.priorityOf(v), owner: v.owner, status: v.status, taskId: v.taskId || "", links: followedLinks(api, r).links || [],
       heads: r.heads, archived: !!r.archived || V.pageDeleted(this.app, r), ...V.deletedPage(this.app, r),
       review: reviews.has(r.id) || V.reviewShape(v),
     };
@@ -299,30 +292,26 @@ class DecisionRequests {
         ballots: tally.ballots.map(b => ({
           actor: b.actor, choices: b.choices, otherText: b.otherText,
           at: typeof b.at === "number" ? new Date(b.at).toISOString() : b.at || castAt(b.actor),
-          ...(b.preEdit !== undefined ? { preEdit: b.preEdit } : {}),
+          ...(b.preEdit !== undefined ? { preEdit: b.preEdit } : {}), ...(b.late ? { late: b.late } : {}),
         })),
         ...(Array.isArray(tally.void) ? { void: tally.void } : {}),
       },
       result: tally ? V.voteResult(v, tally) : null,
-      tiebreak: r.tiebreak ? { choice: r.tiebreak.choice, label: label(r.tiebreak.choice), actor: r.tiebreak.actor, at: r.tiebreak.at } : null,
+      tiebreak: r.tiebreak && !vote?.result?.incomplete ? { choice: r.tiebreak.choice, label: label(r.tiebreak.choice), actor: r.tiebreak.actor, at: r.tiebreak.at } : null,
       linkedFrom: V.linksTo(journalListing(api, "decision"), r.id).map(e => ({ id: e.record.id, title: e.record.values?.title || "", relation: e.relation })),
       comments: decisionRecords(api, "comment", r.id).filter(c => !c.values.deleted).length,
       ...(conflicts.length ? { conflicts } : {}),
     };
   }
 
-  async ownerRecord(api, rawId, expectedHeads, actor) {
-    const d = await this.getRecord(api, rawId);
-    need(manages(api, d, actor), "not-owner", "Only the decision owner can change it.");
-    need(!hasConflicts(d), "conflict", P.END_ERRORS.conflict);
-    need(!d.archived && !V.pageDeleted(this.app, d), "archived", "This decision is archived. Unarchive it before changing it.");
-    need(!reviewsByDecision(this.app).has(d.id) && !V.reviewShape(d.values), "review", "A review decision follows its page's review; it is not edited here.");
+  async ownerRecord(api, rawId, expectedHeads, actor, rules = {}) {
+    const { id } = await this.getRecord(api, rawId), gate = ownerGate(this, api, id, actor, rules), d = gate();
     need(sameHeads(expectedHeads, d.heads), "stale", "The decision changed. Query it again and pass its current expectedHeads.");
-    return d;
+    return { d, write: patch => this.enqueue(() => writeOwner(api, d, patch, gate)) };
   }
 
   async editVote(api, req, actor) {
-    const d = await this.ownerRecord(api, req.id, req.expectedHeads, actor);
+    const { d, write } = await this.ownerRecord(api, req.id, req.expectedHeads, actor);
     const patch = editPatch(d, req.patch), def = Object.keys(patch).filter(f => V.DEFINITION.includes(f));
     if (def.length) {
       needF2(api);
@@ -331,9 +320,9 @@ class DecisionRequests {
     if (has(patch, "quorum") || has(patch, "eligible")) checkQuorum(api, patch.quorum ?? d.values.quorum, patch.eligible ?? d.values.eligible);
     if (!Object.keys(patch).length) return { decision: await this.describeWithRef(api, d), changed: [], recheck: false, voided: [] };
     const eff = def.length
-      ? V.editEffects(d, decisionRecords(api, "ballot", d.id), patch, Date.now(), { format: teamOf(api).decisionFormat, held: V.heldBallotsFor(api)(d.id) })
+      ? V.editEffects(api, d, patch)
       : { recheck: false, voided: [] };
-    const rec = await this.enqueue(() => api.mutate("decision", d.id, P.withMovedLinks(api, d.values, patch), { expectedHeads: d.heads }));
+    const rec = await write(await P.withMovedLinks(api, d, patch));
     return {
       decision: await this.describeWithRef(api, rec),
       changed: Object.keys(patch).map(f => (f === "rationale" ? "context" : f)),
@@ -364,7 +353,7 @@ class DecisionRequests {
   }
 
   async linkVote(api, req, actor) {
-    const d = await this.ownerRecord(api, req.id, req.expectedHeads, actor);
+    const { d } = await this.ownerRecord(api, req.id, req.expectedHeads, actor);
     needF2(api);
     const add = linkItems(req.add, "add"), remove = linkItems(req.remove, "remove", { remove: true });
     ok(add.length || remove.length, "Pass add, remove or both.");
@@ -373,14 +362,17 @@ class DecisionRequests {
       if (l.kind === "decision" && l.target.length < 36) {
         const m = (d.values.links || []).filter(i => i.kind === "decision" && i.target.startsWith(l.target.toLowerCase()));
         if (m.length === 1) l.target = m[0].target;
-      } else if (l.kind === "page") l.target = followPage(api, l.target);
+      }
     }
-    const patch = V.linkPatch(d.values, V.computeLinks(api, followedLinks(api, d.values), { add, remove }));
-    if (!Object.keys(patch).length) return { decision: await this.describeWithRef(api, d), changed: [] };
-    return {
-      decision: await this.describeWithRef(api, await this.enqueue(() => api.mutate("decision", d.id, patch, { expectedHeads: d.heads }))),
-      changed: Object.keys(patch),
-    };
+    const storedIn = (record, links) => links.flatMap(l => (l.kind === "page" ? P.linksShownAs(api, record, l.target).map(target => ({ ...l, target })) : [l]));
+    const isNamedAgain = storedIn(d, remove).some(l => l.kind === "page" && add.some(a => a.kind === "page" && a.target === l.target)), changed = new Set();
+    let record = d;
+    for (const change of isNamedAgain ? [{ add, remove: [] }, { add: [], remove }] : [{ add, remove }]) {
+      const { d: now, write } = await this.ownerRecord(api, record.id, record.heads, actor), patch = await V.linkPatch(api, now, { add: change.add, remove: storedIn(now, change.remove) });
+      if (Object.keys(patch).length) record = await write(patch);
+      Object.keys(patch).forEach(field => changed.add(field));
+    }
+    return { decision: await this.describeWithRef(api, record), changed: [...changed] };
   }
 
   async tiebreakVote(api, req, actor) {
@@ -391,22 +383,23 @@ class DecisionRequests {
     need(team.tieBreaker && team.tieBreaker === actor, "not-tiebreaker", "Only the team's tie-breaker records a tie-break for another member's vote; the owner ends a tie with decision.end and choice.");
     need(d.values.owner !== actor, "owner", "This is your own vote: end it with decision.end and choice.");
     need(!hasConflicts(d), "conflict", E.conflict);
-    need(!d.archived && !V.pageDeleted(this.app, d), "archived", E.archived);
+    needLive(this.app, d, E.archived);
     const state = voteState(api, d), result = state?.result || {};
     need(state?.phase !== "closed" && state?.phase !== "draft", "not-open", E["not-open"]);
+    if (result.incomplete) throw P.endRefusal({ code: "held" }, api);
     need(state?.phase === "ended", "running", "Voting is still running. Break the tie after its deadline, or once its owner ends voting.");
     need(result.kind === "single" && (result.tied || []).length > 0, "not-tied", "This vote is not tied.");
     need(V.tiebreakReady(state), "running", E.running, { time: new Date(Date.parse(state.deadline) + V.GRACE_MS).toISOString() });
     need(state.waiting === "tiebreak", "decided", "This tie is already broken.");
     need(result.tied.includes(req.choice), "choice", E.choice, { options: result.tied.join(", ") });
-    return { decision: await this.describeWithRef(api, (await api.tiebreak(d.id, req.choice)) || api.get("decision", d.id)) };
+    return { decision: await this.describeWithRef(api, (await writeTiebreak(this, api, d, actor, req.choice)) || api.get("decision", d.id)) };
   }
 
-  async reopenVote(api, d, req) {
+  async reopenVote(api, d, req, write) {
     const state = voteState(api, d), f2 = teamOf(api).decisionFormat >= 2, v = d.values;
     let closesAt = "";
     if (req.closesAt !== undefined && req.closesAt !== "") {
-      need(f2, "format", V.EDITING_OFF);
+      need(f2, "format", v.status === "draft" && Date.parse(v.closesAt) <= Date.now() ? EXPIRED_DRAFT : V.EDITING_OFF);
       closesAt = V.parseClosesAt(req.closesAt, { now: Date.now() });
     }
     const past = state?.phase !== "draft" && !!state?.deadline && Date.parse(state.deadline) <= Date.now();
@@ -415,7 +408,7 @@ class DecisionRequests {
       need(v.status !== "open", "format", "The deadline has passed, and only decision format 2 can move it.");
     }
     const patch = { ...(v.status !== "open" ? { status: "open" } : {}), ...(v.outcome ? { outcome: "" } : {}), ...(closesAt ? { closesAt } : {}) };
-    return Object.keys(patch).length ? this.enqueue(() => api.mutate("decision", d.id, patch, { expectedHeads: d.heads })) : d;
+    return Object.keys(patch).length ? write(patch) : d;
   }
 
   async queryDecisions(api, req) {
@@ -426,18 +419,18 @@ class DecisionRequests {
     if (includeOlder === true && V.olderDecisions(api)) await api.thaw({ kind: "decision" });
     const me = api.getActor(), who = v => (v === "@me" ? me : V.cleanLogin(v)), needle = (text || "").trim().toLocaleLowerCase();
     const records = journalListing(api, "decision"), votes = new Map(records.map(r => [r.id, voteState(api, r)]));
-    const phases = { draft: ["draft"], open: ["voting"], closed: ["ended", "closed"] };
+    const phases = { draft: ["draft"], open: ["voting"], closed: ["ended", "closed"] }, page = linked && followPage(api, linked);
     const matches = records.filter(r => {
       const v = r.values || {};
       if (status && !phases[status].includes(votes.get(r.id)?.phase)) return false;
       if (owner && v.owner !== who(owner)) return false;
       if (eligible && v.eligible?.length && !v.eligible.includes(who(eligible))) return false;
-      if (linked && v.taskId !== linked && !(v.links || []).some(l => l?.target === linked || (l?.kind === "page" && followPage(api, l.target) === linked))) return false;
+      if (linked && v.taskId !== linked && !(followedLinks(api, r).links || []).some(l => l.target === (l.kind === "page" ? page : linked))) return false;
       return !needle || [v.title, v.rationale, ...(v.options || []).map(o => o.label)].some(s => String(s || "").toLocaleLowerCase().includes(needle));
     }).sort((a, b) => latestAt(b).localeCompare(latestAt(a)) || a.id.localeCompare(b.id));
     const reviews = reviewsByDecision(this.app);
     return {
-      count: matches.length, older: V.olderDecisions(api),
+      count: matches.length, older: V.olderDecisions(api), held: V.heldDecisionIds(api).size,
       decisions: matches.slice(0, limit).map(r => {
         const v = r.values || {}, vote = votes.get(r.id);
         return {
@@ -486,16 +479,21 @@ class DecisionRequests {
     const start = req.start !== false;
     ok(!start || !values.closesAt || Date.parse(values.closesAt) > Date.now(), "closesAt must be in the future.");
     try { checkTask(api, values.taskId); } catch (e) { throw coded("invalid", e.message); }
-    let file = null, mention = "";
+    const id = newId(), actor = api.getActor();
+    let file = null, mention = "", placed;
+    const check = () => {
+      need(file.path === req.insert.path && this.insertTarget(req.insert) === file, "stale", OPEN_NOTE_CHANGED);
+      checkPlacement(this.app, file.path, { exempt: this.mentionGoesOut(mention, placed) });
+    };
+    const place = text => placeBlock(text, req.insert, { block: decisionBlock(id), mention });
     if (req.insert !== undefined) {
       file = this.insertTarget(req.insert);
       mention = this.mentionLine(req.mention);
-      const placed = placeBlock(await this.app.vault.read(file), req.insert, { block: decisionBlock(newId()), mention });
-      const refusal = this.mentionGoesOut(mention, placed) ? null : editRefusal(this.app, file.path);
-      if (refusal) throw refusal;
+      checkPlacement(this.app, file.path, { exempt: true });
+      need(await saveOpenNote(this.app, file) !== "changed", "stale", OPEN_NOTE_CHANGED);
+      placed = place(await this.app.vault.read(file));
     } else ok(req.mention === undefined, "mention needs insert: the @ line goes into the page, right above the block.");
-    const id = newId();
-    await this.enqueue(() => api.mutate("decision", id, { ...values, status: start ? "open" : "draft" }));
+    await writeNewDecision(this, api, actor, id, { ...values, status: start ? "open" : "draft" }, file ? check : null);
     if (!file) {
       let path = "", line = 0;
       try { path = await this.saveReference(id); }
@@ -504,8 +502,15 @@ class DecisionRequests {
       return { decision: this.describeDecision(api, api.get("decision", id), { reference: path }), path, line };
     }
     let line = 0;
-    try { await this.app.vault.process(file, s => { const placed = placeBlock(s, req.insert, { block: decisionBlock(id), mention }); line = placed.line; return placed.text; }); }
-    catch (err) {
+    try {
+      await rewriteNote(this.app, file, withoutMark(text => {
+        needActor(this, api, actor);
+        placed = place(text);
+        check();
+        line = placed.line;
+        return placed.text;
+      }));
+    } catch (err) {
       let reference = "";
       try { reference = await this.saveReference(id); } catch {}
       throw coded(
@@ -513,7 +518,7 @@ class DecisionRequests {
         reference
           ? "The vote {id} was created, but its block could not go into {path}: {message} It is in its reference note {reference}; do not create a duplicate."
           : "The vote {id} was created, but its block could not go into {path}: {message} Do not create a duplicate.",
-        { id, path: file.path, message: err.message, reference },
+        { id, path: file.path, message: P.agentError(err).message, reference },
       );
     }
     return { decision: this.describeDecision(api, api.get("decision", id), { reference: file.path }), path: file.path, line };

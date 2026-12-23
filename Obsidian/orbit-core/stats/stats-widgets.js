@@ -4,14 +4,14 @@ const w = require("../ui/ui-widgets");
 const charts = require("../ui/ui-charts");
 const { cachedDtf } = require("../ui/dates");
 const { addDays } = require("./stats");
-const { levelsOf, levelOf } = require("./levels");
+const { levelsOf, levelOf } = require("../ui/levels");
 const { t, language } = require("../runtime/i18n");
 
 const EMPTY = Object.freeze({}), SIZE = /^(?:[1-9]|1[0-2])x[1-6]$/, FOLDER_ROW_PX = 34, LEGEND_PX = 28;
 const S = "orbit-notify-stats", ACCENT = "var(--orbit-ui-data-accent)";
 const num = v => (Number.isFinite(v) ? v : 0);
 const sum = list => list.reduce((s, v) => s + num(v), 0);
-const round1 = v => Math.round(num(v) * 10) / 10;
+const round1 = v => v === null ? null : Math.round(num(v) * 10) / 10;
 const pick = (item, scope) => (scope ? item?.series?.[scope] : item?.total) || EMPTY;
 const scoped = (ctx, obj) => (ctx.scope ? obj?.series?.[ctx.scope] : obj?.total);
 const fmt = (v, opts) => w.formatNumber(v, opts);
@@ -30,8 +30,8 @@ function made(draw, doc) {
   return n || undefined;
 }
 function countedSeries(series) {
-  const list = Array.isArray(series) ? series : [], marked = list.filter(x => x.counted);
-  return marked.length ? marked : list.filter(x => x.id !== "");
+  const list = Array.isArray(series) ? series : [];
+  return list.some(x => typeof x.counted === "boolean") ? list.filter(x => x.counted) : list.filter(x => x.id !== "");
 }
 function scoreOf(stats, scope, series = []) {
   const sc = stats?.scores || {};
@@ -222,7 +222,8 @@ function heatSpec(ctx) {
   };
 }
 function heatmap(ctx) {
-  let cur = heatSpec(ctx), st = { ctx, ...cur }, prevKey = `${ctx.stats}\0${ctx.scope || ""}\0${cur.metric}\0${language()}`;
+  const factsKey = c => `${c.scope || ""}\0${cur.metric}\0${language()}`;
+  let cur = heatSpec(ctx), st = { ctx, ...cur }, prevStats = ctx.stats, prevKey = factsKey(ctx);
   const { side } = cur, holder = sel(ctx.body, "div", `heat${side ? " mod-side" : ""}`);
   let facts = factList(holder, cur.factItems);
   const tip = d => {
@@ -248,8 +249,8 @@ function heatmap(ctx) {
   ctx.onUpdate?.(next => {
     cur = heatSpec(next);
     if (cur.side !== side) return false;
-    const fk = `${next.stats}\0${next.scope || ""}\0${cur.metric}\0${language()}`;
-    if (fk !== prevKey) { prevKey = fk; const n = factList(holder, cur.factItems); facts.replaceWith(n); facts = n; }
+    const fk = factsKey(next);
+    if (next.stats !== prevStats || fk !== prevKey) { prevStats = next.stats; prevKey = fk; const n = factList(holder, cur.factItems); holder.replaceChild(n, facts); facts = n; }
     st = { ctx: next, ...cur };
     sync(next);
     return true;

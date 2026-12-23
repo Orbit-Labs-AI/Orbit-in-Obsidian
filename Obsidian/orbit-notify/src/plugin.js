@@ -1,44 +1,37 @@
 "use strict";
-const { Plugin, PluginSettingTab, Setting, Notice, TFile, parseYaml } = require("obsidian");
+const { Plugin, Notice, TFile, parseYaml } = require("obsidian");
 const {
   documentLifecycle, boundDecision, NotificationDelivery, initialState, validRows,
-  quote, plainTitle, rowId, KINDS, displayName, activityText, reminderText,
+  plainTitle, rowId, displayName, activityText, reminderText,
 } = require("../../orbit-collab-core/notifications");
 const { todoSection, activitySection, legacyPaneOf, sectionKeyOf, activityKeysOf, TODO_SECTIONS, ACTIVITY_SECTIONS } = require("../../orbit-collab-core/notify-sections");
-const { configurePermissions } = require("../../orbit-collab-core/permissions");
+const { configurePermissions } = require("../../orbit-core/collab/permissions");
 const { validLogin } = require("../../orbit-core/runtime/login");
 const { useSidebarTabs, revealSideView } = require("../../orbit-core/runtime/sidebar-tabs");
-const { inStore, place, placeOf, recordFile, followLayout } = require("../../orbit-collab-core/store-layout");
-const { teamConfigPath, rootNames } = require("../../orbit-collab-core/vault-paths");
+const { inStore, place, followLayout } = require("../../orbit-collab-core/store-layout");
 const { AccountState, deviceIdOf, reloadAccountStates } = require("../../orbit-collab-core/account-state");
 const { t, language, configureI18n, registerCatalogs, languageResolver } = require("../../orbit-core/runtime/i18n");
 const { createLogger } = require("../../orbit-collab-core/diagnostics");
-const { useGitLogger, GitHistory, gitBinary } = require("../../orbit-collab-core/git-history");
-const { frameBatched } = require("../../orbit-collab-core/schedule");
+const { useGitLogger } = require("../../orbit-collab-core/git-history");
+const { frameBatched } = require("../../orbit-core/runtime/schedule");
 const { changeBus } = require("../../orbit-core/runtime/change-bus");
 const { startupScheduler } = require("../../orbit-core/runtime/startup");
 const {
-  VIEW, BULLETIN, DAY, SHARE_MIN, SEEN_MAX, READ_MARK_DAYS, PANES, COLLAB_SECTIONS, isAcceptance, SNAPSHOT_MAX, HASH,
-  SETTINGS_URL, NEEDS, STEPS, FEED_STATUS, CANDIDATES, REFRESH_EVENTS, REDRAW_EVENTS, EPOCH_EVENTS, ERR,
-  COUNT_SOON_MS, SNOOZE_SLACK_MS,
-  workspaceQuiet, node, glyph, memberList, basename, fileOf, platform, record, dueText, isObj, safely,
-  errCode, pluginApi, sameDeps, pickEntries, dayIso, hasMentionFor, attrs, rowIds, headSigOf, readLocal, writeLocal,
-  commentRef, outcomeText, bulletinState, BoundedMap, ballotsByDecision, leadingEdge, cycleRunner,
+  VIEW, BULLETIN, DAY, SHARE_MIN, SEEN_MAX, READ_MARK_DAYS, PANES, COLLAB_SECTIONS, SNAPSHOT_MAX, HASH,
+  SETTINGS_URL, OPEN_IN, CANDIDATES, IDENTITY_READY, REFRESH_EVENTS, REDRAW_EVENTS, EPOCH_EVENTS, ERR, COUNT_SOON_MS,
+  memberList, basename, fileOf, platform, record, isObj, safely, errCode, pluginApi, sameDeps, pickEntries,
+  attrs, activityRows, headSigOf, readLocal, writeLocal, commentRef, bulletinState, BoundedMap,
 } = require("./common");
-const { DeliveryStore, deliveryFolder, UNREADABLE_STATE } = require("./delivery-store");
+const { DeliveryStore, deliveryFolder, UNREADABLE_STATE, STATE_UNREADABLE, DEVICE_UNREADABLE } = require("./delivery-store");
 const { ProvidedRows, PROVIDED_KIND } = require("./providers");
 
-const DEVICE = "orbit-notify-device", SHARE_MAX = 20, PANE_ID = /^[a-z]{1,16}$/;
-const POLL_INTERVAL_MS = 60000, POLL_MAX_INTERVAL_MS = 600000, MORE_DELAY_MS = 1500, COUNT_DELAY_MS = 250;
-const FOCUS_REFRESH_AFTER_MS = 30000, HELD_RECHECK_MS = 15000, SNOOZE_TIMER_MAX_MS = 86400000;
-const MAINTAINERS_MAX_AGE_MS = 600000, BALLOTS_MAX_AGE_MS = 1000;
+const DEVICE = "orbit-notify-device", SHARE_MAX = 20, PANE_ID = /^[a-z]{1,16}$/, COUNT_DELAY_MS = 250;
 
 const mdMod = () => require("../../orbit-core/collab/markdown");
-const ptMod = () => require("../../orbit-core/collab/personal-tasks");
-const actMod = () => require("../../orbit-core/collab/activity");
+const ptMod = () => require("../../orbit-core/collab/task-note-format");
 const reqErr = () => require("../../orbit-core/runtime/request-errors");
-const refuse = (m, c = "INVALID_ARGUMENT") => reqErr().requestRefusal(m, c);
 const feedMod = () => require("./feed");
+const cycleMod = () => require("./refresh-cycle");
 const viewMod = () => require("./view");
 const todosMod = () => require("./todos");
 const navMod = () => require("./navigate");
@@ -47,10 +40,6 @@ const statsMod = () => require("./stats-data");
 const noticesMod = () => require("./notices");
 const agentBoardMod = () => require("./agent-board");
 const bulletinMod = () => require("./bulletin");
-const reqFields = () => require("./request-fields");
-const idsMod = () => require("../../orbit-core/collab/identities");
-const docState = () => require("../../orbit-core/collab/document-state");
-const excerpts = () => require("./excerpts");
 
 const LOCAL_CATALOG = Object.freeze({
   "@All": "@所有人", "All members": "全部成员", "All votes are in: end the vote to record the result": "所有人都已投票：结束投票以记录结果",
@@ -79,8 +68,8 @@ const LOCAL_CATALOG = Object.freeze({
   "Not set": "未设置", "All identified members": "所有成员", "No minimum": "不限", "Linked task unavailable": "关联任务不可用",
   "{field}: {changes}": "{field}：{changes}", "{field}: {from} → {to}": "{field}：{from} → {to}",
   "Broke the tie: {option}": "拍板：{option}", "Voting ended at the deadline": "投票已截止",
-  "Tied, waiting for {name}": "平票，等待 {name} 拍板", "Tied": "平票", "Other leads, waiting for the owner": "「其他」领先，等待发起人决定",
-  "Admin": "管理员", "Cleared": "已清空", "Counting": "计票中", "Change history": "变更历史",
+  "Tied": "平票",
+  "Admin": "管理员", "Cleared": "已清空", "Change history": "变更历史",
 });
 
 registerCatalogs([
@@ -95,6 +84,8 @@ registerCatalogs([
   () => require("../../orbit-core/locales/shared/controls"),
   () => require("../../orbit-core/locales/shared/overlay"),
   () => require("../../orbit-core/locales/shared/loading"),
+  () => require("../../orbit-core/locales/shared/structures"),
+  () => require("../../orbit-core/locales/shared/plugin-data"),
   LOCAL_CATALOG,
   () => require("../../orbit-core/locales/shared/comment-copy"),
 ]);
@@ -109,31 +100,6 @@ const NOTICE_REFERENCES = Object.freeze({
     delete: "As archive: the notice stays until it expires or its sender withdraws it.",
   }),
 });
-const IDENTITY_READY = "identity:reminders";
-const QUIET_PLACES = new Set(["accounts", "devices", "anchors", "index", "conflicts", "boards", "diagnostics", "explorer", "history", "historyPacks", "reports", "catalog", "staging"]);
-const OPEN_IN = ["reuse", "current", "tab"];
-const OPEN_IN_LABELS = { reuse: "Go to the tab that shows it, else use the current tab", current: "Open in the current tab", tab: "Open in a new tab" };
-const PERMISSION = {
-  granted: "System notifications: allowed",
-  denied: "System notifications: blocked. Allow Obsidian in your system notification settings.",
-  default: "System notifications: not enabled yet",
-  unsupported: "System notifications are unavailable on this device.",
-};
-const KIND_SETTINGS = [
-  ["mention", "Mentions and assignments", "Someone mentions you or @all, asks for your decision, or assigns a page or task to you."],
-  ["task", "Task updates", "A task you created or assigned was completed."],
-  ["comment", "Discussions", "Comments on your text, pages, tasks or decisions, replies to you, and replies in threads you joined."],
-  ["edit", "Edits", "Another member edits text you wrote or a page you own."],
-  ["decision", "Decision results", "A decision you could vote on has an outcome."],
-  ["review", "Agent page reviews", "An agent page waits for your review or re-review, or a reviewer asks for changes to your page."],
-  ["agent", "Notices", "Announcements to everyone, messages to you, and your own agents' reports."],
-];
-const PRIORITY = { urgent: ["Urgent", "red"], high: ["High", "orange"], medium: ["Medium", "yellow"], low: ["Low", "gray"] };
-const TASK_STATUS = {
-  backlog: ["Backlog", "gray"], todo: ["To do", "gray"], "in-progress": ["In progress", "yellow"],
-  "in-review": ["In review", "purple"], done: ["Done", "green"], canceled: ["Canceled", "gray"],
-};
-const VOTE_PHASE = { draft: ["Draft", "gray"], voting: ["Voting", "purple"], ended: ["Ended", "gray"], closed: ["Closed", "gray"] };
 const COMMANDS = [
   ["open-bulletin", "Open team activity", p => p.openBulletin({ focus: true })],
   ["open-inbox", "Open notification inbox", p => p.openInbox()],
@@ -142,15 +108,8 @@ const COMMANDS = [
   ["retry-banners", "Retry failed banners", p => p.retry()],
   ["mark-all-read", "Mark all activity read", p => p.markAllRead()],
 ];
-const STATE_UNREADABLE = "Notification state could not be loaded. Preserve data.json; no receipts were reset and no banners will be sent.";
-const DEVICE_UNREADABLE = "Notification state could not be loaded. Preserve the files in Orbit Notify's delivery folder; no receipts were reset and no banners will be sent.";
 const isInt = Number.isSafeInteger, isArr = Array.isArray, fromEnt = Object.fromEntries, hasOwn = Object.hasOwn;
 const notReady = (msg, extra = {}) => Object.assign(new Error(msg), { notReady: true, ...extra });
-const headMoveOf = d => {
-  const lists = ["added", "modified", "deleted"].map(k => d?.[k]);
-  return { paths: lists.every(isArr) ? lists.flat().filter(p => typeof p === "string") : null, pulled: d?.own !== true, own: d?.own === true };
-};
-const chipOf = (table, key, add, extra = {}) => { if (hasOwn(table, key)) add({ text: t(table[key][0]), tone: table[key][1], ...extra }); };
 const freezeMap = (obj, fn) => Object.freeze(fromEnt(Object.entries(obj).map(([k, v]) => [k, Object.freeze(fn(v, k))])));
 
 function memoryStore() {
@@ -164,93 +123,6 @@ function memoryStore() {
     touch: () => false, dispose: async () => {},
   };
 }
-function dueTone(v) {
-  const day = String(v || "").slice(0, 10);
-  if (!/^\d{4}-\d\d-\d\d$/.test(day)) return "gray";
-  const today = new Date(), soon = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 3);
-  return day < dayIso(today) ? "red" : day <= dayIso(soon) ? "orange" : "gray";
-}
-
-class NotifySettings extends PluginSettingTab {
-  constructor(app, plugin) { super(app, plugin); this.plugin = plugin; }
-  hide() { clearTimeout(this.foldTimer); this.foldTimer = null; }
-  run(action) {
-    this.errorEl.textContent = "";
-    void Promise.resolve().then(action).catch(e => { this.errorEl.textContent = t(e?.message || ERR.unavailable); });
-  }
-  display() {
-    const c = this.containerEl, p = this.plugin;
-    c.replaceChildren();
-    c.classList.add("orbit-notify-settings");
-    this.errorEl = node(c, "p", "", "orbit-notify-settings-error");
-    this.errorEl.setAttribute("role", "alert");
-    if (!p.delivery) { this.errorEl.textContent = t(p.lastError || "Notification state is unavailable. Preserve local data and review it before restarting."); return; }
-    const st = p.delivery.state, team = p.teamSettings(), locked = Boolean(team?.managed && team.editable === false);
-    const save = patch => this.run(async () => { await p.delivery.settings(patch); p.publishSettings(); await p.refresh(); });
-    const set = (name, desc) => { const s = new Setting(c).setName(t(name)); return desc ? s.setDesc(t(desc)) : s; };
-    const head = name => set(name).setHeading();
-    const toggle = (name, desc, val, onChange, disabled = locked) => set(name, desc).addToggle(ctrl => ctrl.setValue(val).setDisabled(disabled).onChange(onChange));
-    if (team?.managed) {
-      const names = (isArr(team.maintainers) ? team.maintainers : []).filter(validLogin).map(l => `@${l}`).join("、");
-      const note = node(c, "div", undefined, "orbit-notify-team");
-      glyph(note, locked ? "lock" : "users");
-      node(note, "span", locked
-        ? t("Team settings · managed by {maintainers}", { maintainers: names || t("the maintainers") })
-        : t("Team settings: your changes here apply to every member."));
-    }
-    const waiting = safely(() => this.app.plugins?.plugins?.["orbit-identity"]?.storeReadiness?.()?.waiting || [], []);
-    const held = k => k === "task" && st.kinds.task !== false && waiting.length > 0;
-    head("System banners");
-    toggle("Show system banners",
-      "On by default. Banners appear in the system notification center. When off, notifications still arrive here; new ones raise one banner when you turn this on again.",
-      st.enabled, v => save({ enabled: v }));
-    this.check = set("Banner test");
-    this.renderCheck();
-    const perm = p.permissionState(), access = set("System notification permission", PERMISSION[perm]);
-    if (perm === "default") access.addButton(ctrl => ctrl.setButtonText(t("Enable system notifications")).onClick(() => this.run(async () => { await p.permission(); this.display(); })));
-    set("When you click a notification", "Cmd/Ctrl-click or a middle click always opens a new tab.").addDropdown(ctrl => {
-      for (const v of OPEN_IN) ctrl.addOption(v, t(OPEN_IN_LABELS[v]));
-      ctrl.setValue(p.device.openIn || "reuse").onChange(v => p.saveDevice({ openIn: OPEN_IN.includes(v) ? v : "reuse" }, { quiet: true }));
-    });
-    toggle("Show team activity on start",
-      "After the first sync of a session, team activity opens as a tab when it has something to show you since your last visit (with the filters you chose there).",
-      p.device.bulletinOnStart !== false, v => p.saveDevice({ bulletinOnStart: Boolean(v) }, { quiet: true }), false);
-    toggle("Show previews in banners",
-      "Off by default. Banners always name the item and who acted; this adds the start of the text (a comment, the line that mentions you) as plain text. Previews can appear on the lock screen.",
-      st.previews, v => save({ previews: v }));
-    head("Notify me about");
-    for (const [k, name, desc] of KIND_SETTINGS.filter(([k]) => KINDS.includes(k))) {
-      const s = toggle(name, desc, st.kinds[k] !== false, v => save({ kinds: { [k]: v } }), locked || held(k));
-      if (held(k)) s.descEl.createDiv({ text: t("You can turn this off once every member runs Orbit Collab 0.0.6 or later (waiting: {members}).", { members: waiting.map(l => `@${l}`).join("、") }) });
-    }
-    head("Grouping");
-    set("Fold window (minutes)", "Further updates from the same person on the same page within this window join the earlier notification instead of raising a new banner. Comment threads fold for five minutes.")
-      .addSlider(sl => sl.setLimits(5, 240, 5).setValue(st.foldMinutes).setDynamicTooltip().setDisabled(locked).onChange(v => {
-        clearTimeout(this.foldTimer);
-        this.foldTimer = setTimeout(() => save({ foldMinutes: v }), 400);
-      }));
-    head("Git activity");
-    set((FEED_STATUS[p.feed?.status?.state] || FEED_STATUS.idle)[0]).setDesc(p.feedDetails())
-      .addExtraButton(ctrl => ctrl.setIcon("refresh-cw").setTooltip(t("Refresh")).onClick(() => this.run(async () => { await p.refresh({ force: true }); this.display(); })));
-    node(c, "p",
-      t("Your read marks, archived to-dos and snoozes follow your account on every device. A new device loads the last 30 days of activity quietly. Changes someone is still editing arrive once, when the edit is finished. Git is only read, never written."),
-      "setting-item-description orbit-notify-settings-note");
-  }
-  refreshTeam() { if (this.containerEl?.isConnected && this.containerEl.childElementCount) this.display(); }
-  renderCheck() {
-    const s = this.check, p = this.plugin, os = platform(), chk = p.device.check;
-    s.controlEl.replaceChildren();
-    const copy = { seen: "You confirmed that banners appear on this device.", pending: "Test banner sent. Did you see it?", missed: STEPS[os] };
-    s.setDesc(t(copy[chk] || NEEDS[os]));
-    const add = (label, fn, cta = false) => s.addButton(ctrl => {
-      ctrl.setButtonText(t(label)).onClick(() => this.run(async () => { await fn(); this.renderCheck(); }));
-      if (cta) ctrl.setCta();
-    });
-    if (chk === "pending") { add("I saw it", () => p.confirmBanner(true), true); add("I did not", () => p.confirmBanner(false)); }
-    else add(chk === "missed" ? "Test again" : "Send test banner", () => p.sendTest(), chk !== "seen");
-    if (SETTINGS_URL[os]) add("Open System Settings", () => p.openSystemSettings());
-  }
-}
 
 module.exports = class OrbitNotifyPlugin extends Plugin {
   pluginId() { return this.manifest?.id || "orbit-notify"; }
@@ -260,8 +132,14 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const { ActivityFeed } = feedMod();
     return new ActivityFeed({
       app: this.app, delivery: this.delivery, current: (a, api) => this.current(a, api), sameIdentity: (a, api) => this.sameIdentity(a, api),
-      parseYaml, maintainers: () => this.maintainerLogins(), git: () => this.gitReader(), dropGit: () => this.dropReader(),
-      headSignature: headSigOf,
+      parseYaml, maintainers: () => this.maintainerLogins(), git: () => this.gitReader(), dropGit: () => this.git.drop(),
+      headSignature: headSigOf, legacyBefore: actor => this.store(actor).get("feed:parts") || 0,
+      readHead: (actor, id, head) => require("../../orbit-core/collab/activity-parts").headMark(this.store(actor), id, head) === 1,
+      markAliases: (actor, ids) => {
+        const store = this.store(actor), keys = ids.map(id => `r:${id}`).filter(key => store.get(key) === undefined);
+        if (keys.length) { store.setMany(Object.fromEntries(keys.map(key => [key, 1]))); this.changed(); }
+      },
+      placeOf: (row, api) => this.placeOf(row, api),
       onStart: actor => {
         const s = this.store(actor);
         if (s.memory) { (this.pendingStart ||= {})[actor] ||= Date.now(); return; }
@@ -269,10 +147,43 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       },
     });
   }
-  setTimer(key, fn, ms) {
-    clearTimeout(this[key]);
-    this[key] = setTimeout(() => { this[key] = null; fn(); }, ms);
-    this[key]?.unref?.();
+  get git() { return (this._git ||= new (require("./git-reader").GitReader)({ app: this.app, active: () => this.active })); }
+  gitReader() { return this.git.open(); }
+  readBlobs(specs) { return this.git.blobs(specs); }
+  get itemFacts() {
+    return (this._itemFacts ||= new (require("./item-facts").ItemFacts)({
+      app: this.app, provider: () => this.provider(), epoch: () => this.epoch, noticeOf: row => this.noticeOf(row), releaseOf: path => this.releaseOf(path),
+      deletedSubject: (row, api) => this.deletedSubject(row, api), pageTarget: (path, api) => this.pageTarget(path, api), thawed: (api, kind, id) => this.thawed(api, kind, id),
+      conflicts: () => this.conflicts(), readBlobs: specs => this.readBlobs(specs),
+    }));
+  }
+  allowed(path, api) { return this.itemFacts.allowed(path, api); }
+  heldHold(api, kind, id) { return this.itemFacts.heldHold(api, kind, id); }
+  gone(api, kind, id, missing, eventId) { return this.itemFacts.gone(api, kind, id, missing, eventId); }
+  target(row, api) { return this.itemFacts.target(row, api); }
+  review(api, path) { return this.itemFacts.review(api, path); }
+  facts(row, activity, api) { return this.itemFacts.facts(row, activity, api); }
+  topicPath(row, api) { return this.itemFacts.topicPath(row, api); }
+  excerptOf(row, api, cache, options) { return this.itemFacts.excerptOf(row, api, cache, options); }
+  lineTarget(row, text, api) { return this.itemFacts.lineTarget(row, text, api); }
+  get agentRequests() { return (this._agentRequests ||= new (require("./agent-requests").AgentRequests)(this)); }
+  request(input) { return this.agentRequests.request(input); }
+  activityMap(actor, api, reminders) { return this.agentRequests.activityMap(actor, api, reminders); }
+  markReadIds(ids, read, member) { return this.agentRequests.markReadIds(ids, read, member); }
+  archiveIds(ids, member) { return this.agentRequests.archiveIds(ids, member); }
+  restoreIds(ids, member) { return this.agentRequests.restoreIds(ids, member); }
+  resendMentions(path, options) { return this.agentRequests.resendMentions(path, options); }
+  get refreshCycle() {
+    return (this._refreshCycle ||= new (cycleMod().RefreshCycle)({
+      active: () => this.active, identity: () => this.identityNow(), actorNow: () => this.actorNow(), ensureAccount: (actor, api) => this.ensureAccount(actor, api),
+      delivery: () => this.delivery, feed: () => this.feed, syncApi: () => this.syncApi(), startup: this.startup, signal: this.lifetime?.signal, logger: this.logger,
+      headSignature: async () => { const root = this.app?.vault?.adapter?.getBasePath?.() || ""; return root ? headSigOf(root) : ""; },
+      invalidateStorePaths: paths => this.invalidateStorePaths(paths), snoozeEnds: () => this.snoozeEnds(),
+      ingestStores: async (actor, api, options) => { await this.ingestReleases(actor, api, options); await this.ingestNotices(actor, api, options); },
+      gone: (...args) => this.gone(...args), snapshot: options => this.snapshot(options), keepSnapshot: api => this.keepSnapshot(api), deliver: snap => this.deliver(snap),
+      afterFeed: () => this.bulletinCheck?.(), newEpoch: () => { this.epoch++; }, changed: () => this.changed(),
+      lastError: () => this.lastError, clearError: () => { this.lastError = ""; }, fail: e => this.fail(e),
+    }));
   }
   async onload() {
     this.logger = createLogger(this.app, { plugin: this.pluginId(), build: this.manifest?.version });
@@ -284,8 +195,6 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.announce = frameBatched(() => { if (this.active) this.app.workspace.trigger("orbit-notify:changed"); });
     configurePermissions?.({ isAdmin: l => safely(() => pluginApi(this.app, "orbit-identity")?.isAdmin?.(l) === true, false) });
     configureI18n(languageResolver(this.app, { preferredBy: "orbit-identity" }));
-    this.cycles = cycleRunner(() => this.cycle());
-    this.edge = leadingEdge(() => { void this.run(() => this.cycles.request(), false); });
     this.provided = new ProvidedRows({
       rowIdOf: (actor, provider, key) => rowId(actor, PROVIDED_KIND, provider, key),
       onChange: () => { this.epoch++; this.changed(); },
@@ -296,7 +205,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     useSidebarTabs(this, { defaultTab: VIEW });
     require("../../orbit-core/collab/changes").registerChangesView(this);
     this.registerHoverLinkSource?.(VIEW, { display: t("Orbit notifications"), defaultMod: true });
-    this.addSettingTab(this.settingsTab = new NotifySettings(this.app, this));
+    this.addSettingTab(this.settingsTab = new (require("./settings-tab").NotifySettings)(this.app, this));
     this.ribbon = this.addRibbonIcon("bell", "Orbit Notify", () => { void this.run(async () => revealSideView(this.app, await this.openInbox())); });
     this.labelRibbon();
     this.registerCommands();
@@ -307,8 +216,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     }));
     this.api = Object.freeze({
       version: 1, open: () => this.openInbox(), query: async () => (await this.snapshot()).rows,
-      snooze: (id, ms) => this.snooze(id, ms), refresh: () => this.refresh(), request: i => this.request(i),
-      markRead: (ids, read = true) => this.markReadIds(ids, read), archive: ids => this.archiveIds(ids), restore: ids => this.restoreIds(ids),
+      ribbonElement: () => this.ribbon || null,
+      snooze: (id, ms, { actor } = {}) => this.snooze(id, ms, actor), refresh: () => this.refresh(), request: i => this.request(i),
+      markRead: (ids, read = true, { actor } = {}) => this.markReadIds(ids, read, actor),
+      archive: (ids, { actor } = {}) => this.archiveIds(ids, actor), restore: (ids, { actor } = {}) => this.restoreIds(ids, actor),
       actions: id => this.menuActions(id), runAction: (id, a) => this.runMenuAction(id, a), mentionTimes: ids => this.mentionTimes(ids),
       heldPaths: () => (this.actorNow() && this.feed ? this.feed.heldPaths(this.actorNow()) : []),
       sections: () => this.sections(), reviewRequests: () => this.sections()?.reviewRequests || [], openReviewRequest: id => this.openReviewRequest(id),
@@ -319,14 +230,23 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       provide: (id, prov) => this.provided.provide(id, prov), withdraw: id => this.provided.withdraw(id),
     });
     this.startCount();
+    const { readPluginData, savePluginData } = require("../../orbit-core/runtime/plugin-data");
     this.deliveryStore = new DeliveryStore({
       folder: deliveryFolder({
         basePath: this.app.vault?.adapter?.getBasePath?.(),
         pluginDir: this.manifest?.dir || `${this.app.vault?.configDir || ".obsidian"}/plugins/orbit-notify`,
         device: deviceIdOf(this.app),
       }),
-      readData: () => this.loadData(), writeData: d => this.saveData(d), initial: initialState,
+      initial: initialState,
+      readData: async () => {
+        const { state, data } = await readPluginData(this);
+        return state === "unreadable" ? undefined : data;
+      },
+      writeData: async data => {
+        if (await savePluginData(this, data) === "changed") void this.run(() => this.onExternalSettingsChange(), false);
+      },
       onStripFailed: e => this.logger?.warn("notify.data-strip-failed", { error: errCode(e) }),
+      onEmptyState: file => this.logger?.warn("notify.state-empty", { file }),
     });
     const [layout, stored] = await Promise.allSettled([
       followLayout(this, async () => {
@@ -355,20 +275,26 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       this.delivery = new NotificationDelivery({
         state: stored.value, save: (s, c) => this.deliveryStore.save(s, c),
         notify: i => this.notifierFor().notify(i), current: (a, api) => this.current(a, api), clickable: (a, api) => this.sameIdentity(a, api),
-        facts: (r, act, api) => this.bannerFacts(act ? this.liveRow(r, api) : r, act, api),
-        preview: (r, act, api) => this.previewText(act ? this.liveRow(r, api) : r, act, api),
+        facts: (r, act, api) => this.itemFacts.bannerFacts(act ? this.liveRow(r, api) : r, act, api),
+        preview: (r, act, api) => this.itemFacts.previewText(act ? this.liveRow(r, api) : r, act, api),
         open: (a, id, api) => { safely(() => globalThis.window?.focus?.()); return this.run(() => this.openTarget(a, id, api)); },
         report: text => { this.lastError = text; this.changed(); },
         shared: {
-          seen: (id, act) => { const s = this.store(); return s.get(`b:${id}`) === 1 || s.get(`${act ? "r" : "t"}:${id}`) === 1; },
-          snooze: id => { const s = this.store(), u = s.get(`z:${id}`); return Number.isSafeInteger(u) ? { until: u, at: s.stamp(`z:${id}`) } : null; },
+          seen: (id, act, start = 0) => { const s = this.store(); return [`b:${id}`, `${act ? "r" : "t"}:${id}`].some(key => s.get(key) === 1 && !(start && s.stamp(key) < start)); },
+          snooze: (id, start = 0) => { const s = this.store(), until = s.get(`z:${id}`), at = s.stamp(`z:${id}`); return isInt(until) && at >= start ? { until, at } : null; },
           deliveredAt: id => (this.store().get(`b:${id}`) === 1 ? this.store().stamp(`b:${id}`) : 0),
-          delivered: ids => safely(() => this.store().setMany(fromEnt(ids.map(id => [`b:${id}`, 1])))),
-          read: row => this.activityRead(row), readReminder: id => this.todoRead(id),
-          archived: row => this.archivedAt(row, this.store()) !== undefined,
+          delivered: ids => safely(() => this.markDelivered(ids)),
+          read: row => this.activityRead(row), readReminder: (id, since) => this.todoRead(id, undefined, since),
+          archived: row => this.archivedAt(row, this.store()) !== undefined, remembered: id => this.store().get(`s:${id}`) !== undefined,
         },
       });
     } catch { this.lastError = this.deliveryStore.source === "device" ? DEVICE_UNREADABLE : STATE_UNREADABLE; }
+  }
+  deliver({ actor, api, rows }) {
+    return this.delivery.refresh(actor, {
+      reminders: this.reminderRows(rows), teller: this.tellerOf(actor, api), told: r => this.toldByReminder(actor, api, rows, r), waits: r => this.waitsForPage(r),
+      followed: (r, read) => this.marksOfPage(r, read, { actor, api })[0],
+    }, api);
   }
   async ingestAged(actor, rows, api, now = Date.now()) {
     if (!rows.length) return;
@@ -396,44 +322,26 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   registerWorkspaceEvents() {
     const ws = this.app.workspace, on = (ev, fn) => this.registerEvent(ws.on(ev, fn));
-    for (const n of REFRESH_EVENTS) on(n, d => { if (n === "orbit-workspace:changed" && !this.workspaceMoved(d)) return; this.epoch++; this.schedule(); });
+    for (const n of REFRESH_EVENTS) on(n, d => { if (n === "orbit-workspace:changed" && !this.refreshCycle.workspaceMoved(d)) return; this.epoch++; this.refreshCycle.schedule(); });
     for (const n of REDRAW_EVENTS) on(n, () => { this.epoch++; });
     on("orbit-language:changed", () => { this.labelRibbon(); this.registerCommands(); this.settingsTab?.refreshTeam?.(); });
-    on("orbit-sync:changed", i => this.onSyncChanged(i));
-    on("orbit-sync:pulled", i => { void this.onSyncPulled(i); });
-    this.register(changeBus(this.app).subscribe(["git.head"], d => { void this.noteHeadMove(headMoveOf(d)); }));
-    on("orbit-sync:team-settings", () => this.settingsTab?.refreshTeam?.());
+    on("orbit-sync:changed", i => this.refreshCycle.onSyncChanged(i));
+    on("orbit-sync:pulled", i => { void this.refreshCycle.onSyncPulled(i); });
+    this.register(changeBus(this.app).subscribe(["git.head"], d => { void this.refreshCycle.onHeadMoved(d); }));
+    on("orbit-sync:team-settings", () => { this.settingsTab?.refreshTeam?.(); this.refreshCycle.schedule({ releases: true }); });
     on("orbit-references:changed", () => this.registerNoticeReferences());
     this.registerNoticeReferences();
     this.registerEvent(this.app.metadataCache.on("changed", (file, _d, cache) => {
       if (typeof file?.path !== "string" || mdMod().protectedPath(file.path) || mdMod().archivedPath(file.path, this.app) || !cache?.frontmatter) return;
       if (["origin", "orbit_kind", "Author"].some(k => hasOwn(cache.frontmatter, k))) this.statsVersion = (this.statsVersion || 0) + 1;
-      if (this.reviewFieldsMoved(file.path, cache.frontmatter)) { this.epoch++; this.schedule(); }
+      if (this.refreshCycle.reviewFieldsMoved(file.path, cache.frontmatter)) { this.epoch++; this.refreshCycle.schedule(); }
     }));
-  }
-  workspaceMoved(d) {
-    if (!isObj(d)) return true;
-    if (workspaceQuiet(d)) return false;
-    const next = { records: d.recordsRevision, documents: d.documentsRevision };
-    if (!isInt(next.records) || !isInt(next.documents)) return true;
-    const prev = this.workspaceSeen;
-    this.workspaceSeen = next;
-    return !prev || prev.records !== next.records || prev.documents !== next.documents;
-  }
-  reviewFieldsMoved(path, fm) {
-    const seen = (this.reviewDigests ||= new Map()), rv = require("../../orbit-core/collab/review-state");
-    const now = hasOwn(fm, "orbit_reviewers") || hasOwn(fm, "Reviewer") ? JSON.stringify([rv.reviewersOf(fm), rv.reviewState(fm) || {}]) : "";
-    const before = seen.get(path) ?? "";
-    if (now) seen.set(path, now); else seen.delete(path);
-    return now !== before;
   }
   layoutReady() {
     if (!this.active) return;
     this.watchVault();
-    this.stopWatch = this.feed?.watch(() => { void this.noteHeadMove({ paths: null }); }) || null;
-    this.watching = Boolean(this.stopWatch && this.feed?.root?.());
-    this.schedulePoll(POLL_INTERVAL_MS);
-    this.registerDomEvent(window, "focus", () => this.onFocus());
+    this.refreshCycle.watch();
+    this.registerDomEvent(window, "focus", () => this.refreshCycle.onFocus());
     this.bulletinStart();
   }
   invalidateStorePaths(paths) {
@@ -449,28 +357,22 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       this.registerEvent(this.app.vault.on(name, (file, oldPath) => {
         const paths = [file?.path, oldPath].filter(p => typeof p === "string");
         if (name !== "modify" && (file?.extension === "md" || paths.some(p => p.endsWith(".md")))) this.statsVersion = (this.statsVersion || 0) + 1;
-        if (paths.some(p => p === this.syncConfigPath())) this.maintainersMemo = null;
-        if (this.invalidateStorePaths(paths)) this.schedule({ releases: true });
+        if (this.invalidateStorePaths(paths)) this.refreshCycle.schedule({ releases: true });
       }));
     }
   }
-  onFocus() {
-    if (!this.active) return;
-    this.resetPollBackoff();
-    const actor = this.actorNow() || "", held = Boolean(actor && this.feed?.hasHeld?.(actor));
-    if (held || this.hasSnoozeDue() || Date.now() - (this.lastCycleAt || 0) >= FOCUS_REFRESH_AFTER_MS) this.schedule({ feed: held });
-  }
   async onExternalSettingsChange() {
     if (!this.active || !this.delivery) return;
-    const saved = await this.loadData().catch(() => null);
+    const saved = await this.delivery.serial(() => this.deliveryStore.readData());
+    if (!this.active) return;
+    this.deliveryStore.noteData(saved);
     if (!isObj(saved)) return;
-    this.deliveryStore?.noteData(saved);
     const st = this.delivery.state, patch = {};
     for (const k of ["enabled", "previews", "foldMinutes", "threadFoldMinutes"]) if (hasOwn(saved, k) && saved[k] !== st[k]) patch[k] = saved[k];
     if (isObj(saved.kinds) && JSON.stringify({ ...st.kinds, ...saved.kinds }) !== JSON.stringify(st.kinds)) patch.kinds = saved.kinds;
     if (!Object.keys(patch).length) return;
     try { await this.delivery.settings(patch); this.publishSettings(); }
-    catch (e) { this.lastError = e?.message || "Invalid notification preferences."; }
+    catch (e) { this.fail(e); }
     this.settingsTab?.refreshTeam?.();
     this.changed();
   }
@@ -486,12 +388,21 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   decisionsApi() { return pluginApi(this.app, "orbit-decisions"); }
   commentsPluginApi() { const api = pluginApi(this.app, "orbit-comments"); return typeof api?.thread === "function" ? api : null; }
   current(actor, api) { return this.active && this.provider() === api && api?.getActor() === actor && !api.errors().length && !api.workspace?.scopeError && !(api.workspace?.diagnostics || []).length; }
+  identityNow() {
+    const api = this.provider(), actor = api?.getActor();
+    if (!actor || !this.current(actor, api)) throw notReady(ERR.identity, { transient: Boolean(actor && actor === this.account?.login) });
+    return { actor, api };
+  }
   snapshot({ fresh = false } = {}) {
     const api = this.provider(), actor = api?.getActor(), memo = this.snapshotMemo;
     if (!fresh && memo && sameDeps(memo.deps, [api, actor, this.epoch]) && Date.now() - memo.at < 30000 && this.current(actor, api)) return memo.promise;
     const entry = { deps: [api, actor, this.epoch], at: Date.now(), promise: null };
     entry.promise = this.takeSnapshot(api, actor).catch(e => { if (this.snapshotMemo === entry) this.snapshotMemo = null; throw e; });
     return (this.snapshotMemo = entry).promise;
+  }
+  keepSnapshot(api) {
+    this.epoch++;
+    if (this.snapshotMemo?.deps[0] === api) this.snapshotMemo.deps[2] = this.epoch;
   }
   async takeSnapshot(api, actor) {
     if (!actor || !this.current(actor, api)) throw notReady(ERR.identity);
@@ -513,6 +424,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const provided = this.provided ? this.provided.rows(actor) : { todo: [], activity: [] };
     const all = [...rows.filter(r => !frozen(r)), ...conflicts, ...releases, ...provided.todo];
     this.noteSince?.(all);
+    this.followMarks(all, actor, api);
     (this.providedActivityOf ||= new WeakMap()).set(all, provided.activity);
     return {
       api, actor, rows: all, providedActivity: provided.activity,
@@ -520,7 +432,6 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     };
   }
   reminderRows(rows) { return rows.filter(r => r.kind !== PROVIDED_KIND); }
-  accessManaged(api) { return safely(() => api?.access?.enforce?.() === true || Object.keys(api?.access?.rules?.() || {}).length > 0, true); }
   conflicts({ fresh = false } = {}) {
     const m = this.conflictMemo;
     if (!fresh && m?.epoch === this.epoch && Date.now() - m.at < 30000) return m.promise;
@@ -548,96 +459,20 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.timesMemo = this.activityMemo = this.activityEntriesMemo = this.todoListMemo = this.arrivalsMemo = this.sectionMemo = null;
     if (this.active) { this.queueCount?.(COUNT_SOON_MS); if (this.announce) this.announce(); else this.app.workspace.trigger("orbit-notify:changed"); }
   }
-  schedule({ feed = false, releases = false } = {}) {
-    if (!this.active || !this.edge) return;
-    if (feed) this.feedPending = true;
-    if (releases) this.releasesPending = true;
-    this.edge.arm();
-  }
-  resetPollBackoff() { this.pollDelay = POLL_INTERVAL_MS; if (this.active && this.polling) this.schedulePoll(POLL_INTERVAL_MS); }
-  schedulePoll(delay = this.pollDelay || POLL_INTERVAL_MS) {
-    clearTimeout(this.pollTimer);
-    if (!this.active) return;
-    this.polling = true;
-    this.setTimer("pollTimer", () => { void this.pollTick(); }, delay);
-  }
-  snoozeEnds() { const s = this.store?.(); return s ? [...s.entries("z:").values()].map(e => e?.value).filter(isInt) : []; }
-  hasSnoozeDue(now = Date.now()) { const since = this.lastCycleAt || 0; return this.snoozeEnds().some(u => u <= now && u > since); }
-  armSnooze(now = Date.now()) {
-    clearTimeout(this.snoozeTimer);
-    this.snoozeTimer = null;
-    const next = Math.min(...this.snoozeEnds().filter(u => u > now));
-    if (this.active && Number.isFinite(next)) this.setTimer("snoozeTimer", () => this.schedule(), Math.min(next - now + SNOOZE_SLACK_MS, SNOOZE_TIMER_MAX_MS));
-  }
-  feedPath(p) { return typeof p === "string" && (!inStore(p) || !QUIET_PLACES.has(placeOf(p)?.key || "")); }
-  async noteHeadMove({ paths = null, pulled = false, own = false } = {}) {
-    if (!this.active) return;
-    const root = this.app?.vault?.adapter?.getBasePath?.() || "";
-    const sig = root ? await headSigOf(root) : "";
-    if (!this.active || (sig && sig === (pulled ? this.lastPulledSig : this.lastKnownHeadSig))) return;
-    if (sig) { this.lastKnownHeadSig = sig; if (pulled) this.lastPulledSig = sig; }
-    const feed = !own && (paths === null || paths.some(p => this.feedPath(p)));
-    const releases = this.invalidateStorePaths(paths);
-    if (pulled) this.epoch++;
-    this.resetPollBackoff();
-    if (feed || releases || pulled) this.schedule({ feed, releases });
-  }
-  onSyncPulled(info) {
-    if (!this.active) return Promise.resolve();
-    if (Number.isFinite(info?.at) && info.at > 0) this.lastSyncAt = info.at;
-    const lists = ["added", "modified", "deleted"].filter(k => isArr(info?.[k]));
-    const paths = lists.length ? lists.flatMap(k => info[k]) : isArr(info?.changed) ? info.changed : null;
-    return this.noteHeadMove({ paths: paths?.filter(p => typeof p === "string") || null, pulled: true });
-  }
-  onSyncChanged(info) {
-    if (!this.active) return;
-    const st = info && ["auth", "unavailable", "blocked", "error", "unsupported", "paused"].includes(info.state) ? info.state : "normal";
-    const sig = info ? JSON.stringify([st, info.conflicts || 0, info.heldDeletes?.count || 0, (info.heldAccess || []).length, (info.waitingMerge || []).length]) : "";
-    const base = '["normal",0,0,0,0]', prev = this.lastSyncAlertSig ?? (sig === base ? base : "");
-    this.lastSyncAlertSig = sig;
-    if (Number.isFinite(info?.at) && info.at > 0) this.lastSyncAt = info.at;
-    if (sig === prev && info) return;
-    this.epoch++;
-    this.schedule();
-  }
-  async pollTick() {
-    if (!this.active) return;
-    const actor = this.actorNow() || "", hasHeld = Boolean(actor && this.feed?.hasHeld?.(actor));
-    if (globalThis.document?.hidden === true && !hasHeld) { this.pollDelay = POLL_MAX_INTERVAL_MS; this.schedulePoll(this.pollDelay); return; }
-    const syncOn = Boolean(this.syncApi?.() && !this.syncApi().status?.()?.paused);
-    const needFeed = hasHeld || Boolean(this.feed && this.feed.status?.state !== "ok") || (!syncOn && !this.watching);
-    if (needFeed || this.hasSnoozeDue()) { this.pollDelay = hasHeld ? HELD_RECHECK_MS : POLL_INTERVAL_MS; this.schedule({ feed: needFeed }); }
-    else this.pollDelay = Math.min(POLL_MAX_INTERVAL_MS, Math.round((this.pollDelay || POLL_INTERVAL_MS) * 2));
-    this.schedulePoll(this.pollDelay);
-  }
+  refresh(options) { return this.refreshCycle.refresh(options); }
   async run(action, showError = true) {
-    try {
-      const res = await action();
-      if (!showError) this.identityGaveUp = false;
-      return res;
-    } catch (e) {
-      if (!this.active || (!showError && (e?.transient || this.awaitIdentity(e)))) return;
-      const msg = e?.message || ERR.unavailable;
-      if (msg !== this.lastError) this.logger?.warn("notify.failed", { error: msg });
-      this.lastError = msg;
-      if (showError) new Notice(t(msg));
-      this.changed();
-    }
+    if (!showError) return this.refreshCycle.attempt(action);
+    try { return await action(); }
+    catch (e) { if (this.active) new Notice(t(this.fail(e))); }
   }
-  awaitIdentity(err) {
-    if (err?.notReady !== true || !this.startup || this.startup.reached(IDENTITY_READY)) return false;
-    if (this.identityWait) return true;
-    if (this.identityGaveUp) return false;
-    const wait = this.startup.schedule(({ missed } = {}) => {
-      if (this.identityWait === wait) this.identityWait = null;
-      if (isArr(missed) && missed.includes(IDENTITY_READY)) this.identityGaveUp = true;
-      if (this.active) this.schedule({ feed: true });
-    }, { priority: "user", after: [IDENTITY_READY], label: "notify:identity-ready", signal: this.lifetime?.signal });
-    this.identityWait = wait;
-    wait.catch(() => { if (this.identityWait === wait) this.identityWait = null; });
-    return true;
+  fail(e) {
+    const cause = e?.message || ERR.unavailable, words = require("../../orbit-core/ui/action-error").actionWords(e || cause);
+    if (!this.lastError || cause !== this.failedWith) this.logger?.warn("notify.failed", { error: cause });
+    this.failedWith = cause;
+    this.lastError = words === t(cause) ? cause : words;
+    this.changed();
+    return this.lastError;
   }
-  identityStarting() { return Boolean(this.startup && !this.startup.reached(IDENTITY_READY) && !this.identityGaveUp); }
   loadDevice() {
     const val = readLocal(this.app, DEVICE);
     const panes = fromEnt(Object.keys(PANES).map(tab => [tab, {
@@ -665,7 +500,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   async ensureAccount(actor, api) {
     if (!validLogin(actor || "")) return null;
     const device = safely(() => api?.deviceId?.()) || deviceIdOf(this.app);
-    if (this.account?.login === actor && !(this.account.store.memory && device)) { await this.account.ready; return this.account.store; }
+    if (this.account?.login === actor && !(this.account.store.memory && device)) return this.loadAccount(this.account);
     const prev = this.account;
     this.account = null;
     if (prev?.store?.dispose) void prev.store.dispose();
@@ -673,20 +508,24 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (device) {
       try {
         store = new AccountState(this.app, {
-          login: actor, namespace: "notify", device, retentionDays: ACCOUNT_RETENTION, keep: ["feed:"], forever: ["visit:"],
-          onChange: () => { this.changed(); this.schedule({ feed: false }); }, onError: () => this.changed(),
+          login: actor, namespace: "notify", device, retentionDays: ACCOUNT_RETENTION,
+          onChange: () => { this.changed(); this.refreshCycle.schedule(); }, onError: () => this.changed(),
+          onReadRecovery: () => { if (this.account?.store === store) { this.changed(); this.refreshCycle.schedule({ feed: true, releases: true }); } },
         });
       } catch (e) { console.error("Orbit Notify account state", e); }
     }
-    const entry = { login: actor, store: store || memoryStore(), ready: null };
-    entry.ready = (async () => {
-      try { await entry.store.load(); } catch {}
-      if (entry.store.memory) return;
+    this.account = { login: actor, store: store || memoryStore() };
+    return this.loadAccount(this.account);
+  }
+  async loadAccount(entry) {
+    await entry.store.load();
+    if (entry !== this.account) throw notReady(ERR.identity, { transient: true });
+    if (!entry.store.memory) {
+      const actor = entry.login;
+      if (!isInt(entry.store.get("feed:parts"))) entry.store.set("feed:parts", isInt(entry.store.get("feed:readBefore")) ? Date.now() : 0);
       const pending = this.pendingStart?.[actor];
       if (pending) { if (!isInt(entry.store.get("feed:readBefore"))) entry.store.set("feed:readBefore", pending); delete this.pendingStart[actor]; }
-    })();
-    this.account = entry;
-    await entry.ready;
+    }
     return entry.store;
   }
   tab() { return this.store().get("ui:tab") === "todo" ? "todo" : "activity"; }
@@ -714,7 +553,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const due = Date.now() + delay;
     if (this.countTimer && this.countDue <= due) return;
     this.countDue = due;
-    this.setTimer("countTimer", () => { void this.renderCount(); }, delay);
+    require("../../orbit-core/runtime/timers").armTimer(this, "countTimer", delay, () => { void this.renderCount(); });
   }
   async renderCount() {
     const el = this.countEl, gen = (this.countGeneration = (this.countGeneration || 0) + 1);
@@ -754,7 +593,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       if (e.read) continue;
       const sec = activitySection(e), found = new Set();
       actCounts[sec]++;
-      for (const r of e.rows || [e]) {
+      for (const r of activityRows(e)) {
         for (const k of activityKeysOf(r)) { keys[sec].add(k); found.add(k); (rows[sec][k] ||= []).push(r.id); }
       }
       entries[sec].push(this.sectionEntry(e, true, rApi, [...found], roster));
@@ -841,27 +680,35 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     clearTimeout(timer);
     for (const j of jobs) j.quiet = false;
   }
-  async commentTarget(row, method, needMsg) {
-    const api = this.commentsPluginApi();
+  async withCommentTarget(row, method, needMsg, act) {
+    const identity = this.provider(), actor = identity?.getActor(), api = this.commentsPluginApi();
     if (typeof api?.[method] !== "function") throw new Error(needMsg);
     const thread = await api.thread(row.topicId);
     if (!thread || thread.deleted) throw new Error("This comment is no longer available.");
-    const rev = safely(() => this.provider()?.comments?.revision?.("document", thread.id) || null);
+    const rev = safely(() => identity?.comments?.revision?.("document", thread.id) || null);
     const meta = {
       expectedTopicHeads: [...(rev?.expectedTopicHeads || thread.heads || [])],
       ...(typeof rev?.expectedSourceHash === "string" ? { expectedSourceHash: rev.expectedSourceHash } : {}),
     };
-    return { api, thread, meta };
+    if (!actor || !this.current(actor, identity) || api !== this.commentsPluginApi()) throw new Error("Identity or Comments changed; nothing was sent or changed, and your draft is safe.");
+    return act(api, thread, meta, () => this.markThreadRead(actor, identity, row));
   }
-  async replyToComment(row, text) {
-    const { api, thread, meta } = await this.commentTarget(row, "add", "Enable Orbit Comments to reply.");
-    const comment = thread.comments?.find(i => i.id === row.commentId);
-    if (!comment || comment.deleted) throw new Error("This comment is no longer available.");
-    let res;
-    try { res = await api.add({ topicKind: "document", topicId: row.topicId, parentId: row.commentId, text, expectedParentHeads: [...(comment.heads || [])], ...meta }); }
-    catch (e) { throw new Error(t("The reply was not sent. {reason}", { reason: t(String(e?.message || "")) }).trim()); }
-    this.markActivity(rowIds(row), true);
-    return res;
+  markThreadRead(actor, api, row) {
+    if (this.sameIdentity(actor, api)) this.markActivity(activityRows(row), true, actor);
+  }
+  replyToComment(row, text) {
+    return this.withCommentTarget(row, "add", "Enable Orbit Comments to reply.", async (api, thread, meta, mark) => {
+      const comment = thread.comments?.find(i => i.id === row.commentId);
+      if (!comment || comment.deleted) throw new Error("This comment is no longer available.");
+      let res;
+      try { res = await api.add({ topicKind: "document", topicId: row.topicId, parentId: row.commentId, text, expectedParentHeads: [...(comment.heads || [])], ...meta }); }
+      catch (e) {
+        const { actionWords } = require("../../orbit-core/ui/action-error"), { worded } = require("../../orbit-core/runtime/error-text");
+        throw worded(e, cause => t("The reply was not sent. {reason}", { reason: actionWords(cause) }));
+      }
+      mark();
+      return res;
+    });
   }
   async openCommentThread(actor, row, api, event = null) {
     const c = this.commentsPluginApi();
@@ -869,84 +716,20 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const res = typeof c.openThread === "function"
       ? await c.openThread({ topicId: row.topicId, path: row.path || "", commentId: row.commentId || "" })
       : (safely(() => this.app.commands?.executeCommandById?.("orbit-comments:show-sidebar")), await c.open({ topicId: row.topicId, commentId: row.commentId }));
-    this.markActivity(rowIds(row), true);
+    this.markThreadRead(actor, api, row);
     return res;
   }
-  async resolveCommentThread(row, resolved) {
-    const { api, thread, meta } = await this.commentTarget(row, "resolve", "Enable Orbit Comments to resolve.");
-    await api.resolve(thread.id, resolved, { expectedHeads: [...(thread.heads || [])], ...meta });
-    if (resolved) this.markActivity(rowIds(row), true);
+  resolveCommentThread(row, resolved) {
+    return this.withCommentTarget(row, "resolve", "Enable Orbit Comments to resolve.", async (api, thread, meta, mark) => {
+      await api.resolve(thread.id, resolved, { expectedHeads: [...(thread.heads || [])], ...meta });
+      if (resolved) mark();
+    });
   }
   async openReviewRequest(id) {
     const { api, actor, rows } = await this.snapshot();
     const entry = rows.find(r => r.id === id && r.kind === PROVIDED_KIND && r.category === "review-request");
     if (!entry) throw new Error("This review request is no longer waiting for you.");
     return this.openProvided(actor, entry, api);
-  }
-  async refresh({ force = false, feed = true, releases = force } = {}) {
-    if (!this.delivery) throw new Error(this.lastError || ERR.receipts);
-    if (force) this.forceFeed = true;
-    if (feed || force) this.feedPending = true;
-    if (releases || force) this.releasesPending = true;
-    return (this.cycles ||= cycleRunner(() => this.cycle())).request();
-  }
-  get refreshing() { return this.cycles?.running || null; }
-  async cycle() {
-    if (!this.active) return;
-    if (!this.delivery) throw new Error(this.lastError || ERR.receipts);
-    const api = this.provider(), actor = api?.getActor();
-    if (!actor || !this.current(actor, api)) throw notReady(ERR.identity, { transient: Boolean(actor && actor === this.account?.login) });
-    const span = this.logger?.span("notify.refresh"), startedAt = Date.now(), state = this.delivery.state, error = this.lastError;
-    const { at: _bAt, ...before } = this.feed?.status || {};
-    let changed = false;
-    try {
-      const forced = this.forceFeed, runFeed = this.feedPending || this.feed?.status?.actor !== actor, runReleases = this.releasesPending;
-      this.forceFeed = this.feedPending = this.releasesPending = false;
-      await this.ensureAccount(actor, api);
-      if (runFeed) await this.runFeed(actor, api, forced);
-      await this.ingestReleases(actor, api, { force: forced || runReleases });
-      await this.ingestNotices(actor, api, { force: forced || runReleases });
-      if (this.journalBehind(actor, api)) { try { await api.refresh(); } catch (e) { this.logger?.warn("notify.journal-refresh-failed", { error: e?.name || "Error" }); } }
-      const snap = await this.snapshot({ fresh: forced || runReleases });
-      if (snap.actor !== actor || snap.api !== api) { this.cycles.again(); return; }
-      if (snap.signature !== this.lastSignature) {
-        this.lastSignature = snap.signature;
-        this.epoch++;
-        changed = true;
-        if (this.snapshotMemo?.deps[0] === api) this.snapshotMemo.deps[2] = this.epoch;
-      }
-      this.lastError = "";
-      await this.delivery.refresh(actor, {
-        reminders: this.reminderRows(snap.rows), feedHealthy: this.feed.healthy(actor),
-        analyzed: p => this.analyzed(p), held: p => this.feed.held(actor, p),
-      }, api);
-      this.cycled = true;
-      this.lastCycleAt = startedAt;
-      this.armSnooze();
-      if (this.feed.hasHeld(actor) && this.polling && (this.pollDelay || POLL_INTERVAL_MS) > HELD_RECHECK_MS) {
-        this.pollDelay = HELD_RECHECK_MS;
-        this.schedulePoll(HELD_RECHECK_MS);
-      }
-    } finally { span?.end(); }
-    const { at: _nAt, ...now } = this.feed?.status || {};
-    if (changed || this.delivery.state !== state || JSON.stringify(now) !== JSON.stringify(before) || error !== this.lastError) this.changed();
-  }
-  async runFeed(actor, api, force) {
-    const release = this.startup && !this.startup.reached("idle") ? await this.startup.gitSlot({ signal: this.lifetime?.signal }).catch(() => null) : null;
-    let ran;
-    try { ran = await this.feed.run(actor, api, { force }); } finally { release?.(); }
-    this.bulletinCheck?.();
-    if (ran?.more || ran?.retry) this.setTimer("moreTimer", () => this.schedule({ feed: true }), ran.more ? MORE_DELAY_MS : feedMod().FEED_BUSY_RETRY_MS);
-  }
-  journalBehind(actor, api) {
-    const bucket = this.delivery?.state.actors[actor], asked = (this.journalAsked ||= new Set());
-    const behind = (bucket?.inbox || []).filter(r => {
-      const id = r.kind === "comment" ? r.commentId : r.decisionId || r.topicId;
-      return bucket.receipts[r.id]?.status === "pending" && (r.kind === "comment" || r.kind === "decision")
-        && !asked.has(r.id) && !record(api, r.kind, id) && !this.gone(api, r.kind, id, true, r.eventId);
-    });
-    for (const r of behind) asked.add(r.id);
-    return behind.length > 0;
   }
   notifierFor() {
     const host = globalThis.Notification, map = (this.notifiers ||= new Map());
@@ -984,28 +767,33 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     s.openTabById?.(this.manifest.id);
   }
   failures(actor) { const b = this.delivery?.state.actors[actor]; return b ? Object.values(b.receipts).filter(e => e.status === "failed").length : 0; }
-  needSnapshot() {
+  async snapshotOf(member) {
+    const snap = await this.snapshot();
+    if (snap.actor !== member) throw reqErr().requestRefusal(ERR.changed, "CONFLICT");
+    return snap;
+  }
+  async needSnapshot(member = this.actorNow()) {
     if (!this.delivery) throw new Error(ERR.receipts);
-    return this.snapshot();
+    return this.snapshotOf(member);
   }
   async retry() {
     const { actor, api, rows } = await this.needSnapshot();
     await this.delivery.retry(actor, this.reminderRows(rows), api);
     await this.refresh();
   }
-  async markAllRead() {
-    const { actor, api, rows } = await this.needSnapshot();
-    const ids = this.activityEntries(actor, api, rows).flatMap(e => e.rows).filter(r => !r.read).map(r => r.id);
-    if (ids.length) this.markActivity(ids, true, actor);
+  async markAllRead(member) {
+    const { actor, api, rows } = await this.needSnapshot(member);
+    const unread = this.activityEntries(actor, api, rows).flatMap(activityRows).filter(r => !r.read);
+    if (unread.length) this.markActivity(unread, true, actor);
   }
-  async snooze(id, ms, expectedActor) {
-    const { actor, api, rows } = await this.needSnapshot();
-    if (expectedActor && actor !== expectedActor) throw new Error("Identity changed before snoozing.");
+  async snooze(id, ms, member) {
+    const { actor, api, rows } = await this.needSnapshot(member);
     await this.delivery.snooze(actor, id, ms, this.reminderRows(rows), api);
-    this.store(actor).set(`z:${id}`, Date.now() + ms);
+    this.accountOf(actor)?.set(`z:${id}`, Date.now() + ms);
     this.changed();
-    this.armSnooze();
+    this.refreshCycle.armSnooze();
   }
+  snoozeEnds() { return [...this.store().entries("z:").values()].map(e => e?.value).filter(isInt); }
   feedDetails() {
     const st = this.feed?.status, actor = this.actorNow(), sha = (actor ? this.delivery?.cursor(actor) : null)?.head.slice(0, 7) || "—";
     if (!st?.at) return t("Not run yet.");
@@ -1018,55 +806,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!path || inStore(path) || ptMod().isPersonalTaskPath(path)) return false;
     return safely(() => { const f = fileOf(this.app, path); return !require("../../orbit-core/collab/properties").boardKindOf(path, f && this.app.metadataCache.getFileCache(f)?.frontmatter); }, false);
   }
-  syncConfigPath() { return safely(() => teamConfigPath(rootNames(this.app), "sync.json"), ""); }
-  maintainerLogins() {
-    const memo = this.maintainersMemo;
-    if (memo && Date.now() - memo.at < MAINTAINERS_MAX_AGE_MS) return memo.promise;
-    const entry = { at: Date.now(), promise: null };
-    entry.promise = (async () => {
-      try { const cfg = JSON.parse(await this.app.vault.adapter.read(this.syncConfigPath())); return isArr(cfg?.maintainers) ? cfg.maintainers.filter(validLogin) : []; }
-      catch { if (this.maintainersMemo === entry) this.maintainersMemo = null; return []; }
-    })();
-    return (this.maintainersMemo = entry).promise;
-  }
-  async resendMentions(path, { notice = true } = {}) {
-    const api = this.provider(), actor = api?.getActor();
-    if (!actor || !this.current(actor, api)) throw new Error(ERR.identity);
-    const file = fileOf(this.app, path);
-    if (!(file instanceof TFile) || file.extension !== "md" || !this.allowed(file.path, api)) throw new Error("Choose a Markdown page that Orbit may read.");
-    const refusal = require("../../orbit-core/collab/edit-refusal").editRefusal(safely(() => api.access?.can?.("edit", file.path) || null), { managed: this.accessManaged(api) });
-    if (refusal?.pending) throw new Error(refusal.reason === "loading" ? "Access rules are still loading. Wait a moment and try again." : ERR.identity);
-    if (refusal) {
-      const members = memberList(api), owners = refusal.owners.map(l => `@${members.find(m => m.id === l)?.label || l}`);
-      throw new Error(owners.length
-        ? t("{owners} in charge of this page: only they can send its mentions again.", { owners: owners.join("、") })
-        : t("You may not edit this page, so you cannot send its mentions again."));
-    }
-    const raw = await this.app.vault.read(file);
-    let properties = {}, body = raw;
-    try { ({ properties, body } = mdMod().splitFrontmatter(raw, parseYaml)); } catch { throw new Error("Fix this page's properties first."); }
-    if (!actMod().mayResend(actor, properties || {}, await this.maintainerLogins())) {
-      throw new Error("Only the page's owner and contributors, the team's maintainers and the members its orbit_notify_senders lists can send its mentions again.");
-    }
-    const spans = mdMod().mentionSpans(body, api.getMembers());
-    if (!spans.length) throw new Error("This page mentions nobody.");
-    const comments = api.comments, doc = api.workspace?.documents?.get?.(file.path);
-    if (typeof comments?.capture !== "function" || typeof comments.add !== "function") throw new Error(ERR.identity);
-    if (!doc?.source?.documentHash) throw new Error("Wait until Orbit has read this page, then try again.");
-    const names = spans.some(s => s.all) ? ["@所有人"] : [...new Set(spans.filter(s => !s.all && s.login && s.login !== actor).map(s => s.login))].map(l => `@${l}`);
-    if (!names.length) throw new Error("This page mentions nobody.");
-    const anchor = await comments.capture({ path: file.path, expectedHash: doc.source.documentHash, from: 0, to: 0 });
-    const rec = await comments.add({ topicKind: "document", text: `${names.join(" ")} ${t("Please read the mentions on this page again.")}`, anchor, expectedHeads: [] });
-    if (notice) new Notice(t("This page's mentions go out again as a comment on the page."));
-    return { path: file.path, commentId: rec?.id || "" };
-  }
-  allowed(path, api = this.provider()) {
-    return safely(() => {
-      const M = mdMod();
-      if (typeof path !== "string" || !M.safePath(path) || M.protectedPath(path) || M.archivedPath(path, this.app)) return false;
-      return api ? Boolean(api?.workspace?.allowedSource?.(path)) : (!inStore(path) && !M.hiddenPath(path) && !ptMod().isPersonalTaskPath(path));
-    }, false);
-  }
+  verifiedMaintainers() { const list = this.teamSettings()?.maintainers; return isArr(list) ? list.filter(validLogin) : null; }
+  async maintainerLogins() { return this.verifiedMaintainers() || (safely(() => this.provider()?.admins?.(), null) || []).filter(validLogin); }
   registerNoticeReferences() {
     if (!this.active) return;
     const refs = safely(() => pluginApi(this.app, "orbit-identity")?.references || null);
@@ -1081,321 +822,21 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       detail: { step: "none", paths: [...(r.paths || [])], tasks: [...(r.tasks || [])], decisions: [...(r.decisions || [])] },
     }));
   }
-  heldHold(api, kind, id) { return id && typeof api?.held === "function" ? safely(() => { const e = api.held(kind, id); return e ? (e.hold === "newer" ? "newer" : "held") : ""; }, "") : ""; }
-  documentStatesNow() {
-    const now = Date.now(), key = String(this.epoch), m = this.documentStatesMemo;
-    if (m?.key === key && now - m.at < 60000) return m.states;
-    return (this.documentStatesMemo = { key, at: now, states: safely(() => docState().documentStates(this.app, { now })) }).states;
-  }
-  documentStateOf(p) {
-    return typeof p === "string" && p
-      ? safely(() => { const info = this.documentStatesNow()?.stateOf(p) || null; return info && docState().DOCUMENT_STATE_LOOKS[info.state] ? info : null; }) : null;
-  }
-  gone(api, kind, id, missing, eventId) {
-    if (this.heldHold(api, kind, id)) return false;
-    if (id && safely(() => typeof api?.hidden === "function" && api.hidden(kind, id), false)) return true;
-    if (missing && id && safely(() => api?.isCold?.(kind, id) === true, false)) return false;
-    return Boolean(missing && eventId && safely(() => !(typeof eventId === "string" && eventId && recordFile(this.app, "events", eventId)), true));
-  }
-  target(row, api) {
-    const page = (p, line = 0) => ({
-      kind: "page", path: p, line, title: p ? basename(p) : "",
-      unavailable: !p || !this.allowed(p, api) || !fileOf(this.app, p), state: this.documentStateOf(p),
-    });
-    const item = (k, id) => {
-      const f = record(api, k, id), held = f ? "" : this.heldHold(api, k, id);
-      return { kind: k, id, title: f?.values?.title || "", ...(k === "task" ? { path: f?.source?.path || "" } : {}), unavailable: !f && !held, held };
-    };
-    if (row.kind === "notice") return { kind: "none" };
-    if (row.kind === "message") {
-      const m = this.noticeOf(row);
-      return { kind: "notice", id: m?.record.id || "", path: row.path, title: m ? m.record.title || plainTitle(m.record.body, 120) : "", unavailable: !m };
-    }
-    if (row.kind === "release") { const r = this.releaseOf(row.path); return { kind: "release", path: row.path, title: r?.title || "", unavailable: !r }; }
-    if (row.kind === "agent") return row.paths?.length ? page(row.paths[0]) : row.decisions?.length ? item("decision", row.decisions[0]) : row.tasks?.length ? item("task", row.tasks[0]) : { kind: "none" };
-    if (row.kind === "assignment" && row.topicKind === "task") return item("task", row.topicId);
-    if (row.kind === "decision") { const d = item("decision", row.decisionId || row.topicId); return { ...d, gone: this.gone(api, "decision", d.id, d.unavailable, row.eventId) }; }
-    if (row.kind === "comment") {
-      const c = record(api, "comment", row.commentId);
-      const topic = row.topicKind === "task" || row.topicKind === "decision" ? item(row.topicKind, row.topicId) : page(this.topicPath(row, api), row.line);
-      return {
-        ...topic,
-        gone: c?.values?.deleted === true || this.gone(api, "comment", row.commentId, !c, row.eventId) || (row.topicKind === "decision" && this.gone(api, "decision", row.topicId, false, "")),
-      };
-    }
-    return page(row.path, row.line);
-  }
-  section(path, line) {
-    return safely(() => {
-      const f = fileOf(this.app, path), heads = (f && this.app.metadataCache.getFileCache(f)?.headings) || [];
-      let found = "";
-      for (const h of heads) { if (h.position.start.line > line - 1) break; found = h.heading; }
-      const text = plainTitle(found, 60);
-      return text.toLocaleLowerCase() === basename(path).toLocaleLowerCase() ? "" : text;
-    }, "");
-  }
-  located(p, line) { const s = line > 0 ? this.section(p, line) : ""; return s ? `${basename(p)} › ${s}` : basename(p); }
-  trail(tk) {
-    const p = tk.source.path, name = basename(p).toLocaleLowerCase();
-    const h = (isArr(tk.source.headings) ? tk.source.headings : [])
-      .map(i => plainTitle(typeof i === "string" ? i : i?.text || "", 60))
-      .filter(i => i && i.toLocaleLowerCase() !== name);
-    return h.length ? `${basename(p)} › ${h.at(-1)}` : basename(p);
-  }
-  review(api, p) { return safely(() => { const r = this.pageTarget ? this.pageTarget(p, api) : p; return r ? api?.reviews?.get?.(r) || null : null; }); }
-  requester(api, rev, actor) {
-    if (!rev) return "";
-    const others = (rev.reviewers || []).filter(l => l !== actor);
-    return (rev.decisionId && others.find(l => record(api, "ballot", `${rev.decisionId}--${l}`)?.values?.choices?.[0] === "revise")) || (others.length === 1 ? others[0] : "");
-  }
-  voteOf(api, dec) {
-    return safely(() => {
-      const now = Date.now();
-      if (this.ballotCache?.api !== api || now - this.ballotCache.at > BALLOTS_MAX_AGE_MS) {
-        this.ballotCache = { api, at: now, byDecision: ballotsByDecision(api?.list?.("ballot") || []) };
-      }
-      const st = require("../../orbit-core/collab/decisions-tally").decisionState(dec, this.ballotCache.byDecision.get(dec.id) || [], { team: typeof api?.team === "function" ? api.team() : null, now });
-      const el = dec.values?.eligible || [];
-      return { ...st, total: el.length ? new Set(el).size : memberList(api).filter(m => m?.agent !== true).length };
-    });
-  }
-  taskContext(v, add) { if (!v) return; if (v.due) add({ text: t("Due {date}", { date: dueText(v.due) }), tone: dueTone(v.due) }); chipOf(PRIORITY, v.priority, add); }
-  facts(row, activity, api) {
-    const facts = { target: null, item: "", note: "", section: "", title: "", sender: "", outcome: "", archived: false, review: null, context: [] };
-    const add = p => facts.context.push(p);
-    if (activity) {
-      const target = facts.target = this.target(row, api);
-      if (target.kind === "none") return facts;
-      if (target.kind === "notice") { facts.item = facts.title = target.title; return facts; }
-      if (target.kind === "release") {
-        const rec = this.releaseOf(row.path);
-        facts.item = facts.title = rec?.title || "";
-        if (rec?.summary) add({ text: plainTitle(rec.summary, 80), fluid: true });
-        return facts;
-      }
-      facts.item = target.kind === "page" && !target.unavailable && (row.kind === "mention" || row.kind === "comment") ? this.located(target.path, row.line) : target.title;
-      facts.note = target.title;
-      if (target.kind === "page" && !target.unavailable && ["mention", "comment", "edit"].includes(row.kind) && row.line > 0) facts.section = this.section(target.path, row.line);
-      if (row.added || row.removed) add({ size: [row.added || 0, row.removed || 0] });
-      if (row.reason === "assigned-task") this.taskContext(record(api, "task", row.topicId)?.values, add);
-      if (target.kind === "decision" && !target.gone) {
-        const f = record(api, "decision", target.id);
-        if (row.kind === "decision" && typeof f?.values?.outcome === "string" && f.values.outcome) {
-          facts.outcome = outcomeText(f.values.outcome, f.values.options, t("Unavailable outcome"));
-        }
-        if (f?.archived) { facts.archived = true; add({ text: t("Archived"), tone: "gray" }); }
-      }
-      if (row.kind === "agent") {
-        const more = (row.paths?.length || 0) + (row.decisions?.length || 0) + (row.tasks?.length || 0) - 1;
-        if (more > 0) add({ text: t("+{count} more", { count: more }) });
-      }
-      const gone = this.deletedSubject(row, api);
-      if (gone) {
-        facts.archived = true;
-        const name = safely(() => api?.getMembers?.().find(m => m.id === gone.by)?.label || gone.by, gone.by);
-        add({ text: name ? t("Document deleted by {name}", { name }) : t("Document deleted"), tone: "gray" });
-      }
-      return facts;
-    }
-    const actor = api?.getActor?.(), tk = row.kind === "task" ? record(api, "task", row.targetId) : null, dec = row.kind === "decision" ? record(api, "decision", row.targetId) : null;
-    facts.item = CANDIDATES.has(row.category) && tk?.source?.path ? this.trail(tk) : row.title;
-    if (row.kind === "page") {
-      const rev = facts.review = this.review(api, row.targetId), round = row.round || rev?.round || 1;
-      facts.sender = row.category === "page-revise" ? this.requester(api, rev, actor) : (rev?.authors || []).find(l => l !== actor) || "";
-      if (round > 1) add({ text: t("Round {n}", { n: round }), round: true });
-    }
-    if (tk && (row.category === "assignment" || row.category === "document-review") && tk.values?.owner && tk.values.owner !== actor) facts.sender = tk.values.owner;
-    const live = !row.ended && !row.archivedAt;
-    if (tk && (row.category === "assignment" || row.category === "deadline")) {
-      if (live) chipOf(TASK_STATUS, tk.values?.status, add, { status: true });
-      if (row.category === "assignment") {
-        if (row.due) add({ text: t("Due {date}", { date: dueText(row.due) }), tone: dueTone(row.due) });
-        else if (!isAcceptance(row)) add({ text: t("Deadline needs confirmation") });
-      }
-      chipOf(PRIORITY, tk.values?.priority, add);
-    }
-    const vote = facts.vote = live && dec ? this.voteOf(api, dec) : null;
-    if (vote && hasOwn(VOTE_PHASE, vote.phase)) {
-      chipOf(VOTE_PHASE, vote.phase, add, { status: true });
-      if (vote.phase === "voting") add({ text: t("{count}/{total} voted", { count: vote.tally?.voters || 0, total: vote.total }) });
-      if (vote.deadline && (vote.phase === "voting" || vote.phase === "ended")) {
-        add({ text: t(vote.phase === "ended" ? "Ended {date}" : "Closes {date}", { date: dueText(vote.deadline) }) });
-      }
-    } else if (row.category === "vote" && row.due) add({ text: t("Due {date}", { date: dueText(row.due) }) });
-    if (dec?.archived) { facts.archived = true; add({ text: t("Archived"), tone: "gray" }); }
-    return facts;
-  }
-  async bannerFacts(row, activity, api) {
-    const f = this.facts(row, activity, api);
-    if (activity && row.reason === "assigned-task" && !f.item) {
-      const file = row.path && this.allowed(row.path, api) ? fileOf(this.app, row.path) : null;
-      const data = file?.extension === "md"
-        ? await this.app.vault.cachedRead(file).then(s => ptMod().parsePersonalTasks(s)?.tasks.find(tk => tk.data.id === row.topicId)?.data || null).catch(() => null)
-        : null;
-      if (data) { f.item = data.title; this.taskContext(data, p => f.context.push(p)); }
-    }
-    return {
-      item: f.item, title: f.title, sender: f.sender, outcome: f.outcome,
-      context: row.kind === "edit" && f.section ? [{ text: t("Section {title}", { title: quote(f.section) }) }, ...f.context] : f.context,
-    };
-  }
-  topicPath(row, api) {
-    return safely(() => (
-      row.topicKind === "task" ? record(api, "task", row.topicId)?.source?.path || row.path || ""
-        : row.topicKind === "decision" ? ""
-          : api?.comments?.location?.(row.topicId)?.path || row.path || ""
-    ), row.path || "");
-  }
-  async excerptOf(row, api, cache = null, { todo = false } = {}) {
-    if (todo) {
-      if (CANDIDATES.has(row.category)) {
-        const src = record(api, "task", row.targetId)?.source, text = typeof src?.text === "string" ? excerpts().blockExcerpt(src.text) : null;
-        return text?.trim() ? { text, sourcePath: src.path || "" } : null;
-      }
-      if (row.kind === "sync") {
-        const item = (await this.conflicts()).find(e => e.id === row.targetId);
-        const file = item && this.allowed(item.path, api) ? fileOf(this.app, item.path) : null;
-        if (file?.extension !== "md") return null;
-        const text = excerpts().lineExcerpt(await this.fileText(file, cache), {
-          path: item.path, line: Number.isSafeInteger(item.line) ? item.line : undefined, from: item.from, to: item.to, quote: item.quote,
-        });
-        return text?.trim() ? { text, sourcePath: item.path } : null;
-      }
-      const c = row.commentId ? record(api, "comment", row.commentId) : null;
-      return c && !c.values.deleted && typeof c.values.text === "string"
-        ? { text: c.values.text, sourcePath: this.topicPath({ topicKind: row.kind === "document" ? "document" : row.kind, topicId: row.targetId, path: row.sourcePath }, api) }
-        : null;
-    }
-    if (row.kind === "message") { const m = this.noticeOf(row); return m ? { text: m.record.body, sourcePath: "" } : null; }
-    if (row.kind === "agent") return row.summary ? { text: row.summary, sourcePath: row.paths?.[0] || "" } : null;
-    if (row.kind === "comment") await this.thawed(api, "comment", row.commentId);
-    if (row.kind === "decision") await this.thawed(api, "decision", row.decisionId || row.topicId);
-    if ((row.kind === "comment" || row.kind === "decision") && this.target(row, api).gone) return null;
-    if (row.kind === "comment") {
-      const c = record(api, "comment", row.commentId), v = c ? c.values : await this.eventPatch(row, "comment", row.commentId);
-      return v && v.deleted !== true && typeof v.text === "string" ? { text: v.text, sourcePath: this.topicPath(row, api) } : null;
-    }
-    if (row.kind === "decision") {
-      const id = row.decisionId || row.topicId, v = record(api, "decision", id)?.values;
-      if (v) return typeof v.rationale === "string" && v.rationale.trim() ? { text: v.rationale, sourcePath: "" } : null;
-      const patch = await this.eventPatch(row, "decision", id), o = patch?.outcome;
-      if (!o || typeof o !== "string") return null;
-      return {
-        text: [t("Outcome: {option}", { option: outcomeText(o, null, o) }), typeof patch.rationale === "string" ? patch.rationale : ""].filter(Boolean).join("\n\n"),
-        sourcePath: "",
-      };
-    }
-    if ((row.kind !== "mention" && row.kind !== "edit") || !row.line || !this.allowed(row.path, api)) return null;
-    const file = fileOf(this.app, row.path);
-    if (file?.extension !== "md") return null;
-    const memo = (this.excerptMemo ||= new BoundedMap(300));
-    const key = `${row.id}\0${row.path}\0${file.stat?.mtime}:${file.stat?.size}\0${row.base || ""}\0${row.lineKey || ""}`;
-    if (!memo.has(key)) memo.set(key, this.lineExcerptOf(row, file, api, cache).catch(() => null));
-    const res = await memo.get(key);
-    if (res?.retry) memo.delete(key);
-    return res?.value || null;
-  }
-  async lineExcerptOf(row, file, api, cache) {
-    const text = await this.fileText(file, cache), target = await this.lineTarget(row, text, api);
-    if (!target) return { value: null };
-    if (row.kind === "mention") { const md = excerpts().lineExcerpt(text, target); return { value: md?.trim() ? { text: md, sourcePath: row.path } : null }; }
-    const base = await this.baseText(row), res = excerpts().editExcerpt(text, base, target);
-    return {
-      value: res?.markdown?.trim() ? { text: res.markdown, removed: res.removed || "", sourcePath: row.path } : null,
-      retry: Boolean(row.base) && base === null && !this.bases?.has(`${row.base}:${row.origin || row.path}`),
-    };
-  }
-  async lineTarget(row, text, api) {
-    const line = row.line > 0 ? row.line - 1 : undefined, endLine = row.endLine > row.line ? row.endLine - 1 : undefined;
-    const target = { path: row.path, line, endLine, lineKey: row.lineKey || "", blockKey: row.blockKey || "" };
-    if (row.kind !== "mention") return target;
-    const lines = text.replace(/\r\n?/g, "\n").split("\n"), actor = api?.getActor?.(), members = memberList(api);
-    if (row.lineKey || row.blockKey) {
-      const found = require("../../orbit-core/collab/reveal").resolveTarget(text, target);
-      if (found.found === "key") {
-        const slice = lines.slice(Math.max(0, found.line), Math.max(found.line, found.endLine) + 1);
-        if (!actor || slice.some(s => hasMentionFor(s, actor, members))) return { ...target, line: found.line, endLine: found.endLine };
-      }
-    }
-    const idx = this.mentionIndex(row, lines, api);
-    return idx >= 0 ? { path: row.path, line: idx } : null;
-  }
-  baseText(row) {
-    const origin = row.origin || row.path;
-    if (!row.base || !origin) return Promise.resolve(null);
-    const spec = `${row.base}:${origin}`, bases = (this.bases ||= new BoundedMap(200));
-    if (!bases.has(spec)) {
-      const hist = safely(() => this.provider()?.moves?.history?.(origin));
-      const specs = (isArr(hist) ? [...new Set([origin, ...hist.map(m => m.from).reverse()])].slice(0, 8) : [origin]).map(n => `${row.base}:${n}`);
-      bases.set(spec, this.readBlobs(specs).then(blobs => {
-        for (const s of specs) { const b = blobs.get(s); if (typeof b?.text === "string") return b.text; }
-        return null;
-      }).catch(() => { bases.delete(spec); return null; }));
-    }
-    return bases.get(spec);
-  }
-  readBlobs(specs) {
-    const batch = (this.blobBatch ||= { specs: new Set(), promise: null });
-    for (const s of specs) batch.specs.add(s);
-    return (batch.promise ||= new Promise(r => setTimeout(r, 0)).then(async () => {
-      if (this.blobBatch === batch) this.blobBatch = null;
-      return (await this.gitReader()).blobs([...batch.specs]);
-    }));
-  }
-  gitReader() {
-    return (this.readerPromise ||= (async () => {
-      const root = this.app.vault.adapter?.getBasePath?.();
-      if (!root) throw new Error("Git activity needs a desktop vault folder.");
-      const git = new GitHistory({ root, gitPath: await gitBinary(this.app), remember: true });
-      if (!this.active) { git.dispose(); throw new Error(ERR.unloading); }
-      return (this.reader = git);
-    })().catch(e => { this.readerPromise = null; throw e; }));
-  }
-  dropReader() { const git = this.reader; this.reader = this.readerPromise = null; safely(() => git?.dispose()); }
-  async eventPatch(row, entity, id) {
-    const f = typeof row.eventId === "string" && row.eventId ? recordFile(this.app, "events", row.eventId) : null;
-    if (f?.extension !== "json") return null;
-    try { const ev = JSON.parse(await this.app.vault.cachedRead(f)); return ev?.entity === entity && ev.entityId === id && isObj(ev.patch) ? ev.patch : null; }
-    catch { return null; }
-  }
-  async fileText(file, cache) {
-    const hit = cache?.get(file.path), stamp = `${file.stat?.mtime}:${file.stat?.size}`;
-    if (hit?.stamp === stamp) return hit.text;
-    const text = await this.app.vault.cachedRead(file);
-    cache?.set(file.path, { stamp, text });
-    return text;
-  }
-  mentionIndex(row, lines, api) {
-    const actor = api?.getActor?.(), members = memberList(api);
-    const hasMention = s => hasMentionFor(s, actor, members);
-    const hist = safely(() => api?.moves?.history?.(row.path));
-    const paths = [...new Set([row.origin, row.path, ...(isArr(hist) ? hist.map(m => m?.from).reverse() : [])].filter(Boolean))];
-    const match = i => {
-      const key = actMod().mentionText(lines[i]);
-      return paths.some(p => [0, 1, 2, 3, 4].some(k => rowId(actor, "mention", p, key, k) === row.id || (row.round && rowId(actor, "mention", p, key, k, row.round) === row.id)));
-    };
-    const hinted = row.line - 1;
-    if (hinted >= 0 && hinted < lines.length && hasMention(lines[hinted]) && match(hinted)) return hinted;
-    for (let i = 0; i < lines.length; i++) if (i !== hinted && lines[i].includes("@") && (!members.length || hasMention(lines[i])) && match(i)) return i;
-    return hinted >= 0 && hasMention(lines[hinted]) ? hinted : -1;
-  }
-  async previewText(row, activity, api) { return (await this.excerptOf(row, api, null, { todo: !activity }))?.text || ""; }
-  async updateTask(actor, api, id, patch) {
+  async updateTask(actor, api, id, patch, shown) {
     if (!this.current(actor, api)) throw new Error(ERR.changed);
-    const board = this.boardApi(), tk = record(api, "task", id);
+    const board = this.boardApi();
     if (typeof board?.updateTask !== "function") throw new Error("Enable Orbit Board to change this task.");
-    if (!tk) throw new Error("This task is no longer available.");
-    await board.updateTask(id, patch, { expectedHeads: tk.heads });
+    await board.updateTask(id, patch, { actor, shown });
   }
-  completeTask(a, api, id) { return this.updateTask(a, api, id, { status: "done" }); }
-  submitTask(a, api, id) { return this.updateTask(a, api, id, { status: "in-review" }); }
-  setDue(a, api, id, due) { return this.updateTask(a, api, id, { due }); }
-  pickDue(anchor, row, onPick) { require("../../orbit-core/ui/date-picker").openDatePicker(anchor, { value: row.due || "", onPick }); }
-  async castVote(actor, api, id, choices) {
+  completeTask(a, api, id, { status }) { return this.updateTask(a, api, id, { status: "done" }, { status }); }
+  submitTask(a, api, id, { status }) { return this.updateTask(a, api, id, { status: "in-review" }, { status }); }
+  setDue(a, api, id, due, { due: from }) { return this.updateTask(a, api, id, { due }, { due: from }); }
+  async castVote(actor, api, id, choices, shown) {
     if (!this.current(actor, api)) throw new Error(ERR.changed);
     const dec = this.decisionsApi();
     if (typeof dec?.vote !== "function") throw new Error("Update and enable Orbit Decisions to vote here.");
-    await dec.vote(id, choices);
+    try { await dec.vote(id, choices, { shown }); }
+    catch (error) { this.changed(); throw error; }
   }
   async openInbox() {
     if (!this.active) return;
@@ -1410,158 +851,15 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     await this.app.workspace.revealLeaf(leaf);
     return leaf.view;
   }
-  async request(input) {
-    try { return await this.handleRequest(input); }
-    catch (e) { throw reqErr().requestError(e); }
-  }
-  async handleRequest(input) {
-    if (!isObj(input) || typeof input.operation !== "string") throw refuse("Provide a JSON request object with an operation.");
-    const op = input.operation, fields = hasOwn(reqFields().NOTIFY_REQUEST_FIELDS, op) ? reqFields().NOTIFY_REQUEST_FIELDS[op] : null;
-    if (!fields) throw refuse(`Unknown Orbit Notify operation: ${op}`, "UNKNOWN_OPERATION");
-    const unknown = Object.keys(input).filter(k => !fields.includes(k));
-    if (unknown.length) throw refuse(`Unknown ${op} fields: ${unknown.join(", ")}.`);
-    if (input.read !== undefined && typeof input.read !== "boolean") throw refuse("read must be true or false.");
-    switch (input.operation) {
-      case "notify.review": return this.reviewRequest(input);
-      case "notify.notice": return this.noticeRequest(input);
-      case "notify.withdraw": return this.withdrawNotice(input.notice);
-      case "notify.list": return this.listRequest();
-      case "notify.stats": return this.statsRequest(input);
-      case "notify.resend": return this.resendMentions(input.path, { notice: false });
-      case "notify.read": return this.markReadIds(input.ids, input.read !== false);
-      case "notify.archive": return this.archiveIds(input.ids);
-      case "notify.restore": return this.restoreIds(input.ids);
-      case "notify.board": return this.boardRequest(input);
-      case "notify.get": return this.getRequest(input);
-      case "notify.ack": return this.ackRequest(input);
-      case "notify.identities": return this.identitiesRequest(input);
-      default: throw refuse(`Unknown Orbit Notify operation: ${op}`, "UNKNOWN_OPERATION");
-    }
-  }
-  checkIds(ids) {
-    if (!isArr(ids) || !ids.length || ids.length > 500 || ids.some(id => typeof id !== "string" || !HASH.test(id))) {
-      throw refuse("Invalid notification IDs.");
-    }
-    return [...new Set(ids)];
-  }
-  activityMap(actor, api, rem) { return new Map(this.activityEntries(actor, api, rem, { record: false }).flatMap(e => e.rows).map(r => [r.id, r])); }
-  async batchIds(ids, fn) {
-    const list = this.checkIds(ids), { actor, api, rows } = await this.snapshot();
-    return { updated: fn(list, actor, api, rows, this.activityMap(actor, api, rows)) };
-  }
-  markReadIds(ids, read = true) {
-    if (typeof read !== "boolean") return Promise.reject(refuse("read must be true or false."));
-    return this.batchIds(ids, (list, actor, _api, _rows, act) => {
-      const notices = new Map((this.noticeBoard(actor)?.items || []).filter(i => i.row).map(i => [i.row, i]));
-      const rows = list.filter(id => (act.has(id) ? act.get(id).read !== read : notices.has(id) && notices.get(id).read !== read));
-      const todos = list.filter(id => !act.has(id) && !notices.has(id) && this.todoRead(id, actor) !== read);
-      if (rows.length) this.markActivity(rows, read, actor);
-      if (todos.length) this.markTodos(todos, read, { actor });
-      return rows.length + todos.length;
-    });
-  }
-  archiveIds(ids) {
-    return this.batchIds(ids, (list, actor, api, rows, act) => {
-      const open = new Map(this.todoList(rows, api, actor, Date.now(), { record: false }).open.map(r => [r.id, r]));
-      const wanted = list.filter(id => open.has(id)), news = list.filter(id => act.has(id) && !act.get(id).read);
-      if (wanted.length) this.archiveTodos(wanted, [...open.values()], actor);
-      if (news.length) this.markActivity(news, true, actor);
-      return wanted.length + news.length;
-    });
-  }
-  restoreIds(ids) {
-    return this.batchIds(ids, (list, actor, api, rows, act) => {
-      const arch = new Map(this.todoList(rows, api, actor, Date.now(), { record: false }).archived.filter(r => !r.acknowledged).map(r => [r.id, r]));
-      const wanted = list.filter(id => arch.has(id)), news = list.filter(id => act.get(id)?.read === true);
-      for (const id of wanted) this.restoreTodo(id, arch.get(id), actor);
-      if (news.length) this.markActivity(news, false, actor);
-      return wanted.length + news.length;
-    });
-  }
   menuView() { return this.app.workspace.getLeavesOfType?.(VIEW)?.[0]?.view || null; }
   menuActions(id) { return (this.menuView()?.menus?.get(id) || []).map(({ action, label }) => ({ action, label })); }
   runMenuAction(id, action) {
     const entry = this.menuView()?.menus?.get(id)?.find(i => i.action === action);
-    if (!entry) throw refuse("This action is not available for that to-do.", "CONFLICT");
+    if (!entry) throw reqErr().requestRefusal("This action is not available for that to-do.", "CONFLICT");
     entry.run();
     return { ran: action };
   }
-  async reviewRequest(input) { return this.noticeRequest(input, { review: true }); }
-  async noticeRequest(input, { review = false } = {}) {
-    if (!this.delivery) throw refuse("Notification state is unavailable. Review Orbit Notify before sending a notice.", "NOT_READY");
-    const api = this.provider(), actor = api?.getActor();
-    if (!actor || !this.current(actor, api)) {
-      throw refuse(`No current Orbit identity: enable Orbit Identity with the operator's Git identity and resolve its diagnostics before ${input.operation}.`, "NOT_READY");
-    }
-    const agentId = require("../../orbit-core/collab/agent-identity");
-    if (!review && input.agent === undefined) throw refuse("agent is required: name the agent that sends the notice as { harness, model }, with or without co-senders.");
-    if (!review && !agentId.normalizeAgent(input.agent)) throw refuse(agentId.INVALID_AGENT);
-    if (typeof input.key === "string" && input.key.startsWith("orbit:")) throw refuse("Keys that start with orbit: belong to Orbit's own notices.");
-    const summary = typeof input.summary === "string" ? input.summary.replace(/[\x00-\x1f\x7f-\x9f]/g, " ").trim() : "";
-    if (review && (!summary || summary.length > 200)) throw refuse("summary must be 1–200 characters.");
-    const list = (name, max) => {
-      const v = input[name] ?? [];
-      if (!isArr(v) || v.length > 20 || v.some(i => typeof i !== "string" || !i || i.length > max) || new Set(v).size !== v.length) {
-        throw refuse(`${name} must be a list of at most 20 unique, non-empty strings.`);
-      }
-      return [...v];
-    };
-    const paths = list("paths", 1024), decisions = list("decisions", 256), tasks = list("tasks", 256);
-    if (input.key !== undefined && (typeof input.key !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.key))) {
-      throw refuse("key must be 1–128 characters from A–Z, a–z, 0–9, '.', '_', ':' and '-'.");
-    }
-    if (input.to !== undefined && input.to !== "*" && !isArr(input.to)) {
-      throw refuse('to must be "*" for everyone or a list of identities: member logins, agents of members or patterns.');
-    }
-    const to = input.to === undefined ? [actor] : input.to === "*" ? ["*"] : input.to, I = idsMod(), recipients = I.parseIdentities(to);
-    if (!recipients) throw refuse(I.INVALID_IDENTITY);
-    const members = new Set(memberList(api).map(m => m.id));
-    for (const { login } of recipients) if (login !== "*" && !members.has(login)) throw refuse(`Not a member of the team: ${login}`);
-    if (review) {
-      if (input.with !== undefined) throw refuse("notify.review names no co-senders; use notify.notice.");
-      for (const p of paths) try { const pg = this.review(api, p); if (pg && pg.state !== "approved") await api.reviews?.ensureDecision?.(p); } catch {}
-    }
-    const key = input.key || (review ? `c-${mdMod().digest(JSON.stringify([paths, decisions, tasks, summary])).slice(0, 32)}` : undefined);
-    const body = typeof input.body === "string" && input.body.trim() ? input.body : summary;
-    const posted = await this.postNotice({ to, with: input.with, title: input.title, body, paths, tasks, decisions, key, days: input.days, agent: input.agent ?? null, byAgent: true });
-    const local = this.noticeRowOf(actor, posted.path, posted.notice, posted.recipients || undefined);
-    const addressed = posted.recipients
-      ? { recipients: posted.recipients.map(i => I.identityKey(i)), ...(posted.senders?.length > 1 ? { senders: posted.senders.map(i => I.identityKey(i)) } : {}) }
-      : {};
-    if (!local) return { notice: posted.notice.id, status: posted.duplicate ? "duplicate" : "posted", ...addressed };
-    const ingested = await this.delivery.ingest(actor, { rows: [local] }, api);
-    if (ingested.status === "unavailable") throw refuse("Identity changed while recording the notice.", "CONFLICT");
-    if (ingested.duplicates || posted.duplicate) return { id: local.id, notice: posted.notice.id, status: "duplicate", ...addressed };
-    try { await this.refresh(); } catch {}
-    const st = this.delivery.receipt(actor, local.id)?.status;
-    return {
-      id: local.id, notice: posted.notice.id,
-      status: ["submitted", "folded", "failed"].includes(st) ? st : this.delivery.state.enabled ? "pending" : "disabled",
-      ...addressed,
-    };
-  }
-  async listRequest() {
-    const { actor, api, rows } = await this.snapshot(), receipts = this.delivery?.state.actors[actor]?.receipts || {}, st = this.feed?.status || {};
-    const strip = ({ title: _t, summary: _s, reminder: _r, rows: _w, ...r }) => r;
-    const stateOf = r => {
-      const th = r.kind === "comment" && r.topicKind === "document" ? this.threadCache?.models.get(r.topicId)?.model : null;
-      const info = th?.document && docState().DOCUMENT_STATE_LOOKS[th.document.state]
-        ? th.document : this.documentStateOf(r.path || r.sourcePath || (r.kind === "page" ? r.targetId : ""));
-      return info ? { state: info.state, ...(info.path && info.path !== r.path ? { statePath: info.path } : {}) } : {};
-    };
-    const activity = [...this.activityMap(actor, api, rows).values()].map(r => {
-      const extra = r.reminder ? { targetId: r.reminder.targetId, sourcePath: r.reminder.sourcePath || "", ...(r.reminder.commentId ? { commentId: r.reminder.commentId } : {}) } : {};
-      return { ...strip(r), ...extra, ...stateOf(r), section: activitySection(r) };
-    });
-    return {
-      actor, feed: { state: st.state || "idle", reason: st.reason || "", at: st.at || 0, cursor: this.delivery?.cursor(actor)?.head || "" },
-      activity,
-      todo: this.todos(rows).map(r => ({
-        ...strip(r), ...stateOf(r), section: todoSection(r) || "tasks",
-        delivery: receipts[r.id]?.status || "", read: this.todoRead(r.id), archived: this.archivedAt(r) !== undefined,
-      })),
-    };
-  }
+  hasUnsavedWork() { return Boolean(this.active && this.replies?.unsaved()); }
   unload() { this.unloading = true; return super.unload(); }
   onunload() {
     safely(() => this.noticeReferences?.());
@@ -1569,15 +867,14 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     void this.logger?.dispose().catch(() => {});
     this.active = false;
     this.lifetime?.abort();
-    for (const k of ["edge", "cycles", "_feed", "delivery", "provided"]) this[k]?.dispose();
-    for (const k of ["pollTimer", "moreTimer", "countTimer", "snoozeTimer"]) clearTimeout(this[k]);
+    for (const k of ["_refreshCycle", "_feed", "delivery", "provided"]) this[k]?.dispose();
+    clearTimeout(this.countTimer);
     clearTimeout(this.settingsTab?.foldTimer);
     this.countEl = null;
-    this.stopWatch?.();
     for (const n of this.notifiers?.values() || []) n.dispose();
-    this.notifiers = this.api = this.bases = null;
+    this.notifiers = this.api = this._itemFacts = null;
     if (this.statsRuntime) this.dropStats();
-    this.dropReader();
+    this._git?.drop();
     this.announce?.cancel();
     void this.account?.store?.dispose?.();
     this.account = null;
@@ -1594,11 +891,11 @@ for (const [load, prop, names] of [
     + " threadOut ackRequest collectAgents knownIdentities identitiesRequest"],
   [bulletinMod, "Bulletin", "bulletinState saveBulletin bulletinChecks requireActor bulletinData readBulletin bulletinEvents bulletinRecords"
     + " bulletinPending checkBulletinRows settleBulletinRow bulletinShows markVisit openBulletinItem openBulletinChanges openBulletin bulletinStart"],
-  [todosMod, "Lists", "actorOf arrivals activityRead deletedSubject activity activityEntries providedEntries mentionRows mentionEntries"
-    + " mentionTimes livePath liveRow markActivity noteSince todoRead markTodos markAllTodosRead archiveTodos restoreTodo"
-    + " pageTarget priorPageIds archivedAt snapshotRow todoList deleteConfirmed endState todos"],
+  [todosMod, "Lists", "actorOf arrivals activityRead deletedSubject activity activityEntries providedEntries mentionRows coveredBy tellerOf toldByReminder mentionEntries"
+    + " mentionTimes livePath placeOf liveRow accountOf marksOf markActivity noteSince todoRead markTodos marksOfPage followMarks settleTodo markDelivered markAllTodosRead archiveTodos restoreTodo"
+    + " waitsForPage pageOf pageTarget priorPageIds archivedAt snapshotRow todoList deleteConfirmed endState todos"],
   [navMod, "Navigation", "routeBoard sameIdentity requireSame openMode headRow nearNote noted openHistory landed openConflict openTarget"
-    + " openMention openProvided requirePage editSpan openActivity thawed goActivity openNotice openEditHistory openTopic"
+    + " openMention openProvided requirePage editSpan openActivity placesRead thawed goActivity openNotice openEditHistory openTopic"
     + " openPath openPlaceRecord openRecord openDecision openTask openReminder"],
   [releasesMod, "Releases", "invalidateReleases releases readReleases trustedReleases upToDate releaseRows ingestReleases releaseOf openRelease"
     + " releasePrompt copyReleasePrompt restartObsidian"],

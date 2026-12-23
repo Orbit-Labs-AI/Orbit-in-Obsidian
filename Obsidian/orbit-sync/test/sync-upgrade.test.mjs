@@ -8,6 +8,9 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { execFile, execFileSync } from "node:child_process";
 
+import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
+import { gitEnvironment } from "../../orbit-testkit/quiet-git.cjs";
+
 const require = createRequire(import.meta.url);
 const Module = require("node:module");
 const origLoad = Module._load;
@@ -53,22 +56,9 @@ const { Notice } = require("obsidian");
 const decisionBlock = id => `\`\`\`orbit-decision\n${JSON.stringify({ id })}\n\`\`\``;
 const { placeBlock } = require("../../orbit-core/collab/placement");
 
-function makeGitEnv(home) {
-  const env = {
-    ...process.env,
-    HOME: home,
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_GLOBAL: path.join(home, "gitconfig"),
-    GIT_TERMINAL_PROMPT: "0",
-    LC_ALL: "C",
-  };
-  fs.writeFileSync(env.GIT_CONFIG_GLOBAL, "");
-  return env;
-}
-
 function makeScratch(branch = "collab") {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-sync-upg-"));
-  const env = makeGitEnv(root);
+  const env = gitEnvironment(root);
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: "pipe" });
   const remote = path.join(root, "remote.git");
   git(root, "init", "-q", "--bare", "-b", branch, remote);
@@ -153,7 +143,7 @@ function makeDomNode(tag, className = "", text = undefined) {
 }
 
 test("V3-01: trust authorship follows merge commits across >20 commits and verifies HEAD + worktree against manifest SHA-256", async () => {
-  const s = makeScratch();
+  const s = makeScratch(), device = await artifactDevice(s, s.bob);
   try {
     const manifestPayload = { schema: 1, plugins: { "demo-plugin": { version: "1.0.0", assets: {} } } };
     const goodMain = "console.log('trusted plugin');\n";
@@ -196,13 +186,14 @@ test("V3-01: trust authorship follows merge commits across >20 commits and verif
     const authDeep = await trust.authorship(git, ".obsidian/plugins/demo-plugin/main.js", ["maint"], [], null, opts);
     assert.equal(authDeep.trusted, true, "maintainer merge commit >20 commits deep authorizes reviewed artifact");
 
-    const verified = await trust.verifyObsidianArtifact(git, ".obsidian/plugins/demo-plugin/main.js", ["maint"], [], opts);
+    const verified = await device.config.verifyObsidian(".obsidian/plugins/demo-plugin/main.js");
     assert.equal(verified.trusted, true, "HEAD and working tree match maintainer manifest SHA-256");
+    assert.equal(verified.head, s.git(s.bob, "rev-parse", "HEAD").trim(), "the verdict identifies the commit that supplied its manifest and files");
 
     s.write(s.bob, ".obsidian/plugins/demo-plugin/main.js", "console.log('tampered disk');\n");
-    const diskTamper = await trust.verifyObsidianArtifact(git, ".obsidian/plugins/demo-plugin/main.js", ["maint"], [], opts);
+    const diskTamper = await device.config.verifyObsidian(".obsidian/plugins/demo-plugin/main.js");
     assert.equal(diskTamper.trusted, false);
-    assert.equal(diskTamper.reason, "manifest-mismatch", "working tree tamper against manifest-tracked plugin fails manifest SHA-256 check");
+    assert.equal(diskTamper.reason, "worktree-mismatch", "only the working copy differs; the manifest still approves the committed build");
 
     s.write(s.maint, ".obsidian/app.json", "{}\n");
     s.git(s.maint, "add", ".obsidian/app.json");
@@ -210,7 +201,7 @@ test("V3-01: trust authorship follows merge commits across >20 commits and verif
     s.git(s.maint, "push", "-q", "origin", "collab");
     s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
     s.write(s.bob, ".obsidian/app.json", "{\"evil\":true}\n");
-    const appTamper = await trust.verifyObsidianArtifact(git, ".obsidian/app.json", ["maint"], [], opts);
+    const appTamper = await device.config.verifyObsidian(".obsidian/app.json");
     assert.equal(appTamper.trusted, false);
     assert.equal(appTamper.reason, "worktree-mismatch");
 
@@ -220,16 +211,17 @@ test("V3-01: trust authorship follows merge commits across >20 commits and verif
     s.git(s.maint, "commit", "-q", "-m", "maint mismatch commit");
     s.git(s.maint, "push", "-q", "origin", "collab");
     s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
-    const mismatchRes = await trust.verifyObsidianArtifact(git, ".obsidian/plugins/demo-plugin/main.js", ["maint"], [], opts);
+    const mismatchRes = await device.config.verifyObsidian(".obsidian/plugins/demo-plugin/main.js");
     assert.equal(mismatchRes.trusted, false);
     assert.equal(mismatchRes.reason, "manifest-mismatch", "HEAD + worktree mismatch against manifest assets SHA-256 rejected");
 
     s.write(s.bob, ".obsidian/plugins/demo-plugin/main.js", "console.log('member head tamper');\n");
     s.git(s.bob, "add", ".obsidian/plugins/demo-plugin/main.js");
     s.git(s.bob, "commit", "-q", "-m", "bob tampers plugin");
-    const memberCommit = await trust.verifyObsidianArtifact(git, ".obsidian/plugins/demo-plugin/main.js", ["maint"], [], opts);
+    const memberCommit = await device.config.verifyObsidian(".obsidian/plugins/demo-plugin/main.js");
     assert.equal(memberCommit.trusted, false, "unmerged member commit is rejected");
   } finally {
+    await device.close();
     s.cleanup();
   }
 });
@@ -320,6 +312,7 @@ test("V3-02: SyncEngine.integrate() verifies .obsidian/ BEFORE activation and ro
     const bobConfig = new ConfigSync(bobPlugin);
     const bobEng = s.engineFor(s.bob, {
       verifyObsidian: input => bobConfig.verifyPulledObsidian(input.changed, input.before),
+      settleConfig: input => bobConfig.settleConfig(input),
       afterIntegrate: () => {
         if (String(s.read(s.bob, pluginPath) || "").includes("PWNED")) sawTamperInAfterIntegrate = true;
       },
@@ -329,7 +322,9 @@ test("V3-02: SyncEngine.integrate() verifies .obsidian/ BEFORE activation and ro
 
     assert.equal(sawTamperInAfterIntegrate, false, "untrusted .obsidian/ file must be rolled back BEFORE afterIntegrate activation");
     assert.equal(s.read(s.bob, pluginPath), safeText, "local working tree restored to last maintainer-trusted content");
-    assert.ok(bobEng.localRolledBack.has(pluginPath), "rolled back path tracked to keep out of commits/resets");
+    await bobEng.cycle("manual");
+    assert.deepEqual(bobEng.status().skipped, [{ path: pluginPath, reason: "untrusted configuration rolled back locally" }], "the rolled back path stays out of commits and undos, and the status says so");
+    assert.equal(s.read(s.bob, pluginPath), safeText);
     assert.match(s.git(s.remote, "show", `collab:${pluginPath}`), /PWNED/, "member device never pushed back to protected branch");
   } finally {
     restoreWindow();
@@ -339,6 +334,7 @@ test("V3-02: SyncEngine.integrate() verifies .obsidian/ BEFORE activation and ro
 
 test("V3-02: untracked .obsidian/ files, local personal plugins, and orbit-identity/agent.mjs are preserved cleanly", async () => {
   const s = makeScratch();
+  const restoreWindow = makeStubWindow();
   try {
     const idMain = "console.log('identity');\n";
     const idManifest = JSON.stringify({ id: "orbit-identity", version: "0.1.0" });
@@ -394,8 +390,7 @@ test("V3-02: untracked .obsidian/ files, local personal plugins, and orbit-ident
       },
       plugins: { manifests: {}, plugins: {} },
     };
-    const git = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
-    const cfg = new ConfigSync({ app: mockApp, engine: { git }, manifest: { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync" }, render() {} });
+    const cfg = new ConfigSync({ app: mockApp, engine: s.engineFor(s.bob), manifest: { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync" }, render() {} });
     cfg.sync = policy.parseSync(JSON.stringify({ schema: 1, maintainers: ["maint"], plugins: {} }));
     cfg.state.maintainers = ["maint"];
     cfg.login = "bob";
@@ -412,6 +407,7 @@ test("V3-02: untracked .obsidian/ files, local personal plugins, and orbit-ident
     assert.equal(identityRes.ok, true, "orbit-identity passes even when agent.mjs is not in collaboration-plugins.json assets");
     assert.equal(s.read(s.bob, ".obsidian/plugins/orbit-identity/agent.mjs"), idAgent);
   } finally {
+    restoreWindow();
     s.cleanup();
   }
 });
@@ -493,7 +489,7 @@ test("V3-04: access-guard rejects foreign decisions, @all mentions, unauthorized
   assert.equal(guard.judgeChange({ path: "产品/n.md", actor: "bob", before: baseNote, after: legacyRewrite }).exempt, false);
 });
 
-test("V3-09 & @w2-explorer: settleEditors preserves unsaved editor text on remote rename and remote delete, and fires orbit-sync:pulled", async () => {
+test("V3-09 & @w2-explorer: a pull tells the open notes which of them it moves or deletes before Git writes, records a deletion that typing outlived, and fires orbit-sync:pulled", async () => {
   const s = makeScratch();
   try {
     const oldBase = "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\n";
@@ -505,99 +501,52 @@ test("V3-09 & @w2-explorer: settleEditors preserves unsaved editor text on remot
     s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
 
     s.git(s.maint, "mv", "notes/old.md", "notes/renamed.md");
-    s.write(s.maint, "notes/renamed.md", "line 1\nline 2\nline 3\nline 4\nline 5\nline 6 remote edit\n");
-    s.git(s.maint, "add", "notes/renamed.md");
     s.git(s.maint, "rm", "-q", "notes/keep.md");
     s.git(s.maint, "commit", "-q", "-m", "rename old and delete keep");
+    s.write(s.maint, "notes/renamed.md", "line 1\nline 2\nline 3\nline 4\nline 5\nline 6 remote edit\n");
+    s.git(s.maint, "commit", "-q", "-am", "write in the renamed note");
     s.git(s.maint, "push", "-q", "origin", "collab");
 
-    const disk = { "notes/old.md": oldBase, "notes/keep.md": "original\n" };
-    const redirected = [];
-    const written = new Map();
-    const session = {
-      paths: ["notes/old.md", "notes/keep.md"],
-      read: async rel => {
-        if (rel === "notes/old.md") return { text: "line 1 bob typing\nline 2\nline 3\nline 4\nline 5\nline 6\n", saved: disk["notes/old.md"] };
-        if (rel === "notes/keep.md") return { text: "original bob unsaved\n", saved: disk["notes/keep.md"] };
-        return null;
+    const events = [], heads = [], told = [];
+    let isTyped = false;
+    const notes = {
+      composing: () => [], paths: () => ["notes/old.md", "notes/keep.md", "README.md"],
+      expect: moves => { told.push([...moves].sort(), fs.existsSync(path.join(s.bob, "notes/old.md"))); },
+      settle: async () => {
+        if (!told.length) return [];
+        if (!isTyped) s.write(s.bob, "notes/keep.md", "original bob unsaved\n");
+        isTyped = true;
+        return [{ path: "notes/old.md", to: "notes/renamed.md" }, { path: "notes/keep.md", deleted: true }];
       },
-      write: async (rel, text) => {
-        written.set(rel, text);
-        fs.writeFileSync(path.join(s.bob, rel), text);
-        return true;
-      },
-      redirect: (from, to, text) => { redirected.push([from, to, text]); },
-      close: async () => {},
     };
-
-    const events = [], heads = [];
     const pluginHost = Object.assign(Object.create(SyncPlugin.prototype), {
       app: { workspace: { trigger: (name, payload) => events.push({ name, payload }) } },
       publish: (kind, detail) => heads.push({ kind, detail }),
     });
     const eng = s.engineFor(s.bob, {
-      editors: async () => session,
+      notes,
       pulling: detail => SyncPlugin.prototype.announcePulling.call(pluginHost, detail),
       pulled: detail => SyncPlugin.prototype.announcePulled.call(pluginHost, detail),
     });
     await eng.cycle("manual");
 
-    assert.deepEqual(redirected, [["notes/old.md", "notes/renamed.md", "line 1 bob typing\nline 2\nline 3\nline 4\nline 5\nline 6 remote edit\n"]]);
-    assert.equal(s.read(s.bob, "notes/renamed.md"), "line 1 bob typing\nline 2\nline 3\nline 4\nline 5\nline 6 remote edit\n");
-    assert.equal(s.read(s.bob, "notes/keep.md"), "original bob unsaved\n", "unsaved deleted buffer preserved on disk");
-    const conflictDir = path.join(s.bob, "Agent/collaboration/conflicts");
-    const delRecords = fs.readdirSync(conflictDir).map(name => JSON.parse(fs.readFileSync(path.join(conflictDir, name), "utf8")));
-    assert.ok(delRecords.some(c => c.path === "notes/keep.md" && c.kind === "deleted" && c.deletedBy === "theirs"));
+    assert.deepEqual(told, [[["notes/keep.md", ""], ["notes/old.md", "notes/renamed.md"]], true]);
+    assert.equal(eng.dirty, true, "what was typed goes out with the next cycle");
+    const landed = s.git(s.bob, "rev-parse", "HEAD").trim();
+    await eng.cycle("timer");
+    assert.equal(s.git(s.remote, "show", "collab:notes/keep.md"), "original bob unsaved\n");
+    const records = s.git(s.remote, "ls-tree", "-r", "--name-only", "collab").split("\n").filter(name => /conflicts\/[^/]+\.json$/.test(name)).map(name => JSON.parse(s.git(s.remote, "show", `collab:${name}`)));
+    assert.deepEqual(records.map(({ path: p, kind, deletedBy }) => [p, kind, deletedBy]), [["notes/keep.md", "deleted", "theirs"]]);
 
     assert.deepEqual(events.map(event => event.name), ["orbit-sync:pulling", "orbit-sync:pulled"]);
     const pulled = events[1].payload;
     assert.deepEqual([...pulled.changed].sort(), ["notes/keep.md", "notes/old.md", "notes/renamed.md"]);
     assert.deepEqual({ added: pulled.added, modified: pulled.modified, deleted: [...pulled.deleted].sort() }, { added: ["notes/renamed.md"], modified: [], deleted: ["notes/keep.md", "notes/old.md"] });
-    assert.equal(pulled.after, s.git(s.bob, "rev-parse", "HEAD").trim());
+    assert.equal(pulled.after, landed);
     assert.notEqual(pulled.before, pulled.after);
     assert.deepEqual(heads.map(head => [head.kind, head.detail.own, head.detail.after]), [["git.head", false, pulled.after]]);
   } finally {
     s.cleanup();
-  }
-});
-
-test("V3-10: writeThroughEditor emits ChangeSpec[] for multi-hunk updates and attaches Transaction.addToHistory.of(false)", async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-v310-"));
-  try {
-    const file = "multi.md";
-    const before = "line1\nline2\nline3\nline4\nline5\n";
-    const after = "line1 remote\nline2\nline3\nline4\nline5 remote\n";
-    fs.writeFileSync(path.join(root, file), after);
-
-    const dispatched = [];
-    let current = before;
-    const pane = {
-      file: { path: file },
-      containerEl: { isConnected: true },
-      lastSavedData: before,
-      getViewData: () => current,
-      save: async () => {},
-      setViewData: text => { current = text; },
-      editor: {
-        getValue: () => current,
-        cm: {
-          composing: false,
-          dispatch: spec => { dispatched.push(spec); },
-        },
-      },
-    };
-    const host = {
-      app: { vault: { adapter: { read: async () => fs.readFileSync(path.join(root, file), "utf8") } } },
-    };
-    const result = await SyncPlugin.prototype.writeThroughEditor.call(host, pane, after, before, [pane]);
-    assert.equal(result, true);
-    assert.equal(dispatched.length, 1);
-    assert.equal(Array.isArray(dispatched[0].changes), true, "multi-hunk edit emits ChangeSpec[]");
-    assert.equal(dispatched[0].changes.length, 2);
-    assert.deepEqual(dispatched[0].annotations, [{ type: "addToHistory", value: false }], "remote write must bypass editor undo history");
-    assert.equal(pane.lastSavedData, after, "skips redundant view.save when disk already holds merged text");
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
@@ -664,16 +613,17 @@ test("V3-11: engine keeps >20 conflicts, large copy card sets keep primary + ope
         quote: "mine",
         ours: "mine",
         theirs: "theirs",
-        copyPath: "doc (maint).md",
+        copyPath: "doc (conflict maint 2026-11-14 1000).md",
         oursLogin: "bob",
         theirsLogin: "maint",
         at: Date.parse("2026-11-14T10:00:00Z"),
       })],
       ["doc.md", "mine\n"],
-      ["doc (maint).md", "theirs\n"],
+      ["doc (conflict maint 2026-11-14 1000).md", "theirs\n"],
     ]);
     let resolveCalls = 0;
-    const mockApp = {
+    const mockApp = printsAs({
+      workspace: { getLeavesOfType: () => [] },
       vault: {
         configDir: ".obsidian",
         getAbstractFileByPath: p => (storeFiles.has(p) ? { path: p } : null),
@@ -690,14 +640,14 @@ test("V3-11: engine keeps >20 conflicts, large copy card sets keep primary + ope
           mkdir: async () => {},
         },
       },
-    };
-    const store = new ConflictStore({ app: mockApp, conflictFolder: () => cFolder });
+    }, describeApp);
+    const store = new ConflictStore({ app: mockApp, conflictFolder: () => cFolder, engine: { changedSince: async () => false } });
     await store.load();
     const settled = await Promise.allSettled([store.resolve(cid, "keep"), store.resolve(cid, "keep")]);
     assert.equal(settled[0].status, "fulfilled");
     assert.equal(settled[1].status, "rejected");
     assert.equal(settled[1].reason?.message || "", t("This conflict was already resolved."), "concurrent resolve serialized and second call sees record already resolved");
-    assert.equal(storeFiles.has("doc (maint).md"), false, "orphan copy cleaned up on keep for text conflict");
+    assert.equal(storeFiles.has("doc (conflict maint 2026-11-14 1000).md"), false, "orphan copy cleaned up on keep for text conflict");
     assert.equal(storeFiles.has("doc.md"), true);
     assert.equal(resolveCalls >= 2, true);
   } finally {
@@ -738,11 +688,12 @@ test("V3-12: mutating git commands enforce bounded timeouts and maintain() waits
 });
 
 test("V3-23: pre-commit hook requires matching random commit token, maps member emails, and preserves NUL filenames", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-v323-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-v323-")), env = gitEnvironment();
+  const git = (args, own = {}) => execFileSync("git", ["-C", dir, ...args], { env: { ...env, ...own }, stdio: "pipe" });
   try {
-    execFileSync("git", ["init", "-q", dir]);
-    execFileSync("git", ["-C", dir, "config", "user.name", "Bob"], { stdio: "pipe" });
-    execFileSync("git", ["-C", dir, "config", "user.email", "bob@users.noreply.github.com"], { stdio: "pipe" });
+    git(["init", "-q"]);
+    git(["config", "user.name", "Bob"]);
+    git(["config", "user.email", "bob@users.noreply.github.com"]);
 
     const script = protection.hookScript(
       { paths: [".obsidian/"], allow: [], topLevel: true, gitHook: true, privateFolder: "私有" },
@@ -754,37 +705,31 @@ test("V3-23: pre-commit hook requires matching random commit token, maps member 
 
     fs.mkdirSync(path.join(dir, ".obsidian"), { recursive: true });
     fs.writeFileSync(path.join(dir, ".obsidian/app.json"), "{}");
-    execFileSync("git", ["-C", dir, "add", ".obsidian/app.json"]);
+    git(["add", ".obsidian/app.json"]);
 
     assert.throws(() => {
-      execFileSync("git", ["-C", dir, "commit", "-q", "-m", "spoof"], {
-        env: { ...process.env, ORBIT_SYNC_COMMIT: "1", ORBIT_SYNC_COMMIT_TOKEN: "forged" },
-        stdio: "pipe",
-      });
+      git(["commit", "-q", "-m", "spoof"], { ORBIT_SYNC_COMMIT: "1", ORBIT_SYNC_COMMIT_TOKEN: "forged" });
     }, /managed by the maintainers.*this commit was refused/s);
 
     const token = crypto.randomBytes(16).toString("hex");
     const tokenFile = path.join(dir, ".git", ...protection.COMMIT_TOKEN_REL.split("/"));
     fs.mkdirSync(path.dirname(tokenFile), { recursive: true });
     fs.writeFileSync(tokenFile, token);
-    execFileSync("git", ["-C", dir, "commit", "-q", "-m", "authorized"], {
-      env: { ...process.env, ORBIT_SYNC_COMMIT_TOKEN: token },
-      stdio: "pipe",
-    });
+    git(["commit", "-q", "-m", "authorized"], { ORBIT_SYNC_COMMIT_TOKEN: token });
 
     const specialName = "note\nline.txt";
     fs.writeFileSync(path.join(dir, specialName), "x");
-    execFileSync("git", ["-C", dir, "add", specialName]);
+    git(["add", specialName]);
     assert.throws(() => {
-      execFileSync("git", ["-C", dir, "commit", "-q", "-m", "newline filename"], { stdio: "pipe" });
+      git(["commit", "-q", "-m", "newline filename"]);
     }, /control characters or newlines/);
 
-    execFileSync("git", ["-C", dir, "reset", "-q", "--", specialName]);
+    git(["reset", "-q", "--", specialName]);
     fs.rmSync(path.join(dir, specialName));
-    execFileSync("git", ["-C", dir, "config", "user.email", "maint.work@company.com"], { stdio: "pipe" });
+    git(["config", "user.email", "maint.work@company.com"]);
     fs.writeFileSync(path.join(dir, ".obsidian/note with space.md"), "ok");
-    execFileSync("git", ["-C", dir, "add", ".obsidian/note with space.md"]);
-    execFileSync("git", ["-C", dir, "commit", "-q", "-m", "mapped maintainer commit"], { stdio: "pipe" });
+    git(["add", ".obsidian/note with space.md"]);
+    git(["commit", "-q", "-m", "mapped maintainer commit"]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -909,7 +854,7 @@ test("V3-27: LayoutSync aborts startup on drafts/unsaved work/input, skips captu
   assert.equal(restoringLeaves(mockApp), false, "all pending restoreLeaves retry timers cancelled");
 });
 
-test("V3-28: private-sort keeps build/env/marker trees intact, holds companion/externally locked files, and drops hardcoded 私有 fallback", async () => {
+test("V3-28: private-sort keeps build/env/marker trees intact, holds companion/externally locked files, and sorts nothing without a private folder, while 私有 stays private", async () => {
   assert.equal(kindOf("venv/lib/python3.11/site.py"), "stay");
   assert.equal(kindOf("crate/target/debug/app"), "stay");
   assert.equal(kindOf("web/dist/bundle.js"), "stay");
@@ -930,8 +875,8 @@ test("V3-28: private-sort keeps build/env/marker trees intact, holds companion/e
     s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
 
     const bareEng = s.engineFor(s.bob, { privateFolder: () => "" });
-    await bareEng.readPrivateNames();
-    assert.equal(bareEng.privatePath("私有/foo.md"), false);
+    assert.equal(await bareEng.readPrivateNames(), "");
+    assert.deepEqual(["私有/foo.md", "私有", "私有的/foo.md", "a/私有/foo.md"].map(item => bareEng.privatePath(item)), [true, true, false, false]);
 
     s.write(s.bob, "venv/bin/python", "py\n");
     s.write(s.bob, "target/release/bin", "rust\n");
@@ -989,9 +934,10 @@ test("PERF-07: incremental trackedFiles avoids repeat full ls-files and markDirt
     assert.equal(set2.tracked.has("notes/added.md"), true);
     assert.equal(calls.some(cmd => cmd.includes("ls-files")), false, "incremental trackedFiles uses diff-tree instead of full ls-files");
 
-    eng.markSelfWrite(["notes/added.md"], 5000);
+    eng.markSelfWrite(["notes/added.md"], 5000, new Map([["notes/added.md", s.git(s.bob, "rev-parse", "HEAD:notes/added.md").trim()]]));
     eng.dirty = false;
     eng.markDirty("notes/added.md");
+    await new Promise(resolve => setTimeout(resolve, 50));
     assert.equal(eng.dirty, false, "self-triggered watcher event does not mark engine dirty");
     eng.markDirty("other.md");
     assert.equal(eng.dirty, true);
@@ -1134,16 +1080,30 @@ function configPluginFor(dir) {
   };
 }
 
+async function artifactDevice(s, dir) {
+  const restore = makeStubWindow(), engine = s.engineFor(dir);
+  const config = new ConfigSync({ ...configPluginFor(dir), engine });
+  await config.prepare();
+  config.state.maintainers = ["maint"];
+  return { config, async close() { await config.saveTrustMemo(); config.stop(); engine.stop(); restore(); } };
+}
+
 function makeStubWindow() {
   const prev = globalThis.window;
+  const timers = new Set();
   const stub = {
     addEventListener() {},
     removeEventListener() {},
-    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    setTimeout: (fn, ms) => {
+      const timer = setTimeout(fn, ms);
+      timers.add(timer);
+      return timer;
+    },
     clearTimeout: id => clearTimeout(id),
   };
   globalThis.window = stub;
   return () => {
+    for (const timer of timers) clearTimeout(timer);
     if (prev === undefined) delete globalThis.window;
     else globalThis.window = prev;
   };
@@ -1370,6 +1330,7 @@ test("PERF-07 (#93.7): localLogin caches by git config mtime/cycle and ConfigSyn
       plugins: { manifests: {}, plugins: {} },
     };
     const cfg = new ConfigSync({ app, engine: { git: rawGit }, manifest: { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync" }, render() {} });
+    await cfg.syncTrustHead();
     const seed = () => {
       cfg.trustCache.clear();
       cfg.trustCache.set(".obsidian/app.json", { trusted: true, login: "maint", sha: "1" });
@@ -1396,7 +1357,7 @@ test("PERF-07 (#93.7): localLogin caches by git config mtime/cycle and ConfigSyn
 
     seed();
     await cfg.verifyPulledObsidian(["Tools/obsidian/sync.json"], "ghi");
-    assert.equal(cfg.trustCache.size, 0, "sync.json pull clears entire trustCache");
+    assert.deepEqual([...cfg.trustCache.values()].filter(who => who.sha === "1"), [], "a pull of sync.json leaves no earlier verdict");
   } finally {
     restoreWindow();
     s.cleanup();
@@ -1422,7 +1383,7 @@ test("PERF-03: orbit-sync sources use orbit-core/runtime/i18n and cover every li
 });
 
 test("DEV8-FIX-01: trust.js allows pass-through pull merges, keeps blind --no-ff member merges untrusted, blocks -s ours rollbacks, and handles allowed_signers merges", async () => {
-  const s = makeScratch();
+  const s = makeScratch(), device = await artifactDevice(s, s.maint);
   try {
     const opts = { manifestPaths: ["Tools/obsidian/collaboration-plugins.json", "Tools/obsidian/team-plugins.json"], signersPaths: ["Tools/obsidian/allowed_signers"] };
     const syncV1 = JSON.stringify({ schema: 1, maintainers: ["maint"], plugins: { demo: {} } }) + "\n";
@@ -1465,7 +1426,7 @@ test("DEV8-FIX-01: trust.js allows pass-through pull merges, keeps blind --no-ff
 
     const maintGit = createGit({ execFile, cwd: s.maint, binary: "git", env: s.env });
     assert.equal((await trust.authorship(maintGit, "Tools/obsidian/sync.json", ["maint"], [], null, opts)).trusted, true, "member & maintainer pass-through pull merges stay trusted");
-    assert.equal((await trust.verifyObsidianArtifact(maintGit, ".obsidian/plugins/demo/main.js", ["maint"], [], opts)).trusted, true, "plugin artifact with pass-through merges stays verified");
+    assert.equal((await device.config.verifyObsidian(".obsidian/plugins/demo/main.js")).trusted, true, "plugin artifact with pass-through merges stays verified");
 
     const rollbackClone = path.join(s.root, "rollback");
     s.git(s.root, "clone", "-q", s.remote, rollbackClone);
@@ -1494,6 +1455,7 @@ test("DEV8-FIX-01: trust.js allows pass-through pull merges, keeps blind --no-ff
     assert.equal(blindMerge.trusted, false, "blind --no-ff merge of member 1-parent edit remains untrusted");
     assert.equal(blindMerge.login, "bob");
   } finally {
+    await device.close();
     s.cleanup();
   }
 });
@@ -1646,8 +1608,7 @@ test("dev.9: ConfigSync.verifyPulledObsidian loads sync.json maintainers before 
       workspace: { on: () => ({}), offref: () => {}, trigger: () => {} },
       plugins: { plugins: { "orbit-identity": { api: { getActor: () => "bob", getMembers: () => [{ id: "maint" }, { id: "bob" }] } } }, enabledPlugins: new Set() },
     };
-    const git = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
-    const cfg = new ConfigSync({ app: mockApp, manifest: { id: "orbit-sync" }, engine: { git }, render() {} });
+    const cfg = new ConfigSync({ app: mockApp, manifest: { id: "orbit-sync" }, engine: s.engineFor(s.bob), render() {} });
     assert.equal(cfg.state.maintainers, null, "precondition: state.maintainers not yet loaded");
     const verified = [];
     const verify = cfg.verifyObsidian.bind(cfg);

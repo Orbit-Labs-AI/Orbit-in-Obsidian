@@ -1,0 +1,1382 @@
+{
+ "browser": "Chrome/159.0.8154.113",
+ "answers": {
+  "inserting moves a node and refuses impossible places by name": [
+   [
+    "abc",
+    "cab",
+    "cab",
+    "caxb",
+    "cyaxb",
+    0
+   ],
+   "HierarchyRequestError",
+   "HierarchyRequestError",
+   "NotFoundError",
+   "NotFoundError",
+   "NotFoundError",
+   "TypeError",
+   "HierarchyRequestError",
+   "HierarchyRequestError"
+  ],
+  "before, after, replaceWith, prepend and replaceChildren take nodes and text": [
+   "pa<hr>B<u></u><i>2</i>z",
+   "<i>2</i>end",
+   "end",
+   false,
+   true
+  ],
+  "childNodes and children are live, querySelectorAll is not, and none of them is an array": [
+   2,
+   2,
+   4,
+   true,
+   "undefined",
+   "undefined",
+   "undefined",
+   "function",
+   "undefined",
+   false,
+   "2",
+   true,
+   null,
+   "2",
+   [
+    "1",
+    "2",
+    "3",
+    "4"
+   ],
+   "[object HTMLCollection]",
+   "[object NodeList]"
+  ],
+  "textContent leaves comments out and replaces every child": [
+   [
+    "ab",
+    3,
+    8,
+    "#comment",
+    "#text",
+    "hidden"
+   ],
+   0,
+   0,
+   "",
+   null
+  ],
+  "a clone has the attributes and what was typed, and no listeners": [
+   "<div class=\"a b\" data-key=\"1\"></div>",
+   "<div class=\"a b\" data-key=\"1\"><input value=\"first\"><input type=\"checkbox\"><textarea></textarea></div>",
+   "typed",
+   true,
+   "words",
+   0
+  ],
+  "text is split and joined, and places are compared": [
+   [
+    "hello",
+    " world"
+   ],
+   " world",
+   4,
+   1,
+   "hello world!",
+   20,
+   10,
+   0,
+   true,
+   true,
+   false,
+   12,
+   "hello world!"
+  ],
+  "markup is written with escapes and read back": [
+   "<div title=\"a &quot;q&quot; &amp; &lt;b&gt; 'x'\">1 &lt; 2 &amp; 3 &gt; 2 &nbsp; \"q\"<br><input disabled=\"\"></div>",
+   "<p class=\"x\" data-a=\"1\" hidden=\"\">a &amp; b &lt;c&gt; &nbsp;\"'中…</p><img src=\"a.png\"><!--c--><ul><li>1</li><li>2</li></ul>text<br>x",
+   4,
+   2,
+   "a & b <c>  \"'中…",
+   true
+  ],
+  "insertAdjacent puts elements, text and markup in their place": "<i>1</i><b>2&lt;3&gt;</b><u></u>",
+  "moveBefore keeps the focus, insertBefore loses it": [
+   "b",
+   "BODY",
+   [
+    "focus b",
+    "focusin b",
+    "blur b",
+    "focusout b"
+   ],
+   "HierarchyRequestError",
+   [
+    "a",
+    "b",
+    "p"
+   ]
+  ],
+  "classList refuses empty names and names with spaces": [
+   [
+    2,
+    "  a   b a ",
+    [
+     "a",
+     "b"
+    ],
+    "b",
+    null
+   ],
+   [
+    true,
+    false,
+    true,
+    true,
+    false,
+    true,
+    false,
+    false
+   ],
+   "z d f",
+   "z d f",
+   "SyntaxError",
+   "InvalidCharacterError",
+   "InvalidCharacterError",
+   "SyntaxError",
+   "z d f",
+   "",
+   false
+  ],
+  "dataset turns names into attributes and values into text": [
+   "<div data-foo-bar=\"12\" data-n=\"null\" data-long-name-2=\"v\"></div>",
+   [
+    "fooBar",
+    "x",
+    "n",
+    "longName-2"
+   ],
+   null,
+   true,
+   true,
+   false,
+   {
+    "fooBar": "12",
+    "n": "null",
+    "longName-2": "v"
+   },
+   "SyntaxError"
+  ],
+  "attributes are text, and only HTML folds their names": [
+   "<div id=\"x\" title=\"null\" lang=\"undefined\" data-n=\"3\" inert=\"\"></div>",
+   [
+    "id",
+    "title",
+    "lang",
+    "data-n",
+    "inert"
+   ],
+   "x",
+   null,
+   "<svg viewBox=\"0 0 1 1\"></svg>",
+   null,
+   "svg",
+   "DIV",
+   "div",
+   [
+    true,
+    false,
+    false,
+    true
+   ],
+   "InvalidCharacterError",
+   "InvalidCharacterError",
+   "",
+   "object",
+   5,
+   "id",
+   true,
+   "http://www.w3.org/2000/svg"
+  ],
+  "properties and attributes reflect each other as HTML says": [
+   [
+    -1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    -1,
+    -1
+   ],
+   0,
+   "https://example.com/a?b#c",
+   "example.com",
+   "#c",
+   true,
+   "submit",
+   "text",
+   "x",
+   "<div hidden=\"\" title=\"t\" tabindex=\"0\" aria-label=\"l\" role=\"button\" draggable=\"true\" inert=\"\" id=\"i\" lang=\"zh\" spellcheck=\"false\" contenteditable=\"true\"></div>",
+   false,
+   "inherit",
+   false,
+   true,
+   true,
+   false,
+   "",
+   null,
+   null,
+   true,
+   "text",
+   "bogus",
+   "5",
+   -1,
+   2,
+   1,
+   false,
+   0.4
+  ],
+  "a form control keeps its state apart from its attribute": [
+   "first",
+   "first",
+   "typed",
+   "second",
+   "",
+   "undefined",
+   "abc",
+   "a\nb\nc",
+   "",
+   "a\nb\nc",
+   "child",
+   "on",
+   false,
+   true,
+   true,
+   false,
+   "",
+   "12",
+   12,
+   "",
+   "2026-12-01"
+  ],
+  "a select shows its first option and ignores an unknown value": [
+   [
+    "",
+    -1
+   ],
+   [
+    "a",
+    0,
+    1,
+    true,
+    1,
+    "",
+    -1,
+    "c",
+    "C x",
+    3,
+    "a",
+    "t t",
+    "t t"
+   ]
+  ],
+  "a group of radio buttons has one choice": [
+   false,
+   true,
+   true,
+   3,
+   "2"
+  ],
+  "style takes only what CSS accepts": [
+   "",
+   "",
+   "10px",
+   "0px",
+   "1.5em",
+   "calc(3px)",
+   "5",
+   "0.5",
+   "1.5",
+   "",
+   "red",
+   "5",
+   "important",
+   "1px",
+   "10px",
+   "",
+   "1.5em",
+   "",
+   "",
+   "",
+   "width: 3px; --k: v;",
+   2,
+   "width: 3px; --k: v;",
+   "7px",
+   "",
+   "",
+   "",
+   "left",
+   ""
+  ],
+  "listeners run from the outside in and back, and at the target capture comes first": [
+   [
+    "capture window 1",
+    "capture document 1",
+    "capture BODY 1",
+    "capture outer 1",
+    "capture inner 2",
+    "bubble inner 2 inner true",
+    "bubble outer 3 inner true",
+    "bubble BODY 3 inner true",
+    "bubble document 3 inner true",
+    "bubble window 3 inner true",
+    "--",
+    "capture window 1",
+    "capture document 1",
+    "capture BODY 1",
+    "capture outer 1",
+    "capture inner 2",
+    "bubble inner 2 inner true"
+   ],
+   true,
+   [
+    null,
+    0,
+    "inner",
+    0,
+    false,
+    false
+   ]
+  ],
+  "stopping, once, passive, signal and handler objects": [
+   [
+    "a1",
+    "a2",
+    "b1",
+    "c",
+    "c",
+    "d",
+    "g",
+    "h false function",
+    "i true",
+    "k",
+    "k",
+    "later",
+    "l InvalidStateError"
+   ],
+   [
+    [
+     true,
+     false
+    ],
+    [
+     true,
+     false
+    ],
+    [
+     true,
+     false
+    ],
+    [
+     false,
+     true
+    ]
+   ],
+   "TypeError",
+   "TypeError"
+  ],
+  "an error in a listener is reported and stops nothing": [
+   [
+    "error Uncaught Error: first first",
+    "second"
+   ],
+   true
+  ],
+  "an on-property is one listener, and false cancels": [
+   [
+    "1",
+    "on",
+    "2",
+    "1",
+    "other",
+    "2",
+    "1",
+    "2"
+   ],
+   false,
+   null,
+   null
+  ],
+  "events carry the values HTML gives them": [
+   [
+    3,
+    3,
+    true,
+    false,
+    1,
+    0,
+    false,
+    false,
+    false,
+    null,
+    0,
+    null
+   ],
+   [
+    "a",
+    "KeyA",
+    true,
+    0,
+    false,
+    0,
+    false
+   ],
+   [
+    null
+   ],
+   [
+    4,
+    "",
+    false,
+    0,
+    true
+   ],
+   [
+    "x",
+    "insertText",
+    false
+   ],
+   [
+    true,
+    true
+   ],
+   [
+    3,
+    0,
+    true
+   ],
+   true,
+   false
+  ],
+  "click() toggles a checkbox before the listeners, and preventDefault takes it back": [
+   [
+    "click true true true",
+    "input true true false",
+    "change true true false",
+    "click false true true"
+   ],
+   true,
+   true,
+   true
+  ],
+  "a label passes a click on to its control once": [
+   [
+    "l from l",
+    "c from c",
+    "l from c",
+    "m from m",
+    "d from d"
+   ],
+   true,
+   "d",
+   "d"
+  ],
+  "a disabled button hears no click": [
+   "button",
+   "body s",
+   "button",
+   "body b"
+  ],
+  "a button in a form submits it unless its type says otherwise": [
+   [
+    "submit by s",
+    "reset",
+    "submit by null"
+   ],
+   "v",
+   [
+    [
+     "n",
+     "v"
+    ]
+   ]
+  ],
+  "a summary opens its details": [
+   [
+    true,
+    0
+   ],
+   [
+    "toggle true",
+    "toggle false"
+   ],
+   false
+  ],
+  "focus goes where it can, tells both sides, and passes through the body": [
+   {
+    "a": true,
+    "b": true,
+    "c": false,
+    "d": true,
+    "e": false,
+    "f": false,
+    "g": false,
+    "h": false,
+    "i": false,
+    "j": true,
+    "k": true,
+    "l": false,
+    "m": false,
+    "n": true,
+    "o": false
+   },
+   [
+    "focus a from null active a false",
+    "focusin a from null active a true",
+    "blur a from b active BODY false",
+    "focusout a from b active BODY true",
+    "focus b from a active b false",
+    "focusin b from a active b true",
+    "blur b from null active BODY false",
+    "focusout b from null active BODY true"
+   ],
+   "BODY"
+  ],
+  "a handler may move the focus on": [
+   [
+    "focus a",
+    "blur a",
+    "focus c"
+   ],
+   "c"
+  ],
+  "removing, hiding and disabling the focused element": [
+   [
+    "BODY",
+    "b",
+    "BODY",
+    "c",
+    "BODY",
+    "d",
+    "BODY"
+   ],
+   [
+    "focus a active a",
+    "focusin a active a",
+    "blur a active BODY",
+    "focusout a active BODY",
+    "focus b active b",
+    "focusin b active b",
+    "blur b active BODY",
+    "focusout b active BODY",
+    "focus c active c",
+    "focusin c active c",
+    "blur c active BODY",
+    "focusout c active BODY",
+    "focus d active d",
+    "focusin d active d",
+    "blur d active BODY",
+    "focusout d active BODY"
+   ]
+  ],
+  "focusing scrolls nothing away and hasFocus is known": [
+   "BODY",
+   false,
+   true,
+   true,
+   true,
+   1
+  ],
+  "the caret of a text field follows value, selection and range changes": [
+   [
+    0,
+    0,
+    "none"
+   ],
+   [
+    5,
+    5,
+    "none"
+   ],
+   [
+    1,
+    3,
+    "none"
+   ],
+   [
+    1,
+    3,
+    "none"
+   ],
+   [
+    6,
+    6,
+    "none"
+   ],
+   [
+    2,
+    2,
+    "none"
+   ],
+   [
+    1,
+    1,
+    "none"
+   ],
+   [
+    0,
+    6,
+    "none"
+   ],
+   "Xello!",
+   [
+    0,
+    6,
+    "none"
+   ],
+   "XYYllo!",
+   [
+    3,
+    3,
+    "none"
+   ],
+   [
+    0,
+    3,
+    "none"
+   ],
+   [
+    0,
+    0,
+    "none"
+   ],
+   null,
+   "InvalidStateError"
+  ],
+  "a range reads, moves with changes and cuts out": [
+   [
+    "ne two threefo",
+    false,
+    "BODY",
+    1,
+    2,
+    true,
+    false,
+    1,
+    [
+     0,
+     "otwo threefo"
+    ],
+    [
+     "BODY",
+     1,
+     "otwo three"
+    ],
+    [
+     "two",
+     "B",
+     1
+    ],
+    [
+     "p",
+     1,
+     2
+    ],
+    [
+     1,
+     "<b>two</b>",
+     "o<b>two</b> three"
+    ],
+    [
+     "<b>two</b>",
+     "o three",
+     true
+    ],
+    [
+     "o <mark>thr</mark>ee",
+     "thr"
+    ],
+    [
+     true,
+     0
+    ]
+   ],
+   "IndexSizeError",
+   "IndexSizeError"
+  ],
+  "the selection holds one range and forgets a removed place": [
+   [
+    true,
+    0,
+    true,
+    "",
+    null,
+    "None",
+    1,
+    "el",
+    true,
+    "Range",
+    1,
+    3,
+    true,
+    true,
+    true,
+    true,
+    "Caret",
+    "or",
+    3,
+    1,
+    1,
+    1,
+    "BODY",
+    "hello",
+    0
+   ],
+   "IndexSizeError"
+  ],
+  "a tree walker visits what it is asked for": [
+   [
+    "a",
+    "b",
+    "c",
+    "d",
+    "e"
+   ],
+   [
+    "S"
+   ],
+   [
+    "I",
+    "S"
+   ],
+   [
+    "S",
+    "I",
+    "B",
+    "I"
+   ],
+   1,
+   2,
+   3
+  ],
+  "a mutation observer tells what changed, together and later": [
+   0,
+   1,
+   [
+    "attributes|DIV|class||||| ; attributes|DIV|class|x|||| ; characterData|#text||a|||| ; childList|DIV|||#text,I||P| ; childList|DIV||||P||P ; childList|DIV||||I|#text| ; childList|DIV|||I|||P",
+    "filtered data-a"
+   ],
+   1
+  ],
+  "a mutation observer needs something to watch": [
+   "TypeError",
+   "TypeError",
+   "TypeError",
+   "TypeError"
+  ],
+  "a resize observer calls once at the start and after a change of size": [
+   0,
+   [
+    "50x20 true",
+    "60x20 true",
+    "0x0 true"
+   ]
+  ],
+  "an intersection observer reports the start, and every change": [
+   0,
+   [
+    "near true 67,far false 0",
+    "far true 60",
+    "far false 0"
+   ]
+  ],
+  "an element that is not drawn has no size and no place": [
+   [
+    true,
+    true,
+    "BODY",
+    true
+   ],
+   [
+    true,
+    true,
+    "BODY",
+    true
+   ],
+   [
+    false,
+    false,
+    null,
+    false
+   ],
+   [
+    false,
+    false,
+    null,
+    false
+   ],
+   [
+    false,
+    false,
+    null,
+    false
+   ],
+   [
+    true,
+    true,
+    "BODY",
+    true
+   ],
+   [
+    true,
+    true,
+    null,
+    true
+   ],
+   [
+    0,
+    0,
+    null,
+    false
+   ]
+  ],
+  "scrolling stops at the ends and tells about it in the next frame": [
+   [
+    250,
+    100,
+    0,
+    150,
+    0,
+    0,
+    70,
+    20
+   ],
+   [
+    "scroll 40 false false",
+    "scroll 70 false false"
+   ]
+  ],
+  "nested style rules count for the elements they name, in the order they are written": [
+   [
+    "a order 1",
+    "a visibility visible",
+    "b visibility hidden",
+    "b position static",
+    "h position absolute",
+    "a flex-grow 3",
+    "d flex-grow 4",
+    "a opacity 0.5",
+    "e order 5",
+    "z order 6",
+    "f order 7",
+    "b order 0"
+   ],
+   [
+    "a order 1",
+    "a visibility visible",
+    "b visibility hidden",
+    "b position static",
+    "h position absolute",
+    "a flex-grow 3",
+    "d flex-grow 4",
+    "a opacity 0.5",
+    "e order 5",
+    "z order 6",
+    "f order 7",
+    "b order 2"
+   ]
+  ],
+  "computed style knows inline values, inheritance and defaults": [
+   "block",
+   "flex",
+   "none",
+   "hidden",
+   "4px",
+   "rgb(255, 0, 0)",
+   "static",
+   "1",
+   "",
+   "flex",
+   "auto",
+   ""
+  ],
+  "selectors": [
+   [
+    "li = l1,l2,l3",
+    ".x = l1,l2,p2",
+    "li.x = l1,l2",
+    "#l2 b = b1",
+    "ul > li = l1,l2,l3",
+    "ul > b = ",
+    "li + li = l2,l3",
+    "li ~ li = l2,l3",
+    "p + p.x = p2",
+    "[class] = UL,l1,l2,p2",
+    "[class~=y] = l2",
+    "[data-kind^=One] = UL",
+    "[data-kind$='two'] = UL",
+    "[data-kind*='e t'] = UL",
+    "[data-kind='one two' i] = UL",
+    "[lang|=en] = l3",
+    "[title='a]b'] = p1",
+    "li:not(.x) = l3",
+    "li:not(.x, #l3) = ",
+    ":is(li, p).x = l1,l2,p2",
+    ":where(li) b = b1",
+    "li:first-child = l1",
+    "li:last-child = l3",
+    "li:nth-child(2) = l2",
+    "li:nth-child(odd) = l1,l3",
+    "li:nth-child(2n+1) = l1,l3",
+    "li:only-child = ",
+    "p:empty = p1",
+    "li:has(b) = l2",
+    "ul:has(> .y) = UL",
+    "input:checked = i1",
+    "input:disabled = i1",
+    "input:enabled = i2",
+    "p:first-of-type = p1",
+    "p:last-of-type = p2",
+    "*:not(*) = ",
+    "main * = UL,l1,l2,b1,l3,p1,p2,i1,i2",
+    "LI = l1,l2,l3",
+    "[CLASS=x] = l1,p2",
+    "li, p = l1,l2,l3,p1,p2",
+    "ul>li>b = b1",
+    "ul:not(.a) li = "
+   ],
+   3,
+   3,
+   null,
+   "l2",
+   null,
+   true,
+   [
+    "SyntaxError",
+    "SyntaxError",
+    "SyntaxError",
+    "SyntaxError",
+    "SyntaxError",
+    "SyntaxError",
+    "SyntaxError",
+    "SyntaxError"
+   ]
+  ],
+  "odd names are escaped for a selector": [
+   "\\31 a true",
+   "a\\.b true",
+   "a\\ b true",
+   "\\- true",
+   "中文 true",
+   "a\\\"b true",
+   "\\#x true",
+   "",
+   "--x true",
+   "-\\31  true"
+  ],
+  "a trusted click presses, focuses, releases and clicks": [
+   "pointerdown s 0 0 1 true BODY",
+   "mousedown s 1 0 1 true BODY",
+   "focus b 0   true b",
+   "pointerup s 0 0 0 true b",
+   "mouseup s 1 0 0 true b",
+   "click s 1 0 0 true b",
+   "-- p",
+   "pointerdown p 0 0 1 true b",
+   "mousedown p 1 0 1 true b",
+   "blur b 0   true BODY",
+   "focus o 0   true o",
+   "pointerup p 0 0 0 true o",
+   "mouseup p 1 0 0 true o",
+   "click p 1 0 0 true o",
+   "-- i",
+   "pointerdown i 0 0 1 true o",
+   "mousedown i 1 0 1 true o",
+   "blur o 0   true BODY",
+   "focus i 0   true i",
+   "pointerup i 0 0 0 true i",
+   "mouseup i 1 0 0 true i",
+   "click i 1 0 0 true i",
+   "-- q",
+   "pointerdown q 0 0 1 true i",
+   "mousedown q 1 0 1 true i",
+   "blur i 0   true BODY",
+   "pointerup q 0 0 0 true BODY",
+   "mouseup q 1 0 0 true BODY",
+   "click q 1 0 0 true BODY",
+   "-- double",
+   "pointerdown s 0 0 1 true BODY",
+   "mousedown s 1 0 1 true BODY",
+   "focus b 0   true b",
+   "pointerup s 0 0 0 true b",
+   "mouseup s 1 0 0 true b",
+   "click s 1 0 0 true b",
+   "pointerdown s 0 0 1 true b",
+   "mousedown s 2 0 1 true b",
+   "pointerup s 0 0 0 true b",
+   "mouseup s 2 0 0 true b",
+   "click s 2 0 0 true b",
+   "dblclick s 2 0 0 true b",
+   "-- right",
+   "pointerdown s 0 2 2 true b",
+   "mousedown s 1 2 2 true b",
+   "contextmenu s 0 2 2 true b",
+   "pointerup s 0 2 0 true b",
+   "mouseup s 1 2 0 true b",
+   "auxclick s 1 2 0 true b",
+   "-- middle",
+   "pointerdown s 0 1 4 true b",
+   "mousedown s 1 1 4 true b",
+   "pointerup s 0 1 0 true b",
+   "mouseup s 1 1 0 true b",
+   "auxclick s 1 1 0 true b"
+  ],
+  "preventing mousedown keeps the focus, preventing pointerdown keeps the mouse events away": [
+   "pointerdown i",
+   "mousedown i",
+   "focus i",
+   "pointerup i",
+   "mouseup i",
+   "click i",
+   "pointerdown b",
+   "mousedown b",
+   "pointerup b",
+   "mouseup b",
+   "click b",
+   "i",
+   "pointerdown c",
+   "pointerup c",
+   "click c",
+   "i"
+  ],
+  "a trusted click on what is disabled, and a press that ends elsewhere": [
+   "pointerdown s",
+   "pointerup s",
+   "--",
+   "pointerdown s",
+   "pointerup s",
+   "--",
+   "pointerdown c",
+   "mousedown c",
+   "pointerup o",
+   "mouseup o",
+   "click o"
+  ],
+  "typing into a field sends keys, input and, when it is left, one change": [
+   [
+    "keydown i End   ab true",
+    "keyup i End   ab true",
+    "keydown i x   ab true",
+    "keypress i x   ab true",
+    "beforeinput i  insertText x ab true",
+    "input i  insertText x abx true",
+    "keyup i x   abx true",
+    "keydown i Backspace   abx true",
+    "beforeinput i  deleteContentBackward null abx true",
+    "input i  deleteContentBackward null ab true",
+    "keyup i Backspace   ab true",
+    "keydown i Backspace   ab true",
+    "beforeinput i  deleteContentBackward null ab true",
+    "input i  deleteContentBackward null a true",
+    "keyup i Backspace   a true",
+    "change i    a true",
+    "keydown t y    true",
+    "keypress t y    true",
+    "beforeinput t  insertText y  true",
+    "input t  insertText y y true",
+    "keyup t y   y true",
+    "keydown t Enter   y true",
+    "beforeinput t  insertLineBreak null y true",
+    "input t  insertLineBreak null y\n true",
+    "keyup t Enter   y\n true",
+    "change t    y\n true",
+    "keydown i z   a true",
+    "keyup i z   a true",
+    "keydown i w   a true",
+    "keypress i w   a true",
+    "beforeinput i  insertText w a true",
+    "keyup i w   a true"
+   ],
+   "a",
+   "y\n"
+  ],
+  "an input method composes before it commits": [
+   [
+    "compositionstart    a",
+    "compositionupdate n   a",
+    "beforeinput n insertCompositionText true a",
+    "input n insertCompositionText true an",
+    "compositionupdate ni   an",
+    "beforeinput ni insertCompositionText true an",
+    "input ni insertCompositionText true ani",
+    "compositionupdate 你   ani",
+    "beforeinput 你 insertCompositionText true ani",
+    "input 你 insertCompositionText true a你",
+    "compositionend 你   a你"
+   ],
+   "a你"
+  ],
+  "Enter and Space work on buttons, links, checkboxes and forms": [
+   [
+    "-- b Enter",
+    "keydown b Enter",
+    "click b 0",
+    "keyup b Enter",
+    "-- b Space",
+    "keydown b Space",
+    "keyup b Space",
+    "click b 0",
+    "-- a Enter",
+    "keydown a Enter",
+    "click a 0",
+    "keyup a Enter",
+    "-- a Space",
+    "keydown a Space",
+    "keyup a Space",
+    "-- c Space",
+    "keydown c Space",
+    "keyup c Space",
+    "click c 0",
+    "-- c Enter",
+    "keydown c Enter",
+    "keyup c Enter",
+    "-- i Enter",
+    "keydown i Enter",
+    "click s 0",
+    "submit s",
+    "keyup i Enter",
+    "-- d Enter",
+    "keydown d Enter",
+    "keyup d Enter"
+   ],
+   true
+  ],
+  "Tab walks through what can take the focus, in order": [
+   "c",
+   "h",
+   "k",
+   "l",
+   "k",
+   "g"
+  ],
+  "the pointer enters from the outside in and leaves from the inside out": [
+   "pointerover i null",
+   "pointerenter o null",
+   "pointerenter i null",
+   "mouseover i null",
+   "mouseenter o null",
+   "mouseenter i null",
+   "--",
+   "pointerout i e",
+   "pointerleave i e",
+   "pointerleave o e",
+   "pointerover e i",
+   "pointerenter e i",
+   "mouseout i e",
+   "mouseleave i e",
+   "mouseleave o e",
+   "mouseover e i",
+   "mouseenter e i"
+  ],
+  "a dragged element is offered, and dropped only where the place agrees": [
+   "dragstart a",
+   "dragenter a",
+   "dragenter b",
+   "dragleave a",
+   "dragleave b",
+   "dragend a",
+   "--",
+   "dragstart a",
+   "dragenter a",
+   "dragenter c",
+   "dragleave a",
+   "drop c",
+   "data words",
+   "dragend a"
+  ],
+  "storage keeps text only": [
+   "1",
+   "[object Object]",
+   "null",
+   null,
+   3,
+   "string",
+   null,
+   true,
+   [
+    "a",
+    "b",
+    "c"
+   ],
+   true,
+   1,
+   0
+  ],
+  "documents parse markup apart, and SVG has its own rules": [
+   "<p>a</p><script>x</script>",
+   true,
+   null,
+   "svg",
+   2,
+   "0 0 2 2",
+   "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 2 2\"><g/><path d=\"M0 0\"/></svg>",
+   true
+  ],
+  "the window knows its size and answers media questions": [
+   "number",
+   true,
+   false,
+   true,
+   false,
+   false,
+   false,
+   true,
+   "visible",
+   false,
+   "complete",
+   true,
+   true,
+   true
+  ],
+  "constructors know their elements": [
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   false,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   "HTMLDivElement",
+   "HTMLElement"
+  ],
+  "a click elsewhere ends a selection of text, a button that keeps the focus away does not": [
+   "#c words false",
+   "#b words false",
+   "#q  true"
+  ],
+  "a field keeps to its maxlength and readonly when a person types": [
+   [
+    "beforeinput a ",
+    "input a a",
+    "beforeinput a a",
+    "input a ab",
+    "beforeinput a ab",
+    "input a abc",
+    "beforeinput a abc",
+    "change a abc",
+    "beforeinput b fixed",
+    "beforeinput c ",
+    "input c x",
+    "beforeinput c x",
+    "input c xy",
+    "beforeinput c xy"
+   ],
+   [
+    "longer",
+    "fixed",
+    "xy"
+   ]
+  ],
+  "Enter in a field tells about the change and then submits": [
+   "input i",
+   "change i",
+   "--",
+   "input k",
+   "change k",
+   "submit g"
+  ],
+  "a trusted click on a label's text reaches the box, and focuses a field": [
+   [
+    "click m true",
+    "focus d true",
+    "click d true",
+    "--",
+    "click l true",
+    "focus c true",
+    "click c true",
+    "change c true"
+   ],
+   true,
+   "c"
+  ],
+  "typing into an editable element changes its text at the caret": [
+   [
+    "beforeinput insertText x ab",
+    "input insertText x axb",
+    "beforeinput deleteContentBackward null axb",
+    "input deleteContentBackward null ab",
+    "beforeinput insertText y ab",
+    "input insertText y ayb",
+    "beforeinput insertText z ayb",
+    "input insertText z ayzb"
+   ],
+   "ayzb",
+   3,
+   "e"
+  ],
+  "stylesheets: weight, order, importance, variables and media": [
+   "rgb(0, 0, 255)",
+   "flex",
+   "absolute",
+   "hidden",
+   "0.7",
+   "none",
+   "none",
+   "30px",
+   "12px",
+   "7px",
+   "4px",
+   12,
+   null,
+   "inline",
+   "block"
+  ],
+  "what lies on top is hit, unless it lets the pointer through": [
+   "a",
+   "b",
+   "b",
+   "a",
+   "d",
+   null,
+   [
+    "b",
+    "a",
+    "BODY",
+    "HTML"
+   ]
+  ],
+  "scrollIntoView moves only as far as asked": [
+   70,
+   70,
+   150,
+   110,
+   70,
+   150
+  ],
+  "an animation settles its promise when it ends and rejects when it is cancelled": [
+   [
+    "running",
+    1
+   ],
+   "finished",
+   "idle",
+   0,
+   [
+    "cancel",
+    "finish",
+    "finished",
+    "rejected AbortError"
+   ]
+  ]
+ }
+}

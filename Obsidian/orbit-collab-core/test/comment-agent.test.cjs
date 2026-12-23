@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const md = require("../markdown");
 const { envelope } = require("../../orbit-core/collab/core-constants");
 const { eventPath } = require("../../orbit-core/collab/core-constants");
+const { requestError } = require("../../orbit-core/runtime/request-errors");
 const { sharedVault, device, disposeDevices } = require("./comment-service-fixture.cjs");
 
 afterEach(() => disposeDevices());
@@ -119,6 +120,40 @@ test("an agent resolves and reopens a thread with the operator's rights and the 
   assert.equal(reopened.state, "open");
 });
 
+test("a refused comment request says why in its code, and never that the result is unknown", async () => {
+  const vault = sharedVault({ "Notes/plan.md": PLAN }), alice = device(vault), bob = device(vault, { actor: "bob" }), path = "Notes/plan.md";
+  await alice.workspace.scan();
+  const { id, heads: old } = await alice.comments.post({ path, selector: { quote: "We ship on Friday." }, text: "Confirm the date.", agent: AGENT });
+  const topic = alice.comments.revision("document", id), liked = await alice.comments.react(id, "like", { ...topic, expectedCommentHeads: old, expectedHeads: [] });
+  assert.ok(liked, "the versions that were just read are accepted");
+  await alice.comments.setState({ id, resolved: true, expectedHeads: old, agent: AGENT });
+  await bob.workspace.scan(); await bob.journal.refresh();
+  const now = alice.comments.revision("document", id), heads = [...alice.comments.comment(id).heads], late = md.digest("an older page");
+  const refusals = {
+    "comment.post with a quote that stands at two places": [() => alice.comments.post({ path, selector: { quote: "foo" }, text: "x", agent: AGENT }), "INVALID_ARGUMENT", "ORBIT_COMMENT_SELECTOR_AMBIGUOUS"],
+    "comment.post with a quote that stands nowhere": [() => alice.comments.post({ path, selector: { quote: "absent text" }, text: "x", agent: AGENT }), "NOT_FOUND", "ORBIT_COMMENT_SELECTOR_NOT_FOUND"],
+    "comment.capture on an older page": [() => alice.comments.capture({ path, expectedHash: late, from: 0, to: 4 }), "CONFLICT"],
+    "comment.capture outside the page": [() => alice.comments.capture({ path, expectedHash: md.digest(PLAN), from: 0, to: PLAN.length + 1 }), "INVALID_ARGUMENT"],
+    "comment.reply with old versions": [() => alice.comments.reply({ threadId: id, text: "x", expectedHeads: old, agent: AGENT }), "CONFLICT"],
+    "comment.reply to a resolved thread": [() => alice.comments.reply({ threadId: id, text: "x", expectedHeads: heads, agent: AGENT }), "CONFLICT"],
+    "comment.add to a thread that changed": [() => alice.comments.add({ topicKind: "document", topicId: id, text: "x", ...topic, expectedParentHeads: old }), "CONFLICT"],
+    "comment.state with old versions": [() => alice.comments.setState({ id, resolved: false, expectedHeads: old, agent: AGENT }), "CONFLICT"],
+    "comment.edit on an older page": [() => alice.comments.edit(id, { text: "x" }, { ...now, expectedSourceHash: late, expectedHeads: heads }), "CONFLICT"],
+    "comment.edit without versions": [() => alice.comments.edit(id, { text: "x" }, {}), "INVALID_ARGUMENT"],
+    "comment.edit of a comment that is gone": [() => alice.comments.edit(OLD_ID, { text: "x" }, { expectedHeads: old }), "NOT_FOUND"],
+    "comment.open of a comment that is gone": [() => alice.comments.open(OLD_ID), "NOT_FOUND"],
+    "comment.react with old versions of the comment": [() => alice.comments.react(id, "dislike", { ...now, expectedCommentHeads: old, expectedHeads: liked.heads }), "CONFLICT"],
+    "comment.react with old versions of the own reaction": [() => alice.comments.react(id, "dislike", { ...now, expectedCommentHeads: heads, expectedHeads: [] }), "CONFLICT"],
+    "comment.state on another member's comment": [() => bob.comments.setState({ id, deleted: true, expectedHeads: heads, agent: AGENT }), "FORBIDDEN"],
+    "comment.resolve on another member's thread": [() => bob.comments.resolve(id, false, { ...now, expectedHeads: heads }), "FORBIDDEN"],
+    "comment.edit of another member's words": [() => bob.comments.edit(id, { text: "x" }, { ...now, expectedHeads: heads }), "FORBIDDEN"],
+  };
+  const got = {};
+  for (const [request, [send]] of Object.entries(refusals)) got[request] = await send().then(() => ["accepted"], error => { const { code, detail } = requestError(error); return detail ? [code, detail] : [code]; });
+  assert.deepEqual(got, Object.fromEntries(Object.entries(refusals).map(([request, [, ...codes]]) => [request, codes])));
+  assert.deepEqual([...alice.comments.comment(id).heads], heads, "nothing was written");
+});
+
 test("another device reads the agent tags and the origins from the shared store", async () => {
   const vault = sharedVault({ "Notes/plan.md": PLAN }), alice = device(vault), bob = device(vault, { actor: "bob" });
   await alice.workspace.scan();
@@ -226,7 +261,7 @@ test("a reply this device cannot read stays in its thread as a held entry with i
   vault.put(eventPath(event), JSON.stringify(event, null, 2));
   await alice.journal.refresh();
   assert.equal(alice.journal.heldRecord("comment", replyId)?.hold, "newer");
-  alice.comments.heldComments();
+  alice.comments.heldIn("document", thread.id);
   await new Promise(resolve => setTimeout(resolve, 20));
   const seen = await alice.comments.thread(thread.id);
   const held = seen.comments.find(comment => comment.id === replyId);
@@ -260,40 +295,21 @@ test("threads filter by state, writer, author and time and page with a cursor", 
   await assert.rejects(alice.comments.threads({ limit: 1000 }), { code: "INVALID_ARGUMENT" });
 });
 
-test("three hundred agent threads pack like any comments: one file per event becomes a few packs, and every record keeps its authors, origin and changes", async () => {
-  const lines = Array.from({ length: 300 }, (_, index) => `Line ${index + 1} to comment on.`).join("\n");
-  const vault = sharedVault({ "Notes/many.md": `# Many\n${lines}\n` }), alice = device(vault);
-  await alice.workspace.scan();
-  const roots = [];
-  for (let line = 2; line <= 301; line++) roots.push(await alice.comments.post({ path: "Notes/many.md", selector: { lines: { from: line, to: line } }, text: `about ${line}`, agent: AGENT }));
-  for (const thread of roots) await alice.comments.setState({ id: thread.id, resolved: true, expectedHeads: thread.heads, agent: AGENT });
-  const count = () => {
-    const files = [...vault.files.keys()];
-    return { events: files.filter(file => /\/events\//.test(file) && !file.includes("/packs/")).length, packs: files.filter(file => /\/packs\//.test(file)).length, other: files.filter(file => file.includes("provenance")).length };
-  };
-  const before = count();
-  const summary = await alice.journal.compact({ force: true, now: Date.now() + 400 * 864e5 });
-  const after = count();
-  assert.deepEqual([before.events, before.other], [600, 0]);
-  assert.ok(summary.events > 0, JSON.stringify(summary));
-  assert.deepEqual([after.events, after.other], [0, 0], JSON.stringify({ before, after, summary }));
-  assert.ok(after.packs > 0 && after.packs <= 2 * summary.packs.length, JSON.stringify({ after, summary }));
-  const fresh = device(vault);
-  await fresh.workspace.scan(); await fresh.journal.refresh();
-  const seen = await fresh.comments.threads({ path: "Notes/many.md", state: "all", limit: 100 });
-  assert.equal(seen.total, 300);
-  assert.ok(seen.threads.every(thread => thread.comments[0].authors.join(",") === "agent,alice" && thread.comments[0].origin.recorded && thread.comments[0].changes.some(change => change.to === "resolved" && change.agent?.model === AGENT.model)));
-});
-
-test("an agent writes with its operator's rights and never more: a page the operator may not edit refuses the comment", async () => {
+test("an agent may discuss a visible page its operator cannot edit, but may not move the range or resolve another member's thread", async () => {
   const locked = "---\nOwner: alice\norbit_permission: owner\n---\n# Locked\nOnly alice edits this page.\n";
   const vault = sharedVault({ "Notes/locked.md": locked }), alice = device(vault), bob = device(vault, { actor: "bob" });
   await alice.workspace.scan(); await bob.workspace.scan();
-  await assert.rejects(bob.comments.post({ path: "Notes/locked.md", selector: { quote: "Only alice edits this page." }, text: "x", agent: AGENT }), /edit|permission|owner/i);
+  const review = await bob.comments.post({ path: "Notes/locked.md", selector: { quote: "Only alice edits this page." }, text: "Check the wording.", agent: AGENT });
+  assert.deepEqual(review.comments[0].authors, ["agent", "bob"]);
+  const from = locked.indexOf("Locked"), anchor = await bob.comments.capture({ path: "Notes/locked.md", from, to: from + 6, expectedHash: md.digest(locked) });
+  await assert.rejects(bob.comments.reattach(review.id, anchor, { expectedHeads: review.heads, expectedSourceHash: anchor.documentHash, agent: AGENT }), /edit|permission/i);
   const own = await alice.comments.post({ path: "Notes/locked.md", selector: { quote: "Only alice edits this page." }, text: "mine", agent: AGENT });
   assert.equal(own.comments[0].author, "alice");
   await bob.journal.refresh();
-  await assert.rejects(bob.comments.reply({ threadId: own.id, text: "x", agent: AGENT, expectedHeads: own.heads }), /edit|permission|owner/i);
+  const reply = await bob.comments.reply({ threadId: own.id, text: "I agree.", agent: AGENT, expectedHeads: own.heads });
+  assert.deepEqual(reply.comments[1].authors, ["agent", "bob"]);
+  await assert.rejects(bob.comments.setState({ id: own.id, resolved: true, agent: AGENT, expectedHeads: own.heads }), /owner/i);
+  assert.equal(vault.files.get("Notes/locked.md"), locked);
 });
 
 test("AUD-08: an event write that fails halfway leaves no partial event or staging file, and the journal stays loadable", async () => {

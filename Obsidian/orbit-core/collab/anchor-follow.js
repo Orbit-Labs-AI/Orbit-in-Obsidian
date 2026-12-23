@@ -1,11 +1,14 @@
 "use strict";
 
 const { historySource } = require("./history-source");
-const { trackAnchor, fastKey } = require("./anchor-track");
-const { normalized, resolveAnchor } = require("./comment-anchor");
+const { digest } = require("../markdown/markdown");
+const { createTracker, passageKey } = require("./anchor-track");
+const { normalized, anchorHash, weightedLength, EVIDENCE_MIN, commonPrefix, ANCHOR_CONTEXT } = require("./comment-anchor");
+const { extendedEnds } = require("./comment-origin");
 
 const CACHE_MAX = 256, LAST_MAX = 600, TRAIL_MAX = 20, CHUNK = 128, SLICE_MS = 12, NOTIFY_MS = 1000, SAVE_MS = 2000;
-const STORE_KEY = "orbit-comments-anchor-follow", STORE_VERSION = 1, ENTRY_MAX = 32768, ENTRIES_MAX = 512, STORE_MAX_BYTES = 512 * 1024, HITS_MAX = 2000, TEXT_CAP = 2048;
+const STORE_KEY = "orbit-comments-anchor-follow", STORE_VERSION = 5, ENTRY_MAX = 32768, ENTRIES_MAX = 512, STORE_MAX_BYTES = 512 * 1024, HITS_MAX = 2000, TEXT_CAP = 2048;
+const PROOF = Object.freeze({ around: 3, above: 2, below: 1 }), NEEDED = Object.freeze({ far: PROOF.around, earlier: PROOF.above, later: PROOF.below });
 const PENDING = Object.freeze({ state: "pending" });
 
 function remember(map, key, value) {
@@ -33,43 +36,73 @@ function summary(result) {
 
 const followKey = f => f ? [f.state, f.rule, f.reason || "", f.widened ? 1 : 0, f.changed, f.endedAt, f.since].join("|") : "";
 
-function basisOf(root) {
-  const anchor = root?.values?.anchor, origin = root?.values?.origin, range = root?.values?.range;
-  if (!anchor || anchor.kind !== "range") return null;
-  const placed = origin?.state === "range" && Number.isInteger(origin.from) && Number.isInteger(origin.to) && origin.to > origin.from;
+const anchorOfHint = h => ({
+  kind: "range", path: h.path, documentKey: h.documentKey, documentHash: h.documentHash, textHash: h.textHash,
+  from: h.from, to: h.to, quote: h.quote, prefix: h.prefix, suffix: h.suffix,
+});
+
+function anchoredAt(root) {
+  const history = Array.isArray(root?.history) ? root.history : [];
+  return history.findLast(e => e?.patch && Object.hasOwn(e.patch, "anchor"))?.at || history[0]?.at || root?.values?.createdAt || "";
+}
+
+function basisOf(root, chosen = null) {
+  const recorded = root?.values?.anchor;
+  if (!recorded || recorded.kind !== "range") return null;
+  const anchor = chosen ? anchorOfHint(chosen) : recorded, origin = chosen ? null : root.values.origin;
+  const range = !chosen && root.values.range?.anchor === anchorHash(recorded) ? root.values.range : null;
+  const first = origin?.state === "range" && origin.version?.hash === anchor.documentHash && origin.from === anchor.from && origin.to >= anchor.to;
   return {
-    blob: typeof origin?.version?.blob === "string" ? origin.version.blob : "",
-    hash: typeof origin?.version?.hash === "string" ? origin.version.hash : typeof anchor.documentHash === "string" ? anchor.documentHash : "",
-    from: placed ? origin.from : anchor.from, to: placed ? origin.to : anchor.to,
+    anchor, range,
+    blob: first && typeof origin.version.blob === "string" ? origin.version.blob : "",
+    hash: typeof anchor.documentHash === "string" ? anchor.documentHash : "",
+    from: anchor.from, to: range ? anchor.from + range.length : first ? origin.to : anchor.to,
     mode: range?.mode === "structure" ? "structure" : "text",
-    at: Date.parse(root?.history?.[0]?.at || root?.values?.createdAt || "") || null,
+    at: Date.parse(chosen ? chosen.at : anchoredAt(root)) || null,
     quote: typeof anchor.quote === "string" ? anchor.quote : "",
-    kind: range?.structure?.kind || origin?.block || "paragraph",
+    kind: range?.structure?.kind || (first && origin.block) || "paragraph",
   };
 }
 
 const basisKey = b => [b.blob, b.hash, b.from, b.to, b.mode, b.kind, b.quote.length, b.quote.slice(0, 64)].join("|");
 
-function standsIn(anchor) {
-  const quote = typeof anchor?.quote === "string" ? anchor.quote : "", prefix = typeof anchor?.prefix === "string" ? anchor.prefix : "", suffix = typeof anchor?.suffix === "string" ? anchor.suffix : "";
+function standsIn(anchor, range = null) {
+  const [quote, prefix, suffix] = ["quote", "prefix", "suffix"].map(key => (typeof anchor?.[key] === "string" ? anchor[key] : ""));
   if (!quote) return null;
-  const place = Number.isInteger(anchor.from) ? anchor.from : 0;
-  return raw => {
-    const text = normalized(raw);
-    let best = -1, seen = 0;
-    for (let at = text.indexOf(quote); at !== -1 && seen < HITS_MAX; at = text.indexOf(quote, at + 1), seen++) {
-      if (text.slice(Math.max(0, at - prefix.length), at) !== prefix || text.slice(at + quote.length, at + quote.length + suffix.length) !== suffix) continue;
-      if (best === -1 || Math.abs(at - place) < Math.abs(best - place)) best = at;
+  const proofAt = (text, at) => {
+    const end = at + quote.length;
+    const left = prefix ? (prefix.length === ANCHOR_CONTEXT || prefix.length < anchor.from || at === anchor.from) && text.slice(Math.max(0, at - prefix.length), at) === prefix : at === 0;
+    const right = suffix ? text.startsWith(suffix, end) : end === text.length;
+    if (left && right && (prefix.trim() || suffix.trim())) return PROOF.around;
+    if (left && prefix.trim()) return PROOF.above;
+    if (!prefix && at === 0) {
+      const shared = commonPrefix(suffix, text.slice(end, end + suffix.length));
+      if (weightedLength(suffix.slice(0, shared).trim()) >= EVIDENCE_MIN) return PROOF.above;
     }
-    return best === -1 ? null : { from: best, to: best + quote.length };
+    return right && suffix.trim() && weightedLength(quote.trim()) >= EVIDENCE_MIN ? PROOF.below : 0;
+  };
+  return (raw, when = "far") => {
+    const text = normalized(raw);
+    if (range && range.length > quote.length) {
+      const ends = extendedEnds(range, text, quote);
+      if (!ends) return null;
+      const proof = ends.above && ends.below ? PROOF.around : ends.above ? PROOF.above : PROOF.below;
+      return proof >= NEEDED[when] ? { from: ends.from, to: ends.to, proof } : null;
+    }
+    let best = null, tied = false, seen = 0;
+    for (let at = text.indexOf(quote); at !== -1; at = text.indexOf(quote, at + 1)) {
+      if (++seen > HITS_MAX) return null;
+      const proof = proofAt(text, at);
+      if (!best || proof > best.proof) { best = { from: at, to: at + quote.length, proof }; tied = false; }
+      else if (proof === best.proof) tied = true;
+    }
+    return !best || tied || best.proof < NEEDED[when] || (best.proof === PROOF.below && seen > 1) ? null : best;
   };
 }
 
-function placedIn(anchor, raw) {
-  try { const found = resolveAnchor(anchor, raw, []); return found.status === "attached" && found.to > found.from && raw.slice(found.from, found.to) === anchor.quote ? { from: found.from, to: found.to } : null; }
-  catch { return null; }
-}
+const startIn = (basis, text) => (basis.to <= text.length && text.startsWith(basis.quote, basis.from) ? { from: basis.from, to: basis.to } : null);
 
+const blobOf = version => version.blob ?? null;
 const revisionOf = source => { try { return String(source.revision?.() || ""); } catch { return ""; } };
 const yieldSlice = () => new Promise(resolve => {
   if (typeof setImmediate === "function") setImmediate(resolve);
@@ -79,7 +112,7 @@ const yieldSlice = () => new Promise(resolve => {
 function lean(state) {
   const out = { ...state, trail: (state.trail || []).slice(-TRAIL_MAX) };
   if (typeof out.original === "string" && out.original.length > TEXT_CAP) {
-    out.originalKey = out.originalKey || fastKey(out.original);
+    out.originalKey = out.originalKey || passageKey(out.original);
     out.original = out.original.slice(0, LAST_MAX);
   }
   if (!out.ended && out.last && typeof out.last.text === "string" && out.last.text.length > TEXT_CAP) {
@@ -129,51 +162,73 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
   const fetchVersions = (source, path, probe, opts, report = true) => Promise.resolve()
     .then(() => source.versions(path, probe, opts))
     .catch(error => { if (report) { try { onError?.(error, { path }); } catch {} } return null; });
+  const certainOf = async (source, path, probe, point) => {
+    const found = point.state.ended ? await fetchVersions(source, path, probe, { base: point.base, after: point.state.last?.version || "", limit: 0 }) : null;
+    return typeof found?.start?.text === "string" ? { id: found.start.id, text: normalized(found.start.text) } : null;
+  };
 
-  async function walk(id, { path, basis, key, anchor }) {
+  async function advance(tracker, version, slice) {
+    for (const _ of tracker.advance(version)) {
+      if (Date.now() - slice.start < SLICE_MS) continue;
+      await yieldSlice();
+      if (disposed) return false;
+      slice.start = Date.now();
+    }
+    return true;
+  }
+
+  async function walk(id, { path, basis, key }) {
     const source = historySource(app);
     if (!source) return false;
-    const probe = { blob: basis.blob, hash: basis.hash, at: basis.at, quote: basis.quote, locate: standsIn(anchor) };
+    const binding = digest(JSON.stringify([basis.anchor, basis.range]));
+    const probe = { blob: basis.blob, hash: basis.hash, at: basis.at, binding, locate: standsIn(basis.anchor, basis.range) };
     let point = points.get(id);
     if (point && (point.key !== key || point.unreadable)) point = null;
-    let sliceStart = Date.now();
+    const slice = { start: Date.now() };
+    let tracker = null;
+    const kept = (version, blob) => { point = { ...point, version, blob, state: lean(tracker.result().checkpoint) }; keep(id, point); };
     for (;;) {
       if (disposed) return false;
       const started = Date.now();
       let history = await fetchVersions(source, path, probe, { base: point?.base || "", after: point?.version || "", limit: CHUNK });
       if (disposed) return false;
       if (!history) return unreadable(id, key, revisionOf(source));
-      if (point && !history.start) point = null;
-      let state, text, version, blob = "";
-      if (point) {
-        if (history.start.text !== null && typeof history.start.text !== "string") return unreadable(id, key, revisionOf(source));
-        state = point.state; text = history.start.text === null ? null : normalized(history.start.text); version = history.start.id; blob = history.start.blob || "";
-      } else {
+      if (point && !history.start) point = tracker = null;
+      if (point && point.blob !== blobOf(history.start)) { point = tracker = null; continue; }
+      let version = point?.version, blob = point?.blob;
+      if (point && !tracker) {
+        const { start } = history, certain = await certainOf(source, path, probe, point);
+        if (disposed) return false;
+        if (start.text !== null && typeof start.text !== "string") return unreadable(id, key, revisionOf(source));
+        if (point.state.ended && !certain) { point = null; continue; }
+        tracker = createTracker({ base: { id: start.id, text: start.text === null ? null : normalized(start.text) }, certain, resume: point.state });
+      } else if (!point) {
         if (typeof history.base?.text !== "string") return unreadable(id, key, revisionOf(source));
-        let baseText = normalized(history.base.text);
-        const given = Number.isInteger(history.base.from) && Number.isInteger(history.base.to) ? { from: history.base.from, to: history.base.to } : null;
-        let start = given || (!history.base.nearest && baseText.slice(basis.from, basis.to) === anchor.quote ? { from: basis.from, to: basis.to } : placedIn(anchor, baseText));
-        if (!start && !given && probe.locate) {
-          const stands = await fetchVersions(source, path, { locate: probe.locate }, { limit: CHUNK }, false);
+        const given = ({ base }) => (Number.isInteger(base.from) && Number.isInteger(base.to) ? { from: base.from, to: base.to } : null);
+        let baseText = normalized(history.base.text), start = given(history) || startIn(basis, baseText);
+        if (!start && probe.locate) {
+          const stands = await fetchVersions(source, path, { at: basis.at, binding, locate: probe.locate }, { limit: CHUNK }, false);
           if (disposed) return false;
-          if (typeof stands?.base?.text === "string" && Number.isInteger(stands.base.from)) { history = stands; baseText = normalized(stands.base.text); start = { from: stands.base.from, to: stands.base.to }; }
+          if (typeof stands?.base?.text === "string" && given(stands)) { history = stands; baseText = normalized(stands.base.text); start = given(stands); }
         }
         if (!start) return unreadable(id, key, revisionOf(source));
-        state = trackAnchor({ base: { id: history.base.id, blob: history.base.blob || "", text: baseText, from: start.from, to: start.to }, versions: [], kind: basis.kind, mode: basis.mode }).checkpoint;
-        text = baseText; version = history.base.id; blob = history.base.blob || "";
-        point = { key, base: history.base.id, baseAt: history.base.at ?? null, version, state: lean(state) };
+        tracker = createTracker({ base: { id: history.base.id, text: baseText, from: start.from, to: start.to }, kind: basis.kind, mode: basis.mode });
+        version = history.base.id; blob = blobOf(history.base);
+        point = { key, base: version, baseAt: history.base.at ?? null };
       }
       let longest = 0;
       for (const next of history.versions) {
-        const after = next.text === null ? null : normalized(next.text), begun = Date.now(), nextBlob = next.blob || "";
-        state = trackAnchor({ base: { id: version, blob, text }, versions: [{ id: next.id, blob: nextBlob, text: after }], resume: state }).checkpoint;
-        longest = Math.max(longest, Date.now() - begun); text = after; version = next.id; blob = nextBlob;
-        if (Date.now() - sliceStart >= SLICE_MS) { point = { ...point, version, state: lean(state) }; keep(id, point); saveSoon(); await yieldSlice(); sliceStart = Date.now(); if (disposed) return false; }
+        const begun = Date.now(), previous = slice.start;
+        if (!await advance(tracker, { id: next.id, text: next.text === null ? null : normalized(next.text) }, slice)) return false;
+        longest = Math.max(longest, Date.now() - begun); version = next.id; blob = blobOf(next);
+        const due = Date.now() - slice.start >= SLICE_MS;
+        if (due || previous !== slice.start) { kept(version, blob); saveSoon(); }
+        if (due) { await yieldSlice(); slice.start = Date.now(); if (disposed) return false; }
       }
-      point = { ...point, version, state: lean(state) }; keep(id, point);
+      kept(version, blob);
       try { perf?.("comments.follow-chunk", Date.now() - started, { versions: history.versions.length, total: history.total ?? null, step: longest }); } catch {}
       if (!history.more || !history.versions.length) break;
-      if (Date.now() - sliceStart >= SLICE_MS) { await yieldSlice(); sliceStart = Date.now(); }
+      if (Date.now() - slice.start >= SLICE_MS) { await yieldSlice(); slice.start = Date.now(); }
     }
     saveSoon();
     return true;
@@ -207,18 +262,16 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
 
   return {
     mark(id) {
-      const point = points.get(id), walked = walks.get(id) || 0;
-      if (!point) return walked ? ":" + walked : "";
-      if (!point.unreadable) return (point.version || "") + ":" + walked;
-      const source = historySource(app);
-      return "!" + (source ? revisionOf(source) : "") + ":" + walked;
+      const source = historySource(app), point = points.get(id);
+      if (!source) return "";
+      return point?.unreadable ? "!" + revisionOf(source) : "+" + (point?.version || "");
     },
-    async follow(root, { path, raw, hash = "" }) {
-      const basis = basisOf(root);
+    async follow(root, { path, raw, hash = "", chosen = null }) {
+      const basis = basisOf(root, chosen);
       if (!basis || (!basis.blob && !basis.hash && !basis.quote)) return null;
       const source = historySource(app);
       if (!source) return null;
-      const key = basisKey(basis), point = points.get(root.id), revision = revisionOf(source), job = { path, basis, key, anchor: root.values.anchor };
+      const key = basisKey(basis), point = points.get(root.id), revision = revisionOf(source), job = { path, basis, key };
       const retry = () => {
         const count = (tries.get(root.id) || 0) + 1;
         tries.set(root.id, count);
@@ -230,14 +283,18 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
         if (point.revision === revision) return remember(results, [root.id, key, "!", revision].join("\n"), summary({ state: "not-followed", rule: "E4" }));
         enqueue(root.id, job); return PENDING;
       }
-      const current = normalized(raw), currentSig = hash || fastKey(current), resultKey = [root.id, key, point.version, revision, path, currentSig].join("\n"), known = results.get(resultKey);
+      const current = normalized(raw), currentSig = hash || digest(current), resultKey = [root.id, key, point.version, walks.get(root.id) || 0, revision, path, currentSig].join("\n"), known = results.get(resultKey);
       if (known) return known;
-      const history = await fetchVersions(source, path, { blob: basis.blob, hash: basis.hash, at: basis.at, quote: basis.quote }, { base: point.base, after: point.version, limit: 0 });
+      const history = await fetchVersions(source, path, { blob: basis.blob, hash: basis.hash, at: basis.at }, { base: point.base, after: point.version, limit: 0 });
       if (!history || !history.start || (history.start.text !== null && typeof history.start.text !== "string")) return retry();
-      if (history.more) { enqueue(root.id, job); return PENDING; }
+      if (history.more || point.blob !== blobOf(history.start)) { enqueue(root.id, job); return PENDING; }
+      const certain = await certainOf(source, path, { blob: basis.blob, hash: basis.hash, at: basis.at }, point);
+      if (point.state.ended && !certain) return retry();
       tries.delete(root.id);
       const startText = history.start.text === null ? null : normalized(history.start.text);
-      const tracked = trackAnchor({ base: { id: history.start.id, blob: history.start.blob || "", text: startText }, versions: startText === current ? [] : [{ id: "", text: current }], resume: point.state });
+      const tracker = createTracker({ base: { id: history.start.id, text: startText }, certain, resume: point.state });
+      if (startText !== current && !await advance(tracker, { id: "", text: current }, { start: Date.now() })) return null;
+      const tracked = tracker.result();
       const info = summary({ ...tracked, since: point.base, sinceAt: point.baseAt ?? null, original: String(point.state.original || "").slice(0, LAST_MAX) });
       return remember(results, resultKey, Object.freeze({ ...info, from: tracked.from, to: tracked.to }));
     },
@@ -245,6 +302,7 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
       const live = new Set(ids);
       let dropped = false;
       for (const id of [...points.keys()]) if (!live.has(id)) { points.delete(id); dropped = true; }
+      for (const map of [walks, tries]) for (const id of map.keys()) if (!live.has(id)) map.delete(id);
       if (dropped) saveSoon();
     },
     async idle() { while (running) await running; },

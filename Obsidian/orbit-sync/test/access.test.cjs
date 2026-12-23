@@ -1,5 +1,5 @@
 "use strict";
-const { test } = require("node:test");
+const { after, test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -7,6 +7,9 @@ const path = require("node:path");
 const { execFileSync, execFile } = require("node:child_process");
 
 const SRC = path.resolve(__dirname, "../..");
+const { assertLinearCost } = require("../../orbit-core/test/helpers/cpu-growth.mjs");
+const { createClock } = require("../../orbit-testkit/clock.mjs");
+const { gitEnvironment } = require("../../orbit-testkit/quiet-git.cjs");
 const guard = require("../src/access-guard");
 const access = require("../../orbit-collab-core/access");
 const props = require("../../orbit-collab-core/properties");
@@ -17,11 +20,11 @@ const { loadLocal } = require("../../orbit-collab-core/test/load.cjs");
 const { SyncEngine } = require("../src/engine");
 const { chunksOf } = require("../src/engine-access");
 const { createGit } = require("../src/git");
-const { mergeFile } = require("../src/merge");
 const blocks = loadLocal(path.join(SRC, "orbit-decisions/src/blocks.js"), { TFile: class {}, setIcon() {}, Notice: class {}, Modal: class {}, Menu: class {} });
 const HOST = new Proxy({ Platform: {}, setIcon() {}, parseYaml: () => ({}), normalizePath: value => value }, { get: (target, key) => (key in target ? target[key] : class {}) });
-const SyncPlugin = (loaded => loaded.default || loaded)(loadLocal(path.join(SRC, "orbit-sync/src/plugin.js"), HOST));
-const ConfigSync = (loaded => loaded.ConfigSync || loaded)(loadLocal(path.join(SRC, "orbit-sync/src/config-sync.js"), HOST));
+const configClock = createClock();
+after(() => configClock.dispose());
+const { ConfigSync } = loadLocal(path.join(SRC, "orbit-sync/src/config-sync.js"), HOST, { globals: { window: configClock } });
 const memberFolders = loadLocal(path.join(SRC, "orbit-collab-core/member-folders.js"), HOST);
 
 const ID = "3f2b8c1e-5a6d-4e7f-9a1b-2c3d4e5f6a7b", ID2 = "11111111-2222-4333-8444-555555555555";
@@ -118,6 +121,16 @@ test("guard: a review step is exempt only as the review service writes it, for a
   assert.equal(judge(page, page.replace("合成。\n", "合成。\n\n> [!danger] Agent 撰写 · alice 已审阅通过\n"), "alice").exempt, false);
 });
 
+test("guard: a review step is exempt where the review line stands, below a title or folded, and only for that line", () => {
+  const hooked = (state, actor) => bannerOf(state, ["alice"], actor, PAGE_ALICE), title = "# 标题\n\n";
+  const page = `---\nadded: 2026-11-01\nupdated: 2026-11-01\nAuthor:\n  - maint\nReviewer:\n  - alice\n---\n\n${title}${hooked("pending", "")}\n\n正文。\n`;
+  const approved = page.replace(hooked("pending", ""), hooked("approved", "alice"));
+  assert.deepEqual(judge(page, approved, "alice"), { exempt: true, mixed: false, kinds: ["review"] });
+  assert.deepEqual(judge(page.replace("]", "]-"), approved.replace("]", "]-"), "alice"), { exempt: true, mixed: false, kinds: ["review"] });
+  assert.equal(judge(page, approved.replace(title, "# 改过的标题\n\n"), "alice").exempt, false, "the title changed with it");
+  assert.equal(judge(page, approved, "bob").exempt, false, "bob is no reviewer");
+});
+
 test("guard: a link update is exempt only when it follows a rename the member may make, to the file the link named (review S5)", () => {
   const follows = guard.renameIndex([{ from: "市场与增长/可改名的笔记.md", to: "市场与增长/改名后的笔记.md" }], { tracked: new Set(["市场与增长/可改名的笔记.md", "产品/规范.md"]) });
   const before = "---\nadded: 2026-11-01\nrelated: \"[[可改名的笔记]]\"\n---\n\n见 [[可改名的笔记]] 和 [说明](../../市场与增长/可改名的笔记.md)。\n\n![[可改名的笔记#背景|旧标题]]\n";
@@ -212,11 +225,13 @@ test("guard: the Board's pages count only in a real member folder directly under
   assert.equal(guard.boardKind("已完成任务 2026 Q4.md"), "personal-tasks");
 });
 
-test("guard: a very long front matter line is compared as raw text, at once (review N3)", () => {
-  const before = "---\nadded: 2026-11-01\n---\n正文\n", after = `---\nadded: 2026-11-01\nk${" ".repeat(64000)}x\n---\n正文\n`;
-  const started = Date.now(), result = judge(before, after);
+test("guard: a very long front matter line is compared as raw text in linear time", () => {
+  const before = "---\nadded: 2026-11-01\n---\n正文\n";
+  const result = assertLinearCost("front matter guard", 8000, 64000, size => {
+    const after = `---\nadded: 2026-11-01\nk${" ".repeat(size)}x\n---\n正文\n`;
+    return () => judge(before, after);
+  });
   assert.equal(result.exempt, false);
-  assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`);
 });
 
 test("guard and rules: the committed note's policy, and restricted folders", () => {
@@ -232,8 +247,7 @@ test("guard and rules: the committed note's policy, and restricted folders", () 
 
 function scratch() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-sync-access-"));
-  const env = { ...process.env, HOME: root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(root, "gitconfig"), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" };
-  fs.writeFileSync(env.GIT_CONFIG_GLOBAL, "");
+  const env = gitEnvironment(root);
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: "pipe" });
   const remote = path.join(root, "remote.git");
   git(root, "init", "-q", "--bare", "-b", "collab", remote);
@@ -273,6 +287,62 @@ function engine(env, dir, hooks = {}, calls = null) {
 const rulesOf = (rules, actor = "bob") => () => ({ rules: access.parseAccess(JSON.stringify({ schema: 1, enforce: true, rules })).rules, admins: ["maint"], actor, key: JSON.stringify([rules, actor]) });
 const storeRecords = s => s.git(s.bob, "status", "--porcelain", "--untracked-files=all").split("\n").filter(line => /conflicts\/[^/]+\.json$/i.test(line));
 const heldRecords = dir => { try { return fs.readdirSync(path.join(dir, ".git/orbit-sync/held-conflicts")).filter(name => name.endsWith(".json")); } catch { return []; } };
+
+test("a held edit keeps its age across a restart and only a newly held note triggers another notice", async t => {
+  const s = scratch(), notices = [], first = "产品/规则/说明.md", second = "产品/规则/丢弃页.md";
+  t.after(s.cleanup);
+  let now = Date.now();
+  const start = () => {
+    const bob = engine(s.env, s.bob, { access: rulesOf(RULES), onAccessHeld: report => notices.push(report.paths) });
+    bob.clock = { ...bob.clock, now: () => now };
+    return bob;
+  };
+  const before = start();
+  s.write(s.bob, first, "first draft\n");
+  await before.cycle("manual");
+  const since = before.status().heldAccess[0].since;
+  before.stop();
+  now += 86400000;
+  const after = start();
+  s.write(s.bob, second, "second draft\n");
+  await after.cycle("manual");
+  assert.deepEqual(after.status().heldAccess.map(i => [i.path, i.since]), [[first, since], [second, now]]);
+  assert.deepEqual(notices, [[first], [second]]);
+  assert.equal(s.read(s.bob, ".git/orbit-sync/held-merges.json"), null);
+  await after.discardHeld(first);
+  after.stop();
+  now += 86400000;
+  s.write(s.bob, first, "new draft\n");
+  const again = start();
+  await again.cycle("manual");
+  assert.equal(again.heldEntry(first).since, now);
+  assert.deepEqual(notices, [[first], [second], [first]]);
+  again.stop();
+});
+
+test("a different move source, a different action or a release starts a new hold, never a stale permission", async t => {
+  const s = scratch(), target = "产品/规则/新.md", notices = [];
+  t.after(s.cleanup);
+  const bob = engine(s.env, s.bob, { onAccessHeld: report => notices.push(report.paths) });
+  await bob.locate();
+  let now = 1000;
+  bob.clock = { ...bob.clock, now: () => now };
+  const hold = async (action, from, owner = "alice") => {
+    await bob.settleAccess(new Map([[target, { path: target, action, from, owners: [owner], reason: "rules" }]]));
+    return bob.heldEntry(target).since;
+  };
+  assert.equal(await hold("move", "公开/a.md"), 1000);
+  now = 2000;
+  assert.equal(await hold("move", "公开/a.md", "maint"), 1000);
+  assert.deepEqual(bob.heldEntry(target).owners, ["maint"]);
+  assert.equal(await hold("move", "公开/b.md"), 2000);
+  now = 3000;
+  assert.equal(await hold("create"), 3000);
+  await bob.settleAccess(new Map());
+  now = 4000;
+  assert.equal(await hold("create"), 4000);
+  assert.equal(notices.length, 4);
+});
 
 test("engine: a refused edit stays in place and unpublished; exempt writes, a grant and enforce off publish", async () => {
   const s = scratch();
@@ -316,6 +386,19 @@ test("engine: a refused edit stays in place and unpublished; exempt writes, a gr
     assert.deepEqual(bob.status().heldAccess.map(item => [item.path, item.reason]), [["产品/规则/丢弃页.md", "account"]]);
     assert.doesNotMatch(s.remoteText("产品/规则/丢弃页.md"), /账号未知/);
   } finally { s.cleanup(); }
+});
+
+test("engine: an edit to a shared note in a folder whose name ends in a dot goes out where the rules allow it", async t => {
+  const s = scratch(), note = "公开/Acme Inc./纪要.md";
+  t.after(s.cleanup);
+  s.write(s.maint, note, "第一行。\n");
+  s.git(s.maint, "add", "-A"); s.git(s.maint, "commit", "-q", "-m", "note"); s.git(s.maint, "push", "-q");
+  s.git(s.bob, "pull", "-q");
+  const bob = engine(s.env, s.bob, { access: rulesOf(RULES) });
+  s.write(s.bob, note, "第一行。\nbob 的补充。\n");
+  await bob.cycle("manual");
+  assert.deepEqual(bob.status().heldAccess, []);
+  assert.match(s.remoteText(note), /bob 的补充/);
 });
 
 test("engine: a pull merges into a held file without writing over it; its conflict records stay on the device until the change is published (review S10)", async () => {
@@ -390,6 +473,24 @@ test("engine: a held change the member undoes leaves no conflict record behind (
   } finally { s.cleanup(); }
 });
 
+test("engine: what the team changes in a page never enters a held new page that only has its name: the page comes back beside it", async () => {
+  const s = scratch(), OLD = "公开/旧项目/README.md", NEW = "产品/规则/README.md", changed = "旧项目的说明，团队补充了一句。\n";
+  try {
+    const bob = engine(s.env, s.bob, { access: rulesOf(RULES) }), maint = engine(s.env, s.maint, {});
+    fs.rmSync(path.join(s.bob, OLD));
+    s.write(s.bob, NEW, "新的说明。\n");
+    await bob.cycle("manual");
+    assert.equal(bob.heldEntry(NEW).guess, true);
+    s.write(s.maint, OLD, changed);
+    await maint.cycle("manual");
+    await bob.cycle("manual"); await bob.cycle("manual");
+    assert.deepEqual([s.read(s.bob, NEW), s.read(s.bob, OLD), s.remoteText(OLD), s.remoteText(NEW)], ["新的说明。\n", changed, changed, null]);
+    assert.deepEqual(bob.status().accessNotes.map(note => [note.path, note.kind]), [[OLD, "restored"]]);
+    assert.deepEqual(bob.status().heldAccess.map(item => [item.path, item.action, item.from]), [[NEW, "create", undefined]]);
+    assert.deepEqual(heldRecords(s.bob), []);
+  } finally { s.cleanup(); }
+});
+
 test("engine: a pull that changes the source of a held move merges into the move's new file; the move stays one held change (review S8)", async () => {
   const s = scratch();
   try {
@@ -417,7 +518,7 @@ test("engine: a pull that changes the source of a held move merges into the move
   } finally { s.cleanup(); }
 });
 
-test("engine: a pull that deletes or moves away a held note leaves the member's file where it is, as a new held file (review S9)", async () => {
+test("engine: a pull that deletes a held note leaves the member's file where it is, as a new held file, and one that renames a held note takes the member's text along, still held", async () => {
   const s = scratch();
   try {
     const bob = engine(s.env, s.bob, { access: rulesOf(RULES) });
@@ -425,28 +526,29 @@ test("engine: a pull that deletes or moves away a held note leaves the member's 
     s.write(s.bob, "产品/规则/丢弃页.md", "原文。bob 的修改。\n");
     await bob.cycle("manual");
     assert.equal(bob.status().heldAccess.length, 2);
+    const { ino } = fs.statSync(path.join(s.bob, "产品/规则/说明.md"));
     s.git(s.maint, "rm", "-q", "产品/规则/说明.md");
     s.git(s.maint, "mv", "产品/规则/丢弃页.md", "产品/规则/改名页.md");
     s.git(s.maint, "commit", "-q", "-m", "delete and rename"); s.git(s.maint, "push", "-q", "origin", "collab");
     await bob.cycle("manual");
     assert.equal(s.git(s.bob, "rev-parse", "HEAD").trim(), s.git(s.remote, "rev-parse", "collab").trim(), "the pull went through");
     assert.equal(s.read(s.bob, "产品/规则/说明.md"), "bob 改过的说明。\n", "the member's text stays at its path");
-    assert.equal(s.read(s.bob, "产品/规则/丢弃页.md"), "原文。bob 的修改。\n");
-    assert.equal(s.read(s.bob, "产品/规则/改名页.md"), "原文。\n", "the team's renamed note arrived");
+    assert.equal(fs.statSync(path.join(s.bob, "产品/规则/说明.md")).ino, ino, "it never left its place, so Obsidian keeps its tab open");
+    assert.equal(s.read(s.bob, "产品/规则/丢弃页.md"), null);
+    assert.equal(s.read(s.bob, "产品/规则/改名页.md"), "原文。bob 的修改。\n", "the member's text is in the renamed note");
     assert.deepEqual(s.git(s.bob, "status", "--porcelain", "--untracked-files=all").split("\n").filter(line => /conflict/i.test(line)), [], "nothing was set aside as a copy");
-    assert.deepEqual(fs.readdirSync(path.join(s.bob, ".git/orbit-sync/held-aside")), [], "nothing left aside");
-    assert.deepEqual(bob.status().accessNotes.map(note => [note.kind, note.path]).sort(), [["orphan", "产品/规则/丢弃页.md"], ["orphan", "产品/规则/说明.md"]]);
+    assert.equal(fs.existsSync(path.join(s.bob, ".git/orbit-sync/held-aside")), false, "nothing was moved aside");
+    assert.deepEqual(bob.status().accessNotes.map(note => [note.kind, note.path]), [["orphan", "产品/规则/说明.md"]]);
     const deleted = heldRecords(s.bob).map(name => JSON.parse(fs.readFileSync(path.join(s.bob, ".git/orbit-sync/held-conflicts", name), "utf8")));
-    assert.deepEqual(deleted.map(item => [item.kind, item.deletedBy, item.path, item.theirsLogin]).sort(), [["deleted", "theirs", "产品/规则/丢弃页.md", "maint"], ["deleted", "theirs", "产品/规则/说明.md", "maint"]]);
+    assert.deepEqual(deleted.map(item => [item.kind, item.deletedBy, item.path, item.theirsLogin]), [["deleted", "theirs", "产品/规则/说明.md", "maint"]]);
     await bob.cycle("manual");
-    assert.deepEqual(bob.status().heldAccess.map(item => [item.path, item.action, Boolean(item.orphan)]).sort(), [["产品/规则/丢弃页.md", "create", true], ["产品/规则/说明.md", "create", true]]);
-    assert.equal(s.remoteText("产品/规则/说明.md"), null, "nothing of it published");
-    assert.equal(s.remoteText("产品/规则/丢弃页.md"), null);
+    assert.deepEqual(bob.status().heldAccess.map(item => [item.path, item.action, Boolean(item.orphan)]).sort(), [["产品/规则/改名页.md", "edit", false], ["产品/规则/说明.md", "create", true]]);
+    assert.deepEqual(["说明", "丢弃页", "改名页"].map(name => s.remoteText(`产品/规则/${name}.md`)), [null, null, "原文。\n"], "nothing of it published");
     const again = engine(s.env, s.bob, { access: rulesOf(RULES) });
     await again.cycle("manual");
-    assert.equal(again.status().heldAccess.every(item => item.orphan), true);
-    await again.discardHeld(["产品/规则/说明.md", "产品/规则/丢弃页.md"]);
-    assert.equal(s.read(s.bob, "产品/规则/说明.md"), null);
+    assert.deepEqual(again.status().heldAccess.map(item => [item.path, Boolean(item.orphan)]).sort(), [["产品/规则/改名页.md", false], ["产品/规则/说明.md", true]]);
+    await again.discardHeld(["产品/规则/说明.md", "产品/规则/改名页.md"]);
+    assert.deepEqual(["说明", "改名页"].map(name => s.read(s.bob, `产品/规则/${name}.md`)), [null, "原文。\n"]);
     assert.deepEqual(heldRecords(s.bob), [], "the records go with the discarded change");
     assert.equal(fs.existsSync(path.join(s.bob, ".git/orbit-sync/held-merges.json")), false);
   } finally { s.cleanup(); }
@@ -641,7 +743,7 @@ test("engine: the audit judges each pulled commit by the rules it was made under
   } finally { s.cleanup(); }
 });
 
-test("rules reader: a Git failure keeps the rules read last in this session; only without any read, or for a missing or invalid file, nothing is held (review S1)", async () => {
+test("rules reader: a Git failure keeps the rules read last in this session; without any read they count as unknown; a missing file, and an invalid one after it, hold nothing (review S1)", async () => {
   let failing = false, text = ACCESS_TEXT;
   const reader = rulesReader({ trustedText: async () => { if (failing) throw new Error("git log timed out"); return text; } });
   const first = await reader.accessFile();
@@ -653,7 +755,8 @@ test("rules reader: a Git failure keeps the rules read last in this session; onl
   assert.equal(reader.accessStatus().enforce, true);
   const fresh = rulesReader({ trustedText: async () => { throw new Error("git log timed out"); } });
   assert.equal(await fresh.accessFile(), null);
-  assert.match(fresh.problems.get("access"), /holds no change|不会因编辑规则暂留/);
+  assert.equal(fresh.accessFailed.unknown, true);
+  assert.match(fresh.problems.get("access"), /does not know them yet|还不知道现有的规则/);
   failing = false; text = null; reader.accessCache = undefined;
   assert.equal(await reader.accessFile(), null);
   text = "{ not json"; reader.accessCache = undefined;
@@ -683,7 +786,7 @@ test("rules reader: the audit takes the maintainers' committed rules, never a me
   } finally { s.cleanup(); }
 });
 
-test("engine: held-merges.json is written through a temporary file, and an unreadable one is kept beside and named (review S12)", async () => {
+test("engine: held-merges.json is written through a temporary file, and one that is damaged together with its copy is kept beside and named (review S12)", async () => {
   const s = scratch();
   try {
     const renames = [];
@@ -696,7 +799,7 @@ test("engine: held-merges.json is written through a temporary file, and an unrea
     await maint.cycle("manual");
     await bob.cycle("manual");
     assert.ok(renames.some(([from, to]) => from === "held-merges.json.tmp" && to === "held-merges.json"), JSON.stringify(renames));
-    fs.writeFileSync(path.join(s.bob, ".git/orbit-sync/held-merges.json"), "{ \"schema\": 1, \"paths\": {");
+    for (const name of ["held-merges.json", "held-merges.json.copy"]) fs.writeFileSync(path.join(s.bob, ".git/orbit-sync", name), "{ \"schema\": 1, \"paths\": {");
     const next = engine(s.env, s.bob, { access: rulesOf(RULES) });
     s.write(s.bob, "公开/随手记.md", "照常同步。\n");
     await next.cycle("manual");
@@ -778,7 +881,7 @@ test("engine: a verdict is judged again after a rewrite that keeps the size and 
   } finally { s.cleanup(); }
 });
 
-test("engine: the fast-forward never stashes held files, whatever merge.autoStash says (review N10)", async () => {
+test("engine: a pull never stashes held files, whatever merge.autoStash says (review N10)", async () => {
   const s = scratch();
   try {
     s.git(s.bob, "config", "merge.autoStash", "true");
@@ -790,307 +893,50 @@ test("engine: the fast-forward never stashes held files, whatever merge.autoStas
     s.write(s.maint, "产品/规则/说明.md", SAID.replace("第三段原文。", "第三段原文。maint。"));
     await maint.cycle("manual");
     await bob.cycle("manual");
-    const merge = calls.find(args => args.includes("merge") && args.includes("--ff-only"));
-    assert.ok(merge.includes("--no-autostash"), merge.join(" "));
+    assert.deepEqual(calls.filter(args => args.includes("merge") || args.includes("stash")), []);
     assert.equal(s.read(s.bob, "产品/规则/说明.md"), SAID.replace("第一段原文。", "第一段原文。bob。").replace("第三段原文。", "第三段原文。maint。"));
     assert.equal(s.git(s.bob, "stash", "list").trim(), "");
   } finally { s.cleanup(); }
 });
 
-const B = text => Buffer.from(text, "utf8");
 const OURS = SAID.replace("第二段原文。", "第二段由 bob 改写。");
 const THEIRS = SAID.replace("第二段原文。", "第二段由 maint 改写。").replace("第三段原文。", "第三段原文。maint 的补充。");
-const TYPED = OURS.replace("第一段原文。", "第一段原文。正在输入");
-async function settleOpen(state, { disk = OURS, base = SAID, theirs = THEIRS } = {}) {
-  const fake = Object.create(SyncEngine.prototype), files = new Map([["n.md", disk]]), records = [], written = [];
-  Object.assign(fake, { clock: { now: () => Date.now() }, stats: { editorMerges: 0 }, log: null, workFile: rel => rel,
-    blobAt: async spec => B(spec.startsWith("HEAD:") ? theirs : base), fs: { readFile: async () => files.get("n.md") }, recordEditorConflicts: async list => { records.push(...list); } });
-  const session = { paths: ["n.md"], read: async () => state, write: async (rel, text) => { written.push(text); files.set("n.md", text); return true; }, close() {} };
-  await SyncEngine.prototype.settleEditors.call(fake, session, "BEFORE", null);
-  return { records, written, file: files.get("n.md") };
-}
-
-test("editor merge: the conflict record survives when the editor's text changed after a save during the pull (review B1, settleEditors)", async () => {
-  const old = await settleOpen({ text: TYPED, seen: [OURS] });
-  assert.equal(old.records.length, 1, "one record (0.1.0-dev.5 kept only the last merge's conflicts, here none)");
-  assert.match(old.records[0].conflict.theirs, /maint 改写/);
-  assert.match(old.file, /第二段由 bob 改写/); assert.match(old.file, /maint 的补充/); assert.match(old.file, /正在输入/);
-  const now = await settleOpen({ text: TYPED, seen: [], base: SAID });
-  assert.equal(now.records.length, 1);
-  assert.equal(now.file, old.file);
-  assert.equal(mergeFile({ path: "n.md", base: B(SAID), ours: B(TYPED), theirs: B(THEIRS) }).conflicts.length, 1);
-});
-
-test("editor merge: an undo right after Obsidian's save stays undone, and typing a reload replaced comes back (undo diagnosis B)", async () => {
-  const marker = "第一段原文。刚输入又撤销";
-  const saved = SAID.replace("第一段原文。", marker), pulled = SAID.replace("第三段原文。", "第三段原文。bob 的补充。");
-  const undone = await settleOpen({ text: SAID, seen: [], base: SAID }, { disk: saved, base: SAID, theirs: pulled });
-  assert.equal(undone.file, pulled, "the undone text stays gone, the pulled change is there");
-  const overwritten = await settleOpen({ text: pulled, seen: [saved], base: pulled }, { disk: pulled, base: SAID, theirs: pulled });
-  assert.equal(overwritten.file, pulled.replace("第一段原文。", marker));
-  const later = pulled.replace("## 二", "## 二（新标题）");
-  const both = await settleOpen({ text: later, seen: [saved], base: pulled }, { disk: later, base: SAID, theirs: pulled });
-  assert.equal(both.file, later.replace("第一段原文。", marker));
-  const undoneAfter = await settleOpen({ text: pulled, seen: [saved], base: pulled }, { disk: later, base: SAID, theirs: pulled });
-  assert.equal(undoneAfter.file, pulled.replace("第一段原文。", marker), "the heading typed after the reload was undone and stays undone");
-});
-
-test("editor merge: text a newer write of the file removed does not come back from an editor that had not loaded it (review N7)", () => {
-  const { AccessPart } = require("../src/engine-access");
-  const B0 = "## 一\n\n原文。\n\n## 二\n\n原文。\n";
-  const older = `${B0}\n## 三\n\n临时行。\n`, newer = `${B0}\n## 三\n\n最终行。\n`, pulled = B0.replace("原文。\n\n## 二", "原文。团队补充。\n\n## 二");
-  const merge = editorBase => AccessPart.prototype.mergeOpen.call({}, { path: "n.md", baseText: B0, theirsText: pulled, saves: [newer], editor: older, editorBase, at: Date.now() });
-  const now = merge(older);
-  assert.equal(now.text, pulled.replace(/\n$/, `\n\n## 三\n\n最终行。\n`));
-  assert.doesNotMatch(now.text, /临时行/);
-  assert.match(merge(null).text, /临时行/);
-});
-
-test("editor merge: a held note open in an editor keeps its conflict record through a retried write (review B1, mergeHeldEditor)", async () => {
+test("engine: a held note whose merge cannot be written yet keeps the member's text, and the next cycle merges it with one conflict record", async () => {
   const s = scratch();
   try {
-    let writes = 0;
-    const session = file => ({ paths: [file], close() {},
-      read: async () => { const disk = s.read(s.bob, file); return { text: disk.replace("第一段原文。", "第一段原文。正在输入"), seen: [], base: disk }; },
-      write: async (rel, text) => { writes += 1; if (writes === 1) return false; fs.writeFileSync(path.join(s.bob, rel), text); return true; } });
-    const bob = engine(s.env, s.bob, { access: rulesOf(RULES), editors: async list => { const paths = await list(); return paths.includes("产品/规则/说明.md") ? session("产品/规则/说明.md") : null; } });
-    const maint = engine(s.env, s.maint, {});
+    const bob = engine(s.env, s.bob, { access: rulesOf(RULES) }), maint = engine(s.env, s.maint, {}), pending = path.join(s.bob, ".git/orbit-sync/held-merges.json"), { replaceText } = bob;
+    const failures = [async () => { throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" }); }, async () => false];
+    bob.replaceText = (...args) => (failures.shift() || replaceText).apply(bob, args);
     s.write(s.bob, "产品/规则/说明.md", OURS);
     await bob.cycle("manual");
     s.write(s.maint, "产品/规则/说明.md", THEIRS);
     await maint.cycle("manual");
     await bob.cycle("manual");
-    assert.equal(writes, 1);
-    assert.equal(heldRecords(s.bob).length, 0, "no record from the refused write");
-    assert.ok(fs.existsSync(path.join(s.bob, ".git/orbit-sync/held-merges.json")), "the merge waits");
+    assert.equal(s.read(s.bob, "产品/规则/说明.md"), OURS);
+    assert.ok(fs.existsSync(pending), "the merge waits");
     await bob.cycle("manual");
-    assert.equal(writes, 2);
     const text = s.read(s.bob, "产品/规则/说明.md");
-    assert.match(text, /第二段由 bob 改写/); assert.match(text, /maint 的补充/); assert.match(text, /正在输入/);
+    assert.match(text, /第二段由 bob 改写/); assert.match(text, /maint 的补充/);
     assert.doesNotMatch(text, /maint 改写/);
     const kept = heldRecords(s.bob);
     assert.equal(kept.length, 1, "exactly one record: maint's rewrite of paragraph two");
     assert.match(JSON.parse(fs.readFileSync(path.join(s.bob, ".git/orbit-sync/held-conflicts", kept[0]), "utf8")).theirs, /maint 改写/);
+    assert.equal(fs.existsSync(pending), false);
+  } finally { s.cleanup(); }
+});
+
+test("engine: a merge that an older build left waiting for a pause in typing is finished before anything of the note is committed", async () => {
+  const s = scratch(), note = "公开/随手记.md";
+  try {
+    const base = s.git(s.bob, "rev-parse", `HEAD:${note}`).trim();
+    s.write(s.maint, note, "公开的笔记。maint 的补充。\n");
+    s.git(s.maint, "commit", "-q", "-am", "team"); s.git(s.maint, "push", "-q", "origin", "collab");
+    s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
+    s.write(s.bob, note, "公开的笔记。\n\nbob 打的字。\n");
+    s.write(s.bob, ".git/orbit-sync/held-merges.json", JSON.stringify({ schema: 1, paths: { [note]: { base, at: Date.now(), kind: "editor" } } }));
+    await engine(s.env, s.bob, {}).cycle("manual");
+    assert.equal(s.remoteText(note), "公开的笔记。maint 的补充。\n\nbob 打的字。\n");
     assert.equal(fs.existsSync(path.join(s.bob, ".git/orbit-sync/held-merges.json")), false);
-  } finally { s.cleanup(); }
-});
-
-class StandInView {
-  constructor(file, text) { this.file = { path: file }; this.editor = {}; this.containerEl = { isConnected: true }; this.text = text; this.lastSavedData = text; }
-  getViewData() { return this.text; }
-  setViewData(data) { this.text = data; }
-}
-function sessionHost(views) {
-  const handlers = new Set();
-  const host = Object.assign(Object.create(SyncPlugin.prototype), { markdownViews: () => views, composed: async () => {},
-    app: { vault: { on: (name, fn) => { handlers.add(fn); return fn; }, offref: fn => handlers.delete(fn), getAbstractFileByPath: () => null } } });
-  const save = view => { view.lastSavedData = view.text; for (const fn of handlers) fn(view.file); };
-  const reload = (view, disk) => { view.lastSavedData = disk; view.setViewData(disk); };
-  return { host, save, reload, handlers };
-}
-
-test("editor session: the read keeps a save only when a reload from outside came after it, and gives the editor's baseline (undo diagnosis B)", async () => {
-  const before = "原文。\n", typed = "原文。刚输入\n", pulled = "原文。\nbob 的补充。\n";
-  {
-    const view = new StandInView("n.md", before), { host, save } = sessionHost([view]);
-    const session = await SyncPlugin.prototype.editorSession.call(host, async () => ["n.md"]);
-    view.text = typed; save(view); view.text = before;
-    assert.deepEqual(await session.read("n.md"), { text: before, seen: [], base: before });
-    session.close();
-    assert.equal(Object.hasOwn(view, "setViewData"), false, "the view's own method is back");
-  }
-  {
-    const view = new StandInView("n.md", before), { host, save, reload } = sessionHost([view]);
-    const session = await SyncPlugin.prototype.editorSession.call(host, async () => ["n.md"]);
-    view.text = typed; save(view); reload(view, pulled);
-    assert.deepEqual(await session.read("n.md"), { text: pulled, seen: [typed], base: pulled });
-    view.text = `${pulled}再输入\n`; save(view);
-    assert.deepEqual(await session.read("n.md"), { text: `${pulled}再输入\n`, seen: [typed], base: pulled });
-    session.close();
-  }
-  {
-    const view = new StandInView("n.md", before), { host, save } = sessionHost([view]);
-    const session = await SyncPlugin.prototype.editorSession.call(host, async () => ["n.md"]);
-    view.text = typed; save(view); view.lastSavedData = pulled; view.text = pulled;
-    assert.deepEqual(await session.read("n.md"), { text: pulled, seen: [typed], base: pulled });
-    session.close();
-  }
-  {
-    const view = new StandInView("n.md", before), { host, save } = sessionHost([view]);
-    const session = await SyncPlugin.prototype.editorSession.call(host, async () => ["n.md"]);
-    view.text = typed; save(view); view.containerEl.isConnected = false;
-    assert.deepEqual(await session.read("n.md"), { text: null, seen: [typed] });
-    session.close();
-  }
-});
-
-class PaneStandIn {
-  constructor(host, root, file, text) {
-    Object.assign(this, { host, root, file: { path: file }, text, lastSavedData: text, mode: "source", containerEl: { isConnected: true }, log: [], saves: 0 });
-    const pane = this;
-    this.editor = {
-      cm: { composing: false, dispatch(spec) { const { from, to, insert } = spec.changes; pane.text = pane.text.slice(0, from) + insert + pane.text.slice(to); pane.log.push({ how: "dispatch", from, to, insert, scroll: Boolean(spec.scrollIntoView) }); host.changed(pane); } },
-      getValue: () => pane.text, offsetToPos: offset => offset,
-      replaceRange(insert, from, to = from) { pane.text = pane.text.slice(0, from) + insert + pane.text.slice(to); pane.log.push({ how: "replaceRange", from, to, insert, scroll: true }); host.changed(pane); },
-    };
-  }
-  getMode() { return this.mode; }
-  getViewData() { return this.text; }
-  setViewData(data) { this.text = data; this.log.push({ how: "setViewData" }); }
-  type(more) { this.text += more; this.host.changed(this); }
-  async save() {
-    this.saves += 1;
-    if (this.lastSavedData === this.text) return;
-    this.lastSavedData = this.text;
-    fs.writeFileSync(path.join(this.root, ...this.file.path.split("/")), this.text);
-    this.host.modified(this.file);
-  }
-}
-function paneHost(root) {
-  const handlers = new Set(), panes = [];
-  const host = Object.assign(Object.create(SyncPlugin.prototype), { panes, modifies: [],
-    markdownViews: () => panes.filter(pane => pane.containerEl.isConnected),
-    app: { vault: { on: (name, fn) => { handlers.add(fn); return fn; }, offref: fn => handlers.delete(fn), getAbstractFileByPath: rel => ({ path: rel }),
-      modify: async (file, text) => { host.modifies.push(file.path); fs.writeFileSync(path.join(root, ...file.path.split("/")), text); },
-      adapter: { read: async rel => fs.readFileSync(path.join(root, ...rel.split("/")), "utf8") } } },
-    changed(pane) { setTimeout(() => { for (const other of panes) if (other !== pane && other.file.path === pane.file.path && other.text !== pane.text) other.setViewData(pane.text, false); }, 10); },
-    modified(file) { for (const fn of handlers) fn(file); },
-  });
-  host.open = (file, text) => { const pane = new PaneStandIn(host, root, file, text); panes.push(pane); return pane; };
-  host.listeners = () => handlers.size;
-  host.editors = (after = null) => async list => {
-    const session = await SyncPlugin.prototype.editorSession.call(host, list);
-    if (!session || !after) return session;
-    const read = session.read;
-    session.read = async rel => { const state = await read(rel); after(rel, state); return state; };
-    return session;
-  };
-  return host;
-}
-
-test("editor write: typing since the merge's read is never replaced; the change is the smallest range, without scrolling; a composition or another pane holds it back", async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-sync-write-"));
-  try {
-    const host = paneHost(root), file = "n.md", B0 = "第一段。\n\n第二段。\n";
-    fs.writeFileSync(path.join(root, file), B0);
-    const write = (pane, text, from, panes = [pane]) => SyncPlugin.prototype.writeThroughEditor.call(host, pane, text, from, panes);
-    const pane = host.open(file, B0);
-    pane.type("刚输入");
-    assert.equal(await write(pane, `${B0}团队补充。\n`, B0), "changed");
-    assert.equal(pane.text, `${B0}刚输入`);
-    assert.deepEqual(pane.log, []);
-    assert.equal(await write(pane, "第一段。maint\n\n第二段。\n刚输入", `${B0}刚输入`), true);
-    assert.deepEqual(pane.log, [{ how: "dispatch", from: 4, to: 4, insert: "maint", scroll: false }]);
-    assert.equal(fs.readFileSync(path.join(root, file), "utf8"), "第一段。maint\n\n第二段。\n刚输入");
-    pane.log.length = 0;
-    pane.text = pane.lastSavedData = "a😀b";
-    await write(pane, "a😁b", "a😀b");
-    assert.deepEqual(pane.log, [{ how: "dispatch", from: 1, to: 3, insert: "😁", scroll: false }], "a surrogate pair is never split");
-    const composing = host.open("c.md", "x\n");
-    composing.editor.cm.composing = true;
-    globalThis.window ??= { setTimeout, clearTimeout };
-    const started = Date.now();
-    assert.equal(await write(composing, "x\ny\n", "x\n"), "changed");
-    assert.ok(Date.now() - started < 300, `waited ${Date.now() - started} ms`);
-    assert.equal(composing.text, "x\n");
-    fs.writeFileSync(path.join(root, "two.md"), B0);
-    const left = host.open("two.md", B0), right = host.open("two.md", B0);
-    right.text = `${B0}右边刚输入`;
-    assert.equal(await write(left, `${B0}合并`, B0, [left, right]), "changed");
-    assert.equal(left.text, B0);
-    left.text = right.text;
-    assert.equal(await write(left, `第一段。团队\n\n第二段。\n右边刚输入`, right.text, [left, right]), true);
-    await new Promise(resolve => setTimeout(resolve, 30));
-    assert.equal(right.text, left.text);
-    fs.writeFileSync(path.join(root, "read.md"), B0);
-    const reading = host.open("read.md", B0);
-    reading.mode = "preview";
-    assert.equal(await write(reading, `${B0}合并`, B0), true);
-    assert.deepEqual(reading.log.map(entry => entry.how), ["setViewData"]);
-    fs.writeFileSync(path.join(root, "stale.md"), "磁盘上的旧版本。\n");
-    const stale = host.open("stale.md", "编辑器里的版本。\n");
-    host.modifies.length = 0;
-    assert.equal(await write(stale, "编辑器里的版本。\n", "编辑器里的版本。\n"), true);
-    assert.equal(fs.readFileSync(path.join(root, "stale.md"), "utf8"), "编辑器里的版本。\n");
-    assert.deepEqual(host.modifies, [], "no vault.modify over a live editor");
-    assert.equal(stale.saves, 2);
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
-});
-
-const TYPING = "公开/打字.md", TYPED_T = SAID.replace("第一段原文。", "第一段原文。maint 的补充。");
-async function typingCase(s) {
-  s.write(s.maint, TYPING, SAID);
-  s.git(s.maint, "add", "-A"); s.git(s.maint, "commit", "-q", "-m", "note"); s.git(s.maint, "push", "-q", "origin", "collab");
-  s.git(s.bob, "pull", "-q", "origin", "collab");
-  const host = paneHost(s.bob);
-  s.write(s.maint, TYPING, TYPED_T);
-  s.git(s.maint, "commit", "-q", "-am", "maint's change"); s.git(s.maint, "push", "-q", "origin", "collab");
-  return host;
-}
-
-test("editor merge: text typed between the merge's read and its write survives with the pulled change (settleEditors)", async () => {
-  const s = scratch();
-  try {
-    const host = await typingCase(s), pane = host.open(TYPING, SAID);
-    pane.type("bob 打字一。\n");
-    let typed = 0;
-    const bob = engine(s.env, s.bob, { editors: host.editors((rel, state) => { if (rel === TYPING && typeof state.text === "string" && typed++ === 0) pane.type("bob 打字二。\n"); }) });
-    await bob.cycle("manual");
-    assert.equal(pane.text, `${TYPED_T}bob 打字一。\nbob 打字二。\n`, "both typings and maint's change");
-    assert.equal(s.read(s.bob, TYPING), pane.text);
-    assert.deepEqual(pane.log.filter(entry => entry.how !== "setViewData"), [{ how: "dispatch", from: SAID.indexOf("第一段原文。") + 6, to: SAID.indexOf("第一段原文。") + 6, insert: "maint 的补充。", scroll: false }]);
-    await bob.cycle("manual");
-    assert.equal(s.remoteText(TYPING), pane.text, "published whole");
-  } finally { s.cleanup(); }
-});
-
-test("editor merge: when every try meets new typing the member's text stays, and the pulled change waits for the next commit step, never the other way round (settleEditors)", async () => {
-  const s = scratch();
-  try {
-    const host = await typingCase(s), pane = host.open(TYPING, SAID);
-    pane.type("bob 打字一。\n");
-    let typing = true, count = 0;
-    const bob = engine(s.env, s.bob, { editors: host.editors((rel, state) => { if (typing && rel === TYPING && typeof state.text === "string") pane.type(`输入 ${++count}。\n`); }) });
-    await bob.cycle("manual");
-    assert.equal(count, 3, "three tries");
-    assert.equal(pane.text, `${SAID}bob 打字一。\n输入 1。\n输入 2。\n输入 3。\n`, "the member's text stays as typed; nothing was written over it");
-    assert.equal(JSON.parse(fs.readFileSync(path.join(s.bob, ".git/orbit-sync/held-merges.json"), "utf8")).paths[TYPING].kind, "editor");
-    await pane.save();
-    await bob.cycle("manual");
-    assert.equal(s.remoteText(TYPING), TYPED_T, "never published without maint's change");
-    assert.deepEqual(bob.status().heldAccess, []);
-    typing = false;
-    await bob.cycle("manual");
-    const merged = `${TYPED_T}bob 打字一。\n输入 1。\n输入 2。\n输入 3。\n输入 4。\n输入 5。\n输入 6。\n`;
-    assert.equal(pane.text, merged);
-    assert.equal(s.read(s.bob, TYPING), merged);
-    await bob.cycle("manual");
-    assert.equal(s.remoteText(TYPING), merged);
-    assert.equal(fs.existsSync(path.join(s.bob, ".git/orbit-sync/held-merges.json")), false);
-  } finally { s.cleanup(); }
-});
-
-test("editor merge: text typed during the merge of a held note survives too, and the note open in two panes gets one write (mergeHeldEditor)", async () => {
-  const s = scratch();
-  try {
-    const host = paneHost(s.bob);
-    s.write(s.bob, "产品/规则/说明.md", OURS);
-    const left = host.open("产品/规则/说明.md", OURS), right = host.open("产品/规则/说明.md", OURS);
-    let typed = 0;
-    const bob = engine(s.env, s.bob, { access: rulesOf(RULES), editors: host.editors((rel, state) => { if (typeof state.text === "string" && typed++ === 0) right.type("右边正在输入。\n"); }) });
-    await bob.cycle("manual");
-    assert.equal(bob.status().heldAccess.length, 1);
-    s.write(s.maint, "产品/规则/说明.md", SAID.replace("第三段原文。", "第三段原文。maint 的补充。"));
-    s.git(s.maint, "commit", "-q", "-am", "maint"); s.git(s.maint, "push", "-q", "origin", "collab");
-    await bob.cycle("manual");
-    await new Promise(resolve => setTimeout(resolve, 30));
-    const expected = `${OURS.replace("第三段原文。", "第三段原文。maint 的补充。")}右边正在输入。\n`;
-    assert.equal(left.text, expected);
-    assert.equal(right.text, expected, "Obsidian copied the one write to the other pane");
-    assert.equal(s.read(s.bob, "产品/规则/说明.md"), expected);
-    assert.equal(left.log.filter(entry => entry.how === "dispatch").length, 1);
-    assert.equal(right.log.filter(entry => entry.how === "dispatch").length, 0);
-    assert.doesNotMatch(s.remoteText("产品/规则/说明.md"), /bob 改写/, "still held");
   } finally { s.cleanup(); }
 });
 
@@ -1109,14 +955,6 @@ test("guard: a page's review decision is set only where the review service would
   assert.equal(judge(withLive, approve(withLive, PAGE_ALICE), "alice").exempt, false, "the page's live decision stays");
   assert.equal(judge(page, approve(page, ID3), "alice").exempt, false, "a decision that is not the page's");
   assert.equal(judge(page, plan(page, { orbit_review_decision: PAGE_BOB }), "bob", null, { path: "" }).exempt, false);
-});
-
-test("editor merge: a copy from another pane that had not taken in the pull does not drop the pulled change (second review N1)", () => {
-  const { AccessPart } = require("../src/engine-access");
-  const B0 = "甲。\n\n乙。\n", pulled = "甲。maint 补充。\n\n乙。\n", copy = "甲。\n\n乙。右边输入。\n";
-  const merge = input => AccessPart.prototype.mergeOpen.call({}, { path: "n.md", baseText: B0, theirsText: pulled, saves: [], at: Date.now(), ...input });
-  assert.equal(merge({ editor: copy, editorBase: pulled }).text, "甲。maint 补充。\n\n乙。右边输入。\n");
-  assert.equal(merge({ editor: B0, editorBase: "甲。\n\n乙。刚输入。\n" }).text, pulled);
 });
 
 test("rules reader: the rules read last are kept on the device, so a Git failure at a session's first read keeps them (second review R1)", async () => {
@@ -1267,175 +1105,6 @@ test("engine: a held change that a pull cannot pass goes to kept/ with a note, a
     assert.equal(fs.readlinkSync(path.join(s.bob, "产品/规则/说明.md")), "投票页.md");
     assert.equal(s.read(s.bob, "产品/规则/目录/a.md"), "团队的文件夹。\n");
     assert.deepEqual(bob.status().heldAccess, []);
-  } finally { s.cleanup(); }
-});
-
-test("engine: a merge that waits for typing is listed after two minutes, merges on request, and its pull waits rather than lose a side (second review R6)", async () => {
-  const s = scratch();
-  try {
-    const host = await typingCase(s), pane = host.open(TYPING, SAID);
-    pane.type("bob 打字一。\n");
-    let typing = true;
-    const bob = engine(s.env, s.bob, { editors: host.editors((rel, state) => { if (typing && rel === TYPING && typeof state.text === "string") pane.type("又一字。"); }) });
-    await bob.cycle("manual");
-    const file = path.join(s.bob, ".git/orbit-sync/held-merges.json");
-    const age = ms => { const value = JSON.parse(fs.readFileSync(file, "utf8")); value.paths[TYPING].at = Date.now() - ms; fs.writeFileSync(file, JSON.stringify(value)); bob.pendingHeld = null; };
-    await pane.save();
-    await bob.cycle("manual");
-    assert.deepEqual(bob.status().waitingMerge, [], "not listed in its first two minutes");
-    age(3 * 60000);
-    await bob.cycle("manual");
-    assert.deepEqual(bob.status().waitingMerge.map(item => item.path), [TYPING]);
-    assert.equal(s.remoteText(TYPING), TYPED_T, "never published without maint's change");
-    typing = false;
-    bob.stopped = false;
-    assert.equal((await bob.mergeDeferred(TYPING)).merged, true);
-    bob.stop();
-    assert.match(pane.text, /maint 的补充/);
-    assert.match(pane.text, /bob 打字一/);
-    assert.equal(s.remoteText(TYPING), pane.text);
-    assert.deepEqual(bob.status().waitingMerge, []);
-  } finally { s.cleanup(); }
-});
-
-test("engine: after ten minutes a merge that waits for typing goes through the file, and the note syncs once the file holds the pulled change (second review R6)", async () => {
-  const s = scratch();
-  try {
-    const host = await typingCase(s), pane = host.open(TYPING, SAID);
-    pane.type("bob 打字一。\n");
-    const bob = engine(s.env, s.bob, { editors: host.editors((rel, state) => { if (rel === TYPING && typeof state.text === "string") pane.type("又一字。"); }) });
-    await bob.cycle("manual");
-    await pane.save();
-    const file = path.join(s.bob, ".git/orbit-sync/held-merges.json"), value = JSON.parse(fs.readFileSync(file, "utf8"));
-    value.paths[TYPING].at = Date.now() - 11 * 60000; fs.writeFileSync(file, JSON.stringify(value)); bob.pendingHeld = null;
-    const typed = pane.lastSavedData;
-    await bob.cycle("manual");
-    assert.equal(s.read(s.bob, TYPING), `${TYPED_T}bob 打字一。\n又一字。又一字。又一字。`);
-    assert.equal(typed.includes("maint"), false);
-    await bob.cycle("manual");
-    assert.equal(s.remoteText(TYPING), `${TYPED_T}bob 打字一。\n又一字。又一字。又一字。`, "published once the file held the pulled change");
-    assert.equal(fs.existsSync(file), false);
-  } finally { s.cleanup(); }
-});
-
-test("engine: a note whose editor merge waits is merged and committed before the next pull, which deletes it: never put aside (second review R7)", async () => {
-  const s = scratch();
-  try {
-    const host = await typingCase(s), pane = host.open(TYPING, SAID);
-    pane.type("bob 打字一。\n");
-    let budget = Infinity;
-    const asides = [];
-    const bob = engine(s.env, s.bob, { editors: host.editors((rel, state) => { if (rel === TYPING && typeof state.text === "string" && budget-- > 0) pane.type("又一字。"); }) });
-    bob.fs = { ...fs.promises, rename: async (from, to) => { if (String(to).includes("held-aside")) asides.push(to); return fs.promises.rename(from, to); } };
-    await bob.cycle("manual");
-    assert.equal(JSON.parse(fs.readFileSync(path.join(s.bob, ".git/orbit-sync/held-merges.json"), "utf8")).paths[TYPING].kind, "editor");
-    await pane.save();
-    s.git(s.maint, "rm", "-q", TYPING); s.git(s.maint, "commit", "-q", "-m", "delete"); s.git(s.maint, "push", "-q", "origin", "collab");
-    await bob.cycle("manual");
-    assert.equal(bob.status().state, "waiting");
-    assert.notEqual(s.git(s.bob, "rev-parse", "HEAD").trim(), s.git(s.remote, "rev-parse", "collab").trim());
-    assert.ok(fs.existsSync(path.join(s.bob, TYPING)));
-    budget = 3;
-    await bob.cycle("manual");
-    const text = s.read(s.bob, TYPING);
-    assert.match(text, /maint 的补充/);
-    assert.match(text, /bob 打字一/);
-    assert.equal(s.git(s.bob, "rev-parse", "HEAD").trim(), s.git(s.remote, "rev-parse", "collab").trim(), "pulled and pushed");
-    assert.equal(s.remoteText(TYPING), text, "the note stays for the team, with bob's text and maint's change");
-    const records = s.git(s.remote, "-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", "collab").split("\n").filter(name => /conflicts\/[^/]+\.json$/.test(name));
-    assert.ok(records.some(name => { const item = JSON.parse(s.git(s.remote, "show", `collab:${name}`)); return item.kind === "deleted" && item.path === TYPING; }), "a deleted record");
-    assert.deepEqual(asides, [], "never put aside");
-    assert.equal(pane.containerEl.isConnected, true);
-    assert.deepEqual(bob.status().accessNotes.filter(note => note.kind === "orphan"), []);
-  } finally { s.cleanup(); }
-});
-
-test("engine: the editor session closes even when the held merges fail (second review N2)", async () => {
-  const s = scratch();
-  try {
-    const host = await typingCase(s), pane = host.open(TYPING, SAID);
-    const bob = engine(s.env, s.bob, { editors: host.editors() });
-    bob.settleHeld = async () => { throw new Error("disk full"); };
-    await bob.cycle("manual");
-    assert.equal(Object.hasOwn(pane, "setViewData"), false, "the view's own method is back");
-    assert.equal(host.listeners(), 0, "the modify listener is gone");
-  } finally { s.cleanup(); }
-});
-
-test("editor merge: a write that throws defers the merge instead of dropping it (second review N3)", async () => {
-  const fake = Object.create(SyncEngine.prototype), deferred = [];
-  Object.assign(fake, { clock: { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms) }, stats: { editorMerges: 0 }, log: null, workFile: rel => rel,
-    blobAt: async spec => B(spec.startsWith("HEAD:") ? THEIRS : SAID), fs: { readFile: async () => OURS }, recordEditorConflicts: async () => {}, deferEditorMerge: async rel => { deferred.push(rel); } });
-  const session = { paths: ["n.md"], read: async () => ({ text: TYPED, seen: [], base: SAID }), write: async () => { throw new TypeError("not this editor"); }, close() {} };
-  await SyncEngine.prototype.settleEditors.call(fake, session, "BEFORE", null);
-  assert.deepEqual(deferred, ["n.md"]);
-});
-
-test("engine: a rule hold is never hidden behind a merge that waits for typing (second review N10)", async () => {
-  const s = scratch();
-  try {
-    const host = paneHost(s.bob), pane = host.open("产品/规则/说明.md", SAID);
-    pane.type("先输入。\n");
-    const bob = engine(s.env, s.bob, { access: rulesOf(RULES), editors: host.editors((rel, state) => { if (typeof state.text === "string") pane.type("又一字。"); }) });
-    s.write(s.maint, "产品/规则/说明.md", SAID.replace("第三段原文。", "第三段原文。maint。"));
-    s.git(s.maint, "commit", "-q", "-am", "maint"); s.git(s.maint, "push", "-q", "origin", "collab");
-    await bob.cycle("manual");
-    assert.equal(JSON.parse(fs.readFileSync(path.join(s.bob, ".git/orbit-sync/held-merges.json"), "utf8")).paths["产品/规则/说明.md"].kind, "editor", "the merge waits for typing");
-    await pane.save();
-    await bob.cycle("manual");
-    assert.deepEqual(bob.status().heldAccess.map(item => [item.path, item.reason]), [["产品/规则/说明.md", "rules"]]);
-    assert.doesNotMatch(s.remoteText("产品/规则/说明.md"), /又一字/);
-  } finally { s.cleanup(); }
-});
-
-test("engine: a pull that would rewrite a note while an input method composes in it waits a few seconds, at most about ten in a row; commits go on", async () => {
-  const s = scratch();
-  try {
-    const host = await typingCase(s), pane = host.open(TYPING, SAID), other = host.open("公开/随手记.md", "公开的笔记。\n");
-    pane.type("bob 打字。");
-    pane.editor.cm.composing = true;
-    s.write(s.bob, "公开/可移动.md", "要移动的笔记。bob 改。\n");
-    let now = Date.now();
-    const bob = engine(s.env, s.bob, { editors: host.editors() });
-    bob.clock.now = () => now;
-    await bob.cycle("manual");
-    assert.equal(bob.status().state, "waiting");
-    assert.equal(bob.status().detail, TYPING);
-    assert.equal(s.read(s.bob, TYPING), SAID);
-    assert.equal(s.git(s.bob, "show", `HEAD:${TYPING}`), SAID, "not pulled");
-    assert.equal(pane.text, `${SAID}bob 打字。`);
-    assert.deepEqual(pane.log, []);
-    assert.equal(host.listeners(), 0);
-    assert.equal(Object.hasOwn(pane, "setViewData"), false);
-    assert.equal(s.git(s.bob, "status", "--porcelain", "--", "公开/可移动.md"), "", "the other note is committed");
-    now += 3000;
-    await bob.cycle("timer");
-    assert.equal(bob.status().state, "waiting");
-    assert.equal(s.read(s.bob, TYPING), SAID);
-    pane.editor.cm.composing = false; other.editor.cm.composing = true;
-    now += 3000;
-    await bob.cycle("timer");
-    assert.equal(bob.status().state, "synced");
-    assert.equal(pane.text, `${TYPED_T}bob 打字。`);
-    assert.equal(s.read(s.bob, TYPING), pane.text);
-    assert.equal(s.remoteText("公开/可移动.md"), "要移动的笔记。bob 改。\n");
-    s.git(s.maint, "pull", "-q", "--ff-only", "origin", "collab");
-    s.write(s.maint, "公开/随手记.md", "公开的笔记。maint 改。\n");
-    s.git(s.maint, "commit", "-q", "-am", "maint again"); s.git(s.maint, "push", "-q", "origin", "collab");
-    now += 60000;
-    await bob.cycle("manual");
-    assert.equal(bob.status().state, "waiting");
-    assert.equal(s.read(s.bob, "公开/随手记.md"), "公开的笔记。\n");
-    now += 9000;
-    await bob.cycle("timer");
-    assert.equal(bob.status().state, "waiting", "within ten seconds");
-    assert.equal(s.read(s.bob, "公开/随手记.md"), "公开的笔记。\n");
-    now += 1000;
-    await bob.cycle("timer");
-    assert.equal(bob.status().state, "synced", "pulled after ten seconds");
-    assert.equal(s.read(s.bob, "公开/随手记.md"), "公开的笔记。maint 改。\n");
-    assert.equal(s.git(s.bob, "rev-parse", "HEAD").trim(), s.git(s.remote, "rev-parse", "collab").trim());
-    assert.equal(s.remoteText(TYPING), `${TYPED_T}bob 打字。`, "the merged typing went out too");
   } finally { s.cleanup(); }
 });
 

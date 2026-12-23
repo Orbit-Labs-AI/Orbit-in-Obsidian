@@ -3,12 +3,14 @@
 const { TFolder, AbstractInputSuggest, setIcon, parseYaml } = require("obsidian");
 const { renderPerson, pickMembers, validateAlias, mentionToken, MAX_ALIAS_LENGTH } = require("../../orbit-collab-core/people");
 const { t } = require("../../orbit-core/runtime/i18n");
+const { isAssigned } = require("../../orbit-core/collab/assignees");
+const { tasksWithPages } = require("../../orbit-core/collab/notification-links");
 const { splitFrontmatter } = require("../../orbit-collab-core/markdown");
-const { documentPolicy } = require("../../orbit-collab-core/document-metadata");
-const { PRIORITIES, PERMISSIONS, canEdit, canChangePolicy } = require("../../orbit-collab-core/permissions");
-const { folderPaths } = require("../../orbit-collab-core/member-folders");
+const { setAsideReason } = require("../../orbit-collab-core/set-aside");
+const { readDocument, taskStoreOf, DOCUMENTS_CHANGED } = require("../../orbit-core/collab/document-store");
+const { PRIORITIES, PERMISSIONS, WAITS_FOR_OWNER, canEdit, canChangePolicy, assertCanEdit } = require("../../orbit-collab-core/permissions");
 const {
-  PRIORITY_LABELS, PERMISSION_LABELS, OrbitModal, fail, div, span, pluginApi, openNote, fmtTime,
+  PRIORITY_LABELS, PERMISSION_LABELS, OrbitModal, refuse, fail, div, span, pluginApi, openNote, fmtTime,
   messageOf, hasConflicts, memberLabel, button, iconBtn, setLabel, chip, bannerBox, banner,
   personTag, checkRow, arrowKeys, diagnosticText,
 } = require("./ui");
@@ -38,19 +40,6 @@ function memberChips(parent, login, actor, member, plugin) {
 
 const isBlocked = v => Boolean(v && !v.ok && (v.enforced || v.reason === "loading" || v.reason === "protected"));
 
-const SET_ASIDE_REASONS = Object.freeze([
-  [/metadata delimiter/i, "A task's hidden data line is damaged, usually because a link was written into the middle of it."],
-  [/task region/i, "The markers that enclose the task list are missing or out of order."],
-  [/status headings/i, "A status heading of the task list was changed, removed or moved."],
-  [/duplicate|primary anchors/i, "Two tasks carry the same ID, often after a task was copied."],
-  [/1 MiB/i, "The note is larger than 1 MiB."],
-  [/cycle/i, "Tasks name each other as parents in a loop."],
-]);
-function setAsideReason(entry) {
-  const known = SET_ASIDE_REASONS.find(([pattern]) => pattern.test(entry.message || ""));
-  const reason = known ? t(known[1]) : entry.stage === "reconcile" ? t("The note disagrees with the task records about a task.") : t(entry.message || "Unknown error.");
-  return Number.isInteger(entry.line) ? t("Line {line}: {reason}", { line: entry.line, reason }) : reason;
-}
 function setAsideBanner(parent, entries, { plugin, close, busy }) {
   const body = banner(parent, "warning",
     t("{count} note(s) could not be read for tasks. Orbit keeps the tasks it read from them last and changes nothing in them.", { count: entries.length }),
@@ -69,6 +58,9 @@ function setAsideBanner(parent, entries, { plugin, close, busy }) {
       close();
       void Promise.resolve().then(() => require("../../orbit-core/collab/changes").openChanges(plugin.app, entry.path)).catch(e => plugin.notifyError(e));
     }, { small: true, quiet: true, hook: "history-set-aside" });
+    if (entry.stage === "converted-twice" && entry.owner === plugin.getActor()) {
+      const keep = button(acts, t("Keep both tasks"), () => void busy(keep, () => plugin.workspaceService.keepBothTasks(entry.path)), { small: true, hook: "keep-both-tasks" });
+    }
   }
   const again = button(body, t("Check again"), () => void busy(again, () => plugin.workspaceService.recheck(entries.map(e => e.path))), { small: true, hook: "recheck-set-aside" });
 }
@@ -126,7 +118,7 @@ class IdentityOverviewModal extends IdentityModal {
     const diagnostics = plugin.journal.errors();
     const problems = plugin.problems();
     const setAside = typeof plugin.workspaceService?.setAside === "function" ? plugin.workspaceService.setAside() : [];
-    if (this.changedSince("banners", [state, problems, diagnostics.map(diagnosticText), setAside.map(e => [e.path, e.stage, e.message, e.line])])) {
+    if (this.changedSince("banners", [state, problems, diagnostics.map(diagnosticText), setAside.map(e => [e.path, e.owner, e.stage, e.message, e.line])])) {
       const fix = t("Set user.email as shown under How identity works, then refresh.");
       this.banners.empty();
       if (state === "none" && !plugin.identityError) banner(this.banners, "warning", t("No GitHub noreply identity was found in this vault's Git configuration."), fix);
@@ -208,6 +200,7 @@ class MemberCardModal extends IdentityModal {
     this.watch(() => this.render());
     inp.focus?.();
     inp.select?.();
+    this.showToAuthor();
   }
   render() {
     const actor = this.plugin.getActor();
@@ -263,7 +256,7 @@ class MemberCardModal extends IdentityModal {
     this.help(this.aliasesEl, t("Old aliases keep pointing to you, so earlier @-mentions still work. They cannot be removed."));
   }
   submit() {
-    const actor = this.plugin.getActor();
+    const { author: actor } = this.authorOnly;
     const heads = this.plugin.journal.get("member", actor)?.heads || [];
     return this.runBusy(this.saveButton, () => this.publish(actor, heads));
   }
@@ -335,6 +328,7 @@ class NewNoteModal extends IdentityModal {
     this.watch(() => this.render());
     this.titleInput.focus?.();
     this.titleInput.select?.();
+    this.showToAuthor();
   }
   folders() {
     if (!this.folderList) {
@@ -384,7 +378,7 @@ class NewNoteModal extends IdentityModal {
   }
   async create() {
     await this.plugin.access?.ready?.();
-    const actor = this.plugin.getActor();
+    const actor = this.authorOnly.author;
     const p = this.path;
     const problem = actor ? this.pathProblem() : "";
     if (problem) { this.errorEl.setText(problem); return null; }
@@ -420,15 +414,33 @@ class MemberProfileModal extends IdentityModal {
     this.aliasesEl = div(this.contentEl);
     this.statsList = div(this.section("", "orbit-identity-work"), "orbit-identity-stats");
     this.footerEl = this.footer();
-    this.watch(() => this.render());
+    this.refs.push(this.app.workspace.on("orbit-references:changed", () => this.render()));
+    this.watch(() => { this.render(); void this.findTasks(); });
     this.focusAfterOpen(this.primaryButton);
+  }
+  async findTasks() {
+    const turn = this.taskLookup = (this.taskLookup || 0) + 1;
+    try {
+      const file = await this.plugin.memberTaskFile?.(this.login);
+      if (this.closed || this.taskLookup !== turn) return;
+      this.taskFile = file;
+      this.render();
+    } catch (error) { if (!this.closed && this.taskLookup === turn) this.showError(error); }
+  }
+  async openTasks() {
+    try {
+      const file = await this.plugin.memberTaskFile(this.login);
+      if (this.closed) return;
+      if (!file) fail("Document is missing or outside the allowed scope.");
+      this.close();
+      openNote(this.plugin, file);
+    } catch (error) { if (!this.closed) this.showError(error); }
   }
   counts() {
     try {
       let tasks = 0, mentions = 0;
-      for (const r of this.plugin.api.list("task")) {
-        const people = r.assignees || r.values.assignees || (r.values.assignee ? [r.values.assignee] : []);
-        if (r.values.archived || ["done", "canceled"].includes(r.values.status) || !people.includes(this.login)) continue;
+      for (const r of tasksWithPages(this.app, this.plugin.api.list("task"))) {
+        if (r.values.archived || ["done", "canceled"].includes(r.values.status) || !isAssigned(r, this.login)) continue;
         if (["mention", "request"].includes(r.nativeKind)) mentions += 1;
         else tasks += 1;
       }
@@ -466,10 +478,10 @@ class MemberProfileModal extends IdentityModal {
       }
     }
     const board = pluginApi(this.app, "orbit-board");
-    const tasks = plugin.memberTaskFile?.(this.login) ?? this.app.vault.getAbstractFileByPath(folderPaths(this.login, label, plugin.settings).tasksPath);
+    const tasks = this.taskFile;
     if (this.changedSince("actions", [typeof board?.openForMember, tasks?.path || "", actor])) {
       this.footerEl.empty();
-      if (tasks?.extension === "md") button(this.footerEl, t("Open task list"), () => { this.close(); openNote(plugin, tasks); }, { quiet: true, icon: "file-text" });
+      if (tasks?.extension === "md") button(this.footerEl, t("Open task list"), () => void this.openTasks(), { quiet: true, icon: "file-text" });
       if (this.login === actor) button(this.footerEl, t("Edit my alias"), () => { this.close(); plugin.openMemberCard(); }, { quiet: true });
       div(this.footerEl, "orbit-ui-spacer");
       this.primaryButton = typeof board?.openForMember === "function"
@@ -480,7 +492,7 @@ class MemberProfileModal extends IdentityModal {
 }
 
 class DocumentPolicyModal extends IdentityModal {
-  constructor(plugin, file) { super(plugin); Object.assign(this, { file, base: null, draft: null }); }
+  constructor(plugin, file) { super(plugin); Object.assign(this, { file, base: null, draft: null, answers: new Map() }); }
   onOpen() {
     super.onOpen();
     this.frame(t("Document priority and permission"));
@@ -492,44 +504,44 @@ class DocumentPolicyModal extends IdentityModal {
     this.errorEl = this.errorArea();
     this.saveButton = this.cancelSave(t("Save"));
     this.saveButton.disabled = true;
+    this.refs.push(this.app.workspace.on(DOCUMENTS_CHANGED, () => { if (!this.base && !this.closed) void this.load(); }));
+    this.refs.push(this.app.workspace.on("orbit-access:changed", () => this.updateHint()));
+    this.showToAuthor();
     void this.load();
   }
   async read() {
     this.plugin.assertActive();
     this.plugin.validateNotePath(this.file.path);
     const raw = await this.app.vault.read(this.file);
-    const base = documentPolicy(splitFrontmatter(raw, parseYaml).properties);
-    const stored = await this.plugin.readDocumentMeta?.(this.file.path) ?? this.plugin.workspaceService?.getDocumentPolicy?.(this.file.path) ?? null;
-    if (stored && typeof stored === "object") {
-      if (PRIORITIES.includes(stored.priority)) base.values.priority = stored.priority;
-      if (PERMISSIONS.includes(stored.permission)) base.values.permission = stored.permission;
-      if (Array.isArray(stored.editors)) base.values.editors = [...stored.editors];
+    let frontmatter;
+    try { frontmatter = splitFrontmatter(raw, parseYaml).properties; }
+    catch (error) {
+      frontmatter = require("../../orbit-core/collab/note-policy").policyProperties(raw);
+      if (!frontmatter) throw error;
     }
-    return { raw, policy: base };
+    const doc = readDocument(this.app, this.file.path, frontmatter);
+    if (doc.state === "loading") throw refuse(t("Document permissions are still loading. Wait a moment and try again."), "NOT_READY");
+    return { frontmatter, doc };
   }
   async load() {
     try {
       await this.plugin.access?.ready?.();
-      const { policy } = await this.read();
-      if (this.closed) return;
-      this.base = policy;
-      this.draft = { priority: policy.values.priority, permission: policy.values.permission, editors: [...policy.values.editors] };
+      const { doc } = await this.read();
+      if (this.closed || this.base) return;
+      this.refreshDraft(doc);
+      this.errorEl.empty();
       this.render();
       this.priorityButtons.find(i => (i.getAttribute("aria-checked") === "true" || i.getAttribute("aria-pressed") === "true") && !i.disabled)?.focus();
     } catch (err) {
       this.showError(err);
     }
   }
-  accessDoc() {
-    const v = this.base?.values;
-    return v ? { owner: v.owner || "", permission: v.permission || "team", editors: v.editors || [], assignees: [] } : null;
-  }
   render() {
     if (!this.base || this.closed) return;
-    const actor = this.plugin.getActor();
+    const actor = this.authorOnly.author;
     const members = this.plugin.getMembers();
-    const owner = this.base.values.owner;
-    const verdict = this.plugin.access?.can?.("edit", this.file.path, { actor, doc: this.accessDoc() });
+    const owner = this.base.owner;
+    const verdict = this.plugin.access?.can?.("edit", this.file.path, { actor, doc: this.base });
     const blocked = isBlocked(verdict);
     const editable = !blocked && canEdit(this.base, actor);
     const policy = !blocked && canChangePolicy(this.base, actor);
@@ -575,6 +587,7 @@ class DocumentPolicyModal extends IdentityModal {
       div(copy, "orbit-identity-choice-help", t(PERMISSION_HELP[perm]));
     }
     if (owner && editable && !policy) this.help(choices, t("Only the owner can change who may edit."));
+    this.permissionHint = this.help(choices, "");
     this.editorsLabel = this.form.createEl("dt", { text: t("Editors") });
     this.editorsCell = this.form.createEl("dd");
     const people = div(this.editorsCell, "orbit-identity-people", undefined, { "data-field": "editors" });
@@ -586,10 +599,19 @@ class DocumentPolicyModal extends IdentityModal {
         this.update();
       }), { quiet: true, small: true, icon: "user-plus" })
       : null;
+    this.waitingLabel = this.form.createEl("dt", { text: t("Waiting for the owner") });
+    this.waitingCell = this.form.createEl("dd", { attr: { "data-field": "waiting" } });
     this.renderEditors(policy, members);
     this.update();
   }
+  updateHint() {
+    if (this.closed || !this.permissionHint) return;
+    const show = this.draft.permission !== "team" && this.plugin.access?.enforce?.() === false;
+    this.permissionHint.hidden = !show;
+    this.permissionHint.setText(show ? t("Until the team enforces edit rules, other members see a notice but can still edit the text of this note.") : "");
+  }
   renderEditors(policy, members) {
+    this.updateHint();
     this.editorsLabel.hidden = this.editorsCell.hidden = this.draft.permission !== "participants";
     this.editorsList.empty();
     for (const l of this.draft.editors) {
@@ -603,34 +625,63 @@ class DocumentPolicyModal extends IdentityModal {
       });
     }
     if (!this.draft.editors.length) span(this.editorsList, "orbit-identity-muted", t("No editors chosen"));
+    this.renderWaiting(policy, members);
+  }
+  renderWaiting(policy, members) {
+    const left = (this.base.waiting || []).filter(login => this.answers.get(login) !== "remove");
+    this.waitingLabel.hidden = this.waitingCell.hidden = this.draft.permission !== "participants" || !left.length;
+    this.waitingCell.empty();
+    const list = div(this.waitingCell, "orbit-identity-people-list");
+    const answer = (login, value) => {
+      this.answers.set(login, value);
+      this.renderWaiting(policy, members);
+      this.update();
+      this.saveButton.focus();
+    };
+    for (const login of left) {
+      const isConfirmed = this.answers.get(login) === "confirm";
+      const tag = personTag(list, login, members, { note: isConfirmed ? t("Confirmed") : "", remove: policy ? () => answer(login, "remove") : null });
+      if (policy && !isConfirmed) button(tag, t("Confirm"), () => answer(login, "confirm"), { quiet: true, small: true, hook: `confirm-${login}` });
+    }
+    this.help(this.waitingCell, t(WAITS_FOR_OWNER));
+  }
+  refreshDraft(doc) {
+    const patch = this.patch(), editors = new Set(doc.editors);
+    if (patch.editors) {
+      const before = new Set(this.base.editors), chosen = new Set(patch.editors);
+      for (const login of before) if (!chosen.has(login)) editors.delete(login);
+      for (const login of chosen) if (!before.has(login)) editors.add(login);
+    }
+    this.draft = { priority: doc.priority, permission: doc.permission, ...patch, editors: [...editors] };
+    this.base = doc;
   }
   patch() {
     if (!this.base) return {};
-    const v = this.base.values, out = {};
+    const v = this.base, out = {};
     if (this.draft.priority !== v.priority) out.priority = this.draft.priority;
     if (this.draft.permission !== v.permission) out.permission = this.draft.permission;
     if (JSON.stringify([...this.draft.editors].sort()) !== JSON.stringify([...v.editors].sort())) out.editors = [...this.draft.editors];
+    const answered = (v.waiting || []).filter(login => this.answers.has(login));
+    if (answered.length) {
+      out.waiting = v.waiting.filter(login => !this.answers.has(login));
+      out.assignees = [...v.assignees, ...answered.filter(login => this.answers.get(login) === "confirm")];
+    }
     return out;
   }
   update() { if (this.saveButton) this.saveButton.disabled = this.busy || !Object.keys(this.patch()).length; }
   submit() {
     const patch = this.patch();
-    return Object.keys(patch).length ? this.runBusy(this.saveButton, () => this.save(patch), () => this.update()) : Promise.resolve();
+    return Object.keys(patch).length ? this.runBusy(this.saveButton, () => this.save(patch), () => this.render()) : Promise.resolve();
   }
   async save(patch) {
     await this.plugin.access?.ready?.();
-    this.plugin.access?.assert?.("edit", this.file.path, { actor: this.plugin.getActor(), doc: this.accessDoc() });
-    for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) {
-      if (leaf.view?.file === this.file && typeof leaf.view.save === "function") await leaf.view.save();
-    }
-    const { policy } = await this.read();
-    if (JSON.stringify(policy.values) !== JSON.stringify(this.base.values)) {
-      this.base = policy;
-      this.render();
-      fail("This note's priority or permission changed meanwhile. Review the current values and save again.");
-    }
-    if (typeof this.plugin.saveDocumentPolicy === "function") await this.plugin.saveDocumentPolicy(this.file.path, patch);
-    else if (typeof this.plugin.workspaceService?.setDocumentPolicy === "function") await this.plugin.workspaceService.setDocumentPolicy(this.file.path, patch);
+    const { frontmatter, doc } = await this.read(), { author: actor } = this.authorOnly, shown = JSON.stringify(this.base);
+    if (this.plugin.getActor() !== actor) fail("Your Git identity changed. Review it and try again.");
+    this.refreshDraft(doc);
+    this.plugin.access?.assert?.("edit", this.file.path, { actor, doc });
+    assertCanEdit(doc, actor, patch);
+    if (JSON.stringify(doc) !== shown) fail("This note's priority or permission changed meanwhile. Review the current values and save again.");
+    await taskStoreOf(this.app).saveDocument(this.file.path, patch, { revision: doc.revision, frontmatter });
     this.close();
   }
 }

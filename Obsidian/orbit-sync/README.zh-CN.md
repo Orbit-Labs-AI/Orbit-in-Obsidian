@@ -1,22 +1,33 @@
+---
+added: 2026-10-22
+updated: 2026-12-23
+---
+
 # Orbit Sync
 
-[English](README.md) | 简体中文 · [功能全景手册](../../docs/human/zh-CN/orbit-collab/features.md) · [身份与同步指南](../../docs/human/zh-CN/orbit-collab/identity-and-sync.md) · [协议规范（英文）](../orbit-collab-core/CONTRACT.md) · [更新日志](CHANGELOG.zh-CN.md)
+[English](README.md) | 简体中文
 
-**Orbit in Obsidian 团队协作版**（`0.1.0-dev.20`）的本地优先 Git 自动同步引擎，提供三路词级与结构化合并、不破坏撤销栈的编辑器热更新、团队配置下发与安全护栏。可在任意 Git 知识库独立运行，配合 Orbit Identity 时自动启用团队保护机制。
+Orbit Sync 通过 Git 让几台电脑上的知识库保持一致。它每隔几秒提交、获取、合并和推送一次，把两个人写在同一篇笔记里的内容合到一起，决定不了时才来询问。在团队知识库里，它还把维护者的设置、插件和侧边栏带到每台设备，并留住成员无权做的修改。
 
-## 核心能力
+它是 Orbit in Obsidian 团队版的 10 个插件之一。在非团队知识库里，也可以单独使用。它需要电脑和 2.38 或更高版本的 Git。
 
-- **静默自动同步循环**：接管后台 Git 提交、拉取、合并与推送，状态栏芯片实时展示健康度并弹出操作浮层（**立即同步**、**暂停/恢复同步**与近期同步活动）。
-- **按格式精准三路合并**：Markdown 正文执行行级与词级三路合并（遵守代码块围栏并支持中英文分词），规范 YAML 属性与 JSON/JSONL 记录按结构合并，绝不在笔记正文留下裸 `<<<<<<<` 冲突标记。
-- **可视化冲突卡片与保撤销热更新**：文本与二进制冲突均提供清晰对比卡片（保留我的 / 采用对方 / 保留双方）；远端更新通过非历史 CodeMirror 6 事务补丁入已打开编辑器，保留 `Cmd/Ctrl+Z` 撤销历史并保护 Windows CRLF/BOM。
-- **团队配置与维护者受控路径**：自动分发维护者管理的插件设置（`Tools/obsidian/sync.json`）、侧栏默认布局（`layout.json`）、受保护路径（`protection.json`）、目录权限（`access.json`）及仓库 `.gitattributes`（`OC-34 B` 维护者专属，成员本机改动安全备份至 `.git/orbit-sync/kept/`）。
-- **多重安全防线**：自动隔离 `私有/` 与插件运行缓存不进 Git，拦截超阈值批量误删，遇大小写或 Unicode 路径冲突立即暂停拉取待维护者处理（`OC-33 A`），并在启用强制权限时本机暂留越权改动不丢心血。
+## 相关文档
 
-## 构建与安装
+- [成员指南](../../docs/human/zh-CN/orbit-collab/sync.md)：同步状态、冲突、不同步的文件、暂停、命令和设置。
+- [维护者指南](../../docs/human/zh-CN/orbit-collab/maintainers.md)：共享设置、受保护的文件、发布插件、签名。
+- 契约：[同步](../../docs/agent/orbit-collab/contract/sync.zh-CN.md)和[团队文件](../../docs/agent/orbit-collab/contract/team-files.zh-CN.md)。
+- [更新日志](CHANGELOG.zh-CN.md)。
+
+插件的源码在 `src/`：`engine.js` 负责一轮同步，`merge.js` 合并一个文件的两个版本，`open-notes.js` 照看打开的笔记和画布，`config-sync.js` 照看团队文件。
+
+## 构建、测试、安装
+
+在仓库根目录运行：
 
 ```sh
 node Obsidian/orbit-collab-core/build.mjs
+node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-sync
 bash Obsidian/orbit-sync/install.sh "/path/to/your vault"
 ```
 
-完整说明见 [身份归属与自动同步指南](../../docs/human/zh-CN/orbit-collab/identity-and-sync.md) 与 [CONTRACT.md](../orbit-collab-core/CONTRACT.md)。
+安装脚本会复制 `main.js`、`manifest.json` 和 `styles.css`。之后请在 Obsidian 里启用这个插件。

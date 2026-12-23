@@ -1,25 +1,36 @@
+---
+added: 2026-10-17
+updated: 2026-12-23
+---
+
 # Orbit Split View
 
-English | [简体中文](README.zh-CN.md) · [Feature catalog](../../docs/human/en-US/orbit-collab/features.md) · [Navigation & Rich Content guide](../../docs/human/en-US/orbit-collab/navigation-and-content.md) · [Changelog](CHANGELOG.md)
+English | [简体中文](README.zh-CN.md)
 
-Three-pane file explorer for desktop Obsidian (`1.14.0+`) built over [`Obsidian/orbit-core/split-explorer/`](../orbit-core/README.md). Separates pinned reference folders, a compact horizontally scrollable domain switcher, and the bottom Agent/tooling area, while working standalone in any vault.
+Orbit Split View divides Obsidian's file list into panes: files for people above, files for agents and plugins below. It moves and archives files together with their links, checks each person's rights before it changes anything, and keeps a history that the whole team can use to undo a change.
 
-## Key capabilities
+It is one of the 10 plugins of Orbit in Obsidian Team. In a vault that is no team vault it also works alone.
 
-- **Three panes & unified view**: Keeps global reference folders pinned on top, switches product/team areas via a 26 px scrollable icon strip in the middle pane, and isolates Agent folders at the bottom—with one-click switching to a unified single-tree view. A pane's fold button takes no room until the pointer nears the head's left edge.
-- **Rules, quick filters & hidden files**: Classifies folders declaratively via settings or `.split-explorer` rules, offers one-click toggles for **Pending review**, **`日志/`**, and **`Agent 文档/`**, and optionally displays dot-prefixed hidden files.
-- **Safe drag-and-drop & history undo**: Moves files and folders through Obsidian's link-updating rename API, triggers lifecycle archive impact checks, supports multi-select batch operations, and records per-device JSONL move history with multi-step undo.
-- **Team & plugin integration**: Enforces Orbit Identity folder permissions, shows pending-review badges with O(1) incremental updates, integrates with Orbit Projects folder bindings, and works cleanly with Iconic and Git indicators.
+## Where to look
+
+- [Guide for members](../../docs/human/en-US/orbit-collab/files.md): find, move, undo, archive, bring back.
+- [Contract](../../docs/agent/orbit-collab/contract/split-view.md): sections, moves, rights, the shared history and Undo.
+- [Changelog](CHANGELOG.md).
+
+What belongs to the Team edition alone, such as the maintainers, the rights and the pages to review, is in `src/`. The lists, rules, moves and the history are in `split-explorer/` of [Orbit Core](../orbit-core/README.md), which the Personal edition uses too.
 
 ## Sharing through Git
 
-Team classification rules in `.split-explorer` and shared plugin settings sync across devices through Orbit Sync, while per-device pane heights, fold states, and local history stay on each device.
+The rules in `.split-explorer` and the history are files of the vault, so Git brings them to everybody. Settings marked **Team** come from the maintainers through Orbit Sync. The heights of the panes and the folders that they show stay on the device.
 
-## Build and install
+## Build, test, install
+
+From the repository root:
 
 ```sh
 node Obsidian/orbit-collab-core/build.mjs
+node Obsidian/orbit-collab-core/test/run-suites.mjs split-explorer
 bash Obsidian/split-explorer/install.sh "/path/to/your vault"
 ```
 
-Full documentation: [Navigation & Rich Content Guide](../../docs/human/en-US/orbit-collab/navigation-and-content.md).
+Close Obsidian before you install. The installer copies `main.js`, `manifest.json` and `styles.css`. Enable the plugin in Obsidian afterwards.

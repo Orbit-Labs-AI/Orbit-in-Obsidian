@@ -13,7 +13,6 @@ const gitHistory = () => require("../../orbit-collab-core/git-history");
 const COMMENT_LOCAL_CATALOG = Object.freeze({
   "A new document thread cannot have a parent.": "新的文档讨论不能有上级评论。",
   "Cancel reply": "取消回复",
-  "Comment changed. Keep your draft and reopen editing to review the latest version.": "评论已有新版本。草稿已保留，请重新打开编辑查看最新版本。",
   "Comment changed. Refresh and review before saving.": "评论已改变。请刷新并查看后再保存。",
   "Comment edits support text and deleted only.": "编辑评论只能修改正文或删除状态。",
   "Comment has conflicting versions.": "评论存在冲突版本。",
@@ -75,9 +74,13 @@ const COMMENT_CATALOGS = Object.freeze([
   () => require("../../orbit-core/locales/collab/board-panels"),
   () => require("../../orbit-core/locales/collab/board-posts"),
   () => require("../../orbit-core/locales/shared/loading"),
+  () => require("../../orbit-core/locales/shared/structures"),
+  () => require("../../orbit-core/locales/collab/plugin-data"),
+  () => require("../../orbit-core/locales/collab/task-refusals"),
   () => require("../../orbit-core/locales/shared/controls"),
   COMMENT_LOCAL_CATALOG,
   () => require("../../orbit-core/locales/shared/comment-copy"),
+  () => require("../../orbit-core/locales/shared/drafts"),
 ]);
 registerCatalogs(COMMENT_CATALOGS);
 useEdition(TEAM_ADAPTER);
@@ -163,6 +166,13 @@ class OrbitCommentsPlugin extends CommentsCorePlugin {
   stopEdition() { void this.logger?.dispose().catch(() => {}); }
   useLanguage() { configureI18n(languageResolver(this.app, { preferredBy: TEAM_ADAPTER.host })); }
   addSettingsTab() { return addSettingsTab(this); }
+  settingsRecovery() {
+    const team = teamSettings(this.app, this.manifest.id);
+    if (!team) return this.app.plugins?.enabledPlugins?.has?.("orbit-sync") || this.app.plugins?.plugins?.["orbit-sync"]?.api ? "wait" : "local";
+    if (team.managed === false && team.policy === "local") return "local";
+    if (!team.managed || !this.account() || !team.maintainers?.length) return "wait";
+    return "sync";
+  }
   followStore() {
     return require("../../orbit-collab-core/store-layout").followLayout(this, () => {
       const h = this.service?.hints;
@@ -239,11 +249,11 @@ class OrbitCommentsPlugin extends CommentsCorePlugin {
     p.instance = null;
   }
 
-  async runQueuedChange(path) {
+  async runQueuedChange(path, look) {
     const git = await this.changesGit();
     if (!this.active) return null;
-    const all = await changes().listChanges(this.app, path, git ? { git } : undefined);
-    return this.active ? all : null;
+    const history = await changes().readHistory(this.app, path, { git, look });
+    return this.active ? { all: history.changes, head: history.head, look: history.look } : null;
   }
 
   drainChangesQueue() {
@@ -260,8 +270,8 @@ class OrbitCommentsPlugin extends CommentsCorePlugin {
       const task = q.shift();
       if (!task || this.changeCache?.get(task.path)?.loading !== task.token) continue;
       this.changesInFlight = (this.changesInFlight || 0) + 1;
-      void this.runQueuedChange(task.path)
-        .then(all => task.settle(Array.isArray(all) ? { all } : task.entry.value || { all: [] }), () => task.settle(task.entry.value || { all: [] }))
+      void this.runQueuedChange(task.path, task.look)
+        .then(value => task.settle(value || task.entry.value || { all: [] }), () => task.settle(task.entry.value || { all: [] }))
         .finally(() => { this.changesInFlight = Math.max(0, (this.changesInFlight || 1) - 1); this.drainChangesQueue(); });
     }
   }
@@ -275,19 +285,24 @@ class OrbitCommentsPlugin extends CommentsCorePlugin {
 
   changesOf(path) {
     if (!this.active || typeof path !== "string" || !/\.md$/i.test(path) || require("../../orbit-core/storage/vault-paths").archivedPath(path, this.app)) return null;
-    const cache = (this.changeCache ||= new Map()), entry = cache.get(path) || {};
-    const actor = this.provider()?.getActor?.() || "";
-    const answer = v => (v ? { all: v.all, others: actor ? v.all.filter(c => c.editor && c.editor !== actor) : [] } : null);
+    const actor = this.account(), cache = (this.changeCache ||= new Map());
+    const entry = cache.get(path)?.actor === actor ? cache.get(path) : { actor };
+    const answer = v => {
+      if (!v) return null;
+      const others = actor ? v.all.filter(c => c.editor && c.editor !== actor) : [];
+      return { all: v.all, others, unseen: others.some(c => changes().afterLook(c, v.look.at)) };
+    };
     if ((entry.value && !entry.stale) || entry.loading) return answer(entry.value);
-    const token = {};
+    const token = {}, visit = this.visits?.get(path);
+    const look = visit?.actor === actor ? visit : changes().lastLook(this.app, actor, path);
     this.rememberChange(path, { ...entry, loading: token });
     const settle = value => {
       if (!this.active || cache.get(path)?.loading !== token) return;
-      this.rememberChange(path, { value, stale: false, loading: null });
+      this.rememberChange(path, { actor, value, stale: false, loading: null });
       this.changesShown(path);
       if (value?.all?.length && !this.readingRailFor(path)) this.syncReadingRails(undefined, new Set([path]));
     };
-    (this.changesQueue ||= []).push({ path, token, entry, settle });
+    (this.changesQueue ||= []).push({ path, token, entry, settle, look });
     this.drainChangesQueue();
     return answer(entry.value);
   }
@@ -319,26 +334,33 @@ class OrbitCommentsPlugin extends CommentsCorePlugin {
     for (const p of shown) if (cache.get(p)?.stale) this.changesOf(p);
   }
 
-  changesSince(path) {
-    const visits = (this.visits ||= new Map());
-    if (!visits.has(path)) {
-      const actor = this.provider()?.getActor?.() || "", { lastSeen, markSeen } = changes();
-      visits.set(path, lastSeen(this.app, actor, path));
-      markSeen(this.app, actor, path);
-    }
-    return visits.get(path);
+  changesSince(path) { return this.visits?.get(path)?.at ?? changes().lastSeen(this.app, this.account(), path); }
+
+  markChangesSeen(path) {
+    const entry = this.changeCache?.get(path), actor = entry?.actor, value = entry?.value;
+    if (!actor || !value?.look || this.visits?.get(path)?.actor === actor || this.account() !== actor) return;
+    (this.visits ||= new Map()).set(path, value.look);
+    changes().markSeen(this.app, actor, path, Date.now(), value.head);
   }
 
   endVisits() {
-    if (!this.visits?.size) return;
+    if (!this.visits?.size && !this.changeCache?.size) return;
     const open = new Set(this.app.workspace.getLeavesOfType("markdown").map(l => l.view?.file?.path).filter(Boolean));
-    for (const p of [...this.visits.keys()]) if (!open.has(p)) this.visits.delete(p);
+    for (const cache of [this.visits, this.changeCache]) {
+      if (cache) for (const path of cache.keys()) if (!open.has(path)) cache.delete(path);
+    }
   }
 
-  async openNoteChanges(path, { since: from } = {}) {
-    const since = Number.isFinite(from) ? from : this.changesSince(path), view = changes();
+  async openNoteChanges(path, { since } = {}) {
+    const view = changes(), actor = this.account(), visit = this.visits?.get(path);
     view.registerChangesView(this);
-    await view.openChanges(this.app, path, { since, onSeen: () => { this.visits?.set(path, Date.now()); this.changesShown(path); } });
+    await view.openChanges(this.app, path, { since, look: visit?.actor === actor ? visit : null, onSeen: () => {
+      if (actor !== this.account()) return;
+      const head = this.changeCache?.get(path)?.value?.head;
+      if (head) (this.visits ||= new Map()).set(path, { actor, at: Date.now(), path, head });
+      this.changeCache?.delete(path);
+      this.changesShown(path);
+    } });
   }
 
   stopHistory() {

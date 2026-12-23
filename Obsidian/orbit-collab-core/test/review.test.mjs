@@ -18,11 +18,11 @@ const AGENT_PAGE = "---\norigin: agent\nstatus: review\nAuthor: [alice]\norbit_r
 const PLAIN_NOTE = "---\nstatus: draft\n---\n\nText\n";
 
 function vaultFixture(files, { notes = 0 } = {}) {
-  const texts = new Map(Object.entries(files)), objects = new Map(), cached = new Map(), handlers = { changed: [], delete: [], resolved: [] }, reviewsChanged = [];
+  const texts = new Map(Object.entries(files)), objects = new Map(), cached = new Map(), handlers = { changed: [], delete: [] }, reviewsChanged = [];
   for (let index = 0; index < notes; index++) texts.set(`Notes/note-${index}.md`, PLAIN_NOTE);
   for (const [filePath, text] of texts) { objects.set(filePath, new TFile(filePath)); cached.set(filePath, props.parse(text).frontmatter); }
   const counts = { fileCache: 0, markdownFiles: 0 };
-  let service = null;
+  let service = null, complete = false;
   const app = {
     vault: {
       getAbstractFileByPath: filePath => objects.get(filePath) || null,
@@ -33,6 +33,7 @@ function vaultFixture(files, { notes = 0 } = {}) {
       adapter: {},
     },
     metadataCache: {
+      isCacheClean: () => complete,
       getFileCache: file => { counts.fileCache++; return cached.has(file.path) ? { frontmatter: cached.get(file.path) } : null; },
       on: (name, handler) => { handlers[name]?.push(handler); return { name, handler }; },
     },
@@ -50,8 +51,7 @@ function vaultFixture(files, { notes = 0 } = {}) {
   };
   const create = (filePath, text) => { texts.set(filePath, text); objects.set(filePath, new TFile(filePath)); reindex(filePath, text); };
   const remove = filePath => { const file = objects.get(filePath); objects.delete(filePath); texts.delete(filePath); cached.delete(filePath); for (const handler of handlers.delete) handler(file); };
-  const resolved = () => { for (const handler of handlers.resolved) handler(); };
-  return { app, plugin, service, texts, counts, reviewsChanged, reindex, create, remove, resolved, as: login => { actor = login; } };
+  return { app, plugin, service, texts, counts, reviewsChanged, reindex, create, remove, indexed: isComplete => { complete = isComplete; }, as: login => { actor = login; } };
 }
 
 test("right after a review step every reader sees its new state, round and waiting, while Obsidian's index still holds the old front matter", async () => {
@@ -85,12 +85,12 @@ test("once Obsidian's index is complete, listing the pages under review reads ev
   assert.deepEqual(f.service.list().map(row => row.path), ["Agent/p.md", "Agent/q.md"]);
   assert.equal(f.service.list().length, 2);
   assert.equal(f.counts.markdownFiles, 2);
-  f.resolved();
+  f.indexed(true);
   assert.equal(f.service.list().length, 2);
   const first = { ...f.counts };
   assert.equal(first.markdownFiles, 3);
   assert.equal(f.service.list().length, 2);
-  f.resolved();
+  f.indexed(false);
   assert.equal(f.service.list().length, 2);
   assert.equal(f.counts.markdownFiles, 3);
   assert.ok(f.counts.fileCache - first.fileCache <= 4, `${f.counts.fileCache - first.fileCache} index reads`);

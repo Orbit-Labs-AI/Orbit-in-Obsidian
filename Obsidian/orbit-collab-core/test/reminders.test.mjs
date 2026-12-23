@@ -26,6 +26,7 @@ class FakeStore {
     this.loads = 0; this.touches = 0; this.flushes = 0; this.disposed = false;
     FakeStore.instances.push(this);
   }
+  retryLoad() { return this.load(); }
   load() {
     this.loads++;
     if (FakeStore.plan.neverLoads) return new Promise(() => {});
@@ -58,7 +59,7 @@ class Modal {
 
 const host = { Modal, setIcon() {} };
 const reminders = loadLocal(path.join(testDir, "../reminders.js"), host, { overrides: { "./account-state": { AccountState: FakeStore } } });
-const { ReminderService, computeReminders, STORE_FIRST_LOAD_WAIT_MS, STORE_RETRY_MS, BOUNDARY_RECHECK_MAX_MS } = reminders;
+const { ReminderService, computeReminders, STORE_FIRST_LOAD_WAIT_MS, BOUNDARY_RECHECK_MAX_MS } = reminders;
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const dateKey = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -218,6 +219,62 @@ test("listing again without a change of its inputs computes nothing, and a chang
   service.dispose();
 });
 
+test("a vote whose page is deleted is a to-do again as soon as Orbit has read that it was kept", async () => {
+  const f = fixture({ decisions: [decision("d1")], device: null, notify: true }), { plugins } = f.app.plugins;
+  let fact = null;
+  plugins["orbit-identity"] = { api: { version: 1, documentLifecycle: { version: 1, status: path => ({ state: "deleted", path }) }, references: { version: 1, ready: () => true, recordState: () => fact } } };
+  plugins["orbit-decisions"] = { api: { version: 1, documentBound: () => ({ path: "Notes/a.md", at: 1, by: "bob", commit: "" }) } };
+  const service = await started(new ReminderService(f.plugin)), listed = () => service.list().map(row => row.targetId);
+  assert.deepEqual(listed(), []);
+  fact = { state: "kept" };
+  f.app.workspace.trigger("orbit-references:changed", {});
+  assert.deepEqual(listed(), ["d1"]);
+  service.dispose();
+});
+
+test("a task that is archived or deleted with its page is a reminder no more, and is one again when the page is back and while Orbit has not read what became of it", async t => {
+  const f = fixture({ tasks: [task("t1"), task("t2", { status: "in-review", createdBy: "alice" }, { assignees: ["bob"] })], device: null, notify: true });
+  f.lists.comment = ["t1", "t2"].map(taskId => ({ id: `about-${taskId}`, kind: "comment", conflicts: {}, values: { text: "@Alice please look", owner: "bob", taskId } }));
+  let fate = null, read = true;
+  f.app.plugins.plugins["orbit-identity"] = { api: { version: 1, references: { version: 1, ready: () => read, recordState: () => fate } } };
+  const service = await started(new ReminderService(f.plugin)), all = ["t1 assignment", "t1 comment-mention", "t2 assignment", "t2 comment-mention"];
+  t.after(() => service.dispose());
+  const listed = (state, isRead = true) => {
+    fate = state && { state };
+    read = isRead;
+    f.app.workspace.trigger("orbit-references:changed", {});
+    return service.list().map(row => `${row.targetId} ${row.category}`).sort();
+  };
+  assert.deepEqual(listed(null), all);
+  assert.deepEqual(listed("archived"), ["t1 comment-mention", "t2 comment-mention"]);
+  assert.deepEqual(listed("deleted"), []);
+  assert.deepEqual(listed("archived", false), all);
+  for (const state of ["kept", null]) assert.deepEqual(listed(state), all);
+});
+
+test("a review to-do follows the reviewers, authors and round start without a journal change", async t => {
+  const f = fixture({ device: null, notify: true });
+  const page = { path: "Docs/Plan.md", state: "pending", round: 1, reviewers: ["bob"], authors: ["bob"] };
+  f.plugin.reviewService = { list: () => [page], describe() {} };
+  const service = await started(new ReminderService(f.plugin));
+  t.after(() => service.dispose());
+  assert.deepEqual(service.list(), []);
+  page.reviewers = ["alice"];
+  f.app.workspace.trigger("orbit-workspace:changed", { documents: { changed: [page.path], removed: [] } });
+  assert.deepEqual(service.list().map(r => r.category), ["page-review"]);
+  page.updated = 123;
+  service.list();
+  assert.equal(f.counts.taskLists, 2);
+  page.reviewers = ["bob"];
+  assert.deepEqual(service.list(), []);
+  Object.assign(page, { state: "changes-requested", round: 2, since: "2026-01-01T00:00:00Z" });
+  assert.deepEqual(service.list(), []);
+  page.authors = ["alice"];
+  assert.deepEqual(service.list().map(r => r.category), ["page-revise"]);
+  page.since = "2026-01-02T00:00:00Z";
+  assert.equal(service.list()[0].since, page.since);
+});
+
 test("reminders read the workspace's shared snapshot instead of a copied task list", async () => {
   const f = fixture({ device: null, notify: true });
   const shared = Object.freeze([Object.freeze(task("t1"))]);
@@ -261,7 +318,7 @@ test("a reminder acknowledged in the account is not pending in the first listing
   service.dispose();
 });
 
-test("an account store that fails to load is retried after a while, and an acknowledgement retries it at once", async () => {
+test("an account store that failed to load signals recovery, and an acknowledgement retries it at once", async () => {
   mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: new Date(2026, 10, 22, 9, 0).getTime() });
   try {
     FakeStore.reset({ failLoads: 1 });
@@ -274,7 +331,10 @@ test("an account store that fails to load is retried after a while, and an ackno
     assert.equal(store.loads, 1);
     assert.equal(service.storeReady, false);
     assert.deepEqual(f.warnings, ["reminders.store-load-failed"]);
-    mock.timers.tick(STORE_RETRY_MS); await settle(); mock.timers.tick(0); await settle();
+    mock.timers.tick(60000); await settle();
+    assert.equal(store.loads, 1);
+    store.options.onReadRecovery();
+    await settle(); mock.timers.tick(0); await settle();
     assert.equal(store.loads, 2);
     assert.equal(service.storeReady, true);
     service.dispose();
@@ -294,6 +354,61 @@ test("an account store that fails to load is retried after a while, and an ackno
   } finally {
     mock.timers.reset();
   }
+});
+
+test("a held ballot cannot trigger a tie-break, another vote, an extension reminder or a request to close voting", () => {
+  const now = new Date("2026-12-20T10:00:00Z"), closesAt = new Date(now.getTime() - 3600000).toISOString();
+  const vote = decision("11111111-1111-4111-8111-111111111111", { closesAt, eligible: ["alice", "bob", "carol"], owner: "alice" },
+    [{ id: "e1", at: new Date(now.getTime() - 2 * DAY_MS).toISOString(), actor: "alice", parents: [], patch: {} }]);
+  const ballot = (owner, choice) => {
+    const values = { decisionId: vote.id, choices: [choice], otherText: "", withdrawn: false, owner };
+    return { id: vote.id + "--" + owner, heads: [owner], values, conflicts: {},
+      history: [{ id: owner, at: new Date(now.getTime() - DAY_MS).toISOString(), actor: owner, parents: [], patch: values }] };
+  };
+  const ballots = [ballot("alice", "a"), ballot("carol", "b")];
+  const categories = (actor, patch, heldBallots, readable = ballots) => computeReminders({
+    actor, decisions: [{ ...vote, values: { ...vote.values, ...patch } }], ballots: readable, heldBallots, now,
+    team: { tieBreaker: "alice", decisionFormat: 2 },
+  }).rows.map(row => row.category);
+  const held = id => Number(id === vote.id);
+  assert.deepEqual(categories("alice", {}, null), ["decision-tie"]);
+  assert.deepEqual(categories("alice", {}, held), []);
+  assert.deepEqual(categories("bob", { closesAt: "" }, held), []);
+  assert.deepEqual(categories("alice", { quorum: 3 }, held), []);
+  assert.deepEqual(categories("alice", { closesAt: "", eligible: ["alice", "carol"] }, held), []);
+});
+
+test("the reminder listing reads Identity's holds once, only for the affected decision, and restores the request when the journal recovers", () => {
+  const f = fixture({ decisions: [decision("d1"), decision("d2")] });
+  const service = new ReminderService(f.plugin);
+  let records = [{ kind: "ballot", id: "d1--alice" }], reads = 0;
+  f.api.held = () => { reads++; return { records }; };
+  const targets = () => service.currentListing().rows.map(r => r.targetId);
+  try {
+    assert.deepEqual(targets(), ["d2"]);
+    assert.deepEqual(targets(), ["d2"]);
+    assert.equal(reads, 1);
+    records = [];
+    f.bumpJournal();
+    assert.deepEqual(targets().sort(), ["d1", "d2"]);
+  } finally { service.dispose(); }
+});
+
+test("a held ballot only suppresses its own voter's invitation while voting is open", () => {
+  const f = fixture({ decisions: [decision("d1", { eligible: ["alice", "bob"] })] });
+  const service = new ReminderService(f.plugin);
+  let records = [{ kind: "ballot", id: "d1--bob" }];
+  f.api.held = () => ({ records });
+  const requests = () => service.currentListing().rows.map(row => row.category);
+  try {
+    assert.deepEqual(requests(), ["vote"]);
+    records.push({ kind: "ballot", id: "d1--alice" });
+    f.bumpJournal();
+    assert.deepEqual(requests(), []);
+    records = [{ kind: "decision", id: "d1" }];
+    f.bumpJournal();
+    assert.deepEqual(requests(), []);
+  } finally { service.dispose(); }
 });
 
 test("each decision names the next time its reminders change: its deadline, then the end of the counting grace", () => {
@@ -385,6 +500,28 @@ test("the fallback dialog keeps its rows while nothing they show changes, and ma
   assert.notEqual(button.getAttribute("aria-disabled"), "true");
   modal.close();
   service.dispose();
+});
+
+test("a review that was acknowledged for one page does not count for the next page that takes its name", async t => {
+  const f = fixture({ device: null, notify: true }), path = "Docs/Weekly.md", page = { path, state: "pending", round: 1, reviewers: ["alice"], authors: ["bob"] };
+  let names = null;
+  f.plugin.moves = { names: () => names };
+  f.plugin.reviewService = { list: () => [page], describe() {} };
+  const service = await started(new ReminderService(f.plugin)), listed = () => service.list().map(({ since, acknowledged }) => [since || "", acknowledged]);
+  t.after(() => service.dispose());
+  const takes = at => { names = [{ path, took: at && { sha: "a".repeat(40), at } }]; f.app.workspace.trigger("orbit-moves:changed"); };
+  await service.acknowledge(service.list()[0].id);
+  assert.deepEqual(listed(), [["", true]], "what is not known yet changes nothing");
+  takes(0);
+  assert.deepEqual(listed(), [["", true]]);
+  const later = Date.now() + 1000;
+  takes(later);
+  assert.deepEqual(listed(), [[new Date(later).toISOString(), false]]);
+  await service.acknowledge(service.list()[0].id);
+  assert.equal(service.list()[0].acknowledged, true);
+  Object.assign(page, { round: 2, since: new Date(later + 1000).toISOString() });
+  f.app.workspace.trigger("orbit-reviews:changed");
+  assert.equal(service.list()[0].since, page.since, "a later round began after that");
 });
 
 test("review to-dos read the review service's written front matter, so a step shows in the reminders before Obsidian indexes the page", async () => {

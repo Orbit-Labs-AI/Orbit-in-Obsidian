@@ -7,6 +7,8 @@ const {
   renderLinkCard, renderLinkLoading, renderLinkStatus,
 } = require('./render');
 const x = require('./providers/x').provider;
+const { GITHUB_WEB, webUrl } = require('../../orbit-core/projects/web-origin');
+const { cacheAge } = require('../../orbit-core/runtime/cache-age');
 
 const HOUR = 3600e3;
 const MAX_WEB_BYTES = 512 * 1024;
@@ -38,8 +40,8 @@ function ghLimitFor(ctx) {
 }
 
 function ghTarget(href) {
-  const u = tryGet(() => new URL(href));
-  if (!u || !/^https?:$/.test(u.protocol) || u.port || !/^(www\.)?github\.com$/i.test(u.hostname)) return null;
+  const u = webUrl(href);
+  if (u?.origin !== GITHUB_WEB) return null;
   const [owner, rawRepo, kind, ref, ...rest] = u.pathname.split('/').filter(Boolean);
   const repo = String(rawRepo || '').replace(/\.git$/i, '');
   if (!GH_NAME.test(owner || '') || !GH_NAME.test(repo) || GH_RESERVED.has(owner.toLowerCase())) return null;
@@ -60,6 +62,11 @@ const ghSuffix = (t, full) => (
 function ghShort(_key, url) {
   const t = ghTarget(url);
   return t ? `${t.owner}/${t.repo}${ghSuffix(t)}` : '';
+}
+
+function ghProjectsUrl(t) {
+  const suffix = { repo: '', issue: `/issues/${t.number}`, pr: `/pull/${t.number}`, commit: `/commit/${t.sha}` }[t.kind];
+  return `${GITHUB_WEB}/${t.owner}/${t.repo}${suffix}`;
 }
 
 function ghProjects(app) {
@@ -119,7 +126,7 @@ async function ghPublicFetch(t, prev, ctx, suggest) {
     ...(prev?.etag ? { 'If-None-Match': prev.etag } : {}),
   };
   const url = `https://api.github.com/repos/${encodeURIComponent(t.owner)}/${encodeURIComponent(t.repo)}${sub}`;
-  const res = await fixedHostRequest(url, { headers });
+  const res = await fixedHostRequest(url, { headers, signal: ctx.signal });
   const head = headersOf(res);
   if (res.status === 304 && prev) return { state: 'same' };
   if (res.status === 404 || res.status === 410) return suggest ? { state: 'connect' } : { state: 'gone' };
@@ -133,10 +140,23 @@ async function ghPublicFetch(t, prev, ctx, suggest) {
   if (res.status === 403 && suggest) return { state: 'connect' };
   const json = res.status === 200 ? jsonOf(res) : null;
   if (!json || typeof json !== 'object') throw new Error(`HTTP ${res.status}`);
-  return { state: 'ok', data: ghItem(t, json, true), etag: head.etag || undefined };
+  return { state: 'ok', data: ghItem(t, json, true), public: true, etag: head.etag || undefined };
 }
 
 const ghTtl = (key) => (key.startsWith('commit:') ? 365 * 24 * HOUR : key.startsWith('repo:') ? 24 * HOUR : HOUR);
+
+function ghLookup(api, t, key) {
+  const hit = tryGet(() => api.lookup(ghProjectsUrl(t)));
+  if (!hit || typeof hit !== 'object') return null;
+  const fetchedAt = Number.isFinite(hit.fetchedAt) ? hit.fetchedAt : Number.isFinite(hit.checkedAt) ? hit.checkedAt : null;
+  const stale = Boolean(hit.stale) || (fetchedAt !== null && cacheAge(fetchedAt) > ghTtl(key));
+  return {
+    state: 'ok',
+    data: ghItem(t, hit, false),
+    stale,
+    ...(fetchedAt !== null ? { fetchedAt } : {}),
+  };
+}
 
 const ghFrame = (ref) => {
   const short = ghShort(ref.key, ref.url);
@@ -159,28 +179,23 @@ const githubProvider = linkProvider({
     return t ? `${t.kind}:${`${t.owner}/${t.repo}`.toLowerCase()}${ghSuffix(t, true)}` : null;
   },
   local(ref, app) {
-    const { enabled, api } = ghProjects(app);
-    const hit = enabled && api && tryGet(() => api.lookup(ref.url));
-    if (!hit || typeof hit !== 'object') return null;
-    const fetchedAt = Number.isFinite(hit.fetchedAt) ? hit.fetchedAt : Number.isFinite(hit.checkedAt) ? hit.checkedAt : null;
-    const stale = Boolean(hit.stale) || (fetchedAt !== null && Date.now() - fetchedAt > ghTtl(ref.key));
-    return {
-      state: 'ok',
-      data: ghItem(ghTarget(ref.url), hit, false),
-      stale,
-      ...(fetchedAt !== null ? { fetchedAt } : {}),
-    };
+    const t = ghTarget(ref.url);
+    if (!t) return null;
+    const { api } = ghProjects(app);
+    if (!api || (api.connected && tryGet(() => api.connected()) !== true)) return null;
+    return ghLookup(api, t, ref.key);
   },
   async fetch(ref, ctx = {}) {
     const t = ghTarget(ref.url);
+    if (!t) throw new Error('projects-miss');
     const { enabled, api } = ghProjects(ctx.app);
     const connected = Boolean(api && tryGet(() => api.connected?.()) === true);
     if (!enabled || !connected) return ghPublicFetch(t, ctx.previous, ctx, enabled && !connected);
-    const hit = !ctx.force ? tryGet(() => api.lookup(ref.url)) : null;
-    if (hit && typeof hit === 'object' && !hit.stale) return { state: 'ok', data: ghItem(t, hit, false) };
+    const hit = ctx.force ? null : ghLookup(api, t, ref.key);
+    if (hit && !hit.stale) return { state: 'ok', data: hit.data };
     let ans;
     try {
-      ans = await api.fetchCard(ref.url, ctx.force ? { force: true, status: true } : { status: true });
+      ans = await api.fetchCard(ghProjectsUrl(t), ctx.force ? { force: true, status: true } : { status: true });
     } catch (err) {
       if (err?.status === 404 || err?.status === 410) return { state: 'gone' };
       throw err instanceof Error ? err : new Error('projects-miss');
@@ -225,7 +240,10 @@ function hostText(href) {
 }
 
 function decodeHtml(bytes, type) {
-  const head = new TextDecoder('latin1').decode(bytes.subarray(0, 1024));
+  const { bomEncoding, headMetadata } = require('./fetch');
+  const bom = bomEncoding(bytes);
+  if (bom) return new TextDecoder(bom).decode(bytes);
+  const head = headMetadata(new TextDecoder('latin1').decode(bytes.subarray(0, 4096)));
   const label = /charset=["']?([\w-]+)/i.exec(type)?.[1]
     || /<meta[^>]+charset=["']?([\w-]+)/i.exec(head)?.[1]
     || 'utf-8';
@@ -252,12 +270,13 @@ const webProvider = linkProvider({
     u.hash = '';
     return u.href;
   },
-  async fetch(ref) {
+  async fetch(ref, { signal } = {}) {
     if (!fetchable(ref.key)) return { state: 'gone' };
-    const { request, headersOf, isRefusal } = require('./fetch');
+    const { request, headersOf, isRefusal, headMetadata } = require('./fetch');
     let res;
     try {
       res = await request(ref.key, {
+        signal,
         headers: {
           Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
           'Accept-Language': lang.T === STRINGS.zh ? 'zh-CN,zh;q=0.9,en;q=0.8' : 'en;q=0.9,*;q=0.5',
@@ -278,11 +297,8 @@ const webProvider = linkProvider({
     if (!/text\/html|application\/xhtml\+xml/i.test(type)) {
       return { state: 'ok', data: { v: 1, site: host, title: '', text: '' } };
     }
-    const html = decodeHtml(new Uint8Array(res.arrayBuffer).subarray(0, MAX_WEB_BYTES), type)
-      .replace(/<script\b[^>]*>[\s\S]*?(?:<\/script\s*>|$)/gi, '');
-    const bodyIdx = html.search(/<body[\s>]/i);
-    const cut = bodyIdx >= 0 ? bodyIdx : html.search(/<\/head\s*>/i);
-    const doc = new DOMParser().parseFromString(cut >= 0 ? html.slice(0, cut) : html, 'text/html');
+    const html = decodeHtml(new Uint8Array(res.arrayBuffer).subarray(0, MAX_WEB_BYTES), type);
+    const doc = new DOMParser().parseFromString(headMetadata(html), 'text/html');
     const values = new Map();
     for (const el of doc.querySelectorAll('meta')) {
       const content = el.getAttribute('content');

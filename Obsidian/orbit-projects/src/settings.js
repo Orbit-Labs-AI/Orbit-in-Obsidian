@@ -100,14 +100,14 @@ async function removeBinding(plugin, project, anchor) {
     confirmLabel: t("Remove binding"), danger: true,
   });
   if (!ok) return false;
-  await plugin.setProjects(otherProjects(plugin, project.id));
+  await plugin.editBinding(project, null);
   return true;
 }
 
 function openBindDialog(plugin, { existing = null, folder = "", repo = "", onSaved = null } = {}) {
   const { Notice, Setting } = require("obsidian");
   if (!plugin.isMaintainer()) { new Notice(t("Only maintainers bind project folders.")); return null; }
-  const { dialog } = require("../../orbit-core/ui/structures");
+  const { ownDialog } = require("./own-dialog");
   const { runBusy } = require("../../orbit-core/ui/loading");
   const kit = require("../../orbit-core/collab/ui-kit");
   const exceptId = existing?.id || "";
@@ -132,7 +132,7 @@ function openBindDialog(plugin, { existing = null, folder = "", repo = "", onSav
     if (!idEdited && ctrls.id) { draft.id = cf || cr ? bindings.suggestId(cf || draft.name, openedWith, cr) : ""; ctrls.id.setValue(draft.id); }
   };
 
-  handle = dialog(plugin.app, {
+  handle = ownDialog(plugin, {
     title: existing ? t("Edit repository binding") : t("Bind GitHub repository"),
     hero: t("Bind a vault folder to a GitHub repository so team members can review pull requests, track issues, and publish pages as pull requests."),
     size: "narrow", className: "op-bind", cancel: true,
@@ -143,11 +143,8 @@ function openBindDialog(plugin, { existing = null, folder = "", repo = "", onSav
         const cf = draft.folder.trim().replace(/^\/+|\/+$/g, "");
         const cr = bindings.normalizeRepoInput(draft.repo);
         const cd = draft.docs.trim().replace(/^\/+|\/+$/g, "");
-        const others = otherProjects(plugin, exceptId);
-        if (Object.hasOwn(others, id)) return showError(t("Another project already uses ID \"{id}\".", { id }));
-        const next = { ...others, [id]: { name: draft.name.trim(), folder: cf, repo: cr, ...(cd ? { docs: cd } : {}) } };
-        try { bindings.validate({ schema: bindings.SCHEMA, projects: next }); } catch (e) { return showError(e?.message || String(e)); }
-        await plugin.setProjects(next);
+        const next = { name: draft.name.trim(), folder: cf, repo: cr, ...(cd ? { docs: cd } : {}) };
+        await plugin.editBinding(existing, { id, value: next });
         onSaved?.(id);
         new Notice(existing ? t("Project binding updated.") : t("Bound {folder} to {repo}.", { folder: cf, repo: cr }));
         return true;
@@ -200,7 +197,7 @@ function openBindDialog(plugin, { existing = null, folder = "", repo = "", onSav
         rm.addEventListener("click", () => {
           void runBusy(rm, async () => {
             if (await removeBinding(plugin, existing, rm)) { onSaved?.(null); h.close(); new Notice(t("Project binding removed.")); }
-          }).catch(e => showError(e?.message || String(e)));
+          }).catch(e => showError(require("./action-error").projectError(plugin.app, e, "remove-binding")));
         });
       }
     },
@@ -215,7 +212,7 @@ function addSettingsTab(plugin) {
   const btn = (s, act, opts, busyTask) => {
     const b = require("../../orbit-core/collab/ui-kit").button(s.controlEl, opts);
     b.dataset.action = act;
-    if (busyTask) b.addEventListener("click", () => { void require("../../orbit-core/ui/loading").runBusy(b, () => busyTask(b)).catch(e => { new Notice(e?.message || String(e)); }); });
+    if (busyTask) b.addEventListener("click", () => { void plugin.run(() => require("../../orbit-core/ui/loading").runBusy(b, () => busyTask(b)), act); });
     return b;
   };
   class ProjectsSettingsTab extends PluginSettingTab {
@@ -254,18 +251,18 @@ function addSettingsTab(plugin) {
           c.setValue(s.apiBase);
           c.inputEl.dataset.field = "apiBase";
           c.inputEl.addEventListener("change", () => {
-            void (async () => {
+            void plugin.run(async () => {
               const base = normalizeBase(c.getValue(), { allowLoopbackHttp: loopbackHttpAllowed() });
               if (!base) { c.setValue(plugin.settings.apiBase); new Notice(t("The GitHub API address is not valid.")); return; }
               if (base === plugin.settings.apiBase) { c.setValue(base); return; }
               if (!isGitHubCom(base) && !(await require("./auth").confirmApiHost(plugin.app, base))) { c.setValue(plugin.settings.apiBase); return; }
               await plugin.updateSettings({ apiBase: base });
               this.display();
-            })();
+            }, "api-base");
           });
         });
       new Setting(el).setName(t("Open the projects view in"))
-        .addDropdown(d => d.addOption("tab", t("A tab")).addOption("right", t("The right sidebar")).setValue(s.openIn).onChange(v => { void plugin.updateSettings({ openIn: v }); }));
+        .addDropdown(d => d.addOption("tab", t("A tab")).addOption("right", t("The right sidebar")).setValue(s.openIn).onChange(v => { void plugin.run(() => plugin.updateSettings({ openIn: v }), "open-in"); }));
       btn(
         new Setting(el).setName(t("Clear the GitHub cache")).setDesc(t("Lists and items from GitHub are kept on this device only. Clearing them loads everything again.")),
         "clear-cache", { label: t("Clear") }, async () => { await plugin.clearCache(); new Notice(t("The GitHub cache is cleared.")); }
@@ -274,8 +271,8 @@ function addSettingsTab(plugin) {
       const pending = Boolean(plugin.identityPending());
       const maintainer = !pending && plugin.isMaintainer();
       const projects = plugin.projects();
-      if (plugin.bindingsProblem) controls.banner(el, { tone: "error", text: t("The projects file is invalid and binds nothing: {reason}", { reason: plugin.bindingsProblem }) });
-      if (!projects.length) el.createEl("p", { cls: "setting-item-description", text: t("No project folder is bound to a repository yet.") });
+      if (plugin.bindingsProblem) controls.banner(el, plugin.bindingNotice());
+      if (!projects.length && !plugin.bindingsWaiting) el.createEl("p", { cls: "setting-item-description", text: t("No project folder is bound to a repository yet.") });
       for (const p of projects) {
         const desc = `${p.folder} \u2192 ${p.repo}${p.docs ? ` · ${p.docs}` : ""}${p.broken ? ` · ${t("The folder does not exist.")}` : ""}`;
         const row = new Setting(el).setName(p.name).setDesc(desc);

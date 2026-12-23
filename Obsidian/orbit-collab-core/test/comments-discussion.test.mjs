@@ -122,7 +122,6 @@ describe("Orbit Comments & Discussion regression suite", () => {
       };
       plugin.active = true; plugin.provider = () => null; plugin.requireProvider = OrbitCommentsPlugin.prototype.requireProvider;
       plugin.hasBoard = OrbitCommentsPlugin.prototype.hasBoard;
-      plugin.composeDraftKey = OrbitCommentsPlugin.prototype.composeDraftKey;
       plugin.activeMarkdown = OrbitCommentsPlugin.prototype.activeMarkdown;
       plugin.captureActive = OrbitCommentsPlugin.prototype.captureActive;
       plugin.captureDocument = OrbitCommentsPlugin.prototype.captureDocument;
@@ -196,7 +195,7 @@ describe("Orbit Comments & Discussion regression suite", () => {
     };
     try {
       const { liveMarkdown, escapeInlineHtml, sanitizeCommentDom } = load("../comment-render.js");
-      assert.equal(escapeInlineHtml("**Saved** $x < y$ and `<span>ok</span>`"), "**Saved** $x < y$ and `<span>ok</span>`");
+      assert.equal(escapeInlineHtml("**Saved** $x < y$ and `<span>ok</span>`").replaceAll("\u2060", ""), "**Saved** $x < y$ and `<span>ok</span>`");
       assert.equal(escapeInlineHtml("```html\n<script>ok</script>\n```\n> quote\n<img src=x onerror=alert(1)>"), "```html\n<script>ok</script>\n```\n> quote\n&lt;img src=x onerror=alert(1)&gt;");
       assert.match(escapeInlineHtml("<obsidian://open> <!-- hide -->"), /^&lt;obsidian:\/\/open&gt; &lt;!-- hide --&gt;$/);
       assert.equal(escapeInlineHtml("<img\nsrc=\"https://evil.com/p.png\">\n<svg\nonload=\"alert(1)\">\n<iframe\nsrc=\"https://evil.com\">"), "&lt;img\nsrc=\"https://evil.com/p.png\"&gt;\n&lt;svg\nonload=\"alert(1)\"&gt;\n&lt;iframe\nsrc=\"https://evil.com\"&gt;");
@@ -206,7 +205,7 @@ describe("Orbit Comments & Discussion regression suite", () => {
       const renderer = liveMarkdown({ workspace: workspaceFixture(doc) }, owner, target, "Notes/a.md");
       await renderer.update("Text <b>raw</b> `<code>` $$x < y$$ <a href=\"javascript:alert(1)\">x</a>");
       assert.ok(capturedMarkdown[0].includes("&lt;b&gt;raw&lt;/b&gt;"));
-      assert.ok(capturedMarkdown[0].includes("`<code>`"));
+      assert.ok(capturedMarkdown[0].replaceAll("\u2060", "").includes("`<code>`"));
       assert.ok(capturedMarkdown[0].includes("$$x < y$$"));
       const links = target.querySelectorAll("a");
       assert.equal(links.length, 8);
@@ -502,7 +501,7 @@ describe("Orbit Comments & Discussion regression suite", () => {
       }),
     };
     const marks = new ReadingMarks(plugin, doc);
-    const section = doc.createElement("p"); const textNode = doc.createElement("text"); textNode.textContent = rendered; textNode.parentElement = section; section.appendChild(textNode); doc.body.appendChild(section);
+    const section = doc.createElement("p"); const textNode = Object.assign(doc.createElement("text"), { nodeType: 3 }); textNode.textContent = rendered; textNode.parentElement = section; section.appendChild(textNode); doc.body.appendChild(section);
     doc.createTreeWalker = () => { let seen = false; return { nextNode: () => { if (seen) return null; seen = true; return textNode; } }; };
     doc.createRange = () => ({ setStart() {}, setEnd() {}, getClientRects: () => [{ left: 10, right: 80, width: 70, top: 88, bottom: 104 }] });
     const entry = { el: section, path: "a.md", info };
@@ -640,14 +639,11 @@ describe("Orbit Comments & Discussion regression suite", () => {
     }
   });
 
-  test("S6-12: keys new-comment drafts by note + anchor, keeps active reply/edit forms open across refreshes, and preserves unsaved edit drafts", async () => {
-    const OrbitCommentsPlugin = load("../../orbit-comments/src/plugin.js");
-    const composeDraftKey = OrbitCommentsPlugin.prototype.composeDraftKey;
-    const keyA = composeDraftKey({ kind: "range", path: "Notes/a.md", from: 10, to: 20 });
-    const keyB = composeDraftKey({ kind: "range", path: "Notes/a.md", from: 40, to: 55 });
-    const keyDoc = composeDraftKey({ kind: "document", path: "Notes/a.md" });
-    assert.notEqual(keyA, keyB);
-    assert.notEqual(keyA, keyDoc);
+  test("S6-12: keeps new-comment drafts by note + passage, keeps active reply/edit forms open across refreshes, and preserves unsaved edit drafts", async () => {
+    const { ComposeDrafts } = load("../../orbit-core/comments/drafts.js"), kept = new ComposeDrafts();
+    const places = [{ kind: "range", path: "Notes/a.md", from: 10, to: 20 }, { kind: "range", path: "Notes/a.md", from: 40, to: 55 }, { kind: "document", path: "Notes/a.md" }].map(anchor => ({ anchor }));
+    places.forEach((place, index) => { const { draft } = kept.open(place); draft.text = `Draft ${index}`; kept.keep(draft); });
+    assert.deepEqual(places.map(place => kept.open(place).draft.text), ["Draft 0", "Draft 1", "Draft 2"]);
 
     const { renderDiscussion } = load("../../orbit-comments/src/discussion.js");
     const f = makeDiscussionFixture({ actor: "alice", owner: "alice" });

@@ -23,7 +23,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 "use strict";
-const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.11-dev.22";
+const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.23-dev.23";
 const __orbitModules = {
 "orbit-projects/src/plugin.js": (module, exports) => {
 "use strict";
@@ -33,7 +33,8 @@ const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const requestErrors = () => __orbitUse("orbit-core/runtime/request-errors.js");
 const { createLogger } = __orbitUse("orbit-core/runtime/diagnostics.js");
 const { startupScheduler } = __orbitUse("orbit-core/runtime/startup.js");
-const { teamConfigPath, rootNames, resolveTop, agentFolderOf, TEAM_CONFIG } = __orbitUse("orbit-core/collab/vault-paths.js");
+const { teamConfigPath, rootNames, managedVaultMarkers, agentFolderOf, TEAM_CONFIG } = __orbitUse("orbit-core/collab/vault-paths.js");
+const { teamFileReader } = __orbitUse("orbit-collab-core/team-file.js");
 const { initI18n } = __orbitUse("orbit-projects/src/catalog.js");
 const bindings = __orbitUse("orbit-projects/src/bindings.js");
 const github = () => __orbitUse("orbit-projects/src/github.js");
@@ -46,9 +47,12 @@ const {
 const BINDINGS_RELOAD_DEBOUNCE_MS = 300;
 const CHANGED_EVENT = "orbit-projects:changed";
 const isBindingsFile = p => typeof p === "string" && agentFolderOf(p) === "tools" && p.slice(p.indexOf("/") + 1) === `${TEAM_CONFIG}/${bindings.FILE}`;
+const mayBringBindings = pull => ["added", "modified", "deleted"].some(list => !Array.isArray(pull?.[list]) || pull[list].some(isBindingsFile));
 const errCode = e => (typeof e?.code === "string" ? e.code : e?.name || "error");
 const plainObj = v => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
-const itemKeyOf = (r, n) => `${String(r || "").toLowerCase()}#${n}`;
+const bindingConflict = () => new Error(t("The project bindings changed. Reopen the binding and try again."));
+const bindingsUnreadable = () => t("The project bindings could not be read. Check the file and try again.");
+const itemKeyOf = (r, n) => __orbitUse("orbit-core/projects/entities.js").itemKey(r, n);
 
 const legacyItemOf = e => ({
   number: e.number, title: e.title, state: e.state === "merged" ? "closed" : e.state, draft: e.draft,
@@ -79,11 +83,14 @@ class OrbitProjectsPlugin extends Plugin {
     if (!this._connection) {
       const g = github();
       this._connection = auth().createConnection(this.app, {
-        gitBinary: () => this.app.plugins?.plugins?.["orbit-sync"]?.local?.gitBinary || "",
+        gitBinary: () => {
+          const sync = this.app.plugins?.plugins?.["orbit-sync"];
+          return typeof sync?.api?.gitBinary === "function" ? sync.api.gitBinary() : sync?.local?.gitBinary || "";
+        },
         cwd: () => this.app.vault.adapter?.getBasePath?.(),
         allowLoopbackHttp: () => g.loopbackHttpAllowed(),
         http: (...a) => this.http(...a),
-        onInvalidate: () => { this.changed("connection"); this.redrawSettings(); },
+        onInvalidate: () => { this.sessionChanged(); this.changed("connection"); this.redrawSettings(); },
       });
     }
     return this._connection;
@@ -116,26 +123,34 @@ class OrbitProjectsPlugin extends Plugin {
     const next = this.actor();
     const key = next.toLowerCase();
     if (key === this.activeSettingsActor) return false;
-    const switched = Boolean(this.activeSettingsActor && key && this.activeSettingsActor !== key);
-    if (switched) this.connection.resetSession();
-    this.applyStoredSettings(next, switched);
+    const previous = this.activeSettingsActor || this.lastSettingsActor;
+    this.bindingActorEpoch = (this.bindingActorEpoch || 0) + 1;
+    if (this.activeSettingsActor) this.lastSettingsActor = this.activeSettingsActor;
+    if (previous || this._connection) this._connection?.resetSession();
+    this.applyStoredSettings(next, Boolean(previous && previous !== key));
+    this.sessionChanged();
     return true;
   }
 
   async detectManagedVault() {
+    const probe = this.managedProbe = Symbol();
     const p = this.app?.plugins;
     let found = Boolean(this.identity() || p?.plugins?.["orbit-sync"] || p?.enabledPlugins?.has?.("orbit-identity") || p?.enabledPlugins?.has?.("orbit-sync"));
     if (!found) {
-      const r = rootNames(this.app);
-      const s = resolveTop(r, "store");
-      const m = [teamConfigPath(r, "sync.json"), teamConfigPath(r, "access.json"), teamConfigPath(r, "protection.json"), `${s}/store.json`, `${s}/team/team.json`];
+      const m = managedVaultMarkers(this.app);
       const a = this.app?.vault?.adapter;
-      found = m.some(x => Boolean(this.app?.vault?.getAbstractFileByPath?.(x)))
-        || (typeof a?.exists === "function" && (await Promise.all(m.map(x => Promise.resolve().then(() => a.exists(x)).catch(() => false)))).some(Boolean));
+      found = m.some(x => Boolean(this.app?.vault?.getAbstractFileByPath?.(x)));
+      if (!found) {
+        const checks = await Promise.allSettled(m.map(async x => a.exists(x)));
+        found = checks.some(c => c.status === "fulfilled" && c.value) ? true
+          : checks.every(c => c.status === "fulfilled" && c.value === false) ? false : null;
+      }
     }
+    if (probe !== this.managedProbe) return this.managedVault;
     const prev = this.managedVault;
     this.managedVault = found;
-    if (prev != null && prev !== found && this.active) { this.changed("identity"); this.redrawSettings(); }
+    if (prev !== found && this.active && this.managedChecked) { this.changed("identity"); this.redrawSettings(); }
+    this.managedChecked = true;
     return found;
   }
 
@@ -144,7 +159,7 @@ class OrbitProjectsPlugin extends Plugin {
     initI18n(this.app);
     this.labelRibbon();
     Object.assign(this, {
-      active: true, lifetime: new AbortController(), managedVault: null, storedData: null, bindingsProblem: null,
+      active: true, lifetime: new AbortController(), managedVault: null, storedData: null, bindingsError: null,
       _projectsList: null, expectedLogin: "", activeSettingsActor: "", localDisconnected: false,
       projectsMap: {}, projectsEpoch: 1, reviewedThisSession: new Set(),
       logger: createLogger(this.app, { plugin: this.manifest?.id || "orbit-projects", build: this.manifest?.version }),
@@ -173,6 +188,7 @@ class OrbitProjectsPlugin extends Plugin {
         }, 120);
       }
       if (isBindingsFile(f?.path) || isBindingsFile(old)) {
+        this.bindingRead = null;
         clearTimeout(this.bindingsTimer);
         this.bindingsTimer = setTimeout(() => { void this.loadBindings(); }, BINDINGS_RELOAD_DEBOUNCE_MS);
       }
@@ -181,18 +197,15 @@ class OrbitProjectsPlugin extends Plugin {
     this.registerEvent(this.app.vault.on("rename", (f, o) => { touched(f, o, "rename"); if (f instanceof TFolder) void this.folderMoved(o, f.path); }));
     this.settingsTab = addSettingsTab(this);
     this.registerWorkspaceEvents();
-    const router = this.app?.[Symbol.for("orbit.shared.v1")]?.router;
-    if (typeof router?.register === "function") this.unregRouter = router.register("projects.openItem", p => this.openItem(p?.repo, p?.number), this);
     this.api = Object.freeze({
       version: 1, projects: () => this.projects(), projectOf: p => this.projectOf(p), connected: () => this.connected(),
       open: o => this.open(o), lookup: u => this.lookup(u), fetchCard: (u, o) => this.fetchCard(u, o),
       remoteHead: q => this.remoteHead(q), request: i => this.agentRequest(i),
     });
-    const [stored, , bindingsText] = await Promise.all([this.loadData().catch(() => null), this.detectManagedVault(), this.readBindingsText()]);
+    const [stored] = await Promise.all([this.loadData().catch(() => null), this.detectManagedVault(), this.loadBindings({ announce: false })]);
     if (!this.active) return;
     this.storedData = plainObj(stored);
     this.applyStoredSettings();
-    this.applyBindings(bindingsText, { announce: false });
     const scheduler = startupScheduler(this.app);
     const signal = this.lifetime.signal;
     void scheduler.schedule(() => this.start(), { priority: "background", label: "projects:start", signal }).catch(() => null);
@@ -222,8 +235,12 @@ class OrbitProjectsPlugin extends Plugin {
     const ws = this.app.workspace;
     const win = this.mainWindow();
     for (const [ev, fn] of [
-      ["orbit-sync:team-settings", () => this.redrawSettings()],
-      ["orbit-sync:changed", () => { void this.detectManagedVault(); }],
+      ["orbit-sync:team-settings", () => { void this.loadBindings(); this.redrawSettings(); }],
+      ["orbit-sync:pulled", pull => { if (mayBringBindings(pull)) void this.loadBindings(); }],
+      ["orbit-sync:changed", info => {
+        void this.detectManagedVault();
+        if (this.bindingsWaiting && !this.bindingRead && info?.state === "synced") void this.loadBindings();
+      }],
       ["orbit-identity:changed", () => this.onIdentityChanged()],
       ["orbit-notify:changed", () => { this.collab?.provide(); }],
       ["orbit-language:changed", () => {
@@ -282,11 +299,10 @@ class OrbitProjectsPlugin extends Plugin {
 
   onWindowFocus() {
     if (!this.active) return;
+    if (this.managedVault === null) void this.detectManagedVault();
+    if (this.bindingsProblem) void this.loadBindings();
     void this.collab?.poll();
-    if (this.hasOpenView()) {
-      void this.repoStateStore?.revalidate();
-      for (const v of this.openViews()) v.onWindowFocus?.();
-    }
+    for (const v of this.openViews()) v.onWindowFocus?.();
   }
 
   onOnline(online) {
@@ -307,6 +323,7 @@ class OrbitProjectsPlugin extends Plugin {
       this.dataLayer = __orbitUse("orbit-core/projects/engine.js").createProjectsData({
         app: this.app, connection: this.connection, session: () => this.session(), http: this.http,
         pluginDir: this.manifest?.dir || "", logger: this.logger, githubHelpers: github(),
+        onCacheError: () => { if (this.active) new Notice(t("The offline copy could not be saved; your work on GitHub is unchanged.")); },
       });
       this.offData = this.dataLayer.subscribe(e => { this.changed(e.reason, e.keys); this.collab?.observe(e); });
     }
@@ -330,14 +347,16 @@ class OrbitProjectsPlugin extends Plugin {
     const bound = this.projectOf(file.path);
     if (bound) {
       const openLabel = t("Open project workspace");
-      const splitHandles = bound.folder.toLowerCase() === String(file.path || "").toLowerCase() && Boolean(this.app?.plugins?.plugins?.["orbit-split-explorer"]?.splitActive);
+      const split = this.app?.plugins?.plugins?.["orbit-split-explorer"];
+      const splitHandles = bound.folder.toLowerCase() === String(file.path || "").toLowerCase()
+        && (typeof split?.api?.isSplitActive === "function" ? split.api.isSplitActive() : Boolean(split?.splitActive));
       const dupTitles = [openLabel, "Open the project workspace", "\u6253\u5f00\u9879\u76ee\u5de5\u4f5c\u533a"];
       const dup = Array.isArray(menu.items) && menu.items.some(e => dupTitles.includes(String(e?.title ?? e?.titleEl?.textContent ?? "")));
       if (!splitHandles && !dup) add(openLabel, VIEW_ICON, () => { void this.run(() => this.open({ project: bound.id })); });
     }
     if (this.isMaintainer() && bindings.safeFolder(file.path)) {
-      const fLow = String(file.path || "").toLowerCase();
-      const direct = this.projects().find(p => p.folder.toLowerCase() === fLow) || null;
+      const fLow = bindings.folderKey(file.path);
+      const direct = this.projects().find(p => bindings.folderKey(p.folder) === fLow) || null;
       add(direct ? t("Edit repository binding\u2026") : t("Bind GitHub repository\u2026"), "git-branch", () => this.openBindModal(direct ? { existing: direct } : { folder: file.path }));
     }
   }
@@ -349,6 +368,7 @@ class OrbitProjectsPlugin extends Plugin {
   identityExpected() { return Boolean(this.identity() || this.app?.plugins?.enabledPlugins?.has?.("orbit-identity") || this.isManagedVault()); }
   identityPending() { return this.managedVault === null ? true : this.identity() ? !this.actor() : this.identityExpected(); }
   identityProblem() {
+    if (this.managedChecked && this.managedVault === null) return t("Orbit Projects cannot verify whether this is a team vault. Check the vault and try again.");
     if (!this.identity() || this.actor() || !startupScheduler(this.app).reached("identity:actor")) return "";
     let r = "";
     try { r = this.identity().problems?.()?.find(s => typeof s === "string" && s) || ""; } catch {}
@@ -362,18 +382,32 @@ class OrbitProjectsPlugin extends Plugin {
     try { const a = this.actor(); return Boolean(a && id.isAdmin?.(a) === true); } catch { return false; }
   }
   canCreateTask() { return Boolean(!this.identityPending() && typeof this.identity()?.request === "function"); }
+  get bindingsProblem() { return this.bindingsError?.message ?? null; }
   bindingsPath() { return teamConfigPath(rootNames(this.app), bindings.FILE); }
-  async readBindingsText() {
+  async readBindingsText(sync = teamFileReader(this.app)) {
+    if (sync) return sync.readTeamFile(bindings.FILE);
     const p = this.bindingsPath();
     const a = this.app.vault.adapter;
-    try { return (await a.exists(p)) ? await a.read(p) : null; } catch { return null; }
+    return (await a.exists(p)) ? await a.read(p) : null;
   }
-  applyBindings(text, { announce = true } = {}) {
-    const { projects, problem } = bindings.parse(text);
-    if (problem && problem !== this.bindingsProblem) this.logger.warn("projects.invalid", { path: this.bindingsPath(), reason: problem });
-    const same = JSON.stringify(projects) === JSON.stringify(this.projectsMap) && problem === this.bindingsProblem;
+  bindingNotice() {
+    return this.bindingsWaiting
+      ? { tone: "info", text: t("Waiting for Orbit Sync to verify the project bindings.") }
+      : { tone: "error", text: t("The projects file is invalid and binds nothing: {reason}", { reason: this.bindingsProblem }) };
+  }
+  applyBindings(text, { announce = true, verified = false, error: failure } = {}) {
+    this.bindingRead = null;
+    const waiting = failure?.code === "NOT_READY";
+    const { projects, error } = failure
+      ? { projects: waiting && this.bindingsVerified ? this.projectsMap : {}, error: waiting ? failure : new Error(bindingsUnreadable()) }
+      : bindings.parse(text);
+    const problem = error?.message ?? null;
+    if (problem && !waiting && problem !== this.bindingsProblem) this.logger.warn("projects.invalid", { path: this.bindingsPath(), reason: problem });
+    const same = JSON.stringify(projects) === JSON.stringify(this.projectsMap) && problem === this.bindingsProblem && waiting === this.bindingsWaiting;
+    this.bindingsWaiting = waiting;
+    if (!waiting) this.bindingsVerified = verified && !problem;
     this.projectsMap = projects;
-    this.bindingsProblem = problem;
+    this.bindingsError = error;
     this._projectsList = null;
     this.projectsEpoch++;
     if (same || !announce) return false;
@@ -382,33 +416,108 @@ class OrbitProjectsPlugin extends Plugin {
     this.redrawSettings();
     return true;
   }
-  async loadBindings() { if (this.active) { const txt = await this.readBindingsText(); if (this.active) this.applyBindings(txt); } }
+  async loadBindings({ announce = true } = {}) {
+    if (!this.active) return;
+    const token = this.bindingRead = Symbol();
+    let text, sync, error;
+    try { sync = teamFileReader(this.app); text = await this.readBindingsText(sync); }
+    catch (e) { error = e || new Error(bindingsUnreadable()); }
+    if (this.active && token === this.bindingRead) this.applyBindings(text, { announce, verified: Boolean(sync), error });
+  }
+  async checkBinding(page, plan) {
+    let text;
+    try { text = await this.readBindingsText(); }
+    catch (e) { if (e?.code === "NOT_READY") throw e; throw new Error(bindingsUnreadable()); }
+    const parsed = bindings.parse(text);
+    const current = bindings.projectOf(parsed.projects, page);
+    if (parsed.error || !current || current.id !== plan.project || current.repo !== plan.repo
+      || current.folder !== plan.folder || current.docs !== plan.docs) throw bindingConflict();
+  }
   projects() { return (this._projectsList ||= Object.entries(this.projectsMap).map(([id, p]) => ({ id, ...p, broken: !(this.app.vault.getAbstractFileByPath(p.folder) instanceof TFolder) }))); }
   hasProjects() { for (const _ in this.projectsMap) return true; return false; }
   projectOf(p) { return bindings.projectOf(this.projectsMap, p); }
-  project(id) { const p = this.projectsMap[id]; return p ? { id, ...p } : null; }
+  project(id) { return Object.hasOwn(this.projectsMap, id) ? { id, ...this.projectsMap[id] } : null; }
   projectOfRepo(r) { const w = String(r || "").toLowerCase(); return this.projects().find(i => i.repo.toLowerCase() === w) || null; }
 
   async setProjects(projects) {
-    if (!this.isMaintainer()) throw requestErrors().requestRefusal(t("Only maintainers bind project folders."), "FORBIDDEN");
-    const text = bindings.serialize({ projects });
-    const path = this.bindingsPath();
-    const v = this.app.vault;
-    const file = v.getAbstractFileByPath(path);
-    if (file instanceof TFile) { if (await v.read(file) !== text) await v.modify(file, text); }
-    else {
-      const dir = path.slice(0, path.lastIndexOf("/"));
-      if (!v.getAbstractFileByPath(dir)) await v.createFolder(dir).catch(() => {});
-      await v.create(path, text);
-    }
-    await this.loadBindings();
-    return this.projects();
+    if (!this.active || !this.isMaintainer()) throw requestErrors().requestRefusal(t("Only maintainers bind project folders."), "FORBIDDEN");
+    const expected = bindings.serialize({ projects: this.projectsMap });
+    let replacement;
+    try { replacement = bindings.validate({ schema: bindings.SCHEMA, projects }).projects; }
+    catch (error) { throw requestErrors().requestRefusal(error.message, "INVALID_ARGUMENT"); }
+    return this.changeBindings(current => {
+      if (bindings.serialize({ projects: current }) !== expected) throw bindingConflict();
+      return replacement;
+    });
+  }
+
+  editBinding(before, after) {
+    return this.changeBindings(current => {
+      if (before && !bindings.sameProject(current[before.id], before)) throw bindingConflict();
+      const next = { ...current };
+      if (before) delete next[before.id];
+      if (after) {
+        if (Object.hasOwn(next, after.id)) throw bindingConflict();
+        return { ...next, [after.id]: after.value };
+      }
+      return next;
+    });
+  }
+
+  async changeBindings(change) {
+    const actor = this.actor(), epoch = this.bindingActorEpoch, path = this.bindingsPath();
+    const check = () => {
+      if (!this.active || this.bindingActorEpoch !== epoch || actor !== this.actor() || !this.isMaintainer()) {
+        throw requestErrors().requestRefusal(t("Only maintainers bind project folders."), "FORBIDDEN");
+      }
+      if (path !== this.bindingsPath()) throw bindingConflict();
+    };
+    check();
+    const write = async () => {
+      if (!this.identity()) await this.detectManagedVault();
+      check();
+      if (this.bindingsError) throw this.bindingsError;
+      const v = this.app.vault, sync = teamFileReader(this.app);
+      const verified = sync ? await sync.readTeamFile(bindings.FILE) : null;
+      const transform = raw => {
+        check();
+        if (sync && raw !== verified) throw bindingConflict();
+        const { projects, error } = bindings.parse(raw);
+        if (error) throw error;
+        const next = change(projects);
+        return next ? bindings.serialize({ projects: next }) : raw;
+      };
+      const file = v.getAbstractFileByPath(path);
+      if (file instanceof TFile) {
+        if (typeof v.process !== "function") throw new Error(bindingsUnreadable());
+        await v.process(file, transform);
+      } else {
+        if (await v.adapter.exists(path)) throw bindingConflict();
+        const text = transform(null);
+        if (text === null) return this.projects();
+        const dir = path.slice(0, path.lastIndexOf("/"));
+        if (!v.getAbstractFileByPath(dir)) await v.createFolder(dir);
+        check();
+        await v.create(path, text);
+      }
+      await this.loadBindings();
+      if (this.bindingsError) throw this.bindingsError;
+      return this.projects();
+    };
+    const job = (this.bindingWrite || Promise.resolve()).then(write, write);
+    this.bindingWrite = job;
+    try { return await job; }
+    finally { if (this.bindingWrite === job) this.bindingWrite = null; }
   }
 
   async folderMoved(from, to) {
     if (!this.active || !this.isMaintainer()) return;
-    const next = bindings.renameFolder(this.projectsMap, from, to);
-    if (next) try { await this.setProjects(next); } catch (e) { this.logger.warn("projects.invalid", { path: to, reason: e?.message || "rename" }); }
+    if (!this.bindingWrite && !bindings.renameFolder(this.projectsMap, from, to)) return;
+    try { await this.changeBindings(current => bindings.renameFolder(current, from, to)); }
+    catch (e) {
+      this.logger.warn("projects.invalid", { path: to, reason: e?.code || "rename" });
+      if (this.active) new Notice(__orbitUse("orbit-projects/src/action-error.js").projectError(this.app, e, "folder-moved"));
+    }
   }
 
   async updateSettings(patch = {}, meta = {}) {
@@ -426,6 +535,7 @@ class OrbitProjectsPlugin extends Plugin {
       this.localDisconnected = false;
       this.saveLocalApiBase(this.settings.apiBase);
       this.connection.disconnect(this.actor());
+      this.sessionChanged();
       this.changed("connection");
     }
     if (Object.hasOwn(meta, "expectedLogin")) this.expectedLogin = String(meta.expectedLogin || "").trim().toLowerCase();
@@ -467,16 +577,37 @@ class OrbitProjectsPlugin extends Plugin {
     return Boolean(this.active && !this.identityPending() && this.identity() && this.actor() && !this.settings.source
       && !this.localDisconnected && github().isGitHubCom(this.settings.apiBase) && this.app?.vault?.adapter?.getBasePath?.());
   }
+  sessionKey() {
+    return JSON.stringify([this.active, this.actor().toLowerCase(), this.settings.apiBase, this.settings.source, this.expectedLogin || "", this._connection?.generation?.() || 0]);
+  }
+  sessionChanged() {
+    this.dataLayer?.account?.();
+    this.reviewedThisSession?.clear();
+    this.listViews?.clear();
+    this.repoStateStore?.dispose();
+    this.repoStateStore = null;
+    this.linkIndex?.clear();
+    this.collab?.reset?.();
+  }
   openConnect() {
-    return auth().openConnectDialog(this.app, { apiBase: this.settings.apiBase, actor: this.actor(), onConnect: c => this.connect(c), probeLocal: () => this.probeLocalSources() });
+    const key = this.sessionKey();
+    return auth().openConnectDialog(this.app, {
+      apiBase: this.settings.apiBase, actor: this.actor(), probeLocal: () => this.probeLocalSources(),
+      onConnect: c => {
+        if (!this.active || key !== this.sessionKey()) throw new Error(t("The GitHub connection changed. Check the account and try again."));
+        return this.connect(c);
+      },
+    });
   }
   async connect({ source, token, allowAccountMismatch = false, expectedActor = "" } = {}) {
     if (this.identityPending()) throw new Error(t("Enable Orbit Identity first: it says who you are in the vault."));
-    const actor = this.actor();
+    const actor = this.actor(), apiBase = this.settings.apiBase;
+    const current = () => this.active && this.actor() === actor && this.settings.apiBase === apiBase && !this.identityPending();
     const res = await this.connection.connect({
       source, token, apiBase: this.settings.apiBase, actor, expectedActor, allowAccountMismatch,
-      request: this.http, requireActor: this.identityExpected(),
+      request: this.http, requireActor: this.identityExpected(), current,
     });
+    if (!current()) throw new Error(t("The GitHub connection changed. Check the account and try again."));
     const exp = allowAccountMismatch && actor && res.login && res.login.toLowerCase() !== actor.toLowerCase() ? res.login.toLowerCase() : "";
     await this.updateSettings({ source }, { expectedLogin: exp, disconnected: false });
     this.connectionChanged();
@@ -487,7 +618,7 @@ class OrbitProjectsPlugin extends Plugin {
     await this.updateSettings({ source: "" }, { expectedLogin: "", disconnected: true });
     this.connectionChanged();
   }
-  connectionChanged() { this.changed("connection"); this.redrawSettings(); if (this.connected()) void this.collab?.poll({ force: true }); }
+  connectionChanged() { this.sessionChanged(); this.changed("connection"); this.redrawSettings(); if (this.connected()) void this.collab?.poll({ force: true }); }
   client(o = {}) { return this.active ? this.data.client(o) : Promise.resolve(null); }
   lookup(u) { return this.active ? this.data.lookup(u) : null; }
   fetchCard(u, o = {}) { return this.active ? this.data.fetchCard(u, o) : Promise.resolve(null); }
@@ -507,19 +638,23 @@ class OrbitProjectsPlugin extends Plugin {
   }
   reviewedByMe(r, n) {
     const v = String(this.connection.state().login || "").toLowerCase();
-    return Boolean(v && (this.reviewedThisSession.has(itemKeyOf(r, n)) || Object.hasOwn(this.dataLayer?.item({ repo: r, number: n })?.review?.latest || {}, v)));
+    const item = this.dataLayer?.item({ repo: r, number: n }) || { repo: r, number: n };
+    return __orbitUse("orbit-core/projects/entities.js").reviewedBy(item, v, this.reviewedThisSession);
   }
-  async postToGitHub(project, number, { action, body = "" } = {}) {
+  async postToGitHub(project, number, { action, body = "", revision, retryId } = {}) {
     const repo = project.repo;
+    const session = this.sessionKey();
     const text = String(body || "");
-    if (action === "comment") await this.data.comment({ repo, number, body: text });
-    else if (action === "approve" || action === "changes") await this.data.review({ repo, number, event: action === "approve" ? "APPROVE" : "REQUEST_CHANGES", body: text });
+    if (action === "comment") await this.data.comment({ repo, number, body: text, retryId });
+    else if (action === "approve" || action === "changes") await this.data.review({ repo, number, revision, retryId, event: action === "approve" ? "APPROVE" : "REQUEST_CHANGES", body: text });
     else throw new Error(t("Unknown action."));
+    if (session !== this.sessionKey()) return;
     if (action !== "comment") this.reviewedThisSession.add(itemKeyOf(repo, number));
     this.afterOwnAction(project, number, action === "comment" ? null : "pull");
   }
+  githubLogin() { return this.connection.state().login || this.expectedLogin || this.actor() || ""; }
   confirmGitHub({ anchor = null, label = "" } = {}) {
-    const login = this.connection.state().login || this.expectedLogin || this.actor() || "?";
+    const login = this.githubLogin() || "?";
     return askConfirm(this.app, { anchor, owner: this, title: t("Post to GitHub as @{login}?", { login }), confirmLabel: label || t("Post") });
   }
   afterOwnAction(project, number, kind = null) {
@@ -527,10 +662,11 @@ class OrbitProjectsPlugin extends Plugin {
     const repo = project.repo;
     const itemKind = kind || this.dataLayer?.item({ repo, number })?.kind || null;
     const lk = itemKind === "issue" ? "issues" : "pulls";
-    if (Array.isArray(this.data.list({ repo, kind: lk, state: "open" }).items)) {
-      void this.data.loadList({ repo, kind: lk, state: "open" }, { fresh: true, background: true }).catch(() => null);
+    const states = this.data.invalidateItem?.(repo, number, lk) || ["open"];
+    for (const state of states) {
+      void this.data.loadList({ repo, kind: lk, state }, { fresh: true, background: true }).catch(() => null);
     }
-    void this.data.loadDetail({ repo, number, kind: itemKind }, { background: true }).catch(() => null);
+    void this.data.loadDetail({ repo, number, kind: itemKind }).catch(() => null);
   }
   runAction(project, number, action, o = {}) { return __orbitUse("orbit-projects/src/actions.js").runAction(this, { project, number, action, ...o }); }
   repoState(p) { return p?.repo ? this.repoStates?.get(p.repo) || null : null; }
@@ -570,7 +706,10 @@ class OrbitProjectsPlugin extends Plugin {
 
   async open({ project, repo, number } = {}) {
     if (!this.active) return null;
-    const target = (project && this.project(project)) || (repo && this.projectOfRepo(repo)) || null;
+    const target = project !== undefined ? this.project(project) : repo !== undefined ? this.projectOfRepo(repo) : null;
+    if ((project !== undefined && !target) || (repo !== undefined && (!target || target.repo.toLowerCase() !== String(repo).toLowerCase()))) {
+      throw new Error(t("This project or repository is no longer bound; nothing was opened."));
+    }
     let leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0];
     if (!leaf) {
       leaf = this.settings.openIn === "right" ? this.app.workspace.getRightLeaf(false) : this.app.workspace.getLeaf("tab");
@@ -579,18 +718,23 @@ class OrbitProjectsPlugin extends Plugin {
     }
     await this.app.workspace.revealLeaf(leaf);
     await leaf.loadIfDeferred?.();
+    if (!this.active) return null;
+    if (target && this.project(target.id)?.repo !== target.repo) throw new Error(t("The project changed; choose the item again."));
     const view = leaf.view?.getViewType?.() === VIEW_TYPE ? leaf.view : null;
     if (view && (target || number !== undefined)) {
       view.show({ ...(target ? { project: target.id } : {}), ...(number !== undefined ? { number: Number.isInteger(number) ? number : null } : {}) });
     }
     return view;
   }
-  openItem(repo, number) { const p = this.projectOfRepo(repo); return this.run(() => this.open(p ? { project: p.id, number } : { repo, number })); }
+  openItem(repo, number) { return this.run(() => this.open({ repo: repo || "", number })); }
   rememberProject(id) { if (id && id !== this.settings.lastProject) void this.updateSettings({ lastProject: id }); }
   frontmatterOf(file) { return this.app.metadataCache.getFileCache(file)?.frontmatter || {}; }
   changed(reason, keys = []) { if (this.active) this.app.workspace.trigger(CHANGED_EVENT, { reason, keys: [...keys] }); }
   redrawSettings() { if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display(); }
-  async run(work) { try { return await work(); } catch (e) { new Notice(e?.message || String(e)); return null; } }
+  async run(work, action = "command") {
+    try { return await work(); }
+    catch (e) { new Notice(__orbitUse("orbit-projects/src/action-error.js").projectError(this.app, e, action)); return null; }
+  }
 
   async agentRequest(input) {
     try {
@@ -622,25 +766,26 @@ class OrbitProjectsPlugin extends Plugin {
   }
 
   async clearCache() {
+    const a = this.app.vault.adapter;
+    const p = `${this.manifest.dir}/cache.json`;
+    try { if (await a.exists(p)) await a.remove(p); } catch (e) {
+      this.logger.warn("projects.cache-failed", { code: errCode(e) });
+      throw new Error(t("Some GitHub cache files could not be cleared. Try again."));
+    }
     await this.data.clear();
     this.repoStates?.clear();
     this.links?.clear();
     this.listViews?.clear();
-    const a = this.app.vault.adapter;
-    const p = `${this.manifest.dir}/cache.json`;
-    try { if (await a.exists(p)) await a.remove(p); } catch (e) { this.logger.warn("projects.cache-failed", { code: errCode(e) }); }
-    this.changed("cards");
   }
 
   onunload() {
     this.active = false;
+    this._connection?.resetSession?.();
     this.api = undefined;
     this.lifetime?.abort();
     clearTimeout(this.bindingsTimer);
     clearTimeout(this.linksTimer);
     if (this.reviewTimer !== undefined) this.reviewTimers?.clearInterval?.(this.reviewTimer);
-    this.unregRouter?.();
-    this.unregRouter = null;
     this.collab?.dispose();
     this.repoStateStore?.dispose();
     this.offData?.();
@@ -950,7 +1095,7 @@ module.exports = {
 module.exports = "body :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon) {\n  --orbit-ui-tone: var(--mono-rgb-100, 120, 120, 120);\n}\nbody [data-tone=\"blue\"] { --orbit-ui-tone: var(--color-blue-rgb); }\nbody [data-tone=\"cyan\"] { --orbit-ui-tone: var(--color-cyan-rgb); }\nbody [data-tone=\"green\"] { --orbit-ui-tone: var(--color-green-rgb); }\nbody [data-tone=\"yellow\"] { --orbit-ui-tone: var(--color-yellow-rgb); }\nbody [data-tone=\"orange\"] { --orbit-ui-tone: var(--color-orange-rgb); }\nbody [data-tone=\"red\"] { --orbit-ui-tone: var(--color-red-rgb); }\nbody [data-tone=\"purple\"] { --orbit-ui-tone: var(--color-purple-rgb); }\nbody [data-tone=\"pink\"] { --orbit-ui-tone: var(--color-pink-rgb); }\nbody .orbit-ui-chip {\n  --orbit-ui-chip-ink: color-mix(in srgb, rgb(var(--orbit-ui-tone)) 55%, var(--text-normal));\n  --orbit-ui-chip-edge: rgba(var(--orbit-ui-tone), .35);\n  display: inline-flex; flex: none; align-items: center; gap: 4px; box-sizing: border-box;\n  min-width: 0; max-width: 100%; height: 20px; padding: 0 8px; border-radius: 999px;\n  background: rgba(var(--orbit-ui-tone), .12); color: var(--orbit-ui-chip-ink);\n  font: 600 11.5px / 1 var(--font-interface); white-space: nowrap; vertical-align: middle;\n}\nbody .orbit-ui-chip:is([data-tone=\"gray\"], :not([data-tone])) { background: var(--orbit-ui-hover); color: var(--text-muted); }\nbody .orbit-ui-chip[data-tone=\"accent\"] {\n  --orbit-ui-chip-ink: var(--text-accent); --orbit-ui-chip-edge: hsla(var(--interactive-accent-hsl), .35);\n  background: hsla(var(--interactive-accent-hsl), .14); color: var(--orbit-ui-chip-ink);\n}\nbody .orbit-ui-chip[data-tone=\"hex\"] {\n  --orbit-ui-chip-edge: color-mix(in srgb, var(--orbit-ui-chip-ink) 22%, transparent);\n  box-shadow: inset 0 0 0 1px var(--orbit-ui-chip-edge);\n}\nbody .orbit-ui-chip.mod-outline[data-tone] { background: transparent; box-shadow: inset 0 0 0 1px var(--orbit-ui-chip-edge); }\nbody .orbit-ui-chip.mod-small { height: 18px; padding: 0 6px; font-size: 11px; font-weight: 500; }\nbody .orbit-ui-chip .orbit-ui-chip-icon > svg, body .orbit-ui-new-items-icon > svg { width: 12px; height: 12px; }\n:is(.orbit-ui-chip-icon, .orbit-ui-new-items-icon, .orbit-ui-person-chip-avatar, .orbit-ui-mark-icon) { display: inline-flex; flex: none; }\n.orbit-ui-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }\n:is(.orbit-ui-agent-tags, .orbit-ui-recipients, .orbit-ui-senders, .orbit-ui-participants) {\n  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; max-width: 100%; vertical-align: middle;\n}\n:is(.orbit-ui-recipients-arrow, .orbit-ui-recipients-more) { flex: none; color: var(--text-faint); white-space: nowrap; }\nbody :where(.orbit-ui-agent-tags, .orbit-ui-recipients, .orbit-ui-senders, .orbit-ui-participants) .orbit-ui-chip { flex-shrink: 1; }\n@supports (color: oklch(from red l c h)) {\n  body .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) min(l, .47) c h); }\n  body.theme-dark .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) max(l, .78) c h); }\n  body .orbit-ui-chip[data-tone=\"accent\"] { --orbit-ui-chip-ink: oklch(from hsl(var(--interactive-accent-hsl)) min(l, .47) c h); }\n  body.theme-dark .orbit-ui-chip[data-tone=\"accent\"] { --orbit-ui-chip-ink: oklch(from hsl(var(--interactive-accent-hsl)) max(l, .78) c h); }\n  body button.orbit-ui-new-items { --orbit-ui-new-items-ink: oklch(from hsl(var(--interactive-accent-hsl)) min(l, .47) c h); }\n  body.theme-dark button.orbit-ui-new-items { --orbit-ui-new-items-ink: oklch(from hsl(var(--interactive-accent-hsl)) max(l, .78) c h); }\n}\nbody .orbit-ui-dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: rgb(var(--orbit-ui-tone)); }\nbody .orbit-ui-dot:is([data-tone=\"accent\"], :not([data-tone])) { background: var(--interactive-accent); }\nbody .orbit-ui-dot[data-tone=\"gray\"] { background: var(--text-faint); }\n.orbit-ui-kind { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 16px; height: 16px; color: rgb(var(--orbit-ui-tone)); }\n.orbit-ui-kind > svg { width: 15px; height: 15px; }\n.orbit-ui-kind[data-tone=\"gray\"] { color: var(--text-muted); }\n.orbit-ui-kind[data-tone=\"accent\"] { color: var(--interactive-accent); }\n.orbit-ui-kind[data-tone=\"red\"] { color: var(--text-error); }\n.orbit-ui-rows.mod-compact .orbit-ui-kind { width: 14px; height: 14px; }\n.orbit-ui-rows.mod-compact .orbit-ui-kind > svg { width: 13px; height: 13px; }\nbody button.orbit-ui-btn.orbit-ui-menu-button { justify-content: flex-start; max-width: 100%; }\nbody button.orbit-ui-btn.orbit-ui-menu-button.is-placeholder > .orbit-ui-btn-label { color: var(--text-faint); }\nhtml body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button { color: var(--text-normal); font-weight: 500; }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button > svg.orbit-ui-btn-trail {\n  opacity: 0; transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease), opacity var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button:is(:hover, :focus-visible, [aria-expanded=\"true\"]):not(:disabled) > svg.orbit-ui-btn-trail { opacity: 1; }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button:disabled { opacity: 1; color: var(--text-normal); cursor: default; }\n:is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon) { display: inline-flex; flex: none; align-items: center; justify-content: center; color: var(--text-muted); }\n.orbit-ui-menu-button-icon > svg { width: 14px; height: 14px; }\n:is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon)[data-tone]:not([data-tone=\"gray\"]) { color: rgb(var(--orbit-ui-tone)); }\n:is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon)[data-tone=\"accent\"] { color: var(--interactive-accent); }\n.orbit-ui-menu { --no-tooltip: true; gap: 2px; min-width: max(180px, var(--orbit-ui-menu-anchor-width, 0px)); }\nbody input.orbit-ui-menu-search {\n  box-sizing: border-box; width: 100%; height: var(--orbit-ui-control); margin: 0 0 2px; padding: 0 8px;\n  border: var(--orbit-ui-hairline); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-raised);\n  box-shadow: none; color: var(--text-normal); font: 13px / 1 var(--font-interface);\n  transition: border-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody input.orbit-ui-menu-search::placeholder { color: var(--text-faint); }\nbody input.orbit-ui-menu-search::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }\nbody input.orbit-ui-menu-search:focus-visible {\n  border-color: var(--orbit-ui-focus-color);\n  outline: none;\n  box-shadow: var(--orbit-ui-focus-ring);\n}\n.orbit-ui-menu-list {\n  display: flex;\n  flex-direction: column;\n  max-height: 320px;\n  overflow-y: auto;\n  overscroll-behavior: contain;\n}\n.orbit-ui-menu-option {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  box-sizing: border-box;\n  min-width: 0;\n  min-height: var(--orbit-ui-control-l);\n  padding: 0 8px;\n  border-radius: var(--orbit-ui-radius-s);\n  color: var(--text-normal);\n  font: 13px / 1.3 var(--font-interface);\n  cursor: pointer;\n  user-select: none;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-menu-option.is-active { background-color: var(--orbit-ui-hover); }\n.orbit-ui-menu-option:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\n.orbit-ui-menu-option[aria-disabled=\"true\"] { opacity: .5; cursor: not-allowed; }\n.orbit-ui-menu-option-icon { width: 16px; }\n:is(.orbit-ui-menu-option-icon, .orbit-ui-menu-option-check, .orbit-ui-banner-icon) > svg {\n  width: 16px;\n  height: 16px;\n}\n:is(.orbit-ui-menu-option-label, .orbit-ui-person-chip-name) {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.orbit-ui-menu-option-label { flex: 1 1 auto; }\n.orbit-ui-menu-option-hint {\n  flex: none;\n  color: var(--text-faint);\n  font-size: 12px;\n  font-variant-numeric: tabular-nums;\n}\n.orbit-ui-menu-option-check {\n  display: inline-flex;\n  flex: none;\n  color: var(--text-accent);\n  opacity: 0;\n}\n.orbit-ui-menu-option[aria-selected=\"true\"] > .orbit-ui-menu-option-check { opacity: 1; }\n.orbit-ui-menu-empty { padding: 8px; color: var(--text-muted); font-size: 12px; }\nbody .orbit-ui-banner {\n  --orbit-ui-tone: var(--color-blue-rgb);\n  display: flex;\n  align-items: flex-start;\n  gap: 8px;\n  box-sizing: border-box;\n  min-width: 0;\n  padding: 8px var(--orbit-ui-inset);\n  border-radius: var(--orbit-ui-radius-s);\n  background: rgba(var(--orbit-ui-tone), .08);\n  box-shadow: inset 3px 0 0 rgba(var(--orbit-ui-tone), .7);\n  color: var(--text-normal);\n  font-size: 13px;\n  line-height: 1.45;\n}\nbody .orbit-ui-banner[data-tone=\"warning\"] { --orbit-ui-tone: var(--color-orange-rgb); }\nbody .orbit-ui-banner[data-tone=\"error\"] { --orbit-ui-tone: var(--color-red-rgb); }\nbody .orbit-ui-banner[data-tone=\"success\"] { --orbit-ui-tone: var(--color-green-rgb); }\n.orbit-ui-banner-icon {\n  display: inline-flex;\n  flex: none;\n  margin-top: 1px;\n  color: rgb(var(--orbit-ui-tone));\n}\n.orbit-ui-banner-body {\n  display: flex;\n  flex: 1 1 auto;\n  flex-direction: column;\n  gap: 2px;\n  min-width: 0;\n  overflow-wrap: anywhere;\n}\n.orbit-ui-banner-line + .orbit-ui-banner-line,\n.orbit-ui-banner-fix { color: var(--text-muted); font-size: 12px; }\n.orbit-ui-banner-actions {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 6px;\n  padding-top: 4px;\n}\nbody .orbit-ui-banner > button.orbit-ui-icon-btn.orbit-ui-banner-close { margin: -3px -6px -3px 0; }\n.orbit-ui-error-state {\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  gap: 8px;\n  box-sizing: border-box;\n  min-width: 0;\n  padding: 24px 12px;\n  color: var(--text-muted);\n  font-size: 13px;\n  line-height: 1.5;\n  text-align: center;\n}\n.orbit-ui-error-state-icon { display: inline-flex; color: var(--text-error); }\n.orbit-ui-error-state-icon > svg { width: 22px; height: 22px; }\n.orbit-ui-error-state-title { margin: 0; color: var(--text-normal); font-weight: 600; }\n.orbit-ui-error-state-text { max-width: 32em; margin: 0; overflow-wrap: anywhere; }\ndiv.orbit-ui-error-state > button.orbit-ui-btn { margin-top: 4px; }\n.orbit-ui-error-state-details {\n  max-width: min(100%, 40em);\n  color: var(--text-muted);\n  font-size: 12px;\n  text-align: start;\n}\nbody summary.orbit-ui-error-state-summary {\n  display: inline-flex;\n  align-items: center;\n  padding: 0 4px;\n  border-radius: 4px;\n  color: var(--text-muted);\n  font-size: 12px;\n  list-style: none;\n  cursor: pointer;\n}\nbody summary.orbit-ui-error-state-summary::-webkit-details-marker { display: none; }\nbody summary.orbit-ui-error-state-summary::after {\n  content: \"\";\n  box-sizing: border-box;\n  width: 5px;\n  height: 5px;\n  margin-inline-start: 6px;\n  border-right: 1.5px solid currentColor;\n  border-bottom: 1.5px solid currentColor;\n  transform: translateY(-1px) rotate(45deg);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\ndetails[open] > summary.orbit-ui-error-state-summary::after { transform: translateY(1px) rotate(225deg); }\nbody summary.orbit-ui-error-state-summary:hover { color: var(--text-normal); }\nbody summary.orbit-ui-error-state-summary:focus-visible {\n  outline: 2px solid var(--orbit-ui-focus-color);\n  outline-offset: 1px;\n  box-shadow: none;\n}\n.orbit-ui-error-state-trace {\n  margin-top: 4px;\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n  user-select: text;\n}\n.orbit-ui-freshness > .orbit-ui-freshness-dot {\n  position: absolute;\n  top: 4px;\n  inset-inline-start: 18px;\n  width: 6px;\n  height: 6px;\n  border-radius: 50%;\n  background: var(--text-faint);\n  box-shadow: 0 0 0 2px var(--orbit-ui-badge-ring, var(--orbit-ui-surface));\n  opacity: 0;\n  pointer-events: none;\n}\n.orbit-ui-freshness.mod-small > .orbit-ui-freshness-dot { top: 3px; inset-inline-start: 15px; }\n.orbit-ui-freshness:is([data-state=\"stale\"], [data-state=\"offline\"], [data-state=\"limited\"], [data-state=\"error\"], [data-state=\"waiting\"]) > .orbit-ui-freshness-dot {\n  opacity: 1;\n}\n.orbit-ui-freshness[data-state=\"stale\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-yellow-rgb)); }\n.orbit-ui-freshness[data-state=\"limited\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-orange-rgb)); }\n.orbit-ui-freshness[data-state=\"error\"] > .orbit-ui-freshness-dot { background: var(--text-error); }\n.orbit-ui-freshness[data-state=\"waiting\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-blue-rgb)); }\nbutton.orbit-ui-icon-btn.mod-expand.orbit-ui-freshness[data-state=\"error\"] { color: var(--text-error); }\nbody .orbit-ui-freshness[data-state=\"loading\"] { cursor: progress; }\nbody .orbit-ui-freshness[data-state=\"loading\"] > svg {\n  transform-origin: center;\n  animation: orbit-ui-spin 700ms linear var(--orbit-ui-busy-delay) infinite;\n}\nbody button.orbit-ui-new-items {\n  display: inline-flex;\n  flex: none;\n  align-items: center;\n  gap: 4px;\n  box-sizing: border-box;\n  min-width: 0;\n  height: 20px;\n  margin: 0;\n  padding: 0 6px;\n  border: 0;\n  border-radius: 4px;\n  background: var(--orbit-ui-accent-soft);\n  box-shadow: none;\n  color: var(--orbit-ui-new-items-ink, var(--text-accent));\n  font: 600 11.5px / 1 var(--font-interface);\n  font-variant-numeric: tabular-nums;\n  white-space: nowrap;\n  cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-new-items:hover { background: var(--orbit-ui-accent-soft-hover); }\nbody button.orbit-ui-new-items:focus-visible {\n  outline: 2px solid var(--orbit-ui-focus-color);\n  outline-offset: 1px;\n  box-shadow: none;\n}\n.orbit-ui-person-chip {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  box-sizing: border-box;\n  min-width: 0;\n  max-width: 100%;\n  color: var(--text-normal);\n  font: 500 13px / 1.2 var(--font-interface);\n  vertical-align: middle;\n}\n.orbit-ui-person-chip:not(.mod-action) { min-height: var(--orbit-ui-control); }\n.orbit-ui-person-chip.mod-removable {\n  height: var(--orbit-ui-control);\n  padding: 0 2px 0 3px;\n  border-radius: 999px;\n  background: var(--orbit-ui-hover);\n  font-weight: 400;\n}\n.orbit-ui-person-chip .orbit-ui-person-chip-avatar > * {\n  width: 22px;\n  height: 22px;\n  min-width: 22px;\n  font-size: 9px;\n}\n.orbit-ui-person-chip-note {\n  flex: none;\n  color: var(--text-muted);\n  font-size: 12px;\n  font-weight: 400;\n}\nhtml body button.orbit-ui-btn.mod-quiet.orbit-ui-person-chip-open {\n  gap: 6px;\n  max-width: 100%;\n  padding-inline: 4px 8px;\n  color: var(--text-normal);\n}\n.orbit-ui-mark {\n  display: inline-flex;\n  flex: none;\n  align-items: center;\n  gap: 3px;\n  min-width: 0;\n  color: inherit;\n  font-size: 12px;\n  font-variant-numeric: tabular-nums;\n  white-space: nowrap;\n}\n.orbit-ui-mark[data-tone=\"muted\"] { color: var(--text-muted); }\n.orbit-ui-mark[data-tone=\"accent\"] { color: var(--text-accent); }\n.orbit-ui-mark[data-tone=\"success\"] { color: rgb(var(--color-green-rgb)); }\n.orbit-ui-mark[data-tone=\"warning\"] { color: rgb(var(--color-orange-rgb)); }\n.orbit-ui-mark[data-tone=\"error\"] { color: var(--text-error); }\nbody button.orbit-ui-mark {\n  height: 20px;\n  margin: 0 -3px;\n  padding: 0 3px;\n  border: 0;\n  border-radius: 4px;\n  background: transparent;\n  box-shadow: none;\n  font: inherit;\n  font-size: 12px;\n  cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-mark:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-mark:focus-visible {\n  outline: 2px solid var(--orbit-ui-focus-color);\n  outline-offset: 0;\n  box-shadow: none;\n}\n.orbit-ui-mark-icon > svg { width: 13px; height: 13px; }\n.orbit-ui-action-bar {\n  --no-tooltip: true;\n  display: inline-flex;\n  flex: none;\n  align-items: center;\n  gap: 1px;\n}\n.orbit-ui-action-bar > * { --no-tooltip: false; }\n.orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n:is(:hover, :focus-within) > .orbit-ui-action-bar[data-reveal=\"hover\"],\n.orbit-ui-action-bar[data-reveal=\"hover\"]:focus-within { opacity: 1; }\n.orbit-ui-action-bar.mod-float {\n  position: absolute;\n  z-index: var(--orbit-ui-z-float);\n  top: 2px;\n  inset-inline-end: 4px;\n  padding: 2px;\n  border: var(--orbit-ui-hairline);\n  border-radius: var(--orbit-ui-radius-s);\n  background: var(--orbit-ui-overlay-bg);\n  box-shadow: var(--orbit-ui-elevation-2);\n}\n.orbit-ui-action-host { position: relative; }\n@media (hover: none) {\n  .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 1; }\n  .orbit-ui-action-bar.mod-float {\n    position: static;\n    padding: 0;\n    border-color: transparent;\n    background: transparent;\n    box-shadow: none;\n  }\n}\n@media (prefers-reduced-motion: reduce) {\n  body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button > svg.orbit-ui-btn-trail,\n  body input.orbit-ui-menu-search,\n  .orbit-ui-menu-option,\n  body summary.orbit-ui-error-state-summary::after,\n  body button.orbit-ui-new-items,\n  body button.orbit-ui-mark,\n  .orbit-ui-action-bar[data-reveal=\"hover\"] {\n    transition: none;\n  }\n  body .orbit-ui-freshness[data-state=\"loading\"] > svg { animation-duration: 1.6s; }\n}\nbody :is(\n  .orbit-ui-chip, .orbit-ui-dot, .orbit-ui-kind, .orbit-ui-menu-button-icon, .orbit-ui-menu,\n  .orbit-ui-menu-list, .orbit-ui-menu-option, .orbit-ui-menu-option-icon, .orbit-ui-menu-option-check,\n  .orbit-ui-banner, .orbit-ui-banner-icon, .orbit-ui-banner-body, .orbit-ui-banner-actions,\n  .orbit-ui-error-state, .orbit-ui-error-state-icon, .orbit-ui-error-state-details, .orbit-ui-new-items-icon,\n  .orbit-ui-person-chip, .orbit-ui-person-chip-avatar, .orbit-ui-mark, .orbit-ui-mark-icon, .orbit-ui-action-bar,\n  .orbit-ui-chip-icon, .orbit-ui-agent-tags, .orbit-ui-recipients, .orbit-ui-senders, .orbit-ui-participants,\n  button.orbit-ui-new-items, button.orbit-ui-mark, summary.orbit-ui-error-state-summary\n)[hidden] { display: none; }\n";
 },
 "orbit-core/styles/overlay.css": (module, exports) => {
-module.exports = ".orbit-ui-overlay, .orbit-ui-toast {\n  box-sizing: border-box; border: 1px solid var(--orbit-ui-border-strong); background: var(--orbit-ui-pop-bg);\n  color: var(--text-normal); opacity: 1; transform: translateY(0);\n  transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-overlay {\n  position: fixed; z-index: var(--orbit-ui-layer-popover); max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);\n  overflow: hidden auto; border-radius: var(--orbit-ui-radius-l); box-shadow: var(--orbit-ui-shadow-l);\n  font: 13px / 1.45 var(--font-interface);\n}\n.orbit-ui-overlay:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; }\n.orbit-ui-overlay[data-kind=\"tooltip\"] {\n  z-index: var(--orbit-ui-layer-tooltip); max-width: min(320px, calc(100vw - 16px)); padding: 6px 8px;\n  border-radius: var(--orbit-ui-radius-m); background: var(--orbit-ui-surface-2); font-size: 12px; line-height: 1.4;\n}\n.orbit-ui-confirm { width: min(320px, calc(100vw - 16px)); padding: 14px; }\n.orbit-ui-confirm-title { font-size: 13px; font-weight: 600; color: var(--text-normal); }\n.orbit-ui-confirm-text { margin-top: 6px; font-size: 12px; color: var(--text-muted); line-height: 1.45; }\n.orbit-ui-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }\n.orbit-ui-toasts {\n  position: fixed; inset-inline-end: 16px; bottom: 16px; z-index: var(--orbit-ui-layer-toast);\n  display: flex; flex-direction: column-reverse; align-items: flex-end; gap: 8px;\n  max-width: min(380px, calc(100vw - 32px)); pointer-events: none;\n}\n.orbit-ui-toast {\n  display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 8px 10px 8px 12px;\n  border-radius: var(--orbit-ui-radius-m); box-shadow: var(--orbit-ui-shadow-m);\n  font: 13px / 1.4 var(--font-interface); pointer-events: auto;\n}\n.orbit-ui-toast[data-tone=\"ok\"] { --orbit-toast-c: var(--orbit-ui-ok); }\n.orbit-ui-toast[data-tone=\"warn\"] { --orbit-toast-c: var(--orbit-ui-warn); }\n.orbit-ui-toast[data-tone=\"error\"] { --orbit-toast-c: var(--orbit-ui-error); }\n.orbit-ui-toast:is([data-tone=\"ok\"], [data-tone=\"warn\"], [data-tone=\"error\"]) {\n  border-color: color-mix(in srgb, var(--orbit-toast-c) 45%, var(--orbit-ui-border-strong));\n}\n.orbit-ui-toast-icon {\n  display: inline-flex; align-items: center; justify-content: center; flex: none;\n  color: var(--orbit-toast-c, var(--text-muted));\n}\nbody .orbit-ui-toast-icon svg { width: 15px; height: 15px; }\n.orbit-ui-toast-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }\n.orbit-ui-toast.is-leaving { opacity: 0; transform: translateY(6px); pointer-events: none; }\n@starting-style {\n  .orbit-ui-overlay { opacity: 0; transform: translateY(-4px); }\n  .orbit-ui-overlay[data-side=\"top\"] { transform: translateY(4px); }\n  .orbit-ui-toast { opacity: 0; transform: translateY(8px); }\n}\n@media (prefers-reduced-motion: reduce) {\n  .orbit-ui-overlay, .orbit-ui-toast { transition: none; }\n}\n.orbit-ui-overlay[hidden], .orbit-ui-confirm[hidden], .orbit-ui-confirm-actions[hidden],\n.orbit-ui-toasts[hidden], .orbit-ui-toast[hidden], .orbit-ui-toast-icon[hidden] { display: none; }\n";
+module.exports = ".orbit-ui-overlay, .orbit-ui-toast {\n  box-sizing: border-box; border: 1px solid var(--orbit-ui-border-strong); background: var(--orbit-ui-pop-bg);\n  color: var(--text-normal); opacity: 1; transform: translateY(0);\n  transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-overlay {\n  position: fixed; z-index: var(--orbit-ui-layer-popover); max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);\n  overflow: hidden auto; border-radius: var(--orbit-ui-radius-l); box-shadow: var(--orbit-ui-shadow-l);\n  font: 13px / 1.45 var(--font-interface);\n}\n.orbit-ui-overlay:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; }\n.orbit-ui-overlay[data-kind=\"tooltip\"] {\n  z-index: var(--orbit-ui-layer-tooltip); max-width: min(320px, calc(100vw - 16px)); padding: 6px 8px;\n  border-radius: var(--orbit-ui-radius-m); background: var(--orbit-ui-surface-2); font-size: 12px; line-height: 1.4;\n}\n.orbit-ui-confirm { width: min(320px, calc(100vw - 16px)); padding: 14px; }\n.orbit-ui-confirm-title { font-size: 13px; font-weight: 600; color: var(--text-normal); }\n.orbit-ui-confirm-text { margin-top: 6px; font-size: 12px; color: var(--text-muted); line-height: 1.45; }\n.orbit-ui-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }\n.orbit-ui-toasts {\n  position: fixed; inset-inline-end: 16px; bottom: 16px; z-index: var(--orbit-ui-layer-toast);\n  display: flex; flex-direction: column-reverse; align-items: flex-end; gap: 8px;\n  max-width: min(380px, calc(100vw - 32px)); pointer-events: none;\n}\n.orbit-ui-toast {\n  display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 8px 10px 8px 12px;\n  border-radius: var(--orbit-ui-radius-m); box-shadow: var(--orbit-ui-shadow-m);\n  font: 13px / 1.4 var(--font-interface); pointer-events: auto;\n}\n.orbit-ui-toast[data-tone=\"ok\"] { --orbit-toast-c: var(--orbit-ui-ok); }\n.orbit-ui-toast[data-tone=\"warn\"] { --orbit-toast-c: var(--orbit-ui-warn); }\n.orbit-ui-toast[data-tone=\"error\"] { --orbit-toast-c: var(--orbit-ui-error); }\n.orbit-ui-toast:is([data-tone=\"ok\"], [data-tone=\"warn\"], [data-tone=\"error\"]) {\n  border-color: color-mix(in srgb, var(--orbit-toast-c) 45%, var(--orbit-ui-border-strong));\n}\n.orbit-ui-toast-icon {\n  display: inline-flex; align-items: center; justify-content: center; flex: none;\n  color: var(--orbit-toast-c, var(--text-muted));\n}\nbody .orbit-ui-toast-icon svg { width: 15px; height: 15px; }\n.orbit-ui-toast-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }\n.orbit-ui-toast > button { flex: none; }\n.orbit-ui-toast.is-leaving { opacity: 0; transform: translateY(6px); pointer-events: none; }\n@starting-style {\n  .orbit-ui-overlay { opacity: 0; transform: translateY(-4px); }\n  .orbit-ui-overlay[data-side=\"top\"] { transform: translateY(4px); }\n  .orbit-ui-toast { opacity: 0; transform: translateY(8px); }\n}\n@media (prefers-reduced-motion: reduce) {\n  .orbit-ui-overlay, .orbit-ui-toast { transition: none; }\n}\n.orbit-ui-overlay[hidden], .orbit-ui-confirm[hidden], .orbit-ui-confirm-actions[hidden],\n.orbit-ui-toasts[hidden], .orbit-ui-toast[hidden], .orbit-ui-toast-icon[hidden] { display: none; }\n";
 },
 "orbit-core/styles/loading.css": (module, exports) => {
 module.exports = ".orbit-ui-skeleton {\n  display: flex; flex-direction: column; min-width: 0; pointer-events: none; user-select: none;\n  animation: orbit-ui-pulse var(--orbit-ui-pulse) ease-in-out infinite;\n}\n.orbit-ui-skeleton.mod-rows > .orbit-ui-skeleton-row {\n  display: grid; grid-template-columns: var(--orbit-ui-cols, minmax(0, 1fr));\n  grid-template-rows: var(--orbit-ui-row-h, var(--orbit-ui-row)); align-items: center; column-gap: 8px; min-width: 0;\n  padding-inline: 8px;\n}\n.orbit-ui-skeleton.mod-cards {\n  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 8px;\n}\n.orbit-ui-skeleton.mod-tiles {\n  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));\n  grid-auto-rows: var(--orbit-ui-widget-row, 148px); gap: var(--orbit-ui-widget-gap, 12px);\n}\n.orbit-ui-skeleton.mod-text { gap: 10px; padding-block: 4px; }\n.orbit-ui-skeleton.mod-detail { gap: 12px; padding-block: 4px; }\n@keyframes orbit-ui-pulse { 50% { opacity: .5; } }\n.orbit-ui-skeleton-bar, .orbit-ui-skeleton-avatar, .orbit-ui-skeleton-block {\n  display: block; background-color: var(--orbit-ui-skeleton);\n}\n.orbit-ui-skeleton-bar {\n  flex: none; box-sizing: border-box; width: var(--orbit-ui-skeleton-width, 100%); max-width: 100%; height: 10px;\n  border-radius: 4px;\n}\n.orbit-ui-skeleton-bar.mod-title { height: 12px; }\n.orbit-ui-skeleton-bar.mod-heading { height: 16px; }\n.orbit-ui-skeleton-avatar {\n  flex: none; width: 20px; height: 20px; border-radius: 50%;\n}\n.orbit-ui-skeleton-card, .orbit-ui-skeleton-tile, .orbit-ui-skeleton-lines {\n  display: flex; flex-direction: column; min-width: 0;\n}\n.orbit-ui-skeleton-card {\n  gap: 8px; box-sizing: border-box; padding: calc(var(--orbit-ui-inset) - 1px); border: var(--orbit-ui-hairline);\n  border-radius: var(--orbit-ui-radius-m);\n}\n.orbit-ui-skeleton-head, .orbit-ui-skeleton-meta {\n  display: flex; align-items: center; gap: 8px; min-width: 0;\n}\n:is(.orbit-ui-skeleton-head, .orbit-ui-skeleton-meta) > .orbit-ui-skeleton-bar {\n  flex: 0 1 var(--orbit-ui-skeleton-width, 100%);\n}\n.orbit-ui-skeleton-tile {\n  gap: 10px; box-sizing: border-box; min-height: 0; padding: var(--orbit-ui-widget-pad, 14px);\n  border-radius: var(--orbit-ui-radius-xl); background-color: var(--orbit-ui-well);\n}\n.orbit-ui-skeleton-block { flex: 1 1 auto; min-height: 0; border-radius: var(--orbit-ui-radius-s); }\n.orbit-ui-skeleton-lines { gap: 10px; }\n.orbit-ui-progress-line {\n  position: sticky; inset-block-start: 0; z-index: var(--orbit-ui-z-sticky); display: block; height: 0; overflow: visible;\n  pointer-events: none;\n}\n.orbit-ui-progress-line[data-edge=\"bottom\"],\n.orbit-ui-progress-line[data-edge=\"bottom\"] > .orbit-ui-progress-line-track { inset-block: auto 0; }\n.orbit-ui-progress-line:dir(rtl) .orbit-ui-progress-line-bar { transform-origin: 100% 50%; }\n.orbit-ui-progress-line.is-indeterminate .orbit-ui-progress-line-bar {\n  inset-inline-start: auto; left: 0; width: 30%; transform: translateX(-100%); transition: none;\n  animation: orbit-ui-progress var(--orbit-ui-pulse) var(--orbit-ui-ease) infinite;\n}\n.orbit-ui-progress-line-track {\n  position: absolute; inset-inline: 0; inset-block-start: 0; display: block; height: 2px; overflow: hidden;\n  background-color: hsla(var(--interactive-accent-hsl), .16);\n  animation: orbit-ui-progress-in var(--orbit-ui-fast) var(--orbit-ui-ease) both;\n}\n.orbit-ui-progress-line-bar {\n  position: absolute; inset-block: 0; inset-inline-start: 0; display: block; width: 100%;\n  background-color: var(--interactive-accent); transform: scaleX(var(--orbit-ui-progress, 0)); transform-origin: 0 50%;\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n@keyframes orbit-ui-progress-in { from { opacity: 0; } }\n@keyframes orbit-ui-progress {\n  from { transform: translateX(-100%); }\n  to { transform: translateX(334%); }\n}\n.orbit-ui-reveal {\n  animation: orbit-ui-reveal var(--orbit-ui-fast) var(--orbit-ui-ease) var(--orbit-ui-reveal-delay, 0ms) both;\n}\n@keyframes orbit-ui-reveal { from { opacity: 0; transform: translateY(4px); } }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn, .orbit-ui-link).is-pressed[aria-disabled=\"true\"] {\n  opacity: 1; cursor: progress;\n}\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-pressed[aria-disabled=\"true\"]:not(.mod-link) {\n  box-shadow: inset 0 0 0 99px var(--orbit-ui-press);\n}\nbody :is(button.orbit-ui-btn:not(.mod-large), button.orbit-ui-icon-btn.mod-small).is-busy > .orbit-ui-spinner {\n  width: 14px; height: 14px; color: inherit;\n}\nbody :is(button.orbit-ui-btn.mod-large, button.orbit-ui-icon-btn:not(.mod-small)).is-busy > .orbit-ui-spinner {\n  width: 16px; height: 16px; color: inherit;\n}\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-busy > .orbit-ui-spinner + svg { display: none; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-busy-centred > .orbit-ui-spinner {\n  position: absolute; inset: 0; margin: auto;\n}\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-busy-centred > :not(.orbit-ui-spinner) { opacity: 0; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn, .orbit-ui-link).is-busy-centred {\n  -webkit-text-fill-color: transparent;\n}\nbody .orbit-ui-link.is-busy-centred { position: relative; }\nbody .orbit-ui-link.is-busy > .orbit-ui-spinner {\n  position: absolute; inset: 0; width: .9em; height: .9em; margin: auto; color: inherit;\n}\n.orbit-ui-status-line {\n  min-width: 0; color: var(--text-muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere;\n}\n.orbit-ui-status-line:not(:empty) { padding-block: 4px; }\n.orbit-ui-status-line[data-tone=\"success\"] { color: var(--text-success); }\n.orbit-ui-status-line[data-tone=\"warning\"] { color: var(--text-warning); }\n.orbit-ui-status-line[data-tone=\"error\"] { color: var(--text-error); }\n.orbit-ui-optimistic.is-pending {\n  animation: orbit-ui-pending var(--orbit-ui-fast) ease var(--orbit-ui-busy-delay) forwards;\n}\n.orbit-ui-optimistic.is-pending.orbit-ui-reveal {\n  animation:\n    orbit-ui-reveal var(--orbit-ui-fast) var(--orbit-ui-ease) var(--orbit-ui-reveal-delay, 0ms) both,\n    orbit-ui-pending var(--orbit-ui-fast) ease var(--orbit-ui-busy-delay) forwards;\n}\n@keyframes orbit-ui-pending { to { opacity: .55; } }\n.orbit-ui-mark-failed, .orbit-ui-load-error.mod-inline {\n  display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; color: var(--text-error); font-size: 12px;\n  line-height: 1.45;\n}\n.orbit-ui-mark-failed { grid-column: 1 / -1; }\n.orbit-ui-load-error.mod-inline { min-height: var(--orbit-ui-row-compact); padding-inline: 8px; }\n.orbit-ui-mark-failed-text, .orbit-ui-load-error-text { min-width: 0; overflow-wrap: anywhere; }\n.orbit-ui-load-surface { min-width: 0; }\n.orbit-ui-load-surface > .orbit-ui-status-line { padding-inline: 8px; }\n.orbit-ui-load-error > .orbit-ui-empty .orbit-ui-empty-icon svg { color: var(--text-error); }\n@media (prefers-reduced-motion: reduce) {\n  .orbit-ui-skeleton, .orbit-ui-reveal, .orbit-ui-progress-line-track { animation: none; }\n  .orbit-ui-optimistic.is-pending.orbit-ui-reveal {\n    animation: orbit-ui-pending var(--orbit-ui-fast) ease var(--orbit-ui-busy-delay) forwards;\n  }\n  .orbit-ui-progress-line.is-indeterminate .orbit-ui-progress-line-bar {\n    width: 100%; opacity: .45; transform: none; animation: none;\n  }\n}\n:is(\n  .orbit-ui-skeleton, .orbit-ui-skeleton-bar, .orbit-ui-skeleton-avatar,\n  .orbit-ui-skeleton.mod-rows > .orbit-ui-skeleton-row, .orbit-ui-skeleton.mod-cards,\n  .orbit-ui-skeleton-card, .orbit-ui-skeleton-head, .orbit-ui-skeleton.mod-tiles,\n  .orbit-ui-skeleton-tile, .orbit-ui-skeleton-block, .orbit-ui-skeleton-meta,\n  .orbit-ui-skeleton-lines, .orbit-ui-progress-line, .orbit-ui-progress-line-track,\n  .orbit-ui-progress-line-bar, .orbit-ui-mark-failed, .orbit-ui-load-error.mod-inline,\n  .orbit-ui-load-surface > .orbit-ui-load-content, .orbit-ui-load-surface > .orbit-ui-load-empty\n)[hidden] { display: none; }\n";
@@ -975,6 +1120,7 @@ module.exports = "body {\n  --orbit-ui-radius-xs: 4px;\n  --orbit-ui-radius-s: 6
 
 const { Scope } = require("obsidian");
 const { frameScheduler } = __orbitUse("orbit-core/runtime/frame.js");
+const { composingKey } = __orbitUse("orbit-core/ui/composition.js");
 const ensureKitStyles = (doc, layer) => __orbitUse("orbit-core/ui/kit-styles-runtime.js").ensureKitStyles(doc, layer);
 
 const OVERLAY_OFFSET_PX = 8;
@@ -995,11 +1141,13 @@ const overlayDocs = () => {
   return (globalThis[OVERLAY_DOCUMENTS_KEY] = { documents: new Set() }).documents;
 };
 
+const closedDocument = doc => !doc || doc.defaultView === null || Boolean(doc.defaultView?.closed);
+
 function liveDocuments() {
   const docs = [], set = overlayDocs();
   for (const ref of [...set]) {
     const doc = typeof ref?.deref === "function" ? ref.deref() : ref;
-    if (!doc || doc.defaultView === null || doc.defaultView?.closed) set.delete(ref);
+    if (closedDocument(doc)) set.delete(ref);
     else docs.push(doc);
   }
   return docs;
@@ -1015,6 +1163,10 @@ const contains = (node, target) => Boolean(node && target && (node === target ||
 const isVisible = node => !node.hidden && (typeof node.getClientRects !== "function" || node.getClientRects().length > 0);
 const focusNode = node => node?.focus?.({ preventScroll: true });
 const focusablesIn = el => [...el.querySelectorAll(FOCUSABLE)].filter(n => n.tabIndex >= 0 && !n.disabled && isVisible(n));
+
+function hasLastingToast(owner = bundleOwner) {
+  return liveDocuments().some(doc => doc[TOASTS_KEY]?.toasts?.some(entry => ownedBy(entry, owner) && entry.el.getAttribute("data-lasting") === "true"));
+}
 
 function closeOverlays(owner = bundleOwner) {
   let closed = 0;
@@ -1046,7 +1198,7 @@ function overlayPosition({ box, width, height, viewportWidth, viewportHeight, pl
   return { left: Math.round(left), top: Math.round(top), side: up ? "top" : "bottom" };
 }
 
-const within = (entry, target) => contains(entry.el, target) || contains(entry.anchor, target) || contains(entry.referenceNode?.(), target);
+const within = (entry, target) => contains(entry.el, target) || contains(entry.referenceNode?.() || entry.anchor, target);
 const topmost = (reg, tooltips = true) => {
   for (let i = reg.stack.length - 1; i >= 0; i--) if (tooltips || reg.stack[i].kind !== "tooltip") return reg.stack[i];
   return null;
@@ -1089,7 +1241,7 @@ function listen(doc, reg) {
     if (top && !within(top, target) && dismissOnPress(top, event)) top.close("outside");
   };
   const onKeyDown = event => {
-    if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229 || topmost(reg)?.composing || searchClaimsEscape(doc, reg)) return;
+    if (event.key !== "Escape" || event.defaultPrevented || composingKey(event) || topmost(reg)?.composing || searchClaimsEscape(doc, reg)) return;
     if (!escapeTopmost(reg)) return;
     event.preventDefault(); event.stopPropagation();
   };
@@ -1285,7 +1437,7 @@ function floating(anchor, build, options = {}) {
     if (typeof Scope === "function" && host?.keymap && host.scope) {
       scope = new Scope(host.scope);
       scope.register([], "Escape", event => {
-        if (event?.isComposing || topmost(reg)?.composing || searchClaimsEscape(doc, reg)) return true;
+        if (composingKey(event) || topmost(reg)?.composing || searchClaimsEscape(doc, reg)) return true;
         escapeTopmost(reg);
         return false;
       });
@@ -1314,8 +1466,22 @@ function floating(anchor, build, options = {}) {
 
 module.exports = {
   OVERLAY_OFFSET_PX, OVERLAY_VIEWPORT_MARGIN_PX, OVERLAY_KINDS, TOASTS_KEY, bundleOwner,
-  floating, closeOverlays, overlayPosition, documentOf, contains, trackDocument,
+  floating, closeOverlays, hasLastingToast, overlayPosition, documentOf, closedDocument, contains, trackDocument,
 };
+
+},
+"orbit-core/ui/composition.js": (module, exports) => {
+"use strict";
+
+const INPUT_METHOD_KEY_CODE = 229;
+
+const composingKey = event => Boolean(event?.isComposing || event?.keyCode === INPUT_METHOD_KEY_CODE);
+
+const typingModal = Modal => class TypingModal extends Modal {
+  onEscapeKey(event) { if (!composingKey(event)) super.onEscapeKey(event); }
+};
+
+module.exports = { composingKey, typingModal };
 
 },
 "orbit-core/runtime/frame.js": (module, exports) => {
@@ -1351,6 +1517,10 @@ function reportUncaught(win, error, event = FRAME_UNCAUGHT_EVENT, data = {}) {
   globalThis.console?.error?.(error);
 }
 
+const contained = (host, run, phase) => (...args) => {
+  try { run(...args); } catch (error) { reportUncaught(host, error, FRAME_CALLBACK_FAILED_EVENT, { phase }); }
+};
+
 function keyedTask(key) {
   if (key === undefined || key === null) return false;
   const kind = typeof key;
@@ -1369,7 +1539,8 @@ function later(win, run, delayMs) {
 
 const turnPools = new WeakMap();
 
-function postTurn(host, run) {
+function postTurn(host, callback, phase = "turn") {
+  const run = contained(host, callback, phase);
   let live = true;
   const Channel = host.MessageChannel;
   if (typeof Channel !== "function") {
@@ -1411,8 +1582,9 @@ function postTurn(host, run) {
   };
 }
 
-function requestFrame(host, run) {
-  if (hiddenWindow(host) || typeof host.requestAnimationFrame !== "function") return postTurn(host, run);
+function requestFrame(host, callback) {
+  if (hiddenWindow(host) || typeof host.requestAnimationFrame !== "function") return postTurn(host, callback, "frame");
+  const run = contained(host, callback, "frame");
   let frame = null, timer = null, live = true;
   const cancel = () => {
     live = false;
@@ -1425,7 +1597,8 @@ function requestFrame(host, run) {
   return cancel;
 }
 
-function requestIdle(host, run, timeoutMs) {
+function requestIdle(host, callback, timeoutMs) {
+  const run = contained(host, callback, "idle");
   if (typeof host.requestIdleCallback === "function") {
     try {
       const handle = host.requestIdleCallback(run, { timeout: Math.max(1, Number(timeoutMs) || 1) });
@@ -1702,6 +1875,7 @@ module.exports = { ERROR_NAME_MAX_CHARS, ERROR_CODE_MAX_CHARS, ERROR_MESSAGE_MAX
 const HIDDEN_DELAY_MS = 1000;
 const FALLBACK_MS = 16;
 const FRAME_BATCH_FALLBACK_MS = 100;
+const WAKE_RECHECK_MS = 15 * 60000;
 
 const hiddenWindow = win => { try { return win?.document?.hidden === true; } catch { return false; } };
 const closedWindow = win => { try { return win?.closed === true; } catch { return true; } };
@@ -1758,6 +1932,8 @@ function frameBatched(fn, getWindow = null) {
   return call;
 }
 
+const wakeDelay = (at, now = Date.now()) => (Number.isFinite(at) ? Math.min(WAKE_RECHECK_MS, Math.max(0, at - now)) : null);
+
 const yieldQueues = new WeakMap();
 
 function yieldTurnOn(host = globalThis) {
@@ -1789,7 +1965,7 @@ function yieldTurnOn(host = globalThis) {
 
 const yieldTurn = () => yieldTurnOn(globalThis);
 
-module.exports = { FRAME_BATCH_FALLBACK_MS, HIDDEN_DELAY_MS, frameBatched, hiddenWindow, yieldTurn, yieldTurnOn };
+module.exports = { FRAME_BATCH_FALLBACK_MS, HIDDEN_DELAY_MS, WAKE_RECHECK_MS, frameBatched, hiddenWindow, wakeDelay, yieldTurn, yieldTurnOn };
 
 },
 "orbit-projects/src/request-fields.js": (module, exports) => {
@@ -1804,6 +1980,192 @@ const PROJECTS_REQUEST_FIELDS = Object.freeze({
 });
 
 module.exports = { PROJECTS_REQUEST_FIELDS };
+
+},
+"orbit-projects/src/action-error.js": (module, exports) => {
+"use strict";
+
+function projectError(app, error, action) {
+  return __orbitUse("orbit-core/ui/action-error.js").actionError(error, { app }, "projects.action-failed", action);
+}
+
+module.exports = { projectError };
+
+},
+"orbit-core/ui/action-error.js": (module, exports) => {
+"use strict";
+
+const { t, registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
+const { readableError, inWords } = __orbitUse("orbit-core/runtime/error-text.js");
+
+registerCatalogs?.([() => __orbitUse("orbit-core/locales/shared/structures.js")]);
+
+function actionWords(err, report) {
+  const text = readableError(err, report);
+  if (text) return text;
+  return typeof err?.code === "string" && /^[A-Za-z][A-Za-z0-9_-]{0,59}$/.test(err.code)
+    ? t("This did not work ({code}). Orbit's diagnostics hold the details.", { code: err.code })
+    : t("This did not work. Orbit's diagnostics hold the details.");
+}
+
+const actionError = (err, win, event, action) => actionWords(err, cause => __orbitUse("orbit-core/runtime/frame.js").reportUncaught(win, cause, event, { action }));
+const inActionWords = work => inWords(work, err => actionWords(err));
+
+module.exports = { actionWords, actionError, inActionWords };
+
+},
+"orbit-core/locales/shared/structures.js": (module, exports) => {
+"use strict";
+
+module.exports = {
+  "Cancel": "\u53d6\u6d88",
+  "This did not work ({code}). Orbit's diagnostics hold the details.": "\u6ca1\u6709\u5b8c\u6210\uff08{code}\uff09\u3002\u8be6\u7ec6\u4fe1\u606f\u5df2\u8bb0\u5165 Orbit \u8bca\u65ad\u3002",
+  "This did not work. Orbit's diagnostics hold the details.": "\u6ca1\u6709\u5b8c\u6210\u3002\u8be6\u7ec6\u4fe1\u606f\u5df2\u8bb0\u5165 Orbit \u8bca\u65ad\u3002",
+  "Still working. This window closes when it is done.": "\u4ecd\u5728\u5904\u7406\uff0c\u5b8c\u6210\u540e\u8fd9\u4e2a\u7a97\u53e3\u4f1a\u81ea\u52a8\u5173\u95ed\u3002",
+};
+
+},
+"orbit-core/runtime/error-text.js": (module, exports) => {
+"use strict";
+
+const { catalogText } = __orbitUse("orbit-core/runtime/i18n.js");
+
+const PROGRAM_ERRORS = new Set(["TypeError", "ReferenceError", "RangeError", "SyntaxError", "URIError", "EvalError"]);
+const SYSTEM_MESSAGE = /^E[A-Z0-9]+: /;
+
+function memberError(text, cause) {
+  return Object.assign(new Error(text, { cause }), { memberMessage: text });
+}
+
+function worded(error, words) {
+  return Object.assign(memberError(words(error), readableError(error) ? error.cause : error), error?.code === undefined ? {} : { code: error.code });
+}
+
+async function inWords(work, words) {
+  try { return await work(); }
+  catch (error) { throw worded(error, words); }
+}
+
+function readableError(error, report) {
+  const message = typeof error === "string" ? error : typeof error?.message === "string" ? error.message : "";
+  const system = error?.syscall || error?.errno !== undefined || PROGRAM_ERRORS.has(error?.name) || SYSTEM_MESSAGE.test(message);
+  const text = system || !message.trim() ? "" : catalogText(message) || (error?.memberMessage === message ? message : "");
+  if (error && (!text || error.cause)) report?.(error.cause ?? error);
+  return text;
+}
+
+module.exports = { memberError, worded, inWords, readableError };
+
+},
+"orbit-core/runtime/i18n.js": (module, exports) => {
+"use strict";
+
+const DEFAULT_LANGUAGE = "zh-CN";
+const PLACEHOLDER = /\{([a-zA-Z0-9_]+)\}/;
+const PLACEHOLDER_SPLIT = /\{([a-zA-Z0-9_]+)\}/g;
+const TEMPLATE_CACHE_LIMIT = 2000;
+
+const registered = [], chineseTexts = new Map(), templateParts = new Map();
+let mergedCatalogs = new WeakSet(), evaluatedCount = 0, activeLanguage = DEFAULT_LANGUAGE, activeProvider = null;
+
+function normalizeLanguage(value) {
+  const tag = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return !tag || tag.startsWith("zh") ? "zh-CN" : "en";
+}
+
+function registerCatalogs(nextCatalogs) {
+  for (const s of nextCatalogs || []) if (s && (typeof s === "object" || typeof s === "function") && !registered.includes(s)) registered.push(s);
+}
+
+function resetCatalogs(nextCatalogs = []) {
+  registered.length = 0; chineseTexts.clear(); mergedCatalogs = new WeakSet(); evaluatedCount = 0;
+  registerCatalogs(nextCatalogs);
+}
+
+function configureI18n(config = {}) {
+  if (typeof config === "function") { activeProvider = config; return; }
+  const { language: nextLanguage, catalogs: nextCatalogs } = config || {};
+  if (typeof nextLanguage === "function") activeProvider = nextLanguage;
+  else if (nextLanguage !== undefined) { activeProvider = null; activeLanguage = normalizeLanguage(nextLanguage); }
+  if (Array.isArray(nextCatalogs)) resetCatalogs(nextCatalogs);
+}
+
+function language() {
+  if (typeof activeProvider === "function") { try { return normalizeLanguage(activeProvider()); } catch { return activeLanguage; } }
+  return activeLanguage;
+}
+
+function hasChineseText(template) {
+  if (chineseTexts.has(template)) return true;
+  while (evaluatedCount < registered.length) {
+    const src = registered[evaluatedCount++];
+    let cat = null;
+    try { cat = typeof src === "function" ? src() : src; } catch {}
+    if (!cat || typeof cat !== "object" || mergedCatalogs.has(cat)) continue;
+    mergedCatalogs.add(cat);
+    for (const key of Object.keys(cat)) if (!chineseTexts.has(key)) chineseTexts.set(key, cat[key]);
+    if (chineseTexts.has(template)) return true;
+  }
+  return false;
+}
+
+function fill(text, vars) {
+  if (!PLACEHOLDER.test(text)) return text;
+  let parts = templateParts.get(text);
+  if (!parts) {
+    parts = text.split(PLACEHOLDER_SPLIT);
+    if (templateParts.size >= TEMPLATE_CACHE_LIMIT) templateParts.clear();
+    templateParts.set(text, parts);
+  }
+  let out = parts[0];
+  for (let i = 1; i < parts.length; i += 2) {
+    const key = parts[i];
+    const val = Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : undefined;
+    out += (val === undefined ? `{${key}}` : String(val)) + parts[i + 1];
+  }
+  return out;
+}
+
+function t(template, vars) {
+  const source = String(template ?? "");
+  const text = language() !== "en" && hasChineseText(source) ? chineseTexts.get(source) : source;
+  return vars && typeof vars === "object" ? fill(String(text), vars) : text;
+}
+
+const hasTranslation = template => hasChineseText(String(template ?? ""));
+
+function catalogText(message) {
+  if (hasTranslation(message)) return t(message);
+  if (language() !== "en") for (const text of chineseTexts.values()) if (message === text) return message;
+  return "";
+}
+
+function obsidianLanguageOf(app) {
+  try { const tag = require("obsidian")?.getLanguage?.(); if (typeof tag === "string" && tag) return tag; } catch {}
+  try { const tag = app?.vault?.getConfig?.("language"); if (typeof tag === "string" && tag) return tag; } catch {}
+  try { const tag = globalThis.localStorage?.getItem?.("language"); if (typeof tag === "string" && tag) return tag; } catch {}
+  return "";
+}
+
+function languageResolver(app, { preferredBy = "" } = {}) {
+  let seen = null, resolved = "";
+  return () => {
+    let pref = "";
+    if (preferredBy) {
+      try {
+        const owner = app?.plugins?.plugins?.[preferredBy];
+        const v = typeof owner?.api?.preferences === "function" ? owner.api.preferences()?.language : owner?.settings?.language;
+        if (typeof v === "string") pref = v;
+      } catch {}
+    }
+    if (resolved && pref === seen) return resolved;
+    seen = pref;
+    resolved = normalizeLanguage(pref || obsidianLanguageOf(app) || DEFAULT_LANGUAGE);
+    return resolved;
+  };
+}
+
+module.exports = { t, language, configureI18n, registerCatalogs, resetCatalogs, hasTranslation, catalogText, languageResolver, normalizeLanguage };
 
 },
 "orbit-core/collab/edit-refusal.js": (module, exports) => {
@@ -1850,433 +2212,50 @@ module.exports = { LOGIN_RE, validLogin, loginFromEmail };
 "orbit-projects/src/publish.js": (module, exports) => {
 "use strict";
 
-const { createHash } = require("crypto");
-const { ORDER } = __orbitUse("orbit-core/collab/property-order.js");
-const { splitFrontmatter } = __orbitUse("orbit-core/markdown/frontmatter.js");
-const { parseFenceOpen, isFenceClose } = __orbitUse("orbit-core/markdown/fences.js");
-const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
-const publications = () => __orbitUse("orbit-projects/src/publications.js");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { defaultTarget, parsePublished, prepare, textHash } = __orbitUse("orbit-projects/src/publish-markdown.js");
+const { PROPERTY, branchCandidates, checkContext, checkPlan, openDocsPulls, publicationPlan, publications, publishPage, refusal } = __orbitUse("orbit-projects/src/publish-run.js");
 
-const PROPERTY = "orbit_published";
-const BRANCH_PREFIX = "docs/";
 const PUBLISH_DEADLINE_MS = 300000;
-const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
-const VAULT_SCHEME = /^(?:obsidian|file|app):/i;
-const BARE_VAULT = /<(?:obsidian|file|app):[^>\s]*>|\b(?:obsidian|file|app):\/\/[^\s)>\]]*/gi;
-const REF_DEF = /^ {0,3}\[(?!\^)(?:\\.|[^\\\]\n])+\]:[ \t]*(?:<([^>\n]*)>|(\S+))(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*$/;
-const HTML_LINK = /<a\b([^>]{0,2000})>([\s\S]{0,2000}?)<\/a\s*>/gi;
-const HTML_SRC = /<(img|video|audio|source|iframe|embed|object)\b([^>]{0,2000})>/gi;
-const SUITE_KEYS = new Set([...ORDER, "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis"]);
-const publishing = new Set();
+
 const openDialogs = new Map();
 
-const extTarget = s => SCHEME.test(s) && !VAULT_SCHEME.test(s);
-const unesc = s => String(s).replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~ ])/g, "$1");
-const baseName = s => { const p = String(s).split("#")[0].split("|")[0].split("/").pop().trim(); try { return decodeURIComponent(p); } catch { return p; } };
-const vaultTarget = v => typeof v === "string" && v.trim() !== "" && !v.trim().startsWith("#") && !extTarget(v.trim());
-const isEscaped = (s, i) => { let n = 0; while (i > 0 && s[--i] === "\\") n++; return (n & 1) === 1; };
-
-function maskCodeSpans(text) {
-  let marker = "\uE000OC_";
-  while (text.includes(marker)) marker += "_";
-  const spans = [];
-  const chunks = text.split(/(\n[ \t]*\n)/);
-  for (let c = 0; c < chunks.length; c += 2) {
-    const ch = chunks[c];
-    if (!ch.includes("`")) continue;
-    let out = "";
-    let pos = 0;
-    for (let i = 0; i < ch.length;) {
-      if (ch[i] !== "`") { i++; continue; }
-      const s = i;
-      while (ch[i] === "`") i++;
-      const len = i - s;
-      if (isEscaped(ch, s)) continue;
-      let j = i;
-      let end = -1;
-      while (j < ch.length) {
-        if (ch[j] !== "`") { j++; continue; }
-        const cs = j;
-        while (ch[j] === "`") j++;
-        if (j - cs === len) { end = j; break; }
-      }
-      if (end < 0) continue;
-      out += ch.slice(pos, s) + `${marker}${spans.push(ch.slice(s, end)) - 1}\uE001`;
-      pos = i = end;
-    }
-    if (pos) chunks[c] = out + ch.slice(pos);
-  }
-  return { text: chunks.join(""), spans, marker };
-}
-
-function restoreCodeSpans(text, spans, marker) {
-  if (!spans.length) return text;
-  const esc = marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return text.replace(new RegExp(`${esc}(\\d+)\uE001`, "g"), (m, idx) => spans[Number(idx)] ?? m);
-}
-
-function parseParenTarget(ch, at) {
-  if (ch[at] !== "(") return null;
-  let p = at + 1;
-  let rawDest = "";
-  let target = "";
-  let title = null;
-  const ws = () => { while (p < ch.length && (ch[p] === " " || ch[p] === "\t")) p++; if (ch[p] === "\n") { p++; while (p < ch.length && (ch[p] === " " || ch[p] === "\t")) p++; } };
-  ws();
-  if (ch[p] === "<") {
-    const s = p++;
-    while (p < ch.length && ch[p] !== ">") {
-      if (ch[p] === "\\" && p + 1 < ch.length) p += 2;
-      else if (ch[p] === "<" || ch[p] === "\n") return null;
-      else p++;
-    }
-    if (ch[p] !== ">") return null;
-    rawDest = ch.slice(s, ++p);
-    target = unesc(rawDest.slice(1, -1).trim());
-  } else {
-    const s = p;
-    let d = 0;
-    while (p < ch.length) {
-      const c = ch[p];
-      if (c === "\\" && p + 1 < ch.length) { p += 2; continue; }
-      if (c === "(") d++;
-      else if (c === ")") { if (!d) break; d--; }
-      else if (c <= " " || c === "\x7f") { if (" \t\r\n".includes(c)) break; return null; }
-      p++;
-    }
-    if (d) return null;
-    rawDest = ch.slice(s, p);
-    target = unesc(rawDest);
-  }
-  const bWs = p;
-  ws();
-  if (p < ch.length && ch[p] !== ")") {
-    const op = ch[p];
-    const cl = op === "(" ? ")" : op;
-    if (p === bWs || !`"'(`.includes(op)) return null;
-    const ts = ++p;
-    while (p < ch.length && ch[p] !== cl) {
-      if (ch[p] === "\\" && p + 1 < ch.length) p += 2;
-      else if (op === "(" && ch[p] === "(") return null;
-      else p++;
-    }
-    if (ch[p] !== cl) return null;
-    title = unesc(ch.slice(ts, p++));
-    ws();
-  }
-  return ch[p] === ")" ? { rawDest, target, title, end: p + 1 } : null;
-}
-
-function splitPage(body, report) {
-  const parts = [];
-  let lines = [];
-  let pending = "";
-  let fence = null;
-  let open = "";
-  const flush = (code = false) => {
-    if (pending) { lines.push(pending); pending = ""; }
-    if (lines.length) parts.push({ code, text: lines.join("\n") });
-    lines = [];
-  };
-  for (const line of body.split("\n")) {
-    if (fence) { lines.push(line); if (isFenceClose(line, fence)) { flush(true); fence = null; } continue; }
-    const op = open ? null : parseFenceOpen(line);
-    if (op) { flush(false); fence = op; lines.push(line); continue; }
-    let rest = line;
-    while (rest) {
-      if (open) {
-        const cl = rest.indexOf(open);
-        if (cl < 0) { rest = ""; break; }
-        rest = rest.slice(cl + open.length);
-        open = "";
-        continue;
-      }
-      const m = maskCodeSpans(rest);
-      const hits = [["%%", "%%"], ["<!--", "-->"]].map(mk => [m.text.indexOf(mk[0]), mk]).filter(x => x[0] >= 0).sort((a, b) => a[0] - b[0]);
-      if (!hits.length) { pending += rest; break; }
-      const [s, pair] = hits[0];
-      report.comments++;
-      pending += restoreCodeSpans(m.text.slice(0, s), m.spans, m.marker);
-      rest = restoreCodeSpans(m.text.slice(s + pair[0].length), m.spans, m.marker);
-      open = pair[1];
-    }
-    if (!open) { lines.push(pending); pending = ""; }
-  }
-  flush(Boolean(fence));
-  return parts;
-}
-
-function rewriteChunk(ch, report, stripAll = false) {
-  const closeOf = Object.create(null);
-  const stk = [];
-  for (let i = 0; i < ch.length; i++) {
-    if (ch[i] === "\\") i++;
-    else if (ch[i] === "[") stk.push(i);
-    else if (ch[i] === "]" && stk.length) closeOf[stk.pop()] = i;
-  }
-  const att = n => { report.attachments.push(n); return `(attachment: ${n})`; };
-  let out = "";
-  for (let i = 0; i < ch.length;) {
-    if (!isEscaped(ch, i)) {
-      if (ch.startsWith("![[", i) || ch.startsWith("[[", i)) {
-        const emb = ch[i] === "!";
-        const cl = ch.indexOf("]]", i + (emb ? 3 : 2));
-        if (cl > 0 && !ch.slice(i + (emb ? 3 : 2), cl).includes("\n")) {
-          const inner = ch.slice(i + (emb ? 3 : 2), cl);
-          if (emb) out += att(baseName(inner));
-          else {
-            report.links++;
-            const [tgt, alias] = inner.split("|");
-            out += alias?.trim() || (() => {
-              const [pg, ...hs] = tgt.split("#");
-              return [pg.trim().split("/").pop().replace(/\.md$/i, ""), ...hs.map(x => x.trim())].filter(Boolean).join(" > ");
-            })();
-          }
-          i = cl + 2;
-          continue;
-        }
-      }
-      const isImg = ch[i] === "!" && ch[i + 1] === "[" && ch[i + 2] !== "[";
-      const isLnk = !isImg && ch[i] === "[" && ch[i + 1] !== "[" && !(i > 0 && ch[i - 1] === "!" && !isEscaped(ch, i - 1));
-      if (isImg || isLnk) {
-        const cl = closeOf[isImg ? i + 1 : i];
-        const parsed = cl !== undefined && ch[cl + 1] === "(" ? parseParenTarget(ch, cl + 1) : null;
-        if (parsed) {
-          if (isImg) out += extTarget(parsed.target) ? (stripAll ? ch.slice(i + 2, cl) : ch.slice(i, parsed.end)) : att(baseName(parsed.target));
-          else {
-            let lbl = rewriteChunk(ch.slice(i + 1, cl), report, stripAll);
-            const card = parsed.title === "card" || parsed.title === "nocard";
-            if (card) { report.cardTitles++; lbl = lbl.replace(/(?<!\\)\|\d{2,4}$/, ""); }
-            if (extTarget(parsed.target) || parsed.target.startsWith("#")) out += stripAll ? lbl : card ? `[${lbl}](${parsed.rawDest})` : `[${lbl}${ch.slice(cl, parsed.end)}`;
-            else { report.links++; out += lbl; }
-          }
-          i = parsed.end;
-          continue;
-        }
-      }
-    }
-    out += ch[i++];
-  }
-  return out;
-}
-
-const attrOf = (attrs, name) => {
-  const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i").exec(attrs);
-  return m ? (m[1] ?? m[2] ?? m[3] ?? "") : null;
-};
-
-function transformProse(text, report) {
-  const masked = maskCodeSpans(text);
-  let src = masked.text.includes("]:")
-    ? masked.text.split("\n").filter(l => {
-      const m = REF_DEF.exec(l);
-      if (!m) return true;
-      const tgt = unesc((m[1] ?? m[2] ?? "").trim());
-      return extTarget(tgt) || tgt.startsWith("#") ? true : (report.links++, false);
-    }).join("\n")
-    : masked.text;
-  if (src.includes("<")) {
-    src = src
-      .replace(HTML_LINK, (w, a, inner) => (vaultTarget(attrOf(a, "href")) ? (report.links++, inner) : w))
-      .replace(HTML_SRC, (w, tag, a) => {
-        const s = attrOf(a, tag.toLowerCase() === "object" ? "data" : "src");
-        if (!vaultTarget(s)) return w;
-        const n = baseName(s.trim());
-        report.attachments.push(n);
-        return `(attachment: ${n})`;
-      });
-  }
-  const chunks = src.split(/(\n[ \t]*\n)/);
-  for (let c = 0; c < chunks.length; c += 2) chunks[c] = rewriteChunk(chunks[c], report);
-  return restoreCodeSpans(chunks.join("").replace(BARE_VAULT, () => (report.links++, "")).replace(/\n{3,}/g, "\n\n"), masked.spans, masked.marker);
-}
-
-function prepare(raw) {
-  const source = String(raw || "").replace(/\r\n/g, "\n");
-  const report = { keys: [], comments: 0, cardTitles: 0, links: 0, attachments: [] };
-  const split = splitFrontmatter(source, null);
-  let front = "";
-  let body = source;
-  if (split.hasFrontmatter) {
-    const entries = [];
-    for (const line of split.frontmatter.split(/\r?\n/)) {
-      const k = /^([^\s#-][^:]*?)\s*:(?:\s|$)/.exec(line)?.[1]?.replace(/^(["'])(.*)\1$/, "$2");
-      if (k !== undefined || !entries.length) entries.push({ k: k ?? null, lines: [line] });
-      else entries.at(-1).lines.push(line);
-    }
-    const kept = [];
-    for (const e of entries) {
-      if (e.k !== null && (SUITE_KEYS.has(e.k) || /^orbit_/i.test(e.k))) report.keys.push(e.k);
-      else kept.push(...e.lines);
-    }
-    const y = kept.join("\n");
-    front = y.trim() ? `---\n${y}\n---\n` : "";
-    body = split.body;
-  }
-  const text = splitPage(body, report).map(p => (p.code ? p.text : transformProse(p.text, report))).join("\n");
-  const joined = front ? `${front}${text.startsWith("\n") ? "" : "\n"}${text}` : text.replace(/^\n+/, "");
-  return { text: `${joined.replace(/\s+$/, "")}\n`, removed: report };
-}
-
-const textHash = s => createHash("sha256").update(String(s), "utf8").digest("hex").slice(0, 12);
-
-function branchCandidates(name, d = new Date()) {
-  const sl = String(name || "").replace(/\.md$/i, "").normalize("NFKC").toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "") || "page";
-  const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
-  const first = `${BRANCH_PREFIX}${sl}-${stamp}`;
-  return [first, ...Array.from({ length: 19 }, (_, i) => `${first}-${i + 2}`)];
-}
-
-const targetPath = v => {
-  const p = String(v || "").trim().replace(/^\/+/, "");
-  return p && p.length <= 255 && !/[\\\u0000-\u001f\u007f]/.test(p) && /\.md$/i.test(p)
-    && p.split("/").every(x => x && x === x.trim() && x !== "." && x !== "..") ? p : null;
-};
-
-function defaultTarget(docs, fileName, raw = "") {
-  const dummy = { keys: [], comments: 0, cardTitles: 0, links: 0, attachments: [] };
-  const body = splitPage(splitFrontmatter(String(raw || "").replace(/\r\n/g, "\n"), null).body, dummy).filter(p => !p.code).map(p => p.text).join("\n");
-  const cleaned = rewriteChunk(maskCodeSpans(body).text, dummy, true).replace(/\uE000[^\uE001]*\uE001/g, " ").replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, " ");
-  const lang = (cleaned.match(/\p{Script=Han}/gu) || []).length > (cleaned.match(/\p{Script=Latin}+/gu) || []).length ? "zh-CN" : "en-US";
-  return targetPath(`${docs ? String(docs).replace(/\/+$/, "") : `docs/human/${lang}`}/${String(fileName).replace(/\.md$/i, "")}.md`);
-}
-
-const parsePublished = v => {
-  const m = /^([A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}):(.+)@([0-9a-f]{12})#(\d+)$/.exec(String(v || ""));
-  return m ? { repo: m[1], path: m[2], hash: m[3], pr: Number(m[4]) } : null;
-};
-
-const openDocsPulls = async (client, repo, viewer) => (await client.openPulls(repo)).filter(
-  p => p?.user?.login?.toLowerCase() === String(viewer).toLowerCase()
-    && String(p?.head?.ref || "").startsWith(BRANCH_PREFIX)
-    && (!p.head.repo || p.head.repo.full_name === repo)
-);
-
-function refusal(plugin, file) {
-  if (!file || file.extension !== "md") return t("Only Markdown pages can be published.");
-  if (!plugin.projectOf(file.path)) return t("This page is not inside a project folder bound to a repository.");
-  if (String(plugin.frontmatterOf(file)?.status || "").toLowerCase() === "review") return t("This page is waiting for review. Publish it after the review.");
-  const denied = plugin.editRefusal?.(file.path);
-  if (denied) {
-    if (denied.pending) return t("Waiting for Orbit Identity to verify edit permissions on this page.");
-    const owners = (denied.owners || []).map(l => `@${l}`).join(language() === "en" ? ", " : "\u3001");
-    return owners ? t("You cannot edit this page, so you cannot publish it. In charge: {owners}.", { owners }) : t("You cannot edit this page, so you cannot publish it.");
-  }
-  return plugin.connected() ? null : t("Connect GitHub first.");
-}
-
-async function freeBranch(client, repo, cands) {
-  try {
-    const pfx = cands[0].split("/").map(encodeURIComponent).join("/");
-    const ans = await client.conditional(client.url(`${client.repoPath(repo)}/git/matching-refs/heads/${pfx}`));
-    if (Array.isArray(ans?.body)) {
-      const taken = new Set(ans.body.map(e => String(e?.ref || "").replace(/^refs\/heads\//, "")));
-      return cands.find(n => !taken.has(n)) || "";
-    }
-  } catch {}
-  for (const c of cands) if (!(await client.ref(repo, c))) return c;
-  return "";
-}
-
-async function publishPage(plugin, file, { target, pull = null, onStep = null }) {
-  const prob = refusal(plugin, file);
-  if (prob) throw new Error(prob);
-  const path = targetPath(target);
-  if (!path) throw new Error(t("Choose a repository path that ends in .md."));
-  if (publishing.has(file.path)) throw new Error(t("This page is being published already."));
-  publishing.add(file.path);
-  try {
-    const repo = plugin.projectOf(file.path).repo;
-    const client = await plugin.client();
-    if (!client) throw new Error(t("Connect GitHub first."));
-    const tell = s => { try { onStep?.(s); } catch {} };
-    const raw = await plugin.app.vault.read(file);
-    const { text } = prepare(raw);
-    let step = t("the branch");
-    let branch = pull?.head?.ref || "";
-    let createdBranch = "";
-    let pullCreated = false;
-    try {
-      let into;
-      let existing;
-      if (pull) {
-        tell(t("Checking the pull request\u2026"));
-        const [info, mine, cur] = await Promise.all([client.repo(repo), openDocsPulls(client, repo, plugin.connection.state().login), client.getContent(repo, path, branch)]);
-        into = String(info?.default_branch || "main");
-        existing = cur;
-        if (!mine.some(i => i.number === pull.number && i.head?.ref === branch)) throw new Error(t("That pull request is no longer open."));
-      } else {
-        tell(t("Creating the branch\u2026"));
-        const [info, free] = await Promise.all([client.repo(repo), freeBranch(client, repo, branchCandidates(file.basename))]);
-        into = String(info?.default_branch || "main");
-        if (!free) throw new Error(t("Every branch name for today is taken."));
-        const head = await client.ref(repo, into);
-        if (!head) throw new Error(t("The default branch was not found."));
-        branch = free;
-        [, existing] = await Promise.all([client.createRef(repo, branch, head), client.getContent(repo, path, head)]);
-        createdBranch = branch;
-      }
-      step = t("the file");
-      tell(t("Uploading the page\u2026"));
-      await client.putContent(repo, path, { message: `docs: publish ${path}`, text, branch, sha: existing?.sha });
-      let number = pull?.number;
-      let url = pull?.html_url || "";
-      if (!pull) {
-        step = t("the pull request");
-        tell(t("Opening the pull request\u2026"));
-        const cr = await client.createPull(repo, { title: `docs: ${file.basename}`, head: branch, base: into, body: "Published from the team vault with Orbit Projects." });
-        number = cr?.number;
-        url = cr?.html_url || "";
-        if (!Number.isInteger(number)) throw new Error(t("GitHub answered with an error."));
-        pullCreated = true;
-      }
-      step = t("the publication record");
-      tell(t("Recording the publication\u2026"));
-      let hash = textHash(text);
-      if (Object.hasOwn(plugin.frontmatterOf(file) || {}, PROPERTY) || /^orbit_published[ \t]*:/m.test(splitFrontmatter(raw.replace(/\r\n/g, "\n"), null).frontmatter)) {
-        await plugin.app.fileManager.processFrontMatter(file, fm => { delete fm[PROPERTY]; });
-        hash = textHash(prepare(await plugin.app.vault.read(file)).text);
-      }
-      const { record } = await publications().recordPublication(plugin, { by: plugin.connection.state().login, page: file.path, repo, path, hash, pr: number });
-      return { repo, path, branch, pr: number, url, value: `${record.repo}:${record.path}@${record.hash}#${record.pr}`, record };
-    } catch (e) {
-      if (createdBranch && !pullCreated) {
-        try { await client.deleteRef(repo, createdBranch); }
-        catch (ce) { plugin.logger?.warn?.("projects.publish-cleanup-failed", { code: typeof ce?.code === "string" ? ce.code : ce?.name || "error" }); }
-      }
-      throw new Error(t("Publishing stopped at {step} on branch {branch}: {reason}", { step, branch: branch || "\u2014", reason: e?.message || String(e) }));
-    }
-  } finally {
-    publishing.delete(file.path);
-  }
-}
-
 async function openPublishDialog(plugin, file) {
-  const { Notice, Setting } = require("obsidian");
+  const { Notice } = require("obsidian");
   const prob = refusal(plugin, file);
   if (prob) { new Notice(prob); return null; }
-  if (openDialogs.has(file.path)) return openDialogs.get(file.path)?.modal || null;
-  openDialogs.set(file.path, null);
-  let raw;
-  try { raw = await plugin.app.vault.read(file); } catch (e) { openDialogs.delete(file.path); throw e; }
-  const { dialog } = __orbitUse("orbit-core/ui/structures.js");
+  const page = file.path;
+  if (openDialogs.has(page)) return openDialogs.get(page)?.modal || null;
+  openDialogs.set(page, null);
+  try {
+    const plan = await publicationPlan(plugin, file);
+    return await showPublishDialog(plugin, file, plan);
+  } catch (error) {
+    openDialogs.delete(page);
+    throw error;
+  }
+}
+
+async function showPublishDialog(plugin, file, plan) {
+  const { Notice, Setting } = require("obsidian");
+  const { raw, page } = plan;
+  const { ownDialog } = __orbitUse("orbit-projects/src/own-dialog.js");
   const kit = __orbitUse("orbit-core/collab/ui-kit.js");
-  const project = plugin.projectOf(file.path);
+  const project = plugin.projectOf(page);
   const { removed } = prepare(raw);
-  let rec = null;
-  try { rec = (await publications().latestPublications(plugin)).get(file.path) || null; } catch {}
+  const { record: rec, unsure } = await publications().publicationOf(plugin, file.path).catch(() => ({ record: null, unsure: true }));
+  checkContext(plugin, file, plan);
   const prevRaw = rec ? publications().publicationInfo(rec) : parsePublished(plugin.frontmatterOf(file)?.[PROPERTY]);
   const prev = prevRaw && prevRaw.repo.toLowerCase() === String(project.repo).toLowerCase() ? prevRaw : null;
   let target = prev?.path || defaultTarget(project.docs, file.basename, raw) || "";
   let choice = "";
   let pulls = null;
-  let loading = null;
   let dropdown = null;
   let retry = null;
 
   const fill = () => {
     if (!dropdown) return;
+    if (handle.primary) handle.primary.disabled = pulls === null;
     dropdown.selectEl.replaceChildren();
     dropdown.addOption("", t("New branch and pull request"));
     if (Array.isArray(pulls)) for (const p of pulls) dropdown.addOption(String(p.number), `#${p.number} ${p.title} (${p.head.ref})`);
@@ -2289,11 +2268,14 @@ async function openPublishDialog(plugin, file) {
   const loadPulls = () => {
     pulls = null;
     fill();
-    loading = (async () => {
+    return (async () => {
       try {
+        await checkPlan(plugin, file, plan);
         const client = await plugin.client();
         if (!client) throw new Error(t("Connect GitHub first."));
+        await checkPlan(plugin, file, plan);
         const found = await openDocsPulls(client, project.repo, plugin.connection.state().login);
+        checkContext(plugin, file, plan);
         if (!choice && prev && found.some(p => p.number === prev.pr)) choice = String(prev.pr);
         pulls = found;
       } catch (e) {
@@ -2301,23 +2283,34 @@ async function openPublishDialog(plugin, file) {
       }
       fill();
     })();
-    return loading;
   };
 
-  const handle = dialog(plugin.app, {
+  const handle = ownDialog(plugin, {
     title: t("Publish to the repository"), size: "narrow", className: "orbit-projects-publish", cancel: true,
     primary: {
       label: t("Publish"), action: "publish", deadlineMs: PUBLISH_DEADLINE_MS,
       run: async h => {
-        if (pulls === null && loading) await loading;
+        if (pulls === null) return false;
+        checkContext(plugin, file, plan);
         const pull = Array.isArray(pulls) ? pulls.find(i => String(i.number) === choice) || null : null;
-        const res = await plugin.publishPage(file.path, { target, pull, onStep: s => h.status?.set(s) });
+        const confirmReplace = ({ path, branch }) => __orbitUse("orbit-projects/src/settings.js").askConfirm(plugin.app, {
+          title: t("Replace {path} on {branch}?", { path, branch }),
+          text: t("The file on GitHub differs from this page. Check it before replacing it."),
+          confirmLabel: t("Replace file"), danger: true,
+        });
+        const confirmRestart = ({ branch, path }) => __orbitUse("orbit-projects/src/settings.js").askConfirm(plugin.app, {
+          title: t("Start a new publication of {path}?", { path }),
+          text: t("Check {branch} on GitHub first. This device will forget the interrupted publication without deleting the branch or pull request.", { branch }),
+          confirmLabel: t("Forget progress and publish"), danger: true,
+        });
+        const res = await plugin.publishPage(page, { plan, target, pull, confirmReplace, confirmRestart, onStep: s => h.status?.set(s) });
         new Notice(t("Published to {repo} in pull request #{pr}.", { repo: res.repo, pr: res.pr }));
         return true;
       },
     },
     onOpen: h => {
       const b = h.body;
+      if (unsure && !prevRaw) __orbitUse("orbit-core/ui/controls.js").banner(b, { tone: "warning", text: t("Orbit cannot tell whether this page was published before under another name. Check the path and the pull request.") });
       new Setting(b).setName(t("Repository")).setDesc(project.repo);
       new Setting(b).setName(t("Path in the repository")).setDesc(t("The team's repositories keep pages for people under docs/human/<language>/."))
         .addText(c => { c.inputEl.dataset.field = "path"; c.setValue(target).onChange(v => { target = v; }); });
@@ -2339,9 +2332,9 @@ async function openPublishDialog(plugin, file) {
       for (const s of notes.length ? notes : [t("The page is published as it is.")]) ul.createEl("li", { text: s });
       h.status?.el?.classList?.add("orbit-projects-connect-status");
     },
-    onClose: () => { openDialogs.delete(file.path); },
+    onClose: () => { openDialogs.delete(page); },
   });
-  openDialogs.set(file.path, handle);
+  openDialogs.set(page, handle);
   handle.open();
   void loadPulls();
   return handle.modal;
@@ -2353,75 +2346,520 @@ module.exports = {
 };
 
 },
-"orbit-core/collab/ui-kit.js": (module, exports) => {
+"orbit-core/ui/controls.js": (module, exports) => {
 "use strict";
-
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { Platform } = require("obsidian");
+const { t, registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
 const kit = __orbitUse("orbit-core/ui/ui-kit.js");
+const { uiState } = __orbitUse("orbit-core/ui/state.js");
+const { composingKey } = __orbitUse("orbit-core/ui/composition.js");
 
-const { el, button, popover, popSection, popRow } = kit;
+const CONTROLS_CATALOG = () => __orbitUse("orbit-core/locales/shared/controls.js");
+registerCatalogs?.([CONTROLS_CATALOG]);
 
-function avatarStack(parent, logins = [], { renderPerson, max = 3 } = {}) {
-  const stack = el(parent, "span", "orbit-ui-avatars"), list = [...new Set((logins || []).filter(Boolean))];
-  for (const login of list.slice(0, max)) renderPerson?.(stack, login);
-  if (list.length > max) el(stack, "span", "orbit-ui-avatars-more", `+${list.length - max}`);
-  return stack;
+const LIVE_TIME_INTERVAL_MS = 60000, LIVE_TIME_REGISTRY_KEY = Symbol.for("orbit.liveTime.v1");
+const MENU_SEARCH_MIN_OPTIONS = 9, MENU_TYPEAHEAD_RESET_MS = 700;
+const CONTROL_TONES = Object.freeze(["gray", "accent", "blue", "cyan", "green", "yellow", "orange", "red", "purple", "pink"]);
+const BANNER_TONES = Object.freeze(["info", "warning", "error", "success"]);
+const FRESHNESS_STATES = Object.freeze(["fresh", "stale", "loading", "offline", "limited", "error", "waiting"]);
+const MARK_TONES = new Set(["muted", "accent", "success", "warning", "error"]);
+const BANNER_ICONS = { info: "info", warning: "triangle-alert", error: "circle-alert", success: "circle-check" };
+const ARROWS = { Escape: "Esc", Space: "Space", ArrowUp: "\u2191", ArrowDown: "\u2193", ArrowLeft: "\u2190", ArrowRight: "\u2192" };
+const MAC_KEYS = { ...ARROWS, Mod: "\u2318", Meta: "\u2318", Cmd: "\u2318", Ctrl: "\u2303", Shift: "\u21e7", Alt: "\u2325", Enter: "\u21b5", Backspace: "\u232b", Delete: "\u2326", Tab: "\u21e5" };
+const OTHER_KEYS = { ...ARROWS, Mod: "Ctrl", Meta: "Win", Cmd: "Ctrl", Ctrl: "Ctrl", Shift: "Shift", Alt: "Alt", Enter: "Enter", Backspace: "Backspace", Delete: "Del", Tab: "Tab" };
+
+const ensureStyles = doc => __orbitUse("orbit-core/ui/kit-styles-runtime.js").ensureKitStyles(doc, "controls");
+const drawIcon = (holder, icon) => (typeof icon === "string" && icon ? kit.fillIcon(holder, icon) : icon?.nodeType === 1 ? (holder.appendChild(icon), true) : false);
+const iconSlot = (parent, icon, cls) => { const s = kit.el(parent, "span", cls); s.setAttribute("aria-hidden", "true"); drawIcon(s, icon); return s; };
+const copyIcon = icon => (icon?.nodeType === 1 ? icon.cloneNode(true) : icon);
+const toneOf = (tone, fb) => (CONTROL_TONES.includes(tone) ? tone : fb);
+const sameId = (a, b) => a != null && b != null && String(a) === String(b);
+const nextId = (doc, p) => `${p}-${++uiState(doc).pickerSerial}`;
+const norm = s => String(s ?? "").normalize("NFKC").toLocaleLowerCase();
+
+function toneTriple(hex) {
+  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(hex ?? "").trim());
+  if (!m) return "";
+  const d = m[1].length === 3 ? [...m[1]].map(c => c + c).join("") : m[1];
+  return [0, 2, 4].map(i => parseInt(d.slice(i, i + 2), 16)).join(", ");
 }
 
-function avatarFilter(parent, { logins = [], selected = [], onChange, renderPerson, name = login => login, label, max = 6, title = "" } = {}) {
-  const root = el(parent, "div", "orbit-ui-avatar-filter");
-  root.setAttribute("role", "group");
-  if (title) root.setAttribute("aria-label", title);
-  let list = [], rest = [], chosen = new Set(selected), avatars = new Map(), more = null, clear = null;
-  const sync = () => {
-    root.classList.toggle("is-filtered", chosen.size > 0);
-    for (const [login, node] of avatars) node.setAttribute("aria-pressed", String(chosen.has(login)));
-    more?.setAttribute("aria-pressed", String(rest.some(login => chosen.has(login))));
-    if (clear) clear.hidden = chosen.size === 0;
-  };
-  const changed = () => { sync(); onChange?.([...chosen]); };
-  const toggle = login => { if (!chosen.delete(login)) chosen.add(login); changed(); };
-  const render = () => {
-    root.replaceChildren(); avatars = new Map();
-    const shown = list.length > max ? list.slice(0, Math.max(0, max - 1)) : list;
-    rest = list.slice(shown.length);
-    for (const login of shown) {
-      const node = renderPerson?.(root, login, { onClick: () => toggle(login) });
-      if (!node) continue;
-      node.removeAttribute("title"); node.dataset.login = login;
-      if (label) node.setAttribute("aria-label", label(login));
-      avatars.set(login, node);
+function chip(parent, { text = "", tone = "gray", icon, size = "m", outline = false, title = "", hex } = {}) {
+  ensureStyles(parent.ownerDocument);
+  const el = kit.el(parent, "span", `orbit-ui-chip${size === "s" ? " mod-small" : ""}${outline ? " mod-outline" : ""}`);
+  const triple = toneTriple(hex);
+  if (triple) { el.dataset.tone = "hex"; el.style.setProperty("--orbit-ui-tone", triple); }
+  else el.dataset.tone = toneOf(tone, "gray");
+  if (icon) iconSlot(el, icon, "orbit-ui-chip-icon");
+  kit.el(el, "span", "orbit-ui-chip-label", text);
+  if (title) el.title = String(title);
+  return el;
+}
+
+function count(parent, value, { accent = false } = {}) {
+  ensureStyles(parent.ownerDocument);
+  return kit.el(parent, "span", accent ? "orbit-ui-count mod-accent" : "orbit-ui-count", value == null || value === false ? "" : String(value));
+}
+
+function dot(parent, { tone = "accent", label = "" } = {}) {
+  ensureStyles(parent.ownerDocument);
+  const el = kit.el(parent, "span", "orbit-ui-dot");
+  el.dataset.tone = toneOf(tone, "accent");
+  kit.setAttrs(el, label ? { role: "img", "aria-label": label } : { "aria-hidden": "true" });
+  return el;
+}
+
+function keyText(keys, mac = Boolean(Platform?.isMacOS)) {
+  if (!Array.isArray(keys)) return String(keys ?? "");
+  const names = mac ? MAC_KEYS : OTHER_KEYS;
+  return keys.map(k => names[k] ?? (String(k).length === 1 ? String(k).toUpperCase() : String(k))).join(mac ? "" : "+");
+}
+function kbd(parent, keys) { ensureStyles(parent.ownerDocument); return kit.el(parent, "kbd", "orbit-ui-kbd", keyText(keys)); }
+
+function kind(parent, { icon, label = "", tone = "gray" } = {}) {
+  ensureStyles(parent.ownerDocument);
+  const el = kit.el(parent, "span", "orbit-ui-kind");
+  let shownIcon;
+  function set(next = {}) {
+    if (Object.hasOwn(next, "icon") && next.icon !== shownIcon) { el.replaceChildren(); drawIcon(el, next.icon); shownIcon = next.icon; }
+    if (Object.hasOwn(next, "tone")) el.dataset.tone = toneOf(next.tone, "gray");
+    if (Object.hasOwn(next, "label")) {
+      const name = String(next.label ?? "");
+      if (name) { el.setAttribute("role", "img"); el.setAttribute("aria-label", name); el.removeAttribute("aria-hidden"); }
+      else { el.removeAttribute("role"); el.removeAttribute("aria-label"); el.setAttribute("aria-hidden", "true"); }
     }
-    more = null;
-    if (rest.length) {
-      more = button(root, { label: `+${rest.length}`, size: "small", variant: "quiet", tooltip: title });
-      more.classList.add("orbit-ui-avatar-filter-more");
-      const anchor = more;
-      anchor.addEventListener("click", () => popover(anchor, panel => {
-        const section = popSection(panel, title);
-        for (const login of rest) {
-          const item = popRow(section, { label: name(login), checked: chosen.has(login), onClick: () => { toggle(login); item.setAttribute("aria-pressed", String(chosen.has(login))); } });
-          item.dataset.login = login;
+  }
+  set({ icon, label, tone });
+  return { el, set };
+}
+
+function liveTime(el, at, { format, now = Date.now } = {}) {
+  const doc = el.ownerDocument, win = doc.defaultView;
+  const reg = typeof doc[LIVE_TIME_REGISTRY_KEY]?.entries?.set === "function"
+    ? doc[LIVE_TIME_REGISTRY_KEY] : (doc[LIVE_TIME_REGISTRY_KEY] = { entries: new Map(), timer: 0 });
+  let time = at;
+  const stopTimer = () => { if (reg.timer) win?.clearInterval?.(reg.timer); reg.timer = 0; };
+  const refresh = () => {
+    const rel = kit.relativeTime(time, now()), text = rel && typeof format === "function" ? format(rel) : rel;
+    if (el.textContent !== text) el.textContent = text;
+  };
+  const stamp = () => {
+    if (el.tagName !== "TIME") return;
+    const ms = typeof time === "string" ? Date.parse(time) : Number(time);
+    if (Number.isFinite(ms) && ms > 0) el.setAttribute("datetime", new Date(ms).toISOString());
+    else el.removeAttribute("datetime");
+  };
+  const start = () => {
+    reg.entries.set(el, refresh);
+    if (!reg.timer && typeof win?.setInterval === "function") {
+      reg.timer = win.setInterval(() => {
+        for (const [node, fn] of reg.entries) {
+          if (!node.isConnected) { reg.entries.delete(node); continue; }
+          try { fn(); } catch { reg.entries.delete(node); }
         }
-      }, { placement: "bottom-end" }));
+        if (!reg.entries.size) stopTimer();
+      }, LIVE_TIME_INTERVAL_MS);
     }
-    clear = button(root, { label: t("Clear"), size: "small", variant: "quiet", onClick: () => { chosen.clear(); changed(); } });
-    sync();
   };
-  const update = next => {
-    list = [...new Set((next || []).filter(Boolean))];
-    for (const login of [...chosen]) if (!list.includes(login)) chosen.delete(login);
+  const stop = () => { if (reg.entries.get(el) === refresh) reg.entries.delete(el); if (!reg.entries.size) stopTimer(); };
+  stamp();
+  refresh();
+  start();
+  return { el, stop, set(next) { time = next; stamp(); refresh(); if (reg.entries.get(el) !== refresh) start(); } };
+}
+
+function freshness(parent, { state = "fresh", at, text = "", onRefresh, label = "", size, now = Date.now } = {}) {
+  registerCatalogs?.([CONTROLS_CATALOG]);
+  ensureStyles(parent.ownerDocument);
+  const cur = { state: "fresh", at: undefined, text: "" };
+  const btn = kit.iconButton(parent, { icon: "refresh-cw", label: label || t("Refresh"), expand: true, size, onClick: e => { if (cur.state !== "loading") onRefresh?.(e); } });
+  btn.classList.add("orbit-ui-freshness");
+  btn.dataset.action = "refresh";
+  const labelEl = [...btn.children].find(c => c.classList?.contains("orbit-ui-btn-label")) || kit.el(btn, "span", "orbit-ui-btn-label");
+  kit.el(btn, "span", "orbit-ui-freshness-dot").setAttribute("aria-hidden", "true");
+  let clock = null;
+  const labels = { loading: () => t("Updating\u2026"), offline: () => t("Offline"), limited: () => t("Request limit reached"), error: () => t("Couldn't update"), waiting: () => t("Waiting\u2026") };
+  function set(next = {}) {
+    if (Object.hasOwn(next, "state")) cur.state = FRESHNESS_STATES.includes(next.state) ? next.state : "fresh";
+    if (Object.hasOwn(next, "at")) cur.at = next.at;
+    if (Object.hasOwn(next, "text")) cur.text = String(next.text ?? "");
+    else if (Object.hasOwn(next, "state")) cur.text = "";
+    btn.dataset.state = cur.state;
+    btn.classList.toggle("is-open", cur.state === "offline" || cur.state === "limited" || cur.state === "error");
+    if (cur.state === "loading") btn.setAttribute("aria-busy", "true"); else btn.removeAttribute("aria-busy");
+    const ms = typeof cur.at === "string" ? Date.parse(cur.at) : Number(cur.at);
+    if ((cur.state === "fresh" || cur.state === "stale") && Number.isFinite(ms) && ms > 0) {
+      if (clock) clock.set(cur.at); else clock = liveTime(labelEl, cur.at, { format: s => t("Updated {time}", { time: s }), now });
+      return;
+    }
+    clock?.stop();
+    clock = null;
+    labelEl.textContent = cur.text || labels[cur.state]?.() || label || t("Refresh");
+  }
+  set({ state, at, text });
+  return { el: btn, set, destroy: () => { clock?.stop(); clock = null; } };
+}
+
+function newItemsPill(parent, { count: initial = 0, onClick, text, icon = "arrow-up" } = {}) {
+  registerCatalogs?.([CONTROLS_CATALOG]);
+  ensureStyles(parent.ownerDocument);
+  const el = kit.el(parent, "button", "orbit-ui-new-items");
+  el.type = "button";
+  el.dataset.action = "new-items";
+  if (icon) iconSlot(el, icon, "orbit-ui-new-items-icon");
+  const labelEl = kit.el(el, "span", "orbit-ui-new-items-label");
+  el.addEventListener("click", e => { e.stopPropagation(); onClick?.(e); });
+  const set = next => {
+    const v = Math.max(0, Math.floor(Number(next) || 0));
+    el.hidden = v === 0;
+    el.dataset.count = String(v);
+    labelEl.textContent = v ? (typeof text === "function" ? text(v) : t("{count} new", { count: v })) : "";
+  };
+  set(initial);
+  return { el, set };
+}
+
+function personChip(parent, id, { label = "", note = "", avatar, onClick, onRemove, removeLabel = "" } = {}) {
+  registerCatalogs?.([CONTROLS_CATALOG]);
+  ensureStyles(parent.ownerDocument);
+  const name = String(label || id || ""), el = kit.el(parent, "span", "orbit-ui-person-chip");
+  el.dataset.id = String(id ?? "");
+  let body = el;
+  if (typeof onClick === "function") {
+    body = kit.button(el, { variant: "quiet", onClick: e => onClick(e, id) });
+    body.classList.remove("mod-icon");
+    body.classList.add("orbit-ui-person-chip-open");
+    body.dataset.action = "open";
+    el.classList.add("mod-action");
+  }
+  const face = kit.el(body, "span", "orbit-ui-person-chip-avatar");
+  face.setAttribute("aria-hidden", "true");
+  if (typeof avatar === "function") avatar(face, id);
+  if (!face.childElementCount) face.remove();
+  kit.el(body, "span", "orbit-ui-person-chip-name", name);
+  if (note) kit.el(body, "span", "orbit-ui-person-chip-note", note);
+  if (typeof onRemove === "function") {
+    el.classList.add("mod-removable");
+    const rm = kit.iconButton(el, { icon: "x", label: removeLabel || t("Remove {name}", { name }), size: "small", onClick: e => { e.stopPropagation(); onRemove(e, id); } });
+    rm.classList.add("orbit-ui-person-chip-remove");
+    rm.dataset.action = "remove";
+  }
+  return el;
+}
+
+function inlineMark(parent, { icon, text = "", label = "", tone = "", onClick, action = "" } = {}) {
+  ensureStyles(parent.ownerDocument);
+  const act = typeof onClick === "function", el = kit.el(parent, act ? "button" : "span", "orbit-ui-mark");
+  if (act) { el.type = "button"; el.addEventListener("click", e => { e.stopPropagation(); onClick(e, el); }); }
+  if (icon) iconSlot(el, icon, "orbit-ui-mark-icon");
+  if (text != null && text !== "") kit.el(el, "span", "orbit-ui-mark-text", text);
+  if (MARK_TONES.has(tone)) el.dataset.tone = tone;
+  if (action) el.dataset.action = action;
+  if (label) { el.setAttribute("aria-label", label); if (!act) el.setAttribute("role", "img"); }
+  return el;
+}
+
+function actionBar(parent, { actions = [], reveal = "hover", label = "", float = false } = {}) {
+  ensureStyles(parent.ownerDocument);
+  const el = kit.el(parent, "div", `orbit-ui-action-bar${float ? " mod-float" : ""}`);
+  kit.setAttrs(el, { role: "group", "aria-label": label || null });
+  el.dataset.reveal = reveal === "always" ? "always" : "hover";
+  if (float) parent.classList.add("orbit-ui-action-host");
+  const buttons = new Map();
+  const add = ({ icon, label: name = "", action = "", onClick, disabled = false, pressed } = {}) => {
+    const btn = kit.iconButton(el, { icon, label: name, size: "small", pressed, onClick: e => { e.stopPropagation(); onClick?.(e, btn); } });
+    if (action) { btn.dataset.action = action; buttons.set(action, btn); }
+    btn.disabled = Boolean(disabled);
+    return btn;
+  };
+  for (const a of actions) add(a);
+  return { el, add, buttons };
+}
+
+function banner(parent, { tone = "info", icon, text = "", fix = "", actions = [], onClose, closeLabel = "", live = false } = {}) {
+  registerCatalogs?.([CONTROLS_CATALOG]);
+  ensureStyles(parent.ownerDocument);
+  const el = kit.el(parent, "div", "orbit-ui-banner"), lead = kit.el(el, "span", "orbit-ui-banner-icon");
+  lead.setAttribute("aria-hidden", "true");
+  const body = kit.el(el, "div", "orbit-ui-banner-body"), textEl = kit.el(body, "div", "orbit-ui-banner-text");
+  const fixEl = kit.el(body, "div", "orbit-ui-banner-fix"), bar = kit.el(body, "div", "orbit-ui-banner-actions");
+  for (const a of actions) {
+    const btn = kit.button(bar, { label: a.label, icon: a.icon, variant: a.variant || "", size: "small", disabled: a.disabled, onClick: e => a.onClick?.(e) });
+    if (a.action) btn.dataset.action = a.action;
+  }
+  bar.hidden = !bar.childElementCount;
+  if (typeof onClose === "function") {
+    const close = kit.iconButton(el, { icon: "x", label: closeLabel || t("Dismiss"), size: "small", onClick: e => onClose(e) });
+    close.classList.add("orbit-ui-banner-close");
+    close.dataset.action = "dismiss";
+  }
+  let shownTone = "", chosenIcon, drawnIcon;
+  function set(next = {}) {
+    if (Object.hasOwn(next, "tone")) {
+      shownTone = BANNER_TONES.includes(next.tone) ? next.tone : "info";
+      el.dataset.tone = shownTone;
+      if (live) el.setAttribute("role", shownTone === "error" ? "alert" : "status");
+    }
+    if (Object.hasOwn(next, "icon")) chosenIcon = next.icon;
+    const wanted = chosenIcon || BANNER_ICONS[shownTone];
+    if (wanted !== drawnIcon) { lead.replaceChildren(); drawIcon(lead, copyIcon(wanted)); drawnIcon = wanted; }
+    if (Object.hasOwn(next, "text")) {
+      textEl.replaceChildren();
+      for (const line of (Array.isArray(next.text) ? next.text : [next.text]).filter(l => l != null && l !== "")) kit.el(textEl, "div", "orbit-ui-banner-line", line);
+    }
+    if (Object.hasOwn(next, "fix")) { fixEl.textContent = String(next.fix ?? ""); fixEl.hidden = !fixEl.textContent; }
+  }
+  set({ tone, icon, text, fix });
+  return { el, body, set, remove: () => el.remove() };
+}
+
+function errorState(parent, { title = "", detail = "", retry, retryLabel = "", details = "", icon = "circle-alert", announce = false } = {}) {
+  registerCatalogs?.([CONTROLS_CATALOG]);
+  ensureStyles(parent.ownerDocument);
+  const el = kit.el(parent, "div", "orbit-ui-error-state");
+  if (announce) el.setAttribute("role", "alert");
+  iconSlot(el, icon, "orbit-ui-error-state-icon");
+  const titleEl = kit.el(el, "p", "orbit-ui-error-state-title"), detailEl = kit.el(el, "p", "orbit-ui-error-state-text");
+  if (typeof retry === "function") kit.button(el, { label: retryLabel || t("Retry"), icon: "rotate-cw", size: "small", onClick: e => retry(e) }).dataset.action = "retry";
+  const box = kit.el(el, "details", "orbit-ui-error-state-details");
+  kit.el(box, "summary", "orbit-ui-error-state-summary", t("Details")).dataset.action = "details";
+  const detailsEl = kit.el(box, "div", "orbit-ui-error-state-trace");
+  const set = (next = {}) => {
+    if (Object.hasOwn(next, "title")) { titleEl.textContent = String(next.title ?? ""); titleEl.hidden = !titleEl.textContent; }
+    if (Object.hasOwn(next, "detail")) { detailEl.textContent = String(next.detail ?? ""); detailEl.hidden = !detailEl.textContent; }
+    if (Object.hasOwn(next, "details")) { detailsEl.textContent = String(next.details ?? ""); box.hidden = !detailsEl.textContent; }
+  };
+  set({ title, detail, details });
+  return { el, set, remove: () => el.remove() };
+}
+
+function menuButton(parent, {
+  label = "", showLabel = false, icon, value, options = [], onChange, quiet = false, flush = false, size,
+  placement = "bottom-start", width, search, placeholder = "", field = "", disabled = false,
+} = {}) {
+  registerCatalogs?.([CONTROLS_CATALOG]);
+  const doc = parent.ownerDocument;
+  ensureStyles(doc);
+  let choices = [...options], current = value, menu = null;
+  const trigger = kit.button(parent, { trailingIcon: "chevron-down", variant: quiet ? "quiet" : "", size, disabled });
+  trigger.classList.remove("mod-icon");
+  trigger.classList.add("orbit-ui-menu-button");
+  if (quiet && flush) trigger.classList.add("mod-flush");
+  kit.setAttrs(trigger, { "aria-haspopup": "listbox", "aria-expanded": "false" });
+  if (field) trigger.dataset.field = field;
+  const chevron = trigger.firstChild;
+  const name = label && !showLabel ? kit.el(trigger, "span", "orbit-ui-sr", t("{field}:", { field: label })) : null;
+  const lead = kit.el(trigger, "span", "orbit-ui-menu-button-icon"), text = kit.el(trigger, "span", "orbit-ui-btn-label");
+  lead.setAttribute("aria-hidden", "true");
+  for (const part of [name, lead, text]) if (part) trigger.insertBefore(part, chevron);
+
+  const selected = () => choices.find(o => sameId(o.id, current)) || null;
+  function render() {
+    const opt = selected();
+    trigger.dataset.value = opt ? String(opt.id) : "";
+    lead.replaceChildren();
+    const leadIcon = opt ? opt.icon ?? icon : icon;
+    if (leadIcon) drawIcon(lead, copyIcon(leadIcon));
+    else if (opt?.tone) kit.el(lead, "span", "orbit-ui-dot").dataset.tone = toneOf(opt.tone, "gray");
+    if (opt?.tone) lead.dataset.tone = toneOf(opt.tone, "gray"); else delete lead.dataset.tone;
+    lead.hidden = !lead.childElementCount;
+    const valText = opt ? String(opt.label ?? opt.id) : placeholder || t("Choose\u2026");
+    text.textContent = showLabel && label ? t("{field}: {value}", { field: label, value: valText }) : valText;
+    trigger.classList.toggle("is-placeholder", !opt);
+  }
+  const isOpen = () => Boolean(menu?.handle?.el?.isConnected);
+  function close({ focus = true } = {}) {
+    const cur = menu;
+    menu = null;
+    if (cur?.handle?.el?.isConnected) cur.handle.close(focus ? "close" : "quiet");
+    trigger.setAttribute("aria-expanded", "false");
+    if (focus && trigger.isConnected) trigger.focus?.({ preventScroll: true });
+  }
+  function choose(opt) {
+    if (!opt || opt.disabled) return;
+    const changed = !sameId(opt.id, current);
+    current = opt.id;
     render();
+    close();
+    if (changed) onChange?.(opt.id);
+  }
+  function open({ from = "selected" } = {}) {
+    if (isOpen() || trigger.disabled || !trigger.isConnected) return;
+    const searchable = search === true || (search !== false && choices.length >= MENU_SEARCH_MIN_OPTIONS);
+    const state = { handle: null, fill: null, focusTarget: null };
+    menu = state;
+    state.handle = __orbitUse("orbit-core/ui/floating.js").floating(trigger, panel => {
+      if (!width && trigger.offsetWidth) panel.style.setProperty("--orbit-ui-menu-anchor-width", `${trigger.offsetWidth}px`);
+      let input = null, list = panel, empty = null, composing = false, typed = "", typedAt = -Infinity, active = null, rows = [];
+      const byEl = new Map(), listId = nextId(doc, "orbit-ui-menu");
+      if (searchable) {
+        input = kit.el(panel, "input", "orbit-ui-menu-search");
+        Object.assign(input, { type: "search", placeholder: t("Search\u2026"), spellcheck: false, autocomplete: "off" });
+        kit.setAttrs(input, { "aria-label": t("Search\u2026"), role: "combobox", "aria-expanded": "true", "aria-autocomplete": "list", "aria-controls": listId });
+        input.dataset.field = "search";
+        list = kit.el(panel, "div", "orbit-ui-menu-list");
+        list.id = listId;
+        kit.setAttrs(list, { role: "listbox", "aria-label": label || null });
+        empty = kit.el(panel, "div", "orbit-ui-menu-empty", t("No matches"));
+        empty.hidden = true;
+      }
+      const pool = () => rows.filter(r => !r.el.hidden && !r.option.disabled);
+      const activate = (row, { scroll = true, focus = true } = {}) => {
+        if (active) active.el.classList.remove("is-active");
+        active = row || null;
+        if (!input) for (const r of rows) r.el.tabIndex = r === active ? 0 : -1;
+        if (!active) { input?.removeAttribute("aria-activedescendant"); return; }
+        active.el.classList.add("is-active");
+        if (input) input.setAttribute("aria-activedescendant", active.el.id);
+        if (scroll) active.el.scrollIntoView?.({ block: "nearest" });
+        if (focus && !input) active.el.focus?.({ preventScroll: true });
+      };
+      const move = step => {
+        const en = pool();
+        if (!en.length) return;
+        const i = en.indexOf(active);
+        activate(i < 0 ? (step > 0 ? en[0] : en.at(-1)) : en[kit.clampNum(i + step, 0, en.length - 1)]);
+      };
+      const filter = () => {
+        const needle = norm(input?.value).trim();
+        for (const r of rows) r.el.hidden = Boolean(needle) && !r.haystack.includes(needle);
+        const vis = rows.filter(r => !r.el.hidden);
+        if (empty) empty.hidden = vis.length > 0;
+        if (!active || active.el.hidden) activate(vis.find(r => !r.option.disabled) || null, { focus: false });
+      };
+      const fill = () => {
+        const hadFocus = !input && rows.some(r => r.el === doc.activeElement);
+        for (const r of rows) r.el.remove();
+        byEl.clear();
+        active = null;
+        const withIcons = choices.some(o => o.icon || o.tone);
+        rows = choices.map((option, i) => {
+          const el = kit.el(list, "div", "orbit-ui-menu-option");
+          el.id = `${listId}-${i}`;
+          el.dataset.id = String(option.id);
+          el.tabIndex = -1;
+          kit.setAttrs(el, { role: "option", "aria-selected": String(sameId(option.id, current)), "aria-disabled": option.disabled || null });
+          if (withIcons) {
+            const slot = iconSlot(el, copyIcon(option.icon), "orbit-ui-menu-option-icon");
+            if (option.tone) {
+              slot.dataset.tone = toneOf(option.tone, "gray");
+              if (!option.icon) kit.el(slot, "span", "orbit-ui-dot").dataset.tone = toneOf(option.tone, "gray");
+            }
+          }
+          const words = String(option.label ?? option.id);
+          kit.el(el, "span", "orbit-ui-menu-option-label", words);
+          if (option.hint) kit.el(el, "span", "orbit-ui-menu-option-hint", option.hint);
+          iconSlot(el, "check", "orbit-ui-menu-option-check");
+          const rec = { el, option, words: norm(words), haystack: norm([words, option.hint || "", String(option.id)].join("\n")) };
+          byEl.set(el, rec);
+          return rec;
+        });
+        filter();
+        const en = pool(), start = en.find(r => sameId(r.option.id, current));
+        activate(from === "last" ? en.at(-1) : from === "first" ? en[0] : start || en[0] || null, { focus: false });
+        if (hadFocus) (active?.el || panel).focus?.({ preventScroll: true });
+      };
+      const typeahead = (ch, stamp) => {
+        typed = stamp - typedAt > MENU_TYPEAHEAD_RESET_MS ? ch : typed + ch;
+        typedAt = stamp;
+        const en = pool(), i = Math.max(0, en.indexOf(active)), needle = norm(typed);
+        const order = typed.length === 1 ? [...en.slice(i + 1), ...en.slice(0, i + 1)] : [...en.slice(i), ...en.slice(0, i)];
+        const hit = order.find(r => r.words.startsWith(needle));
+        if (hit) activate(hit);
+      };
+      const rowOf = target => { const optEl = target?.closest?.("[role='option']"); return optEl ? byEl.get(optEl) || null : null; };
+      const onKey = e => {
+        if (composingKey(e) || composing) return;
+        const k = e.key;
+        if (k === "ArrowDown" || k === "ArrowUp") { e.preventDefault(); move(k === "ArrowDown" ? 1 : -1); return; }
+        if (k === "PageDown" || k === "PageUp") { e.preventDefault(); move(k === "PageDown" ? 10 : -10); return; }
+        if ((k === "Home" || k === "End") && !input) { e.preventDefault(); const en = pool(); activate(k === "Home" ? en[0] : en.at(-1)); return; }
+        const stamp = Number.isFinite(e.timeStamp) ? e.timeStamp : 0;
+        if (k === " " && !input && typed && stamp - typedAt <= MENU_TYPEAHEAD_RESET_MS) { e.preventDefault(); typeahead(k, stamp); return; }
+        if (k === "Enter" || (k === " " && !input)) { e.preventDefault(); if (active) choose(active.option); return; }
+        if (k === "Tab") { e.preventDefault(); e.stopImmediatePropagation(); close(); return; }
+        if (!input && k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) typeahead(k, stamp);
+      };
+      list.addEventListener("keydown", onKey);
+      list.addEventListener("mousedown", e => e.preventDefault());
+      list.addEventListener("pointermove", e => { const r = rowOf(e.target); if (r && r !== active && !r.option.disabled) activate(r, { scroll: false, focus: false }); });
+      list.addEventListener("click", e => { const r = rowOf(e.target); if (r) choose(r.option); });
+      if (input) {
+        input.addEventListener("keydown", onKey);
+        input.addEventListener("compositionstart", () => { composing = true; });
+        input.addEventListener("compositionend", () => { composing = false; filter(); });
+        input.addEventListener("input", () => { if (!composing) filter(); });
+      }
+      fill();
+      Object.assign(state, { fill, focusTarget: () => input || active?.el || null });
+    }, {
+      kind: searchable ? "dialog" : "listbox", label: label || t("Choose\u2026"), placement, className: "orbit-ui-menu",
+      ...(width ? { width } : {}), initialFocus: () => state.focusTarget?.() || null, onClose: () => { if (menu === state) menu = null; },
+    });
+  }
+  trigger.addEventListener("click", () => (isOpen() ? close() : open()));
+  trigger.addEventListener("keydown", e => { if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !isOpen()) { e.preventDefault(); open({ from: e.key === "ArrowUp" ? "last" : "selected" }); } });
+  render();
+  return {
+    el: trigger, open,
+    get value() { return current; },
+    set(next) { current = next; render(); if (isOpen()) menu.fill?.(); },
+    setOptions(next) { choices = [...(next || [])]; render(); if (isOpen()) menu.fill?.(); },
+    setDisabled(on) { trigger.disabled = Boolean(on); if (on && menu) close({ focus: false }); },
+    close: () => { if (menu) close(); },
+    destroy: () => { if (menu) close({ focus: false }); },
   };
-  update(logins);
-  return { el: root, get: () => [...chosen], set: next => { chosen = new Set((next || []).filter(login => list.includes(login))); sync(); }, update };
 }
 
 module.exports = {
-  ...kit,
-  avatarStack,
-  avatarFilter,
+  LIVE_TIME_INTERVAL_MS, LIVE_TIME_REGISTRY_KEY, MENU_SEARCH_MIN_OPTIONS, MENU_TYPEAHEAD_RESET_MS,
+  CONTROL_TONES, BANNER_TONES, FRESHNESS_STATES,
+  chip, count, dot, kbd, keyText, kind, menuButton, banner, errorState, freshness, liveTime, newItemsPill, personChip, inlineMark, actionBar,
 };
+
+},
+"orbit-core/locales/shared/controls.js": (module, exports) => {
+"use strict";
+
+module.exports = {
+  "Refresh": "\u5237\u65b0",
+  "Updated {time}": "\u66f4\u65b0\u4e8e {time}",
+  "Updating\u2026": "\u6b63\u5728\u66f4\u65b0\u2026",
+  "Offline": "\u79bb\u7ebf",
+  "Request limit reached": "\u5df2\u8fbe\u8bf7\u6c42\u4e0a\u9650",
+  "Couldn't update": "\u66f4\u65b0\u5931\u8d25",
+  "Waiting\u2026": "\u7b49\u5f85\u4e2d\u2026",
+  "{count} new": "\u65b0\u589e {count} \u6761",
+  "Remove {name}": "\u79fb\u9664 {name}",
+  "Dismiss": "\u5173\u95ed\u63d0\u793a",
+  "Retry": "\u91cd\u8bd5",
+  "Details": "\u8be6\u60c5",
+  "Choose\u2026": "\u9009\u62e9\u2026",
+  "{field}:": "{field}\uff1a",
+  "{field}: {value}": "{field}\uff1a{value}",
+  "Search\u2026": "\u641c\u7d22\u2026",
+  "No matches": "\u6ca1\u6709\u5339\u914d\u9879",
+};
+
+},
+"orbit-core/ui/state.js": (module, exports) => {
+"use strict";
+
+const fresh = () => ({ groupSerial: 0, pickerSerial: 0, widgetSerial: 0, chartSerial: 0, popover: null, datePicker: null });
+const detached = fresh();
+
+function uiState(doc) {
+  const target = doc || globalThis.activeDocument || globalThis.document;
+  if (!target || typeof target !== "object") return detached;
+  const state = typeof target.__orbitUiState === "object" && target.__orbitUiState ? target.__orbitUiState : (target.__orbitUiState = fresh());
+  state.groupSerial ??= 0;
+  state.pickerSerial ??= 0;
+  state.widgetSerial ??= 0;
+  state.chartSerial ??= 0;
+  return state;
+}
+
+module.exports = { uiState };
 
 },
 "orbit-core/ui/ui-kit.js": (module, exports) => {
@@ -2429,6 +2867,7 @@ module.exports = {
 const { setIcon } = require("obsidian");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 const { uiState } = __orbitUse("orbit-core/ui/state.js");
+const { composingKey } = __orbitUse("orbit-core/ui/composition.js");
 const ensureKitStyles = (doc, layer) => __orbitUse("orbit-core/ui/kit-styles-runtime.js").ensureKitStyles(doc, layer);
 
 const TOOLBAR_SLACK_PX = 8, TOOLBAR_SEARCH_WIDTH_PX = 200, CONTROL_SIZE_PX = 28, SEGMENTED_STEP_PX = 20;
@@ -2909,7 +3348,7 @@ function search(parent, { placeholder = "", value = "", onInput, delay = 0 } = {
   input.addEventListener("compositionend", () => { composing = false; changed(); });
   input.addEventListener("input", changed);
   input.addEventListener("keydown", e => {
-    if (e.key !== "Escape" || e.isComposing || composing) return;
+    if (e.key !== "Escape" || composingKey(e) || composing) return;
     e.preventDefault();
     e.stopPropagation();
     if (input.value) { set(""); emit(); } else input.blur();
@@ -2948,9 +3387,9 @@ function visibleAnchor(anchor) {
   const more = end?.querySelector?.(".orbit-ui-toolbar-more");
   return more && !more.hidden ? more : anchor;
 }
-function popover(anchor, build, { placement = "bottom-start", width, kind = "dialog", label = "", owner } = {}) {
+function popover(anchor, build, { placement = "bottom-start", width, kind = "dialog", label = "", owner, onClose } = {}) {
   const entry = __orbitUse("orbit-core/ui/floating.js").floating(anchor, (panel, close) => build?.(panel, () => close()), {
-    kind, label: label || nameOf(anchor), placement, width, owner,
+    kind, label: label || nameOf(anchor), placement, width, owner, onClose,
     className: "orbit-ui-popover", reference: () => visibleAnchor(anchor),
   });
   return { anchor, el: entry.el, close: ({ focus = true } = {}) => entry.close(focus ? "close" : "quiet") };
@@ -3124,1516 +3563,793 @@ module.exports = {
 };
 
 },
-"orbit-core/ui/state.js": (module, exports) => {
+"orbit-projects/src/settings.js": (module, exports) => {
 "use strict";
 
-const fresh = () => ({ groupSerial: 0, pickerSerial: 0, widgetSerial: 0, chartSerial: 0, popover: null, datePicker: null });
-const detached = fresh();
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { DEFAULT_BASE, normalizeBase, isGitHubCom, loopbackHttpAllowed } = __orbitUse("orbit-projects/src/github.js");
+const bindings = __orbitUse("orbit-projects/src/bindings.js");
 
-function uiState(doc) {
-  const target = doc || globalThis.activeDocument || globalThis.document;
-  if (!target || typeof target !== "object") return detached;
-  const state = typeof target.__orbitUiState === "object" && target.__orbitUiState ? target.__orbitUiState : (target.__orbitUiState = fresh());
-  state.groupSerial ??= 0;
-  state.pickerSerial ??= 0;
-  state.widgetSerial ??= 0;
-  state.chartSerial ??= 0;
-  return state;
+const VIEW_TYPE = "orbit-projects";
+const VIEW_ICON = "folder-git-2";
+const RIBBON_TITLE = "Orbit Projects";
+const VIEW_PREFS_STORAGE_PREFIX = "orbit-projects-view:";
+const VIEW_PREFS_VERSION = 1;
+const API_BASE_STORAGE_KEY = "orbit-projects:apiBase";
+const DEVICE_STORAGE_PREFIX = "orbit-projects:device:";
+const DEFAULT_SETTINGS = Object.freeze({ apiBase: DEFAULT_BASE, source: "", openIn: "tab", lastProject: "" });
+const SOURCES = ["", "auto", "token", "gh", "git"];
+const OPEN_IN = ["tab", "right"];
+const ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
+
+const viewPrefsKey = actor => `${VIEW_PREFS_STORAGE_PREFIX}${String(actor || "").toLowerCase() || "local"}`;
+const deviceStorageKey = (a = "") => `${DEVICE_STORAGE_PREFIX}${String(a || "").trim().toLowerCase() || "default"}`;
+
+function storedViewProject(app, actor) {
+  try {
+    const s = JSON.parse(app?.loadLocalStorage?.(viewPrefsKey(actor)) || "null");
+    return s?.v === VIEW_PREFS_VERSION && typeof s.project === "string" ? s.project : "";
+  } catch { return ""; }
 }
 
-module.exports = { uiState };
-
-},
-"orbit-core/runtime/i18n.js": (module, exports) => {
-"use strict";
-
-const DEFAULT_LANGUAGE = "zh-CN";
-const PLACEHOLDER = /\{([a-zA-Z0-9_]+)\}/;
-const PLACEHOLDER_SPLIT = /\{([a-zA-Z0-9_]+)\}/g;
-const TEMPLATE_CACHE_LIMIT = 2000;
-
-const registered = [], chineseTexts = new Map(), templateParts = new Map();
-let mergedCatalogs = new WeakSet(), evaluatedCount = 0, activeLanguage = DEFAULT_LANGUAGE, activeProvider = null;
-
-function normalizeLanguage(value) {
-  const tag = typeof value === "string" ? value.trim().toLowerCase() : "";
-  return !tag || tag.startsWith("zh") ? "zh-CN" : "en";
-}
-
-function registerCatalogs(nextCatalogs) {
-  for (const s of nextCatalogs || []) if (s && (typeof s === "object" || typeof s === "function") && !registered.includes(s)) registered.push(s);
-}
-
-function resetCatalogs(nextCatalogs = []) {
-  registered.length = 0; chineseTexts.clear(); mergedCatalogs = new WeakSet(); evaluatedCount = 0;
-  registerCatalogs(nextCatalogs);
-}
-
-function configureI18n(config = {}) {
-  if (typeof config === "function") { activeProvider = config; return; }
-  const { language: nextLanguage, catalogs: nextCatalogs } = config || {};
-  if (typeof nextLanguage === "function") activeProvider = nextLanguage;
-  else if (nextLanguage !== undefined) { activeProvider = null; activeLanguage = normalizeLanguage(nextLanguage); }
-  if (Array.isArray(nextCatalogs)) resetCatalogs(nextCatalogs);
-}
-
-function language() {
-  if (typeof activeProvider === "function") { try { return normalizeLanguage(activeProvider()); } catch { return activeLanguage; } }
-  return activeLanguage;
-}
-
-function hasChineseText(template) {
-  if (chineseTexts.has(template)) return true;
-  while (evaluatedCount < registered.length) {
-    const src = registered[evaluatedCount++];
-    let cat = null;
-    try { cat = typeof src === "function" ? src() : src; } catch {}
-    if (!cat || typeof cat !== "object" || mergedCatalogs.has(cat)) continue;
-    mergedCatalogs.add(cat);
-    for (const key of Object.keys(cat)) if (!chineseTexts.has(key)) chineseTexts.set(key, cat[key]);
-    if (chineseTexts.has(template)) return true;
-  }
-  return false;
-}
-
-function fill(text, vars) {
-  if (!PLACEHOLDER.test(text)) return text;
-  let parts = templateParts.get(text);
-  if (!parts) {
-    parts = text.split(PLACEHOLDER_SPLIT);
-    if (templateParts.size >= TEMPLATE_CACHE_LIMIT) templateParts.clear();
-    templateParts.set(text, parts);
-  }
-  let out = parts[0];
-  for (let i = 1; i < parts.length; i += 2) {
-    const key = parts[i];
-    const val = Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : undefined;
-    out += (val === undefined ? `{${key}}` : String(val)) + parts[i + 1];
-  }
-  return out;
-}
-
-function t(template, vars) {
-  const source = String(template ?? "");
-  const text = language() !== "en" && hasChineseText(source) ? chineseTexts.get(source) : source;
-  return vars && typeof vars === "object" ? fill(String(text), vars) : text;
-}
-
-const hasTranslation = template => hasChineseText(String(template ?? ""));
-
-function obsidianLanguageOf(app) {
-  try { const tag = require("obsidian")?.getLanguage?.(); if (typeof tag === "string" && tag) return tag; } catch {}
-  try { const tag = app?.vault?.getConfig?.("language"); if (typeof tag === "string" && tag) return tag; } catch {}
-  try { const tag = globalThis.localStorage?.getItem?.("language"); if (typeof tag === "string" && tag) return tag; } catch {}
-  return "";
-}
-
-function languageResolver(app, { preferredBy = "" } = {}) {
-  let seen = null, resolved = "";
-  return () => {
-    let pref = "";
-    if (preferredBy) { try { const v = app?.plugins?.plugins?.[preferredBy]?.settings?.language; if (typeof v === "string") pref = v; } catch {} }
-    if (resolved && pref === seen) return resolved;
-    seen = pref;
-    resolved = normalizeLanguage(pref || obsidianLanguageOf(app) || DEFAULT_LANGUAGE);
-    return resolved;
-  };
-}
-
-module.exports = { t, language, configureI18n, registerCatalogs, resetCatalogs, hasTranslation, languageResolver, normalizeLanguage };
-
-},
-"orbit-core/ui/structures.js": (module, exports) => {
-"use strict";
-const obsidian = require("obsidian");
-const { t, registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
-const kit = __orbitUse("orbit-core/ui/ui-kit.js");
-
-const STRUCTURES_CATALOG = () => __orbitUse("orbit-core/locales/shared/structures.js");
-registerCatalogs?.([STRUCTURES_CATALOG]);
-
-const REG_KEY = Symbol.for("orbit.structures.v1");
-const DIALOG_SIZES = Object.freeze(["narrow", "default", "wide"]);
-const CARD_TONES = new Set(["accent", "gray", "blue", "cyan", "green", "yellow", "orange", "red", "purple", "pink"]);
-const PANE_MIN_HEIGHT_PX = 104, PANE_STEP_PX = 24;
-const META_BOX = ["orbit-ui-chip", "orbit-ui-kind", "orbit-ui-btn"];
-const META_PLAIN = ["orbit-ui-chip", "orbit-ui-kind", "orbit-ui-meta-plain"];
-const FORM_TAGS = new Set(["INPUT", "SELECT", "TEXTAREA"]);
-const OWN_CONTROLS = "button,a,input,select,textarea,label,summary,[contenteditable='true'],[role='button'],[role='link'],[role='checkbox'],[role='switch']";
-const FOCUS_ATTRS = ["data-focus-key", "data-action", "data-field", "data-tab", "data-id", "id"];
-
-const docOf = n => (n?.nodeType === 9 ? n : n?.ownerDocument || null);
-const clampNum = kit.clampNum;
-const cls = (...names) => names.filter(Boolean).join(" ");
-const hasAny = (n, list) => list.some(c => n?.classList?.contains(c));
-const isNode = v => Boolean(v && typeof v === "object" && v.nodeType);
-const primaryPress = e => e.pointerType !== "mouse" || e.button === 0;
-const msgOf = err => String(err?.message || (typeof err === "string" ? err : "") || "") || t("Something went wrong.");
-const nextId = (doc, k) => { const r = doc[REG_KEY] || (doc[REG_KEY] = { serial: 0 }); return `orbit-ui-${k}-${++r.serial}`; };
-
-let stylesReady = false;
-function reqLayers(parent, layers = ["structures"]) {
-  const doc = docOf(parent);
-  registerCatalogs?.([STRUCTURES_CATALOG]);
-  const rt = __orbitUse("orbit-core/ui/kit-styles-runtime.js");
-  if (!stylesReady) {
-    stylesReady = true;
-    rt.registerKitLayer("structures", [() => __orbitUse("orbit-core/styles/structures.css")]);
-    rt.registerKitLayer("lists", [() => __orbitUse("orbit-core/styles/windowed-list.css")]);
-  }
-  for (const l of layers) rt.ensureKitStyles(doc, l);
-  return doc;
-}
-function mk(doc, tag, className = "", text) {
-  const n = doc.createElement(tag);
-  if (className) n.className = className;
-  if (text !== undefined && text !== null) n.textContent = String(text);
-  return n;
-}
-const add = (parent, tag, className = "", text) => parent.appendChild(mk(docOf(parent), tag, className, text));
-const drawIcon = (el, name) => { if (!name || typeof obsidian.setIcon !== "function") return false; try { obsidian.setIcon(el, name); return true; } catch { return false; } };
-const fill = (slot, content) => {
-  if (content === undefined || content === null || content === false) return slot;
-  if (typeof content === "function") content(slot);
-  else if (isNode(content)) slot.appendChild(content);
-  else slot.textContent = String(content);
-  return slot;
-};
-const refill = (slot, content) => { slot.replaceChildren(); return fill(slot, content); };
-
-function escapeScope(doc, onEscape) {
-  const view = doc?.defaultView, app = view?.app || globalThis.app;
-  if (typeof obsidian.Scope !== "function" || typeof app?.keymap?.pushScope !== "function" || !app.scope) return () => {};
-  const scope = new obsidian.Scope(app.scope);
-  scope.register([], "Escape", () => { onEscape(); return false; });
-  app.keymap.pushScope(scope);
-  let held = true;
-  const onUnload = () => onEscape();
-  const release = () => {
-    if (!held) return;
-    held = false;
-    view?.removeEventListener?.("pagehide", onUnload);
-    view?.removeEventListener?.("unload", onUnload);
-    app.keymap.popScope(scope);
-  };
-  view?.addEventListener?.("pagehide", onUnload);
-  view?.addEventListener?.("unload", onUnload);
-  return release;
-}
-
-function startPtrDrag(doc, target, pointerId, { onMove, onEnd }) {
-  const offs = kit.listenBook();
-  try { target.setPointerCapture?.(pointerId); } catch {}
-  let active = true;
-  const stop = keep => {
-    if (!active) return;
-    active = false;
-    offs.clear();
-    releaseEscape();
-    try { if (target.hasPointerCapture?.(pointerId) !== false) target.releasePointerCapture?.(pointerId); } catch {}
-    onEnd(keep);
-  };
-  const releaseEscape = escapeScope(doc, () => stop(false));
-  const match = e => e.pointerId === undefined || e.pointerId === pointerId;
-  offs.add(target, "pointermove", e => { if (active && e.pointerId === pointerId) onMove(e); });
-  offs.add(target, "pointerup", e => { if (e.pointerId === pointerId) stop(true); });
-  offs.add(target, "pointercancel", e => { if (match(e)) stop(false); });
-  offs.add(target, "lostpointercapture", e => { if (match(e)) stop(false); });
-  offs.add(doc, "keydown", e => { if (active && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); stop(false); } }, true);
-  return { offs, stop };
-}
-
-function orderChildren(parent, nodes, filter) {
-  let cursor = parent.firstChild;
-  for (const n of nodes) {
-    while (cursor && filter && !filter(cursor)) cursor = cursor.nextSibling;
-    if (cursor === n) cursor = cursor.nextSibling;
-    else parent.insertBefore(n, cursor);
-  }
-  return cursor;
-}
-
-function meta(parent, items = [], { className = "" } = {}) {
-  const doc = reqLayers(parent), line = add(parent, "div", cls("orbit-ui-meta", className));
-  let drawn = [];
-  const toEntry = item => {
-    if (item === null || item === undefined || item === false || item === "") return null;
-    if (isNode(item)) return { node: item };
-    if (typeof item !== "object") return { text: String(item) };
-    return isNode(item.node) ? item : item.text == null ? null : { ...item, text: String(item.text) };
-  };
-  function update(next = []) {
-    const placed = next.map(toEntry).filter(Boolean).map((entry, i) => {
-      if (entry.node) {
-        if ("hidden" in entry && entry.node.hidden !== Boolean(entry.hidden)) entry.node.hidden = Boolean(entry.hidden);
-        return { entry, node: entry.node, own: false, base: "" };
-      }
-      const prev = drawn[i], node = prev?.own ? prev.node : mk(doc, "span");
-      if (node.textContent !== entry.text) node.textContent = entry.text;
-      if (entry.title) node.title = String(entry.title); else if (node.title) node.removeAttribute("title");
-      if (node.hidden !== Boolean(entry.hidden)) node.hidden = Boolean(entry.hidden);
-      return { entry, node, own: true, base: cls(entry.plain && "orbit-ui-meta-plain", entry.className) };
-    });
-    let rest = orderChildren(line, placed.map(p => p.node));
-    while (rest) { const n = rest.nextSibling; rest.remove(); rest = n; }
-    let after = null;
-    for (let i = placed.length - 1; i >= 0; i--) {
-      const { entry, node, own, base } = placed[i];
-      const sep = !node.hidden && Boolean(after) && !(after.entry.plain || after.entry.box === true || hasAny(after.node, META_PLAIN));
-      const box = sep && (entry.box === true || (entry.box !== false && hasAny(node, META_BOX)));
-      if (own) { const w = cls(base, sep && "has-sep", box && "is-box"); if (node.className !== w) node.className = w; }
-      else {
-        if (node.classList.contains("has-sep") !== sep) node.classList.toggle("has-sep", sep);
-        if (node.classList.contains("is-box") !== box) node.classList.toggle("is-box", box);
-      }
-      if (!node.hidden) after = placed[i];
-    }
-    drawn = placed;
-  }
-  update(items);
-  return { el: line, update };
-}
-
-function card(parent, { title = "", level = 3, lead, meta: metaItems, actions, body, compact = false, tone, unread = false, highlight = false, muted = false, tag = "article", className = "", onOpen } = {}) {
-  const doc = reqLayers(parent), root = add(parent, tag, cls("orbit-ui-card", className));
-  const header = add(root, "div", "orbit-ui-card-header");
-  const leadEl = lead ? fill(add(header, "span", "orbit-ui-card-lead"), lead) : null;
-  const heading = add(header, "div", "orbit-ui-card-heading");
-  const titleEl = fill(add(heading, "div", "orbit-ui-card-title"), title);
-  titleEl.id = nextId(doc, "card-title");
-  kit.setAttrs(titleEl, { role: "heading", "aria-level": String(level) });
-  root.setAttribute("aria-labelledby", titleEl.id);
-  let metaLine = metaItems ? meta(heading, metaItems) : null, actionsEl = null;
-  if (actions) {
-    actionsEl = add(header, "div", "orbit-ui-card-actions");
-    if (Array.isArray(actions)) for (const a of actions) kit.iconButton(actionsEl, { icon: a.icon, label: a.label, size: "small", onClick: a.onClick }).dataset.action = a.action || a.icon || "action";
-    else fill(actionsEl, actions);
-  }
-  const bodyEl = body == null || body === false ? null : fill(add(root, "div", "orbit-ui-card-body"), body === true ? null : body);
-  const book = kit.listenBook();
-  if (typeof onOpen === "function") {
-    root.classList.add("is-action");
-    root.tabIndex = 0;
-    book.add(root, "click", e => {
-      const ctrl = e.target?.closest?.(OWN_CONTROLS), sel = doc?.getSelection?.();
-      if ((ctrl && ctrl !== root && root.contains(ctrl)) || (sel && !sel.isCollapsed && root.contains(sel.anchorNode))) return;
-      onOpen(e);
-    });
-    book.add(root, "keydown", e => { if (e.key === "Enter" && e.target === root) { e.preventDefault(); onOpen(e); } });
-  }
-  function set(ch = {}) {
-    if ("title" in ch) refill(titleEl, ch.title);
-    for (const [k, c] of [["unread", "is-unread"], ["highlight", "is-highlight"], ["muted", "is-muted"], ["compact", "mod-compact"]]) {
-      if (k in ch) root.classList.toggle(c, Boolean(ch[k]));
-    }
-    if ("tone" in ch) {
-      const ok = CARD_TONES.has(ch.tone);
-      root.classList.toggle("is-toned", ok);
-      if (ok) root.dataset.tone = ch.tone; else delete root.dataset.tone;
-    }
-    if ("meta" in ch) { if (metaLine) metaLine.update(ch.meta || []); else if (ch.meta) metaLine = meta(heading, ch.meta); }
-  }
-  set({ unread, highlight, muted, compact, tone });
-  return { el: root, header, lead: leadEl, heading, title: titleEl, body: bodyEl, actions: actionsEl, set, get meta() { return metaLine; }, dispose: () => book.clear() };
-}
-
-function dialog(host, { title = "", hero, size = "default", footer = true, status = true, className = "", primary, cancel, focus, onOpen, onClose } = {}) {
-  const ownsModal = !(host?.modalEl && host?.contentEl), modal = ownsModal ? new obsidian.Modal(host) : host;
-  let keyHandler = null, built = false, pressing = false, loading = null, openGen = 0;
-  const stopLoad = () => { loading?.state.destroy(); loading?.surface.destroy(); loading = null; };
-  const handle = {
-    modal, el: modal.modalEl, hero: null, title: null, body: null, footer: null, status: null, primary: null,
-    open() { modal.open(); return handle; },
-    close: () => modal.close(),
-    setTitle(text) { if (handle.title) refill(handle.title, text); },
-    setPrimary(btn) { handle.primary = btn || null; },
-    section: (t = "", opts = {}) => section(handle.body, t, opts),
-    load(run, { skeleton: skel = { shape: "detail" }, render, renderEmpty, renderError, label = "", isEmpty, deadlineMs } = {}) {
-      if (!handle.body) build();
-      stopLoad();
-      const { createLoadState } = __orbitUse("orbit-core/ui/load-state.js"), { loadSurface } = __orbitUse("orbit-core/ui/loading.js");
-      let state = null;
-      const surface = loadSurface(handle.body, { skeleton: skel, render, renderEmpty, renderError, label, retry: () => state?.retry() });
-      state = createLoadState({ ...(deadlineMs ? { deadlineMs } : {}), ...(isEmpty ? { isEmpty } : {}), onChange: s => surface.update(s) });
-      loading = { state, surface };
-      void state.request(run);
-      return state;
-    },
-    dispose,
-  };
-  async function runPrimary(btn, spec) {
-    if (pressing) return;
-    pressing = true;
-    const gen = openGen;
-    handle.status?.clear?.();
-    let res;
-    try {
-      const limits = Number(spec.deadlineMs) > 0 ? { deadlineMs: Number(spec.deadlineMs) } : undefined;
-      res = await __orbitUse("orbit-core/ui/loading.js").runBusy(btn, ({ signal } = {}) => spec.run?.(handle, { signal }), limits);
-    } catch (err) {
-      if (gen === openGen) handle.status?.set?.(msgOf(err), { tone: "error" });
-      return;
-    } finally { pressing = false; }
-    if (res !== false && gen === openGen) modal.close();
-  }
-  function build() {
-    if (built) return;
-    built = true;
-    openGen++;
-    const doc = reqLayers(modal.contentEl), sz = DIALOG_SIZES.includes(size) ? size : "default";
-    modal.modalEl.classList.add("orbit-ui-modal");
-    modal.modalEl.classList.toggle("mod-narrow", sz === "narrow");
-    modal.modalEl.classList.toggle("mod-wide", sz === "wide");
-    for (const c of String(className).split(/\s+/).filter(Boolean)) modal.modalEl.classList.add(c);
-    if (modal.titleEl) modal.titleEl.hidden = true;
-    const heroEl = add(modal.contentEl, "header", "orbit-ui-modal-hero");
-    const heading = add(heroEl, "h2", "orbit-ui-dialog-title", title);
-    heading.id = nextId(doc, "dialog-title");
-    modal.modalEl.removeAttribute("aria-label");
-    kit.setAttrs(modal.modalEl, { "aria-labelledby": heading.id, "aria-modal": "true" });
-    if (!modal.modalEl.getAttribute("role")) modal.modalEl.setAttribute("role", "dialog");
-    if (isNode(hero) || typeof hero === "function") fill(heroEl, hero);
-    else if (hero != null && hero !== false && String(hero)) add(heroEl, "p", "orbit-ui-dialog-lead", hero);
-    const bodyEl = add(modal.contentEl, "div", "orbit-ui-dialog-body");
-    const statusLine = status ? __orbitUse("orbit-core/ui/loading.js").statusLine(modal.contentEl) : null;
-    statusLine?.el?.classList?.add("orbit-ui-dialog-status");
-    Object.assign(handle, { hero: heroEl, title: heading, body: bodyEl, status: statusLine, footer: null, primary: null });
-    if (footer) {
-      const bar = add(modal.contentEl, "footer", "orbit-ui-modal-footer");
-      const start = add(bar, "div", "orbit-ui-dialog-actions mod-start");
-      add(bar, "span", "orbit-ui-spacer");
-      const end = add(bar, "div", "orbit-ui-dialog-actions mod-end");
-      handle.footer = { el: bar, start, end };
-      if (cancel) kit.button(end, { label: typeof cancel === "string" ? cancel : t("Cancel"), variant: "quiet", onClick: () => modal.close() }).dataset.action = "cancel";
-      if (primary) {
-        const btn = kit.button(end, { label: primary.label, icon: primary.icon, variant: primary.danger ? "primary danger" : "primary" });
-        btn.dataset.action = primary.action || "primary";
-        btn.addEventListener("click", () => { void runPrimary(btn, primary); });
-        handle.primary = btn;
-      }
-    }
-    if (typeof modal.scope?.register === "function") {
-      keyHandler = modal.scope.register(["Mod"], "Enter", e => {
-        if (e?.isComposing || docOf(modal.contentEl)?.activeElement?.closest?.(".orbit-ui-composer, [data-mod-enter]")) return true;
-        const p = handle.primary;
-        if (!p || p.disabled || p.getAttribute("aria-disabled") === "true" || !modal.contentEl.contains(p)) return true;
-        p.click();
-        return false;
-      });
-    }
-  }
-  function dispose() {
-    openGen++;
-    if (keyHandler) { modal.scope?.unregister?.(keyHandler); keyHandler = null; }
-    stopLoad();
-    handle.status?.clear?.();
-  }
-  if (ownsModal) {
-    modal.onOpen = () => {
-      build();
-      onOpen?.(handle);
-      const target = typeof focus === "function" ? focus(handle) : focus;
-      if (typeof target?.focus === "function") void Promise.resolve().then(() => { if (target.isConnected) target.focus(); });
+function parseDevicePrefs(raw) {
+  if (typeof raw !== "string" || !raw) return null;
+  try {
+    const p = JSON.parse(raw);
+    if (!p || typeof p !== "object" || Array.isArray(p)) return null;
+    const l = typeof p.expectedLogin === "string" ? p.expectedLogin.trim().toLowerCase() : null;
+    return {
+      ...(SOURCES.includes(p.source) ? { source: p.source } : {}),
+      ...(OPEN_IN.includes(p.openIn) ? { openIn: p.openIn } : {}),
+      ...(typeof p.lastProject === "string" && (!p.lastProject || ID_RE.test(p.lastProject)) ? { lastProject: p.lastProject } : {}),
+      ...(l !== null && (!l || LOGIN_RE.test(l)) ? { expectedLogin: l } : {}),
+      ...(typeof p.disconnected === "boolean" ? { disconnected: p.disconnected } : {}),
     };
-    modal.onClose = () => { try { onClose?.(handle); } finally { dispose(); built = false; modal.contentEl.replaceChildren(); } };
-  } else build();
-  return handle;
+  } catch { return null; }
 }
 
-function section(parent, title = "", { className = "" } = {}) {
-  reqLayers(parent, ["base"]);
-  const box = add(parent, "section", cls("orbit-ui-modal-section", className));
-  if (title) add(box, "h3", "orbit-ui-modal-section-title", title);
-  return box;
-}
+const sharedSettingsOf = s => ({
+  source: SOURCES.includes(s?.source) ? s.source : "",
+  openIn: OPEN_IN.includes(s?.openIn) ? s.openIn : "tab",
+  lastProject: typeof s?.lastProject === "string" && ID_RE.test(s.lastProject) ? s.lastProject : "",
+});
+const settingsFrom = (data, base = "") => ({
+  apiBase: normalizeBase(base, { allowLoopbackHttp: loopbackHttpAllowed() }) || DEFAULT_BASE,
+  ...sharedSettingsOf(data && typeof data === "object" && !Array.isArray(data) ? data : {}),
+});
 
-function keepFocus(container, draw) {
-  const active = docOf(container)?.activeElement;
-  const inside = Boolean(active && active !== container && container.contains(active));
-  let key = null;
-  if (inside) for (const name of FOCUS_ATTRS) { const v = active.getAttribute?.(name); if (v) { key = [name, v]; break; } }
-  const caret = inside && typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd, active.selectionDirection] : null;
-  const res = draw();
-  if (!key || (active.isConnected && container.contains(active))) return res;
-  const next = [...container.querySelectorAll(`[${key[0]}]`)].find(n => n.getAttribute(key[0]) === key[1]);
-  if (typeof next?.focus === "function") {
-    next.focus({ preventScroll: true });
-    if (caret && typeof next.setSelectionRange === "function") try { next.setSelectionRange(...caret); } catch {}
-  }
-  return res;
-}
-
-function props(parent, rows = [], { className = "" } = {}) {
-  const doc = reqLayers(parent), list = add(parent, "dl", cls("orbit-ui-props", className)), drawn = new Map();
-  const sig = row => {
-    const k = typeof row.value === "function" ? "b" : isNode(row.value) ? "n" : "t";
-    return JSON.stringify([row.label ?? "", k, k === "t" ? String(row.value ?? "") : "", row.sig ?? null, row.field || "",
-      row.action ? [row.action.icon || "", row.action.label || "", row.action.action || ""] : null]);
-  };
-  function build(row, key) {
-    const term = mk(doc, "dt", "", row.label ?? ""), detail = mk(doc, "dd"), v = row.value;
-    term.dataset.key = detail.dataset.key = key;
-    if (typeof v === "function") v(detail);
-    else if (isNode(v)) detail.appendChild(v);
-    else if (v != null && v !== "") detail.appendChild(mk(doc, "span", "orbit-ui-prop-text", v));
-    if (row.field) detail.dataset.field = row.field;
-    if (row.action) {
-      const btn = kit.iconButton(detail, { icon: row.action.icon, label: row.action.label, size: "small", onClick: row.action.onClick });
-      btn.classList.add("orbit-ui-prop-action");
-      btn.dataset.action = row.action.action || "prop";
-    }
-    return { term, detail, value: v, signature: sig(row) };
-  }
-  function set(next = []) {
-    const seen = new Set();
-    const pairs = next.filter(Boolean).map((row, i) => {
-      const key = String(row.key ?? row.label ?? i);
-      seen.add(key);
-      let e = drawn.get(key);
-      const stale = !e || e.signature !== sig(row) || (typeof row.value === "function" ? row.sig == null : isNode(row.value) && e.value !== row.value);
-      if (stale) { if (e) { e.term.remove(); e.detail.remove(); } e = build(row, key); drawn.set(key, e); }
-      const h = Boolean(row.hidden);
-      if (e.term.hidden !== h) e.term.hidden = h;
-      if (e.detail.hidden !== h) e.detail.hidden = h;
-      return e;
-    });
-    for (const [k, e] of drawn) if (!seen.has(k)) { e.term.remove(); e.detail.remove(); drawn.delete(k); }
-    orderChildren(list, pairs.flatMap(e => [e.term, e.detail]));
-  }
-  set(rows);
-  return { el: list, set, row(k) { const e = drawn.get(String(k)); return e ? { term: e.term, detail: e.detail } : null; } };
-}
-
-function field(parent, { label = "", help = "", control = "input", field: hook = "", wide = false, required = false, className = "" } = {}) {
-  const doc = reqLayers(parent), wrap = add(parent, "div", cls("orbit-ui-field", wide && "is-wide", className));
-  let made = null;
-  if (typeof control === "function") made = control(wrap) || null;
-  else if (typeof control === "string") { const tag = control.toLowerCase(); made = add(wrap, tag, tag === "select" ? "dropdown" : ""); if (tag === "input") made.type = "text"; }
-  else if (isNode(control)) made = wrap.appendChild(control);
-  if (made && made.parentNode !== wrap && !wrap.contains(made)) wrap.appendChild(made);
-  const single = Boolean(made?.tagName && FORM_TAGS.has(String(made.tagName).toUpperCase()));
-  const labelEl = mk(doc, single ? "label" : "span", "orbit-ui-field-label", label);
-  labelEl.id = nextId(doc, "field-label");
-  wrap.insertBefore(labelEl, wrap.firstChild);
-  if (single) { if (!made.id) made.id = nextId(doc, "field-control"); labelEl.htmlFor = made.id; }
-  else kit.setAttrs(wrap, { role: "group", "aria-labelledby": labelEl.id });
-  const helpEl = add(wrap, "span", "orbit-ui-field-help");
-  helpEl.id = nextId(doc, "field-help");
-  helpEl.setAttribute("aria-live", "polite");
-  const target = single ? made : null;
-  if (target) target.setAttribute("aria-describedby", helpEl.id);
-  if (hook) (target || wrap).dataset.field = hook;
-  if (required && target) { target.required = true; target.setAttribute("aria-required", "true"); }
-  let helpText = help || "", errorText = "";
-  const render = () => {
-    const txt = errorText || helpText;
-    if (helpEl.textContent !== txt) helpEl.textContent = txt;
-    helpEl.hidden = !txt;
-    helpEl.classList.toggle("is-error", Boolean(errorText));
-    if (target) { if (errorText) target.setAttribute("aria-invalid", "true"); else target.removeAttribute("aria-invalid"); }
-  };
-  render();
-  return { el: wrap, control: made, label: labelEl, help: helpEl, setHelp(s) { helpText = s ? String(s) : ""; render(); }, setError(s) { errorText = s ? String(s) : ""; render(); } };
-}
-
-function disclosure(parent, { title = "", note = "", open = false, onToggle, build, className = "" } = {}) {
-  reqLayers(parent);
-  const root = add(parent, "details", cls("orbit-ui-section", className));
-  const summary = add(root, "summary", "orbit-ui-section-header");
-  const titleEl = fill(add(summary, "span", "orbit-ui-section-title"), title);
-  const noteEl = add(summary, "span", "orbit-ui-section-note");
-  const body = add(root, "div", "orbit-ui-section-body"), book = kit.listenBook();
-  let built = false, quiet = null;
-  const buildOnce = () => { if (!built && typeof build === "function") { built = true; build(body); } };
-  const setNote = text => { refill(noteEl, text); noteEl.hidden = text == null || text === false || text === ""; };
-  const setOpen = next => { const v = Boolean(next); if (v) buildOnce(); root.classList.remove("is-unfolding"); if (root.open !== v) { quiet = v; root.open = v; } };
-  book.add(summary, "click", () => { if (!root.open) { buildOnce(); root.classList.add("is-unfolding"); } });
-  book.add(root, "toggle", () => {
-    if (root.open) buildOnce(); else root.classList.remove("is-unfolding");
-    if (quiet !== null) { const exp = quiet; quiet = null; if (exp === root.open) return; }
-    onToggle?.(root.open);
-  });
-  setNote(note);
-  setOpen(open);
-  return { el: root, summary, title: titleEl, note: noteEl, body, setOpen, setNote, setTitle: s => refill(titleEl, s), get open() { return root.open; }, get built() { return built; }, dispose: () => book.clear() };
-}
-
-const clampWatchers = new WeakMap();
-function clampWatcher(win) {
-  if (!win || typeof win.ResizeObserver !== "function") return null;
-  if (clampWatchers.has(win)) return clampWatchers.get(win);
-  const targets = new WeakMap();
-  let count = 0;
-  const observer = new win.ResizeObserver(entries => {
-    const touched = new Set(), sleepers = new Set();
-    for (const e of entries) {
-      const hit = targets.get(e.target);
-      if (!hit) continue;
-      if (!e.target.isConnected) { sleepers.add(hit.state); continue; }
-      const box = Array.isArray(e.borderBoxSize) ? e.borderBoxSize[0] : e.borderBoxSize;
-      const sz = Number(box?.blockSize ?? e.contentRect?.height);
-      hit.state.sizes[hit.role] = Number.isFinite(sz) ? sz : 0;
-      touched.add(hit.state);
-    }
-    for (const s of sleepers) { touched.delete(s); s.sleep(); }
-    for (const s of touched) s.apply();
-  });
-  const watcher = {
-    watch(t, state, role) { if (!targets.has(t)) count++; targets.set(t, { state, role }); observer.observe(t); },
-    rewatch(t) { if (targets.has(t)) { observer.unobserve(t); observer.observe(t); } },
-    unwatch(t) {
-      if (!targets.delete(t)) return;
-      observer.unobserve(t);
-      if (--count <= 0) { count = 0; observer.disconnect(); if (clampWatchers.get(win) === watcher) clampWatchers.delete(win); }
-    },
-  };
-  clampWatchers.set(win, watcher);
-  return watcher;
-}
-
-function clamp(content, { lines, expanded = false, onToggle, className = "" } = {}) {
-  const doc = reqLayers(content), win = doc.defaultView || null;
-  const wrap = mk(doc, "div", cls("orbit-ui-clamped", className));
-  const box = add(wrap, "div", "orbit-ui-clamp");
-  box.id = nextId(doc, "clamp");
-  const ruler = add(box, "span", "orbit-ui-clamp-ruler");
-  ruler.setAttribute("aria-hidden", "true");
-  content.parentNode?.insertBefore(wrap, content);
-  box.appendChild(content);
-  if (Number(lines) > 0) { box.classList.add("mod-lines"); box.style.setProperty("--orbit-ui-clamp-lines", String(Number(lines))); }
-  const more = add(wrap, "button", "orbit-ui-more");
-  more.type = "button";
-  more.hidden = true;
-  more.dataset.action = "clamp";
-  more.setAttribute("aria-controls", box.id);
-  const book = kit.listenBook(), measurable = typeof win?.ResizeObserver === "function";
-  const state = { sizes: { content: null, ruler: null }, expanded: Boolean(expanded), overflows: false, watching: false, apply, sleep };
-  function render() {
-    box.classList.toggle("is-expanded", state.expanded || !measurable);
-    box.classList.toggle("is-fit", !state.overflows);
-    more.hidden = !state.overflows;
-    const label = t(state.expanded ? "Show less" : "Show more");
-    if (more.textContent !== label) more.textContent = label;
-    more.setAttribute("aria-expanded", String(state.expanded));
-  }
-  function apply() {
-    const { content: ch, ruler: rh } = state.sizes;
-    if (ch !== null && rh !== null && (ch > rh + 4) !== state.overflows) { state.overflows = ch > rh + 4; render(); }
-  }
-  function watch() {
-    if (state.watching) return;
-    const w = clampWatcher(win);
-    if (!w) return;
-    state.watching = true;
-    w.watch(content, state, "content");
-    w.watch(ruler, state, "ruler");
-  }
-  function sleep() {
-    if (!state.watching) return;
-    state.watching = false;
-    const w = clampWatchers.get(win);
-    w?.unwatch(content);
-    w?.unwatch(ruler);
-  }
-  book.add(more, "click", e => { e.stopPropagation?.(); state.expanded = !state.expanded; render(); onToggle?.(state.expanded); });
-  render();
-  watch();
-  return {
-    el: wrap, box, content, more,
-    set(next) { const v = Boolean(next); if (v !== state.expanded) { state.expanded = v; render(); } },
-    measure() { const w = state.watching ? clampWatchers.get(win) : null; if (!w) { state.watching = false; watch(); return; } w.rewatch(content); w.rewatch(ruler); },
-    get expanded() { return state.expanded; },
-    get overflows() { return state.overflows; },
-    dispose() { sleep(); book.clear(); },
-  };
-}
-
-function markdown(parent, source = "", { app, owner, sourcePath = "", clamp: clampOpts = false, className = "" } = {}) {
-  const doc = reqLayers(parent), content = add(parent, "div", cls("orbit-ui-markdown", "markdown-rendered", className));
-  let ownedOwner = null;
-  if (!owner) {
-    if (typeof obsidian.Component === "function") { ownedOwner = new obsidian.Component(); ownedOwner.load?.(); }
-    else ownedOwner = { addChild() {}, removeChild() {}, unload() {} };
-  }
-  const renderer = __orbitUse("orbit-core/markdown/safe-markdown.js").liveMarkdown(app || doc.defaultView?.app || null, owner || ownedOwner, content, sourcePath, { className: content.className });
-  const clampHandle = clampOpts ? clamp(content, clampOpts === true ? {} : clampOpts) : null;
-  let shown = null, disposed = false, current = Promise.resolve(content);
-  function update(next) {
-    const text = String(next ?? "");
-    if (disposed || text === shown) return current;
-    shown = text;
-    let p;
-    try { p = renderer.update(text); } catch (err) { p = Promise.reject(err); }
-    return (current = Promise.resolve(p).then(
-      () => { if (!disposed && shown === text) clampHandle?.measure(); return content; },
-      () => { if (!disposed && shown === text) content.textContent = text; return content; },
-    ));
-  }
-  const ready = update(source);
-  return { el: clampHandle ? clampHandle.el : content, content, clamp: clampHandle, ready, update, dispose() { if (!disposed) { disposed = true; renderer.dispose(); clampHandle?.dispose(); ownedOwner?.unload?.(); } } };
-}
-
-function dropLine(host) {
-  const doc = docOf(host);
-  let line = null;
-  return {
-    get el() { return line; },
-    place(px) {
-      if (!line) { line = mk(doc, "div", "orbit-ui-drop-line"); line.setAttribute("aria-hidden", "true"); }
-      if (line.parentNode !== host) host.appendChild(line);
-      if (line.hidden) line.hidden = false;
-      line.style.transform = `translateY(${Math.round(Number(px) || 0)}px)`;
-    },
-    hide() { if (line && !line.hidden) line.hidden = true; },
-    dispose() { line?.remove(); line = null; },
-  };
-}
-
-function list(parent, { rows = [], onMove, onRemove, removeLabel = "Remove", empty = "", run, labelledBy = "", className = "" } = {}) {
-  const doc = reqLayers(parent, ["structures", "lists"]);
-  const wrap = add(parent, "div", cls("orbit-ui-list-wrap", className)), root = add(wrap, "div", "orbit-ui-list");
-  kit.setAttrs(root, { role: "list", "aria-labelledby": labelledBy || null });
-  const emptyEl = add(wrap, "p", "orbit-ui-list-empty", empty);
-  const errorEl = add(wrap, "p", "orbit-ui-list-error");
-  errorEl.setAttribute("role", "status");
-  errorEl.hidden = true;
-  const announcer = add(wrap, "span", "orbit-ui-sr");
-  kit.setAttrs(announcer, { role: "status", "aria-live": "polite" });
-  const line = dropLine(root), book = kit.listenBook(), drawn = new Map(), canRemove = typeof onRemove === "function";
-  let current = [], drag = null;
-  const sortableNow = () => typeof onMove === "function" && current.length > 1;
-  const idsNow = () => current.map(r => String(r.id));
-  const rowOf = id => current.find(r => String(r.id) === id) || null;
-  const clearErr = () => { if (!errorEl.hidden) { errorEl.hidden = true; errorEl.textContent = ""; } };
-  const showErr = (label, err) => { errorEl.textContent = t("{action}: {message}", { action: t(label), message: msgOf(err) }); errorEl.hidden = false; };
-  function exec(label, fn, ctrl) {
-    clearErr();
-    let res;
-    try { res = typeof run === "function" ? run(label, fn, ctrl) : ctrl?.isConnected ? __orbitUse("orbit-core/ui/loading.js").runBusy(ctrl, fn) : fn(); }
-    catch (err) { showErr(label, err); return Promise.resolve(); }
-    return Promise.resolve(res).catch(err => showErr(label, err));
-  }
-  function moveTo(id, idx, ctrl = null) {
-    const ids = idsNow(), from = ids.indexOf(id);
-    if (from < 0 || !sortableNow()) return Promise.resolve();
-    const order = ids.filter(x => x !== id), to = clampNum(idx, 0, order.length);
-    if (to === from) return Promise.resolve();
-    order.splice(to, 0, id);
-    const byKey = new Map(current.map(r => [String(r.id), r.id]));
-    return exec("Change order", () => Promise.resolve(onMove(order.map(k => byKey.get(k)), byKey.get(id))).then(v => {
-      announcer.textContent = t("Moved to position {index} of {count}", { index: to + 1, count: order.length });
-      return v;
-    }), ctrl);
-  }
-  const removeRow = (id, ctrl) => {
-    const r = rowOf(id);
-    return !r || !canRemove || r.removable === false || r.removeDisabled ? Promise.resolve() : exec(removeLabel, () => onRemove(r.id), ctrl);
-  };
-  const rowSig = (r, sort) => JSON.stringify([
-    r.title ?? "", r.meta ?? "", r.hint ?? "", r.icon ?? "", r.status ?? "", Boolean(r.unavailable),
-    r.check ? [Boolean(r.check.checked), Boolean(r.check.disabled), r.check.label ?? ""] : null,
-    r.chip?.text ? [r.chip.text, r.chip.tone || "gray"] : null, sort, r.sortable !== false, canRemove && r.removable !== false,
-    Boolean(r.removeDisabled), r.removeHint ?? "", typeof r.onOpen === "function", r.openLabel ?? "", typeof r.render === "function", typeof r.trail === "function", r.sig ?? null,
-  ]);
-  function buildRow(r, sort) {
-    const item = mk(doc, "div", "orbit-ui-list-row");
-    item.setAttribute("role", "listitem");
-    item.dataset.id = String(r.id);
-    if (r.status) item.dataset.status = String(r.status);
-    if (r.unavailable) item.classList.add("is-unavailable");
-    const movable = sort && r.sortable !== false;
-    if (sort) {
-      const grip = add(item, "span", movable ? "orbit-ui-list-grip" : "orbit-ui-list-grip is-placeholder");
-      grip.setAttribute("aria-hidden", "true");
-      if (movable) { drawIcon(grip, "grip-vertical"); grip.title = t("Drag to reorder"); grip.dataset.action = "drag"; }
-    }
-    if (r.check) {
-      const ck = add(item, "input", "orbit-ui-list-check");
-      Object.assign(ck, { type: "checkbox", checked: Boolean(r.check.checked), disabled: Boolean(r.check.disabled) });
-      ck.setAttribute("aria-label", String(r.check.label || r.hint || r.title || ""));
-      ck.dataset.action = "check";
-    } else if (r.icon) { const h = add(item, "span", "orbit-ui-list-icon"); h.setAttribute("aria-hidden", "true"); drawIcon(h, r.icon); }
-    const opens = typeof r.onOpen === "function", titleEl = add(item, opens ? "button" : "span", "orbit-ui-list-title");
-    if (opens) { titleEl.type = "button"; titleEl.dataset.action = "open"; }
-    if (r.hint) titleEl.title = String(r.hint);
-    const text = add(titleEl, "span", "orbit-ui-list-text");
-    if (typeof r.render === "function") r.render(text); else text.textContent = String(r.title ?? "");
-    if (r.meta) add(titleEl, "span", "orbit-ui-list-meta", r.meta);
-    if (r.chip?.text) __orbitUse("orbit-core/ui/controls.js").chip(item, { text: r.chip.text, tone: r.chip.tone || "gray", size: "s" }).classList.add("orbit-ui-list-chip");
-    if (typeof r.trail === "function") r.trail(add(item, "span", "orbit-ui-list-trail"));
-    const actions = add(item, "span", "orbit-ui-list-actions");
-    if (movable) {
-      const more = kit.iconButton(actions, { icon: "more-horizontal", label: t("More actions"), size: "small" });
-      more.classList.add("orbit-ui-list-more-btn");
-      more.dataset.action = "more";
-      more.setAttribute("aria-haspopup", "menu");
-    }
-    if (r.removable !== false && (canRemove || r.removeDisabled)) {
-      const rm = kit.iconButton(actions, { icon: "x", label: r.removeHint ? String(r.removeHint) : t("Remove {name}", { name: String(r.title ?? "") }), size: "small" });
-      rm.classList.add("orbit-ui-list-remove");
-      rm.dataset.action = "remove";
-      if (r.removeDisabled || !canRemove) { rm.disabled = true; rm.setAttribute("aria-disabled", "true"); }
-    }
-    return item;
-  }
-  function openMenu(e, anchor, id) {
-    const Menu = obsidian.Menu, r = rowOf(id);
-    if (typeof Menu !== "function" || !r) return null;
-    const ids = idsNow(), i = ids.indexOf(id), menu = new Menu();
-    const item = (label, icon, dis, fn) => menu.addItem(m => { m.setTitle(label); m.setIcon?.(icon); if (dis) m.setDisabled?.(true); m.onClick(() => { if (!dis) void fn(); }); });
-    item(t("Move up"), "arrow-up", i <= 0, () => moveTo(id, i - 1, anchor));
-    item(t("Move down"), "arrow-down", i >= ids.length - 1, () => moveTo(id, i + 1, anchor));
-    if (canRemove && r.removable !== false && !r.removeDisabled) { menu.addSeparator(); item(t(removeLabel), "x", false, () => removeRow(id, anchor)); }
-    if (e && e.detail !== 0 && (e.clientX || e.clientY)) menu.showAtMouseEvent(e);
-    else { const box = anchor.getBoundingClientRect(); menu.showAtPosition({ x: box.left, y: box.bottom + 4 }, doc); }
-    return menu;
-  }
-  book.add(root, "pointerdown", e => {
-    const grip = e.target?.closest?.(".orbit-ui-list-grip");
-    if (!grip || grip.classList.contains("is-placeholder") || !root.contains(grip) || drag || !sortableNow() || !primaryPress(e)) return;
-    const item = grip.closest(".orbit-ui-list-row"), id = item?.dataset.id, r = id ? rowOf(id) : null;
-    if (!r || r.sortable === false) return;
-    e.preventDefault();
-    const box = root.getBoundingClientRect();
-    let anchor = null;
-    const slots = [...root.children].filter(n => n !== item && n.classList?.contains("orbit-ui-list-row")).map(n => {
-      const b = n.getBoundingClientRect();
-      if (!anchor) anchor = { node: n, offset: b.top - box.top };
-      return { top: b.top - box.top, bottom: b.bottom - box.top };
-    });
-    const from = idsNow().indexOf(id), state = { id, item, startY: e.clientY, listTop: box.top, startTop: box.top, anchor, slots, from, index: from };
-    item.classList.add("is-lifted");
-    root.classList.add("is-sorting");
-    drag = startPtrDrag(doc, grip, e.pointerId, {
-      onMove: mv => {
-        const idx = state.slots.findIndex(s => mv.clientY - state.listTop < (s.top + s.bottom) / 2);
-        state.index = idx < 0 ? state.slots.length : idx;
-        state.item.style.transform = `translateY(${Math.round(mv.clientY - state.startY - (state.listTop - state.startTop))}px)`;
-        if (state.index === state.from) line.hide();
-        else line.place((state.index < state.slots.length ? state.slots[state.index].top : state.slots.length ? state.slots.at(-1).bottom : 0) - 1);
-      },
-      onEnd: keep => {
-        drag = null;
-        state.item.classList.remove("is-lifted");
-        state.item.style.transform = "";
-        root.classList.remove("is-sorting");
-        line.hide();
-        if (keep && state.index !== state.from) void moveTo(state.id, state.index, null);
-      },
-    });
-    drag.offs.add(doc, "scroll", ev => {
-      state.listTop = ev?.target === root && state.anchor
-        ? state.anchor.node.getBoundingClientRect().top - state.anchor.offset
-        : root.getBoundingClientRect().top;
-    }, { capture: true, passive: true });
-  });
-  book.add(root, "click", e => {
-    const ctrl = e.target?.closest?.("[data-action]"), item = ctrl?.closest?.(".orbit-ui-list-row");
-    if (!ctrl || !item || !root.contains(item)) return;
-    const id = item.dataset.id, r = rowOf(id), act = ctrl.dataset.action;
-    if (!r) return;
-    if (act === "open" && typeof r.onOpen === "function") void exec(r.openLabel || "Open", () => r.onOpen(r.id), ctrl);
-    else if (act === "more") openMenu(e, ctrl, id);
-    else if (act === "remove" && !ctrl.disabled) void removeRow(id, ctrl);
-  });
-  book.add(root, "change", e => {
-    if (e.target?.dataset?.action !== "check") return;
-    const r = rowOf(e.target.closest(".orbit-ui-list-row")?.dataset.id);
-    if (r?.check?.onChange) void exec(r.check.actionLabel || "Change state", () => r.check.onChange(Boolean(e.target.checked)), e.target);
-  });
-  book.add(root, "keydown", e => {
-    if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
-    const item = e.target?.closest?.(".orbit-ui-list-row"), r = item ? rowOf(item.dataset.id) : null;
-    if (!r || r.sortable === false || !sortableNow()) return;
-    e.preventDefault();
-    void moveTo(item.dataset.id, idsNow().indexOf(item.dataset.id) + (e.key === "ArrowUp" ? -1 : 1), null);
-  });
-  book.add(root, "contextmenu", e => {
-    const item = e.target?.closest?.(".orbit-ui-list-row");
-    if (!item || e.target.closest?.("a, input") || !sortableNow()) return;
-    const r = rowOf(item.dataset.id);
-    if (!r || r.sortable === false) return;
-    e.preventDefault();
-    openMenu(e, item.querySelector("[data-action='more']") || item, item.dataset.id);
-  });
-  function focus(id, action = "") {
-    const node = drawn.get(String(id))?.node;
-    const tEl = node && ((action && node.querySelector(`[data-action="${action}"]`)) || node.querySelector("button:not([disabled]), input:not([disabled]), [tabindex='0']"));
-    if (!tEl) return false;
-    tEl.focus({ preventScroll: true });
-    return true;
-  }
-  function set(next = []) {
-    drag?.stop(false);
-    clearErr();
-    const active = doc.activeElement, activeRow = active?.closest?.(".orbit-ui-list-row");
-    const focusId = activeRow && root.contains(activeRow) ? activeRow.dataset.id : null;
-    const focusAct = focusId ? active.dataset?.action || "" : "";
-    current = next.filter(r => r && r.id != null);
-    const sort = sortableNow(), seen = new Set();
-    const nodes = current.map(r => {
-      const k = String(r.id);
-      seen.add(k);
-      const s = rowSig(r, sort), old = drawn.get(k);
-      if (old && old.signature === s) return old.node;
-      const n = buildRow(r, sort);
-      old?.node.remove();
-      drawn.set(k, { node: n, signature: s });
-      return n;
-    });
-    for (const [k, old] of drawn) if (!seen.has(k)) { old.node.remove(); drawn.delete(k); }
-    orderChildren(root, nodes, n => n.classList?.contains("orbit-ui-list-row"));
-    emptyEl.hidden = current.length > 0 || !empty;
-    if (focusId && !active.isConnected) focus(focusId, focusAct);
-  }
-  set(rows);
-  return { el: wrap, list: root, set, focus, dropLine: line, dispose() { drag?.stop(false); book.clear(); line.dispose(); } };
-}
-
-function panes(parent, { panes: specs = [], onResize, onToggle, className = "" } = {}) {
-  const doc = reqLayers(parent), root = add(parent, "div", cls("orbit-ui-panes", className));
-  const book = kit.listenBook(), byId = new Map(), order = [], dividers = [];
-  let drag = null;
-  const folded = p => !p.open || p.empty;
-  const setVal = (line, a, b) => line.setAttribute("aria-valuenow", String(Math.round((100 * a.share) / (a.share + b.share))));
-  const pairOf = line => {
-    const i = order.findIndex(p => p.el === line.nextSibling);
-    if (i < 0) return null;
-    const above = order.slice(0, i).reverse().find(p => !folded(p)), below = order.slice(i).find(p => !folded(p));
-    return above && below ? { above, below } : null;
-  };
-  const refreshDividers = () => {
-    for (const line of dividers) {
-      const pair = pairOf(line);
-      line.classList.toggle("is-inert", !pair);
-      line.tabIndex = pair ? 0 : -1;
-      if (pair) { line.removeAttribute("aria-hidden"); setVal(line, pair.above, pair.below); }
-      else line.setAttribute("aria-hidden", "true");
-    }
-  };
-  const render = p => {
-    const f = folded(p);
-    p.el.classList.toggle("is-folded", f);
-    p.el.classList.toggle("is-empty", p.empty);
-    p.el.style.flexGrow = f ? "" : String(p.share);
-    p.header.setAttribute("aria-expanded", String(!f));
-    if (p.empty) { p.header.setAttribute("aria-disabled", "true"); p.header.tabIndex = -1; }
-    else { p.header.removeAttribute("aria-disabled"); p.header.tabIndex = 0; }
-  };
-  const { chip, count } = __orbitUse("orbit-core/ui/controls.js");
-  for (const spec of specs) {
-    const id = String(spec.id);
-    if (order.length) {
-      const line = add(root, "div", "orbit-ui-pane-divider");
-      line.dataset.action = "divider";
-      line.dataset.pane = id;
-      kit.setAttrs(line, { role: "separator", "aria-orientation": "horizontal", "aria-label": t("Drag to resize the sections"), "aria-valuemin": "0", "aria-valuemax": "100" });
-      dividers.push(line);
-    }
-    const el = add(root, "section", "orbit-ui-pane");
-    el.dataset.pane = id;
-    const bar = add(el, "div", "orbit-ui-pane-bar"), header = add(bar, "button", "orbit-ui-pane-header");
-    header.type = "button";
-    header.dataset.action = "pane";
-    header.dataset.pane = id;
-    const title = spec.tone ? chip(header, { text: spec.title ?? id, tone: spec.tone, size: "s" }) : add(header, "span", "orbit-ui-pane-title", spec.title ?? id);
-    title.classList.add("orbit-ui-pane-name");
-    title.id = nextId(doc, "pane-title");
-    const counter = count(header, spec.count), actions = add(bar, "span", "orbit-ui-pane-actions");
-    if (typeof spec.actions === "function") spec.actions(actions);
-    const body = add(el, "div", "orbit-ui-pane-body");
-    body.id = nextId(doc, "pane-body");
-    body.setAttribute("aria-labelledby", title.id);
-    header.setAttribute("aria-controls", body.id);
-    const pane = { id, el, bar, header, title, count: counter, actions, body, open: spec.open !== false, empty: Boolean(spec.empty), share: clampNum(Number(spec.share) || 1, 0.05, 20) };
-    byId.set(id, pane);
-    order.push(pane);
-    render(pane);
-  }
-  refreshDividers();
-  const commit = (a, b) => onResize?.({ [a.id]: a.share, [b.id]: b.share });
-  const applyShare = (p, v) => { p.share = v; if (!folded(p)) p.el.style.flexGrow = String(v); };
-  function resizeBy(st, delta) {
-    const total = st.a + st.b, sum = st.sa + st.sb;
-    if (!(total > 0) || !(sum > 0)) return;
-    const minH = Math.min(PANE_MIN_HEIGHT_PX, total / 2), h = clampNum(st.a + delta, minH, total - minH);
-    const next = clampNum((sum * h) / total, 0.05, sum - 0.05);
-    applyShare(st.above, next);
-    applyShare(st.below, sum - next);
-    setVal(st.line, st.above, st.below);
-  }
-  const measure = line => {
-    const p = pairOf(line);
-    return p ? { line, above: p.above, below: p.below, a: p.above.el.getBoundingClientRect().height, b: p.below.el.getBoundingClientRect().height, sa: p.above.share, sb: p.below.share } : null;
-  };
-  book.add(root, "click", e => {
-    const h = e.target?.closest?.("[data-action='pane']"), p = h && root.contains(h) ? byId.get(h.dataset.pane) : null;
-    if (!p || p.empty) return;
-    p.open = !p.open;
-    render(p);
-    refreshDividers();
-    onToggle?.(p.id, p.open);
-  });
-  book.add(root, "pointerdown", e => {
-    const line = e.target?.closest?.("[data-action='divider']");
-    if (!line || !root.contains(line) || line.classList.contains("is-inert") || drag || !primaryPress(e)) return;
-    const st = measure(line);
-    if (!st) return;
-    e.preventDefault();
-    const startY = e.clientY;
-    line.classList.add("is-dragging");
-    root.classList.add("is-resizing");
-    drag = startPtrDrag(doc, line, e.pointerId, {
-      onMove: mv => resizeBy(st, mv.clientY - startY),
-      onEnd: keep => {
-        drag = null;
-        line.classList.remove("is-dragging");
-        root.classList.remove("is-resizing");
-        if (keep) { commit(st.above, st.below); return; }
-        applyShare(st.above, st.sa);
-        applyShare(st.below, st.sb);
-        setVal(st.line, st.above, st.below);
-      },
-    });
-  });
-  book.add(root, "keydown", e => {
-    if (e.target?.dataset?.action !== "divider" || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
-    const st = measure(e.target);
-    if (!st) return;
-    e.preventDefault();
-    resizeBy(st, e.key === "ArrowUp" ? -PANE_STEP_PX : PANE_STEP_PX);
-    commit(st.above, st.below);
-  });
-  book.add(root, "dblclick", e => {
-    const line = e.target?.closest?.("[data-action='divider']"), pair = line && root.contains(line) ? pairOf(line) : null;
-    if (!pair) return;
-    const half = (pair.above.share + pair.below.share) / 2;
-    applyShare(pair.above, half);
-    applyShare(pair.below, half);
-    setVal(line, pair.above, pair.below);
-    commit(pair.above, pair.below);
-  });
-  const update = (id, ch) => {
-    const p = byId.get(String(id));
-    if (!p) return;
-    if ("open" in ch) p.open = Boolean(ch.open);
-    if ("empty" in ch) p.empty = Boolean(ch.empty);
-    if ("share" in ch && Number.isFinite(Number(ch.share))) p.share = clampNum(Number(ch.share), 0.05, 20);
-    render(p);
-    refreshDividers();
-  };
-  return {
-    el: root,
-    pane(id) {
-      const p = byId.get(String(id));
-      return p ? { el: p.el, header: p.header, title: p.title, count: p.count, actions: p.actions, body: p.body, get open() { return p.open && !p.empty; }, get share() { return p.share; } } : null;
-    },
-    setOpen: (id, open) => update(id, { open }),
-    setEmpty: (id, empty) => update(id, { empty }),
-    setCount(id, val) { const p = byId.get(String(id)); if (p) { const s = val == null || val === false ? "" : String(val); if (p.count.textContent !== s) p.count.textContent = s; } },
-    setShares(sh = {}) { for (const [id, v] of Object.entries(sh)) if (byId.has(String(id))) update(id, { share: v }); },
-    dispose() { drag?.stop(false); book.clear(); },
-  };
-}
-
-module.exports = {
-  DIALOG_SIZES, PANE_MIN_HEIGHT_PX, PANE_STEP_PX,
-  card, dialog, section, keepFocus, props, field, disclosure, meta, markdown, clamp, list, dropLine, panes,
+const SOURCE_LABELS = {
+  "auto:gh": () => t("automatic GitHub identity (GitHub CLI)"),
+  "auto:git": () => t("automatic GitHub identity (Git credential)"),
+  "auto:token": () => t("automatic GitHub identity (saved token)"),
+  auto: () => t("automatic GitHub identity"),
+  gh: () => t("the GitHub CLI"),
+  git: () => t("the Git credential"),
 };
+const sourceLabelOf = (src, res = "") => (SOURCE_LABELS[`${src}:${res}`] || SOURCE_LABELS[src] || (() => t("a pasted token")))();
 
-},
-"orbit-core/ui/controls.js": (module, exports) => {
-"use strict";
-const { Platform } = require("obsidian");
-const { t, registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
-const kit = __orbitUse("orbit-core/ui/ui-kit.js");
-const { uiState } = __orbitUse("orbit-core/ui/state.js");
-
-const CONTROLS_CATALOG = () => __orbitUse("orbit-core/locales/shared/controls.js");
-registerCatalogs?.([CONTROLS_CATALOG]);
-
-const LIVE_TIME_INTERVAL_MS = 60000, LIVE_TIME_REGISTRY_KEY = Symbol.for("orbit.liveTime.v1");
-const MENU_SEARCH_MIN_OPTIONS = 9, MENU_TYPEAHEAD_RESET_MS = 700;
-const CONTROL_TONES = Object.freeze(["gray", "accent", "blue", "cyan", "green", "yellow", "orange", "red", "purple", "pink"]);
-const BANNER_TONES = Object.freeze(["info", "warning", "error", "success"]);
-const FRESHNESS_STATES = Object.freeze(["fresh", "stale", "loading", "offline", "limited", "error", "waiting"]);
-const MARK_TONES = new Set(["muted", "accent", "success", "warning", "error"]);
-const BANNER_ICONS = { info: "info", warning: "triangle-alert", error: "circle-alert", success: "circle-check" };
-const ARROWS = { Escape: "Esc", Space: "Space", ArrowUp: "\u2191", ArrowDown: "\u2193", ArrowLeft: "\u2190", ArrowRight: "\u2192" };
-const MAC_KEYS = { ...ARROWS, Mod: "\u2318", Meta: "\u2318", Cmd: "\u2318", Ctrl: "\u2303", Shift: "\u21e7", Alt: "\u2325", Enter: "\u21b5", Backspace: "\u232b", Delete: "\u2326", Tab: "\u21e5" };
-const OTHER_KEYS = { ...ARROWS, Mod: "Ctrl", Meta: "Win", Cmd: "Ctrl", Ctrl: "Ctrl", Shift: "Shift", Alt: "Alt", Enter: "Enter", Backspace: "Backspace", Delete: "Del", Tab: "Tab" };
-
-const ensureStyles = doc => __orbitUse("orbit-core/ui/kit-styles-runtime.js").ensureKitStyles(doc, "controls");
-const drawIcon = (holder, icon) => (typeof icon === "string" && icon ? kit.fillIcon(holder, icon) : icon?.nodeType === 1 ? (holder.appendChild(icon), true) : false);
-const iconSlot = (parent, icon, cls) => { const s = kit.el(parent, "span", cls); s.setAttribute("aria-hidden", "true"); drawIcon(s, icon); return s; };
-const copyIcon = icon => (icon?.nodeType === 1 ? icon.cloneNode(true) : icon);
-const toneOf = (tone, fb) => (CONTROL_TONES.includes(tone) ? tone : fb);
-const sameId = (a, b) => a != null && b != null && String(a) === String(b);
-const nextId = (doc, p) => `${p}-${++uiState(doc).pickerSerial}`;
-const norm = s => String(s ?? "").normalize("NFKC").toLocaleLowerCase();
-
-function toneTriple(hex) {
-  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(hex ?? "").trim());
-  if (!m) return "";
-  const d = m[1].length === 3 ? [...m[1]].map(c => c + c).join("") : m[1];
-  return [0, 2, 4].map(i => parseInt(d.slice(i, i + 2), 16)).join(", ");
-}
-
-function chip(parent, { text = "", tone = "gray", icon, size = "m", outline = false, title = "", hex } = {}) {
-  ensureStyles(parent.ownerDocument);
-  const el = kit.el(parent, "span", `orbit-ui-chip${size === "s" ? " mod-small" : ""}${outline ? " mod-outline" : ""}`);
-  const triple = toneTriple(hex);
-  if (triple) { el.dataset.tone = "hex"; el.style.setProperty("--orbit-ui-tone", triple); }
-  else el.dataset.tone = toneOf(tone, "gray");
-  if (icon) iconSlot(el, icon, "orbit-ui-chip-icon");
-  kit.el(el, "span", "orbit-ui-chip-label", text);
-  if (title) el.title = String(title);
-  return el;
-}
-
-function count(parent, value, { accent = false } = {}) {
-  ensureStyles(parent.ownerDocument);
-  return kit.el(parent, "span", accent ? "orbit-ui-count mod-accent" : "orbit-ui-count", value == null || value === false ? "" : String(value));
-}
-
-function dot(parent, { tone = "accent", label = "" } = {}) {
-  ensureStyles(parent.ownerDocument);
-  const el = kit.el(parent, "span", "orbit-ui-dot");
-  el.dataset.tone = toneOf(tone, "accent");
-  kit.setAttrs(el, label ? { role: "img", "aria-label": label } : { "aria-hidden": "true" });
-  return el;
-}
-
-function keyText(keys, mac = Boolean(Platform?.isMacOS)) {
-  if (!Array.isArray(keys)) return String(keys ?? "");
-  const names = mac ? MAC_KEYS : OTHER_KEYS;
-  return keys.map(k => names[k] ?? (String(k).length === 1 ? String(k).toUpperCase() : String(k))).join(mac ? "" : "+");
-}
-function kbd(parent, keys) { ensureStyles(parent.ownerDocument); return kit.el(parent, "kbd", "orbit-ui-kbd", keyText(keys)); }
-
-function kind(parent, { icon, label = "", tone = "gray" } = {}) {
-  ensureStyles(parent.ownerDocument);
-  const el = kit.el(parent, "span", "orbit-ui-kind");
-  let shownIcon;
-  function set(next = {}) {
-    if (Object.hasOwn(next, "icon") && next.icon !== shownIcon) { el.replaceChildren(); drawIcon(el, next.icon); shownIcon = next.icon; }
-    if (Object.hasOwn(next, "tone")) el.dataset.tone = toneOf(next.tone, "gray");
-    if (Object.hasOwn(next, "label")) {
-      const name = String(next.label ?? "");
-      if (name) { el.setAttribute("role", "img"); el.setAttribute("aria-label", name); el.removeAttribute("aria-hidden"); }
-      else { el.removeAttribute("role"); el.removeAttribute("aria-label"); el.setAttribute("aria-hidden", "true"); }
-    }
+function askConfirm(app, { anchor = null, owner = null, title = "", text = "", confirmLabel = "", danger = false, className = "" } = {}) {
+  if (anchor?.isConnected && typeof anchor.getBoundingClientRect === "function" && anchor.ownerDocument?.defaultView) {
+    return __orbitUse("orbit-core/ui/overlay.js").confirm(anchor, { title, text, confirmLabel, tone: danger ? "danger" : "", ...(owner ? { owner } : {}) });
   }
-  set({ icon, label, tone });
-  return { el, set };
+  const { dialog } = __orbitUse("orbit-core/ui/structures.js");
+  return new Promise(resolve => {
+    let answered = false;
+    dialog(app, {
+      title, hero: text || undefined, size: "narrow", className: className || "",
+      status: false, cancel: true,
+      primary: { label: confirmLabel || t("Confirm"), action: "confirm", danger, run: () => { answered = true; } },
+      onClose: () => resolve(answered),
+    }).open();
+  });
 }
 
-function liveTime(el, at, { format, now = Date.now } = {}) {
-  const doc = el.ownerDocument, win = doc.defaultView;
-  const reg = typeof doc[LIVE_TIME_REGISTRY_KEY]?.entries?.set === "function"
-    ? doc[LIVE_TIME_REGISTRY_KEY] : (doc[LIVE_TIME_REGISTRY_KEY] = { entries: new Map(), timer: 0 });
-  let time = at;
-  const stopTimer = () => { if (reg.timer) win?.clearInterval?.(reg.timer); reg.timer = 0; };
-  const refresh = () => {
-    const rel = kit.relativeTime(time, now()), text = rel && typeof format === "function" ? format(rel) : rel;
-    if (el.textContent !== text) el.textContent = text;
+function listSafeVaultFolders(app) {
+  try {
+    const { TFolder } = require("obsidian");
+    const root = app?.vault?.getRoot?.();
+    if (!(root instanceof TFolder)) return [];
+    const out = [];
+    const walk = (f, d) => { if (d <= 3 && out.length < 200) for (const c of f.children || []) if (c instanceof TFolder && bindings.safeFolder(c.path)) { out.push(c.path); walk(c, d + 1); } };
+    walk(root, 1);
+    return out.sort((a, b) => a.localeCompare(b));
+  } catch { return []; }
+}
+
+const otherProjects = (plugin, exceptId = "") => Object.fromEntries(plugin.projects().filter(p => p.id !== exceptId).map(({ id, broken: _, ...rest }) => [id, rest]));
+
+async function removeBinding(plugin, project, anchor) {
+  const ok = await askConfirm(plugin.app, {
+    anchor, owner: plugin, title: t("Remove the binding of {name}?", { name: project.name }),
+    text: t("Members no longer see this project's pull requests and issues in Orbit Projects. The folder and its notes stay."),
+    confirmLabel: t("Remove binding"), danger: true,
+  });
+  if (!ok) return false;
+  await plugin.editBinding(project, null);
+  return true;
+}
+
+function openBindDialog(plugin, { existing = null, folder = "", repo = "", onSaved = null } = {}) {
+  const { Notice, Setting } = require("obsidian");
+  if (!plugin.isMaintainer()) { new Notice(t("Only maintainers bind project folders.")); return null; }
+  const { ownDialog } = __orbitUse("orbit-projects/src/own-dialog.js");
+  const { runBusy } = __orbitUse("orbit-core/ui/loading.js");
+  const kit = __orbitUse("orbit-core/collab/ui-kit.js");
+  const exceptId = existing?.id || "";
+  const openedWith = otherProjects(plugin, exceptId);
+  const initF = String(existing?.folder ?? folder ?? "").trim();
+  const initR = String(existing?.repo ?? repo ?? "").trim();
+  const draft = {
+    folder: initF, repo: initR,
+    name: String(existing?.name ?? (initF ? initF.split("/").pop() : "")).trim(),
+    id: String(existing?.id ?? (initF || initR ? bindings.suggestId(initF, openedWith, initR) : "")).trim(),
+    docs: String(existing?.docs ?? "").trim(),
   };
-  const stamp = () => {
-    if (el.tagName !== "TIME") return;
-    const ms = typeof time === "string" ? Date.parse(time) : Number(time);
-    if (Number.isFinite(ms) && ms > 0) el.setAttribute("datetime", new Date(ms).toISOString());
-    else el.removeAttribute("datetime");
+  let nameEdited = Boolean(existing?.name);
+  let idEdited = Boolean(existing?.id);
+  let handle = null;
+  const ctrls = {};
+  const showError = txt => { handle?.status?.set(txt, { tone: "error" }); return false; };
+  const syncDerived = () => {
+    const cf = draft.folder.trim().replace(/^\/+|\/+$/g, "");
+    const cr = bindings.normalizeRepoInput(draft.repo);
+    if (!nameEdited && ctrls.name) { draft.name = (cf.split("/").filter(Boolean).pop() || cr.split("/").pop() || "").slice(0, 60); ctrls.name.setValue(draft.name); }
+    if (!idEdited && ctrls.id) { draft.id = cf || cr ? bindings.suggestId(cf || draft.name, openedWith, cr) : ""; ctrls.id.setValue(draft.id); }
   };
-  const start = () => {
-    reg.entries.set(el, refresh);
-    if (!reg.timer && typeof win?.setInterval === "function") {
-      reg.timer = win.setInterval(() => {
-        for (const [node, fn] of reg.entries) {
-          if (!node.isConnected) { reg.entries.delete(node); continue; }
-          try { fn(); } catch { reg.entries.delete(node); }
-        }
-        if (!reg.entries.size) stopTimer();
-      }, LIVE_TIME_INTERVAL_MS);
-    }
-  };
-  const stop = () => { if (reg.entries.get(el) === refresh) reg.entries.delete(el); if (!reg.entries.size) stopTimer(); };
-  stamp();
-  refresh();
-  start();
-  return { el, stop, set(next) { time = next; stamp(); refresh(); if (reg.entries.get(el) !== refresh) start(); } };
-}
 
-function freshness(parent, { state = "fresh", at, text = "", onRefresh, label = "", size, now = Date.now } = {}) {
-  registerCatalogs?.([CONTROLS_CATALOG]);
-  ensureStyles(parent.ownerDocument);
-  const cur = { state: "fresh", at: undefined, text: "" };
-  const btn = kit.iconButton(parent, { icon: "refresh-cw", label: label || t("Refresh"), expand: true, size, onClick: e => { if (cur.state !== "loading") onRefresh?.(e); } });
-  btn.classList.add("orbit-ui-freshness");
-  btn.dataset.action = "refresh";
-  const labelEl = [...btn.children].find(c => c.classList?.contains("orbit-ui-btn-label")) || kit.el(btn, "span", "orbit-ui-btn-label");
-  kit.el(btn, "span", "orbit-ui-freshness-dot").setAttribute("aria-hidden", "true");
-  let clock = null;
-  const labels = { loading: () => t("Updating\u2026"), offline: () => t("Offline"), limited: () => t("Request limit reached"), error: () => t("Couldn't update"), waiting: () => t("Waiting\u2026") };
-  function set(next = {}) {
-    if (Object.hasOwn(next, "state")) cur.state = FRESHNESS_STATES.includes(next.state) ? next.state : "fresh";
-    if (Object.hasOwn(next, "at")) cur.at = next.at;
-    if (Object.hasOwn(next, "text")) cur.text = String(next.text ?? "");
-    else if (Object.hasOwn(next, "state")) cur.text = "";
-    btn.dataset.state = cur.state;
-    btn.classList.toggle("is-open", cur.state === "offline" || cur.state === "limited" || cur.state === "error");
-    if (cur.state === "loading") btn.setAttribute("aria-busy", "true"); else btn.removeAttribute("aria-busy");
-    const ms = typeof cur.at === "string" ? Date.parse(cur.at) : Number(cur.at);
-    if ((cur.state === "fresh" || cur.state === "stale") && Number.isFinite(ms) && ms > 0) {
-      if (clock) clock.set(cur.at); else clock = liveTime(labelEl, cur.at, { format: s => t("Updated {time}", { time: s }), now });
-      return;
-    }
-    clock?.stop();
-    clock = null;
-    labelEl.textContent = cur.text || labels[cur.state]?.() || label || t("Refresh");
-  }
-  set({ state, at, text });
-  return { el: btn, set, destroy: () => { clock?.stop(); clock = null; } };
-}
-
-function newItemsPill(parent, { count: initial = 0, onClick, text, icon = "arrow-up" } = {}) {
-  registerCatalogs?.([CONTROLS_CATALOG]);
-  ensureStyles(parent.ownerDocument);
-  const el = kit.el(parent, "button", "orbit-ui-new-items");
-  el.type = "button";
-  el.dataset.action = "new-items";
-  if (icon) iconSlot(el, icon, "orbit-ui-new-items-icon");
-  const labelEl = kit.el(el, "span", "orbit-ui-new-items-label");
-  el.addEventListener("click", e => { e.stopPropagation(); onClick?.(e); });
-  const set = next => {
-    const v = Math.max(0, Math.floor(Number(next) || 0));
-    el.hidden = v === 0;
-    el.dataset.count = String(v);
-    labelEl.textContent = v ? (typeof text === "function" ? text(v) : t("{count} new", { count: v })) : "";
-  };
-  set(initial);
-  return { el, set };
-}
-
-function personChip(parent, id, { label = "", note = "", avatar, onClick, onRemove, removeLabel = "" } = {}) {
-  registerCatalogs?.([CONTROLS_CATALOG]);
-  ensureStyles(parent.ownerDocument);
-  const name = String(label || id || ""), el = kit.el(parent, "span", "orbit-ui-person-chip");
-  el.dataset.id = String(id ?? "");
-  let body = el;
-  if (typeof onClick === "function") {
-    body = kit.button(el, { variant: "quiet", onClick: e => onClick(e, id) });
-    body.classList.remove("mod-icon");
-    body.classList.add("orbit-ui-person-chip-open");
-    body.dataset.action = "open";
-    el.classList.add("mod-action");
-  }
-  const face = kit.el(body, "span", "orbit-ui-person-chip-avatar");
-  face.setAttribute("aria-hidden", "true");
-  if (typeof avatar === "function") avatar(face, id);
-  if (!face.childElementCount) face.remove();
-  kit.el(body, "span", "orbit-ui-person-chip-name", name);
-  if (note) kit.el(body, "span", "orbit-ui-person-chip-note", note);
-  if (typeof onRemove === "function") {
-    el.classList.add("mod-removable");
-    const rm = kit.iconButton(el, { icon: "x", label: removeLabel || t("Remove {name}", { name }), size: "small", onClick: e => { e.stopPropagation(); onRemove(e, id); } });
-    rm.classList.add("orbit-ui-person-chip-remove");
-    rm.dataset.action = "remove";
-  }
-  return el;
-}
-
-function inlineMark(parent, { icon, text = "", label = "", tone = "", onClick, action = "" } = {}) {
-  ensureStyles(parent.ownerDocument);
-  const act = typeof onClick === "function", el = kit.el(parent, act ? "button" : "span", "orbit-ui-mark");
-  if (act) { el.type = "button"; el.addEventListener("click", e => { e.stopPropagation(); onClick(e, el); }); }
-  if (icon) iconSlot(el, icon, "orbit-ui-mark-icon");
-  if (text != null && text !== "") kit.el(el, "span", "orbit-ui-mark-text", text);
-  if (MARK_TONES.has(tone)) el.dataset.tone = tone;
-  if (action) el.dataset.action = action;
-  if (label) { el.setAttribute("aria-label", label); if (!act) el.setAttribute("role", "img"); }
-  return el;
-}
-
-function actionBar(parent, { actions = [], reveal = "hover", label = "", float = false } = {}) {
-  ensureStyles(parent.ownerDocument);
-  const el = kit.el(parent, "div", `orbit-ui-action-bar${float ? " mod-float" : ""}`);
-  kit.setAttrs(el, { role: "group", "aria-label": label || null });
-  el.dataset.reveal = reveal === "always" ? "always" : "hover";
-  if (float) parent.classList.add("orbit-ui-action-host");
-  const buttons = new Map();
-  const add = ({ icon, label: name = "", action = "", onClick, disabled = false, pressed } = {}) => {
-    const btn = kit.iconButton(el, { icon, label: name, size: "small", pressed, onClick: e => { e.stopPropagation(); onClick?.(e, btn); } });
-    if (action) { btn.dataset.action = action; buttons.set(action, btn); }
-    btn.disabled = Boolean(disabled);
-    return btn;
-  };
-  for (const a of actions) add(a);
-  return { el, add, buttons };
-}
-
-function banner(parent, { tone = "info", icon, text = "", fix = "", actions = [], onClose, closeLabel = "", live = false } = {}) {
-  registerCatalogs?.([CONTROLS_CATALOG]);
-  ensureStyles(parent.ownerDocument);
-  const el = kit.el(parent, "div", "orbit-ui-banner"), lead = kit.el(el, "span", "orbit-ui-banner-icon");
-  lead.setAttribute("aria-hidden", "true");
-  const body = kit.el(el, "div", "orbit-ui-banner-body"), textEl = kit.el(body, "div", "orbit-ui-banner-text");
-  const fixEl = kit.el(body, "div", "orbit-ui-banner-fix"), bar = kit.el(body, "div", "orbit-ui-banner-actions");
-  for (const a of actions) {
-    const btn = kit.button(bar, { label: a.label, icon: a.icon, variant: a.variant || "", size: "small", disabled: a.disabled, onClick: e => a.onClick?.(e) });
-    if (a.action) btn.dataset.action = a.action;
-  }
-  bar.hidden = !bar.childElementCount;
-  if (typeof onClose === "function") {
-    const close = kit.iconButton(el, { icon: "x", label: closeLabel || t("Dismiss"), size: "small", onClick: e => onClose(e) });
-    close.classList.add("orbit-ui-banner-close");
-    close.dataset.action = "dismiss";
-  }
-  let shownTone = "", chosenIcon, drawnIcon;
-  function set(next = {}) {
-    if (Object.hasOwn(next, "tone")) {
-      shownTone = BANNER_TONES.includes(next.tone) ? next.tone : "info";
-      el.dataset.tone = shownTone;
-      if (live) el.setAttribute("role", shownTone === "error" ? "alert" : "status");
-    }
-    if (Object.hasOwn(next, "icon")) chosenIcon = next.icon;
-    const wanted = chosenIcon || BANNER_ICONS[shownTone];
-    if (wanted !== drawnIcon) { lead.replaceChildren(); drawIcon(lead, copyIcon(wanted)); drawnIcon = wanted; }
-    if (Object.hasOwn(next, "text")) {
-      textEl.replaceChildren();
-      for (const line of (Array.isArray(next.text) ? next.text : [next.text]).filter(l => l != null && l !== "")) kit.el(textEl, "div", "orbit-ui-banner-line", line);
-    }
-    if (Object.hasOwn(next, "fix")) { fixEl.textContent = String(next.fix ?? ""); fixEl.hidden = !fixEl.textContent; }
-  }
-  set({ tone, icon, text, fix });
-  return { el, body, set, remove: () => el.remove() };
-}
-
-function errorState(parent, { title = "", detail = "", retry, retryLabel = "", details = "", icon = "circle-alert", announce = false } = {}) {
-  registerCatalogs?.([CONTROLS_CATALOG]);
-  ensureStyles(parent.ownerDocument);
-  const el = kit.el(parent, "div", "orbit-ui-error-state");
-  if (announce) el.setAttribute("role", "alert");
-  iconSlot(el, icon, "orbit-ui-error-state-icon");
-  const titleEl = kit.el(el, "p", "orbit-ui-error-state-title"), detailEl = kit.el(el, "p", "orbit-ui-error-state-text");
-  if (typeof retry === "function") kit.button(el, { label: retryLabel || t("Retry"), icon: "rotate-cw", size: "small", onClick: e => retry(e) }).dataset.action = "retry";
-  const box = kit.el(el, "details", "orbit-ui-error-state-details");
-  kit.el(box, "summary", "orbit-ui-error-state-summary", t("Details")).dataset.action = "details";
-  const detailsEl = kit.el(box, "div", "orbit-ui-error-state-trace");
-  const set = (next = {}) => {
-    if (Object.hasOwn(next, "title")) { titleEl.textContent = String(next.title ?? ""); titleEl.hidden = !titleEl.textContent; }
-    if (Object.hasOwn(next, "detail")) { detailEl.textContent = String(next.detail ?? ""); detailEl.hidden = !detailEl.textContent; }
-    if (Object.hasOwn(next, "details")) { detailsEl.textContent = String(next.details ?? ""); box.hidden = !detailsEl.textContent; }
-  };
-  set({ title, detail, details });
-  return { el, set, remove: () => el.remove() };
-}
-
-function menuButton(parent, {
-  label = "", showLabel = false, icon, value, options = [], onChange, quiet = false, flush = false, size,
-  placement = "bottom-start", width, search, placeholder = "", field = "", disabled = false,
-} = {}) {
-  registerCatalogs?.([CONTROLS_CATALOG]);
-  const doc = parent.ownerDocument;
-  ensureStyles(doc);
-  let choices = [...options], current = value, menu = null;
-  const trigger = kit.button(parent, { trailingIcon: "chevron-down", variant: quiet ? "quiet" : "", size, disabled });
-  trigger.classList.remove("mod-icon");
-  trigger.classList.add("orbit-ui-menu-button");
-  if (quiet && flush) trigger.classList.add("mod-flush");
-  kit.setAttrs(trigger, { "aria-haspopup": "listbox", "aria-expanded": "false" });
-  if (field) trigger.dataset.field = field;
-  const chevron = trigger.firstChild;
-  const name = label && !showLabel ? kit.el(trigger, "span", "orbit-ui-sr", t("{field}:", { field: label })) : null;
-  const lead = kit.el(trigger, "span", "orbit-ui-menu-button-icon"), text = kit.el(trigger, "span", "orbit-ui-btn-label");
-  lead.setAttribute("aria-hidden", "true");
-  for (const part of [name, lead, text]) if (part) trigger.insertBefore(part, chevron);
-
-  const selected = () => choices.find(o => sameId(o.id, current)) || null;
-  function render() {
-    const opt = selected();
-    trigger.dataset.value = opt ? String(opt.id) : "";
-    lead.replaceChildren();
-    const leadIcon = opt ? opt.icon ?? icon : icon;
-    if (leadIcon) drawIcon(lead, copyIcon(leadIcon));
-    else if (opt?.tone) kit.el(lead, "span", "orbit-ui-dot").dataset.tone = toneOf(opt.tone, "gray");
-    if (opt?.tone) lead.dataset.tone = toneOf(opt.tone, "gray"); else delete lead.dataset.tone;
-    lead.hidden = !lead.childElementCount;
-    const valText = opt ? String(opt.label ?? opt.id) : placeholder || t("Choose\u2026");
-    text.textContent = showLabel && label ? t("{field}: {value}", { field: label, value: valText }) : valText;
-    trigger.classList.toggle("is-placeholder", !opt);
-  }
-  const isOpen = () => Boolean(menu?.handle?.el?.isConnected);
-  function close({ focus = true } = {}) {
-    const cur = menu;
-    menu = null;
-    if (cur?.handle?.el?.isConnected) cur.handle.close(focus ? "close" : "quiet");
-    trigger.setAttribute("aria-expanded", "false");
-    if (focus && trigger.isConnected) trigger.focus?.({ preventScroll: true });
-  }
-  function choose(opt) {
-    if (!opt || opt.disabled) return;
-    const changed = !sameId(opt.id, current);
-    current = opt.id;
-    render();
-    close();
-    if (changed) onChange?.(opt.id);
-  }
-  function open({ from = "selected" } = {}) {
-    if (isOpen() || trigger.disabled || !trigger.isConnected) return;
-    const searchable = search === true || (search !== false && choices.length >= MENU_SEARCH_MIN_OPTIONS);
-    const state = { handle: null, fill: null, focusTarget: null };
-    menu = state;
-    state.handle = __orbitUse("orbit-core/ui/floating.js").floating(trigger, panel => {
-      if (!width && trigger.offsetWidth) panel.style.setProperty("--orbit-ui-menu-anchor-width", `${trigger.offsetWidth}px`);
-      let input = null, list = panel, empty = null, composing = false, typed = "", typedAt = -Infinity, active = null, rows = [];
-      const byEl = new Map(), listId = nextId(doc, "orbit-ui-menu");
-      if (searchable) {
-        input = kit.el(panel, "input", "orbit-ui-menu-search");
-        Object.assign(input, { type: "search", placeholder: t("Search\u2026"), spellcheck: false, autocomplete: "off" });
-        kit.setAttrs(input, { "aria-label": t("Search\u2026"), role: "combobox", "aria-expanded": "true", "aria-autocomplete": "list", "aria-controls": listId });
-        input.dataset.field = "search";
-        list = kit.el(panel, "div", "orbit-ui-menu-list");
-        list.id = listId;
-        kit.setAttrs(list, { role: "listbox", "aria-label": label || null });
-        empty = kit.el(panel, "div", "orbit-ui-menu-empty", t("No matches"));
-        empty.hidden = true;
+  handle = ownDialog(plugin, {
+    title: existing ? t("Edit repository binding") : t("Bind GitHub repository"),
+    hero: t("Bind a vault folder to a GitHub repository so team members can review pull requests, track issues, and publish pages as pull requests."),
+    size: "narrow", className: "op-bind", cancel: true,
+    primary: {
+      label: existing ? t("Save") : t("Bind folder"), action: "save",
+      run: async () => {
+        const id = draft.id.trim().toLowerCase();
+        const cf = draft.folder.trim().replace(/^\/+|\/+$/g, "");
+        const cr = bindings.normalizeRepoInput(draft.repo);
+        const cd = draft.docs.trim().replace(/^\/+|\/+$/g, "");
+        const next = { name: draft.name.trim(), folder: cf, repo: cr, ...(cd ? { docs: cd } : {}) };
+        await plugin.editBinding(existing, { id, value: next });
+        onSaved?.(id);
+        new Notice(existing ? t("Project binding updated.") : t("Bound {folder} to {repo}.", { folder: cf, repo: cr }));
+        return true;
+      },
+    },
+    onOpen: h => {
+      const body = h.body;
+      const folders = listSafeVaultFolders(plugin.app);
+      const listId = "op-folders";
+      if (folders.length) {
+        const dl = body.createEl("datalist", { attr: { id: listId } });
+        for (const p of folders) dl.createEl("option", { attr: { value: p } });
       }
-      const pool = () => rows.filter(r => !r.el.hidden && !r.option.disabled);
-      const activate = (row, { scroll = true, focus = true } = {}) => {
-        if (active) active.el.classList.remove("is-active");
-        active = row || null;
-        if (!input) for (const r of rows) r.el.tabIndex = r === active ? 0 : -1;
-        if (!active) { input?.removeAttribute("aria-activedescendant"); return; }
-        active.el.classList.add("is-active");
-        if (input) input.setAttribute("aria-activedescendant", active.el.id);
-        if (scroll) active.el.scrollIntoView?.({ block: "nearest" });
-        if (focus && !input) active.el.focus?.({ preventScroll: true });
-      };
-      const move = step => {
-        const en = pool();
-        if (!en.length) return;
-        const i = en.indexOf(active);
-        activate(i < 0 ? (step > 0 ? en[0] : en.at(-1)) : en[kit.clampNum(i + step, 0, en.length - 1)]);
-      };
-      const filter = () => {
-        const needle = norm(input?.value).trim();
-        for (const r of rows) r.el.hidden = Boolean(needle) && !r.haystack.includes(needle);
-        const vis = rows.filter(r => !r.el.hidden);
-        if (empty) empty.hidden = vis.length > 0;
-        if (!active || active.el.hidden) activate(vis.find(r => !r.option.disabled) || null, { focus: false });
-      };
-      const fill = () => {
-        const hadFocus = !input && rows.some(r => r.el === doc.activeElement);
-        for (const r of rows) r.el.remove();
-        byEl.clear();
-        active = null;
-        const withIcons = choices.some(o => o.icon || o.tone);
-        rows = choices.map((option, i) => {
-          const el = kit.el(list, "div", "orbit-ui-menu-option");
-          el.id = `${listId}-${i}`;
-          el.dataset.id = String(option.id);
-          el.tabIndex = -1;
-          kit.setAttrs(el, { role: "option", "aria-selected": String(sameId(option.id, current)), "aria-disabled": option.disabled || null });
-          if (withIcons) {
-            const slot = iconSlot(el, copyIcon(option.icon), "orbit-ui-menu-option-icon");
-            if (option.tone) {
-              slot.dataset.tone = toneOf(option.tone, "gray");
-              if (!option.icon) kit.el(slot, "span", "orbit-ui-dot").dataset.tone = toneOf(option.tone, "gray");
-            }
+      if (!existing) {
+        const sug = kit.el(body, "div", "op-wrap");
+        void bindings.suggestBindings(plugin.app, plugin.projectsMap).then(list => {
+          if (!sug.isConnected) return;
+          for (const s of list.slice(0, 4)) {
+            kit.button(sug, {
+              label: `${s.folder} \u2192 ${s.repo}`, size: "small", variant: "quiet",
+              onClick: () => { draft.folder = s.folder; draft.repo = s.repo; ctrls.folder?.setValue(s.folder); ctrls.repo?.setValue(s.repo); syncDerived(); },
+            });
           }
-          const words = String(option.label ?? option.id);
-          kit.el(el, "span", "orbit-ui-menu-option-label", words);
-          if (option.hint) kit.el(el, "span", "orbit-ui-menu-option-hint", option.hint);
-          iconSlot(el, "check", "orbit-ui-menu-option-check");
-          const rec = { el, option, words: norm(words), haystack: norm([words, option.hint || "", String(option.id)].join("\n")) };
-          byEl.set(el, rec);
-          return rec;
-        });
-        filter();
-        const en = pool(), start = en.find(r => sameId(r.option.id, current));
-        activate(from === "last" ? en.at(-1) : from === "first" ? en[0] : start || en[0] || null, { focus: false });
-        if (hadFocus) (active?.el || panel).focus?.({ preventScroll: true });
-      };
-      const typeahead = (ch, stamp) => {
-        typed = stamp - typedAt > MENU_TYPEAHEAD_RESET_MS ? ch : typed + ch;
-        typedAt = stamp;
-        const en = pool(), i = Math.max(0, en.indexOf(active)), needle = norm(typed);
-        const order = typed.length === 1 ? [...en.slice(i + 1), ...en.slice(0, i + 1)] : [...en.slice(i), ...en.slice(0, i)];
-        const hit = order.find(r => r.words.startsWith(needle));
-        if (hit) activate(hit);
-      };
-      const rowOf = target => { const optEl = target?.closest?.("[role='option']"); return optEl ? byEl.get(optEl) || null : null; };
-      const onKey = e => {
-        if (e.isComposing || composing) return;
-        const k = e.key;
-        if (k === "ArrowDown" || k === "ArrowUp") { e.preventDefault(); move(k === "ArrowDown" ? 1 : -1); return; }
-        if (k === "PageDown" || k === "PageUp") { e.preventDefault(); move(k === "PageDown" ? 10 : -10); return; }
-        if ((k === "Home" || k === "End") && !input) { e.preventDefault(); const en = pool(); activate(k === "Home" ? en[0] : en.at(-1)); return; }
-        const stamp = Number.isFinite(e.timeStamp) ? e.timeStamp : 0;
-        if (k === " " && !input && typed && stamp - typedAt <= MENU_TYPEAHEAD_RESET_MS) { e.preventDefault(); typeahead(k, stamp); return; }
-        if (k === "Enter" || (k === " " && !input)) { e.preventDefault(); if (active) choose(active.option); return; }
-        if (k === "Tab") { e.preventDefault(); e.stopImmediatePropagation(); close(); return; }
-        if (!input && k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) typeahead(k, stamp);
-      };
-      list.addEventListener("keydown", onKey);
-      list.addEventListener("mousedown", e => e.preventDefault());
-      list.addEventListener("pointermove", e => { const r = rowOf(e.target); if (r && r !== active && !r.option.disabled) activate(r, { scroll: false, focus: false }); });
-      list.addEventListener("click", e => { const r = rowOf(e.target); if (r) choose(r.option); });
-      if (input) {
-        input.addEventListener("keydown", onKey);
-        input.addEventListener("compositionstart", () => { composing = true; });
-        input.addEventListener("compositionend", () => { composing = false; filter(); });
-        input.addEventListener("input", () => { if (!composing) filter(); });
+        }).catch(() => null);
       }
-      fill();
-      Object.assign(state, { fill, focusTarget: () => input || active?.el || null });
-    }, {
-      kind: searchable ? "dialog" : "listbox", label: label || t("Choose\u2026"), placement, className: "orbit-ui-menu",
-      ...(width ? { width } : {}), initialFocus: () => state.focusTarget?.() || null, onClose: () => { if (menu === state) menu = null; },
-    });
-  }
-  trigger.addEventListener("click", () => (isOpen() ? close() : open()));
-  trigger.addEventListener("keydown", e => { if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !isOpen()) { e.preventDefault(); open({ from: e.key === "ArrowUp" ? "last" : "selected" }); } });
-  render();
-  return {
-    el: trigger, open,
-    get value() { return current; },
-    set(next) { current = next; render(); if (isOpen()) menu.fill?.(); },
-    setOptions(next) { choices = [...(next || [])]; render(); if (isOpen()) menu.fill?.(); },
-    setDisabled(on) { trigger.disabled = Boolean(on); if (on && menu) close({ focus: false }); },
-    close: () => { if (menu) close(); },
-    destroy: () => { if (menu) close({ focus: false }); },
+      for (const [field, name, desc, ph, fn] of [
+        ["folder", t("Vault folder"), t("Relative folder path in the vault (outside Archive and Collaboration)."), "\u4ea7\u54c1\u4e0e\u7814\u53d1/Orbit", v => { draft.folder = v; syncDerived(); }],
+        ["repo", t("GitHub repository"), t("Repository as owner/name (or paste its GitHub URL)."), "Orbit-Labs-AI/Orbit", v => { draft.repo = v; syncDerived(); }],
+        ["name", t("Name"), t("Display name in the project switcher."), "Orbit", v => { nameEdited = Boolean(v.trim()); draft.name = v; }],
+        ["id", t("Project ID"), t("1 to 40 lowercase letters, digits and hyphens."), "orbit", v => { idEdited = Boolean(v.trim()); draft.id = v; }],
+        [
+          "docs",
+          t("Published docs folder (optional)"),
+          t("Leave blank to use docs/human/zh-CN/ or docs/human/en-US/ automatically by page language."),
+          t("docs/human/<language>"),
+          v => { draft.docs = v; },
+        ],
+      ]) {
+        new Setting(body).setName(name).setDesc(desc).addText(c => {
+          ctrls[field] = c;
+          c.inputEl.dataset.field = field;
+          if (field === "folder" && folders.length) c.inputEl.setAttribute("list", listId);
+          c.setPlaceholder(ph).setValue(draft[field]).onChange(v => { fn(v); handle?.status?.clear(); });
+        });
+      }
+      h.status?.el?.classList?.add("orbit-projects-connect-status");
+      if (existing && h.footer) {
+        const rm = kit.button(h.footer.start, { label: t("Remove binding"), variant: "quiet danger" });
+        rm.dataset.action = "delete";
+        rm.addEventListener("click", () => {
+          void runBusy(rm, async () => {
+            if (await removeBinding(plugin, existing, rm)) { onSaved?.(null); h.close(); new Notice(t("Project binding removed.")); }
+          }).catch(e => showError(__orbitUse("orbit-projects/src/action-error.js").projectError(plugin.app, e, "remove-binding")));
+        });
+      }
+    },
+  });
+  handle.open();
+  return handle.modal;
+}
+
+function addSettingsTab(plugin) {
+  const { PluginSettingTab, Setting, Notice } = require("obsidian");
+  if (typeof PluginSettingTab !== "function" || typeof Setting !== "function" || typeof plugin.addSettingTab !== "function") return null;
+  const btn = (s, act, opts, busyTask) => {
+    const b = __orbitUse("orbit-core/collab/ui-kit.js").button(s.controlEl, opts);
+    b.dataset.action = act;
+    if (busyTask) b.addEventListener("click", () => { void plugin.run(() => __orbitUse("orbit-core/ui/loading.js").runBusy(b, () => busyTask(b)), act); });
+    return b;
   };
+  class ProjectsSettingsTab extends PluginSettingTab {
+    display() {
+      const controls = __orbitUse("orbit-core/ui/controls.js");
+      const el = this.containerEl;
+      const s = plugin.settings;
+      const st = plugin.connection.state();
+      const prob = plugin.connection.problem();
+      const actor = plugin.actor();
+      el.replaceChildren();
+      el.classList.add("op-set");
+      const conn = new Setting(el).setName(t("GitHub connection"));
+      if (st.connected) {
+        const via = sourceLabelOf(st.source, st.resolvedSource);
+        controls.chip(conn.controlEl, { text: `@${st.login}`, tone: "green", icon: "github", title: via }).dataset.role = "account";
+        conn.setDesc(actor && st.login && actor.toLowerCase() !== st.login.toLowerCase()
+          ? t("Connected as @{login} through {source} (vault identity: @{actor}).", { login: st.login, source: via, actor })
+          : t("Connected as @{login} through {source}.", { login: st.login, source: via }));
+      } else {
+        conn.setDesc(s.source
+          ? (prob?.message || t("Connects through {source} when the projects view opens.", { source: sourceLabelOf(s.source) }))
+          : t("Not connected. Nothing is read from GitHub until you connect."));
+      }
+      if (s.source || st.connected) btn(conn, "disconnect", { label: t("Disconnect") }, async () => { await plugin.disconnect(); this.display(); });
+      else if (isGitHubCom(s.apiBase) && actor) {
+        btn(conn, "connect-auto", { label: t("Connect @{actor}", { actor }), variant: "primary" }, async () => {
+          await plugin.connect({ source: "auto" });
+          this.display();
+        });
+      }
+      btn(conn, "connect", { label: t("Connect GitHub\u2026"), variant: (!s.source && !st.connected && !(isGitHubCom(s.apiBase) && actor)) ? "primary" : "", onClick: () => plugin.openConnect() });
+      new Setting(el).setName(t("GitHub API address"))
+        .setDesc(t("{base} for github.com. A GitHub Enterprise server needs its own address and a pasted token. Stored locally on this device.", { base: DEFAULT_BASE }))
+        .addText(c => {
+          c.setValue(s.apiBase);
+          c.inputEl.dataset.field = "apiBase";
+          c.inputEl.addEventListener("change", () => {
+            void plugin.run(async () => {
+              const base = normalizeBase(c.getValue(), { allowLoopbackHttp: loopbackHttpAllowed() });
+              if (!base) { c.setValue(plugin.settings.apiBase); new Notice(t("The GitHub API address is not valid.")); return; }
+              if (base === plugin.settings.apiBase) { c.setValue(base); return; }
+              if (!isGitHubCom(base) && !(await __orbitUse("orbit-projects/src/auth.js").confirmApiHost(plugin.app, base))) { c.setValue(plugin.settings.apiBase); return; }
+              await plugin.updateSettings({ apiBase: base });
+              this.display();
+            }, "api-base");
+          });
+        });
+      new Setting(el).setName(t("Open the projects view in"))
+        .addDropdown(d => d.addOption("tab", t("A tab")).addOption("right", t("The right sidebar")).setValue(s.openIn).onChange(v => { void plugin.run(() => plugin.updateSettings({ openIn: v }), "open-in"); }));
+      btn(
+        new Setting(el).setName(t("Clear the GitHub cache")).setDesc(t("Lists and items from GitHub are kept on this device only. Clearing them loads everything again.")),
+        "clear-cache", { label: t("Clear") }, async () => { await plugin.clearCache(); new Notice(t("The GitHub cache is cleared.")); }
+      );
+      new Setting(el).setName(t("Projects")).setHeading();
+      const pending = Boolean(plugin.identityPending());
+      const maintainer = !pending && plugin.isMaintainer();
+      const projects = plugin.projects();
+      if (plugin.bindingsProblem) controls.banner(el, plugin.bindingNotice());
+      if (!projects.length && !plugin.bindingsWaiting) el.createEl("p", { cls: "setting-item-description", text: t("No project folder is bound to a repository yet.") });
+      for (const p of projects) {
+        const desc = `${p.folder} \u2192 ${p.repo}${p.docs ? ` \u00b7 ${p.docs}` : ""}${p.broken ? ` \u00b7 ${t("The folder does not exist.")}` : ""}`;
+        const row = new Setting(el).setName(p.name).setDesc(desc);
+        row.settingEl.dataset.projectId = p.id;
+        if (p.broken) row.settingEl.classList.add("is-broken");
+        btn(row, "open", { icon: VIEW_ICON, variant: "quiet", tooltip: t("Open project workspace"), onClick: () => { void plugin.run(() => plugin.open({ project: p.id })); } });
+        if (maintainer) {
+          btn(row, "edit", { icon: "pencil", variant: "quiet", tooltip: t("Edit"), onClick: () => openBindDialog(plugin, { existing: p, onSaved: () => this.display() }) });
+          btn(row, "remove", { icon: "trash-2", variant: "quiet danger", tooltip: t("Remove") }, async b => { if (await removeBinding(plugin, p, b)) this.display(); });
+        }
+      }
+      if (pending || !maintainer) {
+        el.createEl("p", { cls: "setting-item-description", text: pending ? t("Waiting for Orbit Identity before editing team bindings.") : t("Only maintainers bind project folders.") });
+        return;
+      }
+      btn(
+        new Setting(el).setName(t("Bind a folder")).setDesc(t("Bind a vault folder to a GitHub repository so members can review pull requests, track issues, and publish pages.")),
+        "bind", { label: t("Bind a folder\u2026"), variant: "primary", onClick: () => openBindDialog(plugin, { onSaved: () => this.display() }) }
+      );
+    }
+  }
+  const tab = new ProjectsSettingsTab(plugin.app, plugin);
+  plugin.addSettingTab(tab);
+  return tab;
 }
 
 module.exports = {
-  LIVE_TIME_INTERVAL_MS, LIVE_TIME_REGISTRY_KEY, MENU_SEARCH_MIN_OPTIONS, MENU_TYPEAHEAD_RESET_MS,
-  CONTROL_TONES, BANNER_TONES, FRESHNESS_STATES,
-  chip, count, dot, kbd, keyText, kind, menuButton, banner, errorState, freshness, liveTime, newItemsPill, personChip, inlineMark, actionBar,
+  VIEW_TYPE, VIEW_ICON, RIBBON_TITLE, VIEW_PREFS_STORAGE_PREFIX, VIEW_PREFS_VERSION,
+  API_BASE_STORAGE_KEY, DEFAULT_SETTINGS, SOURCES,
+  viewPrefsKey, storedViewProject, deviceStorageKey, parseDevicePrefs,
+  sourceLabelOf, settingsFrom, sharedSettingsOf, askConfirm, openBindDialog, addSettingsTab,
 };
 
 },
-"orbit-core/locales/shared/controls.js": (module, exports) => {
+"orbit-projects/src/auth.js": (module, exports) => {
 "use strict";
 
+const { DEFAULT_BASE, GitHubError, createClient, isGitHubCom, normalizeBase, RETRY_MAX_MS: RETRY_MS, retryDelay, retryPending } = __orbitUse("orbit-projects/src/github.js");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { memberError } = __orbitUse("orbit-core/runtime/error-text.js");
+const { cacheAge } = __orbitUse("orbit-core/runtime/cache-age.js");
+
+const SECRET_ID = "orbit-projects-github";
+const SOURCES = Object.freeze(["auto", "token", "gh", "git"]);
+const PROBE_MEMO_MS = 600000;
+const CONNECT_DEADLINE_MS = 60000;
+const TRANSIENT_CODES = new Set(["offline", "rate", "failed"]);
+const LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
+
+const plausible = v => typeof v === "string" && v.length >= 8 && v.length <= 1024 && !/[\s\u0000-\u001f\u007f]/.test(v);
+const coded = (m, code) => Object.assign(memberError(m), { code });
+const secretKeyFor = (a = "") => (LOGIN_RE.test(String(a || "").trim()) ? `${SECRET_ID}-${String(a).trim().toLowerCase()}` : SECRET_ID);
+const legacyKeyFor = (a = "") => (String(a || "").trim() ? `${SECRET_ID}:${String(a).trim().toLowerCase()}` : "");
+const secretIdsFor = a => [...new Set([secretKeyFor(a), legacyKeyFor(a), SECRET_ID].filter(Boolean))];
+
+class GitHubIdentityMismatchError extends Error {
+  constructor(viewer, actor) {
+    super(t("This GitHub account is @{viewer}, but you are @{actor} in the vault. Connect with your own account.", { viewer: viewer || "?", actor: actor || "?" }));
+    this.name = "GitHubIdentityMismatchError";
+    this.memberMessage = this.message;
+    this.code = "actor-mismatch";
+    this.viewer = String(viewer || "");
+    this.actor = String(actor || "");
+  }
+}
+
+function readSecretById(app, id) {
+  try {
+    const raw = app?.secretStorage?.getSecret?.(id);
+    const v = typeof raw === "string" && raw ? JSON.parse(raw) : null;
+    return v && typeof v.base === "string" && plausible(v.token) ? { base: v.base, token: v.token, id } : null;
+  } catch { return null; }
+}
+
+const readSecret = (app, a = "") => { for (const id of secretIdsFor(a)) { const f = readSecretById(app, id); if (f) return f; } return null; };
+
+function writeSecret(app, val, actor = "", clearLegacy = false) {
+  const key = secretKeyFor(actor);
+  const s = app?.secretStorage;
+  if (!s) return false;
+  if (!val) {
+    let ok = false;
+    for (const id of new Set([key, legacyKeyFor(actor), ...(key === SECRET_ID || clearLegacy ? [SECRET_ID] : [])].filter(Boolean))) {
+      try { if (!s.getSecret?.(id)) continue; } catch { continue; }
+      try { if (typeof s.deleteSecret === "function") { s.deleteSecret(id); ok = true; continue; } } catch {}
+      try { if (typeof s.setSecret === "function") { s.setSecret(id, ""); ok = true; } } catch {}
+    }
+    return ok;
+  }
+  try {
+    if (typeof s.setSecret !== "function") return false;
+    s.setSecret(key, JSON.stringify({ base: val.base, token: val.token }));
+    return readSecretById(app, key)?.token === val.token;
+  } catch { return false; }
+}
+
+function execBin(file, args, { input = null, cwd, env, timeoutMs = 3000 } = {}) {
+  return new Promise(resolve => {
+    const ms = Math.max(200, Math.min(3000, +timeoutMs || 3000));
+    const fail = e => resolve({ ok: false, stdout: "", code: e?.code ?? "", killed: false });
+    let child;
+    try {
+      child = require("child_process").execFile(
+        file, args, { cwd, env, timeout: ms, windowsHide: true, maxBuffer: 65536 },
+        (err, out) => resolve({ ok: !err, stdout: err ? "" : String(out || "").trim(), code: err?.code ?? "", killed: Boolean(err?.killed) })
+      );
+    } catch (e) { return fail(e); }
+    child.on?.("error", fail);
+    if (input !== null) { child.stdin?.on?.("error", () => {}); child.stdin?.end(input); }
+  });
+}
+
+async function probeTool(kind, { actor = "", gitBinary = "", cwd } = {}) {
+  const user = String(actor || "").trim();
+  if (user && !LOGIN_RE.test(user)) return null;
+  const win = typeof process !== "undefined" && process.platform === "win32";
+  const home = process?.env?.HOME || "";
+  const local = process?.env?.LOCALAPPDATA || "";
+  const extra = win
+    ? (kind === "gh"
+      ? ["C:\\Program Files\\GitHub CLI\\gh.exe", "C:\\Program Files (x86)\\GitHub CLI\\gh.exe", local ? `${local}\\Programs\\GitHub CLI\\gh.exe` : ""]
+      : ["C:\\Program Files\\Git\\cmd\\git.exe", "C:\\Program Files\\Git\\bin\\git.exe"])
+    : [home ? `${home}/.local/bin/${kind}` : "", `/opt/homebrew/bin/${kind}`, `/usr/local/bin/${kind}`, `/usr/bin/${kind}`];
+  const env = kind === "gh"
+    ? { ...process.env, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" }
+    : { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "" };
+  const deadline = Date.now() + 4500;
+  const ask = (file, u) => {
+    const rem = deadline - Date.now();
+    if (rem <= 150) return Promise.resolve({ ok: false, stdout: "", code: "TIMEOUT", killed: true });
+    return kind === "gh"
+      ? execBin(file, ["auth", "token", "--hostname", "github.com", ...(u ? ["--user", u] : [])], { env, timeoutMs: rem })
+      : execBin(file, ["credential", "fill"], { input: `protocol=https\nhost=github.com\n${u ? `username=${u}\n` : ""}\n`, cwd, env, timeoutMs: rem });
+  };
+  const extract = r => (r.ok ? (kind === "gh" ? r.stdout : /^password=(.*)$/m.exec(r.stdout)?.[1]?.trim() || "") : "");
+  for (const file of [...new Set([kind === "git" ? gitBinary : "", kind, ...extra].filter(Boolean))]) {
+    let res = await ask(file, user);
+    let tok = extract(res);
+    if (user && !tok && !res.killed && res.code !== "ENOENT") tok = extract((res = await ask(file, "")));
+    if (plausible(tok)) return tok;
+    if (res.code !== "ENOENT") break;
+  }
+  return null;
+}
+
+const idReqErr = () => coded(t("Orbit Identity must identify your account before connecting to GitHub."), "identity-required");
+
+function createConnection(app, { gitBinary = () => "", cwd = () => undefined, allowLoopbackHttp = () => false, http, onInvalidate = null, now = () => Date.now() } = {}) {
+  let token = null;
+  let login = "";
+  let base = "";
+  let source = "";
+  let resolvedSource = "";
+  let activeActor = "";
+  let activeSecretId = "";
+  let failed = null;
+  let generation = 0;
+  let attemptId = 0;
+  let pendingConnect = null;
+  let session = new AbortController();
+  const stale = () => coded(t("The GitHub connection changed. Check the account and try again."), "session-changed");
+  const scoped = (send, signal, valid) => async q => {
+    if (signal.aborted || !valid()) throw stale();
+    const result = await send({ ...q, signal: q.signal ? AbortSignal.any([q.signal, signal]) : signal });
+    if (signal.aborted || !valid()) throw stale();
+    return result;
+  };
+  let inflight = new Map();
+  const mem = new Map();
+  const restoring = new Map();
+  const probes = new Map();
+  const mk = a => String(a || "").trim().toLowerCase() || "__default__";
+  const getMem = a => mem.get(mk(a)) || (a ? mem.get("__default__") : null) || null;
+  const setMem = (a, v) => (v ? mem.set(mk(a), v) : mem.delete(mk(a)));
+  const reset = () => { token = null; login = base = source = resolvedSource = activeActor = activeSecretId = ""; inflight = new Map(); };
+  const clearAll = (dropProbes = true) => {
+    generation++;
+    attemptId++;
+    pendingConnect?.abort();
+    pendingConnect = null;
+    session.abort();
+    session = new AbortController();
+    restoring.clear();
+    if (dropProbes) probes.clear();
+    failed = null;
+    reset();
+  };
+  const norm = v => normalizeBase(v, { allowLoopbackHttp: allowLoopbackHttp() });
+  const sameActor = a => activeActor.toLowerCase() === String(a || "").toLowerCase();
+  const liveFor = (w, at, a, tgt, req) => Boolean(token && base === at && source === w && (!tgt ? !req : login.toLowerCase() === tgt.toLowerCase()) && sameActor(a));
+  const lockedOut = (w, at) => Boolean(failed && failed.source === w && failed.base === at
+    && (failed.code === "rate" ? now() < failed.until : retryPending(failed.until, now())));
+
+  function invalidate(msg = "", code = "auth") {
+    if (!token && !source) return;
+    const [ps, pb] = [source, base];
+    clearAll();
+    failed = { source: ps, base: pb, at: now(), until: now() + RETRY_MS, transient: false, streak: 1, message: msg || t("GitHub rejected the token. Reconnect your account."), code };
+    try { onInvalidate?.({ source: ps, base: pb, code, message: failed.message }); } catch {}
+  }
+
+  async function check(val, at, actor, request, requireActor = true, expected = "") {
+    if (requireActor && !actor) throw idReqErr();
+    const viewer = String((await createClient({ request: request || http, allowLoopbackHttp: allowLoopbackHttp(), apiBase: at, token: val }).viewer())?.login || "");
+    if (!viewer) throw coded(t("Could not determine the GitHub account for this token."), "auth");
+    const tgt = String(expected || actor || "").trim();
+    if (tgt && viewer.toLowerCase() !== tgt.toLowerCase()) throw new GitHubIdentityMismatchError(viewer, actor || tgt);
+    return viewer;
+  }
+
+  async function authenticate(wanted, at, { pasted, actor, expected, request, requireActor }) {
+    if (!SOURCES.includes(wanted)) throw new Error(t("Choose how to connect to GitHub."));
+    if (wanted !== "token" && !isGitHubCom(at)) {
+      throw memberError(t("The GitHub CLI and the Git credential work only with github.com. Paste a token for {host}.", { host: new URL(at).host }));
+    }
+    if (wanted === "auto") {
+      if (requireActor && !actor) throw idReqErr();
+      let mm = null;
+      let oe = null;
+      const note = (e, count = true) => { if (count) { if (e?.code === "actor-mismatch") mm ||= e; else oe ||= e; } };
+      const m = getMem(actor);
+      const saved = [
+        ...(m?.base === at ? [{ token: m.token, id: secretKeyFor(actor), legacy: false }] : []),
+        ...secretIdsFor(actor).map(id => {
+          const s = readSecretById(app, id);
+          return s?.base === at ? { token: s.token, id, legacy: id === SECRET_ID && secretKeyFor(actor) !== SECRET_ID } : null;
+        }).filter(Boolean),
+      ];
+      for (const c of saved) {
+        try { return { value: c.token, viewer: await check(c.token, at, actor, request, requireActor, expected), resolved: "token", secretId: c.id }; }
+        catch (e) { if (e instanceof GitHubError && TRANSIENT_CODES.has(e.code)) throw e; note(e, !c.legacy); }
+      }
+      const u = String(expected || actor || "").trim();
+      for (const k of ["gh", "git"]) {
+        const v = await probeTool(k, { actor: u, gitBinary: gitBinary(), cwd: cwd() });
+        if (!v) continue;
+        try { return { value: v, viewer: await check(v, at, actor, request, requireActor, expected), resolved: k, secretId: "" }; }
+        catch (e) { if (e instanceof GitHubError && TRANSIENT_CODES.has(e.code)) throw e; note(e); }
+      }
+      throw mm || oe || coded(t("No saved GitHub CLI login or Git credential was found on this device. Sign in with gh auth login, sync with Git over HTTPS, or paste a token."), "no-credential");
+    }
+    let value = "";
+    let secretId = "";
+    if (wanted === "token") {
+      if (pasted !== undefined) {
+        value = String(pasted || "").trim();
+        if (!plausible(value)) throw new Error(t("Paste a GitHub token."));
+        secretId = secretKeyFor(actor);
+      } else {
+        const s = readSecret(app, actor) || getMem(actor);
+        if (!s || s.base !== at) throw coded(t("No token is saved for {host}. Connect GitHub again.", { host: new URL(at).host }), "no-credential");
+        value = s.token;
+        secretId = s.id || secretKeyFor(actor);
+      }
+    } else {
+      value = await probeTool(wanted, { actor: String(expected || actor || "").trim(), gitBinary: gitBinary(), cwd: cwd() });
+      if (!value) throw coded(wanted === "gh" ? t("The GitHub CLI gave no token. Run gh auth login in a terminal first.") : t("Git has no saved credential for github.com."), "no-credential");
+    }
+    return { value, viewer: await check(value, at, actor, request, requireActor, expected), resolved: wanted, secretId };
+  }
+
+  const commit = (out, wanted, at, actor, sid) => {
+    token = out.value; login = out.viewer; base = at; source = wanted;
+    resolvedSource = out.resolved; activeActor = String(actor || ""); activeSecretId = sid; failed = null;
+  };
+
+  return {
+    generation: () => generation,
+    state: () => ({ source, resolvedSource: resolvedSource || source, login, base, actor: activeActor, connected: Boolean(token) }),
+    usable(w, apiBase, actor = "") {
+      const at = norm(apiBase);
+      if (!at || !SOURCES.includes(w)) return false;
+      if (token && base === at && source === w && sameActor(actor)) return true;
+      if (lockedOut(w, at)) return failed.transient;
+      return w === "token" ? Boolean((readSecret(app, actor) || getMem(actor))?.base === at) : isGitHubCom(at);
+    },
+    probeLocalSources({ apiBase = DEFAULT_BASE, actor = "", allowProcess = true, fresh = false } = {}) {
+      const at = norm(apiBase);
+      if (!at || !isGitHubCom(at)) return Promise.resolve({ available: false, sources: [] });
+      const k = `${at}|${String(actor || "").toLowerCase()}|${allowProcess}`;
+      const memo = probes.get(k);
+      if (memo && !fresh && cacheAge(memo.at, now()) < PROBE_MEMO_MS) return memo.result;
+      const result = (async () => {
+        const found = (readSecret(app, actor) || getMem(actor))?.base === at ? ["token"] : [];
+        if (allowProcess) {
+          const [g, t2] = await Promise.all([probeTool("gh", { actor }).catch(() => null), probeTool("git", { actor, gitBinary: gitBinary(), cwd: cwd() }).catch(() => null)]);
+          if (g) found.push("gh");
+          if (t2) found.push("git");
+        }
+        return { available: found.length > 0, sources: found };
+      })();
+      probes.set(k, { at: now(), result });
+      return result;
+    },
+    async connect({ source: w, token: pasted, apiBase, actor = "", expectedActor = "", allowAccountMismatch = false, request, requireActor = true, current = () => true }) {
+      const at = norm(apiBase);
+      if (!at) throw new Error(t("The GitHub API address is not valid."));
+      const expected = allowAccountMismatch && LOGIN_RE.test(String(expectedActor || "").trim()) ? String(expectedActor).trim() : "";
+      const id = ++attemptId;
+      pendingConnect?.abort();
+      pendingConnect = new AbortController();
+      const valid = () => id === attemptId && current();
+      const send = scoped(request || http, pendingConnect.signal, valid);
+      const out = await authenticate(w, at, { pasted: w === "token" ? pasted ?? "" : undefined, actor, expected, request: send, requireActor });
+      if (!valid()) throw stale();
+      let kept = true;
+      let sid = out.secretId;
+      if (w === "token") {
+        kept = writeSecret(app, { base: at, token: out.value }, actor);
+        setMem(actor, kept ? null : { base: at, token: out.value });
+        sid = secretKeyFor(actor);
+      } else if (source === "token" && out.resolved !== "token") {
+        writeSecret(app, null, actor, activeSecretId === SECRET_ID);
+        setMem(actor, null);
+      }
+      clearAll(true);
+      commit(out, w, at, actor, sid);
+      return { login: out.viewer, kept, resolvedSource: out.resolved };
+    },
+    restore({ source: w, apiBase, actor = "", expectedActor = "", request, force = false, requireActor = true }) {
+      const at = norm(apiBase);
+      const target = String(expectedActor || actor || "").trim();
+      if (liveFor(w, at, actor, target, requireActor)) return Promise.resolve(login);
+      const k = [w, at, String(actor || "").toLowerCase(), target.toLowerCase(), Boolean(requireActor)].join("|");
+      if (restoring.has(k)) return restoring.get(k);
+      if (token || restoring.size) clearAll(false);
+      reset();
+      if (!at || !w || (!force && lockedOut(w, at))) return Promise.resolve(null);
+      const started = generation;
+      const attempt = (async () => {
+        try {
+          if (requireActor && !actor) throw idReqErr();
+          const send = scoped(request || http, session.signal, () => started === generation);
+          const out = await authenticate(w, at, { actor, expected: expectedActor, request: send, requireActor });
+          if (started !== generation) return liveFor(w, at, actor, target, requireActor) ? login : null;
+          commit(out, w, at, actor, out.secretId);
+          return login;
+        } catch (err) {
+          if (started !== generation) return null;
+          reset();
+          const tr = err instanceof GitHubError && TRANSIENT_CODES.has(err.code);
+          const streak = tr && failed?.transient && failed.source === w && failed.base === at ? failed.streak + 1 : 1;
+          const wait = tr ? retryDelay(streak) : RETRY_MS;
+          failed = {
+            source: w, base: at, at: now(), until: Math.max(now() + wait, tr && +err?.reset > now() ? +err.reset : 0),
+            transient: tr, streak, message: __orbitUse("orbit-projects/src/action-error.js").projectError(app, err, "restore"), code: err?.code || "",
+          };
+          return null;
+        }
+      })().finally(() => { if (restoring.get(k) === attempt) restoring.delete(k); });
+      restoring.set(k, attempt);
+      return attempt;
+    },
+    problem: () => (failed ? { message: failed.message, code: failed.code, transient: failed.transient, until: failed.until } : null),
+    noteOnline() { if (failed?.transient) failed.until = 0; },
+    invalidate,
+    resetSession() { clearAll(false); },
+    forgetReads() { inflight = new Map(); },
+    client({ request, ...o } = {}) {
+      if (!token) return null;
+      const started = generation;
+      const valid = () => generation === started;
+      return createClient({
+        ...o, request: scoped(request || http, session.signal, valid), allowLoopbackHttp: allowLoopbackHttp(),
+        apiBase: base, token, inflight, onAuthError: e => { if (valid()) invalidate(e?.message || "", "auth"); },
+      });
+    },
+    disconnect(actor = "") {
+      const who = actor || activeActor;
+      if (source === "token" || readSecret(app, who)) {
+        writeSecret(app, null, who, !who || activeSecretId === SECRET_ID || Boolean(readSecretById(app, SECRET_ID) && !readSecretById(app, secretKeyFor(who))));
+      }
+      setMem(who, null);
+      if (!who) mem.clear();
+      clearAll(true);
+    },
+  };
+}
+
+function confirmApiHost(app, targetBase) {
+  let host = "";
+  try { host = new URL(String(targetBase || "")).host; } catch { return Promise.resolve(false); }
+  if (!host || isGitHubCom(targetBase)) return Promise.resolve(true);
+  const { dialog } = __orbitUse("orbit-core/ui/structures.js");
+  const { banner } = __orbitUse("orbit-core/ui/controls.js");
+  return new Promise(resolve => {
+    let done = false;
+    const finish = ok => { if (!done) { done = true; resolve(ok); } };
+    dialog(app, {
+      title: t("Confirm GitHub API server"), size: "narrow", cancel: true,
+      primary: { label: t("Confirm server"), action: "confirm", run: () => finish(true) },
+      onOpen: h => banner(h.body, { tone: "warning", text: t("Your GitHub token will be sent to {host} instead of api.github.com. Only continue if you trust this server.", { host }) }),
+      onClose: () => finish(false),
+    }).open();
+  });
+}
+
+function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = null }) {
+  const { Notice, Setting } = require("obsidian");
+  const { dialog } = __orbitUse("orbit-core/ui/structures.js");
+  const kit = __orbitUse("orbit-core/collab/ui-kit.js");
+  const { banner } = __orbitUse("orbit-core/ui/controls.js");
+  const { runBusy, statusLine } = __orbitUse("orbit-core/ui/loading.js");
+  const github = isGitHubCom(apiBase);
+  const host = (() => { try { return new URL(apiBase).host; } catch { return String(apiBase || ""); } })();
+  let openState = false;
+
+  const handle = dialog(app, {
+    title: t("Connect GitHub"), size: "narrow", className: "orbit-projects-connect", status: false,
+    onOpen: h => {
+      openState = true;
+      const el = h.body;
+      el.createEl("p", {
+        cls: "setting-item-description",
+        text: t("Orbit Projects reads issues and pull requests and posts your reviews with your own GitHub account. The token stays on this device and is sent only to {host}.", { host }),
+      });
+      if (!github) banner(el, { tone: "warning", text: t("Custom server active: tokens pasted here will be sent to {host}.", { host }) });
+      let pasted = "";
+      const status = statusLine(el);
+      const mmBox = el.createDiv();
+      status.el.classList.add("orbit-projects-connect-status");
+      mmBox.hidden = true;
+
+      const attempt = async (src, btn, extra = {}) => {
+        if (src === "token" && !github && !extra.allowAccountMismatch && !(await confirmApiHost(app, apiBase))) return;
+        mmBox.replaceChildren();
+        mmBox.hidden = true;
+        status.set(t("Checking with GitHub\u2026"));
+        try {
+          const r = await runBusy(btn, () => onConnect({
+            source: src, token: src === "token" ? pasted : undefined,
+            ...(extra.allowAccountMismatch ? { allowAccountMismatch: true, expectedActor: extra.expectedActor } : {}),
+          }), { deadlineMs: CONNECT_DEADLINE_MS });
+          h.close();
+          new Notice(r.kept === false
+            ? t("Connected as @{login} for this session; Obsidian cannot keep the token.", { login: r.login })
+            : t("Connected as @{login}.", { login: r.login }));
+        } catch (err) {
+          status.set(__orbitUse("orbit-projects/src/action-error.js").projectError(app, err, "connect"), { tone: "error" });
+          if (err?.code === "actor-mismatch" && err.viewer) {
+            mmBox.hidden = false;
+            const offer = banner(mmBox, {
+              tone: "warning",
+              text: t("If you sync the vault as @{actor} while collaborating on GitHub repositories with @{viewer}, you can authorize @{viewer} on this device only.", { actor: err.actor || actor || "?", viewer: err.viewer }),
+              actions: [{
+                label: t("Use @{viewer} on this device anyway (cross-account)", { viewer: err.viewer }), action: "allow-mismatch",
+                onClick: () => attempt(src, offer.el.querySelector('[data-action="allow-mismatch"]'), { allowAccountMismatch: true, expectedActor: err.viewer }),
+              }],
+            });
+          }
+        }
+      };
+
+      for (const [src, name, desc, variant, lbl, mark] of [
+        [
+          "auto",
+          t("Use synced GitHub identity (recommended)"),
+          actor
+            ? t("Automatically reuses the local Git credential, GitHub CLI login, or saved token for @{actor} on this device.", { actor })
+            : t("Automatically reuses your saved token, GitHub CLI login, or Git credential on this device."),
+          github ? "primary" : "",
+          actor ? t("Connect @{actor}", { actor }) : t("Connect"),
+          false,
+        ],
+        [
+          "token",
+          t("Paste a token"),
+          t("A fine-grained token with these repository permissions: Issues and Pull requests (read and write), and Contents (read, or read and write to merge and to publish pages). GitHub does not let fine-grained tokens read the results of checks. To see them, use the GitHub CLI or a classic token with the repo scope."),
+          github ? "" : "primary",
+          t("Connect"),
+          true,
+        ],
+        ["gh", t("Use the GitHub CLI"), t("Uses the account that gh auth login signed in on this computer."), "", t("Connect"), true],
+        ["git", t("Use the Git credential"), t("Uses the github.com credential that Git keeps for syncing this vault. No password prompt opens."), "", t("Connect"), true],
+      ]) {
+        const s = new Setting(el).setName(name).setDesc(desc);
+        if (mark) s.settingEl.dataset.source = src;
+        if (src === "auto") {
+          s.settingEl.dataset.autoConnect = "true";
+          s.settingEl.classList.add("op-ac");
+        }
+        if (src === "token") {
+          s.addText(c => {
+            Object.assign(c.inputEl, { type: "password", autocomplete: "off" });
+            c.inputEl.dataset.field = "token";
+            c.setPlaceholder("github_pat_\u2026").onChange(v => { pasted = v; });
+          });
+        }
+        const b = kit.button(s.controlEl, { label: lbl, variant, onClick: () => attempt(src, b) });
+        if (src === "auto") b.dataset.action = "connect-auto";
+        if (!github && src !== "token") { s.setDesc(t("Works only with github.com.")); s.setDisabled?.(true); b.disabled = true; }
+      }
+      if (github && typeof probeLocal === "function") {
+        void Promise.resolve(probeLocal()).then(p => {
+          if (openState && p?.available && !status.el.textContent) {
+            status.set(actor
+              ? t("Detected local Git/GitHub CLI credentials for @{actor} \u2014 click above to enable in one step.", { actor })
+              : t("Detected local Git/GitHub CLI credentials on this device \u2014 click above to enable in one step."));
+          }
+        }, () => {});
+      }
+    },
+    onClose: () => { openState = false; },
+  });
+  handle.open();
+  return handle.modal;
+}
+
 module.exports = {
-  "Refresh": "\u5237\u65b0",
-  "Updated {time}": "\u66f4\u65b0\u4e8e {time}",
-  "Updating\u2026": "\u6b63\u5728\u66f4\u65b0\u2026",
-  "Offline": "\u79bb\u7ebf",
-  "Request limit reached": "\u5df2\u8fbe\u8bf7\u6c42\u4e0a\u9650",
-  "Couldn't update": "\u66f4\u65b0\u5931\u8d25",
-  "Waiting\u2026": "\u7b49\u5f85\u4e2d\u2026",
-  "{count} new": "\u65b0\u589e {count} \u6761",
-  "Remove {name}": "\u79fb\u9664 {name}",
-  "Dismiss": "\u5173\u95ed\u63d0\u793a",
-  "Retry": "\u91cd\u8bd5",
-  "Details": "\u8be6\u60c5",
-  "Choose\u2026": "\u9009\u62e9\u2026",
-  "{field}:": "{field}\uff1a",
-  "{field}: {value}": "{field}\uff1a{value}",
-  "Search\u2026": "\u641c\u7d22\u2026",
-  "No matches": "\u6ca1\u6709\u5339\u914d\u9879",
+  SECRET_ID, SOURCES, RETRY_MS, PROBE_MEMO_MS, CONNECT_DEADLINE_MS,
+  GitHubIdentityMismatchError, secretKeyFor, createConnection, confirmApiHost, openConnectDialog,
 };
 
 },
@@ -4641,7 +4357,8 @@ module.exports = {
 "use strict";
 const { t, registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
 const { reportUncaught } = __orbitUse("orbit-core/runtime/frame.js");
-const { LOAD_DEADLINE_MS, LOAD_TIMEOUT_CODE, LOAD_PHASES, loadTimeoutError, isBusyPhase } = __orbitUse("orbit-core/ui/load-state.js");
+const { readableError } = __orbitUse("orbit-core/runtime/error-text.js");
+const { LOAD_DEADLINE_MS, LOAD_PHASES, loadTimeoutError, isBusyPhase } = __orbitUse("orbit-core/ui/load-state.js");
 
 const LOADING_CATALOG = () => __orbitUse("orbit-core/locales/shared/loading.js");
 registerCatalogs?.([LOADING_CATALOG]);
@@ -4656,6 +4373,8 @@ const SKELETON_SHAPES = Object.freeze(["rows", "cards", "tiles", "text", "detail
 const SKELETON_MAX_ITEMS = 24;
 const STATUS_TONES = Object.freeze(["info", "success", "warning", "error"]);
 const LOAD_QUIET_FAILED_EVENT = "load.quiet-failed";
+const LOAD_FAILED_EVENT = "load.failed";
+const SAVE_FAILED_EVENT = "save.failed";
 const BAR_WIDTHS = [62, 48, 71, 55, 66, 40, 58, 74];
 const LINE_WIDTHS = [96, 88, 92, 84];
 const VOID_CONTROLS = new Set(["select", "input", "textarea"]);
@@ -4668,9 +4387,9 @@ const positiveMs = (v, fb) => { const n = Number(v); return Number.isFinite(n) &
 const clampInt = (v, lo, hi, fb) => { const n = Math.floor(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fb; };
 const ensureStyles = doc => __orbitUse("orbit-core/ui/kit-styles-runtime.js").ensureKitStyles(doc, "loading");
 const restoreAttr = (el, k, v) => (v == null ? el.removeAttribute(k) : el.setAttribute(k, v));
-const msgOf = err => (typeof err?.message === "string" ? err.message.trim() : "");
-const loadErrText = err => (err?.code === LOAD_TIMEOUT_CODE ? t("Loading took too long.") : msgOf(err) ? t(msgOf(err)) : t("Could not load."));
-const saveErrText = err => { const m = err?.code === LOAD_TIMEOUT_CODE ? "" : msgOf(err); return m ? t(m) : t("Not saved."); };
+const readable = (err, win, fallback, event, data) => readableError(err, cause => reportUncaught(win, cause, event, data)) || fallback;
+const loadErrText = (err, win, data) => readable(err, win, t("Could not load."), LOAD_FAILED_EVENT, data);
+const saveErrText = (err, win) => readable(err, win, t("Not saved."), SAVE_FAILED_EVENT);
 
 function timersOf(node) {
   const v = node?.ownerDocument?.defaultView;
@@ -4832,7 +4551,7 @@ function leadingIcon(control) {
   return null;
 }
 
-function runBusy(control, task, { deadlineMs = LOAD_DEADLINE_MS } = {}) {
+function runBusy(control, task, { deadlineMs = LOAD_DEADLINE_MS, onSlow = null } = {}) {
   if (typeof task !== "function") throw new TypeError("runBusy needs a task function.");
   const target = isEl(control) ? control : null;
   if (target && busyControls.has(target)) return busyControls.get(target);
@@ -4859,6 +4578,10 @@ function runBusy(control, task, { deadlineMs = LOAD_DEADLINE_MS } = {}) {
   const outcome = new Promise((resolve, reject) => {
     deadlineTimer = timers.start(() => {
       deadlineTimer = null;
+      if (typeof onSlow === "function") {
+        try { onSlow(); } catch (err) { reportUncaught(target?.ownerDocument?.defaultView, err); }
+        return;
+      }
       const err = loadTimeoutError(limitMs);
       controller.abort(err);
       reject(err);
@@ -4883,10 +4606,10 @@ function runBusy(control, task, { deadlineMs = LOAD_DEADLINE_MS } = {}) {
   return finished;
 }
 
-function retryButton(parent, retry, onFailure) {
+function retryButton(parent, retry, onFailure, limits = {}) {
   const btn = __orbitUse("orbit-core/ui/ui-kit.js").button(parent, { label: t("Retry"), icon: "rotate-cw", variant: "quiet", size: "small" });
   btn.dataset.action = "retry";
-  btn.addEventListener("click", () => { runBusy(btn, () => retry()).catch(err => onFailure?.(err)); });
+  btn.addEventListener("click", () => { runBusy(btn, () => retry(), limits).catch(err => onFailure?.(err)); });
   return btn;
 }
 
@@ -4938,8 +4661,8 @@ function markFailed(node, { retry, message } = {}) {
   mk(mark, "span", "orbit-ui-mark-failed-text", message ? String(message) : t("Not saved."));
   if (typeof retry === "function") {
     retryButton(mark, retry, err => {
-      if (node.classList.contains("is-failed") || node.classList.contains("is-pending")) markFailed(node, { retry, message: saveErrText(err) });
-    });
+      if (node.classList.contains("is-failed") || node.classList.contains("is-pending")) markFailed(node, { retry, message: saveErrText(err, node.ownerDocument.defaultView) });
+    }, { onSlow: () => {} });
   }
 }
 
@@ -4975,7 +4698,7 @@ function loadSurface(surface, { skeleton: skeletonSpec, render, renderEmpty, ren
     errorBox = box; errorShown = error; errorKept = kept;
     if (typeof renderError === "function") { renderError(box, error, { retry: retryAction, kept, snapshot: latest }); return; }
     box.setAttribute("role", "alert");
-    const text = loadErrText(error);
+    const text = loadErrText(error, doc.defaultView, label ? { label: String(label) } : {});
     const onFail = err => { if (!destroyed && errorBox === box) showError(err, kept); };
     if (kept) { mk(box, "span", "orbit-ui-load-error-text", text); if (retryAction) retryButton(box, retryAction, onFail); }
     else { const st = __orbitUse("orbit-core/ui/ui-kit.js").empty(box, { icon: "circle-alert", text }); if (retryAction) retryButton(st, retryAction, onFail); }
@@ -5073,7 +4796,7 @@ function loadSurface(surface, { skeleton: skeletonSpec, render, renderEmpty, ren
 module.exports = {
   LOAD_QUIET_FAILED_EVENT, BUSY_DELAY_MS, PROGRESS_DELAY_MS, SLOW_NOTICE_MS,
   REVEAL_STAGGER_MS, REVEAL_MAX_NODES, REVEAL_DURATION_MS, SKELETON_SHAPES, SKELETON_MAX_ITEMS, STATUS_TONES,
-  skeleton, progressLine, reveal, runBusy, statusLine, markPending, markFailed, clearMark, loadSurface,
+  skeleton, progressLine, reveal, runBusy, statusLine, markPending, markFailed, clearMark, loadSurface, saveErrText,
 };
 
 },
@@ -5088,6 +4811,7 @@ module.exports = {
   "Could not load.": "\u65e0\u6cd5\u52a0\u8f7d\u3002",
   "Nothing to show.": "\u6682\u65e0\u5185\u5bb9\u3002",
   "Saving\u2026": "\u6b63\u5728\u4fdd\u5b58\u2026",
+  "Still working\u2026": "\u4ecd\u5728\u5904\u7406\u2026",
   "Not saved.": "\u672a\u4fdd\u5b58\u3002",
 };
 
@@ -5104,7 +4828,7 @@ const isSettledPhase = p => p === "ready" || p === "empty" || p === "error";
 const positiveMs = (v, fallback) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : fallback; };
 
 function loadTimeoutError(deadlineMs) {
-  const err = new Error(`The load made no progress for ${deadlineMs} ms.`);
+  const err = new Error("Loading took too long.");
   err.name = "LoadTimeoutError";
   err.code = LOAD_TIMEOUT_CODE;
   err.deadlineMs = deadlineMs;
@@ -5125,14 +4849,9 @@ const countOrNull = v => {
   return Number.isFinite(n) && n >= 0 ? n : null;
 };
 
-const winTimer = k => (...a) => {
-  const w = globalThis.activeWindow;
-  return typeof w?.[k] === "function" ? w[k](...a) : globalThis[k](...a);
-};
-
 function createLoadState({
   deadlineMs = LOAD_DEADLINE_MS, isEmpty = () => false, onChange, now = () => Date.now(),
-  setTimer = winTimer("setTimeout"), clearTimer = winTimer("clearTimeout"), value: initialValue,
+  setTimer = (run, ms) => globalThis.setTimeout(run, ms), clearTimer = id => globalThis.clearTimeout(id), value: initialValue,
 } = {}) {
   const limitMs = positiveMs(deadlineMs, LOAD_DEADLINE_MS);
   const emptyTest = typeof isEmpty === "function" ? isEmpty : () => false;
@@ -5268,420 +4987,2769 @@ function createLoadState({
 module.exports = { LOAD_DEADLINE_MS, LOAD_TIMEOUT_CODE, LOAD_PHASES, createLoadState, loadTimeoutError, isBusyPhase, isSettledPhase };
 
 },
-"orbit-core/markdown/safe-markdown.js": (module, exports) => {
+"orbit-core/collab/ui-kit.js": (module, exports) => {
 "use strict";
 
-const { parseFenceOpen, isFenceClose, opensMathBlock, closesMathBlock, codeSpanEnd } = __orbitUse("orbit-core/markdown/fences.js");
-const ensureKitStyles = (doc, layer) => __orbitUse("orbit-core/ui/kit-styles-runtime.js").ensureKitStyles(doc, layer);
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const kit = __orbitUse("orbit-core/ui/ui-kit.js");
 
-const BLOCKED_TAGS = new Set([
-  "SCRIPT", "IFRAME", "OBJECT", "EMBED", "APPLET", "FRAME", "FRAMESET", "FORM", "STYLE",
-  "LINK", "META", "BASE", "NOSCRIPT", "TEMPLATE", "ANIMATE", "SET", "FOREIGNOBJECT",
-]);
-const STRICT_BLOCKED_TAGS = new Set([...BLOCKED_TAGS, "SVG", "MATH", "AUDIO", "VIDEO", "SOURCE", "TRACK", "PICTURE", "CANVAS", "INPUT", "BUTTON", "TEXTAREA", "SELECT", "OPTION"]);
-const URL_ATTRS = new Set(["href", "data-href", "src", "xlink:href", "action", "formaction", "poster", "data", "background"]);
-const ALLOWED_PROTOCOLS = new Set(["https", "http", "mailto"]);
-const SAFE_DATA_IMAGE = /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp);base64,[a-z0-9+/=]+$/i;
-const UNSAFE_CSS = /expression\s*\(|javascript:|vbscript:|data:|@import|behavior\s*:|-moz-binding\s*:|url\s*\(|image-set\s*\(|position\s*:\s*fixed/i;
-const PLAIN_TEXT_DISALLOWED = /[*_~`[\]!<>#|\\$&^=%]|https?:|mailto:|obsidian:|www\./i;
-const PLAIN_LINE_BLOCK_TRIGGER = /^ {4,}|\t|^ {0,3}(?:[-+](?:[ \t]|$)|-(?:[ \t]*-){2,}[ \t]*$|\d+[.)](?:[ \t]|$))/;
-const STRICT_REMOVED_ATTRS = new Set(["srcdoc", "formaction", "xlink:href", "action", "ping", "background", "poster", "srcset", "style"]);
-const STRICT_LINK_ATTRS = new Set(["href", "data-href"]);
-const TAG_START = /[A-Za-z/!?]/, INDENTED_CODE = /^(?: {4}|\t)/;
-const CONTAINER_START = /^ {0,3}(?:(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)|\[\^[^\]\n]+\]:)/;
-const REMOTE_URL = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i, MATH_LT = "\\lt ";
-const NAMED_ENTITIES = Object.freeze({ colon: ":", sol: "/", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", tab: "\t", newline: "\n" });
+const { el, button, popover, popSection, popRow } = kit;
 
-const getObsidian = () => { try { return require("obsidian"); } catch { return null; } };
-const referenceKey = label => label.trim().replace(/\s+/g, " ").toLowerCase();
-const extractDest = raw => (raw.startsWith("<") ? raw.slice(1, raw.includes(">") ? raw.indexOf(">") : raw.length) : raw.split(/\s+/)[0]);
-const codePoint = (n) => (n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "");
+function avatarStack(parent, logins = [], { renderPerson, max = 3 } = {}) {
+  const stack = el(parent, "span", "orbit-ui-avatars"), list = [...new Set((logins || []).filter(Boolean))];
+  for (const login of list.slice(0, max)) renderPerson?.(stack, login);
+  if (list.length > max) el(stack, "span", "orbit-ui-avatars-more", `+${list.length - max}`);
+  return stack;
+}
 
-function decodeEntities(text) {
-  const s = String(text ?? "");
-  return !s.includes("&") ? s : s.replace(/&(?:#(\d+)|#x([0-9a-f]+)|([a-z]+));/gi, (m, dec, hex, name) =>
-    dec ? codePoint(Number(dec)) : hex ? codePoint(parseInt(hex, 16)) : (NAMED_ENTITIES[name.toLowerCase()] ?? m));
-}
-const normalizeCss = raw => String(raw ?? "").replace(/\/\*[\s\S]*?\*\//g, "")
-  .replace(/\\([0-9a-f]{1,6})[ \t\r\n\f]?/gi, (_, hex) => codePoint(parseInt(hex, 16))).replace(/\\([^\r\n\f0-9a-f])/gi, "$1");
-const escapeRawHtml = text => String(text ?? "").replace(/<(?=[A-Za-z/!?])/g, "&lt;");
-
-function splitPlainTextParagraphs(source) {
-  if (!source || PLAIN_TEXT_DISALLOWED.test(source)) return null;
-  const normalized = source.includes("\r") ? source.replace(/\r\n/g, "\n") : source, trimmed = normalized.trim();
-  if (!trimmed) return null;
-  if (!normalized.includes("\n")) return PLAIN_LINE_BLOCK_TRIGGER.test(normalized) ? null : [normalized];
-  const paragraphs = trimmed.split(/\n{2,}/);
-  return paragraphs.some(p => !p || p.includes("\n") || PLAIN_LINE_BLOCK_TRIGGER.test(p)) ? null : paragraphs;
-}
-function safeUrl(value, attrName = "", tagName = "", { vaultMedia = false } = {}) {
-  const decoded = decodeEntities(String(value ?? "").trim()).replace(/[\u0000-\u001f\u007f\s]+/g, "");
-  if (!decoded) return true;
-  const upperTag = String(tagName || "").toUpperCase(), lowerAttr = String(attrName || "").toLowerCase();
-  if ((upperTag === "IMG" || upperTag === "IMAGE") && lowerAttr === "src" && SAFE_DATA_IMAGE.test(decoded)) return true;
-  if (vaultMedia && upperTag === "IMG" && lowerAttr === "src" && /^app:/i.test(decoded)) return true;
-  if (decoded.startsWith("//") || decoded.startsWith("\\\\")) return false;
-  const m = /^([a-z][a-z0-9+.-]*):/i.exec(decoded);
-  if (!m) return true;
-  return ALLOWED_PROTOCOLS.has(m[1].toLowerCase()) && (!lowerAttr || lowerAttr === "href" || lowerAttr === "data-href") && (!upperTag || upperTag === "A" || upperTag === "AREA");
-}
-function isRemoteImageUrl(url) {
-  const cleaned = decodeEntities(String(url ?? "").trim()).replace(/[\u0000- ]+/g, "");
-  return REMOTE_URL.test(cleaned) && !SAFE_DATA_IMAGE.test(cleaned);
-}
-function inlineMathEnd(text, start) {
-  if (text.startsWith("$$", start)) { const close = text.indexOf("$$", start + 2); return close > start + 2 && text[close - 1] !== "\\" ? close + 2 : -1; }
-  const first = text[start + 1];
-  if (!first || /\s|\$/.test(first)) return -1;
-  for (let at = start + 1; at < text.length && text[at] !== "\n"; at++) {
-    if (text[at] === "\\") { at++; continue; }
-    if (text[at] === "$") return /\s/.test(text[at - 1]) || /\d/.test(text[at + 1] || "") ? -1 : at + 1;
-  }
-  return -1;
-}
-function bracketEnd(text, open) {
-  let depth = 0;
-  for (let at = open; at < text.length; at++) {
-    if (text[at] === "\\") { at++; continue; }
-    if (text[at] === "[") depth++;
-    else if (text[at] === "]" && --depth === 0) return at;
-    else if (text[at] === "\n" && text[at + 1] === "\n") return -1;
-  }
-  return -1;
-}
-function remoteImageAt(text, start, remoteRefs) {
-  if (text[start + 2] === "[") return null;
-  const altEnd = bracketEnd(text, start + 1);
-  if (altEnd < 0) return null;
-  const alt = text.slice(start + 2, altEnd);
-  if (text[altEnd + 1] === "(") {
-    const close = text.indexOf(")", altEnd + 2);
-    return close >= 0 && isRemoteImageUrl(extractDest(text.slice(altEnd + 2, close).trim())) ? { end: close + 1, alt } : null;
-  }
-  if (text[altEnd + 1] === "[") {
-    const labelEnd = text.indexOf("]", altEnd + 2);
-    return labelEnd >= 0 && remoteRefs.has(referenceKey(text.slice(altEnd + 2, labelEnd) || alt)) ? { end: labelEnd + 1, alt } : null;
-  }
-  return remoteRefs.has(referenceKey(alt)) ? { end: altEnd + 1, alt } : null;
-}
-function escapeInlineParagraph(text, remoteRefs) {
-  if (!text.includes("<") && !text.includes("![")) return text;
-  let out = "", i = 0;
-  while (i < text.length) {
-    const ch = text[i];
-    if (ch === "\\") { out += text.slice(i, i + 2); i += 2; continue; }
-    if (ch === "`") { const end = codeSpanEnd(text, i); out += text.slice(i, end); i = end; continue; }
-    if (ch === "$") { const end = inlineMathEnd(text, i); if (end > 0) { out += text.slice(i, end).replaceAll("<", MATH_LT); i = end; continue; } }
-    if (ch === "!" && text[i + 1] === "[") { const image = remoteImageAt(text, i, remoteRefs); if (image) { out += escapeRawHtml(image.alt); i = image.end; continue; } }
-    out += ch === "<" && TAG_START.test(text[i + 1] || "") ? "&lt;" : ch;
-    i++;
-  }
-  return out;
-}
-function remoteReferencesOf(lines) {
-  const remote = new Set();
-  let fence = null;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].replace(/^(?:[ \t]{0,3}>[ \t]?)+/, "");
-    if (fence) { if (isFenceClose(line, fence)) fence = null; continue; }
-    if ((fence = parseFenceOpen(line))) continue;
-    const def = /^ {0,3}\[([^\]\n]+)\]:[ \t]*(.*)$/.exec(line);
-    if (!def) continue;
-    let rest = def[2].trim();
-    if (!rest && i + 1 < lines.length) rest = lines[i + 1].replace(/^(?:[ \t]{0,3}>[ \t]?)+/, "").trim();
-    const target = extractDest(rest);
-    if (target && isRemoteImageUrl(target)) remote.add(referenceKey(def[1]));
-  }
-  return remote;
-}
-function escapeHtmlOutsideCode(markdown) {
-  const text = String(markdown ?? "");
-  if (!text.includes("<") && !text.includes("![")) return text;
-  const parts = text.split(/(\r?\n)/), remoteRefs = text.includes("![") ? remoteReferencesOf(parts.filter((_, idx) => idx % 2 === 0)) : new Set();
-  const out = [];
-  let fence = null, math = false, chunk = [], prevBlank = true, inList = false, inCode = false;
-  const flush = () => { if (chunk.length) { out.push(escapeInlineParagraph(chunk.join(""), remoteRefs)); chunk = []; } };
-  for (let i = 0; i < parts.length; i += 2) {
-    const line = parts[i], eol = parts[i + 1] || "", blank = !line.trim();
-    if (fence) { out.push(line, eol); if (isFenceClose(line, fence)) fence = null; prevBlank = false; continue; }
-    if (math) { out.push(line.replaceAll("<", MATH_LT), eol); if (closesMathBlock(line)) math = false; prevBlank = false; continue; }
-    if (!blank) inCode = INDENTED_CODE.test(line) && !inList && (prevBlank || inCode);
-    if (inCode && !blank) { flush(); out.push(line, eol); prevBlank = false; continue; }
-    const open = blank ? null : parseFenceOpen(line);
-    if (open || (!blank && opensMathBlock(line))) {
-      flush();
-      if (open) { fence = open; out.push(line, eol); } else { math = true; out.push(line.replaceAll("<", MATH_LT), eol); }
-      prevBlank = false;
-      continue;
+function avatarFilter(parent, { logins = [], selected = [], onChange, renderPerson, name = login => login, label, max = 6, title = "" } = {}) {
+  const root = el(parent, "div", "orbit-ui-avatar-filter");
+  root.setAttribute("role", "group");
+  if (title) root.setAttribute("aria-label", title);
+  let list = [], rest = [], chosen = new Set(selected), avatars = new Map(), more = null, clear = null;
+  const sync = () => {
+    root.classList.toggle("is-filtered", chosen.size > 0);
+    for (const [login, node] of avatars) node.setAttribute("aria-pressed", String(chosen.has(login)));
+    more?.setAttribute("aria-pressed", String(rest.some(login => chosen.has(login))));
+    if (clear) clear.hidden = chosen.size === 0;
+  };
+  const changed = () => { sync(); onChange?.([...chosen]); };
+  const toggle = login => { if (!chosen.delete(login)) chosen.add(login); changed(); };
+  const render = () => {
+    root.replaceChildren(); avatars = new Map();
+    const shown = list.length > max ? list.slice(0, Math.max(0, max - 1)) : list;
+    rest = list.slice(shown.length);
+    for (const login of shown) {
+      const node = renderPerson?.(root, login, { onClick: () => toggle(login) });
+      if (!node) continue;
+      node.removeAttribute("title"); node.dataset.login = login;
+      if (label) node.setAttribute("aria-label", label(login));
+      avatars.set(login, node);
     }
-    if (!blank) inList = CONTAINER_START.test(line) || (inList && /^\s/.test(line));
-    chunk.push(line, eol);
-    if (blank) flush();
-    prevBlank = blank;
-  }
-  flush();
-  return out.join("");
-}
-function urlScheme(value) {
-  const cleaned = decodeEntities(String(value ?? "")).replace(/[\u0000- \u007f]+/g, "");
-  return cleaned.startsWith("//") || cleaned.startsWith("\\\\") ? "network" : /^([a-z][a-z0-9+.-]*):/i.exec(cleaned)?.[1].toLowerCase() || "";
-}
-function replaceContent(container, nodes) {
-  if (typeof container.replaceChildren === "function") container.replaceChildren(...nodes);
-  else { container.textContent = ""; for (const node of nodes) container.appendChild?.(node); }
-}
-function sanitizeStrictNode(node, tag, vaultMedia) {
-  if (tag === "IMG") {
-    const scheme = urlScheme(node.getAttribute?.("src"));
-    if (scheme && !(vaultMedia && scheme === "app")) {
-      const alt = node.getAttribute?.("alt") || "";
-      if (alt && node.ownerDocument?.createTextNode && node.parentNode?.insertBefore) node.parentNode.insertBefore(node.ownerDocument.createTextNode(alt), node);
-      node.remove();
-      return false;
-    }
-  }
-  for (const attr of Array.from(node.attributes || [])) {
-    const name = String(attr.name || "").toLowerCase();
-    if (STRICT_REMOVED_ATTRS.has(name)) node.removeAttribute(attr.name);
-    else if (STRICT_LINK_ATTRS.has(name)) {
-      const scheme = urlScheme(attr.value);
-      if (scheme && !ALLOWED_PROTOCOLS.has(scheme)) {
-        node.removeAttribute(attr.name);
-        if (tag === "A") {
-          for (const k of ["href", "data-href", "target"]) node.removeAttribute(k);
-          node.classList?.remove?.("external-link", "internal-link");
+    more = null;
+    if (rest.length) {
+      more = button(root, { label: `+${rest.length}`, size: "small", variant: "quiet", tooltip: title });
+      more.classList.add("orbit-ui-avatar-filter-more");
+      const anchor = more;
+      anchor.addEventListener("click", () => popover(anchor, panel => {
+        const section = popSection(panel, title);
+        for (const login of rest) {
+          const item = popRow(section, { label: name(login), checked: chosen.has(login), onClick: () => { toggle(login); item.setAttribute("aria-pressed", String(chosen.has(login))); } });
+          item.dataset.login = login;
         }
-      }
-    } else if ((name === "src" || name === "data") && urlScheme(attr.value) && !(vaultMedia && tag === "IMG" && name === "src" && urlScheme(attr.value) === "app")) {
-      node.removeAttribute(attr.name);
+      }, { placement: "bottom-end" }));
     }
-  }
-  return true;
-}
-function sanitizeRenderedDom(root, { extraBlockedTags = [], policy = "default", vaultMedia = false } = {}) {
-  if (!root || typeof root.querySelectorAll !== "function") return root;
-  const strict = policy === "strict", baseBlocked = strict ? STRICT_BLOCKED_TAGS : BLOCKED_TAGS;
-  const blocked = extraBlockedTags.length ? new Set([...baseBlocked, ...extraBlockedTags.map(t => String(t).toUpperCase())]) : baseBlocked;
-  for (const node of root.querySelectorAll("*")) {
-    if (!node || !node.parentNode) continue;
-    const tag = String(node.tagName || "").toUpperCase();
-    if (blocked.has(tag)) { node.remove(); continue; }
-    if (strict && !sanitizeStrictNode(node, tag, vaultMedia)) continue;
-    const rawAttrs = node.attributes;
-    if (!rawAttrs || (typeof rawAttrs.length === "number" ? rawAttrs.length : rawAttrs.size) === 0) continue;
-    for (const attr of Array.from(rawAttrs)) {
-      const name = String(attr.name || "").toLowerCase(), val = String(attr.value || "");
-      if (name.startsWith("on") || name === "srcdoc" || name === "ping"
-        || (name === "style" && UNSAFE_CSS.test(normalizeCss(val)))
-        || (URL_ATTRS.has(name) && !safeUrl(val, name, tag, { vaultMedia }))
-        || (name === "srcset" && val.split(",").map(p => p.trim().split(/\s+/)[0]).filter(Boolean).some(u => !safeUrl(u, "src", tag, { vaultMedia })))) {
-        node.removeAttribute(attr.name);
-      }
-    }
-  }
-  return root;
-}
-async function renderSafeMarkdown(app, markdown, container, sourcePath = "", component = null, options = {}) {
-  ensureKitStyles(container, "base");
-  const source = String(markdown ?? ""), doc = container?.ownerDocument;
-  if (!options?.extraBlockedTags?.length && typeof doc?.createElement === "function") {
-    const plain = splitPlainTextParagraphs(source);
-    if (plain) {
-      replaceContent(container, plain.map(text => { const p = doc.createElement("p"); p.textContent = text; return p; }));
-      return container;
-    }
-  }
-  const escaped = escapeHtmlOutsideCode(source);
-  let rendered = false;
-  try {
-    const mr = getObsidian()?.MarkdownRenderer;
-    if (typeof mr?.render === "function") { replaceContent(container, []); await mr.render(app, escaped, container, String(sourcePath || ""), component); rendered = true; }
-    else if (typeof mr?.renderMarkdown === "function") { replaceContent(container, []); await mr.renderMarkdown(escaped, container, String(sourcePath || ""), component); rendered = true; }
-  } catch { rendered = false; }
-  if (!rendered && typeof doc?.createElement === "function") { const p = doc.createElement("p"); p.textContent = source; replaceContent(container, [p]); }
-  sanitizeRenderedDom(container, options);
-  return container;
-}
-function liveMarkdown(app, owner, target, sourcePath = "", { className = "orbit-markdown-render markdown-rendered", sanitize = {} } = {}) {
-  let latest = 0, currentJob = null, disposed = false;
-  const release = comp => { if (comp && owner?.removeChild) try { owner.removeChild(comp); } catch {} };
-  const dispose = () => { disposed = true; latest++; release(currentJob?.component); currentJob = null; };
-  async function update(text) {
-    const gen = ++latest;
-    release(currentJob?.component);
-    const Comp = getObsidian()?.Component, comp = typeof Comp === "function" ? new Comp() : null;
-    if (comp && owner?.addChild) owner.addChild(comp);
-    const doc = target.ownerDocument || globalThis.document, scratch = doc.createElement("div");
-    scratch.className = className;
-    currentJob = { gen, target: scratch, component: comp };
-    const source = String(text || "");
-    let failed = false;
-    try { await renderSafeMarkdown(app, source, scratch, typeof sourcePath === "function" ? sourcePath() : sourcePath, comp || owner, sanitize); }
-    catch { failed = true; }
-    if (disposed || gen !== latest) { release(comp); return; }
-    if (className) {
-      if (target.classList?.add) for (const c of className.split(/\s+/).filter(Boolean)) target.classList.add(c);
-      else if (!target.className) target.className = className;
-    }
-    if (failed) { replaceContent(target, []); target.textContent = source; return; }
-    const nodes = scratch.childNodes?.length ? [...scratch.childNodes] : (scratch.children?.length ? [...scratch.children] : null);
-    if (nodes) replaceContent(target, nodes);
-    else { replaceContent(target, []); target.textContent = scratch.textContent || ""; }
-  }
-  return { update, dispose };
+    clear = button(root, { label: t("Clear"), size: "small", variant: "quiet", onClick: () => { chosen.clear(); changed(); } });
+    sync();
+  };
+  const update = next => {
+    list = [...new Set((next || []).filter(Boolean))];
+    for (const login of [...chosen]) if (!list.includes(login)) chosen.delete(login);
+    render();
+  };
+  update(logins);
+  return { el: root, get: () => [...chosen], set: next => { chosen = new Set((next || []).filter(login => list.includes(login))); sync(); }, update };
 }
 
-module.exports = { sanitizeRenderedDom, renderSafeMarkdown, liveMarkdown, escapeHtmlOutsideCode, safeUrl, splitPlainTextParagraphs, BLOCKED_TAGS };
+module.exports = {
+  ...kit,
+  avatarStack,
+  avatarFilter,
+};
 
 },
-"orbit-core/markdown/fences.js": (module, exports) => {
+"orbit-core/ui/structures.js": (module, exports) => {
+"use strict";
+const obsidian = require("obsidian");
+const { t, registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
+const kit = __orbitUse("orbit-core/ui/ui-kit.js");
+const { composingKey, typingModal } = __orbitUse("orbit-core/ui/composition.js");
+
+const STRUCTURES_CATALOG = () => __orbitUse("orbit-core/locales/shared/structures.js");
+registerCatalogs?.([STRUCTURES_CATALOG]);
+
+const REG_KEY = Symbol.for("orbit.structures.v1");
+const DIALOG_SIZES = Object.freeze(["narrow", "default", "wide"]);
+const META_BOX = ["orbit-ui-chip", "orbit-ui-kind", "orbit-ui-btn"];
+const META_PLAIN = ["orbit-ui-chip", "orbit-ui-kind", "orbit-ui-meta-plain"];
+
+const docOf = n => (n?.nodeType === 9 ? n : n?.ownerDocument || null);
+const cls = (...names) => names.filter(Boolean).join(" ");
+const hasAny = (n, list) => list.some(c => n?.classList?.contains(c));
+const isNode = v => Boolean(v && typeof v === "object" && v.nodeType);
+const DIALOG_FAILED_EVENT = "dialog.action-failed";
+const nextId = (doc, k) => { const r = doc[REG_KEY] || (doc[REG_KEY] = { serial: 0 }); return `orbit-ui-${k}-${++r.serial}`; };
+
+let stylesReady = false;
+function reqLayers(parent) {
+  const doc = docOf(parent);
+  registerCatalogs?.([STRUCTURES_CATALOG]);
+  const rt = __orbitUse("orbit-core/ui/kit-styles-runtime.js");
+  if (!stylesReady) {
+    stylesReady = true;
+    rt.registerKitLayer("structures", [() => __orbitUse("orbit-core/styles/structures.css")]);
+  }
+  rt.ensureKitStyles(doc, "structures");
+  return doc;
+}
+function mk(doc, tag, className = "", text) {
+  const n = doc.createElement(tag);
+  if (className) n.className = className;
+  if (text !== undefined && text !== null) n.textContent = String(text);
+  return n;
+}
+const add = (parent, tag, className = "", text) => parent.appendChild(mk(docOf(parent), tag, className, text));
+const fill = (slot, content) => {
+  if (content === undefined || content === null || content === false) return slot;
+  if (typeof content === "function") content(slot);
+  else if (isNode(content)) slot.appendChild(content);
+  else slot.textContent = String(content);
+  return slot;
+};
+const refill = (slot, content) => { slot.replaceChildren(); return fill(slot, content); };
+
+function orderChildren(parent, nodes) {
+  let cursor = parent.firstChild;
+  for (const n of nodes) {
+    if (cursor === n) cursor = cursor.nextSibling;
+    else parent.insertBefore(n, cursor);
+  }
+  return cursor;
+}
+
+function meta(parent, items = [], { className = "" } = {}) {
+  const doc = reqLayers(parent), line = add(parent, "div", cls("orbit-ui-meta", className));
+  let drawn = [];
+  const toEntry = item => {
+    if (item === null || item === undefined || item === false || item === "") return null;
+    if (isNode(item)) return { node: item };
+    if (typeof item !== "object") return { text: String(item) };
+    return isNode(item.node) ? item : item.text == null ? null : { ...item, text: String(item.text) };
+  };
+  function update(next = []) {
+    const placed = next.map(toEntry).filter(Boolean).map((entry, i) => {
+      if (entry.node) {
+        if ("hidden" in entry && entry.node.hidden !== Boolean(entry.hidden)) entry.node.hidden = Boolean(entry.hidden);
+        return { entry, node: entry.node, own: false, base: "" };
+      }
+      const prev = drawn[i], node = prev?.own ? prev.node : mk(doc, "span");
+      if (node.textContent !== entry.text) node.textContent = entry.text;
+      if (entry.title) node.title = String(entry.title); else if (node.title) node.removeAttribute("title");
+      if (node.hidden !== Boolean(entry.hidden)) node.hidden = Boolean(entry.hidden);
+      return { entry, node, own: true, base: cls(entry.plain && "orbit-ui-meta-plain", entry.className) };
+    });
+    let rest = orderChildren(line, placed.map(p => p.node));
+    while (rest) { const n = rest.nextSibling; rest.remove(); rest = n; }
+    let after = null;
+    for (let i = placed.length - 1; i >= 0; i--) {
+      const { entry, node, own, base } = placed[i];
+      const sep = !node.hidden && Boolean(after) && !(after.entry.plain || after.entry.box === true || hasAny(after.node, META_PLAIN));
+      const box = sep && (entry.box === true || (entry.box !== false && hasAny(node, META_BOX)));
+      if (own) { const w = cls(base, sep && "has-sep", box && "is-box"); if (node.className !== w) node.className = w; }
+      else {
+        if (node.classList.contains("has-sep") !== sep) node.classList.toggle("has-sep", sep);
+        if (node.classList.contains("is-box") !== box) node.classList.toggle("is-box", box);
+      }
+      if (!node.hidden) after = placed[i];
+    }
+    drawn = placed;
+  }
+  update(items);
+  return { el: line, update };
+}
+
+function dialog(host, { title = "", hero, size = "default", footer = true, status = true, className = "", primary, cancel, focus, onOpen, onClose } = {}) {
+  const ownsModal = !(host?.modalEl && host?.contentEl), modal = ownsModal ? new (typingModal(obsidian.Modal))(host) : host;
+  let keyHandler = null, built = false, pressing = false, loading = null, openGen = 0;
+  const stopLoad = () => { loading?.state.destroy(); loading?.surface.destroy(); loading = null; };
+  const handle = {
+    modal, el: modal.modalEl, hero: null, title: null, body: null, footer: null, status: null, primary: null,
+    open() { modal.open(); return handle; },
+    close: () => modal.close(),
+    setTitle(text) { if (handle.title) refill(handle.title, text); },
+    setPrimary(btn) { handle.primary = btn || null; },
+    section: (t = "", opts = {}) => section(handle.body, t, opts),
+    load(run, { skeleton: skel = { shape: "detail" }, render, renderEmpty, renderError, label = "", isEmpty, deadlineMs } = {}) {
+      if (!handle.body) build();
+      stopLoad();
+      const { createLoadState } = __orbitUse("orbit-core/ui/load-state.js"), { loadSurface } = __orbitUse("orbit-core/ui/loading.js");
+      let state = null;
+      const surface = loadSurface(handle.body, { skeleton: skel, render, renderEmpty, renderError, label, retry: () => state?.retry() });
+      state = createLoadState({ ...(deadlineMs ? { deadlineMs } : {}), ...(isEmpty ? { isEmpty } : {}), onChange: s => surface.update(s) });
+      loading = { state, surface };
+      void state.request(run);
+      return state;
+    },
+    dispose,
+  };
+  function failedText(err, spec) {
+    return __orbitUse("orbit-core/ui/action-error.js").actionError(err, docOf(modal.contentEl)?.defaultView, DIALOG_FAILED_EVENT, spec.action || "primary");
+  }
+  async function runPrimary(btn, spec) {
+    if (pressing) return;
+    pressing = true;
+    const gen = openGen, open = () => gen === openGen;
+    let working = "";
+    handle.status?.clear?.();
+    const onSlow = () => { if (open()) handle.status?.set?.((working = t("Still working. This window closes when it is done."))); };
+    let res;
+    try {
+      const limits = { ...(Number(spec.deadlineMs) > 0 ? { deadlineMs: Number(spec.deadlineMs) } : {}), onSlow };
+      res = await __orbitUse("orbit-core/ui/loading.js").runBusy(btn, ({ signal } = {}) => spec.run?.(handle, { signal }), limits);
+    } catch (err) {
+      const text = failedText(err, spec);
+      if (open() && handle.status) handle.status.set(text, { tone: "error" });
+      else if (typeof obsidian.Notice === "function") new obsidian.Notice(text);
+      return;
+    } finally { pressing = false; }
+    if (!open()) return;
+    if (res !== false) modal.close();
+    else if (working && handle.status?.el?.textContent === working) handle.status.clear();
+  }
+  function build() {
+    if (built) return;
+    built = true;
+    openGen++;
+    const doc = reqLayers(modal.contentEl), sz = DIALOG_SIZES.includes(size) ? size : "default";
+    modal.modalEl.classList.add("orbit-ui-modal");
+    modal.modalEl.classList.toggle("mod-narrow", sz === "narrow");
+    modal.modalEl.classList.toggle("mod-wide", sz === "wide");
+    for (const c of String(className).split(/\s+/).filter(Boolean)) modal.modalEl.classList.add(c);
+    if (modal.titleEl) modal.titleEl.hidden = true;
+    const heroEl = add(modal.contentEl, "header", "orbit-ui-modal-hero");
+    const heading = add(heroEl, "h2", "orbit-ui-dialog-title", title);
+    heading.id = nextId(doc, "dialog-title");
+    modal.modalEl.removeAttribute("aria-label");
+    kit.setAttrs(modal.modalEl, { "aria-labelledby": heading.id, "aria-modal": "true" });
+    if (!modal.modalEl.getAttribute("role")) modal.modalEl.setAttribute("role", "dialog");
+    if (isNode(hero) || typeof hero === "function") fill(heroEl, hero);
+    else if (hero != null && hero !== false && String(hero)) add(heroEl, "p", "orbit-ui-dialog-lead", hero);
+    const bodyEl = add(modal.contentEl, "div", "orbit-ui-dialog-body");
+    const statusLine = status ? __orbitUse("orbit-core/ui/loading.js").statusLine(modal.contentEl) : null;
+    statusLine?.el?.classList?.add("orbit-ui-dialog-status");
+    Object.assign(handle, { hero: heroEl, title: heading, body: bodyEl, status: statusLine, footer: null, primary: null });
+    if (footer) {
+      const bar = add(modal.contentEl, "footer", "orbit-ui-modal-footer");
+      const start = add(bar, "div", "orbit-ui-dialog-actions mod-start");
+      add(bar, "span", "orbit-ui-spacer");
+      const end = add(bar, "div", "orbit-ui-dialog-actions mod-end");
+      handle.footer = { el: bar, start, end };
+      if (cancel) kit.button(end, { label: typeof cancel === "string" ? cancel : t("Cancel"), variant: "quiet", onClick: () => modal.close() }).dataset.action = "cancel";
+      if (primary) {
+        const btn = kit.button(end, { label: primary.label, icon: primary.icon, variant: primary.danger ? "primary danger" : "primary" });
+        btn.dataset.action = primary.action || "primary";
+        btn.addEventListener("click", () => { void runPrimary(btn, primary); });
+        handle.primary = btn;
+      }
+    }
+    if (typeof modal.scope?.register === "function") {
+      keyHandler = modal.scope.register(["Mod"], "Enter", e => {
+        if (composingKey(e) || docOf(modal.contentEl)?.activeElement?.closest?.(".orbit-ui-composer, [data-mod-enter]")) return true;
+        const p = handle.primary;
+        if (!p || p.disabled || p.getAttribute("aria-disabled") === "true" || !modal.contentEl.contains(p)) return true;
+        p.click();
+        return false;
+      });
+    }
+  }
+  function dispose() {
+    openGen++;
+    if (keyHandler) { modal.scope?.unregister?.(keyHandler); keyHandler = null; }
+    stopLoad();
+    handle.status?.clear?.();
+  }
+  if (ownsModal) {
+    modal.onOpen = () => {
+      build();
+      onOpen?.(handle);
+      const target = typeof focus === "function" ? focus(handle) : focus;
+      if (typeof target?.focus === "function") void Promise.resolve().then(() => { if (target.isConnected) target.focus(); });
+    };
+    modal.onClose = () => { try { onClose?.(handle); } finally { dispose(); built = false; modal.contentEl.replaceChildren(); } };
+  } else build();
+  return handle;
+}
+
+function section(parent, title = "", { className = "" } = {}) {
+  const box = add(parent, "section", cls("orbit-ui-modal-section", className));
+  if (title) add(box, "h3", "orbit-ui-modal-section-title", title);
+  return box;
+}
+
+function props(parent, rows = [], { className = "" } = {}) {
+  const doc = reqLayers(parent), list = add(parent, "dl", cls("orbit-ui-props", className)), drawn = new Map();
+  const sig = row => {
+    const k = typeof row.value === "function" ? "b" : isNode(row.value) ? "n" : "t";
+    return JSON.stringify([row.label ?? "", k, k === "t" ? String(row.value ?? "") : "", row.sig ?? null, row.field || "",
+      row.action ? [row.action.icon || "", row.action.label || "", row.action.action || ""] : null]);
+  };
+  function build(row, key) {
+    const term = mk(doc, "dt", "", row.label ?? ""), detail = mk(doc, "dd"), v = row.value;
+    term.dataset.key = detail.dataset.key = key;
+    if (typeof v === "function") v(detail);
+    else if (isNode(v)) detail.appendChild(v);
+    else if (v != null && v !== "") detail.appendChild(mk(doc, "span", "orbit-ui-prop-text", v));
+    if (row.field) detail.dataset.field = row.field;
+    if (row.action) {
+      const btn = kit.iconButton(detail, { icon: row.action.icon, label: row.action.label, size: "small", onClick: row.action.onClick });
+      btn.classList.add("orbit-ui-prop-action");
+      btn.dataset.action = row.action.action || "prop";
+    }
+    return { term, detail, value: v, signature: sig(row) };
+  }
+  function set(next = []) {
+    const seen = new Set();
+    const pairs = next.filter(Boolean).map((row, i) => {
+      const key = String(row.key ?? row.label ?? i);
+      seen.add(key);
+      let e = drawn.get(key);
+      const stale = !e || e.signature !== sig(row) || (typeof row.value === "function" ? row.sig == null : isNode(row.value) && e.value !== row.value);
+      if (stale) { if (e) { e.term.remove(); e.detail.remove(); } e = build(row, key); drawn.set(key, e); }
+      const h = Boolean(row.hidden);
+      if (e.term.hidden !== h) e.term.hidden = h;
+      if (e.detail.hidden !== h) e.detail.hidden = h;
+      return e;
+    });
+    for (const [k, e] of drawn) if (!seen.has(k)) { e.term.remove(); e.detail.remove(); drawn.delete(k); }
+    orderChildren(list, pairs.flatMap(e => [e.term, e.detail]));
+  }
+  set(rows);
+  return { el: list, set, row(k) { const e = drawn.get(String(k)); return e ? { term: e.term, detail: e.detail } : null; } };
+}
+
+function disclosure(parent, { title = "", note = "", open = false, onToggle, build, className = "" } = {}) {
+  reqLayers(parent);
+  const root = add(parent, "details", cls("orbit-ui-section", className));
+  const summary = add(root, "summary", "orbit-ui-section-header");
+  const titleEl = fill(add(summary, "span", "orbit-ui-section-title"), title);
+  const noteEl = add(summary, "span", "orbit-ui-section-note");
+  const body = add(root, "div", "orbit-ui-section-body"), book = kit.listenBook();
+  let built = false, quiet = null;
+  const buildOnce = () => { if (!built && typeof build === "function") { built = true; build(body); } };
+  const setNote = text => { refill(noteEl, text); noteEl.hidden = text == null || text === false || text === ""; };
+  const setOpen = next => { const v = Boolean(next); if (v) buildOnce(); root.classList.remove("is-unfolding"); if (root.open !== v) { quiet = v; root.open = v; } };
+  book.add(summary, "click", () => { if (!root.open) { buildOnce(); root.classList.add("is-unfolding"); } });
+  book.add(root, "toggle", () => {
+    if (root.open) buildOnce(); else root.classList.remove("is-unfolding");
+    if (quiet !== null) { const exp = quiet; quiet = null; if (exp === root.open) return; }
+    onToggle?.(root.open);
+  });
+  setNote(note);
+  setOpen(open);
+  return { el: root, summary, title: titleEl, note: noteEl, body, setOpen, setNote, setTitle: s => refill(titleEl, s), get open() { return root.open; }, get built() { return built; }, dispose: () => book.clear() };
+}
+
+module.exports = { DIALOG_SIZES, dialog, props, disclosure, meta };
+
+},
+"orbit-core/styles/structures.css": (module, exports) => {
+module.exports = ".modal.orbit-ui-modal .orbit-ui-dialog-title {\n  margin: 0;\n  color: var(--text-normal);\n  font: 650 20px / 1.3 var(--font-interface);\n  letter-spacing: -.01em;\n  overflow-wrap: anywhere;\n}\n.modal.orbit-ui-modal.mod-narrow .orbit-ui-dialog-title { font-size: 17px; }\n.modal.orbit-ui-modal .orbit-ui-dialog-lead {\n  margin: 0;\n  color: var(--text-muted);\n  font-size: 13px;\n  line-height: 1.5;\n}\n.orbit-ui-dialog-body {\n  display: flex;\n  flex-direction: column;\n  min-width: 0;\n}\n.orbit-ui-dialog-status { margin-top: 16px; }\n.orbit-ui-dialog-actions {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 8px;\n  min-width: 0;\n}\n.orbit-ui-props > [hidden] { display: none; }\n.orbit-ui-section-note {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.orbit-ui-section-note { color: var(--text-muted); font: var(--orbit-ui-meta-size) / 1.3 var(--font-interface); }\n.orbit-ui-section-body { min-width: 0; }\ndetails.orbit-ui-section.is-unfolding[open] > .orbit-ui-section-body {\n  animation: orbit-ui-unfold var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n@keyframes orbit-ui-unfold { from { opacity: 0; transform: translateY(-4px); } }\n.orbit-ui-meta > .has-sep::after {\n  content: \"\\2060\u00b7\";\n  margin-inline-start: 8px;\n  color: var(--text-faint);\n  font-style: normal;\n  font-weight: 400;\n}\n.orbit-ui-meta > .has-sep.is-box {\n  position: relative;\n  margin-inline-end: calc(8px + var(--orbit-ui-meta-size) * .3);\n}\n.orbit-ui-meta > .has-sep.is-box::after {\n  position: absolute;\n  top: 50%;\n  inset-inline-start: 100%;\n  transform: translateY(-50%);\n  font: var(--orbit-ui-meta-size) / 1 var(--font-interface);\n  letter-spacing: normal;\n}\n@media (prefers-reduced-motion: reduce) {\n  details.orbit-ui-section.is-unfolding[open] > .orbit-ui-section-body { animation: none; }\n}\n.orbit-ui-dialog-body[hidden], .orbit-ui-dialog-actions[hidden] { display: none; }\n";
+},
+"orbit-core/runtime/cache-age.js": (module, exports) => {
 "use strict";
 
-const OBSIDIAN_COMMENT_SCAN_MAX_CHARS = 4096;
-const QUOTE_PREFIX = /^(?:[ \t]{0,3}>[ \t]?)*/;
-const FENCE_MARKER = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
+function cacheAge(at, now = Date.now()) {
+  return Number.isFinite(at) && at > 0 && at <= now ? now - at : Infinity;
+}
 
-function parseFenceOpen(line) {
-  const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(String(line || ""));
-  return m && !(m[1][0] === "`" && (m[2] || "").includes("`")) ? { char: m[1][0], length: m[1].length, info: m[2] || "" } : null;
+module.exports = { cacheAge };
+
+},
+"orbit-projects/src/github.js": (module, exports) => {
+"use strict";
+
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+
+const DEFAULT_BASE = "https://api.github.com";
+const USER_AGENT = "Orbit-Projects/0.1.0";
+const API_VERSION = "2022-11-28";
+const JSON_TYPE = "application/vnd.github+json";
+const FULL_TYPE = "application/vnd.github.full+json";
+const HTML_TYPE = "application/vnd.github.html+json";
+const PAGE_SIZE = 100;
+const DEFAULT_TIMEOUT_MS = 15000;
+const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+const RETRY_FIRST_MS = 15000;
+const RETRY_MAX_MS = 300000;
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+const ERRORS = {
+  auth: () => t("GitHub did not accept the token."),
+  rate: () => t("GitHub's rate limit is reached."),
+  sso: () => t("GitHub requires single sign-on (SSO) authorization for this organization. Authorize your token or GitHub CLI for SSO first."),
+  permissions: () => t("This GitHub token does not have sufficient permissions for this action. Check its repository and account permissions."),
+  access: () => t("The repository is private or does not exist for this account."),
+  invalid: () => t("GitHub refused the request."),
+  "review-unavailable": () => t("Only an open pull request by someone else can be reviewed here."),
+  offline: () => t("GitHub could not be reached."),
+};
+
+class GitHubError extends Error {
+  constructor(code, status = 0, reset = 0, detail = "") {
+    super(detail || (Object.hasOwn(ERRORS, code) ? ERRORS[code]() : t("GitHub answered with an error.")));
+    this.name = "GitHubError";
+    this.code = code;
+    this.status = status;
+    if (reset) this.reset = reset;
+  }
 }
-function isFenceClose(line, open) {
-  if (!open) return false;
-  const m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(String(line || ""));
-  return Boolean(m && m[1][0] === open.char && m[1].length >= open.length);
+
+function mergeRefusal(status, message) {
+  if (status === 409) return t("Head branch was modified. Review and try the merge again.");
+  if (/approving review|reviews? (?:is |are )?required|required approvals?/i.test(message)) return t("GitHub needs more approvals before it can merge this pull request.");
+  if (/required (?:status )?checks?\b/i.test(message)) return t("A required check has not passed, so GitHub did not merge the pull request.");
+  if (/\bconflicts?\b/i.test(message)) return t("Resolve the merge conflicts and try again.");
+  if (/(?:merge method|squash merges?|rebase merges?|merge commits?).*(?:not allowed|not enabled|disabled)/i.test(message)) return t("This repository does not allow the selected merge method.");
+  if (/not mergeable/i.test(message)) return t("GitHub cannot merge this pull request; check its status on GitHub.");
+  return "";
 }
-const isMathFenceLine = line => /^ {0,3}\$\$/.test(String(line || ""));
-function closesMathBlock(line) {
-  const text = String(line ?? "");
-  for (let i = text.indexOf("$$"); i >= 0; i = text.indexOf("$$", i + 2)) {
-    let slashes = 0;
-    for (let j = i - 1; j >= 0 && text[j] === "\\"; j--) slashes++;
-    if (slashes % 2 === 0) return true;
+
+const retryDelay = failures => Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** (failures - 1));
+const retryPending = (until, now) => until > now && until - now <= RETRY_MAX_MS;
+
+function loopbackHttpAllowed(flag) {
+  if (typeof flag === "boolean") return flag;
+  if (typeof flag === "function") return Boolean(flag());
+  if (globalThis.__ORBIT_PROJECTS_ALLOW_LOOPBACK_HTTP__ === true) return true;
+  try { return process.env?.ORBIT_PROJECTS_ALLOW_HTTP === "1" || process.env?.ORBIT_E2E_ALLOW_HTTP === "1"; }
+  catch { return false; }
+}
+
+const isLoopback = h => LOOPBACK.has(String(h || "").toLowerCase());
+
+function badIp(hostname) {
+  const host = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host || host.includes(":")) return true;
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!m) return false;
+  const [a, b, c, d] = m.slice(1).map(Number);
+  return a > 255 || b > 255 || c > 255 || d > 255 || !a || a === 10 || a === 127
+    || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+    || (a === 100 && b >= 64 && b <= 127) || (a === 198 && (b === 18 || b === 19));
+}
+
+const allowedUrl = (u, allowLb) => {
+  const lb = isLoopback(u.hostname);
+  return u.protocol === "http:" ? Boolean(loopbackHttpAllowed(allowLb) && lb) : u.protocol === "https:" && (lb || !badIp(u.hostname));
+};
+
+function normalizeBase(v, opts = {}) {
+  if (typeof v !== "string" || !v.trim()) return null;
+  let u;
+  try { u = new URL(v.trim()); } catch { return null; }
+  return !u.username && !u.password && !u.search && !u.hash && allowedUrl(u, opts?.allowLoopbackHttp)
+    ? `${u.origin}${u.pathname.replace(/\/+$/, "")}` : null;
+}
+
+const isGitHubCom = b => normalizeBase(b) === DEFAULT_BASE;
+
+function isCardBaseCompatible(b, opts = {}) {
+  const n = normalizeBase(b, opts);
+  if (!n || n === DEFAULT_BASE) return Boolean(n);
+  try { return loopbackHttpAllowed(opts?.allowLoopbackHttp) && isLoopback(new URL(n).hostname); }
+  catch { return false; }
+}
+
+const lowerHeaders = h => Object.fromEntries(Object.entries(h || {}).map(([k, v]) => [k.toLowerCase(), Array.isArray(v) ? v.join(", ") : String(v ?? "")]));
+
+function decoderFor(enc) {
+  const z = require("zlib");
+  const e = String(enc || "").trim().toLowerCase();
+  return e === "gzip" || e === "x-gzip" ? z.createGunzip() : e === "deflate" ? z.createInflate()
+    : e === "br" && typeof z.createBrotliDecompress === "function" ? z.createBrotliDecompress() : null;
+}
+
+function createTransport({ allowLoopbackHttp = false, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  const agents = {};
+  const send = ({ url, method = "GET", headers = {}, body, signal } = {}) => new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new Error("Request aborted"));
+    let parsed;
+    try { parsed = new URL(String(url || "")); } catch { return reject(new Error("Invalid URL")); }
+    if (!allowedUrl(parsed, allowLoopbackHttp)) return reject(new Error("Refusing request target"));
+    const mod = parsed.protocol === "http:" ? require("http") : require("https");
+    const agent = (agents[parsed.protocol] ||= new mod.Agent({ keepAlive: true, maxSockets: 6 }));
+    const has = n => Object.keys(headers || {}).some(k => k.toLowerCase() === n && String(headers[k] || "").trim());
+    const reqHeaders = { ...(has("user-agent") ? {} : { "User-Agent": USER_AGENT }), ...(has("accept-encoding") ? {} : { "Accept-Encoding": "gzip, deflate, br" }), ...headers };
+    let settled = false;
+    const onAbort = () => req.destroy(new Error("Request aborted"));
+    const done = (err, res) => { if (!settled) { settled = true; signal?.removeEventListener?.("abort", onAbort); err ? reject(err) : resolve(res); } };
+    const lost = err => {
+      if (settled || !req.reusedSocket || signal?.aborted || agents[parsed.protocol] !== agent) return done(err);
+      for (const idle of Object.values(agent.freeSockets).flat()) idle.destroy();
+      return method === "GET" && err?.code ? done(null, send({ url, headers, signal })) : done(err);
+    };
+    const req = mod.request(parsed, { method, headers: reqHeaders, timeout: timeoutMs, agent }, res => {
+      const status = +res.statusCode || 0;
+      const rh = lowerHeaders(res.headers);
+      if (status >= 300 && status < 400 && status !== 304) { res.resume(); return done(null, { status, headers: rh, text: "", redirected: true }); }
+      const chunks = [];
+      const dec = status === 204 || status === 304 ? null : decoderFor(rh["content-encoding"]);
+      let total = 0;
+      let rx = 0;
+      if (dec) res.on("data", c => { rx += c.length; });
+      const stream = dec ? res.pipe(dec) : res;
+      stream.on("data", c => {
+        if ((total += c.length) > MAX_RESPONSE_BYTES) { const e = new Error("Response too large"); done(e); req.destroy(e); dec?.destroy(); }
+        else chunks.push(c);
+      });
+      stream.on("end", () => done(null, { status, headers: rh, text: Buffer.concat(chunks).toString("utf8") }));
+      stream.on("error", err => (dec && !rx && err?.code === "Z_BUF_ERROR" ? done(null, { status, headers: rh, text: "" }) : done(err)));
+      if (dec) res.on("error", done);
+    });
+    signal?.addEventListener?.("abort", onAbort, { once: true });
+    req.on("timeout", () => req.destroy(new Error("Request timed out")));
+    req.on("error", lost);
+    if (body !== undefined) req.write(body);
+    req.end();
+  });
+  send.destroy = () => { for (const k of Object.keys(agents)) { agents[k]?.destroy?.(); delete agents[k]; } };
+  return send;
+}
+
+const encodePath = v => String(v).split("/").map(encodeURIComponent).join("/");
+const linksOf = h => Object.fromEntries(String(h || "").split(",").map(p => /<([^>]+)>[^;]*;\s*rel="([^"]+)"/.exec(p.trim())).filter(Boolean).map(m => [m[2], m[1]]));
+
+function parseCardUrl(raw) {
+  let u;
+  try { u = new URL(String(raw || "").trim()); } catch { return null; }
+  if (u.protocol !== "https:" || u.hostname.toLowerCase() !== "github.com" || u.username || u.password) return null;
+  const [owner, name, kind, ref, ...rest] = u.pathname.split("/").filter(Boolean);
+  const repo = owner && name ? `${owner}/${name}` : "";
+  if (!/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(repo)) return null;
+  if (!kind) return { kind: "repo", repo };
+  if (kind === "commit" && /^[0-9a-f]{7,40}$/i.test(ref || "") && !rest.length) return { kind: "commit", repo, sha: ref.toLowerCase() };
+  if ((kind === "issues" || kind === "pull") && /^\d{1,9}$/.test(ref || "") && (kind === "pull" || !rest.length)) return { kind: kind === "pull" ? "pull" : "issue", repo, number: +ref };
+  return null;
+}
+
+const cardKey = c => {
+  if (!c?.repo) return "";
+  const r = c.repo.toLowerCase();
+  return c.kind === "repo" ? `${r}#repo` : c.kind === "commit" ? `${r}@${String(c.sha || "").toLowerCase()}` : `${r}#${c.number}`;
+};
+
+function cardSummary(b, hint = null) {
+  if (!b || typeof b !== "object") return null;
+  if (hint?.kind === "repo" || (typeof b.full_name === "string" && b.stargazers_count !== undefined)) {
+    const repo = String(b.full_name || hint?.repo || "");
+    return repo ? { repo, kind: "repo", title: repo, text: String(b.description || ""), stars: +b.stargazers_count || 0, language: String(b.language || "") } : null;
+  }
+  if (hint?.kind === "commit" || (typeof b.sha === "string" && b.commit)) {
+    const sha = String(b.sha || hint?.sha || "").toLowerCase();
+    const repo = String(hint?.repo || "");
+    if (!sha || !repo) return null;
+    return {
+      repo,
+      kind: "commit",
+      sha,
+      title: String(b.commit?.message || "").split(/\r?\n/)[0],
+      author: String(b.author?.login || b.commit?.author?.name || ""),
+      updated: String(b.commit?.committer?.date || b.commit?.author?.date || ""),
+    };
+  }
+  if (!Number.isInteger(b.number)) return null;
+  const repo = String(hint?.repo || /github\.com\/([^/]+\/[^/]+)/.exec(String(b.html_url || ""))?.[1] || "");
+  if (!repo) return null;
+  const pull = Boolean(b.pull_request || hint?.kind === "pull" || /\/pull\/\d+/.test(String(b.html_url || "")));
+  const merged = Boolean(b.merged_at || b.pull_request?.merged_at || b.merged);
+  return {
+    repo, number: b.number, kind: pull ? "pull" : "issue", title: String(b.title || ""),
+    state: merged ? "merged" : b.state === "closed" ? "closed" : "open",
+    draft: Boolean(b.draft), author: String(b.user?.login || ""), updated: String(b.updated_at || ""),
+  };
+}
+
+function splitRepo(r) { const p = String(r || "").split("/"); if (p.length !== 2 || !p[0] || !p[1]) throw new GitHubError("invalid"); return p; }
+
+function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthError = null, allowLoopbackHttp, inflight = new Map(), rate = null } = {}) {
+  const base = normalizeBase(apiBase, { allowLoopbackHttp });
+  if (!base) throw new GitHubError("invalid");
+  const bu = new URL(base);
+  const origin = bu.origin;
+  const prefix = bu.pathname.replace(/\/+$/, "");
+  const graphqlUrl = `${origin}${prefix.endsWith("/v3") ? `${prefix.slice(0, -3)}/graphql` : `${prefix}/graphql`}`;
+  const own = tUrl => { try { const u = new URL(tUrl); return u.origin === origin && (u.pathname === prefix || u.pathname.startsWith(`${prefix}/`) || tUrl === graphqlUrl); } catch { return false; } };
+  const shared = (k, run) => inflight.get(k) || (() => { const p = Promise.resolve().then(run).finally(() => { if (inflight.get(k) === p) inflight.delete(k); }); inflight.set(k, p); return p; })();
+  const parseJson = (txt, st) => { if (!txt) return null; try { return JSON.parse(txt); } catch { throw new GitHubError("failed", st); } };
+  const resourceOf = target => target === graphqlUrl ? "graphql" : target.startsWith(`${base}/search/`) ? "search" : "core";
+  const failOf = (st, h, txt, tUrl) => {
+    if (st === 401) { try { onAuthError?.({ status: 401, url: tUrl, base }); } catch {} return new GitHubError("auth", st); }
+    if (st === 403 && h["x-github-sso"]) return new GitHubError("sso", st);
+    let msg = "";
+    if ((st === 403 || st === 405) && txt) {
+      try { msg = String(JSON.parse(txt)?.message || "").replace(/[\r\n]+/g, " ").trim().slice(0, 200); } catch {}
+    }
+    const ra = +h["retry-after"];
+    if (st === 429 || (st === 403 && (h["x-ratelimit-remaining"] === "0" || ra > 0 || /secondary rate limit|abuse detection/i.test(msg)))) {
+      return Object.assign(new GitHubError("rate", st, (ra > 0 ? ra * 1000 + Date.now() : 0) || +h["x-ratelimit-reset"] * 1000 || 0), {
+        limit: h["x-ratelimit-remaining"] === "0" ? "primary" : "secondary", resource: String(h["x-ratelimit-resource"] || resourceOf(tUrl)),
+      });
+    }
+    if (st === 403) {
+      let isUser = false;
+      try { isUser = new URL(tUrl).pathname === `${prefix}/user`; } catch {}
+      return new GitHubError(h["x-accepted-github-permissions"] || isUser || /resource not accessible|insufficient|scope|administrative rules/i.test(msg) ? "permissions" : "access", st);
+    }
+    if (st === 405 || st === 409) {
+      const detail = /\/pulls\/\d+\/merge$/.test(tUrl) ? mergeRefusal(st, msg) : "";
+      return new GitHubError("invalid", st, 0, detail);
+    }
+    return new GitHubError(st === 404 || st === 410 ? "access" : st === 422 ? "invalid" : st ? "failed" : "offline", st);
+  };
+
+  async function exchange(method, tUrl, { accept = JSON_TYPE, body, etag = "", signal } = {}) {
+    if (!own(tUrl)) throw new GitHubError("invalid");
+    const headers = {
+      Accept: accept, "User-Agent": USER_AGENT, "X-GitHub-Api-Version": API_VERSION,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(etag && method === "GET" ? { "If-None-Match": etag } : {}),
+      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+    };
+    let ans;
+    try { ans = await request({ url: tUrl, method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, signal }); }
+    catch (e) {
+      if (e?.code === "session-changed" || e?.name === "AbortError" || e?.code === "ABORT_ERR" || signal?.aborted) throw e;
+      const error = new GitHubError("offline");
+      if (["ENOTFOUND", "ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH"].includes(e?.code)) error.notSent = true;
+      throw error;
+    }
+    if (ans?.redirected || (ans?.url && !own(ans.url))) throw new GitHubError("invalid", +ans?.status || 302);
+    const st = +ans?.status || 0;
+    const rh = lowerHeaders(ans?.headers);
+    if (st >= 300 && st < 400 && st !== 304) throw new GitHubError("invalid", st);
+    rate?.noteHeaders?.(rh, resourceOf(tUrl));
+    return { status: st, headers: rh, text: ans?.text || "", links: linksOf(rh.link) };
+  }
+
+  const runRequest = (target, work) => rate?.request ? rate.request(resourceOf(target), work) : work();
+
+  function fetchJson(method, tUrl, { accept = JSON_TYPE, body, etag = "", signal, allow304 = false, fresh = false } = {}) {
+    const run = () => runRequest(tUrl, async () => {
+      const { status, headers, text, links } = await exchange(method, tUrl, { accept, body, etag, signal });
+      if (allow304 && status === 304) return { status, body: null, etag: headers.etag || etag, links, headers };
+      if (status < 200 || status >= 300) throw failOf(status, headers, text, tUrl);
+      return { status, body: parseJson(text, status), etag: headers.etag || "", links, headers };
+    });
+    return method === "GET" && !fresh ? shared(`${allow304 ? "C" : "G"} ${accept} ${tUrl} ${etag}`, run) : run();
+  }
+
+  const url = (p, q = {}) => {
+    const sp = new URLSearchParams();
+    for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null && v !== "") sp.set(k, String(v));
+    const s = sp.toString();
+    return `${base}${p}${s ? `?${s}` : ""}`;
+  };
+  const req = async (m, p, o = {}, q) => (await fetchJson(m, url(p, q), o)).body;
+  const repoPath = r => { const [o, n] = splitRepo(r); return `/repos/${encodeURIComponent(o)}/${encodeURIComponent(n)}`; };
+  const num = v => { if (!Number.isInteger(v) || v < 1) throw new GitHubError("invalid"); return v; };
+  const absent = async fn => { try { return await fn(); } catch (e) { if (e?.code === "access" && (e.status === 404 || e.status === 410)) return null; throw e; } };
+
+  return {
+    base, graphqlUrl, url, repoPath,
+    conditional: (target, opts = {}) => (!own(target) ? Promise.reject(new GitHubError("invalid")) : fetchJson("GET", target, { ...opts, allow304: true })),
+    async graphql(query, variables = {}, { signal } = {}) {
+      if (!token) throw new GitHubError("auth", 401);
+      return runRequest(graphqlUrl, async () => {
+        const { status, headers, text } = await exchange("POST", graphqlUrl, { body: { query, variables }, signal });
+        if (status < 200 || status >= 300) throw failOf(status, headers, text, graphqlUrl);
+        const ans = parseJson(text, status);
+        const errors = Array.isArray(ans?.errors) ? ans.errors.map(e => ({ type: String(e?.type || e?.extensions?.code || ""), path: Array.isArray(e?.path) ? e.path.map(String) : [] })) : [];
+        if (errors.some(e => e.type.toUpperCase() === "RATE_LIMITED")) {
+          const reset = Date.parse(ans?.data?.rateLimit?.resetAt) || +headers["x-ratelimit-reset"] * 1000 || 0;
+          throw Object.assign(new GitHubError("rate", 429, reset), { resource: "graphql", graphqlErrors: errors });
+        }
+        if (!ans?.data || typeof ans.data !== "object") throw Object.assign(new GitHubError("invalid", status), { graphqlErrors: errors });
+        return { data: ans.data, errors };
+      });
+    },
+    viewer: () => req("GET", "/user"),
+    repo: r => req("GET", repoPath(r)),
+    pull: (r, n, { fresh = false } = {}) => req("GET", `${repoPath(r)}/pulls/${num(n)}`, { accept: FULL_TYPE, fresh }),
+    addComment: (r, n, body) => req("POST", `${repoPath(r)}/issues/${num(n)}/comments`, { accept: FULL_TYPE, body: { body: String(body) } }),
+    review: (r, n, { event, body = "", sha }) => {
+      if (!sha || !["APPROVE", "REQUEST_CHANGES", "COMMENT"].includes(event)) throw new GitHubError("invalid");
+      return req("POST", `${repoPath(r)}/pulls/${num(n)}/reviews`, { accept: FULL_TYPE, body: { event, commit_id: sha, ...(body ? { body: String(body) } : {}) } });
+    },
+    mergePull: (r, n, { method = "squash", title, message, sha } = {}) => {
+      if (!sha || !["merge", "squash", "rebase"].includes(method)) throw new GitHubError("invalid");
+      return req("PUT", `${repoPath(r)}/pulls/${num(n)}/merge`, { body: { merge_method: method, sha, ...(title ? { commit_title: title } : {}), ...(message ? { commit_message: message } : {}) } });
+    },
+    addReaction: (r, n, content) => req("POST", `${repoPath(r)}/issues/${num(n)}/reactions`, { body: { content: String(content) } }),
+    ref: (r, b) => absent(async () => (await req("GET", `${repoPath(r)}/git/ref/heads/${encodePath(b)}`))?.object?.sha || null),
+    commit: (r, sha) => req("GET", `${repoPath(r)}/commits/${encodeURIComponent(sha)}`),
+    createRef: (r, b, sha) => req("POST", `${repoPath(r)}/git/refs`, { body: { ref: `refs/heads/${b}`, sha } }),
+    deleteRef: (r, b) => req("DELETE", `${repoPath(r)}/git/refs/heads/${encodePath(b)}`),
+    getContent: (r, p, ref) => absent(async () => {
+      const b = await req("GET", `${repoPath(r)}/contents/${encodePath(p)}`, {}, { ref });
+      return typeof b?.sha === "string" ? { sha: b.sha, text: b.encoding === "base64" ? Buffer.from(String(b.content || "").replace(/\s+/g, ""), "base64").toString("utf8") : null } : null;
+    }),
+    putContent: (r, p, { message, text, branch, sha }) => req("PUT", `${repoPath(r)}/contents/${encodePath(p)}`, {
+      body: { message: String(message), content: Buffer.from(String(text), "utf8").toString("base64"), branch, ...(sha ? { sha } : {}) },
+    }),
+    createPull: (r, { title, head, base: into, body = "", draft = false }) => req("POST", `${repoPath(r)}/pulls`, { body: { title, head, base: into, body, draft } }),
+    async openPulls(r, { head } = {}) {
+      const [o] = splitRepo(r);
+      const start = url(`${repoPath(r)}/pulls`, { state: "open", per_page: PAGE_SIZE, ...(head ? { head: `${o}:${head}` } : {}) });
+      const { readPages } = __orbitUse("orbit-core/projects/pages.js");
+      const read = (u, opts) => fetchJson("GET", u, { ...opts, allow304: true });
+      const { rows } = await readPages(read, start, { maxPages: 50, key: p => p.number });
+      return rows.filter(p => !head || p.head?.ref === head);
+    },
+  };
+}
+
+module.exports = {
+  DEFAULT_BASE, USER_AGENT, MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_MS, PAGE_SIZE, JSON_TYPE, HTML_TYPE,
+  GitHubError, RETRY_MAX_MS, retryDelay, retryPending, loopbackHttpAllowed, normalizeBase, isGitHubCom, isCardBaseCompatible,
+  createTransport, createClient, parseCardUrl, cardKey, cardSummary,
+};
+
+},
+"orbit-core/projects/pages.js": (module, exports) => {
+"use strict";
+
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+
+const RECHECK_WIDTH = 3;
+
+const incomplete = () => Object.assign(new Error(t("GitHub's answer was incomplete. Try again.")), { code: "incomplete" });
+const moved = () => Object.assign(incomplete(), { moved: true });
+const opaque = etag => etag.replace(/^W\//, "");
+
+async function conditional(read, url, cached, { fresh = false, ...options } = {}) {
+  const etag = fresh ? "" : cached?.etag || "";
+  let ans = await read(url, { ...options, etag, fresh });
+  if (ans.status === 304 && (!etag || (ans.etag && opaque(ans.etag) !== opaque(etag)))) {
+    ans = await read(url, { ...options, etag: "", fresh: true });
+    if (ans.status === 304) throw incomplete();
+  }
+  if (ans.status !== 304 && (ans.status !== 200 || ans.body == null)) throw incomplete();
+  return ans;
+}
+
+function pageOf(url) {
+  let raw;
+  try { raw = new URL(url).searchParams.get("page"); } catch { throw incomplete(); }
+  if (raw === null) return null;
+  if (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(Number(raw))) throw incomplete();
+  return Number(raw);
+}
+
+function follows(start, next, index) {
+  const base = new URL(start);
+  const number = pageOf(next);
+  const target = new URL(next);
+  if (target.origin !== base.origin || target.username || target.password || target.hash || (number !== null && number !== index + 1)) return false;
+  if (target.pathname !== base.pathname) {
+    const alias = target.pathname.replace(/\/repositories\/\d+\//, "/repositories/");
+    if (alias === target.pathname || alias !== base.pathname.replace(/\/repos\/[^/]+\/[^/]+\//, "/repositories/")) return false;
+  }
+  return [...base.searchParams].every(([k, v]) => k === "page" || target.searchParams.get(k) === v);
+}
+
+async function readOnce(read, start, {
+  maxPages, width = 1, limit = Infinity, truncate = false, previous = () => null,
+  field, slim = r => r, key = r => r.id, include, onChunk, fresh = false, ...options
+}) {
+  const pages = [], seen = new Set();
+  let next = start, last = 0, told = 0, changed = false, count = 0;
+
+  const load = async (url, old, anew) => {
+    const fullEnd = old && !old.links?.next && old.size === Number(new URL(url).searchParams.get("per_page"));
+    const cached = !fullEnd && old?.links && Array.isArray(old.rows) ? old : null;
+    const ans = await conditional(read, url, cached, { ...options, fresh: anew });
+    if (ans.status === 304) return cached;
+    const source = field ? ans.body[field] : ans.body;
+    if (!Array.isArray(source) || ans.body.incomplete_results) throw incomplete();
+    const rows = source.map(slim);
+    if (rows.some(row => !row || key(row) == null)) throw incomplete();
+    return {
+      url, etag: ans.etag || "", links: ans.links || {}, size: source.length,
+      rows: include ? rows.filter(include) : rows, total: ans.body.total_count ?? null,
+    };
+  };
+
+  while (next && pages.length < maxPages && count < limit) {
+    const n = pages.length + 1;
+    const batch = Math.min(width, Math.max(1, Math.min(last, maxPages) - n + 1));
+    const answers = await Promise.all(Array.from({ length: batch }, async (_, i) => {
+      const target = new URL(next);
+      if (i) target.searchParams.set("page", String(n + i));
+      const url = i ? target.href : next;
+      const old = previous(url);
+      const page = await load(url, old, fresh);
+      return { page, stored: page === old };
+    }));
+    for (const { page, stored } of answers) {
+      if (!next) break;
+      const index = pages.length + 1;
+      next = page.links.next || "";
+      if (!stored) changed = true;
+      const end = page.links.last ? pageOf(page.links.last) : null;
+      if (end !== null && page.size && (end < index || (next && end === index))) throw incomplete();
+      last = end ?? last;
+      if (!stored) told = end ?? told;
+      if (next && (!page.size || !follows(start, next, index))) throw incomplete();
+      if (!next && told > index) throw moved();
+      for (const row of page.rows) {
+        const id = key(row);
+        if (seen.has(id)) throw moved();
+        seen.add(id);
+      }
+      pages.push(page);
+      const chunk = page.rows.slice(0, limit - count);
+      count += chunk.length;
+      if (chunk.length) onChunk?.(chunk, { page: index, done: index, total: Math.min(maxPages, Math.max(index, last, index + Number(!!next))) });
+    }
+  }
+  const complete = !next && seen.size <= limit;
+  if (!complete && !truncate) throw incomplete();
+
+  const recheck = async i => {
+    const page = pages[i], keys = new Set(page.rows.map(key));
+    pages[i] = await load(page.url, page, false);
+    const { rows, links } = pages[i];
+    if (rows.length !== keys.size || !rows.every(row => keys.has(key(row))) || !links.next) throw moved();
+  };
+  for (let i = 0; changed && i < pages.length - 1; i += RECHECK_WIDTH) {
+    await Promise.all(Array.from({ length: Math.min(RECHECK_WIDTH, pages.length - 1 - i) }, (_, j) => recheck(i + j)));
+  }
+  return { pages, complete, total: pages.at(-1)?.total ?? null, rows: pages.flatMap(p => p.rows).slice(0, limit) };
+}
+
+async function readPages(read, start, options) {
+  try { return await readOnce(read, start, options); }
+  catch (error) { if (!error?.moved) throw error; }
+  return readOnce(read, start, options);
+}
+
+module.exports = { conditional, incomplete, readPages };
+
+},
+"orbit-projects/src/own-dialog.js": (module, exports) => {
+"use strict";
+
+const { dialog } = __orbitUse("orbit-core/ui/structures.js");
+const { showToAuthor } = __orbitUse("orbit-core/collab/open-draft.js");
+
+function ownDialog(plugin, { onOpen, onClose, ...options }) {
+  let authorOnly = null;
+  return dialog(plugin.app, {
+    ...options,
+    onOpen(handle) {
+      onOpen(handle);
+      authorOnly = showToAuthor(handle.modal, { actor: () => plugin.actor(), head: () => handle.hero });
+    },
+    onClose() { authorOnly?.end(); onClose?.(); },
+  });
+}
+
+module.exports = { ownDialog };
+
+},
+"orbit-core/collab/open-draft.js": (module, exports) => {
+"use strict";
+
+const { t, registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
+
+registerCatalogs?.([() => __orbitUse("orbit-core/locales/shared/drafts.js")]);
+
+function showToAuthor(dialog, { actor, author = "", head = () => null }) {
+  const { app: { workspace }, contentEl } = dialog;
+  let account = author, hidden = null;
+  const focusIn = () => { const { activeElement } = contentEl.ownerDocument; return activeElement && contentEl.contains(activeElement) ? activeElement : null; };
+
+  const hide = () => {
+    const kit = __orbitUse("orbit-core/ui/ui-kit.js"), top = head(), nodes = [...contentEl.children].filter(node => node !== top), focus = focusIn();
+    const { el: note } = __orbitUse("orbit-core/ui/controls.js").banner(contentEl, {
+      live: true, text: t("@{login} started this dialog. What that account typed stays here while the dialog is open, and shows again when it is signed in.", { login: account }),
+    });
+    const foot = kit.el(contentEl, "footer", "orbit-ui-modal-footer");
+    kit.el(foot, "span", "orbit-ui-spacer");
+    kit.button(foot, { label: t("Close"), variant: "quiet", onClick: () => dialog.close() });
+    note.tabIndex = -1;
+    if (focus) note.focus();
+    for (const node of nodes) node.remove();
+    hidden = { nodes, focus, cover: [note, foot] };
+  };
+  const show = () => {
+    const { nodes, focus, cover } = hidden;
+    hidden = null;
+    for (const node of nodes) contentEl.appendChild(node);
+    if (focus && focusIn()) focus.focus({ preventScroll: true });
+    for (const node of cover) node.remove();
+  };
+  const look = () => {
+    const now = actor();
+    account ||= now || "";
+    if (now && (now !== account) !== Boolean(hidden)) (hidden ? show : hide)();
+    return !hidden;
+  };
+
+  look();
+  const ref = workspace.on("orbit-identity:changed", look);
+  return { get author() { return account; }, get away() { return Boolean(hidden); }, look, end: () => workspace.offref(ref) };
+}
+
+module.exports = { showToAuthor };
+
+},
+"orbit-core/locales/shared/drafts.js": (module, exports) => {
+"use strict";
+
+module.exports = {
+  "@{login} started this dialog. What that account typed stays here while the dialog is open, and shows again when it is signed in.": "\u8fd9\u4e2a\u7a97\u53e3\u662f @{login} \u6253\u5f00\u7684\u3002\u53ea\u8981\u7a97\u53e3\u4e0d\u5173\u95ed\uff0c\u586b\u5199\u7684\u5185\u5bb9\u5c31\u4f1a\u4fdd\u7559\uff0c\u5207\u56de\u8be5\u8d26\u53f7\u540e\u91cd\u65b0\u663e\u793a\u3002",
+  "Text that @{login} did not save is kept here until that account is signed in again.": "@{login} \u6709\u5c1a\u672a\u4fdd\u5b58\u7684\u5185\u5bb9\uff0c\u5df2\u4fdd\u7559\u5728\u8fd9\u91cc\uff0c\u5207\u56de\u8be5\u8d26\u53f7\u540e\u53ef\u4ee5\u6062\u590d\u3002",
+  "Close": "\u5173\u95ed",
+};
+
+},
+"orbit-core/ui/overlay.js": (module, exports) => {
+"use strict";
+
+const { t, registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
+const { nextFrame } = __orbitUse("orbit-core/runtime/frame.js");
+const ensureKitStyles = (doc, layer) => __orbitUse("orbit-core/ui/kit-styles-runtime.js").ensureKitStyles(doc, layer);
+const {
+  OVERLAY_OFFSET_PX, OVERLAY_VIEWPORT_MARGIN_PX, OVERLAY_KINDS, TOASTS_KEY, bundleOwner,
+  floating, closeOverlays, overlayPosition, documentOf, contains, trackDocument,
+} = __orbitUse("orbit-core/ui/floating.js");
+
+const OVERLAY_CATALOG = () => __orbitUse("orbit-core/locales/shared/overlay.js");
+registerCatalogs?.([OVERLAY_CATALOG]);
+
+const TOAST_EXIT_MS = 100;
+const TOAST_STACK_LIMIT = 3;
+
+function confirm(anchor, { title = "", text = "", confirmLabel = "", cancelLabel = "", tone = "", placement = "bottom-start", width, owner = bundleOwner } = {}) {
+  registerCatalogs?.([OVERLAY_CATALOG]);
+  return new Promise(resolve => {
+    let answer = false, built = false, preferred = null;
+    floating(anchor, (panel, close) => {
+      built = true;
+      const kit = __orbitUse("orbit-core/ui/ui-kit.js");
+      panel.setAttribute("role", "alertdialog");
+      if (title) {
+        const heading = kit.el(panel, "div", "orbit-ui-confirm-title", title);
+        heading.id = `${panel.id}-title`;
+        panel.setAttribute("aria-labelledby", heading.id);
+      }
+      if (text) {
+        const body = kit.el(panel, "div", "orbit-ui-confirm-text", text);
+        body.id = `${panel.id}-text`;
+        panel.setAttribute("aria-describedby", body.id);
+      }
+      const actions = kit.el(panel, "div", "orbit-ui-confirm-actions");
+      const cancel = kit.button(actions, { label: cancelLabel || t("Cancel"), onClick: () => close("cancel") });
+      cancel.setAttribute("data-action", "cancel");
+      const accept = kit.button(actions, {
+        label: confirmLabel || t("Confirm"),
+        variant: tone === "danger" ? "primary danger" : "primary",
+        onClick: () => { answer = true; close("confirm"); },
+      });
+      accept.setAttribute("data-action", "confirm");
+      preferred = tone === "danger" ? cancel : accept;
+    }, {
+      kind: "dialog", label: title ? "" : t("Confirm"), placement, width,
+      className: "orbit-ui-confirm", initialFocus: () => preferred, onClose: () => resolve(answer), owner,
+    });
+    if (!built) resolve(false);
+  });
+}
+
+function toast(target, { text = "", tone = "neutral", icon = "", action = null, timeoutMs = 4000, owner = bundleOwner, onClose = null } = {}) {
+  registerCatalogs?.([OVERLAY_CATALOG]);
+  const doc = documentOf(target);
+  if (!doc?.body) return { el: null, close() {} };
+  const view = doc.defaultView;
+  const kit = __orbitUse("orbit-core/ui/ui-kit.js");
+  ensureKitStyles(doc, "overlay");
+  const reg = Array.isArray(doc[TOASTS_KEY]?.toasts) ? doc[TOASTS_KEY] : (doc[TOASTS_KEY] = { region: null, toasts: [] });
+  let region = reg.region;
+  const fresh = !region?.isConnected;
+  if (fresh) {
+    region = doc.createElement("div");
+    region.className = "orbit-ui-toasts";
+    kit.setAttrs(region, { "aria-live": "polite", "aria-atomic": "false", "aria-relevant": "additions text" });
+    doc.body.appendChild(region);
+    reg.region = region;
+  }
+  const el = doc.createElement("div");
+  el.className = "orbit-ui-toast";
+  el.setAttribute("data-tone", tone || "neutral");
+  const timed = timeoutMs > 0 && Number.isFinite(timeoutMs);
+  if (!timed) el.setAttribute("data-lasting", "true");
+  if (icon) {
+    const mark = kit.el(el, "span", "orbit-ui-toast-icon");
+    mark.setAttribute("aria-hidden", "true");
+    if (!kit.fillIcon(mark, icon)) mark.remove();
+  }
+  kit.el(el, "span", "orbit-ui-toast-text", text);
+  let closed = false, timer = 0, cancelFrame = null;
+  const entry = { el, close, owner: owner ?? bundleOwner, lasting: !(timeoutMs > 0) };
+  if (action?.label) {
+    const btn = kit.button(el, {
+      label: action.label, variant: "quiet", size: "small",
+      onClick: event => { if (closed) return; try { action.onClick?.(event); } finally { close("action"); } },
+    });
+    btn.setAttribute("data-action", "toast-action");
+  }
+  kit.iconButton(el, { icon: "x", label: t("Dismiss"), size: "small", onClick: () => close("dismiss") }).setAttribute("data-action", "dismiss");
+
+  const stop = () => { if (timer) view?.clearTimeout?.(timer); timer = 0; };
+  const start = () => {
+    stop();
+    if (!closed && timed && view?.setTimeout) {
+      timer = view.setTimeout(() => { timer = 0; close("timeout"); }, timeoutMs);
+    }
+  };
+  const onLeave = e => { if (e?.type !== "focusout" || !contains(el, e.relatedTarget)) start(); };
+  const book = kit.listenBook();
+  book.add(el, "pointerenter", stop);
+  book.add(el, "pointerleave", onLeave);
+  book.add(el, "focusin", stop);
+  book.add(el, "focusout", onLeave);
+
+  function finish() {
+    book.clear();
+    el.remove();
+    if (!reg.toasts.length && region && !region.children?.length) {
+      region.remove();
+      if (reg.region === region) reg.region = null;
+    }
+  }
+
+  function close(reason = "close") {
+    if (closed) return;
+    closed = true;
+    stop();
+    cancelFrame?.(); cancelFrame = null;
+    const i = reg.toasts.indexOf(entry);
+    if (i >= 0) reg.toasts.splice(i, 1);
+    onClose?.(reason);
+    if (reason === "unload" || !el.isConnected || kit.reducedMotion(view) || !view?.setTimeout) { finish(); return reason; }
+    el.classList.add("is-leaving");
+    view.setTimeout(finish, TOAST_EXIT_MS);
+    return reason;
+  }
+
+  reg.toasts.push(entry);
+  trackDocument(doc);
+  while (reg.toasts.length > TOAST_STACK_LIMIT) (reg.toasts.slice(0, -1).find(shown => !shown.lasting) || reg.toasts[0]).close("limit");
+  if (fresh && view) cancelFrame = nextFrame(view, () => { cancelFrame = null; if (!closed) region.insertBefore(el, region.firstChild || null); });
+  else region.appendChild(el);
+  start();
+  return entry;
+}
+
+module.exports = {
+  OVERLAY_OFFSET_PX, OVERLAY_VIEWPORT_MARGIN_PX, TOAST_EXIT_MS, TOAST_STACK_LIMIT, OVERLAY_KINDS,
+  floating, confirm, toast, closeOverlays, overlayPosition,
+};
+
+},
+"orbit-core/locales/shared/overlay.js": (module, exports) => {
+"use strict";
+
+module.exports = {
+  "Confirm": "\u786e\u8ba4",
+  "Cancel": "\u53d6\u6d88",
+  "Dismiss": "\u5173\u95ed\u63d0\u793a",
+  "Close": "\u5173\u95ed",
+};
+
+},
+"orbit-projects/src/bindings.js": (module, exports) => {
+"use strict";
+
+const { agentFolderOf, isNeverMappedPath } = __orbitUse("orbit-core/collab/vault-paths.js");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const memberError = text => __orbitUse("orbit-core/runtime/error-text.js").memberError(text);
+
+const SCHEMA = 1;
+const FILE = "projects.json";
+const MAX_PROJECTS = 50;
+const MAX_BYTES = 16 * 1024;
+const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
+const UNSAFE = /[\\:*?"<>|#^[\]\u0000-\u001f\u007f]/;
+const FORBIDDEN = new Set(["archive", "store", "private"]);
+const plain = v => Boolean(v && typeof v === "object" && !Array.isArray(v));
+const byteLen = s => new TextEncoder().encode(s).length;
+const folderKey = s => String(s || "").normalize("NFC").toLowerCase().normalize("NFC");
+const sameProject = (a, b) => Boolean(a && b && ["name", "folder", "repo", "docs"].every(k => a[k] === b[k]));
+
+const safeSegs = (s, max) => typeof s === "string" && Boolean(s) && s.length <= max && !UNSAFE.test(s)
+  && s.split("/").every(p => p && p === p.trim() && !p.startsWith("."));
+const safeFolder = f => safeSegs(f, 512) && !isNeverMappedPath(f) && f === f.trim() && !FORBIDDEN.has(agentFolderOf(f));
+
+function validate(value) {
+  if (!plain(value) || value.schema !== SCHEMA || !plain(value.projects)) {
+    throw new Error(t("The projects file needs schema 1 and a projects object."));
+  }
+  const ids = Object.keys(value.projects);
+  if (ids.length > MAX_PROJECTS) throw memberError(t("At most {count} projects can be bound.", { count: MAX_PROJECTS }));
+  const projects = {};
+  const seen = new Set();
+  for (const id of ids.sort()) {
+    const v = value.projects[id];
+    if (!ID.test(id)) throw memberError(t("Project id \"{id}\" must be 1 to 40 lowercase letters, digits and hyphens.", { id: String(id).slice(0, 60) }));
+    if (!plain(v)) throw memberError(t("Project {id} must be an object.", { id }));
+    const name = typeof v.name === "string" ? v.name.trim() : "";
+    if (!name || name.length > 60) throw memberError(t("Project {id} needs a name of 1 to 60 characters.", { id }));
+    if (!safeFolder(v.folder)) throw memberError(t("Project {id} needs a vault folder outside Archive, hidden folders and the collaboration store.", { id }));
+    if (typeof v.repo !== "string" || !REPO.test(v.repo) || /\/\.{1,2}$/.test(v.repo)) throw memberError(t("Project {id} needs a repository as owner/name.", { id }));
+    if (v.docs !== undefined && !safeSegs(v.docs, 200)) throw memberError(t("Project {id} has an invalid repository folder for published pages.", { id }));
+    const low = folderKey(v.folder);
+    if (seen.has(low)) throw new Error(t("Two projects bind the same folder."));
+    seen.add(low);
+    projects[id] = { name, folder: v.folder, repo: v.repo, ...(v.docs !== undefined ? { docs: v.docs } : {}) };
+  }
+  if (byteLen(serialize({ projects }, false)) > MAX_BYTES) throw new Error(t("The projects file is larger than 16 KiB."));
+  return { schema: SCHEMA, projects };
+}
+
+function serialize(value, check = true) {
+  const projects = check ? validate({ schema: SCHEMA, projects: value?.projects }).projects : value.projects;
+  const sorted = Object.fromEntries(Object.keys(projects).sort().map(id => [id, projects[id]]));
+  return `${JSON.stringify({ schema: SCHEMA, projects: sorted }, null, 2)}\n`;
+}
+
+function parse(text) {
+  if (text === null || text === undefined) return { projects: {}, error: null };
+  try {
+    if (typeof text !== "string" || byteLen(text) > MAX_BYTES) throw new Error(t("The projects file is larger than 16 KiB."));
+    return { projects: validate(JSON.parse(text)).projects, error: null };
+  } catch (e) {
+    return { projects: {}, error: e instanceof SyntaxError ? new Error(t("The projects file is not valid JSON.")) : e };
+  }
+}
+
+const compiled = new WeakMap();
+function projectOf(projects, vaultPath) {
+  if (typeof vaultPath !== "string" || !vaultPath || !plain(projects)) return null;
+  let map = compiled.get(projects);
+  if (!map) {
+    map = new Map();
+    for (const [id, p] of Object.entries(projects)) {
+      if (typeof p?.folder !== "string" || !p.folder) continue;
+      const low = folderKey(p.folder);
+      const root = low.split("/")[0];
+      const bucket = map.get(root) || [];
+      bucket.push({ low, prefix: `${low}/`, len: low.length, res: { id, ...p } });
+      map.set(root, bucket);
+    }
+    for (const b of map.values()) b.sort((a, b2) => b2.len - a.len);
+    compiled.set(projects, map);
+  }
+  const clean = vaultPath.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  if (!clean) return null;
+  const low = folderKey(clean);
+  return map.get(low.split("/")[0])?.find(e => low === e.low || low.startsWith(e.prefix))?.res || null;
+}
+
+function normalizeRepoInput(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  try {
+    if (/^https?:\/\//i.test(raw)) {
+      const p = new URL(raw).pathname.split("/").filter(Boolean);
+      if (p.length >= 2) return `${p[0]}/${p[1].replace(/\.git$/i, "")}`;
+    }
+  } catch {}
+  return raw.replace(/^\/+|\/+$/g, "").replace(/\.git$/i, "");
+}
+
+function suggestId(src, existing = {}, fbRepo = "") {
+  let base = "project";
+  for (const raw of [String(src || "").split("/").filter(Boolean).pop() || "", String(fbRepo || "").split("/").filter(Boolean).pop() || "", String(src || "")]) {
+    const slug = raw.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 36).replace(/-+$/, "");
+    if (slug && ID.test(slug)) { base = slug; break; }
+  }
+  if (!plain(existing) || !Object.hasOwn(existing, base)) return base;
+  for (let n = 2; n <= MAX_PROJECTS + 2; n++) {
+    const next = `${base.slice(0, 39 - String(n).length)}-${n}`;
+    if (ID.test(next) && !Object.hasOwn(existing, next)) return next;
+  }
+  return base;
+}
+
+function renameFolder(projects, from, to) {
+  if (typeof from !== "string" || typeof to !== "string" || !from || !to) return null;
+  const fromClean = from.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  const toClean = to.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  if (!fromClean || !toClean || fromClean === toClean) return null;
+  const fromLow = folderKey(fromClean);
+  const depth = fromClean.split("/").length;
+  let changed = false;
+  const next = {};
+  for (const [id, p] of Object.entries(projects || {})) {
+    const pLow = folderKey(p.folder);
+    const inside = pLow === fromLow || pLow.startsWith(`${fromLow}/`);
+    next[id] = inside ? { ...p, folder: [toClean, ...p.folder.split("/").slice(depth)].join("/") } : p;
+    changed ||= inside;
+  }
+  return changed ? next : null;
+}
+
+function suggestBindings(app, existing = {}) {
+  const { rootNames, resolveTop, AGENT_FOLDERS, ROOT_FOLDERS_NEVER_MAPPED } = __orbitUse("orbit-core/collab/vault-paths.js");
+  const tools = resolveTop(rootNames(app), "tools");
+  const forbidden = [...AGENT_FOLDERS.store, ...AGENT_FOLDERS.tools, ...ROOT_FOLDERS_NEVER_MAPPED];
+  return __orbitUse("orbit-core/projects/smart-bind.js").suggestBindings({
+    app,
+    existing,
+    forbidden,
+    workspaceFile: tools ? `${tools}/workspace.json` : "",
+  });
+}
+
+module.exports = {
+  SCHEMA, FILE, MAX_PROJECTS, MAX_BYTES,
+  folderKey, sameProject, safeFolder, normalizeRepoInput, suggestId, validate, serialize, parse, projectOf, renameFolder, suggestBindings,
+};
+
+},
+"orbit-core/projects/smart-bind.js": (module, exports) => {
+"use strict";
+
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { cacheAge } = __orbitUse("orbit-core/runtime/cache-age.js");
+const { REPO_RE, itemKey } = __orbitUse("orbit-core/projects/entities.js");
+const { GITHUB_WEB, webBase, webUrl } = __orbitUse("orbit-core/projects/web-origin.js");
+
+const ITEM_URL_RE = /https?:\/\/([A-Za-z0-9.-]+(?::\d+)?)\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100})\/(?:pull|pulls|issues)\/(\d{1,9})(?=$|[^0-9])/gi;
+const LINK_SCAN_ATTEMPTS = 5;
+const LINKED_TASKS_REUSE_MS = 60000;
+const linkKey = (origin, repo, number) => `${origin}/${itemKey(repo, number)}`;
+function itemAddress(match) {
+  const origin = match && webUrl(match[0])?.origin;
+  return origin ? { origin, repo: `${match[2]}/${match[3]}`, number: Number(match[4]) } : null;
+}
+
+const cleanPath = v => {
+  const raw = String(v || "").replace(/\\/g, "/").trim().replace(/^\/+|\/+$/g, "");
+  return raw && !/[\x00-\x1f]/.test(raw) && raw.split("/").every(p => p && p !== "." && p !== ".." && !p.startsWith(".")) ? raw : "";
+};
+const cleanRepo = v => {
+  const r = String(v || "").trim().replace(/^https?:\/\/[^/]+\//i, "").replace(/\.git$/i, "").replace(/^\/+|\/+$/g, "");
+  return REPO_RE.test(r) ? r : "";
+};
+const slugOf = v => String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "project";
+const normName = v => String(v || "").toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
+const isForbidden = (f, list = []) => list.some(r => { const c = cleanPath(r).toLowerCase(); return c && (f.toLowerCase() === c || f.toLowerCase().startsWith(`${c}/`)); });
+
+function folderNotes(app, folder, limit = 2000, accept = () => true) {
+  const clean = cleanPath(folder);
+  if (!clean) return [];
+  const { TFile, TFolder, Vault } = require("obsidian");
+  const root = app?.vault?.getAbstractFileByPath?.(clean);
+  if (root instanceof TFolder && typeof Vault?.recurseChildren === "function") {
+    const out = [];
+    Vault.recurseChildren(root, f => { if (f instanceof TFile && f.extension === "md" && out.length < limit && accept(f)) out.push(f); });
+    return out;
+  }
+  return (app?.vault?.getMarkdownFiles?.() || []).filter(f => f.path.startsWith(`${clean}/`) && accept(f)).slice(0, limit);
+}
+
+async function suggestBindings({ app, existing = {}, forbidden = [], workspaceFile = "", remoteRepos = [] } = {}) {
+  const out = [];
+  const seen = new Set();
+  const boundF = new Set(Object.values(existing || {}).map(p => cleanPath(p?.folder).toLowerCase()).filter(Boolean));
+  const add = (folder, repo, source, confidence) => {
+    const f = cleanPath(folder);
+    const r = cleanRepo(repo);
+    const fk = f.toLowerCase();
+    const k = `${fk}->${r.toLowerCase()}`;
+    if (!f || !r || isForbidden(f, forbidden) || boundF.has(fk) || seen.has(k)) return;
+    seen.add(k);
+    out.push({ id: slugOf(r.split("/")[1]), name: f.split("/").pop(), folder: f, repo: r, source, confidence });
+  };
+  const folders = (app?.vault?.getAllLoadedFiles?.() || []).filter(f => Array.isArray(f?.children) && f.path && !isForbidden(f.path, forbidden));
+  const adapter = app?.vault?.adapter;
+  const arr = v => (Array.isArray(v) ? v : []);
+  if (workspaceFile && typeof adapter?.read === "function") {
+    try {
+      if (typeof adapter.exists !== "function" || (await adapter.exists(workspaceFile))) {
+        const ws = JSON.parse(await adapter.read(workspaceFile));
+        const org = String(ws?.organization || "").trim();
+        const excl = new Set([
+          ...arr(ws?.excluded_repositories),
+          ...arr(ws?.archived_repositories),
+          ...arr(ws?.inactive_repositories),
+        ].map(r => String(r).toLowerCase()));
+        if (org) {
+          for (const rn of new Set([...arr(ws?.default_repositories), ...arr(ws?.optional_repositories)])) {
+            if (!rn || excl.has(String(rn).toLowerCase())) continue;
+            const rawAlias = ws?.local_directory_aliases?.[rn];
+            const extraAliases = Array.isArray(rawAlias) ? rawAlias : rawAlias ? [rawAlias] : [];
+            const aliases = new Set([
+              normName(rn),
+              normName(ws?.local_directories?.[rn] || ""),
+              ...extraAliases.map(normName),
+            ].filter(Boolean));
+            if (!aliases.size) continue;
+            for (const f of folders) {
+              const fn = normName(f.name || f.path.split("/").pop());
+              if (fn && aliases.has(fn)) add(f.path, `${org}/${rn}`, "workspace", 0.95);
+            }
+          }
+        }
+      }
+    } catch {}
+  }
+  if (Array.isArray(remoteRepos) && remoteRepos.length) {
+    const byNorm = new Map();
+    for (const raw of remoteRepos) {
+      const r = cleanRepo(raw);
+      const k = r ? normName(r.split("/")[1]) : "";
+      if (k && !byNorm.has(k)) byNorm.set(k, r);
+    }
+    for (const f of folders) {
+      const fn = normName(f.name || f.path.split("/").pop());
+      const hit = fn ? byNorm.get(fn) : null;
+      if (hit) add(f.path, hit, "github", 0.7);
+    }
+  }
+  return out.sort((a, b) => b.confidence - a.confidence || a.folder.localeCompare(b.folder));
+}
+
+function createLinkIndex({ app, now = () => Date.now(), scanTtlMs = 5000 }) {
+  const byPath = new Map();
+  const inverted = new Map();
+  let scanned = new Map();
+  const detach = fp => {
+    for (const ref of byPath.get(fp)?.refs || []) {
+      const s = inverted.get(ref);
+      s?.delete(fp);
+      if (s && !s.size) inverted.delete(ref);
+    }
+    byPath.delete(fp);
+  };
+  const stampOf = file => Number.isFinite(file.stat?.mtime) ? `${file.stat.mtime}:${file.stat.size || 0}` : "";
+  async function scanFolder(folder, key, scan) {
+    const files = folderNotes(app, folder);
+    const seen = new Set();
+    for (const file of files) {
+      const path = file.path;
+      seen.add(path);
+      const stamp = stampOf(file);
+      const cur = byPath.get(path);
+      if (stamp && cur?.stamp === stamp) { cur.file = file; continue; }
+      let raw;
+      try { raw = await app.vault.cachedRead(file); } catch { raw = null; }
+      if (scanned.get(key) !== scan) return;
+      if (path !== file.path || stamp !== stampOf(file)) { scanned.delete(key); return; }
+      if (raw === null) continue;
+      const refs = new Set();
+      for (const match of String(raw).matchAll(ITEM_URL_RE)) {
+        const ref = itemAddress(match);
+        if (ref) refs.add(linkKey(ref.origin, ref.repo, ref.number));
+      }
+      detach(path);
+      byPath.set(path, { stamp, refs, file });
+      for (const r of refs) {
+        const s = inverted.get(r) || new Set();
+        s.add(path);
+        inverted.set(r, s);
+      }
+    }
+    const prefix = `${key}/`;
+    for (const p of [...byPath.keys()]) if (p.toLowerCase().startsWith(prefix) && !seen.has(p)) detach(p);
+    scan.at = now();
+  }
+  function currentScan(folder, key) {
+    const current = scanned.get(key);
+    if (current && (current.at === null || cacheAge(current.at, now()) < scanTtlMs)) return current;
+    const scan = { at: null };
+    scanned.set(key, scan);
+    scan.work = scanFolder(folder, key, scan).catch(error => {
+      if (scanned.get(key) === scan) scanned.delete(key);
+      throw error;
+    });
+    return scan;
+  }
+  return {
+    async notesFor(folder, repo, number, origin = GITHUB_WEB) {
+      if (!folder || !repo || !number) return [];
+      const clean = cleanPath(folder);
+      const fKey = clean.toLowerCase();
+      if (!fKey) return [];
+      const session = scanned;
+      for (let attempt = 0; attempt < LINK_SCAN_ATTEMPTS; attempt++) {
+        const scan = currentScan(clean, fKey);
+        await scan.work;
+        if (scanned !== session) return [];
+        if (scanned.get(fKey) === scan) break;
+      }
+      const hits = inverted.get(linkKey(origin, repo, number));
+      if (!hits?.size) return [];
+      const pfx = `${fKey}/`;
+      const out = [];
+      for (const p of hits) {
+        if (!p.toLowerCase().startsWith(pfx)) continue;
+        const file = byPath.get(p)?.file;
+        if (file) out.push({ path: file.path, title: file.basename || file.path.split("/").pop().replace(/\.md$/i, ""), file });
+      }
+      return out.sort((a, b) => a.path.localeCompare(b.path));
+    },
+    forget(fp) {
+      if (!fp) { byPath.clear(); inverted.clear(); scanned = new Map(); return; }
+      detach(fp);
+      const c = cleanPath(fp);
+      if (!c) return;
+      const cLow = c.toLowerCase();
+      const pfx = `${cLow}/`;
+      for (const k of [...byPath.keys()]) if (k.toLowerCase().startsWith(pfx)) detach(k);
+      for (const fKey of [...scanned.keys()]) {
+        if (cLow === fKey || cLow.startsWith(`${fKey}/`) || fKey.startsWith(pfx)) scanned.delete(fKey);
+      }
+    },
+  };
+}
+
+function createLinks({ plugin, now = () => Date.now(), identityError = () => "Sign in first." }) {
+  const index = createLinkIndex({ app: plugin.app, now });
+  const taskCache = new Map();
+  const creating = new Map();
+  const taskKey = ref => JSON.stringify([plugin.sessionKey?.() ?? plugin.actor?.(), ref.toLowerCase()]);
+  const taskOf = r => ({
+    id: String(r.id || ""),
+    title: String(r.values?.title ?? r.title ?? ""),
+    status: String(r.values?.status ?? r.status ?? ""),
+    path: String(r.source?.path || ""),
+  });
+  const idReq = () => {
+    const api = !plugin.identityPending?.() ? plugin.identity?.() : null;
+    return typeof api?.request === "function" ? api.request.bind(api) : null;
+  };
+  const addressOf = item => {
+    const url = String(item?.url || item?.html_url || "");
+    const match = /^https:\/\//i.test(url) && url.matchAll(ITEM_URL_RE).next().value;
+    const ref = match?.index === 0 && itemAddress(match);
+    return ref ? { ...ref, url } : null;
+  };
+
+  async function tasksFor(repo, number, { fresh = false } = {}) {
+    const req = idReq();
+    if (!req) return [];
+    const ref = `${repo}#${number}`;
+    const key = taskKey(ref);
+    const cached = taskCache.get(key);
+    if (!fresh && cached && !cached.pending && cacheAge(cached.at, now()) < LINKED_TASKS_REUSE_MS) return cached.tasks;
+    const pat = new RegExp(`(?:^|[^A-Za-z0-9._/-])${ref.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![0-9])`, "i");
+    const ans = await req({ operation: "workspace.query", text: ref });
+    const rows = Array.isArray(ans) ? ans : ans?.records;
+    if (key !== taskKey(ref) || !Array.isArray(rows)) throw new Error(t("Could not check for an existing task; no task was created."));
+    const tasks = rows
+      .filter(r => r?.nativeKind !== "mention" && r?.nativeKind !== "request" && pat.test(String(r?.values?.title ?? r?.title ?? "")))
+      .slice(0, 20)
+      .map(taskOf);
+    const recent = taskCache.get(key);
+    const at = now();
+    if (!tasks.length && recent?.pending) {
+      if (recent.at > at) recent.at = at;
+      if (cacheAge(recent.at, at) < LINKED_TASKS_REUSE_MS) return recent.tasks;
+    }
+    taskCache.set(key, { at, tasks });
+    return tasks;
+  }
+
+  async function findOrCreate(project, item, n, ref, key) {
+    const existing = await tasksFor(project.repo, n, { fresh: true });
+    const req = idReq();
+    if (key !== taskKey(ref) || !req || !plugin.canCreateTask?.()) throw new Error(t("Could not check for an existing task; no task was created."));
+    if (existing.length) return { created: false, task: existing[0] };
+    const url = addressOf(item)?.url || "";
+    const kind = item?.kind === "pull" || item?.kind === "issue" ? item.kind : (item?.pull_request || item?.head || /\/pull\/\d+$/.test(url) ? "pull" : "issue");
+    const title = (kind === "pull" ? t("Review {ref}", { ref }) : t("Follow up {ref}", { ref })).slice(0, 1024);
+    const task = await req({ operation: "task.create", values: { title, description: url ? `[${ref}](${url} "card")` : ref, project: project.name } });
+    if (key === taskKey(ref)) {
+      let pending = true;
+      try { pending = plugin.identity()?.workspace?.has?.(task.id) !== true; } catch {}
+      taskCache.set(key, { at: now(), tasks: [taskOf(task)], pending });
+    }
+    return { created: true, task };
+  }
+
+  return {
+    tasksFor,
+    async notesFor(project, item) {
+      const ref = addressOf(item);
+      const origin = plugin.settings?.apiBase ? webBase(plugin.settings.apiBase) : ref?.origin || GITHUB_WEB;
+      if (ref && ref.origin !== origin) return [];
+      const repo = ref?.repo || project?.repo;
+      const num = ref?.number || Number(item?.number || 0);
+      return project?.folder && repo && num ? (await index.notesFor(project.folder, repo, num, origin)).slice(0, 50) : [];
+    },
+    async createTask(project, item) {
+      const req = idReq();
+      if (!req || !plugin.canCreateTask?.()) throw new Error(identityError());
+      const n = Number(item?.number);
+      if (!Number.isInteger(n) || n < 1) throw new Error(t("Unknown action."));
+      const ref = `${project.repo}#${n}`;
+      const key = taskKey(ref);
+      const pending = creating.get(key);
+      if (pending) return { created: false, task: (await pending).task };
+      const job = findOrCreate(project, item, n, ref, key);
+      creating.set(key, job);
+      try { return await job; } finally { creating.delete(key); }
+    },
+    forget(fp) { if (typeof fp === "string") index.forget(fp); },
+    clear() { taskCache.clear(); index.forget(); },
+  };
+}
+
+module.exports = {
+  REPO_PATTERN: REPO_RE, LINKED_TASKS_REUSE_MS, cleanPath, cleanRepo, slugOf,
+  folderNotes, suggestBindings, createLinkIndex, createLinks,
+};
+
+},
+"orbit-core/projects/web-origin.js": (module, exports) => {
+"use strict";
+
+const GITHUB_WEB = "https://github.com";
+
+function webUrl(raw) {
+  let u;
+  try { u = new URL(raw); } catch { return null; }
+  if (!/^https?:$/.test(u.protocol) || u.username || u.password) return null;
+  if (!u.port && /^(www\.)?github\.com$/i.test(u.hostname)) {
+    u.protocol = "https:";
+    u.hostname = "github.com";
+  }
+  return u;
+}
+
+function webBase(apiBase) {
+  const u = webUrl(apiBase);
+  return !u || u.origin === "https://api.github.com" ? GITHUB_WEB : u.origin;
+}
+
+module.exports = { GITHUB_WEB, webUrl, webBase };
+
+},
+"orbit-core/projects/entities.js": (module, exports) => {
+"use strict";
+
+const REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
+const FAILED_CONCLUSIONS = Object.freeze(["failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale", "error"]);
+const SKIPPED_CONCLUSIONS = Object.freeze(["skipped", "neutral"]);
+const REVIEW_STATES = new Set(["APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED", "PENDING"]);
+const OPINION_STATES = new Set(["APPROVED", "CHANGES_REQUESTED", "DISMISSED"]);
+const PULL_STATE_BATCH = 50;
+const ROLLUP_STATES = { SUCCESS: "success", FAILURE: "failure", ERROR: "failure", PENDING: "pending", EXPECTED: "pending" };
+const DECISIONS = { APPROVED: "approved", CHANGES_REQUESTED: "changes_requested", REVIEW_REQUIRED: "review_required" };
+const COUNTS_FIELDS = "contexts(first:1){checkRunCountsByState{state count}statusContextCountsByState{state count}}";
+const REACTION_REST = Object.freeze({
+  THUMBS_UP: "+1", THUMBS_DOWN: "-1", LAUGH: "laugh", HOORAY: "hooray",
+  CONFUSED: "confused", HEART: "heart", ROCKET: "rocket", EYES: "eyes",
+});
+const KEEP_FIELDS = [
+  "review", "checks", "merge", "comments", "head", "base",
+  "requested", "requestedTeams", "additions", "deletions", "changedFiles", "locked", "lockReason",
+];
+
+const str = v => (typeof v === "string" ? v : "");
+const arr = v => (Array.isArray(v) ? v : []);
+const obj = v => Boolean(v && typeof v === "object");
+const repoKey = r => String(r || "").toLowerCase();
+const itemKey = (r, n) => `${repoKey(r)}#${n}`;
+const loginsOf = list => arr(list).map(u => str(u?.login)).filter(Boolean).slice(0, 20);
+const labelsOf = list => arr(list).map(l => (
+  typeof l === "string"
+    ? { name: l, color: "" }
+    : { name: str(l?.name), color: /^[0-9a-f]{6}$/i.test(str(l?.color)) ? l.color.toLowerCase() : "" }
+)).filter(l => l.name).slice(0, 20);
+
+function slimItem(r, repo) {
+  if (!obj(r) || !Number.isInteger(r.number) || r.number < 1) return null;
+  const pull = Boolean(r.pull_request || r.head?.ref) || /\/pull\/\d+$/.test(str(r.html_url));
+  const mergedAt = str(r.merged_at) || str(r.pull_request?.merged_at);
+  const e = {
+    repo: String(repo),
+    number: r.number,
+    kind: pull ? "pull" : "issue",
+    title: str(r.title),
+    state: mergedAt || r.merged === true ? "merged" : r.state === "closed" ? "closed" : "open",
+    stateReason: str(r.state_reason) || null,
+    draft: Boolean(r.draft),
+    author: str(r.user?.login),
+    authorType: str(r.user?.type) || "User",
+    assignees: loginsOf(r.assignees),
+    labels: labelsOf(r.labels),
+    createdAt: str(r.created_at),
+    updatedAt: str(r.updated_at),
+    closedAt: str(r.closed_at) || null,
+    mergedAt: mergedAt || null,
+    url: str(r.html_url),
+  };
+  if (Number.isInteger(r.comments)) e.comments = r.comments;
+  if (obj(r.head)) e.head = { ref: str(r.head.ref), sha: str(r.head.sha) };
+  if (obj(r.base)) e.base = { ref: str(r.base.ref), sha: str(r.base.sha) };
+  if (Array.isArray(r.requested_reviewers)) e.requested = loginsOf(r.requested_reviewers);
+  if (Array.isArray(r.requested_teams)) e.requestedTeams = r.requested_teams.map(t => str(t?.slug)).filter(Boolean).slice(0, 20);
+  if (Number.isInteger(r.additions)) e.additions = r.additions;
+  if (Number.isInteger(r.deletions)) e.deletions = r.deletions;
+  if (Number.isInteger(r.changed_files)) e.changedFiles = r.changed_files;
+  if (typeof r.locked === "boolean") {
+    e.locked = r.locked;
+    e.lockReason = r.locked && str(r.active_lock_reason) || null;
+  }
+  if (typeof r.mergeable_state === "string" || typeof r.mergeable === "boolean") {
+    e.merge = {
+      mergeable: r.mergeable === true ? "MERGEABLE" : r.mergeable === false ? "CONFLICTING" : "UNKNOWN",
+      behind: r.mergeable_state === "behind",
+      state: str(r.mergeable_state) || null,
+    };
+  }
+  return e;
+}
+
+function revisionKey(e) {
+  return e?.head?.sha ? `${e.head.sha}:${e.base?.sha || ""}:${e.base?.ref || ""}` : "";
+}
+
+function mergeEntity(prev, next, cachedReviews) {
+  const out = { ...prev, ...next };
+  if (prev) {
+    for (const k of KEEP_FIELDS) if (next[k] === undefined && prev[k] !== undefined) out[k] = prev[k];
+    if (prev.review?.reviewedBy && out.review && !out.review.reviewedBy) {
+      out.review = { ...out.review, reviewedBy: prev.review.reviewedBy };
+    }
+    if (revisionKey(prev) !== revisionKey(out)) {
+      for (const k of ["merge", "additions", "deletions", "changedFiles"]) if (next[k] === undefined) delete out[k];
+    }
+  }
+  if (out.kind === "pull" && !out.review?.reviewedBy && Array.isArray(cachedReviews)) {
+    const saved = reviewSummary(cachedReviews, { requested: arr(out.requested), requestedTeams: arr(out.requestedTeams) });
+    out.review = { ...saved, ...out.review };
+  }
+  if (out.checks && (out.checks.stale || !out.head?.sha || out.checks.sha !== out.head.sha)) delete out.checks;
+  return out;
+}
+
+function sameValue(a, b) {
+  if (a === b) return true;
+  if (!obj(a) || !obj(b)) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => sameValue(v, b[i]));
+  }
+  const ka = Object.keys(a);
+  return ka.length === Object.keys(b).length && ka.every(k => Object.hasOwn(b, k) && sameValue(a[k], b[k]));
+}
+
+const slimComment = r => (!obj(r) || r.id === undefined ? null : {
+  id: `c${r.id}`, kind: "comment", author: str(r.user?.login), authorType: str(r.user?.type) || "User",
+  at: str(r.created_at), updatedAt: str(r.updated_at), url: str(r.html_url),
+  ...(typeof r.body_html === "string" ? { bodyHtml: r.body_html } : {}),
+  ...(typeof r.body === "string" ? { body: r.body } : {}),
+});
+
+const slimReview = r => (!obj(r) || r.id === undefined ? null : {
+  id: `r${r.id}`, kind: "review", author: str(r.user?.login),
+  state: REVIEW_STATES.has(r.state) ? r.state : "COMMENTED",
+  at: str(r.submitted_at), url: str(r.html_url),
+  ...(str(r.body_html) ? { bodyHtml: r.body_html } : {}),
+  ...(str(r.body) ? { body: r.body } : {}),
+});
+
+const slimFile = r => (!obj(r) || typeof r.filename !== "string" ? null : {
+  path: r.filename, previous: str(r.previous_filename) || null, status: str(r.status) || "modified",
+  additions: +r.additions || 0, deletions: +r.deletions || 0,
+  ...(typeof r.patch === "string" ? { patch: r.patch } : {}),
+});
+
+const slimCheckRun = r => (!obj(r) ? null : {
+  id: `run${r.id}`, name: str(r.name), app: str(r.app?.name),
+  status: str(r.status) || "completed", conclusion: str(r.conclusion) || null,
+  startedAt: str(r.started_at) || null, completedAt: str(r.completed_at) || null,
+  url: str(r.html_url) || str(r.details_url),
+});
+
+function slimStatus(r) {
+  if (!obj(r) || typeof r.context !== "string") return null;
+  const pending = str(r.state) === "pending";
+  return {
+    id: `status:${r.context}`, name: r.context, app: "",
+    status: pending ? "in_progress" : "completed",
+    conclusion: pending ? null : str(r.state) === "success" ? "success" : "failure",
+    startedAt: str(r.created_at) || null, completedAt: pending ? null : str(r.updated_at) || null,
+    url: str(r.target_url),
+  };
+}
+
+function summarizeChecks(c, sha, at, fb = null) {
+  const total = c.passed + c.failed + c.running + c.skipped;
+  return { state: !total ? fb : c.failed ? "failure" : c.running ? "pending" : "success", ...c, total, sha, at };
+}
+
+function checksSummary(runs, sha = "", at = 0) {
+  const c = { passed: 0, failed: 0, running: 0, skipped: 0 };
+  for (const r of arr(runs)) {
+    if (!r) continue;
+    if (r.status !== "completed") c.running++;
+    else if (FAILED_CONCLUSIONS.includes(r.conclusion)) c.failed++;
+    else if (SKIPPED_CONCLUSIONS.includes(r.conclusion)) c.skipped++;
+    else c.passed++;
+  }
+  return summarizeChecks(c, sha, at);
+}
+
+function reviewSummary(reviews, { requested = [], requestedTeams = [], decision, at = 0, participants = [] } = {}) {
+  const latest = {};
+  const reviewedBy = new Set(participants);
+  for (const r of arr(reviews)) {
+    const l = str(r?.author).toLowerCase();
+    if (l) reviewedBy.add(l);
+    if (l && OPINION_STATES.has(r.state)) latest[l] = r.state;
+  }
+  for (const [l, s] of Object.entries(latest)) if (s === "DISMISSED") delete latest[l];
+  const st = Object.values(latest);
+  const derived = st.includes("CHANGES_REQUESTED") ? "changes_requested"
+    : st.includes("APPROVED") ? "approved"
+    : (requested.length || requestedTeams.length ? "review_required" : null);
+  return { decision: decision === undefined ? derived : decision, latest, reviewedBy: [...reviewedBy], requested: [...requested], requestedTeams: [...requestedTeams], at };
+}
+
+function reviewedBy(e, login, session) {
+  return Boolean(login && (session?.has(itemKey(e.repo, e.number))
+    || arr(e.review?.reviewedBy).includes(login) || Object.hasOwn(e.review?.latest || {}, login)));
+}
+
+const cardOf = e => (e ? {
+  repo: e.repo, number: e.number, kind: e.kind, title: e.title,
+  state: e.state, draft: e.draft, author: e.author, updated: e.updatedAt,
+} : null);
+
+function inboxRowOf(r) {
+  const m = /\/repos\/([^/]+)\/([^/]+)\/?$/.exec(str(r?.repository_url));
+  if (!r || !m || !Number.isInteger(r.number)) return null;
+  const repo = `${decodeURIComponent(m[1])}/${decodeURIComponent(m[2])}`;
+  return {
+    id: itemKey(repo, r.number), repo, number: r.number, title: str(r.title), url: str(r.html_url),
+    author: str(r.user?.login), draft: Boolean(r.draft), createdAt: str(r.created_at), updatedAt: str(r.updated_at),
+  };
+}
+
+function pullStateQuery(repo, numbers, variant = "counts") {
+  const [owner, name] = String(repo).split("/");
+  const wanted = [...new Set(numbers)].filter(n => Number.isInteger(n) && n > 0).slice(0, PULL_STATE_BATCH);
+  const fields = wanted.map(n => `p${n}: pullRequest(number: ${n}){...S}`).join(" ");
+  return {
+    numbers: wanted,
+    query: `query($owner:String!,$name:String!){rateLimit{cost remaining resetAt}repository(owner:$owner,name:$name){${fields}}}fragment S on PullRequest{number isDraft state merged mergedAt closedAt updatedAt reviewDecision mergeable headRefOid baseRefName baseRefOid additions deletions changedFiles comments{totalCount}reviewRequests(first:20){nodes{requestedReviewer{__typename ...on User{login}...on Mannequin{login}...on Team{slug}}}}latestOpinionatedReviews(first:20){nodes{state author{login}}}commits(last:1){nodes{commit{oid statusCheckRollup{state ${variant === "counts" ? COUNTS_FIELDS : ""}}}}}}`,
+    variables: { owner, name },
+  };
+}
+
+function checksOf(rollup, sha, at) {
+  if (!rollup) return checksSummary([], sha, at);
+  const ctx = rollup.contexts;
+  const fb = ROLLUP_STATES[rollup.state] || null;
+  const c = { passed: 0, failed: 0, running: 0, skipped: 0 };
+  if (!ctx || (!Array.isArray(ctx.checkRunCountsByState) && !Array.isArray(ctx.statusContextCountsByState))) {
+    return { ...summarizeChecks(c, sha, at, fb), countsUnknown: true };
+  }
+  for (const e of [...arr(ctx.checkRunCountsByState), ...arr(ctx.statusContextCountsByState)]) {
+    const n = +e?.count || 0;
+    const s = str(e?.state).toLowerCase();
+    if (s === "success") c.passed += n;
+    else if (SKIPPED_CONCLUSIONS.includes(s)) c.skipped += n;
+    else if (FAILED_CONCLUSIONS.includes(s)) c.failed += n;
+    else c.running += n;
+  }
+  return summarizeChecks(c, sha, at, fb);
+}
+
+function parsePullStates(data, numbers, at) {
+  const states = new Map();
+  const repo = data?.repository;
+  if (!obj(repo)) return states;
+  for (const n of numbers) {
+    const node = repo[`p${n}`];
+    if (!obj(node)) { states.set(n, null); continue; }
+    const requested = [];
+    const requestedTeams = [];
+    const latest = {};
+    for (const r of arr(node.reviewRequests?.nodes)) {
+      const u = r?.requestedReviewer;
+      if (u?.__typename === "Team" && u.slug) requestedTeams.push(String(u.slug));
+      else if (u?.login) requested.push(String(u.login));
+    }
+    for (const r of arr(node.latestOpinionatedReviews?.nodes)) {
+      const l = str(r?.author?.login).toLowerCase();
+      if (l && r.state && r.state !== "DISMISSED") latest[l] = String(r.state);
+    }
+    const commit = node.commits?.nodes?.[0]?.commit || null;
+    if (node.headRefOid && commit?.oid && node.headRefOid !== commit.oid) { states.set(n, null); continue; }
+    const sha = String(node.headRefOid || commit?.oid || "");
+    const next = {
+      draft: Boolean(node.isDraft),
+      state: node.merged || node.state === "MERGED" ? "merged" : node.state === "CLOSED" ? "closed" : "open",
+      updatedAt: str(node.updatedAt),
+      mergedAt: str(node.mergedAt) || null,
+      closedAt: str(node.closedAt) || null,
+      comments: Number.isInteger(node.comments?.totalCount) ? node.comments.totalCount : undefined,
+      headSha: sha,
+      ...(node.baseRefName ? { base: { ref: str(node.baseRefName), sha: str(node.baseRefOid) } } : {}),
+      review: { decision: DECISIONS[node.reviewDecision] || null, latest, requested, requestedTeams, at },
+      checks: checksOf(commit?.statusCheckRollup || null, sha, at),
+      merge: { mergeable: ["MERGEABLE", "CONFLICTING", "UNKNOWN"].includes(node.mergeable) ? node.mergeable : "UNKNOWN" },
+    };
+    for (const k of ["additions", "deletions", "changedFiles"]) if (Number.isInteger(node[k])) next[k] = node[k];
+    states.set(n, next);
+  }
+  return states;
+}
+
+function pullThreadsQuery(repo, number) {
+  const [owner, name] = String(repo).split("/");
+  const rx = "reactionGroups{content viewerHasReacted reactors{totalCount}}";
+  const th = "reviewThreads(first:40){nodes{id isResolved isOutdated path line originalLine comments(first:20){nodes{id body bodyHTML createdAt url author{login}}}}}";
+  const cm = "commits(last:30){nodes{commit{oid messageHeadline committedDate author{name user{login}}statusCheckRollup{state}}}}";
+  return {
+    query: `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issueOrPullRequest(number:$number){__typename ...on Issue{id ${rx}}...on PullRequest{id headRefOid baseRefName baseRefOid ${rx} ${th} ${cm}}}}}`,
+    variables: { owner, name, number },
+  };
+}
+
+function parsePullExtras(data) {
+  const pr = data?.repository?.issueOrPullRequest || data?.repository?.pullRequest;
+  if (!obj(pr)) return null;
+  return {
+    nodeId: str(pr.id),
+    headSha: str(pr.headRefOid),
+    baseSha: str(pr.baseRefOid),
+    baseRef: str(pr.baseRefName),
+    reactions: arr(pr.reactionGroups)
+      .filter(g => Object.hasOwn(REACTION_REST, g?.content))
+      .map(g => ({ content: g.content, rest: REACTION_REST[g.content], count: +g.reactors?.totalCount || 0, reacted: Boolean(g.viewerHasReacted) })),
+    threads: arr(pr.reviewThreads?.nodes).filter(Boolean).map(th => ({
+      id: str(th.id), resolved: Boolean(th.isResolved), outdated: Boolean(th.isOutdated),
+      path: str(th.path), line: +(th.line || th.originalLine) || 0,
+      comments: arr(th.comments?.nodes).filter(Boolean).map(c => ({
+        id: str(c.id), author: str(c.author?.login), body: str(c.body), bodyHtml: str(c.bodyHTML), at: str(c.createdAt), url: str(c.url),
+      })),
+    })),
+    commits: arr(pr.commits?.nodes).map(n => n?.commit).filter(Boolean).map(c => ({
+      sha: str(c.oid), message: str(c.messageHeadline), at: str(c.committedDate),
+      author: str(c.author?.user?.login) || str(c.author?.name), checks: ROLLUP_STATES[c.statusCheckRollup?.state] || null,
+    })),
+  };
+}
+
+const isSchemaError = errors => arr(errors).some(e => /undefinedField|FIELD_ERROR|argumentLiteralsIncompatible|undefinedType/i.test(str(e?.type)));
+
+module.exports = {
+  REPO_RE, FAILED_CONCLUSIONS, SKIPPED_CONCLUSIONS, PULL_STATE_BATCH, REACTION_REST,
+  repoKey, itemKey, slimItem, revisionKey, mergeEntity, sameValue, slimComment, slimReview, slimFile,
+  slimCheckRun, slimStatus, checksSummary, reviewSummary, reviewedBy, cardOf, inboxRowOf,
+  pullStateQuery, parsePullStates, pullThreadsQuery, parsePullExtras, isSchemaError,
+};
+
+},
+"orbit-core/collab/vault-paths.js": (module, exports) => {
+"use strict";
+
+const AGENT_FOLDERS = Object.freeze({
+  archive: Object.freeze(["Archive"]),
+  attachments: Object.freeze(["Attachments", "attachments"]),
+  store: Object.freeze(["Collaboration", "collaboration"]),
+  guides: Object.freeze(["Guides", "guides", "materials"]),
+  memory: Object.freeze(["Memory", "memory"]),
+  templates: Object.freeze(["Templates", "templates"]),
+  tools: Object.freeze(["Tools", "tools"]),
+});
+
+const TEAM_CONFIG = "obsidian";
+const PRIVATE_FOLDER = "\u79c1\u6709", ROOT_FOLDERS_NEVER_MAPPED = Object.freeze([...AGENT_FOLDERS.archive, PRIVATE_FOLDER]);
+const lower = v => String(v).toLowerCase();
+
+function resolveTop(rootNamesList, key) {
+  const names = AGENT_FOLDERS[key];
+  if (!names) throw new Error(`Unknown agent folder ${key}.`);
+  const exact = new Set(), folded = new Map();
+  for (const name of rootNamesList || []) {
+    if (typeof name !== "string" || !name) continue;
+    exact.add(name);
+    if (!folded.has(lower(name))) folded.set(lower(name), name);
+  }
+  return names.find(n => exact.has(n)) || names.map(n => folded.get(lower(n))).find(Boolean) || names[0];
+}
+
+function rootNames(app) {
+  const children = app?.vault?.getRoot?.()?.children;
+  return Array.isArray(children) ? children.map(c => c?.name).filter(n => typeof n === "string") : [];
+}
+
+const teamConfigPath = (rootNamesList, file) => `${resolveTop(rootNamesList, "tools")}/${TEAM_CONFIG}/${file}`;
+
+function managedVaultMarkers(app) {
+  const names = rootNames(app);
+  const roots = key => [...new Set([...AGENT_FOLDERS[key], ...names.filter(n => agentFolderOf(n) === key)])];
+  return [
+    ...roots("tools").flatMap(root => ["access", "sync", "protection"].map(name => `${root}/${TEAM_CONFIG}/${name}.json`)),
+    ...roots("store").flatMap(root => [`${root}/store.json`, `${root}/team/team.json`]),
+    "Agent/collaboration/team.json",
+  ];
+}
+
+const AGENT_KEYS = new Map();
+for (const [key, names] of Object.entries(AGENT_FOLDERS)) {
+  for (const name of names) if (!AGENT_KEYS.has(lower(name))) AGENT_KEYS.set(lower(name), key);
+}
+
+const agentFolderOf = path => AGENT_KEYS.get(lower(String(path || "").split("/")[0])) ?? null;
+
+function within(path, folder) {
+  if (typeof path !== "string" || typeof folder !== "string" || !folder) return false;
+  const [pathTop, ...pathRest] = path.split("/"), [folderTop, ...folderRest] = folder.split("/");
+  if (lower(pathTop) !== lower(folderTop)) return false;
+  const rest = pathRest.join("/"), wanted = folderRest.join("/");
+  return !wanted || rest === wanted || rest.startsWith(`${wanted}/`);
+}
+
+function isNeverMappedPath(path) {
+  const parts = String(path ?? "").split("/").filter(Boolean);
+  return Boolean(parts.length) && (parts.some(p => p.startsWith(".")) || ROOT_FOLDERS_NEVER_MAPPED.some(n => lower(n) === lower(parts[0])));
+}
+
+function spellAs(path, rootNamesList) {
+  const key = agentFolderOf(path);
+  if (!key) return path;
+  const segments = String(path).split("/");
+  segments[0] = resolveTop(rootNamesList, key);
+  return segments.join("/");
+}
+
+module.exports = {
+  AGENT_FOLDERS, PRIVATE_FOLDER, TEAM_CONFIG, ROOT_FOLDERS_NEVER_MAPPED, isNeverMappedPath,
+  resolveTop, rootNames, teamConfigPath, managedVaultMarkers, agentFolderOf, within, spellAs,
+};
+
+},
+"orbit-projects/src/publish-run.js": (module, exports) => {
+"use strict";
+
+const { isNeverMappedPath } = __orbitUse("orbit-core/collab/vault-paths.js");
+const { splitFrontmatter } = __orbitUse("orbit-core/markdown/frontmatter.js");
+const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
+const { memberError, readableError } = __orbitUse("orbit-core/runtime/error-text.js");
+const { prepare, targetPath, textHash } = __orbitUse("orbit-projects/src/publish-markdown.js");
+
+const publications = () => __orbitUse("orbit-projects/src/publications.js");
+
+const PROPERTY = "orbit_published";
+const BRANCH_PREFIX = "docs/";
+
+const publishing = new Set();
+
+function branchCandidates(name, d = new Date()) {
+  const sl = String(name || "").replace(/\.md$/i, "").normalize("NFKC").toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "") || "page";
+  const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+  const first = `${BRANCH_PREFIX}${sl}-${stamp}`;
+  return [first, ...Array.from({ length: 19 }, (_, i) => `${first}-${i + 2}`)];
+}
+
+const eligiblePull = (p, repo, viewer) => Boolean(viewer && p?.user?.login?.toLowerCase() === viewer.toLowerCase()
+  && (!p.state || p.state === "open") && String(p?.head?.ref || "").startsWith(BRANCH_PREFIX)
+  && p.head.repo?.full_name?.toLowerCase() === repo.toLowerCase());
+const openDocsPulls = async (client, repo, viewer) => (await client.openPulls(repo)).filter(p => eligiblePull(p, repo, viewer));
+
+function refusal(plugin, file) {
+  if (!file || file.extension !== "md") return t("Only Markdown pages can be published.");
+  if (isNeverMappedPath(file.path) || !plugin.projectOf(file.path)) return t("This page is not inside a project folder bound to a repository.");
+  const denied = plugin.editRefusal?.(file.path);
+  if (denied) {
+    if (denied.pending) return t("Waiting for Orbit Identity to verify edit permissions on this page.");
+    const owners = (denied.owners || []).map(l => `@${l}`).join(language() === "en" ? ", " : "\u3001");
+    return owners ? t("You cannot edit this page, so you cannot publish it. In charge: {owners}.", { owners }) : t("You cannot edit this page, so you cannot publish it.");
+  }
+  return plugin.connected() ? null : t("Connect GitHub first.");
+}
+
+async function freeBranch(client, repo, cands, verify) {
+  try {
+    const pfx = cands[0].split("/").map(encodeURIComponent).join("/");
+    const ans = await client.conditional(client.url(`${client.repoPath(repo)}/git/matching-refs/heads/${pfx}`));
+    if (Array.isArray(ans?.body)) {
+      const taken = new Set(ans.body.map(e => String(e?.ref || "").replace(/^refs\/heads\//, "")));
+      return cands.find(n => !taken.has(n)) || "";
+    }
+  } catch {}
+  for (const c of cands) {
+    await verify();
+    if (!(await client.ref(repo, c))) return c;
+  }
+  return "";
+}
+
+const planChanged = () => new Error(t("The page, review or destination changed. Open Publish again."));
+const viewerOf = plugin => String(plugin.connection.state().login || plugin.expectedLogin || plugin.actor?.() || "").toLowerCase();
+
+async function reviewKey(plugin, page) {
+  const identity = plugin.identity?.();
+  if (!identity && !plugin.isManagedVault?.()) return "";
+  const pending = () => new Error(t("Wait for Orbit Identity to verify the page review before publishing."));
+  let verdict;
+  try { verdict = await identity?.reviews?.check?.(page); } catch (error) { throw error?.code === "CONFLICT" ? error : pending(); }
+  if (!verdict?.state || verdict.incomplete || verdict.conflicted) throw pending();
+  if (!["none", "approved"].includes(verdict.state)) throw new Error(t("This page is waiting for review. Publish it after the review."));
+  return JSON.stringify([verdict.state, verdict.decisionId, verdict.round]);
+}
+
+function assertPublishable(plugin, file) {
+  const reason = refusal(plugin, file);
+  if (reason) throw memberError(reason);
+}
+
+function checkContext(plugin, file, plan) {
+  assertPublishable(plugin, file);
+  const p = plugin.projectOf(file.path);
+  if (plugin.active === false || file.path !== plan.page || p.repo !== plan.repo || p.id !== plan.project
+    || p.folder !== plan.folder || p.docs !== plan.docs || plugin.sessionKey?.() !== plan.session
+    || (plan.login && viewerOf(plugin) !== plan.login)) throw planChanged();
+}
+
+async function checkPlan(plugin, file, plan) {
+  checkContext(plugin, file, plan);
+  if (await reviewKey(plugin, plan.page) !== plan.review) throw planChanged();
+  if (plugin.checkBinding) await plugin.checkBinding(plan.page, plan);
+  const raw = await plugin.app.vault.read(file);
+  checkContext(plugin, file, plan);
+  if (raw !== plan.raw) throw planChanged();
+  const { hasUnsavedText } = __orbitUse("orbit-core/storage/open-editor.js");
+  if (hasUnsavedText(plugin.app.workspace?.getLeavesOfType?.("markdown") || [], file, raw)) throw new Error(t("Save the latest page text before publishing."));
+}
+
+async function publicationPlan(plugin, file) {
+  const page = file.path, project = plugin.projectOf(page);
+  if (!project) throw planChanged();
+  const session = plugin.sessionKey?.(), login = viewerOf(plugin);
+  const review = await reviewKey(plugin, page);
+  const raw = await plugin.app.vault.read(file);
+  const plan = Object.freeze({ page, session, login, review, raw, project: project.id, repo: project.repo, folder: project.folder, docs: project.docs });
+  checkContext(plugin, file, plan);
+  return plan;
+}
+
+function localReceipt(app, scope) {
+  const key = "orbit-projects-publication:" + JSON.stringify(scope);
+  const failure = () => new Error(t("The publication receipt could not be saved on this device."));
+  return {
+    read() {
+      try {
+        const raw = app.loadLocalStorage(key);
+        if (!raw) return null;
+        const v = JSON.parse(raw);
+        if (!v || typeof v.branch !== "string" || !v.branch.startsWith(BRANCH_PREFIX) || !/^[a-f0-9]{12}$/.test(v.hash)) throw failure();
+        return v;
+      } catch { throw failure(); }
+    },
+    save(value) {
+      try {
+        const raw = value ? JSON.stringify(value) : null;
+        app.saveLocalStorage(key, raw);
+        if ((app.loadLocalStorage(key) || null) !== raw) throw failure();
+      } catch { throw failure(); }
+    },
+  };
+}
+
+async function resumePublication(client, { saved, choice, repo, path, login, text, hash, verify }) {
+  if (saved.hash !== hash) return null;
+  if (saved.number) return { saved };
+  const { branch } = saved;
+  await verify();
+  const matches = await client.openPulls(repo, { head: branch });
+  const mine = matches.find(p => eligiblePull(p, repo, login) && p.head.ref === branch);
+  if (mine && saved.created && saved.uploaded && (!mine.head.sha || mine.head.sha === saved.commit)) {
+    return { saved: { ...saved, number: mine.number, url: mine.html_url || "" } };
+  }
+  await verify();
+  const tip = await client.ref(repo, branch);
+  if (!tip && !matches.length && !saved.pull && !saved.uploaded) return { saved: null };
+  if (saved.uploaded) return saved.commit && tip === saved.commit && !matches.length ? { saved } : null;
+  if (!tip || !saved.head || !(saved.created || saved.pull)) return null;
+  if (saved.pull ? mine?.number !== saved.pull : matches.length) return null;
+  await verify();
+  const existing = await client.getContent(repo, path, tip);
+  if (tip === saved.head) {
+    if (saved.pull && (choice?.number !== saved.pull || choice?.branch !== branch)) return null;
+    return { saved, existing };
+  }
+  if (existing?.text !== text) return null;
+  await verify();
+  const commit = await client.commit(repo, tip);
+  if (commit?.author?.login?.toLowerCase() !== login || commit.parents?.length !== 1 || commit.parents[0].sha !== saved.head
+    || commit.files?.length !== 1 || commit.files[0].filename !== path) return null;
+  return { saved: { ...saved, uploaded: true, commit: tip, number: saved.pull } };
+}
+
+async function publishPage(plugin, file, { target, pull = null, onStep = null, plan: confirmed = null, confirmReplace = null, confirmRestart = null }) {
+  assertPublishable(plugin, file);
+  const path = targetPath(target);
+  if (!path) throw new Error(t("Choose a repository path that ends in .md."));
+  const page = file.path;
+  const choice = pull && { number: pull.number, branch: pull.head?.ref, sha: pull.head?.sha };
+  if (publishing.has(page)) throw new Error(t("This page is being published already."));
+  publishing.add(page);
+  try {
+    const original = confirmed || await publicationPlan(plugin, file);
+    await checkPlan(plugin, file, original);
+    const client = await plugin.client();
+    if (!client) throw new Error(t("Connect GitHub first."));
+    const login = viewerOf(plugin);
+    checkContext(plugin, file, original);
+    if (!login) throw planChanged();
+    const plan = Object.freeze({ ...original, login });
+    const { repo, raw } = plan;
+    const { text } = prepare(raw);
+    const hash = textHash(text);
+    const verify = () => checkPlan(plugin, file, plan);
+    const tell = s => { try { onStep?.(s); } catch {} };
+    const receipt = localReceipt(plugin.app, [plugin.settings?.apiBase, plugin.actor?.(), login, repo, page, path]);
+    let saved = receipt.read();
+    let branch = saved?.branch || choice?.branch || "";
+    let step = t("the branch");
+    const inspect = () => memberError(t("Check branch {branch} on GitHub before retrying. No branch was deleted.", { branch }));
+    try {
+      let existing;
+      if (saved) {
+        const resumed = await resumePublication(client, { saved, choice, repo, path, login, text, hash, verify });
+        if (!resumed && !(await confirmRestart?.({ branch, path }))) throw inspect();
+        await verify();
+        if (JSON.stringify(receipt.read()) !== JSON.stringify(saved)) throw inspect();
+        saved = resumed?.saved || null;
+        existing = resumed?.existing;
+        receipt.save(saved);
+      }
+      if (!saved) {
+        if (choice) {
+          branch = choice.branch;
+          tell(t("Checking the pull request\u2026"));
+          await verify();
+          const current = typeof client.pull === "function" ? await client.pull(repo, choice.number)
+            : (await openDocsPulls(client, repo, login)).find(p => p.number === choice.number);
+          if (!eligiblePull(current, repo, login) || current.head.ref !== branch || current.number !== choice.number
+            || !choice.sha || current.head.sha !== choice.sha) throw planChanged();
+          await verify();
+          existing = await client.getContent(repo, path, current.head.sha || branch);
+          saved = { branch, hash, created: false, head: current.head.sha, pull: current.number, url: current.html_url || "" };
+        } else {
+          tell(t("Creating the branch\u2026"));
+          await verify();
+          const [info, free] = await Promise.all([client.repo(repo), freeBranch(client, repo, branchCandidates(file.basename), verify)]);
+          const into = String(info?.default_branch || "main");
+          if (!free) throw new Error(t("Every branch name for today is taken."));
+          await verify();
+          const head = await client.ref(repo, into);
+          if (!head) throw new Error(t("The default branch was not found."));
+          branch = free;
+          await verify();
+          existing = await client.getContent(repo, path, head);
+          await verify();
+          saved = { branch, hash, created: false, into, head };
+          receipt.save(saved);
+          try {
+            await client.createRef(repo, branch, head);
+            saved.created = true;
+            receipt.save(saved);
+          } catch (e) {
+            if (e?.status === 422) receipt.save(null);
+            throw e;
+          }
+        }
+      }
+      if (!saved.uploaded) {
+        step = t("the file");
+        if (saved.pull && existing && existing.text !== text) {
+          if (!(await confirmReplace?.({ path, branch }))) throw new Error(t("The file on GitHub differs from this page. Check it before replacing it."));
+          await verify();
+          const current = await client.pull(repo, saved.pull);
+          if (!eligiblePull(current, repo, login) || current.head.ref !== branch || current.head.sha !== saved.head) throw planChanged();
+        }
+        tell(t("Uploading the page\u2026"));
+        await verify();
+        receipt.save(saved);
+        const result = await client.putContent(repo, path, { message: `docs: publish ${path}`, text, branch, sha: existing?.sha });
+        saved = { ...saved, uploaded: true, commit: result?.commit?.sha || "", number: saved.pull };
+        receipt.save(saved);
+      }
+      if (!saved.number) {
+        step = t("the pull request");
+        tell(t("Opening the pull request\u2026"));
+        if (saved.commit) {
+          await verify();
+          if (await client.ref(repo, branch) !== saved.commit) throw inspect();
+        }
+        await verify();
+        const cr = await client.createPull(repo, { title: `docs: ${file.basename}`, head: branch, base: saved.into, body: "Published from the team vault with Orbit Projects." });
+        if (!Number.isSafeInteger(cr?.number) || cr.number < 1) throw inspect();
+        saved = { ...saved, number: cr.number, url: cr.html_url || "" };
+        receipt.save(saved);
+      }
+      step = t("the publication record");
+      tell(t("Recording the publication\u2026"));
+      checkContext(plugin, file, plan);
+      const fields = { by: login, page, repo, path, hash, pr: saved.number };
+      const check = () => checkContext(plugin, file, plan);
+      let { record } = await publications().recordPublication(plugin, fields, check);
+      if (Object.hasOwn(plugin.frontmatterOf(file) || {}, PROPERTY) || /^orbit_published[ \t]*:/m.test(splitFrontmatter(raw, null).frontmatter)) {
+        if (await plugin.app.vault.read(file) === raw) {
+          await verify();
+          await __orbitUse("orbit-core/storage/open-editor.js").rewriteProperties(plugin.app, file, fm => { checkContext(plugin, file, plan); delete fm[PROPERTY]; });
+          const after = await plugin.app.vault.read(file);
+          if (splitFrontmatter(after, null).body === splitFrontmatter(raw, null).body) {
+            const normalized = textHash(prepare(after).text);
+            if (normalized !== hash) ({ record } = await publications().recordPublication(plugin, { ...fields, hash: normalized }, check));
+          }
+        }
+      }
+      receipt.save(null);
+      return { repo, path, branch, pr: saved.number, url: saved.url, value: `${record.repo}:${record.path}@${record.hash}#${record.pr}`, record };
+    } catch (e) {
+      const reason = readableError(e);
+      const message = reason
+        ? t("Publishing stopped at {step} on branch {branch}: {reason}", { step, branch: branch || "\u2014", reason })
+        : t("Publishing stopped at {step} on branch {branch}. Your note is safe. Check Orbit diagnostics for details.", { step, branch: branch || "\u2014" });
+      throw memberError(message, reason ? e?.cause : e);
+    }
+  } finally {
+    publishing.delete(page);
+  }
+}
+
+module.exports = { PROPERTY, branchCandidates, checkContext, checkPlan, openDocsPulls, publicationPlan, publications, publishPage, refusal };
+
+},
+"orbit-core/storage/open-editor.js": (module, exports) => {
+"use strict";
+
+const { getCapability } = __orbitUse("orbit-core/runtime/capabilities.js");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { bare, plain, isCanvas, plainIn, withoutMark } = __orbitUse("orbit-core/storage/note-text.js");
+
+const OPEN_NOTE_CHANGED = "This note changed a moment ago. Try again in a moment.";
+const ROUNDS = 20;
+const cutShort = new WeakMap();
+
+const shownText = view => typeof view.getViewData === "function" ? view.getViewData() : view.editor?.getValue?.();
+const styleOf = raw => ({ bom: raw.startsWith("\uFEFF"), crlf: raw.includes("\r\n") });
+const inStyle = (text, { bom, crlf }) => (bom ? "\uFEFF" : "") + (crlf ? text.replace(/\n/g, "\r\n") : text);
+const inFile = (path, raw, text) => (text === plainIn(path, raw) ? raw : inStyle(text, styleOf(raw)));
+const textOf = view => plainIn(view.file?.path, view.getViewData());
+const showing = (view, file) => Boolean(file) && view?.file === file && typeof view.lastSavedData === "string" && typeof view.getViewData === "function";
+const openPanes = app => [...new Set(["markdown", "canvas"].flatMap(type => app.workspace?.getLeavesOfType?.(type) || []).map(leaf => leaf.view).filter(view => showing(view, view?.file)))];
+const panesOf = (app, file) => openPanes(app).filter(view => view.file === file);
+const isTorn = (found, { was, wanted }) => found !== was && found !== wanted && wanted.startsWith(found.replace(/\uFFFD+$/, ""));
+const noteChanged = () => Object.assign(new Error(t(OPEN_NOTE_CHANGED)), { code: "CONFLICT" });
+
+function takenIn(view, text) {
+  const now = view.getViewData(), same = textOf(view) === text;
+  Object.assign(view, { lastSavedData: same ? now : text, dirty: !same });
+}
+
+function savedAlone(raw, panes) {
+  const disk = plain(raw), typed = panes.find(view => view.dirty && plain(view.lastSavedData) === disk && textOf(view) !== disk), text = typed ? textOf(typed) : disk;
+  return panes.every(view => [disk, text].includes(textOf(view))) ? { text } : null;
+}
+
+const paneText = () => __orbitUse("orbit-core/storage/pane-text.js");
+const showInPane = (view, text) => paneText().showText(view, text);
+
+async function meet(app, file, { join = savedAlone, show = showInPane, keep = null } = {}) {
+  const { path } = file;
+  for (let round = 0; round < ROUNDS; round++) {
+    let met = null, open = [], shown = [], writing = false, takeBack = null;
+    try {
+      await app.vault.process(file, found => {
+        if (file.path !== path) return found;
+        const cut = cutShort.get(file), torn = cut && isTorn(found, cut) ? cut : null, raw = torn ? torn.was : found;
+        const panes = panesOf(app, file), out = join(raw, panes, torn?.kept);
+        met = { answer: "changed", style: styleOf(raw) };
+        open = out?.open || [];
+        if (!out || open.length) return found;
+        const { text, whole = inFile(path, raw, text), kept = text } = out, base = bare(raw), isTyped = shown => shown !== plainIn(path, raw);
+        shown = panes.map(pane => {
+          const level = show(pane, text, base);
+          if (level && plain(pane.data) !== text) pane.loadFrontmatter?.(text);
+          Object.assign(pane, { data: pane.getViewData() }, level ? { lastSavedData: base, dirty: isTyped(text) } : {});
+          return [pane, level ? text : textOf(pane)];
+        });
+        if (kept !== text) takeBack = pane => { if (textOf(pane) === text && show(pane, kept, base)) pane.dirty = isTyped(kept); };
+        Object.assign(met, { answer: whole === raw ? "clean" : "saved", text });
+        writing = whole !== found;
+        if (writing) cutShort.set(file, { was: raw, wanted: whole, kept });
+        return whole;
+      });
+    } catch (error) {
+      if (writing && takeBack) for (const [pane] of shown) if (showing(pane, file)) takeBack(pane);
+      throw Object.assign(error, { cut: writing });
+    }
+    if (!met) return { answer: "moved" };
+    if (met.text !== undefined) {
+      cutShort.delete(file);
+      for (const [pane, text] of shown) if (showing(pane, file)) takenIn(pane, text);
+    }
+    if (!open.length) return met;
+    await keep(open);
+  }
+  throw noteChanged();
+}
+
+function hasUnsavedText(leaves, file, raw) {
+  const expected = plain(raw);
+  return leaves.some(leaf => {
+    const view = leaf?.view;
+    if (view?.file?.path !== file.path) return false;
+    const shown = shownText(view);
+    return typeof shown === "string" ? plain(shown) !== expected : typeof view.getViewData === "function" || typeof view.editor?.getValue === "function";
+  });
+}
+
+function unsavedTexts(app) {
+  const texts = [];
+  app.workspace?.iterateAllLeaves?.(({ view }) => {
+    if (!view?.file || !((view.dirty ?? true) || view.saving)) return;
+    const text = shownText(view);
+    if (typeof text === "string") texts.push({ path: view.file.path, text });
+  });
+  return texts;
+}
+
+const savesOf = (app, file) => panesOf(app, file).filter(view => view.saving).map(view => Promise.resolve(view.savePromise).catch(() => {}));
+
+async function meetAlone(app, file, join) {
+  for (let round = 0; ; round++) {
+    for (const save of savesOf(app, file)) await save;
+    const met = await meet(app, file, { join });
+    if (met.text !== undefined || round === ROUNDS || !savesOf(app, file).length) return met;
+  }
+}
+
+const keeperOf = app => getCapability(app, "openNotes") || {
+  save: async file => (!isCanvas(file.path) && panesOf(app, file).length ? meetAlone(app, file) : { answer: "clean" }),
+  rewrite: (file, edit) => meetAlone(app, file, (raw, panes) => {
+    const { text: kept } = savedAlone(raw, panes.filter(view => !paneText().holdsNothing(view))) || {};
+    if (kept === undefined) return null;
+    const whole = edit(inFile(file.path, raw, kept), raw);
+    return { text: plain(whole), whole, kept };
+  }),
+};
+
+const saveOpenNote = async (app, file) => (await keeperOf(app).save(file)).answer;
+
+async function rewriteNote(app, file, edit) {
+  if ((await keeperOf(app).rewrite(file, edit)).text === undefined) throw noteChanged();
+}
+
+function rewriteProperties(app, file, change) {
+  const vault = Object.create(app.vault, { process: { value: (note, edit) => rewriteNote(app, note, withoutMark(edit)) } });
+  return app.fileManager.processFrontMatter.call(Object.create(app.fileManager, { vault: { value: vault } }), file, change);
+}
+
+module.exports = { OPEN_NOTE_CHANGED, saveOpenNote, rewriteNote, rewriteProperties, shownText, unsavedTexts, hasUnsavedText, meet, plain, inStyle, inFile, showing, openPanes, panesOf, textOf, takenIn };
+
+},
+"orbit-core/storage/pane-text.js": (module, exports) => {
+"use strict";
+
+const { plain } = __orbitUse("orbit-core/storage/note-text.js");
+
+const isComposing = view => { try { return view?.editor?.cm?.composing === true; } catch { return false; } };
+const holdsNothing = view => !view.saving && !view.dirty && plain(view.getViewData()) === plain(view.lastSavedData);
+const leftBehind = new WeakMap();
+
+function boxAround(text, at) {
+  for (let from = Math.max(0, at - 3); from < at; from++) {
+    const [box = ""] = /^\[[^\]\n]\] ?/.exec(text.slice(from, from + 4)) || [];
+    if (from + box.length > at) return { before: at - from, after: from + box.length - at };
+  }
+  return { before: 0, after: 0 };
+}
+
+function smallestChange(a, b) {
+  let s = 0, ea = a.length, eb = b.length;
+  const max = Math.min(ea, eb), hi = c => c >= 0xd800 && c <= 0xdbff, lo = c => c >= 0xdc00 && c <= 0xdfff;
+  while (s < max && a.charCodeAt(s) === b.charCodeAt(s)) s++;
+  while (ea > s && eb > s && a.charCodeAt(ea - 1) === b.charCodeAt(eb - 1)) { ea--; eb--; }
+  if (s > 0 && hi(a.charCodeAt(s - 1)) && (lo(a.charCodeAt(s)) || lo(b.charCodeAt(s)))) s--;
+  if (ea < a.length && lo(a.charCodeAt(ea)) && ((ea > s && hi(a.charCodeAt(ea - 1))) || eb === s || hi(b.charCodeAt(eb - 1)))) { ea++; eb++; }
+  const before = Math.max(boxAround(a, s).before, boxAround(b, s).before), after = Math.max(boxAround(a, ea).after, boxAround(b, eb).after);
+  return { from: s - before, to: ea + after, insert: b.slice(s - before, eb + after) };
+}
+
+function splitWhereUndoLands({ from, to, insert }, rest, next) {
+  const at = insert.indexOf("\n\n") + 1 || /^[^]*\[[^\]\n]\] /.exec(insert)?.[0].length;
+  if (at) return [{ from, to, insert: insert.slice(0, at) }, ...(at < insert.length ? [{ from: to, to, insert: insert.slice(at) }] : [])];
+  return (insert + rest).endsWith("-->\n") && next === "\n" ? { from, to: to + rest.length, insert: insert + rest } : { from, to, insert };
+}
+
+const staysItself = (line, { from, to }) => line.startsWith("<!--") || (2 * (to - from) <= line.length && !line.slice(from, to).includes("^"));
+
+function minimalChanges(a, b) {
+  if (a === b) return [];
+  const { diffKeys } = __orbitUse("orbit-core/runtime/diff-keys.js");
+  const al = a.match(/[^\n]*\n|[^\n]+/g) || [], bl = b.match(/[^\n]*\n|[^\n]+/g) || [], starts = new Array(al.length + 1);
+  starts[0] = 0;
+  for (let i = 0; i < al.length; i++) starts[i + 1] = starts[i] + al[i].length;
+  const changes = diffKeys(al, bl).flatMap(({ a0, a1, b0, b1 }) => {
+    const f = starts[a0], end = starts[a1], next = al[a1] || "";
+    if (b0 === b1 && f > 0 && next.trim()) return { from: f - 1, to: end - 1, insert: "" };
+    if (a1 - a0 === b1 - b0) {
+      const lines = al.slice(a0, a1).map((line, i) => smallestChange(line, bl[b0 + i]));
+      if (lines.every((change, i) => staysItself(al[a0 + i], change))) return lines.map(({ from, to, insert }, i) => ({ from: starts[a0 + i] + from, to: starts[a0 + i] + to, insert })).filter(({ from, to, insert }) => to > from || insert);
+    }
+    const sm = smallestChange(a.slice(f, end), bl.slice(b0, b1).join("")), change = { from: f + sm.from, to: f + sm.to, insert: sm.insert };
+    return a.slice(change.from, change.to).includes("\n") ? splitWhereUndoLands(change, a.slice(change.to, end), next) : change;
+  });
+  return changes.length ? changes : [smallestChange(a, b)];
+}
+
+function hostTransaction(cm) {
+  if (cm?.Transaction) return cm.Transaction;
+  try { const tr = cm?.state?.update?.({}); if (tr?.constructor?.addToHistory?.of) return tr.constructor; } catch {}
+  try { return require("@codemirror/state").Transaction || null; } catch { return null; }
+}
+
+function cursorBehindSplit({ state }, changes) {
+  const { ranges = [] } = state?.selection || {}, [{ from, to } = {}] = ranges;
+  const split = ranges.length === 1 ? changes.findIndex((change, i) => change.from < from && change.to === to && changes[i + 1]?.from === to) : -1;
+  return split < 0 ? {} : { selection: { anchor: changes.slice(0, split + 2).reduce((at, change) => at + change.insert.length - (change.to - change.from), to) } };
+}
+
+function changeEditor({ editor }, text) {
+  const cm = editor.cm, changes = minimalChanges(editor.getValue(), text);
+  if (!changes.length) return;
+  if (typeof cm?.dispatch !== "function") {
+    for (const c of changes.reverse()) editor.replaceRange(c.insert, editor.offsetToPos(c.from), editor.offsetToPos(c.to));
+    return;
+  }
+  const Tr = hostTransaction(cm);
+  cm.dispatch({
+    changes: changes.length === 1 ? changes[0] : changes, filter: false, userEvent: "set", ...cursorBehindSplit(cm, changes),
+    ...(Tr?.addToHistory?.of ? { annotations: [Tr.addToHistory.of(false)] } : {}),
+  });
+}
+
+function withNews(held, shown, text) {
+  if (held === shown) return text;
+  let ahead = 0;
+  const own = minimalChanges(held, shown).map(({ from, to, insert }) => {
+    const start = from + ahead;
+    ahead += insert.length - (to - from);
+    return { start, end: start + insert.length, ahead };
+  });
+  const news = minimalChanges(shown, text);
+  if (news.some(({ from, to }) => own.some(({ start, end }) => from < end && to > start))) return text;
+  return news.reduceRight((out, { from, to, insert }) => {
+    const by = own.filter(({ end }) => end <= from).at(-1)?.ahead || 0;
+    return out.slice(0, from - by) + insert + out.slice(to - by);
+  }, held);
+}
+
+function bringIntoEditor(view, shown, text) {
+  const isOwn = !holdsNothing(view) || leftBehind.get(view) === shown, next = isOwn ? withNews(view.editor.getValue(), shown, text) : text;
+  changeEditor(view, next);
+  if (next === text) leftBehind.delete(view); else leftBehind.set(view, text);
+}
+
+function showText(view, text) {
+  const shown = plain(view.getViewData());
+  if (isComposing(view)) return shown === text;
+  if (typeof view.editor?.getValue === "function") { try { bringIntoEditor(view, shown, text); } catch {} }
+  if (shown === text) return true;
+  view.data = text;
+  try { view.setViewData(text, false); } catch {}
+  if (plain(view.getViewData()) === text) return true;
+  view.data = view.getViewData();
+  return false;
+}
+
+module.exports = { showText, isComposing, holdsNothing };
+
+},
+"orbit-core/runtime/diff-keys.js": (module, exports) => {
+"use strict";
+
+const MAX_EDITS = 1000;
+const SCRATCH_KEEP = 65536;
+const SCRATCH_DEF = 256;
+
+let sA = new Int32Array(SCRATCH_DEF), sB = new Int32Array(SCRATCH_DEF);
+let sVf = new Int32Array(SCRATCH_DEF * 2), sVb = new Int32Array(SCRATCH_DEF * 2);
+const sSnake = new Int32Array(6);
+let sBusy = false;
+
+function findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, off, budget, out) {
+  const n = a1 - a0, m = b1 - b0, delta = n - m, odd = (delta & 1) !== 0;
+  const maxD = Math.min(Math.ceil((n + m) / 2), Math.ceil(budget / 2));
+  vf[off + 1] = 0; vb[off + 1] = 0;
+  for (let d = 0; d <= maxD; d++) {
+    for (let k = -d; k <= d; k += 2) {
+      const xs0 = (k === -d || (k !== d && vf[off + k - 1] < vf[off + k + 1])) ? vf[off + k + 1] : vf[off + k - 1] + 1;
+      let x = xs0, y = xs0 - k;
+      while (x < n && y < m && A[a0 + x] === B[b0 + y]) { x++; y++; }
+      vf[off + k] = x;
+      if (odd) {
+        const c = delta - k;
+        if (c >= -(d - 1) && c <= d - 1 && x >= n - vb[off + c]) {
+          if (2 * d - 1 > budget) return false;
+          out[0] = a0 + xs0; out[1] = b0 + xs0 - k; out[2] = a0 + x; out[3] = b0 + y; out[4] = d; out[5] = d - 1;
+          return true;
+        }
+      }
+    }
+    if (2 * d > budget) continue;
+    for (let c = -d; c <= d; c += 2) {
+      const us0 = (c === -d || (c !== d && vb[off + c - 1] < vb[off + c + 1])) ? vb[off + c + 1] : vb[off + c - 1] + 1;
+      let u = us0, v = us0 - c;
+      while (u < n && v < m && A[a1 - u - 1] === B[b1 - v - 1]) { u++; v++; }
+      vb[off + c] = u;
+      if (!odd) {
+        const k = delta - c;
+        if (k >= -d && k <= d && vf[off + k] >= n - u) {
+          out[0] = a0 + n - u; out[1] = b0 + m - v; out[2] = a0 + n - us0; out[3] = b0 + m - (us0 - c); out[4] = d; out[5] = d;
+          return true;
+        }
+      }
+    }
   }
   return false;
 }
-function opensMathBlock(line) {
-  const text = String(line ?? ""), opener = /^ {0,3}\$\$/.exec(text);
-  return Boolean(opener) && !closesMathBlock(text.slice(opener[0].length));
-}
-function codeSpanEnd(text, start) {
-  let open = start;
-  while (open < text.length && text[open] === "`") open++;
-  const run = open - start;
-  for (let at = text.indexOf("`", open); at >= 0; at = text.indexOf("`", at)) {
-    let close = at;
-    while (close < text.length && text[close] === "`") close++;
-    if (close - at === run) return close;
-    at = close;
-  }
-  return open;
-}
-function obsidianCommentMarks(line) {
-  const text = String(line ?? ""), first = text.indexOf("%%");
-  if (first < 0) return 0;
-  const skipsCode = text.includes("`");
-  let count = 0;
-  for (let at = skipsCode ? 0 : first; at < text.length;) {
-    if (skipsCode && text[at] === "`") { at = codeSpanEnd(text, at); continue; }
-    if (text[at] === "%" && text[at + 1] === "%") { count++; at += 2; continue; }
-    at++;
-  }
-  return count;
-}
-const startsObsidianComment = line => /^\s*%%/.test(String(line ?? ""));
 
-function htmlCommentLeavesOpen(line, alreadyOpen) {
-  let pos = 0, open = alreadyOpen;
-  while (pos < line.length) {
-    const idx = line.indexOf(open ? "-->" : "<!--", pos);
-    if (idx < 0) return open;
-    pos = idx + (open ? 3 : 4);
-    open = !open;
+function pushHunk(out, a0, a1, b0, b1) {
+  if (a0 === a1 && b0 === b1) return;
+  const last = out.at(-1);
+  if (last && last.a1 === a0 && last.b1 === b0) { last.a1 = a1; last.b1 = b1; }
+  else out.push({ a0, a1, b0, b1 });
+}
+
+function bisect(A, B, a0, a1, b0, b1, vf, vb, off, budget, out, snake, sftA, sftB) {
+  while (a0 < a1 && b0 < b1 && A[a0] === B[b0]) { a0++; b0++; }
+  while (a1 > a0 && b1 > b0 && A[a1 - 1] === B[b1 - 1]) { a1--; b1--; }
+  const n = a1 - a0, m = b1 - b0;
+  if (!n && !m) return true;
+  if (!n || !m) {
+    if (n + m > budget) return false;
+    pushHunk(out, a0 + sftA, a1 + sftA, b0 + sftB, b1 + sftB);
+    return true;
   }
-  return open;
+  if (!findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, off, budget, snake)) return false;
+  const [x0, y0, x1, y1, lb, rb] = snake;
+  return bisect(A, B, a0, x0, b0, y0, vf, vb, off, lb, out, snake, sftA, sftB)
+    && bisect(A, B, x1, a1, y1, b1, vf, vb, off, rb, out, snake, sftA, sftB);
 }
-function scanLineProtection(lines) {
-  const flags = Array.from({ length: lines.length }, () => ({ protected: false, inFence: false, inMath: false, inComment: false, isFenceEdge: false }));
-  let fence = null, inMath = false, inComment = false;
-  for (let i = 0; i < lines.length; i++) {
-    const line = String(lines[i] ?? ""), f = flags[i];
-    if (fence) { f.protected = f.inFence = true; if (isFenceClose(line, fence)) { f.isFenceEdge = true; fence = null; } continue; }
-    if (inMath) { f.protected = f.inMath = true; if (closesMathBlock(line)) { f.isFenceEdge = true; inMath = false; } continue; }
-    if (inComment) { f.protected = f.inComment = true; inComment = htmlCommentLeavesOpen(line, true); continue; }
-    const opened = parseFenceOpen(line);
-    if (opened) { f.protected = f.inFence = f.isFenceEdge = true; fence = opened; continue; }
-    if (isMathFenceLine(line)) { f.protected = f.inMath = f.isFenceEdge = true; if (opensMathBlock(line)) inMath = true; continue; }
-    if (/^\s*<!--/.test(line)) { f.protected = f.inComment = true; inComment = htmlCommentLeavesOpen(line, false); }
-    else if (line.includes("<!--") && !line.slice(0, line.indexOf("<!--")).includes("`")) inComment = htmlCommentLeavesOpen(line, false);
-  }
-  return flags;
+
+function growInt32(buf, need) {
+  if (buf.length >= need) return buf;
+  let sz = buf.length || SCRATCH_DEF;
+  while (sz < need) sz *= 2;
+  return new Int32Array(sz);
 }
-function unquoteFenceLine(line) {
-  const raw = String(line || ""), prefix = QUOTE_PREFIX.exec(raw)[0];
-  return { depth: (prefix.match(/>/g) || []).length, rest: raw.slice(prefix.length) };
-}
-function fenceOpener(line) {
-  const { depth, rest } = unquoteFenceLine(line), m = FENCE_MARKER.exec(rest);
-  return m && !(m[2][0] === "`" && m[3].includes("`")) ? { depth, indent: m[1].length, marker: m[2], info: m[3].trim() } : null;
-}
-function fenceCloses(open, line) {
-  const { depth, rest } = unquoteFenceLine(line), m = FENCE_MARKER.exec(rest);
-  return depth === open.depth && Boolean(m) && m[2][0] === open.marker[0] && m[2].length >= open.marker.length && !m[3].trim();
-}
-const fenceLeft = (open, line) => unquoteFenceLine(line).depth < open.depth;
-function fencedBlocks(text) {
-  const lines = String(text ?? "").replace(/^\uFEFF/, "").split(/\r?\n/), blocks = [];
-  for (let i = 0; i < lines.length; i++) {
-    const open = fenceOpener(lines[i]);
-    if (!open) continue;
-    const body = [];
-    let end = i + 1;
-    for (; end < lines.length; end++) {
-      if (fenceLeft(open, lines[end])) { end--; break; }
-      if (fenceCloses(open, lines[end])) break;
-      const rest = unquoteFenceLine(lines[end]).rest, indent = /^[ \t]*/.exec(rest)[0].length;
-      body.push(rest.slice(Math.min(indent, open.indent)));
+
+function diffKeys(a, b, maxEdits = MAX_EDITS, keyOf = null) {
+  let start = 0, endA = a.length, endB = b.length;
+  const eq = keyOf ? (x, y) => x === y || keyOf(x) === keyOf(y) : (x, y) => x === y;
+  while (start < endA && start < endB && eq(a[start], b[start])) start++;
+  while (endA > start && endB > start && eq(a[endA - 1], b[endB - 1])) { endA--; endB--; }
+  const n = endA - start, m = endB - start;
+  if (!n && !m) return [];
+  const whole = [{ a0: start, a1: endA, b0: start, b1: endB }];
+  if (!n || !m || (n === 1 && m === 1) || maxEdits <= 0) return whole;
+  const limit = Math.min(n + m, maxEdits), off = Math.ceil(limit / 2) + 1, vLen = 2 * off + 3;
+  const use = !sBusy;
+  if (use) sBusy = true;
+  try {
+    let A, B, vf, vb, snake;
+    if (use) {
+      A = sA = growInt32(sA, n); B = sB = growInt32(sB, m);
+      vf = sVf = growInt32(sVf, vLen); vb = sVb = growInt32(sVb, vLen); snake = sSnake;
+    } else {
+      A = new Int32Array(n); B = new Int32Array(m); vf = new Int32Array(vLen); vb = new Int32Array(vLen); snake = new Int32Array(6);
     }
-    end = Math.min(end, lines.length - 1);
-    blocks.push({ line: i, end, info: open.info, body: body.join("\n") });
-    i = end;
+    const ids = new Map();
+    let nextId = 0;
+    const intern = (src, dst, count) => {
+      for (let i = 0; i < count; i++) {
+        const k = keyOf ? keyOf(src[start + i]) : src[start + i];
+        let id = ids.get(k);
+        if (id === undefined) { id = nextId++; ids.set(k, id); }
+        dst[i] = id;
+      }
+    };
+    intern(a, A, n); intern(b, B, m);
+    const out = [];
+    return bisect(A, B, 0, n, 0, m, vf, vb, off, limit, out, snake, start, start) ? out : whole;
+  } finally {
+    if (use) {
+      sBusy = false;
+      if (sA.length > SCRATCH_KEEP || sB.length > SCRATCH_KEEP || sVf.length > SCRATCH_KEEP) {
+        sA = new Int32Array(SCRATCH_DEF); sB = new Int32Array(SCRATCH_DEF);
+        sVf = new Int32Array(SCRATCH_DEF * 2); sVb = new Int32Array(SCRATCH_DEF * 2);
+      }
+    }
   }
-  return blocks;
 }
 
-module.exports = {
-  OBSIDIAN_COMMENT_SCAN_MAX_CHARS, parseFenceOpen, isFenceClose, isMathFenceLine, opensMathBlock, closesMathBlock,
-  codeSpanEnd, obsidianCommentMarks, startsObsidianComment, scanLineProtection, fenceOpener, fenceCloses, fenceLeft, fencedBlocks,
-};
+module.exports = { diffKeys, MAX_EDITS };
 
 },
-"orbit-core/styles/windowed-list.css": (module, exports) => {
-module.exports = ".orbit-ui-list { position: relative; display: flex; flex-direction: column; margin: 0 -6px; }\n.orbit-ui-list-row {\n  display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; padding: 0 6px;\n  border-radius: var(--orbit-ui-radius-s);\n  &:is(:hover, :focus-within) {\n    background: var(--orbit-ui-hover);\n    & > .orbit-ui-list-grip:not(.is-placeholder), & .orbit-ui-list-actions > button { opacity: 1; }\n  }\n  &.is-dragging { opacity: .4; }\n  &:is([data-status=\"done\"], [data-status=\"canceled\"]) .orbit-ui-list-text { color: var(--text-muted); }\n  &.is-unavailable .orbit-ui-list-text { color: var(--text-faint); font-style: italic; }\n}\n.orbit-ui-list-grip, .orbit-ui-list-icon, .orbit-ui-list-people, .orbit-ui-list-actions {\n  flex: none; display: inline-flex; align-items: center;\n}\n.orbit-ui-list-grip {\n  justify-content: center; width: 14px; margin-inline-end: -4px; color: var(--text-faint); cursor: grab; opacity: 0;\n  transition: opacity var(--orbit-ui-fast) ease;\n}\nbody .orbit-ui-list-grip svg { width: 14px; height: 14px; }\n.orbit-ui-list-check, .orbit-ui-list-chip { flex: none; margin: 0; }\n.orbit-ui-list-icon { color: var(--text-muted); }\nbody .orbit-ui-list-icon svg { width: 16px; height: 16px; }\nbody :is(button, span).orbit-ui-list-title {\n  display: flex; flex: 1 1 auto; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px;\n  min-width: 0; height: auto; min-height: 32px; margin: 0; padding: 4px 0; border: 0; background: none; box-shadow: none;\n  color: var(--text-normal); font: 14px / 1.45 var(--font-interface); text-align: start; white-space: normal;\n  overflow-wrap: anywhere;\n}\nbody button.orbit-ui-list-title {\n  cursor: pointer;\n  &:hover { background: none; }\n  &:focus-visible { outline: none; border-radius: 4px; box-shadow: var(--orbit-ui-focus-ring); }\n}\n.orbit-ui-list-text {\n  max-width: 100%;\n  & .markdown-rendered, & .markdown-rendered :is(p, h1, h2, h3, h4, h5, h6, ul, ol, li, blockquote, div) {\n    display: inline; margin: 0; padding: 0; font: inherit;\n  }\n}\n.orbit-ui-list-meta { max-width: 100%; color: var(--text-muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }\n.orbit-ui-list-people {\n  gap: 2px;\n  & .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }\n}\n.orbit-ui-list-more { color: var(--text-muted); font-size: 11px; }\n.orbit-ui-sentinel { display: flex; justify-content: center; padding: 6px 0; }\nbody button.orbit-ui-sentinel-more {\n  height: auto; margin: 0; padding: 2px 8px; border: 0; border-radius: 4px; background: none; box-shadow: none;\n  color: var(--text-muted); font: var(--orbit-ui-meta-size) / 1.4 var(--font-interface); cursor: pointer;\n  &:hover { background: none; color: var(--text-normal); }\n  &:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n}\n.orbit-ui-list-actions {\n  gap: 2px;\n  &:empty { display: none; }\n  & > button { opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n}\n@media (hover: none) {\n  .orbit-ui-list-actions > button, .orbit-ui-list-grip:not(.is-placeholder) { opacity: 1; }\n}\n.orbit-ui-list-empty { margin: 0; padding: 4px 6px; color: var(--text-muted); font-size: 13px; }\n.orbit-ui-drop-line {\n  position: absolute; z-index: 4; inset-inline: 6px; height: 2px; border-radius: 1px; background: var(--interactive-accent);\n  pointer-events: none;\n  &::before {\n    content: \"\"; position: absolute; inset-inline-start: -3px; top: -2px; width: 6px; height: 6px; border-radius: 50%;\n    background: var(--interactive-accent);\n  }\n}\n.is-drop-into {\n  outline: 2px solid var(--interactive-accent); outline-offset: -2px;\n  background-color: hsla(var(--interactive-accent-hsl), .06);\n}\nbody .orbit-ui-row-nav [data-key]:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody :is(\n  .orbit-ui-list, .orbit-ui-list-row, .orbit-ui-list-grip, .orbit-ui-list-icon, .orbit-ui-list-title,\n  .orbit-ui-list-text .markdown-rendered, .orbit-ui-list-people, .orbit-ui-list-actions, .orbit-ui-sentinel\n)[hidden] { display: none; }\n";
-},
-"orbit-core/styles/structures.css": (module, exports) => {
-module.exports = ".orbit-ui-card-lead { display: inline-flex; flex: none; align-items: center; min-height: 20px; }\n.orbit-ui-card.mod-compact { padding: calc(8px - 1px); }\n.orbit-ui-card.mod-compact > .orbit-ui-card-header { gap: 8px; }\n.orbit-ui-card.mod-compact .orbit-ui-card-title { font-size: 13px; }\n.orbit-ui-card.mod-compact > .orbit-ui-card-body { margin-top: 4px; }\n.orbit-ui-card.is-toned[data-tone=\"accent\"] { --orbit-ui-card-bar: var(--interactive-accent); }\n.orbit-ui-card.is-toned[data-tone=\"gray\"] { --orbit-ui-card-bar: var(--text-faint); }\n.orbit-ui-card.is-toned[data-tone=\"blue\"] { --orbit-ui-card-bar: rgb(var(--color-blue-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"cyan\"] { --orbit-ui-card-bar: rgb(var(--color-cyan-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"green\"] { --orbit-ui-card-bar: rgb(var(--color-green-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"yellow\"] { --orbit-ui-card-bar: rgb(var(--color-yellow-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"orange\"] { --orbit-ui-card-bar: rgb(var(--color-orange-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"red\"] { --orbit-ui-card-bar: rgb(var(--color-red-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"purple\"] { --orbit-ui-card-bar: rgb(var(--color-purple-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"pink\"] { --orbit-ui-card-bar: rgb(var(--color-pink-rgb)); }\n.orbit-ui-card.is-toned[data-tone]::before {\n  content: \"\";\n  position: absolute;\n  inset-block: 10px;\n  inset-inline-start: -1px;\n  width: 3px;\n  border-radius: 0 3px 3px 0;\n  background-color: var(--orbit-ui-card-bar);\n}\n.orbit-ui-card.is-action { cursor: pointer; }\n.orbit-ui-card.is-action:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\n.modal.orbit-ui-modal .orbit-ui-dialog-title {\n  margin: 0;\n  color: var(--text-normal);\n  font: 650 20px / 1.3 var(--font-interface);\n  letter-spacing: -.01em;\n  overflow-wrap: anywhere;\n}\n.modal.orbit-ui-modal.mod-narrow .orbit-ui-dialog-title { font-size: 17px; }\n.modal.orbit-ui-modal .orbit-ui-dialog-lead {\n  margin: 0;\n  color: var(--text-muted);\n  font-size: 13px;\n  line-height: 1.5;\n}\n.orbit-ui-dialog-body, .orbit-ui-clamped, .orbit-ui-list-wrap {\n  display: flex;\n  flex-direction: column;\n  min-width: 0;\n}\n.orbit-ui-dialog-status { margin-top: 16px; }\n.orbit-ui-dialog-actions {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 8px;\n  min-width: 0;\n}\n.orbit-ui-props > [hidden] { display: none; }\n.orbit-ui-field > .orbit-ui-field-help.is-error { color: var(--text-error); }\n.orbit-ui-field [aria-invalid=\"true\"]:not(:focus) { border-color: rgba(var(--color-red-rgb), .6); }\n.orbit-ui-section-note, .orbit-ui-pane-header > .orbit-ui-pane-name {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.orbit-ui-section-note { color: var(--text-muted); font: var(--orbit-ui-meta-size) / 1.3 var(--font-interface); }\n.orbit-ui-section-body { min-width: 0; }\ndetails.orbit-ui-section.is-unfolding[open] > .orbit-ui-section-body {\n  animation: orbit-ui-unfold var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n@keyframes orbit-ui-unfold { from { opacity: 0; transform: translateY(-4px); } }\n.orbit-ui-meta > .has-sep::after {\n  content: \"\\2060\u00b7\";\n  margin-inline-start: 8px;\n  color: var(--text-faint);\n  font-style: normal;\n  font-weight: 400;\n}\n.orbit-ui-meta > .has-sep.is-box {\n  position: relative;\n  margin-inline-end: calc(8px + var(--orbit-ui-meta-size) * .3);\n}\n.orbit-ui-meta > .has-sep.is-box::after {\n  position: absolute;\n  top: 50%;\n  inset-inline-start: 100%;\n  transform: translateY(-50%);\n  font: var(--orbit-ui-meta-size) / 1 var(--font-interface);\n  letter-spacing: normal;\n}\n.orbit-ui-clamped { align-items: flex-start; }\n.orbit-ui-clamped > .orbit-ui-clamp { align-self: stretch; min-width: 0; }\n.orbit-ui-clamp.mod-lines { --orbit-ui-clamp-height: calc(var(--orbit-ui-clamp-lines) * 1lh); }\n.orbit-ui-clamp-ruler {\n  position: absolute;\n  top: 0;\n  inset-inline-start: 0;\n  width: 0;\n  height: var(--orbit-ui-clamp-height, 13.5em);\n  visibility: hidden;\n  pointer-events: none;\n}\n.orbit-ui-list-wrap > .orbit-ui-list-empty { padding-inline: 0; }\n.orbit-ui-list-error { margin: 4px 0 0; color: var(--text-error); font-size: 12px; line-height: 1.4; }\n.orbit-ui-list-trail, .orbit-ui-pane-actions {\n  display: inline-flex;\n  flex: none;\n  align-items: center;\n  gap: 2px;\n}\n.orbit-ui-list .orbit-ui-list-grip:not(.is-placeholder) { touch-action: none; }\n.orbit-ui-list.is-sorting { cursor: grabbing; user-select: none; }\n.orbit-ui-list > .orbit-ui-list-row.is-lifted {\n  position: relative;\n  z-index: var(--orbit-ui-z-float);\n  background-color: var(--orbit-ui-surface);\n  box-shadow: var(--orbit-ui-elevation-2);\n  cursor: grabbing;\n  will-change: transform;\n}\n.orbit-ui-list > .orbit-ui-drop-line { top: 0; will-change: transform; }\n.orbit-ui-list > .orbit-ui-drop-line[hidden] { display: none; }\n.orbit-ui-pane-bar {\n  display: flex;\n  flex: none;\n  align-items: center;\n  gap: 4px;\n  min-width: 0;\n}\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header {\n  flex: 1 1 auto;\n  justify-content: flex-start;\n  width: auto;\n  height: auto;\n  min-width: 0;\n  margin: 0;\n  padding: 4px 8px 4px 0;\n  border: 0;\n  border-radius: var(--orbit-ui-radius-s);\n  background-color: transparent;\n  box-shadow: none;\n  color: var(--text-muted);\n  font: 600 12px / 1.3 var(--font-interface);\n  letter-spacing: .02em;\n  text-align: start;\n  cursor: pointer;\n  transition: color var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header:hover { background-color: transparent; color: var(--text-normal); }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header:focus-visible {\n  outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; box-shadow: none;\n}\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header[aria-disabled=\"true\"] { cursor: default; opacity: .55; }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header[aria-disabled=\"true\"]:hover { color: var(--text-muted); }\n.orbit-ui-pane-actions:empty { display: none; }\n.orbit-ui-panes > .orbit-ui-pane-divider:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; }\n@media (prefers-reduced-motion: reduce) {\n  details.orbit-ui-section.is-unfolding[open] > .orbit-ui-section-body { animation: none; }\n  body .orbit-ui-pane-bar > button.orbit-ui-pane-header { transition: none; }\n}\n.orbit-ui-card-lead[hidden], .orbit-ui-dialog-body[hidden], .orbit-ui-dialog-actions[hidden],\n.orbit-ui-clamped[hidden], .orbit-ui-list-wrap[hidden], .orbit-ui-list-trail[hidden],\n.orbit-ui-pane-bar[hidden], .orbit-ui-pane-actions[hidden] { display: none; }\n";
-},
-"orbit-core/locales/shared/structures.js": (module, exports) => {
+"orbit-core/storage/note-text.js": (module, exports) => {
 "use strict";
 
-module.exports = {
-  "Show more": "\u5c55\u5f00",
-  "Show less": "\u6536\u8d77",
-  "Cancel": "\u53d6\u6d88",
-  "Something went wrong.": "\u51fa\u4e86\u70b9\u95ee\u9898\u3002",
-  "{action}: {message}": "{action}\uff1a{message}",
-  "Open": "\u6253\u5f00",
-  "Change state": "\u66f4\u6539\u72b6\u6001",
-  "Change order": "\u8c03\u6574\u987a\u5e8f",
-  "Remove": "\u79fb\u9664",
-  "Remove {name}": "\u79fb\u9664 {name}",
-  "Drag to reorder": "\u62d6\u52a8\u8c03\u6574\u987a\u5e8f",
-  "More actions": "\u66f4\u591a\u64cd\u4f5c",
-  "Move up": "\u4e0a\u79fb",
-  "Move down": "\u4e0b\u79fb",
-  "Moved to position {index} of {count}": "\u5df2\u79fb\u5230\u7b2c {index} \u4f4d\uff0c\u5171 {count} \u4e2a",
-  "Drag to resize the sections": "\u62d6\u52a8\u8c03\u6574\u5206\u533a\u9ad8\u5ea6",
+const bare = raw => raw.replace(/^\uFEFF/, "");
+const plain = text => String(text ?? "").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+
+const isCanvas = path => /\.canvas$/i.test(path);
+const plainIn = (path, text) => (isCanvas(path) ? __orbitUse("orbit-core/storage/json-layout.js").obsidianText(plain(text)) : plain(text));
+
+const withoutMark = edit => (raw, ...rest) => {
+  const text = bare(raw), next = edit(text, ...rest);
+  return raw === text ? next : "\uFEFF" + next;
 };
+
+module.exports = { bare, plain, plainIn, isCanvas, withoutMark };
+
+},
+"orbit-core/storage/json-layout.js": (module, exports) => {
+"use strict";
+
+const flat = value => typeof value !== "object";
+
+function obsidianRows(value) {
+  if (flat(value) || value === null) return [JSON.stringify(value)];
+  const list = Array.isArray(value), entries = list ? value.map(item => ["", item]) : Object.entries(value).map(([key, item]) => [`${JSON.stringify(key)}:`, item]);
+  if (entries.every(([, item]) => flat(item))) return [JSON.stringify(value)];
+  const rows = entries.flatMap(([name, item], index) => {
+    const own = obsidianRows(item);
+    own[0] = name + own[0];
+    if (index < entries.length - 1) own[own.length - 1] += ",";
+    return own.map(row => `\t${row}`);
+  });
+  return [list ? "[" : "{", ...rows, list ? "]" : "}"];
+}
+
+function formatJson(value, like) {
+  const step = /\n([ \t]+)\S/.exec(like), indent = !step ? (/\n/.test(like.trim()) ? 2 : 0) : step[1][0] === "\t" ? "\t" : step[1].length;
+  const text = /^\{\n\t"(?:[^"\\\n]|\\.)*":\S/.test(like) ? obsidianRows(value).join("\n") : JSON.stringify(value, null, indent);
+  return like.endsWith("\n") ? `${text}\n` : text;
+}
+
+function obsidianText(text) {
+  try {
+    const value = JSON.parse(text);
+    return Object.keys(value).length ? obsidianRows(value).join("\n") : "";
+  } catch { return text; }
+}
+
+module.exports = { formatJson, obsidianText };
+
+},
+"orbit-core/runtime/capabilities.js": (module, exports) => {
+"use strict";
+
+const MODES = Object.freeze(["collab", "standalone", "personal"]);
+const REGISTRY_KEY = Symbol.for("orbit.capabilities.registry");
+const REGISTRY = (globalThis[REGISTRY_KEY] ||= new WeakMap());
+
+function freezeCapabilityMap(entries) {
+  const view = {};
+  for (const [name, entry] of entries) {
+    Object.defineProperty(view, name, { enumerable: true, configurable: false, value: entry.value });
+  }
+  return Object.freeze(view);
+}
+
+function makeOrbitHandle(state) {
+  return Object.freeze({
+    get mode() { return state.mode; },
+    get modes() { return MODES; },
+    get capabilities() {
+      if (!state.cachedMap) state.cachedMap = freezeCapabilityMap(state.entries);
+      return state.cachedMap;
+    },
+    has(name) { return state.entries.has(String(name || "")); },
+    capability(name) { return state.entries.get(String(name || ""))?.value ?? null; },
+    ownerOf(name) { return state.entries.get(String(name || ""))?.providerId ?? ""; },
+    list() {
+      if (!state.cachedKeys) state.cachedKeys = Object.freeze([...state.entries.keys()]);
+      return state.cachedKeys;
+    },
+    isCollab() { return state.mode === "collab"; },
+    isStandalone() { return state.mode === "standalone"; },
+    isPersonal() { return state.mode === "personal"; },
+  });
+}
+
+function stateFor(holder) {
+  let state = REGISTRY.get(holder);
+  if (!state) {
+    state = { mode: "standalone", modeOwner: null, modeProvider: null, entries: new Map(), cachedMap: null, cachedKeys: null, handle: null };
+    state.handle = makeOrbitHandle(state);
+    REGISTRY.set(holder, state);
+    try { Object.defineProperty(holder, "orbit", { enumerable: true, configurable: false, get() { return state.handle; } }); }
+    catch { if (!holder.orbit) holder.orbit = state.handle; }
+  }
+  return state;
+}
+
+function orbitOf(app) {
+  if (!app || typeof app !== "object") {
+    return makeOrbitHandle({ mode: "standalone", modeOwner: null, entries: new Map(), cachedMap: null, cachedKeys: null });
+  }
+  return stateFor(app).handle;
+}
+
+function capabilityValue(rawValue) {
+  if (typeof rawValue !== "object" || Object.isFrozen(rawValue)) return rawValue;
+  const proto = Object.getPrototypeOf(rawValue);
+  if (proto !== Object.prototype && proto !== null) return rawValue;
+  return Object.freeze(Object.create(proto, Object.getOwnPropertyDescriptors(rawValue)));
+}
+
+function registerCapabilities(app, { mode = "", providerId = "", capabilities = {}, ownerToken = null } = {}) {
+  if (!app || typeof app !== "object") throw new TypeError("registerCapabilities needs the Obsidian app.");
+  const state = stateFor(app);
+  const pid = String(providerId || "").trim();
+  if (!pid) throw new Error("registerCapabilities requires a non-empty providerId.");
+  const token = ownerToken || Symbol(pid);
+  if (mode) {
+    if (!MODES.includes(mode)) throw new Error(`Invalid Orbit mode: ${String(mode)}`);
+    const sameProvider = state.modeProvider?.token === state.modeOwner && state.modeProvider?.providerId === pid;
+    if (state.modeOwner && state.modeOwner !== token && !sameProvider && state.mode !== mode) {
+      throw new Error(`Orbit mode is already owned (${state.mode}); cannot switch to ${mode} from ${pid}.`);
+    }
+  }
+  const additions = [];
+  for (const [rawKey, rawValue] of Object.entries(capabilities || {})) {
+    const key = String(rawKey || "").trim();
+    if (!key) throw new Error("Capability name must not be empty.");
+    if (rawValue === undefined || rawValue === null) continue;
+    const existing = state.entries.get(key);
+    if (existing && existing.token !== token && existing.providerId !== pid) {
+      throw new Error(`Capability "${key}" is already registered by ${existing.providerId}.`);
+    }
+    additions.push([key, capabilityValue(rawValue)]);
+  }
+  if (mode) { state.mode = mode; state.modeOwner = token; state.modeProvider = { token, providerId: pid }; }
+  const ownedKeys = [];
+  for (const [key, value] of additions) { state.entries.set(key, { providerId: pid, token, value }); ownedKeys.push(key); }
+  const invalidate = () => { state.cachedMap = state.cachedKeys = null; };
+  invalidate();
+  return function unregister() {
+    for (const key of ownedKeys) if (state.entries.get(key)?.token === token) state.entries.delete(key);
+    if (state.modeOwner === token) { state.modeOwner = state.modeProvider = null; state.mode = "standalone"; }
+    invalidate();
+  };
+}
+
+const getCapability = (app, name) => orbitOf(app).capability(name);
+
+module.exports = { MODES, orbitOf, getCapability, registerCapabilities };
 
 },
 "orbit-projects/src/publications.js": (module, exports) => {
@@ -5690,6 +7758,7 @@ module.exports = {
 const { newId, isUuid } = __orbitUse("orbit-core/runtime/ids.js");
 const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { removeRecord } = __orbitUse("orbit-core/collab/store-removals.js");
 const storeLayout = () => __orbitUse("orbit-core/collab/store-layout.js");
 
 const PUBLICATION_SCHEMA = 1;
@@ -5697,6 +7766,7 @@ const PUBLICATION_KEYS = Object.freeze(["schema", "id", "at", "by", "page", "rep
 const PUBLICATION_BYTES_MAX = 8192;
 const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
 const HASH = /^[0-9a-f]{12}$/;
+const DAY = 864e5;
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/;
 const mdPath = v => typeof v === "string" && v.length > 0 && v.length <= 1024
   && /\.md$/i.test(v) && !/[\\\x00-\x1f]/.test(v) && v.split("/").every(p => p && p !== "." && p !== "..");
@@ -5728,15 +7798,34 @@ function createPublication({ by, page, repo, path, hash, pr, at = new Date().toI
 }
 
 const newer = (a, b) => Date.parse(a.at) > Date.parse(b.at) || (Date.parse(a.at) === Date.parse(b.at) && a.id > b.id);
-const followPage = (app, path) => {
-  try {
-    const api = app?.plugins?.plugins?.["orbit-identity"]?.api;
-    const next = api?.version === 1 ? api.moves?.resolve?.(path) : "";
-    return typeof next === "string" && next ? next : path;
-  } catch {
-    return path;
-  }
+const movesOf = app => {
+  const api = app?.plugins?.plugins?.["orbit-identity"]?.api;
+  return api?.version === 1 ? api.moves || null : null;
 };
+async function movesRead(app) {
+  const moves = movesOf(app);
+  if (!moves) return true;
+  try { return typeof moves.trail === "function" && await moves.current() === true; } catch { return false; }
+}
+function standingAt(app, paths) {
+  const spelled = path => [path, path.normalize("NFC"), path.normalize("NFD")].find(name => app.vault.getAbstractFileByPath(name));
+  return [...new Set(paths.map(spelled).filter(Boolean))];
+}
+function pagesOf(app, record, clockError = 0) {
+  const { page } = record, moves = movesOf(app), standing = paths => standingAt(app, paths), named = standing([page]);
+  try {
+    const places = moves?.trail ? moves.trail(page, { since: Date.parse(record.at) + clockError, here: true }) : [page], pages = standing(places);
+    if (pages.length || named.length || !places.length) return pages;
+    const last = moves?.resolve?.(page, { sure: true });
+    return last ? standing([last]) : [];
+  } catch { return named; }
+}
+function mayBeBack(app, record, page) {
+  const moves = movesOf(app);
+  try { return Boolean(moves) && moves.isCommitted?.(page) !== true && standingAt(app, moves.trail(record.page, { since: Date.parse(record.at) })).includes(page); }
+  catch { return true; }
+}
+const isOnly = (pages, page) => pages.length === 1 && pages[0] === page;
 const isPublicationPath = path => storeLayout().placeOf(path)?.key === "publications";
 
 async function publicationsFolder(plugin) {
@@ -5782,27 +7871,50 @@ async function readPublications(plugin) {
 async function latestPublications(plugin) {
   const latest = new Map();
   for (const { record } of await readPublications(plugin)) {
-    const page = followPage(plugin.app, record.page);
+    const [page] = pagesOf(plugin.app, record);
     const known = latest.get(page);
-    if (!known || newer(record, known)) latest.set(page, record);
+    if (page && (!known || newer(record, known))) latest.set(page, record);
   }
   return latest;
 }
 
-async function recordPublication(plugin, fields) {
-  const record = createPublication(fields);
+async function publicationOf(plugin, page) {
+  const entries = await readPublications(plugin), complete = await movesRead(plugin.app);
+  let found = null, doubt = false;
+  for (const { record } of entries) {
+    const pages = pagesOf(plugin.app, record);
+    if (isOnly(pages, page) && (complete || record.page === page)) { if (!found || newer(record, found)) found = record; }
+    else if (!complete || pages.includes(page) || (!pages.length && mayBeBack(plugin.app, record, page))) doubt = true;
+  }
+  return { record: found, unsure: !found && doubt };
+}
+
+async function recordPublication(plugin, fields, check = null) {
+  let record = createPublication(fields);
+  if (!fields.at) {
+    const stamp = Math.max(Date.parse(record.at), (plugin.lastPublicationTime || 0) + 1);
+    plugin.lastPublicationTime = stamp;
+    record = createPublication({ ...record, at: new Date(stamp).toISOString() });
+  }
   const adapter = plugin.app.vault.adapter;
   const folder = await publicationsFolder(plugin);
   const path = `${folder}/${record.id}.json`;
+  const previous = await readPublications(plugin), complete = await movesRead(plugin.app);
   const cache = (plugin.publicationCache ||= new Map());
-  if (!(await adapter.exists(folder))) await adapter.mkdir(folder);
+  if (!(await adapter.exists(folder))) {
+    check?.();
+    try { await adapter.mkdir(folder); }
+    catch (err) { if (!(await adapter.exists(folder))) throw err; }
+  }
+  check?.();
   await adapter.write(path, `${JSON.stringify(record, null, 2)}\n`);
   cache.set(path, { path, record, stamp: "" });
-  const page = followPage(plugin.app, record.page);
   let removed = 0;
-  for (const entry of await readPublications(plugin)) {
-    if (entry.record.id === record.id || followPage(plugin.app, entry.record.page) !== page) continue;
-    try { await adapter.remove(entry.path); cache.delete(entry.path); removed++; } catch {}
+  for (const entry of complete ? previous : []) {
+    if (!newer(record, entry.record) || ![-DAY, 0, DAY].every(clockError => isOnly(pagesOf(plugin.app, entry.record, clockError), record.page))) continue;
+    check?.();
+    try { await removeRecord(plugin.app, entry.path); cache.delete(entry.path); removed++; }
+    catch { plugin.logger?.warn?.("projects.publish-cleanup-failed", { code: "record" }); }
   }
   return { record, path, removed };
 }
@@ -5811,8 +7923,8 @@ const publicationInfo = r => Object.freeze({ repo: r.repo, path: r.path, hash: r
 
 module.exports = {
   PUBLICATION_SCHEMA, PUBLICATION_KEYS, PUBLICATION_BYTES_MAX,
-  validPublication, createPublication, followPage, isPublicationPath,
-  publicationsFolder, readPublications, latestPublications, recordPublication, publicationInfo,
+  validPublication, createPublication, isPublicationPath,
+  publicationsFolder, readPublications, latestPublications, publicationOf, recordPublication, publicationInfo,
 };
 
 },
@@ -5827,8 +7939,11 @@ const ROOT = "Collaboration";
 const LAYOUTS = Object.freeze([1, 2]);
 const lowerRoot = CANONICAL_ROOT;
 
+const MARKER_NAME = "store.json", UNKNOWN = 0;
+
 const STATE_KEY = Symbol.for("orbit.storeLayout.v1");
 const STATE = (globalThis[STATE_KEY] ||= { rootName: ROOT, active: 1 });
+const CONFIRMED = (STATE.confirmed ||= new WeakMap());
 
 function syncShared(app) {
   const shared = app?.orbit?.shared;
@@ -5865,7 +7980,7 @@ function followRoot(app) {
   return changed;
 }
 
-const markerPath = () => `${STATE.rootName}/store.json`;
+const markerPath = () => `${STATE.rootName}/${MARKER_NAME}`;
 
 const PLACES = Object.freeze({
   readme: ["README.md", "README.md"],
@@ -5950,40 +8065,65 @@ function recordPath(layout, key, id, at, extension = "json") {
   return `${base}/${month}/${id}.${extension}`;
 }
 
-function layoutOf(app) {
+function knownLayout(app) {
   try {
     followRoot(app);
-    const file = app?.vault?.getAbstractFileByPath?.(markerPath());
-    return file && file.extension === "json" ? 2 : 1;
-  } catch { return 1; }
+    if (app?.vault?.getAbstractFileByPath?.(markerPath())?.extension === "json") return 2;
+  } catch {}
+  return (app && typeof app === "object" && CONFIRMED.get(app)) || UNKNOWN;
 }
 
-async function layoutAt(adapter, names = null) {
+const layoutOf = app => knownLayout(app) || 1;
+
+const isStoreRoot = name => typeof name === "string" && name.toLowerCase() === lowerRoot;
+
+function diskBase(adapter) {
   try {
-    const folders = new Set(Array.isArray(names) ? names.filter(n => typeof n === "string") : []);
-    if (typeof adapter?.list === "function") {
-      try {
-        const listing = await adapter.list("");
-        for (const entry of listing?.folders || []) {
-          const seg = String(entry).split("/").filter(Boolean).at(-1);
-          if (seg) folders.add(seg);
-        }
-      } catch {}
-    }
-    const candidates = [...folders].filter(c => c.toLowerCase() === lowerRoot)
-      .sort((a, b) => (a === ROOT ? -1 : b === ROOT ? 1 : a.localeCompare(b)));
-    for (const c of candidates) {
-      if (await adapter.exists(`${c}/store.json`)) { setStoreRoot(c); return 2; }
-    }
-    for (const fallback of [ROOT, CANONICAL_ROOT]) {
-      if (!candidates.includes(fallback) && await adapter.exists(`${fallback}/store.json`)) { setStoreRoot(fallback); return 2; }
-    }
-    if (candidates.length) setStoreRoot(resolveStoreRoot(candidates));
-    return (await adapter.exists(markerPath())) ? 2 : 1;
-  } catch { return 1; }
+    const base = adapter.getBasePath?.();
+    return typeof base === "string" && base && require("node:fs").existsSync(base) ? base : "";
+  } catch { return ""; }
 }
+
+async function rootsOnDisk(base) {
+  const { readdir } = require("node:fs").promises, { join } = require("node:path");
+  const roots = new Map();
+  const entries = await readdir(base, { withFileTypes: true });
+  for (const { name } of entries.filter(entry => isStoreRoot(entry.name) && !entry.isFile())) {
+    try { roots.set(name, (await readdir(join(base, name))).includes(MARKER_NAME)); }
+    catch (error) { if (error?.code !== "ENOTDIR") roots.set(name, null); }
+  }
+  return roots;
+}
+
+async function rootsThrough(adapter, names) {
+  const lists = typeof adapter.list === "function", listing = lists ? await adapter.list("") : null;
+  const folders = (listing?.folders || []).map(entry => String(entry).split("/").filter(Boolean).at(-1));
+  const present = new Set([...(Array.isArray(names) ? names : []), ...folders].filter(isStoreRoot)), roots = new Map();
+  for (const name of new Set([...present, ROOT, CANONICAL_ROOT])) {
+    const marker = `${name}/${MARKER_NAME}`;
+    const marked = await adapter.exists(marker) || (lists && present.has(name) && (await adapter.list(name))?.files?.includes(marker));
+    if (marked || present.has(name)) roots.set(name, Boolean(marked));
+  }
+  return roots;
+}
+
+async function findLayout(adapter, names = null) {
+  if (typeof adapter?.exists !== "function") return { layout: 1, sure: true };
+  let roots;
+  try {
+    const base = diskBase(adapter);
+    roots = base ? await rootsOnDisk(base) : await rootsThrough(adapter, names);
+  } catch { return { layout: UNKNOWN, sure: false }; }
+  const ordered = [...roots.keys()].sort((a, b) => (a === ROOT ? -1 : b === ROOT ? 1 : a.localeCompare(b)));
+  const marked = ordered.find(name => roots.get(name)), closed = ordered.find(name => roots.get(name) === null);
+  if (ordered.length) setStoreRoot(marked || closed || resolveStoreRoot(ordered));
+  return { layout: marked || closed ? 2 : 1, sure: Boolean(marked || !closed) };
+}
+
+const layoutAt = async (adapter, names = null) => (await findLayout(adapter, names)).layout;
 
 const inStore = path => within(path, LEGACY_ROOT) || within(path, CANONICAL_ROOT);
+const temporaryPath = path => typeof path === "string" && path.endsWith(".tmp") && inStore(path);
 const inLayout = (path, layout) => within(path, rootOf(layout));
 
 function placeOf(path) {
@@ -6051,21 +8191,32 @@ function recordFile(app, key, id, extension = "json") {
 }
 
 function watchLayout(plugin, onSwitch = null) {
-  const app = plugin.app;
-  let checking = Promise.resolve(), disposed = false;
-  const check = () => (checking = checking.then(async () => {
-    if (disposed) return STATE.active;
-    const before = STATE.rootName, names = childNames(app);
-    const next = await layoutAt(app?.vault?.adapter, names.length ? names : null);
-    if (disposed) return STATE.active;
-    const layoutChanged = setLayout(next);
-    syncShared(app);
-    if (!layoutChanged && before === STATE.rootName) return STATE.active;
-    try { await onSwitch?.(STATE.active); } catch (error) { console.error("Orbit: switching the store layout", error); }
+  const app = plugin.app, stamp = () => `${STATE.active}:${STATE.rootName}`;
+  let checking = Promise.resolve(), disposed = false, reported = stamp(), wake = null;
+  const wakeUp = () => { const go = wake; wake = null; go?.(); };
+  let retry = null;
+  const lookLater = () => (retry ||= __orbitUse("orbit-core/storage/store-retry.js").storeRetry(() => wake ? wakeUp() : check())).schedule();
+  const look = async () => {
+    while (!disposed) {
+      const names = childNames(app), found = await findLayout(app?.vault?.adapter, names.length ? names : null);
+      if (disposed) break;
+      if (found.sure) retry?.reset();
+      else if (lookLater()) (plugin.logger || plugin.log)?.warn?.("store.layout-unseen", { layout: STATE.active });
+      if (found.layout && app && typeof app === "object") CONFIRMED.set(app, found.layout);
+      const next = found.layout || knownLayout(app);
+      if (next === UNKNOWN) { await new Promise(resolve => { wake = resolve; }); continue; }
+      setLayout(next);
+      syncShared(app);
+      if (stamp() === reported) break;
+      reported = stamp();
+      try { await onSwitch?.(STATE.active); } catch (error) { console.error("Orbit: switching the store layout", error); }
+      break;
+    }
     return STATE.active;
-  }));
+  };
+  const check = () => { wakeUp(); return (checking = checking.then(look)); };
   plugin.layoutCheck = check;
-  const relevant = p => typeof p === "string" && (p.toLowerCase() === `${lowerRoot}/store.json` || p.toLowerCase() === lowerRoot);
+  const relevant = p => typeof p === "string" && (p.toLowerCase() === `${lowerRoot}/${MARKER_NAME}` || p.toLowerCase() === lowerRoot);
   const refs = [];
   if (typeof app?.vault?.on === "function") {
     for (const name of ["create", "delete", "rename"]) {
@@ -6076,6 +8227,8 @@ function watchLayout(plugin, onSwitch = null) {
   }
   const cleanup = () => {
     disposed = true;
+    retry?.reset();
+    wakeUp();
     if (plugin.layoutCheck === check) plugin.layoutCheck = null;
     for (const ref of refs) try { app.vault.offref?.(ref); } catch {}
     refs.length = 0;
@@ -6088,18 +8241,15 @@ function watchLayout(plugin, onSwitch = null) {
 async function initLayout(app) {
   setLayout(layoutOf(app));
   const names = childNames(app);
-  setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
+  setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null) || STATE.active);
   syncShared(app);
   return STATE.active;
 }
 
 async function followLayout(plugin, onSwitch = null) {
-  const check = watchLayout(plugin, onSwitch);
   setLayout(layoutOf(plugin.app));
   syncShared(plugin.app);
-  const ready = check();
-  plugin.layoutReady = () => ready;
-  STATE.ready = ready;
+  STATE.ready = watchLayout(plugin, onSwitch)();
   return STATE.active;
 }
 
@@ -6108,10 +8258,36 @@ const layoutReady = () => STATE.ready || Promise.resolve(STATE.active);
 module.exports = {
   LEGACY_ROOT, ROOT, LAYOUTS, setStoreRoot, storeRootName, markerPath, canonicalPath,
   spelledLike, within, PLACES, GROUPS, MONTHLY, rootOf, storePath, monthOf, recordPath, monthFolder, layoutOf, layoutAt,
-  inStore, inLayout, placeOf, migratedPath, currentLayout, setLayout, storeRoot, place, recordAt, recordName, recordFile,
+  inStore, temporaryPath, inLayout, placeOf, migratedPath, currentLayout, setLayout, storeRoot, place, recordAt, recordName, recordFile,
   watchLayout, initLayout, followLayout, layoutReady,
 };
 Object.defineProperty(module.exports, "MARKER", { get: markerPath, enumerable: true });
+
+},
+"orbit-core/storage/store-retry.js": (module, exports) => {
+"use strict";
+
+const DELAYS = [2000, 10000, 60000];
+
+function storeRetry(run) {
+  let timer = null, attempts = 0;
+  return {
+    schedule() {
+      if (timer !== null) return false;
+      const wait = DELAYS[Math.min(attempts++, DELAYS.length - 1)];
+      timer = setTimeout(() => { timer = null; void run(); }, wait);
+      timer?.unref?.();
+      return attempts === 1;
+    },
+    reset() {
+      clearTimeout(timer);
+      timer = null;
+      attempts = 0;
+    },
+  };
+}
+
+module.exports = { storeRetry };
 
 },
 "orbit-core/storage/store-layout.js": (module, exports) => {
@@ -6147,6 +8323,73 @@ function parseStateFile(fileName) {
 module.exports = { MONTH, withinFolder, monthOf, monthFolder, validDeviceId, stateFileIn, parseStateFile };
 
 },
+"orbit-core/collab/store-removals.js": (module, exports) => {
+"use strict";
+
+const { createHash } = require("node:crypto");
+const { canonicalPath, inStore, placeOf, temporaryPath } = __orbitUse("orbit-core/collab/store-layout.js");
+
+const KEY = "orbit-store-removals", SCHEMA = 1, KEPT_MS = 90 * 86400000, KEPT_MAX = 5000, STILL_THERE_MS = 60000;
+const isRecord = path => inStore(path) && !temporaryPath(path);
+const isRewrittenInPlace = path => placeOf(path)?.key === "anchors";
+const isNote = note => Array.isArray(note) && Number.isFinite(note[0]) && typeof note[1] === "string";
+const markOf = text => createHash("sha256").update(text.replace(/\r\n/g, "\n")).digest("hex").slice(0, 32);
+
+function notesOf(app) {
+  let stored = null;
+  try { stored = app.loadLocalStorage?.(KEY); } catch {}
+  return new Map(Object.entries((stored?.schema === SCHEMA && stored.files) || {}).filter(([, note]) => isNote(note)));
+}
+
+function keep(app, notes) {
+  try { app.saveLocalStorage?.(KEY, notes.size ? { schema: SCHEMA, files: Object.fromEntries(notes) } : null); } catch {}
+}
+
+function drop(app, isOver) {
+  const notes = notesOf(app), left = [...notes].filter(([path, [at]]) => !isOver(path, at));
+  if (left.length < notes.size) keep(app, new Map(left));
+}
+
+function noteRemovals(app, files, now = Date.now()) {
+  const fresh = new Map();
+  for (const [path, text] of files) if (isRecord(path) && typeof text === "string") fresh.set(canonicalPath(path), [now, markOf(text)]);
+  if (!fresh.size) return;
+  const earlier = [...notesOf(app)].filter(([path, [at]]) => !fresh.has(path) && Math.abs(now - at) < KEPT_MS);
+  keep(app, new Map([...earlier, ...fresh].slice(-KEPT_MAX)));
+}
+
+async function removeRecord(app, path, remove = p => app.vault.adapter.remove(p)) {
+  if (isRecord(path)) noteRemovals(app, [[path, await app.vault.adapter.read(path).catch(() => null)]]);
+  return remove(path);
+}
+
+function storeRemovals(app) {
+  return {
+    noted(paths) {
+      const notes = notesOf(app);
+      return paths.filter(p => notes.has(canonicalPath(p)));
+    },
+    explained(texts) {
+      const notes = notesOf(app);
+      return new Set([...texts].filter(([p, text]) => {
+        const note = notes.get(canonicalPath(p));
+        return note && (isRewrittenInPlace(p) || note[1] === markOf(text));
+      }).map(([p]) => p));
+    },
+    forget(paths) {
+      const gone = new Set(paths.map(canonicalPath));
+      drop(app, path => gone.has(path));
+    },
+    settle(missing, now = Date.now()) {
+      const gone = new Set(missing.map(canonicalPath));
+      drop(app, (path, at) => !gone.has(path) && Math.abs(now - at) >= STILL_THERE_MS);
+    },
+  };
+}
+
+module.exports = { noteRemovals, removeRecord, storeRemovals };
+
+},
 "orbit-core/runtime/ids.js": (module, exports) => {
 "use strict";
 
@@ -6155,6 +8398,526 @@ const newId = () => globalThis.crypto.randomUUID();
 const isUuid = value => typeof value === "string" && UUID_RE.test(value);
 
 module.exports = { newId, isUuid, UUID_RE };
+
+},
+"orbit-projects/src/publish-markdown.js": (module, exports) => {
+"use strict";
+
+const { createHash } = require("crypto");
+const { ORDER } = __orbitUse("orbit-core/collab/property-order.js");
+const { splitFrontmatter, parseYamlKeyLine } = __orbitUse("orbit-core/markdown/frontmatter.js");
+const { parseFenceOpen, isFenceClose } = __orbitUse("orbit-core/markdown/fences.js");
+const { parseParenTarget, unesc } = __orbitUse("orbit-core/markdown/link-target.js");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+const VAULT_SCHEME = /^(?:obsidian|file|app):/i;
+const BARE_VAULT = /<(?:obsidian|file|app):[^>\s]*>|\b(?:obsidian|file|app):\/\/[^\s)>\]]*/gi;
+const REF_DEF = /^ {0,3}\[(?!\^)(?:\\.|[^\\\]\n])+\]:[ \t]*(?:<([^>\n]*)>|(\S+))(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*$/;
+const HTML_LINK = /<a\b([^>]{0,2000})>([\s\S]{0,2000}?)<\/a\s*>/gi;
+const HTML_SRC = /<(img|video|audio|source|iframe|embed|object)\b([^>]{0,2000})>/gi;
+const SUITE_KEYS = new Set([...ORDER, "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis"]);
+
+const extTarget = s => SCHEME.test(s) && !VAULT_SCHEME.test(s);
+const baseName = s => { const p = String(s).split("#")[0].split("|")[0].split("/").pop().trim(); try { return decodeURIComponent(p); } catch { return p; } };
+const vaultTarget = v => typeof v === "string" && v.trim() !== "" && !v.trim().startsWith("#") && !extTarget(v.trim());
+const isEscaped = (s, i) => { let n = 0; while (i > 0 && s[--i] === "\\") n++; return (n & 1) === 1; };
+
+function maskCodeSpans(text) {
+  let marker = "\uE000OC_";
+  while (text.includes(marker)) marker += "_";
+  const spans = [];
+  const chunks = text.split(/(\n[ \t]*\n)/);
+  for (let c = 0; c < chunks.length; c += 2) {
+    const ch = chunks[c];
+    if (!ch.includes("`")) continue;
+    let out = "";
+    let pos = 0;
+    for (let i = 0; i < ch.length;) {
+      if (ch[i] !== "`") { i++; continue; }
+      const s = i;
+      while (ch[i] === "`") i++;
+      const len = i - s;
+      if (isEscaped(ch, s)) continue;
+      let j = i;
+      let end = -1;
+      while (j < ch.length) {
+        if (ch[j] !== "`") { j++; continue; }
+        const cs = j;
+        while (ch[j] === "`") j++;
+        if (j - cs === len) { end = j; break; }
+      }
+      if (end < 0) continue;
+      out += ch.slice(pos, s) + `${marker}${spans.push(ch.slice(s, end)) - 1}\uE001`;
+      pos = i = end;
+    }
+    if (pos) chunks[c] = out + ch.slice(pos);
+  }
+  return { text: chunks.join(""), spans, marker };
+}
+
+function restoreCodeSpans(text, spans, marker) {
+  if (!spans.length) return text;
+  const esc = marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.replace(new RegExp(`${esc}(\\d+)\uE001`, "g"), (m, idx) => spans[Number(idx)] ?? m);
+}
+
+function splitPage(body, report) {
+  const parts = [];
+  let lines = [];
+  let pending = "";
+  let fence = null;
+  let open = "";
+  const flush = (code = false) => {
+    if (pending) { lines.push(pending); pending = ""; }
+    if (lines.length) parts.push({ code, text: lines.join("\n") });
+    lines = [];
+  };
+  for (const line of body.split("\n")) {
+    if (fence) { lines.push(line); if (isFenceClose(line, fence)) { flush(true); fence = null; } continue; }
+    const op = open ? null : parseFenceOpen(line);
+    if (op) { flush(false); fence = op; lines.push(line); continue; }
+    let rest = line;
+    while (rest) {
+      if (open) {
+        const cl = rest.indexOf(open);
+        if (cl < 0) { rest = ""; break; }
+        rest = rest.slice(cl + open.length);
+        open = "";
+        continue;
+      }
+      const m = maskCodeSpans(rest);
+      const hits = [["%%", "%%"], ["<!--", "-->"]].map(mk => [m.text.indexOf(mk[0]), mk]).filter(x => x[0] >= 0).sort((a, b) => a[0] - b[0]);
+      if (!hits.length) { pending += rest; break; }
+      const [s, pair] = hits[0];
+      report.comments++;
+      pending += restoreCodeSpans(m.text.slice(0, s), m.spans, m.marker);
+      rest = restoreCodeSpans(m.text.slice(s + pair[0].length), m.spans, m.marker);
+      open = pair[1];
+    }
+    if (!open) { lines.push(pending); pending = ""; }
+  }
+  flush(Boolean(fence));
+  return parts;
+}
+
+function rewriteChunk(ch, report, stripAll = false) {
+  const closeOf = Object.create(null);
+  const stk = [];
+  for (let i = 0; i < ch.length; i++) {
+    if (ch[i] === "\\") i++;
+    else if (ch[i] === "[") stk.push(i);
+    else if (ch[i] === "]" && stk.length) closeOf[stk.pop()] = i;
+  }
+  const att = n => { report.attachments.push(n); return `(attachment: ${n})`; };
+  let out = "";
+  for (let i = 0; i < ch.length;) {
+    if (!isEscaped(ch, i)) {
+      if (ch.startsWith("![[", i) || ch.startsWith("[[", i)) {
+        const emb = ch[i] === "!";
+        const cl = ch.indexOf("]]", i + (emb ? 3 : 2));
+        if (cl > 0 && !ch.slice(i + (emb ? 3 : 2), cl).includes("\n")) {
+          const inner = ch.slice(i + (emb ? 3 : 2), cl);
+          if (emb) out += att(baseName(inner));
+          else {
+            report.links++;
+            const [tgt, alias] = inner.split("|");
+            out += alias?.trim() || (() => {
+              const [pg, ...hs] = tgt.split("#");
+              return [pg.trim().split("/").pop().replace(/\.md$/i, ""), ...hs.map(x => x.trim())].filter(Boolean).join(" > ");
+            })();
+          }
+          i = cl + 2;
+          continue;
+        }
+      }
+      const isImg = ch[i] === "!" && ch[i + 1] === "[" && ch[i + 2] !== "[";
+      const isLnk = !isImg && ch[i] === "[" && ch[i + 1] !== "[" && !(i > 0 && ch[i - 1] === "!" && !isEscaped(ch, i - 1));
+      if (isImg || isLnk) {
+        const cl = closeOf[isImg ? i + 1 : i];
+        const parsed = cl !== undefined && ch[cl + 1] === "(" ? parseParenTarget(ch, cl + 1) : null;
+        if (parsed) {
+          if (isImg) out += extTarget(parsed.target) ? (stripAll ? ch.slice(i + 2, cl) : ch.slice(i, parsed.end)) : att(baseName(parsed.target));
+          else {
+            let lbl = rewriteChunk(ch.slice(i + 1, cl), report, stripAll);
+            const card = parsed.title === "card" || parsed.title === "nocard";
+            if (card) { report.cardTitles++; lbl = lbl.replace(/(?<!\\)\|\d{2,4}$/, ""); }
+            if (extTarget(parsed.target) || parsed.target.startsWith("#")) out += stripAll ? lbl : card ? `[${lbl}](${parsed.rawDest})` : `[${lbl}${ch.slice(cl, parsed.end)}`;
+            else { report.links++; out += lbl; }
+          }
+          i = parsed.end;
+          continue;
+        }
+      }
+    }
+    out += ch[i++];
+  }
+  return out;
+}
+
+const attrOf = (attrs, name) => {
+  const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i").exec(attrs);
+  return m ? (m[1] ?? m[2] ?? m[3] ?? "") : null;
+};
+
+const emptyReport = () => ({ keys: [], comments: 0, cardTitles: 0, links: 0, attachments: [] });
+
+function transformLinks(text, report) {
+  let src = text.includes("]:")
+    ? text.split("\n").filter((line, i, lines) => {
+      const l = line.replace(/^(?: {0,3}>[ \t]?)+/, "");
+      const continued = /^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*$/.test(l) && lines[i + 1];
+      const m = REF_DEF.exec(continued ? l + " " + lines[i + 1].replace(/^(?: {0,3}>[ \t]?)+/, "").trim() : l);
+      if (!m) return true;
+      const tgt = unesc((m[1] ?? m[2] ?? "").trim());
+      if (extTarget(tgt) || tgt.startsWith("#")) return true;
+      if (continued) lines[i + 1] = "";
+      report.links++;
+      return false;
+    }).join("\n")
+    : text;
+  if (src.includes("<")) {
+    src = src
+      .replace(HTML_LINK, (w, a, inner) => (vaultTarget(attrOf(a, "href")) ? (report.links++, inner) : w))
+      .replace(HTML_SRC, (w, tag, a) => {
+        const sources = (attrOf(a, "srcset") || "").split(",").map(v => v.trim().split(/\s+/)[0]);
+        const s = [...sources, attrOf(a, "poster"), attrOf(a, tag.toLowerCase() === "object" ? "data" : "src")].find(vaultTarget);
+        if (!vaultTarget(s)) return w;
+        const n = baseName(s.trim());
+        report.attachments.push(n);
+        return `(attachment: ${n})`;
+      });
+  }
+  const chunks = src.split(/(\n[ \t]*\n)/);
+  for (let c = 0; c < chunks.length; c += 2) chunks[c] = rewriteChunk(chunks[c], report);
+  return chunks.join("").replace(BARE_VAULT, () => (report.links++, ""));
+}
+
+function transformProse(text, report) {
+  const masked = maskCodeSpans(text);
+  return restoreCodeSpans(transformLinks(masked.text, report).replace(/\n{3,}/g, "\n\n"), masked.spans, masked.marker);
+}
+
+function prepare(raw) {
+  const source = String(raw || "").replace(/\r\n/g, "\n");
+  const report = emptyReport();
+  const split = splitFrontmatter(source, null);
+  let front = "";
+  let body = source;
+  if (split.hasFrontmatter) {
+    const entries = [];
+    const yaml = split.frontmatter.split(/\r?\n/);
+    const indent = yaml.find(l => l.trim() && !l.trimStart().startsWith("#"))?.match(/^ */)?.[0] || "";
+    for (const sourceLine of yaml) {
+      const line = sourceLine.startsWith(indent) ? sourceLine.slice(indent.length) : sourceLine;
+      const k = parseYamlKeyLine(line)?.key;
+      if (/^(?:\{|\[|\?|<<:)/.test(line) || (!k && /^[^\s#-]/.test(line))) {
+        throw new Error(t("The page has unsupported YAML. Check its properties before publishing."));
+      }
+      if (k !== undefined || !entries.length) entries.push({ k: k ?? null, lines: [line] });
+      else entries.at(-1).lines.push(line);
+    }
+    const kept = [];
+    for (const e of entries) {
+      if (e.k !== null && (SUITE_KEYS.has(e.k) || /^orbit_/i.test(e.k))) report.keys.push(e.k);
+      else {
+        const field = e.lines.join("\n");
+        if (transformLinks(field, emptyReport()) === field) kept.push(field);
+        else if (e.k) report.keys.push(e.k);
+      }
+    }
+    const y = kept.join("\n");
+    front = y.trim() ? `---\n${y}\n---\n` : "";
+    body = split.body;
+  }
+  let clean = "", offset = 0;
+  for (const { at, line } of __orbitUse("orbit-core/collab/review-callout.js").bodyCallouts(body)) {
+    clean += body.slice(offset, at);
+    offset = at + line.length;
+  }
+  if (offset) body = clean + body.slice(offset);
+  const text = splitPage(body, report).map(p => (p.code ? p.text : transformProse(p.text, report))).join("\n");
+  const joined = front ? `${front}${text.startsWith("\n") ? "" : "\n"}${text}` : text.replace(/^\n+/, "");
+  return { text: `${joined.replace(/\s+$/, "")}\n`, removed: report };
+}
+
+const textHash = s => createHash("sha256").update(String(s), "utf8").digest("hex").slice(0, 12);
+
+const targetPath = v => {
+  const p = String(v || "").trim().replace(/^\/+/, "");
+  return p && p.length <= 255 && !/[\\\u0000-\u001f\u007f]/.test(p) && /\.md$/i.test(p)
+    && p.split("/").every(x => x && x === x.trim() && x !== "." && x !== "..") ? p : null;
+};
+
+function defaultTarget(docs, fileName, raw = "") {
+  const dummy = emptyReport();
+  const body = splitPage(splitFrontmatter(String(raw || "").replace(/\r\n/g, "\n"), null).body, dummy).filter(p => !p.code).map(p => p.text).join("\n");
+  const cleaned = rewriteChunk(maskCodeSpans(body).text, dummy, true).replace(/\uE000[^\uE001]*\uE001/g, " ").replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, " ");
+  const lang = (cleaned.match(/\p{Script=Han}/gu) || []).length > (cleaned.match(/\p{Script=Latin}+/gu) || []).length ? "zh-CN" : "en-US";
+  return targetPath(`${docs ? String(docs).replace(/\/+$/, "") : `docs/human/${lang}`}/${String(fileName).replace(/\.md$/i, "")}.md`);
+}
+
+const parsePublished = v => {
+  const m = /^([A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}):(.+)@([0-9a-f]{12})#(\d+)$/.exec(String(v || ""));
+  return m ? { repo: m[1], path: m[2], hash: m[3], pr: Number(m[4]) } : null;
+};
+
+module.exports = { defaultTarget, parsePublished, prepare, targetPath, textHash };
+
+},
+"orbit-core/collab/review-callout.js": (module, exports) => {
+"use strict";
+
+const OPENING_LINES = 20;
+const HOOKED_CALLOUT = /^ {0,3}>[ \t]?\[!([a-z][a-z0-9-]*)\|orbit-review-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\]([+-]?)/i;
+const PLAIN_CALLOUT = /^> \[!(danger|warning|info|success)\]([+-]?)[ \t]*Agent \u64b0\u5199/;
+const TYPE_STATES = Object.freeze({ danger: "pending", warning: "changes-requested", info: "revised", success: "approved" });
+
+function calloutOf(line, opening) {
+  const hooked = HOOKED_CALLOUT.exec(line), plain = !hooked && opening ? PLAIN_CALLOUT.exec(line) : null;
+  if (!hooked && !plain) return null;
+  const type = (hooked || plain)[1].toLowerCase();
+  return { type, state: TYPE_STATES[type] || "pending", decisionId: hooked ? hooked[2].toLowerCase() : "", fold: hooked ? hooked[3] : plain[2], line };
+}
+
+function* bodyCallouts(raw, start = 0) {
+  const text = raw.slice(start);
+  if (!/Agent \u64b0\u5199|\|orbit-review-/i.test(text)) return;
+  const lines = text.split("\n"), { blocked } = __orbitUse("orbit-core/collab/placement.js").layout(lines.map(l => l.replace(/\r$/, "")), { bodyOnly: true });
+  let at = start, leading = true;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].replace(/\r$/, "");
+    const found = (leading || !blocked[i]) && calloutOf(line, leading || i < OPENING_LINES);
+    if (found) yield { ...found, at };
+    else if (line.trim()) leading = false;
+    at += lines[i].length + 1;
+  }
+}
+
+module.exports = { calloutOf, bodyCallouts };
+
+},
+"orbit-core/collab/placement.js": (module, exports) => {
+"use strict";
+
+const { lineClassifier, fenceOpener } = __orbitUse("orbit-core/markdown/fences.js");
+const { frontmatterLastLine, opensFrontmatter } = __orbitUse("orbit-core/markdown/frontmatter.js");
+
+const MAX_SCAN_LINE = 4096;
+const refuse = (code, message, values = {}) => Object.assign(new Error(message), { code, values });
+
+function splitQuoteIndent(line) {
+  const s = String(line || "");
+  let i = 0, depth = 0, quoteEnd = 0;
+  while (i < s.length) {
+    let ws = i, count = 0;
+    while (ws < s.length && count < 3 && (s[ws] === " " || s[ws] === "\t")) { ws++; count++; }
+    if (s[ws] !== ">") break;
+    depth++; i = ws + 1;
+    if (i < s.length && (s[i] === " " || s[i] === "\t")) i++;
+    quoteEnd = i;
+  }
+  let indentEnd = quoteEnd;
+  while (indentEnd < s.length && (s[indentEnd] === " " || s[indentEnd] === "\t")) indentEnd++;
+  const rawQuote = s.slice(0, quoteEnd);
+  return { depth, rawQuote, quote: depth > 0 ? `${Array(depth).fill(">").join(" ")} ` : "", indent: s.slice(quoteEnd, indentEnd), body: s.slice(indentEnd) };
+}
+
+function listMarkerWidth(body) {
+  if (typeof body !== "string" || body.length < 2) return 0;
+  if ((body[0] === "-" || body[0] === "*" || body[0] === "+") && (body[1] === " " || body[1] === "\t")) return 2;
+  let i = 0;
+  while (i < body.length && i < 9 && body[i] >= "0" && body[i] <= "9") i++;
+  return i > 0 && i < body.length - 1 && (body[i] === "." || body[i] === ")") && (body[i + 1] === " " || body[i + 1] === "\t") ? i + 2 : 0;
+}
+
+function quoteBlankOf(prefix) {
+  if (!prefix || !prefix.includes(">")) return "";
+  let last = prefix.length;
+  while (last > 0 && (prefix[last - 1] === " " || prefix[last - 1] === "\t")) last--;
+  return prefix.slice(0, last);
+}
+
+function insideCallout(lines, index) {
+  for (let i = index; i >= 0; i--) {
+    const p = splitQuoteIndent(lines[i]);
+    if (!p.depth) return false;
+    if (/^\[![^\]]+\]/.test(p.body)) return true;
+  }
+  return false;
+}
+
+function layout(source, { bodyOnly = false } = {}) {
+  const lines = source.length ? [__orbitUse("orbit-core/storage/note-text.js").bare(source[0]), ...source.slice(1)] : source;
+  const blocked = lines.map(() => false);
+  let index = 0, body = 0;
+  const frontMatter = !bodyOnly && opensFrontmatter(lines[0]);
+  if (frontMatter) {
+    const end = frontmatterLastLine(lines);
+    if (end > 0) { for (; index < end; index++) blocked[index] = true; index = body = end + 1; }
+  }
+  const classify = lineClassifier(), openedAt = [];
+  for (; index < lines.length; index++) {
+    const { open } = classify(lines[index]);
+    if (open) { blocked[index] = true; openedAt[index] = body + open.start; }
+  }
+  return { lines, blocked, body, openedAt, openFrontMatter: frontMatter && !body };
+}
+
+function blockedAtLines(lines) {
+  const { blocked, openFrontMatter } = layout(lines);
+  return openFrontMatter || blocked[lines.length - 1] === true;
+}
+const blockedAt = before => blockedAtLines(String(before ?? "").split(/\r?\n/));
+
+function blockedAtLine(editor, line, cursor = null) {
+  const target = Math.max(0, Number(line) || 0);
+  if (typeof editor?.getLine === "function") {
+    const lines = [];
+    for (let i = 0; i < target; i++) lines.push(editor.getLine(i));
+    const text = String(editor.getLine(target) ?? "");
+    lines.push(typeof cursor === "number" ? text.slice(0, Math.max(0, cursor)) : cursor == null ? text : String(cursor));
+    return blockedAtLines(lines);
+  }
+  if (typeof editor?.getRange === "function") {
+    return blockedAt(typeof cursor === "number"
+      ? editor.getRange({ line: 0, ch: 0 }, { line: target, ch: Math.max(0, cursor) })
+      : editor.getRange({ line: 0, ch: 0 }, { line: target, ch: 0 }) + (cursor || ""));
+  }
+  return false;
+}
+
+function headingOf(line) {
+  const raw = String(line ?? "");
+  if (!raw || raw.length > MAX_SCAN_LINE) return null;
+  let i = 0; while (i < 3 && raw[i] === " ") i++;
+  if (raw[i] !== "#") return null;
+  let level = 0; while (level <= 6 && raw[i + level] === "#") level++;
+  if (!level || level > 6 || (raw[i + level] !== " " && raw[i + level] !== "\t")) return null;
+  let text = raw.slice(i + level + 1).trim(), end = text.length;
+  while (end > 0 && text[end - 1] === "#") end--;
+  if (end < text.length && end > 0 && (text[end - 1] === " " || text[end - 1] === "\t")) text = text.slice(0, end).trimEnd();
+  return { level, text };
+}
+
+function unique(indices, exact, partial, what) {
+  const e = indices.filter(exact), list = e.length ? e : indices.filter(partial);
+  if (!list.length) throw refuse("not-found", `No ${what} matches in this page.`);
+  if (list.length > 1) throw refuse("ambiguous", `${list.length} ${what}s match (lines ${list.slice(0, 5).map(i => i + 1).join(", ")}). Use a longer text or a line number.`);
+  return list[0];
+}
+
+function anchorIndex(lines, insert, { blocked, body, openedAt }) {
+  const free = lines.map((_, i) => i).filter(i => i >= body && !blocked[i]), open = new Set(free);
+  const modes = ["line", "after", "heading"].filter(k => insert[k] !== undefined);
+  if (modes.length > 1) throw refuse("invalid", "Give at most one of insert.line, insert.after and insert.heading.");
+  const endOf = next => {
+    let end = next - 1;
+    while (end >= body && !lines[end].trim()) end--;
+    if (blocked[end]) {
+      const start = openedAt[end];
+      throw refuse("invalid", "Close the block or comment that starts on line {line} before placing the vote; the note is unchanged.", { line: start + 1 });
+    }
+    return end;
+  };
+  if (!modes.length) return endOf(lines.length);
+  if (modes[0] === "line") {
+    const line = insert.line;
+    if (!Number.isSafeInteger(line) || line < 0 || line > lines.length) throw refuse("invalid", `insert.line must be a whole number from 0 to ${lines.length}.`);
+    if (line === 0) return body - 1;
+    if (line - 1 < body - 1) throw refuse("invalid", "insert.line points into the front matter.");
+    if (blocked[line - 1]) throw refuse("invalid", "insert.line points into a code block or a comment.");
+    return line - 1;
+  }
+  if (modes[0] === "after") {
+    const needle = typeof insert.after === "string" ? insert.after.trim() : "";
+    if (!needle) throw refuse("invalid", "insert.after needs the text of a line.");
+    const index = unique(free, i => lines[i].trim() === needle, i => lines[i].includes(needle), "line");
+    if (headingOf(lines[index])) return index;
+    let end = index;
+    while (end + 1 < lines.length && lines[end + 1].trim() && !headingOf(lines[end + 1]) && !fenceOpener(lines[end + 1]) && !blocked[end + 1]) end++;
+    return end;
+  }
+  const needle = typeof insert.heading === "string" ? insert.heading.trim().replace(/^#{1,6}[ \t]+/, "") : "";
+  if (!needle) throw refuse("invalid", "insert.heading needs the text of a heading.");
+  const index = unique(free.filter(i => headingOf(lines[i])), i => headingOf(lines[i]).text === needle, i => headingOf(lines[i]).text.toLocaleLowerCase().includes(needle.toLocaleLowerCase()), "heading");
+  const level = headingOf(lines[index]).level;
+  let next = index + 1;
+  while (next < lines.length && !(open.has(next) && headingOf(lines[next]) && headingOf(lines[next]).level <= level)) next++;
+  return endOf(next);
+}
+
+function placementPrefix(lines, index, insert = {}) {
+  if (index < 0 || index >= lines.length) return "";
+  const curr = splitQuoteIndent(lines[index]), next = index + 1 < lines.length ? splitQuoteIndent(lines[index + 1]) : null;
+  const explicit = insert.line !== undefined || insert.after !== undefined;
+  const indentPart = () => {
+    if (explicit) {
+      const mw = listMarkerWidth(curr.body);
+      if (mw > 0) return `${curr.indent}${" ".repeat(mw)}`;
+      if (curr.indent.length > 0 && (!next || next.indent.length > 0 || curr.indent.length < 4)) return curr.indent;
+    } else if (curr.depth === 0 && curr.indent.length > 0 && next && next.indent.length > 0) return curr.indent;
+    return "";
+  };
+  if (curr.depth > 0 && ((next && next.depth > 0) || /^\[![^\]]+\]/.test(curr.body) || insideCallout(lines, index) || explicit)) {
+    const td = next && next.depth > 0 ? Math.min(curr.depth, next.depth) : curr.depth;
+    const qp = td === curr.depth ? curr.quote : `${Array(td).fill(">").join(" ")} `;
+    return `${qp}${indentPart()}`;
+  }
+  return indentPart();
+}
+
+function placeBlock(raw, insert = {}, { block, mention = "" } = {}) {
+  const source = String(raw ?? ""), trailing = /\r?\n$/.test(source);
+  const input = source ? source.split(/\r?\n/) : [];
+  if (trailing) input.pop();
+  const plan = layout(input), { lines } = plan;
+  if (plan.openFrontMatter) throw refuse("invalid", "Close the front matter before placing the vote; the note is unchanged.");
+  const index = anchorIndex(lines, insert || {}, plan), prefix = placementPrefix(lines, index, insert || {});
+  const quoteBlank = quoteBlankOf(prefix), pre = t => (prefix ? `${prefix}${t}` : t);
+  const insertion = [...(mention ? [pre(mention)] : []), ...String(block).split("\n").map(pre)];
+  const hasContent = l => Boolean(`${splitQuoteIndent(l).indent}${splitQuoteIndent(l).body}`.trim());
+  const before = index >= 0 && hasContent(lines[index]) ? [quoteBlank] : [];
+  const after = index + 1 < lines.length && hasContent(lines[index + 1]) ? [quoteBlank] : [];
+  const edit = __orbitUse("orbit-core/markdown/source-lines.js").editableLines(source, Math.max(index, 0));
+  const added = [...before, ...insertion, ...after];
+  edit.replaceLine(0, index < 0 ? [...added, edit.lines[0]] : [edit.lines[0], ...added]);
+  return { text: edit.render(), line: index + 1 + before.length + (mention ? 1 : 0) + 1 };
+}
+
+module.exports = { placeBlock, layout, blockedAt, blockedAtLine, headingOf };
+
+},
+"orbit-core/markdown/source-lines.js": (module, exports) => {
+"use strict";
+
+function lineStartsOf(text) {
+  const s = String(text ?? "");
+  let count = 1;
+  for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) === 10) count++;
+  const starts = new Int32Array(count);
+  for (let i = 0, k = 1; i < s.length; i++) if (s.charCodeAt(i) === 10) starts[k++] = i + 1;
+  return starts;
+}
+
+function editableLines(raw, line, endLine = line) {
+  const starts = lineStartsOf(raw);
+  if (!Number.isInteger(line) || !Number.isInteger(endLine) || line < 0 || endLine < line || endLine >= starts.length) throw new Error("Source paragraph changed. Refresh and review before editing.");
+  if (raw.startsWith("\uFEFF")) starts[0] = 1;
+  const ending = i => i < 0 || i + 1 >= starts.length ? "" : raw[starts[i + 1] - 2] === "\r" ? "\r\n" : "\n";
+  const read = i => raw.slice(starts[i], (starts[i + 1] ?? raw.length) - ending(i).length);
+  const lines = Array.from({ length: endLine - line + 1 }, (_, i) => read(line + i));
+  return {
+    lines, following: endLine + 1 < starts.length ? read(endLine + 1) : undefined,
+    replaceLine(i, replacement) { lines[i] = replacement.join(ending(line + i) || ending(line + i - 1) || "\n"); },
+    render() {
+      const text = lines.map((value, i) => value + ending(line + i)).join("");
+      return raw.slice(0, starts[line]) + text + raw.slice(starts[endLine + 1] ?? raw.length);
+    },
+  };
+}
+
+module.exports = { lineStartsOf, editableLines };
 
 },
 "orbit-core/markdown/frontmatter.js": (module, exports) => {
@@ -6239,18 +9002,36 @@ function parseSimpleFrontmatterYaml(yamlText) {
   }
   return result;
 }
+const closesFrontmatter = line => /^(?:---|\.\.\.)[ \t]*\r?$/.test(line);
+const opensFrontmatter = line => /^\uFEFF?---\r?$/.test(line ?? "");
+const frontmatterLastLine = lines => (opensFrontmatter(lines[0]) ? lines.findIndex((line, at) => at > 0 && closesFrontmatter(line)) : -1);
+function frontmatterEnd(doc) {
+  if (doc.lines < 2 || !opensFrontmatter(doc.line(1).text)) return 0;
+  for (let n = 2, last = Math.min(doc.lines, 2000); n <= last; n++) if (closesFrontmatter(doc.line(n).text)) return doc.line(n).to;
+  return 0;
+}
+function textFrontmatterEnd(text) {
+  const src = String(text ?? ""), nl0 = src.indexOf("\n");
+  if (nl0 < 0 || !opensFrontmatter(src.slice(0, nl0))) return 0;
+  for (let n = 1, off = nl0 + 1; n < 2000 && off <= src.length; n++) {
+    const nl = src.indexOf("\n", off), end = nl < 0 ? src.length : nl;
+    if (closesFrontmatter(src.slice(off, end))) return end;
+    if (nl < 0) break;
+    off = nl + 1;
+  }
+  return 0;
+}
+const withoutBlock = (source, bomLen) => ({ properties: {}, frontmatter: "", hasFrontmatter: false, body: source.slice(bomLen), prefix: "", offset: 0 });
 function splitFrontmatter(raw, parseYaml = parseSimpleFrontmatterYaml) {
   const source = String(raw ?? ""), bomLen = source.charCodeAt(0) === 0xfeff ? 1 : 0;
-  if (source.charCodeAt(bomLen) !== 45 || source.charCodeAt(bomLen + 1) !== 45 || source.charCodeAt(bomLen + 2) !== 45) {
-    return { properties: {}, frontmatter: "", hasFrontmatter: false, body: bomLen ? source.slice(1) : source, prefix: "", offset: 0 };
-  }
+  if (source.charCodeAt(bomLen) !== 45 || source.charCodeAt(bomLen + 1) !== 45 || source.charCodeAt(bomLen + 2) !== 45) return withoutBlock(source, bomLen);
   const firstNl = source.indexOf("\n", bomLen);
-  if (firstNl < 0) return { properties: {}, frontmatter: "", hasFrontmatter: false, body: bomLen ? source.slice(1) : source, prefix: "", offset: 0 };
+  if (firstNl < 0) return withoutBlock(source, bomLen);
   let firstEnd = firstNl;
   if (firstEnd > bomLen && source.charCodeAt(firstEnd - 1) === 13) firstEnd--;
   for (let i = bomLen + 3; i < firstEnd; i++) {
     const c = source.charCodeAt(i);
-    if (c !== 32 && c !== 9) return { properties: {}, frontmatter: "", hasFrontmatter: false, body: bomLen ? source.slice(1) : source, prefix: "", offset: 0 };
+    if (c !== 32 && c !== 9) return withoutBlock(source, bomLen);
   }
   let at = firstNl + 1, lineIdx = 1, closeStart = -1, prefixEnd = -1;
   while (at <= source.length) {
@@ -6270,23 +9051,327 @@ function splitFrontmatter(raw, parseYaml = parseSimpleFrontmatterYaml) {
     at = nl + 1;
     lineIdx++;
   }
-  if (closeStart < 0) return { properties: {}, frontmatter: "", hasFrontmatter: false, body: bomLen ? source.slice(1) : source, prefix: "", offset: 0 };
-  let fmSlice = source.slice(firstNl + 1, closeStart);
+  if (closeStart < 0) return withoutBlock(source, bomLen);
+  const from = firstNl + 1, to = closeStart;
+  let fmSlice = source.slice(from, to);
   if (fmSlice.endsWith("\n")) fmSlice = fmSlice.slice(0, -1);
   if (fmSlice.endsWith("\r")) fmSlice = fmSlice.slice(0, -1);
   const fmText = fmSlice.includes("\r") ? fmSlice.replace(/\r\n/g, "\n") : fmSlice;
   const prefix = source.slice(0, prefixEnd), body = source.slice(prefixEnd), offset = lineIdx + 1;
-  if (!fmText) return { properties: {}, frontmatter: "", hasFrontmatter: true, body, prefix, offset };
+  if (!fmText) return { properties: {}, frontmatter: "", hasFrontmatter: true, body, prefix, offset, from, to };
   const properties = typeof parseYaml === "function" ? parseYaml(fmText) || {} : {};
   if (!properties || Array.isArray(properties) || typeof properties !== "object") throw new Error("Frontmatter must be an object.");
-  return { properties, frontmatter: fmText, hasFrontmatter: true, body, prefix, offset };
+  return { properties, frontmatter: fmText, hasFrontmatter: true, body, prefix, offset, from, to };
 }
 function bodyEquivalent(a, b, parseYaml = null) {
   const norm = text => splitFrontmatter(text, parseYaml).body.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\n+$/, "");
   return norm(a) === norm(b);
 }
 
-module.exports = { MAX_FRONTMATTER_LINE, parseYamlKeyLine, parseSimpleFrontmatterYaml, splitFrontmatter, bodyEquivalent };
+module.exports = { MAX_FRONTMATTER_LINE, parseYamlKeyLine, parseSimpleFrontmatterYaml, opensFrontmatter, closesFrontmatter, frontmatterLastLine, frontmatterEnd, textFrontmatterEnd, splitFrontmatter, bodyEquivalent };
+
+},
+"orbit-core/markdown/fences.js": (module, exports) => {
+"use strict";
+
+const OBSIDIAN_COMMENT_SCAN_MAX_CHARS = 4096;
+const QUOTE_PREFIX = /^(?:[ \t]{0,3}>[ \t]?)*/;
+const FENCE_MARKER = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
+
+function parseFenceOpen(line) {
+  const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(String(line || ""));
+  return m && !(m[1][0] === "`" && (m[2] || "").includes("`")) ? { char: m[1][0], length: m[1].length, info: m[2] || "" } : null;
+}
+function isFenceClose(line, open) {
+  if (!open) return false;
+  const m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(String(line || ""));
+  return Boolean(m && m[1][0] === open.char && m[1].length >= open.length);
+}
+const isMathFenceLine = line => /^ {0,3}\$\$/.test(String(line || ""));
+function mathClose(text, from = 0, end = text.length) {
+  for (let i = text.indexOf("$$", from); i >= 0 && i < end; i = text.indexOf("$$", i + 1)) {
+    let slashes = 0;
+    for (let j = i - 1; j >= 0 && text[j] === "\\"; j--) slashes++;
+    if (slashes % 2 === 0) return i;
+  }
+  return -1;
+}
+const closesMathBlock = line => mathClose(String(line ?? "")) >= 0;
+function opensMathBlock(line) {
+  const text = String(line ?? ""), opener = /^ {0,3}\$\$/.exec(text);
+  return Boolean(opener) && !closesMathBlock(text.slice(opener[0].length));
+}
+function codeSpanEnd(text, start) {
+  let open = start;
+  while (open < text.length && text[open] === "`") open++;
+  const run = open - start;
+  for (let at = text.indexOf("`", open); at >= 0; at = text.indexOf("`", at)) {
+    let close = at;
+    while (close < text.length && text[close] === "`") close++;
+    if (close - at === run) return close;
+    at = close;
+  }
+  return open;
+}
+function obsidianCommentMarks(line) {
+  const text = String(line ?? ""), first = text.indexOf("%%");
+  if (first < 0) return 0;
+  const skipsCode = text.includes("`");
+  let count = 0;
+  for (let at = skipsCode ? 0 : first; at < text.length;) {
+    if (skipsCode && text[at] === "`") { at = codeSpanEnd(text, at); continue; }
+    if (text[at] === "%" && text[at + 1] === "%") { count++; at += 2; continue; }
+    at++;
+  }
+  return count;
+}
+const startsObsidianComment = line => /^\s*%%/.test(String(line ?? ""));
+
+const ITEM_PREFIX = /^( {0,3}(?:[-*+]|\d{1,9}[.)])(?: {1,4}(?! )|[ \t]))(?:\[[^\]]\][ \t]+)?/;
+const QUOTE = /^ {0,3}> ?/;
+const TAB = 4;
+const indentOf = text => /^[ \t]*/.exec(text)[0].length;
+const columnAfter = (column, char) => column + (char === "\t" ? TAB - column % TAB : 1);
+const columnsOf = text => Array.from(text).reduce(columnAfter, 0);
+function takeColumns(text, width) {
+  let at = 0, columns = 0;
+  while (columns < width && (text[at] === " " || text[at] === "\t")) columns = columnAfter(columns, text[at++]);
+  return { columns, rest: text.slice(at) };
+}
+const isDeep = text => takeColumns(text, TAB).columns === TAB;
+function inContainers(line, scope) {
+  const levels = [];
+  let rest = line;
+  for (const level of scope) {
+    if (level === ">") {
+      const quote = QUOTE.exec(rest);
+      if (!quote) break;
+      rest = rest.slice(quote[0].length);
+      levels.push(level);
+    } else {
+      const inner = takeColumns(rest, level), least = Math.min(level, TAB);
+      if (inner.columns < least && inner.rest && !(inner.columns && scope[levels.length + 1] === ">" && inner.rest[0] === ">")) break;
+      rest = inner.rest;
+      levels.push(rest ? Math.min(level, Math.max(least, inner.columns)) : level);
+    }
+  }
+  return { rest, levels };
+}
+const OWN_START = /^ {0,3}(?:(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)|#{1,6}(?:[ \t]|$)|`{3}|~{3}|(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$)/;
+const OWN_BLOCK = /^ {0,3}(?:>|%%(?!.*%%)|<!--(?!.*-->))/;
+const hasText = line => /[^\s>]/.test(line);
+function leaves({ rest, levels }, scope, above, open) {
+  if (levels.length === scope.length) return false;
+  return scope.includes(">", levels.length) || !hasText(above) || !rest.trim() || OWN_START.test(rest) || (!open && OWN_BLOCK.test(rest));
+}
+function blockTracker() {
+  let scope = [], open = null;
+  return (line, above) => {
+    const inside = inContainers(line, scope), left = leaves(inside, scope, above, open);
+    if (left) open = null;
+    if (left || inside.levels.length === scope.length) scope = inside.levels;
+    const outer = scope.length;
+    let { rest } = inside;
+    if (open) {
+      const fenceClose = isFenceClose(rest, open);
+      if (fenceClose) open = null;
+      return { code: { open, fenceOpen: false, fenceClose } };
+    }
+    for (;;) {
+      const quote = QUOTE.exec(rest), marker = quote || ITEM_PREFIX.exec(rest);
+      if (!marker) break;
+      scope.push(quote ? ">" : columnsOf(marker[1]));
+      rest = rest.slice(marker[0].length);
+    }
+    const code = parseFenceOpen(rest);
+    if (!code) return { scope, content: rest };
+    open = {
+      ...code, kind: "code", marker: code.char.repeat(code.length), info: code.info.trim(),
+      scope: scope.slice(), indent: indentOf(rest), itemStart: scope.slice(outer).some(level => level !== ">"),
+    };
+    return { code: { open, fenceOpen: true, fenceClose: false } };
+  };
+}
+function fenceTracker() {
+  const track = blockTracker();
+  let above = "";
+  return line => {
+    const { code = null } = track(line, above);
+    above = line;
+    return code;
+  };
+}
+function scanComments(content, offset, scope, start, open, f) {
+  const first = indentOf(content);
+  let at = f.mathEnd === undefined ? 0 : f.mathEnd - offset;
+  while (at < content.length || open) {
+    if (!open) {
+      if (content[at] === "`") { at = codeSpanEnd(content, at); continue; }
+      const html = content.startsWith("<!--", at);
+      if (!html && !content.startsWith("%%", at)) { at++; continue; }
+      open = { kind: html ? "html" : "comment", start, scope: scope.slice(), inline: at !== first };
+    }
+    const html = open.kind === "html", close = html ? "-->" : "%%";
+    const end = content.indexOf(close, at + (open.start === start ? html ? 4 : 2 : 0));
+    if (open.start < start || !open.inline) {
+      f.protected = f.inComment = true;
+      f.hidden = !html;
+    }
+    const to = end < 0 ? content.length : end + close.length;
+    (f.comments ||= []).push([offset + at, offset + to]);
+    if (end < 0) break;
+    open = null;
+    at = to;
+  }
+  return open;
+}
+const breaksInlineComment = text => !text.trim() || parseFenceOpen(text) || isMathFenceLine(text) || /^ {0,3}(?:<!--|%%[ \t]*\S)/.test(text);
+function endsAbove(open, inside, above) {
+  if (open.kind === "indented") return Boolean(inside.rest.trim()) && !isDeep(inside.rest);
+  return leaves(inside, open.scope, above, open) || Boolean(open.inline && breaksInlineComment(inside.rest));
+}
+function lineClassifier() {
+  const track = blockTracker();
+  let open = null, index = 0, line = "", indented = false;
+  return raw => {
+    const i = index++, above = line;
+    line = String(raw ?? "").replace(/\r$/, "");
+    const f = { protected: false, inFence: false, inMath: false, inComment: false, hidden: false, isFenceEdge: false, open: null };
+    const inside = open && inContainers(line, open.scope);
+    if (open && endsAbove(open, inside, above)) open = null;
+    const { scope, content, code } = open ? { scope: open.scope, content: inside.rest } : track(line, above);
+    if (code) {
+      if (code.fenceOpen) code.open.start = i;
+      f.inFence = f.protected = true;
+      f.isFenceEdge = code.fenceOpen || code.fenceClose;
+      return Object.assign(f, code);
+    }
+    const offset = line.length - content.length, text = content.trim();
+    f.stripped = content;
+    if (text) indented = isDeep(content) && (indented || !hasText(above));
+    if (!open && indented && (parseFenceOpen(text) || isMathFenceLine(text))) open = { kind: "indented", start: i, scope: scope.slice(), fence: parseFenceOpen(text) };
+    if (open?.kind === "indented") {
+      const { fence, start } = open;
+      if (fence ? start < i && isFenceClose(text, fence) : mathClose(text, start < i ? 0 : 2) >= 0) open = null;
+      f.inFence = f.protected = true;
+      f.open = open;
+      return f;
+    }
+    if (open?.kind === "math" || (!open && isMathFenceLine(content))) {
+      f.inMath = f.protected = true;
+      const close = mathClose(content, open ? 0 : content.indexOf("$$") + 2);
+      if (close < 0) {
+        if (!open) { f.fenceOpen = f.isFenceEdge = true; open = { kind: "math", start: i, scope: scope.slice() }; }
+        f.open = open;
+        return f;
+      }
+      f.fenceClose = f.isFenceEdge = true;
+      f.mathEnd = offset + close + 2;
+      open = null;
+    }
+    if (open || content.includes("<!--") || content.includes("%%")) open = scanComments(content, offset, scope, i, open, f);
+    f.open = open;
+    return f;
+  };
+}
+const scanLineProtection = lines => Array.from(lines, lineClassifier());
+function unquoteFenceLine(line) {
+  const raw = String(line || ""), prefix = QUOTE_PREFIX.exec(raw)[0];
+  return { depth: (prefix.match(/>/g) || []).length, rest: raw.slice(prefix.length) };
+}
+function fenceOpener(line) {
+  const { depth, rest } = unquoteFenceLine(line), m = FENCE_MARKER.exec(rest);
+  return m && !(m[2][0] === "`" && m[3].includes("`")) ? { depth, indent: m[1].length, marker: m[2], info: m[3].trim() } : null;
+}
+function fenceCloses(open, line) {
+  const { depth, rest } = unquoteFenceLine(line), m = FENCE_MARKER.exec(rest);
+  return depth === open.depth && Boolean(m) && m[2][0] === open.marker[0] && m[2].length >= open.marker.length && !m[3].trim();
+}
+const fenceLeft = (open, line) => unquoteFenceLine(line).depth < open.depth;
+function fencedBlocks(text) {
+  const { body: source, offset } = __orbitUse("orbit-core/markdown/frontmatter.js").splitFrontmatter(String(text ?? ""), null);
+  const lines = source.split(/\r?\n/), blocks = [], flags = scanLineProtection(lines);
+  for (let i = 0; i < lines.length; i++) {
+    const open = flags[i].open;
+    if (!flags[i].fenceOpen || open?.kind !== "code") continue;
+    const body = [];
+    let end = i;
+    while (end + 1 < lines.length && flags[end + 1].inFence && !flags[end + 1].fenceOpen) {
+      end++;
+      if (flags[end].fenceClose) break;
+      const { rest } = inContainers(lines[end], open.scope);
+      body.push(rest.slice(Math.min(indentOf(rest), open.indent)));
+    }
+    blocks.push({ line: i + offset, end: end + offset, info: open.info, body: body.join("\n") });
+    i = end;
+  }
+  return blocks;
+}
+
+module.exports = {
+  OBSIDIAN_COMMENT_SCAN_MAX_CHARS, takeColumns, parseFenceOpen, isFenceClose, isMathFenceLine, opensMathBlock, closesMathBlock,
+  codeSpanEnd, obsidianCommentMarks, startsObsidianComment, lineClassifier, scanLineProtection, mathClose, fenceTracker, unquoteFenceLine, fenceOpener, fenceCloses, fenceLeft, fencedBlocks,
+};
+
+},
+"orbit-core/markdown/link-target.js": (module, exports) => {
+"use strict";
+
+const unesc = s => String(s).replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~ ])/g, "$1");
+
+function parseParenTarget(ch, at) {
+  if (ch[at] !== "(") return null;
+  let p = at + 1;
+  let rawDest = "";
+  let target = "";
+  let title = null;
+  const ws = () => { while (p < ch.length && (ch[p] === " " || ch[p] === "\t")) p++; if (ch[p] === "\n") { p++; while (p < ch.length && (ch[p] === " " || ch[p] === "\t")) p++; } };
+  ws();
+  if (ch[p] === "<") {
+    const s = p++;
+    while (p < ch.length && ch[p] !== ">") {
+      if (ch[p] === "\\" && p + 1 < ch.length) p += 2;
+      else if (ch[p] === "<" || ch[p] === "\n") return null;
+      else p++;
+    }
+    if (ch[p] !== ">") return null;
+    rawDest = ch.slice(s, ++p);
+    target = unesc(rawDest.slice(1, -1).trim());
+  } else {
+    const s = p;
+    let d = 0;
+    while (p < ch.length) {
+      const c = ch[p];
+      if (c === "\\" && p + 1 < ch.length) { p += 2; continue; }
+      if (c === "(") d++;
+      else if (c === ")") { if (!d) break; d--; }
+      else if (c <= " " || c === "\x7f") { if (" \t\r\n".includes(c)) break; return null; }
+      p++;
+    }
+    if (d) return null;
+    rawDest = ch.slice(s, p);
+    target = unesc(rawDest);
+  }
+  const bWs = p;
+  ws();
+  if (p < ch.length && ch[p] !== ")") {
+    const op = ch[p];
+    const cl = op === "(" ? ")" : op;
+    if (p === bWs || !`"'(`.includes(op)) return null;
+    const ts = ++p;
+    while (p < ch.length && ch[p] !== cl) {
+      if (ch[p] === "\\" && p + 1 < ch.length) p += 2;
+      else if (op === "(" && ch[p] === "(") return null;
+      else p++;
+    }
+    if (ch[p] !== cl) return null;
+    title = unesc(ch.slice(ts, p++));
+    ws();
+  }
+  return ch[p] === ")" ? { rawDest, target, title, end: p + 1 } : null;
+}
+
+module.exports = { parseParenTarget, unesc };
 
 },
 "orbit-core/collab/property-order.js": (module, exports) => {
@@ -6315,12 +9400,13 @@ module.exports = { ORDER };
 "use strict";
 
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { memberError } = __orbitUse("orbit-core/runtime/error-text.js");
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
 const { GitHubError } = __orbitUse("orbit-projects/src/github.js");
 
 const ONE_STEP_ACTIONS = Object.freeze(["assign-me", "request-review", "ready", "close", "reopen", "add-label", "remove-label"]);
 const MAX_REQUESTED_REVIEWERS = 15;
 const MAX_LABEL_LENGTH = 50;
-const LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 const REPO_RE = /^([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100})$/;
 
 const ACTION_LABELS = {
@@ -6366,19 +9452,41 @@ function failureOf(errors) {
   return new GitHubError("invalid", 422);
 }
 
+function reviewerLogins(logins) {
+  if (!Array.isArray(logins) || !logins.length) throw new Error(t("Choose who should review."));
+  const names = new Set();
+  for (const value of logins) {
+    const login = typeof value === "string" ? value.trim().replace(/^@/, "").toLowerCase() : "";
+    if (!validLogin(login)) throw new Error(t("Check the GitHub logins before requesting review; no requests were sent."));
+    names.add(login);
+    if (names.size > MAX_REQUESTED_REVIEWERS) throw memberError(t("Choose at most {max} reviewers; no requests were sent.", { max: MAX_REQUESTED_REVIEWERS }));
+  }
+  return [...names];
+}
+
+function actionGuard(plugin) {
+  const session = plugin.sessionKey(), login = plugin.githubLogin().toLowerCase();
+  return (viewer = login) => {
+    if (!login || session !== plugin.sessionKey() || login !== plugin.githubLogin().toLowerCase() || typeof viewer !== "string" || login !== viewer.toLowerCase()) {
+      throw Object.assign(new Error(t("The GitHub connection changed. Check the account and try again.")), { code: "session-changed" });
+    }
+    return true;
+  };
+}
+
 async function runAction(plugin, { project, number, action, logins = [], label = "", anchor = null, confirmed = false }) {
   if (!ONE_STEP_ACTIONS.includes(action)) throw new Error(t("Unknown action."));
   const repo = REPO_RE.exec(String(project?.repo || ""));
   if (!repo || !Number.isInteger(number) || number < 1) throw new GitHubError("invalid");
-  const wanted = action === "request-review"
-    ? [...new Set((Array.isArray(logins) ? logins : []).map(l => String(l).trim().replace(/^@/, "")).filter(l => LOGIN_RE.test(l)))].slice(0, MAX_REQUESTED_REVIEWERS)
-    : [];
-  if (action === "request-review" && !wanted.length) throw new Error(t("Choose who should review."));
+  const wanted = action === "request-review" ? reviewerLogins(logins) : [];
   const labelName = action === "add-label" || action === "remove-label" ? String(label || "").trim().slice(0, MAX_LABEL_LENGTH) : "";
   if ((action === "add-label" || action === "remove-label") && !labelName) throw new Error(t("Choose a label."));
+  const check = actionGuard(plugin);
   const known = plugin.data.item({ repo: project.repo, number });
   if (!confirmed && !(await plugin.confirmGitHub({ anchor, label: actionLabel(action, known?.kind || null) }))) return false;
+  check();
   const gh = await plugin.data.client();
+  check();
   if (!gh) throw new Error(t("Connect GitHub first."));
   const lookup = await gh.graphql(lookupQuery({ logins: wanted, label: labelName }), {
     owner: repo[1],
@@ -6389,14 +9497,17 @@ async function runAction(plugin, { project, number, action, logins = [], label =
   });
   const target = lookup.data?.repository?.issueOrPullRequest;
   if (!target?.id) throw failureOf(lookup.errors);
+  check(lookup.data?.viewer?.login || "");
   const isPull = target.__typename === "PullRequest";
   if ((action === "request-review" || action === "ready") && !isPull) throw new Error(t("Only a pull request can do this."));
   if (action === "ready" && !target.isDraft) return true;
   const vars = { id: target.id };
   if (action === "assign-me") vars.users = [lookup.data?.viewer?.id].filter(Boolean);
   if (action === "request-review") {
-    vars.users = wanted.map((_, i) => lookup.data?.[`u${i}`]?.id).filter(Boolean);
-    if (!vars.users.length) throw new Error(t("GitHub user not found."));
+    vars.users = wanted.map((_, i) => lookup.data?.[`u${i}`]?.id);
+    const missing = wanted.filter((_, i) => !vars.users[i]);
+    if (missing.length) throw memberError(t("GitHub user not found: {names}; no review requests were sent.", { names: missing.join(", ") }));
+    if (lookup.errors?.length) throw failureOf(lookup.errors);
   }
   if (labelName) {
     vars.labels = [lookup.data?.repository?.label?.id].filter(Boolean);
@@ -6406,18 +9517,16 @@ async function runAction(plugin, { project, number, action, logins = [], label =
   const key = action === "close" || action === "reopen" ? `${action}-${isPull ? "pull" : "issue"}` : action;
   const [field, inKey, extraDecl, extraArg] = MUT_SPECS[key];
   const answer = await gh.graphql(`mutation($id: ID!${extraDecl}) { ${field}(input: { ${inKey}: $id${extraArg} }) { clientMutationId } }`, vars);
-  if (!answer.data?.[field]) throw failureOf(answer.errors);
-  plugin.data.invalidateItem?.(project.repo, number);
+  if (!answer.data?.[field] || answer.errors?.length) throw failureOf(answer.errors);
   plugin.afterOwnAction(project, number, isPull ? "pull" : "issue");
   return true;
 }
 
-async function mergePull(plugin, { project, number, method = "squash", anchor = null, confirmed = false }) {
+async function mergePull(plugin, { project, number, method = "squash", revision, anchor = null, confirmed = false }) {
+  const check = actionGuard(plugin), repo = project.repo;
   if (!confirmed && !(await plugin.confirmGitHub({ anchor, label: t("Merge pull request") }))) return false;
-  const gh = await plugin.data.client();
-  if (!gh || typeof gh.mergePull !== "function") throw new Error(t("Connect GitHub first."));
-  await gh.mergePull(project.repo, number, { method });
-  plugin.data.invalidateItem?.(project.repo, number);
+  check();
+  await plugin.data.mergePull({ repo, number, method, revision });
   plugin.afterOwnAction(project, number, "pull");
   return true;
 }
@@ -6450,314 +9559,7 @@ async function resolveThread(plugin, { project, number, threadId, resolved }) {
 
 module.exports = {
   ONE_STEP_ACTIONS, MAX_REQUESTED_REVIEWERS, MAX_LABEL_LENGTH,
-  actionLabel, lookupQuery, runAction, mergePull, toggleReaction, resolveThread,
-};
-
-},
-"orbit-projects/src/github.js": (module, exports) => {
-"use strict";
-
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
-
-const DEFAULT_BASE = "https://api.github.com";
-const USER_AGENT = "Orbit-Projects/0.1.0";
-const API_VERSION = "2022-11-28";
-const JSON_TYPE = "application/vnd.github+json";
-const FULL_TYPE = "application/vnd.github.full+json";
-const HTML_TYPE = "application/vnd.github.html+json";
-const PAGE_SIZE = 100;
-const DEFAULT_TIMEOUT_MS = 15000;
-const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
-const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
-const ERRORS = {
-  auth: () => t("GitHub did not accept the token."),
-  rate: () => t("GitHub's rate limit is reached."),
-  sso: () => t("GitHub requires single sign-on (SSO) authorization for this organization. Authorize your token or GitHub CLI for SSO first."),
-  permissions: () => t("This GitHub token does not have sufficient permissions for this action. Check its repository and account permissions."),
-  access: () => t("The repository is private or does not exist for this account."),
-  invalid: () => t("GitHub refused the request."),
-  offline: () => t("GitHub could not be reached."),
-};
-
-class GitHubError extends Error {
-  constructor(code, status = 0, reset = 0, detail = "") {
-    super(detail || (ERRORS[code] || (() => t("GitHub answered with an error.")))());
-    this.name = "GitHubError";
-    this.code = code;
-    this.status = status;
-    if (reset) this.reset = reset;
-  }
-}
-
-function loopbackHttpAllowed(flag) {
-  if (typeof flag === "boolean") return flag;
-  if (typeof flag === "function") return Boolean(flag());
-  if (globalThis.__ORBIT_PROJECTS_ALLOW_LOOPBACK_HTTP__ === true) return true;
-  try { return process.env?.ORBIT_PROJECTS_ALLOW_HTTP === "1" || process.env?.ORBIT_E2E_ALLOW_HTTP === "1"; }
-  catch { return false; }
-}
-
-const isLoopback = h => LOOPBACK.has(String(h || "").toLowerCase());
-
-function badIp(hostname) {
-  const host = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
-  if (!host || host.includes(":")) return true;
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (!m) return false;
-  const [a, b, c, d] = m.slice(1).map(Number);
-  return a > 255 || b > 255 || c > 255 || d > 255 || !a || a === 10 || a === 127
-    || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
-    || (a === 100 && b >= 64 && b <= 127) || (a === 198 && (b === 18 || b === 19));
-}
-
-const allowedUrl = (u, allowLb) => {
-  const lb = isLoopback(u.hostname);
-  return u.protocol === "http:" ? Boolean(loopbackHttpAllowed(allowLb) && lb) : u.protocol === "https:" && (lb || !badIp(u.hostname));
-};
-
-function normalizeBase(v, opts = {}) {
-  if (typeof v !== "string" || !v.trim()) return null;
-  let u;
-  try { u = new URL(v.trim()); } catch { return null; }
-  return !u.username && !u.password && !u.search && !u.hash && allowedUrl(u, opts?.allowLoopbackHttp)
-    ? `${u.origin}${u.pathname.replace(/\/+$/, "")}` : null;
-}
-
-const isGitHubCom = b => normalizeBase(b) === DEFAULT_BASE;
-
-function isCardBaseCompatible(b, opts = {}) {
-  const n = normalizeBase(b, opts);
-  if (!n || n === DEFAULT_BASE) return Boolean(n);
-  try { return loopbackHttpAllowed(opts?.allowLoopbackHttp) && isLoopback(new URL(n).hostname); }
-  catch { return false; }
-}
-
-const lowerHeaders = h => Object.fromEntries(Object.entries(h || {}).map(([k, v]) => [k.toLowerCase(), Array.isArray(v) ? v.join(", ") : String(v ?? "")]));
-
-function decoderFor(enc) {
-  const z = require("zlib");
-  const e = String(enc || "").trim().toLowerCase();
-  return e === "gzip" || e === "x-gzip" ? z.createGunzip() : e === "deflate" ? z.createInflate()
-    : e === "br" && typeof z.createBrotliDecompress === "function" ? z.createBrotliDecompress() : null;
-}
-
-function createTransport({ allowLoopbackHttp = false, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
-  const agents = {};
-  const send = ({ url, method = "GET", headers = {}, body, signal } = {}) => new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(new Error("Request aborted"));
-    let parsed;
-    try { parsed = new URL(String(url || "")); } catch { return reject(new Error("Invalid URL")); }
-    if (!allowedUrl(parsed, allowLoopbackHttp)) return reject(new Error("Refusing request target"));
-    const mod = parsed.protocol === "http:" ? require("http") : require("https");
-    const agent = (agents[parsed.protocol] ||= new mod.Agent({ keepAlive: true, maxSockets: 6 }));
-    const has = n => Object.keys(headers || {}).some(k => k.toLowerCase() === n && String(headers[k] || "").trim());
-    const reqHeaders = { ...(has("user-agent") ? {} : { "User-Agent": USER_AGENT }), ...(has("accept-encoding") ? {} : { "Accept-Encoding": "gzip, deflate, br" }), ...headers };
-    let settled = false;
-    const onAbort = () => req.destroy(new Error("Request aborted"));
-    const done = (err, res) => { if (!settled) { settled = true; signal?.removeEventListener?.("abort", onAbort); err ? reject(err) : resolve(res); } };
-    const req = mod.request(parsed, { method, headers: reqHeaders, timeout: timeoutMs, agent }, res => {
-      const status = +res.statusCode || 0;
-      const rh = lowerHeaders(res.headers);
-      if (status >= 300 && status < 400 && status !== 304) { res.resume(); return done(null, { status, headers: rh, text: "", redirected: true }); }
-      const chunks = [];
-      const dec = status === 204 || status === 304 ? null : decoderFor(rh["content-encoding"]);
-      let total = 0;
-      let rx = 0;
-      if (dec) res.on("data", c => { rx += c.length; });
-      const stream = dec ? res.pipe(dec) : res;
-      stream.on("data", c => {
-        if ((total += c.length) > MAX_RESPONSE_BYTES) { const e = new Error("Response too large"); done(e); req.destroy(e); dec?.destroy(); }
-        else chunks.push(c);
-      });
-      stream.on("end", () => done(null, { status, headers: rh, text: Buffer.concat(chunks).toString("utf8") }));
-      stream.on("error", err => (dec && !rx && err?.code === "Z_BUF_ERROR" ? done(null, { status, headers: rh, text: "" }) : done(err)));
-      if (dec) res.on("error", done);
-    });
-    signal?.addEventListener?.("abort", onAbort, { once: true });
-    req.on("timeout", () => req.destroy(new Error("Request timed out")));
-    req.on("error", done);
-    if (body !== undefined) req.write(body);
-    req.end();
-  });
-  send.destroy = () => { for (const k of Object.keys(agents)) { agents[k]?.destroy?.(); delete agents[k]; } };
-  return send;
-}
-
-const encodePath = v => String(v).split("/").map(encodeURIComponent).join("/");
-const linksOf = h => Object.fromEntries(String(h || "").split(",").map(p => /<([^>]+)>[^;]*;\s*rel="([^"]+)"/.exec(p.trim())).filter(Boolean).map(m => [m[2], m[1]]));
-
-function parseCardUrl(raw) {
-  let u;
-  try { u = new URL(String(raw || "").trim()); } catch { return null; }
-  if (u.protocol !== "https:" || u.hostname.toLowerCase() !== "github.com" || u.username || u.password) return null;
-  const [owner, name, kind, ref, ...rest] = u.pathname.split("/").filter(Boolean);
-  const repo = owner && name ? `${owner}/${name}` : "";
-  if (!/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(repo)) return null;
-  if (!kind) return { kind: "repo", repo };
-  if (kind === "commit" && /^[0-9a-f]{7,40}$/i.test(ref || "") && !rest.length) return { kind: "commit", repo, sha: ref.toLowerCase() };
-  if ((kind === "issues" || kind === "pull") && /^\d{1,9}$/.test(ref || "") && (kind === "pull" || !rest.length)) return { kind: kind === "pull" ? "pull" : "issue", repo, number: +ref };
-  return null;
-}
-
-const cardKey = c => {
-  if (!c?.repo) return "";
-  const r = c.repo.toLowerCase();
-  return c.kind === "repo" ? `${r}#repo` : c.kind === "commit" ? `${r}@${String(c.sha || "").toLowerCase()}` : `${r}#${c.number}`;
-};
-
-function cardSummary(b, hint = null) {
-  if (!b || typeof b !== "object") return null;
-  if (hint?.kind === "repo" || (typeof b.full_name === "string" && b.stargazers_count !== undefined)) {
-    const repo = String(b.full_name || hint?.repo || "");
-    return repo ? { repo, kind: "repo", title: repo, text: String(b.description || ""), stars: +b.stargazers_count || 0, language: String(b.language || "") } : null;
-  }
-  if (hint?.kind === "commit" || (typeof b.sha === "string" && b.commit)) {
-    const sha = String(b.sha || hint?.sha || "").toLowerCase();
-    const repo = String(hint?.repo || "");
-    if (!sha || !repo) return null;
-    return {
-      repo,
-      kind: "commit",
-      sha,
-      title: String(b.commit?.message || "").split(/\r?\n/)[0],
-      author: String(b.author?.login || b.commit?.author?.name || ""),
-      updated: String(b.commit?.committer?.date || b.commit?.author?.date || ""),
-    };
-  }
-  if (!Number.isInteger(b.number)) return null;
-  const repo = String(hint?.repo || /github\.com\/([^/]+\/[^/]+)/.exec(String(b.html_url || ""))?.[1] || "");
-  if (!repo) return null;
-  const pull = Boolean(b.pull_request || hint?.kind === "pull" || /\/pull\/\d+/.test(String(b.html_url || "")));
-  const merged = Boolean(b.merged_at || b.pull_request?.merged_at || b.merged);
-  return {
-    repo, number: b.number, kind: pull ? "pull" : "issue", title: String(b.title || ""),
-    state: merged ? "merged" : b.state === "closed" ? "closed" : "open",
-    draft: Boolean(b.draft), author: String(b.user?.login || ""), updated: String(b.updated_at || ""),
-  };
-}
-
-function splitRepo(r) { const p = String(r || "").split("/"); if (p.length !== 2 || !p[0] || !p[1]) throw new GitHubError("invalid"); return p; }
-
-function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthError = null, allowLoopbackHttp, inflight = new Map(), rate = null } = {}) {
-  const base = normalizeBase(apiBase, { allowLoopbackHttp });
-  if (!base) throw new GitHubError("invalid");
-  const bu = new URL(base);
-  const origin = bu.origin;
-  const prefix = bu.pathname.replace(/\/+$/, "");
-  const graphqlUrl = `${origin}${prefix.endsWith("/v3") ? `${prefix.slice(0, -3)}/graphql` : `${prefix}/graphql`}`;
-  const own = tUrl => { try { const u = new URL(tUrl); return u.origin === origin && (u.pathname === prefix || u.pathname.startsWith(`${prefix}/`) || tUrl === graphqlUrl); } catch { return false; } };
-  const shared = (k, run) => inflight.get(k) || (() => { const p = Promise.resolve().then(run).finally(() => { if (inflight.get(k) === p) inflight.delete(k); }); inflight.set(k, p); return p; })();
-  const parseJson = (txt, st) => { if (!txt) return null; try { return JSON.parse(txt); } catch { throw new GitHubError("failed", st); } };
-  const failOf = (st, h, txt, tUrl) => {
-    if (st === 401) { try { onAuthError?.({ status: 401, url: tUrl, base }); } catch {} return new GitHubError("auth", st); }
-    if (st === 403 && h["x-github-sso"]) return new GitHubError("sso", st);
-    let msg = "";
-    if ((st === 403 || st === 405 || st === 409 || st === 422) && txt) {
-      try { msg = String(JSON.parse(txt)?.message || "").replace(/[\r\n]+/g, " ").trim().slice(0, 200); } catch {}
-    }
-    const ra = +h["retry-after"];
-    if (st === 429 || (st === 403 && (h["x-ratelimit-remaining"] === "0" || ra > 0 || /secondary rate limit|abuse detection/i.test(msg)))) {
-      return Object.assign(new GitHubError("rate", st, (ra > 0 ? ra * 1000 + Date.now() : 0) || +h["x-ratelimit-reset"] * 1000 || 0), {
-        limit: h["x-ratelimit-remaining"] === "0" ? "primary" : "secondary", resource: String(h["x-ratelimit-resource"] || "core"),
-      });
-    }
-    if (st === 403) {
-      let isUser = false;
-      try { isUser = new URL(tUrl).pathname === `${prefix}/user`; } catch {}
-      return new GitHubError(h["x-accepted-github-permissions"] || isUser || /resource not accessible|insufficient|scope|administrative rules/i.test(msg) ? "permissions" : "access", st);
-    }
-    if (st === 405 || st === 409) return new GitHubError("invalid", st, 0, msg);
-    return new GitHubError(st === 404 || st === 410 ? "access" : st === 422 ? "invalid" : st ? "failed" : "offline", st);
-  };
-
-  async function exchange(method, tUrl, { accept = JSON_TYPE, body, etag = "", signal } = {}) {
-    if (!own(tUrl)) throw new GitHubError("invalid");
-    const headers = {
-      Accept: accept, "User-Agent": USER_AGENT, "X-GitHub-Api-Version": API_VERSION,
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(etag && method === "GET" ? { "If-None-Match": etag } : {}),
-      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-    };
-    let ans;
-    try { ans = await request({ url: tUrl, method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, signal }); }
-    catch { throw new GitHubError("offline"); }
-    if (ans?.redirected || (ans?.url && !own(ans.url))) throw new GitHubError("invalid", +ans?.status || 302);
-    const st = +ans?.status || 0;
-    const rh = lowerHeaders(ans?.headers);
-    if (st >= 300 && st < 400 && st !== 304) throw new GitHubError("invalid", st);
-    rate?.noteHeaders?.(rh);
-    return { status: st, headers: rh, text: ans?.text || "", links: linksOf(rh.link) };
-  }
-
-  function fetchJson(method, tUrl, { accept = JSON_TYPE, body, etag = "", signal, allow304 = false } = {}) {
-    const run = async () => {
-      const { status, headers, text, links } = await exchange(method, tUrl, { accept, body, etag, signal });
-      if (allow304 && status === 304) return { status, body: null, etag: headers.etag || etag, links, headers };
-      if (status < 200 || status >= 300) throw failOf(status, headers, text, tUrl);
-      return { status, body: parseJson(text, status), etag: headers.etag || "", links, headers };
-    };
-    return method === "GET" ? shared(`${allow304 ? "C" : "G"} ${accept} ${tUrl} ${etag}`, run) : run();
-  }
-
-  const url = (p, q = {}) => {
-    const sp = new URLSearchParams();
-    for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null && v !== "") sp.set(k, String(v));
-    const s = sp.toString();
-    return `${base}${p}${s ? `?${s}` : ""}`;
-  };
-  const req = async (m, p, o = {}, q) => (await fetchJson(m, url(p, q), o)).body;
-  const repoPath = r => { const [o, n] = splitRepo(r); return `/repos/${encodeURIComponent(o)}/${encodeURIComponent(n)}`; };
-  const num = v => { if (!Number.isInteger(v) || v < 1) throw new GitHubError("invalid"); return v; };
-  const absent = async fn => { try { return await fn(); } catch (e) { if (e?.code === "access" && (e.status === 404 || e.status === 410)) return null; throw e; } };
-
-  return {
-    base, graphqlUrl, url, repoPath,
-    conditional: (target, opts = {}) => (!own(target) ? Promise.reject(new GitHubError("invalid")) : fetchJson("GET", target, { ...opts, allow304: true })),
-    async graphql(query, variables = {}, { signal } = {}) {
-      if (!token) throw new GitHubError("auth", 401);
-      const { status, headers, text } = await exchange("POST", graphqlUrl, { body: { query, variables }, signal });
-      if (status < 200 || status >= 300) throw failOf(status, headers, text, graphqlUrl);
-      const ans = parseJson(text, status);
-      const errors = Array.isArray(ans?.errors) ? ans.errors.map(e => ({ type: String(e?.type || e?.extensions?.code || ""), path: Array.isArray(e?.path) ? e.path.map(String) : [] })) : [];
-      if (!ans?.data || typeof ans.data !== "object") throw Object.assign(new GitHubError(errors.some(e => e.type === "RATE_LIMITED") ? "rate" : "invalid", status), { graphqlErrors: errors });
-      return { data: ans.data, errors };
-    },
-    viewer: () => req("GET", "/user"),
-    repo: r => req("GET", repoPath(r)),
-    pull: (r, n) => req("GET", `${repoPath(r)}/pulls/${num(n)}`, { accept: FULL_TYPE }),
-    addComment: (r, n, body) => req("POST", `${repoPath(r)}/issues/${num(n)}/comments`, { accept: FULL_TYPE, body: { body: String(body) } }),
-    review: (r, n, { event, body = "" }) => {
-      if (!["APPROVE", "REQUEST_CHANGES", "COMMENT"].includes(event)) throw new GitHubError("invalid");
-      return req("POST", `${repoPath(r)}/pulls/${num(n)}/reviews`, { accept: FULL_TYPE, body: { event, ...(body ? { body: String(body) } : {}) } });
-    },
-    mergePull: (r, n, { method = "squash", title, message } = {}) => {
-      if (!["merge", "squash", "rebase"].includes(method)) throw new GitHubError("invalid");
-      return req("PUT", `${repoPath(r)}/pulls/${num(n)}/merge`, { body: { merge_method: method, ...(title ? { commit_title: title } : {}), ...(message ? { commit_message: message } : {}) } });
-    },
-    addReaction: (r, n, content) => req("POST", `${repoPath(r)}/issues/${num(n)}/reactions`, { body: { content: String(content) } }),
-    ref: (r, b) => absent(async () => (await req("GET", `${repoPath(r)}/git/ref/heads/${encodePath(b)}`))?.object?.sha || null),
-    createRef: (r, b, sha) => req("POST", `${repoPath(r)}/git/refs`, { body: { ref: `refs/heads/${b}`, sha } }),
-    deleteRef: (r, b) => req("DELETE", `${repoPath(r)}/git/refs/heads/${encodePath(b)}`),
-    getContent: (r, p, ref) => absent(async () => {
-      const b = await req("GET", `${repoPath(r)}/contents/${encodePath(p)}`, {}, { ref });
-      return typeof b?.sha === "string" ? { sha: b.sha, text: b.encoding === "base64" ? Buffer.from(String(b.content || "").replace(/\s+/g, ""), "base64").toString("utf8") : null } : null;
-    }),
-    putContent: (r, p, { message, text, branch, sha }) => req("PUT", `${repoPath(r)}/contents/${encodePath(p)}`, {
-      body: { message: String(message), content: Buffer.from(String(text), "utf8").toString("base64"), branch, ...(sha ? { sha } : {}) },
-    }),
-    createPull: (r, { title, head, base: into, body = "", draft = false }) => req("POST", `${repoPath(r)}/pulls`, { body: { title, head, base: into, body, draft } }),
-    async openPulls(r, { head } = {}) {
-      const [o] = splitRepo(r);
-      const ps = await req("GET", `${repoPath(r)}/pulls`, {}, { state: "open", per_page: PAGE_SIZE, ...(head ? { head: `${o}:${head}` } : {}) });
-      return Array.isArray(ps) ? (head ? ps.filter(p => p?.head?.ref === head) : ps) : [];
-    },
-  };
-}
-
-module.exports = {
-  DEFAULT_BASE, USER_AGENT, MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_MS, PAGE_SIZE, JSON_TYPE, HTML_TYPE,
-  GitHubError, loopbackHttpAllowed, normalizeBase, isGitHubCom, isCardBaseCompatible,
-  createTransport, createClient, parseCardUrl, cardKey, cardSummary,
+  actionLabel, actionGuard, lookupQuery, runAction, mergePull, toggleReaction, resolveThread,
 };
 
 },
@@ -7135,7 +9937,7 @@ function withinDeadline(work, deadlineMs) {
   return Promise.race([Promise.resolve().then(work), deadline]).finally(() => clearTimeout(timer));
 }
 
-function createSink(options = {}) {
+function createSink({ app, ...options } = {}) {
   const settings = { ...DEFAULTS, ...options };
   const capacity = Math.max(1, Math.trunc(Number(settings.ringSize)) || DEFAULTS.ringSize);
   const ringSlots = new Array(capacity), pending = [], summary = new Map(), attachments = new Map(), localTierRecords = new WeakSet();
@@ -7143,7 +9945,8 @@ function createSink(options = {}) {
   const home = homeDirectory();
   let ringStart = 0, ringLength = 0, sleepDetector = null, writer = null, perfWriter = null, sharedMode = false;
   let device = "", login = "", timer = null, timerAt = 0, flushing = null, dropped = 0, fullMonth = "";
-  let latestBuild = defaultSuiteBuild(), scrub = redactor("", home);
+  let latestBuild = defaultSuiteBuild(), scrub = redactor("", home), binding = 0, offQuit = null;
+  const retried = new WeakSet();
   const counts = { error: 0, warn: 0, perf: 0, info: 0, written: 0, writtenLocal: 0, dropped: 0 };
 
   const writable = () => Boolean(writer || perfWriter);
@@ -7190,6 +9993,21 @@ function createSink(options = {}) {
     sink.configure({});
   };
 
+  const waiting = () => Boolean(flushing || pending.length || summary.size || dropped);
+
+  async function flushPending(active) {
+    clearTimer();
+    const written = await sink.flush().catch(() => 0);
+    if (!active() || !waiting()) return written;
+    return written + await sink.flush().catch(() => 0);
+  }
+
+  async function drain(owns) {
+    const current = binding, active = () => current === binding && owns();
+    if (!active()) return 0;
+    try { return await flushPending(active); } finally { if (active()) resetHost(); }
+  }
+
   function noteWriteFailure(error, month) {
     if (error?.code === DIAGNOSTICS_FULL_CODE) {
       if (fullMonth === month) return;
@@ -7218,10 +10036,10 @@ function createSink(options = {}) {
       } catch (error) {
         noteWriteFailure(error, month);
         const permanent = error?.code === DIAGNOSTICS_FULL_CODE || error?.code === DIAGNOSTICS_WRITE_TIMEOUT_CODE;
-        if (requeueOnTransient && !permanent) {
+        if (requeueOnTransient && !permanent && fn === writer) {
           for (const rec of records) {
-            if (URGENT_LEVELS.includes(rec.level) && !rec._retried) {
-              rec._retried = 1;
+            if (URGENT_LEVELS.includes(rec.level) && !retried.has(rec)) {
+              retried.add(rec);
               keep(rec);
             }
           }
@@ -7263,6 +10081,7 @@ function createSink(options = {}) {
       return entry;
     },
     configure({ login: actor, device: id, write, writePerf, shared, base, host } = {}) {
+      binding++;
       login = typeof actor === "string" ? actor.trim().slice(0, 40) : "";
       device = typeof id === "string" ? id.slice(0, 8) : "";
       writer = typeof write === "function" ? write : null;
@@ -7274,7 +10093,14 @@ function createSink(options = {}) {
         for (const entry of [...pending, ...ringRecords()]) if (entry.data !== undefined) entry.data = scrubDeep(entry.data, scrub);
       }
       for (const entry of pending) { if (login) entry.login ??= login; entry.device ??= device || undefined; }
-      if (writable()) schedule(settings.urgentMs); else clearTimer();
+      if (writable()) {
+        offQuit ||= __orbitUse("orbit-core/runtime/quit.js").onQuit(app, () => waiting() ? flushPending(writable) : null);
+        schedule(settings.urgentMs);
+      } else {
+        offQuit?.();
+        offQuit = null;
+        clearTimer();
+      }
     },
     configured: () => writable(),
     attach(plugin) {
@@ -7287,23 +10113,17 @@ function createSink(options = {}) {
       if (n > 1) attachments.set(name, n - 1); else attachments.delete(name);
       if (attachments.size) return;
       sleepDetector?.stop?.(); sleepDetector = null;
-      clearTimer();
-      try { await sink.flush(); }
-      finally { if (!attachments.size) { resetHost(); latestBuild = defaultSuiteBuild(); } }
+      await drain(() => !attachments.size);
+      if (!attachments.size && !writable()) latestBuild = defaultSuiteBuild();
     },
     sleptWithin: ms => (sleepDetector ? sleepDetector(Number(ms) || 0) : false),
-    async detachHost(host) {
-      if (host && sink.host && sink.host !== host && sink.orbitOwner && sink.orbitOwner !== host) return 0;
-      clearTimer();
-      const flushed = await sink.flush().catch(() => 0);
-      if (!host || sink.host === host || sink.orbitOwner === host) resetHost();
-      return flushed;
-    },
+    detachHost: host => drain(() => !host || (sink.host || sink.orbitOwner) === host),
     async flush({ includePerf = false } = {}) {
       if (flushing) return flushing;
       if (!writable() || (!pending.length && !summary.size && !dropped)) return 0;
+      clearTimer();
       flushing = (async () => {
-        const time = now(), waiting = pending.splice(0);
+        const time = now(), waiting = pending.splice(0), localWriter = perfWriter;
         if (summary.size) {
           const data = {};
           for (const [ev, e] of summary) data[ev] = { n: e.n, total: Math.round(e.total), max: Math.round(e.max) };
@@ -7336,15 +10156,19 @@ function createSink(options = {}) {
           writtenShared = await writeWith(writer, batch, true);
           counts.written += writtenShared;
         }
-        if (perfWriter && localQueue.length) {
+        if (localWriter && localQueue.length) {
           const { batch, droppedCount } = capWithSummary(localQueue, settings.maxPerFlush);
           if (droppedCount) counts.dropped += droppedCount;
-          writtenLocal = await writeWith(perfWriter, batch, false);
+          writtenLocal = await writeWith(localWriter, batch, false);
           counts.writtenLocal += writtenLocal;
         }
         return writtenShared + writtenLocal;
       })();
-      try { return await flushing; } finally { flushing = null; }
+      try { return await flushing; }
+      finally {
+        flushing = null;
+        schedule(pending.some(r => URGENT_LEVELS.includes(r.level)) ? settings.urgentMs : settings.flushMs);
+      }
     },
     exportToShared: () => sink.flush({ includePerf: true }),
     recent(limit = 100, filter = {}) {
@@ -7384,7 +10208,7 @@ function sinkOf(app) {
   const holder = app && typeof app === "object" ? app : null;
   const existing = holder?.orbitDiagnostics;
   if (existing && Number(existing.version) >= SINK_VERSION) return existing;
-  const sink = createSink();
+  const sink = createSink({ app });
   if (existing && typeof existing === "object") {
     sink[DIAG_STATE].seedFromLegacy(existing);
     if (existing.orbitOwner) sink.orbitOwner = existing.orbitOwner;
@@ -7455,7 +10279,7 @@ function diagnosticsFile(month, login, device) {
 
 const utf8Length = text => (typeof Buffer !== "undefined" && typeof Buffer.byteLength === "function" ? Buffer.byteLength(text, "utf8") : new TextEncoder().encode(text).length);
 
-function fileWriter({ adapter, folder, login = "", device = "", check = () => {}, mkdir = async () => {} }) {
+function fileWriter({ adapter, folder, login = "", device = "", check = () => {}, mkdir = async () => {}, remove = path => adapter.remove(path) }) {
   let pruned = "";
   const knownSizes = new Map(), hasIdentity = Boolean(String(login || "").trim());
   const relPathFor = month => (hasIdentity ? diagnosticsFile(month, login, device) : diagnosticsFile(month).slice("diagnostics/".length));
@@ -7477,9 +10301,13 @@ function fileWriter({ adapter, folder, login = "", device = "", check = () => {}
     }
     const urgentOnly = bytes > FILE_BYTES;
     const records = thin(parsed).filter(r => (bytes < PERF_BYTES || r.level !== "perf") && (!urgentOnly || URGENT_LEVELS.includes(r.level)));
-    const lines = records.map(r => `${JSON.stringify(r)}\n`).join("");
+    let lines = records.map(r => `${JSON.stringify(r)}\n`).join("");
     if (lines) {
       try {
+        if (exists && !knownSizes.has(target) && typeof adapter.read === "function") {
+          const previous = await adapter.read(target);
+          if (previous && !previous.endsWith("\n")) lines = "\n" + lines;
+        }
         if (exists) await adapter.append(target, lines);
         else { await mkdir(target); await adapter.write(target, lines); }
         knownSizes.set(target, bytes + utf8Length(lines));
@@ -7498,13 +10326,13 @@ function fileWriter({ adapter, folder, login = "", device = "", check = () => {}
             if (!MONTH.test(folderName) || folderName >= oldest) continue;
             for (const file of (await adapter.list(dir)).files || []) {
               const name = baseOf(file);
-              if (name.startsWith(ownPrefix) && name.endsWith(ownSuffix)) { await check(file); await adapter.remove(file); }
+              if (name.startsWith(ownPrefix) && name.endsWith(ownSuffix)) { await check(file); await remove(file); }
             }
           }
         } else {
           for (const file of (await adapter.list(root)).files || []) {
             const name = baseOf(file), m = /^(\d{4}-\d{2})\.jsonl$/.exec(name);
-            if (m && MONTH.test(m[1]) && m[1] < oldest) { const old = `${root}/${name}`; await check(old); await adapter.remove(old); }
+            if (m && MONTH.test(m[1]) && m[1] < oldest) { const old = `${root}/${name}`; await check(old); await remove(old); }
           }
         }
       } catch {}
@@ -7519,6 +10347,100 @@ module.exports = {
 };
 
 },
+"orbit-core/runtime/quit.js": (module, exports) => {
+"use strict";
+
+const { getShared, registerShared } = __orbitUse("orbit-core/runtime/shared.js");
+
+const QUIT_WAIT_MS = 3000;
+
+function saveBeforeQuit(tasks, saves) {
+  const writes = [];
+  for (const save of [...saves]) {
+    try {
+      const work = save();
+      if (work?.then) writes.push(work);
+    } catch (error) { writes.push(Promise.reject(error)); }
+  }
+  if (!writes.length) return;
+  let timer;
+  const deadline = new Promise(resolve => { timer = setTimeout(resolve, QUIT_WAIT_MS); });
+  const wait = Promise.race([Promise.allSettled(writes), deadline]).finally(() => clearTimeout(timer));
+  if (typeof tasks?.addPromise === "function") tasks.addPromise(wait);
+  else tasks?.add?.(() => wait);
+}
+
+function onQuit(app, save) {
+  const workspace = app?.workspace;
+  if (typeof workspace?.on !== "function") return () => {};
+  const shared = getShared(app);
+  if (!shared.quit) {
+    const saves = new Set(), ref = workspace.on("quit", tasks => saveBeforeQuit(tasks, saves));
+    const group = { saves, off() { unregister(); workspace.offref?.(ref); } };
+    const unregister = registerShared(app, "quit", group);
+  }
+  const group = shared.quit;
+  group.saves.add(save);
+  return () => {
+    if (group.saves.delete(save) && !group.saves.size) group.off();
+  };
+}
+
+module.exports = { onQuit };
+
+},
+"orbit-core/runtime/shared.js": (module, exports) => {
+"use strict";
+
+const ORBIT_SHARED_KEY = Symbol.for("orbit.shared.v1");
+const RESERVED_SLOTS = new Set(["slots", "owners", "__proto__", "constructor", "prototype"]);
+
+const dropSlot = (shared, slot, owner) => {
+  if (shared.slots.get(slot)?.owner !== owner) return;
+  shared.slots.delete(slot);
+  if (!RESERVED_SLOTS.has(slot)) delete shared[slot];
+};
+
+function getShared(app) {
+  const host = app && typeof app === "object" ? app : globalThis;
+  const existing = host[ORBIT_SHARED_KEY];
+  if (existing && existing.slots instanceof Map) return existing;
+  const registry = {
+    layout: null, accountStates: new Set(), router: null, sidebarGuards: null, flash: null,
+    gitClients: new Map(), kitRuntime: Object.create(null), slots: new Map(), owners: new Map(),
+  };
+  try { Object.defineProperty(host, ORBIT_SHARED_KEY, { value: registry, configurable: true, enumerable: false, writable: false }); }
+  catch { host[ORBIT_SHARED_KEY] = registry; }
+  return registry;
+}
+
+function registerShared(app, slot, value, owner = null) {
+  const shared = getShared(app), token = owner || Symbol(String(slot));
+  shared.slots.set(slot, { value, owner: token });
+  if (!RESERVED_SLOTS.has(slot)) shared[slot] = value;
+  let owned = shared.owners.get(token);
+  if (!owned) shared.owners.set(token, (owned = new Set()));
+  owned.add(slot);
+  return () => {
+    dropSlot(shared, slot, token);
+    const held = shared.owners.get(token);
+    if (held) { held.delete(slot); if (!held.size) shared.owners.delete(token); }
+  };
+}
+
+function releaseSharedOwner(app, owner) {
+  if (!owner) return;
+  const shared = getShared(app), held = shared.owners.get(owner);
+  if (held) {
+    for (const slot of held) dropSlot(shared, slot, owner);
+    shared.owners.delete(owner);
+  }
+  shared.router?.releaseOwner?.(owner);
+}
+
+module.exports = { getShared, registerShared, releaseSharedOwner };
+
+},
 "orbit-core/runtime/visibility.js": (module, exports) => {
 "use strict";
 
@@ -7526,7 +10448,7 @@ const { windowTiming } = __orbitUse("orbit-core/runtime/frame.js");
 
 const VISIBILITY_WORKSPACE_EVENTS = Object.freeze(["layout-change", "active-leaf-change", "resize"]);
 const POLL_MIN_INTERVAL_MS = 100;
-const pendingWatchers = new WeakMap(), closeHooked = new WeakSet(), noop = () => {};
+const pendingWatchers = new WeakMap(), closeHooked = new WeakSet(), reopening = new WeakSet(), noop = () => {};
 
 const isEl = v => Boolean(v) && typeof v === "object" && v.nodeType === 1;
 const isDoc = v => Boolean(v) && typeof v === "object" && v.nodeType === 9;
@@ -7654,551 +10576,50 @@ function pollWhileVisible(work, { intervalMs, idleIntervalMs = 0, view = null, w
   return stop;
 }
 
-module.exports = { VISIBILITY_WORKSPACE_EVENTS, POLL_MIN_INTERVAL_MS, windowHidden, leafVisible, whenVisible, pollWhileVisible, windowOf, documentOf };
-
-},
-"orbit-core/projects/smart-bind.js": (module, exports) => {
-"use strict";
-
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
-const { REPO_RE } = __orbitUse("orbit-core/projects/entities.js");
-
-const ITEM_URL_RE = /https?:\/\/([A-Za-z0-9.-]+(?::\d+)?)\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100})\/(?:pull|pulls|issues)\/(\d{1,9})(?=$|[^0-9])/gi;
-const LINKED_TASKS_REUSE_MS = 60000;
-
-const cleanPath = v => {
-  const raw = String(v || "").replace(/\\/g, "/").trim().replace(/^\/+|\/+$/g, "");
-  return raw && !/[\x00-\x1f]/.test(raw) && raw.split("/").every(p => p && p !== "." && p !== ".." && !p.startsWith(".")) ? raw : "";
-};
-const cleanRepo = v => {
-  const r = String(v || "").trim().replace(/^https?:\/\/[^/]+\//i, "").replace(/\.git$/i, "").replace(/^\/+|\/+$/g, "");
-  return REPO_RE.test(r) ? r : "";
-};
-const slugOf = v => String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "project";
-const normName = v => String(v || "").toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
-const isForbidden = (f, list = []) => list.some(r => { const c = cleanPath(r).toLowerCase(); return c && (f.toLowerCase() === c || f.toLowerCase().startsWith(`${c}/`)); });
-
-function folderNotes(app, folder, limit = 2000) {
-  const clean = cleanPath(folder);
-  if (!clean) return [];
-  const { TFile, TFolder, Vault } = require("obsidian");
-  const root = app?.vault?.getAbstractFileByPath?.(clean);
-  if (root instanceof TFolder && typeof Vault?.recurseChildren === "function") {
-    const out = [];
-    Vault.recurseChildren(root, f => { if (f instanceof TFile && f.extension === "md" && out.length < limit) out.push(f); });
-    return out;
-  }
-  return (app?.vault?.getMarkdownFiles?.() || []).filter(f => f.path.startsWith(`${clean}/`)).slice(0, limit);
+async function reopen(leaf) {
+  if (typeof leaf.rebuildView === "function") { await leaf.rebuildView(); return; }
+  const state = leaf.getViewState(), ephemeral = leaf.getEphemeralState?.();
+  await leaf.setViewState({ type: "empty" });
+  await leaf.setViewState(state, ephemeral);
 }
 
-async function suggestBindings({ app, existing = {}, forbidden = [], workspaceFile = "", remoteRepos = [] } = {}) {
-  const out = [];
-  const seen = new Set();
-  const boundF = new Set(Object.values(existing || {}).map(p => cleanPath(p?.folder).toLowerCase()).filter(Boolean));
-  const add = (folder, repo, source, confidence) => {
-    const f = cleanPath(folder);
-    const r = cleanRepo(repo);
-    const fk = f.toLowerCase();
-    const k = `${fk}->${r.toLowerCase()}`;
-    if (!f || !r || isForbidden(f, forbidden) || boundF.has(fk) || seen.has(k)) return;
-    seen.add(k);
-    out.push({ id: slugOf(r.split("/")[1]), name: f.split("/").pop(), folder: f, repo: r, source, confidence });
-  };
-  const folders = (app?.vault?.getAllLoadedFiles?.() || []).filter(f => Array.isArray(f?.children) && f.path && !isForbidden(f.path, forbidden));
-  const adapter = app?.vault?.adapter;
-  const arr = v => (Array.isArray(v) ? v : []);
-  if (workspaceFile && typeof adapter?.read === "function") {
-    try {
-      if (typeof adapter.exists !== "function" || (await adapter.exists(workspaceFile))) {
-        const ws = JSON.parse(await adapter.read(workspaceFile));
-        const org = String(ws?.organization || "").trim();
-        const excl = new Set([
-          ...arr(ws?.excluded_repositories),
-          ...arr(ws?.archived_repositories),
-          ...arr(ws?.inactive_repositories),
-        ].map(r => String(r).toLowerCase()));
-        if (org) {
-          for (const rn of new Set([...arr(ws?.default_repositories), ...arr(ws?.optional_repositories)])) {
-            if (!rn || excl.has(String(rn).toLowerCase())) continue;
-            const rawAlias = ws?.local_directory_aliases?.[rn];
-            const extraAliases = Array.isArray(rawAlias) ? rawAlias : rawAlias ? [rawAlias] : [];
-            const aliases = new Set([
-              normName(rn),
-              normName(ws?.local_directories?.[rn] || ""),
-              ...extraAliases.map(normName),
-            ].filter(Boolean));
-            if (!aliases.size) continue;
-            for (const f of folders) {
-              const fn = normName(f.name || f.path.split("/").pop());
-              if (fn && aliases.has(fn)) add(f.path, `${org}/${rn}`, "workspace", 0.95);
-            }
-          }
-        }
-      }
-    } catch {}
-  }
-  if (Array.isArray(remoteRepos) && remoteRepos.length) {
-    const byNorm = new Map();
-    for (const raw of remoteRepos) {
-      const r = cleanRepo(raw);
-      const k = r ? normName(r.split("/")[1]) : "";
-      if (k && !byNorm.has(k)) byNorm.set(k, r);
-    }
-    for (const f of folders) {
-      const fn = normName(f.name || f.path.split("/").pop());
-      const hit = fn ? byNorm.get(fn) : null;
-      if (hit) add(f.path, hit, "github", 0.7);
-    }
-  }
-  return out.sort((a, b) => b.confidence - a.confidence || a.folder.localeCompare(b.folder));
+function rebuildView(view) {
+  const leaf = view?.leaf;
+  if (!leaf || leaf.view !== view || reopening.has(view)) return;
+  reopening.add(view);
+  void reopen(leaf).catch(error => reportFailure(appOf(view), "visibility.rebuild-failed", error)).finally(() => { reopening.delete(view); });
 }
 
-function createLinkIndex({ app, now = () => Date.now(), scanTtlMs = 5000 }) {
-  const byPath = new Map();
-  const inverted = new Map();
-  const scanned = new Map();
-  const detach = fp => {
-    for (const ref of byPath.get(fp)?.refs || []) {
-      const s = inverted.get(ref);
-      s?.delete(fp);
-      if (s && !s.size) inverted.delete(ref);
-    }
-    byPath.delete(fp);
-  };
-  return {
-    async notesFor(folder, repo, number) {
-      if (!folder || !repo || !number) return [];
-      const clean = cleanPath(folder);
-      const fKey = clean.toLowerCase();
-      if (!fKey) return [];
-      const lastScan = scanned.get(fKey) || 0;
-      if (!lastScan || now() - lastScan >= scanTtlMs) {
-        const files = folderNotes(app, clean);
-        const seen = new Set();
-        for (const file of files) {
-          seen.add(file.path);
-          const st = file.stat || {};
-          const stamp = Number.isFinite(st.mtime) ? `${st.mtime}:${st.size || 0}` : "";
-          const cur = byPath.get(file.path);
-          if (stamp && cur?.stamp === stamp) { cur.file = file; continue; }
-          let raw = "";
-          try { raw = await app.vault.cachedRead(file); } catch { continue; }
-          const refs = new Set([...String(raw).matchAll(ITEM_URL_RE)].map(m => `${m[2].toLowerCase()}/${m[3].toLowerCase()}#${Number(m[4])}`));
-          detach(file.path);
-          byPath.set(file.path, { stamp, refs, file });
-          for (const r of refs) {
-            const s = inverted.get(r) || new Set();
-            s.add(file.path);
-            inverted.set(r, s);
-          }
-        }
-        const pfx = `${fKey}/`;
-        for (const p of [...byPath.keys()]) if (p.toLowerCase().startsWith(pfx) && !seen.has(p)) detach(p);
-        scanned.set(fKey, now());
-      }
-      const hits = inverted.get(`${String(repo).toLowerCase()}#${number}`);
-      if (!hits?.size) return [];
-      const pfx = `${fKey}/`;
-      const out = [];
-      for (const p of hits) {
-        if (!p.toLowerCase().startsWith(pfx)) continue;
-        const file = byPath.get(p)?.file;
-        if (file) out.push({ path: file.path, title: file.basename || file.path.split("/").pop().replace(/\.md$/i, ""), file });
-      }
-      return out.sort((a, b) => a.path.localeCompare(b.path));
-    },
-    forget(fp) {
-      if (!fp) { byPath.clear(); inverted.clear(); scanned.clear(); return; }
-      detach(fp);
-      const c = cleanPath(fp);
-      if (!c) return;
-      const cLow = c.toLowerCase();
-      const pfx = `${cLow}/`;
-      for (const k of [...byPath.keys()]) if (k.toLowerCase().startsWith(pfx)) detach(k);
-      for (const fKey of [...scanned.keys()]) {
-        if (cLow === fKey || cLow.startsWith(`${fKey}/`) || fKey.startsWith(pfx)) scanned.delete(fKey);
-      }
-    },
-  };
+function rebuildWhenMoved(view) {
+  const el = elementOf(view);
+  if (typeof el?.onWindowMigrated !== "function") return noop;
+  let watching = true;
+  const release = el.onWindowMigrated(() => {
+    if (!watching || view.leaf?.view !== view) return;
+    stop();
+    rebuildView(view);
+  });
+  const stop = () => { if (!watching) return; watching = false; release?.(); };
+  registerCleanup(view, stop);
+  return stop;
 }
 
-function createLinks({ plugin, now = () => Date.now(), identityError = () => "Sign in first." }) {
-  const index = createLinkIndex({ app: plugin.app });
-  const taskCache = new Map();
-  const idReq = () => {
-    const api = !plugin.identityPending?.() ? plugin.identity?.() : null;
-    return typeof api?.request === "function" ? api.request.bind(api) : null;
-  };
-  const urlOf = item => {
-    const u = String(item?.url || item?.html_url || "");
-    ITEM_URL_RE.lastIndex = 0;
-    const ok = /^https:\/\//i.test(u) && ITEM_URL_RE.test(u);
-    ITEM_URL_RE.lastIndex = 0;
-    return ok ? u : "";
-  };
-
-  async function tasksFor(repo, number, { fresh = false } = {}) {
-    const req = idReq();
-    if (!req) return [];
-    const ref = `${repo}#${number}`;
-    const key = ref.toLowerCase();
-    const cached = taskCache.get(key);
-    if (!fresh && cached && now() - cached.at < LINKED_TASKS_REUSE_MS) return cached.tasks;
-    const pat = new RegExp(`(?:^|[^A-Za-z0-9._/-])${ref.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![0-9])`, "i");
-    const ans = await req({ operation: "workspace.query", text: ref });
-    const rows = Array.isArray(ans) ? ans : Array.isArray(ans?.records) ? ans.records : [];
-    const tasks = rows
-      .filter(r => pat.test(String(r?.values?.title ?? r?.title ?? "")))
-      .slice(0, 20)
-      .map(r => ({
-        id: String(r.id || ""),
-        title: String(r.values?.title ?? r.title ?? ""),
-        status: String(r.values?.status ?? r.status ?? ""),
-        path: String(r.source?.path || ""),
-      }));
-    taskCache.set(key, { at: now(), tasks });
-    return tasks;
-  }
-
-  return {
-    tasksFor,
-    async notesFor(project, item) {
-      const m = /\/([A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100})\/(?:pull|pulls|issues)\/(\d+)/i.exec(urlOf(item));
-      const repo = m ? m[1] : project?.repo;
-      const num = m ? Number(m[2]) : Number(item?.number || 0);
-      return project?.folder && repo && num ? (await index.notesFor(project.folder, repo, num)).slice(0, 50) : [];
-    },
-    async createTask(project, item) {
-      const req = idReq();
-      if (!req || !plugin.canCreateTask?.()) throw new Error(identityError());
-      const n = Number(item?.number);
-      if (!Number.isInteger(n) || n < 1) throw new Error(t("Unknown action."));
-      const ref = `${project.repo}#${n}`;
-      const existing = await tasksFor(project.repo, n, { fresh: true });
-      if (existing.length) return { created: false, task: existing[0] };
-      const url = urlOf(item);
-      const kind = item?.kind === "pull" || item?.kind === "issue" ? item.kind : (item?.pull_request || item?.head || /\/pull\/\d+$/.test(url) ? "pull" : "issue");
-      const title = (kind === "pull" ? t("Review {ref}", { ref }) : t("Follow up {ref}", { ref })).slice(0, 1024);
-      const task = await req({ operation: "task.create", values: { title, description: url ? `[${ref}](${url} "card")` : ref, project: project.name } });
-      taskCache.delete(ref.toLowerCase());
-      return { created: true, task };
-    },
-    forget(fp) { if (typeof fp === "string") index.forget(fp); },
-    clear() { taskCache.clear(); index.forget(); },
-  };
-}
-
-module.exports = {
-  REPO_PATTERN: REPO_RE, LINKED_TASKS_REUSE_MS, cleanPath, cleanRepo, slugOf,
-  folderNotes, suggestBindings, createLinkIndex, createLinks,
-};
-
-},
-"orbit-core/projects/entities.js": (module, exports) => {
-"use strict";
-
-const REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
-const FAILED_CONCLUSIONS = Object.freeze(["failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale", "error"]);
-const SKIPPED_CONCLUSIONS = Object.freeze(["skipped", "neutral"]);
-const REVIEW_STATES = new Set(["APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED", "PENDING"]);
-const OPINION_STATES = new Set(["APPROVED", "CHANGES_REQUESTED", "DISMISSED"]);
-const PULL_STATE_BATCH = 50;
-const ROLLUP_STATES = { SUCCESS: "success", FAILURE: "failure", ERROR: "failure", PENDING: "pending", EXPECTED: "pending" };
-const DECISIONS = { APPROVED: "approved", CHANGES_REQUESTED: "changes_requested", REVIEW_REQUIRED: "review_required" };
-const COUNTS_FIELDS = "contexts(first:1){checkRunCountsByState{state count}statusContextCountsByState{state count}}";
-const REACTION_REST = Object.freeze({
-  THUMBS_UP: "+1", THUMBS_DOWN: "-1", LAUGH: "laugh", HOORAY: "hooray",
-  CONFUSED: "confused", HEART: "heart", ROCKET: "rocket", EYES: "eyes",
-});
-const KEEP_FIELDS = [
-  "review", "checks", "merge", "comments", "head", "base",
-  "requested", "requestedTeams", "additions", "deletions", "changedFiles", "locked", "lockReason",
-];
-
-const str = v => (typeof v === "string" ? v : "");
-const arr = v => (Array.isArray(v) ? v : []);
-const obj = v => Boolean(v && typeof v === "object");
-const repoKey = r => String(r || "").toLowerCase();
-const itemKey = (r, n) => `${repoKey(r)}#${n}`;
-const loginsOf = list => arr(list).map(u => str(u?.login)).filter(Boolean).slice(0, 20);
-const labelsOf = list => arr(list).map(l => (
-  typeof l === "string"
-    ? { name: l, color: "" }
-    : { name: str(l?.name), color: /^[0-9a-f]{6}$/i.test(str(l?.color)) ? l.color.toLowerCase() : "" }
-)).filter(l => l.name).slice(0, 20);
-
-function slimItem(r, repo) {
-  if (!obj(r) || !Number.isInteger(r.number) || r.number < 1) return null;
-  const pull = Boolean(r.pull_request || r.head?.ref) || /\/pull\/\d+$/.test(str(r.html_url));
-  const mergedAt = str(r.merged_at) || str(r.pull_request?.merged_at);
-  const e = {
-    repo: String(repo),
-    number: r.number,
-    kind: pull ? "pull" : "issue",
-    title: str(r.title),
-    state: mergedAt || r.merged === true ? "merged" : r.state === "closed" ? "closed" : "open",
-    stateReason: str(r.state_reason) || null,
-    draft: Boolean(r.draft),
-    author: str(r.user?.login),
-    authorType: str(r.user?.type) || "User",
-    assignees: loginsOf(r.assignees),
-    labels: labelsOf(r.labels),
-    createdAt: str(r.created_at),
-    updatedAt: str(r.updated_at),
-    closedAt: str(r.closed_at) || null,
-    mergedAt: mergedAt || null,
-    url: str(r.html_url),
-  };
-  if (Number.isInteger(r.comments)) e.comments = r.comments;
-  if (obj(r.head)) e.head = { ref: str(r.head.ref), sha: str(r.head.sha) };
-  if (obj(r.base)) e.base = { ref: str(r.base.ref) };
-  if (Array.isArray(r.requested_reviewers)) e.requested = loginsOf(r.requested_reviewers);
-  if (Array.isArray(r.requested_teams)) e.requestedTeams = r.requested_teams.map(t => str(t?.slug)).filter(Boolean).slice(0, 20);
-  if (Number.isInteger(r.additions)) e.additions = r.additions;
-  if (Number.isInteger(r.deletions)) e.deletions = r.deletions;
-  if (Number.isInteger(r.changed_files)) e.changedFiles = r.changed_files;
-  if (r.locked === true) {
-    e.locked = true;
-    if (str(r.active_lock_reason)) e.lockReason = str(r.active_lock_reason);
-  }
-  if (typeof r.mergeable_state === "string" || typeof r.mergeable === "boolean") {
-    e.merge = {
-      mergeable: r.mergeable === true ? "MERGEABLE" : r.mergeable === false ? "CONFLICTING" : "UNKNOWN",
-      behind: r.mergeable_state === "behind",
-      state: str(r.mergeable_state) || null,
-    };
-  }
-  return e;
-}
-
-function mergeEntity(prev, next) {
-  if (!prev) return next;
-  const out = { ...prev, ...next };
-  for (const k of KEEP_FIELDS) if (next[k] === undefined && prev[k] !== undefined) out[k] = prev[k];
-  if (out.checks?.sha && out.head?.sha && out.checks.sha !== out.head.sha) out.checks = { ...out.checks, stale: true };
-  return out;
-}
-
-function sameValue(a, b) {
-  if (a === b) return true;
-  if (!obj(a) || !obj(b)) return false;
-  if (Array.isArray(a) || Array.isArray(b)) {
-    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => sameValue(v, b[i]));
-  }
-  const ka = Object.keys(a);
-  return ka.length === Object.keys(b).length && ka.every(k => Object.hasOwn(b, k) && sameValue(a[k], b[k]));
-}
-
-const slimComment = r => (!obj(r) || r.id === undefined ? null : {
-  id: `c${r.id}`, kind: "comment", author: str(r.user?.login), authorType: str(r.user?.type) || "User",
-  at: str(r.created_at), updatedAt: str(r.updated_at), url: str(r.html_url),
-  ...(typeof r.body_html === "string" ? { bodyHtml: r.body_html } : {}),
-  ...(typeof r.body === "string" ? { body: r.body } : {}),
-});
-
-const slimReview = r => (!obj(r) || r.id === undefined ? null : {
-  id: `r${r.id}`, kind: "review", author: str(r.user?.login),
-  state: REVIEW_STATES.has(r.state) ? r.state : "COMMENTED",
-  at: str(r.submitted_at), url: str(r.html_url),
-  ...(str(r.body_html) ? { bodyHtml: r.body_html } : {}),
-  ...(str(r.body) ? { body: r.body } : {}),
-});
-
-const slimFile = r => (!obj(r) || typeof r.filename !== "string" ? null : {
-  path: r.filename, previous: str(r.previous_filename) || null, status: str(r.status) || "modified",
-  additions: +r.additions || 0, deletions: +r.deletions || 0,
-  ...(typeof r.patch === "string" ? { patch: r.patch } : {}),
-});
-
-const slimCheckRun = r => (!obj(r) ? null : {
-  id: `run${r.id}`, name: str(r.name), app: str(r.app?.name),
-  status: str(r.status) || "completed", conclusion: str(r.conclusion) || null,
-  startedAt: str(r.started_at) || null, completedAt: str(r.completed_at) || null,
-  url: str(r.html_url) || str(r.details_url),
-});
-
-function slimStatus(r) {
-  if (!obj(r) || typeof r.context !== "string") return null;
-  const pending = str(r.state) === "pending";
-  return {
-    id: `status:${r.context}`, name: r.context, app: "",
-    status: pending ? "in_progress" : "completed",
-    conclusion: pending ? null : str(r.state) === "success" ? "success" : "failure",
-    startedAt: str(r.created_at) || null, completedAt: pending ? null : str(r.updated_at) || null,
-    url: str(r.target_url),
-  };
-}
-
-function summarizeChecks(c, sha, at, fb = null) {
-  const total = c.passed + c.failed + c.running + c.skipped;
-  return { state: !total ? fb : c.failed ? "failure" : c.running ? "pending" : "success", ...c, total, sha, at };
-}
-
-function checksSummary(runs, sha = "", at = 0) {
-  const c = { passed: 0, failed: 0, running: 0, skipped: 0 };
-  for (const r of arr(runs)) {
-    if (!r) continue;
-    if (r.status !== "completed") c.running++;
-    else if (FAILED_CONCLUSIONS.includes(r.conclusion)) c.failed++;
-    else if (SKIPPED_CONCLUSIONS.includes(r.conclusion)) c.skipped++;
-    else c.passed++;
-  }
-  return summarizeChecks(c, sha, at);
-}
-
-function reviewSummary(reviews, { requested = [], requestedTeams = [], decision, at = 0 } = {}) {
-  const latest = {};
-  for (const r of arr(reviews)) {
-    const l = str(r?.author).toLowerCase();
-    if (l && OPINION_STATES.has(r.state)) latest[l] = r.state;
-  }
-  for (const [l, s] of Object.entries(latest)) if (s === "DISMISSED") delete latest[l];
-  const st = Object.values(latest);
-  const derived = st.includes("CHANGES_REQUESTED") ? "changes_requested"
-    : st.includes("APPROVED") ? "approved"
-    : (requested.length || requestedTeams.length ? "review_required" : null);
-  return { decision: decision === undefined ? derived : decision, latest, requested: [...requested], requestedTeams: [...requestedTeams], at };
-}
-
-const cardOf = e => (e ? {
-  repo: e.repo, number: e.number, kind: e.kind, title: e.title,
-  state: e.state, draft: e.draft, author: e.author, updated: e.updatedAt,
-} : null);
-
-function inboxRowOf(r) {
-  const m = /\/repos\/([^/]+)\/([^/]+)\/?$/.exec(str(r?.repository_url));
-  if (!r || !m || !Number.isInteger(r.number)) return null;
-  const repo = `${decodeURIComponent(m[1])}/${decodeURIComponent(m[2])}`;
-  return {
-    id: itemKey(repo, r.number), repo, number: r.number, title: str(r.title), url: str(r.html_url),
-    author: str(r.user?.login), draft: Boolean(r.draft), createdAt: str(r.created_at), updatedAt: str(r.updated_at),
-  };
-}
-
-function pullStateQuery(repo, numbers, variant = "counts") {
-  const [owner, name] = String(repo).split("/");
-  const wanted = [...new Set(numbers)].filter(n => Number.isInteger(n) && n > 0).slice(0, PULL_STATE_BATCH);
-  const fields = wanted.map(n => `p${n}: pullRequest(number: ${n}){...S}`).join(" ");
-  return {
-    numbers: wanted,
-    query: `query($owner:String!,$name:String!){rateLimit{cost remaining resetAt}repository(owner:$owner,name:$name){${fields}}}fragment S on PullRequest{number isDraft state merged mergedAt closedAt updatedAt reviewDecision mergeable headRefOid additions deletions changedFiles comments{totalCount}reviewRequests(first:20){nodes{requestedReviewer{__typename ...on User{login}...on Mannequin{login}...on Team{slug}}}}latestOpinionatedReviews(first:20){nodes{state author{login}}}commits(last:1){nodes{commit{oid statusCheckRollup{state ${variant === "counts" ? COUNTS_FIELDS : ""}}}}}}`,
-    variables: { owner, name },
-  };
-}
-
-function checksOf(rollup, sha, at) {
-  if (!rollup) return checksSummary([], sha, at);
-  const ctx = rollup.contexts;
-  const fb = ROLLUP_STATES[rollup.state] || null;
-  const c = { passed: 0, failed: 0, running: 0, skipped: 0 };
-  if (!ctx || (!Array.isArray(ctx.checkRunCountsByState) && !Array.isArray(ctx.statusContextCountsByState))) {
-    return { ...summarizeChecks(c, sha, at, fb), countsUnknown: true };
-  }
-  for (const e of [...arr(ctx.checkRunCountsByState), ...arr(ctx.statusContextCountsByState)]) {
-    const n = +e?.count || 0;
-    const s = str(e?.state).toLowerCase();
-    if (s === "success") c.passed += n;
-    else if (SKIPPED_CONCLUSIONS.includes(s)) c.skipped += n;
-    else if (FAILED_CONCLUSIONS.includes(s)) c.failed += n;
-    else c.running += n;
-  }
-  return summarizeChecks(c, sha, at, fb);
-}
-
-function parsePullStates(data, numbers, at) {
-  const states = new Map();
-  const repo = data?.repository;
-  if (!obj(repo)) return states;
-  for (const n of numbers) {
-    const node = repo[`p${n}`];
-    if (!obj(node)) { states.set(n, null); continue; }
-    const requested = [];
-    const requestedTeams = [];
-    const latest = {};
-    for (const r of arr(node.reviewRequests?.nodes)) {
-      const u = r?.requestedReviewer;
-      if (u?.__typename === "Team" && u.slug) requestedTeams.push(String(u.slug));
-      else if (u?.login) requested.push(String(u.login));
-    }
-    for (const r of arr(node.latestOpinionatedReviews?.nodes)) {
-      const l = str(r?.author?.login).toLowerCase();
-      if (l && r.state && r.state !== "DISMISSED") latest[l] = String(r.state);
-    }
-    const commit = node.commits?.nodes?.[0]?.commit || null;
-    const sha = String(commit?.oid || node.headRefOid || "");
-    const next = {
-      draft: Boolean(node.isDraft),
-      state: node.merged || node.state === "MERGED" ? "merged" : node.state === "CLOSED" ? "closed" : "open",
-      updatedAt: str(node.updatedAt),
-      mergedAt: str(node.mergedAt) || null,
-      closedAt: str(node.closedAt) || null,
-      comments: Number.isInteger(node.comments?.totalCount) ? node.comments.totalCount : undefined,
-      headSha: sha,
-      review: { decision: DECISIONS[node.reviewDecision] || null, latest, requested, requestedTeams, at },
-      checks: checksOf(commit?.statusCheckRollup || null, sha, at),
-      merge: { mergeable: ["MERGEABLE", "CONFLICTING", "UNKNOWN"].includes(node.mergeable) ? node.mergeable : "UNKNOWN" },
-    };
-    for (const k of ["additions", "deletions", "changedFiles"]) if (Number.isInteger(node[k])) next[k] = node[k];
-    states.set(n, next);
-  }
-  return states;
-}
-
-function pullThreadsQuery(repo, number) {
-  const [owner, name] = String(repo).split("/");
-  const rx = "reactionGroups{content viewerHasReacted reactors{totalCount}}";
-  const th = "reviewThreads(first:40){nodes{id isResolved isOutdated path line originalLine comments(first:20){nodes{id body bodyHTML createdAt url author{login}}}}}";
-  const cm = "commits(last:30){nodes{commit{oid messageHeadline committedDate author{name user{login}}statusCheckRollup{state}}}}";
-  return {
-    query: `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issueOrPullRequest(number:$number){__typename ...on Issue{id ${rx}}...on PullRequest{id ${rx} ${th} ${cm}}}}}`,
-    variables: { owner, name, number },
-  };
-}
-
-function parsePullExtras(data) {
-  const pr = data?.repository?.issueOrPullRequest || data?.repository?.pullRequest;
-  if (!obj(pr)) return null;
-  return {
-    nodeId: str(pr.id),
-    reactions: arr(pr.reactionGroups)
-      .filter(g => Object.hasOwn(REACTION_REST, g?.content))
-      .map(g => ({ content: g.content, rest: REACTION_REST[g.content], count: +g.reactors?.totalCount || 0, reacted: Boolean(g.viewerHasReacted) })),
-    threads: arr(pr.reviewThreads?.nodes).filter(Boolean).map(th => ({
-      id: str(th.id), resolved: Boolean(th.isResolved), outdated: Boolean(th.isOutdated),
-      path: str(th.path), line: +(th.line || th.originalLine) || 0,
-      comments: arr(th.comments?.nodes).filter(Boolean).map(c => ({
-        id: str(c.id), author: str(c.author?.login), body: str(c.body), bodyHtml: str(c.bodyHTML), at: str(c.createdAt), url: str(c.url),
-      })),
-    })),
-    commits: arr(pr.commits?.nodes).map(n => n?.commit).filter(Boolean).map(c => ({
-      sha: str(c.oid), message: str(c.messageHeadline), at: str(c.committedDate),
-      author: str(c.author?.user?.login) || str(c.author?.name), checks: ROLLUP_STATES[c.statusCheckRollup?.state] || null,
-    })),
-  };
-}
-
-const isSchemaError = errors => arr(errors).some(e => /undefinedField|FIELD_ERROR|argumentLiteralsIncompatible|undefinedType/i.test(str(e?.type)));
-
-module.exports = {
-  REPO_RE, FAILED_CONCLUSIONS, SKIPPED_CONCLUSIONS, PULL_STATE_BATCH, REACTION_REST,
-  repoKey, itemKey, slimItem, mergeEntity, sameValue, slimComment, slimReview, slimFile,
-  slimCheckRun, slimStatus, checksSummary, reviewSummary, cardOf, inboxRowOf,
-  pullStateQuery, parsePullStates, pullThreadsQuery, parsePullExtras, isSchemaError,
-};
+module.exports = { VISIBILITY_WORKSPACE_EVENTS, POLL_MIN_INTERVAL_MS, windowHidden, leafVisible, whenVisible, pollWhileVisible, rebuildView, rebuildWhenMoved, windowOf, documentOf };
 
 },
 "orbit-core/projects/engine.js": (module, exports) => {
 "use strict";
 
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { cacheAge } = __orbitUse("orbit-core/runtime/cache-age.js");
 const { optimisticLayer, optimistic } = __orbitUse("orbit-core/ui/optimistic.js");
-const { viewSnapshot } = __orbitUse("orbit-core/storage/view-snapshot.js");
 const entities = __orbitUse("orbit-core/projects/entities.js");
+const { conditional, incomplete, readPages } = __orbitUse("orbit-core/projects/pages.js");
+const { createRateTracker } = __orbitUse("orbit-core/projects/rate.js");
+const { PAGE_SIZE, REPO_STATE_REUSE_MS, SHA_RE, createRepoStates, dedupe, readChecks } = __orbitUse("orbit-core/projects/repo-states.js");
+const { DEVICE_ID_KEY, MAX_PATCH_BYTES, createProjectsStore, deviceIdOf } = __orbitUse("orbit-core/projects/store.js");
 
-const { REPO_RE, repoKey, itemKey, mergeEntity, sameValue } = entities;
-const SNAPSHOT_VERSION = 1;
-const DEVICE_ID_KEY = "orbit-projects-device";
-const MAX_PATCH_BYTES = 200 * 1024;
+const { REPO_RE, repoKey, itemKey, revisionKey, mergeEntity, sameValue } = entities;
 const LIST_KINDS = Object.freeze(["pulls", "issues"]);
 const LIST_STATES = Object.freeze(["open", "closed", "all"]);
 const DATA_REASONS = Object.freeze(["lists", "items", "detail", "cards", "inbox", "status"]);
@@ -8206,395 +10627,30 @@ const MAX_LIST_PAGES = 5;
 const MAX_ISSUE_SCAN_PAGES = 25;
 const MAX_LIST_ITEMS = 500;
 const PAGE_CONCURRENCY = 3;
-const PAGE_SIZE = 100;
+const INBOX_GROUP = 6;
+const INBOX_LIMIT = 200;
+const SEARCH_PAGE_SIZE = 50;
 const CARD_REUSE_MS = 3600000;
 const CARD_GONE_MS = 600000;
 const MAX_SESSION_CARDS = 400;
-const REPO_STATE_REUSE_MS = 120000;
 const LAST_LOGIN_STORAGE_KEY = "orbit-projects-last-login";
 const BRANCH_RE = /^[A-Za-z0-9._/-]{1,255}$/;
-const SHA_RE = /^[0-9a-f]{40}$/;
 const REVIEW_EVENTS = { APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" };
-const RESERVES = { core: 300, graphql: 300, search: 5 };
 const HTML_TYPE = "application/vnd.github.html+json";
+const FULL_TYPE = "application/vnd.github.full+json";
 
 const listKey = (r, k, s) => `${repoKey(r)}|${k}|${s}`;
 const errCode = e => String(e?.code || "failed");
 const QUIET_FAILURES = Object.freeze(new Set(["not-connected", "offline"]));
-const slug = r => repoKey(r).replace(/[^a-z0-9._-]+/g, ".").replace(/^\.+|\.+$/g, "").slice(0, 120) || "repo";
-const posInt = k => {
-  const n = Number(k);
-  return Number.isInteger(n) && n > 0 ? n : null;
-};
+const unanswered = e => ["offline", "rate", "not-connected"].includes(errCode(e));
+const mayPass = e => unanswered(e) || errCode(e) === "failed" || Boolean(e.graphqlErrors?.every(error => !error.type));
+const quietMiss = (e, background) => background && unanswered(e);
+
 const remember = (m, k, v, max) => {
   m.delete(k);
   m.set(k, v);
   while (m.size > max) m.delete(m.keys().next().value);
 };
-const dedupe = (m, k, fn) => {
-  if (m.has(k)) return m.get(k);
-  const p = Promise.resolve().then(fn).finally(() => {
-    if (m.get(k) === p) m.delete(k);
-  });
-  m.set(k, p);
-  return p;
-};
-const trimMap = (map, limit, score) => {
-  if (map.size <= limit) return;
-  const top = [...map.entries()].sort((a, b) => score(b[1]) - score(a[1])).slice(0, limit);
-  map.clear();
-  for (const [k, v] of top) map.set(k, v);
-};
-const hydrate = (map, obj, keyOf, ok) => {
-  for (const [raw, v] of Object.entries(obj || {})) {
-    const k = keyOf(raw);
-    if (k !== null && !map.has(k) && ok(v)) map.set(k, v);
-  }
-};
-
-function deviceIdOf(app) {
-  const stored = app?.loadLocalStorage?.(DEVICE_ID_KEY);
-  if (typeof stored === "string" && /^[a-z0-9-]{6,40}$/i.test(stored)) return stored;
-  let fresh = "";
-  try {
-    fresh = require("node:crypto").randomBytes(6).toString("hex");
-  } catch {
-    fresh = Math.random().toString(16).slice(2, 14).padEnd(12, "0");
-  }
-  try { app?.saveLocalStorage?.(DEVICE_ID_KEY, fresh); } catch {}
-  return fresh;
-}
-
-function trimDetail(d) {
-  if (!Array.isArray(d?.files)) return d;
-  let kept = 0;
-  return {
-    ...d,
-    files: d.files.map(f => {
-      if (typeof f?.patch !== "string" || (kept += f.patch.length) <= MAX_PATCH_BYTES) return f;
-      const { patch: _, ...rest } = f;
-      return { ...rest, patchDropped: true };
-    }),
-  };
-}
-
-function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelayMs = 1000 } = {}) {
-  const device = deviceIdOf(app);
-  const dir = `${String(pluginDir || ".obsidian/plugins/orbit-projects").replace(/\/+$/, "")}/snapshots`;
-  const pathOf = n => `${dir}/${n}.${device}.json`;
-  const parts = new Map();
-  let account = "";
-  let dirReady = false;
-  let timer = null;
-  let flushing = Promise.resolve();
-  let disposed = false;
-  const fs = () => app?.vault?.adapter || null;
-
-  async function readJson(fp) {
-    const a = fs();
-    if (typeof a?.read !== "function") return null;
-    try {
-      if (typeof a.exists === "function" && !(await a.exists(fp))) return null;
-      const raw = await a.read(fp);
-      return typeof raw === "string" && raw ? JSON.parse(raw) : null;
-    } catch {
-      return null;
-    }
-  }
-
-  async function writeJson(fp, payload) {
-    const a = fs();
-    if (typeof a?.write !== "function") return;
-    if (!dirReady && typeof a.mkdir === "function") {
-      try {
-        if (typeof a.exists !== "function" || !(await a.exists(dir))) await a.mkdir(dir);
-      } catch {}
-      dirReady = true;
-    }
-    try { await a.write(fp, JSON.stringify(payload)); } catch {}
-  }
-
-  const mark = p => {
-    if (!p || p.retired || disposed) return;
-    p.needsSave = true;
-    if (!timer) {
-      timer = setTimeout(() => {
-        timer = null;
-        void flush();
-      }, saveDelayMs);
-    }
-  };
-  const reset = () => {
-    for (const p of parts.values()) p.retired = true;
-    parts.clear();
-  };
-  const part = (id, create, init) => {
-    if (!account) return null;
-    let p = parts.get(id);
-    if (!p && create) {
-      p = { id, account, loaded: false, loading: null, needsSave: false, retired: false, ...init() };
-      parts.set(id, p);
-    }
-    return p || null;
-  };
-  const rp = (repo, create = true) => part(`r:${repoKey(repo)}`, create, () => ({
-    kind: "repo",
-    repo: String(repo),
-    file: pathOf(`repo-${slug(repo)}`),
-    entities: new Map(),
-    queries: new Map(),
-    details: new Map(),
-    validators: new Map(),
-  }));
-  const cp = (create = true) => part("cards", create, () => ({
-    kind: "cards",
-    file: pathOf("cards"),
-    cards: new Map(),
-  }));
-  const ip = (create = true) => part("inbox", create, () => ({
-    kind: "inbox",
-    file: pathOf("inbox"),
-    value: null,
-  }));
-  const loadOnce = (p, apply) => {
-    if (!p) return Promise.resolve(null);
-    if (p.loaded) return Promise.resolve(p);
-    return (p.loading ||= readJson(p.file).then(d => {
-      if (!p.retired && d?.v === SNAPSHOT_VERSION && d.account === p.account) apply(p, d);
-      p.loaded = true;
-      p.loading = null;
-      return p;
-    }));
-  };
-
-  async function flush() {
-    if (timer) {
-      clearTimeout(timer);
-      timer = null;
-    }
-    const jobs = [];
-    for (const p of parts.values()) {
-      if (!p.needsSave || p.retired) continue;
-      p.needsSave = false;
-      const head = { v: SNAPSHOT_VERSION, account: p.account, savedAt: now() };
-      if (p.kind === "repo") {
-        trimMap(p.entities, 2000, e => Date.parse(e?.updatedAt || "") || e?.number || 0);
-        trimMap(p.details, 20, d => +d?.touchedAt || 0);
-        trimMap(p.validators, 300, v => +v?.at || 0);
-        const details = Object.fromEntries([...p.details].map(([k, d]) => [k, trimDetail(d)]));
-        jobs.push([p.file, {
-          ...head,
-          repo: p.repo,
-          entities: Object.fromEntries(p.entities),
-          queries: Object.fromEntries(p.queries),
-          details,
-          validators: Object.fromEntries(p.validators),
-        }]);
-      } else if (p.kind === "cards") {
-        trimMap(p.cards, 600, e => +e?.at || 0);
-        jobs.push([p.file, { ...head, cards: Object.fromEntries(p.cards) }]);
-      } else if (p.value) {
-        jobs.push([p.file, { ...head, ...p.value }]);
-      }
-    }
-    if (jobs.length) {
-      flushing = flushing.then(async () => {
-        for (const [fp, d] of jobs) await writeJson(fp, d);
-      });
-    }
-    return flushing;
-  }
-
-  return {
-    get account() { return account; },
-    rp,
-    cp,
-    ip,
-    mark,
-    setAccount(next) {
-      const clean = typeof next === "string" && next.length > 0 && next.length <= 200 ? next : "";
-      if (clean === account) return false;
-      account = clean;
-      reset();
-      return true;
-    },
-    ready: repo => loadOnce(rp(repo), (p, d) => {
-      hydrate(p.entities, d.entities, posInt, Boolean);
-      hydrate(p.queries, d.queries, k => k, e => Array.isArray(e?.pages));
-      hydrate(p.details, d.details, posInt, Boolean);
-      hydrate(p.validators, d.validators, k => k, v => typeof v?.etag === "string");
-    }),
-    cardsReady: () => loadOnce(cp(), (p, d) => hydrate(p.cards, d.cards, k => k, Boolean)),
-    inboxReady: () => loadOnce(ip(), (p, d) => {
-      if (!p.value && Array.isArray(d.rows)) {
-        p.value = { rows: d.rows, fetchedAt: +d.fetchedAt || 0, validators: d.validators || {} };
-      }
-    }),
-    putEntities(repo, list) {
-      const p = rp(repo);
-      const changed = [];
-      if (!p) return changed;
-      for (const inc of list) {
-        if (!Number.isInteger(inc?.number)) continue;
-        const prev = p.entities.get(inc.number);
-        const merged = mergeEntity(prev, inc);
-        if (prev && sameValue(prev, merged)) continue;
-        p.entities.set(inc.number, merged);
-        changed.push(itemKey(p.repo, inc.number));
-      }
-      if (changed.length) mark(p);
-      return changed;
-    },
-    patchEntity(repo, n, fn) {
-      const p = rp(repo);
-      const prev = p?.entities.get(n);
-      const next = prev ? fn(prev) : null;
-      if (!next || sameValue(prev, next)) return prev || null;
-      p.entities.set(n, next);
-      mark(p);
-      return next;
-    },
-    putQuery(repo, kind, state, val) {
-      const p = rp(repo);
-      if (!p) return;
-      const k = `${kind}:${state}`;
-      const prev = p.queries.get(k);
-      const same = Boolean(prev && prev.complete === val.complete && sameValue(prev.pages, val.pages));
-      p.queries.set(k, val);
-      if (!same) mark(p);
-    },
-    putDetail(repo, n, patch) {
-      const p = rp(repo);
-      if (!p) return;
-      const prev = p.details.get(n) || {};
-      const next = { ...prev, ...patch, touchedAt: now() };
-      p.details.set(n, next);
-      if (!sameValue({ ...prev, touchedAt: 0 }, { ...next, touchedAt: 0 })) mark(p);
-    },
-    setValidator(repo, url, etag) {
-      const p = rp(repo);
-      if (!p || !etag) return;
-      const prev = p.validators.get(url);
-      if (prev?.etag === etag) { prev.at = now(); return; }
-      p.validators.set(url, { etag, at: now() });
-      mark(p);
-    },
-    dropValidators(repo, match) {
-      const p = rp(repo, false);
-      if (!p) return;
-      let n = 0;
-      for (const u of [...p.validators.keys()]) {
-        if (!match || match(u)) { p.validators.delete(u); n++; }
-      }
-      if (n) mark(p);
-    },
-    putCard(k, card, etag = "") {
-      const p = cp();
-      if (!p) return;
-      const prev = p.cards.get(k);
-      const same = Boolean(prev && sameValue(prev.card, card) && prev.etag === etag);
-      p.cards.set(k, { card, etag, at: now() });
-      if (!same) mark(p);
-    },
-    putInbox(val) {
-      const p = ip();
-      if (!p) return;
-      const prev = p.value;
-      const same = Boolean(prev && sameValue(prev.rows, val.rows) && sameValue(prev.validators, val.validators));
-      p.value = val;
-      if (!same) mark(p);
-    },
-    flush,
-    async clear() {
-      reset();
-      const a = fs();
-      if (typeof a?.list !== "function" || typeof a?.remove !== "function") return;
-      try {
-        for (const f of (await a.list(dir))?.files || []) {
-          if (f.endsWith(`.${device}.json`)) await a.remove(f).catch(() => null);
-        }
-      } catch {}
-    },
-    async dispose() {
-      const p = flush();
-      disposed = true;
-      await p;
-    },
-  };
-}
-
-function createRateTracker({ now = () => Date.now() } = {}) {
-  const mk = n => ({ limit: n, remaining: n, resetAt: 0 });
-  const res = { core: mk(5000), graphql: mk(5000), search: mk(30) };
-  const sec = new Map();
-  let offline = false;
-  let offlineSince = 0;
-  const bOf = n => res[n] || res.core;
-  const blockedUntil = (r = "core", g = "default") => {
-    const t0 = now();
-    const b = bOf(r);
-    const s = sec.get(g);
-    return Math.max(b.remaining <= 0 && b.resetAt > t0 ? b.resetAt : 0, s?.until > t0 ? s.until : 0);
-  };
-  return {
-    noteHeaders(h, fb = "core") {
-      if (!h || typeof h !== "object") return;
-      const b = bOf(String(h["x-ratelimit-resource"] || fb).toLowerCase());
-      const [l, r, rst] = [+h["x-ratelimit-limit"], +h["x-ratelimit-remaining"], +h["x-ratelimit-reset"]];
-      if (l > 0) b.limit = l;
-      if (Number.isFinite(r) && r >= 0) b.remaining = r;
-      if (rst > 0) b.resetAt = rst * 1000;
-    },
-    noteGraphQL(rl) {
-      if (!rl || typeof rl !== "object") return;
-      if (Number.isFinite(+rl.remaining)) res.graphql.remaining = +rl.remaining;
-      const p = Date.parse(String(rl.resetAt || ""));
-      if (p > 0) res.graphql.resetAt = p;
-    },
-    noteRateError(e, g = "default") {
-      const t0 = now();
-      if (e?.limit === "secondary") {
-        const ms = sec.get(g)?.ms ? Math.min(sec.get(g).ms * 2, 600000) : 60000;
-        sec.set(g, { ms, until: Math.max(+e.reset || 0, t0 + ms) });
-        return;
-      }
-      const b = bOf(String(e?.resource || "core").toLowerCase());
-      b.remaining = 0;
-      b.resetAt = Math.max(+e?.reset || 0, t0 + 60000);
-    },
-    noteSuccess(g = "default") {
-      offline = false;
-      offlineSince = 0;
-      sec.delete(g);
-    },
-    setOnline(v) {
-      offline = !v;
-      offlineSince = offline ? (offlineSince || now()) : 0;
-    },
-    blockedUntil,
-    allows(r = "core", { background = false, group = "default" } = {}) {
-      if ((background && offline) || blockedUntil(r, group) > now()) return false;
-      const b = bOf(r);
-      if (b.resetAt > 0 && b.resetAt <= now()) b.remaining = b.limit;
-      return !background || b.remaining > (RESERVES[r] ?? 300);
-    },
-    snapshot() {
-      const max = Math.max(
-        ...Object.keys(res).map(k => blockedUntil(k)),
-        ...[...sec.values()].map(s => (s.until > now() ? s.until : 0)),
-        0
-      );
-      return {
-        core: { ...res.core },
-        graphql: { ...res.graphql },
-        search: { ...res.search },
-        offline,
-        offlineSince,
-        blockedUntil: max,
-      };
-    },
-  };
-}
 
 async function runPool(items, limit, work) {
   let i = 0;
@@ -8603,32 +10659,166 @@ async function runPool(items, limit, work) {
   }));
 }
 
-function createProjectsData({ app, connection, session, http, pluginDir, logger = null, now = () => Date.now(), githubHelpers }) {
-  const { GitHubError, isCardBaseCompatible, loopbackHttpAllowed, parseCardUrl, cardKey, cardSummary } = githubHelpers;
-  const db = createProjectsStore({ app, pluginDir, now });
-  const tracker = createRateTracker({ now });
+const sessionChanged = () => Object.assign(new Error(t("The GitHub connection changed. Check the account and try again.")), { code: "session-changed" });
+const emptyList = () => ({ items: null, fetchedAt: 0, complete: false, loading: false, error: null });
+const emptyDetail = () => ({
+  entity: null, body: null, timeline: null, checks: null, files: null, at: 0,
+  reactions: null, threads: null, commits: null, extras: null, failed: [], truncated: [], stale: [],
+  sections: { item: "idle", comments: "idle", reviews: "idle", checks: "idle", files: "idle" },
+});
+
+function projectStatus(tracker, graphql, account, connected) {
+  const { offline, offlineSince, blockedUntil, ...rate } = tracker.snapshot();
+  return { rate, offline, offlineSince, blockedUntil, graphql, account, connected };
+}
+
+function afterDispose(name) {
+  switch (name) {
+    case "account": case "viewer": return "";
+    case "connected": case "discardFailed": return false;
+    case "lookup": case "item": case "inbox": case "invalidateItem": case "setOnline": return null;
+    case "list": return emptyList();
+    case "detail": return emptyDetail();
+    case "status": return projectStatus(createRateTracker(), "unknown", "", false);
+    case "loadList": return Promise.resolve(emptyList());
+    case "loadDetail": return Promise.resolve(emptyDetail());
+    case "loadFiles": return Promise.resolve([]);
+    case "pullStates": return Promise.resolve(new Map());
+    case "loadExtras": return Promise.resolve("unavailable");
+    case "fetchCard": case "client": case "remoteHead": case "reviewRequests": case "preload": case "flush": return Promise.resolve(null);
+    default: return Promise.reject(sessionChanged());
+  }
+}
+
+function createProjectsData(options) {
+  const { session, connection } = options;
+  const listeners = new Set();
+  const pending = new Set();
+  let active = null;
+  let disposed = false;
+  let revision = 0;
+  let clearing = null;
+  const context = () => (typeof session === "function" ? session() : session) || {};
+  const key = s => JSON.stringify([revision, connection.generation?.(), s.actor, s.expectedActor, s.requireActor, s.source, s.apiBase]);
+  const retire = () => {
+    if (!active) return;
+    const old = active;
+    active = null;
+    old.controller.abort();
+    const saved = old.data.dispose().finally(() => pending.delete(saved));
+    pending.add(saved);
+  };
+  function notify(event) {
+    for (const fn of [...listeners]) {
+      try { fn(event); } catch {}
+    }
+  }
+  function current() {
+    const config = { ...context() };
+    const id = key(config);
+    if (active?.id === id) return active.data;
+    retire();
+    const controller = new AbortController();
+    const valid = () => !disposed && !controller.signal.aborted && id === key(context());
+    const storageReady = pending.size || clearing ? Promise.allSettled([...pending, clearing]) : null;
+    const data = sessionData({ ...options, session: config, valid, signal: controller.signal, storageReady });
+    active = { id, data, controller };
+    data.subscribe(event => { if (valid()) notify(event); });
+    return data;
+  }
+  const api = Object.fromEntries(Object.entries(current()).map(([name, value]) => [name, typeof value === "function"
+    ? (...args) => disposed ? afterDispose(name) : current()[name](...args) : value]));
+  return Object.freeze({
+    ...api,
+    subscribe(fn) {
+      if (typeof fn !== "function") throw new TypeError("subscribe needs a listener function.");
+      if (disposed) return () => {};
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    clear() {
+      if (clearing) return clearing;
+      if (disposed) return Promise.reject(sessionChanged());
+      const previous = current();
+      revision++;
+      retire();
+      clearing = Promise.all([...pending]).then(() => previous.clear()).then(() => {
+        for (const reason of ["lists", "items", "cards", "inbox"]) notify({ reason, keys: [] });
+      }).finally(() => { clearing = null; });
+      return clearing;
+    },
+    async dispose() {
+      disposed = true;
+      listeners.clear();
+      retire();
+      await Promise.all([...pending, clearing?.catch(() => null)]);
+    },
+  });
+}
+
+const postStorageError = () => Object.assign(new Error(t("Could not save the post on this device; keep your text and try again.")), { code: "post-storage" });
+
+function postBox(app, account, item) {
+  const key = `orbit-projects-outbox:${account}:${item}`;
+  const active = new Map();
+  let last, entries;
+  function read() {
+    try {
+      if (!account) throw postStorageError();
+      const raw = app.loadLocalStorage(key) ?? null;
+      if (last === raw) return entries;
+      const list = raw === null ? [] : JSON.parse(raw);
+      if (!Array.isArray(list) || list.some(e => !e?.id || typeof e.body !== "string" || typeof e.unknown !== "boolean"
+        || !(e.kind === "comment" || (e.kind === "review" && Object.hasOwn(REVIEW_EVENTS, e.event))))) throw postStorageError();
+      last = raw;
+      entries = list;
+      return entries;
+    } catch { throw postStorageError(); }
+  }
+  function replace(id, entry = null) {
+    const next = read().filter(e => e.id !== id);
+    if (entry) next.push(entry);
+    const raw = next.length ? JSON.stringify(next) : null;
+    try {
+      app.saveLocalStorage(key, raw);
+      if ((app.loadLocalStorage(key) ?? null) !== raw) throw postStorageError();
+    } catch { throw postStorageError(); }
+    entries = next;
+    last = raw;
+  }
+  return { read, replace, active };
+}
+
+function sessionData({ app, connection, session, http, pluginDir, logger = null, now = () => Date.now(), githubHelpers, valid, signal, storageReady, onCacheError }) {
+  const { GitHubError, retryDelay, retryPending, isCardBaseCompatible, loopbackHttpAllowed, parseCardUrl, cardKey, cardSummary } = githubHelpers;
+  const db = createProjectsStore({
+    app, pluginDir, now, storageReady,
+    onError(code) {
+      logger?.warn?.("projects.cache-failed", { code });
+      if (valid()) onCacheError?.();
+    },
+  });
+  const tracker = createRateTracker({ now, retryDelay, retryPending });
   const layer = optimisticLayer({ app });
   const listeners = new Set();
   const pendingEvents = new Map();
   const running = new Map();
-  const clearables = Array.from({ length: 7 }, () => new Map());
-  const [listErrors, sectionStates, listMemo, failedPosts, heads, cardMemo, detailExtras] = clearables;
+  const clearables = Array.from({ length: 10 }, () => new Map());
+  const [listErrors, sectionStates, listMemo, failedPosts, heads, cardMemo, detailExtras, previews, statePages, missedCards] = clearables;
   let cardsLoading = null;
   let cardsAccount = "";
   let graphqlState = "unknown";
   let flushQueued = false;
-  let seq = 0;
   let disposed = false;
 
-  const curSession = () => (typeof session === "function" ? session() : session) || {};
+  const curSession = () => valid() ? session : {};
+  const assertCurrent = () => {
+    if (!valid()) throw sessionChanged();
+  };
   const checkRepo = r => { if (!REPO_RE.test(String(r || ""))) throw new GitHubError("invalid"); };
   const checkItem = (r, n) => {
     checkRepo(r);
     if (!Number.isInteger(n) || n < 1) throw new GitHubError("invalid");
-  };
-  const ls = (k, v) => {
-    try { return v === undefined ? app?.loadLocalStorage?.(k) : app?.saveLocalStorage?.(k, v); }
-    catch { return ""; }
   };
   const connected = () => {
     const c = curSession();
@@ -8643,14 +10833,19 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
     m[n] = v;
     sectionStates.set(k, m);
   };
+  const askableCards = () => tracker.refusal("core", { background: true, group: "cards" }) ? [] : [...missedCards.keys()];
+  const backOnline = () => {
+    const cards = askableCards();
+    for (const name of cards) missedCards.delete(name);
+    emit("status", cards);
+  };
+  const answered = () => { if (tracker.noteAnswer() || askableCards().length) backOnline(); };
 
   function syncAccount() {
     const cur = curSession();
     const st = connection.state();
-    const prev = ls(LAST_LOGIN_STORAGE_KEY);
-    const login = (st.login || cur.expectedActor || cur.actor || (typeof prev === "string" ? prev : "") || "").toLowerCase();
-    const base = String(cur.apiBase || "https://api.github.com").replace(/^https?:\/\//i, "").replace(/\/+$/, "").toLowerCase();
-    if (st.login) ls(LAST_LOGIN_STORAGE_KEY, String(st.login).toLowerCase());
+    const login = cur.source ? String(cur.expectedActor || cur.actor || (!cur.requireActor && st.login) || "").toLowerCase() : "";
+    const base = String(cur.apiBase || "https://api.github.com").replace(/^https?:\/\//i, "").replace(/\/+$/, "");
     if (db.setAccount(login ? `${login}@${base}` : "")) {
       for (const m of clearables) m.clear();
       cardsLoading = null;
@@ -8684,109 +10879,142 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
     else if (key.startsWith("detail:")) emit("detail", key.slice(7));
   });
 
-  async function client({ force = false } = {}) {
+  async function client({ force = false, background = false, group = "default" } = {}) {
     const cur = curSession();
     if (!cur.source) return null;
-    const req = typeof http === "function" ? http : undefined;
+    const req = typeof http === "function" ? async request => {
+      assertCurrent();
+      const response = await http({ ...request, signal: request.signal ? AbortSignal.any([request.signal, signal]) : signal });
+      assertCurrent();
+      return response;
+    } : undefined;
     const allow = Boolean(loopbackHttpAllowed?.());
-    if (!connection.state().connected) {
-      const login = await connection.restore({ ...cur, request: req, allowLoopbackHttp: allow, force });
-      if (!login) return null;
-      ls(LAST_LOGIN_STORAGE_KEY, String(login).toLowerCase());
-      syncAccount();
+    const state = connection.state();
+    if (!state.connected || state.actor !== cur.actor || state.source !== cur.source || state.base !== cur.apiBase
+      || (cur.expectedActor || cur.actor) && state.login.toLowerCase() !== (cur.expectedActor || cur.actor).toLowerCase()) {
+      gate("core", { background, group });
+      let replied = false;
+      const checkLogin = req && (async request => {
+        const response = await req(request);
+        if (response?.status) {
+          replied = true;
+          tracker.noteHeaders(response.headers);
+        }
+        return response;
+      });
+      const retry = force || (!background && connection.problem?.()?.transient);
+      const login = await connection.restore({ ...cur, request: checkLogin, allowLoopbackHttp: allow, force: retry });
+      assertCurrent();
+      if (!login) {
+        const problem = connection.problem?.();
+        if (problem?.code === "rate") tracker.noteRateError({ reset: problem.until });
+        if (problem?.code === "offline") tracker.noteOffline(problem.until);
+        else if (replied) answered();
+        if (problem?.transient) emit("status");
+        return null;
+      }
+      answered();
     }
-    return connection.client({ request: req, allowLoopbackHttp: allow, rate: tracker });
+    syncAccount();
+    const rate = {
+      noteHeaders: tracker.noteHeaders,
+      request(resource, work) {
+        gate(resource, { background, group });
+        return guarded(work, group);
+      },
+    };
+    return connection.client({ request: req, allowLoopbackHttp: allow, rate });
   }
 
-  async function readyClient(repo) {
+  async function readyClient(repo, options) {
     if (repo) await db.ready(repo);
-    const gh = await client();
-    if (!gh) throw new GitHubError("auth", 401);
-    return gh;
+    const gh = await client(options);
+    if (gh) return gh;
+    const problem = connection.problem?.();
+    const code = problem?.code || "not-connected";
+    throw new GitHubError(code, code === "auth" ? 401 : 0, problem?.until, problem?.message);
   }
 
   function gate(r = "core", opts = {}) {
-    if (tracker.allows(r, opts)) return;
-    throw opts.background && tracker.snapshot().offline
-      ? new GitHubError("offline")
-      : new GitHubError("rate", 429, tracker.blockedUntil(r, opts.group));
+    const refusal = tracker.refusal(r, opts);
+    if (refusal === "offline") throw new GitHubError("offline");
+    if (refusal) throw new GitHubError("rate", 429, tracker.blockedUntil(r, opts.group));
   }
 
   async function guarded(work, group = "default") {
+    const request = tracker.noteRequest();
     try {
       const ans = await work();
-      if (ans?.headers) tracker.noteHeaders(ans.headers);
+      assertCurrent();
       if (ans?.data?.rateLimit) tracker.noteGraphQL(ans.data.rateLimit);
       tracker.noteSuccess(group);
+      answered();
       return ans;
     } catch (e) {
-      if (e?.code === "offline") { tracker.setOnline(false); emit("status"); }
+      if (e?.status) answered();
+      if (e?.code === "offline") { tracker.noteLost(request); emit("status"); }
       else if (e?.code === "rate") { tracker.noteRateError(e, group); emit("status"); }
       throw e;
     }
   }
 
-  async function getCond(gh, repo, url, { accept, fresh = false, group = `detail:${repo}`, commitValidator = true, signal } = {}) {
-    const etag = fresh ? "" : db.rp(repo, false)?.validators.get(url)?.etag || "";
-    const a = await guarded(() => gh.conditional(url, { etag, ...(accept ? { accept } : {}), ...(signal ? { signal } : {}) }), group);
-    if (commitValidator && a.etag) db.setValidator(repo, url, a.etag);
-    return a;
-  }
-
-  async function fetchChecks(gh, repo, sha, { group, fresh = false, safe = false, cachedRuns = null } = {}) {
-    if (!sha) return null;
-    const rp = gh.repoPath(repo);
-    const u1 = gh.url(`${rp}/commits/${sha}/check-runs`, { per_page: PAGE_SIZE });
-    const u2 = gh.url(`${rp}/commits/${sha}/status`);
-    const ask = (u, forceFresh = fresh) => {
-      const p = getCond(gh, repo, u, { fresh: forceFresh, group });
-      return safe ? p.catch(() => null) : p;
+  function cachedPages(repo, number, section, items) {
+    const validators = db.rp(repo)?.validators;
+    return url => {
+      const v = validators?.get(url);
+      if (v?.number !== number || v.section !== section || !Array.isArray(items) || v.length !== items.length) return null;
+      const rows = items.slice(v.offset, v.offset + v.size);
+      return rows.length === v.size && !rows.some(r => r.patchDropped) ? { ...v, url, rows } : null;
     };
-    let [r1, r2] = await Promise.all([ask(u1), ask(u2)]);
-    if (r1?.status === 304 && r2?.status === 304) return { notMod: true, runs: Array.isArray(cachedRuns) ? cachedRuns : [] };
-    if (r1?.status === 304 && !cachedRuns) r1 = await ask(u1, true);
-    if (r2?.status === 304 && !cachedRuns) r2 = await ask(u2, true);
-    const prevRuns = Array.isArray(cachedRuns) ? cachedRuns : [];
-    const checkRuns = r1?.status === 304
-      ? prevRuns.filter(r => !String(r?.id || "").startsWith("status:"))
-      : (r1?.status === 200 && Array.isArray(r1.body?.check_runs) ? r1.body.check_runs.map(entities.slimCheckRun).filter(Boolean) : []);
-    const statuses = r2?.status === 304
-      ? prevRuns.filter(r => String(r?.id || "").startsWith("status:"))
-      : (r2?.status === 200 && Array.isArray(r2.body?.statuses) ? r2.body.statuses.map(entities.slimStatus).filter(Boolean) : []);
-    return { notMod: false, runs: [...checkRuns, ...statuses] };
   }
 
-  async function fetchPages(gh, repo, startUrl, maxPages, { accept, background, fresh } = {}) {
-    const out = [];
-    const pendingValidators = [];
-    let url = startUrl;
-    for (let pg = 0; url && pg < maxPages; pg++) {
-      gate("core", { background, group: `detail:${repo}` });
-      let ans = await getCond(gh, repo, url, { accept, fresh: fresh || pg > 0, commitValidator: false });
-      if (ans.status === 304) {
-        if (pg === 0) return { notModified: true, items: null };
-        ans = await getCond(gh, repo, url, { accept, fresh: true, commitValidator: false });
-      }
-      if (ans.etag) pendingValidators.push([url, ans.etag]);
-      if (Array.isArray(ans.body)) out.push(...ans.body);
-      url = ans.links?.next || "";
+  function savePages(repo, number, section, pages) {
+    const length = pages.reduce((n, p) => n + p.rows.length, 0);
+    const urls = new Set();
+    let offset = 0;
+    for (const { url, etag, links, size, total, rows } of pages) {
+      urls.add(url);
+      db.setValidator(repo, url, etag, { number, section, offset, length, links, size, total });
+      offset += rows.length;
     }
-    for (const [u, etag] of pendingValidators) db.setValidator(repo, u, etag);
-    return { notModified: false, items: out };
+    db.dropValidators(repo, (url, v) => v.number === number && v.section === section && !urls.has(url));
+  }
+
+  function invalidateItem(repo, number, kind) {
+    connection.forgetReads?.();
+    const key = itemKey(repo, number);
+    running.delete(`D:${key}|main`);
+    db.dropValidators(repo, (_, v) => v.number === number);
+    const prefix = `S:${repoKey(repo)}|`;
+    for (const k of running.keys()) {
+      if (k.startsWith(prefix) && k.slice(prefix.length).split(",").includes(String(number))) running.delete(k);
+    }
+    return LIST_STATES.filter(state => {
+      const lk = listKey(repo, kind, state);
+      const loading = running.delete(`L:${lk}`);
+      const partial = previews.delete(lk);
+      const stored = queryOf(repo, kind, state);
+      if (stored) db.putQuery(repo, kind, state, { ...stored, fetchedAt: 0, pages: stored.pages.map(page => ({ ...page, etag: "" })) });
+      return stored || loading || partial;
+    });
   }
 
   function list({ repo, kind = "pulls", state = "open" } = {}) {
     syncAccount();
     if (!REPO_RE.test(String(repo || "")) || !LIST_KINDS.includes(kind) || !LIST_STATES.includes(state)) {
-      return { items: null, fetchedAt: 0, complete: false, loading: false, error: null };
+      return emptyList();
     }
     const lk = listKey(repo, kind, state);
-    if (!db.rp(repo, false)?.loaded) void db.ready(repo).then(() => emit("lists", lk), () => {});
+    if (db.account && !db.rp(repo, false)?.loaded) void db.ready(repo).then(() => emit("lists", lk), () => {});
     const stored = queryOf(repo, kind, state);
     const loading = running.has(`L:${lk}`);
     const error = listErrors.get(lk) || null;
-    if (!stored) return { items: null, fetchedAt: 0, complete: false, loading, error };
-    const ids = stored.pages.flatMap(p => p.ids || []);
+    if (!stored) return { items: previews.get(lk) || null, partial: previews.has(lk), fetchedAt: 0, complete: false, loading, error };
+    const all = stored.pages.flatMap(p => p.ids || []);
+    const ids = [...new Set(all)].filter(id => {
+      const e = entityOf(repo, id);
+      return e && (state === "all" || (e.state === "open") === (state === "open"));
+    });
     const memo = listMemo.get(lk);
     let items = memo?.stored === stored && memo.len === ids.length
       && ids.every((id, i) => memo.items[i] === overlay(entityOf(repo, id)))
@@ -8796,84 +11024,64 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
       items = ids.map(id => overlay(entityOf(repo, id))).filter(Boolean);
       listMemo.set(lk, { stored, len: ids.length, items });
     }
-    return { items, fetchedAt: stored.fetchedAt || 0, complete: Boolean(stored.complete), loading, error };
+    return { items, fetchedAt: stored.fetchedAt || 0, complete: Boolean(stored.complete && items.length === all.length), continues: stored.complete === false, loading, error };
   }
 
-  function loadList({ repo, kind = "pulls", state = "open" } = {}, { fresh = false, background = false, onChunk = null, signal } = {}) {
+  function loadList({ repo, kind = "pulls", state = "open" } = {}, { fresh = false, background = false, force = false, onChunk = null } = {}) {
     checkRepo(repo);
     if (!LIST_KINDS.includes(kind) || !LIST_STATES.includes(state)) throw new GitHubError("invalid");
     syncAccount();
     const lk = listKey(repo, kind, state);
-    return dedupe(running, `L:${lk}`, async () => {
+    return dedupe(running, `L:${lk}`, async current => {
       try {
-        const gh = await readyClient(repo);
+        const gh = await readyClient(repo, { background, force, group: `list:${repo}` });
+        if (!current()) return list({ repo, kind, state });
         const stored = queryOf(repo, kind, state);
-        const prevPages = stored?.pages || [];
-        const pageUrl = p => gh.url(`${gh.repoPath(repo)}/${kind}`, { state, per_page: PAGE_SIZE, page: p });
-        const maxPages = kind === "issues" ? MAX_ISSUE_SCAN_PAGES : MAX_LIST_PAGES;
+        const previous = new Map();
+        for (const p of stored?.pages || []) {
+          if (!Array.isArray(p.ids) || !p.links) continue;
+          const rows = p.ids.map(id => entityOf(repo, id));
+          if (rows.every(Boolean)) previous.set(p.url, { ...p, rows, size: p.size ?? rows.length });
+        }
+        const url = gh.url(`${gh.repoPath(repo)}/${kind}`, { state, per_page: PAGE_SIZE, page: 1 });
+        const result = await readPages(gh.conditional, url, {
+          maxPages: kind === "issues" ? MAX_ISSUE_SCAN_PAGES : MAX_LIST_PAGES,
+          width: kind === "pulls" ? PAGE_CONCURRENCY : 1, limit: MAX_LIST_ITEMS, truncate: true,
+          previous: u => previous.get(u), fresh: fresh || listErrors.get(lk)?.code === "incomplete",
+          slim: r => entities.slimItem(r, repo), key: r => r.number, include: r => kind !== "issues" || r.kind === "issue",
+          onChunk(rows, progress) {
+            if (!current()) return;
+            const chunk = rows.map(overlay);
+            if (!stored) {
+              const shown = new Map((previews.get(lk) || []).map(row => [row.number, row]));
+              for (const row of chunk) shown.set(row.number, row);
+              previews.set(lk, [...shown.values()].sort((a, b) => b.number - a.number));
+              emit("lists", lk);
+            }
+            onChunk?.(chunk, progress);
+          },
+        });
+        assertCurrent();
+        if (!current()) return list({ repo, kind, state });
         const changedCards = [];
-        const pages = [];
-        let collected = 0;
-
-        const fetchPage = async (idx, url) => {
-          const prev = prevPages[idx]?.url === url ? prevPages[idx] : null;
-          gate("core", { background, group: `list:${repo}` });
-          const ans = await guarded(() => gh.conditional(url, { etag: fresh ? "" : prev?.etag || "", ...(signal ? { signal } : {}) }), `list:${repo}`);
-          const notMod = ans.status === 304 && Boolean(prev);
-          const links = notMod ? (ans.links?.next || ans.links?.last ? ans.links : prev.links) : ans.links;
-          let ids;
-          if (notMod) {
-            ids = prev.ids;
-          } else {
-            const slim = (Array.isArray(ans.body) ? ans.body : []).map(e => entities.slimItem(e, repo)).filter(Boolean);
-            changedCards.push(...db.putEntities(repo, slim));
-            ids = (kind === "issues" ? slim.filter(e => e.kind === "issue") : slim).map(e => e.number);
-          }
-          pages[idx] = { url, etag: ans.etag || (notMod ? prev.etag : ""), links, ids };
-          collected += ids.length;
-          return { notMod, links, rows: ids.map(id => overlay(entityOf(repo, id))).filter(Boolean) };
-        };
-
-        const p1 = await fetchPage(0, pageUrl(1));
-        const lastPg = p1.links?.last ? Number(new URL(p1.links.last).searchParams.get("page")) : 0;
-        const est = Math.min(maxPages, lastPg > 0 ? lastPg : (p1.links?.next ? 2 : 1));
-        let complete = !p1.links?.next;
-        if (!complete && collected < MAX_LIST_ITEMS && !p1.notMod) {
-          db.putQuery(repo, kind, state, { pages: pages.filter(Boolean), fetchedAt: now(), complete: false });
-          emit("lists", lk);
-        }
-        if (p1.rows.length) onChunk?.(p1.rows, { page: 1, done: 1, total: est });
-
-        const total = kind === "pulls" ? Math.min(MAX_LIST_PAGES, lastPg || MAX_LIST_PAGES) : maxPages;
-        let nextUrl = p1.links?.next || "";
-        for (let pg = 2; !complete && pg <= total && collected < MAX_LIST_ITEMS && (kind === "pulls" || nextUrl);) {
-          const batch = kind === "pulls"
-            ? Array.from({ length: Math.min(PAGE_CONCURRENCY, total - pg + 1) }, (_, i) => [pg + i, pageUrl(pg + i)])
-            : [[pg, nextUrl]];
-          pg += batch.length;
-          const resList = await Promise.all(batch.map(async ([n, u]) => [n, await fetchPage(n - 1, u)]));
-          for (const [n, rec] of resList) {
-            if (rec.rows.length) onChunk?.(rec.rows, { page: n, done: n, total: Math.max(n, kind === "pulls" ? total : est) });
-            nextUrl = rec.links?.next || "";
-            if (!nextUrl) { complete = true; break; }
-          }
-        }
-
-        const trimmed = [];
         let budget = MAX_LIST_ITEMS;
-        for (const p of pages.filter(Boolean)) {
-          if (budget <= 0) { complete = false; break; }
-          if (p.ids.length <= budget) { trimmed.push(p); budget -= p.ids.length; }
-          else { trimmed.push({ ...p, ids: p.ids.slice(0, budget) }); budget = 0; complete = false; }
-        }
-        db.putQuery(repo, kind, state, { pages: trimmed, fetchedAt: now(), complete });
+        const pages = result.pages.map(p => {
+          const rows = p.rows.slice(0, budget);
+          budget -= rows.length;
+          if (previous.get(p.url) !== p) changedCards.push(...db.putEntities(repo, rows));
+          else for (const row of rows) db.rp(repo).checkedAt.set(row, now());
+          return { url: p.url, etag: rows.length === p.rows.length ? p.etag : "", links: p.links, size: p.size, ids: rows.map(r => r.number) };
+        });
+        db.putQuery(repo, kind, state, { pages, fetchedAt: now(), complete: result.complete });
+        previews.delete(lk);
         listErrors.delete(lk);
         emit("lists", lk);
         if (changedCards.length) emit("cards", [...new Set(changedCards)]);
         return list({ repo, kind, state });
       } catch (e) {
-        if (!background || !queryOf(repo, kind, state)) {
-          listErrors.set(lk, { code: errCode(e), message: e?.message || "", at: now() });
+        if (!current()) return list({ repo, kind, state });
+        if (!quietMiss(e, background) || !(queryOf(repo, kind, state) || listErrors.has(lk))) {
+          listErrors.set(lk, { code: errCode(e), message: e?.message || "", reset: e?.reset, at: now() });
         }
         emit("lists", lk);
         throw e;
@@ -8881,10 +11089,10 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
     });
   }
 
-  function applyStates(repo, states) {
+  function applyStates(repo, states, revisions) {
     const changed = [];
     for (const [n, s] of states) {
-      if (!s) continue;
+      if (!s || revisionKey(entityOf(repo, n)) !== revisions.get(n)) continue;
       const patch = {
         draft: s.draft,
         state: s.state,
@@ -8898,12 +11106,12 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
       for (const k of ["mergedAt", "closedAt", "comments", "additions", "deletions", "changedFiles"]) {
         if (s[k] !== undefined && s[k] !== null) patch[k] = s[k];
       }
-      const ok = db.patchEntity(repo, n, p => ({
-        ...p,
-        ...patch,
-        merge: { behind: null, state: null, ...(p.merge || {}), ...(s.merge || {}) },
-        ...(s.headSha ? { head: { ...(p.head || { ref: "" }), sha: s.headSha } } : {}),
-      }));
+      const ok = db.patchEntity(repo, n, p => {
+        if (s.headSha) patch.head = { ...(p.head || { ref: "" }), sha: s.headSha };
+        if (s.base) patch.base = s.base;
+        const next = mergeEntity(p, patch);
+        return { ...next, merge: { behind: null, state: null, ...next.merge, ...s.merge } };
+      });
       if (ok) changed.push(itemKey(repo, n));
     }
     if (changed.length) emit("items", changed);
@@ -8915,33 +11123,27 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
     syncAccount();
     const allWanted = [...new Set(numbers)].filter(n => Number.isInteger(n) && n > 0);
     if (!allWanted.length) return Promise.resolve(new Map());
-    return dedupe(running, `S:${repoKey(repo)}|${allWanted.join(",")}`, async () => {
+    return dedupe(running, `S:${repoKey(repo)}|${allWanted.join(",")}`, async current => {
       await db.ready(repo);
-      const gh = await client();
+      const group = `states:${repo}`;
+      const gh = await client({ background, group });
       if (!gh) return new Map();
       const combined = new Map();
-      const group = `states:${repo}`;
       for (let i = 0; i < allWanted.length; i += entities.PULL_STATE_BATCH) {
         const wanted = allWanted.slice(i, i + entities.PULL_STATE_BATCH);
+        const revisions = new Map(wanted.map(n => [n, revisionKey(entityOf(repo, n))]));
         const at = now();
         let batchStates = null;
         if (graphqlState !== "unavailable") {
           const ask = async v => {
-            gate("graphql", { background, group });
             const q = entities.pullStateQuery(repo, wanted, v);
-            return { q, res: await guarded(() => gh.graphql(q.query, q.variables), group) };
+            return { q, res: await gh.graphql(q.query, q.variables) };
           };
           for (const variant of graphqlState === "rollup" ? ["rollup"] : ["counts", "rollup"]) {
             try {
               const { q, res } = await ask(variant);
               if (res.data?.repository == null && res.errors?.length) {
                 const types = res.errors.map(e => String(e?.type || "").toUpperCase());
-                if (types.includes("RATE_LIMITED")) {
-                  const err = new GitHubError("rate", 429);
-                  tracker.noteRateError(err, group);
-                  emit("status");
-                  throw err;
-                }
                 if (types.includes("FORBIDDEN")) throw new GitHubError("permissions", 403);
               }
               if (variant === "counts" && entities.isSchemaError(res.errors)) { graphqlState = "rollup"; continue; }
@@ -8960,30 +11162,59 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
           await runPool(wanted, 4, async n => {
             const e = entityOf(repo, n);
             const sha = e?.head?.sha || "";
-            const cachedChecks = detailOf(repo, n)?.checks;
-            gate("core", { background, group });
-            const [revR, chk] = await Promise.all([
-              getCond(gh, repo, gh.url(`${gh.repoPath(repo)}/pulls/${n}/reviews`, { per_page: PAGE_SIZE }), { group }).catch(() => null),
-              fetchChecks(gh, repo, sha, { group, safe: true, cachedRuns: cachedChecks?.sha === sha ? cachedChecks.runs : null }),
+            const previous = url => statePages.get(url);
+            const url = gh.url(`${gh.repoPath(repo)}/pulls/${n}/reviews`, { per_page: PAGE_SIZE });
+            const [reviews, checks] = await Promise.all([
+              readPages(gh.conditional, url, { maxPages: 5, slim: entities.slimReview, previous }).catch(() => null),
+              sha ? readChecks(gh, repo, sha, { previous }).catch(error => error) : null,
             ]);
-            const revs = revR?.status === 200 && Array.isArray(revR.body) ? revR.body.map(entities.slimReview).filter(Boolean) : null;
+            for (const page of reviews?.pages || []) {
+              const rows = page.rows.map(({ id, author, state }) => ({ id, author, state }));
+              remember(statePages, page.url, { ...page, rows }, 300);
+            }
+            for (const page of checks?.pages || []) remember(statePages, page.url, page, 300);
             const reqMeta = { requested: e?.requested || [], requestedTeams: e?.requestedTeams || [], at };
             batchStates.set(n, {
               draft: Boolean(e?.draft),
               state: e?.state || "open",
               updatedAt: e?.updatedAt || "",
               headSha: sha,
-              review: revs ? entities.reviewSummary(revs, reqMeta) : (e?.review || entities.reviewSummary([], reqMeta)),
-              checks: chk?.runs?.length ? entities.checksSummary(chk.runs, sha, at) : (e?.checks || entities.checksSummary([], sha, at)),
+              review: reviews ? entities.reviewSummary(reviews.rows, reqMeta) : (e?.review || entities.reviewSummary([], reqMeta)),
+              checks: checks?.runs ? entities.checksSummary(checks.runs, sha, at) : checks?.code === "incomplete" ? null : e?.checks || null,
               merge: e?.merge || { mergeable: "UNKNOWN", behind: null, state: null },
             });
           });
         }
-        applyStates(repo, batchStates);
+        if (!current()) return combined;
+        applyStates(repo, batchStates, revisions);
         for (const [k, v] of batchStates) combined.set(k, v);
       }
       return combined;
     });
+  }
+
+  function outbox(key) {
+    if (!failedPosts.has(key)) failedPosts.set(key, postBox(app, db.account, key));
+    return failedPosts.get(key);
+  }
+
+  const checkOnly = entry => entry.unknown && entry.code !== "post-missing";
+
+  function postMessage(e) {
+    if (e.code === "pull-changed") return pullChanged().message;
+    if (e.code === "post-missing") return t("GitHub did not show this post. Your copy is saved. Choose Retry to confirm and check again before resending.");
+    if (e.code === "post-matched") return t("A matching post is on GitHub; your copy was kept and not sent again.");
+    if (e.unknown) return t("GitHub may have received this post; Retry checks without sending it again.");
+    const reason = e.code ? new GitHubError(e.code).message : "";
+    return [reason, t("The post was not sent; your text is saved on this device.")].filter(Boolean).join(" ");
+  }
+
+  function failedFor(key) {
+    if (!db.account) return [];
+    const box = outbox(key);
+    try {
+      return box.read().filter(e => !box.active.has(e.id)).map(e => ({ ...e, failed: true, checkOnly: checkOnly(e), message: postMessage(e) }));
+    } catch { return []; }
   }
 
   function detail({ repo, number } = {}) {
@@ -8995,20 +11226,26 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
     const tl = s && (Array.isArray(s.comments) || Array.isArray(s.reviews))
       ? [...(s.comments || []), ...(s.reviews || [])].sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")))
       : null;
-    const comb = layer.apply(`detail:${key}`, { entity, body: s?.body || null, timeline: tl, checks: s?.checks || null, files: s?.files || null });
-    const extras = detailExtras.get(key) || null;
+    const revision = revisionKey(entity);
+    const checks = revision && s?.checks?.sha === entity.head.sha ? s.checks : null;
+    const files = revision && s?.filesRevision === revision ? s.files : null;
+    const comb = layer.apply(`detail:${key}`, { entity, body: s?.body || null, timeline: tl, checks, files });
+    const extra = detailExtras.get(key);
+    const extras = extra?.revision === revision ? extra : null;
     const map = sectionStates.get(key) || {};
     const mBusy = running.has(`D:${key}|main`);
-    const fBusy = running.has(`D:${key}|files`);
-    const sections = {};
-    for (const [n, field, busy] of [
-      ["item", "body", mBusy],
-      ["comments", "comments", mBusy],
-      ["reviews", "reviews", mBusy],
-      ["checks", "checks", mBusy],
-      ["files", "files", fBusy],
+    const fBusy = running.has(`D:${key}|files:${revision}`);
+    const sections = {}, stale = [];
+    for (const [n, value, busy] of [
+      ["item", s?.body, mBusy],
+      ["comments", s?.comments, mBusy],
+      ["reviews", s?.reviews, mBusy],
+      ["checks", checks, mBusy],
+      ["files", files, fBusy],
     ]) {
-      sections[n] = map[n] || (s?.[field] !== undefined ? "ready" : busy ? "loading" : "idle");
+      const state = map[n] === "loading" && !busy ? "" : map[n];
+      sections[n] = state && state !== "ready" ? state : value != null ? "ready" : busy ? "loading" : "idle";
+      if (state === "error" && value != null) stale.push(n);
     }
     return {
       entity,
@@ -9019,68 +11256,95 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
       commits: extras?.commits || null,
       extras,
       sections,
-      failed: [...(failedPosts.get(key) || [])],
+      stale,
+      truncated: s?.truncated || [],
+      failed: failedFor(key),
     };
   }
 
-  async function loadSection(gh, repo, number, sec, path, slimFn, { maxPages = 5, accept, background, fresh, onData, onDone } = {}) {
+  async function loadSection(gh, repo, number, sec, path, slimFn, { maxPages = 5, accept, fresh, background, onData, onDone, revision, current = () => true } = {}) {
     const key = itemKey(repo, number);
-    setSec(key, sec, "loading");
+    if (!background) setSec(key, sec, "loading");
     if (sec === "files") emit("detail", key);
     try {
-      const res = await fetchPages(gh, repo, gh.url(`${gh.repoPath(repo)}${path}`, { per_page: PAGE_SIZE }), maxPages, { accept, background, fresh });
-      if (!res.notModified && res.items) {
-        const arr = res.items.map(slimFn).filter(Boolean);
-        db.putDetail(repo, number, { [sec]: arr });
-        onData?.(arr);
-      } else if (!detailOf(repo, number)?.[sec]) {
-        db.putDetail(repo, number, { [sec]: [] });
-      }
+      const url = gh.url(`${gh.repoPath(repo)}${path}`, { per_page: PAGE_SIZE });
+      const { rows, pages, complete } = await readPages(gh.conditional, url, {
+        maxPages, truncate: true, slim: slimFn, key: r => r.id ?? `${r.status} ${r.path}`, accept, fresh,
+        previous: cachedPages(repo, number, sec, detailOf(repo, number)?.[sec]),
+      });
+      if (!current()) return [];
+      if (revision) await verifyPull(gh, repo, number, revision);
+      const truncated = (detailOf(repo, number)?.truncated || []).filter(name => name !== sec);
+      if (!complete) truncated.push(sec);
+      db.putDetail(repo, number, { [sec]: rows, truncated, ...(revision ? { filesRevision: revisionKey(revision) } : {}) });
+      savePages(repo, number, sec, pages);
+      if (complete) onData?.(rows);
       setSec(key, sec, "ready");
       emit("detail", key);
       onDone?.(sec);
       return detailOf(repo, number)?.[sec] || [];
     } catch (e) {
-      setSec(key, sec, "error");
+      if (!current()) return [];
+      if (!quietMiss(e, background) && (!revision || revisionKey(entityOf(repo, number)) === revisionKey(revision))) setSec(key, sec, "error");
       emit("detail", key);
       throw e;
     }
   }
 
-  function loadDetail({ repo, number, kind } = {}, { fresh = false, background = false, onSection = null } = {}) {
+  function loadDetail({ repo, number, kind } = {}, { fresh = false, background = false, force = false, onSection = null } = {}) {
     checkItem(repo, number);
     syncAccount();
     const key = itemKey(repo, number);
-    return dedupe(running, `D:${key}|main`, async () => {
-      const gh = await readyClient(repo);
+    return dedupe(running, `D:${key}|main`, async current => {
+      const group = `detail:${repo}`;
+      const failed = (e, ...sections) => {
+        if (!current()) return;
+        if (!quietMiss(e, background)) for (const name of sections) setSec(key, name, "error");
+        emit("detail", key);
+      };
+      const gh = await readyClient(repo, { background, force, group }).catch(e => {
+        failed(e, "item", "comments");
+        throw e;
+      });
+      if (!current()) return detail({ repo, number });
+      if (background) gate("core", { background, group });
       const known = entityOf(repo, number);
       const rp = gh.repoPath(repo);
       let resolved = kind || known?.kind || "";
-      const done = (n, st = "ready") => {
-        setSec(key, n, st);
+      const done = n => {
+        setSec(key, n, "ready");
         emit("detail", key);
-        if (st === "ready") onSection?.(n);
+        onSection?.(n);
       };
 
       const loadItem = async () => {
-        setSec(key, "item", "loading");
+        if (!background) setSec(key, "item", "loading");
         const pk = resolved === "pull" ? "pulls" : "issues";
-        const ans = await getCond(gh, repo, gh.url(`${rp}/${pk}/${number}`), { accept: HTML_TYPE, fresh });
-        if (ans.status === 200 && ans.body) {
-          let raw = ans.body;
-          if (pk === "issues" && raw.pull_request) {
-            resolved = "pull";
-            const prAns = await getCond(gh, repo, gh.url(`${rp}/pulls/${number}`), { accept: HTML_TYPE, fresh });
-            if (prAns.status === 200 && prAns.body) raw = prAns.body;
-          }
+        let url = gh.url(`${rp}/${pk}/${number}`);
+        const old = known && (pk !== "pulls" || known.base?.sha) && detailOf(repo, number)?.body;
+        const tag = db.rp(repo).validators.get(url);
+        const cached = old && tag?.number === number && tag.section === "body" ? tag : null;
+        let ans = await conditional(gh.conditional, url, cached, { accept: HTML_TYPE, fresh });
+        if (pk === "issues" && ans.body?.pull_request) {
+          resolved = "pull";
+          url = gh.url(`${rp}/pulls/${number}`);
+          ans = await conditional(gh.conditional, url, null, { accept: HTML_TYPE, fresh });
+        }
+        if (!current()) return null;
+        if (ans.status === 304) {
+          if (!entityOf(repo, number)) db.putEntities(repo, [known]);
+          db.rp(repo).checkedAt.set(known, now());
+          db.putDetail(repo, number, { body: old });
+        } else {
+          const raw = ans.body;
           const slim = entities.slimItem(raw, repo);
-          if (slim) {
-            db.putEntities(repo, [slim]);
-            emit("items", key);
-          }
+          if (slim?.number !== number) throw incomplete();
+          db.putEntities(repo, [slim]);
           db.putDetail(repo, number, {
             body: { html: typeof raw.body_html === "string" ? raw.body_html : null, text: typeof raw.body === "string" ? raw.body : "" },
           });
+          db.setValidator(repo, url, ans.etag, { number, section: "body" });
+          emit("items", key);
         }
         done("item");
         return entityOf(repo, number);
@@ -9088,9 +11352,9 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
 
       const loadReviews = () => loadSection(gh, repo, number, "reviews", `/pulls/${number}/reviews`, entities.slimReview, {
         accept: HTML_TYPE,
-        background,
         fresh,
-        onDone: onSection,
+        background,
+        current, onDone: onSection,
         onData: revs => db.patchEntity(repo, number, e => ({
           ...e,
           review: entities.reviewSummary(revs, { requested: e.requested || [], requestedTeams: e.requestedTeams || [], at: now() }),
@@ -9099,23 +11363,28 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
 
       const loadChecks = async sha => {
         if (!sha) { done("checks"); return; }
-        setSec(key, "checks", "loading");
+        if (!background) setSec(key, "checks", "loading");
         try {
           const prevChecks = detailOf(repo, number)?.checks;
-          const chk = await fetchChecks(gh, repo, sha, {
-            group: `detail:${repo}`,
-            fresh,
-            cachedRuns: prevChecks?.sha === sha ? prevChecks.runs : null,
+          const { runs, pages } = await readChecks(gh, repo, sha, {
+            fresh, previous: cachedPages(repo, number, "checks", prevChecks?.sha === sha ? prevChecks.runs : null),
           });
-          if (chk && !(chk.notMod && prevChecks)) {
-            const summary = entities.checksSummary(chk.runs, sha, now());
-            db.putDetail(repo, number, { checks: { sha, summary, runs: chk.runs } });
-            db.patchEntity(repo, number, e => ({ ...e, checks: summary }));
-            emit("items", key);
-          }
+          if (!current() || sha !== entityOf(repo, number)?.head?.sha) return;
+          const summary = entities.checksSummary(runs, sha, now());
+          db.putDetail(repo, number, { checks: { sha, summary, runs } });
+          savePages(repo, number, "checks", pages);
+          db.patchEntity(repo, number, e => ({ ...e, checks: summary }));
+          emit("items", key);
           done("checks");
         } catch (e) {
-          done("checks", "error");
+          if (current() && sha === entityOf(repo, number)?.head?.sha) {
+            if (e?.code === "incomplete") {
+              db.putDetail(repo, number, { checks: null });
+              db.patchEntity(repo, number, row => ({ ...row, checks: null }));
+              emit("items", key);
+            }
+            failed(e, "checks");
+          }
           throw e;
         }
       };
@@ -9124,94 +11393,214 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
       const itemP = loadItem();
       const tasks = [
         itemP,
-        loadSection(gh, repo, number, "comments", `/issues/${number}/comments`, entities.slimComment, { accept: HTML_TYPE, background, fresh, onDone: onSection }),
+        loadSection(gh, repo, number, "comments", `/issues/${number}/comments`, entities.slimComment, { accept: HTML_TYPE, fresh, background, current, onDone: onSection }),
       ];
-      if (startedAsPull) {
-        tasks.push(loadReviews(), known?.head?.sha ? loadChecks(known.head.sha) : itemP.then(e => loadChecks(e?.head?.sha || "")));
-      }
+      const checked = startedAsPull && known?.head?.sha;
+      if (startedAsPull) tasks.push(loadReviews());
+      if (checked) tasks.push(loadChecks(checked));
       const outcomes = await Promise.allSettled(tasks);
-      if (!startedAsPull && entityOf(repo, number)?.kind === "pull") {
-        await Promise.allSettled([loadReviews(), loadChecks(entityOf(repo, number)?.head?.sha || "")]);
+      if (!current()) return detail({ repo, number });
+      const latest = entityOf(repo, number);
+      if (latest?.kind === "pull" && (!checked || checked !== latest.head?.sha)) {
+        await Promise.allSettled([!startedAsPull && loadReviews(), loadChecks(latest.head?.sha || "")]);
       }
-      if (outcomes[0].status === "rejected") { done("item", "error"); throw outcomes[0].reason; }
+      if (outcomes[0].status === "rejected") { failed(outcomes[0].reason, "item"); throw outcomes[0].reason; }
       return detail({ repo, number });
     });
   }
 
-  function loadFiles({ repo, number } = {}, { fresh = false } = {}) {
+  const pullChanged = () => Object.assign(new Error(t("The pull request changed or could not be verified; nothing was submitted, so refresh and review it again.")), { code: "pull-changed" });
+
+  async function verifyPull(gh, repo, number, revision) {
+    const expected = revisionKey(revision);
+    const matches = () => expected && expected === revisionKey(entityOf(repo, number));
+    if (!matches()) throw pullChanged();
+    const pull = await gh.pull(repo, number, { fresh: true });
+    if (!matches() || pull?.number !== number) throw pullChanged();
+    if (revisionKey(pull) !== expected) {
+      const slim = entities.slimItem(pull, repo);
+      if (slim?.head?.sha) {
+        db.putEntities(repo, [slim]);
+        emit("items", itemKey(repo, number));
+      }
+      throw pullChanged();
+    }
+    return pull;
+  }
+
+  function loadFiles({ repo, number } = {}, { fresh = false, background = false } = {}) {
     checkItem(repo, number);
     syncAccount();
-    const key = itemKey(repo, number);
-    return dedupe(running, `D:${key}|files`, async () => loadSection(
-      await readyClient(repo), repo, number, "files", `/pulls/${number}/files`, entities.slimFile, { maxPages: 10, fresh }
+    const revision = entityOf(repo, number);
+    const key = revisionKey(revision);
+    if (!key) return Promise.reject(pullChanged());
+    return dedupe(running, `D:${itemKey(repo, number)}|files:${key}`, async () => loadSection(
+      await readyClient(repo, { background, group: `detail:${repo}` }), repo, number, "files", `/pulls/${number}/files`, entities.slimFile,
+      { maxPages: 10, fresh: fresh || detailOf(repo, number)?.filesRevision !== key, background, revision }
     ));
   }
 
-  async function loadExtras({ repo, number } = {}) {
+  async function loadExtras({ repo, number } = {}, { background = false } = {}) {
     checkItem(repo, number);
-    if (graphqlState === "unavailable") return null;
+    if (graphqlState === "unavailable") return "unavailable";
     syncAccount();
-    const gh = await client();
-    if (typeof gh?.graphql !== "function") return null;
+    const revision = revisionKey(entityOf(repo, number));
     try {
+      const gh = await readyClient(null, { background, group: `extras:${repo}` });
+      if (typeof gh.graphql !== "function") return "unavailable";
       const q = entities.pullThreadsQuery(repo, number);
-      const parsed = entities.parsePullExtras((await guarded(() => gh.graphql(q.query, q.variables), `extras:${repo}`)).data);
-      if (parsed) {
-        const k = itemKey(repo, number);
-        remember(detailExtras, k, parsed, 300);
-        emit("detail", k);
-      }
-      return parsed;
-    } catch {
-      return null;
+      const parsed = entities.parsePullExtras((await gh.graphql(q.query, q.variables)).data);
+      if (!parsed) return "unavailable";
+      const current = entityOf(repo, number);
+      if (revisionKey(current) !== revision || (revision && parsed.headSha !== current.head.sha)
+        || (parsed.baseSha && parsed.baseSha !== current?.base?.sha) || (parsed.baseRef && parsed.baseRef !== current?.base?.ref)) return "unavailable";
+      const k = itemKey(repo, number);
+      remember(detailExtras, k, { ...parsed, revision }, 300);
+      emit("detail", k);
+      return "ready";
+    } catch (e) {
+      return mayPass(e) ? "retry" : "unavailable";
     }
   }
 
-  function postMutation({ repo, number, pending, patchEntity, writeFn, settledEntity, failMeta }) {
+  async function postHistory(gh, repo, number, entry) {
+    const review = entry.kind === "review";
+    const path = review ? `/pulls/${number}/reviews` : `/issues/${number}/comments`;
+    const url = gh.url(gh.repoPath(repo) + path, { per_page: PAGE_SIZE });
+    const login = connection.state().login?.toLowerCase();
+    if (!login) throw sessionChanged();
+    const text = entry.body.replace(/\r\n/g, "\n");
+    const { rows } = await readPages(gh.conditional, url, {
+      maxPages: 50, fresh: true, accept: FULL_TYPE,
+      slim(row) {
+        if (!Number.isSafeInteger(row?.id) || row.id <= 0) return null;
+        const result = { id: row.id };
+        if (!entry.unknown || row.id <= entry.seenThroughId) return result;
+        if (!row.user?.login) return null;
+        if (row.user.login.toLowerCase() !== login) return result;
+        if (review && (!row.commit_id || !row.state)) return null;
+        if (review && (row.state !== entry.state || row.commit_id !== entry.sha)) return result;
+        if (typeof row.body !== "string" && !(review && row.body == null && !text)) return null;
+        if ((row.body || "").replace(/\r\n/g, "\n") === text) result.post = review ? entities.slimReview(row) : entities.slimComment(row);
+        return result;
+      },
+    });
+    assertCurrent();
+    return { seenThroughId: Math.max(0, ...rows.map(row => row.id)), match: rows.find(row => row.post)?.post };
+  }
+
+  async function checkDelivery(repo, number, box, entry, resend) {
+    const gh = await readyClient(null, { group: "posts" });
+    const { seenThroughId, match } = await postHistory(gh, repo, number, entry);
+    if (!sameValue(box.read().find(e => e.id === entry.id), entry)) throw new GitHubError("invalid");
+    if (!match && !checkOnly(entry)) return resend(seenThroughId);
+    const delivered = match && Number.isSafeInteger(entry.seenThroughId);
+    const next = delivered ? null : { ...entry, code: match ? "post-matched" : "post-missing" };
+    box.replace(entry.id, next);
+    emit("detail", itemKey(repo, number));
+    if (delivered) return match;
+    throw Object.assign(new Error(postMessage(next)), { code: next.code });
+  }
+
+  function postMutation(options) {
+    const { repo, number, failMeta, retryId } = options;
+    syncAccount();
+    const box = outbox(itemKey(repo, number));
+    const old = box.read().find(e => (!retryId || e.id === retryId) && e.kind === failMeta.kind && e.event === failMeta.event && e.body === failMeta.body);
+    if (retryId && !old) throw new GitHubError("invalid");
+    if (old && box.active.has(old.id)) {
+      if (old.sha !== failMeta.sha) throw pullChanged();
+      return box.active.get(old.id);
+    }
+    const send = seenThroughId => writePost(options, box, old, seenThroughId);
+    if (old?.unknown) return dedupe(running, `verify:${old.id}`, () => checkDelivery(repo, number, box, old, send));
+    return send();
+  }
+
+  function writePost({ repo, number, pending, patchEntity, writeFn, settledEntity, failMeta }, box, old, seenThroughId) {
     const key = itemKey(repo, number);
-    let posted = null;
-    return optimistic(layer, {
+    pending.id = old?.id || `pending-${require("node:crypto").randomUUID()}`;
+    const entry = { id: pending.id, at: pending.at, ...failMeta, unknown: false };
+    if (!old?.unknown) box.replace(entry.id, entry);
+    let posted = null, attempted = false;
+    const send = async submit => {
+      box.replace(entry.id, { ...entry, seenThroughId, unknown: true });
+      attempted = true;
+      const result = await submit();
+      if (!result?.id) throw new GitHubError("failed");
+      return result;
+    };
+    const job = optimistic(layer, {
       key: [`detail:${key}`, `item:${key}`],
       patch: (rec, lk) => (lk.startsWith("detail:") ? { ...rec, timeline: [...(rec?.timeline || []), pending] } : patchEntity(rec)),
       write: async () => {
-        const gh = await readyClient(null);
-        posted = await writeFn(gh);
+        const gh = await readyClient(null, { group: "posts" });
+        seenThroughId ??= (await postHistory(gh, repo, number, entry)).seenThroughId;
+        posted = await writeFn(gh, send);
         const f = posted.kind === "review" ? "reviews" : "comments";
         const cur = detailOf(repo, number)?.[f] || [];
         if (!cur.some(x => x.id === posted.id)) db.putDetail(repo, number, { [f]: [...cur, posted] });
-        emit("detail", key);
+        box.replace(entry.id);
         return posted;
       },
       settled: (live, lk) => (lk.startsWith("detail:")
         ? Boolean(posted && (live?.timeline || []).some(e => e.id === posted.id))
         : Boolean(posted) && settledEntity(live)),
     }).catch(e => {
-      const cur = failedPosts.get(key) || [];
-      cur.push({ id: pending.id, ...failMeta, at: pending.at, failed: true, code: errCode(e), message: e?.message || "" });
-      failedPosts.set(key, cur);
-      emit("detail", key);
+      const refused = e?.notSent || (e?.status >= 300 && e.status < 500 && e.status !== 408);
+      if (valid() && (attempted ? refused : !old?.unknown)) box.replace(entry.id, { ...entry, code: errCode(e) });
       throw e;
+    }).finally(() => {
+      box.active.delete(entry.id);
+      emit("detail", key);
     });
+    box.active.set(entry.id, job);
+    return job;
+  }
+
+  async function ensureInbox() {
+    const part = db.ip();
+    if (!part || part.loaded) return part?.value || null;
+    const starting = !part.loading;
+    await db.inboxReady();
+    if (starting && !part.retired && part.value?.rows.length) emit("inbox");
+    return part.value;
   }
 
   const ensureCards = () => (cardsLoading && cardsAccount === db.account
     ? cardsLoading
     : (cardsAccount = db.account, cardsLoading = db.cardsReady().then(() => emit("cards")).catch(() => null)));
 
+  function cardHit(card, fetchedAt = 0) {
+    return card ? { ...card, fetchedAt, stale: cacheAge(fetchedAt, now()) >= CARD_REUSE_MS } : null;
+  }
+
   function lookup(url) {
     const at = parseCardUrl(url);
-    if (!at) return null;
-    syncAccount();
+    if (!at || !isCardBaseCompatible(curSession().apiBase, { allowLoopbackHttp: loopbackHttpAllowed() })) return null;
+    if (!syncAccount()) return null;
     const cp = db.cp(false);
-    if (!cp?.loaded) { void ensureCards(); return null; }
-    let best = at.kind === "issue" || at.kind === "pull" ? entities.cardOf(entityOf(at.repo, at.number)) : null;
-    const stored = cp.cards.get(cardKey(at))?.card || null;
-    if (stored && (!best || String(stored.updated || "") > String(best.updated || ""))) best = stored;
-    if (!best && at.kind === "commit" && at.sha.length < 40) {
+    if (!cp?.loaded) void ensureCards();
+    const row = at.number ? entityOf(at.repo, at.number) : null;
+    const hit = row && cardHit(entities.cardOf(row), db.rp(at.repo).checkedAt.get(row));
+    const key = cardKey(at);
+    let stored = cp?.cards.get(key);
+    if (!stored && cp && at.kind === "commit" && at.sha.length < 40) {
       const pfx = `${at.repo.toLowerCase()}@${at.sha}`;
-      for (const [k, e] of cp.cards) if (k.startsWith(pfx)) { best = e.card; break; }
+      for (const [k, e] of cp.cards) if (k.startsWith(pfx)) { stored = e; break; }
     }
-    return best;
+    const current = now();
+    const missingAt = cardMemo.get(key)?.gone?.at ?? (stored?.card === null ? stored.at : null);
+    if (missingAt != null) {
+      const age = cacheAge(missingAt, current);
+      return hit && Number.isFinite(age) && cacheAge(hit.fetchedAt, current) < age ? hit : null;
+    }
+    const card = cardHit(stored?.card, stored?.at);
+    if (!card || !hit) return card || hit;
+    const newer = card.updated === hit.updated
+      ? cacheAge(card.fetchedAt, current) <= cacheAge(hit.fetchedAt, current)
+      : card.updated > hit.updated;
+    return newer ? card : hit;
   }
 
   async function fetchCard(url, opts = {}) {
@@ -9220,41 +11609,56 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
     if (!isCardBaseCompatible(curSession().apiBase, { allowLoopbackHttp: loopbackHttpAllowed() })) {
       return opts?.status ? { state: "mismatch" } : null;
     }
+    syncAccount();
     const key = cardKey(at);
+    const name = at.kind === "repo" ? repoKey(at.repo) : key;
+    const noCard = missed => {
+      if (missed) remember(missedCards, name, true, MAX_SESSION_CARDS);
+      return { card: null };
+    };
     if (!opts?.force) {
       const m = cardMemo.get(key);
-      if (m?.gone && now() - m.gone.at < CARD_GONE_MS) return opts?.status ? { state: "gone", status: m.gone.status } : null;
-      if (m?.fetchedAt && now() - m.fetchedAt < CARD_REUSE_MS) return lookup(url) || m.card || null;
+      if (m?.gone && cacheAge(m.gone.at, now()) < CARD_GONE_MS) {
+        return lookup(url) || (opts?.status ? { state: "gone", status: m.gone.status } : null);
+      }
+      if (cacheAge(m?.fetchedAt, now()) < CARD_REUSE_MS) return lookup(url) || cardHit(m.card, m.fetchedAt);
       syncAccount();
       await ensureCards();
       const s = db.cp(false)?.cards.get(key) || null;
-      if (s?.card && now() - (+s.at || 0) < CARD_REUSE_MS) return lookup(url) || s.card;
+      if (s?.card && cacheAge(s.at, now()) < CARD_REUSE_MS) return lookup(url) || cardHit(s.card, s.at);
     }
+    if (!valid()) return null;
     const out = await dedupe(running, `C:${key}`, async () => {
       try {
-        const gh = await client();
-        if (!gh) return { card: null };
+        const gh = await client({ background: !opts?.force, group: "cards" });
+        if (!gh) return noCard(connection.problem?.()?.transient);
         await ensureCards();
-        gate("core", { group: "cards" });
         const rp = gh.repoPath(at.repo);
         const path = at.kind === "repo" ? rp : at.kind === "commit" ? `${rp}/commits/${at.sha}` : `${rp}/issues/${at.number}`;
         const s = db.cp(false)?.cards.get(key) || null;
-        const ans = await guarded(() => gh.conditional(gh.url(path), { etag: s?.etag || "" }), "cards");
+        const ans = await conditional(gh.conditional, gh.url(path), s?.card ? s : null);
         const card = ans.status === 304 && s ? s.card : cardSummary(ans.body, at);
         if (card) {
           remember(cardMemo, key, { card, fetchedAt: now() }, MAX_SESSION_CARDS);
           db.putCard(key, card, ans.etag || "");
+          if (!sameValue(s?.card, card)) emit("cards", name);
         }
-        return { card };
+        return { card: card && lookup(url) };
       } catch (e) {
         if (!QUIET_FAILURES.has(errCode(e))) logger?.warn?.("projects.fetch-failed", { code: errCode(e) });
         if (e?.code === "access" && (e.status === 404 || e.status === 410)) {
+          const previous = lookup(url);
           remember(cardMemo, key, { gone: { at: now(), status: e.status } }, MAX_SESSION_CARDS);
+          if (previous) {
+            db.putCard(key, null);
+            emit("cards", name);
+          }
           return { goneStatus: e.status };
         }
-        return { card: null };
+        return noCard(unanswered(e));
       }
     });
+    if (!valid()) return null;
     return out?.goneStatus ? (opts?.status ? { state: "gone", status: out.goneStatus } : null) : out?.card || null;
   }
 
@@ -9280,45 +11684,62 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
     loadDetail,
     loadFiles,
     loadExtras,
-    invalidateItem: (repo, n) => db.dropValidators(repo, u => u.includes(`/${n}`) || u.endsWith("/pulls") || u.endsWith("/issues")),
-    async comment({ repo, number, body }) {
-      checkRepo(repo);
-      const text = String(body || "").trim();
-      if (!text) throw new Error(t("Write a comment first."));
-      const pending = { id: `pending-${++seq}`, kind: "comment", author: connection.state().login || "", body: text, at: new Date(now()).toISOString(), pending: true };
+    invalidateItem,
+    async comment({ repo, number, body, retryId }) {
+      checkItem(repo, number);
+      const text = String(body || "");
+      if (!text.trim()) throw new Error(t("Write a comment first."));
+      const pending = { kind: "comment", author: connection.state().login || "", body: text, at: new Date(now()).toISOString(), pending: true };
       const bump = r => ({ ...r, comments: (+r?.comments || 0) + 1 });
       return postMutation({
         repo,
         number,
         pending,
+        retryId,
         failMeta: { kind: "comment", body: text },
         patchEntity: bump,
         settledEntity: () => true,
-        writeFn: async gh => {
-          const ans = await guarded(() => gh.addComment(repo, number, text), "posts");
+        writeFn: async (gh, send) => {
+          const ans = await send(() => gh.addComment(repo, number, text));
           db.dropValidators(repo, u => u.includes(`/issues/${number}/comments`));
           db.patchEntity(repo, number, bump);
-          return entities.slimComment(ans) || { ...pending, id: `c-${pending.id}`, pending: false };
+          return entities.slimComment(ans);
         },
       });
     },
-    async review({ repo, number, event, body = "" }) {
-      checkRepo(repo);
+    async mergePull({ repo, number, method, revision }) {
+      checkItem(repo, number);
+      const gh = await readyClient(repo, { group: "posts" });
+      const pull = await verifyPull(gh, repo, number, revision);
+      if (pull.state !== "open" || pull.draft) throw pullChanged();
+      try {
+        const result = await gh.mergePull(repo, number, { method, sha: pull.head.sha });
+        if (result?.merged !== true) throw new Error(t("GitHub did not merge the pull request."));
+      } catch (error) {
+        if (error?.status !== 409) throw error;
+        await loadDetail({ repo, number, kind: "pull" }, { fresh: true }).catch(() => null);
+        throw pullChanged();
+      }
+    },
+    async review({ repo, number, event, body = "", revision, retryId }) {
+      checkItem(repo, number);
       const state = REVIEW_EVENTS[event];
-      const text = String(body || "").trim();
+      const text = String(body || "");
       if (!state) throw new Error(t("Unknown action."));
-      if (!text && event !== "APPROVE") {
+      if (!text.trim() && event !== "APPROVE") {
         throw new Error(t(event === "REQUEST_CHANGES" ? "Say what should change." : "Write a comment first."));
       }
+      if (!revisionKey(revision)) throw pullChanged();
       const viewer = connection.state().login || "";
       const login = viewer.toLowerCase();
       const known = entityOf(repo, number);
       if (event !== "COMMENT" && known && (known.kind !== "pull" || known.state !== "open" || known.author.toLowerCase() === login)) {
-        throw new Error(t("Only an open pull request by someone else can be reviewed here."));
+        throw new GitHubError("review-unavailable");
       }
-      const pending = { id: `pending-${++seq}`, kind: "review", state, author: viewer, body: text, at: new Date(now()).toISOString(), pending: true };
+      const pending = { kind: "review", state, author: viewer, body: text, at: new Date(now()).toISOString(), pending: true };
       const opinion = state !== "COMMENTED";
       const applyRev = e => {
+        if (revisionKey(e) !== revisionKey(revision)) return e;
         const latest = { ...e?.review?.latest, ...(opinion ? { [login]: state } : {}) };
         const req = (e?.requested || []).filter(n => n.toLowerCase() !== login);
         return {
@@ -9326,7 +11747,7 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
           requested: req,
           review: entities.reviewSummary(
             Object.entries(latest).map(([author, v]) => ({ author, state: v })),
-            { requested: req, requestedTeams: e?.requestedTeams || [], at: now() }
+            { requested: req, requestedTeams: e?.requestedTeams || [], at: now(), participants: [...(e?.review?.reviewedBy || []), login] }
           ),
         };
       };
@@ -9334,29 +11755,30 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
         repo,
         number,
         pending,
-        failMeta: { kind: "review", event, state, body: text },
+        retryId,
+        failMeta: { kind: "review", event, state, body: text, sha: revision.head.sha },
         patchEntity: applyRev,
         settledEntity: live => !opinion || live?.review?.latest?.[login] === state,
-        writeFn: async gh => {
-          if (event !== "COMMENT" && !known) {
-            const p = await guarded(() => gh.pull(repo, number), "posts");
-            if (p?.state !== "open" || String(p?.user?.login || "").toLowerCase() === login) {
-              throw new Error(t("Only an open pull request by someone else can be reviewed here."));
-            }
+        writeFn: async (gh, send) => {
+          const p = await verifyPull(gh, repo, number, revision);
+          if (event !== "COMMENT" && (p.state !== "open" || String(p.user?.login || "").toLowerCase() === login)) {
+            throw new GitHubError("review-unavailable");
           }
-          const ans = await guarded(() => gh.review(repo, number, { event, body: text }), "posts");
+          const ans = await send(() => gh.review(repo, number, { event, body: text, sha: p.head.sha }));
           db.dropValidators(repo, u => u.includes(`/pulls/${number}/reviews`));
           db.patchEntity(repo, number, applyRev);
-          return entities.slimReview(ans) || { ...pending, id: `r-${pending.id}`, pending: false };
+          return entities.slimReview(ans);
         },
       });
     },
     discardFailed({ repo, number, id } = {}) {
+      syncAccount();
       const k = itemKey(repo, number);
-      const kept = (failedPosts.get(k) || []).filter(e => e.id !== id);
-      if (kept.length) failedPosts.set(k, kept);
-      else failedPosts.delete(k);
+      const box = outbox(k);
+      if (box.active.has(id) || !box.read().some(e => e.id === id)) return false;
+      box.replace(id);
       emit("detail", k);
+      return true;
     },
     lookup,
     fetchCard,
@@ -9365,15 +11787,15 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
         checkRepo(repo);
         if (!BRANCH_RE.test(String(branch || "")) || !connected()
           || !isCardBaseCompatible(curSession().apiBase, { allowLoopbackHttp: loopbackHttpAllowed() })
-          || !tracker.allows("core", { background: true, group: "heads" })) {
+          || tracker.refusal("core", { background: true, group: "heads" })) {
           return null;
         }
-        const gh = await client();
+        const gh = await client({ background: true, group: "heads" });
         if (!gh) return null;
         const k = `${repoKey(repo)}|${branch}`;
         const prev = heads.get(k);
         const refPath = String(branch).split("/").map(encodeURIComponent).join("/");
-        const ans = await guarded(() => gh.conditional(gh.url(`${gh.repoPath(repo)}/git/ref/heads/${refPath}`), { etag: prev?.etag || "" }), "heads");
+        const ans = await conditional(gh.conditional, gh.url(`${gh.repoPath(repo)}/git/ref/heads/${refPath}`), prev?.sha ? prev : null);
         const notMod = ans.status === 304 && Boolean(prev);
         const sha = notMod ? prev.sha : String(ans.body?.object?.sha || "");
         if (!SHA_RE.test(sha)) return null;
@@ -9386,33 +11808,32 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
     },
     inbox() {
       syncAccount();
-      const v = db.ip(false)?.value || null;
-      if (!v) void db.inboxReady().then(() => emit("inbox"), () => {});
+      const part = db.ip();
+      if (part && !part.loaded && !part.loading) void ensureInbox().catch(() => {});
+      const v = part?.value;
       return v ? { rows: v.rows, fetchedAt: v.fetchedAt } : null;
     },
     reviewRequests({ repos = [] } = {}, { background = true } = {}) {
       return dedupe(running, "inbox", async () => {
         const wanted = [...new Set((Array.isArray(repos) ? repos : []).filter(r => REPO_RE.test(String(r || ""))).map(String))];
         syncAccount();
-        const gh = wanted.length && connected() ? await client() : null;
-        if (!gh) return null;
-        await db.inboxReady();
-        const prev = db.ip(false)?.value || null;
+        if (!wanted.length || !connected()) return null;
+        const gh = await readyClient(null, { background, group: "inbox" });
+        const prev = await ensureInbox();
         const used = {};
         const rows = new Map();
-        for (let i = 0; i < wanted.length; i += 10) {
-          const q = ["is:open", "is:pr", "review-requested:@me", "archived:false", ...wanted.slice(i, i + 10).map(r => `repo:${r}`)].join(" ");
-          const url = gh.url("/search/issues", { q, per_page: 50, sort: "updated", order: "desc" });
-          gate("search", { background, group: "inbox" });
-          const st = prev?.validators?.[url];
-          const ans = await guarded(() => gh.conditional(url, { etag: st?.etag || "" }), "inbox");
-          const found = ans.status === 304 && st
-            ? st.rows
-            : (Array.isArray(ans.body?.items) ? ans.body.items : []).map(entities.inboxRowOf).filter(Boolean);
-          used[url] = { etag: ans.etag || "", rows: found };
-          for (const r of found) rows.set(r.id, r);
+        for (let i = 0; i < wanted.length; i += INBOX_GROUP) {
+          const group = wanted.slice(i, i + INBOX_GROUP);
+          const q = ["is:open", "is:pr", "review-requested:@me", "archived:false", ...group.map(r => `repo:${r}`)].join(" ");
+          const url = gh.url("/search/issues", { q, per_page: SEARCH_PAGE_SIZE, sort: "updated", order: "desc" });
+          const result = await readPages(gh.conditional, url, {
+            maxPages: INBOX_LIMIT / SEARCH_PAGE_SIZE, limit: INBOX_LIMIT, truncate: true,
+            field: "items", slim: entities.inboxRowOf, previous: u => prev?.validators?.[u],
+          });
+          for (const page of result.pages) used[page.url] = page;
+          for (const row of result.rows) rows.set(row.id, row);
         }
-        const sorted = [...rows.values()].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+        const sorted = [...rows.values()].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))).slice(0, INBOX_LIMIT);
         db.putInbox({ rows: sorted, fetchedAt: now(), validators: used });
         if (!sameValue(sorted, prev?.rows || null)) emit("inbox");
         return sorted;
@@ -9424,21 +11845,16 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
       await Promise.allSettled([ensureCards(), ...wanted.map(r => db.ready(r))]);
       emit("lists", wanted.map(repoKey));
     },
-    status() {
-      const { offline, offlineSince, blockedUntil, ...rate } = tracker.snapshot();
-      return { rate, offline, offlineSince, blockedUntil, graphql: graphqlState, account: db.account, connected: connected() };
-    },
+    status: () => projectStatus(tracker, graphqlState, db.account, connected()),
     setOnline(v) {
-      tracker.setOnline(Boolean(v));
-      if (v) connection.noteOnline?.();
-      emit("status");
+      if (v) { tracker.noteAnswer(); connection.noteOnline?.(); backOnline(); }
+      else { tracker.noteOffline(); emit("status"); }
     },
     async clear() {
       await db.clear();
       for (const m of clearables) m.clear();
       cardsLoading = null;
       graphqlState = "unknown";
-      for (const r of ["lists", "items", "cards", "inbox"]) emit(r);
     },
     flush: () => db.flush(),
     async dispose() {
@@ -9449,6 +11865,392 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
       await db.dispose();
     },
   });
+}
+
+module.exports = {
+  DEVICE_ID_KEY, MAX_PATCH_BYTES, LIST_KINDS, LIST_STATES, DATA_REASONS,
+  MAX_LIST_PAGES, MAX_ISSUE_SCAN_PAGES, MAX_LIST_ITEMS, PAGE_CONCURRENCY,
+  CARD_REUSE_MS, CARD_GONE_MS, MAX_SESSION_CARDS, REPO_STATE_REUSE_MS,
+  LAST_LOGIN_STORAGE_KEY, deviceIdOf, createProjectsStore, createRateTracker,
+  createProjectsData, createRepoStates,
+};
+
+},
+"orbit-core/projects/store.js": (module, exports) => {
+"use strict";
+
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { repoKey, itemKey, mergeEntity, sameValue } = __orbitUse("orbit-core/projects/entities.js");
+
+const SNAPSHOT_VERSION = 1;
+const DEVICE_ID_KEY = "orbit-projects-device";
+const MAX_PATCH_BYTES = 200 * 1024;
+
+const slug = r => repoKey(r).replace(/[^a-z0-9._-]+/g, ".");
+const posInt = k => {
+  const n = Number(k);
+  return Number.isInteger(n) && n > 0 ? n : null;
+};
+
+const trimMap = (map, limit, score) => {
+  if (map.size <= limit) return;
+  const top = [...map.entries()].sort((a, b) => score(b[1]) - score(a[1])).slice(0, limit);
+  map.clear();
+  for (const [k, v] of top) map.set(k, v);
+};
+const hydrate = (map, obj, keyOf, ok) => {
+  for (const [raw, v] of Object.entries(obj || {})) {
+    const k = keyOf(raw);
+    if (k !== null && !map.has(k) && ok(v)) map.set(k, v);
+  }
+};
+
+function deviceIdOf(app) {
+  const stored = app?.loadLocalStorage?.(DEVICE_ID_KEY);
+  if (typeof stored === "string" && /^[a-z0-9-]{6,40}$/i.test(stored)) return stored;
+  let fresh = "";
+  try {
+    fresh = require("node:crypto").randomBytes(6).toString("hex");
+  } catch {
+    fresh = Math.random().toString(16).slice(2, 14).padEnd(12, "0");
+  }
+  try { app?.saveLocalStorage?.(DEVICE_ID_KEY, fresh); } catch {}
+  return fresh;
+}
+
+function trimDetail(d) {
+  if (!Array.isArray(d?.files)) return d;
+  let kept = 0;
+  return {
+    ...d,
+    files: d.files.map(f => {
+      if (typeof f?.patch !== "string" || (kept += Buffer.byteLength(f.patch, "utf8")) <= MAX_PATCH_BYTES) return f;
+      const { patch: _, ...rest } = f;
+      return { ...rest, patchDropped: true };
+    }),
+  };
+}
+
+function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelayMs = 1000, storageReady = null, onError = null } = {}) {
+  const device = deviceIdOf(app);
+  const dir = `${String(pluginDir || ".obsidian/plugins/orbit-projects").replace(/\/+$/, "")}/snapshots`;
+  const pathOf = n => `${dir}/${n}.${device}.json`;
+  const parts = new Map();
+  let account = "";
+  let dirReady = false;
+  let timer = null;
+  let flushing = Promise.resolve();
+  let disposed = false;
+  const fs = () => app?.vault?.adapter || null;
+
+  async function readJson(fp) {
+    if (storageReady) await storageReady;
+    const a = fs();
+    if (typeof a?.read !== "function") return null;
+    try {
+      if (typeof a.exists === "function" && !(await a.exists(fp))) return null;
+      const raw = await a.read(fp);
+      return typeof raw === "string" && raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function writeJson(fp, payload) {
+    if (storageReady) await storageReady;
+    const a = fs();
+    if (!dirReady && typeof a.mkdir === "function") {
+      if (typeof a.exists !== "function" || !(await a.exists(dir))) await a.mkdir(dir);
+      dirReady = true;
+    }
+    await a.write(fp, JSON.stringify(payload));
+  }
+
+  const mark = p => {
+    if (!p || p.retired || disposed) return;
+    p.needsSave = true;
+    if (!timer) {
+      timer = setTimeout(() => {
+        timer = null;
+        void flush();
+      }, saveDelayMs);
+    }
+  };
+  const reset = () => {
+    for (const p of parts.values()) p.retired = true;
+    parts.clear();
+  };
+  const part = (id, create, init) => {
+    if (!account) return null;
+    let p = parts.get(id);
+    if (!p && create) {
+      p = { id, account, loaded: false, loading: null, needsSave: false, retired: false, ...init() };
+      parts.set(id, p);
+    }
+    return p || null;
+  };
+  const rp = (repo, create = true) => part(`r:${repoKey(repo)}`, create, () => ({
+    kind: "repo",
+    repo: String(repo),
+    file: pathOf(`repo-${slug(repo)}`),
+    entities: new Map(),
+    checkedAt: new WeakMap(),
+    queries: new Map(),
+    details: new Map(),
+    validators: new Map(),
+  }));
+  const cp = (create = true) => part("cards", create, () => ({
+    kind: "cards",
+    file: pathOf("cards"),
+    cards: new Map(),
+  }));
+  const ip = (create = true) => part("inbox", create, () => ({
+    kind: "inbox",
+    file: pathOf("inbox"),
+    value: null,
+  }));
+  async function readPart(p) {
+    const data = await readJson(p.file);
+    if (data || p.kind !== "repo") return data;
+    const legacy = slug(p.repo).replace(/^\.+|\.+$/g, "").slice(0, 120) || "repo";
+    const file = pathOf(`repo-${legacy}`);
+    return file !== p.file ? readJson(file) : null;
+  }
+  const loadOnce = (p, apply) => {
+    if (!p) return Promise.resolve(null);
+    if (p.loaded) return Promise.resolve(p);
+    return (p.loading ||= readPart(p).then(d => {
+      if (!p.retired && d?.v === SNAPSHOT_VERSION && d.account === p.account) apply(p, d);
+      p.loaded = true;
+      p.loading = null;
+      return p;
+    }));
+  };
+
+  let reported = false;
+  async function writeDirty() {
+    const jobs = [];
+    for (const p of parts.values()) {
+      if (!p.needsSave || p.retired) continue;
+      p.needsSave = false;
+      const head = { v: SNAPSHOT_VERSION, account: p.account, savedAt: now() };
+      if (p.kind === "repo") {
+        trimMap(p.entities, 2000, e => Date.parse(e?.updatedAt || "") || e?.number || 0);
+        trimMap(p.details, 20, d => +d?.touchedAt || 0);
+        for (const [url, v] of p.validators) if (v.number && !p.details.has(v.number)) p.validators.delete(url);
+        trimMap(p.validators, 300, v => +v?.at || 0);
+        const details = Object.fromEntries([...p.details].map(([k, d]) => [k, trimDetail(d)]));
+        jobs.push([p, {
+          ...head,
+          repo: p.repo,
+          entities: Object.fromEntries(p.entities),
+          queries: Object.fromEntries(p.queries),
+          details,
+          validators: Object.fromEntries(p.validators),
+        }]);
+      } else if (p.kind === "cards") {
+        trimMap(p.cards, 600, e => +e?.at || 0);
+        jobs.push([p, { ...head, cards: Object.fromEntries(p.cards) }]);
+      } else if (p.value) {
+        jobs.push([p, { ...head, ...p.value }]);
+      }
+    }
+    let failed = false;
+    for (const [p, data] of jobs) {
+      if (p.retired) continue;
+      try {
+        await writeJson(p.file, data);
+      } catch (error) {
+        dirReady = false;
+        if (!p.retired) p.needsSave = true;
+        if (!reported && !failed) {
+          const code = ["EIO", "ENOSPC", "EACCES", "EPERM", "EROFS", "ENOENT"].includes(error?.code) ? error.code : "storage";
+          try { onError?.(code); } catch {}
+        }
+        failed = true;
+      }
+    }
+    if (jobs.length) reported = failed;
+  }
+
+  function flush() {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    return flushing = flushing.then(writeDirty);
+  }
+
+  return {
+    get account() { return account; },
+    rp,
+    cp,
+    ip,
+    mark,
+    setAccount(next) {
+      const clean = typeof next === "string" && next.length > 0 && next.length <= 200 ? next : "";
+      if (clean === account) return false;
+      account = clean;
+      reset();
+      return true;
+    },
+    ready: repo => loadOnce(rp(repo), (p, d) => {
+      if (repoKey(d.repo) !== repoKey(p.repo)) return;
+      hydrate(p.entities, d.entities, posInt, Boolean);
+      hydrate(p.queries, d.queries, k => k, e => Array.isArray(e?.pages));
+      hydrate(p.details, d.details, posInt, Boolean);
+      for (const [n, row] of p.entities) {
+        const reviews = p.details.get(n)?.reviews;
+        if (row.checks || reviews) p.entities.set(n, mergeEntity(null, row, reviews));
+      }
+      hydrate(p.validators, d.validators, k => k, v => typeof v?.etag === "string");
+    }),
+    cardsReady: () => loadOnce(cp(), (p, d) => hydrate(p.cards, d.cards, k => k, Boolean)),
+    inboxReady: () => loadOnce(ip(), (p, d) => {
+      if (!p.value && Array.isArray(d.rows)) {
+        p.value = { rows: d.rows, fetchedAt: +d.fetchedAt || 0, validators: d.validators || {} };
+      }
+    }),
+    putEntities(repo, list) {
+      const p = rp(repo);
+      const changed = [];
+      if (!p) return changed;
+      for (const inc of list) {
+        if (!Number.isInteger(inc?.number)) continue;
+        const prev = p.entities.get(inc.number);
+        const merged = mergeEntity(prev, inc, p.details.get(inc.number)?.reviews);
+        const unchanged = prev && sameValue(prev, merged);
+        p.checkedAt.set(unchanged ? prev : merged, now());
+        if (unchanged) continue;
+        p.entities.set(inc.number, merged);
+        changed.push(itemKey(p.repo, inc.number));
+      }
+      if (changed.length) mark(p);
+      return changed;
+    },
+    patchEntity(repo, n, fn) {
+      const p = rp(repo);
+      const prev = p?.entities.get(n);
+      const next = prev ? fn(prev) : null;
+      if (!next || sameValue(prev, next)) return prev || null;
+      p.checkedAt.set(next, p.checkedAt.get(prev) || 0);
+      p.entities.set(n, next);
+      mark(p);
+      return next;
+    },
+    putQuery(repo, kind, state, val) {
+      const p = rp(repo);
+      if (!p) return;
+      const k = `${kind}:${state}`;
+      const prev = p.queries.get(k);
+      const same = Boolean(prev && prev.complete === val.complete && sameValue(prev.pages, val.pages));
+      p.queries.set(k, val);
+      if (!same) mark(p);
+    },
+    putDetail(repo, n, patch) {
+      const p = rp(repo);
+      if (!p) return;
+      const prev = p.details.get(n) || {};
+      const next = { ...prev, ...patch, touchedAt: now() };
+      p.details.set(n, next);
+      if (!sameValue({ ...prev, touchedAt: 0 }, { ...next, touchedAt: 0 })) mark(p);
+    },
+    setValidator(repo, url, etag, meta) {
+      const p = rp(repo);
+      if (!p) return;
+      if (!etag) {
+        if (p.validators.delete(url)) mark(p);
+        return;
+      }
+      const prev = p.validators.get(url);
+      const next = { ...meta, etag, at: now() };
+      p.validators.set(url, next);
+      if (!prev || !sameValue({ ...prev, at: next.at }, next)) mark(p);
+    },
+    dropValidators(repo, match) {
+      const p = rp(repo, false);
+      if (!p) return;
+      let n = 0;
+      for (const u of [...p.validators.keys()]) {
+        if (!match || match(u, p.validators.get(u))) { p.validators.delete(u); n++; }
+      }
+      if (n) mark(p);
+    },
+    putCard(k, card, etag = "") {
+      const p = cp();
+      if (!p) return;
+      p.cards.set(k, { card, etag, at: now() });
+      mark(p);
+    },
+    putInbox(val) {
+      const p = ip();
+      if (!p) return;
+      const prev = p.value;
+      const same = Boolean(prev && sameValue(prev.rows, val.rows) && sameValue(prev.validators, val.validators));
+      p.value = val;
+      if (!same) mark(p);
+    },
+    flush,
+    async clear() {
+      reset();
+      await flushing;
+      const a = fs();
+      if (typeof a?.list !== "function" || typeof a?.remove !== "function") return;
+      try {
+        for (const f of (await a.list(dir))?.files || []) {
+          if (f.endsWith(`.${device}.json`)) await a.remove(f);
+        }
+      } catch {
+        if (typeof a.exists !== "function" || await a.exists(dir)) throw new Error(t("Some GitHub cache files could not be cleared. Try again."));
+      }
+    },
+    async dispose() {
+      const p = flush();
+      disposed = true;
+      await p;
+    },
+  };
+}
+
+module.exports = { DEVICE_ID_KEY, MAX_PATCH_BYTES, createProjectsStore, deviceIdOf };
+
+},
+"orbit-core/projects/repo-states.js": (module, exports) => {
+"use strict";
+
+const { cacheAge } = __orbitUse("orbit-core/runtime/cache-age.js");
+const { viewSnapshot } = __orbitUse("orbit-core/storage/view-snapshot.js");
+const entities = __orbitUse("orbit-core/projects/entities.js");
+const { conditional, incomplete, readPages } = __orbitUse("orbit-core/projects/pages.js");
+
+const { REPO_RE, repoKey, sameValue } = entities;
+const PAGE_SIZE = 100;
+const REPO_STATE_REUSE_MS = 120000;
+const SHA_RE = /^[0-9a-f]{40}$/;
+
+const dedupe = (m, k, fn) => {
+  if (m.has(k)) return m.get(k);
+  const p = Promise.resolve().then(() => fn(() => m.get(k) === p)).finally(() => {
+    if (m.get(k) === p) m.delete(k);
+  });
+  m.set(k, p);
+  return p;
+};
+
+async function readChecks(gh, repo, sha, { previous, fresh } = {}) {
+  const base = `${gh.repoPath(repo)}/commits/${sha}`;
+  const read = async (path, field, slim) => {
+    const answer = await readPages(gh.conditional, gh.url(`${base}/${path}`, { per_page: PAGE_SIZE }), {
+      maxPages: 10, field, slim, previous, fresh,
+    });
+    if (answer.total !== null && answer.total !== answer.rows.length) throw incomplete();
+    return answer;
+  };
+  const [runs, statuses] = await Promise.all([
+    read("check-runs", "check_runs", entities.slimCheckRun),
+    read("status", "statuses", entities.slimStatus),
+  ]);
+  return { runs: [...runs.rows, ...statuses.rows], pages: [...runs.pages, ...statuses.pages] };
 }
 
 function createRepoStates({ plugin, now = () => Date.now() }) {
@@ -9474,8 +12276,8 @@ function createRepoStates({ plugin, now = () => Date.now() }) {
 
   async function cond(gh, url, fn) {
     const st = model.validators[url];
-    const ans = await gh.conditional(url, { etag: st?.etag || "" });
-    if (ans.status === 304 && st) return st.value;
+    const ans = await conditional(gh.conditional, url, st?.value ? st : null);
+    if (ans.status === 304) return st.value;
     const val = fn(ans.body);
     if (ans.etag) model.validators[url] = { etag: ans.etag, value: val };
     else delete model.validators[url];
@@ -9486,9 +12288,7 @@ function createRepoStates({ plugin, now = () => Date.now() }) {
     const key = repoKey(repo);
     sync();
     touched.set(key, String(repo));
-    const st = plugin.data.status();
-    if (background && (st.offline || (Number.isFinite(st.rate?.core?.remaining) && st.rate.core.remaining <= 50))) return get(repo);
-    const gh = await plugin.data.client();
+    const gh = await plugin.data.client({ background, group: `branch:${repo}` });
     if (!gh) return get(repo);
     const loadedFor = account;
     const base = gh.repoPath(repo);
@@ -9502,15 +12302,19 @@ function createRepoStates({ plugin, now = () => Date.now() }) {
       sha: String(b?.commit?.sha || ""),
       at: String(b?.commit?.commit?.committer?.date || b?.commit?.commit?.author?.date || "") || null,
     }));
-    let checks = null;
+    let checks = null, pages = [];
     if (SHA_RE.test(head.sha)) {
-      const [runs, statuses] = await Promise.all([
-        cond(gh, gh.url(`${base}/commits/${head.sha}/check-runs`, { per_page: PAGE_SIZE }), b => (Array.isArray(b?.check_runs) ? b.check_runs : []).map(entities.slimCheckRun).filter(Boolean)),
-        cond(gh, gh.url(`${base}/commits/${head.sha}/status`), b => (Array.isArray(b?.statuses) ? b.statuses : []).map(entities.slimStatus).filter(Boolean)),
-      ]);
-      checks = entities.checksSummary([...runs, ...statuses], head.sha, now());
+      try {
+        const answer = await readChecks(gh, repo, head.sha, { previous: url => model.validators[url] });
+        checks = entities.checksSummary(answer.runs, head.sha, now());
+        pages = answer.pages;
+      } catch (error) {
+        if (error?.code !== "incomplete") throw error;
+        checks = { ...entities.checksSummary([], head.sha, now()), incomplete: true };
+      }
     }
     if (account !== loadedFor) return get(repo);
+    for (const page of pages) model.validators[page.url] = { ...page, repo: key };
     const state = { repo: String(repo), defaultBranch: branch, private: info.private, pushedAt: info.pushedAt, head: { ...head, checks }, fetchedAt: now() };
     const prev = model.repos[key];
     model.repos[key] = state;
@@ -9519,7 +12323,7 @@ function createRepoStates({ plugin, now = () => Date.now() }) {
     const kept = new Set(Object.keys(model.repos));
     for (const u of Object.keys(model.validators)) {
       const m = /\/repos\/([^/]+)\/([^/?]+)/.exec(u);
-      const rk = m ? `${decodeURIComponent(m[1])}/${decodeURIComponent(m[2])}`.toLowerCase() : "";
+      const rk = model.validators[u]?.repo || (m ? `${decodeURIComponent(m[1])}/${decodeURIComponent(m[2])}`.toLowerCase() : "");
       const cm = /\/commits\/([0-9a-f]{40})\//i.exec(u);
       if (!rk || !kept.has(rk) || (cm && cm[1].toLowerCase() !== String(model.repos[rk]?.head?.sha || "").toLowerCase())) {
         delete model.validators[u];
@@ -9533,11 +12337,11 @@ function createRepoStates({ plugin, now = () => Date.now() }) {
   return {
     get,
     load,
-    revalidate: () => (typeof plugin.hasOpenView === "function" && !plugin.hasOpenView()
+    revalidate: repo => (typeof plugin.hasOpenView === "function" && !plugin.hasOpenView()
       ? Promise.resolve([])
       : Promise.allSettled(
         [...touched]
-          .filter(([k]) => now() - (model.repos[k]?.fetchedAt || 0) >= REPO_STATE_REUSE_MS)
+          .filter(([k]) => (!repo || k === repoKey(repo)) && cacheAge(model.repos[k]?.fetchedAt, now()) >= REPO_STATE_REUSE_MS)
           .map(([k, orig]) => load(model.repos[k]?.repo || orig, { background: true }))
       )),
     clear() {
@@ -9553,13 +12357,7 @@ function createRepoStates({ plugin, now = () => Date.now() }) {
   };
 }
 
-module.exports = {
-  DEVICE_ID_KEY, MAX_PATCH_BYTES, LIST_KINDS, LIST_STATES, DATA_REASONS,
-  MAX_LIST_PAGES, MAX_ISSUE_SCAN_PAGES, MAX_LIST_ITEMS, PAGE_CONCURRENCY,
-  CARD_REUSE_MS, CARD_GONE_MS, MAX_SESSION_CARDS, REPO_STATE_REUSE_MS,
-  LAST_LOGIN_STORAGE_KEY, deviceIdOf, createProjectsStore, createRateTracker,
-  createProjectsData, createRepoStates,
-};
+module.exports = { PAGE_SIZE, REPO_STATE_REUSE_MS, SHA_RE, createRepoStates, dedupe, readChecks };
 
 },
 "orbit-core/storage/view-snapshot.js": (module, exports) => {
@@ -9772,6 +12570,9 @@ function pathCheckRegistry() {
 
 const normalizePath = value => String(value ?? "").replace(/\\/g, "/");
 const within = (target, folder) => typeof target === "string" && typeof folder === "string" && (folder === "" || target === folder || target.startsWith(`${folder}/`));
+function renamedPath(path, to, from) {
+  return from && typeof to === "string" && to && within(path, from) ? to + path.slice(from.length) : "";
+}
 function archivedPath(p, app = null) {
   if (typeof p !== "string" || !p) return false;
   if (p.split("/").some(part => ARCHIVE_FOLDER_SEGMENT.test(part))) return true;
@@ -9901,11 +12702,24 @@ async function ensureParentDirs(adapter, filePath) {
   }
 }
 
-function atomicWriteFile(adapter, filePath, content, { queueKey = "", allowHiddenRoots = [] } = {}) {
+function queueFileChange(key, change) {
+  const previous = WRITE_QUEUES.get(key);
+  const next = (previous ? previous.catch(() => {}).then(change) : change())
+    .finally(() => { if (WRITE_QUEUES.get(key) === next) WRITE_QUEUES.delete(key); });
+  WRITE_QUEUES.set(key, next);
+  return next;
+}
+
+async function flushFile(fs, file) {
+  const handle = await fs.open(file, "r+");
+  try { await handle.sync(); } finally { await handle.close(); }
+}
+
+function atomicWriteFile(adapter, filePath, content, { queueKey = "", allowHiddenRoots = [], current = () => true, flush = false } = {}) {
   if (!adapter) return Promise.reject(new Error("atomicWriteFile requires an adapter."));
-  const key = queueKey || filePath, prev = WRITE_QUEUES.get(key);
-  const next = (async () => {
-    if (prev) await prev.catch(() => {});
+  return queueFileChange(queueKey || filePath, async () => {
+    const initial = current();
+    if (initial !== true && !await initial) return false;
     const parts = String(filePath || "").split("/");
     const matchedRoot = allowHiddenRoots.find(r => within(filePath, r));
     const visibleParts = matchedRoot ? filePath.slice(matchedRoot.length).replace(/^\/+/, "").split("/").filter(Boolean) : parts;
@@ -9922,7 +12736,14 @@ function atomicWriteFile(adapter, filePath, content, { queueKey = "", allowHidde
         await fs.promises.mkdir(pathMod.dirname(target), { recursive: true });
         const tmp = `${target}.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`;
         let moved = false;
-        try { await fs.promises.writeFile(tmp, content, "utf8"); await fs.promises.rename(tmp, target); moved = true; }
+        try {
+          await fs.promises.writeFile(tmp, content, "utf8");
+          if (flush) await flushFile(fs.promises, tmp);
+          const ready = current();
+          if (ready !== true && !await ready) return false;
+          await fs.promises.rename(tmp, target);
+          moved = true;
+        }
         finally { if (!moved) await fs.promises.rm(tmp, { force: true }).catch(() => {}); }
         return;
       }
@@ -9935,17 +12756,114 @@ function atomicWriteFile(adapter, filePath, content, { queueKey = "", allowHidde
         catch { await ensureParentDirs(adapter, filePath); }
       }
     }
+    const ready = current();
+    if (ready !== true && !await ready) return false;
     await adapter.write(filePath, content);
-  })();
-  WRITE_QUEUES.set(key, next);
-  return next.finally(() => { if (WRITE_QUEUES.get(key) === next) WRITE_QUEUES.delete(key); });
+  });
 }
 
 module.exports = {
   ARCHIVE_FOLDER_SEGMENT, EXCLUDED_FOLDER_SEGMENT, PATH_CHECKS_REGISTRY_KEY, BASE_REALPATHS_MAX, DIR_REALPATHS_MAX,
-  normalizePath, within, archivedPath, excludedFolderPath, hiddenPath, protectedPath, safePath, safeNotePath,
-  forgetPhysicalPaths, assertPhysicalPath, parentFolders, statMtimeMs, ensureParentDirs, atomicWriteFile,
+  normalizePath, within, renamedPath, archivedPath, excludedFolderPath, hiddenPath, protectedPath, safePath, safeNotePath,
+  forgetPhysicalPaths, assertPhysicalPath, parentFolders, statMtimeMs, ensureParentDirs, flushFile, atomicWriteFile, queueFileChange,
 };
+
+},
+"orbit-core/projects/rate.js": (module, exports) => {
+"use strict";
+
+const RESERVES = { core: 300, graphql: 300, search: 5 };
+
+function createRateTracker({ now = () => Date.now(), retryDelay, retryPending } = {}) {
+  const mk = n => ({ limit: n, remaining: n, resetAt: 0 });
+  const res = { core: mk(5000), graphql: mk(5000), search: mk(30) };
+  const sec = new Map();
+  let offlineSince = 0;
+  let sent = 0;
+  let lostTogether = 0;
+  let waits = 0;
+  let askAgainAt = 0;
+  const bOf = n => res[n] || res.core;
+  const blockedUntil = (r = "core", g = "default") => {
+    const t0 = now();
+    const b = bOf(r);
+    const s = sec.get(g);
+    return Math.max(b.remaining <= 0 && b.resetAt > t0 ? b.resetAt : 0, s?.until > t0 ? s.until : 0);
+  };
+  const noteOffline = (until = 0) => {
+    const at = now();
+    offlineSince ||= at;
+    lostTogether = sent;
+    if (until > at) askAgainAt = until;
+    else if (askAgainAt <= at) askAgainAt = at + retryDelay(++waits);
+  };
+  return {
+    noteHeaders(h, fb = "core") {
+      if (!h || typeof h !== "object") return;
+      const b = bOf(String(h["x-ratelimit-resource"] || fb).toLowerCase());
+      const [l, r, rst] = [+h["x-ratelimit-limit"], +h["x-ratelimit-remaining"], +h["x-ratelimit-reset"]];
+      if (l > 0) b.limit = l;
+      if (Number.isFinite(r) && r >= 0) b.remaining = r;
+      if (rst > 0) b.resetAt = rst * 1000;
+    },
+    noteGraphQL(rl) {
+      if (!rl || typeof rl !== "object") return;
+      if (Number.isFinite(+rl.remaining)) res.graphql.remaining = +rl.remaining;
+      const p = Date.parse(String(rl.resetAt || ""));
+      if (p > 0) res.graphql.resetAt = p;
+    },
+    noteRateError(e, g = "default") {
+      const t0 = now();
+      if (e?.limit === "secondary") {
+        const ms = sec.get(g)?.ms ? Math.min(sec.get(g).ms * 2, 600000) : 60000;
+        sec.set(g, { ms, until: Math.max(+e.reset || 0, t0 + ms) });
+        return;
+      }
+      const b = bOf(String(e?.resource || "core").toLowerCase());
+      b.remaining = 0;
+      b.resetAt = +e?.reset > t0 ? +e.reset : b.resetAt > t0 ? b.resetAt : t0 + 60000;
+    },
+    noteSuccess(g = "default") { sec.delete(g); },
+    noteAnswer() {
+      const was = offlineSince > 0;
+      offlineSince = waits = askAgainAt = 0;
+      return was;
+    },
+    noteOffline,
+    noteRequest: () => ++sent,
+    noteLost(request) {
+      if (!offlineSince) { offlineSince = now(); lostTogether = sent; }
+      else if (request > lostTogether) noteOffline();
+    },
+    blockedUntil,
+    refusal(r = "core", { background = false, group = "default" } = {}) {
+      const at = now();
+      if (askAgainAt && !retryPending(askAgainAt, at)) askAgainAt = 0;
+      if (background && askAgainAt) return "offline";
+      if (blockedUntil(r, group) > at) return "rate";
+      const b = bOf(r);
+      if (b.resetAt > 0 && b.resetAt <= at) b.remaining = b.limit;
+      return background && b.remaining <= (RESERVES[r] ?? 300) ? "rate" : "";
+    },
+    snapshot() {
+      const max = Math.max(
+        ...Object.keys(res).map(k => blockedUntil(k)),
+        ...[...sec.values()].map(s => (s.until > now() ? s.until : 0)),
+        0
+      );
+      return {
+        core: { ...res.core },
+        graphql: { ...res.graphql },
+        search: { ...res.search },
+        offline: offlineSince > 0,
+        offlineSince,
+        blockedUntil: max,
+      };
+    },
+  };
+}
+
+module.exports = { createRateTracker };
 
 },
 "orbit-core/ui/optimistic.js": (module, exports) => {
@@ -10115,6 +13033,7 @@ module.exports = { OPTIMISTIC_TIMEOUT_MS, OPTIMISTIC_REASONS, optimisticLayer, o
 "use strict";
 
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { cacheAge } = __orbitUse("orbit-core/runtime/cache-age.js");
 const { viewSnapshot } = __orbitUse("orbit-core/storage/view-snapshot.js");
 
 const REVIEW_PROVIDER_ID = "orbit-projects:reviews";
@@ -10152,7 +13071,7 @@ function pullTransitions(prev, cur) {
 function createCollab({ plugin, now = () => Date.now(), focused = () => true }) {
   const subs = { rev: new Set(), news: new Set() };
   let providedTo = null;
-  let lastPollAt = 0;
+  let lastPoll = null;
   let polling = null;
   let newsAccount = null;
   let newsSnap = null;
@@ -10167,6 +13086,11 @@ function createCollab({ plugin, now = () => Date.now(), focused = () => true }) 
   };
   const bound = () => new Set(plugin.projects().map(p => lower(p.repo)));
 
+  function recent(rows) {
+    const cutoff = now() - NEWS_KEEP_MS;
+    return rows.filter(r => validRow(r) && r.at >= cutoff).slice(-MAX_NEWS_ROWS);
+  }
+
   function syncNews() {
     const acct = plugin.data.account();
     if (acct === newsAccount) return Boolean(newsSnap);
@@ -10176,13 +13100,13 @@ function createCollab({ plugin, now = () => Date.now(), focused = () => true }) 
     const stored = newsSnap?.read()?.model;
     news = {
       seen: stored?.seen && typeof stored.seen === "object" && !Array.isArray(stored.seen) ? { ...stored.seen } : {},
-      rows: Array.isArray(stored?.rows) ? stored.rows.filter(validRow) : [],
+      rows: Array.isArray(stored?.rows) ? recent(stored.rows) : [],
     };
     return Boolean(newsSnap);
   }
 
   function reviewRows() {
-    const inbox = !disposed && plugin.active && plugin.settings?.source ? plugin.data.inbox() : null;
+    const inbox = !disposed && plugin.active && plugin.settings?.source && plugin.connected() ? plugin.data.inbox() : null;
     if (!inbox) return [];
     const set = bound();
     return inbox.rows.filter(r => set.has(lower(r.repo))).map(r => ({
@@ -10200,6 +13124,7 @@ function createCollab({ plugin, now = () => Date.now(), focused = () => true }) 
   function newsRows() {
     if (disposed || !plugin.active || !syncNews()) return [];
     const set = bound();
+    news.rows = recent(news.rows);
     return news.rows.filter(r => set.has(lower(r.repo))).map(r => ({
       id: r.id,
       section: "activity",
@@ -10245,16 +13170,26 @@ function createCollab({ plugin, now = () => Date.now(), focused = () => true }) 
       }
     },
     poll({ force = false } = {}) {
-      if (disposed || !plugin.active || polling || (!force && (now() - lastPollAt < REVIEW_POLL_INTERVAL_MS || !focused())) || !plugin.connected()) {
-        return polling;
-      }
-      const repos = [...new Set(plugin.projects().map(p => p.repo))];
+      if (disposed || !plugin.active || polling || (!force && !focused()) || !plugin.connected()) return polling;
+      const repos = [...bound()].sort();
       if (!repos.length) return null;
-      polling = plugin.data.reviewRequests({ repos }, { background: !force })
-        .then(r => { if (r !== null) lastPollAt = now(); return r; })
-        .catch(e => { if (!QUIET_FAILURES.has(errCode(e))) plugin.logger?.warn?.("projects.inbox-failed", { code: errCode(e) }); return null; })
-        .finally(() => { polling = null; });
-      return polling;
+      const key = JSON.stringify([plugin.data.account(), repos]);
+      const at = now();
+      const previous = lastPoll?.key === key ? lastPoll : null;
+      if (!force && cacheAge(previous?.at, at) < REVIEW_POLL_INTERVAL_MS) return null;
+      const attempt = { key, at };
+      lastPoll = attempt;
+      const run = plugin.data.reviewRequests({ repos }, { background: !force })
+        .catch(e => {
+          const code = errCode(e);
+          if (!disposed && lastPoll === attempt && previous?.code !== code && !QUIET_FAILURES.has(code)) plugin.logger?.warn?.("projects.inbox-failed", { code });
+          attempt.code = code;
+          if (code === "offline" && lastPoll === attempt) lastPoll = previous;
+          return null;
+        })
+        .finally(() => { if (polling === run) polling = null; });
+      polling = run;
+      return run;
     },
     observe({ reason, keys = [] } = {}) {
       if (disposed) return;
@@ -10312,8 +13247,7 @@ function createCollab({ plugin, now = () => Date.now(), focused = () => true }) 
         changed = true;
       }
       if (!changed) return;
-      const cutoff = now() - NEWS_KEEP_MS;
-      news.rows = news.rows.filter(r => r.at >= cutoff).slice(-MAX_NEWS_ROWS);
+      news.rows = recent(news.rows);
       const ks = Object.keys(news.seen);
       if (ks.length > MAX_NEWS_BASELINE) {
         ks.sort((a, b) => (news.seen[a]?.at || 0) - (news.seen[b]?.at || 0));
@@ -10321,6 +13255,16 @@ function createCollab({ plugin, now = () => Date.now(), focused = () => true }) 
       }
       newsSnap.write(news);
       if (added) tell(subs.news);
+    },
+    reset() {
+      polling = null;
+      lastPoll = null;
+      newsSnap?.dispose();
+      newsSnap = null;
+      newsAccount = null;
+      news = { seen: {}, rows: [] };
+      tell(subs.rev);
+      tell(subs.news);
     },
     refreshRows() { tell(subs.rev); tell(subs.news); },
     dispose() {
@@ -10344,13 +13288,15 @@ module.exports = {
 "orbit-projects/src/workspace-view.js": (module, exports) => {
 "use strict";
 
-const { ItemView, TFile } = require("obsidian");
+const { ItemView, TFile, Notice } = require("obsidian");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
+const { cacheAge } = __orbitUse("orbit-core/runtime/cache-age.js");
 const kit = __orbitUse("orbit-core/collab/ui-kit.js");
 const controls = __orbitUse("orbit-core/ui/controls.js");
+const { composingKey } = __orbitUse("orbit-core/ui/composition.js");
 const { statusLine, runBusy } = __orbitUse("orbit-core/ui/loading.js");
-const { frameScheduler } = __orbitUse("orbit-core/runtime/frame.js");
-const { leafVisible, whenVisible, pollWhileVisible } = __orbitUse("orbit-core/runtime/visibility.js");
+const { frameScheduler, windowTiming } = __orbitUse("orbit-core/runtime/frame.js");
+const { leafVisible, whenVisible, pollWhileVisible, rebuildWhenMoved } = __orbitUse("orbit-core/runtime/visibility.js");
 const { repoHealthWidget } = __orbitUse("orbit-core/projects/widgets.js");
 const { folderNotes } = __orbitUse("orbit-core/projects/smart-bind.js");
 const { parsePublished, prepare, textHash, PROPERTY } = __orbitUse("orbit-projects/src/publish.js");
@@ -10406,7 +13352,28 @@ class ProjectsView extends ItemView {
     this.invalidate();
   }
 
+  getEphemeralState() {
+    const project = this.item?.project ?? this.current();
+    return { ...super.getEphemeralState?.(), orbitProjects: {
+      filter: this.search?.input.value ?? this.view.filter,
+      detail: this.detail && project ? { project: project.id, repo: project.repo, number: this.detail.number } : null,
+    } };
+  }
+  setEphemeralState(state) {
+    super.setEphemeralState?.(state);
+    const saved = state?.orbitProjects;
+    if (typeof saved?.filter !== "string") return;
+    this.view.filter = saved.filter;
+    this.search?.set(saved.filter);
+    const d = saved.detail, project = this.current();
+    if (project && d?.project === project.id && d.repo === project.repo && Number.isSafeInteger(d.number) && d.number > 0) {
+      this.detail = { project: d.project, repo: d.repo, number: d.number };
+    }
+    this.invalidate();
+  }
+
   onOpen() {
+    rebuildWhenMoved(this);
     this.closed = false;
     this.build();
     this.registerEvent(this.app.workspace.on("orbit-projects:changed", d => this.onChanged(d)));
@@ -10422,8 +13389,9 @@ class ProjectsView extends ItemView {
 
   onClose() {
     this.closed = true;
+    this.resumeAge = null;
     for (const k of ["cancelDraw", "cancelVisible", "stopPolling"]) { this[k]?.(); this[k] = null; }
-    this.contentEl.ownerDocument.defaultView?.clearTimeout(this.publishedTimer);
+    this.cancelPublished?.();
     for (const off of this.listeners || []) off();
     this.listeners = [];
     this.teardown();
@@ -10442,6 +13410,15 @@ class ProjectsView extends ItemView {
   current() {
     const p = this.plugin;
     return p.project(this.view.project) || p.project(this.lastProject()) || p.project(p.settings.lastProject) || p.projects()[0] || null;
+  }
+  checkDetail() {
+    if (!this.detail || this.plugin.bindingsProblem) return;
+    const project = this.current();
+    if (project && project.id === this.detail.project && project.repo === this.detail.repo) return;
+    this.detail = null;
+    this.item?.dispose();
+    this.item = null;
+    new Notice(t("The project changed; choose the item again."));
   }
   mode() {
     const p = this.plugin;
@@ -10526,16 +13503,19 @@ class ProjectsView extends ItemView {
     if (!this.shownNow() && !this.cancelVisible) {
       this.cancelVisible = whenVisible(this, () => { this.cancelVisible = null; this.invalidate(); });
     }
+    this.checkDetail();
     const mode = this.mode();
     const project = this.current();
     this.drawHeader(mode, project);
     this.drawBanners(mode, project);
     this.drawBody(mode, project);
     this.drawFreshness(mode);
+    if (this.resumeAge != null && this.shownNow()) this.refreshWhenVisible(this.resumeAge);
     if (this.focusAfterDraw !== null && mode === "list") {
       const k = this.focusAfterDraw;
       this.focusAfterDraw = null;
-      this.panels.get(this.view.tab)?.nav.focus(k);
+      const panel = this.panels.get(this.view.tab);
+      panel?.nav.focus(panel.rowKey(k));
     }
   }
 
@@ -10556,7 +13536,7 @@ class ProjectsView extends ItemView {
     if (this.search.input.value !== this.view.filter && this.search.input.ownerDocument.activeElement !== this.search.input) this.search.set(this.view.filter);
     for (const id of TAB_IDS) {
       const c = project ? this.countFor(id, project) : null;
-      const txt = c === null ? "" : String(c);
+      const txt = c === null ? "" : `${c}${this.listOf(id, project)?.continues ? "+" : ""}`;
       parts.onceKey(this.drawnKeys, `count:${id}`, txt, null, () => this.tabs.setCount(id, txt));
     }
     this.scopeControl.el.hidden = this.stateControl.el.hidden = tab === "published";
@@ -10602,24 +13582,32 @@ class ProjectsView extends ItemView {
     });
   }
 
+  publishedFor(project, scan = this.published) {
+    return project && scan?.project === project.id && scan.repo === project.repo && scan.folder === project.folder ? scan : null;
+  }
+
+  listOf(tab, project) { return project && tab !== "published" ? this.data().list({ repo: project.repo, kind: tab, state: this.view.state }) : null; }
+
   countFor(tab, project) {
-    if (tab === "published") return this.published?.project === project.id ? this.published.rows.length : null;
-    const list = this.data().list({ repo: project.repo, kind: tab, state: this.view.state });
+    if (tab === "published") return this.publishedFor(project)?.rows.length ?? null;
+    const list = this.listOf(tab, project);
     if (!list.items) return null;
     if (this.view.scope === "everyone") return list.items.length;
     const viewer = this.viewer();
+    const session = this.plugin.reviewedThisSession;
     const memo = this.countMemo.get(tab);
-    if (memo?.items === list.items && memo.viewer === viewer) return memo.count;
-    const count = list.items.reduce((n, e) => n + (parts.involves(e, viewer) ? 1 : 0), 0);
-    this.countMemo.set(tab, { items: list.items, viewer, count });
+    if (memo?.items === list.items && memo.viewer === viewer && memo.reviews === session?.size) return memo.count;
+    const count = list.items.reduce((n, e) => n + (parts.involves(e, viewer, session) ? 1 : 0), 0);
+    this.countMemo.set(tab, { items: list.items, viewer, reviews: session?.size, count });
     return count;
   }
 
   drawBanners(mode, project) {
     const plugin = this.plugin;
     const s = mode === "list" || mode === "item" ? this.data().status() : null;
+    const { tab, state } = this.view, list = mode === "list" ? this.listOf(tab, project) : null;
     const specs = [
-      plugin.bindingsProblem && { key: "bindings", tone: "error", text: t("The projects file is invalid and binds nothing: {reason}", { reason: plugin.bindingsProblem }) },
+      plugin.bindingsProblem && { key: "bindings", ...plugin.bindingNotice() },
       project?.broken && s && {
         key: `folder:${project.folder}`, tone: "error", icon: "folder-x", text: t("The folder {folder} does not exist.", { folder: project.folder }),
         actions: plugin.isMaintainer() ? [{ label: t("Edit repository binding\u2026"), action: "edit-binding", onClick: () => plugin.openBindModal({ existing: project }) }] : [],
@@ -10631,6 +13619,10 @@ class ProjectsView extends ItemView {
       !s?.offline && s?.blockedUntil > Date.now() && {
         key: `limited:${s.blockedUntil}`, tone: "warning", icon: "gauge",
         text: t("GitHub's request limit is reached until {time}; showing the saved list.", { time: new Date(s.blockedUntil).toLocaleTimeString() }),
+      },
+      list?.continues && {
+        key: `newest:${project.repo}|${tab}|${state}`, tone: "info", text: t("Only the newest {count} are loaded here; older ones are on GitHub.", { count: list.items.length }),
+        actions: [{ label: t("Open on GitHub"), icon: "external-link", action: "github", onClick: () => this.openExternal(parts.listUrl(project.repo, tab, state, plugin.settings.apiBase)) }],
       },
     ].filter(Boolean);
     parts.onceKey(this.drawnKeys, "banners", `${specs.map(x => `${x.key}:${x.text}`).join("\n")}|${language()}`, null, () => {
@@ -10681,9 +13673,8 @@ class ProjectsView extends ItemView {
     const tab = this.view.tab;
     const panel = this.panelFor(tab);
     for (const [k, other] of this.panels) other.show(k === tab);
-    if (tab === "published" && this.publishedStale && this.published && this.shownNow()) {
-      this.publishedStale = false;
-      void panel.loadNow({ quiet: true });
+    if (tab === "published" && this.publishedStale && this.published && panel.requestedKey === panel.key() && this.shownNow()) {
+      void panel.scanPublished(this.current());
     }
     panel.update();
   }
@@ -10739,7 +13730,8 @@ class ProjectsView extends ItemView {
   drawNone(sec) {
     const plugin = this.plugin;
     const m = plugin.isMaintainer();
-    parts.onceKey(this.drawnKeys, "none", `${m ? 1 : 0}|${language()}`, sec, () => {
+    parts.onceKey(this.drawnKeys, "none", `${m ? 1 : 0}|${plugin.bindingsWaiting}|${language()}`, sec, () => {
+      if (plugin.bindingsWaiting) return;
       const box = kit.empty(sec, m ? {
         icon: VIEW_ICON,
         text: t("No project folder is bound to a repository yet. Bind a vault folder to its GitHub repository to start reviewing pull requests and tracking issues."),
@@ -10772,6 +13764,7 @@ class ProjectsView extends ItemView {
   drawFreshness(mode) {
     let next = { state: "fresh", at: undefined };
     if (mode === "identity") next = { state: "waiting", text: t("Waiting for Orbit Identity\u2026") };
+    else if (this.plugin.bindingsWaiting) next = { state: "waiting", text: this.plugin.bindingNotice().text };
     else if (mode === "list" || mode === "item") {
       const s = this.data().status();
       const shown = mode === "item" ? this.item?.status() : this.panels.get(this.view.tab)?.status();
@@ -10779,7 +13772,7 @@ class ProjectsView extends ItemView {
         : s.blockedUntil > Date.now() ? { state: "limited", text: t("Request limit reached until {time}", { time: new Date(s.blockedUntil).toLocaleTimeString() }) }
         : shown?.busy ? { state: "loading" }
         : shown?.error ? { state: "error" }
-        : shown?.fetchedAt ? { state: Date.now() - shown.fetchedAt > parts.STALE_AFTER_MS ? "stale" : "fresh", at: shown.fetchedAt }
+        : shown?.fetchedAt ? { state: cacheAge(shown.fetchedAt) > parts.STALE_AFTER_MS ? "stale" : "fresh", at: shown.fetchedAt }
         : next;
     }
     const key = `${next.state}|${next.at || ""}|${next.text || ""}`;
@@ -10794,14 +13787,35 @@ class ProjectsView extends ItemView {
   onChanged(d) {
     const { reason = "", keys = [] } = d && typeof d === "object" ? d : {};
     if (this.closed || IGNORED_REASONS.has(reason)) return;
+    if (reason === "bindings") this.checkDetail();
     if (this.builtLanguage !== language()) { this.relabel(); return; }
     const p = this.current();
     if (["lists", "items", "links", "repos"].includes(reason)) {
       const r = lower(p?.repo);
       if (p && keys.length && !keys.some(k => k === r || k.startsWith(`${r}|`) || k.startsWith(`${r}#`))) return;
     }
-    if (!reason || reason === "lists" || reason === "published" || reason === "bindings") this.publishedStale = true;
+    if (!reason || reason === "published" || reason === "bindings") this.publishedStale = true;
+    if (reason === "lists" || reason === "items") this.updatePublishedPulls(p);
+    if (reason === "bindings" && this.published) {
+      const pub = this.publishedFor(p);
+      if (!pub) this.published = null;
+      else pub.rows = pub.rows.filter(row => this.plugin.projectOf(row.file.path)?.id === p.id);
+    }
     if (reason === "links") this.item?.forgetLinks();
+    if (reason === "connection" || reason === "identity") {
+      const session = this.plugin.sessionKey?.();
+      if (session !== this.drawnSession) {
+        this.drawnSession = session;
+        this.published = null;
+        this.loadedKeys.clear();
+        this.countMemo.clear();
+        this.drawnKeys.repoRequested = "";
+        this.item?.dispose();
+        this.item = null;
+        for (const panel of this.panels.values()) panel.dispose();
+        this.panels.clear();
+      }
+    }
     if (reason === "connection" && this.data().connected()) {
       for (const panel of this.panels.values()) if (panel.load.snapshot.phase === "error") panel.requestedKey = "";
       if (this.item?.loader.snapshot.phase === "error") this.itemWaiting = true;
@@ -10809,13 +13823,24 @@ class ProjectsView extends ItemView {
     this.invalidate();
   }
 
-  onWindowFocus() {
+  onWindowFocus() { this.refreshWhenVisible(REVALIDATE_AFTER_MS); }
+  onOnline() { this.refreshWhenVisible(0); }
+
+  refreshWhenVisible(age) {
     if (this.closed) return;
+    const threshold = Math.min(this.resumeAge ?? age, age);
+    if (!this.shownNow()) {
+      this.resumeAge = threshold;
+      this.invalidate();
+      return;
+    }
+    this.resumeAge = null;
     const mode = this.mode();
     const shown = mode === "item" ? this.item?.status() : mode === "list" ? this.panels.get(this.view.tab)?.status() : null;
-    if (shown && (!shown.fetchedAt || Date.now() - shown.fetchedAt >= REVALIDATE_AFTER_MS)) void this.revalidate({ quiet: true });
+    const project = this.current();
+    if (project && shown) void this.plugin.repoStates?.revalidate(project.repo);
+    if (shown && cacheAge(shown.fetchedAt) >= threshold) void this.revalidate({ quiet: true });
   }
-  onOnline() { if (!this.closed) void this.revalidate({ quiet: true }); }
 
   onNoteChange(file, oldPath) {
     if (typeof file?.path === "string") this.publishedMemo.delete(file.path);
@@ -10825,8 +13850,8 @@ class ProjectsView extends ItemView {
     const hit = x => typeof x === "string" && ((x.endsWith(".md") && this.plugin.projectOf(x)?.id === p.id) || (x.endsWith(".json") && publications().isPublicationPath(x)));
     if (!hit(file?.path) && !hit(oldPath)) return;
     const win = this.contentEl.ownerDocument.defaultView;
-    win.clearTimeout(this.publishedTimer);
-    this.publishedTimer = win.setTimeout(() => { this.publishedTimer = null; this.publishedStale = true; this.invalidate(); }, PUBLISHED_RESCAN_DELAY_MS);
+    this.cancelPublished?.();
+    this.cancelPublished = windowTiming(win).later(() => { this.cancelPublished = null; this.publishedStale = true; this.invalidate(); }, PUBLISHED_RESCAN_DELAY_MS);
   }
 
   onContentClick(e) {
@@ -10841,7 +13866,7 @@ class ProjectsView extends ItemView {
   }
 
   onKeydown(e) {
-    if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey) return;
+    if (e.defaultPrevented || composingKey(e) || e.metaKey || e.ctrlKey) return;
     const typing = e.target?.closest?.("input, textarea, select, [contenteditable='true'], .orbit-ui-composer");
     if (this.detail) {
       if (!typing && (e.key === "Escape" || (e.key === "ArrowLeft" && e.altKey))) { e.preventDefault(); this.closeDetail(); }
@@ -10876,16 +13901,18 @@ class ProjectsView extends ItemView {
   refresh(force = false) { return this.revalidate({ force: Boolean(force) }); }
 
   show({ project, number } = {}) {
+    if (project !== undefined && !this.plugin.project(project)) throw new Error(t("This project or repository is no longer bound; nothing was opened."));
     const changed = typeof project === "string" && Boolean(project) && project !== this.current()?.id;
     if (typeof project === "string" && project) { this.view.project = project; this.rememberProject(project); }
-    if (Number.isInteger(number)) this.detail = { number };
-    else if (number === null || changed) this.detail = null;
+    if (Number.isInteger(number)) return this.openItem(number);
+    if (number === null || changed) this.detail = null;
     this.invalidate();
   }
   openItem(n) {
-    if (!Number.isInteger(n)) return;
+    const project = this.current();
+    if (!project || !Number.isInteger(n)) return;
     if (!this.detail) this.listScroll = this.bodyEl?.scrollTop || 0;
-    this.detail = { number: n };
+    this.detail = { number: n, repo: project.repo, project: project.id };
     this.invalidate();
   }
   closeDetail() {
@@ -10894,7 +13921,7 @@ class ProjectsView extends ItemView {
     this.focusAfterDraw = Number.isInteger(n) ? String(n) : null;
     this.invalidate();
     const p = this.panels.get(this.view.tab);
-    if (p && (!p.status().fetchedAt || Date.now() - p.status().fetchedAt >= REVALIDATE_AFTER_MS)) void p.loadNow({ quiet: true });
+    if (p?.outdated()) void p.loadNow({ quiet: true });
   }
   pick(patch = {}) {
     const next = {
@@ -10920,7 +13947,7 @@ class ProjectsView extends ItemView {
     if (this.connecting) return this.connecting;
     const hint = this.connectHint;
     const plugin = this.plugin;
-    const fail = e => { hint?.set(e?.message || t("GitHub could not be reached."), { tone: "error" }); if (e?.code === "actor-mismatch") plugin.openConnect(); };
+    const fail = e => { hint?.set(__orbitUse("orbit-projects/src/action-error.js").projectError(plugin.app, e, "connect-auto"), { tone: "error" }); if (e?.code === "actor-mismatch") plugin.openConnect(); };
     this.connecting = runBusy(this.connectButton?.isConnected ? this.connectButton : null, async () => {
       hint?.set(t("Checking with GitHub\u2026"));
       try { await plugin.connect({ source: "auto" }); hint?.clear(); } catch (e) { fail(e); }
@@ -10962,22 +13989,31 @@ class ProjectsView extends ItemView {
     ]);
   }
 
-  async loadPublished(project) {
-    const files = folderNotes(this.app, project.folder, 5000);
-    const open = new Set((this.data().list({ repo: project.repo, kind: "pulls", state: "open" }).items || []).map(p => p.number));
-    const repoLow = lower(project.repo);
+  updatePublishedPulls(project) {
+    const pub = this.publishedFor(project);
+    if (!pub) return;
+    const pulls = this.data().list({ repo: project.repo, kind: "pulls", state: "open" }).items;
+    if (pub.pulls === pulls) return;
+    pub.pulls = pulls;
+    const open = new Set((pulls || []).filter(p => p.state === "open").map(p => p.number));
+    pub.rows = pub.rows.map(row => ({ ...row, open: lower(row.info.repo) === lower(project.repo) && open.has(row.info.pr) }));
+  }
+
+  async loadPublished(project, signal) {
+    const files = folderNotes(this.app, project.folder, 5000, f => this.plugin.projectOf(f.path)?.id === project.id);
     const rows = [];
     const seen = new Set();
     let records = new Map();
     try { records = await publications().latestPublications(this.plugin); } catch {}
     for (const file of files) {
+      if (signal?.aborted) return;
       const rec = records.get(file.path) || null;
       const rawProp = rec ? `record:${rec.id}` : this.plugin.frontmatterOf(file)?.[PROPERTY];
       if (!rawProp || typeof rawProp !== "string") continue;
       const stamp = Number.isFinite(file.stat?.mtime) && Number.isFinite(file.stat?.size) ? `${file.stat.mtime}:${file.stat.size}` : "";
       const prev = this.publishedMemo.get(file.path);
       if (stamp && prev?.stamp === stamp && prev.rawProp === rawProp) {
-        if (prev.info) { seen.add(file.path); rows.push({ file, info: prev.info, changed: prev.changed, open: lower(prev.info.repo) === repoLow && open.has(prev.info.pr) }); }
+        if (prev.info) { seen.add(file.path); rows.push({ file, info: prev.info, changed: prev.changed }); }
         continue;
       }
       const info = prev?.rawProp === rawProp ? prev.info : rec ? publications().publicationInfo(rec) : parsePublished(rawProp);
@@ -10986,240 +14022,27 @@ class ProjectsView extends ItemView {
       let changed = true;
       try {
         const raw = await this.app.vault.cachedRead(file);
+        if (signal?.aborted) return;
         if (!stamp && prev && !prev.stamp && prev.raw === raw && prev.info?.hash === info.hash) changed = prev.changed;
         else {
           changed = textHash(prepare(raw).text) !== info.hash;
           this.publishedMemo.set(file.path, { stamp, rawProp, info, raw: stamp ? null : raw, changed });
         }
       } catch {}
-      rows.push({ file, info, changed, open: lower(info.repo) === repoLow && open.has(info.pr) });
+      rows.push({ file, info, changed });
     }
+    const scan = { project: project.id, rows, at: Date.now(), repo: project.repo, folder: project.folder };
+    if (signal?.aborted || !this.publishedFor(this.current(), scan)) return;
     for (const p of [...this.publishedMemo.keys()]) if (!seen.has(p) && this.plugin.projectOf(p)?.id === project.id) this.publishedMemo.delete(p);
     rows.sort((a, b) => Number(b.changed) - Number(a.changed) || PATH_COLLATOR.compare(a.file.path, b.file.path));
-    this.published = { project: project.id, rows, at: Date.now() };
+    this.published = scan;
+    this.updatePublishedPulls(project);
   }
 }
 
 module.exports = {
   VIEW_TYPE, VIEW_ICON, VIEW_PREFS_STORAGE_PREFIX, VIEW_PREFS_VERSION,
   LIST_POLL_INTERVAL_MS, PUBLISHED_RESCAN_DELAY_MS, ProjectsView,
-};
-
-},
-"orbit-projects/src/bindings.js": (module, exports) => {
-"use strict";
-
-const { agentFolderOf } = __orbitUse("orbit-core/collab/vault-paths.js");
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
-
-const SCHEMA = 1;
-const FILE = "projects.json";
-const MAX_PROJECTS = 50;
-const MAX_BYTES = 16 * 1024;
-const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
-const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
-const UNSAFE = /[\\:*?"<>|#^[\]\u0000-\u001f\u007f]/;
-const FORBIDDEN = new Set(["archive", "store", "private"]);
-const plain = v => Boolean(v && typeof v === "object" && !Array.isArray(v));
-const byteLen = s => new TextEncoder().encode(s).length;
-
-const safeSegs = (s, max) => typeof s === "string" && Boolean(s) && s.length <= max && !UNSAFE.test(s)
-  && s.split("/").every(p => p && p === p.trim() && !p.startsWith("."));
-const safeFolder = f => safeSegs(f, 512) && f === f.trim() && !FORBIDDEN.has(agentFolderOf(f));
-
-function validate(value) {
-  if (!plain(value) || value.schema !== SCHEMA || !plain(value.projects)) {
-    throw new Error(t("The projects file needs schema 1 and a projects object."));
-  }
-  const ids = Object.keys(value.projects);
-  if (ids.length > MAX_PROJECTS) throw new Error(t("At most {count} projects can be bound.", { count: MAX_PROJECTS }));
-  const projects = {};
-  const seen = new Set();
-  for (const id of ids.sort()) {
-    const v = value.projects[id];
-    if (!ID.test(id)) throw new Error(t("Project id \"{id}\" must be 1 to 40 lowercase letters, digits and hyphens.", { id: String(id).slice(0, 60) }));
-    if (!plain(v)) throw new Error(t("Project {id} must be an object.", { id }));
-    const name = typeof v.name === "string" ? v.name.trim() : "";
-    if (!name || name.length > 60) throw new Error(t("Project {id} needs a name of 1 to 60 characters.", { id }));
-    if (!safeFolder(v.folder)) throw new Error(t("Project {id} needs a vault folder outside Archive, hidden folders and the collaboration store.", { id }));
-    if (typeof v.repo !== "string" || !REPO.test(v.repo) || /\/\.{1,2}$/.test(v.repo)) throw new Error(t("Project {id} needs a repository as owner/name.", { id }));
-    if (v.docs !== undefined && !safeSegs(v.docs, 200)) throw new Error(t("Project {id} has an invalid repository folder for published pages.", { id }));
-    const low = v.folder.toLowerCase();
-    if (seen.has(low)) throw new Error(t("Two projects bind the same folder."));
-    seen.add(low);
-    projects[id] = { name, folder: v.folder, repo: v.repo, ...(v.docs !== undefined ? { docs: v.docs } : {}) };
-  }
-  if (byteLen(serialize({ projects }, false)) > MAX_BYTES) throw new Error(t("The projects file is larger than 16 KiB."));
-  return { schema: SCHEMA, projects };
-}
-
-function serialize(value, check = true) {
-  const projects = check ? validate({ schema: SCHEMA, projects: value?.projects }).projects : value.projects;
-  const sorted = Object.fromEntries(Object.keys(projects).sort().map(id => [id, projects[id]]));
-  return `${JSON.stringify({ schema: SCHEMA, projects: sorted }, null, 2)}\n`;
-}
-
-function parse(text) {
-  if (text === null || text === undefined) return { projects: {}, problem: null };
-  try {
-    if (typeof text !== "string" || byteLen(text) > MAX_BYTES) throw new Error(t("The projects file is larger than 16 KiB."));
-    return { projects: validate(JSON.parse(text)).projects, problem: null };
-  } catch (e) {
-    return { projects: {}, problem: e instanceof SyntaxError ? t("The projects file is not valid JSON.") : e.message };
-  }
-}
-
-const compiled = new WeakMap();
-function projectOf(projects, vaultPath) {
-  if (typeof vaultPath !== "string" || !vaultPath || !plain(projects)) return null;
-  let map = compiled.get(projects);
-  if (!map) {
-    map = new Map();
-    for (const [id, p] of Object.entries(projects)) {
-      if (typeof p?.folder !== "string" || !p.folder) continue;
-      const low = p.folder.toLowerCase();
-      const root = low.split("/")[0];
-      const bucket = map.get(root) || [];
-      bucket.push({ low, prefix: `${low}/`, len: low.length, res: { id, ...p } });
-      map.set(root, bucket);
-    }
-    for (const b of map.values()) b.sort((a, b2) => b2.len - a.len);
-    compiled.set(projects, map);
-  }
-  const clean = vaultPath.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
-  if (!clean) return null;
-  const low = clean.toLowerCase();
-  return map.get(low.split("/")[0])?.find(e => low === e.low || low.startsWith(e.prefix))?.res || null;
-}
-
-function normalizeRepoInput(value) {
-  const raw = String(value || "").trim();
-  if (!raw) return "";
-  try {
-    if (/^https?:\/\//i.test(raw)) {
-      const p = new URL(raw).pathname.split("/").filter(Boolean);
-      if (p.length >= 2) return `${p[0]}/${p[1].replace(/\.git$/i, "")}`;
-    }
-  } catch {}
-  return raw.replace(/^\/+|\/+$/g, "").replace(/\.git$/i, "");
-}
-
-function suggestId(src, existing = {}, fbRepo = "") {
-  let base = "project";
-  for (const raw of [String(src || "").split("/").filter(Boolean).pop() || "", String(fbRepo || "").split("/").filter(Boolean).pop() || "", String(src || "")]) {
-    const slug = raw.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 36).replace(/-+$/, "");
-    if (slug && ID.test(slug)) { base = slug; break; }
-  }
-  if (!plain(existing) || !Object.hasOwn(existing, base)) return base;
-  for (let n = 2; n <= MAX_PROJECTS + 2; n++) {
-    const next = `${base.slice(0, 39 - String(n).length)}-${n}`;
-    if (ID.test(next) && !Object.hasOwn(existing, next)) return next;
-  }
-  return base;
-}
-
-function renameFolder(projects, from, to) {
-  if (typeof from !== "string" || typeof to !== "string" || !from || !to) return null;
-  const fromClean = from.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
-  const toClean = to.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
-  if (!fromClean || !toClean || fromClean === toClean) return null;
-  const fromLow = fromClean.toLowerCase();
-  let changed = false;
-  const next = {};
-  for (const [id, p] of Object.entries(projects || {})) {
-    const pLow = String(p.folder || "").toLowerCase();
-    const inside = pLow === fromLow || pLow.startsWith(`${fromLow}/`);
-    next[id] = inside ? { ...p, folder: toClean + p.folder.slice(fromClean.length) } : p;
-    changed ||= inside;
-  }
-  return changed ? next : null;
-}
-
-function suggestBindings(app, existing = {}) {
-  const { rootNames, resolveTop, AGENT_FOLDERS, ROOT_FOLDERS_NEVER_MAPPED } = __orbitUse("orbit-core/collab/vault-paths.js");
-  const tools = resolveTop(rootNames(app), "tools");
-  const forbidden = [...AGENT_FOLDERS.store, ...AGENT_FOLDERS.tools, ...ROOT_FOLDERS_NEVER_MAPPED];
-  return __orbitUse("orbit-core/projects/smart-bind.js").suggestBindings({
-    app,
-    existing,
-    forbidden,
-    workspaceFile: tools ? `${tools}/workspace.json` : "",
-  });
-}
-
-module.exports = {
-  SCHEMA, FILE, MAX_PROJECTS, MAX_BYTES,
-  safeFolder, normalizeRepoInput, suggestId, validate, serialize, parse, projectOf, renameFolder, suggestBindings,
-};
-
-},
-"orbit-core/collab/vault-paths.js": (module, exports) => {
-"use strict";
-
-const AGENT_FOLDERS = Object.freeze({
-  archive: Object.freeze(["Archive"]),
-  attachments: Object.freeze(["Attachments", "attachments"]),
-  store: Object.freeze(["Collaboration", "collaboration"]),
-  guides: Object.freeze(["Guides", "guides", "materials"]),
-  memory: Object.freeze(["Memory", "memory"]),
-  templates: Object.freeze(["Templates", "templates"]),
-  tools: Object.freeze(["Tools", "tools"]),
-});
-
-const TEAM_CONFIG = "obsidian";
-const ROOT_FOLDERS_NEVER_MAPPED = Object.freeze([...AGENT_FOLDERS.archive, "\u79c1\u6709"]);
-const lower = v => String(v).toLowerCase();
-
-function resolveTop(rootNamesList, key) {
-  const names = AGENT_FOLDERS[key];
-  if (!names) throw new Error(`Unknown agent folder ${key}.`);
-  const exact = new Set(), folded = new Map();
-  for (const name of rootNamesList || []) {
-    if (typeof name !== "string" || !name) continue;
-    exact.add(name);
-    if (!folded.has(lower(name))) folded.set(lower(name), name);
-  }
-  return names.find(n => exact.has(n)) || names.map(n => folded.get(lower(n))).find(Boolean) || names[0];
-}
-
-function rootNames(app) {
-  const children = app?.vault?.getRoot?.()?.children;
-  return Array.isArray(children) ? children.map(c => c?.name).filter(n => typeof n === "string") : [];
-}
-
-const teamConfigPath = (rootNamesList, file) => `${resolveTop(rootNamesList, "tools")}/${TEAM_CONFIG}/${file}`;
-
-const AGENT_KEYS = new Map();
-for (const [key, names] of Object.entries(AGENT_FOLDERS)) {
-  for (const name of names) if (!AGENT_KEYS.has(lower(name))) AGENT_KEYS.set(lower(name), key);
-}
-
-const agentFolderOf = path => AGENT_KEYS.get(lower(String(path || "").split("/")[0])) ?? null;
-
-function within(path, folder) {
-  if (typeof path !== "string" || typeof folder !== "string" || !folder) return false;
-  const [pathTop, ...pathRest] = path.split("/"), [folderTop, ...folderRest] = folder.split("/");
-  if (lower(pathTop) !== lower(folderTop)) return false;
-  const rest = pathRest.join("/"), wanted = folderRest.join("/");
-  return !wanted || rest === wanted || rest.startsWith(`${wanted}/`);
-}
-
-function isNeverMappedPath(path) {
-  const parts = String(path ?? "").split("/").filter(Boolean);
-  return Boolean(parts.length) && (parts.some(p => p.startsWith(".")) || ROOT_FOLDERS_NEVER_MAPPED.some(n => lower(n) === lower(parts[0])));
-}
-
-function spellAs(path, rootNamesList) {
-  const key = agentFolderOf(path);
-  if (!key) return path;
-  const segments = String(path).split("/");
-  segments[0] = resolveTop(rootNamesList, key);
-  return segments.join("/");
-}
-
-module.exports = {
-  AGENT_FOLDERS, TEAM_CONFIG, ROOT_FOLDERS_NEVER_MAPPED, isNeverMappedPath,
-  resolveTop, rootNames, teamConfigPath, agentFolderOf, within, spellAs,
 };
 
 },
@@ -11237,6 +14060,7 @@ const { isBusyPhase } = __orbitUse("orbit-core/ui/load-state.js");
 const { pollWhileVisible } = __orbitUse("orbit-core/runtime/visibility.js");
 const { reactionsBar, reviewThreadEl } = __orbitUse("orbit-core/projects/widgets.js");
 const { renderBody } = __orbitUse("orbit-core/projects/safe-gfm.js");
+const { revisionKey } = __orbitUse("orbit-core/projects/entities.js");
 const parts = __orbitUse("orbit-projects/src/view-parts.js");
 
 const CHECKS_POLL_INTERVAL_MS = 30000;
@@ -11256,7 +14080,7 @@ class ItemPanel {
       view, project, repo: project.repo, number, disposed: false, drawn: {},
       threadKeys: new Set(), authorNodes: new Map(), posting: new Set(), checksPoll: null,
       checks: null, files: null, commitsSec: null, diff: null, composer: null, links: null,
-      checksOpened: false, linksRequested: false, extrasRequested: false,
+      checksOpened: false, linksRequest: null, extrasRequested: false,
     });
     this.el = kit.el(parent, "section", "orbit-projects-item orbit-projects-detail op-item op-col");
     this.el.dataset.item = String(number);
@@ -11283,6 +14107,7 @@ class ItemPanel {
 
   buildToolbar() {
     const view = this.view;
+    this.session = view.plugin.sessionKey?.();
     this.bar = kit.toolbar(this.el);
     this.bar.el.classList.add("op-ibar");
     kit.iconButton(this.bar.start, { icon: "arrow-left", label: t("Back to the list"), onClick: () => view.closeDetail() }).dataset.action = "back";
@@ -11308,21 +14133,29 @@ class ItemPanel {
   promptInput(title, placeholder, onSubmit) {
     const { Setting } = require("obsidian");
     let val = "";
-    dialog(this.view.app, {
+    const check = __orbitUse("orbit-projects/src/actions.js").actionGuard(this.view.plugin);
+    __orbitUse("orbit-projects/src/own-dialog.js").ownDialog(this.view.plugin, {
       title, size: "narrow", cancel: true,
-      primary: { label: t("Apply"), action: "apply", run: () => onSubmit(val.trim()) },
+      primary: { label: t("Apply"), action: "apply", run: () => this.checkSession() && check() && onSubmit(val.trim()) },
       onOpen: h => { new Setting(h.body).setName(title).addText(c => c.setPlaceholder(placeholder).onChange(v => { val = v; })); },
     }).open();
   }
 
+  checkSession() {
+    if (this.disposed || this.session !== this.view.plugin.sessionKey?.()) throw new Error(t("The GitHub connection changed. Check the account and try again."));
+    return true;
+  }
+
   openMergeDialog() {
     const { Setting } = require("obsidian");
+    const revision = this.reviewRevision;
+    const check = __orbitUse("orbit-projects/src/actions.js").actionGuard(this.view.plugin);
     let method = "squash";
     dialog(this.view.app, {
       title: t("Merge pull request"), size: "narrow", cancel: true,
       primary: {
         label: t("Merge pull request"), action: "merge-confirm",
-        run: () => __orbitUse("orbit-projects/src/actions.js").mergePull(this.view.plugin, { project: this.project, number: this.number, method, confirmed: true }),
+        run: () => this.checkSession() && check() && __orbitUse("orbit-projects/src/actions.js").mergePull(this.view.plugin, { project: this.project, number: this.number, method, revision, confirmed: true }),
       },
       onOpen: h => {
         new Setting(h.body).setName(t("Merge method")).addDropdown(d => d
@@ -11377,14 +14210,20 @@ class ItemPanel {
     const data = this.view.data();
     const kind = this.entity()?.kind || null;
     return this.loader.request(async () => {
-      if (force) await data.client({ force: true });
-      const res = await data.loadDetail({ repo: this.repo, number: this.number, kind }, { background: quiet });
-      if (!quiet && (force || !this.extrasRequested) && data.connected()) {
-        this.extrasRequested = true;
-        void data.loadExtras?.({ repo: this.repo, number: this.number }).catch(() => null);
-      }
+      const res = await data.loadDetail({ repo: this.repo, number: this.number, kind }, { background: quiet, force, fresh: force });
+      if (!quiet) this.inspectNext = revisionKey(res?.entity);
+      if (!this.disposed) this.requestExtras(res?.entity, { force, background: quiet });
       return res;
     }, { quiet, coalesce: quiet });
+  }
+
+  requestExtras(entity, { force = false, background = true } = {}) {
+    const key = revisionKey(entity) || entity?.kind;
+    const data = this.view.data();
+    if (!key || (!force && key === this.extrasRequested) || !data.connected()) return;
+    this.extrasRequested = key;
+    void data.loadExtras?.({ repo: this.repo, number: this.number }, { background })
+      .then(state => { if (state === "retry" && this.extrasRequested === key) this.extrasRequested = false; }, () => null);
   }
 
   failed() { const s = this.loader.snapshot; return s.phase === "error" && !s.quiet; }
@@ -11437,12 +14276,18 @@ class ItemPanel {
   }
 
   drawHeader(e, detail) {
+    if (e?.head?.sha && (!this.reviewRevision || this.inspectNext === revisionKey(e))) {
+      this.reviewRevision = e;
+      this.inspectNext = "";
+    }
+    if (this.extrasRequested) this.requestExtras(e);
     if (e !== this.drawn.metaOf) {
       this.drawn.metaOf = e;
       this.metaLine.update([
         e?.author && { node: this.authorNode(e.author) },
         e?.createdAt && t("opened {time}", { time: kit.relativeTime(Date.parse(e.createdAt)) }),
         e?.kind === "pull" && (e.head?.ref || e.base?.ref) && { text: `${e.head?.ref || "?"} \u2192 ${e.base?.ref || "?"}`, className: "op-mono" },
+        e?.head?.sha && { text: e.head.sha.slice(0, 8), className: "op-mono" },
         Number.isInteger(e?.additions) && `+${e.additions} \u2212${e.deletions || 0}`,
       ].filter(Boolean));
     }
@@ -11507,14 +14352,15 @@ class ItemPanel {
     this.facts.set(rows);
   }
 
-  forgetLinks() { this.links = null; this.linksRequested = false; }
+  forgetLinks() { this.links = null; this.linksRequest = null; }
 
   drawLinks(e) {
     const plugin = this.view.plugin;
-    if (e && !this.linksRequested) {
-      this.linksRequested = true;
-      Promise.all([plugin.tasksFor(this.project, this.number), plugin.notesFor(this.project, e)]).then(([tasks, notes]) => {
-        if (this.disposed) return;
+    if (e && !this.linksRequest) {
+      const request = Promise.all([plugin.tasksFor(this.project, this.number), plugin.notesFor(this.project, e)]);
+      this.linksRequest = request;
+      request.then(([tasks, notes]) => {
+        if (this.disposed || this.linksRequest !== request) return;
         this.links = { tasks: Array.isArray(tasks) ? tasks : [], notes: Array.isArray(notes) ? notes : [] };
         this.view.invalidate();
       }, err => plugin.logger?.warn?.("projects.links-failed", { code: err?.code || err?.name || "error" }));
@@ -11545,25 +14391,40 @@ class ItemPanel {
   drawThread(detail) {
     const entries = detail?.timeline ?? null;
     const failed = detail?.failed || [];
+    const locked = Boolean(detail?.entity?.locked);
     const sec = detail?.sections?.comments;
     const specs = [
       ...(entries || []).map(e => this.entrySpec(e)),
       ...failed.map(e => ({
-        key: `failed:${e.id}`, sig: `failed|${e.id}|${e.message || ""}|${language()}`,
+        key: `failed:${e.id}`, sig: `failed|${e.id}|${e.message || ""}|${locked}|${language()}`,
         lead: h => controls.kind(h, { icon: "circle-alert", tone: "red" }),
         head: h => parts.person(this.view.plugin, h, this.view.viewer() || "?"),
         meta: [ACTION_LABELS[actionOfFailed(e)]()], body: e.body || "", state: "failed",
-        message: e.message || t("Could not be sent."), retry: h => this.retryPost(e, h), edit: () => this.editFailed(e),
+        message: e.message || t("Could not be sent."),
+        retry: !locked && (h => this.retryPost(e, h)), edit: !locked && (() => this.editFailed(e)),
       })),
     ];
     const wanted = new Set(specs.map(s => s.key));
     for (const k of this.threadKeys) if (!wanted.has(k)) this.thread.remove(k);
     this.threadKeys = wanted;
     void this.thread.set(specs);
-    const note = entries === null ? (sec === "error" || (this.failed() && sec !== "loading") ? "error" : "loading") : specs.length ? "" : "empty";
+    const warning = ["comments", "reviews"].filter(name => detail?.sections?.[name] === "error").map(name => {
+      const section = name === "reviews" ? t("Reviews") : t("Comments");
+      return detail.stale.includes(name)
+        ? t("{section} could not be refreshed; showing the saved copy.", { section })
+        : t("{section} could not be loaded.", { section });
+    }).join(" ") || (entries === null && this.failed() && sec !== "loading" ? t("Could not load.") : "");
+    const cut = detail?.truncated?.some(name => name !== "files");
+    const note = warning || (entries === null ? "loading" : cut ? "cut" : specs.length ? "" : "empty");
     parts.onceKey(this.drawn, "threadNote", note, this.threadNote, () => {
       if (note === "loading") skeleton(this.threadNote, { shape: "rows", count: 3, avatar: true });
-      else if (note === "error") this.sectionError(this.threadNote);
+      else if (warning) this.sectionError(this.threadNote, { text: warning });
+      else if (note === "cut") {
+        controls.banner(this.threadNote, {
+          tone: "info", text: t("This conversation is too long to show in full; its newest replies are on GitHub."),
+          actions: [{ label: t("Open on GitHub"), icon: "external-link", action: "github", onClick: () => this.view.openExternal(this.url()) }],
+        });
+      }
       else if (note === "empty") kit.el(this.threadNote, "p", "op-muted", t("No comments yet."));
     });
   }
@@ -11574,7 +14435,7 @@ class ItemPanel {
     const hasBody = Boolean(String(text).trim());
     const chip = rev ? REVIEW_CHIPS[e.state] : null;
     return {
-      key: e.id, sig: `${e.id}|${e.updatedAt || e.at}|${e.state || ""}|${e.pending ? 1 : 0}|${String(text).length}|${language()}`,
+      key: e.id, sig: `${e.id}|${e.updatedAt || e.at}|${e.state || ""}|${e.pending ? 1 : 0}|${language()}|${e.bodyHtml ? "html" : "text"}|${text}`,
       lead: h => controls.kind(h, chip ? { icon: chip[2], tone: chip[1] } : { icon: "message-square", tone: "gray" }),
       head: h => parts.person(this.view.plugin, h, e.author || "?"),
       meta: [
@@ -11596,9 +14457,10 @@ class ItemPanel {
       this.checks = disclosure(this.sectionsEl, { title: t("Checks"), className: "orbit-projects-section", build: b => this.drawChecks(b) });
       this.files = disclosure(this.sectionsEl, { title: t("Files"), className: "orbit-projects-section orbit-projects-files-section", build: b => this.drawFiles(b) });
     }
+    const error = detail?.sections?.checks === "error";
     const summary = detail?.checks?.summary || e.checks || null;
-    this.checks.setNote(parts.checksNote(summary));
-    if (!this.checksOpened && summary && (summary.state === "failure" || summary.state === "pending")) {
+    this.checks.setNote(error && !detail.checks ? t("Could not load.") : parts.checksNote(summary));
+    if (!this.checksOpened && (error || summary?.state === "failure" || summary?.state === "pending")) {
       this.checksOpened = true;
       this.checks.setOpen(true);
     }
@@ -11609,6 +14471,11 @@ class ItemPanel {
       this.commitsSec ||= disclosure(this.sectionsEl, { title: t("Commits"), className: "orbit-projects-section", build: b => this.drawCommits(b) });
       this.commitsSec.setNote(String(detail.commits.length));
       if (this.commitsSec.built) this.drawCommits(this.commitsSec.body);
+    } else if (this.commitsSec) {
+      this.commitsSec.dispose();
+      this.commitsSec.el.remove();
+      this.commitsSec = null;
+      this.drawn.commitsList = null;
     }
   }
 
@@ -11629,9 +14496,12 @@ class ItemPanel {
     const detail = this.detail();
     const checks = detail?.checks ?? null;
     const sec = detail?.sections?.checks;
-    const shown = checks || (sec === "error" ? "error" : sec === "loading" || this.loader.busy ? "loading" : "none");
+    const failed = sec === "error";
+    const shown = checks || (failed ? "error" : sec === "loading" || this.loader.busy ? "loading" : "none");
+    parts.onceKey(this.drawn, "checksFailed", failed, null, () => { this.drawn.checks = null; });
     parts.onceKey(this.drawn, "checks", shown, body, () => {
-      if (shown === "error") { this.sectionError(body); return; }
+      if (failed) this.sectionError(body, { text: detail.stale.includes("checks") ? t("Could not refresh; what you see is from the last successful load.") : undefined });
+      if (shown === "error") return;
       if (shown === "loading") { skeleton(body, { shape: "rows", count: 2 }); return; }
       if (!checks?.runs?.length) { kit.el(body, "p", "op-muted", t("Nothing to show.")); return; }
       const list = kit.rows(body);
@@ -11650,6 +14520,13 @@ class ItemPanel {
 
   drawFiles(body) {
     const detail = this.detail();
+    const revision = revisionKey(detail?.entity);
+    if (this.drawn.filesRevision !== revision) {
+      this.diff?.dispose();
+      this.diff = null;
+      body.replaceChildren();
+      Object.assign(this.drawn, { filesRevision: revision, filesState: "", files: null });
+    }
     const files = detail?.files ?? null;
     const threads = detail?.threads || null;
     if (files) {
@@ -11658,6 +14535,9 @@ class ItemPanel {
       this.diff?.dispose();
       body.replaceChildren();
       const openDiff = { label: t("View on GitHub"), icon: "external-link", action: "github", onClick: () => this.view.openExternal(`${this.url()}/files`) };
+      if (detail.truncated.includes("files")) {
+        controls.banner(body, { tone: "info", text: t("Only the first {count} files are shown here; the rest are on GitHub.", { count: files.length }), actions: [openDiff] });
+      }
       const truncated = files.filter(f => f.patchDropped || (!f.patch && (f.additions || f.deletions)));
       if (truncated.length) {
         controls.banner(body, {
@@ -11688,20 +14568,20 @@ class ItemPanel {
     body.replaceChildren();
     skeleton(body, { shape: "rows", count: 3 });
     this.view.data().loadFiles({ repo: this.repo, number: this.number }).then(
-      () => { if (!this.disposed) { this.drawn.filesState = ""; this.view.invalidate(); } },
+      () => { if (!this.disposed && this.drawn.filesRevision === revision) { this.drawn.filesState = ""; this.view.invalidate(); } },
       () => {
-        if (!this.disposed) {
+        if (!this.disposed && this.drawn.filesRevision === revision) {
           this.drawn.filesState = "error";
           body.replaceChildren();
-          this.sectionError(body, () => { this.drawn.filesState = ""; this.drawFiles(body); });
+          this.sectionError(body, { retry: () => { this.drawn.filesState = ""; this.drawFiles(body); } });
         }
       },
     );
   }
 
-  sectionError(host, retry = () => this.load({ force: true })) {
+  sectionError(host, { retry = () => this.load({ force: true }), text = t("Could not load.") } = {}) {
     controls.banner(host, {
-      tone: "warning", text: t("Could not load."),
+      tone: "warning", text,
       actions: [{ label: t("Retry"), icon: "rotate-cw", action: "retry", onClick: e => { void runBusy(e?.currentTarget || null, async () => { await retry(); }); } }],
     });
   }
@@ -11712,10 +14592,12 @@ class ItemPanel {
     const review = e?.kind === "pull" && e.state === "open" && Boolean(lowV) && lower(e.author) !== lowV;
     const locked = Boolean(e?.locked);
     const offline = Boolean(this.view.data().status().offline);
-    parts.onceKey(this.drawn, "composer", `${review ? 1 : 0}|${locked ? 1 : 0}|${offline ? 1 : 0}|${viewer}|${language()}`, this.replyEl, () => {
+    parts.onceKey(this.drawn, "composer", `${review ? 1 : 0}|${locked ? 1 : 0}|${viewer}|${language()}`, this.replyEl, () => {
       this.composer?.dispose();
       this.composer = null;
+      this.drawn.replyOffline = null;
       if (locked) { controls.banner(this.replyEl, { tone: "info", icon: "lock", text: t("This conversation is locked.") }); return; }
+      let revision, check;
       this.composer = composer(this.replyEl, {
         app: this.view.app, component: this.view, placeholder: t("Reply on GitHub\u2026"), field: "body",
         submit: { label: t("Comment"), action: "comment" },
@@ -11724,16 +14606,25 @@ class ItemPanel {
           { label: t("Request changes"), icon: "file-diff", action: "changes", needsText: true },
         ] : [],
         moreLabel: t("Review"),
-        note: offline ? t("Offline: showing the saved list.") : (viewer ? t("Posting to GitHub as @{login}", { login: viewer }) : ""),
+        note: host => { this.replyNote = host; },
         draftKey: `orbit-projects:${this.view.data().account() || ""}:${this.repo.toLowerCase()}#${this.number}`,
-        confirm: (act, _, anchor) => (this.view.data().status().offline || this.posting.has(act) ? false : this.confirmPost(act, anchor)),
-        onSubmit: (act, text) => { void this.post(act, text); },
+        confirm: (act, _, anchor) => {
+          revision = this.reviewRevision || null;
+          check = __orbitUse("orbit-projects/src/actions.js").actionGuard(this.view.plugin);
+          if (this.view.data().status().offline) {
+            new (require("obsidian").Notice)(t("You are offline. Your draft is still here. Refresh before sending."));
+            return false;
+          }
+          return this.posting.has(act) ? false : this.confirmPost(act, anchor);
+        },
+        onSubmit: (act, text) => this.post(act, text, { revision, check }),
       });
-      if (offline) {
-        for (const sel of ['[data-action="comment"]', '[data-action="more"]']) {
-          const b = this.replyEl.querySelector(sel);
-          if (b) b.disabled = true;
-        }
+    });
+    if (this.composer) parts.onceKey(this.drawn, "replyOffline", offline, null, () => {
+      this.replyNote.textContent = offline ? t("Offline: showing the saved list.") : (viewer ? t("Posting to GitHub as @{login}", { login: viewer }) : "");
+      for (const sel of ['[data-action="comment"]', '[data-action="more"]']) {
+        const b = this.replyEl.querySelector(sel);
+        if (b) b.disabled = offline;
       }
     });
   }
@@ -11741,26 +14632,55 @@ class ItemPanel {
   confirmPost(act, anchor) {
     return this.view.plugin.confirmGitHub({ anchor: anchor?.isConnected ? anchor : this.replyEl, label: (ACTION_LABELS[act] || ACTION_LABELS.comment)() });
   }
-  post(act, text) {
-    if (this.posting.has(act)) return Promise.resolve(false);
+  canPost(act, check) {
+    try {
+      this.checkSession();
+      check?.();
+      return !this.posting.has(act);
+    } catch (error) {
+      new (require("obsidian").Notice)(__orbitUse("orbit-projects/src/action-error.js").projectError(this.view.plugin.app, error, "check-post"));
+      return false;
+    }
+  }
+  post(act, text, { revision = this.reviewRevision, retryId, check } = {}) {
+    if (!this.canPost(act, check)) return Promise.resolve(false);
     this.posting.add(act);
-    return this.view.plugin.postToGitHub(this.project, this.number, { action: act, body: String(text || "") }).then(() => true, err => {
+    return this.view.plugin.postToGitHub(this.project, this.number, { action: act, body: String(text || ""), revision, retryId }).then(() => true, err => {
       this.view.plugin.logger?.warn?.("projects.post-failed", { code: err?.code || err?.name || "error" });
+      if (!this.disposed && this.session === this.view.plugin.sessionKey?.()) {
+        new (require("obsidian").Notice)(__orbitUse("orbit-projects/src/action-error.js").projectError(this.view.plugin.app, err, act));
+      }
       return false;
     }).finally(() => { this.posting.delete(act); });
   }
+  canRecover(e) {
+    if (!e || !this.canPost(actionOfFailed(e))) return false;
+    const detail = this.detail();
+    return !detail?.entity?.locked && detail?.failed.some(entry => entry.id === e.id && entry.unknown === e.unknown && entry.code === e.code);
+  }
   async retryPost(e, h) {
-    const act = actionOfFailed(e);
-    if (!(await this.confirmPost(act, h?.el?.querySelector?.('[data-action="retry"]') || this.replyEl))) return;
-    this.view.data().discardFailed({ repo: this.repo, number: this.number, id: e.id });
-    await this.post(act, e.body || "");
+    if (!this.canRecover(e)) return;
+    const act = actionOfFailed(e), revision = this.reviewRevision || null;
+    const check = __orbitUse("orbit-projects/src/actions.js").actionGuard(this.view.plugin);
+    const composer = this.composer;
+    const draft = composer?.value;
+    if (!e.checkOnly && !(await this.confirmPost(act, h?.el?.querySelector?.('[data-action="retry"]') || this.replyEl))) return;
+    if (!this.canRecover(e)) return;
+    if (await this.post(act, e.body, { revision, retryId: e.id, check }) && draft === e.body) composer.acknowledge(draft);
   }
   editFailed(e) {
-    this.view.data().discardFailed({ repo: this.repo, number: this.number, id: e.id });
-    if (!this.composer) return;
+    if (!this.composer || !this.canRecover(e)) return;
     const cur = this.composer.value;
-    this.composer.set(cur.trim() ? `${e.body || ""}\n\n${cur}` : e.body || "");
+    const restored = !e.body || cur === e.body || cur.startsWith(`${e.body}\n\n`)
+      ? cur : cur.trim() ? `${e.body}\n\n${cur}` : e.body;
+    this.composer.set(restored);
     this.composer.focus();
+    try {
+      if (this.composer.value !== restored || !this.composer.saveDraft()) throw new Error();
+      this.view.data().discardFailed({ repo: this.repo, number: this.number, id: e.id });
+    } catch {
+      new (require("obsidian").Notice)(t("Could not save the draft; the original post is still available."));
+    }
   }
 
   dispose() {
@@ -11783,13 +14703,12 @@ const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const kit = __orbitUse("orbit-core/collab/ui-kit.js");
 const { createLoadState } = __orbitUse("orbit-core/ui/load-state.js");
 const { httpsUrl } = __orbitUse("orbit-core/projects/safe-gfm.js");
-const { FAILED_CONCLUSIONS, SKIPPED_CONCLUSIONS } = __orbitUse("orbit-core/projects/entities.js");
-const { isGitHubCom } = __orbitUse("orbit-projects/src/github.js");
+const { FAILED_CONCLUSIONS, SKIPPED_CONCLUSIONS, reviewedBy } = __orbitUse("orbit-core/projects/entities.js");
+const { webBase } = __orbitUse("orbit-core/projects/web-origin.js");
 
 const STALE_AFTER_MS = 300000;
 const MAX_ROW_LABELS = 3;
 const MAX_ROW_PEOPLE = 3;
-const GITHUB_WEB = "https://github.com";
 
 const PULL_KINDS = {
   open: ["git-pull-request", "green"], draft: ["git-pull-request-draft", "gray"],
@@ -11861,12 +14780,12 @@ const runKindOf = r => {
   return { icon, tone, label: RUN_LABELS[s]() };
 };
 
-function involves(e, viewer) {
+function involves(e, viewer, session) {
   const me = lower(viewer);
   if (!me || !e) return false;
   return lower(e.author) === me
     || [e.assignees, e.requested].some(list => (list || []).some(l => lower(l) === me))
-    || Boolean(e.review?.latest && Object.hasOwn(e.review.latest, me));
+    || (e.kind === "pull" && reviewedBy(e, me, session));
 }
 
 function searchTextOf(e) {
@@ -11900,7 +14819,7 @@ function rowSignature(e) {
     const rev = e.review ? `${e.review.decision || ""}:${Object.entries(e.review.latest || {}).map(([k, v]) => `${k}=${v}`).join(",")}` : "";
     const chk = e.checks ? `${e.checks.state || ""}:${e.checks.passed}/${e.checks.failed}/${e.checks.running}:${e.checks.stale ? 1 : 0}` : "";
     s = [
-      e.number, e.title, e.state, e.stateReason || "", e.draft ? 1 : 0, e.updatedAt, e.comments ?? "", e.author,
+      e.repo, e.kind, e.url, e.number, e.title, e.state, e.stateReason || "", e.draft ? 1 : 0, e.updatedAt, e.comments ?? "", e.author,
       e.additions ?? "", e.deletions ?? "", (e.assignees || []).join(","), (e.requested || []).join(","),
       (e.requestedTeams || []).join(","), (e.labels || []).map(l => `${l.name}#${l.color}`).join(","), rev, chk,
     ].join("\u0001");
@@ -11909,7 +14828,7 @@ function rowSignature(e) {
   return s;
 }
 
-const webBase = b => { try { return isGitHubCom(b) ? GITHUB_WEB : new URL(b).origin; } catch { return GITHUB_WEB; } };
+const listUrl = (repo, tab, state, b) => `${webBase(b)}/${repo}/${tab}?q=${encodeURIComponent(`is:${tab === "pulls" ? "pr" : "issue"}${state === "all" ? "" : ` is:${state}`}`)}`;
 const itemUrl = (e, b) => httpsUrl(e?.url) || (e?.repo && e.number ? `${webBase(b)}/${e.repo}/${e.kind === "pull" ? "pull" : "issues"}/${e.number}` : "");
 
 function person(plugin, parent, login) {
@@ -11935,9 +14854,9 @@ function copyText(win, text) {
   return typeof cb?.writeText === "function" ? cb.writeText(String(text)).then(() => true, () => false) : Promise.resolve(false);
 }
 
-const errorText = err => (err?.code === "rate" && err.reset > 0
+const errorText = (err, app) => (err?.code === "rate" && err.reset > 0
   ? t("GitHub's rate limit is reached until {time}.", { time: new Date(err.reset).toLocaleTimeString() })
-  : (typeof err?.message === "string" && err.message.trim()) || t("GitHub could not be reached."));
+  : __orbitUse("orbit-projects/src/action-error.js").projectError(app, err, "load-list"));
 
 function popupMenu(event, items) {
   const { Menu } = require("obsidian");
@@ -11970,13 +14889,16 @@ function destroyAll(obj, keys) { for (const k of keys) { obj[k]?.dispose?.(); ob
 module.exports = {
   STALE_AFTER_MS, MAX_ROW_LABELS, MAX_ROW_PEOPLE, stateWord, stateOf, stateKindOf, reviewDecisionOf, reviewChipOf,
   checksKindOf, checksNote, runStateOf, runKindOf, involves, searchTextOf, filterWords, matchesWords, peopleOf,
-  rowSignature, webBase, itemUrl, person, openExternal, copyText, errorText, popupMenu,
+  rowSignature, webBase, listUrl, itemUrl, person, openExternal, copyText, errorText, popupMenu,
   makeLoader, markAction, actionButton, onceKey, destroyAll,
 };
 
 },
 "orbit-core/projects/safe-gfm.js": (module, exports) => {
 "use strict";
+
+const { parseFenceOpen, isFenceClose } = __orbitUse("orbit-core/markdown/fences.js");
+const { parseParenTarget } = __orbitUse("orbit-core/markdown/link-target.js");
 
 const MAX_HTML = 256 * 1024;
 const MAX_DEPTH = 64;
@@ -11989,8 +14911,8 @@ const KEEP = new Set([
   "code", "pre", "blockquote", "ul", "ol", "li", "table", "thead", "tbody", "tr", "th", "td",
   "details", "summary", "kbd", "sup", "sub",
 ]);
-const INLINE_RE = /`([^`\n]+)`|\[([^\]\n]+)\]\(([^)\s]+)\)|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|\*([^*\n]+)\*/g;
-const BLOCK_START = /^```|^~~~|^#{1,6}(?:\s|$)|^\s*>\s?|^\s*[-*+]\s+|^\s*\d+[.)]\s+/;
+const INLINE_RE = /`([^`\n]+)`|\[([^\[\]\n]+)\]\(|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|\*([^*\n]+)\*/g;
+const BLOCK_START = /^#{1,6}(?:\s|$)|^\s*>\s?|^\s*[-*+]\s+|^\s*\d+[.)]\s+/;
 
 function httpsUrl(raw) {
   try {
@@ -12003,7 +14925,19 @@ function httpsUrl(raw) {
   }
 }
 
-const plainTextOf = html => String(html || "").replace(/<[^>]*>/g, " ");
+function plainTextOf(html) {
+  if (!html) return "";
+  let text = "", from = 0;
+  while (true) {
+    const open = html.indexOf("<", from);
+    if (open < 0) break;
+    const close = html.indexOf(">", open + 1);
+    if (close < 0) break;
+    text += html.slice(from, open) + " ";
+    from = close + 1;
+  }
+  return text + html.slice(from);
+}
 
 function linkNode(doc, href, text) {
   const a = Object.assign(doc.createElement("a"), { href, className: "external-link", rel: "noopener noreferrer", target: "_blank" });
@@ -12063,22 +14997,29 @@ function safeFragment(doc, html) {
 }
 
 function appendInline(doc, parent, text) {
+  const inline = new RegExp(INLINE_RE);
   let last = 0;
-  for (const m of text.matchAll(INLINE_RE)) {
+  for (let m; (m = inline.exec(text));) {
+    const link = m[2] !== undefined ? parseParenTarget(text, inline.lastIndex - 1) : null;
+    if (m[2] !== undefined && !link) {
+      while (inline.lastIndex < text.length && !/\s/.test(text[inline.lastIndex])) inline.lastIndex++;
+      continue;
+    }
     if (m.index > last) parent.appendChild(doc.createTextNode(text.slice(last, m.index)));
-    if (m[2] !== undefined) {
-      const href = httpsUrl(m[3]);
+    if (link) {
+      inline.lastIndex = link.end;
+      const href = httpsUrl(link.target);
       parent.appendChild(href ? linkNode(doc, href, m[2]) : doc.createTextNode(m[2]));
     } else {
       const [tag, val] = m[1] !== undefined ? ["code", m[1]]
-        : m[4] !== undefined ? ["strong", m[4]]
-        : m[5] !== undefined ? ["del", m[5]]
-        : ["em", m[6]];
+        : m[3] !== undefined ? ["strong", m[3]]
+        : m[4] !== undefined ? ["del", m[4]]
+        : ["em", m[5]];
       const el = doc.createElement(tag);
       el.textContent = val;
       parent.appendChild(el);
     }
-    last = m.index + m[0].length;
+    last = inline.lastIndex;
   }
   if (last < text.length) parent.appendChild(doc.createTextNode(text.slice(last)));
 }
@@ -12086,12 +15027,11 @@ function appendInline(doc, parent, text) {
 function renderLines(doc, host, lines, depth = 0) {
   for (let i = 0; i < lines.length;) {
     if (!lines[i].trim()) { i++; continue; }
-    const fence = /^(```|~~~)/.exec(lines[i]);
+    const fence = parseFenceOpen(lines[i]);
     if (fence) {
-      const mark = fence[1];
       i++;
       const code = [];
-      while (i < lines.length && !lines[i].startsWith(mark)) code.push(lines[i++]);
+      while (i < lines.length && !isFenceClose(lines[i], fence)) code.push(lines[i++]);
       if (i < lines.length) i++;
       const pre = doc.createElement("pre");
       pre.appendChild(Object.assign(doc.createElement("code"), { textContent: code.join("\n") }));
@@ -12137,7 +15077,7 @@ function renderLines(doc, host, lines, depth = 0) {
       continue;
     }
     const block = [];
-    while (i < lines.length && lines[i].trim() && !BLOCK_START.test(lines[i])) block.push(lines[i++]);
+    while (i < lines.length && lines[i].trim() && !BLOCK_START.test(lines[i]) && !parseFenceOpen(lines[i])) block.push(lines[i++]);
     if (!block.length) block.push(lines[i++]);
     const p = Object.assign(doc.createElement("p"), { className: "op-p" });
     appendInline(doc, p, block.join("\n"));
@@ -12878,6 +15818,9 @@ module.exports = Object.assign({}, __orbitUse("orbit-core/locales/shared/common.
 "use strict";
 
 module.exports = {
+  "Orbit could not read the saved state on this device; the file is unchanged and Orbit will try again.": "Orbit \u6682\u65f6\u8bfb\u4e0d\u5230\u8fd9\u53f0\u8bbe\u5907\u4fdd\u5b58\u7684\u72b6\u6001\uff0c\u539f\u6587\u4ef6\u672a\u6539\u52a8\uff0c\u7a0d\u540e\u4f1a\u81ea\u52a8\u91cd\u8bd5\u3002",
+  "Orbit could not read the saved state from another device; the file is unchanged and Orbit will try again.": "Orbit \u6682\u65f6\u8bfb\u4e0d\u5230\u53e6\u4e00\u53f0\u8bbe\u5907\u4fdd\u5b58\u7684\u72b6\u6001\uff0c\u539f\u6587\u4ef6\u672a\u6539\u52a8\uff0c\u7a0d\u540e\u4f1a\u81ea\u52a8\u91cd\u8bd5\u3002",
+  "The saved state on this device changed during the save, so Orbit kept the file and will try again.": "\u4fdd\u5b58\u65f6\u8fd9\u53f0\u8bbe\u5907\u4e0a\u7684\u72b6\u6001\u6587\u4ef6\u53d1\u751f\u4e86\u53d8\u5316\uff0cOrbit \u5df2\u4fdd\u7559\u539f\u6587\u4ef6\uff0c\u7a0d\u540e\u4f1a\u91cd\u8bd5\u3002",
   "Tasks": "\u4efb\u52a1",
   "Task": "\u4efb\u52a1",
   "Backlog": "\u5f85\u89c4\u5212",
@@ -13140,6 +16083,13 @@ module.exports = {
   "Title": "\u6807\u9898",
   "Description": "\u8bf4\u660e",
   "Due date": "\u622a\u6b62\u65e5\u671f",
+  "Project": "\u9879\u76ee",
+  "Cycle": "\u5468\u671f",
+  "Parent task": "\u7236\u4efb\u52a1",
+  "Blocked by": "\u524d\u7f6e\u4efb\u52a1",
+  "Labels": "\u6807\u7b7e",
+  "Related tasks": "\u5173\u8054\u4efb\u52a1",
+  "Related documents": "\u5173\u8054\u6587\u6863",
   "Reference": "\u5f15\u7528",
   "Delete": "\u5220\u9664",
   "Reply": "\u56de\u590d",
@@ -13194,7 +16144,6 @@ module.exports = {
   "Invalid editors.": "\u7f16\u8f91\u8005\u5217\u8868\u65e0\u6548\u3002",
   "Ask to edit": "\u7533\u8bf7\u7f16\u8f91",
   "Access rules are still loading. Wait a moment and try again.": "\u7f16\u8f91\u89c4\u5219\u4ecd\u5728\u52a0\u8f7d\uff0c\u8bf7\u7a0d\u5019\u518d\u8bd5\u3002",
-  "Resume Orbit Sync by hand: {error}": "\u8bf7\u624b\u52a8\u6062\u590d Orbit Sync\uff1a{error}",
   "Working\u2026": "\u5904\u7406\u4e2d\u2026",
   "Revised": "\u5df2\u4fee\u6539",
   "Changed": "\u4fee\u6539",
@@ -13210,23 +16159,20 @@ module.exports = {
   "Relate up to 100 distinct tasks.": "\u6700\u591a\u5173\u8054 100 \u4e2a\u4e0d\u540c\u7684\u4efb\u52a1\u3002",
   "This deletion no longer exists. Refresh to see the current list.": "\u8fd9\u6761\u5220\u9664\u8bb0\u5f55\u5df2\u4e0d\u5b58\u5728\u3002\u8bf7\u5237\u65b0\u67e5\u770b\u6700\u65b0\u5217\u8868\u3002",
   "Open notifications": "\u6253\u5f00\u901a\u77e5",
+  "This note changed a moment ago. Try again in a moment.": "\u8fd9\u7bc7\u7b14\u8bb0\u521a\u521a\u6709\u53d8\u5316\uff0c\u8bf7\u7a0d\u7b49\u7247\u523b\u518d\u8bd5\u4e00\u6b21\u3002",
 };
 
 },
 "orbit-core/ui/diff.js": (module, exports) => {
 "use strict";
 
-const MAX_EDITS = 1000;
+const { diffKeys, MAX_EDITS } = __orbitUse("orbit-core/runtime/diff-keys.js");
+
 const LINE_DIFF_CACHE_MAX = 96;
 const MAX_CACHE_CHARS = 524288;
 const LINE_DIFF_CACHE_MAX_CHARS = 2000000;
-const SCRATCH_KEEP = 65536;
-const SCRATCH_DEF = 256;
 
-let sA = new Int32Array(SCRATCH_DEF), sB = new Int32Array(SCRATCH_DEF);
-let sVf = new Int32Array(SCRATCH_DEF * 2), sVb = new Int32Array(SCRATCH_DEF * 2);
-const sSnake = new Int32Array(6);
-let sBusy = false, nextCacheId = 1, cacheChars = 0;
+let nextCacheId = 1, cacheChars = 0;
 const cache = new Map();
 
 function trimTrailingSpace(line) {
@@ -13253,117 +16199,6 @@ function fastTextHash(str) {
   }
   if (step > 1 && len) h1 = Math.imul(h1 ^ str.charCodeAt(len - 1), 0x01000193);
   return `${h1 >>> 0}:${h2 >>> 0}`;
-}
-
-function findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, off, budget, out) {
-  const n = a1 - a0, m = b1 - b0, delta = n - m, odd = (delta & 1) !== 0;
-  const maxD = Math.min(Math.ceil((n + m) / 2), Math.ceil(budget / 2));
-  vf[off + 1] = 0; vb[off + 1] = 0;
-  for (let d = 0; d <= maxD; d++) {
-    for (let k = -d; k <= d; k += 2) {
-      const xs0 = (k === -d || (k !== d && vf[off + k - 1] < vf[off + k + 1])) ? vf[off + k + 1] : vf[off + k - 1] + 1;
-      let x = xs0, y = xs0 - k;
-      while (x < n && y < m && A[a0 + x] === B[b0 + y]) { x++; y++; }
-      vf[off + k] = x;
-      if (odd) {
-        const c = delta - k;
-        if (c >= -(d - 1) && c <= d - 1 && x >= n - vb[off + c]) {
-          if (2 * d - 1 > budget) return false;
-          out[0] = a0 + xs0; out[1] = b0 + xs0 - k; out[2] = a0 + x; out[3] = b0 + y; out[4] = d; out[5] = d - 1;
-          return true;
-        }
-      }
-    }
-    if (2 * d > budget) continue;
-    for (let c = -d; c <= d; c += 2) {
-      const us0 = (c === -d || (c !== d && vb[off + c - 1] < vb[off + c + 1])) ? vb[off + c + 1] : vb[off + c - 1] + 1;
-      let u = us0, v = us0 - c;
-      while (u < n && v < m && A[a1 - u - 1] === B[b1 - v - 1]) { u++; v++; }
-      vb[off + c] = u;
-      if (!odd) {
-        const k = delta - c;
-        if (k >= -d && k <= d && vf[off + k] >= n - u) {
-          out[0] = a0 + n - u; out[1] = b0 + m - v; out[2] = a0 + n - us0; out[3] = b0 + m - (us0 - c); out[4] = d; out[5] = d;
-          return true;
-        }
-      }
-    }
-  }
-  return false;
-}
-
-function pushHunk(out, a0, a1, b0, b1) {
-  if (a0 === a1 && b0 === b1) return;
-  const last = out.at(-1);
-  if (last && last.a1 === a0 && last.b1 === b0) { last.a1 = a1; last.b1 = b1; }
-  else out.push({ a0, a1, b0, b1 });
-}
-
-function bisect(A, B, a0, a1, b0, b1, vf, vb, off, budget, out, snake, sftA, sftB) {
-  while (a0 < a1 && b0 < b1 && A[a0] === B[b0]) { a0++; b0++; }
-  while (a1 > a0 && b1 > b0 && A[a1 - 1] === B[b1 - 1]) { a1--; b1--; }
-  const n = a1 - a0, m = b1 - b0;
-  if (!n && !m) return true;
-  if (!n || !m) {
-    if (n + m > budget) return false;
-    pushHunk(out, a0 + sftA, a1 + sftA, b0 + sftB, b1 + sftB);
-    return true;
-  }
-  if (!findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, off, budget, snake)) return false;
-  const [x0, y0, x1, y1, lb, rb] = snake;
-  return bisect(A, B, a0, x0, b0, y0, vf, vb, off, lb, out, snake, sftA, sftB)
-    && bisect(A, B, x1, a1, y1, b1, vf, vb, off, rb, out, snake, sftA, sftB);
-}
-
-function growInt32(buf, need) {
-  if (buf.length >= need) return buf;
-  let sz = buf.length || SCRATCH_DEF;
-  while (sz < need) sz *= 2;
-  return new Int32Array(sz);
-}
-
-function diffKeys(a, b, maxEdits = MAX_EDITS, keyOf = null) {
-  let start = 0, endA = a.length, endB = b.length;
-  const eq = keyOf ? (x, y) => x === y || keyOf(x) === keyOf(y) : (x, y) => x === y;
-  while (start < endA && start < endB && eq(a[start], b[start])) start++;
-  while (endA > start && endB > start && eq(a[endA - 1], b[endB - 1])) { endA--; endB--; }
-  const n = endA - start, m = endB - start;
-  if (!n && !m) return [];
-  const whole = [{ a0: start, a1: endA, b0: start, b1: endB }];
-  if (!n || !m || (n === 1 && m === 1) || maxEdits <= 0) return whole;
-  const limit = Math.min(n + m, maxEdits), off = Math.ceil(limit / 2) + 1, vLen = 2 * off + 3;
-  const use = !sBusy;
-  if (use) sBusy = true;
-  try {
-    let A, B, vf, vb, snake;
-    if (use) {
-      A = sA = growInt32(sA, n); B = sB = growInt32(sB, m);
-      vf = sVf = growInt32(sVf, vLen); vb = sVb = growInt32(sVb, vLen); snake = sSnake;
-    } else {
-      A = new Int32Array(n); B = new Int32Array(m); vf = new Int32Array(vLen); vb = new Int32Array(vLen); snake = new Int32Array(6);
-    }
-    const ids = new Map();
-    let nextId = 0;
-    const intern = (src, dst, count) => {
-      for (let i = 0; i < count; i++) {
-        const k = keyOf ? keyOf(src[start + i]) : src[start + i];
-        let id = ids.get(k);
-        if (id === undefined) { id = nextId++; ids.set(k, id); }
-        dst[i] = id;
-      }
-    };
-    intern(a, A, n); intern(b, B, m);
-    const out = [];
-    return bisect(A, B, 0, n, 0, m, vf, vb, off, limit, out, snake, start, start) ? out : whole;
-  } finally {
-    if (use) {
-      sBusy = false;
-      if (sA.length > SCRATCH_KEEP || sB.length > SCRATCH_KEEP || sVf.length > SCRATCH_KEEP) {
-        sA = new Int32Array(SCRATCH_DEF); sB = new Int32Array(SCRATCH_DEF);
-        sVf = new Int32Array(SCRATCH_DEF * 2); sVb = new Int32Array(SCRATCH_DEF * 2);
-      }
-    }
-  }
 }
 
 const EMOJI_PART = "\\p{Extended_Pictographic}(?:\\uFE0F|\\p{Emoji_Modifier})?";
@@ -13459,12 +16294,14 @@ const { el, button, popRow } = __orbitUse("orbit-core/ui/ui-kit.js");
 const { createLiveEditor, SUBMIT_SHORTCUT } = __orbitUse("orbit-core/ui/live-editor.js");
 const { renderSafeMarkdown } = __orbitUse("orbit-core/markdown/safe-markdown.js");
 const { reportUncaught, whenIdle } = __orbitUse("orbit-core/runtime/frame.js");
+const { readableError } = __orbitUse("orbit-core/runtime/error-text.js");
 
 const FIRST_PAINT = 24;
 const REVEALS_KEPT = 8;
 const DRAFT_PREFIX = "orbit-ui-draft:";
 const COMPOSER_DRAFT_SAVE_MS = 1000;
 const COMPOSER_DRAFT_FAILED_EVENT = "composer.draft-failed";
+const COMPOSER_SEND_FAILED_EVENT = "composer.send-failed";
 const ENTRY_STATES = new Set(["", "pending", "failed"]);
 
 function prepare(doc) {
@@ -13479,7 +16316,10 @@ function prepare(doc) {
 const hasKey = s => Boolean(s) && s.key !== undefined && s.key !== null && s.key !== "";
 const joinedDraft = (restored, cur) => (cur.trim() ? `${restored}\n\n${cur}` : restored);
 const timedOut = err => Boolean(err) && err.code === __orbitUse("orbit-core/ui/load-state.js").LOAD_TIMEOUT_CODE;
-const failureMessage = err => (timedOut(err) ? t("No answer yet. It may still arrive; check before you retry.") : (typeof err?.message === "string" && err.message.trim()) || t("Could not be sent."));
+function failureMessage(err, win) {
+  if (timedOut(err)) return t("No answer yet. It may still arrive; check before you retry.");
+  return readableError(err, cause => reportUncaught(win, cause, COMPOSER_SEND_FAILED_EVENT)) || t("Could not be sent.");
+}
 
 function appendContent(target, val) {
   if (val === undefined || val === null || val === false || val === "") return;
@@ -13532,7 +16372,7 @@ function buildEntry(doc, spec, owner) {
         mdComp = child;
       }
       return Promise.resolve()
-        .then(() => renderSafeMarkdown(app, String(text), scratch, sourcePath, mdComp))
+        .then(() => renderSafeMarkdown(app, String(text), scratch, sourcePath, mdComp, { ensureStyles: __orbitUse("orbit-core/ui/kit-styles-runtime.js").ensureKitStyles }))
         .then(() => { if (id === serial && !removed) body.replaceChildren(...scratch.childNodes); })
         .catch(err => {
           if (id !== serial || removed) return;
@@ -13726,7 +16566,30 @@ function draftStore(app, draftKey, win) {
   const key = `${DRAFT_PREFIX}${draftKey}`;
   return {
     read() { try { const s = app.loadLocalStorage(key); return typeof s?.text === "string" ? s.text : ""; } catch (e) { reportUncaught(win, e, COMPOSER_DRAFT_FAILED_EVENT); return ""; } },
-    write(text) { try { app.saveLocalStorage(key, text ? { text, at: Date.now() } : null); } catch (e) { reportUncaught(win, e, COMPOSER_DRAFT_FAILED_EVENT); } },
+    write(text) {
+      try { app.saveLocalStorage(key, text ? { text, at: Date.now() } : null); return this.read() === text; }
+      catch (e) { reportUncaught(win, e, COMPOSER_DRAFT_FAILED_EVENT); return false; }
+    },
+  };
+}
+
+const sends = new WeakMap();
+
+function sendFor(app, draftKey) {
+  let byKey;
+  if (app && typeof app === "object" && typeof draftKey === "string" && draftKey) {
+    byKey = sends.get(app);
+    if (!byKey) sends.set(app, (byKey = new Map()));
+  }
+  const outgoing = byKey?.get(draftKey) || { text: null, slow: false, watchers: new Set() };
+  byKey?.set(draftKey, outgoing);
+  return {
+    outgoing,
+    tellAll(what, answer) {
+      const current = byKey?.get(draftKey) || outgoing;
+      for (const each of [...current.watchers]) each[what](answer);
+    },
+    forget() { if (outgoing.text === null && !outgoing.watchers.size && byKey?.get(draftKey) === outgoing) byKey.delete(draftKey); },
   };
 }
 
@@ -13738,7 +16601,7 @@ function composer(parent, options = {}) {
     submit = {}, more = [], moreLabel = "", lead, note, draftKey = "",
     timeline: thread = null, pendingEntry = null, confirm = null, onSubmit, onCancel, deadlineMs,
   } = options;
-  const drafts = draftStore(app || win?.app, draftKey, win);
+  const drafts = draftStore(app || win?.app, draftKey, win), { outgoing, tellAll, forget } = sendFor(app || win?.app, draftKey);
   const stored = drafts ? drafts.read() : "";
   const primary = { label: submit.label || t("Send"), action: submit.action || "submit", needsText: submit.needsText !== false };
   const extras = (Array.isArray(more) ? more : []).filter(x => x?.action && x.action !== primary.action);
@@ -13765,26 +16628,40 @@ function composer(parent, options = {}) {
     moreBtn.dataset.action = "more"; moreBtn.setAttribute("aria-haspopup", "menu"); moreBtn.setAttribute("aria-expanded", "false");
   }
   const textOf = () => String(editor.getValue() ?? "");
+  const sending = () => outgoing.text !== null;
+  const say = (text, tone = "info") => { (status ||= __orbitUse("orbit-core/ui/loading.js").statusLine(root)).set(text, { tone }); };
   const needsText = s => s.needsText !== false;
+  function shareDraft(text) {
+    if (!drafts.write(text)) return;
+    savedDraft = text;
+    tellAll("saved", text);
+  }
   function saveDraftNow() {
     cancelSave?.(); cancelSave = null;
     if (!drafts) return;
     const text = textOf(), kept = text.trim() ? text : "";
     if (kept === savedDraft) return;
-    savedDraft = kept; drafts.write(kept);
+    const current = drafts.read();
+    if (!current || current === savedDraft || current === kept || (kept && current === outgoing.text)) { shareDraft(kept); return; }
+    if (!kept) { savedDraft = ""; return; }
+    const combined = joinedDraft(current, kept);
+    savedDraft = current;
+    editor.setValue(combined);
+    shareDraft(combined);
+    __orbitUse("orbit-core/ui/overlay.js").toast(doc, { text: t("You edited this draft in two panels, so both versions are here for you to check before sending.") });
   }
   function refresh() {
     if (disposed) return;
     const empty = !textOf().trim();
-    cancel.hidden = empty;
-    if (!inFlight) send.setAttribute("aria-disabled", String(needsText(primary) && empty));
-    if (drafts && !cancelSave) cancelSave = whenIdle(win, () => { cancelSave = null; if (!disposed) saveDraftNow(); }, COMPOSER_DRAFT_SAVE_MS);
+    cancel.hidden = empty || sending();
+    if (!inFlight) send.setAttribute("aria-disabled", String(sending() || (needsText(primary) && empty)));
+    if (drafts && !cancelSave) cancelSave = whenIdle(win, () => { cancelSave = null; if (!disposed && !editor.composing) saveDraftNow(); }, COMPOSER_DRAFT_SAVE_MS);
   }
   const focus = () => { if (!disposed) editor.focus(); };
   const setText = text => { if (!disposed) { editor.setValue(String(text ?? "")); refresh(); } };
   function undoDiscard(text) {
     if (!disposed) { setText(joinedDraft(text, textOf())); saveDraftNow(); focus(); return; }
-    if (drafts) drafts.write(joinedDraft(text, drafts.read()));
+    if (drafts) shareDraft(joinedDraft(text, drafts.read()));
   }
   function cancelDraft() {
     const discarded = textOf();
@@ -13804,8 +16681,58 @@ function composer(parent, options = {}) {
     }, { kind: "menu", label: moreLabel || t("More actions"), placement: "bottom-end", app, onClose: () => { if (menu === opened) menu = null; } });
     menu = opened?.el?.isConnected ? opened : null;
   }
+  const watcher = {
+    saved(text) {
+      const local = textOf();
+      if (local === text) { savedDraft = text; return; }
+      if (sending() || editor.hasFocus() || editor.composing || local !== savedDraft) return;
+      savedDraft = text;
+      setText(text);
+    },
+    changed() {
+      editor.disabled = sending() && !outgoing.slow;
+      if (sending() && outgoing.slow) say(t("Still sending. Your text stays here until the answer arrives."));
+      refresh();
+    },
+    answered({ sent, text, message }) {
+      const left = textOf();
+      editor.disabled = false;
+      status?.clear();
+      if (message) say(message, "error");
+      else if (sent && left === text) { savedDraft = ""; setText(""); }
+      else if (sent && left.trim()) say(t("Sent. What you changed since then stays here."));
+      if (sent) saveDraftNow();
+      refresh();
+    },
+  };
+  function finishSend(answer) {
+    if (answer.sent && drafts?.read() === answer.text) drafts.write("");
+    tellAll("answered", answer);
+  }
+  function saveDraft() {
+    if (disposed || sending() || !drafts) return false;
+    saveDraftNow();
+    return drafts.read() === textOf();
+  }
+  async function sendText(action, text, ctrl) {
+    saveDraftNow();
+    if (textOf() !== text) return false;
+    Object.assign(outgoing, { text, slow: false });
+    status?.clear();
+    tellAll("changed");
+    const answer = { sent: false, text, message: "" };
+    try {
+      const limits = { ...(Number.isFinite(deadlineMs) ? { deadlineMs } : {}), onSlow: () => { outgoing.slow = true; tellAll("changed"); } };
+      answer.sent = (await __orbitUse("orbit-core/ui/loading.js").runBusy(ctrl, ({ signal }) => Promise.resolve().then(() => onSubmit?.(action, text, { signal })), limits)) !== false;
+    } catch (err) { answer.message = failureMessage(err, win); }
+    Object.assign(outgoing, { text: null, slow: false });
+    finishSend(answer);
+    forget();
+    return answer.sent;
+  }
   async function submitAction(action, { retryOf = null, text: given } = {}) {
     if ((disposed && !retryOf) || inFlight) return false;
+    if (!retryOf && sending()) { watcher.changed(); return false; }
     const spec = action === primary.action ? primary : extras.find(x => x.action === action);
     if (!spec) return false;
     const text = given ?? textOf();
@@ -13815,30 +16742,27 @@ function composer(parent, options = {}) {
     inFlight = true;
     try {
       if (typeof confirm === "function" && !(await Promise.resolve().then(() => confirm(action, text, ctrl)).catch(() => false))) return false;
+      if (given === undefined && !disposed && textOf() !== text) { say(t("The text changed while you were confirming, so it was not sent. Check it and send it again."), "warning"); return false; }
+      if (!retryOf && !(thread && typeof pendingEntry === "function")) return await sendText(action, text, ctrl);
       let pending = retryOf;
       if (pending) { pending._attempt = myAttempt; pending.setState("pending"); }
-      else if (thread && typeof pendingEntry === "function") { pending = thread.add({ ...pendingEntry(action, text), state: "pending" }); pending._attempt = myAttempt; setText(""); focus(); }
-      else editor.disabled = true;
+      else { pending = thread.add({ ...pendingEntry(action, text), state: "pending" }); pending._attempt = myAttempt; setText(""); focus(); }
       status?.clear();
       let write = null;
       try {
         const res = await __orbitUse("orbit-core/ui/loading.js").runBusy(ctrl, ({ signal }) => (write = Promise.resolve().then(() => onSubmit?.(action, text, { signal }))), Number.isFinite(deadlineMs) ? { deadlineMs } : {});
-        if (pending) { if (pending._attempt === myAttempt) thread?.settle(pending, res && typeof res === "object" ? res : undefined); }
-        else if (!disposed) { editor.disabled = false; setText(""); }
+        if (pending._attempt === myAttempt) thread?.settle(pending, res && typeof res === "object" ? res : undefined);
         return true;
       } catch (err) {
-        if (pending && !pending.removed && pending._attempt === myAttempt) {
+        if (!pending.removed && pending._attempt === myAttempt) {
           pending.setState("failed", {
-            message: failureMessage(err),
+            message: failureMessage(err, win),
             retry: h => submitAction(action, { retryOf: h, text }),
             edit: h => { if (!disposed) { setText(joinedDraft(text, textOf())); thread?.remove(h); focus(); } },
           });
           if (timedOut(err) && write) {
             write.then(late => { if (pending._attempt === myAttempt && pending.state === "failed" && !pending.removed) thread?.settle(pending, late && typeof late === "object" ? late : undefined); }, () => {});
           }
-        } else if (!pending && !disposed) {
-          editor.disabled = false;
-          (status ||= __orbitUse("orbit-core/ui/loading.js").statusLine(root)).set(failureMessage(err), { tone: "error" });
         }
         return false;
       }
@@ -13847,166 +16771,22 @@ function composer(parent, options = {}) {
   function dispose() {
     if (disposed) return;
     saveDraftNow(); disposed = true; closeMenu("quiet"); status?.clear();
+    if (drafts) editor.input.removeEventListener("compositionend", refresh);
+    outgoing.watchers.delete(watcher); forget();
     try { editor.destroy(); } finally { owner.release(); }
     root.remove();
   }
-  refresh();
-  return { el: root, editor, get value() { return textOf(); }, set: setText, clear: () => setText(""), focus, submit: a => submitAction(a ?? primary.action), dispose };
+  if (drafts) editor.input.addEventListener("compositionend", refresh);
+  outgoing.watchers.add(watcher);
+  if (sending()) { outgoing.slow = true; watcher.changed(); } else refresh();
+  return {
+    el: root, editor, get value() { return textOf(); }, set: setText, clear: () => setText(""), focus, saveDraft,
+    acknowledge(text) { if (!sending()) finishSend({ sent: true, text }); },
+    submit: a => submitAction(a ?? primary.action), dispose,
+  };
 }
 
 module.exports = { timeline, entry, composer, COMPOSER_DRAFT_SAVE_MS, COMPOSER_DRAFT_FAILED_EVENT };
-
-},
-"orbit-core/ui/overlay.js": (module, exports) => {
-"use strict";
-
-const { t, registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
-const { nextFrame } = __orbitUse("orbit-core/runtime/frame.js");
-const ensureKitStyles = (doc, layer) => __orbitUse("orbit-core/ui/kit-styles-runtime.js").ensureKitStyles(doc, layer);
-const {
-  OVERLAY_OFFSET_PX, OVERLAY_VIEWPORT_MARGIN_PX, OVERLAY_KINDS, TOASTS_KEY, bundleOwner,
-  floating, closeOverlays, overlayPosition, documentOf, contains, trackDocument,
-} = __orbitUse("orbit-core/ui/floating.js");
-
-const OVERLAY_CATALOG = () => __orbitUse("orbit-core/locales/shared/overlay.js");
-registerCatalogs?.([OVERLAY_CATALOG]);
-
-const TOAST_EXIT_MS = 100;
-const TOAST_STACK_LIMIT = 3;
-
-function confirm(anchor, { title = "", text = "", confirmLabel = "", cancelLabel = "", tone = "", placement = "bottom-start", width, owner = bundleOwner } = {}) {
-  registerCatalogs?.([OVERLAY_CATALOG]);
-  return new Promise(resolve => {
-    let answer = false, built = false, preferred = null;
-    floating(anchor, (panel, close) => {
-      built = true;
-      const kit = __orbitUse("orbit-core/ui/ui-kit.js");
-      panel.setAttribute("role", "alertdialog");
-      if (title) {
-        const heading = kit.el(panel, "div", "orbit-ui-confirm-title", title);
-        heading.id = `${panel.id}-title`;
-        panel.setAttribute("aria-labelledby", heading.id);
-      }
-      if (text) {
-        const body = kit.el(panel, "div", "orbit-ui-confirm-text", text);
-        body.id = `${panel.id}-text`;
-        panel.setAttribute("aria-describedby", body.id);
-      }
-      const actions = kit.el(panel, "div", "orbit-ui-confirm-actions");
-      const cancel = kit.button(actions, { label: cancelLabel || t("Cancel"), onClick: () => close("cancel") });
-      cancel.setAttribute("data-action", "cancel");
-      const accept = kit.button(actions, {
-        label: confirmLabel || t("Confirm"),
-        variant: tone === "danger" ? "primary danger" : "primary",
-        onClick: () => { answer = true; close("confirm"); },
-      });
-      accept.setAttribute("data-action", "confirm");
-      preferred = tone === "danger" ? cancel : accept;
-    }, {
-      kind: "dialog", label: title ? "" : t("Confirm"), placement, width,
-      className: "orbit-ui-confirm", initialFocus: () => preferred, onClose: () => resolve(answer), owner,
-    });
-    if (!built) resolve(false);
-  });
-}
-
-function toast(target, { text = "", tone = "neutral", icon = "", action = null, timeoutMs = 4000, owner = bundleOwner } = {}) {
-  registerCatalogs?.([OVERLAY_CATALOG]);
-  const doc = documentOf(target);
-  if (!doc?.body) return { el: null, close() {} };
-  const view = doc.defaultView;
-  const kit = __orbitUse("orbit-core/ui/ui-kit.js");
-  ensureKitStyles(doc, "overlay");
-  const reg = Array.isArray(doc[TOASTS_KEY]?.toasts) ? doc[TOASTS_KEY] : (doc[TOASTS_KEY] = { region: null, toasts: [] });
-  let region = reg.region;
-  const fresh = !region?.isConnected;
-  if (fresh) {
-    region = doc.createElement("div");
-    region.className = "orbit-ui-toasts";
-    kit.setAttrs(region, { "aria-live": "polite", "aria-atomic": "false", "aria-relevant": "additions text" });
-    doc.body.appendChild(region);
-    reg.region = region;
-  }
-  const el = doc.createElement("div");
-  el.className = "orbit-ui-toast";
-  el.setAttribute("data-tone", tone || "neutral");
-  if (icon) {
-    const mark = kit.el(el, "span", "orbit-ui-toast-icon");
-    mark.setAttribute("aria-hidden", "true");
-    if (!kit.fillIcon(mark, icon)) mark.remove();
-  }
-  kit.el(el, "span", "orbit-ui-toast-text", text);
-  let closed = false, timer = 0, cancelFrame = null;
-  const entry = { el, close, owner: owner ?? bundleOwner };
-  if (action?.label) {
-    const btn = kit.button(el, {
-      label: action.label, variant: "quiet", size: "small",
-      onClick: event => { if (closed) return; try { action.onClick?.(event); } finally { close("action"); } },
-    });
-    btn.setAttribute("data-action", "toast-action");
-  }
-  kit.iconButton(el, { icon: "x", label: t("Dismiss"), size: "small", onClick: () => close("dismiss") }).setAttribute("data-action", "dismiss");
-
-  const stop = () => { if (timer) view?.clearTimeout?.(timer); timer = 0; };
-  const start = () => {
-    stop();
-    if (!closed && timeoutMs > 0 && Number.isFinite(timeoutMs) && view?.setTimeout) {
-      timer = view.setTimeout(() => { timer = 0; close("timeout"); }, timeoutMs);
-    }
-  };
-  const onLeave = e => { if (e?.type !== "focusout" || !contains(el, e.relatedTarget)) start(); };
-  const book = kit.listenBook();
-  book.add(el, "pointerenter", stop);
-  book.add(el, "pointerleave", onLeave);
-  book.add(el, "focusin", stop);
-  book.add(el, "focusout", onLeave);
-
-  function finish() {
-    book.clear();
-    el.remove();
-    if (!reg.toasts.length && region && !region.children?.length) {
-      region.remove();
-      if (reg.region === region) reg.region = null;
-    }
-  }
-
-  function close(reason = "close") {
-    if (closed) return;
-    closed = true;
-    stop();
-    cancelFrame?.(); cancelFrame = null;
-    const i = reg.toasts.indexOf(entry);
-    if (i >= 0) reg.toasts.splice(i, 1);
-    if (reason === "unload" || !el.isConnected || kit.reducedMotion(view) || !view?.setTimeout) { finish(); return reason; }
-    el.classList.add("is-leaving");
-    view.setTimeout(finish, TOAST_EXIT_MS);
-    return reason;
-  }
-
-  reg.toasts.push(entry);
-  trackDocument(doc);
-  while (reg.toasts.length > TOAST_STACK_LIMIT) reg.toasts[0].close("limit");
-  if (fresh && view) cancelFrame = nextFrame(view, () => { cancelFrame = null; if (!closed) region.insertBefore(el, region.firstChild || null); });
-  else region.appendChild(el);
-  start();
-  return entry;
-}
-
-module.exports = {
-  OVERLAY_OFFSET_PX, OVERLAY_VIEWPORT_MARGIN_PX, TOAST_EXIT_MS, TOAST_STACK_LIMIT, OVERLAY_KINDS,
-  floating, confirm, toast, closeOverlays, overlayPosition,
-};
-
-},
-"orbit-core/locales/shared/overlay.js": (module, exports) => {
-"use strict";
-
-module.exports = {
-  "Confirm": "\u786e\u8ba4",
-  "Cancel": "\u53d6\u6d88",
-  "Dismiss": "\u5173\u95ed\u63d0\u793a",
-  "Close": "\u5173\u95ed",
-};
 
 },
 "orbit-core/styles/timeline.css": (module, exports) => {
@@ -14019,8 +16799,418 @@ module.exports = Object.assign({}, __orbitUse("orbit-core/locales/shared/common.
   "Actions": "\u64cd\u4f5c",
   "Could not be sent.": "\u53d1\u9001\u5931\u8d25\u3002",
   "No answer yet. It may still arrive; check before you retry.": "\u957f\u65f6\u95f4\u6ca1\u6709\u56de\u5e94\uff0c\u53ef\u80fd\u5df2\u7ecf\u53d1\u51fa\u3002\u91cd\u8bd5\u524d\u8bf7\u5148\u786e\u8ba4\u3002",
+  "Still sending. Your text stays here until the answer arrives.": "\u4ecd\u5728\u53d1\u9001\u3002\u6536\u5230\u7ed3\u679c\u4e4b\u524d\uff0c\u6587\u5b57\u4f1a\u7559\u5728\u8fd9\u91cc\u3002",
+  "Sent. What you changed since then stays here.": "\u5df2\u53d1\u9001\u3002\u4e4b\u540e\u6539\u52a8\u7684\u5185\u5bb9\u7559\u5728\u8fd9\u91cc\u3002",
+  "The text changed while you were confirming, so it was not sent. Check it and send it again.": "\u786e\u8ba4\u671f\u95f4\u5185\u5bb9\u6709\u53d8\u5316\uff0c\u6240\u4ee5\u6ca1\u6709\u53d1\u9001\u3002\u8bf7\u68c0\u67e5\u540e\u91cd\u65b0\u53d1\u9001\u3002",
+  "You edited this draft in two panels, so both versions are here for you to check before sending.": "\u4e24\u4e2a\u9762\u677f\u90fd\u6539\u4e86\u8349\u7a3f\uff0c\u5df2\u4fdd\u7559\u4e24\u4efd\u5185\u5bb9\uff0c\u8bf7\u68c0\u67e5\u540e\u518d\u53d1\u9001\u3002",
   "Draft discarded.": "\u8349\u7a3f\u5df2\u4e22\u5f03\u3002",
 });
+
+},
+"orbit-core/markdown/safe-markdown.js": (module, exports) => {
+"use strict";
+
+const { codeSpanEnd } = __orbitUse("orbit-core/markdown/fences.js");
+const { codeLines } = __orbitUse("orbit-core/markdown/code-lines.js");
+
+const BLOCKED_TAGS = new Set([
+  "SCRIPT", "IFRAME", "OBJECT", "EMBED", "APPLET", "FRAME", "FRAMESET", "FORM", "STYLE",
+  "LINK", "META", "BASE", "NOSCRIPT", "TEMPLATE", "ANIMATE", "SET", "FOREIGNOBJECT",
+]);
+const STRICT_BLOCKED_TAGS = new Set([...BLOCKED_TAGS, "SVG", "MATH", "AUDIO", "VIDEO", "SOURCE", "TRACK", "PICTURE", "CANVAS", "INPUT", "BUTTON", "TEXTAREA", "SELECT", "OPTION"]);
+const URL_ATTRS = new Set(["href", "data-href", "src", "xlink:href", "action", "formaction", "poster", "data", "background"]);
+const ALLOWED_PROTOCOLS = new Set(["https", "http", "mailto"]);
+const SAFE_DATA_IMAGE = /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp);base64,[a-z0-9+/=]+$/i;
+const UNSAFE_CSS = /expression\s*\(|javascript:|vbscript:|data:|@import|behavior\s*:|-moz-binding\s*:|url\s*\(|image-set\s*\(|position\s*:\s*fixed/i;
+const PLAIN_TEXT_DISALLOWED = /[*_~`[\]!<>#|\\$&^=%]|https?:|mailto:|obsidian:|www\./i;
+const PLAIN_LINE_BLOCK_TRIGGER = /^ {4,}|\t|^ {0,3}(?:[-+](?:[ \t]|$)|-(?:[ \t]*-){2,}[ \t]*$|\d+[.)](?:[ \t]|$))/m;
+const STRICT_REMOVED_ATTRS = new Set(["srcdoc", "formaction", "xlink:href", "action", "ping", "background", "poster", "srcset", "style"]);
+const STRICT_LINK_ATTRS = new Set(["href", "data-href"]);
+const TAG_START = /[A-Za-z/!?]/, MATH_LT = "\\lt ";
+const BREAK = "\u2060", TAG_OR_IMAGE = /<(?=[a-z/!?])|!(?=\[)/gi, BREAK_IN_LINK = /(?<=!)(?:\u2060|%E2%81%A0)(?=\[|%5B)/gi;
+const EMBED = /!\[\[(?:(?!\[\[|\]\]|!\[)[^<\n\r\u2028\u2029])+\]\]/y;
+const CONTAINERS = /^(?:[ \t>]|(?:[-*+]|\d+[.)])(?=[ \t])|\[[^\]\n]\](?=[ \t])|\[[\^!][^\]\n]*\][:+-]?)*/;
+const REFERENCE = /\[((?:\\[^]|[^\[\]\\])+)\]:\s*(?:<([^>\[\]]*)>|([^\s\[\]]+))/g;
+const ITEM_OR_HEADING = /^[ \t>]*(?:[-*+]|\d+[.)]|#{1,6})(?:[ \t]|$)/, HEADING = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*#{1,6}(?:[ \t]|$)/;
+const NAMED_ENTITIES = Object.freeze({ colon: ":", sol: "/", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", tab: "\t", newline: "\n" });
+
+const getObsidian = () => { try { return require("obsidian"); } catch { return null; } };
+const referenceKey = label => label.replace(/\s+/g, " ").trim().toLowerCase().toUpperCase();
+const startsTagOrImage = (last, next) => last === "!" ? next === "[" : last === "<" && TAG_START.test(next);
+const keptApart = text => text.replace(TAG_OR_IMAGE, found => found + BREAK);
+const codePoint = (n) => (n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "");
+
+function decodeEntities(text) {
+  const s = String(text ?? "");
+  return !s.includes("&") ? s : s.replace(/&(?:#(\d+)|#x([0-9a-f]+)|([a-z]+));/gi, (m, dec, hex, name) =>
+    dec ? codePoint(Number(dec)) : hex ? codePoint(parseInt(hex, 16)) : (NAMED_ENTITIES[name.toLowerCase()] ?? m));
+}
+const normalizeCss = raw => String(raw ?? "").replace(/\/\*[\s\S]*?\*\//g, "")
+  .replace(/\\([0-9a-f]{1,6})[ \t\r\n\f]?/gi, (_, hex) => codePoint(parseInt(hex, 16))).replace(/\\([^\r\n\f0-9a-f])/gi, "$1");
+
+function splitPlainTextParagraphs(source) {
+  if (!source || PLAIN_TEXT_DISALLOWED.test(source)) return null;
+  const normalized = source.includes("\r") ? source.replace(/\r\n/g, "\n") : source, trimmed = normalized.trim();
+  if (!trimmed || PLAIN_LINE_BLOCK_TRIGGER.test(normalized)) return null;
+  if (!normalized.includes("\n")) return [normalized];
+  const paragraphs = trimmed.split(/\n{2,}/);
+  return paragraphs.some(p => !p || p.includes("\n")) ? null : paragraphs;
+}
+function safeUrl(value, attrName = "", tagName = "", { vaultMedia = false } = {}) {
+  const decoded = decodeEntities(String(value ?? "").trim()).replace(/[\u0000-\u001f\u007f\s]+/g, "");
+  if (!decoded) return true;
+  const upperTag = String(tagName || "").toUpperCase(), lowerAttr = String(attrName || "").toLowerCase();
+  if ((upperTag === "IMG" || upperTag === "IMAGE") && lowerAttr === "src" && SAFE_DATA_IMAGE.test(decoded)) return true;
+  if (vaultMedia && upperTag === "IMG" && lowerAttr === "src" && /^app:/i.test(decoded)) return true;
+  if (decoded.startsWith("//") || decoded.startsWith("\\\\")) return false;
+  const m = /^([a-z][a-z0-9+.-]*):/i.exec(decoded);
+  if (!m) return true;
+  return ALLOWED_PROTOCOLS.has(m[1].toLowerCase()) && (!lowerAttr || lowerAttr === "href" || lowerAttr === "data-href") && (!upperTag || upperTag === "A" || upperTag === "AREA");
+}
+function leavesVault(url, policy) {
+  const address = decodeEntities(url).replace(/\\([!-/:-@[-`{-~])/g, "$1").replace(/[\u0000- ]+/g, "");
+  return Boolean((/:|^[\\/]{2}/.test(address) && !SAFE_DATA_IMAGE.test(address)) || policy.blockImage?.(address));
+}
+function inlineMathEnd(text, start) {
+  if (text.startsWith("$$", start)) { const close = text.indexOf("$$", start + 2); return close > start + 2 && text[close - 1] !== "\\" ? close + 2 : -1; }
+  const first = text[start + 1];
+  if (!first || /\s|\$/.test(first)) return -1;
+  for (let at = start + 1; at < text.length && text[at] !== "\n"; at++) {
+    if (text[at] === "\\") { at++; continue; }
+    if (text[at] === "$") return /\s/.test(text[at - 1]) || /\d/.test(text[at + 1] || "") ? -1 : at + 1;
+  }
+  return -1;
+}
+function imageBrackets(text) {
+  const stack = [], ends = new Map();
+  for (let at = 0; at < text.length; at++) {
+    if (text[at] === "\\") { at++; continue; }
+    if (text[at] === "[") stack.push(at);
+    else if (text[at] === "]" && stack.length) ends.set(stack.pop(), at);
+  }
+  return ends;
+}
+function destinationAt(text, at, unclosed) {
+  while (/\s/.test(text[at] || "")) at++;
+  const angle = text[at] === "<";
+  if (angle) at++;
+  const from = at;
+  let depth = 0;
+  for (; at < text.length; at++) {
+    const c = text[at];
+    if (c === "\\") { at++; continue; }
+    if (angle) { if (c === ">") break; continue; }
+    if (/\s/.test(c) || (c === ")" && !depth)) break;
+    if (c === "(") depth++;
+    if (c === ")") depth--;
+  }
+  const url = text.slice(from, at);
+  if (angle) at++;
+  while (/\s/.test(text[at] || "")) at++;
+  if (text[at] === '"' || text[at] === "'" || text[at] === "(") {
+    const close = text[at] === "(" ? ")" : text[at];
+    if (unclosed.has(close)) return { url, end: -1 };
+    for (at++; at < text.length && text[at] !== close; at++) if (text[at] === "\\") at++;
+    if (at >= text.length) unclosed.add(close);
+    at++;
+    while (/\s/.test(text[at] || "")) at++;
+  }
+  return { url, end: text[at] === ")" ? at + 1 : -1 };
+}
+function readImage(text, start, ends, references, policy, unclosed) {
+  const altEnd = ends.get(start + 1), key = (from, to) => referenceKey(text.slice(from, to));
+  if (altEnd !== undefined) {
+    const alt = key(start + 2, altEnd), { url, end } = text[altEnd + 1] === "(" ? destinationAt(text, altEnd + 2, unclosed) : { end: -1 };
+    if (end > 0 && leavesVault(url, policy)) return { altEnd, end };
+    const labelEnd = text[altEnd + 1] === "[" ? ends.get(altEnd + 1) : undefined;
+    const name = end < 0 && labelEnd && key(altEnd + 2, labelEnd) || alt;
+    if (end < 0 && references.get(name)) return { altEnd, end: (labelEnd || altEnd) + 1 };
+    if (!references.get(alt) && (end > 0 || references.has(name))) return { local: true };
+  }
+  EMBED.lastIndex = start;
+  return { local: EMBED.test(text) };
+}
+function escapeInlineParagraph(text, references, policy) {
+  if (!text.includes("<") && !text.includes("![")) return text;
+  const ends = text.includes("![") ? imageBrackets(text) : null;
+  const skip = new Map(), unclosed = new Set();
+  let out = "", last = "", i = 0;
+  const add = piece => {
+    if (!piece) return;
+    out += (startsTagOrImage(last, piece[0]) ? BREAK : "") + piece;
+    last = piece.at(-1);
+  };
+  while (i < text.length) {
+    if (skip.has(i)) { add(BREAK); i = skip.get(i); continue; }
+    const ch = text[i];
+    if (ch === "\\") { add(text.slice(i, i + 2)); i += 2; continue; }
+    if (ch === "`") { const end = codeSpanEnd(text, i); add(keptApart(text.slice(i, end))); i = end; continue; }
+    if (ch === "$") { const end = inlineMathEnd(text, i); if (end > 0) { add(keptApart(policy.math(text.slice(i, end)))); i = end; continue; } }
+    if (ch === "!" && text[i + 1] === "[") {
+      const { altEnd, end, local } = readImage(text, i, ends, references, policy, unclosed);
+      if (end) skip.set(altEnd, end);
+      add(end ? BREAK : local ? "![" : "!");
+      i += end || local ? 2 : 1;
+      continue;
+    }
+    if (ch === "<" && TAG_START.test(text[i + 1] || "")) {
+      const tag = policy.tag && /^<[^<>]*>/.exec(text.slice(i))?.[0];
+      if (tag && !tag.includes("![")) { add(policy.tag(tag)); i += tag.length; continue; }
+      add("&lt;");
+    } else add(ch);
+    i++;
+  }
+  return out;
+}
+function referencesOf(lines, kinds, policy) {
+  const references = new Map(), text = lines.map((line, i) => kinds[i] === "kept" ? "" : line.replace(CONTAINERS, "")).join("\n");
+  for (const [, label, angle, plain] of text.matchAll(REFERENCE)) {
+    const key = referenceKey(label);
+    references.set(key, Boolean(references.get(key)) || leavesVault(angle ?? plain, policy));
+  }
+  return references;
+}
+function readLines(text) {
+  const parts = text.split(/(\r\n|\n|\r)/), lines = parts.filter((_, index) => index % 2 === 0), kinds = codeLines(lines);
+  return { parts, lines, kinds, kept: lines.filter((_, index) => kinds[index] === "kept").join("\n") };
+}
+function escapeLines({ parts, lines, kinds }, policy) {
+  const references = referencesOf(lines, kinds, policy), out = [];
+  let chunk = [], quoted = 0;
+  const flush = () => { if (chunk.length) { out.push(escapeInlineParagraph(chunk.join(""), references, policy)); chunk = []; } };
+  lines.forEach((line, index) => {
+    const eol = parts[2 * index + 1] || "", kind = kinds[index];
+    if (kind !== "text") {
+      flush();
+      out.push(kind === "kept" ? line : keptApart(kind === "math" ? policy.math(line) : line), eol);
+      return;
+    }
+    const depth = (/^[ \t>]*/.exec(line)[0].match(/>/g) || []).length;
+    if (depth !== quoted || ITEM_OR_HEADING.test(line)) flush();
+    quoted = depth;
+    chunk.push(line, eol);
+    if (/^[ \t]*$/.test(line) || HEADING.test(line)) flush();
+  });
+  flush();
+  return out.join("");
+}
+function escapeHtmlOutsideCode(markdown, policy = { math: text => text.replaceAll("<", MATH_LT) }) {
+  const text = String(markdown ?? "");
+  if (!text.includes("<") && !text.includes("![")) return text;
+  const source = readLines(text), escaped = escapeLines(source, policy);
+  if (!source.kept || readLines(escaped).kept === source.kept) return escaped;
+  return escapeLines({ ...source, kinds: source.kinds.map(kind => kind === "kept" ? "code" : kind) }, policy);
+}
+function urlScheme(value) {
+  const cleaned = decodeEntities(String(value ?? "")).replace(/[\u0000- \u007f]+/g, "");
+  return cleaned.startsWith("//") || cleaned.startsWith("\\\\") ? "network" : /^([a-z][a-z0-9+.-]*):/i.exec(cleaned)?.[1].toLowerCase() || "";
+}
+function replaceContent(container, nodes) {
+  if (typeof container.replaceChildren === "function") container.replaceChildren(...nodes);
+  else { container.textContent = ""; for (const node of nodes) container.appendChild?.(node); }
+}
+function sanitizeStrictNode(node, tag, vaultMedia) {
+  if (tag === "IMG") {
+    const scheme = urlScheme(node.getAttribute?.("src"));
+    if (scheme && !(vaultMedia && scheme === "app")) {
+      const alt = node.getAttribute?.("alt") || "";
+      if (alt && node.ownerDocument?.createTextNode && node.parentNode?.insertBefore) node.parentNode.insertBefore(node.ownerDocument.createTextNode(alt), node);
+      node.remove();
+      return false;
+    }
+  }
+  for (const attr of Array.from(node.attributes || [])) {
+    const name = String(attr.name || "").toLowerCase();
+    if (STRICT_REMOVED_ATTRS.has(name)) node.removeAttribute(attr.name);
+    else if (STRICT_LINK_ATTRS.has(name)) {
+      const scheme = urlScheme(attr.value);
+      if (scheme && !ALLOWED_PROTOCOLS.has(scheme)) {
+        node.removeAttribute(attr.name);
+        if (tag === "A") {
+          for (const k of ["href", "data-href", "target"]) node.removeAttribute(k);
+          node.classList?.remove?.("external-link", "internal-link");
+        }
+      }
+    } else if ((name === "src" || name === "data") && urlScheme(attr.value) && !(vaultMedia && tag === "IMG" && name === "src" && urlScheme(attr.value) === "app")) {
+      node.removeAttribute(attr.name);
+    }
+  }
+  return true;
+}
+function joinBreaks(root) {
+  for (const link of root.querySelectorAll?.("a") || []) for (const { name, value } of [...link.attributes || []]) {
+    const written = String(value).replace(BREAK_IN_LINK, "");
+    if (written !== value) link.setAttribute?.(name, written);
+  }
+  if (!root.textContent?.includes(BREAK)) return;
+  for (const nodes = [...root.childNodes || []]; nodes.length;) {
+    const node = nodes.pop();
+    if (node.nodeType !== 3) nodes.push(...node.childNodes || []);
+    else if (node.textContent.includes(BREAK)) node.textContent = node.textContent.replaceAll(BREAK, "");
+  }
+}
+function renderEscaped(app, escaped, container, sourcePath, component) {
+  const { MarkdownRenderer, MarkdownPreviewRenderer: steps } = getObsidian(), first = root => joinBreaks(root);
+  steps?.registerPostProcessor(first, -Infinity);
+  try { return MarkdownRenderer.render(app, escaped, container, sourcePath, component); } finally { steps?.unregisterPostProcessor(first); }
+}
+function sanitizeRenderedDom(root, { extraBlockedTags = [], policy = "default", vaultMedia = false } = {}) {
+  if (!root || typeof root.querySelectorAll !== "function") return root;
+  joinBreaks(root);
+  const strict = policy === "strict", baseBlocked = strict ? STRICT_BLOCKED_TAGS : BLOCKED_TAGS;
+  const blocked = extraBlockedTags.length ? new Set([...baseBlocked, ...extraBlockedTags.map(t => String(t).toUpperCase())]) : baseBlocked;
+  for (const node of root.querySelectorAll("*")) {
+    if (!node || !node.parentNode) continue;
+    const tag = String(node.tagName || "").toUpperCase();
+    if (blocked.has(tag)) { node.remove(); continue; }
+    if (strict && !sanitizeStrictNode(node, tag, vaultMedia)) continue;
+    const rawAttrs = node.attributes;
+    if (!rawAttrs || (typeof rawAttrs.length === "number" ? rawAttrs.length : rawAttrs.size) === 0) continue;
+    for (const attr of Array.from(rawAttrs)) {
+      const name = String(attr.name || "").toLowerCase(), val = String(attr.value || "");
+      if (name.startsWith("on") || name === "srcdoc" || name === "ping"
+        || (name === "style" && UNSAFE_CSS.test(normalizeCss(val)))
+        || (URL_ATTRS.has(name) && !safeUrl(val, name, tag, { vaultMedia }))
+        || (name === "srcset" && val.split(",").map(p => p.trim().split(/\s+/)[0]).filter(Boolean).some(u => !safeUrl(u, "src", tag, { vaultMedia })))) {
+        node.removeAttribute(attr.name);
+      }
+    }
+  }
+  return root;
+}
+async function renderSafeMarkdown(app, markdown, container, sourcePath = "", component = null, options = {}) {
+  options?.ensureStyles?.(container);
+  const source = String(markdown ?? ""), doc = container?.ownerDocument;
+  if (!options?.extraBlockedTags?.length && typeof doc?.createElement === "function") {
+    const plain = splitPlainTextParagraphs(source);
+    if (plain) {
+      replaceContent(container, plain.map(text => { const p = doc.createElement("p"); p.textContent = text; return p; }));
+      return container;
+    }
+  }
+  const escaped = escapeHtmlOutsideCode(source);
+  let rendered = false;
+  try {
+    const mr = getObsidian()?.MarkdownRenderer;
+    if (typeof mr?.render === "function") { replaceContent(container, []); await renderEscaped(app, escaped, container, String(sourcePath || ""), component); rendered = true; }
+    else if (typeof mr?.renderMarkdown === "function") { replaceContent(container, []); await mr.renderMarkdown(escaped, container, String(sourcePath || ""), component); rendered = true; }
+  } catch { rendered = false; }
+  if (!rendered && typeof doc?.createElement === "function") { const p = doc.createElement("p"); p.textContent = source; replaceContent(container, [p]); }
+  sanitizeRenderedDom(container, options);
+  return container;
+}
+function liveMarkdown(app, owner, target, sourcePath = "", { className = "orbit-markdown-render markdown-rendered", sanitize = {}, ensureStyles } = {}) {
+  let latest = 0, currentJob = null, disposed = false;
+  const release = comp => { if (comp && owner?.removeChild) try { owner.removeChild(comp); } catch {} };
+  const dispose = () => { disposed = true; latest++; release(currentJob?.component); currentJob = null; };
+  async function update(text) {
+    const gen = ++latest;
+    release(currentJob?.component);
+    const Comp = getObsidian()?.Component, comp = typeof Comp === "function" ? new Comp() : null;
+    if (comp && owner?.addChild) owner.addChild(comp);
+    const doc = target.ownerDocument || globalThis.document, scratch = doc.createElement("div");
+    scratch.className = className;
+    currentJob = { gen, target: scratch, component: comp };
+    const source = String(text || "");
+    let failed = false;
+    try { await renderSafeMarkdown(app, source, scratch, typeof sourcePath === "function" ? sourcePath() : sourcePath, comp || owner, { ...sanitize, ensureStyles }); }
+    catch { failed = true; }
+    if (disposed || gen !== latest) { release(comp); return; }
+    if (className) {
+      if (target.classList?.add) for (const c of className.split(/\s+/).filter(Boolean)) target.classList.add(c);
+      else if (!target.className) target.className = className;
+    }
+    if (failed) { replaceContent(target, []); target.textContent = source; return; }
+    const nodes = scratch.childNodes?.length ? [...scratch.childNodes] : (scratch.children?.length ? [...scratch.children] : null);
+    if (nodes) replaceContent(target, nodes);
+    else { replaceContent(target, []); target.textContent = scratch.textContent || ""; }
+  }
+  return { update, dispose };
+}
+
+module.exports = { sanitizeRenderedDom, renderSafeMarkdown, liveMarkdown, escapeHtmlOutsideCode, renderEscaped, safeUrl, splitPlainTextParagraphs, BLOCKED_TAGS };
+
+},
+"orbit-core/markdown/code-lines.js": (module, exports) => {
+"use strict";
+
+const { fenceTracker, parseFenceOpen, opensMathBlock, closesMathBlock } = __orbitUse("orbit-core/markdown/fences.js");
+
+const LIST_START = /^([ \t]*)(?:(?:[-*+]|\d+[.)])(?:[ \t]|$)|\[\^[^\]\s]+\]:)/;
+const INTERRUPTING_ITEM = /^ {0,3}(?:[-*+]|1[.)])[ \t]/, ITEM_INDENT = /^ *(?:[-*+]|\d+[.)])(?: {1,4}(?! )| |$)/;
+const INDENTED = /^(?: {4}|\t)/, HALF_INDENTED = /^ {1,3}\t/;
+const MATH_START = /^ {0,3}\$\$ *[^$]*$/, MATH_END = /^[^$]*\$\$ *$/;
+const COMMENT_START = /^ {0,3}%%[^%]*$/, COMMENT_END = /^[^%]*%%[ \t]*$/;
+const DEFINITION = /^[ \t]*\[(?!\^)(?:\\.|[^\]\\])+\]:/, TITLE = /^\s*["'(]/;
+const OPEN_DEFINITION = /^[ \t]*\[(?!\^)(?:\\.|[^\]\\])*(?:\\?$|\]:[ \t]*(?:$|(?:<[^>]*>|\S+)[ \t]+(?:"[^"]*|'[^']*|\([^)]*)$))/;
+const leadOf = line => /^ */.exec(line)[0];
+
+function codeLines(lines) {
+  const track = fenceTracker();
+  let sure = lines[0]?.replace(/^\uFEFF/, "") !== "---", block = null;
+  let afterBlank = true, inList = false, listOpen = false, inFootnote = false, itemIndent = 0, indented = false, defined = false;
+
+  function openFence(line, { scope, indent, itemStart }) {
+    const own = !scope.length && !indent, lead = itemStart ? " ".repeat(scope.reduce((sum, level) => sum + Number(level), 0) || 0) : leadOf(line);
+    const mayBeRow = !afterBlank && line.includes("|"), mayBeText = itemStart && !afterBlank && !INTERRUPTING_ITEM.test(line);
+    if (mayBeRow || mayBeText || (itemStart && line.includes("\t")) || (inFootnote && !afterBlank)) sure = false;
+    return { kind: own && sure ? "kept" : "code", lead: own || scope.includes(">") || lead.length > 3 ? null : lead };
+  }
+  function insideFence(line, blank, closes) {
+    const { lead } = block;
+    if (lead !== null && !blank && (closes ? leadOf(line) !== lead : !line.startsWith(lead))) sure = false;
+  }
+  function insideBlock(line, blank) {
+    const { kind, lead, closes, end } = block, closed = closes(line);
+    if (!blank && (!line.startsWith(lead) || closed !== end.test(line))) sure = false;
+    if (closed) block = null;
+    return kind;
+  }
+  function noteList(line) {
+    const start = LIST_START.exec(line);
+    inList = Boolean(start && /^ {0,3}$/.test(start[1])) || (inList && /^\s/.test(line));
+    if (start) itemIndent = ITEM_INDENT.exec(line)?.[0].length ?? Infinity;
+    listOpen = Boolean(start) || (listOpen && !(afterBlank && /^\S/.test(line)));
+    inFootnote = Boolean(start?.[0].endsWith("]:")) || (inFootnote && listOpen);
+  }
+  function outsideBlock(line) {
+    if (OPEN_DEFINITION.test(line) || (defined && TITLE.test(line)) || (HALF_INDENTED.test(line) && parseFenceOpen(line.trimStart()))) sure = false;
+    defined = DEFINITION.test(line);
+    indented = INDENTED.test(line) && !inList && (afterBlank || indented);
+    if (indented) return listOpen ? "code" : "kept";
+    if (opensMathBlock(line)) {
+      const lead = leadOf(line);
+      if (!MATH_START.test(line) || (listOpen && !afterBlank && lead.length < itemIndent)) sure = false;
+      block = { kind: "math", lead, closes: closesMathBlock, end: MATH_END };
+      return "math";
+    }
+    if (COMMENT_START.test(line)) {
+      if (inFootnote && !afterBlank) sure = false;
+      block = { kind: "text", lead: leadOf(line), closes: text => text.includes("%%"), end: COMMENT_END };
+    }
+    return "text";
+  }
+
+  return lines.map((raw, index) => {
+    const line = index ? raw : raw.replace(/^\uFEFF/, ""), blank = /^[ \t]*$/.test(line);
+    let kind = "text";
+    if (block?.closes) kind = insideBlock(line, blank);
+    else {
+      const code = track(line);
+      if (block && (!code || code.fenceOpen)) { sure = false; block = null; }
+      if (code?.fenceOpen) block = openFence(line, code.open);
+      else if (code) insideFence(line, blank, code.fenceClose);
+      if (!blank && (!code || code.fenceOpen)) noteList(line);
+      if (code) { kind = block.kind; indented = defined = false; }
+      else if (!blank) kind = outsideBlock(line);
+      if (code?.fenceClose) block = null;
+    }
+    afterBlank = /^ {0,3}$/.test(line);
+    return kind;
+  });
+}
+
+module.exports = { codeLines };
 
 },
 "orbit-core/ui/live-editor.js": (module, exports) => {
@@ -14029,6 +17219,7 @@ const obsidian = require("obsidian");
 const { liveMarkdown } = __orbitUse("orbit-core/markdown/safe-markdown.js");
 const ensureKitStyles = (doc, layer) => __orbitUse("orbit-core/ui/kit-styles-runtime.js").ensureKitStyles(doc, layer);
 const { listenBook, docOf } = __orbitUse("orbit-core/ui/ui-kit.js");
+const { composingKey } = __orbitUse("orbit-core/ui/composition.js");
 
 const PREVIEW_DELAY = 150;
 const editorClasses = new WeakMap();
@@ -14191,7 +17382,7 @@ function fallbackEditor(app, parent, opts, comp) {
   const preview = doc.createElement("div");
   preview.className = `orbit-live-editor-preview markdown-rendered ${opts.previewClass || ""}`.trim();
   el.appendChild(preview);
-  const renderer = liveMarkdown(app, comp, preview, opts.sourcePath ?? ""), dropScope = keyScope(app, el);
+  const renderer = liveMarkdown(app, comp, preview, opts.sourcePath ?? "", { ensureStyles: ensureKitStyles }), dropScope = keyScope(app, el);
   let timer = null, lastInput = 0, composing = false, shown = false, finished = false;
   const grow = () => { try { input.style.height = "auto"; const h = input.scrollHeight; if (Number.isFinite(h) && h > 0) input.style.height = `${h + 2}px`; } catch {} };
   function render() {
@@ -14212,7 +17403,7 @@ function fallbackEditor(app, parent, opts, comp) {
   book.add(input, "compositionstart", () => { composing = true; });
   book.add(input, "compositionend", () => { composing = false; });
   book.add(input, "keydown", e => {
-    if (composing || e.isComposing || e.keyCode === 229) return;
+    if (composing || composingKey(e)) return;
     const sub = e.key === "Enter" && (e.metaKey || e.ctrlKey) && opts.onSubmit;
     const esc = e.key === "Escape" && opts.onEscape && !e.defaultPrevented;
     if (!sub && !esc) return;
@@ -14264,12 +17455,14 @@ module.exports = { createLiveEditor, getLiveEditorFacet, SUBMIT_SHORTCUT };
 "orbit-projects/src/list-view.js": (module, exports) => {
 "use strict";
 
+const { Notice } = require("obsidian");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
+const { cacheAge } = __orbitUse("orbit-core/runtime/cache-age.js");
 const kit = __orbitUse("orbit-core/collab/ui-kit.js");
 const controls = __orbitUse("orbit-core/ui/controls.js");
 const { keyedList } = __orbitUse("orbit-core/ui/keyed-list.js");
 const { rowNav } = __orbitUse("orbit-core/ui/row-nav.js");
-const { isBusyPhase } = __orbitUse("orbit-core/ui/load-state.js");
+const { isBusyPhase, LOAD_TIMEOUT_CODE } = __orbitUse("orbit-core/ui/load-state.js");
 const { loadSurface, runBusy } = __orbitUse("orbit-core/ui/loading.js");
 const { diffBarWidget } = __orbitUse("orbit-core/projects/widgets.js");
 const parts = __orbitUse("orbit-projects/src/view-parts.js");
@@ -14279,6 +17472,7 @@ const LIST_FIRST_PAINT_ROWS = 24;
 const LIST_SKELETON_ROWS = 8;
 const PULL_STATE_ROWS = 100;
 const REVALIDATE_AFTER_MS = 30000;
+const PASSING_FAILURES = new Set(["offline", "rate", "failed", "incomplete", LOAD_TIMEOUT_CODE]);
 
 class ListPanel {
   constructor(view, kind, parent) {
@@ -14306,7 +17500,13 @@ class ListPanel {
     this.rowsEl.classList.add("op-rows", `op-l${kind === "published" ? "u" : kind[0]}`);
     this.rows = keyedList(this.rowsEl, {
       key: m => m.key, sig: m => m.sig,
-      create: m => (this.kind === "published" ? this.publishedRow(m.row) : this.itemRow(m.entity)),
+      create: m => {
+        const guard = fn => () => {
+          if (!this.disposed && this.rowOwner() === m.owner && (!m.row || this.view.plugin.projectOf(m.row.file.path)?.id === this.view.current()?.id)) return fn();
+          new Notice(t("The project changed; choose the item again."));
+        };
+        return this.kind === "published" ? this.publishedRow(m.row, guard) : this.itemRow(m.entity, guard);
+      },
       discard: n => this.clocks.get(n)?.stop(),
       keep: 0, firstPaint: LIST_FIRST_PAINT_ROWS, more: { root: view.bodyEl, page: LIST_PAGE_ROWS },
     });
@@ -14320,14 +17520,13 @@ class ListPanel {
 
   key() {
     const p = this.view.current();
-    return !p ? "" : this.kind === "published" ? `${p.id}|published` : `${p.repo.toLowerCase()}|${this.kind}|${this.view.view.state}`;
+    return !p ? "" : this.kind === "published" ? `${p.id}|${p.repo}|${p.folder}|published` : `${p.repo.toLowerCase()}|${this.kind}|${this.view.view.state}`;
   }
 
   stored() {
     if (this.kind === "published") {
-      const p = this.view.current();
-      const pub = this.view.published;
-      return { items: p && pub?.project === p.id ? pub.rows : null, loading: false, complete: true, fetchedAt: pub?.at || 0 };
+      const pub = this.view.publishedFor(this.view.current());
+      return { items: pub?.rows ?? null, loading: false, complete: true, fetchedAt: pub?.at || 0 };
     }
     const q = this.query();
     return q ? this.view.data().list(q) : null;
@@ -14339,40 +17538,56 @@ class ListPanel {
     return { scope: this.kind === "published" ? "everyone" : this.view.view.scope, words: parts.filterWords(this.view.view.filter), viewer: this.view.viewer() };
   }
 
+  rowOwner() {
+    const p = this.view.current();
+    return JSON.stringify([this.view.data().account(), p?.id, p?.repo, p?.folder]);
+  }
+
+  rowKey(id, owner = this.rowOwner()) { return `${owner}:${id}`; }
+
   models(items) {
     if (!Array.isArray(items)) return null;
     const { scope, words, viewer } = this.filters();
-    const drawing = `${this.kind}|${parts.webBase(this.view.plugin.settings.apiBase)}|${viewer.toLowerCase()}|${this.view.plugin.canCreateTask() ? 1 : 0}|${language()}`;
-    const ctx = `${drawing}|${scope}|${words.join(" ")}`;
+    const owner = this.rowOwner();
+    const drawing = `${owner}|${this.kind}|${parts.webBase(this.view.plugin.settings.apiBase)}|${viewer.toLowerCase()}|${this.view.plugin.canCreateTask() ? 1 : 0}|${language()}`;
+    const session = this.view.plugin.reviewedThisSession;
+    const ctx = `${drawing}|${scope}|${session?.size}|${words.join(" ")}`;
     if (this.memo?.items === items && this.memo.context === ctx) return this.memo.models;
     const models = [];
     for (const it of items) {
       if (this.kind === "published") {
         if (words.length && !parts.matchesWords(`${it.file.basename} ${it.info.repo}:${it.info.path}`.toLowerCase(), words)) continue;
-        models.push({ key: it.file.path, sig: `${drawing}\u0000${it.info.hash}|${it.info.pr}|${it.changed ? 1 : 0}|${it.open ? 1 : 0}|${it.file.basename}`, row: it });
+        models.push({ owner, key: this.rowKey(it.file.path, owner), sig: `${drawing}\u0000${it.info.repo}|${it.info.path}|${it.info.hash}|${it.info.pr}|${it.changed ? 1 : 0}|${it.open ? 1 : 0}|${it.file.basename}`, row: it });
       } else {
-        if (scope === "mine" && !parts.involves(it, viewer)) continue;
+        if (scope === "mine" && !parts.involves(it, viewer, session)) continue;
         if (words.length && !parts.matchesWords(parts.searchTextOf(it), words)) continue;
-        models.push({ key: String(it.number), sig: `${drawing}\u0000${parts.rowSignature(it)}`, entity: it });
+        models.push({ owner, key: this.rowKey(it.number, owner), sig: `${drawing}\u0000${parts.rowSignature(it)}`, entity: it });
       }
     }
     this.memo = { items, context: ctx, models };
     return models;
   }
 
+  failure(stored, own) {
+    const known = stored?.error || null;
+    if (own?.phase !== "error" || own.quiet) return known;
+    return known && [known.code, LOAD_TIMEOUT_CODE].includes(own.error?.code) ? known : own.error;
+  }
+
   snapshot() {
     const stored = this.stored();
     const models = this.models(stored?.items ?? null);
     const own = this.ownSnap();
-    const busy = Boolean(own && isBusyPhase(own.phase)) || Boolean(stored?.loading);
-    const error = own?.phase === "error" && !own.quiet ? own.error : null;
+    const failure = this.failure(stored, own);
+    const busy = !(own?.quiet && failure) && Boolean((own && isBusyPhase(own.phase)) || stored?.loading);
+    const error = busy && own?.phase !== "error" ? null : failure;
     const inc = busy && !stored?.complete;
     const phase = !models ? (busy ? "loading" : error ? "error" : "idle")
       : !models.length ? (inc ? "loading" : error ? "error" : "empty")
       : busy ? (inc ? "loading" : "refreshing") : error ? "error" : "ready";
     return {
       phase, value: models && (models.length || phase === "empty") ? models : null,
-      error, progress: own?.progress ?? null, requestId: own?.requestId ?? 0, quiet: Boolean(own?.quiet), at: Date.now(),
+      error, progress: own?.progress ?? null, requestId: own?.requestId ?? 0, quiet: Boolean(own?.quiet && !error), at: Date.now(),
     };
   }
 
@@ -14381,10 +17596,12 @@ class ListPanel {
     const own = this.ownSnap();
     return {
       busy: Boolean(own && isBusyPhase(own.phase) && !own.quiet) || Boolean(stored?.loading && !stored?.items),
-      error: own?.phase === "error" && !own.quiet ? own.error : null,
+      error: this.failure(stored, own),
       fetchedAt: stored?.fetchedAt || 0,
     };
   }
+
+  outdated() { return cacheAge(this.stored()?.fetchedAt) >= REVALIDATE_AFTER_MS; }
 
   update() {
     if (this.disposed) return;
@@ -14392,30 +17609,36 @@ class ListPanel {
     if (key && this.requestedKey !== key && this.view.shownNow()) {
       const known = this.view.loadedKeys.has(key);
       this.requestedKey = key;
-      const at = this.stored()?.fetchedAt || 0;
-      if (!known || !at || Date.now() - at >= REVALIDATE_AFTER_MS) void this.loadNow();
+      if (!known || this.outdated()) void this.loadNow();
     }
     this.surface.update(this.snapshot());
   }
 
+  scanPublished(project, quiet = true) {
+    this.view.publishedStale = false;
+    return this.load.request(async ({ signal }) => {
+      await this.view.loadPublished(project, signal);
+      return this.view.published;
+    }, { quiet, coalesce: quiet });
+  }
+
   loadNow({ quiet = false, force = false } = {}) {
     const project = this.disposed ? null : this.view.current();
-    if (!project || (quiet && !Array.isArray(this.stored()?.items))) return Promise.resolve(null);
+    if (!project) return Promise.resolve(null);
+    const stored = quiet ? this.stored() : null;
+    if (quiet && !Array.isArray(stored?.items)
+      && (this.kind === "published" || !PASSING_FAILURES.has(this.failure(stored, this.ownSnap())?.code))) return Promise.resolve(null);
     const key = this.key();
     const data = this.view.data();
     this.loadKey = this.requestedKey = key;
     this.view.loadedKeys.add(key);
     if (this.kind === "published") {
-      return this.load.request(async () => {
-        await this.view.loadPublished(project);
-        void data.loadList({ repo: project.repo, kind: "pulls", state: "open" }, { background: true }).catch(() => null);
-        return this.view.published;
-      }, { quiet, coalesce: quiet });
+      if (this.view.shownNow()) void data.loadList({ repo: project.repo, kind: "pulls", state: "open" }, { background: true }).catch(() => null);
+      return this.scanPublished(project, quiet);
     }
     const q = this.query();
-    return this.load.request(async ({ signal, progress }) => {
-      if (force) await data.client({ force: true });
-      const shown = await data.loadList(q, { signal, background: quiet, onChunk: (_, step) => progress({ done: step.done ?? step.page, total: step.total }) });
+    return this.load.request(async ({ progress }) => {
+      const shown = await data.loadList(q, { background: quiet, force, onChunk: (_, step) => progress({ done: step.done ?? step.page, total: step.total }) });
       if (q.kind === "pulls") {
         const nums = (shown?.items || []).filter(e => e.kind === "pull" && e.state === "open").slice(0, PULL_STATE_ROWS).map(e => e.number);
         if (nums.length) {
@@ -14427,7 +17650,10 @@ class ListPanel {
     }, { quiet, coalesce: quiet });
   }
 
-  show(shown) { this.el.hidden = !shown; }
+  show(shown) {
+    if (shown && this.el.hidden && this.outdated()) this.requestedKey = "";
+    this.el.hidden = !shown;
+  }
 
   renderEmpty(host) {
     const view = this.view;
@@ -14450,7 +17676,10 @@ class ListPanel {
   renderError(host, error, { kept }) {
     const view = this.view;
     const prob = view.plugin.connection?.problem?.();
-    const text = error?.code === "not-connected" && prob?.message ? prob.message : parts.errorText(error);
+    const reason = prob?.message && (error?.code === "not-connected" || error?.message === prob.message) ? prob.message : parts.errorText(error, view.plugin.app);
+    const text = !kept ? reason
+      : this.stored()?.partial ? t("Only part of this list was loaded. {reason}", { reason })
+      : ["failed", "incomplete"].includes(error?.code) ? t("Could not refresh; what you see is from the last successful load.") : reason;
     const reconnect = ["not-connected", "auth", "identity-required", "actor-mismatch", "no-credential"].includes(error?.code);
     if (kept) {
       const actions = [{ label: t("Retry"), icon: "rotate-cw", action: "retry", onClick: e => { void runBusy(e.currentTarget || null, () => this.loadNow({ force: true })); } }];
@@ -14470,10 +17699,10 @@ class ListPanel {
     return row;
   }
 
-  itemRow(e) {
+  itemRow(e, guard) {
     const view = this.view;
     const plugin = view.plugin;
-    const row = this.makeRow(() => view.openItem(e.number), { number: String(e.number), kind: e.kind, state: parts.stateOf(e) }, parts.stateKindOf(e));
+    const row = this.makeRow(guard(() => view.openItem(e.number)), { number: String(e.number), kind: e.kind, state: parts.stateOf(e) }, parts.stateKindOf(e));
     const title = kit.cell(row, "mod-title op-row-t");
     title.title = e.title;
     kit.el(title, "span", "op-trunc", e.title);
@@ -14493,7 +17722,7 @@ class ListPanel {
       const revCell = kit.cell(row, "mod-chips orbit-projects-review");
       if (chip) controls.chip(revCell, chip);
       const diffCell = kit.cell(row, "mod-meta op-hm");
-      if (+e.additions || +e.deletions) diffBarWidget(diffCell, e, () => view.openItem(e.number));
+      if (+e.additions || +e.deletions) diffBarWidget(diffCell, e, guard(() => view.openItem(e.number)));
       const checks = kit.cell(row, "mod-icon orbit-projects-checks op-meta-i op-num");
       const mark = parts.checksKindOf(e.checks);
       if (mark) {
@@ -14517,15 +17746,15 @@ class ListPanel {
     this.clocks.set(row, controls.liveTime(updated, e.updatedAt));
     const actions = kit.cell(row, "mod-actions");
     const url = parts.itemUrl(e, plugin.settings.apiBase);
-    if (plugin.canCreateTask()) parts.actionButton(actions, "list-plus", t("Create a task"), "task", () => view.createTask(e));
-    parts.actionButton(actions, "link", t("Copy link"), "copy", () => view.copyLink(url));
-    parts.actionButton(actions, "external-link", t("Open on GitHub"), "github", () => view.openExternal(url));
+    if (plugin.canCreateTask()) parts.actionButton(actions, "list-plus", t("Create a task"), "task", guard(() => view.createTask(e)));
+    parts.actionButton(actions, "link", t("Copy link"), "copy", guard(() => view.copyLink(url)));
+    parts.actionButton(actions, "external-link", t("Open on GitHub"), "github", guard(() => view.openExternal(url)));
     return row;
   }
 
-  publishedRow({ file, info, changed, open }) {
+  publishedRow({ file, info, changed, open }, guard) {
     const view = this.view;
-    const row = this.makeRow(() => view.openNote(file), { kind: "published", pull: String(info.pr), path: file.path }, { icon: "file-up", tone: "gray" });
+    const row = this.makeRow(guard(() => view.openNote(file)), { kind: "published", pull: String(info.pr), path: file.path }, { icon: "file-up", tone: "gray" });
     kit.cell(row, "mod-title op-trunc", file.basename).title = file.path;
     kit.cell(row, "mod-meta op-hm", `${info.repo}:${info.path}`);
     kit.cell(row, "mod-num op-hs", `#${info.pr}`);
@@ -14533,9 +17762,9 @@ class ListPanel {
     controls.chip(sync, { text: changed ? t("Changed since publishing") : t("In step"), tone: changed ? "orange" : "green" });
     if (open) controls.chip(sync, { text: t("Pull request open"), tone: "blue" });
     const actions = kit.cell(row, "mod-actions");
-    if (changed) parts.actionButton(actions, "upload", t("Publish to the repository\u2026"), "publish", () => { void view.plugin.run(() => view.plugin.openPublish(file)); });
-    parts.actionButton(actions, "file-text", t("Open the note"), "open-note", () => view.openNote(file));
-    parts.actionButton(actions, "external-link", t("Open on GitHub"), "github", () => view.openExternal(`${parts.webBase(view.plugin.settings.apiBase)}/${info.repo}/pull/${info.pr}`));
+    if (changed) parts.actionButton(actions, "upload", t("Publish to the repository\u2026"), "publish", guard(() => view.plugin.run(() => view.plugin.openPublish(file))));
+    parts.actionButton(actions, "file-text", t("Open the note"), "open-note", guard(() => view.openNote(file)));
+    parts.actionButton(actions, "external-link", t("Open on GitHub"), "github", guard(() => view.openExternal(`${parts.webBase(view.plugin.settings.apiBase)}/${info.repo}/pull/${info.pr}`)));
     return row;
   }
 
@@ -14557,6 +17786,7 @@ module.exports = {
 "use strict";
 
 const { reportUncaught } = __orbitUse("orbit-core/runtime/frame.js");
+const { composingKey } = __orbitUse("orbit-core/ui/composition.js");
 
 const ROW_NAV_CLASS = "orbit-ui-row-nav";
 const MOVE_KEYS = new Set(["ArrowDown", "ArrowUp", "Home", "End"]);
@@ -14613,7 +17843,7 @@ function rowNav(container, { rowSelector, onOpen = null, onToggle = null, onEsca
   }
 
   function onKeydown(event) {
-    if (disposed || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (disposed || event.defaultPrevented || composingKey(event) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const row = rowOf(event.target);
     if (!row || event.target !== row) return;
     if (MOVE_KEYS.has(event.key)) { event.preventDefault(); move(row, event.key); return; }
@@ -14726,11 +17956,12 @@ const KEYED_LIST_EXIT_KEYFRAMES = Object.freeze([
   Object.freeze({ opacity: 0, transform: "translateY(4px)" }),
 ]);
 const KEYED_LIST_GLIDE_EASING = "cubic-bezier(.2, .8, .2, 1)";
-const KEYED_LIST_TALL_EASING = "cubic-bezier(.25, .5, .25, 1)";
+const KEYED_LIST_TALL_EASING = "cubic-bezier(.33, .5, .55, 1)";
 const KEYED_LIST_GLIDE_LONGEST_MS = 280;
 const KEYED_LIST_MOTION = Object.freeze({ leaveMs: 100, glideMs: 100, enterMs: 100, slide: 24, ease: KEYED_LIST_GLIDE_EASING, exitEase: KEYED_LIST_EXIT_EASING });
 const LEAVING = "is-leaving";
 const END = Symbol("orbit.keyedList.end");
+const glideScopes = new WeakMap();
 
 const isEl = v => Boolean(v) && typeof v === "object" && v.nodeType === 1;
 const countOpt = (v, fb) => (v === Infinity ? Infinity : Number.isFinite(Number(v)) && Number(v) >= 0 ? Math.floor(Number(v)) : fb);
@@ -14871,6 +18102,34 @@ function keyedList(container, options = {}) {
     return { moved, duration };
   }
 
+  function glideAfterChange(before, arrivals) {
+    queueMicrotask(() => {
+      if (disposed) return;
+      const { moved, duration } = glideFrom(before);
+      const delay = moved > 0 ? duration : 0;
+      for (const e of arrivals) {
+        if (e.node && e.attached && typeof e.node.animate === "function") {
+          try { e.node.animate([{ opacity: 0, transform: "translateX(-24px)" }, { opacity: 1, transform: "translateX(0)" }], { duration: 100, delay, easing: KEYED_LIST_GLIDE_EASING, fill: "backwards" }); }
+          catch (err) { report(err); }
+        }
+      }
+    });
+  }
+
+  function around(change, opening = []) {
+    if (typeof change !== "function") throw new TypeError("keyedList().around needs a function");
+    if (disposed || glideScopes.has(set) || !moving()) return change();
+    const scope = { before: measureWatched(), arrivals: [] };
+    const members = [set, ...opening.map(list => list.set)].filter(member => !glideScopes.has(member));
+    try {
+      for (const member of members) glideScopes.set(member, scope);
+      return change();
+    } finally {
+      for (const member of members) glideScopes.delete(member);
+      glideAfterChange(scope.before, scope.arrivals);
+    }
+  }
+
   function finishLeaving(rec) {
     if (rec.finished) return;
     rec.finished = true;
@@ -14944,6 +18203,7 @@ function keyedList(container, options = {}) {
 
   function refresh(entry, callCtx) {
     let fresh = null;
+    entry.drawn = undefined;
     try { fresh = typeof update === "function" ? update(entry.node, entry.item, ctxOf(entry, callCtx)) : create(entry.item, ctxOf(entry, callCtx)); }
     catch (err) { report(err); return false; }
     if (typeof update !== "function" && !isEl(fresh)) { report(new TypeError(`keyedList create() returned no element for "${entry.key}"`)); return false; }
@@ -14963,7 +18223,7 @@ function keyedList(container, options = {}) {
     cur.ended = true;
     if (pass === cur) pass = null;
     for (const fn of cur.unlinks.splice(0)) fn();
-    if (aborting && !cur.controller.signal.aborted) cur.controller.abort();
+    if (aborting) cur.controller.abort();
     cur.queue = [];
     cur.resolve();
   }
@@ -14980,9 +18240,7 @@ function keyedList(container, options = {}) {
     const controller = new AbortController();
     let resolve;
     const promise = new Promise(done => { resolve = done; });
-    const cur = { controller, queue: [], promise, resolve, unlinks: [], ended: false, scheduled: false };
-    linkAbort(cur, controller.signal);
-    return (pass = cur);
+    return (pass = { controller, queue: [], promise, resolve, unlinks: [], ended: false, running: false });
   }
 
   function materialize(entry, callCtx) {
@@ -14993,28 +18251,24 @@ function keyedList(container, options = {}) {
     return false;
   }
 
-  function schedulePass(cur) {
-    if (cur.scheduled || cur.ended || !cur.queue.length) return;
-    cur.scheduled = true;
+  function drawQueued(w) {
+    if (disposed || entries.get(w.entry.key) !== w.entry) return;
+    if (w.create) {
+      if (!w.entry.attached && !w.entry.failed && materialize(w.entry, w.context)) {
+        placeRow(container, w.entry.node, refOf(w.ref));
+        w.entry.attached = true;
+      }
+    } else if (w.entry.node && w.entry.drawn !== w.entry.sig) refresh(w.entry, w.context);
+  }
+
+  function runPass(cur) {
+    if (cur.running || cur.ended || !cur.queue.length) return;
+    cur.running = true;
     frameScheduler(win).task(async () => {
-      cur.scheduled = false;
-      if (cur.ended) return;
-      const batch = cur.queue;
-      cur.queue = [];
-      let res;
       try {
-        res = await sliceWork(batch, w => {
-          if (cur.ended || disposed || entries.get(w.entry.key) !== w.entry) return;
-          if (w.create) {
-            if (!w.entry.attached && !w.entry.failed && materialize(w.entry, w.context)) {
-              placeRow(container, w.entry.node, refOf(w.ref));
-              w.entry.attached = true;
-            }
-          } else if (w.entry.node && w.entry.drawn !== w.entry.sig) refresh(w.entry, w.context);
-        }, { win, signal: cur.controller.signal, budgetMs });
-      } catch (err) { report(err); closePass(cur, true); return; }
-      if (cur.ended || !res.done) return;
-      cur.queue.length ? schedulePass(cur) : closePass(cur, false);
+        while (!cur.ended && cur.queue.length) await sliceWork(cur.queue.splice(0), drawQueued, { win, signal: cur.controller.signal, budgetMs });
+        closePass(cur, false);
+      } catch (err) { report(err); closePass(cur, true); }
     }, { signal: cur.controller.signal });
   }
 
@@ -15023,7 +18277,7 @@ function keyedList(container, options = {}) {
     linkAbort(cur, signal);
     if (cur.ended) return Promise.resolve();
     cur.queue.push(...queue);
-    schedulePass(cur);
+    runPass(cur);
     return cur.promise;
   }
 
@@ -15058,12 +18312,13 @@ function keyedList(container, options = {}) {
       next.push(e);
     }
     const nextTarget = windowed ? (overlap ? Math.max(windowed.page, Math.min(target, Math.max(windowed.page, next.length))) : windowed.page) : Infinity;
+    const surrounding = glideScopes.get(set);
     let before = null, arrivals = [];
-    if (shownBefore.length && moving()) {
+    if ((shownBefore.length || surrounding) && moving()) {
       const known = new Set(order.map(e => e.key)), drawn = new Set(shownBefore), staying = new Set(next.map(e => e.key));
       arrivals = next.slice(0, Math.min(next.length, nextTarget)).filter(e => !known.has(e.key));
       const kept = shownBefore.filter(k => staying.has(k)), now = next.filter(e => drawn.has(e.key)).map(e => e.key);
-      if (arrivals.length || !sameKeys(kept, now)) before = measureWatched();
+      if (!surrounding && (arrivals.length || !sameKeys(kept, now))) before = measureWatched();
     }
     for (const e of order) {
       if (e.generation === generation) continue;
@@ -15101,24 +18356,19 @@ function keyedList(container, options = {}) {
       if (e.deferred) queue.push(e.node ? { entry: e, create: false, context: callCtx } : { entry: e, create: true, ref: e.ref, context: callCtx });
     }
     refocus(container, held);
-    if (before) {
-      const shown = arrivals.filter(e => e.attached);
-      queueMicrotask(() => {
-        if (disposed) return;
-        const { moved, duration } = glideFrom(before);
-        const delay = moved > 0 ? duration : 0;
-        for (const e of shown) {
-          if (e.node && e.attached && typeof e.node.animate === "function") {
-            try { e.node.animate([{ opacity: 0, transform: "translateX(-24px)" }, { opacity: 1, transform: "translateX(0)" }], { duration: 100, delay, easing: KEYED_LIST_GLIDE_EASING, fill: "backwards" }); }
-            catch (err) { report(err); }
-          }
-        }
-      });
-    }
+    if (surrounding) surrounding.arrivals.push(...arrivals.filter(e => e.attached));
+    else if (before) glideAfterChange(before, arrivals.filter(e => e.attached));
     if (!queue.length) { end?.update(order.length - limit); return Promise.resolve(); }
     const drawing = startWork(queue, signal);
     end?.update(order.length - limit, { after: drawing });
     return drawing;
+  }
+
+  function redraw(item, { context: callCtx = lastContext } = {}) {
+    const entry = entries.get(keyItem(item));
+    if (!entry?.node) return false;
+    Object.assign(entry, { item, sig: sigItem(item) });
+    return refresh(entry, callCtx);
   }
 
   function append(chunk, { signal = null, context: callCtx } = {}) {
@@ -15197,7 +18447,7 @@ function keyedList(container, options = {}) {
     detached.clear(); entries.clear(); order = [];
   }
 
-  return { set, append, nodeOf, reveal, dispose, get size() { return order.length; } };
+  return { set, append, redraw, around, nodeOf, reveal, dispose, get size() { return order.length; } };
 }
 
 module.exports = {
@@ -15278,764 +18528,8 @@ function sentinel(parent, { root = null, margin = MARGIN, more, label, anchor = 
 module.exports = { PAGE, MARGIN, nextCount, sentinel };
 
 },
-"orbit-projects/src/settings.js": (module, exports) => {
-"use strict";
-
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
-const { DEFAULT_BASE, normalizeBase, isGitHubCom, loopbackHttpAllowed } = __orbitUse("orbit-projects/src/github.js");
-const bindings = __orbitUse("orbit-projects/src/bindings.js");
-
-const VIEW_TYPE = "orbit-projects";
-const VIEW_ICON = "folder-git-2";
-const RIBBON_TITLE = "Orbit Projects";
-const VIEW_PREFS_STORAGE_PREFIX = "orbit-projects-view:";
-const VIEW_PREFS_VERSION = 1;
-const API_BASE_STORAGE_KEY = "orbit-projects:apiBase";
-const DEVICE_STORAGE_PREFIX = "orbit-projects:device:";
-const DEFAULT_SETTINGS = Object.freeze({ apiBase: DEFAULT_BASE, source: "", openIn: "tab", lastProject: "" });
-const SOURCES = ["", "auto", "token", "gh", "git"];
-const OPEN_IN = ["tab", "right"];
-const ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
-const LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
-
-const viewPrefsKey = actor => `${VIEW_PREFS_STORAGE_PREFIX}${String(actor || "").toLowerCase() || "local"}`;
-const deviceStorageKey = (a = "") => `${DEVICE_STORAGE_PREFIX}${String(a || "").trim().toLowerCase() || "default"}`;
-
-function storedViewProject(app, actor) {
-  try {
-    const s = JSON.parse(app?.loadLocalStorage?.(viewPrefsKey(actor)) || "null");
-    return s?.v === VIEW_PREFS_VERSION && typeof s.project === "string" ? s.project : "";
-  } catch { return ""; }
-}
-
-function parseDevicePrefs(raw) {
-  if (typeof raw !== "string" || !raw) return null;
-  try {
-    const p = JSON.parse(raw);
-    if (!p || typeof p !== "object" || Array.isArray(p)) return null;
-    const l = typeof p.expectedLogin === "string" ? p.expectedLogin.trim().toLowerCase() : null;
-    return {
-      ...(SOURCES.includes(p.source) ? { source: p.source } : {}),
-      ...(OPEN_IN.includes(p.openIn) ? { openIn: p.openIn } : {}),
-      ...(typeof p.lastProject === "string" && (!p.lastProject || ID_RE.test(p.lastProject)) ? { lastProject: p.lastProject } : {}),
-      ...(l !== null && (!l || LOGIN_RE.test(l)) ? { expectedLogin: l } : {}),
-      ...(typeof p.disconnected === "boolean" ? { disconnected: p.disconnected } : {}),
-    };
-  } catch { return null; }
-}
-
-const sharedSettingsOf = s => ({
-  source: SOURCES.includes(s?.source) ? s.source : "",
-  openIn: OPEN_IN.includes(s?.openIn) ? s.openIn : "tab",
-  lastProject: typeof s?.lastProject === "string" && ID_RE.test(s.lastProject) ? s.lastProject : "",
-});
-const settingsFrom = (data, base = "") => ({
-  apiBase: normalizeBase(base, { allowLoopbackHttp: loopbackHttpAllowed() }) || DEFAULT_BASE,
-  ...sharedSettingsOf(data && typeof data === "object" && !Array.isArray(data) ? data : {}),
-});
-
-const SOURCE_LABELS = {
-  "auto:gh": () => t("automatic GitHub identity (GitHub CLI)"),
-  "auto:git": () => t("automatic GitHub identity (Git credential)"),
-  "auto:token": () => t("automatic GitHub identity (saved token)"),
-  auto: () => t("automatic GitHub identity"),
-  gh: () => t("the GitHub CLI"),
-  git: () => t("the Git credential"),
-};
-const sourceLabelOf = (src, res = "") => (SOURCE_LABELS[`${src}:${res}`] || SOURCE_LABELS[src] || (() => t("a pasted token")))();
-
-function askConfirm(app, { anchor = null, owner = null, title = "", text = "", confirmLabel = "", danger = false, className = "" } = {}) {
-  if (anchor?.isConnected && typeof anchor.getBoundingClientRect === "function" && anchor.ownerDocument?.defaultView) {
-    return __orbitUse("orbit-core/ui/overlay.js").confirm(anchor, { title, text, confirmLabel, tone: danger ? "danger" : "", ...(owner ? { owner } : {}) });
-  }
-  const { dialog } = __orbitUse("orbit-core/ui/structures.js");
-  return new Promise(resolve => {
-    let answered = false;
-    dialog(app, {
-      title, hero: text || undefined, size: "narrow", className: className || "",
-      status: false, cancel: true,
-      primary: { label: confirmLabel || t("Confirm"), action: "confirm", danger, run: () => { answered = true; } },
-      onClose: () => resolve(answered),
-    }).open();
-  });
-}
-
-function listSafeVaultFolders(app) {
-  try {
-    const { TFolder } = require("obsidian");
-    const root = app?.vault?.getRoot?.();
-    if (!(root instanceof TFolder)) return [];
-    const out = [];
-    const walk = (f, d) => { if (d <= 3 && out.length < 200) for (const c of f.children || []) if (c instanceof TFolder && bindings.safeFolder(c.path)) { out.push(c.path); walk(c, d + 1); } };
-    walk(root, 1);
-    return out.sort((a, b) => a.localeCompare(b));
-  } catch { return []; }
-}
-
-const otherProjects = (plugin, exceptId = "") => Object.fromEntries(plugin.projects().filter(p => p.id !== exceptId).map(({ id, broken: _, ...rest }) => [id, rest]));
-
-async function removeBinding(plugin, project, anchor) {
-  const ok = await askConfirm(plugin.app, {
-    anchor, owner: plugin, title: t("Remove the binding of {name}?", { name: project.name }),
-    text: t("Members no longer see this project's pull requests and issues in Orbit Projects. The folder and its notes stay."),
-    confirmLabel: t("Remove binding"), danger: true,
-  });
-  if (!ok) return false;
-  await plugin.setProjects(otherProjects(plugin, project.id));
-  return true;
-}
-
-function openBindDialog(plugin, { existing = null, folder = "", repo = "", onSaved = null } = {}) {
-  const { Notice, Setting } = require("obsidian");
-  if (!plugin.isMaintainer()) { new Notice(t("Only maintainers bind project folders.")); return null; }
-  const { dialog } = __orbitUse("orbit-core/ui/structures.js");
-  const { runBusy } = __orbitUse("orbit-core/ui/loading.js");
-  const kit = __orbitUse("orbit-core/collab/ui-kit.js");
-  const exceptId = existing?.id || "";
-  const openedWith = otherProjects(plugin, exceptId);
-  const initF = String(existing?.folder ?? folder ?? "").trim();
-  const initR = String(existing?.repo ?? repo ?? "").trim();
-  const draft = {
-    folder: initF, repo: initR,
-    name: String(existing?.name ?? (initF ? initF.split("/").pop() : "")).trim(),
-    id: String(existing?.id ?? (initF || initR ? bindings.suggestId(initF, openedWith, initR) : "")).trim(),
-    docs: String(existing?.docs ?? "").trim(),
-  };
-  let nameEdited = Boolean(existing?.name);
-  let idEdited = Boolean(existing?.id);
-  let handle = null;
-  const ctrls = {};
-  const showError = txt => { handle?.status?.set(txt, { tone: "error" }); return false; };
-  const syncDerived = () => {
-    const cf = draft.folder.trim().replace(/^\/+|\/+$/g, "");
-    const cr = bindings.normalizeRepoInput(draft.repo);
-    if (!nameEdited && ctrls.name) { draft.name = (cf.split("/").filter(Boolean).pop() || cr.split("/").pop() || "").slice(0, 60); ctrls.name.setValue(draft.name); }
-    if (!idEdited && ctrls.id) { draft.id = cf || cr ? bindings.suggestId(cf || draft.name, openedWith, cr) : ""; ctrls.id.setValue(draft.id); }
-  };
-
-  handle = dialog(plugin.app, {
-    title: existing ? t("Edit repository binding") : t("Bind GitHub repository"),
-    hero: t("Bind a vault folder to a GitHub repository so team members can review pull requests, track issues, and publish pages as pull requests."),
-    size: "narrow", className: "op-bind", cancel: true,
-    primary: {
-      label: existing ? t("Save") : t("Bind folder"), action: "save",
-      run: async () => {
-        const id = draft.id.trim().toLowerCase();
-        const cf = draft.folder.trim().replace(/^\/+|\/+$/g, "");
-        const cr = bindings.normalizeRepoInput(draft.repo);
-        const cd = draft.docs.trim().replace(/^\/+|\/+$/g, "");
-        const others = otherProjects(plugin, exceptId);
-        if (Object.hasOwn(others, id)) return showError(t("Another project already uses ID \"{id}\".", { id }));
-        const next = { ...others, [id]: { name: draft.name.trim(), folder: cf, repo: cr, ...(cd ? { docs: cd } : {}) } };
-        try { bindings.validate({ schema: bindings.SCHEMA, projects: next }); } catch (e) { return showError(e?.message || String(e)); }
-        await plugin.setProjects(next);
-        onSaved?.(id);
-        new Notice(existing ? t("Project binding updated.") : t("Bound {folder} to {repo}.", { folder: cf, repo: cr }));
-        return true;
-      },
-    },
-    onOpen: h => {
-      const body = h.body;
-      const folders = listSafeVaultFolders(plugin.app);
-      const listId = "op-folders";
-      if (folders.length) {
-        const dl = body.createEl("datalist", { attr: { id: listId } });
-        for (const p of folders) dl.createEl("option", { attr: { value: p } });
-      }
-      if (!existing) {
-        const sug = kit.el(body, "div", "op-wrap");
-        void bindings.suggestBindings(plugin.app, plugin.projectsMap).then(list => {
-          if (!sug.isConnected) return;
-          for (const s of list.slice(0, 4)) {
-            kit.button(sug, {
-              label: `${s.folder} \u2192 ${s.repo}`, size: "small", variant: "quiet",
-              onClick: () => { draft.folder = s.folder; draft.repo = s.repo; ctrls.folder?.setValue(s.folder); ctrls.repo?.setValue(s.repo); syncDerived(); },
-            });
-          }
-        }).catch(() => null);
-      }
-      for (const [field, name, desc, ph, fn] of [
-        ["folder", t("Vault folder"), t("Relative folder path in the vault (outside Archive and Collaboration)."), "\u4ea7\u54c1\u4e0e\u7814\u53d1/Orbit", v => { draft.folder = v; syncDerived(); }],
-        ["repo", t("GitHub repository"), t("Repository as owner/name (or paste its GitHub URL)."), "Orbit-Labs-AI/Orbit", v => { draft.repo = v; syncDerived(); }],
-        ["name", t("Name"), t("Display name in the project switcher."), "Orbit", v => { nameEdited = Boolean(v.trim()); draft.name = v; }],
-        ["id", t("Project ID"), t("1 to 40 lowercase letters, digits and hyphens."), "orbit", v => { idEdited = Boolean(v.trim()); draft.id = v; }],
-        [
-          "docs",
-          t("Published docs folder (optional)"),
-          t("Leave blank to use docs/human/zh-CN/ or docs/human/en-US/ automatically by page language."),
-          t("docs/human/<language>"),
-          v => { draft.docs = v; },
-        ],
-      ]) {
-        new Setting(body).setName(name).setDesc(desc).addText(c => {
-          ctrls[field] = c;
-          c.inputEl.dataset.field = field;
-          if (field === "folder" && folders.length) c.inputEl.setAttribute("list", listId);
-          c.setPlaceholder(ph).setValue(draft[field]).onChange(v => { fn(v); handle?.status?.clear(); });
-        });
-      }
-      h.status?.el?.classList?.add("orbit-projects-connect-status");
-      if (existing && h.footer) {
-        const rm = kit.button(h.footer.start, { label: t("Remove binding"), variant: "quiet danger" });
-        rm.dataset.action = "delete";
-        rm.addEventListener("click", () => {
-          void runBusy(rm, async () => {
-            if (await removeBinding(plugin, existing, rm)) { onSaved?.(null); h.close(); new Notice(t("Project binding removed.")); }
-          }).catch(e => showError(e?.message || String(e)));
-        });
-      }
-    },
-  });
-  handle.open();
-  return handle.modal;
-}
-
-function addSettingsTab(plugin) {
-  const { PluginSettingTab, Setting, Notice } = require("obsidian");
-  if (typeof PluginSettingTab !== "function" || typeof Setting !== "function" || typeof plugin.addSettingTab !== "function") return null;
-  const btn = (s, act, opts, busyTask) => {
-    const b = __orbitUse("orbit-core/collab/ui-kit.js").button(s.controlEl, opts);
-    b.dataset.action = act;
-    if (busyTask) b.addEventListener("click", () => { void __orbitUse("orbit-core/ui/loading.js").runBusy(b, () => busyTask(b)).catch(e => { new Notice(e?.message || String(e)); }); });
-    return b;
-  };
-  class ProjectsSettingsTab extends PluginSettingTab {
-    display() {
-      const controls = __orbitUse("orbit-core/ui/controls.js");
-      const el = this.containerEl;
-      const s = plugin.settings;
-      const st = plugin.connection.state();
-      const prob = plugin.connection.problem();
-      const actor = plugin.actor();
-      el.replaceChildren();
-      el.classList.add("op-set");
-      const conn = new Setting(el).setName(t("GitHub connection"));
-      if (st.connected) {
-        const via = sourceLabelOf(st.source, st.resolvedSource);
-        controls.chip(conn.controlEl, { text: `@${st.login}`, tone: "green", icon: "github", title: via }).dataset.role = "account";
-        conn.setDesc(actor && st.login && actor.toLowerCase() !== st.login.toLowerCase()
-          ? t("Connected as @{login} through {source} (vault identity: @{actor}).", { login: st.login, source: via, actor })
-          : t("Connected as @{login} through {source}.", { login: st.login, source: via }));
-      } else {
-        conn.setDesc(s.source
-          ? (prob?.message || t("Connects through {source} when the projects view opens.", { source: sourceLabelOf(s.source) }))
-          : t("Not connected. Nothing is read from GitHub until you connect."));
-      }
-      if (s.source || st.connected) btn(conn, "disconnect", { label: t("Disconnect") }, async () => { await plugin.disconnect(); this.display(); });
-      else if (isGitHubCom(s.apiBase) && actor) {
-        btn(conn, "connect-auto", { label: t("Connect @{actor}", { actor }), variant: "primary" }, async () => {
-          await plugin.connect({ source: "auto" });
-          this.display();
-        });
-      }
-      btn(conn, "connect", { label: t("Connect GitHub\u2026"), variant: (!s.source && !st.connected && !(isGitHubCom(s.apiBase) && actor)) ? "primary" : "", onClick: () => plugin.openConnect() });
-      new Setting(el).setName(t("GitHub API address"))
-        .setDesc(t("{base} for github.com. A GitHub Enterprise server needs its own address and a pasted token. Stored locally on this device.", { base: DEFAULT_BASE }))
-        .addText(c => {
-          c.setValue(s.apiBase);
-          c.inputEl.dataset.field = "apiBase";
-          c.inputEl.addEventListener("change", () => {
-            void (async () => {
-              const base = normalizeBase(c.getValue(), { allowLoopbackHttp: loopbackHttpAllowed() });
-              if (!base) { c.setValue(plugin.settings.apiBase); new Notice(t("The GitHub API address is not valid.")); return; }
-              if (base === plugin.settings.apiBase) { c.setValue(base); return; }
-              if (!isGitHubCom(base) && !(await __orbitUse("orbit-projects/src/auth.js").confirmApiHost(plugin.app, base))) { c.setValue(plugin.settings.apiBase); return; }
-              await plugin.updateSettings({ apiBase: base });
-              this.display();
-            })();
-          });
-        });
-      new Setting(el).setName(t("Open the projects view in"))
-        .addDropdown(d => d.addOption("tab", t("A tab")).addOption("right", t("The right sidebar")).setValue(s.openIn).onChange(v => { void plugin.updateSettings({ openIn: v }); }));
-      btn(
-        new Setting(el).setName(t("Clear the GitHub cache")).setDesc(t("Lists and items from GitHub are kept on this device only. Clearing them loads everything again.")),
-        "clear-cache", { label: t("Clear") }, async () => { await plugin.clearCache(); new Notice(t("The GitHub cache is cleared.")); }
-      );
-      new Setting(el).setName(t("Projects")).setHeading();
-      const pending = Boolean(plugin.identityPending());
-      const maintainer = !pending && plugin.isMaintainer();
-      const projects = plugin.projects();
-      if (plugin.bindingsProblem) controls.banner(el, { tone: "error", text: t("The projects file is invalid and binds nothing: {reason}", { reason: plugin.bindingsProblem }) });
-      if (!projects.length) el.createEl("p", { cls: "setting-item-description", text: t("No project folder is bound to a repository yet.") });
-      for (const p of projects) {
-        const desc = `${p.folder} \u2192 ${p.repo}${p.docs ? ` \u00b7 ${p.docs}` : ""}${p.broken ? ` \u00b7 ${t("The folder does not exist.")}` : ""}`;
-        const row = new Setting(el).setName(p.name).setDesc(desc);
-        row.settingEl.dataset.projectId = p.id;
-        if (p.broken) row.settingEl.classList.add("is-broken");
-        btn(row, "open", { icon: VIEW_ICON, variant: "quiet", tooltip: t("Open project workspace"), onClick: () => { void plugin.run(() => plugin.open({ project: p.id })); } });
-        if (maintainer) {
-          btn(row, "edit", { icon: "pencil", variant: "quiet", tooltip: t("Edit"), onClick: () => openBindDialog(plugin, { existing: p, onSaved: () => this.display() }) });
-          btn(row, "remove", { icon: "trash-2", variant: "quiet danger", tooltip: t("Remove") }, async b => { if (await removeBinding(plugin, p, b)) this.display(); });
-        }
-      }
-      if (pending || !maintainer) {
-        el.createEl("p", { cls: "setting-item-description", text: pending ? t("Waiting for Orbit Identity before editing team bindings.") : t("Only maintainers bind project folders.") });
-        return;
-      }
-      btn(
-        new Setting(el).setName(t("Bind a folder")).setDesc(t("Bind a vault folder to a GitHub repository so members can review pull requests, track issues, and publish pages.")),
-        "bind", { label: t("Bind a folder\u2026"), variant: "primary", onClick: () => openBindDialog(plugin, { onSaved: () => this.display() }) }
-      );
-    }
-  }
-  const tab = new ProjectsSettingsTab(plugin.app, plugin);
-  plugin.addSettingTab(tab);
-  return tab;
-}
-
-module.exports = {
-  VIEW_TYPE, VIEW_ICON, RIBBON_TITLE, VIEW_PREFS_STORAGE_PREFIX, VIEW_PREFS_VERSION,
-  API_BASE_STORAGE_KEY, DEFAULT_SETTINGS, SOURCES,
-  viewPrefsKey, storedViewProject, deviceStorageKey, parseDevicePrefs,
-  sourceLabelOf, settingsFrom, sharedSettingsOf, askConfirm, openBindDialog, addSettingsTab,
-};
-
-},
-"orbit-projects/src/auth.js": (module, exports) => {
-"use strict";
-
-const { DEFAULT_BASE, GitHubError, createClient, isGitHubCom, normalizeBase } = __orbitUse("orbit-projects/src/github.js");
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
-
-const SECRET_ID = "orbit-projects-github";
-const SOURCES = Object.freeze(["auto", "token", "gh", "git"]);
-const RETRY_MS = 300000;
-const TRANSIENT_RETRY_FIRST_MS = 15000;
-const TRANSIENT_RETRY_MAX_MS = 300000;
-const PROBE_MEMO_MS = 600000;
-const CONNECT_DEADLINE_MS = 60000;
-const TRANSIENT_CODES = new Set(["offline", "rate", "failed"]);
-const LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
-
-const plausible = v => typeof v === "string" && v.length >= 8 && v.length <= 1024 && !/[\s\u0000-\u001f\u007f]/.test(v);
-const coded = (m, code) => Object.assign(new Error(m), { code });
-const secretKeyFor = (a = "") => (LOGIN_RE.test(String(a || "").trim()) ? `${SECRET_ID}-${String(a).trim().toLowerCase()}` : SECRET_ID);
-const legacyKeyFor = (a = "") => (String(a || "").trim() ? `${SECRET_ID}:${String(a).trim().toLowerCase()}` : "");
-const secretIdsFor = a => [...new Set([secretKeyFor(a), legacyKeyFor(a), SECRET_ID].filter(Boolean))];
-
-class GitHubIdentityMismatchError extends Error {
-  constructor(viewer, actor) {
-    super(t("This GitHub account is @{viewer}, but you are @{actor} in the vault. Connect with your own account.", { viewer: viewer || "?", actor: actor || "?" }));
-    this.name = "GitHubIdentityMismatchError";
-    this.code = "actor-mismatch";
-    this.viewer = String(viewer || "");
-    this.actor = String(actor || "");
-  }
-}
-
-function readSecretById(app, id) {
-  try {
-    const raw = app?.secretStorage?.getSecret?.(id);
-    const v = typeof raw === "string" && raw ? JSON.parse(raw) : null;
-    return v && typeof v.base === "string" && plausible(v.token) ? { base: v.base, token: v.token, id } : null;
-  } catch { return null; }
-}
-
-const readSecret = (app, a = "") => { for (const id of secretIdsFor(a)) { const f = readSecretById(app, id); if (f) return f; } return null; };
-
-function writeSecret(app, val, actor = "", clearLegacy = false) {
-  const key = secretKeyFor(actor);
-  const s = app?.secretStorage;
-  if (!s) return false;
-  if (!val) {
-    let ok = false;
-    for (const id of new Set([key, legacyKeyFor(actor), ...(key === SECRET_ID || clearLegacy ? [SECRET_ID] : [])].filter(Boolean))) {
-      try { if (!s.getSecret?.(id)) continue; } catch { continue; }
-      try { if (typeof s.deleteSecret === "function") { s.deleteSecret(id); ok = true; continue; } } catch {}
-      try { if (typeof s.setSecret === "function") { s.setSecret(id, ""); ok = true; } } catch {}
-    }
-    return ok;
-  }
-  try {
-    if (typeof s.setSecret !== "function") return false;
-    s.setSecret(key, JSON.stringify({ base: val.base, token: val.token }));
-    return readSecretById(app, key)?.token === val.token;
-  } catch { return false; }
-}
-
-function execBin(file, args, { input = null, cwd, env, timeoutMs = 3000 } = {}) {
-  return new Promise(resolve => {
-    const ms = Math.max(200, Math.min(3000, +timeoutMs || 3000));
-    const fail = e => resolve({ ok: false, stdout: "", code: e?.code ?? "", killed: false });
-    let child;
-    try {
-      child = require("child_process").execFile(
-        file, args, { cwd, env, timeout: ms, windowsHide: true, maxBuffer: 65536 },
-        (err, out) => resolve({ ok: !err, stdout: err ? "" : String(out || "").trim(), code: err?.code ?? "", killed: Boolean(err?.killed) })
-      );
-    } catch (e) { return fail(e); }
-    child.on?.("error", fail);
-    if (input !== null) { child.stdin?.on?.("error", () => {}); child.stdin?.end(input); }
-  });
-}
-
-async function probeTool(kind, { actor = "", gitBinary = "", cwd } = {}) {
-  const user = String(actor || "").trim();
-  if (user && !LOGIN_RE.test(user)) return null;
-  const win = typeof process !== "undefined" && process.platform === "win32";
-  const home = process?.env?.HOME || "";
-  const local = process?.env?.LOCALAPPDATA || "";
-  const extra = win
-    ? (kind === "gh"
-      ? ["C:\\Program Files\\GitHub CLI\\gh.exe", "C:\\Program Files (x86)\\GitHub CLI\\gh.exe", local ? `${local}\\Programs\\GitHub CLI\\gh.exe` : ""]
-      : ["C:\\Program Files\\Git\\cmd\\git.exe", "C:\\Program Files\\Git\\bin\\git.exe"])
-    : [home ? `${home}/.local/bin/${kind}` : "", `/opt/homebrew/bin/${kind}`, `/usr/local/bin/${kind}`, `/usr/bin/${kind}`];
-  const env = kind === "gh"
-    ? { ...process.env, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" }
-    : { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "" };
-  const deadline = Date.now() + 4500;
-  const ask = (file, u) => {
-    const rem = deadline - Date.now();
-    if (rem <= 150) return Promise.resolve({ ok: false, stdout: "", code: "TIMEOUT", killed: true });
-    return kind === "gh"
-      ? execBin(file, ["auth", "token", "--hostname", "github.com", ...(u ? ["--user", u] : [])], { env, timeoutMs: rem })
-      : execBin(file, ["credential", "fill"], { input: `protocol=https\nhost=github.com\n${u ? `username=${u}\n` : ""}\n`, cwd, env, timeoutMs: rem });
-  };
-  const extract = r => (r.ok ? (kind === "gh" ? r.stdout : /^password=(.*)$/m.exec(r.stdout)?.[1]?.trim() || "") : "");
-  for (const file of [...new Set([kind === "git" ? gitBinary : "", kind, ...extra].filter(Boolean))]) {
-    let res = await ask(file, user);
-    let tok = extract(res);
-    if (user && !tok && !res.killed && res.code !== "ENOENT") tok = extract((res = await ask(file, "")));
-    if (plausible(tok)) return tok;
-    if (res.code !== "ENOENT") break;
-  }
-  return null;
-}
-
-const idReqErr = () => coded(t("Orbit Identity must identify your account before connecting to GitHub."), "identity-required");
-
-function createConnection(app, { gitBinary = () => "", cwd = () => undefined, allowLoopbackHttp = () => false, http, onInvalidate = null, now = () => Date.now() } = {}) {
-  let token = null;
-  let login = "";
-  let base = "";
-  let source = "";
-  let resolvedSource = "";
-  let activeActor = "";
-  let activeSecretId = "";
-  let failed = null;
-  let generation = 0;
-  let inflight = new Map();
-  const mem = new Map();
-  const restoring = new Map();
-  const probes = new Map();
-  const mk = a => String(a || "").trim().toLowerCase() || "__default__";
-  const getMem = a => mem.get(mk(a)) || (a ? mem.get("__default__") : null) || null;
-  const setMem = (a, v) => (v ? mem.set(mk(a), v) : mem.delete(mk(a)));
-  const reset = () => { token = null; login = base = source = resolvedSource = activeActor = activeSecretId = ""; inflight = new Map(); };
-  const clearAll = (dropProbes = true) => { generation++; restoring.clear(); if (dropProbes) probes.clear(); failed = null; reset(); };
-  const norm = v => normalizeBase(v, { allowLoopbackHttp: allowLoopbackHttp() });
-  const sameActor = a => !a || !activeActor || activeActor.toLowerCase() === String(a).toLowerCase();
-  const liveFor = (w, at, a, tgt, req) => Boolean(token && base === at && source === w && (!tgt ? !req : login.toLowerCase() === tgt.toLowerCase()) && sameActor(a));
-  const lockedOut = (w, at) => Boolean(failed && failed.source === w && failed.base === at && now() < failed.until);
-
-  function invalidate(msg = "", code = "auth") {
-    if (!token && !source) return;
-    const [ps, pb] = [source, base];
-    reset();
-    failed = { source: ps, base: pb, at: now(), until: now() + RETRY_MS, transient: false, streak: 1, message: msg || t("GitHub rejected the token. Reconnect your account."), code };
-    try { onInvalidate?.({ source: ps, base: pb, code, message: failed.message }); } catch {}
-  }
-
-  async function check(val, at, actor, request, requireActor = true, expected = "") {
-    if (requireActor && !actor) throw idReqErr();
-    const viewer = String((await createClient({ request: request || http, allowLoopbackHttp: allowLoopbackHttp(), apiBase: at, token: val }).viewer())?.login || "");
-    if (!viewer) throw coded(t("Could not determine the GitHub account for this token."), "auth");
-    const tgt = String(expected || actor || "").trim();
-    if (tgt && viewer.toLowerCase() !== tgt.toLowerCase()) throw new GitHubIdentityMismatchError(viewer, actor || tgt);
-    return viewer;
-  }
-
-  async function authenticate(wanted, at, { pasted, actor, expected, request, requireActor }) {
-    if (!SOURCES.includes(wanted)) throw new Error(t("Choose how to connect to GitHub."));
-    if (wanted !== "token" && !isGitHubCom(at)) {
-      throw new Error(t("The GitHub CLI and the Git credential work only with github.com. Paste a token for {host}.", { host: new URL(at).host }));
-    }
-    if (wanted === "auto") {
-      if (requireActor && !actor) throw idReqErr();
-      let mm = null;
-      let oe = null;
-      const note = (e, count = true) => { if (count) { if (e?.code === "actor-mismatch") mm ||= e; else oe ||= e; } };
-      const m = getMem(actor);
-      const saved = [
-        ...(m?.base === at ? [{ token: m.token, id: secretKeyFor(actor), legacy: false }] : []),
-        ...secretIdsFor(actor).map(id => {
-          const s = readSecretById(app, id);
-          return s?.base === at ? { token: s.token, id, legacy: id === SECRET_ID && secretKeyFor(actor) !== SECRET_ID } : null;
-        }).filter(Boolean),
-      ];
-      for (const c of saved) {
-        try { return { value: c.token, viewer: await check(c.token, at, actor, request, requireActor, expected), resolved: "token", secretId: c.id }; }
-        catch (e) { if (e instanceof GitHubError && TRANSIENT_CODES.has(e.code)) throw e; note(e, !c.legacy); }
-      }
-      const u = String(expected || actor || "").trim();
-      for (const k of ["gh", "git"]) {
-        const v = await probeTool(k, { actor: u, gitBinary: gitBinary(), cwd: cwd() });
-        if (!v) continue;
-        try { return { value: v, viewer: await check(v, at, actor, request, requireActor, expected), resolved: k, secretId: "" }; }
-        catch (e) { if (e instanceof GitHubError && TRANSIENT_CODES.has(e.code)) throw e; note(e); }
-      }
-      throw mm || oe || coded(t("No saved GitHub CLI login or Git credential was found on this device. Sign in with gh auth login, sync with Git over HTTPS, or paste a token."), "no-credential");
-    }
-    let value = "";
-    let secretId = "";
-    if (wanted === "token") {
-      if (pasted !== undefined) {
-        value = String(pasted || "").trim();
-        if (!plausible(value)) throw new Error(t("Paste a GitHub token."));
-        secretId = secretKeyFor(actor);
-      } else {
-        const s = readSecret(app, actor) || getMem(actor);
-        if (!s || s.base !== at) throw coded(t("No token is saved for {host}. Connect GitHub again.", { host: new URL(at).host }), "no-credential");
-        value = s.token;
-        secretId = s.id || secretKeyFor(actor);
-      }
-    } else {
-      value = await probeTool(wanted, { actor: String(expected || actor || "").trim(), gitBinary: gitBinary(), cwd: cwd() });
-      if (!value) throw coded(wanted === "gh" ? t("The GitHub CLI gave no token. Run gh auth login in a terminal first.") : t("Git has no saved credential for github.com."), "no-credential");
-    }
-    return { value, viewer: await check(value, at, actor, request, requireActor, expected), resolved: wanted, secretId };
-  }
-
-  const commit = (out, wanted, at, actor, sid) => {
-    token = out.value; login = out.viewer; base = at; source = wanted;
-    resolvedSource = out.resolved; activeActor = String(actor || ""); activeSecretId = sid; failed = null;
-  };
-
-  return {
-    state: () => ({ source, resolvedSource: resolvedSource || source, login, base, actor: activeActor, connected: Boolean(token) }),
-    usable(w, apiBase, actor = "") {
-      const at = norm(apiBase);
-      if (!at || !SOURCES.includes(w)) return false;
-      if (token && base === at && source === w && sameActor(actor)) return true;
-      if (lockedOut(w, at)) return failed.transient;
-      return w === "token" ? Boolean((readSecret(app, actor) || getMem(actor))?.base === at) : isGitHubCom(at);
-    },
-    probeLocalSources({ apiBase = DEFAULT_BASE, actor = "", allowProcess = true, fresh = false } = {}) {
-      const at = norm(apiBase);
-      if (!at || !isGitHubCom(at)) return Promise.resolve({ available: false, sources: [] });
-      const k = `${at}|${String(actor || "").toLowerCase()}|${allowProcess}`;
-      const memo = probes.get(k);
-      if (memo && !fresh && now() - memo.at < PROBE_MEMO_MS) return memo.result;
-      const result = (async () => {
-        const found = (readSecret(app, actor) || getMem(actor))?.base === at ? ["token"] : [];
-        if (allowProcess) {
-          const [g, t2] = await Promise.all([probeTool("gh", { actor }).catch(() => null), probeTool("git", { actor, gitBinary: gitBinary(), cwd: cwd() }).catch(() => null)]);
-          if (g) found.push("gh");
-          if (t2) found.push("git");
-        }
-        return { available: found.length > 0, sources: found };
-      })();
-      probes.set(k, { at: now(), result });
-      return result;
-    },
-    async connect({ source: w, token: pasted, apiBase, actor = "", expectedActor = "", allowAccountMismatch = false, request, requireActor = true }) {
-      const at = norm(apiBase);
-      if (!at) throw new Error(t("The GitHub API address is not valid."));
-      const expected = allowAccountMismatch && LOGIN_RE.test(String(expectedActor || "").trim()) ? String(expectedActor).trim() : "";
-      const out = await authenticate(w, at, { pasted: w === "token" ? pasted ?? "" : undefined, actor, expected, request, requireActor });
-      let kept = true;
-      let sid = out.secretId;
-      if (w === "token") {
-        kept = writeSecret(app, { base: at, token: out.value }, actor);
-        setMem(actor, kept ? null : { base: at, token: out.value });
-        sid = secretKeyFor(actor);
-      } else if (source === "token") {
-        writeSecret(app, null, actor, activeSecretId === SECRET_ID);
-        setMem(actor, null);
-      }
-      clearAll(true);
-      commit(out, w, at, actor, sid);
-      return { login: out.viewer, kept, resolvedSource: out.resolved };
-    },
-    restore({ source: w, apiBase, actor = "", expectedActor = "", request, force = false, requireActor = true }) {
-      const at = norm(apiBase);
-      const target = String(expectedActor || actor || "").trim();
-      if (liveFor(w, at, actor, target, requireActor)) return Promise.resolve(login);
-      const k = [w, at, String(actor || "").toLowerCase(), target.toLowerCase(), Boolean(requireActor)].join("|");
-      if (restoring.has(k)) return restoring.get(k);
-      reset();
-      if (!at || !w || (!force && lockedOut(w, at))) return Promise.resolve(null);
-      const started = generation;
-      const attempt = (async () => {
-        try {
-          if (requireActor && !actor) throw idReqErr();
-          const out = await authenticate(w, at, { actor, expected: expectedActor, request, requireActor });
-          if (started !== generation) return liveFor(w, at, actor, target, requireActor) ? login : null;
-          commit(out, w, at, actor, out.secretId);
-          return login;
-        } catch (err) {
-          if (started !== generation) return null;
-          reset();
-          const tr = err instanceof GitHubError && TRANSIENT_CODES.has(err.code);
-          const streak = tr && failed?.transient && failed.source === w && failed.base === at ? failed.streak + 1 : 1;
-          const wait = tr ? Math.min(TRANSIENT_RETRY_MAX_MS, TRANSIENT_RETRY_FIRST_MS * 2 ** (streak - 1)) : RETRY_MS;
-          failed = {
-            source: w, base: at, at: now(), until: Math.max(now() + wait, tr && +err?.reset > now() ? +err.reset : 0),
-            transient: tr, streak, message: err?.message || t("GitHub could not be reached."), code: err?.code || "",
-          };
-          return null;
-        }
-      })().finally(() => { if (restoring.get(k) === attempt) restoring.delete(k); });
-      restoring.set(k, attempt);
-      return attempt;
-    },
-    problem: () => (failed ? { message: failed.message, code: failed.code, transient: failed.transient, until: failed.until } : null),
-    noteOnline() { if (failed?.transient) failed.until = 0; },
-    invalidate,
-    resetSession() { clearAll(false); },
-    client({ request, ...o } = {}) {
-      if (!token) return null;
-      return createClient({
-        ...o, request: request || http, allowLoopbackHttp: allowLoopbackHttp(),
-        apiBase: base, token, inflight, onAuthError: e => invalidate(e?.message || "", "auth"),
-      });
-    },
-    disconnect(actor = "") {
-      const who = actor || activeActor;
-      if (source === "token" || readSecret(app, who)) {
-        writeSecret(app, null, who, !who || activeSecretId === SECRET_ID || Boolean(readSecretById(app, SECRET_ID) && !readSecretById(app, secretKeyFor(who))));
-      }
-      setMem(who, null);
-      if (!who) mem.clear();
-      clearAll(true);
-    },
-  };
-}
-
-function confirmApiHost(app, targetBase) {
-  let host = "";
-  try { host = new URL(String(targetBase || "")).host; } catch { return Promise.resolve(false); }
-  if (!host || isGitHubCom(targetBase)) return Promise.resolve(true);
-  const { dialog } = __orbitUse("orbit-core/ui/structures.js");
-  const { banner } = __orbitUse("orbit-core/ui/controls.js");
-  return new Promise(resolve => {
-    let done = false;
-    const finish = ok => { if (!done) { done = true; resolve(ok); } };
-    dialog(app, {
-      title: t("Confirm GitHub API server"), size: "narrow", cancel: true,
-      primary: { label: t("Confirm server"), action: "confirm", run: () => finish(true) },
-      onOpen: h => banner(h.body, { tone: "warning", text: t("Your GitHub token will be sent to {host} instead of api.github.com. Only continue if you trust this server.", { host }) }),
-      onClose: () => finish(false),
-    }).open();
-  });
-}
-
-function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = null }) {
-  const { Notice, Setting } = require("obsidian");
-  const { dialog } = __orbitUse("orbit-core/ui/structures.js");
-  const kit = __orbitUse("orbit-core/collab/ui-kit.js");
-  const { banner } = __orbitUse("orbit-core/ui/controls.js");
-  const { runBusy, statusLine } = __orbitUse("orbit-core/ui/loading.js");
-  const github = isGitHubCom(apiBase);
-  const host = (() => { try { return new URL(apiBase).host; } catch { return String(apiBase || ""); } })();
-  let openState = false;
-
-  const handle = dialog(app, {
-    title: t("Connect GitHub"), size: "narrow", className: "orbit-projects-connect", status: false,
-    onOpen: h => {
-      openState = true;
-      const el = h.body;
-      el.createEl("p", {
-        cls: "setting-item-description",
-        text: t("Orbit Projects reads issues and pull requests and posts your reviews with your own GitHub account. The token stays on this device and is sent only to {host}.", { host }),
-      });
-      if (!github) banner(el, { tone: "warning", text: t("Custom server active: tokens pasted here will be sent to {host}.", { host }) });
-      let pasted = "";
-      const status = statusLine(el);
-      const mmBox = el.createDiv();
-      status.el.classList.add("orbit-projects-connect-status");
-      mmBox.hidden = true;
-
-      const attempt = async (src, btn, extra = {}) => {
-        if (src === "token" && !github && !extra.allowAccountMismatch && !(await confirmApiHost(app, apiBase))) return;
-        mmBox.replaceChildren();
-        mmBox.hidden = true;
-        status.set(t("Checking with GitHub\u2026"));
-        try {
-          const r = await runBusy(btn, () => onConnect({
-            source: src, token: src === "token" ? pasted : undefined,
-            ...(extra.allowAccountMismatch ? { allowAccountMismatch: true, expectedActor: extra.expectedActor } : {}),
-          }), { deadlineMs: CONNECT_DEADLINE_MS });
-          h.close();
-          new Notice(r.kept === false
-            ? t("Connected as @{login} for this session; Obsidian cannot keep the token.", { login: r.login })
-            : t("Connected as @{login}.", { login: r.login }));
-        } catch (err) {
-          status.set(err?.message || t("GitHub could not be reached."), { tone: "error" });
-          if (err?.code === "actor-mismatch" && err.viewer) {
-            mmBox.hidden = false;
-            const offer = banner(mmBox, {
-              tone: "warning",
-              text: t("If you sync the vault as @{actor} while collaborating on GitHub repositories with @{viewer}, you can authorize @{viewer} on this device only.", { actor: err.actor || actor || "?", viewer: err.viewer }),
-              actions: [{
-                label: t("Use @{viewer} on this device anyway (cross-account)", { viewer: err.viewer }), action: "allow-mismatch",
-                onClick: () => attempt(src, offer.el.querySelector('[data-action="allow-mismatch"]'), { allowAccountMismatch: true, expectedActor: err.viewer }),
-              }],
-            });
-          }
-        }
-      };
-
-      for (const [src, name, desc, variant, lbl, mark] of [
-        [
-          "auto",
-          t("Use synced GitHub identity (recommended)"),
-          actor
-            ? t("Automatically reuses the local Git credential, GitHub CLI login, or saved token for @{actor} on this device.", { actor })
-            : t("Automatically reuses your saved token, GitHub CLI login, or Git credential on this device."),
-          github ? "primary" : "",
-          actor ? t("Connect @{actor}", { actor }) : t("Connect"),
-          false,
-        ],
-        [
-          "token",
-          t("Paste a token"),
-          t("A fine-grained token with read access to issues, pull requests and contents, and write access to pull requests and contents for publishing."),
-          github ? "" : "primary",
-          t("Connect"),
-          true,
-        ],
-        ["gh", t("Use the GitHub CLI"), t("Uses the account that gh auth login signed in on this computer."), "", t("Connect"), true],
-        ["git", t("Use the Git credential"), t("Uses the github.com credential that Git keeps for syncing this vault. No password prompt opens."), "", t("Connect"), true],
-      ]) {
-        const s = new Setting(el).setName(name).setDesc(desc);
-        if (mark) s.settingEl.dataset.source = src;
-        if (src === "auto") {
-          s.settingEl.dataset.autoConnect = "true";
-          s.settingEl.classList.add("op-ac");
-        }
-        if (src === "token") {
-          s.addText(c => {
-            Object.assign(c.inputEl, { type: "password", autocomplete: "off" });
-            c.inputEl.dataset.field = "token";
-            c.setPlaceholder("github_pat_\u2026").onChange(v => { pasted = v; });
-          });
-        }
-        const b = kit.button(s.controlEl, { label: lbl, variant, onClick: () => attempt(src, b) });
-        if (src === "auto") b.dataset.action = "connect-auto";
-        if (!github && src !== "token") { s.setDesc(t("Works only with github.com.")); s.setDisabled?.(true); b.disabled = true; }
-      }
-      if (github && typeof probeLocal === "function") {
-        void Promise.resolve(probeLocal()).then(p => {
-          if (openState && p?.available && !status.el.textContent) {
-            status.set(actor
-              ? t("Detected local Git/GitHub CLI credentials for @{actor} \u2014 click above to enable in one step.", { actor })
-              : t("Detected local Git/GitHub CLI credentials on this device \u2014 click above to enable in one step."));
-          }
-        }, () => {});
-      }
-    },
-    onClose: () => { openState = false; },
-  });
-  handle.open();
-  return handle.modal;
-}
-
-module.exports = {
-  SECRET_ID, SOURCES, RETRY_MS, TRANSIENT_RETRY_FIRST_MS, TRANSIENT_RETRY_MAX_MS, PROBE_MEMO_MS, CONNECT_DEADLINE_MS,
-  GitHubIdentityMismatchError, secretKeyFor, createConnection, confirmApiHost, openConnectDialog,
-};
-
+"orbit-core/styles/windowed-list.css": (module, exports) => {
+module.exports = ".orbit-ui-list { position: relative; display: flex; flex-direction: column; margin: 0 -6px; }\n.orbit-ui-list-row {\n  display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; padding: 0 6px;\n  border-radius: var(--orbit-ui-radius-s);\n  &:is(:hover, :focus-within) {\n    background: var(--orbit-ui-hover);\n    & > .orbit-ui-list-grip:not(.is-placeholder), & .orbit-ui-list-actions > button { opacity: 1; }\n  }\n  &.is-dragging { opacity: .4; }\n  &:is([data-status=\"done\"], [data-status=\"canceled\"]) .orbit-ui-list-text { color: var(--text-muted); }\n  &.is-unavailable .orbit-ui-list-text { color: var(--text-faint); font-style: italic; }\n}\n.orbit-ui-list-grip, .orbit-ui-list-icon, .orbit-ui-list-people, .orbit-ui-list-actions {\n  flex: none; display: inline-flex; align-items: center;\n}\n.orbit-ui-list-grip {\n  justify-content: center; width: 14px; margin-inline-end: -4px; color: var(--text-faint); cursor: grab; opacity: 0;\n  transition: opacity var(--orbit-ui-fast) ease;\n}\nbody .orbit-ui-list-grip svg { width: 14px; height: 14px; }\n.orbit-ui-list-check, .orbit-ui-list-chip { flex: none; margin: 0; }\n.orbit-ui-list-icon { color: var(--text-muted); }\nbody .orbit-ui-list-icon svg { width: 16px; height: 16px; }\nbody :is(button, span).orbit-ui-list-title {\n  display: flex; flex: 1 1 auto; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px;\n  min-width: 0; height: auto; min-height: 32px; margin: 0; padding: 4px 0; border: 0; background: none; box-shadow: none;\n  color: var(--text-normal); font: 14px / 1.45 var(--font-interface); text-align: start; white-space: normal;\n  overflow-wrap: anywhere;\n}\nbody button.orbit-ui-list-title {\n  cursor: pointer;\n  &:hover { background: none; }\n  &:focus-visible { outline: none; border-radius: 4px; box-shadow: var(--orbit-ui-focus-ring); }\n}\n.orbit-ui-list-text {\n  max-width: 100%;\n  & .markdown-rendered, & .markdown-rendered :is(p, h1, h2, h3, h4, h5, h6, ul, ol, li, blockquote, div) {\n    display: inline; margin: 0; padding: 0; font: inherit;\n  }\n}\n.orbit-ui-list-meta { max-width: 100%; color: var(--text-muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }\n.orbit-ui-list-people {\n  gap: 2px;\n  & .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }\n}\n.orbit-ui-list-more { color: var(--text-muted); font-size: 11px; }\n.orbit-ui-sentinel { display: flex; justify-content: center; padding: 6px 0; }\nbody button.orbit-ui-sentinel-more {\n  height: auto; margin: 0; padding: 2px 8px; border: 0; border-radius: 4px; background: none; box-shadow: none;\n  color: var(--text-muted); font: var(--orbit-ui-meta-size) / 1.4 var(--font-interface); cursor: pointer;\n  &:hover { background: none; color: var(--text-normal); }\n  &:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n}\n.orbit-ui-list-actions {\n  gap: 2px;\n  &:empty { display: none; }\n  & > button { opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n}\n@media (hover: none) {\n  .orbit-ui-list-actions > button, .orbit-ui-list-grip:not(.is-placeholder) { opacity: 1; }\n}\n.orbit-ui-list-empty { margin: 0; padding: 4px 6px; color: var(--text-muted); font-size: 13px; }\n.orbit-ui-drop-line {\n  position: absolute; z-index: 4; inset-inline: 6px; height: 2px; border-radius: 1px; background: var(--interactive-accent);\n  pointer-events: none;\n  &::before {\n    content: \"\"; position: absolute; inset-inline-start: -3px; top: -2px; width: 6px; height: 6px; border-radius: 50%;\n    background: var(--interactive-accent);\n  }\n}\n.is-drop-into {\n  outline: 2px solid var(--interactive-accent); outline-offset: -2px;\n  background-color: hsla(var(--interactive-accent-hsl), .06);\n}\nbody .orbit-ui-row-nav [data-key]:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody :is(\n  .orbit-ui-list, .orbit-ui-list-row, .orbit-ui-list-grip, .orbit-ui-list-icon, .orbit-ui-list-title,\n  .orbit-ui-list-text .markdown-rendered, .orbit-ui-list-people, .orbit-ui-list-actions, .orbit-ui-sentinel\n)[hidden] { display: none; }\n";
 },
 "orbit-projects/src/catalog.js": (module, exports) => {
 "use strict";
@@ -16077,6 +18571,7 @@ const PROJECTS_CATALOGS = Object.freeze([
   () => __orbitUse("orbit-core/locales/shared/timeline.js"),
   () => __orbitUse("orbit-core/locales/shared/diff-view.js"),
   () => EXTRA_ZH,
+  () => __orbitUse("orbit-core/locales/shared/drafts.js"),
 ]);
 
 const ensureCatalogs = () => registerCatalogs(PROJECTS_CATALOGS);
@@ -16099,6 +18594,7 @@ module.exports = Object.assign({}, __orbitUse("orbit-core/locales/shared/common.
   "Change priority": "\u66f4\u6539\u4f18\u5148\u7ea7",
   "Change due date": "\u66f4\u6539\u622a\u6b62\u65e5\u671f",
   "The task changed since it was displayed. Review it and try again.": "\u4efb\u52a1\u5728\u6253\u5f00\u540e\u6709\u4e86\u53d8\u5316\uff0c\u8bf7\u67e5\u770b\u6700\u65b0\u5185\u5bb9\u540e\u91cd\u8bd5\u3002",
+  "The account changed before this was saved, so nothing was changed. Try again.": "\u4fdd\u5b58\u524d\u8d26\u6237\u5df2\u5207\u6362\uff0c\u56e0\u6b64\u6ca1\u6709\u505a\u4efb\u4f55\u6539\u52a8\u3002\u8bf7\u91cd\u8bd5\u3002",
   "Clipboard access is unavailable.": "\u65e0\u6cd5\u8bbf\u95ee\u526a\u8d34\u677f\u3002",
   "No recorded activity yet.": "\u8fd8\u6ca1\u6709\u6d3b\u52a8\u8bb0\u5f55\u3002",
   "Created the task": "\u521b\u5efa\u4e86\u4efb\u52a1",
@@ -16116,6 +18612,7 @@ module.exports = Object.assign({}, __orbitUse("orbit-core/locales/shared/common.
   "Previous month": "\u4e0a\u4e2a\u6708",
   "Next month": "\u4e0b\u4e2a\u6708",
   "Press Enter to set": "\u6309 Enter \u786e\u8ba4",
+  "Press Enter to confirm the new name or Escape to cancel.": "\u6309 Enter \u786e\u8ba4\u65b0\u540d\u79f0\uff0c\u6309 Esc \u53d6\u6d88\u3002",
   "Unrecognized date": "\u65e0\u6cd5\u8bc6\u522b\u8be5\u65e5\u671f",
   "Choose a date between 2000 and 2100": "\u8bf7\u9009\u62e9 2000 \u81f3 2100 \u5e74\u4e4b\u95f4\u7684\u65e5\u671f",
   "Subtask of {title}": "\u7236\u4efb\u52a1\uff1a{title}",
@@ -16150,11 +18647,15 @@ module.exports = {
 "use strict";
 
 module.exports = Object.assign({}, __orbitUse("orbit-core/locales/collab/common.js"), __orbitUse("orbit-core/locales/shared/loading.js"), __orbitUse("orbit-core/locales/shared/reviews.js"), {
+  "The review could not be verified. Try again when Orbit Identity is ready.": "\u6682\u65f6\u65e0\u6cd5\u6838\u5b9e\u5ba1\u9605\u72b6\u6001\uff0c\u8bf7\u7b49 Orbit \u8eab\u4efd\u5c31\u7eea\u540e\u518d\u8bd5\u3002",
+  "Orbit cannot tell whether this is still the page that was approved, because its history says that it was deleted. Request the review again.": "\u5386\u53f2\u8bb0\u5f55\u663e\u793a\u8fd9\u4e00\u9875\u88ab\u5220\u9664\u8fc7\uff0cOrbit \u65e0\u6cd5\u786e\u5b9a\u5b83\u8fd8\u662f\u4e0d\u662f\u5f53\u65f6\u901a\u8fc7\u7684\u90a3\u4e00\u9875\u3002\u8bf7\u91cd\u65b0\u7533\u8bf7\u5ba1\u9605\u3002",
+  "Ask {owners} or one of this page's reviewers to request a review; the page was not changed.": "\u8bf7\u8054\u7cfb {owners} \u6216\u672c\u9875\u5ba1\u9605\u4eba\u7533\u8bf7\u5ba1\u9605\uff0c\u9875\u9762\u672a\u6539\u52a8\u3002",
+  "Only reviewers and people who can edit this page can request a review; the page was not changed.": "\u53ea\u6709\u5ba1\u9605\u4eba\u548c\u6709\u7f16\u8f91\u6743\u9650\u7684\u6210\u5458\u53ef\u4ee5\u7533\u8bf7\u5ba1\u9605\uff0c\u9875\u9762\u672a\u6539\u52a8\u3002",
+  "Your review was recorded. Orbit will retry updating the banner without replacing your edits.": "\u5ba1\u9605\u610f\u89c1\u5df2\u8bb0\u5f55\u3002Orbit \u4f1a\u91cd\u8bd5\u66f4\u65b0\u63d0\u793a\uff0c\u4e0d\u4f1a\u8986\u76d6\u4f60\u7684\u4fee\u6539\u3002",
   "Revised \u00b7 awaiting re-review": "\u5df2\u4fee\u6539\u00b7\u5f85\u590d\u5ba1",
   "Mark revised": "\u5df2\u4fee\u6539",
   "Reopen review": "\u91cd\u65b0\u5ba1\u9605",
   "Round {n}": "\u7b2c {n} \u8f6e",
-  "Now {state}. The page banner is updated.": "\u5df2\u6539\u4e3a\u201c{state}\u201d\uff0c\u9875\u9762\u6a2a\u5e45\u5df2\u540c\u6b65\u3002",
   "Reviewers": "\u5ba1\u9605\u4eba",
   "Page review": "\u5ba1\u9605",
   "Review trajectory": "\u5ba1\u9605\u8f68\u8ff9",
@@ -16165,7 +18666,7 @@ module.exports = Object.assign({}, __orbitUse("orbit-core/locales/collab/common.
   "Reopen the review before changing an approved page.": "\u5df2\u901a\u8fc7\u7684\u9875\u9762\u8981\u5148\u91cd\u65b0\u5ba1\u9605\uff0c\u624d\u80fd\u6539\u53d8\u72b6\u6001\u3002",
   "Only the page's reviewers can approve, request changes or reopen it.": "\u53ea\u6709\u9875\u9762\u7684\u5ba1\u9605\u4eba\u53ef\u4ee5\u901a\u8fc7\u3001\u8981\u6c42\u4fee\u6539\u6216\u91cd\u65b0\u5ba1\u9605\u3002",
   "You cannot edit this page.": "\u4f60\u6ca1\u6709\u8fd9\u4e2a\u9875\u9762\u7684\u7f16\u8f91\u6743\u9650\u3002",
-  "The review decision has conflicts. Resolve them in the decision first.": "\u5ba1\u9605\u51b3\u7b56\u5b58\u5728\u51b2\u7a81\u3002\u8bf7\u5148\u5728\u51b3\u7b56\u4e2d\u89e3\u51b3\u3002",
+  "Two devices changed other fields of this page's review decision at the same time. @{owner} or a maintainer can settle them in the decision; your step was not recorded.": "\u8fd9\u4e2a\u9875\u9762\u7684\u5ba1\u9605\u51b3\u7b56\u6709\u5176\u4ed6\u5b57\u6bb5\u5728\u4e24\u53f0\u8bbe\u5907\u4e0a\u88ab\u540c\u65f6\u6539\u52a8\u3002\u8bf7 @{owner} \u6216\u7ef4\u62a4\u8005\u5728\u51b3\u7b56\u4e2d\u9009\u5b9a\uff1b\u4f60\u7684\u8fd9\u4e00\u6b65\u6ca1\u6709\u8bb0\u5f55\u3002",
   "No review history yet. Commits, votes and comments on this page appear here.": "\u8fd8\u6ca1\u6709\u5ba1\u9605\u8bb0\u5f55\u3002\u8fd9\u4e2a\u9875\u9762\u7684\u63d0\u4ea4\u3001\u6295\u7968\u548c\u8bc4\u8bba\u4f1a\u663e\u793a\u5728\u8fd9\u91cc\u3002",
   "Commit": "\u63d0\u4ea4",
   "Agent commit": "Agent \u63d0\u4ea4",
@@ -16222,6 +18723,19 @@ module.exports = {
 "use strict";
 
 module.exports = Object.assign({}, __orbitUse("orbit-core/locales/shared/common.js"), {
+  "Enable Orbit Comments to use comments.": "\u8bf7\u542f\u7528 Orbit Comments \u4ee5\u4f7f\u7528\u8bc4\u8bba\u3002",
+  "Your account changed before this was saved, so nothing was changed. Check the account in Orbit Identity and try again.": "\u4fdd\u5b58\u5b8c\u6210\u524d\u4f60\u7684\u8d26\u6237\u53d1\u751f\u4e86\u53d8\u5316\uff0c\u56e0\u6b64\u6ca1\u6709\u505a\u4efb\u4f55\u6539\u52a8\u3002\u8bf7\u5728 Orbit Identity \u4e2d\u786e\u8ba4\u5f53\u524d\u8d26\u6237\u540e\u91cd\u8bd5\u3002",
+  "You are no longer an admin of this team, so your change to someone else's item was not saved.": "\u4f60\u5df2\u4e0d\u662f\u8fd9\u4e2a\u56e2\u961f\u7684\u7ba1\u7406\u5458\uff0c\u56e0\u6b64\u6ca1\u6709\u4fdd\u5b58\u4f60\u5bf9\u4ed6\u4eba\u5185\u5bb9\u7684\u4fee\u6539\u3002",
+  "Orbit was turned off or updated before this was saved, so nothing was changed. Try again.": "\u4fdd\u5b58\u5b8c\u6210\u524d Orbit \u88ab\u5173\u95ed\u6216\u66f4\u65b0\u4e86\uff0c\u56e0\u6b64\u6ca1\u6709\u505a\u4efb\u4f55\u6539\u52a8\u3002\u8bf7\u91cd\u8bd5\u3002",
+  "A file of the shared log cannot be read at the moment, so nothing was changed. Try again shortly.": "\u5171\u4eab\u65e5\u5fd7\u91cc\u6709\u4e00\u4e2a\u6587\u4ef6\u6682\u65f6\u65e0\u6cd5\u8bfb\u53d6\uff0c\u56e0\u6b64\u6ca1\u6709\u505a\u4efb\u4f55\u6539\u52a8\u3002\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002",
+  "This item cannot be changed on this device yet, because a newer Orbit build changed it. Update Orbit here, then try again.": "\u66f4\u65b0\u7248\u672c\u7684 Orbit \u4fee\u6539\u8fc7\u6b64\u5185\u5bb9\uff0c\u56e0\u6b64\u6682\u65f6\u65e0\u6cd5\u5728\u8fd9\u91cc\u4fee\u6539\u3002\u8bf7\u5148\u66f4\u65b0\u8fd9\u53f0\u8bbe\u5907\u4e0a\u7684 Orbit\uff0c\u518d\u91cd\u8bd5\u3002",
+  "This item cannot be changed on this device yet, because one of its files is damaged or missing. Ask a maintainer to repair it; Rebuild caches and clean up names the file.": "\u6b64\u5185\u5bb9\u6709\u4e00\u4e2a\u6587\u4ef6\u635f\u574f\u6216\u7f3a\u5931\uff0c\u56e0\u6b64\u6682\u65f6\u65e0\u6cd5\u5728\u8fd9\u53f0\u8bbe\u5907\u4e0a\u4fee\u6539\u3002\u8bf7\u7ef4\u62a4\u8005\u4fee\u590d\uff1b\u300c\u91cd\u5efa\u7f13\u5b58\u5e76\u6e05\u7406\u300d\u4f1a\u5217\u51fa\u662f\u54ea\u4e2a\u6587\u4ef6\u3002",
+  "A file of the shared log cannot be read at the moment. Orbit reads it again by itself.": "\u5171\u4eab\u65e5\u5fd7\u91cc\u6709\u4e00\u4e2a\u6587\u4ef6\u6682\u65f6\u65e0\u6cd5\u8bfb\u53d6\uff0cOrbit \u4f1a\u81ea\u52a8\u91cd\u65b0\u8bfb\u53d6\u3002",
+  "Document permissions are still loading. Wait a moment and try again.": "\u6587\u6863\u6743\u9650\u8fd8\u5728\u52a0\u8f7d\uff0c\u8bf7\u7a0d\u7b49\u7247\u523b\u518d\u8bd5\u3002",
+  "Assigned by an earlier owner, and may edit again once the owner confirms.": "\u7531\u4ee5\u524d\u7684\u6240\u6709\u8005\u6307\u6d3e\uff0c\u6240\u6709\u8005\u786e\u8ba4\u540e\u624d\u80fd\u518d\u6b21\u7f16\u8f91\u3002",
+  "{path} changed during the save; Orbit kept the new version, so check it before trying again.": "\u4fdd\u5b58\u524d {path} \u5df2\u6709\u6539\u52a8\uff0c\u65b0\u7248\u6587\u4ef6\u5df2\u4fdd\u7559\uff0c\u8bf7\u6838\u5bf9\u540e\u91cd\u8bd5\u3002",
+  "Orbit Sync cannot verify the team settings yet; no changes were made. Try again shortly.": "Orbit Sync \u6682\u65f6\u65e0\u6cd5\u9a8c\u8bc1\u56e2\u961f\u8bbe\u7f6e\uff0c\u672a\u505a\u4efb\u4f55\u66f4\u6539\uff0c\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002",
+  "Orbit Sync could not read device.json and left it unchanged.": "Orbit \u540c\u6b65\u65e0\u6cd5\u8bfb\u53d6 device.json\uff0c\u5df2\u4fdd\u7559\u539f\u6587\u4ef6\u3002",
   "Board": "\u770b\u677f",
   "Team activity": "\u56e2\u961f\u52a8\u6001",
   "Board and team activity": "\u770b\u677f\u4e0e\u56e2\u961f\u52a8\u6001",
@@ -16257,6 +18771,7 @@ module.exports = Object.assign({}, __orbitUse("orbit-core/locales/shared/common.
   "Owner": "\u6240\u6709\u8005",
   "Editors": "\u7f16\u8f91\u8005",
   "Linked task": "\u5173\u8054\u4efb\u52a1",
+  "Linked decision": "\u5173\u8054\u51b3\u7b56",
   "Permissions": "\u7f16\u8f91\u6743\u9650",
   "Team": "\u56e2\u961f\u53ef\u7f16\u8f91",
   "Participants": "\u4ec5\u53c2\u4e0e\u8005",
@@ -16294,6 +18809,14 @@ module.exports = Object.assign({}, __orbitUse("orbit-core/locales/shared/common.
   "Every member": "\u6240\u6709\u6210\u5458",
   "Only the member who sent a notice can withdraw it.": "\u53ea\u6709\u53d1\u51fa\u901a\u77e5\u7684\u6210\u5458\u624d\u80fd\u64a4\u56de\u3002",
   "One vote cannot be read on this device; the result waits for it.": "\u6709\u4e00\u5f20\u9009\u7968\u5728\u6b64\u8bbe\u5907\u4e0a\u65e0\u6cd5\u8bfb\u53d6\uff1b\u7ed3\u679c\u4f1a\u7b49\u5f85\u5b83\u3002",
+  "Counting": "\u8ba1\u7968\u4e2d",
+  "Result at {time}": "{time} \u51fa\u7ed3\u679c",
+  "Tied, waiting for {name}": "\u5e73\u7968\uff0c\u7b49\u5f85 {name} \u62cd\u677f",
+  "Other leads, waiting for the owner": "\u300c\u5176\u4ed6\u300d\u9886\u5148\uff0c\u7b49\u5f85\u53d1\u8d77\u4eba\u51b3\u5b9a",
+  "No votes by the deadline": "\u622a\u6b62\u65f6\u65e0\u4eba\u6295\u7968",
+  "Too few voters by the deadline": "\u622a\u6b62\u65f6\u6295\u7968\u4eba\u6570\u4e0d\u8db3",
+  "No votes by the deadline, extended to {date}": "\u622a\u6b62\u65f6\u65e0\u4eba\u6295\u7968\uff0c\u5df2\u5ef6\u957f\u5230 {date}",
+  "Too few voters by the deadline, extended to {date}": "\u622a\u6b62\u65f6\u6295\u7968\u4eba\u6570\u4e0d\u8db3\uff0c\u5df2\u5ef6\u957f\u5230 {date}",
   "You can write only your own comment reaction.": "\u53ea\u80fd\u4fee\u6539\u81ea\u5df1\u7684\u8bc4\u8bba\u56de\u5e94\u3002",
   "Decision unavailable.": "\u51b3\u7b56\u4e0d\u53ef\u7528\u3002",
   "This decision is not in any note yet.": "\u8fd9\u9879\u51b3\u7b56\u8fd8\u4e0d\u5728\u4efb\u4f55\u7b14\u8bb0\u4e2d\u3002",
@@ -16368,8 +18891,6 @@ module.exports = Object.assign({}, __orbitUse("orbit-core/locales/shared/common.
   "Refresh board": "\u5237\u65b0\u770b\u677f",
   "Search tasks\u2026": "\u641c\u7d22\u4efb\u52a1\u2026",
   "Sort": "\u6392\u5e8f",
-  "Project": "\u9879\u76ee",
-  "Cycle": "\u5468\u671f",
   "{done} / {count} complete": "\u5df2\u5b8c\u6210 {done} / {count}",
   "Add task to {label}": "\u5728\u201c{label}\u201d\u4e2d\u65b0\u5efa\u4efb\u52a1",
   "Toggle {title}": "\u5207\u6362\u201c{title}\u201d\u7684\u5b8c\u6210\u72b6\u6001",
@@ -16380,13 +18901,10 @@ module.exports = Object.assign({}, __orbitUse("orbit-core/locales/shared/common.
   "Unavailable selection": "\u4e0d\u53ef\u7528\u7684\u9009\u9879",
   "Unavailable task": "\u4e0d\u53ef\u7528\u7684\u4efb\u52a1",
   "Time unavailable": "\u65f6\u95f4\u4e0d\u53ef\u7528",
-  "Parent task": "\u7236\u4efb\u52a1",
-  "Blocked by": "\u524d\u7f6e\u4efb\u52a1",
   "Blocking": "\u540e\u7eed\u4efb\u52a1",
   "Latest saved values (your inputs below are not replaced)": "\u6700\u65b0\u4fdd\u5b58\u7684\u5185\u5bb9\uff08\u4e0d\u4f1a\u8986\u76d6\u4f60\u5728\u4e0b\u65b9\u7684\u8f93\u5165\uff09",
   "Replace inputs with latest": "\u7528\u6700\u65b0\u5185\u5bb9\u66ff\u6362\u8f93\u5165",
   "Explicitly discard this editor's unsaved inputs and load the latest saved task": "\u653e\u5f03\u672a\u4fdd\u5b58\u7684\u8f93\u5165\uff0c\u8f7d\u5165\u6700\u65b0\u4fdd\u5b58\u7684\u4efb\u52a1",
-  "Labels": "\u6807\u7b7e",
   "Save task": "\u4fdd\u5b58\u4efb\u52a1",
   "This task changed elsewhere. Your inputs are kept. Review the latest values before saving.": "\u6b64\u4efb\u52a1\u5df2\u5728\u5176\u4ed6\u5730\u65b9\u4fee\u6539\u3002\u4f60\u7684\u8f93\u5165\u5df2\u4fdd\u7559\uff1b\u4fdd\u5b58\u524d\u8bf7\u67e5\u770b\u6700\u65b0\u503c\u3002",
   "Task unavailable": "\u4efb\u52a1\u4e0d\u53ef\u7528",
@@ -16450,7 +18968,6 @@ module.exports = Object.assign({}, __orbitUse("orbit-core/locales/shared/common.
   "Unarchive": "\u53d6\u6d88\u5f52\u6863",
   "Switched to Manual order. Press again to move.": "\u5df2\u5207\u6362\u4e3a\u624b\u52a8\u6392\u5e8f\uff0c\u518d\u6309\u4e00\u6b21\u5373\u53ef\u79fb\u52a8\u3002",
   "Switched to Manual order so cards can be dragged into place.": "\u5df2\u5207\u6362\u4e3a\u624b\u52a8\u6392\u5e8f\uff0c\u53ef\u62d6\u52a8\u5361\u7247\u8c03\u6574\u987a\u5e8f\u3002",
-  "Related documents": "\u5173\u8054\u6587\u6863",
   "No related documents yet.": "\u8fd8\u6ca1\u6709\u5173\u8054\u6587\u6863\u3002",
   "Add a label\u2026": "\u6dfb\u52a0\u6807\u7b7e\u2026",
   "Choose a project": "\u9009\u62e9\u9879\u76ee",
@@ -16464,7 +18981,6 @@ module.exports = Object.assign({}, __orbitUse("orbit-core/locales/shared/common.
   "Change prerequisites": "\u66f4\u6539\u524d\u7f6e\u4efb\u52a1",
   "{path} was deleted": "{path} \u5df2\u5220\u9664",
   "Relations": "\u5173\u7cfb",
-  "Related tasks": "\u5173\u8054\u4efb\u52a1",
   "New subtask title": "\u65b0\u5b50\u4efb\u52a1\u6807\u9898",
   "Remove subtask": "\u79fb\u9664\u5b50\u4efb\u52a1",
   "Choose subtasks": "\u9009\u62e9\u5b50\u4efb\u52a1",
@@ -16474,6 +18990,7 @@ module.exports = Object.assign({}, __orbitUse("orbit-core/locales/shared/common.
   "Stored on the other task: remove it there.": "\u8bb0\u5f55\u5728\u53e6\u4e00\u9879\u4efb\u52a1\u4e0a\uff0c\u8bf7\u5728\u90a3\u91cc\u79fb\u9664\u3002",
   "Created the task. These subtasks could not be attached: {items}": "\u4efb\u52a1\u5df2\u521b\u5efa\uff0c\u4f46\u4ee5\u4e0b\u5b50\u4efb\u52a1\u672a\u80fd\u52a0\u5165\uff1a{items}",
   "These tasks could not become subtasks: {items}": "\u4ee5\u4e0b\u4efb\u52a1\u672a\u80fd\u6210\u4e3a\u5b50\u4efb\u52a1\uff1a{items}",
+  "The account changed, so these tasks were left as they are: {items}": "\u8d26\u6237\u5df2\u5207\u6362\uff0c\u4ee5\u4e0b\u4efb\u52a1\u6ca1\u6709\u6539\u52a8\uff1a{items}",
   "\u201c{title}\u201d changed since it was displayed. Review it and try again.": "\u201c{title}\u201d\u5728\u663e\u793a\u540e\u5df2\u88ab\u4fee\u6539\uff0c\u8bf7\u67e5\u770b\u540e\u91cd\u8bd5\u3002",
   "A task cannot be related to itself.": "\u4efb\u52a1\u4e0d\u80fd\u4e0e\u81ea\u8eab\u5efa\u7acb\u5173\u7cfb\u3002",
   "This task has unresolved conflicts. Resolve them first.": "\u8be5\u4efb\u52a1\u6709\u672a\u89e3\u51b3\u7684\u51b2\u7a81\uff0c\u8bf7\u5148\u89e3\u51b3\u3002",
@@ -16509,6 +19026,35 @@ module.exports = Object.assign({}, __orbitUse("orbit-core/locales/shared/common.
 "use strict";
 
 module.exports = Object.assign({}, __orbitUse("orbit-core/locales/collab/common.js"), {
+  "The pull request changed or could not be verified; nothing was submitted, so refresh and review it again.": "\u62c9\u53d6\u8bf7\u6c42\u6709\u53d8\u6216\u65e0\u6cd5\u6838\u5b9e\uff0c\u672a\u63d0\u4ea4\u4efb\u4f55\u64cd\u4f5c\uff0c\u8bf7\u5237\u65b0\u540e\u91cd\u65b0\u5ba1\u9605\u3002",
+  "Could not save the draft; the original post is still available.": "\u8349\u7a3f\u672a\u80fd\u4fdd\u5b58\uff0c\u539f\u56de\u590d\u4ecd\u7136\u4fdd\u7559\u3002",
+  "Could not save the post on this device; keep your text and try again.": "\u65e0\u6cd5\u5728\u672c\u673a\u4fdd\u5b58\u8fd9\u6761\u56de\u590d\uff0c\u8bf7\u4fdd\u7559\u539f\u6587\u540e\u91cd\u8bd5\u3002",
+  "You are offline. Your draft is still here. Refresh before sending.": "\u5f53\u524d\u79bb\u7ebf\uff0c\u8349\u7a3f\u8fd8\u5728\u3002\u8bf7\u5237\u65b0\u540e\u518d\u53d1\u9001\u3002",
+  "GitHub did not show this post. Your copy is saved. Choose Retry to confirm and check again before resending.": "GitHub \u4e0a\u6682\u672a\u67e5\u5230\u8fd9\u6761\u56de\u590d\uff0c\u539f\u6587\u5df2\u4fdd\u5b58\u5728\u672c\u673a\u3002\u518d\u70b9\u201c\u91cd\u8bd5\u201d\u5e76\u786e\u8ba4\u540e\uff0c\u4f1a\u5148\u590d\u67e5\u518d\u8865\u53d1\u3002",
+  "A matching post is on GitHub; your copy was kept and not sent again.": "GitHub \u4e0a\u5df2\u6709\u76f8\u540c\u7684\u56de\u590d\uff0c\u672c\u673a\u526f\u672c\u5df2\u4fdd\u7559\uff0c\u6ca1\u6709\u91cd\u590d\u53d1\u9001\u3002",
+  "GitHub may have received this post; Retry checks without sending it again.": "GitHub \u53ef\u80fd\u5df2\u6536\u5230\u8fd9\u6761\u56de\u590d\uff0c\u70b9\u51fb\u201c\u91cd\u8bd5\u201d\u53ea\u4f1a\u6838\u5bf9\uff0c\u4e0d\u4f1a\u91cd\u53d1\u3002",
+  "The post was not sent; your text is saved on this device.": "\u56de\u590d\u672a\u53d1\u51fa\uff0c\u539f\u6587\u5df2\u4fdd\u5b58\u5728\u672c\u673a\u3002",
+  "GitHub did not merge the pull request.": "GitHub \u6ca1\u6709\u5408\u5e76\u8fd9\u4e2a\u62c9\u53d6\u8bf7\u6c42\u3002",
+  "The GitHub connection changed. Check the account and try again.": "GitHub \u8fde\u63a5\u5df2\u53d8\u66f4\uff0c\u8bf7\u6838\u5bf9\u8d26\u53f7\u540e\u91cd\u8bd5\u3002",
+  "The offline copy could not be saved; your work on GitHub is unchanged.": "\u79bb\u7ebf\u526f\u672c\u4fdd\u5b58\u5931\u8d25\uff0cGitHub \u4e0a\u7684\u5185\u5bb9\u4e0d\u53d7\u5f71\u54cd\u3002",
+  "Some GitHub cache files could not be cleared. Try again.": "\u90e8\u5206 GitHub \u7f13\u5b58\u6587\u4ef6\u672a\u80fd\u6e05\u9664\uff0c\u8bf7\u91cd\u8bd5\u3002",
+  "The page, review or destination changed. Open Publish again.": "\u9875\u9762\u3001\u5ba1\u9605\u72b6\u6001\u6216\u53d1\u5e03\u76ee\u6807\u6709\u53d8\uff0c\u8bf7\u91cd\u65b0\u6253\u5f00\u53d1\u5e03\u7a97\u53e3\u3002",
+  "Wait for Orbit Identity to verify the page review before publishing.": "\u8bf7\u7b49\u5f85 Orbit \u8eab\u4efd\u6838\u5b9e\u9875\u9762\u5ba1\u9605\u72b6\u6001\u540e\u518d\u53d1\u5e03\u3002",
+  "Save the latest page text before publishing.": "\u8bf7\u5148\u4fdd\u5b58\u9875\u9762\u7684\u6700\u65b0\u5185\u5bb9\uff0c\u518d\u53d1\u5e03\u3002",
+  "Start a new publication of {path}?": "\u8981\u91cd\u65b0\u53d1\u5e03 {path} \u5417\uff1f",
+  "Check {branch} on GitHub first. This device will forget the interrupted publication without deleting the branch or pull request.": "\u8bf7\u5148\u5728 GitHub \u4e0a\u6838\u5bf9 {branch}\u3002\u672c\u673a\u4f1a\u6e05\u9664\u4e0a\u6b21\u4e2d\u65ad\u7684\u53d1\u5e03\u8fdb\u5ea6\uff0c\u4e0d\u4f1a\u5220\u9664\u5206\u652f\u6216\u62c9\u53d6\u8bf7\u6c42\u3002",
+  "Forget progress and publish": "\u6e05\u9664\u8fdb\u5ea6\u5e76\u91cd\u65b0\u53d1\u5e03",
+  "Check branch {branch} on GitHub before retrying. No branch was deleted.": "\u8bf7\u5148\u5728 GitHub \u6838\u5bf9\u5206\u652f {branch}\uff0c\u518d\u91cd\u8bd5\u3002\u672a\u5220\u9664\u4efb\u4f55\u5206\u652f\u3002",
+  "The publication receipt could not be saved on this device.": "\u65e0\u6cd5\u5728\u6b64\u8bbe\u5907\u4fdd\u5b58\u53d1\u5e03\u8fdb\u5ea6\u3002",
+  "The page has unsupported YAML. Check its properties before publishing.": "\u9875\u9762\u7684 YAML \u683c\u5f0f\u4e0d\u53d7\u652f\u6301\uff0c\u8bf7\u68c0\u67e5\u5c5e\u6027\u540e\u518d\u53d1\u5e03\u3002",
+  "Replace {path} on {branch}?": "\u8981\u66ff\u6362 {branch} \u4e0a\u7684 {path} \u5417\uff1f",
+  "The file on GitHub differs from this page. Check it before replacing it.": "GitHub \u4e0a\u7684\u6587\u4ef6\u4e0e\u6b64\u9875\u9762\u4e0d\u540c\uff0c\u8bf7\u6838\u5bf9\u540e\u518d\u66ff\u6362\u3002",
+  "Replace file": "\u66ff\u6362\u6587\u4ef6",
+  "This project or repository is no longer bound; nothing was opened.": "\u9879\u76ee\u6216\u4ed3\u5e93\u5df2\u89e3\u7ed1\uff0c\u6ca1\u6709\u6253\u5f00\u4efb\u4f55\u6761\u76ee\u3002",
+  "The project changed; choose the item again.": "\u9879\u76ee\u5df2\u53d8\u66f4\uff0c\u8bf7\u91cd\u65b0\u9009\u62e9\u6761\u76ee\u3002",
+  "The project bindings changed. Reopen the binding and try again.": "\u9879\u76ee\u7ed1\u5b9a\u5df2\u53d8\u66f4\uff0c\u8bf7\u91cd\u65b0\u6253\u5f00\u7ed1\u5b9a\u7a97\u53e3\u518d\u8bd5\u3002",
+  "The project bindings could not be read. Check the file and try again.": "\u65e0\u6cd5\u8bfb\u53d6\u9879\u76ee\u7ed1\u5b9a\uff0c\u8bf7\u68c0\u67e5\u6587\u4ef6\u540e\u91cd\u8bd5\u3002",
+  "Orbit Projects cannot verify whether this is a team vault. Check the vault and try again.": "\u65e0\u6cd5\u786e\u8ba4\u6b64\u5e93\u662f\u5426\u4e3a\u56e2\u961f\u5e93\uff0c\u8bf7\u68c0\u67e5\u540e\u91cd\u8bd5\u3002",
   "Projects": "\u9879\u76ee",
   "Open projects": "\u6253\u5f00\u9879\u76ee",
   "Pull requests": "\u62c9\u53d6\u8bf7\u6c42",
@@ -16556,7 +19102,7 @@ module.exports = Object.assign({}, __orbitUse("orbit-core/locales/collab/common.
   "Orbit Projects reads issues and pull requests and posts your reviews with your own GitHub account. The token stays on this device and is sent only to {host}.":
     "Orbit Projects \u7528\u4f60\u81ea\u5df1\u7684 GitHub \u8d26\u53f7\u8bfb\u53d6\u8bae\u9898\u548c\u62c9\u53d6\u8bf7\u6c42\u3001\u53d1\u5e03\u4f60\u7684\u5ba1\u9605\u3002\u4ee4\u724c\u53ea\u7559\u5728\u672c\u8bbe\u5907\uff0c\u53ea\u53d1\u9001\u7ed9 {host}\u3002",
   "Paste a token": "\u7c98\u8d34\u4ee4\u724c",
-  "A fine-grained token with read access to issues, pull requests and contents, and write access to pull requests and contents for publishing.": "\u7ec6\u7c92\u5ea6\u4ee4\u724c\uff1a\u8bae\u9898\u3001\u62c9\u53d6\u8bf7\u6c42\u548c\u5185\u5bb9\u7684\u8bfb\u53d6\u6743\u9650\uff1b\u5982\u9700\u53d1\u5e03\uff0c\u8fd8\u8981\u62c9\u53d6\u8bf7\u6c42\u548c\u5185\u5bb9\u7684\u5199\u5165\u6743\u9650\u3002",
+  "A fine-grained token with these repository permissions: Issues and Pull requests (read and write), and Contents (read, or read and write to merge and to publish pages). GitHub does not let fine-grained tokens read the results of checks. To see them, use the GitHub CLI or a classic token with the repo scope.": "\u7ec6\u7c92\u5ea6\u4ee4\u724c\uff0c\u9700\u8981\u8fd9\u4e9b\u4ed3\u5e93\u6743\u9650\uff1a\u8bae\u9898\uff08Issues\uff09\u548c\u62c9\u53d6\u8bf7\u6c42\uff08Pull requests\uff09\u8bfb\u5199\uff0c\u5185\u5bb9\uff08Contents\uff09\u8bfb\u53d6\uff1b\u8981\u5408\u5e76\u6216\u53d1\u5e03\u9875\u9762\uff0c\u5185\u5bb9\u4e5f\u8981\u8bfb\u5199\u3002GitHub \u4e0d\u5141\u8bb8\u7ec6\u7c92\u5ea6\u4ee4\u724c\u8bfb\u53d6\u68c0\u67e5\u7ed3\u679c\uff1b\u60f3\u770b\u5230\u68c0\u67e5\u7ed3\u679c\uff0c\u8bf7\u6539\u7528 GitHub CLI \u767b\u5f55\uff0c\u6216\u4f7f\u7528\u5e26 repo \u6743\u9650\u7684\u7ecf\u5178\u4ee4\u724c\u3002",
   "Use the GitHub CLI": "\u4f7f\u7528 GitHub CLI",
   "Uses the account that gh auth login signed in on this computer.": "\u4f7f\u7528\u8fd9\u53f0\u7535\u8111\u4e0a gh auth login \u767b\u5f55\u7684\u8d26\u53f7\u3002",
   "Use the Git credential": "\u4f7f\u7528 Git \u51ed\u636e",
@@ -16574,8 +19120,22 @@ module.exports = Object.assign({}, __orbitUse("orbit-core/locales/collab/common.
   "Enable Orbit Identity first: it says who you are in the vault.": "\u8bf7\u5148\u542f\u7528 Orbit Identity\uff1a\u5b83\u786e\u5b9a\u4f60\u5728\u5e93\u4e2d\u7684\u8eab\u4efd\u3002",
   "The GitHub API address is not valid.": "GitHub API \u5730\u5740\u65e0\u6548\u3002",
   "GitHub did not accept the token.": "GitHub \u4e0d\u63a5\u53d7\u8fd9\u4e2a\u4ee4\u724c\u3002",
+  "GitHub's answer was incomplete. Try again.": "GitHub \u8fd4\u56de\u7684\u5185\u5bb9\u4e0d\u5b8c\u6574\uff0c\u8bf7\u91cd\u8bd5\u3002",
+  "Could not refresh; what you see is from the last successful load.": "\u5237\u65b0\u5931\u8d25\uff0c\u8fd9\u91cc\u663e\u793a\u7684\u662f\u4e0a\u6b21\u8bfb\u53d6\u7684\u5185\u5bb9\u3002",
+  "{section} could not be loaded.": "{section}\u52a0\u8f7d\u5931\u8d25\u3002",
+  "{section} could not be refreshed; showing the saved copy.": "{section}\u5237\u65b0\u5931\u8d25\uff0c\u663e\u793a\u7684\u662f\u4e0a\u6b21\u8bfb\u53d6\u7684\u5185\u5bb9\u3002",
+  "Only part of this list was loaded. {reason}": "\u53ea\u8bfb\u5230\u5217\u8868\u7684\u4e00\u90e8\u5206\u3002{reason}",
+  "This conversation is too long to show in full; its newest replies are on GitHub.": "\u8ba8\u8bba\u592a\u957f\uff0c\u8fd9\u91cc\u6ca1\u6709\u663e\u793a\u5168\u90e8\uff0c\u6700\u65b0\u7684\u56de\u590d\u8bf7\u5230 GitHub \u67e5\u770b\u3002",
+  "Only the newest {count} are loaded here; older ones are on GitHub.": "\u8fd9\u91cc\u53ea\u52a0\u8f7d\u6700\u65b0\u7684 {count} \u6761\uff0c\u66f4\u65e9\u7684\u8bf7\u5230 GitHub \u67e5\u770b\u3002",
+  "Only the first {count} files are shown here; the rest are on GitHub.": "\u8fd9\u91cc\u53ea\u663e\u793a\u524d {count} \u4e2a\u6587\u4ef6\uff0c\u5176\u4f59\u8bf7\u5230 GitHub \u67e5\u770b\u3002",
   "GitHub's rate limit is reached.": "GitHub \u7684\u8bf7\u6c42\u6b21\u6570\u5df2\u7528\u5b8c\u3002",
   "The repository is private or does not exist for this account.": "\u4ed3\u5e93\u662f\u79c1\u6709\u7684\uff0c\u6216\u5bf9\u8fd9\u4e2a\u8d26\u53f7\u4e0d\u5b58\u5728\u3002",
+  "Head branch was modified. Review and try the merge again.": "\u6e90\u5206\u652f\u6709\u53d8\uff0c\u672a\u5408\u5e76\uff0c\u8bf7\u91cd\u65b0\u5ba1\u9605\u540e\u518d\u5408\u5e76\u3002",
+  "GitHub needs more approvals before it can merge this pull request.": "\u5c1a\u672a\u83b7\u5f97\u8db3\u591f\u7684\u5ba1\u9605\u6279\u51c6\uff0cGitHub \u672a\u5408\u5e76\u8fd9\u4e2a\u62c9\u53d6\u8bf7\u6c42\u3002",
+  "A required check has not passed, so GitHub did not merge the pull request.": "\u8fd8\u6709\u5fc5\u9700\u7684\u68c0\u67e5\u672a\u901a\u8fc7\uff0cGitHub \u672a\u5408\u5e76\u8fd9\u4e2a\u62c9\u53d6\u8bf7\u6c42\u3002",
+  "Resolve the merge conflicts and try again.": "\u8bf7\u5148\u89e3\u51b3\u5408\u5e76\u51b2\u7a81\uff0c\u518d\u91cd\u8bd5\u3002",
+  "This repository does not allow the selected merge method.": "\u8fd9\u4e2a\u4ed3\u5e93\u4e0d\u5141\u8bb8\u4f7f\u7528\u6240\u9009\u7684\u5408\u5e76\u65b9\u5f0f\u3002",
+  "GitHub cannot merge this pull request; check its status on GitHub.": "\u6682\u65f6\u65e0\u6cd5\u5408\u5e76\uff0c\u8bf7\u5230 GitHub \u67e5\u770b\u8fd9\u4e2a\u62c9\u53d6\u8bf7\u6c42\u7684\u72b6\u6001\u3002",
   "GitHub refused the request.": "GitHub \u62d2\u7edd\u4e86\u8fd9\u4e2a\u8bf7\u6c42\u3002",
   "GitHub could not be reached.": "\u65e0\u6cd5\u8fde\u63a5 GitHub\u3002",
   "GitHub answered with an error.": "GitHub \u8fd4\u56de\u4e86\u9519\u8bef\u3002",
@@ -16635,6 +19195,7 @@ module.exports = Object.assign({}, __orbitUse("orbit-core/locales/collab/common.
   "The default branch was not found.": "\u627e\u4e0d\u5230\u9ed8\u8ba4\u5206\u652f\u3002",
   "Every branch name for today is taken.": "\u4eca\u5929\u53ef\u7528\u7684\u5206\u652f\u540d\u90fd\u5df2\u88ab\u5360\u7528\u3002",
   "Publishing stopped at {step} on branch {branch}: {reason}": "\u53d1\u5e03\u5728{step}\u8fd9\u4e00\u6b65\u505c\u6b62\uff08\u5206\u652f {branch}\uff09\uff1a{reason}",
+  "Publishing stopped at {step} on branch {branch}. Your note is safe. Check Orbit diagnostics for details.": "\u53d1\u5e03\u5728{step}\u8fd9\u4e00\u6b65\u505c\u6b62\uff08\u5206\u652f {branch}\uff09\uff0c\u7b14\u8bb0\u4ecd\u7136\u4fdd\u7559\uff0c\u8be6\u60c5\u8bf7\u67e5\u770b Orbit \u8bca\u65ad\u3002",
   "the branch": "\u521b\u5efa\u5206\u652f",
   "the file": "\u5199\u5165\u6587\u4ef6",
   "the pull request": "\u521b\u5efa\u62c9\u53d6\u8bf7\u6c42",
@@ -16648,6 +19209,7 @@ module.exports = Object.assign({}, __orbitUse("orbit-core/locales/collab/common.
   "Custom server active: tokens pasted here will be sent to {host}.": "\u5f53\u524d\u4f7f\u7528\u81ea\u5b9a\u4e49\u670d\u52a1\u5668\uff1a\u6b64\u5904\u7c98\u8d34\u7684\u4ee4\u724c\u5c06\u53d1\u9001\u7ed9 {host}\u3002",
   "Waiting for Orbit Identity to verify edit permissions on this page.": "\u6b63\u5728\u7b49\u5f85 Orbit Identity \u786e\u8ba4\u6b64\u9875\u9762\u7684\u7f16\u8f91\u6743\u9650\u3002",
   "{base} for github.com. A GitHub Enterprise server needs its own address and a pasted token. Stored locally on this device.": "{base} \u5bf9\u5e94 github.com\uff1bGitHub Enterprise \u9700\u586b\u5199\u670d\u52a1\u5668\u5730\u5740\u5e76\u4f7f\u7528\u7c98\u8d34\u4ee4\u724c\u3002\u8be5\u5730\u5740\u4ec5\u4fdd\u5b58\u5728\u5f53\u524d\u8bbe\u5907\u3002",
+  "Waiting for Orbit Sync to verify the project bindings.": "\u6b63\u5728\u7b49\u5f85 Orbit Sync \u6838\u5bf9\u9879\u76ee\u7ed1\u5b9a\u3002",
   "Waiting for Orbit Identity before editing team bindings.": "\u6b63\u5728\u7b49\u5f85 Orbit Identity \u52a0\u8f7d\u5b8c\u6210\uff0c\u4e4b\u540e\u624d\u80fd\u7f16\u8f91\u56e2\u961f\u9879\u76ee\u7ed1\u5b9a\u3002",
   "Waiting for Orbit Identity before connecting or publishing.": "\u6b63\u5728\u7b49\u5f85 Orbit Identity \u52a0\u8f7d\u5b8c\u6210\u540e\u518d\u8fde\u63a5 GitHub \u6216\u53d1\u5e03\u3002",
   "No saved GitHub CLI login or Git credential was found on this device. Sign in with gh auth login, sync with Git over HTTPS, or paste a token.":
@@ -16703,6 +19265,7 @@ module.exports = Object.assign({}, __orbitUse("orbit-core/locales/collab/common.
     "Orbit Identity \u65e0\u6cd5\u786e\u8ba4\u4f60\u5728\u8fd9\u53f0\u8bbe\u5907\u4e0a\u7684\u8eab\u4efd\u3002\u8bf7\u628a Git \u7684 user.email \u8bbe\u4e3a\u4f60\u7684 GitHub noreply \u5730\u5740\uff0c\u7136\u540e\u5237\u65b0 Git \u8eab\u4efd\u3002",
   "Post": "\u53d1\u8868",
   "A task for this item already exists.": "\u8fd9\u4e2a\u6761\u76ee\u5df2\u7ecf\u6709\u4efb\u52a1\u4e86\u3002",
+  "Could not check for an existing task; no task was created.": "\u65e0\u6cd5\u786e\u8ba4\u6761\u76ee\u662f\u5426\u5df2\u6709\u4efb\u52a1\uff0c\u8fd9\u6b21\u6ca1\u6709\u521b\u5efa\u4efb\u52a1\u3002",
   "Review {ref}": "\u5ba1\u9605 {ref}",
   "Follow up {ref}": "\u8ddf\u8fdb {ref}",
   "@{author} asks for your review.": "@{author} \u8bf7\u4f60\u5ba1\u9605\u3002",
@@ -16721,6 +19284,9 @@ module.exports = Object.assign({}, __orbitUse("orbit-core/locales/collab/common.
   "Add label": "\u6dfb\u52a0\u6807\u7b7e",
   "Remove label": "\u79fb\u9664\u6807\u7b7e",
   "Choose who should review.": "\u8bf7\u9009\u62e9\u5ba1\u9605\u8005\u3002",
+  "Check the GitHub logins before requesting review; no requests were sent.": "\u8bf7\u68c0\u67e5\u5ba1\u9605\u8005\u7684 GitHub \u7528\u6237\u540d\uff0c\u8fd9\u6b21\u6ca1\u6709\u53d1\u9001\u5ba1\u9605\u8bf7\u6c42\u3002",
+  "Choose at most {max} reviewers; no requests were sent.": "\u4e00\u6b21\u6700\u591a\u9009\u62e9 {max} \u4f4d\u5ba1\u9605\u8005\uff0c\u8fd9\u6b21\u6ca1\u6709\u53d1\u9001\u5ba1\u9605\u8bf7\u6c42\u3002",
+  "GitHub user not found: {names}; no review requests were sent.": "\u672a\u627e\u5230\u8be5 GitHub \u7528\u6237\uff1a{names}\uff0c\u8fd9\u6b21\u6ca1\u6709\u53d1\u9001\u5ba1\u9605\u8bf7\u6c42\u3002",
   "Choose a label.": "\u8bf7\u9009\u62e9\u6807\u7b7e\u3002",
   "Only a pull request can do this.": "\u53ea\u6709\u62c9\u53d6\u8bf7\u6c42\u53ef\u4ee5\u8fd9\u6837\u64cd\u4f5c\u3002",
   "This page is being published already.": "\u8fd9\u4e2a\u9875\u9762\u6b63\u5728\u53d1\u5e03\u3002",
@@ -16731,10 +19297,51 @@ module.exports = Object.assign({}, __orbitUse("orbit-core/locales/collab/common.
   "Recording the publication\u2026": "\u6b63\u5728\u8bb0\u5f55\u8fd9\u6b21\u53d1\u5e03\u2026",
   "The publication could not be recorded: the page, the repository path, the pull request or the member is not valid.": "\u65e0\u6cd5\u8bb0\u5f55\u8fd9\u6b21\u53d1\u5e03\uff1a\u9875\u9762\u3001\u4ed3\u5e93\u8def\u5f84\u3001\u62c9\u53d6\u8bf7\u6c42\u6216\u6210\u5458\u65e0\u6548\u3002",
   "Loading your open pull requests\u2026": "\u6b63\u5728\u52a0\u8f7d\u4f60\u5c1a\u672a\u5173\u95ed\u7684\u62c9\u53d6\u8bf7\u6c42\u2026",
+  "Orbit cannot tell whether this page was published before under another name. Check the path and the pull request.": "Orbit \u65e0\u6cd5\u786e\u5b9a\u8fd9\u4e00\u9875\u4ee5\u524d\u662f\u5426\u7528\u522b\u7684\u540d\u5b57\u53d1\u5e03\u8fc7\uff0c\u8bf7\u6838\u5bf9\u4ed3\u5e93\u4e2d\u7684\u8def\u5f84\u548c\u62c9\u53d6\u8bf7\u6c42\u3002",
   "Your open pull requests could not be loaded.": "\u65e0\u6cd5\u52a0\u8f7d\u4f60\u5c1a\u672a\u5173\u95ed\u7684\u62c9\u53d6\u8bf7\u6c42\u3002",
   "Remove the binding of {name}?": "\u89e3\u9664 {name} \u7684\u4ed3\u5e93\u7ed1\u5b9a\uff1f",
   "Members no longer see this project's pull requests and issues in Orbit Projects. The folder and its notes stay.": "\u6210\u5458\u5c06\u4e0d\u518d\u5728 Orbit \u9879\u76ee\u4e2d\u770b\u5230\u8fd9\u4e2a\u9879\u76ee\u7684\u62c9\u53d6\u8bf7\u6c42\u548c\u8bae\u9898\u3002\u6587\u4ef6\u5939\u548c\u5176\u4e2d\u7684\u7b14\u8bb0\u4fdd\u7559\u4e0d\u53d8\u3002",
 });
+
+},
+"orbit-collab-core/team-file.js": (module, exports) => {
+"use strict";
+
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+
+function teamFileUnavailable() {
+  return Object.assign(new Error(t("Orbit Sync cannot verify the team settings yet; no changes were made. Try again shortly.")), { code: "NOT_READY" });
+}
+
+function teamFileReader(app) {
+  const plugins = app?.plugins, sync = plugins?.plugins?.["orbit-sync"]?.api;
+  if (!sync && !plugins?.enabledPlugins?.has?.("orbit-sync")) return null;
+  if (typeof sync?.readTeamFile !== "function") throw teamFileUnavailable();
+  return sync;
+}
+
+async function replaceTeamFile(adapter, path, expected, next, { matches = (raw, before) => raw === before, check } = {}) {
+  const changed = () => Object.assign(__orbitUse("orbit-core/runtime/error-text.js").memberError(t("{path} changed during the save; Orbit kept the new version, so check it before trying again.", { path })), { code: "NOT_READY" });
+  if (typeof adapter.process !== "function") throw teamFileUnavailable();
+  if (expected === null) {
+    if (await adapter.exists(path) && await adapter.read(path) !== "") throw changed();
+    await __orbitUse("orbit-core/storage/vault-paths.js").ensureParentDirs(adapter, path);
+    check?.();
+    await adapter.append(path, "");
+  }
+  try {
+    await adapter.process(path, raw => {
+      if (expected === null ? raw !== "" : !matches(raw, expected)) throw changed();
+      if (expected !== null) check?.();
+      return typeof next === "function" ? next(raw) : next;
+    });
+  } catch (error) {
+    if (error?.code === "ENOENT") throw changed();
+    throw error;
+  }
+}
+
+module.exports = { teamFileReader, teamFileUnavailable, replaceTeamFile };
 
 },
 "orbit-core/runtime/startup.js": (module, exports) => {
@@ -17092,10 +19699,10 @@ const REQUEST_CODES = Object.freeze({
   FAILED: "Any other failure. Read the message; do not repeat a write whose result is unknown.",
 });
 const DETAIL_CODES = Object.freeze({
-  INVALID_ARGUMENT: Object.freeze(["invalid", "format", "path", "choice", "choose", "other-choice", "other-choose", "deadline", "ambiguous"]),
+  INVALID_ARGUMENT: Object.freeze(["invalid", "format", "path", "choice", "choose", "other-choice", "other-choose", "deadline", "ambiguous", "ORBIT_COMMENT_SELECTOR_AMBIGUOUS"]),
   UNKNOWN_OPERATION: Object.freeze(["ORBIT_REQUEST_UNKNOWN_OPERATION"]),
   FORBIDDEN: Object.freeze(["not-owner", "owner", "not-tiebreaker", "access", "review", "not-editable", "refused"]),
-  NOT_FOUND: Object.freeze(["not-found", "deleted"]),
+  NOT_FOUND: Object.freeze(["not-found", "deleted", "ORBIT_COMMENT_SELECTOR_NOT_FOUND"]),
   CONFLICT: Object.freeze(["stale", "conflict", "running", "counting", "decided", "not-open", "ended", "archived", "empty", "below-quorum", "tie", "not-tied"]),
   PLUGIN_DISABLED: Object.freeze(["ORBIT_COMMENTS_OUTDATED", "ORBIT_BOARD_LAYOUT_UNSUPPORTED"]),
   TRANSPORT_ERROR: Object.freeze(["damaged"]),
@@ -17103,7 +19710,7 @@ const DETAIL_CODES = Object.freeze({
 const STABLE = new Set(Object.keys(REQUEST_CODES));
 
 function requestRefusal(message, code, extra = {}) {
-  return Object.assign(new Error(message), { code: STABLE.has(code) ? code : "FAILED", ...extra });
+  return Object.assign(new Error(message), { code: STABLE.has(code) ? code : "FAILED", memberMessage: message, ...extra });
 }
 
 function stableCode(code) {

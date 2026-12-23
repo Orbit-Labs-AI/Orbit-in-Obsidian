@@ -1,22 +1,33 @@
+---
+added: 2026-10-22
+updated: 2026-12-23
+---
+
 # Orbit Sync
 
-English | [简体中文](README.zh-CN.md) · [Feature catalog](../../docs/human/en-US/orbit-collab/features.md) · [Identity & Sync guide](../../docs/human/en-US/orbit-collab/identity-and-sync.md) · [Protocol](../orbit-collab-core/CONTRACT.md) · [Changelog](CHANGELOG.md)
+English | [简体中文](README.zh-CN.md)
 
-Local-first automatic Git sync, three-way word/YAML/JSON merging, non-disruptive live editor patching, team settings distribution, and safety guardrails for **Orbit in Obsidian Team** (`0.1.0-dev.20`). Works standalone on any Git-backed Obsidian vault and adds team guards when paired with Orbit Identity.
+Orbit Sync keeps a vault the same on several computers through Git. It commits, fetches, merges and pushes every few seconds, joins what two people write in one note, and asks when it cannot decide. In a team vault it also brings the maintainers' settings, plugins and sidebars to every device, and keeps back what a member may not change.
 
-## Key capabilities
+It is one of the 10 plugins of Orbit in Obsidian Team. In a vault that is no team vault it also works alone. It needs a desktop computer and Git 2.38 or newer.
 
-- **Automated background Git cycles**: Replaces Obsidian Git polling with quiet commit, pull, merge, and push cycles plus a status-bar chip and popover (**Sync now**, **Pause/Resume**, recent activity).
-- **Format-aware 3-way merging**: Merges Markdown paragraphs line-by-line then word-by-word (respecting code fences and CJK/Latin tokens), reconciles canonical YAML properties, and merges JSON/JSONL records structurally without leaving raw `<<<<<<<` conflict markers in notes.
-- **Conflict cards & undo-safe live patching**: Surfaces true text and binary conflicts as interactive resolution cards (Keep mine / Take theirs / Keep both) and applies incoming remote updates to open editors via non-history CodeMirror 6 transactions so `Cmd/Ctrl+Z` undo history stays intact.
-- **Team configuration & protected paths**: Distributes maintainer-managed plugin settings (`Tools/obsidian/sync.json`), sidebar defaults (`layout.json`), protected paths (`protection.json`), edit rules (`access.json`), and repository root/nested `.gitattributes` (`OC-34 B`, maintainer-only; non-maintainer edits are safely backed up to `.git/orbit-sync/kept/`).
-- **Safety guardrails**: Automatically keeps `私有/` and plugin caches local-only via managed `.gitignore`, pauses on mass deletions, halts pulls on case/Unicode filename collisions (`OC-33 A`) until a maintainer resolves them, and holds unauthorized edits locally without discarding work.
+## Where to look
 
-## Build and install
+- [Guide for members](../../docs/human/en-US/orbit-collab/sync.md): the sync status, conflicts, files that do not sync, pauses, commands and settings.
+- [Guide for maintainers](../../docs/human/en-US/orbit-collab/maintainers.md): shared settings, protected files, releases, signatures.
+- Contracts: [Sync](../../docs/agent/orbit-collab/contract/sync.md) and [Team files](../../docs/agent/orbit-collab/contract/team-files.md).
+- [Changelog](CHANGELOG.md).
+
+The plugin is in `src/`: `engine.js` runs the cycle, `merge.js` joins two versions of a file, `open-notes.js` looks after open notes and canvases, and `config-sync.js` after the team's files.
+
+## Build, test, install
+
+From the repository root:
 
 ```sh
 node Obsidian/orbit-collab-core/build.mjs
+node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-sync
 bash Obsidian/orbit-sync/install.sh "/path/to/your vault"
 ```
 
-Full documentation: [Identity & Sync Guide](../../docs/human/en-US/orbit-collab/identity-and-sync.md) and [CONTRACT.md](../orbit-collab-core/CONTRACT.md).
+The installer copies `main.js`, `manifest.json` and `styles.css`. Enable the plugin in Obsidian afterwards.

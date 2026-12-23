@@ -3,38 +3,22 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { Notice } = require("obsidian");
-const { LEGACY_ROOT, rootOf, markerPath, place, currentLayout, setLayout } = require("../../orbit-collab-core/store-layout");
+const { LEGACY_ROOT, rootOf, markerPath, place, placeOf, currentLayout, setLayout } = require("../../orbit-collab-core/store-layout");
 const { moveStore, tidyLegacy, walk } = require("../../orbit-collab-core/store-move");
+const { withSyncHold, settleHold } = require("../../orbit-collab-core/sync-hold");
 const { reloadAccountStates } = require("../../orbit-collab-core/account-state");
 const { assertPhysicalPath } = require("../../orbit-collab-core/markdown");
 const properties = require("../../orbit-collab-core/properties");
 const { sinkOf, fileWriter } = require("../../orbit-core/runtime/diagnostics");
 const { catalogText } = require("../../orbit-collab-core/store-catalog");
 const { t } = require("../../orbit-core/runtime/i18n");
-const { fail, pluginApi, messageOf } = require("./ui");
+const { fail, refuse, messageOf } = require("./ui");
 const { parentFolders } = require("./team-admin");
 
-const LOCAL_PERF_MAX_BYTES = 2 * 1048576, LOCAL_PERF_KEEP_DAYS = 14, DAY_MS = 86400000;
+const LOCAL_PERF_MAX_BYTES = 2 * 1048576, LOCAL_PERF_KEEP_DAYS = 14, DAY_MS = 86400000, STORE_MOVE = "store-move", LOOK_AGAIN_MS = 60000;
 const LOCAL_PERF_FILE_RE = /^(\d{4}-\d{2}-\d{2})(?:\.1)?\.jsonl$/;
 const foldCase = p => (process.platform === "win32" || process.platform === "darwin" ? p.toLowerCase() : p);
 const lstatOrNull = p => fs.promises.lstat(p).catch(err => (err?.code === "ENOENT" ? null : Promise.reject(err)));
-
-async function waitForSyncPause(sync, plugin, timeoutMs, timeoutMessage) {
-  const deadline = Date.now() + timeoutMs, signal = plugin.lifetime?.signal;
-  const check = () => { if (plugin.disposed || signal?.aborted) fail("Orbit Identity is unavailable. Enable the plugin and try again."); };
-  while (!sync.status?.()?.paused) {
-    check();
-    if (Date.now() >= deadline) throw new Error(timeoutMessage);
-    await new Promise(resolve => {
-      let done = false;
-      const finish = () => { if (done) return; done = true; clearTimeout(timer); signal?.removeEventListener?.("abort", finish); resolve(); };
-      const timer = setTimeout(finish, 500);
-      timer?.unref?.();
-      signal?.addEventListener?.("abort", finish, { once: true });
-    });
-  }
-  check();
-}
 
 async function getStoreStatus(plugin) {
   plugin.assertActive();
@@ -44,7 +28,7 @@ async function getStoreStatus(plugin) {
   if (plugin.storeMoving) legacy = Math.max(0, state.total - state.done);
   else { try { legacy = (await walk(adapter, LEGACY_ROOT)).files.filter(p => !/(?:^|\/)(?:\.DS_Store|Thumbs\.db)$/.test(p)).length; } catch {} }
   if (layout === 2) { try { marker = JSON.parse(await adapter.read(markerPath())); } catch {} }
-  else if (!plugin.storeMoving) { try { unfinished = (await walk(adapter, rootOf(2))).files.length > 0; } catch {} }
+  else if (!plugin.storeMoving) unfinished = await unfinishedMove(plugin).catch(() => false);
   return {
     layout, ready, waiting, waitingDevices: devices, legacy, members, unfinished, tieBreaker: plugin.team().tieBreaker,
     moving: plugin.storeMoving, progress: plugin.storeMoving ? { done: state.done, total: state.total } : null,
@@ -54,45 +38,76 @@ async function getStoreStatus(plugin) {
   };
 }
 
+const movedRecord = p => Boolean(placeOf(p)?.key) && !/(?:^|\/)README\.md$/.test(p);
+
+async function unfinishedMove(plugin) {
+  return currentLayout() !== 2 && (await walk(plugin.app.vault.adapter, rootOf(2))).files.some(movedRecord);
+}
+
+async function noteUnfinishedMove(plugin) {
+  if (plugin.disposed || plugin.storeMoving) return;
+  try {
+    const unfinished = await unfinishedMove(plugin);
+    plugin.setIssue("store-move", unfinished ? new Error(t("A store move stopped before it finished, so Orbit Sync stays paused on the tie-breaker's device.")) : null);
+    await settleHold(plugin.app, { id: STORE_MOVE, isOver: () => !unfinished });
+  } catch { plugin.debounce(STORE_MOVE, LOOK_AGAIN_MS, () => void plugin.noteUnfinishedMove()); }
+}
+
 async function migrateStoreLayout(plugin, args = {}) {
   plugin.assertActive();
   if (!args || typeof args !== "object" || Array.isArray(args) || Object.keys(args).some(k => k !== "force") || (Object.hasOwn(args, "force") && typeof args.force !== "boolean")) {
-    fail("store.migrate takes only force (true or false).");
+    throw refuse(t("store.migrate takes only force (true or false)."), "INVALID_ARGUMENT");
   }
-  if (plugin.storeMoving) fail("The store is already moving. Please wait.");
-  if (currentLayout() === 2) fail("The shared records are already in {path}.", { path: `${rootOf(2)}/` });
-  let unfinished = false;
-  try { unfinished = (await walk(plugin.app.vault.adapter, rootOf(2))).files.length > 0; } catch {}
+  if (plugin.storeClaimed || plugin.storeMoving) throw refuse(t("The store is already moving. Please wait."), "CONFLICT");
+  if (currentLayout() === 2) throw refuse(t("The shared records are already in {path}.", { path: `${rootOf(2)}/` }), "CONFLICT");
+  plugin.storeClaimed = true;
+  try { await moveClaimedStore(plugin, args); } finally { plugin.storeClaimed = false; }
+  return getStoreStatus(plugin);
+}
+
+async function moveClaimedStore(plugin, args) {
+  const unfinished = await unfinishedMove(plugin);
   if (unfinished) { try { await plugin.refresh(); } catch {} } else await plugin.refresh();
   plugin.assertActive();
   const actor = plugin.getActor(), team = plugin.team();
-  if (!actor) fail("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing.");
-  if (!team.tieBreaker) fail("Choose the team's tie-breaker first: only the tie-breaker moves the store.");
-  if (actor !== team.tieBreaker) fail("Only the tie-breaker @{login} can move the store.", { login: team.tieBreaker });
-  if (!unfinished && plugin.journal.errors().length) fail("Fix the collaboration journal's diagnostics before moving the store.");
-  if (!unfinished && !plugin.getMembers().length) fail("Orbit knows no team members yet, so it cannot check that everyone is ready. The store stays where it is.");
+  if (!actor) throw refuse(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."), "NOT_READY");
+  if (!team.tieBreaker) throw refuse(t("Choose the team's tie-breaker first: only the tie-breaker moves the store."), "NOT_READY");
+  if (actor !== team.tieBreaker) throw refuse(t("Only the tie-breaker @{login} can move the store.", { login: team.tieBreaker }), "FORBIDDEN");
+  if (!unfinished && plugin.journal.errors().length) throw refuse(t("Fix the collaboration journal's diagnostics before moving the store."), "NOT_READY");
+  if (!unfinished && !plugin.getMembers().length) throw refuse(t("Orbit knows no team members yet, so it cannot check that everyone is ready. The store stays where it is."), "NOT_READY");
   const { waiting } = plugin.storeReadiness();
   if (!unfinished && waiting.length && args.force !== true) {
-    fail("Not every member runs Orbit Collab 0.0.6 or later yet: {members}. Wait until they update Orbit, or pass force: true.", { members: waiting.map(l => `@${l}`).join(", ") });
+    throw refuse(t("Not every member runs Orbit Collab 0.0.6 or later yet: {members}. Wait until they update Orbit, or pass force: true.", { members: waiting.map(l => `@${l}`).join(", ") }), "NOT_READY");
   }
-  const sync = pluginApi(plugin.app, "orbit-sync");
-  if (typeof sync?.pause !== "function" || typeof sync?.resume !== "function") fail("Orbit Sync must sync this device to move the store, so the team receives the move as one commit.");
   plugin.storeMoving = true;
   plugin.storeState = { phase: "pausing", done: 0, total: 0, result: null, error: "" };
   plugin.storeChanged();
-  let resume = false, started = false;
+  const operation = { id: STORE_MOVE, isOver: async () => !await unfinishedMove(plugin) };
   try {
-    await sync.pause(0);
-    await waitForSyncPause(sync, plugin, 30000, t("Orbit Sync did not pause, so the store did not move."));
-    plugin.storeState.phase = "moving";
+    await withSyncHold(plugin.app, { reason: "moving its shared records", operation, required: true }, () => moveHeldStore(plugin, actor));
+  } catch (error) {
+    plugin.storeState.error = messageOf(error);
+    new Notice(plugin.storeState.error, 15000);
+    throw error;
+  } finally {
+    plugin.storeMoving = false;
+    plugin.storeState.phase = "";
+    await noteUnfinishedMove(plugin);
     plugin.storeChanged();
-    const targetPath = `${rootOf(2)}/`, notice = new Notice(t("Moving Orbit's shared records to {path}…", { path: targetPath }), 0);
-    let last = 0;
-    started = true;
+  }
+}
+
+async function moveHeldStore(plugin, actor) {
+  plugin.storeState.phase = "moving";
+  plugin.storeChanged();
+  const targetPath = `${rootOf(2)}/`, notice = new Notice(t("Moving Orbit's shared records to {path}…", { path: targetPath }), 0);
+  let last = 0;
+  try {
     const result = await plugin.withJournal(async () => {
       const moved = await moveStore(plugin.app, {
         actor,
         progress: ({ done, total }) => {
+          if (plugin.disposed) fail("Orbit Identity was reloaded while it moved the store, so the move stopped. Move the store again to finish it.");
           Object.assign(plugin.storeState, { done, total });
           if (Date.now() - last > 500 || done === total) {
             last = Date.now();
@@ -104,37 +119,22 @@ async function migrateStoreLayout(plugin, args = {}) {
       if (moved.marker) setLayout(2);
       return moved;
     });
-    notice.hide();
     plugin.storeState.result = result;
     if (!result.marker) {
-      fail("{count} file(s) could not be moved, so the store keeps its old layout and Orbit Sync stays paused: {files}. Fix them, then move the store again.", {
+      fail("{count} file(s) could not be moved, so the store keeps its old layout: {files}. Fix them, then move the store again.", {
         count: result.failed.length, files: result.failed.slice(0, 3).map(i => i.path).join(", "),
       });
     }
-    resume = true;
     await onLayoutSwitched(plugin, 2);
+    plugin.storeMoving = false;
+    try { await plugin.workspaceService.ensureStore(); } catch {}
     const doneMsg = result.kept.length
       ? t("Orbit moved its shared records to {path}. {count} file(s) kept both copies because of a name clash; see Identity's settings.", { path: targetPath, count: result.kept.length })
       : result.unresolved?.length
         ? t("Orbit moved its shared records to {path}. {count} link(s) in moved notes point to no file; see Identity's settings.", { path: targetPath, count: result.unresolved.length })
         : t("Orbit moved its shared records to {path}.", { path: targetPath });
     new Notice(doneMsg, 10000);
-    return getStoreStatus(plugin);
-  } catch (error) {
-    plugin.storeState.error = messageOf(error);
-    if (!started || (plugin.storeState.result && !plugin.storeState.result.moved && !plugin.storeState.result.removed)) resume = true;
-    new Notice(plugin.storeState.error, 15000);
-    throw error;
-  } finally {
-    plugin.storeMoving = false;
-    plugin.storeState.phase = "";
-    if (plugin.storeState.result?.marker) { try { await plugin.workspaceService.ensureStore(); } catch {} }
-    if (resume) {
-      try { await sync.resume(); }
-      catch (error) { plugin.setIssue("store", new Error(t("Resume Orbit Sync by hand: {error}", { error: messageOf(error) }))); }
-    }
-    plugin.storeChanged();
-  }
+  } finally { notice.hide(); }
 }
 
 async function onLayoutSwitched(plugin, layout) {
@@ -142,7 +142,7 @@ async function onLayoutSwitched(plugin, layout) {
   const ws = plugin.workspaceService;
   plugin.teamState = { ...plugin.teamState, stat: undefined };
   plugin.devices.clear();
-  ws.persisted = null;
+  ws.forgetBaseline();
   await reloadAccountStates();
   try { await ws.loadScope(); } catch {}
   if (plugin.getActor() && !plugin.storeMoving) { try { await ws.ensureStore(); } catch {} }
@@ -153,6 +153,7 @@ async function onLayoutSwitched(plugin, layout) {
   plugin.storeChanged();
   if (layout === 2) plugin.scheduleTidy(2000);
   plugin.lifecycle?.layoutSwitched();
+  plugin.references?.layoutSwitched?.();
 }
 
 async function tidyLegacyStore(plugin) {
@@ -237,9 +238,10 @@ function configureDiagnosticsSink(plugin) {
     adapter, folder: () => place("diagnostics"), login: actor, device,
     check: p => { if (plugin.storeMoving) throw new Error("The store is moving; diagnostics wait for the next flush."); assertPhysicalPath(adapter.getBasePath?.(), p); },
     mkdir: p => plugin.ensureFolders(parentFolders(p)),
+    remove: p => require("../../orbit-core/collab/store-removals").removeRecord(plugin.app, p),
   });
-  sink.configure({ login: actor, device, write, writePerf: localPerfWriter(adapter), shared: true, base: adapter.getBasePath?.() || "" });
-  sink.orbitOwner = plugin;
+  sink.configure({ host: plugin, login: actor, device, write, writePerf: localPerfWriter(adapter), shared: true, base: adapter.getBasePath?.() || "" });
+  if ("orbitOwner" in sink) sink.orbitOwner = plugin;
   void writeStoreCatalog(plugin).catch(err => plugin.logger?.warn("catalog.write-failed", { error: messageOf(err) }));
   void writeMissingPropertyTypes(plugin).catch(err => plugin.logger?.warn("properties.types-failed", { error: messageOf(err) }));
 }
@@ -287,6 +289,6 @@ async function writeStoreCatalog(plugin) {
 }
 
 module.exports = {
-  getStoreStatus, migrateStoreLayout, onLayoutSwitched, tidyLegacyStore,
-  configureDiagnosticsSink, writeMissingPropertyTypes, writeStoreCatalog, waitForSyncPause,
+  getStoreStatus, migrateStoreLayout, noteUnfinishedMove, onLayoutSwitched, tidyLegacyStore,
+  configureDiagnosticsSink, writeMissingPropertyTypes, writeStoreCatalog,
 };

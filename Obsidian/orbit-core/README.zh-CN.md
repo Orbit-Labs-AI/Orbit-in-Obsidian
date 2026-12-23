@@ -1,49 +1,47 @@
-# Orbit Core（共享基础层）
+---
+added: 2026-11-15
+updated: 2026-12-23
+---
+
+# Orbit Core
 
 [English](README.md) | 简体中文
 
-为 Orbit 旗下的桌面端 Obsidian 插件套件（**[Orbit in Obsidian 团队协作版](../orbit-collab-core/README.zh-CN.md)** 与 **Orbit in Obsidian 个人效率版**）提供零第三方依赖的共享运行时、UI 组件库、存储原语、Markdown 解析工具、统计计算引擎、模块化 CSS 样式层、CommonJS 单文件打包器以及命令行桥接传输层。
+Orbit in Obsidian 两个版本共用的代码。它不是插件，也从不安装：构建时把插件需要的部分打包进插件的 `main.js`。
 
-`Obsidian/orbit-core` 是内部共享基础设施库，**不是**可直接安装的 Obsidian 插件。完整的产品说明与工程契约请参阅 **[Orbit in Obsidian 文档库](../../docs/README.md)**、[功能全景手册](../../docs/human/zh-CN/orbit-collab/features.md)、[分层架构与安全信任模型](../../docs/human/zh-CN/orbit-collab/architecture.md) 以及英文版 [架构与运行时契约](../../docs/agent/orbit-collab/architecture-and-contracts.md)。
-
-## 定位与依赖边界
-
-- **跨产品线复用。** `orbit-collab` 与 `orbit-personal` 均基于 `Obsidian/orbit-core/` 构建。根据 `scripts/release-policy.mjs` 规则，`Obsidian/orbit-core/` 的改动随对应的产品分支（`orbit-collab` 或 `orbit-personal`）一并验证发布，不单独发起无归属产品的发布。
-- **零第三方运行时依赖。** 所有模块仅使用 Node.js 内置模块（`node:*`）与 Obsidian 桌面宿主外部模块（`obsidian`、`electron`、`@codemirror/*`、`@lezer/*`）。
-- **单向依赖原则。** 基础层模块（除 `collab/` 与 `locales/collab/` 外）严禁反向引用 `Obsidian/orbit-collab-core/` 或任何业务插件目录。
-
-## 子目录职责
-
-| 子目录 | 核心职责 |
+| 文件夹 | 里面是什么 |
 | --- | --- |
-| `build/` | 单文件 CommonJS 打包器（`bundler.mjs`）：去掉所打包每个模块的注释，在证明语法树除原始文本外不变后把文本转义为 ASCII，并把被 require 的 `.css` 文件变成包内的字符串模块，因此每款插件的 `styles.css` 只含自己的规则；`outputs.mjs` 列出构建生成的文件，`comments.mjs` 是注释规则工具（`--check`、`--fix`），`ascii.mjs` 负责转义与证明，`install-lib.mjs` 负责安装。`readBuildLabel` 读取 Identity 的 `BUILD`，因此每个包以及组件库样式表的构建标记为 `<套件版本>+<BUILD>`；每次安装新构建都要提升 `BUILD`。 |
-| `runtime/` | 只读冻结的 `app.orbit` 能力注册总线（`capabilities.js`：支持 `collab`、`standalone`、`personal` 三种模式；注册是原子的，提供者会替换自己过期的注册，类实例以其自身注册）、每个应用一个休眠检测器的双层结构化诊断日志（`diagnostics.js`，`SINK_VERSION = 2`）、GitHub 登录名校验（`login.js`：`LOGIN_RE`、`validLogin`）、多语言国际化（`i18n.js`：词典可以是对象，也可以是在第一次查中文时才执行的函数；`languageResolver`、`normalizeLanguage`），以及调度运行时：`frame.js`（每个窗口一个帧、空闲和轮次调度器，`sliceWork`）、`schedule.js`（`frameBatched`：取最新参数，使用给定或当前活动窗口，100 毫秒兜底，隐藏窗口重新显示时立即执行）、`startup.js`（启动调度器及其里程碑）、`change-bus.js`（每个应用一个变更总线）、`visibility.js`（窗口或视图隐藏时等待的工作）和 `error-fields.js`。 |
-| `storage/` | 统一中央存储引擎（`unified-store.js`）、跨设备账户状态（`account-state.js`）、存储区位置（`store-layout.js`）、库路径校验（`vault-paths.js`）以及设备本地快照（`view-snapshot.js`，永不进 Git 或 `data.json`）。 |
-| `markdown/` | 单遍 OID 缓存文档 AST（`doc-ast.js`）、防原型污染 YAML 属性解析（`frontmatter.js`）、代码块/公式/`%%` 保护规则（`fences.js`）、任务扫描（`markdown.js`）以及加固的安全 DOM/Markdown 渲染器（`safe-markdown.js`）。 |
-| `projects/` | 双端通用的 GitHub 项目工作区引擎（`entities`、`store`、`engine`、`safe-gfm`、`smart-bind`、`widgets`、`projects.css`），供团队版与个人版复用。 |
-| `comments/` | 版本无关的页边评论轨道、多块结构选择、讨论串、草稿箱与评论侧栏核心。 |
-| `ui/` | 共享 UI 组件库（`ui-kit.js`）及其样式表注入器（`kit-styles.js`）；加载状态与加载外观（`load-state.js`、`loading.js`：占位骨架、进度线、`runBusy`、`loadSurface`）；浮层（`floating.js`、`overlay.js`：浮动面板、确认框、浮动通知、`closeOverlays`）；控件（`controls.js`）、结构（`structures.js`：卡片、对话框、属性、分区面板、分栏视图）、时间线与输入框（`timeline.js`）、差异视图（`diff-view.js`）；按键更新、可键盘导航和虚拟滚动的列表（`keyed-list.js`、`row-nav.js`、`virtual-rows.js`、`windowed-list.js`）；乐观更新（`optimistic.js`）；统计磁贴与支持增量 `.update()` 更新的 SVG 图表（`ui-widgets.js`、`ui-charts.js`）；选择器、日期选择器，以及审阅步骤与轨迹（`trajectory.js`、`stepButtons`）。 |
-| `stats/` | 纯函数活跃度评分曲线（`sqrt` 边际递减）、每日上限计算、热力分级、高频词排序，以及跨模式复用的统计仪表盘视图与磁贴（`stats-view.js`、`stats-widgets.js`）。 |
-| `tasks/` | 参数化有向无环任务依赖图引擎（`task-graph.js`），带精确签名缓存和 `prepare()`。 |
-| `split-explorer/` | 跨模式共享的分栏文件浏览器核心（`explorer-core.js`、前缀字典树路径分类器 `classifier.js`、右键面板菜单、横向滚动文件夹栏、磁盘移动、隐藏规则与 JSONL 历史记录），由 Collab 与 Personal 轻量适配层继承扩展。 |
-| `collab/` | 协作基础原语（`changes.js` 与 `changes-view.js`、`comment-anchor.js`、`comment-render.js`、`edit-refusal.js`、`flash.js`、`mentions.js`、`personal-tasks.js`、`properties.js` 与 `property-order.js`、`resend.js`、`review-waits.js`、`trajectory.js`、`vault-paths.js`）。 |
-| `locales/` | 按 `shared/`、`collab/` 与 `personal/` 拆分的界面多语言词典。 |
-| `styles/` | 组件库的样式层（`tokens.css`、`panel.css`、`modals.css`、`cards.css`、`markdown.css`、`loading.css`、`overlay.css`、`controls.css`、`collab-people.css`、`structures.css`、`charts.css`、`stats.css`、`date-picker.css`、`pickers.css`、`trajectory.css`、`windowed-list.css`、`changes.css`、`diff-view.css`、`timeline.css`、`split-explorer.css`、`flash.css`），由 `ui/kit-styles.js` 以每个文档一份样式表的方式注入；插件的样式表只含自己的规则。 |
-| `node/` | 基于 `0700` 私有临时目录与 SHA-256 摘要校验的命令行桥接传输层（`agent.mjs`，请求最大 1 MiB），规避 `obsidian eval` 内联长字符串截断损坏问题；Git 读取器（`git-history.js`）、Git 程序规则（`git-binary.js`：可信位置、干净的环境变量、在 macOS 上一次解析系统转接程序）以及 `git-ignores.js`。 |
-| `test/` | 覆盖打包器解析、能力总线隔离、诊断日志脱敏与休眠守卫、动效与组件库样式规则、具名导入检查（`core-named-imports.test.mjs`）以及核心工具的 Node 单元测试。 |
+| `locales` | 界面文字的英文和中文 |
+| `styles` | 界面组件库的样式表 |
+| `runtime` | 启动、调度、变更总线、插件互相提供的功能、诊断、语言 |
+| `storage` | 安全地读写文件、路径、设备和账号各自保存的内容 |
+| `node` | Git，以及供 Agent 使用的命令行 |
+| `tasks` | 任务之间的依赖关系 |
+| `markdown` | 笔记的正文，以及别人写的 Markdown |
+| `ui` | 界面组件库 |
+| `stats` | 统计及其视图 |
+| `collab` | 团队的记录：协作日志、页面记录、成员、属性和规则，以及由它们画出的内容 |
+| `comments` | 页边的评论 |
+| `projects` | GitHub 仓库、拉取请求和议题 |
+| `split-explorer` | 分栏的文件浏览器 |
+| `build` | 打包工具和其他构建工具 |
+| `test` | 测试 |
 
-## 构建与离线检查
+文件夹只能引用排在前面的，顺序见[代码结构](../orbit-collab-core/docs/development.zh-CN.md#代码结构)；任何文件夹都不引用 `orbit-collab-core` 或某个插件。
 
-在仓库根目录执行（需 Node.js 22.19 及以上版本）：
+- [架构](../../docs/agent/orbit-collab/architecture.zh-CN.md)：包、启动、变更总线和打包文件
+- [界面组件库](../../docs/agent/orbit-collab/ui-kit.zh-CN.md)：每个部件用来做什么
+- [协作存储](../../docs/agent/orbit-collab/contract/store.zh-CN.md)：什么存在哪里
+- [平台说明](../../docs/agent/orbit-collab/platform-notes.zh-CN.md)：关于 Obsidian、Git 和 GitHub 的事实
+
+## 检查改动
+
+在仓库根目录运行，需要 Node.js 22.19 或更新版本：
 
 ```sh
-node Obsidian/orbit-collab-core/build.mjs
+node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-core
 node Obsidian/orbit-collab-core/build.mjs --check
-node --test Obsidian/orbit-core/test/*.test.*
-pnpm --dir Obsidian/orbit-collab-core test
-node scripts/sync-orbit-core.mjs --from orbit-collab --check
+node scripts/sync-orbit-core.mjs --check
 ```
 
-## 许可证
-
-[MIT](../../LICENSE) © 2026 Orbit Labs。
+第一条命令运行这个文件夹的测试，第二条检查构建出的插件是不是最新的。第三条在 `orbit-personal` 分支上运行，检查这个文件夹和 `Obsidian/orbit-testkit` 是否与 `orbit-collab` 上的相同。

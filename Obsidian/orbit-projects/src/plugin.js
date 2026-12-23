@@ -5,7 +5,8 @@ const { t } = require("../../orbit-core/runtime/i18n");
 const requestErrors = () => require("../../orbit-core/runtime/request-errors");
 const { createLogger } = require("../../orbit-core/runtime/diagnostics");
 const { startupScheduler } = require("../../orbit-core/runtime/startup");
-const { teamConfigPath, rootNames, resolveTop, agentFolderOf, TEAM_CONFIG } = require("../../orbit-core/collab/vault-paths");
+const { teamConfigPath, rootNames, managedVaultMarkers, agentFolderOf, TEAM_CONFIG } = require("../../orbit-core/collab/vault-paths");
+const { teamFileReader } = require("../../orbit-collab-core/team-file");
 const { initI18n } = require("./catalog");
 const bindings = require("./bindings");
 const github = () => require("./github");
@@ -18,9 +19,12 @@ const {
 const BINDINGS_RELOAD_DEBOUNCE_MS = 300;
 const CHANGED_EVENT = "orbit-projects:changed";
 const isBindingsFile = p => typeof p === "string" && agentFolderOf(p) === "tools" && p.slice(p.indexOf("/") + 1) === `${TEAM_CONFIG}/${bindings.FILE}`;
+const mayBringBindings = pull => ["added", "modified", "deleted"].some(list => !Array.isArray(pull?.[list]) || pull[list].some(isBindingsFile));
 const errCode = e => (typeof e?.code === "string" ? e.code : e?.name || "error");
 const plainObj = v => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
-const itemKeyOf = (r, n) => `${String(r || "").toLowerCase()}#${n}`;
+const bindingConflict = () => new Error(t("The project bindings changed. Reopen the binding and try again."));
+const bindingsUnreadable = () => t("The project bindings could not be read. Check the file and try again.");
+const itemKeyOf = (r, n) => require("../../orbit-core/projects/entities").itemKey(r, n);
 
 const legacyItemOf = e => ({
   number: e.number, title: e.title, state: e.state === "merged" ? "closed" : e.state, draft: e.draft,
@@ -51,11 +55,14 @@ class OrbitProjectsPlugin extends Plugin {
     if (!this._connection) {
       const g = github();
       this._connection = auth().createConnection(this.app, {
-        gitBinary: () => this.app.plugins?.plugins?.["orbit-sync"]?.local?.gitBinary || "",
+        gitBinary: () => {
+          const sync = this.app.plugins?.plugins?.["orbit-sync"];
+          return typeof sync?.api?.gitBinary === "function" ? sync.api.gitBinary() : sync?.local?.gitBinary || "";
+        },
         cwd: () => this.app.vault.adapter?.getBasePath?.(),
         allowLoopbackHttp: () => g.loopbackHttpAllowed(),
         http: (...a) => this.http(...a),
-        onInvalidate: () => { this.changed("connection"); this.redrawSettings(); },
+        onInvalidate: () => { this.sessionChanged(); this.changed("connection"); this.redrawSettings(); },
       });
     }
     return this._connection;
@@ -88,26 +95,34 @@ class OrbitProjectsPlugin extends Plugin {
     const next = this.actor();
     const key = next.toLowerCase();
     if (key === this.activeSettingsActor) return false;
-    const switched = Boolean(this.activeSettingsActor && key && this.activeSettingsActor !== key);
-    if (switched) this.connection.resetSession();
-    this.applyStoredSettings(next, switched);
+    const previous = this.activeSettingsActor || this.lastSettingsActor;
+    this.bindingActorEpoch = (this.bindingActorEpoch || 0) + 1;
+    if (this.activeSettingsActor) this.lastSettingsActor = this.activeSettingsActor;
+    if (previous || this._connection) this._connection?.resetSession();
+    this.applyStoredSettings(next, Boolean(previous && previous !== key));
+    this.sessionChanged();
     return true;
   }
 
   async detectManagedVault() {
+    const probe = this.managedProbe = Symbol();
     const p = this.app?.plugins;
     let found = Boolean(this.identity() || p?.plugins?.["orbit-sync"] || p?.enabledPlugins?.has?.("orbit-identity") || p?.enabledPlugins?.has?.("orbit-sync"));
     if (!found) {
-      const r = rootNames(this.app);
-      const s = resolveTop(r, "store");
-      const m = [teamConfigPath(r, "sync.json"), teamConfigPath(r, "access.json"), teamConfigPath(r, "protection.json"), `${s}/store.json`, `${s}/team/team.json`];
+      const m = managedVaultMarkers(this.app);
       const a = this.app?.vault?.adapter;
-      found = m.some(x => Boolean(this.app?.vault?.getAbstractFileByPath?.(x)))
-        || (typeof a?.exists === "function" && (await Promise.all(m.map(x => Promise.resolve().then(() => a.exists(x)).catch(() => false)))).some(Boolean));
+      found = m.some(x => Boolean(this.app?.vault?.getAbstractFileByPath?.(x)));
+      if (!found) {
+        const checks = await Promise.allSettled(m.map(async x => a.exists(x)));
+        found = checks.some(c => c.status === "fulfilled" && c.value) ? true
+          : checks.every(c => c.status === "fulfilled" && c.value === false) ? false : null;
+      }
     }
+    if (probe !== this.managedProbe) return this.managedVault;
     const prev = this.managedVault;
     this.managedVault = found;
-    if (prev != null && prev !== found && this.active) { this.changed("identity"); this.redrawSettings(); }
+    if (prev !== found && this.active && this.managedChecked) { this.changed("identity"); this.redrawSettings(); }
+    this.managedChecked = true;
     return found;
   }
 
@@ -116,7 +131,7 @@ class OrbitProjectsPlugin extends Plugin {
     initI18n(this.app);
     this.labelRibbon();
     Object.assign(this, {
-      active: true, lifetime: new AbortController(), managedVault: null, storedData: null, bindingsProblem: null,
+      active: true, lifetime: new AbortController(), managedVault: null, storedData: null, bindingsError: null,
       _projectsList: null, expectedLogin: "", activeSettingsActor: "", localDisconnected: false,
       projectsMap: {}, projectsEpoch: 1, reviewedThisSession: new Set(),
       logger: createLogger(this.app, { plugin: this.manifest?.id || "orbit-projects", build: this.manifest?.version }),
@@ -145,6 +160,7 @@ class OrbitProjectsPlugin extends Plugin {
         }, 120);
       }
       if (isBindingsFile(f?.path) || isBindingsFile(old)) {
+        this.bindingRead = null;
         clearTimeout(this.bindingsTimer);
         this.bindingsTimer = setTimeout(() => { void this.loadBindings(); }, BINDINGS_RELOAD_DEBOUNCE_MS);
       }
@@ -153,18 +169,15 @@ class OrbitProjectsPlugin extends Plugin {
     this.registerEvent(this.app.vault.on("rename", (f, o) => { touched(f, o, "rename"); if (f instanceof TFolder) void this.folderMoved(o, f.path); }));
     this.settingsTab = addSettingsTab(this);
     this.registerWorkspaceEvents();
-    const router = this.app?.[Symbol.for("orbit.shared.v1")]?.router;
-    if (typeof router?.register === "function") this.unregRouter = router.register("projects.openItem", p => this.openItem(p?.repo, p?.number), this);
     this.api = Object.freeze({
       version: 1, projects: () => this.projects(), projectOf: p => this.projectOf(p), connected: () => this.connected(),
       open: o => this.open(o), lookup: u => this.lookup(u), fetchCard: (u, o) => this.fetchCard(u, o),
       remoteHead: q => this.remoteHead(q), request: i => this.agentRequest(i),
     });
-    const [stored, , bindingsText] = await Promise.all([this.loadData().catch(() => null), this.detectManagedVault(), this.readBindingsText()]);
+    const [stored] = await Promise.all([this.loadData().catch(() => null), this.detectManagedVault(), this.loadBindings({ announce: false })]);
     if (!this.active) return;
     this.storedData = plainObj(stored);
     this.applyStoredSettings();
-    this.applyBindings(bindingsText, { announce: false });
     const scheduler = startupScheduler(this.app);
     const signal = this.lifetime.signal;
     void scheduler.schedule(() => this.start(), { priority: "background", label: "projects:start", signal }).catch(() => null);
@@ -194,8 +207,12 @@ class OrbitProjectsPlugin extends Plugin {
     const ws = this.app.workspace;
     const win = this.mainWindow();
     for (const [ev, fn] of [
-      ["orbit-sync:team-settings", () => this.redrawSettings()],
-      ["orbit-sync:changed", () => { void this.detectManagedVault(); }],
+      ["orbit-sync:team-settings", () => { void this.loadBindings(); this.redrawSettings(); }],
+      ["orbit-sync:pulled", pull => { if (mayBringBindings(pull)) void this.loadBindings(); }],
+      ["orbit-sync:changed", info => {
+        void this.detectManagedVault();
+        if (this.bindingsWaiting && !this.bindingRead && info?.state === "synced") void this.loadBindings();
+      }],
       ["orbit-identity:changed", () => this.onIdentityChanged()],
       ["orbit-notify:changed", () => { this.collab?.provide(); }],
       ["orbit-language:changed", () => {
@@ -254,11 +271,10 @@ class OrbitProjectsPlugin extends Plugin {
 
   onWindowFocus() {
     if (!this.active) return;
+    if (this.managedVault === null) void this.detectManagedVault();
+    if (this.bindingsProblem) void this.loadBindings();
     void this.collab?.poll();
-    if (this.hasOpenView()) {
-      void this.repoStateStore?.revalidate();
-      for (const v of this.openViews()) v.onWindowFocus?.();
-    }
+    for (const v of this.openViews()) v.onWindowFocus?.();
   }
 
   onOnline(online) {
@@ -279,6 +295,7 @@ class OrbitProjectsPlugin extends Plugin {
       this.dataLayer = require("../../orbit-core/projects/engine").createProjectsData({
         app: this.app, connection: this.connection, session: () => this.session(), http: this.http,
         pluginDir: this.manifest?.dir || "", logger: this.logger, githubHelpers: github(),
+        onCacheError: () => { if (this.active) new Notice(t("The offline copy could not be saved; your work on GitHub is unchanged.")); },
       });
       this.offData = this.dataLayer.subscribe(e => { this.changed(e.reason, e.keys); this.collab?.observe(e); });
     }
@@ -302,14 +319,16 @@ class OrbitProjectsPlugin extends Plugin {
     const bound = this.projectOf(file.path);
     if (bound) {
       const openLabel = t("Open project workspace");
-      const splitHandles = bound.folder.toLowerCase() === String(file.path || "").toLowerCase() && Boolean(this.app?.plugins?.plugins?.["orbit-split-explorer"]?.splitActive);
+      const split = this.app?.plugins?.plugins?.["orbit-split-explorer"];
+      const splitHandles = bound.folder.toLowerCase() === String(file.path || "").toLowerCase()
+        && (typeof split?.api?.isSplitActive === "function" ? split.api.isSplitActive() : Boolean(split?.splitActive));
       const dupTitles = [openLabel, "Open the project workspace", "\u6253\u5f00\u9879\u76ee\u5de5\u4f5c\u533a"];
       const dup = Array.isArray(menu.items) && menu.items.some(e => dupTitles.includes(String(e?.title ?? e?.titleEl?.textContent ?? "")));
       if (!splitHandles && !dup) add(openLabel, VIEW_ICON, () => { void this.run(() => this.open({ project: bound.id })); });
     }
     if (this.isMaintainer() && bindings.safeFolder(file.path)) {
-      const fLow = String(file.path || "").toLowerCase();
-      const direct = this.projects().find(p => p.folder.toLowerCase() === fLow) || null;
+      const fLow = bindings.folderKey(file.path);
+      const direct = this.projects().find(p => bindings.folderKey(p.folder) === fLow) || null;
       add(direct ? t("Edit repository binding…") : t("Bind GitHub repository…"), "git-branch", () => this.openBindModal(direct ? { existing: direct } : { folder: file.path }));
     }
   }
@@ -321,6 +340,7 @@ class OrbitProjectsPlugin extends Plugin {
   identityExpected() { return Boolean(this.identity() || this.app?.plugins?.enabledPlugins?.has?.("orbit-identity") || this.isManagedVault()); }
   identityPending() { return this.managedVault === null ? true : this.identity() ? !this.actor() : this.identityExpected(); }
   identityProblem() {
+    if (this.managedChecked && this.managedVault === null) return t("Orbit Projects cannot verify whether this is a team vault. Check the vault and try again.");
     if (!this.identity() || this.actor() || !startupScheduler(this.app).reached("identity:actor")) return "";
     let r = "";
     try { r = this.identity().problems?.()?.find(s => typeof s === "string" && s) || ""; } catch {}
@@ -334,18 +354,32 @@ class OrbitProjectsPlugin extends Plugin {
     try { const a = this.actor(); return Boolean(a && id.isAdmin?.(a) === true); } catch { return false; }
   }
   canCreateTask() { return Boolean(!this.identityPending() && typeof this.identity()?.request === "function"); }
+  get bindingsProblem() { return this.bindingsError?.message ?? null; }
   bindingsPath() { return teamConfigPath(rootNames(this.app), bindings.FILE); }
-  async readBindingsText() {
+  async readBindingsText(sync = teamFileReader(this.app)) {
+    if (sync) return sync.readTeamFile(bindings.FILE);
     const p = this.bindingsPath();
     const a = this.app.vault.adapter;
-    try { return (await a.exists(p)) ? await a.read(p) : null; } catch { return null; }
+    return (await a.exists(p)) ? await a.read(p) : null;
   }
-  applyBindings(text, { announce = true } = {}) {
-    const { projects, problem } = bindings.parse(text);
-    if (problem && problem !== this.bindingsProblem) this.logger.warn("projects.invalid", { path: this.bindingsPath(), reason: problem });
-    const same = JSON.stringify(projects) === JSON.stringify(this.projectsMap) && problem === this.bindingsProblem;
+  bindingNotice() {
+    return this.bindingsWaiting
+      ? { tone: "info", text: t("Waiting for Orbit Sync to verify the project bindings.") }
+      : { tone: "error", text: t("The projects file is invalid and binds nothing: {reason}", { reason: this.bindingsProblem }) };
+  }
+  applyBindings(text, { announce = true, verified = false, error: failure } = {}) {
+    this.bindingRead = null;
+    const waiting = failure?.code === "NOT_READY";
+    const { projects, error } = failure
+      ? { projects: waiting && this.bindingsVerified ? this.projectsMap : {}, error: waiting ? failure : new Error(bindingsUnreadable()) }
+      : bindings.parse(text);
+    const problem = error?.message ?? null;
+    if (problem && !waiting && problem !== this.bindingsProblem) this.logger.warn("projects.invalid", { path: this.bindingsPath(), reason: problem });
+    const same = JSON.stringify(projects) === JSON.stringify(this.projectsMap) && problem === this.bindingsProblem && waiting === this.bindingsWaiting;
+    this.bindingsWaiting = waiting;
+    if (!waiting) this.bindingsVerified = verified && !problem;
     this.projectsMap = projects;
-    this.bindingsProblem = problem;
+    this.bindingsError = error;
     this._projectsList = null;
     this.projectsEpoch++;
     if (same || !announce) return false;
@@ -354,33 +388,108 @@ class OrbitProjectsPlugin extends Plugin {
     this.redrawSettings();
     return true;
   }
-  async loadBindings() { if (this.active) { const txt = await this.readBindingsText(); if (this.active) this.applyBindings(txt); } }
+  async loadBindings({ announce = true } = {}) {
+    if (!this.active) return;
+    const token = this.bindingRead = Symbol();
+    let text, sync, error;
+    try { sync = teamFileReader(this.app); text = await this.readBindingsText(sync); }
+    catch (e) { error = e || new Error(bindingsUnreadable()); }
+    if (this.active && token === this.bindingRead) this.applyBindings(text, { announce, verified: Boolean(sync), error });
+  }
+  async checkBinding(page, plan) {
+    let text;
+    try { text = await this.readBindingsText(); }
+    catch (e) { if (e?.code === "NOT_READY") throw e; throw new Error(bindingsUnreadable()); }
+    const parsed = bindings.parse(text);
+    const current = bindings.projectOf(parsed.projects, page);
+    if (parsed.error || !current || current.id !== plan.project || current.repo !== plan.repo
+      || current.folder !== plan.folder || current.docs !== plan.docs) throw bindingConflict();
+  }
   projects() { return (this._projectsList ||= Object.entries(this.projectsMap).map(([id, p]) => ({ id, ...p, broken: !(this.app.vault.getAbstractFileByPath(p.folder) instanceof TFolder) }))); }
   hasProjects() { for (const _ in this.projectsMap) return true; return false; }
   projectOf(p) { return bindings.projectOf(this.projectsMap, p); }
-  project(id) { const p = this.projectsMap[id]; return p ? { id, ...p } : null; }
+  project(id) { return Object.hasOwn(this.projectsMap, id) ? { id, ...this.projectsMap[id] } : null; }
   projectOfRepo(r) { const w = String(r || "").toLowerCase(); return this.projects().find(i => i.repo.toLowerCase() === w) || null; }
 
   async setProjects(projects) {
-    if (!this.isMaintainer()) throw requestErrors().requestRefusal(t("Only maintainers bind project folders."), "FORBIDDEN");
-    const text = bindings.serialize({ projects });
-    const path = this.bindingsPath();
-    const v = this.app.vault;
-    const file = v.getAbstractFileByPath(path);
-    if (file instanceof TFile) { if (await v.read(file) !== text) await v.modify(file, text); }
-    else {
-      const dir = path.slice(0, path.lastIndexOf("/"));
-      if (!v.getAbstractFileByPath(dir)) await v.createFolder(dir).catch(() => {});
-      await v.create(path, text);
-    }
-    await this.loadBindings();
-    return this.projects();
+    if (!this.active || !this.isMaintainer()) throw requestErrors().requestRefusal(t("Only maintainers bind project folders."), "FORBIDDEN");
+    const expected = bindings.serialize({ projects: this.projectsMap });
+    let replacement;
+    try { replacement = bindings.validate({ schema: bindings.SCHEMA, projects }).projects; }
+    catch (error) { throw requestErrors().requestRefusal(error.message, "INVALID_ARGUMENT"); }
+    return this.changeBindings(current => {
+      if (bindings.serialize({ projects: current }) !== expected) throw bindingConflict();
+      return replacement;
+    });
+  }
+
+  editBinding(before, after) {
+    return this.changeBindings(current => {
+      if (before && !bindings.sameProject(current[before.id], before)) throw bindingConflict();
+      const next = { ...current };
+      if (before) delete next[before.id];
+      if (after) {
+        if (Object.hasOwn(next, after.id)) throw bindingConflict();
+        return { ...next, [after.id]: after.value };
+      }
+      return next;
+    });
+  }
+
+  async changeBindings(change) {
+    const actor = this.actor(), epoch = this.bindingActorEpoch, path = this.bindingsPath();
+    const check = () => {
+      if (!this.active || this.bindingActorEpoch !== epoch || actor !== this.actor() || !this.isMaintainer()) {
+        throw requestErrors().requestRefusal(t("Only maintainers bind project folders."), "FORBIDDEN");
+      }
+      if (path !== this.bindingsPath()) throw bindingConflict();
+    };
+    check();
+    const write = async () => {
+      if (!this.identity()) await this.detectManagedVault();
+      check();
+      if (this.bindingsError) throw this.bindingsError;
+      const v = this.app.vault, sync = teamFileReader(this.app);
+      const verified = sync ? await sync.readTeamFile(bindings.FILE) : null;
+      const transform = raw => {
+        check();
+        if (sync && raw !== verified) throw bindingConflict();
+        const { projects, error } = bindings.parse(raw);
+        if (error) throw error;
+        const next = change(projects);
+        return next ? bindings.serialize({ projects: next }) : raw;
+      };
+      const file = v.getAbstractFileByPath(path);
+      if (file instanceof TFile) {
+        if (typeof v.process !== "function") throw new Error(bindingsUnreadable());
+        await v.process(file, transform);
+      } else {
+        if (await v.adapter.exists(path)) throw bindingConflict();
+        const text = transform(null);
+        if (text === null) return this.projects();
+        const dir = path.slice(0, path.lastIndexOf("/"));
+        if (!v.getAbstractFileByPath(dir)) await v.createFolder(dir);
+        check();
+        await v.create(path, text);
+      }
+      await this.loadBindings();
+      if (this.bindingsError) throw this.bindingsError;
+      return this.projects();
+    };
+    const job = (this.bindingWrite || Promise.resolve()).then(write, write);
+    this.bindingWrite = job;
+    try { return await job; }
+    finally { if (this.bindingWrite === job) this.bindingWrite = null; }
   }
 
   async folderMoved(from, to) {
     if (!this.active || !this.isMaintainer()) return;
-    const next = bindings.renameFolder(this.projectsMap, from, to);
-    if (next) try { await this.setProjects(next); } catch (e) { this.logger.warn("projects.invalid", { path: to, reason: e?.message || "rename" }); }
+    if (!this.bindingWrite && !bindings.renameFolder(this.projectsMap, from, to)) return;
+    try { await this.changeBindings(current => bindings.renameFolder(current, from, to)); }
+    catch (e) {
+      this.logger.warn("projects.invalid", { path: to, reason: e?.code || "rename" });
+      if (this.active) new Notice(require("./action-error").projectError(this.app, e, "folder-moved"));
+    }
   }
 
   async updateSettings(patch = {}, meta = {}) {
@@ -398,6 +507,7 @@ class OrbitProjectsPlugin extends Plugin {
       this.localDisconnected = false;
       this.saveLocalApiBase(this.settings.apiBase);
       this.connection.disconnect(this.actor());
+      this.sessionChanged();
       this.changed("connection");
     }
     if (Object.hasOwn(meta, "expectedLogin")) this.expectedLogin = String(meta.expectedLogin || "").trim().toLowerCase();
@@ -439,16 +549,37 @@ class OrbitProjectsPlugin extends Plugin {
     return Boolean(this.active && !this.identityPending() && this.identity() && this.actor() && !this.settings.source
       && !this.localDisconnected && github().isGitHubCom(this.settings.apiBase) && this.app?.vault?.adapter?.getBasePath?.());
   }
+  sessionKey() {
+    return JSON.stringify([this.active, this.actor().toLowerCase(), this.settings.apiBase, this.settings.source, this.expectedLogin || "", this._connection?.generation?.() || 0]);
+  }
+  sessionChanged() {
+    this.dataLayer?.account?.();
+    this.reviewedThisSession?.clear();
+    this.listViews?.clear();
+    this.repoStateStore?.dispose();
+    this.repoStateStore = null;
+    this.linkIndex?.clear();
+    this.collab?.reset?.();
+  }
   openConnect() {
-    return auth().openConnectDialog(this.app, { apiBase: this.settings.apiBase, actor: this.actor(), onConnect: c => this.connect(c), probeLocal: () => this.probeLocalSources() });
+    const key = this.sessionKey();
+    return auth().openConnectDialog(this.app, {
+      apiBase: this.settings.apiBase, actor: this.actor(), probeLocal: () => this.probeLocalSources(),
+      onConnect: c => {
+        if (!this.active || key !== this.sessionKey()) throw new Error(t("The GitHub connection changed. Check the account and try again."));
+        return this.connect(c);
+      },
+    });
   }
   async connect({ source, token, allowAccountMismatch = false, expectedActor = "" } = {}) {
     if (this.identityPending()) throw new Error(t("Enable Orbit Identity first: it says who you are in the vault."));
-    const actor = this.actor();
+    const actor = this.actor(), apiBase = this.settings.apiBase;
+    const current = () => this.active && this.actor() === actor && this.settings.apiBase === apiBase && !this.identityPending();
     const res = await this.connection.connect({
       source, token, apiBase: this.settings.apiBase, actor, expectedActor, allowAccountMismatch,
-      request: this.http, requireActor: this.identityExpected(),
+      request: this.http, requireActor: this.identityExpected(), current,
     });
+    if (!current()) throw new Error(t("The GitHub connection changed. Check the account and try again."));
     const exp = allowAccountMismatch && actor && res.login && res.login.toLowerCase() !== actor.toLowerCase() ? res.login.toLowerCase() : "";
     await this.updateSettings({ source }, { expectedLogin: exp, disconnected: false });
     this.connectionChanged();
@@ -459,7 +590,7 @@ class OrbitProjectsPlugin extends Plugin {
     await this.updateSettings({ source: "" }, { expectedLogin: "", disconnected: true });
     this.connectionChanged();
   }
-  connectionChanged() { this.changed("connection"); this.redrawSettings(); if (this.connected()) void this.collab?.poll({ force: true }); }
+  connectionChanged() { this.sessionChanged(); this.changed("connection"); this.redrawSettings(); if (this.connected()) void this.collab?.poll({ force: true }); }
   client(o = {}) { return this.active ? this.data.client(o) : Promise.resolve(null); }
   lookup(u) { return this.active ? this.data.lookup(u) : null; }
   fetchCard(u, o = {}) { return this.active ? this.data.fetchCard(u, o) : Promise.resolve(null); }
@@ -479,19 +610,23 @@ class OrbitProjectsPlugin extends Plugin {
   }
   reviewedByMe(r, n) {
     const v = String(this.connection.state().login || "").toLowerCase();
-    return Boolean(v && (this.reviewedThisSession.has(itemKeyOf(r, n)) || Object.hasOwn(this.dataLayer?.item({ repo: r, number: n })?.review?.latest || {}, v)));
+    const item = this.dataLayer?.item({ repo: r, number: n }) || { repo: r, number: n };
+    return require("../../orbit-core/projects/entities").reviewedBy(item, v, this.reviewedThisSession);
   }
-  async postToGitHub(project, number, { action, body = "" } = {}) {
+  async postToGitHub(project, number, { action, body = "", revision, retryId } = {}) {
     const repo = project.repo;
+    const session = this.sessionKey();
     const text = String(body || "");
-    if (action === "comment") await this.data.comment({ repo, number, body: text });
-    else if (action === "approve" || action === "changes") await this.data.review({ repo, number, event: action === "approve" ? "APPROVE" : "REQUEST_CHANGES", body: text });
+    if (action === "comment") await this.data.comment({ repo, number, body: text, retryId });
+    else if (action === "approve" || action === "changes") await this.data.review({ repo, number, revision, retryId, event: action === "approve" ? "APPROVE" : "REQUEST_CHANGES", body: text });
     else throw new Error(t("Unknown action."));
+    if (session !== this.sessionKey()) return;
     if (action !== "comment") this.reviewedThisSession.add(itemKeyOf(repo, number));
     this.afterOwnAction(project, number, action === "comment" ? null : "pull");
   }
+  githubLogin() { return this.connection.state().login || this.expectedLogin || this.actor() || ""; }
   confirmGitHub({ anchor = null, label = "" } = {}) {
-    const login = this.connection.state().login || this.expectedLogin || this.actor() || "?";
+    const login = this.githubLogin() || "?";
     return askConfirm(this.app, { anchor, owner: this, title: t("Post to GitHub as @{login}?", { login }), confirmLabel: label || t("Post") });
   }
   afterOwnAction(project, number, kind = null) {
@@ -499,10 +634,11 @@ class OrbitProjectsPlugin extends Plugin {
     const repo = project.repo;
     const itemKind = kind || this.dataLayer?.item({ repo, number })?.kind || null;
     const lk = itemKind === "issue" ? "issues" : "pulls";
-    if (Array.isArray(this.data.list({ repo, kind: lk, state: "open" }).items)) {
-      void this.data.loadList({ repo, kind: lk, state: "open" }, { fresh: true, background: true }).catch(() => null);
+    const states = this.data.invalidateItem?.(repo, number, lk) || ["open"];
+    for (const state of states) {
+      void this.data.loadList({ repo, kind: lk, state }, { fresh: true, background: true }).catch(() => null);
     }
-    void this.data.loadDetail({ repo, number, kind: itemKind }, { background: true }).catch(() => null);
+    void this.data.loadDetail({ repo, number, kind: itemKind }).catch(() => null);
   }
   runAction(project, number, action, o = {}) { return require("./actions").runAction(this, { project, number, action, ...o }); }
   repoState(p) { return p?.repo ? this.repoStates?.get(p.repo) || null : null; }
@@ -542,7 +678,10 @@ class OrbitProjectsPlugin extends Plugin {
 
   async open({ project, repo, number } = {}) {
     if (!this.active) return null;
-    const target = (project && this.project(project)) || (repo && this.projectOfRepo(repo)) || null;
+    const target = project !== undefined ? this.project(project) : repo !== undefined ? this.projectOfRepo(repo) : null;
+    if ((project !== undefined && !target) || (repo !== undefined && (!target || target.repo.toLowerCase() !== String(repo).toLowerCase()))) {
+      throw new Error(t("This project or repository is no longer bound; nothing was opened."));
+    }
     let leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0];
     if (!leaf) {
       leaf = this.settings.openIn === "right" ? this.app.workspace.getRightLeaf(false) : this.app.workspace.getLeaf("tab");
@@ -551,18 +690,23 @@ class OrbitProjectsPlugin extends Plugin {
     }
     await this.app.workspace.revealLeaf(leaf);
     await leaf.loadIfDeferred?.();
+    if (!this.active) return null;
+    if (target && this.project(target.id)?.repo !== target.repo) throw new Error(t("The project changed; choose the item again."));
     const view = leaf.view?.getViewType?.() === VIEW_TYPE ? leaf.view : null;
     if (view && (target || number !== undefined)) {
       view.show({ ...(target ? { project: target.id } : {}), ...(number !== undefined ? { number: Number.isInteger(number) ? number : null } : {}) });
     }
     return view;
   }
-  openItem(repo, number) { const p = this.projectOfRepo(repo); return this.run(() => this.open(p ? { project: p.id, number } : { repo, number })); }
+  openItem(repo, number) { return this.run(() => this.open({ repo: repo || "", number })); }
   rememberProject(id) { if (id && id !== this.settings.lastProject) void this.updateSettings({ lastProject: id }); }
   frontmatterOf(file) { return this.app.metadataCache.getFileCache(file)?.frontmatter || {}; }
   changed(reason, keys = []) { if (this.active) this.app.workspace.trigger(CHANGED_EVENT, { reason, keys: [...keys] }); }
   redrawSettings() { if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display(); }
-  async run(work) { try { return await work(); } catch (e) { new Notice(e?.message || String(e)); return null; } }
+  async run(work, action = "command") {
+    try { return await work(); }
+    catch (e) { new Notice(require("./action-error").projectError(this.app, e, action)); return null; }
+  }
 
   async agentRequest(input) {
     try {
@@ -594,25 +738,26 @@ class OrbitProjectsPlugin extends Plugin {
   }
 
   async clearCache() {
+    const a = this.app.vault.adapter;
+    const p = `${this.manifest.dir}/cache.json`;
+    try { if (await a.exists(p)) await a.remove(p); } catch (e) {
+      this.logger.warn("projects.cache-failed", { code: errCode(e) });
+      throw new Error(t("Some GitHub cache files could not be cleared. Try again."));
+    }
     await this.data.clear();
     this.repoStates?.clear();
     this.links?.clear();
     this.listViews?.clear();
-    const a = this.app.vault.adapter;
-    const p = `${this.manifest.dir}/cache.json`;
-    try { if (await a.exists(p)) await a.remove(p); } catch (e) { this.logger.warn("projects.cache-failed", { code: errCode(e) }); }
-    this.changed("cards");
   }
 
   onunload() {
     this.active = false;
+    this._connection?.resetSession?.();
     this.api = undefined;
     this.lifetime?.abort();
     clearTimeout(this.bindingsTimer);
     clearTimeout(this.linksTimer);
     if (this.reviewTimer !== undefined) this.reviewTimers?.clearInterval?.(this.reviewTimer);
-    this.unregRouter?.();
-    this.unregRouter = null;
     this.collab?.dispose();
     this.repoStateStore?.dispose();
     this.offData?.();

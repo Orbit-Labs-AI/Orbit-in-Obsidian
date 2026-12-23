@@ -8,21 +8,6 @@ export const TOOLS = {
   // and plugins/). It has one version, in its package, in suite.json and in each plugin's manifest.
   'orbit-personal': { directory: 'Obsidian/orbit-personal', branch: 'orbit-personal', baseline: '0.0.0',
     manifests: ['package.json', 'suite.json', 'plugins/orbit-personal/manifest.json', 'plugins/orbit-board/manifest.json', 'plugins/orbit-notify/manifest.json', 'plugins/orbit-split-explorer/manifest.json', 'plugins/orbit-pdf/manifest.json'] },
-  // The Team edition (orbit-collab), one suite: ten Obsidian plugins released together (eight bundled by the shared
-  // core's build.mjs: the six core plugins, Orbit Projects and, from suite 0.1.0, Orbit Cards in the
-  // tweet-card folder; plus Split Explorer and Diagrams, whose main.js is their source). The suite version lives in suite.json,
-  // which also lists the version of each plugin in the release; the core package carries the same
-  // version. Each plugin keeps its own version (baseline per plugin) and raises it only when its
-  // shipped files change. Identity carries the suite version, and its BUILD constant is the suite's
-  // release date, so device records name the suite build. Core, Identity, Board and Decisions were in
-  // use as 0.0.2 before their first release. Split Explorer was its own tool until
-  // split-explorer-v0.0.4; from suite 0.0.3 on it is released only through orbit-collab (the
-  // split-explorer branch takes no new work), so its baseline is that last separate release. Diagrams
-  // was its own tool until diagrams-v0.0.1 and joins the same way from suite 0.0.5 on (the diagrams
-  // branch takes no new work). Tweet Card was its own tool until tweet-card-v0.0.4 and joins the same
-  // way from suite 0.0.6 on (the tweet-card branch takes no new work). Orbit Projects, the tenth plugin,
-  // is new in suite 0.1.0 and was never released on its own, so its baseline is 0.0.0 and its first
-  // release is 0.0.1.
   'orbit-collab': {
     directory: 'Obsidian/orbit-collab-core', branch: 'orbit-collab', baseline: '0.0.1', manifests: ['package.json', 'suite.json'],
     paths: ['Obsidian/install.sh'], folders: ['Obsidian/installer'],
@@ -40,7 +25,7 @@ export const TOOLS = {
   },
 };
 
-const SHARED_PATHS = /^(?:README(?:\.zh-CN)?\.md|AGENTS\.md|CONTRIBUTING\.md|LICENSE|\.gitignore|\.jscpd\.json|\.oxlintrc\.json|\.markdownlint(?:-cli2)?\.jsonc|\.yamllint\.yaml|\.github\/.*|docs\/.*|scripts\/.*|Obsidian\/orbit-core\/.*|Pi\/pi-notify\/shared\/notification\.js)$/;
+const SHARED_PATHS = /^(?:(?:README|AGENTS|CONTRIBUTING)(?:\.zh-CN)?\.md|LICENSE|\.gitattributes|\.gitignore|\.jscpd\.json|\.oxlintrc\.json|\.markdownlint(?:-cli2)?\.jsonc|\.yamllint\.yaml|\.github\/.*|docs\/.*|scripts\/.*|Obsidian\/orbit-(?:core|testkit)\/.*|Pi\/pi-notify\/shared\/notification\.js)$/;
 const DATED_HEADING = /^## (\S+) (?:—|-) (\d{4}-\d{2}-\d{2})$/;
 
 const ownsPath = (tool, file) => (tool.paths ?? []).includes(file) || [tool.directory, ...Object.keys(tool.plugins ?? {}), ...(tool.folders ?? [])].some(directory => file.startsWith(`${directory}/`));
@@ -159,7 +144,7 @@ function hasShippedChanges({ readRequired, blob, baseSha, headSha, shipped, dire
 
 // A suite plugin raises its version by one patch, with its own dated notes, exactly when the files
 // it ships change against main; a plugin that ships the same files keeps its version.
-function validateSuitePlugins({ readRequired, readOptional, blob, baseSha, headSha, files, tool, approvals }) {
+function validateSuitePlugins({ readRequired, readOptional, blob, baseSha, headSha, files, name, tool, approvals }) {
   return Object.entries(tool.plugins ?? {}).map(([directory, baseline]) => {
     const pkgFile = `${directory}/package.json`;
     const oldPlugin = readOptional(baseSha, pkgFile);
@@ -169,7 +154,8 @@ function validateSuitePlugins({ readRequired, readOptional, blob, baseSha, headS
     if (changed && current === previous) throw new Error(`${directory} ships changed files: raise its version to the next patch`);
     if (!changed && current !== previous) throw new Error(`${directory} ships the same files: keep its version ${previous}`);
     if (current !== previous) {
-      checkVersion(path.basename(directory), previous, current, approvals);
+      const approvalKey = directory === tool.suite.host ? name : path.basename(directory);
+      checkVersion(approvalKey, previous, current, approvals);
       requireChangelogs(readRequired, headSha, files, directory, current);
     }
     const manifestFile = `${directory}/manifest.json`;
@@ -222,7 +208,7 @@ export function validateRelease({ base, head = 'HEAD', branch, approvals = [], t
   const level = checkVersion(name, before, version, approvals);
   validateManifests(readRequired, headSha, tool, version);
   requireChangelogs(readRequired, headSha, files, tool.directory, version);
-  const plugins = validateSuitePlugins({ readRequired, readOptional, blob, baseSha, headSha, files, tool, approvals });
+  const plugins = validateSuitePlugins({ readRequired, readOptional, blob, baseSha, headSha, files, name, tool, approvals });
   const suite = tool.suite ? validateSuiteManifest({ readRequired, headSha, tool, version, plugins }) : undefined;
   const expectedTag = `${name}-v${version}`;
   if (tag && tag !== expectedTag) throw new Error(`Expected tag ${expectedTag}, not ${tag}`);

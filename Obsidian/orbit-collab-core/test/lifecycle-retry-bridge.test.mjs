@@ -1,16 +1,11 @@
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
 
-const require = createRequire(import.meta.url);
-const here = path.dirname(fileURLToPath(import.meta.url));
-const { loadLocal } = require("./load.cjs");
-const { host } = require("./comment-dom.cjs");
-const { dispatchRequest } = loadLocal(path.join(here, "../../orbit-identity/src/request-router.js"), host);
-const ops = require("../lifecycle-service.js");
-const { LifecycleService } = ops;
+import { createObsidian } from "../../orbit-testkit/obsidian.mjs";
+
+const host = createObsidian(), { source } = host.sandbox();
+after(() => host.dispose());
+const { dispatchRequest } = source("orbit-identity/src/request-router.js"), { LifecycleService, ...ops } = source("orbit-collab-core/lifecycle-service.js");
 
 const OP = "00000000-0000-4000-8000-000000000071";
 const partial = () => ops.withState(ops.createOperation({ id: OP, action: "archive", actor: "alice", device: "d1", at: "2026-12-03T10:00:00.000Z",
@@ -18,10 +13,10 @@ const partial = () => ops.withState(ops.createOperation({ id: OP, action: "archi
 
 function bridgeFor(actor, admins = []) {
   const ran = [];
-  const plugin = { assertActive() {}, getActor: () => actor, isAdmin: login => admins.includes(login), setIssue() {}, logger: null, workspaceService: { assertWrite() {} } };
+  const plugin = { app: host.app, assertActive() {}, getActor: () => actor, isAdmin: login => admins.includes(login), setIssue() {}, logger: null, workspaceService: { assertWrite() {} } };
   const service = new LifecycleService(plugin);
   service.records.set(OP, partial());
-  service.run = async op => { ran.push(op.id); return ops.withState(op, "applied", []); };
+  service.again = async op => { ran.push(op.id); return ops.withState(op, "applied", []); };
   plugin.referencesService = () => service;
   return { plugin, ran };
 }

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 const API = "https://api.github.com";
 const etagOf = text => `"${createHash("sha1").update(text).digest("hex").slice(0, 16)}"`;
+const withoutWeakMark = tag => tag.replace(/^W\//, "");
 const sha40 = seed => createHash("sha1").update(String(seed)).digest("hex");
 
 export function pullRequest(repo, number, { title = `Pull ${number}`, author = "bob", state = "open", draft = false, requested = [], head = sha40(`${repo}#${number}`), updated = "2026-11-20T10:00:00Z", labels = [], body = "x".repeat(4000) } = {}) {
@@ -25,7 +26,7 @@ export function issue(repo, number, { title = `Issue ${number}`, author = "carol
   };
 }
 
-export function createFakeGitHub({ viewer = "alice", repos = {} } = {}) {
+export function createFakeGitHub({ viewer = "alice", repos = {}, now = () => Date.now() } = {}) {
   const log = [];
   const state = {
     viewer,
@@ -46,14 +47,14 @@ export function createFakeGitHub({ viewer = "alice", repos = {} } = {}) {
 
   function rateHeaders(resource) {
     const rate = state.rate[resource];
-    return { "x-ratelimit-resource": resource, "x-ratelimit-limit": String(rate.limit), "x-ratelimit-remaining": String(rate.remaining), "x-ratelimit-reset": String(rate.reset || Math.floor(Date.now() / 1000) + 3600) };
+    return { "x-ratelimit-resource": resource, "x-ratelimit-limit": String(rate.limit), "x-ratelimit-remaining": String(rate.remaining), "x-ratelimit-reset": String(rate.reset || Math.floor(now() / 1000) + 3600) };
   }
 
   function json(value, { headers = {}, resource = "core", ifNoneMatch = "", status = 200 } = {}) {
     const text = JSON.stringify(value);
     const etag = etagOf(text);
-    if (ifNoneMatch && ifNoneMatch === etag) return { status: 304, headers: { etag, ...rateHeaders(resource) }, text: "" };
-    return { status, headers: { "content-type": "application/json", etag, ...rateHeaders(resource), ...headers }, text };
+    if (withoutWeakMark(ifNoneMatch) === etag) return { status: 304, headers: { etag, ...rateHeaders(resource) }, text: "" };
+    return { status, headers: { "content-type": "application/json", etag: `W/${etag}`, ...rateHeaders(resource), ...headers }, text };
   }
 
   function paged(items, url, ifNoneMatch, pathForLinks) {
@@ -73,7 +74,7 @@ export function createFakeGitHub({ viewer = "alice", repos = {} } = {}) {
       return { status: 200, headers: rateHeaders("graphql"), text: JSON.stringify({ errors: [{ extensions: { code: "undefinedField" }, message: "Field 'checkRunCountsByState' doesn't exist" }] }) };
     }
     const repo = repoOf(body.variables.owner, body.variables.name);
-    const data = { rateLimit: { cost: 1, remaining: state.rate.graphql.remaining, resetAt: new Date(Date.now() + 3600e3).toISOString() }, repository: {} };
+    const data = { rateLimit: { cost: 1, remaining: state.rate.graphql.remaining, resetAt: new Date(now() + 3600e3).toISOString() }, repository: {} };
     for (const match of query.matchAll(/p(\d+): pullRequest\(number: (\d+)\)/g)) {
       const pull = repo?.pulls.find(item => item.number === Number(match[2]));
       if (!pull) { data.repository[`p${match[1]}`] = null; continue; }
@@ -156,6 +157,7 @@ export function createFakeGitHub({ viewer = "alice", repos = {} } = {}) {
     if ((match = /^\/commits\/([0-9a-f]{40})\/check-runs$/.exec(rest))) { const runs = repo.runs[match[1]] || []; return json({ total_count: runs.length, check_runs: runs }, { ifNoneMatch }); }
     if ((match = /^\/commits\/([0-9a-f]{40})\/status$/.exec(rest))) { const statuses = repo.statuses[match[1]] || []; return json({ state: "success", statuses }, { ifNoneMatch }); }
     if ((match = /^\/commits\/([0-9a-f]{7,40})$/.exec(rest))) return json({ sha: sha40(match[1]), commit: { message: "Commit title\n\nbody", author: { name: "Bob", date: "2026-11-01T00:00:00Z" } }, author: { login: "bob" }, html_url: `https://github.com/${repo.name}/commit/${sha40(match[1])}`, files: [{ filename: "a" }] }, { ifNoneMatch });
+    if ((match = /^\/branches\/(.+)$/.exec(rest))) return json({ name: match[1], commit: { sha: state.refs.get(`${repo.name}:${decodeURIComponent(match[1])}`) || sha40(match[1]), commit: { committer: { date: "2026-11-20T00:00:00Z" } } } }, { ifNoneMatch });
     if ((match = /^\/git\/ref\/heads\/(.+)$/.exec(rest))) {
       const sha = state.refs.get(`${repo.name}:${decodeURIComponent(match[1])}`);
       if (!sha) return { status: 404, headers: rateHeaders("core"), text: "{}" };
@@ -172,7 +174,7 @@ export function createFakeGitHub({ viewer = "alice", repos = {} } = {}) {
     state.inFlight++;
     state.maxInFlight = Math.max(state.maxInFlight, state.inFlight);
     try {
-      await new Promise(resolve => setImmediate(resolve));
+      await Promise.resolve();
       for (const hold of state.holds) if (hold.match(entry)) await hold.gate;
       const answer = route(method, parsed, headers, body ? JSON.parse(body) : null);
       entry.status = answer.status;

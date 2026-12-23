@@ -1,11 +1,11 @@
 {
   "startup": {
     "bytes": {
-      "main": 733448,
+      "main": 874629,
       "styles": 298
     },
     "evaluation": {
-      "ratio": 1.43,
+      "ratio": 1.4,
       "nodeMajor": 26,
       "arch": "arm64"
     },
@@ -14,10 +14,10 @@
       "timerWaits": 0,
       "processes": 0,
       "networkRequests": 0,
-      "synchronousFileCalls": 0,
+      "synchronousFileCalls": 1,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 24
+      "modulesEvaluated": 28
     },
     "bootModules": [
       "orbit-core/runtime/capabilities.js",
@@ -27,7 +27,6 @@
       "orbit-core/split-explorer/disk-move.js",
       "orbit-core/split-explorer/explorer-core.js",
       "orbit-core/split-explorer/hidden.js",
-      "orbit-core/split-explorer/history.js",
       "orbit-core/split-explorer/obsidian-hooks.js",
       "orbit-core/split-explorer/rules.js",
       "orbit-core/split-explorer/settings-core.js",

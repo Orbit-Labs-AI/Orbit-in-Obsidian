@@ -19,6 +19,8 @@ function splitWidth(label) {
   return { name: label.slice(0, m.index), width: Number(m[1]) };
 }
 
+const shownWidth = (text) => Number(/\|(\d{2,4})$/.exec(text ?? '')?.[1]) || null;
+
 function parseNamedAt(str, pos) {
   if (str[pos] !== '[') return null;
   let i = pos + 1;
@@ -113,6 +115,32 @@ function matchLinkLine(text, named) {
   return isCard(link, named) ? link : null;
 }
 
+function protectedLines(lines, count = lines.length) {
+  const classify = require('../../orbit-core/markdown/fences').lineClassifier();
+  const blocked = new Uint8Array(count);
+  const propertiesEnd = require('../../orbit-core/markdown/frontmatter').frontmatterLastLine(lines);
+  for (let i = 0; i < count; i += 1) {
+    if (i <= propertiesEnd || classify(i ? lines[i] : lines[i].replace(/^\uFEFF/, '')).protected) blocked[i] = 1;
+  }
+  return blocked;
+}
+
+function uniqueLink(lines, section, matches) {
+  const last = Math.min(section?.lineEnd ?? lines.length - 1, lines.length - 1);
+  const blocked = protectedLines(lines, last + 1);
+  let found = null;
+  for (let i = section?.lineStart ?? 0; i <= last; i += 1) {
+    if (blocked[i]) continue;
+    const link = parseLinkLine(lines[i]);
+    if (!link || !matches(link)) continue;
+    if (found) return null;
+    found = { index: i, link };
+  }
+  return found;
+}
+
+const insideBlock = (text, line) => Boolean(protectedLines(text.split('\n'), line + 1)[line]);
+
 function sectionDigest(str) {
   let h1 = 0x811c9dc5;
   let h2 = 0x9e3779b1;
@@ -124,10 +152,15 @@ function sectionDigest(str) {
   return `${str.length}:${h1.toString(36)}:${h2.toString(36)}`;
 }
 
+function withoutWidth({ name }) {
+  const prefix = splitWidth(name).name;
+  return prefix === name ? name : prefix + '\\' + name.slice(prefix.length);
+}
+
 function switchLink(text, on, named, short) {
   const link = parseLinkLine(text);
-  if (!link) return null;
-  const label = link.bare ? escapeLabel(short(link.url)) : on ? link.label : link.name;
+  if (!link || (link.title && link.title !== 'card' && link.title !== 'nocard')) return null;
+  const label = link.bare ? escapeLabel(short(link.url)) : on ? link.label : withoutWidth(link);
   const title = on ? 'card' : link.id && (link.bare || named) ? 'nocard' : '';
   return { from: link.start, to: link.end, insert: linkMarkdown(label, link.url, title), url: link.url };
 }
@@ -140,7 +173,7 @@ function resizeLink(text, width, short) {
     const insert = linkMarkdown(`${escapeLabel(short(link.url))}${size}`, link.url, 'card');
     return { from: link.start, to: link.end, insert, url: link.url };
   }
-  return { from: link.start + 1, to: link.start + 1 + link.label.length, insert: `${link.name}${size}`, url: link.url };
+  return { from: link.start + 1, to: link.start + 1 + link.label.length, insert: size ? link.name + size : withoutWidth(link), url: link.url };
 }
 
 function sameUrl(a, b) {
@@ -234,6 +267,6 @@ function fetchable(href) {
 }
 
 module.exports = {
-  LINE_PREFIX, postIdOf, splitWidth, parseLinkLine, isCard, matchLinkLine, escapeLabel,
-  linkMarkdown, switchLink, resizeLink, sameUrl, safeUrl, sectionDigest, ipFamily, isPublicIP, fetchable,
+  LINE_PREFIX, protectedLines, uniqueLink, insideBlock, postIdOf, splitWidth, parseLinkLine, isCard, matchLinkLine, escapeLabel,
+  linkMarkdown, switchLink, resizeLink, shownWidth, sameUrl, safeUrl, sectionDigest, ipFamily, isPublicIP, fetchable,
 };

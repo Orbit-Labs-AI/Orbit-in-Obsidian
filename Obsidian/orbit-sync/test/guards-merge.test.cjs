@@ -1,13 +1,67 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { mergeFile } = require("../src/merge");
+const { copyPath, isCopyOf, mergeFile } = require("../src/merge");
 
 const BOM = "\uFEFF";
 const bytes = text => (text === null ? null : Buffer.from(text, "utf8"));
 const merge = (path, base, ours, theirs, extra = {}) => mergeFile({ path, base: bytes(base), ours: bytes(ours), theirs: bytes(theirs), ...extra });
 const textOf = result => (result.content === null ? null : result.content.toString("utf8"));
 const MARKERS = /^(?:<{7}|={7}|>{7})/m;
+
+test("a newly added property block stays above a new first line in either merge order", () => {
+  const base = "Body\n", added = "First\n" + base, block = "---\ntags: [a]\n---\n", tagged = block + base;
+  for (const [ours, theirs] of [[added, tagged], [tagged, added]]) {
+    const result = merge("note.md", base, ours, theirs);
+    assert.equal(textOf(result), block + added);
+    assert.equal(result.conflicts.length, 0);
+  }
+});
+
+const { bannerLine } = require("../../orbit-core/collab/review-state");
+const decision = "3f2b8c1e-5a6d-4e7f-9a1b-2c3d4e5f6a7b";
+const reviewLine = (state, actor, id = decision) => bannerLine(state, ["bob", "carol"], actor, id);
+const reviewPage = (line, next = "Body") => `---\nReviewer:\n  - bob\n  - carol\n---\n\n${line}\n${next}\n`;
+
+test("concurrent review verdicts for the same request keep a single generated line, with a request for changes taking precedence", () => {
+  for (const start of ["pending", "revised"]) {
+    for (const [a, b] of [["approved", "approved"], ["approved", "changes-requested"], ["changes-requested", "approved"]]) {
+      const folded = line => line.replace("]", "]-"), left = folded(reviewLine(a, "bob")), right = folded(reviewLine(b, "carol"));
+      const result = merge("note.md", reviewPage(folded(reviewLine(start))), reviewPage(left), reviewPage(right));
+      assert.equal(result.conflicts.length, 0);
+      assert.equal(textOf(result), reviewPage(b === "changes-requested" ? right : left));
+    }
+  }
+});
+
+test("a real conflict next to a generated review line stays attached to the edited passage", () => {
+  const mine = reviewLine("approved", "bob"), theirs = reviewLine("changes-requested", "carol");
+  const result = merge("note.md", reviewPage(reviewLine("pending")), reviewPage(mine, "Monday"), reviewPage(theirs, "Friday"));
+  assert.equal(textOf(result), reviewPage(theirs, "Monday"));
+  assert.equal(result.conflicts.length, 1);
+  const [conflict] = result.conflicts;
+  assert.equal(conflict.ours.trim(), "Monday");
+  assert.equal(conflict.theirs.trim(), "Friday");
+  assert.equal(textOf(result).slice(conflict.from, conflict.to).trim(), "Monday");
+});
+
+test("manual review wording, folds, ambiguous hooks, examples and unrelated decisions are not generated verdicts", () => {
+  const base = reviewLine("pending"), mine = reviewLine("approved", "bob"), theirs = reviewLine("changes-requested", "carol");
+  for (const [path, a, b, c] of [
+    ["note.md", base, mine + " edited", theirs],
+    ["note.md", base + " edited", mine, theirs],
+    ["note.md", base, mine.replace("]", "]+"), theirs],
+    ["note.md", base, mine, reviewLine("changes-requested", "carol", decision.replace(/^3/, "4"))],
+    ["note.md", base, mine, reviewLine("changes-requested", "someone-else")],
+    ["note.md", ...[base, mine, theirs].map(s => s.replace("|orbit-review-" + decision, ""))],
+    ["note.md", ...[base, mine, theirs].map(s => s + "\n\n" + base)],
+    ["note.md", ...[base, mine, theirs].map(s => "~~~md\n" + s + "\n~~~")],
+    ["note.txt", base, mine, theirs],
+  ]) {
+    const result = merge(path, reviewPage(a), reviewPage(b), reviewPage(c));
+    assert.ok(result.conflicts.length > 0, `${path}: ${b}`);
+  }
+});
 
 function seededRandom(seed) {
   let state = seed;
@@ -48,6 +102,24 @@ test("Line endings and the byte-order mark follow ours: ours' byte-order mark an
 test("A missing final newline stays missing, and two additions at the same place both stay", () => {
   assert.equal(textOf(merge("n.md", "a\nb", "a\nb\nc", "z\na\nb")), "z\na\nb\nc");
   assert.equal(textOf(merge("n.md", "# Log\n\n- one\n", "# Log\n\n- one\n- mine\n", "# Log\n\n- one\n- theirs\n")), "# Log\n\n- one\n- mine\n- theirs\n");
+});
+
+test("Merging a finished merge with the same other side again changes nothing: no added passage appears twice", () => {
+  const base = "# Log\n\n- one\n", theirs = `${base}- theirs\n`;
+  for (const mine of ["- mine\n", "- mine\n\nMore words.\n", "- theirs\n- mine\n"]) {
+    const once = textOf(merge("n.md", base, base + mine, theirs));
+    assert.equal(once.split("- theirs\n").length, 2, once);
+    assert.equal(textOf(merge("n.md", base, once, theirs)), once);
+    assert.equal(textOf(merge("n.md", base, theirs, once)), once);
+  }
+});
+
+test("A paragraph that both sides added at one place appears once, also beside blank lines and another change", () => {
+  const base = "First.\nSecond.\n\n", pulled = "First.\nSecond.\n\nPulled.\n\n", editor = "First.\n\nTyped.\nSecond.\n\nPulled.\n\n";
+  for (const result of [merge("n.md", base, editor, pulled), merge("n.md", base, pulled, editor)]) {
+    assert.equal(textOf(result), editor);
+    assert.equal(result.conflicts.length, 0);
+  }
 });
 
 test("Where both sides changed the same words the note keeps ours, and the conflict record carries theirs and the base", () => {
@@ -138,4 +210,29 @@ test("A merge never writes conflict markers, keeps every line ours added, and ke
     for (const line of ours) if (!inBase.has(line)) assert.ok(inResult.has(line), `round ${round}: ours' line ${JSON.stringify(line)}`);
     for (const line of theirs) if (!inBase.has(line) && !ours.includes(line)) assert.ok(inResult.has(line) || quoted.includes(line), `round ${round}: theirs' line ${JSON.stringify(line)}`);
   }
+});
+
+const numbered = (...items) => `# 清单\n\n${items.map((item, n) => `${n + 1}. ${item}\n`).join("")}`;
+const [NEEDS, DRAFT, OFFERS, CONTRACT] = ["收集客户的需求", "写出方案的初稿", "找供应商要报价", "和法务签好合同"];
+
+test("two members who each delete another item of a numbered list lose neither deletion without a question", () => {
+  const base = numbered(NEEDS, DRAFT, OFFERS, CONTRACT), sides = [numbered(DRAFT, OFFERS, CONTRACT), numbered(NEEDS, OFFERS, CONTRACT)];
+  for (const [ours, theirs] of [sides, [...sides].reverse()]) {
+    const result = merge("note.md", base, ours, theirs), text = textOf(result);
+    assert.ok(result.conflicts.length || ![NEEDS, DRAFT].some(item => text.includes(item)), `a deleted item is back:\n${text}`);
+  }
+});
+
+test("an item of a numbered list never stands in its old and its new form without a question", () => {
+  const next = "找供应商要最低报价", base = numbered(NEEDS, DRAFT, OFFERS, CONTRACT);
+  const result = merge("note.md", base, numbered(DRAFT, next, CONTRACT), numbered(DRAFT, OFFERS, CONTRACT)), text = textOf(result);
+  assert.ok(result.conflicts.length || (text.includes(next) && !text.includes(OFFERS)), text);
+});
+
+test("the name of a conflict copy is known again for its own file, and no other name is", () => {
+  const when = new Date(2026, 10, 20, 10, 5), copies = ["notes/plan.md", "plan", "a.b/c.tar.gz", "d/x.excalidraw.md", ".gitignore", "notes/plan (conflict bob 2026-11-19 0900).md", "公司/周会 (终稿).docx"];
+  for (const path of copies) for (const login of ["bob", "Anna (Berlin)", ""]) assert.ok(isCopyOf(copyPath(path, login, when), path), `${path} by ${login}`);
+  const copy = "notes/plan (conflict bob 2026-11-20 1005).md";
+  for (const other of ["notes/plan.txt", "notes/plan 2.md", "plan.md", "other/plan.md", "notes/plan"]) assert.equal(isCopyOf(copy, other), false, other);
+  for (const name of ["", "notes/plan.md", "notes/plan (conflict bob).md", "notes/plan (conflict bob 2026-11-20 1005)/x.md", "notes/plan (conflict a/b 2026-11-20 1005).md"]) assert.equal(isCopyOf(name, "notes/plan.md"), false, name);
 });

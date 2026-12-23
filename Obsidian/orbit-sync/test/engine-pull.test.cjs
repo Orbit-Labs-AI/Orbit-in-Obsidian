@@ -27,6 +27,22 @@ test("a poll that fetches nothing keeps the visible state, fires no pull event a
   } finally { s.cleanup(); }
 });
 
+test("a note that is only half on the disk is not committed, and goes out as soon as it is whole", async () => {
+  const s = scratchRepos();
+  try {
+    let half = true;
+    const bob = engineFor(s, s.bob, { hooks: { notes: { composing: () => [], paths: () => [], expect() {}, settle: async () => [], isHalfWritten: p => half && p === "notes/half.md" } } });
+    s.write(s.bob, "notes/half.md", "first li");
+    s.write(s.bob, "notes/whole.md", "whole\n");
+    await bob.cycle("manual");
+    assert.deepEqual([s.remoteText("notes/half.md"), s.remoteText("notes/whole.md")], [null, "whole\n"]);
+    half = false;
+    s.write(s.bob, "notes/half.md", "first line\n");
+    await bob.cycle("manual");
+    assert.equal(s.remoteText("notes/half.md"), "first line\n");
+  } finally { s.cleanup(); }
+});
+
 test("the status shows syncing only while a cycle commits, pulls or pushes", async () => {
   const s = scratchRepos();
   try {
@@ -85,15 +101,17 @@ test("a pull announces its paths without rename detection before the fast-forwar
 test("every announced pull is closed by a pulled event, also when the fast-forward fails", async () => {
   const s = scratchRepos();
   try {
-    let refuse = true;
+    let refuse = false;
     const events = [];
     const real = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
-    const git = failing(real, args => { const hit = refuse && args[0] === "merge" && args.includes("--ff-only"); if (hit) refuse = false; return hit; }, "error: the fast-forward failed for a test");
+    const git = failing(real, args => refuse && args[0] === "update-ref", "error: the pull failed for a test");
     const bob = new SyncEngine({ git, fs: fs.promises, root: s.bob, settings: { fetchMs: 10000 }, hooks: { pulling: detail => events.push(["pulling", detail]), pulled: detail => events.push(["pulled", detail]) } });
     await bob.cycle("manual");
     const before = s.head(s.bob);
     s.commitAs(s.maint, "maint", { "notes/maint.md": "maint\n" });
+    refuse = true;
     await bob.cycle("timer");
+    refuse = false;
     assert.equal(bob.status().state, "error");
     assert.deepEqual(events.map(event => event[0]), ["pulling", "pulled"]);
     assert.deepEqual(events[1][1], { ...events[1][1], before, after: before, added: [], modified: [], deleted: [], changed: [], failed: true });
@@ -108,13 +126,13 @@ test("a fast-forward pull asks Git for its paths once and reads both tips from t
   const s = scratchRepos();
   try {
     const calls = [];
-    const bob = engineFor(s, s.bob, { calls, hooks: { editors: async list => { await list(); await list(); return null; } } });
+    const bob = engineFor(s, s.bob, { calls, hooks: { notes: { composing: () => ["notes/other.md"], paths: () => ["notes/maint.md"], expect() {}, settle: async () => [] } } });
     await bob.cycle("manual");
     s.commitAs(s.maint, "maint", { "notes/maint.md": "maint\n", "notes/a.md": null });
     calls.length = 0;
     await bob.cycle("timer");
     assert.equal(s.read(s.bob, "notes/maint.md"), "maint\n");
-    assert.deepEqual(calls.filter(args => args[0] === "diff").map(args => args.slice(0, 3)), [["diff", "--name-status", "--no-renames"]]);
+    assert.deepEqual(calls.filter(args => args[0] === "diff").map(args => args.slice(0, 4)), [["diff", "--raw", "--no-abbrev", "--no-renames"]]);
     assert.deepEqual(calls.filter(args => args[0] === "rev-parse"), []);
   } finally { s.cleanup(); }
 });
@@ -131,7 +149,7 @@ test("a push asks Git once for what goes out, without a separate check that the 
     await bob.cycle("change");
     assert.equal(s.remoteText("notes/bob.md"), "bob\n");
     assert.deepEqual(calls.filter(args => args[0] === "rev-parse"), []);
-    assert.deepEqual(calls.filter(args => args[0] === "diff" && args.includes("HEAD")).map(args => args.slice(0, 3)), [["diff", "--name-status", "--no-renames"]]);
+    assert.deepEqual(calls.filter(args => args[0] === "diff").map(args => args.slice(0, 3)), [["diff", "--name-status", "--no-renames"]]);
   } finally { s.cleanup(); }
 });
 
@@ -206,7 +224,7 @@ test("a pull moves the branch only to the remote commit it checked, even when an
     const { execFileSync } = require("node:child_process");
     let raced = false;
     const racing = (binary, args, ...rest) => {
-      if (!raced && args.includes("merge") && args.includes("--ff-only")) {
+      if (!raced && args.includes("update-ref")) {
         raced = true;
         s.commitAs(s.bob, "lands during the pull", { "notes/late.md": "late\n" });
         execFileSync("git", ["fetch", "-q", "origin"], { cwd: s.maint, env: s.env, stdio: "pipe" });
@@ -229,14 +247,41 @@ test("a pull moves the branch only to the remote commit it checked, even when an
   } finally { s.cleanup(); }
 });
 
+test("a box ticked in the second in which Sync looked at the note is shared, also when a pull lands right after it", async t => {
+  const s = scratchRepos(), PAGE = "notes/plan.md", [OPEN, DONE] = ["- [ ] Send the list\n", "- [x] Send the list\n"], [file, index] = [PAGE, ".git/index"].map(name => path.join(s.bob, name)), SECOND = 1_700_000_000;
+  t.after(s.cleanup);
+  s.git(s.bob, "config", "core.trustctime", "false");
+  const save = text => { s.write(s.bob, PAGE, text); fs.utimesSync(file, SECOND, SECOND); };
+  let looked = false;
+  const git = createGit({ cwd: s.bob, binary: "git", env: s.env, execFile: (binary, args, options, done) => {
+    if (looked && args.includes("fetch")) { looked = false; fs.utimesSync(index, SECOND, SECOND); save(DONE); }
+    return execFile(binary, args, options, done);
+  } });
+  const bob = engineFor(s, s.bob, { git });
+  save(OPEN);
+  bob.touch(PAGE);
+  await bob.cycle("manual");
+  s.commitAs(s.maint, "the team goes on", { "notes/maint.md": "maint\n" });
+  looked = true;
+  bob.touch(PAGE);
+  await bob.cycle("change");
+  assert.deepEqual([s.read(s.bob, "notes/maint.md"), s.read(s.bob, PAGE), looked], ["maint\n", DONE, false]);
+  bob.touch(PAGE);
+  await bob.cycle("change");
+  assert.deepEqual([s.remoteText(PAGE), bob.status().state], [DONE, "synced"]);
+});
+
 test("REV-1: a second forged change of a file that this maintainer device rolled back is pulled without a copy, and the device keeps the trusted version", async () => {
   const s = scratchRepos();
   try {
     const BUILD = ".obsidian/plugins/demo/main.js", TRUSTED = "trusted\n";
     s.commitAs(s.maint, "trusted build", { [BUILD]: TRUSTED });
     const restore = () => fs.writeFileSync(path.join(s.maint, ...BUILD.split("/")), TRUSTED);
+    let held = false;
     const maint = engineFor(s, s.maint, { hooks: {
-      verifyObsidian: ({ changed }) => { if (!changed.includes(BUILD)) return { rolledBack: [] }; restore(); return { rolledBack: [BUILD] }; },
+      verifyObsidian: ({ changed }) => { if (!changed.includes(BUILD)) return { rolledBack: [] }; restore(); held = true; return { rolledBack: [BUILD] }; },
+      keepsLocal: path => held && path === BUILD,
+      settleConfig: ({ lent }) => (held && !lent.has(BUILD) ? [{ path: BUILD, reason: "untrusted configuration rolled back locally" }] : []),
       afterRevert: paths => { if (paths.includes(BUILD)) restore(); },
     } });
     await maint.cycle("manual");

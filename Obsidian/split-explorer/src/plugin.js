@@ -7,6 +7,9 @@ const policy = require('./collab/policy');
 registerCatalogs([
   () => require('../../orbit-core/locales/shared/loading'),
   () => require('../../orbit-core/locales/shared/common'),
+  () => require('../../orbit-core/locales/shared/split-explorer'),
+  () => require('../../orbit-core/locales/collab/plugin-data'),
+  () => require('../../orbit-core/locales/collab/split-explorer'),
 ]);
 
 class SplitExplorerPlugin extends SplitExplorerCorePlugin {
@@ -39,36 +42,5 @@ for (const name of [
 ]) {
   SplitExplorerPlugin.prototype[name] = function (...a) { return this.suite.reviews[name](...a); };
 }
-
-let cachedExports = null;
-Object.defineProperty(SplitExplorerPlugin, '__exports', {
-  enumerable: false,
-  get() {
-    if (!cachedExports) {
-      const stringsCore = require('../../orbit-core/split-explorer/strings-core');
-      const bag = {
-        ...require('../../orbit-core/split-explorer/constants'),
-        ...require('../../orbit-core/split-explorer/settings-core'),
-        ...stringsCore,
-        ...require('../../orbit-core/split-explorer/rules'),
-        ...require('../../orbit-core/split-explorer/hidden'),
-        ...require('../../orbit-core/split-explorer/disk-move'),
-        ...require('../../orbit-core/split-explorer/history'),
-        ...require('../../orbit-core/split-explorer/classifier'),
-        ...require('../../orbit-core/split-explorer/obsidian-hooks'),
-        ...require('../../orbit-core/split-explorer/modals'),
-        ...policy,
-        ...require('./collab/reviews'),
-        ...require('../../orbit-core/split-explorer/settings-tab'),
-        SplitExplorerCorePlugin,
-        SplitExplorerPlugin,
-      };
-      Object.defineProperty(bag, 'T', { enumerable: true, get: () => stringsCore.getT() });
-      Object.defineProperty(bag, 'sections', { enumerable: true, get: () => require('../../orbit-core/split-explorer/sections') });
-      cachedExports = Object.freeze(bag);
-    }
-    return cachedExports;
-  },
-});
 
 module.exports = SplitExplorerPlugin;

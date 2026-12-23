@@ -5,8 +5,10 @@ const kit = require("../../orbit-collab-core/ui-kit");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { formatFrequency } = require("../../orbit-collab-core/pickers");
 const { STATUSES, PRIORITIES } = require("../../orbit-core/collab/core-constants");
-const { pluginApi, friendly, titleCase, conflicted, display, openMenu, memberEntries, MENTION_KINDS, kitLoading } = require("./ui");
-const { INVOLVED } = require("./panels");
+const {
+  pluginApi, friendly, titleCase, conflicted, display, openMenu, memberEntries, MENTION_KINDS, INVOLVED,
+  kitLoading, projectRootOf,
+} = require("./ui");
 const { BOARD_TABS: TABS, categoryOfTab, groupStarts } = require("../../orbit-collab-core/categories");
 
 const LAYOUTS = [["list", "List", "list"], ["table", "Table", "table-2"], ["board", "Board", "columns-3"], ["whiteboard", "Whiteboard", "waypoints"]];
@@ -60,6 +62,8 @@ const SEARCH_DELAY = 150;
 const ARCHIVED_GROUP = "decisions:archived";
 const REFRESH_DEADLINE_MS = 120000;
 
+const tabIds = () => TABS.map(([id]) => id);
+const isTab = id => tabIds().includes(id);
 const plain = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const oneOf = (list, v) => list.some(([id]) => id === v) ? v : undefined;
 const flag = v => typeof v === "boolean" ? v : undefined;
@@ -100,11 +104,6 @@ function tabPrefs(tab, raw) {
   }
   if (plain(raw.filters)) out.filters = Object.fromEntries((FILTERS[tab] || []).map(f => [f, valuesOf(raw.filters[f])]).filter(([, l]) => l.length));
   return out;
-}
-
-function projectRootOf(value) {
-  const path = typeof value === "string" ? value.trim().replace(/^\/+|\/+$/g, "") : "";
-  return path && path.length <= 512 && !/[\\:*?\x22<>|\u0000-\u001f]/.test(path) && path.split("/").every(p => p && p !== "." && p !== ".." && !p.startsWith(".")) ? path : "项目";
 }
 
 function teamPrefsFrom(data) {
@@ -315,12 +314,12 @@ const viewOptions = {
 
   primaryFor(mode) {
     const app = this.app || this.plugin.app;
-    if (mode === "tasks") return { label: "New task", action: "new-task", run: () => new (require("./task-modals").TaskEditorModal)(this.plugin).open() };
+    if (mode === "tasks") return { label: "New task", action: "new-task", run: () => new (require("./task-editor").TaskEditorModal)(this.plugin).open() };
     const decisions = pluginApi(app, "orbit-decisions");
     if (mode === "decisions" && typeof decisions?.create === "function") {
       return { label: "New decision", action: "new-decision", run: () => { void this.plugin.run("New decision", () => decisions.create(), this.primaryButton, this); } };
     }
-    if (mode === "notices" && require("./panels").notifyApi(app)) {
+    if (mode === "notices" && require("./notice-dialog").notifyApi(app)) {
       return { label: "New notice", action: "new-notice", run: () => { void this.plugin.run("New notice", () => this.composeNotice(), this.primaryButton, this); } };
     }
     return null;
@@ -657,7 +656,6 @@ const viewOptions = {
       archivedOpen: !this.isFolded(ARCHIVED_GROUP, "decisions", true),
       postsKind: kinds.length === 1 ? kinds[0] : "all",
       postsStatus: this.opt("state", "posts"),
-      projectRoot: this.plugin.prefs?.projectRoot,
     };
   },
 
@@ -748,7 +746,7 @@ const viewOptions = {
     const one = l => (l || []).length === 1 ? l[0] : "";
     return {
       filters: {
-        assignee: this.state.filters.assignee,
+        assignee: this.tabMember("tasks"),
         status: one(f.status),
         priority: one(f.priority),
         label: one(f.labels),
@@ -768,7 +766,7 @@ const viewOptions = {
       const v = rec.values;
       const f = v.filters || {};
       const split = s => String(s || "").split("\n").map(i => i.trim()).filter(Boolean);
-      this.state.filters.assignee = typeof f.assignee === "string" ? f.assignee : "";
+      const assignee = typeof f.assignee === "string" ? f.assignee : "";
       this.state.filters.query = typeof f.query === "string" ? f.query : "";
       this.state.filters.cycle = typeof f.cycle === "string" ? f.cycle : "";
       const next = { status: split(f.status), priority: split(f.priority), labels: split(f.label), project: split(f.project) };
@@ -776,10 +774,8 @@ const viewOptions = {
       if (v.groupBy === "status" || v.groupBy === "assignee") this.setOpt("groupBy", v.groupBy, "tasks");
       if (SHARED_SORTS.includes(v.sortBy)) this.setOpt("sort", v.sortBy, "tasks");
       this.searchControl.set(this.state.filters.query);
-      if (this.mode !== "tasks") {
-        this.selectTab("tasks", this.state.filters.assignee);
-        return;
-      }
+      this.selectTab("tasks", assignee);
+      return;
     }
     this.renderData();
   },
@@ -809,15 +805,14 @@ const viewOptions = {
       },
       { title: "Export visible items to Canvas", icon: "layout-dashboard", disabled: !exportable, action: () => this.exportCanvas() },
       { title: "Scan scope…", icon: "folder-search", disabled: !this.plugin.provider()?.workspace, action: () => new (require("./modals").ScopeModal)(this.plugin).open() },
-      this.mode === "tasks" && { title: "Migrate personal tasks to database", icon: "database", disabled: !snap.canWrite, action: () => this.plugin.migrateTasksCommand?.(this) },
       "separator",
       ...snap.views.map(v => ({
         title: "Apply shared view", label: friendly(v.values.name) || t("Unnamed view"), icon: "bookmark",
         checked: v.id === this.selectedViewId, disabled: conflicted(v), action: () => this.applySavedView(v.id),
       })),
       { title: "Save current view…", icon: "bookmark-plus", disabled: !snap.canWrite, action: () => this.openSaveView() },
-    ].filter(Boolean), event, anchor, this);
+    ], event, anchor, this);
   },
 };
 
-module.exports = { viewOptions, TABS, NATURAL, FIELDS, teamPrefsFrom, projectRootOf };
+module.exports = { viewOptions, TABS, NATURAL, FIELDS, teamPrefsFrom, tabIds, isTab };

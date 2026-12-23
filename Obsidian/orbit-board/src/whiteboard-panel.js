@@ -1,16 +1,16 @@
 "use strict";
 
-const { Menu } = require("obsidian");
+const { Menu, Notice } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const graph = require("../../orbit-collab-core/task-graph");
 const { statusChip } = require("../../orbit-collab-core/pickers");
-const { element, assigneesOf, dueLabel, isOverdue, MENTION_KINDS, errorText, plainTitleOf, memberLabelMap, kitControls } = require("./ui");
+const { element, assigneesOf, waitingOf, dueLabel, isOverdue, MENTION_KINDS, errorText, plainTitleOf, memberLabelMap, kitControls } = require("./ui");
 const { addRelation, removeRelation } = require("./modals");
 
 const CARD = Object.freeze({ width: 240, height: 96 });
 const SNAP = 8, CULL = 240, MIN_Z = 0.25, MAX_Z = 2, Z_STEP = 1.25, WHEEL_Z = 0.002;
-const SAVE_MS = 5000, TIDY_MS = 4000, GAP = 32, COLS = 8, LAYER_GAP = 24, FIT_PAD = 48;
+const SAVE_MS = 5000, SAVE_RETRY_MAX_MS = 300000, TIDY_MS = 4000, GAP = 32, COLS = 8, LAYER_GAP = 24, FIT_PAD = 48;
 const SVG = "http://www.w3.org/2000/svg";
 const CONNECT = Object.freeze([["parent", "As subtask", "list-tree"], ["blocks", "Finish this first", "arrow-right"], ["related", "Relate", "link"]]);
 const EDGE_TITLES = Object.freeze({ parent: "Subtask", blocks: "Prerequisite", related: "Related task" });
@@ -56,7 +56,7 @@ function stateOf(view) {
   if (view.wb) return view.wb;
   const wb = view.wb = {
     x: 40, y: 40, zoom: 1, folded: new Map(), pending: new Map(), saved: new Map(), errors: new Map(),
-    selected: "", unsupported: false, loading: null, timer: 0, tidyTimer: 0,
+    selected: "", unsupported: false, loading: null, batches: new Map(), closing: false, tidyTimer: 0,
     nodes: [], byId: new Map(), edges: [], edgesById: new Map(), cycles: new Set(), snapshot: null,
     cards: new Map(), edgeEls: new Map(), edgesBuilt: false, defsEl: null,
     auto: new Map(), autoKey: "", view: null, rect: null, mergedRead: null,
@@ -75,6 +75,55 @@ function stateOf(view) {
     }
   }
   return wb;
+}
+
+function moveOrigin(wb, id, actor) {
+  return wb.batches.get(actor)?.pending.get(id)?.origin || { position: wb.folded.get(id) || null };
+}
+
+function queueMoves(view, nodes, actor = view.plugin.provider()?.getActor?.()) {
+  if (!nodes.length) return null;
+  const wb = view.wb;
+  if (!actor) { view.showStatus(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing.")); return null; }
+  let batch = wb.batches.get(actor);
+  if (!batch) {
+    batch = { actor, pending: new Map(), timer: 0, failures: 0, error: "", notified: "" };
+    wb.batches.set(actor, batch);
+  }
+  for (const n of nodes) {
+    n.origin ||= moveOrigin(wb, n.id, actor);
+    batch.pending.set(n.id, n);
+  }
+  if (wb.snapshot?.actor === actor) wb.pending = batch.pending;
+  view.plugin.unsavedLayouts?.add(view);
+  return batch;
+}
+
+function saveAfter(view, batch, delay) {
+  clearTimeout(batch.timer);
+  batch.timer = setTimeout(() => { batch.timer = 0; void view.wbSave(batch); }, delay);
+}
+
+function layoutSaved(view, batch) {
+  const wb = view.wb;
+  if (batch.pending.size || wb.batches.get(batch.actor) !== batch) return;
+  clearTimeout(batch.timer);
+  wb.batches.delete(batch.actor);
+  if (!wb.batches.size) view.plugin.unsavedLayouts?.delete(view);
+  if (batch.error && view.statusText?.textContent === batch.error) view.showStatus("");
+  batch.failures = 0;
+  batch.error = batch.notified = "";
+}
+
+function layoutRefused(view, batch, error) {
+  const retries = view.plugin.active !== false, value = errorText(error);
+  const text = retries ? t("The new card positions are not saved yet; Orbit tries again: {error}", { error: value }) : t("{field}: {value}", { field: t("Save layout"), value });
+  if (view.wb.closing || !retries || !view.board?.isConnected) {
+    if (batch.notified !== text) { new Notice(text); batch.notified = text; }
+  } else if (view.statusText?.textContent !== text) view.showStatus(text);
+  batch.error = text;
+  batch.failures += 1;
+  if (retries && !batch.timer) saveAfter(view, batch, Math.min(SAVE_MS * 2 ** batch.failures, SAVE_RETRY_MAX_MS));
 }
 
 function scheduleFrame(view, key, run, shouldMeasure = false) {
@@ -195,11 +244,11 @@ function placeCard(card, p) {
 }
 
 function patchCard(view, card, task) {
-  const wb = view.wb, v = task.values, st = statusChip(task), people = assigneesOf(task);
+  const wb = view.wb, v = task.values, st = statusChip(task), people = assigneesOf(task), waiting = waitingOf(task);
   const labels = memberLabelMap(wb?.snapshot), err = wb?.errors?.get(task.id) || "";
   const sig = JSON.stringify([
     plainTitleOf(task), v.status || "", st.text, st.tone,
-    v.due ? [dueLabel(v.due), isOverdue(v)] : null, people, people.map(l => labels.get(l) || ""), err, language(),
+    v.due ? [dueLabel(v.due), isOverdue(v)] : null, people, waiting, people.map(l => labels.get(l) || ""), err, language(),
   ]);
   card._wbTask = task;
   if (card.dataset.wbSig === sig) return;
@@ -211,7 +260,7 @@ function patchCard(view, card, task) {
   const meta = element(card, "div", "orbit-board-wb-meta"), kitChip = kitControls().chip;
   kitChip(meta, { text: st.text, tone: st.tone, size: "s" });
   if (v.due) kitChip(meta, { text: dueLabel(v.due), tone: isOverdue(v) ? "red" : "gray", size: "s" }).classList.add("orbit-board-due");
-  if (people.length) view.renderPeople(meta, people, wb.snapshot, { max: 3 });
+  if (people.length || waiting.length) view.renderPeople(meta, people, wb.snapshot, { max: 3, waiting });
   if (err) {
     const line = element(card, "p", "orbit-board-wb-error");
     line.textContent = line.title = err;
@@ -426,9 +475,9 @@ function build(view, doc) {
       if (label) label.textContent = t("Tidy layout");
       const places = arrange(wb, wb.nodes);
       const at = stampAfter(...wb.nodes.map(i => wb.folded.get(i.id)?.at), ...wb.nodes.map(i => wb.pending.get(i.id)?.at));
-      for (const task of wb.nodes) { const p = places.get(task.id); if (p) wb.pending.set(task.id, { id: task.id, x: p.x, y: p.y, at }); }
+      const batch = queueMoves(view, wb.nodes.filter(task => places.has(task.id)).map(({ id }) => ({ id, ...places.get(id), at })));
       view.wbApply();
-      void view.wbSave();
+      if (batch) void view.wbSave(batch);
     },
   });
   tidy.dataset.focusKey = tidy.dataset.action = "wb-tidy";
@@ -508,8 +557,7 @@ const whiteboardPanel = {
     wb.frames.clear();
     wb.wheel = null;
     clearTimeout(wb.tidyTimer);
-    clearTimeout(wb.timer);
-    wb.tidyTimer = wb.timer = 0;
+    wb.tidyTimer = 0;
     wb.resizeObserver?.disconnect?.();
     wb.resizeObserver = null;
     wb.layoutLoad?.destroy();
@@ -528,6 +576,7 @@ const whiteboardPanel = {
     const edges = prepared.edges().filter(e => byId.has(e.from) && byId.has(e.to));
     const edgesById = new Map();
     for (const e of edges) for (const id of [e.from, e.to]) (edgesById.get(id) || edgesById.set(id, []).get(id)).push(e);
+    if (wb.snapshot?.actor !== snapshot.actor) wb.pending = wb.batches.get(snapshot.actor)?.pending || new Map();
     Object.assign(wb, { nodes, byId, snapshot, edges, edgesById, cycles: prepared.cycleKeys(), autoKey: "", cards: canReuse ? wb.cards : new Map() });
     if (!canReuse) build(this, doc);
     else {
@@ -565,6 +614,7 @@ const whiteboardPanel = {
           }
           if (!snap.value || snap.value === wb.mergedRead) return;
           wb.mergedRead = snap.value;
+          if (wb.unsupported) for (const batch of wb.batches.values()) saveAfter(this, batch, SAVE_MS);
           wb.unsupported = false;
           const folded = new Map();
           for (const n of Array.isArray(snap.value.nodes) ? snap.value.nodes : []) {
@@ -586,41 +636,76 @@ const whiteboardPanel = {
     return snap;
   },
 
-  wbMove(id, x, y) {
-    const wb = stateOf(this), at = stampAfter(wb.folded.get(id)?.at, wb.pending.get(id)?.at);
-    wb.pending.set(id, { id, x: snap(x), y: snap(y), at });
-    clearTimeout(wb.timer);
-    wb.timer = setTimeout(() => { wb.timer = 0; void this.wbSave(); }, SAVE_MS);
+  wbMove(id, x, y, actor = this.plugin.provider()?.getActor?.(), origin) {
+    const wb = stateOf(this), at = stampAfter(wb.folded.get(id)?.at, wb.batches.get(actor)?.pending.get(id)?.at);
+    const batch = queueMoves(this, [{ id, x: snap(x), y: snap(y), at, origin }], actor);
+    if (batch) saveAfter(this, batch, SAVE_MS);
     if (wb.viewport?.isConnected) this.wbApply();
   },
 
-  async wbSave() {
+  async wbSave(batch) {
     const wb = this.wb;
-    clearTimeout(wb?.timer);
-    if (wb) wb.timer = 0;
-    if (!wb) return false;
-    const nodes = [...wb.pending.values()].filter(n => validStamp(n.at) && finite(n.x) && finite(n.y)).sort((a, b) => a.id.localeCompare(b.id));
+    if (!wb?.batches.size) { this.plugin.unsavedLayouts?.delete(this); return false; }
+    if (!batch) return (await Promise.all([...wb.batches.values()].map(b => this.wbSave(b)))).every(Boolean);
+    clearTimeout(batch.timer);
+    batch.timer = 0;
+    const nodes = [...batch.pending.values()].filter(n => validStamp(n.at) && finite(n.x) && finite(n.y)).sort((a, b) => a.id.localeCompare(b.id));
     if (!nodes.length || wb.unsupported) { updateNotice(wb); return false; }
     const api = this.plugin.provider();
-    if (typeof api?.request !== "function") { wb.unsupported = Boolean(api); updateNotice(wb); return false; }
+    if (api && typeof api.request !== "function") { wb.unsupported = true; updateNotice(wb); return false; }
+    if (api && batch.writing?.api === api) {
+      await batch.writing.done.catch(() => {});
+      return !batch.pending.size || this.wbSave(batch);
+    }
+    const write = { api };
     try {
-      await api.request({ operation: "board.layout.set", nodes });
+      if (!api) throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
+      const actor = api.getActor();
+      if (!actor) throw new Error(t("Orbit Identity has not confirmed your account yet."));
+      if (actor !== batch.actor) throw new Error(t("Switch back to @{login} to save these moves.", { login: batch.actor }));
+      const moves = nodes.map(({ origin, ...n }) => ({ ...n, base: origin.position }));
+      write.done = Promise.resolve(api.request({ operation: "board.layout.set", nodes: moves }));
+      batch.writing = write;
+      const result = await write.done;
+      const conflicts = new Map((result?.conflicts || []).map(c => [c.id, c.current]));
+      let replaced = false;
       for (const n of nodes) {
-        if (wb.pending.get(n.id) === n) wb.pending.delete(n.id);
+        const pending = batch.pending.get(n.id);
+        if (pending === n) batch.pending.delete(n.id);
+        if (conflicts.has(n.id)) {
+          if (pending !== n) continue;
+          const current = conflicts.get(n.id);
+          wb.saved.delete(n.id);
+          if (current) wb.folded.set(n.id, current);
+          else wb.folded.delete(n.id);
+          replaced = true;
+          continue;
+        }
         const place = { x: n.x, y: n.y, at: n.at };
-        wb.saved.set(n.id, place);
+        if (movedLater(place, n.origin.position)) n.origin.position = place;
+        if (movedLater(place, wb.saved.get(n.id))) wb.saved.set(n.id, place);
         if (movedLater(place, wb.folded.get(n.id))) wb.folded.set(n.id, place);
       }
       rememberFold(wb);
-      return true;
+      layoutSaved(this, batch);
+      if (replaced) {
+        const text = t("Some cards moved before this save, so Orbit kept the team's positions for those cards.");
+        if (wb.closing || !this.board?.isConnected) new Notice(text);
+        else this.showStatus(text);
+        if (wb.viewport?.isConnected) this.wbApply();
+      }
+      return !replaced;
     } catch (err) {
+      if (!nodes.some(n => batch.pending.get(n.id) === n)) return false;
       if (unsupportedLayoutError(err)) wb.unsupported = true;
       else {
         this.plugin.logger?.warn?.("board.layout-write-failed", { nodes: nodes.length, error: err?.name || 'Error' });
-        this.showStatus?.(t("{field}: {value}", { field: t("Save layout"), value: errorText(err) }));
+        layoutRefused(this, batch, err);
       }
       updateNotice(wb);
       return false;
+    } finally {
+      if (batch.writing === write) batch.writing = null;
     }
   },
 
@@ -648,7 +733,8 @@ const whiteboardPanel = {
 
   wbMoveDrag(e, card, task) {
     const wb = this.wb, id = task.id, start = { ...posOf(wb, id) }, from = { x: e.clientX, y: e.clientY };
-    const drag = { id, x: start.x, y: start.y, moved: false };
+    const drag = { id, actor: this.plugin.provider()?.getActor?.() || "", x: start.x, y: start.y, moved: false };
+    const origin = moveOrigin(wb, id, drag.actor);
     card?.setPointerCapture?.(e.pointerId);
     beginGesture(this, (card || wb.viewport).ownerDocument, e.pointerId, {
       move: next => {
@@ -669,7 +755,7 @@ const whiteboardPanel = {
         if (!drag.moved) return;
         this.plugin.releaseDrag("whiteboard");
         wb.cards.get(id)?.classList.remove("is-moving");
-        if (!cancelled) this.wbMove(id, drag.x, drag.y);
+        if (!cancelled) this.wbMove(id, drag.x, drag.y, drag.actor, origin);
         else if (!disposing) this.wbApply();
         this.plugin.notify();
       },

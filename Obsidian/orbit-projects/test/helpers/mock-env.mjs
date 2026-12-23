@@ -1,6 +1,9 @@
 import Module from "node:module";
+import { obsidianSecretStorage } from "./device-storage.mjs";
+export { obsidianSecretStorage, OBSIDIAN_SECRET_ID, OBSIDIAN_SECRET_ID_MAX_LENGTH, recordAdapterWrites } from "./device-storage.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { describeApp, describeDocument, describeElement, describeView, printsAs } from "../../../orbit-testkit/print.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const PLUGIN_ROOT = path.resolve(here, "../..");
@@ -156,6 +159,7 @@ export class MockElement {
   }
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
 }
+printsAs(MockElement, describeElement);
 
 function matchesSelector(el, selector) {
   for (const part of String(selector).split(",")) {
@@ -194,6 +198,7 @@ export class MockDocument {
   }
   createElement(tag) { return new MockElement(tag, this); }
 }
+printsAs(MockDocument, describeDocument);
 
 let installed = false;
 export const obsidianState = {
@@ -292,6 +297,7 @@ export function installObsidianMock() {
     getState() { return {}; }
     async setState() {}
   }
+  printsAs(ItemView, describeView);
   class Setting {
     constructor(parent) {
       this.settingEl = parent.createDiv("setting-item");
@@ -348,43 +354,11 @@ export function installObsidianMock() {
   return obsidianState;
 }
 
-export const OBSIDIAN_SECRET_ID = /^[a-z0-9-]+$/;
-export const OBSIDIAN_SECRET_ID_MAX_LENGTH = 64;
-
-export function obsidianSecretStorage(secrets = new Map(), { withDelete = true } = {}) {
-  const valid = id => typeof id === "string" && OBSIDIAN_SECRET_ID.test(id) && id.length <= OBSIDIAN_SECRET_ID_MAX_LENGTH;
-  const storage = {
-    getSecret: id => (secrets.has(id) ? secrets.get(id) : null),
-    setSecret: (id, val) => {
-      if (!valid(id)) throw new Error("The secret ID is invalid.");
-      secrets.set(id, String(val));
-    },
-    listSecrets: () => [...secrets.keys()],
-  };
-  if (withDelete) storage.deleteSecret = id => secrets.delete(id);
-  return storage;
-}
-
-export function recordAdapterWrites(app) {
-  const writes = [];
-  const adapter = app.vault.adapter;
-  for (const method of ["write", "append", "remove", "mkdir"]) {
-    const original = adapter[method];
-    if (typeof original !== "function") continue;
-    adapter[method] = async (path, ...rest) => { writes.push({ method, path }); return original(path, ...rest); };
-  }
-  for (const method of ["create", "modify", "append", "createFolder"]) {
-    const original = app.vault[method];
-    if (typeof original !== "function") continue;
-    app.vault[method] = async (target, ...rest) => { writes.push({ method: `vault.${method}`, path: typeof target === "string" ? target : target?.path }); return original(target, ...rest); };
-  }
-  return writes;
-}
-
 function makeListeners() {
   const map = new Map();
   return {
     on(name, fn) { if (!map.has(name)) map.set(name, []); map.get(name).push(fn); return { name, fn }; },
+    off({ name, fn }) { map.set(name, map.get(name).filter(listener => listener !== fn)); },
     trigger(name, ...args) { for (const fn of [...(map.get(name) || [])]) fn(...args); },
   };
 }
@@ -464,7 +438,7 @@ export function createMockApp({
     _secrets: secrets,
     _localStorage: localStore,
     loadLocalStorage: key => (localStore.has(key) ? localStore.get(key) : null),
-    saveLocalStorage: (key, val) => { if (val === undefined || val === null) localStore.delete(key); else localStore.set(key, String(val)); },
+    saveLocalStorage: (key, val) => { if (val === undefined || val === null) localStore.delete(key); else localStore.set(key, structuredClone(val)); },
     _configFiles: configFiles,
     secretStorage: obsidianSecretStorage(secrets),
     plugins: {
@@ -481,6 +455,12 @@ export function createMockApp({
       },
       async read(file) { return store.get(typeof file === "string" ? file : file.path) ?? ""; },
       async cachedRead(file) { return store.get(typeof file === "string" ? file : file.path) ?? ""; },
+      async process(file, fn) {
+        const previous = await app.vault.read(file);
+        const next = fn(previous);
+        if (next !== previous) await app.vault.modify(file, next);
+        return next;
+      },
       async modify(file, content) {
         const p = typeof file === "string" ? file : file.path;
         store.set(p, content);
@@ -577,6 +557,7 @@ export function createMockApp({
     },
     workspace: {
       on: (name, fn) => wsEvents.on(name, fn),
+      offref: ref => wsEvents.off(ref),
       trigger: (name, ...args) => wsEvents.trigger(name, ...args),
       onLayoutReady: fn => fn(),
       getLeavesOfType: () => [],
@@ -587,5 +568,6 @@ export function createMockApp({
       requestSaveLayout() {},
     },
   };
+  printsAs(app, describeApp);
   return app;
 }
