@@ -252,7 +252,7 @@ class OrbitBoardPlugin extends Plugin {
     Object.assign(this, { active: true, subscribers: new Set(), unsavedLayouts: new Set(), running: new Set(), dragged: null, routeUnsubs: [], reviewSignatures: new Map(),
       serials: Object.fromEntries(EVTS.map(([, s]) => [s, 0])) });
     this.registerView(u.VIEW_TYPE, leaf => new OrbitBoardView(leaf, this));
-    for (const [ev, src] of EVTS) this.registerEvent(this.app.workspace.on(ev, () => this.changed(src)));
+    for (const [ev, src] of EVTS) this.registerEvent(this.app.workspace.on(ev, detail => { if (src !== "comments" || !detail?.locations) this.changed(src); }));
     for (const ev of ["orbit-language:changed", "orbit-personal:loaded"]) this.registerEvent(this.app.workspace.on(ev, () => {
       if (language() === this.labelled) return;
       this.registerCommands();

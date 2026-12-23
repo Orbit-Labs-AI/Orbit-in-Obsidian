@@ -96,18 +96,21 @@ describe("Typing in a note", () => {
   it("that holds no checkbox draws nothing again, while a checkbox is still followed", async t => {
     const { host, clock, wait, openBoard, service, events } = await vault(t, { files: { "Plain.md": "One\n", "List.md": "- [ ] Call\n" } });
     await wait(service().workspace.createTask({ title: "Trip" }));
-    await openBoard();
+    const view = await openBoard(), { renderHeader } = view;
+    let drawn = 0;
+    view.renderHeader = function (...given) { drawn++; return renderHeader.apply(this, given); };
     const edit = async (path, text) => {
       const leaf = host.workspace.getLeaf("tab");
       await wait(leaf.openFile(host.vault.getFileByPath(path)));
       await clock.advance(1000);
-      events.length = 0;
+      events.length = drawn = 0;
       leaf.view.editor.setValue(text);
       await clock.advance(5000);
       assert.equal(host.disk.text(path), text);
       return redraws(events);
     };
     assert.equal(await edit("Plain.md", "One two\n"), 0);
+    assert.equal(drawn, 0);
     assert.equal(await edit("List.md", "- [ ] Call Ann\n"), 1);
     assert.equal(await edit("Plain.md", "- [ ] New\n"), 1);
     assert.equal(await edit("Plain.md", "Nothing left\n"), 1);
