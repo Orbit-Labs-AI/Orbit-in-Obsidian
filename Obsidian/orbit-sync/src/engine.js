@@ -10,7 +10,7 @@ const {
 } = require("./git");
 const { isProtected, topOf, keptFolder, KEPT_DIR } = require("./protection");
 const { isGitattributes } = require("./config-policy");
-const { doubtful, lostFiles, removalOf } = require("./deletions");
+const { doubtful, lostFiles } = require("./deletions");
 const { mergeFile, conflictsIn, copyPath, isCopyOf, extension } = require("./merge");
 const { movesToMerge } = require("./known-moves");
 const { HalfMoves, HALF_MOVES } = require("./half-moves");
