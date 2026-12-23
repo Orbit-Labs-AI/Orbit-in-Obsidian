@@ -2,6 +2,7 @@
 
 const { t } = require("../runtime/i18n");
 const { nextFrame, reportUncaught } = require("../runtime/frame");
+const { composingKey } = require("../ui/composition");
 const { normalized } = require("../collab/comment-anchor");
 const { extentOf, parseStructure } = require("../collab/structure");
 const { safe, node } = require("./comment-panel");
@@ -533,7 +534,7 @@ class StructureMode {
   }
 
   key(e) {
-    if (!this.alive || e.isComposing) return;
+    if (!this.alive || composingKey(e)) return;
     const act = this.doc.activeElement, mine = act === this.sink, onBtn = Boolean(act?.closest?.(".orbit-comment-selection"));
     if (e.key === "Escape" && !this.composing && (mine || onBtn)) { e.preventDefault(); e.stopPropagation(); this.exit(); return; }
     if (!mine || this.composing) return;
