@@ -7,16 +7,17 @@ const { boardPageExempt } = require("../../orbit-core/collab/board-page");
 const { parseEditRules } = require("../../orbit-core/collab/team-rules");
 const { readRules } = require("../../orbit-core/storage/rule-file");
 const { plain } = require("../../orbit-core/storage/open-editor");
+const { inStore } = require("../../orbit-collab-core/store-layout");
 const { managedPath, noteKind, notePolicy, judgeChange, renameIndex } = require("./access-guard");
 const { GitRecords } = require("./git-records");
 const { HeldSince } = require("./held-since");
 const { CLOSED, PagePolicies, allowRecordMoves, foreignWriter, guardRecordMove } = require("./page-policies");
 const { copyPath, mergeFile } = require("./merge");
 const { holdsNothingOf } = require("./note-merge");
-const { keptFolder, isProtected } = require("./protection");
+const { keptFolder, isProtected, topOf } = require("./protection");
 const { mergeCommitsAuthored, loadSigners, verifyCommitSignature, authorityOf, parseLog } = require("./trust");
 const {
-  chunksOf, catBlobs: gitCatBlobs, lsTreeBlobs, lsTreeNames, BLOB_BATCH_BYTES,
+  chunksOf, catBlobs: gitCatBlobs, lsTreeBlobs, lsTreeNames, pathKey, BLOB_BATCH_BYTES,
   parseStatus, ensureWrite, copyFileSafe, isAncestor, isObj, revParseHead, loginOf, OID_RE,
 } = require("./git");
 
@@ -197,6 +198,22 @@ class AccessPart {
     }
     return guardRecordMove(refused, stage, actionOf, { tracked, actor });
   }
+
+  async refusedMoves(moves, tracked) {
+    const rules = (await this.hooks.protection?.())?.rules, guard = await this.hooks.access?.(), froms = [...moves.keys()];
+    if (guard?.unknown) return froms;
+    const policies = guard?.rules ? await this.pagePolicies(froms, tracked, { admins: Array.isArray(guard.admins) ? guard.admins : [], wroteAsAdmin: guard.wroteAsAdmin }) : new Map();
+    const refused = guard?.rules ? this.pathRefusals([...moves].flat(), p => (moves.has(p) ? "delete" : "create"), guard, new Map(), { policies, tracked }) : policies;
+    return froms.filter(from => [from, moves.get(from)].some(p => refused.has(p) || isProtected(p, rules)) || (rules?.topLevel && topOf(from) !== topOf(moves.get(from))));
+  }
+
+  async keepSpelling(moves, tracked) {
+    const waiting = await this.heldPaths(), froms = [...moves.keys()], refused = await this.refusedMoves(moves, tracked).catch(() => froms);
+    const isStill = p => ![waiting, this.unsettled, this.halfMoves.places].some(known => known.has(p)) && !this.emptied.concerns(p) && !this.heldConflicts.waits(p) && !this.heldConflicts.count(p);
+    return [...refused, ...froms.filter(p => this.isOwnFile(p) || !isStill(p))];
+  }
+
+  isOwnFile(p) { return this.isJudged(p) || inStore(p); }
 
   async refusalAt(p, action) {
     const waiting = { reason: "loading", owners: [], pending: true };
@@ -392,15 +409,15 @@ class AccessPart {
   renamePairs(ctx, actor, staged = []) {
     if (!actor) return [];
     const last = this.renames.last(this.clock.now() - RENAME_MS), pairs = [...staged];
-    for (const [to, { from: first }] of last) for (let step = 0, from = first; step < 6 && from; step++, from = last.get(from)?.from) pairs.push({ from, to });
+    for (const [to, report] of last) for (let step = 0, at = report; step < 6 && at; step++, at = last.get(at.from)) pairs.push({ from: at.was, to });
     return pairs.filter(p => { try { return access.can(ctx, actor, "move", p.from, { to: p.to }).ok; } catch { return false; } });
   }
 
   renameTree(tracked) {
-    const committed = [...this.renames.last(this.clock.now() - RENAME_MS)].filter(([to, i]) => tracked.has(to) && !tracked.has(i.from));
+    const committed = [...this.renames.last(this.clock.now() - RENAME_MS).values()].filter(({ was, now }) => tracked.has(now) && !tracked.has(was));
     if (!committed.length) return tracked;
     const tree = new Set(tracked);
-    for (const [to, i] of committed) { tree.delete(to); tree.add(i.from); }
+    for (const { was, now } of committed) { tree.delete(now); tree.add(was); }
     return tree;
   }
 
@@ -441,10 +458,12 @@ class AccessPart {
     }
     const changed = new Set(await list()), touched = [...owner.keys()].filter(p => changed.has(p)), unsent = await this.unsentSettings([...changed].filter(p => !owner.has(p)), before);
     if (!touched.length && !unsent.size) return null;
+    const respelt = new Map(), keys = new Map(touched.map(p => [pathKey(p), p]));
+    for (const p of changed) { const own = keys.get(pathKey(p)); if (own && own !== p && await this.sameFile(own, p)) respelt.set(own, p); }
     const [status, theirs, bases, pending] = await Promise.all([
-      this.statusOf(touched), this.treeEntries(target, touched), this.treeEntries(before, touched), this.loadPending(),
+      this.statusOf(touched), this.treeEntries(target, [...touched, ...respelt.values()]), this.treeEntries(before, touched), this.loadPending(),
     ]);
-    const prep = { paths: [], base: new Map(), from: new Map(), added: [], orphans: [] }, at = this.clock.now();
+    const prep = { paths: [], base: new Map(), from: new Map(), added: [], orphans: [], respelt: [] }, at = this.clock.now();
     const merge = (p, base, from = "") => {
       prep.paths.push(p);
       prep.base.set(p, base);
@@ -452,7 +471,7 @@ class AccessPart {
       if (!pending.has(p)) { pending.set(p, { base, at, ...(from ? { from } : {}) }); prep.added.push(p); }
     };
     for (const p of touched) {
-      const e = owner.get(p), st = status.get(p), pulled = theirs.get(p), was = bases.get(p);
+      const now = theirs.has(p) ? p : respelt.get(p) || p, e = owner.get(p), st = status.get(p), pulled = theirs.get(now), was = bases.get(p);
       if (!st || (pulled && SPECIAL.has(pulled.mode))) continue;
       if (st.x === "D" || st.y === "D") {
         if (e.action === "move" && !e.guess && e.from === p && pulled && was) {
@@ -460,16 +479,18 @@ class AccessPart {
             this._log("info", "sync.access-move-source-back", { path: p, to: e.path }, { keep: true });
             continue;
           }
-          merge(e.path, was.sha, p);
+          merge(e.path, was.sha, now);
         } else if ((e.action === "delete" || e.guess) && pulled) this.noteAccess({ path: p, kind: "restored" });
         continue;
       }
       if (!pulled) { if (was && !e.unjudged) prep.orphans.push(p); continue; }
-      merge(p, pending.has(p) ? pending.get(p).base : was?.sha || "");
+      merge(now, pending.has(p) ? pending.get(p).base : was?.sha || "");
+      if (now !== p) prep.respelt.push({ from: p, to: now, waits: pending.get(p) });
     }
     for (const [p, base] of unsent) merge(p, pending.has(p) ? pending.get(p).base : base);
     if (!prep.paths.length && !prep.orphans.length) return null;
     for (const p of prep.orphans) this.heldOrphans.set(p, at);
+    for (const { from, to } of prep.respelt) { pending.delete(from); await this.heldConflicts.follow(from, to); }
     if (prep.added.length || prep.orphans.length) await this.writePending();
     return prep;
   }
@@ -478,6 +499,7 @@ class AccessPart {
     if (!prep) return;
     for (const p of prep.orphans) this.heldOrphans.delete(p);
     for (const p of prep.added) this.pendingHeld.delete(p);
+    for (const { from, to, waits } of prep.respelt) { if (waits) this.pendingHeld.set(from, waits); await this.heldConflicts.follow(to, from); }
     await this.writePending();
   }
 

@@ -75,3 +75,56 @@ test("a page that its member may only put at its new place, not change there, go
   assert.deepEqual([bob.status().heldAccess, commits().length], [[], 1]);
   assert.deepEqual(await crossed(), []);
 });
+
+for (const [what, steps, before, after] of [
+  ["a page", [[NOTE, "notes/A.md"]], "../notes/a", "../notes/A"],
+  ["a folder", [["notes", "Notes"]], "../notes/a", "../Notes/a"],
+  ["a folder in which the page was renamed just before", [[NOTE, "notes/b.md"], ["notes", "Notes"]], "../notes/a", "../Notes/b"],
+]) {
+  test(`the links that Obsidian rewrites after a change of only the letter case go out with it, also in pages the member may not edit: of ${what}`, async t => {
+    const { s, device, rename } = teamOf(t), bob = device(RULES), linkTo = place => `See [[${place}]].\n`;
+    s.commitAs(s.maint, "a link", { [LINKS]: linkTo(before) });
+    await bob.cycle("manual");
+    for (const [from, to] of steps) {
+      if (from.endsWith(".md")) { rename(bob, from, to); continue; }
+      fs.renameSync(path.join(s.bob, from), path.join(s.bob, to));
+      bob.noteRenames(fs.readdirSync(path.join(s.bob, to)).map(name => [`${from}/${name}`, `${to}/${name}`]));
+    }
+    s.write(s.bob, LINKS, linkTo(after));
+    await bob.cycle("manual");
+    assert.deepEqual([bob.status().heldAccess, s.remoteText(LINKS), s.remoteText(`${after.slice(3)}.md`)], [[], linkTo(after), lines("the note")]);
+  });
+}
+
+test("a folder gets its new letter case for the team only when the member may rename every page in it; until then the panel names it, and what is written there goes out under the old name", async t => {
+  const { s, device, edit, commits } = teamOf(t), HERS = "notes/Team/plan.md", rules = { ...RULES, "notes/Team/": { owners: ["maint"], editors: [] } }, bob = device(rules), waiting = () => bob.status().skipped.map(item => item.path);
+  s.commitAs(s.maint, "a page of the maintainer", { [HERS]: lines("the plan of the team") });
+  await bob.cycle("manual");
+  fs.renameSync(path.join(s.bob, "notes"), path.join(s.bob, "Notes"));
+  bob.noteRenames([[NOTE, "Notes/a.md"], [HERS, "Notes/Team/plan.md"]]);
+  edit("Notes/a.md", edited);
+  for (let time = 0; time < 2; time++) await bob.cycle("manual");
+  assert.deepEqual([commits(), waiting(), bob.status().heldAccess, bob.status().state], [[[`M ${NOTE}`]], ["Notes/"], [], "synced"]);
+  await bob.saveRenames();
+  bob.stop();
+  const later = device(RULES);
+  await later.cycle("startup");
+  assert.deepEqual([commits().at(-1), later.status().skipped, s.remoteText("Notes/a.md")], [[`R100 ${HERS} Notes/Team/plan.md`, `R100 ${NOTE} Notes/a.md`], [], edited(lines("the note"))]);
+});
+
+for (const [what, from, to, place] of [["the folder", "Rules", "rules", "rules/a.md"], ["the page", RULED, "Rules/A.md", "Rules/A.md"]]) {
+  test(`an edit that the member may not make stays on the device, whole and once, when somebody changes only the letter case of ${what}`, async t => {
+    const { s, device, edit, commits } = teamOf(t), bob = device(RULES), mine = text => text.replace("Line 5 ", "Line 5, as Bob would like it, ");
+    s.commitAs(s.maint, "a page of the maintainer", { [RULED]: lines("the rules") });
+    await bob.cycle("manual");
+    edit(RULED, mine);
+    await bob.cycle("manual");
+    for (const [a, b] of [[from, "between"], ["between", to]]) s.git(s.maint, "mv", a, b);
+    s.git(s.maint, "commit", "-qm", "letter case");
+    s.git(s.maint, "push", "-q");
+    for (let time = 0; time < 2; time++) await bob.cycle("manual");
+    const held = () => bob.status().heldAccess.map(item => [item.action, item.path]);
+    assert.deepEqual([bob.status().state, held(), s.read(s.bob, place), s.remoteText(place), commits()], ["synced", [["edit", place]], mine(lines("the rules")), lines("the rules"), []]);
+    assert.deepEqual(fs.readdirSync(path.join(s.bob, path.dirname(place))).sort(), [path.basename(place), "links.md"].sort());
+  });
+}

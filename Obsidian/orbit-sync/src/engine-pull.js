@@ -95,8 +95,13 @@ class PullPart {
 
   async heldPaths() { return new Set([...await this.loadPending()].flatMap(([p, i]) => [p, i.from])); }
 
+  async heldAmong(files, ...known) {
+    const held = new Set([await this.heldPaths(), ...known].flatMap(paths => [...paths])), names = await this.vaultFiles.otherNames(files);
+    return p => held.has(p) || (names.has(p) && held.has(names.get(p)));
+  }
+
   async changedFiles(files) {
-    const held = await this.heldPaths(), free = files.filter(f => ![held, this.heldOrphans, this.unsettled, this.unjudgedPages].some(known => known.has(f.path)));
+    const isHeld = await this.heldAmong(files, this.heldOrphans.keys(), this.unsettled, this.unjudgedPages), free = files.filter(f => !isHeld(f.path));
     const own = await this.vaultFiles.changed(free), lends = await this.lendable(own);
     return [...own.keys()].filter(p => !lends.has(p));
   }
@@ -131,7 +136,7 @@ class PullPart {
   }
 
   async landVersions(repo, { branch, before, target, files }, { cut, save }) {
-    const id = randomUUID(), index = this.gitFile(`${INDEX}${id}`), held = await this.heldPaths(), all = [...files.values()], free = all.filter(f => !held.has(f.path)), { vaultFiles } = this;
+    const id = randomUUID(), index = this.gitFile(`${INDEX}${id}`), all = [...files.values()], isHeld = await this.heldAmong(all), free = all.filter(f => !isHeld(f.path)), { vaultFiles } = this;
     try {
       await copyIndex(this.fs, this.gitFile("index"), index).catch(err => { if (!isGone(err)) throw err; });
       await this.setIndex(deletionsFirst(all).map(f => [f.path, f.now]), { env: { GIT_INDEX_FILE: index } });
@@ -140,7 +145,10 @@ class PullPart {
       if (save) await this.savePull({ branch, before, target, files });
       await this.expectNotes(free, target);
       this.markSelfWrite(free.map(f => f.path), 3000, new Map(free.map(f => [f.path, oidOf(f.now)])));
-      const { mine, waits, lent, codes } = await this.inFileQueue(() => vaultFiles.land(id, free, { cut, lends })), pending = await this.loadPending(), at = this.clock.now();
+      const { mine, waits, lent, codes } = await this.inFileQueue(async () => {
+        for (const f of await vaultFiles.pairNames(all.filter(i => isHeld(i.path)))) if (f.from) await vaultFiles.respell(f.from, f.path);
+        return vaultFiles.land(id, free, { cut, lends });
+      }), pending = await this.loadPending(), at = this.clock.now();
       for (const p of lent) this.lent.add(p);
       if (waits.length) this._log("info", "sync.pull-waits", { count: waits.length, codes, paths: waits.map(f => f.path).slice(0, 20) }, { keep: true });
       for (const f of mine) if (f.now && !SPECIAL.has(f.now.mode)) pending.set(f.path, { base: baseOf(f), at });

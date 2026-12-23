@@ -49,6 +49,40 @@ for (const [what, pairs, expected] of [
   });
 }
 
+test("a pull that changes only the letter case of a name is no deletion of the page, although Obsidian reports the old name as deleted: its next rename is still known", () => {
+  const { renames, note, pages, tracked } = reports(), lower = new Map([...tracked].map(name => [name.toLowerCase(), name]));
+  renames.noteDeletion("Plan.md", 1);
+  note([PLAN, FINAL]);
+  renames.spell({ tracked, lower, spellFolders: name => name });
+  assert.deepEqual(pages(), { [FINAL]: PLAN });
+});
+
+for (const [what, pairs, expected] of [
+  ["a page", [[PLAN, "Plan.md"]], ["plan.md > Plan.md"]],
+  ["a page, by way of another name", [[PLAN, "tmp.md"], ["tmp.md", "Plan.md"]], ["plan.md > Plan.md"]],
+  ["a folder whose page got another name afterwards", [["notes/a.md", "Notes/a.md"], ["Notes/a.md", "Notes/b.md"]], ["notes/a.md > Notes/a.md"]],
+  ["a page that is back", [[PLAN, "Plan.md"], ["Plan.md", PLAN]], ["plan.md > Plan.md", "Plan.md > plan.md"]],
+  ["nothing", [[PLAN, FINAL], [DRAFT, "Archive/draft.md"]], []],
+]) {
+  test(`every reported change of only the letter case is found, whatever happened to the page since: of ${what}`, () => {
+    assert.deepEqual(reports(...pairs).renames.respellings().map(({ from, to }) => `${from} > ${to}`), expected);
+  });
+}
+
+test("a change of only the letter case waits for the commit that gives Git the new name; another commit of the page does not count", () => {
+  const { renames, commit, pages, tracked } = reports([PLAN, "Plan.md"], [DRAFT, OLD]);
+  commit("1", { modified: [PLAN], added: [OLD], deleted: [DRAFT] });
+  assert.deepEqual([pages("1"), pages()], [{ [OLD]: DRAFT }, { "Plan.md": PLAN }]);
+  renames.tookSpelling({ commit: "2", moves: new Map([[PLAN, "Plan.md"]]), isWaiting: () => false }, renames.turn);
+  assert.deepEqual([pages("2"), renames.isOpen, tracked.has(PLAN)], [{ "Plan.md": PLAN }, false, true]);
+});
+
+test("a change of only the letter case that no longer holds is forgotten, and one that may not go out yet is asked again", () => {
+  const { renames } = reports([PLAN, "Plan.md"], [DRAFT, "Draft.md"]);
+  renames.tookSpelling({ moves: new Map(), isWaiting: name => name === "Draft.md" }, renames.turn);
+  assert.deepEqual(renames.respellings().map(({ to }) => to), ["Draft.md"]);
+});
+
 test("a report counts for the commit that carried it out and for no other, with every name in between", () => {
   const { commit, note, pages } = reports([PLAN, OLD], [DRAFT, "a.md"], ["a.md", PLAN]);
   commit("1", { added: [OLD], modified: [PLAN], deleted: [DRAFT] });
