@@ -1215,6 +1215,7 @@ class SyncEngine {
         } else break;
       }
     }
+    this.renames.spell({ tracked, lower: lowerHead, spellFolders: p => this.spellFolders(p, folderMap()) });
     const candidates = new Map(), skipped = [], temporary = new Set();
     for (const entry of entries) {
       if ((layoutMod.temporaryPath(entry.path) || isHalfCopy(entry.path)) && !(tracked.has(entry.path) && deletedOf(entry))) {

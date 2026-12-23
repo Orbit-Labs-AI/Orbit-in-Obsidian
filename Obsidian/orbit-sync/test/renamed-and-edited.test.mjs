@@ -153,6 +153,27 @@ test("a page that is deleted after its rename, and the new page that gets its na
   assert.deepEqual(records().sort(), [[DRAFT, "deleted"], [PLAN, "deleted"]]);
 });
 
+for (const [what, before, from, to] of [
+  ["the page", [PLAN, "notes/Plan.md"], "notes/Plan.md", "archive/Plan.md"],
+  ["the folder it leaves", ["notes", "Notes"], "Notes/plan.md", "archive/plan.md"],
+  ["the folder it goes to", ["archive", "Archive"], PLAN, "Archive/plan.md"],
+]) {
+  test(`a page that is renamed and changed within seconds stays one page where Git still has an older letter case of the name: of ${what}`, async t => {
+    const { team, alice, bob, text, pages, records, news, rename } = await teamOf(t);
+    if (alice.git("config", "--type=bool", "--default=false", "core.ignorecase").trim() !== "true") { t.skip("Git sees the new letter case on this disk"); return; }
+    rename(...before);
+    await team.run(["alice", "bob"]);
+    assert.deepEqual([pages(), news()], [[DRAFT, PLAN], []], "the team keeps the old spelling");
+    rename(from, to);
+    alice.edit(to, byAlice);
+    bob.edit(PLAN, byBob);
+    await team.run(["alice", "bob"]);
+    await team.settle();
+    const NEW = to.replace("Archive/", "archive/");
+    assert.deepEqual([pages(), text(NEW), records()], [[NEW, DRAFT].sort(), byBob(byAlice(TEXT)), []]);
+  });
+}
+
 test("a name that changes only in letter case leaves the page one page: Git on Mac and Windows keeps the old spelling until somebody stages the new one", async t => {
   const NEW = "notes/Plan.md", { alice, bob, text, pages, records, rename, meet } = await teamOf(t), ignoresCase = alice.git("config", "--type=bool", "--default=false", "core.ignorecase").trim() === "true";
   if (ignoresCase) rename(PLAN, NEW); else { alice.git("mv", PLAN, NEW); alice.engine.noteRenames([[PLAN, NEW]]); }
