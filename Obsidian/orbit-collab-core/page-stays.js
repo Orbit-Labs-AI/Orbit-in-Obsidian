@@ -46,7 +46,8 @@ class PageStays {
     return stays.map(stay => { const exit = { by, to: null, blob, pasted: false }; stay.left.push(exit); return { stay, exit }; });
   }
   enter(path, by, from = [], pasted = false) {
-    const noted = by.sha && this.at(path).find(stay => !stay.came.sha && this.records(by, stay)), stay = noted || this.keep(path, by, true);
+    const noted = by.sha ? this.at(path).filter(stay => !stay.came.sha && this.records(by, stay)) : [], isSame = stay => this.originsOf(stay).some(page => from.some(before => before.stay === page));
+    const stay = noted.find(isSame) || noted[0] || this.keep(path, by, true);
     Object.assign(stay, { came: by, seen: true });
     if (from.length) this.changes++;
     for (const { stay: before, exit } of from) {
@@ -57,9 +58,10 @@ class PageStays {
     }
     return stay;
   }
+  originsOf(noted) { return noted.prev.flatMap(before => (before.came.sha ? [before] : this.originsOf(before))); }
   records(commit, noted) {
-    const origins = stay => stay.prev.flatMap(before => (before.came.sha ? [before] : origins(before))), pages = origins(noted);
-    return !pages.length || pages.some(page => page.left.some(exit => exit.by.sha && knows(commit, exit.by)));
+    const pages = this.originsOf(noted), isOver = noted.left.some(({ to }) => to?.came.sha);
+    return !isOver && (!pages.length || pages.some(page => page.left.some(exit => exit.by.sha && knows(commit, exit.by))));
   }
   putBack(blob, by, path) {
     const isBack = (stay, cut) => stay.left.some(exit => exit.by === cut && exit.to && knows(by, exit.to.came));

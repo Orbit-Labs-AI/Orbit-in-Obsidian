@@ -519,6 +519,29 @@ describe("a name that more than one page had", () => {
     assert.deepEqual([moves.resolve("Notes/a.md"), moves.resolve(P)], ["Notes/c.md", null]);
   });
 
+  const IDEA = "Notes/Idea.md";
+  for (const [how, { commits, login = "alice" }] of Object.entries({
+    "this member renames to it in a later commit": { commits: [[rename(IDEA, NEW, 1)], [rename(OLD, P, 2)]] },
+    "this member renames to it before that commit": { commits: [[rename(OLD, P, 2), rename(IDEA, NEW, 1)]] },
+    "a colleague renames to it": { commits: [[rename(IDEA, NEW, 1)], [rename(OLD, P, 2)]], login: "bob" },
+  })) it(`belongs to the page that ${how}, not to one that only passed through it in this session`, async t => {
+    const app = appWith([NEW, P]), history = [commit(1, [add(IDEA, 1), add(OLD, 2)])], git = fakeGit(history), moves = new PathMoves({ app, git, index: null });
+    t.after(() => moves.dispose());
+    await moves.start();
+    moves.noteRename(IDEA, P);
+    moves.noteRename(P, NEW);
+    for (const changes of commits) {
+      const isLast = changes === commits.at(-1);
+      if (isLast && login === "alice") moves.noteRename(OLD, P);
+      history.push(commit(history.length + 1, changes, { login: isLast ? login : "alice", at: Date.now() }));
+      git.moveHead(history.length - 1);
+      await moves.refresh();
+    }
+    const told = index => [[IDEA, OLD, P].map(name => index.resolve(name)), index.trail(OLD, { since: 0 }), index.trail(P, { since: Date.now() + 60000 }), index.history(P).map(({ from, to }) => [from, to])];
+    assert.deepEqual(told(moves), [[NEW, P, P], [P], [P], [[OLD, P]]]);
+    assert.deepEqual(told(moves), told(await read(t, history, { app })), "a device that starts now reads the same");
+  });
+
   it("tells two pages apart that were made under it in one session", async t => {
     const app = appWith([]), moves = await read(t, [commit(1, [add("Notes/Idea.md", 1)]), commit(2, [rename("Notes/Idea.md", P, 1)])], { app });
     moves.noteRename(P, OLD);
