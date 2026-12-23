@@ -268,7 +268,7 @@ async function publishPage(plugin, file, { target, pull = null, onStep = null, p
       if (Object.hasOwn(plugin.frontmatterOf(file) || {}, PROPERTY) || /^orbit_published[ \t]*:/m.test(splitFrontmatter(raw, null).frontmatter)) {
         if (await plugin.app.vault.read(file) === raw) {
           await verify();
-          await plugin.app.fileManager.processFrontMatter(file, fm => { checkContext(plugin, file, plan); delete fm[PROPERTY]; });
+          await require("../../orbit-core/storage/open-editor").rewriteProperties(plugin.app, file, fm => { checkContext(plugin, file, plan); delete fm[PROPERTY]; });
           const after = await plugin.app.vault.read(file);
           if (splitFrontmatter(after, null).body === splitFrontmatter(raw, null).body) {
             const normalized = textHash(prepare(after).text);

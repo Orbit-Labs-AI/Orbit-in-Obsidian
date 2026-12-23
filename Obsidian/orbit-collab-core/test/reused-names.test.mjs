@@ -160,10 +160,10 @@ test("the member's own device writes the new name of the page into the task, and
   device.drop(LATER);
   commit([["D", LATER, "# An earlier page of the later name\n"]], { minute: 25 });
   await bothArriveInOnePull(device, commit);
-  await device.workspace.repairRelations();
+  await device.workspace.taskFiles.repairRelations();
   assert.equal(stored(), JSON.stringify([LATER]));
   await settle(device);
-  await device.workspace.repairRelations();
+  await device.workspace.taskFiles.repairRelations();
   assert.deepEqual([stored(), device.workspace.get(id).values.links], [JSON.stringify([LATER]), [LATER]]);
   assert.deepEqual([await offeredWith(device, PLAN), await offeredWith(device, LATER)], [[], [task]]);
 });

@@ -1,10 +1,10 @@
 "use strict";
 
 const { lineClassifier, fenceOpener } = require("../markdown/fences");
+const { frontmatterLastLine, opensFrontmatter } = require("../markdown/frontmatter");
 
 const MAX_SCAN_LINE = 4096;
 const refuse = (code, message, values = {}) => Object.assign(new Error(message), { code, values });
-const closeFrontMatter = lines => lines.findIndex((l, i) => i > 0 && (l === "---" || l === "..."));
 
 function splitQuoteIndent(line) {
   const s = String(line || "");
@@ -51,9 +51,9 @@ function layout(source, { bodyOnly = false } = {}) {
   const lines = source.length ? [require("../storage/note-text").bare(source[0]), ...source.slice(1)] : source;
   const blocked = lines.map(() => false);
   let index = 0, body = 0;
-  const frontMatter = !bodyOnly && lines[0] === "---";
+  const frontMatter = !bodyOnly && opensFrontmatter(lines[0]);
   if (frontMatter) {
-    const end = closeFrontMatter(lines);
+    const end = frontmatterLastLine(lines);
     if (end > 0) { for (; index < end; index++) blocked[index] = true; index = body = end + 1; }
   }
   const classify = lineClassifier(), openedAt = [];

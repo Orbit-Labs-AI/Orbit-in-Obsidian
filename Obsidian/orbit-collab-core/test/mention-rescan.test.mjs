@@ -25,7 +25,6 @@ const sameRanges = (a, b) => a.ranges.length === b.ranges.length
 let treeReads = 0;
 const codemirror = {
   "@codemirror/view": {
-    ViewPlugin: { fromClass: Class => Class },
     WidgetType: class {},
     Decoration: {
       none: new RangeList([]),
@@ -68,7 +67,6 @@ function editor(text) {
     validateNotePath: notePath => notePath,
   };
   const extension = new loaded.IdentityExtension(plugin);
-  const MentionPlugin = loaded.liveMentionExtension(extension);
   const view = {
     state: stateOf(text),
     visibleRanges: [{ from: 0, to: text.length }],
@@ -79,7 +77,7 @@ function editor(text) {
       view.plugin.update({ view, state: view.state, startState: view.state, transactions: [{ effects: [spec.effects] }], docChanged: false, viewportChanged: false, selectionSet: false });
     },
   };
-  view.plugin = new MentionPlugin(view);
+  view.plugin = extension.drawing.mentionsIn(view);
   const type = (next, at) => {
     const before = view.state, delta = next.length - before.doc.length;
     view.state = stateOf(next);

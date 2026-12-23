@@ -73,7 +73,7 @@ for (const [way, open] of Object.entries(WAYS)) {
     await saving;
     await moves.refresh();
     await f.settle();
-    await f.service.repairRelations();
+    await f.service.taskFiles.repairRelations();
     assert.deepEqual(stored(), way.startsWith("changing") ? [GUIDE, BUDGET] : [BUDGET]);
   });
 

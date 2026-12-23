@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const paths = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { parseYaml } = require("obsidian");
-const { saveOpenNote, OPEN_NOTE_CHANGED, plain } = require("../orbit-core/storage/open-editor");
+const { rewriteNote, saveOpenNote, OPEN_NOTE_CHANGED, plain } = require("../orbit-core/storage/open-editor");
 const { validLogin } = require("../orbit-core/runtime/login");
 const { todayIso } = require("../orbit-core/runtime/dates");
 const { assertPhysicalPath, splitFrontmatter, hiddenPath } = require("./markdown");
@@ -361,7 +361,8 @@ class MemberFolders {
       await this.save(a, st);
     }
     for (const k of KINDS) {
-      if (st.map.folders[k].pending) { await this.recover(a, st, k); await this.locate(a, st, k); }
+      if (st.map.folders[k].pending) await this.recover(a, st, k);
+      await this.locate(a, st, k);
       const e = st.map.folders[k], tgt = tgtOf(k);
       if (e.path !== tgt) { e.pending = { from: e.path, to: tgt }; await this.save(a, st); await this.recover(a, st, k, pre.get(k)); }
       else await this.owned(a, tgt, st.map, k);
@@ -390,7 +391,7 @@ class MemberFolders {
     const v = this.plugin.access?.can?.("edit", b.path, { actor: a });
     if (v && v.ok === false && v.enforced) return false;
     this.guard(a, b.path, true);
-    await this.app.vault.process(b, c => c.replace(LEG_LINK, `$1${LINK}$2`));
+    await rewriteNote(this.app, b, c => c.replace(LEG_LINK, `$1${LINK}$2`));
     return true;
   }
   async relocateMembers(a) {
