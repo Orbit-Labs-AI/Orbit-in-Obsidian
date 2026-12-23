@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createEditor } from "../../orbit-testkit/obsidian/editor.mjs";
 import { createSandbox } from "../../orbit-testkit/loader.cjs";
 
 const apply = (text, change) => (change ? text.slice(0, change.from) + change.insert + text.slice(change.to) : null);
@@ -178,9 +177,8 @@ test("balanced [bracket] labels, (paren) URLs, and even/odd backslash \\| width 
 
 test("insideBlock honors CommonMark fence length, char type, info strings, and blockquote prefix", () => {
   const { insideBlock } = createSandbox({}).source("tweet-card/src/links.js");
-  const editor = lines => createEditor({ text: lines.join("\n") });
 
-  const nestedDoc = editor([
+  const nestedDoc = [
     "````markdown",
     "```js",
     "https://x.com/a/status/1",
@@ -188,19 +186,19 @@ test("insideBlock honors CommonMark fence length, char type, info strings, and b
     "https://x.com/a/status/2",
     "````",
     "https://x.com/a/status/3",
-  ]);
+  ].join("\n");
   assert.equal(insideBlock(nestedDoc, 2), true, "inside inner fence");
   assert.equal(insideBlock(nestedDoc, 4), true, "after inner fence closing ``` but still inside ````markdown");
   assert.equal(insideBlock(nestedDoc, 6), false, "after outer ```` close");
 
-  const quotedDoc = editor([
+  const quotedDoc = [
     "> ```",
     "> ~~~",
     "> ```text",
     "> https://x.com/a/status/4",
     "> ```",
     "> https://x.com/a/status/5",
-  ]);
+  ].join("\n");
   assert.equal(insideBlock(quotedDoc, 3), true, "tilde and closing fence with info string do not close blockquote fence");
   assert.equal(insideBlock(quotedDoc, 5), false, "valid blockquote closing fence closes it");
 });
