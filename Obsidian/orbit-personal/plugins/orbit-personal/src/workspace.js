@@ -82,12 +82,14 @@ function checkInput(values, former = {}) {
 const changedFields = (before, after) => Object.keys(after).filter(key => !["createdAt", "updatedAt"].includes(key) && stable(before[key]) !== stable(after[key]));
 const only = (values, keys) => Object.fromEntries(keys.filter(key => Object.hasOwn(values, key)).map(key => [key, values[key]]));
 function foldTaskEvents(events) {
-  const records = new Map(), last = new Map();
+  const records = new Map(), last = new Map(), deleted = new Map();
+  const isNoEdit = event => event.op === "update" && !(Date.parse(event.values?.updatedAt) > deleted.get(event.id));
   events.sort((a, b) => compareIso(a.at, b.at) || (a.rev || 0) - (b.rev || 0));
   for (const event of events) {
     const { id } = event, previous = records.get(id);
     last.set(id, Math.max(last.get(id) || 0, Date.parse(event.at) || 0));
-    if (event.op === "delete") { records.delete(id); continue; }
+    if (event.op === "delete") { records.delete(id); deleted.set(id, Date.parse(event.at) || 0); continue; }
+    if (!previous && deleted.has(id) && isNoEdit(event)) continue;
     try {
       const given = event.values || {}, isPart = previous && Array.isArray(event.changed);
       const values = normalizeValues(isPart ? only(given, [...event.changed, "updatedAt"]) : given, previous?.values || null);

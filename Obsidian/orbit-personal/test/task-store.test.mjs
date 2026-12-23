@@ -117,6 +117,24 @@ describe("one task on two devices", () => {
   });
 });
 
+describe("a task that was deleted on one device", () => {
+  it("does not come back because another device followed a renamed note, but does when a person went on editing it", async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-20T12:00:00Z") });
+    const app = memoryApp(), first = await device(app);
+    await first.service.createTask({ title: "Shared", links: ["Notes/a.md"] }, TASK);
+    const second = await device(app, OTHER_DEVICE);
+    t.mock.timers.tick(HOUR);
+    await first.service.removeTask(TASK);
+    t.mock.timers.tick(HOUR);
+    await second.service.followRename("Notes/b.md", "Notes/a.md");
+    assert.equal((await reopened(app)).get(TASK), null);
+    t.mock.timers.tick(HOUR);
+    await second.service.updateTask(TASK, { title: "Still needed" });
+    const { values } = (await reopened(app)).get(TASK);
+    assert.deepEqual([values.title, ...values.links], ["Still needed", "Notes/b.md"]);
+  });
+});
+
 describe("a due date that no calendar has", () => {
   it("is refused, but a task that an earlier version stored with one stays on the list and can be edited", async () => {
     const app = memoryApp(), stored = { title: "Old", due: "2027-02-31" };
