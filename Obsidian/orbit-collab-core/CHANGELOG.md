@@ -40,7 +40,7 @@ Version 0.1.0 is in development: these are the changes since 0.0.9 (2026-10-29),
 
 ### Development build 0.1.0-dev.23 (2026-12-23)
 
-This build comes from a deep review of the whole suite and brings 470 fixes. What matters most to you:
+This build comes from a deep review of the whole suite, which repaired 1,020 defects; 739 of them were in earlier builds. The lists below sum them up in 500 entries, and [the complete list](CHANGELOG-0.1.0-dev.23.md) gives every single one a line of its own. What matters most to you:
 
 - When several people, agents or programs change one note at the same moment, every version stays: in the note, on a conflict card or in a copy on your device.
 - What you write reaches the right page, also after a colleague renamed, moved, archived or deleted it.
