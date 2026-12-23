@@ -2,6 +2,10 @@
 
 module.exports = Object.assign({}, require("../shared/comments-ui"), require("../shared/common"), require("../shared/loading"), {
   "You": "你",
+  "Comments are not available for this note.": "这篇笔记无法评论。",
+  "Comments are not available yet.": "评论暂时无法使用。",
+  "Comments need attention. Review the diagnostics.": "评论暂时无法显示。请查看诊断信息。",
+  "Comments cannot be deleted here.": "这里无法删除评论。",
   "You are in charge of this item: mark the whole discussion as resolved, also while others' conversations are open. Any newer comment reopens it.": "你负责这一项：可以把整组评论标为已解决，即使其中的对话仍未解决。之后有任何新评论都会重新打开。",
   "Marked this discussion as resolved.": "已将这组评论标为已解决。",
   "{count} comments": "{count} 条评论",
