@@ -893,6 +893,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         signingRequired: cfg("signingRequired", false),
         signedOnly: cfg("signedOnly", false),
         signersFile: cfg("signersFile", false),
+        foreignSigners: cfg("foreignSigners", false),
         afterRevert: ps => this.configSync?.afterRevert?.(ps),
         keepsLocal: cfg("keepsLocal", false),
         settleConfig: cfg("settleConfig", null),
@@ -1447,7 +1448,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       return { ...list(), asked: many ? asked : asked[0] };
     }
     if (action === "restore" && entries.some(e => e.action !== "delete")) refuse("restore brings back a held deletion; use discard for other changes.");
-    return { ...list(), result: await this.discardHeld(many ? wanted : wanted[0]) };
+    const result = await this.discardHeld(many ? wanted : wanted[0]);
+    return { ...list(), result };
   }
   async readTeamSettings() {
     try { return teamSettingsOf(typeof this.loadData === "function" ? await this.loadData() : null); }
@@ -1505,7 +1507,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   async openConflict(id) {
     if (!this.store.get(id)) await this.store.load();
     const rec = this.store.get(id);
-    if (!rec) throw new Error(t("This conflict was already resolved."));
+    if (!rec) throw require("../../orbit-core/runtime/error-text").memberError(t("This conflict was already resolved."));
     try { await this.revealConflict(rec); } catch {}
     new (require("./conflicts").ConflictModal)(this, rec).open();
     return { ok: true };

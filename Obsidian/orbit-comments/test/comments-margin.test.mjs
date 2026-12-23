@@ -326,6 +326,20 @@ test("Loading older threads marks its button busy through the kit and refuses a 
   rail.destroy();
 });
 
+test("Older threads that the system does not let Orbit read say so in plain words", async t => {
+  const scene = railScene(t, { topics: [topicOf("t1")], settings: { showResolved: true } }), records = [];
+  scene.plugin.app.orbitDiagnostics = { push: record => records.push([record.event, record.data.action]) };
+  let work = null;
+  Object.assign(scene.plugin, { coldThreads: () => 2, thawingThreads: () => work, thawThreads: () => (work ||= Promise.reject(Object.assign(new Error("EBUSY: resource busy or locked, open 'C:\\a.json'"), { code: "EBUSY", syscall: "open" }))) });
+  const rail = new scene.margin.MarginRail(scene.plugin, scene.adapter);
+  rail.sync(); rail.write(rail.read());
+  rail.showOlder();
+  await scene.clock.settle();
+  assert.equal(rail.olderError.textContent, "没有完成（EBUSY）。详细信息已记入 Orbit 诊断。");
+  assert.deepEqual([rail.olderError.hidden, records], [false, [["comments.action-failed", "older-threads"]]]);
+  rail.destroy();
+});
+
 test("A comment sent from a draft that was closed meanwhile leaves no kept text behind", async t => {
   const write = Promise.withResolvers();
   const { rail, draft, scene } = draftScene(t, () => write.promise);

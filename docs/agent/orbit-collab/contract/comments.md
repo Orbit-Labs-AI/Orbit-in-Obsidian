@@ -42,7 +42,7 @@ Board and Decisions keep the replies that are written there in the same way, und
 3. `range` adds the full length and both ends of a passage, so it can be longer than `quote`. With `mode: "structure"` it stands for a whole structure: a paragraph, a list, an item, code, a formula, a table, a callout, a quote, an embed, a footnote, an HTML block, a divider, a hidden comment, or a heading with its section.
 4. `origin` says what a comment or a reply on a page was written on, and never changes: the version (SHA-256 of the file and Git's blob ID), the passage as it stood, cut to 1,000 characters, its lines and headings.
 5. `authors` names the member, after `agent` if an agent wrote the comment; `agent` then holds its harness and model. The journal sets both.
-6. A text has at most 10,000 characters. Pictures and media from outside the vault are never loaded; of a picture its description is shown.
+6. A text has at most 10,000 characters. Pictures and media from outside the vault are never loaded; of a picture its description is shown. Code is shown, highlighted, drawn and copied as it was written.
 
 ## Threads
 
@@ -187,7 +187,7 @@ The same rules hold in comments and in notes.
 | **This comment changed while you were editing it. Compare your text with the latest version, then save again.** | Drafts, rule 8 |
 | **What you are writing in comments cannot be kept on this device right now. Send it, or copy it before you close Obsidian.** | Drafts, rule 9 |
 
-The diagnostics name the cause: `comments.read-failed`, `comments.place-failed`, `comments.follow-failed`, `comments.hints-write-failed`, `comments.thread-failed`, `changes.read-failed`.
+The diagnostics name the cause: `comments.action-failed`, `comments.read-failed`, `comments.place-failed`, `comments.follow-failed`, `comments.hints-write-failed`, `comments.thread-failed`, `changes.read-failed`.
 
 When a comment request of an agent is refused, nothing was written, and the code says why: `CONFLICT` when the comment, its thread, its page or the own reaction changed after it was read, or the thread is resolved; `FORBIDDEN` when the operator may not do it; `NOT_FOUND` when the comment or the quoted passage does not exist (`detail`: `ORBIT_COMMENT_SELECTOR_NOT_FOUND`); `INVALID_ARGUMENT` when the request itself is wrong, such as a quote that stands at several places (`detail`: `ORBIT_COMMENT_SELECTOR_AMBIGUOUS`).
 
@@ -207,6 +207,8 @@ Other plugins use `app.plugins.plugins["orbit-comments"].api`, version 1. Every 
 | `capture`, `add`, `edit`, `remove`, `resolve`, `react`, `changeRange`, `reattach` | The writes, with the versions of [Threads](#threads), rule 4. `reattach` also moves a thread to another page |
 | `reactions(id)`, `displayQuote(id)` | The counts and the member's own reaction; the passage as Markdown |
 | `canChangeRange(id)`, `startRangeChange(id)` | Whether the member may change the range; begins it |
+
+What `open`, `reveal`, `openThread`, `threads`, `thread` and the writes refuse, they refuse in the language of the interface: the error has the sentence as `memberMessage`, and the `code` if there is one.
 
 | Event | Says |
 | --- | --- |

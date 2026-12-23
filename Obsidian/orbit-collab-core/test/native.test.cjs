@@ -235,6 +235,17 @@ test("a task change without heads is made on the note as it is now, not on the l
   await assert.rejects(f.service.updateTask(task.id, { status: "todo" }), /not found/);
   assert.equal(f.files.get("Notes/a.md"), "Start\nA pull adds this line.\n");
 });
+test("a note that changes again while its task is being completed stays as it is, and the reason is written for the member; only a program that names no heads is asked for them", async () => {
+  const page = "Notes/a.md", f = fixture({ [page]: "Start\n\n- [ ] Send the report @alice" }), pulled = "Start\nA pull adds this line.\n\n- [ ] Send the report @alice";
+  await f.service.scan();
+  const [task] = f.service.list(), { vault } = f.app, { read } = vault;
+  let reads = 0;
+  vault.read = file => { if (++reads === 2) f.put(page, pulled); return read(file); };
+  await assert.rejects(f.service.updateTask(task.id, { status: "done" }), { message: "Source document changed. Refresh before editing." });
+  assert.equal(f.files.get(page), pulled);
+  await assert.rejects(f.service.toggleTask(task.id), /provide current expectedHeads/);
+  assert.equal(f.files.get(page), pulled);
+});
 test("the check that a task change brings along reads the page as it is now, so a due date that no scan has seen yet is never replaced", async () => {
   const f = fixture(), task = await legacyTask(f, "Send the report"), page = task.source.path, seen = [];
   const pulled = f.files.get(page).replace('"orbit_assignees"', '"orbit_due": "2026-11-25",\n  "orbit_assignees"');

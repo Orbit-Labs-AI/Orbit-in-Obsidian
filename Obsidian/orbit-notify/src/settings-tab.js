@@ -3,7 +3,7 @@ const { PluginSettingTab, Setting } = require("obsidian");
 const { KINDS } = require("../../orbit-collab-core/notifications");
 const { validLogin } = require("../../orbit-core/runtime/login");
 const { t } = require("../../orbit-core/runtime/i18n");
-const { SETTINGS_URL, NEEDS, STEPS, OPEN_IN, FEED_STATUS, ERR, node, glyph, platform, safely } = require("./common");
+const { SETTINGS_URL, NEEDS, STEPS, OPEN_IN, FEED_STATUS, failText, node, glyph, platform, safely } = require("./common");
 
 const isArr = Array.isArray;
 const OPEN_IN_LABELS = { reuse: "Go to the tab that shows it, else use the current tab", current: "Open in the current tab", tab: "Open in a new tab" };
@@ -28,7 +28,7 @@ class NotifySettings extends PluginSettingTab {
   hide() { clearTimeout(this.foldTimer); this.foldTimer = null; }
   run(action) {
     this.errorEl.textContent = "";
-    void Promise.resolve().then(action).catch(e => { this.errorEl.textContent = t(e?.message || ERR.unavailable); });
+    void Promise.resolve().then(action).catch(e => { this.errorEl.textContent = failText(e, this.app, "settings"); });
   }
   waitingForStore() {
     return safely(() => {

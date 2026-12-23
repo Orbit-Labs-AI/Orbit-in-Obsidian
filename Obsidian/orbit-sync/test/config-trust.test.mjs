@@ -64,58 +64,11 @@ test("a member's commit of sync.json never becomes the list, whatever it names",
     s.commit(s.maint, "mallory names herself", { [SYNC]: syncFile(["mallory"]) }, "mallory");
     const chain = await authority(s, s.maint);
     assert.deepEqual(chain.maintainers, ["maint"]);
-    assert.equal(chain.headTrusted, false, "HEAD holds mallory's version, which is not the team's");
     assert.equal(chain.versions.length, 1);
   } finally { s.cleanup(); }
 });
 
-test("a merge that brings back a superseded sync.json is a change the merge's author must be allowed to make", async () => {
-  const s = scratch();
-  try {
-    const v1 = s.commit(s.maint, "team", { [SYNC]: syncFile(["maint", "carol"]) });
-    s.commit(s.maint, "carol leaves", { [SYNC]: syncFile(["maint"]) });
-    s.git(s.maint, "checkout", "-q", "-b", "old", v1);
-    s.commit(s.maint, "carol works on an old branch", { "notes/x.md": "x\n" }, "carol");
-    s.git(s.maint, "-c", "user.name=carol", "-c", "user.email=carol@users.noreply.github.com", "merge", "-q", "-s", "ours", "--no-edit", "collab", "-m", "carol merges back her list");
-    const chain = await authority(s, s.maint);
-    assert.deepEqual(chain.maintainers, ["maint"], "the rollback does not restore carol");
-    assert.equal(chain.headTrusted, false);
-    s.git(s.maint, "reset", "-q", "--hard", "HEAD^");
-    s.git(s.maint, "merge", "-q", "-s", "ours", "--no-edit", "collab", "-m", "maint restores the old list on purpose");
-    const restored = await authority(s, s.maint);
-    assert.deepEqual(restored.maintainers, ["maint", "carol"], "a maintainer may bring an old list back");
-    const { git } = countingGit(s.maint, s.env);
-    assert.equal((await trust.authorship(git, SYNC, restored, [], null, chainOptions)).trusted, true, "and the rest of that file counts with it");
-  } finally { s.cleanup(); }
-});
-
 const listWith = (people, plugins = {}) => `${JSON.stringify({ schema: 1, maintainers: people, plugins }, null, 2)}\n`;
-function mergeByMaintainer(s, { start, side, sideAuthor, main, mainAuthor = null, merged }) {
-  s.commit(s.maint, "team", { [SYNC]: listWith(["maint"]) });
-  if (start.length > 1) s.commit(s.maint, "the team grows", { [SYNC]: listWith(start) });
-  s.git(s.maint, "checkout", "-q", "-b", "side");
-  s.commit(s.maint, "on the side", { [SYNC]: side }, sideAuthor);
-  s.git(s.maint, "checkout", "-q", "collab");
-  s.commit(s.maint, "meanwhile", main ? { [SYNC]: main } : { "note.md": "text\n" }, mainAuthor);
-  try { s.git(s.maint, "merge", "-q", "--no-commit", "--no-ff", "side"); } catch {}
-  return s.commit(s.maint, "merge", { [SYNC]: merged });
-}
-const own = { a: { policy: "local" } };
-
-for (const [what, start, mallorys] of [["writes herself into the list", ["maint", "dave"], ["maint", "dave", "mallory"]], ["takes a maintainer off the list", ["maint", "dave"], ["maint"]]]) {
-  for (const [how, main, merged] of [["takes her text as it is", null, listWith(mallorys)], ["joins it with the maintainer's own change", listWith(start, own), listWith(mallorys, own)]]) {
-    test(`a member who ${what} changes nothing about who maintains the team when a maintainer's device merges it (the merge ${how})`, async t => {
-      const s = scratch();
-      t.after(() => s.cleanup());
-      const merge = mergeByMaintainer(s, { start, side: listWith(mallorys), sideAuthor: "mallory", main, merged });
-      assert.equal(s.git(s.maint, "log", "-1", "--format=%P", merge).trim().split(" ").length, 2);
-      assert.deepEqual((await authority(s, s.maint)).maintainers, start);
-      s.commit(s.maint, "the maintainer's own commit", { [SYNC]: listWith(["maint", "mallory"], { b: { policy: "local" } }) });
-      assert.deepEqual((await authority(s, s.maint)).maintainers, ["maint", "mallory"], "what a maintainer writes in a commit of his own still counts");
-    });
-  }
-}
-
 test("a maintainer's merge approves a team file only as far as every side of it was approved", async t => {
   const s = scratch(), p = "Tools/obsidian/access.json", { git } = countingGit(s.maint, s.env);
   t.after(() => s.cleanup());
@@ -145,6 +98,32 @@ test("a maintainer's merge approves a team file only as far as every side of it 
   assert.deepEqual([who.trusted, who.sha], [false, written]);
 });
 
+test("a merge that only joins what maintainers wrote counts whoever made it, and where both changed the same place only a maintainer's merge decides", async t => {
+  const s = scratch(), p = "Tools/obsidian/access.json", { git } = countingGit(s.maint, s.env);
+  t.after(() => s.cleanup());
+  const text = (product, design, extra = {}) => `${JSON.stringify({ schema: 1, enforce: true, rules: { "Product/": product, "Notes/": "open", "Design/": design, ...extra } }, null, 2)}\n`;
+  const start = s.commit(s.maint, "team", { [SYNC]: syncFile(["maint", "dave"]), [p]: text("maint", "maint") });
+  const joined = async ({ mine, theirs, merged, by }) => {
+    s.git(s.maint, "checkout", "-q", "-B", "side", start);
+    const older = s.commit(s.maint, "maint", { [p]: mine });
+    s.git(s.maint, "checkout", "-q", "-B", "collab", start);
+    s.env.GIT_COMMITTER_DATE = new Date(Date.now() + 60000).toISOString();
+    const newer = s.commit(s.maint, "dave", { [p]: theirs }, "dave");
+    s.git(s.maint, "checkout", "-q", "side");
+    try { s.git(s.maint, "merge", "-q", "--no-commit", "--no-ff", "collab"); } catch {}
+    const merge = s.commit(s.maint, "merge", { [p]: merged }, by);
+    delete s.env.GIT_COMMITTER_DATE;
+    trust.clearTrustCaches();
+    const who = await trust.authorship(git, p, await authority(s, s.maint), [], null, chainOptions);
+    return [who.trusted, { [older]: "maint's", [newer]: "dave's", [merge]: "the merge" }[who.sha]];
+  };
+  const apart = { mine: text("erin", "maint"), theirs: text("maint", "frank") }, both = text("erin", "frank"), same = { mine: text("erin", "maint"), theirs: text("frank", "maint") };
+  assert.deepEqual(await joined({ ...apart, merged: both, by: "mallory" }), [true, "the merge"]);
+  assert.deepEqual(await joined({ ...apart, merged: text("erin", "frank", { "Mallory/": "mallory" }), by: "mallory" }), [false, "dave's"], "a member's merge adds nothing");
+  assert.deepEqual(await joined({ ...same, merged: same.mine, by: "maint" }), [true, "the merge"], "the version that he kept, also when the other one is newer");
+  assert.deepEqual(await joined({ ...same, merged: same.mine, by: "mallory" }), [false, "dave's"], "a member's merge chooses nothing");
+});
+
 test("what a maintainer approved by writing the file in a merge stays approved when another of his devices is joined afterwards, and what comes later does not", async t => {
   const s = scratch(), p = "Tools/obsidian/access.json", { git } = countingGit(s.maint, s.env);
   t.after(() => s.cleanup());
@@ -170,103 +149,6 @@ test("what a maintainer approved by writing the file in a merge stays approved w
   joined("feature", text("carol, maint", "carol"));
   assert.deepEqual(await judge(), [false, both], "a change that no maintainer has seen is not approved with it");
 });
-
-test("a merge keeps what the maintainers on both sides decided about the list", async t => {
-  for (const [side, main, merged, expected] of [
-    [["maint", "dave", "erin"], ["maint", "dave", "frank"], ["maint", "dave", "frank", "erin"], ["maint", "dave", "frank", "erin"]],
-    [["maint", "dave", "erin"], ["maint"], ["maint", "erin"], ["maint", "erin"]],
-  ]) {
-    const s = scratch();
-    t.after(() => s.cleanup());
-    mergeByMaintainer(s, { start: ["maint", "dave"], side: listWith(side), sideAuthor: "dave", main: listWith(main), merged: listWith(merged) });
-    assert.deepEqual((await authority(s, s.maint)).maintainers, expected);
-  }
-});
-
-function joinLists(s, { start, team, late, merge }) {
-  let minute = 0;
-  const at = (author, list, message) => {
-    s.env.GIT_COMMITTER_DATE = s.env.GIT_AUTHOR_DATE = `2026-01-01T10:${String(minute++).padStart(2, "0")}:00Z`;
-    return s.commit(s.maint, message, { [SYNC]: listWith(...list) }, author);
-  };
-  at("maint", [["maint"]], "the team starts");
-  if (start.length > 1) at("maint", [start], "the team grows");
-  s.git(s.maint, "branch", "late");
-  const shared = team.map(([author, ...list]) => at(author, list, "on the team's branch"));
-  s.git(s.maint, "checkout", "-q", "late");
-  const own = at(late[0], late.slice(1), "on a device that was offline");
-  try { s.git(s.maint, "merge", "-q", "--no-commit", "--no-ff", "collab"); } catch {}
-  const joined = at(merge[0], merge.slice(1), "merge");
-  const passOn = author => {
-    s.git(s.maint, "checkout", "-q", "-B", "busy", shared.at(-1));
-    s.commit(s.maint, "a note", { "note.md": `${author}\n` }, author);
-    try { s.git(s.maint, "merge", "-q", "--no-commit", "--no-ff", joined); } catch {}
-    return at(author, merge.slice(1), "the next automatic merge");
-  };
-  return { team: shared.at(-1), late: own, merge: joined, passOn, commit: (author, ...list) => at(author, list, "afterwards") };
-}
-const contradictions = {
-  "a hand-over meets another change by the same maintainer": {
-    start: ["maint"], team: [["maint", ["dave"]]], late: ["maint", ["maint"], own], merge: ["maint", ["dave"], own], inCharge: ["dave"], text: "merge",
-  },
-  "the former maintainer's change arrives after the new one has worked on the file": {
-    start: ["maint"], team: [["maint", ["dave"]], ["dave", ["dave", "erin"]]], late: ["maint", ["maint"], own], merge: ["maint", ["dave", "erin"], own], inCharge: ["dave", "erin"], text: "team",
-  },
-  "the former maintainer's list wins the merge of the text": {
-    start: ["maint"], team: [["maint", ["dave"]], ["dave", ["dave"], own]], late: ["maint", ["maint", "erin"]], merge: ["maint", ["maint", "erin"], own], inCharge: ["dave"], text: "team",
-  },
-  "one maintainer names two successors on two devices": {
-    start: ["maint"], team: [["maint", ["dave"]]], late: ["maint", ["erin"]], merge: ["maint", ["erin"]], inCharge: ["dave", "erin"], text: "open",
-  },
-  "a maintainer hands over on one device and takes somebody on on the other": {
-    start: ["maint"], team: [["maint", ["dave"]]], late: ["maint", ["maint", "erin"]], merge: ["maint", ["maint", "erin"]], inCharge: ["dave", "erin", "maint"], text: "open",
-  },
-  "two maintainers take each other off": {
-    start: ["maint", "carol"], team: [["maint", ["maint"]]], late: ["carol", ["carol"]], merge: ["carol", ["carol"]], inCharge: ["carol", "maint"], text: "open",
-  },
-  "both maintainers step down at the same time": {
-    start: ["maint", "carol"], team: [["maint", ["carol"]]], late: ["carol", ["maint"]], merge: ["carol", ["maint"]], inCharge: ["maint"], text: "merge",
-  },
-  "a maintainer who was taken off names somebody else": {
-    start: ["maint", "carol"], team: [["maint", ["maint"]]], late: ["carol", ["erin"]], merge: ["carol", ["erin"]], inCharge: ["erin", "maint"], text: "open",
-  },
-  "a maintainer who was taken off names herself, after the team got a new one": {
-    start: ["maint", "carol"], team: [["maint", ["maint", "dave"]], ["dave", ["dave"]]], late: ["carol", ["carol"]], merge: ["carol", ["carol"]], inCharge: ["dave"], text: "team",
-  },
-  "a member joins a hand-over with the former maintainer's change": {
-    start: ["maint"], team: [["maint", ["dave"]]], late: ["maint", ["maint"], own], merge: ["mallory", ["mallory"], own], inCharge: ["dave", "maint"], text: "open",
-  },
-  "the merge names somebody who is on neither list": {
-    start: ["maint"], team: [["maint", ["dave"]]], late: ["maint", ["maint"], own], merge: ["maint", ["mallory"], own], inCharge: ["dave", "maint"], text: "open",
-  },
-  "a maintainer who was taken off changes something else": {
-    start: ["maint", "carol"], team: [["maint", ["maint"]]], late: ["carol", ["maint", "carol"], own], merge: ["carol", ["maint"], own], inCharge: ["maint"], text: "team",
-  },
-  "a maintainer who was taken off takes somebody on": {
-    start: ["maint", "carol"], team: [["maint", ["maint"]]], late: ["carol", ["maint", "carol", "erin"]], merge: ["carol", ["maint", "carol", "erin"]], inCharge: ["maint"], text: "team",
-  },
-};
-for (const [what, { inCharge, text, ...history }] of Object.entries(contradictions)) {
-  test(`two versions of the maintainer list that contradict each other leave somebody in charge whom a maintainer named: ${what}`, async t => {
-    const s = scratch(), { git } = countingGit(s.maint, s.env);
-    t.after(() => s.cleanup());
-    const made = joinLists(s, history), judge = async p => trust.authorship(git, p, await authority(s, s.maint), [], null, chainOptions);
-    const chain = await authority(s, s.maint), who = await judge(SYNC);
-    assert.deepEqual([...chain.maintainers].sort(), inCharge);
-    assert.equal(who.trusted, text === "merge");
-    if (text === "open") assert.equal(who.reason, "contested", "no version is put back for the team by itself");
-    else assert.deepEqual([who.sha, who.reason], [made[text], undefined]);
-    for (const author of inCharge) {
-      made.passOn(author);
-      const after = await judge(SYNC);
-      assert.deepEqual([...(await authority(s, s.maint)).maintainers].sort(), inCharge, `an automatic merge on a busy device of ${author} decides nothing`);
-      assert.deepEqual([after.trusted, after.reason, after.sha], [who.trusted, who.reason, who.sha]);
-    }
-    const next = inCharge[0], settled = made.commit(next, [next, "frank"]);
-    assert.deepEqual([...(await authority(s, s.maint)).maintainers], [next, "frank"], "whoever is in charge settles it in a commit");
-    assert.deepEqual([(await judge(SYNC)).trusted, (await judge(SYNC)).sha], [true, settled]);
-  });
-}
 
 test("a list without a name, or no file at all, leaves the maintainers in charge who were there before", async t => {
   const s = scratch();

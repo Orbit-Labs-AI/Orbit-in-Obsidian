@@ -111,10 +111,10 @@ test("Restore brings back the remaining files even when the team already removed
   assert.equal((await store.sync()).records, 40);
   s.commitAs(s.maint, "remove one", { [obsolete]: null });
   s.git(s.bob, "pull", "-q", "--ff-only");
-  const replace = store.engine.replaceText.bind(store.engine);
-  store.engine.replaceText = (p, ...args) => {
-    if (p === edited) s.write(s.bob, p, "newer\n");
-    return replace(p, ...args);
+  const land = store.engine.landVersions.bind(store.engine);
+  store.engine.landVersions = (...args) => {
+    s.write(s.bob, edited, "newer\n");
+    return land(...args);
   };
   assert.equal(await store.act(() => store.engine.restoreDeletions()), live.length);
   assert.equal(store.here(live), live.length);

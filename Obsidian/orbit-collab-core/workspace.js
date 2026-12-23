@@ -1633,7 +1633,8 @@ class WorkspaceService {
     options.beforeWrite?.();
     let rec = this.get(id) || fail("Refresh the source task first.", "NOT_FOUND");
     rec = await this.refreshSource(rec, "Refresh the source task first.");
-    if (!Array.isArray(expectedHeads) || !sameJson(rec.heads, expectedHeads)) fail("Query the task, then provide current expectedHeads before toggling.", Array.isArray(expectedHeads) ? "CONFLICT" : "INVALID_ARGUMENT");
+    if (!Array.isArray(expectedHeads)) fail("Query the task, then provide current expectedHeads before toggling.", "INVALID_ARGUMENT");
+    if (!sameJson(rec.heads, expectedHeads)) fail("Source document changed. Refresh before editing.", "CONFLICT");
     if (rec.source.checkbox === null && !rec.source.documentTask) fail("Accept this candidate as a task first.", "CONFLICT");
     const status = rec.values.status === "done" ? "todo" : "done";
     if (rec.source.managed || rec.source.documentTask) return this._updateTask(id, { status }, { ...options, expectedHeads });

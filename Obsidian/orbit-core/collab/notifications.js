@@ -712,7 +712,6 @@ class NotificationDelivery {
       if (this.disposed || !this.current(actor, ctx)) return { status: "changed", count: 0 };
       for (const { row } of banner) b.setReceipt(row.id, receipt("submitted", now));
       await this.persist(actor, b);
-      shared.delivered(banner.map(({ row }) => row.id));
       const fail = async () => {
         const failed = new BucketDraft(this.state.actors[actor]);
         for (const { row } of banner) {
@@ -726,7 +725,7 @@ class NotificationDelivery {
         await fail();
         return { status: "changed", count: 0 };
       }
-      const first = this.line(lead, st, ctx, facts, excerpt), id = banner.length === 1 ? lead.row.id : null;
+      const first = this.line(lead, st, ctx, facts, excerpt), id = banner.length === 1 ? lead.row.id : null, ids = banner.map(({ row }) => row.id);
       const body = banner.length === 1 ? first : t("{count} new updates · {text}", { count: banner.length, text: first });
       let res;
       try {
@@ -735,11 +734,12 @@ class NotificationDelivery {
           onClick: () => { if (!this.disposed && this.clickable(actor, ctx)) return this.open(actor, id, ctx); },
         });
       } catch { res = { ok: false, status: "error" }; }
-      if (!res?.ok) {
+      if (res?.ok) shared.delivered(ids);
+      else {
         await fail();
         this.report("Native delivery was unavailable. Your notifications stay in the inbox; grant notification permission and use Retry failed banners.");
       }
-      return { status: res?.ok ? "submitted" : "failed", count: banner.length, ids: banner.map(({ row }) => row.id), ...wake };
+      return { status: res?.ok ? "submitted" : "failed", count: banner.length, ids, ...wake };
     });
   }
   line({ activity, row }, st, ctx, facts = {}, excerpt = "") {

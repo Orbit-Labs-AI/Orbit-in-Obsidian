@@ -42,7 +42,7 @@ added: 2026-12-23
 
 1. 一个插件给别人用的，都在它的 `api` 里，这样读取：`app.plugins.plugins["orbit-identity"]?.api`。大多数都带有 `version`，说明怎样使用。除了 `api`，别的插件只能读 `manifest`、`onExternalSettingsChange` 和 `hasUnsavedWork`；其余部分每个构建版本都可能改动，新代码去读它们会被 `rule-plugin-interfaces` 拦下。`api` 在插件加载过程中出现，卸载时消失，所以每次用时都要重新读取，不要留着副本。没有它时，就不做需要它的事，或者说明缺了哪个插件。
 2. Orbit Identity 还把自己的 `api` 和其中几部分按名字注册：`capabilities.js` 的 `getCapability(app, "access")` 给出这一部分；Identity 关闭时给出 `null`。名字有 `identity`、`access`、`reviews`、`properties`、`documentLifecycle`、`moves`、`references`、`changes` 和 `shared`。一个插件占着的名字，别的插件不能再注册。
-3. 要在另一个插件里打开什么，用路由：`router.js` 的 `getRouter(app).open(route, payload)`。没有插件提供这个路由时，它返回 `false`。Orbit Board 注册了 `board.openTask`、`board.openDecision` 和 `board.openSection`，Orbit Identity 注册了 `changes.open`，Orbit Projects 注册了 `projects.openItem`。
+3. 要在另一个插件里打开什么，用路由：`router.js` 的 `getRouter(app).open(route, payload)`。整个应用只有一个路由器，插件不另造一个。Orbit Board 注册了 `board.openTask` 和 `board.openDecision`，由 Orbit Decisions 和 Orbit Notify 打开。没有插件提供这个路由，或者那个插件没有打开时，`open()` 返回 `false`；出错则把错误交给调用方。更新进行中，旧版 Orbit Board 的路由可能找不到：先用 `has(route)` 问一下，没有就改用 Board 的 `api`。新的路由要和打开它的代码一起加。
 4. `app.workspace` 上的事件告诉别的插件发生了什么，例如 `orbit-workspace:changed`。各个契约页列出自己主题的事件。等待一个没人发出的事件，会被 `rule-event-senders` 查出来。
 5. 每个插件都是一个打包文件，每个模块在里面都有自己的一份，所以两个插件从不共用模块里的变量。整个应用或整个窗口只能有一份的东西，例如调度器、变更总线和界面组件库的样式表，挂在应用或窗口上，用 `Symbol.for("orbit.startup.v1")` 这样的键，所有打包文件都用同一份。每个键归一个模块所有，由 `rule-registry-keys` 检查。
 6. Agent 通过 [Agent 桥](agent-bridge-reference.zh-CN.md)访问插件。

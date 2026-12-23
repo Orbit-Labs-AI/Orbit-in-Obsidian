@@ -89,7 +89,7 @@ class LifecycleService {
     const now = safe(() => this.plugin.moves?.resolve?.(p, written || {}), null);
     if (typeof now === "string" && now) return now;
     const end = written && safe(() => this.plugin.lifecycle?.status?.(p, written), null);
-    return end?.state !== "deleted" ? p : this.exists(end.path) ? "" : end.path;
+    return end?.state === "deleted" ? end.path : p;
   }
   placesOf(p, written) {
     const found = safe(() => this.plugin.moves?.whereabouts?.(p, written), null);

@@ -107,3 +107,10 @@ describe("Git commands that a test can fail, cut off and date", () => {
     assert.deepEqual(subcommandOf(["-c", "a=b", "--literal-pathspecs", "-C", "/x", "merge", "--ff-only", "abc"]), { name: "merge", rest: ["--ff-only", "abc"] });
   });
 });
+
+it("many commits in a row start no Git maintenance in the background, which could take HEAD away from the next command", t => {
+  const lab = createGitLab(t), bob = lab.clone("bob");
+  assert.equal(lab.git(bob, "config", "--type=bool", "maintenance.auto").trim(), "false");
+  for (let count = 0; count < 12; count += 1) lab.git(bob, "commit", "-q", "--allow-empty", "-m", `commit ${count}`);
+  assert.equal(lab.git(bob, "rev-list", "--count", "HEAD").trim(), "13");
+});

@@ -382,6 +382,77 @@ test("a note edited in a card of a canvas is saved together with what reached th
   assert.equal(at.disk(), `${before.replace("第二段。", "第二段，新内容。")}卡片又一句。\n`);
 });
 
+for (const [part, subpath] of [["the whole note", ""], ["one section", "#乙"]]) {
+  test(`a card that shows ${part} takes in what a pane wrote there while the card had unsaved words`, async t => {
+    const at = await note(t, { text: "# 甲\n\n第一段。\n\n# 乙\n\n第二段。\n\n# 丙\n\n第三段。\n" }), card = await at.host.card(PAGE, subpath);
+    void card.save(card.text.replace("第二段。", "第二段。\n\n卡片的输入。"));
+    at.view.type("窗格的输入。", at.view.getViewData().indexOf("第二段。"));
+    await wait(20);
+    await at.view.save();
+    await at.host.loaded();
+    await card.save(card.text, true);
+    await at.host.loaded();
+    const whole = "# 甲\n\n第一段。\n\n# 乙\n\n窗格的输入。第二段。\n\n卡片的输入。\n\n# 丙\n\n第三段。\n";
+    assert.equal(at.disk(), whole);
+    assert.deepEqual([card.data, card.text], [whole, subpath ? "\n窗格的输入。第二段。\n\n卡片的输入。\n\n" : whole]);
+    void card.save(card.text.replace("卡片的输入。", "卡片又输入。"));
+    await card.save(card.text, true);
+    assert.equal(at.disk(), whole.replace("卡片的输入。", "卡片又输入。"));
+  });
+}
+
+for (const closed of [false, true]) {
+  test(`words typed in a card whose save could not read the note reach it with the next commit step${closed ? ", also when the canvas is closed by then" : ""}`, async t => {
+    let asked = 0;
+    const at = await note(t, { engine: { markDirty: () => { asked += 1; } } }), card = await at.host.card(PAGE), { process } = at.host.vault;
+    at.host.views.length = 0;
+    card.type(TYPED);
+    at.host.vault.process = async () => { throw busy(); };
+    await assert.rejects(card.save(card.text, true), { code: "EBUSY" });
+    assert.equal(asked, 1, "a commit step is asked for");
+    assert.deepEqual(await at.plugin.saveEditors(), { saved: [], failed: [PAGE] }, "and learns that this note is not saved");
+    at.host.vault.process = process;
+    if (closed) card.close();
+    assert.deepEqual(await at.plugin.saveEditors(), { saved: [PAGE], failed: [] });
+    assert.equal(at.disk(), TEXT + TYPED);
+    assert.deepEqual(await at.plugin.saveEditors(), { saved: [], failed: [] }, "it is done");
+    if (!closed) assert.deepEqual([card.dirty, card.text], [false, TEXT + TYPED]);
+  });
+}
+
+test("words typed in a card whose save failed go along when the team renames the note before the next try, also when the canvas is closed by then", async t => {
+  const at = await note(t), moved = "notes/moved.md", card = await at.host.card(PAGE), { notes } = at.plugin, { process } = at.host.vault, inVault = p => path.join(at.host.root, p);
+  at.host.views.length = 0;
+  card.type(TYPED);
+  at.host.vault.process = async () => { throw busy(); };
+  await assert.rejects(card.save(card.text, true), { code: "EBUSY" });
+  at.host.vault.process = process;
+  card.close();
+  notes.expect(new Map([[PAGE, moved]]));
+  fs.renameSync(inVault(PAGE), inVault(moved));
+  assert.deepEqual(await notes.settle(), [{ path: PAGE, to: moved }]);
+  assert.equal(fs.readFileSync(inVault(moved), "utf8"), TEXT + TYPED);
+  assert.deepEqual([await at.plugin.saveEditors(), fs.existsSync(inVault(PAGE))], [{ saved: [], failed: [] }, false]);
+});
+
+test("a tab stays open with its words while the new page of its renamed note is locked, and goes along at the next commit step", async t => {
+  const at = await note(t), moved = "notes/moved.md", { notes } = at.plugin, { process } = at.host.vault, inVault = p => path.join(at.host.root, p);
+  at.view.cursor = TEXT.indexOf("第二段") + "第二段".length;
+  at.view.typeOn("，改名前");
+  notes.expect(new Map([[PAGE, moved]]));
+  fs.renameSync(inVault(PAGE), inVault(moved));
+  at.host.vault.process = (file, edit) => (file.path === moved ? Promise.reject(busy()) : process(file, edit));
+  await at.host.noticedRemoval(PAGE);
+  assert.deepEqual(await notes.settle(), [{ path: PAGE, failed: true }]);
+  assert.equal(at.view.file?.path, PAGE, "the tab is still there");
+  at.view.typeOn("，等待时");
+  at.host.vault.process = process;
+  assert.deepEqual(await at.plugin.saveEditors(), { saved: [PAGE], failed: [] });
+  await wait(20);
+  const whole = TEXT.replace("第二段", "第二段，改名前，等待时");
+  assert.deepEqual([at.view.file?.path, at.view.getViewData(), fs.readFileSync(inVault(moved), "utf8")], [moved, whole, whole]);
+});
+
 test("a save that waits while the note is renamed goes to its new name, and never into a note that took the old one", async t => {
   const at = await note(t), moved = "notes/moved.md", free = at.host.hold();
   at.view.type(TYPED);

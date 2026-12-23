@@ -59,15 +59,7 @@ test("a code block at the start of a line keeps its text for plugins that draw i
   assert.deepEqual(codeLines(["a", "", "    code", "", "\tcode"]), ["text", "text", "kept", "text", "kept"]);
 });
 
-test("a class diagram in a list item, a quote or a callout reaches the plugin that draws it unchanged", () => {
-  const diagram = ["```mermaid", "classDiagram", "<<interface>> Shape", "<<value_type2>> Size", "Shape : first<br/>second<br>third", "```"];
-  for (const [first, indent] of [["- a", "  "], ["1. a", "   "], ["> a", "> "], ["> [!note] a", "> "], ["- > a", "  > "]]) {
-    const text = [first, ...diagram.map(line => indent + line)].join("\n");
-    assert.equal(escapeHtmlOutsideCode(text), text, first);
-  }
-});
-
-test("of the tags in such a code block only the <<name>> and the line breaks of a diagram stay whole", () => {
+test("no tag in a code block that may be text reaches Obsidian's parser in one piece, a diagram's <<name>> and line breaks included", () => {
   const sent = escapeHtmlOutsideCode("- a\n  ~~~\n  <b>> <<b>> <br/> <br a>\n  ~~~");
-  assert.equal(sent.replaceAll("\u2060", "|"), "- a\n  ~~~\n  <|b>> <<b>> <br/> <|br a>\n  ~~~");
+  assert.equal(sent.replaceAll("\u2060", "|"), "- a\n  ~~~\n  <|b>> <<|b>> <|br/> <|br a>\n  ~~~");
 });

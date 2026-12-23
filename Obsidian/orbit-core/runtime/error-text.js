@@ -9,6 +9,15 @@ function memberError(text, cause) {
   return Object.assign(new Error(text, { cause }), { memberMessage: text });
 }
 
+function worded(error, words) {
+  return Object.assign(memberError(words(error), readableError(error) ? error.cause : error), error?.code === undefined ? {} : { code: error.code });
+}
+
+async function inWords(work, words) {
+  try { return await work(); }
+  catch (error) { throw worded(error, words); }
+}
+
 function readableError(error, report) {
   const message = typeof error === "string" ? error : typeof error?.message === "string" ? error.message : "";
   const system = error?.syscall || error?.errno !== undefined || PROGRAM_ERRORS.has(error?.name) || SYSTEM_MESSAGE.test(message);
@@ -17,4 +26,4 @@ function readableError(error, report) {
   return text;
 }
 
-module.exports = { memberError, readableError };
+module.exports = { memberError, worded, inWords, readableError };

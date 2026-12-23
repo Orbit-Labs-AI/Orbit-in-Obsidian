@@ -222,7 +222,7 @@ async function quiet(at) {
   for (let round = 0; round < 5; round++) {
     await at.pause(300);
     for (const view of at.views) await view.autosave().catch(() => {});
-    for (const card of at.cards) if (card.dirty) await card.save(card.text, true).catch(() => {});
+    for (const card of at.cards) if (card.due) await card.save(card.text, true).catch(() => {});
     await at.sync();
   }
   for (const { file } of at.notes) await at.vault.adapter.reconcileInternalFile(file.path);
@@ -238,6 +238,7 @@ function checkNothingLost(at) {
     for (const view of at.views) if (view.file === one.file) assert.equal(plain(view.getViewData()), text, say(`${path}: a pane in ${view.mode} shows the file`));
     for (const card of at.cards) if (card.file === one.file) assert.equal(plain(card.text), text, say(`${path}: the card shows the file`));
   }
+  for (const view of at.views) assert.ok(view.unread || at.noteOf(view.file), say(`pane ${view.number} shows ${view.file?.path ?? "nothing"}`));
   for (const [word, one] of [...at.words, ...OWN.flatMap(own => at.notes.map(note => [own, note]))]) {
     const count = at.textOf(one).split(word).length - 1;
     if (at.removed.has(`${word} ${at.notes.indexOf(one)}`)) assert.ok(count === 0 || (count === 1 && (disputed.includes(word) || kept.some(text => !text.includes(word)))), say(`${word} was removed and is back`));
