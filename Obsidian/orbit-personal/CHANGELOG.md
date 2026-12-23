@@ -6,7 +6,7 @@ All notable changes to Orbit in Obsidian Personal are recorded here. Versions fo
 
 Earlier versions: [0.0.1 to 0.0.8](CHANGELOG-0.0.md). Until 0.1.0 the product was called Orbit Collab, and its Personal edition Orbit Personal.
 
-## Unreleased
+## 0.0.12 — 2026-12-23
 
 Orbit in Obsidian Personal 0.0.12 looks after what you write: tasks, choices, comments and settings outlast a crash, a file that is locked for a moment and a second device that changes them at the same time. It also puts the properties of all your notes into one form, and it fits Obsidian 1.16.2.
 
@@ -105,6 +105,7 @@ Orbit in Obsidian Personal 0.0.12 looks after what you write: tasks, choices, co
 - **Orbit Board**: An open choice reads “Still open” on its card in a note and in Board; in Chinese the card used to show the word for the action “Open”. Histories name what changed in words instead of internal keys.
 - **Orbit Board**: Board uses the language you chose also when it is turned on before Orbit in Obsidian Personal, in its commands and in an open tab.
 - **Orbit Board**: A task that is a note (`orbit_kind: document-task`) stays one task when you change it in Board and then rename the note.
+- **Orbit Board**: Board says in Chinese too when no task matches, when there is no task yet and when no page is under review.
 - **Orbit Notify**: A reply that you are writing keeps its text and the cursor while the inbox refreshes or you look at another tab, and it is sent once.
 - **Orbit Notify**: My activity, the statistics, read marks, archived to-dos and reminders you put off outlast a crash, a file that is locked for a moment, a wrong clock and a quit. Orbit Notify's settings are no longer replaced by the defaults when their file cannot be read.
 - **Orbit Notify**: A page review that you archived, read or put off stays so when you rename or move the page, and a notice still opens its page.

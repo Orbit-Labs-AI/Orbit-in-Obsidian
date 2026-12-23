@@ -1,7 +1,7 @@
 {
   "name": "Orbit in Obsidian Personal",
-  "version": "0.0.11",
-  "date": "2026-12-08",
+  "version": "0.0.12",
+  "date": "2026-12-23",
   "corePlugins": [
     "orbit-personal",
     "orbit-board",
