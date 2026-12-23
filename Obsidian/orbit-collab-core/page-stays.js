@@ -192,7 +192,8 @@ class PageStays {
   placeAt(path, record, later) {
     const came = this.brought.get(later.event), hadCome = stay => (came ? knows(came, stay.came) : stay.came.at <= later.since), way = new Set();
     for (const stay of this.turnsAt(path, record)) this.endsOf(stay, way);
-    return [...way].filter(stay => hadCome(stay) && this.pageSince(stay.path, later) === stay).sort(byArrival).at(-1)?.path || null;
+    const names = new Set((later.names || []).map(nfc)), stood = [...way].filter(stay => hadCome(stay) && this.pageSince(stay.path, later) === stay).sort(byArrival);
+    return (stood.findLast(stay => names.has(nfc(stay.path))) || stood.at(-1))?.path || null;
   }
   livesOn(path, { removed, ...record }) {
     const page = this.pageSince(path, record), stays = new Set(), leads = (exit, stay) => exit.to && !isRemoval(exit, stay, removed);
