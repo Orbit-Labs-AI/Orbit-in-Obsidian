@@ -1423,14 +1423,14 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       return list();
     }
     if (action === "dismiss") { this.engine.clearAccessNotes(); this.render(); return list(); }
-    if (!ACCESS_ACTIONS.includes(action)) throw new Error("action must be list, discard, restore, keep, ask, dismiss or clear.");
+    if (!ACCESS_ACTIONS.includes(action)) refuse("action must be list, discard, restore, keep, ask, dismiss or clear.");
     const many = Array.isArray(paths);
     const wanted = many ? [...new Set(paths.filter(i => typeof i === "string" && i))] : typeof path === "string" && path ? [path] : [];
     if (!wanted.length) {
-      throw new Error(`sync.access ${action} needs the path of a held change (path), or several (paths).`);
+      refuse(`sync.access ${action} needs the path of a held change (path), or several (paths).`);
     }
     const entries = wanted.map(i => this.engine.heldEntry(i));
-    if (entries.some(e => !e)) throw new Error(many ? `sync.access ${action}: every path must name a held change.` : `No change is held at ${wanted[0]}.`);
+    if (entries.some(e => !e)) refuse(many ? `sync.access ${action}: every path must name a held change.` : `No change is held at ${wanted[0]}.`, "NOT_FOUND");
     if (action === "keep") return { ...list(), kept: many ? wanted : wanted[0] };
     if (action === "ask") {
       const asked = [];
@@ -1446,7 +1446,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       }
       return { ...list(), asked: many ? asked : asked[0] };
     }
-    if (action === "restore" && entries.some(e => e.action !== "delete")) throw new Error("restore brings back a held deletion; use discard for other changes.");
+    if (action === "restore" && entries.some(e => e.action !== "delete")) refuse("restore brings back a held deletion; use discard for other changes.");
     const result = await this.discardHeld(many ? wanted : wanted[0]);
     return { ...list(), result };
   }

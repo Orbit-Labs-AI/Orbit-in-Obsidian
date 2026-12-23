@@ -306,6 +306,21 @@ test("sending a page's mentions again reads the access verdict as every writer d
   assert.match(changed.error, /Save and reindex|Source revision changed/);
 });
 
+test("a request to send a page's mentions again that sends nothing says why: not ready, no such page, closed to Orbit, not allowed, or nobody mentioned", async () => {
+  const Notify = loadNotify(), file = new TFile("Notes/Plan.md"), page = (owner, body) => `---\nOwner: ${owner}\n---\n${body}`;
+  const answer = async ({ path = file.path, text = page("bob", "@carol"), isAllowed = true, isCurrent = true, verdict = { ok: true } }) => {
+    const plugin = new Notify(), api = { version: 1, getActor: () => "bob", getMembers: () => ["bob", "carol"].map(id => ({ id, label: id })), access: { can: () => verdict }, comments: { capture: async () => assert.fail("nothing is sent"), add: async () => assert.fail("nothing is sent") } };
+    Object.assign(plugin, { active: true, provider: () => api, current: () => isCurrent, allowed: () => isAllowed, maintainerLogins: async () => [],
+      app: { vault: { getAbstractFileByPath: asked => (asked === file.path ? file : null), read: async () => text } } });
+    return plugin.agentRequests.request({ operation: "notify.resend", path }).then(() => "sent", error => error.code);
+  };
+  const answers = {
+    NOT_READY: [{ isCurrent: false }, { verdict: { ok: false, reason: "loading", owners: [], enforced: true } }], NOT_FOUND: [{ path: "Notes/Gone.md" }], HIDDEN_PATH: [{ isAllowed: false }],
+    FORBIDDEN: [{ verdict: { ok: false, reason: "folder", owners: ["carol"], enforced: true } }, { text: page("carol", "@bob") }], CONFLICT: [{ text: page("bob", "Nobody is named.") }, { text: page("bob", "@bob") }],
+  };
+  for (const [code, cases] of Object.entries(answers)) for (const situation of cases) assert.equal(await answer(situation), code, JSON.stringify(situation));
+});
+
 test("the delivery lets a banner click through while Identity reports diagnostics for the same actor and API, as navigation does, and stops it for another actor", () => {
   const Notify = loadNotify(), plugin = new Notify();
   const api = { version: 1, getActor: () => "bob", errors: () => ["pulling"], workspace: { diagnostics: [] } };

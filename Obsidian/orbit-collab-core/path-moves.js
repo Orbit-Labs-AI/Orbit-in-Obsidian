@@ -180,8 +180,9 @@ class PathMoves {
     if (here && (!pages.length || nfc(found.at) === nfc(p))) return here;
     return { ...found, at: found.at && (at(this.app, found.at).path || found.at) };
   }
-  resolve(p, { sure = false, ...record } = {}) {
+  resolve(p, { sure = false, at: then = null, ...record } = {}) {
     if (typeof p !== "string" || !p) return null;
+    if (then) return this.ready ? this.pages.placeAt(p, record, then) : null;
     const found = this.whereabouts(p, record);
     return sure && found.state === "split" ? null : found.at;
   }
@@ -199,6 +200,7 @@ class PathMoves {
     return { gone: steps.filter(by => by.sha).sort(inOrder).at(-1)?.sha || "", reused: steps.length > 0 };
   }
   trail(p, record) { return this.ready ? this.pages.placesSince(p, record) : [p]; }
+  livesOn(p, record) { return this.ready && this.pages.livesOn(p, record); }
   isLater(step, record) { return this.ready ? this.pages.isLater(step, record) : null; }
   dispose() {
     if (!this.dead && this.uns > 0) this.saveIndex();

@@ -26,6 +26,7 @@ function wordsBelow(text) {
   return text.slice(props.span(text)?.to || 0).split(/\r?\n/).filter(row => row.trim() && row !== line).join("\n");
 }
 const titleOf = p => String(p).split("/").at(-1).replace(/\.md$/i, "");
+const refusal = (text, code) => Object.assign(new Error(text), { code });
 const digest = s => createHash("sha256").update(plain(s)).digest("hex");
 const isReviewCandidate = fm => reviewersOf(fm).length > 0;
 const { heirOf, startedAt, pageOfReview, vacatedAt } = require("./review-pages");
@@ -144,7 +145,7 @@ class ReviewService {
   async settleEditors(file, diskText = null) {
     const base = diskText === null ? await this.app.vault.read(file) : diskText;
     if (hasUnsavedText(this.app.workspace?.getLeavesOfType?.("markdown") || [], file, base)) {
-      throw new Error(t("The source editor has unsaved or newer text. Save it and refresh before a board/API edit."));
+      throw refusal(t("The source editor has unsaved or newer text. Save it and refresh before a board/API edit."), "CONFLICT");
     }
     return base;
   }
@@ -173,8 +174,8 @@ class ReviewService {
     return !archivedPath(p, this.app) && (this.plugin.workspaceService?.allowedSource?.(p) ?? true);
   }
   file(p) {
-    const f = typeof p === "string" ? this.app.vault.getAbstractFileByPath(p) : null;
-    if (!(f instanceof TFile) || f.extension !== "md" || !this.allowed(f.path)) throw new ReviewRefusal(t("This page is not available for review."));
+    const f = typeof p === "string" ? this.app.vault.getAbstractFileByPath(p) : null, isPage = f instanceof TFile && f.extension === "md";
+    if (!isPage || !this.allowed(f.path)) throw Object.assign(new ReviewRefusal(t("This page is not available for review.")), { code: isPage ? "HIDDEN_PATH" : "NOT_FOUND" });
     return f;
   }
   locate(p) {
@@ -260,8 +261,8 @@ class ReviewService {
   }
   signedIn(actor) {
     const now = this.plugin.getActor();
-    if (!now) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
-    if (actor && actor !== now) throw new Error(t(ACCOUNT_CHANGED));
+    if (!now) throw refusal(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."), "NOT_READY");
+    if (actor && actor !== now) throw refusal(t(ACCOUNT_CHANGED), "CONFLICT");
     return now;
   }
   assertRequest(info, fm, actor) {
@@ -389,9 +390,9 @@ class ReviewService {
     if (!info) throw new Error(t("This page is not under review."));
     if (info.isGuess) throw notReady();
     if (info.incomplete) throw new Error(t(HELD_VERDICT_TEXT));
-    if (expected && info.state !== expected) throw new Error(t("This review changed. Review the page again before choosing."));
-    if (!MOVES[info.state].includes(to)) throw new Error(t("This review step is not available now."));
-    if (!info.next.includes(to)) throw new Error(t(VERDICTS.includes(to) ? "Only the page's reviewers can approve, request changes or reopen it." : "You cannot edit this page."));
+    if (expected && info.state !== expected) throw refusal(t("This review changed. Review the page again before choosing."), "CONFLICT");
+    if (!MOVES[info.state].includes(to)) throw refusal(t("This review step is not available now."), "CONFLICT");
+    if (!info.next.includes(to)) throw refusal(t(VERDICTS.includes(to) ? "Only the page's reviewers can approve, request changes or reopen it." : "You cannot edit this page."), "FORBIDDEN");
     const writeLegacy = legacyReview(parsed.frontmatter);
     this.refusedProperties(file, raw, writeLegacy ? legacyPatch(to, info.round, info.decisionId || newId()) : null);
     const decision = await this.decisionFor(info, actor, { propose: request, vote: Boolean(CHOICES[to]) }), decisionId = decision.id;
@@ -472,7 +473,7 @@ class ReviewService {
     let written = "", replaced = "";
     await rewriteNote(this.app, file, raw => {
       replaced = raw;
-      if (this.disposed || this.file(p) !== file || (expectedDigest && digest(raw) !== expectedDigest)) throw new Error(t("This review changed. Review the page again before choosing."));
+      if (this.disposed || this.file(p) !== file || (expectedDigest && digest(raw) !== expectedDigest)) throw refusal(t("This review changed. Review the page again before choosing."), "CONFLICT");
       const read = props.parse(raw);
       const res = read.refused ? read : planReview(raw, p, change(read.frontmatter));
       if (res.refused) throw propsRefusal(file.path, res.refused);
