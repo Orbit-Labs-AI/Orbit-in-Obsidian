@@ -367,8 +367,8 @@ function seed(disk, files) {
   return disk;
 }
 
-export function createMemoryDisk(files = {}, { platform = "darwin", ignoresCase, clock = null, now = clock ? clock.now : Date.now, owner, names } = {}) {
-  const disk = createDisk(memoryBackend({ platform, ignoresCase, now }), { clock, owner, names });
+export function createMemoryDisk(files = {}, { platform = "darwin", ignoresCase, numbersFiles, clock = null, now = clock ? clock.now : Date.now, owner, names } = {}) {
+  const disk = createDisk(memoryBackend({ platform, ignoresCase, numbersFiles, now }), { clock, owner, names });
   disk.outside.mkdir("");
   return seed(disk, files);
 }

@@ -32,7 +32,7 @@ The item at the bottom of the window shows the time of the last sync. A number b
 - What you write leaves your device about 5 seconds after you stop typing: Obsidian saves it first, then sync waits a moment for more. If you go on writing, it leaves about every 15 seconds. Comments and votes leave at once.
 - While the others work in Obsidian, their devices look for changes every 10 seconds, and every 5 seconds while somebody is editing. In the background they look once a minute, after a long time only every 5 minutes, and at once when somebody comes back to the window.
 - **Sync now** does both at once: it sends and fetches.
-- What has not gone out when you quit Obsidian goes out at the next start. A sync that was cut off is finished then, and no page is left half written.
+- What has not gone out when you quit Obsidian goes out at the next start. A sync that was cut off is finished then, no page is left half written, and your plugins and settings are complete.
 
 ## Two people in one note
 
@@ -70,7 +70,7 @@ The status lists them under **Not synced**, with the reason. Everything else syn
 | **renamed to a name that is not synced** | The others keep the page under this old name. Give the page a name, or a place, that syncs |
 | **inside the private folder** | Nothing. What lies in the folder `私有` at the top of the vault never leaves your device |
 
-If another program has a file open, such as a Word document, that file waits. It syncs by itself when you close it there.
+If another program has a file open, such as a Word document, that file waits. It syncs by itself when you close it there. A file that your virus scanner removes waits too, and the rest syncs as usual.
 
 **Set aside as copies** lists files of yours that did not sync and stood where the team has now put a file. Yours is still there, with “conflict” in its name, and a notice tells you.
 
