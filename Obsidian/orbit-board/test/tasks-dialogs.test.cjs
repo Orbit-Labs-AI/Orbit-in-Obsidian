@@ -275,6 +275,7 @@ test("After an inline property save redraws its control, keyboard focus returns 
   f.state.tasks = [f.makeRecord("task", "t1", { title: "Due soon", status: "todo", owner: "alice", assignee: "alice", due: "2026-12-01" }, { heads: ["h1"] })];
   f.bumpRevision();
   const modal = openDetails(f, "t1");
+  modal.side.querySelector('[data-focus-key="prop-due"]').focus();
   modal.pendingFocus = "prop-due";
   f.bumpRevision(state => { state.tasks[0].values = { ...state.tasks[0].values, due: "2026-12-02" }; state.tasks[0].heads = ["h2"]; });
   modal.update();

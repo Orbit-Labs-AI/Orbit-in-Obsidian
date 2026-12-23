@@ -241,7 +241,8 @@ for (const timing of ["while editing", "while queued"]) {
     assert.match(message(editor), /already.*task/);
     let opened;
     f.plugin.openTask = id => { opened = id; };
-    editor.scope.keys.find(({ modifiers, key }) => modifiers?.join() === "Mod" && key === "Enter").func();
+    editor.fields.title.el.focus();
+    f.dom.press("Enter", { mod: true });
     await f.settle();
     assert.ok(!editor.disposed, "the shortcut never opens a different task");
     assert.equal(opened, undefined);
