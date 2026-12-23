@@ -268,6 +268,34 @@ test("a note dragged onto a folder moves there", async t => {
 });
 ```
 
+## Canvas view
+
+`canvas: true` adds Obsidian's canvas view, and `leaf.openFile(file)` opens a `.canvas` file in it. `view.canvas` draws: `createTextNode({ id, pos, text })`, `deleteNode(node)`, `undo()` and `redo()`. `nodes.get(id).startEditing()` gives the editor of a card. `dragNode(node)` and `drawEdge(id, node)` start with the pointer down and end with `drop()` or `cancel()`. The view does what it does in Obsidian 1.15.1 and 1.16.2:
+
+- It saves two seconds after the first change. A text from outside takes the place of what is not saved yet, because the view does not call itself plain text.
+- A letter typed in a card is in the view's text at once, a drag or an arrow only after the drop.
+- Undo knows whole states: one 250 ms after a change, and one for every text from outside.
+- An empty file is an empty canvas. Missing sides of an arrow are filled in, and a file that is no JSON does not open.
+
+`canvasText(value)` from `obsidian/canvas-view.mjs` writes a canvas in Obsidian's rows. The kit draws no picture and knows neither zoom nor groups.
+
+```js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createObsidian } from "../../orbit-testkit/obsidian.mjs";
+
+test("a card that is drawn is in the file two seconds later", async t => {
+  const host = createObsidian({ canvas: true, files: { "Plan.canvas": "" } });
+  t.after(() => host.dispose());
+  await host.start();
+  const leaf = host.workspace.getLeaf("tab");
+  await leaf.openFile(host.vault.getFileByPath("Plan.canvas"));
+  leaf.view.canvas.createTextNode({ id: "1", pos: { x: 0, y: 0 }, text: "first step" });
+  await host.clock.advance(2000);
+  assert.equal(JSON.parse(host.disk.text("Plan.canvas")).nodes[0].text, "first step");
+});
+```
+
 ## Offline HTTP
 
 `createNetwork({ clock, latency, addresses })` from `network.mjs` serves `fetch`, Obsidian’s `requestUrl` and Node’s `http` and `https` (`network.builtins`). Use `network.route("GET", url, { json: { ok: true } })`, a function of the request, or `failNext`, `redirect` and `limit(method, url, ms)`. The newest matching route wins. No unmatched URL or name lookup reaches the network. Only the test clock advances latency and deadlines.

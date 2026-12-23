@@ -16,7 +16,7 @@ function mergeDisjoint(base, draft, outside) {
   return outside.slice(0, a.from + offset) + a.insert + outside.slice(a.to + offset);
 }
 
-function changedLines(doc, text) {
+export function changedLines(doc, text) {
   const next = text.split(/\r?\n/g), count = doc.lines;
   let first = 0, last = count - 1, end = next.length - 1;
   while (first < count && first < next.length && doc.line(first + 1).text === next[first]) first++;
@@ -87,7 +87,12 @@ export function createViewClasses(vault, { notice = () => {}, merge = mergeDisjo
       if (!file || file === this.file) return;
       if (this.file) await this.onUnloadFile(this.file);
       this.file = file;
-      await this.onLoadFile(file);
+      try {
+        await this.onLoadFile(file);
+      } catch {
+        this.file = null;
+        notice("Failed to load " + file.path);
+      }
     }
     async onLoadFile() {}
     async onUnloadFile() {}
