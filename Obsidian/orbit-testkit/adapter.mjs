@@ -65,7 +65,7 @@ export function createAdapter(disk, { clock = globalThis, limitMs = OPERATION_LI
     index.delete(normal);
     if (known) tell(known.type === "folder" ? "folder-removed" : "file-removed", normal);
   };
-  const checkRemoved = (real, normal, atOnce) => {
+  const checkRemoved = async (real, normal, atOnce = true) => {
     if (normal === "/") return tell("closed", normal);
     const known = index.get(normal);
     if (!known) return undefined;
@@ -113,29 +113,29 @@ export function createAdapter(disk, { clock = globalThis, limitMs = OPERATION_LI
       const child = cleanPath(real === "" ? name : `${real}/${name}`);
       const normal = normalizePath(child);
       tell("raw", normal);
-      if (isHidden(normal)) return checkRemoved(child, normal, true);
+      if (isHidden(normal)) return adapter.reconcileDeletion(child, normal);
       try {
-        await noteEntry(child, normal);
+        await adapter.reconcileFileInternal(child, normal);
       } catch (error) {
         if (error.code !== "ENOENT") throw error;
-        checkRemoved(child, normal, true);
+        await adapter.reconcileDeletion(child, normal, true);
       }
       return undefined;
     }));
   }
   async function reconcile(real, normal, atOnce = true) {
     tell("raw", normal);
-    if (isHidden(normal)) return checkRemoved(real, normal, atOnce);
+    if (isHidden(normal)) return adapter.reconcileDeletion(real, normal, atOnce);
     const parent = parentOf(normal);
     if (parent && !index.has(parent)) await reconcile(parentOf(real), parent, atOnce);
     try {
       if (disk.ignoresCase && real !== "/") {
         const names = await promises().readdir(path.dirname(fullOfReal(real)));
-        if (!names.some(name => normalizePath(name) === nameOf(normal))) return checkRemoved(real, normal, atOnce);
+        if (!names.some(name => normalizePath(name) === nameOf(normal))) return adapter.reconcileDeletion(real, normal, atOnce);
       }
-      await noteEntry(real, normal);
+      await adapter.reconcileFileInternal(real, normal);
     } catch (error) {
-      if (error.code === "ENOENT") return checkRemoved(real, normal, atOnce);
+      if (error.code === "ENOENT") return adapter.reconcileDeletion(real, normal, atOnce);
       errors.push(error);
     }
     return undefined;
@@ -296,7 +296,12 @@ export function createAdapter(disk, { clock = globalThis, limitMs = OPERATION_LI
       await settled(normal);
     }),
     update: normal => queue(() => settled(normal)),
-    reconcileInternalFile: normal => settled(normal),
+    get fsPromises() { return promises(); },
+    getRealPath: realOf,
+    reconcileFile: reconcile,
+    reconcileInternalFile: settled,
+    reconcileFileInternal: noteEntry,
+    reconcileDeletion: checkRemoved,
     async watch(listener) {
       handler = listener;
       index.clear();

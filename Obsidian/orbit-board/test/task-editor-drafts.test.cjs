@@ -2,6 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { fire } = require("./helpers/board-test-env.cjs");
 const { realServiceFixture } = require("./helpers/real-service.cjs");
 
 const MENTION = "@alice @bob prepare slides ^orbit-11111111-1111-4111-8111-111111111111\n";
@@ -13,8 +14,6 @@ async function editorFixture(t) {
     await f.settle();
     await f.cleanup();
   });
-  const said = f.notices || f.host.Notice.messages;
-  const fire = (node, type) => { if (node.dispatchEvent) node.dispatchEvent(new f.win.Event(type, { bubbles: true, cancelable: true })); else node.emit(type); };
   const last = () => [...f.plugin.modals].at(-1);
   const mention = () => f.plugin.snapshot().tasks.find(task => task.nativeKind === "mention");
   const type = (input, text) => { input.focus(); input.value = text; fire(input, "input"); };
@@ -24,7 +23,7 @@ async function editorFixture(t) {
   const offers = () => [...f.doc.body.querySelectorAll('[data-action="toast-action"]')].filter(node => !node.closest(".is-leaving"));
   const undo = async (offer = offers().at(-1)) => { offer.click(); await f.settle(); };
   const titled = title => f.service.list().find(task => task.values.title === title);
-  return { ...f, said, last, mention, type, childInput, richInput, save, offers, undo, titled };
+  return { ...f, last, mention, type, childInput, richInput, save, offers, undo, titled };
 }
 
 async function conversionFixture(t) {
@@ -101,28 +100,29 @@ test("A new project name that is still being typed keeps the dialog open until t
   assert.equal(f.titled("Launch").values.project, "Winter launch");
 });
 
-test("Undo brings back what was still being typed, and saving then takes it", async t => {
-  const f = await editorFixture(t);
-  f.plugin.openNewTask();
-  const editor = f.last();
-  editor.setField("title", "Launch");
-  editor.setField("cycle", "every 2 weeks");
-  f.type(f.childInput(editor), "Proofread");
-  f.type(f.richInput(editor, "labels"), "design");
-  f.type(f.richInput(editor, "cycle"), "3");
-  editor.close();
-  await f.settle();
-  await f.undo();
-  const restored = f.last();
-  assert.ok(restored !== editor);
-  assert.deepEqual([f.childInput(restored).value, f.richInput(restored, "labels").value, f.richInput(restored, "cycle").value], ["Proofread", "design", "3"]);
-  assert.deepEqual([restored.children.length, [...restored.rawField("labels")], restored.rawField("cycle")], [0, [], "every 2 weeks"], "nothing is accepted before the member saves");
-  await f.save(restored);
-  assert.ok(restored.disposed, restored.live.textContent);
-  const task = f.titled("Launch");
-  assert.deepEqual([[...task.values.labels], task.values.cycle], [["design"], "every 3 weeks"]);
-  assert.equal(f.titled("Proofread").values.parentId, task.id);
-});
+for (const [name, field, typed, before, after] of [["label", "labels", "design", [], ["design"]], ["interval", "cycle", "3", "every 2 weeks", "every 3 weeks"]]) {
+  test(`Undo brings back the subtask and the ${name} that were still being typed, and saving then takes them`, async t => {
+    const f = await editorFixture(t);
+    f.plugin.openNewTask();
+    const editor = f.last();
+    editor.setField("title", "Launch");
+    editor.setField("cycle", "every 2 weeks");
+    f.type(f.childInput(editor), "Proofread");
+    f.type(f.richInput(editor, field), typed);
+    editor.close();
+    await f.settle();
+    await f.undo();
+    const restored = f.last();
+    assert.ok(restored !== editor);
+    assert.deepEqual([f.childInput(restored).value, f.richInput(restored, field).value], ["Proofread", typed]);
+    assert.deepEqual([restored.children.length, restored.rawField(field)], [0, before], "nothing is accepted before the member saves");
+    await f.save(restored);
+    assert.ok(restored.disposed, restored.live.textContent);
+    const task = f.titled("Launch");
+    assert.deepEqual(task.values[field], after);
+    assert.equal(f.titled("Proofread").values.parentId, task.id);
+  });
+}
 
 test("Undo puts the text into the Convert to task dialog that is open again, and saving it converts the mention once", async t => {
   const f = await conversionFixture(t);
@@ -151,7 +151,7 @@ for (const [name, busy] of [["holds other text", editor => editor.setField("desc
     const shown = second.rawField("description");
     await f.undo();
     assert.equal(second.rawField("description"), shown);
-    assert.match(f.said.at(-1), /open in another dialog|另一个窗口/);
+    assert.match(f.view.statusText.textContent, /open in another dialog|另一个窗口/);
     assert.equal(f.offers().length, 1);
     second.saving = false;
     second.discard();
@@ -195,7 +195,7 @@ test("Closing Convert to task while it is being saved still marks the mention re
   assert.equal(f.converted().length, 1);
   assert.deepEqual(f.read(), ["row-1"]);
   assert.equal(f.offers().length, 0);
-  assert.match(f.said.at(-1), /slides/);
+  assert.match(f.view.statusText.textContent, /slides/);
 });
 
 test("Undo pressed while Identity names no account keeps the text until it does", async t => {

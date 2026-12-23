@@ -2,6 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { fire } = require("./helpers/board-test-env.cjs");
 const { realServiceFixture } = require("./helpers/real-service.cjs");
 
 async function dialogs(t) {
@@ -38,7 +39,7 @@ test("Undo after closing a new task restores the edited fields and subtasks with
   assert.deepEqual([...restored.rawField("assignees")], ["carol", "bob"]);
   assert.equal(restored.children[0].title, "Proofread");
   assert.equal(f.service.list().length, 0);
-  restored.form.emit("submit");
+  fire(restored.form, "submit");
   await f.settle();
   assert.ok(restored.disposed);
   assert.ok(!f.undo(), "a saved task does not offer to restore the sent draft");
@@ -87,7 +88,7 @@ test("A closed edit offers Undo only after a refusal and retains the original co
   let refuse;
   const mutate = f.identityApi.mutate;
   f.identityApi.mutate = () => new Promise((_, reject) => { refuse = reject; });
-  editor.form.emit("submit");
+  fire(editor.form, "submit");
   await f.settle();
   editor.close();
   await f.settle();
@@ -101,7 +102,7 @@ test("A closed edit offers Undo only after a refusal and retains the original co
   await f.settle();
   const restored = f.last();
   assert.equal(restored.rawField("title"), "My edit");
-  restored.form.emit("submit");
+  fire(restored.form, "submit");
   await f.settle();
   assert.ok(!restored.disposed);
   assert.equal(f.stored(task.id).values.title, "Their edit");
@@ -119,7 +120,7 @@ test("Undo after a colleague changed the task meanwhile saves only the field I h
   f.undo().click();
   await f.settle();
   const restored = f.last();
-  restored.form.emit("submit");
+  fire(restored.form, "submit");
   await f.settle();
   assert.ok(restored.disposed, restored.live.textContent);
   const { title, description, due } = f.stored(task.id).values;
@@ -149,7 +150,7 @@ test("Undo preserves a subtask title and project name still being typed without 
   f.plugin.openNewTask();
   const editor = f.last(), more = editor.contentEl.querySelector(".orbit-board-more");
   more.open = true;
-  more.emit("toggle");
+  fire(more, "toggle");
   editor.contentEl.querySelector(".orbit-board-new-child").querySelector("input").value = "Pending child";
   editor.contentEl.querySelector(".orbit-picker-combo-input").value = "Pending project";
   editor.close();
@@ -177,12 +178,12 @@ test("A new project name brought back by Undo is asked about, not dropped, when 
   f.undo().click();
   await f.settle();
   const restored = f.last();
-  restored.form.emit("submit");
+  fire(restored.form, "submit");
   await f.settle();
   assert.ok(!restored.disposed);
   assert.equal(input().value, "Winter camp");
-  input().emit("keydown", { key: "Enter" });
-  restored.form.emit("submit");
+  fire(input(), "keydown", { key: "Enter" });
+  fire(restored.form, "submit");
   await f.settle();
   assert.deepEqual(f.service.list().map(r => [r.values.title, r.values.project]), [["Launch", "Winter camp"]]);
 });

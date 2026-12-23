@@ -42,6 +42,15 @@ test("settling a batch of cards removes only the chosen records for the team", a
   assert.ok(c.shared(`${FOLDER}/${missing[0]}.json`));
 });
 
+test("a page of the store that a member's choice deletes goes to the team without a second question", async t => {
+  const c = await createConflicts(t), page = "Collaboration/records/tasks/anna.md";
+  c.elsewhere(page, "- [ ] A task\n");
+  await c.sync();
+  await c.store.trash(c.app.vault.getAbstractFileByPath(page));
+  assert.equal(await c.sync(), "synced");
+  assert.deepEqual([c.engine.status().heldDeletes, c.shared(page)], [null, null]);
+});
+
 test("a choice keeps what the member has typed into the open note and not saved yet", async t => {
   const c = await createConflicts(t);
   c.open(PASSAGE).type("typed just now\n");

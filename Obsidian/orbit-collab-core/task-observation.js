@@ -63,6 +63,7 @@ class TaskObservation {
   get historyStore() {
     return (this._historyStore ||= new (historyMod().HistoryStore)(this.workspace.adapter, {
       cache: this.workspace.localFile("history-entries.json"), logger: this.workspace.plugin.logger,
+      noteRemovals: files => require("../orbit-core/collab/store-removals").noteRemovals(this.workspace.app, files),
     }));
   }
   localIndexPath(actor) { return this.workspace.localFile(`index/${actor}.json`); }

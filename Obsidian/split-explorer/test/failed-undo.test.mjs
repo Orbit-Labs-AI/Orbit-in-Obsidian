@@ -102,7 +102,7 @@ test("a partial Undo keeps both rule files aligned with only the folders that ac
 test("compensation never moves a replacement at a just-restored path", async t => {
   const { d, batch } = await dropped(t);
   const fm = d.app.fileManager;
-  const rename = fm.renameFile;
+  const rename = fm.renameFile.bind(fm);
   fm.renameFile = async (file, to) => {
     if (to === "Work/2.md") {
       await d.app.vault.delete(d.item("Work/3.md"));

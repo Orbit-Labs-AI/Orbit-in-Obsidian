@@ -1,10 +1,16 @@
 "use strict";
 
-const { describe, it } = require("node:test");
+const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { createMockObsidian, loadDecisionModule } = require("./helpers/mock-env.cjs");
+const { createObsidian } = require("../../orbit-testkit/index.mjs");
 
-const { VoteDraft } = loadDecisionModule("vote-draft.js", createMockObsidian());
+let host, VoteDraft;
+beforeEach(() => {
+  host = createObsidian();
+  ({ VoteDraft } = host.sandbox().source("orbit-decisions/src/vote-draft.js"));
+});
+afterEach(() => host.dispose());
+
 const VOTE = {
   title: "Which approach?", options: [{ id: "a", label: "First" }, { id: "b", label: "Second" }], mode: "single", allowOther: true,
   eligible: ["alice", "bob"], quorum: 1, closesAt: "", rationale: "Saved",

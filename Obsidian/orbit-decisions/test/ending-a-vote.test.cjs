@@ -3,20 +3,20 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 
-const { voteTeam, refusalOf, MINUTE, HOUR, DAY } = require("./helpers/vote-team.cjs");
+const { voteTeam, refusalOf, MINUTE, HOUR, DAY } = require("./helpers/decision-host.cjs");
 
 describe("ending a vote", () => {
   for (const mode of ["single", "multiple"]) it(`an unreadable ballot keeps a ${mode}-choice result pending in the dialog, history and agent`, async t => {
     const team = voteTeam(t, { format: 2 }), alice = await team.device("alice");
-    const id = await alice.decide({ mode, closesAt: new Date(Date.now() + MINUTE).toISOString() });
+    const id = await alice.decide({ mode, closesAt: team.at(MINUTE) });
     await alice.vote(id, ["a"]);
-    const { host, request } = await alice.screen();
+    const host = await alice.screen(), { request } = host;
     alice.api.held = kind => kind ? null : { records: [{ kind: "ballot", id: id + "--bob" }] };
     const end = () => request({ operation: "decision.end", id, expectedHeads: alice.heads(id) });
     const held = { code: "NOT_READY", detail: "held", message: /cannot be read/ };
     await assert.rejects(end(), held);
     assert.equal(alice.get(id).values.status, "open");
-    team.pass(4 * MINUTE);
+    await team.pass(4 * MINUTE);
     await assert.rejects(end(), held);
     const { state, result } = await request({ operation: "decision.get", id });
     assert.deepEqual([state.phase, state.waiting, state.outcome, state.decidedBy, result.incomplete], ["ended", "held", "", "", true]);
@@ -26,7 +26,7 @@ describe("ending a vote", () => {
     assert.ok(modal.child.tieBreakEl.hidden);
     assert.match(modal.child.tallyEl.textContent, /cannot be read/);
     assert.ok(modal.child.outcomeEl.hidden);
-    const { decisionTimeline } = host.load("orbit-core/collab/trajectory.js");
+    const { decisionTimeline } = host.source("orbit-core/collab/trajectory.js");
     const timeline = await decisionTimeline(alice.api, id);
     assert.match(timeline.status.label, /cannot be read/);
     assert.equal(timeline.state.waiting, "held");
@@ -48,18 +48,18 @@ describe("ending a vote", () => {
   for (const format of [1, 2]) it(`only the designated maintainer may choose a tie after the wait in format ${format}`, async t => {
     const team = voteTeam(t, { format, tieBreaker: "carol", admins: ["bob", "carol"] });
     const alice = await team.device("alice");
-    const id = await alice.decide({ closesAt: new Date(Date.now() + MINUTE).toISOString() });
+    const id = await alice.decide({ closesAt: team.at(MINUTE) });
     const bob = await team.device("bob"), carol = await team.device("carol");
     await alice.vote(id, ["a"]);
     await bob.vote(id, ["b"]);
     await team.sync();
-    team.pass(2 * MINUTE);
-    const { host } = await carol.screen(), modal = host.openDialog(id);
+    await team.pass(2 * MINUTE);
+    const host = await carol.screen(), modal = host.openDialog(id);
     await host.settle();
     assert.ok(!modal.child.tieBreakButtons?.length);
-    team.pass(MINUTE);
+    await team.pass(MINUTE);
     modal.child.refresh();
-    const other = (await bob.screen()).host.openDialog(id);
+    const other = (await bob.screen()).openDialog(id);
     assert.ok(!other.child.tieBreakButtons?.length);
     other.close();
     assert.equal(modal.child.tieBreakButtons?.length, 2);
@@ -67,7 +67,6 @@ describe("ending a vote", () => {
     await host.settle();
     assert.equal(carol.state(id).outcome, "b");
     assert.equal(carol.get(id).values.status, format === 1 ? "closed" : "open");
-    modal.close();
   });
 
   for (const [how, end] of [
@@ -78,14 +77,14 @@ describe("ending a vote", () => {
       const team = voteTeam(t), alice = await team.device("alice"), bob = await team.device("bob");
       const id = await alice.decide();
       await team.sync();
-      team.pass(5 * MINUTE);
+      await team.pass(5 * MINUTE);
       await bob.vote(id, ["a"]);
       await team.sync();
-      team.pass(-4 * MINUTE);
+      team.turnClock(-4 * MINUTE);
       await end({ screen: await alice.screen(), alice, id });
       await team.sync();
       for (const device of team.devices) {
-        const { phase, outcome, tally } = device.state(id, Date.now() + HOUR);
+        const { phase, outcome, tally } = device.state(id, team.now() + HOUR);
         assert.deepEqual([phase, outcome, tally.counts, tally.void], ["closed", "a", { a: 1, b: 0 }, []]);
         const close = device.get(id).history.find(event => event.patch.status === "closed");
         assert.ok(Date.parse(close.at) > Date.parse(tally.ballots[0].at), "closing follows the counted ballot");
@@ -98,17 +97,17 @@ describe("ending a vote", () => {
       const team = voteTeam(t), alice = await team.device("alice"), id = await alice.decide({ mode });
       const bob = await team.device("bob"), carol = await team.device("carol"), dave = await team.device("dave");
       await dave.vote(id, ["a"]);
-      team.pass(DAY + MINUTE);
+      await team.pass(DAY + MINUTE);
       await bob.vote(id, ["b"]);
       await carol.vote(id, ["b"]);
       await team.sync();
-      team.pass(-DAY - MINUTE);
+      team.turnClock(-DAY - MINUTE);
       const screen = await alice.screen(), before = alice.heads(id);
       const end = () => screen.request({ operation: "decision.end", id, expectedHeads: before });
       assert.deepEqual(alice.state(id).tally.counts, { a: 1, b: 2 });
       await assert.rejects(end(), { code: "CONFLICT", detail: "stale", message: /clock/i });
       assert.deepEqual([alice.heads(id), alice.get(id).values.status], [before, "open"]);
-      team.pass(MINUTE);
+      await team.pass(MINUTE);
       await end();
       await team.sync();
       for (const device of team.devices) {
@@ -120,13 +119,13 @@ describe("ending a vote", () => {
 
   it("the check uses the journal's proposed close time even when the clock changes before the final check", async t => {
     const team = voteTeam(t), alice = await team.device("alice"), id = await alice.decide(), bob = await team.device("bob");
-    team.pass(DAY + MINUTE);
+    await team.pass(DAY + MINUTE);
     await bob.vote(id, ["a"]);
     await team.sync();
-    team.pass(-DAY - MINUTE);
+    team.turnClock(-DAY - MINUTE);
     const screen = await alice.screen(), mutate = alice.api.mutate;
     alice.api.mutate = (kind, key, patch, opts) => mutate(kind, key, patch, {
-      ...opts, beforeWrite: () => { team.pass(DAY); return opts.beforeWrite(); },
+      ...opts, beforeWrite: () => { team.turnClock(DAY); return opts.beforeWrite(); },
     });
     await assert.rejects(screen.plugin.endVote(id, { expectedHeads: alice.heads(id), actor: "alice" }), /clock/i);
     assert.equal(alice.get(id).values.status, "open");
@@ -147,9 +146,9 @@ describe("ending a vote", () => {
       for (const login of ["bob", "carol", "dave"]) voters.set(login, await team.device(login));
       for (const [login, option] of votes) await voters.get(login).vote(id, [option]);
       await team.sync();
-      team.pass(5 * MINUTE);
+      await team.pass(5 * MINUTE);
       for (const [login, option] of late) await voters.get(login).vote(id, [option]);
-      team.pass(-4 * MINUTE);
+      team.turnClock(-4 * MINUTE);
       const mutate = alice.api.mutate;
       alice.api.mutate = (...args) => { for (const voter of voters.values()) team.copyFiles(voter, alice); return mutate(...args); };
       const before = alice.heads(id), ended = await refusalOf(() => screen.plugin.endVote(id, { expectedHeads: before, actor: "alice", choice }));
@@ -170,19 +169,18 @@ describe("ending a vote", () => {
       await team.sync();
       await bob.vote(id, ["a"]);
       await team.sync();
-      team.pass(MINUTE);
+      await team.pass(MINUTE);
       await (await alice.screen()).plugin.endVote(id, { expectedHeads: alice.heads(id), actor: "alice" });
-      team.pass(HOUR);
+      await team.pass(HOUR);
       await bob.vote(id, change, { withdrawn: !change.length });
       await team.sync();
-      const { host } = await bob.screen(), modal = host.openDialog(id), dialog = modal.child;
+      const host = await bob.screen(), modal = host.openDialog(id), dialog = modal.child;
       await host.settle();
       assert.match(dialog.ballotSaved.textContent, /after voting ended.*First approach/);
       assert.deepEqual([...dialog.optionElements].map(([option, { control, count }]) => [option, control.getAttribute("aria-checked"), count.textContent]), [["a", "true", "1"], ["b", "false", "0"]]);
       modal.close();
       const { decision } = await (await alice.screen()).request({ operation: "decision.get", id }).then(found => ({ decision: found }));
       assert.deepEqual(decision.tally.ballots.map(entry => [entry.actor, entry.choices, entry.late.choices, entry.late.withdrawn]), [["bob", ["a"], change, !change.length]]);
-      t.mock.timers.reset();
     }
   });
 
@@ -192,14 +190,13 @@ describe("ending a vote", () => {
     await team.sync();
     await bob.vote(id, ["a"]);
     await team.sync(alice, bob);
-    team.pass(MINUTE);
+    await team.pass(MINUTE);
     await (await alice.screen()).plugin.endVote(id, { expectedHeads: alice.heads(id), actor: "alice" });
-    team.pass(HOUR);
+    await team.pass(HOUR);
     await carol.vote(id, ["b"]);
     await team.sync();
-    const screen = await carol.screen(), modal = screen.host.openDialog(id);
-    await screen.host.settle();
+    const screen = await carol.screen(), modal = screen.openDialog(id);
+    await screen.settle();
     assert.match(modal.child.ballotSaved.textContent, /Your vote is void: cast after voting ended/);
-    modal.close();
   });
 });

@@ -24,7 +24,7 @@ const gitHist = () => (_git ||= require("../node/git-history"));
 const stagedFiles = () => (_staged ||= require("../storage/staged-files"));
 
 const OPTS = new Set([
-  "adapter", "actor", "onChange", "onRemoved", "externalTask", "externalDocument", "fileStat", "limits",
+  "adapter", "actor", "onChange", "noteRemovals", "externalTask", "externalDocument", "fileStat", "limits",
   "checkIgnore", "team", "isAdmin", "logger", "configDir", "storeEvents", "nextFrame",
 ]);
 const J_FILE = /^[0-9a-f-]{36}\.json$/;
@@ -35,6 +35,8 @@ const FLAG_KEYS = new Set(["schema", "id", "actor", "at", "flag", "entities", "c
 const LEGACY_OPT = Object.freeze({ allowHiddenRoots: [".orbit-collab"] });
 const ITEM_GONE = "This item no longer exists. Refresh to see the current list.";
 const HELD_NEWER = "Written by a newer Orbit build; update Orbit on this device to read it.";
+const LOCKED_NEWER = "This item cannot be changed on this device yet, because a newer Orbit build changed it. Update Orbit here, then try again.";
+const LOCKED_DAMAGED = "This item cannot be changed on this device yet, because one of its files is damaged or missing. Ask a maintainer to repair it; Rebuild caches and clean up names the file.";
 const NOT_ENTITLED = "Written in the name of someone who may not change this record; set aside, the record stays as it was.";
 const UUID_COL = "UUID collision: no file was overwritten. Retry the action.";
 const CLOSED = "Orbit was turned off or updated before this was saved, so nothing was changed. Try again.";
@@ -174,7 +176,7 @@ class Journal {
     const o = options, fn = (v, d) => (typeof v === "function" ? v : d);
     Object.assign(this, {
       logger: o.logger ?? null, adapter: o.adapter, actor: o.actor,
-      onChange: o.onChange ?? (() => {}), onRemoved: fn(o.onRemoved, null), externalTask: o.externalTask ?? (() => false), externalDocument: o.externalDocument ?? (() => null),
+      onChange: o.onChange ?? (() => {}), noteRemovals: fn(o.noteRemovals, () => {}), externalTask: o.externalTask ?? (() => false), externalDocument: o.externalDocument ?? (() => null),
       _adminOf: fn(o.isAdmin, () => false), storeEvents: o.storeEvents === true, _nextFrame: fn(o.nextFrame, null),
       team: fn(o.team, () => null), _fileStat: fn(o.fileStat, null),
       _checkIgnore: fn(o.checkIgnore, undefined),
@@ -232,7 +234,7 @@ class Journal {
   }
   _notHeld(key) {
     const e = this._heldK.get(key);
-    ensure(!e, e ? `This item cannot be changed on this device until Orbit is updated or its files are repaired: ${e.reason}` : "");
+    ensure(!e, e?.kind === "newer" ? LOCKED_NEWER : LOCKED_DAMAGED);
   }
 
   serialize(fn) { return this._chain("_q", fn); }
@@ -638,7 +640,7 @@ class Journal {
     out.purged = (await this._listDir(C.PURGED_OF(), "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.", undefined, ign)).sort();
     out.flags = (await this._listDir(C.FLAGS_OF(), "Unexpected nested flag folder. Preserve it and inspect before writing.", undefined, ign)).sort();
     out.packs = (await this._listDir(C.PACKS_OF(), "Unexpected nested history pack folder. Preserve it and inspect before writing.", undefined, ign)).sort();
-    try { out.admin = (await this._listDir(C.ADMIN_OF(), "Unexpected nested admin receipt folder.", undefined, null, m)).filter(p => !baseName(p).startsWith(".")).sort(); }
+    try { out.admin = (await this._listDir(C.ADMIN_OF(), "Unexpected nested admin receipt folder.", undefined, ign, m)).filter(p => !baseName(p).startsWith(".")).sort(); }
     catch (err) { out.adminError = err.message; }
     out.legacy = await this._listDir(C.LEGACY_ROOT, NESTED_EV, LEGACY_OPT, ign);
     out.events = await this._listDir(C.ROOT_OF(), NESTED_EV, m ? undefined : LEGACY_OPT, ign, m);
@@ -692,7 +694,7 @@ class Journal {
     }
     return this._disk;
   }
-  async _listDir(root, nested, options, ignored = null, monthly = false) {
+  async _listDir(root, nested, options, ignored, monthly = false) {
     assertPhysicalPath(this._base(), root, options);
     const base = this._diskBase();
     let files = [], folders = [];
@@ -714,10 +716,7 @@ class Journal {
       }
     }
     const months = monthly ? folders.filter(f => monthFolder(f.slice(root.length + 1))) : [];
-    if (months.length !== folders.length) {
-      ensure(ignored, nested);
-      for (const f of folders) if (!months.includes(f)) ignored.push({ path: f, reason: nested });
-    }
+    for (const f of folders) if (!months.includes(f)) ignored.push({ path: f, reason: nested });
     const out = files.filter(p => !SKIP_NAMES.has(baseName(p)));
     for (const f of [...months].sort()) out.push(...await this._listDir(f, nested, undefined, ignored));
     return out;
@@ -1732,16 +1731,13 @@ class Journal {
     for (const folder of new Set(named.map(C.parentOf))) await this.ensureFolder(folder);
     for (const p of [...named, ...gone]) assertPhysicalPath(base, p);
     for (const f of files) ensure(f.torn || !await this.adapter.exists(f.path), UUID_COL);
-    const removals = new Map();
-    if (this.onRemoved) for (const p of gone) removals.set(p, await this.adapter.read(p));
+    const removed = [];
+    for (const p of gone) removed.push([p, await this.adapter.read(p)]);
     await guard?.();
-    const published = await stagedFiles().publishFiles(this.adapter, {
+    this.noteRemovals(removed);
+    return stagedFiles().publishFiles(this.adapter, {
       files, gone, allowed, left: (path, err) => this.logger?.warn?.("journal.file-left", { path, error: err?.code || err?.name || "Error" }),
     });
-    for (const [p, source] of removals) {
-      try { this.onRemoved(p, source); } catch (err) { this.logger?.warn?.("journal.removal-notice", { path: p, error: err?.name }); }
-    }
-    return published;
   }
   async _commit(plans, { beforeWrite, onPending } = {}) {
     const last = plans.at(-1), right = () => { for (const p of plans) p.recheck(); };
