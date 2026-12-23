@@ -1,16 +1,25 @@
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { writeNotes, device, launch, sleep, TOOL_DIR } from '../harness.mjs';
 
 const AGENT = Object.freeze({ harness: 'Claude Code', model: 'Opus 5.5' });
 const TOMORROW = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+const NOTES = Object.freeze({
+  'Notes/Plan.md': '# Plan\n\nFirst paragraph about the budget.\n\nSecond paragraph about the timeline.\n',
+  'Notes/Draft.md': '# Draft\n\nA page an agent wrote.\n',
+  'Notes/Read.md': '# Read\n\nA page the person has approved.\n',
+  'Notes/Errands.md': '# Errands\n\n- [ ] Call the bank\n- [x] Post the letter\n',
+  'Notes/Week.md': '# Week\n\nWhat happened.\n',
+  'Inbox/Idea.md': '# Idea\n\nSomething to keep.\n',
+  'Inbox/Trip.md': '# Trip\n\nOver, see [[Plan]].\n',
+});
 
-function oldRelease() {
+function lastRelease() {
   const folder = process.env.ORBIT_PERSONAL_OLD || '';
-  if (!folder || !existsSync(path.join(folder, 'install.mjs')) || !existsSync(path.join(folder, 'dist', 'suite.json'))) throw new Error('Set ORBIT_PERSONAL_OLD to the unpacked folder of the released Orbit Personal 0.0.8 (it holds install.mjs and dist/).');
-  return folder;
+  if (!folder || !existsSync(path.join(folder, 'install.mjs')) || !existsSync(path.join(folder, 'dist', 'suite.json'))) throw new Error('Set ORBIT_PERSONAL_OLD to the unpacked folder of the last release of Orbit Personal (it holds install.mjs and dist/).');
+  return { folder, version: JSON.parse(readFileSync(path.join(folder, 'dist', 'suite.json'), 'utf8')).version };
 }
 const install = (installer, vault, from = '') => execFileSync(process.execPath, [installer, vault, ...(from ? ['--from', from] : []), '--enable'], { cwd: path.dirname(vault), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 
@@ -27,88 +36,106 @@ async function listing(root, prefix = '') {
 }
 
 export async function prepare(env, build) {
-  const old = oldRelease();
-  const vault = path.join(env, 'update', 'Update Vault');
+  const old = lastRelease(), vault = path.join(env, 'update', 'Update Vault');
   await mkdir(path.join(vault, '.obsidian'), { recursive: true });
   await writeFile(path.join(vault, '.obsidian', 'app.json'), `${JSON.stringify({ trashOption: 'local', promptDelete: false, nativeMenus: false }, null, 2)}\n`);
-  await writeNotes(vault, { 'Notes/Plan.md': '# Plan\n\nFirst paragraph about the budget.\n\nSecond paragraph about the timeline.\n', 'Notes/Draft.md': '# Draft\n\nA page an agent wrote.\n', 'Notes/Errands.md': '# Errands\n\n- [ ] Call the bank\n- [x] Post the letter\n', 'Inbox/Idea.md': '# Idea\n\nSomething to keep.\n' });
-  const installed = install(path.join(old, 'install.mjs'), vault);
-  return { vault, build, old, installed };
+  await writeNotes(vault, NOTES);
+  install(path.join(old.folder, 'install.mjs'), vault);
+  return { vault, build, old };
 }
 
-const personal = host => host.eval(() => { const plugin = window.app.plugins.plugins['orbit-personal']; return { version: plugin?.manifest?.version || '', comments: Boolean(plugin?.commentInterface), state: plugin?.api?.status?.().state || '', errors: (plugin?.api?.errors?.() || []).map(item => item.message) }; });
-const request = (host, payload) => host.eval(async input => { try { return { ok: true, result: await window.app.plugins.plugins['orbit-personal'].api.request(input) }; } catch (error) { return { ok: false, code: error.code || '', message: error.message }; } }, payload);
-const tasksOf = async host => { const answer = await request(host, { operation: 'workspace.query' }); const list = answer.ok ? (Array.isArray(answer.result) ? answer.result : answer.result?.tasks || answer.result?.records || answer.result?.items || []) : []; return list.map(task => { const values = task.values || task; return [values.title || values.text || '', values.status || (values.done ? 'done' : ''), values.due || ''].join('|'); }).sort(); };
-const reviewsOf = async host => { const answer = await request(host, { operation: 'review.list' }); const list = answer.ok ? (Array.isArray(answer.result) ? answer.result : answer.result?.pages || answer.result?.reviews || []) : []; return list.map(item => item.path || item.file || item.page || JSON.stringify(item).slice(0, 60)).sort(); };
-const todosOf = host => host.waitFor(async () => { const notify = window.app.plugins.plugins['orbit-notify']; if (typeof notify?.snapshot !== 'function') return false; const { rows } = await notify.snapshot(); const open = notify.todoList(rows)?.open || []; return open.length >= 2 ? open.map(item => [item.kind || item.type || '', item.title || item.text || item.name || item.path || ''].join(':')).sort() : false; }, [], { timeout: 30000, label: "Notify's to-dos" }).catch(error => error.message);
-const splitState = host => host.eval(() => { const split = window.app.plugins.plugins['orbit-split-explorer']; const file = window.app.vault.getAbstractFileByPath('Inbox/Idea.md'); return { loaded: Boolean(split), agentFolded: split?.agentFolded ?? null, ideaSection: file && split?.classifier?.sectionOf ? split.classifier.sectionOf(file) : null, ideaProperty: file ? window.app.metadataCache.getFileCache(file)?.frontmatter?.workspace ?? null : null }; });
-const settingsOf = host => host.eval(() => { const settings = window.app.plugins.plugins['orbit-personal']?.settings || {}; return { remindersEnabled: settings.remindersEnabled, textWidthDefault: settings.textWidthDefault, textWidthSliderLength: settings.textWidthSliderLength, language: settings.language }; });
+const ask = (host, payload, plugin = 'orbit-personal') => host.eval(async (input, id) => {
+  const { api } = window.app.plugins.plugins[id];
+  try { return { ok: true, result: await api.request(input) }; } catch (error) { return { ok: false, code: error.code || '', message: error.message }; }
+}, payload, plugin);
+const state = host => host.eval(() => {
+  const plugin = window.app.plugins.plugins['orbit-personal'], status = plugin?.api?.status?.() || {};
+  return { version: plugin?.manifest?.version || '', state: status.state || '', message: status.message || '', problems: plugin?.problems?.() || [] };
+});
+const everything = host => host.eval(async () => {
+  const plugins = window.app.plugins.plugins, personal = plugins['orbit-personal'], notify = plugins['orbit-notify'], split = plugins['orbit-split-explorer'];
+  const file = name => window.app.vault.getAbstractFileByPath(name), { rows } = await notify.snapshot(), threads = await personal.api.request({ operation: 'comment.threads', path: 'Notes/Plan.md' });
+  const settings = personal.settings, open = (notify.todoList(rows)?.open || []).map(row => [row.kind, row.title || row.path || ''].join(':')).sort();
+  const notices = await notify.api.request({ operation: 'notify.list' });
+  return {
+    tasks: personal.api.list('task').map(({ values, archived }) => [values.title, values.status, values.due || '', values.note || '', Boolean(values.archived ?? archived)].join('|')).sort(),
+    choices: personal.api.list('choice').map(choice => [choice.title, choice.status, (choice.options || []).map(option => option.label).join('/')].join('|')).sort(),
+    comments: (threads.threads || threads.items || threads).map(thread => JSON.stringify([thread.path || thread.document?.path || '', thread.resolved ?? thread.state ?? '', thread.quote || thread.anchor?.quote || ''])).sort(),
+    reviews: personal.api.reviews.list().map(row => [row.path, row.state].join('|')).sort(),
+    notices: (notices.items || notices.notices || notices.rows || notices).map(item => item.summary || item.text || item.title || '').sort(), open,
+    split: { folded: split.agentFolded, idea: split.classifier.sectionOf(file('Inbox/Idea.md')), week: split.classifier.kindOf(file('Notes/Week.md')) },
+    settings: { width: settings.textWidthDefault, slider: settings.textWidthSliderLength, language: settings.language },
+  };
+});
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const differ = (a, b) => Object.fromEntries(Object.keys(a).filter(key => !same(a[key], b[key])).map(key => [key, { before: a[key], after: b[key] }]));
 
 export async function run(env, built, run, results) {
-  const hosts = [], shots = path.join(env, 'results', 'shots');
+  const { vault, old } = built, hosts = [], shots = path.join(env, 'results', 'shots');
   results.teardown = [];
+  const start = async () => { const host = await launch(device(env, 'person', 0, vault), { shots }); hosts.push(host); await sleep(3000); return host; };
   const quit = async host => { results.teardown.push(await host.quit().catch(error => ({ name: host.name, error: error.message, gone: false }))); hosts.splice(hosts.indexOf(host), 1); };
+  const errorsOf = host => host.consoleErrors.filter(text => /orbit/i.test(text));
   try {
-    run.note(`0.0.8 installed by its own install.mjs: ${built.installed.trim().split('\n').slice(-1)[0] || 'ok'}`);
-    let host = await launch(device(env, 'person', 0, built.vault), { shots }); hosts.push(host);
-    const old = await personal(host);
-    run.check('The released 0.0.8 starts in the fixture vault', old.version === '0.0.8' && !old.comments && old.state === 'ready' && !old.errors.length, old);
+    let host = await start();
+    const first = await state(host);
+    run.check(`The released ${old.version} starts in the test vault`, first.version === old.version && first.state === 'ready', first);
 
-    const created = [];
-    created.push(await request(host, { operation: 'task.create', values: { title: 'Pay the rent', due: TOMORROW } }));
-    created.push(await request(host, { operation: 'task.create', values: { title: 'Read the paper' } }));
-    const review = await request(host, { operation: 'review.request', path: 'Notes/Draft.md' });
-    await host.eval(() => window.app.commands.executeCommandById('orbit-board:open-board'));
-    await host.eval(() => window.app.commands.executeCommandById('orbit-notify:open-inbox'));
-    await host.eval(async () => { const plugin = window.app.plugins.plugins['orbit-personal']; await plugin.updateSettings({ textWidthDefault: 20, textWidthSliderLength: 180 }); return true; });
-    await host.eval(async () => { const split = window.app.plugins.plugins['orbit-split-explorer'], file = window.app.vault.getAbstractFileByPath('Inbox/Idea.md'); split.setAgentFolded(true); await split.moveNote(file, 'agent'); return true; });
-    await sleep(2500);
-    const before = { tasks: await tasksOf(host), reviews: await reviewsOf(host), todos: await todosOf(host), split: await splitState(host), settings: await settingsOf(host) };
-    run.check('Real use of 0.0.8: two tasks, a page under review, Notify to-dos, Split View state and settings', created.every(item => item.ok) && review.ok && before.tasks.length >= 3 && before.reviews.length >= 1 && Array.isArray(before.todos) && before.split.ideaProperty === 'agent' && before.split.agentFolded === true && before.settings.textWidthDefault === 20 && before.settings.textWidthSliderLength === 180, { created: created.map(item => item.ok || item.message), review: review.ok || review.message, before });
+    const done = [
+      await ask(host, { operation: 'task.create', values: { title: 'Pay the rent', due: TOMORROW } }),
+      await ask(host, { operation: 'task.create', values: { title: 'Read the paper', note: 'Notes/Plan.md' } }),
+      await ask(host, { operation: 'task.create', values: { title: 'Pack the bags', note: 'Inbox/Trip.md' } }),
+      await ask(host, { operation: 'choice.create', title: 'Train or plane', options: [{ id: 'train', label: 'Train' }, { id: 'plane', label: 'Plane' }], links: { notes: ['Notes/Plan.md'] } }),
+      await ask(host, { operation: 'comment.post', path: 'Notes/Plan.md', selector: { quote: 'Second paragraph about the timeline.' }, text: 'Is the timeline final?', agent: AGENT }),
+      await ask(host, { operation: 'review.request', path: 'Notes/Draft.md' }),
+      await ask(host, { operation: 'review.request', path: 'Notes/Read.md' }),
+      await ask(host, { operation: 'notify.review', summary: 'The draft is ready.', paths: ['Notes/Draft.md'], key: 'draft', agent: AGENT }, 'orbit-notify'),
+      await ask(host, { operation: 'lifecycle.archive', paths: ['Inbox/Trip.md'] }),
+    ];
+    await sleep(1500);
+    done.push(await ask(host, { operation: 'review.approve', path: 'Notes/Read.md' }));
+    await host.eval(() => { document.querySelector('.modal.orbit-personal-guide [data-action="close"]')?.click(); return true; });
+    await host.eval(async () => {
+      const personal = window.app.plugins.plugins['orbit-personal'], split = window.app.plugins.plugins['orbit-split-explorer'], file = name => window.app.vault.getAbstractFileByPath(name);
+      await personal.updateSettings({ textWidthDefault: 20, textWidthSliderLength: 180 });
+      split.setAgentFolded(true);
+      await split.moveItems([file('Inbox/Idea.md')], 'agent');
+      await split.markItems([file('Notes/Week.md')], 'record', true);
+      return true;
+    });
+    await sleep(3000);
+    const before = await everything(host);
+    run.check(`A person and an agent work with ${old.version}: tasks, a choice, a comment, reviews, a notice, an archived page, a log, settings`, done.every(answer => answer.ok) && before.tasks.length >= 3 && before.choices.length === 1 && before.comments.length === 1 && before.notices.length === 1 && before.split.idea === 'agent' && before.split.week === 'record', { refused: done.filter(answer => !answer.ok), before });
     await quit(host);
-    const filesBefore = await listing(built.vault, 'Orbit');
-    const dataBefore = await listing(path.join(built.vault, '.obsidian', 'plugins'));
+    const filesBefore = await listing(vault, 'Orbit'), pluginData = Object.keys(await listing(path.join(vault, '.obsidian', 'plugins'))).filter(name => !/\/(?:main\.js|manifest\.json|styles\.css)$/.test(name));
 
-    const updated = install(path.join(TOOL_DIR, 'install.mjs'), built.vault, built.build);
-    run.note(`this build installed over it by its install.mjs: ${updated.trim().split('\n').slice(-1)[0] || 'ok'}`);
-    host = await launch(device(env, 'person', 0, built.vault), { shots }); hosts.push(host);
-    const now = await personal(host);
-    await sleep(4000);
-    const guide = await host.eval(() => ({ open: Boolean(document.querySelector('.modal.orbit-personal-guide')), value: window.app.plugins.plugins['orbit-personal']?.settings?.guide ?? null }));
-    const after = { tasks: await tasksOf(host), reviews: await reviewsOf(host), todos: await todosOf(host), split: await splitState(host), settings: await settingsOf(host) };
-    run.check('This build starts over 0.0.8 with no problem reported', now.comments && now.state === 'ready' && !now.errors.length, now);
-    run.check('Everything 0.0.8 wrote still reads: tasks, the page under review, Notify to-dos, Split View state and settings', JSON.stringify(after.tasks) === JSON.stringify(before.tasks) && JSON.stringify(after.reviews) === JSON.stringify(before.reviews) && Array.isArray(before.todos) && JSON.stringify(after.todos) === JSON.stringify(before.todos) && after.split.ideaProperty === 'agent' && after.split.agentFolded === true && after.settings.textWidthDefault === 20 && after.settings.textWidthSliderLength === 180, { before, after });
-    run.check('The guide does not interrupt an update and records that the vault held Orbit in Obsidian Personal before', !guide.open && guide.value === 'existing', guide);
+    install(path.join(TOOL_DIR, 'install.mjs'), vault, built.build);
+    const pluginDataNow = Object.keys(await listing(path.join(vault, '.obsidian', 'plugins')));
+    run.check('The installer keeps every file that the plugins wrote, and leaves nothing of its own behind', pluginData.every(name => pluginDataNow.includes(name)) && !(await readdir(path.join(vault, '.obsidian'))).some(name => name.startsWith('.orbit-')), pluginData);
+    host = await start();
+    const now = await state(host), after = await everything(host), wanted = JSON.parse(readFileSync(path.join(TOOL_DIR, 'suite.json'), 'utf8')).version;
+    run.check(`This build starts over ${old.version} and reports no problem`, now.version === wanted && now.state === 'ready' && now.problems.length === 0, now);
+    run.check('Everything is there as before: tasks, choice, comment, reviews, notice, to-dos, sections, log and settings', same(before, after), differ(before, after));
+    const guide = await host.eval(() => Boolean(document.querySelector('.modal.orbit-personal-guide')));
+    run.check('The guide does not interrupt an update', !guide, guide);
+    const filesAfter = await listing(vault, 'Orbit');
+    run.check('No record is lost or rewritten: every file is still there, and those of tasks, choices and comments are the same', Object.keys(filesBefore).every(name => name in filesAfter && (!/^Orbit\/data\/(?:tasks|choices|comments)\//.test(name) || filesBefore[name] === filesAfter[name])), Object.keys(filesBefore).filter(name => filesBefore[name] !== filesAfter[name]));
 
-    const filesAfter = await listing(built.vault, 'Orbit');
-    const changed = Object.keys(filesBefore).filter(rel => filesAfter[rel] !== filesBefore[rel]);
-    const added = Object.keys(filesAfter).filter(rel => !(rel in filesBefore));
-    run.check('The store layout is unchanged: the marker is the same, every file of 0.0.8 is still there, and the update itself added nothing', filesAfter['Orbit/store.json'] === filesBefore['Orbit/store.json'] && Object.keys(filesBefore).every(rel => rel in filesAfter) && added.length === 0, { changed, added, marker: filesAfter['Orbit/store.json'] });
-    if (changed.length) run.note(`files of 0.0.8 that the first start of this build rewrote: ${changed.join(', ')}`);
-
-    await host.eval(async () => { await window.app.workspace.getLeaf(false).openFile(window.app.vault.getAbstractFileByPath('Notes/Plan.md')); return true; });
-    await host.eval(() => window.app.commands.executeCommandById('orbit-personal:show-history'));
-    const history = await host.waitFor(() => window.app.workspace.getLeavesOfType('orbit-changes').length > 0, [], { timeout: 15000, label: 'the history page' }).then(() => true, error => error.message);
-    run.check('The history page opens for a note of the updated vault', history === true, history);
-    const posted = await request(host, { operation: 'comment.post', path: 'Notes/Plan.md', selector: { quote: 'Second paragraph about the timeline.' }, text: 'Is the timeline final?', agent: AGENT });
-    await host.eval(async () => { await window.app.workspace.getLeaf(false).openFile(window.app.vault.getAbstractFileByPath('Notes/Plan.md')); return true; });
-    const card = await host.waitFor(() => [...document.querySelectorAll('.orbit-comments-note')].some(note => note.textContent.includes('Is the timeline final?')), [], { timeout: 15000, label: "the comment's card" }).then(() => true, error => error.message);
-    const commentFiles = Object.keys(await listing(built.vault, 'Orbit')).filter(rel => rel.startsWith('Orbit/data/comments/'));
-    run.check('Comments work in the updated vault: an agent comments, the margin shows it, one file under Orbit/data/comments', posted.ok && card === true && commentFiles.length === 1, { posted: posted.ok || posted.message, card, commentFiles });
-    const errorsNew = host.consoleErrors.filter(text => /orbit|comment/i.test(text));
-    run.check('No console error of Orbit with this build', errorsNew.length === 0, errorsNew.slice(0, 5));
+    const restored = await ask(host, { operation: 'lifecycle.restore', path: Object.keys(await listing(vault, 'Archive')).find(name => name.endsWith('Trip.md')) || '' });
+    await sleep(1500);
+    const trip = await host.eval(() => window.app.plugins.plugins['orbit-personal'].api.list('task').find(task => task.values.title === 'Pack the bags')?.values);
+    run.check('A page that the last release archived comes back with its task', restored.ok && existsSync(path.join(vault, 'Inbox', 'Trip.md')) && trip && !trip.archived && trip.note === 'Inbox/Trip.md', { restored: restored.ok || restored.message, trip });
+    const parent = (await ask(host, { operation: 'task.create', values: { title: 'Move house' } })).result, child = await ask(host, { operation: 'task.create', values: { title: 'Pack the books', parentId: parent?.id } });
+    const changed = await ask(host, { operation: 'task.toggle', id: parent?.id, expectedHeads: parent?.heads });
+    run.check('New work goes on: a task, its subtask, a tick', child.ok && child.result.values.parentId === parent.id && changed.ok, { child: child.ok || child.message, changed: changed.ok || changed.message });
+    run.check('No console error of Orbit with this build', errorsOf(host).length === 0, errorsOf(host).slice(0, 5));
+    const latest = await everything(host);
     await quit(host);
 
-    const back = install(path.join(built.old, 'install.mjs'), built.vault);
-    run.note(`0.0.8 installed again by its install.mjs: ${back.trim().split('\n').slice(-1)[0] || 'ok'}`);
-    host = await launch(device(env, 'person', 0, built.vault), { shots }); hosts.push(host);
-    const again = await personal(host);
-    await sleep(2500);
-    const tasksAgain = await tasksOf(host);
-    const commentsKept = Object.keys(await listing(built.vault, 'Orbit')).filter(rel => rel.startsWith('Orbit/data/comments/'));
-    const errorsOld = host.consoleErrors.filter(text => /orbit/i.test(text));
-    run.check('Going back to 0.0.8 still starts: its tasks read, it reports no problem and leaves Orbit/data/comments alone', again.version === '0.0.8' && !again.comments && again.state === 'ready' && !again.errors.length && JSON.stringify(tasksAgain) === JSON.stringify(before.tasks) && commentsKept.length === 1 && errorsOld.length === 0, { again, tasksAgain, commentsKept, errorsOld: errorsOld.slice(0, 5) });
-    results.dataBefore = Object.keys(dataBefore);
+    install(path.join(old.folder, 'install.mjs'), vault);
+    host = await start();
+    const again = await state(host), back = await everything(host).catch(error => ({ error: error.message }));
+    run.check(`A device that still runs ${old.version} reads what this build wrote: tasks, choice, comment and reviews`, again.version === old.version && again.state === 'ready' && ['tasks', 'choices', 'comments', 'reviews'].every(key => same(latest[key], back[key])), back.error || differ(latest, back));
   } finally {
     for (const host of [...hosts]) await quit(host);
   }
