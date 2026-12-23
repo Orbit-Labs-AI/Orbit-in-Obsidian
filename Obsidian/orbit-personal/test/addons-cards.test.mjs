@@ -22,14 +22,16 @@ const obsidianRoot = path.dirname(personalRoot);
 const pluginRoot = path.join(personalRoot, "plugins", "orbit-tweet-card");
 
 const require = requireWithObsidian(import.meta.url);
-const cmViewId = "__orbit_test_cm_view__", cmStateId = "__orbit_test_cm_state__";
+const cmViewId = "__orbit_test_cm_view__", cmStateId = "__orbit_test_cm_state__", cmLanguageId = "__orbit_test_cm_language__";
 const origRes = Module._resolveFilename;
 Module._resolveFilename = function (req, ...rest) {
   if (req === "@codemirror/view") return cmViewId;
   if (req === "@codemirror/state") return cmStateId;
+  if (req === "@codemirror/language") return cmLanguageId;
   return origRes.call(this, req, ...rest);
 };
 require.cache[cmViewId] = { id: cmViewId, filename: cmViewId, loaded: true, exports: { Decoration: { none: {}, replace: () => ({}), widget: () => ({}) }, ViewPlugin: { fromClass: () => ({}) }, WidgetType: class {} } };
+require.cache[cmLanguageId] = { id: cmLanguageId, filename: cmLanguageId, loaded: true, exports: { syntaxTree: () => ({ resolveInner: () => null }) } };
 require.cache[cmStateId] = {
   id: cmStateId,
   filename: cmStateId,
@@ -570,6 +572,7 @@ describe("Orbit Cards (Personal opt-in network add-on)", () => {
           doc: {
             lines: lineObjs.length,
             line: n => lineObjs[n - 1],
+            toString: () => textLines.join("\n"),
             lineAt: pos => lineObjs.find(l => pos >= l.from && pos <= l.to) || lineObjs[lineObjs.length - 1],
           },
         },

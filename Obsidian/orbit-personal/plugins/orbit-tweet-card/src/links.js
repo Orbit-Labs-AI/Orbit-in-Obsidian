@@ -1,15 +1,20 @@
 "use strict";
+const { lineClassifier } = require("../../../../orbit-core/markdown/fences");
+const { frontmatterLastLine } = require("../../../../orbit-core/markdown/frontmatter");
 const POST_URL = /^https?:\/\/(?:(?:www|mobile|m)\.)?(?:x|twitter|fxtwitter|vxtwitter|fixupx|fixvx)\.com\/(?:#!\/)?(i\/web|i|\w{1,20})\/status(?:es)?\/(\d{1,20})(?:[/?#]\S*)?$/i;
 const GH_URL = /^https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)(?:\/(pull|issues)\/(\d+))?(?:[/?#]\S*)?$/i;
-const BARE_URL = /^https?:\/\/[^\s<>()]+$/i, PREFIX = String.raw`(\s*(?:>\s*)*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[.\]\s+)?)?)`;
-const MD_LINE = new RegExp(`^${PREFIX}\\[([^\\]\\n]*)\\]\\(<?(https?:\\/\\/[^\\s<>()]+)>?(?:\\s+"([^"\\n]*)")?\\)\\s*$`);
-const BARE_LINE = new RegExp(`^${PREFIX}(<?)(https?:\\/\\/[^\\s<>]+)(>?)\\s*$`);
+const GH_PAGES = /^(?:about|account|apps|codespaces|collections|customer-stories|enterprise|events|explore|features|issues|login|marketplace|new|notifications|orgs|organizations|pricing|pulls|search|security|settings|site|solutions|sponsors|stars|team|topics|trending|users)\//i;
+const PLAIN_URL = /^https?:\/\/[^\s<>]+$/i;
+const PREFIX = /^\s*(?:>\s*)*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[.\]\s+)?)?/;
+const BARE_LINK = /^(<?)(https?:\/\/[^\s<>]+)(>?)\s*$/;
 const MIN_W = 280, MAX_W = 900, clampWidth = w => Math.round(Math.min(MAX_W, Math.max(MIN_W, Number(w) || 520)));
+const escapeLabel = text => String(text).replace(/[\\[\]`*|]/g, "\\$&");
+const linkMarkdown = (label, url, title) => `[${label}](${/[()]/.test(url) ? `<${url}>` : url}${title ? ` "${title}"` : ""})`;
 function classifyUrl(raw) {
   const url = String(raw || "").trim(), xm = POST_URL.exec(url);
   if (xm) return { kind: "x", handle: /^i(?:\/web)?$/i.test(xm[1]) ? "" : xm[1], id: xm[2], url };
   const gm = GH_URL.exec(url);
-  if (gm) return {
+  if (gm && !GH_PAGES.test(gm[1])) return {
     kind: "github", repo: gm[1].replace(/\.git$/i, ""), itemKind: gm[2] ? (gm[2].toLowerCase() === "pull" ? "pr" : "issue") : "repo", number: gm[3] ? +gm[3] : null, url };
   try { const u = new URL(url);
   if (u.protocol === "http:" || u.protocol === "https:") return {
@@ -25,47 +30,104 @@ function shortLabel(raw) {
     ? `${info.host}/${seg}` : info.host; return s.length > 48 ? `${s.slice(0, 45)}...` : s; } catch { return info.host; }
 }
 function formatPastedUrl(raw, { emptyLine = false } = {}) {
-  const text = String(raw || "").trim(); if (!BARE_URL.test(text) || !classifyUrl(text)) return null;
-  const label = shortLabel(text); return emptyLine ? `[${label}](${text} "card")` : `[${label}](${text})`;
+  const text = String(raw || "").trim(); if (!PLAIN_URL.test(text) || !classifyUrl(text)) return null;
+  return linkMarkdown(escapeLabel(shortLabel(text)), text, emptyLine ? "card" : "");
 }
-const splitLabelWidth = rawLabel => {
-  const m = /^(.*?)\|(\d{2,4})$/.exec(String(rawLabel || ""));
-  return m ? {
-    label: m[1].trim(), width: clampWidth(+m[2])
-  } : {
-    label: String(rawLabel || ""), width: null };
-    };
+function isEscaped(text, at) {
+  let slashes = 0;
+  while (text[at - slashes - 1] === "\\") slashes++;
+  return slashes % 2 === 1;
+}
+function splitLabelWidth(raw) {
+  const text = String(raw || ""), m = /\|(\d{2,4})$/.exec(text);
+  return !m || +m[1] > MAX_W || isEscaped(text, m.index) ? { label: text, width: null } : { label: text.slice(0, m.index), width: clampWidth(+m[1]) };
+}
+function labelEnd(text, from) {
+  let depth = 1, i = from + 1;
+  for (; i < text.length && depth; i++) {
+    if (text[i] === "\\") i++;
+    else if (text[i] === "[") depth++;
+    else if (text[i] === "]") depth--;
+  }
+  return depth ? -1 : i - 1;
+}
+function urlEnd(text, from) {
+  let depth = 0, i = from;
+  for (; i < text.length && !/[\s<>]/.test(text[i]); i++) {
+    if (text[i] === "\\") i++;
+    else if (text[i] === "(") depth++;
+    else if (text[i] === ")" && !depth--) break;
+  }
+  return depth > 0 ? -1 : i;
+}
+function parseNamed(text, start) {
+  if (text[start] !== "[") return null;
+  const close = labelEnd(text, start);
+  if (close < 0 || text[close + 1] !== "(") return null;
+  const angled = text[close + 2] === "<", from = close + 2 + (angled ? 1 : 0), to = angled ? text.indexOf(">", from) : urlEnd(text, from);
+  const url = to < 0 ? "" : text.slice(from, to), urlStop = to + (angled ? 1 : 0);
+  if (!PLAIN_URL.test(url)) return null;
+  const rest = /^(?:\s+(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'))?\s*\)\s*$/.exec(text.slice(urlStop));
+  if (!rest) return null;
+  return { labelFrom: start + 1, labelTo: close, urlStop, url, title: rest[1] ?? rest[2] ?? "", end: text.trimEnd().length };
+}
 function parseCardLine(line) {
-  const text = String(line || ""), md = MD_LINE.exec(text);
-  if (md) {
-    const info = classifyUrl(md[3]); if (!info) return null;
-    const { label, width } = splitLabelWidth(md[2]);
-    return { prefix: md[1], label: label || shortLabel(md[3]), width, url: md[3], isCard: (md[4] || "").toLowerCase() === "card", ...info,
-      start: md[1].length, end: text.trimEnd().length };
+  const text = String(line || ""), prefix = PREFIX.exec(text)[0], start = prefix.length, bare = BARE_LINK.exec(text.slice(start));
+  if (bare) {
+    const info = (bare[1] === "<") === (bare[3] === ">") ? classifyUrl(bare[2]) : null;
+    return info?.kind !== "x" ? null : { prefix, label: shortLabel(bare[2]), width: null, ...info, title: "", isCard: true, bare: true, start, end: text.trimEnd().length };
   }
-  const bare = BARE_LINE.exec(text);
-  if (bare && (bare[2] === "<") === (bare[4] === ">")) {
-    const info = classifyUrl(bare[3]); if (!info || info.kind !== "x") return null;
-    return { prefix: bare[1], label: shortLabel(bare[3]), width: null, url: bare[3], isCard: true, bare: true, ...info, start: bare[1].length,
-      end: bare[1].length + bare[2].length + bare[3].length + bare[4].length };
-  }
-  return null;
+  const link = parseNamed(text, start), info = link && classifyUrl(link.url);
+  if (!info) return null;
+  const { label, width } = splitLabelWidth(text.slice(link.labelFrom, link.labelTo)), title = link.title;
+  return { ...link, prefix, name: label, label: label || shortLabel(link.url), width, ...info, title, isCard: title.toLowerCase() === "card", bare: false, start };
 }
-const buildCardMarkdown = ({ prefix = "", label, width = null, url, isCard = true }) => `${prefix}[${isCard && width
-  ? `${label}|${clampWidth(width)}` : label}](${url}${isCard ? " \"card\"" : ""})`;
-const switchLineMode = (line, mode = null) => {
-  const p = parseCardLine(line);
-  if (!p) return null;
-  const isCard = mode === "card" ? true : mode === "link" ? false : !p.isCard;
-  return {
-    line: buildCardMarkdown({ ...p, isCard }), mode: isCard ? "card" : "link", url: p.url };
-    };
-const resizeCardLine = (line, width) => {
-  const p = parseCardLine(line);
-  if (!p) return null;
-  const w = clampWidth(width);
-  return {
-    line: buildCardMarkdown({ ...p, width: w, isCard: true }), width: w, url: p.url };
-    };
+const isTaken = link => Boolean(link.title) && !link.isCard;
+function asText(name, url) {
+  if (!name) return escapeLabel(shortLabel(url));
+  const cut = splitLabelWidth(name);
+  return cut.width === null ? name : `${cut.label}\\${name.slice(cut.label.length)}`;
+}
+function writeLink(text, link, label, isCard) {
+  if (link.bare) return `${text.slice(0, link.start)}${linkMarkdown(label, link.url, isCard ? "card" : "")}${text.slice(link.end)}`;
+  const tail = isCard === link.isCard ? text.slice(link.urlStop) : `${isCard ? ' "card"' : ""})${text.slice(link.end)}`;
+  return text.slice(0, link.labelFrom) + label + text.slice(link.labelTo, link.urlStop) + tail;
+}
+function switchLineMode(line, mode = null) {
+  const text = String(line || ""), link = parseCardLine(text);
+  if (!link) return null;
+  const isCard = mode === "card" ? true : mode === "link" ? false : !link.isCard;
+  if (isCard === link.isCard) return { line: text, mode: isCard ? "card" : "link", url: link.url };
+  if (isTaken(link)) return { taken: true };
+  const own = link.bare ? "" : isCard ? text.slice(link.labelFrom, link.labelTo) : link.name;
+  return { line: writeLink(text, link, asText(own, link.url), isCard), mode: isCard ? "card" : "link", url: link.url };
+}
+function resizeCardLine(line, width) {
+  const text = String(line || ""), link = parseCardLine(text);
+  if (!link) return null;
+  if (isTaken(link)) return { taken: true };
+  const w = clampWidth(width), name = link.bare ? "" : link.name;
+  return { line: writeLink(text, link, `${name || escapeLabel(shortLabel(link.url))}|${w}`, true), width: w, url: link.url };
+}
+function protectedLines(lines, count = lines.length) {
+  const classify = lineClassifier(), last = frontmatterLastLine(lines), blocked = new Uint8Array(count);
+  for (let i = 0; i < count; i++) if (i <= last || classify(i ? lines[i] : lines[i].replace(/^\uFEFF/, "")).protected) blocked[i] = 1;
+  return blocked;
+}
+function linkLines(text) {
+  const lines = String(text || "").split("\n"), found = [];
+  let blocked = null;
+  lines.forEach((line, index) => {
+    const link = line.includes("://") ? parseCardLine(line) : null;
+    if (link && !(blocked ||= protectedLines(lines))[index]) found.push({ index, link });
+  });
+  return found;
+}
+const linkAt = (text, index) => linkLines(text).find(found => found.index === index)?.link || null;
+const cardUrls = text => [...new Set(linkLines(text).filter(({ link }) => link.isCard).map(({ link }) => link.url))];
+function sameUrl(a, b) {
+  try { return new URL(a).href === new URL(b).href; } catch { return a === b; }
+}
 module.exports = {
-  MIN_W, MAX_W, clampWidth, classifyUrl, shortLabel, formatPastedUrl, splitLabelWidth, parseCardLine, buildCardMarkdown, switchLineMode, resizeCardLine };
+  MIN_W, MAX_W, clampWidth, classifyUrl, shortLabel, formatPastedUrl, splitLabelWidth, parseCardLine, switchLineMode, resizeCardLine,
+  protectedLines, linkLines, linkAt, cardUrls, sameUrl };

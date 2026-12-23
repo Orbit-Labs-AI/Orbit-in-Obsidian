@@ -40,6 +40,7 @@ function makeApp({ files = {}, folders = [], paneFolders = null, language = "zh-
       getRoot: () => root,
       getAbstractFileByPath: p => byPath.get(p) || null,
       cachedRead: async f => f._content || "",
+      on: () => ({}),
     },
     workspace: {
       on: (evt, cb) => { if (!listeners.has(evt)) listeners.set(evt, []); listeners.get(evt).push(cb); return { evt, cb }; },

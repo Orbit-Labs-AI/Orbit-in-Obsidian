@@ -14,6 +14,8 @@ function parseColor(css) {
   return {
     r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255, a: 1 };
     }
+  const mixed = /^color\(srgb\s+([\d.e-]+)\s+([\d.e-]+)\s+([\d.e-]+)(?:\s*\/\s*([\d.e-]+))?\s*\)$/i.exec(s);
+  if (mixed) return { r: mixed[1] * 255, g: mixed[2] * 255, b: mixed[3] * 255, a: mixed[4] === undefined ? 1 : +mixed[4] };
   const m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/i.exec(s);
   return m ? {
     r: +m[1], g: +m[2], b: +m[3], a: m[4] ? (m[4].endsWith("%") ? parseFloat(m[4]) / 100 : parseFloat(m[4])) : 1
@@ -90,6 +92,14 @@ function mermaidConfig(p) {
 }
 const obsidianConfig = () => ({ startOnLoad: false, securityLevel: "strict", themeVariables: { fontFamily: "var(--font-mermaid)" },
   flowchart: { useMaxWidth: false }, sequence: { useMaxWidth: false } });
+function withoutComment(line) {
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === "\"") quoted = !quoted;
+    else if (!quoted && line.startsWith("%%", i)) return line.slice(0, i).trim();
+  }
+  return line.trim();
+}
 function splitList(body, line) {
   if (!String(body ?? "").trim()) return [];
   const out = [];
@@ -121,7 +131,7 @@ function parseHeatmap(text) {
   const scaleRe = new RegExp(`^scale\\s+(${NUM})\\s*-->\\s*(${NUM})$`, "i"), centerRe = new RegExp(`^center\\s+(${NUM})$`, "i");
   let started = false;
   String(text || "").split(/\r?\n/).forEach((raw, idx) => {
-    const n = idx + 1, line = raw.replace(/%%.*$/, "").trim();
+    const n = idx + 1, line = withoutComment(raw);
     if (!line) return;
     if (!started) { if (!/^heatmap\b/i.test(line)) throw new Error(`Heatmap line ${n}: expected "heatmap".`); started = true; return; }
     let m;
