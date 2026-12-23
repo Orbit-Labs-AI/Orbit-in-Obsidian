@@ -64,7 +64,7 @@ class PagePolicies {
     Object.assign(this, { headBlobs, readBlobs, tracked: new Set(), wroteAsAdmin: () => false, moves: null, files: new Map() });
     this.records = createDocumentRecords({
       exists: path => this.tracked.has(path), wroteAsAdmin: ({ actor, sign }) => this.wroteAsAdmin(actor, sign),
-      moves: { trail: (path, seen) => this.moves?.trail?.(path, seen) || [path], leftFrom: () => null },
+      moves: { trail: (path, seen) => this.moves?.trail?.(path, seen) || [path], leftFrom: () => null, livesOn: (path, seen) => this.moves?.livesOn?.(path, seen) === true },
     });
   }
   async follow({ tracked, wroteAsAdmin, moves, pages }) {

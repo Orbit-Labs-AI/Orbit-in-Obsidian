@@ -8,7 +8,7 @@ English | [简体中文](store.zh-CN.md)
 
 What Orbit keeps in the shared vault and what each device keeps for itself: every place, who writes it, when it goes and who can read it. The page on the [journal](journal.md) explains the events, packs and history that lie here.
 
-Source: `Obsidian/orbit-core/collab/store-layout.js`, `Obsidian/orbit-collab-core/store-catalog.js`, `Obsidian/orbit-collab-core/store-move.js`, `Obsidian/orbit-core/storage/account-state.js`, `Obsidian/orbit-core/runtime/diagnostics.js`, `Obsidian/orbit-core/runtime/quit.js`, `Obsidian/orbit-identity/src/store-ops.js`, `Obsidian/orbit-identity/src/maintenance.js`
+Source: `Obsidian/orbit-core/collab/store-layout.js`, `Obsidian/orbit-core/collab/store-removals.js`, `Obsidian/orbit-collab-core/store-catalog.js`, `Obsidian/orbit-collab-core/store-move.js`, `Obsidian/orbit-core/storage/account-state.js`, `Obsidian/orbit-core/runtime/diagnostics.js`, `Obsidian/orbit-core/runtime/quit.js`, `Obsidian/orbit-identity/src/store-ops.js`, `Obsidian/orbit-identity/src/maintenance.js`
 
 ## Records
 
@@ -55,6 +55,7 @@ The store is the folder `Collaboration/` at the top of the vault. Orbit Sync sha
 2. A name that ends in `.tmp` belongs to a write that is under way. Orbit Sync never commits such a file from the store.
 3. Orbit reads no tasks or mentions from the store, except from the notes in `tasks`.
 4. When Obsidian quits, writes to `accounts`, `diagnostics` and `boards` that still wait are made first. All of them together get at most 3 seconds.
+5. Before Orbit removes a file from the store, it writes the path and a mark of the content down on this device (`removeRecord`, `noteRemovals`). Orbit Sync asks about every other file that is missing, even a single one.
 
 ## Who can read what
 
@@ -115,7 +116,7 @@ None of these files is committed. From the configuration folder Orbit Sync commi
 | `orbit-sync` | `device.json`, `config-state.json` | Choices of this device; what Orbit Sync trusts |
 
 1. `.git/orbit-sync/` holds what Orbit Sync must remember, such as changes it holds back and versions it kept aside, and the slow operations of this device.
-2. Obsidian's local storage holds the device's ID (`orbit-identity-device`), drafts that were not sent and how views look, under keys that begin with `orbit-` or `split-explorer-`. Clearing it gives the device a new ID; to the team it is then a new device.
+2. Obsidian's local storage holds the device's ID (`orbit-identity-device`), drafts that were not sent, what Orbit removed from the store until that is committed (`orbit-store-removals`) and how views look, under keys that begin with `orbit-` or `split-explorer-`. Clearing it gives the device a new ID; to the team it is then a new device.
 3. A cache that is missing, damaged or of another version is built again.
 4. A view draws its last state at once from a snapshot (`viewSnapshot`, `fileSnapshot`). It counts only for the same version, account and device. One in the local storage holds at most 256 KiB, one in `snapshots/` 4 MiB unless its owner sets another limit; a larger one is not saved.
 

@@ -121,7 +121,8 @@ An admin can do the same with other members' decisions. For the decision behind 
 
 1. In format 2 a decision links tasks and pages (`relation` is `link`) and other decisions (`supersedes`, `follows` or `related`), each target once. In both formats `taskId` holds one task.
 2. The linked decision shows the link from its side, as **Superseded by**, **Follow-up** or **Related**.
-3. A link to a page holds its path. Views and requests follow the page when it moves. The stored path changes only with the owner's next change, and only when the history of moves is up to date and shows one destination.
+3. A link to a page holds its path and means the page that had this path when it was linked. Views and requests follow this page when it moves, also when another page has the path now. The stored path changes only with the owner's next change, and only when the history of moves is up to date and shows one destination.
+4. The next page of a name can be linked beside the page that had the name before. Each keeps its link when the other one moves on, is deleted or is taken out.
 
 ## Casting a ballot
 

@@ -1,6 +1,5 @@
 "use strict";
 
-const { frontmatterLastLine: frontmatterEnd } = require("../markdown/frontmatter");
 const { normalize } = require("./excerpt");
 const { lineDiff, diffKeys, trimTrailingSpace, MAX_EDITS } = require("../ui/diff");
 const { GitHistory, gitBinary } = require("../node/git-history");
@@ -227,6 +226,7 @@ function sizes(diff) {
   }
   return { added, removed };
 }
+const frontmatterEnd = lines => require("../markdown/frontmatter").frontmatterLastLine(lines);
 function headMarks(diff) {
   const cached = diff?.hunks ? headMarksCache.get(diff.hunks) : null, ready = diff.hunks.length === 0 || diff.hunks[0].words !== null;
   if (cached && cached.aLen === diff.a.length && cached.bLen === diff.b.length && cached.hunksLen === diff.hunks.length && cached.wordsReady === ready) {

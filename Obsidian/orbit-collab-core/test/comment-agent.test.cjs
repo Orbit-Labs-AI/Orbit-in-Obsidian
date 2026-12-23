@@ -141,6 +141,7 @@ test("a refused comment request says why in its code, and never that the result 
     "comment.edit on an older page": [() => alice.comments.edit(id, { text: "x" }, { ...now, expectedSourceHash: late, expectedHeads: heads }), "CONFLICT"],
     "comment.edit without versions": [() => alice.comments.edit(id, { text: "x" }, {}), "INVALID_ARGUMENT"],
     "comment.edit of a comment that is gone": [() => alice.comments.edit(OLD_ID, { text: "x" }, { expectedHeads: old }), "NOT_FOUND"],
+    "comment.open of a comment that is gone": [() => alice.comments.open(OLD_ID), "NOT_FOUND"],
     "comment.react with old versions of the comment": [() => alice.comments.react(id, "dislike", { ...now, expectedCommentHeads: old, expectedHeads: liked.heads }), "CONFLICT"],
     "comment.react with old versions of the own reaction": [() => alice.comments.react(id, "dislike", { ...now, expectedCommentHeads: heads, expectedHeads: [] }), "CONFLICT"],
     "comment.state on another member's comment": [() => bob.comments.setState({ id, deleted: true, expectedHeads: heads, agent: AGENT }), "FORBIDDEN"],

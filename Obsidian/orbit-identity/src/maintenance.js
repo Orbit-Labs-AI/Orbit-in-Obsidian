@@ -3,6 +3,7 @@
 const { place, rootOf, currentLayout, temporaryPath } = require("../../orbit-collab-core/store-layout");
 const { generatedPage } = require("../../orbit-collab-core/store-pages");
 const { walk, removeEmptyFolder } = require("../../orbit-collab-core/store-move");
+const { removeRecord } = require("../../orbit-core/collab/store-removals");
 const { forgetPhysicalPaths } = require("../../orbit-collab-core/markdown");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { validLogin } = require("../../orbit-core/runtime/login");
@@ -146,7 +147,7 @@ async function removeItem(app, item) {
   const { adapter } = app.vault, { path } = item;
   if (item.what === "store-readme" && !await removableReadme(app, currentLayout(), path)) return false;
   if (item.what === "dead-index-folder") return withTimeout(removeEmptyFolder(adapter, path), CLEAN_OP_MS, `Prune ${path}`);
-  const op = item.what === "install-leftover" ? adapter.rmdir(path, true) : adapter.remove(path);
+  const op = item.what === "install-leftover" ? adapter.rmdir(path, true) : removeRecord(app, path);
   await withTimeout(op, CLEAN_OP_MS, `Remove ${path}`);
   return true;
 }

@@ -52,6 +52,23 @@ test("an update keeps sharing errors when the previous Identity finishes its las
   assert.ok(host.disk.paths().some(path => path.endsWith(".jsonl") && host.disk.text(path).includes("after.update")));
 });
 
+test("an old month of this device's diagnostics goes with a note that Orbit removed it, so that Orbit Sync asks nobody", async t => {
+  const host = await createIdentityHost(t, { files: { ".git/": "" } }), { app, disk, source, plugin } = host;
+  await plugin.load();
+  const storeLayout = source("orbit-collab-core/store-layout.js"), { storeRemovals } = source("orbit-core/collab/store-removals.js");
+  storeLayout.setStoreRoot("Collaboration");
+  storeLayout.setLayout(2);
+  Object.assign(plugin, { layoutStarted: true, layoutConfirmed: true, actor: "octocat" });
+  const old = "Collaboration/log/diagnostics/2020-01/octocat--" + plugin.deviceId() + ".jsonl";
+  disk.outside.write(old, "{}\n");
+  plugin.configureDiagnostics();
+  plugin.logger.warn("diag.warning", { detail: "check" });
+  await plugin.logger.sink.flush();
+  await host.settle();
+  assert.equal(disk.exists(old), false);
+  assert.deepEqual([...storeRemovals(app).explained(new Map([[old, "{}\n"]]))], [old]);
+});
+
 test("performance records stay in .git while warnings and errors reach the shared diagnostics log", async t => {
   const host = await createIdentityHost(t, { files: { ".git/": "" } });
   const { disk, source, plugin } = host;
