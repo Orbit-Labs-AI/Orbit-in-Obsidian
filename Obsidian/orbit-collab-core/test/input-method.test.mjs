@@ -6,6 +6,7 @@ import { compose } from "../../orbit-testkit/index.mjs";
 const WORDS = "Plan ";
 const KIT_DIALOG = "orbit-core/ui/structures.js", BOARD_MODALS = "orbit-board/src/modals.js", IDENTITY_MODALS = "orbit-identity/src/ui.js", DECISION_MODALS = "orbit-decisions/src/modals.js";
 const nameField = ({ body }) => { body.createEl("input"); };
+const boardDialog = ({ app, source }) => new (class extends source(BOARD_MODALS).BoardModal { draw() {} })(boardPlugin(app));
 const boardPlugin = app => ({ app, active: true, modals: new Set(), subscribe: () => () => {} });
 const decisionsPlugin = (app, guard) => ({ app, active: true, modals: new Set(), guard, offerDraft() {} });
 
@@ -14,7 +15,7 @@ const DIALOGS = {
   "a picker of the UI kit": ({ app, source }) => source("orbit-core/ui/pickers.js").openListPicker(app, { items: [{ id: "a", title: "First" }], onPick() {} }),
   "the member picker": ({ app, source }) => source("orbit-core/collab/people.js").pickMember(app, () => {}),
   "Save a snapshot in Orbit Split View": ({ app, source }) => new (source("orbit-core/split-explorer/modals.js").SnapshotModal)(app, () => {}).open(),
-  "a dialog of Orbit Board": ({ app, source }) => new (source(BOARD_MODALS).BoardModal)(boardPlugin(app)).open(),
+  "a dialog of Orbit Board": host => boardDialog(host).open(),
   "a dialog of Orbit Identity": ({ app, source }) => new (source(IDENTITY_MODALS).OrbitModal)({ app }).open(),
   "New decision": ({ app, source }) => new (source(DECISION_MODALS).CreateDecisionModal)(decisionsPlugin(app), null, "alice").open(),
   "the list of decisions": ({ app, source }) => new (source(DECISION_MODALS).OpenDecisionModal)(decisionsPlugin(app), "Vote").open(),
@@ -22,8 +23,8 @@ const DIALOGS = {
 
 const FORMS = {
   "a dialog of the UI kit": ({ app, source }, send) => source(KIT_DIALOG).dialog(app, { title: "Name", primary: { label: "Save", run: send }, onOpen: nameField }).open(),
-  "a dialog of Orbit Board"({ app, source }, send) {
-    const modal = new (source(BOARD_MODALS).BoardModal)(boardPlugin(app));
+  "a dialog of Orbit Board"(host, send) {
+    const modal = boardDialog(host);
     modal.open();
     modal.mount("Name");
     modal.primary = modal.contentEl.createEl("button");
