@@ -8,7 +8,7 @@ English | [简体中文](sync.zh-CN.md)
 
 How Orbit Sync shares the vault through Git: when it commits, pulls and pushes, how it merges, what it asks the members, and whose turn it is when several programs write at once. [Team files](team-files.md) says what it holds back because of the team's rules. The [guide](../../../human/en-US/orbit-collab/sync.md) is for members.
 
-Source: `engine.js`, `engine-commit.js`, `engine-pull.js`, `git.js`, `deletions.js`, `merge.js`, `conflicts.js`, `open-notes.js`, `presence.js`, `landing.js`, `holds.js` and `plugin.js` in `Obsidian/orbit-sync/src`; `Obsidian/orbit-core/storage/open-editor.js`, `Obsidian/orbit-collab-core/sync-hold.js`, `Obsidian/orbit-identity/src/sync-takeover.js`
+Source: `engine.js`, `engine-commit.js`, `engine-pull.js`, `git.js`, `deletions.js`, `merge.js`, `conflicts.js`, `open-notes.js`, `presence.js`, `landing.js`, `holds.js` and `plugin.js` in `Obsidian/orbit-sync/src`; `Obsidian/orbit-core/storage/open-editor.js`, `Obsidian/orbit-core/collab/store-removals.js`, `Obsidian/orbit-collab-core/sync-hold.js`, `Obsidian/orbit-identity/src/sync-takeover.js`
 
 ## Records
 
@@ -85,8 +85,8 @@ Source: `engine.js`, `engine-commit.js`, `engine-pull.js`, `git.js`, `deletions.
 ## Deletions that wait
 
 1. When a commit would delete more than 100 files outside the store, their deletion waits. A file whose content comes back under another name does not count.
-2. In the store less is enough: one event, one pack, `store.json` or one file of the team's settings; more than 20 files; or all files of a folder, for `flags`, `purged`, `conflicts` and `history` only if the folder is gone too. What Orbit clears by itself does not count: `anchors`, `index`, `diagnostics`, `explorer`, `staging`, `notices` and `noticeAddresses`.
-3. A record is not lost if the commit shows where it went: to its place in the other layout, into a whole pack, or away with a choice on a conflict card, a restore or a compaction.
+2. In the store one file is enough, whatever its place: it waits unless Orbit removed it itself. Orbit writes its own removals down on the device before the file goes, see rule 5 of [Store](store.md#records). So they go out without a question, also after a restart, and also when the file was the only one of its folder.
+3. A record is not lost either if the commit shows where it went: to its place in the other layout, into a whole pack, or away with a restore that is done. A page of the store, such as a task note, may get another name in the same place. The same file anywhere else does not count.
 4. The rest of the commit goes out. **Restore the files** brings back those whose place is still empty. Until all are back, `pull.json` keeps the rest from going out as deletions. **Confirm deletion** sends the deletion with the next commit.
 
 ## A pull
