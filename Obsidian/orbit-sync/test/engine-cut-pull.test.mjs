@@ -146,9 +146,13 @@ describe("a pull that is cut off", () => {
     }
   });
 
-  for (const [step, code] of [["git update-index", gitFailure("fatal: out of memory\n")], ["git checkout-index", gitFailure("error: unable to write file team/c.md\n", { code: 1 })], ["writeFile", "ENOSPC"], ["rename", "EIO"], ["git update-ref", gitFailure("fatal: unable to create thread\n")]]) {
-    it(`is finished also when ${step} fails in the same session`, async t => {
-      const { team, bob } = await alone(t), change = changeOf(team, 1);
+  const FAILURES = [
+    ["git update-index", gitFailure("fatal: out of memory\n"), [true, false]], ["git checkout-index", gitFailure("error: unable to write file team/c.md\n", { code: 1 }), [false, false]],
+    ["writeFile", "ENOSPC", [true, false]], ["rename", "EIO", [true, true]], ["git update-ref", gitFailure("fatal: unable to create thread\n"), [true, true]],
+  ];
+  for (const [step, code, end] of FAILURES) {
+    it(`is finished also when ${step} fails in the same session, and is told as unfinished only when files of it are there`, async t => {
+      const ends = [], { team, bob } = await alone(t, { hooks: { pulled: ({ failed, unfinished = false }) => ends.push([failed, unfinished]) } }), change = changeOf(team, 1);
       team.lab.push("maint", change);
       const where = { writeFile: { path: `${RECORD}.tmp` }, rename: { path: /orbit-sync-index-/ } }[step] || {};
       bob.faults.fail(step, { ...where, code: typeof code === "string" ? code : () => code });
@@ -157,8 +161,18 @@ describe("a pull that is cut off", () => {
       await bob.sync("timer");
       followsTeam(team, bob, Object.keys(change), step);
       assert.deepEqual(commitsBy(team, "bob"), []);
+      assert.deepEqual(ends, [end, [false, false]]);
     });
   }
+
+  it("is told as unfinished when its record cannot be read after the failure", async t => {
+    const ends = [], { team, bob } = await alone(t, { hooks: { pulled: ({ failed, unfinished = false }) => ends.push([failed, unfinished]) } });
+    team.lab.push("maint", changeOf(team, 1));
+    bob.faults.before("git update-index", {}, () => { bob.faults.fail("readFile", { path: RECORD, times: 3, code: "EBUSY" }); });
+    bob.faults.fail("git update-index", { code: () => gitFailure("fatal: out of memory\n") });
+    await bob.sync("timer");
+    assert.deepEqual(ends, [[true, true]]);
+  });
 
   it("takes back Git's lock that it left itself, at once and however old it is, and never one of somebody else", async t => {
     const { team, bob } = await alone(t), change = changeOf(team, 1);
