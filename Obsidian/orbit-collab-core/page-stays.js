@@ -109,6 +109,7 @@ class PageStays {
     const stays = this.at(path);
     return stays.length > 0 && !stays.some(isHere);
   }
+  isCommitted(path) { return this.at(path).some(stay => isHere(stay) && Boolean(stay.came.sha)); }
   hasRead(sha) { return Boolean(this.graph.of(sha)); }
   isLater({ sha = "", at }, { since = 0, event = "", gone = "" } = {}) {
     const seen = this.brought.get(event)?.node || this.graph.of(gone), node = this.graph.of(sha);

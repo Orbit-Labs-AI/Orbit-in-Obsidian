@@ -16,5 +16,6 @@ test("another plugin can note what is known of a path and find that page later, 
   const before = moves.leftFrom(PLAN);
   host.state.moves.pages.record([commit(1, "R", ASIDE, PLAN), commit(2, "A", PLAN, "")]);
   assert.deepEqual([before, moves.leftFrom(PLAN)], [{ gone: "", reused: false }, { gone: "1".repeat(40), reused: true }]);
+  assert.deepEqual([moves.isCommitted(PLAN), moves.isCommitted("Notes/New.md")], [true, false]);
   assert.deepEqual([moves.trail(PLAN, before), moves.trail(PLAN, moves.leftFrom(PLAN))], [[ASIDE], [PLAN]]);
 });

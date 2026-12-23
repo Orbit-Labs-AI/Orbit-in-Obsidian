@@ -1441,7 +1441,7 @@ test("every reason why the store refuses to change a task has a Chinese sentence
   const prototype = Object.getPrototypeOf(workspaceFixture().service);
   const reasons = [...new Set(steps.flatMap(name => {
     assert.equal(typeof prototype[name], "function", name);
-    return [...String(prototype[name]).matchAll(/(?:fail\((?:t\()?|Msg: |requireFile\([^"]+, |refreshSource\(rec, )"((?:[^"\\]|\\.)+)"/g)].map(match => match[1]);
+    return [...String(prototype[name]).matchAll(/(?:(?:fail|memberError)\((?:t\()?|Msg: |requireFile\([^"]+, |refreshSource\(rec, )"((?:[^"\\]|\\.)+)"/g)].map(match => match[1]);
   }))];
   assert.ok(reasons.length > 35, String(reasons.length));
   assert.deepEqual(reasons.filter(reason => !/[\u3400-\u9fff]/.test(known[reason] || "")), []);
