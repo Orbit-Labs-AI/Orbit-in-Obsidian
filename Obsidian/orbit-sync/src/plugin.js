@@ -1184,7 +1184,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   }
   renderConflictInto(container, record, { compact = false, onDone, onOpen, onOpenCopy } = {}) {
     return require("./conflicts").renderConflictCard(container, record, {
-      compact, viewer: this.selfLogin(), refusal: () => this.store.whyNot(record), titleOf: id => this.store.titleOf(id),
+      compact, viewer: this.selfLogin(), path: this.store.placeOf(record) || record.path, refusal: () => this.store.whyNot(record), titleOf: id => this.store.titleOf(id),
       onResolve: c => this.resolveConflict(record.id, c), onDone,
       onOpenCopy: onOpenCopy || (() => this.revealConflict(record, { copy: true })),
       onOpen: onOpen || (opts => this.revealConflict(record, opts)),
@@ -1506,9 +1506,10 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   async openPath(p) { if (this.app.vault.getAbstractFileByPath(p)) await this.app.workspace.openLinkText(p, "", false); }
   async revealConflict(rec, { copy = false } = {}) {
     if (copy && rec.copyPath) { await this.openPath(rec.copyPath); return { ok: true }; }
-    if (rec.kind !== "text" && rec.kind !== "frontmatter") { await this.openPath(rec.kind === "moved" ? rec.copyPath : rec.path); return { ok: true }; }
+    const path = this.store.placeOf(rec) || rec.path;
+    if (rec.kind !== "text" && rec.kind !== "frontmatter") { await this.openPath(rec.kind === "moved" ? rec.copyPath : path); return { ok: true }; }
     return require("../../orbit-collab-core/reveal").revealInNote(this.app, {
-      path: rec.path, line: rec.line, from: rec.from, to: rec.to, quote: rec.quote,
+      path, line: rec.line, from: rec.from, to: rec.to, quote: rec.quote,
     });
   }
   async openConflict(id) {
