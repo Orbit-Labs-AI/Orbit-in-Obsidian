@@ -33,6 +33,20 @@ for (const kind of KINDS) test("a task in " + kind + " goes with its page for ev
   }
 });
 
+for (const action of ["archive", "delete"]) test("a colleague's " + action + " takes a task without the subtask that only its owner may change, and leaves both when only the owner may change the task", async t => {
+  for (const [parent, child, stays] of [["team", "owner", [false, true]], ["owner", "team", [true, true]]]) {
+    const device = await startDevice(t, files, team), { workspace } = device;
+    const task = await workspace.createTask({ title: "Prepare it", assignees: ["alice"], links: [PLAN], permission: parent }), part = await workspace.createTask({ title: "A part of it", assignees: ["alice"], parentId: task.id, permission: child });
+    device.as("bob");
+    await device.service.apply({ action, paths: [PLAN] });
+    const isActive = ({ id }) => device.service.recordState("task", id)?.state !== "archived";
+    assert.deepEqual([task, part].map(isActive), stays, parent + " " + child);
+    if (action === "delete") device.put(PLAN, files[PLAN]); else await device.service.restore({ path: PLAN });
+    await device.settle();
+    assert.deepEqual([task, part].map(isActive), [true, true], "both are there once the page is back");
+  }
+});
+
 test("a task whose owner is the only one to change it is left among the items without a page, for the owner to settle", async t => {
   const { device, key, isOpen } = await taskOfAlice(t, KINDS[1], { permission: "owner" });
   device.as("bob");
