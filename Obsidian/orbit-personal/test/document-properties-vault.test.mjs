@@ -67,6 +67,46 @@ describe("the properties of all notes", () => {
     assert.deepEqual((await service.normalizeAll()).tags.filter(use => use.redundant), []);
   });
 
+  it("keep a tag that a query in a note or a base asks for", async () => {
+    const { service } = vault({ "Codex/A.md": note(["tags: [codex, start, pi]"]), "Codex/start pi.md": note(["tags: [start, pi]"]), "Inbox/Lists.md": "```dataview\nLIST FROM #codex\n```\n", "Inbox/B.md": note(["tags: [b]"]) });
+    assert.deepEqual((await service.normalizeAll()).tags.filter(use => use.redundant).map(use => use.tag), ["b"]);
+    const { app, service: other } = vault({ "Codex/A.md": note(["tags: [codex]"]), "Pi/B.md": note(["tags: [pi]"]) });
+    app.put("Codex.base", 'filters:\n  and:\n    - file.hasTag("codex")\n');
+    assert.deepEqual((await other.normalizeAll()).tags.map(use => [use.tag, use.redundant]), [["pi", true], ["codex", false]]);
+  });
+
+  it("of the other notes are put in order when one note cannot be read, and that note is named", async () => {
+    const { app, service } = harness(), { cachedRead } = app.vault, held = "Projects/Viewer.md";
+    app.vault.cachedRead = async file => { if (file.path === held) throw Object.assign(new Error("busy"), { code: "EBUSY" }); return cachedRead(file); };
+    const report = await service.normalizeAll({ dryRun: false });
+    assert.deepEqual([report.written, report.rows.find(row => row.path === held)?.refused], [2, "locked"]);
+    assert.equal(app.files.get(held), note(["tags: [harness]", "captured: 2026-12-14"]));
+  });
+
+  it("come back run by run, the last one first", async () => {
+    const { app, service } = harness(), before = new Map(app.files);
+    await service.normalizeAll({ dryRun: false });
+    const between = new Map(app.files);
+    await service.normalize("Projects/Viewer.md", { set: { Types: ["Plan"] } });
+    assert.deepEqual(await service.undo(), { restored: 1, skipped: [] });
+    for (const [path, text] of between) if (path.endsWith(".md")) assert.equal(app.files.get(path), text, path);
+    assert.deepEqual(await service.undo(), { restored: 3, skipped: [] });
+    assert.deepEqual([...app.files], [...before], "and no record stays");
+  });
+
+  it("come back in a note that was moved to another folder since, and later in one that another program holds", async () => {
+    const { app, service } = harness(), before = new Map(app.files), from = "Projects/Viewer.md", to = "Done/Viewer.md", held = "Learning/Harness/Pi start.md", { process } = app.vault;
+    await service.normalizeAll({ dryRun: false });
+    app.put(to, app.files.get(from));
+    await app.vault.adapter.remove(from);
+    app.vault.process = async (file, change) => { if (file.path === held) throw Object.assign(new Error("busy"), { code: "EBUSY" }); return process(file, change); };
+    assert.deepEqual(await service.undo(), { restored: 2, skipped: [held] });
+    assert.equal(app.files.get(to), before.get(from));
+    app.vault.process = process;
+    assert.deepEqual(await service.undo(), { restored: 1, skipped: [] });
+    assert.equal(app.files.get(held), before.get(held));
+  });
+
   it("change in no note when the way back cannot be saved", async () => {
     const { app, service } = harness(), before = new Map(app.files);
     app.vault.adapter.write = async () => { throw Object.assign(new Error("full"), { code: "ENOSPC" }); };

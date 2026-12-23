@@ -1,6 +1,6 @@
 "use strict";
 
-const { TFile } = require("obsidian");
+const { TFile, parseYaml } = require("obsidian");
 const { rewriteNote } = require("../../../../orbit-core/storage/open-editor");
 const { archivedPath, hiddenPath, within, atomicWriteFile } = require("../../../../orbit-core/storage/vault-paths");
 const { t } = require("../../../../orbit-core/runtime/i18n");
@@ -9,11 +9,28 @@ const { inStore } = require("../../../core/store-layout");
 const { ensureFolder } = require("./store-start");
 const { MODEL, PAGE_TYPES, REFUSALS, planProperties, restoreProperties, tidy, tagKey, saidBy } = require("./property-plan");
 
-const PAUSE_EVERY = 20, EXAMPLES = 3, NAMES_MAX = 500;
+const PAUSE_EVERY = 20, EXAMPLES = 3, NAMES_MAX = 500, RUNS_MAX = 50;
+const TEXT_TAG = /(?<![^\s"'`(,:!-])#([^\s#\u2000-\u206F\u2E00-\u2E7F'!"$%&()*+,.:;<=>?@^`{|}~[\]\\]+)/gu;
+const QUOTED_TAG = /["']#?([^"'\n]{1,200})["']/g;
+const QUERY_BLOCK = /^[ \t>]*(?:```|~~~)[ \t]*(?:base|dataview|dataviewjs|query|tasks)\b/im;
 const pause = () => new Promise(resolve => setTimeout(resolve, 0));
 const trimmed = folder => folder.replace(/^\/+|\/+$/g, "");
 const isNames = value => Array.isArray(value) && value.length <= NAMES_MAX && value.every(name => typeof name === "string" && name.trim());
 const codeOf = error => error?.code || error?.name || "Error";
+function yamlReader() {
+  const known = new Map();
+  return yaml => {
+    if (!known.has(yaml)) {
+      let values = null;
+      try { values = parseYaml(yaml) ?? {}; } catch {}
+      known.set(yaml, values);
+    }
+    const values = known.get(yaml);
+    if (values === null) throw new Error("unreadable");
+    return values;
+  };
+}
+const tagsUsedIn = (text, isQuery) => [TEXT_TAG, ...(isQuery ? [QUOTED_TAG] : [])].flatMap(pattern => [...text.matchAll(pattern)].map(found => found[1]));
 
 function templateFolders(app) {
   const folders = [];
@@ -35,12 +52,22 @@ class PropertyService {
   }
 
   async survey() {
-    const rows = [], tags = new Map(), fields = new Map();
+    const rows = [], tags = new Map(), fields = new Map(), read = yamlReader();
+    for (const file of this.app.vault.getFiles().filter(file => file.extension === "base" && !hiddenPath(file.path))) {
+      const text = await this.textOf(file);
+      for (const tag of tagsUsedIn(text || "", true)) this.seen(tags, tag).inText = true;
+    }
     for (const [index, file] of this.notes().entries()) {
       if (index && index % PAUSE_EVERY === 0) await pause();
       this.assertActive();
-      const text = await this.app.vault.cachedRead(file), plan = planProperties(text), place = { path: file.path, types: plan.types, agents: plan.agents };
+      const text = await this.textOf(file);
+      if (text === null) {
+        if (this.app.vault.getAbstractFileByPath(file.path) === file) rows.push({ path: file.path, block: "", refused: "locked", kept: [] });
+        continue;
+      }
+      const plan = planProperties(text, { read }), place = { path: file.path, types: plan.types, agents: plan.agents }, below = text.slice(plan.before.length);
       for (const { tag } of this.app.metadataCache.getFileCache(file)?.tags || []) this.seen(tags, tag).inText = true;
+      for (const tag of tagsUsedIn(below, QUERY_BLOCK.test(below))) this.seen(tags, tag).inText = true;
       if (!plan.before || plan.refused === "drawing") continue;
       rows.push({ path: file.path, block: plan.before, refused: plan.refused, kept: plan.kept });
       for (const tag of plan.tags) {
@@ -56,19 +83,23 @@ class PropertyService {
     }
     const most = (a, b) => b.notes - a.notes;
     return {
-      rows, fields: [...fields.values()].sort(most),
+      rows, read, fields: [...fields.values()].sort(most),
       tags: [...tags.values()].filter(use => use.notes).map(({ tag, notes, said, inText }) => ({ tag, notes, redundant: said && !inText })).sort((a, b) => b.redundant - a.redundant || most(a, b)),
     };
+  }
+  async textOf(file) {
+    try { return await this.app.vault.cachedRead(file); }
+    catch (error) { this.plugin.logger?.warn?.("properties.read-failed", { error: codeOf(error) }); return null; }
   }
   seen(tags, tag) {
     const key = tagKey(tag);
     return tags.get(key) || tags.set(key, { tag, notes: 0, said: true, inText: false }).get(key);
   }
   choice(survey, { removeTags, removeFields = [] } = {}) {
-    return { tags: new Set(removeTags ? removeTags.map(tagKey) : survey.tags.filter(use => use.redundant).map(use => tagKey(use.tag))), fields: new Set(removeFields) };
+    return { read: survey?.read || yamlReader(), tags: new Set(removeTags ? removeTags.map(tagKey) : survey.tags.filter(use => use.redundant).map(use => tagKey(use.tag))), fields: new Set(removeFields) };
   }
   plans(survey, options, folder = "") {
-    return survey.rows.filter(row => within(row.path, folder)).map(row => ({ ...row, plan: planProperties(row.block, options) }));
+    return survey.rows.filter(row => within(row.path, folder)).map(row => ({ ...row, plan: planProperties(row.block, { read: survey.read, ...options }) }));
   }
 
   assertChoices({ removeTags, removeFields }) {
@@ -119,21 +150,23 @@ class PropertyService {
   async write(rows, options) {
     const changing = rows.filter(row => row.plan.changed);
     if (!changing.length) return;
-    await this.remember(changing.map(({ path, plan }) => ({ path, before: plan.before, after: plan.after })));
+    const wayBack = list => list.map(({ path, plan }) => ({ path, before: plan.before, after: plan.after }));
+    const earlier = await this.remember(wayBack(changing));
     for (const [index, row] of changing.entries()) {
       if (index && index % PAUSE_EVERY === 0) await pause();
       if (this.disposed) return;
       row.written = await this.edit(row.path, text => {
         const now = planProperties(text, options);
         return now.before === row.plan.before && now.changed ? now.text : null;
-      });
+      }) === "written";
       if (!row.written) row.skipped = true;
     }
+    if (changing.some(row => row.skipped)) await this.keepRuns([{ notes: wayBack(changing.filter(row => row.written)) }, ...earlier]).catch(error => this.recordFailed(error));
     this.plugin.logger?.info?.("properties.normalized", { notes: changing.length, written: changing.filter(row => row.written).length });
   }
   async edit(path, change) {
     const file = this.app.vault.getAbstractFileByPath(path);
-    if (!(file instanceof TFile)) return false;
+    if (!(file instanceof TFile)) return "gone";
     let next = null;
     try {
       await rewriteNote(this.app, file, whole => {
@@ -144,9 +177,9 @@ class PropertyService {
     }
     catch (error) {
       if (error?.code !== "CONFLICT") this.plugin.logger?.warn?.("properties.write-failed", { error: codeOf(error) });
-      return false;
+      return "failed";
     }
-    return next !== null;
+    return next === null ? "left" : "written";
   }
   report(survey, options, rows, { dryRun }) {
     const names = new Map();
@@ -162,40 +195,63 @@ class PropertyService {
   }
 
   recordPath() { return `${this.plugin.pluginFolder()}/properties/last-run.json`; }
-  async remember(notes) {
-    const { adapter, configDir } = this.app.vault, path = this.recordPath();
+  recordFailed(error) { this.plugin.logger?.warn?.("properties.record-failed", { error: codeOf(error) }); }
+  async runs() {
+    const { adapter } = this.app.vault, path = this.recordPath();
+    const text = await adapter.exists(path) ? await adapter.read(path) : "";
     try {
-      await ensureFolder(adapter, path.slice(0, path.lastIndexOf("/")));
-      await atomicWriteFile(adapter, path, `${JSON.stringify({ schema: 1, at: new Date().toISOString(), notes })}\n`, { allowHiddenRoots: [configDir] });
+      const record = JSON.parse(text);
+      return record?.schema === 1 ? [record, ...(Array.isArray(record.earlier) ? record.earlier : [])].filter(run => Array.isArray(run?.notes) && run.notes.length) : [];
+    } catch { return []; }
+  }
+  async keepRuns(runs) {
+    const { adapter, configDir } = this.app.vault, path = this.recordPath(), [last, ...earlier] = runs.filter(run => run.notes.length).slice(0, RUNS_MAX);
+    if (!last) { if (await adapter.exists(path)) await adapter.remove(path); return; }
+    await ensureFolder(adapter, path.slice(0, path.lastIndexOf("/")));
+    const runOf = ({ at, notes }) => ({ at: at || new Date().toISOString(), notes });
+    await atomicWriteFile(adapter, path, `${JSON.stringify({ schema: 1, ...runOf(last), earlier: earlier.map(runOf) })}\n`, { allowHiddenRoots: [configDir] });
+  }
+  async remember(notes) {
+    try {
+      const earlier = await this.runs();
+      await this.keepRuns([{ notes }, ...earlier]);
+      return earlier;
     } catch (error) {
-      this.plugin.logger?.warn?.("properties.record-failed", { error: codeOf(error) });
+      this.recordFailed(error);
       throw new Error(t("Orbit could not save the way back, so it changed no note."));
     }
   }
-  async lastRun() {
-    const { adapter } = this.app.vault, path = this.recordPath();
-    try {
-      const run = await adapter.exists(path) ? JSON.parse(await adapter.read(path)) : null;
-      return run?.schema === 1 && Array.isArray(run.notes) ? run : null;
-    } catch { return null; }
+  async placeOf(note, taken) {
+    const file = this.app.vault.getAbstractFileByPath(note.path);
+    if (file instanceof TFile) return file.path;
+    const name = note.path.slice(note.path.lastIndexOf("/") + 1), found = [];
+    for (const moved of this.app.vault.getMarkdownFiles().filter(other => other.name === name && !taken.has(other.path))) {
+      const text = await this.textOf(moved);
+      if (text !== null && restoreProperties(text, note) !== null) found.push(moved.path);
+    }
+    return found.length === 1 ? found[0] : note.path;
   }
   undo() {
     return this.alone(async () => {
-      const run = await this.lastRun();
-      if (!run?.notes.length) throw new Error(t("There is no change of properties to take back."));
-      const restored = [], skipped = [];
+      let runs;
+      try { runs = await this.runs(); }
+      catch (error) { this.recordFailed(error); throw new Error(t("Orbit could not read the way back. Try again in a moment.")); }
+      const [run, ...earlier] = runs;
+      if (!run) throw new Error(t("There is no change of properties to take back."));
+      const restored = [], skipped = [], waiting = [], taken = new Set(run.notes.map(note => note.path));
       for (const [index, note] of run.notes.entries()) {
         if (index && index % PAUSE_EVERY === 0) await pause();
         this.assertActive();
         let untouched = false;
-        const done = await this.edit(note.path, text => {
+        const path = await this.placeOf(note, taken), done = await this.edit(path, text => {
           untouched = restoreProperties(text, { before: "", after: note.before }) !== null;
           return restoreProperties(text, note);
         });
-        if (done) restored.push(note.path);
-        else if (!untouched) skipped.push(note.path);
+        if (done === "written") restored.push(path);
+        else if (!untouched) skipped.push(path);
+        if (done === "failed") waiting.push(note);
       }
-      await this.app.vault.adapter.remove(this.recordPath());
+      try { await this.keepRuns([{ ...run, notes: waiting }, ...earlier]); } catch (error) { this.recordFailed(error); }
       return { restored: restored.length, skipped };
     });
   }
