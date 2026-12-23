@@ -298,9 +298,6 @@
     "orbit-collab-core/test/identity-start.test.mjs": [
       "app app"
     ],
-    "orbit-collab-core/test/lifecycle-compat.test.mjs": [
-      "app without a name"
-    ],
     "orbit-collab-core/test/lifecycle-monitor.test.mjs": [
       "app app"
     ],
@@ -328,13 +325,7 @@
     "orbit-collab-core/test/rendered-mentions.test.mjs": [
       "app app"
     ],
-    "orbit-collab-core/test/restarts.test.mjs": [
-      "app app"
-    ],
     "orbit-collab-core/test/review.test.mjs": [
-      "app app"
-    ],
-    "orbit-collab-core/test/store-catalog.test.mjs": [
       "app app"
     ],
     "orbit-collab-core/test/store-tasks-upgrade.test.mjs": [
