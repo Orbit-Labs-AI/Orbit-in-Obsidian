@@ -79,6 +79,18 @@ class CommitPart {
     return paths.filter(p => !changed.has(p));
   }
 
+  async undoEdits(paths, tree) {
+    const { vaultFiles } = this, id = randomUUID(), files = [...await this.treeEntries(tree, paths)].map(([path, entry]) => ({ path, was: entry, now: entry }));
+    try {
+      const edited = await vaultFiles.changed(files);
+      await this.withPrivateIndex(tree, ({ GIT_INDEX_FILE }) => vaultFiles.stage(id, GIT_INDEX_FILE, files));
+      const { mine, waits } = await vaultFiles.land(id, files, { lends: edited }), left = new Set([...mine, ...waits].map(f => f.path)), undone = files.filter(f => !left.has(f.path));
+      if (undone.length) await this.setIndex(undone.map(f => [f.path, f.now]));
+      if (left.size) this.dirty = true;
+      return { undone: undone.map(f => f.path), waits: waits.map(f => f.path) };
+    } finally { await this.returnTaken().catch(() => {}); }
+  }
+
   async commitHooks(names = COMMIT_HOOKS) {
     const cfg = await this.readGitConfig();
     if (Object.keys(cfg).some(k => k === "core.hookspath" || k.startsWith("hook."))) return names;

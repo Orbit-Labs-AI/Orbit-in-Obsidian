@@ -615,7 +615,6 @@ class SyncEngine {
   idle() { return this.exclusive(() => {}, { lockMs: Infinity }).catch(() => {}); }
 
   rmCached(paths) { return this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], paths); }
-  checkoutHead(paths, { head = "HEAD", ...opts } = {}) { return this.git.chunked(["checkout", head], paths, opts); }
   inFileQueue(work) { return this.git?.land ? this.git.land(work) : work(); }
   setSkipped(skipped) { this.set({ skipped: collapseSkipped(skipped) }); }
   get vaultFiles() {
@@ -1282,7 +1281,10 @@ class SyncEngine {
       revert = reverting.filter(p => tracked.has(p) && !isGitattributes(p));
       if (revert.length) {
         this.markSelfWrite(revert, 2000, await this.headBlobs(revert));
-        await this.checkoutHead(revert, { head: filtered.checkedReverts ? parent : "HEAD", queued: true });
+        const { undone, waits } = await this.undoEdits(revert, filtered.checkedReverts ? parent : "HEAD");
+        revert = undone;
+        for (const path of waits) skipped.push({ path, reason: NOT_HERE_YET });
+        if (waits.length) this.setSkipped(skipped);
       }
       if (attrs.length) {
         const keptRoot = this._gitRel(keptFolder(this.clock.now())), entries = parent ? await this.treeEntries(parent, attrs) : new Map();

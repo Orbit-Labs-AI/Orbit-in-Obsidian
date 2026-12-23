@@ -212,8 +212,6 @@ describe("Sync checks a file and replaces it in one turn, so a write that was ah
     await bob.cycle("manual");
     s.write(s.bob, file, "draft\n");
     await bob.cycle("manual");
-    const checkout = bob.checkoutHead.bind(bob);
-    bob.checkoutHead = (...args) => { fs.unlinkSync(bob.workFile(file)); return checkout(...args); };
     bob.fs = { ...fs.promises, async rename(from, to) {
       if (from === bob.workFile(file)) fs.unlinkSync(from);
       return fs.promises.rename(from, to);

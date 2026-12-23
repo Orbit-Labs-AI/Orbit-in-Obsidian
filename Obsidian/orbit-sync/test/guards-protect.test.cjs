@@ -133,8 +133,7 @@ for (const file of [INDEX, "公开/.gitattributes"]) {
     s.write(s.bob, file, "# first draft\n");
     let saved = false;
     const write = () => { s.write(s.bob, file, latest); saved = true; };
-    const checkout = engine.checkoutHead.bind(engine), replace = engine.replaceText.bind(engine);
-    engine.checkoutHead = (paths, options) => { if (paths.includes(file)) write(); return checkout(paths, options); };
+    const replace = engine.replaceText.bind(engine);
     engine.replaceText = (p, ...rest) => { if (p === file) write(); return replace(p, ...rest); };
     await engine.cycle("manual");
     assert.ok(saved);

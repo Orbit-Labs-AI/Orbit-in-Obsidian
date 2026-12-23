@@ -49,9 +49,9 @@ for (const order of eachOrder) {
     await carol.cycle();
     await carol.quit();
     carol.open();
-    const written = [], put = carol.config.putFile.bind(carol.config), undo = carol.engine.checkoutHead.bind(carol.engine);
+    const written = [], put = carol.config.putFile.bind(carol.config), undo = carol.engine.undoEdits.bind(carol.engine);
     carol.config.putFile = async (p, bytes) => { await put(p, bytes); written.push(carol.read(p)); };
-    carol.engine.checkoutHead = async paths => { await undo(paths); written.push(...paths.map(carol.read)); };
+    carol.engine.undoEdits = async (paths, tree) => { const done = await undo(paths, tree); written.push(...paths.map(carol.read)); return done; };
     await carol.start(order);
     await carol.cycle();
     assert.deepEqual([MAIN, SNIPPET, THEME].map(carol.read), [V1[MAIN], base[SNIPPET], base[THEME]]);
