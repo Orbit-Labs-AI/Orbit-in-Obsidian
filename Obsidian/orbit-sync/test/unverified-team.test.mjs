@@ -118,6 +118,25 @@ it("a device that knows the maintainers verifies a vault whose first list somebo
   }
 });
 
+it("a list whose first version somebody else committed can be handed over after a maintainer has saved it, also on a device that sleeps through both", async t => {
+  const s = withBase(t), folder = notItsAuthor(s), asleep = s.clone("asleep");
+  for (const place of [folder, asleep]) s.write(place, ".obsidian/plugins/orbit-sync/config-state.json", JSON.stringify({ schema: 1, base: {}, reported: {}, maintainers: ["maint"] }));
+  const bob = newDevice(s, folder), saved = [];
+  s.git(s.maint, "fetch", "-q", "origin");
+  s.git(s.maint, "reset", "-q", "--hard", "origin/collab");
+  for (const files of [{ [SYNC]: `${syncFile(["maint"])}\n`, [PROTECTION]: `${RULES[PROTECTION]}\n` }, { [SYNC]: syncFile(["carol"]) }]) {
+    s.commitAs(s.maint, "the maintainer saves the list", files);
+    saved.push(s.git(s.maint, "rev-parse", "HEAD").trim());
+    await bob.sync();
+  }
+  const late = newDevice(s, asleep);
+  await late.sync();
+  for (const who of [bob, late]) {
+    assert.deepEqual([who.config.trustedMaintainers(), who.config.state.maintainerRoot, told(who)["maintainer-history"]], [["carol"], saved[0], undefined]);
+    assert.equal((await who.config.authorship(PROTECTION)).trusted, true);
+  }
+});
+
 it("a device that knows the maintainers takes no version by somebody else for the beginning, also when a maintainer's list follows from it", async t => {
   const s = withBase(t), folder = notItsAuthor(s), other = s.clone("other");
   for (const [option, value] of [["user.name", "alice"], ["user.email", "alice@users.noreply.github.com"]]) s.git(other, "config", option, value);
