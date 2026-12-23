@@ -16,6 +16,7 @@ const FORBIDDEN_TARGETS = Object.freeze([
 ]);
 const FORBIDDEN_PACKAGES = /^(node:)?child_process$/;
 const TEAM_NAMES = /^orbit-(identity|sync|collab|workspace)(:|$)|^identity:/;
+const TEAM_PLUGINS = /\bOrbit (?:Sync|Decisions|Projects)\b|\w Identity\b/;
 const PEOPLE_WORDS = /\b(members?|admins?|administrators?|owners?|maintainers?|teams?|teammates?|colleagues?|assignees?|authors?|people|persons?|everyone|someone)\b|成员|管理员|所有者|维护者|团队|同事|负责人|作者/i;
 const CODE_LIKE = /^[\s./#>*+~,()[\]="':a-z0-9_-]*$/;
 
@@ -33,7 +34,7 @@ function requireSites(model) {
 function nameSites(model) {
   return model.tokens.flatMap((token, index) => {
     const value = literalText(token);
-    return value !== null && TEAM_NAMES.test(value) ? [`${model.rel}:${model.lineOf(index)} names ${value}`] : [];
+    return value !== null && (TEAM_NAMES.test(value) || TEAM_PLUGINS.test(value)) ? [`${model.rel}:${model.lineOf(index)} names ${value}`] : [];
   });
 }
 function wordSites(model) {
@@ -59,6 +60,7 @@ describe("the comment interface in orbit-core/comments is edition-neutral", () =
       "const events = [\"orbit-collab:changed\", \"orbit-comments:changed\"];",
       "const after = [\"identity:journal\"];",
       "const title = t(\"As an admin, you can resolve {member}'s thread.\");",
+      "const missing = t(\"Refresh Identity to read comments.\"), changed = \"Identity or view changed.\";",
       "const label = `Replying to ${\"\"}`;",
       "const key = \"owner\", css = \".orbit-comments-owner .orbit-discussion\";",
       "const quiet = t(\"Comment on selection\"), style = require(\"../collab/person-style\");",
@@ -71,7 +73,7 @@ describe("the comment interface in orbit-core/comments is edition-neutral", () =
       "requires ../collab/store-layout (the store layout)",
       "requires ../node/git-history (the Git history)",
     ]);
-    assert.deepEqual(nameSites(planted).map(site => site.replace(/^[^ ]+ /, "")), ["names orbit-identity", "names orbit-collab:changed", "names identity:journal"]);
+    assert.deepEqual(nameSites(planted).map(site => site.replace(/^[^ ]+ /, "")), ["names orbit-identity", "names orbit-collab:changed", "names identity:journal", "names Refresh Identity to read comments."]);
     assert.deepEqual(wordSites(planted).map(site => site.replace(/^[^ ]+ /, "")), ["\"As an admin, you can resolve {member}'s thread.\" (admin)"]);
   });
 

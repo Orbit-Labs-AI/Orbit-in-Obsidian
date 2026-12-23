@@ -474,7 +474,7 @@ class MarginRail {
       }
       writeAttr(this.filter.el, "aria-label", t("Filter"));
       this.add.disabled = !ready;
-      relabel(this.add, this.commentable === false ? "Comments are not available for this note: it is outside the shared workspace." : "Comment on the selection or the whole document");
+      relabel(this.add, this.commentable === false ? wordingOf("outside") : "Comment on the selection or the whole document");
       this.board.disabled = !boardReady;
       writeAttr(this.board, "aria-disabled", String(!boardReady));
       relabel(this.board, boardReady ? "Show all comments on the Board" : "Enable Orbit Board to see all comments.");

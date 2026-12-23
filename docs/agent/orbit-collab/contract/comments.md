@@ -230,7 +230,7 @@ The Team and the Personal edition share the interface of the comments, `Obsidian
 | `service(app)` | The API with the comments, or `null` while it is not ready | No comments |
 | `connect(plugin)` | Registers the comment service; sets `plugin.service` and `plugin.unregister` | |
 | `can(action, record, actor)` | Whether the member may write in the discussion of a task or decision | Everybody may, unless the record has a conflict |
-| `text(key)` | The words about people and roles, in English | The neutral ones in `DEFAULT_TEXTS` |
+| `text(key)` | The words about people and roles, and those that name a plugin of the edition or its shared workspace, in English | The neutral ones in `DEFAULT_TEXTS` |
 | `catalogs` | The translations. The text of an error is shown only if one of them has it | A general message |
 | `edition` | `team` shows logins with `@` at the marks in the text | Without `@` |
 | `host` | The plugin whose language setting counts | Obsidian's language |
@@ -247,7 +247,7 @@ The Team and the Personal edition share the interface of the comments, `Obsidian
 
 1. `service(app)` gives `version: 1`, `getActor`, `get`, `list`, `refresh` and `comments`, also `version: 1`, with `document`, `location`, `query`, `pathThreads`, `revision`, `canWrite`, `capture`, `add`, `edit`, `resolve` and `refresh`.
 2. Everything else may be missing and then hides its part: reactions, **Undo**, **Change range**, permanent deletion, packed and unreadable comments, names and pictures of people.
-3. Code in this folder requires neither the journal, the rights, the layout of the store, a catalog nor Git, and asks Identity and Orbit Sync only through the adapter. A few of its messages still name Identity in both editions.
+3. Code in this folder requires neither the journal, the rights, the layout of the store, a catalog nor Git, and asks Identity and Orbit Sync only through the adapter. No text there names a plugin that only the Team edition has; `rule-comments-core` checks it.
 
 ## Older builds
 
