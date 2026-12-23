@@ -360,6 +360,7 @@ function withTempGitRepo(fn) {
   const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
   git("init", "-q");
   git("config", "user.name", "Alice");
+  git("config", "maintenance.auto", "false");
   git("config", "user.email", "123+alice@users.noreply.github.com");
   return Promise.resolve()
     .then(() => fn({ dir, git }))

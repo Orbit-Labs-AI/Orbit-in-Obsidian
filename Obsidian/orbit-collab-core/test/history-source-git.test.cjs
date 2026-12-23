@@ -19,6 +19,7 @@ function repo() {
   const env = () => ({ ...process.env, HOME: root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com", GIT_AUTHOR_DATE: clock + " +0000", GIT_COMMITTER_DATE: clock + " +0000" });
   const g = (...args) => execFileSync("git", args, { cwd: root, env: env(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   g("init", "-q", "-b", "main");
+  g("config", "maintenance.auto", "false");
   open.push(() => { git.dispose(); fs.rmSync(root, { recursive: true, force: true }); });
   const put = (file, text) => { const full = path.join(root, file); fs.mkdirSync(path.dirname(full), { recursive: true }); fs.writeFileSync(full, text); };
   const commit = message => { clock += 60; g("add", "-A"); g("commit", "-q", "--allow-empty", "-m", message); return g("rev-parse", "HEAD"); };

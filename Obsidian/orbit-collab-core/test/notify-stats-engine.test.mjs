@@ -28,7 +28,6 @@ const nextSha = () => (++shaSerial).toString(16).padStart(40, "0");
 function fakeGit({ start = Date.now() } = {}) {
   const commits = [];
   const calls = { head: 0, dayIndex: 0, log: 0, isAncestor: 0, commitBefore: 0, fileEvents: 0, addedFiles: 0, patchLog: 0, patchCommits: 0, blobs: 0, ignored: 0 };
-  const gates = [];
   const git = {
     calls,
     commits,
@@ -87,10 +86,8 @@ function fakeGit({ start = Date.now() } = {}) {
     },
     async ignored() { calls.ignored++; return git.ignoredAnswers.length ? git.ignoredAnswers.shift() : true; },
     gate() {
-      let open;
-      const gate = new Promise(resolve => { open = resolve; });
-      gates.push(open);
-      return { wait: () => gate, open: () => open() };
+      const gate = Promise.withResolvers(), reached = Promise.withResolvers();
+      return { reached: reached.promise, wait: () => { reached.resolve(); return gate.promise; }, open: gate.resolve };
     },
   };
   return git;
@@ -242,7 +239,7 @@ describe("statistics engine: the day cache", () => {
       const gate = git.gate();
       git.patchDelay = () => gate.wait();
       const stale = engine.backfill();
-      await settle(20);
+      await gate.reached;
       const oldGeneration = engine.cache.current;
       host.ignoreFilters = ["Drafts/"];
       git.patchDelay = null;
@@ -577,7 +574,7 @@ describe("statistics engine: the host contract", () => {
       git.patchDelay = () => gate.wait();
       const controller = new AbortController();
       const reading = engine.load({ days: 30, signal: controller.signal });
-      await settle(20);
+      await gate.reached;
       const chunksStarted = git.calls.patchLog;
       controller.abort();
       await assert.rejects(reading, error => error.name === "AbortError");
@@ -605,7 +602,7 @@ describe("statistics engine: the host contract", () => {
       git.patchDelay = () => gate.wait();
       const controller = new AbortController();
       const reading = engine.load({ days: 30, signal: controller.signal });
-      await settle(20);
+      await gate.reached;
       assert.ok(signals.some(([name]) => name === "patchLog"), "a chunk's patch log is running");
       assert.ok(signals.some(([name]) => name === "fileEvents"));
       for (const [name, signal] of signals) assert.equal(signal?.aborted, false, `${name} runs under a live signal`);
@@ -631,7 +628,7 @@ describe("statistics engine: the host contract", () => {
       let paused = 0;
       git.patchDelay = async () => { if (paused++ === 0) await gate.wait(); };
       const backfill = engine.backfill().then(result => { order.push("backfill"); return result; });
-      await settle(20);
+      await gate.reached;
       assert.equal(engine.lock.running, "background");
       git.patchDelay = null;
       const read = engine.load({ days: 30 }).then(result => { order.push("read"); return result; });
@@ -728,7 +725,7 @@ describe("statistics engine: the host contract", () => {
       const gate = git.gate();
       git.patchDelay = () => gate.wait();
       const reading = engine.load({ days: 7 });
-      await settle(20);
+      await gate.reached;
       engine.dispose();
       await assert.rejects(reading, /Orbit Notify is unloading\./);
       gate.open();
@@ -744,9 +741,10 @@ describe("statistics engine: the host contract", () => {
       seed(git, { days: 14 });
       const timers = fakeTimers();
       const { engine, logs } = makeHost({ dir, git, api: null, timers });
-      git.patchDelay = () => new Promise(() => {});
+      const gate = git.gate();
+      git.patchDelay = () => gate.wait();
       const reading = engine.load({ days: 7 });
-      await settle(20);
+      await gate.reached;
       timers.advance(STATS_READ_IDLE_DEADLINE_MS - 1);
       await settle(5);
       let settledEarly = false;

@@ -796,6 +796,7 @@ describe("a history that several members wrote at once", () => {
     const git = (login, ...args) => execFileSync("git", args, { cwd: root, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", ...author(login) }, encoding: "utf8" });
     const save = async (login, file, text) => { if (text) await writeFile(path.join(root, file), text); git(login, "add", "-A"); git(login, "commit", "-qm", file); };
     git("bob", "init", "-q", "-b", "main");
+    git("bob", "config", "maintenance.auto", "false");
     await save("bob", "Readme.md", "Start\n");
     git("bob", "branch", "alice");
     await save("bob", "Budget.md", "Last year's budget\n");

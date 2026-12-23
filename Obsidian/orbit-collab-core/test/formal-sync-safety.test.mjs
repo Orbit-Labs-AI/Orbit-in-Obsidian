@@ -146,9 +146,10 @@ describe("formal verification (f): Orbit Sync 3-way merge, case-collision (OC-33
     await withTempDir("orbit-sync-case-", async dir => {
       const bare = path.join(dir, "remote.git");
       const work = path.join(dir, "work");
-      const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, "-c", "user.name=Maint", "-c", "user.email=1+yhyfhgs@users.noreply.github.com", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
+      const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, "-c", "user.name=Maint", "-c", "user.email=1+yhyfhgs@users.noreply.github.com", "-c", "commit.gpgsign=false", "-c", "maintenance.auto=false", ...args], { encoding: "utf8" }).trim();
       await fsp.mkdir(bare, { recursive: true });
       git(bare, "init", "--bare", "-q", "-b", "collab");
+      git(bare, "config", "maintenance.auto", "false");
       execFileSync("git", ["clone", "-q", bare, work], { encoding: "utf8" });
       await fsp.writeFile(path.join(work, "README.md"), "canonical bytes\n");
       git(work, "add", "README.md");
