@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { makeApp, loadPlugin, changeBus } from "./shell-host.mjs";
+import { makeApp, loadPlugin, changeBus, notices } from "./shell-host.mjs";
 
 const require = createRequire(import.meta.url);
 const { execFile } = require("node:child_process");
@@ -139,5 +139,18 @@ test("Someone editing anywhere makes the engine poll at the team-active pace, th
     assert.equal(engine.teamActive(), false);
     plugin.presence.editing.set("notes/a.md", new Map([["alice", { login: "alice", section: "", session: "s1", at: Date.now() }]]));
     assert.equal(engine.teamActive(), true);
+  } finally { done(); }
+});
+
+test("a file of the member that made way for the team's version is named in a notice, with the copy that holds it", async () => {
+  const { engine, done } = await wiredEngine(), copy = name => `notes/${name} (conflict bob 2026-12-23 0914).md`;
+  try {
+    notices.length = 0;
+    engine.hooks.onSetAside([{ path: "notes/plan.md", copy: copy("plan") }]);
+    engine.hooks.onSetAside(["a", "b"].map(name => ({ path: `notes/${name}.md`, copy: copy(name) })));
+    assert.deepEqual(notices, [
+      "The team's version of “plan” took its place here. What you had there is safe beside it, in “plan (conflict bob 2026-12-23 0914)”.",
+      "The team's versions of 2 files took their place here. Yours are safe beside them, with “conflict” in their names.",
+    ]);
   } finally { done(); }
 });

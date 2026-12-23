@@ -9,11 +9,11 @@ const TEXT = `${PROPERTIES}\n${Array.from({ length: 30 }, (_, i) => `Line ${i + 
 const zeros = count => "\0".repeat(count);
 
 async function teamOf(t, files = { [PLAN]: TEXT }) {
-  const told = [], hooks = device => (device.name === "bob" ? { onEmptied: found => told.push(found) } : {});
+  const told = [], beside = [], hooks = device => (device.name === "bob" ? { onEmptied: found => told.push(found), onSetAside: moved => beside.push(...moved) } : {});
   const team = await createTeam(t, { devices: ["alice", "bob"], files: { "README.md": "init\n", ...files }, hooks }), [alice, bob] = team.devices;
   await team.run(["alice", "bob"]);
   return {
-    team, alice, bob, told,
+    team, alice, bob, told, beside,
     comesBack(left, p = PLAN) { bob.disk.outside.write(p, left); bob.restart(); },
     waiting: () => (bob.status().heldEmptied?.files || []).map(file => file.path),
     async decide(choose) {
@@ -129,6 +129,44 @@ test("when the team changes a page that waits, its version comes in place, the d
   assert.deepEqual(bob.paths().filter(p => p.startsWith("notes/")), [PLAN]);
   assert.deepEqual([keptAside(), bob.status().heldEmptied], [[zeros(40)], null]);
   assert.deepEqual(bob.status().accessNotes.map(note => [note.path, note.kind]), [[PLAN, "kept"]]);
+});
+
+const TYPED = Array.from({ length: 12 }, (_, i) => `Bob writes the plan again, sentence ${i + 1}.`).join("\n");
+for (const [what, change, theirs] of [
+  ["changes", alice => alice.write(PLAN, `${TEXT}A line from Alice.\n`), { [PLAN]: `${TEXT}A line from Alice.\n` }],
+  ["moves", alice => alice.rename(PLAN, "notes/archive/plan.md"), { "notes/archive/plan.md": TEXT }],
+  ["deletes", alice => alice.remove(PLAN), {}],
+]) {
+  test(`what a member writes into a page that waits stays beside it, in a copy that is named to the member, when the team ${what} the page`, async t => {
+    const { team, alice, bob, beside, comesBack, keptAside } = await teamOf(t);
+    comesBack("");
+    await bob.sync("startup");
+    bob.write(PLAN, `${PROPERTIES}\n${TYPED}\n`);
+    await bob.sync("change");
+    change(alice);
+    await team.run(["alice", "bob"]);
+    await team.converged();
+    const [copy] = bob.paths().filter(p => p.startsWith("notes/plan (conflict bob "));
+    assert.deepEqual(Object.fromEntries(alice.paths().filter(p => p.startsWith("notes/")).map(p => [p, alice.text(p)])), { ...theirs, [copy]: `${PROPERTIES}\n${TYPED}\n` });
+    assert.deepEqual([beside, bob.status().setAside, keptAside(), bob.status().heldEmptied], [[{ path: PLAN, copy }], [{ path: PLAN, copy }], [], null]);
+  });
+}
+
+test("only words that the team's version does not hold make a copy of a page that waits, not what a cut has left of its text", async t => {
+  const text = `${PROPERTIES}\n${Array.from({ length: 12 }, (_, i) => `第 ${i + 1} 行计划。`).join("\n")}\n`, newer = `${text}A line from Alice.\n`, bytes = Buffer.from(text), inside = bytes.indexOf("计", 150) + 1;
+  const first = Buffer.concat([bytes.subarray(0, inside), Buffer.alloc(bytes.length - inside)]);
+  const cases = { "its first part": [first, first, false], "a new property": ["", PROPERTIES, false], "a sentence below its first part": [first, Buffer.concat([first, Buffer.from("\nBob writes on.\n")]), true], "one character": ["", "第\n", true] };
+  for (const [name, [left, later, isCopied]] of Object.entries(cases)) {
+    const { team, alice, bob, beside, comesBack, keptAside, waiting } = await teamOf(t, { [PLAN]: text });
+    comesBack(left);
+    await bob.sync("startup");
+    bob.disk.outside.write(PLAN, later);
+    await bob.sync("manual");
+    assert.deepEqual(waiting(), [PLAN], name);
+    alice.write(PLAN, newer);
+    await team.run(["alice", "bob"]);
+    assert.deepEqual([bob.text(PLAN), beside.length, keptAside().length], [newer, Number(isCopied), Number(!isCopied)], name);
+  }
 });
 
 test("a page that is held back for another reason at the first look is judged as soon as it may go out", async t => {

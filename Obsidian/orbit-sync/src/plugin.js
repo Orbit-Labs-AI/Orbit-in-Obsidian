@@ -872,6 +872,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         turnsLost: () => landing.turnsLost(),
         notes: this.notes,
         onEmptied: ({ count }) => new Notice(t("{count} files came back empty or filled with zeros, as after a power cut in the middle of a save. The team keeps their text; decide in the sync status whether to restore them.", { count }), 15000),
+        onSetAside: moved => this.tellSetAside(moved),
         onDeletionsHeld: ({ count, records }) => new Notice(records
           ? t("{count} files vanished from this device at once, {records} of them shared records of Orbit (comments, decisions, tasks). Nothing was deleted for the team. Restore them in the sync status.", { count, records })
           : t("{count} files were deleted on this device at once. They are not deleted for the team until you confirm in the sync status.", { count }), 15000),
@@ -909,6 +910,12 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         hot: () => (this._presence ? this._presence.hot(this.app.workspace.getActiveFile?.()?.path || "", Date.now()) : false),
       },
     }));
+  }
+  tellSetAside(moved) {
+    const [{ path, copy }] = moved, [note, name] = [path, copy].map(p => p.split("/").pop().replace(/\.md$/i, "")), count = moved.length;
+    new Notice(count > 1
+      ? t("The team's versions of {count} files took their place here. Yours are safe beside them, with “conflict” in their names.", { count })
+      : t("The team's version of “{note}” took its place here. What you had there is safe beside it, in “{name}”.", { note, name }), 15000);
   }
   tellKept(path, folder = t("File recovery")) {
     const note = path.split("/").pop().replace(/\.md$/i, "");

@@ -363,6 +363,8 @@ module.exports = Object.assign({}, require("./common"), {
   "Trust this key": "信任这个密钥",
   "Pin a fingerprint in advance": "预先固定指纹",
   "File recovery": "文件恢复",
+  "The team's version of “{note}” took its place here. What you had there is safe beside it, in “{name}”.": "《{note}》现在换成了团队的版本。你原来的内容没有丢，就在旁边的《{name}》里。",
+  "The team's versions of {count} files took their place here. Yours are safe beside them, with “conflict” in their names.": "有 {count} 个文件换成了团队的版本。你原来的内容没有丢，就在它们旁边，文件名里带“conflict”。",
   "Another program changed the passage of “{note}” that you are typing in. Your text stays; the other version was saved to {folder}.": "《{note}》中你正在输入的这一段刚被另一个程序改过。你的文字留在笔记里，另一个版本已保存到 {folder}。",
   "Enter the fingerprint your maintainer announced (SHA256:…); this device then trusts only the versions of the signers file that it proves.": "输入维护者公布的指纹（SHA256:…）；之后这台设备只信任由它证明的签名者文件版本。",
   "Pin": "固定",

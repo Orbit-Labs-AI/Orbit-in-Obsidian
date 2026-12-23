@@ -16,4 +16,9 @@ function shareOf(now, was) {
 
 const holdsMostOf = (now, was) => !linesLeft(now, was).lines.length || shareOf(now, was) >= 0.5;
 
-module.exports = { bodyOf, linesLeft, shareOf, holdsMostOf };
+function holdsNewLines(now, was) {
+  const { left, lines } = linesLeft(now, was), isCut = line => now.includes(0) && lines.some(old => old.startsWith(line.replace(/\uFFFD+$/, "")));
+  return left.some(line => !lines.includes(line) && !isCut(line));
+}
+
+module.exports = { bodyOf, linesLeft, shareOf, holdsMostOf, holdsNewLines };
