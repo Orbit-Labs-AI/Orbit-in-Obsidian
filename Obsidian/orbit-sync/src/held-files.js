@@ -169,10 +169,10 @@ class HeldFiles {
     const res = await this.config.verifyObsidian(p, { context, checkWorktree: false, hint }), login = res.login || "", listed = !trust.OFF_LIST.has(res.reason);
     if (trust.UNVERIFIABLE_REASONS.has(res.reason)) return { unverifiable: true, reason: "unverified", why: res.reason };
     if (res.trusted || res.deleted || (res.untracked && listed)) return { passes: true };
-    const stranger = this.config.rosterKnown() && !this.config.trustedMaintainers().includes(login.toLowerCase()), isOutdated = res.reason === trust.OTHER_MAINTAINERS;
+    const stranger = this.config.rosterKnown() && !this.config.trustedMaintainers().includes(login.toLowerCase()), why = [trust.OTHER_MAINTAINERS, trust.UNSIGNED].find(reason => reason === res.reason);
     return {
-      reason: listed ? "untrusted" : "manifest", sha: res.sha || "", login, ...(isOutdated ? { why: res.reason } : {}),
-      publish: listed && Boolean(res.sha) && stranger && !isOutdated && (this.publishes.get(p) || 0) < TRIES_PER_SESSION,
+      reason: listed ? "untrusted" : "manifest", sha: res.sha || "", login, why,
+      publish: listed && Boolean(res.sha) && stranger && why !== trust.OTHER_MAINTAINERS && (this.publishes.get(p) || 0) < TRIES_PER_SESSION,
     };
   }
   async isListed(p, oid, context) {

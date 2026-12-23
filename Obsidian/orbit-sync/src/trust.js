@@ -27,7 +27,7 @@ const TRUST_MEMO_FILE = "orbit-sync/trust-cache.json", TRUST_MEMO_SCHEMA = 1, TR
 const VERSIONS_MAX = 40, CHOICES_MAX = 8, SLOW_READ_MS = 1000, REREAD_FACTOR = 4, REREAD_MAX_MS = 15 * 60000, MANIFEST_UNREAD = "manifest-read-failed";
 const TRUST_MEMO_SAVE_DELAY_MS = 2000, TRUST_MEMO_TEXT_MAX_BYTES = 131072, TRUST_MEMO_TEXTS_MAX_BYTES = 1048576, TRUST_MEMO_ENTRIES_MAX = 4096;
 
-const OTHER_MAINTAINERS = "other-maintainers", UNVERIFIABLE_REASONS = new Set(["no-git", "unreadable", "unnamed", MANIFEST_UNREAD, "manifest-invalid"]), OFF_LIST = new Set(["manifest-mismatch", "unlisted-asset"]);
+const OTHER_MAINTAINERS = "other-maintainers", UNSIGNED = "unsigned", UNVERIFIABLE_REASONS = new Set(["no-git", "unreadable", "unnamed", MANIFEST_UNREAD, "manifest-invalid"]), OFF_LIST = new Set(["manifest-mismatch", "unlisted-asset"]);
 
 const sha256 = b => crypto.createHash("sha256").update(b).digest("hex");
 const low = s => String(s || "").trim().toLowerCase();
@@ -704,6 +704,7 @@ async function checkCommitsTrust(git, p, maintainers, members, commits, signers,
   if (!commits.length) return { trusted: true, login: "", sha: null, untracked: true };
   const authority = authorityOf(maintainers), fits = sha => authority.fits?.(p, sha) === true, unnamed = commits.some(c => !c.login);
   const settle = (r, ...ls) => (rosterUsed(commits, ...ls) ? { ...r, roster: true, ...(unnamed && !r.trusted ? { unnamed } : {}) } : r);
+  const refuse = (by, sha, extra, ...ls) => settle({ trusted: false, login: by?.login || "", sha, ...(signers?.active && signersSettled(signers) && by && authority.allows(by) ? { reason: UNSIGNED } : {}), ...extra }, ...ls);
   const { ids, passThrough, mergeAuthored } = await classifyMergesAndBlobs(git, p, commits, headEntry, head);
   const proven = async list => {
     if (!signers?.active || !list.length) return list;
@@ -713,11 +714,12 @@ async function checkCommitsTrust(git, p, maintainers, members, commits, signers,
   };
   const cand = commits.filter(c => authority.allows(c) && ((c.parents?.length || 0) <= 1 || mergeAuthored.has(c.sha)));
   const unsettled = cand.length > 0 && !signersSettled(signers), counted = new Set(unsettled ? [] : await proven(cand));
-  for (const c of counted.size ? commits : []) if (mergeAuthored.has(c.sha) && !counted.has(c) && await onlyJoins(git, p, c)) counted.add(c);
+  const others = counted.size ? commits.filter(c => mergeAuthored.has(c.sha) && !counted.has(c)).slice(0, CHOICES_MAX) : [];
+  for (const c of others) if (await onlyJoins(git, p, c)) counted.add(c);
   let own = commits.filter(c => counted.has(c));
   own = await withoutMixedMerges(git, p, own, new Set(commits.filter(c => !own.includes(c) && !passThrough.has(c.sha)).map(c => c.sha)));
   const ownSet = new Set(own.map(c => c.sha));
-  if (!own.length) return settle({ trusted: false, login: (commits.find(c => !ownSet.has(c.sha)) || commits[0])?.login || "", sha: null, ...(unsettled ? { unsettled } : {}) });
+  if (!own.length) return refuse(commits.find(c => !ownSet.has(c.sha)) || commits[0], null, unsettled ? { unsettled } : {});
   let looseRaw = [];
   if (commits.some(c => !ownSet.has(c.sha))) {
     const ownShas = own.map(c => c.sha);
@@ -732,7 +734,7 @@ async function checkCommitsTrust(git, p, maintainers, members, commits, signers,
       for (const [k, v] of ex.ids) if (!ids.has(k)) ids.set(k, v);
     }
     const loose = looseRaw.filter(c => !passThrough.has(c.sha));
-    if (loose.length) return settle({ trusted: false, login: (loose.find(c => !authority.allows(c)) || loose[0]).login, sha: (await versionInUse(git, own, fits)).sha }, looseRaw);
+    if (loose.length) return refuse(loose.find(c => !authority.allows(c)) || loose[0], (await versionInUse(git, own, fits)).sha, {}, looseRaw);
   }
   const headId = ids.get(`HEAD:${p}`), isHead = c => Boolean(headId) && ids.get(`${c.sha}:${p}`) === headId, match = own.filter(isHead), diff = own.filter(c => !isHead(c)).map(c => c.sha);
   if (!match.length || await hasUnsupersededBlob(git, diff, match.map(c => c.sha))) {
@@ -740,7 +742,7 @@ async function checkCommitsTrust(git, p, maintainers, members, commits, signers,
     for (const c of choices) if (!await hasUnsupersededBlob(git, diff, [c.sha])) return settle({ trusted: true, login: c.login, sha: c.sha }, looseRaw);
     const blame = looseRaw.find(c => !authority.allows(c)) || looseRaw[0] || commits.find(c => !authority.allows(c)) || commits[0], used = await versionInUse(git, own, fits);
     if (match.includes(used) && fits(used.sha)) return settle({ trusted: true, login: used.login, sha: used.sha }, looseRaw);
-    return settle({ trusted: false, login: blame?.login || "", sha: used.sha }, looseRaw);
+    return refuse(blame, used.sha, {}, looseRaw);
   }
   return settle({ trusted: true, login: match[0].login, sha: match[0].sha }, looseRaw);
 }
@@ -935,5 +937,5 @@ module.exports = {
   gitBlobOid, clearTrustCaches, readHeadOidSync, SYNC_LIST_MAX_BYTES, SYNC_LISTS_MAX_BYTES,
   TRUST_MEMO_FILE, TRUST_MEMO_SCHEMA, TRUST_RULES_VERSION, TRUST_MEMO_SAVE_DELAY_MS, TRUST_MEMO_TEXT_MAX_BYTES,
   TRUST_MEMO_TEXTS_MAX_BYTES, TRUST_MEMO_ENTRIES_MAX, emptyMemo, rosterDigest, serializeMemo, restoreMemo,
-  changedPaths, configHistory, evictPaths, evictAuthority, evictRoster, versionsOf, OTHER_MAINTAINERS, UNVERIFIABLE_REASONS, OFF_LIST,
+  changedPaths, configHistory, evictPaths, evictAuthority, evictRoster, versionsOf, OTHER_MAINTAINERS, UNSIGNED, UNVERIFIABLE_REASONS, OFF_LIST,
 };

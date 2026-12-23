@@ -692,7 +692,7 @@ class ConfigSync {
     if (reason === trust.OTHER_MAINTAINERS) {
       return t("The list of maintainers in {path} does not match the people in charge ({maintainers}). One of them has to save the file with exactly these names; after that, the list can be changed again.", { path: p, maintainers: this._maint() });
     }
-    return this.signersView?.active && this.signersView.state === "pinned" && this.trustedMaintainers().includes(String(login || "").toLowerCase())
+    return reason === trust.UNSIGNED
       ? t("A change to {path} in the name of @{login} was not applied: it has no valid signature of that maintainer. Make it again on a maintainer's device.", { path: p, login })
       : "";
   }
