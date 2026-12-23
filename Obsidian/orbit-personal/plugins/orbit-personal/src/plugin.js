@@ -230,8 +230,9 @@ class OrbitPersonalPlugin extends Plugin {
         this.storeReady = true;
         if (this.disposed) return;
       }
-      if (!this.workspaceStarted) { this.workspaceStarted = true; await this.workspaceService.start(); }
-      else await this.workspaceService.scan();
+      this.workspaceStarted = true;
+      if (this.workspaceService.started) await this.workspaceService.scan();
+      else await this.workspaceService.start();
       if (this.disposed) return;
       if (!this.migrated) {
         if (await markerSchema(this.app) < MIGRATED_SCHEMA) {
@@ -334,7 +335,7 @@ class OrbitPersonalPlugin extends Plugin {
   assertActive() { if (this.disposed) throw new Error(t("Orbit in Obsidian Personal is not running. Enable the plugin and try again.")); }
   assertScope() {
     this.assertActive();
-    if (!this.workspaceStarted || !this.workspaceService?.started) throw new Error(t("Orbit in Obsidian Personal is still starting. Try again in a moment."));
+    if (!this.workspaceStarted || !(this.workspaceService?.started || this.workspaceService?.scopeError)) throw new Error(t("Orbit in Obsidian Personal is still starting. Try again in a moment."));
     }
   assertReady() {
     this.assertActive();

@@ -11,7 +11,9 @@ const { STATUSES, PRIORITIES, validDueDate, taskDocumentKind, isPersonalTaskPath
 const { refusal } = require("../../../core/task-graph");
 const { fileText, isAbsent } = require("../../../../orbit-core/storage/absent");
 const { storeRetry } = require("../../../../orbit-core/storage/store-retry");
-const { archivedPath } = require("../../../../orbit-core/storage/vault-paths");
+const { archivedPath, renamedPath } = require("../../../../orbit-core/storage/vault-paths");
+const { readRecord } = require("../../../../orbit-core/runtime/record-file");
+const { onQuit } = require("../../../../orbit-core/runtime/quit");
 const { rewriteNote } = require("../../../../orbit-core/storage/open-editor");
 const { withoutMark } = require("../../../../orbit-core/storage/note-text");
 const { appendLines, parseLines } = require("./device-lines");
@@ -32,6 +34,11 @@ const CHANGED_ELSEWHERE = "Task changed after display; review before saving.";
 const conflict = () => Object.assign(new Error(t(CHANGED_ELSEWHERE)), { code: "CONFLICT" });
 const isTaskEvent = value => value?.schema === 1 && UUID.test(value.id || "");
 const sameHeads = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && [...a].sort().join("\0") === [...b].sort().join("\0");
+const plainObject = value => (value && typeof value === "object" && !Array.isArray(value) ? value : null);
+function scopeOf(value) {
+  const folders = key => Object.freeze((Array.isArray(value[key]) ? value[key] : []).map(normFolder).filter(Boolean));
+  return Object.freeze({ schema: 1, watchedFolders: folders("watchedFolders"), excludedFolders: folders("excludedFolders") });
+}
 const compareIso = (a, b) => (Date.parse(a || "") || 0) - (Date.parse(b || "") || 0);
 
 function normalizeValues(raw = {}, prev = null) {
@@ -104,7 +111,8 @@ class WorkspaceService {
       dbRecords: new Map(), vaultRecords: new Map(), records: new Map(), byNoteIndex: new Map(),
       fileCache: new Map(), quarantinedFiles: new Map(), baseline: new Map(),
       revision: 0, recordsRevision: 0, started: false, disposed: false, scanning: null,
-      dirty: false, dirtyPaths: new Set(), timer: null, dbTimer: null, queue: Promise.resolve(), listCache: null,
+      dirty: false, timer: null, dbTimer: null, queue: Promise.resolve(), saving: Promise.resolve(), listCache: null, watching: false, offQuit: null,
+      noteRetry: storeRetry(() => this.scan().catch(() => {})),
       taskFiles: new Map(), damagedLines: new Map(), lastChange: new Map(), taskFilesUnread: false,
       taskRetry: storeRetry(() => this.reloadDb().catch(() => {})),
       historyStore: new HistoryStore(plugin.app.vault.adapter, { device: () => plugin.deviceId?.(), logger: plugin.logger }),
@@ -115,53 +123,80 @@ class WorkspaceService {
     this.queue = run.catch(() => {});
     return run;
   }
+  save(op) {
+    if (this.disposed) return Promise.reject(new Error(t(STOPPED)));
+    const run = this.queue.then(op);
+    this.queue = this.saving = run.catch(() => {});
+    return run;
+  }
   async start() {
     if (this.started || this.disposed) return;
-    await this.loadScope();
-    await this.loadDb();
-    await this.scan();
-    if (this.disposed) return;
-    this.started = true;
-    const vault = this.app.vault;
-    if (typeof vault?.on === "function") {
-      const watch = (f, old) => {
-        if (this.disposed) return;
-        const paths = [f?.path, old].filter(p => typeof p === "string" && p);
-        if (paths.some(p => p === place("scope"))) { void this.loadScope().then(() => this.schedule()); return; }
-        if (paths.some(p => p.startsWith(`${place("tasksDb")}/`))) { this.scheduleDbReload(); return; }
-        if (paths.some(p => p.endsWith(".md") && !hiddenSegment(p))) {
-          for (const p of paths) this.dirtyPaths.add(p);
-          this.schedule();
-        }
-      };
-      for (const ev of ["create", "modify", "delete", "rename"]) this.plugin.registerEvent?.(vault.on(ev, (f, old) => watch(f, ev === "rename" ? old : null)));
-    }
+    this.watch();
+    await this.enqueue(async () => {
+      await this.loadScope();
+      await this.loadDb();
+      await this.scanInternal();
+    });
+    if (!this.disposed) this.started = true;
+  }
+  watch() {
+    const { vault, metadataCache } = this.app;
+    if (this.watching || typeof vault?.on !== "function") return;
+    this.watching = true;
+    this.offQuit = onQuit(this.app, () => this.saving);
+    const on = (source, name, react) => { this.plugin.registerEvent?.(source.on(name, (...given) => { if (!this.disposed) react(...given); })); };
+    for (const name of ["create", "modify", "delete"]) on(vault, name, file => this.fileChanged([file?.path]));
+    on(vault, "rename", (file, old) => {
+      this.fileChanged([file?.path, old]);
+      void this.followRename(file?.path, old).catch(error => this.plugin.logger?.warn?.("tasks.links-not-moved", { error: error?.code || error?.name }));
+    });
+    if (typeof metadataCache?.on === "function") on(metadataCache, "changed", file => {
+      if (!this.fileCache.has(file?.path) && this.inScope(file?.path) && this.mayHoldTasks(file)) this.schedule();
+    });
+  }
+  fileChanged(paths) {
+    const isAny = test => paths.some(path => typeof path === "string" && test(path));
+    const isOtherBoard = path => { const state = stateFileOf(path); return state?.name === boardLayout.STATE_NAME && state.device !== this.plugin.deviceId?.(); };
+    if (isAny(path => path === place("scope"))) void this.reloadScope();
+    else if (isAny(path => within(path, place("tasksDb")))) this.scheduleDbReload();
+    else if (isAny(isOtherBoard)) this.app.workspace?.trigger?.("orbit-board-layout:changed");
+    else if (isAny(path => path.endsWith(".md") && !hiddenSegment(path))) this.schedule();
+  }
+  async followRename(to, from) {
+    if (typeof to !== "string" || typeof from !== "string" || !from || to === from) return;
+    const moved = path => renamedPath(path, to, from) || path;
+    await this.save(async () => {
+      for (const record of [...this.dbRecords.values()]) {
+        const { note, links, updatedAt } = record.values;
+        if (moved(note) !== note || links.some(path => moved(path) !== path)) await this.writeTask(record, { note: moved(note), links: links.map(moved) }, updatedAt);
+      }
+    });
   }
   async loadScope() {
-    const adapter = this.app.vault.adapter, p = place("scope");
-    try {
-      if (!await adapter.exists(p)) { this.scope = DEFAULT_SCOPE; this.scopeError = ""; return; }
-      const raw = JSON.parse(await adapter.read(p));
-      if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("expected an object");
-      const list = key => Array.isArray(raw[key]) ? raw[key].map(normFolder).filter(Boolean) : [];
-      this.scope = Object.freeze({ schema: 1, watchedFolders: Object.freeze(list("watchedFolders")), excludedFolders: Object.freeze(list("excludedFolders")) });
-      this.scopeError = "";
-    } catch (error) {
-      this.scopeError = `The scan scope in ${p} cannot be used: ${error?.message || "bad JSON"}`;
+    const path = place("scope"), { adapter } = this.app.vault;
+    const found = await readRecord({ read: file => fileText(adapter, file) }, path, plainObject);
+    if (found.unreadable) {
+      this.scopeError = t("The scan scope in {path} cannot be used: {error}", { path, error: t("the file cannot be read") });
       throw new Error(this.scopeError);
     }
+    this.scope = scopeOf(found.value || {});
+    this.scopeError = "";
+  }
+  async reloadScope() {
+    try { await this.enqueue(() => this.loadScope()); }
+    catch (error) { this.plugin.setIssue?.("scope", error); return; }
+    this.plugin.setIssue?.("scope", null);
+    this.schedule();
+    if (!this.started) void this.plugin.start?.();
   }
   async configure(patch) {
-    return this.enqueue(async () => {
-      const next = {
-        schema: 1,
-        watchedFolders: (patch.watchedFolders ?? this.scope.watchedFolders).map(normFolder).filter(Boolean),
-        excludedFolders: (patch.excludedFolders ?? this.scope.excludedFolders).map(normFolder).filter(Boolean),
-      };
+    return this.save(async () => {
+      const next = scopeOf({ ...this.scope, ...patch });
       await ensureFolder(this.app.vault, place("data"));
       await this.app.vault.adapter.write(place("scope"), `${JSON.stringify(next, null, 2)}\n`);
-      this.scope = Object.freeze({ schema: 1, watchedFolders: Object.freeze(next.watchedFolders), excludedFolders: Object.freeze(next.excludedFolders) });
+      this.scope = next;
       this.scopeError = "";
+      this.plugin.setIssue?.("scope", null);
       this.fileCache.clear();
       await this.scanInternal();
       return { watchedFolders: [...next.watchedFolders], excludedFolders: [...next.excludedFolders] };
@@ -258,7 +293,7 @@ class WorkspaceService {
     }, delay);
   }
   schedule(delay = 250) {
-    if (this.disposed) return;
+    if (this.disposed || (!this.started && this.scopeError)) return;
     this.dirty = true;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => { this.timer = null; void this.scan().catch(() => {}); }, delay);
@@ -276,7 +311,10 @@ class WorkspaceService {
   }
   scan() {
     if (this.disposed) return Promise.resolve();
-    if (!this.scanning) this.scanning = this.enqueue(() => this.scanInternal()).finally(() => { this.scanning = null; });
+    if (!this.scanning) this.scanning = this.enqueue(() => this.scanInternal()).finally(() => {
+      this.scanning = null;
+      if (this.dirty && !this.timer) this.schedule();
+    });
     return this.scanning;
   }
   mayHoldTasks(file) {
@@ -299,7 +337,7 @@ class WorkspaceService {
       }
       return out;
     }
-    const fm = this.app.metadataCache?.getFileCache?.(file)?.frontmatter || splitFrontmatter(raw)?.properties;
+    const fm = raw.includes("orbit_kind") ? splitFrontmatter(raw).properties : null;
     if (fm?.orbit_kind === "document-task") {
       const id = UUID.test(fm.orbit_id || "") ? fm.orbit_id : deterministicUuid(`doc:${file.path}`);
       const title = file.basename || file.path.split("/").at(-1).replace(/\.md$/i, "");
@@ -319,7 +357,6 @@ class WorkspaceService {
   async scanInternal() {
     if (this.disposed) return;
     this.dirty = false;
-    this.dirtyPaths.clear();
     this.diagnostics = [];
     this.quarantinedFiles.clear();
     const files = (this.app.vault?.getMarkdownFiles?.() || []).filter(f => this.inScope(f.path));
@@ -341,23 +378,26 @@ class WorkspaceService {
       this.plugin.setIssue?.("scope-size", null);
     }
     const candidates = [...known, ...uncached];
+    let isUnread = false;
     for (let i = 0; i < candidates.length; i += READ_BATCH) {
       await Promise.all(candidates.slice(i, i + READ_BATCH).map(async file => {
         if ((file.stat?.size || 0) > MAX_NOTE_BYTES) {
           this.quarantinedFiles.set(file.path, { path: file.path, reason: "too-large" });
           return;
           }
-        const stamp = `${file.stat?.mtime || 0}:${file.stat?.size || 0}`;
+        const stamp = `${file.stat?.mtime || 0}:${file.stat?.size || 0}:${file.stat?.ctime || 0}`;
         const prev = this.fileCache.get(file.path);
         if (prev && prev.stamp === stamp) return;
+        const setAside = error => { this.quarantinedFiles.set(file.path, { path: file.path, reason: error?.message || "read-error" }); };
+        let raw;
+        try { raw = typeof this.app.vault.cachedRead === "function" ? await this.app.vault.cachedRead(file) : await this.app.vault.read(file); }
+        catch (error) { isUnread = true; setAside(error); return; }
         try {
-          const raw = typeof this.app.vault.cachedRead === "function" ? await this.app.vault.cachedRead(file) : await this.app.vault.read(file);
           this.fileCache.set(file.path, { stamp, records: this.parseVaultFile(file, raw) });
-        } catch (error) {
-          this.quarantinedFiles.set(file.path, { path: file.path, reason: error?.message || "read-error" });
-        }
+        } catch (error) { setAside(error); }
       }));
     }
+    if (isUnread) this.noteRetry.schedule(); else this.noteRetry.reset();
     const vaultMap = new Map();
     for (const entry of this.fileCache.values()) for (const r of entry.records) vaultMap.set(r.id, r);
     this.vaultRecords = vaultMap;
@@ -417,7 +457,7 @@ class WorkspaceService {
     for (const other of related) allow("related", id, other);
   }
   createTask(values = {}, forcedId = "") {
-    return this.enqueue(async () => {
+    return this.save(async () => {
       const id = forcedId && UUID.test(forcedId) ? forcedId : newId();
       if (this.records.has(id)) throw new Error(t("Task already exists; nothing was overwritten."));
       if (oneLine(values.title).length > TITLE_LIMIT) throw new Error(t("Enter a title of 1–300 characters on one line."));
@@ -433,7 +473,7 @@ class WorkspaceService {
     });
   }
   updateTask(id, change = {}, { expectedHeads } = {}) {
-    return this.enqueue(async () => {
+    return this.save(async () => {
       const current = this.records.get(id);
       if (!current) throw new Error(t("Personal task no longer exists."));
       if (expectedHeads && !sameHeads(current.heads, expectedHeads)) throw conflict();
@@ -470,7 +510,7 @@ class WorkspaceService {
     return this.updateTask(id, ({ status }) => ({ status: status === "done" ? "todo" : "done" }), expectedHeads ? { expectedHeads } : {});
   }
   removeTask(id) {
-    return this.enqueue(async () => {
+    return this.save(async () => {
       const current = this.dbRecords.get(id);
       if (!current) return false;
       await this.appendDbEvent({ schema: 1, op: "delete", id, at: this.stampFor(id), rev: (Number(current.heads[0]) || 0) + 1 });
@@ -510,7 +550,7 @@ class WorkspaceService {
     return { tasks, stats: { imported, skipped, preservedBlocks }, applied };
   }
   async migrateFromMarkdown(path = place("tasks"), { dryRun = false } = {}) {
-    return this.enqueue(async () => {
+    return this.save(async () => {
       const adapter = this.app.vault.adapter;
       if (!await adapter.exists(path)) return {
         tasks: [], keptText: "", stats: {
@@ -555,7 +595,7 @@ class WorkspaceService {
     return { nodes: boardLayout.fold(lists) };
   }
   async setBoardLayout({ nodes = [] } = {}) {
-    return this.enqueue(async () => {
+    return this.save(async () => {
       const device = this.plugin.deviceId?.();
       if (!device) return { nodes: [] };
       const p = stateFile(boardLayout.STATE_NAME, device, boardLayout.STATE_EXTENSION), adapter = this.app.vault.adapter;
@@ -582,6 +622,8 @@ class WorkspaceService {
     clearTimeout(this.timer); this.timer = null;
     clearTimeout(this.dbTimer); this.dbTimer = null;
     this.taskRetry.reset();
+    this.noteRetry.reset();
+    this.offQuit?.();
     void this.historyStore?.dispose?.();
     this.fileCache.clear();
   }
