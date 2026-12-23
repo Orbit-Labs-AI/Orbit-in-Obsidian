@@ -211,6 +211,20 @@ test("when the team changes a page that waits, its version comes in place, the d
   assert.deepEqual(bob.status().accessNotes.map(note => [note.path, note.kind]), [[PLAN, "kept"]]);
 });
 
+test("what a member writes into a page that waits empty under a new name stays there as a page of its own when the team changes the page first", async t => {
+  const { team, alice, bob, keptAside, waiting, rename } = await teamOf(t), newer = `${TEXT}A line from Alice.\n`;
+  rename(PLAN, "notes/b.md");
+  bob.write("notes/b.md", "");
+  await bob.sync("change");
+  bob.write("notes/b.md", "Where is my text?\n");
+  await bob.sync("change");
+  assert.deepEqual(waiting(), ["notes/b.md"]);
+  alice.write(PLAN, newer);
+  await team.run(["alice", "bob", "alice", "bob"]);
+  await team.converged();
+  assert.deepEqual([alice.text(PLAN), alice.text("notes/b.md"), keptAside(), waiting()], [newer, "Where is my text?\n", [], []]);
+});
+
 const TYPED = Array.from({ length: 12 }, (_, i) => `Bob writes the plan again, sentence ${i + 1}.`).join("\n");
 for (const [what, change, theirs] of [
   ["changes", alice => alice.write(PLAN, `${TEXT}A line from Alice.\n`), { [PLAN]: `${TEXT}A line from Alice.\n` }],
