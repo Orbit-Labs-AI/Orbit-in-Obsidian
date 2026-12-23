@@ -102,6 +102,21 @@ describe("the to-do of a task whose page is archived or deleted", () => {
     assert.equal(bob.banners.length, 1);
   });
 
+  it("that was put off rings once, when Orbit has read what became of the pages, if its time came before that", async t => {
+    const world = await withTasks(t, [assigned("t1")]), { team, bob } = world;
+    await bob.cycle();
+    const { rows } = await team.clock.until(bob.plugin.snapshot({ fresh: true })), before = bob.banners.length;
+    await team.clock.until(bob.plugin.snooze(rows[0].id, HOUR));
+    await world.unread(async () => {
+      await team.clock.advance(2 * HOUR);
+      await bob.cycle();
+      assert.equal(bob.banners.length - before, 0);
+    });
+    await team.clock.advance(HOUR);
+    await bob.cycle();
+    assert.equal(bob.banners.length - before, 1);
+  });
+
   it("keeps the time at which it ended through a start that has not read the pages yet", async t => {
     const world = await withTasks(t, [assigned("t1")]), { team, bob } = world, endedAt = async () => {
       const { rows, api } = await team.clock.until(bob.plugin.snapshot({ fresh: true }));
