@@ -17,7 +17,7 @@
 | – 归档和附件 | `lifecycle-service.js` |
 | – 属性 | `property-plan.js`、`property-service.js`、`property-dialog.js`、`properties.js` |
 | – 评论 | `comment-store.js`、`comment-service.js`、`comment-interface.js` |
-| – 笔记的历史 | `history-source.js`、`history-git.js`、`history-sync.js`、`history-recovery.js`、`history-cache.js` |
+| – 笔记的历史 | `history-source.js`、`history-git.js`、`history-sync.js`、`history-recovery.js`、`history-changes.js`、`history-cache.js` |
 | `plugins/orbit-board/src/` | `plugin.js`、列表和看板列（`tasks-panel.js`）、详情以及选择记录、审阅和评论标签页（`detail-pane.js`、`pane-form.js`）、白板（`whiteboard-panel.js`）、`view-options.js`、`ui.js`、`catalog.js` |
 | `plugins/orbit-notify/src/` | `plugin.js`、面板（`view.js`、`notify-sections.js`、`todos.js`）、个人动态（`activity-view.js`、`activity-rows.js`）、改动日志和字数统计（`change-log.js`）、统计（`stats-data.js`、`stats-own.js`、`stats-view.js`、`stats-widgets.js`）、设备上的文件（`device-file.js`）、`catalog.js`，以及由构建写入的 `native-notification.js` |
 | `plugins/orbit-split-explorer/src/` | `../orbit-core/split-explorer/` 之上的适配器：`plugin.js`、`personal-suite.js`、`personal-reviews.js`、`personal-strings.js` |

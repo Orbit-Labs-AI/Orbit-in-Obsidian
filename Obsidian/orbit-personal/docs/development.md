@@ -17,7 +17,7 @@ You need Node.js 22.19 or newer. There are no npm dependencies, and the tests ne
 | – archive and attachments | `lifecycle-service.js` |
 | – properties | `property-plan.js`, `property-service.js`, `property-dialog.js`, `properties.js` |
 | – comments | `comment-store.js`, `comment-service.js`, `comment-interface.js` |
-| – history of a note | `history-source.js`, `history-git.js`, `history-sync.js`, `history-recovery.js`, `history-cache.js` |
+| – history of a note | `history-source.js`, `history-git.js`, `history-sync.js`, `history-recovery.js`, `history-changes.js`, `history-cache.js` |
 | `plugins/orbit-board/src/` | `plugin.js`, the lists and lanes (`tasks-panel.js`), the details and the tabs for choices, reviews and comments (`detail-pane.js`, `pane-form.js`), the whiteboard (`whiteboard-panel.js`), `view-options.js`, `ui.js`, `catalog.js` |
 | `plugins/orbit-notify/src/` | `plugin.js`, the panel (`view.js`, `notify-sections.js`, `todos.js`), My activity (`activity-view.js`, `activity-rows.js`), the change log and the counting of words (`change-log.js`), the statistics (`stats-data.js`, `stats-own.js`, `stats-view.js`, `stats-widgets.js`), files of the device (`device-file.js`), `catalog.js`, and `native-notification.js`, which the build writes |
 | `plugins/orbit-split-explorer/src/` | The adapter over `../orbit-core/split-explorer/`: `plugin.js`, `personal-suite.js`, `personal-reviews.js`, `personal-strings.js` |
