@@ -116,7 +116,7 @@ None of these files is committed. From the configuration folder Orbit Sync commi
 | `orbit-sync` | `device.json`, `config-state.json` | Choices of this device; what Orbit Sync trusts |
 
 1. `.git/orbit-sync/` holds what Orbit Sync must remember, such as changes it holds back and versions it kept aside, and the slow operations of this device.
-2. Obsidian's local storage holds the device's ID (`orbit-identity-device`), drafts that were not sent, what Orbit removed from the store until that is committed (`orbit-store-removals`) and how views look, under keys that begin with `orbit-` or `split-explorer-`. Clearing it gives the device a new ID; to the team it is then a new device.
+2. Obsidian's local storage holds the device's ID (`orbit-identity-device`), drafts that were not sent, what Orbit removed from the store until that is committed (`orbit-store-removals`), whose settings wait for a page that [stays on the device](team-files.md#the-private-folder) (`orbit-kept-settings`) and how views look, under keys that begin with `orbit-` or `split-explorer-`. Clearing it gives the device a new ID; to the team it is then a new device.
 3. A cache that is missing, damaged or of another version is built again. Other small records are read with `readRecord` of `Obsidian/orbit-core/runtime/record-file.js`: a file that cannot be read at the moment is not an empty one and is not written over, and a damaged one is kept as `<file>.unreadable-<time>`.
 4. A view draws its last state at once from a snapshot (`viewSnapshot`, `fileSnapshot`). It counts only for the same version, account and device. One in the local storage holds at most 256 KiB, one in `snapshots/` 4 MiB unless its owner sets another limit; a larger one is not saved.
 

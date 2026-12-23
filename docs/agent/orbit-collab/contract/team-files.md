@@ -8,7 +8,7 @@ English | [简体中文](team-files.zh-CN.md)
 
 What only the maintainers change in a shared vault: the team's settings, plugins, rules and sidebars. On every device Orbit Sync decides whose version of such a file counts, and what happens to a change that may not go out. Who may do what in all plugins stands on the page [rights](rights.md). The [guide](../../../human/en-US/orbit-collab/maintainers.md) explains the work of a maintainer.
 
-Source: `Obsidian/orbit-sync/src/config-policy.js`, `Obsidian/orbit-sync/src/config-sync.js`, `Obsidian/orbit-sync/src/config-publish.js`, `Obsidian/orbit-sync/src/held-files.js`, `Obsidian/orbit-sync/src/trust.js`, `Obsidian/orbit-sync/src/engine.js`, `Obsidian/orbit-sync/src/engine-access.js`, `Obsidian/orbit-sync/src/access-guard.js`, `Obsidian/orbit-sync/src/layout-sync.js`, `Obsidian/orbit-core/collab/team-rules.js`
+Source: `Obsidian/orbit-sync/src/config-policy.js`, `Obsidian/orbit-sync/src/config-sync.js`, `Obsidian/orbit-sync/src/config-publish.js`, `Obsidian/orbit-sync/src/held-files.js`, `Obsidian/orbit-sync/src/trust.js`, `Obsidian/orbit-sync/src/engine.js`, `Obsidian/orbit-sync/src/engine-access.js`, `Obsidian/orbit-sync/src/access-guard.js`, `Obsidian/orbit-sync/src/layout-sync.js`, `Obsidian/orbit-core/collab/team-rules.js`, `Obsidian/orbit-core/collab/own-places.js`, `Obsidian/orbit-core/collab/kept-settings.js`
 
 ## Records
 
@@ -203,6 +203,9 @@ A device can keep a version of a setting or build that differs from the team's. 
 3. Keys and `.env` files, hidden files, `node_modules` and the like, and temporary files of other programs stay. A file that is open waits 5 minutes.
 4. A folder that holds only system files afterwards is removed.
 5. Only `private-moves.jsonl` holds names; the status and the diagnostics hold numbers.
+6. No shared record names a page in one of these two folders or in a place that Git ignores. `own-places.js` alone says which places these are (`has`, `learn`), and every writer asks it: page settings, tasks, comments, votes, reviews, history and lifecycle. While the rules or Git give no answer, nothing is written; a rename waits and goes out later.
+7. For the team, a page that moves there is deleted: its settings get a `delete` line for the old path. On this device `orbit-kept-settings` in the local storage says which settings are its own. When the page comes back from there in Obsidian, a `move` line without `from` gives them back to it.
+8. A page there takes no settings, comments or reviews, and no task or vote can link to it; the member is told why. A task that was linked to it before keeps the last name that the team knows; if Obsidian writes the new name into the line of links that Orbit made for the task, Orbit takes it back at once. Links that members wrote are Obsidian's. Deleting it in Obsidian is not recorded.
 
 ## Held changes
 

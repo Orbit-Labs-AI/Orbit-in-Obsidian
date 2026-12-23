@@ -67,6 +67,8 @@ class DocumentStore {
   }
   get pages() { return (this._pages ||= factsMod().pageFacts(this.app, path => this.app.workspace?.trigger?.(DOCUMENTS_CHANGED, { paths: [path] }))); }
   get moves() { return this.host.moves?.() || null; }
+  get places() { return (this._places ||= this.host.places?.() || new (require("./own-places").OwnPlaces)()); }
+  get kept() { return (this._kept ||= new (require("./kept-settings").KeptSettings)(this.app)); }
   get adapter() { return this.app.vault.adapter; }
   get folder() { return typeof this.host.folder === "function" ? this.host.folder() : place("tasksDb"); }
   get actor() { try { const login = this.host.actor?.(); return validLogin(login) ? login : ""; } catch { return ""; } }
@@ -230,6 +232,8 @@ class DocumentStore {
   }
 
   async append(lines, written = () => {}) {
+    const names = lines.flatMap(({ op, path, from, ahead }) => [path, op === "owner" ? "" : from, ahead?.to]);
+    await this.places.assertNone(names);
     const [{ at, actor, device }] = lines, file = `${this.folder}/${monthOf(at)}/${segment(actor)}--${segment(device)}.jsonl`, adapter = this.adapter;
     const known = this.files.get(file), text = `\n${lines.map(line => JSON.stringify(line)).join("\n")}\n`;
     assertPhysicalPath(adapter.getBasePath?.(), file);
@@ -267,6 +271,7 @@ class DocumentStore {
       assertPolicyRevision(revision, before);
       if (rights && !inCharge) throw refusal(OWNER_ONLY, "FORBIDDEN");
       if (!inCharge && !canEdit(before, actor, { admin: false })) throw refusal(NOT_EDITOR, "FORBIDDEN");
+      await this.places.assertNone([path]);
       const isLimited = rights && (fields.permission || before.permission) === "participants";
       if (isLimited && facts.owner !== actor) fields.editors ||= [...before.editors];
       keepAssigned(fields, before, isLimited);
@@ -292,13 +297,32 @@ class DocumentStore {
       for (const { op, path, details, actor = author } of this.closing ? [] : changes) {
         if (places.has(details.from)) this.showOwed();
         places.add(path);
-        this.owed.push(...this.records.linesFor(op, path, details, this.stamp(actor)).map(line => ({ op, path, details, line, told: false })));
+        this.owed.push(...this.owedFor(op, path, details, actor));
       }
       if (this.owed.length > before) this.showOwed();
       return this.owed.length > before;
     };
     const noted = note();
     return this.runInformed(async () => (noted || note() || this.owed.length ? this.payOwed() : false));
+  }
+  owedFor(op, path, details, actor) {
+    const docs = op === "move" ? this.kept.take(details.from) : [], known = docs.length ? docs.map(doc => ({ doc, page: details.page })) : [details];
+    if (op === "delete" && this.places.has(path)) this.kept.take(path);
+    return known.flatMap(facts => this.records.linesFor(op, path, facts, this.stamp(actor)).map(line => ({ op, path, details: facts, line, told: false })))
+      .flatMap(entry => this.forTeam(entry));
+  }
+  forTeam(entry) {
+    const { op, path, details: { from = "", ...details } } = entry, { from: _from, gone: _gone, ahead: _ahead, ...line } = entry.line, isFromOwn = this.places.has(from);
+    if (!this.places.has(path)) return isFromOwn ? [{ ...entry, details, line: { ...entry.line, from: "" } }] : [entry];
+    if (op !== "delete") this.kept.put(path, line.doc);
+    return from && !isFromOwn ? [{ ...entry, op: "delete", path: from, details, line: { ...line, op: "delete", path: from, patch: {} } }] : [];
+  }
+  async settlePlaces() {
+    await this.places.learn(this.owed.flatMap(({ path, details }) => [path, details.from]));
+    const owed = this.owed.flatMap(entry => this.forTeam(entry));
+    if (owed.length === this.owed.length && owed.every((entry, at) => entry === this.owed[at])) return;
+    this.owed = owed;
+    this.showOwed();
   }
   showOwed() {
     this.records.setLocal(this.owed.map(entry => entry.line));
@@ -316,6 +340,8 @@ class DocumentStore {
   }
   async payOwed() {
     while (this.owed.length && !this.disposed) {
+      try { await this.settlePlaces(); } catch (error) { return this.unpaid(this.owed, error); }
+      if (!this.owed.length) break;
       const { actor, entries } = this.payableTogether(), paid = () => { this.owed = this.owed.filter(entry => !entries.includes(entry)); this.paymentRetry.reset(); this.showOwed(); };
       if (!actor || !this.folder) return false;
       try {
@@ -324,14 +350,15 @@ class DocumentStore {
         const due = this.dueLines(entries, actor);
         if (due.length) await this.append(due, paid);
         else paid();
-      } catch (error) {
-        if (!entries[0].told) this.warn("documents.write-failed", { op: entries[0].op, count: entries.length, error: error?.code || error?.name || "Error" });
-        for (const entry of entries) entry.told = true;
-        if (!this.disposed) this.paymentRetry.schedule();
-        return false;
-      }
+      } catch (error) { return this.unpaid(entries, error); }
     }
     return !this.owed.length;
+  }
+  unpaid(entries, error) {
+    if (!entries[0].told) this.warn("documents.write-failed", { op: entries[0].op, count: entries.length, error: error?.code || error?.name || "Error" });
+    for (const entry of entries) entry.told = true;
+    if (!this.disposed) this.paymentRetry.schedule();
+    return false;
   }
   documentMoved(path, old) { return this.owe([{ op: "move", path, details: { from: old, page: this.pageAt(path) } }]); }
   documentRemoved(path, doc = "") { return this.owe([{ op: "delete", path, details: { doc } }]); }
@@ -343,6 +370,7 @@ class DocumentStore {
       if (actor !== from && !this.isAdmin(actor)) throw refusal(OWNER_ONLY, "FORBIDDEN");
       const facts = factsMod().factsAt(this.app, path, frontmatter, this.pages);
       if (!facts.known || facts.owner !== from) throw refusal(OWNER_CHANGED, "CONFLICT");
+      if ((await this.places.among([path])).length) return false;
       const lines = this.records.linesFor("owner", path, { from, to, page: facts }, this.stamp(actor));
       if (lines.length) await this.append(lines);
       this.announce();
