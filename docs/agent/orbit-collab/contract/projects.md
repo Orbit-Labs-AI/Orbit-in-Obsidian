@@ -49,7 +49,7 @@ Source: `Obsidian/orbit-projects/src/bindings.js`, `Obsidian/orbit-projects/src/
 2. A bound folder never lies in the archive, the store, `私有` or a hidden folder. No two bindings name the same folder; letter case does not count.
 3. A page belongs to the binding with the deepest folder around it.
 4. One mistake in the file, and it binds nothing.
-5. With Orbit Sync only the version counts that Orbit Sync has verified. A file that cannot be read or verified binds nothing and cannot be changed from here.
+5. With Orbit Sync only the version counts that Orbit Sync has verified. A file that cannot be read or verified binds nothing and cannot be changed from here. The list is read again when a pull ends that brought the file or cannot name what it brought.
 6. Only a maintainer changes bindings; the right is checked again when writing. What others changed meanwhile stays, and a change to the same binding is refused.
 7. When a maintainer renames or moves a bound folder, or one above it, the binding follows.
 8. In a team vault nothing is asked, sent or changed before Orbit Identity has named the member. A vault with a team file or a store is one, and so is a vault where this cannot be found out. Elsewhere Orbit Projects works without Orbit Identity, and its user is the maintainer.

@@ -7,6 +7,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { loadLocal } = require("../../orbit-collab-core/test/load.cjs");
+const { gitEnvironment } = require("../../orbit-testkit/quiet-git.cjs");
 
 class Component {
   constructor() { this.children = []; this.cleanups = []; }
@@ -41,10 +42,10 @@ function makeHost() {
 
 async function withTempGitRepo(fn) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-notify-sync-"));
-  const git = (...args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
+  const env = gitEnvironment();
+  const git = (...args) => execFileSync("git", ["-C", dir, ...args], { env, encoding: "utf8" }).trim();
   git("init", "-q");
   git("config", "user.name", "Alice");
-  git("config", "maintenance.auto", "false");
   git("config", "user.email", "alice@example.com");
   fs.writeFileSync(path.join(dir, "Note.md"), "# Note\n", "utf8");
   git("add", "Note.md");

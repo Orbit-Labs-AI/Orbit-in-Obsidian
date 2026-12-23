@@ -69,6 +69,36 @@ describe("a dispute between typing and another version of a note", () => {
     assert.equal(at.published.length, 1);
   });
 
+  it("goes along when the note is renamed, also after a restart, and puts the copy of a long version beside the new name", async () => {
+    const at = deskOf(createMemoryDisk({})), first = new HeldConflicts(at.desk), long = "notes/plan (conflict maint 2026-12-14 1000).md";
+    await first.keep([{ path: NOTE, conflict: disputeOf(BASE, MINE, TEAM).conflict }, { path: NOTE, conflict: { kind: "text", base: "", ours: "two by bob", theirs: "", theirsLogin: "maint", copyPath: long } }], 1);
+    await first.follow(NOTE, "archive/plan 2027.md");
+    const held = new HeldConflicts(at.desk);
+    await held.load();
+    assert.deepEqual([first, held].map(known => [known.count(NOTE), known.count("archive/plan 2027.md")]), [[0, 2], [0, 2]]);
+    held.beginStep();
+    await held.release(new Set(["archive/plan 2027.md"]), new Set());
+    assert.deepEqual(at.published.map(({ path: p, copyPath }) => [p, /^archive\/plan 2027 \(conflict maint .+\)\.md$/.test(copyPath)]).sort(), [["archive/plan 2027.md", false], ["archive/plan 2027.md", true]]);
+  });
+
+  it("about one setting is renewed by the next version of it, also when the earlier record could not be deleted; other settings keep theirs", async () => {
+    const at = deskOf(createMemoryDisk({})), { unlink } = at.desk.fs, SETTINGS = "Tools/settings.json";
+    const meet = (held, key, base, theirs) => held.keep([{ path: SETTINGS, conflict: { kind: "json", pointer: [key], base, ours: "300", theirs } }], 1);
+    const first = new HeldConflicts(at.desk);
+    await meet(first, "height", "20", "30");
+    await meet(first, "width", "200", "101");
+    at.desk.fs.unlink = async () => { throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" }); };
+    await meet(first, "width", "101", "102");
+    at.desk.fs.unlink = unlink;
+    const held = new HeldConflicts(at.desk);
+    await held.load();
+    assert.equal(held.count(SETTINGS), 3);
+    for (let round = 0; round < 2; round++) await meet(held, "width", "102", "103");
+    held.beginStep();
+    await held.release(new Set([SETTINGS]), new Set());
+    assert.deepEqual(at.published.map(({ pointer, base, ours, theirs }) => [...pointer, base, ours, theirs].join(" ")).sort(), ["height 20 300 30", "width 200 300 103"]);
+  });
+
   it("with another program's version is no conflict of the team: that version is kept beside, each one once", async () => {
     const at = deskOf(createMemoryDisk({}), { team: null }), held = new HeldConflicts(at.desk), others = ["one by a program\n\ntwo\n", "one by an agent\n\ntwo\n"];
     const ids = await held.open(NOTE, [...others, others[0]].map(other => disputeOf(BASE, MINE, other)));
@@ -244,6 +274,44 @@ describe("the conflict of a change that waits on this device", () => {
       assert.deepEqual([bob.engine.heldConflicts.count(PLAN), bob.status().heldAccess], [0, []]);
     });
   }
+
+  const NEW = "plans/plan 2027.md", renames = async ({ maint }) => { maint.rename(PLAN, NEW); maint.engine.noteRenames([[PLAN, NEW]]); await maint.sync(); };
+  for (const [when, fits] of [
+    ["before the record has the new name", entry => entry.op === "rename" && /\/held-conflicts\/[^/]+\.json$/.test(entry.to)],
+    ["before the change is under the new name", entry => ["link", "rename"].includes(entry.op) && entry.to === NEW],
+    ["before the change has left the old name", entry => entry.op === "rename" && entry.path === PLAN],
+    ["before the pull is done", entry => entry.op === "git update-ref"],
+  ]) for (const stage of ["before", "after"]) {
+    it(`goes along when the owner renames the note, also when Obsidian ends in the pull ${stage === "after" ? when.replace("before", "just after") : when}`, async t => {
+      const at = await waits(t), { team, bob, records } = at;
+      await renames(at);
+      let reached = false;
+      bob.gate.cutWith(entry => { if (reached || !fits(entry)) return null; reached = true; return stage; });
+      const ended = new Promise(resolve => bob.gate.program.endings.add(resolve));
+      void bob.engine.cycle("timer").catch(() => {});
+      await team.clock.until(ended);
+      bob.gate.cutWith(null);
+      bob.restart();
+      for (const reason of ["startup", "manual"]) { await bob.sync(reason); await team.clock.advance(65_000); }
+      assert.deepEqual([bob.text(PLAN), bob.text(NEW), team.lab.remoteText(PLAN), team.lab.remoteText(NEW)], [null, page("Monday"), null, page("Friday")]);
+      assert.deepEqual(bob.status().heldAccess.map(item => [item.path, item.conflicts]), [[NEW, 1]]);
+      at.allow();
+      for (let sync = 0; sync < 2; sync++) await bob.sync();
+      assert.deepEqual([team.lab.remoteText(NEW), records().map(({ path: p, theirs }) => [p, /Friday/.test(theirs)])], [page("Monday"), [[NEW, true]]]);
+    });
+  }
+
+  it("stays with the change under the old name when the change cannot follow the renamed note, and goes with neither", async t => {
+    const at = await waits(t), { bob, team } = at;
+    await renames(at);
+    bob.faults.fail("rename", { path: NEW, times: 1000, code: "EBUSY" });
+    for (let sync = 0; sync < 3; sync++) await bob.sync();
+    bob.faults.clear();
+    await bob.sync();
+    const waiting = bob.disk.paths(".git/orbit-sync/held-conflicts").map(name => JSON.parse(bob.text(name))).map(item => [item.path, item.kind]).sort();
+    assert.deepEqual([PLAN, NEW].map(p => [bob.text(p), team.lab.remoteText(p)]), [[page("Monday"), null], [page("Friday"), page("Friday")]]);
+    assert.deepEqual(waiting, [[PLAN, "deleted"], [PLAN, "text"]], "the dispute, and that the team no longer has the old name");
+  });
 
   it("waits with every record while the disk refuses them, also when the team goes on and Obsidian starts again; other notes go out meanwhile", async t => {
     const at = await waits(t), { team, maint, bob, records } = at;

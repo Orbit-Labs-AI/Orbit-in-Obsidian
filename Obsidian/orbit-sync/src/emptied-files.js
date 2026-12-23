@@ -29,6 +29,8 @@ class EmptiedFiles {
   constructor() { Object.assign(this, { known: null, unseen: null, granted: new Set() }); }
 
   has(p) { return Boolean(this.known?.has(p)); }
+  teamNameOf(p) { return this.known?.get(p)?.from || p; }
+  concerns(p) { return this.has(p) || this.paths().some(waiting => this.teamNameOf(waiting) === p); }
   paths() { return [...(this.known?.keys() || [])]; }
   list() { return [...(this.known || [])].map(([path, { at, here, team }]) => ({ path, at, here, team })); }
 
@@ -43,34 +45,48 @@ class EmptiedFiles {
   isNew(p) { return !this.unseen || this.unseen.has(p); }
 
   async isWrittenIn(host, p) {
-    const now = await host.fs.readFile(host.workFile(p)).catch(err => { if (isGone(err)) return null; throw err; }), was = now && await host.blobAt(`HEAD:${p}`);
+    const now = await host.fs.readFile(host.workFile(p)).catch(err => { if (isGone(err)) return null; throw err; }), was = now && await host.blobAt(`HEAD:${this.teamNameOf(p)}`);
     return Boolean(was) && holdsNewLines(now, was);
   }
 
-  async lossAt(host, p, waits) {
-    const file = host.workFile(p), isFile = await host.fs.lstat(file).then(st => st.isFile(), err => { if (isGone(err)) return false; throw err; });
+  async lossAt(host, p, from, waits) {
+    const isAt = name => host.fs.lstat(host.workFile(name)).then(st => st.isFile(), err => { if (isGone(err)) return false; throw err; });
+    const file = host.workFile(p), isFile = await isAt(p), isRenamed = from !== p;
     if (!isFile && !waits) return null;
-    const isNew = this.isNew(p), end = isFile && !waits ? await endOf(host.fs, file) : null;
+    const isNew = isRenamed || this.isNew(p), end = isFile && !waits ? await endOf(host.fs, file) : null;
     if (end && !endsInZeros(end) && !(isNew && !bodyOf(end).length)) return null;
-    const was = await host.blobAt(`HEAD:${p}`), now = isFile ? await host.fs.readFile(file) : null;
-    if (!was || (now && !isZeroed(now, was) && (waits ? isBack(now, was) : !isNew || !isEmptied(now, was)))) return null;
+    const was = await host.blobAt(`HEAD:${from}`), now = isFile ? await host.fs.readFile(file) : null;
+    if (!was || (isRenamed && await isAt(from) && isBack(await host.fs.readFile(host.workFile(from)), was)) || (now && !isZeroed(now, was) && (waits ? isBack(now, was) : !isNew || !isEmptied(now, was)))) return null;
     return { here: now ? now.length : null, team: was.length };
   }
 
-  async hold(host, paths, later = []) {
-    const known = await this.load(host), next = new Map(), unread = new Set(), unseen = later.filter(p => this.isNew(p));
-    for (const p of new Set([...known.keys(), ...paths])) {
-      if (this.granted.has(p)) continue;
-      const waits = known.get(p);
+  async isBlank(host, p) {
+    const now = await host.fs.readFile(host.workFile(p)).catch(err => { if (isGone(err)) return null; throw err; });
+    return Boolean(now) && !bodyOf(now).length;
+  }
+
+  waitingAt(pages) {
+    const places = new Map([...pages].map(([p, from]) => [from, p]));
+    return new Map([...this.known].map(([p, item]) => { const from = item.from || p; return [places.get(from) || p, { ...item, from }]; }));
+  }
+
+  async hold(host, paths, { later = [], pages = new Map() } = {}) {
+    const known = await this.load(host), waiting = this.waitingAt(pages), next = new Map(), unread = new Set(), left = [], unseen = later.filter(p => this.isNew(p));
+    const earlier = new Set([...[...waiting].map(([p, item]) => [p, item.from]), ...pages].filter(([p, from]) => p !== from).map(([, from]) => from));
+    for (const p of new Set([...waiting.keys(), ...paths])) {
+      const waits = waiting.get(p), from = waits?.from || pages.get(p) || p;
+      if (this.granted.has(p) || (!waits && from === p && earlier.has(p))) continue;
+      const renamed = from === p ? {} : { from };
       try {
-        const loss = await this.lossAt(host, p, Boolean(waits));
-        if (loss) next.set(p, { at: waits?.at ?? host.clock.now(), ...loss });
-      } catch { if (waits) next.set(p, waits); else unread.add(p); }
+        const loss = await this.lossAt(host, p, from, Boolean(waits));
+        if (loss) next.set(p, { at: waits?.at ?? host.clock.now(), ...loss, ...renamed });
+        else if (waits && from !== p && await this.isBlank(host, p)) left.push(p);
+      } catch { if (waits) next.set(p, { at: waits.at, here: waits.here, team: waits.team, ...renamed }); else unread.add(p); }
     }
     if (JSON.stringify([...next]) !== JSON.stringify([...known])) await this.save(host, next);
     for (const p of this.granted) if (!paths.includes(p)) this.granted.delete(p);
     this.unseen = new Set([...unread, ...unseen]);
-    return { fresh: this.paths().filter(p => !known.has(p)), unread };
+    return { fresh: this.paths().filter(p => !waiting.has(p)), unread, left };
   }
 
   async settle(host, paths) { await this.save(host, new Map([...await this.load(host)].filter(([p]) => !paths.includes(p)))); }

@@ -54,6 +54,58 @@ test("bindings wait for Orbit Sync and never use or save an unverified repositor
   assert.equal(plugin.project("first"), null);
 });
 
+test("the project list follows a slow pull: read while the files land, it is read again when the pull ends and names projects.json, or cannot name its files", async t => {
+  const { app, plugin } = await setup(t);
+  const clock = app.vault.clock, moved = folder => serialize({ first: { ...first, folder } });
+  let committed = moved("Docs"), reads = 0;
+  app.plugins.plugins["orbit-sync"] = { api: { readTeamFile: async () => { reads++; return committed; } } };
+  await plugin.loadBindings();
+  const pulled = async detail => { app.workspace.trigger("orbit-sync:pulled", detail); await clock.advance(0); return plugin.project("first").folder; };
+  const named = { added: [], modified: [path], deleted: [], changed: [path] };
+  app.vault.disk.outside.write(path, moved("Plans"));
+  await clock.advance(1000);
+  assert.equal(plugin.project("first").folder, "Docs", "the version that counts is still the old one");
+  committed = moved("Plans");
+  assert.equal(await pulled(named), "Plans");
+  committed = moved("Notes");
+  assert.equal(await pulled({ added: null, modified: null, deleted: null, changed: [] }), "Notes");
+  reads = 0;
+  await pulled({ added: ["Docs/B.md"], modified: ["Docs/projects.json"], deleted: [], changed: ["Docs/B.md", "Docs/projects.json"] });
+  assert.equal(reads, 0, "a pull of other files reads nothing");
+});
+
+test("the list that a pull ended with stays, also when a read from before the end of the pull answers later", async t => {
+  const { app, plugin } = await setup(t);
+  const clock = app.vault.clock, moved = folder => serialize({ first: { ...first, folder } }), answers = [];
+  app.plugins.plugins["orbit-sync"] = { api: { readTeamFile: () => new Promise(resolve => answers.push(resolve)) } };
+  app.vault.disk.outside.write(path, moved("Plans"));
+  await clock.advance(1000);
+  assert.equal(answers.length, 1, "the file that landed is being read");
+  app.workspace.trigger("orbit-sync:pulled", { added: [], modified: [path], deleted: [], changed: [path] });
+  assert.equal(answers.length, 2);
+  answers[1](moved("Plans"));
+  await clock.advance(0);
+  assert.equal(plugin.project("first").folder, "Plans");
+  answers[0](moved("Docs"));
+  await clock.advance(0);
+  assert.equal(plugin.project("first").folder, "Plans");
+});
+
+test("a pull that deletes the project list or brings the first one is followed when it ends", async t => {
+  const { app, plugin } = await setup(t);
+  let committed = serialize({ first });
+  app.plugins.plugins["orbit-sync"] = { api: { readTeamFile: async () => committed } };
+  await plugin.loadBindings();
+  const pulled = async lists => { app.workspace.trigger("orbit-sync:pulled", { added: [], modified: [], deleted: [], changed: [path], ...lists }); await app.vault.clock.advance(0); };
+  committed = null;
+  await pulled({ deleted: [path] });
+  assert.equal(plugin.hasProjects(), false);
+  assert.equal(plugin.bindingsProblem, null);
+  committed = serialize({ first });
+  await pulled({ added: [path] });
+  assert.equal(plugin.project("first")?.folder, first.folder);
+});
+
 test("with Orbit Sync on, a team's first binding and the one after it are both written", async t => {
   const { app, plugin, disk } = await setup(t, { files: { "Docs/A.md": "example" } });
   const read = async () => await app.vault.adapter.exists(path) ? app.vault.adapter.read(path) : null;

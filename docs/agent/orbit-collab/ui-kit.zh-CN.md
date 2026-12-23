@@ -80,6 +80,7 @@ added: 2026-12-23
 | --- | --- | --- | --- |
 | `keyedList(container, { key, sig, create, update })` | `keyed-list.js` | 成员正在看时也会变化的列表。`set(items)` 只画新的行和 `sig` 变了的行，先一次画 24 行，其余分小批画，焦点保持不变 | 把一行显示的全部内容都算进 `sig`；`dispose()` |
 | 这种列表的 `around(change, opening)` | `keyed-list.js` | 列表周围的改动和它的 `set()` 一起做，例如有了第一行才展开的分区：所有内容只移动一次 | 在 `change` 返回前做完改动。`opening` 是同时展开的其他空列表 |
+| 这种列表的 `redraw(item, { context })` | `keyed-list.js` | 不等下一次 `set()`，先让一行显示某个值，例如还在保存的修改。列表会记住它，所以修改被拒绝时，下一次 `set()` 会把这一行画回来 | 不绕过列表自己画行。`item` 的 `sig` 要与它显示的内容一致 |
 | `sentinel(parent, { root, more, label })` | `windowed-list.js` | 自行绘制各行的列表，靠它加载下一页 | 每次绘制后调用 `update(left)`；`disconnect()` |
 | `rowNav(container, { rowSelector, onOpen, onToggle })` | `row-nav.js` | 用方向键在列表里移动，按 Tab 键时整个列表只停一次 | 像 `keyedList` 那样给每一行设置 `data-key`；`dispose()` |
 | `optimisticLayer({ app })`、`optimistic(layer, { key, patch, write })` | `optimistic.js` | 还没保存就先显示的修改，保存失败时退回原样 | 绘制 `layer.apply(key, record)` 的结果，`layer.onChange(listener)` 通知时重新绘制；写入失败时说明原因；`dispose()` |

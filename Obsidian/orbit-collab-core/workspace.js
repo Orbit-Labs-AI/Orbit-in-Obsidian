@@ -27,11 +27,14 @@ const storePagesMod = () => require("./store-pages");
 const errorTextMod = () => require("../orbit-core/runtime/error-text");
 const canvasMod = () => require("./canvas");
 const personalMod = () => require("./personal-tasks");
+const mentionTasksMod = () => require("./mention-tasks");
+const setAsideMod = () => require("./set-aside");
 const relevanceMod = () => require("./relevance");
 const taskGraphMod = () => require("./task-graph");
 const taskTreeMod = () => require("../orbit-core/tasks/task-tree");
 const unsettledMod = () => require("./unsettled-tasks");
 const pageLinksMod = () => require("../orbit-core/collab/page-links");
+const taskWithPage = (app, task) => require("../orbit-core/collab/notification-links").taskWithPage(app, task);
 const whenTaskLinked = task => pageLinksMod().whenTaskLinked(task);
 const stable = v => require("./history-record").stable(v);
 
@@ -320,7 +323,8 @@ class WorkspaceService {
   has(id) { return this.records.has(id); }
   get size() { return this.records.size; }
   quarantined() { return [...this.quarantine].map(([path, e]) => ({ path, message: e.message, since: e.since })); }
-  setAside() { return [...this.quarantine].map(([path, e]) => ({ path, stage: e.stage, message: e.message, line: e.line ?? null, since: e.since })); }
+  setAside() { return [...this.quarantine].map(([path, e]) => ({ path, owner: this.parsed?.get(path)?.document.values.owner || "", stage: e.stage, message: e.message, line: e.line ?? null, since: e.since })); }
+  keepBothTasks(path) { return this.taskFiles.keepBothTasks(path); }
   recheck(paths = [...this.quarantine.keys()]) {
     for (const p of paths) if (typeof p === "string") this.forcedPaths.add(p);
     return this.scan();
@@ -396,11 +400,12 @@ class WorkspaceService {
     } catch (e) { this.warn("workspace.announce-failed", { error: errName(e) }); }
   }
 
+  whereabouts(path, written) {
+    try { return this.plugin.moves?.whereabouts?.(path, written || {}) || { state: "unseen" }; } catch { return { state: "unread" }; }
+  }
   follow(path, written, hint = null) {
     if (typeof path !== "string" || !path) return path;
-    const { moves } = this.plugin;
-    let found = { state: "unread" };
-    try { found = moves?.whereabouts?.(path, written || {}) || { state: "unseen" }; } catch {}
+    const { moves } = this.plugin, found = this.whereabouts(path, written);
     const base = v => v.split("/").at(-1), isRewritten = hint?.path && hint.target !== path && base(hint.path) === base(path) && !this.fileAt(path) && this.fileAt(hint.path);
     const next = found.state === "unseen" ? isRewritten && !moves?.isReused?.(hint.path) && hint.path : found.state !== "split" && found.at;
     return next && next !== path && safeNotePath(next) && !archivedPath(next, this.app) ? next : path;
@@ -429,7 +434,13 @@ class WorkspaceService {
     links.forEach((p, i) => pushMap(stored, this.follow(p, written, hints.length === links.length ? hints[i] : null), p));
     return stored;
   }
-  followLinks(links, written, hints = []) { return [...this.followedLinks(links, written, hints).keys()]; }
+  pathToSave(path, written, { hint = null, until = written.until } = {}) {
+    const shown = this.follow(path, written, hint), then = { ...written, until }, isClear = ["here", "unseen"].includes(this.whereabouts(shown, then).state);
+    return isClear || this.follow(path, then, hint) !== shown ? shown : path;
+  }
+  linksToSave(links, written, { hints = [], until } = {}) {
+    return [...new Set(links.map((path, i) => this.pathToSave(path, written, { hint: hints.length === links.length ? hints[i] : null, until })))];
+  }
   placesKey() { return `${this.movesSeen}:${this.plugin.moves?.turn}:${this.vaultGeneration}`; }
   relations(rec) {
     const v = rec?.values, hasLinks = Array.isArray(v?.links) && v.links.length > 0;
@@ -448,6 +459,7 @@ class WorkspaceService {
     if (moved?.links) copy.values.links = [...moved.links];
     if (moved?.movedLinks) copy.movedLinks = clone(moved.movedLinks);
     if (moved?.note) copy.values.note = moved.note;
+    if (moved?.note && moved.note !== rec.values.note) copy.movedNote = rec.values.note;
     return copy;
   }
   relationRows() {
@@ -479,14 +491,14 @@ class WorkspaceService {
     if (typeof refId !== "string" || !refId || refId === ownerId) return true;
     return this.deletedIds.has(refId) || this.archivedIds.has(refId) || Boolean(this.records.get(refId)?.values?.archived);
   }
-  staleRelations(data, hints = []) {
+  staleRelations(data, { hints = [], until } = {}) {
     const patch = {}, written = whenTaskLinked({ values: data });
     if (Array.isArray(data?.links) && data.links.length) {
-      const links = this.followLinks(data.links, written, hints);
+      const links = this.linksToSave(data.links, written, { hints, until });
       if (stable(links) !== stable(data.links)) patch.links = links;
     }
     if (typeof data?.note === "string" && data.note) {
-      const note = this.follow(data.note, written);
+      const note = this.pathToSave(data.note, written, { until });
       if (note !== data.note && safePath(note)) patch.note = note;
     }
     if (Array.isArray(data?.related) && data.related.length) {
@@ -528,7 +540,8 @@ class WorkspaceService {
     const needle = text ? text.toLowerCase() : "", out = [];
     const relFn = member ? relevanceMod().relatedTo : null;
     for (const entry of candidates) {
-      const r = entry.record;
+      const r = taskWithPage(this.app, entry.record);
+      if (!r) continue;
       if ((status && r.values.status !== status) || (kind && r.nativeKind !== kind) || (!includeArchived && r.values.archived)) continue;
       if ((needle && !entry.searchLower.includes(needle)) || (relFn && !relFn(r, who, ctx))) continue;
       const item = this.view(r);
@@ -987,9 +1000,11 @@ class WorkspaceService {
     };
     const quarantine = (p, stage, message, line = null) => { failed.set(p, { stage, message, line }); keepPrior(p); };
     for (const { path: p, parse } of entries) {
-      const clash = parse.records.find(r => next.has(r.id));
-      if (clash) {
-        failed.set(p, { stage: "duplicate-id", message: `Duplicate task/block ID ${clash.id}. Keep both sources and resolve the ID before editing.` });
+      const clashes = parse.records.filter(r => next.has(r.id));
+      if (clashes.length) {
+        failed.set(p, clashes.every(r => r.source.personal && mentionTasksMod().madeTwice(r.values, next.get(r.id).values))
+          ? { stage: "converted-twice", message: "One mention was made into two tasks before the devices had synced, and both have the same ID. The owner of this note settles it with Keep both tasks, under Identity and members." }
+          : { stage: "duplicate-id", message: `Duplicate task/block ID ${clashes[0].id}. Keep both sources and resolve the ID before editing.` });
         continue;
       }
       for (const r of parse.records) next.set(r.id, r);
@@ -1352,7 +1367,7 @@ class WorkspaceService {
       if (tracked) { options.onReuse?.(tracked); return tracked; }
       if (this.get(id) || this.journal.get("task", id)) fail("Task already exists; nothing was overwritten.");
       const assignees = loginList(values.assignees ?? values.assignee);
-      const member = source && assignees.includes(actor) ? actor : assignees[0] || actor;
+      const member = options.holder || assignees[0] || actor;
       const parent = !source && !assignees.length && values.parentId ? this.get(values.parentId) : null;
       const beside = Boolean(parent?.source.personal);
       const p = beside ? this.siblingTaskPath(parent.source.path) : await this.memberTaskPath(member);
@@ -1442,7 +1457,7 @@ class WorkspaceService {
     }
     this.plugin.validateNotePath(file.path);
     const q = this.quarantine.get(file.path);
-    if (q) throw errorTextMod().memberError(t("Orbit cannot index {path}, so it is not edited from here until the note is repaired: {error}", { path: file.path, error: q.message }));
+    if (q) throw errorTextMod().memberError(t("Orbit cannot index {path}, so it is not edited from here until the note is repaired: {error}", { path: file.path, error: setAsideMod().setAsideReason(q) }));
     this.assertEditorClean(rec.source.path, rec.source.editorHash || rec.source.documentHash);
   }
   requireFile(p, msg) {
@@ -1489,11 +1504,11 @@ class WorkspaceService {
       if (live.source.personal) {
         assertCanEdit(liveDoc, writer);
         const { updatePersonalTask } = personalMod();
-        const known = live.values.links || [], hints = repairs ? this.metaHints(live.source.text, file.path) : [];
-        const base = { ...(repairs ? this.staleRelations(live.values, hints) : null), ...patch };
+        const known = live.values.links || [], hints = repairs ? this.metaHints(live.source.text, file.path) : [], until = Date.now();
+        const base = { ...(repairs ? this.staleRelations(live.values, { hints, until }) : null), ...patch };
         const followed = p => {
           const at = chosen.includes(p) ? -1 : known.indexOf(p);
-          return at < 0 ? this.follow(p) : this.follow(p, whenTaskLinked(live), hints.length === known.length ? hints[at] : null);
+          return at < 0 ? this.follow(p) : this.pathToSave(p, whenTaskLinked(live), { hint: hints.length === known.length ? hints[at] : null, until });
         };
         if (repairs && patch.links) base.links = [...new Set(patch.links.map(followed))];
         let next = updatePersonalTask(raw, rec.id, base, this.taskContext(file.path, { ...live.values, ...base }));
@@ -1505,7 +1520,7 @@ class WorkspaceService {
       }
       const changes = {};
       for (const [k, field] of Object.entries(MAP)) if (patch[k] !== undefined) changes[field] = patch[k];
-      const { note, createdAt, updatedAt } = live.values, moved = repairs && patch.note === undefined ? this.staleRelations({ note, createdAt, updatedAt })?.note : "";
+      const { note, createdAt, updatedAt } = live.values, moved = repairs && patch.note === undefined ? this.staleRelations({ note, createdAt, updatedAt }, { until: Date.now() })?.note : "";
       if (moved) changes.orbit_related_note = moved;
       if (patch.assignees !== undefined || patch.assignee !== undefined) changes.orbit_assignees = loginList(patch.assignees ?? patch.assignee);
       const bp = { ...(patch.status !== undefined ? { status: patch.status } : {}), ...(patch.title !== undefined ? { title: patch.title } : {}) };
@@ -1742,10 +1757,9 @@ class WorkspaceService {
       existing = tracked();
       if (existing) return existing;
     }
-    return this.createTask(
-      { title: rec.values.title, assignees: rec.assignees, priority: rec.values.priority, status: "todo", note: rec.source.path, ...clone(values) },
-      stableId(`accepted\0${rec.source.path}\0${rec.id}`), { sourceRecord: rec, onReuse, beforeWrite },
-    );
+    const data = { title: rec.values.title, assignees: rec.assignees, priority: rec.values.priority, status: "todo", note: rec.source.path, ...clone(values) };
+    const { holderOf, taskIdFor } = mentionTasksMod(), holder = holderOf(loginList(data.assignees), this.actor);
+    return this.createTask(data, taskIdFor(rec, holder), { sourceRecord: rec, holder, onReuse, beforeWrite });
   }
 
   async openSource(id) {

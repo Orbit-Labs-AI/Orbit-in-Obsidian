@@ -67,6 +67,7 @@ These tests in `orbit-collab-core/test` refuse new code that breaks the structur
 | `rule-core-boundaries` | An import from a later step or from another folder of the same step | Move what both need to an earlier step, or let the caller hand it in |
 | `rule-import-cycles` | An import that leads back to the module, also with `require` inside a function | Move what both need into a third module |
 | `rule-foreign-methods` | Methods of another file that are copied onto a class or called with its `this` | Make an object with its own state that gets what it needs by name, as `HeldConfig` in `orbit-sync/src/held-config.js` does, and call it |
+| `rule-repeated-methods` | Two methods of one name in a class, or in it and the parts mixed into it: the later one silently replaces the earlier one | Give one of them its own name; a wrapper reads the class's own method first and calls it |
 | `rule-plugin-interfaces` | A private field of another Orbit plugin | Add a function to the owner's `api` |
 | `rule-plugin-interfaces` | A plugin ID in `orbit-core` | The plugin or the edition hands in the `api`, or registers it with `runtime/capabilities.js` |
 | `rule-registry-keys` | A `Symbol.for(…)` name that a second module writes out | Get the key, or what stands under it, from the module that owns it |

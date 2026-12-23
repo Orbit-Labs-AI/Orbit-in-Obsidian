@@ -123,6 +123,7 @@ async function runSide({ side, ref, scenarios }) {
     await Promise.all(Object.values(hosts).map(host => recordStart(host, env, sideReport, tag)));
     const baselines = {};
     for (const host of Object.values(hosts)) baselines[host.name] = await host.captureBaseline();
+    if (process.env.ORBIT_E2E_CLEAR_START === '1') for (const host of Object.values(hosts)) await host.restoreBaseline(baselines[host.name]);
     const recorder = perfRun ? createPerfRecorder({ side: label }) : null;
     const { entries, notRun } = await runScenarios(scenarios, {
       hosts, say, runSignal: runAbort.signal,

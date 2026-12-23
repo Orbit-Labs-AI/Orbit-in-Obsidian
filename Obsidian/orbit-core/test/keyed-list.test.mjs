@@ -300,6 +300,56 @@ describe("keyedList diff", () => {
     assert.deepEqual(discarded, ["item-1"]);
   });
 
+  it("redraw() shows an item at once, and the next set() with the item from before draws the row back", async () => {
+    const page = openPage();
+    const { list, calls, reset } = fixture(page);
+    const data = items(3);
+    await finish(page, list.set(data));
+    const row = list.nodeOf("item-1");
+    reset();
+    assert.equal(list.redraw({ id: "item-1", label: "renamed" }), true);
+    assert.equal(row.textContent, "renamed");
+    assert.equal(list.redraw({ id: "item-9", label: "not in the list" }), false);
+    await finish(page, list.set(data));
+    assert.deepEqual(calls.updated, ["item-1", "item-1"]);
+    assert.equal(calls.create, 0);
+    assert.ok(list.nodeOf("item-1") === row);
+    assert.equal(row.textContent, "item 1");
+  });
+
+  it("redraw() of a row that still waits for its slice is kept, and the next set() draws the item from before", async () => {
+    const page = openPage();
+    const { list, calls, reset } = fixture(page, { firstPaint: 1, costMs: KEYED_LIST_SLICE_MS });
+    const data = items(12);
+    await finish(page, list.set(data));
+    reset();
+    const drawing = list.set(data.map(item => ({ ...item, label: `${item.label} new` })));
+    assert.deepEqual(calls.updated, ["item-0"]);
+    assert.equal(list.redraw({ id: "item-11", label: "pending" }), true);
+    await finish(page, drawing);
+    assert.equal(list.nodeOf("item-10").textContent, "item 10 new");
+    assert.equal(list.nodeOf("item-11").textContent, "pending");
+    assert.equal(calls.updated.filter(id => id === "item-11").length, 1);
+    await finish(page, list.set(data));
+    assert.equal(list.nodeOf("item-11").textContent, "item 11");
+  });
+
+  it("an update that throws half way is reported, and the next set() draws the row again, also with the item from before", async () => {
+    const page = openPage();
+    const { list } = fixture(page, {
+      update: (node, item) => {
+        node.textContent = item.label;
+        if (item.label === "broken") throw new Error("cannot draw");
+      },
+    });
+    const data = items(2);
+    await finish(page, list.set(data));
+    await finish(page, list.set([data[0], { id: "item-1", label: "broken" }]));
+    assert.deepEqual(page.errors, ["cannot draw"]);
+    await finish(page, list.set(data));
+    assert.equal(list.nodeOf("item-1").textContent, "item 1");
+  });
+
   it("each row carries its key as data-key, duplicates keep the first item and size counts the items", async () => {
     const page = openPage();
     const { list, container } = fixture(page);

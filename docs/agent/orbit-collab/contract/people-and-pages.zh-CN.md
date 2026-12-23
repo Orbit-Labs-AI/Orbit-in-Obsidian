@@ -152,6 +152,7 @@ Orbit 怎样知道成员是谁，成员的名片和文件夹是什么，页面�
 
 - `op` 是 `update`、`move`（`from` 是旧路径）、`owner`（移交，带有 `from` 和 `to`）、`delete` 或 `restore`。
 - `doc` 是记录的 ID。`after` 是写的人最后看到的那一行的 SHA-256 的开头。`gone` 是上一个用这个名称的页面离开时的提交；没有过这样的页面时是 `""`。
+- 只有 Git 在 `path` 上记着的页面和写的人那台设备上的不是同一页时，行里才有 `ahead`：`{ "head": "<commit>", "to": "<path>", "by": "<login>" }`。`head` 是那台设备读过的最后一次提交。`to` 是 Git 记着的那一页当时已经去了哪里，已删除时是 `""`。`by` 是这位成员。
 
 ### 读取
 
@@ -201,7 +202,7 @@ Orbit 怎样知道成员是谁，成员的名片和文件夹是什么，页面�
 
 1. 在 Obsidian 里改名时，那台设备写一行 `move`。由 Git、Agent 或在 Obsidian 之外改名的，从 Git 历史里找出（见[文档生命周期](lifecycle.zh-CN.md)页）。
 2. 记录属于写这一行时用着这个名称的页面，不属于名称本身。使用旧名称的新页面从头开始，没有这份记录。
-3. `gone` 不靠时钟就能分清两者。没有它时，按时间判断。
+3. `gone` 不靠时钟就能分清两者；改名还没提交时，靠 `ahead` 分清（见[认出是哪一页](lifecycle.zh-CN.md#认出是哪一页)第 4 条）。没有 `gone` 时，按时间判断。
 4. 改名后的页面还没到达一台设备时，原处的页面在那里保留这份记录，所以限制中途不会放开。
 5. 通过 Orbit 删除时写一行 `delete`，下一个同名页面从头开始，没有这份记录。原来的页面回来时，`restore` 会把记录连同 `documentId` 一起带回来。
    - 如果同一时间有人给这个页面改了名，页面以新名称留了下来，这次删除就不算数，不管是在 Obsidian 里还是用 Git 改的名。等它在新名称下也被删除，这份记录才关闭。
@@ -271,4 +272,4 @@ Orbit Sync 提交时按同样的规则判断，依据是已提交的行（`foldD
 - 0.1.0-dev.16 及之前，页面的所有者写在 `orbit_owner`，审阅人写在 `orbit_reviewers`，Agent 的页面带有 `origin: agent`。新属性缺少时，Orbit 仍读取它们。`document.normalizeAll` 加上 `final: true`，会为整个知识库一次性迁移；没有所有者的页面，这时以 `Author` 里的第一位成员为所有者。
 - 更早的有 `orbit_author`、`author`、`authors`、`agent` 和 `agents`。Orbit 下次写属性时，会把它们并入 `Author` 和 `Agent`，除非其中有不是登录名的值。
 - 0.1.0-dev.19 及之前，共享记录的字段写在页面里：`orbit_permission`、`orbit_editors`、`orbit_priority`、`orbit_assignees`、`orbit_decision` 和 `orbit_document_id`。记录里没有某个字段的值时，页面里的仍然算数。
-- 0.1.0-dev.20 到 0.1.0-dev.22 写的行没有 `doc`、`after` 和 `gone`，仍然算数；这些版本能读所有的行，但不会据此阻止任何人编辑页面。
+- 0.1.0-dev.20 到 0.1.0-dev.22 写的行没有 `doc`、`after`、`gone` 和 `ahead`，仍然算数；这些版本能读所有的行，但不会据此阻止任何人编辑页面。

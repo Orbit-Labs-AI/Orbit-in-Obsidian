@@ -9,7 +9,7 @@ const {
   isAncestor, revParseHead, loginOf, lf, pathKey, bytesForBlob,
 } = require("./git");
 const { isProtected, topOf, keptFolder, KEPT_DIR } = require("./protection");
-const { isGitattributes } = require("./config-policy");
+const { isGitattributes, classify: teamFile } = require("./config-policy");
 const { doubtful, lostFiles } = require("./deletions");
 const { mergeFile, conflictsIn, copyPath, isCopyOf, extension } = require("./merge");
 const { movesToMerge } = require("./known-moves");
@@ -34,7 +34,7 @@ const storeCanon = p => layoutMod.canonicalPath(p), within = (p, f) => layoutMod
 const PAUSE = "orbit-sync.pause", REMOTE_TIP = "orbit-sync/remote-tip";
 const MAINTAINED = "orbit-sync/maintenance.json", HELD_DELETES = "orbit-sync/held-deletes.json";
 const TRANSPORT_FILE = "orbit-sync/transport.json", MOVES_LOG = "orbit-sync/private-moves.jsonl";
-const MAX_EMPTIED = 200;
+const MAX_EMPTIED = 200, READ_ONLY = { GIT_OPTIONAL_LOCKS: "0" };
 const DAY = 24 * 3600000, KEEP_DAYS = 30, STALE_LOCK = 10 * 60000, MIN_GIT = [2, 38];
 const BACKOFF = [10000, 30000, 60000, 300000], AUTH_RETRY = 300000, ERROR_RETRY = 60000, PUSH_TRIES = 6;
 const DEBOUNCE = 3000, MAX_WAIT = 15000, MAX_BYTES = 50 * 1048576, CAP = 20480, HOT_MS = 3000;
@@ -782,6 +782,7 @@ class SyncEngine {
       this.state.reason = reason;
       await this.returnTaken();
       await this.refreshPending();
+      await this.loadRecords();
       await this.finishPull(repo);
       const full = reason !== "hot" && (this.dirty || FORCED.has(reason) || this.clock.now() - this.lastFull >= FULL_CHECK_MS);
       const commitStep = async flush => {
@@ -1334,9 +1335,10 @@ class SyncEngine {
     const stagedByHand = new Set(entries.filter(e => e.x !== " " && e.x !== "?").flatMap(e => [e.path, e.from].filter(Boolean)));
     index.begin({ parent, staged: stagedByHand, deleted: new Set(list.filter(deletedOf).map(i => i.path)), leaving: caseVariant });
     const changed = entries.filter(e => tracked.has(e.path) && !deletedOf(e)).map(e => e.path), going = new Set(stage);
-    const unread = await this.holdEmptied(changed.filter(p => going.has(p)), changed.filter(p => !going.has(p)));
+    const pages = new Map([...this.renames.pages()].filter(([p, from]) => tracked.has(from) && (p === from || pathKey(p) !== pathKey(from)))), renamed = stage.filter(p => pages.has(p) && !tracked.has(p) && !deletedOf(candidates.get(p)));
+    const { unread, left } = await this.holdEmptied([...changed.filter(p => going.has(p)), ...renamed], { later: changed.filter(p => !going.has(p)), pages });
     if (unread.size) { for (const p of unread) skipped.push({ path: p, reason: UNREADABLE }); this.setSkipped(skipped); }
-    stage = stage.filter(p => !unread.has(p) && !this.emptied.has(p));
+    stage = stage.filter(p => !unread.has(p) && !left.includes(p) && !this.emptied.concerns(p));
     const told = new Map([...this.renames.pages(), ...entries.filter(e => e.from && e.x === "R").map(e => [e.path, e.from])]);
     const waiting = taken => [...skipped.map(i => i.path), ...candidates.keys()].filter(p => !tracked.has(p) && !taken.get(p) && !p.endsWith("/"));
     const movesOf = (gone, taken) => ({ gone, told, waiting: waiting(taken), sent: new Map([...taken].filter(([p, entry]) => entry && !tracked.has(p)).map(([p, entry]) => [p, entry.sha])) });
@@ -1356,7 +1358,7 @@ class SyncEngine {
     await this.halfMoves.end(this, waiting(now));
     if (half.size) {
       stage = stage.filter(p => !half.has(p));
-      if (barred.some(i => i.reason === UNREADABLE)) this.dirty = true;
+      if (skipped.some(i => i.reason === UNREADABLE)) this.dirty = true;
       for (const p of half) skipped.push({ path: p, reason: HALF_MOVE });
       this.setSkipped(skipped);
     }
@@ -1496,29 +1498,33 @@ class SyncEngine {
     return restored;
   }
 
-  async holdEmptied(paths, later) {
+  async loadRecords() {
     for (const [record, file] of [[this.emptied, EMPTIED], [this.halfMoves, HALF_MOVES], [this.renames, RENAMES]]) await record.load(this).catch(err => { throw new SyncWait(UNREAD_EMPTIED, `${this._gitRel(file)} (${err?.code || "Error"})`); });
-    const { fresh, unread } = await this.emptied.hold(this, paths, later), files = this.emptied.list(), shown = files.slice(0, MAX_EMPTIED);
+  }
+  async holdEmptied(paths, options) {
+    const { fresh, unread, left } = await this.emptied.hold(this, paths, options), files = this.emptied.list(), shown = files.slice(0, MAX_EMPTIED);
     if (JSON.stringify(shown) !== JSON.stringify(this.state.heldEmptied?.files || [])) this.set({ heldEmptied: files.length ? { count: files.length, files: shown } : null });
     if (fresh.length) {
       this._log("warn", "sync.files-emptied", { count: fresh.length, paths: fresh.slice(0, 20) }, { keep: true });
       this.announce("onEmptied", { count: fresh.length, paths: fresh });
     }
-    return unread;
+    if (left.length) await this.keepHeldForPull(left);
+    return { unread, left };
   }
   async restoreEmptied(paths = this.emptied.paths()) {
     const restored = await this.exclusive(async () => {
       await this.locate();
       await this.assertGoing(DECIDE_LATER);
-      const keptRoot = this._gitRel(keptFolder(this.clock.now())), head = await this.treeEntries("HEAD", paths), done = [];
+      const keptRoot = this._gitRel(keptFolder(this.clock.now())), names = new Map(paths.map(p => [p, this.emptied.teamNameOf(p)])), head = await this.treeEntries("HEAD", [...names.values()]), done = [];
       await this.inFileQueue(async () => {
         for (const p of paths) {
           try {
-            const kept = await this._backupKept(p, keptRoot);
-            if (kept !== undefined && head.has(p) && await this.replaceKept(p, kept, head.get(p))) done.push(p);
+            const kept = await this._backupKept(p, keptRoot), entry = head.get(names.get(p));
+            if (kept !== undefined && entry && await this.replaceKept(p, kept, entry)) done.push(p);
           } catch (err) { this._log("warn", "sync.emptied-kept-waiting", { path: p, error: String(err?.code || err?.name || "Error") }); }
         }
-        if (done.length) await this.setIndex(done.map(p => [p, head.get(p)]));
+        const same = done.filter(p => names.get(p) === p);
+        if (same.length) await this.setIndex(same.map(p => [p, head.get(p)]));
       });
       await this.emptied.settle(this, done);
       this._log("info", "sync.emptied-restored", { count: done.length, paths: done.slice(0, 20) }, { keep: true });
@@ -1644,6 +1650,7 @@ class SyncEngine {
     return pathClashes([...listed], changed, this.settings.configDir || ".obsidian");
   }
   isConfig(p) { return inConfig(p, this.settings.configDir) || isGitattributes(p); }
+  isJudged(p) { return this.isConfig(p) || Boolean(teamFile(p, this.settings.configDir)); }
   async settingsBefore(added, aside) {
     const here = new Map(), copies = new Map(aside.map(i => [i.path, i.copy]));
     for (const p of added.filter(i => this.isConfig(i))) {
@@ -1666,7 +1673,7 @@ class SyncEngine {
     }
   }
   async verifyPulledObsidian(changed, before, here = new Map()) {
-    if (!changed.some(p => this.isConfig(p)) || !this.hooks.verifyObsidian) return [];
+    if (!changed.some(p => this.isJudged(p)) || !this.hooks.verifyObsidian) return [];
     const res = await this.hooks.verifyObsidian({ changed, before, here, git: this.git });
     const raw = Array.isArray(res) ? res : (res?.rolledBack || res?.untrusted || []);
     const rolled = raw.map(i => (typeof i === "string" ? i : i?.path)).filter(Boolean);
@@ -1736,12 +1743,19 @@ class SyncEngine {
       ...(c.pointer !== undefined ? { pointer: c.pointer } : {}), ...(c.deletedBy ? { deletedBy: c.deletedBy } : {}), ...extra,
     };
   }
+  async addedIn(files) {
+    const log = await this.git.text(["log", "--no-show-signature", "--full-history", "-m", "--topo-order", "--diff-filter=A", "--name-only", "-z", "--format=%x01%H %P%x01", "HEAD", "--", ...files], { env: READ_ONLY });
+    const added = new Map(), parts = log.split("\x01");
+    for (let i = 1; i < parts.length; i += 2) {
+      const [sha, ...parents] = parts[i].split(" ").filter(Boolean);
+      for (const name of parts[i + 1].split("\0").map(part => part.trim()).filter(Boolean)) added.set(nodePath.posix.basename(name), { sha, parents });
+    }
+    return added;
+  }
   async changedSince(records, p, was = p) {
-    const env = { GIT_OPTIONAL_LOCKS: "0" };
-    const added = await this.git.text(["log", "--no-show-signature", "--full-history", "-m", "--topo-order", "--diff-filter=A", "--format=%H %P", "HEAD", "--", ...records], { env });
-    const [first, parent] = added.trim().split("\n").at(-1).split(" ");
+    const env = READ_ONLY, { sha: first, parents } = [...(await this.addedIn(records)).values()].at(-1) || {};
     if (!first) return null;
-    if (!parent) {
+    if (!parents.length) {
       const raw = await this.git.text(["cat-file", "commit", first], { env });
       if (!/^tree [0-9a-f]+\nauthor /.test(raw)) return null;
     }
@@ -1755,16 +1769,16 @@ class SyncEngine {
   }
   async conflictItems(list, at) {
     const members = (await this.hooks.members?.()) || [], oursLogin = await this.localLogin(), items = [];
-    const authors = await this.authorsFor("HEAD", list.map(e => e.theirsPath || e.path), members), byPath = new Map();
+    const authors = await this.authorsFor("HEAD", list.filter(e => e.theirsLogin === undefined).map(e => e.path), members), byPath = new Map(), theirsOf = e => e.theirsLogin ?? (authors.get(e.path) || "");
     for (const e of list) { if (!byPath.has(e.path)) byPath.set(e.path, []); byPath.get(e.path).push(e); }
     for (const [p, entries] of byPath) {
       const limit = Math.min(entries.length, 100);
       for (let i = 0; i < limit; i++) {
-        const { conflict: c, theirs, theirsPath } = entries[i], logins = [oursLogin, authors.get(theirsPath || p) || ""], item = this.makeConflictItem(p, c, at, ...(c.kind === "moved" ? logins.reverse() : logins));
+        const { conflict: c, theirs } = entries[i], logins = [oursLogin, theirsOf(entries[i])], item = this.makeConflictItem(p, c, at, ...(c.kind === "moved" ? logins.reverse() : logins));
         items.push({ item, copy: this.capConflictItem(item, theirs, at) ? theirs : null });
       }
       if (entries.length > limit) {
-        const first = entries[limit], tl = authors.get(first.theirsPath || p) || "";
+        const first = entries[limit], tl = theirsOf(first);
         const item = this.makeConflictItem(p, { kind: "text", line: first.conflict.line, from: first.conflict.from, to: first.conflict.to, copyPath: copyPath(p, tl, new Date(at)) }, at, oursLogin, tl);
         items.push({ item, copy: first.theirs });
       }
@@ -1936,7 +1950,7 @@ class SyncEngine {
           const dev = deviceFile(target), keep = dev && ((await deviceSide(target, dev)) === "ours" ? a : b);
           if (dev) await (keep ? putEntry(target, keep.mode, keep.sha) : drop(target));
           else if (a && b) await merge(target, base, await blob(a), await blob(b), a.mode, names);
-          else await keepOne(target, { base, mine: a, other: b }, names);
+          else await keepOne(target, { base, mine: a, other: b }, toOurs || toTheirs ? names : { ...names, base: r.base });
           if (!toOurs) await collision(target, left.get(target), ours); else if (!toTheirs) await collision(target, right.get(target), theirs);
           continue;
         }

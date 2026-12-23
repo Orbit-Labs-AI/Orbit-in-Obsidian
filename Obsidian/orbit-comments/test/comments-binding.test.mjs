@@ -353,6 +353,48 @@ for (const ids of [["", ""], IDS]) for (const together of [true, false]) test(`a
   assert.deepEqual(await threadOf(await scene.restart()), ["attached", ASIDE, 0, 1]);
 });
 
+const DRAFT = "Notes/Draft plan.md", NAMED_NOW = {
+  "a draft": { files: { [PLAN]: LAST, [DRAFT]: THIS }, commits: [MOVED_ASIDE, [["R", PLAN, THIS, DRAFT]]], take: async scene => { await scene.rename(PLAN, ASIDE); await scene.rename(DRAFT, PLAN); await scene.scan(); } },
+  "a new page": { files: { [PLAN]: LAST }, commits: [MOVED_ASIDE, NEW_PLAN], take: async scene => { await scene.rename(PLAN, ASIDE); await scene.vault.create(PLAN, THIS); await scene.scan(); } },
+};
+async function committedByOrbitSync(scene, commits) {
+  const events = scene.journal.list("comment").flatMap(({ heads }) => heads).map(event => ["A", scene.vault.getFiles().find(({ name }) => name === `${event}.json`).path, "{}"]);
+  for (const changes of [...commits.slice(0, -1), [...commits.at(-1), ...events]]) scene.history.commit(changes, { login: "alice", time: scene.clock.now() });
+  await scene.readMoves();
+  await scene.scan();
+}
+
+for (const [what, { files, commits, take }] of Object.entries(NAMED_NOW)) {
+  test(`unsent words on ${what} that has just taken the name of a page stay there when Orbit Sync commits both renames, also after a restart, and are sent there`, async t => {
+    const scene = await openVault(t, { files }), wordsOn = async (each, path) => { const words = (await each.open(path, LINE)).editor.getValue(); each.plugin.popover.close(); return words; };
+    await take(scene);
+    await scene.open(PLAN, LINE);
+    scene.write(WORDS);
+    scene.plugin.popover.close();
+    await scene.clock.advance(minutes(60));
+    await committedByOrbitSync(scene, commits);
+    assert.deepEqual([await wordsOn(scene, PLAN), await wordsOn(scene, ASIDE)], [WORDS, ""]);
+    const later = await scene.restart();
+    assert.deepEqual([await wordsOn(later, PLAN), await wordsOn(later, ASIDE)], [WORDS, ""]);
+    await later.open(PLAN, LINE);
+    await later.send();
+    assert.deepEqual(later.comments(), [[PLAN, WORDS]]);
+  });
+
+  test(`a thread on ${what} that has just taken the name of a page stays there when Orbit Sync commits both renames, also after a restart`, async t => {
+    const scene = await openVault(t, { files }), isDraft = DRAFT in files;
+    if (!isDraft) await take(scene);
+    await scene.open(isDraft ? DRAFT : PLAN, LINE);
+    scene.write(WORDS);
+    await scene.send();
+    if (isDraft) { await committedByOrbitSync(scene, [[]]); await take(scene); }
+    assert.deepEqual(await threadOf(scene), ["attached", PLAN, 1, 0]);
+    await committedByOrbitSync(scene, commits);
+    assert.deepEqual(await threadOf(scene), ["attached", PLAN, 1, 0]);
+    assert.deepEqual(await threadOf(await scene.restart()), ["attached", PLAN, 1, 0]);
+  });
+}
+
 test("a thread goes with its page in this session although a colleague's clock says that the page moved before the comment was written", async t => {
   const scene = await commentedPage(t, LAST);
   await scene.pull([MOVED_ASIDE, NEW_PLAN], { time: scene.clock.now() - minutes(60) });

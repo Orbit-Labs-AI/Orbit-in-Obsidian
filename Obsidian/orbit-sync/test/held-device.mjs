@@ -143,7 +143,7 @@ function openDevice(team, dir, login, options = {}) {
     },
     async restarted(seen) {
       const until = Date.now() + 30000;
-      while (Date.now() < until && !device.config.reloads.has(SELF) && (device.plugins.evaluated.length === seen || globalThis[RELOADING])) await new Promise(resolve => setTimeout(resolve, 10));
+      while (Date.now() < until && (device.config.reloadingNow || (!device.config.reloads.has(SELF) && (device.plugins.evaluated.length === seen || globalThis[RELOADING])))) await new Promise(resolve => setTimeout(resolve, 10));
     },
     async cycle(reason = "manual", { reloads = true } = {}) { await device.engine.cycle(reason); await device.settle(); if (reloads) await device.reloads(); return device; },
     async loadPlugins() {

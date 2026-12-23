@@ -371,7 +371,7 @@ class SyncPanel extends Modal {
       title.setAttribute("title", label);
       const notes = [
         i.guess ? t("paired by file name") : "",
-        i.orphan ? t("the team deleted or moved this note; your version stays here as a new file") : "",
+        i.orphan ? t("the team deleted this note, or moved it where Orbit Sync could not follow; your version stays here as a new file") : "",
         i.conflicts ? t("{count} conflicts with the team's version, recorded when it syncs", { count: i.conflicts }) : "",
       ].filter(Boolean);
       if (notes.length) kit.el(title, "div", "orbit-ui-meta", notes.join(" · "));
@@ -403,7 +403,7 @@ class SyncPanel extends Modal {
       meta(box2, n.kind === "restored"
         ? t("{path}: the team changed this file, so the pull brought it back; your deletion no longer applies.", { path: n.path })
         : n.kind === "orphan"
-          ? t("{path}: the team deleted or moved this note; your version stays here as a new file, still held.", { path: n.path })
+          ? t("{path}: the team deleted this note, or moved it where Orbit Sync could not follow; your version stays here as a new file.", { path: n.path })
           : t("{path}: a newer file took its place during a pull; your version was saved in {folder}.", { path: n.path, folder: n.kept || ".git/orbit-sync/kept/" }));
     }
     smallBtn(kit.el(box2, "div", "orbit-sync-panel-actions"), t("Got it"), this.act(() => p.accessRequest({ action: "dismiss" })), "dismiss");
@@ -905,6 +905,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         foreignSigners: cfg("foreignSigners", false),
         afterRevert: ps => this.configSync?.afterRevert?.(ps),
         keepsLocal: cfg("keepsLocal", false),
+        countedVersion: cfg("countedVersion", undefined),
         settleConfig: cfg("settleConfig", null),
         members: () => this.membersList(),
         devices: () => {

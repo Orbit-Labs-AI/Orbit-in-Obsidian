@@ -27,8 +27,8 @@ describe("a vote with a deadline", () => {
     await bob.journal.load();
     await bob.journal.mutate("ballot", mine, ballot(ID, { choices: ["b"] }));
     assert.equal(flags(), 1);
+    bob.clock.setWallClock(now + 3_600_000);
     await bob.journal.mutate("ballot", mine, ballot(ID, { choices: ["b"] }), { expectedHeads: bob.journal.get("ballot", mine).heads });
-    assert.equal((await bob.journal.persistExtension(ID, { now: now + 3_600_000 })).extended, false);
     assert.equal(flags(), 1);
 
     await alice.pull(bob);

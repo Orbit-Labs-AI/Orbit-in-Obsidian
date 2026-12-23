@@ -39,12 +39,23 @@ class PullPart {
     return rawChanges(await this.git.fields(["diff", "--raw", "--no-abbrev", "--no-renames", "-z", before, target]));
   }
 
-  async loadPull() {
+  async pullRecord() {
     const { value: pull = null, failed, unreadable } = await this.readJson(PULL, readPull);
     if (failed) throw new SyncWait(UNREADABLE, `${this._gitRel(PULL)} (${failed.code || "Error"})`);
     if (unreadable) throw new SyncStop("blocked", DAMAGED, this._gitRel(PULL));
+    return pull;
+  }
+
+  async loadPull() {
+    const pull = await this.pullRecord();
     this.unsettled = new Set(pull?.files.keys());
     return pull;
+  }
+
+  async arriving(p, head) {
+    await this.locate();
+    const pull = await this.pullRecord(), f = pull?.before === head && pull.target !== head && pull.files.get(p);
+    return f ? [oidOf(f.now), ...(f.seen || [])] : [];
   }
 
   async savePull(pull) {
@@ -92,7 +103,7 @@ class PullPart {
 
   async lendable(own) {
     const lends = new Map(), keeps = async p => (await this.hooks.keepsLocal?.(p)) === true;
-    for (const [p, blob] of own) if (blob && this.isConfig(p) && await keeps(p).catch(() => false)) lends.set(p, blob);
+    for (const [p, blob] of own) if (blob && this.isJudged(p) && await keeps(p).catch(() => false)) lends.set(p, blob);
     return lends;
   }
 
@@ -125,7 +136,7 @@ class PullPart {
       await copyIndex(this.fs, this.gitFile("index"), index).catch(err => { if (!isGone(err)) throw err; });
       await this.setIndex(deletionsFirst(all).map(f => [f.path, f.now]), { env: { GIT_INDEX_FILE: index } });
       await vaultFiles.stage(id, index, free.filter(f => f.now));
-      const lends = await this.lendable(await vaultFiles.changed(free.filter(f => this.isConfig(f.path))));
+      const lends = await this.lendable(await vaultFiles.changed(free.filter(f => this.isJudged(f.path))));
       if (save) await this.savePull({ branch, before, target, files });
       await this.expectNotes(free, target);
       this.markSelfWrite(free.map(f => f.path), 3000, new Map(free.map(f => [f.path, oidOf(f.now)])));
@@ -162,15 +173,16 @@ class PullPart {
   }
 
   async takeAlong(mine, waits, target) {
-    const left = mine.filter(f => f.was && !f.now && !this.emptied.has(f.path) && !this.heldOrphans.has(f.path) && !this.isConfig(f.path));
+    const left = mine.filter(f => f.was && !f.now && !this.emptied.concerns(f.path) && !this.isConfig(f.path));
     if (!left.length) return mine;
     const places = await this.placesOf(left, target), team = await this.treeEntries(target, [...places.values()].filter(Boolean)), pending = await this.loadPending(), own = new Set(mine);
     for (const f of left) {
       const { path: from, base } = f, path = places.get(from), now = team.get(path), known = pending.get(path);
       if (!now || (known && known.base !== base)) continue;
       if (!known) { pending.set(path, { base, at: this.clock.now() }); await this.writePending(); }
-      const carried = await this.inFileQueue(() => this.vaultFiles.carry(from, path, now.sha)).catch(() => null);
-      if (!carried) { if (!known) await this.dropPending([path]); continue; }
+      const records = await this.heldConflicts.follow(from, path), carried = await this.inFileQueue(() => this.vaultFiles.carry(from, path, now.sha)).catch(() => null);
+      if (!carried) { await this.heldConflicts.follow(path, from, records); if (!known) await this.dropPending([path]); continue; }
+      this.heldOrphans.delete(from);
       own.delete(f);
       own.add({ ...f, path, now });
       if (!carried.gone) waits.push({ ...f, seen: [...(f.seen || []), carried.oid] });
@@ -234,7 +246,7 @@ class PullPart {
       let here = landed.filter(f => f.before === before);
       try { await this.verifyPulledObsidian(here.map(f => f.path), before, hereOf(files)); }
       catch (err) {
-        for (const f of here) if (this.isConfig(f.path)) left.set(f.path, f);
+        for (const f of here) if (this.isJudged(f.path)) left.set(f.path, f);
         here = here.filter(f => !left.has(f.path));
         this._log("warn", "sync.pull-unchecked", { error: String(err?.name || "Error"), count: left.size }, { keep: true });
       }
@@ -251,7 +263,7 @@ class PullPart {
   async noteDeletedByTeam(paths) {
     if (!paths.length) return;
     const { lower } = await this.trackedFiles(this.repo), conflict = { kind: "deleted", deletedBy: "theirs" }, list = paths.filter(p => !lower.has(pathKey(p)));
-    await this.recordEditorConflicts(list.map(p => ({ path: p, conflict, theirs: Buffer.alloc(0), theirsPath: p })), this.clock.now());
+    await this.recordEditorConflicts(list.map(p => ({ path: p, conflict, theirs: Buffer.alloc(0) })), this.clock.now());
   }
 }
 

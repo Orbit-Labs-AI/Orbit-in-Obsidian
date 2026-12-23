@@ -37,7 +37,7 @@ function taskRelations(snapshot) {
     if (v.parentId && v.parentId !== task.id) push(children, v.parentId, task);
     if (Array.isArray(v.blockedBy)) for (const id of new Set(v.blockedBy)) if (id && id !== task.id) push(blocking, id, task);
     if (!task.source?.managed) continue;
-    if (v.sourceId && !converted.has(v.sourceId)) converted.set(v.sourceId, task);
+    if (v.sourceId && (!converted.has(v.sourceId) || (v.createdBy === snapshot.actor && converted.get(v.sourceId).values.createdBy !== snapshot.actor))) converted.set(v.sourceId, task);
     for (const id of Array.isArray(v.mentions) ? v.mentions : []) if (!holders.has(id)) holders.set(id, task);
   }
   const index = taskIndexOf(tasks);

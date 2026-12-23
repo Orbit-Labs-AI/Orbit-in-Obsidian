@@ -10,13 +10,17 @@ class DraftPages {
   constructor({ comments = null, moves = null, fileAt = null } = {}) { Object.assign(this, { comments, moves, fileAt }); }
 
   bind({ path, documentKey = "" }, account = "") {
-    return { account, documentKey, path, file: this.fileAt?.(path) || null, since: Date.now(), gone: this.goneFrom(path) };
+    return { account, documentKey, path, file: this.fileAt?.(path) || null, ...this.seenAt(path) };
   }
 
   knows(path) { return safe(() => this.moves.ready(path)) === true; }
-  goneFrom(path) { return safe(() => this.moves.leftFrom(path).gone) ?? undefined; }
-  trail({ path, since, gone }) {
-    const places = this.knows(path) && safe(() => this.moves.trail(path, { since, gone, here: true }));
+  seenAt(path) {
+    const { gone, ahead } = safe(() => this.moves.leftFrom(path)) || {};
+    return { since: Date.now(), gone, ahead };
+  }
+  goneFrom(path) { return this.seenAt(path).gone; }
+  trail({ path, since, gone, ahead }) {
+    const places = this.knows(path) && safe(() => this.moves.trail(path, { since, gone, ahead, here: true }));
     return places && places.every(place => this.knows(place)) ? places : null;
   }
   withKey(key) { return (safe(() => this.comments.documents()) || []).filter(d => d.documentKey === key).map(d => d.path); }
@@ -49,7 +53,7 @@ class DraftPages {
   follow(bound, from, to) {
     const path = carried(bound.path, from, to), known = path && this.trail(bound);
     if (!path || (known && !known.some(p => [bound.path, path].some(q => nfc(p) === nfc(q))))) return false;
-    Object.assign(bound, { path, since: Date.now(), gone: this.goneFrom(path) });
+    Object.assign(bound, { path, ...this.seenAt(path) });
     return true;
   }
 

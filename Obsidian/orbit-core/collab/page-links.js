@@ -12,8 +12,8 @@ function whenWritten(record, field) {
 }
 
 function whenTaskLinked(task) {
-  const { createdAt, updatedAt } = task?.values || {};
-  return whenWritten(task, "note") || { since: Date.parse(createdAt) || 0, until: Date.parse(updatedAt) || Number.MAX_SAFE_INTEGER };
+  const { createdAt, createdBy = "", updatedAt } = task?.values || {};
+  return whenWritten(task, "note") || { since: Date.parse(createdAt) || 0, until: Date.parse(updatedAt) || Number.MAX_SAFE_INTEGER, writer: createdBy };
 }
 
 function linksAfter(held, step, moves) {

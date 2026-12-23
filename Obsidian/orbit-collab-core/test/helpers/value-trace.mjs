@@ -2,15 +2,18 @@ import { expressionEnd, isMemberName, isName, isPunct, literalText } from "./sou
 
 export const EACH = Symbol("each element");
 export const ANY = Symbol("any property");
+export const KEYS = Symbol("the names of the properties");
 const CALL = Symbol("the result of the call");
 const REST = Symbol("the remaining arguments");
 const DECLARERS = new Set(["const", "let", "var"]);
 const LOOP_KEYWORDS = new Set(["if", "for", "while"]);
 const PREFIX_KEYWORDS = new Set(["return", "await", "of", "in", "typeof", "void", "delete", "new", "throw", "case", "yield", "else", "if", "for", "while", "switch", "instanceof"]);
 const ELEMENT_READERS = new Set(["map", "flatMap", "forEach", "filter", "some", "every", "find"]);
+const KEY_READERS = new Set(["keys", "getOwnPropertyNames"]);
 const SAME_ELEMENTS = new Set(["filter", "slice", "sort", "reverse", "concat"]);
 const EXPRESSION_OPENERS = new Set(["(", "[", "{", ",", ";", "=", "=>", "||=", "??="]);
 const ALTERNATIVES = new Set(["||", "??", "&&", "?", ":", "=", "||=", "??="]);
+const JOINERS = new Set(["+"]);
 const declarations = new WeakMap();
 const functionStarts = new WeakMap();
 
@@ -190,17 +193,21 @@ function propertiesOf(model, open) {
     const key = tokens[item.start];
     if (isPunct(key, "...")) return { spread: { start: item.start + 1, end: item.end } };
     const keyEnd = isPunct(key, "[") ? partner[item.start] : item.start;
-    if (isPunct(tokens[keyEnd + 1], ":")) return { name: literalText(key) ?? key.value, value: { start: keyEnd + 2, end: item.end } };
-    return item.start === item.end ? { name: key.value, value: item } : { name: "", value: null };
+    if (isPunct(tokens[keyEnd + 1], ":")) return { name: isPunct(key, "[") ? "" : literalText(key) ?? key.value, value: { start: keyEnd + 2, end: item.end }, index: item.start };
+    if (item.start === item.end) return { name: key.value, value: item, index: item.start };
+    let open = item.start;
+    while (open < item.end && !isPunct(tokens[open], "(") && !isPunct(tokens[open], "[")) open += 1;
+    const accessor = open - item.start === 2 && (isName(key, "get") || isName(key, "set"));
+    return { name: isPunct(tokens[open], "(") ? literalText(tokens[open - 1]) ?? tokens[open - 1].value : "", value: null, role: accessor ? key.value : "", index: item.start };
   });
 }
 
-function partsOf(model, { start, end }) {
+function partsOf(model, { start, end }, separators = ALTERNATIVES) {
   const { tokens } = model;
   const parts = [];
   let from = start;
   for (let index = start; index <= end; index = lastPartner(model, index) + 1) {
-    if (tokens[index].type !== "punct" || !ALTERNATIVES.has(tokens[index].value)) continue;
+    if (tokens[index].type !== "punct" || !separators.has(tokens[index].value)) continue;
     parts.push({ start: from, end: index - 1 });
     from = index + 1;
   }
@@ -216,12 +223,19 @@ function traceCall(model, range, path, seen) {
   if (name === "require" && callee === range.start) return first ? [{ kind: "import", specifier: literalText(tokens[first.start]), path, index: callee }] : [];
   if (name === "freeze" || (name === "Set" && isName(tokens[range.start], "new"))) return first ? trace(model, first, path, seen) : [];
   if (isName(tokens[callee - 2], "Object")) {
+    if (KEY_READERS.has(name) && path[0] === EACH) return trace(model, first, [KEYS], seen);
+    if (name === "entries" && path[0] === EACH && path[1] === 0) return trace(model, first, [KEYS], seen);
+    if (name === "getOwnPropertyDescriptors") return trace(model, first, path, seen);
     if (name === "values" && path[0] === EACH) return trace(model, first, [ANY, ...path.slice(1)], seen);
     return name === "entries" && path[0] === EACH && path[1] === 1 ? trace(model, first, [ANY, ...path.slice(2)], seen) : [];
   }
   if (isMemberName(model, callee)) {
     const receiver = { start: range.start, end: callee - 2 };
     if (SAME_ELEMENTS.has(name)) return trace(model, receiver, path, seen);
+    if (name === "split" && path[0] === EACH && path.length === 1 && first) {
+      const separator = literalText(tokens[first.start]);
+      return trace(model, receiver, [], seen).flatMap(leaf => (leaf.kind === "text" ? leaf.text.split(separator).map(text => ({ ...leaf, text })) : []));
+    }
     if (name === "find") return trace(model, receiver, [EACH, ...path], seen);
     const made = first && name === "map" && path[0] === EACH ? functionAt(model, first.start) : null;
     return made ? returnedBy(model, made).flatMap(result => trace(model, result, path.slice(1), seen)) : [];
@@ -257,6 +271,11 @@ export function trace(model, range, path = [], seen = new Set()) {
   if (fn && fn.bodyEnd === end) return traceFunction(model, fn, path, seen);
   const parts = partsOf(model, range);
   if (parts.length > 1) return parts.flatMap(part => trace(model, part, path, seen));
+  const summands = path.length ? [] : partsOf(model, range, JOINERS);
+  if (summands.length > 1) {
+    return summands.map(part => trace(model, part, [], seen).filter(({ kind }) => kind === "text"))
+      .reduce((joined, texts) => joined.flatMap(before => texts.map(after => ({ ...before, text: before.text + after.text }))));
+  }
   const first = tokens[start];
   const last = tokens[end];
   const whole = lastPartner(model, start) === end;
@@ -278,8 +297,9 @@ export function trace(model, range, path = [], seen = new Set()) {
       : trace(model, item, path.slice(1), seen)));
   }
   if (whole && isPunct(first, "{")) {
-    return propertiesOf(model, start).flatMap(({ name, value, spread }) => {
+    return propertiesOf(model, start).flatMap(({ name, value, spread, role = "", index }) => {
       if (spread) return trace(model, spread, path, seen);
+      if (path[0] === KEYS) return name ? [{ kind: "text", text: name, role, index }] : [];
       return value && (path[0] === ANY || path[0] === name) ? trace(model, value, path.slice(1), seen) : [];
     });
   }

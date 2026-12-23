@@ -152,6 +152,29 @@ test("an own update that cannot be written stays waiting, and Orbit Sync does no
   assert.deepEqual([bob.plugins.evaluated.filter(item => item.startsWith(SELF)), bob.read(OWN), fs.existsSync(`${bob.dir}/.git/orbit-sync/held-config.json`)], [[], `${SELF} v1\n`, true]);
 }));
 
+test("Orbit Sync restarts once when it is asked again while a restart is under way, and not at all when it was turned off meanwhile", async () => {
+  for (const isOff of [false, true]) await withTeam(listed, async team => {
+    const bob = await team.device("bob").start(), unloading = new AbortController(), { config } = bob, seen = bob.plugins.evaluated.length, asked = [];
+    bob.plugin.unloading = unloading;
+    team.push("the next Orbit Sync", release({ tasks: "v1", [SELF]: "v2" }));
+    await bob.cycle("manual", { reloads: false });
+    const { takeOwnUpdate } = config;
+    let open = null;
+    const gate = new Promise(resolve => { open = resolve; });
+    config.takeOwnUpdate = async () => { asked.push(config.reloads.size); await gate; return takeOwnUpdate.call(config); };
+    for (let round = 0; round < 2; round++) {
+      config.reloads.set(SELF, { settings: false });
+      await config.runReloads();
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
+    if (isOff) { unloading.abort(); config.stop(); }
+    open();
+    await bob.restarted(seen);
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert.deepEqual([asked.length, bob.plugins.evaluated.slice(seen)], [1, isOff ? [] : [`${SELF} v2`]]);
+  });
+});
+
 for (const [what, next, waits] of [["an earlier build, which does not know that a pulled file is still to come, waits until the file is here", "v0", true], ["a newer build does not wait for a pulled file that is still to come", "orbit-sync/pull.json v2", false]]) {
   test(`when Orbit Sync itself changes, ${what}`, () => withTeam({ ...listed, "notes/a.md": "one\n" }, async team => {
     const bob = await team.device("bob", { enabled: ["tasks"] }).start(), notes = path.join(bob.dir, "notes"), loaded = [];

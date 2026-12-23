@@ -4,6 +4,7 @@ const { inStore } = require("../../orbit-collab-core/store-layout");
 const { FEED, RECENT } = require("../../orbit-collab-core/notifications");
 const { rowId, namesOfPage, partsOf, combined, MAX_PARTS } = require("../../orbit-core/collab/activity-parts");
 const { DAY, headSigOf } = require("./common");
+const { PageOverTime } = require("./page-over-time");
 const { FeedRetries, backoff } = require("./feed-retries");
 
 const QUIET_FAILURES = 2, NAMED_FAILURES = 20;
@@ -194,16 +195,17 @@ class ActivityFeed {
       parseYaml: this.parseYaml, journal, locate: id => api.comments?.location?.(id) ?? null, maintainers,
       takenAt: (p, commit) => namesOfPage(api.moves, p, { commit, since: started })[0].took, ...extra,
     });
-    const analyzePages = async (from, to, scope) => {
-      const last = commits[index.get(to)];
+    const analyzePage = async (from, page, scope) => {
+      const to = page.last, last = commits[index.get(to)], names = page.names, was = await page.nameAt(from);
       let span;
       if (last?.parents?.length === 1 && last.parents[0] === from) span = [last];
       else if (graph.has(to) && (from === base || walk(graph, from, base))) {
-        const through = walk(graph, to), before = walk(graph, from), names = new Set(scope.paths);
+        const through = walk(graph, to), before = walk(graph, from);
         span = commits.filter(c => through.has(c.sha) && !before.has(c.sha)
           && (c.paths || []).some(e => names.has(e.path) || names.has(e.oldPath)));
-      } else span = await git.log(from, to, { details: true, paths: scope.paths });
-      return analyze(from, to, { scope, commits: span, limits: UNLIMITED });
+      } else span = await git.log(from, to, { details: true, paths: [...names] });
+      const over = was ? { paths: [page.path], renamed: was === page.path ? null : { path: page.path, oldPath: was } } : { paths: [...names] };
+      return { ...await analyze(from, to, { scope: { ...scope, ...over }, commits: was ? page.commitsUnder(was, span) : span, limits: UNLIMITED }), was };
     };
     if (mem.eventsTo !== head) {
       let from = base, since = commits;
@@ -258,15 +260,16 @@ class ActivityFeed {
         const part = await analyze(unit.base, unit.commit.sha, { scope: { events: false }, commits: [unit.commit], limits: UNLIMITED });
         return { addRows: part.rows, addNotices: part.notices, failed: part.failed || [], drop: null, gone: [] };
       }
-      const scope = { paths: unit.paths, sender: unit.sender, key: unit.key, at: unit.at, events: false,
+      const page = new PageOverTime({ git, moves: api.moves, unit, isNamed: !mem.unnamed });
+      const scope = { sender: unit.sender, key: unit.key, at: unit.at, events: false,
         mentionRead: id => read({ kind: "mention", id, path: unit.path, at: unit.at }) };
-      const part = await analyzePages(unit.base, unit.last, scope);
+      const part = await analyzePage(unit.base, page, scope);
       if (unit.early) part.rows = part.rows.filter(r => r.kind === "mention" || r.kind === "assignment");
       const alone = { addRows: part.rows, addNotices: part.notices, failed: part.failed || [], drop: null, gone: [] };
       if (alone.failed.length) return alone;
-      try { return await joined(unit, part, scope, pending); } catch (error) { return { ...alone, failed: [{ path: unit.path, error }] }; }
+      try { return await joined(unit, page, part, scope, pending); } catch (error) { return { ...alone, failed: [{ path: unit.path, error }] }; }
     };
-    const resumedMentions = async (unit, part, scope, inbox) => {
+    const resumedMentions = async (unit, page, part, scope, inbox) => {
       const other = [];
       const mentions = part.rows.filter(r => r.kind === "mention");
       if (!mentions.length) return other;
@@ -278,7 +281,7 @@ class ActivityFeed {
       if (head) {
         const known = new Set(earlier.flatMap(partsOf));
         if (head === unit.last || mentions.every(r => partsOf(r).every(id => known.has(id)))) return other;
-        const delta = await analyzePages(head, unit.last, scope);
+        const delta = await analyzePage(head, page, scope);
         if (delta.failed?.length) throw delta.failed[0].error;
         fresh = delta.rows.filter(r => r.kind === "mention" && !known.has(r.id));
         const added = new Set(fresh.flatMap(partsOf));
@@ -303,17 +306,17 @@ class ActivityFeed {
       }
       return other;
     };
-    const joined = async (unit, part, scope, pending) => {
+    const joined = async (unit, page, part, scope, pending) => {
       const inbox = this.delivery.state.actors[actor]?.inbox || [];
       const other = part.rows.filter(r => r.kind !== "edit" && r.kind !== "mention");
-      other.push(...await resumedMentions(unit, part, scope, inbox));
+      other.push(...await resumedMentions(unit, page, part, scope, inbox));
       if (unit.early) return { addRows: other, addNotices: part.notices, failed: [], drop: null, gone: [] };
       const editId = (path, key) => rowId(actor, "edit", path, unit.sender, key);
       const ids = unit.paths.map(p => editId(p, unit.key));
       const previous = inbox.find(r => r.kind === "edit" && partsOf(r).some(id => ids.includes(id)));
       const change = ids.find(id => previous?.editHeads?.[id]) || ids[0];
       const prevHead = previous?.editHeads?.[change] || previous?.head;
-      if (previous && (prevHead === unit.last || (unit.at <= previous.at && await this.restored(git, sameText, prevHead, unit.last, unit.paths)))) {
+      if (previous && (prevHead === unit.last || (unit.at <= previous.at && await page.isUnchangedSince(prevHead, sameText)))) {
         return { addRows: other, addNotices: part.notices, failed: [], drop: null, gone: [] };
       }
       const marked = sha => sha && this.readHead?.(actor, change, sha), previousRead = previous && read(previous);
@@ -322,25 +325,31 @@ class ActivityFeed {
       const after = boundary && boundary !== unit.last ? boundary : "";
       const key = after ? `${unit.key}:${after}` : unit.key;
       const own = unit.paths.map(p => editId(p, key));
-      const isSamePage = row => !mem.unnamed && this.placeOf(row, api) === this.placeOf({ path: unit.path, at: unit.at, head: unit.last }, api);
-      const ep = this.episode(actor, unit, pending, read, own, isSamePage);
-      const since = ep?.change.base || after || unit.base;
-      const allPaths = ep ? [...new Set([...unit.paths, ep.path, ep.change.path])] : unit.paths;
+      const isSamePage = row => (mem.unnamed ? row.id === previous?.id : this.placeOf(row, api) === this.placeOf({ path: unit.path, at: unit.at, head: unit.last }, api));
+      let ep = this.episode(actor, unit, pending, read, own, page.names, isSamePage);
+      if (ep) for (const name of [ep.path, ep.change.path]) page.names.add(name);
       const extraNotices = [];
-      let net = part;
-      if (ep || after) {
-        net = await analyzePages(since, unit.last, { ...scope, key, paths: allPaths });
+      const compared = async from => {
+        const net = await analyzePage(from, page, { ...scope, key });
         if (net.failed?.length) throw net.failed[0].error;
         extraNotices.push(...net.notices);
+        return net;
+      };
+      const editOf = ({ rows: found }) => found.filter(r => r.kind === "edit" && (r.path === unit.path || !r.line)).slice(0, 1);
+      const since = ep?.change.base || after || unit.base, net = ep || after ? await compared(since) : part;
+      let found = editOf(net);
+      const undone = !found.length && await page.isUnchangedSince(since, sameText);
+      if (ep && !found.length && !undone) {
+        found = editOf(after ? await compared(after) : part);
+        if (!net.was) ep = null;
       }
-      const edits = net.rows.filter(r => r.kind === "edit").slice(0, 1).map(r => {
+      const edits = found.map(r => {
         const next = { ...r, editHeads: { [change]: unit.last }, ...(change !== r.id ? { parts: [change] } : {}) };
         return ep ? combined(ep, next) : next;
       });
       if (ep && !historical(ep)) mustBeUnread.add(ep);
       if (previous && !historical(previous) && !previousRead) mustBeUnread.add(previous);
       const kept = new Set(edits.map(r => r.id));
-      const undone = !edits.length && await this.restored(git, sameText, since, unit.last, allPaths);
       const gone = edits.length || undone ? [...own, ...(ep ? [ep.id] : [])].filter(id => !kept.has(id)) : [];
       return { addRows: [...other, ...edits], addNotices: [...extraNotices, ...part.notices], failed: [], drop: new Set([...gone, ...kept]), gone };
     };
@@ -389,16 +398,9 @@ class ActivityFeed {
     if (quiet) mem.backfill = null;
     return { more, ...this.retryIn() };
   }
-  async restored(git, sameText, base, head, names) {
-    if (!base || !head || typeof sameText !== "function") return false;
-    const list = [...new Set(names.filter(Boolean))];
-    const blobs = await git.blobs(list.flatMap(p => [`${base}:${p}`, `${head}:${p}`]));
-    const first = c => list.map(p => blobs.get(`${c}:${p}`)).find(b => typeof b?.text === "string")?.text;
-    return sameText(first(base), first(head));
-  }
-  episode(actor, unit, pending, isRead, own, isSamePage) {
+  episode(actor, unit, pending, isRead, own, names, isSamePage) {
     if (!unit.sender || unit.sender.startsWith("email:")) return null;
-    const listed = new Set(pending.map(r => r.id)), names = new Set(unit.paths);
+    const listed = new Set(pending.map(r => r.id));
     const inbox = [...pending, ...(this.delivery.state.actors[actor]?.inbox || []).filter(r => !listed.has(r.id))];
     const first = unit.firstAt || unit.at;
     return inbox.filter(r => r.kind === "edit" && r.sender === unit.sender && (names.has(r.path) || names.has(r.change?.path)) && r.change?.base

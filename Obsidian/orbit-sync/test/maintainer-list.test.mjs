@@ -88,6 +88,17 @@ test("the last maintainer cannot empty the list: he stays in charge, every devic
   assert.deepEqual(await on(problems), all([]));
 });
 
+test("while the list differs from those in charge, what a member writes into the file is refused, and every device goes on naming those in charge, also when he takes it back", async t => {
+  const { team, everywhere, open } = teamOf(t, ["maint"]), maint = await open("maintainer", "maint").start(), on = everywhere([maint, await open("carol").start(), await open("bob").start()]);
+  maint.write(SYNC, syncFile([], alpha));
+  assert.deepEqual(await on(problems), asks("@maint"));
+  const atOdds = team.remote(SYNC), plugins = device => Object.keys(device.config.sync.plugins).join();
+  team.push("a member adds a plugin", { [SYNC]: syncFile([], { ...alpha, ...beta }) }, "bob");
+  assert.deepEqual([await on(problems), await on(plugins), await on(maintainers)], [asks("@maint"), all("alpha"), all("maint")]);
+  team.push("he takes it back", { [SYNC]: atOdds }, "bob");
+  assert.deepEqual([await on(problems), await on(plugins), await on(maintainers)], [asks("@maint"), all("alpha"), all("maint")]);
+});
+
 test("an older text of the file that a member commits is not approved by the automatic merge on a maintainer's busy device", async test => {
   const { team, open } = teamOf(test, ["maint"], tasks("shared")), policies = device => device.config.sync.plugins.tasks.policy;
   team.push("tasks keeps its settings on each device", { [SYNC]: syncFile(["maint"], tasks("local")) });

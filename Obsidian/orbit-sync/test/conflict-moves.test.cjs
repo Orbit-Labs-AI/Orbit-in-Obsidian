@@ -38,6 +38,22 @@ for (const [who, rename] of Object.entries(RENAMES)) test(`a conflict goes along
   assert.deepEqual(c.trashed.filter(path => !path.includes("(conflict ")), [newName("notes/deleted.md")]);
 });
 
+test("Identity hears the present name of a page that stays and the one that it had when the conflict arose", async t => {
+  const c = await withMoves(t), file = "notes/deleted.md", heard = [];
+  c.app.plugins.plugins["orbit-identity"].api.references = { keepPage: async page => { heard.push(page); } };
+  await RENAMES["the member, a moment ago"](c, file, newName(file));
+  await c.choose(file, "keep");
+  assert.deepEqual([heard, c.text(newName(file)), c.closed(file)], [[{ path: newName(file), was: file }], VERSIONS[file].ours, true]);
+});
+
+test("Identity hears the name that was deleted, and the merge that kept the page, when the page stays under another name", async t => {
+  const c = await withMoves(t), file = "notes/deleted.md", heard = [];
+  c.app.plugins.plugins["orbit-identity"].api.references = { keepPage: async page => { heard.push(page); } };
+  await c.forge(file, { base: "notes/before.md" });
+  await c.choose(file, "keep");
+  assert.deepEqual([heard, c.closed(file)], [[{ path: file, was: "notes/before.md", commit: (await c.engine.git.text(["rev-list", "--merges", "-1", "HEAD"])).trim() }], true]);
+});
+
 test("a page that has the old name by now is neither changed nor deleted, and its rights do not count", async t => {
   const c = await withMoves(t), other = "Somebody else's page\n";
   for (const file of FILES) {
@@ -49,6 +65,18 @@ test("a page that has the old name by now is neither changed nor deleted, and it
     await c.choose(file, "theirs");
     assert.deepEqual([c.text(to), c.text(file), [...c.asked]], [VERSIONS[file].theirs, other, [to]], file);
   }
+});
+
+for (const [clock, ahead] of [["committed in the second of the conflict", 0], ["committed by a computer whose clock is a minute ahead", 60]]) test(`the card of a deleted file stays with the file that was kept when another page takes the old name: the deletion was ${clock}`, async t => {
+  const c = await withMoves(t), file = "notes/deleted.md", to = newName(file), other = "Somebody else's page\n";
+  const deletedAt = Number(await c.engine.git.text(["log", "-1", "--no-merges", "--diff-filter=D", "--format=%ct", "HEAD", "--", file])) * 1000;
+  await c.forge(file, { at: deletedAt + 1 - ahead * 1000 });
+  await RENAMES["the member, a moment ago"](c, file, to);
+  c.put(file, other);
+  c.moves.noteCreation(file);
+  assert.equal(c.store.summary(c.store.get(c.record(file).id)).path, to);
+  await c.choose(file, "theirs");
+  assert.deepEqual([c.text(to), c.text(file), c.closed(file)], [null, other, true]);
 });
 
 test("two notes that swapped their names keep their own conflicts, and a note that was renamed there and back keeps its own", async t => {

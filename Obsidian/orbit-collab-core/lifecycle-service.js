@@ -22,7 +22,7 @@ const { syncRuns, withSyncHold, settleHold } = require("./sync-hold");
 const { stateOnDisk } = require("./operation-state");
 const { documentIdIn, evidenceOf, filesBelow, takeInOneTurn } = require("./file-evidence");
 const { _p: { at } } = require("./path-moves");
-const { pathKey, plan, scan, evaluate, isLocked, pointersOf, mayMissUses, createRegistry, builtInProviders, graphOf, _ } = require("./reference-providers");
+const { pathKey, plan, scan, evaluate, isLocked, pointersOf, mayMissUses, unshown, createRegistry, builtInProviders, graphOf, _ } = require("./reference-providers");
 const { directories, loadRecords, statK } = require("./lifecycle-load");
 const { promotedKey, resolveFacts, stampFor, unfinished } = require("./lifecycle-facts");
 const { STEP_DO, STEP_UNDO, ownRecord, readForUndo, requireReadable } = require("./lifecycle-items");
@@ -37,7 +37,7 @@ const {
 
 const { T, O, A, nfc, low, norm, base, dir, stem, err, isDir, iso, byIso, safe, push, cut, day: localDay } = _;
 
-const FIRST_RETRY_MS = 15e3, LAST_RETRY_MS = 3e5, MAX_PATH = 400, MAX_SUPERSEDED = 1000;
+const BRIEF_MS = 5000, FIRST_RETRY_MS = 15e3, LAST_RETRY_MS = 3e5, MAX_PATH = 400, MAX_SUPERSEDED = 1000;
 const RESUME_RETRY_MS = 6e4, HOLD_REASON = "archiving, deleting or restoring documents";
 const MEMBER_MARKER = "orbit-member-folder.json";
 const leftBehind = holds => A(holds).filter(h => h.dead && h.operationId && h.reason === HOLD_REASON);
@@ -707,7 +707,7 @@ class LifecycleService {
       if (await saveOpenNote(this.app, file) === "changed") throw refused(t(OPEN_NOTE_CHANGED), "CONFLICT");
     }
   }
-  async choose({ action, paths, choices, to }) {
+  async choose({ action, paths, choices, to }, confirmed = null) {
     const { desc: impact, g, tgt: { roots, files, seen, actor, heads } } = await this._impact({ action, paths, choices }), disk = roots.flatMap(r => [...seen.get(r.path).files.keys()]);
     this.assertIndexed(disk, files);
     const long = [...disk, ...roots.map(r => r.path)].find(p => p.length > MAX_PATH);
@@ -717,6 +717,7 @@ class LifecycleService {
     const attB = exp
       ? p => { const rp = roots[0].path, mir = exp.endsWith("/" + rp), b = mir ? exp.slice(0, exp.length - rp.length - 1) : dir(exp); return (b ? b + "/" : "") + (mir ? p : base(p)); }
       : dest || this.archDest(roots);
+    for (const e of confirmed ? unshown(impact.attachments, confirmed) : []) { e.choice = "keep"; seen.delete(e.path); }
     const taken = new Set();
     const attachments = impact.attachments.collected.map(e => {
       const p = attB(e.path), d = p.lastIndexOf("."), s = p.lastIndexOf("/");
@@ -725,7 +726,7 @@ class LifecycleService {
       return { path: e.path, to: kept ? "" : goal, choice: kept ? "keep" : e.choice, evidence: seen.get(e.path) };
     });
     return {
-      impact, seen, actor, heads,
+      impact, g, seen, actor, heads,
       plan: planOf({
         roots: roots.map(({ path }) => ({ path, to: dest ? dest(path) : "", evidence: seen.get(path) })), attachments,
         items: impact.items.map(i => this.opItem(i, g.nodes.get(i.key))), belongs: this.belongsIn(impact), docOf: p => this.recordAtPath(p), newId,
@@ -859,9 +860,9 @@ class LifecycleService {
     if (to !== "" && (action !== "archive" || paths?.length !== 1 || !safePath(to, "", { excludeSpecialFolders: false }) || inStore(to) || !archivedPath(dir(to), this.app))) {
       throw refused(t("Choose one document or folder and a destination inside the archive. Nothing was changed."), "INVALID_ARGUMENT");
     }
-    const ask = () => this.choose({ action, paths, choices, to }), first = await ask(), tgt = iGraphs.get(shown)?.tgt;
-    const confirmed = tgt ? { ...tgt, impact: shown } : first;
-    return this.commitOp({ action, agent, dryRun, actor: confirmed.actor, first, again: async () => { const now = await ask(); this.assertShown(confirmed, now); return now; } });
+    const ask = known => this.choose({ action, paths, choices, to }, known), first = await ask(), { g, tgt } = iGraphs.get(shown) || {};
+    const confirmed = tgt ? { ...tgt, g, impact: shown } : first;
+    return this.commitOp({ action, agent, dryRun, actor: confirmed.actor, first, again: async () => { const now = await ask(confirmed); this.assertShown(confirmed, now); return now; } });
   }
   async dropEmpty(d) {
     const f = this.fileAt(d), ad = this.app.vault.adapter, root = ad?.getBasePath?.();
@@ -914,7 +915,7 @@ class LifecycleService {
     if (errors) this.tell(t("Done with problems: {errors}", { errors }));
     else if (changed.length) this.tell(t("{files} changed after you confirmed the {action}, so Orbit left it as it is. The rest is done.", { action: t(op.action), files: this.namesOf(changed) }));
   }
-  tell(text) { try { new (require("obsidian").Notice)(text, 0); } catch {} }
+  tell(text, ms = 0) { try { new (require("obsidian").Notice)(text, ms); } catch {} }
 
   async reconcile() {
     if (this.disposed || this.applying) return;
@@ -1198,21 +1199,65 @@ class LifecycleService {
     chk(Boolean(this.actor()), t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."), "NOT_READY");
     const offered = restoreOffers.get(shown), isAllowed = ({ from, path: here, why, now }) => !why || (why !== "other" && (accept.includes(from || here) || offered?.get(from || here) === now.bytes));
     if (dryRun) return this.described(await this.restorePlan({ path, operation }), isAllowed);
+    const { operations, left } = await this.restoreParts(() => this.restorePlan({ path, operation }), isAllowed);
+    if (!operations.length) throw refused(left[0]?.reason || t("No archive or deletion of {path} can be restored.", { path: operation || path }), "CONFLICT");
+    return { dryRun: false, operations, left };
+  }
+  async restoreParts(planNow, isAllowed) {
     const actor = this.actor(), run = { isAllowed, actor, places: new Map(), left: [] }, result = await this.withLock(() => this.withSync(async () => {
       this.assertGoing(actor);
       await this.current();
-      const parts = await this.restorePlan({ path, operation }), operations = [];
+      const parts = await planNow(), operations = [];
       this.plugin.workspaceService.assertWrite();
       for (const part of parts) {
         const id = newId(), undone = await this.withSync(() => this.toItsEnd(id, () => this.bringBack(part, run, { id })), { operationId: id });
         if (undone) operations.push(undone);
       }
       const left = run.left.filter(row => !run.places.has(row.path));
-      if (!operations.length) throw refused(left[0]?.reason || t("No archive or deletion of {path} can be restored.", { path: operation || path }), "CONFLICT");
-      return { operations: [...operations, ...await this.giveBackShared(operations)], left };
+      return { operations: operations.length ? [...operations, ...await this.giveBackShared(operations)] : [], left };
     })).catch(e => { if (e?.isHalt && !this.disposed) this.sched(); throw e; });
     await this.reconcile().catch(error => warn(this.plugin, "reconcile-failed", error));
-    return { dryRun: false, ...result };
+    return result;
+  }
+  tellRestored(name, { operations, left }) {
+    const errors = new Set([...operations.flatMap(o => o.errors.map(e => t(e.error))), ...left.map(row => t(row.reason))]), actors = this.retryActors(operations);
+    if (!errors.size) { this.tell(t("Restored {name} with what went with it.", { name }), BRIEF_MS); return; }
+    const lines = [t("Restored {name}, but Orbit could not bring everything back: {errors}", { name, errors: [...errors].slice(0, 3).join("; ") })];
+    if (actors.length) lines.push(t("Orbit on the devices of {people} will try again after syncing. A maintainer’s device can take over after a day.", { people: actors.map(a => "@" + a).join(t(", ")) }));
+    this.tell(lines.join("\n"));
+  }
+  removalsOf({ path, was }) {
+    const { recorded, reverted } = this.facts(), names = new Set([path, was, ...safe(() => this.plugin.moves.history(path), []).map(({ from }) => from)].map(nfc));
+    const isOpen = (op, d) => names.has(nfc(d.path)) && !recorded.get(op.id)?.has(nfc(d.path)) && isTaken(op, d.path);
+    return this.operations().filter(op => op.action !== "restore" && live(op) && !reverted.has(op.id))
+      .map(op => ({ op, documents: op.documents.filter(d => isOpen(op, d)) })).filter(({ documents }) => documents.length);
+  }
+  async keptParts(page) {
+    const file = this.fileAt(page.path), now = await evidenceOf(this.app, page.path), parts = [];
+    for (const { op, documents } of now ? this.removalsOf(page) : []) {
+      const entry = documents.find(d => this.plugin.moves.wasLastPage(d.path, { since: Date.parse(op.at) }, page));
+      if (!entry) continue;
+      if (!await this.copyOf(entry)) this.judged.set(op.id + "\0" + nfc(entry.path), { file, isBack: true });
+      const was = evidenceFor(op, entry.path);
+      parts.push({ op, files: [], back: [{ entry, path: file.path, now, why: was.id && now.id && was.id !== now.id ? "other" : "" }], missing: [], folders: [] });
+    }
+    this.bump();
+    return parts;
+  }
+  async keepPage({ path, was = path, commit = "" }) {
+    const page = { path, was, commit };
+    try {
+      await this.load();
+      const [first] = this.docLive(path) ? this.removalsOf(page) : [];
+      if (!first) return;
+      while (this.applying) await this.applying.catch(() => {});
+      const { operations, left } = await this.restoreParts(() => this.keptParts(page), ({ why }) => !why);
+      if (operations.some(o => o.items.length || o.attachments.length || o.errors.length) || left.length) this.tellRestored(base(path), { operations, left });
+      else if (!operations.length && this.hasMore(first.op, first.documents)) this.tell(this.whyNot({ path, why: "changed" }, first.op));
+    } catch (error) {
+      warn(this.plugin, "keep-page-failed", error, { path });
+      this.tell(t("{name} stays, but Orbit could not bring back what went with it: {error} Choose Restore with what went with it… in its menu to try again.", { name: base(path), error: err(error) }));
+    }
   }
   async bringBack({ op, files, back, missing, folders }, run, { id, at: at0 = "" }) {
     const { isAllowed, actor, places, left } = run, here = back.filter(isAllowed).map(row => ({ ...row, file: this.pageAt(row.path) })), allowed = files.filter(isAllowed), skip = (path, reason) => { left.push({ path, reason }); };
@@ -1491,7 +1536,7 @@ class LifecycleService {
       return error?.code ? refuse(error) : "native";
     }
     if (!impact.affected) {
-      const { tgt } = iGraphs.get(impact);
+      const { g, tgt } = iGraphs.get(impact);
       if (action !== "delete" || !tgt.files.some(path => this.recordAtPath(path))) return "native";
       if (!quiet) {
         const gone = [], isGone = at0 => gone.some(p => sWithin(at0, nfc(p)));
@@ -1500,7 +1545,7 @@ class LifecycleService {
           const holder = [...tgt.seen].find(([p]) => sWithin(path, p))?.[1], files = [...holder?.files || []].filter(([at0]) => sWithin(at0, nfc(path)) && !isGone(at0));
           const shown = { ...impact }, seen = new Map([[path, { files: new Map(files) }]]);
           for (const a of impact.attachments.collected) if (a.users.some(p => sWithin(p, path))) seen.set(a.path, tgt.seen.get(a.path));
-          iGraphs.set(shown, { tgt: { ...tgt, seen } });
+          iGraphs.set(shown, { g, tgt: { ...tgt, seen } });
           try { const isDone = await this.applyQuiet({ action, paths: [path] }, shown); gone.push(path); return isDone; }
           catch (error) { this.tell(err(error)); throw error; }
         });

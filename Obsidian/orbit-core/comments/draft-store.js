@@ -4,7 +4,7 @@ const NOT_KEPT = "What you are writing in comments cannot be kept on this device
 const VERSION = 1, SAVE_MS = 400, MAX_ENTRIES = 64, MAX_CHARS = 200000;
 const REPLY_FIELDS = Object.freeze(["text", "open", "compose", "parentId", "parentHeads", "topicRevision", "actor", "at"]);
 const POST_FIELDS = Object.freeze(["text", "parentId", "parentHeads", "topicRevision", "actor", "at", "message"]);
-const PAGE_FIELDS = Object.freeze(["documentKey", "since", "gone"]);
+const PAGE_FIELDS = Object.freeze(["documentKey", "since", "gone", "ahead"]);
 
 const safe = (fn, fb = null) => { try { return fn(); } catch { return fb; } };
 const filled = s => typeof s === "string" && s.trim().length > 0;

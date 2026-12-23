@@ -5,7 +5,7 @@ const { digest, hiddenPath, protectedPath, archivedPath } = require("../../orbit
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { agentFolderOf, spellAs, rootNames } = require("../../orbit-collab-core/vault-paths");
 const { personColor } = require("../../orbit-core/collab/person-style");
-const { reviewPagePath } = require("../../orbit-collab-core/notifications");
+const { reviewPagePath, tasksWithPages } = require("../../orbit-collab-core/notifications");
 const { agentAuthored } = require("../../orbit-core/collab/document-metadata");
 const { boardKindOf } = require("../../orbit-core/collab/properties");
 const { notificationVotes, voteInputs } = require("../../orbit-collab-core/notification-votes");
@@ -409,7 +409,7 @@ class StatsEngine {
   }
   facts(api, members, now, roundOf, states) {
     if (typeof api?.list !== "function") throw new Error("Identity's records are unavailable.");
-    const list = k => api.list(k) || [], comments = list("comment"), decisions = list("decision"), ballots = list("ballot"), tasks = list("task");
+    const list = k => api.list(k) || [], comments = list("comment"), decisions = list("decision"), ballots = list("ballot"), tasks = tasksWithPages(this.host.app, list("task"));
     const roots = new Map(comments.map(r => [r.id, r]));
     const topic = id => {
       let p = safely(() => api.comments?.location?.(id)?.path || "", "") || roots.get(id)?.values?.anchor?.path || "";
@@ -434,7 +434,7 @@ class StatsEngine {
   }
   async project(api, marks, now, states, build = "") {
     const list = k => safely(() => api?.list?.(k) || [], []), clean = r => r && !r.archived && !r.values?.archived && !Object.keys(r.conflicts || {}).length;
-    const tasks = list("task").filter(clean), byStatus = {}, today = dayKey(now);
+    const tasks = tasksWithPages(this.host.app, list("task")).filter(clean), byStatus = {}, today = dayKey(now);
     for (const task of tasks) { const s = typeof task.values?.status === "string" && task.values.status ? task.values.status : "todo"; byStatus[s] = (byStatus[s] || 0) + 1; }
     const done = byStatus.done || 0, canceled = byStatus.canceled || 0;
     const overdue = tasks.filter(tk => tk.values?.status !== "done" && tk.values?.status !== "canceled" && /^\d{4}-\d\d-\d\d/.test(String(tk.values?.due || "")) && String(tk.values.due).slice(0, 10) < today).length;
