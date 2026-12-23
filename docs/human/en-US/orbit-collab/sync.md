@@ -122,7 +122,7 @@ If the settings of this device are damaged, for example after a power cut, sync 
 
 ## Sidebars and tabs
 
-The maintainers arrange the sidebars. A new arrangement comes at the next start of Obsidian, or at once with **Apply team layout**. Widths and folded sidebars are your own. If another computer of yours has newer tabs, the sync status offers **Open those tabs**.
+The maintainers arrange the sidebars. A new arrangement comes at the next start of Obsidian, or at once with **Apply team layout**. Widths and folded sidebars are your own. If another computer of yours has newer tabs, the sync status offers **Open those tabs**. Pages that stay on one device, such as those in `私有`, are not among them.
 
 ## Obsidian Git
 

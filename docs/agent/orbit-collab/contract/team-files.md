@@ -203,7 +203,7 @@ A device can keep a version of a setting or build that differs from the team's. 
 3. Keys and `.env` files, hidden files, `node_modules` and the like, and temporary files of other programs stay. A file that is open waits 5 minutes.
 4. A folder that holds only system files afterwards is removed.
 5. Only `private-moves.jsonl` holds names; the status and the diagnostics hold numbers.
-6. No shared record names a page in one of these two folders or in a place that Git ignores. `own-places.js` alone says which places these are (`has`, `learn`), and every writer asks it: page settings, tasks, comments, votes, reviews, history, lifecycle and the [sections of Split View](split-view.md#history) with their history. Another plugin asks through Identity (`api.places`); without Identity only `私有` is known. While the rules or Git give no answer, nothing is written; a rename waits and goes out later.
+6. No shared record names a page in one of these two folders or in a place that Git ignores. `own-places.js` alone says which places these are (`has`, `learn`), and every writer asks it: page settings, tasks, comments, votes, reviews, history, lifecycle, the [sections of Split View](split-view.md#history) with their history, and the [open tabs](#the-layout) of an account. Another plugin asks through Identity (`api.places`); without Identity only `私有` is known, and Orbit Sync reads the rules and asks Git itself. While the rules or Git give no answer, nothing is written; a rename waits and goes out later.
 7. For the team, a page that moves there is deleted: its settings get a `delete` line for the old path. On this device `orbit-kept-settings` in the local storage says which settings are its own. When the page comes back from there in Obsidian, a `move` line without `from` gives them back to it.
 8. A page there takes no settings, comments or reviews, and no task or vote can link to it; the member is told why. A task that was linked to it before keeps the last name that the team knows; if Obsidian writes the new name into the line of links that Orbit made for the task, Orbit takes it back at once. Links that members wrote are Obsidian's. Deleting it in Obsidian is not recorded.
 
@@ -238,11 +238,11 @@ While `access.json` has `enforce` on, a member's device commits only what the me
 
 ## The layout
 
-1. A change of the sidebars on a maintainer's device goes into `layout.json` after 4 seconds: which views stand where, and which ribbon buttons show in which order. Sizes, collapsed sidebars and the chosen tab belong to each device.
+1. A change of the sidebars on a maintainer's device goes into `layout.json` after 4 seconds: which views stand where, and which ribbon buttons show in which order. Sizes, collapsed sidebars and the chosen tab belong to each device. A panel that shows a page, such as the local graph, goes without the page: its state leaves out `file` and `path`, and its title is the type of the view.
 2. On the other devices a new layout comes at the next start of Obsidian, or at once with **Apply now** or **Apply team layout**. A running session is never rebuilt by itself.
 3. Applying waits for a running sync. It is refused while something is dragged or unsent text is open outside a note.
 4. A maintainer's device that has not taken the team's newest layout does not write its old one back.
-5. The open tabs belong to the account, in the [account state](store.md#account-state). When another computer has newer ones, the status offers **Open those tabs**; they never open by themselves.
+5. The open tabs belong to the account, in the [account state](store.md#account-state). When another computer has newer ones, the status offers **Open those tabs**; they never open by themselves. Tabs of pages that stay on the device are left out ([The private folder](#the-private-folder), 6). While the rules or Git give no answer, no tabs are saved, and Orbit Sync asks again after 2 minutes.
 
 ## Errors
 

@@ -363,7 +363,7 @@ class SyncEngine {
         this.announce("onConflicts", []);
       },
       keepVersion: (folder, p, text) => ensureWrite(this.fs, nodePath.join(this._gitRel(folder), ...p.split("/")), text, { flush: true }),
-      keptAside: (p, folder) => { this._log("info", "sync.editor-kept", { path: p, folder }, { keep: true }); this.announce("onEditorKept", { path: p, folder }); },
+      keptAside: (p, folder) => { this.announce("logPages", { level: "info", event: "sync.editor-kept", paths: [p], data: { folder }, options: { keep: true } }); this.announce("onEditorKept", { path: p, folder }); },
       sortSoon: sort => { this.dirty = true; void this.exclusive(sort).catch(() => {}); },
       changed: () => this.showHeld(),
     };
@@ -1708,7 +1708,7 @@ class SyncEngine {
     const met = await this.hooks.saveEditors?.(), { saved = [], failed = [] } = met || {};
     this.unsavedNotes = new Set(failed);
     if (saved.length) this.dirty = this.changedDuring = true;
-    if (failed.length) { this.dirty = true; this._log("warn", "sync.notes-unsaved", { count: failed.length, paths: failed.slice(0, 20) }); }
+    if (failed.length) { this.dirty = true; this.announce("logPages", { level: "warn", event: "sync.notes-unsaved", paths: failed }); }
   }
   async meetPulledNotes(changed, before, alone) {
     await this.meetNotes();
