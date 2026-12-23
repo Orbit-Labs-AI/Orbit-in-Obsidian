@@ -15,13 +15,13 @@ const OLD = `${front(["added: 2026-11-01", "updated: 2026-11-02", "status: revie
 const NEW = `${front(["added: 2026-11-01", "updated: 2026-11-03"])}\n第一段，已经批准。\n\n第二段。\n`;
 const ORDERS = [[false, "Obsidian notices the file after the merge"], [true, "Obsidian notices the file first"]];
 
-async function scene(t, { mode = "source", early = false, queued = false, notes = {}, beforePull = null, beforeGit = null, afterFastForward = null, verify = null } = {}) {
+async function scene(t, { mode = "source", early = false, queued = false, notes = {}, beforePull = null, beforeGit = null, afterFastForward = null, verify = null, access = null } = {}) {
   const s = scratchRepos("orbit-open-notes-");
   t.after(() => s.cleanup());
   s.commitAs(s.maint, "start", { [PAGE]: OLD, [OTHER]: "另一篇。\n", [LIST]: "条款\n\n1. 甲\n2. 乙\n3. 丙\n4. 丁\n", [WINDOWS]: "一\r\n二\r\n", ".obsidian/app.json": "{}\n", ...notes });
   s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
   const host = new NoteHost(s.bob), plugin = host.plugin(SyncPlugin);
-  const engine = (plugin.engine = engineFor(s, s.bob, { hooks: { notes: plugin.notes, saveEditors: () => plugin.saveEditors(), ...(queued ? { turnsLost: () => 0 } : {}), ...(verify ? { verifyObsidian: verify } : {}) } }));
+  const engine = (plugin.engine = engineFor(s, s.bob, { hooks: { ...(access ? { access: () => access } : {}), notes: plugin.notes, saveEditors: () => plugin.saveEditors(), ...(queued ? { turnsLost: () => 0 } : {}), ...(verify ? { verifyObsidian: verify } : {}) } }));
   if (queued) engine.git.land = work => host.vault.adapter.queue(work);
   const expect = plugin.notes.expect.bind(plugin.notes);
   plugin.notes.expect = moves => { const prepare = beforePull; beforePull = null; prepare?.(host); expect(moves); };
@@ -421,6 +421,18 @@ test("a note renamed by a pull takes along what is typed, also in its last momen
   assert.equal(at.view.getViewData(), at.team(moved));
   assert.deepEqual([at.team(secondMoved), at.team(second)], [own + TYPED, null]);
   assert.deepEqual([at.team(OTHER), other.getViewData()], ["另一篇。\n", "另一篇。\n"]);
+});
+
+test("a refused edit in an open note goes along when its owner renames the page, with the words that are not saved yet: the tab shows them under the new name, and none of them goes out", async t => {
+  const moved = "notes/moved.md", access = { rules: { "notes/": { owners: ["maint"], editors: [] } }, admins: ["maint"], actor: "bob", key: "rules" }, late = "还没有保存的一句。\n";
+  const at = await scene(t, { queued: true, access });
+  at.view.type(TYPED);
+  await at.commit();
+  at.view.type(late);
+  at.publish({ [PAGE]: null, [moved]: OLD });
+  await at.pull(); await at.commit(); await at.commit();
+  assert.deepEqual([at.view.file.path, at.view.getViewData(), at.s.read(at.s.bob, moved), at.s.read(at.s.bob, PAGE)], [moved, OLD + TYPED + late, OLD + TYPED + late, null]);
+  assert.deepEqual([at.team(moved), at.team(PAGE), at.engine.status().heldAccess.map(item => [item.path, item.action])], [OLD, null, [[moved, "edit"]]]);
 });
 
 for (const [name, { unsaved, noticed, composing = false, mode = "source" }] of Object.entries({
