@@ -254,6 +254,19 @@ test("the member's own device leaves the saved link of a task as it is while the
   }
 });
 
+test("the saved link of a task follows its page again as soon as the page has a name that no other page had, and the task goes with it", async t => {
+  const { device, commit, task } = await taskOfAPageThatTakesAUsedName(t), free = "Notes/free.md";
+  await device.workspace.taskFiles.repairRelations();
+  await settle(device);
+  device.drop(LATER);
+  device.put(free, TEXT);
+  commit([["R", free, TEXT, LATER]], { minute: -10 });
+  await settle(device);
+  await device.workspace.taskFiles.repairRelations();
+  await settle(device);
+  assert.deepEqual([storedLinks(device), await offeredWith(device, free), await offeredWith(device, FIRST)], [[free], [task], []]);
+});
+
 for (const [what, patch] of [["its priority", { priority: "high" }], ["its links", { links: [LATER, FIRST] }]]) test(`a task that is edited (${what}) after its page took a used name still shows that page and goes with it`, async t => {
   const { device, task, id } = await taskOfAPageThatTakesAUsedName(t);
   await device.workspace.updateTask(id, patch);
