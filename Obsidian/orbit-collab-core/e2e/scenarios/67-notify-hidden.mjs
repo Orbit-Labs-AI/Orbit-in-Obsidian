@@ -32,7 +32,7 @@ const closeDialogs = async host => {
 const pageState = (host, taskId = '') => host.eval(async (page, taskId) => {
   const plugin = window.app.plugins.plugins['orbit-notify'], list = await plugin.api.request({ operation: 'notify.list' });
   const mention = list.activity.find(row => row.kind === 'comment' && (row.path === page || row.origin === page)) || null, todo = taskId ? list.todo.find(row => row.targetId === taskId) || null : null;
-  return { visibility: document.visibilityState, frames: window.__orbitFrames ?? null, cycleAt: plugin.lastCycleAt || 0, mention: mention && { id: mention.id, read: mention.read }, todo: todo && { id: todo.id, archived: todo.archived },
+  return { visibility: document.visibilityState, frames: window.__orbitFrames ?? null, cycleAt: plugin.refreshCycle.lastCycleAt, mention: mention && { id: mention.id, read: mention.read }, todo: todo && { id: todo.id, archived: todo.archived },
     banners: (window.__e2eBanners || []).map(banner => `${banner.title} ${banner.body}`) };
 }, PAGE, taskId);
 
@@ -123,7 +123,7 @@ export default {
       await bob.reload();
       cold = await bob.waitFor(() => {
         const plugin = window.app.plugins.plugins['orbit-notify'];
-        return plugin?.cycled === true ? { visibility: document.visibilityState, frames: window.__orbitFrames ?? null, held: window.__orbitHeldFrames?.length ?? null, how: window.__orbitHiddenHow || '' } : null;
+        return plugin?.refreshCycle.cycled === true ? { visibility: document.visibilityState, frames: window.__orbitFrames ?? null, held: window.__orbitHeldFrames?.length ?? null, how: window.__orbitHiddenHow || '' } : null;
       }, [], { timeout: 90000, label: 'Notify\'s first cycle with the page hidden from its start' }).catch(error => ({ error: error.message }));
     } finally {
       await bob.cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier }).catch(() => null);

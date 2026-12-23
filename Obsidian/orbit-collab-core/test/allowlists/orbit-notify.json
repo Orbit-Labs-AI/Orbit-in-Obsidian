@@ -42,9 +42,6 @@
     ]
   },
   "module-size": {
-    "orbit-notify/src/plugin.js": [
-      "more than 1000 lines"
-    ],
     "orbit-notify/src/view.js": [
       "more than 1000 lines"
     ]
@@ -55,7 +52,7 @@
     ]
   },
   "plugin-private-read": {
-    "orbit-notify/src/plugin.js": [
+    "orbit-notify/src/settings-tab.js": [
       "reads storeReadiness of orbit-identity"
     ]
   },
