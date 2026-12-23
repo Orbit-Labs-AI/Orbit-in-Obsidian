@@ -23,6 +23,5 @@ module.exports = class SplitExplorerPlugin extends SplitExplorerCorePlugin {
   reviewStep(f, to) { return this.suite.reviewStep(f, to); }
   moreReviewRows(v, st) { return this.suite.moreReviewRows(v, st); }
   reviewListKey(v, ev, st) { return this.suite.reviewListKey(v, ev, st); }
-  writeKindTag(f, k, s) { return this.suite.writeKindTag(f, k, s); }
   onunload() { super.onunload(); closeOverlays(this); releaseKitStyles(this); }
 };

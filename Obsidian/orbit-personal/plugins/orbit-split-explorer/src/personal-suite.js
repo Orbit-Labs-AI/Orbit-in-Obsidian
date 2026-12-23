@@ -4,7 +4,7 @@ const { getCapability: cap } = require('../../../../orbit-core/runtime/capabilit
 const { sinkOf } = require('../../../../orbit-core/runtime/diagnostics');
 const { archivedPath: archived } = require('../../../../orbit-core/storage/vault-paths');
 const C = require('../../../../orbit-core/split-explorer/constants');
-const { kindOfTag, placeProperty, treeOrder } = require('../../../../orbit-core/split-explorer/classifier');
+const { treeOrder } = require('../../../../orbit-core/split-explorer/classifier');
 const { errorInfo, inside } = require('../../../../orbit-core/split-explorer/disk-move');
 const { historyFileInfo: hfi, parseHistory: ph, storedEntry: se } = require('../../../../orbit-core/split-explorer/history');
 const { place, inStore, isMarker } = require('../../../core/store-layout');
@@ -15,15 +15,6 @@ const { REVIEW_MENU, createReviews } = require('./personal-reviews');
 const R = place('root'), M = place('marker'), ID = 'orbit-personal', HP = place('explorer').slice(R.length + 1);
 const MS = new Set([...C.CORE_MENU_SOURCES, REVIEW_MENU]);
 const add = (m, own, title, icon, fn) => m.addItem(i => own(i).setSection('action').setTitle(title).setIcon(icon).onClick(fn));
-
-function setKindTags(fm, kind, set, order = null) {
-  const k = Object.keys(fm).find(n => /^tags?$/i.test(n)) ?? 'tags', r = fm[k];
-  const kept = (Array.isArray(r) ? r : typeof r === 'string' ? r.split(/[,\s]+/).filter(Boolean) : r == null
-    ? [] : [r]).filter(v => { const o = kindOfTag(v); return !o || (set ? o === kind : o !== kind); });
-  if (set && !kept.some(v => kindOfTag(v) === kind)) kept.push(C.TAG_KINDS.find(([, e]) => e === kind)[0]);
-  if (kept.length) placeProperty(fm, k, kept, order); else delete fm[k];
-  return fm;
-}
 
 function PersonalSuite(p) {
   let mv = false;
@@ -108,13 +99,6 @@ function PersonalSuite(p) {
       const o = cap(app(), 'store')?.properties?.order ?? rec()?.properties?.order;
       return Array.isArray(o) && o.length ? o : PO;
       },
-    async writeKindTag(f, kind, set) {
-      p.watchWindow();
-      try { await app().fileManager.processFrontMatter(f, fm => setKindTags(fm, kind, set, p.propertyOrder())); }
-      catch (e) { p.report('error', 'tag.write', undefined, { path: f.path, error: errorInfo(e) });
-      new obs.Notice(getT().writeFailed(f.path));
-      }
-    },
     registerCommands() {
       const cmd = {
         id: 'show-review', name: () => getT().reviewCommand, checkCallback: ch => {
@@ -155,4 +139,4 @@ function PersonalSuite(p) {
   };
 }
 
-module.exports = { STORE_ROOT: R, STORE_MARKER: M, HISTORY_PLACE: HP, PersonalSuite, setKindTags };
+module.exports = { STORE_ROOT: R, STORE_MARKER: M, HISTORY_PLACE: HP, PersonalSuite };
