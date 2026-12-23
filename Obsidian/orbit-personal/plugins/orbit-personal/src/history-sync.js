@@ -1,5 +1,5 @@
 "use strict";
-const { computeChanges } = require("../../../../orbit-core/collab/changes");
+const { changesOf } = require("./history-changes");
 const { normalize } = require("../../../../orbit-core/collab/excerpt");
 const { TextCache } = require("./history-cache");
 
@@ -63,12 +63,12 @@ class SyncSource {
     if (!failed) this.lists.set(path, result);
     return result;
   }
-  async history(path, limit) {
+  async history(path, limit, { apart = false } = {}) {
     const found = syncPlugin(this.app);
     if (found.state !== "ok") return { changes: [], full: false, revision: "", state: found.state };
     const listed = await this.list(found.sync, path, limit);
     for (const item of listed.items) this.uids.set(syncId(item.uid), item.uid);
-    const changes = computeChanges(versionCommits(listed.items), path).map(c => ({ ...c, editor: SYNC }));
+    const changes = changesOf(versionCommits(listed.items), path, { apart }).map(c => ({ ...c, editor: SYNC }));
     return { changes, full: listed.more, revision: listed.items[0] ? String(listed.items[0].uid) : "", state: listed.failed ? (changes.length ? "partial" : "failed") : "ok" };
   }
   text(id) {

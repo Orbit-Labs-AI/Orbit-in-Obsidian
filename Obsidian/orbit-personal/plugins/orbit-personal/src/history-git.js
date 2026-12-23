@@ -1,6 +1,6 @@
 "use strict";
 const { GitHistory, gitBinary, watchHead } = require("../../../../orbit-core/node/git-history");
-const { computeChanges } = require("../../../../orbit-core/collab/changes");
+const { changesOf } = require("./history-changes");
 const { normalize } = require("../../../../orbit-core/collab/excerpt");
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -59,7 +59,7 @@ class GitSource {
     if (!head || !SHA.test(seen)) return null;
     try { return seen === head ? new Set() : await this.reader.reachable(seen, head); } catch { return null; }
   }
-  async history(path, limit, { file = null, read = null, seen = "" } = {}) {
+  async history(path, limit, { file = null, read = null, seen = "", apart = false } = {}) {
     const found = await this.locate();
     if (found.state !== "ok") return { changes: [], full: false, revision: "", state: found.state, shallow: false };
     const reader = this.reader, repoPath = found.prefix + path;
@@ -67,7 +67,7 @@ class GitSource {
       if (await reader.ignored(repoPath)) return { changes: [], full: false, revision: "", state: "ignored", shallow: found.shallow };
       const head = await reader.head();
       const commits = head ? (await reader.noteLog(repoPath, limit)).map(c => ({ ...c, login: GIT })) : [];
-      const changes = computeChanges(commits, repoPath, await this.arrivedSince(seen, head)).map(c => vaultChange(c, found.prefix)).filter(Boolean);
+      const changes = changesOf(commits, repoPath, { apart, arrived: await this.arrivedSince(seen, head) }).map(c => vaultChange(c, found.prefix)).filter(Boolean);
       const working = await this.working({ path, repoPath, head, file, read });
       const all = working ? [working, ...changes] : changes;
       return { changes: all, full: commits.length >= limit, head: head || "", revision: `${head || ""}:${working?.head

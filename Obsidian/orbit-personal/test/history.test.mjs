@@ -63,6 +63,17 @@ describe("the Git source of a note's history", () => {
     assert.deepEqual(texts.get("k"), { missing: true });
   });
 
+  it("groups the versions of one sitting for the history page and lists each of them for the comments, from Git and from Obsidian Sync", async () => {
+    const MINUTE = 60000, paths = [{ status: "M", path: "Plan.md", oldPath: "Plan.md" }], times = [0, 5, 10].map(minute => BASE + minute * MINUTE);
+    const { source } = gitSource(fakeReader({ commits: times.map((at, index) => ({ sha: sha(index + 1), parents: index ? [sha(index)] : [], at, login: "someone", message: "auto", paths: index ? paths : [{ ...paths[0], status: "A" }] })), head: sha(3) }));
+    const items = times.map((ts, index) => ({ uid: index + 1, ts, path: "Plan.md" })).reverse();
+    const plugin = { getRemoteVaultId: () => "vault", getHistory: async (_path, last) => ({ items: last ? [] : items, more: false }), getContentForVersion: async () => null };
+    const sync = new SyncSource({ internalPlugins: { getEnabledPluginById: () => plugin } });
+    const heads = async options => (await Promise.all([source, sync].map(item => item.history("Plan.md", 100, options)))).map(found => found.changes.map(change => [change.base, change.head].join(" ")));
+    assert.deepEqual(await heads(), [[` git:${sha(3)}`], [" sync:3"]]);
+    assert.deepEqual(await heads({ apart: true }), [[`git:${sha(2)} git:${sha(3)}`, `git:${sha(1)} git:${sha(2)}`, ` git:${sha(1)}`], ["sync:2 sync:3", "sync:1 sync:2", " sync:1"]]);
+  });
+
   it("starts the history of a note that entered the vault from elsewhere in the repository where it entered", () => {
     const change = vaultChange({ path: "Vault/Plan.md", oldPath: "Drafts/Plan.md", base: sha(3), head: sha(4), editor: "git", at: "x", firstAt: "x", commits: 1 }, "Vault/");
     assert.deepEqual([change.path, change.oldPath, change.base, change.head], ["Plan.md", "", "", `git:${sha(4)}`]);

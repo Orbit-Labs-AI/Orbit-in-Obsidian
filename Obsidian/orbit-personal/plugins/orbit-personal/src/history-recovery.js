@@ -1,5 +1,5 @@
 "use strict";
-const { computeChanges } = require("../../../../orbit-core/collab/changes");
+const { changesOf } = require("./history-changes");
 const { normalize } = require("../../../../orbit-core/collab/excerpt");
 const { TextCache } = require("./history-cache");
 
@@ -47,7 +47,7 @@ class RecoverySource {
     for (const s of kept) { const n = seen.get(s.ts) || 0; seen.set(s.ts, n + 1); s.id = recoveryId(s.ts, n); }
     return kept;
   }
-  async history(path, limit) {
+  async history(path, limit, { apart = false } = {}) {
     const found = recoveryPlugin(this.app);
     if (found.state !== "ok") return { changes: [], full: false, revision: "", state: found.state };
     let list;
@@ -58,7 +58,7 @@ class RecoverySource {
         }
     const recent = list.slice(-limit);
     for (const s of recent) this.keys.set(s.id, s);
-    return { changes: computeChanges(snapshotCommits(recent), path).map(c => ({ ...c, editor: RECOVERY })), full: list.length > limit,
+    return { changes: changesOf(snapshotCommits(recent), path, { apart }).map(c => ({ ...c, editor: RECOVERY })), full: list.length > limit,
       revision: recent.at(-1)?.id || "", state: "ok" };
   }
   text(id) {

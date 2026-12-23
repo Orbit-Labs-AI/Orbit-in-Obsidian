@@ -133,6 +133,25 @@ describe("comments of Orbit in Obsidian Personal beside an open note", () => {
     assert.equal(ui.location(id).from, from);
   });
 
+  it("follows a passage that is rewritten step by step in the same sitting in which the comment was written", async t => {
+    const { app, ui, clock, wait, service, file, post } = await scene(t), rows = [], { id } = await post("First paragraph about the budget.");
+    app.internalPlugins.getEnabledPluginById = name => (name === "file-recovery" ? { db: { transaction: () => ({ store: { index: () => ({ getAll: async path => rows.filter(row => row.path === path) }) } }) } } : null);
+    const keep = data => { rows.push({ path: NOTE, ts: clock.now(), data }); };
+    keep(TEXT);
+    const steps = ["First paragraph about all the costs.", "First words about all the costs of it.", "Opening words, with all the costs of it in them."];
+    for (const step of steps) {
+      await clock.advance(5 * 60000);
+      const text = TEXT.replace("First paragraph about the budget.", step);
+      await wait(app.vault.modify(file, text));
+      keep(text);
+      await clock.advance(1000);
+      await wait(service.follower.idle());
+      await clock.advance(1000);
+      const place = ui.location(id);
+      assert.deepEqual([place.status, place.follow?.state, text.slice(place.from, place.to)], ["attached", "followed", step]);
+    }
+  });
+
   it("finds a rewritten passage again when File recovery opens its snapshots only after the comments were read", async t => {
     const { app, ui, clock, wait, service, file, post } = await scene(t), { id } = await post("First paragraph about the budget.");
     const rewritten = TEXT.replace("First paragraph about the budget.", "Opening words, with other numbers in them.");
