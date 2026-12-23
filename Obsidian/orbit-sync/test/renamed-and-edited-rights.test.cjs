@@ -128,3 +128,42 @@ for (const [what, from, to, place] of [["the folder", "Rules", "rules", "rules/a
     assert.deepEqual(fs.readdirSync(path.join(s.bob, path.dirname(place))).sort(), [path.basename(place), "links.md"].sort());
   });
 }
+
+test("in a folder whose new letter case waits, a renamed page, its text and a new page go out under the old name, and a letter case from the maintainer ends the waiting", async t => {
+  const { s, device, rename, edit, commits, crossed } = teamOf(t), HERS = "notes/Team/plan.md", bob = device({ ...RULES, "notes/Team/": { owners: ["maint"], editors: [] } }), listed = () => bob.status().skipped.map(item => item.path);
+  s.commitAs(s.maint, "a page of the maintainer", { [HERS]: lines("the plan of the team") });
+  await bob.cycle("manual");
+  fs.renameSync(path.join(s.bob, "notes"), path.join(s.bob, "Notes"));
+  bob.noteRenames([[NOTE, "Notes/a.md"], [HERS, "Notes/Team/plan.md"]]);
+  await bob.cycle("manual");
+  rename(bob, "Notes/a.md", "Notes/c.md");
+  edit("Notes/c.md", edited);
+  s.write(s.bob, "Notes/New.md", "New.\n");
+  for (let time = 0; time < 2; time++) await bob.cycle("manual");
+  assert.deepEqual([commits(), listed()], [[[`R100 ${NOTE} notes/c.md`], ["A notes/New.md", "M notes/c.md"]], ["Notes/"]]);
+  assert.deepEqual(await crossed(), []);
+  for (const [from, to] of [["notes", "between"], ["between", "NOTES"]]) s.git(s.maint, "mv", from, to);
+  s.git(s.maint, "commit", "-qm", "letter case");
+  s.git(s.maint, "push", "-q");
+  for (let time = 0; time < 2; time++) await bob.cycle("manual");
+  assert.deepEqual([listed(), fs.readdirSync(s.bob).filter(name => /^notes$/i.test(name)), s.read(s.bob, "NOTES/c.md")], [[], ["NOTES"], edited(lines("the note"))]);
+});
+
+test("a page that only its owner may change stays closed after a new letter case of its folder, and keeps the folder from getting one from anybody else", async t => {
+  const { s, device, edit, commits } = teamOf(t), OWNED = "notes/own.md", bob = device(RULES), held = () => bob.status().heldAccess.map(item => [item.action, item.path]);
+  s.commitAs(s.maint, "a page of its owner", { [OWNED]: `---\nAuthor: [maint]\nOwner: maint\norbit_permission: owner\n---\n\n${lines("the owner")}` });
+  await bob.cycle("manual");
+  fs.renameSync(path.join(s.bob, "notes"), path.join(s.bob, "Notes"));
+  bob.noteRenames([[NOTE, "Notes/a.md"], [OWNED, "Notes/own.md"]]);
+  await bob.cycle("manual");
+  assert.deepEqual([commits(), bob.status().skipped.map(item => item.path)], [[], ["Notes/"]]);
+  s.git(s.maint, "pull", "-q", "--ff-only");
+  for (const [from, to] of [["notes", "between"], ["between", "Notes"]]) s.git(s.maint, "mv", from, to);
+  s.git(s.maint, "commit", "-qm", "letter case");
+  s.git(s.maint, "push", "-q");
+  await bob.cycle("manual");
+  edit("Notes/own.md", edited);
+  edit("Notes/a.md", edited);
+  await bob.cycle("manual");
+  assert.deepEqual([commits(), held(), s.remoteText("Notes/own.md").includes("Line nine")], [[["M Notes/a.md"]], [["edit", "Notes/own.md"]], false]);
+});
