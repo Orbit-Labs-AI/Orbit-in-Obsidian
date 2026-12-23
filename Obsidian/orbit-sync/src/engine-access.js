@@ -13,6 +13,7 @@ const { GitRecords } = require("./git-records");
 const { isAway } = require("./half-moves");
 const { HeldSince } = require("./held-since");
 const { CLOSED, PagePolicies, allowRecordMoves, foreignWriter, guardRecordMove } = require("./page-policies");
+const { PageWays, holdTogether, tiedEntries } = require("./page-ways");
 const { copyPath, mergeFile } = require("./merge");
 const { holdsNothingOf } = require("./note-merge");
 const { keptFolder, isProtected, topOf } = require("./protection");
@@ -138,7 +139,7 @@ class AccessPart {
         await allowRecordMoves(refused, stage, actionOf, { tracked, actor, engine: this });
         const staged = entries.filter(e => e.from && "RC".includes(e.x)).map(e => ({ from: e.from, to: e.path }));
         for (const [p, e] of await this.judgeRefused(refused, { context: ctx, actor, guard, staged, tracked, policies, index })) held.set(p, e);
-        await this.pairMoves(held, stage, actionOf, staged);
+        await this.holdWays(held, stage, actionOf, staged);
       }
     }
     await this.rememberMoves(held);
@@ -180,7 +181,7 @@ class AccessPart {
     return new Map([...refusals(p => waitingForMoves.has(p) || isRefused(p))].map(([p, e]) => [p, known.has(p) ? e : { ...e, unjudged: true }]));
   }
 
-  get unjudgedPages() { return new Set([...(this.accessHeld?.values() || [])].filter(e => e.unjudged).map(e => e.path)); }
+  get unjudgedPages() { return new Set([...(this.accessHeld?.values() || [])].filter(e => e.unjudged).flatMap(e => [e.path, e.from])); }
 
   pathRefusals(stage, actionOf, guard, held = new Map(), { policies = new Map(), tracked = [] } = {}) {
     const admins = Array.isArray(guard.admins) ? guard.admins : [], actor = typeof guard.actor === "string" ? guard.actor : "";
@@ -315,43 +316,9 @@ class AccessPart {
     } catch { return null; }
   }
 
-  async pairMoves(held, stage, actionOf, staged) {
-    const creates = [], deletes = [];
-    for (const p of stage) {
-      if (managedPath(p)) continue;
-      const a = actionOf(p);
-      if (a === "create") creates.push(p); else if (a === "delete") deletes.push(p);
-    }
-    if (!creates.length || !deletes.length || ![...creates, ...deletes].some(p => held.has(p))) return;
-    const seen = new Map(), guessed = new Set();
-    for (const [to, i] of this.heldMoves || []) { seen.set(to, i.from); if (i.guess) guessed.add(to); }
-    for (const pair of staged) if (!seen.has(pair.to)) seen.set(pair.to, pair.from);
-    for (const [to, from] of this.renames.pages()) if (!seen.has(to)) seen.set(to, from);
-    const pairs = [], used = new Set(), deleting = new Set(deletes);
-    const take = (from, to, guess) => { pairs.push([from, to, guess]); used.add(from); used.add(to); };
-    for (const to of creates) {
-      const from = seen.get(to);
-      if (from && deleting.has(from) && !used.has(from)) take(from, to, guessed.has(to) && this.heldMoves.get(to)?.from === from);
-    }
-    const rC = creates.filter(p => !used.has(p)), rD = deletes.filter(p => !used.has(p));
-    if (rC.length && rD.length && [...rC, ...rD].some(p => held.has(p))) {
-      const stamps = await Promise.all(rC.map(p => this.fs.lstat(this.workFile(p)).then(s => `${s.mtimeMs}:${s.size}`, () => "-")));
-      const key = JSON.stringify([this.lastTips?.head || "", rC, rD, stamps]);
-      if (this.pairCache?.key !== key) this.pairCache = { key, pairs: await this._pairByHashOrName(rC, rD) };
-      for (const [from, to, guess] of this.pairCache.pairs) if (!used.has(from) && !used.has(to)) take(from, to, guess);
-    }
-    for (const [from, to, guess] of pairs) {
-      const a = held.get(from), b = held.get(to);
-      if (!a && !b) continue;
-      held.delete(from);
-      const rs = [a?.reason, b?.reason];
-      held.set(to, {
-        path: to, from, ruled: b ? to : from, action: "move",
-        owners: [...new Set([...(a?.owners || []), ...(b?.owners || [])])],
-        reason: rs.includes("account") ? "account" : rs.includes("merge") ? "merge" : "rules",
-        mixed: false, ...(guess ? { guess: true } : {}),
-      });
-    }
+  async holdWays(held, stage, actionOf, staged) {
+    await this.loadPending();
+    holdTogether(held, await (this.pageWays ||= new PageWays()).of(this, { stage, actionOf, held, staged }), { stage, actionOf });
   }
 
   async settleAccess(held) {
@@ -385,13 +352,13 @@ class AccessPart {
       .sort((a, b) => a.since - b.since || a.path.localeCompare(b.path)).slice(0, MAX_LISTED)
       .map(e => ({
         path: e.path, action: e.action, owners: [...(e.owners || [])], since: e.since, reason: e.reason,
-        ...(e.from ? { from: e.from } : {}), ...(e.mixed ? { mixed: true } : {}),
+        ...(e.from ? { from: e.from } : {}), ...(e.mixed ? { mixed: true } : {}), ...(e.because ? { because: e.because } : {}),
         ...(e.guess ? { guess: true } : {}), ...(e.orphan ? { orphan: true } : {}),
         ...(this.heldConflicts.count(e.path) ? { conflicts: this.heldConflicts.count(e.path) } : {}),
       }));
   }
 
-  heldEntry(p) { return [...(this.accessHeld?.values() || [])].find(e => e.path === p || e.from === p) || null; }
+  heldEntry(p) { return this.accessHeld?.get(p) || [...(this.accessHeld?.values() || [])].find(e => e.from === p) || null; }
   noteAccess(n) {
     const rest = (this.state.accessNotes || []).filter(i => i.path !== n.path || i.kind !== n.kind);
     this.set({ accessNotes: [{ ...n, at: this.clock.now() }, ...rest].slice(0, MAX_NOTES) });
@@ -409,7 +376,7 @@ class AccessPart {
   }
 
   async placeHere(page, known = page) {
-    const to = this.renames.placeOf(page);
+    const to = this.renames.placeOf(page) || [...this.heldMoves || []].find(([, { from, guess }]) => from === page && !guess)?.[0];
     return to && pathKey(to) !== pathKey(known) && !isAway(this, to) && !this.emptied.concerns(page) && await this.fs.lstat(this.workFile(to)).then(st => st.isFile(), () => false) && !(await this.ignoredPaths([to])).size ? to : "";
   }
 
@@ -457,12 +424,7 @@ class AccessPart {
   }
 
   async stageHeldForPull(before, target, list) {
-    const owner = new Map();
-    for (const e of this.accessHeld?.values() || []) {
-      if (e.reason === "typing") continue;
-      owner.set(e.path, e);
-      if (e.from) owner.set(e.from, e);
-    }
+    const waiting = [...this.accessHeld?.values() || []].filter(e => e.reason !== "typing"), owner = new Map([...waiting.map(e => [e.path, e]), ...waiting.filter(e => e.from).map(e => [e.from, e])]);
     const changed = new Set(await list()), touched = [...owner.keys()].filter(p => changed.has(p)), unsent = await this.unsentSettings([...changed].filter(p => !owner.has(p)), before);
     if (!touched.length && !unsent.size) return null;
     const respelt = new Map(), keys = new Map(touched.map(p => [pathKey(p), p]));
@@ -480,9 +442,9 @@ class AccessPart {
     for (const p of touched) {
       const now = theirs.has(p) ? p : respelt.get(p) || p, e = owner.get(p), st = status.get(p), pulled = theirs.get(now), was = bases.get(p);
       if (!st || (pulled && SPECIAL.has(pulled.mode))) continue;
-      if (st.x === "D" || st.y === "D") {
+      if (st.x === "D" || st.y === "D" || (e.from === p && pulled)) {
         if (e.action === "move" && !e.guess && e.from === p && pulled && was) {
-          if (changed.has(e.path) || pending.has(e.path)) {
+          if ((changed.has(e.path) && owner.get(e.path).from !== e.path) || pending.has(e.path)) {
             this._log("info", "sync.access-move-source-back", { path: p, to: e.path }, { keep: true });
             continue;
           }
@@ -729,21 +691,16 @@ class AccessPart {
     const result = await this.exclusive(async () => {
       await this.locate();
       await this.assertGoing("Sync is paused; resume it, then discard the change.");
-      const entries = [...new Map(wanted.map(p => this.heldEntry(p)).filter(Boolean).map(e => [e.path, e])).values()];
-      if (!entries.length) throw new Error("This change is not held.");
-      const back = [], remove = [], absent = new Set();
-      for (const e of entries) {
-        if (e.action === "delete" || e.action === "move") absent.add(e.from || e.path);
-        if (e.action === "move") { back.push(e.from); remove.push(e.path); }
-        else (e.action === "create" ? remove : back).push(e.path);
-      }
-      const folder = keptFolder(this.clock.now()), keptRoot = this._gitRel(folder), kept = new Map();
-      const all = [...back, ...remove], head = await this.treeEntries("HEAD", all);
-      if (back.some(p => !head.has(p)) || remove.some(p => head.has(p))) throw changedWhileKeeping();
+      const [first, ...more] = wanted.map(p => this.heldEntry(p)).filter(Boolean);
+      if (!first) throw new Error("This change is not held.");
+      const entries = tiedEntries([...this.accessHeld.values()], [first, ...more].map(e => e.path));
+      const folder = keptFolder(this.clock.now()), keptRoot = this._gitRel(folder), kept = new Map(), here = new Set(entries.filter(e => e.action !== "delete").map(e => e.path));
+      const all = [...new Set(entries.flatMap(e => [e.from, e.path]).filter(Boolean))], head = await this.treeEntries("HEAD", all), [back, remove] = [true, false].map(isBack => all.filter(p => head.has(p) === isBack));
+      if (entries.some(e => head.has(e.from || e.path) === (e.action === "create"))) throw changedWhileKeeping();
       await this.inFileQueue(async () => {
         for (const p of all) {
           const copy = await this._backupKept(p, keptRoot);
-          if (copy === undefined || (copy === null) !== absent.has(p)) throw changedWhileKeeping();
+          if (copy === undefined || (copy === null) === here.has(p)) throw changedWhileKeeping();
           if (copy) kept.set(p, copy);
         }
         for (const p of all) if (!await this.replaceKept(p, kept.get(p), head.get(p))) throw changedWhileKeeping();
@@ -765,7 +722,7 @@ class AccessPart {
         count: entries.length, actions: [...new Set(entries.map(e => e.action))],
         kept: kept.size, restored: back.length, removed: remove.length, folder: folderStr,
       }, { keep: true });
-      return { path: entries[0].path, action: entries[0].action, count: entries.length, kept: folderStr, restored: back, removed: remove };
+      return { path: first.path, action: first.action, count: entries.length, kept: folderStr, restored: back, removed: remove };
     });
     await this.sync("manual");
     return result;

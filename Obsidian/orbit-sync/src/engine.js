@@ -1451,6 +1451,8 @@ class SyncEngine {
       if (guard?.rules) {
         try { for (const [p, e] of this.refusalsUntilRead(stage, actionOf, guard, held, { tracked, waitingForMoves: err?.waitingForMoves })) held.set(p, { ...e, mixed: false, since: this.accessHeld?.get(p)?.since || now }); }
         catch { for (const p of stage) if (!held.has(p)) held.set(p, { path: p, action: actionOf(p), owners: [], reason: "rules", mixed: false, since: now }); }
+        await this.holdWays(held, stage, actionOf, []).catch(() => {});
+        for (const e of held.values()) e.since ??= now;
       }
       this.set({ accessError: { kind: "step", at: now, error: String(err?.name || "Error"), kept: Boolean(guard?.rules) } });
       this.accessHeld = held;

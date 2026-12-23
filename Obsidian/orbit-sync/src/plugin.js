@@ -366,10 +366,12 @@ class SyncPanel extends Modal {
     const list = kit.rows(box, { cols: "minmax(0, 1fr) auto auto auto auto" });
     list.classList.add("orbit-sync-held");
     const ask = typeof p.editRequestAccess()?.askToEdit === "function";
+    const { tiedEntries } = require("./page-ways"), together = i => tiedEntries(held.filter(e => e.reason !== "merge"), [i.path]);
     for (const i of held) {
       const r = kit.row(list), label = i.from ? `${i.from} → ${i.path}` : i.path, title = kit.cell(r, "mod-title", label);
       title.setAttribute("title", label);
       const notes = [
+        i.because ? t("waits because of {path}", { path: i.because }) : "",
         i.guess ? t("paired by file name") : "",
         i.orphan ? t("the team deleted this note, or moved it where Orbit Sync could not follow; your version stays here as a new file") : "",
         i.conflicts ? t("{count} conflicts with the team's version, recorded when it syncs", { count: i.conflicts }) : "",
@@ -386,7 +388,10 @@ class SyncPanel extends Modal {
       if (i.reason === "rules" && ask && i.owners.length) smallBtn(a, t("Ask to edit"), this.act(() => p.askToEdit(i.path)), "ask");
       if (i.reason === "merge") continue;
       if (i.action === "delete") smallBtn(a, t("Restore the file"), this.act(() => p.discardHeld(i.path)), "restore");
-      else smallBtn(a, t("Discard my change"), () => new DiscardModal(p, i, () => this.render()).open(), "discard", "quiet danger");
+      else smallBtn(a, t("Discard my change"), () => { const tied = together(i); new DiscardModal(p, tied.length > 1 ? tied : i, () => this.render()).open(); }, "discard", "quiet danger");
+    }
+    if (held.some(i => i.reason === "rules" && together(i).length > 1)) {
+      meta(box, t("Pages that took over a name from each other wait together, so that the team loses none of them. Give the page its old name back, or ask the person in charge; until then every page stays on this device as it is."));
     }
     if ((info.heldTotal || 0) > held.length) meta(box, t("and {count} more", { count: info.heldTotal - held.length }));
     if (held.some(i => i.mixed)) {
@@ -1320,7 +1325,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       info.teamLayoutPending, info.teamLayoutBlocked, info.accountTabsPending, info.kept?.at,
       info.config?.state, info.config?.problems?.length, info.config?.pending?.length, info.config?.message,
       this.lastError, language(),
-      (info.heldAccess || []).map(i => `${i.path}\0${i.reason}\0${i.mixed ? 1 : 0}\0${i.conflicts || 0}\0${i.orphan ? 1 : 0}`),
+      (info.heldAccess || []).map(i => `${i.path}\0${i.from || ""}\0${i.reason}\0${i.because || ""}\0${i.mixed ? 1 : 0}\0${i.conflicts || 0}\0${i.orphan ? 1 : 0}`),
       info.heldTotal, (info.accessNotes || []).length, info.accessError?.at,
       (info.crossed || []).length, info.access?.problem,
     ]);
