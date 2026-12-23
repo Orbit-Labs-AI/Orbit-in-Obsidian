@@ -1,7 +1,7 @@
 "use strict";
 
 const ORDER = Object.freeze([
-  "added", "updated", "created",
+  "added", "updated", "Agent", "Types",
   "origin", "status",
   "orbit_review", "orbit_reviewed",
   "orbit_kind", "orbit_period",

@@ -6,6 +6,7 @@ const { ReminderService } = require("./reminders");
 const { ReviewService } = require("./review");
 const { ChoiceService } = require("./choice-service");
 const { LifecycleService } = require("./lifecycle-service");
+const { PropertyService } = require("./property-service");
 const { t, configureI18n, registerCatalogs } = require("../../../../orbit-core/runtime/i18n");
 const { forgetPhysicalPaths } = require("../../../../orbit-core/markdown/markdown");
 const { registerCapabilities } = require("../../../../orbit-core/runtime/capabilities");
@@ -125,6 +126,7 @@ class OrbitPersonalPlugin extends Plugin {
     this.workspaceService = new WorkspaceService(this);
     this.choiceService = new ChoiceService(this);
     this.lifecycleService = new LifecycleService(this);
+    this.propertyService = new PropertyService(this);
     this.commentsAdapter = personalAdapter(this);
     this.releaseEdition = useEdition(this.commentsAdapter);
     this.commentService = new CommentService(this);
@@ -346,6 +348,7 @@ class OrbitPersonalPlugin extends Plugin {
     const { operation, ...args } = request, ws = this.workspaceService, reviews = this.reviewService;
     if (operation?.startsWith("comment.")) return this.commentService.request(operation, args);
     if (operation?.startsWith("choice.")) { this.assertReady(); return this.choiceService.request(operation, args); }
+    if (["document.normalize", "document.normalizeAll", "document.undoNormalize"].includes(operation)) { this.assertReady(); return this.propertyService.request(operation, args); }
     if (operation?.startsWith("lifecycle.") || operation?.startsWith("document.")) {
       this.assertReady(); return this.lifecycleService.request(operation, args);
     }
@@ -469,12 +472,30 @@ class OrbitPersonalPlugin extends Plugin {
       if (!checking) void this.lifecycleService.apply({ action: "archive", paths: [f.path] }).then(() => new Notice(t("Note archived."))).catch(e => this.notifyError(e));
       return true;
     } });
+    this.addCommand({ id: "normalize-document-properties", name: t("Normalize document properties"), checkCallback: checking => {
+      const f = this.app.workspace.getActiveFile?.();
+      if (!(f instanceof TFile) || !this.propertyService.covers(f.path)) return false;
+      if (!checking) void this.normalizeNote(f.path);
+      return true;
+    } });
+    this.addCommand({ id: "normalize-all-document-properties", name: t("Normalize all document properties"), callback: () => this.openProperties() });
+    this.addCommand({ id: "undo-normalize-document-properties", name: t("Undo the last change of document properties"), callback: () => { void this.undoProperties(); } });
     this.addCommand({ id: "open-guide", name: t("Open the getting started guide"), callback: () => { this.guide?.open(); } });
     this.addCommand({ id: "show-my-reminders", name: t("Show my reminders"), callback: () => { void this.showMyReminders(); } });
     this.addCommand({ id: "rebuild-caches", name: t("Rebuild caches"), callback: () => this.openStatus() });
     this.addCommand({ id: "text-width-wider", name: t("Make text wider"), callback: () => this.textWidth?.step(textWidth.STEP) });
     this.addCommand({ id: "text-width-narrower", name: t("Make text narrower"), callback: () => this.textWidth?.step(-textWidth.STEP) });
     this.addCommand({ id: "text-width-reset", name: t("Reset text width"), callback: () => this.textWidth?.reset() });
+  }
+  openProperties() { if (!this.disposed) new (require("./property-dialog").PropertyDialog)(this).open(); }
+  async normalizeNote(p) {
+    try {
+      const { changed, changes, kept } = await this.propertyService.normalize(p);
+      new Notice(changed ? t("Properties: {changes}", { changes: require("./property-dialog").changeText({ changes, kept, refused: "" }) }) : t("The properties of this note are in order."));
+    } catch (e) { this.notifyError(e); }
+  }
+  async undoProperties() {
+    try { new Notice(t("{count} note(s) have their former properties again.", { count: (await this.propertyService.undo()).restored })); } catch (e) { this.notifyError(e); }
   }
   async openHistory(p, opts = {}) { try { await changes.openChanges(this.app, p, opts); } catch (e) { new Notice(messageOf(e)); } }
   async showMyReminders() { try { this.assertActive(); await this.reminderService.show(); } catch (e) { this.notifyError(e); } }
@@ -552,6 +573,7 @@ class OrbitPersonalPlugin extends Plugin {
     this.reviewService?.dispose?.();
     this.choiceService?.dispose?.();
     this.lifecycleService?.dispose?.();
+    this.propertyService?.dispose();
     this.commentInterface?.dispose();
     this.commentService?.dispose();
     this.releaseEdition?.();

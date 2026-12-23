@@ -26,6 +26,11 @@ class PersonalSettingsTab extends PluginSettingTab {
       .setDesc(t("Reminds you on this device of tasks that are due and of pages that wait for your review. Acknowledging a reminder clears it on all your devices."))
       .addToggle(toggle => toggle.setValue(settings.remindersEnabled).onChange(value => { void save({ remindersEnabled: value }); }));
 
+    new Setting(container).setName(t("Document properties")).setHeading();
+    new Setting(container).setName(t("Normalize all document properties"))
+      .setDesc(t("Gives every note the same properties (added, updated, Agent and Types) and takes out tags that only repeat a title or a folder. You see every change before it is made, and you can undo it."))
+      .addButton(control => control.setButtonText(t("Look through the notes")).onClick(() => plugin.openProperties()));
+
     new Setting(container).setName(t("Text width")).setHeading();
     new Setting(container).setName(t("Show the text width slider"))
       .setDesc(t("A slider and its value in the status bar set how wide notes are on this device. Each device keeps its own width; clicking the value goes back to the default width."))

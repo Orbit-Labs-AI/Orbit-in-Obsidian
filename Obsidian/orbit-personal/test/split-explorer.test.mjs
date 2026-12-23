@@ -222,7 +222,7 @@ function makeDomNode(tag = "div") {
 
 describe("Orbit Split Explorer modularization & properties (V2-ARCH-03)", () => {
   it("aligns property ordering with Orbit in Obsidian Personal (no Collab agent key) and writes tags cleanly", () => {
-    assert.deepEqual(PERSONAL_PROPERTY_ORDER.filter(key => /^(?:author|owner|agent|reviewer|types)$/i.test(key)), []);
+    assert.deepEqual(PERSONAL_PROPERTY_ORDER.filter(key => /^(?:author|owner|reviewer)$/i.test(key)), []);
     assert.notDeepEqual([...CORE_PROPERTY_ORDER], [...PERSONAL_PROPERTY_ORDER]);
     const plugin = new SplitExplorerPlugin({ workspace: { onLayoutReady() {}, getLeavesOfType: () => [], trigger() {} }, vault: { getRoot: () => new MockTFolder("") }, metadataCache: { getFileCache: () => null } }, { id: "orbit-split-explorer", version: "0.0.6" });
     assert.deepEqual([...plugin.propertyOrder()], [...PERSONAL_PROPERTY_ORDER]);
