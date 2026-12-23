@@ -111,7 +111,7 @@ function teamModel({ provider = () => null } = {}) {
       fig("words", "words", "Words", "pen-line", "Words members wrote themselves", m => t("Net {count}", { count: fmt(num(m.words) - num(m.removed)) })),
       fig("pages", "pages", "Documents", "file-text", "Documents with a change of their text", cnt("{count} created", "created")),
       fig("agent", "agentWords", "Agent-written", "bot", "Words agents wrote, and in how many documents", docDetail("agentPages")),
-      fig("bulk", "bulkWords", "Bulk-written", "package", "Imports, scripts and large pastes", docDetail("bulkPages")),
+      fig("bulk", "bulkWords", "Bulk-written", "package", "Imports and the output of scripts", docDetail("bulkPages")),
       fig("comments", "comments", "Comments", "message-square", "Comment threads started and replies", cnt("{count} resolved", "resolved")),
       fig("decisions", "decisions", "Decisions", "vote", "Decisions started, votes cast and decisions closed", (m, ctx) => [
         pluralFmt(m.votes, "{count} vote", "{count} votes"),
@@ -168,7 +168,7 @@ function teamModel({ provider = () => null } = {}) {
       total: t("Everyone"), root: t("Vault root"), tasks: t("Tasks"), seriesName: t("Member"),
       release: t("Latest release"), writtenRuleTitle: t("Who wrote a change"),
       writtenRule: [
-        t("Typed: the commit names the page in an Orbit-Editing trailer, so the member typed it in Obsidian's editor."),
+        t("Typed: the commit names the page in an Orbit-Editing trailer, so the member typed or pasted it in Obsidian's editor."),
         t("Assisted: the commit has an Assisted-by trailer, so an agent made it."),
         t("Other: neither trailer. A change that adds and removes at most {words} words of a page in one commit is small, a larger one is bulk.", { words: SMALL_EDIT_WORDS }),
         t("Member-written: typed changes, and small changes of pages that are not agent pages. Agent-written: assisted changes, and every other change of agent pages. Bulk-written: bulk changes of other pages, such as imports, scripts and agent output on pages without the mark."),
@@ -176,9 +176,9 @@ function teamModel({ provider = () => null } = {}) {
       ].join("\n"),
       keywordRuleTitle: t("How keywords are counted"),
       keywordRule: [
-        t("A word counts by the pages it was written on: once for a page and day, however often the page repeats it. The number of a word is this count of pages."),
+        t("A word counts once for each page it was written on in this range, however often and on however many days."),
         t("A word that fewer than three pages hold is left out: it is those pages' own subject matter, not a subject of the team's work."),
-        t("Bulk writes, such as imported files and script output, give no keywords. Neither do the agents' own folders, which hold rules and memory."),
+        t("Bulk writes, such as imported files and script output, give no keywords. Neither do the pages of agents: those marked origin: agent, and everything in the agents' own folders."),
         t("Members' names and words of any subject, such as 可以 or 问题, are left out."),
       ].join("\n"),
     },

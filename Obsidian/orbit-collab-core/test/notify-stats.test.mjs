@@ -934,6 +934,19 @@ test("NOTIFY-BUG-05: keyword privacy threshold counts canonical docs cleanly acr
   assert.ok(ruleText.includes(expectedKey) || ruleText.includes(expectedZh), "keywordRule must use shared locale copy");
 });
 
+test("The keyword rule says what the number is: a page counts once for the range, on however many days the word was written there", () => {
+  const day = () => dayTerms(["Notes/A.md", "Notes/B.md", "Notes/C.md"].map(page => [page, new Map([["budget", 2]])]), { keyOf: pathKey });
+  assert.deepEqual(rankTerms([day(), day(), day(), day()]), [["budget", 3]]);
+  const { host } = uiFixture();
+  const { teamModel } = loadLocal(path.join(NOTIFY_SRC, "stats-team.js"), host);
+  const catalog = require("../../orbit-core/locales/collab/stats");
+  const rule = teamModel().texts.keywordRule;
+  for (const key of [
+    "A word counts once for each page it was written on in this range, however often and on however many days.",
+    "Bulk writes, such as imported files and script output, give no keywords. Neither do the pages of agents: those marked origin: agent, and everything in the agents' own folders.",
+  ]) assert.ok(typeof catalog[key] === "string" && (rule.includes(key) || rule.includes(catalog[key])), key);
+});
+
 test("NOTIFY-BUG-06: CACHE_VERSION=4, manual refresh forces baseline days, and cross-midnight D+A keeps net zero", async () => {
   assert.equal(statsCacheMod.STATS_CACHE_VERSION, 4);
 
