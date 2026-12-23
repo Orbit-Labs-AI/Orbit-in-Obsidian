@@ -297,3 +297,22 @@ test("a page that is moved away in the commit that starts a new page under its n
   const anew = await followed(r.source, fresh, "Today.md", next);
   assert.equal(next.slice(anew.from, anew.to), "开会");
 });
+
+for (const later of ["alice", "bob"]) for (const into of ["alice", "bob"]) test("of two pages that came to one name on two devices, the one that keeps the name keeps its comment and its history when the other is put aside (" + later + " last, merged by " + into + ")", async () => {
+  const r = repo(), passage = "这一段说的是音乐。", one = "Notes/One.md", three = "Notes/Three.md", away = "Archive/One.md", aside = "Notes/One (conflict bob).md";
+  const other = "# 一\n\n发布日的安排。\n\n预算的安排。\n", page = "# 三\n\n" + passage + "\n\n这一段说的是灯光。\n", edited = page + "\n同事加的一行。\n";
+  r.put(one, other); r.put(three, page); r.commit("both pages");
+  const comment = thread(three, page, passage, { at: r.now(), blob: r.blob(three) }), about = thread(one, other, "发布日的安排。", { at: r.now(), blob: r.blob(one) });
+  fs.mkdirSync(path.join(r.root, "Archive")); r.g("mv", one, away); r.commit("one page archived"); r.g("branch", "alice"); r.g("branch", "bob");
+  const lines = {
+    alice() { r.g("mv", three, one); r.commit("its name goes to the commented page"); },
+    bob() { fs.mkdirSync(path.join(r.root, "Notes"), { recursive: true }); r.g("mv", away, one); r.put(three, edited); r.commit("the page put back, the commented one edited"); r.g("mv", one, aside); r.commit("the page put aside"); },
+  };
+  for (const name of [later === "alice" ? "bob" : "alice", later]) { r.g("checkout", "-q", name); lines[name](); }
+  r.g("checkout", "-q", into); try { r.merge(into === "alice" ? "bob" : "alice"); } catch {}
+  fs.rmSync(path.join(r.root, three), { force: true }); r.put(one, edited); r.put(aside, other); r.commit("sync");
+  const stays = await followed(r.source, comment, one, edited), went = await followed(r.source, about, aside, other);
+  assert.deepEqual([stays.state, edited.slice(stays.from, stays.to)], ["unchanged", passage]);
+  assert.deepEqual([went.state, other.slice(went.from, went.to)], ["unchanged", "发布日的安排。"]);
+  assert.ok((await r.source.versions(one, probe(comment))).versions.every(({ text }) => text !== null && text !== other));
+});

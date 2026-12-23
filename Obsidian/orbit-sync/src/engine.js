@@ -1826,15 +1826,15 @@ class SyncEngine {
     const theirs = this.lastTips.remote || await this.git.trimmed(["rev-parse", repo.tracking]);
     const mergeBase = await this.git.trimmed(["merge-base", before, theirs], { ok: [0, 1] });
     if (!mergeBase) throw new SyncStop("blocked", "Sync found no shared history with the team repository; your notes are safe here, so clone the repository into a new folder and copy your changes there.", `${repo.remote}/${repo.remoteBranch}`);
-    const { atFork, newNames, parentsOf, respelt, withNames } = require("./letter-case"), [mine, other] = await atFork(this, mergeBase, before, theirs);
+    const { atFork, newNames, respelt, withNames } = require("./letter-case"), [mine, other] = await atFork(this, mergeBase, before, theirs);
     const res = await this.git.run(["-c", "merge.renames=false", "merge-tree", "--write-tree", "-z", "--messages", mine.side, other.side], { ok: [0, 1] });
     const { sign } = await this.signing.mode(), { tree, stages, joined } = parseMergeTree(res.stdout.toString("utf8")), moves = await movesToMerge(this.git, { base: mergeBase, ours: mine, theirs: other, told: this.renames }), names = await newNames(mine, other);
     return this.withPrivateIndex(tree, async env => {
       const touched = new Set();
       lap("tree");
-      const pending = new Map(), diffs = { ours: new Set(mine.changes.paths), theirs: other.changes.paths }, zero = "0".repeat(before.length), write = (p, e) => { pending.set(p, e); touched.add(p); };
+      const aside = [new Map(), new Map()], pending = new Map(), diffs = { ours: new Set(mine.changes.paths), theirs: other.changes.paths }, zero = "0".repeat(before.length), write = (p, e) => { pending.set(p, e); touched.add(p); };
       await this.resolve({
-        stages, moves, joined, ours: mine.side, theirs: other.side, mergeBase, touched, tree, diffs, nameNow: p => respelt(p, names),
+        stages, moves, joined, ours: mine.side, theirs: other.side, mergeBase, touched, tree, diffs, nameNow: p => respelt(p, names), putAside: (rev, p, copy) => aside[rev === mine.side ? 0 : 1].set(p, copy),
         put: async (p, c, m) => write(p, `${fileMode(m)} ${await this.hashBlob(p, c)}`),
         putEntry: async (p, m, s) => write(p, `${m} ${s}`),
         drop: async p => write(p, `0 ${zero}`),
@@ -1845,7 +1845,7 @@ class SyncEngine {
       lap("index");
       await this.verifyMerge({ merged, before, theirs, changed: new Set([...mine.paths, ...other.paths, ...touched, ...(respelled?.paths || [])]) });
       lap("verify");
-      const { parents, sign: signs } = await parentsOf(this, [mine, other], { merged, names, sign }), parts = [merged, ...parents.flatMap(parent => ["-p", parent]), "-m", `Merge remote-tracking branch '${repo.remote}/${repo.remoteBranch}' into ${repo.branch}`];
+      const { parents, sign: signs } = await require("./merge-names").parentsOf(this, [mine, other], { merged, names, aside, sign }), parts = [merged, ...parents.flatMap(parent => ["-p", parent]), "-m", `Merge remote-tracking branch '${repo.remote}/${repo.remoteBranch}' into ${repo.branch}`];
       const { commit, signed } = await this.signing.commit(parts, { sign: signs });
       return sign && !signed && [...touched].some(p => this.hooks.signersFile?.(p) === true) ? this.mergeInMemory(repo, before) : commit;
     });
@@ -1873,7 +1873,7 @@ class SyncEngine {
   }
   async hashBlob(p, content) { return (await this.git.text(["hash-object", "-w", "--stdin", `--path=${p}`], { input: content })).trim(); }
 
-  async resolve({ stages, moves, joined, ours, theirs, mergeBase, touched, tree, diffs, put, putEntry, drop, nameNow = p => p }) {
+  async resolve({ stages, moves, joined, ours, theirs, mergeBase, touched, tree, diffs, put, putEntry, drop, nameNow = p => p, putAside = () => {} }) {
     const members = (await this.hooks.members?.()) || [], records = [], at = this.clock.now();
     const allShas = [], paths = [...stages.keys()], settled = new Set(moves.flatMap(move => Object.values(move)).filter(Boolean));
     for (const [p, e] of stages) if (!settled.has(p)) for (const k of [1, 2, 3]) if (e[k]?.sha) allShas.push(e[k].sha);
@@ -1948,6 +1948,7 @@ class SyncEngine {
         if (!extra.mode.startsWith("100")) throw new SyncStop("blocked", "Orbit Sync could not verify both renamed files, so neither version was replaced.");
         const copy = await spareName(p, await author(rev, p));
         await putEntry(copy, extra.mode, extra.sha);
+        putAside(rev, p, copy);
         const item = await record(p, { kind: "binary", copyPath: copy });
         if (rev === ours) [item.oursLogin, item.theirsLogin] = [item.theirsLogin, item.oursLogin];
       };
@@ -2001,6 +2002,7 @@ class SyncEngine {
       if (aside && !(mine && other) && !(await this.present(ours, p)) && !(await this.present(theirs, p))) {
         const keep = mine || other, orig = aside[1], copy = copyPath(orig, await author(mine ? ours : theirs, orig), new Date(at));
         await drop(p); await putEntry(copy, fileMode(keep.mode), keep.sha); touched.add(orig);
+        putAside(mine ? ours : theirs, orig, copy);
         const item = await record(orig, { kind: "moved", copyPath: copy });
         if (!mine) [item.oursLogin, item.theirsLogin] = [item.theirsLogin, item.oursLogin];
         continue;

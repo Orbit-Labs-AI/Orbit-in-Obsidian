@@ -47,6 +47,12 @@ function parentsFirst(items, roots = items.values()) {
   return order;
 }
 
+function standing(list) {
+  const stands = new Set();
+  for (const item of list) if (item.present || (!item.deleted && item.parents.some(sha => stands.has(sha)))) stands.add(item.sha);
+  return stands;
+}
+
 function createGitLineage(git) {
   const fixed = new Map();
   const once = (key, read) => {
@@ -89,13 +95,22 @@ function createGitLineage(git) {
     return entries;
   });
 
+  const begins = async (name, item) => (
+    item.isNew && item.present && (item.originalParents || item.parents).length < 2 && (await renamesAt(item, "path", name)).length > 0
+  );
   const segment = async (name, list) => {
-    for (let i = list.length - 1; i > 0; i--) {
-      const item = list[i];
-      if (!item.isNew || !item.present || (item.originalParents || item.parents).length > 1) continue;
-      if ((await renamesAt(item, "path", name)).length) return list.slice(i);
+    const stands = standing(list), inner = new Set(list.flatMap(x => x.parents)), own = new Set(list.map(x => x.sha).filter(sha => !inner.has(sha)));
+    let first = list.length - 1;
+    for (; first > 0; first--) {
+      const item = list[first];
+      if (!own.has(item.sha)) continue;
+      if (await begins(name, item)) break;
+      const stood = stands.has(item.sha) ? item.parents.filter(sha => stands.has(sha)) : [];
+      for (const sha of stood.length ? stood : item.parents) own.add(sha);
     }
-    return list;
+    const since = list.slice(Math.max(first, 0));
+    for (const item of since) if (!own.has(item.sha) && item.parents.some(sha => own.has(sha)) && !await begins(name, item)) own.add(item.sha);
+    return since.filter(x => own.has(x.sha));
   };
 
   const walk = async (path, head, read) => {
@@ -103,10 +118,8 @@ function createGitLineage(git) {
     for (let n = 0; n < work.length && n < NAMES_MAX; n++) {
       const { name, rev, heir } = work[n], list = await segment(name, await read(name, rev, heir)), own = new Map();
       if (heir) { const inner = new Set(list.flatMap(x => x.parents)); heir.parents = [...heir.parents, ...list.map(x => x.sha).filter(sha => !inner.has(sha))]; }
-      const stands = new Set();
+      const stands = standing(list);
       for (const found of list) {
-        const stood = found.parents.filter(sha => stands.has(sha));
-        if (found.present || (!found.deleted && stood.length)) stands.add(found.sha);
         if (!found.deleted && !stands.has(found.sha)) continue;
         const item = items.get(found.sha);
         if (item) item.parents = [...new Set([...item.parents, ...found.parents])];
