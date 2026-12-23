@@ -627,3 +627,35 @@ test("what is typed once a pull is over, before Obsidian has noticed that the te
   await at.commit(); await at.commit();
   assert.deepEqual([at.team(capital), at.team(PAGE), conflictsOf(at)], [OLD + TYPED, null, []]);
 });
+
+test("what a member saves and types in a note whose old file cannot go yet follows the note through a second new name", async t => {
+  const at = await scene(t, { queued: true }), closes = holdsOpen(at, PAGE), last = "notes/last.md", more = ["第四段。\n", "第五段。\n"];
+  at.publish(LEAVES.renames);
+  await at.pull();
+  at.view.type(TYPED);
+  await at.commit();
+  at.s.git(at.s.maint, "pull", "-q", "--ff-only", "origin", "collab");
+  at.publish({ [MOVED]: null, [last]: at.team(MOVED) });
+  await at.pull();
+  at.view.type(more[0]);
+  await at.commit();
+  closes();
+  whenLanding(at, () => at.view.type(more[1]));
+  at.engine.dirty = true;
+  await at.engine.cycle("change");
+  await notices(at, PAGE);
+  await at.commit(); await at.commit();
+  assert.deepEqual([at.team(last), at.team(MOVED), at.team(PAGE), conflictsOf(at), at.engine.status().state], [OLD + TYPED + more.join(""), null, null, [], "synced"]);
+});
+
+test("what is typed in a canvas card and in a pane of the same note is kept when the last step of the pull that renames it fails", async t => {
+  const at = await scene(t, { queued: true }), card = await at.host.card(PAGE), more = "第四段。\n";
+  lastStepFails(at, LAST_STEPS["Git cannot lock the branch"]);
+  at.publish(LEAVES.renames);
+  whenLanding(at, () => card.type(TYPED));
+  await at.engine.cycle("timer");
+  at.view.type(more);
+  await notices(at, PAGE);
+  await at.commit(); await at.commit();
+  isKept(at, "renames", OLD + TYPED + more);
+});
