@@ -617,7 +617,15 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.registerInterval(window.setInterval(() => this.tick(), 20000));
     this.render();
     this.device = require("../../orbit-collab-core/sync-device").syncDevice(this.app, this.manifest.dir);
-    await this.startDevice();
+    await Promise.all([this.returnPages(), this.startDevice()]);
+  }
+  async returnPages() {
+    const root = Platform.isDesktopApp && this.app.vault.adapter?.getBasePath?.(), fs = root ? require("node:fs").promises : null;
+    if (!fs || !await fs.lstat(`${root}/.git/orbit-sync/landing/taken`).catch(() => null)) return;
+    try {
+      const back = await require("./returned-pages").returnPages({ fs, root });
+      if (back.length) this.log?.info?.("sync.file-returned", { returned: back.length, kept: 0, paths: back.slice(0, 20) }, { keep: true });
+    } catch (err) { this.reportFailure("sync.file-not-returned", err); }
   }
   async startDevice(wanted = () => this.active) {
     let local = null, problem = null;

@@ -4,11 +4,12 @@ const kit = require("../../orbit-collab-core/ui-kit");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { place } = require("../../orbit-collab-core/store-layout");
 const { flashElement } = require("../../orbit-core/collab/flash");
+const { isAssigned } = require("../../orbit-core/collab/assignees");
 const {
   documentLifecycle, deletedThread, deletedDocument, decisionDiscussionHidden,
 } = require("../../orbit-core/collab/notification-links");
 const {
-  conflicted, friendly, plainLine, fileName, assigneesOf, errorText, collator, commentsApi, adminState,
+  conflicted, friendly, plainLine, fileName, errorText, collator, commentsApi, adminState,
   memberLabelMap, MENTION_KINDS, COMMENTS_MISSING,
 } = require("./ui");
 const {
@@ -93,7 +94,7 @@ function postRelated(tp, login, mentionsOf) {
   const live = (tp.comments || []).filter(c => !c.values?.deleted && !conflicted(c));
   if (live.some(c => c.values.owner === login || (c.values.owner !== login && mentionsOf(c).includes(login)))) return true;
   const v = tp.record?.values || {}, k = kindOf(tp);
-  return v.owner === login || (k === "decision" ? (v.eligible || []).includes(login) : k === "task" && Boolean(tp.record) && assigneesOf(tp.record).includes(login));
+  return v.owner === login || (k === "decision" ? (v.eligible || []).includes(login) : k === "task" && isAssigned(tp.record, login));
 }
 
 const postsPanel = {

@@ -3,6 +3,7 @@ const { documentLifecycle, deletedDocument, deletedThread, boundDecision, cluste
 const { mentionIds, namesOfPage, partsOf, whenNamed, headMark, hasHeadMarks, markHeads } = require("../../orbit-core/collab/activity-parts");
 const { notifyRound, mentionText } = require("../../orbit-core/collab/activity");
 const { namesOf } = require("../../orbit-collab-core/notify-sections");
+const { isAssigned } = require("../../orbit-core/collab/assignees");
 const { digest, archivedPath, protectedPath } = require("../../orbit-core/collab/markdown");
 const { DAY, READ_MARK_DAYS, SEEN_MAX, isMention, isNews, isAcceptance, SNAPSHOT_MAX, HASH, CANDIDATES, ERR, basename, fileOf, record, snapshotOf, shareable, isObj, safely, mapGet, sameDeps } = require("./common");
 
@@ -482,7 +483,7 @@ class Lists {
       if (tk.values?.status === "done" || CANDIDATES.has(item.category)) return "completed";
       if (isAcceptance(item)) return "ended";
       if (tk.values?.status === "in-review") return "submitted";
-      return (tk.assignees || [tk.values?.assignee]).includes(actor) ? "completed" : "unassigned";
+      return isAssigned(tk, actor) ? "completed" : "unassigned";
     }
     if (item.kind === "decision") {
       const dec = record(api, "decision", id);

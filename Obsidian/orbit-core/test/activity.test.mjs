@@ -153,6 +153,16 @@ describe("activity rows from journal events", () => {
   });
 });
 
+describe("a comment on a to-do", () => {
+  it("is announced to its assignees and to a member who waits for the page's new owner, and to nobody else", async () => {
+    for (const [people, reasons] of [[{ assignees: ["bob"] }, ["commented-your-task"]], [{ assignees: [], waiting: ["bob"] }, ["commented-your-task"]], [{ assignees: ["carol"], waiting: ["dave"] }, []]]) {
+      const event = commentEvent({ text: "Done?" }), record = { values: { title: "Check", owner: "alice" }, history: [], source: { path: "Notes/plan.md" }, ...people };
+      const batch = await analyze(eventBatch([{ event, path: recordPath(2, "events", event.id, event.at) }], { journal: { get: (kind, id) => (kind === "task" && id === event.patch.taskId ? record : null) } }));
+      assert.deepEqual(batch.rows.map(row => row.reason), reasons, JSON.stringify(people));
+    }
+  });
+});
+
 describe("what an analysis could not read", () => {
   const timeout = () => Object.assign(new Error("git blame timed out."), { code: null, signal: "SIGTERM", timedOut: true });
   const file = event => recordPath(2, "events", event.id, event.at);

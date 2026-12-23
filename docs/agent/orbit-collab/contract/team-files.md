@@ -6,7 +6,7 @@ added: 2026-12-23
 
 English | [简体中文](team-files.zh-CN.md)
 
-What only the maintainers change in a shared vault: the team's settings, plugins, rules and sidebars. On every device Orbit Sync decides whose version of such a file counts, and what happens to a change that may not go out. Who may do what in all plugins stands on the page `rights`. The [guide](../../../human/en-US/orbit-collab/maintainers.md) explains the work of a maintainer.
+What only the maintainers change in a shared vault: the team's settings, plugins, rules and sidebars. On every device Orbit Sync decides whose version of such a file counts, and what happens to a change that may not go out. Who may do what in all plugins stands on the page [rights](rights.md). The [guide](../../../human/en-US/orbit-collab/maintainers.md) explains the work of a maintainer.
 
 Source: `Obsidian/orbit-sync/src/config-policy.js`, `Obsidian/orbit-sync/src/config-sync.js`, `Obsidian/orbit-sync/src/config-publish.js`, `Obsidian/orbit-sync/src/held-files.js`, `Obsidian/orbit-sync/src/trust.js`, `Obsidian/orbit-sync/src/engine.js`, `Obsidian/orbit-sync/src/engine-access.js`, `Obsidian/orbit-sync/src/access-guard.js`, `Obsidian/orbit-sync/src/layout-sync.js`, `Obsidian/orbit-core/collab/team-rules.js`
 
@@ -20,9 +20,9 @@ These files belong to the team. `<config>` is Obsidian's folder, usually `.obsid
 | `Tools/obsidian/plugins/<id>.json` | The shared settings of a plugin | Orbit Sync on a maintainer's device |
 | `Tools/obsidian/layout.json` | The sidebars and the ribbon | Orbit Sync on a maintainer's device |
 | `Tools/obsidian/protection.json` | Protected paths; the private folder | A maintainer, by hand |
-| `Tools/obsidian/access.json` | Owners and edit rules of folders, see `rights` | Orbit Identity, for a maintainer |
+| `Tools/obsidian/access.json` | Owners and edit rules of folders, see [rights](rights.md) | Orbit Identity, for a maintainer |
 | `Tools/obsidian/projects.json` | The [bindings](projects.md#bindings) of Orbit Projects | Orbit Projects, for a maintainer |
-| `Tools/obsidian/registries.json` | Lists of files that Orbit keeps current, see `lifecycle` | A maintainer, by hand |
+| `Tools/obsidian/registries.json` | Lists of files that Orbit keeps current, see [lifecycle](lifecycle.md) | A maintainer, by hand |
 | `Tools/obsidian/collaboration-plugins.json`, `Tools/obsidian/team-plugins.json` | The approved builds | A maintainer, by hand or with a script |
 | `Tools/obsidian/allowed_signers` | The maintainers' SSH keys | A maintainer, by hand |
 | `app.json`, `appearance.json`, `core-plugins.json`, `community-plugins.json` in `<config>` | Obsidian's settings; the plugins in use | Obsidian on a maintainer's device |
@@ -205,7 +205,7 @@ A device can keep a version of a setting or build that differs from the team's. 
 
 ## Held changes
 
-While `access.json` has `enforce` on, a member's device commits only what the member may change. The page `rights` says who may change what. The rest is held:
+While `access.json` has `enforce` on, a member's device commits only what the member may change. The page [rights](rights.md) says who may change what. The rest is held:
 
 1. The file stays exactly as the member wrote it and is left out of the commit. Every sync judges it again, so it goes out by itself once the member has the right or `enforce` is off.
 2. Folder rules count, and so do the permission and the editors of a page, as the committed records have them. Both ends of a move are held together, as one change.
@@ -221,9 +221,9 @@ While `access.json` has `enforce` on, a member's device commits only what the me
 | An edit of a member's Board page | The page is one that Orbit Board writes. Only its own member can create it |
 
 5. A change that also holds anything else stays as a whole (`mixed`). A change of only the line ends stays, too.
-6. While the login is unknown, a change to a restricted folder or page waits (`account`). A device that cannot read the rules and never has holds every change outside the store (`unread`).
+6. While the login is unknown, a change to a restricted folder or page waits (`account`). A device that cannot read the rules and never has holds every change outside the store (`unread`). While the commits that moved, added or deleted a page have not been read, a change to this page waits too.
 7. Rules that cannot be read or are damaged are replaced as in [Protected paths](#protected-paths), rule 4. Damaged rules without an older version hold nobody.
-8. A pull never writes over a held file; the team's change is merged into it. Where both changed the same words, the member's text stays, and the conflict is recorded when the change goes out. A file that the team deleted or moved stays as a new held file.
+8. A pull never writes over a held file; the team's change is merged into it. Where both changed the same words, the member's text stays. The conflict record waits on this device as long as the change stays, whatever keeps it, and leaves in the same commit; if the record cannot be written, the change stays too. A file that the team deleted or moved stays as a new held file.
 9. The member can ask for the right (**Ask to edit** creates a task for the owner) or discard the change; their version goes to the kept folder first.
 
 ## The audit
@@ -252,7 +252,7 @@ While `access.json` has `enforce` on, a member's device commits only what the me
 | **Orbit Sync could not check who wrote {path}; this device keeps the version it ran before the pull until it can.** | Kept back, `unverified` | The version from before the pull |
 | **{plugin} was updated on this device but does not match the team manifest; update the manifest before sharing the build.** | Builds, rule 2 | Stays on the maintainer's device |
 | **{count} of your changes are not synced: you have no permission to change them there. See the sync status.** | Held changes | Stays, uncommitted |
-| **{path} is invalid ({detail}); team settings are not applied until it is fixed.** | Whose version counts, rule 8 | Unchanged |
+| **{path} is invalid ({detail}); team settings are not applied until it is fixed.** | Whose version counts, rule 11 | Unchanged |
 | **Orbit Sync cannot verify the team settings yet; no changes were made. Try again shortly.** | `NOT_READY`: a plugin asked before the check was done | Unchanged |
 
 The diagnostics name the cause, for example `sync.config-held`, `protect.kept`, `protect.unreadable`, `access.unreadable` and `trust.signers-ignored`.
@@ -263,7 +263,7 @@ The diagnostics name the cause, for example `sync.config-held`, `protect.kept`, 
 | --- | --- |
 | `teamSettings(id)` | `managed`, `editable`, `maintainers`, `local`, `policy` and `keys` for a plugin. When it changes, the workspace gets the event `orbit-sync:team-settings` |
 | `readTeamFile(name)` | The version of `projects.json` or `registries.json` that counts; `null` when there is none |
-| `wroteAsMaintainer(login, line)` | Whether somebody was a maintainer when they wrote this line of the page records (the page `people-and-pages`): `true`, `false`, or `null` when nobody can tell. `line` is the start of its hash, as in `after` |
+| `wroteAsMaintainer(login, line)` | Whether somebody was a maintainer when they wrote this line of the page records (the page [people and pages](people-and-pages.md)): `true`, `false`, or `null` when nobody can tell. `line` is the start of its hash, as in `after` |
 | `replaceTeamFile(adapter, path, expected, next, options)` | Writes a team file in one step, only if it still has the text that was read; in `Obsidian/orbit-collab-core/team-file.js` |
 | `onExternalSettingsChange()`, `hasUnsavedWork()` | What a plugin offers so that it takes settings without a reload, and is not reloaded in the middle of work |
 | `status()` | `kept`, `heldAccess`, `heldTotal`, `accessNotes`, `accessError`, `crossed`, `privateSort`, `teamLayoutPending`, `accountTabsPending` |
@@ -273,5 +273,6 @@ The diagnostics name the cause, for example `sync.config-held`, `protect.kept`, 
 
 - The builds of 0.0 know neither `protection.json` nor `access.json`.
 - Builds before 0.1.0-dev.18 do not pin `allowed_signers`.
+- Builds before 0.1.0-dev.23 take the whole list of maintainers from the newest version by a maintainer, also from a merge. After a hand-over that met another change they can have no maintainer and refuse every update, and a maintainer's device on such a build can write an older list back. So update the maintainers' devices first.
 - Builds before 0.1.0-dev.23 do not know which files of a pull are still to come and would send the old ones. So a device goes back to such a build only when none is missing.
 - Builds before 0.1.0-dev.23 also take `projects.json` and `registries.json` from a member, and forget at a restart what they kept back. A device that comes from such a build takes over what it finds and checks every team file once.

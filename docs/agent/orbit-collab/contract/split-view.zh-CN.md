@@ -6,7 +6,7 @@ added: 2026-12-23
 
 [English](split-view.md) | 简体中文
 
-Orbit Split View 怎样把文件分成人工区和智能体区：一个项目怎样得到分区，移动时会发生什么、谁可以移动，共享历史记录什么，撤销会收回什么。成员看到什么，见[指南](../../../human/zh-CN/orbit-collab/files.md)。通用的权限写在 `rights` 页，归档写在 `lifecycle` 页。
+Orbit Split View 怎样把文件分成人工区和智能体区：一个项目怎样得到分区，移动时会发生什么、谁可以移动，共享历史记录什么，撤销会收回什么。成员看到什么，见[指南](../../../human/zh-CN/orbit-collab/files.md)。通用的权限写在[权限](rights.zh-CN.md)页，归档写在[文档生命周期](lifecycle.zh-CN.md)页。
 
 源码：`Obsidian/orbit-core/split-explorer/`（`classifier.js`、`rules-store.js`、`move-engine.js`、`history.js`）、`Obsidian/split-explorer/src/collab/policy.js`、`Obsidian/split-explorer/src/collab/reviews.js`
 
@@ -152,7 +152,7 @@ audit: /Research/Audits
 ## 待审阅
 
 1. 这个开关统计并列出该栏文件夹里等成员审阅的页面，不论分区和类型。知识库最上层的页面算在上栏。
-2. 页面是否在等待，由 Identity 回答（`api.reviews.get`，见 `reviews` 页）。没有 Identity 或不知道账号时，没有这个开关。
+2. 页面是否在等待，由 Identity 回答（`api.reviews.get`，见[页面审阅](reviews.zh-CN.md)页）。没有 Identity 或不知道账号时，没有这个开关。
 
 ## 错误
 

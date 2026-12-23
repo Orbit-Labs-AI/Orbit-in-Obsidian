@@ -1,11 +1,9 @@
 "use strict";
 const { ownVoteLine } = require("../orbit-core/collab/mentions");
+const { assigneesOf, waitingOf, isAssigned } = require("../orbit-core/collab/assignees");
 const MENTION_KINDS = Object.freeze(["mention", "request"]);
 const isMention = r => r?.nativeKind === "mention" || r?.nativeKind === "request";
 const hasConflicts = r => Boolean(r?.conflicts) && Object.keys(r.conflicts).length > 0;
-const assigneesOf = r => (Array.isArray(r?.assignees) ? r.assignees : typeof r?.values?.assignee === "string" && r.values.assignee ? [r.values.assignee] : []);
-const waitingOf = r => (Array.isArray(r?.waiting) ? r.waiting : []);
-const isAssigned = (r, actor) => assigneesOf(r).includes(actor) || waitingOf(r).includes(actor);
 
 function taskRelated(record, actor) {
   if (!actor || !record?.values || isMention(record)) return false;

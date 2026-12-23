@@ -43,6 +43,15 @@ test("a page and its to-dos stay on the lists of the member who had been given i
   assert.equal(f.avatars().length, 0);
 });
 
+test("the discussion of such a to-do is among those of the member who waits", async t => {
+  const f = await board(t);
+  const comment = { id: "c1", heads: ["c1"], conflicts: {}, values: { owner: "bob", text: "Done?", taskId: "todo" }, history: [{ at: "2026-12-20T08:00:00.000Z", actor: "bob" }] };
+  f.identityApi.comments.topics = () => [{ topicKind: "task", kind: "task", id: "todo", title: "Plan", path: PLAN, record: f.state.tasks.find(task => task.id === "todo"), comments: [comment], roots: [{ id: "c1", owner: "bob", resolved: false }], resolved: false }];
+  f.bumpRevision();
+  const listed = member => f.view.postTopics(f.view.snapshot || f.plugin.snapshot(), member, "").map(topic => topic.id);
+  assert.deepEqual(["@me", "alice", "erin"].map(listed), [["todo"], ["todo"], []]);
+});
+
 test("the details of such a page name who waits, and that the owner has to confirm them", async t => {
   const f = await board(t);
   const dialog = new f.taskModalsModule.TaskDetailModal(f.plugin, "work");

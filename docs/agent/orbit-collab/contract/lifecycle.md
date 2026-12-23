@@ -6,7 +6,7 @@ added: 2026-12-23
 
 English | [简体中文](lifecycle.zh-CN.md)
 
-What happens when a page is renamed, archived, deleted or restored: how Orbit recognizes it, what goes and comes back with it, what an interruption leaves behind, and what devices repair by themselves. What members see is in the guide `files`, who may do what on the page `rights`, how Orbit Sync waits on the page `sync`.
+What happens when a page is renamed, archived, deleted or restored: how Orbit recognizes it, what goes and comes back with it, what an interruption leaves behind, and what devices repair by themselves. What members see is in the [guide](../../../human/en-US/orbit-collab/files.md), who may do what on the page [rights](rights.md), how Orbit Sync waits on the page [sync](sync.md).
 
 Source: `Obsidian/orbit-collab-core/` (`lifecycle-service.js`, `lifecycle-steps.js`, `lifecycle-regained.js`, `lifecycle-records.js`, `lifecycle-monitor.js`, `lifecycle-registries.js`, `reference-providers.js`, `document-lifecycle.js`, `path-moves.js`, `link-guard.js`), `Obsidian/orbit-core/collab/document-state.js`
 
@@ -54,7 +54,7 @@ Source: `Obsidian/orbit-collab-core/` (`lifecycle-service.js`, `lifecycle-steps.
 4. A decision, comment, review, setting or task belongs to the page that its writer knew by that name. It goes with this page when it is renamed, and not with the next page of the name. When the page is deleted, a decision, comment or task goes on with the first page that gets the name afterwards, unless the same text is put back there. A page that comes back with other text is a new page.
 5. A task in a member's task note does not say when a page was linked. If the name changed hands between the making of the task and its last edit, the task belongs to every page that may be meant, and goes with none of them alone.
 6. When another page now carries the `orbit_document_id` of a deleted page, the page has moved there. Identity records this in the place `documents` once the deletion is on the remote.
-7. An answer counts once Orbit has read every commit whose files can be in the vault. Until then the pages that such a commit may touch are `unknown`, and nothing about them is stored: before the first read, while a pull lands, and while Git does not answer. After a pull that failed once it had begun to write files, its pages stay `unknown` until a pull ends well, at most 10 minutes. After one that failed before that, the answers count again at once. A read of Git that fails, also the first one after a start, is repeated after 2 seconds, after 10 seconds and then every minute.
+7. An answer counts once Orbit has read every commit whose files can be in the vault. Until then the pages that such a commit may touch are `unknown`, and nothing about them is stored: before the first read, while a pull lands, and while Git does not answer. After a pull that failed once it had begun to write files, its pages stay `unknown` until a pull ends well, at most 10 minutes. After one that failed before that, the answers count again at once. A read of Git that fails, also the first one after a start, is repeated after 2 seconds, after 10 seconds and then every minute. *Not known yet* is not *gone*: whoever asks keeps what it has and asks again after `orbit-moves:changed`.
 
 | State of a path | When |
 | --- | --- |
@@ -143,7 +143,7 @@ After its next start, Orbit judges an unfinished operation by the files alone:
 
 1. The elected device is a maintainer's: of those seen in the last 48 hours the one with the newest build, among equals the one with the first ID. If none was seen, all count.
 2. Checks and corrections wait until nobody has typed, clicked or scrolled for 5 seconds and no operation runs.
-3. A registry is written only while Orbit Sync has nothing to pull and no conflict on it, and once Obsidian has read the files. Otherwise the device tries again, first in 15 seconds, later every 2 minutes. It does the same when it cannot check at all yet, for example while Orbit Sync still runs its older build during an update, and asks nobody to do anything. Any other check that fails shows as **Orbit · Needs attention** in the status bar.
+3. A registry is written only while Orbit Sync has nothing to pull and no conflict on it, and once Obsidian has read the files and Orbit the commits. Otherwise the device tries again, first in 15 seconds, later every 2 minutes. It does the same when it cannot check at all yet, for example while Orbit Sync still runs its older build during an update, and asks nobody to do anything. Any other check that fails shows as **Orbit · Needs attention** in the status bar.
 4. The notice to the maintainers gives the types below in English, each with its number. The same numbers are not sent again for 7 days.
 
 | Type | Means | What helps |
@@ -204,6 +204,8 @@ For agents, `CONFLICT` says that a file was not what Orbit expected and nothing 
 | `api.moves.names(path, { since, commit })` | The names that a page has had, newest first: `{ path, took }`. `took` is the commit (`sha`, `at`) in which it took that name from another page that had moved away, otherwise `null`. It follows from the order of the commits, so every device finds the same. A page that was deleted and written anew, or that comes back to its old name, takes it from nobody |
 | `api.moves.isCommitted(path)` | Whether a commit that has been read brought the page that is at this path. `false` for a page that was only just written or put back there: until its commit is read, nothing tells whether it is the page that was there before |
 | `api.moves.livesOn(path, { since, gone, removed })` | Whether that page is still somewhere although a member (`removed.by`) deleted it at `removed.path`. A new page that Git takes for the deleted one does not count |
+| `api.moves.leftFrom(path)` | `gone`, the last commit with which a page went away from this path, and `reused`, whether one ever did; `null` until the history has been read. Whoever stores a path stores `gone` with it, for `trail` |
+| `api.moves.current()`, `api.moves.ready(path)` | Reads what is new and says whether everything has been read; whether all is known about this path, or without one about every path |
 | `api.moves.isLater({ sha, at }, { since, event, gone })` | Whether a commit came after a record was written; `null` until the history has been read |
 | `api.documentLifecycle` | `status(path)`, `history(path)`, `deletionsAt(path, since)`, `deletedPaths()`. `status(path, { since, event })` says what became of the page that a record meant; once another page has the last name of a deleted one, `path` is empty. `status`, `resolve` and `trail` also take `{ since, commit }`: the page is the one that had the path in that commit, and the time counts only where Git has no such commit |
 | `orbit-moves:changed`, `orbit-identity:lifecycle`, `orbit-references:changed`, `orbit-lifecycle:health` | Pages moved; a state changed; operations or files came or went; a check ended |

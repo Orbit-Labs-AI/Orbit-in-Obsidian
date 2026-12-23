@@ -44,7 +44,7 @@ added: 2026-12-23
 | 申请审阅、**重新审阅** | 审阅人、`Author` 里的成员、有权编辑页面的所有人；如果 `Author` 里只有 Agent，还有之前申请审阅的成员 |
 
 1. 页面受保护，或者规则还在加载时，哪一步都不能做。
-2. 每一步都针对成员看到的那个状态。如果状态已经改变，或者打开的窗格里还有这个页面未保存的文字，就什么都不写。
+2. 每一步都针对成员看到的那个状态。如果状态已经改变，或者打开的窗格里还有这个页面未保存的文字，就什么都不写。每一步都属于操作它的账号：还没完成就换了账号时，不再写入任何内容。
 3. 给出审阅意见时，Orbit 先写选票，用它结束决策，然后修改提示行。
 4. 如果当时无法写入页面，审阅意见照样有效（`bannerPending`），谁都不用再审一次。Orbit 稍后会在同一位成员的设备上改好提示行，但不会替换别人改过的提示行。
 5. 标记已修改、重新审阅，以及在要求修改之后直接通过，都会开始新的一轮。审阅意见只在它那一轮有效。
@@ -94,6 +94,7 @@ added: 2026-12-23
 | `reviews.check(path)` | `state`（没有审阅时为 `none`）、`decisionId`、`round`、`incomplete` 和 `conflicted`。凡是要以通过为准的，例如 Orbit Projects 在发布之前，都要等它的回答 |
 | `reviews.get(path)`、`reviews.list()` | 此刻已知的情况，供视图使用；页面还在读取时带有 `loading` |
 | `reviews.transition(path, to, { expected })`、`reviews.request(path)`、`reviews.ensureDecision(path)` | 做一步；申请审阅；进行中的审阅的决策 |
+| `reviews.endOf(id)` | 让审阅结束的那次页面删除：`path`、`at`、`by` 和 `commit`；审阅仍在继续时是 `null` |
 | `reviews.owns(path, id)`、`reviews.pageOf(id)` | 一项决策是否属于某个页面，只能推测时为 `null`；带有它的提示行的页面 |
 | `reviews.timeline(path)`、`openTrajectory(app, path)` | 来自 Git、审阅意见和评论的历史；**审阅轨迹**对话框 |
 | `review.list`、`review.request`、`review.revised`、`review.timeline` | Agent 的[请求](../agent-bridge-reference.zh-CN.md) |

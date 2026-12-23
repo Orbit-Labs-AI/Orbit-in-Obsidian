@@ -25,6 +25,15 @@ test("a to-do whose task was completed elsewhere settles by itself: it leaves th
   assert.deepEqual(result.archived.map(row => [row.id, row.ended, row.settled]), [[done, "completed", true]]);
 });
 
+test("a to-do that was done while its member waited for the page's new owner ends as completed, not as given to somebody else", async t => {
+  const done = id("done");
+  const { archived } = await settled(t, {
+    records: { task: [{ ...task("t1", "", "done"), assignees: [], waiting: [READER] }] },
+    marks: { ["s:" + done]: { kind: "task", category: "assignment", targetId: "t1" } },
+  });
+  assert.deepEqual(archived.map(row => [row.id, row.ended]), [[done, "completed"]]);
+});
+
 test("a vote archived by the action that answered it ends like a to-do that settled elsewhere: nothing waits, so there is nothing to restore", async t => {
   const voted = id("voted"), at = FIXTURE_NOW_MS - 4000;
   const { archived } = await settled(t, {

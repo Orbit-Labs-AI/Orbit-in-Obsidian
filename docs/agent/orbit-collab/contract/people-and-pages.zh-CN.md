@@ -6,7 +6,7 @@ added: 2026-12-23
 
 [English](people-and-pages.md) | 简体中文
 
-Orbit 怎样知道成员是谁，成员的名片和文件夹是什么，页面有哪些属性、由谁写，以及团队在正文之外为页面记录了什么，例如编辑权限。这些由 Orbit Identity 负责，其他插件都向它查询。谁能做什么见 `rights` 页。[成员指南](../../../human/zh-CN/orbit-collab/pages.md)介绍成员看到的样子。
+Orbit 怎样知道成员是谁，成员的名片和文件夹是什么，页面有哪些属性、由谁写，以及团队在正文之外为页面记录了什么，例如编辑权限。这些由 Orbit Identity 负责，其他插件都向它查询。谁能做什么见[权限](rights.zh-CN.md)页。[成员指南](../../../human/zh-CN/orbit-collab/pages.md)介绍成员看到的样子。
 
 源码：`Obsidian/orbit-identity/src` 中的 `plugin.js`、`dialogs.js`、`team-admin.js` 和 `guide.js`；`Obsidian/orbit-collab-core` 中的 `identity-extension.js`、`page-people.js`、`note-attribution.js`、`people-drawing.js` 和 `member-folders.js`；`Obsidian/orbit-core/collab` 中的 `people.js`、`properties.js`、`document-metadata.js`、`document-facts.js`、`document-store.js`、`document-records.js` 和 `document-owners.js`；`Obsidian/orbit-core/node/git-config-stamp.js`
 
@@ -49,7 +49,7 @@ Orbit 怎样知道成员是谁，成员的名片和文件夹是什么，页面�
 4. 两台设备把名片改得不一样时，这张名片暂时不算数，文件夹也保持原样，直到成员选定一个别名。
 5. `getMembers()` 列出所有有名片的人（`joined: true`），以及名单页面上还没有名片的登录名（`joined: false`）。名单页面是 `scope.json` 里 `rosterSource` 指定的 Markdown 页面，Identity 读取其中表格第一列里用反引号括起来的登录名。名单不会给任何人名片或权限。
 6. 成员的颜色在所有地方都一样：登录名按字母排序，轮流使用 10 种颜色。
-7. 管理员是 Orbit Sync 核实过的 `maintainers`；Orbit Sync 没有给出回答时，用 `sync.json` 里的名单（见 `team-files` 页）。这个文件读不出来时，沿用上次的名单，Identity 每 5 秒重读一次。
+7. 管理员是 Orbit Sync 核实过的 `maintainers`；Orbit Sync 没有给出回答时，用 `sync.json` 里的名单（见[团队文件](team-files.zh-CN.md)页）。这个文件读不出来时，沿用上次的名单，Identity 每 5 秒重读一次。
 
 ### 成员文件夹
 
@@ -87,12 +87,12 @@ Orbit 怎样知道成员是谁，成员的名片和文件夹是什么，页面�
 1. 给人看的页面有全部七个属性才算完整，成员的任务页也一样（`human` 和 `member-board` 两类）。`agent-file` 是 Agent 文件夹或分栏视图智能体分区里的页面，只需要两个日期。
 2. 空的 `Author` 也是一种回答：不知道作者是谁。Orbit 从不根据 `Author` 猜所有者，也不根据文件猜日期。
 3. `Owner` 只写一位成员，不能是 `agent`。缺少它，或者它不是登录名时，页面没有所有者。
-4. Orbit 不在页面里保存别的属性，其余内容在[共享记录](#页面的共享记录)或协作日志里。只有文档任务有更多属性（见 `tasks` 页）。
+4. Orbit 不在页面里保存别的属性，其余内容在[共享记录](#页面的共享记录)或协作日志里。只有文档任务有更多属性（见[任务和提及](tasks.zh-CN.md)页）。
 5. 成员和其他插件可以添加任何属性。`editor-width` 设置这个页面的正文宽度，从 0 到 100。
 
 ### 属性怎样写入
 
-1. `plan` 算出新的属性。它只改两行 `---` 之间的内容，下面的正文一个字节也不变。结束行 `---` 后面多出的空格和制表符不影响读取，与 Obsidian 1.16.2 起的读法一致；Orbit 写入属性时会去掉它们（`orbit-core/markdown/frontmatter.js` 的 `closesFrontmatter`）。
+1. `plan` 算出新的属性。它只改两行 `---` 之间的内容，下面的正文一个字节也不变。结束行也可以是 `...`。结束行后面多出的空格和制表符不影响读取，与 Obsidian 1.16.2 起的读法一致；Orbit 写入属性时会去掉它们（`orbit-core/markdown/frontmatter.js` 的 `closesFrontmatter`）。Orbit 写的行，换行符和属性区的第一行相同。
 2. Orbit 认识的属性排在前面，顺序见 `ORDER`。其他属性跟在后面，各行保持原样；Orbit 读不懂的排在最后。
 3. 在 Orbit 认识的属性里，日期写成 `YYYY-MM-DD`，列表每行一项，登录名用小写、不带 `@`。空的属性会去掉，除非页面必须有它。
 4. 不能确定含义的值，例如 `11/10/2026` 或不是登录名的名字，保持原来的写法。
@@ -199,7 +199,7 @@ Orbit 怎样知道成员是谁，成员的名片和文件夹是什么，页面�
 
 ### 记录怎样跟着页面
 
-1. 在 Obsidian 里改名时，那台设备写一行 `move`。由 Git、Agent 或在 Obsidian 之外改名的，从 Git 历史里找出（见 `lifecycle` 页）。
+1. 在 Obsidian 里改名时，那台设备写一行 `move`。由 Git、Agent 或在 Obsidian 之外改名的，从 Git 历史里找出（见[文档生命周期](lifecycle.zh-CN.md)页）。
 2. 记录属于写这一行时用着这个名称的页面，不属于名称本身。使用旧名称的新页面从头开始，没有这份记录。
 3. `gone` 不靠时钟就能分清两者。没有它时，按时间判断。
 4. 改名后的页面还没到达一台设备时，原处的页面在那里保留这份记录，所以限制中途不会放开。
@@ -209,7 +209,7 @@ Orbit 怎样知道成员是谁，成员的名片和文件夹是什么，页面�
    - 在下一次提交之前删除又重新写的页面，在 Git 看来是同一个页面。以后在 Obsidian 之外改名时，它会重新带上这份记录。
 6. 只凭这些行，分不清一个页面是删除后重新写的，还是有人手工改了它的 `Owner`。如果管理员限制过它，限制会保留，直到所有者或管理员修改。
 
-Orbit Sync 提交时按同样的规则判断，依据是已提交的行（`foldDocuments`；见 `team-files` 页）。
+Orbit Sync 提交时按同样的规则判断，依据是已提交的行（`foldDocuments`；见[团队文件](team-files.zh-CN.md)页）。
 
 ## 新手指南
 
@@ -252,7 +252,7 @@ Orbit Sync 提交时按同样的规则判断，依据是已提交的行（`foldD
 | `renderPerson()`、`personColor()`、`pickMember()`、`pickMembers()`、`openMember()` | 成员的圆形头像和颜色；选择器；在看板里显示这位成员 |
 | `properties` | `properties.js` 的函数；`plan(text, { path })` 会自己找出分区 |
 | `request()` | [Agent 的请求](../agent-bridge-reference.zh-CN.md) |
-| `access`、`moves`、`documentLifecycle`、`references`、`reviews`、`comments`、`workspace` | 另有专页的部分：`rights`、`lifecycle`、`reviews`、`comments`、`tasks` |
+| `access`、`moves`、`documentLifecycle`、`references`、`reviews`、`comments`、`workspace` | 另有专页的部分：[权限](rights.zh-CN.md)、[文档生命周期](lifecycle.zh-CN.md)、[页面审阅](reviews.zh-CN.md)、[评论](comments.zh-CN.md)、[任务和提及](tasks.zh-CN.md) |
 
 读写协作日志记录的函数见[协作日志](journal.zh-CN.md)。页面的共享记录用 `document-store.js` 里的 `readDocument(app, path)` 和 `taskStoreOf(app)`；后者给出 `saveDocument`、`ownerChanged`、`documentRemoved` 和 `documentReturned`。
 

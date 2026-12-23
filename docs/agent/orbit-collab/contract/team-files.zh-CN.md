@@ -6,7 +6,7 @@ added: 2026-12-23
 
 [English](team-files.md) | 简体中文
 
-共享知识库里只有维护者能改的内容：团队的设置、插件、规则和侧边栏。在每台设备上，由 Orbit Sync 判断这类文件以谁的版本为准，以及不允许发出的改动怎样处理。所有插件里谁能做什么，见 `rights` 页。维护者的日常工作见[指南](../../../human/zh-CN/orbit-collab/maintainers.md)。
+共享知识库里只有维护者能改的内容：团队的设置、插件、规则和侧边栏。在每台设备上，由 Orbit Sync 判断这类文件以谁的版本为准，以及不允许发出的改动怎样处理。所有插件里谁能做什么，见[权限](rights.zh-CN.md)页。维护者的日常工作见[指南](../../../human/zh-CN/orbit-collab/maintainers.md)。
 
 源码：`Obsidian/orbit-sync/src/config-policy.js`、`Obsidian/orbit-sync/src/config-sync.js`、`Obsidian/orbit-sync/src/config-publish.js`、`Obsidian/orbit-sync/src/held-files.js`、`Obsidian/orbit-sync/src/trust.js`、`Obsidian/orbit-sync/src/engine.js`、`Obsidian/orbit-sync/src/engine-access.js`、`Obsidian/orbit-sync/src/access-guard.js`、`Obsidian/orbit-sync/src/layout-sync.js`、`Obsidian/orbit-core/collab/team-rules.js`
 
@@ -20,9 +20,9 @@ added: 2026-12-23
 | `Tools/obsidian/plugins/<id>.json` | 一个插件的共享设置 | 维护者设备上的 Orbit Sync |
 | `Tools/obsidian/layout.json` | 侧边栏和功能区 | 维护者设备上的 Orbit Sync |
 | `Tools/obsidian/protection.json` | 受保护的路径；私有文件夹 | 维护者手工编辑 |
-| `Tools/obsidian/access.json` | 文件夹的负责人和编辑规则，见 `rights` | Orbit Identity，由维护者操作 |
+| `Tools/obsidian/access.json` | 文件夹的负责人和编辑规则，见[权限](rights.zh-CN.md) | Orbit Identity，由维护者操作 |
 | `Tools/obsidian/projects.json` | Orbit Projects 的[绑定](projects.zh-CN.md#绑定) | Orbit Projects，由维护者操作 |
-| `Tools/obsidian/registries.json` | 由 Orbit 保持最新的文件清单，见 `lifecycle` | 维护者手工编辑 |
+| `Tools/obsidian/registries.json` | 由 Orbit 保持最新的文件清单，见[文档生命周期](lifecycle.zh-CN.md) | 维护者手工编辑 |
 | `Tools/obsidian/collaboration-plugins.json`、`Tools/obsidian/team-plugins.json` | 认可的构建版本 | 维护者手工编辑，或用脚本 |
 | `Tools/obsidian/allowed_signers` | 维护者的 SSH 密钥 | 维护者手工编辑 |
 | `<config>` 里的 `app.json`、`appearance.json`、`core-plugins.json`、`community-plugins.json` | Obsidian 的设置；启用的插件 | 维护者设备上的 Obsidian |
@@ -205,7 +205,7 @@ added: 2026-12-23
 
 ## 暂留的修改
 
-`access.json` 开启 `enforce` 时，成员的设备只提交该成员有权做的改动。谁能改什么，见 `rights` 页。其余的修改会暂留：
+`access.json` 开启 `enforce` 时，成员的设备只提交该成员有权做的改动。谁能改什么，见[权限](rights.zh-CN.md)页。其余的修改会暂留：
 
 1. 文件保持成员写的样子，不进入提交。每次同步都会重新判断，所以成员得到权限或 `enforce` 关闭后，修改会自己发出。
 2. 判断的依据是文件夹规则，以及已提交的记录里页面的编辑权限和编辑者。移动的两端作为一处修改一起暂留。
@@ -221,9 +221,9 @@ added: 2026-12-23
 | 编辑成员的看板页面 | 这是由 Orbit Board 写的页面。只有页面所属的成员能新建它 |
 
 5. 一处修改只要还包含别的内容，就整份暂留（`mixed`）。只改了换行符的修改也会暂留。
-6. 登录名未知时，受限文件夹或页面的修改先等待（`account`）。读不到规则、以前也从未读到过的设备，会暂留协作存储以外的所有修改（`unread`）。
+6. 登录名未知时，受限文件夹或页面的修改先等待（`account`）。读不到规则、以前也从未读到过的设备，会暂留协作存储以外的所有修改（`unread`）。移动、新增或删除某个页面的提交还没读完时，这个页面的修改也先等待。
 7. 规则读不到或已损坏时，按[受保护的路径](#受保护的路径)第 4 条的办法处理。规则损坏又没有更早的版本时，不暂留任何人的修改。
-8. 拉取从不覆盖暂留的文件，团队的改动会合并进去。两边改了同样的文字时，保留成员的文字，冲突在修改发出时一并记录。团队删除或移走的文件，会作为新的暂留文件留下。
+8. 拉取从不覆盖暂留的文件，团队的改动会合并进去。两边改了同样的文字时，保留成员的文字。只要修改还留在本机，不论原因，冲突记录也留在本机，之后随同一次提交发出；记录写不进去时，修改也不发出。团队删除或移走的文件，会作为新的暂留文件留下。
 9. 成员可以申请权限（**申请编辑**会给负责人建一个任务），也可以放弃修改；放弃之前，他的版本会先存进保留文件夹。
 
 ## 审计
@@ -252,7 +252,7 @@ added: 2026-12-23
 | **Orbit Sync 无法确认 {path} 由谁写入；在能确认之前，本设备保留拉取之前使用的版本。** | 设备保留的版本，`unverified` | 拉取之前的版本 |
 | **{plugin} 已在本机更新，但与团队清单不符；请先更新清单，再共享这个版本。** | 构建版本，第 2 条 | 留在维护者的设备上 |
 | **你有 {count} 处修改没有权限，未同步。可在同步状态中查看。** | 暂留的修改 | 留在原处，不提交 |
-| **{path} 无效（{detail}）；修复前不会应用团队设置。** | 以谁的版本为准，第 8 条 | 不变 |
+| **{path} 无效（{detail}）；修复前不会应用团队设置。** | 以谁的版本为准，第 11 条 | 不变 |
 | **Orbit Sync 暂时无法验证团队设置，未做任何更改，请稍后重试。** | `NOT_READY`：检查完成之前有插件来读取 | 不变 |
 
 诊断记录会写明原因，例如 `sync.config-held`、`protect.kept`、`protect.unreadable`、`access.unreadable` 和 `trust.signers-ignored`。
@@ -263,7 +263,7 @@ added: 2026-12-23
 | --- | --- |
 | `teamSettings(id)` | 一个插件的 `managed`、`editable`、`maintainers`、`local`、`policy` 和 `keys`。有变化时，工作区收到事件 `orbit-sync:team-settings` |
 | `readTeamFile(name)` | `projects.json` 或 `registries.json` 中算数的版本；没有时为 `null` |
-| `wroteAsMaintainer(login, line)` | 某人写下页面记录的这一行时是不是维护者（见 `people-and-pages` 页）：`true`、`false`，无法确认时为 `null`。`line` 是这一行哈希的开头，和 `after` 里的一样 |
+| `wroteAsMaintainer(login, line)` | 某人写下页面记录的这一行时是不是维护者（见[成员和页面](people-and-pages.zh-CN.md)页）：`true`、`false`，无法确认时为 `null`。`line` 是这一行哈希的开头，和 `after` 里的一样 |
 | `replaceTeamFile(adapter, path, expected, next, options)` | 一步写完团队文件，而且只在文件仍是读到的内容时才写；在 `Obsidian/orbit-collab-core/team-file.js` 里 |
 | `onExternalSettingsChange()`、`hasUnsavedWork()` | 插件提供它们，就能不重新加载便接收设置，也不会在工作途中被重新加载 |
 | `status()` | `kept`、`heldAccess`、`heldTotal`、`accessNotes`、`accessError`、`crossed`、`privateSort`、`teamLayoutPending`、`accountTabsPending` |
@@ -273,5 +273,6 @@ added: 2026-12-23
 
 - 0.0 的各个版本不认识 `protection.json` 和 `access.json`。
 - 0.1.0-dev.18 之前的版本不会固定 `allowed_signers`。
+- 0.1.0-dev.23 之前的版本从维护者写的最新版本里取整份维护者名单，合并提交也算。移交时如果碰上另一处改动，它们可能变得没有维护者，从而拒绝所有更新；维护者的设备如果还在用这类版本，也可能把旧名单写回去。所以要先更新维护者的设备。
 - 0.1.0-dev.23 之前的版本不知道拉取的哪些文件还没到，会把旧文件发出去。因此，设备要等文件都到齐，才会退回这样的版本。
 - 0.1.0-dev.23 之前的版本也接受成员改的 `projects.json` 和 `registries.json`，而且重启后会忘记自己保留了什么。从这类版本升级的设备会接手它找到的内容，并把每个团队文件检查一遍。

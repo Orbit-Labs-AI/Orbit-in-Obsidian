@@ -6,7 +6,7 @@ added: 2026-12-23
 
 English | [简体中文](split-view.zh-CN.md)
 
-How Orbit Split View divides files into a Human and an Agent section: how an item gets its section, what a move does, who may do it, what the shared history records, what Undo takes back. What members see is in the [guide](../../../human/en-US/orbit-collab/files.md). General rights are on `rights`, archives on `lifecycle`.
+How Orbit Split View divides files into a Human and an Agent section: how an item gets its section, what a move does, who may do it, what the shared history records, what Undo takes back. What members see is in the [guide](../../../human/en-US/orbit-collab/files.md). General rights are on [rights](rights.md), archives on [lifecycle](lifecycle.md).
 
 Source: `Obsidian/orbit-core/split-explorer/` (`classifier.js`, `rules-store.js`, `move-engine.js`, `history.js`), `Obsidian/split-explorer/src/collab/policy.js`, `Obsidian/split-explorer/src/collab/reviews.js`
 
@@ -152,7 +152,7 @@ The first row that says something decides.
 ## To review
 
 1. The switch counts and lists the pages in the pane's folders that wait for the member, whatever their section or type. Those at the top of the vault are in the upper pane.
-2. Identity says whether a page waits (`api.reviews.get`, page `reviews`). Without Identity or a known account there is no switch.
+2. Identity says whether a page waits (`api.reviews.get`, page [reviews](reviews.md)). Without Identity or a known account there is no switch.
 
 ## Errors
 
