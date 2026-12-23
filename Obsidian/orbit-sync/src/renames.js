@@ -6,7 +6,7 @@ const { isPage } = require("./known-moves");
 const FILE = "orbit-sync/renames.json", MAX = 5000, NEVER = "never";
 const pagesOf = reports => [...chainsOf(reports)].map(([name, { first }]) => [name, first]);
 const isRow = row => Array.isArray(row) && typeof row[0] === "string" && typeof row[1] === "string" && Number.isFinite(row[2]);
-const isRespelt = ({ first, steps }) => Boolean(first && steps.length) && steps[0].from !== steps.at(-1).to && pathKey(steps[0].from) === pathKey(steps.at(-1).to);
+const isSpelling = ({ from, to }) => from !== to && pathKey(from) === pathKey(to), endsOf = ({ steps }) => ({ from: steps[0].from, to: steps.at(-1).to }), isRespelt = chain => Boolean(chain.first && chain.steps.length) && isSpelling(endsOf(chain));
 const readRows = value => (isObj(value) && value.schema === 1 && Array.isArray(value.renames) && value.renames.every(isRow) ? value.renames : null);
 
 function chainsOf(reports) {
@@ -70,8 +70,9 @@ class Renames {
   open(turn = Infinity) { return this.list.filter(report => !report.commit && report.turn <= turn); }
 
   spell({ tracked, lower, spellFolders }) {
-    const reached = new Set(), inGit = p => (!p || tracked.has(p) ? p : spellFolders(p));
+    const reached = new Set(), inGit = p => (tracked.has(p) ? p : spellFolders(p));
     this.spellNext = report => {
+      if (!report.to) return;
       const [from, now] = [report.from, report.to].map(inGit), was = tracked.has(from) || reached.has(from) ? from : lower.get(pathKey(from)) || from;
       Object.assign(report, { was, now });
       reached.delete(from);
@@ -80,10 +81,10 @@ class Renames {
     for (const report of this.open()) this.spellNext(report);
   }
 
-  respelt(turn) { return [...chainsOf(this.open(turn)).values()].filter(isRespelt); }
+  respellings(turn) { return [...new Map([...this.open(turn), ...[...chainsOf(this.open(turn)).values()].filter(isRespelt).map(endsOf)].filter(isSpelling).map(pair => [`${pair.from}\0${pair.to}`, pair])).values()]; }
 
   tookSpelling({ commit, moves, isWaiting }, turn) {
-    for (const { first, steps } of this.respelt(turn)) {
+    for (const { first, steps } of [...chainsOf(this.open(turn)).values()].filter(isRespelt)) {
       if (isWaiting(steps.at(-1).to)) continue;
       const now = moves.get(first);
       if (now) steps.at(-1).now = now;

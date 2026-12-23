@@ -151,7 +151,7 @@ class CommitPart {
   }
 
   async commitSpelling(repo) {
-    const { names, waits } = this.renames.respelt().length ? await require("./letter-case").commitSpelling(this, repo) : { names: [], waits: [] };
+    const { names, waits } = this.renames.respellings().length ? await require("./letter-case").commitSpelling(this, repo) : { names: [], waits: [] };
     this.unspelt = waits.map(path => ({ path, reason: LETTER_CASE }));
     return names;
   }
