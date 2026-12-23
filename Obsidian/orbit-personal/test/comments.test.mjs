@@ -6,6 +6,7 @@ import { memoryApp, recordPlugin } from "./helpers/memory-vault.mjs";
 const require = requireWithObsidian(import.meta.url);
 const { CommentService } = require("../plugins/orbit-personal/src/comment-service.js");
 const { CommentStore, fold, validateEvent } = require("../plugins/orbit-personal/src/comment-store.js");
+const { anchorHash } = require("../../orbit-core/collab/comment-anchor");
 const { personalAdapter } = require("../plugins/orbit-personal/src/comment-interface.js");
 const { useEdition } = require("../../orbit-core/comments/edition");
 
@@ -23,6 +24,13 @@ function setup({ files = { [NOTE]: TEXT }, clock = Date.UTC(2026, 11, 3, 10) } =
   service.store.now = () => new Date(now += 1000);
   return { app, plugin, service, events: () => [...app.files.keys()].filter(path => path.startsWith("Orbit/data/comments/")) };
 }
+const eventId = n => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const THREAD = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const WHOLE = Object.freeze({ kind: "document", path: NOTE, documentKey: "", documentHash: "a".repeat(64), textHash: "a".repeat(64), from: 0, to: 0, quote: "", prefix: "", suffix: "" });
+const ORIGIN = Object.freeze({ version: { hash: "b".repeat(64), blob: "c".repeat(40) }, state: "document", quote: "", length: 0, from: 0, to: 0, line: 0, endLine: 0, headings: [], block: "document" });
+const eventOf = (n, parents, patch) => validateEvent({ schema: 1, id: eventId(n), entity: "comment", entityId: THREAD, at: new Date(Date.UTC(2026, 11, 3, 10, n)).toISOString(), parents: parents.map(eventId), patch: { ...patch, authors: ["me"] } });
+const FIRST = eventOf(0, [], { documentId: THREAD, text: "Hello", resolved: false, deleted: false, anchor: WHOLE, origin: ORIGIN });
+const failing = (code, message = "locked") => Object.assign(new Error(message), { code });
 const codeOf = async promise => { try { await promise; return "resolved"; } catch (error) { return error.code || error.message; } };
 
 describe("comments in Orbit in Obsidian Personal: the agent interface", () => {
@@ -239,13 +247,53 @@ describe("comments in Orbit in Obsidian Personal: the store", () => {
     for (const event of [genesis, left, right]) validateEvent(event);
     const split = fold(id, [right, genesis, left]);
     assert.deepEqual(split.heads, [left.id, right.id].sort());
-    assert.deepEqual(split.conflicts.text, ["Left", "Right"]);
+    assert.deepEqual(split.conflicts.text, [{ id: left.id, at: left.at, value: "Left" }, { id: right.id, at: right.at, value: "Right" }], "each version with its time, as the comment's form shows them");
     const merge = { schema: 1, id: "10000000-0000-4000-8000-000000000004", entity: "comment", entityId: id, at: at(3), parents: [left.id, right.id], patch: { text: "Merged", authors: ["me"] } };
     const joined = fold(id, [genesis, left, right, merge]);
     assert.deepEqual(joined.heads, [merge.id]);
     assert.deepEqual(joined.conflicts, {});
     assert.equal(joined.values.text, "Merged");
     assert.equal(fold(id, [genesis, merge]).held, "missing-parent");
+  });
+
+  it("keeps the change of each device when one resolves a thread and the other renames its note, also after the next change", () => {
+    const moved = { ...WHOLE, path: "Done/Plan.md" };
+    const resolved = eventOf(1, [0], { resolved: true }), renamed = eventOf(2, [0], { anchor: moved });
+    for (const events of [[FIRST, resolved, renamed], [renamed, FIRST, resolved]]) {
+      const both = fold(THREAD, events);
+      assert.deepEqual([both.values.resolved, both.values.anchor.path, both.conflicts], [true, "Done/Plan.md", {}]);
+    }
+    for (const parents of [[1, 2], [2, 1]]) {
+      const next = fold(THREAD, [FIRST, resolved, renamed, eventOf(3, parents, { text: "Hello again" })]);
+      assert.deepEqual([next.values.resolved, next.values.anchor.path, next.values.text], [true, "Done/Plan.md", "Hello again"]);
+    }
+  });
+
+  it("takes the newest name when two devices rename a note differently, so the person can still answer the thread", () => {
+    const one = eventOf(1, [0], { anchor: { ...WHOLE, path: "One.md" } }), two = eventOf(2, [0], { anchor: { ...WHOLE, path: "Two.md" } });
+    const record = fold(THREAD, [two, FIRST, one]);
+    assert.deepEqual([record.values.anchor.path, record.conflicts, record.heads.length], ["Two.md", {}, 2]);
+  });
+
+  it("asks the person when one device deletes a comment while the other edits its text, instead of hiding the edit", () => {
+    const edited = eventOf(1, [0], { text: "Hello, please read" }), removed = eventOf(2, [0], { deleted: true });
+    const record = fold(THREAD, [FIRST, edited, removed]);
+    assert.deepEqual(record.conflicts.deleted.map(version => version.value), [false, true]);
+    assert.equal(record.values.text, "Hello, please read");
+    assert.deepEqual(fold(THREAD, [FIRST, edited, eventOf(2, [1], { deleted: true })]).conflicts, {}, "a deletion after the edit is a plain deletion");
+  });
+
+  it("keeps the whole chosen structure of a comment when its note is renamed, and drops the range of a passage that was replaced", async () => {
+    const { app, service } = setup();
+    await service.start();
+    const { id } = await service.request("comment.post", { path: NOTE, selector: { block: { kind: "code" } }, text: "Why 1?", agent: AGENT });
+    app.put("Done/Plan.md", TEXT); await app.vault.delete(app.vault.getAbstractFileByPath(NOTE));
+    await service.moved({ path: "Done/Plan.md" }, NOTE);
+    const { anchor, range } = service.rootOf(id).values;
+    assert.deepEqual([anchor.path, range?.mode, range?.anchor], ["Done/Plan.md", "structure", anchorHash(anchor)]);
+    const elsewhere = { ...anchor, from: 0, to: 6, quote: "# Plan", prefix: "", suffix: TEXT.slice(6, 70) };
+    await service.store.append(id, { anchor: elsewhere, authors: ["me"] }, { parents: service.rootOf(id).heads });
+    assert.equal(service.rootOf(id).values.range, undefined);
   });
 
   it("sets aside a broken file or one of a newer build, loads every other record, and holds a guarded reply only while a set-aside file may be that reply", async () => {

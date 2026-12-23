@@ -1,7 +1,7 @@
 "use strict";
 const { place, recordPath, monthFolder, ensureFolder } = require("../../../core/store-layout");
 const { newId } = require("../../../core/constants");
-const { validateAnchor } = require("../../../../orbit-core/collab/comment-anchor");
+const { validateAnchor, anchorHash } = require("../../../../orbit-core/collab/comment-anchor");
 const { validateOrigin, validateRange } = require("../../../../orbit-core/collab/comment-records");
 const { validateAuthors, validateAgent, agentAuthored } = require("../../../../orbit-core/collab/agent-identity");
 
@@ -10,9 +10,9 @@ const FILE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.j
 const PERSON = "me", EVENT_KEYS = "at,entity,entityId,id,parents,patch,schema";
 const FIELDS = Object.freeze(["documentId", "parentId", "anchor", "text", "resolved", "deleted", "authors", "agent", "origin", "range"]);
 const CREATION = Object.freeze(["documentId", "parentId", "origin"]);
-const PER_CHANGE = Object.freeze(["authors", "agent"]);
 const CHANGES = Object.freeze(["text", "resolved", "deleted", "anchor", "range"]);
 const TEXT_MAX = 20000, PARENTS_MAX = 16, EVENT_BYTES = 65536, READ_BATCH = 16;
+const REVIEWED = Object.freeze(["text", "deleted"]);
 
 const plain = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const isoTime = v => typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(v) && new Date(v).toISOString() === v;
@@ -73,34 +73,47 @@ function topological(events) {
 }
 function fold(entityId, events) {
   const genesis = events.filter(e => e.parents.length === 0), ids = new Set(events.map(e => e.id));
+function supersededBy(out) {
+  const above = new Map();
+  for (const e of out) above.set(e.id, new Set(e.parents.flatMap(p => [p, ...above.get(p)])));
+  return (a, b) => above.get(b.id).has(a.id);
+}
+function rangeOfAnchor({ anchor, range }, out) {
+  if (!anchor || !range) return undefined;
+  const key = anchorHash(anchor);
+  if (range.anchor === key) return range;
+  const chosen = out.find(e => e.patch.anchor && anchorHash(e.patch.anchor) === range.anchor)?.patch.anchor;
+  return chosen && anchorHash({ ...chosen, path: anchor.path }) === key ? { ...range, anchor: key } : undefined;
+}
   const missing = events.flatMap(e => e.parents.filter(p => !ids.has(p)));
   if (genesis.length !== 1 || missing.length) return {
     id: entityId, held: genesis.length > 1 ? "ambiguous-creation" : missing.length ? "missing-parent" : "no-creation", events };
   const { out, children } = topological(events);
   if (out.length !== events.length) return { id: entityId, held: "cycle", events };
-  const root = genesis[0].patch.documentId === entityId, valuesAt = new Map(), conflicts = {};
+  const root = genesis[0].patch.documentId === entityId, conflicts = {};
   if (!root && events.some(e => e.parents.length && ["anchor", "range", "resolved"].some(k => e.patch[k] !== undefined))) return {
     id: entityId, held: "reply-with-thread-field", events };
-  for (const e of out) {
-    let values;
-    if (!e.parents.length) values = { ...e.patch };
-    else {
-      const ps = e.parents.map(id => valuesAt.get(id));
-      values = { ...ps[0] };
-      for (const o of ps.slice(1)) for (const k of CHANGES) if (!same(values[k], o[k])) values[k] = o[k];
-      for (const k of CHANGES) if (e.patch[k] !== undefined) values[k] = e.patch[k];
-      for (const k of PER_CHANGE) values[k] = ps[0][k];
-    }
-    valuesAt.set(e.id, values);
-  }
-  const heads = out.filter(e => children.get(e.id).length === 0), headVals = heads.map(e => valuesAt.get(e.id)), values = {
-    ...headVals.at(-1) };
+  const heads = out.filter(e => children.get(e.id).length === 0), headIds = heads.map(e => e.id), writers = new Map();
+  const superseded = heads.length > 1 || out.some(e => e.parents.length > 1) ? supersededBy(out) : () => false;
+  const standing = (field, ids) => {
+    const found = [...new Set(ids.map(id => writers.get(id)[field]))];
+    return found.filter(w => !found.some(other => superseded(w, other))).sort(order);
+  };
+  for (const e of out) writers.set(e.id, Object.fromEntries(CHANGES.map(k => [k, !e.parents.length || e.patch[k] !== undefined ? e : standing(k, e.parents).at(-1)])));
+  const values = { ...genesis[0].patch };
   for (const k of CHANGES) {
-    const seen = [...new Map(headVals.map(v => [JSON.stringify(v[k] ?? null), v[k]])).values()];
-    if (heads.length > 1 && seen.length > 1) conflicts[k] = seen;
+    const found = standing(k, headIds), seen = new Map(found.map(w => [JSON.stringify(w.patch[k] ?? null), { id: w.id, at: w.at, value: w.patch[k] }]));
+    values[k] = found.at(-1).patch[k];
+    if (REVIEWED.includes(k) && seen.size > 1) conflicts[k] = [...seen.values()];
   }
   values.owner = PERSON;
   values.resolved = Boolean(values.resolved);
+  if (heads.length > 1 && values.deleted && !conflicts.deleted) {
+    const removed = standing("deleted", headIds).at(-1), kept = standing("text", headIds).find(w => w !== removed && !superseded(w, removed) && !superseded(removed, w));
+    if (kept) conflicts.deleted = [{ id: kept.id, at: kept.at, value: false }, { id: removed.id, at: removed.at, value: true }];
+  }
+  const range = rangeOfAnchor(values, out);
+  if (range) values.range = range; else delete values.range;
   values.deleted = Boolean(values.deleted);
   values.parentId = values.parentId || "";
   if (!root) delete values.anchor;
