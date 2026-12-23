@@ -1,13 +1,14 @@
 "use strict";
 const obs = require("obsidian");
 const { MarkdownRenderer, MarkdownView, Component, Platform } = obs;
-const fs = require("fs");
+const fs = require("fs"), zlib = require("zlib");
 const { t } = require("../../../../orbit-core/runtime/i18n");
+const { plainIdeographs } = require("./cjk-text");
 
 const PAPER = {
   A3: [297, 420], A4: [210, 297], A5: [148, 210], B5: [176, 250], Letter: [215.9, 279.4], Legal: [215.9, 355.6], Tabloid: [279.4, 431.8] };
 const MARGINS = { normal: [20, 18, 20, 18], narrow: [12.7, 12.7, 12.7, 12.7], wide: [25.4, 31.8, 25.4, 31.8], none: [0, 0, 0, 0] };
-const PX = 96 / 25.4, MAX_PAGE_MM = 5000, PLUGIN_KEYS = ["replaceBuiltin", "customCss", "lastDir"];
+const PX = 96 / 25.4, PRINTED_LINE_PX = 1, MAX_PAGE_MM = 5000, PLUGIN_KEYS = ["replaceBuiltin", "customCss", "lastDir"];
 const DEFAULT_SETTINGS = {
   replaceBuiltin: true, pageSize: "A4", customWidth: 210, customHeight: 297, landscape: false,
   margin: "normal", marginTop: 20, marginRight: 18, marginBottom: 20, marginLeft: 18,
@@ -41,11 +42,11 @@ const BASE_CSS = [
   "body{print-color-adjust:exact}*,*::before,*::after{animation:none;transition:none}::-webkit-scrollbar{display:none}",
   ".pw,#p :is(.pv,.markdown-preview-sizer){display:block}.pw,#p .pv{max-height:none;border:0}",
   ".pw{min-width:0;outline:0;box-shadow:none;transform:none;filter:none;opacity:1;flex:none;visibility:visible;clip-path:none;mask-image:none}",
-  "#p{&.pw{display:flow-root;overflow-x:clip;overflow-y:visible}.pv{scrollbar-gutter:auto}",
-  ":is(.copy-code-button,.heading-collapse-indicator,.list-collapse-indicator,.markdown-embed-link,.file-embed-link,.edit-block-button,.mod-footer,.metadata-add-button,.metadata-property-warning-icon,.multi-select-pill-remove-button,.multi-select-input,.table-col-drag-handle,.table-row-drag-handle,.table-col-btn,.table-row-btn,pre.frontmatter,.pp .collapse-indicator),&.nt .pt,&.np .pp{display:none}",
-  ":is(.el-table,.table-wrapper){overflow:visible;mask-image:none}:is(pre,.markdown-embed,.markdown-embed-content,.callout-content,.math-block,.mermaid){overflow:visible;max-height:none}",
+  "#p{&.pw{display:flow-root;overflow-x:clip;overflow-y:visible;overflow-clip-margin:1px}.pv{scrollbar-gutter:auto}",
+  ":is(.copy-code-button,.heading-collapse-indicator,.list-collapse-indicator,.markdown-embed-link,.file-embed-link,.edit-block-button,.mod-footer,.metadata-add-button,.metadata-property-warning-icon,.multi-select-pill-remove-button,.multi-select-input,.table-col-drag-handle,.table-row-drag-handle,.table-col-btn,.table-row-btn,.bases-toolbar-item:not(.bases-toolbar-views-menu,.bases-toolbar-result-count),pre.frontmatter,.pp .collapse-indicator),&.nt .pt,&.np .pp{display:none}",
+  ".el-table{display:flow-root}:is(.el-table,.table-wrapper){overflow:visible;mask-image:none}:is(pre,.markdown-embed,.markdown-embed-content,.callout-content,.math-block,.mermaid){overflow:visible;max-height:none}",
   ".markdown-embed-content>.markdown-preview-view{overflow:visible;height:auto}.mermaid>svg{height:auto;max-width:100%}&.wc :is(pre,pre>code){white-space:pre-wrap;overflow-wrap:anywhere}",
-  ":is(img,video){max-width:100%}:is(h1,h2,h3,h4,h5,h6,.el-h1,.el-h2,.el-h3,.el-h4,.el-h5,.el-h6,.mod-header){break-after:avoid}",
+  ".pp .multi-select-pill-content{margin-inline-end:var(--pill-padding-x)}:is(img,video){max-width:100%}:is(h1,h2,h3,h4,h5,h6,.el-h1,.el-h2,.el-h3,.el-h4,.el-h5,.el-h6,.mod-header){break-after:avoid}",
   "&.sg .pd+.pd{margin-top:3em}&.bhr:not(.sg) .markdown-preview-sizer>.el-hr{height:0;margin:0;padding:0;overflow:hidden;visibility:hidden}}",
 ].join("").replace(/([^;}])([;}])/g, "$1!important$2") + `
 #p{img:not([height]){height:auto}:is(p,li){orphans:2;widows:2}:is(h1,h2,h3,h4,h5,h6,.inline-title),&.av :is(img,video,canvas,figure,tr,pre,.callout,.math-block,.mermaid,.image-embed){break-inside:avoid}&:not(.sg){.pd+.pd{break-before:page}:is(.page-break,.pagebreak,.pdf-page-break){break-after:page}}&.bh1:not(.sg) .markdown-preview-sizer>.el-h1:not(.pf),&.bh2:not(.sg) .markdown-preview-sizer>.el-h2:not(.pf){break-before:page}&.bhr:not(.sg) .markdown-preview-sizer>.el-hr{break-after:page}}`;
@@ -56,6 +57,9 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const num = (v, d) => { const n = typeof v === "number" ? v : parseFloat(v); return Number.isFinite(n) ? n : d; };
 const mm = v => `${Math.round(v * 1e3) / 1e3}mm`;
 const qStr = s => `"${`${s}`.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r?\n/g, "\\a ")}"`;
+const FONT_KEYWORD = /^(serif|sans-serif|monospace|cursive|fantasy|math|emoji|system-ui|ui-[a-z-]+|-apple-system|BlinkMacSystemFont)$/i;
+const fontList = s => `${s || ""}`.replace(/[;{}<>]/g, "").split(",").map(x => x.trim()).filter(Boolean)
+  .map(x => (/^(["']).*\1$/.test(x) || FONT_KEYWORD.test(x) ? x : qStr(x.replace(/["']/g, "").trim()))).join(", ");
 const normH = s => `${s || ""}`.replace(/[#|^:%[\]]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
 const settingsKey = ({ openAfterExport, multiMode, lastDir, replaceBuiltin, ...r }) => JSON.stringify(r);
 const dirOf = u => { const c = `${u || ""}`.split(/[?#]/)[0]; return c.slice(0, c.lastIndexOf("/") + 1); };
@@ -81,7 +85,7 @@ function tplContent(tpl, vars) {
 
 function parsePageRange(input, total) {
   const bad = { ok: false, ranges: [], text: "", count: 0 };
-  const s = `${input || ""}`.replace(/[，、;；]/g, ",").replace(/[–—－~～至到]/g, "-").replace(/\s+/g, "");
+  const s = `${input || ""}`.normalize("NFKC").replace(/[、;]/g, ",").replace(/[–—~〜至到]/g, "-").replace(/\s+/g, "");
   if (!s) return { ok: true, ranges: [], text: "", count: total };
   const rs = [];
   for (const p of s.split(",")) {
@@ -114,8 +118,18 @@ function computeGeometry(s, noteW) {
   return { single, width: w, height: h, top, right, bottom, left, scale, layoutWidth: cpx / scale };
 }
 
+function fitZoom(room, widthAt) {
+  let zoom = 1;
+  for (let i = 0; i < 4 && zoom > 0.2; i++) {
+    const width = widthAt(zoom); if (width <= room) break;
+    zoom = Math.max(0.2, Math.floor(zoom * room / width * 1e3) / 1e3);
+  }
+  widthAt(zoom);
+  return zoom;
+}
+
 function cjkFallbackFonts(custom) {
-  const v = `${custom || ""}`.replace(/[;{}<>]/g, "").trim();
+  const v = fontList(custom);
   if (v) return v;
   if (!Platform?.isMacOS) return "";
   let f = MAC_CJK[0];
@@ -238,8 +252,11 @@ function readPdfStr(s, i) {
   return null;
 }
 
-async function repairOutline(fp, hs) {
-  if (!hs.length) return false;
+function fileStamp(fp) {
+  try { const s = fs.statSync(fp, { bigint: true }); return s.size > 0n ? [s.ino, s.size, s.mtimeNs, s.ctimeNs].join(":") : ""; } catch { return ""; }
+}
+
+async function repairPdf(fp, hs) {
   const data = await fs.promises.readFile(fp), txt = data.toString("latin1");
   const xAt = +(/startxref\s+(\d+)\s+%%EOF\s*$/.exec(txt.slice(-2048))?.[1] ?? -1);
   if (xAt < 0 || !txt.startsWith("xref", xAt)) return false;
@@ -257,15 +274,23 @@ async function repairOutline(fp, hs) {
     return e < 0 ? null : txt.slice(a, e);
     };
   const ref = (s, k) => { const m = new RegExp(`/${k} (\\d+) 0 R`).exec(s || ""); return m ? +m[1] : null; };
-  const outs = obj(ref(obj(+rt), "Outlines")); if (!outs) return false;
-  const items = [], walk = (n, d) => {
+  const chg = [];
+  for (const n of new Set([...txt.matchAll(/\/ToUnicode (\d+) 0 R/g)].map(m => +m[1]))) {
+    const a = offs.get(n), b = a === undefined ? -1 : txt.indexOf("stream", a), dict = b < 0 ? "" : txt.slice(a, b), len = /\/Length (\d+)(?! \d+ R)/.exec(dict)?.[1];
+    if (!len || !/\/Filter\s*\/FlateDecode\b/.test(dict) || /\/DecodeParms\b/.test(dict)) continue;
+    const from = b + (txt[b + 6] === "\r" ? 8 : 7), cmap = zlib.inflateSync(data.subarray(from, from + +len)).toString("latin1"), mended = plainIdeographs(cmap);
+    if (mended === cmap) continue;
+    const z = zlib.deflateSync(Buffer.from(mended, "latin1")).toString("latin1");
+    chg.push({ n, s: `${n} 0 obj\n<</Filter /FlateDecode\n/Length ${z.length}>> stream\n${z}\nendstream\n` });
+  }
+  const outs = hs.length ? obj(ref(obj(+rt), "Outlines")) : null, items = [], walk = (n, d) => {
     for (let cur = n, s; cur !== null && items.length < 5e4 && (s = obj(cur)); cur = ref(s, "Next")) {
       const ti = s.indexOf("/Title"); items.push({ n: cur, s, t: ti < 0 ? null : readPdfStr(s, ti + 6) });
       const ch = ref(s, "First"); if (ch !== null && d < 64) walk(ch, d + 1);
     }
   };
-  walk(ref(outs, "First"), 0);
-  const sq = v => `${v}`.replace(/\s+/g, ""), chg = [];
+  if (outs) walk(ref(outs, "First"), 0);
+  const sq = v => `${v}`.replace(/\s+/g, "");
   const enc = v => `<FEFF${Buffer.from(v, "utf16le").swap16().toString("hex").toUpperCase()}>`;
   for (let nx = 0, i = 0; i < items.length; i++) {
     const it = items[i]; if (!it.t) continue;
@@ -391,18 +416,26 @@ class PrintDocument {
     m(m(box, "properties-heading"), "properties-title").textContent = t("Properties");
     const list = m(m(box, "content"), "properties");
     for (const k of ks) {
-      const v = fm[k]; let tp = "";
-      try { const w = tm?.getAssignedWidget?.(k); if (typeof w === "string") tp = w; } catch {}
+      const v = fm[k]; let tp = "", icon = "";
+      try { const w = tm?.getTypeInfo?.(k, v)?.expected; if (typeof w?.type === "string") { tp = w.type; icon = w.icon; } } catch {}
+      if (!tp) try { const w = tm?.getAssignedWidget?.(k); if (typeof w === "string") tp = w; } catch {}
       if (!tp) tp = k === "tags" || k === "aliases" ? k : Array.isArray(v) ? "multitext" : typeof v === "boolean" ? "checkbox" : typeof v === "number" ? "number" : "text";
-      const row = m(list, "property", "div", { "data-property-key": k, "data-property-type": tp }), ke = m(row, "property-key"), ve = m(row, "property-value");
-      try { obs.setIcon(m(ke, "property-icon", "span"), `lucide-${ICONS[tp] || "text"}`); } catch {}
+      const row = m(list, "property", "div", { "data-property-key": k, "data-property-type": tp }), ke = m(row, "property-key"), ve = m(row, "property-value", "div", { "data-property-type": tp });
+      try { obs.setIcon(m(ke, "property-icon", "span"), icon || `lucide-${ICONS[tp] || "text"}`); } catch {}
       m(ke, "property-key-input", "input", { type: "text", value: k, readonly: "" });
       if (Array.isArray(v)) {
         const ps = this.el(ve, "div", "multi-select-container");
-        for (const x of v) this.el(this.el(ps, "div", "multi-select-pill"), "div", "multi-select-pill-content").textContent = `${x}`; }
+        for (const x of v) this.propText(this.el(this.el(ps, "div", "multi-select-pill"), "div", "multi-select-pill-content"), x); }
       else if (typeof v === "boolean") m(ve, "input-checkbox", "input", v ? { type: "checkbox", checked: "" } : { type: "checkbox" });
-      else m(ve, "input-longtext").textContent = `${v ?? ""}`;
+      else this.propText(m(ve, "input-longtext"), v);
     }
+  }
+
+  propText(p, v) {
+    const s = v && typeof v === "object" ? JSON.stringify(v) : `${v ?? ""}`, link = /^\s*\[\[([^[\]|]+)(?:\|([^[\]]+))?\]\]\s*$/.exec(s);
+    if (link) this.el(p, "a", "internal-link", { "data-href": link[1].trim() }).textContent = (link[2] || link[1]).trim();
+    else if (/^https?:\/\/\S+$/i.test(s)) this.el(p, "a", "external-link", { href: s }).textContent = s;
+    else p.textContent = s;
   }
 
   async settle() {
@@ -443,14 +476,18 @@ class PrintDocument {
       ancs.set(d.file.path, { doc: d.el.id, hs });
       [...d.sz.children].find(c => !c.classList.contains("mod-ui") && !c.classList.contains("markdown-preview-pusher"))?.classList.add("pf");
     }
+    const split = lt => { try { return obs.parseLinktext(lt); } catch { return { path: lt, subpath: "" }; } };
+    const target = (lk, from) => (lk.path ? this.app.metadataCache.getFirstLinkpathDest(lk.path, from.path) : from);
+    const embedOf = n => n.parentElement?.closest(".markdown-embed[src]");
+    const source = (n, d) => { const e = embedOf(n), from = e ? source(e, d) : d.file; return (e && target(split(ga(e, "src")), from)) || from; };
     for (const d of this.docs) for (const a of qsa(d.sz, "a.internal-link")) {
-      const lt = ga(a, "data-href") || ga(a, "href") || "";
-      let p = { path: lt, subpath: "" }; try { p = obs.parseLinktext(lt); } catch {}
-      const dst = p.path ? this.app.metadataCache.getFirstLinkpathDest(p.path, d.file.path) : d.file;
+      const p = split(ga(a, "data-href") || ga(a, "href") || ""), from = source(a, d), dst = target(p, from), emb = embedOf(a);
       const inf = { path: dst?.path || "", sub: p.subpath || "", anc: "" }, kn = dst ? ancs.get(dst.path) : null;
-      if (kn) { inf.anc = kn.doc;
-      if (inf.sub && !inf.sub.startsWith("#^")) inf.anc = kn.hs.get(normH(inf.sub.split("#").filter(Boolean).pop())) || inf.anc;
-      }
+      const key = inf.sub && !inf.sub.startsWith("#^") ? normH(inf.sub.split("#").filter(Boolean).pop()) : "";
+      const near = key && emb && dst === from ? qsa(emb, "h1,h2,h3,h4,h5,h6").find(h => embedOf(h) === emb && normH(ga(h, "data-heading") || h.textContent) === key) : null;
+      if (near) inf.anc = near.id ||= `pe-${this.links.length}`;
+      else if (kn) inf.anc = (key && kn.hs.get(key)) || kn.doc;
+      a.classList.toggle("is-unresolved", !dst);
       this.linkInfo.set(a, inf); this.links.push(a);
     }
     this.callouts = qsa(this.root, ".callout.is-collapsed");
@@ -491,7 +528,7 @@ class PrintDocument {
       this.copyStyles(Boolean(s.usePrintStyles)); this.sk = sk;
     }
     this.userS.textContent = s.customCss || "";
-    const fam = `${s.fontFamily || ""}`.replace(/[;{}<>]/g, "").trim(), fsz = num(s.fontSize, 0);
+    const fam = fontList(s.fontFamily), fsz = num(s.fontSize, 0);
     this.optS.textContent = (fam ? `body.pb{--font-text:${fam},${this.baseFont}!important}` : "") + (fsz > 0 ? `body.pb{--font-text-size:${clamp(fsz, 6, 72)}px!important}` : "");
     for (const p of this.patches) p.v ? sp(p.n, "font-family", p.v) : rp(p.n, "font-family");
     this.patches = [];
@@ -527,11 +564,18 @@ class PrintDocument {
     if (this.dead()) return;
     for (const n of qsa(r, ".fit")) { rp(n, "zoom"); n.classList.remove("fit"); }
     if (s.fitWide) {
-      const sh = (n, a, b) => {
-        if (a > 0 && b > a + 1) {
-          sp(n, "zoom", `${Math.max(0.2, Math.floor((a / b) * 1e3) / 1e3)}`); n.classList.add("fit"); } };
-      for (const e of qsa(r, "table")) if (e.parentElement && !e.parentElement.closest(".fit")) sh(e, e.parentElement.clientWidth, e.offsetWidth);
-      for (const e of qsa(r, s.wrapCode ? ".math-block" : ".math-block,pre:not(.frontmatter)")) if (!e.closest(".fit")) sh(e, e.clientWidth, e.scrollWidth);
+      const shrink = (n, room, width) => { fitZoom(room, z => { sp(n, "zoom", `${z}`); return width(); }); n.classList.add("fit"); };
+      for (const e of qsa(r, "table")) {
+        const p = e.parentElement, c = p && !p.closest(".fit") ? cs(p) : null, room = c ? p.clientWidth - num(c.paddingLeft, 0) - num(c.paddingRight, 0) : 0;
+        if (!(room > 0 && e.offsetWidth > room + 1)) continue;
+        const own = [e.style.getPropertyValue("width"), e.style.getPropertyPriority("width")], lines = 1 + Math.max(...[...e.rows].map(x => x.cells.length));
+        sp(e, "width", "min-content", "important");
+        shrink(e, room - lines * PRINTED_LINE_PX, () => e.getBoundingClientRect().width);
+        sp(e, "width", ...own);
+      }
+      for (const e of qsa(r, s.wrapCode ? ".math-block" : ".math-block,pre:not(.frontmatter)")) {
+        const room = e.clientWidth; if (!e.closest(".fit") && room > 0 && e.scrollWidth > room + 1) shrink(e, room, () => room * e.scrollWidth / e.clientWidth);
+      }
     }
     g.pageHeight = g.single ? clamp(r.getBoundingClientRect().height * g.scale / PX + g.top + g.bottom + 1, 20, MAX_PAGE_MM) : g.height;
     rp(r, "width");
@@ -548,7 +592,7 @@ class PrintDocument {
 
   print(filepath, s, open) {
     if (this.dead() || !this.win || !this.geom) return Promise.reject(new Error("The print window could not be opened."));
-    const ipc = this.win.require("electron").ipcRenderer, t0 = Date.now();
+    const ipc = this.win.require("electron").ipcRenderer, before = fileStamp(filepath);
     const opts = {
       filepath, open: Boolean(open), printBackground: true, preferCSSPageSize: true, scale: this.geom.scale,
         generateDocumentOutline: Boolean(s.outline), generateTaggedPDF: Boolean(s.outline) };
@@ -583,15 +627,13 @@ class PrintDocument {
         if (settled) return;
         settled = true;
         clear();
-        try {
-          const st0 = fs.statSync(filepath);
-          if (!(st0.size > 0 && st0.mtimeMs >= t0 - 2e3)) throw 0;
-        } catch {
+        const now = fileStamp(filepath);
+        if (!now || now === before) {
           return rej(new Error(opts.pageRanges
             ? "The PDF file was not written. Check that the page range fits the document."
             : "The PDF file was not written."));
         }
-        try { await repairOutline(filepath, hs); } catch (e) { console.error("Orbit PDF", e); }
+        try { await repairPdf(filepath, hs); } catch (e) { console.error("Orbit PDF", e); }
         res(fs.statSync(filepath).size);
       };
       this.cancelPrint?.();
@@ -616,5 +658,5 @@ class PrintDocument {
 }
 
 module.exports = {
-  PAPER, MAX_PAGE_MM, DEFAULT_SETTINGS, PLUGIN_KEYS, sleep, clamp, num, parsePageRange, settingsKey, computeGeometry, cjkFallbackFonts, fontChoices,
+  PAPER, MAX_PAGE_MM, DEFAULT_SETTINGS, PLUGIN_KEYS, sleep, clamp, num, parsePageRange, settingsKey, computeGeometry, fitZoom, fontList, cjkFallbackFonts, fontChoices,
     PrintDocument, sheetCss, rewriteCssText };

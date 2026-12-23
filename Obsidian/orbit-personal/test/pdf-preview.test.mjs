@@ -6,6 +6,9 @@ import { requireWithObsidian } from "./helpers/obsidian.mjs";
 const PAGES = 100;
 const A4_POINTS = Object.freeze({ width: 595, height: 842 });
 const WIDE_SLOT_PX = 4000;
+const CARD_POINTS = Object.freeze({ width: 255, height: 142 });
+const CARD_SLOT_PX = 390;
+const CARDS_IN_VIEW = 14;
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 class FakeElement {
@@ -26,13 +29,13 @@ class FakeElement {
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
 }
 
-function previewEnvironment({ slotWidth = 810 } = {}) {
+function previewEnvironment({ slotWidth = 810, points = A4_POINTS } = {}) {
   const observers = [];
   globalThis.window = { devicePixelRatio: 2 };
   globalThis.createEl = tag => new FakeElement(tag);
   globalThis.createDiv = ({ cls = "" } = {}) => { const element = new FakeElement("div"); for (const name of cls.split(" ").filter(Boolean)) element.classes.add(name); return element; };
   globalThis.IntersectionObserver = class { constructor(callback) { this.callback = callback; this.targets = []; observers.push(this); } observe(target) { target.clientWidth = slotWidth; this.targets.push(target); } disconnect() { this.disconnected = true; } };
-  const page = { getViewport: ({ scale }) => ({ width: A4_POINTS.width * scale, height: A4_POINTS.height * scale }), render: () => ({ promise: Promise.resolve() }) };
+  const page = { getViewport: ({ scale }) => ({ width: points.width * scale, height: points.height * scale }), render: () => ({ promise: Promise.resolve() }) };
   const pdf = { numPages: PAGES, getPage: async () => page, destroy() {} };
   const require = requireWithObsidian(import.meta.url, { loadPdfJs: async () => ({ getDocument: () => ({ promise: Promise.resolve(pdf) }) }) });
   const preview = require("../plugins/orbit-pdf/src/preview.js");
@@ -72,6 +75,17 @@ describe("the PDF preview", () => {
     const canvases = container.querySelectorAll("canvas");
     assert.ok(canvases.length <= PREVIEW_CANVASES_MAX, `${canvases.length} canvases held`);
     assert.ok(canvases.every(canvas => canvas.width * canvas.height <= PREVIEW_CANVAS_MAX_PIXELS));
+    preview.destroy();
+  });
+
+  it("draws every page in view when the pages are as small as cards", async () => {
+    const { PdfPreview, container, observers } = previewEnvironment({ slotWidth: CARD_SLOT_PX, points: CARD_POINTS });
+    const preview = new PdfPreview(container, {});
+    await preview.show(new Uint8Array(1));
+    const observer = observers.at(-1), inView = observer.targets.slice(0, CARDS_IN_VIEW);
+    observer.callback(inView.map(target => ({ target, isIntersecting: true })));
+    for (let turn = 0; turn < 5; turn++) await settle();
+    assert.equal(inView.filter(slot => slot.querySelector("canvas")).length, CARDS_IN_VIEW);
     preview.destroy();
   });
 

@@ -3,6 +3,7 @@ const obs = require("obsidian");
 const { Plugin, PluginSettingTab, Setting, Notice, MarkdownView, TFile, TFolder, debounce } = obs;
 const fs = require("fs"), path = require("path");
 const { t, configureI18n, registerCatalogs } = require("../../../../orbit-core/runtime/i18n");
+const { readPluginData, savePluginData, SETTINGS_NOT_SAVED } = require("../../../../orbit-core/runtime/plugin-data");
 const { releaseKitStyles } = require("../../../../orbit-core/ui/kit-styles");
 const { closeOverlays } = require("../../../../orbit-core/ui/floating");
 const P = require("./print-document");
@@ -11,10 +12,12 @@ registerCatalogs([
   () => require("../../../../orbit-core/locales/personal/common"),
   () => require("../../../../orbit-core/locales/personal/ui-dialogs"),
   () => require("../../../../orbit-core/locales/personal/pdf"),
+  () => require("./catalog"),
 ]);
 
 const cleanName = s => `${s}`.replace(/[\\/:*?"<>|]/g, " ").trim() || "export";
 const titleOf = (fsList, title) => title || (fsList.length === 1 ? fsList[0].basename : t("{n} notes", { n: fsList.length }));
+const settingsFrom = data => Object.fromEntries(Object.entries(P.DEFAULT_SETTINGS).map(([k, v]) => [k, typeof data?.[k] === typeof v ? data[k] : v]));
 const resolveLang = app => {
   for (const id of ["orbit-personal", "orbit-identity"]) {
     const v = app?.plugins?.plugins?.[id]?.settings?.language;
@@ -44,7 +47,9 @@ module.exports = class OrbitPdfPlugin extends Plugin {
     configureI18n(() => resolveLang(this.app));
     Object.defineProperty(this, "internals", { enumerable: false, get: () => P });
     Object.assign(this, { cssCache: new Map(), cssVersion: 0, dialogs: new Set(), localized: [], unloaded: false });
-    this.register(() => { for (const d of [...this.dialogs]) d.close(); });
+    const closeDialogs = () => { for (const d of [...this.dialogs]) d.close(); };
+    this.register(closeDialogs);
+    this.registerDomEvent(window, "pagehide", closeDialogs);
     await this.loadSettings();
     if (this.unloaded) return;
     this.addSettingTab(this.settingTab = new PdfSettingsTab(this.app, this));
@@ -59,7 +64,7 @@ module.exports = class OrbitPdfPlugin extends Plugin {
     }
     const ws = this.app.workspace, add = (m, title, run) => m.addItem(i => i.setSection("action").setTitle(title).setIcon("lucide-file-down").onClick(run));
     this.registerEvent(ws.on("css-change", () => { this.cssCache.clear(); this.cssVersion++; }));
-    this.registerEvent(ws.on("orbit-language:changed", () => this.relabel()));
+    for (const e of ["orbit-language:changed", "orbit-personal:loaded"]) this.registerEvent(ws.on(e, () => this.relabel()));
     this.registerEvent(ws.on("file-menu", (m, f, src, leaf) => {
       if (f instanceof TFolder) return add(m, t("Export the folder to PDF…"), () => this.openDialog(this.notesIn(f), f.isRoot() ? this.app.vault.getName() : f.name));
       if (!(f instanceof TFile) || f.extension !== "md") return;
@@ -81,14 +86,16 @@ module.exports = class OrbitPdfPlugin extends Plugin {
       this.ribbonEl.setAttribute?.("aria-label", tip);
       obs.setTooltip?.(this.ribbonEl, tip);
       }
-    if (this.settingTab && (this.settingTab.containerEl?.isConnected || this.app?.setting?.activeTab === this.settingTab)) this.settingTab.display();
+    this.redrawSettings();
   }
+
+  redrawSettings() { if (this.settingTab && (this.settingTab.containerEl?.isConnected || this.app?.setting?.activeTab === this.settingTab)) this.settingTab.display(); }
 
   patchBuiltinExport() {
     const pr = MarkdownView.prototype, orig = pr.printToPdf, p = this;
     if (!(this.builtinPatched = typeof orig === "function")) return;
     const rep = function () {
-      return p.settings.replaceBuiltin && this.file ? (p.openDialog([this.file]), undefined) : orig.apply(this, arguments);
+      return !p.unloaded && p.settings.replaceBuiltin && this.file ? (p.openDialog([this.file]), undefined) : orig.apply(this, arguments);
       };
     pr.printToPdf = rep;
     this.register(() => { if (pr.printToPdf === rep) pr.printToPdf = orig; });
@@ -131,30 +138,31 @@ module.exports = class OrbitPdfPlugin extends Plugin {
       new Notice(t("The PDF could not be made: {error}", { error: e?.message ? t(e.message) : `${e}` })); }
   }
 
-  async exportSeparately(files, s, folder, onProg) {
+  async exportSeparately(files, s, folder, { onProgress, stopped } = {}) {
     const dir = path.normalize(`${folder ?? ""}`);
     if (!path.isAbsolute(dir)) throw new Error("The folder dialog is not available.");
-    const used = new Set(); let count = 0;
-    for (let i = 0; i < files.length; i++) {
-      onProg?.(i + 1, files.length);
-      const base = cleanName(files[i].basename); let nm = base;
-      for (let n = 2; used.has(nm.toLowerCase()); n++) nm = `${base} ${n}`;
-      used.add(nm.toLowerCase());
-      await this.exportFile(files[i], path.join(dir, `${nm}.pdf`), s); count++;
+    const key = name => name.normalize("NFC").toLowerCase(), taken = new Set((await fs.promises.readdir(dir)).map(key)), failed = []; let count = 0;
+    for (let i = 0; i < files.length && !stopped?.(); i++) {
+      onProgress?.(i + 1, files.length);
+      const base = cleanName(files[i].basename); let nm = `${base}.pdf`;
+      for (let n = 2; taken.has(key(nm)); n++) nm = `${base} ${n}.pdf`;
+      try { await this.exportFile(files[i], path.join(dir, nm), s); taken.add(key(nm)); count++; }
+      catch (error) { console.error("Orbit PDF", error); failed.push({ file: files[i], error }); }
     }
-    return count;
+    return { count, failed };
   }
 
   async pick(isSave, base) {
     const r = require("electron").remote || null;
     if (!r) throw new Error(isSave ? "The save dialog is not available." : "The folder dialog is not available.");
+    const over = window.activeWindow?.electronWindow || r.getCurrentWindow();
     const dir = this.settings.lastDir && fs.existsSync(this.settings.lastDir) ? this.settings.lastDir : undefined;
     if (isSave) {
-      const nm = `${cleanName(base)}.pdf`, res = await r.dialog.showSaveDialog(r.getCurrentWindow(), { defaultPath: dir ? path.join(dir, nm) : nm,
+      const nm = `${cleanName(base)}.pdf`, res = await r.dialog.showSaveDialog(over, { defaultPath: dir ? path.join(dir, nm) : nm,
         filters: [{ name: "PDF", extensions: ["pdf"] }], properties: ["showOverwriteConfirmation", "createDirectory"] });
       return res.canceled || !res.filePath ? null : (/\.pdf$/i.test(res.filePath) ? res.filePath : `${res.filePath}.pdf`);
     }
-    const res = await r.dialog.showOpenDialog(r.getCurrentWindow(), { defaultPath: dir, properties: ["openDirectory", "createDirectory"] });
+    const res = await r.dialog.showOpenDialog(over, { defaultPath: dir, properties: ["openDirectory", "createDirectory"] });
     return res.canceled || !res.filePaths?.length ? null : res.filePaths[0];
   }
   pickSavePath(base) { return this.pick(true, base); }
@@ -164,13 +172,13 @@ module.exports = class OrbitPdfPlugin extends Plugin {
   async rememberSettings(s, dir) {
     if (s) for (const k in P.DEFAULT_SETTINGS) if (!P.PLUGIN_KEYS.includes(k) && s[k] !== undefined) this.settings[k] = s[k];
     if (dir) this.settings.lastDir = dir;
-    await this.saveSettings();
+    if (!this.settingsUnreadable) await this.saveSettings();
   }
 
   async loadSettings() {
-    const st = await this.loadData(), s = this.settings = { ...P.DEFAULT_SETTINGS, ...st };
-    for (const k in s) if (!(k in P.DEFAULT_SETTINGS)) delete s[k];
-    if (st) return;
+    const { state, data } = await readPluginData(this), s = this.settings = settingsFrom(data);
+    this.settingsUnreadable = state === "unreadable";
+    if (state !== "missing") return;
     try {
       const b = this.app.vault.getConfig("pdfExportSettings"); if (!b || typeof b !== "object") return;
       if (P.PAPER[b.pageSize]) s.pageSize = b.pageSize;
@@ -181,7 +189,22 @@ module.exports = class OrbitPdfPlugin extends Plugin {
     } catch {}
   }
 
-  saveSettings() { return this.saveData(this.settings); }
+  async saveSettings() {
+    try {
+      if (await savePluginData(this, this.settings) === "changed") return await this.onExternalSettingsChange();
+      this.settingsUnreadable = false;
+    } catch (e) { new Notice(t(e?.code === SETTINGS_NOT_SAVED ? e.message : "The settings were not saved: the settings file could not be written.")); }
+  }
+
+  async onExternalSettingsChange() {
+    const { state, data } = await readPluginData(this);
+    if (this.unloaded) return;
+    this.settingsUnreadable = state === "unreadable";
+    if (state !== "ok") return;
+    this.settings = settingsFrom(data);
+    this.redrawSettings();
+  }
+
   onunload() {
     this.unloaded = true;
     this.cssCache?.clear();

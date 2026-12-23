@@ -1,7 +1,7 @@
 "use strict";
 const { loadPdfJs } = require("obsidian");
 const { clamp } = require("./print-document");
-const PREVIEW_CANVASES_MAX = 8, PREVIEW_CANVAS_MAX_PIXELS = 6e6;
+const PREVIEW_CANVASES_MAX = 8, PREVIEW_CANVAS_MAX_PIXELS = 6e6, PREVIEW_PIXELS_MAX = PREVIEW_CANVASES_MAX * PREVIEW_CANVAS_MAX_PIXELS;
 const dropC = c => { c.remove(); c.width = c.height = 0; };
 
 class PdfPreview {
@@ -28,6 +28,7 @@ class PdfPreview {
     }
     const drawn = new Map(), busy = new Set(), near = new Set();
     const rel = n => { const c = drawn.get(n); if (c) { drawn.delete(n); dropC(c); } };
+    const held = () => [...drawn.values()].reduce((sum, c) => sum + c.width * c.height, 0);
     const dropAll = () => { for (const n of [...drawn.keys()]) rel(n); };
     const draw = async s => {
       const n = +s.dataset.page; if (drawn.has(n) || busy.has(n) || tok !== this.tok) return;
@@ -42,7 +43,7 @@ class PdfPreview {
         if (tok !== this.tok || !near.has(n)) return dropC(cv);
         for (const o of [...s.querySelectorAll("canvas")]) dropC(o);
         s.appendChild(cv); drawn.set(n, cv);
-        while (drawn.size > PREVIEW_CANVASES_MAX) rel([...drawn.keys()].find(k => !near.has(k)) ?? drawn.keys().next().value);
+        while (held() > PREVIEW_PIXELS_MAX) rel([...drawn.keys()].find(k => !near.has(k)) ?? drawn.keys().next().value);
       } catch { rel(n); } finally { busy.delete(n); }
     };
     this.obs?.disconnect();
