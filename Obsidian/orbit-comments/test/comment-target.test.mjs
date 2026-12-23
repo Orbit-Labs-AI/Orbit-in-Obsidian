@@ -30,7 +30,7 @@ async function readingScene(t) {
   };
   const render = (parent, path) => {
     const section = parent.createDiv(), text = section.createEl("p", { text: TEXTS[path] }).firstChild;
-    trackReadingSelection(section, plugin, path, { text: TEXTS[path], lineStart: 0, lineEnd: 0 }, owner, vault.getFileByPath(path));
+    trackReadingSelection({ el: section, path, file: vault.getFileByPath(path), info: { text: TEXTS[path], lineStart: 0, lineEnd: 0 } }, plugin, owner);
     return text;
   };
   const select = (node, from, to) => {

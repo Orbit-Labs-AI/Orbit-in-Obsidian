@@ -13,6 +13,7 @@ const changeBus = app => require("../runtime/change-bus").changeBus(app);
 const discussion = () => require("./discussion");
 const draftsMod = () => require("./drafts");
 const readingSelection = () => require("./reading-selection");
+const renderedSections = () => require("./rendered-sections");
 const sidebarMod = () => require("./sidebar");
 const safe = (fn, fb = null) => { try { return fn(); } catch { return fb; } };
 
@@ -69,18 +70,18 @@ function readingScroller(view) {
 }
 
 class PassageBubble extends MarkdownRenderChild {
-  constructor(container, plugin, path, info) {
+  constructor(container, plugin, path, ask) {
     super(container);
-    Object.assign(this, { plugin, path, info, file: plugin.app.vault.getAbstractFileByPath?.(path) });
+    const file = plugin.app.vault.getAbstractFileByPath?.(path);
+    Object.assign(this, { plugin, entry: { el: container, path, file, get info() { return ask(); }, retire: () => this.retire() } });
   }
   onload() {
     this.containerEl.classList.add("orbit-comments-section");
     this.control = panelMod().iconAction(this.containerEl, "message-square-plus", "Comment on this passage", () => {
-      void this.plugin.run(() => this.plugin.capturePassage(this.path, this.info, this.containerEl, this.file));
+      void this.plugin.run(() => this.plugin.capturePassage(this.entry.path, this.entry.info, this.containerEl, this.entry.file));
     }, "orbit-comments-passage", "comment-passage");
-    this.entry = { el: this.containerEl, info: this.info, path: this.path, retire: () => this.retire() };
     this.plugin.addSection?.(this.entry);
-    if (this.containerEl.ownerDocument.defaultView) readingSelection().trackReadingSelection(this.containerEl, this.plugin, this.path, this.info, this, this.file);
+    if (this.containerEl.ownerDocument.defaultView) readingSelection().trackReadingSelection(this.entry, this.plugin, this);
   }
   retire() { this.control?.remove(); this.control = null; this.containerEl.classList.remove("orbit-comments-section"); }
   onunload() { this.retire(); this.plugin.removeSection?.(this.entry); }
@@ -95,7 +96,7 @@ class CommentsCorePlugin extends Plugin {
       active: true, reattaching: null, bubbles: new Map(), sourceSnapshots: new Map(), toolbars: new Map(), toolbarLifetimes: new Map(),
       drafts: new KeptDrafts(changed), composeDrafts: new ComposeDrafts(changed),
       discussions: new Set(), rails: new Set(), readingRails: new Map(), readingSections: new Map(),
-      sectionMemo: new WeakMap(), revivedViews: new WeakMap(), thaws: new Map(), railWaiters: new Set(), pendingDirty: new Set(),
+      revivedViews: new WeakMap(), thaws: new Map(), railWaiters: new Set(), pendingDirty: new Set(),
     });
     this.draftKeeper = draftKeeper(this.app, {
       prefix: DEVICE_PREFIX, compose: this.composeDrafts, replies: this.drafts, report: kept => { if (!kept && this.active) new Notice(t(draftsMod().NOT_KEPT), 10000); },
@@ -138,10 +139,8 @@ class CommentsCorePlugin extends Plugin {
     if (typeof this.app.vault?.on === "function") this.registerEvent(this.app.vault.on("rename", (f, old) => this.renamed(f, old)));
     this.registerMarkdownPostProcessor(require("../runtime/post-processor").guardedPostProcessor(this.app, this.manifest.id, (el, ctx) => {
       if (el.closest?.(".orbit-discussion, .orbit-live-editor, .orbit-comment-render, .orbit-comment-panel, .orbit-comments-popover, .orbit-comments-margin, .orbit-board-rich")) return;
-      const info = ctx.getSectionInfo(el);
-      if (info && rangesMod().documentOf(this.provider()?.comments, ctx.sourcePath)) {
-        ctx.addChild(new PassageBubble(el, this, ctx.sourcePath, { text: info.text, lineStart: info.lineStart, lineEnd: info.lineEnd }));
-      }
+      const ask = () => ctx.getSectionInfo(el);
+      if (ask() && rangesMod().documentOf(this.provider()?.comments, ctx.sourcePath)) ctx.addChild(new PassageBubble(el, this, ctx.sourcePath, ask));
     }));
     const c = () => this.requireProvider().comments, asked = work => require("../ui/action-error").inActionWords(work);
     const api = {
@@ -170,6 +169,7 @@ class CommentsCorePlugin extends Plugin {
   }
 
   get popover() { return (this.popoverInstance ||= new (require("./popover").CommentPopover)(this)); }
+  get drawing() { return (this.drawingWait ||= new (renderedSections().DrawingWait)(() => this.lookAtReading())); }
   get historyShown() { return typeof this.adapter?.openHistory === "function"; }
   account() { return safe(() => this.provider()?.getActor?.() || "", ""); }
   deviceKey() { return typeof this.adapter?.deviceKey === "string" && this.adapter.deviceKey ? this.adapter.deviceKey : undefined; }
@@ -773,7 +773,7 @@ class CommentsCorePlugin extends Plugin {
     const api = this.requireProvider(), actor = api.getActor(), doc = rangesMod().documentOf(api.comments, path), file = this.fileAt(path);
     if (!doc || !file || (expectedFile && expectedFile !== file)) throw new Error("Source is unavailable or excluded.");
     const text = normalized(await this.app.vault.read(file)), lines = text.split("\n");
-    if (text !== normalized(info.text) || !Number.isInteger(info.lineStart) || !Number.isInteger(info.lineEnd)
+    if (!info || text !== normalized(info.text) || !Number.isInteger(info.lineStart) || !Number.isInteger(info.lineEnd)
       || info.lineStart < 0 || info.lineEnd < info.lineStart || info.lineEnd >= lines.length) {
       throw new Error("Rendered passage is stale. Reopen the source before commenting.");
     }
@@ -787,7 +787,6 @@ class CommentsCorePlugin extends Plugin {
 
   addSection(e) {
     (this.readingSections.get(e.path) || this.readingSections.set(e.path, new Set()).get(e.path)).add(e);
-    this.sectionsVersion = (this.sectionsVersion || 0) + 1;
     this.placeReading(e.path);
   }
 
@@ -795,7 +794,6 @@ class CommentsCorePlugin extends Plugin {
     const s = this.readingSections?.get(e?.path);
     if (!s?.delete(e)) return;
     if (!s.size) this.readingSections.delete(e.path);
-    this.sectionsVersion = (this.sectionsVersion || 0) + 1;
     this.placeReading(e.path);
   }
 
@@ -811,13 +809,16 @@ class CommentsCorePlugin extends Plugin {
   }
 
   renderedSections(path, scroller, snap) {
-    const ver = this.sectionsVersion || 0, known = (this.renderedByScroller ||= new WeakMap()).get(scroller);
-    if (known?.path === path && known.snapshot === snap && known.version === ver) return known.sections;
-    const memo = this.sectionMemo.get(snap) || (m => (this.sectionMemo.set(snap, m), m))(new Map());
-    const same = text => (memo.has(text) ? memo.get(text) : (memo.set(text, typeof text === "string" && normalized(text) === snap.text), memo.get(text)));
-    const sections = [...(this.readingSections.get(path) || [])].filter(e => e.el.isConnected && scroller.contains(e.el) && same(e.info.text)).sort((a, b) => a.info.lineStart - b.info.lineStart);
-    this.renderedByScroller.set(scroller, { path, snapshot: snap, version: ver, sections });
+    const shown = [...(this.readingSections.get(path) || [])].filter(e => e.el.isConnected && scroller.contains(e.el)), sections = renderedSections().sectionsIn(shown, snap);
+    if (sections.length < shown.length) this.awaitDrawing();
     return sections;
+  }
+
+  awaitDrawing() { if (this.active) this.drawing.start(); }
+
+  lookAtReading(dirty = null) {
+    for (const fn of this.readingRefresh || []) fn();
+    for (const r of this.rails) if (r.adapter.kind === "reading" && (!dirty || dirty.has(r.path))) r.place();
   }
 
   sectionTop(e, snap, from) { return readingSelection().sectionTop(e.el, e.info, snap, from); }
@@ -954,8 +955,8 @@ class CommentsCorePlugin extends Plugin {
       this.pendingDirty = new Set();
       this.sourceSnapshots = next;
       this.refreshCommentEditors?.(refreshed);
-      for (const fn of this.readingRefresh || []) fn();
-      for (const r of this.rails) if (r.adapter.kind === "reading" && refreshed.has(r.path)) r.place();
+      if (refreshed.size) this.drawing.restart();
+      this.lookAtReading(refreshed);
     }
   }
 
@@ -1064,6 +1065,7 @@ class CommentsCorePlugin extends Plugin {
     this.popoverInstance?.close();
     for (const f of ["viewsFrame", "placeFrame"]) { const c = this[f]; this[f] = null; if (typeof c === "function") c(); }
     clearTimeout(this.flashTimer);
+    this.drawingWait?.stop();
     this.startupAbort?.abort();
     this.draftKeeper?.dispose();
     this.stopEdition();

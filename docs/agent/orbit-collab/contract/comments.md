@@ -8,7 +8,7 @@ English | [简体中文](comments.zh-CN.md)
 
 What a comment is, which page and passage it belongs to, how it follows its text, what happens to words that are not sent yet, and how the edit history of a page is read. The [guide](../../../human/en-US/orbit-collab/comments.md) explains what members see. How a change is stored stands on the page [journal](journal.md), who may do what on the page `rights`.
 
-Source: `Obsidian/orbit-collab-core/comments.js`, `Obsidian/orbit-collab-core/comment-writes.js`, `Obsidian/orbit-collab-core/anchor-hints.js`, `Obsidian/orbit-core/collab/anchor-track.js`, `Obsidian/orbit-core/comments/draft-page.js`, `Obsidian/orbit-core/comments/edition.js`, `Obsidian/orbit-core/collab/changes.js`
+Source: `Obsidian/orbit-collab-core/comments.js`, `Obsidian/orbit-collab-core/comment-writes.js`, `Obsidian/orbit-collab-core/anchor-hints.js`, `Obsidian/orbit-core/collab/anchor-track.js`, `Obsidian/orbit-core/comments/draft-page.js`, `Obsidian/orbit-core/comments/edition.js`, `Obsidian/orbit-core/comments/rendered-sections.js`, `Obsidian/orbit-core/collab/changes.js`
 
 ## Records
 
@@ -54,6 +54,7 @@ Board and Decisions keep the replies that are written there in the same way, und
 6. While the page is gone or not certain, new words, replies and reactions are refused. The thread's owner can still resolve and reopen the thread and delete and restore their own comments in it, an admin all of them.
 7. While its page is deleted or in the archive, a thread stands in no list of the interface. The request `comment.threads` gives it with `document: "any"`. It comes back with the page.
 8. A comment that this device cannot read stands in its thread as an entry without text, with the reason.
+9. Reading view keeps the paragraphs it has drawn when the page changes around them. So Orbit asks Obsidian anew, for each saved text, which lines a paragraph has, and uses them only when Obsidian shows that very text. Until then no comment is written on the paragraph and no mark, note or frame stands at it; for about 13 seconds Orbit looks again by itself. A part of a page that is embedded elsewhere is shown without the rest of its page, so its passages are commented on in the page itself.
 
 ### The page of a thread
 
