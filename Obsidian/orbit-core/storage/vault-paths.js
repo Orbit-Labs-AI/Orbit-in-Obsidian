@@ -18,6 +18,9 @@ function pathCheckRegistry() {
 
 const normalizePath = value => String(value ?? "").replace(/\\/g, "/");
 const within = (target, folder) => typeof target === "string" && typeof folder === "string" && (folder === "" || target === folder || target.startsWith(`${folder}/`));
+function renamedPath(path, to, from) {
+  return from && typeof to === "string" && to && within(path, from) ? to + path.slice(from.length) : "";
+}
 function archivedPath(p, app = null) {
   if (typeof p !== "string" || !p) return false;
   if (p.split("/").some(part => ARCHIVE_FOLDER_SEGMENT.test(part))) return true;
@@ -147,11 +150,24 @@ async function ensureParentDirs(adapter, filePath) {
   }
 }
 
-function atomicWriteFile(adapter, filePath, content, { queueKey = "", allowHiddenRoots = [] } = {}) {
+function queueFileChange(key, change) {
+  const previous = WRITE_QUEUES.get(key);
+  const next = (previous ? previous.catch(() => {}).then(change) : change())
+    .finally(() => { if (WRITE_QUEUES.get(key) === next) WRITE_QUEUES.delete(key); });
+  WRITE_QUEUES.set(key, next);
+  return next;
+}
+
+async function flushFile(fs, file) {
+  const handle = await fs.open(file, "r+");
+  try { await handle.sync(); } finally { await handle.close(); }
+}
+
+function atomicWriteFile(adapter, filePath, content, { queueKey = "", allowHiddenRoots = [], current = () => true, flush = false } = {}) {
   if (!adapter) return Promise.reject(new Error("atomicWriteFile requires an adapter."));
-  const key = queueKey || filePath, prev = WRITE_QUEUES.get(key);
-  const next = (async () => {
-    if (prev) await prev.catch(() => {});
+  return queueFileChange(queueKey || filePath, async () => {
+    const initial = current();
+    if (initial !== true && !await initial) return false;
     const parts = String(filePath || "").split("/");
     const matchedRoot = allowHiddenRoots.find(r => within(filePath, r));
     const visibleParts = matchedRoot ? filePath.slice(matchedRoot.length).replace(/^\/+/, "").split("/").filter(Boolean) : parts;
@@ -168,7 +184,14 @@ function atomicWriteFile(adapter, filePath, content, { queueKey = "", allowHidde
         await fs.promises.mkdir(pathMod.dirname(target), { recursive: true });
         const tmp = `${target}.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`;
         let moved = false;
-        try { await fs.promises.writeFile(tmp, content, "utf8"); await fs.promises.rename(tmp, target); moved = true; }
+        try {
+          await fs.promises.writeFile(tmp, content, "utf8");
+          if (flush) await flushFile(fs.promises, tmp);
+          const ready = current();
+          if (ready !== true && !await ready) return false;
+          await fs.promises.rename(tmp, target);
+          moved = true;
+        }
         finally { if (!moved) await fs.promises.rm(tmp, { force: true }).catch(() => {}); }
         return;
       }
@@ -181,14 +204,14 @@ function atomicWriteFile(adapter, filePath, content, { queueKey = "", allowHidde
         catch { await ensureParentDirs(adapter, filePath); }
       }
     }
+    const ready = current();
+    if (ready !== true && !await ready) return false;
     await adapter.write(filePath, content);
-  })();
-  WRITE_QUEUES.set(key, next);
-  return next.finally(() => { if (WRITE_QUEUES.get(key) === next) WRITE_QUEUES.delete(key); });
+  });
 }
 
 module.exports = {
   ARCHIVE_FOLDER_SEGMENT, EXCLUDED_FOLDER_SEGMENT, PATH_CHECKS_REGISTRY_KEY, BASE_REALPATHS_MAX, DIR_REALPATHS_MAX,
-  normalizePath, within, archivedPath, excludedFolderPath, hiddenPath, protectedPath, safePath, safeNotePath,
-  forgetPhysicalPaths, assertPhysicalPath, parentFolders, statMtimeMs, ensureParentDirs, atomicWriteFile,
+  normalizePath, within, renamedPath, archivedPath, excludedFolderPath, hiddenPath, protectedPath, safePath, safeNotePath,
+  forgetPhysicalPaths, assertPhysicalPath, parentFolders, statMtimeMs, ensureParentDirs, flushFile, atomicWriteFile, queueFileChange,
 };

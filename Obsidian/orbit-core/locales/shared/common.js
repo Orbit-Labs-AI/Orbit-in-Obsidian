@@ -1,6 +1,9 @@
 "use strict";
 
 module.exports = {
+  "Orbit could not read the saved state on this device; the file is unchanged and Orbit will try again.": "Orbit 暂时读不到这台设备保存的状态，原文件未改动，稍后会自动重试。",
+  "Orbit could not read the saved state from another device; the file is unchanged and Orbit will try again.": "Orbit 暂时读不到另一台设备保存的状态，原文件未改动，稍后会自动重试。",
+  "The saved state on this device changed during the save, so Orbit kept the file and will try again.": "保存时这台设备上的状态文件发生了变化，Orbit 已保留原文件，稍后会重试。",
   "Tasks": "任务",
   "Task": "任务",
   "Backlog": "待规划",
@@ -263,6 +266,13 @@ module.exports = {
   "Title": "标题",
   "Description": "说明",
   "Due date": "截止日期",
+  "Project": "项目",
+  "Cycle": "周期",
+  "Parent task": "父任务",
+  "Blocked by": "前置任务",
+  "Labels": "标签",
+  "Related tasks": "关联任务",
+  "Related documents": "关联文档",
   "Reference": "引用",
   "Delete": "删除",
   "Reply": "回复",
@@ -317,7 +327,6 @@ module.exports = {
   "Invalid editors.": "编辑者列表无效。",
   "Ask to edit": "申请编辑",
   "Access rules are still loading. Wait a moment and try again.": "编辑规则仍在加载，请稍候再试。",
-  "Resume Orbit Sync by hand: {error}": "请手动恢复 Orbit Sync：{error}",
   "Working…": "处理中…",
   "Revised": "已修改",
   "Changed": "修改",
@@ -333,4 +342,5 @@ module.exports = {
   "Relate up to 100 distinct tasks.": "最多关联 100 个不同的任务。",
   "This deletion no longer exists. Refresh to see the current list.": "这条删除记录已不存在。请刷新查看最新列表。",
   "Open notifications": "打开通知",
+  "This note changed a moment ago. Try again in a moment.": "这篇笔记刚刚有变化，请稍等片刻再试一次。",
 };

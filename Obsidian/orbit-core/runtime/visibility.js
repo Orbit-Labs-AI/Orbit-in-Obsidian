@@ -4,7 +4,7 @@ const { windowTiming } = require("./frame");
 
 const VISIBILITY_WORKSPACE_EVENTS = Object.freeze(["layout-change", "active-leaf-change", "resize"]);
 const POLL_MIN_INTERVAL_MS = 100;
-const pendingWatchers = new WeakMap(), closeHooked = new WeakSet(), noop = () => {};
+const pendingWatchers = new WeakMap(), closeHooked = new WeakSet(), reopening = new WeakSet(), noop = () => {};
 
 const isEl = v => Boolean(v) && typeof v === "object" && v.nodeType === 1;
 const isDoc = v => Boolean(v) && typeof v === "object" && v.nodeType === 9;
@@ -132,4 +132,32 @@ function pollWhileVisible(work, { intervalMs, idleIntervalMs = 0, view = null, w
   return stop;
 }
 
-module.exports = { VISIBILITY_WORKSPACE_EVENTS, POLL_MIN_INTERVAL_MS, windowHidden, leafVisible, whenVisible, pollWhileVisible, windowOf, documentOf };
+async function reopen(leaf) {
+  if (typeof leaf.rebuildView === "function") { await leaf.rebuildView(); return; }
+  const state = leaf.getViewState(), ephemeral = leaf.getEphemeralState?.();
+  await leaf.setViewState({ type: "empty" });
+  await leaf.setViewState(state, ephemeral);
+}
+
+function rebuildView(view) {
+  const leaf = view?.leaf;
+  if (!leaf || leaf.view !== view || reopening.has(view)) return;
+  reopening.add(view);
+  void reopen(leaf).catch(error => reportFailure(appOf(view), "visibility.rebuild-failed", error)).finally(() => { reopening.delete(view); });
+}
+
+function rebuildWhenMoved(view) {
+  const el = elementOf(view);
+  if (typeof el?.onWindowMigrated !== "function") return noop;
+  let watching = true;
+  const release = el.onWindowMigrated(() => {
+    if (!watching || view.leaf?.view !== view) return;
+    stop();
+    rebuildView(view);
+  });
+  const stop = () => { if (!watching) return; watching = false; release?.(); };
+  registerCleanup(view, stop);
+  return stop;
+}
+
+module.exports = { VISIBILITY_WORKSPACE_EVENTS, POLL_MIN_INTERVAL_MS, windowHidden, leafVisible, whenVisible, pollWhileVisible, rebuildView, rebuildWhenMoved, windowOf, documentOf };

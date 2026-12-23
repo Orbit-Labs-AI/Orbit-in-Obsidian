@@ -1,8 +1,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
+import { createClock } from "../../orbit-testkit/clock.mjs";
+import loader from "../../orbit-testkit/loader.cjs";
+import { drainMicrotasks as settle } from "./helpers/runtime-host.mjs";
 
-const require = createRequire(import.meta.url);
+const loadState = sandbox => sandbox.source("orbit-core/ui/load-state.js");
 const {
   LOAD_DEADLINE_MS,
   LOAD_TIMEOUT_CODE,
@@ -10,53 +12,15 @@ const {
   createLoadState,
   loadTimeoutError,
   isBusyPhase,
-} = require("../ui/load-state.js");
-
-const settle = () => new Promise(resolve => setImmediate(resolve));
-
-function fakeClock() {
-  let time = 0;
-  let serial = 0;
-  const timers = new Map();
-  const due = () => [...timers.values()].sort((a, b) => a.at - b.at || a.id - b.id)[0];
-  return {
-    now: () => time,
-    setTimer(callback, ms) {
-      const id = ++serial;
-      timers.set(id, { id, at: time + Math.max(0, Number(ms) || 0), callback });
-      return id;
-    },
-    clearTimer(id) { timers.delete(id); },
-    get pending() { return timers.size; },
-    async advance(ms) {
-      const end = time + ms;
-      await settle();
-      for (let next = due(); next && next.at <= end; next = due()) {
-        time = next.at;
-        timers.delete(next.id);
-        next.callback();
-        await settle();
-      }
-      time = end;
-      await settle();
-    },
-  };
-}
-
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
-}
+} = loadState(loader.createSandbox({}));
 
 function harness(options = {}) {
-  const clock = fakeClock();
+  const clock = createClock({ now: 0 });
   const seen = [];
   const state = createLoadState({
     now: clock.now,
-    setTimer: clock.setTimer,
-    clearTimer: clock.clearTimer,
+    setTimer: clock.setTimeout,
+    clearTimer: clock.clearTimeout,
     onChange: snapshot => {
       seen.push({ snapshot, busy: state.busy });
       options.listener?.(snapshot);
@@ -69,7 +33,7 @@ function harness(options = {}) {
 function controlledRun() {
   const calls = [];
   const run = context => {
-    const step = deferred();
+    const step = Promise.withResolvers();
     calls.push({ ...step, context });
     return step.promise;
   };
@@ -90,7 +54,7 @@ describe("load state: an indicator always ends (contract section 5)", () => {
     assert.equal(state.snapshot.phase, "error");
     assert.equal(state.snapshot.error.code, LOAD_TIMEOUT_CODE);
     assert.equal(state.busy, false);
-    assert.equal(clock.pending, 0);
+    assert.equal(clock.size, 0);
     const snapshot = await settled;
     assert.equal(snapshot, state.snapshot);
     assert.equal(calls, 1);
@@ -153,7 +117,7 @@ describe("load state: an indicator always ends (contract section 5)", () => {
       progress({ done: report, total: 40, partial: [`chunk ${report}`] });
       assert.equal(state.snapshot.phase, "loading", `report ${report}`);
       assert.equal(state.busy, true);
-      assert.equal(clock.pending, 1);
+      assert.equal(clock.size, 1);
     }
     await clock.advance(999);
     assert.equal(state.snapshot.phase, "loading");
@@ -162,10 +126,10 @@ describe("load state: an indicator always ends (contract section 5)", () => {
     assert.equal(state.snapshot.error.code, LOAD_TIMEOUT_CODE);
     assert.deepEqual(state.snapshot.value, ["chunk 20"]);
     assert.equal(state.busy, false);
-    assert.equal(clock.pending, 0);
+    assert.equal(clock.size, 0);
     assert.equal(await settled, state.snapshot);
     progress({ partial: ["too late"] });
-    assert.equal(clock.pending, 0);
+    assert.equal(clock.size, 0);
     assert.equal(calls[0].context.signal.aborted, false);
   });
 
@@ -182,6 +146,12 @@ describe("load state: an indicator always ends (contract section 5)", () => {
     assert.equal(error.code, LOAD_TIMEOUT_CODE);
     assert.equal(error.deadlineMs, 250);
     assert.ok(error instanceof Error);
+  });
+
+  it("a load that ran out of time carries the sentence for the reader itself, so whoever shows its message says it in the reader's language", () => {
+    const { source } = loader.createSandbox({}), { t, configureI18n } = source("orbit-core/runtime/i18n.js");
+    configureI18n({ language: "zh-CN", catalogs: [source("orbit-core/locales/shared/loading.js")] });
+    assert.equal(t(source("orbit-core/ui/load-state.js").loadTimeoutError(250).message), "加载用时过长。");
   });
 
   it("a superseded request never changes phase, value or busy, and its signal is aborted", async () => {
@@ -346,7 +316,7 @@ describe("load state: an indicator always ends (contract section 5)", () => {
 
   it("coalescing: the trailing run uses the newest run function and a coalesced request never supersedes the running one", async () => {
     const { state } = harness();
-    const running = deferred();
+    const running = Promise.withResolvers();
     let runningAborted = null;
     void state.request(({ signal }) => { runningAborted = signal; return running.promise; });
     void state.request(() => "stale trigger", { coalesce: true });
@@ -371,14 +341,14 @@ describe("load state: an indicator always ends (contract section 5)", () => {
     assert.equal(state.snapshot.value, "direct");
   });
 
-  it("R5: quiet triggers every 50 ms against 80 ms loads land each result and busy falls after the last run", async () => {
+  it("quiet triggers every 50 ms against 80 ms loads land each result and busy falls after the last run", async () => {
     const { clock, state } = harness();
     let runs = 0;
     const loads = [];
     const run = () => {
       runs++;
-      const step = deferred();
-      clock.setTimer(() => step.resolve(`run ${runs}`), 80);
+      const step = Promise.withResolvers();
+      clock.setTimeout(() => step.resolve(`run ${runs}`), 80);
       loads.push(step.promise);
       return step.promise;
     };
@@ -421,7 +391,7 @@ describe("load state: an indicator always ends (contract section 5)", () => {
     assert.equal(seen.length, 2);
   });
 
-  it("R3: a listener that throws on the settled snapshot turns it into an error and leaves no busy state", async () => {
+  it("a listener that throws on the settled snapshot turns it into an error and leaves no busy state", async () => {
     const failure = new Error("render failed");
     let throwOnReady = true;
     const { state, seen } = harness({ listener: snapshot => { if (snapshot.phase === "ready" && throwOnReady) { throwOnReady = false; throw failure; } } });
@@ -445,7 +415,7 @@ describe("load state: an indicator always ends (contract section 5)", () => {
     assert.equal(state.snapshot.phase, "error");
     assert.equal(state.snapshot.error.message, "listener broke");
     assert.equal(state.busy, false);
-    assert.equal(clock.pending, 0);
+    assert.equal(clock.size, 0);
     assert.equal((await settled).phase, "error");
   });
 
@@ -454,7 +424,7 @@ describe("load state: an indicator always ends (contract section 5)", () => {
     assert.throws(() => state.request(() => "value"), /always broken/);
     assert.equal(state.snapshot.phase, "error");
     assert.equal(state.busy, false);
-    assert.equal(clock.pending, 0);
+    assert.equal(clock.size, 0);
   });
 
   it("a listener that destroys the state and then throws gets its own failure back, and the state stays frozen", async () => {
@@ -464,7 +434,7 @@ describe("load state: an indicator always ends (contract section 5)", () => {
     assert.throws(() => state.request(() => "value"), /after destroy/);
     assert.equal(state.busy, false);
     assert.equal(state.snapshot.phase, "loading");
-    assert.equal(harnessed.clock.pending, 0);
+    assert.equal(harnessed.clock.size, 0);
   });
 
   it("a listener that throws on a progress update ends the stream with that error", async () => {
@@ -535,7 +505,7 @@ describe("load state: an indicator always ends (contract section 5)", () => {
     const count = seen.length;
     state.destroy();
     assert.equal(calls[0].context.signal.aborted, true);
-    assert.equal(clock.pending, 0);
+    assert.equal(clock.size, 0);
     assert.equal(state.busy, false);
     assert.equal(await settled, before);
     calls[0].resolve("too late");
@@ -549,7 +519,7 @@ describe("load state: an indicator always ends (contract section 5)", () => {
     assert.equal(started, 0);
     assert.equal(seen.length, count);
     assert.equal(state.snapshot, before);
-    assert.equal(clock.pending, 0);
+    assert.equal(clock.size, 0);
   });
 
   it("whatever the order of requests, results, failures and time, busy matches the phase, and the running request with its one trailing run ends within two deadlines", async () => {
@@ -581,36 +551,41 @@ describe("load state: an indicator always ends (contract section 5)", () => {
       for (const { snapshot, busy } of seen) assert.equal(busy, isBusyPhase(snapshot.phase));
       for (let index = 1; index < seen.length; index++) assert.notEqual(seen[index].snapshot, seen[index - 1].snapshot);
       state.destroy();
-      assert.equal(clock.pending, 0);
+      assert.equal(clock.size, 0);
     }
   });
 
-  it("default timers invoke activeWindow.setTimeout and clearTimeout as bound methods", () => {
-    const had = Object.prototype.hasOwnProperty.call(globalThis, "activeWindow");
-    const prev = globalThis.activeWindow;
-    let setCalls = 0, clearCalls = 0;
-    const fakeWin = {
-      setTimeout(fn, ms) {
-        if (this !== fakeWin) throw new TypeError("Illegal invocation");
-        setCalls++;
-        return { fn, ms };
-      },
-      clearTimeout(id) {
-        if (this !== fakeWin) throw new TypeError("Illegal invocation");
-        if (id) clearCalls++;
-      },
-    };
-    globalThis.activeWindow = fakeWin;
-    try {
-      const state = createLoadState({ deadlineMs: 50 });
-      void state.request(() => new Promise(() => {}));
-      assert.equal(setCalls, 1);
-      state.destroy();
-      assert.equal(clearCalls, 1);
-    } finally {
-      if (had) globalThis.activeWindow = prev;
-      else delete globalThis.activeWindow;
+  it("a load keeps to its own timer, whichever window is active when it starts, reports progress or ends", async () => {
+    const main = createClock(), popout = createClock();
+    const firstForeign = () => {}, secondForeign = () => {};
+    const firstId = main.setTimeout(firstForeign, 20000);
+    const secondId = popout.setTimeout(secondForeign, 20000);
+    assert.equal(firstId, secondId, "both windows can issue the same timer id");
+    const sandbox = loader.createSandbox({}, { globals: main.globals() });
+    const realm = sandbox.globalThis;
+    const other = popout.globals();
+    realm.activeWindow = other;
+    const state = loadState(sandbox).createLoadState({ deadlineMs: 50 });
+    const step = Promise.withResolvers();
+    let advance;
+    const running = state.request(({ progress }) => { advance = progress; return step.promise; });
+    const first = main.pending().find(entry => entry.callback !== firstForeign);
+    assert.ok(first, "the deadline belongs to the main window");
+    assert.equal(popout.size, 1, "a deadline must outlive a pop-out that closes");
+    realm.activeWindow = realm;
+    advance({ done: 1, total: 2 });
+    assert.ok(main.pending().every(entry => entry.callback !== first.callback), "progress puts the old deadline away");
+    assert.equal(state.snapshot.phase, "loading");
+    realm.activeWindow = other;
+    step.resolve("value");
+    await running;
+    assert.equal(state.snapshot.phase, "ready");
+    for (const [clock, foreign] of [[main, firstForeign], [popout, secondForeign]]) {
+      assert.equal(clock.size, 1);
+      assert.ok(clock.pending()[0].callback === foreign, "the other timer was not touched");
     }
+    main.clearTimeout(firstId);
+    popout.clearTimeout(secondId);
   });
 
   it("a non-quiet timeout or error is not swallowed by a coalesced quiet trailing request", async () => {

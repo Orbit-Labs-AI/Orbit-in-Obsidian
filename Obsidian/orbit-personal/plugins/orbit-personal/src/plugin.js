@@ -37,6 +37,9 @@ registerCatalogs([
   () => require("../../../../orbit-core/locales/shared/comment-copy"),
   () => require("../../../../orbit-core/locales/personal/comments-ui"),
   () => require("../../../../orbit-core/locales/shared/controls"),
+  () => require("../../../../orbit-core/locales/shared/drafts"),
+  () => require("../../../../orbit-core/locales/shared/plugin-data"),
+  () => require("../../../../orbit-core/locales/shared/structures"),
   () => require("./catalog"),
 ]);
 

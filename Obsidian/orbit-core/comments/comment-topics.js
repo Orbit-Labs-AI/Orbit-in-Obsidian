@@ -3,12 +3,12 @@
 const { validLogin } = require("../runtime/login");
 const { mentions } = require("../collab/mentions");
 const { commentTopic } = require("../collab/comment-anchor");
+const { assigneesOf, waitingOf, isAssigned } = require("../collab/assignees");
 
 const UNDO_MS = 8000;
 const conflict = r => Object.keys(r?.conflicts || {}).length > 0;
 const createdAt = r => r?.history?.[0]?.at || "";
 const touchedAt = r => r?.history?.at(-1)?.at || "";
-const assigneesOf = r => r?.assignees || (r?.values?.assignee ? [r.values.assignee] : []);
 
 function recentDeletion(record, hidden, actor, now = Date.now()) {
   if (!actor) return null;
@@ -61,14 +61,14 @@ function discussionTopics({
     const authors = [...new Set(live.map(r => r.values.owner).filter(Boolean))], mentioned = new Set();
     for (const c of live) for (const l of mentions(c.values.text || "", members)) mentioned.add(l);
     if (!isDoc) for (const l of mentions([record?.values.title, record?.source?.text].filter(v => typeof v === "string").join("\n"), members)) mentioned.add(l);
-    const people = new Set([record?.values.owner, ...participants, ...authors, ...mentioned].filter(Boolean));
+    const people = new Set([record?.values.owner, ...participants, ...(g.kind === "task" ? waitingOf(record) : []), ...authors, ...mentioned].filter(Boolean));
     if (member && !(who && (member === "@unassigned" ? !participants.length : people.has(who)))) continue;
     const ordered = [...live].sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
     const lastActivity = live.reduce((max, r) => (touchedAt(r) > max ? touchedAt(r) : max), "");
     const target = who && who !== "@unassigned" ? who : actor;
     const relevance = !target ? [] : [
       authors.includes(target) && "author", record?.values.owner === target && "owner",
-      g.kind !== "decision" && participants.includes(target) && "assignee",
+      g.kind !== "decision" && isAssigned(record, target) && "assignee",
       g.kind === "decision" && participants.includes(target) && "eligible", mentioned.has(target) && "mentioned",
     ].filter(Boolean);
     result.push({

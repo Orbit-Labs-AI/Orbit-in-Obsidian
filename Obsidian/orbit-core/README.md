@@ -1,49 +1,47 @@
+---
+added: 2026-11-15
+updated: 2026-12-23
+---
+
 # Orbit Core
 
 English | [简体中文](README.zh-CN.md)
 
-Shared zero-dependency runtime, UI toolkit, storage primitives, Markdown helpers, statistics engine, modular CSS layers, CommonJS bundler, and CLI bridge transport for Orbit's Obsidian desktop suites (**[Orbit in Obsidian Team](../orbit-collab-core/README.md)** and **Orbit in Obsidian Personal**).
+The code that both editions of Orbit in Obsidian share. It is not a plugin and is never installed: the build packs what a plugin needs of it into the plugin's `main.js`.
 
-`Obsidian/orbit-core` is an internal foundation library, **not** an installable Obsidian plugin. For product guides and full engineering specifications, see the **[Orbit in Obsidian Documentation Library](../../docs/README.md)**, [Complete Feature Catalog](../../docs/human/en-US/orbit-collab/features.md), [Architecture & Trust Model](../../docs/human/en-US/orbit-collab/architecture.md), and [Architecture and Contracts](../../docs/agent/orbit-collab/architecture-and-contracts.md).
-
-## Role and Dependency Boundaries
-
-- **Shared across product lines.** Both `orbit-collab` and `orbit-personal` build against `Obsidian/orbit-core/`. In `scripts/release-policy.mjs`, changes under `Obsidian/orbit-core/` ship alongside whichever product branch (`orbit-collab` or `orbit-personal`) is releasing, never as an unattached governance-only release.
-- **Zero runtime npm packages.** Modules use only Node built-ins (`node:*`) and Obsidian desktop host externals (`obsidian`, `electron`, `@codemirror/*`, `@lezer/*`).
-- **One-way dependency direction.** Core modules (outside `collab/` and `locales/collab/`) must never import from `Obsidian/orbit-collab-core/` or any plugin folder.
-
-## Subpackage Layout
-
-| Folder | Responsibility |
+| Folder | What it holds |
 | --- | --- |
-| `build/` | Single-file CommonJS bundler (`bundler.mjs`): strips every bundled module's comments, escapes its text to ASCII after proving its syntax tree unchanged apart from raw text, and turns a required `.css` file into a string module, so each plugin's `styles.css` holds its own rules only; `outputs.mjs` lists the generated files, `comments.mjs` is the comment policy tool (`--check`, `--fix`), `ascii.mjs` escapes and proves, `install-lib.mjs` installs. `readBuildLabel` reads Identity's `BUILD`, so the build stamp of every bundle, and of the kit's stylesheet, is `<suite version>+<BUILD>`; raise `BUILD` with every installed build. |
-| `runtime/` | Frozen `app.orbit` capability registry (`capabilities.js`: `collab`, `standalone`, `personal` modes; registration is atomic, a provider replaces its own stale registration, a class instance registers as itself), structured two-tier diagnostics with one sleep detector per app (`diagnostics.js`, `SINK_VERSION = 2`), GitHub login validation (`login.js`: `LOGIN_RE`, `validLogin`), localization (`i18n.js`: catalogs as objects or as functions evaluated at the first Chinese lookup, `languageResolver`, `normalizeLanguage`), and the scheduling runtime: `frame.js` (one frame, idle and turn scheduler per window, `sliceWork`), `schedule.js` (`frameBatched`: the latest arguments, the given or active window, a 100 ms fallback, a flush when a hidden window shows), `startup.js` (the startup scheduler and its milestones), `change-bus.js` (one change bus per app), `visibility.js` (work that waits while a window or view is hidden) and `error-fields.js`. |
-| `storage/` | Unified central store (`unified-store.js`), account state (`account-state.js`), store layout (`store-layout.js`), vault path checks (`vault-paths.js`), and device-local snapshots (`view-snapshot.js`, never in Git or `data.json`). |
-| `markdown/` | Single-pass OID-cached document AST (`doc-ast.js`), prototype-safe YAML frontmatter splitting (`frontmatter.js`), protected-text fence/math/comment rules (`fences.js`), task parsing (`markdown.js`), and hardened DOM/Markdown sanitization (`safe-markdown.js`). |
-| `projects/` | Edition-neutral GitHub project workspace engine (`entities`, `store`, `engine`, `safe-gfm`, `smart-bind`, `widgets`, `projects.css`) shared across Team and Personal editions. |
-| `comments/` | Edition-neutral margin comment rail, multi-block structure selection, discussion threads, drafts, and sidebar core. |
-| `ui/` | Shared UI kit (`ui-kit.js`) and its stylesheet injector (`kit-styles.js`); load states and loading visuals (`load-state.js`, `loading.js`: skeletons, progress line, `runBusy`, `loadSurface`); overlays (`floating.js`, `overlay.js`: floating panels, confirmations, toasts, `closeOverlays`); controls (`controls.js`), structures (`structures.js`: card, dialog, props, panes, split view), timeline and composer (`timeline.js`), diff view (`diff-view.js`); keyed, keyboard-navigable and virtual lists (`keyed-list.js`, `row-nav.js`, `virtual-rows.js`, `windowed-list.js`); optimistic edits (`optimistic.js`); dashboard tiles and incremental `.update()` SVG charts (`ui-widgets.js`, `ui-charts.js`); pickers, the date picker, and the review steps and trajectory (`trajectory.js`, `stepButtons`). |
-| `stats/` | Pure numeric scoring curves (`sqrt`), daily caps, heat levels, keyword term ranking, and the shared Statistics dashboard (`stats-view.js`, `stats-widgets.js`). |
-| `tasks/` | Parameterized directed acyclic task-dependency graph engine (`task-graph.js`) with an exact-signature cache and `prepare()`. |
-| `split-explorer/` | Shared Split View file explorer core (`explorer-core.js`, prefix-trie `classifier.js`, context-menu pane options, horizontal folder bar, disk moves, hidden path filters, and JSONL history) extended by thin Collab and Personal mode adapters. |
-| `collab/` | Shared collaboration primitives (`changes.js` and `changes-view.js`, `comment-anchor.js`, `comment-render.js`, `edit-refusal.js`, `flash.js`, `mentions.js`, `personal-tasks.js`, `properties.js` and `property-order.js`, `resend.js`, `review-waits.js`, `trajectory.js`, `vault-paths.js`). |
-| `locales/` | Interface string catalogs split cleanly into `shared/`, `collab/`, and `personal/`. |
-| `styles/` | The kit's CSS layers (`tokens.css`, `panel.css`, `modals.css`, `cards.css`, `markdown.css`, `loading.css`, `overlay.css`, `controls.css`, `collab-people.css`, `structures.css`, `charts.css`, `stats.css`, `date-picker.css`, `pickers.css`, `trajectory.css`, `windowed-list.css`, `changes.css`, `diff-view.css`, `timeline.css`, `split-explorer.css`, `flash.css`), which `ui/kit-styles.js` injects as one stylesheet per document; plugin stylesheets hold their own rules only. |
-| `node/` | Verified temp-file SHA-256 CLI bridge transport (`agent.mjs`, requests of at most 1 MiB, `0700` temp directory) avoiding `obsidian eval` inline chunk truncation, the Git reader (`git-history.js`), the Git binary rules (`git-binary.js`: trusted locations, the clean environment, the macOS shim resolved once) and `git-ignores.js`. |
-| `test/` | Node unit tests covering bundler resolution, capability boundaries, diagnostics redaction/sleep-guard, motion and kit-stylesheet rules, the named-import check (`core-named-imports.test.mjs`) and core utilities. |
+| `locales` | The words of the interface in English and Chinese |
+| `styles` | The stylesheet of the UI kit |
+| `runtime` | Start, timing, the change bus, what plugins offer each other, diagnostics, language |
+| `storage` | Files read and written safely, paths, what a device or an account keeps |
+| `node` | Git, and the command line for agents |
+| `tasks` | How tasks depend on each other |
+| `markdown` | The text of a note, and Markdown that somebody else wrote |
+| `ui` | The UI kit |
+| `stats` | Statistics and their view |
+| `collab` | The team's records: journal, page records, people, properties and rules, and what is drawn from them |
+| `comments` | Comments in the margin |
+| `projects` | GitHub repositories, pull requests and issues |
+| `split-explorer` | The file explorer with its sections |
+| `build` | The bundler and other tools of the build |
+| `test` | The tests |
 
-## Build and Verification
+Folders import only from earlier ones, in an order that [Structure of the code](../orbit-collab-core/docs/development.md#structure-of-the-code) shows, and none from `orbit-collab-core` or a plugin.
 
-From the repository root (Node.js 22.19+):
+- [Architecture](../../docs/agent/orbit-collab/architecture.md): packages, start, change bus and bundles
+- [UI kit](../../docs/agent/orbit-collab/ui-kit.md): which part is for what
+- [Store](../../docs/agent/orbit-collab/contract/store.md): what is kept where
+- [Platform notes](../../docs/agent/orbit-collab/platform-notes.md): facts about Obsidian, Git and GitHub
+
+## Check a change
+
+From the root of the repository, with Node.js 22.19 or newer:
 
 ```sh
-node Obsidian/orbit-collab-core/build.mjs
+node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-core
 node Obsidian/orbit-collab-core/build.mjs --check
-node --test Obsidian/orbit-core/test/*.test.*
-pnpm --dir Obsidian/orbit-collab-core test
-node scripts/sync-orbit-core.mjs --from orbit-collab --check
+node scripts/sync-orbit-core.mjs --check
 ```
 
-## License
-
-[MIT](../../LICENSE) © 2026 Orbit Labs.
+The first command runs the tests of this folder, the second checks that the built plugins are up to date. The third, run on the branch `orbit-personal`, checks that this folder and `Obsidian/orbit-testkit` are the same as on `orbit-collab`.

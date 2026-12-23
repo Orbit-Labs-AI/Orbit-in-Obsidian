@@ -30,12 +30,29 @@ function followMoves(app, path, lifecycle) {
   return { current, status, live: exists(app, current) };
 }
 
-function deletedDocument(app, path, lifecycle = documentLifecycle(app)) {
+function deletedDocument(app, path, lifecycle = documentLifecycle(app), written = null) {
   if (!lifecycle || typeof path !== "string" || !path) return null;
   try {
+    const page = written && lifecycle.status(path, written);
+    if (page) return page.state === "deleted" ? normMeta(page, page.path) : null;
     const { current, status, live } = followMoves(app, path, lifecycle);
     return !live && status?.state === "deleted" ? normMeta(status, current) : null;
   } catch { return null; }
+}
+
+function awaitedPage(app, path, lifecycle = documentLifecycle(app)) {
+  try {
+    const { status, live } = followMoves(app, path, lifecycle);
+    return !live && status?.awaited === true;
+  } catch { return false; }
+}
+
+function standingPage(app, path, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle) return exists(app, path) ? path : "";
+  try {
+    const { current, status, live } = followMoves(app, path, lifecycle);
+    return live ? current : status?.state === "archived" && exists(app, status.path) ? status.path : "";
+  } catch { return ""; }
 }
 
 function documentEvents(app, path, lifecycle = documentLifecycle(app)) {
@@ -60,17 +77,62 @@ function reviewPagePath(values) {
   return !target ? "" : /\.md$/i.test(target) ? target : `${target}.md`;
 }
 
+function reviewHookPage(app, id) {
+  let p = "";
+  try { const api = identityApi(app)?.reviews; p = id && api?.version === 1 && typeof api.pageOf === "function" ? api.pageOf(id) : ""; } catch {}
+  return typeof p === "string" && p && exists(app, p) ? p : "";
+}
+
+function reviewEnd(app, id) {
+  try { return identityApi(app)?.reviews?.endOf?.(id) || null; } catch { return null; }
+}
+
+function reviewPage(app, record) {
+  const page = reviewPagePath(record?.values);
+  return page ? reviewHookPage(app, record?.id) || page : "";
+}
+
+function fateUnread(app) {
+  try { return identityApi(app)?.references?.ready?.() === false; } catch { return false; }
+}
+
+function fateOf(app, kind, id) {
+  try { return identityApi(app)?.references?.recordState?.(kind, id) || null; } catch { return null; }
+}
+
+const mayBeKept = (app, id) => fateUnread(app) || fateOf(app, "decision", id)?.state === "kept";
+
+function taskWithPage(app, task) {
+  const fate = task && !fateUnread(app) ? fateOf(app, "task", task.id) : null;
+  if (fate?.state === "deleted") return null;
+  if (fate?.state !== "archived") return task;
+  const lifecycle = Object.freeze({ state: "archived", at: typeof fate.at === "string" ? fate.at : "", by: typeof fate.actor === "string" ? fate.actor : "" });
+  return { ...task, values: { ...task.values, archived: true }, lifecycle };
+}
+
+function tasksWithPages(app, tasks) {
+  const shown = tasks.map(task => taskWithPage(app, task));
+  return shown.some((task, i) => task !== tasks[i]) ? shown.filter(Boolean) : tasks;
+}
+
 function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
   if (!lifecycle || !record || typeof record.id !== "string" || !record.values) return null;
   const page = reviewPagePath(record.values);
-  if (page) { const gone = deletedDocument(app, page, lifecycle); return gone ? { ...gone, reason: "review" } : null; }
+  if (page) {
+    if (reviewHookPage(app, record.id)) return null;
+    const gone = deletedDocument(app, page, lifecycle) || reviewEnd(app, record.id);
+    return gone ? { ...normMeta(gone, gone.path), reason: "review" } : null;
+  }
   let found = null;
   try {
     const api = app?.plugins?.plugins?.["orbit-decisions"]?.api;
     found = api?.version === 1 && typeof api.documentBound === "function" ? api.documentBound(record.id) : null;
   } catch { found = null; }
-  return found && typeof found.path === "string" && found.path ? { ...normMeta(found, found.path), reason: "block" } : null;
+  return found && typeof found.path === "string" && found.path && !mayBeKept(app, record.id) ? { ...normMeta(found, found.path), reason: "block" } : null;
 }
+
+const decisionDiscussionHidden = (app, record, lifecycle) => Boolean(record && !record.archived && boundDecision(app, record, lifecycle));
+const decisionFrozen = (app, record) => Boolean(record?.archived || decisionDiscussionHidden(app, record));
 
 function documentArchived(record, bound) {
   if (!record || !bound || record.archived) return record;
@@ -96,4 +158,4 @@ function deletedThread(app, id, lifecycle = documentLifecycle(app)) {
   return typeof location?.path === "string" && location.path ? deletedDocument(app, location.path, lifecycle) : null;
 }
 
-module.exports = { documentLifecycle, deletedDocument, documentEvents, reviewPagePath, boundDecision, documentArchived, deletedThread };
+module.exports = { documentLifecycle, deletedDocument, awaitedPage, standingPage, documentEvents, reviewPagePath, reviewPage, fateUnread, taskWithPage, tasksWithPages, boundDecision, decisionDiscussionHidden, decisionFrozen, documentArchived, deletedThread };

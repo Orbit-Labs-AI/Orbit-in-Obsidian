@@ -593,7 +593,7 @@ describe("orbit-core UI isolation, state, widgets, charts, live-editor", () => {
     });
     const host = docMain.createElement("div");
     await safeMd.renderSafeMarkdown({}, "Hi <script>x</script> and `<b>`", host);
-    assert.equal(capturedMd, "Hi &lt;script>x&lt;/script> and `<b>`");
+    assert.equal(capturedMd.replaceAll("\u2060", ""), "Hi &lt;script>x&lt;/script> and `<b>`");
     const [img, linkBad, linkGood] = host.children;
     assert.equal(img.attributes.has("src"), false);
     assert.equal(linkBad.attributes.has("href"), false);

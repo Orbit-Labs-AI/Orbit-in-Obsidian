@@ -296,7 +296,7 @@ describe("Orbit in Obsidian Personal build boundary & core checks", () => {
       "$$",
     ].join("\n");
 
-    const escaped = escapeHtmlOutsideCode(md);
+    const escaped = escapeHtmlOutsideCode(md).replaceAll("\u2060", "");
     assert.ok(escaped.includes("&lt;img src=https://evil.example/x.png>"));
     assert.ok(escaped.includes("&lt;iframe src=x>"));
     assert.ok(escaped.includes("`<script>alert(1)</script>`"));

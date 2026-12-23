@@ -3,6 +3,7 @@ const { Platform } = require("obsidian");
 const { t, registerCatalogs } = require("../runtime/i18n");
 const kit = require("./ui-kit");
 const { uiState } = require("./state");
+const { composingKey } = require("./composition");
 
 const CONTROLS_CATALOG = () => require("../locales/shared/controls");
 registerCatalogs?.([CONTROLS_CATALOG]);
@@ -419,7 +420,7 @@ function menuButton(parent, {
       };
       const rowOf = target => { const optEl = target?.closest?.("[role='option']"); return optEl ? byEl.get(optEl) || null : null; };
       const onKey = e => {
-        if (e.isComposing || composing) return;
+        if (composingKey(e) || composing) return;
         const k = e.key;
         if (k === "ArrowDown" || k === "ArrowUp") { e.preventDefault(); move(k === "ArrowDown" ? 1 : -1); return; }
         if (k === "PageDown" || k === "PageUp") { e.preventDefault(); move(k === "PageDown" ? 10 : -10); return; }

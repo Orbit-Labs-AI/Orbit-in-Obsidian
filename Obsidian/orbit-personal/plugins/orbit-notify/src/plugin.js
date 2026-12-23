@@ -132,7 +132,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     configureI18n(() => getCapability(this.app, "store")?.preferences?.()?.language || plug(this.app, "orbit-personal")?.settings?.language || "zh-CN");
     this.notifier = createNotifier({ Notification: globalThis.Notification, onError: () => { if (this.active) { this.lastError = BAN_ERR(); this.changed(); } } });
     this.delivery = new Delivery(this, await this.loadData().catch(() => null));
-    void this.ensureStore();
+    void this.run(() => this.ensureStore(), false);
     this.registerView(VIEW, lf => new NotifyView(lf, this));
     this.registerView(ACTIVITY, lf => new ActivityView(lf, this));
     useSidebarTabs(this, { defaultTab: VIEW });
@@ -280,7 +280,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   store() { return this.stateStore?.store || (this.memory ||= memStore()); }
   ensureStore(api = this.provider()) {
-    if (this.stateStore) return this.stateStore.ready;
+    if (this.stateStore) return this.stateStore.store.load();
     let stored = null;
     try { stored = this.app?.loadLocalStorage?.("orbit-personal-device"); } catch {}
     const dev = [
@@ -297,10 +297,11 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         retentionDays: { default: 180, prefixes: { "r:": 30, "b:": 30, "z:": 31, "t:": 60 } },
         forever: ["visit:"],
         onChange: () => { this.changed(); this.schedule(); },
-        onError: () => this.changed(),
+        onError: error => { if (this.lastError !== error.message) { this.lastError = error.message; this.changed(); } },
+        onReadRecovery: () => { this.changed(); this.schedule(); },
       });
-      this.stateStore = { store: st, ready: st.load().catch(() => {}).then(() => (this.changed(), st)) };
-      return this.stateStore.ready;
+      this.stateStore = { store: st };
+      return st.load().then(() => { this.changed(); return st; });
     } catch {
       return Promise.resolve(this.store());
     }

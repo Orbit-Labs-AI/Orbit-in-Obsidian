@@ -258,7 +258,7 @@ Orbit/
                                           snoozes, your last visit of the activity view, whiteboard positions
 ```
 
-- Each device writes only files that carry its own ID, or a new ID for each comment change, so two of your devices never write the same file and your sync has nothing to merge.
+- Each device writes only files that carry its own ID, or a new ID for each comment change, so two of your devices never write the same file and your sync has nothing to merge. If a temporary lock prevents Orbit from reading your marks, it keeps the existing file and tries again.
 - **Your notes change only when you act on them through Orbit**: ticking or renaming a checkbox in Board rewrites that line and adds a block ID (`^orbit-…`); a review step changes the page's review properties; Split View writes the `workspace` property when you move a note to the other section, and Obsidian rewrites links to notes you move. Nothing is written into a note that you only type in.
 - **`.obsidian/`**: each plugin's `data.json` (only what you set), and device-local files in the plugins' folders (diagnostics, caches, the activity log and its statistics, which banners were sent and the notices from your agents). Split View arranges the sidebar layout.
 - **`.split-explorer`** at the vault root: your rules for the Agent section, written when you save the split. It is the one Orbit file outside `Orbit/`, so that every device shows the same split.

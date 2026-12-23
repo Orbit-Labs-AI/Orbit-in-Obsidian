@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { extractTranslationKeys } from "../build/bundler.mjs";
 import { scanJavaScript } from "../build/comments.mjs";
 import { bannedWordingIn } from "./helpers/personal-wording.mjs";
 
@@ -97,6 +98,12 @@ describe("locale catalogs", () => {
 
   it("A key reads the same in every catalog of a suite, so no plugin's wording silently overrides another's", () => {
     for (const suite of Object.keys(SUITE_CATALOG_GROUPS)) assert.deepEqual(divergentKeys(suiteCatalogs(suite)), [], suite);
+  });
+
+  it("Every text of the edit history, which both editions show, has its translation in the catalogs of both", () => {
+    const keys = extractTranslationKeys(readFileSync(path.join(coreRoot, "collab", "changes-view.js"), "utf8"));
+    assert.ok(keys.includes("Changes since you last looked"));
+    for (const suite of Object.keys(SUITE_CATALOG_GROUPS)) assert.deepEqual(keys.filter(key => textIn(suiteCatalogs(suite), key) === undefined), [], suite);
   });
 
   it("A catalog file defines each key once", () => {

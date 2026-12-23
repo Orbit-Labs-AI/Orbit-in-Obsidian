@@ -1,66 +1,45 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import { createRequire } from "node:module";
+import path from "node:path";
 
-import { createEnvironment } from "./helpers/kit-dom.mjs";
-import { createClock, createWindow } from "./helpers/runtime-host.mjs";
+import { FRAME_MS } from "../../orbit-testkit/clock.mjs";
+import loader from "../../orbit-testkit/loader.cjs";
+import { createObsidian } from "../../orbit-testkit/obsidian.mjs";
+import { countWork, countingCrypto } from "./helpers/count-work.mjs";
 
-const require = createRequire(import.meta.url);
-const crypto = require("node:crypto");
-const flash = require("../collab/flash.js");
-const reveal = require("../collab/reveal.js");
-const excerpt = require("../collab/excerpt.js");
+const { hashed, builtins } = countingCrypto();
+const sandbox = loader.createSandbox({}, { builtins });
+const reveal = sandbox.source("orbit-core/collab/reveal.js");
+const excerpt = sandbox.source("orbit-core/collab/excerpt.js");
 
 function hashesDuring(run) {
-  const original = crypto.Hash.prototype.update;
-  let count = 0;
-  crypto.Hash.prototype.update = function (...args) {
-    count++;
-    return original.apply(this, args);
-  };
-  try {
-    run();
-  } finally {
-    crypto.Hash.prototype.update = original;
-  }
-  return count;
+  hashed.length = 0;
+  run();
+  return hashed.length;
 }
 
-function splitsOfWholeText(text, run) {
-  const original = String.prototype.split;
-  let count = 0;
-  String.prototype.split = function (...args) {
-    if (args[0] === "\n" && this.length === text.length) count++;
-    return original.apply(this, args);
-  };
-  try {
-    run();
-  } finally {
-    String.prototype.split = original;
-  }
-  return count;
+const splitsOfWholeText = (text, run) => countWork(String.prototype, "split", () => { run(); }, (whole, [separator]) => (separator === "\n" && whole.length === text.length ? 1 : 0));
+
+function page(t) {
+  const host = createObsidian({ files: { "Notes/n.md": "One\n" } }), { source } = host.sandbox();
+  t.after(host.dispose);
+  return { ...host, flash: source("orbit-core/collab/flash.js"), reveal: source("orbit-core/collab/reveal.js") };
 }
 
-function sectionElement(ownerDocument) {
-  const classes = new Set();
-  return {
-    ownerDocument,
-    isConnected: true,
-    offsetHeight: 20,
-    offsetWidth: 100,
-    classList: { add: name => classes.add(name), remove: name => classes.delete(name), contains: name => classes.has(name) },
-    style: { setProperty() {}, removeProperty() {} },
-    scrollIntoView() {},
+async function readingView(t) {
+  const host = page(t), { dom, vault, workspace } = host, sections = [], scrolledTo = [];
+  await host.start();
+  const leaf = workspace.getLeaf();
+  await leaf.openFile(vault.getFileByPath("Notes/n.md"));
+  const { view } = leaf;
+  await view.setMode(view.previewMode);
+  Object.assign(view.previewMode, { renderer: { sections }, applyScroll: line => scrolledTo.push(line) });
+  const render = (lineStart, lineEnd) => {
+    const el = view.previewMode.containerEl.createDiv({ text: "Rendered" });
+    sections.push({ lineStart, lineEnd, el });
+    return el;
   };
-}
-
-function readingView(win, sections) {
-  let scrolls = 0;
-  return {
-    view: { containerEl: { ownerDocument: win.document }, previewMode: { applyScroll() { scrolls++; }, renderer: { sections } } },
-    scrolls: () => scrolls,
-  };
+  return { ...host, dom, view, render, scrolledTo };
 }
 
 function longNote(lines) {
@@ -69,98 +48,77 @@ function longNote(lines) {
 
 describe("flash leaf module", () => {
   it("flashElement lives in a module that loads no other module, and reveal.js hands out the same function", () => {
-    const source = fs.readFileSync(new URL("../collab/flash.js", import.meta.url), "utf8");
-    const required = [];
-    const module = { exports: {} };
-    new Function("require", "module", "exports", source)(name => { required.push(name); return {}; }, module, module.exports);
-    assert.deepEqual(required, []);
-    assert.equal(typeof module.exports.flashElement, "function");
-    assert.strictEqual(reveal.flashElement, flash.flashElement);
+    const own = loader.createSandbox({}), { flashElement } = own.source("orbit-core/collab/flash.js");
+    assert.deepEqual(own.loaded().map(file => path.basename(file)), ["flash.js"]);
+    assert.ok(own.source("orbit-core/collab/reveal.js").flashElement === flashElement, "both modules share one function");
   });
 
   it("flashing the same element twice restarts its animation and keeps it for the whole second flash", t => {
-    t.mock.timers.enable({ apis: ["setTimeout"] });
-    const env = createEnvironment();
-    const element = env.element("div");
-    let widthReads = 0;
-    const steps = [];
-    Object.defineProperty(element, "offsetWidth", { get() { widthReads++; steps.push("read"); return 10; } });
-    const { add, remove } = element.classList;
-    element.classList.add = name => { steps.push(`add ${name}`); add(name); };
-    element.classList.remove = name => { steps.push(`remove ${name}`); remove(name); };
-    flash.flashElement(element, { flashMs: 1000, scroll: false });
-    t.mock.timers.tick(600);
-    flash.flashElement(element, { flashMs: 1000, scroll: false });
-    assert.deepEqual(steps.slice(-3), ["remove orbit-reveal-flash", "read", "add orbit-reveal-flash"]);
-    t.mock.timers.tick(600);
-    assert.equal(element.classList.contains(flash.FLASH), true);
-    assert.equal(element.style[flash.FLASH_DURATION_PROPERTY], "1000ms");
-    t.mock.timers.tick(400);
-    assert.equal(element.classList.contains(flash.FLASH), false);
-    assert.equal(element.style[flash.FLASH_DURATION_PROPERTY], undefined);
-    assert.equal(widthReads, 2);
+    const { dom, clock, flash } = page(t), element = dom.document.body.createDiv(), marked = [];
+    const isMarked = () => element.hasClass(flash.FLASH), duration = () => element.style.getPropertyValue(flash.FLASH_DURATION_PROPERTY);
+    Object.defineProperty(element, "offsetWidth", { get() { marked.push(isMarked()); return 10; } });
+    const start = () => {
+      flash.flashElement(element, { flashMs: 1000, scroll: false });
+      assert.equal(isMarked(), true);
+    };
+    start();
+    clock.advanceSync(600);
+    start();
+    assert.deepEqual(marked, [false, false]);
+    clock.advanceSync(999);
+    assert.deepEqual([isMarked(), duration()], [true, "1000ms"]);
+    clock.advanceSync(1);
+    assert.deepEqual([isMarked(), duration()], [false, ""]);
   });
 
   it("a flash takes its rules from the kit's flash layer, inserted once per document, and injects no style of its own", t => {
-    t.mock.timers.enable({ apis: ["setTimeout"] });
-    const env = createEnvironment();
-    const style = flash.ensureFlashStyle(env.doc);
+    const { dom: { document }, flash } = page(t);
+    const style = flash.ensureFlashStyle(document);
     assert.equal(style.getAttribute("data-orbit-kit"), flash.FLASH_LAYER);
-    assert.strictEqual(flash.ensureFlashStyle(env.doc), style);
-    assert.ok(flash.flashElement(env.element("div"), { scroll: false }));
-    const layers = [...env.doc.head.querySelectorAll("style")].map(node => node.getAttribute("data-orbit-kit"));
+    assert.ok(flash.ensureFlashStyle(document) === style, "the document keeps its style element");
+    assert.ok(flash.flashElement(document.body.createDiv(), { scroll: false }));
+    const layers = [...document.head.querySelectorAll("style")].map(node => node.getAttribute("data-orbit-kit"));
     assert.equal(layers.filter(layer => layer === flash.FLASH_LAYER).length, 1);
     assert.ok(layers.every(Boolean));
   });
 
   it("an element that cannot scroll into view still flashes", t => {
-    t.mock.timers.enable({ apis: ["setTimeout"] });
-    const env = createEnvironment();
-    const element = env.element("div");
+    const { dom, flash } = page(t), element = dom.document.body.createDiv();
     element.scrollIntoView = () => { throw new Error("detached"); };
     assert.equal(flash.flashElement(element), true);
-    assert.equal(element.classList.contains(flash.FLASH), true);
+    assert.equal(element.hasClass(flash.FLASH), true);
   });
 });
 
 describe("reading view flashes", () => {
-  it("in a hidden window a reading-view flash returns at once and leaves no frame or timer behind", async () => {
-    const clock = createClock();
-    const win = createWindow(clock, { hidden: true });
-    const { view, scrolls } = readingView(win, [{ lineStart: 0, lineEnd: 3, el: sectionElement(win.document) }]);
+  it("in a hidden window a reading-view flash returns at once and leaves no frame or timer behind", async t => {
+    const { dom, clock, flash, reveal, view, render, scrolledTo } = await readingView(t), element = render(0, 3);
+    dom.hide();
+    const planned = clock.pending().length;
     assert.equal(await reveal.flashSections(view, [1]), 0);
-    assert.deepEqual(clock.pending(), { timers: 0, frames: 0, idles: 0 });
-    assert.equal(scrolls(), 1);
+    assert.equal(clock.pending().length, planned);
+    assert.equal(element.hasClass(flash.CHANGE), false);
+    assert.deepEqual(scrolledTo, [1]);
   });
 
   it("a section that renders after the first frame is flashed, through the window's frames", async t => {
-    t.mock.timers.enable({ apis: ["setTimeout"] });
-    const clock = createClock();
-    const win = createWindow(clock);
-    const sections = [];
-    const { view } = readingView(win, sections);
+    const { clock, flash, reveal, view, render } = await readingView(t), above = render(0, 3);
     const pending = reveal.flashSections(view, [5]);
-    assert.equal(await clock.frame(), 1);
-    const element = sectionElement(win.document);
-    sections.push({ lineStart: 4, lineEnd: 6, el: element });
-    assert.equal(await clock.frame(), 1);
-    assert.equal(element.classList.contains(flash.CHANGE), true);
-    await clock.advance(301);
     await clock.frame();
-    assert.equal(await pending, 1);
+    const element = render(4, 6);
+    await clock.frame();
+    assert.deepEqual([above, element].map(section => section.hasClass(flash.CHANGE)), [false, true]);
+    assert.equal(await clock.until(pending), 1);
   });
 
-  it("a reading-view flash whose sections never render stops after SECTION_WAIT_MS", async () => {
-    const clock = createClock();
-    const win = createWindow(clock);
-    const { view } = readingView(win, []);
-    let settled = false;
-    const pending = reveal.flashSections(view, [2]).then(result => { settled = true; return result; });
+  it("a reading-view flash whose sections never render stops after SECTION_WAIT_MS", async t => {
+    const { clock, reveal, view } = await readingView(t);
+    let flashed = null;
+    void reveal.flashSections(view, [2]).then(count => { flashed = count; });
     await clock.advance(reveal.SECTION_WAIT_MS - 1);
-    assert.equal(settled, false);
-    await clock.advance(1);
-    await clock.frame();
-    assert.equal(await pending, 0);
+    assert.equal(flashed, null);
+    await clock.advance(FRAME_MS);
+    assert.equal(flashed, 0);
   });
 });
 
@@ -182,6 +140,19 @@ describe("finding a target again", () => {
     assert.ok(first > 0);
     assert.equal(again, 0);
     assert.equal(reveal.resolveTarget(text, { line: 20, ...keys }).line, 2000);
+  });
+
+  it("a stale quote offset still finds the nearest table row after hundreds of identical cells", () => {
+    const text = Array.from({ length: 700 }, (_, i) => `Row ${i} | Pending`).join("\n");
+    const quote = "Pending", line = 649, at = text.indexOf(quote, text.indexOf("Row 649 |"));
+    const found = reveal.resolveTarget(text, { quote, line, from: at - 1, to: at + quote.length - 1 });
+    assert.deepEqual([found.found, found.exact, found.line, found.from, found.to], ["quote", false, line, at, at + quote.length]);
+  });
+
+  it("equally near quotes choose the first offset on the earlier line, including overlapping matches", () => {
+    const text = "aaaa\ngap\naaa", quote = "aaa";
+    assert.equal(reveal.resolveTarget(text, { quote, from: 5 }).from, 0);
+    assert.equal(reveal.resolveTarget(text, { quote, line: 2 }).from, 9);
   });
 
   it("a moved line is still found by its key, nearest to the hint, and marked as not exact", () => {
@@ -217,6 +188,7 @@ describe("note excerpts", () => {
     assert.equal(splitsOfWholeText(texts[0], () => excerpt.blocks(texts[0])), 1);
     const oversized = "x\n".repeat(excerpt.NOTE_MODEL_CACHE_MAX_CHARS / 2 + 1);
     assert.equal(splitsOfWholeText(oversized, () => { excerpt.blocks(oversized); excerpt.blocks(oversized); }), 2);
+    assert.equal(splitsOfWholeText(texts.at(-1), () => excerpt.blocks(texts.at(-1))), 0, "a note that is too large for the cache pushes no other note out");
   });
 
   it("an excerpt never turns a nested item into code, closes what its cut left open and leaves Orbit's markers out", () => {

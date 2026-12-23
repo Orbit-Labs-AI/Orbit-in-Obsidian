@@ -5,6 +5,7 @@ const { AGENT, HISTORY_DIR, HUMAN, RECENT_CHANGES, TRASH_DIR } = require('./cons
 const { protectedPath } = require('./hidden');
 const { ruleLinesOf } = require('./rules');
 const { CORE_DEFAULTS, CORE_SWITCHER_EXAMPLES, DEVICE_EXAMPLES, VAULT_EXAMPLES, errorInfo, isHiddenPath, parseExtensions } = require('./settings-core');
+const { t: translate } = require('../runtime/i18n');
 const { STRINGS, getT } = require('./strings-core');
 const { HistoryModal, PathSuggest, loadingKit, mountHistoryLoad } = require('./modals');
 
@@ -220,14 +221,15 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     const cfg = p.settings;
     const defs = this.defaults();
     const add = settingGroup(el, t.groupClassify);
-    add((s) => s.setDesc(t.classifyIntro).settingEl.addClass('split-explorer-text'));
+    const ruleNotes = p.suite?.usesNoteRules?.();
+    add((s) => s.setDesc(ruleNotes ? translate('An exact path rule overrides an existing section property.') : t.classifyIntro).settingEl.addClass('split-explorer-text'));
     add((s) => {
       s.setName(t.property);
       const help = s.descEl.createDiv();
       const draw = () => {
         const open = help.querySelector('details')?.open ?? false;
         help.empty();
-        help.createDiv({ text: t.propertyDesc(cfg.property) });
+        help.createDiv({ text: ruleNotes ? translate('Split View reads this property on older notes but saves section changes in rules.') : t.propertyDesc(cfg.property) });
         addHelp(help, { codes: [defs.property], examples: t.propertyExamples(cfg.property), open });
       };
       draw();
@@ -249,21 +251,22 @@ class SplitExplorerSettingTab extends PluginSettingTab {
       s.addText((x) => x.setPlaceholder(defs.archive).setValue(cfg.archive).onChange(this.deferSave((v) => p.updateSettings({ archive: v }), 500)));
       this.markShared(s, 'archive');
     });
+    const vaultText = p.rulesOf('vault');
     this._draftSetting(add, {
       name: t.vaultRules,
       desc: t.vaultRulesDesc,
       scope: 'vault',
-      value: p.vaultText,
+      value: vaultText,
       rows: 8,
       help: { value: t.defaultNoFile, examples: VAULT_EXAMPLES.map((i) => t.patterns[i]) },
       extra: (s) => {
         const st = s.controlEl.createDiv({ cls: 'split-explorer-rule-status' });
-        if (p.vaultConflict) {
+        if (p.rules.conflicted()) {
           st.addClass('split-explorer-warning');
           st.setText(t.conflict);
           s.addButton((b) => b.setButtonText(t.resolve).setWarning().onClick(() => busyAction(p, b, () => p.resolveConflict(), () => this.display())));
         } else {
-          st.setText(p.vaultText === null ? t.vaultNone : t.vaultCount(ruleLinesOf(p.vaultText).filter((l) => l[0] !== '#').length));
+          st.setText(vaultText === null ? t.vaultNone : t.vaultCount(ruleLinesOf(vaultText).filter((l) => l[0] !== '#').length));
         }
       },
     });

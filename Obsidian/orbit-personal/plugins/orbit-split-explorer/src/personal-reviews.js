@@ -69,7 +69,7 @@ function createReviews(p, rec, { obs: { Keymap, Menu, Notice, setIcon, setToolti
   const close = v => {
     const st = lists.get(v); if (!st) return;
     lists.delete(v); st.observer?.disconnect?.(); st.el.remove?.();
-    p.containerOf(v)?.removeClass?.('split-explorer-reviewing');
+    p.paneBoxOf(v)?.removeClass?.('split-explorer-reviewing');
     if (v?.navFileContainerEl) { v.navFileContainerEl.scrollTop = st.s; v.tree?.infinityScroll?.compute?.(); }
   };
 
@@ -146,7 +146,7 @@ function createReviews(p, rec, { obs: { Keymap, Menu, Notice, setIcon, setToolti
       const el = C.createDetachedDiv(c('list'), { role: 'list' });
       box.insertBefore(el, tree.nextSibling);
       st = { el, s: st?.s ?? tree.scrollTop ?? 0, pages: [], shown: 0 };
-      lists.set(v, st); watch(v, el); box.addClass?.('split-explorer-reviewing');
+      lists.set(v, st); watch(v, el); p.paneBoxOf(v).addClass?.('split-explorer-reviewing');
     }
     const t = getT(), ps = pages(p.paneOf(v)), steps = Boolean(api()), g = `${t.reviewEmpty}|${steps}|${ps.map(x => `${x.file.path}:${x.state}`).join('\n')}`;
     if (g === st.g) return;

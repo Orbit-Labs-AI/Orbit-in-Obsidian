@@ -40,12 +40,7 @@ function contentKeys(text, start, end = start) {
 }
 
 function topLine(lines) {
-  let start = 0;
-  if (lines[0] === "---") {
-    let end = 1;
-    while (end < lines.length && lines[end] !== "---" && lines[end] !== "...") end++;
-    if (end < lines.length) start = end + 1;
-  }
+  let start = require("../markdown/frontmatter").frontmatterLastLine(lines) + 1;
   while (start < lines.length - 1 && !lines[start].trim()) start++;
   return start;
 }
@@ -119,10 +114,11 @@ function resolveTarget(text, target = {}) {
     }
   }
   if (quote) {
-    const hits = [];
-    for (let at = source.indexOf(quote); at >= 0 && hits.length < 500; at = source.indexOf(quote, at + 1)) hits.push(at);
+    const start = starts[hint], next = source.indexOf(quote, start);
+    const previous = start > 0 && (next < 0 || lineAt(starts, next) > hint) ? source.lastIndexOf(quote, start - 1) : -1;
+    const hits = [previous, next].filter(at => at >= 0).map(at => lineAt(starts, at));
     if (hits.length) {
-      const at = nearest(hits, hint, h => lineAt(starts, h));
+      const at = source.indexOf(quote, starts[nearest(hits, hint)]);
       return ranged(at, at + quote.length, "quote", false);
     }
   }
@@ -324,17 +320,19 @@ function unfoldPreview(view, line) {
   if (own) expandCallouts(own.el, () => true);
 }
 
+const unavailable = path => require("../runtime/error-text").memberError(t("The note {path} is unavailable. It may have been moved or deleted.", { path: path || "?" }));
+
 async function revealInNote(app, { path, line, endLine, from, to, quote, lineKey: lineHash, blockKey: blockHash, blockId, heading, flash = true } = {}, { flashMs = FLASH_MS, newLeaf = false, focus = true } = {}) {
   const file = typeof path === "string" && path ? app.vault.getAbstractFileByPath(path) : null;
   if (!file || file.children !== undefined || typeof file.extension !== "string") {
-    throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path: path || "?" }));
+    throw unavailable(path);
   }
   const leaf = leafFor(app, file, newLeaf);
   try { await leaf.loadIfDeferred?.(); } catch {}
   const already = leaf.view?.file?.path === file.path;
   let text;
   try { text = await app.vault.cachedRead(file); }
-  catch { throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path })); }
+  catch { throw unavailable(path); }
   const target = { line, endLine, from, to, quote, lineKey: lineHash, blockKey: blockHash, blockId, heading };
   let found = resolveTarget(text, target);
   if (!already) await leaf.openFile(file, { active: focus, eState: { line: found.line } });

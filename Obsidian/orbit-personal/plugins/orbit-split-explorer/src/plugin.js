@@ -6,7 +6,7 @@ const { SplitExplorerCorePlugin } = require('../../../../orbit-core/split-explor
 const { PersonalSuite } = require('./personal-suite');
 const { isChinese } = require('./personal-strings');
 
-registerCatalogs([() => require('../../../../orbit-core/locales/personal/common'), () => require('../../../../orbit-core/locales/shared/loading')]);
+registerCatalogs([() => require('../../../../orbit-core/locales/personal/common'), () => require('../../../../orbit-core/locales/shared/loading'), () => require('../../../../orbit-core/locales/shared/plugin-data'), () => require('../../../../orbit-core/locales/shared/split-explorer')]);
 
 module.exports = class SplitExplorerPlugin extends SplitExplorerCorePlugin {
   constructor(...a) { super(...a); this.diagnostics = null; this.suite = new PersonalSuite(this); }

@@ -1,7 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 
-import { createElement, createHost, createSignal, createWindow, createClock, diagnosticsOf, drainMicrotasks, freshModule } from "./helpers/runtime-host.mjs";
+import { createObsidian } from "../../orbit-testkit/obsidian.mjs";
+import { createElement, createHost, createWindow, createClock, diagnosticsOf, drainMicrotasks, freshModule } from "./helpers/runtime-host.mjs";
 import {
   STARTUP_GIT_SLOTS,
   STARTUP_IDLE_DEADLINE_MS,
@@ -13,7 +15,7 @@ import {
   createStartupScheduler,
   startupScheduler,
 } from "../runtime/startup.js";
-import { FRAME_SLICE_MS, frameScheduler } from "../runtime/frame.js";
+import { FRAME_CALLBACK_FAILED_EVENT, FRAME_SLICE_MS, frameScheduler, nextFrame } from "../runtime/frame.js";
 
 const startupModuleUrl = new URL("../runtime/startup.js", import.meta.url);
 const nothingPending = { timers: 0, frames: 0, idles: 0 };
@@ -176,6 +178,25 @@ describe("orbit-core runtime/startup", () => {
     assert.equal(contexts.length, 1);
     assert.deepEqual(contexts[0].missed, []);
     assert.equal(contexts[0].signal, null);
+    scheduler.dispose();
+  });
+
+  it("a frame callback that throws in a hidden window never keeps plugins from starting, now or when they are reloaded later", async t => {
+    const { app, clock, dom, start, dispose } = createObsidian();
+    t.after(dispose);
+    dom.hide();
+    await start();
+    const scheduler = createStartupScheduler(app), started = [];
+    await clock.advance(STARTUP_IDLE_WAIT_MS);
+    assert.equal(scheduler.reached("idle"), true);
+    nextFrame(dom.window, () => { throw new Error("a view failed to draw"); });
+    void scheduler.schedule(() => started.push("sync:boot"), { priority: "background", label: "sync:boot" });
+    await clock.advance(0);
+    assert.deepEqual(started, ["sync:boot"]);
+    void scheduler.schedule(() => started.push("a reloaded plugin"), { priority: "user" });
+    await clock.advance(0);
+    assert.deepEqual(started, ["sync:boot", "a reloaded plugin"]);
+    assert.deepEqual(diagnosticsOf(app, FRAME_CALLBACK_FAILED_EVENT).map(record => record.data.error.message), ["a view failed to draw"]);
     scheduler.dispose();
   });
 
@@ -388,12 +409,13 @@ describe("orbit-core runtime/startup", () => {
   it("tasks that an unloading plugin's signal takes out take the idle deadline and the queue's turn with them: only the app's wait for idle stays", async () => {
     const host = createHost();
     const scheduler = createStartupScheduler(host.app);
-    const lifetime = createSignal();
+    const lifetimeController = new AbortController();
+    const lifetime = lifetimeController.signal;
     const waiting = scheduler.schedule(() => {}, { priority: "background", after: ["identity:journal"], signal: lifetime });
     const ready = scheduler.schedule(() => {}, { priority: "visible", signal: lifetime });
     host.workspace.finishLayout();
     assert.equal(host.clock.pending().timers, 3);
-    lifetime.abort();
+    lifetimeController.abort();
     await Promise.allSettled([waiting, ready]);
     assert.deepEqual(host.clock.pending(), { timers: 0, frames: 0, idles: 1 });
     await host.clock.advance(STARTUP_IDLE_WAIT_MS);
@@ -405,14 +427,15 @@ describe("orbit-core runtime/startup", () => {
   it("an idle task that an unloading plugin's signal takes out after idle takes its idle callback with it", async () => {
     const host = createHost();
     const scheduler = createStartupScheduler(host.app);
-    const lifetime = createSignal();
+    const lifetimeController = new AbortController();
+    const lifetime = lifetimeController.signal;
     const ran = [];
     const later = scheduler.schedule(() => ran.push("idle task"), { priority: "idle", signal: lifetime });
     host.workspace.finishLayout();
     await host.clock.advance(STARTUP_IDLE_WAIT_MS);
     assert.equal(scheduler.reached("idle"), true);
     assert.deepEqual(host.clock.pending(), { timers: 0, frames: 0, idles: 1 });
-    lifetime.abort();
+    lifetimeController.abort();
     await assert.rejects(later, error => error.name === "AbortError");
     assert.deepEqual(host.clock.pending(), nothingPending);
     assert.deepEqual(ran, []);
@@ -426,21 +449,23 @@ describe("orbit-core runtime/startup", () => {
   it("when() takes a signal: an aborted wait resolves false at once and leaves no timer or listener behind", async () => {
     const host = createHost();
     const scheduler = createStartupScheduler(host.app);
-    const lifetime = createSignal();
+    const lifetimeController = new AbortController();
+    const lifetime = lifetimeController.signal;
     host.workspace.finishLayout();
     const waiting = scheduler.when("sync:first-cycle", { signal: lifetime });
-    assert.equal(lifetime.listeners.size, 1);
+    assert.equal(getEventListeners(lifetime, "abort").length, 1);
     assert.equal(host.clock.pending().timers, 1);
-    lifetime.abort();
+    lifetimeController.abort();
     assert.equal(await waiting, false);
-    assert.equal(lifetime.listeners.size, 0);
+    assert.equal(getEventListeners(lifetime, "abort").length, 0);
     assert.equal(host.clock.pending().timers, 0);
     assert.equal(await scheduler.when("sync:first-cycle", { signal: lifetime }), false);
-    const kept = createSignal();
+    const keptController = new AbortController();
+    const kept = keptController.signal;
     const reached = scheduler.when("sync:first-cycle", { signal: kept });
     scheduler.signal("sync:first-cycle");
     assert.equal(await reached, true);
-    assert.equal(kept.listeners.size, 0);
+    assert.equal(getEventListeners(kept, "abort").length, 0);
     scheduler.dispose();
     assert.deepEqual(host.clock.pending(), nothingPending);
   });
@@ -495,12 +520,13 @@ describe("orbit-core runtime/startup", () => {
     const host = createHost();
     const scheduler = createStartupScheduler(host.app);
     const held = await Promise.all([scheduler.gitSlot(), scheduler.gitSlot()]);
-    const signal = createSignal();
+    const signalController = new AbortController();
+    const signal = signalController.signal;
     const abandoned = scheduler.gitSlot({ signal });
     let nextGranted = false;
     void scheduler.gitSlot().then(() => { nextGranted = true; });
-    assert.equal(signal.listeners.size, 1);
-    signal.abort();
+    assert.equal(getEventListeners(signal, "abort").length, 1);
+    signalController.abort();
     await assert.rejects(abandoned, error => error.name === "AbortError");
     held[0]();
     await drainMicrotasks();
@@ -565,15 +591,17 @@ describe("orbit-core runtime/startup", () => {
     const host = createHost();
     const scheduler = createStartupScheduler(host.app);
     const ran = [];
-    const stopped = createSignal();
+    const stoppedController = new AbortController();
+    const stopped = stoppedController.signal;
     const cancelled = scheduler.schedule(() => ran.push("cancelled"), { priority: "user", signal: stopped });
-    assert.equal(stopped.listeners.size, 1);
-    stopped.abort();
+    assert.equal(getEventListeners(stopped, "abort").length, 1);
+    stoppedController.abort();
     await assert.rejects(cancelled, error => error.name === "AbortError");
-    assert.equal(stopped.listeners.size, 0);
+    assert.equal(getEventListeners(stopped, "abort").length, 0);
     const alreadyStopped = scheduler.schedule(() => ran.push("already stopped"), { signal: stopped });
     await assert.rejects(alreadyStopped, error => error.name === "AbortError");
-    const running = createSignal();
+    const runningController = new AbortController();
+    const running = runningController.signal;
     const contexts = [];
     void scheduler.schedule(context => contexts.push(context), { priority: "user", signal: running });
     host.workspace.finishLayout();
@@ -581,7 +609,7 @@ describe("orbit-core runtime/startup", () => {
     assert.deepEqual(ran, []);
     assert.equal(contexts.length, 1);
     assert.equal(contexts[0].signal, running);
-    assert.equal(running.listeners.size, 0);
+    assert.equal(getEventListeners(running, "abort").length, 0);
     scheduler.dispose();
   });
 
@@ -614,7 +642,8 @@ describe("orbit-core runtime/startup", () => {
   it("dispose leaves no timer, frame, idle callback or listener, rejects queued tasks and releases waiters", async () => {
     const host = createHost();
     const scheduler = createStartupScheduler(host.app);
-    const signal = createSignal();
+    const signalController = new AbortController();
+    const signal = signalController.signal;
     const queued = scheduler.schedule(() => {}, { priority: "user", after: ["identity:reminders"], signal });
     const waiting = scheduler.when("identity:reminders");
     await Promise.all([scheduler.gitSlot(), scheduler.gitSlot()]);
@@ -627,7 +656,7 @@ describe("orbit-core runtime/startup", () => {
     await assert.rejects(queued, error => error.name === "AbortError");
     assert.equal(await waiting, false);
     assert.equal(typeof (await gitWaiter), "function");
-    assert.equal(signal.listeners.size, 0);
+    assert.equal(getEventListeners(signal, "abort").length, 0);
     await assert.rejects(scheduler.schedule(() => {}), error => error.name === "AbortError");
   });
 

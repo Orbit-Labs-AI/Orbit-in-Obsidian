@@ -2,6 +2,7 @@
 const { setIcon } = require("obsidian");
 const { t, language } = require("../runtime/i18n");
 const { uiState } = require("./state");
+const { composingKey } = require("./composition");
 const ensureKitStyles = (doc, layer) => require("./kit-styles-runtime").ensureKitStyles(doc, layer);
 
 const TOOLBAR_SLACK_PX = 8, TOOLBAR_SEARCH_WIDTH_PX = 200, CONTROL_SIZE_PX = 28, SEGMENTED_STEP_PX = 20;
@@ -482,7 +483,7 @@ function search(parent, { placeholder = "", value = "", onInput, delay = 0 } = {
   input.addEventListener("compositionend", () => { composing = false; changed(); });
   input.addEventListener("input", changed);
   input.addEventListener("keydown", e => {
-    if (e.key !== "Escape" || e.isComposing || composing) return;
+    if (e.key !== "Escape" || composingKey(e) || composing) return;
     e.preventDefault();
     e.stopPropagation();
     if (input.value) { set(""); emit(); } else input.blur();
@@ -521,9 +522,9 @@ function visibleAnchor(anchor) {
   const more = end?.querySelector?.(".orbit-ui-toolbar-more");
   return more && !more.hidden ? more : anchor;
 }
-function popover(anchor, build, { placement = "bottom-start", width, kind = "dialog", label = "", owner } = {}) {
+function popover(anchor, build, { placement = "bottom-start", width, kind = "dialog", label = "", owner, onClose } = {}) {
   const entry = require("./floating").floating(anchor, (panel, close) => build?.(panel, () => close()), {
-    kind, label: label || nameOf(anchor), placement, width, owner,
+    kind, label: label || nameOf(anchor), placement, width, owner, onClose,
     className: "orbit-ui-popover", reference: () => visibleAnchor(anchor),
   });
   return { anchor, el: entry.el, close: ({ focus = true } = {}) => entry.close(focus ? "close" : "quiet") };

@@ -1,11 +1,10 @@
 "use strict";
 
-const { fenceOpener, fenceCloses, fenceLeft } = require("../markdown/fences");
+const { lineClassifier, fenceOpener } = require("../markdown/fences");
+const { frontmatterLastLine, opensFrontmatter } = require("../markdown/frontmatter");
 
 const MAX_SCAN_LINE = 4096;
-const refuse = (code, message) => Object.assign(new Error(message), { code });
-const opensFrontMatter = lines => lines.length > 0 && lines[0].replace(/^\uFEFF/, "") === "---";
-const closeFrontMatter = lines => lines.findIndex((l, i) => i > 0 && (l === "---" || l === "..."));
+const refuse = (code, message, values = {}) => Object.assign(new Error(message), { code, values });
 
 function splitQuoteIndent(line) {
   const s = String(line || "");
@@ -48,39 +47,27 @@ function insideCallout(lines, index) {
   return false;
 }
 
-function marks(line) {
-  const raw = String(line ?? "");
-  if (!raw || raw.length > MAX_SCAN_LINE || !raw.includes("%%")) return 0;
-  let count = 0;
-  for (let at = 0; (at = raw.indexOf("%%", at)) >= 0; at += 2) count++;
-  return count;
-}
-
-function layout(lines) {
+function layout(source, { bodyOnly = false } = {}) {
+  const lines = source.length ? [require("../storage/note-text").bare(source[0]), ...source.slice(1)] : source;
   const blocked = lines.map(() => false);
   let index = 0, body = 0;
-  if (opensFrontMatter(lines)) {
-    const end = closeFrontMatter(lines);
+  const frontMatter = !bodyOnly && opensFrontmatter(lines[0]);
+  if (frontMatter) {
+    const end = frontmatterLastLine(lines);
     if (end > 0) { for (; index < end; index++) blocked[index] = true; index = body = end + 1; }
   }
-  let fence = null, comment = false, hidden = false;
+  const classify = lineClassifier(), openedAt = [];
   for (; index < lines.length; index++) {
-    const line = lines[index];
-    if (fence && fenceLeft(fence, line)) fence = null;
-    if (fence) { const closes = fenceCloses(fence, line); blocked[index] = !closes; if (closes) fence = null; }
-    else if (comment) { if (line.includes("-->")) comment = false; else blocked[index] = true; }
-    else if (hidden) { if (marks(line) % 2) hidden = false; else blocked[index] = true; }
-    else {
-      const opener = fenceOpener(line);
-      if (opener) { fence = opener; blocked[index] = true; }
-      else if (line.includes("<!--") && line.lastIndexOf("<!--") > line.lastIndexOf("-->")) { comment = true; blocked[index] = true; }
-      else if (marks(line) % 2) { hidden = true; blocked[index] = true; }
-    }
+    const { open } = classify(lines[index]);
+    if (open) { blocked[index] = true; openedAt[index] = body + open.start; }
   }
-  return { blocked, body };
+  return { lines, blocked, body, openedAt, openFrontMatter: frontMatter && !body };
 }
 
-const blockedAtLines = lines => (opensFrontMatter(lines) && closeFrontMatter(lines) < 0) || layout(lines).blocked[lines.length - 1] === true;
+function blockedAtLines(lines) {
+  const { blocked, openFrontMatter } = layout(lines);
+  return openFrontMatter || blocked[lines.length - 1] === true;
+}
 const blockedAt = before => blockedAtLines(String(before ?? "").split(/\r?\n/));
 
 function blockedAtLine(editor, line, cursor = null) {
@@ -120,11 +107,20 @@ function unique(indices, exact, partial, what) {
   return list[0];
 }
 
-function anchorIndex(lines, insert, { blocked, body }) {
+function anchorIndex(lines, insert, { blocked, body, openedAt }) {
   const free = lines.map((_, i) => i).filter(i => i >= body && !blocked[i]), open = new Set(free);
   const modes = ["line", "after", "heading"].filter(k => insert[k] !== undefined);
   if (modes.length > 1) throw refuse("invalid", "Give at most one of insert.line, insert.after and insert.heading.");
-  if (!modes.length) { let end = lines.length - 1; while (end >= body && !lines[end].trim()) end--; return Math.max(end, body - 1); }
+  const endOf = next => {
+    let end = next - 1;
+    while (end >= body && !lines[end].trim()) end--;
+    if (blocked[end]) {
+      const start = openedAt[end];
+      throw refuse("invalid", "Close the block or comment that starts on line {line} before placing the vote; the note is unchanged.", { line: start + 1 });
+    }
+    return end;
+  };
+  if (!modes.length) return endOf(lines.length);
   if (modes[0] === "line") {
     const line = insert.line;
     if (!Number.isSafeInteger(line) || line < 0 || line > lines.length) throw refuse("invalid", `insert.line must be a whole number from 0 to ${lines.length}.`);
@@ -148,9 +144,7 @@ function anchorIndex(lines, insert, { blocked, body }) {
   const level = headingOf(lines[index]).level;
   let next = index + 1;
   while (next < lines.length && !(open.has(next) && headingOf(lines[next]) && headingOf(lines[next]).level <= level)) next++;
-  let end = next - 1;
-  while (end > index && !lines[end].trim()) end--;
-  return end;
+  return endOf(next);
 }
 
 function placementPrefix(lines, index, insert = {}) {
@@ -174,17 +168,21 @@ function placementPrefix(lines, index, insert = {}) {
 }
 
 function placeBlock(raw, insert = {}, { block, mention = "" } = {}) {
-  const source = String(raw ?? ""), eol = source.includes("\r\n") ? "\r\n" : "\n", trailing = /\r?\n$/.test(source);
-  const lines = source ? source.split(/\r?\n/) : [];
-  if (trailing) lines.pop();
-  const index = anchorIndex(lines, insert || {}, layout(lines)), prefix = placementPrefix(lines, index, insert || {});
+  const source = String(raw ?? ""), trailing = /\r?\n$/.test(source);
+  const input = source ? source.split(/\r?\n/) : [];
+  if (trailing) input.pop();
+  const plan = layout(input), { lines } = plan;
+  if (plan.openFrontMatter) throw refuse("invalid", "Close the front matter before placing the vote; the note is unchanged.");
+  const index = anchorIndex(lines, insert || {}, plan), prefix = placementPrefix(lines, index, insert || {});
   const quoteBlank = quoteBlankOf(prefix), pre = t => (prefix ? `${prefix}${t}` : t);
   const insertion = [...(mention ? [pre(mention)] : []), ...String(block).split("\n").map(pre)];
   const hasContent = l => Boolean(`${splitQuoteIndent(l).indent}${splitQuoteIndent(l).body}`.trim());
   const before = index >= 0 && hasContent(lines[index]) ? [quoteBlank] : [];
   const after = index + 1 < lines.length && hasContent(lines[index + 1]) ? [quoteBlank] : [];
-  const next = [...lines.slice(0, index + 1), ...before, ...insertion, ...after, ...lines.slice(index + 1)];
-  return { text: next.join(eol) + (trailing || !source ? eol : ""), line: index + 1 + before.length + (mention ? 1 : 0) + 1 };
+  const edit = require("../markdown/source-lines").editableLines(source, Math.max(index, 0));
+  const added = [...before, ...insertion, ...after];
+  edit.replaceLine(0, index < 0 ? [...added, edit.lines[0]] : [edit.lines[0], ...added]);
+  return { text: edit.render(), line: index + 1 + before.length + (mention ? 1 : 0) + 1 };
 }
 
 module.exports = { placeBlock, layout, blockedAt, blockedAtLine, headingOf };

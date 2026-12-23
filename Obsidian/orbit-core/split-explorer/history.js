@@ -4,9 +4,10 @@ const { HISTORY_DIR, HISTORY_KEEP_MONTHS, HISTORY_VERSION, UNDOABLE, VAULT_RULES
 const { safeVaultPath, safePropertyKey, sameValue, sameLines } = require('./settings-core');
 const { splitText, joinText, renameInRules, renameInRuleText } = require('./rules');
 const { traceOps, kindAfter, checkOp } = require('./disk-move');
+const { parentOf } = require('./hidden');
 const { getT } = require('./strings-core');
 
-const FIELDS = new Set('v id time sequence clock refs device type section items changes record as target archive undoes before snapshot name auto state from to'.split(' '));
+const FIELDS = new Set('v id time sequence clock refs device type section items changes record as target archive undoes before snapshot name auto state from to partial links'.split(' '));
 const SORTED = new WeakMap();
 const arr = (v) => (Array.isArray(v) ? v : []);
 const strLines = (v) => Array.isArray(v) && v.every((l) => typeof l === 'string');
@@ -202,7 +203,7 @@ function shouldSuppressPulledRename(entries, from, to, now = Date.now(), win = M
 
 function undoneIds(entries) {
   const s = new Set();
-  for (const e of entries) if (e.type === 'undo' && e.undoes && !s.has(e.id)) s.add(e.undoes);
+  for (const e of entries) if (e.type === 'undo' && !e.partial && e.undoes && !s.has(e.id)) s.add(e.undoes);
   return s;
 }
 
@@ -215,11 +216,14 @@ function renamedPath(p, from, to) {
   return lp === lf ? to : lp.startsWith(`${lf}/`) ? to + p.slice(from.length) : p;
 }
 
-const laterNames = (rs) => ({
-  path: (p) => rs.reduce((c, { from, to }) => renamedPath(c, from, to), p),
-  text: (t) => rs.reduce((c, { from, to }) => renameInRuleText(c, from, to) ?? c, t ?? ''),
-  lines: (l) => rs.reduce((c, { from, to }) => renameInRules(c, from, to) ?? c, l ?? []),
-});
+const laterNames = (rs, staysHere = () => false) => {
+  const followed = rs.filter(({ to }) => !staysHere(to));
+  return {
+    path: (p) => rs.reduce((c, { from, to }) => renamedPath(c, from, to), p),
+    text: (t) => followed.reduce((c, { from, to }) => renameInRuleText(c, from, to) ?? c, t ?? ''),
+    lines: (l) => followed.reduce((c, { from, to }) => renameInRules(c, from, to) ?? c, l ?? []),
+  };
+};
 
 function revertLines(cur, bef, aft) {
   if (sameLines(cur, aft)) return [...bef];
@@ -262,6 +266,14 @@ function diffState(cur, nxt) {
   return ch;
 }
 
+function reversePath(change, later) {
+  const name = (path) => path.slice(path.lastIndexOf('/') + 1);
+  const from = later.path(change.to);
+  const parent = later.path(parentOf(change.from));
+  const base = name(from) === name(change.to) ? name(change.from) : name(from);
+  return { kind: 'path', from, to: parent ? `${parent}/${base}` : base, folder: change.folder };
+}
+
 function planRevert(entries, targets, cur, { device = null, force = false } = {}) {
   if (entries.some((e) => !actionableEntry(e))) return { changes: [], skipped: [], blocked: true };
   const rs = [];
@@ -269,6 +281,7 @@ function planRevert(entries, targets, cur, { device = null, force = false } = {}
   const skip = new Map();
   const ops = [];
   const refused = [];
+  let links = null;
   const kind = typeof cur.kind === 'function' ? cur.kind : () => null;
   let vault = cur.vault ?? '';
   let lines = [...cur.device];
@@ -278,19 +291,44 @@ function planRevert(entries, targets, cur, { device = null, force = false } = {}
       continue;
     }
     const cs = arr(e.changes);
-    if (!targets.has(e.id)) {
+    if (!targets.has(e.id) || (e.partial && (e.undoes ?? e.before) === entries.at(-1)?.id)) {
       rs.unshift(...cs.filter((c) => c?.kind === 'path'));
       continue;
     }
-    const later = laterNames(rs);
+    const later = laterNames(rs, cur.staysHere);
+    if (Array.isArray(e.links)) {
+      links ??= new Map();
+      for (const item of e.links) {
+        if (!safeVaultPath(item?.path)) continue;
+        const path = traceOps(ops, later.path(item.path)).path;
+        if (!path) continue;
+        const targets = links.get(path) ?? new Map();
+        for (const pair of arr(item.targets)) {
+          if (!Array.isArray(pair)) continue;
+          const [at, before, after] = pair;
+          if (!Number.isSafeInteger(at) || typeof before !== 'string' || typeof after !== 'string') continue;
+          const next = targets.get(at);
+          if (!next || next.before === after) targets.set(at, { before, after: next?.after ?? after });
+        }
+        if (targets.size) links.set(path, targets);
+      }
+    }
+    const renames = laterNames(rs.filter((r) => parentOf(r.from) === parentOf(r.to)));
+    const back = new Map(cs.filter((c) => c.kind === 'path').map((c) => [c, reversePath(c, later)]));
+    const aliases = [];
+    for (const [c, op] of back) {
+      const from = later.path(c.from);
+      if (from !== op.to) aliases.push({ from, to: op.to });
+    }
+    const earlier = aliases.length ? laterNames([...rs, ...aliases], cur.staysHere) : later;
     const notes = [];
     for (const c of [...cs].reverse()) {
       if (c.kind === 'vault') {
-        const n = force ? later.text(c.before) : revertText(vault, later.text(c.before), later.text(c.after));
+        const n = force ? earlier.text(c.before) : revertText(vault, earlier.text(c.before), later.text(c.after));
         if (n === null) notes.unshift({ p: VAULT_RULES_FILE, s: 'changed' });
         else vault = n;
       } else if (c.kind === 'device' && e.device === device) {
-        const n = force ? later.lines(c.before) : revertLines(lines, later.lines(c.before), later.lines(c.after));
+        const n = force ? earlier.lines(c.before) : revertLines(lines, earlier.lines(c.before), later.lines(c.after));
         if (n === null) notes.unshift({ p: 'device rules', s: 'changed' });
         else lines = n;
       } else if (c.kind === 'property' && typeof c.path === 'string') {
@@ -301,8 +339,11 @@ function planRevert(entries, targets, cur, { device = null, force = false } = {}
         else if (!compatibleProperty(c, cur.key) || (!force && !sameValue(now, c.after))) notes.unshift({ p, s: 'changed' });
         else notes.unshift({ p, v: c.before ?? null });
       } else if (c.kind === 'path') {
-        const op = { kind: 'path', from: later.path(c.to), to: later.path(c.from), folder: c.folder };
-        const r = checkOp(ops, op, kind);
+        const op = back.get(c);
+        if (op.from === op.to) continue;
+        if (e.archive === true || c.archive === true) op.archive = true;
+        const moved = parentOf(op.from) !== renames.path(parentOf(c.to));
+        const r = !force && moved ? 'changed' : checkOp(ops, op, kind);
         if (r) refused.push({ path: op.from, reason: r });
         else ops.push(op);
       } else if (c.kind === 'mkdir') {
@@ -315,6 +356,7 @@ function planRevert(entries, targets, cur, { device = null, force = false } = {}
         else if (!r) ops.push(op);
       }
     }
+    rs.push(...aliases);
     for (const n of notes) {
       if (n.s) skip.set(n.p, n.s);
       else if (n.p) {
@@ -324,7 +366,7 @@ function planRevert(entries, targets, cur, { device = null, force = false } = {}
     }
   }
   const skipped = [...skip].map(([path, reason]) => ({ path, reason }));
-  return refused.length ? { changes: [], skipped, refused } : { changes: diffState(cur, { vault, device: lines, properties: props }), skipped, ...(ops.length ? { ops } : {}) };
+  return refused.length ? { changes: [], skipped, refused } : { changes: diffState(cur, { vault, device: lines, properties: props }), skipped, ...(ops.length ? { ops } : {}), ...(links ? { links } : {}) };
 }
 
 function planSnapshot(snap, renames, cur, { device = null } = {}) {
@@ -332,7 +374,7 @@ function planSnapshot(snap, renames, cur, { device = null } = {}) {
   if (!actionableEntry(snap) || renames.some((e) => !ok(e))) return { changes: [], skipped: [], blocked: true };
   const s = snap.state;
   if (cur.key && s.property && cur.key.toLowerCase() !== s.property.toLowerCase()) return { changes: [], skipped: [], blocked: true };
-  const later = laterNames(renames);
+  const later = laterNames(renames, cur.staysHere);
   const props = new Map();
   const skipped = [];
   for (const [raw, v] of Object.entries(s.properties)) {
