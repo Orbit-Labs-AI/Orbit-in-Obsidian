@@ -17,7 +17,7 @@ Orbit Split View 怎样把文件分成人工区和智能体区：一个项目怎
 | 规则 | 知识库最上层的 `.split-explorer`，对所有人有效 | 不会消失 |
 | 单台设备的规则 | 插件 `data.json` 里的 `rules` | 不会消失 |
 | 历史 | `Collaboration/log/explorer/<YYYY-MM>/<device>.jsonl`，全团队共用 | 满 3 个月；有名称的保存分区会保留 |
-| 只属于这台设备的记录 | 本地存储，`split-explorer-own-history`：团队只得到一部分或完全得不到的记录，在这里保存全文 | 满 3 个月（有名称的保存分区除外），或者较新的记录占满 40 万个字符时 |
+| 只属于这台设备的记录 | 本地存储，`split-explorer-own-history`：团队只得到一部分或完全得不到的记录，在这里保存全文 | 满 3 个月（有名称的保存分区除外），或者较新的记录占满 400,000 个字符时 |
 | 进行中的移动 | 插件文件夹里的 `pending-drop-<device>.jsonl`，只在这台设备上 | 移动写进历史时 |
 | 这台设备的显示方式 | 本地存储，以 `split-explorer-` 开头的键 | 不会消失 |
 
