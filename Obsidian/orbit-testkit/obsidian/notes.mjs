@@ -18,20 +18,14 @@ const DELIMITER_ROW = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[
 const HTML_BLOCK = /^ {0,3}<(?:\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:\s|\/?>|$))/i;
 const FOOTNOTE = /^ {0,3}\[\^([^\]\s]+)\]:/;
 const DEFINITION = /^ {0,3}\[([^\]^][^\]]*)\]:\s*(\S+)/;
-const FRONT_MATTER = /^---(\r?\n)/;
+const FRONT_MATTER = /^---\r?\n/, FRONT_MATTER_END = /\n(---[ \t]*)(\r?\n|$)/;
 
 export function frontMatterInfo(text) {
   const nothing = { exists: false, frontmatter: "", from: 0, to: 0, contentStart: 0 };
-  const first = FRONT_MATTER.exec(text);
-  if (!first) return nothing;
-  const from = first[0].length;
-  const last = /---(\r?\n|$)/g;
-  last.lastIndex = from;
-  for (let found = last.exec(text); found; found = last.exec(text)) {
-    if (text[found.index - 1] === "\n") return { exists: true, frontmatter: text.slice(from, found.index), from, to: found.index, contentStart: last.lastIndex };
-    if (!found[0].endsWith("\n")) break;
-  }
-  return nothing;
+  const first = FRONT_MATTER.exec(text), last = first && FRONT_MATTER_END.exec(text);
+  if (!last) return nothing;
+  const from = first[0].length, to = last.index + 1;
+  return { exists: true, frontmatter: text.slice(from, to), from, to, contentStart: last.index + last[0].length };
 }
 
 export const splitLink = link => {

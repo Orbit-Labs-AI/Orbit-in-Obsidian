@@ -76,8 +76,9 @@ export function createFileManager(vault, cache, { confirmLinks } = {}) {
   }
 
   const manager = {
+    vault,
     async processFrontMatter(file, change, options) {
-      if (file.extension === "md") await vault.process(file, text => changeFrontMatter(text, change), options);
+      if (file.extension === "md") await this.vault.process(file, text => changeFrontMatter(text, change), options);
     },
     generateMarkdownLink(file, source, subpath = "", alias = "") {
       const markdown = vault.getConfig("useMarkdownLinks");
