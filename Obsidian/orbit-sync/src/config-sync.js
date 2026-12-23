@@ -553,7 +553,7 @@ class ConfigSync {
       ? t("This device cannot verify the first maintainer list in this history. The previous list is unchanged; ask a maintainer to check the vault history.")
       : t("This device cannot tell from the vault's history who maintains the team. What the team protects and new top-level folders stay here for now and are not lost; your other notes sync. Ask a maintainer to check the vault's history.");
   }
-  _isTold(error) { return error?.code === "UNSETTLED" && (this.problems.has("maintainer-history") || this.problems.has("signers")); }
+  _isTold(error) { return error?.code === "UNSETTLED" && ["maintainer-history", "signers", "unsaved-protection", "unsaved-access"].some(key => this.problems.has(key)); }
   adoptMaintainers(list, root, changes) {
     const next = [...list], changed = this.authorityList !== null && policy.stable(this.authorityList) !== policy.stable(next);
     this.authorityList = next;
@@ -867,21 +867,32 @@ class ConfigSync {
     const stamp = `${this.rulesTurn || 0}:${disk}`;
     if (before?.stamp === stamp) return before;
     if (patient && this._waits(name)) return this.unread[name];
-    const who = await this.authorship(path).catch(error => ({ error }));
-    const version = who.error || who.unsettled || (who.trusted && own) ? "" : `${who.sha || ""}:${who.trusted}`;
+    let who, unsaved = null;
+    try { who = await this.authorship(path); unsaved = await this._unsavedText(path, who); } catch (error) { who = { error }; }
+    const version = who.error || who.unsettled || (who.trusted && own) ? "" : `${who.sha || ""}:${who.trusted}:${unsaved === null ? "" : sha1(unsaved)}`;
     if (version && before?.version === version) return (this[slot] = { ...before, stamp });
-    const read = await this.ruleFiles[name].load(who.error ? use => readRules(() => { throw who.error; }, use) : undefined), isUnread = read.state === "unusable" && read.text === null;
-    const committed = isUnread && !read.known && who.unsettled ? await this._committedRules(name, path) : {};
+    if (!who.error) this._tellUnsaved(name, path, unsaved);
+    const failure = who.error || (unsaved === null ? null : unsettled());
+    const read = await this.ruleFiles[name].load(failure ? use => readRules(() => { throw failure; }, use) : undefined), isUnread = read.state === "unusable" && read.text === null;
+    const committed = isUnread && !read.value ? await this._committedRules(name, path, who, unsaved) : {};
     const answer = { ...read, ...committed, path, stamp, version, unread: isUnread && !committed.state };
     this[slot] = answer.unread ? undefined : answer;
     if (answer.unread) (this.unread ||= {})[name] = answer;
-    if (patient) this._tried(name, !answer.unread);
+    if (patient) this._tried(name, !answer.unread || unsaved !== null);
     return answer;
   }
 
-  async _committedRules(name, path) {
-    if (!(await this.trustAuthority()).unsettled) return {};
-    const read = await readRules(() => trust.textAtCommit(this.git, "HEAD", path), name === "protection" ? unprovenProtection : text => this._parseAccess(text));
+  async _unsavedText(path, who) {
+    if (!this.git || who.sha || who.untracked || who.unsettled) return null;
+    const { isLate, versions } = await this.trustAuthority();
+    return isLate ? trust.textAtCommit(this.git, versions[0].sha, path) : null;
+  }
+  _tellUnsaved(name, path, text) {
+    this._showProblem(`unsaved-${name}`, text === null ? "" : t("No maintainer has saved {path} yet, so it can only protect more, not less. What it holds back stays on this device and is not lost. One of the maintainers ({maintainers}) has to change something in the file, such as an empty line, and save it.", { path, maintainers: this._maint() }));
+  }
+  async _committedRules(name, path, who, unsaved) {
+    if (unsaved === null && !(who.unsettled && (await this.trustAuthority()).unsettled)) return {};
+    const read = await readRules(async () => unsaved ?? await trust.textAtCommit(this.git, "HEAD", path), name === "protection" ? unprovenProtection : text => this._parseAccess(text));
     return read.state === "unusable" ? { error: read.error } : { ...read, isUnproven: read.value !== null };
   }
 
@@ -890,7 +901,7 @@ class ConfigSync {
     if (this.role === "maintainer") { void this.syncHook(null); return null; }
     const read = await this.protectionFile(), rules = rulesFor(protectionInForce(read), this.login);
     if (read.state === "unusable") return { rules, hold: true, reason: "protection rules could not be read; held for safety" };
-    if (read.isUnproven) return { rules, hold: true, reason: "held until this device can verify who maintains the team" };
+    if (read.isUnproven) return { rules, hold: true, reason: this.problems.has("unsaved-protection") ? "held until a maintainer has saved the protection rules" : "held until this device can verify who maintains the team" };
     this._followHook(rules);
     return rules ? { rules, hold: this.role !== "member" || this.roleAssumed } : null;
   }
@@ -935,7 +946,10 @@ class ConfigSync {
   async access() {
     await this._readyRole();
     const lines = this.terms.follow(this.state.maintainerChanges);
-    if (this.role === "maintainer") return null;
+    if (this.role === "maintainer") {
+      if ((await this.trustAuthority().catch(() => null))?.isLate) await this._rules("access");
+      return null;
+    }
     const st = await this.accessFile(), failed = this.accessFailed ? { readError: { ...this.accessFailed } } : null;
     if (failed?.readError.unknown) return { rules: null, unknown: true, ...failed };
     await lines;
