@@ -7,10 +7,11 @@ const { openPlace } = require("../../../core/reveal");
 const { runBusy, skeleton, statusLine } = require("../../../../orbit-core/ui/loading");
 const { LOCAL, OUTSIDE, SOURCES } = require("./change-log");
 const R = require("./activity-rows");
+const { leafVisible, whenVisible } = require("../../../../orbit-core/runtime/visibility");
 const { createStatsBoard, boardState, dateText, RANGES: STATS_RANGES } = require("./stats-view");
 const { ownModel } = require("./stats-own");
 
-const ACTIVITY = "orbit-notify-activity";
+const ACTIVITY = "orbit-notify-activity", MAX_BATCHES = 2000;
 const RANGES = [["visit", "Since your last visit"], ["today", "Today"], ["week", "7 days"], ["month", "30 days"]];
 const GRPS = [["day", "By day", "calendar-days"], ["source", "By source", "arrow-left-right"], ["folder", "By folder", "folder"]];
 const ICONS = { ...Object.fromEntries(R.TYPES), provided: "sparkles" };
@@ -22,7 +23,7 @@ const S_IC = {
 class ActivityView extends ItemView {
   constructor(leaf, plugin) {
     super(leaf);
-    Object.assign(this, { plugin, range: "visit", query: "", gen: 0, limit: 150, data: null, mode: "feed", board: null });
+    Object.assign(this, { plugin, range: "visit", query: "", gen: 0, limit: 150, data: null, mode: "feed", board: null, folded: new Set() });
     }
   getViewType() { return ACTIVITY; }
   getDisplayText() { return t("My activity"); }
@@ -34,15 +35,6 @@ class ActivityView extends ItemView {
     if (this.leaf.getRoot?.() !== this.app.workspace.rootSplit) {
       return void setTimeout(() => void this.plugin.openActivity({ focus: false }).then(() => this.leaf.detach()), 0);
     }
-    this.registerEvent(this.app.workspace.on("active-leaf-change", l => {
-      if (l !== this.leaf) return;
-      if (this.mode === "stats" && this.stale && this.board) {
-        this.stale = false;
-        void this.board.read({ quiet: true });
-      } else if (this.mode === "feed" && this.feedStale) {
-        this.queueFeed(0);
-      }
-    }));
     this.registerEvent(this.app.workspace.on("orbit-notify:changed", () => this.queueFeed()));
     this.mode = this.state().view;
     this.build();
@@ -51,8 +43,9 @@ class ActivityView extends ItemView {
 
   queueFeed(ms = 120) {
     if (this.closed || this.mode !== "feed" || !this.body) return;
-    if (this.contentEl?.isShown?.() === false) {
+    if (!leafVisible(this)) {
       this.feedStale = true;
+      this.catchUpWhenShown();
       return;
     }
     this.feedStale = false;
@@ -63,6 +56,17 @@ class ActivityView extends ItemView {
         void this.read(true);
       }
     }, ms);
+  }
+
+  catchUpWhenShown() {
+    this.unwatch ||= whenVisible(this, () => {
+      this.unwatch = null;
+      if (this.closed) return;
+      if (this.mode === "stats" && this.stale && this.board) {
+        this.stale = false;
+        void this.board.read({ quiet: true });
+      } else if (this.mode === "feed" && this.feedStale) this.queueFeed(0);
+    });
   }
 
   async relabel() {
@@ -78,6 +82,7 @@ class ActivityView extends ItemView {
     this.gen++;
     clearTimeout(this.feedTm);
     this.feedTm = null;
+    this.unwatch?.();
     this.unlisten?.();
     this.unlisten = null;
     this.board?.destroy();
@@ -179,7 +184,7 @@ class ActivityView extends ItemView {
       return;
     }
     this.unlisten = cs.onChange(() => { if (this.mode !== "stats"
-      || !this.board) return; if (this.contentEl.isShown?.() === false) { this.stale = true; return; } this.stale = false; void this.board.read({ quiet: true }); });
+      || !this.board) return; if (!leafVisible(this)) { this.stale = true; this.catchUpWhenShown(); return; } this.stale = false; void this.board.read({ quiet: true }); });
   }
 
   act(task, btn = null) { return runBusy(btn, () => task()).catch(e => { new Notice(t(e?.message || "My activity is unavailable.")); }); }
@@ -198,7 +203,7 @@ class ActivityView extends ItemView {
       statusLine(this.body).set(t("Loading activity…"));
     }
     try { this.data = await this.plugin.activityData(this.range); }
-    catch (e) { if (gen === this.gen) this.empty("circle-alert", t(e?.message || "My activity is unavailable."), { label: t("Refresh"),
+    catch (e) { if (gen === this.gen && !(quiet && this.data)) this.empty("circle-alert", t(e?.message || "My activity is unavailable."), { label: t("Refresh"),
       icon: "refresh-cw", size: "small", onClick: () => void this.read() });
     return;
     }
@@ -226,7 +231,8 @@ class ActivityView extends ItemView {
       const [title, icon] = k.startsWith("day:") ? [dk === td ? t("Today") : dk === yd ? t("Yesterday") : dateText(dk,
         "day")] : k.startsWith("source:") ? [srcLbl(s.source), S_IC[s.source]] : s.area === R.TASKS ? [t("Tasks"), "list-checks"] : [s.area
         || t("Vault root"), "folder"];
-      const ui = kit.group(list, { key: k, title, icon, count: g.rows.length, open: true });
+      const ui = kit.group(list, { key: k, title, icon, count: g.rows.length, open: !this.folded.has(k),
+        onToggle: open => (open ? this.folded.delete(k) : this.folded.add(k)) });
       for (const r of g.rows) {
         const pg = r.path || "", pv = r.type === "provided", tk = r.type === "task" || r.type === "completed";
         const item = pv ? r.title : tk ? (plainTitle(r.title || "", 120) || t("Untitled")) : r.type === "attachment" ? pg.split("/").at(-1) : R.pageTitle(pg, rep);
@@ -242,6 +248,7 @@ class ActivityView extends ItemView {
     }
     if (all.length > this.limit) kit.button(this.body, { label: t("Show {count} older", { count: all.length - this.limit }), variant: "quiet",
       size: "small", onClick: () => { this.limit += 150; this.render(); } });
+    else if (this.data.more) kit.el(this.body, "p", "on-fs", t("And older changes: only the newest {count} batches of changes were read.", { count: MAX_BATCHES }));
   }
 }
 
@@ -256,7 +263,7 @@ class Activity {
     const past = v => Number.isSafeInteger(v) && v > 0 && v <= at;
     const v = range === "visit" ? [sv, this.device?.visitAt].find(past) : 0;
     const since = v || (range === "today" ? new Date(at).setHours(0, 0, 0, 0) : at - (range === "month" ? 30 : 7) * DAY);
-    const { entries, more } = await log.read({ since, limit: 2000 }), exists = p => Boolean(this.app.vault.getAbstractFileByPath(p)), shown = p => log.shown(p);
+    const { entries, more } = await log.read({ since, limit: MAX_BATCHES }), exists = p => Boolean(this.app.vault.getAbstractFileByPath(p)), shown = p => log.shown(p);
     const api = this.provider(), tasks = R.taskRows(entries).map(e => ({ ...e, title: api?.get?.("task", e.id)?.values?.title })).filter(e => typeof e.title === "string");
     const provided = (this.providedRows?.("activity") || []).filter(r => !since || !r.at || r.at >= since).map(r => ({ ...r, type: "provided", source: OUTSIDE, at: r.at || at }));
     return { at, since, more, seenTo: Math.max(at, (entries.at(-1)?.at || 0) + 1), events: [...R.placeRows(R.pageRows(entries), { exists, shown }), ...R.attachmentRows(entries, { exists, shown }),

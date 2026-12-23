@@ -73,3 +73,52 @@ describe("Since your last visit", () => {
     await run.log.dispose();
   });
 });
+
+describe("The list of My activity", () => {
+  const event = (n, extra = {}) => ({ type: "edited", source: LOCAL, path: `Notes/${n}.md`, at: Date.now() - n * 1000, edits: 1, ...extra });
+  const listHost = data => ({
+    active: true, app: {}, activityState: () => ({ view: "feed", stats: { range: 7 }, grouping: "day", sources: [], hidden: [] }), saveActivityState() {}, activityData: async () => data(),
+  });
+
+  it("keeps a group folded and the rows on the screen while it refreshes, also when a refresh fails", async () => {
+    let fail = false;
+    const { view } = openView(listHost(() => { if (fail) throw new Error("locked"); return { at: Date.now(), events: [event(1)] }; }));
+    view.build();
+    await view.read();
+    view.body.querySelector(".orbit-ui-group-toggle").dispatchEvent({ type: "click" });
+    await view.read(true);
+    assert.equal(view.body.querySelector(".orbit-ui-group").classList.contains("is-open"), false);
+    fail = true;
+    await view.read(true);
+    assert.equal(view.body.querySelectorAll(".orbit-ui-row").length, 1);
+  });
+
+  it("says that older changes were left out when only the newest were read", async () => {
+    const { view } = openView(listHost(() => ({ at: Date.now(), more: true, events: [event(1)] })));
+    view.build();
+    await view.read();
+    assert.match(view.body.textContent, /只读取了最新的 2,?000 批/);
+  });
+
+  it("shows what changed while it was hidden as soon as it is shown again", async () => {
+    let reads = 0;
+    const { view, workspace } = openView(listHost(() => { reads++; return { at: Date.now(), events: [event(1)] }; }));
+    await view.onOpen();
+    await later(20);
+    view.shown = false;
+    workspace.trigger("orbit-notify:changed");
+    await later(160);
+    assert.equal(reads, 1);
+    view.shown = true;
+    workspace.trigger("layout-change");
+    await later(160);
+    assert.equal(reads, 2);
+    await view.onClose();
+  });
+
+  it("keeps the review of a renamed page when the next page takes its name", () => {
+    const entry = (at, ...changes) => ({ id: `e${at}`, at, source: LOCAL, changes });
+    const rows = reviewRows([entry(1, ["V", "Weekly.md", "approved"]), entry(2, ["R", "Weekly 50.md", "Weekly.md"]), entry(3, ["V", "Weekly.md", "approved"]), entry(4, ["V", "Weekly 50.md", "approved"])]);
+    assert.deepEqual(rows.map(row => [row.path, row.at]).sort(), [["Weekly 50.md", 4], ["Weekly.md", 3]]);
+  });
+});
