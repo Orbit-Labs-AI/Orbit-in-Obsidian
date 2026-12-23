@@ -31,7 +31,7 @@ class ActivityFeed {
   constructor(opts) {
     Object.assign(this, {
       sameIdentity: () => false, dropGit: () => {}, clock: Date.now, onStart: () => {},
-      maintainers: async () => [], headSignature: headSigOf, ...opts,
+      maintainers: async () => [], headSignature: headSigOf, placeOf: row => row.path, ...opts,
       status: idle(""), retryAt: 0, running: null, disposed: false, checked: "",
     });
     this.memory = this.fresh("");
@@ -315,7 +315,8 @@ class ActivityFeed {
       const after = boundary && boundary !== unit.last ? boundary : "";
       const key = after ? `${unit.key}:${after}` : unit.key;
       const own = unit.paths.map(p => editId(p, key));
-      const ep = this.episode(actor, unit, pending, read, own);
+      const isSamePage = row => this.placeOf(row, api) === this.placeOf({ path: unit.path, at: unit.at, head: unit.last }, api);
+      const ep = this.episode(actor, unit, pending, read, own, isSamePage);
       const since = ep?.change.base || after || unit.base;
       const allPaths = ep ? [...new Set([...unit.paths, ep.path, ep.change.path])] : unit.paths;
       const extraNotices = [];
@@ -388,13 +389,13 @@ class ActivityFeed {
     const first = c => list.map(p => blobs.get(`${c}:${p}`)).find(b => typeof b?.text === "string")?.text;
     return sameText(first(base), first(head));
   }
-  episode(actor, unit, pending, isRead, own) {
+  episode(actor, unit, pending, isRead, own, isSamePage) {
     if (!unit.sender || unit.sender.startsWith("email:")) return null;
     const listed = new Set(pending.map(r => r.id)), names = new Set(unit.paths);
     const inbox = [...pending, ...(this.delivery.state.actors[actor]?.inbox || []).filter(r => !listed.has(r.id))];
     const first = unit.firstAt || unit.at;
     return inbox.filter(r => r.kind === "edit" && r.sender === unit.sender && (names.has(r.path) || names.has(r.change?.path)) && r.change?.base
-      && partsOf(r).length < MAX_PARTS && !own.includes(r.id) && r.at <= unit.at && first - r.at < DAY && !isRead(r)).sort((a, b) => b.at - a.at)[0] || null;
+      && partsOf(r).length < MAX_PARTS && !own.includes(r.id) && r.at <= unit.at && first - r.at < DAY && !isRead(r) && isSamePage(r)).sort((a, b) => b.at - a.at)[0] || null;
   }
   settle({ base, head, graph }, open) {
     if (!open.length) return head;

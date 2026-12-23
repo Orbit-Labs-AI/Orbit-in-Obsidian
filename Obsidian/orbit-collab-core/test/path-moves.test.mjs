@@ -664,6 +664,24 @@ describe("a history that several members wrote at once", () => {
     }
   });
 
+  it("leads a path that was read in a commit to the page that had the name in that commit, whatever the clocks of the members say", async t => {
+    const offline = { login: "bob", at: T0 - 36e5 };
+    const history = [
+      on([], commit(1, [add(P, 1)])), on([1], commit(2, [])), on([1], commit(3, [rename(P, OLD, 1)], offline)), on([3], commit(4, [add(P, 2)], offline)), on([2, 4], commit(5, [])),
+      on([5], commit(6, [])), on([6], commit(7, [rename(P, NEW, 2)])),
+    ], index = memoryIndex();
+    for (const start of ["first", "next"]) {
+      const git = branchedGit(history, { head: sha(6) }), { app, moves, lifecycle } = await opened(t, git, [P, OLD], index), read = (n, since = T0 + 12e4) => ({ since, commit: n && sha(n) });
+      assert.deepEqual([1, 2, 3, 4, 5].map(n => moves.resolve(P, read(n))), [OLD, OLD, P, P, P], start);
+      assert.deepEqual([moves.resolve(P, read(0)), moves.resolve(P, read(99, T0 - 72e5))], [P, OLD], "by the time where Git has no such commit");
+      assert.deepEqual([moves.trail(P, read(2)), moves.trail(P, read(5))], [[OLD], [P]]);
+      app.files.delete(OLD);
+      assert.deepEqual([moves.resolve(P, read(2)), lifecycle.status(P, read(4)).state], [null, "live"]);
+    }
+    const { moves } = await opened(t, branchedGit(history), [OLD, NEW]);
+    assert.deepEqual([2, 5].map(n => moves.resolve(P, { since: 0, commit: sha(n) })), [OLD, NEW]);
+  });
+
   it("tells what happened after a record from the order of the commits, and from the times only while Git has not seen the record", async t => {
     const id = "00000000-0000-4000-8000-000000000007", minute = n => T0 + n * 60000, step = n => ({ sha: n && sha(n), at: minute(n || 3) });
     const history = [on([], commit(1, [add(P, 1)])), on([1], commit(2, [add(`Collaboration/log/events/2026-11/${id}.json`, 50)])), on([1], commit(3, [rename(P, OLD, 1)], { login: "bob" })), on([2, 3], commit(4, [remove(OLD, 1)]))];
