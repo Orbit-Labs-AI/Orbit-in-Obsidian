@@ -415,16 +415,23 @@ class WorkspaceService {
     void this.historyStore.append([{ v: 1, at, id, event, ...(left && Object.keys(left).length ? { before: left } : {}),
       ...(right && Object.keys(right).length ? { after: right } : {}) }]).catch(() => {});
   }
-  assertRelations(id, norm, pool) {
-    if (norm.parentId) { const why = refusal(pool, "parent", id, norm.parentId); if (why) throw new Error(why); }
-    for (const b of norm.blockedBy || []) { const why = refusal(pool, "blockedBy", id, b); if (why) throw new Error(why); }
+  assertRelations(id, next, before = null) {
+    const added = key => next[key].filter(other => !before?.[key].includes(other)), kept = (key, fresh) => next[key].filter(other => !fresh.includes(other));
+    const parentId = next.parentId === before?.parentId ? "" : next.parentId, blockedBy = added("blockedBy"), related = added("related");
+    if (!parentId && !blockedBy.length && !related.length) return;
+    const values = { ...next, parentId: parentId ? "" : next.parentId, blockedBy: kept("blockedBy", blockedBy), related: kept("related", related) };
+    const pool = [...this.list().filter(record => record.id !== id), { id, nativeKind: "task", source: { personal: true }, values }];
+    const allow = (kind, from, to) => { const reason = refusal(pool, kind, from, to); if (reason) throw new Error(t(reason)); };
+    if (parentId) { allow("parent", parentId, id); values.parentId = parentId; }
+    for (const other of blockedBy) { allow("blocks", other, id); values.blockedBy.push(other); }
+    for (const other of related) allow("related", id, other);
   }
   createTask(values = {}, forcedId = "") {
     return this.enqueue(async () => {
       const id = forcedId && UUID.test(forcedId) ? forcedId : newId();
       if (this.records.has(id)) throw new Error(t("Task already exists; nothing was overwritten."));
       const norm = normalizeValues(values);
-      this.assertRelations(id, norm, this.list());
+      this.assertRelations(id, norm);
       const at = this.stampFor(id);
       const dbPath = await this.appendDbEvent({ schema: 1, op: "create", id, at, rev: 1, values: norm, source: { kind: "db", path: place("tasksDb"), line: -1, ref: id } });
       const rec = freezeRecord({ id, source: { kind: "db", path: dbPath, line: -1, ref: id }, heads: ["1"], values: norm });
@@ -489,7 +496,7 @@ class WorkspaceService {
         await this.scanInternal();
         return this.records.get(id) || (this.fileCache.get(file.path)?.records || []).find(r => r.source.line === targetIdx) || current;
       }
-      this.assertRelations(id, normalizeValues(patch, current.values), this.list().filter(r => r.id !== id));
+      this.assertRelations(id, normalizeValues(patch, current.values), current.values);
       return this.writeTask(current, patch, this.stampFor(id));
     });
   }

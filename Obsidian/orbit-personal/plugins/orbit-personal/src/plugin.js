@@ -30,6 +30,7 @@ registerCatalogs([
   () => require("../../../../orbit-core/locales/personal/common"),
   () => require("../../../../orbit-core/locales/personal/personal"),
   () => require("../../../../orbit-core/locales/personal/tasks"),
+  () => require("../../../../orbit-core/locales/personal/board"),
   () => require("../../../../orbit-core/locales/personal/reviews"),
   () => require("../../../../orbit-core/locales/personal/ui-dialogs"),
   () => require("../../../../orbit-core/locales/personal/history"),
