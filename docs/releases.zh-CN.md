@@ -13,18 +13,18 @@ updated: 2026-12-23
 
 | 版本 | 分支 | 文件夹 | 版本号与标签 |
 | --- | --- | --- | --- |
-| 团队协作版，发布时名为 Orbit in Obsidian Team | `orbit-collab` | `Obsidian/orbit-core`（两个版本共用）、`Obsidian/orbit-collab-core`、它的 `plugins.mjs` 列出的 10 个插件、测试工具包 `Obsidian/orbit-testkit`，以及安装程序 `Obsidian/install.sh` 和 `Obsidian/installer/` | 套件有一个版本号，每个插件也各有一个（[规则](#orbit-collab-的版本号)）；`orbit-collab-v<suite version>` |
+| 团队协作版，发布时名为 Orbit in Obsidian Team | `orbit-collab` | `Obsidian/orbit-core` 和它的测试工具包 `Obsidian/orbit-testkit`（都由两个版本共用）、`Obsidian/orbit-collab-core`、它的 `plugins.mjs` 列出的 10 个插件，以及安装程序 `Obsidian/install.sh` 和 `Obsidian/installer/` | 套件有一个版本号，每个插件也各有一个（[规则](#orbit-collab-的版本号)）；`orbit-collab-v<suite version>` |
 | 个人效率版，发布时名为 Orbit Personal | `orbit-personal` | `Obsidian/orbit-personal` | 只有一个版本号；`orbit-personal-v<version>` |
 
 `main` 是默认分支，只放已发布的版本。小而完整的改进要经常提交到所属版本的开发线；主题分支从开发线建立，再合回这条线。成员能看到的改动写进所属版本的更新日志，放在 `## Unreleased` 下（[更新日志](#更新日志)）。开发线准备好之后，从它向 `main` 提一个版本发布拉取请求，用合并提交合入。公开发布之后，把 `main` 合回这条开发线。每个版本的文件夹只在它自己的开发线上修改：一次发布绝不混入两个版本的工作。
 
-`Obsidian/orbit-core/` 在两条开发线上相同，以 `orbit-collab` 上的为准。在 `orbit-personal` 上运行 `node scripts/sync-orbit-core.mjs --from orbit-collab` 就会取来那一份；加上 `--check` 时，脚本不改任何文件，两边不同就报错。个人效率版有自己的存储和产品规则。
+`Obsidian/orbit-core/` 和它的测试要加载的 `Obsidian/orbit-testkit/` 在两条开发线上相同，以 `orbit-collab` 上的为准。在 `orbit-personal` 上运行 `node scripts/sync-orbit-core.mjs --from orbit-collab` 就会把两者都取来；加上 `--check` 时，脚本不改任何文件，两边不同就报错。个人效率版有自己的存储和产品规则。
 
 两条开发线都发布到 `main`，所以另一个版本的发布可能已经改动过它。准备发布之前，先把 `origin/main` 合入开发线。这时两份共享核心会冲突，保留开发线自己的那一份：
 
 ```sh
 git merge --no-commit --no-ff origin/main
-git restore --source=HEAD --staged --worktree -- Obsidian/orbit-core
+git restore --source=HEAD --staged --worktree -- Obsidian/orbit-core Obsidian/orbit-testkit
 ```
 
 其余冲突这样处理：每个版本的文件，以及它在 `TOOLS`（`scripts/release-policy.mjs`）里的条目，都取自它自己的开发线。然后提交这次合并。
@@ -151,7 +151,7 @@ node Obsidian/installer/package-release.mjs --out "$FILES"
 ```
 
 - 每个插件一个压缩包，`<plugin ID>-<suite version>.zip`：里面是以插件 ID 命名的文件夹，含 `main.js`、`manifest.json` 和 `styles.css`。
-- 安装程序 `install.sh`、`install.ps1`、`Install-Orbit.command` 和 `Install-Orbit.cmd`，以及把它们打包而成的 `orbit-installer-macos-linux.zip` 和 `orbit-installer-windows.zip`。
+- 安装程序 `install.sh`、`install.ps1`、`Install-Orbit.command` 和 `Install-Orbit.cmd`，以及把它们打包而成的 `orbit-installer-macos-linux.zip` 和 `orbit-installer-windows.zip`。启动时不加选项，正式版本带的安装程序会安装最新的正式版本，开发版带的安装程序会安装它自己那一版。
 - `SHA256SUMS`，记录其他每个文件的校验和。没有它，安装程序会拒绝这次发布。
 
 个人效率版的发布只带一个压缩包，`orbit-personal-<version>.zip`，里面是构建好的插件和它们的安装程序；命令见 `orbit-personal` 上的[开发指南](../Obsidian/orbit-personal/docs/development.md#releasing)（英文）。
@@ -163,7 +163,7 @@ node Obsidian/installer/package-release.mjs --out "$FILES"
 - 不升任何版本号，也不向 `main` 提拉取请求。不运行校验脚本：它本来就会拒绝预发布版本号和没有变化的版本号。
 - 标签打在实际安装的那个构建版本的提交上，不打在更晚的提交上：`orbit-collab-v<milestone>-dev.<N>`，是附注标签，说明就写标题。只推送这个标签。和所有标签一样，它绝不移动、删除或重建。
 - 标题是 `Orbit in Obsidian Team <milestone>-dev.<N>`。发布时加上 `--prerelease --latest=false`，让最新的正式版本仍然显示为最新发布。
-- 用 `--label <milestone>-dev.<N>` 生成[发布文件](#发布文件)。里面的插件保持上次发布的版本号；从文件名和 Identity 的 `BUILD` 才能看出是哪个开发版。
+- 用 `--label <milestone>-dev.<N>` 生成[发布文件](#发布文件)，写法要和标签里的完全一样，因为里面的安装程序找的就是那个标签。里面的插件保持上次发布的版本号；从文件名和 Identity 的 `BUILD` 才能看出是哪个开发版。
 - [说明](#发布说明)的开头几行写明这是开发版，以及上一次正式发布的是哪个版本。“验证”部分写分支和提交，不写拉取请求，并说明没有运行校验脚本。
 - 里程碑本身仍然需要[批准](#里程碑的明确批准)和版本发布拉取请求。
 
@@ -178,6 +178,66 @@ node Obsidian/installer/package-release.mjs --out "$FILES"
 
 只写更新日志和拉取请求能证明的内容；不编造功能、数字或检查。
 
+## 更新当天
+
+团队从自己的知识库得到新的构建版本：维护者把文件提交进去，Orbit Sync 在几分钟内把它们带到每台电脑。正式发布和开发版都是这样。这一天，其他每台电脑上运行的还是原来的构建版本，新文件能不能用由它来判断。新版本修好的问题，在那里还不起作用；起作用的是下面这些步骤的顺序。
+
+[发布检查](#发布检查)都通过，并且按[测试指南](../Obsidian/orbit-collab-core/docs/testing.zh-CN.md)从团队现在的构建版本跑过 `upgrade` 场景之后，再开始。下文的 `<checkout>` 是所发布提交的检出目录，`<branch>` 是知识库同步的分支，`<release>` 是你在第 2 步做的提交。如果两边都有新的提交，Git 因此拒绝拉取或推送，就运行 `git pull --no-rebase --no-edit`，再接着做。
+
+1. 在维护者的其他每台电脑上点击**立即同步**，等状态栏显示出时间，再退出 Obsidian。到第 4 步之前都不要打开它。只有维护者的电脑会发出插件文件。那里的旧版本如果误以为新文件不对，就会换回自己的文件，重启之后再把它们发给整个团队。
+2. 这台电脑上的 Obsidian 也退出。在知识库的文件夹里取回最新的内容，再放入新的构建版本：
+
+   ```sh
+   git pull --ff-only
+   node "<checkout>/Obsidian/orbit-collab-core/install.mjs" . --replace
+   ```
+
+   把新文件的校验和写进[构建清单](agent/orbit-collab/contract/team-files.zh-CN.md#构建版本)，再加上一条[发布记录](agent/orbit-collab/contract/notifications.zh-CN.md#版本发布)，这样每位成员的收件箱里都会出现这个版本。下面的循环列出校验和不在任何清单里的文件，所以它应当什么都不输出：
+
+   ```sh
+   for file in .obsidian/plugins/orbit-*/{main.js,manifest.json,styles.css}; do
+     grep -q "$(shasum -a 256 "$file" | cut -c1-64)" Tools/obsidian/*-plugins.json || echo "$file"
+   done
+   ```
+
+   把它们全部放进一个提交：
+
+   ```sh
+   git add '.obsidian/plugins/orbit-*' 'Tools/obsidian/*-plugins.json' Collaboration/records/releases
+   git commit -m "feat(orbit): install <version>"
+   git show --stat
+   ```
+
+   这个提交里只有构建文件、清单和发布记录，没有别的。尤其不要在同一次推送里改动 `sync.json`：旧版本可能因此拒收所有新文件，直到 Obsidian 重启。确认无误之后，运行 `git push`。
+3. 在这台电脑上启动 Obsidian，看三个地方。有哪里不对，先弄好再往下做，或者[退回](#退回)。
+	- 同步状态的**团队设置**下没有提到任何插件。
+	- 在 Orbit Identity 的设置里，**成员的 Orbit 版本**显示这台电脑已经是新的构建版本。
+	- `git log --stat` 显示这台电脑在那之后自己发出了什么。`Collaboration/catalog.json` 是正常的。`Tools/` 或 `.obsidian/` 里的其他改动都要查清楚，因为整个团队都会收到。
+4. 在维护者的其他每台电脑上，先不要打开 Obsidian，在知识库里运行 `git pull --ff-only`。然后启动 Obsidian，像第 3 步那样看一遍。几周以后才开机的电脑，也要这样做。
+5. 收件箱里出现新版本之后，请每位成员重启一次 Obsidian。指南里写了[他们会看到什么](human/zh-CN/orbit-collab/updates.md)。不重启的话，一直开在面前的插件会停在旧版本，最后才加载的 Orbit Sync 也一样。
+6. 一小时后和第二天，各看一次团队用的是不是还是你的文件：
+
+   ```sh
+   git fetch
+   git diff --stat <release> origin/<branch> -- '.obsidian/plugins/orbit-*' 'Tools/obsidian/*-plugins.json'
+   ```
+
+   它应当什么都不输出。如果列出了文件，就是维护者有一台电脑在第 4 步之前启动过，发出了旧文件：在那里退出 Obsidian。这台电脑上也退出，运行 `git pull --ff-only` 和 `git checkout <release> -- '.obsidian/plugins/orbit-*' 'Tools/obsidian/*-plugins.json'`，提交并推送。然后在那台电脑上做第 4 步。已经有新版本的设备，在这期间一直用新版本。
+
+   **成员的 Orbit 版本**显示哪些设备落在后面。它写的是 Orbit Identity 的构建版本，而 Orbit Identity 最先加载。有设备一直没有更新，就在那里再重启一次 Obsidian；还是不行，就在那里做第 4 步。
+
+### 退回
+
+问题不大时，修好它，发布下一个构建版本：退回意味着所有人都要再经历这样的一天。确实要退回时：
+
+1. 请每个人关掉在其他程序（例如 Word）里打开的知识库文件，再点击**立即同步**。一直等到谁的同步状态里都没有**团队的新版还没能存到这台设备上：文件正被别的程序打开，或者这台设备无法创建它；Orbit 同步会自动重试**。旧版本可能不知道有这样的文件在等。它会发出旧文件，别人的修改就没有了。
+2. 把这 6 步再做一遍。第 2 步什么也不安装：拉取之后运行 `git revert --no-edit <release>`，然后推送。旧文件和它们的校验和一起回来，发布记录随之去掉。到第 6 步时，`<release>` 就是这个新提交。
+3. 之后哪里的状态栏显示**同步已暂停**，就在那里运行**恢复同步**。同步状态里显示**残留的 Git 锁文件阻止了同步**的，是旧版本到达时正好关掉了 Obsidian：在那里点**删除残留的锁文件**。
+
+大家写的内容都会留下。如果某台电脑上的 Orbit Sync 已经不能工作，旧版本不会自己到那里：在那里做第 4 步。标签和 GitHub Release 也留下；在说明里写明这个构建版本已经退回。
+
 ## 旧版本
 
 两个版本以前都在 `Orbit-Labs-AI/Orbit-Tools` 里开发。`orbit-collab-v0.0.9` 和 `orbit-personal-v0.0.8` 及更早的发布，还有 `orbit-collab-v0.1.0-dev.17` 及更早的预发布，都在[那个仓库的发布页](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases)上。它们的标签和提交也在本仓库里，哈希相同。那时的提交说明里写的拉取请求编号，指的是那个仓库的拉取请求：打开 `https://github.com/Orbit-Labs-AI/Orbit-Tools/pull/<number>`。
+
+直到 0.1.0-dev.22，Orbit Sync 一重启就忘记自己换回过哪些插件文件；构建版本和改动过的 `sync.json` 在同一次推送里到达时，它会拒收构建版本；它也不知道一次拉取里还有哪些文件在等。按[更新当天](#更新当天)的步骤做，这三点都能避开。

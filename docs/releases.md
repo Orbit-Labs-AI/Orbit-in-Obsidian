@@ -13,18 +13,18 @@ For maintainers and their agents: how versions are numbered, what a changelog ho
 
 | Edition | Branch | Folders | Versions and tag |
 | --- | --- | --- | --- |
-| Team edition, released as Orbit in Obsidian Team | `orbit-collab` | `Obsidian/orbit-core` (shared by both editions), `Obsidian/orbit-collab-core`, the 10 plugins that its `plugins.mjs` lists, the test kit `Obsidian/orbit-testkit`, and the installers `Obsidian/install.sh` and `Obsidian/installer/` | One version for the suite and one for each plugin ([rules](#orbit-collab-versions)); `orbit-collab-v<suite version>` |
+| Team edition, released as Orbit in Obsidian Team | `orbit-collab` | `Obsidian/orbit-core` and its test kit `Obsidian/orbit-testkit` (both shared by both editions), `Obsidian/orbit-collab-core`, the 10 plugins that its `plugins.mjs` lists, and the installers `Obsidian/install.sh` and `Obsidian/installer/` | One version for the suite and one for each plugin ([rules](#orbit-collab-versions)); `orbit-collab-v<suite version>` |
 | Personal edition, released as Orbit Personal | `orbit-personal` | `Obsidian/orbit-personal` | One version; `orbit-personal-v<version>` |
 
 `main` is the default branch and holds released versions only. Commit small, complete improvements to the edition's line often; a topic branch starts from the line and merges back into it. What members see goes into the edition's changelog, under `## Unreleased` ([Changelogs](#changelogs)). When the line is ready, open a version-release pull request from it to `main` and merge it with a merge commit. After publication, merge the released `main` back into the line. Change an edition's folders only on its own line: a release never mixes the work of both.
 
-`Obsidian/orbit-core/` is the same on both lines and comes from `orbit-collab`. On `orbit-personal`, `node scripts/sync-orbit-core.mjs --from orbit-collab` takes it over, and with `--check` the script changes nothing and fails when the two differ. The Personal edition keeps its own storage and product rules.
+`Obsidian/orbit-core/` and `Obsidian/orbit-testkit/`, which the core's tests load, are the same on both lines and come from `orbit-collab`. On `orbit-personal`, `node scripts/sync-orbit-core.mjs --from orbit-collab` takes both over, and with `--check` the script changes nothing and fails when the two differ. The Personal edition keeps its own storage and product rules.
 
-Both lines release into `main`, so a release of the other edition can have changed it. Before you prepare a release, merge `origin/main` into the line. The two copies of the shared core then conflict; keep the line's own:
+Both lines release into `main`, so a release of the other edition can have changed it. Before you prepare a release, merge `origin/main` into the line. The two copies of the shared core and its test kit then conflict; keep the line's own:
 
 ```sh
 git merge --no-commit --no-ff origin/main
-git restore --source=HEAD --staged --worktree -- Obsidian/orbit-core
+git restore --source=HEAD --staged --worktree -- Obsidian/orbit-core Obsidian/orbit-testkit
 ```
 
 Resolve what is left so that each edition's files, and its entry in `TOOLS` (`scripts/release-policy.mjs`), come from its own line. Then commit the merge.
@@ -151,7 +151,7 @@ node Obsidian/installer/package-release.mjs --out "$FILES"
 ```
 
 - One archive for each plugin, `<plugin ID>-<suite version>.zip`: a folder named after the plugin ID with `main.js`, `manifest.json` and `styles.css`.
-- The installers `install.sh`, `install.ps1`, `Install-Orbit.command` and `Install-Orbit.cmd`, and the same installers packed as `orbit-installer-macos-linux.zip` and `orbit-installer-windows.zip`.
+- The installers `install.sh`, `install.ps1`, `Install-Orbit.command` and `Install-Orbit.cmd`, and the same installers packed as `orbit-installer-macos-linux.zip` and `orbit-installer-windows.zip`. Started without an option, the installers of a version release take the newest version release, and those of a development build take that build.
 - `SHA256SUMS` with the checksum of every other file. The installers refuse a release without it.
 
 A release of the Personal edition carries one archive, `orbit-personal-<version>.zip`, with the built plugins and their installer; its [development guide](../Obsidian/orbit-personal/docs/development.md#releasing) on `orbit-personal` has the commands.
@@ -163,7 +163,7 @@ While a line builds toward a milestone, its users receive development builds wit
 - No version changes, and there is no pull request to `main`. The validator is not run: it refuses pre-release and unchanged versions on purpose.
 - The tag stands on the exact commit whose build was installed, not on a later one: `orbit-collab-v<milestone>-dev.<N>`, annotated, with the title as its message. Push only that tag. Like every tag, it is never moved, deleted or recreated.
 - The title is `Orbit in Obsidian Team <milestone>-dev.<N>`. Publish with `--prerelease --latest=false`, so that the newest version release stays the latest release.
-- Make the [release files](#release-files) with `--label <milestone>-dev.<N>`. The plugins inside keep the versions of the last release; the file names and Identity's `BUILD` name the development build.
+- Make the [release files](#release-files) with `--label <milestone>-dev.<N>`, exactly as in the tag, because the installers inside look for that tag. The plugins inside keep the versions of the last release; the file names and Identity's `BUILD` name the development build.
 - The first lines of the [notes](#release-notes) say that it is a development build and which version is the last release. Under Verification, name the branch and the commit instead of a pull request, and say that the validator was not run.
 - The milestone itself still needs [its approval](#explicit-milestone-approval) and a version-release pull request.
 
@@ -178,6 +178,66 @@ The publishing agent writes the title and the notes itself, from the dated secti
 
 State only what the changelogs and the pull request support; do not invent features, numbers or checks.
 
+## The day of the update
+
+A team gets a build through its own vault: a maintainer commits the files there, and Orbit Sync brings them to every computer within minutes. This is so for a release and for a development build. On that day every other computer still runs the build from before, and that build judges the new files. What the new build repairs does not help there yet; the order of these steps does.
+
+Begin when the [release checks](#release-checks) pass and the scenario `upgrade` of the [testing guide](../Obsidian/orbit-collab-core/docs/testing.md) has run from the build that the team has now. Below, `<checkout>` is a checkout of the commit that you release, `<branch>` the branch that the vault syncs, and `<release>` your commit from step 2. Whenever Git refuses a pull or a push because both sides have new commits, run `git pull --no-rebase --no-edit` and go on.
+
+1. On all other computers of the maintainers, choose **Sync now**, wait until the status bar shows the time, and quit Obsidian. Leave it closed until step 4. Only maintainers' computers send plugin files. If an old build there takes the new files for wrong ones, it puts its own back, and after a restart it sends them to the whole team.
+2. Quit Obsidian on this computer too. In the folder of the vault, fetch the newest state and put the build in:
+
+   ```sh
+   git pull --ff-only
+   node "<checkout>/Obsidian/orbit-collab-core/install.mjs" . --replace
+   ```
+
+   Write the checksums of the new files into the [lists of builds](agent/orbit-collab/contract/team-files.md#builds), and add a [release record](agent/orbit-collab/contract/notifications.md#releases), so that every member's inbox names the version. This loop names the files whose checksum is in no list, so it must print nothing:
+
+   ```sh
+   for file in .obsidian/plugins/orbit-*/{main.js,manifest.json,styles.css}; do
+     grep -q "$(shasum -a 256 "$file" | cut -c1-64)" Tools/obsidian/*-plugins.json || echo "$file"
+   done
+   ```
+
+   Put all of it into one commit:
+
+   ```sh
+   git add '.obsidian/plugins/orbit-*' 'Tools/obsidian/*-plugins.json' Collaboration/records/releases
+   git commit -m "feat(orbit): install <version>"
+   git show --stat
+   ```
+
+   The commit holds the builds, the lists and the record, and nothing else. Above all, `sync.json` must not change in the same push: the old build may then refuse all new files until Obsidian restarts. If all is as it should be, run `git push`.
+3. Start Obsidian here and look at three things. Put right what is wrong before you go on, or [go back](#going-back).
+	- The sync status names no plugin under **Team settings**.
+	- **Members' Orbit builds** in the settings of Orbit Identity shows the new build for this computer.
+	- `git log --stat` shows what this computer has sent by itself since. `Collaboration/catalog.json` is normal. Look into any other change in `Tools/` or `.obsidian/`, because the whole team gets it.
+4. On each other computer of a maintainer, run `git pull --ff-only` in the vault while Obsidian is still closed. Then start Obsidian and look as in step 3. Do this also on a computer that you turn on only weeks later.
+5. Ask every member to restart Obsidian once, as soon as the inbox names the new version. The guide says [what they see](human/en-US/orbit-collab/updates.md). Without the restart, a plugin that stays in front keeps its old build, and so does Orbit Sync, which loads last.
+6. An hour later and on the next day, look whether the team still has your files:
+
+   ```sh
+   git fetch
+   git diff --stat <release> origin/<branch> -- '.obsidian/plugins/orbit-*' 'Tools/obsidian/*-plugins.json'
+   ```
+
+   This must print nothing. If it names files, a maintainer's computer was started before step 4 and has sent its old ones: quit Obsidian there. Here, quit it too, run `git pull --ff-only` and `git checkout <release> -- '.obsidian/plugins/orbit-*' 'Tools/obsidian/*-plugins.json'`, commit and push. Then do step 4 there. Devices that have the new build keep it all the while.
+
+   **Members' Orbit builds** shows which devices are behind. It names the build of Orbit Identity, which loads first. If a device stays behind, restart Obsidian there once more; if that does not help, do step 4 there.
+
+### Going back
+
+Repair a small fault and release the next build instead: going back is one more day like this for everybody. If it has to be:
+
+1. Ask everybody to close the files of the vault that are open in other programs, such as Word, and to choose **Sync now**. Wait until no sync status says **the team's version could not be saved here yet: another program has the file open, or this device cannot create it; Orbit Sync tries again by itself**. An old build may not know that such a file waits. It then sends the old file, and somebody's change is gone.
+2. Go through the 6 steps again. In step 2, install nothing: after the pull, run `git revert --no-edit <release>` and push. The old files and their checksums come back together, and the release record goes. For step 6, `<release>` is then this new commit.
+3. Where the status bar then says **Sync paused**, run **Resume sync**. Where the sync status says **A stale Git lock stops sync**, because Obsidian was closed while the old build arrived, choose **Remove stale lock**.
+
+What people have written stays. If Orbit Sync no longer works on a computer, the old build does not reach it by itself: do step 4 there. The tag and the GitHub Release stay too; say in the notes that the build was taken back.
+
 ## Older builds
 
 Both editions used to be developed in `Orbit-Labs-AI/Orbit-Tools`. The releases up to `orbit-collab-v0.0.9` and `orbit-personal-v0.0.8` and the pre-releases up to `orbit-collab-v0.1.0-dev.17` are on [its releases page](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases). Their tags and commits are in this repository too, with the same hashes. A pull request number in a commit message from that time belongs to that repository: open `https://github.com/Orbit-Labs-AI/Orbit-Tools/pull/<number>`.
+
+Up to 0.1.0-dev.22, Orbit Sync forgets at a restart which plugin files it has put back, refuses the builds that arrive in one push with a changed `sync.json`, and does not know which files of a pull still wait. The steps for [the day of the update](#the-day-of-the-update) avoid all three.
