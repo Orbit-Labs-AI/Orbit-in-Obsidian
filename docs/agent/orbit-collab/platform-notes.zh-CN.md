@@ -51,7 +51,7 @@ updated: 2026-12-23
 
 ### 文件列表
 
-1. 在 1.15.1 里，文件列表的视图是普通的 `View`：工具栏（`.nav-header`）和列表（`.nav-files-container`）都直接放在 `containerEl` 里。在 1.16.2 里它是 `ItemView`：工具栏仍在 `containerEl` 里，列表却放进了 `contentEl`（在 1.15.1 和 1.16.2 里读到，也见过）。所以 Split View 用两个名称区分这两处：`frameOf(view)` 是工具栏所在的元素，分栏的标题行也放在这里；`containerOf(view)` 是列表所在的元素（`orbit-core/split-explorer/explorer-core.js`）。只有在 1.15.1 里，两者才是同一个元素。
+1. 在 1.15.1 里，文件列表的视图是普通的 `View`：工具栏（`.nav-header`）和列表（`.nav-files-container`）都直接放在 `containerEl` 里。在 1.16.2 里它是 `ItemView`：工具栏仍在 `containerEl` 里，列表却放进了 `contentEl`（在 1.15.1 和 1.16.2 里读到，也见过）。所以 Split View 用两个名称区分这两处：`paneBoxOf(view)` 是工具栏所在的元素，分栏的标题行也放在这里；`containerOf(view)` 是列表所在的元素（`orbit-core/split-explorer/explorer-core.js`）。只有在 1.15.1 里，两者才是同一个元素。
 
 ### 图表
 

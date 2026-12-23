@@ -51,7 +51,7 @@ Source: the files that the facts name
 
 ### File list
 
-1. In 1.15.1 the view of the file list is a plain `View`: its toolbar (`.nav-header`) and its list (`.nav-files-container`) stand together in `containerEl`. In 1.16.2 it is an `ItemView`: the toolbar is still in `containerEl`, but the list is in `contentEl` (read and seen in 1.15.1 and 1.16.2). Split View therefore has two names for the place: `frameOf(view)` holds the toolbar and gets the pane's row, `containerOf(view)` holds the list (`orbit-core/split-explorer/explorer-core.js`). Only in 1.15.1 are they one element.
+1. In 1.15.1 the view of the file list is a plain `View`: its toolbar (`.nav-header`) and its list (`.nav-files-container`) stand together in `containerEl`. In 1.16.2 it is an `ItemView`: the toolbar is still in `containerEl`, but the list is in `contentEl` (read and seen in 1.15.1 and 1.16.2). Split View therefore has two names for the place: `paneBoxOf(view)` holds the toolbar and gets the pane's row, `containerOf(view)` holds the list (`orbit-core/split-explorer/explorer-core.js`). Only in 1.15.1 are they one element.
 
 ### Diagrams
 
