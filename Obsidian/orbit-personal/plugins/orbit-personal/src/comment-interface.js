@@ -295,7 +295,8 @@ class CommentInterface {
   thread(id) { return this.service.thread(id); }
   async pathThreads(p) {
     const own = c => (c.agent ? { ...c, authors: c.authors.filter(a => a !== PERSON) } : c);
-    return (await this.service.pathThreads(p)).map(th => ({ ...th, comments: th.comments.map(own) }));
+    const undoable = root => Boolean(this.pendingUndo([root, ...this.service.repliesOf(root.id)].map(r => r.id)));
+    return (await this.service.pathThreads(p, { undoable })).map(th => ({ ...th, comments: th.comments.map(own) }));
   }
   threadsRevision() { return this.service?.threadsRevision() ?? ""; }
 }
