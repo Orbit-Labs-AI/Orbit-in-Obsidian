@@ -1,18 +1,20 @@
 "use strict";
 const { place, recordPath, monthFolder, ensureFolder } = require("../../../core/store-layout");
 const { newId } = require("../../../core/constants");
-const { validateAnchor } = require("../../../../orbit-core/collab/comment-anchor");
+const { validateAnchor, anchorHash } = require("../../../../orbit-core/collab/comment-anchor");
 const { validateOrigin, validateRange } = require("../../../../orbit-core/collab/comment-records");
 const { validateAuthors, validateAgent, agentAuthored } = require("../../../../orbit-core/collab/agent-identity");
+const { storeRetry } = require("../../../../orbit-core/storage/store-retry");
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const FILE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json$/;
 const PERSON = "me", EVENT_KEYS = "at,entity,entityId,id,parents,patch,schema";
 const FIELDS = Object.freeze(["documentId", "parentId", "anchor", "text", "resolved", "deleted", "authors", "agent", "origin", "range"]);
 const CREATION = Object.freeze(["documentId", "parentId", "origin"]);
-const PER_CHANGE = Object.freeze(["authors", "agent"]);
 const CHANGES = Object.freeze(["text", "resolved", "deleted", "anchor", "range"]);
+const REVIEWED = Object.freeze(["text", "deleted"]);
 const TEXT_MAX = 20000, PARENTS_MAX = 16, EVENT_BYTES = 65536, READ_BATCH = 16;
+const LOCKED = Object.freeze(["EBUSY", "EPERM", "EACCES"]), LOCK_WAITS = Object.freeze([50, 200, 600]);
 
 const plain = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const isoTime = v => typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(v) && new Date(v).toISOString() === v;
@@ -28,7 +30,7 @@ function validatePatch(patch, { genesis, root }) {
   if (agentAuthored(authors)) validateAgent(patch.agent);
   else if (patch.agent !== undefined) throw coded("Only agent content names an agent.", "INVALID_EVENT");
   if (patch.text !== undefined && (typeof patch.text !== "string"
-    || patch.text.length > TEXT_MAX)) throw coded("A comment's text is a string of at most 20,000 characters.", "INVALID_EVENT");
+    || patch.text.length > TEXT_MAX)) throw coded("A comment has at most 20,000 characters.", "INVALID_EVENT");
   for (const k of ["resolved", "deleted"]) if (patch[k] !== undefined && typeof patch[k] !== "boolean") throw coded(`${k} is true or false.`, "INVALID_EVENT");
   if (patch.anchor !== undefined) validateAnchor(patch.anchor);
   if (patch.range !== undefined) validateRange(patch.range);
@@ -71,6 +73,18 @@ function topological(events) {
   }
   return { out, children };
 }
+function supersededBy(out) {
+  const above = new Map();
+  for (const e of out) above.set(e.id, new Set(e.parents.flatMap(p => [p, ...above.get(p)])));
+  return (a, b) => above.get(b.id).has(a.id);
+}
+function rangeOfAnchor({ anchor, range }, out) {
+  if (!anchor || !range) return undefined;
+  const key = anchorHash(anchor);
+  if (range.anchor === key) return range;
+  const chosen = out.find(e => e.patch.anchor && anchorHash(e.patch.anchor) === range.anchor)?.patch.anchor;
+  return chosen && anchorHash({ ...chosen, path: anchor.path }) === key ? { ...range, anchor: key } : undefined;
+}
 function fold(entityId, events) {
   const genesis = events.filter(e => e.parents.length === 0), ids = new Set(events.map(e => e.id));
   const missing = events.flatMap(e => e.parents.filter(p => !ids.has(p)));
@@ -78,27 +92,28 @@ function fold(entityId, events) {
     id: entityId, held: genesis.length > 1 ? "ambiguous-creation" : missing.length ? "missing-parent" : "no-creation", events };
   const { out, children } = topological(events);
   if (out.length !== events.length) return { id: entityId, held: "cycle", events };
-  const root = genesis[0].patch.documentId === entityId, valuesAt = new Map(), conflicts = {};
+  const root = genesis[0].patch.documentId === entityId, conflicts = {};
   if (!root && events.some(e => e.parents.length && ["anchor", "range", "resolved"].some(k => e.patch[k] !== undefined))) return {
     id: entityId, held: "reply-with-thread-field", events };
-  for (const e of out) {
-    let values;
-    if (!e.parents.length) values = { ...e.patch };
-    else {
-      const ps = e.parents.map(id => valuesAt.get(id));
-      values = { ...ps[0] };
-      for (const o of ps.slice(1)) for (const k of CHANGES) if (!same(values[k], o[k])) values[k] = o[k];
-      for (const k of CHANGES) if (e.patch[k] !== undefined) values[k] = e.patch[k];
-      for (const k of PER_CHANGE) values[k] = ps[0][k];
-    }
-    valuesAt.set(e.id, values);
-  }
-  const heads = out.filter(e => children.get(e.id).length === 0), headVals = heads.map(e => valuesAt.get(e.id)), values = {
-    ...headVals.at(-1) };
+  const heads = out.filter(e => children.get(e.id).length === 0), headIds = heads.map(e => e.id), writers = new Map();
+  const superseded = heads.length > 1 || out.some(e => e.parents.length > 1) ? supersededBy(out) : () => false;
+  const standing = (field, ids) => {
+    const found = [...new Set(ids.map(id => writers.get(id)[field]))];
+    return found.filter(w => !found.some(other => superseded(w, other))).sort(order);
+  };
+  for (const e of out) writers.set(e.id, Object.fromEntries(CHANGES.map(k => [k, !e.parents.length || e.patch[k] !== undefined ? e : standing(k, e.parents).at(-1)])));
+  const values = { ...genesis[0].patch };
   for (const k of CHANGES) {
-    const seen = [...new Map(headVals.map(v => [JSON.stringify(v[k] ?? null), v[k]])).values()];
-    if (heads.length > 1 && seen.length > 1) conflicts[k] = seen;
+    const found = standing(k, headIds), seen = new Map(found.map(w => [JSON.stringify(w.patch[k] ?? null), { id: w.id, at: w.at, value: w.patch[k] }]));
+    values[k] = found.at(-1).patch[k];
+    if (REVIEWED.includes(k) && seen.size > 1) conflicts[k] = [...seen.values()];
   }
+  if (heads.length > 1 && values.deleted && !conflicts.deleted) {
+    const removed = standing("deleted", headIds).at(-1), kept = standing("text", headIds).find(w => w !== removed && !superseded(w, removed) && !superseded(removed, w));
+    if (kept) conflicts.deleted = [{ id: kept.id, at: kept.at, value: false }, { id: removed.id, at: removed.at, value: true }];
+  }
+  const range = rangeOfAnchor(values, out);
+  if (range) values.range = range; else delete values.range;
   values.owner = PERSON;
   values.resolved = Boolean(values.resolved);
   values.deleted = Boolean(values.deleted);
@@ -111,7 +126,9 @@ function fold(entityId, events) {
 class CommentStore {
   constructor(app, { onChange = () => {}, logger = null, now = () => new Date() } = {}) {
     Object.assign(this, { app, onChange, logger, now, files: new Map(), events: new Map(), byEntity: new Map(), records: new Map(),
-      rootIds: new Set(), repliesByRoot: new Map(), held: new Map(), setAside: new Map(), loaded: false, loading: null, revision: 0, writes: Promise.resolve() });
+      rootIds: new Set(), repliesByRoot: new Map(), held: new Map(), setAside: new Map(), arrived: new Map(), unread: new Set(),
+      disposed: false, loaded: false, loading: null, revision: 0, writes: Promise.resolve(), sleep: ms => new Promise(done => setTimeout(done, ms)) });
+    this.retry = storeRetry(() => this.readAgain());
   }
   get adapter() { return this.app.vault.adapter; }
   owns(p) {
@@ -120,7 +137,18 @@ class CommentStore {
     const parts = p.slice(prefix.length).split("/");
     return parts.length === 2 && monthFolder(parts[0]) && FILE.test(parts[1]);
   }
-  load() { return (this.loading ||= this.readAll().then(() => { this.loaded = true; }).catch(err => { this.loading = null; throw err; })); }
+  load() { return (this.loading ||= this.readAll().then(() => this.catchUp()).catch(err => { this.loading = null; throw err; })); }
+  async catchUp() {
+    this.loaded = true;
+    const arrived = [...this.arrived];
+    this.arrived.clear();
+    for (const [p, removed] of arrived) await this.fileChanged(p, removed, { reread: true });
+  }
+  async readAgain() {
+    for (const p of [...this.unread]) await this.fileChanged(p, false, { reread: true });
+    if (!this.unread.size) this.retry.reset();
+  }
+  dispose() { this.disposed = true; this.retry.reset(); this.unread.clear(); }
   indexEvent(event) {
     this.events.set(event.id, event);
     let set = this.byEntity.get(event.entityId);
@@ -141,10 +169,22 @@ class CommentStore {
     for (let i = 0; i < paths.length; i += READ_BATCH) await Promise.all(paths.slice(i, i + READ_BATCH).map(p => this.readFile(p)));
     this.rebuild([...this.byEntity.keys()]);
   }
+  async notRead(p, error) {
+    const there = await this.adapter.exists(p).catch(() => true), known = this.events.get(this.files.get(p)) || null;
+    if (!there) this.unread.delete(p);
+    else if (!this.disposed) {
+      if (!this.unread.has(p)) this.logger?.warn?.("comments.event-unread", { path: p, reason: error?.code || error?.name || "Error" });
+      this.unread.add(p);
+      if (!known) this.setAside.set(p, { path: p, reason: error?.code || "UNREADABLE" });
+      this.retry.schedule();
+    }
+    return known;
+  }
   async readFile(p) {
-    let event = null, entityId = "";
+    let event = null, entityId = "", text;
+    try { text = await this.adapter.read(p); } catch (error) { return this.notRead(p, error); }
+    this.unread.delete(p);
     try {
-      const text = await this.adapter.read(p);
       if (text.length > EVENT_BYTES) throw coded("A comment event is at most 64 KiB.", "INVALID_EVENT");
       const value = JSON.parse(text);
       if (typeof value?.entityId === "string") entityId = value.entityId;
@@ -207,9 +247,10 @@ class CommentStore {
     this.revision++;
   }
   async fileChanged(p, removed = false, { reread = false } = {}) {
-    if (!this.owns(p) || !this.loaded) return false;
+    if (!this.owns(p) || this.disposed) return false;
+    if (!this.loaded) { if (this.loading) this.arrived.set(p, removed); return false; }
     if (!removed && !reread && this.files.has(p)) return false;
-    if (removed) this.setAside.delete(p);
+    if (removed) { this.setAside.delete(p); this.unread.delete(p); }
     const before = this.files.get(p) ? this.events.get(this.files.get(p))?.entityId : null;
     const entity = removed ? this.dropFile(p) : (await this.readFile(p))?.entityId || null;
     const touched = [...new Set([before, entity].filter(Boolean))];
@@ -236,13 +277,25 @@ class CommentStore {
   append(entityId, patch, { parents = [] } = {}) {
     return this.enqueueWrite(() => this.writeEvent(entityId, patch, parents));
   }
+  create(entityId, patch) {
+    return this.enqueueWrite(async () => { if (!this.byEntity.has(entityId)) await this.writeEvent(entityId, patch, []); });
+  }
+  async putInPlace(tmp, p) {
+    for (const wait of [...LOCK_WAITS, 0]) {
+      try { await this.adapter.rename(tmp, p); return; }
+      catch (error) { if (!wait || !LOCKED.includes(error?.code)) throw error; }
+      await this.sleep(wait);
+    }
+  }
   async writeEvent(entityId, patch, parents) {
     const at = this.now().toISOString(), id = newId();
     const event = validateEvent({ schema: 1, id, entity: "comment", entityId, at, parents: [...parents], patch });
     const p = recordPath(1, "comments", id, at), folder = p.slice(0, p.lastIndexOf("/")), tmp = `${folder}/.${id}.json.part`;
     await ensureFolder({ adapter: this.adapter }, folder);
-    await this.adapter.write(tmp, `${JSON.stringify(event, null, 2)}\n`);
-    try { await this.adapter.rename(tmp, p); } catch (error) { try { await this.adapter.remove(tmp); } catch {} throw error; }
+    try {
+      await this.adapter.write(tmp, `${JSON.stringify(event, null, 2)}\n`);
+      await this.putInPlace(tmp, p);
+    } catch (error) { try { await this.adapter.remove(tmp); } catch {} throw error; }
     this.files.set(p, id);
     this.indexEvent(event);
     this.rebuild([entityId]);

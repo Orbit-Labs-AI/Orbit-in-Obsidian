@@ -27,7 +27,9 @@ class GitSource {
   constructor(app, { createReader = o => new GitHistory(o), findGit = gitBinary, watch = watchHead } = {}) {
     Object.assign(this, { app, createReader, findGit, watch, located: null, reader: null, stopHead: null, disposed: false });
   }
-  locate() { return (this.located ||= this.find()); }
+  locate() {
+    return (this.located ||= this.find().then(found => { if (found.state === "failed") this.located = null; return found; }));
+  }
   async find() {
     const root = this.app?.vault?.adapter?.getBasePath?.();
     if (typeof root !== "string" || !root) return { state: "no-desktop" };
@@ -53,7 +55,11 @@ class GitSource {
       try { this.stopHead = this.watch({ root: found.top, onChange }); } catch { this.stopHead = null; }
     });
   }
-  async history(path, limit, { file = null, read = null } = {}) {
+  async arrivedSince(seen, head) {
+    if (!head || !SHA.test(seen)) return null;
+    try { return seen === head ? new Set() : await this.reader.reachable(seen, head); } catch { return null; }
+  }
+  async history(path, limit, { file = null, read = null, seen = "" } = {}) {
     const found = await this.locate();
     if (found.state !== "ok") return { changes: [], full: false, revision: "", state: found.state, shallow: false };
     const reader = this.reader, repoPath = found.prefix + path;
@@ -61,10 +67,10 @@ class GitSource {
       if (await reader.ignored(repoPath)) return { changes: [], full: false, revision: "", state: "ignored", shallow: found.shallow };
       const head = await reader.head();
       const commits = head ? (await reader.noteLog(repoPath, limit)).map(c => ({ ...c, login: GIT })) : [];
-      const changes = computeChanges(commits, repoPath).map(c => vaultChange(c, found.prefix)).filter(Boolean);
+      const changes = computeChanges(commits, repoPath, await this.arrivedSince(seen, head)).map(c => vaultChange(c, found.prefix)).filter(Boolean);
       const working = await this.working({ path, repoPath, head, file, read });
       const all = working ? [working, ...changes] : changes;
-      return { changes: all, full: commits.length >= limit, revision: `${head || ""}:${working?.head
+      return { changes: all, full: commits.length >= limit, head: head || "", revision: `${head || ""}:${working?.head
         || ""}`, state: all.length ? "ok" : head ? "untracked" : "no-commits", shallow: found.shallow };
     } catch (error) {
       if (this.disposed) throw error;

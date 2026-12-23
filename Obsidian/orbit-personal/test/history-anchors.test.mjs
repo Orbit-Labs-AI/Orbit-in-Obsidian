@@ -58,6 +58,7 @@ describe("Personal history versions for comment anchors", () => {
     const first = await source.versions(NOTE, { blob: blobId(ORIGINAL) }, { limit: 2 });
     assert.deepEqual(first.versions.map(item => item.id), ["git:c1", "sync:s1"]);
     assert.deepEqual([first.more, first.total], [true, 3]);
+    assert.equal(first.versions[1].blob, blobId(FIRST), "a version names its text, so the follower sees when a merge gave it another one");
     const rest = await source.versions(NOTE, { blob: blobId(ORIGINAL) }, { base: first.base.id, after: "sync:s1", limit: 2 });
     assert.deepEqual([rest.start.id, rest.start.text], ["sync:s1", FIRST]);
     assert.equal(rest.base.text, undefined);
@@ -117,17 +118,81 @@ describe("Personal history versions for comment anchors", () => {
     assert.deepEqual([chunk.versions.length, chunk.more, chunk.total], [32, true, 150]);
   });
 
-  it("binds by the note's digest, else by the nearest version that holds the quote once, and answers null without a history", async () => {
+  it("binds by the note's digest, else by the version nearest in time that the follower's locate accepts, and answers null without a history", async () => {
     const calls = { history: [], texts: [], disposed: 0 };
     const source = historyVersionSource({}, { open: fakeSession(changes, texts, calls) });
     assert.equal((await source.versions(NOTE, { hash: digest(FIRST) })).base.id, "sync:s1");
-    const near = await source.versions(NOTE, { hash: "unknown", at: BASE + 3600000 + 1, quote: "The quick brown fox jumps over the dog." });
-    assert.equal(near.base.nearest, true);
-    assert.equal(near.base.id, "git:c1");
+    const asked = [], locate = (text, when) => { asked.push(when); const at = text.indexOf("quick brown fox"); return at === -1 ? null : { from: at, to: at + 15, proof: 2 }; };
+    const near = await source.versions(NOTE, { hash: "unknown", at: BASE + 3600000 + 1, locate });
+    assert.deepEqual([near.base.id, near.base.nearest, near.base.from], ["git:c1", true, ORIGINAL.indexOf("quick brown fox")], "the version of the comment's time, not the newest one");
+    assert.deepEqual(asked, ["earlier", "later", "later"], "the follower says how much proof the time of a version asks for");
     const empty = historyVersionSource({}, { open: fakeSession([], {}, calls) });
     assert.equal(await empty.versions(NOTE, { blob: blobId(ORIGINAL) }), null);
     assert.equal(await source.versions(NOTE, {}), null);
     assert.equal(calls.disposed, 3);
+  });
+
+  it("goes on from the last version it followed when the first one is no longer kept", async () => {
+    const source = historyVersionSource({}, { open: fakeSession(changes.slice(2), texts, { history: [], texts: [], disposed: 0 }) });
+    const rest = await source.versions(NOTE, { blob: "gone" }, { base: "recovery:r0", after: "git:c1", limit: 8 });
+    assert.deepEqual([rest.start.id, rest.start.text, rest.versions.map(item => item.id), rest.more], ["git:c1", ORIGINAL, ["git:c2"], false]);
+  });
+
+  it("asks again for a history that could not answer: once soon after the start, when a source appears, and at most every five minutes", async () => {
+    let clock = BASE, wake = null, sync = null;
+    const events = [], calls = { history: [], texts: [], disposed: 0 }, found = [];
+    const app = { workspace: { trigger: name => events.push(name) }, internalPlugins: { getEnabledPluginById: id => (id === "sync" ? sync : null) } };
+    const source = historyVersionSource(app, { open: fakeSession(found, texts, calls), now: () => clock, setTimer: (fn, ms) => { wake = { fn, ms }; return 1; }, clearTimer() { wake = null; } });
+    const first = source.revision();
+    assert.equal(await source.versions(NOTE, { blob: blobId(ORIGINAL) }), null);
+    assert.equal(source.revision(), first, "the same question is not asked at once again");
+    assert.equal(wake.ms, 30000);
+    clock += wake.ms;
+    found.push(...changes);
+    wake.fn();
+    assert.deepEqual(events, ["orbit-history-source:changed"]);
+    const second = source.revision();
+    assert.notEqual(second, first);
+    assert.equal((await source.versions(NOTE, { blob: blobId(ORIGINAL) })).base.id, "git:c0");
+    clock += 86400000;
+    assert.equal(source.revision(), second, "an answer that was found is not asked for again");
+    sync = { getRemoteVaultId: () => "vault", getHistory() {}, getContentForVersion() {} };
+    const third = source.revision();
+    assert.notEqual(third, second, "Obsidian Sync connected");
+    assert.equal(await source.versions(NOTE, { blob: "unknown" }), null);
+    clock += 299999;
+    assert.equal(source.revision(), third);
+    clock += 1;
+    assert.notEqual(source.revision(), third);
+    source.dispose();
+    assert.equal(await source.versions(NOTE, { blob: blobId(ORIGINAL) }), null);
+  });
+
+  it("does not search a history again for a passage that no version holds, until the note has a new version", async () => {
+    const found = [...changes];
+    let clock = BASE, searched = 0;
+    const source = historyVersionSource({}, { open: fakeSession(found, texts, { history: [], texts: [], disposed: 0 }), now: () => clock });
+    const ask = async () => { clock += 60000; searched = 0; assert.equal(await source.versions(NOTE, { hash: "never saved", locate: () => { searched++; return null; }, binding: "one comment" }), null); return searched; };
+    assert.deepEqual([await ask(), await ask()], [4, 0]);
+    found.push(change("git:c1", "git:c0", 5 * 3600000, "git"), change("git:c0", "sync:s2", 6 * 3600000, "sync"));
+    texts["sync:s2"] = "Nothing alike.\n";
+    assert.equal(await ask(), 5);
+    delete texts["sync:s2"];
+    source.dispose();
+  });
+
+  it("reads a version again that could not be read once, for example while Obsidian Sync was offline", async () => {
+    let offline = true;
+    const open = () => ({
+      history: async () => ({ changes, full: false }),
+      versionTexts: async requests => new Map(requests.map(item => [item.key, offline ? { missing: true } : { text: texts[item.id] }])),
+      dispose() {},
+    });
+    const source = historyVersionSource({}, { open });
+    assert.equal(await source.versions(NOTE, { blob: blobId(ORIGINAL) }), null);
+    offline = false;
+    assert.equal((await source.versions(NOTE, { blob: blobId(ORIGINAL) })).base.id, "git:c0");
+    source.dispose();
   });
 
   it("a comment on a paragraph that is rewritten across two history versions stays on it and says that it changed", async () => {
