@@ -78,6 +78,7 @@ class ConfigSync {
     return kept;
   }
   lendHeld() { return this.heldFiles.lendHeld(); }
+  countedVersion(p) { return this.heldFiles.countedVersion(p); }
   takeOwnUpdate() { return this.heldFiles.takeOwnUpdate(); }
   restoreTrusted(p, options) { return this.heldFiles.restoreTrusted(p, options); }
   putFile(p, bytes, expected) { return this.heldFiles.writeFile(p, bytes, expected); }
@@ -432,6 +433,7 @@ class ConfigSync {
     try { await this._engJson("writeJson", SIGNERS_PIN, { schema: 1, root: "", commit: "", fingerprints: [], how: "cleared", at: Date.now() }); } catch {}
   }
   async afterCommit(staged, detail = {}) {
+    for (const p of pathsOf(staged)) this.heldFiles.clearTold(p);
     if (this.ready && pathsOf(staged).some(p => policy.samePath(p, policy.SYNC_FILE))) {
       void this.serial(async () => { await this.readSync(); this.resolveRole(); this.attempts.clear(); if (this.sync) await this.applyAll({ startup: false }); });
     }
@@ -564,7 +566,7 @@ class ConfigSync {
       void this.saveState();
     }
     void this.terms.follow(changes);
-    if (changed) { this._forgetRules(); this.auditCache = undefined; this.teamSettingsChanged(); }
+    if (changed) { this._forgetRules(); this.auditCache = undefined; this.memo.checked = ""; this.teamSettingsChanged(); }
   }
 
   async authorship(p, ctx = null, again = false) {
@@ -695,16 +697,17 @@ class ConfigSync {
     throw teamFileUnavailable();
   }
   async trustedText(p) {
-    if (!this.git) return null;
-    const who = await this.authorship(p);
-    if (who.unsettled) throw unsettled();
-    if (this.deviceTrusted()) {
-      if (!who.trusted) { this.reportUntrusted(p, who); return who.sha ? this.textAt(who.sha, p) : null; }
-      return fileText(this.adapter, p);
+    for (let tries = 0; this.git && tries < HEAD_TRIES; tries++) {
+      const head = this.currentHead(), who = await this.authorship(p), own = this.deviceTrusted();
+      if (who.unsettled) throw unsettled();
+      if (!own && who.untracked) return null;
+      if (!who.trusted) this.reportUntrusted(p, who);
+      const text = own ? await this.heldFiles.ownText(p, { head, passes: who.trusted }) : undefined;
+      if (text === undefined) return who.sha ? this.textAt(who.sha, p) : null;
+      if (this.currentHead() === head) return text;
     }
-    if (who.untracked) return null;
-    if (!who.trusted) this.reportUntrusted(p, who);
-    return who.sha ? this.textAt(who.sha, p) : null;
+    if (this.git) throw unsettled();
+    return null;
   }
   async textAt(sha, p) {
     const cl = policy.classify(p, this.configDir), k = cl?.kind;
@@ -1257,7 +1260,7 @@ class ConfigSync {
       if (this.syncError?.error === "missing") return;
       const files = changed || await trust.configHistory(this.git, context, this.trustOptions());
       await this.held.refresh();
-      const paths = [...files].filter(p => this.heldFiles.needsTrust(p) && !this.held.has(p) && !this.held.pending.has(p)), clean = [];
+      const own = this.heldFiles.ownDevice(), paths = [...files].filter(p => this.heldFiles.keepsInForce(p, own) && !this.held.has(p) && !this.held.pending.has(p)), clean = [];
       if (paths.length) {
         const authority = await this.trustAuthority(context);
         if (authority.error || authority.ambiguous || !authority.maintainers.length || (authority.roster && !this.rosterKnown())) return;
@@ -1276,15 +1279,15 @@ class ConfigSync {
     if (!Array.isArray(paths) || !paths.length) return [];
     await this.ensureState();
     this.invalidateTrust(paths);
-    const head = this.currentHead(), checked = paths.filter(p => this.heldFiles.needsTrust(p));
+    const head = this.currentHead(), inForce = list => { const own = this.heldFiles.ownDevice(); return [...list].filter(p => this.heldFiles.keepsInForce(p, own)); };
     let kept = [];
-    if (checked.length && this.git) {
+    if (this.git && inForce(paths).length) {
       if ((!this.sync && !this.syncError) || paths.some(p => policy.classify(p, this.configDir)?.file === "sync")) await this.readSync();
-      if (this.syncError?.error !== "missing") kept = await this.heldFiles.checkPulled(checked, before, here);
+      if (this.syncError?.error !== "missing") kept = await this.heldFiles.checkPulled(inForce(paths), before, here);
     }
     const covered = new Set(paths), delta = this.trustDelta;
     if (before && before === this.memo.checked && delta?.from === before && delta.head === head && delta.changed
-      && this.syncError?.error !== "missing" && [...delta.changed].every(p => !this.heldFiles.needsTrust(p) || covered.has(p))) this.noteChecked(head);
+      && this.syncError?.error !== "missing" && inForce(delta.changed).every(p => covered.has(p))) this.noteChecked(head);
     this.verifiedPull = { head, paths: covered };
     return kept;
   }

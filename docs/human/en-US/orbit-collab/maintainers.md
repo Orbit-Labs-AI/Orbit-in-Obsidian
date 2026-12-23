@@ -148,7 +148,7 @@ ssh-keygen -lf ~/.ssh/orbit_signing.pub
 - If somebody without a valid key changed the file at the same time as you, your version stays, and a conflict card shows you theirs.
 - For a second device or maintainer, add a line. For a new key, add its line, give Git the new key, then remove the old line.
 - Have at least two keys. If the only one is lost, every member has to trust a new one by hand, and you have to commit the team's files again.
-- A key with a passphrase must be in `ssh-agent`. If Git cannot sign, your changes of the team's files wait on your device.
+- A key with a passphrase must be in `ssh-agent`. If Git cannot sign, your changes of the team's files wait on your device. They stay in use there, also when somebody else changes the same file meanwhile.
 
 ## Change the maintainers
 

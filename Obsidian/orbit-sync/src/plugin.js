@@ -905,6 +905,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         foreignSigners: cfg("foreignSigners", false),
         afterRevert: ps => this.configSync?.afterRevert?.(ps),
         keepsLocal: cfg("keepsLocal", false),
+        countedVersion: cfg("countedVersion", undefined),
         settleConfig: cfg("settleConfig", null),
         members: () => this.membersList(),
         devices: () => {

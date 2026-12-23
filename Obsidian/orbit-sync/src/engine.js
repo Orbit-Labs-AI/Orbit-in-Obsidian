@@ -9,7 +9,7 @@ const {
   isAncestor, revParseHead, loginOf, lf, pathKey, bytesForBlob,
 } = require("./git");
 const { isProtected, topOf, keptFolder, KEPT_DIR } = require("./protection");
-const { isGitattributes } = require("./config-policy");
+const { isGitattributes, classify: teamFile } = require("./config-policy");
 const { doubtful, lostFiles } = require("./deletions");
 const { mergeFile, conflictsIn, copyPath, isCopyOf, extension } = require("./merge");
 const { movesToMerge } = require("./known-moves");
@@ -1643,6 +1643,7 @@ class SyncEngine {
     return pathClashes([...listed], changed, this.settings.configDir || ".obsidian");
   }
   isConfig(p) { return inConfig(p, this.settings.configDir) || isGitattributes(p); }
+  isJudged(p) { return this.isConfig(p) || Boolean(teamFile(p, this.settings.configDir)); }
   async settingsBefore(added, aside) {
     const here = new Map(), copies = new Map(aside.map(i => [i.path, i.copy]));
     for (const p of added.filter(i => this.isConfig(i))) {
@@ -1665,7 +1666,7 @@ class SyncEngine {
     }
   }
   async verifyPulledObsidian(changed, before, here = new Map()) {
-    if (!changed.some(p => this.isConfig(p)) || !this.hooks.verifyObsidian) return [];
+    if (!changed.some(p => this.isJudged(p)) || !this.hooks.verifyObsidian) return [];
     const res = await this.hooks.verifyObsidian({ changed, before, here, git: this.git });
     const raw = Array.isArray(res) ? res : (res?.rolledBack || res?.untrusted || []);
     const rolled = raw.map(i => (typeof i === "string" ? i : i?.path)).filter(Boolean);
