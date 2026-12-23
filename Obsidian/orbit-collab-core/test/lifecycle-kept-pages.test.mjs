@@ -138,15 +138,30 @@ for (const [when, rename] of Object.entries({
   assert.deepEqual([isOpen(alice), restores(alice), alice.textOf(page.path)], [true, ["alice:applied"], longer]);
 });
 
-test("nothing leaves the archive when a page stays that another member had archived, and the member is told", async t => {
+test("what went with an archived page comes back when it lives on under the name that another member gave it at the same time, and the archive keeps its copy", async t => {
+  const { alice, bob, history, vote, exchange } = await team(t), base = history.head;
+  await vote(alice);
+  const { documents: [{ to }] } = (await alice.service.apply({ action: "archive", paths: [PAGE] })).operation;
+  await bob.vault.rename(bob.file(PAGE), NEW);
+  bob.put(NEW, longer);
+  history.add([], { parents: [history.commit([["R", to, text, PAGE]], { parents: [base], minute: 1 }), history.commit([["R", NEW, longer, PAGE]], { login: "bob", parents: [base], minute: 1 })], minute: 2 });
+  await exchange();
+  await alice.service.keepPage({ path: to, was: PAGE });
+  assert.deepEqual([isOpen(alice), restores(alice), alice.notices], [false, [], []], "the copy in the archive is not the page that lives on");
+  await alice.service.keepPage({ path: NEW, was: PAGE });
+  await exchange();
+  assert.deepEqual([alice, bob].map(device => [isOpen(device), device.textOf(NEW), device.has(to), device.has(PAGE)]), [[true, longer, true, false], [true, longer, true, false]]);
+  assert.deepEqual([restores(alice), alice.notices], [["alice:applied"], ["Restored a new name.md with what went with it."]]);
+});
+
+test("what went with a page comes back, and nothing leaves the archive, when Git saw its archiving as a deletion", async t => {
   const { alice, bob, vote, merge } = await team(t);
   await vote(alice);
   const { documents: [{ to }] } = (await alice.service.apply({ action: "archive", paths: [PAGE] })).operation;
   bob.put(PAGE, longer);
   await merge([["alice", ["D", PAGE, text]]]);
   await alice.service.keepPage({ path: PAGE });
-  assert.deepEqual([alice.has(to), alice.textOf(PAGE), restores(alice), alice.has("Notes/a 2.md")], [true, longer, [], false]);
-  assert.match(alice.notices.at(-1), /restore it from its menu/);
+  assert.deepEqual([isOpen(alice), alice.has(to), alice.textOf(PAGE), restores(alice), alice.has("Notes/a 2.md")], [true, true, longer, ["alice:applied"], false]);
 });
 
 test("the member is told to look for it in the menu when nothing could be brought back", async t => {

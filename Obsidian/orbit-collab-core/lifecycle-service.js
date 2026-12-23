@@ -1233,24 +1233,25 @@ class LifecycleService {
       .map(op => ({ op, documents: op.documents.filter(d => isOpen(op, d)) })).filter(({ documents }) => documents.length);
   }
   async keptParts(page) {
-    const file = this.fileAt(page.path), parts = [], { moves } = this.plugin;
-    for (const { op, documents } of file ? this.removalsOf(page) : []) {
-      const entry = documents.find(d => moves.wasLastPage(d.path, { since: Date.parse(op.at) }, page));
-      if (!entry || await this.copyOf(entry)) continue;
-      this.judged.set(op.id + "\0" + nfc(entry.path), { file, isBack: true });
-      this.bump();
-      parts.push({ ...await this.stepsBack(op, [entry]), files: [], folders: [] });
+    const file = this.fileAt(page.path), now = await evidenceOf(this.app, page.path), parts = [];
+    for (const { op, documents } of now ? this.removalsOf(page) : []) {
+      const entry = documents.find(d => this.plugin.moves.wasLastPage(d.path, { since: Date.parse(op.at) }, page));
+      if (!entry) continue;
+      if (!await this.copyOf(entry)) this.judged.set(op.id + "\0" + nfc(entry.path), { file, isBack: true });
+      const was = evidenceFor(op, entry.path);
+      parts.push({ op, files: [], back: [{ entry, path: file.path, now, why: was.id && now.id && was.id !== now.id ? "other" : "" }], missing: [], folders: [] });
     }
+    this.bump();
     return parts;
   }
   async keepPage({ path, was = path }) {
     const page = { path, was };
     try {
       await this.load();
-      const [first] = this.removalsOf(page);
+      const [first] = this.docLive(path) ? this.removalsOf(page) : [];
       if (!first) return;
       while (this.applying) await this.applying.catch(() => {});
-      const { operations, left } = await this.restoreParts(() => this.keptParts(page), ({ why }) => why !== "other");
+      const { operations, left } = await this.restoreParts(() => this.keptParts(page), ({ why }) => !why);
       if (operations.some(o => o.items.length || o.attachments.length || o.errors.length) || left.length) this.tellRestored(base(path), { operations, left });
       else if (!operations.length && this.hasMore(first.op, first.documents)) this.tell(this.whyNot({ path, why: "changed" }, first.op));
     } catch (error) {

@@ -161,7 +161,7 @@ Source: `engine.js`, `engine-commit.js`, `move-steps.js`, `renames.js`, `engine-
 | `binary` | Our file and the copy | The copy goes | The copy takes the file's place | Both stay |
 | `deleted` | The file, though one side deleted it | It stays, and [what went with it](lifecycle.md#when-a-page-comes-back) comes back | It goes | |
 | `moved` | A folder with the name of our file, and our file as a copy | Both stay | | |
-| `special` | Both names of a file, or our link or submodule | It stays | | |
+| `special` | Both names of a file, or our link or submodule | It stays; if one name is in the archive, what went there with the page comes back to the other | | |
 
 2. A choice touches only what the conflict left: a passage between its recorded neighbours, a value that is still ours, a file that equals the version in the commit that brought the record. If it has changed since, or Git cannot tell, nothing happens and the card says why. `keep` then closes the conflict. The cards of one task can be settled in any order.
 3. A choice for a passage or a property goes through `rewriteNote` (see [Open notes](#open-notes)), never into an editor, so words that are typed in the open note stay. For every other choice they are saved first. The record goes last; if that fails, the same choice again only finishes it. A deleted file and a copy go to the trash.

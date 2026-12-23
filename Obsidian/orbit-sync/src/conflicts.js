@@ -46,6 +46,7 @@ function validRecord(v) {
   };
 }
 
+const isRenamed = ({ kind, base, path, ours, theirs }) => Boolean(kind === "special" && base && ours === path && theirs && theirs !== ours);
 const isProperty = ({ kind, pointer, quote, theirs }) => kind === "frontmatter" && !pointer && !MANAGED.test(quote + theirs);
 
 function atItsPlace(text, at, rec) {
@@ -211,13 +212,17 @@ class ConflictStore {
     this.files = files;
     this.loaded = true;
   }
-  placeOf(rec) {
+  placeOf(rec, name = rec.path) {
     const { moves } = this.identity || {}, isThere = path => Boolean(this.app.vault?.getAbstractFileByPath(path));
-    if (!moves) return isThere(rec.path) ? rec.path : "";
-    const places = rec.at ? moves.trail(rec.path, { since: rec.at, here: true }).filter(isThere) : [];
-    if (![rec.path, ...places].every(path => moves.ready(path))) return null;
+    if (!moves) return isThere(name) ? name : "";
+    const places = rec.at ? moves.trail(name, { since: rec.at, here: true }).filter(isThere) : [];
+    if (![name, ...places].every(path => moves.ready(path))) return null;
     if (places.length) return places.length === 1 ? places[0] : "";
-    return moves.resolve(rec.path, { sure: true }) || (moves.ready() ? "" : null);
+    return moves.resolve(name, { sure: true }) || (moves.ready() ? "" : null);
+  }
+  async tellKept(rec) {
+    const names = rec.kind === "deleted" ? [rec.path] : isRenamed(rec) ? [rec.ours, rec.theirs] : [];
+    for (const path of names.map(name => this.placeOf(rec, name)).filter(Boolean)) await this.identity?.references?.keepPage?.({ path, was: rec.kind === "deleted" ? rec.path : rec.base });
   }
   fileOf(rec) {
     const path = this.placeOf(rec);
@@ -370,8 +375,7 @@ class ConflictStore {
     if (refused) throw new Error(refusalText(refused));
     if (choice === "keep") {
       if (rec.kind !== "moved") await this.dropCopy(rec, await this.checkCopy(rec));
-      const kept = rec.kind === "deleted" && this.placeOf(rec);
-      if (kept) await this.identity?.references?.keepPage?.({ path: kept, was: rec.path });
+      await this.tellKept(rec);
       return this.remove(rec);
     }
     const file = this.fileOf(rec), successor = file ? null : this.app.vault.getAbstractFileByPath(rec.path), saved = this.appliedChoice(rec);
@@ -542,9 +546,8 @@ function fileWords(rec, { side, ours, theirs }) {
   }
   if (rec.kind === "moved") return { meta: t("@{login} made this file's name a folder; your file was saved as a copy.", { login: theirs }), actions: [["keep", t("Got it"), ""]] };
   if (rec.kind === "special") {
-    const renamed = rec.base && rec.ours === rec.path && rec.theirs && rec.theirs !== rec.ours;
     const label = fileName(rec.ours) === fileName(rec.theirs) ? path => path.split("/").join(" › ") : fileName;
-    const meta = renamed ? t("The same file was renamed to “{ours}” and “{theirs}”. Compare both saved versions before choosing a name.", { ours: label(rec.ours), theirs: label(rec.theirs) })
+    const meta = isRenamed(rec) ? t("The same file was renamed to “{ours}” and “{theirs}”. Compare both saved versions before choosing a name.", { ours: label(rec.ours), theirs: label(rec.theirs) })
       : t("The link or submodule changed on both sides; this version stays.");
     return { meta, actions: [["keep", t("Got it"), ""]] };
   }

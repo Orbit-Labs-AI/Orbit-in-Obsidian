@@ -882,6 +882,18 @@ describe("a history that several members wrote at once", () => {
     assert.equal(lifecycle.status(P).state, "deleted");
   });
 
+  for (const [archive, later] of [[2, "the new name"], [3, "the archive"]]) it(`leads to the page that lives on when one member archived it while another renamed it, on every device; ${later} was read last`, async t => {
+    const ARCHIVED = "Archive/2026-12-23-Budget/Notes/Budget.md", other = 5 - archive, file = [P, ARCHIVED, NEW];
+    const history = [on([], commit(1, [add(P, 1)])), on([1], commit(archive, [rename(P, ARCHIVED, 1)])), on([1], commit(other, [rename(P, NEW, 1)], { login: "bob" })), on([2, 3], commit(4, []))].sort((a, b) => a.at - b.at);
+    for (const from of [1, 2, 3, 4]) {
+      const git = branchedGit(history, { head: sha(from) }), { moves, lifecycle } = await opened(t, git, file.slice(1));
+      git.moveHead(sha(4));
+      await moves.refresh();
+      const { state, path: place } = lifecycle.status(P);
+      assert.deepEqual([state, place, moves.resolve(P), moves.resolve(P, { sure: true })], ["moved", NEW, NEW, null]);
+    }
+  });
+
   it("counts a page that two members deleted at once as deleted", async t => {
     const history = [on([], commit(1, [add(P, 1)])), on([1], commit(2, [remove(P, 1)])), on([1], commit(3, [remove(P, 1)], { login: "bob" })), on([2, 3], commit(4, []))];
     const { lifecycle } = await opened(t, branchedGit(history), []);

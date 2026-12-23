@@ -129,6 +129,16 @@ test("Identity hears which page stays before the card of a deleted file closes, 
   }
 });
 
+test("Identity hears of both names when a member settles the card of a page that got two", async t => {
+  const heard = [], c = await createConflicts(t, { identity: { version: 1, access: { can: () => ({ ok: true }) }, references: { keepPage: async page => { heard.push(page); } } } });
+  await c.forge(DELETED, { kind: "special", base: "notes/before.md", ours: DELETED, theirs: PASSAGE });
+  await c.store.resolve(c.record(DELETED).id, "keep");
+  assert.deepEqual([heard, c.closed(DELETED)], [[{ path: DELETED, was: "notes/before.md" }, { path: PASSAGE, was: "notes/before.md" }], true]);
+  await c.forge(PROPERTY, { kind: "special", base: "", ours: "", theirs: "" });
+  await c.store.resolve(c.record(PROPERTY).id, "keep");
+  assert.equal(heard.length, 2, "a link or submodule is no page");
+});
+
 test("a setting takes the other value only while it holds the one that the conflict kept", async t => {
   const chosen = await createConflicts(t);
   chosen.put(SETTING, chosen.text(SETTING).replace("anna", "carol"));
