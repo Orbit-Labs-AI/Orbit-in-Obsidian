@@ -1,82 +1,129 @@
 ---
 added: 2026-11-15
 updated: 2026-12-23
-origin: agent
-status: review
 ---
 
-# Orbit in Obsidian 团队协作版套件总览与快速上手
+# 开始使用 Orbit in Obsidian
 
-[English](../../en-US/orbit-collab/index.md) | 简体中文 · [智能体规范（英文）](../../../agent/orbit-collab/README.md)
+[English](../../en-US/orbit-collab/index.md) | 简体中文 · [全部文档](../../../README.zh-CN.md)
 
 > [!CAUTION]
-> 本文由 Agent 根据已核实的 Orbit in Obsidian 团队协作版 0.1.0-dev.20 源码整理更新，待人工审阅确认。
+> 本指南由 Agent 根据源码撰写，还没有人审阅过。
 
-**Orbit in Obsidian 团队协作版**（0.1.0 开发构建）是一套专为桌面端 Obsidian 打造的十合一团队协作插件套件，服务于人类成员与 AI Agent 共同维护的 Git 知识库。所有文稿均以纯文本 Markdown 保存在本地磁盘，所有协作记录均沉淀在透明可追溯的 Git 历史中；从页边批注、任务看板到 GitHub 拉取请求联动，全部原生运行于 Obsidian 内，无需依赖封闭的云端数据库。它的源码、发布版和安装程序位于 `Orbit-Labs-AI/Orbit-in-Obsidian` 仓库；2026-12-04 之前它们属于 `Orbit-Labs-AI/Orbit-Tools`，那之前发布的版本仍保留在那里。
+Orbit in Obsidian 团队协作版把一个 Obsidian 知识库变成团队共同工作的地方。每个人的电脑上都有一份完整的知识库，修改通过 Git 从一台电脑传到其他电脑，Orbit 不需要自己的服务器。笔记始终是普通的 Markdown 文件。Agent 也可以在同一个知识库里工作，它的权限和运行它的成员一样。
 
-## 为什么需要 Orbit in Obsidian 团队协作版
+## 你需要什么
 
-传统云文档便于多人批注与跟进待办，却将数据锁定在专有服务端，不仅在大规模知识库中响应迟缓，也让本地 AI 编程助手难以直接读写上下文。纯 Git 搭配原生 Obsidian 虽然兼顾了本地速度与文件自主权，但一旦遇到多人同时改写同一段落、移动目录或发起结构化审阅与投票，裸用 Git 便会频繁陷入冲突与沟通断层。
+- 一台 macOS、Windows 或 Linux 电脑，装有 Obsidian 1.14 或更新的版本。
+- Git 2.38 或更新的版本。Orbit Sync 用它共享知识库。
+- 一个 GitHub 账号。Orbit 靠你在那里的登录名认出你，所以一个人使用时也需要。
 
-Orbit in Obsidian 团队协作版在不引入中心化服务器的前提下弥合了这一鸿沟：
+## 加入团队
 
-- **本地优先的响应速度与自动 Git 收敛**：笔记直接从本地磁盘秒开；后台由 **Orbit Sync** 自动完成正文词级三路合并、YAML 属性与 JSON 记录结构化归并，并在不打断撤销栈的前提下无感更新已打开的编辑器标签页。
-- **人类文稿与 Agent 空间清晰分区**：**Orbit Split View** 在左侧导航栏将人工业务目录与英文 Agent 规范和记忆目录分层展示，配合 **Orbit Identity** 精准记录创作者归属、审阅轮次与目录写入权限。
-- **无需外部数据库的结构化协作**：任务事件、页边批注、审阅状态、投票决策与个人已读水位均以确定性文件存储在知识库协作目录中，天然支持离线处理、分支审计与历史快照恢复。
-- **打通知识库草稿与代码仓库最后一公里**：**Orbit Projects** 将知识库文件夹与 GitHub 仓库建立映射，团队可在草稿旁直接查阅议题与拉取请求，并将定稿文档安全脱敏后一键推送为代码仓库分支与拉取请求。
+团队的知识库里已经有 Orbit 和它的设置，你不用安装任何东西。
 
-## 四步快速上手
+1. 请维护者让你访问知识库在 GitHub 上的仓库，再把它克隆到你的电脑上。
+2. 在知识库的文件夹里告诉 Git 你是谁。这个地址可以在 GitHub 的邮箱设置里看到：
 
-### 1. 检查本地运行环境
+```sh
+git config user.email "<id>+<login>@users.noreply.github.com"
+```
 
-Orbit in Obsidian 团队协作版运行于 macOS、Linux 或 Windows 上的 **Obsidian 桌面端**（`1.5.0` 及以上版本；**Diagrams** 与 **Orbit Split View** 需要 `1.14.0` 及以上），并依赖系统已安装的 **Git** 命令行工具。请先克隆团队知识库仓库，并切换至共享协作分支（标准 Orbit 知识库中为 `collab` 分支）。
+3. 在 Obsidian 里选择“打开本地仓库”，再选择“信任仓库作者并启用插件”。
 
-### 2. 配置 Git 成员身份
+如果状态栏这时显示 **Orbit · 设置身份**，请看[你的名字](pages.md#你的名字)，那里说明还缺什么。Orbit 的新版本和团队设置的改动，会随同步一起到来。
 
-启动 Obsidian 前，请确认当前知识库仓库的 `git config user.email` 已配置为你的 GitHub 用户名对应邮箱或官方匿名邮箱（格式如 `<id>+<login>@users.noreply.github.com`）。**Orbit Identity** 启动时会自动读取本地 Git 配置来识别成员身份、标记文稿作者并过滤个人收件箱。
+## 在自己的知识库里安装 Orbit
 
-### 3. 启用套件插件
+1. 只有知识库是 Git 仓库时，Orbit 才能认出你。在知识库的文件夹里打开终端，如果它还不是仓库，先运行 `git init`，再用[上面](#加入团队)的命令告诉 Git 你是谁。
+2. 用 Obsidian 打开一次这个知识库，安装程序才能找到它。然后退出 Obsidian。
+3. 在[发布页面](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases)上打开最新的、名为“Orbit in Obsidian Team”的一项。下载 `orbit-installer-macos-linux.zip`，Windows 则下载 `orbit-installer-windows.zip`，然后解压。
+4. 启动安装程序，选择你的知识库。怎样启动要看那一项是什么：开发版在 GitHub 上标为“Pre-release”。
 
-一步安装程序会把十个插件装进笔记库。在 Orbit in Obsidian 团队协作版的发布页下载 `orbit-installer-macos-linux.zip`（macOS 和 Linux）或 `orbit-installer-windows.zip`（Windows），解压后双击 **Install-Orbit.command**（macOS）或 **Install-Orbit.cmd**（Windows），在 Linux 上运行 `./install.sh`。安装程序会列出 Obsidian 已知的笔记库并询问装到哪一个；写入任何文件之前，先用发布版的校验和核对每个下载的文件；保留插件原有的设置，不需要管理员权限，任何一步失败时都会让笔记库保持原样。在 Windows 上，如果磁盘无法解析某个库的最终路径，列表中会显示该库的完整文件夹路径，你仍可选择其他库。请先退出 Obsidian，或让安装程序等到你退出。与团队共享的笔记库由 Orbit Sync 带来插件，所以安装程序会拒绝这样的笔记库，什么也不改；只有确实要替换团队构建的维护者才加上 `--team-vault`（Windows 上为 `-TeamVault`），而且安装程序从不在团队笔记库中卸载插件。命令行选项：`--vault`、`--version`、`--pre`、`--dry-run`、`--offline`、`--uninstall`、`--yes` 和 `--downgrade`（Windows 上为 `-Vault`、`-Version`、`-Pre`、`-DryRun`、`-Offline`、`-Uninstall`、`-Yes`、`-Downgrade`）；私有仓库需要 GitHub 令牌（`GITHUB_TOKEN` 或 `GH_TOKEN`）或已登录的 GitHub CLI。安装程序会把这些插件加入笔记库已启用的第三方插件；如果该笔记库还没有开启第三方插件，请在 **设置 → 第三方插件** 中开启。
+| 系统 | 正式版 | 标为“Pre-release” |
+| --- | --- | --- |
+| macOS | 双击 `Install-Orbit.command` | 运行 `bash install.sh --pre` |
+| Windows | 双击 `Install-Orbit.cmd` | 运行 `.\Install-Orbit.cmd -Pre` |
+| Linux | 运行 `bash install.sh` | 运行 `bash install.sh --pre` |
 
-当十款插件安装至 `.obsidian/plugins/` 并在 Obsidian“第三方插件”面板启用后，工作区会自动就绪：
+“运行”是指在解压后的文件夹里打开终端，输入这条命令。在 Linux 上，安装程序需要 `curl` 和 `python3`。
 
-- **左侧边栏**：**Orbit Split View** 将顶层目录划分为上方常驻参考栏、中部业务切换栏与底部 Agent 专属区。
-- **底部状态栏与右侧边栏**：**Orbit Sync** 实时展示分支同步状态，**Orbit Notify** 汇总个人待办与团队动态。
-- **右侧栏与左侧功能区**（0.1.0-dev.19）：右侧栏默认放 **Orbit Notify** 和 **Orbit Comments**，每台设备只添加一次；左侧功能区有 Notify 的铃铛按钮和 Comments 的对话气泡按钮，各自在右侧栏打开并聚焦对应的页面。Obsidian 的反向链接、出链和大纲不再每次启动都回来；你打开并点击过一次的会保留，你关掉的默认页面也不会被强行加回。**应用团队布局**会恢复默认设置。
-- **编辑器右侧页边**：**Orbit Comments** 在打开的文稿旁挂载便签式讨论轨与 Git 行级变更指示条。
+5. 用 Obsidian 打开知识库。如果它询问，选择“信任仓库作者并启用插件”。如果没有询问，到 Obsidian 的设置里看看“第三方插件”是否已经启用。
 
-首次启动时，**新手指南** 会介绍套件，并提供这些控件的导览（见[首次启动：新手指南与导览](identity-and-sync.md#首次启动新手指南与导览)）。
+- 如果安装程序说没有可用的版本，是因为启动时没有加 `--pre`。这时它只找正式版。
+- 它会用这次发布的校验和核对每个下载的文件。你的设置和其他插件保持不变。任何一步失败，它都会把一切恢复原样。
+- 要更新，再运行一次。要移除插件，运行时加上 `--uninstall`。插件的设置和你的笔记都会保留。
+- 如果仓库是私有的，先用 `gh auth login` 登录，或者把令牌放进 `GITHUB_TOKEN`。
+- 它不会安装到团队的知识库里，因为那里的插件由 Orbit Sync 带来；也不会安装到正在使用个人效率版的知识库里。
 
-### 4. 按需联动 GitHub 账号
+想和别人共享这个知识库，请接着看[建立团队知识库](maintainers.md#建立团队知识库)。
 
-若团队通过 **Orbit Projects** 将知识库目录绑定到了 GitHub 仓库，只要本机已登录 GitHub CLI（`gh auth login`）或配置了 Git 凭据助手，便无需手动粘贴令牌。在默认自动模式下，**Orbit Projects** 会按当前知识库识别出的成员账号自动匹配本机对应的 GitHub 凭据。
+### 安装程序的选项
 
-## 十大插件能力矩阵
+| macOS 和 Linux | Windows | 作用 |
+| --- | --- | --- |
+| `--vault <folder>` | `-Vault <folder>` | 直接使用这个知识库，不再询问 |
+| `--pre` | `-Pre` | 也考虑开发版 |
+| `--version <version>` | `-Version <version>` | 只安装指定的版本 |
+| `--dry-run` | `-DryRun` | 核对下载的文件，显示会改动什么，但不做任何改动 |
+| `--downgrade` | `-Downgrade` | 允许安装比现有版本更旧的版本 |
+| `--offline <folder>` | `-Offline <folder>` | 从这个文件夹里取发布的文件，不从 GitHub 下载 |
+| `--yes` | `-Yes` | 什么都不问。如果你有多个知识库，还要用 `--vault` 指定一个 |
+| `--uninstall` | `-Uninstall` | 移除插件 |
+| `--team-vault` | `-TeamVault` | 仅供[维护者](maintainers.md#发布插件)使用：替换整个团队的插件 |
 
-十款插件共享统一的视觉令牌与能力注册总线，同时保持模块解耦——停用任意可选插件均不会导致其余插件报错崩溃。
+## 第一天
 
-| 插件名称 | 界面位置 | 核心协作能力 | 独立运行表现 |
-| --- | --- | --- | --- |
-| **Orbit Identity** | 设置面板、命令面板、后台服务 | 从 Git 配置解析 GitHub 登录名，维护成员花名册与目录权限规则、人员属性（`Author`、`Owner`、`Reviewer`）以及新手指南和导览，连同关联内容一起归档、删除和恢复文档，管理协作事件存储，并提供本地 Agent 桥接入口。 | 团队身份与共享协作存储的核心提供方。 |
-| **Orbit Sync** | 状态栏、同步浮层、恢复弹窗 | 后台定时执行 Git 拉取、三路词级与结构化合并及推送，拦截批量误删与越权修改，并自动保持 `私有/` 目录仅留本机。 | 未启用花名册时仍可作为通用 Git 知识库同步引擎独立工作。 |
-| **Orbit Split View** | 左侧三栏文件资源管理器 | 分离常驻参考区、26 px 横向滚动业务图标栏与底部 Agent 区；提供待审阅与日志筛选开关及右键本栏选项。 | 可在任意知识库中按自定义分类规则独立使用。 |
-| **Orbit Board** | 独立看板标签页与侧边视图 | 将共享任务投射为列表、表格、看板与白板四种视图，支持阻塞依赖、到期提醒与个人看板投影；**与我相关**列出等你处理的事项，**留言板**收着团队的通知。 | 当 Identity 未启用时平稳展示说明态，不产生异常报错。 |
-| **Orbit Comments** | 页面按钮、编辑器页边、评论侧栏与修改记录 | 把讨论锚定到文字和整个结构（Mod+Shift+K），可跨段落和富格式内容；在评论侧栏中列出讨论；在修改记录中标出每条评论针对的版本；Agent 的评论带有它们的标签。 | 当 Identity 未启用时保留只读浏览或暂停写入操作。 |
-| **Orbit Decisions** | 决策中心视图与内嵌 `/投票` 卡片 | 支持单选与多选去中心化团队投票（格式二支持就地修订、决策关联与平票裁决），内置法定人数、截止时间与审阅变更轨迹。 | 可独立读取决策记录，并在投票时严格校验成员身份。 |
-| **Orbit Notify** | 右侧通知收件箱与统计标签页 | 将提及、指派、审阅与投票整合为与看板面板一一对应的待办清单，以卡片显示评论并接收留言板的通知，自动去重 Git 动态，并输出经校准的六维团队活跃度看板。 | 独立展示磁盘已有的本地通知与 Git 写作统计。 |
-| **Orbit Projects** | 项目工作区视图与文件夹右键菜单 | 将知识库目录绑定至 GitHub 仓库，先显示本设备保存的议题与拉取请求列表并在后台更新，提供一步操作，在 **Orbit Notify** 中提示审阅请求，并将脱敏后的文稿发布为拉取请求。 | 凭本机 GitHub 凭据浏览绑定仓库；涉及共享写入时严格校验权限。 |
-| **Diagrams** | 阅读视图与实时预览代码块 | 为 Obsidian 用 Mermaid（1.14 及更早）或 Pele（1.15 起）绘制的图表配色并调整尺寸，提供可缩放、拖动的全尺寸视图，只在笔记需要时加载渲染器，并支持知识库专属热力图与目录树块。 | 零网络依赖，可在任意 Obsidian 知识库中独立运行。 |
-| **Orbit Cards** | 阅读视图与实时预览嵌入块 | 将 X（Twitter）、GitHub 议题/拉取请求/仓库链接及常规网页转化为可拖拽调宽的本地缓存预览卡片。 | 可在任意 Obsidian 知识库中独立运行。 |
+你刚开始使用时，**新手指南**会在启动后不久自动打开；在团队里，它会等到第一次同步完成。它列出最初的几个步骤，做完一步就打一个勾。**带我看看**会带你认识窗口的各个部分。如果暂时不想共享自己的知识库，选择**先一个人使用**。
 
-## 按场景选择下一篇指南
+Orbit 的界面默认是中文。想用英文，就打开 Orbit Identity 的设置，修改**语言**（在英文界面里叫 Language）。
 
-你可以根据手头任务直接进入对应的专题指南：
+| 位置 | 那里有什么 |
+| --- | --- |
+| 左侧边栏 | 文件，分成几栏：给人用的在上面，Agent 和插件的在下面 |
+| 最左边的功能区 | 看板、通知、评论和 GitHub 的按钮 |
+| 右侧边栏 | 通知收件箱，以及当前页面的评论。Obsidian 自带的标签页，例如“反向链接”和“大纲”，一开始是关闭的。打开一个并点击它的内容，它就会留下 |
+| 页面开头 | 谁写了它，由谁负责，谁来审阅 |
+| 页面右边缘 | 这个页面的评论和修改记录 |
+| 底部的状态栏 | 你的名字、有多少事在等你，以及知识库上次同步的时间 |
 
-- **一站式查阅双版本全部功能、入口与设置**：阅读 [功能全景手册（团队协作版与个人版）](features.md)。
-- 想了解各个插件怎样协同工作，请阅读[架构](../../../agent/orbit-collab/architecture.zh-CN.md)。
-- **配置目录负责人、处理同步拦截或恢复历史快照**：阅读 [身份归属与自动同步指南](identity-and-sync.md)。
-- **高效使用三栏目录、绘制跨平台图表或插入链接卡片**：阅读 [三栏导航、图表与智能卡片](navigation-and-content.md)。
-- **在多视图看板管理任务、发起页边审阅、组织投票或查看统计**：阅读 [任务看板、页边批注、决策与通知](collaboration-workflows.md)。
-- **绑定知识库目录与代码仓库、查阅拉取请求或外发规格文档**：阅读 [项目工作区与 GitHub 协作指南](projects-and-github.md)。
-- **通过命令行调用协作桥接或参与插件源码开发**：前往英文版 [Orbit in Obsidian 团队协作版 Agent 规范目录](../../../agent/orbit-collab/README.md)。
+可以先试试这些：
+
+| 试一试 | 详细说明 |
+| --- | --- |
+| 在页面里写点什么。几秒后其他人就能看到，不需要保存，也不需要发送 | [你的名字和你的页面](pages.md)、[同步](sync.md) |
+| 点击铃铛，看看什么事在等你 | [通知收件箱](notifications.md) |
+| 选中一段文字，写一条评论 | [评论与修改记录](comments.md) |
+| 打开看板，点击**新建任务** | [任务与看板](tasks.md) |
+| 团队需要做决定时，在页面里输入 `/vote` | [决策与页面审阅](decisions.md) |
+
+最好先知道：
+
+- 有这个知识库的人，都能读到里面的一切。只给自己看的内容，放进知识库顶层的 `私有` 文件夹。它从不离开你的电脑。
+- 如果你不能编辑某个页面，正文上方会有一栏写明由谁负责，见[不能编辑页面时](pages.md#不能编辑页面时)。
+- 你自己要在知识库里使用 Git 时，先[暂停同步](sync.md#暂停)。
+- 如果已经读过的内容又显示为未读，请检查电脑的日期和时间。时钟调准后，已读标记就会恢复。
+
+## 每个插件做什么
+
+| 插件 | 作用 | 指南 |
+| --- | --- | --- |
+| **Orbit Identity** | 知道你是谁。记下谁写了页面、由谁负责，并告诉你能不能编辑它 | [你的名字和你的页面](pages.md) |
+| **Orbit Sync** | 把你的修改发给其他人，也取回他们的修改。两个人改同一个页面时，把两边合在一起 | [同步](sync.md) |
+| **Orbit Split View** | 把文件列表分成几栏。移动、归档和找回文件 | [文件与文件夹](files.md) |
+| **Orbit Board** | 把所有笔记里的任务显示为列表、表格、看板或白板 | [任务与看板](tasks.md) |
+| **Orbit Comments** | 在正文旁边讨论，并显示谁改过页面 | [评论与修改记录](comments.md) |
+| **Orbit Decisions** | 让团队在页面里投票 | [决策与页面审阅](decisions.md) |
+| **Orbit Notify** | 告诉你什么事在等你、有什么新消息，并显示整个团队做了什么 | [通知收件箱](notifications.md)、[团队动态与统计](activity.md) |
+| **Orbit Projects** | 把 GitHub 的议题和拉取请求显示在笔记旁边，也能把页面发布到那里 | [项目与 GitHub](projects.md) |
+| **Orbit Cards** | 把链接显示为卡片：X 帖子、GitHub 条目、网页 | [卡片和图表](cards-and-diagrams.md) |
+| **Diagrams** | 让图表使用你的主题配色，还能绘制热力图和文件夹地图 | [卡片和图表](cards-and-diagrams.md#图表) |
+
+Orbit Board、Orbit Comments、Orbit Decisions 和 Orbit Notify 需要 Orbit Identity。其余 5 个插件在不属于团队的知识库里也可以单独使用。
+
+## 接下来看什么
+
+- 你负责维护团队的知识库：[维护者指南](maintainers.md)。
+- 有 Agent 和你一起工作：[桥接参考](../../../agent/orbit-collab/agent-bridge-reference.md)（英文）列出它能请 Orbit 做的事。
+- 你一个人使用，不想要 Git，也不想要账号：[个人效率版](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/README.zh-CN.md)。
+- 你在找别的内容：[全部文档](../../../README.zh-CN.md)。
