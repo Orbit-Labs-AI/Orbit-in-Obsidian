@@ -49,7 +49,6 @@ function nameIndex(files, readFile) {
 }
 
 function nameSites(file, text, missing) {
-  if (file === "Obsidian/orbit-collab-core/CONTRACT.md") return [];
   const sites = [];
   let older = 0;
   for (const row of markdown(text)) {
@@ -68,7 +67,7 @@ function nameSites(file, text, missing) {
   return sites;
 }
 
-describe("names in active pages outside the changelogs and the legacy Team contract", () => {
+describe("names in active pages outside the changelogs", () => {
   it("finds planted stale files, calls, events, keys, constants, error codes and builds, but accepts tests and assembled events", () => {
     const source = {
       "src/known.js": "const prefix = 'orbit-demo:', part = 'ready', start = 'orbit-', rest = 'demo:changed';",
@@ -86,15 +85,6 @@ describe("names in active pages outside the changelogs and the legacy Team contr
       "unknown file: gone.js", "unknown function: api.staleCall()", "unknown event: orbit-demo:removed",
       "unknown key: orbit-old-key", "unknown identifier: oldFlag", "unknown identifier: NO_SUCH_ERROR",
       "build outside Older builds: 0.1.0-dev.3", "build outside Older builds: dev.4",
-    ]);
-  });
-
-  it("only the legacy Team contract can retain historical names and builds outside Older builds", () => {
-    const sample = "`oldField` 0.1.0-dev.1";
-    const check = nameIndex([], () => "");
-    assert.deepEqual(nameSites("Obsidian/orbit-collab-core/CONTRACT.md", sample, check), []);
-    assert.deepEqual(nameSites("docs/CONTRACT.md", sample, check).map(site => site.key), [
-      "build outside Older builds: 0.1.0-dev.1", "unknown identifier: oldField",
     ]);
   });
 

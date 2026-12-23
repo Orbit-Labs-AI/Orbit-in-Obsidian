@@ -12,6 +12,7 @@ const {
   createAction, actionLine, actionFile, chk, pick, S, DAY, UNDO_TAKEOVER_MS, undoDue, pendingOn,
 } = require("./lifecycle-records");
 const { t } = require("../orbit-core/runtime/i18n");
+const { isIndexCompleteSoon } = require("../orbit-core/runtime/metadata-index");
 const { taskStoreOf } = require("../orbit-core/collab/document-store");
 const { OPEN_NOTE_CHANGED, saveOpenNote } = require("../orbit-core/storage/open-editor");
 const { BLANK, isPage, isRow, keyOf: ik, attachmentKey, planOf, shapeOf, evidenceFor, isTaken, isSame, sameDocument, begin, byFacts, byPerson, byRetry, perform, abandoned, rivalOf, whereIs, returning } = require("./lifecycle-steps");
@@ -21,7 +22,7 @@ const { syncRuns, withSyncHold, settleHold } = require("./sync-hold");
 const { stateOnDisk } = require("./operation-state");
 const { documentIdIn, evidenceOf, filesBelow, takeInOneTurn } = require("./file-evidence");
 const { _p: { at } } = require("./path-moves");
-const { pathKey, plan, scan, evaluate, isLocked, pointersOf, createRegistry, builtInProviders, graphOf, _ } = require("./reference-providers");
+const { pathKey, plan, scan, evaluate, isLocked, pointersOf, mayMissUses, createRegistry, builtInProviders, graphOf, _ } = require("./reference-providers");
 const { directories, loadRecords, statK } = require("./lifecycle-load");
 const { promotedKey, resolveFacts, stampFor, unfinished } = require("./lifecycle-facts");
 const { STEP_DO, STEP_UNDO, ownRecord, readForUndo, requireReadable } = require("./lifecycle-items");
@@ -544,6 +545,8 @@ class LifecycleService {
         else for (const to of targets) links.push({ from: f.path, to, attachment: isAtt(to) });
       }
     }
+    const linksUnread = !await isIndexCompleteSoon(app);
+    if (linksUnread) info(pl, "links-unread");
     for (const [fr, ts] of Object.entries(app.metadataCache?.resolvedLinks || {})) if (!skip(fr) && !inStore(fr)) {
       for (const to of Object.keys(ts || {})) if (to !== fr && !skip(to)) links.push({ from: fr, to, attachment: isAtt(to) });
     }
@@ -557,7 +560,7 @@ class LifecycleService {
     try { boards = (await ws?.boardLayout?.())?.nodes || []; } catch {}
     if (canvasChange !== this.canvases.lastChange) unchecked.push(this.canvases.lastChange.path);
     if (unchecked.length) warn(pl, "canvas-unchecked", null, { count: unchecked.length, paths: unchecked.slice(0, 5) });
-    return graphOf({ ...this.recordsNow(extra), canvasChange, unchecked, files, links, boards, anchors, cold: safe(() => jn?.coldTopics?.({})?.topics, []) }, this.registry);
+    return graphOf({ ...this.recordsNow(extra), canvasChange, unchecked, linksUnread, files, links, boards, anchors, cold: safe(() => jn?.coldTopics?.({})?.topics, []) }, this.registry);
   }
   isReturned(p) {
     const at0 = nfc(p), { tracked, recorded, returns } = this.facts(), { moves } = this.plugin;
@@ -801,7 +804,7 @@ class LifecycleService {
         if (n.home && this.refusal("edit", n.home.path)?.reason === "loading") throw new Halted(t("Access rules are still loading. Wait a moment and try again."));
         return false;
       },
-      isFree: async (op, p) => { const { g } = await after(op); return !g.unchecked.length && g.canvasChange === this.canvases.lastChange && !this.isUsed(p) && ![...(g.usersOf.get(pathKey(p)) || [])].some(user => g.docs.get(user)?.state === "live"); },
+      isFree: async (op, p) => { const { g } = await after(op), isKnown = !mayMissUses(g) && await isIndexCompleteSoon(this.app); return isKnown && g.canvasChange === this.canvases.lastChange && !this.isUsed(p) && ![...(g.usersOf.get(pathKey(p)) || [])].some(user => g.docs.get(user)?.state === "live"); },
       forget: async (op, pages) => {
         const store = taskStoreOf(this.app), recorded = this.facts().recorded.get(op.id);
         for (const { path, doc } of pages) {

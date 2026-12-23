@@ -28,6 +28,8 @@ added: 2026-12-23
 | 视图关闭，或重新绘制某个组件 | 用旧组件的 `destroy()`、`dispose()` 或 `disconnect()` 结束它。否则图表、长列表和 `rowNav` 会继续监视各自的元素 |
 | 按键会关闭或发送内容 | `ui/composition.js` 的 `composingKey(event)` 为 true 时不处理这个按键：它属于输入法，例如用来关掉候选框的 Escape。自己写的、带输入框的对话框要继承同一文件里的 `typingModal(Modal)`，因为 Obsidian 收到这个 Escape 会关闭对话框。`dialog`、各种选择器和 `floating` 已经做好这两点 |
 | 语言改变 | 收到 `orbit-language:changed` 时重新绘制。组件一直显示当初传入的文字。只创建一次组件的视图调用 `runtime/visibility.js` 的 `rebuildView(this)`：标签页会重新打开一次，和移动窗口之后一样 |
+| 登录了另一个账号 | 带输入框的对话框画好后，调用一次 `collab/open-draft.js` 的 `showToAuthor(dialog, { actor, author, head })`；只以它返回的 `author` 的名义保存；文字已保存或对话框关闭时调用它的 `end()`。另一个账号看到的是一句话，不是这些输入框；作者回来后，输入框也会回来。每换一个账号就重新绘制的视图，为每个账号各留一份草稿 |
+| 对话框关闭时还有未保存的文字 | 可以用 `collab/closed-draft.js` 的 `offerDraft(target, { owner, authors, actor, run, reopen })` 提供找回：保留 10 秒；如果这时登录的是另一个账号，则一直留到作者回来 |
 | 标签页移到另一个窗口 | 在 `onOpen()` 里调用 `rebuildWhenMoved(this)`。组件的计时器和观察器属于绘制它的那个窗口，所以标签页会在新窗口里重新打开一次。还没保存的内容通过 `getEphemeralState()` 带过去 |
 | 视图隐藏 | 把工作交给 `whenVisible(view, work)`，等视图显示时再做；需要反复检查的事交给 `pollWhileVisible(work, { intervalMs, view })`。两者都随视图结束 |
 | 操作或加载失败 | 抛出 `runtime/error-text.js` 的 `memberError(text, cause)`、一次拒绝（`requestRefusal`），或者消息已收进词典的错误。遇到其他错误，`dialog`、`loadSurface`、`composer` 和选择对话框只说没有成功，详细情况记入诊断。自己的界面或通知用 `ui/action-error.js` 的 `actionError(err, win, event, action)` 取得同样的文字，原因以 `event` 记入诊断。供其他插件调用的函数用同一文件的 `inActionWords(work)` 执行，对方才能把原因显示出来 |

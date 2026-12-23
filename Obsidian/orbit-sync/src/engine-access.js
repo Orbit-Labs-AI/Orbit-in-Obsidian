@@ -142,10 +142,13 @@ class AccessPart {
     await this.rememberMoves(held);
     const skip = new Set(this.emptied.paths());
     for (const e of held.values()) { skip.add(e.path); if (e.from) skip.add(e.from); }
-    const out = stage.filter(p => !skip.has(p));
+    const out = stage.filter(p => !skip.has(p)), changed = new Set([...skip, ...candidates.keys(), ...entries.flatMap(e => [e.path, e.from])]);
+    await index.take(out.filter(p => this.heldConflicts.count(p)));
+    const { files, waits } = await this.heldConflicts.release(new Set(out.filter(p => !index.left.has(p))), changed);
+    for (const p of waits) held.set(p, { path: p, action: actionOf(p), owners: [], reason: "merge", mixed: false });
+    if (waits.size) this.dirty = true;
     await this.settleAccess(held);
-    out.push(...await this.heldConflicts.release(new Set(out), skip));
-    return out;
+    return [...out.filter(p => !waits.has(p)), ...files];
   }
 
   holdUnjudged(stage, actionOf, held, since = this.clock.now()) {
@@ -372,7 +375,15 @@ class AccessPart {
   }
   clearAccessNotes() { this.set({ accessNotes: [] }); return []; }
 
-  noteRenames(pairs) { if (Array.isArray(pairs)) this.renames.note(pairs, this.clock.now()); }
+  noteRenames(pairs) {
+    if (!Array.isArray(pairs)) return;
+    this.renames.note(pairs, this.clock.now());
+    void this.saveRenames();
+  }
+  noteDeletion(path) { this.renames.noteDeletion(path, this.clock.now()); }
+  async saveRenames() {
+    if (this.gitDir) await this.renames.save(this).catch(err => this._log("warn", "sync.renames-unsaved", { error: errCode(err) }));
+  }
 
   renamePairs(ctx, actor, staged = []) {
     if (!actor) return [];

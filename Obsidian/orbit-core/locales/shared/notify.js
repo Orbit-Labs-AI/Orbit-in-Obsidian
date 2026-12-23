@@ -106,6 +106,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Changes need a desktop vault that is a Git repository.": "查看修改需要桌面端的库，且库是一个 Git 仓库。",
   "This change is unavailable.": "这次修改已无法读取。",
   "This note is over 1 MiB, so its changes are not shown.": "这篇笔记超过 1 MiB，不显示修改。",
+  "Edit history covers the latest {count} commits. Older changes may be missing.": "修改记录只读取最近 {count} 次提交，更早的改动可能未显示。",
   "Enable Orbit Identity to see the changes of a note.": "请先启用 Orbit Identity，再查看笔记的改动。",
   "Since last look": "自上次查看",
   "Last 7 days": "7 天",

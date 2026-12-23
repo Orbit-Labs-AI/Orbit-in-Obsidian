@@ -99,7 +99,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 
 | Operation | Parameters | Answer and rules |
 | --- | --- | --- |
-| `lifecycle.impact` | `action`, `paths`, `choices` | What would go with these pages and folders; changes nothing. `action` is `archive` (default) or `delete`. `items` have a `key`, a `title`, the `choice` that stands and in `may` what is allowed; `attachments` and `links` follow |
+| `lifecycle.impact` | `action`, `paths`, `choices` | What would go with these pages and folders; changes nothing. `action` is `archive` (default) or `delete`. `items` have a `key`, a `title`, the `choice` that stands and in `may` what is allowed; `attachments` and `links` follow. While `attachments.unchecked` names canvases that cannot be read, or `attachments.linksUnread` is `true` because Obsidian is still reading the notes, every attachment stays |
 | `document.archive` | `paths`, `choices`, `to`, `dryRun`, `agent` | Moves pages and folders into the archive with what belongs to them. `to` is the new place there, for exactly one path. Answers `{ dryRun, operation, impact }` |
 | `document.delete` | `paths`, `choices`, `dryRun`, `agent` | The same, but the files go to the trash that Obsidian is set to. A decision or thread is deleted only when `choices` says so, else archived |
 | `document.restore` | `path`, `operationId`, `accept`, `dryRun` | Brings back an archived page with what went with it, by its old or its present `path` or by `operationId`; for a deleted page that is back already, what went with it. See rule 4 |

@@ -7,6 +7,7 @@ module.exports = Object.assign({}, require("./common"), require("../shared/notif
   "Orbit could not release Orbit Sync after a document operation. Your changes are saved; check the sync status.": "文档操作后未能解除对 Orbit Sync 的占用。更改已保存，请检查同步状态。",
   "Orbit on the devices of {people} will try again after syncing. A maintainer’s device can take over after a day.": "{people} 的设备同步后会自动重试。一天后，维护者的设备也可以接手。",
   "Orbit could not check {files}, so it will keep the attachments that those canvases might use.": "Orbit 无法检查画布 {files}，会保留这些画布可能使用的附件。",
+  "Obsidian is still reading the links of your notes, so Orbit cannot tell yet which attachments other notes use. All of them stay.": "Obsidian 还在读取笔记里的链接，Orbit 暂时无法判断哪些附件还有其他笔记在用，所以附件全部保留。",
   "{path} is not a live document or folder outside Orbit's store. Nothing was changed.": "{path} 不是 Orbit 存储目录外的未归档文档或文件夹，没有做任何更改。",
   "Choose one document or folder and a destination inside the archive. Nothing was changed.": "请选择一个文档或文件夹，并将目标位置设在归档目录内。没有做任何更改。",
   "Name the documents or folders as a list of vault paths.": "请以库内路径列表给出文档或文件夹。",

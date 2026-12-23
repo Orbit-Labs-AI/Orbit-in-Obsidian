@@ -358,7 +358,7 @@ class OrbitIdentityPlugin extends Plugin {
       isAdmin: l => this.isAdmin(l === undefined ? this.getActor() : l),
       deviceId: () => (this.disposed ? null : this.deviceId()),
       build: this.suiteBuild(),
-      moves: Object.freeze({ version: 1, ...bindLazy(() => this.moves, ["resolve", "history", "list", "trail", "livesOn", "leftFrom", "isCommitted", "isLater", "current"]), ready: path => this.moves.isRead(path) }),
+      moves: Object.freeze({ version: 1, ...bindLazy(() => this.moves, ["resolve", "history", "names", "list", "trail", "livesOn", "leftFrom", "isCommitted", "isLater", "current"]), ready: path => this.moves.isRead(path) }),
       documentLifecycle: Object.freeze({
         version: 1,
         status: (p, record) => this.lifecycleCall(() => this.lifecycle.status(p, record), { state: "unknown", path: p, from: p, at: null, by: null, commit: null }),
@@ -1217,7 +1217,7 @@ class OrbitIdentityPlugin extends Plugin {
     if (["comment", "decision"].includes(kind) && !decComment && taskId && this.workspaceService?.get(taskId)) await this.workspaceService.pinTask(taskId);
     const guarded = { ...options, expectedHeads: options?.expectedHeads ?? prev?.heads ?? [] };
     if (decComment) {
-      const { assertDecisionDiscussion } = require("../../orbit-core/collab/notification-links");
+      const { assertDecisionDiscussion } = require("../../orbit-core/collab/decision-discussion");
       const check = () => assertDecisionDiscussion(this.app, this.journal.get("decision", decComment));
       check();
       const before = guarded.beforeWrite;

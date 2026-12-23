@@ -6,6 +6,7 @@ const { ensureWrite } = require("./git");
 const { GitRecords } = require("./git-records");
 const { joinNote, isDispute } = require("./note-merge");
 const { keptFolder } = require("./protection");
+const { isGone } = require("./replace-file");
 
 const FOLDER = "orbit-sync/held-conflicts/", ITEM = /^([0-9a-f-]{36})\.json$/, OPEN = Infinity;
 const isText = value => typeof value === "string", SHAPES = { json: item => isText(item?.path), texts: at => [at?.base, at?.ours, at?.other].every(isText) };
@@ -128,23 +129,23 @@ class HeldConflicts {
     this.desk.changed();
   }
 
-  async release(staging, skip) {
-    const index = await this.load(), out = [];
+  async release(going, changed) {
+    const index = await this.load(), files = [], waits = new Set();
     for (const [p, ids] of [...index]) {
-      if (skip.has(p) || this.waits(p)) continue;
-      if (!staging.has(p)) { await this.remove(p, ids.filter(id => (this.steps.get(id) ?? 0) < this.step)); continue; }
+      if (this.waits(p) || (changed.has(p) && !going.has(p))) continue;
+      if (!going.has(p)) { await this.remove(p, ids.filter(id => (this.steps.get(id) ?? 0) < this.step)); continue; }
       const items = [];
       try {
         for (const id of ids) {
           const item = await this.read(id, "json");
-          if (!item) this.forget(p, [id]); else items.push({ item, copy: item.copyPath ? await this.desk.fs.readFile(await this.file(id, "copy")).catch(() => null) : null });
+          if (!item) this.forget(p, [id]); else items.push({ item, copy: item.copyPath ? await this.desk.fs.readFile(await this.file(id, "copy")).catch(err => { if (isGone(err)) return null; throw err; }) : null });
         }
-        out.push(...await this.desk.publish(items));
+        files.push(...await this.desk.publish(items));
         if (items.length) this.desk.log("info", "sync.conflict", { count: items.length, held: "released", items: listed(items) }, { keep: true });
-      } catch (err) { this.desk.log("warn", "sync.access-conflict-release-failed", { path: p, error: nameOf(err) }); continue; }
+      } catch (err) { this.desk.log("warn", "sync.access-conflict-release-failed", { path: p, error: nameOf(err) }); waits.add(p); continue; }
       await this.remove(p, items.map(({ item }) => item.id));
     }
-    return out;
+    return { files, waits };
   }
 
   async drop(paths) {

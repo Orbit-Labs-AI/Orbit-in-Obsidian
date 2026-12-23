@@ -48,9 +48,9 @@ class PathMoves {
     this.hold(UNREAD);
     void this.refresh();
   }
-  pullEnds({ before, after } = {}) {
+  pullEnds({ after, unfinished } = {}) {
     if (this.dead || !this.git) return;
-    if (!after || after !== before) this.landing = null;
+    if (unfinished !== true) this.landing = null;
     if (after && !this.pages.hasRead(after)) this.hold(UNREAD);
     void this.refresh();
   }
@@ -190,6 +190,10 @@ class PathMoves {
   }
   history(p) {
     return this.pages.way(p).filter(m => m.from !== m.to).map(({ from, to, by }) => ({ from, to, at: by.at, login: by.login || null, sha: by.sha || null }));
+  }
+  names(p, record) {
+    const names = this.ready ? this.pages.names(p, record).map(({ path, took }) => ({ path, took: took?.sha ? { sha: took.sha, at: took.at } : null })) : [];
+    return names.length ? names : [{ path: p, took: null }];
   }
   cameBack(p) { return this.pages.way(p).some(({ from, to }) => nfc(from) === nfc(to) || archivedPath(from, this.app)); }
   list() { return this.pages.moves().map(moveOf); }

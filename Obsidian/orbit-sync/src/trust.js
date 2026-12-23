@@ -4,12 +4,11 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const nodePath = require("node:path");
-const { isDeepStrictEqual } = require("node:util");
 const { loginOf, NOREPLY, OID_RE, isObj, readHeadOidSync, revParseHead, isAncestor, catCheck, catBatch, blobOid: gitBlobOid } = require("./git");
 const { AGENT_FOLDERS, TEAM_CONFIG, teamConfigPath } = require("../../orbit-collab-core/vault-paths");
 const { readRules } = require("../../orbit-core/storage/rule-file");
 const { replay, samePeople } = require("./maintainer-list");
-const { mergeFile } = require("./merge");
+const { onlyJoins, leavesOut, versionInUse, holds } = require("./version-joins");
 
 const FMT = "--format=%H%x00%P%x00%ae%x00%an";
 const BATCH_FMT = "--format=%x1e%H%x1f%P%x1f%ae%x1f%an";
@@ -84,7 +83,7 @@ function serializeMemo(memo, scope) {
     schema: TRUST_MEMO_SCHEMA, rules: TRUST_RULES_VERSION, scope, head: memo.head, checked: memo.checked, roster: memo.roster,
     maintainers: Array.isArray(memo.maintainers) ? memo.maintainers : null,
     headTops: Array.isArray(memo.headTops) ? memo.headTops : null,
-    who: take(memo.who), facts: take(memo.facts), tracked: take(memo.tracked),
+    who: take([...memo.who].filter(([, who]) => !who.from)), facts: take(memo.facts), tracked: take(memo.tracked),
     manifests: isObj(memo.manifests) ? { ...memo.manifests, byPlugin: memo.manifests.byPlugin instanceof Map ? [...memo.manifests.byPlugin] : [] } : null,
     texts, disk: take(memo.disk),
   };
@@ -250,9 +249,11 @@ async function configHistory(git, context, opts) {
   return paths.keys();
 }
 
+const isUnder = (p, dirs) => dirs.some(d => p === d || p.startsWith(`${d}/`));
+
 async function historyForPath(git, p, members, hs, opts = {}) {
   const pre = trustPrefixes(opts);
-  if (hs && pre.some(d => p === d || p.startsWith(`${d}/`))) {
+  if (hs && isUnder(p, pre)) {
     const by = await loadPrefixHistory(git, hs, pre).catch(() => null);
     if (by) return (by.get(p) || []).map(x => commitOf(x.sha, x.parents.join(" "), x.email, x.name, members));
   }
@@ -311,6 +312,11 @@ function loadHistoryGraph(git, hs, prefixes) {
     }
     return { parents, order: newest.slice().reverse(), tip: newest[0] || null };
   });
+}
+
+async function graphOf(git, p, ctx, opts) {
+  const pre = trustPrefixes(opts);
+  return loadHistoryGraph(git, await resolveHeadState(git, ctx), isUnder(p, pre) ? pre : [p]);
 }
 
 async function blobSizes(git, oids) {
@@ -433,7 +439,9 @@ async function buildMaintainerChain(git, hs, opts) {
   const firstList = sha => listOfBlob(blobAt(sha)), named = [...decisive].filter(sha => firstList(sha)?.includes(writer(sha)));
   firstUse = !anchor && !root && new Set(named.map(writer)).size === 1;
   const leading = traceable ? named.filter(sha => chainFrom(history, sha).leadsTo(anchor)) : [];
-  const genesis = onMainLine(graph, leading.length ? leading : named.filter(counts));
+  const byKnown = sha => { const r = touching.get(sha); return Boolean(r) && r.parents.length === 1 && signed(sha) && (sha === root || anchor.includes(writer(sha))) && Boolean(firstList(sha)?.includes(writer(sha))); };
+  const later = !traceable || leading.length ? "" : graph.order.find(sha => (!root || sha === root) && byKnown(sha));
+  const genesis = onMainLine(graph, leading.length ? leading : named.filter(counts)) || (later && chainFrom(history, later).leadsTo(anchor) ? later : "");
   if (genesis) return chainFrom(history, genesis);
   const known = authorityOf(anchor), ambiguous = geneses.length > 0 && !geneses.some(counts), unsettled = geneses.some(sha => !decisive.has(sha) || firstList(sha)?.length > 0);
   return Object.freeze({ ...known, key: `${known.key}:${ambiguous}:${unsettled}`, error: null, versions: Object.freeze([]), roster, ambiguous, unsettled });
@@ -682,27 +690,9 @@ async function withoutMixedMerges(git, p, own, foreign) {
   return own.filter(c => !mixed.has(c.sha));
 }
 
-async function onlyJoins(git, p, { sha, parents }) {
-  const base = parents.length === 2 && /\.json$/i.test(p) && await git.trimmed(["merge-base", ...parents], { ok: [0, 1] });
-  if (!base) return false;
-  const specs = [base, ...parents, sha].map(rev => `${rev}:${p}`), blobs = await catBatch(git, specs), [start = null, ours, theirs, made] = specs.map(spec => blobs.get(spec));
-  if (!ours || !theirs || !made) return false;
-  try {
-    const { content, conflicts } = mergeFile({ path: p, base: start, ours, theirs });
-    return !conflicts.length && isDeepStrictEqual(JSON.parse(content), JSON.parse(made));
-  } catch { return false; }
-}
-
-async function versionInUse(git, own, fits) {
-  const newest = own.slice(0, VERSIONS_MAX), fitting = newest.filter(c => fits(c.sha));
-  if (!fitting.length || newest.length === 1) return own[0];
-  const tops = await git.text(["merge-base", "--independent", ...newest.map(c => c.sha)], { ok: [0] });
-  return fitting.find(c => tops.includes(c.sha)) || own[0];
-}
-
-async function checkCommitsTrust(git, p, maintainers, members, commits, signers, ctx, headEntry, exempt, head = "HEAD") {
+async function checkCommitsTrust(git, p, maintainers, members, commits, signers, ctx, headEntry, exempt, readGraph, head = "HEAD") {
   if (!commits.length) return { trusted: true, login: "", sha: null, untracked: true };
-  const authority = authorityOf(maintainers), fits = sha => authority.fits?.(p, sha) === true, unnamed = commits.some(c => !c.login);
+  const authority = authorityOf(maintainers), fits = sha => authority.fits?.(p, sha), unnamed = commits.some(c => !c.login);
   const settle = (r, ...ls) => (rosterUsed(commits, ...ls) ? { ...r, roster: true, ...(unnamed && !r.trusted ? { unnamed } : {}) } : r);
   const refuse = (by, sha, extra, ...ls) => settle({ trusted: false, login: by?.login || "", sha, ...(signers?.active && signersSettled(signers) && by && authority.allows(by) ? { reason: UNSIGNED } : {}), ...extra }, ...ls);
   const { ids, passThrough, mergeAuthored } = await classifyMergesAndBlobs(git, p, commits, headEntry, head);
@@ -714,13 +704,27 @@ async function checkCommitsTrust(git, p, maintainers, members, commits, signers,
   };
   const cand = commits.filter(c => authority.allows(c) && ((c.parents?.length || 0) <= 1 || mergeAuthored.has(c.sha)));
   const unsettled = cand.length > 0 && !signersSettled(signers), counted = new Set(unsettled ? [] : await proven(cand));
-  const others = counted.size ? commits.filter(c => mergeAuthored.has(c.sha) && !counted.has(c)).slice(0, CHOICES_MAX) : [];
-  for (const c of others) if (await onlyJoins(git, p, c)) counted.add(c);
-  let own = commits.filter(c => counted.has(c));
-  own = await withoutMixedMerges(git, p, own, new Set(commits.filter(c => !own.includes(c) && !passThrough.has(c.sha)).map(c => c.sha)));
+  const joins = new Set(), join = async others => { for (const c of others.slice(0, CHOICES_MAX)) if (await onlyJoins(git, p, c)) { counted.add(c); joins.add(c); } };
+  const counting = () => withoutMixedMerges(git, p, commits.filter(c => counted.has(c)), new Set(commits.filter(c => !counted.has(c) && !passThrough.has(c.sha)).map(c => c.sha)));
+  if (counted.size) await join(commits.filter(c => mergeAuthored.has(c.sha) && !counted.has(c)));
+  let own = await counting();
+  const chosen = own.length > 1 && passThrough.size ? leavesOut(await readGraph(), sha => ids.get(`${sha}:${p}`), commits.filter(c => passThrough.has(c.sha)), own.map(c => c.sha)) : [];
+  if (chosen.length) {
+    for (const c of await proven(chosen.filter(c => authority.allows(c)))) counted.add(c);
+    await join(chosen.filter(c => !counted.has(c)));
+    for (const c of chosen) passThrough.delete(c.sha);
+    own = await counting();
+  }
   const ownSet = new Set(own.map(c => c.sha));
   if (!own.length) return refuse(commits.find(c => !ownSet.has(c.sha)) || commits[0], null, unsettled ? { unsettled } : {});
+  const headId = ids.get(`HEAD:${p}`), isHead = c => Boolean(headId) && ids.get(`${c.sha}:${p}`) === headId, match = own.filter(isHead), diff = own.filter(c => !isHead(c)).map(c => c.sha);
   let looseRaw = [];
+  const accept = c => settle({ trusted: true, login: c.login, sha: c.sha }, looseRaw);
+  const inUse = () => versionInUse(git, p, own, { joins, isPreferred: c => fits(c.sha) === true, fixed: own.some(c => fits(c.sha) !== undefined) ? ["maintainers"] : [] });
+  const settleOn = async (used, by) => {
+    const now = used.from ? commits.find(isHead) : used, stands = Boolean(now) && (used.from ? await holds(git, p, now.sha, used.text) : isHead(used));
+    return stands ? accept(now) : refuse(by, used.sha, { ...(used.from ? { from: used.from } : {}), ...(used.apart ? { apart: used.apart } : {}) }, looseRaw);
+  };
   if (commits.some(c => !ownSet.has(c.sha))) {
     const ownShas = own.map(c => c.sha);
     const lt = ownShas.length > 200
@@ -734,17 +738,10 @@ async function checkCommitsTrust(git, p, maintainers, members, commits, signers,
       for (const [k, v] of ex.ids) if (!ids.has(k)) ids.set(k, v);
     }
     const loose = looseRaw.filter(c => !passThrough.has(c.sha));
-    if (loose.length) return refuse(loose.find(c => !authority.allows(c)) || loose[0], (await versionInUse(git, own, fits)).sha, {}, looseRaw);
+    if (loose.length) return settleOn(await inUse(), loose.find(c => !authority.allows(c)) || loose[0]);
   }
-  const headId = ids.get(`HEAD:${p}`), isHead = c => Boolean(headId) && ids.get(`${c.sha}:${p}`) === headId, match = own.filter(isHead), diff = own.filter(c => !isHead(c)).map(c => c.sha);
-  if (!match.length || await hasUnsupersededBlob(git, diff, match.map(c => c.sha))) {
-    const choices = match.length ? await proven(commits.filter(c => passThrough.has(c.sha) && authority.allows(c) && isHead(c)).slice(0, CHOICES_MAX)) : [];
-    for (const c of choices) if (!await hasUnsupersededBlob(git, diff, [c.sha])) return settle({ trusted: true, login: c.login, sha: c.sha }, looseRaw);
-    const blame = looseRaw.find(c => !authority.allows(c)) || looseRaw[0] || commits.find(c => !authority.allows(c)) || commits[0], used = await versionInUse(git, own, fits);
-    if (match.includes(used) && fits(used.sha)) return settle({ trusted: true, login: used.login, sha: used.sha }, looseRaw);
-    return refuse(blame, used.sha, {}, looseRaw);
-  }
-  return settle({ trusted: true, login: match[0].login, sha: match[0].sha }, looseRaw);
+  if (match.length && !await hasUnsupersededBlob(git, diff, match.map(c => c.sha))) return accept(match[0]);
+  return settleOn(await inUse(), looseRaw.find(c => !authority.allows(c)) || looseRaw[0] || commits.find(c => !authority.allows(c)) || commits[0]);
 }
 
 async function allSigned(git, p, range, signers, members) {
@@ -769,8 +766,8 @@ async function authorship(git, p, maintainers, members = [], list = null, opts =
   const [headTree, commits] = await Promise.all([!list && hs ? loadHeadTree(git, hs) : null, list || historyForPath(git, p, members, hs, opts)]);
   const found = !commits.length
     ? { trusted: true, login: "", sha: null, untracked: true }
-    : await checkCommitsTrust(git, p, maintainers, members, commits, signers, ctx, headTree?.get(p), await signedSinceExempt(git, signers, ctx, opts), headName(hs));
-  const res = maintainers?.unsettled && !found.sha ? { ...found, unsettled: true } : maintainers?.fits?.(p, found.sha) === false ? { ...found, reason: OTHER_MAINTAINERS } : found;
+    : await checkCommitsTrust(git, p, maintainers, members, commits, signers, ctx, headTree?.get(p), await signedSinceExempt(git, signers, ctx, opts), () => graphOf(git, p, ctx, opts), headName(hs));
+  const res = maintainers?.unsettled && !found.sha ? { ...found, unsettled: true } : maintainers?.fits?.(p, found.from || found.sha) === false ? { ...found, reason: OTHER_MAINTAINERS } : found;
   if (ck) hs.authorshipCache.set(ck, res);
   return res;
 }
@@ -789,7 +786,7 @@ async function newestUsable(git, p, maintainers, members, opts, use) {
   const ctx = opts.context || { signatures: new Map() };
   let left = await historyForPath(git, p, members, await resolveHeadState(git, ctx), opts);
   while (left.length) {
-    const { sha, unsettled } = await authorship(git, p, maintainers, members, left, { ...opts, context: ctx }), at = left.findIndex(c => c.sha === sha);
+    const { sha, from = sha, unsettled } = await authorship(git, p, maintainers, members, left, { ...opts, context: ctx }), at = left.findIndex(c => c.sha === from);
     if (unsettled) throw new Error("This device cannot tell yet whose versions count.");
     if (at < 0) return undefined;
     const read = await readRules(() => textAtCommit(git, sha, p), use);
@@ -912,7 +909,7 @@ function judgeArtifact(facts, disk, opts = {}) {
     }
     return opts.requireTracked ? unt(false, { reason: "untracked" }) : unt(true);
   }
-  if (!who.trusted) return res(false, { reason: who.reason || "untrusted-commit", untracked: false });
+  if (!who.trusted) return res(false, { reason: who.reason || "untrusted-commit", untracked: false, ...(who.apart ? { apart: who.apart } : {}) });
   if (head.missing) return opts.checkWorktree !== false && disk ? res(false, { reason: "worktree-mismatch", expectedDeleted: true }) : res(true, { deleted: true });
   if (manifest?.error) return res(false, { reason: manifest.error, login: manifest.login || who.login });
   const dh = disk ? disk.sha256 : "";

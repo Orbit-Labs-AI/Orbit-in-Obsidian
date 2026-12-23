@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { createTeam, build, release, file, syncFile, SYNC, LIST, APP } from "./held-device.mjs";
+import { createTeam, build, release, file, syncFile, never, SYNC, LIST, APP } from "./held-device.mjs";
 
 const MAIN = file("tasks"), SELF = file("orbit-sync"), GALLERY = file("gallery"), SNIPPET = ".obsidian/snippets/team.css";
 const both = version => release({ tasks: version, "orbit-sync": version }), versionOf = text => text?.trim().split(" ").at(-1);
@@ -39,5 +39,39 @@ for (const [who, login, offline] of [["the present maintainer", "newmaint", fals
     }
     assert.equal(fs.existsSync(path.join(device.dir, ".git/orbit-sync/kept")), false);
     assert.equal(team.s.git(team.s.remote, "log", "-1", "--format=%s", "collab").trim(), "the next update");
+  });
+}
+
+function saveOfTheStart({ plugins, plugin, engine, adapter, read }) {
+  plugins.enabledPlugins = new Set(JSON.parse(read(LIST)));
+  let due = true;
+  const save = () => { due = false; return adapter.write(LIST, JSON.stringify([...plugins.enabledPlugins], null, 2)); }, swap = engine.swapIndex.bind(engine);
+  plugins.requestSaveConfig = Object.assign(() => { due = true; }, { run: () => (due ? save() : undefined) });
+  adapter.queue = async work => work();
+  engine.git.land = plugin.landing.write;
+  engine.swapIndex = async index => { if (due) await save(); return swap(index); };
+}
+
+for (const login of ["maint", "bob"]) {
+  test(`a plugin that the team turns on stays on for everybody when the new list lands at the start while Obsidian has still to save the one it read (${login})`, async t => {
+    const listOf = (...ids) => JSON.stringify([...ids, "orbit-sync"], null, 2);
+    const team = createTeam({ [SYNC]: syncFile(["maint"]), [LIST]: listOf("tasks"), ...release({ tasks: "v1", gallery: "v1", "orbit-sync": "v1" }) });
+    t.after(() => team.cleanup());
+    const device = await team.device("second", { login, enabled: ["tasks", "gallery"] }).start();
+    await device.cycle();
+    team.push("the gallery goes on", { [LIST]: listOf("tasks", "gallery") });
+    const { engine } = device, save = engine.savePull.bind(engine);
+    const quits = new Promise(resolve => { engine.savePull = async pull => { await save(pull); if (pull.before !== pull.target) { resolve(); await never(); } }; });
+    void engine.cycle("manual");
+    await quits;
+    await device.quit({ clean: false });
+    assert.equal(device.read(LIST), listOf("tasks"), "Obsidian quit before the new list was here");
+    device.open();
+    saveOfTheStart(device);
+    await device.start();
+    await device.cycle();
+    assert.deepEqual([team.remote(LIST), device.read(LIST)], [listOf("tasks", "gallery"), listOf("tasks", "gallery")]);
+    assert.equal(device.plugins.plugins.gallery?.started, true);
+    assert.equal(team.lastAuthor(LIST), "maint: the gallery goes on");
   });
 }

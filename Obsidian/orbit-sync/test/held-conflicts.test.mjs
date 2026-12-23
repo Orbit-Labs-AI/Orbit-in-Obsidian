@@ -4,9 +4,12 @@ import path from "node:path";
 import { createRequire } from "node:module";
 
 import { everyCrash } from "../../orbit-testkit/crash.mjs";
+import { createTeam } from "../../orbit-testkit/devices.mjs";
 import { createMemoryDisk } from "../../orbit-testkit/disk.mjs";
+import { gitFailure } from "../../orbit-testkit/git.mjs";
 
 const require = createRequire(import.meta.url);
+const { parseAccess } = require("../../orbit-collab-core/access.js");
 const { HeldConflicts } = require("../src/held-conflicts.js");
 const { joinNote } = require("../src/note-merge.js");
 
@@ -43,7 +46,7 @@ describe("a dispute between typing and another version of a note", () => {
       held.beginStep();
       await held.sort();
       assert.equal(held.waits(NOTE), false);
-      assert.equal((await held.release(new Set(staging), new Set(skip))).length, published, name);
+      assert.equal((await held.release(new Set(staging), new Set(skip))).files.length, published, name);
       assert.deepEqual(listOf(at.published), Array(published).fill([NOTE, "one by bob", "one by the team", "maint"]), name);
       assert.equal(held.count(NOTE), 1 - published, name);
       held.beginStep();
@@ -174,4 +177,71 @@ describe("a dispute between typing and another version of a note", () => {
       },
     });
   });
+});
+
+describe("the conflict of a change that waits on this device", () => {
+  const PLAN = "plans/plan.md", RECORD = /\/conflicts\/[^/]+\.json$/, page = day => `# Plan\n\nThe review is on ${day}.\n`;
+  const rulesFor = editors => parseAccess(JSON.stringify({ schema: 1, enforce: true, rules: { "plans/": { owners: ["maint"], editors } } })).rules;
+
+  async function waits(t) {
+    const guard = { rules: rulesFor([]), admins: ["maint"], actor: "bob", key: "closed" }, protection = { rules: null }, asked = { moves: () => null };
+    const hooks = ({ name }) => (name === "bob" ? { access: () => guard, accessContext: () => ({ members: [{ id: "maint" }, { id: "bob" }], key: "members" }), protection: () => protection, moves: () => asked.moves() } : {});
+    const team = await createTeam(t, { devices: ["maint", "bob"], files: { "README.md": "init\n", [PLAN]: page("a day to be agreed") }, hooks }), [maint, bob] = team.devices;
+    await team.run(["maint", "bob"]);
+    bob.write(PLAN, page("Monday"));
+    await bob.sync();
+    maint.write(PLAN, page("Friday"));
+    await team.run(["maint", "bob", "bob"]);
+    const records = () => team.lab.remotePaths().filter(name => RECORD.test(name)).map(name => JSON.parse(team.lab.remoteText(name)));
+    assert.deepEqual([bob.text(PLAN), team.lab.remoteText(PLAN), bob.engine.heldConflicts.count(PLAN), records().length], [page("Monday"), page("Friday"), 1, 0]);
+    return { team, bob, records, protection, asked, allow: () => Object.assign(guard, { rules: rulesFor(["bob"]), key: "open" }) };
+  }
+
+  for (const [what, disturb] of Object.entries({
+    "another program has the note open": ({ bob }) => { bob.faults.fail("open", { path: PLAN, code: "EBUSY" }); return () => bob.faults.assertUsed(); },
+    "it is not known who may change protected pages": ({ protection }) => {
+      Object.assign(protection, { rules: { paths: ["plans/"] }, hold: true, reason: "waits" });
+      return () => { protection.rules = null; };
+    },
+  })) {
+    it(`stays on record in a sync in which ${what}, and goes to the team together with the note`, async t => {
+      const at = await waits(t), { team, bob, records, allow } = at, over = disturb(at);
+      await bob.sync();
+      assert.deepEqual(bob.status().skipped.map(item => item.path), [PLAN]);
+      over();
+      for (let sync = 0; sync < 2; sync++) await bob.sync();
+      assert.deepEqual(bob.status().heldAccess.map(item => [item.path, item.conflicts]), [[PLAN, 1]]);
+      allow();
+      for (let sync = 0; sync < 2; sync++) await bob.sync();
+      assert.deepEqual([team.lab.remoteText(PLAN), records().map(({ path: p, theirs }) => [p, /Friday/.test(theirs)])], [page("Monday"), [[PLAN, true]]]);
+    });
+  }
+
+  for (const [what, disturb] of Object.entries({
+    "the disk refuses the record": ({ bob }) => { bob.faults.fail("writeFile", { path: RECORD, code: "ENOSPC" }); return () => bob.faults.assertUsed(); },
+    "another program opens the note just before Git reads it": ({ bob }) => {
+      bob.faults.fail("git update-index", { code: () => gitFailure(`error: open("${PLAN}"): Permission denied\n`) });
+      bob.faults.fail("open", { path: PLAN, nth: 2, code: "EBUSY" });
+      return () => bob.faults.assertUsed();
+    },
+    "a device that has just been started cannot find out who may change the note": ({ bob, asked }) => {
+      let answers = 0;
+      bob.restart();
+      asked.moves = () => { answers += 1; if (answers === 1) throw new Error("Git timed out"); return null; };
+      return () => assert.ok(answers > 1);
+    },
+  })) {
+    it(`goes to the team together with the note also when at first ${what}`, async t => {
+      const at = await waits(t), { team, bob, records } = at;
+      at.allow();
+      const over = disturb(at), sent = [];
+      for (let sync = 0; sync < 3; sync++) {
+        await bob.sync();
+        sent.push([team.lab.remoteText(PLAN) === page("Monday"), records().length]);
+      }
+      assert.deepEqual(sent, [[false, 0], [true, 1], [true, 1]], "the team never gets the one without the other");
+      over();
+      assert.deepEqual([bob.engine.heldConflicts.count(PLAN), bob.status().heldAccess], [0, []]);
+    });
+  }
 });

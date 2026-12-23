@@ -6,7 +6,7 @@ added: 2026-12-23
 
 [English](comments.md) | 简体中文
 
-评论是什么，属于哪个页面和哪段原文，怎样跟着原文走，还没发出去的文字怎么办，以及怎样读取页面的修改记录。成员看到的样子见[指南](../../../human/zh-CN/orbit-collab/comments.md)。改动怎样保存，见[协作日志](journal.zh-CN.md)；谁能做什么，见 `rights` 页。
+评论是什么，属于哪个页面和哪段原文，怎样跟着原文走，还没发出去的文字怎么办，以及怎样读取页面的修改记录。成员看到的样子见[指南](../../../human/zh-CN/orbit-collab/comments.md)。改动怎样保存，见[协作日志](journal.zh-CN.md)；谁能做什么，见[权限](rights.zh-CN.md)页。
 
 源码：`Obsidian/orbit-collab-core/comments.js`、`Obsidian/orbit-collab-core/comment-writes.js`、`Obsidian/orbit-collab-core/anchor-hints.js`、`Obsidian/orbit-core/collab/anchor-track.js`、`Obsidian/orbit-core/comments/draft-page.js`、`Obsidian/orbit-core/comments/edition.js`、`Obsidian/orbit-core/comments/rendered-sections.js`、`Obsidian/orbit-core/collab/changes.js`
 
@@ -127,7 +127,7 @@ added: 2026-12-23
 ## 草稿与发送
 
 1. 草稿从动笔起就属于它的作者，也属于它的页面或讨论。以后只看这一点，不看屏幕上是哪个页面、哪个账号。
-2. 页面按文档 ID 识别；没有 ID 时，按路径，以及 Git 当时知道的、页面最近一次离开这个路径的记录（`api.moves.leftFrom`）。**发送**会发到页面现在的位置；位置变了，会告诉成员。页面在哪里无法确定时，什么都不发送，文字保留。同名的页面会给出这些文字，并附上警告。已删除的页面不在任何地方，即使它用过的名称现在属于另一个页面；改名后又改回来的，仍是同一个页面。
+2. 页面按文档 ID 识别；没有 ID 时，按路径，以及 Git 当时知道的、页面最近一次离开这个路径的记录（`api.moves.leftFrom`）。**发送**会发到页面现在的位置；位置变了，会告诉成员。页面在哪里无法确定时，什么都不发送，文字保留。涉及这个页面的提交还没读完时，只有同一路径上的页面，内容仍和开始写评论时一样，才会发送。同名的页面会给出这些文字，并附上警告。已删除的页面不在任何地方，即使它用过的名称现在属于另一个页面；改名后又改回来的，仍是同一个页面。
 3. 成员写评论期间页面有了改动时，只要同样的文字仍在唯一确定的一处，评论就发到那里。否则拒绝发送，文字保留。
 4. 评论在发送之前就有 ID，所以再试一次也不会写成两条。
 5. 被拒绝的评论回到它的卡片里，并写明原因。被拒绝的回复，在回复框空着时回到回复框；否则留在讨论里，带有**重试**和**编辑**。Obsidian 关闭时还在发送的回复也是这样。卡片或讨论不在屏幕上时，会有一条通知，可以**打开**；任务和决策的则可以复制。

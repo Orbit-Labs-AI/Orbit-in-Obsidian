@@ -101,6 +101,7 @@ const stamp = v => Number.isSafeInteger(v) && v >= 0;
 const int = (min, max) => v => Number.isSafeInteger(v) && v >= min && v <= max;
 const text = max => v => typeof v === "string" && v.length <= max;
 const strings = max => v => Array.isArray(v) && v.length <= 20 && v.every(text(max));
+const startOf = row => (row.kind === "page" && Date.parse(row.since || "")) || 0;
 const receipt = (status, at, until = 0) => Object.freeze({ status, at, until });
 const emptyActor = () => ({ receipts: {}, folds: {}, cursor: null, inbox: [], rebaseline: true, feed: FEED, recent: [] });
 const exactKeys = (v, ks) => { const own = Object.keys(v); return own.length === ks.length && ks.every(k => Object.hasOwn(v, k)); };
@@ -669,9 +670,11 @@ class NotificationDelivery {
       }
       const docWin = st.foldMinutes * MINUTE, wake = {};
       for (const r of rows) {
+        const start = startOf(r);
         let e = b.receipts[r.id];
+        if (e?.at < start) e = undefined;
         if (r.kind === "page" && !r.acknowledged && !e && !this.recent(st, b, `review:${r.targetId}`, now)) {
-          e = receipt("pending", now, now + PAGE_GRACE);
+          e = receipt("pending", Math.max(now, start), now + PAGE_GRACE);
           b.setReceipt(r.id, e);
         }
         const waiting = r.kind === "page" && e?.status === "pending";
@@ -691,15 +694,16 @@ class NotificationDelivery {
         }
         const foldedDoc = r.category === "assignment" && r.sourcePath
           && Object.entries(b.folds).some(([g, tm]) => g.startsWith(`doc:${r.sourcePath}:`) && now - tm < docWin);
-        const silent = r.kind === "release" || shared.readReminder(r.id, asked) || (kind && st.kinds[kind] === false)
-          || (!snoozed && (announced || shared.seen(r.id, false) || foldedDoc
+        const silent = r.kind === "release" || shared.readReminder(r.id, Math.max(asked, start - 1)) || (kind && st.kinds[kind] === false)
+          || (!snoozed && (announced || shared.seen(r.id, false, start) || foldedDoc
             || (r.kind === "page" && this.recent(st, b, `review:${r.targetId}`, now))
             || (task && this.recent(st, b, `task:${r.targetId}`, now))));
         (silent ? quiet : banner).push({ activity: false, row: r });
         if (!silent && r.kind === "page") reserve(`review:${r.targetId}`);
         if (!silent && task) reserve(`task:${r.targetId}`);
       }
-      for (const { row } of quiet) b.setReceipt(row.id, receipt("folded", now));
+      const mark = (row, status) => b.setReceipt(row.id, receipt(status, Math.max(now, startOf(row))));
+      for (const { row } of quiet) mark(row, "folded");
       if (!banner.length) {
         if (b.changed) await this.persist(actor, b);
         return { status: baseline ? "baseline" : "unchanged", count: 0, ...wake };
@@ -710,7 +714,7 @@ class NotificationDelivery {
       try { item = plainTitle(String(facts.item || (await this.settle(() => this.title(lead.row, ctx), "")) || ""), ITEM_CHARS); } catch {}
       if (st.previews) try { excerpt = plainText(await this.settle(() => this.preview(lead.row, lead.activity, ctx), ""), EXCERPT_CHARS); } catch {}
       if (this.disposed || !this.current(actor, ctx)) return { status: "changed", count: 0 };
-      for (const { row } of banner) b.setReceipt(row.id, receipt("submitted", now));
+      for (const { row } of banner) mark(row, "submitted");
       await this.persist(actor, b);
       const fail = async () => {
         const failed = new BucketDraft(this.state.actors[actor]);

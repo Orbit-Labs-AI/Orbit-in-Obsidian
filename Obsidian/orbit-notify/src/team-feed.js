@@ -76,7 +76,7 @@ function pageRows(commits) {
         };
         place(id, row);
       }
-      row.count++;
+      if (!row.count || row.at !== (c.at || 0)) row.count++;
       row.at = Math.max(row.at, c.at || 0);
       row.last = c.sha;
       row.lastPath = path;
