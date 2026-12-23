@@ -72,7 +72,7 @@ Orbit Notify 从知识库的 Git 历史里读出三样东西：收件箱里的�
 | `comment` | `comment-mention`、`comment-mention-all` | 评论提到读者或所有人，后来才加上名字的也算 |
 | `comment` | `replied-to-you` | 回复了读者的评论 |
 | `comment` | `commented-your-text`、`commented-your-document` | 在读者写的行上，或者在 `Author` 或 `Owner` 里有读者的页面上，发起了新讨论 |
-| `comment` | `commented-your-task`、`commented-your-decision` | 评论了读者拥有或负责的任务，或者读者拥有的决策 |
+| `comment` | `commented-your-task`、`commented-your-decision` | 评论了读者拥有、负责或在 `waiting` 里的任务，或者读者拥有的决策 |
 | `comment` | `replied-in-thread` | 在读者发起或参与过的讨论里评论 |
 | `decision` | `decision-result`、`decision-edited` | 有了结果，而读者可以投票或已投票；进行中的投票改了标题、选项、投票方式或“其他”，而读者可以投票 |
 | `task` | `completed-your-task` | 别人完成了读者拥有的任务 |

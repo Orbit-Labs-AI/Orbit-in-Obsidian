@@ -70,6 +70,16 @@ test("the profile follows a member's binding without creating, renaming or openi
   assert.equal(JSON.parse(h.disk.text(h.map)).folders.member.path, folder);
 });
 
+test("a member's profile counts the to-dos and mentions that wait for a page's new owner, as the Board lists them", async t => {
+  const h = await createPageHost(t), { MemberProfileModal } = h.load("orbit-identity/src/dialogs.js");
+  const record = (nativeKind, people, status = "todo") => ({ nativeKind, values: { status }, ...people });
+  h.plugin.api.list = () => [
+    record("todo", { assignees: ["alice"] }), record("todo", { assignees: [], waiting: ["alice"] }), record("mention", { assignees: [], waiting: ["alice"] }),
+    record("todo", { assignees: [], waiting: ["alice"] }, "done"), record("todo", { assignees: ["bob"] }),
+  ];
+  assert.deepEqual(new MemberProfileModal(h.plugin, "alice").counts(), { tasks: 2, mentions: 1 });
+});
+
 test("reading a profile's binding releases its metadata subscriptions on unload", async t => {
   const h = await setup(t);
   const subscriptions = () => Object.values(h.metadataCache._).flat().map(ref => ref.name).sort();

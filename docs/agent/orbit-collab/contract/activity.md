@@ -72,7 +72,7 @@ A counted day:
 | `comment` | `comment-mention`, `comment-mention-all` | A comment that names the reader, or everybody, also when the name was added later |
 | `comment` | `replied-to-you` | A reply to the reader's comment |
 | `comment` | `commented-your-text`, `commented-your-document` | A new thread on lines that the reader wrote, or on a page with the reader in `Author` or `Owner` |
-| `comment` | `commented-your-task`, `commented-your-decision` | A comment on a task that the reader owns or is assigned to, or on a decision that the reader owns |
+| `comment` | `commented-your-task`, `commented-your-decision` | A comment on a task that the reader owns, is assigned to or is in `waiting` for, or on a decision that the reader owns |
 | `comment` | `replied-in-thread` | A comment in a thread that the reader started or wrote in before |
 | `decision` | `decision-result`, `decision-edited` | A result, when the reader may vote or has voted; a new title, option, mode or “Other” in an open vote, when the reader may vote |
 | `task` | `completed-your-task` | A task of the reader that somebody else completed |
