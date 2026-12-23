@@ -39,12 +39,23 @@ class PullPart {
     return rawChanges(await this.git.fields(["diff", "--raw", "--no-abbrev", "--no-renames", "-z", before, target]));
   }
 
-  async loadPull() {
+  async pullRecord() {
     const { value: pull = null, failed, unreadable } = await this.readJson(PULL, readPull);
     if (failed) throw new SyncWait(UNREADABLE, `${this._gitRel(PULL)} (${failed.code || "Error"})`);
     if (unreadable) throw new SyncStop("blocked", DAMAGED, this._gitRel(PULL));
+    return pull;
+  }
+
+  async loadPull() {
+    const pull = await this.pullRecord();
     this.unsettled = new Set(pull?.files.keys());
     return pull;
+  }
+
+  async arriving(p, head) {
+    await this.locate();
+    const pull = await this.pullRecord(), f = pull?.before === head && pull.target !== head && pull.files.get(p);
+    return f ? [oidOf(f.now), ...(f.seen || [])] : [];
   }
 
   async savePull(pull) {
@@ -92,7 +103,7 @@ class PullPart {
 
   async lendable(own) {
     const lends = new Map(), keeps = async p => (await this.hooks.keepsLocal?.(p)) === true;
-    for (const [p, blob] of own) if (blob && this.isConfig(p) && await keeps(p).catch(() => false)) lends.set(p, blob);
+    for (const [p, blob] of own) if (blob && this.isJudged(p) && await keeps(p).catch(() => false)) lends.set(p, blob);
     return lends;
   }
 
@@ -125,7 +136,7 @@ class PullPart {
       await copyIndex(this.fs, this.gitFile("index"), index).catch(err => { if (!isGone(err)) throw err; });
       await this.setIndex(deletionsFirst(all).map(f => [f.path, f.now]), { env: { GIT_INDEX_FILE: index } });
       await vaultFiles.stage(id, index, free.filter(f => f.now));
-      const lends = await this.lendable(await vaultFiles.changed(free.filter(f => this.isConfig(f.path))));
+      const lends = await this.lendable(await vaultFiles.changed(free.filter(f => this.isJudged(f.path))));
       if (save) await this.savePull({ branch, before, target, files });
       await this.expectNotes(free, target);
       this.markSelfWrite(free.map(f => f.path), 3000, new Map(free.map(f => [f.path, oidOf(f.now)])));
@@ -234,7 +245,7 @@ class PullPart {
       let here = landed.filter(f => f.before === before);
       try { await this.verifyPulledObsidian(here.map(f => f.path), before, hereOf(files)); }
       catch (err) {
-        for (const f of here) if (this.isConfig(f.path)) left.set(f.path, f);
+        for (const f of here) if (this.isJudged(f.path)) left.set(f.path, f);
         here = here.filter(f => !left.has(f.path));
         this._log("warn", "sync.pull-unchecked", { error: String(err?.name || "Error"), count: left.size }, { keep: true });
       }
