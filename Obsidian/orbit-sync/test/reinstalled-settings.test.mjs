@@ -115,3 +115,46 @@ test("the list of plugins that Obsidian is just reading again costs a maintainer
   await at.wait(10 * SECOND);
   assert.deepEqual(at.value(SHARED), { ...TEAM, size: 12 });
 });
+
+test("what is never shared stays on the device through an uninstall, a pull and a new installation, and what the team removed goes", async t => {
+  const mine = { exportFolder: "/Users/maint/Exports", apiToken: "synthetic" }, print = { format: "pdf", folder: "/Users/maint/Print" };
+  const at = device(t, { shared: { ...TEAM, extra: 1, print: { format: "pdf" } }, local: { ...TEAM, extra: 1, ...mine, print } });
+  await at.start();
+  await at.wait(5 * SECOND);
+  delete at.plugins.plugins.alpha;
+  delete at.plugins.manifests.alpha;
+  at.disk.outside.remove(MANIFEST);
+  await at.wait(5 * SECOND);
+  assert.deepEqual(at.value(DATA), { ...TEAM, extra: 1, ...mine, print }, "after the uninstall");
+  at.disk.outside.write(SHARED, JSON.stringify({ color: "green", size: 9, print: { format: "a4" } }));
+  await at.config.serial(() => at.config.applySettings("alpha"));
+  const team = at.value(SHARED), kept = { ...team, ...mine, print: { ...print, format: "a4" } };
+  assert.deepEqual(at.value(DATA), kept, "after the pull");
+  await at.restart();
+  assert.deepEqual(at.value(DATA), kept, "after a restart");
+  at.install({ setsAside: false });
+  await at.wait(5 * SECOND);
+  at.enable();
+  await at.wait(10 * SECOND);
+  assert.deepEqual([at.value(DATA), at.plugins.plugins.alpha.settings, at.value(SHARED)], [kept, kept, team], "after the installation");
+  at.change({ size: 12 });
+  await at.wait(10 * SECOND);
+  assert.deepEqual([at.value(DATA), at.value(SHARED)], [{ ...kept, size: 12 }, { ...team, size: 12 }], "after the next change");
+});
+
+test("a path that stood in the team's file by mistake stays on the device it belongs to when the corrected file could not be written at once", async t => {
+  const mine = { exportFolder: "/Users/maint/Exports" }, at = device(t, { shared: { ...TEAM, ...mine }, local: { size: 9, ...mine } });
+  await at.start();
+  await at.wait(5 * SECOND);
+  at.disk.outside.write(SHARED, JSON.stringify({ color: "green", size: 9, ...mine }));
+  const { process } = at.config.adapter;
+  let refused = 0;
+  at.config.adapter.process = async (path, change) => {
+    if (path === SHARED && !refused++) throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+    return process.call(at.config.adapter, path, change);
+  };
+  await at.config.serial(() => at.config.applySettings("alpha"));
+  assert.ok(refused > 0, "the write was refused");
+  await at.config.serial(() => at.config.applySettings("alpha"));
+  assert.deepEqual([at.value(DATA), at.value(SHARED)], [{ color: "green", size: 9, ...mine }, { color: "green", size: 9 }]);
+});

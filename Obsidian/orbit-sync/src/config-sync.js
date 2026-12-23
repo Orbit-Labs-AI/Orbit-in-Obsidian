@@ -1640,7 +1640,7 @@ class ConfigSync {
   }
   mergeSettings(id, entry, local, shared, absent) {
     const localView = policy.project(local, entry), remoteView = shared ? policy.project(shared, entry) : null;
-    const publishing = this.role === "maintainer" && entry.policy !== "local" && !absent, base = absent ? local : this.state.base[id];
+    const publishing = this.role === "maintainer" && entry.policy !== "local" && !absent, base = absent ? policy.scrub(localView).value : this.state.base[id];
     let agreed = remoteView, sharedNext = null, removed = [];
     if (publishing) ({ value: agreed, removed } = policy.scrub(remoteView ? policy.threeWay(local && base, localView, remoteView) : localView));
     else if (remoteView && entry.policy !== "local") ({ value: agreed, removed } = policy.scrub(remoteView));
@@ -1834,7 +1834,7 @@ class ConfigSync {
       const matches = (text, before) => { try { return policy.same(JSON.parse(text), before); } catch { return false; } };
       try { await replaceTeamFile(this.adapter, sharedPath, res.shared, policy.formatJson(res.sharedNext), { matches, check }); }
       catch (e) {
-        if (res.changed && res.remoteView) this.state.base[id] = res.remoteView;
+        if (res.changed && res.remoteView) this.state.base[id] = policy.scrub(res.remoteView).value;
         this.problems.set(`settings-${id}`, e?.code === "NOT_READY" ? e.message : t("Could not update {path}: {error}", { path: sharedPath, error: this._scrubErr(e) }));
         return;
       }
