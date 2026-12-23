@@ -156,6 +156,8 @@ function readHeadOidSync(cwd) {
   return "";
 }
 
+const MADE = /^(?:commit\b|(?:cherry-pick|revert|am): (?!fast-forward$))/, MADE_AGAIN = / \((?:pick|reword|edit|squash|fixup|continue)\): /;
+
 const catIn = (git, flag, specs) => git.run(["cat-file", flag], { input: Buffer.from(`${specs.join("\n")}\n`, "utf8"), ok: [0] });
 
 async function catCheck(git, specs, fmt = "") {
@@ -165,8 +167,8 @@ async function catCheck(git, specs, fmt = "") {
 
 async function committedHere(git, head, p) {
   const sha = await git.trimmed(["log", "-1", "--format=%H", head, "--", p]);
-  const moves = sha ? await git.text(["log", "--walk-reflogs", "-n", "1000", "--format=%H %gs", "HEAD", "--"], { ok: [0, 128] }) : "";
-  return moves.split("\n").some(line => line.startsWith(`${sha} commit`));
+  const moves = sha ? await git.text(["log", "--walk-reflogs", "-n", "1000", "--format=%H%x00%ae%x00%ce%x00%gs", "HEAD", "--"], { ok: [0, 128] }) : "";
+  return moves.split("\n").map(line => line.split("\0")).some(([at, author, committer, move]) => at === sha && (MADE.test(move) || (author === committer && MADE_AGAIN.test(move))));
 }
 
 async function versionInHistory(git, head, blobs) {

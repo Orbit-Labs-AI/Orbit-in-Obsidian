@@ -420,6 +420,39 @@ for (const closed of [false, true]) {
   });
 }
 
+test("words typed in a card whose save failed go along when the team renames the note before the next try, also when the canvas is closed by then", async t => {
+  const at = await note(t), moved = "notes/moved.md", card = await at.host.card(PAGE), { notes } = at.plugin, { process } = at.host.vault, inVault = p => path.join(at.host.root, p);
+  at.host.views.length = 0;
+  card.type(TYPED);
+  at.host.vault.process = async () => { throw busy(); };
+  await assert.rejects(card.save(card.text, true), { code: "EBUSY" });
+  at.host.vault.process = process;
+  card.close();
+  notes.expect(new Map([[PAGE, moved]]));
+  fs.renameSync(inVault(PAGE), inVault(moved));
+  assert.deepEqual(await notes.settle(), [{ path: PAGE, to: moved }]);
+  assert.equal(fs.readFileSync(inVault(moved), "utf8"), TEXT + TYPED);
+  assert.deepEqual([await at.plugin.saveEditors(), fs.existsSync(inVault(PAGE))], [{ saved: [], failed: [] }, false]);
+});
+
+test("a tab stays open with its words while the new page of its renamed note is locked, and goes along at the next commit step", async t => {
+  const at = await note(t), moved = "notes/moved.md", { notes } = at.plugin, { process } = at.host.vault, inVault = p => path.join(at.host.root, p);
+  at.view.cursor = TEXT.indexOf("第二段") + "第二段".length;
+  at.view.typeOn("，改名前");
+  notes.expect(new Map([[PAGE, moved]]));
+  fs.renameSync(inVault(PAGE), inVault(moved));
+  at.host.vault.process = (file, edit) => (file.path === moved ? Promise.reject(busy()) : process(file, edit));
+  await at.host.noticedRemoval(PAGE);
+  assert.deepEqual(await notes.settle(), [{ path: PAGE, failed: true }]);
+  assert.equal(at.view.file?.path, PAGE, "the tab is still there");
+  at.view.typeOn("，等待时");
+  at.host.vault.process = process;
+  assert.deepEqual(await at.plugin.saveEditors(), { saved: [PAGE], failed: [] });
+  await wait(20);
+  const whole = TEXT.replace("第二段", "第二段，改名前，等待时");
+  assert.deepEqual([at.view.file?.path, at.view.getViewData(), fs.readFileSync(inVault(moved), "utf8")], [moved, whole, whole]);
+});
+
 test("a save that waits while the note is renamed goes to its new name, and never into a note that took the old one", async t => {
   const at = await note(t), moved = "notes/moved.md", free = at.host.hold();
   at.view.type(TYPED);
