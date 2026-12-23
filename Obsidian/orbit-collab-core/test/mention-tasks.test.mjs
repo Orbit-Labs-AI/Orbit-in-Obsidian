@@ -162,6 +162,58 @@ test("two devices of the owner that both keep both tasks write the same note", a
   assert.equal(bobs[0].textOf(noteOf("bob")), bobs[1].textOf(noteOf("bob")));
 });
 
+test("a note that got the old task back from another device after its owner had kept both tasks opens with the same button, alike on two devices", async t => {
+  const { devices: [alice, bob, laptop], sync, shared } = await lockedByEarlierVersion(t, { logins: ["alice", "bob", "bob"] }), path = noteOf("bob"), before = bob.textOf(path);
+  await bob.workspace.keepBothTasks(path);
+  const first = tasksIn(bob, "bob").find(task => task.data.sourceId).data.id, ticked = updatePersonalTask(before, shared, { status: "done" }, { path });
+  const { text } = mergeTaskNotes(before, bob.textOf(path), ticked, { path, mergeNote, mergeText, matches });
+  assert.deepEqual(parsePersonalTasks(text).tasks.filter(task => task.data.sourceId).map(task => task.data.id).sort(), [first, shared].sort(), "the merge keeps both");
+  for (const device of [bob, laptop]) device.put(path, text);
+  await scanned(bob, laptop);
+  for (const device of [bob, laptop]) {
+    assert.deepEqual(heldBy(device), [[path, "converted-twice"]]);
+    await device.workspace.keepBothTasks(path);
+    assert.deepEqual(heldBy(device), []);
+  }
+  assert.equal(bob.textOf(path), laptop.textOf(path));
+  const kept = tasksIn(bob, "bob").filter(task => task.data.sourceId);
+  assert.deepEqual([kept.length, new Set([shared, ...kept.map(task => task.data.id)]).size], [2, 3]);
+  assert.equal(kept.find(task => task.data.id !== first).data.status, "done", "the change from the other device stays");
+  sync();
+  await scanned(alice, bob);
+  for (const device of [alice, bob]) { assert.deepEqual(heldBy(device), []); await canWorkOn(device, "bob"); }
+});
+
+test("a note with Windows line ends into which the old task comes back again and again opens each time, and no two tasks in it share an ID", async t => {
+  const { devices: [alice, bob], sync, shared } = await lockedByEarlierVersion(t, { eol: "\r\n" }), path = noteOf("bob"), before = bob.textOf(path), rounds = ["first", "second", "third"];
+  await bob.workspace.keepBothTasks(path);
+  for (const description of rounds) {
+    bob.put(path, mergeTaskNotes(before, bob.textOf(path), updatePersonalTask(before, shared, { description }, { path }), { path, mergeNote, mergeText, matches }).text);
+    await scanned(bob);
+    assert.deepEqual(heldBy(bob), [[path, "converted-twice"]], description);
+    await bob.workspace.keepBothTasks(path);
+  }
+  const kept = tasksIn(bob, "bob").filter(task => task.data.sourceId);
+  assert.equal(new Set([shared, ...kept.map(task => task.data.id)]).size, rounds.length + 2);
+  assert.deepEqual(kept.map(task => task.description).filter(text => rounds.includes(text)).sort(), [...rounds].sort(), "the words of every round stay");
+  assert.doesNotMatch(bob.textOf(path), /[^\r]\n/);
+  sync();
+  await scanned(alice, bob);
+  for (const device of [alice, bob]) { assert.deepEqual(heldBy(device), []); await canWorkOn(device, "bob"); }
+});
+
+test("a new ID that a task in another note has already is passed over when both tasks are kept", async t => {
+  const { devices: [alice, bob], sync, shared } = await lockedByEarlierVersion(t), taken = stableId(`${shared}\0bob`);
+  await alice.workspace.createTask({ title: "Other task", assignees: ["alice"] });
+  inNote(alice, "alice", raw => raw.replaceAll(tasksIn(alice, "alice").find(task => task.data.title === "Other task").data.id, taken));
+  sync();
+  await scanned(alice, bob);
+  await bob.workspace.keepBothTasks(noteOf("bob"));
+  sync();
+  await scanned(alice, bob);
+  for (const device of [alice, bob]) assert.deepEqual([heldBy(device), device.workspace.get(taken).source.path], [[], noteOf("alice")]);
+});
+
 test("a note in which the owner is still typing is not rewritten to keep both tasks", async t => {
   const { devices: [, bob] } = await lockedByEarlierVersion(t), before = bob.textOf(noteOf("bob"));
   bob.leaves.push({ view: { file: bob.file(noteOf("bob")), editor: { getValue: () => `${before}and more` } } });

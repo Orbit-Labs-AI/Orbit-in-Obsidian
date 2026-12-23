@@ -80,6 +80,18 @@ test("painting a pane's row during a sort reads no layout; the switcher overflow
   assert.equal(measured.count, 1, "a removed row cancels its pending measurement");
 });
 
+test("a painted row is measured in the next frame of its window, not before it and not by a scheduler of its own", async t => {
+  const { d, counting } = await rows(t);
+  await d.clock.advance(1000);
+  const view = d.view("upper"), measured = counting("syncSwitcherOverflow");
+  d.plugin.paintRow(view);
+  await d.clock.advance(1);
+  assert.equal(measured.count, 0, "nothing is measured before the frame");
+  assert.equal(Object.getOwnPropertySymbols(view.containerEl).filter(key => String(key).includes("orbit.frame")).length, 0);
+  await d.clock.frame();
+  assert.equal(measured.count, 1);
+});
+
 test("decorating a pane again adds no hooks, and a pane that closes releases its hooks", async t => {
   const { d } = await rows(t);
   const view = d.view("middle");

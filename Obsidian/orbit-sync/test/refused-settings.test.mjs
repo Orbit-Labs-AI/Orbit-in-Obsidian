@@ -170,6 +170,8 @@ for (const [moment, cut] of [["the setting is changed at the moment in which the
 test("where several versions of the maintainers count together, a refused one brings nothing into them, pull after pull", async t => {
   const { team: { s }, device, refuse, change, onlyHis, wentOut } = open(t, { signed: false }), git = (...args) => s.git(s.maint, ...args);
   await device.start();
+  await device.cycle();
+  git("pull", "-q", "--ff-only", "origin", "collab");
   git("checkout", "-qb", "one");
   s.commit(s.maint, "one", { [SHARED]: json({ ...START[SHARED], one: true }) });
   git("checkout", "-qb", "other", "collab");

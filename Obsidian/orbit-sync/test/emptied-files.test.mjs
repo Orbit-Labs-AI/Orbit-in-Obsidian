@@ -92,6 +92,115 @@ for (const [where, from, to] of [["of the shared folder", REPORT, REPORT.replace
   }
 }
 
+for (const [how, left] of Object.entries({ "empty": "", "filled with zeros": zeros(Buffer.byteLength(TEXT)) })) {
+  test(`a page that was renamed just before a power cut and comes back ${how} waits for the member at the first sync after the start, and the team keeps its text`, async t => {
+    const { team, alice, bob, comesBack, waiting, rename } = await teamOf(t);
+    rename(PLAN, "notes/b.md");
+    await team.clock.advance(1000);
+    assert.match(bob.text(".git/orbit-sync/renames.json"), /notes\/b\.md/, "the rename is on the disk before the power goes");
+    comesBack(left, "notes/b.md");
+    await bob.sync("startup");
+    await team.run(["alice"]);
+    assert.deepEqual([alice.text(PLAN), alice.text("notes/b.md"), waiting()], [TEXT, null, ["notes/b.md"]]);
+  });
+}
+
+for (const [when, waitsFirst] of [["while the page waits", true], ["in the same step", false]]) for (const [what, fresh] of [["with words", "A new plan.\n"], ["without words", ""]]) {
+  test(`a new page ${what} that takes the old name of a renamed and emptied one ${when} replaces nothing before the member decides, and after Restore the team has both`, async t => {
+    const { team, alice, bob, comesBack, waiting, decide, rename, keptAside } = await teamOf(t), sync = async () => { await bob.sync("change"); await team.run(["alice"]); };
+    if (waitsFirst) {
+      comesBack("");
+      await bob.sync("startup");
+      assert.deepEqual(waiting(), [PLAN]);
+    }
+    rename(PLAN, "notes/b.md");
+    bob.write("notes/b.md", "");
+    bob.write(PLAN, fresh);
+    for (let i = 0; i < 2; i++) {
+      await sync();
+      assert.deepEqual([waiting(), alice.text(PLAN), alice.text("notes/b.md"), bob.text(PLAN), bob.text("notes/b.md")], [["notes/b.md"], TEXT, null, fresh, ""]);
+    }
+    bob.restart();
+    await bob.sync("startup");
+    assert.deepEqual([waiting(), keptAside()], [["notes/b.md"], []]);
+    await decide(engine => engine.restoreEmptied());
+    await sync();
+    await team.converged();
+    assert.deepEqual([alice.text(PLAN), alice.text("notes/b.md"), keptAside(), bob.status().heldEmptied], [fresh, TEXT, [""], null]);
+  });
+}
+
+test("two emptied pages that swap their names keep both questions, and Restore gives each page its own text back", async t => {
+  const other = TEXT.replaceAll("plan", "report"), { team, alice, bob, comesBack, waiting, decide, rename } = await teamOf(t, { [PLAN]: TEXT, "notes/b.md": other });
+  bob.disk.outside.write("notes/b.md", "");
+  comesBack("");
+  await bob.sync("startup");
+  for (const [from, to] of [[PLAN, "notes/c.md"], ["notes/b.md", PLAN], ["notes/c.md", "notes/b.md"]]) rename(from, to);
+  await bob.sync("change");
+  await team.run(["alice"]);
+  assert.deepEqual([waiting().sort(), alice.text(PLAN), alice.text("notes/b.md")], [["notes/b.md", PLAN], TEXT, other]);
+  await decide(engine => engine.restoreEmptied());
+  await team.run(["alice"]);
+  await team.converged();
+  assert.deepEqual([alice.text(PLAN), alice.text("notes/b.md"), bob.status().heldEmptied], [other, TEXT, null]);
+});
+
+test("an emptied page that takes the name of another renamed and emptied one waits beside it, and answering for one of them sends nothing of the other", async t => {
+  const other = TEXT.replaceAll("plan", "report"), { team, alice, bob, comesBack, waiting, decide, rename } = await teamOf(t, { [PLAN]: TEXT, "notes/x.md": other }), sync = async () => { await bob.sync("change"); await team.run(["alice"]); };
+  bob.disk.outside.write("notes/x.md", "");
+  comesBack("");
+  await bob.sync("startup");
+  rename(PLAN, "notes/b.md");
+  rename("notes/x.md", PLAN);
+  await sync();
+  assert.deepEqual([waiting().sort(), alice.text(PLAN), alice.text("notes/x.md"), alice.text("notes/b.md")], [["notes/b.md", PLAN], TEXT, other, null]);
+  await decide(engine => engine.restoreEmptied([PLAN]));
+  await sync();
+  assert.deepEqual([waiting(), bob.text(PLAN), alice.text(PLAN), alice.text("notes/b.md")], [["notes/b.md"], other, TEXT, null]);
+  await decide(engine => engine.restoreEmptied());
+  await sync();
+  await team.converged();
+  assert.deepEqual([alice.text(PLAN), alice.text("notes/b.md"), alice.text("notes/x.md"), bob.status().heldEmptied], [other, TEXT, null, null]);
+});
+
+test("a renamed and emptied page that is deleted while a new page has its old name still waits, and Restore gives the team both", async t => {
+  const { team, alice, bob, waiting, decide, rename } = await teamOf(t), sync = async () => { await bob.sync("change"); await team.run(["alice"]); };
+  rename(PLAN, "notes/b.md");
+  bob.write("notes/b.md", "");
+  bob.write(PLAN, "A new plan.\n");
+  await sync();
+  bob.remove("notes/b.md");
+  bob.engine.noteDeletion("notes/b.md");
+  await sync();
+  bob.restart();
+  await bob.sync("startup");
+  await team.run(["alice"]);
+  assert.deepEqual([waiting(), alice.text(PLAN)], [["notes/b.md"], TEXT]);
+  await decide(engine => engine.restoreEmptied());
+  await sync();
+  await team.converged();
+  assert.deepEqual([alice.text(PLAN), alice.text("notes/b.md"), bob.status().heldEmptied], ["A new plan.\n", TEXT, null]);
+});
+
+test("the question ends when the text is back at the old name, and when the team changes the page a new one at that name stays beside it as a copy", async t => {
+  for (const [fresh, theirs] of [[TEXT, ""], ["A new plan.\n", `${TEXT}A line from Alice.\n`]]) {
+    const { team, alice, bob, comesBack, waiting, keptAside, rename } = await teamOf(t);
+    comesBack("");
+    await bob.sync("startup");
+    rename(PLAN, "notes/b.md");
+    bob.write(PLAN, fresh);
+    await bob.sync("change");
+    if (theirs) {
+      assert.deepEqual(waiting(), ["notes/b.md"]);
+      alice.write(PLAN, theirs);
+    }
+    await team.run(["alice", "bob", "alice", "bob"]);
+    await team.converged();
+    const copies = alice.paths().filter(p => p.startsWith("notes/plan (conflict bob ")).map(p => alice.text(p));
+    assert.deepEqual([alice.text(PLAN), alice.text("notes/b.md"), copies, waiting(), keptAside()], [theirs || TEXT, null, theirs ? [fresh] : [], [], [""]]);
+  }
+});
+
 test("a renamed page that is published as it is goes out empty under its new name alone", async t => {
   const { team, alice, bob, waiting, decide, rename } = await teamOf(t);
   rename(PLAN, "notes/b.md");

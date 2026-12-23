@@ -140,7 +140,7 @@ class AccessPart {
       }
     }
     await this.rememberMoves(held);
-    const going = new Set(stage), skip = new Set([...this.emptied.paths(), ...[...candidates.keys()].filter(p => !going.has(p))]);
+    const skip = new Set(this.emptied.paths());
     for (const e of held.values()) { skip.add(e.path); if (e.from) skip.add(e.from); }
     const out = stage.filter(p => !skip.has(p)), changed = new Set([...skip, ...candidates.keys(), ...entries.flatMap(e => [e.path, e.from])]);
     await index.take(out.filter(p => this.heldConflicts.count(p)));
@@ -426,8 +426,8 @@ class AccessPart {
     for (const p of paths) if (this.held.has(p) && this.isJudged(p) && await this.hooks.keepsLocal?.(p) !== true) own.push(p);
     const was = own.length ? await this.treeEntries(before, own) : null;
     for (const p of own) {
-      const base = await Promise.resolve(this.hooks.countedVersion?.(p)).catch(() => was.get(p)?.sha || "");
-      if (base !== undefined) bases.set(p, base);
+      const counted = await Promise.resolve(this.hooks.countedVersion?.(p)).catch(() => ({ blob: was.get(p)?.sha || "" }));
+      if (counted) bases.set(p, counted.blob);
     }
     return bases;
   }
@@ -496,26 +496,27 @@ class AccessPart {
   }
 
   async teamVersion(p) {
-    const counted = this.isJudged(p) ? await this.hooks.countedVersion?.(p) : undefined;
-    return counted === "" ? null : this.blobAt(counted ?? `HEAD:${p}`);
+    const { blob, commit } = (this.isJudged(p) && await this.hooks.countedVersion?.(p)) || { blob: `HEAD:${p}`, commit: "HEAD" };
+    return { theirs: blob ? await this.blobAt(blob) : null, commit };
   }
 
   async mergeHeld(p, baseSha, at, theirsPath = p) {
-    const theirs = await this.teamVersion(theirsPath), base = baseSha ? await this.blobAt(baseSha) : null, now = new Date(at);
+    const { theirs, commit } = await this.teamVersion(theirsPath), base = baseSha ? await this.blobAt(baseSha) : null, now = new Date(at);
     if (theirs === null) return 0;
     for (let i = 0, kept = "[]"; i < MERGE_TRIES; i++) {
       const { conflicts, done } = await this.inFileQueue(async () => {
         let ours = null;
         try { ours = await this.fs.readFile(this.workFile(p)); } catch (err) { if (!["ENOENT", "ENOTDIR", "EISDIR"].includes(err?.code)) throw err; if (err.code !== "EISDIR" || base?.equals(theirs)) return { conflicts: [], done: true }; }
-        let res = ours ? mergeFile({ path: p, base, ours, theirs, now }) : besideFolder(p, theirs, await this.lastAuthor(theirsPath), now);
+        let res = ours ? mergeFile({ path: p, base, ours, theirs, now }) : besideFolder(p, theirs, await this.lastAuthor(theirsPath, commit), now);
         if (!ours) this.dirty = true;
-        else if (res.copies.length) res = mergeFile({ path: p, base, ours, theirs, theirsLogin: await this.lastAuthor(theirsPath), now });
+        else if (res.copies.length) res = mergeFile({ path: p, base, ours, theirs, theirsLogin: await this.lastAuthor(theirsPath, commit), now });
         if (JSON.stringify(res.conflicts) !== kept) return { conflicts: res.conflicts, done: false };
         for (const c of res.copies) await ensureWrite(this.fs, this.workFile(c.path), c.content);
         return { conflicts: res.conflicts, done: res.content === null || res.content.equals(ours) || await this.replaceText(p, ours, res.content) };
       });
       if (done) return conflicts.length;
-      await this.heldConflicts.keep(conflicts.map(conflict => ({ path: p, conflict, theirs, theirsPath })), at);
+      const theirsLogin = conflicts.length ? await this.authorAt(theirsPath, commit) : "";
+      await this.heldConflicts.keep(conflicts.map(conflict => ({ path: p, conflict, theirs, theirsLogin })), at);
       kept = JSON.stringify(conflicts);
     }
     throw new Error("The file changed each time it was merged.");
@@ -535,10 +536,8 @@ class AccessPart {
 
   waitsForNote(p) { return this.unsavedNotes.has(p) || this.heldConflicts.waits(p) || Boolean(this.hooks.notes?.isHalfWritten?.(p)); }
 
-  async lastAuthor(p) {
-    try { return (await this.authorsFor("HEAD", [p], (await this.hooks.members?.()) || [])).get(p) || ""; }
-    catch { return ""; }
-  }
+  async authorAt(p, commit) { return (await this.authorsFor(commit, [p], (await this.hooks.members?.()) || [])).get(p) || ""; }
+  async lastAuthor(p, commit = "HEAD") { return this.authorAt(p, commit).catch(() => ""); }
 
   async restoreAside(items, { pulled }) {
     const dir = this._gitRel(ASIDE), now = this.clock.now(), orphans = [];

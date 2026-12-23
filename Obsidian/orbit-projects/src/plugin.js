@@ -19,6 +19,7 @@ const {
 const BINDINGS_RELOAD_DEBOUNCE_MS = 300;
 const CHANGED_EVENT = "orbit-projects:changed";
 const isBindingsFile = p => typeof p === "string" && agentFolderOf(p) === "tools" && p.slice(p.indexOf("/") + 1) === `${TEAM_CONFIG}/${bindings.FILE}`;
+const mayBringBindings = pull => ["added", "modified", "deleted"].some(list => !Array.isArray(pull?.[list]) || pull[list].some(isBindingsFile));
 const errCode = e => (typeof e?.code === "string" ? e.code : e?.name || "error");
 const plainObj = v => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
 const bindingConflict = () => new Error(t("The project bindings changed. Reopen the binding and try again."));
@@ -207,6 +208,7 @@ class OrbitProjectsPlugin extends Plugin {
     const win = this.mainWindow();
     for (const [ev, fn] of [
       ["orbit-sync:team-settings", () => { void this.loadBindings(); this.redrawSettings(); }],
+      ["orbit-sync:pulled", pull => { if (mayBringBindings(pull)) void this.loadBindings(); }],
       ["orbit-sync:changed", info => {
         void this.detectManagedVault();
         if (this.bindingsWaiting && !this.bindingRead && info?.state === "synced") void this.loadBindings();

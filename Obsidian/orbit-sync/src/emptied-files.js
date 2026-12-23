@@ -52,11 +52,11 @@ class EmptiedFiles {
   async lossAt(host, p, from, waits) {
     const isAt = name => host.fs.lstat(host.workFile(name)).then(st => st.isFile(), err => { if (isGone(err)) return false; throw err; });
     const file = host.workFile(p), isFile = await isAt(p), isRenamed = from !== p;
-    if ((!isFile && !waits) || (isRenamed && await isAt(from))) return null;
+    if (!isFile && !waits) return null;
     const isNew = isRenamed || this.isNew(p), end = isFile && !waits ? await endOf(host.fs, file) : null;
     if (end && !endsInZeros(end) && !(isNew && !bodyOf(end).length)) return null;
     const was = await host.blobAt(`HEAD:${from}`), now = isFile ? await host.fs.readFile(file) : null;
-    if (!was || (now && !isZeroed(now, was) && (waits ? isBack(now, was) : !isNew || !isEmptied(now, was)))) return null;
+    if (!was || (isRenamed && await isAt(from) && isBack(await host.fs.readFile(host.workFile(from)), was)) || (now && !isZeroed(now, was) && (waits ? isBack(now, was) : !isNew || !isEmptied(now, was)))) return null;
     return { here: now ? now.length : null, team: was.length };
   }
 
@@ -72,9 +72,11 @@ class EmptiedFiles {
 
   async hold(host, paths, { later = [], pages = new Map() } = {}) {
     const known = await this.load(host), waiting = this.waitingAt(pages), next = new Map(), unread = new Set(), left = [], unseen = later.filter(p => this.isNew(p));
+    const earlier = new Set([...[...waiting].map(([p, item]) => [p, item.from]), ...pages].filter(([p, from]) => p !== from).map(([, from]) => from));
     for (const p of new Set([...waiting.keys(), ...paths])) {
-      if (this.granted.has(p)) continue;
-      const waits = waiting.get(p), from = waits?.from || pages.get(p) || p, renamed = from === p ? {} : { from };
+      const waits = waiting.get(p), from = waits?.from || pages.get(p) || p;
+      if (this.granted.has(p) || (!waits && from === p && earlier.has(p))) continue;
+      const renamed = from === p ? {} : { from };
       try {
         const loss = await this.lossAt(host, p, from, Boolean(waits));
         if (loss) next.set(p, { at: waits?.at ?? host.clock.now(), ...loss, ...renamed });

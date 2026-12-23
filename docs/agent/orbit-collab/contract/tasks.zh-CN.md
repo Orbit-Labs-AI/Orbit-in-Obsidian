@@ -163,7 +163,7 @@ Ship before the holidays.
 2. `promote` 把提及或请求转成一个独立的任务。页面里的原文不变，只会加上[编号](#编号)。接手的成员如果是负责人之一，任务归他，否则归第一位负责人。
 3. 任务从 `todo` 开始，标题、负责人和优先级取自提及。调用方可以另给 `PROMOTE_FIELDS` 里的字段。
 4. 任务的编号由提及和收下任务的成员共同得出（`mention-tasks.js` 的 `taskIdFor`）。因此，同一位成员的两台设备离线时各转一次，得到的是同一个任务。两位成员在设备同步之前各转一次，就各得一个任务，两个任务都写着这条提及。之后再转的人，得到的是已有的任务。
-5. 早先的版本只由提及得出编号，两个任务可能用同一个编号。这时第二个页面会被搁置，阶段是 `converted-twice`。页面的所有者在**身份与成员**里点**保留两项任务**：这个页面里的任务换成第 4 条给它的编号，页面里其他任务的 `parentId`、`blockedBy` 和 `related` 跟着改，别的字符都不变。评论留在写下时的那个编号上。
+5. 早先的版本只由提及得出编号，两个任务可能用同一个编号。这时第二个页面会被搁置，阶段是 `converted-twice`。页面的所有者在**身份与成员**里点**保留两项任务**：这个页面里的任务换成第 4 条给它的编号（`freeTaskId`：这个页面或别的页面里已经有任务用了这个编号，就对得出的编号再用一次这条规则），页面里其他任务的 `parentId`、`blockedBy` 和 `related` 跟着改，别的字符都不变。评论留在写下时的那个编号上。
 6. 编号写不进页面时，任务照样创建，原因写入 `notes`。以后文字有变，任务可能找不到这条提及。
 7. 有任务在 `sourceId` 或 `mentions` 里写着一条提及，它就算处理了。一条提及只能关联一个任务，并且只能是任务页里的任务。
 
@@ -279,7 +279,7 @@ Orbit Identity 的 `api.workspace`：
 | `updateTask(id, patch, options)`、`toggleTask(id, expectedHeads)` | 修改后的任务。任务在此期间有变时，`expectedHeads` 会拒绝 |
 | `promote(id, values, { notes })`、`linkMention(id, taskId, expectedHeads, link, { notes })` | 提及对应的任务。页面无法写入编号时，原因放进 `notes` |
 | `updateDocument(path, patch, expectedHash, { policyRevision })` | 修改页面的字段 |
-| `setAside()`、`recheck(paths)` | 被搁置的页面，带所有者、阶段、行号和原因；重新读取它们 |
+| `setAside()`、`recheck(paths)` | 被搁置的页面，带所有者、阶段、行号和原因；重新读取它们。成员用自己的界面语言读到原因，句子由 `set-aside.js` 的 `setAsideReason` 给出 |
 | `keepBothTasks(path)` | 这个页面里与同一条提及的另一次转换共用编号的任务，各自换上自己的编号。只有页面的所有者可以调用 |
 | `boardLayout()`、`setBoardLayout({ nodes })`、`exportCanvas(ids, { title })` | 位置、位置的修改、一个画布 |
 | `orbit-workspace:changed`、`orbit-board-layout:changed` | 事件：条目或页面有变，附编号和路径；位置有变 |

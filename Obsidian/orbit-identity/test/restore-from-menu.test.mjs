@@ -7,10 +7,12 @@ it("a partial restore tells the member that the page is back but a decision is s
   const { plugin, load, fileAt, notices } = await createPageHost(t, { files: { "Archive/plan.md": "Text" } });
   const failure = "You can restore only your own decisions.";
   load("orbit-collab-core/lifecycle-dialog.js").openRestoreDialog = async () => true;
-  plugin.ensureReferencesStarted = async () => ({
+  const { LifecycleService } = load("orbit-collab-core/lifecycle-service.js");
+  const service = Object.assign(Object.create(LifecycleService.prototype), {
     retryActors: () => [], restoreOffer: async () => ({}),
-    restore: async () => ({ operations: [{ state: "partial", errors: [{ target: "decision:1", error: failure }] }] }),
+    restore: async () => ({ operations: [{ state: "partial", errors: [{ target: "decision:1", error: failure }] }], left: [] }),
   });
+  plugin.ensureReferencesStarted = async () => service;
   await plugin.restoreFromMenu(fileAt("Archive/plan.md"));
   const told = notices.map(notice => notice.messageEl.textContent);
   assert.equal(told.length, 1);

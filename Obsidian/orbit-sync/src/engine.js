@@ -552,6 +552,7 @@ class SyncEngine {
     if (FORCED.has(reason) || reason === "focus") this.activity();
     this.clock.clearTimeout(this.timer);
     this.timer = null;
+    if (reason === "change") { this.clock.clearTimeout(this.touchTimer); this.touchTimer = null; }
     this.running = (async () => {
       let delay = this.settings.fetchMs, next = reason, nextReason = "timer";
       const pullsBefore = this.pullSeq;
@@ -578,8 +579,10 @@ class SyncEngine {
         if (this.probeLive) delay = Math.min(delay, active ? 2000 : 15000);
         if (!active) this.planMaintenance();
       }
-      this.schedule(delay, nextReason);
-      if (this.changedDuring) { this.changedDuring = false; if (this.dirty && !this.stopped && !this.parked()) this.armCommit(); }
+      const waits = this.changedDuring && this.dirty && !this.stopped && !this.parked();
+      this.changedDuring = false;
+      this.schedule(delay, waits && nextReason === "hot" ? "change" : nextReason);
+      if (waits) this.armCommit();
       return this.status();
     })();
     return this.running;
@@ -782,6 +785,7 @@ class SyncEngine {
       this.state.reason = reason;
       await this.returnTaken();
       await this.refreshPending();
+      await this.loadRecords();
       await this.finishPull(repo);
       const full = reason !== "hot" && (this.dirty || FORCED.has(reason) || this.clock.now() - this.lastFull >= FULL_CHECK_MS);
       const commitStep = async flush => {
@@ -1497,8 +1501,10 @@ class SyncEngine {
     return restored;
   }
 
-  async holdEmptied(paths, options) {
+  async loadRecords() {
     for (const [record, file] of [[this.emptied, EMPTIED], [this.halfMoves, HALF_MOVES], [this.renames, RENAMES]]) await record.load(this).catch(err => { throw new SyncWait(UNREAD_EMPTIED, `${this._gitRel(file)} (${err?.code || "Error"})`); });
+  }
+  async holdEmptied(paths, options) {
     const { fresh, unread, left } = await this.emptied.hold(this, paths, options), files = this.emptied.list(), shown = files.slice(0, MAX_EMPTIED);
     if (JSON.stringify(shown) !== JSON.stringify(this.state.heldEmptied?.files || [])) this.set({ heldEmptied: files.length ? { count: files.length, files: shown } : null });
     if (fresh.length) {
@@ -1766,16 +1772,16 @@ class SyncEngine {
   }
   async conflictItems(list, at) {
     const members = (await this.hooks.members?.()) || [], oursLogin = await this.localLogin(), items = [];
-    const authors = await this.authorsFor("HEAD", list.map(e => e.theirsPath || e.path), members), byPath = new Map();
+    const authors = await this.authorsFor("HEAD", list.filter(e => e.theirsLogin === undefined).map(e => e.path), members), byPath = new Map(), theirsOf = e => e.theirsLogin ?? (authors.get(e.path) || "");
     for (const e of list) { if (!byPath.has(e.path)) byPath.set(e.path, []); byPath.get(e.path).push(e); }
     for (const [p, entries] of byPath) {
       const limit = Math.min(entries.length, 100);
       for (let i = 0; i < limit; i++) {
-        const { conflict: c, theirs, theirsPath } = entries[i], logins = [oursLogin, authors.get(theirsPath || p) || ""], item = this.makeConflictItem(p, c, at, ...(c.kind === "moved" ? logins.reverse() : logins));
+        const { conflict: c, theirs } = entries[i], logins = [oursLogin, theirsOf(entries[i])], item = this.makeConflictItem(p, c, at, ...(c.kind === "moved" ? logins.reverse() : logins));
         items.push({ item, copy: this.capConflictItem(item, theirs, at) ? theirs : null });
       }
       if (entries.length > limit) {
-        const first = entries[limit], tl = authors.get(first.theirsPath || p) || "";
+        const first = entries[limit], tl = theirsOf(first);
         const item = this.makeConflictItem(p, { kind: "text", line: first.conflict.line, from: first.conflict.from, to: first.conflict.to, copyPath: copyPath(p, tl, new Date(at)) }, at, oursLogin, tl);
         items.push({ item, copy: first.theirs });
       }
