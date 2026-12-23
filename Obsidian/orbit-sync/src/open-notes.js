@@ -35,6 +35,7 @@ class OpenNotes {
   cannotHear(file) { return [...this.cardsOf(file).filter(card => card.subpath), ...this.closing(file)]; }
   othersOf(view) { return [...this.hearing(view.file), ...this.closing(view.file)].filter(other => other !== view); }
   statesOf(file) {
+    if (isCanvas(file.path)) panesOf(this.app, file).forEach(require("./canvas-view").takeInWriting);
     const left = this.left.get(file) || [], live = [...this.hearing(file), ...this.closing(file)].map(view => this.talk.stateOf(view));
     return [...live, ...left.filter(({ view }) => !live.some(state => state.view === view))];
   }

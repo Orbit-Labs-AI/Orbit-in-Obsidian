@@ -11,6 +11,10 @@ function undoSteps(canvas) {
   return Array.isArray(data) ? { data: [...data], current } : null;
 }
 
+function takeInWriting({ canvas }) {
+  for (const { isEditing, text, child } of canvas?.nodes?.values?.() || []) if (isEditing && typeof text === "string") child?.requestSave?.run?.();
+}
+
 function showInCanvas(view, text) {
   const { canvas } = view, shown = textOf(view), last = given.get(view);
   if (shown === text) return true;
@@ -25,4 +29,4 @@ function showInCanvas(view, text) {
   return textOf(view) === text;
 }
 
-module.exports = { showInCanvas };
+module.exports = { showInCanvas, takeInWriting };
