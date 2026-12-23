@@ -13,6 +13,8 @@ const key = (s) => s.normalize('NFC').toLowerCase();
 const depthOf = (path) => path.split('/').length;
 const paths = (ls) => Array.isArray(ls) ? new Map(ls.filter(safeVaultPath).map((p) => [key(p), p])) : null;
 const changesRules = (ls) => Array.isArray(ls) && ls.some((p) => typeof p === 'string' && key(p) === VAULT_RULES_FILE);
+const below = (files, folder) => [...files.keys()].filter((id) => id.startsWith(folder + '/'));
+const isWithin = (path, folder) => (path + '/').startsWith(folder + '/');
 const isOther = (path, known) => !known.has(key(path)) && !LEFTOVERS.has(key(path.slice(path.lastIndexOf('/') + 1)));
 
 function otherIn(folder, known) {
@@ -92,6 +94,13 @@ class RulePull {
     this.isRead = true;
   }
 
+  carries(from, to) {
+    const had = new Set(below(this.deleted, from).map((id) => id.slice(from.length)));
+    const came = below(this.added, to);
+    const same = came.filter((id) => had.has(id.slice(to.length))).length;
+    return same * 2 >= came.length || (same > 1 && same * 2 > had.size);
+  }
+
   renamed(from, to) {
     const id = key(from);
     const place = this.added.get(id);
@@ -105,7 +114,7 @@ class RulePull {
 
 class PulledFiles {
   constructor(pulls) {
-    Object.assign(this, { deleted: new Map(), added: new Map(), seen: new Map() });
+    Object.assign(this, { pulls, deleted: new Map(), added: new Map(), seen: new Map(), isUnsure: false });
     for (const pull of pulls) this.take(pull);
   }
 
@@ -137,13 +146,21 @@ class PulledFiles {
 
   async moves(rules, vault) {
     const moves = [];
+    const unsure = [];
     for (const [from, files] of await this.lost(rules, vault)) {
       const isFile = files[0] === key(from);
       const places = [];
-      for (const place of this.placesOf(key(from), files)) if (isFile || await this.isNew(place, vault)) places.push(place);
+      for (const place of this.placesOf(key(from), files)) {
+        if (!isFile && !(await this.isNew(place, vault))) continue;
+        if (isFile || this.isCarried(key(from), files, key(place))) places.push(place);
+        else unsure.push(key(from));
+      }
       const [to] = places;
       if (places.length === 1 && !/[*?]/.test(to) && await vault.adapter.exists(to)) moves.push({ kind: 'path', from, to });
     }
+    const isIn = (literal, folders) => folders.some((folder) => isWithin(key(literal), folder));
+    const moved = moves.map(({ from }) => key(from));
+    this.isUnsure = rules.some(({ literal }) => literal && isIn(literal, unsure) && !isIn(literal, moved));
     return moves.sort((a, b) => depthOf(b.from) - depthOf(a.from));
   }
 
@@ -158,6 +175,36 @@ class PulledFiles {
     }
     const most = Math.max(...votes.values());
     return [...votes.keys()].filter((place) => votes.get(place) === most);
+  }
+
+  isCarried(from, files, place) {
+    const steps = new Map();
+    const isStep = (at, source, target) => {
+      const id = [at, source, target].join('\n');
+      if (!steps.has(id)) steps.set(id, this.pulls[at].carries(source, target) && this.isLeft(source, at));
+      return steps.get(id);
+    };
+    return files.some((file) => {
+      const rest = file.slice(from.length);
+      if (key(this.seen.get(file) ?? '') !== place + rest) return false;
+      let path = file;
+      return this.pulls.every(({ seen }, at) => {
+        const to = seen.get(path);
+        if (!to) return true;
+        const source = path.slice(0, -rest.length);
+        path = key(to);
+        return path.endsWith(rest) && isStep(at, source, path.slice(0, -rest.length));
+      });
+    });
+  }
+
+  isLeft(folder, at) {
+    const back = new Set();
+    for (const { deleted, added } of this.pulls.slice(at + 1)) {
+      if (below(deleted, folder).some((id) => !back.has(id))) return false;
+      for (const id of added.keys()) back.add(id);
+    }
+    return true;
   }
 
   async isNew(folder, vault) {
@@ -222,9 +269,11 @@ class PulledRules {
       if (plugin.unloading) return;
       this.finish(pulls);
       plugin.fail('rules.rename', 'could not verify the pulled paths', err, {}, 'warn');
-      new Notice(t('Split View could not verify the rename, so it left the rules unchanged.'));
+      this.sayUnsure();
     }
   }
+
+  sayUnsure() { new Notice(t('Split View could not verify the rename, so it left the rules unchanged.')); }
 
   rules() {
     const { rules, kinds } = this.plugin.classifier;
@@ -237,7 +286,8 @@ class PulledRules {
     const mustWait = () => isInterrupted() || plugin.rules.conflicted() || !plugin.suite.ruleMoves() || !plugin.mayWriteRules();
     await Promise.all([plugin.rules.whenWritten(), plugin.settingsWrite]);
     if (mustWait()) return;
-    const moves = await new PulledFiles(pulls).moves(this.rules(), plugin.app.vault);
+    const files = new PulledFiles(pulls);
+    const moves = await files.moves(this.rules(), plugin.app.vault);
     if (mustWait()) return;
     const verify = () => {
       if (isOver()) throw new StaleRulesPull();
@@ -245,7 +295,10 @@ class PulledRules {
     };
     const saving = plugin.rules._saveRenames(moves, { verify, quiet: true });
     if (saving) plugin.refresh();
-    if ((await saving) !== false || !isInterrupted()) this.finish(pulls);
+    const isSaved = (await saving) !== false;
+    if (!isSaved && isInterrupted()) return;
+    this.finish(pulls);
+    if (isSaved && files.isUnsure) this.sayUnsure();
   }
 }
 
