@@ -241,8 +241,7 @@ class CommentsService {
     const bound = this.bindings.get(id), root = this.comment(id), isBound = bound?.signature === sig && typeof bound.gone === "string";
     const written = isBound ? { since: bound.since, gone: bound.gone } : root && (root.values.anchor === anchor || anchorIdentity(root.values.anchor) === sig) ? whenWritten(root, "anchor") : null;
     const page = written && this.lifecycleStatus(isBound ? bound.path : anchor.path, written);
-    if (!page || page.state === "unknown") return null;
-    return page.state === "deleted" && this.app.vault.getAbstractFileByPath(page.path) ? { ...page, path: "" } : page;
+    return page && page.state !== "unknown" ? page : null;
   }
 
   documentDeleted(id, anchor = this.comment(id)?.values.anchor) {

@@ -893,6 +893,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         signingRequired: cfg("signingRequired", false),
         signedOnly: cfg("signedOnly", false),
         signersFile: cfg("signersFile", false),
+        foreignSigners: cfg("foreignSigners", false),
         afterRevert: ps => this.configSync?.afterRevert?.(ps),
         keepsLocal: cfg("keepsLocal", false),
         settleConfig: cfg("settleConfig", null),
@@ -1506,7 +1507,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   async openConflict(id) {
     if (!this.store.get(id)) await this.store.load();
     const rec = this.store.get(id);
-    if (!rec) throw new Error(t("This conflict was already resolved."));
+    if (!rec) throw require("../../orbit-core/runtime/error-text").memberError(t("This conflict was already resolved."));
     try { await this.revealConflict(rec); } catch {}
     new (require("./conflicts").ConflictModal)(this, rec).open();
     return { ok: true };

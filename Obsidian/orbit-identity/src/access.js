@@ -22,6 +22,7 @@ const kitMod = () => require("../../orbit-collab-core/ui-kit");
 
 const RELOAD_MS = 300, READ_AGAIN_MS = Object.freeze([1000, 5000, 30000, 60000]), SESSION_GAP_MS = 30 * 60000, PAGE = 20, MAX_HISTORY_ACCESS = 40, LOG_BUFFER = 64 * 1048576;
 const REFUSAL_CODES = Object.freeze({ loading: "NOT_READY", unknown: "NOT_READY", protected: "FORBIDDEN", document: "FORBIDDEN", manage: "FORBIDDEN" });
+const failedText = (app, err, action) => require("../../orbit-core/ui/action-error").actionError(err, { app }, "identity.action-failed", action);
 const MARK = "ORBIT-COMMIT", REQUEST_TITLE = "申请编辑：", SHA = /^[0-9a-f]{40}$/;
 const NOREPLY = /^(?:\d+\+)?([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)@users\.noreply\.github\.com$/i;
 const STATUS_MAP = Object.freeze({ A: "A", D: "D", R: "R", C: "C", M: "M", T: "M" });
@@ -706,7 +707,7 @@ class AccessModal extends OrbitModal {
     duty.addEventListener("input", () => { draft.duty = duty.value; });
     const error = div(box, "orbit-identity-inline-error", undefined, { role: "alert" });
     const footer = this.footer();
-    const act = async work => { error.setText(""); try { await work(); } catch (err) { error.setText(t(err.message)); } };
+    const act = async work => { error.setText(""); try { await work(); } catch (err) { error.setText(failedText(this.app, err, "folder-rule")); } };
     if (own) button(footer, t("Remove rule"), () => void act(() => this.host.remove(this.key)), { quiet: true, danger: true, hook: "remove-rule" });
     div(footer, "orbit-ui-spacer");
     button(footer, t("Save rule"), () => void act(() => this.host.set(this.key, {
@@ -720,7 +721,7 @@ class AccessModal extends OrbitModal {
     this.empty(body, t("Reading the history…"));
     let page;
     try { page = await this.host.history(this.key); }
-    catch (error) { if (current()) { body.empty(); banner(body, "error", t(error.message)); } return; }
+    catch (error) { if (current()) { body.empty(); banner(body, "error", failedText(this.app, error, "folder-history")); } return; }
     if (!current()) return;
     body.empty();
     if (!page.sessions.length) { this.empty(body, t("No changes here yet.")); return; }

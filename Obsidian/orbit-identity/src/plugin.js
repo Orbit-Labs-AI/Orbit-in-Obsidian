@@ -53,6 +53,7 @@ registerCatalogs([
   () => require("../../orbit-core/locales/collab/ui-dialogs"),
   () => require("../../orbit-core/locales/collab/lifecycle"),
   () => require("../../orbit-core/locales/shared/loading"),
+  () => require("../../orbit-core/locales/shared/structures"),
   () => require("../../orbit-core/locales/shared/plugin-data"),
   () => require("../../orbit-core/locales/shared/controls"),
   () => require("../../orbit-core/locales/shared/tasks"),
@@ -385,7 +386,10 @@ class OrbitIdentityPlugin extends Plugin {
         declarations: () => this.referencesService()?.registry.declarations() || [],
       }),
     };
-    const reviews = Object.freeze({ version: 1, ...bindLazy(() => this.reviewService, ["list", "get", "check", "transition", "timeline", "ensureDecision", "request", "pageOf", "owns", "endOf"]) });
+    const reviews = Object.freeze({
+      version: 1, ...bindLazy(() => this.reviewService, ["list", "get", "check", "timeline", "ensureDecision", "request", "pageOf", "owns", "endOf"]),
+      transition: (...a) => require("../../orbit-core/ui/action-error").inActionWords(() => this.reviewService.transition(...a)),
+    });
     const accessApi = Object.freeze({
       version: 1,
       ...bindMethods(this.access, ["effective", "rules", "enforce", "set", "remove", "setEnforce", "openDialog", "history", "askToEdit"]),
@@ -1177,7 +1181,7 @@ class OrbitIdentityPlugin extends Plugin {
       if (clear) this.setIssue("projection", null);
     } catch (err) {
       if (clear) {
-        this.workspaceService.discussionSignature = null;
+        this.workspaceService.projectDiscussionsAgain();
         this.projectionKey = null;
       }
       this.setIssue("projection", new Error(t(errKey, { error: messageOf(err) })));

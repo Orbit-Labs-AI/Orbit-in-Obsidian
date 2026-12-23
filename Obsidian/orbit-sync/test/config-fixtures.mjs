@@ -4,6 +4,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { execFile, execFileSync } from "node:child_process";
 import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
+import { QUIET_GIT_CONFIG } from "../../orbit-testkit/quiet-git.cjs";
 
 export const require = createRequire(import.meta.url);
 const Module = require("node:module");
@@ -52,7 +53,7 @@ export function dropUnsavedMemos() {
 export function scratch() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-config-"));
   const env = { ...process.env, HOME: root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(root, "gitconfig"), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" };
-  fs.writeFileSync(env.GIT_CONFIG_GLOBAL, "");
+  fs.writeFileSync(env.GIT_CONFIG_GLOBAL, QUIET_GIT_CONFIG);
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: "pipe" });
   const remote = path.join(root, "remote.git");
   git(root, "init", "-q", "--bare", "-b", "collab", remote);

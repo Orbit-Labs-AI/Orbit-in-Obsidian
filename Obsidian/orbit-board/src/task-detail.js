@@ -3,6 +3,7 @@
 const { Component, setIcon } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
 const { t, language } = require("../../orbit-core/runtime/i18n");
+const { isInlineTask } = require("../../orbit-core/tasks/task-tree");
 const { dateField } = require("../../orbit-collab-core/date-picker");
 const { flashElement } = require("../../orbit-core/collab/flash");
 const { observedItem, stable, changeIn } = require("../../orbit-collab-core/history-store");
@@ -27,7 +28,7 @@ const { breadcrumb, coldRecord, retryCold } = require("./rows");
 const { linkedDecisionStates, watchVotes } = require("./decision-state");
 const { TaskEditorModal, conversionPending } = require("./task-editor");
 const {
-  clampMarkdown, decisionOf, docState, documentControls, isInlineTask, makeRichField,
+  clampMarkdown, decisionOf, docState, documentControls, makeRichField,
   nextPanelSerial, openSourceById, permEntries, personChip, pickRelatedTasks, priorityEntries, qBtn,
   renderDocList, statusChoices, taskListRow, taskRelations,
 } = require("./task-parts");

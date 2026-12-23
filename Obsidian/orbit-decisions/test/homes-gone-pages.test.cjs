@@ -24,8 +24,8 @@ async function world(t, { scanned = true } = {}) {
     async add(path, { indexed = true, text = BLOCK } = {}) { await host.createNote(path, text); if (indexed) await noticed(); },
     async drop(path) { await vault.delete(vault.getFileByPath(path)); },
     places: () => homes.ids().get(ID) || [],
-    forget() { for (const known of [homes.byPath, homes.checked]) known.clear(); homes.byId = null; },
-    async move(from, to) { const file = vault.getFileByPath(from); await host.movePage(from, to); await homes.index(file); },
+    forget() { for (const known of [homes.byPath, homes.stamps, homes.checked]) known.clear(); homes.byId = null; },
+    move: (from, to) => host.movePage(from, to),
     async commit(...changes) {
       number += 1;
       head = String(number).padStart(40, "0");

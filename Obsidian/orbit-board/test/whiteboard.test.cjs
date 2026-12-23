@@ -308,10 +308,10 @@ async function sharedWhiteboard(t, titles = ["Card"]) {
   f.identityApi.request = req => req.operation === "board.layout.get" ? f.service.boardLayout() : f.service.setBoardLayout(req);
   f.view.setLayout("whiteboard");
   await f.settle();
-  const peer = f.service.boardFolder() + "/bob--22222222-2222-4222-8222-222222222222.jsonl";
+  const peer = f.service.boards.boardFolder() + "/bob--22222222-2222-4222-8222-222222222222.jsonl";
   const pullPositions = async nodes => {
     await f.pull(peer, nodes.map(n => JSON.stringify(n) + "\n").join(""));
-    f.service.boardFileChanged(peer);
+    f.service.boards.boardFileChanged(peer);
   };
   return { ...f, ids, pullPositions, stamp: (offsetMs = 0) => new Date(f.clock.now() + offsetMs).toISOString() };
 }
@@ -372,7 +372,7 @@ test("A position that arrives during a drag is not the starting point of that dr
 test("A second move while the first is saving follows the position this Board just saved", async t => {
   const f = await sharedWhiteboard(t), [id] = f.ids;
   let release;
-  f.service.boardQueue = new Promise(resolve => { release = resolve; });
+  f.service.boards.boardQueue = new Promise(resolve => { release = resolve; });
   f.view.wbMove(id, 104, 96);
   const first = f.view.wbSave();
   f.view.wbMove(id, 200, 96);

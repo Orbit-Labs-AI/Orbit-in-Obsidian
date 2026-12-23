@@ -161,7 +161,6 @@ describe("browse decisions", () => {
     assert.equal(stateOf(DECISION_ID).textContent, "Archive");
     assert.ok(!stateOf(OTHER_DECISION_ID));
     await movePage(host, ARCHIVED, BACK, "moved");
-    await host.plugin.homes.index(host.vault.getFileByPath(BACK));
     operations = [{ action: "restore", state: "applied", at: host.team.at(-MINUTE), actor: "alice", documents: [{ path: BACK, to: "", documentId: "" }] }];
     await host.changed("orbit-references:changed");
     assert.equal(stateOf(DECISION_ID).dataset.documentState, "restored");

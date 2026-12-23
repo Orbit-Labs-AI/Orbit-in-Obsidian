@@ -8,7 +8,7 @@ added: 2026-12-23
 
 成员在 Orbit Notify 的收件箱和横幅里会看到什么：条目来自哪些记录，会告诉谁，什么时候算已读，点击后打开什么。提交和事件怎样变成条目，见[团队动态](activity.zh-CN.md)页；投票或页面什么时候在等某个人，见 `decisions` 页和 `reviews` 页。成员会看到什么，见[成员指南](../../../human/zh-CN/orbit-collab/notifications.md)。
 
-源码：`Obsidian/orbit-notify/src` 中的 `plugin.js`、`view.js`、`todos.js`、`notices.js`、`releases.js`、`delivery-store.js`、`agent-board.js` 和 `navigate.js`；`Obsidian/orbit-core/collab` 中的 `notifications.js`、`notices.js`、`identities.js`、`resend.js` 和 `notification-links.js`；`Obsidian/orbit-collab-core` 中的 `reminders.js`、`reminder-targets.js`、`restarts.js`、`notify-sections.js` 和 `native-notification.js`
+源码：`Obsidian/orbit-notify/src` 中的 `plugin.js`、`refresh-cycle.js`、`view.js`、`item-facts.js`、`todos.js`、`notices.js`、`releases.js`、`delivery-store.js`、`agent-board.js`、`agent-requests.js` 和 `navigate.js`；`Obsidian/orbit-core/collab` 中的 `notifications.js`、`notices.js`、`identities.js`、`resend.js` 和 `notification-links.js`；`Obsidian/orbit-collab-core` 中的 `reminders.js`、`reminder-targets.js`、`restarts.js`、`notify-sections.js` 和 `native-notification.js`
 
 ## 记录
 
@@ -175,7 +175,7 @@ added: 2026-12-23
 7. 等待审阅的页面在 2 分钟后才弹。如果这期间 Agent 发来关于这个页面的报告，就只弹报告这一条。
 8. 开启 `previews` 后，横幅还会显示最多 120 个字符的正文。关闭时，没有标题的通知仍会用正文的开头作标题。
 9. 点击横幅会打开对应的条目；横幅代表几个条目时，打开收件箱。
-10. 横幅在交给系统之前就记为已提醒，所以中途崩溃会丢掉横幅，但不会丢掉条目。系统拒绝时，回执写为 `failed`，收件箱会说明有几条失败。
+10. 横幅在交给系统之前就在这台设备上记为已提醒，所以中途崩溃会丢掉横幅，但不会丢掉条目。系统接受之后，账户的其他设备才会知道（`b:<id>`）。系统拒绝时，回执写为 `failed`，收件箱会说明有几条失败；点**重试**会再弹，除非这期间另一台设备已经弹过。
 11. Orbit 无法知道系统是否真的显示了横幅。测试时会询问成员，回答保存在 `check` 里。
 
 | `kinds` 里的开关 | 包括 |
@@ -219,8 +219,7 @@ added: 2026-12-23
 | 编辑 | 在单独的标签页里显示页面的改动。菜单里的**打开页面**会在页面中显示这些改动 |
 | 一次修改很多页面 | 其中一个页面 |
 | 页面上的评论 | 对应的段落，以及 Orbit Comments 侧栏里的讨论 |
-| 任务、任务上的评论 | Board 里的任务。没有 Board 时：任务所在的页面，但成员任务页除外 |
-| 别人完成的任务 | 任务所在的页面 |
+| 分配给读者的任务、别人完成的任务、任务上的评论 | Board 里的任务。没有 Board 时：任务所在的页面，但成员任务页除外 |
 | 决策、决策上的评论 | Board 里的决策。没有 Board 时：页面中的决策块，或 Orbit Decisions 的对话框 |
 | 待审阅的页面、分配来的页面 | 页面的审阅提示行；没有时打开页面开头 |
 | 冲突 | 对应的段落，以及 Orbit Sync 的对话框 |
@@ -236,9 +235,10 @@ added: 2026-12-23
 
 ## 待办的操作
 
-1. 这些操作完成后会归档待办：**完成**、投票的选项、**通过**、**需修改**、**已修改**和**重新审阅**。**去投票**在选票打开时就归档。其他操作都不会归档。
+1. 这些操作完成后会归档待办：**完成**、投票的选项、**通过**、**需修改**、**已修改**和**重新审阅**。其他操作都不会归档；点了**去投票**之后，要等票投出，待办才自己结束。
 2. 操作以卡片显示的内容为准。如果任务的状态或截止日期、投票的问题或选项，或者审阅的状态已经不同，就不保存，卡片会说明。其他变化不影响操作，例如任务所在页面别处的改动。
 3. 操作超过 15 秒时会继续进行，卡片会说明。再按同一个按钮，不会重复执行。
+4. 任务是页面里的复选框时，没有**设置截止日期**：日期要写在页面里。
 
 ## 重新发送提及
 
@@ -258,8 +258,9 @@ added: 2026-12-23
 | **暂时无法核对留言列表，未发送留言，请稍后重试。** | 通知，第 6 条，有文件读不出来时 | 什么都没有发出 |
 | **这条发布记录已不可用。** | 版本发布，第 1 条不再成立 | 条目仍在 |
 | **此设备无法读取此任务。** | 标记，第 8 条 | 待办保持未处理 |
+| **没有完成（{code}）。详细信息已记入 Orbit 诊断。** | 系统拒绝了操作，例如文件正被别的程序占用 | 卡片原来显示的内容 |
 
-请求在账号已更换时回答 `CONFLICT`，有内容读不出来时回答 `NOT_READY`，要撤回别人的通知时回答 `FORBIDDEN`，通知已不存在时回答 `NOT_FOUND`。诊断记录会写明原因：`notify.failed`、`notify.state-empty`、`notify.notice-read-failed`、`notify.notice-prune-failed`、`notify.notice-delivery-failed`、`notify.provider-failed`、`reminders.store-failed`、`reminders.history-failed`。
+请求在账号已更换时回答 `CONFLICT`，有内容读不出来时回答 `NOT_READY`，要撤回别人的通知时回答 `FORBIDDEN`，通知已不存在时回答 `NOT_FOUND`。诊断记录会写明原因：`notify.action-failed`、`notify.failed`、`notify.state-empty`、`notify.notice-read-failed`、`notify.notice-prune-failed`、`notify.notice-delivery-failed`、`notify.provider-failed`、`reminders.store-failed`、`reminders.history-failed`。
 
 ## 接口
 

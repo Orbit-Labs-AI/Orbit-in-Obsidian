@@ -164,7 +164,7 @@ What somebody typed into a vote or a new decision and did not save belongs to th
 ## When its page is deleted
 
 1. A decision is then archived, and it comes back with the page. Nothing is written: each device finds out by itself from Git. A vote for which somebody chose **Keep** when the page was deleted stays open on every device.
-2. This holds when the decision has no reference note and none of the pages with its block is left. A moved or archived page is still there. A deleted page counts with the text it had when it was deleted.
+2. This holds when the decision has no reference note and none of the pages with its block is left. A moved or archived page is still there and counts with its present text. A deleted page counts with the text it had when it was deleted.
 3. A copy that was deleted before its first commit leaves no trace in Git. It stops counting once the device has read its pages after the start; until then the vote stays open.
 4. Each device remembers where the blocks stand, and reads the last text of a deleted page once from Git. If that fails, what the device remembers holds, and it tries again at the next start.
 5. The decision of a page review follows [its page](reviews.md#which-page-a-review-belongs-to).

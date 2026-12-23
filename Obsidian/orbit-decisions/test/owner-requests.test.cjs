@@ -418,12 +418,12 @@ describe("a decision whose page was deleted", () => {
   it("a ballot in flight cannot be cast after its page was deleted", async t => {
     const team = voteTeam(t), alice = await team.device("alice"), id = await alice.decide(), bob = await team.device("bob");
     const screen = await bob.screen(), gate = bob.holdNextWrite();
-    const vote = refusalOf(() => screen.plugin.vote(id, ["a"]));
+    const vote = assert.rejects(screen.plugin.vote(id, ["a"]), { code: "archived", message: /Restore the page/ });
     await screen.settle();
     assert.equal(bob.counts.mutate, 1);
     deletePageOf(screen, id);
     gate.resolve();
-    assert.match(await vote, /Restore the page/);
+    await vote;
     assert.equal(bob.journal.list("ballot").length, 0);
   });
 
