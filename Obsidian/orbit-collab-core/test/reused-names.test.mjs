@@ -170,6 +170,36 @@ for (const [way, values] of Object.entries(namesThePage)) test("a task that " + 
   for (const action of ["archive", "delete"]) assert.deepEqual([await offeredWith(device, LATER, action), await offeredWith(device, FIRST, action)], [["task:" + id], []], action);
 });
 
+test("a task that went to the archive with a page of a reused name comes back with that page, and the page that had the name before never takes it along", async t => {
+  const FIRST = "Notes/first.md", { git, commit } = createHistory();
+  commit([["A", PLAN, TEXT], ["A", FIRST, OTHER]], { minute: -60 });
+  commit([["R", LATER, OTHER, FIRST]], { minute: -30 });
+  const device = await startDevice(t, { [PLAN]: TEXT, [LATER]: OTHER }, { git }), task = "task:" + await makeTask["a member's task note"](device);
+  await device.vault.rename(device.file(LATER), FIRST);
+  await device.vault.rename(device.file(PLAN), LATER);
+  commit([["R", FIRST, OTHER, LATER]], { minute: 30 });
+  commit([["R", LATER, TEXT, PLAN]], { minute: 31 });
+  await settle(device);
+  const { operation } = await device.service.apply({ action: "archive", paths: [LATER] }), went = operation.items.map(({ kind, id }) => kind + ":" + id);
+  await settle(device);
+  assert.deepEqual([went.includes(task), await offeredWith(device, FIRST)], [true, []]);
+  await device.service.restore({ operation: operation.id });
+  await settle(device);
+  assert.deepEqual([await offeredWith(device, LATER), await offeredWith(device, FIRST)], [[task], []]);
+});
+
+test("a task goes with a page that Git has never seen when Obsidian has rewritten the link in the task note after a move", async t => {
+  const MOVED = "Work/plan.md", { git, commit } = createHistory();
+  commit([["A", LATER, OTHER]], { minute: -60 });
+  const device = await startDevice(t, { [PLAN]: TEXT, [LATER]: OTHER }, { git }), task = "task:" + await makeTask["a member's task note"](device), note = device.textOf(TASK_FILE);
+  device.drop(PLAN);
+  device.put(MOVED, TEXT);
+  device.put(TASK_FILE, note.replace("(../../../" + PLAN + ")", "(../../../" + MOVED + ")"));
+  await device.restart();
+  await settle(device);
+  for (const action of ["archive", "delete"]) assert.deepEqual([await offeredWith(device, MOVED, action), await offeredWith(device, LATER, action)], [[task], []], action);
+});
+
 test("a task whose link may mean either of two pages of a name goes with neither of them alone, and its link stays as it is", async t => {
   const { device, commit, task } = await withATask(t, "a member's task note");
   await bothArriveInOnePull(device, commit);
