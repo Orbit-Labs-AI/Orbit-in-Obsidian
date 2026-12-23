@@ -1,10 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-
-import { createClock } from "../../orbit-testkit/clock.mjs";
-import { createDom } from "../../orbit-testkit/dom.mjs";
-import { createIdentityFake } from "../../orbit-testkit/fakes/providers.mjs";
-import { createObsidian } from "../../orbit-testkit/obsidian.mjs";
+import { printsAs } from "../../orbit-testkit/print.mjs";
+import { typeInto } from "./helpers-host.mjs";
+import { openMargin } from "./helpers-margin.mjs";
+import { serviceScene } from "./helpers-service.mjs";
 
 const PLAN = "Notes/Plan.md", ASIDE = "Notes/Last year's plan.md", LINE = "Please check the budget.", WORDS = "Alice's unfinished thought";
 const pageOf = (year, id = "") => `${id ? `---\norbit_document_id: ${id}\n---\n` : ""}# Plan ${year}\n\n${LINE}\n\nThe goals of ${year}.\n`;
@@ -13,78 +12,25 @@ const GONE = "The page you wrote this for was moved, replaced or deleted. Nothin
 const DOUBT = "You wrote this text for a page that had this name before. Check it before you send it.";
 const minutes = count => count * 60000;
 
-function createHistory(files) {
-  const commits = [], shaOf = count => count.toString(16).padStart(40, "a"), blobOf = text => [...text].reduce((sum, char) => (sum * 31 + char.codePointAt(0)) % 2 ** 40, 7).toString(16).padStart(40, "b");
-  const at = sha => commits.findIndex(commit => commit.sha === sha);
-  const commit = (changes, login, time) => commits.push({ sha: shaOf(commits.length + 1), email: `${login}@users.noreply.github.com`, login, at: time, changes: changes.map(([status, path, text = "", oldPath = path]) => ({ status, path, oldPath: status === "A" ? "" : oldPath, oldBlob: blobOf(text), newBlob: blobOf(text) })) });
-  commit(Object.entries(files).map(([path, text]) => ["A", path, text]), "bob", 0);
-  return {
-    commit,
-    git: () => ({
-      available: async () => true, head: async () => commits.at(-1).sha, isAncestor: async () => true,
-      changes: async (base, head) => commits.slice(at(base) + 1, at(head) + 1), dispose() {},
-    }),
-  };
-}
-
-async function openVault(t, files = { [PLAN]: LAST }, { storage, history = createHistory(files), actor = "alice", indexed = true } = {}) {
-  const clock = createClock(), dom = createDom({ clock, language: "en", reducedMotion: true, ...(storage ? { localStorage: storage } : {}) });
-  const host = createObsidian({ files, clock, dom, obsidian: { MarkdownRenderer: { async render(_app, text, el) { el.textContent = text; } } } }), { app, vault } = host, box = host.sandbox();
-  const closing = [];
-  t.after(async () => { for (const close of closing.reverse()) await close(); await host.dispose(); dom.dispose(); clock.dispose(); });
-  await host.start();
-  box.source("orbit-core/ui/kit-styles-runtime.js").ensureKitStyles = () => null;
-  const source = name => box.source(name), state = { actor }, identity = new host.obsidian.Plugin(app, { id: "orbit-identity" });
-  await identity.load();
-  Object.assign(identity, { settings: { language: "en" }, settingsTrusted: true, getActor: () => state.actor, getMembers: () => [{ id: "alice", label: "Alice" }, { id: "bob", label: "Bob" }], validateNotePath() {}, withJournal: write => write() });
-  const { WorkspaceService } = source("orbit-collab-core/workspace.js"), { Journal } = source("orbit-core/collab/journal.js"), { PathMoves } = source("orbit-collab-core/path-moves.js"), { DocumentLifecycle } = source("orbit-collab-core/document-lifecycle.js"), { openTaskStore, taskStoreOf } = source("orbit-core/collab/document-store.js");
-  const moves = new PathMoves({ app, actor: identity.getActor, git: history.git(), index: null, onChange: () => app.workspace.trigger("orbit-moves:changed") });
-  const lifecycle = new DocumentLifecycle({ app, moves, documents: () => identity.workspaceService?.documents, onChange: () => app.workspace.trigger("orbit-identity:lifecycle") });
-  if (indexed) await moves.start();
-  closing.push(() => { lifecycle.dispose(); moves.dispose(); });
-  closing.push(openTaskStore(app, { actor: identity.getActor, device: () => "test-device", isAdmin: () => false, moves: () => moves }));
-  await clock.until(taskStoreOf(app).whenReady());
-  const workspace = identity.workspaceService = new WorkspaceService(identity);
-  closing.push(() => workspace.dispose());
-  const journal = identity.journal = new Journal({ adapter: vault.adapter, actor: identity.getActor, externalTask: id => workspace.get(id), externalDocument: (values, id) => identity.commentsService.journalSource(values, id) });
-  const provider = createIdentityFake({ actor, journal }), call = name => (...args) => moves[name](...args);
-  const api = identity.api = {
-    ...provider, workspace, getActor: identity.getActor, getMembers: identity.getMembers, admins: () => [], errors: () => [], refresh: async () => {}, journalRevision: () => journal.revision(),
-    documentLifecycle: { version: 1, status: (path, record) => lifecycle.status(path, record), history: path => lifecycle.history(path), deletedPaths: () => lifecycle.deletedPaths() },
-    registerCommentsProvider: factory => provider.registerCommentsProvider(() => (identity.commentsService = factory(identity))), get comments() { return identity.commentsService; },
-    moves: { ...Object.fromEntries(["resolve", "history", "list", "trail", "leftFrom", "current"].map(name => [name, call(name)])), ready: path => moves.isRead(path) },
-  };
-  app.plugins.plugins["orbit-identity"] = identity;
-  await clock.until(workspace.scan());
-  const plugin = await clock.until(host.load({ id: "orbit-comments", Plugin: source("orbit-comments/src/plugin.js") }));
-  plugin.ensureProvider();
-  plugin.startup.signal("identity:journal");
-  await clock.frame();
-  const { document } = dom, { InputEvent, KeyboardEvent } = dom.window;
+async function openVault(t, { files = { [PLAN]: LAST }, device } = {}) {
+  const scene = await serviceScene(t, files, { device }), { host, app, vault, clock, plugin, api, state, journal, workspace, taskStore, scan } = scene;
+  const { doc: document, dom, win: { KeyboardEvent } } = host;
   const card = () => plugin.popover.current, press = button => { button.click(); return clock.settle(); };
   const offer = () => document.querySelector('.orbit-ui-toast:not(.is-leaving) button[data-action="toast-action"]');
-  const type = (input, text) => { input.value = text; input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text })); };
-  return {
-    app, vault, clock, plugin, api, document, history, journal, type, card, offer, press, storage: dom.localStorage,
+  return printsAs({
+    ...scene, document, card, offer, press, type: typeInto, storage: scene.device.localStorage,
     shown: () => [Boolean(card()), Boolean(offer())],
+    async restart() {
+      await host.quit();
+      return openVault(t, { device: scene.device });
+    },
     async margin(path) {
-      const leaf = app.workspace.getLeaf(), { MarginRail } = source("orbit-core/comments/margin.js"), marked = [];
+      const leaf = app.workspace.getLeaf(), marked = [];
       await leaf.openFile(vault.getFileByPath(path));
-      const { view } = leaf, root = document.body.createDiv(), scroller = root.createDiv(), content = scroller.createDiv();
-      dom.place(scroller, { left: 0, top: 0, width: 1400, height: 700 });
-      dom.place(content, { left: 100, top: 0, width: 700, height: 600 });
-      const rail = new MarginRail(plugin, {
-        kind: "editor", scroller, root, path: () => view.file.path, source: () => view, content: () => content, extent: () => content, scale: () => [1, 1], ref: () => 40,
-        draftRef: () => 40, setDraft() {}, highlight() {}, focus() {}, request() {}, anchors: () => new Map(), provisional: id => marked.push(id),
-      });
-      closing.push(() => rail.destroy());
-      rail.setHandedOff(false);
-      rail.sync();
-      rail.write(rail.read());
-      const { editor } = view, from = editor.getValue().indexOf(LINE);
+      const { view } = leaf, { editor } = view, from = editor.getValue().indexOf(LINE), rail = openMargin(scene, view, { provisional: id => marked.push(id) });
       editor.setSelection(editor.offsetToPos(from), editor.offsetToPos(from + LINE.length));
       await clock.until(plugin.captureEditor(editor, view));
-      type(rail.draft.editor.input, WORDS);
+      typeInto(rail.draft.editor.input, WORDS);
       return { rail, marked };
     },
     async open(path, words = "") {
@@ -95,47 +41,32 @@ async function openVault(t, files = { [PLAN]: LAST }, { storage, history = creat
       await clock.until(words ? plugin.captureEditor(editor, view) : plugin.captureDocument(view));
       return card();
     },
-    write: text => type(card().editor.input, text),
+    write: text => typeInto(card().editor.input, text),
     async send() { await clock.until(card().sender.send()); await clock.settle(); },
-    async pull(commits, { read = true, time = clock.now() } = {}) {
-      const texts = new Map();
-      for (const [status, path, text, from] of commits.flat()) {
-        if (status === "R") texts.set(from, null);
-        texts.set(path, status === "D" ? null : text);
-      }
-      for (const [path, text] of texts) {
-        const file = vault.getFileByPath(path);
-        if (text !== null) await (file ? vault.modify(file, text) : vault.create(path, text));
-        else if (file) await vault.delete(file);
-      }
-      for (const changes of commits) history.commit(changes, "bob", time);
-      if (read) { await moves.refresh(); await clock.until(workspace.scan()); }
-    },
-    async readMoves() { await moves.refresh(); await clock.settle(); },
     async signIn(login) { state.actor = login; app.workspace.trigger("orbit-identity:changed"); plugin.changed("identity.actor", {}); await clock.advance(50); },
     comments: () => journal.list("comment").map(({ values }) => [values.anchor.path, values.text]),
-    said: () => host.notices.map(notice => notice.message ?? notice.noticeEl?.textContent ?? ""),
+    said: () => host.notices.map(notice => notice.messageEl.textContent),
     error: () => [...card().content.querySelectorAll(".orbit-discussion-error")].filter(line => !line.hidden).map(line => line.textContent).join(),
     line: () => card().content.querySelector(".orbit-comments-follow-line")?.textContent || "",
     rename: (from, to) => app.fileManager.renameFile(vault.getFileByPath(from), to),
     async giveId(path) {
-      await clock.until(taskStoreOf(app).saveDocument(path, { priority: "high", documentId: IDS[0] }));
+      await clock.until(taskStore.saveDocument(path, { priority: "high", documentId: IDS[0] }));
       workspace.documentsChanged([path]);
-      await clock.until(workspace.scan());
+      await scan();
     },
-    stop: () => plugin.unload(),
     async thread({ keep = plugin.drafts } = {}) {
-      await clock.until(api.comments.add({ topicKind: "document", anchor: await api.comments.capture({ path: PLAN, expectedHash: api.comments.document(PLAN).documentHash }), text: "Short", expectedSourceHash: api.comments.document(PLAN).documentHash, expectedTopicHeads: [] }));
-      const [{ id }] = journal.list("comment"), slot = document.body.appendChild(document.createElement("div")), owner = new host.obsidian.Component();
+      const hash = () => api.comments.document(PLAN).documentHash, anchor = await api.comments.capture({ path: PLAN, expectedHash: hash() });
+      await clock.until(api.comments.add({ topicKind: "document", anchor, text: "Short", expectedSourceHash: hash(), expectedTopicHeads: [] }));
+      const [{ id }] = journal.list("comment"), slot = document.body.createDiv(), owner = new host.obsidian.Component();
       owner.load();
-      closing.push(() => owner.unload());
+      host.cleanup.push(() => owner.unload());
       const view = plugin.renderDiscussion(slot, { owner, topicKind: "document", topicId: id, drafts: keep, initiallyOpen: true, collapsed: false, foldStyle: "none" });
       const field = place => slot.querySelector(`${place} textarea`), button = label => [...slot.querySelectorAll("button")].find(item => item.getAttribute("aria-label") === label || item.textContent === label);
       return { id, view, field, button, escape: () => { field(".orbit-discussion-edit").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); return clock.frame(); } };
     },
-    embedded: () => { const kept = source("orbit-core/comments/draft-store.js").discussionDrafts(app, identity.getActor); closing.push(() => kept.dispose()); return kept.open("orbit-board"); },
+    embedded: () => { const kept = host.core("draft-store.js").discussionDrafts(app, api.getActor); host.cleanup.push(() => kept.dispose()); return kept.open("orbit-board"); },
     clipboard: () => dom.clipboard.text,
-  };
+  }, "vault scene");
 }
 
 const MOVED_ASIDE = [["R", ASIDE, LAST, PLAN]], NEW_PLAN = [["A", PLAN, THIS]];
@@ -145,24 +76,17 @@ const threadOf = async scene => {
   return [status, path ?? null, await listed(PLAN), await listed(ASIDE)];
 };
 const commentedPage = async (t, text) => {
-  const scene = await openVault(t, { [PLAN]: text });
+  const scene = await openVault(t, { files: { [PLAN]: text } });
   await scene.open(PLAN, LINE);
   scene.write(WORDS);
   await scene.send();
   assert.deepEqual(await threadOf(scene), ["attached", PLAN, 1, 0]);
   return scene;
 };
-const restarted = async (t, { vault, storage, history, stop }) => {
-  const files = Object.fromEntries(await Promise.all(vault.getFiles().map(async file => [file.path, await vault.read(file)])));
-  stop();
-  const later = await openVault(t, files, { storage, history });
-  await later.clock.until(later.journal.load());
-  return later;
-};
 
 for (const words of [LINE, ""]) for (const ids of [["", ""], IDS]) {
   test(`a comment on ${words ? "a passage" : "a whole page"} ${ids[0] ? "with" : "without"} an ID goes to the page it was written for after a pull moved that page aside and gave its name to a new one`, async t => {
-    const scene = await openVault(t, { [PLAN]: pageOf(2026, ids[0]) });
+    const scene = await openVault(t, { files: { [PLAN]: pageOf(2026, ids[0]) } });
     await scene.open(PLAN, words);
     scene.write(WORDS);
     await scene.pull([[["R", ASIDE, pageOf(2026, ids[0]), PLAN]], [["A", PLAN, pageOf(2027, ids[1])]]], { read: false });
@@ -192,8 +116,7 @@ test("unsent words wait on the page they were written for, also after a restart,
   scene.plugin.popover.close();
   await scene.pull([MOVED_ASIDE, NEW_PLAN]);
   assert.deepEqual([await look(scene, PLAN), await look(scene, ASIDE)], [["", ""], [WORDS, ""]]);
-  scene.stop();
-  const later = await openVault(t, { [PLAN]: THIS, [ASIDE]: LAST }, { storage: scene.storage, history: scene.history });
+  const later = await scene.restart();
   assert.deepEqual([await look(later, PLAN), await look(later, ASIDE)], [["", ""], [WORDS, ""]]);
 });
 
@@ -427,7 +350,7 @@ for (const ids of [["", ""], IDS]) for (const together of [true, false]) test(`a
   const last = pageOf(2026, ids[0]), moved = [["R", ASIDE, last, PLAN]], next = [["A", PLAN, pageOf(2027, ids[1])]], scene = await commentedPage(t, last);
   for (const commits of together ? [[moved, next]] : [[moved], [next]]) await scene.pull(commits);
   assert.deepEqual(await threadOf(scene), ["attached", ASIDE, 0, 1]);
-  assert.deepEqual(await threadOf(await restarted(t, scene)), ["attached", ASIDE, 0, 1]);
+  assert.deepEqual(await threadOf(await scene.restart()), ["attached", ASIDE, 0, 1]);
 });
 
 test("a thread goes with its page in this session although a colleague's clock says that the page moved before the comment was written", async t => {
@@ -438,9 +361,9 @@ test("a thread goes with its page in this session although a colleague's clock s
 
 test("a thread goes with its page after a restart too when its writer was offline while the page moved", async t => {
   const scene = await commentedPage(t, LAST), [{ heads: [event] }] = scene.journal.list("comment"), record = scene.vault.getFiles().find(file => file.name === `${event}.json`).path, hour = scene.clock.now() - minutes(60);
-  scene.history.commit([["A", record, "{}"]], "alice", scene.clock.now());
+  scene.history.commit([["A", record, "{}"]], { login: "alice", time: scene.clock.now() });
   await scene.pull([MOVED_ASIDE, NEW_PLAN], { time: hour });
-  assert.deepEqual(await threadOf(await restarted(t, scene)), ["attached", ASIDE, 0, 1]);
+  assert.deepEqual(await threadOf(await scene.restart()), ["attached", ASIDE, 0, 1]);
 });
 
 test("a thread stays where it is while a pull has written the new page and its commits are not read yet, and goes with its page once they are", async t => {
@@ -459,14 +382,14 @@ test("a thread on the next page of a name stays there", async t => {
   const { id } = await scene.clock.until(comments.add({ topicKind: "document", anchor: await comments.capture({ path: PLAN, expectedHash: documentHash }), text: "On the new page", expectedSourceHash: documentHash, expectedTopicHeads: [] }));
   const placeOf = async each => { await each.clock.until(each.api.comments.refresh()); return each.api.comments.location(id).path; };
   assert.equal(await placeOf(scene), PLAN);
-  assert.equal(await placeOf(await restarted(t, scene)), PLAN);
+  assert.equal(await placeOf(await scene.restart()), PLAN);
 });
 
 test("a thread stays with a page that was deleted and written anew under its name", async t => {
   const scene = await commentedPage(t, LAST);
   await scene.pull([[["D", PLAN, LAST]], NEW_PLAN]);
   assert.deepEqual(await threadOf(scene), ["attached", PLAN, 1, 0]);
-  assert.deepEqual(await threadOf(await restarted(t, scene)), ["attached", PLAN, 1, 0]);
+  assert.deepEqual(await threadOf(await scene.restart()), ["attached", PLAN, 1, 0]);
 });
 
 test("a thread whose page was renamed and then deleted is a thread of a deleted page, and not one of the page that has its first name now", async t => {
@@ -474,5 +397,5 @@ test("a thread whose page was renamed and then deleted is a thread of a deleted 
   await scene.pull([MOVED_ASIDE, NEW_PLAN]);
   await scene.pull([[["D", ASIDE, LAST]]]);
   assert.deepEqual(await threadOf(scene), ["deleted", ASIDE, 0, 0]);
-  assert.deepEqual(await threadOf(await restarted(t, scene)), ["deleted", ASIDE, 0, 0]);
+  assert.deepEqual(await threadOf(await scene.restart()), ["deleted", ASIDE, 0, 0]);
 });
