@@ -33,7 +33,7 @@ const ABOUT = {
 const WRITTEN = [
   "Me: what you change in Obsidian on this device: notes you type in, files you add, rename or delete, and what Orbit saves after your click, such as a task ticked in Board or a review step.",
   "Outside: every other change: agents and other programs that write files, a sync tool that brings work from your other devices, and what changed while Obsidian was closed.",
-  "The source is a best guess from timing. Words are the difference between a note's words before and after a change, so a sentence rewritten at the same length adds nothing, and properties never count.",
+  "The source is a best guess from timing. In a note that is open or was opened or changed lately, the words that changed count; in other notes, the difference between its words before and after. A moved paragraph adds nothing, and properties never count.",
 ];
 const KEYWORDS = [
   "A word counts once for each page it was written on in this range, however often and on however many days.",

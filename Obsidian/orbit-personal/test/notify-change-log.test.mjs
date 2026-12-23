@@ -7,10 +7,11 @@ import { requireWithObsidian } from "./helpers/obsidian.mjs";
 import { eventVault, hostPlugin, temporaryFolders } from "./helpers/notify-vault.mjs";
 
 const require = requireWithObsidian(import.meta.url);
-const { ChangeLog, ChangeStats, openStats, LOCAL, OUTSIDE } = require("../plugins/orbit-notify/src/change-log.js");
+const { ChangeLog, openStats, LOCAL, OUTSIDE } = require("../plugins/orbit-notify/src/change-log.js");
 const { pageRows } = require("../plugins/orbit-notify/src/activity-rows.js");
 
 const temporary = temporaryFolders(after);
+const later = ms => new Promise(resolve => setTimeout(resolve, ms));
 const DAY = 86400000, HOUR = 3600000, NOON = new Date(2026, 11, 10, 12).getTime();
 const dayOf = at => { const d = new Date(at); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
@@ -163,7 +164,7 @@ describe("The change log tells the person's changes from the others", () => {
 });
 
 async function startedStats(run) {
-  const stats = new ChangeStats(run.log);
+  const stats = openStats(hostPlugin(run.app), run.log);
   await stats.start();
   await stats.settle();
   return stats;
@@ -251,6 +252,26 @@ describe("The daily statistics", () => {
     await stats.dispose(); await run.log.dispose();
   });
 
+  it("count the words that you changed in a note you opened, not only how much longer it became", async () => {
+    const plan = ["---", "status: draft", "---", "The quick brown fox jumps.", "", "A second paragraph stays."].join("\n");
+    const run = await startedLog({ "Plan.md": plan, "Long.md": "one two three" }), stats = await startedStats(run);
+    const type = async (name, text) => {
+      run.app.workspace.trigger("editor-change", {}, { file: { path: name } });
+      run.write(name, text);
+      await run.log.flush(); await stats.settle();
+      return stats.days.get(dayOf(NOON)).pages[name];
+    };
+    run.open("Plan.md");
+    await later(5);
+    assert.deepEqual(await type("Plan.md", plan.replace("brown", "red")), [1, 1, 0, 0, 4]);
+    assert.deepEqual(await type("Plan.md", ["---", "status: review", "---", "A second paragraph stays.", "", "The quick red fox jumps."].join("\n")), [1, 1, 0, 0, 4], "a moved paragraph and a property add nothing");
+    run.rename("Plan.md", "Work.md");
+    await run.log.flush(); await stats.settle();
+    assert.deepEqual(await type("Work.md", ["A new line.", "A second paragraph remains.", "", "The quick red fox jumps."].join("\n")), [5, 2, 0, 0, 4]);
+    assert.deepEqual(await type("Long.md", "one two three four"), [1, 0, 0, 0, 4], "a note that was not open counts the difference");
+    await stats.dispose(); await run.log.dispose();
+  });
+
   it("keep the words of a page whose name another page takes on the same day", async () => {
     const run = await startedLog(), stats = await startedStats(run);
     run.write("Weekly.md", "one two three"); await run.log.flush(); await stats.settle();
@@ -263,8 +284,7 @@ describe("The daily statistics", () => {
 
   it("are written when Obsidian quits, with the words of the open batch, and the quit waits for them", async () => {
     const run = await startedLog({ "Draft.md": "one" });
-    const plugin = hostPlugin(run.app), stats = openStats(plugin, run.log), waiting = [];
-    await stats.settle();
+    const stats = await startedStats(run), waiting = [];
     run.app.workspace.trigger("editor-change", {}, { file: { path: "Draft.md" } });
     run.write("Draft.md", "one two three");
     run.app.workspace.trigger("quit", { addPromise: work => waiting.push(work) });

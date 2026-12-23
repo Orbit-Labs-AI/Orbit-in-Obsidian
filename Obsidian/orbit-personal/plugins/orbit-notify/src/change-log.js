@@ -3,7 +3,7 @@
 const fsp = require("node:fs/promises");
 const paths = require("node:path");
 const { digest, safePath } = require("../../../../orbit-core/markdown/markdown");
-const { countWords, visibleText, termCounts, dayTerms, pathKey, dayKey, addDays } = require("../../../../orbit-core/stats/stats");
+const { countWords, visibleText, hiddenLines, lineDelta, termCounts, dayTerms, pathKey, dayKey, addDays } = require("../../../../orbit-core/stats/stats");
 const { yieldTurn } = require("../../../../orbit-core/runtime/schedule");
 const { inStore, storeRoot } = require("../../../core/store-layout");
 const { isPersonalTaskPath } = require("../../../core/personal-tasks");
@@ -53,7 +53,31 @@ const touch = (d, p, fl) => { const r = (d.pages[p] ||= [0, 0, 0, 0, 0]); r[4] |
 const noteName = p => String(p).split("/").at(-1).replace(/\.md$/i, "");
 const keysOf = term => String(term?.[3] || "").split(" ").filter(Boolean);
 const DAY_TERMS = 400, NOTE_TERMS = 40, TERM_PAGES = 12;
-const noteWords = s => countWords(visibleText(String(s).replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, "")));
+const RECENT_NOTES = 64, RECENT_CHARS = 262144, PAIRED_LINES = 256;
+const bodyOf = s => String(s).replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, "");
+const noteWords = s => countWords(visibleText(bodyOf(s)));
+const noteLines = s => hiddenLines(bodyOf(s).split(/\r\n|\n|\r/)).map(line => line.trim()).filter(Boolean);
+function sharedEnds(a, b) {
+  const most = Math.min(a.length, b.length);
+  let start = 0, end = 0;
+  while (start < most && a[start] === b[start]) start++;
+  while (end < most - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  return start + end;
+}
+function changedWords(before, after) {
+  const left = new Map(), added = [], from = [], to = [], alone = [];
+  for (const line of before) left.set(line, (left.get(line) || 0) + 1);
+  for (const line of after) { const n = left.get(line); if (n) left.set(line, n - 1); else added.push(line); }
+  const removed = before.filter(line => { const n = left.get(line); if (n) left.set(line, n - 1); return Boolean(n); });
+  const free = new Set(added.keys()), pairs = removed.length <= PAIRED_LINES && added.length <= PAIRED_LINES;
+  for (const line of removed) {
+    let best = -1, most = 0;
+    if (pairs) for (const i of free) { const same = sharedEnds(line, added[i]); if (same > most) { most = same; best = i; } }
+    if (best < 0) { alone.push(line); continue; }
+    free.delete(best); from.push(line); to.push(added[best]);
+  }
+  return lineDelta([...from, ...alone], [...to, ...[...free].map(i => added[i])]);
+}
 const readJson = f => readDeviceJson(f).catch(() => null);
 
 class ChangeLog {
@@ -327,7 +351,7 @@ const LATER = "These statistics were written by a later version of Orbit in Obsi
 
 class ChangeStats {
   constructor(log) {
-    Object.assign(this, { log, file: paths.join(log.folder, "stats", "days.json"), days: new Map(), q: [], idle: [], ls: new Set(), cur: -1, ii: 0,
+    Object.assign(this, { log, file: paths.join(log.folder, "stats", "days.json"), days: new Map(), texts: new Map(), q: [], idle: [], ls: new Set(), cur: -1, ii: 0,
       revision: 0, wt: Promise.resolve() });
   }
   counted(p) { return isMd(p) && !/\.excalidraw\.md$/i.test(p || "") && this.log.shown(p); }
@@ -353,7 +377,25 @@ class ChangeStats {
       this.off = this.log.listen(() => { if (!this.disposed) this.log.closing ? void this.finish() : this.catchUp(); });
       this.idle = [...this.log.files.keys()].filter(p => this.counted(p));
       this.catchUp();
+      void Promise.resolve(this.running).then(() => { for (const p of this.openNotes()) void this.remember(p); });
     })());
+  }
+
+  openNotes() { return new Set((this.log.app.workspace.getLeavesOfType?.("markdown") || []).map(leaf => leaf.view?.file?.path).filter(Boolean)); }
+  keepText(path, text) {
+    this.texts.delete(path);
+    if (text.length > RECENT_CHARS) return;
+    this.texts.set(path, noteLines(text));
+    if (this.texts.size <= RECENT_NOTES) return;
+    const open = this.openNotes();
+    for (const p of this.texts.keys()) if (this.texts.size > RECENT_NOTES && p !== path && !open.has(p)) this.texts.delete(p);
+  }
+  async remember(path) {
+    const waits = () => this.disposed || this.texts.has(path) || this.reading === path || this.q.some(x => x[1] === path) || this.log.pend.some(x => x[1][1] === path);
+    const file = this.log.app.vault.getAbstractFileByPath(path), stamp = this.log.files.get(path);
+    if (!stamp || !this.counted(path) || !file?.stat || file.stat.size > 1048576 || waits()) return;
+    const text = await this.log.app.vault.cachedRead(file).catch(() => null);
+    if (text !== null && this.log.files.get(path) === stamp && !waits()) this.keepText(path, text);
   }
 
   catchUp() {
@@ -371,6 +413,7 @@ class ChangeStats {
       if ((c === "T" && (ex === "created" || ex === "completed")) || (c === "V" && ["requested", "approved", "changes"].includes(ex))) {
         inc(rec()[c === "T" ? "tasks" : "reviews"], ex); inc(side(), "steps");
       } else if (c === "R") {
+        if (this.texts.has(ex) && ex !== p) { this.texts.set(p, this.texts.get(ex)); this.texts.delete(ex); }
         const cur = this.days.get(key);
         if (cur?.pages[ex] && p && ex !== p) { this.movePage(cur, ex, p); d = cur; }
         if (!hist && (isMd(p) || isMd(ex))) this.q.push([c, p, key, entry.source]);
@@ -412,7 +455,7 @@ class ChangeStats {
   async drain() {
     await yieldTurn();
     for (let t0 = clk(); !this.disposed;) {
-      if (this.q.length) await this.step(...this.q.shift());
+      if (this.q.length) { const next = this.q.shift(); this.reading = next[1]; await this.step(...next); this.reading = ""; }
       else if (this.ii < this.idle.length) await this.step("I", this.idle[this.ii++]);
       else { if (!this.done) { this.done = true; if (this.log.dirty) void this.log.writeDisk(true); this.bump(true); } return; }
       if (clk() - t0 > 8) { await yieldTurn(); t0 = clk(); }
@@ -424,6 +467,7 @@ class ChangeStats {
     if (code === "D") {
       const w = ws.get(path) || 0;
       if (w && this.counted(path)) { touch(this.day(day), path, bit | 2)[col + 1] += w; this.mark(); }
+      this.texts.delete(path);
       if (ws.delete(path)) this.log.dirty = true;
       return;
     }
@@ -433,11 +477,13 @@ class ChangeStats {
     const bef = code === "A" ? 0 : ws.get(path), total = noteWords(text);
     ws.set(path, total); this.log.dirty = true;
     if (code === "I") return;
-    const net = bef === undefined ? 0 : total - bef;
-    if (!net && code !== "M") return;
+    const known = code === "A" ? null : this.texts.get(path), net = bef === undefined ? 0 : total - bef;
+    const change = known ? changedWords(known, noteLines(text)) : { added: Math.max(0, net), removed: Math.max(0, -net), text: code === "A" ? text : "" };
+    this.keepText(path, text);
+    if (!change.added && !change.removed && code !== "M") return;
     const d = this.day(day), row = touch(d, path, bit);
-    net > 0 ? (row[col] += net) : net < 0 && (row[col + 1] -= net);
-    if (net > 0 || code === "A") this.addTerms(d, path, text);
+    row[col] += change.added; row[col + 1] += change.removed;
+    if (change.text.trim()) this.addTerms(d, path, change.text);
     this.mark();
   }
 
@@ -509,6 +555,7 @@ function open(plugin) {
 function openStats(plugin, log) {
   const s = new ChangeStats(log);
   plugin.register(onQuit(plugin.app, () => s.finish()));
+  plugin.registerEvent(plugin.app.workspace.on("file-open", file => { if (file?.path) void s.remember(file.path); }));
   plugin.register(() => void s.dispose());
   return (void s.start(), s);
 }
