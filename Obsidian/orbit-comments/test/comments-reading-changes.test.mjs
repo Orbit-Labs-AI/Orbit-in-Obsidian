@@ -63,6 +63,23 @@ test("While Obsidian still shows the earlier text of a page no comment is writte
   assert.equal(await scene.press(PASSAGES[3]), PASSAGES[3]);
 });
 
+test("Of two passages with the same words a comment is written on the one that is selected, also when a change above arrives after it was selected", async t => {
+  const SAME = "To be decided.", before = pageOf(SAME, ...PASSAGES, SAME), after = pageOf("Legal must read the contract first.", SAME, ...PASSAGES, SAME);
+  const scene = await planScene(t, { text: before }), { doc } = scene.host, selection = doc.getSelection();
+  for (const place of ["indexOf", "lastIndexOf"]) {
+    await scene.change(before);
+    const same = scene.page.sections.filter(({ html }) => html === SAME), words = same.at(place === "indexOf" ? 0 : -1).el.querySelector("p").firstChild, range = doc.createRange();
+    range.selectNodeContents(words);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    await scene.change(after);
+    await scene.run("comment-selection");
+    const [{ capture: { anchor } }] = scene.plugin.composers();
+    assert.deepEqual([anchor.quote, anchor.from], [SAME, after[place](SAME)]);
+    scene.taken();
+  }
+});
+
 test("A Reading pane that is ahead of the file, because somebody types in another pane, keeps the comments of the passages that did not change", async t => {
   const scene = await planScene(t);
   await scene.commentOn(PASSAGES[2]);
