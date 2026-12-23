@@ -40,7 +40,7 @@ Click the bell in the ribbon, or run **Open notification inbox**. **To-do {count
 | A page that waits for your review | **Approve**, **Request changes** |
 | Your page, when a reviewer wants changes | **Mark revised**, **Open document** |
 | Two versions of a passage that Orbit Sync could not combine, if one of them is yours | Compare both and choose |
-| A new version of Orbit that this computer does not have yet | **Copy update prompt** copies the text for your agent, **View release notes** says what is new. The menu has **Open the update guide** and **Restart Obsidian** |
+| [A new version](updates.md) of Orbit that this computer does not have yet | **Copy update prompt** copies the text for your agent, **View release notes** says what is new. The menu has **Open the update guide** and **Restart Obsidian** |
 | A pull request on GitHub that waits for your review | **Open item** |
 
 - Overdue tasks stand at the top, then what came last.

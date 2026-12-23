@@ -101,7 +101,7 @@ added: 2026-12-23
 
 团队得到的，就是你的知识库里的插件文件。
 
-1. 把新文件放进去。更新 Orbit 时，先关闭 Obsidian，再带上 `--team-vault` 运行安装程序，在 Windows 上是 `-TeamVault`。其他插件直接在 Obsidian 里更新。
+1. 把新文件放进去。更新 Orbit 时，按[更新当天](../../../releases.zh-CN.md#更新当天)的顺序做，否则你的另一台电脑还在运行旧版本，可能替整个团队撤回新版本。先关闭 Obsidian，再带上 `--team-vault` 运行安装程序，在 Windows 上是 `-TeamVault`。其他插件直接在 Obsidian 里更新。
 2. 如果 `Tools/obsidian/collaboration-plugins.json` 或 `Tools/obsidian/team-plugins.json` 写有这个插件，请填入新的校验和。在两者相符之前，新文件只留在你的设备上。
 3. 文件和清单随下一次同步发出。每台设备在成员停下操作时加载新的版本。
 
@@ -122,7 +122,7 @@ added: 2026-12-23
 
 - 要退回旧版，请放回旧文件，同时改清单。只放回文件而不改清单，Orbit Sync 会恢复较新的版本。
 - 新版本在某台设备上无法启动时，那台设备继续使用之前的版本，其他设备不受影响。
-- `Collaboration/state/devices/` 里每台设备有一个小文件，写着它运行的版本。
+- Orbit Identity 设置里的**成员的 Orbit 版本**显示每台设备运行的版本。
 
 ## 给修改签名
 
