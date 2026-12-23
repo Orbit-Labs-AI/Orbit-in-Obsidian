@@ -248,6 +248,26 @@ it("a maintainer device not seen for 48 hours is skipped, so a retired device ne
     monitor.dispose();
   });
 
+  it("a registry's own file is no attachment that nobody uses, whatever its name, and asks nobody to look", async () => {
+    const orphan = path => ({ type: "orphan-attachment", path, written: "person" });
+    const { monitor } = setup({ ops: [], findings: [orphan("Attachments/清单.json"), orphan("Attachments/x.png")] });
+    const health = await monitor.pass("test", { trace: true });
+    assert.deepEqual(health.findings.filter(({ path }) => path).map(({ type, path }) => [type, path]), [["unused-file", "Attachments/清单.json"], ["orphan-attachment", "Attachments/x.png"]]);
+    monitor.dispose();
+  });
+
+  it("a mistake in registries.json is reported to the maintainers with the name of the entry, and the other entries go on", async () => {
+    const entry = { id: "attachments", path: "Attachments/清单.json", format: "teamhub-attachments" };
+    for (const [text, reason] of [[JSON.stringify({ version: 1, registries: [entry, { ...entry, id: "guides", owner: "maint" }] }), "guides"], ["{ not JSON", "not JSON"]]) {
+      const { monitor, store, posted } = setup();
+      store.set("Tools/obsidian/registries.json", text);
+      const health = await monitor.pass("test", { trace: true });
+      assert.deepEqual(health.findings.filter(({ type }) => type === "registry-unreadable"), [{ type: "registry-unreadable", path: "Tools/obsidian/registries.json", reason, written: "person" }]);
+      assert.deepEqual([health.state, health.registries.map(({ id, state }) => [id, state]), posted.length], ["attention", reason === "guides" ? [["attachments", "updated"]] : [], 1]);
+      monitor.dispose();
+    }
+  });
+
   it("a repair deferred while Orbit Sync is behind is written by itself once the sync is ready, with no vault event, and the log names the pass", async () => {
     const { monitor, store } = setup({ findings: [] });
     monitor.retryMs = 5;

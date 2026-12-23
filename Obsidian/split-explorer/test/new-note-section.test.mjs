@@ -144,6 +144,53 @@ for (const actor of ["maint", "bob"]) test("a drop that an older build recorded 
   assert.equal(d.plugin.api.sectionOf("Work/spec.md"), "human");
 });
 
+const VIEW_METHODS = ["getSortedFolderItems", "onFileOpen", "revealActiveFile", "revealInFolder", "afterCreate"];
+
+async function mixedFolders(t, actor, pane = "agent") {
+  const made = Object.fromEntries(VIEW_METHODS.map(name => [name, () => {}]));
+  made.createAbstractFile = (kind, folder) => (kind === "file" ? d.app.fileManager.createNewFile(folder, undefined, "md") : d.app.fileManager.createNewFolder(folder));
+  const view = Object.assign(Object.create(made), { requestSort() {} });
+  const { d } = await team(t, {
+    identity: identityWith({ actor, enforce: true }),
+    files: { ".split-explorer": "/Mixed/Specs\n/Bots\n!/Bots/Guide.md\n", "Mixed/Specs/s.md": "s", "Mixed/people.md": "p", "Bots/run.md": "r", "Bots/Guide.md": "g" },
+    leaves: { [pane === "agent" ? "split-explorer-agent" : "file-explorer"]: [{ view, parent: null, detach() {} }] },
+    onProgram: device => { if (pane === "agent") device.plugin.agentViews.add(view); },
+  });
+  d.app.workspace.activeLeaf = { view };
+  return { d, view, rules: () => d.text(".split-explorer") };
+}
+
+for (const [pane, folder, line] of [["agent", "Mixed", "/Mixed/Untitled"], ["human", "Bots", "!/Bots/Untitled"]]) {
+  for (const [kind, end] of [["file", ".md"], ["folder", ""]]) test(`a ${kind} that a maintainer makes in ${folder}, a folder of the other section that the ${pane} list shows, stays in this list`, async t => {
+    const { d, view, rules } = await mixedFolders(t, "maint", pane);
+    const before = rules();
+    await d.on(view.createAbstractFile(kind, d.item(folder)));
+    await d.settle();
+    assert.ok(d.item(folder + "/Untitled" + end));
+    assert.equal(d.plugin.api.sectionOf(folder + "/Untitled" + end), pane);
+    assert.equal(rules(), before + line + end + "\n");
+    assert.deepEqual(d.notices(), []);
+  });
+}
+
+test("a member who makes a note in such a folder reads who may do it, because the note needs a rule", async t => {
+  const { d, view } = await mixedFolders(t, "bob");
+  await d.on(view.createAbstractFile("file", d.item("Mixed")));
+  assert.equal(d.item("Mixed/Untitled.md"), null);
+  assert.match(d.notices().join(" "), /maint/);
+});
+
+for (const actor of ["maint", "bob"]) test("a note that a command puts into a folder keeps that folder's section for " + actor + ", also while the Agent pane is the active list", async t => {
+  const { d, rules } = await mixedFolders(t, actor);
+  const before = rules();
+  await d.on(d.app.fileManager.createNewFile(d.item("Mixed"), "2026-12-23", "md", "daily"));
+  await d.settle();
+  assert.equal(d.plugin.api.sectionOf("Mixed/2026-12-23.md"), "human");
+  assert.equal(d.text("Mixed/2026-12-23.md"), "daily");
+  assert.equal(rules(), before);
+  assert.deepEqual(d.notices(), []);
+});
+
 test("standalone notes still use a section property and do not need a rules file", async t => {
   const d = await createDevice({ files: { "Work/a.md": "a" } });
   t.after(() => d.dispose());

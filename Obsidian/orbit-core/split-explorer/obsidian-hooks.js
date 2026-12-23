@@ -296,7 +296,9 @@ function patchExplorerPrototype(p, proto) {
       await p.whenReady();
       const make = (f) => {
         const ref = p.createRefusal(k, f, s);
-        return ref ? p.noticeRefusal(ref) : o.call(this, k, f, ...r);
+        if (ref) return p.noticeRefusal(ref);
+        p.creatingView = s ? this : null;
+        try { return o.call(this, k, f, ...r); } finally { p.creatingView = null; }
       };
       return s && !par ? p.choosePaneFolder(this, k, make) : make(par);
     },
@@ -344,18 +346,19 @@ function watchFileManagerCreation(p, guard) {
     }));
   }
   const watch = (m, kindOf) => typeof fm[m] === 'function' && p.register(wrapMethod(fm, m, (o) => async function (par, ...r) {
+    const asking = p.creatingView;
     const { pane, v, s } = guarded(p, m, () => {
-      const act = p.activePane();
-      const pv = act ? p.paneView(act) : null;
+      const act = asking ? p.paneOf(asking) : p.activePane();
+      const pv = asking ?? (act ? p.paneView(act) : null);
       return { pane: act, v: pv, s: pv ? p.viewSection(pv) : null };
     }, {});
     const named = m === 'createNewFile' && typeof r[0] === 'string' && /[/\\]/.test(r[0]);
-    const chosen = !named && par == null && Boolean(pane);
+    const chosen = !named && Boolean(pane) && (par == null || Boolean(asking));
     const wanted = named ? par : par ?? picked(m, pane);
     await p.whenReady();
     const f = named ? wanted : p.allowedParent(wanted);
     const base = f && !isRoot(f) ? `${f.path}/` : '';
-    const ref = named ? guard.refusalIn(parentOf(base + normalizePath(r[0].trim()))) : p.createRefusal(kindOf(r), f, s);
+    const ref = named ? guard.refusalIn(parentOf(base + normalizePath(r[0].trim()))) : p.createRefusal(kindOf(r), f, chosen ? s : null);
     if (ref) {
       p.noticeRefusal(ref);
       throw new Error(p.refusalText(ref));

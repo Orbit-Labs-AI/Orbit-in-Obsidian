@@ -67,8 +67,15 @@ class PullPart {
   async heldPaths() { return new Set([...await this.loadPending()].flatMap(([p, i]) => [p, i.from])); }
 
   async changedFiles(files) {
-    const held = await this.heldPaths();
-    return this.vaultFiles.changed(files.filter(f => ![held, this.heldOrphans, this.unsettled].some(known => known.has(f.path))));
+    const held = await this.heldPaths(), free = files.filter(f => ![held, this.heldOrphans, this.unsettled].some(known => known.has(f.path)));
+    const own = await this.vaultFiles.changed(free), lends = await this.lendable(own);
+    return [...own.keys()].filter(p => !lends.has(p));
+  }
+
+  async lendable(own) {
+    const lends = new Map(), keeps = async p => (await this.hooks.keepsLocal?.(p)) === true;
+    for (const [p, blob] of own) if (blob && this.isConfig(p) && await keeps(p).catch(() => false)) lends.set(p, blob);
+    return lends;
   }
 
   replaceText(p, was, next, options) { return this.vaultFiles.replace(p, was, next, options); }
@@ -98,9 +105,10 @@ class PullPart {
       await this.fs.copyFile(this.gitFile("index"), index).catch(err => { if (!isGone(err)) throw err; });
       await this.setIndex(deletionsFirst(all).map(f => [f.path, f.now]), { env: { GIT_INDEX_FILE: index } });
       await vaultFiles.stage(id, index, free.filter(f => f.now));
+      const lends = await this.lendable(await vaultFiles.changed(free.filter(f => this.isConfig(f.path))));
       if (save) await this.savePull({ branch, before, target, files });
       this.markSelfWrite(free.map(f => f.path), 3000, new Map(free.map(f => [f.path, oidOf(f.now)])));
-      const { mine, waits, lent, codes } = await this.inFileQueue(() => vaultFiles.land(id, free, { cut })), pending = await this.loadPending(), at = this.clock.now();
+      const { mine, waits, lent, codes } = await this.inFileQueue(() => vaultFiles.land(id, free, { cut, lends })), pending = await this.loadPending(), at = this.clock.now();
       for (const p of lent) this.lent.add(p);
       if (waits.length) this._log("info", "sync.pull-waits", { count: waits.length, codes, paths: waits.map(f => f.path).slice(0, 20) }, { keep: true });
       for (const f of mine) if (f.now && !SPECIAL.has(f.now.mode)) pending.set(f.path, { base: baseOf(f), at });
