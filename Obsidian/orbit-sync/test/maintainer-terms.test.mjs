@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { pathToFileURL } from "node:url";
 import { require, syncFile } from "./config-fixtures.mjs";
 import { SYNC, NOTE, device, joined, team } from "./team-device.mjs";
@@ -121,13 +122,21 @@ describe("what a maintainer wrote about a page keeps its weight when they hand t
     const s = carolsTeam(t, { pages: { Closed: "alice" }, carols: sets("carol", "Closed", "owner") }), bob = await joined(s);
     names(s, ["maint"]);
     await bob.sync();
-    const file = path.join(s.bob, STATE), { maintainerChanges, ...older } = JSON.parse(fs.readFileSync(file, "utf8"));
+    const file = path.join(s.bob, STATE), stored = async () => {
+      for (;;) {
+        const state = JSON.parse(s.read(s.bob, STATE));
+        if (state && isDeepStrictEqual(state, JSON.parse(JSON.stringify(bob.config.state)))) return state;
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+    };
+    const { maintainerChanges, ...older } = await stored();
     assert.deepEqual(maintainerChanges, [{ commit: s.git(s.maint, "rev-parse", "HEAD").trim(), roles: { carol: true } }]);
     for (const value of [undefined, "damaged", [{ commit: "x", roles: {} }]]) {
       fs.writeFileSync(file, JSON.stringify({ ...older, maintainerChanges: value }));
       bob.restart();
       assert.deepEqual(await heldWhenBobWrites(s, bob, ["Closed"], String(value)), ["Closed"]);
       assert.equal(bob.config.wroteAsMaintainer("carol", signsIn(s.read(s.carol, recordsOf("carol")))[0]), true);
+      assert.deepEqual((await stored()).maintainerChanges, maintainerChanges);
     }
   });
 
@@ -153,8 +162,9 @@ describe("what a maintainer wrote about a page keeps its weight when they hand t
     await maint.sync();
     assert.equal(maint.config.wroteAsMaintainer("carol", closed), null);
     maint.faults.failing = null;
+    maint.write(NOTE, "a change to share\n");
     await maint.sync();
-    for (let turn = 0; turn < 100 && maint.config.wroteAsMaintainer("carol", closed) === null; turn++) await new Promise(resolve => setTimeout(resolve, 20));
+    while (maint.config.wroteAsMaintainer("carol", closed) === null) await new Promise(resolve => setTimeout(resolve, 20));
     assert.equal(maint.config.wroteAsMaintainer("carol", closed), true);
   });
 
