@@ -54,12 +54,12 @@ class NotifyView extends ItemView {
 
   async render() {
     const gen = ++this.gen, p = this.plugin, tab = p.tab();
-    let rows = [], todoError = "", comments = [];
+    let rows = [], todoError = "", comments = [], commentError = "";
     await p.ensureStore().catch(() => {});
     try { ({ rows } = await p.snapshot()); } catch (e) { if (tab === "todo") todoError = e?.message || t("Your to-dos are unavailable."); }
     if (!this.alive || gen !== this.gen) return;
     const sh = this.shell?.list.isConnected ? this.shell : (this.shell = this.build());
-    if (tab === "comments") { comments = await p.commentList(); if (!this.alive || gen !== this.gen) return; }
+    if (tab === "comments") { comments = await p.commentList().catch(e => { commentError = e?.message || t("Orbit notifications are unavailable."); return []; }); if (!this.alive || gen !== this.gen) return; }
     const lists = p.todoList(rows), notices = p.noticeList(), mt = id => this.app.vault.getAbstractFileByPath(id)?.stat?.mtime || 0;
     const todo = [...lists.open].sort((a, b) => (ORD[a.kind] ?? 4) - (ORD[b.kind] ?? 4) || (a.kind === "task" ? String(a.due
       || "9").localeCompare(String(b.due || "9")) : a.kind === "page" ? mt(b.targetId) - mt(a.targetId) : (b.at || 0) - (a.at || 0)));
@@ -71,7 +71,7 @@ class NotifyView extends ItemView {
     sh.tabs.set(tab);
     for (const k in cnt) sh.tabs.setCount(k, cnt[k] || "");
     sh.bar.fit();
-    const d = { tab, todoError, todo, archived: lists.archived, notices, comments, failed: p.failures(rows) };
+    const d = { tab, todoError, todo, archived: lists.archived, notices, comments, commentError, failed: p.failures(rows) };
     this.renderStatus(sh.att, d); this.renderList(sh.list, d);
   }
 
@@ -165,7 +165,7 @@ class NotifyView extends ItemView {
     }
     this.emptyEl?.remove();
     if (!shown) {
-      const [icon, tx] = d.tab === "comments" ? ["message-square", "No unread comments."] : d.tab === "notices" ? ["bell",
+      const [icon, tx] = d.commentError ? ["info", d.commentError] : d.tab === "comments" ? ["message-square", "No unread comments."] : d.tab === "notices" ? ["bell",
         "No unread notices."] : d.todoError ? ["info", d.todoError] : ["circle-check", "Nothing to do. Archived to-dos stay below while they apply."];
       this.emptyEl = kit.empty(list, { icon, text: t(tx) });
     }

@@ -146,3 +146,84 @@ describe("A banner", () => {
     assert.equal(second.banners.length, 0);
   });
 });
+
+describe("A page that is renamed or gone", () => {
+  it("keeps its review archived, read, put off and announced under its new name, and a later review of that name starts afresh", async () => {
+    const run = await notifyHost(), rows = ["Archived.md", "Read.md", "Later.md"].map(page => review(page));
+    run.state.rows = rows;
+    await run.plugin.refresh();
+    run.plugin.archiveTodos([rows[0]]);
+    run.plugin.markTodos([rows[1].id], true);
+    await run.plugin.snooze(rows[2], DAY);
+    const moved = rows.map(row => review(`Work/${row.targetId}`));
+    for (const [index, row] of rows.entries()) run.plugin.pageRenamed(moved[index].targetId, row.targetId);
+    run.state.rows = moved;
+    await run.plugin.refresh();
+    const { open, archived } = run.plugin.todoList(moved);
+    assert.deepEqual(archived.map(row => row.targetId), ["Work/Archived.md"]);
+    assert.deepEqual(open.map(row => [row.targetId, run.plugin.todoRead(row.id), run.plugin.snoozedUntil(row) > 0]), [["Work/Read.md", true, false], ["Work/Later.md", false, true]]);
+    assert.equal(run.banners.length, 1);
+    run.state.rows = [review("Work/Archived.md", { id: id("the next review") })];
+    await run.plugin.refresh();
+    assert.equal(run.plugin.todoList(run.state.rows).archived.length, 0);
+  });
+
+  it("keeps the link of an agent's notice, also when another page takes the old name", async () => {
+    const run = await notifyHost({ notes: { "Weekly.md": "one" } }), opened = [];
+    run.plugin.openPage = async page => { opened.push(page); };
+    await run.plugin.delivery.ingest(notice("Please look", { paths: ["Gone.md", "Weekly.md"] }));
+    run.app.vault.on("rename", (file, old) => run.plugin.pageRenamed(file.path, old));
+    run.rename("Weekly.md", "Weekly 50.md");
+    run.write("Weekly.md", "the next one");
+    await run.plugin.delivery.settled();
+    await run.plugin.openTarget(id("Please look"));
+    assert.deepEqual(opened, ["Weekly 50.md"]);
+    assert.equal(run.plugin.noticeList()[0].read, true);
+  });
+
+  it("opens the list of notices from the banner of a notice that has nothing to open, and leaves it unread", async () => {
+    const run = await notifyHost(), tabs = [];
+    run.plugin.openInbox = async tab => { tabs.push(tab); };
+    await run.plugin.delivery.ingest(notice("Done"));
+    await run.plugin.openTarget(id("Done"));
+    assert.deepEqual(tabs, ["notices"]);
+    assert.equal(run.plugin.noticeList()[0].read, false);
+  });
+});
+
+describe("The comments of agents", () => {
+  const comment = n => `${String(n).padStart(8, "0")}-0000-4000-8000-000000000000`;
+  const threads = [{ id: comment(1), path: "Plan.md", state: "open", comments: [{ id: comment(1), depth: 0, authors: ["agent", "me"], body: "One", createdAt: "2026-12-01T00:00:00.000Z" }] }];
+  const withComments = (run, read) => { run.plugin.commentsApi = () => ({ version: 1, threads: read }); };
+
+  it("are counted before their tab was opened", async () => {
+    const run = await notifyHost();
+    withComments(run, async () => ({ threads }));
+    await run.plugin.refresh();
+    assert.equal(run.plugin._commentUnread, 1);
+  });
+
+  it("stay read for as long as they are listed", async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: NOON });
+    const run = await notifyHost();
+    withComments(run, async () => ({ threads }));
+    run.plugin.markComments([comment(1)], true);
+    for (let day = 0; day < 200; day += 10) { t.mock.timers.tick(10 * DAY); await run.plugin.commentList(); }
+    assert.ok(Date.now() - run.store.stamp(`c:${comment(1)}`) < 30 * DAY, "the read mark is never old enough to be removed");
+  });
+
+  it("say so when they cannot be read, instead of an empty list", async () => {
+    const run = await notifyHost();
+    withComments(run, async () => { throw new Error("locked"); });
+    await assert.rejects(run.plugin.commentList(), /locked/);
+    await assert.rejects(run.plugin.markAll("comments"), /locked/);
+  });
+});
+
+describe("An agent's notice", () => {
+  it("is told to try again while Orbit is starting", async () => {
+    const run = await notifyHost();
+    run.plugin.provider = () => null;
+    await assert.rejects(run.plugin.request({ operation: "notify.review", summary: "Done" }), /仍在启动/);
+  });
+});

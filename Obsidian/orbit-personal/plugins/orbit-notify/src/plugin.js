@@ -39,6 +39,7 @@ registerCatalogs([
   () => require("../../../../orbit-core/locales/personal/ui-widgets"),
 ]);
 
+const RENAME_MS = 60000, REVIEW_MARKS = ["t", "a", "b", "z"];
 const DEV = "orbit-notify-device", DEV_ID = "orbit-notify-device-id", plug = (a, id) => a?.plugins?.plugins?.[id];
 const OPEN_OPTS = [["reuse", "Go to the tab that shows it, else use the current tab"], ["current", "Open in the current tab"], ["tab", "Open in a new tab"]];
 const EV_SYNC = ["orbit-workspace:changed", "orbit-personal:changed", "orbit-personal:loaded", "orbit-reviews:changed", "orbit-choices:changed", "orbit-personal:comments"];
@@ -99,9 +100,16 @@ class Navigation {
       ? this.openChoice(r.targetId) : r.kind === "page" ? this.openPage(r.targetId, ev) : this.openTask(r.targetId));
     return (this.markTodos([r.id], true), res);
   }
+  noticeTarget(n) {
+    const page = n.paths.find(p => this.allowed(p) && this.app.vault.getAbstractFileByPath(p)), a = this.provider();
+    if (page) return { kind: "page", id: page };
+    const id = n.tasks.find(x => recOf(a, "task", x));
+    return id ? { kind: "task", id } : null;
+  }
   async openNotice(n, tg = null, ev = null) {
-    const g = tg || (n.paths[0] ? { kind: "page", id: n.paths[0] } : n.tasks[0] ? { kind: "task", id: n.tasks[0] } : null);
-    const res = g ? await (g.kind === "page" ? this.openPage(g.id, ev) : this.openTask(g.id)) : null;
+    const g = tg || this.noticeTarget(n);
+    if (!g) return this.openInbox("notices");
+    const res = await (g.kind === "page" ? this.openPage(g.id, ev) : this.openTask(g.id));
     return (this.markNotices([n.id], true), res);
   }
   needComments() { const a = this.commentsApi(); if (!a) throw new Error(WAIT()); return a; }
@@ -151,7 +159,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     }));
     this.registerEvent(mc.on("changed", (fl, _d, c) => { const fm = c?.frontmatter; if (this.listedPages.has(fl?.path) || fm?.status === "review"
       || (fm && "orbit_review" in fm)) bump(); }));
-    for (const n of ["delete", "rename"]) this.registerEvent(vault.on(n, (fl, old) => (this.listedPages.has(fl?.path) || this.listedPages.has(old)) && bump()));
+    this.registerEvent(vault.on("delete", fl => this.listedPages.has(fl?.path) && bump()));
+    this.registerEvent(vault.on("rename", (fl, old) => { this.pageRenamed(fl.path, old); if (this.listedPages.has(fl.path) || this.listedPages.has(old)) bump(); }));
     this.registerInterval(window.setInterval(() => this.schedule(), 60000));
     this.registerDomEvent(window, "focus", () => this.schedule());
     this.api = Object.freeze({
@@ -231,8 +240,28 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     let listed;
     try { listed = await api.request({ operation: "reminders.list" }); } catch (e) { if (e?.name === "Error") e.notReady = true; throw e; }
     const rows = validRows(listed);
-    this.listedPages = new Set(rows.filter(r => r.kind === "page").map(r => r.targetId));
+    const pages = rows.filter(r => r.kind === "page");
+    this.listedPages = new Set(pages.map(r => r.targetId));
+    this.keepMarks(pages);
+    this.listedReviews = new Map(pages.map(r => [r.targetId, { id: r.id, review: r.review }]));
     return { api, rows };
+  }
+  pageRenamed(path, old) {
+    const moved = (this.movedReviews ||= new Map()), before = moved.get(old) || this.listedReviews?.get(old);
+    moved.delete(old);
+    if (before) moved.set(path, { ...before, at: Date.now() });
+    void this.run(() => this.delivery?.pageRenamed(path, old), false);
+  }
+  keepMarks(pages) {
+    const st = this.store(), vals = {};
+    for (const r of pages) {
+      const before = this.movedReviews?.get(r.targetId);
+      if (!before) continue;
+      this.movedReviews.delete(r.targetId);
+      if (before.id === r.id || before.review !== r.review || Date.now() - before.at > RENAME_MS) continue;
+      for (const k of REVIEW_MARKS) if (st.has(`${k}:${before.id}`) && !st.has(`${k}:${r.id}`)) vals[`${k}:${r.id}`] = st.get(`${k}:${before.id}`);
+    }
+    if (Object.keys(vals).length) st.setMany(vals);
   }
 
   changed() { this.active && this.announce(); }
@@ -332,6 +361,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   async refresh() {
     if (!this.delivery) throw new Error(this.lastError || t("Notification state is unavailable."));
     return (this.refreshing ||= (async () => {
+      await this.commentList().catch(() => {});
       const rows = await this.todoRows(true);
       const open = this.todoList(rows, true).open;
       this.updateCount(open.length, open.filter(r => !this.todoRead(r.id)).length);
@@ -386,7 +416,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const a = this.provider(), s = typeof x.summary === "string" ? x.summary.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim() : "", bad = () => {
       throw new Error(t("Invalid notice."));
       };
-    if (!this.delivery || !this.current(a) || !s || s.length > 200) bad();
+    if (!this.delivery || !this.current(a)) throw new Error(WAIT());
+    if (!s || s.length > 200) bad();
     const ls = (k, m) => {
       const v = x[k] ?? [];
       if (!Array.isArray(v) || v.length > 20 || v.some(i => typeof i !== "string" || !i || i.length > m)) bad();

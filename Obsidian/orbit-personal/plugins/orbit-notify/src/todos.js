@@ -84,8 +84,13 @@ class Delivery {
     this.list = this.capped([inp, ...this.list].sort((a, b) => b.at - a.at));
     this.receipts[inp.id] = "pending";
     try { await this.save(); }
-    catch (e) { this.list = this.list.filter(n => n !== inp); delete this.receipts[inp.id]; throw e; }
+    catch (e) { this.list = this.list.filter(n => n.id !== inp.id); delete this.receipts[inp.id]; throw e; }
     return "added";
+  }
+  async pageRenamed(path, old) {
+    if (!this.list.some(n => n.paths.includes(old))) return;
+    this.list = this.list.map(n => (n.paths.includes(old) ? { ...n, paths: [...new Set(n.paths.map(p => (p === old ? path : p)))] } : n));
+    await this.save();
   }
   async refresh(rows = []) {
     const p = this.p, now = Date.now(), cfg = this.config, st = p.store(), rc = this.receipts;
@@ -205,16 +210,17 @@ class Lists {
     return r?.kind === "task" || r?.kind === "choice" ? digest(JSON.stringify([r.kind, r.targetId, r.due || ""])) : r?.id || "";
     }
   archivedAt(r, st = this.store()) { const at = st.get(`a:${this.todoKey(r)}`); return Number.isSafeInteger(at) ? at : undefined; }
+  keepAlive(keys) { const st = this.store(), now = Date.now(); for (const k of keys) st.has(k) && now - st.stamp(k) > TOUCH && st.touch(k); }
   todoRead(id, st = this.store()) { return st.get(`t:${id}`) === 1; }
   todoList(rows, record = false) {
-    const st = this.store(), now = Date.now(), open = [], archived = [];
+    const st = this.store(), open = [], archived = [];
     const seenChoices = new Set(
       (rows || []).filter(r => r?.kind === "choice").map(r => r.targetId),
     );
     const extraChoices = this.choiceRows().filter(c => !seenChoices.has(c.targetId));
     for (const r of [...(rows || []), ...extraChoices, ...this.providedRows("todo")]) {
       if (r.acknowledged) continue;
-      if (record) for (const k of [`a:${this.todoKey(r)}`, `t:${r.id}`]) st.has(k) && now - st.stamp(k) > TOUCH && st.touch(k);
+      if (record) this.keepAlive([`a:${this.todoKey(r)}`, `t:${r.id}`, `b:${r.id}`]);
       const at = this.archivedAt(r, st);
       at === undefined ? open.push(r) : archived.push({ ...r, archivedAt: at });
     }
@@ -268,8 +274,9 @@ class Lists {
   noticeList() { const st = this.store(); return (this.delivery?.notices() || []).map(n => ({ ...n, read: st.get(`r:${n.id}`) === 1 })); }
   commentsApi() { const a = this.provider?.(); return a?.comments?.version === 1 ? a.comments : null; }
   async commentList() {
-    const api = this.commentsApi(), pg = api && (await api.threads({ writer: "agent", limit: COMMENT_ROWS }).catch(() => null));
-    const st = this.store(), rows = pg ? commentRows(pg.threads, id => this.commentRead(id, st)) : [];
+    const pg = await this.needComments().threads({ writer: "agent", limit: COMMENT_ROWS });
+    const st = this.store(), rows = commentRows(pg?.threads, id => this.commentRead(id, st));
+    this.keepAlive(rows.filter(r => r.read).map(r => `c:${r.id}`));
     return (this._commentUnread = rows.filter(r => !r.read).length, rows);
   }
   commentRead(id, st = this.store()) { return st.get(`c:${id}`) === 1; }
