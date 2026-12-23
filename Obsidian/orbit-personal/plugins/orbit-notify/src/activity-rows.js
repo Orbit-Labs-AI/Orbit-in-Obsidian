@@ -22,17 +22,17 @@ const addM = (m, k, x) => (m.get(k) || m.set(k, new Set()).get(k)).add(x);
 const takeM = (m, k) => { const s = m.get(k); m.delete(k); return s || []; };
 
 function trackRows(entries, match, renMd) {
-  const rows = new Map(), at = new Map();
+  const at = new Map();
   for (const e of entries || []) for (const ch of e.changes || []) {
     const [c, p, ex] = ch;
     if (c === "R" && isMd(p) === renMd && ex !== p) { for (const r of takeM(at, ex)) { r.path = p; addM(at, p, r); } continue; }
-    const hit = match(e, ch);
-    if (!hit) continue;
-    const old = rows.get(hit[0]), s = old && at.get(old.path);
-    if (s?.delete(old) && !s.size) at.delete(old.path);
-    rows.set(hit[0], hit[1]); addM(at, hit[1].path, hit[1]);
+    const row = match(e, ch);
+    if (!row) continue;
+    const here = at.get(p);
+    for (const r of here || []) if (r.type === row.type && r.source === row.source) here.delete(r);
+    addM(at, p, row);
   }
-  return [...rows.values()];
+  return [...at.values()].flatMap(rows => [...rows]);
 }
 
 function pageRows(entries) {
@@ -67,9 +67,9 @@ function pageRows(entries) {
 const placeRows = (rows, { exists, shown = () => true }) => (rows || []).filter(r => (r.action === "deleted" ? !exists(r.path) : exists(r.path)) && shown(r.path))
   .map(r => ({ ...r, type: r.action, ...(r.action !== "deleted" && r.renamed && r.start !== r.path ? { from: r.start } : {}) }));
 const attachmentRows = (es, { exists, shown = () => true }) => trackRows(es, (e, [c, p]) => (c === "A" && !isMd(p)
-  ? [`${e.source}\0${p}`, { type: "attachment", source: e.source, path: p, at: e.at }] : null), false).filter(r => exists(r.path) && shown(r.path));
+  ? { type: "attachment", source: e.source, path: p, at: e.at } : null), false).filter(r => exists(r.path) && shown(r.path));
 const reviewRows = es => trackRows(es, (e, [c, p, ex]) => (c === "V"
-  ? [`${e.source}\0${p}\0${ex}`, { type: ex === "requested" ? "review" : ex, source: e.source, at: e.at, path: p }] : null), true);
+  ? { type: ex === "requested" ? "review" : ex, source: e.source, at: e.at, path: p } : null), true);
 const taskRows = es => {
   const m = new Map();
   for (const e of es || []) for (const [c, id, st] of e.changes
