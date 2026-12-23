@@ -166,6 +166,14 @@ test('rejects unregistered paths and governance-only releases', t => {
   f.tool('orbit-personal', '0.0.1'); f.write('Other/tool.mjs', 'export {};'); f.commit();
   assert.throws(() => f.check(), /Unregistered/);
 });
+for (const file of ['AGENTS.zh-CN.md', 'CONTRIBUTING.zh-CN.md']) {
+  test(`${file} may accompany a release but cannot be released alone`, t => {
+    const f = fixture(t); f.write(file, 'Policy'); f.commit();
+    assert.throws(() => f.check(), /exactly one tool/);
+    f.tool('orbit-personal', '0.0.1'); f.commit();
+    assert.equal(f.check().tool, 'orbit-personal');
+  });
+}
 test('the repository lint settings and the shared notification source may accompany a release', t => {
   const f = fixture(t); f.tool('orbit-personal', '0.0.1');
   for (const file of ['.oxlintrc.json', '.markdownlint.jsonc', '.markdownlint-cli2.jsonc', '.yamllint.yaml', '.jscpd.json']) f.write(file, '{}\n');
