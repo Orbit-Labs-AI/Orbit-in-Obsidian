@@ -99,3 +99,38 @@ it("a vault without a list of maintainers has no rules to wait for", async t => 
   t.after(s.cleanup);
   assert.deepEqual([await leaves(s, bob, "now", [NOTE, IDEA, MINE]), told(bob)], [[NOTE, IDEA], {}]);
 });
+
+it("a device that knows the maintainers verifies a vault whose first list somebody else committed from the first version that one of them saves", async t => {
+  const s = withBase(t), folder = notItsAuthor(s);
+  s.write(folder, ".obsidian/plugins/orbit-sync/config-state.json", JSON.stringify({ schema: 1, base: {}, reported: {}, maintainers: ["maint"] }));
+  const bob = newDevice(s, folder);
+  assert.deepEqual(await leaves(s, bob, "before", [NOTE, IDEA]), [NOTE]);
+  assert.ok(told(bob)["maintainer-history"]);
+  s.git(s.maint, "fetch", "-q", "origin");
+  s.git(s.maint, "reset", "-q", "--hard", "origin/collab");
+  s.commitAs(s.maint, "the maintainer saves the list and the rules", { [SYNC]: `${syncFile(["maint"])}\n`, ...Object.fromEntries(Object.entries(RULES).map(([file, text]) => [file, `${text}\n`])) });
+  const saved = s.git(s.maint, "rev-parse", "HEAD").trim();
+  await bob.sync();
+  for (const when of ["after the save", "after a restart"]) {
+    if (when === "after a restart") bob.restart();
+    assert.deepEqual(await leaves(s, bob, when), [GUIDE, NOTE, IDEA], when);
+    assert.deepEqual([told(bob), bob.held(), bob.config.trustedMaintainers(), bob.config.state.maintainerRoot], [{}, [MONEY], ["maint"], saved], when);
+  }
+});
+
+it("a device that knows the maintainers takes no version by somebody else for the beginning, also when a maintainer's list follows from it", async t => {
+  const s = withBase(t), folder = notItsAuthor(s), other = s.clone("other");
+  for (const [option, value] of [["user.name", "alice"], ["user.email", "alice@users.noreply.github.com"]]) s.git(other, "config", option, value);
+  s.write(folder, ".obsidian/plugins/orbit-sync/config-state.json", JSON.stringify({ schema: 1, base: {}, reported: {}, maintainers: ["maint"] }));
+  s.commitAs(other, "alice names herself", { [SYNC]: syncFile(["alice", "maint"]), [PROTECTION]: protection([]) });
+  const bob = newDevice(s, folder);
+  await bob.sync();
+  assert.deepEqual(bob.config.trustedMaintainers(), ["maint"]);
+  s.git(s.maint, "fetch", "-q", "origin");
+  s.git(s.maint, "reset", "-q", "--hard", "origin/collab");
+  s.commitAs(s.maint, "the maintainer saves the list", { [SYNC]: syncFile(["maint"]) });
+  await bob.sync();
+  assert.deepEqual(bob.config.trustedMaintainers(), ["maint"]);
+  assert.equal(bob.config.state.maintainerRoot, s.git(s.maint, "rev-parse", "HEAD").trim());
+  assert.equal((await bob.config.authorship(PROTECTION)).trusted, false);
+});
