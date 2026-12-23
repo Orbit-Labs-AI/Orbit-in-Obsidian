@@ -1910,20 +1910,6 @@ class Journal {
       return this._settleWrite(files, () => this.get("decision", id), () => this.get("decision", id));
     });
   }
-  persistExtension(id, { now = Date.now(), beforeWrite } = {}) {
-    return this._recOp("decision", id, { check: () => ensure(isUuid(id), "Invalid decision ID.") }, async (actor, rec, right) => {
-      const fmt = this.teamSettings().decisionFormat;
-      if (fmt < C.DECISION_FORMAT || rec.values.status !== "open" || !rec.values.closesAt || rec.archived || Object.keys(rec.conflicts || {}).length) {
-        return { extended: false, extensions: rec.extension?.extensions || 0, deadline: rec.values.closesAt || "", record: rec };
-      }
-      const info = T.voteDeadline(rec, this.decisionBallots(id), fmt, now, { held: T.heldBallotsOf(this._held, id) });
-      const per = T.extensionOf(rec, this._flagged.get(`decision/${id}`) || []);
-      if (info.extensions <= 0 || (per && per.extensions >= info.extensions)) return { extended: false, extensions: per?.extensions || info.extensions, deadline: info.deadline, record: rec };
-      const f = makeExtFlag(rec, actor, new Date(now instanceof Date ? now.getTime() : Number(now)).toISOString(), info);
-      const out = () => ({ extended: true, extensions: info.extensions, deadline: info.deadline, record: this.get("decision", id) });
-      return this._settleWrite(await this._publish({ files: [this._flagFile(f)], right, guard: beforeWrite }), out, out);
-    });
-  }
   purge(kind, id, { expectedHeads, beforeWrite, receipt = newId() } = {}) {
     return this._recOp(kind, id, {
       check: () => ensure(C.PURGEABLE.includes(kind) && validId(kind, id), "Only comments and decisions can be deleted."),

@@ -263,6 +263,7 @@ function keyedList(container, options = {}) {
 
   function refresh(entry, callCtx) {
     let fresh = null;
+    entry.drawn = undefined;
     try { fresh = typeof update === "function" ? update(entry.node, entry.item, ctxOf(entry, callCtx)) : create(entry.item, ctxOf(entry, callCtx)); }
     catch (err) { report(err); return false; }
     if (typeof update !== "function" && !isEl(fresh)) { report(new TypeError(`keyedList create() returned no element for "${entry.key}"`)); return false; }
@@ -423,6 +424,13 @@ function keyedList(container, options = {}) {
     return drawing;
   }
 
+  function redraw(item, { context: callCtx = lastContext } = {}) {
+    const entry = entries.get(keyItem(item));
+    if (!entry?.node) return false;
+    Object.assign(entry, { item, sig: sigItem(item) });
+    return refresh(entry, callCtx);
+  }
+
   function append(chunk, { signal = null, context: callCtx } = {}) {
     if (disposed || signal?.aborted) return Promise.resolve();
     lastContext = callCtx;
@@ -499,7 +507,7 @@ function keyedList(container, options = {}) {
     detached.clear(); entries.clear(); order = [];
   }
 
-  return { set, append, around, nodeOf, reveal, dispose, get size() { return order.length; } };
+  return { set, append, redraw, around, nodeOf, reveal, dispose, get size() { return order.length; } };
 }
 
 module.exports = {

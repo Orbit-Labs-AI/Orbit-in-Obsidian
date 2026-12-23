@@ -32,10 +32,9 @@ test("a statistics reload waits for the previous saves and failed renames leave 
 
   g2.days.set("2026-12-03", { day: "2026-12-03", key: "1:ccc", commits: 1, series: {} });
   g2.dirty = true;
-  assert.equal(c2.flushSync(), true, "flushSync() writes synchronously and returns true");
-  const saved = JSON.parse(disk.text(cachePath));
-  assert.ok(saved.days["2026-12-03"], "flushSync() persisted new day synchronously");
   await c2.dispose();
+  const saved = JSON.parse(disk.text(cachePath));
+  assert.ok(saved.days["2026-12-03"], "dispose() saves the day that was added last");
 
   const c3 = createStatsCache({ app, gitReader });
   const g3 = await c3.open();
@@ -46,9 +45,8 @@ test("a statistics reload waits for the previous saves and failed renames leave 
   const tmpsAfterAsync = disk.paths(folder + "/stats-cache").filter(f => f.endsWith(".tmp"));
   assert.equal(tmpsAfterAsync.length, 0, "Failed async rename cleans up its .tmp file");
 
-  assert.equal(c3.flushSync(), false, "Failed flushSync returns false");
-  assert.equal(g3.dirty, true);
-  const tmpsAfterSync = disk.paths(folder + "/stats-cache").filter(f => f.endsWith(".tmp"));
-  assert.equal(tmpsAfterSync.length, 0, "Failed flushSync cleans up its .tmp file");
   await c3.dispose();
+  assert.equal(g3.dirty, true, "dispose() tried once more, and its rename failed too");
+  const tmpsAfterDispose = disk.paths(folder + "/stats-cache").filter(f => f.endsWith(".tmp"));
+  assert.equal(tmpsAfterDispose.length, 0, "A failed save at the unload cleans up its .tmp file");
 });

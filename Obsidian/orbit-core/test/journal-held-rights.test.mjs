@@ -5,7 +5,7 @@ import loader from "../../orbit-testkit/loader.cjs";
 import { ballot, decision, openStore, task } from "./helpers/journal-store.mjs";
 
 const { source } = loader.createSandbox({});
-const { tallyDecision, heldBallotsOf } = source("orbit-core/collab/decisions-tally.js");
+const { decisionState, tallyDecision, heldBallotsOf } = source("orbit-core/collab/decisions-tally.js");
 const { reviewState, HELD_VERDICT_TEXT } = source("orbit-core/collab/review-state.js");
 
 const EVENTS = "Collaboration/log/events/";
@@ -179,13 +179,14 @@ describe("a vote this build cannot read", () => {
     return { store, alice, bob, carol, id, end, cast, hold, at: ms => store.clock.setWallClock(ms) };
   }
 
-  it("a held ballot cannot start an extension, even through a late vote or an explicit save of the deadline", async () => {
+  it("a held ballot cannot start an extension: the deadline stays as it is on screen, and a late vote records none", async () => {
     const { store, alice, bob, id, end, cast, hold, at } = await timedVote();
     await cast(bob, "bob", "a");
     hold();
     at(end + 180_000);
-    const saved = await alice.persistExtension(id);
-    assert.deepEqual([saved.extended, saved.extensions, saved.deadline], [false, 0, new Date(end).toISOString()]);
+    await alice.refresh();
+    const seen = decisionState(alice.get("decision", id), alice.decisionBallots(id), { team: { decisionFormat: 2 }, now: store.clock.now(), heldBallots: key => heldBallotsOf(alice.held(), key) });
+    assert.deepEqual([seen.extensions, seen.deadline], [0, new Date(end).toISOString()]);
     await assert.rejects(cast(alice, "alice", "b"), /cannot be read/);
     assert.deepEqual(Object.keys(store.files()).filter(path => path.startsWith(FLAGS)), []);
   });
