@@ -38,7 +38,7 @@ The item at the bottom of the window shows the time of the last sync. A number b
 
 **@{name} is editing** at the top of a note tells you that somebody else is writing there. It can be some seconds late.
 
-You can both go on. Changes in different sentences are joined, also while the note is open. Your cursor stays where it is, and Undo takes back only what you typed. If the other person renames or moves the note, your tab and your words go along.
+You can both go on. Changes in different sentences are joined, also while the note is open. Your cursor stays where it is, and Undo takes back only what you typed. If the other person renames or moves the note, your tab and your words go along. If you rename it yourself, their words arrive under the new name.
 
 If you both changed the same words, one text stays in the note and a card keeps the other. You find the card in the sync status and among your to-dos in Orbit Notify. It shows both texts side by side and says which one is yours.
 

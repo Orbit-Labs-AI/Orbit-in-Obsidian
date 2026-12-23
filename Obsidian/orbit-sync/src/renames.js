@@ -102,6 +102,8 @@ class Renames {
     return new Map(pagesOf(reports));
   }
 
+  placeOf(page) { const key = pathKey(page); return [...this.pages()].find(([, first]) => first && pathKey(first) === key)?.[0] || ""; }
+
   pagesSince(turn) { return new Map([...pagesOf(this.open()), ...pagesOf(this.open(turn))]); }
 
   waysSince(turn) { return new Map([...chainsOf(this.open()), ...chainsOf(this.open(turn))]); }

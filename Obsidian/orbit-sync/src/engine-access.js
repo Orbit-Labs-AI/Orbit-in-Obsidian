@@ -10,6 +10,7 @@ const { plain } = require("../../orbit-core/storage/open-editor");
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { managedPath, noteKind, notePolicy, judgeChange, renameIndex } = require("./access-guard");
 const { GitRecords } = require("./git-records");
+const { isAway } = require("./half-moves");
 const { HeldSince } = require("./held-since");
 const { CLOSED, PagePolicies, allowRecordMoves, foreignWriter, guardRecordMove } = require("./page-policies");
 const { copyPath, mergeFile } = require("./merge");
@@ -406,6 +407,11 @@ class AccessPart {
     if (this.gitDir) await this.renames.save(this).catch(err => this._log("warn", "sync.renames-unsaved", { error: errCode(err) }));
   }
 
+  async placeHere(page, known = page) {
+    const to = this.renames.placeOf(page);
+    return to && pathKey(to) !== pathKey(known) && !isAway(this, to) && !this.emptied.concerns(page) && await this.fs.lstat(this.workFile(to)).then(st => st.isFile(), () => false) ? to : "";
+  }
+
   renamePairs(ctx, actor, staged = []) {
     if (!actor) return [];
     const last = this.renames.last(this.clock.now() - RENAME_MS), pairs = [...staged];
@@ -509,11 +515,11 @@ class AccessPart {
     for (const p of prep.paths) await this.finishMerge(p, prep.base.get(p) || "", at, prep.from.get(p) || p);
   }
 
-  async finishMerge(p, base, at, theirsPath) {
+  async finishMerge(p, base, at, page) {
     try {
-      const conflicts = await this.mergeHeld(p, base, at, theirsPath);
-      await this.dropPending([p]);
-      this._log("info", "sync.access-merged", { path: p, conflicts, ...(theirsPath === p ? {} : { from: theirsPath }) }, { keep: true });
+      const { path, conflicts } = await this.mergeHeld(p, base, at, page);
+      await this.dropPending([path]);
+      this._log("info", "sync.access-merged", { path, conflicts, ...(page === path ? {} : { from: page }) }, { keep: true });
     } catch (err) { this._log("warn", "sync.access-merge-failed", { path: p, error: errName(err) }); }
   }
 
@@ -522,22 +528,26 @@ class AccessPart {
     return { theirs: blob ? await this.blobAt(blob) : null, commit };
   }
 
-  async mergeHeld(p, baseSha, at, theirsPath = p) {
-    const { theirs, commit } = await this.teamVersion(theirsPath), base = baseSha ? await this.blobAt(baseSha) : null, now = new Date(at);
-    if (theirs === null) return 0;
+  async mergeHeld(noted, baseSha, at, page = noted) {
+    const { theirs, commit } = await this.teamVersion(page), base = baseSha ? await this.blobAt(baseSha) : null, now = new Date(at);
+    let p = noted;
+    if (theirs === null) return { path: p, conflicts: 0 };
     for (let i = 0, kept = "[]"; i < MERGE_TRIES; i++) {
-      const { conflicts, done } = await this.inFileQueue(async () => {
+      const { conflicts, done, to } = await this.inFileQueue(async () => {
+        const to = await this.placeHere(page, p);
+        if (to) return { to };
         let ours = null;
         try { ours = await this.fs.readFile(this.workFile(p)); } catch (err) { if (!["ENOENT", "ENOTDIR", "EISDIR"].includes(err?.code)) throw err; if (err.code !== "EISDIR" || base?.equals(theirs)) return { conflicts: [], done: true }; }
-        let res = ours ? mergeFile({ path: p, base, ours, theirs, now }) : besideFolder(p, theirs, await this.lastAuthor(theirsPath, commit), now);
+        let res = ours ? mergeFile({ path: p, base, ours, theirs, now }) : besideFolder(p, theirs, await this.lastAuthor(page, commit), now);
         if (!ours) this.dirty = true;
-        else if (res.copies.length) res = mergeFile({ path: p, base, ours, theirs, theirsLogin: await this.lastAuthor(theirsPath, commit), now });
+        else if (res.copies.length) res = mergeFile({ path: p, base, ours, theirs, theirsLogin: await this.lastAuthor(page, commit), now });
         if (JSON.stringify(res.conflicts) !== kept) return { conflicts: res.conflicts, done: false };
         for (const c of res.copies) await ensureWrite(this.fs, this.workFile(c.path), c.content);
         return { conflicts: res.conflicts, done: res.content === null || res.content.equals(ours) || await this.replaceText(p, ours, res.content) };
       });
-      if (done) return conflicts.length;
-      const theirsLogin = conflicts.length ? await this.authorAt(theirsPath, commit) : "";
+      if (to) { await this.followPages(); p = to; continue; }
+      if (done) return { path: p, conflicts: conflicts.length };
+      const theirsLogin = conflicts.length ? await this.authorAt(page, commit) : "";
       await this.heldConflicts.keep(conflicts.map(conflict => ({ path: p, conflict, theirs, theirsLogin })), at);
       kept = JSON.stringify(conflicts);
     }
@@ -650,6 +660,19 @@ class AccessPart {
       ...(this.heldOrphans?.size ? { orphans: Object.fromEntries(this.heldOrphans) } : {}),
       ...(this.heldMoves?.size ? { moves: Object.fromEntries(this.heldMoves) } : {}),
     });
+  }
+
+  async followPages() {
+    const pending = await this.loadPending(), moved = [];
+    for (const [p, { from: page = p, ...item }] of pending) {
+      const to = await this.placeHere(page, p);
+      if (to) moved.push({ p, to, item: to === page ? item : { ...item, from: page } });
+    }
+    for (const { p } of moved) pending.delete(p);
+    for (const { to, item } of moved) pending.set(to, item);
+    await this.writePending();
+    const index = moved.length ? await this.heldConflicts.load() : new Map(), records = moved.map(({ p }) => [...(index.get(p) || [])]);
+    for (const [i, { p, to }] of moved.entries()) await this.heldConflicts.follow(p, to, records[i]);
   }
 
   async dropPending(paths) {
