@@ -13,6 +13,7 @@ const { t } = require("./todos");
 const LOCAL = "local", OUTSIDE = "outside", SOURCES = Object.freeze([LOCAL, OUTSIDE]);
 const STEP = { pending: "requested", revised: "requested", approved: "approved", "changes-requested": "changes" };
 const DAY_KEY = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
+const TYPED_MS = 30000, OPENED_MS = 5000, INPUT_MS = 3000, FOLLOW_MS = 2000, CLICK_MS = 1500;
 const isMd = p => /\.md$/i.test(String(p || "")), skey = s => `${s[0]}:${s[1]}`;
 const clk = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 const inc = (o, k) => { o[k] = (o[k] || 0) + 1; };
@@ -60,7 +61,7 @@ class ChangeLog {
   constructor({ app, folder, records = () => null, clock = Date.now }) {
     Object.assign(this, {
       app, folder, records, clock, entries: [], files: new Map(), words: new Map(), ls: new Set(),
-      pend: [], buf: [], loaded: 0, wt: Promise.resolve(),
+      pend: [], buf: [], loaded: 0, wt: Promise.resolve(), typed: new Map(), inputAt: 0, clickAt: 0, ownAt: 0,
     });
   }
 
@@ -70,7 +71,37 @@ class ChangeLog {
   }
   tracks(f) { return Boolean(f?.stat && typeof f.path === "string" && !inStore(f.path) && !isPersonalTaskPath(f.path, this.app)); }
   stampOf(f) { return [Number(f.stat?.mtime) || 0, Number(f.stat?.size) || 0]; }
-  srcFor(p) { return this.app.workspace.getActiveFile?.()?.path === p ? LOCAL : OUTSIDE; }
+  within(at, ms) { const gone = this.clock() - at; return at > 0 && gone >= 0 && gone < ms; }
+  acting() { return this.within(this.inputAt, INPUT_MS); }
+  srcOfWrite(p) {
+    return this.within(this.typed.get(p), TYPED_MS) || (this.acting() && this.app.workspace.getActiveFile?.()?.path === p)
+      || this.within(this.clickAt, CLICK_MS) || this.within(this.ownAt, FOLLOW_MS) ? LOCAL : OUTSIDE;
+  }
+  srcOfFile() {
+    if (!this.acting()) return OUTSIDE;
+    this.ownAt = this.clock();
+    return LOCAL;
+  }
+  onOpen(f) {
+    const made = f && this.pend.findLast(([, ch]) => ch[0] === "A" && ch[1] === f.path);
+    if (!made || !this.within(made[2], OPENED_MS)) return;
+    made[0] = LOCAL;
+    this.ownAt = this.clock();
+  }
+  watchInput(plugin) {
+    const { workspace: ws } = this.app, seen = new Set();
+    const watch = doc => {
+      if (!doc || seen.has(doc)) return;
+      seen.add(doc);
+      for (const name of ["keydown", "pointerdown", "drop", "paste"]) plugin.registerDomEvent(doc, name, () => {
+        this.inputAt = this.clock();
+        if (name === "pointerdown" || name === "drop") this.clickAt = this.inputAt;
+      }, { capture: true, passive: true });
+    };
+    watch(ws.containerEl?.ownerDocument);
+    ws.iterateAllLeaves?.(leaf => watch(leaf.view?.containerEl?.ownerDocument));
+    plugin.registerEvent(ws.on("window-open", (_opened, win) => watch(win?.document)));
+  }
   listen(fn) { this.ls.add(fn); return () => this.ls.delete(fn); }
 
   start(plugin) {
@@ -103,6 +134,9 @@ class ChangeLog {
     for (const n of ["orbit-workspace:changed", "orbit-personal:changed"]) {
       on(ws, n, () => this.onTasks());
     }
+    on(ws, "editor-change", (_editor, info) => { if (info?.file?.path) this.typed.set(info.file.path, this.clock()); });
+    on(ws, "file-open", f => this.onOpen(f));
+    this.watchInput(plugin);
     on(ws, "quit", () => { void this.flush(); });
     this.reviews = new Map();
     for (const f of vault.getMarkdownFiles()) {
@@ -185,19 +219,22 @@ class ChangeLog {
 
   onVault(ev, f, old) {
     const p = f?.path; if (!p) return;
-    const now = this.clock(), src = this.srcFor(p);
-    if (ev === "delete") { this.reviews?.delete(p); if (this.files.delete(p)) this.push(src, ["D", p], now); return; }
+    const now = this.clock();
+    if (ev === "delete") { this.reviews?.delete(p); if (this.files.delete(p)) this.push(this.srcOfFile(), ["D", p], now); return; }
     if (!f.stat) return;
     if (ev === "rename" && typeof old === "string") {
       const kn = this.files.delete(old), tr = this.tracks(f);
       this.moveWords(old, tr ? p : ""); if (tr) this.files.set(p, this.stampOf(f));
-      if (kn || tr) this.push(src, ["R", p, old], now);
+      if (this.typed.has(old)) { this.typed.set(p, this.typed.get(old)); this.typed.delete(old); }
+      if (kn || tr) this.push(this.srcOfFile(), ["R", p, old], now);
       return;
     }
     if (!this.tracks(f)) return;
     const s = this.stampOf(f), prev = this.files.get(p);
     if (ev === "modify" && prev && prev[0] === s[0] && prev[1] === s[1]) return;
-    this.files.set(p, s); this.push(src, [ev === "create" ? "A" : "M", p], now);
+    this.files.set(p, s);
+    if (ev === "create") this.push(isMd(p) ? OUTSIDE : this.srcOfFile(), ["A", p], now);
+    else this.push(this.srcOfWrite(p), ["M", p], now);
   }
 
   onTasks() {
@@ -206,10 +243,11 @@ class ChangeLog {
     const now = new Map(), bef = this.tasks;
     for (const r of ls || []) if (r?.nativeKind === "task" && r.id) now.set(r.id, r.values?.status === "done" ? 1 : 0);
     this.tasks = now;
+    const src = this.acting() || this.within(this.ownAt, FOLLOW_MS) ? LOCAL : OUTSIDE;
     if (bef) for (const [id, dn] of now) {
       const w = bef.get(id);
-      if (w === undefined) this.push(LOCAL, ["T", id, "created"]);
-      else if (!w && dn) this.push(LOCAL, ["T", id, "completed"]);
+      if (w === undefined) this.push(src, ["T", id, "created"]);
+      else if (!w && dn) this.push(src, ["T", id, "completed"]);
       }
   }
 
@@ -218,7 +256,7 @@ class ChangeLog {
     const st = reviewState(c?.frontmatter)?.state || "", b = this.reviews.get(f.path) || "", step = STEP[st];
     if (st === b) return;
     st ? this.reviews.set(f.path, st) : this.reviews.delete(f.path);
-    if (step && !(step === "requested" && STEP[b] === "requested")) this.push(this.srcFor(f.path), ["V", f.path, step]);
+    if (step && !(step === "requested" && STEP[b] === "requested")) this.push(this.srcOfWrite(f.path), ["V", f.path, step]);
   }
 
   flush() {
