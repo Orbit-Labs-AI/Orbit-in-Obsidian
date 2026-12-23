@@ -212,6 +212,43 @@ test("A dropped card shows in its new column before the write lands, and a refus
   assert.match(f.view.statusText.textContent, /changed since it was displayed/);
 });
 
+const REFUSED_AT_ONCE = {
+  "a colleague changed the task while the menu was open": {
+    before: (f, id) => f.change("bob", id, { status: "in-progress" }),
+    message: /changed since it was displayed/,
+    kept: "in-progress",
+  },
+  "the task's note holds words that are not saved yet": {
+    async before(f) {
+      const leaf = f.app.workspace.getLeaf("tab");
+      await f.clock.until(leaf.openFile(f.app.vault.getFileByPath(f.memberNote("alice"))));
+      leaf.view.editor.setValue(leaf.view.editor.getValue() + "\nnot saved yet\n");
+    },
+    message: /unsaved or newer text/,
+    kept: "todo",
+  },
+};
+for (const layout of ["list", "table", "board"]) for (const [reason, { before, message, kept }] of Object.entries(REFUSED_AT_ONCE)) {
+  test(`A change refused at once leaves the saved status on screen: ${layout}, ${reason}`, async t => {
+    const f = await realServiceFixture();
+    t.after(() => f.cleanup());
+    const { id } = await f.createTask({ title: "Shared", assignees: ["alice"], status: "todo" });
+    f.view.setOpt("layout", layout, "tasks");
+    f.view.setOpt("groupBy", "priority", "tasks");
+    f.view.renderData(true);
+    await f.settle();
+    const drawn = () => (layout === "board" ? cardOf : rowOf)(f, id);
+    const opened = f.shown(id);
+    await before(f, id);
+    await f.view.editTask(opened, { status: "done" }, null, "Change status");
+    await f.settle();
+    assert.match(f.view.statusText.textContent, message);
+    assert.equal(f.stored(id).values.status, kept);
+    assert.equal(drawn().dataset.status, kept);
+    assert.equal(drawn().classList.contains("is-closed"), false);
+  });
+}
+
 test("Arrow keys move between rows without reading layout", async t => {
   const f = await listFixture(fixture => syntheticTasks(fixture, 12));
   t.after(() => f.cleanup());
