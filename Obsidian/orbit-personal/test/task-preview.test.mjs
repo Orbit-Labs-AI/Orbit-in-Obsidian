@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import { renderEnv } from "../../orbit-core/test/helpers/render-dom.mjs";
-import { requireWithObsidian } from "./helpers/obsidian.mjs";
+import { obsidianStub, requireWithObsidian } from "./helpers/obsidian.mjs";
 
 const require = requireWithObsidian(import.meta.url);
 const { renderMarkdown } = require("../plugins/orbit-board/src/ui.js");
@@ -16,6 +16,22 @@ describe("a task's preview in Board", () => {
     const target = renderMarkdown({}, parent, "Read the paper on soil", "Orbit/任务.md", null);
     await settle();
     assert.equal(target.textContent, "Read the paper on soil");
+  });
+
+  it("shows pictures of the vault, and no other address of the app", async t => {
+    const env = renderEnv(), parent = env.element("div", { parent: env.doc.body }), { render } = obsidianStub.MarkdownRenderer;
+    t.after(() => { obsidianStub.MarkdownRenderer.render = render; });
+    const vault = "app://a1b2c3/Users/me/Vault/", sources = [`${vault}Media/soil.png?1700000000`, "app://obsidian.md/app.js", "app://a1b2c3/Users/me/Other/x.png", `${vault}../secret.png`, "https://example.org/x.png"];
+    obsidianStub.MarkdownRenderer.render = async (_app, _text, target) => {
+      for (const src of sources) {
+        const image = env.element("img", { parent: target, attributes: { src } });
+        Object.defineProperty(image, "attributes", { get: () => [...image.attributeMap].map(([name, value]) => ({ name, value })) });
+      }
+    };
+    const app = { vault: { adapter: { getResourcePath: path => `${vault}${path}?1` } } };
+    const target = renderMarkdown(app, parent, "![[soil.png]]", "", null);
+    await settle();
+    assert.deepEqual(target.querySelectorAll("img").map(node => node.getAttribute("src")), [sources[0], null, null, null, null]);
   });
 
   it("removes unsafe link targets from a rendered element tree, xlink:href included, and keeps safe ones", () => {

@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { renderEnv } from "../../orbit-core/test/helpers/render-dom.mjs";
 import { obsidianStub, requireWithObsidian } from "./helpers/obsidian.mjs";
 import { memoryApp, recordPlugin } from "./helpers/memory-vault.mjs";
 import { BANNED } from "../build.mjs";
@@ -315,6 +316,15 @@ describe("Notes and cards of a choice", () => {
     assert.match(host.allText(), /cannot be read/);
     children[0].unload();
     svc.dispose();
+  });
+
+  it("a card brings the styles of its chips along, also in a window that shows nothing else of Orbit", async () => {
+    const { svc, choice } = await service(), env = renderEnv(), host = env.element("div", { parent: env.doc.body });
+    const make = tag => function (opts = {}) { const n = env.element(tag, { parent: this, className: opts.cls || "" }); n.textContent = opts.text || ""; return Object.assign(n, methods); };
+    const methods = { empty() { this.replaceChildren(); }, createDiv: make("div"), createSpan: make("span") };
+    svc.renderCodeBlock(JSON.stringify({ id: choice.id }), Object.assign(host, methods), null);
+    assert.ok(env.doc.querySelector("[data-orbit-kit]"));
+    assert.match(host.textContent, /Pick an editor/);
   });
 
   it("a click on a card says what is missing when Board is turned off", async () => {

@@ -1,5 +1,6 @@
 "use strict";
 const { escapeHtmlOutsideCode, safeUrl, renderSafeMarkdown } = require("../../orbit-core/markdown/safe-markdown");
+const { vaultMediaFilter } = require("../../orbit-core/markdown/vault-media");
 const URL_ATTRS = ["href", "src", "xlink:href", "action", "formaction", "poster", "data"];
 function stripUnsafeProtocols(root) {
   if (!root || typeof root.querySelectorAll !== "function") return root;
@@ -12,4 +13,13 @@ function stripUnsafeProtocols(root) {
   }
   return root;
 }
-module.exports = { escapeHtmlOutsideCode, stripUnsafeProtocols, renderSafePersonalMarkdown: renderSafeMarkdown };
+async function renderSafePersonalMarkdown(app, text, target, sourcePath = "", owner = null) {
+  await renderSafeMarkdown(app, text, target, sourcePath, owner, { vaultMedia: true });
+  const inVault = vaultMediaFilter(app);
+  for (const image of target.querySelectorAll?.("img") || []) {
+    const src = image.getAttribute("src") || "";
+    if (/^app:/i.test(src) && !inVault(src)) image.removeAttribute("src");
+  }
+  return target;
+}
+module.exports = { escapeHtmlOutsideCode, stripUnsafeProtocols, renderSafePersonalMarkdown };

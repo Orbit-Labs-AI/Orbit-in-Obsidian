@@ -2,6 +2,7 @@
 const { Notice, MarkdownRenderChild } = require("obsidian");
 const { t } = require("../../../../orbit-core/runtime/i18n");
 const { readRecord } = require("../../../../orbit-core/runtime/record-file");
+const { ensureKitStyles } = require("../../../../orbit-core/ui/kit-styles-runtime");
 const { parseDay } = require("../../../../orbit-core/ui/dates");
 const { place, ensureFolder } = require("../../../core/store-layout");
 const { newId } = require("../../../core/constants");
@@ -280,6 +281,7 @@ class ChoiceService {
       const parsed = JSON.parse(String(source || "").trim());
       if (UUID.test(parsed?.id || "")) id = parsed.id;
     } catch {}
+    if (el.ownerDocument) ensureKitStyles(el.ownerDocument, "base");
     const draw = () => {
       el.empty();
       const card = el.createDiv({ cls: "orbit-choice-card" });

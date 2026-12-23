@@ -2,7 +2,7 @@
 
 const { Menu, setIcon } = require("obsidian");
 const kit = require("../../../../orbit-core/ui/ui-kit");
-const { renderSafeMarkdown } = require("../../../../orbit-core/markdown/safe-markdown");
+const { renderSafePersonalMarkdown } = require("../../../core/safe-markdown");
 const { t, language } = require("../../../../orbit-core/runtime/i18n");
 const { dayKey, today, addDays } = require("../../../../orbit-core/ui/dates");
 const { readableError } = require("../../../../orbit-core/runtime/error-text");
@@ -82,7 +82,7 @@ const chip = (p, txt, tone = "gray", raw = false) => {
   };
 const renderMarkdown = (app, p, txt, sp, own) => {
   const n = el(p, "div", "ob-rich markdown-rendered");
-  void Promise.resolve(renderSafeMarkdown(app, txt || "", n, sp || "", own)).catch(() => { n.textContent = t("Preview unavailable. Open the source to read this content."); });
+  void Promise.resolve(renderSafePersonalMarkdown(app, txt || "", n, sp || "", own)).catch(() => { n.textContent = t("Preview unavailable. Open the source to read this content."); });
   return n;
 };
 
