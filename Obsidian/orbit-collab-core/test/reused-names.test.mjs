@@ -154,6 +154,22 @@ test("a task made for the next page of a name goes with that page", async t => {
   }
 });
 
+const namesThePage = { "links it": page => ({ links: [page] }), "was made from it": page => ({ note: page }) };
+for (const [way, values] of Object.entries(namesThePage)) test("a task that " + way + " goes with its page when the page takes a name that another page had while the task was made", async t => {
+  const FIRST = "Notes/first.md", { git, commit } = createHistory();
+  commit([["A", PLAN, TEXT], ["A", FIRST, OTHER]], { minute: -60 });
+  commit([["R", LATER, OTHER, FIRST]], { minute: -30 });
+  const device = await startDevice(t, { [PLAN]: TEXT, [LATER]: OTHER }, { git }), { id } = await device.workspace.createTask({ title: "Prepare it", assignees: ["alice"], ...values(PLAN) });
+  await device.vault.rename(device.file(LATER), FIRST);
+  await device.vault.rename(device.file(PLAN), LATER);
+  commit([["R", FIRST, OTHER, LATER]], { minute: 30 });
+  commit([["R", LATER, TEXT, PLAN]], { minute: 31 });
+  await settle(device);
+  const { links = [], note } = device.workspace.get(id).values;
+  assert.deepEqual([...links, note].filter(Boolean), [LATER], "the member reads the page it was made for");
+  for (const action of ["archive", "delete"]) assert.deepEqual([await offeredWith(device, LATER, action), await offeredWith(device, FIRST, action)], [["task:" + id], []], action);
+});
+
 test("a task whose link may mean either of two pages of a name goes with neither of them alone, and its link stays as it is", async t => {
   const { device, commit, task } = await withATask(t, "a member's task note");
   await bothArriveInOnePull(device, commit);

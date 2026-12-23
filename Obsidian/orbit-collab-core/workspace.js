@@ -451,6 +451,7 @@ class WorkspaceService {
     if (moved?.links) copy.values.links = [...moved.links];
     if (moved?.movedLinks) copy.movedLinks = clone(moved.movedLinks);
     if (moved?.note) copy.values.note = moved.note;
+    if (moved?.note && moved.note !== rec.values.note) copy.movedNote = rec.values.note;
     return copy;
   }
   relationRows() {
