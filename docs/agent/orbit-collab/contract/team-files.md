@@ -109,6 +109,7 @@ These files stay on the device:
 6. When a plugin has changed a value back 3 times within an hour, Orbit Sync leaves this setting alone and names it.
 7. A settings file that is no valid JSON stays as it is, here and in the vault. An empty one counts as none: when the first `plugins/<id>.json` could not be filled at once, the next look at the settings fills it.
 8. The views and files in `startup` open once in a session, if they are not open. `{login}` and `{alias}` stand for the member.
+9. What stands in the `data.json` of a plugin that is not installed on a maintainer's device is no change of the maintainer: the file follows `plugins/<id>.json`. After an installation the device takes the team's values first, also when the plugin was turned on at once and saved its defaults. From then on the maintainer's changes count again.
 
 ## Obsidian's own settings
 

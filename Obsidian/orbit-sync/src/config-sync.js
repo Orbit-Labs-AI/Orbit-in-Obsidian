@@ -1621,6 +1621,7 @@ class ConfigSync {
     this._setPending("app", (await applyAppConfig(this.app)).includes("config") ? "" : t("Restart Obsidian to apply the shared app and appearance settings."));
   }
   apiVersion() { try { return require("obsidian").apiVersion || null; } catch { return null; } }
+  async isInstalled(id) { return Boolean(this.app.plugins?.manifests?.[id]) || this.adapter.exists(`${this.pluginDir(id)}/manifest.json`); }
   pluginDir(id) { return this.app.plugins?.manifests?.[id]?.dir || `${this.configDir}/plugins/${id}`; }
 
   async settingsFor(id) {
@@ -1632,17 +1633,18 @@ class ConfigSync {
     if (local === undefined) return { error: t("This device's settings file of {plugin} is not valid JSON; it was left as it is.", { plugin: id }) };
     if (shared !== null && !isObj(shared)) return { error: t("{path} must contain a settings object; Orbit Sync left both files unchanged.", { path: sharedPath }) };
     if (local !== null && !isObj(local)) return { error: t("{path} must contain a settings object; Orbit Sync left both files unchanged.", { path: localPath }) };
-    if (local === null) delete this.state.base[id];
-    const plan = value => this.mergeSettings(id, entry, value, shared);
-    return { sharedPath, localPath, shared, plan, ...plan(local) };
+    const absent = this.role === "maintainer" && !await this.isInstalled(id);
+    if (local === null || absent) delete this.state.base[id];
+    const plan = value => this.mergeSettings(id, entry, value, shared, absent);
+    return { sharedPath, localPath, shared, absent, plan, ...plan(local) };
   }
-  mergeSettings(id, entry, local, shared) {
+  mergeSettings(id, entry, local, shared, absent) {
     const localView = policy.project(local, entry), remoteView = shared ? policy.project(shared, entry) : null;
-    const publishing = this.role === "maintainer" && entry.policy !== "local";
+    const publishing = this.role === "maintainer" && entry.policy !== "local" && !absent, base = absent ? local : this.state.base[id];
     let agreed = remoteView, sharedNext = null, removed = [];
-    if (publishing) ({ value: agreed, removed } = policy.scrub(remoteView ? policy.threeWay(local && this.state.base[id], localView, remoteView) : localView));
+    if (publishing) ({ value: agreed, removed } = policy.scrub(remoteView ? policy.threeWay(local && base, localView, remoteView) : localView));
     else if (remoteView && entry.policy !== "local") ({ value: agreed, removed } = policy.scrub(remoteView));
-    const next = agreed || Object.keys(entry.defaults || {}).length ? policy.merge(local, agreed || {}, entry, agreed && this.state.base[id]) : local;
+    const next = agreed || Object.keys(entry.defaults || {}).length ? policy.merge(local, agreed || {}, entry, agreed && base) : local;
     const attempts = this.attempts.plan(id, { local, merged: next, remote: publishing && remoteView, agreed });
     if (publishing && (Object.keys(agreed).length || (remoteView && !removed.length)) && !policy.same(agreed, remoteView)) {
       sharedNext = policy.merge(shared, agreed, { ...entry, defaults: {} }, remoteView);
@@ -1715,12 +1717,12 @@ class ConfigSync {
   onRaw(p) {
     if (!this.ready || !this.sync || typeof p !== "string") return;
     const pre = `${this.configDir}/plugins/`;
-    if (!p.startsWith(pre) || !p.endsWith("/data.json")) return;
-    const dir = p.slice(0, -10), id = Object.values(this.app.plugins?.manifests || {}).find(m => m.dir === dir)?.id || dir.slice(pre.length);
+    if (!p.startsWith(pre) || !/\/(?:data|manifest)\.json$/.test(p)) return;
+    const dir = p.slice(0, p.lastIndexOf("/")), id = Object.values(this.app.plugins?.manifests || {}).find(m => m.dir === dir)?.id || dir.slice(pre.length);
     if (policy.policyOf(this.sync, id).policy === "local") return;
-    window.clearTimeout(this.captureTimers.get(id));
-    this.captureTimers.set(id, window.setTimeout(() => {
-      this.captureTimers.delete(id);
+    window.clearTimeout(this.captureTimers.get(p));
+    this.captureTimers.set(p, window.setTimeout(() => {
+      this.captureTimers.delete(p);
       void this.serial(async () => { if (await this.ownWrite(p)) return; await this.applySettings(id); this.scheduleReloads(); await this.saveState(); });
     }, CAPTURE_MS));
   }
@@ -1838,7 +1840,7 @@ class ConfigSync {
       }
       res.attempts.published();
     }
-    if (res.agreed) this.state.base[id] = res.agreed;
+    if (res.agreed && !res.absent) this.state.base[id] = res.agreed;
   }
   reloadSelf() {
     this.reloads.delete(this.selfId);
