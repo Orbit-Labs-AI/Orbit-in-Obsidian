@@ -236,6 +236,43 @@ for (const [what, changes] of [
   assert.deepEqual(d.lines(), ["/Work/Specs", "/Work/spec.md"]);
 });
 
+const fresh = (to, count) => Object.fromEntries(Array.from({ length: count }, (_, at) => [to + "/n" + at + ".md", "new " + at]));
+const gone = (...names) => Object.fromEntries(names.map(name => ["Work/Specs/" + name + ".md", null]));
+const put = { ...gone("s"), "Work/People/s.md": "s" };
+for (const [when, isSettled, pulls] of [
+  ["one pull brings all of it", true, [{ ...gone("t", "u"), ...put, ...fresh("Work/People", 3) }]],
+  ["the other pages were deleted before", true, [gone("t", "u"), { ...put, ...fresh("Work/People", 3) }]],
+  ["the other pages are deleted in a second pull, before the first one is judged", false, [{ ...put, ...fresh("Work/People", 3) }, gone("t", "u")]],
+  ["the new pages come in a second pull, before the first one is judged", false, [put, { ...gone("t", "u"), ...fresh("Work/People", 3) }]],
+]) test("new pages stay in the human list, and a notice says that the rule stays, when a member dissolved an Agent folder and put its last page beside them: " + when, async t => {
+  const d = await open(t);
+  for (const changes of pulls) await d.receive(changes, isSettled ? {} : { settle: false });
+  await d.settle();
+  assert.deepEqual(d.lines(), ["/Work/Specs", "/Work/spec.md"]);
+  assert.equal(d.plugin.api.sectionOf("Work/People/n1.md"), "human");
+  assert.deepEqual(d.notices(), ["Split View could not verify the rename, so it left the rules unchanged."]);
+});
+
+for (const [what, isRead, pulls] of [
+  ["in the same pull", true, [{ ...folder("Work/Design"), ...fresh("Work/Design", 9) }]],
+  ["and then lost all but one of its own, in pulls that wait for the move index", false, [folder("Work/Design"), fresh("Work/Design", 9), { "Work/Design/t.md": null, "Work/Design/u.md": null }]],
+]) test("a folder that a member renamed and filled with more new pages than it had keeps its section: " + what, async t => {
+  const d = await open(t);
+  if (!isRead) d.stopReading();
+  for (const changes of pulls) await d.receive(changes, {});
+  await d.readOn();
+  await d.settle();
+  assert.deepEqual(d.lines(), ["/Work/Design", "/Work/spec.md"]);
+  assert.deepEqual(d.notices(), []);
+});
+
+test("a rule inside a renamed folder goes along without a notice although its own folder got more new pages than it had", async t => {
+  const d = await open(t, { ...pages, "Work/Specs/Sub/v.md": "v" }, "!/Work/Specs/Sub\n/Work/Specs\n");
+  await d.receive({ ...folder("Work/Design"), "Work/Specs/Sub/v.md": null, "Work/Design/Sub/v.md": "v", ...fresh("Work/Design/Sub", 3) }, {});
+  assert.deepEqual(d.lines(), ["!/Work/Design/Sub", "/Work/Design"]);
+  assert.deepEqual(d.notices(), []);
+});
+
 for (const [gone, kept] of ["su", "us"]) test("a page with a rule of its own that left the folder before the folder was renamed keeps its rule at its own new place: " + gone, async t => {
   const d = await open(t, pages, "/Work/Specs\n!/Work/Specs/" + gone + ".md\n!/Work/Specs/" + kept + ".md\n");
   await d.receive({ ...folder("Work/Design", "t" + kept), ["Other/" + gone + ".md"]: gone }, {});
