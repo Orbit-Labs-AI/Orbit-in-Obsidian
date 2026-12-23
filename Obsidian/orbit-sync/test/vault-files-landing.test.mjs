@@ -323,6 +323,25 @@ describe("the files of a pull", () => {
     assert.deepEqual([pathsOf(mine), lent, raced.disk.text("build.js")], [["build.js"], [], "installed just now\n"]);
   });
 });
+describe("a file of the member's own that makes way for the team's", () => {
+  for (const path of ["team/plan.md", ".obsidian/snippets/own.css"]) {
+    it(`is never lost wherever Obsidian ends: it is in its place, beside it as a copy, or kept (${path})`, async () => {
+      const seen = new Set(), own = "written by bob, in no commit\n";
+      await everyCrash({
+        start: () => vaultOf({ [path]: own }, []),
+        run: at => at.vault.makeWay(path, "copy.md", Buffer.from("by the team\n")),
+        check: async at => {
+          await at.vault.returnTaken(at.disk.at(KEPT));
+          const places = at.disk.paths().filter(name => at.disk.text(name) === own);
+          assert.equal(places.length, 1, `bob's text is at ${places.join(", ") || "no place at all"}`);
+          seen.add(places[0]);
+        },
+      });
+      assert.ok(seen.has(path) && seen.has("copy.md"), [...seen].join());
+    });
+  }
+});
+
 const LIST = ".obsidian/community-plugins.json", BUILD = ".obsidian/plugins/orbit-sync/main.js", MANIFEST = ".obsidian/plugins/orbit-sync/manifest.json", GONE = ".obsidian/plugins/old/main.js", ADDED = ".obsidian/plugins/new/main.js";
 const INSTALLED = { "a.md": "one\n", [LIST]: "[\"orbit-sync\"]\n", [BUILD]: "the running build\n", [MANIFEST]: "{\"version\":\"1\"}\n", [GONE]: "old\n" };
 const RELEASE = [

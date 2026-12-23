@@ -58,7 +58,7 @@ class VaultFiles {
   makeWay(p, kept, next) { return this.swap(p, async taken => taken !== null, next, { kept: this.at(kept) }); }
 
   async swap(p, holds, next, { kept = "", mode = "", fresh: isNew = false }) {
-    const { file, fresh, claim, discard } = await this.placesOf(randomUUID(), p);
+    const places = await this.placesOf(randomUUID(), p), { file, fresh } = places, { claim, discard } = kept ? await this.placesOf(randomUUID(), p) : places;
     const retire = kept ? async taken => { await this.fs.mkdir(nodePath.dirname(kept), { recursive: true }); await move(this.fs, taken, kept); } : undefined;
     try {
       if (next !== null) {
