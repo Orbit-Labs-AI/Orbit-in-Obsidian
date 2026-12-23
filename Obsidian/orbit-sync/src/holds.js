@@ -1,8 +1,9 @@
 "use strict";
 
+const nodePath = require("node:path");
 const { randomUUID } = require("node:crypto");
 
-const WINDOW = Symbol.for("orbit-sync.locks");
+const WINDOW = Symbol.for("orbit-sync.locks"), VAULT_LOCK = "orbit-sync.lock", VAULT_SILENT_MS = 60000;
 const HOLD_LIMIT_MS = 120000, BEAT_MS = 20000, WATCH_STEP_MS = 5000, POLL_MS = 50, SLOW_POLL_MS = 500;
 const PAUSE_WAIT_MS = 5000, PAUSE_SILENT_MS = 2000, PASSING_TRIES = 20;
 const PASSING = new Set(["EPERM", "EACCES", "EBUSY"]);
@@ -114,6 +115,8 @@ class FileLock {
     } catch (err) { return err?.code === "ENOENT"; }
   }
 }
+
+const vaultLockOf = ({ fs, clock, gitDir }) => new FileLock({ fs, clock, file: nodePath.join(gitDir, VAULT_LOCK), silentMs: VAULT_SILENT_MS });
 
 function parsed(text) {
   let v = null;
@@ -244,4 +247,4 @@ class PauseFile {
   releaseOperation(operationId) { return this.change(now => ({ ...now, holds: without(now.holds, [{ operationId }]) })); }
 }
 
-module.exports = { FileLock, PauseFile, isTaken, takeTurn };
+module.exports = { FileLock, PauseFile, isTaken, takeTurn, vaultLockOf };

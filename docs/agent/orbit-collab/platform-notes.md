@@ -23,6 +23,7 @@ Source: the files that the facts name
 6. A ribbon item's ID contains its title: `addRibbonIcon(icon, title, …)` stores `<plugin id>:<title>`, and `left-ribbon.hiddenItems` in the layout uses it. A translated title would give devices in different languages different IDs. Board, Notify and Projects therefore use English titles (`Orbit Board`, `Orbit Notify`, `Orbit Projects`) and translate only the `aria-label`; Orbit Sync reads the translated IDs of earlier builds as the English ones.
 7. Obsidian's own items in the menu of a file or folder have no fixed IDs. Orbit Split View asks the edit rules before such an item acts, and finds it by section and icon: `danger` with `lucide-trash-2` or `lucide-edit-3`, `action` with `lucide-folder-tree` or `lucide-files`, `action-primary` with `lucide-folder-plus` (`split-explorer/src/collab/policy.js`). If a later Obsidian changes them, an item in the section `danger` counts as deleting, and any other acts without that question.
 8. On mobile there are no `node:https`, `dns` and `net`. A web card then goes through `requestUrl`, and only the address as written is checked.
+9. When Obsidian starts, it loads the plugins one after another and waits for each `onload`. Only then does it list the vault, read its cache and open the tabs again (read in 1.15.1 and 1.16.2). After 3 seconds it offers to turn off the plugin it waits for. So what a plugin puts into the vault in its `onload` is there for the tabs: Orbit Sync returns a page there that a cut-off pull had taken away (`orbit-sync/src/returned-pages.js`).
 
 ### Files
 

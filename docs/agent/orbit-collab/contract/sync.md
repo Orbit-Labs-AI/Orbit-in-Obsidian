@@ -38,7 +38,7 @@ Source: `engine.js`, `engine-commit.js`, `move-steps.js`, `renames.js`, `engine-
 ```
 
 1. Without `device.json` the device syncs. While the file is damaged or cannot be read, sync is off. Only the member's own choice replaces a damaged one, and the old file stays beside it.
-2. A record in `.git/orbit-sync/` is replaced as a whole, so a power cut leaves the old one or the new one. What cannot be read is unknown, never empty: what depends on it waits, and it is read again. A damaged JSON file becomes `<file>.unreadable-<time>`, and a new one begins. `pull.json`, `held-merges.json` and `half-moves.json`, which nothing else could tell again, have a copy, `<file>.copy`: it takes the place of a damaged file. Only when `pull.json` and its copy are both damaged do they stay, and all commits stop.
+2. A record in `.git/orbit-sync/` is replaced as a whole, so a power cut leaves the old one or the new one. What cannot be read is unknown, never empty: what depends on it waits, and it is read again. A damaged JSON file becomes `<file>.unreadable-<time>`, and a new one begins. `pull.json`, `held-merges.json` and `half-moves.json`, which nothing else could tell again, have a copy, `<file>.copy`: it takes the place of a damaged file in one step, and until it can, what depends on the record waits. Only when `pull.json` and its copy are both damaged do they stay, and all commits stop.
 
 ## Git
 
@@ -109,7 +109,7 @@ Source: `engine.js`, `engine-commit.js`, `move-steps.js`, `renames.js`, `engine-
 | While a commit is made | Commits again, because the branch has not moved |
 | Between commit and push | Pushes |
 | While two histories are merged | Merges again, because the vault has not changed |
-| While files are replaced | Puts back what was taken away and finishes the pull. A new text of which bytes are lost to zeros, as after a power cut, counts as not written; a shortened one is the member's edit |
+| While files are replaced | Puts back what was taken away and finishes the pull. A page whose place is still empty is back before that: Orbit Sync returns it while it loads, before Obsidian lists the vault, also when sync is paused or off (`returned-pages.js`). A new text of which bytes are lost to zeros, as after a power cut, counts as not written; a shortened one is the member's edit |
 | The same, and somebody has moved the branch since | Gives the files in `pull.json` the version of the new commit |
 | During a push | Learns from a fetch whether the push arrived |
 
@@ -145,7 +145,7 @@ Source: `engine.js`, `engine-commit.js`, `move-steps.js`, `renames.js`, `engine-
 6. In front matter the keys in `SET_KEYS`, such as `Author` and `tags`, are merged as sets, and `updated` takes the later date. A key that one side deleted and the other changed stays.
 7. A file that one side deleted and the other changed stays, with a record. A file that both renamed differently stays under both names, with a record.
 8. A change follows a page that the other side moved, if the move is known: a commit moved the same bytes, as [every rename in Obsidian](#what-a-commit-holds) does, Obsidian reported it on this device, or both names are one file on Mac and Windows. Otherwise the page stays in its place, with a `deleted` record. A change of a task follows it into another note.
-9. A name is not the page. Once a page was deleted or renamed, the next one of that name is a page of its own and keeps the name. The old page, if the other side moved or changed it, stays at its new place, or beside the new page as `<name> (conflict <login> <time>)`, with a `deleted` record that names who deleted it. If both sides began a new page there, the two are merged without the old one as their base. The same bytes at the old place are the same page again. A commit speaks of the page that had the name when it was made, so what a member did to the old page while offline never touches the new one. Within one commit the pages are told apart by their unchanged bytes and, on the device where it happened, by Obsidian's reports, taken in their order (`renames.js`).
+9. A name is not the page. Once a page was deleted or renamed, the next one of that name is a page of its own and keeps the name. The old page, if the other side moved or changed it, stays at its new place, or beside the new page as `<name> (conflict <login> <time>)`, with a `deleted` record that names who deleted it. A name that differs from the taken one only in letter case is no new place. If both sides began a new page there, the two are merged without the old one as their base. The same bytes at the old place are the same page again. A commit speaks of the page that had the name when it was made, so what a member did to the old page while offline never touches the new one. Within one commit the pages are told apart by their unchanged bytes and, on the device where it happened, by Obsidian's reports, taken in their order (`renames.js`).
 10. When two reviewers decide at the same time, the review line of the page is no conflict: a request for changes wins over an approval.
 11. Line ends and a byte order mark follow ours.
 
