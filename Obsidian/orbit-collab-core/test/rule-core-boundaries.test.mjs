@@ -1,12 +1,15 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { CORE_LAYERS, coreFolderOf, keepsLayerOrder } from "./helpers/import-graph.mjs";
+import { CORE_LAYERS, coreFolderOf, importGraph, keepsLayerOrder, pathBetween, sourceTree } from "./helpers/import-graph.mjs";
 import { COLLAB_PLUGINS, checkSites, javaScriptOf, listFiles, requiresOf, resolveSpecifier, rootOf } from "./helpers/source-walk.mjs";
 
 const CORE_BOUNDARY_RULE = "Core modules never require a plugin folder, and orbit-core never requires orbit-collab-core or Orbit in Obsidian Personal: both editions ship the whole of orbit-core.";
 const LAYER_ORDER_RULE = `A module of orbit-core imports from its own folder and from the folders before it: ${CORE_LAYERS.map(folders => folders.join(", ")).join(" -> ")}. Folders of one step never import each other: what two of them need goes into a step before both, or the caller hands it in.`;
 const PLUGIN_BOUNDARY_RULE = "No plugin requires another plugin's files: what two plugins share lives in orbit-core or orbit-collab-core.";
+const SHARED_DISCUSSION_RULE = "The comment discussion and the links of notices are bundled by both editions, so they never load the Team's records, permissions, store places or review options.";
+const SHARED_DISCUSSION = Object.freeze(["orbit-core/comments/discussion.js", "orbit-core/collab/notification-links.js"]);
+const TEAM_RECORDS = Object.freeze(["core-constants", "permissions", "store-layout", "review-options"].map(name => `orbit-core/collab/${name}.js`));
 const MODULE_EXTENSIONS = Object.freeze([".js", ".mjs", ".cjs"]);
 const SKIPPED = new Set(["node_modules", "test", "e2e", "docs", "coverage", "dist"]);
 const PLUGIN_ROOTS = new Set([...COLLAB_PLUGINS, "orbit-personal"]);
@@ -70,6 +73,12 @@ describe("module boundaries between the core and the plugins", () => {
     folders.delete(TOOL_FOLDER);
     assert.equal(new Set(placed).size, placed.length, "a folder stands in one step only");
     assert.deepEqual([...folders].filter(folder => !placed.includes(folder)), [], "a new folder of orbit-core takes its place in CORE_LAYERS (helpers/import-graph.mjs)");
+  });
+
+  it(SHARED_DISCUSSION_RULE, () => {
+    const graph = importGraph(sourceTree());
+    for (const file of [...SHARED_DISCUSSION, ...TEAM_RECORDS]) assert.ok(graph.has(file), `${file} is a module`);
+    assert.deepEqual(SHARED_DISCUSSION.flatMap(from => TEAM_RECORDS.map(to => pathBetween(graph, from, to)?.join(" -> ")).filter(Boolean)), []);
   });
 
   it(CORE_BOUNDARY_RULE, t => {

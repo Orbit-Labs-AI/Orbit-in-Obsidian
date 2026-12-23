@@ -13,18 +13,18 @@ For maintainers and their agents: how versions are numbered, what a changelog ho
 
 | Edition | Branch | Folders | Versions and tag |
 | --- | --- | --- | --- |
-| Team edition, released as Orbit in Obsidian Team | `orbit-collab` | `Obsidian/orbit-core` (shared by both editions), `Obsidian/orbit-collab-core`, the 10 plugins that its `plugins.mjs` lists, the test kit `Obsidian/orbit-testkit`, and the installers `Obsidian/install.sh` and `Obsidian/installer/` | One version for the suite and one for each plugin ([rules](#orbit-collab-versions)); `orbit-collab-v<suite version>` |
+| Team edition, released as Orbit in Obsidian Team | `orbit-collab` | `Obsidian/orbit-core` and its test kit `Obsidian/orbit-testkit` (both shared by both editions), `Obsidian/orbit-collab-core`, the 10 plugins that its `plugins.mjs` lists, and the installers `Obsidian/install.sh` and `Obsidian/installer/` | One version for the suite and one for each plugin ([rules](#orbit-collab-versions)); `orbit-collab-v<suite version>` |
 | Personal edition, released as Orbit Personal | `orbit-personal` | `Obsidian/orbit-personal` | One version; `orbit-personal-v<version>` |
 
 `main` is the default branch and holds released versions only. Commit small, complete improvements to the edition's line often; a topic branch starts from the line and merges back into it. What members see goes into the edition's changelog, under `## Unreleased` ([Changelogs](#changelogs)). When the line is ready, open a version-release pull request from it to `main` and merge it with a merge commit. After publication, merge the released `main` back into the line. Change an edition's folders only on its own line: a release never mixes the work of both.
 
-`Obsidian/orbit-core/` is the same on both lines and comes from `orbit-collab`. On `orbit-personal`, `node scripts/sync-orbit-core.mjs --from orbit-collab` takes it over, and with `--check` the script changes nothing and fails when the two differ. The Personal edition keeps its own storage and product rules.
+`Obsidian/orbit-core/` and `Obsidian/orbit-testkit/`, which the core's tests load, are the same on both lines and come from `orbit-collab`. On `orbit-personal`, `node scripts/sync-orbit-core.mjs --from orbit-collab` takes both over, and with `--check` the script changes nothing and fails when the two differ. The Personal edition keeps its own storage and product rules.
 
-Both lines release into `main`, so a release of the other edition can have changed it. Before you prepare a release, merge `origin/main` into the line. The two copies of the shared core then conflict; keep the line's own:
+Both lines release into `main`, so a release of the other edition can have changed it. Before you prepare a release, merge `origin/main` into the line. The two copies of the shared core and its test kit then conflict; keep the line's own:
 
 ```sh
 git merge --no-commit --no-ff origin/main
-git restore --source=HEAD --staged --worktree -- Obsidian/orbit-core
+git restore --source=HEAD --staged --worktree -- Obsidian/orbit-core Obsidian/orbit-testkit
 ```
 
 Resolve what is left so that each edition's files, and its entry in `TOOLS` (`scripts/release-policy.mjs`), come from its own line. Then commit the merge.
