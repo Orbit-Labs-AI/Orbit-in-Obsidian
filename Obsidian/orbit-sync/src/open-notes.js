@@ -298,7 +298,10 @@ class OpenNotes {
       used.forEach(state => this.released(file, state));
     }
     if (isMoved) this.gone.push({ path: file.path, to });
-    for (const view of panesOf(this.app, file)) void this.follow(view, file, target);
+    for (const view of panesOf(this.app, file)) {
+      view.data = view.getViewData();
+      void this.follow(view, file, target);
+    }
     return { answer: isMoved ? "saved" : "clean" };
   }
 
