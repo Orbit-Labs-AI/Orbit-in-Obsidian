@@ -6,6 +6,7 @@ const { isComposing } = require("../../orbit-core/storage/pane-text");
 const { PaneTalk, isCard, isUnsaved, textOf } = require("./pane-talk");
 
 const joinTyping = (...args) => require("./note-merge").joinTyping(...args);
+const pathKey = path => require("./git").pathKey(path);
 const NO_STYLE = { bom: false, crlf: false };
 const isTyped = ({ base, text }) => base !== text;
 const quietly = work => work.then(() => {}, () => {});
@@ -180,7 +181,7 @@ class OpenNotes {
         this.writing.delete(file);
         for (const state of states) this.filed(file, state, met.text, meeting);
         await this.close(file, onRecord, disputes);
-        if (file.deleted && this.leaving.get(file)) await this.rescue(file);
+        if (await this.hasNewName(file)) await this.rescue(file);
         return met;
       } catch (error) {
         if (error?.code === "ENOENT") {
@@ -266,11 +267,13 @@ class OpenNotes {
   }
 
   async onDelete(view, native, [file]) {
-    if (view.file === file && this.leaving.get(file)) {
-      try { await this.meet(file); } catch { return; }
-      if (this.following.has(view)) return;
-    }
-    await native.call(view, file);
+    if (view.file === file && this.leaving.get(file)) { try { await this.meet(file); } catch { return; } }
+    if (view.file !== file || (this.following.get(view) || file) === file) await native.call(view, file);
+  }
+
+  async hasNewName(file) {
+    const to = this.leaving.get(file);
+    return Boolean(to) && (file.deleted || pathKey(to) === pathKey(file.path)) && Boolean(await this.fileAt(to));
   }
 
   async rescue(file) {
