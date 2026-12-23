@@ -109,8 +109,9 @@ const edges = await maint.eval(() => {
 
     await ctx.step('an item the actor may not change is kept and names the person in charge', async () => {
       await writeNote(maint, RIGHTS, '# 共享页\n');
-      const owned = await request(maint, { operation: 'task.create', values: { title: '权限 任务', links: [RIGHTS] } });
-      const folder = await maint.eval(() => window.app.plugins.plugins['orbit-identity'].memberTaskFile?.('maint')?.path || '');
+      const owned = await request(maint, { operation: 'task.create', values: { title: '权限 任务', links: [RIGHTS], permission: 'owner' } });
+      const open = await request(maint, { operation: 'task.create', values: { title: '团队可改的任务', links: [RIGHTS] } });
+      const folder = await maint.eval(async () => (await window.app.plugins.plugins['orbit-identity'].memberTaskFile?.('maint'))?.path || '');
       const memberFolder = folder.split('/').slice(0, -1).join('/');
       const set = await request(maint, { operation: 'access.set', path: memberFolder + '/', rule: { owners: ['maint'], editors: [], duty: '成员任务' } });
       ctx.defer(() => request(maint, { operation: 'access.remove', path: memberFolder + '/' }));
@@ -118,9 +119,11 @@ const edges = await maint.eval(() => {
       await syncNow(maint); await syncNow(bob1);
       await until(async () => { const answer = await request(bob1, { operation: 'access.check', action: 'edit', path: folder }); return answer.ok && answer.value.ok === false ? answer : null; }, 15, 1000);
       await request(bob1, { operation: 'workspace.scan' });
-      const impact = await until(async () => { const result = await request(bob1, { operation: 'lifecycle.impact', paths: [RIGHTS] }); return result.ok && result.value.items.some(item => item.id === owned.value?.id) ? result : null; }, 20, 1000);
+      const impact = await until(async () => { const result = await request(bob1, { operation: 'lifecycle.impact', paths: [RIGHTS] }); return result.ok && [owned, open].every(task => result.value.items.some(item => item.id === task.value?.id)) ? result : null; }, 20, 1000);
       const item = impact?.value?.items?.find(entry => entry.id === owned.value?.id);
-      ctx.check('on bob1 maint\'s task is locked, kept and names @maint', item?.locked === true && item.choice === 'keep' && item.incharge === 'maint', item);
+      ctx.check('on bob1 the task that only maint may change is locked, kept and names @maint', item?.locked === true && item.choice === 'keep' && item.incharge === 'maint', item);
+      const other = impact?.value?.items?.find(entry => entry.id === open.value?.id);
+      ctx.check('the rule of maint\'s folder alone does not lock a task that the team may change', other?.locked === false && other.choice === 'archive', other);
       const applied = await request(bob1, { operation: 'document.archive', paths: [RIGHTS], dryRun: false, choices: { ['task:' + owned.value?.id]: 'archive' } });
       const entry = applied.value?.operation?.items?.find(record => record.id === owned.value?.id);
       ctx.check('bob\'s archive leaves the task as it is (choice left), even when asked to archive it', applied.ok && entry?.choice === 'left', applied.ok ? entry : applied.error);

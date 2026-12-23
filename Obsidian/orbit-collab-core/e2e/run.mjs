@@ -70,16 +70,17 @@ async function startDevice(host, env, side, tag) {
   await timed('launch', () => host.launch());
   await timed('vault', () => host.openVault());
   const enabled = await timed('plugins', () => host.enablePlugins(env.plugins));
-  side.setup[host.name] = { enabled, phases };
+  const app = await host.eval(() => { try { return window.require('electron').ipcRenderer.sendSync('version'); } catch { return navigator.userAgent; } }).catch(error => error.message);
+  side.setup[host.name] = { app, enabled, phases };
   failStart(host, side, tag, startProblems(host.name, { errors: host.consoleErrors }));
   const recorder = await timed('recorder', () => host.verifyRecorder());
   const who = await timed('actor', () => host.waitFor(login => { try { return window.app.plugins.plugins['orbit-identity']?.api?.getActor?.() === login ? login : null; } catch { return null; } },
     [host.device.login], { timeout: IDENTITY_WAIT_MS, label: 'Identity actor' }).catch(error => error.message));
   const synced = await timed('sync', () => waitSynced(host, FIRST_SYNC_WAIT_MS).then(status => status.state).catch(error => error.message));
-  side.setup[host.name] = { enabled, actor: who, sync: synced, recorder, phases };
+  side.setup[host.name] = { app, enabled, actor: who, sync: synced, recorder, phases };
   const missing = enabled.missing.length ? ` (missing ${enabled.missing.join(', ')}${enabled.settled ? '' : `; Obsidian was still loading ${enabled.loading || 'plugins'}`})` : '';
   const errors = Object.keys(enabled.errors).length ? ` errors ${JSON.stringify(enabled.errors)}` : '';
-  say(`${tag}${host.name}: plugins ${enabled.enabled.length}/${env.plugins.length}${missing}${errors}; actor ${who}; sync ${synced}`);
+  say(`${tag}${host.name}: Obsidian ${app}; plugins ${enabled.enabled.length}/${env.plugins.length}${missing}${errors}; actor ${who}; sync ${synced}`);
 }
 
 async function recordStart(host, env, side, tag) {

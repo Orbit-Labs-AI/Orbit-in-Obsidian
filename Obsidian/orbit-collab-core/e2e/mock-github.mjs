@@ -212,7 +212,7 @@ export async function startMockGitHub({ state = sampleState(), token = null, rul
     if (rest === '/pulls' && method === 'POST') {
       if (needToken()) return needToken.answer;
       const number = Math.max(0, ...state.items.map(entry => entry.number)) + 1, created = now();
-      const pull = { number, title: String(body?.title || ''), state: 'open', draft: Boolean(body?.draft), user: viewer(), assignees: [], labels: [], comments: 0, created_at: created, updated_at: created, body: String(body?.body || ''), html_url: `https://github.com/${state.repo}/pull/${number}`, pull_request: { html_url: `https://github.com/${state.repo}/pull/${number}` }, requested_reviewers: [], head: { ref: body?.head, sha: 'e'.repeat(40) }, base: { ref: body?.base }, merged: false };
+      const pull = { number, title: String(body?.title || ''), state: 'open', draft: Boolean(body?.draft), user: viewer(), assignees: [], labels: [], comments: 0, created_at: created, updated_at: created, body: String(body?.body || ''), html_url: `https://github.com/${state.repo}/pull/${number}`, pull_request: { html_url: `https://github.com/${state.repo}/pull/${number}` }, requested_reviewers: [], head: { ref: body?.head, sha: state.refs[body?.head] || 'e'.repeat(40) }, base: { ref: body?.base }, merged: false };
       state.items.push(pull);
       record('PullRequestEvent', { action: 'opened', number, pull_request: { number, title: pull.title } });
       return { status: 201, body: pull };
@@ -359,9 +359,12 @@ export async function startMockGitHub({ state = sampleState(), token = null, rul
         if (existing && !body?.sha) return failure(422, 'Invalid request.\n\n"sha" wasn\'t supplied.');
         if (existing && body.sha !== existing.sha) return failure(409, `${file} does not match ${body.sha}`);
         const text = Buffer.from(String(body?.content || ''), 'base64').toString('utf8'), sha = sha1(text);
+        const commit = sha1([state.refs[branch], branch, file, sha].join('\0'));
         state.contents[key] = { sha, text, message: body?.message || '' };
+        state.refs[branch] = commit;
+        for (const pull of state.items.filter(item => isPull(item) && item.state === 'open' && item.head?.ref === branch)) pull.head.sha = commit;
         record('PushEvent', { ref: `refs/heads/${branch}`, size: 1, commits: [{ message: body?.message || '' }] });
-        return { status: existing ? 200 : 201, body: { content: { path: file, sha }, commit: { sha: 'd'.repeat(40) } } };
+        return { status: existing ? 200 : 201, body: { content: { path: file, sha }, commit: { sha: commit } } };
       }
     }
     if (rest === '/events' && method === 'GET') return listAnswer(state.events, url, `${byId()}/events`, { 'x-poll-interval': String(EVENTS_POLL_INTERVAL_SECONDS) });
