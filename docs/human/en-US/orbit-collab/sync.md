@@ -65,6 +65,7 @@ The status lists them under **Not synced**, with the reason. Everything else syn
 | **name has characters Windows does not allow**, **name ends with a dot or space**, **name is reserved on Windows** | Choose another name. Windows cannot store a file with this one |
 | **name differs from another file only in letter case** | Choose another name. Mac and Windows take the two for one file |
 | **larger than 50 MB**, **executable program** | Keep the file outside the vault and put a link into your note |
+| **in a folder that is a link on this device; the team keeps it** | Connect the disk on which the folder lies. If the files still stay, put a real folder in the place of the link |
 | **a Git repository of its own** | Sync this folder with its own repository |
 | **new top-level entry; only the maintainers add these**, **inside a new hidden folder** | Move the file into a folder of the team, or ask a maintainer |
 | **renamed to a name that is not synced** | The others keep the page under this old name. Give the page a name, or a place, that syncs |

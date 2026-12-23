@@ -26,6 +26,7 @@ const { EmptiedFiles, EMPTIED } = require("./emptied-files");
 const { HeldConflicts } = require("./held-conflicts");
 const { PullPart, NOT_HERE_YET } = require("./engine-pull");
 const { VaultFiles } = require("./vault-files");
+const { FoldersOnTheWay } = require("./folders-on-the-way");
 const { fileNumber, sameFile, removeEmptyFolders } = require("./replace-file");
 const { FileLock, PauseFile, isTaken, takeTurn } = require("./holds");
 
@@ -2420,17 +2421,8 @@ class SyncEngine {
       return new Set(r.stdout.toString("utf8").split("\0").filter(Boolean).map(p => nfc(p.replace(/^\.\//, ""))));
     };
     try { return await batch(paths); } catch (e) { if (e?.code !== 128) throw e; }
-    const linked = new Map(), rest = [];
-    for (const p of paths) {
-      const pts = p.split("/");
-      let link = false;
-      for (let d = 1; d < pts.length && !link; d++) {
-        const f = pts.slice(0, d).join("/");
-        if (!linked.has(f)) linked.set(f, await this.fs.lstat(this.workFile(f)).then(s => s.isSymbolicLink(), () => false));
-        link = linked.get(f);
-      }
-      if (!link) rest.push(p);
-    }
+    const folders = new FoldersOnTheWay(this), rest = [];
+    for (const p of paths) if (!(await folders.obstacle(p).catch(() => null))?.isLink) rest.push(p);
     try { return await batch(rest); } catch (e) { if (e?.code !== 128) throw e; }
     const ignored = new Set();
     for (const p of rest) if ((await this.git.run(["-c", "core.excludesFile=", "check-ignore", "-q", "--", `./${p}`], { ok: [0, 1, 128], literal: false })).code === 0) ignored.add(nfc(p));

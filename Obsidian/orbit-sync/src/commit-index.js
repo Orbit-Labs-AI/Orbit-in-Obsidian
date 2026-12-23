@@ -2,6 +2,7 @@
 
 const nodePath = require("node:path");
 const { catCheck, rawChanges } = require("./git");
+const { FoldersOnTheWay } = require("./folders-on-the-way");
 const { isGone } = require("./replace-file");
 
 const IS_LINK = "symbolic link", TOO_LARGE = "larger than 50 MB", CHANGED = "";
@@ -86,24 +87,25 @@ class CommitIndex {
     }
   }
 
+  async isBehindLink(p, folders) { return (await folders.obstacle(p).catch(() => null))?.isLink === true; }
+
   async unreadable(paths) {
-    const at = p => nodePath.join(this.root, ...p.split("/")), links = new Map([["", false]]), found = new Map();
-    const behindLink = async folder => {
-      if (!links.has(folder)) links.set(folder, await behindLink(folder.slice(0, Math.max(0, folder.lastIndexOf("/")))) || await this.fs.lstat(at(folder)).then(st => st.isSymbolicLink(), () => false));
-      return links.get(folder);
-    };
+    const folders = new FoldersOnTheWay(this), found = new Map();
     for (const p of paths) {
-      if (await behindLink(p.slice(0, Math.max(0, p.lastIndexOf("/"))))) found.set(p, BEHIND_LINK);
-      else if (!await canRead(this.fs, at(p))) found.set(p, UNREADABLE);
+      if (await this.isBehindLink(p, folders)) found.set(p, BEHIND_LINK);
+      else if (!await canRead(this.fs, nodePath.join(this.root, ...p.split("/")))) found.set(p, UNREADABLE);
     }
     return found;
   }
 
   async unlikeChecked(changes) {
     const files = changes.filter(c => isFile(c.now)), sizes = await catCheck(this.git, files.map(c => c.now.sha), "%(objectsize)");
-    const large = new Set(files.filter((c, i) => !(Number(sizes[i]) <= this.maxBytes))), unlike = new Map();
+    const large = new Set(files.filter((c, i) => !(Number(sizes[i]) <= this.maxBytes))), folders = new FoldersOnTheWay(this), unlike = new Map();
     for (const c of changes) {
-      if (this.deleted.has(c.path)) { if (c.now) unlike.set(c, CHANGED); }
+      if (this.deleted.has(c.path)) {
+        if (c.now) unlike.set(c, CHANGED);
+        else if (await this.isBehindLink(c.path, folders)) unlike.set(c, BEHIND_LINK);
+      }
       else if (c.now?.mode === LINK) unlike.set(c, IS_LINK);
       else if (large.has(c)) unlike.set(c, TOO_LARGE);
       else if (c.now?.mode === GITLINK) { if (c.was?.mode !== GITLINK) unlike.set(c, OWN_REPOSITORY); }

@@ -6,7 +6,7 @@ import { everyCrash } from "../../orbit-testkit/crash.mjs";
 import { createMemoryDisk } from "../../orbit-testkit/disk.mjs";
 import loader from "../../orbit-testkit/loader.cjs";
 
-const { replaceFile, replaceAtOnce, place } = createRequire(import.meta.url)("../src/replace-file.js");
+const { replaceFile, replaceAtOnce, place, removeEmptyFolders } = createRequire(import.meta.url)("../src/replace-file.js");
 
 const NOTE = "notes/a.md", NEW = "scratch/new/a.md", OLD = "scratch/old/a.md";
 const FILES = { [NOTE]: "the old text\n", [NEW]: "the new text\n" };
@@ -20,6 +20,10 @@ const swap = (disk, { fresh = NEW, expected = FILES[NOTE], missing = true, repla
 const onWindows = disk => loader.createSandbox({}, { builtins: disk.builtins(), globals: disk.globals() }).source("orbit-sync/src/replace-file.js").replaceAtOnce;
 const atOnce = (disk, options) => swap(disk, { replace: disk.platform === "win32" ? onWindows(disk) : replaceAtOnce, ...options });
 const refuseLinks = (disk, code = "ENOTSUP") => { disk.faults.fail("link", { code, times: Infinity }); return disk; };
+const volumeOf = name => (name.startsWith("scratch/") ? "scratch" : "vault");
+const onTwoDisks = disk => disk.faults.before(["link", "rename"], { times: Infinity }, ({ path, to }) => {
+  if (volumeOf(path) !== volumeOf(to)) throw Object.assign(new Error("EXDEV: cross-device link not permitted"), { code: "EXDEV" });
+});
 const everywhere = disk => disk.paths().map(name => disk.text(name));
 
 async function atEveryStep(files, run) {
@@ -125,11 +129,33 @@ describe("a file that is replaced", () => {
     });
   }
 
-  it("moves from one volume to another when the scratch folder lies elsewhere", async () => {
+  it("moves from one disk to another when the scratch folder lies elsewhere, and a text saved meanwhile stays", async () => {
     const disk = createMemoryDisk(FILES);
-    for (const op of ["link", "rename"]) disk.faults.fail(op, { code: "EXDEV", times: 9 });
+    onTwoDisks(disk);
     assert.equal(await swap(disk), true);
     assert.deepEqual(disk.tree(), { [NOTE]: FILES[NEW] });
+    disk.outside.write(NEW, "newer\n");
+    disk.faults.after("copyFile", { nth: 2 }, () => disk.outside.write(NOTE, "saved in between\n"));
+    assert.equal(await swap(disk, { expected: FILES[NEW] }), false);
+    assert.deepEqual(disk.tree(), { [NOTE]: "saved in between\n", [NEW]: "newer\n" });
+  });
+
+  it("is never half a file, also when the program ends while it is copied to another disk", async () => {
+    let halves = 0;
+    await everyCrash({
+      files: FILES,
+      run: ({ disk }) => { onTwoDisks(disk); return swap(disk); },
+      check: ({ disk }) => {
+        const whole = [FILES[NOTE], FILES[NEW], null];
+        assert.ok(whole.includes(disk.text(NOTE)), `half a file: ${disk.text(NOTE)}`);
+        assert.ok(whole.includes(disk.text(OLD)), `half of the old file: ${disk.text(OLD)}`);
+        assert.ok([NOTE, OLD].some(name => disk.text(name) !== null), "one of the two is always there");
+        const parts = disk.paths().filter(name => ![NOTE, NEW, OLD].includes(name));
+        for (const name of parts) assert.match(name, /\/\.orbit-sync-[0-9a-f-]+\.tmp$/);
+        halves += parts.filter(name => !whole.includes(disk.text(name))).length;
+      },
+    });
+    assert.ok(halves > 0, "the copy was cut off as well");
   });
 
   it("is given back when it cannot be read, so that nobody guesses what it holds", async () => {
@@ -317,6 +343,18 @@ describe("a file that is replaced at once, so that its name is never empty", () 
     disk.outside.write(`${NOTE}/inside.md`, "inside\n");
     assert.equal(await atOnce(disk, { holds: async () => false }), false);
     assert.equal(disk.text(`${NOTE}/inside.md`), "inside\n");
+  });
+});
+
+describe("the folders that a deleted file leaves empty", () => {
+  it("go, up to the first one that is a link: on Windows that would remove the junction with everything it shows", async () => {
+    const disk = createMemoryDisk({ "team/one/two/": "", "elsewhere/deep/": "", "elsewhere/keep.md": "keep\n" });
+    disk.outside.symlink("../elsewhere", "team/junction");
+    disk.faults.before("rmdir", { path: "team/junction", times: Infinity }, () => disk.outside.remove("team/junction"));
+    await removeEmptyFolders(disk.fs.promises, disk.at(""), "team/junction/deep/a.md");
+    assert.deepEqual([disk.exists("elsewhere/deep"), disk.text("team/junction/keep.md")], [false, "keep\n"]);
+    await removeEmptyFolders(disk.fs.promises, disk.at(""), "team/one/two/a.md");
+    assert.deepEqual([disk.exists("team/one"), disk.exists("team/junction")], [false, true]);
   });
 });
 
