@@ -184,6 +184,24 @@ test("a note that got the old task back from another device after its owner had 
   for (const device of [alice, bob]) { assert.deepEqual(heldBy(device), []); await canWorkOn(device, "bob"); }
 });
 
+test("a note with Windows line ends into which the old task comes back again and again opens each time, and no two tasks in it share an ID", async t => {
+  const { devices: [alice, bob], sync, shared } = await lockedByEarlierVersion(t, { eol: "\r\n" }), path = noteOf("bob"), before = bob.textOf(path), rounds = ["first", "second", "third"];
+  await bob.workspace.keepBothTasks(path);
+  for (const description of rounds) {
+    bob.put(path, mergeTaskNotes(before, bob.textOf(path), updatePersonalTask(before, shared, { description }, { path }), { path, mergeNote, mergeText, matches }).text);
+    await scanned(bob);
+    assert.deepEqual(heldBy(bob), [[path, "converted-twice"]], description);
+    await bob.workspace.keepBothTasks(path);
+  }
+  const kept = tasksIn(bob, "bob").filter(task => task.data.sourceId);
+  assert.equal(new Set([shared, ...kept.map(task => task.data.id)]).size, rounds.length + 2);
+  assert.deepEqual(kept.map(task => task.description).filter(text => rounds.includes(text)).sort(), [...rounds].sort(), "the words of every round stay");
+  assert.doesNotMatch(bob.textOf(path), /[^\r]\n/);
+  sync();
+  await scanned(alice, bob);
+  for (const device of [alice, bob]) { assert.deepEqual(heldBy(device), []); await canWorkOn(device, "bob"); }
+});
+
 test("a new ID that a task in another note has already is passed over when both tasks are kept", async t => {
   const { devices: [alice, bob], sync, shared } = await lockedByEarlierVersion(t), taken = stableId(`${shared}\0bob`);
   await alice.workspace.createTask({ title: "Other task", assignees: ["alice"] });

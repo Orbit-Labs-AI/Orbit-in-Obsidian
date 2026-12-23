@@ -70,7 +70,7 @@ class TaskFiles {
     }
   }
   namesOwnPlace({ links }, text, p) { return this.workspace.metaHints(text, p).some(({ path }) => this.workspace.plugin.places?.has(path) && !links?.includes(path)); }
-  needsRepair(data, text, p, title) { return Boolean(this.workspace.staleRelations(data, this.workspace.metaHints(text, p))) || staleParentLabel(text, title) || this.namesOwnPlace(data, text, p); }
+  needsRepair(data, text, p, title) { return Boolean(this.workspace.staleRelations(data, { hints: this.workspace.metaHints(text, p) })) || staleParentLabel(text, title) || this.namesOwnPlace(data, text, p); }
   async repairRelations() {
     const actor = this.workspace.actor;
     if (this.workspace.disposed || !validLogin(actor)) return;
@@ -102,7 +102,7 @@ class TaskFiles {
             for (const id of ids) {
               const task = parsePersonalTasks(next)?.tasks.find(i => i.data.id === id);
               if (!task || !this.needsRepair(task.data, task.text, p, title(task.data.parentId))) continue;
-              const patch = this.workspace.staleRelations(task.data, this.workspace.metaHints(task.text, p)) || {};
+              const patch = this.workspace.staleRelations(task.data, { hints: this.workspace.metaHints(task.text, p) }) || {};
               next = updatePersonalTask(next, id, patch, this.workspace.taskContext(p, { ...task.data, ...patch }));
             }
             this.workspace.prepareWritten(p, next);

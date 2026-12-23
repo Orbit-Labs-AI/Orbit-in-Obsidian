@@ -1245,8 +1245,8 @@ class LifecycleService {
     this.bump();
     return parts;
   }
-  async keepPage({ path, was = path }) {
-    const page = { path, was };
+  async keepPage({ path, was = path, commit = "" }) {
+    const page = { path, was, commit };
     try {
       await this.load();
       const [first] = this.docLive(path) ? this.removalsOf(page) : [];

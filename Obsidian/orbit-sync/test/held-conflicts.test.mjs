@@ -81,6 +81,24 @@ describe("a dispute between typing and another version of a note", () => {
     assert.deepEqual(at.published.map(({ path: p, copyPath }) => [p, /^archive\/plan 2027 \(conflict maint .+\)\.md$/.test(copyPath)]).sort(), [["archive/plan 2027.md", false], ["archive/plan 2027.md", true]]);
   });
 
+  it("about one setting is renewed by the next version of it, also when the earlier record could not be deleted; other settings keep theirs", async () => {
+    const at = deskOf(createMemoryDisk({})), { unlink } = at.desk.fs, SETTINGS = "Tools/settings.json";
+    const meet = (held, key, base, theirs) => held.keep([{ path: SETTINGS, conflict: { kind: "json", pointer: [key], base, ours: "300", theirs } }], 1);
+    const first = new HeldConflicts(at.desk);
+    await meet(first, "height", "20", "30");
+    await meet(first, "width", "200", "101");
+    at.desk.fs.unlink = async () => { throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" }); };
+    await meet(first, "width", "101", "102");
+    at.desk.fs.unlink = unlink;
+    const held = new HeldConflicts(at.desk);
+    await held.load();
+    assert.equal(held.count(SETTINGS), 3);
+    for (let round = 0; round < 2; round++) await meet(held, "width", "102", "103");
+    held.beginStep();
+    await held.release(new Set([SETTINGS]), new Set());
+    assert.deepEqual(at.published.map(({ pointer, base, ours, theirs }) => [...pointer, base, ours, theirs].join(" ")).sort(), ["height 20 300 30", "width 200 300 103"]);
+  });
+
   it("with another program's version is no conflict of the team: that version is kept beside, each one once", async () => {
     const at = deskOf(createMemoryDisk({}), { team: null }), held = new HeldConflicts(at.desk), others = ["one by a program\n\ntwo\n", "one by an agent\n\ntwo\n"];
     const ids = await held.open(NOTE, [...others, others[0]].map(other => disputeOf(BASE, MINE, other)));

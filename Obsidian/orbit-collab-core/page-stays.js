@@ -247,9 +247,9 @@ class PageStays {
     const isTaken = stay => nfc(stay.path) === nfc(removed.path), taken = page && isTaken(page) ? page : [...stays].filter(isTaken).sort(byArrival)[0];
     return [...stays].some(stay => isHere(stay) && stay !== taken && !this.staysHere(stay));
   }
-  wasLastPage(from, record, { path, was }) {
-    const page = this.pageSince(from, record), isOver = next => next !== page && next.seen && !isHere(next) && page.left.some(exit => knows(next.came, exit.by));
-    if (!page || isHere(page) || this.at(from).some(isOver)) return false;
+  wasLastPage(from, record, { path, was, commit = "" }) {
+    const page = this.pageSince(from, record), then = { sha: commit, node: this.graph.of(commit) }, isGone = stay => (then.node ? stay.left.some(exit => knows(then, exit.by)) : !isHere(stay));
+    if (!page || !isGone(page) || this.at(from).some(next => next !== page && next.seen && isGone(next) && page.left.some(exit => knows(next.came, exit.by)))) return false;
     return nfc(from) === nfc(was) || this.endsOf(page, new Set()).some(({ stay, exit }) => !exit && nfc(stay.path) === nfc(path));
   }
   departures(path) { return [...new Set(this.at(path).flatMap(stay => stay.left))].sort(byStep); }
