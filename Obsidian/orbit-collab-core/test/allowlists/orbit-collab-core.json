@@ -364,6 +364,7 @@
     "orbit-collab-core/lifecycle-service.js": [
       "ad.remove(…)",
       "ad.remove(…)",
+      "ad.remove(…)",
       "adapter.remove(…)",
       "adapter.remove(…)",
       "vault.trash(…)"
