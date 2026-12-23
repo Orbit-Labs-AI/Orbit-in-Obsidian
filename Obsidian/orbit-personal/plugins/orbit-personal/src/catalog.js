@@ -58,4 +58,6 @@ module.exports = Object.freeze({
   "The thread's note is gone.": "这组评论所在的笔记已不在仓库中。",
   "No thread has this ID.": "找不到这组评论。",
   "The history shows the newest {count} versions. Older changes may be missing.": "历史只显示最近 {count} 个版本，更早的改动可能没有列出。",
+  "Nothing changed since you last looked.": "自上次查看以来没有新的改动。",
+  "Nothing changed in the last 7 days.": "最近 7 天没有改动。",
 });

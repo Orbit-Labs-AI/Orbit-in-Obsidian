@@ -235,6 +235,15 @@ describe("the comment interface of Orbit in Obsidian Personal (the core's commen
     assert.equal(adapter.service(), null);
   });
 
+  it("has Chinese for the sentences that the shared comment code and the history page choose while they run", () => {
+    const { DEFAULT_TEXTS } = require("../../orbit-core/comments/edition");
+    const words = Object.assign({}, ...["comments-ui", "history"].map(name => require(`../../orbit-core/locales/personal/${name}`)), require("../plugins/orbit-personal/src/catalog.js"));
+    const shown = [...["service-missing", "attention", "outside", "range-denied", "delete-missing"].map(key => DEFAULT_TEXTS[key]),
+      "Nothing changed since you last looked.", "Nothing changed in the last 7 days."];
+    assert.deepEqual(shown.filter(text => !Object.hasOwn(words, text)), []);
+    assert.deepEqual(shown.map(text => words[text]).filter(text => /团队|成员|作者|讨论|权限/.test(text)), []);
+  });
+
   it("refreshes and follows rewritten paragraphs through registered history source (BUG-282)", async () => {
     const { app, plugin, ui } = await setup();
     const { blobId } = require("../../orbit-core/collab/comment-origin.js");
