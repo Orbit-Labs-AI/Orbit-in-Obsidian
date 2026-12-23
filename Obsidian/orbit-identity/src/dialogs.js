@@ -262,7 +262,7 @@ class MemberCardModal extends IdentityModal {
     this.help(this.aliasesEl, t("Old aliases keep pointing to you, so earlier @-mentions still work. They cannot be removed."));
   }
   submit() {
-    const actor = this.plugin.getActor();
+    const { author: actor } = this.authorOnly;
     const heads = this.plugin.journal.get("member", actor)?.heads || [];
     return this.runBusy(this.saveButton, () => this.publish(actor, heads));
   }
