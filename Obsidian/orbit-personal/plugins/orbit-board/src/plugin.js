@@ -8,6 +8,7 @@ const { frameBatched, wakeDelay } = require("../../../../orbit-core/runtime/sche
 const { getCapability } = require("../../../../orbit-core/runtime/capabilities");
 const { releaseKitStyles } = require("../../../../orbit-core/ui/kit-styles");
 const { reviewsApi } = require("../../../../orbit-core/ui/trajectory");
+const { rebuildWhenMoved } = require("../../../../orbit-core/runtime/visibility");
 const { onQuit } = require("../../../../orbit-core/runtime/quit");
 const { reviewState } = require("../../../core/review-state");
 const { stateFileOf } = require("../../../core/store-layout");
@@ -65,7 +66,25 @@ class OrbitBoardView extends ItemView {
   getViewType() { return u.VIEW_TYPE; }
   getDisplayText() { return t("Orbit Board"); }
   getIcon() { return "kanban-square"; }
+  getEphemeralState() {
+    const { detail, wb } = this;
+    return { ...super.getEphemeralState?.(), orbitBoard: {
+      mode: this.mode, query: this.search?.value ?? this.state.filters.query, camera: wb ? { x: wb.x, y: wb.y, zoom: wb.zoom } : null,
+      detail: detail && { kind: detail.kind, id: detail.id, d: detail.d, draft: this.form?.draft(Boolean(this.moved)) || null },
+    } };
+  }
+  setEphemeralState(state) {
+    super.setEphemeralState?.(state);
+    const saved = state?.orbitBoard;
+    if (!saved || !this.board || !TABS.some(([id]) => id === saved.mode)) return;
+    if (saved.camera) Object.assign(this.wbState(), saved.camera);
+    this.setSearch(saved.query);
+    this.selectTab(saved.mode);
+    if (saved.detail) this.openDet(saved.detail.kind === "task" ? "tasks" : "choices", saved.detail);
+  }
   async onOpen() {
+    this.containerEl.onWindowMigrated?.(() => { this.moved = true; });
+    rebuildWhenMoved(this);
     const r = this.contentEl;
     r.replaceChildren();
     r.classList.add("orbit-board");

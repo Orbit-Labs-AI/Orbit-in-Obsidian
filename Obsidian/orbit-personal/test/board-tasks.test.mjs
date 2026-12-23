@@ -240,3 +240,24 @@ describe("The other tabs of Board", () => {
     assert.match(view.board.textContent, /Check this/);
   });
 });
+
+describe("A Board tab that moves to another window", () => {
+  it("is built again there with its tab, its search and the text being typed", async () => {
+    const { workspace, openView, type } = await start(), task = await workspace.createTask({ title: "Order seeds" });
+    let migrated = null;
+    const view = await openView({ onWindowMigrated: run => { migrated ||= []; migrated.push(run); return () => {}; } });
+    view.setSearch("seeds");
+    view.openTaskPane(task.id);
+    type(view.detailEl.querySelector("textarea"), "Typed before the move");
+    let state = null;
+    view.leaf.rebuildView = async () => { state = view.getEphemeralState(); await board.closeView(view); };
+    for (const run of migrated) run();
+    await settle();
+    assert.equal(board.toasts().length, 0, "the text moves along, so no Undo is needed");
+    const next = await openView();
+    next.setEphemeralState(structuredClone(state));
+    assert.equal(next.search.value, "seeds");
+    assert.equal(next.detail.id, task.id);
+    assert.equal(next.detailEl.querySelector("textarea").value, "Typed before the move");
+  });
+});
