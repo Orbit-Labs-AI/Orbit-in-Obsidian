@@ -107,8 +107,9 @@ These files stay on the device:
 4. A setting is never shared when its name stands for a program or a secret, or when its value is a path on this device. The status names secrets and paths. A `sync.json` that names a program in `keys` or `defaults` is invalid.
 5. A plugin with `onExternalSettingsChange()` takes the settings at once. Any other is loaded again, as for a [new build](#builds).
 6. When a plugin has changed a value back 3 times within an hour, Orbit Sync leaves this setting alone and names it.
-7. A settings file that is no valid JSON stays as it is, here and in the vault.
+7. A settings file that is no valid JSON stays as it is, here and in the vault. An empty one counts as none: when the first `plugins/<id>.json` could not be filled at once, the next look at the settings fills it.
 8. The views and files in `startup` open once in a session, if they are not open. `{login}` and `{alias}` stand for the member.
+9. What stands in the `data.json` of a plugin that is not installed on a maintainer's device is no change of the maintainer: the file follows `plugins/<id>.json`. After an installation the device takes the team's values first, also when the plugin was turned on at once and saved its defaults. From then on the maintainer's changes count again.
 
 ## Obsidian's own settings
 
@@ -226,7 +227,7 @@ While `access.json` has `enforce` on, a member's device commits only what the me
 
 5. A change that also holds anything else stays as a whole (`mixed`). A change of only the line ends or the byte order mark stays, too.
 6. While the login is unknown, a change to a restricted folder or page waits (`account`). A device that cannot read the rules and never has holds every change outside the store (`unread`). While the commits that moved, added or deleted a page have not been read, a change to this page waits too.
-7. Rules that cannot be read or are damaged are replaced as in [Protected paths](#protected-paths), rule 4. Damaged rules without an older version hold nobody.
+7. Rules that cannot be read or are damaged are replaced as in [Protected paths](#protected-paths), rule 4. Damaged rules without an older version hold nobody. The next rule that a maintainer saves in Orbit replaces an empty `access.json` if Git's history holds no rules; any other damaged file has to be repaired first.
 8. A pull never writes over a held file; the team's change is merged into it. Where both changed the same words, the member's text stays. The conflict record waits on this device as long as the change stays, whatever keeps it, and leaves in the same commit; if the record cannot be written, the change stays too. A file that the team deleted or moved stays as a new held file.
 9. The member can ask for the right (**Ask to edit** creates a task for the owner) or discard the change; their version goes to the kept folder first.
 
