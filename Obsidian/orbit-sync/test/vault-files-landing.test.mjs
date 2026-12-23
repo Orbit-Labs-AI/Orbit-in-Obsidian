@@ -226,6 +226,30 @@ describe("the files of a pull", () => {
     assert.equal(at.disk.exists("new/deep/c.md"), false);
   });
 
+  for (const [what, meets] of Object.entries({
+    "a virus scanner takes away": at => at.disk.faults.before("open", { path: /landing\/fresh\/.*team\/b\.md$/ }, ({ path }) => at.disk.outside.remove(path)),
+    "another program reads and lets nobody open": at => at.disk.faults.fail("open", { path: /landing\/fresh\/.*team\/b\.md$/, code: "EBUSY" }),
+  })) {
+    it(`hold up no other file when there is one that ${what}; it lands with the next try`, async () => {
+      const at = vaultOf(BEFORE, EVERYTHING);
+      meets(at);
+      assert.deepEqual(await at.land().then(({ mine, waits }) => [mine, pathsOf(waits)]), [[], ["team/b.md"]]);
+      assert.deepEqual(at.seen(), { ...AFTER, "team/b.md": BEFORE["team/b.md"] });
+      await at.vault.returnTaken(at.disk.at(KEPT));
+      assert.deepEqual((await at.land({ id: "2" })).waits, []);
+      isAfter(at);
+    });
+  }
+
+  it("are never half a page, not even when Git left one half written and a scanner on Windows holds just that one", async () => {
+    const at = vaultOf(BEFORE, EVERYTHING, { platform: "win32" }), free = [];
+    at.git.refused.add("a.md");
+    at.disk.faults.before("lstat", { path: /landing\/fresh\/.*[/]a\.md$/ }, ({ path }) => { free.push(at.disk.outside.lock(path)); });
+    assert.deepEqual(pathsOf((await at.land()).waits), ["a.md"]);
+    assert.deepEqual(at.seen(), { ...AFTER, "a.md": BEFORE["a.md"] });
+    for (const release of free) release();
+  });
+
   it("are never written through a folder that is a link to another place", async () => {
     const at = vaultOf({ "elsewhere/keep.md": "keep\n" }, [change("shared/keep.md", null, text("by the team\n")), change("shared/new.md", null, text("new\n"))]);
     at.disk.outside.symlink("elsewhere", "shared");

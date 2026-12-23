@@ -20,7 +20,7 @@ async function isCutShort(fs, file, whole) {
 }
 
 class VaultFiles {
-  constructor({ fs, git, clock, root, gitDir, inConfig = () => false }) { Object.assign(this, { fs, git, clock, root, gitDir, inConfig }); }
+  constructor({ fs, git, clock, root, gitDir, inConfig = () => false }) { Object.assign(this, { fs, git, clock, root, gitDir, inConfig, unusable: new Set() }); }
 
   at(p) { return nodePath.join(this.root, ...p.split("/")); }
 
@@ -168,9 +168,10 @@ class VaultFiles {
       env: { GIT_INDEX_FILE: index, GIT_WORK_TREE: folder }, config: ["core.longpaths=true"], ok: [0, 1], input: Buffer.from(files.map(f => `${f.path}\0`).join(""), "utf8"),
     });
     for (const f of files.filter(i => isPlain(i.now))) {
-      const { fresh } = await this.placesOf(id, f.path);
-      if (code === 0 || (await this.look(fresh, f.path, [f.now.sha])).oid === f.now.sha) await flushFile(this.fs, fresh);
-      else await this.fs.unlink(fresh).catch(() => {});
+      const { fresh } = await this.placesOf(id, f.path), isWhole = code === 0 || await this.look(fresh, f.path, [f.now.sha]).then(({ oid }) => oid === f.now.sha, () => false);
+      if (isWhole && await flushFile(this.fs, fresh).then(() => true, () => false)) continue;
+      this.unusable.add(fresh);
+      await this.fs.unlink(fresh).catch(() => {});
     }
   }
 
@@ -191,7 +192,7 @@ class VaultFiles {
     }
     const isLent = there.oid === null && lends.get(p) === there.raw;
     if (there.oid === null && !isLent && !cut) return MINE;
-    if (now && (await this.inPlaceOfFolder(p, folders) || !await isThere(this.fs, fresh))) return WAITS;
+    if (now && (await this.inPlaceOfFolder(p, folders) || this.unusable.has(fresh) || !await isThere(this.fs, fresh))) return WAITS;
     const holds = async taken => {
       if (taken === null) return true;
       const { oid = null, raw } = await this.look(taken, p, versions);

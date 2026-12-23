@@ -52,6 +52,16 @@ describe("a member's change to the team's settings that Orbit Sync undoes", () =
     assert.deepEqual([bob.text(LIST), undone, clean()], [TEAM[LIST], [APP, LIST], ""]);
   });
 
+  it("goes on with the rest when a virus scanner takes away the version that is to come back", async t => {
+    const { team, bob, undone, clean } = await member(t);
+    bob.faults.before("open", { path: /landing\/fresh\/.*community-plugins\.json$/ }, ({ path }) => bob.disk.outside.remove(path));
+    bob.write(NOTE, "one\ntwo\n");
+    await bob.sync();
+    assert.deepEqual([bob.text(LIST), undone, bob.status().state, team.lab.remoteText(NOTE)], [OWN[LIST], [APP], "synced", "one\ntwo\n"]);
+    await bob.sync();
+    assert.deepEqual([bob.text(LIST), undone, clean()], [TEAM[LIST], [APP, LIST], ""]);
+  });
+
   it("waits while another program holds the file, whole and named, and holds up nothing else", async t => {
     const { team, bob, undone, clean } = await member(t);
     let held = true;
