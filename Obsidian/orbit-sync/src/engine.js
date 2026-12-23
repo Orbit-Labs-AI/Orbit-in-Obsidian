@@ -1919,14 +1919,16 @@ class SyncEngine {
         const base = await this.blobAt(`${mergeBase}:${r.base}`), next = [r.ours !== "" && left.get(r.base), r.theirs !== "" && right.get(r.base)].filter(Boolean);
         if (next.length > 1) await merge(r.base, null, await blob(next[0]), await blob(next[1]), next[0].mode); else if (next.length) await putEntry(r.base, next[0].mode, next[0].sha); else await drop(r.base);
         if (!a && !b) continue;
-        const target = r.ours || r.theirs || await spareName(r.base, await author(a ? ours : theirs, r.base));
+        const respelled = [r.ours, r.theirs].filter(p => p && next.length && pathKey(p) === pathKey(r.base)), [toOurs, toTheirs] = [r.ours, r.theirs].map(p => (respelled.includes(p) ? "" : p));
+        for (const p of respelled) await drop(p);
+        const target = toOurs || toTheirs || await spareName(r.base, await author(a ? ours : theirs, r.base));
         if (r.ours === null || r.theirs === null) await remover(r.ours === null ? ours : theirs, r.base);
-        if (!r.ours || !r.theirs || r.ours === r.theirs) {
+        if (!toOurs || !toTheirs || toOurs === toTheirs) {
           const dev = deviceFile(target), keep = dev && ((await deviceSide(target, dev)) === "ours" ? a : b);
           if (dev) await (keep ? putEntry(target, keep.mode, keep.sha) : drop(target));
           else if (a && b) await merge(target, base, await blob(a), await blob(b), a.mode, names);
           else await keepOne(target, { base, mine: a, other: b }, names);
-          if (!r.ours) await collision(target, left.get(target), ours); else if (!r.theirs) await collision(target, right.get(target), theirs);
+          if (!toOurs) await collision(target, left.get(target), ours); else if (!toTheirs) await collision(target, right.get(target), theirs);
           continue;
         }
         await putEntry(r.ours, a.mode, a.sha);

@@ -265,6 +265,24 @@ test("the next page of a name may be spelled with another letter case: the old p
   assert.deepEqual([pages(), text(NEXT), text(beside), records().map(({ path, kind }) => [path, kind])], [[NEXT, beside].sort(), "The next plan.\n", edited(TEXT), [[beside, "deleted"]]]);
 });
 
+for (const [what, away] of [["deleted", null], ["archived", "archive/plan of last week.md"]]) for (const last of ["alice", "bob"]) {
+  test(`a page that one member gives another letter case while somebody else has ${what} it and begun the next one of its name stops no device, and both pages stay (${last} syncs last)`, async t => {
+    const NEXT = "The next plan.\n", { team, alice, bob, text, pages, records, rename, meet } = await teamOf(t, { [PLAN]: TEXT }), url = alice.git("config", "remote.origin.url").trim();
+    for (const device of [alice, bob]) device.git("config", "remote.origin.url", "/nowhere/at/all");
+    if (away) rename(alice, PLAN, away); else alice.remove(PLAN);
+    await alice.sync("change");
+    alice.write(PLAN, NEXT);
+    await alice.sync("change");
+    for (const [from, to] of [[PLAN, "notes/plan draft.md"], ["notes/plan draft.md", "notes/Plan.md"]]) { rename(bob, from, to); await bob.sync("change"); }
+    bob.edit("notes/Plan.md", edited);
+    for (const device of [alice, bob]) device.git("config", "remote.origin.url", url);
+    await meet(...(last === "bob" ? ["alice", "bob"] : ["bob", "alice"]));
+    const old = away || pages().find(p => p.startsWith("notes/plan (conflict bob "));
+    assert.deepEqual([pages(), text(PLAN), text(old)], [[old, PLAN].sort(), NEXT, edited(TEXT)]);
+    assert.deepEqual(records().map(({ path, kind }) => [path, kind]), away ? [] : [[old, "deleted"]]);
+  });
+}
+
 for (const [what, before, after] of [["was renamed", "archive/plan old.md", (text, old) => assert.equal(text(old), edited(TEXT))], ["was deleted", null, (text, old, records) => assert.deepEqual([text(PLAN), records().map(({ path, kind }) => [path, kind])], [edited(TEXT), [[PLAN, "deleted"]]])]]) {
   test(`an edit goes with the page it was made in and never into the next page of that name, also when the page ${what}, another took its name and got a new one, all in one commit`, async t => {
     const DRAFT = "notes/draft.md", FINAL = "notes/final.md", draft = `${lines(12, "the draft").join("\n")}\n`, { alice, bob, text, records, rename, meet } = await teamOf(t, { [PLAN]: TEXT, [DRAFT]: draft });
