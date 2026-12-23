@@ -542,11 +542,12 @@ for (const own of ["v1", "v0"]) test(`a plugin that was installed by hand (${own
 }));
 
 const QUITS = {
+  "after his own files made way": (device, quit) => { const { engine } = device, aside = engine.setAside.bind(engine); engine.setAside = async paths => { await aside(paths); return quit(); }; },
   "after the files of the pull are here": (device, quit) => { const run = device.git.run; device.git.run = (args, ...rest) => (args[0] === "update-ref" ? quit() : run(args, ...rest)); },
   "before it checks who wrote them": (device, quit) => { device.config.verifyPulledObsidian = quit; },
   "before it puts the plugin back": (device, quit) => { device.config.putFile = quit; },
 };
-for (const [own, moment] of [["v1", Object.keys(QUITS)[0]], ...Object.keys(QUITS).map(name => ["v0", name])]) {
+for (const [own, moment] of [["v1", Object.keys(QUITS)[1]], ...Object.keys(QUITS).map(name => ["v0", name])]) {
   test(`a plugin that was installed by hand (${own}) stays as it is when Obsidian quits in the pull that brings a member's build v1 of it, ${moment}`, () => withTeam(byHand, async team => {
     const bob = team.device("bob", { enabled: ["tasks", "gallery"] });
     written(bob, own);

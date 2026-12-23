@@ -11,7 +11,7 @@ const {
 const { isProtected, topOf, keptFolder, KEPT_DIR } = require("./protection");
 const { isGitattributes } = require("./config-policy");
 const { doubtful, lostFiles } = require("./deletions");
-const { mergeFile, conflictsIn, copyPath, extension } = require("./merge");
+const { mergeFile, conflictsIn, copyPath, isCopyOf, extension } = require("./merge");
 const { knownMoves, movesToMerge } = require("./known-moves");
 const { HalfMoves, HALF_MOVES } = require("./half-moves");
 const { Renames } = require("./renames");
@@ -1644,10 +1644,16 @@ class SyncEngine {
   async settingsBefore(added, aside) {
     const here = new Map(), copies = new Map(aside.map(i => [i.path, i.copy]));
     for (const p of added.filter(i => this.isConfig(i))) {
+      const left = copies.has(p) || await this.lexists(p) ? "" : await this.leftAside(p);
+      if (left) { copies.set(p, left); aside.push({ path: p, copy: left }); }
       try { here.set(p, await this.git.trimmed(["hash-object", "-w", "--stdin"], { input: await this.fs.readFile(this.workFile(copies.get(p) || p)) })); }
       catch (err) { if (!["ENOENT", "ENOTDIR"].includes(err?.code)) here.set(p, null); }
     }
     return here;
+  }
+  async leftAside(p) {
+    const folder = p.slice(0, p.lastIndexOf("/") + 1), names = await this.fs.readdir(this.workFile(folder)).catch(() => []), copies = names.map(name => folder + name).filter(copy => isCopyOf(copy, p)).sort();
+    return copies.length && !await this.git.trimmed(["log", "-1", "--format=%H", "HEAD", "--", p]) ? copies.at(-1) : "";
   }
   async dropSpareCopies(aside) {
     for (const { path: p, copy } of aside) {

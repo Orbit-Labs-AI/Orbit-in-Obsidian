@@ -1764,7 +1764,7 @@ class ConfigSync {
           if (e?.code === PLUGIN_TIMEOUT) { if (this.running) this.pluginTimeout(id, e.pending); return; }
           res = { reloaded: Boolean(this.app.plugins?.plugins?.[id]), error: msgOf(e) };
         }
-        if (res.error === "gone") return;
+        if (res.error === "gone") { if (this.sharedList?.includes(id)) await this.applyCommunity(); return; }
         if (res.error === "busy") { this.reloads.set(id, job); return; }
         loadedAt().set(id, Date.now());
         if (!this.running) return;
