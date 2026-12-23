@@ -9,7 +9,6 @@ const DEF_EX = ["Archive", "私有", "系统/私有"];
 const REG_ID = /^[a-z][a-z0-9-]{0,31}$/;
 const SCHEME = /^[A-Za-z][A-Za-z0-9+\-.]*:/;
 const SP = /[\s\x1c-\x1f\x85]/, PUNCT = /[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]/;
-const WIKI = /!?\[\[([^\]|#^\n]+)(?:[#^][^\]|\n]*)?(?:\|[^\]\n]*)?\]\]/g;
 
 const walk = (r, skip) => {
   const o = [], q = isDir(r) ? [r] : [];
@@ -112,12 +111,12 @@ function markdownTargets(s) {
   }
 }
 
-function localPath(x, decode = true) {
+function localPath(x) {
   if (typeof x !== "string" || x.includes("{{") || x.includes("<%")) return "";
   let u = x.replace(/^[\x00-\x20]+/, "").replace(/[\t\r\n]/g, "");
   if (SCHEME.test(u) || u.startsWith("//")) return "";
   u = u.split("#")[0].split("?")[0];
-  return !decode || !u || !u.includes("%") ? u : u.replace(/(?:%[0-9A-Fa-f]{2})+/g, r => new TextDecoder().decode(Uint8Array.from(r.slice(1).split("%"), h => parseInt(h, 16))));
+  return !u.includes("%") ? u : u.replace(/(?:%[0-9A-Fa-f]{2})+/g, r => new TextDecoder().decode(Uint8Array.from(r.slice(1).split("%"), h => parseInt(h, 16))));
 }
 
 function resolveFrom(note, p) {
@@ -131,15 +130,7 @@ function resolveFrom(note, p) {
 }
 
 function noteTargets(note, s) {
-  const o = new Set(), mk = maskBackticks(s);
-  const addR = p => { const r = resolveFrom(note, p); if (r) o.add(norm(r)); };
-  for (const x of markdownTargets(mk)) addR(localPath(x, true));
-  WIKI.lastIndex = 0;
-  for (let m; (m = WIKI.exec(mk));) {
-    const p = localPath(m[1].replace(/\\$/, "").trim(), false);
-    if (p) { if (!p.startsWith("./") && !p.startsWith("../")) o.add(norm(p)); addR(p); }
-  }
-  return o;
+  return new Set(markdownTargets(maskBackticks(s)).map(x => resolveFrom(note, localPath(x))).filter(Boolean).map(norm));
 }
 
 const sameArr = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);

@@ -193,7 +193,7 @@ A device can keep a version of a setting or build that differs from the team's. 
 6. A file that was restored 3 times within 10 minutes, or that comes back with a text this device has restored before, stays uncommitted until the committed version changes. Otherwise a tool that keeps writing the file would fill the kept folder.
 7. With `topLevel`, a member's new file or folder at the top of the vault stays uncommitted, and a top-level folder that a member deleted or renamed comes back.
 8. When a member moves a file to a place where it may not go, the file comes back at its old place as well, whatever name and text it got there. This and rule 7 begin with an entry in [`pull.json`](sync.md#records): until a file is back, its deletion never goes out, even if writing it fails or Obsidian is closed.
-9. With `gitHook`, a `pre-commit` hook on members' devices refuses a `git commit` that touches a protected path or, with `topLevel`, adds something at the top. Merges, cherry-picks and reverts pass, because they carry other people's changes, and so does a commit under a maintainer's address. A hook that somebody else installed stays, and so does a set `core.hooksPath`.
+9. With `gitHook`, a `pre-commit` hook on members' devices refuses a `git commit` that touches a protected path or, with `topLevel`, adds something at the top. Merges, cherry-picks and reverts pass, because they carry other people's changes, and so does a commit whose `user.email` is a maintainer's address or has a maintainer's login or name before the `@`. A hook that somebody else installed stays, and so does a set `core.hooksPath`.
 
 ## The private folder
 
@@ -220,7 +220,7 @@ While `access.json` has `enforce` on, a member's device commits only what the me
 | `orbit_notify_round` raised by 1 | The member may send the mentions again |
 | An edit of a member's Board page | The page is one that Orbit Board writes. Only its own member can create it |
 
-5. A change that also holds anything else stays as a whole (`mixed`). A change of only the line ends stays, too.
+5. A change that also holds anything else stays as a whole (`mixed`). A change of only the line ends or the byte order mark stays, too.
 6. While the login is unknown, a change to a restricted folder or page waits (`account`). A device that cannot read the rules and never has holds every change outside the store (`unread`). While the commits that moved, added or deleted a page have not been read, a change to this page waits too.
 7. Rules that cannot be read or are damaged are replaced as in [Protected paths](#protected-paths), rule 4. Damaged rules without an older version hold nobody.
 8. A pull never writes over a held file; the team's change is merged into it. Where both changed the same words, the member's text stays. The conflict record waits on this device as long as the change stays, whatever keeps it, and leaves in the same commit; if the record cannot be written, the change stays too. A file that the team deleted or moved stays as a new held file.

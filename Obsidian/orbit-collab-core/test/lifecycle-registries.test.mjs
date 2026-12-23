@@ -166,12 +166,8 @@ describe("vault-declared registries", () => {
     assert.deepEqual(R.expiredBatches([op], { now, reverted: new Set(["a"]), exists: () => true }), []);
   });
 
-  it("SL-P1-8: wikilinks strip table-escaped backslash before pipe and never percent-decode, while markdown links percent-decode", () => {
-    const md = "| col |\n| --- |\n| ![[Attachments/img.png\\|300]] [[Attachments/file%20name.png\\|alias]] ![x](../Attachments/a%20b.png) |";
-    const found = [...R.noteTargets("Notes/p.md", md)].sort();
-    assert.ok(found.includes("attachments/img.png"));
-    assert.ok(found.includes("attachments/file%20name.png"));
-    assert.ok(!found.includes("attachments/file name.png"));
-    assert.ok(found.includes("attachments/a b.png"));
+  it("related notes come from Markdown links alone, as in the TeamHub tool: a wikilink or an embed with one does not count, also in a table", () => {
+    const md = "| col |\n| --- |\n| ![[Attachments/img.png\\|300]] [[Attachments/file%20name.png\\|alias]] ![x](../Attachments/a%20b.png) |\n![[../Attachments/c.png]]";
+    assert.deepEqual([...R.noteTargets("Notes/p.md", md)], ["attachments/a b.png"]);
   });
 });

@@ -1,6 +1,7 @@
 "use strict";
 
 const { place, rootOf, currentLayout, temporaryPath } = require("../../orbit-collab-core/store-layout");
+const { FINDING } = require("../../orbit-collab-core/lifecycle-monitor");
 const { generatedPage } = require("../../orbit-collab-core/store-pages");
 const { walk, removeEmptyFolder } = require("../../orbit-collab-core/store-move");
 const { removeRecord } = require("../../orbit-core/collab/store-removals");
@@ -212,15 +213,6 @@ const WAITS = Object.freeze({
 const CHANGE = Object.freeze({
   legacy: "legacy key", value: "changed value", removed: "empty, removed", format: "property format",
   patch: "changed value", fill: "filled", order: "property order", bom: "byte order mark", blank: "blank lines", callout: "review callout",
-});
-const FINDING = Object.freeze({
-  dangling: "Records that point to a document gone without a trace", "dangling-record": "Records that point to a record that no longer exists",
-  orphan: "Records whose owner is gone", "orphan-attachment": "Attachments that no note or canvas uses",
-  cycle: "Chains of tasks that lead to no live document", leak: "Items whose documents were archived or deleted elsewhere",
-  "stale-operation": "Operations left planned for more than 7 days", "partial-operation": "Operations that ended with problems",
-  forked: "Archived copies of pages that live on under another name",
-  "held-records": "Records this device cannot read; what they point to is unknown, so nothing is collected for them",
-  "unreadable-operation": "Operation records that could not be read",
 });
 
 class ReportModal extends OrbitModal {
