@@ -55,6 +55,7 @@ If you both changed the same words, one text stays in the note and a card keeps 
 - Pictures, PDFs and drawings cannot be joined. Both versions stay, one of them as a copy with “conflict” and the date in its name, and the card asks which one you keep.
 - If somebody deleted what you changed, the file stays, and the card offers **Keep the file** and **Delete the file**. If you keep it, the votes and tasks that went with it come back. If there is a new page under its name by now, that one keeps the name. Yours stands beside it, with “conflict” in its name.
 - If you both gave a file a new name, it is there under both names. Compare the two, delete one, then choose **Got it**. If one of you had archived it instead, the votes and tasks that went with it come back to the page under its new name.
+- A canvas works the same way: what you both draw, move or write stays. The text of one canvas card counts as a whole, though. If you both wrote in it, one text stays, and you choose between **Keep mine** and **Use @{login}'s**.
 - If another program on your computer changes the words that you are typing, yours stay. A notice tells you where the other version is saved.
 
 ## Files that stay on your device

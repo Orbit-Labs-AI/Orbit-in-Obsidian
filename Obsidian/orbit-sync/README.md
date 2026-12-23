@@ -18,7 +18,7 @@ It is one of the 10 plugins of Orbit in Obsidian Team. In a vault that is no tea
 - Contracts: [Sync](../../docs/agent/orbit-collab/contract/sync.md) and [Team files](../../docs/agent/orbit-collab/contract/team-files.md).
 - [Changelog](CHANGELOG.md).
 
-The plugin is in `src/`: `engine.js` runs the cycle, `merge.js` joins two versions of a file, `open-notes.js` looks after open notes, and `config-sync.js` after the team's files.
+The plugin is in `src/`: `engine.js` runs the cycle, `merge.js` joins two versions of a file, `open-notes.js` looks after open notes and canvases, and `config-sync.js` after the team's files.
 
 ## Build, test, install
 

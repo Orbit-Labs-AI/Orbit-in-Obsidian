@@ -124,7 +124,8 @@ export function createLeafClasses(workspace, views, { nextId, track }) {
       if (this.isDeferred) await this.setViewState(this.getViewState());
     }
     async openFile(file, options = {}) {
-      await this.setViewState({ type: "markdown", state: { ...options.state, file: file.path }, active: options.active !== false });
+      const { viewRegistry } = workspace.app, type = viewRegistry.getTypeByExtension(file.extension);
+      await this.setViewState({ type: viewRegistry.getViewCreatorByType(type) ? type : "markdown", state: { ...options.state, file: file.path }, active: options.active !== false });
       if (options.eState) this.setEphemeralState(options.eState);
     }
     async #leave() {
@@ -152,7 +153,7 @@ export function createLeafClasses(workspace, views, { nextId, track }) {
 }
 
 export function createViewRegistry(workspace) {
-  const makers = new Map();
+  const viewByType = {};
   const rebuild = type => Promise.all(workspace.getLeavesOfType(type).map(leaf => leaf.rebuildView()));
   const extensions = new Map([["md", "markdown"], ["pdf", "pdf"], ["canvas", "canvas"], ["base", "bases"],
     ...["png", "jpg", "jpeg", "svg", "webp", "gif"].map(ext => [ext, "image"])]);
@@ -168,14 +169,17 @@ export function createViewRegistry(workspace) {
       for (const name of names) extensions.delete(name);
       this.trigger("extensions-updated");
     },
-    getViewCreatorByType: type => makers.get(type),
+    viewByType,
+    getViewCreatorByType: type => viewByType[type],
     registerView(type, make) {
-      if (makers.has(type)) throw new Error("Attempting to register an existing view type: " + type);
-      makers.set(type, make);
+      if (Object.hasOwn(viewByType, type)) throw new Error("Attempting to register an existing view type: " + type);
+      viewByType[type] = make;
       return rebuild(type);
     },
     unregisterView(type) {
-      if (makers.delete(type)) return rebuild(type);
+      if (!Object.hasOwn(viewByType, type)) return undefined;
+      delete viewByType[type];
+      return rebuild(type);
     },
   });
 }

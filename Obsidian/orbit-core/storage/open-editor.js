@@ -2,7 +2,7 @@
 
 const { getCapability } = require("../runtime/capabilities");
 const { t } = require("../runtime/i18n");
-const { bare, plain, withoutMark } = require("./note-text");
+const { bare, plain, isCanvas, plainIn, withoutMark } = require("./note-text");
 
 const OPEN_NOTE_CHANGED = "This note changed a moment ago. Try again in a moment.";
 const ROUNDS = 20;
@@ -11,15 +11,16 @@ const cutShort = new WeakMap();
 const shownText = view => typeof view.getViewData === "function" ? view.getViewData() : view.editor?.getValue?.();
 const styleOf = raw => ({ bom: raw.startsWith("\uFEFF"), crlf: raw.includes("\r\n") });
 const inStyle = (text, { bom, crlf }) => (bom ? "\uFEFF" : "") + (crlf ? text.replace(/\n/g, "\r\n") : text);
-const inFile = (raw, text) => (text === plain(raw) ? raw : inStyle(text, styleOf(raw)));
-const textOf = view => plain(view.getViewData());
+const inFile = (path, raw, text) => (text === plainIn(path, raw) ? raw : inStyle(text, styleOf(raw)));
+const textOf = view => plainIn(view.file?.path, view.getViewData());
 const showing = (view, file) => Boolean(file) && view?.file === file && typeof view.lastSavedData === "string" && typeof view.getViewData === "function";
-const panesOf = (app, file) => (app.workspace?.getLeavesOfType?.("markdown") || []).map(leaf => leaf.view).filter(view => showing(view, file));
+const openPanes = app => [...new Set(["markdown", "canvas"].flatMap(type => app.workspace?.getLeavesOfType?.(type) || []).map(leaf => leaf.view).filter(view => showing(view, view?.file)))];
+const panesOf = (app, file) => openPanes(app).filter(view => view.file === file);
 const isTorn = (found, { was, wanted }) => found !== was && found !== wanted && wanted.startsWith(found.replace(/\uFFFD+$/, ""));
 const noteChanged = () => Object.assign(new Error(t(OPEN_NOTE_CHANGED)), { code: "CONFLICT" });
 
 function takenIn(view, text) {
-  const now = view.getViewData(), same = plain(now) === text;
+  const now = view.getViewData(), same = textOf(view) === text;
   Object.assign(view, { lastSavedData: same ? now : text, dirty: !same });
 }
 
@@ -39,11 +40,11 @@ async function meet(app, file, { join = savedAlone, show = showInPane, keep = nu
       await app.vault.process(file, found => {
         if (file.path !== path) return found;
         const cut = cutShort.get(file), torn = cut && isTorn(found, cut) ? cut : null, raw = torn ? torn.was : found;
-        const panes = [...new Set(panesOf(app, file))], out = join(raw, panes, torn?.kept);
+        const panes = panesOf(app, file), out = join(raw, panes, torn?.kept);
         met = { answer: "changed", style: styleOf(raw) };
         open = out?.open || [];
         if (!out || open.length) return found;
-        const { text, whole = inFile(raw, text), kept = text } = out, base = bare(raw), isTyped = shown => shown !== plain(raw);
+        const { text, whole = inFile(path, raw, text), kept = text } = out, base = bare(raw), isTyped = shown => shown !== plainIn(path, raw);
         shown = panes.map(pane => {
           const level = show(pane, text, base);
           if (level && plain(pane.data) !== text) pane.loadFrontmatter?.(text);
@@ -102,11 +103,11 @@ async function meetAlone(app, file, join) {
 }
 
 const keeperOf = app => getCapability(app, "openNotes") || {
-  save: async file => (panesOf(app, file).length ? meetAlone(app, file) : { answer: "clean" }),
+  save: async file => (!isCanvas(file.path) && panesOf(app, file).length ? meetAlone(app, file) : { answer: "clean" }),
   rewrite: (file, edit) => meetAlone(app, file, (raw, panes) => {
     const { text: kept } = savedAlone(raw, panes.filter(view => !paneText().holdsNothing(view))) || {};
     if (kept === undefined) return null;
-    const whole = edit(inFile(raw, kept), raw);
+    const whole = edit(inFile(file.path, raw, kept), raw);
     return { text: plain(whole), whole, kept };
   }),
 };
@@ -122,4 +123,4 @@ function rewriteProperties(app, file, change) {
   return app.fileManager.processFrontMatter.call(Object.create(app.fileManager, { vault: { value: vault } }), file, change);
 }
 
-module.exports = { OPEN_NOTE_CHANGED, saveOpenNote, rewriteNote, rewriteProperties, shownText, unsavedTexts, hasUnsavedText, meet, plain, inStyle, inFile, showing, panesOf, takenIn };
+module.exports = { OPEN_NOTE_CHANGED, saveOpenNote, rewriteNote, rewriteProperties, shownText, unsavedTexts, hasUnsavedText, meet, plain, inStyle, inFile, showing, openPanes, panesOf, textOf, takenIn };

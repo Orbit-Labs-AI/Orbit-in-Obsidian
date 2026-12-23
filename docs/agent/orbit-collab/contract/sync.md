@@ -8,7 +8,7 @@ English | [简体中文](sync.zh-CN.md)
 
 How Orbit Sync shares the vault through Git: when it commits, pulls and pushes, how it merges, what it asks the members, and whose turn it is when several programs write at once. [Team files](team-files.md) says what it holds back because of the team's rules. The [guide](../../../human/en-US/orbit-collab/sync.md) is for members.
 
-Source: `engine.js`, `engine-commit.js`, `signing.js`, `move-steps.js`, `new-records.js`, `renames.js`, `letter-case.js`, `engine-pull.js`, `git.js`, `deletions.js`, `merge.js`, `conflicts.js`, `open-notes.js`, `presence.js`, `landing.js`, `holds.js` and `plugin.js` in `Obsidian/orbit-sync/src`; `Obsidian/orbit-core/storage/open-editor.js`, `Obsidian/orbit-core/collab/store-removals.js`, `Obsidian/orbit-collab-core/sync-hold.js`, `Obsidian/orbit-identity/src/sync-takeover.js`
+Source: `engine.js`, `engine-commit.js`, `signing.js`, `move-steps.js`, `new-records.js`, `renames.js`, `letter-case.js`, `engine-pull.js`, `git.js`, `deletions.js`, `merge.js`, `conflicts.js`, `open-notes.js`, `canvas-view.js`, `presence.js`, `landing.js`, `holds.js` and `plugin.js` in `Obsidian/orbit-sync/src`; `Obsidian/orbit-core/storage/open-editor.js`, `Obsidian/orbit-core/storage/note-text.js`, `Obsidian/orbit-core/collab/store-removals.js`, `Obsidian/orbit-collab-core/sync-hold.js`, `Obsidian/orbit-identity/src/sync-takeover.js`
 
 ## Records
 
@@ -134,7 +134,7 @@ Source: `engine.js`, `engine-commit.js`, `signing.js`, `move-steps.js`, `new-rec
 | --- | --- |
 | Markdown and other text | Front matter key by key, the rest by lines and by the words within a line |
 | A member's task note | Task by task, each task field by field |
-| `.json`, `.canvas` | Key by key; lists of objects by their `id`, other lists as one value |
+| `.json`, `.canvas` | Key by key; lists of objects by their `id`, other lists as one value. An empty file has no keys |
 | Code, `.yaml`, `.html`, `.svg`, `.base` | By whole lines |
 | Drawings (`.excalidraw.md`), Git LFS, all that is not text | Not at all: ours stays, theirs becomes `<name> (conflict <login> <YYYY-MM-DD HHmm>).<ext>` beside it |
 | Symbolic links, submodules | Not at all: ours stays, with a record |
@@ -185,6 +185,17 @@ Source: `engine.js`, `engine-commit.js`, `signing.js`, `move-steps.js`, `new-rec
 5. While an input method is composing, the pane follows later. A pull that changes this note waits for it, 10 seconds at most.
 6. When a pull renames, moves or archives an open note, every tab of it goes along, with or without unsaved words, also when only capital letters of the name change, or when Obsidian sees first that the old file is gone. The tab keeps its editor: cursor, scroll position and undo stay, and words typed meanwhile are merged. The move must be known: one commit took the same bytes to another place, as [every rename in Obsidian](#what-a-commit-holds) does. A note that another program moved and rewrote in one commit counts as deleted. When the team has deleted a note while somebody was typing, it comes back with a `deleted` record. This holds until Obsidian closes the tab, also when the pull fails at its last step or the old file goes only later.
 7. When a save fails, the words stay in the pane or the card. The next commit step tries again, also after the tab or the canvas has been closed. What a closed tab showed counts in full until another tab or card of the note changes; from then on, only what was typed in it counts. If a conflict leaves open which words a tab only took over from another one, everything it has changed since its last save counts.
+
+## Open canvases
+
+An open canvas follows the rules for [open notes](#open-notes), in a tab and in a window of its own. What differs:
+
+1. Two texts of a canvas are compared in the rows that Obsidian writes (`plainIn()` in `note-text.js`). The layout of another program is no change, and neither are the sides of an arrow that Obsidian fills in. An empty file is an empty canvas.
+2. What the member drew and what the file holds are joined key by key, as in [Merging](#merging). The text of a card is one value: if two people write in the same card, one text stays, and a conflict record keeps the other.
+3. While the pointer moves a card or draws an arrow, the file takes in what the team changed, and the canvas shows it after the drop.
+4. The undo steps of a canvas are whole states. Each of them takes in what the team changed (`canvas-view.js`), so undo takes back only what the member did. Where a colleague has changed the same value since, the colleague's stays.
+5. If the file is no JSON any more, the open canvas stays as it is. As soon as the member changes something, the canvas is written, and a conflict record keeps the text of the file.
+6. Without Orbit Sync, Obsidian alone saves and loads canvases. The view of a base (`.base`) is not guarded.
 
 ## Who is editing
 
