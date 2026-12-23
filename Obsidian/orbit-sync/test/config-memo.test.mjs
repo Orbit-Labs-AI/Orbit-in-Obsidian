@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { scratch, countingGit, installWindow, configSyncFor, pluginManager, deviceEngine, syncFile, sha256, memoStore, trust } from "./config-fixtures.mjs";
+import { createTeam } from "./held-device.mjs";
 
 const SYNC = "Tools/obsidian/sync.json";
 const PLUGINS = ["alpha", "beta", "gamma"];
@@ -117,6 +118,22 @@ test("a pulled plugin update re-verifies that plugin and the manifests, not ever
     assert.deepEqual(incremental.plugins.disabled, []);
     assert.equal(s.read(bob, ".obsidian/plugins/alpha/main.js"), buildOf("alpha", "v4").main, "the verified update stays");
   } finally { trust.authorship = authorship; restore(); s.cleanup(); }
+});
+
+test("on a maintainer's device, a pulled change of one team setting judges that file again and no other", async t => {
+  const pluginSetting = id => `Tools/obsidian/plugins/${id}.json`, { authorship } = trust, judged = new Set();
+  const team = createTeam({ [SYNC]: syncFile(["maint", "carol"]), ".obsidian/app.json": "{}", [pluginSetting("alpha")]: '{"width":1}', [pluginSetting("beta")]: '{"width":1}' });
+  t.after(() => { trust.authorship = authorship; team.cleanup(); });
+  trust.authorship = (git, file, ...rest) => { judged.add(file); return authorship(git, file, ...rest); };
+  const maint = await team.device("maintainer", { login: "maint" }).start();
+  await maint.cycle();
+  const before = new Set(judged);
+  for (const file of [SYNC, ".obsidian/app.json", pluginSetting("beta")]) assert.ok(before.has(file), file);
+  judged.clear();
+  team.push("alpha is wider", { [pluginSetting("alpha")]: '{"width":2}' }, "carol");
+  await maint.cycle();
+  assert.equal(maint.read(pluginSetting("alpha")), '{"width":2}');
+  assert.deepEqual([...judged].filter(file => before.has(file)), [pluginSetting("alpha")]);
 });
 
 test("a pull that brings a change of sync.json together with new builds takes the builds, and so does every later start", async () => {

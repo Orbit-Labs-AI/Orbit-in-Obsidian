@@ -1348,6 +1348,7 @@ test("PERF-07 (#93.7): localLogin caches by git config mtime/cycle and ConfigSyn
       plugins: { manifests: {}, plugins: {} },
     };
     const cfg = new ConfigSync({ app, engine: { git: rawGit }, manifest: { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync" }, render() {} });
+    await cfg.syncTrustHead();
     const seed = () => {
       cfg.trustCache.clear();
       cfg.trustCache.set(".obsidian/app.json", { trusted: true, login: "maint", sha: "1" });
@@ -1374,7 +1375,7 @@ test("PERF-07 (#93.7): localLogin caches by git config mtime/cycle and ConfigSyn
 
     seed();
     await cfg.verifyPulledObsidian(["Tools/obsidian/sync.json"], "ghi");
-    assert.equal(cfg.trustCache.size, 0, "sync.json pull clears entire trustCache");
+    assert.deepEqual([...cfg.trustCache.values()].filter(who => who.sha === "1"), [], "a pull of sync.json leaves no earlier verdict");
   } finally {
     restoreWindow();
     s.cleanup();

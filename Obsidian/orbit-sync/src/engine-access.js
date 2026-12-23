@@ -140,7 +140,7 @@ class AccessPart {
       }
     }
     await this.rememberMoves(held);
-    const going = new Set(stage), skip = new Set([...this.emptied.paths(), ...[...candidates.keys()].filter(p => !going.has(p))]);
+    const skip = new Set(this.emptied.paths());
     for (const e of held.values()) { skip.add(e.path); if (e.from) skip.add(e.from); }
     const out = stage.filter(p => !skip.has(p)), changed = new Set([...skip, ...candidates.keys(), ...entries.flatMap(e => [e.path, e.from])]);
     await index.take(out.filter(p => this.heldConflicts.count(p)));
