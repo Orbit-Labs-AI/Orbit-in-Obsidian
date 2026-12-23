@@ -3,6 +3,7 @@
 const { lf } = require("./git");
 const { conflictsIn, isCopyOf, locate, mergeText } = require("./merge");
 const { readNote, taskIn, withoutTask } = require("../../orbit-core/collab/task-block");
+const { sameMaking } = require("../../orbit-core/collab/task-note-format");
 const { mergeIntoNote, aroundTasks } = require("../../orbit-core/collab/task-note-merge");
 
 const OTHER = { ours: "theirs", theirs: "ours" };
@@ -14,9 +15,9 @@ function likeFile(text, blob) {
   return Buffer.from((was.startsWith("\uFEFF") ? "\uFEFF" : "") + (/\r\n/.test(was) ? text.replace(/\n/g, "\r\n") : text), "utf8");
 }
 
-async function homesOf(ids, side, old, { changed, blobs }) {
+async function homesOf(tasks, side, old, { changed, blobs }) {
   const names = (await changed(side)).filter(name => /\.md$/i.test(name) && name !== old && !isCopyOf(name, old)), found = new Map();
-  for (const [name, blob] of await blobs(side, names)) for (const id of tasksIn(blob).keys()) if (ids.has(id) && !found.has(id)) found.set(id, name);
+  for (const [name, blob] of await blobs(side, names)) for (const [id, { data }] of tasksIn(blob)) if (tasks.has(id) && !found.has(id) && sameMaking(data, tasks.get(id).data)) found.set(id, name);
   return found;
 }
 
@@ -32,7 +33,7 @@ async function rejoinNote(note, mover, tools) {
   const editor = OTHER[mover], [there, here, base] = [note[mover], note[editor], note.base].map(tasksIn), result = await tools.read(note.path);
   const left = [...tasksIn(result).values()].filter(({ data }) => base.has(data.id) && here.has(data.id) && !there.has(data.id));
   if (!left.length) return;
-  const homes = await homesOf(new Set(left.map(task => task.data.id)), mover, note.path, tools), removed = [];
+  const homes = await homesOf(new Map(left.map(({ data: { id } }) => [id, base.get(id)])), mover, note.path, tools), removed = [];
   let text = textOf(result);
   for (const { data: { id } } of left) {
     const home = homes.get(id), blob = home ? await tools.read(home) : null, task = taskIn(text, id), rest = withoutTask(text, task);
