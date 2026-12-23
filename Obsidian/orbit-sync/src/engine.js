@@ -1357,7 +1357,7 @@ class SyncEngine {
     await this.halfMoves.end(this, waiting(now));
     if (half.size) {
       stage = stage.filter(p => !half.has(p));
-      if (barred.some(i => i.reason === UNREADABLE)) this.dirty = true;
+      if (skipped.some(i => i.reason === UNREADABLE)) this.dirty = true;
       for (const p of half) skipped.push({ path: p, reason: HALF_MOVE });
       this.setSkipped(skipped);
     }
