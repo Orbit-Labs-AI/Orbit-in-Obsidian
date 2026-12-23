@@ -34,7 +34,7 @@ const storeCanon = p => layoutMod.canonicalPath(p), within = (p, f) => layoutMod
 const PAUSE = "orbit-sync.pause", REMOTE_TIP = "orbit-sync/remote-tip";
 const MAINTAINED = "orbit-sync/maintenance.json", HELD_DELETES = "orbit-sync/held-deletes.json";
 const TRANSPORT_FILE = "orbit-sync/transport.json", MOVES_LOG = "orbit-sync/private-moves.jsonl";
-const MAX_EMPTIED = 200;
+const MAX_EMPTIED = 200, READ_ONLY = { GIT_OPTIONAL_LOCKS: "0" };
 const DAY = 24 * 3600000, KEEP_DAYS = 30, STALE_LOCK = 10 * 60000, MIN_GIT = [2, 38];
 const BACKOFF = [10000, 30000, 60000, 300000], AUTH_RETRY = 300000, ERROR_RETRY = 60000, PUSH_TRIES = 6;
 const DEBOUNCE = 3000, MAX_WAIT = 15000, MAX_BYTES = 50 * 1048576, CAP = 20480, HOT_MS = 3000;
@@ -1740,12 +1740,19 @@ class SyncEngine {
       ...(c.pointer !== undefined ? { pointer: c.pointer } : {}), ...(c.deletedBy ? { deletedBy: c.deletedBy } : {}), ...extra,
     };
   }
+  async addedIn(files) {
+    const log = await this.git.text(["log", "--no-show-signature", "--full-history", "-m", "--topo-order", "--diff-filter=A", "--name-only", "-z", "--format=%x01%H %P%x01", "HEAD", "--", ...files], { env: READ_ONLY });
+    const added = new Map(), parts = log.split("\x01");
+    for (let i = 1; i < parts.length; i += 2) {
+      const [sha, ...parents] = parts[i].split(" ").filter(Boolean);
+      for (const name of parts[i + 1].split("\0").map(part => part.trim()).filter(Boolean)) added.set(nodePath.posix.basename(name), { sha, parents });
+    }
+    return added;
+  }
   async changedSince(records, p, was = p) {
-    const env = { GIT_OPTIONAL_LOCKS: "0" };
-    const added = await this.git.text(["log", "--no-show-signature", "--full-history", "-m", "--topo-order", "--diff-filter=A", "--format=%H %P", "HEAD", "--", ...records], { env });
-    const [first, parent] = added.trim().split("\n").at(-1).split(" ");
+    const env = READ_ONLY, { sha: first, parents } = [...(await this.addedIn(records)).values()].at(-1) || {};
     if (!first) return null;
-    if (!parent) {
+    if (!parents.length) {
       const raw = await this.git.text(["cat-file", "commit", first], { env });
       if (!/^tree [0-9a-f]+\nauthor /.test(raw)) return null;
     }

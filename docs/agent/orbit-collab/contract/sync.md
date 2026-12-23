@@ -169,7 +169,7 @@ Source: `engine.js`, `engine-commit.js`, `move-steps.js`, `renames.js`, `engine-
 3. A choice for a passage or a property goes through `rewriteNote` (see [Open notes](#open-notes)), never into an editor, so words that are typed in the open note stay. For every other choice they are saved first. The record goes last; if that fails, the same choice again only finishes it. A deleted file and a copy go to the trash.
 4. Every choice, `keep` too, needs the right to edit the file, or the task; `theirs` for `deleted` needs the right to delete. While the rules or the account are not known, every choice is refused. See [rights](rights.md).
 5. Any member can write into the store. `copyPath` therefore counts only if it is the name that Orbit Sync gives a copy of this file.
-6. The record keeps the path from the time of the conflict. The card, the rights and every choice follow the file to its present name (`placeOf` in `conflicts.js`, over `api.moves`), also when another file has the old name by now. While it is not known where the file is, every choice waits. If the file is gone, `keep` closes the conflict.
+6. The record keeps the path from the time of the conflict. The card, the rights and every choice follow the file to its present name (`placeOf` in `conflicts.js`, over `api.moves`), also when another file has the old name by now. Which file is meant is told by the merge that brought the record; only for a record that came without a merge does its time count. While it is not known where the file is, every choice waits. If the file is gone, `keep` closes the conflict.
 
 ## Open notes
 

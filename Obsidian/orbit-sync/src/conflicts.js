@@ -170,7 +170,7 @@ class ConflictStore {
   constructor(plugin) {
     Object.assign(this, {
       plugin, app: plugin.app, records: new Map(), files: new Map(), loaded: false,
-      resolving: new Map(), applied: new WeakMap(), positions: new WeakMap(), runningLoad: null, queuedLoad: null, removedDuringLoad: null,
+      merges: new Map(), resolving: new Map(), applied: new WeakMap(), positions: new WeakMap(), runningLoad: null, queuedLoad: null, removedDuringLoad: null,
     });
   }
   get identity() { return this.app.plugins?.plugins?.["orbit-identity"]?.api; }
@@ -211,11 +211,25 @@ class ConflictStore {
     this.records = next;
     this.files = files;
     this.loaded = true;
+    await this.findMerges();
+  }
+  pathsOf(rec) { return [...new Set([this.files.get(rec.id), ...[this.folder, ...(this.plugin.conflictFolders?.() || [])].map(folder => `${folder}/${rec.id}.json`)])].filter(Boolean); }
+  async findMerges() {
+    for (const id of this.merges.keys()) if (!this.records.has(id)) this.merges.delete(id);
+    const open = [...this.records.values()].filter(rec => !this.merges.has(rec.id));
+    if (!open.length) return;
+    try {
+      const added = await this.plugin.engine.addedIn(open.flatMap(rec => this.pathsOf(rec)));
+      for (const { id } of open) {
+        const commit = added.get(`${id}.json`);
+        if (commit) this.merges.set(id, commit.parents.length > 1 ? commit.sha : "");
+      }
+    } catch {}
   }
   placeOf(rec, name = rec.path) {
     const { moves } = this.identity || {}, isThere = path => Boolean(this.app.vault?.getAbstractFileByPath(path));
     if (!moves) return isThere(name) ? name : "";
-    const places = rec.at ? moves.trail(name, { since: rec.at, here: true }).filter(isThere) : [];
+    const places = rec.at ? moves.trail(name, { since: rec.at, commit: this.merges.get(rec.id), here: true }).filter(isThere) : [];
     if (![name, ...places].every(path => moves.ready(path))) return null;
     if (places.length) return places.length === 1 ? places[0] : "";
     return moves.resolve(name, { sure: true }) || (moves.ready() ? "" : null);
@@ -275,9 +289,8 @@ class ConflictStore {
     return removeRecord(this.app, file.path, () => (typeof fileManager?.trashFile === "function" ? fileManager.trashFile(file) : vault.trash(file, true)));
   }
   async changedSince(rec, p, was = p) {
-    const folders = [this.folder, ...(this.plugin.conflictFolders?.() || [])].map(folder => `${folder}/${rec.id}.json`);
     try {
-      const changed = await this.plugin.engine.changedSince([...new Set([this.files.get(rec.id), ...folders])].filter(Boolean), p, was);
+      const changed = await this.plugin.engine.changedSince(this.pathsOf(rec), p, was);
       if (typeof changed === "boolean") return changed;
     } catch {}
     throw new Error(t(NOT_KNOWN_YET));
@@ -371,6 +384,7 @@ class ConflictStore {
       fail("This conflict was already resolved.");
     }
     if (!["keep", "theirs", "both"].includes(choice)) fail("Choose keep, theirs or both.");
+    await this.findMerges();
     const refused = await this.refusal(rec, rec.kind === "deleted" && choice === "theirs" ? "delete" : "edit");
     if (refused) throw new Error(refusalText(refused));
     if (choice === "keep") {

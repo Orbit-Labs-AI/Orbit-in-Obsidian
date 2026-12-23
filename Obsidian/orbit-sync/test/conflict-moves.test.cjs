@@ -59,6 +59,18 @@ test("a page that has the old name by now is neither changed nor deleted, and it
   }
 });
 
+for (const [clock, ahead] of [["committed in the second of the conflict", 0], ["committed by a computer whose clock is a minute ahead", 60]]) test(`the card of a deleted file stays with the file that was kept when another page takes the old name: the deletion was ${clock}`, async t => {
+  const c = await withMoves(t), file = "notes/deleted.md", to = newName(file), other = "Somebody else's page\n";
+  const deletedAt = Number(await c.engine.git.text(["log", "-1", "--no-merges", "--diff-filter=D", "--format=%ct", "HEAD", "--", file])) * 1000;
+  await c.forge(file, { at: deletedAt + 1 - ahead * 1000 });
+  await RENAMES["the member, a moment ago"](c, file, to);
+  c.put(file, other);
+  c.moves.noteCreation(file);
+  assert.equal(c.store.summary(c.store.get(c.record(file).id)).path, to);
+  await c.choose(file, "theirs");
+  assert.deepEqual([c.text(to), c.text(file), c.closed(file)], [null, other, true]);
+});
+
 test("two notes that swapped their names keep their own conflicts, and a note that was renamed there and back keeps its own", async t => {
   const c = await withMoves(t), [first, second, third] = ["notes/passage.md", "notes/deleted.md", "notes/property.md"], away = "notes/away.md", rename = RENAMES["the member, a moment ago"];
   for (const [from, to] of [[first, away], [second, first], [away, second], [third, away], [away, third]]) await rename(c, from, to);

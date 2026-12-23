@@ -25,6 +25,22 @@ test("a shell's Git repository never receives vault edits even when its branch a
   assert.equal(vault.remoteText(note), "only for vault members\n");
 });
 
+test("the commit that brought a record is the oldest one that added it, on either side of a merge, with the parents that tell a merge from a change", async t => {
+  const s = scratchRepos(), folder = "Collaboration/state/conflicts", [merged, plain] = ["in a merge", "in a change"].map(name => `${folder}/${name}.json`);
+  t.after(s.cleanup);
+  s.git(s.bob, "checkout", "-q", "-b", "aside");
+  s.write(s.bob, "notes/b.md", "b\n");
+  s.git(s.bob, "add", "-A"); s.git(s.bob, "commit", "-q", "-m", "aside");
+  s.commitAs(s.maint, "a change", { [plain]: "{}\n" });
+  s.git(s.bob, "fetch", "-q");
+  const change = s.git(s.bob, "rev-parse", "origin/collab").trim(), aside = s.head(s.bob);
+  s.git(s.bob, "merge", "-q", "--no-commit", "origin/collab");
+  s.write(s.bob, merged, "{}\n");
+  s.git(s.bob, "add", "-A"); s.git(s.bob, "commit", "-q", "-m", "the merge");
+  const added = await engineFor(s, s.bob).addedIn([merged, plain, `${folder}/none.json`]), base = s.git(s.bob, "rev-parse", `${change}^`).trim();
+  assert.deepEqual([...added].sort(), [["in a change.json", { sha: change, parents: [base] }], ["in a merge.json", { sha: s.head(s.bob), parents: [aside, change] }]]);
+});
+
 test("a shallow clone cannot treat the start of its history as the commit that recorded a conflict", async t => {
   const s = scratchRepos(), record = "Collaboration/state/conflicts/one.json", note = "notes/a.md";
   t.after(s.cleanup);
