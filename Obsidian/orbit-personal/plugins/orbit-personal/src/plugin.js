@@ -322,7 +322,7 @@ class OrbitPersonalPlugin extends Plugin {
     };
     const api = {
       version: 1, build: this.build(), workspace: this.workspaceService, router: this.router,
-      properties: Object.freeze({ version: 1, order: properties.ORDER }),
+      properties: Object.freeze({ version: 1, order: properties.ORDER, isYours: path => this.propertyService.isYours(path) }),
       ready: () => this.ready(), status: () => this.status(), refresh: () => this.refresh(), settle: () => this.settle(),
       errors: () => this.errors(), subscribe: fn => this.subscribe(fn), request: r => this.request(r),
       deviceId: () => this.disposed ? null : this.deviceId(), preferences: () => this.preferences(),

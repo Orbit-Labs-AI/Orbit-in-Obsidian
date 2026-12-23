@@ -100,7 +100,8 @@ class ChangeLog {
   acting() { return this.within(this.inputAt, INPUT_MS); }
   srcOfWrite(p) {
     return this.within(this.typed.get(p), TYPED_MS) || (this.acting() && this.app.workspace.getActiveFile?.()?.path === p)
-      || this.within(this.clickAt, CLICK_MS) || this.within(this.ownAt, FOLLOW_MS) ? LOCAL : OUTSIDE;
+      || this.within(this.clickAt, CLICK_MS) || this.within(this.ownAt, FOLLOW_MS)
+      || this.records()?.properties?.isYours?.(p) ? LOCAL : OUTSIDE;
   }
   srcOfFile() {
     if (!this.acting()) return OUTSIDE;
@@ -118,9 +119,9 @@ class ChangeLog {
     const watch = doc => {
       if (!doc || seen.has(doc)) return;
       seen.add(doc);
-      for (const name of ["keydown", "pointerdown", "drop", "paste"]) plugin.registerDomEvent(doc, name, () => {
+      for (const name of ["keydown", "pointerdown", "click", "drop", "paste"]) plugin.registerDomEvent(doc, name, () => {
         this.inputAt = this.clock();
-        if (name === "pointerdown" || name === "drop") this.clickAt = this.inputAt;
+        if (["pointerdown", "click", "drop"].includes(name)) this.clickAt = this.inputAt;
       }, { capture: true, passive: true });
     };
     watch(ws.containerEl?.ownerDocument);
