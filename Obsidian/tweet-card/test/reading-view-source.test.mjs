@@ -50,9 +50,23 @@ test("without the raw line a card takes the default width instead of guessing fr
 test("Reading view keeps a visible card when the long note is not parsed yet or the line has a suffix", async (t) => {
   const { read } = await reading(t);
   const card = '[A|480](https://example.com/a "card")';
-  for (const text of ["", card + " ^id", card + " %% comment %%", "---\n" + card, "%%\n" + card]) {
+  for (const text of ["", card + " ^id", card + " %% comment %%", "---\n" + card + "\n---", "%%\n" + card]) {
     assert.equal(read("A|480", { text, lineStart: text ? 0 : 2, lineEnd: 2 }).width, null, text);
   }
+});
+
+test("in a note that begins with a rule and never closes it, a card keeps its width and can be resized and shown as a link", async (t) => {
+  const url = "https://github.com/Orbit-Labs-AI/orbit-tools";
+  const text = `---\n\n# Plan\n\n[Orbit|500](${url} "card")\n`;
+  const { plugin, dom, source, disk } = await startCards(t, { files: { "Rule.md": text } });
+  const root = sectionWith(dom, "Orbit|500", url);
+  source("live-preview").renderLinks(plugin, root, { sourcePath: "Rule.md", getSectionInfo: () => ({ text, lineStart: 4, lineEnd: 4 }) });
+  const host = root.querySelector(".tweet-card-host");
+  assert.equal(host.orbitCard.width, 500);
+  assert.equal(await plugin.resizeCard(host, 360), true);
+  assert.equal(disk.text("Rule.md"), text.replace("|500", "|360"));
+  assert.equal(await plugin.switchCard(host, false), true);
+  assert.equal(disk.text("Rule.md"), `---\n\n# Plan\n\n[Orbit](${url})\n`);
 });
 
 test("a hidden example never supplies the width of the visible card in its section", async (t) => {

@@ -36,7 +36,7 @@ Source: `Obsidian/tweet-card/src/`, `Obsidian/diagrams/src/`, `Obsidian/orbit-co
 2. The bare address of an X post is a card. With a text, `[text](address)`, it is one only while `namedLinks` is on.
 3. Every other link needs the title `card`: `[text](address "card")`.
 4. A link with the title `nocard` is never a card. Any other title makes no difference.
-5. In code, math, comments and properties no link is a card. With `skipArchive`, neither is one below a folder named `Archive` or in a file that Obsidian excludes.
+5. In code, math, comments and properties no link is a card. A note that begins with `---` and never closes it has no properties. With `skipArchive`, neither is one below a folder named `Archive` or in a file that Obsidian excludes.
 
 | Card | Address | Asked again after |
 | --- | --- | --- |

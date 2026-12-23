@@ -118,6 +118,40 @@ test("a code block left open in a quote ends with the quote, so the card below i
   assert.deepEqual(await plugin.api.request({ operation: "cards.switch", path: "Note.md", line: 4, card: false }), { changed: true });
 });
 
+test("below a rule that opens the note and is never closed, agents, the line command, a paste and a Live Preview click all work on the card", async (t) => {
+  const overrides = { "@codemirror/language": { syntaxTree: () => ({ resolveInner: () => null }) } };
+  const { plugin, app, vault, disk, dom, source } = await startCards(t, { overrides, files: { "Note.md": NOTE } });
+  const { resolve } = source("registry");
+  const path = "Note.md", url = "https://example.com/report", head = "---\n\n# Plan\n\n";
+  const card = '[Report](' + url + ' "card")', link = "[Report](" + url + ")";
+  await vault.modify(vault.getFileByPath(path), head + card);
+  assert.deepEqual(await plugin.api.request({ operation: "cards.refresh", path }), { cards: 1 });
+  assert.deepEqual(await plugin.api.request({ operation: "cards.resize", path, line: 5, width: 400 }), { changed: true });
+  assert.equal(disk.text(path), head + card.replace("Report", "Report|400"));
+  assert.deepEqual(await plugin.api.request({ operation: "cards.switch", path, line: 5, card: false }), { changed: true });
+  assert.equal(disk.text(path), head + link);
+
+  const editor = createEditor({ text: head + card });
+  editor.setCursor(4, 0);
+  assert.equal(app.commands.findCommand(`${ID}:toggle-line-card`).editorCheckCallback(false, editor, { file: { path } }), true);
+  assert.equal(editor.getValue(), head + link);
+
+  const empty = createEditor({ text: head });
+  empty.setCursor(4, 0);
+  plugin.settings.pasteLinks = true;
+  const evt = { clipboardData: { getData: () => url }, preventDefault() {} };
+  assert.equal(source("live-preview").pasteLink(plugin, evt, empty, { file: { path } }), true);
+  assert.match(empty.getValue(), /^---\n\n# Plan\n\n\[.+\]\(https:\/\/example\.com\/report "card"\)$/);
+
+  const live = createEditor({ text: head + card, livePreview: true });
+  live.cm.posAtDOM = () => head.length;
+  live.cm.state.field = () => ({ file: { path } });
+  const host = dom.document.body.createDiv("tweet-card-host");
+  host.orbitCard = { ref: resolve(url, true), where: { view: live.cm } };
+  assert.equal(await plugin.switchCard(host, false), true);
+  assert.equal(live.getValue(), head + link);
+});
+
 test("a Live Preview click rechecks the current editor block before dispatching", async (t) => {
   const { plugin, dom, source } = await withNote(t);
   const { resolve } = source("registry");
