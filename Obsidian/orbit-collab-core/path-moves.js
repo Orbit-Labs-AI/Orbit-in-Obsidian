@@ -48,9 +48,9 @@ class PathMoves {
     this.hold(UNREAD);
     void this.refresh();
   }
-  pullEnds({ after } = {}) {
+  pullEnds({ before, after } = {}) {
     if (this.dead || !this.git) return;
-    this.landing = null;
+    if (!after || after !== before) this.landing = null;
     if (after && !this.pages.hasRead(after)) this.hold(UNREAD);
     void this.refresh();
   }

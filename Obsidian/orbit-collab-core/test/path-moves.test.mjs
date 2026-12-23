@@ -976,18 +976,35 @@ describe("an answer about a page", () => {
     assert.deepEqual([d.places(), d.toldNow()], [[null, WORK], 1], "whoever asked meanwhile is told to ask again");
   });
 
-  it("stands again when the pull failed, and through a pull that brings records of the store and changes of pages alone", async t => {
+  it("stands through a pull that brings records of the store and changes of pages alone", async t => {
     const record = add("collaboration/log/events/2026-12/00000000-0000-4000-8000-000000000001.json", 8);
-    for (const [news, end] of [[undefined, { after: sha(2), failed: true }], [[commit(3, [])], { after: sha(3), failed: false }], [[commit(3, [record])], { after: sha(3), failed: false }]]) {
+    for (const news of [[commit(3, [])], [commit(3, [record])]]) {
       const d = await device(t, news);
       d.fire("pulling", d.pull);
       await d.moves.refresh();
-      if (!end.failed) assert.deepEqual([d.places(), await d.moves.current()], [[OLD, WORK], true]);
-      if (!end.failed) d.git.moveHead(2);
-      d.fire("pulled", { ...d.pull, ...end });
+      assert.deepEqual([d.places(), await d.moves.current()], [[OLD, WORK], true]);
+      d.git.moveHead(2);
+      d.fire("pulled", { ...d.pull, after: sha(3) });
       await d.moves.refresh();
       assert.deepEqual([d.places(), await d.moves.current()], [[OLD, WORK], true]);
     }
+  });
+
+  it("is withheld after a pull that failed, whose files may have landed, for the pages that its commits touch, until a pull ends well", async t => {
+    const d = await device(t);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      d.fire("pulling", d.pull);
+      await d.moves.refresh();
+      d.fire("pulled", { ...d.pull, after: d.pull.before });
+      await d.moves.refresh();
+      assert.deepEqual([d.places(), d.states(), await d.moves.current()], [[null, WORK], ["unknown", "moved", "archived", "deleted"], false]);
+      assert.deepEqual([P, PLAN].map(path => d.moves.isRead(path)), [false, true]);
+    }
+    d.fire("pulling", d.pull);
+    d.git.moveHead(3);
+    d.fire("pulled", { ...d.pull, after: d.pull.target });
+    await d.moves.refresh();
+    assert.deepEqual([d.places(), d.states(), await d.moves.current()], [[null, WORK], ["deleted", "moved", "archived", "deleted"], true]);
   });
 
   it("is withheld while Git does not answer, which the listeners are told, and comes back by itself", async t => {
@@ -1004,23 +1021,6 @@ describe("an answer about a page", () => {
     assert.deepEqual([d.places(), d.toldNow()], [[null, WORK], 1]);
   });
 
-  it("stands while the commit that this device just made is read, and is withheld while anybody else's is", async t => {
-    for (const isOwn of [true, false]) {
-      const d = await device(t, [commit(3, [add("Notes/New.md", 7)])]);
-      if (isOwn) {
-        changeBus(d.app).publish("git.head", { before: sha(2), after: sha(3), own: true });
-        await new Promise(resolve => setTimeout(resolve, 150));
-      }
-      const read = d.block();
-      d.git.moveHead(2);
-      const reading = d.moves.refresh();
-      for (let i = 0; i < 5; i++) await turn();
-      assert.deepEqual(d.places(), isOwn ? [OLD, WORK] : [null, null]);
-      read.resolve();
-      await reading;
-      assert.deepEqual(d.places(), [OLD, WORK]);
-    }
-  });
   it("comes by itself after a start on which Git failed once, and what this session saw move is known until then", async t => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     for (const [part, fault] of [["changes", async () => { throw new Error("git log timed out"); }], ["available", async () => false], ["head", async () => { throw new Error("git did not answer"); }]]) {
@@ -1058,6 +1058,23 @@ describe("an answer about a page", () => {
     assert.deepEqual([moves.resolve(P), git.calls.available], [OLD, 1]);
   });
 
+  it("stands while the commit that this device just made is read, and is withheld while anybody else's is", async t => {
+    for (const isOwn of [true, false]) {
+      const d = await device(t, [commit(3, [add("Notes/New.md", 7)])]);
+      if (isOwn) {
+        changeBus(d.app).publish("git.head", { before: sha(2), after: sha(3), own: true });
+        await new Promise(resolve => setTimeout(resolve, 150));
+      }
+      const read = d.block();
+      d.git.moveHead(2);
+      const reading = d.moves.refresh();
+      for (let i = 0; i < 5; i++) await turn();
+      assert.deepEqual(d.places(), isOwn ? [OLD, WORK] : [null, null]);
+      read.resolve();
+      await reading;
+      assert.deepEqual(d.places(), [OLD, WORK]);
+    }
+  });
 
   it("is known before Git has been read only for a page that this session saw move", async t => {
     const app = appWith([OLD, WORK]), read = Promise.withResolvers(), git = fakeGit([commit(1, [add(P, 1), rename(PLAN, WORK, 2)])]), { changes } = git;
