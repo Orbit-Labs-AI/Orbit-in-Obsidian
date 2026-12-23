@@ -78,7 +78,7 @@ export function createObsidian(options = {}) {
     parseYaml, stringifyYaml, normalizePath, getFrontMatterInfo: frontMatterInfo, parseLinktext: splitLink,
     editorInfoField: Symbol("editorInfo"), editorLivePreviewField: Symbol("editorLivePreview"),
     requestUrl: options.network?.requestUrl ?? offline,
-    requireApiVersion: version => version.localeCompare("1.15.1", "en", { numeric: true }) <= 0,
+    requireApiVersion: version => version.localeCompare(options.version ?? "1.15.1", "en", { numeric: true }) <= 0,
     getLanguage: () => dom.window.navigator.language,
     ...options.obsidian,
   };

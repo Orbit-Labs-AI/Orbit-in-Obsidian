@@ -198,6 +198,21 @@ test("the End key draws all remaining pages of a review list and goes to the las
   assert.deepEqual(rows("upper").filter(row => row.hasClass("has-focus")).map(row => row.dataset.path), ["Long/p" + count + ".md"]);
 });
 
+for (const version of ["1.15.1", "1.16.2"]) {
+  test(`the review list takes the place of the tree and of its search field in Obsidian ${version}`, async t => {
+    const { d, box, list, toggle } = await reviewing(t, { version, styled: true });
+    const tree = d.view("upper").navFileContainerEl;
+    const search = box("upper").querySelector(".nav-header").createDiv({ cls: "search-input-container", text: "Search" });
+    const shown = () => [tree, search].map(el => d.dom.isShown(el));
+    assert.deepEqual(shown(), [true, true]);
+    await toggle();
+    assert.deepEqual(shown(), [false, false]);
+    assert.ok(d.dom.isShown(list()));
+    await toggle();
+    assert.deepEqual(shown(), [true, true]);
+  });
+}
+
 test("without IntersectionObserver the review list draws every waiting page instead of stopping after the first batch", async t => {
   const { rows, toggle } = await reviewing(t, { ...many(REVIEW_PAGE + 5), globals: { IntersectionObserver: undefined } });
   await toggle();

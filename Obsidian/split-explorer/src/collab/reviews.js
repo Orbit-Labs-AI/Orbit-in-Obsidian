@@ -297,7 +297,7 @@ class ReviewController {
       this.reviewLists.set(v, st);
       this.watchReviewList(v, el);
       this.watchReviewKeys(v);
-      box.addClass?.('split-explorer-reviewing');
+      this.plugin.frameOf(v).addClass?.('split-explorer-reviewing');
     }
     this.renderReviewList(v);
   }
@@ -309,7 +309,7 @@ class ReviewController {
     st.observer?.disconnect?.();
     st.rowMap?.clear?.();
     st.el.remove?.();
-    this.plugin.containerOf(v)?.removeClass?.('split-explorer-reviewing');
+    this.plugin.frameOf(v)?.removeClass?.('split-explorer-reviewing');
     if (v.navFileContainerEl) {
       v.navFileContainerEl.scrollTop = st.scroll;
       v.tree?.infinityScroll?.compute?.();

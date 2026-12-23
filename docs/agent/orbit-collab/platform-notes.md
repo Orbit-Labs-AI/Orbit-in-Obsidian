@@ -49,6 +49,10 @@ Source: the files that the facts name
 3. When a note is read again while it has unsaved words, `loadFileInternal()` puts the words into the new text by approximate matching (read in 1.15.1). Words whose place moved far are dropped, and Obsidian's notice says only that the file changed (seen with 1,200 characters added above them). Orbit Sync merges by lines and words, and keeps a record of what does not fit together (`orbit-sync/src/note-merge.js`).
 4. `MarkdownRenderer.render(app, text, el, sourcePath, component)` gives post-processors the `sourcePath` and a `getSectionInfo` that answers `null` (read in 1.15.1). A post-processor cannot tell text that is not part of the note, such as a comment, from a part of the note that Obsidian has not parsed yet. Orbit Cards therefore changes a link only in an editor, in an embed, or where `getSectionInfo` finds it in the note (`tweet-card/src/live-preview.js`).
 
+### File list
+
+1. In 1.15.1 the view of the file list is a plain `View`: its toolbar (`.nav-header`) and its list (`.nav-files-container`) stand together in `containerEl`. In 1.16.2 it is an `ItemView`: the toolbar is still in `containerEl`, but the list is in `contentEl` (read and seen in 1.15.1 and 1.16.2). Split View therefore has two names for the place: `frameOf(view)` holds the toolbar and gets the pane's row, `containerOf(view)` holds the list (`orbit-core/split-explorer/explorer-core.js`). Only in 1.15.1 are they one element.
+
 ### Diagrams
 
 1. From Obsidian 1.15 on, Pele (`lib/pele.min.js`) draws `mermaid` blocks: Pele 1.8.0 in Obsidian 1.15.0, Pele 1.13.0 in Obsidian 1.15.1. Obsidian loads it with the first diagram. Pele 1.13.0 is a plain script whose top-level `var` sets the global `pele`, so an accessor on the window catches it. Diagrams wraps Pele this way without loading it at the start (`watchPeleGlobal` and `installPeleWrapper` in `diagrams/src/plugin.js`). Known from Obsidian 1.15.1's `app.js` and from running the script in V8. Some builds of Obsidian 1.15 lock `pele` or freeze its functions; Diagrams then leaves Pele as it is.

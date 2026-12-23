@@ -49,6 +49,10 @@ updated: 2026-12-23
 3. 笔记还有未保存的输入时被重新读取，`loadFileInternal()` 用近似匹配把这些输入放进新正文（在 1.15.1 里读到）。位置移动太远的输入会丢掉，Obsidian 的通知只说文件有变化（见过：在它们上面加入 1,200 个字符）。Orbit Sync 按行和词合并，合不上的内容留下记录（`orbit-sync/src/note-merge.js`）。
 4. `MarkdownRenderer.render(app, text, el, sourcePath, component)` 传给后处理器的，是 `sourcePath` 和一个返回 `null` 的 `getSectionInfo`（在 1.15.1 里读到）。后处理器因此分不清一段文字是不属于笔记（例如评论），还是属于笔记、只是 Obsidian 还没解析到。所以 Orbit Cards 只在编辑器里、嵌入内容里，或者 `getSectionInfo` 能在笔记里找到的地方改动链接（`tweet-card/src/live-preview.js`）。
 
+### 文件列表
+
+1. 在 1.15.1 里，文件列表的视图是普通的 `View`：工具栏（`.nav-header`）和列表（`.nav-files-container`）都直接放在 `containerEl` 里。在 1.16.2 里它是 `ItemView`：工具栏仍在 `containerEl` 里，列表却放进了 `contentEl`（在 1.15.1 和 1.16.2 里读到，也见过）。所以 Split View 用两个名称区分这两处：`frameOf(view)` 是工具栏所在的元素，分栏的标题行也放在这里；`containerOf(view)` 是列表所在的元素（`orbit-core/split-explorer/explorer-core.js`）。只有在 1.15.1 里，两者才是同一个元素。
+
 ### 图表
 
 1. 从 Obsidian 1.15 起，`mermaid` 代码块由 Pele（`lib/pele.min.js`）绘制：Obsidian 1.15.0 用 Pele 1.8.0，Obsidian 1.15.1 用 Pele 1.13.0。画第一个图表时，Obsidian 才加载它。Pele 1.13.0 是普通脚本，最外层的 `var` 会给全局变量 `pele` 赋值，所以窗口上的访问器能截住它。Diagrams 就这样包装 Pele，启动时不加载它（`diagrams/src/plugin.js` 的 `watchPeleGlobal` 和 `installPeleWrapper`）。依据是 Obsidian 1.15.1 的 `app.js`，以及在 V8 里运行这个脚本。有些 Obsidian 1.15 版本锁定了 `pele` 或冻结了它的函数；这时 Diagrams 不改动 Pele。
