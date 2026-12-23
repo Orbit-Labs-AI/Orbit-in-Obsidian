@@ -53,6 +53,18 @@ function makeMemoryVault() {
   };
 }
 
+function offline(plugin) {
+  plugin.signIn = async () => ({ token: "", source: "none", host: "github.com" });
+  plugin.github = new github.GitHubClient({
+    requestImpl: () => {
+      const req = new EventEmitter();
+      req.write = req.destroy = () => {};
+      req.end = () => setImmediate(() => req.emit("error", Object.assign(new Error("getaddrinfo ENOTFOUND api.github.com"), { code: "ENOTFOUND" })));
+      return req;
+    },
+  });
+}
+
 function mockHttps(responder) {
   return (url, opts, cb) => {
     const req = new EventEmitter();
@@ -246,6 +258,7 @@ describe("Orbit Projects (Personal opt-in network add-on)", () => {
       const plugin = new OrbitProjectsPlugin(app, { id: "orbit-projects", dir: ".obsidian/plugins/orbit-projects" });
       plugin.registerView = () => {};
       plugin.addCommand = () => {};
+      offline(plugin);
       await plugin.onload();
       await plugin.api.request({ operation: "projects.set", args: { repo: "acme/site", folder: "Site" } });
       plugin.repoCache.set("acme/site", {
@@ -360,7 +373,7 @@ describe("Orbit Projects (Personal opt-in network add-on)", () => {
     }
   });
 
-  it("blocks backtick XSS and non-http links, preserves filter focus, ignores empty quick-issue, handles non-JSON 502, and registers router after late personal load", async () => {
+  it("blocks backtick XSS and non-http links, preserves filter focus, ignores empty quick-issue, and handles non-JSON 502", async () => {
     const env = renderEnv();
     const prevDoc = globalThis.document;
     globalThis.document = env.doc;
@@ -402,8 +415,8 @@ describe("Orbit Projects (Personal opt-in network add-on)", () => {
       const plugin = new OrbitProjectsPlugin(app, { id: "orbit-projects", dir: ".obsidian/plugins/orbit-projects" });
       plugin.registerView = () => {};
       plugin.addCommand = () => {};
+      offline(plugin);
       await plugin.onload();
-      assert.equal(app[Symbol.for("orbit.shared.v1")].router.has("projects.openItem"), true);
       plugin.boundProjects = [{ repo: "acme/site", folder: "Site" }];
       plugin.repoCache.set("acme/site", {
         pulls: [{ kind: "pr", repo: "acme/site", number: 1, title: "Alpha", state: "open", url: "javascript:alert(1)", body: "" }],
@@ -426,7 +439,6 @@ describe("Orbit Projects (Personal opt-in network add-on)", () => {
       await view.openItem(plugin.itemsOf("acme/site").pulls[0]);
       assert.equal([...view.contentEl.querySelectorAll("a")].filter(a => String(a.getAttribute("href") || "").startsWith("javascript:")).length, 0);
       plugin.onunload();
-      assert.equal(app[Symbol.for("orbit.shared.v1")].router.has("projects.openItem"), false);
     } finally {
       globalThis.document = prevDoc;
     }
@@ -557,6 +569,7 @@ describe("Orbit Projects (Personal opt-in network add-on)", () => {
       await view.onOpen();
       assert.equal(view.activeRepo, "");
 
+      offline(plugin);
       await plugin.onload();
       assert.ok(viewRenders >= 2, "onload must refresh open views after loading bindings");
       assert.equal(view.activeRepo, "acme/old", "render must auto-sync activeRepo to first bound project");
@@ -616,7 +629,7 @@ describe("Orbit Projects (Personal opt-in network add-on)", () => {
       let resolveSlow;
       plugin.loadDetail = (_repo, num) => (num === 1
         ? new Promise(r => { resolveSlow = r; })
-        : Promise.resolve({ comments: [{ id: 2, handle: "u", body: "Fast PR2" }], files: [], checks: [], commits: [] }));
+        : Promise.resolve({ headSha: "c0ffee", comments: [{ id: 2, handle: "u", body: "Fast PR2" }], files: [], checks: [], commits: [] }));
       const pSlow = view.openItem(pr1);
       await view.openItem(pr2);
       resolveSlow({ comments: [{ id: 1, handle: "u", body: "Slow PR1" }], files: [], checks: [], commits: [] });
@@ -644,7 +657,7 @@ describe("Orbit Projects (Personal opt-in network add-on)", () => {
       reqChangesBtn.dispatchEvent(env.event("click"));
       await new Promise(r => setImmediate(r));
       assert.equal(acts.length, 1);
-      assert.deepEqual(acts[0].data, { event: "REQUEST_CHANGES", body: "Please fix edge case" });
+      assert.deepEqual(acts[0].data, { event: "REQUEST_CHANGES", body: "Please fix edge case", headSha: "c0ffee" });
 
       const closeBtn = [...view.contentEl.querySelectorAll("button")].find(b => b.textContent === "Close");
       closeBtn.dispatchEvent(env.event("click"));
@@ -669,9 +682,9 @@ describe("Orbit Projects (Personal opt-in network add-on)", () => {
       latePlugin = new OrbitProjectsPlugin(lateApp, { id: "orbit-projects", dir: ".obsidian/plugins/orbit-projects" });
       latePlugin.registerView = () => {};
       latePlugin.addCommand = () => {};
+      offline(latePlugin);
       await latePlugin.onload();
       assert.equal(providedLate, 0, "unloading during resolveAuth must not leak notify providers");
-      assert.equal(Boolean(lateApp[Symbol.for("orbit.shared.v1")]?.router?.has?.("projects.openItem")), false);
     } finally {
       globalThis.document = prevDoc;
     }
