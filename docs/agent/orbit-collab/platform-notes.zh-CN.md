@@ -83,6 +83,7 @@ updated: 2026-12-23
 5. `git cat-file --batch` 返回的内容可能超过 Orbit Sync 从一个进程接收的 256 MiB，超出时按普通失败处理。因此 `orbit-sync/src/git.js` 的 `catBlobs` 按大小分批读取。
 6. `git diff --no-renames` 把改名的文件列为删除和新增。事件 `orbit-sync:pulling` 和 `orbit-sync:pulled` 也是这种形式。
 7. 用 `git commit-graph write --reachable --changed-paths` 写好之后，历史再长，`git log -- <path>` 也很快。Orbit Sync 每天整理仓库时写一次。
+8. 在 Windows 上，文件夹可以是目录联接（`mklink /J`）。Git for Windows 把它当作普通文件夹，只有真正的符号链接才算链接；Node 的 `lstat` 却把两者都报告为符号链接，而 `rmdir` 删掉的是联接本身，不管目标里还有什么。对 Git 不会走进去的文件夹，`git check-ignore -q -- ./<folder>/x` 返回 128；`orbit-sync/src/folders-on-the-way.js` 就这样询问，Orbit Sync 里凡是需要知道的地方都问这个模块。以上在 Git for Windows 和 libuv 的源代码里读到；测试模拟了这种情况，没有在 Windows 电脑上核对。
 
 ## GitHub
 
