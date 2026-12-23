@@ -23,19 +23,18 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 "use strict";
-const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.11-dev.22";
+const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.23-dev.23";
 const __orbitModules = {
 "diagrams/src/plugin.js": (module, exports) => {
 'use strict';
 
 const { Notice, Plugin, PluginSettingTab, Setting, debounce, loadMermaid, moment, requireApiVersion, setIcon, setTooltip } = require('obsidian');
 
-const LIVE = Symbol.for('orbit-diagrams.live');
-const SVG_NS = 'http://www.w3.org/2000/svg';
-const ID_TOKEN = '\0oid\0';
-const LAZY_MARGIN = '300px 0px';
-const FOLDER_MAP = 'orbit-folders';
-const FRONT_MATTER = /^-{3}\s*[\n\r][\s\S]*?[\n\r]-{3}\s*[\n\r]+/;
+const { configureI18n, t: translate } = __orbitUse("orbit-core/runtime/i18n.js");
+const { readPluginData, savePluginData, SETTINGS_NOT_SAVED } = __orbitUse("orbit-core/runtime/plugin-data.js");
+const C = __orbitUse("diagrams/src/constants.js");
+const { FOLDER_MAP, LAZY_MARGIN, LIVE, hashKey, heatmapSource, lruGet, parseSvg, perf, releaseDiagnostics, showErr, warn, winOf } = C;
+
 const BODY_CLASSES = ['', '-theme', '-fit', '-pele', '-full'].map((s) => `orbit-diagrams${s}`);
 const DEFAULTS = Object.freeze({ theme: true, fit: true, fullView: true, language: 'zh' });
 const SUITE_EVENTS = ['identity:preferences', 'language:changed', 'identity:loaded', 'identity:changed', 'sync:team-settings'];
@@ -82,46 +81,15 @@ for (const [key, [en, zh]] of Object.entries(WORDS)) {
 }
 
 const frame = () => __orbitUse("orbit-core/runtime/frame.js");
-const winOf = (el) => el?.ownerDocument?.defaultView || window;
 const isPeleRenderer = (v) => Boolean(v) && typeof v.mount === 'function' && typeof v.render === 'function';
 const peleOf = (m) => (typeof m?.registerExternalDiagrams === 'function' ? null : isPeleRenderer(globalThis.pele) ? globalThis.pele : null);
-const canCache = (text, opts) => !opts?.math && !opts?.sanitize && !/^\s*click\s/m.test(text);
 const distFromView = (r, h) => (!r ? 0 : r.bottom < 0 ? -r.bottom : r.top > h ? r.top - h : 0);
-
-function unquote(str) {
-  const text = String(str ?? '').trim();
-  return text.length > 1 && text[0] === '"' && text.endsWith('"') ? text.slice(1, -1) : text;
-}
 
 function sanitizeSettings(saved) {
   const out = { ...DEFAULTS };
   for (const k of ['theme', 'fit', 'fullView']) if (typeof saved?.[k] === 'boolean') out[k] = saved[k];
   if (/^(auto|en|zh)$/.test(saved?.language)) out.language = saved.language;
   return out;
-}
-
-function hashKey(input) {
-  const str = String(input ?? '');
-  let a = 2166136261;
-  let b = 2654435769;
-  for (let i = 0; i < str.length; i += 1) {
-    const code = str.charCodeAt(i);
-    a = Math.imul(a ^ code, 16777619);
-    b = Math.imul(b ^ (code + i), 2246822519);
-  }
-  return `${(a >>> 0).toString(36)}-${(b >>> 0).toString(36)}-${str.length}`;
-}
-
-function lruGet(map, key) {
-  const v = map.get(key);
-  if (v !== undefined) { map.delete(key); map.set(key, v); }
-  return v;
-}
-
-function lruSet(map, key, val, limit) {
-  map.delete(key);
-  map.set(key, val);
-  if (map.size > limit) map.delete(map.keys().next().value);
 }
 
 function createByteLru() {
@@ -147,49 +115,18 @@ function createByteLru() {
   return cache;
 }
 
-function parseSvg(doc, html) {
-  if (typeof DOMParser === 'undefined' || !doc?.importNode) return null;
-  const n = new DOMParser().parseFromString(html, 'text/html').body?.firstElementChild;
-  return n ? doc.importNode(n, true) : null;
-}
-
-function showErr(el, err) {
-  const b = el.ownerDocument.createElement('div');
-  b.className = 'pele pele-error';
-  b.textContent = String(err?.message || err);
-  el.replaceChildren(b);
-}
-
-function heatmapSource(text) {
-  const head = FRONT_MATTER.exec(text);
-  const body = head ? text.slice(head[0].length) : text;
-  const first = body.split(/\r?\n/).find((l) => l.trim() && !/^\s*%%/.test(l));
-  if (!first || !/^\s*heatmap\b/i.test(first)) return null;
-  const title = head ? /^\s*title\s*:\s*(.+?)\s*$/m.exec(head[0])?.[1] : '';
-  return { body, title: title ? unquote(title) : '' };
-}
-
-function diagnose(plugin, level, event, ms, data) {
-  const sink = plugin?.app?.orbitDiagnostics;
-  if (!sink || Number(sink.version) < 1 || typeof sink.push !== 'function') return;
-  const id = plugin.manifest?.id || 'orbit-diagrams';
+function peleKey(plugin, text, options) {
+  if (options?.math || options?.sanitize || /^\s*click\s/m.test(text)) return null;
   try {
-    if (!plugin.diagnosticsAttached && !plugin.unloaded) { sink.attach?.(id); plugin.diagnosticsAttached = sink; }
-    sink.push({ plugin: id, build: plugin.manifest?.version, level, event, ms, data });
-  } catch {}
+    const key = JSON.stringify(options ?? {}, (_, value) => {
+      if (typeof value === 'function' || typeof value === 'symbol' || typeof value === 'number' && !Number.isFinite(value)) throw new TypeError();
+      if (value && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype) throw new TypeError();
+      return value;
+    });
+    return hashKey(`p\0${Number(plugin.settings.theme)}\0${key}\0${text}`);
+  } catch { return null; }
 }
 
-const warn = (p, ev, data) => diagnose(p, 'warn', `diagrams.${ev}`, undefined, data);
-const perf = (p, ev, t0, data) => { const ms = performance.now() - t0; if (ms >= 100) diagnose(p, 'perf', `diagrams.${ev}`, ms, data); };
-
-function releaseDiagnostics(plugin) {
-  const sink = plugin.diagnosticsAttached;
-  if (!sink) return;
-  plugin.diagnosticsAttached = null;
-  try { Promise.resolve(sink.detach?.(plugin.manifest?.id || 'orbit-diagrams')).catch(() => {}); } catch {}
-}
-
-const peleKey = (p, text, opts) => hashKey(`p\0${Number(Boolean(p.settings?.theme))}\0${opts?.fontSize || ''}\0${opts?.config ? JSON.stringify(opts.config) : ''}\0${text}`);
 const onScreen = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.bottom > 0 && r.top < (el.ownerDocument.defaultView?.innerHeight || 0); };
 
 function isPele() {
@@ -210,13 +147,11 @@ function installPeleWrapper(plugin, pele) {
   }
   const mount = (el, text, opts) => {
     if (plugin.unloaded) return pele.mount(el, text, opts);
-    const handle = new DiagramHandle(plugin, el, text, opts);
-    plugin.handles.set(el, handle);
-    return handle;
+    return new DiagramHandle(plugin, el, text, opts);
   };
   const render = (text, opts) => {
-    if (plugin.unloaded || !canCache(text, opts)) return pele.render(text, opts);
-    const key = peleKey(plugin, text, opts);
+    const key = plugin.unloaded ? null : peleKey(plugin, text, opts);
+    if (!key) return pele.render(text, opts);
     const hit = plugin.svgLru.get(key);
     if (hit) return { ...hit, svg: __orbitUse("diagrams/src/full-view.js").isolateSvgText(hit.svg) };
     const result = pele.render(text, opts);
@@ -259,13 +194,20 @@ class DiagramHandle {
   constructor(plugin, element, text, opts) {
     Object.assign(this, { plugin, element, given: opts || {}, inner: null });
     this.options = this.wrapOpts(opts);
-    plugin.mountedHandles?.add(this);
+    plugin.handles.get(element)?.destroy();
     if (plugin.deferrable(element)) {
       this.pending = text;
       plugin.defer(this);
     } else {
       this.begin(text);
+      if (element.isConnected) plugin.mountedHandles.add(this);
     }
+    plugin.handles.set(element, this);
+  }
+
+  live() {
+    return !this.destroyed && !this.plugin.unloaded && this.element.isConnected
+      && this.plugin.handles.get(this.element) === this;
   }
 
   wrapOpts(opts = {}) {
@@ -294,14 +236,15 @@ class DiagramHandle {
       this.inner = new (__orbitUse("diagrams/src/heatmap.js").HeatmapMount)(plugin, el, text, this.options);
     } else {
       const opts = plugin.mountOptions(this.options);
-      const cacheKey = canCache(text, opts) ? peleKey(plugin, text, opts) : null;
-      const hit = cacheKey && opts.zoom === false && plugin.svgLru.get(cacheKey);
+      const { onRender, ...drawing } = opts;
+      const cacheKey = opts.zoom === false ? peleKey(plugin, text, drawing) : null;
+      const hit = cacheKey && plugin.svgLru.get(cacheKey);
       const node = hit && parseSvg(el.ownerDocument, hit.svg);
       if (node) {
         __orbitUse("diagrams/src/full-view.js").isolateCopy(node);
         el.replaceChildren(node);
         const result = { ...hit, svg: node.outerHTML || hit.svg };
-        opts.onRender?.(result);
+        onRender?.(result);
         this.inner = {
           source: text,
           result,
@@ -323,7 +266,7 @@ class DiagramHandle {
   }
 
   start() {
-    if (this.destroyed) return;
+    if (!this.live()) return;
     if (this.pending !== undefined) {
       this.plugin.undefer(this);
       try {
@@ -348,11 +291,13 @@ class DiagramHandle {
 
   update(text, opts) {
     const plugin = this.plugin;
+    if (this.destroyed && !plugin.unloaded) return;
     if (opts) {
       this.given = opts;
       this.options = this.wrapOpts(opts);
     }
     if (!this.inner) {
+      if (plugin.unloaded) return this.begin(text);
       this.pending = text;
       if (this.failure !== undefined) {
         this.failure = undefined;
@@ -372,16 +317,18 @@ class DiagramHandle {
   }
 
   restyle() {
+    if (!this.live() || !this.inner) return;
     this.stale = false;
-    if (!this.inner) return;
     if (this.heatmap) this.inner.update(this.source, this.options);
     else this.update(this.source);
   }
 
   refresh() {
+    if (this.destroyed && !this.inner) return;
+    if (this.live()) this.plugin.mountedHandles.add(this);
     if (!this.inner) {
       if (this.failure === undefined) {
-        if (this.plugin.unloaded) this.start();
+        if (this.plugin.unloaded) this.begin(this.pending);
         else this.plugin.defer(this);
       }
       return;
@@ -394,7 +341,10 @@ class DiagramHandle {
     this.destroyed = true;
     this.plugin.undefer(this);
     this.plugin.mountedHandles?.delete(this);
-    this.inner?.destroy();
+    if (this.plugin.handles.get(this.element) === this) this.plugin.handles.delete(this.element);
+    const inner = this.inner;
+    this.inner = null;
+    inner?.destroy();
   }
 }
 
@@ -433,15 +383,24 @@ class DiagramsSettingTab extends PluginSettingTab {
       }
       return setting;
     };
-    const save = async (next) => {
-      const prev = { ...plugin.settings };
-      plugin.settings = next;
-      await plugin.saveData(next);
+    const save = async (change) => {
+      if (plugin.unloaded) return;
+      if (plugin.settingsUnreadable) return this.display();
+      const prev = plugin.settings;
+      const next = plugin.settings = { ...prev, ...change };
       plugin.settingsChanged(prev);
-      this.display();
+      try {
+        const result = await savePluginData(plugin, next);
+        if (result === 'changed' && plugin.settings === next) await plugin.onExternalSettingsChange();
+      } catch (error) {
+        if (plugin.unloaded) return;
+        new Notice(error?.code === SETTINGS_NOT_SAVED ? translate(error.message) : translate('The settings were not saved: the settings file could not be written.'));
+        if (plugin.settings === next) await plugin.onExternalSettingsChange();
+      }
+      if (!plugin.unloaded && plugin.settings === next) this.display();
     };
     const toggle = (k, name, desc) => mark(
-      add(name, desc).addToggle((c) => c.setValue(s[k]).onChange((v) => save({ ...s, [k]: v }))),
+      add(name, desc).addToggle((c) => c.setValue(s[k]).onChange((v) => save({ [k]: v }))),
       k,
     );
 
@@ -456,12 +415,12 @@ class DiagramsSettingTab extends PluginSettingTab {
     const suite = plugin.identityLanguage();
     const names = { auto: t.languageAuto, en: 'English', zh: '\u7b80\u4f53\u4e2d\u6587' };
     const lang = add(t.language, suite ? t.languageSuite.replace('%', names[suite]) : t.languageDesc)
-      .addDropdown((d) => d.addOptions(names).setValue(suite ?? s.language).setDisabled(Boolean(suite)).onChange((v) => save({ ...s, language: v })));
+      .addDropdown((d) => d.addOptions(names).setValue(suite ?? s.language).setDisabled(Boolean(suite)).onChange((v) => save({ language: v })));
     if (!suite) mark(lang, 'language');
     mark(
       add(t.reset, t.resetDesc).addButton((btn) => {
         btn.buttonEl.classList.add('orbit-diagrams-btn');
-        btn.setButtonText(t.resetButton).onClick(() => save({ ...DEFAULTS }));
+        btn.setButtonText(t.resetButton).onClick(() => save(DEFAULTS));
       }),
       ...Object.keys(DEFAULTS),
     );
@@ -471,16 +430,24 @@ class DiagramsSettingTab extends PluginSettingTab {
 
 class DiagramsPlugin extends Plugin {
   async onload() {
-    this.settings = sanitizeSettings(await this.loadData());
+    configureI18n(() => this.t() === STRINGS.zh ? 'zh' : 'en');
+    this.shownWords = this.t();
+    this.redrawCmd = this.addCommand({
+      id: 'redraw', name: this.shownWords.redraw,
+      callback: () => { if (this.settings && !this.unloaded) this.redrawAll(true); },
+    });
+    const { state, data } = await readPluginData(this);
     if (this.unloaded) return;
-    for (const k of ['widths', 'watchers', 'deferred', 'lazyObservers', 'folderTexts']) this[k] = new Map();
-    for (const k of ['sources', 'mountedHandles', 'heatmaps', 'queued', 'folderMaps']) this[k] = new Set();
+    this.settings = sanitizeSettings(data);
+    this.settingsUnreadable = state === 'unreadable';
+    for (const k of ['sources', 'heatmapTargets', 'watchers', 'deferred', 'lazyObservers', 'folderTexts']) this[k] = new Map();
+    for (const k of ['mountedHandles', 'heatmaps', 'queued', 'folderMaps']) this[k] = new Set();
     const svgLru = createByteLru();
     Object.assign(this, {
       handles: new WeakMap(), palettes: new WeakMap(), fontsWatched: new WeakSet(),
       svgLru, renderCache: svgLru.map, styleVersion: 0, themeEpoch: 0, fontEpoch: 0,
       checkRunId: 0, checkQueue: Promise.resolve(), api: { check: (path) => this.check(path) },
-      lifetime: new AbortController(), folderRevision: 0, shownWords: this.t(), peleMode: isPele(),
+      lifetime: new AbortController(), folderRevision: 0, peleMode: isPele(),
     });
     globalThis[LIVE] = this;
 
@@ -524,7 +491,7 @@ class DiagramsPlugin extends Plugin {
       onTheme();
     });
 
-    this.redrawCmd = this.addCommand({ id: 'redraw', name: this.t().redraw, callback: () => this.redrawAll(true) });
+    this.followLanguage();
     this.settingTab = new DiagramsSettingTab(this.app, this);
     this.addSettingTab(this.settingTab);
     for (const event of SUITE_EVENTS) on(`orbit-${event}`, () => this.suiteChanged());
@@ -543,6 +510,8 @@ class DiagramsPlugin extends Plugin {
     this.unloaded = true;
     if (globalThis[LIVE] === this) delete globalThis[LIVE];
     this.lifetime?.abort();
+    this.restyles?.abort();
+    for (const map of this.folderMaps || []) map.onunload?.();
     this.cancelQueuedFrame?.();
     this.cancelThemeFrame?.();
     if (this.peleMode) {
@@ -559,6 +528,9 @@ class DiagramsPlugin extends Plugin {
     }
     for (const obs of this.lazyObservers?.values() || []) obs.disconnect();
     this.deferred?.clear();
+    this.sources?.clear();
+    this.heatmapTargets?.clear();
+    if (this.heatmapParses) this.heatmapParses.length = 0;
     this.svgLru?.clear();
     this.checkCache?.clear();
     if (!this.peleMode && this.watchers?.size) {
@@ -582,6 +554,10 @@ class DiagramsPlugin extends Plugin {
   sig() { return JSON.stringify([this.paletteFor(document).palette, this.settings.theme, this.settings.fit]); }
   attachPele(pele) { if (!this.unloaded && !this.peleOriginal && installPeleWrapper(this, pele) && this.layoutStarted) this.claim(); }
   foldersChanged() { this.folderRevision += 1; this.redrawFolderMaps(); }
+  folderMapError() {
+    const key = 'The folder map could not be drawn; the note is unchanged.';
+    return this.t() === STRINGS.zh ? __orbitUse("orbit-core/locales/shared/diagrams.js")[key] : key;
+  }
   folderMapText(src) { return __orbitUse("diagrams/src/folder-map.js").folderMapTextFor(this, src); }
   check(path) { return __orbitUse("diagrams/src/folder-map.js").runCheck(this, path); }
 
@@ -629,11 +605,11 @@ class DiagramsPlugin extends Plugin {
       mc.syncWatchers(this);
       this.purge({ unknownOnly: true });
     }
-    this.registerMarkdownPostProcessor((el) => {
+    this.registerMarkdownPostProcessor(__orbitUse("orbit-core/runtime/post-processor.js").guardedPostProcessor(this.app, this.manifest?.id || 'orbit-diagrams', (el) => {
       if (this.unloaded) return;
       if (el.classList?.contains('mermaid')) this.queue(el);
       this.scan(el);
-    });
+    }));
     return true;
   }
 
@@ -654,7 +630,7 @@ class DiagramsPlugin extends Plugin {
   }
 
   t() {
-    const ch = this.settings.language;
+    const ch = this.settings?.language ?? DEFAULTS.language;
     return STRINGS[this.identityLanguage() ?? (ch === 'auto' ? (moment.locale().startsWith('zh') ? 'zh' : 'en') : ch)] || STRINGS.en;
   }
 
@@ -700,8 +676,10 @@ class DiagramsPlugin extends Plugin {
 
   async onExternalSettingsChange() {
     if (this.unloaded || !this.settings) return;
-    let data;
-    try { data = await this.loadData(); } catch { return; }
+    const { state, data } = await readPluginData(this);
+    if (this.unloaded) return;
+    this.settingsUnreadable = state === 'unreadable';
+    if (this.settingsUnreadable) return;
     const next = sanitizeSettings(data);
     if (JSON.stringify(next) === JSON.stringify(this.settings)) return;
     const prev = this.settings;
@@ -727,6 +705,7 @@ class DiagramsPlugin extends Plugin {
     const signature = this.sig();
     if (signature !== this.signature) {
       this.signature = signature;
+      this.sources.clear();
       this.svgLru.clear();
       const mc = this.mc();
       this.mermaid.initialize(this.settings.theme ? mc.mermaidConfig(this.paletteFor(document).palette) : mc.obsidianConfig());
@@ -775,13 +754,15 @@ class DiagramsPlugin extends Plugin {
       if (entry.isIntersecting) near.set(handle, distFromView(entry.boundingClientRect, height));
       else near.delete(handle);
     }
-    if (near.size) this.inSlices(win, [...near].sort((a, b) => a[1] - b[1]).map(([h]) => h), (h) => h.start());
+    if (near.size) this.inSlices(win, [...near].sort((a, b) => a[1] - b[1]).map(([h]) => h), (h) => {
+      if (this.deferred.get(h.element) === h && winOf(h.element) === win) h.start();
+    });
   }
 
-  inSlices(win, handles, step) {
+  inSlices(win, handles, step, signal = this.lifetime.signal) {
     if (this.unloaded || !handles.length) return Promise.resolve();
     const fail = (err) => warn(this, 'mount-error', { engine: 'pele', name: err?.name });
-    return frame().sliceWork(handles, (h) => { try { step(h); } catch (err) { fail(err); } }, { win, signal: this.lifetime.signal }).catch(fail);
+    return frame().sliceWork(handles, (h) => { try { step(h); } catch (err) { fail(err); } }, { win, signal }).catch(fail);
   }
 
   pruneSoon() {
@@ -794,7 +775,11 @@ class DiagramsPlugin extends Plugin {
 
   pruneDeferred() {
     for (const [el, handle] of [...this.deferred]) if (!el.isConnected) this.undefer(handle);
-    for (const h of [...this.mountedHandles]) if (!this.deferred.has(h.element) && !h.element?.isConnected) this.mountedHandles.delete(h);
+    for (const h of [...this.mountedHandles]) {
+      if (this.deferred.has(h.element) || h.element?.isConnected) continue;
+      if (h.heatmap) h.inner?.park();
+      this.mountedHandles.delete(h);
+    }
   }
 
   undefer(handle) {
@@ -814,9 +799,10 @@ class DiagramsPlugin extends Plugin {
   }
 
   drawHeatmap(model, id) {
-    for (const doc of this.documents()) {
+    const target = this.heatmapTargets.get(id);
+    for (const doc of target?.doc ? [target.doc, ...this.documents()] : this.documents()) {
       const svg = doc.getElementById(id);
-      if (svg) return __orbitUse("diagrams/src/heatmap.js").drawHeatmap(model, svg, this.paletteFor(document).palette, this.widths.get(id) || 640);
+      if (svg) return __orbitUse("diagrams/src/heatmap.js").drawHeatmap(model, svg, this.paletteFor(doc).palette, target?.width || 640);
     }
   }
 
@@ -970,6 +956,7 @@ class DiagramsPlugin extends Plugin {
   restyleAll(all) {
     this.styleVersion += 1;
     if (this.unloaded) return;
+    const run = (this.restyles ||= frame().createRenderRun()).begin();
     const now = new Map();
     let unknown = false;
     for (const doc of this.documents()) {
@@ -980,6 +967,7 @@ class DiagramsPlugin extends Plugin {
           continue;
         }
         if (!handle.inner) continue;
+        this.mountedHandles.add(handle);
         if (this.deferrable(div) && !onScreen(div)) {
           handle.stale = true;
           this.defer(handle);
@@ -990,7 +978,9 @@ class DiagramsPlugin extends Plugin {
         now.get(win).push(handle);
       }
     }
-    for (const [win, handles] of now) this.inSlices(win, handles, (handle) => handle.restyle());
+    for (const [win, handles] of now) this.inSlices(win, handles, (handle) => {
+      if (this.mountedHandles.has(handle) && winOf(handle.element) === win) handle.restyle();
+    }, run.signal);
     if (unknown && this.peleWrapped) this.claim();
   }
 
@@ -1029,10 +1019,7 @@ class DiagramsPlugin extends Plugin {
   }
 }
 
-DiagramsPlugin.C = {
-  LIVE, SVG_NS, ID_TOKEN, LAZY_MARGIN, FOLDER_MAP, FRONT_MATTER,
-  winOf, unquote, hashKey, lruGet, lruSet, parseSvg, showErr, heatmapSource, diagnose, warn, perf,
-};
+DiagramsPlugin.C = C;
 DiagramsPlugin.DiagramsSettingTab = DiagramsSettingTab;
 DiagramsPlugin.DiagramHandle = DiagramHandle;
 module.exports = DiagramsPlugin;
@@ -1163,6 +1150,9 @@ class FullView extends Modal {
   rect() { return this.stage.getBoundingClientRect(); }
 
   onOpen() {
+    if (this.plugin.unloaded) return this.close();
+    this.closeOnUnload = () => this.close();
+    this.plugin.lifetime.signal.addEventListener('abort', this.closeOnUnload, { once: true });
     const t = this.plugin.t();
     const stage = this.stage = this.contentEl.createDiv({ cls: 'orbit-diagrams-stage' });
     const svg = this.view = this.svg.cloneNode(true);
@@ -1266,7 +1256,12 @@ class FullView extends Modal {
 
   apply() { this.view.style.transform = `translate(${this.x}px, ${this.y}px) scale(${this.scale})`; }
 
-  onClose() { this.cancelFit?.(); this.cancelFit = null; this.contentEl.empty(); }
+  onClose() {
+    this.plugin.lifetime.signal.removeEventListener('abort', this.closeOnUnload);
+    this.cancelFit?.();
+    this.cancelFit = null;
+    this.contentEl.empty();
+  }
 }
 
 module.exports = { isolateIds, isolateCopy, isolateSvgText, FullView };
@@ -1305,6 +1300,10 @@ function reportUncaught(win, error, event = FRAME_UNCAUGHT_EVENT, data = {}) {
   globalThis.console?.error?.(error);
 }
 
+const contained = (host, run, phase) => (...args) => {
+  try { run(...args); } catch (error) { reportUncaught(host, error, FRAME_CALLBACK_FAILED_EVENT, { phase }); }
+};
+
 function keyedTask(key) {
   if (key === undefined || key === null) return false;
   const kind = typeof key;
@@ -1323,7 +1322,8 @@ function later(win, run, delayMs) {
 
 const turnPools = new WeakMap();
 
-function postTurn(host, run) {
+function postTurn(host, callback, phase = "turn") {
+  const run = contained(host, callback, phase);
   let live = true;
   const Channel = host.MessageChannel;
   if (typeof Channel !== "function") {
@@ -1365,8 +1365,9 @@ function postTurn(host, run) {
   };
 }
 
-function requestFrame(host, run) {
-  if (hiddenWindow(host) || typeof host.requestAnimationFrame !== "function") return postTurn(host, run);
+function requestFrame(host, callback) {
+  if (hiddenWindow(host) || typeof host.requestAnimationFrame !== "function") return postTurn(host, callback, "frame");
+  const run = contained(host, callback, "frame");
   let frame = null, timer = null, live = true;
   const cancel = () => {
     live = false;
@@ -1379,7 +1380,8 @@ function requestFrame(host, run) {
   return cancel;
 }
 
-function requestIdle(host, run, timeoutMs) {
+function requestIdle(host, callback, timeoutMs) {
+  const run = contained(host, callback, "idle");
   if (typeof host.requestIdleCallback === "function") {
     try {
       const handle = host.requestIdleCallback(run, { timeout: Math.max(1, Number(timeoutMs) || 1) });
@@ -1656,6 +1658,7 @@ module.exports = { ERROR_NAME_MAX_CHARS, ERROR_CODE_MAX_CHARS, ERROR_MESSAGE_MAX
 const HIDDEN_DELAY_MS = 1000;
 const FALLBACK_MS = 16;
 const FRAME_BATCH_FALLBACK_MS = 100;
+const WAKE_RECHECK_MS = 15 * 60000;
 
 const hiddenWindow = win => { try { return win?.document?.hidden === true; } catch { return false; } };
 const closedWindow = win => { try { return win?.closed === true; } catch { return true; } };
@@ -1712,6 +1715,8 @@ function frameBatched(fn, getWindow = null) {
   return call;
 }
 
+const wakeDelay = (at, now = Date.now()) => (Number.isFinite(at) ? Math.min(WAKE_RECHECK_MS, Math.max(0, at - now)) : null);
+
 const yieldQueues = new WeakMap();
 
 function yieldTurnOn(host = globalThis) {
@@ -1743,7 +1748,7 @@ function yieldTurnOn(host = globalThis) {
 
 const yieldTurn = () => yieldTurnOn(globalThis);
 
-module.exports = { FRAME_BATCH_FALLBACK_MS, HIDDEN_DELAY_MS, frameBatched, hiddenWindow, yieldTurn, yieldTurnOn };
+module.exports = { FRAME_BATCH_FALLBACK_MS, HIDDEN_DELAY_MS, WAKE_RECHECK_MS, frameBatched, hiddenWindow, wakeDelay, yieldTurn, yieldTurnOn };
 
 },
 "orbit-core/ui/image-clipboard.js": (module, exports) => {
@@ -1803,11 +1808,8 @@ function positiveNum(v) {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
-function parseNumericAttr(tag, name) {
-  const m = new RegExp(`\\b${name}\\s*=\\s*["']([^"']+)["']`, 'i').exec(tag);
-  if (!m) return 0;
-  const raw = m[1].trim();
-  return raw.endsWith('%') ? 0 : positiveNum(raw);
+function numericSize(value = '') {
+  return value.trim().endsWith('%') ? 0 : positiveNum(value);
 }
 
 function parseViewBoxString(raw) {
@@ -1820,26 +1822,26 @@ function parseViewBoxString(raw) {
 
 function normalizeSvgMarkup(svgText) {
   const raw = String(svgText ?? '');
-  const open = /<svg\b[^>]*>/i.exec(raw);
+  const open = /<svg(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>/i.exec(raw);
   if (!open) return { markup: raw, width: 0, height: 0 };
   let tag = open[0];
-  let w = parseNumericAttr(tag, 'width');
-  let h = parseNumericAttr(tag, 'height');
-  const vbAttr = /\bviewBox\s*=\s*["']([^"']+)["']/i.exec(tag);
-  const vb = vbAttr ? parseViewBoxString(vbAttr[1]) : null;
-  if ((!w || !h) && vb) {
-    w = w || vb.w;
-    h = h || vb.h;
+  const attrs = new Map(), attribute = /\s([^\s=/>]+)\s*=\s*("[^"]*"|'[^']*')/g;
+  for (const match of tag.matchAll(attribute)) {
+    attrs.set(match[1].toLowerCase(), match[2].slice(1, -1));
   }
+  const vb = parseViewBoxString(attrs.get('viewbox'));
+  const width = numericSize(attrs.get('width')), height = numericSize(attrs.get('height'));
+  const w = width || vb?.w || 0, h = height || vb?.h || 0;
   const additions = [];
-  if (!/\bxmlns\s*=/i.test(tag)) additions.push(`xmlns="${SVG_NS}"`);
-  if (w && !parseNumericAttr(tag, 'width')) {
-    tag = tag.replace(/\s+width\s*=\s*["'][^"']*["']/i, '');
-    additions.push(`width="${w}"`);
-  }
-  if (h && !parseNumericAttr(tag, 'height')) {
-    tag = tag.replace(/\s+height\s*=\s*["'][^"']*["']/i, '');
-    additions.push(`height="${h}"`);
+  if (!attrs.has('xmlns')) additions.push(`xmlns="${SVG_NS}"`);
+  if (w && !width) additions.push(`width="${w}"`);
+  if (h && !height) additions.push(`height="${h}"`);
+  if ((w && !width) || (h && !height)) {
+    tag = tag.replace(attribute, (attr, name) => {
+      if (name.toLowerCase() === 'width' && w && !width) return '';
+      if (name.toLowerCase() === 'height' && h && !height) return '';
+      return attr;
+    });
   }
   if (additions.length) {
     const closeIdx = tag.endsWith('/>') ? tag.length - 2 : tag.length - 1;
@@ -2116,7 +2118,7 @@ module.exports = {
 "diagrams/src/heatmap.js": (module, exports) => {
 'use strict';
 
-const { C } = __orbitUse("diagrams/src/plugin.js");
+const C = __orbitUse("diagrams/src/constants.js");
 
 const SEQ = {
   light: ['#e8f1fd', '#9ec5f4', '#5598e7', '#256abf', '#0d366b'],
@@ -2453,7 +2455,6 @@ function drawHeatmap(model, svg, palette, width) {
 }
 
 function heatmapDefinition() {
-  const parsed = new Map();
   const db = {
     model: null, title: '', accTitle: '', accDescr: '',
     clear: () => Object.assign(db, { model: null, title: '', accTitle: '', accDescr: '' }),
@@ -2471,15 +2472,22 @@ function heatmapDefinition() {
         const model = parseHeatmap(text);
         for (const k of ['title', 'accTitle', 'accDescr']) if (db[k] && !model[k]) model[k] = db[k];
         db.model = model;
-        C.lruSet(parsed, text, model, 128);
+        const plugin = globalThis[C.LIVE];
+        if (!plugin) return;
+        const parsed = plugin.heatmapParses ||= [];
+        parsed.push({ text, model });
+        if (parsed.length > 128) parsed.shift();
       },
     },
     renderer: {
       draw: (text, id, _ver, diag) => {
         const plugin = globalThis[C.LIVE];
         if (!plugin) throw new Error('No Diagrams');
-        const hit = text && parsed.get(text);
-        if (text) parsed.delete(text);
+        const parsed = plugin.heatmapParses || [];
+        const title = plugin.heatmapTargets.get(id)?.title;
+        let index = parsed.findIndex(item => item.text === text && item.model.title === title);
+        if (index < 0) index = parsed.findIndex(item => item.text === text);
+        const hit = index < 0 ? null : parsed.splice(index, 1)[0].model;
         const model = hit || (text ? parseHeatmap(text) : null) || diag?.db?.model || db.model;
         if (model) plugin.drawHeatmap(model, id);
       },
@@ -2496,22 +2504,26 @@ function roomOf(el) {
 class HeatmapMount {
   constructor(plugin, element, source, options) {
     Object.assign(this, { plugin, element, source, options: options || {}, drawn: null, id: `orbit-heatmap-${++hmSeq}` });
-    this.observe();
     this.draw();
-    if (!this.parked && !this.destroyed) plugin.heatmaps.add(this);
-    plugin.watchFonts(element.ownerDocument);
+    this.observe();
   }
 
   observe() {
     const { plugin, element: el } = this;
-    if (plugin.unloaded) return;
+    if (this.destroyed || plugin.unloaded || !el.isConnected) return this.park();
     const win = C.winOf(el);
-    if (this.parked) { this.parked = false; plugin.heatmaps.add(this); }
+    if (!plugin.heatmaps.has(this)) {
+      if (this.parked) this.parked = false;
+      plugin.heatmaps.add(this);
+      plugin.watchFonts(el.ownerDocument);
+    }
     if (win === this.win || !win.ResizeObserver) return;
     this.observer?.disconnect();
     this.win = win;
-    this.observer = new win.ResizeObserver((es) => (el.isConnected ? this.refresh(false, es?.[es.length - 1]?.contentRect?.width) : this.park()));
-    this.observer.observe(el);
+    const observer = this.observer = new win.ResizeObserver((es) => {
+      if (observer === this.observer) this.refresh(false, es?.[es.length - 1]?.contentRect?.width);
+    });
+    observer.observe(el);
   }
 
   stop() { this.observer?.disconnect(); this.observer = this.win = null; this.plugin.heatmaps.delete(this); }
@@ -2596,11 +2608,153 @@ module.exports = {
 };
 
 },
+"diagrams/src/constants.js": (module, exports) => {
+'use strict';
+
+const LIVE = Symbol.for('orbit-diagrams.live');
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const ID_TOKEN = '\0oid\0';
+const LAZY_MARGIN = '300px 0px';
+const FOLDER_MAP = 'orbit-folders';
+const FRONT_MATTER = /^-{3}\s*[\n\r][\s\S]*?[\n\r]-{3}\s*[\n\r]+/;
+
+const winOf = (el) => el?.ownerDocument?.defaultView || window;
+
+function unquote(str) {
+  const text = String(str ?? '').trim();
+  return text.length > 1 && text[0] === '"' && text.endsWith('"') ? text.slice(1, -1) : text;
+}
+
+function hashKey(input) {
+  const str = String(input ?? '');
+  let a = 2166136261;
+  let b = 2654435769;
+  for (let i = 0; i < str.length; i += 1) {
+    const code = str.charCodeAt(i);
+    a = Math.imul(a ^ code, 16777619);
+    b = Math.imul(b ^ (code + i), 2246822519);
+  }
+  return `${(a >>> 0).toString(36)}-${(b >>> 0).toString(36)}-${str.length}`;
+}
+
+function lruGet(map, key) {
+  const v = map.get(key);
+  if (v !== undefined) { map.delete(key); map.set(key, v); }
+  return v;
+}
+
+function lruSet(map, key, val, limit) {
+  map.delete(key);
+  map.set(key, val);
+  if (map.size > limit) map.delete(map.keys().next().value);
+}
+
+function parseSvg(doc, html) {
+  if (typeof DOMParser === 'undefined' || !doc?.importNode) return null;
+  const n = new DOMParser().parseFromString(html, 'text/html').body?.firstElementChild;
+  return n ? doc.importNode(n, true) : null;
+}
+
+function showErr(el, err) {
+  const b = el.ownerDocument.createElement('div');
+  b.className = 'pele pele-error';
+  b.textContent = String(err?.message || err);
+  el.replaceChildren(b);
+}
+
+function heatmapSource(text) {
+  const head = FRONT_MATTER.exec(text);
+  const body = head ? text.slice(head[0].length) : text;
+  const first = body.split(/\r?\n/).find((l) => l.trim() && !/^\s*%%/.test(l));
+  if (!first || !/^\s*heatmap\b/i.test(first)) return null;
+  const title = head ? /^\s*title\s*:\s*(.+?)\s*$/m.exec(head[0])?.[1] : '';
+  return { body, title: title ? unquote(title) : '' };
+}
+
+function diagnose(plugin, level, event, ms, data) {
+  const sink = plugin?.app?.orbitDiagnostics;
+  if (!sink || Number(sink.version) < 1 || typeof sink.push !== 'function') return;
+  const id = plugin.manifest?.id || 'orbit-diagrams';
+  try {
+    if (!plugin.diagnosticsAttached && !plugin.unloaded) { sink.attach?.(id); plugin.diagnosticsAttached = sink; }
+    sink.push({ plugin: id, build: plugin.manifest?.version, level, event, ms, data });
+  } catch {}
+}
+
+const warn = (p, ev, data) => diagnose(p, 'warn', `diagrams.${ev}`, undefined, data);
+const perf = (p, ev, t0, data) => { const ms = performance.now() - t0; if (ms >= 100) diagnose(p, 'perf', `diagrams.${ev}`, ms, data); };
+
+function releaseDiagnostics(plugin) {
+  const sink = plugin.diagnosticsAttached;
+  if (!sink) return;
+  plugin.diagnosticsAttached = null;
+  try { Promise.resolve(sink.detach?.(plugin.manifest?.id || 'orbit-diagrams')).catch(() => {}); } catch {}
+}
+
+module.exports = {
+  LIVE, SVG_NS, ID_TOKEN, LAZY_MARGIN, FOLDER_MAP, FRONT_MATTER,
+  winOf, unquote, hashKey, lruGet, lruSet, parseSvg, showErr, heatmapSource, diagnose, releaseDiagnostics, warn, perf,
+};
+
+},
+"orbit-core/runtime/post-processor.js": (module, exports) => {
+"use strict";
+
+const { errorFields } = __orbitUse("orbit-core/runtime/error-fields.js");
+const { reportRecord } = __orbitUse("orbit-core/runtime/report.js");
+
+const POST_PROCESSOR_FAILED_EVENT = "markdown.post-processor-failed";
+const POST_PROCESSOR_REPORT_INTERVAL_MS = 60000;
+const POST_PROCESSOR_MESSAGES_KEPT = 50;
+const reports = new WeakMap();
+
+const steadyNow = () => (typeof globalThis.performance?.now === "function" ? globalThis.performance.now() : Date.now());
+
+function report(app, plugin, error, at) {
+  const fields = errorFields(error), holder = app && typeof app === "object" ? app : globalThis, key = `${plugin}\u0000${fields.message}`;
+  let known = reports.get(holder);
+  if (!known) reports.set(holder, (known = new Map()));
+  const last = known.get(key);
+  if (last && at - last.at < POST_PROCESSOR_REPORT_INTERVAL_MS) { last.suppressed += 1; return; }
+  known.delete(key);
+  known.set(key, { at, suppressed: 0 });
+  while (known.size > POST_PROCESSOR_MESSAGES_KEPT) known.delete(known.keys().next().value);
+  const data = last?.suppressed ? { suppressed: last.suppressed, error: fields } : { error: fields };
+  reportRecord(app, { plugin, level: "error", event: POST_PROCESSOR_FAILED_EVENT, data }, error);
+}
+
+function guardedPostProcessor(app, plugin, fn, { now = steadyNow } = {}) {
+  if (typeof plugin !== "string" || !plugin) throw new TypeError("guardedPostProcessor needs the plugin's ID.");
+  if (typeof fn !== "function") throw new TypeError("guardedPostProcessor needs a post-processor function.");
+  const failed = error => { report(app, plugin, error, now()); };
+  return function guarded(...args) {
+    let result;
+    try { result = fn.apply(this, args); } catch (error) { failed(error); return undefined; }
+    return typeof result?.then === "function" ? Promise.resolve(result).catch(failed) : result;
+  };
+}
+
+module.exports = { POST_PROCESSOR_FAILED_EVENT, POST_PROCESSOR_REPORT_INTERVAL_MS, POST_PROCESSOR_MESSAGES_KEPT, guardedPostProcessor };
+
+},
+"orbit-core/runtime/report.js": (module, exports) => {
+"use strict";
+
+function reportRecord(app, record, error) {
+  try {
+    if (typeof app?.orbitDiagnostics?.push === "function") { app.orbitDiagnostics.push(record); return; }
+  } catch {}
+  globalThis.console?.error?.(error ?? record);
+}
+
+module.exports = { reportRecord };
+
+},
 "diagrams/src/folder-map.js": (module, exports) => {
 'use strict';
 
-const { Component, MarkdownRenderChild, MarkdownRenderer } = require('obsidian');
-const { C } = __orbitUse("diagrams/src/plugin.js");
+const { Component, MarkdownRenderChild, MarkdownRenderer, Notice } = require('obsidian');
+const C = __orbitUse("diagrams/src/constants.js");
 const { agentFolderOf, isNeverMappedPath } = __orbitUse("orbit-core/collab/vault-paths.js");
 const { fencedBlocks } = __orbitUse("orbit-core/markdown/fences.js");
 
@@ -2771,6 +2925,7 @@ class FolderMap extends MarkdownRenderChild {
   onunload() {
     this.unloaded = true;
     this.version += 1;
+    this.cancelPending?.();
     this.observer?.disconnect();
     this.plugin.folderMaps.delete(this);
     this.drawn?.unload();
@@ -2785,43 +2940,69 @@ class FolderMap extends MarkdownRenderChild {
 
   async draw() {
     const plugin = this.plugin;
-    const dead = () => this.unloaded || plugin.unloaded;
-    if (dead()) return;
+    if (this.unloaded || plugin.unloaded) return;
     this.stale = false;
     const t0 = performance.now();
     const text = plugin.folderMapText(this.source);
     if (text === this.text) return;
     this.text = text;
     const ver = ++this.version;
+    this.cancelPending?.();
+    const current = () => !this.unloaded && !plugin.unloaded && ver === this.version;
     const host = this.containerEl;
     const old = host.firstElementChild;
+    const forget = (err) => {
+      if (!current()) return;
+      this.text = null;
+      this.stale = true;
+      if (!err || !host.isConnected) return;
+      C.warn(plugin, 'folder-map-error', { name: err.name });
+      if (!this.drawn) C.showErr(host, plugin.folderMapError());
+      else if (!this.warned && typeof Notice === 'function') new Notice(plugin.folderMapError());
+      this.warned = true;
+    };
     const handle = this.drawn && plugin.peleMode && plugin.handles.get(old?.querySelector('.mermaid'));
     if (handle) {
-      try { handle.update(text); } catch (err) { C.warn(plugin, 'folder-map-error', { name: err?.name }); }
-      return C.perf(plugin, 'folder-map', t0, { folders: (text.match(/\["/g) || []).length });
+      try {
+        handle.update(text);
+        if (handle.error) return forget(handle.error);
+      } catch (err) { return forget(err); }
+    } else {
+      const next = host.createDiv({ cls: 'orbit-folder-map-body' });
+      const comp = new Component();
+      if (old) next.addClass('is-pending');
+      let cancelFrames;
+      const drop = this.cancelPending = () => {
+        if (this.cancelPending !== drop) return;
+        this.cancelPending = null;
+        cancelFrames?.();
+        comp.unload();
+        next.remove();
+      };
+      try {
+        comp.load();
+        await MarkdownRenderer.render(plugin.app, `\`\`\`mermaid\n${text}\n\`\`\``, next, this.sourcePath, comp);
+        if (old && current() && host.isConnected) {
+          const { nextFrame } = __orbitUse("orbit-core/runtime/frame.js");
+          const win = host.ownerDocument?.defaultView;
+          await new Promise((resolve) => {
+            let cancel = nextFrame(win, () => { cancel = nextFrame(win, resolve); });
+            cancelFrames = () => { cancel(); resolve(); };
+          });
+        }
+        if (!current() || !host.isConnected || next.parentElement !== host) { drop(); return forget(); }
+        if (old?.querySelector('svg') && !next.querySelector('svg')) throw new Error('missing-drawing');
+      } catch (err) {
+        drop();
+        return forget(err);
+      }
+      this.cancelPending = null;
+      old?.remove();
+      next.removeClass('is-pending');
+      this.drawn?.unload();
+      this.drawn = comp;
     }
-    const next = host.createDiv({ cls: 'orbit-folder-map-body' });
-    const comp = new Component();
-    if (old) next.addClass('is-pending');
-    comp.load();
-    let failed = false;
-    try { await MarkdownRenderer.render(plugin.app, `\`\`\`mermaid\n${text}\n\`\`\``, next, this.sourcePath, comp); }
-    catch (err) { failed = true; C.warn(plugin, 'folder-map-error', { name: err?.name }); }
-    const drop = () => { comp.unload(); next.remove(); };
-    const forget = () => { this.text = null; this.stale = true; };
-    if (dead() || ver !== this.version) return drop();
-    if (!host.isConnected) { drop(); return forget(); }
-    if (old) {
-      const { nextFrame } = __orbitUse("orbit-core/runtime/frame.js");
-      const win = host.ownerDocument?.defaultView;
-      await new Promise((resolve) => nextFrame(win, () => nextFrame(win, resolve)));
-    }
-    if (dead() || ver !== this.version) return drop();
-    for (const child of [...host.children]) if (child !== next) child.remove();
-    next.removeClass('is-pending');
-    this.drawn?.unload();
-    this.drawn = comp;
-    if (failed) forget();
+    this.warned = false;
     C.perf(plugin, 'folder-map', t0, { folders: (text.match(/\["/g) || []).length });
   }
 }
@@ -2868,41 +3049,52 @@ async function validateChart(plugin, src, line, count, isFile) {
   } else {
     const tmp = document.body.createDiv({ cls: 'mermaid orbit-diagrams-temp' });
     tmp.style.cssText = 'width:700px;visibility:hidden;position:absolute';
+    const remove = () => tmp.remove();
+    plugin.lifetime.signal.addEventListener('abort', remove, { once: true });
     try {
       const type = plugin.mermaid.detectType(src);
       await plugin.mermaid.render(`mcheck${Math.random().toString(16).slice(2, 12)}`, src, tmp);
       rec = { eng, ok: true, type };
     } catch (err) {
       rec = { eng, ok: false, error: String(err?.message || err).split('\n').slice(0, 3).join(' ') };
-    } finally { tmp.remove(); }
+    } finally {
+      plugin.lifetime.signal.removeEventListener('abort', remove);
+      remove();
+    }
   }
-  C.lruSet(cache, key, rec, 256);
+  if (!plugin.unloaded) C.lruSet(cache, key, rec, 256);
   return toEntry(rec, line, count, isFile);
 }
 
 function runCheck(plugin, pathOrText) {
   const input = String(pathOrText ?? '');
-  const runId = (plugin.checkRunId = (plugin.checkRunId || 0) + 1);
-  const setReport = (val) => {
-    (typeof window !== 'undefined' ? window : globalThis).orbitDiagramsCheck = val;
-  };
-  setReport({ status: 'running', runId, path: input });
+  const runId = plugin.checkRunId + 1;
+  const failure = error => ({ path: input, blocks: 0, failed: 1, results: [{ line: 0, ok: false, error }] });
+  const cancelled = { status: 'cancelled', runId, ...failure('Diagrams was unloaded.') };
+  if (plugin.unloaded) return Promise.resolve(cancelled);
+  plugin.checkRunId = runId;
+  const target = typeof window !== 'undefined' ? window : globalThis;
+  const running = target.orbitDiagramsCheck = { status: 'running', runId, path: input };
   const finish = (result) => {
-    const full = { status: 'done', runId, ...result };
-    if (plugin.checkRunId === runId) setReport(full);
+    const full = plugin.unloaded ? cancelled : { status: 'done', runId, ...result };
+    if (target.orbitDiagramsCheck === running) target.orbitDiagramsCheck = full;
     return full;
   };
-  const fail = (error) => finish({ path: input, blocks: 0, failed: 1, results: [{ line: 0, ok: false, error }] });
+  const fail = (error) => finish(failure(error));
 
   const run = async () => {
+    if (plugin.unloaded) return cancelled;
     const vault = plugin.app.vault;
     const file = vault.getAbstractFileByPath(input);
     if (file && !('extension' in file)) return fail('Folder, not a note.');
     if (!file && !input.includes('\n') && /\.(md|canvas)$/i.test(input.trim())) return fail('Note not found.');
     if (!(await plugin.loadRenderer())) return fail('Renderer unavailable.');
+    if (plugin.unloaded) return cancelled;
     if (!plugin.peleMode && plugin.app.loadLocalStorage?.('mermaid-vault-trust') !== true) return fail('Vault not trusted.');
+    const source = file ? await vault.cachedRead(file) : input;
+    if (plugin.unloaded) return cancelled;
     const blocks = file
-      ? fencedBlocks(await vault.cachedRead(file)).flatMap((b) => {
+      ? fencedBlocks(source).flatMap((b) => {
         const lang = String(b.info || '').trim().split(/\s+/)[0].toLowerCase();
         return lang === 'mermaid' || lang === C.FOLDER_MAP ? [{ line: b.line + 1, lang, src: b.body, n: b.body.split('\n').length }] : [];
       })
@@ -2911,6 +3103,7 @@ function runCheck(plugin, pathOrText) {
     const lookup = file ? vaultLookup(vault) : null;
     const results = [];
     for (const block of blocks) {
+      if (plugin.unloaded) return cancelled;
       if (block.lang !== C.FOLDER_MAP) {
         results.push(await validateChart(plugin, block.src, block.line, block.n, Boolean(file)));
         continue;
@@ -2929,7 +3122,15 @@ function runCheck(plugin, pathOrText) {
   };
 
   const settled = () => run().catch((err) => fail(firstLine(err)));
-  return (plugin.checkQueue = (plugin.checkQueue || Promise.resolve()).then(settled, settled));
+  const { signal } = plugin.lifetime;
+  let cancel;
+  const stopped = new Promise(resolve => {
+    cancel = () => resolve(finish());
+    signal.addEventListener('abort', cancel, { once: true });
+  });
+  const queued = plugin.checkQueue.then(settled, settled);
+  plugin.checkQueue = Promise.race([queued, stopped]).finally(() => signal.removeEventListener('abort', cancel));
+  return plugin.checkQueue;
 }
 
 module.exports = { parseFolderMap, validateFolderMapSource, folderByName, folderMapText, folderMapTextFor, FolderMap, runCheck };
@@ -2952,15 +3153,15 @@ function isFenceClose(line, open) {
   return Boolean(m && m[1][0] === open.char && m[1].length >= open.length);
 }
 const isMathFenceLine = line => /^ {0,3}\$\$/.test(String(line || ""));
-function closesMathBlock(line) {
-  const text = String(line ?? "");
-  for (let i = text.indexOf("$$"); i >= 0; i = text.indexOf("$$", i + 2)) {
+function mathClose(text, from = 0, end = text.length) {
+  for (let i = text.indexOf("$$", from); i >= 0 && i < end; i = text.indexOf("$$", i + 1)) {
     let slashes = 0;
     for (let j = i - 1; j >= 0 && text[j] === "\\"; j--) slashes++;
-    if (slashes % 2 === 0) return true;
+    if (slashes % 2 === 0) return i;
   }
-  return false;
+  return -1;
 }
+const closesMathBlock = line => mathClose(String(line ?? "")) >= 0;
 function opensMathBlock(line) {
   const text = String(line ?? ""), opener = /^ {0,3}\$\$/.exec(text);
   return Boolean(opener) && !closesMathBlock(text.slice(opener[0].length));
@@ -2991,32 +3192,154 @@ function obsidianCommentMarks(line) {
 }
 const startsObsidianComment = line => /^\s*%%/.test(String(line ?? ""));
 
-function htmlCommentLeavesOpen(line, alreadyOpen) {
-  let pos = 0, open = alreadyOpen;
-  while (pos < line.length) {
-    const idx = line.indexOf(open ? "-->" : "<!--", pos);
-    if (idx < 0) return open;
-    pos = idx + (open ? 3 : 4);
-    open = !open;
+const ITEM_PREFIX = /^( {0,3}(?:[-*+]|\d{1,9}[.)])(?: {1,4}(?! )|[ \t]))(?:\[[^\]]\][ \t]+)?/;
+const QUOTE = /^ {0,3}> ?/;
+const TAB = 4;
+const indentOf = text => /^[ \t]*/.exec(text)[0].length;
+const columnAfter = (column, char) => column + (char === "\t" ? TAB - column % TAB : 1);
+const columnsOf = text => Array.from(text).reduce(columnAfter, 0);
+function takeColumns(text, width) {
+  let at = 0, columns = 0;
+  while (columns < width && (text[at] === " " || text[at] === "\t")) columns = columnAfter(columns, text[at++]);
+  return { columns, rest: text.slice(at) };
+}
+const isDeep = text => takeColumns(text, TAB).columns === TAB;
+function inContainers(line, scope) {
+  const levels = [];
+  let rest = line;
+  for (const level of scope) {
+    if (level === ">") {
+      const quote = QUOTE.exec(rest);
+      if (!quote) break;
+      rest = rest.slice(quote[0].length);
+      levels.push(level);
+    } else {
+      const inner = takeColumns(rest, level), least = Math.min(level, TAB);
+      if (inner.columns < least && inner.rest && !(inner.columns && scope[levels.length + 1] === ">" && inner.rest[0] === ">")) break;
+      rest = inner.rest;
+      levels.push(rest ? Math.min(level, Math.max(least, inner.columns)) : level);
+    }
+  }
+  return { rest, levels };
+}
+const OWN_START = /^ {0,3}(?:(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)|#{1,6}(?:[ \t]|$)|`{3}|~{3}|(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$)/;
+const OWN_BLOCK = /^ {0,3}(?:>|%%(?!.*%%)|<!--(?!.*-->))/;
+const hasText = line => /[^\s>]/.test(line);
+function leaves({ rest, levels }, scope, above, open) {
+  if (levels.length === scope.length) return false;
+  return scope.includes(">", levels.length) || !hasText(above) || !rest.trim() || OWN_START.test(rest) || (!open && OWN_BLOCK.test(rest));
+}
+function blockTracker() {
+  let scope = [], open = null;
+  return (line, above) => {
+    const inside = inContainers(line, scope), left = leaves(inside, scope, above, open);
+    if (left) open = null;
+    if (left || inside.levels.length === scope.length) scope = inside.levels;
+    const outer = scope.length;
+    let { rest } = inside;
+    if (open) {
+      const fenceClose = isFenceClose(rest, open);
+      if (fenceClose) open = null;
+      return { code: { open, fenceOpen: false, fenceClose } };
+    }
+    for (;;) {
+      const quote = QUOTE.exec(rest), marker = quote || ITEM_PREFIX.exec(rest);
+      if (!marker) break;
+      scope.push(quote ? ">" : columnsOf(marker[1]));
+      rest = rest.slice(marker[0].length);
+    }
+    const code = parseFenceOpen(rest);
+    if (!code) return { scope, content: rest };
+    open = {
+      ...code, kind: "code", marker: code.char.repeat(code.length), info: code.info.trim(),
+      scope: scope.slice(), indent: indentOf(rest), itemStart: scope.slice(outer).some(level => level !== ">"),
+    };
+    return { code: { open, fenceOpen: true, fenceClose: false } };
+  };
+}
+function fenceTracker() {
+  const track = blockTracker();
+  let above = "";
+  return line => {
+    const { code = null } = track(line, above);
+    above = line;
+    return code;
+  };
+}
+function scanComments(content, offset, scope, start, open, f) {
+  const first = indentOf(content);
+  let at = f.mathEnd === undefined ? 0 : f.mathEnd - offset;
+  while (at < content.length || open) {
+    if (!open) {
+      if (content[at] === "`") { at = codeSpanEnd(content, at); continue; }
+      const html = content.startsWith("<!--", at);
+      if (!html && !content.startsWith("%%", at)) { at++; continue; }
+      open = { kind: html ? "html" : "comment", start, scope: scope.slice(), inline: at !== first };
+    }
+    const html = open.kind === "html", close = html ? "-->" : "%%";
+    const end = content.indexOf(close, at + (open.start === start ? html ? 4 : 2 : 0));
+    if (open.start < start || !open.inline) {
+      f.protected = f.inComment = true;
+      f.hidden = !html;
+    }
+    const to = end < 0 ? content.length : end + close.length;
+    (f.comments ||= []).push([offset + at, offset + to]);
+    if (end < 0) break;
+    open = null;
+    at = to;
   }
   return open;
 }
-function scanLineProtection(lines) {
-  const flags = Array.from({ length: lines.length }, () => ({ protected: false, inFence: false, inMath: false, inComment: false, isFenceEdge: false }));
-  let fence = null, inMath = false, inComment = false;
-  for (let i = 0; i < lines.length; i++) {
-    const line = String(lines[i] ?? ""), f = flags[i];
-    if (fence) { f.protected = f.inFence = true; if (isFenceClose(line, fence)) { f.isFenceEdge = true; fence = null; } continue; }
-    if (inMath) { f.protected = f.inMath = true; if (closesMathBlock(line)) { f.isFenceEdge = true; inMath = false; } continue; }
-    if (inComment) { f.protected = f.inComment = true; inComment = htmlCommentLeavesOpen(line, true); continue; }
-    const opened = parseFenceOpen(line);
-    if (opened) { f.protected = f.inFence = f.isFenceEdge = true; fence = opened; continue; }
-    if (isMathFenceLine(line)) { f.protected = f.inMath = f.isFenceEdge = true; if (opensMathBlock(line)) inMath = true; continue; }
-    if (/^\s*<!--/.test(line)) { f.protected = f.inComment = true; inComment = htmlCommentLeavesOpen(line, false); }
-    else if (line.includes("<!--") && !line.slice(0, line.indexOf("<!--")).includes("`")) inComment = htmlCommentLeavesOpen(line, false);
-  }
-  return flags;
+const breaksInlineComment = text => !text.trim() || parseFenceOpen(text) || isMathFenceLine(text) || /^ {0,3}(?:<!--|%%[ \t]*\S)/.test(text);
+function endsAbove(open, inside, above) {
+  if (open.kind === "indented") return Boolean(inside.rest.trim()) && !isDeep(inside.rest);
+  return leaves(inside, open.scope, above, open) || Boolean(open.inline && breaksInlineComment(inside.rest));
 }
+function lineClassifier() {
+  const track = blockTracker();
+  let open = null, index = 0, line = "", indented = false;
+  return raw => {
+    const i = index++, above = line;
+    line = String(raw ?? "").replace(/\r$/, "");
+    const f = { protected: false, inFence: false, inMath: false, inComment: false, hidden: false, isFenceEdge: false, open: null };
+    const inside = open && inContainers(line, open.scope);
+    if (open && endsAbove(open, inside, above)) open = null;
+    const { scope, content, code } = open ? { scope: open.scope, content: inside.rest } : track(line, above);
+    if (code) {
+      if (code.fenceOpen) code.open.start = i;
+      f.inFence = f.protected = true;
+      f.isFenceEdge = code.fenceOpen || code.fenceClose;
+      return Object.assign(f, code);
+    }
+    const offset = line.length - content.length, text = content.trim();
+    f.stripped = content;
+    if (text) indented = isDeep(content) && (indented || !hasText(above));
+    if (!open && indented && (parseFenceOpen(text) || isMathFenceLine(text))) open = { kind: "indented", start: i, scope: scope.slice(), fence: parseFenceOpen(text) };
+    if (open?.kind === "indented") {
+      const { fence, start } = open;
+      if (fence ? start < i && isFenceClose(text, fence) : mathClose(text, start < i ? 0 : 2) >= 0) open = null;
+      f.inFence = f.protected = true;
+      f.open = open;
+      return f;
+    }
+    if (open?.kind === "math" || (!open && isMathFenceLine(content))) {
+      f.inMath = f.protected = true;
+      const close = mathClose(content, open ? 0 : content.indexOf("$$") + 2);
+      if (close < 0) {
+        if (!open) { f.fenceOpen = f.isFenceEdge = true; open = { kind: "math", start: i, scope: scope.slice() }; }
+        f.open = open;
+        return f;
+      }
+      f.fenceClose = f.isFenceEdge = true;
+      f.mathEnd = offset + close + 2;
+      open = null;
+    }
+    if (open || content.includes("<!--") || content.includes("%%")) open = scanComments(content, offset, scope, i, open, f);
+    f.open = open;
+    return f;
+  };
+}
+const scanLineProtection = lines => Array.from(lines, lineClassifier());
 function unquoteFenceLine(line) {
   const raw = String(line || ""), prefix = QUOTE_PREFIX.exec(raw)[0];
   return { depth: (prefix.match(/>/g) || []).length, rest: raw.slice(prefix.length) };
@@ -3031,29 +3354,180 @@ function fenceCloses(open, line) {
 }
 const fenceLeft = (open, line) => unquoteFenceLine(line).depth < open.depth;
 function fencedBlocks(text) {
-  const lines = String(text ?? "").replace(/^\uFEFF/, "").split(/\r?\n/), blocks = [];
+  const { body: source, offset } = __orbitUse("orbit-core/markdown/frontmatter.js").splitFrontmatter(String(text ?? ""), null);
+  const lines = source.split(/\r?\n/), blocks = [], flags = scanLineProtection(lines);
   for (let i = 0; i < lines.length; i++) {
-    const open = fenceOpener(lines[i]);
-    if (!open) continue;
+    const open = flags[i].open;
+    if (!flags[i].fenceOpen || open?.kind !== "code") continue;
     const body = [];
-    let end = i + 1;
-    for (; end < lines.length; end++) {
-      if (fenceLeft(open, lines[end])) { end--; break; }
-      if (fenceCloses(open, lines[end])) break;
-      const rest = unquoteFenceLine(lines[end]).rest, indent = /^[ \t]*/.exec(rest)[0].length;
-      body.push(rest.slice(Math.min(indent, open.indent)));
+    let end = i;
+    while (end + 1 < lines.length && flags[end + 1].inFence && !flags[end + 1].fenceOpen) {
+      end++;
+      if (flags[end].fenceClose) break;
+      const { rest } = inContainers(lines[end], open.scope);
+      body.push(rest.slice(Math.min(indentOf(rest), open.indent)));
     }
-    end = Math.min(end, lines.length - 1);
-    blocks.push({ line: i, end, info: open.info, body: body.join("\n") });
+    blocks.push({ line: i + offset, end: end + offset, info: open.info, body: body.join("\n") });
     i = end;
   }
   return blocks;
 }
 
 module.exports = {
-  OBSIDIAN_COMMENT_SCAN_MAX_CHARS, parseFenceOpen, isFenceClose, isMathFenceLine, opensMathBlock, closesMathBlock,
-  codeSpanEnd, obsidianCommentMarks, startsObsidianComment, scanLineProtection, fenceOpener, fenceCloses, fenceLeft, fencedBlocks,
+  OBSIDIAN_COMMENT_SCAN_MAX_CHARS, takeColumns, parseFenceOpen, isFenceClose, isMathFenceLine, opensMathBlock, closesMathBlock,
+  codeSpanEnd, obsidianCommentMarks, startsObsidianComment, lineClassifier, scanLineProtection, mathClose, fenceTracker, unquoteFenceLine, fenceOpener, fenceCloses, fenceLeft, fencedBlocks,
 };
+
+},
+"orbit-core/markdown/frontmatter.js": (module, exports) => {
+"use strict";
+
+const MAX_FRONTMATTER_LINE = 4096;
+const PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function unquoteScalar(raw) {
+  const s = String(raw ?? "").trim();
+  if (s.length >= 2 && s[0] === '"' && s.at(-1) === '"') { try { return JSON.parse(s); } catch { return s.slice(1, -1); } }
+  if (s.length >= 2 && s[0] === "'" && s.at(-1) === "'") return s.slice(1, -1).replace(/''/g, "'");
+  return s;
+}
+function parseYamlKeyLine(line) {
+  const text = String(line ?? "");
+  if (!text || text.length > MAX_FRONTMATTER_LINE || /^\s*(?:#|$)/.test(text) || /^\s/.test(text)) return null;
+  let colon = -1;
+  if (text[0] === '"' || text[0] === "'") {
+    const q = text[0];
+    for (let i = 1; i < text.length; i++) {
+      if (q === '"' && text[i] === "\\") { i++; continue; }
+      if (text[i] === q) { const after = /^\s*:/.exec(text.slice(i + 1)); if (after) colon = i + after[0].length; break; }
+    }
+  } else colon = text.indexOf(":");
+  if (colon <= 0) return null;
+  const key = unquoteScalar(text.slice(0, colon));
+  return !key || PROTO_KEYS.has(key) ? null : { key, rest: text.slice(colon + 1).trim() };
+}
+function splitFlowItems(inner) {
+  const out = [];
+  let cur = "", quote = "", escaped = false;
+  for (const ch of inner) {
+    if (escaped) { cur += ch; escaped = false; continue; }
+    if (quote === '"' && ch === "\\") { cur += ch; escaped = true; continue; }
+    if (quote) { cur += ch; if (ch === quote) quote = ""; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; cur += ch; continue; }
+    if (ch === ",") { const v = unquoteScalar(cur); if (v) out.push(v); cur = ""; continue; }
+    cur += ch;
+  }
+  const last = unquoteScalar(cur);
+  if (last) out.push(last);
+  return out;
+}
+function parseSimpleFrontmatterYaml(yamlText) {
+  const result = {}, lines = String(yamlText ?? "").split(/\r?\n/);
+  let currentListKey = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.length > MAX_FRONTMATTER_LINE) { currentListKey = null; continue; }
+    const item = /^\s+-\s*(.*)$/.exec(line) || /^-(?:\s+(.*))?$/.exec(line);
+    if (item && currentListKey && !PROTO_KEYS.has(currentListKey)) {
+      if (!Array.isArray(result[currentListKey])) result[currentListKey] = [];
+      result[currentListKey].push(unquoteScalar(item[1] || ""));
+      continue;
+    }
+    const kv = parseYamlKeyLine(line);
+    if (!kv) { if (!/^\s*(?:#|$)/.test(line)) currentListKey = null; continue; }
+    const { key, rest } = kv;
+    if (PROTO_KEYS.has(key)) { currentListKey = null; continue; }
+    if (rest === "" || rest === "[]") { result[key] = []; currentListKey = rest === "" ? key : null; continue; }
+    currentListKey = null;
+    if (/^[|>][+-]?\d*$/.test(rest)) {
+      const folded = rest[0] === ">", blockLines = [];
+      let baseIndent = -1;
+      while (i + 1 < lines.length) {
+        const next = lines[i + 1];
+        if (!next.trim()) { blockLines.push(""); i++; continue; }
+        const indent = /^ +/.exec(next)?.[0].length || 0;
+        if (!indent) break;
+        if (baseIndent < 0) baseIndent = indent;
+        blockLines.push(next.slice(Math.min(indent, baseIndent)));
+        i++;
+      }
+      while (blockLines.length && blockLines.at(-1) === "") blockLines.pop();
+      result[key] = folded ? blockLines.join(" ").replace(/\s+/g, " ").trim() : blockLines.join("\n");
+      continue;
+    }
+    result[key] = rest === "true" ? true : rest === "false" ? false : (rest === "null" || rest === "~") ? null
+      : /^-?\d+(?:\.\d+)?$/.test(rest) ? Number(rest)
+      : rest.startsWith("[") && rest.endsWith("]") ? splitFlowItems(rest.slice(1, -1)) : unquoteScalar(rest);
+  }
+  return result;
+}
+const closesFrontmatter = line => /^(?:---|\.\.\.)[ \t]*\r?$/.test(line);
+const opensFrontmatter = line => /^\uFEFF?---\r?$/.test(line ?? "");
+const frontmatterLastLine = lines => (opensFrontmatter(lines[0]) ? lines.findIndex((line, at) => at > 0 && closesFrontmatter(line)) : -1);
+function frontmatterEnd(doc) {
+  if (doc.lines < 2 || !opensFrontmatter(doc.line(1).text)) return 0;
+  for (let n = 2, last = Math.min(doc.lines, 2000); n <= last; n++) if (closesFrontmatter(doc.line(n).text)) return doc.line(n).to;
+  return 0;
+}
+function textFrontmatterEnd(text) {
+  const src = String(text ?? ""), nl0 = src.indexOf("\n");
+  if (nl0 < 0 || !opensFrontmatter(src.slice(0, nl0))) return 0;
+  for (let n = 1, off = nl0 + 1; n < 2000 && off <= src.length; n++) {
+    const nl = src.indexOf("\n", off), end = nl < 0 ? src.length : nl;
+    if (closesFrontmatter(src.slice(off, end))) return end;
+    if (nl < 0) break;
+    off = nl + 1;
+  }
+  return 0;
+}
+const withoutBlock = (source, bomLen) => ({ properties: {}, frontmatter: "", hasFrontmatter: false, body: source.slice(bomLen), prefix: "", offset: 0 });
+function splitFrontmatter(raw, parseYaml = parseSimpleFrontmatterYaml) {
+  const source = String(raw ?? ""), bomLen = source.charCodeAt(0) === 0xfeff ? 1 : 0;
+  if (source.charCodeAt(bomLen) !== 45 || source.charCodeAt(bomLen + 1) !== 45 || source.charCodeAt(bomLen + 2) !== 45) return withoutBlock(source, bomLen);
+  const firstNl = source.indexOf("\n", bomLen);
+  if (firstNl < 0) return withoutBlock(source, bomLen);
+  let firstEnd = firstNl;
+  if (firstEnd > bomLen && source.charCodeAt(firstEnd - 1) === 13) firstEnd--;
+  for (let i = bomLen + 3; i < firstEnd; i++) {
+    const c = source.charCodeAt(i);
+    if (c !== 32 && c !== 9) return withoutBlock(source, bomLen);
+  }
+  let at = firstNl + 1, lineIdx = 1, closeStart = -1, prefixEnd = -1;
+  while (at <= source.length) {
+    const nl = source.indexOf("\n", at), end = nl < 0 ? source.length : nl;
+    let trimEnd = end;
+    if (trimEnd > at && source.charCodeAt(trimEnd - 1) === 13) trimEnd--;
+    if (trimEnd - at >= 3) {
+      const c0 = source.charCodeAt(at);
+      if ((c0 === 45 && source.charCodeAt(at + 1) === 45 && source.charCodeAt(at + 2) === 45)
+        || (c0 === 46 && source.charCodeAt(at + 1) === 46 && source.charCodeAt(at + 2) === 46)) {
+        let onlyWs = true;
+        for (let i = at + 3; i < trimEnd; i++) { const c = source.charCodeAt(i); if (c !== 32 && c !== 9) { onlyWs = false; break; } }
+        if (onlyWs) { closeStart = at; prefixEnd = nl < 0 ? source.length : nl + 1; break; }
+      }
+    }
+    if (nl < 0) break;
+    at = nl + 1;
+    lineIdx++;
+  }
+  if (closeStart < 0) return withoutBlock(source, bomLen);
+  const from = firstNl + 1, to = closeStart;
+  let fmSlice = source.slice(from, to);
+  if (fmSlice.endsWith("\n")) fmSlice = fmSlice.slice(0, -1);
+  if (fmSlice.endsWith("\r")) fmSlice = fmSlice.slice(0, -1);
+  const fmText = fmSlice.includes("\r") ? fmSlice.replace(/\r\n/g, "\n") : fmSlice;
+  const prefix = source.slice(0, prefixEnd), body = source.slice(prefixEnd), offset = lineIdx + 1;
+  if (!fmText) return { properties: {}, frontmatter: "", hasFrontmatter: true, body, prefix, offset, from, to };
+  const properties = typeof parseYaml === "function" ? parseYaml(fmText) || {} : {};
+  if (!properties || Array.isArray(properties) || typeof properties !== "object") throw new Error("Frontmatter must be an object.");
+  return { properties, frontmatter: fmText, hasFrontmatter: true, body, prefix, offset, from, to };
+}
+function bodyEquivalent(a, b, parseYaml = null) {
+  const norm = text => splitFrontmatter(text, parseYaml).body.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\n+$/, "");
+  return norm(a) === norm(b);
+}
+
+module.exports = { MAX_FRONTMATTER_LINE, parseYamlKeyLine, parseSimpleFrontmatterYaml, opensFrontmatter, closesFrontmatter, frontmatterLastLine, frontmatterEnd, textFrontmatterEnd, splitFrontmatter, bodyEquivalent };
 
 },
 "orbit-core/collab/vault-paths.js": (module, exports) => {
@@ -3070,7 +3544,7 @@ const AGENT_FOLDERS = Object.freeze({
 });
 
 const TEAM_CONFIG = "obsidian";
-const ROOT_FOLDERS_NEVER_MAPPED = Object.freeze([...AGENT_FOLDERS.archive, "\u79c1\u6709"]);
+const PRIVATE_FOLDER = "\u79c1\u6709", ROOT_FOLDERS_NEVER_MAPPED = Object.freeze([...AGENT_FOLDERS.archive, PRIVATE_FOLDER]);
 const lower = v => String(v).toLowerCase();
 
 function resolveTop(rootNamesList, key) {
@@ -3091,6 +3565,16 @@ function rootNames(app) {
 }
 
 const teamConfigPath = (rootNamesList, file) => `${resolveTop(rootNamesList, "tools")}/${TEAM_CONFIG}/${file}`;
+
+function managedVaultMarkers(app) {
+  const names = rootNames(app);
+  const roots = key => [...new Set([...AGENT_FOLDERS[key], ...names.filter(n => agentFolderOf(n) === key)])];
+  return [
+    ...roots("tools").flatMap(root => ["access", "sync", "protection"].map(name => `${root}/${TEAM_CONFIG}/${name}.json`)),
+    ...roots("store").flatMap(root => [`${root}/store.json`, `${root}/team/team.json`]),
+    "Agent/collaboration/team.json",
+  ];
+}
 
 const AGENT_KEYS = new Map();
 for (const [key, names] of Object.entries(AGENT_FOLDERS)) {
@@ -3121,15 +3605,23 @@ function spellAs(path, rootNamesList) {
 }
 
 module.exports = {
-  AGENT_FOLDERS, TEAM_CONFIG, ROOT_FOLDERS_NEVER_MAPPED, isNeverMappedPath,
-  resolveTop, rootNames, teamConfigPath, agentFolderOf, within, spellAs,
+  AGENT_FOLDERS, PRIVATE_FOLDER, TEAM_CONFIG, ROOT_FOLDERS_NEVER_MAPPED, isNeverMappedPath,
+  resolveTop, rootNames, teamConfigPath, managedVaultMarkers, agentFolderOf, within, spellAs,
+};
+
+},
+"orbit-core/locales/shared/diagrams.js": (module, exports) => {
+"use strict";
+
+module.exports = {
+  "The folder map could not be drawn; the note is unchanged.": "\u6587\u4ef6\u5939\u5730\u56fe\u7ed8\u5236\u5931\u8d25\uff0c\u7b14\u8bb0\u672a\u6539\u52a8\u3002",
 };
 
 },
 "diagrams/src/mermaid-config.js": (module, exports) => {
 'use strict';
 
-const { C } = __orbitUse("diagrams/src/plugin.js");
+const C = __orbitUse("diagrams/src/constants.js");
 
 const SCOPED = '.markdown-preview-view,.cm-editor,.hover-popover,.canvas-wrapper,.modal-container';
 const WIDTH_DRIVEN = new Set(['gantt', 'xychart', 'sankey', 'packet', 'heatmap']);
@@ -3264,16 +3756,24 @@ function patchRender(plugin) {
     const width = raw ? Math.max(200, Math.round(raw - (plugin.settings.theme ? 30 : 0))) : 0;
     const sized = plugin.settings.fit && WIDTH_DRIVEN.has(type);
     const src = sized && width ? withSize(text, type, width) : text;
-    if (sized && width) plugin.widths.set(id, width);
-    const key = typeof id === 'string' && id.length >= 8 && !isCheck && !/^\s*click\s/m.test(src) ? `${sized ? width : ''}\0${src}` : null;
+    const doc = el?.ownerDocument || document;
+    const heatmap = (!type || type === 'heatmap') && C.heatmapSource(text);
+    const palette = heatmap ? C.hashKey(plugin.paletteFor(doc).key) : '';
+    const key = typeof id === 'string' && id.length >= 8 && !isCheck && !/^\s*click\s/m.test(src) ? `${sized ? width : ''}\0${palette}\0${src}` : null;
     const hit = key && plugin.svgLru.get(key);
+    if (heatmap) plugin.heatmapTargets.set(id, { doc, width: sized && width, title: heatmap.title });
+    plugin.sources.delete(id);
+    let drawn = Boolean(hit);
     try {
       if (hit) return { svg: hit.svg.split(C.ID_TOKEN).join(id), diagramType: hit.diagramType, bindFunctions: () => {} };
-      if (document.fonts?.status === 'loading') await document.fonts.ready;
+      if (doc.fonts?.status === 'loading') await doc.fonts.ready;
+      if (isCheck) plugin.lifetime.signal.throwIfAborted();
       const t0 = performance.now();
       const result = await orig.call(this, id, src, el);
+      if (plugin.unloaded || sig !== plugin.signature) return result;
+      drawn = typeof result?.svg === 'string' && Boolean(result.svg);
       C.perf(plugin, 'render', t0, { engine: 'mermaid', type, cached: false });
-      if (key && typeof result?.svg === 'string' && result.svg.includes(id) && sig === plugin.signature && document.fonts?.status !== 'loading') {
+      if (key && drawn && result.svg.includes(id) && doc.fonts?.status !== 'loading') {
         plugin.svgLru.put(key, { svg: result.svg.split(id).join(C.ID_TOKEN), diagramType: result.diagramType }, result.svg.length);
       }
       const host = el && !isCheck && !el.classList?.contains('orbit-diagrams-temp')
@@ -3281,16 +3781,296 @@ function patchRender(plugin) {
       if (host) plugin.queue(host);
       return result;
     } catch (err) {
-      if (!isCheck) C.warn(plugin, 'render-error', { engine: 'mermaid', type });
+      if (!isCheck && !plugin.unloaded) C.warn(plugin, 'render-error', { engine: 'mermaid', type });
       throw err;
     } finally {
-      plugin.widths.delete(id);
-      if (!isCheck) plugin.sources.add(id);
+      plugin.heatmapTargets.delete(id);
+      if (drawn && !isCheck && !plugin.unloaded && sig === plugin.signature) C.lruSet(plugin.sources, id, true, 400);
     }
   };
 }
 
 module.exports = { SCOPED, mermaidConfig, obsidianConfig, withSize, stopWatch, observeContainer, syncWatchers, watchDoc, patchRender };
+
+},
+"orbit-core/runtime/plugin-data.js": (module, exports) => {
+"use strict";
+
+const { t, registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
+const { errorFields } = __orbitUse("orbit-core/runtime/error-fields.js");
+const { reportRecord } = __orbitUse("orbit-core/runtime/report.js");
+
+registerCatalogs?.([() => __orbitUse("orbit-core/locales/shared/plugin-data.js")]);
+
+const UNREADABLE_RETRY_MS = 200;
+const SETTINGS_NOT_SAVED = "ORBIT_SETTINGS_NOT_SAVED";
+const saving = new WeakMap(), mentioned = new WeakMap();
+
+const pause = () => new Promise(resolve => setTimeout(resolve, UNREADABLE_RETRY_MS));
+const folderOf = plugin => plugin.manifest?.dir || `${plugin.app.vault.configDir}/plugins/${plugin.manifest?.id}`;
+const fileOf = plugin => `${folderOf(plugin)}/data.json`;
+const canonical = text => { try { return JSON.stringify(JSON.parse(text)); } catch { return null; } };
+const report = (plugin, event, data, error) => reportRecord(plugin.app, { plugin: plugin.manifest?.id || "orbit", level: "error", event, data }, error);
+
+async function textOnDisk(plugin) {
+  try { return await plugin.app.vault.adapter.read(fileOf(plugin)); }
+  catch (error) { if (error?.code === "ENOENT") return null; throw error; }
+}
+
+const fingerprint = bytes => require("crypto").createHash("sha256").update(new Uint8Array(bytes)).digest("hex").slice(0, 12);
+
+async function keepUnreadable(plugin) {
+  const { adapter } = plugin.app.vault;
+  let copy = "", key = "unopened", failure = null;
+  try {
+    const bytes = await adapter.readBinary(fileOf(plugin));
+    key = fingerprint(bytes);
+    const target = `${folderOf(plugin)}/data.unreadable-${key}.json`;
+    if (!(await adapter.exists(target))) await adapter.writeBinary(target, bytes);
+    copy = target;
+  } catch (error) { failure = error; }
+  let known = mentioned.get(plugin.app);
+  if (!known) mentioned.set(plugin.app, (known = new Set()));
+  const mention = `${plugin.manifest?.id}:${key}:${Boolean(copy)}`;
+  if (known.has(mention)) return copy;
+  known.add(mention);
+  report(plugin, "settings.unreadable", { copy, ...(failure ? { error: errorFields(failure) } : {}) }, failure);
+  const name = plugin.manifest?.name || plugin.manifest?.id || "Orbit";
+  new (require("obsidian").Notice)(copy
+    ? t("{plugin}: the settings file cannot be read, so the settings in use stay. The file was kept as {path}.", { plugin: name, path: copy })
+    : t("{plugin}: the settings file cannot be read and could not be copied, so the settings in use stay and the file is left alone.", { plugin: name }), 0);
+  return copy;
+}
+
+async function retryUnreadable(read, failed) {
+  const first = await read();
+  if (!failed(first)) return first;
+  await pause();
+  return read();
+}
+
+async function readPluginData(plugin) {
+  const load = async () => { try { return await plugin.loadData(); } catch { return undefined; } };
+  const data = await retryUnreadable(load, value => value === undefined);
+  if (data === undefined) return { state: "unreadable", data: null, copy: await keepUnreadable(plugin) };
+  return data === null ? { state: "missing", data: null } : { state: "ok", data };
+}
+
+function notSaved(plugin, message, data, cause) {
+  report(plugin, "settings.not-saved", { ...data, ...(cause ? { error: errorFields(cause) } : {}) }, cause);
+  return Object.assign(new Error(message), { code: SETTINGS_NOT_SAVED });
+}
+
+async function formerText(plugin) {
+  const read = async () => { try { return { text: await textOnDisk(plugin) }; } catch (error) { return { error }; } };
+  const broken = found => Boolean(found.error) || (found.text !== null && canonical(found.text) === null);
+  const found = await retryUnreadable(read, broken);
+  if (broken(found) && !(await keepUnreadable(plugin))) {
+    throw notSaved(plugin, "The settings were not saved: the settings file cannot be read, and no copy of it could be kept.", {}, found.error);
+  }
+  return found.text ?? null;
+}
+
+async function hasUnreadableData(plugin) {
+  const { adapter } = plugin.app.vault;
+  if (!adapter?.list) return false;
+  try {
+    const { files } = await adapter.list(folderOf(plugin));
+    return files.some(path => /\/data\.unreadable-[0-9a-f]{12}\.json$/.test(path));
+  } catch (error) {
+    if (error?.code === "ENOENT") return false;
+    report(plugin, "settings.list-failed", {}, error);
+    return true;
+  }
+}
+
+async function setAsideUnreadableData(plugin, copy) {
+  const { adapter } = plugin.app.vault;
+  if (!copy || canonical(await adapter.read(copy)) !== null) return "changed";
+  const kept = new Uint8Array(await adapter.readBinary(copy));
+  const file = fileOf(plugin), staged = `${copy}.pending-${Date.now().toString(36)}`;
+  await adapter.rename(file, staged);
+  let same = false;
+  try {
+    const bytes = new Uint8Array(await adapter.readBinary(staged));
+    same = bytes.length === kept.length && bytes.every((b, i) => b === kept[i]);
+  } finally {
+    if (!same) await adapter.rename(staged, file);
+  }
+  if (!same) return "changed";
+  await adapter.remove(staged);
+  return "kept";
+}
+
+const pending = plugin => notSaved(plugin, "The settings were not saved: permissions are not ready yet. Your file is safe.", { state: "waiting" });
+
+async function replacement(plugin, recover) {
+  const read = await readPluginData(plugin);
+  if (read.state === "ok") return null;
+  if (read.state === "unreadable" && !read.copy) {
+    throw notSaved(plugin, "The settings were not saved: the settings file cannot be read, and no copy of it could be kept.", {});
+  }
+  const policy = recover();
+  if (policy === "local") return read;
+  if (policy !== "sync") throw pending(plugin);
+  try {
+    if (read.copy && await setAsideUnreadableData(plugin, read.copy) === "changed") return null;
+  } catch (error) {
+    throw notSaved(plugin, "The settings were not saved: the settings file could not be written.", { state: "recovery" }, error);
+  }
+  throw notSaved(plugin, "The damaged file is safe. Try again after Sync restores the team settings.", { state: "restoring" });
+}
+
+async function save(plugin, data, text, { recover, check } = {}) {
+  const refused = (state, cause) => notSaved(plugin, "The settings were not saved: the settings file could not be written.", { state }, cause);
+  const replacing = recover && await replacement(plugin, recover);
+  if (recover && !replacing) return "changed";
+  const expected = replacing?.copy ? await plugin.app.vault.adapter.read(replacing.copy) : null;
+  const former = await formerText(plugin), wanted = canonical(text);
+  if (replacing && (former !== expected || (former !== null && canonical(former) !== null))) return "changed";
+  if (recover && recover() !== "local") throw pending(plugin);
+  check?.();
+  await plugin.saveData(data);
+  let now;
+  try { now = await textOnDisk(plugin); } catch (error) { throw refused("unread", error); }
+  if (now !== null && canonical(now) === wanted) return "saved";
+  if (now === null || now === former) throw refused("unchanged");
+  if (canonical(now) !== null) return "changed";
+  if (former !== null && text.startsWith(now)) { try { await plugin.app.vault.adapter.write(fileOf(plugin), former); } catch {} }
+  throw refused("partial");
+}
+
+async function savePluginData(plugin, data, options) {
+  const text = JSON.stringify(data, undefined, 2);
+  if (text === undefined) throw new TypeError("savePluginData needs settings that JSON can hold.");
+  const run = (saving.get(plugin) || Promise.resolve()).then(() => save(plugin, data, text, options));
+  saving.set(plugin, run.catch(() => {}));
+  return run;
+}
+
+module.exports = { UNREADABLE_RETRY_MS, SETTINGS_NOT_SAVED, retryUnreadable, readPluginData, savePluginData, hasUnreadableData };
+
+},
+"orbit-core/locales/shared/plugin-data.js": (module, exports) => {
+"use strict";
+
+module.exports = {
+  "{plugin}: the settings file cannot be read, so the settings in use stay. The file was kept as {path}.": "{plugin}\uff1a\u8bbe\u7f6e\u6587\u4ef6\u8bfb\u4e0d\u51fa\u6765\uff0c\u7ee7\u7eed\u4f7f\u7528\u73b0\u5728\u7684\u8bbe\u7f6e\u3002\u539f\u6587\u4ef6\u5df2\u53e6\u5b58\u4e3a {path}\u3002",
+  "{plugin}: the settings file cannot be read and could not be copied, so the settings in use stay and the file is left alone.": "{plugin}\uff1a\u8bbe\u7f6e\u6587\u4ef6\u8bfb\u4e0d\u51fa\u6765\uff0c\u4e5f\u65e0\u6cd5\u53e6\u5b58\u4e00\u4efd\uff0c\u7ee7\u7eed\u4f7f\u7528\u73b0\u5728\u7684\u8bbe\u7f6e\uff0c\u4e0d\u4f1a\u6539\u52a8\u8fd9\u4e2a\u6587\u4ef6\u3002",
+  "The settings were not saved: the settings file could not be written.": "\u8bbe\u7f6e\u6ca1\u6709\u4fdd\u5b58\uff1a\u5199\u4e0d\u8fdb\u8bbe\u7f6e\u6587\u4ef6\u3002",
+  "The settings were not saved: the settings file cannot be read, and no copy of it could be kept.": "\u8bbe\u7f6e\u6ca1\u6709\u4fdd\u5b58\uff1a\u539f\u6765\u7684\u8bbe\u7f6e\u6587\u4ef6\u8bfb\u4e0d\u51fa\u6765\uff0c\u4e5f\u65e0\u6cd5\u53e6\u5b58\u4e00\u4efd\u3002",
+};
+
+},
+"orbit-core/runtime/i18n.js": (module, exports) => {
+"use strict";
+
+const DEFAULT_LANGUAGE = "zh-CN";
+const PLACEHOLDER = /\{([a-zA-Z0-9_]+)\}/;
+const PLACEHOLDER_SPLIT = /\{([a-zA-Z0-9_]+)\}/g;
+const TEMPLATE_CACHE_LIMIT = 2000;
+
+const registered = [], chineseTexts = new Map(), templateParts = new Map();
+let mergedCatalogs = new WeakSet(), evaluatedCount = 0, activeLanguage = DEFAULT_LANGUAGE, activeProvider = null;
+
+function normalizeLanguage(value) {
+  const tag = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return !tag || tag.startsWith("zh") ? "zh-CN" : "en";
+}
+
+function registerCatalogs(nextCatalogs) {
+  for (const s of nextCatalogs || []) if (s && (typeof s === "object" || typeof s === "function") && !registered.includes(s)) registered.push(s);
+}
+
+function resetCatalogs(nextCatalogs = []) {
+  registered.length = 0; chineseTexts.clear(); mergedCatalogs = new WeakSet(); evaluatedCount = 0;
+  registerCatalogs(nextCatalogs);
+}
+
+function configureI18n(config = {}) {
+  if (typeof config === "function") { activeProvider = config; return; }
+  const { language: nextLanguage, catalogs: nextCatalogs } = config || {};
+  if (typeof nextLanguage === "function") activeProvider = nextLanguage;
+  else if (nextLanguage !== undefined) { activeProvider = null; activeLanguage = normalizeLanguage(nextLanguage); }
+  if (Array.isArray(nextCatalogs)) resetCatalogs(nextCatalogs);
+}
+
+function language() {
+  if (typeof activeProvider === "function") { try { return normalizeLanguage(activeProvider()); } catch { return activeLanguage; } }
+  return activeLanguage;
+}
+
+function hasChineseText(template) {
+  if (chineseTexts.has(template)) return true;
+  while (evaluatedCount < registered.length) {
+    const src = registered[evaluatedCount++];
+    let cat = null;
+    try { cat = typeof src === "function" ? src() : src; } catch {}
+    if (!cat || typeof cat !== "object" || mergedCatalogs.has(cat)) continue;
+    mergedCatalogs.add(cat);
+    for (const key of Object.keys(cat)) if (!chineseTexts.has(key)) chineseTexts.set(key, cat[key]);
+    if (chineseTexts.has(template)) return true;
+  }
+  return false;
+}
+
+function fill(text, vars) {
+  if (!PLACEHOLDER.test(text)) return text;
+  let parts = templateParts.get(text);
+  if (!parts) {
+    parts = text.split(PLACEHOLDER_SPLIT);
+    if (templateParts.size >= TEMPLATE_CACHE_LIMIT) templateParts.clear();
+    templateParts.set(text, parts);
+  }
+  let out = parts[0];
+  for (let i = 1; i < parts.length; i += 2) {
+    const key = parts[i];
+    const val = Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : undefined;
+    out += (val === undefined ? `{${key}}` : String(val)) + parts[i + 1];
+  }
+  return out;
+}
+
+function t(template, vars) {
+  const source = String(template ?? "");
+  const text = language() !== "en" && hasChineseText(source) ? chineseTexts.get(source) : source;
+  return vars && typeof vars === "object" ? fill(String(text), vars) : text;
+}
+
+const hasTranslation = template => hasChineseText(String(template ?? ""));
+
+function catalogText(message) {
+  if (hasTranslation(message)) return t(message);
+  if (language() !== "en") for (const text of chineseTexts.values()) if (message === text) return message;
+  return "";
+}
+
+function obsidianLanguageOf(app) {
+  try { const tag = require("obsidian")?.getLanguage?.(); if (typeof tag === "string" && tag) return tag; } catch {}
+  try { const tag = app?.vault?.getConfig?.("language"); if (typeof tag === "string" && tag) return tag; } catch {}
+  try { const tag = globalThis.localStorage?.getItem?.("language"); if (typeof tag === "string" && tag) return tag; } catch {}
+  return "";
+}
+
+function languageResolver(app, { preferredBy = "" } = {}) {
+  let seen = null, resolved = "";
+  return () => {
+    let pref = "";
+    if (preferredBy) {
+      try {
+        const owner = app?.plugins?.plugins?.[preferredBy];
+        const v = typeof owner?.api?.preferences === "function" ? owner.api.preferences()?.language : owner?.settings?.language;
+        if (typeof v === "string") pref = v;
+      } catch {}
+    }
+    if (resolved && pref === seen) return resolved;
+    seen = pref;
+    resolved = normalizeLanguage(pref || obsidianLanguageOf(app) || DEFAULT_LANGUAGE);
+    return resolved;
+  };
+}
+
+module.exports = { t, language, configureI18n, registerCatalogs, resetCatalogs, hasTranslation, catalogText, languageResolver, normalizeLanguage };
 
 }
 };
