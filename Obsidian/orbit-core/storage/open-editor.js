@@ -15,7 +15,6 @@ const inFile = (raw, text) => (text === plain(raw) ? raw : inStyle(text, styleOf
 const textOf = view => plain(view.getViewData());
 const showing = (view, file) => Boolean(file) && view?.file === file && typeof view.lastSavedData === "string" && typeof view.getViewData === "function";
 const panesOf = (app, file) => (app.workspace?.getLeavesOfType?.("markdown") || []).map(leaf => leaf.view).filter(view => showing(view, file));
-const holdsNothing = view => !view.saving && !view.dirty && textOf(view) === plain(view.lastSavedData);
 const isTorn = (found, { was, wanted }) => found !== was && found !== wanted && wanted.startsWith(found.replace(/\uFFFD+$/, ""));
 const noteChanged = () => Object.assign(new Error(t(OPEN_NOTE_CHANGED)), { code: "CONFLICT" });
 
@@ -29,7 +28,8 @@ function savedAlone(raw, panes) {
   return panes.every(view => [disk, text].includes(textOf(view))) ? { text } : null;
 }
 
-const showInPane = (view, text) => require("./pane-text").showText(view, text);
+const paneText = () => require("./pane-text");
+const showInPane = (view, text) => paneText().showText(view, text);
 
 async function meet(app, file, { join = savedAlone, show = showInPane, keep = null } = {}) {
   const { path } = file;
@@ -104,7 +104,7 @@ async function meetAlone(app, file, join) {
 const keeperOf = app => getCapability(app, "openNotes") || {
   save: async file => (panesOf(app, file).length ? meetAlone(app, file) : { answer: "clean" }),
   rewrite: (file, edit) => meetAlone(app, file, (raw, panes) => {
-    const { text: kept } = savedAlone(raw, panes.filter(view => !holdsNothing(view))) || {};
+    const { text: kept } = savedAlone(raw, panes.filter(view => !paneText().holdsNothing(view))) || {};
     if (kept === undefined) return null;
     const whole = edit(inFile(raw, kept), raw);
     return { text: plain(whole), whole, kept };
