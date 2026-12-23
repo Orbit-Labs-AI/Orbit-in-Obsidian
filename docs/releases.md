@@ -151,7 +151,7 @@ node Obsidian/installer/package-release.mjs --out "$FILES"
 ```
 
 - One archive for each plugin, `<plugin ID>-<suite version>.zip`: a folder named after the plugin ID with `main.js`, `manifest.json` and `styles.css`.
-- The installers `install.sh`, `install.ps1`, `Install-Orbit.command` and `Install-Orbit.cmd`, and the same installers packed as `orbit-installer-macos-linux.zip` and `orbit-installer-windows.zip`.
+- The installers `install.sh`, `install.ps1`, `Install-Orbit.command` and `Install-Orbit.cmd`, and the same installers packed as `orbit-installer-macos-linux.zip` and `orbit-installer-windows.zip`. Started without an option, the installers of a version release take the newest version release, and those of a development build take that build.
 - `SHA256SUMS` with the checksum of every other file. The installers refuse a release without it.
 
 A release of the Personal edition carries one archive, `orbit-personal-<version>.zip`, with the built plugins and their installer; its [development guide](../Obsidian/orbit-personal/docs/development.md#releasing) on `orbit-personal` has the commands.
@@ -163,7 +163,7 @@ While a line builds toward a milestone, its users receive development builds wit
 - No version changes, and there is no pull request to `main`. The validator is not run: it refuses pre-release and unchanged versions on purpose.
 - The tag stands on the exact commit whose build was installed, not on a later one: `orbit-collab-v<milestone>-dev.<N>`, annotated, with the title as its message. Push only that tag. Like every tag, it is never moved, deleted or recreated.
 - The title is `Orbit in Obsidian Team <milestone>-dev.<N>`. Publish with `--prerelease --latest=false`, so that the newest version release stays the latest release.
-- Make the [release files](#release-files) with `--label <milestone>-dev.<N>`. The plugins inside keep the versions of the last release; the file names and Identity's `BUILD` name the development build.
+- Make the [release files](#release-files) with `--label <milestone>-dev.<N>`, exactly as in the tag, because the installers inside look for that tag. The plugins inside keep the versions of the last release; the file names and Identity's `BUILD` name the development build.
 - The first lines of the [notes](#release-notes) say that it is a development build and which version is the last release. Under Verification, name the branch and the commit instead of a pull request, and say that the validator was not run.
 - The milestone itself still needs [its approval](#explicit-milestone-approval) and a version-release pull request.
 

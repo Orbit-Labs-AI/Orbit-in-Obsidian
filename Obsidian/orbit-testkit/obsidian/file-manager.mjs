@@ -82,6 +82,7 @@ export function createFileManager(vault, cache, { confirmLinks } = {}) {
   }
 
   const manager = {
+    vault,
     getNewFileParent(source) {
       const place = vault.getConfig("newFileLocation");
       const path = place === "folder" ? vault.getConfig("newFileFolderPath") : place === "current" ? parentOf(source) || "/" : "/";
@@ -106,7 +107,7 @@ export function createFileManager(vault, cache, { confirmLinks } = {}) {
       return vault.createFolder(vault.getAvailablePath((parent ?? vault.getRoot()).getParentPrefix() + UNTITLED));
     },
     async processFrontMatter(file, change, options) {
-      if (file.extension === "md") await vault.process(file, text => changeFrontMatter(text, change), options);
+      if (file.extension === "md") await this.vault.process(file, text => changeFrontMatter(text, change), options);
     },
     generateMarkdownLink(file, source, subpath = "", alias = "") {
       const markdown = vault.getConfig("useMarkdownLinks");

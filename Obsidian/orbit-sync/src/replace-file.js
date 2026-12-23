@@ -35,9 +35,9 @@ async function occupy(fs, from, to) {
   return false;
 }
 
-async function place(fs, from, to) { if (await occupy(fs, from, to)) await fs.unlink(from).catch(() => {}); }
+async function place(fs, from, to, discard = file => fs.unlink(file)) { if (await occupy(fs, from, to)) await discard(from).catch(() => {}); }
 
-async function replaceFile(fs, { file, fresh = null, claim, holds, retire = taken => fs.unlink(taken) }) {
+async function replaceFile(fs, { file, fresh = null, claim, holds, discard = taken => fs.unlink(taken), retire = discard }) {
   await fs.mkdir(nodePath.dirname(claim), { recursive: true });
   let claimed = true, known = false, doubled = false;
   try { await move(fs, file, claim); } catch (err) { if (!isGone(err)) throw err; claimed = false; }
@@ -45,12 +45,12 @@ async function replaceFile(fs, { file, fresh = null, claim, holds, retire = take
     known = await holds(claimed ? claim : null);
     if (known && fresh) doubled = await occupy(fs, fresh, file);
   } catch (err) {
-    if (!isTaken(err)) { if (claimed) await place(fs, claim, file); throw err; }
-    if (claimed) await fs.unlink(claim);
+    if (!isTaken(err)) { if (claimed) await place(fs, claim, file, discard); throw err; }
+    if (claimed) await discard(claim);
     return false;
   }
   if (!known) {
-    if (claimed) await place(fs, claim, file).catch(err => { if (!isTaken(err)) throw err; });
+    if (claimed) await place(fs, claim, file, discard).catch(err => { if (!isTaken(err)) throw err; });
     return false;
   }
   if (claimed) await retire(claim);

@@ -225,7 +225,7 @@ Call `const cache = createMetadataCache(vault, { delay: 20 })` from `obsidian/me
 
 ## Editor
 
-`createEditor({ text, livePreview: true, onChange })` from `obsidian/editor.mjs` exposes the editor and `editor.cm.dispatch(spec)`. Positions count UTF-16 units after line endings become LF. A Live Preview transaction that edits inside the hidden properties can disappear in full: check `editor.getValue()` afterwards. Use `filter: false` to bypass the filter. The kit models text and selection, not CodeMirror extensions or undo history.
+`createEditor({ text, livePreview: true, onChange })` from `obsidian/editor.mjs` exposes the editor and `editor.cm.dispatch(spec)`. Positions count UTF-16 units after line endings become LF. A Live Preview transaction that edits inside the hidden properties can disappear in full: check `editor.getValue()` afterwards. Use `filter: false` to bypass the filter. `editor.undo()` and `editor.redo()` take back and repeat one transaction at a time, as CodeMirror does once half a second has passed between two edits. A transaction with `annotations: [cm.Transaction.addToHistory.of(false)]` is no step: it stays, and the steps around it move along. What a view sets with `setViewData(text, false)` is a step; a new file starts without any. The kit does not run CodeMirror extensions.
 
 ## Markdown views
 

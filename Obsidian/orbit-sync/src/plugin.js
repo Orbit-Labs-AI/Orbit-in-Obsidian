@@ -1046,10 +1046,11 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     let section = "";
     if (typeof editor?.getLine === "function" && typeof editor.lineCount === "function") {
       const { parseFenceOpen, isFenceClose } = require("../../orbit-core/markdown/fences");
+      const { closesFrontmatter, opensFrontmatter } = require("../../orbit-core/markdown/frontmatter");
       const last = Math.min(line, editor.lineCount() - 1);
       let from = 0, fence = null;
-      if (String(editor.getLine(0) ?? "").replace(/^\uFEFF/, "") === "---") {
-        for (let n = 1; n < editor.lineCount(); n++) if (editor.getLine(n) === "---") { from = n + 1; break; }
+      if (opensFrontmatter(editor.getLine(0))) {
+        for (let n = 1; n < editor.lineCount(); n++) if (closesFrontmatter(editor.getLine(n))) { from = n + 1; break; }
         if (!from || last < from) return "";
       }
       for (let n = from; n <= last; n++) {
@@ -1446,7 +1447,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       return { ...list(), asked: many ? asked : asked[0] };
     }
     if (action === "restore" && entries.some(e => e.action !== "delete")) throw new Error("restore brings back a held deletion; use discard for other changes.");
-    return { ...list(), result: await this.discardHeld(many ? wanted : wanted[0]) };
+    const result = await this.discardHeld(many ? wanted : wanted[0]);
+    return { ...list(), result };
   }
   async readTeamSettings() {
     try { return teamSettingsOf(typeof this.loadData === "function" ? await this.loadData() : null); }

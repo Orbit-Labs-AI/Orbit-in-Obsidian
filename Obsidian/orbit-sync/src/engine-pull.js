@@ -14,7 +14,7 @@ const UNREADABLE = "Orbit Sync cannot read yet which files of a pull are still t
 const DAMAGED = "The note about an unfinished pull is damaged, so Orbit Sync commits nothing on this device. Your files stay as they are; ask a maintainer to look at the file named below.";
 const isEntry = e => e === null || (isObj(e) && /^\d{6}$/.test(e.mode) && HASH_RE.test(e.sha));
 const isFile = f => isObj(f) && isEntry(f.was) && isEntry(f.now) && HASH_RE.test(f.before) && (f.seen === undefined || Array.isArray(f.seen));
-const baseOf = f => (oidOf(f.now) === oidOf(f.was) ? f.seen?.at(-1) || "" : SPECIAL.has(f.was?.mode) ? "" : oidOf(f.was));
+const baseOf = f => (oidOf(f.now) === oidOf(f.was) && f.seen?.at(-1)) || (SPECIAL.has(f.was?.mode) ? "" : oidOf(f.was));
 const listsOf = files => ({
   added: files.filter(f => !f.was && f.now).map(f => f.path), modified: files.filter(f => f.was && f.now).map(f => f.path), deleted: files.filter(f => !f.now).map(f => f.path),
 });
@@ -62,6 +62,12 @@ class PullPart {
     const rest = await this.treeEntries(pull.target, earlier.map(f => f.path).filter(p => !pull.files.has(p)));
     for (const f of earlier) pull.files.set(f.path, aimedAt(f, pull.files.has(f.path) ? pull.files.get(f.path).now : rest.get(f.path) || null));
     return pull;
+  }
+
+  async wantBack(paths) {
+    const { repo } = this, { head } = await this.tips(repo), pull = await this.loadPull() || { branch: repo.branch, before: head, target: head, files: new Map() };
+    for (const [p, { mode, sha }] of await this.treeEntries(head, paths.filter(path => !pull.files.has(path)))) pull.files.set(p, { path: p, was: { mode, sha }, now: { mode, sha }, before: head });
+    await this.savePull(pull);
   }
 
   async heldPaths() { return new Set([...await this.loadPending()].flatMap(([p, i]) => [p, i.from])); }
@@ -150,7 +156,7 @@ class PullPart {
 
   async landLate() {
     const pull = await this.loadPull(), { repo } = this;
-    if (!pull) return;
+    if (!pull) return [];
     const { mine, waits, head, files } = await this.withIndexLock(async () => {
       await this.onBranch(repo);
       const { head } = await this.tips(repo), goals = await this.treeEntries(head, [...pull.files.keys()]);
@@ -173,6 +179,8 @@ class PullPart {
       this.announce("pulled", { before: head, after: head, target: head, ...lists, changed, failed: false, at: this.clock.now() });
     }
     await this.closePull(repo, head, [...left.values()]);
+    const own = new Set(mine.map(f => f.path));
+    return [...files.keys()].filter(p => !left.has(p) && !own.has(p));
   }
 
   async noteDeletedByTeam(paths) {

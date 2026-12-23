@@ -8,7 +8,7 @@ added: 2026-12-23
 
 Orbit 怎样知道成员是谁，成员的名片和文件夹是什么，页面有哪些属性、由谁写，以及团队在正文之外为页面记录了什么，例如编辑权限。这些由 Orbit Identity 负责，其他插件都向它查询。谁能做什么见 `rights` 页。[成员指南](../../../human/zh-CN/orbit-collab/pages.md)介绍成员看到的样子。
 
-源码：`Obsidian/orbit-identity/src` 中的 `plugin.js`、`dialogs.js`、`team-admin.js` 和 `guide.js`；`Obsidian/orbit-collab-core` 中的 `identity-extension.js` 和 `member-folders.js`；`Obsidian/orbit-core/collab` 中的 `people.js`、`properties.js`、`document-metadata.js`、`document-facts.js`、`document-store.js`、`document-records.js` 和 `document-owners.js`；`Obsidian/orbit-core/node/git-config-stamp.js`
+源码：`Obsidian/orbit-identity/src` 中的 `plugin.js`、`dialogs.js`、`team-admin.js` 和 `guide.js`；`Obsidian/orbit-collab-core` 中的 `identity-extension.js`、`page-people.js`、`note-attribution.js`、`people-drawing.js` 和 `member-folders.js`；`Obsidian/orbit-core/collab` 中的 `people.js`、`properties.js`、`document-metadata.js`、`document-facts.js`、`document-store.js`、`document-records.js` 和 `document-owners.js`；`Obsidian/orbit-core/node/git-config-stamp.js`
 
 ## 记录
 
@@ -92,7 +92,7 @@ Orbit 怎样知道成员是谁，成员的名片和文件夹是什么，页面�
 
 ### 属性怎样写入
 
-1. `plan` 算出新的属性。它只改两行 `---` 之间的内容，下面的正文一个字节也不变。
+1. `plan` 算出新的属性。它只改两行 `---` 之间的内容，下面的正文一个字节也不变。结束行 `---` 后面多出的空格和制表符不影响读取，与 Obsidian 1.16.2 起的读法一致；Orbit 写入属性时会去掉它们（`orbit-core/markdown/frontmatter.js` 的 `closesFrontmatter`）。
 2. Orbit 认识的属性排在前面，顺序见 `ORDER`。其他属性跟在后面，各行保持原样；Orbit 读不懂的排在最后。
 3. 在 Orbit 认识的属性里，日期写成 `YYYY-MM-DD`，列表每行一项，登录名用小写、不带 `@`。空的属性会去掉，除非页面必须有它。
 4. 不能确定含义的值，例如 `11/10/2026` 或不是登录名的名字，保持原来的写法。
@@ -188,7 +188,7 @@ Orbit 怎样知道成员是谁，成员的名片和文件夹是什么，页面�
 
 1. 以前的所有者只能收紧。页面到达现任所有者手里的每一种可能都单独计算，取最严的结果。所以没有人能靠声称页面曾经属于自己来放开它。
 2. 因此，页面换了所有者，限制仍然保留。以前的所有者移除的编辑者仍然不能编辑；只有以前的所有者加入的编辑者，要等新所有者重新指定。管理员移交页面时，每个人的权限都不变。
-3. 下一次改动 `permission` 或 `editors` 时，会按页面显示的样子把两项都记下来，此后就以它为准。
+3. 下一次改动 `permission` 或 `editors` 时，会按页面显示的样子把两项都记下来，此后就以它为准。管理员把别人的页面限制为仅参与者编辑时，总会一并记下当时显示的编辑者，所以页面移交后他们仍能编辑。
 4. 手工填写的所有者从头开始：以前的所有者的设置不再算数。
 5. 可能的情况超过 200 种时，页面按 `owner` 处理，直到所有者或管理员重新选择。
 6. 一行总排在它的 `after` 所指的那一行之后，无论时钟怎么说。只有其他行之间才按时间排列。
@@ -201,6 +201,8 @@ Orbit 怎样知道成员是谁，成员的名片和文件夹是什么，页面�
 3. `gone` 不靠时钟就能分清两者。没有它时，按时间判断。
 4. 改名后的页面还没到达一台设备时，原处的页面在那里保留这份记录，所以限制中途不会放开。
 5. 通过 Orbit 删除时写一行 `delete`，下一个同名页面从头开始，没有这份记录。原来的页面回来时，`restore` 会把记录连同 `documentId` 一起带回来。
+   - 如果同一时间有人给这个页面改了名，页面以新名称留了下来，这次删除就不算数，不管是在 Obsidian 里还是用 Git 改的名。
+   - 在下一次提交之前删除又重新写的页面，在 Git 看来是同一个页面。以后在 Obsidian 之外改名时，它会重新带上这份记录。
 6. 只凭这些行，分不清一个页面是删除后重新写的，还是有人手工改了它的 `Owner`。如果管理员限制过它，限制会保留，直到所有者或管理员修改。
 
 Orbit Sync 提交时按同样的规则判断，依据是已提交的行（`foldDocuments`；见 `team-files` 页）。
