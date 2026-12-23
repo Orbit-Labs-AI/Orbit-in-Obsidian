@@ -7,16 +7,18 @@ const { boardPageExempt } = require("../../orbit-core/collab/board-page");
 const { parseEditRules } = require("../../orbit-core/collab/team-rules");
 const { readRules } = require("../../orbit-core/storage/rule-file");
 const { plain } = require("../../orbit-core/storage/open-editor");
+const { inStore } = require("../../orbit-collab-core/store-layout");
+const { AGENT_FOLDERS, TEAM_CONFIG } = require("../../orbit-collab-core/vault-paths");
 const { managedPath, noteKind, notePolicy, judgeChange, renameIndex } = require("./access-guard");
 const { GitRecords } = require("./git-records");
 const { HeldSince } = require("./held-since");
 const { CLOSED, PagePolicies, allowRecordMoves, foreignWriter, guardRecordMove } = require("./page-policies");
 const { copyPath, mergeFile } = require("./merge");
 const { holdsNothingOf } = require("./note-merge");
-const { keptFolder, isProtected } = require("./protection");
+const { keptFolder, isProtected, topOf } = require("./protection");
 const { mergeCommitsAuthored, loadSigners, verifyCommitSignature, authorityOf, parseLog } = require("./trust");
 const {
-  chunksOf, catBlobs: gitCatBlobs, lsTreeBlobs, lsTreeNames, BLOB_BATCH_BYTES,
+  chunksOf, catBlobs: gitCatBlobs, lsTreeBlobs, lsTreeNames, pathKey, BLOB_BATCH_BYTES,
   parseStatus, ensureWrite, copyFileSafe, isAncestor, isObj, revParseHead, loginOf, OID_RE,
 } = require("./git");
 
@@ -39,7 +41,7 @@ const MERGE_TRIES = 5, RENAME_MS = 3600000, AUDIT_DELAY_MS = 5000;
 const PENDING = "orbit-sync/held-merges.json", AUDIT = "orbit-sync/access-audit.json";
 const ASIDE = "orbit-sync/held-aside";
 const MAX_LISTED = 200, MAX_CROSSED = 50, MAX_NOTES = 20, BLOB_MAX = 2 * 1048576;
-const SPECIAL = new Set(["120000", "160000"]);
+const SPECIAL = new Set(["120000", "160000"]), TEAM_FILES = pathKey(`${AGENT_FOLDERS.tools[0]}/${TEAM_CONFIG}/`);
 const nameOf = p => String(p).split("/").pop();
 const changedWhileKeeping = () => new Error("The file changed while it was being kept aside. Try again.");
 const sameKeptFile = (a, b) => b.isFile() && a.dev === b.dev && a.ino === b.ino && a.mtimeMs === b.mtimeMs && a.size === b.size;
@@ -197,6 +199,22 @@ class AccessPart {
     }
     return guardRecordMove(refused, stage, actionOf, { tracked, actor });
   }
+
+  async refusedMoves(moves, tracked) {
+    const rules = (await this.hooks.protection?.())?.rules, guard = await this.hooks.access?.(), froms = [...moves.keys()];
+    if (guard?.unknown) return froms;
+    const policies = guard?.rules ? await this.pagePolicies(froms, tracked, { admins: Array.isArray(guard.admins) ? guard.admins : [], wroteAsAdmin: guard.wroteAsAdmin }) : new Map();
+    const refused = guard?.rules ? this.pathRefusals([...moves].flat(), p => (moves.has(p) ? "delete" : "create"), guard, new Map(), { policies, tracked }) : policies;
+    return froms.filter(from => [from, moves.get(from)].some(p => refused.has(p) || isProtected(p, rules)) || (rules?.topLevel && topOf(from) !== topOf(moves.get(from))));
+  }
+
+  async keepSpelling(moves, tracked) {
+    const waiting = await this.heldPaths(), froms = [...moves.keys()], refused = await this.refusedMoves(moves, tracked).catch(() => froms);
+    const isStill = p => ![waiting, this.unsettled, this.halfMoves.places].some(known => known.has(p)) && !this.emptied.concerns(p) && !this.heldConflicts.waits(p) && !this.heldConflicts.count(p);
+    return [...refused, ...froms.filter(p => this.isOwnFile(p) || !isStill(p))];
+  }
+
+  isOwnFile(p) { return this.isConfig(p) || inStore(p) || pathKey(p).startsWith(TEAM_FILES); }
 
   async refusalAt(p, action) {
     const waiting = { reason: "loading", owners: [], pending: true };
@@ -392,15 +410,15 @@ class AccessPart {
   renamePairs(ctx, actor, staged = []) {
     if (!actor) return [];
     const last = this.renames.last(this.clock.now() - RENAME_MS), pairs = [...staged];
-    for (const [to, { from: first }] of last) for (let step = 0, from = first; step < 6 && from; step++, from = last.get(from)?.from) pairs.push({ from, to });
+    for (const [to, report] of last) for (let step = 0, at = report; step < 6 && at; step++, at = last.get(at.from)) pairs.push({ from: at.was, to });
     return pairs.filter(p => { try { return access.can(ctx, actor, "move", p.from, { to: p.to }).ok; } catch { return false; } });
   }
 
   renameTree(tracked) {
-    const committed = [...this.renames.last(this.clock.now() - RENAME_MS)].filter(([to, i]) => tracked.has(to) && !tracked.has(i.from));
+    const committed = [...this.renames.last(this.clock.now() - RENAME_MS).values()].filter(({ was, now }) => tracked.has(now) && !tracked.has(was));
     if (!committed.length) return tracked;
     const tree = new Set(tracked);
-    for (const [to, i] of committed) { tree.delete(to); tree.add(i.from); }
+    for (const { was, now } of committed) { tree.delete(now); tree.add(was); }
     return tree;
   }
 

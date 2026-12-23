@@ -11,6 +11,7 @@ const { SyncStop, SyncWait } = require("./engine-access");
 const { isTaken } = require("./replace-file");
 
 const INDEX = "orbit-sync-index-", LOCK_NOTE = "orbit-sync/index-lock", COMMIT_HOOKS = ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit"];
+const LETTER_CASE = "the new letter case waits, because a file here is not synced yet or you may not rename it; the text syncs as usual";
 const SIGNING_ERROR = new RegExp(
   "failed to write commit object|gpg failed to sign|Couldn't load public key|ssh-keygen|signing failed"
   + "|signingkey|defaultKeyCommand|Load key|incorrect passphrase|agent refused operation",
@@ -134,7 +135,10 @@ class CommitPart {
 
   async moveTrees({ entries }, parent, pages) {
     const steps = moveSteps(entries, pages);
-    if (!steps.length) return [];
+    return steps.length ? this.treesOf(steps, parent) : [];
+  }
+
+  treesOf(steps, parent) {
     return this.withPrivateIndex(parent, async env => {
       const made = [];
       for (const pairs of steps) {
@@ -144,6 +148,12 @@ class CommitPart {
       }
       return made;
     });
+  }
+
+  async commitSpelling(repo) {
+    const { names, waits } = this.renames.respelt().length ? await require("./letter-case").commitSpelling(this, repo) : { names: [], waits: [] };
+    this.unspelt = waits.map(path => ({ path, reason: LETTER_CASE }));
+    return names;
   }
 
   async commitSteps(staged, index, { pages, ...options }) {
@@ -198,4 +208,4 @@ class CommitPart {
   }
 }
 
-module.exports = { CommitPart, INDEX, signingFailed };
+module.exports = { CommitPart, INDEX, LETTER_CASE, signingFailed };

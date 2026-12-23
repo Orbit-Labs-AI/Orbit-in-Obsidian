@@ -6,20 +6,21 @@ const { isPage } = require("./known-moves");
 const FILE = "orbit-sync/renames.json", MAX = 5000, NEVER = "never";
 const pagesOf = reports => [...chainsOf(reports)].map(([name, { first }]) => [name, first]);
 const isRow = row => Array.isArray(row) && typeof row[0] === "string" && typeof row[1] === "string" && Number.isFinite(row[2]);
+const isRespelt = ({ first, steps }) => Boolean(first && steps.length) && steps[0].from !== steps.at(-1).to && pathKey(steps[0].from) === pathKey(steps.at(-1).to);
 const readRows = value => (isObj(value) && value.schema === 1 && Array.isArray(value.renames) && value.renames.every(isRow) ? value.renames : null);
 
 function chainsOf(reports) {
   const chains = new Map();
   for (const report of reports) {
-    const { first, steps } = chains.get(report.from) || { first: report.from, steps: [] };
-    chains.set(report.from, { first: "", steps: [] });
-    if (report.to) chains.set(report.to, { first, steps: [...steps, report] });
+    const { first, steps } = chains.get(report.was) || { first: report.was, steps: [] };
+    chains.set(report.was, { first: "", steps: [] });
+    if (report.now) chains.set(report.now, { first, steps: [...steps, report] });
   }
   return chains;
 }
 
 class Renames {
-  constructor() { Object.assign(this, { list: [], turn: 0, settled: new Set(), reading: null, saving: Promise.resolve(), queued: null, saved: "[]" }); }
+  constructor() { Object.assign(this, { list: [], turn: 0, spellNext: null, settled: new Set(), reading: null, saving: Promise.resolve(), queued: null, saved: "[]" }); }
 
   note(pairs, at) {
     for (const pair of pairs) {
@@ -31,14 +32,16 @@ class Renames {
   noteDeletion(path, at) { if (isPage(path)) this.add(path, "", at); }
 
   add(from, to, at) {
-    this.list.push({ from, to, at, turn: ++this.turn, commit: "" });
+    const report = { from, to, was: from, now: to, at, turn: ++this.turn, commit: "" };
+    this.list.push(report);
+    this.spellNext?.(report);
     if (this.list.length > MAX) this.list.shift();
   }
 
   load(host) { return (this.reading ||= this.read(host).catch(err => { this.reading = null; throw err; })); }
 
   async read(host) {
-    const rows = (await host.openJson(FILE, readRows)).value || [], reports = rows.map(([from, to, at]) => ({ from, to, at, turn: 0, commit: "" })), chains = [...chainsOf(reports).values()].filter(({ first }) => first);
+    const rows = (await host.openJson(FILE, readRows)).value || [], reports = rows.map(([from, to, at, was = from, now = to]) => ({ from, to, was, now, at, turn: 0, commit: "" })), chains = [...chainsOf(reports).values()].filter(({ first }) => first);
     const inHead = await lsTreeNames(host.git, "HEAD", chains.map(({ first }) => first)), known = new Set(chains.filter(({ first }) => inHead.has(first)).flatMap(({ steps }) => steps));
     this.list.unshift(...reports.filter(report => known.has(report)));
     this.saved = JSON.stringify(rows);
@@ -49,7 +52,7 @@ class Renames {
       this.queued = null;
       await this.load(host);
       const known = new Set([...chainsOf(this.open()).values()].filter(({ first }) => first).flatMap(({ steps }) => steps));
-      const rows = this.list.filter(report => known.has(report)).map(({ from, to, at }) => [from, to, at]), text = JSON.stringify(rows);
+      const rows = this.list.filter(report => known.has(report)).map(({ from, to, was, now, at }) => [from, to, at, ...(was === from && now === to ? [] : [was, now])]), text = JSON.stringify(rows);
       if (text === this.saved) return;
       if (rows.length) await host.writeJson(FILE, { schema: 1, renames: rows });
       else await host.removeJson(FILE);
@@ -67,13 +70,26 @@ class Renames {
   open(turn = Infinity) { return this.list.filter(report => !report.commit && report.turn <= turn); }
 
   spell({ tracked, lower, spellFolders }) {
-    const reached = new Set();
-    for (const report of this.open()) {
-      const [from, to] = [report.from, report.to].map(p => (!p || tracked.has(p) ? p : spellFolders(p)));
-      Object.assign(report, { from: tracked.has(from) || reached.has(from) ? from : lower.get(pathKey(from)) || from, to });
+    const reached = new Set(), inGit = p => (!p || tracked.has(p) ? p : spellFolders(p));
+    this.spellNext = report => {
+      const [from, now] = [report.from, report.to].map(inGit), was = tracked.has(from) || reached.has(from) ? from : lower.get(pathKey(from)) || from;
+      Object.assign(report, { was, now });
       reached.delete(from);
-      reached.add(to);
+      reached.add(now);
+    };
+    for (const report of this.open()) this.spellNext(report);
+  }
+
+  respelt(turn) { return [...chainsOf(this.open(turn)).values()].filter(isRespelt); }
+
+  tookSpelling({ commit, moves, isWaiting }, turn) {
+    for (const { first, steps } of this.respelt(turn)) {
+      if (isWaiting(steps.at(-1).to)) continue;
+      const now = moves.get(first);
+      if (now) steps.at(-1).now = now;
+      for (const report of steps) report.commit = now ? commit : NEVER;
     }
+    if (commit) this.settled.add(commit);
   }
 
   get isOpen() { return this.list.some(report => !report.commit); }
@@ -86,15 +102,16 @@ class Renames {
   pagesSince(turn) { return new Map([...pagesOf(this.open()), ...pagesOf(this.open(turn))]); }
 
   movedSince(turn, isTaken) {
-    return [...chainsOf(this.open())].filter(([, { first, steps }]) => first && steps.at(-1).turn > turn && !steps.some(({ to }) => isTaken(to))).map(([name]) => name);
+    return [...chainsOf(this.open())].filter(([, { first, steps }]) => first && steps.at(-1).turn > turn && !steps.some(({ now }) => isTaken(now))).map(([name]) => name);
   }
 
   carriedOut({ commit = NEVER, moved = new Map(), added = [], modified = [], deleted = [] }, { parent, turn, tracked, waits }) {
     const [fresh, changed, gone] = [added, modified, deleted].map(names => new Set(names)), open = this.open(), seen = this.open(turn), carrier = name => moved.get(name) || commit;
+    this.spellNext = null;
     for (const report of seen) report.commit = commit;
-    for (const [name, { first, steps }] of chainsOf(seen)) {
-      const by = changed.has(first) || gone.has(first) ? carrier(name) : waits(name) && waits(first) ? "" : tracked.has(name) ? parent : commit;
-      for (const report of steps) report.commit = by;
+    for (const [name, chain] of chainsOf(seen)) {
+      const { first, steps } = chain, stays = isRespelt(chain) || (waits(name) && waits(first) && !changed.has(first) && !gone.has(first));
+      for (const report of steps) report.commit = stays ? "" : changed.has(first) || gone.has(first) ? carrier(name) : tracked.has(name) ? parent : commit;
     }
     for (const [name, { first, steps }] of chainsOf(open.filter(report => report.turn > turn))) {
       if (fresh.has(name) || (changed.has(name) && gone.has(first))) for (const report of steps) report.commit = carrier(name);
