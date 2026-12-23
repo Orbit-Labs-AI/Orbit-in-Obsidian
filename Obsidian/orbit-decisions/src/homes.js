@@ -151,11 +151,13 @@ class DecisionHomes {
 
   rename(file, prev) {
     if (!file?.path || !safePath(file.path)) { this.remove(prev); return; }
-    const ids = this.byPath.get(prev) || [], stamp = this.stamps.get(prev) || "";
-    this.set(prev, [], "");
-    this.set(file.path, ids, stamp);
+    if (safePath(prev)) {
+      const ids = this.byPath.get(prev) || [], stamp = this.stamps.get(prev) || "";
+      this.set(prev, [], "");
+      this.set(file.path, ids, stamp);
+    }
     this.tell();
-    if (!this.isRead(file.path)) void this.index(file);
+    queueMicrotask(() => { if (!this.isRead(file.path)) void this.index(file); });
   }
 
   homelessDecisions() {
