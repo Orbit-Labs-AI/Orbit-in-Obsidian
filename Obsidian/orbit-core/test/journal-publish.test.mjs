@@ -20,7 +20,6 @@ const WRITES = {
 const OWN_WRITES = {
   ...WRITES,
   "a tie-break": (journal, { tied }, guard) => journal.tiebreak(tied, "a", guard),
-  "a recorded extension": (journal, { unanswered }, guard) => journal.persistExtension(unanswered, guard),
 };
 const DISK_SHAPES = ["an edited task", "a late vote that extends the deadline", "a decision that is reopened after it was packed", "a restored deletion that was packed"];
 const ADMIN_WRITES = {
