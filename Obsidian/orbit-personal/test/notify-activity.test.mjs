@@ -12,6 +12,8 @@ const { ActivityView } = require("../plugins/orbit-notify/src/activity-view.js")
 const { ChangeLog, LOCAL } = require("../plugins/orbit-notify/src/change-log.js");
 const { reviewRows } = require("../plugins/orbit-notify/src/activity-rows.js");
 
+const { ownModel } = require("../plugins/orbit-notify/src/stats-own.js");
+
 const temporary = temporaryFolders(after);
 const HOUR = 3600000;
 
@@ -37,6 +39,16 @@ function openView(plugin, env = renderEnv()) {
 }
 const later = ms => new Promise(resolve => setTimeout(resolve, ms));
 const paths = data => data.events.map(event => event.path).sort();
+
+describe("The statistics board explains itself", () => {
+  it("gives the info buttons of the keywords and the writing sources their text, and every tile to add its description", () => {
+    const { texts, widgets } = ownModel();
+    assert.match(texts.keywordRule, /每个页面只算一次/);
+    assert.equal(texts.writtenRule.split("\n").length, 3);
+    for (const text of [texts.keywordRuleTitle, texts.writtenRuleTitle, texts.keywordRule, texts.writtenRule]) assert.match(text, /[\u4e00-\u9fff]/);
+    assert.deepEqual(widgets.filter(widget => !/[\u4e00-\u9fff]/.test(widget.describe || "")).map(widget => widget.id), []);
+  });
+});
 
 describe("Since your last visit", () => {
   it("still shows a change that arrived after the list was read, when that list is marked as seen", async () => {

@@ -9,4 +9,6 @@ module.exports = Object.freeze({
   "Enable Orbit Board to open this choice.": "请先启用 Orbit Board 以打开此选择记录。",
   "This choice is due for revisit": "这条选择记录已到复盘日期",
   "The saved statistics cannot be read right now, so nothing is written over them. Restart Obsidian to try again.": "已保存的统计暂时读不出来，因此不会覆盖它。请重启 Obsidian 再试。",
+  "A word counts once for each page it was written on in this range, however often and on however many days.": "一个词，本期写到它的每个页面只算一次，不管写了多少次、写了多少天。",
+  "The source is a best guess from timing. Words are the difference between a note's words before and after a change, so a sentence rewritten at the same length adds nothing, and properties never count.": "来源是根据时间做出的推断。字数按一篇笔记改动前后的差来算：把一句话改写成一样长，不会增加字数；属性也不计入。",
 });
