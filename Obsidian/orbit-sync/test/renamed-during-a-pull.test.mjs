@@ -133,6 +133,16 @@ test("what a pull brings for a page that waits under a name that is not synced g
   assert.deepEqual([pages(), text("notes/next.md"), records()], [["notes/next.md"], byBob(TEXT).replace("Line 5 ", "Line 5, later on, "), []]);
 });
 
+for (const [when, moment] of Object.entries(MOMENTS).slice(1, 3)) test(`a page that is moved ${when} into a folder that Git ignores stays with the team, with the words of the colleague`, async t => {
+  const { team, alice, bob, text, pages, rename, at } = await teamOf(t, { [PLAN]: TEXT, ".gitignore": "scratch/\n" });
+  bob.edit(PLAN, byBob);
+  await bob.sync("change");
+  at(moment, () => rename(PLAN, "scratch/plan.md"));
+  await alice.sync("timer");
+  await team.run(["alice", "bob"]);
+  assert.deepEqual([pages(), text(PLAN), alice.text(PLAN), alice.text("scratch/plan.md")], [[PLAN], byBob(TEXT), byBob(TEXT), TEXT]);
+});
+
 test("a page whose new version had to wait for another program is still one page when it is renamed before the next sync", async t => {
   const { alice, bob, text, pages, records, rename, meet } = await teamOf(t);
   bob.edit(PLAN, byBob);
