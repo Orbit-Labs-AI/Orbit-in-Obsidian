@@ -25,6 +25,7 @@ updated: 2026-12-23
 6. 功能区图标的 ID 包含它的标题：`addRibbonIcon(icon, title, …)` 保存为 `<plugin id>:<title>`，布局里的 `left-ribbon.hiddenItems` 用的就是它。标题如果翻译，不同语言的设备就会有不同的 ID。因此 Board、Notify 和 Projects 用英文标题（`Orbit Board`、`Orbit Notify`、`Orbit Projects`），只翻译 `aria-label`；Orbit Sync 把旧版本里翻译过的 ID 当作英文的来读。
 7. 文件和文件夹菜单里 Obsidian 自带的菜单项没有固定的 ID。Orbit Split View 要在这些菜单项执行之前询问编辑规则，靠分区和图标找到它们：`danger` 里的 `lucide-trash-2` 或 `lucide-edit-3`，`action` 里的 `lucide-folder-tree` 或 `lucide-files`，`action-primary` 里的 `lucide-folder-plus`（`split-explorer/src/collab/policy.js`）。以后的 Obsidian 如果改动它们，分区 `danger` 里的菜单项按删除处理，其他的直接执行，不再询问。
 8. 移动端没有 `node:https`、`dns` 和 `net`。这时网页卡片改用 `requestUrl`，只检查写在链接里的地址。
+9. Obsidian 启动时逐个加载插件，并等待每个 `onload` 完成，然后才列出知识库、读取缓存、重新打开标签页（在 1.15.1 和 1.16.2 里读到）。等待超过 3 秒，它会提议关闭正在等的插件。所以，插件在 `onload` 里放进知识库的文件，标签页打开时已经在了：被中断的拉取取走的页面，Orbit Sync 就在这时放回（`orbit-sync/src/returned-pages.js`）。
 
 ### 文件
 

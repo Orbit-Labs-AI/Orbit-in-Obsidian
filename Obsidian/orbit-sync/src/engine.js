@@ -28,10 +28,10 @@ const { PullPart, NOT_HERE_YET } = require("./engine-pull");
 const { VaultFiles } = require("./vault-files");
 const { FoldersOnTheWay } = require("./folders-on-the-way");
 const { sameFile, removeEmptyFolders } = require("./replace-file");
-const { FileLock, PauseFile, isTaken, takeTurn } = require("./holds");
+const { PauseFile, isTaken, takeTurn, vaultLockOf } = require("./holds");
 
 const storeCanon = p => layoutMod.canonicalPath(p), within = (p, f) => layoutMod.within(p, f);
-const PAUSE = "orbit-sync.pause", VAULT_LOCK = "orbit-sync.lock", REMOTE_TIP = "orbit-sync/remote-tip";
+const PAUSE = "orbit-sync.pause", REMOTE_TIP = "orbit-sync/remote-tip";
 const MAINTAINED = "orbit-sync/maintenance.json", HELD_DELETES = "orbit-sync/held-deletes.json";
 const TRANSPORT_FILE = "orbit-sync/transport.json", MOVES_LOG = "orbit-sync/private-moves.jsonl";
 const MAX_EMPTIED = 200;
@@ -39,7 +39,7 @@ const DAY = 24 * 3600000, KEEP_DAYS = 30, STALE_LOCK = 10 * 60000, MIN_GIT = [2,
 const BACKOFF = [10000, 30000, 60000, 300000], AUTH_RETRY = 300000, ERROR_RETRY = 60000, PUSH_TRIES = 6;
 const DEBOUNCE = 3000, MAX_WAIT = 15000, MAX_BYTES = 50 * 1048576, CAP = 20480, HOT_MS = 3000;
 const IDLE_FETCH_MS = 60000, FULL_CHECK_MS = 120000, PAUSE_POLL_MS = 60000, AFTER_PULL_CHECK_MS = 5000;
-const HOLD_POLL_MS = 2000, HOLD_WAIT_MS = 30000, VAULT_SILENT_MS = 60000;
+const HOLD_POLL_MS = 2000, HOLD_WAIT_MS = 30000;
 const QUIET_STEPS = [[2 * 60000, 1], [10 * 60000, 2], [30 * 60000, 3], [Infinity, 6]];
 const SLOW = { fetch: 5000, push: 5000, merge: 2000, commit: 2000, integrate: 3000, protect: 1000, access: 1000, private: 2000, cycle: 15000 };
 const PRIVATE_STEPS = [5 * 60000, 15 * 60000, 60 * 60000, 24 * 60 * 60000];
@@ -588,7 +588,7 @@ class SyncEngine {
     return this.running;
   }
 
-  get vaultLock() { return (this._vaultLock ||= new FileLock({ fs: this.fs, clock: this.clock, file: this.gitFile(VAULT_LOCK), silentMs: VAULT_SILENT_MS })); }
+  get vaultLock() { return (this._vaultLock ||= vaultLockOf(this)); }
   async exclusive(action, { waitMs = Infinity, lockMs = Math.min(waitMs, HOLD_WAIT_MS) } = {}) {
     const done = await takeTurn(this.root, this.clock, waitMs);
     if (!done) throw new SyncWait("Orbit Sync has not finished its current step.");
@@ -605,7 +605,7 @@ class SyncEngine {
   async takeVault(waitMs) {
     let unlock = null;
     try { unlock = await this.vaultLock.take(waitMs); }
-    catch (err) { throw new SyncStop("error", "Orbit Sync cannot write into the vault's Git folder.", `${this.gitFile(VAULT_LOCK)} (${err?.code || "Error"})`); }
+    catch (err) { throw new SyncStop("error", "Orbit Sync cannot write into the vault's Git folder.", `${this.vaultLock.file} (${err?.code || "Error"})`); }
     if (!unlock) throw new SyncWait("Another Obsidian is syncing this vault; this one waits for it.");
     return unlock;
   }

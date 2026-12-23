@@ -86,7 +86,7 @@ class VaultFiles {
     return found;
   }
 
-  async returnTaken(keptIn) {
+  async returnTaken(keptIn = "") {
     const folder = await this.scratch(), at = (...parts) => nodePath.join(folder, ...parts), back = [], kept = [], left = new Set();
     if (!(await this.entriesIn(folder)).length) return { back, kept };
     const clear = (...parts) => this.fs.rm(at(...parts), { recursive: true, force: true }).then(() => true, () => false);
@@ -95,12 +95,14 @@ class VaultFiles {
         const { file, fresh, claim, spent, discard } = await this.placesOf(id, p), target = nodePath.join(keptIn, ...p.split("/"));
         if (await isThere(this.fs, spent) || await sameFile(this.fs, fresh, file) || await sameFile(this.fs, claim, file)) { await discard().catch(() => {}); continue; }
         if (await place(this.fs, claim, file, discard).then(() => true, () => false)) { back.push(p); continue; }
+        if (!keptIn) { left.add(id); continue; }
         await this.fs.mkdir(nodePath.dirname(target), { recursive: true });
         await move(this.fs, claim, target);
         kept.push(p);
       }
-      if (!await clear(TAKEN, id)) left.add(id);
+      if (!left.has(id) && !await clear(TAKEN, id)) left.add(id);
     }
+    if (!keptIn) return { back, kept };
     for (const part of [FRESH, SPENT]) for (const { name: id } of await this.entriesIn(at(part))) if (!left.has(id)) await clear(part, id);
     if (!left.size) await clear();
     return { back, kept };

@@ -105,7 +105,7 @@ Source: `engine.js`, `engine-commit.js`, `engine-pull.js`, `git.js`, `deletions.
 | While a commit is made | Commits again, because the branch has not moved |
 | Between commit and push | Pushes |
 | While two histories are merged | Merges again, because the vault has not changed |
-| While files are replaced | Puts back what was taken away and finishes the pull. A new text of which bytes are lost to zeros, as after a power cut, counts as not written; a shortened one is the member's edit |
+| While files are replaced | Puts back what was taken away and finishes the pull. A page whose place is still empty is back before that: Orbit Sync returns it while it loads, before Obsidian lists the vault, also when sync is paused or off (`returned-pages.js`). A new text of which bytes are lost to zeros, as after a power cut, counts as not written; a shortened one is the member's edit |
 | The same, and somebody has moved the branch since | Gives the files in `pull.json` the version of the new commit |
 | During a push | Learns from a fetch whether the push arrived |
 
