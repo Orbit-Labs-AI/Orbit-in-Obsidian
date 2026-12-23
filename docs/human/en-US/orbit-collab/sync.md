@@ -49,6 +49,7 @@ If you both changed the same words, one text stays in the note and a card keeps 
 | **Keep both** | Both, one below the other |
 
 - The card is the same for everybody. When one person has chosen, it is gone for all. Only people who may edit the note can choose. When the note is renamed or moved, the card goes along.
+- If one of you moved a sentence into a paragraph that the other one changed, too, the sentence stays at its old place. Unless the two places are neighbours, there are two cards then. Choose the same person's text on both: otherwise the sentence stands in the note twice, or not at all.
 - If somebody has changed the passage since, no button overwrites it. Open the note, put it right by hand, then choose the text that stands in the note.
 - Between two devices of your own, the card offers **Keep current** and **Use the other device's**.
 - Pictures, PDFs and drawings cannot be joined. Both versions stay, one of them as a copy with “conflict” and the date in its name, and the card asks which one you keep.
