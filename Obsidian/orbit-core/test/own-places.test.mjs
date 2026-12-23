@@ -130,6 +130,37 @@ for (const [what, place] of Object.entries(PLACES)) describe(`page settings and 
     assert.ok(!alice.text().includes(WORD), alice.text());
   });
 
+  it("a member who may not change the settings brings the page back with them, for its owner as well", async t => {
+    const alice = await open(t, "alice");
+    await alice.store.saveDocument(PLAN, { permission: "owner", priority: "high" });
+    const bob = await open(t, "bob", { vault: alice.vault, history: alice.history, isSecond: true });
+    await bob.rename(PLAN, place);
+    alice.history.remove(PLAN);
+    await bob.device.pull();
+    await bob.rename(place, RETURNED);
+    alice.history.add(RETURNED);
+    for (const one of [bob, alice]) await one.device.pull();
+    await alice.store.reload();
+    await turns();
+    assert.deepEqual([bob.page(RETURNED), alice.page(RETURNED)], [["owner", "high"], ["owner", "high"]]);
+    assert.ok(!alice.text().includes(WORD), alice.text());
+  });
+
+  it("a page that comes back does not mix its settings with those of the page that took its old name", async t => {
+    const alice = await open(t, "alice");
+    await alice.store.saveDocument(PLAN, { permission: "owner", priority: "high" });
+    await alice.rename(PLAN, place);
+    await alice.rename(DRAFT, PLAN);
+    await alice.store.saveDocument(PLAN, { priority: "low" });
+    alice.history.rename(DRAFT, PLAN);
+    await alice.device.pull();
+    await alice.rename(place, DRAFT);
+    alice.history.add(DRAFT);
+    await alice.device.pull();
+    await turns();
+    assert.deepEqual([alice.page(PLAN), alice.page(DRAFT)], [["team", "low"], ["owner", "high"]]);
+  });
+
   it("settings and a new owner of a page there are not written down, and the member is told", async t => {
     const alice = await open(t, "alice");
     await alice.rename(PLAN, place);
