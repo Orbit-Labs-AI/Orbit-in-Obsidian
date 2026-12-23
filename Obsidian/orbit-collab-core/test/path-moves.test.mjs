@@ -755,6 +755,25 @@ describe("a history that several members wrote at once", () => {
     assert.deepEqual([2, 5].map(n => moves.resolve(P, { since: 0, commit: sha(n) })), [OLD, NEW]);
   });
 
+  it("tells which names a page has had and in which commit it took one from a page that had moved away, in the same way on every device and after a restart", async t => {
+    const history = [
+      on([], commit(1, [add(P, 1)])), on([1], commit(2, [rename(P, OLD, 1)])), on([2], commit(3, [add(P, 2)])), on([2], commit(4, [add(P, 3)], { login: "bob" })), on([3, 4], commit(5, [])),
+      on([5], commit(6, [remove(P, 2)])), on([6], commit(7, [add(P, 4)])), on([7], commit(8, [rename(P, NEW, 4)])), on([8], commit(9, [rename(OLD, P, 1)])),
+    ];
+    const names = (moves, path, n) => moves.names(path, n && { since: 0, commit: sha(n) }).map(({ path: name, took }) => [name, took && Number(took.sha)]);
+    for (const newestSideFirst of [false, true]) {
+      const index = memoryIndex();
+      for (const start of ["first", "next"]) {
+        const { moves } = await opened(t, branchedGit(history, { head: sha(9), newestSideFirst }), [P, NEW], index);
+        assert.deepEqual([1, 3, 4, 5].map(n => names(moves, P, n)), [[[P, null]], [[P, 3]], [[P, 4]], [[P, 3]]], start);
+        assert.deepEqual(names(moves, P, 7), [[P, 3]], "a page that was deleted and written anew goes on");
+        assert.deepEqual(names(moves, NEW), [[NEW, null], [P, 3]], "under its next name it still knows the one that it took");
+        assert.deepEqual(names(moves, P), [[P, null], [OLD, null], [P, null]], "a page that comes back to its own name takes it from nobody");
+        assert.deepEqual(moves.names("Never seen.md"), [{ path: "Never seen.md", took: null }]);
+      }
+    }
+  });
+
   it("tells what happened after a record from the order of the commits, and from the times only while Git has not seen the record", async t => {
     const id = "00000000-0000-4000-8000-000000000007", minute = n => T0 + n * 60000, step = n => ({ sha: n && sha(n), at: minute(n || 3) });
     const history = [on([], commit(1, [add(P, 1)])), on([1], commit(2, [add(`Collaboration/log/events/2026-11/${id}.json`, 50)])), on([1], commit(3, [rename(P, OLD, 1)], { login: "bob" })), on([2, 3], commit(4, [remove(OLD, 1)]))];

@@ -191,6 +191,10 @@ class PathMoves {
   history(p) {
     return this.pages.way(p).filter(m => m.from !== m.to).map(({ from, to, by }) => ({ from, to, at: by.at, login: by.login || null, sha: by.sha || null }));
   }
+  names(p, record) {
+    const names = this.ready ? this.pages.names(p, record).map(({ path, took }) => ({ path, took: took?.sha ? { sha: took.sha, at: took.at } : null })) : [];
+    return names.length ? names : [{ path: p, took: null }];
+  }
   cameBack(p) { return this.pages.way(p).some(({ from, to }) => nfc(from) === nfc(to) || archivedPath(from, this.app)); }
   list() { return this.pages.moves().map(moveOf); }
   departures(p, { since = null } = {}) {
