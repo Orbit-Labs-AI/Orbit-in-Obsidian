@@ -360,6 +360,7 @@ class OrbitIdentityPlugin extends Plugin {
       deviceId: () => (this.disposed ? null : this.deviceId()),
       build: this.suiteBuild(),
       moves: Object.freeze({ version: 1, ...bindLazy(() => this.moves, ["resolve", "history", "names", "list", "trail", "livesOn", "leftFrom", "isCommitted", "isLater", "current"]), ready: path => this.moves.isRead(path) }),
+      places: Object.freeze({ version: 1, ...bindLazy(() => this.places, ["has", "learn"]) }),
       documentLifecycle: Object.freeze({
         version: 1,
         status: (p, record) => this.lifecycleCall(() => this.lifecycle.status(p, record), { state: "unknown", path: p, from: p, at: null, by: null, commit: null }),
