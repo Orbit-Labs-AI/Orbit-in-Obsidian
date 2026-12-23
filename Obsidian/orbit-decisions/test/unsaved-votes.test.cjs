@@ -542,6 +542,25 @@ describe("a written answer that nobody has pressed Save answer for", () => {
     }
   });
 
+  it("stays off when its author took the tick off before the owner closed and opened Other, and the next tick is saved as usual", async t => {
+    for (const mode of ["multiple", "single"]) for (const sent of [false, true]) {
+      const { host, child } = await openVote(t, { values: { mode } }), pick = option => host.click(child.optionElements.get(option).control);
+      const ticked = () => [...child.optionElements].filter(([, { control }]) => control.getAttribute("aria-checked") === "true").map(([option]) => option);
+      const rest = () => { child.flushBallot(); return host.settle(12); };
+      FIELDS.answer.write(host, child, "Three lines");
+      if (sent) { host.click(child.saveButton); await host.settle(12); }
+      if (mode === "multiple") pick("other");
+      pick("a");
+      await rest();
+      await pull(host, { allowOther: false });
+      await pull(host, { allowOther: true });
+      assert.deepEqual([ticked(), host.api.get("ballot", KEY).values.choices], [["a"], ["a"]], mode);
+      pick("b");
+      await rest();
+      assert.deepEqual(host.api.get("ballot", KEY).values.choices, mode === "multiple" ? ["a", "b"] : ["b"]);
+    }
+  });
+
   it("stays on screen when voting ends, and can be sent once voting is open again", async t => {
     const { host, child } = await openVote(t);
     FIELDS.answer.write(host, child, "Three lines");

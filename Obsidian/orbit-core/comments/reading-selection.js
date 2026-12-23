@@ -175,7 +175,7 @@ class ReadingMarks {
     const valid = sel.rangeCount === 1 && end.at > start.at && Boolean(sCtx.snapshot.text.slice(start.at, end.at).trim());
     const anchor = Object.assign(() => (this.alive && first.el.isConnected ? range.getBoundingClientRect() : null), { ownerDocument: doc });
     tb.show({
-      source: src, path: first.path, anchor, refused: !valid,
+      source: src, path: first.path, element: first.el, anchor, refused: !valid,
       activate: () => this.plugin.run(async () => {
         if (!valid) throw new Error(t("Select text inside the note to comment on it."));
         const cur = this.context(first, true);

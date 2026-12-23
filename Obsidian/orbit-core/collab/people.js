@@ -4,6 +4,7 @@ const { Modal, EditorSuggest, Notice, setIcon } = require("obsidian");
 const { lineContext, archivedPath, protectedPath, BROADCAST_TOKENS, isBroadcastToken } = require("./markdown");
 const { validLogin } = require("../runtime/login");
 const { t } = require("../runtime/i18n");
+const { composingKey, typingModal } = require("../ui/composition");
 const kit = require("./ui-kit");
 const { personHue, personColor } = require("./person-style");
 function ensureKitStyles(target, layer) {
@@ -87,7 +88,7 @@ function insideInlineCode(text) {
   return open > 0;
 }
 
-class PickerModal extends Modal {
+class PickerModal extends typingModal(Modal) {
   constructor(app, choose, heading, { onClosed = null } = {}) { super(app); this.choose = choose; this.heading = heading; this.busy = false; this.onClosed = onClosed; }
   onOpen() {
     ensureKitStyles(this.contentEl, "people");
@@ -105,7 +106,7 @@ class PickerModal extends Modal {
     this.error = this.contentEl.createDiv({ cls: "orbit-ui-banner orbit-member-error", attr: { "data-tone": "error", role: "alert" } });
     this.search.addEventListener("input", () => this.render());
     this.search.addEventListener("keydown", e => {
-      if (e.isComposing) return;
+      if (composingKey(e)) return;
       if (e.key === "ArrowDown" && this.controls().length) { e.preventDefault(); this.controls()[0].focus(); }
       else if (e.key === "Enter") { e.preventDefault(); this.enter(); }
     });
@@ -118,7 +119,7 @@ class PickerModal extends Modal {
   controls() { return [...this.list.querySelectorAll(".orbit-member-control")]; }
   listKey(e) {
     const controls = this.controls(), idx = controls.indexOf(e.target);
-    if (idx < 0 || e.isComposing) return;
+    if (idx < 0 || composingKey(e)) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const next = idx + (e.key === "ArrowDown" ? 1 : -1);
@@ -199,7 +200,7 @@ class MultiMemberPicker extends PickerModal {
     this.counted();
   }
   counted() { this.count.setText(t("{count} selected", { count: this.selected.size })); }
-  listKey(e) { if (e.key === "Enter" && !e.isComposing && e.target.matches?.(".orbit-member-control")) { e.preventDefault(); this.enter(); return; } super.listKey(e); }
+  listKey(e) { if (e.key === "Enter" && !composingKey(e) && e.target.matches?.(".orbit-member-control")) { e.preventDefault(); this.enter(); return; } super.listKey(e); }
   enter() { void this.run([...this.selected], this.applyButton); }
 }
 
