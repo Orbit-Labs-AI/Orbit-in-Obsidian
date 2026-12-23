@@ -142,7 +142,7 @@ class VaultFiles {
     const parts = p.split("/");
     for (let i = 1; i < parts.length; i++) {
       const folder = parts.slice(0, i).join("/");
-      if (!known.has(folder)) known.set(folder, await this.fs.lstat(this.at(folder)).then(st => st.isDirectory(), isGone));
+      if (!known.has(folder)) known.set(folder, await this.fs.lstat(this.at(folder)).then(st => st.isDirectory(), err => { if (isGone(err)) return true; throw err; }));
       if (!known.get(folder)) return folder;
     }
     return "";
@@ -152,7 +152,7 @@ class VaultFiles {
     const found = new Map(), folders = new Map(), going = new Set(files.filter(f => !f.now).map(f => f.path));
     for (const f of await this.pairNames(files)) {
       if ([f.was, f.now].some(e => e?.mode === GITLINK)) continue;
-      const there = await this.look(this.at(f.path), f.path, versionsOf(f)).catch(() => ({})), other = f.now ? await this.inPlaceOfFolder(f.path, folders) : "";
+      const there = await this.look(this.at(f.path), f.path, versionsOf(f)).catch(() => ({})), other = f.now ? await this.inPlaceOfFolder(f.path, folders).catch(() => "") : "";
       if (there.oid === null) found.set(f.path, there.raw);
       if (there.folder && f.now && (await this.namesUnder(this.at(f.path)).catch(() => [])).some(name => !going.has(`${f.path}/${name}`))) found.set(f.path, "");
       if (other && !going.has(other)) found.set(other, "");

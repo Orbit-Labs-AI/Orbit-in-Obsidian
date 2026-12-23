@@ -209,8 +209,9 @@ describe("the files of a pull", () => {
     assert.deepEqual([await putBack(at), at.disk.exists("team/gone.md"), at.left()], [[], false, []]);
   });
 
-  it("land at the second try when a virus scanner looks at a new file for a moment", async () => {
+  it("land at the second try when a virus scanner looks at a new file, or the disk refuses a look at a folder, for a moment", async () => {
     const at = vaultOf(BEFORE, EVERYTHING);
+    at.disk.faults.fail("lstat", { path: "team", code: "EPERM" });
     at.disk.faults.fail("rename", { path: "a.md", code: "EPERM" });
     at.disk.faults.fail("link", { path: /fresh.*team\/b\.md/, code: "EACCES", nth: 1 });
     at.disk.faults.fail("rename", { path: /fresh.*team\/b\.md/, code: "EACCES", nth: 1 });
