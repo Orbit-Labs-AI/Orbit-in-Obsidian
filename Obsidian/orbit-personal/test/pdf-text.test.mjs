@@ -76,6 +76,13 @@ describe("the text inside an exported PDF", () => {
     }
   });
 
+  it("is as it was printed when the disk has no room for the addition", async t => {
+    const bytes = smallPdf(CMAP), append = fs.promises.appendFile;
+    t.mock.method(console, "error", () => {});
+    t.mock.method(fs.promises, "appendFile", async (file, data) => { await append(file, data.subarray(0, 40)); throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" }); });
+    assert.equal(await printed(bytes), bytes.toString("latin1"));
+  });
+
   it("leaves a file without such characters byte for byte as it was printed", async () => {
     const bytes = smallPdf("1 beginbfchar\n<2F00> <4E00>\nendbfchar\n");
     assert.equal(await printed(bytes), bytes.toString("latin1"));

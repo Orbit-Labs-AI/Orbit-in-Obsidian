@@ -307,8 +307,10 @@ async function repairPdf(fp, hs) {
   chg.sort((a, b) => a.n - b.n);
   let body = txt.endsWith("\n") ? "" : "\n", tbl = "xref\n0 1\n0000000000 65535 f \n";
   for (const it of chg) { tbl += `${it.n} 1\n${`${data.length + body.length}`.padStart(10, "0")} 00000 n \n`; body += `${it.s}endobj\n`; }
-  await fs.promises.appendFile(fp, Buffer.from(`${body}${tbl}trailer\n<</Size ${sz}\n/Root ${rt} 0 R\n${inf
-    ? `/Info ${inf} 0 R\n` : ""}/Prev ${xAt}>>\nstartxref\n${data.length + body.length}\n%%EOF\n`, "latin1"));
+  const addition = Buffer.from(`${body}${tbl}trailer\n<</Size ${sz}\n/Root ${rt} 0 R\n${inf
+    ? `/Info ${inf} 0 R\n` : ""}/Prev ${xAt}>>\nstartxref\n${data.length + body.length}\n%%EOF\n`, "latin1");
+  try { await fs.promises.appendFile(fp, addition); }
+  catch (error) { await fs.promises.truncate(fp, data.length); throw error; }
   return true;
 }
 
