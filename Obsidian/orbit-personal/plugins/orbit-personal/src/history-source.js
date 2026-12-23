@@ -226,7 +226,7 @@ async function readablePage(later, next, limit, read) {
 }
 
 function historyVersionSource(app, { open = null, now = () => Date.now(), setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = id => clearTimeout(id) } = {}) {
-  const lists = new Map(), texts = new TextCache(), started = now();
+  const lists = new Map(), texts = new TextCache(), nowhere = new Map(), started = now();
   let sharedGit = null, closed = false, asked = 0, missedAt = null, timer = null;
   const openSession = open || (() => new HistorySession(app, { git: (sharedGit ||= new GitSource(app)), ownGit: false, looks: null }));
   const keyOf = item => `${item.path || ""}\0${item.id}`;
@@ -266,8 +266,18 @@ function historyVersionSource(app, { open = null, now = () => Date.now(), setTim
       const start = snapshots[kept], text = (await read([start]))(start);
       return typeof text === "string" ? { base: { id: baseId, at: null, nearest: false }, start: version(start, text), ...await pageOf(snapshots.slice(kept + 1), limit, read) } : null;
     }
-    const bound = snapshots.length ? await bindSnapshot(snapshots, probe, baseId, read) : null;
-    if (!bound) return null;
+    const question = `${path}\0${probe.binding}\0${baseId}`, state = `${snapshots.length}|${snapshots.at(-1)?.id}`;
+    if (!snapshots.length || (probe.binding && nowhere.get(question) === state)) return null;
+    let complete = true;
+    const bound = await bindSnapshot(snapshots, probe, baseId, async list => {
+      const text = await read(list);
+      complete &&= list.every(item => typeof text(item) === "string");
+      return text;
+    });
+    if (!bound) {
+      if (complete && nowhere.set(question, state).size > 128) nowhere.delete(nowhere.keys().next().value);
+      return null;
+    }
     const first = snapshots[bound.index], text = (await read([first]))(first);
     if (typeof text !== "string") return null;
     const base = { ...version(first, text), nearest: bound.nearest, ...(bound.place ? { from: bound.place.from, to: bound.place.to } : {}) };
@@ -283,12 +293,12 @@ function historyVersionSource(app, { open = null, now = () => Date.now(), setTim
       closed = true;
       if (timer !== null) clearTimer(timer);
       try { sharedGit?.dispose(); } catch {}
-      sharedGit = null; lists.clear(); texts.clear();
+      sharedGit = null; lists.clear(); texts.clear(); nowhere.clear();
     },
-    async versions(path, { blob = "", hash = "", at = null, locate = null } = {}, { base: baseId = "", after = "", limit = Infinity } = {}) {
+    async versions(path, { blob = "", hash = "", at = null, locate = null, binding = "" } = {}, { base: baseId = "", after = "", limit = Infinity } = {}) {
       if (closed || typeof path !== "string" || !path || (!blob && !hash && typeof locate !== "function")) return null;
       const session = openSession();
-      try { return await versionsOf(session, path, { blob, hash, at, locate }, { baseId, after, limit }) || missed(); }
+      try { return await versionsOf(session, path, { blob, hash, at, locate, binding }, { baseId, after, limit }) || missed(); }
       catch (error) { missed(); throw error; }
       finally { session.dispose(); }
     },

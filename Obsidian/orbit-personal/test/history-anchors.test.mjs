@@ -168,6 +168,19 @@ describe("Personal history versions for comment anchors", () => {
     assert.equal(await source.versions(NOTE, { blob: blobId(ORIGINAL) }), null);
   });
 
+  it("does not search a history again for a passage that no version holds, until the note has a new version", async () => {
+    const found = [...changes];
+    let clock = BASE, searched = 0;
+    const source = historyVersionSource({}, { open: fakeSession(found, texts, { history: [], texts: [], disposed: 0 }), now: () => clock });
+    const ask = async () => { clock += 60000; searched = 0; assert.equal(await source.versions(NOTE, { hash: "never saved", locate: () => { searched++; return null; }, binding: "one comment" }), null); return searched; };
+    assert.deepEqual([await ask(), await ask()], [4, 0]);
+    found.push(change("git:c1", "git:c0", 5 * 3600000, "git"), change("git:c0", "sync:s2", 6 * 3600000, "sync"));
+    texts["sync:s2"] = "Nothing alike.\n";
+    assert.equal(await ask(), 5);
+    delete texts["sync:s2"];
+    source.dispose();
+  });
+
   it("reads a version again that could not be read once, for example while Obsidian Sync was offline", async () => {
     let offline = true;
     const open = () => ({

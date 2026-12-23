@@ -275,6 +275,12 @@ describe("comments in Orbit in Obsidian Personal: the store", () => {
     }
   });
 
+  it("takes the later change of a field also when the clock of the device that wrote the earlier one was ahead", () => {
+    const ahead = eventOf(50, [0], { resolved: true }), later = eventOf(10, [50], { resolved: false });
+    const record = fold(THREAD, [later, ahead, FIRST]);
+    assert.deepEqual([record.values.resolved, record.heads, record.conflicts], [false, [later.id], {}]);
+  });
+
   it("takes the newest name when two devices rename a note differently, so the person can still answer the thread", () => {
     const one = eventOf(1, [0], { anchor: { ...WHOLE, path: "One.md" } }), two = eventOf(2, [0], { anchor: { ...WHOLE, path: "Two.md" } });
     const record = fold(THREAD, [two, FIRST, one]);
