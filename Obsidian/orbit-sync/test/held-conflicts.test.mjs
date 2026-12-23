@@ -257,6 +257,44 @@ describe("the conflict of a change that waits on this device", () => {
     });
   }
 
+  const NEW = "plans/plan 2027.md", renames = async ({ maint }) => { maint.rename(PLAN, NEW); maint.engine.noteRenames([[PLAN, NEW]]); await maint.sync(); };
+  for (const [when, fits] of [
+    ["before the record has the new name", entry => entry.op === "rename" && /\/held-conflicts\/[^/]+\.json$/.test(entry.to)],
+    ["before the change is under the new name", entry => ["link", "rename"].includes(entry.op) && entry.to === NEW],
+    ["before the change has left the old name", entry => entry.op === "rename" && entry.path === PLAN],
+    ["before the pull is done", entry => entry.op === "git update-ref"],
+  ]) for (const stage of ["before", "after"]) {
+    it(`goes along when the owner renames the note, also when Obsidian ends in the pull ${stage === "after" ? when.replace("before", "just after") : when}`, async t => {
+      const at = await waits(t), { team, bob, records } = at;
+      await renames(at);
+      let reached = false;
+      bob.gate.cutWith(entry => { if (reached || !fits(entry)) return null; reached = true; return stage; });
+      const ended = new Promise(resolve => bob.gate.program.endings.add(resolve));
+      void bob.engine.cycle("timer").catch(() => {});
+      await team.clock.until(ended);
+      bob.gate.cutWith(null);
+      bob.restart();
+      for (const reason of ["startup", "manual"]) { await bob.sync(reason); await team.clock.advance(65_000); }
+      assert.deepEqual([bob.text(PLAN), bob.text(NEW), team.lab.remoteText(PLAN), team.lab.remoteText(NEW)], [null, page("Monday"), null, page("Friday")]);
+      assert.deepEqual(bob.status().heldAccess.map(item => [item.path, item.conflicts]), [[NEW, 1]]);
+      at.allow();
+      for (let sync = 0; sync < 2; sync++) await bob.sync();
+      assert.deepEqual([team.lab.remoteText(NEW), records().map(({ path: p, theirs }) => [p, /Friday/.test(theirs)])], [page("Monday"), [[NEW, true]]]);
+    });
+  }
+
+  it("stays with the change under the old name when the change cannot follow the renamed note, and goes with neither", async t => {
+    const at = await waits(t), { bob, team } = at;
+    await renames(at);
+    bob.faults.fail("rename", { path: NEW, times: 1000, code: "EBUSY" });
+    for (let sync = 0; sync < 3; sync++) await bob.sync();
+    bob.faults.clear();
+    await bob.sync();
+    const waiting = bob.disk.paths(".git/orbit-sync/held-conflicts").map(name => JSON.parse(bob.text(name))).map(item => [item.path, item.kind]).sort();
+    assert.deepEqual([PLAN, NEW].map(p => [bob.text(p), team.lab.remoteText(p)]), [[page("Monday"), null], [page("Friday"), page("Friday")]]);
+    assert.deepEqual(waiting, [[PLAN, "deleted"], [PLAN, "text"]], "the dispute, and that the team no longer has the old name");
+  });
+
   it("waits with every record while the disk refuses them, also when the team goes on and Obsidian starts again; other notes go out meanwhile", async t => {
     const at = await waits(t), { team, maint, bob, records } = at;
     at.allow();

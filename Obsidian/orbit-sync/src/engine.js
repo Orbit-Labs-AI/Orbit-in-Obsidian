@@ -782,6 +782,7 @@ class SyncEngine {
       this.state.reason = reason;
       await this.returnTaken();
       await this.refreshPending();
+      await this.loadRecords();
       await this.finishPull(repo);
       const full = reason !== "hot" && (this.dirty || FORCED.has(reason) || this.clock.now() - this.lastFull >= FULL_CHECK_MS);
       const commitStep = async flush => {
@@ -1497,8 +1498,10 @@ class SyncEngine {
     return restored;
   }
 
-  async holdEmptied(paths, options) {
+  async loadRecords() {
     for (const [record, file] of [[this.emptied, EMPTIED], [this.halfMoves, HALF_MOVES], [this.renames, RENAMES]]) await record.load(this).catch(err => { throw new SyncWait(UNREAD_EMPTIED, `${this._gitRel(file)} (${err?.code || "Error"})`); });
+  }
+  async holdEmptied(paths, options) {
     const { fresh, unread, left } = await this.emptied.hold(this, paths, options), files = this.emptied.list(), shown = files.slice(0, MAX_EMPTIED);
     if (JSON.stringify(shown) !== JSON.stringify(this.state.heldEmptied?.files || [])) this.set({ heldEmptied: files.length ? { count: files.length, files: shown } : null });
     if (fresh.length) {
