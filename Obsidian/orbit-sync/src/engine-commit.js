@@ -3,7 +3,7 @@
 const nodePath = require("node:path");
 const { constants } = require("node:fs");
 const { randomUUID, randomBytes } = require("node:crypto");
-const { ensureWrite, revParseHead, treeChanges } = require("./git");
+const { ensureWrite, lsTreeNames, revParseHead, treeChanges } = require("./git");
 const { CommitIndex, changedGroups, entryLines } = require("./commit-index");
 const { moveSteps } = require("./move-steps");
 const { nameKey, newRecords } = require("./new-records");
@@ -142,13 +142,16 @@ class CommitPart {
   }
 
   async writtenOnTheWay(entries, parent, ways) {
-    const names = [...ways].flatMap(([to, { steps }]) => steps.flatMap(({ was, now }) => [was, now]).filter(name => name !== to && isPage(name))), keys = new Set(names.map(nameKey));
-    const records = names.length ? (await newRecords(entries, blobs => this.catBlobs(blobs))).filter(record => [...record.names].some(name => keys.has(name))) : [];
-    if (!records.length) return {};
-    const changed = new Set(entries.map(({ path }) => path)), unchanged = await this.treeEntries(parent, [...new Set([...names, ...ways.keys()])].filter(name => !changed.has(name))), unseen = names.filter(name => !changed.has(name) && !unchanged.has(name));
-    const rules = (await this.hooks.protection?.())?.rules, guard = this.accessGuardNow, tops = new Set([...changed].map(topOf)), ignored = unseen.length ? await this.ignoredPaths(unseen) : new Set(), refused = guard?.rules ? this.pathRefusals(names, () => "create", guard) : new Map();
-    const mayShow = name => isPage(name) && !this.privateUnknown && !this.privatePath(name) && !ignored.has(name) && !refused.has(name) && !isProtected(name, rules) && (!rules?.topLevel || tops.has(topOf(name)));
-    return { records, unchanged, mayShow };
+    const names = [...new Set([...ways].flatMap(([to, { steps }]) => steps.flatMap(({ was, now }) => [was, now]).filter(name => name !== to && isPage(name))))], keys = new Set(names.map(nameKey));
+    const records = names.length ? (await newRecords(entries, blobs => this.catBlobs(blobs))).filter(record => [...record.names].some(key => keys.has(key))) : [], shown = new Set(records.length ? await this.namesToShow(names, entries, parent) : []);
+    return { records, mayShow: name => shown.has(name) };
+  }
+
+  async namesToShow(names, entries, parent) {
+    const changed = new Set(entries.map(({ path }) => path)), unseen = names.filter(name => !changed.has(name)), tops = new Set([...changed].map(topOf)), rules = (await this.hooks.protection?.())?.rules, guard = this.accessGuardNow;
+    const barred = unseen.length ? [await lsTreeNames(this.git, parent, unseen), await this.ignoredPaths(unseen)] : [];
+    if (guard?.rules) barred.push(this.pathRefusals(names, () => "create", guard));
+    return names.filter(name => !this.privateUnknown && !this.privatePath(name) && !isProtected(name, rules) && (!rules?.topLevel || tops.has(topOf(name))) && !barred.some(known => known.has(name)));
   }
 
   treesOf(steps, parent) {

@@ -12,7 +12,7 @@ function waysOf(reports) {
   return renames.waysSince(renames.turn);
 }
 const recordsOf = records => records.map(([name, at, ...names]) => ({ at, names: new Set(names.map(nameKey)), files: [[name, file("r")]] }));
-const plan = (entries, reports, { records = [], mayShow = everyName } = {}) => moveSteps(entries, waysOf(reports), { records: recordsOf(records), unchanged: new Map(entries.length ? [] : [["a.md", file("u")]]), mayShow })
+const plan = (entries, reports, { records = [], mayShow = everyName } = {}) => moveSteps(entries, waysOf(reports), { records: recordsOf(records), mayShow })
   .map(({ pairs }) => pairs.map(([path, entry]) => (!entry ? `-${path}` : entry.sha[0] === "r" ? `+${path}` : `${path}=${entry.sha[0]}`)).sort());
 
 for (const [what, entries, reports, steps] of [
@@ -41,11 +41,14 @@ for (const [what, entries, reports, records, steps] of [
   ["about each of two pages that had one name goes out while its page has it", [change("a.md", "a", ""), change("b.md", "", "a"), change("d.md", "d", ""), change("e.md", "", "d")], [["a.md", "b.md", 10], ["d.md", "a.md", 20], ["a.md", "e.md", 30]], [["first", 5, "a.md"], ["second", 25, "a.md"]], [["+first", "-a.md", "b.md=a"], ["-d.md", "a.md=d"], ["+second", "-a.md", "e.md=d"]]],
   ["about a page that was deleted goes out with the deletion, before the next page takes the name", [change("a.md", "a", "x"), change("d.md", "d", "")], [["a.md", "", 10], ["d.md", "a.md", 20]], [["before", 5, "a.md"], ["after", 25, "a.md"]], [["+before", "-a.md"], ["-d.md", "a.md=d"]]],
   ["about several pages goes out before the first of them moves on", [change("a.md", "a", ""), change("A/a.md", "", "x"), change("b.md", "b", ""), change("A/b.md", "", "b")], [["a.md", "A/a.md", 10], ["b.md", "A/b.md", 20]], [["both", 5, "a.md", "b.md"]], [["+both", "-a.md", "-b.md", "A/a.md=a", "A/b.md=b"]]],
-  ["about two pages, one of them renamed before and one afterwards, goes out between the two", [change("a.md", "a", ""), change("A/a.md", "", "x"), change("b.md", "b", ""), change("A/b.md", "", "b")], [["a.md", "A/a.md", 10], ["b.md", "A/b.md", 20]], [["both", 15, "A/a.md", "b.md"]], [["-a.md", "A/a.md=a"], ["+both", "-b.md", "A/b.md=b"]]],
+  ["about two pages, one of them renamed before and one afterwards, goes out with both", [change("a.md", "a", ""), change("A/a.md", "", "x"), change("b.md", "b", ""), change("A/b.md", "", "b")], [["a.md", "A/a.md", 10], ["b.md", "A/b.md", 20]], [["both", 15, "A/a.md", "b.md"]], [["+both", "-a.md", "-b.md", "A/a.md=a", "A/b.md=b"]]],
+  ["about the page that has a name now and about one that is renamed afterwards goes out after the page that had the name before, and with the other one", [change("a.md", "a", "d"), change("old.md", "", "a"), change("d.md", "d", ""), change("b.md", "b", ""), change("A/b.md", "", "b")], [["a.md", "old.md", 10], ["d.md", "a.md", 20], ["b.md", "A/b.md", 30]], [["both", 25, "a.md", "b.md"]], [["-a.md", "old.md=a"], ["+both", "-b.md", "-d.md", "A/b.md=b", "a.md=d"]]],
   ["about a new page shows the page under its first name before it is renamed", [change("b.md", "", "n")], [["Untitled.md", "b.md", 10]], [["before", 9, "Untitled.md"]], [["Untitled.md=n"], ["+before", "-Untitled.md", "b.md=n"]]],
   ["about a new page that nobody wrote about before the rename shows its last name only", [change("b.md", "", "n")], [["Untitled.md", "b.md", 10]], [["after", 11, "b.md"]], []],
-  ["about a page that was renamed and then named back shows the name it had meanwhile", [], [["a.md", "m.md", 10], ["m.md", "a.md", 20]], [["between", 15, "m.md"]], [["-a.md", "m.md=u"], ["+between", "-m.md", "a.md=u"]]],
-  ["about a page before it swaps its name with another one lets Git see each of them go", [change("a.md", "a", "b"), change("b.md", "b", "a")], [["a.md", "t.md", 10], ["b.md", "a.md", 20], ["t.md", "b.md", 30]], [["before", 5, "a.md"]], [["+before", "-a.md", "t.md=a"], ["-b.md", "a.md=b"], ["-t.md", "b.md=a"]]],
+  ["about a page that was named back for a while goes out when the page leaves its name for good", RENAMED, [["a.md", "m.md", 10], ["m.md", "a.md", 20], ["a.md", "b.md", 30]], [["back", 25, "a.md"]], [["+back", "-a.md", "b.md=a"]]],
+  ["about a page that has its last name already, but not for good, waits for nothing", RENAMED, [["a.md", "b.md", 10], ["b.md", "m.md", 20], ["m.md", "b.md", 30]], [["early", 15, "b.md"]], [["-a.md", "b.md=a"]]],
+  ["about a page before it swaps its name with another one stays in the ordinary commit, as the two pages do", [change("a.md", "a", "b"), change("b.md", "b", "a")], [["a.md", "t.md", 10], ["b.md", "a.md", 20], ["t.md", "b.md", 30]], [["before", 5, "a.md"]], []],
+  ["about a page under a name that another page gets later does not show that name, because the settings of the other page would not know of it", [change("a.md", "a", ""), change("b.md", "", "a"), change("d.md", "d", ""), change("m.md", "", "d")], [["a.md", "m.md", 10], ["m.md", "b.md", 20], ["d.md", "m.md", 30]], [["between", 15, "m.md"]], []],
 ]) test(`a record ${what}`, () => assert.deepEqual(plan(entries, reports, { records }), steps));
 
 test("a hundred pages of which each gets a comment and then its new name still go out in one step", () => {
@@ -62,6 +65,14 @@ test("a name that may not be shown to the team stays out of every step, and the 
 test("a page of which nobody reported that it ever left a name in between is not taken out of the team for a moment", () => {
   const entries = [change("a.md", "a", ""), change("b.md", "", "a"), change("m.md", "m", "y")], reports = [["a.md", "m.md", 10], ["m.md", "b.md", 20]];
   assert.deepEqual(plan(entries, reports, { records: [["between", 15, "m.md"]] }), []);
+});
+
+test("a record never keeps a page from the place that it would have reached without it", () => {
+  const swap = [change("a.md", "a", "b"), change("b.md", "b", "a")], others = [change("c.md", "c", ""), change("e.md", "", "x")], reports = [["a.md", "t.md", 10], ["b.md", "a.md", 20], ["t.md", "b.md", 30], ["c.md", "m.md", 40], ["m.md", "e.md", 50]];
+  for (const records of [[], [["before", 5, "a.md"]], [["before", 5, "c.md"]], [["between", 25, "t.md"], ["after", 45, "m.md"]]]) {
+    const steps = plan([...swap, ...others], reports, { records }), left = steps.flat().filter(line => line.startsWith("e.md="));
+    assert.equal(left.length, 1, JSON.stringify(steps));
+  }
 });
 
 test("the plan can be made again from the same reports, as after a signature that failed", () => {

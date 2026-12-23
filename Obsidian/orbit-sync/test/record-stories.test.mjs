@@ -48,18 +48,18 @@ async function openDesk() {
     create(path) { if (isFree(path)) { files.set(path, `${++pages}:0`); } },
     edit(path) { if (!isFree(path)) files.set(path, `${pageOf(files.get(path))}:${++pages}`); },
     remove(path) { if (!isFree(path)) { files.delete(path); renames.noteDeletion(path, Date.now()); } },
-    write(...paths) {
-      const known = paths.filter(path => !isFree(path)), at = Date.now(), event = `${String(records.length + 1).padStart(8, "0")}-1111-4111-8111-111111111111`, text = JSON.stringify({ id: event, at: new Date(at).toISOString(), patch: { links: known } });
-      if (!known.length) return;
-      files.set(`Collaboration/log/events/2026-12/${event}.json`, `${records.length}:${text}`);
-      records.push(...known.map(path => ({ event, since: at, path, page: pageOf(files.get(path)), isSent: false })));
+    write(path) {
+      if (isFree(path)) return;
+      const at = Date.now(), event = `${String(records.length + 1).padStart(8, "0")}-1111-4111-8111-111111111111`;
+      files.set(`Collaboration/log/events/2026-12/${event}.json`, `${records.length}:${JSON.stringify({ id: event, at: new Date(at).toISOString(), patch: { links: [path] } })}`);
+      records.push({ event, since: at, path, page: pageOf(files.get(path)), isSent: false });
     },
     async commit(pause, rest = 0) {
       mock.timers.tick(pause);
-      const { turn } = renames, parent = commits.at(-1).sha, tracked = new Set(tree.keys()), names = [...new Set([...tree.keys(), ...files.keys()])].filter(path => tree.get(path) !== files.get(path)), moved = new Map();
+      const before = tree, { turn } = renames, parent = commits.at(-1).sha, tracked = new Set(tree.keys()), names = [...new Set([...tree.keys(), ...files.keys()])].filter(path => tree.get(path) !== files.get(path)), moved = new Map();
       const entries = names.map(path => ({ path, was: entryOf(tree.get(path)), now: entryOf(files.get(path)) })), changed = new Set(names), blobs = new Map(names.filter(isRecord).map(path => [blobOf(files.get(path)), Buffer.from(files.get(path).replace(/^\d+:/, ""))]));
       for (const text of [...tree.values(), ...files.values()]) texts.set(blobOf(text), text);
-      const unchanged = new Map([...tree].filter(([path]) => !changed.has(path)).map(([path, text]) => [path, entryOf(text)])), steps = moveSteps(entries, renames.waysSince(turn), { records: await newRecords(entries, async () => blobs), unchanged, mayShow: name => name.length > 0 });
+      const steps = moveSteps(entries, renames.waysSince(turn), { records: await newRecords(entries, async () => blobs), mayShow: name => name.length > 0 && (!tracked.has(name) || changed.has(name)) });
       for (const { pairs, reports } of steps) {
         const next = new Map(tree);
         for (const [path, entry] of pairs) if (entry) next.set(path, texts.get(entry.sha)); else next.delete(path);
@@ -68,7 +68,7 @@ async function openDesk() {
       }
       const commit = commitTree(files), sorted = Object.groupBy(names, path => (!tracked.has(path) ? "added" : files.has(path) ? "modified" : "deleted"));
       renames.carriedOut({ commit, moved, ...sorted }, { parent, turn, tracked, waits: () => false });
-      for (const record of records) record.isSent = true;
+      for (const record of records.filter(({ isSent }) => !isSent)) Object.assign(record, { isSent: true, isInGit: [before, files].some(place => placeOf(record.page, place) === record.path) });
       isOver ||= ![...tree].every(([path, text]) => isRecord(path) || inGit.get(path) === pageOf(text));
       mock.timers.tick(rest);
     },
@@ -78,7 +78,7 @@ async function openDesk() {
     async check() {
       if (isOver) return;
       const moves = await open();
-      for (const { page, path, since, event } of records.filter(({ isSent }) => isSent)) {
+      for (const { page, path, since, event } of records.filter(({ isInGit }) => isInGit)) {
         const place = placeOf(page, tree);
         if (place) assert.equal(moves.trail(path, { since, event })[0], place, `what was written about page ${page} at ${path}`);
       }
@@ -87,13 +87,13 @@ async function openDesk() {
   };
 }
 
-test("whatever is renamed, made, changed, deleted and written about before one commit, every record leads a device that starts afterwards to the page that its writer saw", async () => {
+test("whatever is renamed, made, changed and deleted around it before the commit, a record about a page, under the name that this page has in the last commit or gets with this one, leads every device to it", async () => {
   await runStateMachine({
     name: "record-stories", trials: 400, steps: 16,
     setup: () => { mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 14, 9) }); return openDesk(); },
     generateCommand(random, { files }) {
-      const pages = [...files.keys()].filter(path => !isRecord(path)), used = random.pick(pages), other = random.pick(pages), free = random.pick(NAMES.filter(path => !files.has(path)));
-      return random.weighted([[4, used && free && ["rename", used, free]], [1, free && ["create", free]], [1, used && ["edit", used]], [1, pages.length > 1 && ["remove", used]], [3, used && ["write", used]], [1, used && ["write", used, other]], [1, ["commit", 2 * SECOND]], [1, ["commit", 2 * SECOND, 7 * 24 * HOUR]]]);
+      const pages = [...files.keys()].filter(path => !isRecord(path)), used = random.pick(pages), free = random.pick(NAMES.filter(path => !files.has(path)));
+      return random.weighted([[4, used && free && ["rename", used, free]], [1, free && ["create", free]], [1, used && ["edit", used]], [1, pages.length > 1 && ["remove", used]], [4, used && ["write", used]], [1, ["commit", 2 * SECOND]], [1, ["commit", 2 * SECOND, 7 * 24 * HOUR]]]);
     },
     async execute({ commands }, [name, ...values]) { mock.timers.tick(200); await commands[name](...values); },
     checkInvariant: desk => desk.check(),
