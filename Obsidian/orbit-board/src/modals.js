@@ -122,6 +122,10 @@ class BoardModal extends typingModal(Modal) {
     this.renderOwner = new Component();
     this.renderOwner.load();
   }
+  onOpen() {
+    this.draw();
+    this.hasInitialInputFocus = !this.contentEl.contains(this.contentEl.ownerDocument.activeElement);
+  }
   mount(title, size = "") {
     this.disposed = false;
     this.modalEl.classList.add("orbit-ui-modal", "orbit-board-dialog", ...(size ? [`mod-${size}`] : []));
@@ -185,7 +189,7 @@ class SaveViewModal extends BoardModal {
     const prev = plugin.snapshot().views.find(r => r.id === view.selectedViewId);
     this.previous = prev ? copy(prev) : null;
   }
-  onOpen() {
+  draw() {
     this.mount("Save a shared view", "narrow");
     element(this.hero, "p", "orbit-board-dialog-lead", "Saves the current filters, grouping and sort for the whole team; @me means each reader.");
     const form = element(this.contentEl, "form", "orbit-board-dialog-form");
@@ -239,7 +243,7 @@ class SaveViewModal extends BoardModal {
 }
 
 class ScopeModal extends BoardModal {
-  onOpen() {
+  draw() {
     this.mount("Scan scope", "narrow");
     const svc = this.plugin.provider()?.workspace;
     element(

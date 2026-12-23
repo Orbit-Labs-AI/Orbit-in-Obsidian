@@ -830,7 +830,7 @@ class TaskDetailPane {
 
 class TaskDetailModal extends BoardModal {
   constructor(plugin, id, opts = {}) { super(plugin); this.id = id; this.options = opts; this.pane = null; }
-  onOpen() {
+  draw() {
     this.mount("Task details", "wide");
     this.onPrimary = btn => { this.primary = btn; };
     this.pane = new TaskDetailPane(this.plugin, this.id, this, this.options);

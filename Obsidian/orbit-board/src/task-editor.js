@@ -72,7 +72,7 @@ class TaskEditorModal extends BoardModal {
     (focusable.find(n => wrap.compareDocumentPosition(n) & following) || this.primary || this.modalEl).focus();
   }
 
-  onOpen() {
+  draw() {
     this.showError = () => this.updateLive();
     this.render();
     this.watch(() => this.updateLive());
