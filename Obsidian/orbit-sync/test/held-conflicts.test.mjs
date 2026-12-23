@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import { everyCrash } from "../../orbit-testkit/crash.mjs";
 import { createTeam } from "../../orbit-testkit/devices.mjs";
 import { createMemoryDisk } from "../../orbit-testkit/disk.mjs";
+import { gitFailure } from "../../orbit-testkit/git.mjs";
 
 const require = createRequire(import.meta.url);
 const { parseAccess } = require("../../orbit-collab-core/access.js");
@@ -218,6 +219,11 @@ describe("the conflict of a change that waits on this device", () => {
 
   for (const [what, disturb] of Object.entries({
     "the disk refuses the record": ({ bob }) => { bob.faults.fail("writeFile", { path: RECORD, code: "ENOSPC" }); return () => bob.faults.assertUsed(); },
+    "another program opens the note just before Git reads it": ({ bob }) => {
+      bob.faults.fail("git update-index", { code: () => gitFailure(`error: open("${PLAN}"): Permission denied\n`) });
+      bob.faults.fail("open", { path: PLAN, nth: 2, code: "EBUSY" });
+      return () => bob.faults.assertUsed();
+    },
     "a device that has just been started cannot find out who may change the note": ({ bob, asked }) => {
       let answers = 0;
       bob.restart();
