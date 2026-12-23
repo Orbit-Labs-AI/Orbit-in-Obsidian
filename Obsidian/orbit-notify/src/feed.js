@@ -190,10 +190,12 @@ class ActivityFeed {
       },
     };
     const maintainers = await this.maintainers().catch(() => []);
+    const isAnnounced = (id, path, commit) => (this.delivery.state.actors[actor]?.inbox || [])
+      .some(row => row.kind === "mention" && partsOf(row).includes(id) && this.placeOf(row, api) === this.placeOf({ path, at: started, head: commit }, api));
     const analyze = (from, to, extra) => analyzeBatch({
       git, actor, members: api.getMembers(), base: from, head: to, allowed: p => this.allowed(p, api),
       parseYaml: this.parseYaml, journal, locate: id => api.comments?.location?.(id) ?? null, maintainers,
-      takenAt: (p, commit) => namesOfPage(api.moves, p, { commit, since: started })[0].took, ...extra,
+      takenAt: (p, commit) => namesOfPage(api.moves, p, { commit, since: started })[0].took, isAnnounced, ...extra,
     });
     const analyzePage = async (from, page, scope) => {
       const to = page.last, last = commits[index.get(to)], names = page.names, was = await page.nameAt(from);
