@@ -81,9 +81,8 @@ async function withNames(engine, tree, names) {
 async function sideWith(engine, base, side, names) {
   const { changes } = side, made = names.size ? await withNames(engine, side.side, names) : null;
   if (!made) return { ...side, paths: changes.paths };
-  const [email, name] = (await engine._authorLine(side.side)).split("\0");
-  const commit = await engine.git.trimmed(["commit-tree", made.tree, "-p", side.side, "-m", "Names at the fork"], { env: { GIT_AUTHOR_NAME: name || email, GIT_AUTHOR_EMAIL: email } });
-  const then = await engine.pulledFiles(base, commit);
+  const [email, name] = (await engine._authorLine(side.side)).split("\0"), commitAs = env => engine.git.trimmed(["commit-tree", made.tree, "-p", side.side, "-m", "Names at the fork"], { env });
+  const commit = await commitAs({ GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email }).catch(() => commitAs({})), then = await engine.pulledFiles(base, commit);
   return { ...side, side: commit, changes: then, paths: [...changes.paths, ...then.paths] };
 }
 
