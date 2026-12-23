@@ -5,7 +5,7 @@ const { join, blank, wordy, wordsOf } = require("./text-units");
 const { kindOf, insideCode, rowsOf, seatOf, sitsAt } = require("./text-outline");
 const { withoutNumber } = require("./text-numbers");
 
-const MAX_EDITS = 4000, MAX_PAIRS = 90000;
+const MAX_EDITS = 4000, MAX_PAIRS = 90000, MAX_WORDS = 1e8;
 
 const keyOf = line => {
   const row = /^([ \t]*\|)(.*)\|[ \t]*\n?$/.exec(line);
@@ -39,10 +39,15 @@ function* gapsIn(to, size) {
   }
 }
 
+function placesIn(list, from, end, holds) {
+  const found = [];
+  for (let n = from; n < end; n++) if (holds(list[n])) found.push(n);
+  return found;
+}
+
 function matchWordy(a, b, to) {
-  const wordyIn = (list, from, end) => { const found = []; for (let n = from; n < end; n++) if (wordy(list[n])) found.push(n); return found; };
   for (const [from, end, low, high] of gapsIn(to, b.length)) {
-    const x = wordyIn(a, from, end), y = wordyIn(b, low, high);
+    const x = placesIn(a, from, end, wordy), y = placesIn(b, low, high, wordy);
     for (const [m, n] of matches(x.map(i => a[i]), y.map(j => b[j]))) to[x[m]] = y[n];
   }
 }
@@ -71,17 +76,18 @@ function align([base, ...sides]) {
 
 const alignTokens = lists => align(lists.map(list => ({ list, keys: list }))).maps;
 
-const kept = (a, b) => a.length - diffKeys(a, b, MAX_EDITS).reduce((sum, h) => sum + h.a1 - h.a0, 0);
-
-function similar(old, fresh) {
-  const common = kept(old, fresh);
-  return common * 3 >= old.length + fresh.length || (old.length >= 4 && common === old.length);
-}
+const kept = (a, b, edits = MAX_EDITS) => a.length - diffKeys(a, b, Math.min(edits, MAX_EDITS)).reduce((sum, h) => sum + h.a1 - h.a0, 0);
+const isCostly = (a, b) => a.length * b.length > MAX_PAIRS || a.flat().length * b.flat().length > MAX_WORDS;
 
 function inCommon(a, b) {
   const left = new Map();
   for (const word of a) left.set(word, (left.get(word) || 0) + 1);
   return b.reduce((sum, word) => { const n = left.get(word) || 0; if (n) left.set(word, n - 1); return sum + (n > 0); }, 0);
+}
+
+function similar(old, fresh) {
+  const size = old.length + fresh.length, isEnough = common => common * 3 >= size || (old.length >= 4 && common === old.length);
+  return isEnough(inCommon(old, fresh)) && isEnough(kept(old, fresh, Math.max(Math.ceil(size / 3), fresh.length - old.length)));
 }
 
 function repeatedLines(lists) {
@@ -130,20 +136,19 @@ class LineAlignment {
     return !fresh.some(n => n !== j && alternative(s, n, line)) && !old.some(n => n !== i && alternative(0, n, text));
   }
 
-  pairEdited({ at, end }, s, to, explained) {
-    const only = (side, from, stop) => {
-      let result = -1;
-      for (let n = from; n < stop; n++) {
-        if (blank(this.lists[side][at[side] + n])) continue;
-        if (result >= 0) return -1;
-        result = n;
+  pairEdited({ at, end }, s, to, isFree) {
+    const [old, fresh] = [0, s].map(side => this.lists[side].slice(at[side], end[side])), unsure = [];
+    for (const [from, stop, low, high] of gapsIn(to, fresh.length)) {
+      const [x, y] = [[old, from, stop], [fresh, low, high]].map(range => placesIn(...range, line => !blank(line))), isOnly = x.length === 1 && y.length === 1;
+      if (isCostly(x.map(i => this.words(0, at[0] + i)), y.map(j => this.words(s, at[s] + j)))) continue;
+      const pairs = x.flatMap(i => y.filter(j => isFree(j, isOnly) && this.isEdit(at[0] + i, s, at[s] + j)).map(j => [i, j]));
+      for (const [i, j] of pairs) {
+        if (pairs.some(([m, n]) => (m - i) * (n - j) < 0)) continue;
+        to[i] = j;
+        if (!isOnly) unsure.push(i);
       }
-      return result;
-    };
-    for (const [from, stop, low, high] of gapsIn(to, end[s] - at[s])) {
-      const i = only(0, from, stop), j = only(s, low, high);
-      if (i >= 0 && j >= 0 && !explained.has(j) && this.isEdit(at[0] + i, s, at[s] + j)) to[i] = j;
     }
+    return unsure;
   }
 
   pairAlike({ at }, lists, maps, on) {
@@ -169,12 +174,12 @@ class LineAlignment {
     const lists = this.lists.map((list, s) => list.slice(at[s], end[s])), start = this.maps.map((to, s) => inside(to, 0, s + 1)), on = inside(this.on, near + 1, far + 1);
     if (this.repeated.size && repeatedLines(lists).size) return null;
     const maps = this.pairAlike(piece, lists, start.map(to => to.map((j, i) => (wordy(lists[0][i]) || kindOf(lists[0][i]) === "rule" ? j : -1))), on);
-    this.pairEdited(piece, near + 1, maps[near], new Set());
+    const explained = new Set(on), unsure = new Set(this.pairEdited(piece, near + 1, maps[near], (j, isOnly) => isOnly || on[j] < 0));
     maps[near].forEach((j, i) => { if (j >= 0 && on[j] >= 0 && maps[far][i] < 0 && !crosses(maps[far], i, on[j])) maps[far][i] = on[j]; });
-    this.pairEdited(piece, far + 1, maps[far], new Set(on));
+    this.pairEdited(piece, far + 1, maps[far], j => !explained.has(j)).forEach(i => unsure.add(i));
     start.forEach((to, s) => to.forEach((j, i) => { if (j >= 0 && maps[s][i] < 0 && !crosses(maps[s], i, j)) maps[s][i] = j; }));
     const joined = joinAdditions(lists, maps, near, on), [old, ...sides] = this.shown.map((list, s) => list.slice(at[s], end[s]));
-    return joined && { ...joined, at, written: [joined.from.map((i, n) => old[i] ?? joined.lists[0][n]), ...sides] };
+    return joined && { ...joined, at, places: placesOf(joined), sure: joined.from.map(i => !unsure.has(i)), written: [joined.from.map((i, n) => old[i] ?? joined.lists[0][n]), ...sides] };
   }
 
   origins(s, { at, end }) {
@@ -269,6 +274,25 @@ function joinAdditions(lists, maps, near, on) {
     matchBeside(base.map(keyOf), texts[s].map(keyOf), to);
   });
   return { lists: [base, texts[near], texts[1 - near]], maps: [out[near], out[1 - near]], from };
+}
+
+function inStep(old, fresh) {
+  if (old.length !== fresh.length || old.length ** 2 > MAX_PAIRS) return false;
+  if (old.some((line, n) => blank(line) !== blank(fresh[n]) || kindOf(line) !== kindOf(fresh[n]) || blockId(line) !== blockId(fresh[n]))) return false;
+  const [x, y] = [old, fresh].map(list => list.map(wordsOf)), closeness = (m, n) => (similar(x[m], y[n]) ? kept(x[m], y[n]) : 0);
+  if (isCostly(x, y)) return false;
+  const own = x.map((_, n) => closeness(n, n));
+  return x.every((_, m) => y.every((_, n) => m === n || closeness(m, n) <= Math.max(own[m], own[n])));
+}
+
+function placesOf({ lists: [base, ...sides], maps }) {
+  return maps.map((to, s) => {
+    const places = [...to];
+    for (const [from, end, low, high] of gapsIn(to, sides[s].length)) {
+      if (inStep(base.slice(from, end), sides[s].slice(low, high))) for (let i = from; i < end; i++) places[i] = low + i - from;
+    }
+    return places;
+  });
 }
 
 module.exports = { matches, alignTokens, keyOf, blockId, LineAlignment };

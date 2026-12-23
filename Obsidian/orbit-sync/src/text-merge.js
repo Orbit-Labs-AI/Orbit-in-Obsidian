@@ -77,8 +77,8 @@ function borders(to, size) {
   });
 }
 
-function sectionsOf(lists, maps, piece) {
-  const edges = maps.map((to, s) => borders(to, lists[s + 1].length)), out = [];
+function sectionsOf(lists, places, piece) {
+  const edges = places.map((to, s) => borders(to, lists[s + 1].length)), out = [];
   let at = piece.at;
   const push = end => { if (end.some((n, s) => n > at[s])) out.push({ at, end }); at = end; };
   for (let p = piece.at[0]; p <= piece.end[0]; p++) {
@@ -101,7 +101,7 @@ const emptyItem = line => blank(line) || EMPTY_ITEM.test(line);
 
 function mergeHunk(hunk, following) {
   if (!hunk) return null;
-  const { at, lists, maps, from, written } = hunk;
+  const { at, lists, maps, places, sure, from, written } = hunk;
   const originOf = ({ id }) => {
     if (typeof id === "number") return [from[id], ...maps.map(to => to[id])].map((n, s) => (n >= 0 ? at[s] + n : -1));
     const [s, n] = id.split(":").map(Number);
@@ -119,7 +119,7 @@ function mergeHunk(hunk, following) {
     const keys = texts.map(([line]) => [keyOf(line)]), content = settle(keys);
     if (content) return { piece, rows: [rowOf(texts[same(content, keys[1]) ? 1 : 2][0], id)], clean: true };
     const leads = texts.map(([line]) => leadOf(line)), lead = settle(leads.map(own => [own]));
-    if (!lead) return { piece, rows: [rowOf(texts[1][0], id)], clean: false };
+    if (!lead || !sure[id]) return { piece, rows: [rowOf(texts[1][0], id)], clean: false };
     const { text, clean } = mergeWords(texts.map(([line], s) => line.slice(leads[s].length)));
     return { piece, rows: [rowOf(lead[0] + text, id)], clean };
   };
@@ -132,7 +132,7 @@ function mergeHunk(hunk, following) {
     }
     const added = new Set(rows[0].map(additionKey).filter(Boolean));
     if (rows[1].some(row => added.has(additionKey(row)))) return { piece, rows: rows[0], clean: false };
-    const inTurn = sectionsOf(lists, maps, piece).flatMap(section => settledRows(section) ?? rowsIn(section).flat());
+    const inTurn = sectionsOf(lists, places, piece).flatMap(section => settledRows(section) ?? rowsIn(section).flat());
     const ids = rows.map(side => new Set(side.map(row => row.id))), after = (first, then) => [...rows[first].filter(row => row.added || ids[then].has(row.id)), ...rows[then].filter(row => row.added)];
     const orders = [inTurn, after(1, 0), after(0, 1)];
     return { piece, rows: orders.find(order => inPlace(rows, order)) ?? inTurn, clean: true };
@@ -153,7 +153,7 @@ function mergeHunk(hunk, following) {
   };
   const parts = split(lists, maps, i => !blank(lists[0][i])).flatMap(piece => {
     if (piece.firm) return cut(lists, piece)[0].map((_, n) => mergeLine({ at: piece.at.map(from => from + n), end: piece.at.map(from => from + n + 1) }, piece.at[0] + n));
-    return cut(lists, piece)[0].every(emptyItem) ? [mergeAdded(piece)] : sectionsOf(lists, maps, piece).map(mergeLost);
+    return cut(lists, piece)[0].every(emptyItem) ? [mergeAdded(piece)] : sectionsOf(lists, places, piece).map(mergeLost);
   }).reduce(withGaps, []);
   const rows = parts.flatMap(part => part.rows), lowest = [...rows, ...sides.flat()].reduce((least, row) => Math.min(least, row.rank), Infinity), below = [];
   for (const row of rowsOf(following, n => `below:${n}`)) {

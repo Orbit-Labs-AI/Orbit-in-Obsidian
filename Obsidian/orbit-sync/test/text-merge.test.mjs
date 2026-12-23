@@ -115,10 +115,10 @@ test("a new copy never takes the deadline of the item it came from, with or with
         const result = merge(base, note(left), note(right));
         if (!result.conflicts.length) assert.equal(result.text, combined);
         else {
-          assert.equal(result.text, note(left));
           assert.equal(result.conflicts.length, 1);
-          const [record] = result.conflicts;
-          assert.deepEqual([record.base, record.ours, record.theirs], [text([original]), text(left), text(right)]);
+          const [record] = result.conflicts, isWhole = (record.ours + record.theirs).includes(first), told = isWhole ? [left, right] : [left, right].map(list => list.filter(line => line !== first));
+          assert.deepEqual([record.base, record.ours, record.theirs], [text([original]), ...told.map(text)]);
+          assert.equal(result.text, note(isWhole ? left : withCopy(told[0][0])));
         }
         assert.equal(merge(base, note(left), base).text, note(left));
         assert.equal(merge(base, base, note(right)).text, note(right));
@@ -296,7 +296,7 @@ test("a shared paragraph takes its blank lines with it on a retry after a deleti
 test("a retry keeps the spacing around a shared addition even after a clash in an earlier section", () => {
   const base = ["# 官网", "", "正文", ""];
   const ours = ["# 官网", "", "摘要", "", "正文", "报价", "合同", "", "", "说明", "进度", ""];
-  const theirs = ["# 新官网", "", "目标", "范围", "", "正文", "", "说明", "进度", ""];
+  const theirs = ["# 品牌", "", "目标", "范围", "", "正文", "", "说明", "进度", ""];
   const result = merge(text(base), text(ours), text(theirs));
   assert.equal(result.text, text(ours));
   assert.equal(result.conflicts.length, 1);
@@ -326,7 +326,45 @@ test("where a line cannot be told for certain, ours stays whole and the record k
   const record = asks(["- 张三负责报价，周五前"], ["- 会议改到周三下午两点"], ["- 客户取消了订单"]);
   assert.deepEqual([record.base, record.ours, record.theirs], ["- 张三负责报价，周五前\n", "- 会议改到周三下午两点\n", "- 客户取消了订单\n"]);
   asks(["- 张三负责报价，周五前", "- 李四负责合同，周一前"], ["- 张三负责预算，周五前", "- 李四负责合同，周一前", "- 张三负责报价，周五前"], ["- 张三负责报价，周五前交给客户", "- 李四负责合同，周一前"]);
-  asks(["# 周报", "", "| 合同 | 张三 | 370 |"], ["# 周报", ""], ["# 周报合同", "", "|  | 张三 | 370 |"]);
+  const { text: kept, conflicts } = merge(text(["# 周报", "", "| 合同 | 张三 | 370 |"]), text(["# 周报", ""]), text(["# 周报合同", "", "|  | 张三 | 370 |"]));
+  assert.deepEqual([kept, conflicts.map(({ base, ours, theirs }) => [base, ours, theirs])], [text(["# 周报合同", ""]), [["| 合同 | 张三 | 370 |\n", "", "|  | 张三 | 370 |\n"]]]);
+});
+
+test("beside a line that both sides rewrote, what one side alone changed stays in the note, and the record names the disputed line only", () => {
+  const [first, budget, dates, last] = ["第一段说的是背景。", "预算还没有定下来。", "周五之前交稿。", "第四段是结尾。"], mine = "财务部下周给出答复。", other = "先照去年的数目来做。";
+  const forms = [list => list.flatMap(line => [line, ""]), list => list.map(line => `- ${line}`), list => list.map(line => `- [ ] ${line}`), list => ["# 计划", "", ...list.flatMap(line => [`- ${line}`, "  - 备注待补"])]];
+  for (const [n, form] of forms.entries()) {
+    for (const next of [`${dates}地点在三楼会议室。`, "日程改到下个月再定。"]) {
+      for (const [before, after] of [[[budget, dates], [other, next]], [[dates, budget], [next, other]]]) {
+        const own = before.map(line => (line === budget ? mine : line)), note = lines => form([first, ...lines, last]);
+        const here = merge(text(note(before)), text(note(own)), text(note(after))), there = merge(text(note(before)), text(note(after)), text(note(own)));
+        assert.equal(here.text, text(note(own.map(line => (line === dates ? next : line)))), `form ${n}`);
+        assert.equal(there.text, text(note(after)), `form ${n}`);
+        for (const { conflicts } of [here, there]) assert.deepEqual(conflicts.map(({ base }) => rows(base).filter(line => line.includes("。"))), [note([budget]).filter(line => line.includes(budget))], `form ${n}`);
+      }
+    }
+  }
+});
+
+test("a line that one side alone changed is found among other new lines, but takes no words from a line that both changed there", () => {
+  const [first, draft, offer, last] = ["- 收集客户的需求", "- 写出方案的初稿", "- 找供应商要报价", "- 和法务签好合同"], news = "- 预订三楼的会议室", next = "- 找供应商要报价，周五前";
+  const result = merge(text([first, draft, offer, last]), text([first, "- 方案先放一放", offer, last]), text([first, "- 由小林起草", news, next, last]));
+  assert.equal(result.text, text([first, "- 方案先放一放", next, last]));
+  assert.deepEqual(result.conflicts.map(({ base, theirs }) => [base, theirs]), [[text([draft]), text(["- 由小林起草", news])]]);
+  const both = merge(text([first, offer, last]), text([first, "- 找供应商要最低报价", last]), text([first, news, next, last]));
+  assert.equal(both.text, text([first, news, "- 找供应商要最低报价", last]));
+  assert.deepEqual(both.conflicts.map(({ base, theirs }) => [base, theirs]), [[text([offer]), text([next])]]);
+});
+
+test("lines that only look as if they stood in step keep the passage together: a moved-up line is not taken for the one it replaces", () => {
+  const [budget, dates, news] = ["预算由财务部在周五之前确认。", "日程由小林在月底之前排好。", "会议室改到三楼东侧。"];
+  for (const gap of [[], [""]]) {
+    const note = (...lines) => ["# 计划", "", ...lines.flatMap(line => [line, ...gap]), "结尾"], moved = `${dates}先发给大家看。`;
+    const result = merge(text(note(budget, dates)), text(note("预算这次不列。", dates)), text(note(moved, news)));
+    assert.equal(result.text.includes(moved) && result.text.includes(news), true);
+    assert.equal(result.text.includes(`${dates}\n`), false);
+    assert.deepEqual(result.conflicts.map(({ base, theirs }) => [base.trim(), theirs.trim()]), [[budget, ""]]);
+  }
 });
 
 test("two edits of one line merge word by word, but never into a date that neither side wrote", () => {
