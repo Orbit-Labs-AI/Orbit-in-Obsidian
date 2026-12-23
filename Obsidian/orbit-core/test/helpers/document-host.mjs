@@ -79,7 +79,7 @@ export function openDevice(vault, login, { admins = [], adminsKnown = () => true
     ...(plugins ? { plugins } : {}),
   };
   printsAs(app, describeApp);
-  const git = history.clone(), index = new PathMoves({ app, git, index: null, onChange: () => emit("orbit-moves:changed") });
+  const git = history.clone(), index = new PathMoves({ app, git, index: null, actor: () => device.actor, onChange: () => emit("orbit-moves:changed") });
   const pull = async () => { git.pull(); await index.refresh(); };
   const device = { app, told, warnings, emit, git, index, pull, actor: login };
   if (indexed) void index.start();

@@ -81,6 +81,8 @@ class Renames {
     for (const report of this.open()) this.spellNext(report);
   }
 
+  endStep() { this.spellNext = null; }
+
   respellings(turn) { return [...new Map([...this.open(turn), ...[...chainsOf(this.open(turn)).values()].filter(isRespelt).map(endsOf)].filter(isSpelling).map(pair => [`${pair.from}\0${pair.to}`, pair])).values()]; }
 
   tookSpelling({ commit, moves, isWaiting }, turn) {
@@ -110,7 +112,6 @@ class Renames {
 
   carriedOut({ commit = NEVER, moved = new Map(), added = [], modified = [], deleted = [] }, { parent, turn, tracked, waits }) {
     const [fresh, changed, gone] = [added, modified, deleted].map(names => new Set(names)), open = this.open(), seen = this.open(turn), carrier = report => moved.get(report) || commit;
-    this.spellNext = null;
     for (const report of seen) report.commit = commit;
     for (const [name, chain] of chainsOf(seen)) {
       const { first, steps } = chain, stays = isRespelt(chain) || (waits(name) && waits(first) && !changed.has(first) && !gone.has(first));

@@ -8,7 +8,6 @@ const { parseEditRules } = require("../../orbit-core/collab/team-rules");
 const { readRules } = require("../../orbit-core/storage/rule-file");
 const { plain } = require("../../orbit-core/storage/open-editor");
 const { inStore } = require("../../orbit-collab-core/store-layout");
-const { AGENT_FOLDERS, TEAM_CONFIG } = require("../../orbit-collab-core/vault-paths");
 const { managedPath, noteKind, notePolicy, judgeChange, renameIndex } = require("./access-guard");
 const { GitRecords } = require("./git-records");
 const { HeldSince } = require("./held-since");
@@ -41,7 +40,7 @@ const MERGE_TRIES = 5, RENAME_MS = 3600000, AUDIT_DELAY_MS = 5000;
 const PENDING = "orbit-sync/held-merges.json", AUDIT = "orbit-sync/access-audit.json";
 const ASIDE = "orbit-sync/held-aside";
 const MAX_LISTED = 200, MAX_CROSSED = 50, MAX_NOTES = 20, BLOB_MAX = 2 * 1048576;
-const SPECIAL = new Set(["120000", "160000"]), TEAM_FILES = pathKey(`${AGENT_FOLDERS.tools[0]}/${TEAM_CONFIG}/`);
+const SPECIAL = new Set(["120000", "160000"]);
 const nameOf = p => String(p).split("/").pop();
 const changedWhileKeeping = () => new Error("The file changed while it was being kept aside. Try again.");
 const sameKeptFile = (a, b) => b.isFile() && a.dev === b.dev && a.ino === b.ino && a.mtimeMs === b.mtimeMs && a.size === b.size;
@@ -214,7 +213,7 @@ class AccessPart {
     return [...refused, ...froms.filter(p => this.isOwnFile(p) || !isStill(p))];
   }
 
-  isOwnFile(p) { return this.isConfig(p) || inStore(p) || pathKey(p).startsWith(TEAM_FILES); }
+  isOwnFile(p) { return this.isJudged(p) || inStore(p); }
 
   async refusalAt(p, action) {
     const waiting = { reason: "loading", owners: [], pending: true };
@@ -459,10 +458,12 @@ class AccessPart {
     }
     const changed = new Set(await list()), touched = [...owner.keys()].filter(p => changed.has(p)), unsent = await this.unsentSettings([...changed].filter(p => !owner.has(p)), before);
     if (!touched.length && !unsent.size) return null;
+    const respelt = new Map(), keys = new Map(touched.map(p => [pathKey(p), p]));
+    for (const p of changed) { const own = keys.get(pathKey(p)); if (own && own !== p && await this.sameFile(own, p)) respelt.set(own, p); }
     const [status, theirs, bases, pending] = await Promise.all([
-      this.statusOf(touched), this.treeEntries(target, touched), this.treeEntries(before, touched), this.loadPending(),
+      this.statusOf(touched), this.treeEntries(target, [...touched, ...respelt.values()]), this.treeEntries(before, touched), this.loadPending(),
     ]);
-    const prep = { paths: [], base: new Map(), from: new Map(), added: [], orphans: [] }, at = this.clock.now();
+    const prep = { paths: [], base: new Map(), from: new Map(), added: [], orphans: [], respelt: [] }, at = this.clock.now();
     const merge = (p, base, from = "") => {
       prep.paths.push(p);
       prep.base.set(p, base);
@@ -470,7 +471,7 @@ class AccessPart {
       if (!pending.has(p)) { pending.set(p, { base, at, ...(from ? { from } : {}) }); prep.added.push(p); }
     };
     for (const p of touched) {
-      const e = owner.get(p), st = status.get(p), pulled = theirs.get(p), was = bases.get(p);
+      const now = theirs.has(p) ? p : respelt.get(p) || p, e = owner.get(p), st = status.get(p), pulled = theirs.get(now), was = bases.get(p);
       if (!st || (pulled && SPECIAL.has(pulled.mode))) continue;
       if (st.x === "D" || st.y === "D") {
         if (e.action === "move" && !e.guess && e.from === p && pulled && was) {
@@ -478,16 +479,18 @@ class AccessPart {
             this._log("info", "sync.access-move-source-back", { path: p, to: e.path }, { keep: true });
             continue;
           }
-          merge(e.path, was.sha, p);
+          merge(e.path, was.sha, now);
         } else if ((e.action === "delete" || e.guess) && pulled) this.noteAccess({ path: p, kind: "restored" });
         continue;
       }
       if (!pulled) { if (was && !e.unjudged) prep.orphans.push(p); continue; }
-      merge(p, pending.has(p) ? pending.get(p).base : was?.sha || "");
+      merge(now, pending.has(p) ? pending.get(p).base : was?.sha || "");
+      if (now !== p) prep.respelt.push({ from: p, to: now, waits: pending.get(p) });
     }
     for (const [p, base] of unsent) merge(p, pending.has(p) ? pending.get(p).base : base);
     if (!prep.paths.length && !prep.orphans.length) return null;
     for (const p of prep.orphans) this.heldOrphans.set(p, at);
+    for (const { from, to } of prep.respelt) { pending.delete(from); await this.heldConflicts.follow(from, to); }
     if (prep.added.length || prep.orphans.length) await this.writePending();
     return prep;
   }
@@ -496,6 +499,7 @@ class AccessPart {
     if (!prep) return;
     for (const p of prep.orphans) this.heldOrphans.delete(p);
     for (const p of prep.added) this.pendingHeld.delete(p);
+    for (const { from, to, waits } of prep.respelt) { if (waits) this.pendingHeld.set(from, waits); await this.heldConflicts.follow(to, from); }
     await this.writePending();
   }
 

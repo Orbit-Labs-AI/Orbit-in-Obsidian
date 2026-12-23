@@ -109,7 +109,7 @@ for (const [what, steps, before, after] of [
 }
 
 test("a folder gets its new letter case for the team only when the member may rename every page in it; until then the panel names it, and what is written there goes out under the old name", async t => {
-  const { s, device, edit, commits } = teamOf(t), HERS = "notes/Team/plan.md", rules = { ...RULES, "notes/Team/": { owners: ["maint"], editors: [] } }, bob = device(rules), waiting = () => bob.status().skipped.map(({ path: place }) => place);
+  const { s, device, edit, commits } = teamOf(t), HERS = "notes/Team/plan.md", rules = { ...RULES, "notes/Team/": { owners: ["maint"], editors: [] } }, bob = device(rules), waiting = () => bob.status().skipped.map(item => item.path);
   s.commitAs(s.maint, "a page of the maintainer", { [HERS]: lines("the plan of the team") });
   await bob.cycle("manual");
   fs.renameSync(path.join(s.bob, "notes"), path.join(s.bob, "Notes"));
@@ -123,3 +123,20 @@ test("a folder gets its new letter case for the team only when the member may re
   await later.cycle("startup");
   assert.deepEqual([commits().at(-1), later.status().skipped, s.remoteText("Notes/a.md")], [[`R100 ${HERS} Notes/Team/plan.md`, `R100 ${NOTE} Notes/a.md`], [], edited(lines("the note"))]);
 });
+
+for (const [what, from, to, place] of [["the folder", "Rules", "rules", "rules/a.md"], ["the page", RULED, "Rules/A.md", "Rules/A.md"]]) {
+  test(`an edit that the member may not make stays on the device, whole and once, when somebody changes only the letter case of ${what}`, async t => {
+    const { s, device, edit, commits } = teamOf(t), bob = device(RULES), mine = text => text.replace("Line 5 ", "Line 5, as Bob would like it, ");
+    s.commitAs(s.maint, "a page of the maintainer", { [RULED]: lines("the rules") });
+    await bob.cycle("manual");
+    edit(RULED, mine);
+    await bob.cycle("manual");
+    for (const [a, b] of [[from, "between"], ["between", to]]) s.git(s.maint, "mv", a, b);
+    s.git(s.maint, "commit", "-qm", "letter case");
+    s.git(s.maint, "push", "-q");
+    for (let time = 0; time < 2; time++) await bob.cycle("manual");
+    const held = () => bob.status().heldAccess.map(item => [item.action, item.path]);
+    assert.deepEqual([bob.status().state, held(), s.read(s.bob, place), s.remoteText(place), commits()], ["synced", [["edit", place]], mine(lines("the rules")), lines("the rules"), []]);
+    assert.deepEqual(fs.readdirSync(path.join(s.bob, path.dirname(place))).sort(), [path.basename(place), "links.md"].sort());
+  });
+}

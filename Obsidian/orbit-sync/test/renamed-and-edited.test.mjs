@@ -186,19 +186,18 @@ for (const [what, before, from, to] of [
   });
 }
 
-test("a page stays one page when the letter case of its folder and then of its own name changed, and it is later moved and edited", async t => {
-  const { team, lab, alice, bob, text, records, rename } = await teamOf(t), NEW = "archive/Plan.md";
+test("a page stays one page when the letter case of its folder and of its own name was changed while Obsidian was closed, and it is later moved and edited", async t => {
+  const { team, alice, bob, text, pages, records, rename } = await teamOf(t), NEW = "archive/Plan.md";
   if (alice.git("config", "--type=bool", "--default=false", "core.ignorecase").trim() !== "true") { t.skip("Git sees the new letter case on this disk"); return; }
   alice.rename("notes", "Notes");
-  alice.engine.noteRenames([PLAN, DRAFT, OTHER].map(name => [name, name.replace("notes/", "Notes/")]));
-  rename("Notes/plan.md", "Notes/Plan.md");
+  alice.rename("Notes/plan.md", "Notes/Plan.md");
   await team.run(["alice", "bob"]);
   rename("Notes/Plan.md", NEW);
   alice.edit(NEW, byAlice);
   bob.edit(PLAN, byBob);
   await team.run(["alice", "bob"]);
   await team.settle();
-  assert.deepEqual([lab.remotePaths().filter(p => /(?:plan|draft)\.md$/i.test(p)).sort(), text(NEW), records()], [["Notes/draft.md", NEW], byBob(byAlice(TEXT)), []]);
+  assert.deepEqual([pages(), text(NEW), records()], [[NEW, DRAFT].sort(), byBob(byAlice(TEXT)), []]);
 });
 
 test("a new letter case that somebody stages by hand leaves the page one page, with what both wrote in it", async t => {

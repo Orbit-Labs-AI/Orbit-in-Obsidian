@@ -151,6 +151,8 @@ class VaultFiles {
     return [...out.values()];
   }
 
+  async otherNames(files) { return new Map((await this.pairNames(files)).filter(f => f.from).flatMap(({ path, from }) => [[path, from], [from, path]])); }
+
   async respell(from, to) {
     const old = from.split("/"), parts = to.split("/");
     for (const [i, part] of parts.entries()) {
