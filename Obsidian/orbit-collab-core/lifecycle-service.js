@@ -27,7 +27,7 @@ const { directories, loadRecords, statK } = require("./lifecycle-load");
 const { promotedKey, resolveFacts, stampFor, unfinished } = require("./lifecycle-facts");
 const { STEP_DO, STEP_UNDO, ownRecord, readForUndo, requireReadable } = require("./lifecycle-items");
 const { plannedReturn, isStillConfirmed, isMovedBack, withoutEffect, leftForOthers } = require("./lifecycle-returns");
-const { regained } = require("./lifecycle-regained");
+const { regained, isGivenBack } = require("./lifecycle-regained");
 const { AWAY_MS, LifecycleMonitor, buildRank, compareRank, digestOf, electDevice, lastStamp, lsG, lsS } = require("./lifecycle-monitor");
 const { Retries } = require("./lifecycle-retries");
 const {
@@ -566,7 +566,7 @@ class LifecycleService {
     const at0 = nfc(p), { tracked, recorded, returns } = this.facts(), { moves } = this.plugin;
     if (!this.docLive(p) || moves?.isRead?.(p) === false) return false;
     const isAway = ({ op, entry }) => nfc(entry.path) === at0 && !recorded.get(op.id)?.has(at0) && !this.docBack(entry, op);
-    return !(tracked.get(at0) || []).some(isAway) && (returns.has(at0) || Boolean(parentIn(returns, p)) || moves?.cameBack?.(p) === true);
+    return !(tracked.get(at0) || []).some(isAway) && (isGivenBack(p, returns, (at, record) => moves?.trail?.(at, record) ?? [at]) || moves?.cameBack?.(p) === true);
   }
   regained(isBack) { return regained(this.operations(), this.facts(), keys => this.itemGraph(keys), isBack); }
   regainedNow() {
