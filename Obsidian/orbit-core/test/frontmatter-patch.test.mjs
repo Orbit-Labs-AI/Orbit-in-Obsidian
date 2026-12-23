@@ -35,6 +35,20 @@ test("a page whose first line ends in a blank is changed in its own block, and n
   assert.equal(patchProperties("--- \nupdated: 2026-12-01\n---\nBody\n", { updated: "2026-12-23" }), "--- \nupdated: 2026-12-23\n---\nBody\n");
 });
 
+test("a new value leaves nothing of the old one behind, whatever stood in its quotes, and a remark beside it stays", () => {
+  const changed = (line, changes) => patchProperties(`---\norbit_kind: document-task\n${line}\n---\nText\n`, changes).split("\n").slice(2, -3).join("\n");
+  const described = [
+    ['"See issue #12"', "Done"],
+    ["'it''s #1 of 3'  # by Ann", "Done  # by Ann"],
+    ['"a \\" #1" # "b" #2', 'Done # "b" #2'],
+    ["it's #1 of 3", "Done #1 of 3"],
+    ['"two #1\n  lines"', "Done"],
+    ["# nothing yet", "Done # nothing yet"],
+  ];
+  for (const [old, now] of described) assert.equal(changed(`orbit_description: ${old}`, { orbit_description: "Done" }), `orbit_description: ${now}`, old);
+  assert.equal(changed('orbit_labels: ["bug #12", sync] # mine', { orbit_labels: [] }), "orbit_labels: [] # mine");
+});
+
 const OWN_LINES = [
   "mood: calm # since Monday",
   "quote: 'it''s fine'",

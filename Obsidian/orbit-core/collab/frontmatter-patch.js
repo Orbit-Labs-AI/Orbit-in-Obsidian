@@ -38,6 +38,12 @@ function yamlValueEnd(lines, start) {
   return end;
 }
 
+function remarkOf(line) {
+  const reads = text => { try { return JSON.stringify(parseYaml(text)); } catch { return ""; } }, whole = reads(line);
+  const found = whole && [...line.matchAll(/\s+#/g)].find(({ index }) => reads(line.slice(0, index)) === whole);
+  return found ? line.slice(found.index) : "";
+}
+
 const inFlow = yaml => yaml.trimStart().startsWith("{");
 
 function patchProperties(raw, changes, options = {}) {
@@ -122,8 +128,7 @@ function editLines(yaml, changes, eol) {
       });
       start = end = after === -1 ? lines.length : after;
     } else {
-      const line = lines[start].replace(/\r?\n$/, ""), comment = /\s+#.*$/.exec(line), rhs = line.slice(line.indexOf(":") + 1).trim();
-      if (comment && replacement.length === 1 && !/^[|>][+-]?\d*/.test(rhs)) replacement[0] += comment[0];
+      if (replacement.length === 1) replacement[0] += remarkOf(lines[start].replace(/\r?\n$/, ""));
       end = yamlValueEnd(lines, start);
     }
     lines.splice(start, end - start, ...replacement.map(line => line + eol));
