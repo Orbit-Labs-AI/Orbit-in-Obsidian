@@ -69,7 +69,7 @@ class TaskFiles {
       this.scheduleRepair();
     }
   }
-  needsRepair(data, text, p, title) { return Boolean(this.workspace.staleRelations(data, this.workspace.metaHints(text, p))) || staleParentLabel(text, title); }
+  needsRepair(data, text, p, title) { return Boolean(this.workspace.staleRelations(data, { hints: this.workspace.metaHints(text, p) })) || staleParentLabel(text, title); }
   async repairRelations() {
     const actor = this.workspace.actor;
     if (this.workspace.disposed || !validLogin(actor)) return;
@@ -101,7 +101,7 @@ class TaskFiles {
             for (const id of ids) {
               const task = parsePersonalTasks(next)?.tasks.find(i => i.data.id === id);
               if (!task || !this.needsRepair(task.data, task.text, p, title(task.data.parentId))) continue;
-              const patch = this.workspace.staleRelations(task.data, this.workspace.metaHints(task.text, p)) || {};
+              const patch = this.workspace.staleRelations(task.data, { hints: this.workspace.metaHints(task.text, p) }) || {};
               next = updatePersonalTask(next, id, patch, this.workspace.taskContext(p, { ...task.data, ...patch }));
             }
             this.workspace.prepareWritten(p, next);
