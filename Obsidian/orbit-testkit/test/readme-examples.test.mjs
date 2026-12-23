@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 const KIT = path.resolve(import.meta.dirname, "..");
-const PARTS_WITH_EXAMPLES = 9;
+const PARTS_WITH_EXAMPLES = 10;
 const run = promisify(execFile);
 const examplesOf = name => [...readFileSync(path.join(KIT, name), "utf8").matchAll(/^```js\n([\s\S]*?)^```$/gm)].map(match => match[1]);
 

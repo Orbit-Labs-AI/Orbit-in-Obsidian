@@ -10,7 +10,7 @@ const LAYOUT_SCHEMA = 1, LAYOUT_MAX_CHARS = 262144, TABS_MAX_CHARS = 30000, TABS
 const LAYOUT_CAPTURE_DELAY_MS = 4000, OWN_APPLY_QUIET_MS = 6000, STARTUP_QUIET_MS = 8000, CAPTURE_DEFERRALS_MAX = 30;
 const TABS_SAVE_INTERVAL_MS = 10 * 60000, TABS_BLUR_SAVE_GAP_MS = 2 * 60000, ENGINE_WAIT_TRIES = 120;
 const TABS_APPLIED_STORAGE_KEY = "orbit-sync-workspace-applied", VERIFIED_LAYOUT_STORAGE_KEY = "orbit-sync-team-layout";
-const SIDES = Object.freeze(["left", "right"]), VOLATILE = new Set(["file", "query", "searchQuery", "showSearch"]);
+const SIDES = Object.freeze(["left", "right"]), PAGE_KEYS = Object.freeze(["file", "path"]), VOLATILE = new Set([...PAGE_KEYS, "query", "searchQuery", "showSearch"]);
 const CAPTURED_KEYS = ["id", "type", "direction", "width", "collapsed", "currentTab", "pinned", "group"];
 const RIBBON_ALIASES = Object.freeze({
   "orbit-notify:Orbit 通知": "orbit-notify:Orbit Notify",
@@ -24,6 +24,7 @@ const msgOf = e => String(e?.message || e || "Error");
 const settled = p => Promise.resolve(p).catch(() => null);
 const canonical = v => (Array.isArray(v) ? v.map(canonical) : isObj(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canonical(v[k])])) : v);
 const dropVolatile = s => Object.fromEntries(Object.entries(s).filter(([k]) => !VOLATILE.has(k)));
+const namesPage = s => isObj(s) && PAGE_KEYS.some(k => typeof s[k] === "string" && s[k] !== "");
 const ribbonOf = l => (isObj(l?.["left-ribbon"]?.hiddenItems) ? l["left-ribbon"].hiddenItems : null);
 const ribbonKey = id => (Object.hasOwn(RIBBON_ALIASES, id) ? RIBBON_ALIASES[id] : id);
 const flushDispose = st => { if (st) void Promise.resolve(st.flush?.()).catch(() => {}).finally(() => st.dispose?.()); };
@@ -35,7 +36,8 @@ function projectNode(n, keys, governed) {
   if (Array.isArray(n.children)) out.children = n.children.map(c => projectNode(c, keys, governed)).filter(Boolean);
   if (isObj(n.state)) {
     const inner = isObj(n.state.state) ? dropVolatile(n.state.state) : null;
-    out.state = governed ? { type: n.state.type ?? null, state: inner } : { ...n.state, ...(inner ? { state: inner } : {}) };
+    const title = namesPage(n.state.state) && n.state.title !== undefined ? { title: n.state.type } : {};
+    out.state = governed ? { type: n.state.type ?? null, state: inner } : { ...n.state, ...title, ...(inner ? { state: inner } : {}) };
   }
   return out;
 }
@@ -154,22 +156,28 @@ function validLayoutFile(v) {
   return { left: v.left, right: v.right, ...(isObj(v["left-ribbon"]) ? { "left-ribbon": v["left-ribbon"] } : {}) };
 }
 
-function stripMain(main, exists = null) {
+function filesOf(main) {
+  const files = new Set();
+  walkTree(main, n => { const file = n.state?.state?.file; if (typeof file === "string") files.add(file); });
+  return [...files];
+}
+
+function stripMain(main, isKept) {
   let leaves = 0;
   const walk = n => {
     if (!isObj(n)) return null;
     if (n.type === "leaf") {
       const st = isObj(n.state) ? n.state : {}, inner = isObj(st.state) ? st.state : {};
       if (typeof st.type !== "string" || ++leaves > TABS_MAX_LEAVES) return null;
-      if (inner.file !== undefined && (typeof inner.file !== "string" || (exists && !exists(inner.file)))) return null;
+      if (inner.file !== undefined && (typeof inner.file !== "string" || !isKept(inner.file))) return null;
       const kept = Object.fromEntries(["file", "mode", "source"].filter(k => inner[k] !== undefined).map(k => [k, inner[k]]));
       return { id: n.id, type: "leaf", ...(n.pinned ? { pinned: true } : {}), state: { type: st.type, state: kept } };
     }
-    const children = (Array.isArray(n.children) ? n.children : []).map(walk).filter(Boolean);
+    const all = (Array.isArray(n.children) ? n.children : []).map(walk), children = all.filter(Boolean);
     if (!children.length) return null;
     const out = { id: n.id, type: n.type, children };
     for (const k of ["direction", "dimension", "currentTab", "stacked"]) if (n[k] !== undefined) out[k] = n[k];
-    if (typeof out.currentTab === "number" && out.currentTab >= children.length) out.currentTab = 0;
+    if (typeof out.currentTab === "number") out.currentTab = all[out.currentTab] ? all.slice(0, out.currentTab).filter(Boolean).length : 0;
     return out;
   };
   const v = walk(main);
@@ -205,7 +213,7 @@ function rememberVerifiedLayout(app, team, source = null) {
 class LayoutSync {
   constructor(plugin) {
     Object.assign(this, {
-      plugin, app: plugin.app, state: null, stateKey: "", ownApply: 0, captureTimer: null, tabsTimer: null,
+      plugin, app: plugin.app, state: null, stateKey: "", ownApply: 0, captureTimer: null, tabsTimer: null, tabsSaving: null,
       tabsSavedAt: 0, tabsChanged: false, pendingTeam: false, blocked: "", stopped: false,
       preloadWrapper: null, preloaded: null, ribbonWatch: null, lastSidebarKey: "", pendingTabs: null,
     });
@@ -282,7 +290,7 @@ class LayoutSync {
     }
   }
   stop() {
-    try { if (this.tabsChanged) this.saveTabs(this.state); } catch { this.tabsChanged = false; }
+    const state = this.state, saved = this.tabsChanged ? this.saveTabs(state) : this.tabsSaving;
     this.stopped = true;
     this.offQuit?.();
     this.endPreload();
@@ -292,8 +300,8 @@ class LayoutSync {
     window.clearTimeout(this.captureTimer);
     window.clearTimeout(this.tabsTimer);
     this.captureTimer = this.tabsTimer = null;
-    const state = this.state;
     this.state = null;
+    if (saved) return saved.then(() => flushDispose(state));
     flushDispose(state);
   }
   async accountState() {
@@ -323,9 +331,11 @@ class LayoutSync {
   flushTabs() {
     const account = this.captureAccount || (this.tabsChanged && this.state?.login);
     const current = () => !this.stopped && account === this.config?.login && !this.syncPaused() && !this.captureWait();
-    if (!account || !current()) return null;
-    return this.accountState().then(state => {
-      if (current() && this.saveTabs(state)) return state.flush();
+    if (!account || !current()) return this.tabsSaving && this.tabsSaving.then(() => this.state?.flush());
+    return this.accountState().then(async state => {
+      if (!current()) return;
+      await this.saveTabs(state);
+      return state.flush();
     }).catch(e => this.report("sync.tabs-save-failed", e));
   }
   deferCapture(wait) {
@@ -389,19 +399,39 @@ class LayoutSync {
     if (wait <= 0) { window.clearTimeout(this.tabsTimer); this.tabsTimer = null; this.saveTabs(this.state); }
     else if (!this.tabsTimer) this.tabsTimer = window.setTimeout(() => { this.tabsTimer = null; if (this.tabsChanged) this.saveTabs(this.state); }, wait);
   }
+  isOfAccount(state) { return Boolean(state) && !state.disposed && (!state.login || state.login === this.config?.login?.toLowerCase()); }
   saveTabs(state) {
-    if (!state || state.disposed || (state.login && state.login !== this.config?.login?.toLowerCase())) return false;
-    const layout = this.currentLayout();
-    if (!layout) return false;
+    const layout = this.isOfAccount(state) ? this.currentLayout() : null;
+    if (!layout) return Promise.resolve(false);
     this.tabsChanged = false;
     this.captureAccount = null;
-    const main = stripMain(layout.main);
-    if (!main || JSON.stringify(state.get("main")?.main ?? null) === JSON.stringify(main)) return false;
+    const saving = Promise.resolve(this.tabsSaving).then(() => this.writeTabs(state, layout))
+      .catch(e => { this.report("sync.tabs-save-failed", e); return false; })
+      .finally(() => { if (this.tabsSaving === saving) this.tabsSaving = null; });
+    return (this.tabsSaving = saving);
+  }
+  async writeTabs(state, layout) {
+    const { places } = this.plugin, saved = state.get("main")?.main;
+    try { await places.learn([...filesOf(layout.main), ...filesOf(saved)]); } catch { this.tryTabsLater(); return false; }
+    if (!this.isOfAccount(state)) return false;
+    const isShared = p => !places.has(p), main = stripMain(layout.main, isShared);
+    if (!main) return this.withdrawTabs(state, isShared);
+    if (JSON.stringify(saved ?? null) === JSON.stringify(main)) return false;
     this.tabsSavedAt = Date.now();
-    try { state.set("main", { main, active: typeof layout.active === "string" ? layout.active : "" }); }
-    catch (e) { this.report("sync.tabs-save-failed", e); return false; }
+    state.set("main", { main, active: typeof layout.active === "string" ? layout.active : "" });
     this.markApplied(state.stamp("main"));
     return true;
+  }
+  withdrawTabs(state, isShared) {
+    const own = state.entries("main").get("main");
+    if (own?.device !== state.device || filesOf(own.value?.main).every(isShared)) return false;
+    state.delete("main");
+    return true;
+  }
+  tryTabsLater() {
+    this.tabsSavedAt = Date.now();
+    this.tabsChanged = true;
+    this.scheduleTabs(TABS_BLUR_SAVE_GAP_MS);
   }
   appliedAt() { return Number(readStorage(this.app, TABS_APPLIED_STORAGE_KEY)) || 0; }
   markApplied(at) { writeStorage(this.app, TABS_APPLIED_STORAGE_KEY, String(at || 0)); }

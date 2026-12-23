@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { createTeam } from "../../orbit-testkit/devices.mjs";
 
@@ -136,6 +140,37 @@ for (const [when, op, count, stage] of [["its second commit is made", "git commi
     await everywhere([[before, MOVED], [after, PLAN]]);
   });
 }
+
+test("when the key signs the first commit and refuses the second, the same commits go out, the last one unsigned, and the comments are still with their pages", async t => {
+  const { alice, rename, record, commit, meet, everywhere } = await teamOf(t, { hooks: { signingRequired: () => false } }), folder = mkdtempSync(join(tmpdir(), "orbit-sync-key-")), [key, calls, program] = ["key", "calls", "program"].map(name => join(folder, name));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key]);
+  writeFileSync(calls, "");
+  writeFileSync(program, `#!/bin/sh\necho sign >> "${calls}"\nif [ "$(wc -l < "${calls}")" -gt 1 ]; then echo "agent refused operation" >&2; exit 1; fi\nexec ssh-keygen "$@"\n`, { mode: 0o755 });
+  for (const [option, value] of [["gpg.format", "ssh"], ["user.signingkey", `${key}.pub`], ["gpg.ssh.program", program]]) alice.git("config", option, value);
+  alice.git("config", "commit.gpgsign", "true");
+  const before = await record("before", PLAN);
+  await rename(PLAN, MOVED);
+  await rename(DRAFT, PLAN);
+  const after = await record("after", PLAN);
+  assert.deepEqual(await commit(), [["A before", `R100 ${PLAN} ${MOVED}`], [`R100 ${DRAFT} ${PLAN}`], ["A after"]]);
+  assert.deepEqual([readFileSync(calls, "utf8"), alice.git("cat-file", "commit", "HEAD").includes("gpgsig")], ["sign\nsign\n", false]);
+  await meet();
+  await everywhere([[before, MOVED], [after, PLAN]]);
+});
+
+for (const order of [["alice", "bob"], ["bob", "alice"]]) test(`a page that a colleague begins under the name in between stays his, and what he writes in the renamed page follows it (${order.join(", then ")})`, async t => {
+  const { team, alice, bob, rename, record, meet, everywhere } = await teamOf(t);
+  await rename(PLAN, BETWEEN);
+  const between = await record("between", BETWEEN);
+  await rename(BETWEEN, MOVED);
+  bob.write(BETWEEN, lines("the colleague's page"));
+  bob.edit(PLAN, edited);
+  await team.run(order, "change");
+  await meet();
+  assert.deepEqual([alice.text(BETWEEN), alice.text(MOVED), alice.text(PLAN)], [lines("the colleague's page"), edited(lines("the plan")), null]);
+  await everywhere([[between, MOVED]]);
+});
 
 for (const [where, folder, options] of [["in the private folder", "Private", { hooks: { privateFolder: () => "Private" } }], ["that Git ignores", "Scratch", { files: { ".gitignore": "Scratch/\n" } }]]) {
   test(`a name ${where} never reaches the team, although a comment was written about the page while it was there`, async t => {

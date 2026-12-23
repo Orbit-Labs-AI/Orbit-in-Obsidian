@@ -52,7 +52,7 @@ class Signing {
 
   fails(err, took) {
     const isKnown = Boolean(this.failure);
-    this.failure = { at: this.desk.clock.now() + Math.max(TRY_AGAIN_MS, took * SLOW_TRY) };
+    this.failure = { at: this.desk.clock.now() + Math.max(TRY_AGAIN_MS, Math.min(took, this.desk.limitMs) * SLOW_TRY) };
     if (isKnown) return;
     this.desk.record("sync.signing-unavailable", {}, err);
     this.desk.tell({ key: this.key });

@@ -21,4 +21,11 @@ function formatJson(value, like) {
   return like.endsWith("\n") ? `${text}\n` : text;
 }
 
-module.exports = { formatJson };
+function obsidianText(text) {
+  try {
+    const value = JSON.parse(text);
+    return Object.keys(value).length ? obsidianRows(value).join("\n") : "";
+  } catch { return text; }
+}
+
+module.exports = { formatJson, obsidianText };

@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
 import { createTeam } from "../../orbit-testkit/devices.mjs";
 import loader from "../../orbit-testkit/loader.cjs";
@@ -60,6 +63,21 @@ test("a page that gets another letter case and new text goes out as a rename and
   alice.edit("Notes/weekly.md", byAlice);
   await meet("alice", "bob");
   assert.deepEqual([news(), pages()["Notes/weekly.md"]], [[["R100 > Notes/Weekly.md > Notes/weekly.md"], ["M > Notes/weekly.md"]], byAlice(WEEK)]);
+});
+
+test("a new letter case goes out signed when Git can sign, and without a signature while the key fails", async t => {
+  const { lab, alice, rename, pages, meet } = await teamOf(t), folder = alice.git("rev-parse", "--absolute-git-dir").trim(), key = path.join(folder, "key"), signer = path.join(folder, "signer.sh"), lock = path.join(folder, "locked");
+  execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", "alice", "-f", key], { stdio: "pipe" });
+  fs.writeFileSync(signer, `#!/bin/sh\n[ -e '${lock}' ] && exit 1\nexec ssh-keygen "$@"\n`, { mode: 0o755 });
+  for (const [name, value] of [["gpg.format", "ssh"], ["user.signingkey", key], ["gpg.ssh.program", signer], ["commit.gpgsign", "true"]]) alice.git("config", name, value);
+  const isSigned = () => /^gpgsig/m.test(alice.git("cat-file", "commit", lab.tip()));
+  await rename(["Notes/Weekly.md", "Notes/weekly.md"]);
+  await meet("alice", "bob");
+  const first = isSigned();
+  fs.writeFileSync(lock, "");
+  await rename(["Notes/Plan.md", "Notes/plan.md"]);
+  await meet("alice", "bob");
+  assert.deepEqual([first, isSigned(), Object.keys(pages()).sort()], [true, false, ["Notes/.keep", "Notes/Old Ones/Report.md", "Notes/plan.md", "Notes/weekly.md"]]);
 });
 
 test("a page whose old letter case is back before the commit is no news", async t => {

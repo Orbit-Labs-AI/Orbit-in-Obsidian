@@ -1,15 +1,24 @@
 "use strict";
 
 const { registerCapabilities } = require("../../orbit-core/runtime/capabilities");
-const { meet, plain, inFile, inStyle, showing, panesOf, takenIn } = require("../../orbit-core/storage/open-editor");
+const { isCanvas, plainIn } = require("../../orbit-core/storage/note-text");
+const { meet, inFile, inStyle, showing, openPanes, panesOf, takenIn } = require("../../orbit-core/storage/open-editor");
 const { isComposing } = require("../../orbit-core/storage/pane-text");
 const { PaneTalk, isCard, isUnsaved, textOf } = require("./pane-talk");
 
 const joinTyping = (...args) => require("./note-merge").joinTyping(...args);
 const pathKey = path => require("./git").pathKey(path);
 const NO_STYLE = { bom: false, crlf: false }, OTHER_STYLE = { bom: true, crlf: false };
+const PANE_METHODS = [["loadFileInternal", "writeData", "setData"], ["onInternalDataChange", "onDelete", "save"]];
 const isTyped = ({ base, text }) => base !== text;
 const quietly = work => work.then(() => {}, () => {});
+
+function greet(creators, kind, welcome) {
+  const native = creators?.[kind];
+  if (typeof native !== "function") return () => {};
+  const create = creators[kind] = function (...args) { const made = native.apply(this, args); welcome(made); return made; };
+  return () => { if (creators[kind] === create) creators[kind] = native; };
+}
 
 class OpenNotes {
   constructor(plugin) {
@@ -19,13 +28,14 @@ class OpenNotes {
     });
   }
   get app() { return this.plugin.app; }
-  open() { return [...new Set(this.app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view).filter(view => showing(view, view?.file)))]; }
+  open() { return openPanes(this.app); }
   cardsOf(file) { return [...this.embeds].filter(card => card.file === file && typeof card.lastSavedData === "string"); }
   hearing(file) { return [...new Set([...panesOf(this.app, file), ...this.cardsOf(file)])]; }
   closing(file) { const hearing = this.hearing(file); return [...new Set([...this.saving, ...this.unsaved])].filter(view => view.file === file && typeof view.lastSavedData === "string" && !hearing.includes(view)); }
   cannotHear(file) { return [...this.cardsOf(file).filter(card => card.subpath), ...this.closing(file)]; }
   othersOf(view) { return [...this.hearing(view.file), ...this.closing(view.file)].filter(other => other !== view); }
   statesOf(file) {
+    if (isCanvas(file.path)) panesOf(this.app, file).forEach(require("./canvas-view").takeInWriting);
     const left = this.left.get(file) || [], live = [...this.hearing(file), ...this.closing(file)].map(view => this.talk.stateOf(view));
     return [...live, ...left.filter(({ view }) => !live.some(state => state.view === view))];
   }
@@ -36,13 +46,14 @@ class OpenNotes {
   isGone(file) { return file.deleted && !this.leaving.has(file); }
 
   guard(View) {
-    this.wrap(View?.prototype, ["loadFileInternal", "writeData", "setData"], ["onInternalDataChange", "onDelete", "save"]);
-    const { vault, workspace, embedRegistry } = this.app, creators = embedRegistry?.embedByExtension, native = creators?.md, notes = this;
-    const create = function (...args) { const embed = native.apply(this, args); notes.welcome(embed); return embed; };
-    if (typeof native === "function") creators.md = create;
-    for (const leaf of workspace?.getLeavesOfType?.("canvas") || []) for (const node of leaf.view?.canvas?.nodes?.values?.() || []) this.welcome(node.child);
-    for (const view of workspace?.getLeavesOfType ? this.open() : []) this.takeStock(view);
-    const watch = vault?.on?.("delete", file => this.noteDeletion(file)), release = registerCapabilities(this.app, {
+    const { vault, workspace, embedRegistry, viewRegistry } = this.app, guardPane = view => this.wrap(Object.getPrototypeOf(view), ...PANE_METHODS);
+    const canvases = () => (workspace?.getLeavesOfType?.("canvas") || []).map(leaf => leaf.view).filter(Boolean), guardCanvases = () => canvases().forEach(guardPane);
+    this.wrap(View?.prototype, ...PANE_METHODS);
+    const back = [greet(embedRegistry?.embedByExtension, "md", embed => this.welcome(embed)), greet(viewRegistry?.viewByType, "canvas", guardPane)];
+    for (const view of canvases()) for (const node of view.canvas?.nodes?.values?.() || []) this.welcome(node.child);
+    guardCanvases();
+    for (const view of this.open()) this.takeStock(view);
+    const watch = vault?.on?.("delete", file => this.noteDeletion(file)), look = workspace?.on?.("layout-change", guardCanvases), release = registerCapabilities(this.app, {
       providerId: "orbit-sync",
       capabilities: {
         openNotes: {
@@ -53,10 +64,10 @@ class OpenNotes {
     });
     return () => {
       release();
-      if (creators?.md === create) creators.md = native;
-      for (const restore of this.guarded.values()) restore();
+      for (const restore of [...back, ...this.guarded.values()]) restore();
       this.guarded.clear();
       if (watch) vault.offref(watch);
+      if (look) workspace.offref(look);
     };
   }
 
@@ -85,7 +96,7 @@ class OpenNotes {
 
   takeStock(view) {
     const { talk } = this, at = talk.stateOf(view);
-    if (view.dirty || view.saving || !isTyped(at)) return;
+    if (view.dirty || view.saving || isCanvas(view.file.path) || !isTyped(at)) return;
     const author = panesOf(this.app, view.file).find(other => other !== view && other.dirty && textOf(other) === at.text);
     view.lastSavedData = author ? author.lastSavedData : view.getViewData();
   }
@@ -115,8 +126,10 @@ class OpenNotes {
 
   setData(view, native, [text, clear]) {
     if (!clear && showing(view, view.file)) { this.talk.hear(view, text); return; }
-    native.call(view, text, clear);
-    if (showing(view, view.file)) this.talk.opened(view, this.othersOf(view));
+    try { native.call(view, text, clear); } catch (error) { view.lastSavedData = null; throw error; }
+    if (!showing(view, view.file)) return;
+    if (isCanvas(view.file.path)) view.lastSavedData = view.getViewData();
+    this.talk.opened(view, this.othersOf(view));
   }
 
   writeData(view, native, [file, text, before]) {
@@ -173,10 +186,10 @@ class OpenNotes {
             disputes = out.disputes;
             const open = [...disputes].filter(([key]) => !onRecord.has(key));
             if (open.length) return { open };
-            const joined = inFile(raw, out.text), whole = edit ? edit(joined, raw) : joined;
+            const joined = inFile(path, raw, out.text), whole = edit ? edit(joined, raw) : joined;
             for (const state of states) this.talk.counted(state, meeting);
             if (whole !== raw) this.writing.add(file);
-            return { text: plain(whole), whole, kept: out.text };
+            return { text: plainIn(path, whole), whole, kept: out.text };
           },
           show: (pane, text, base) => this.talk.show(pane, text, base, meeting),
           keep: open => this.keep(path, open, onRecord),
@@ -235,7 +248,7 @@ class OpenNotes {
     const known = [...onRecord].filter(([, { id }]) => id), lasting = known.filter(([key, { decided }]) => decided || disputes.has(key));
     if (!known.length) return;
     try { await this.plugin.engine?.heldConflicts.close(known.map(([, { id }]) => id), new Set(lasting.map(([, { id }]) => id))); }
-    catch (error) { this.plugin.log?.warn?.("sync.dispute-open", { path: file.path, error: String(error?.name || "Error") }); }
+    catch (error) { void this.plugin.logPages?.({ level: "warn", event: "sync.dispute-open", paths: [file.path], data: { error: String(error?.name || "Error") } }); }
   }
 
   async dropDisputes(file) { if (this.onRecord.has(file) && !this.files().has(file)) await this.close(file, this.onRecord.get(file), new Map()); }
@@ -321,7 +334,7 @@ class OpenNotes {
       await null;
       while (!this.isGone(file) && showing(view, file) && (view.saving || isUnsaved(view))) await (view.saving ? quietly(view.savePromise) : this.meet(file));
       if (showing(view, file)) await view.leaf.openFile(target, { active: false });
-    } catch (error) { this.plugin.log?.warn?.("sync.tab-left-behind", { path: target.path, error: String(error?.name || "Error") }); }
+    } catch (error) { void this.plugin.logPages?.({ level: "warn", event: "sync.tab-left-behind", paths: [target.path], data: { error: String(error?.name || "Error") } }); }
     finally { this.following.delete(view); }
   }
 

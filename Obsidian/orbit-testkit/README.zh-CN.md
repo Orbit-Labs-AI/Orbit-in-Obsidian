@@ -268,6 +268,34 @@ test("a note dragged onto a folder moves there", async t => {
 });
 ```
 
+## 画布视图
+
+`canvas: true` 加上 Obsidian 的画布视图，`leaf.openFile(file)` 会在其中打开 `.canvas` 文件。`view.canvas` 用来画：`createTextNode({ id, pos, text })`、`deleteNode(node)`、`undo()` 和 `redo()`。`nodes.get(id).startEditing()` 返回一张卡片的编辑器。`dragNode(node)` 和 `drawEdge(id, node)` 从按下指针开始，以 `drop()` 或 `cancel()` 结束。视图的行为与 Obsidian 1.15.1 和 1.16.2 相同：
+
+- 第一次改动后两秒保存。外部写入的文本会取代尚未保存的内容，因为这个视图不把自己当作纯文本。
+- 在卡片里打的每个字立刻进入视图的文本，拖动和连线要到松手才进入。
+- 撤销记的是整个画布的状态：每次改动 250 毫秒后记一步，每次外部文本也记一步。
+- 空文件就是空画布。连线缺少的方向会补上；不是 JSON 的文件打不开。
+
+`obsidian/canvas-view.mjs` 的 `canvasText(value)` 按 Obsidian 的分行写出画布。这里不绘制画面，也没有缩放和分组。
+
+```js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createObsidian } from "../../orbit-testkit/obsidian.mjs";
+
+test("a card that is drawn is in the file two seconds later", async t => {
+  const host = createObsidian({ canvas: true, files: { "Plan.canvas": "" } });
+  t.after(() => host.dispose());
+  await host.start();
+  const leaf = host.workspace.getLeaf("tab");
+  await leaf.openFile(host.vault.getFileByPath("Plan.canvas"));
+  leaf.view.canvas.createTextNode({ id: "1", pos: { x: 0, y: 0 }, text: "first step" });
+  await host.clock.advance(2000);
+  assert.equal(JSON.parse(host.disk.text("Plan.canvas")).nodes[0].text, "first step");
+});
+```
+
 ## 离线 HTTP
 
 `network.mjs` 的 `createNetwork({ clock, latency, addresses })` 为 `fetch`、Obsidian 的 `requestUrl` 和 Node 的 `http`、`https`（`network.builtins`）提供离线响应。用 `network.route("GET", url, { json: { ok: true } })` 指定响应，也可传入处理请求的函数，或用 `failNext`、`redirect`、`limit(method, url, ms)`。后加的匹配规则优先。没有匹配的地址或域名也不会联网。延迟和超时只看测试时钟。

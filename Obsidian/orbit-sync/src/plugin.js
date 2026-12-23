@@ -742,6 +742,11 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   conflictFolder() { return spellAs(place("conflicts"), rootNames(this.app)); }
   conflictFolders() { const n = rootNames(this.app); return CONFLICT_FOLDERS().map(f => spellAs(f, n)); }
   identity() { const api = this.plugin("orbit-identity")?.api; return api?.version === 1 ? api : null; }
+  get places() { return (this._places ||= require("./own-places").syncPlaces(this))(); }
+  async logPages({ level, event, paths, data = {}, options }) {
+    const named = await require("./own-places").sharedNames(this.places, paths);
+    try { this.log?.[level]?.(event, { count: paths.length, paths: named.slice(0, 20), ...data }, options); } catch {}
+  }
   membersList() { return this.identity()?.getMembers?.() || []; }
   memberLabel(login, members = this.membersList()) { return members.find(m => m.id === login)?.label || login; }
   selfLogin() { return this.identity()?.getActor?.() || this.configSync?.login || ""; }
@@ -855,6 +860,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const { trailerBlock } = require("../../orbit-collab-core/editing");
     let engine = null;
     this.landing?.dispose();
+    this.configSync?.tellSigning?.(null);
     const landing = (this.landing = require("./landing").createLanding(this.app, { logger: this.log }));
     const git = createGit({ execFile: (...a) => { engine?.countGit(); return execFile(...a); }, cwd: root, binary, env: process.env, land: landing.write });
     const cfg = (m, fb) => (...a) => this.configSync?.[m]?.(...a) || fb;
@@ -881,6 +887,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         removals: require("../../orbit-core/collab/store-removals").storeRemovals(this.app),
         onEmptied: ({ count }) => new Notice(t("{count} files came back empty or filled with zeros, as after a power cut in the middle of a save. The team keeps their text; decide in the sync status whether to restore them.", { count }), 15000),
         onSetAside: moved => this.tellSetAside(moved),
+        logPages: record => void this.logPages(record),
         onDeletionsHeld: ({ count, records }) => new Notice(records
           ? t("{count} file(s) are missing on this device, {records} of them shared records of Orbit (comments, decisions, tasks) that Orbit did not remove. Nothing was deleted for the team. Restore them in the sync status, or confirm there that they were deleted on purpose.", { count, records })
           : t("{count} files were deleted on this device at once. They are not deleted for the team until you confirm in the sync status.", { count }), 15000),

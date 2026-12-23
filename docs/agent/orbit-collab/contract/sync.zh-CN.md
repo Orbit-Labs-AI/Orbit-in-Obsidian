@@ -8,7 +8,7 @@ added: 2026-12-23
 
 Orbit Sync 怎样通过 Git 共享知识库：何时提交、拉取和推送，怎样合并，向成员询问什么，以及几个程序同时写入时轮到谁。它按团队规则暂留什么，见[团队文件](team-files.zh-CN.md)。成员请看[指南](../../../human/zh-CN/orbit-collab/sync.md)。
 
-源码：`Obsidian/orbit-sync/src` 里的 `engine.js`、`engine-commit.js`、`signing.js`、`move-steps.js`、`new-records.js`、`renames.js`、`letter-case.js`、`engine-pull.js`、`git.js`、`deletions.js`、`merge.js`、`conflicts.js`、`open-notes.js`、`presence.js`、`landing.js`、`holds.js` 和 `plugin.js`；`Obsidian/orbit-core/storage/open-editor.js`、`Obsidian/orbit-core/collab/store-removals.js`、`Obsidian/orbit-collab-core/sync-hold.js`、`Obsidian/orbit-identity/src/sync-takeover.js`
+源码：`Obsidian/orbit-sync/src` 里的 `engine.js`、`engine-commit.js`、`signing.js`、`move-steps.js`、`new-records.js`、`renames.js`、`letter-case.js`、`engine-pull.js`、`git.js`、`deletions.js`、`merge.js`、`conflicts.js`、`open-notes.js`、`canvas-view.js`、`presence.js`、`landing.js`、`holds.js` 和 `plugin.js`；`Obsidian/orbit-core/storage/open-editor.js`、`Obsidian/orbit-core/storage/note-text.js`、`Obsidian/orbit-core/collab/store-removals.js`、`Obsidian/orbit-collab-core/sync-hold.js`、`Obsidian/orbit-identity/src/sync-takeover.js`
 
 ## 记录
 
@@ -135,7 +135,7 @@ Orbit Sync 怎样通过 Git 共享知识库：何时提交、拉取和推送，�
 | --- | --- |
 | Markdown 和其他文本 | 文首属性逐项合并，其余逐行合并，一行之内再按词合并 |
 | 成员的任务页 | 逐个任务合并，每个任务再逐个字段合并 |
-| `.json`、`.canvas` | 逐键合并；对象的列表按 `id` 对应，其他列表算一个值 |
+| `.json`、`.canvas` | 逐键合并；对象的列表按 `id` 对应，其他列表算一个值。空文件当作没有任何键 |
 | 代码、`.yaml`、`.html`、`.svg`、`.base` | 按整行合并 |
 | 绘图（`.excalidraw.md`）、Git LFS、所有不是文本的文件 | 不合并：本机版本留下，团队版本在旁边存成 `<name> (conflict <login> <YYYY-MM-DD HHmm>).<ext>` |
 | 符号链接、子模块 | 不合并：本机版本留下，并有一条记录 |
@@ -185,7 +185,18 @@ Orbit Sync 怎样通过 Git 共享知识库：何时提交、拉取和推送，�
 4. 两边改了同样的文字时，正在输入的留下。另一个版本先保存在这台设备上。如果是团队的版本，就作为冲突记录随笔记一起发出；其他版本移到 `kept/`，用不了 Git 时存进 Obsidian 的文件恢复，并有通知。
 5. 输入法正在组字时，窗格稍后再跟上。会改动这篇笔记的拉取等它，最多 10 秒。
 6. 拉取给打开的笔记改名、移动或归档时，它的每个标签页都会跟过去，不论有没有未保存的文字，只改了名称的大小写时也一样，Obsidian 先发现旧文件没了时也一样。标签页保留原来的编辑器：光标、滚动位置和撤销都还在，期间输入的文字照样合并。前提是这次移动已经确认：同一次提交把内容原样放到了别处，[在 Obsidian 里改名](#提交里有什么)都是这样提交的。由其他程序在同一次提交里既移动又改写的笔记，按删除处理。有人正在输入、团队却删掉了这篇笔记时，笔记会回来，并带有一条 `deleted` 记录。在 Obsidian 关掉标签页之前一直如此；拉取在最后一步失败，或者旧文件过后才删掉，也一样。
-7. 保存失败时，文字留在窗格或卡片里。下一次提交步骤会再试，标签页或画布已经关掉也一样。已关闭的标签页显示过的全文一直算数，直到这篇笔记的另一个标签页或卡片有了改动；从那以后，只算在它里面输入的内容。
+7. 保存失败时，文字留在窗格或卡片里。下一次提交步骤会再试，标签页或画布已经关掉也一样。已关闭的标签页显示过的全文一直算数，直到这篇笔记的另一个标签页或卡片有了改动；从那以后，只算在它里面输入的内容。如果因为冲突而分不清哪些字词只是从别的标签页接收来的，就算它自上次保存以来的全部改动。
+
+## 打开的画布
+
+打开的画布遵守[打开的笔记](#打开的笔记)的规则，在标签页里和在单独的窗口里都一样。不同之处：
+
+1. 画布的两份文字按 Obsidian 写出的分行来比较（`note-text.js` 的 `plainIn()`）。其他程序的排版不算改动，Obsidian 自己补上的连线方向也不算。空文件就是空画布。
+2. 成员画的内容和文件里的内容逐键合并，规则见[合并](#合并)。一张卡片的文字算一个值：两个人写了同一张卡片时，留下一份，另一份由冲突记录保存。Orbit Sync 读取打开的画布之前，先收下正在编辑的卡片还没交出的文字（`canvas-view.js` 的 `takeInWriting()`）。
+3. 指针正在移动卡片或画连线时，文件照样并入团队的改动，画布在松手之后才显示。
+4. 画布的撤销步骤是整个画布的状态。团队的改动会并入每一步（`canvas-view.js`），所以撤销只收回成员自己的操作。同一个值后来又被同事改过时，保留同事的。
+5. 文件不再是 JSON 时，打开的画布保持原样。成员一有改动，画布就会写入，文件里原来的文字由冲突记录保存。
+6. 没有 Orbit Sync 时，画布只由 Obsidian 自己保存和载入。`.base` 文件的视图不在保护范围内。
 
 ## 谁在编辑
 

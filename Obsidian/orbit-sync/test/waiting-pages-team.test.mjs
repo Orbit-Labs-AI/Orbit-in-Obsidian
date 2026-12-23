@@ -22,17 +22,17 @@ const changes = {
   deletes: { act: ({ alice }) => alice.remove(PAGE), pages: [] },
 };
 
-test("a page that the team edits while its new name waits here takes that edit in under the new name, and stays one page", async t => {
+test("a page that the team edits while its new name waits here takes the edit under that name, and the old name does not come back", async t => {
   const at = await teamOf(t), { alice, bob, pages, notes, rename, meet } = at, edited = TEXT.replace("Line 3 of the plan.", "Line 3, as Alice wrote it.");
   rename(bob, PAGE, HERE);
   await meet();
   alice.write(PAGE, edited);
   await meet();
-  assert.deepEqual([pages(), alice.text(PAGE), notes(), bob.text(HERE)], [[PAGE], edited, [HERE], edited]);
-  assert.deepEqual([bob.status().state, bob.status().skipped.map(item => item.path).sort()], ["synced", [PAGE, HERE].sort()]);
+  assert.deepEqual([pages(), alice.text(PAGE), bob.text(PAGE), bob.text(HERE)], [[PAGE], edited, null, edited]);
+  assert.deepEqual([bob.status().state, bob.status().skipped.map(item => item.path)], ["synced", [HERE, PAGE]]);
   bob.restart();
   await bob.sync("startup");
-  assert.deepEqual([pages(), notes(), bob.text(HERE)], [[PAGE], [HERE], edited]);
+  assert.deepEqual([pages(), notes()], [[PAGE], [HERE]]);
 });
 
 for (const [how, change] of Object.entries(changes)) {

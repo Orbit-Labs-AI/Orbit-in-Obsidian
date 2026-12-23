@@ -17,7 +17,7 @@ async function replaceTeamFile(adapter, path, expected, next, { matches = (raw, 
   const changed = () => Object.assign(require("../orbit-core/runtime/error-text").memberError(t("{path} changed during the save; Orbit kept the new version, so check it before trying again.", { path })), { code: "NOT_READY" });
   if (typeof adapter.process !== "function") throw teamFileUnavailable();
   if (expected === null) {
-    if (await adapter.exists(path)) throw changed();
+    if (await adapter.exists(path) && await adapter.read(path) !== "") throw changed();
     await require("../orbit-core/storage/vault-paths").ensureParentDirs(adapter, path);
     check?.();
     await adapter.append(path, "");

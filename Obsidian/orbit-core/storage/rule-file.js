@@ -49,6 +49,11 @@ class RuleFile {
     if (this.keptText !== read.text) { try { if (await this.keep?.(read.text) !== false) this.keptText = read.text; } catch {} }
     return { ...read, known: true };
   }
+  async isUnwritten(text) {
+    if (text !== "") return false;
+    const read = await this.load();
+    return read.text === "" && this.damaged === "" && read.value === null;
+  }
   async lastKnown() { return (this.last ||= await this.recall()); }
   async recall() {
     let copy = null;

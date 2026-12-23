@@ -60,6 +60,8 @@ Drag one or more files and folders, cut and paste them in the list, or choose **
 
 - Obsidian updates the links in other notes. Relative links in the moved note keep their targets.
 - If the name is taken, a file gets a number, such as `Launch plan 1.md`. A folder is not moved.
+- You can change only capital and small letters in a name: everybody gets the new name, and the page keeps its comments, tasks and rights. Do it in Obsidian; a change made in Finder, for example, stays on your device. If two people choose names that differ only in this, the name that arrived first stays.
+- Do this to a folder only when every computer of the team has the newest version of Orbit. One with an older version can stop syncing until the folder has its old name again.
 - Drop files from another program on a folder or a file, not on the empty part.
 
 ## Human or Agent

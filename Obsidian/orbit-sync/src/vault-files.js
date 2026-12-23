@@ -55,7 +55,12 @@ class VaultFiles {
     return this.swap(p, async taken => (taken === null || was === null ? taken === was : was.equals(await this.fs.readFile(taken))), next, { fresh: was === null, ...options });
   }
 
-  put(p, places) { return (places.fresh && this.inConfig(p) ? replaceAtOnce : replaceFile)(this.fs, places); }
+  async put(p, places) {
+    if (!places.fresh || !this.inConfig(p)) return replaceFile(this.fs, places);
+    const next = (this.clock.now() + 1) / 1000;
+    await this.fs.utimes(places.fresh, next, next).catch(() => {});
+    return replaceAtOnce(this.fs, places);
+  }
 
   makeWay(p, kept, next) { return this.swap(p, async taken => taken !== null, next, { kept: this.at(kept) }); }
 

@@ -11,19 +11,20 @@ const HOST = new Proxy({ Platform: {}, setIcon() {}, parseYaml: () => ({}), norm
 const SyncPlugin = (loaded => loaded.default || loaded)(loadLocal(path.resolve(__dirname, "../src/plugin.js"), HOST));
 const PAGE = "page.md", OLD = "First line.\n\nSecond line.\n", END = OLD.length - 1;
 
-async function twoTabs(t) {
+async function twoTabs(t, text = OLD) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-two-tabs-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(root, PAGE), OLD);
+  fs.writeFileSync(path.join(root, PAGE), text);
   const host = new NoteHost(root), plugin = host.plugin(SyncPlugin), disputes = [], record = plugin.notes.record.bind(plugin.notes), { process } = host.vault;
   plugin.notes.record = (file, found) => { disputes.push(...found); return record(file, found); };
   const tabs = [await host.show(PAGE, "source"), await host.show(PAGE, "source")];
   const change = async (tab, spec) => { tabs[tab].dispatch({ changes: spec, userEvent: "input.type" }); await wait(20); };
   const close = tab => { host.views.splice(host.views.indexOf(tabs[tab]), 1); return tabs[tab].open(null).catch(() => {}); };
   return {
-    tabs, disputes, change, close, plugin,
+    host, tabs, disputes, change, close, plugin,
     hold: () => { host.vault.process = async () => { throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" }); }; },
     free: () => { host.vault.process = process; },
+    pull: raw => fs.writeFileSync(path.join(root, PAGE), raw),
     saved: () => fs.readFileSync(path.join(root, PAGE), "utf8"),
   };
 }
@@ -80,4 +81,35 @@ test("a tab that closed while another program held the file does not bring back 
   at.free();
   await at.plugin.notes.meetAll();
   assert.equal(at.saved(), "First line.\n\nSecond line. new\n");
+});
+
+test("a word that both closed tabs showed stays when a canvas card of one section is typed in while another program holds the file", async t => {
+  const at = await twoTabs(t, `${OLD}\n# Part\npart text\n`), card = await at.host.card(PAGE, "#Part");
+  at.hold();
+  await CHANGES["a word typed in one tab, and another one typed behind it and taken back in the other tab"](at);
+  await at.close(0);
+  await at.close(1);
+  await card.save(`${card.text}card\n`, true).catch(() => {});
+  at.free();
+  await at.plugin.notes.meetAll();
+  await card.save(card.text, true);
+  assert.equal(at.saved(), "First line.\n\nSecond line. kept\n\n# Part\npart text\ncard\n");
+  assert.equal(at.disputes.length, 0);
+});
+
+test("a word that two tabs showed stays when a pull lands and a third tab opens while another program holds the file", async t => {
+  const at = await twoTabs(t);
+  at.hold();
+  await at.change(0, { from: END, insert: " kept" });
+  at.pull(OLD.replace("First line.", "First line, by the team."));
+  at.tabs.push(await at.host.show(PAGE, "source"));
+  await at.change(1, { from: END + 5, insert: " gone" });
+  await at.change(1, { from: END + 5, to: END + 10 });
+  at.free();
+  await at.host.noticed();
+  await at.plugin.notes.meetAll();
+  const saved = "First line, by the team.\n\nSecond line. kept\n";
+  assert.equal(at.saved(), saved);
+  assert.deepEqual(at.tabs.map(tab => tab.getViewData()), [saved, saved, saved]);
+  assert.equal(at.disputes.length, 0);
 });

@@ -53,8 +53,9 @@ If you both changed the same words, one text stays in the note and a card keeps 
 - If somebody has changed the passage since, no button overwrites it. Open the note, put it right by hand, then choose the text that stands in the note.
 - Between two devices of your own, the card offers **Keep current** and **Use the other device's**.
 - Pictures, PDFs and drawings cannot be joined. Both versions stay, one of them as a copy with “conflict” and the date in its name, and the card asks which one you keep.
-- If somebody deleted what you changed, the file stays, and the card offers **Keep the file** and **Delete the file**. If you keep it, the votes and tasks that went with it come back. If there is a new page under its name by now, that one keeps the name. Yours stands beside it, with “conflict” in its name.
+- If somebody deleted what you changed, the file stays, and the card offers **Keep the file** and **Delete the file**. If you keep it, the votes and tasks that went with it come back. If there is a new page under its name by now, that one keeps the name. Yours stands beside it, with “conflict” in its name. The same card comes when you delete a page while a colleague's change of it is arriving: the page is back then, and you choose again.
 - If you both gave a file a new name, it is there under both names. Compare the two, delete one, then choose **Got it**. If one of you had archived it instead, the votes and tasks that went with it come back to the page under its new name.
+- A canvas works the same way: what you both draw, move or write stays. The text of one canvas card counts as a whole, though. If you both wrote in it, one text stays, and you choose between **Keep mine** and **Use @{login}'s**.
 - If another program on your computer changes the words that you are typing, yours stay. A notice tells you where the other version is saved.
 
 ## Files that stay on your device
@@ -121,7 +122,7 @@ If the settings of this device are damaged, for example after a power cut, sync 
 
 ## Sidebars and tabs
 
-The maintainers arrange the sidebars. A new arrangement comes at the next start of Obsidian, or at once with **Apply team layout**. Widths and folded sidebars are your own. If another computer of yours has newer tabs, the sync status offers **Open those tabs**.
+The maintainers arrange the sidebars. A new arrangement comes at the next start of Obsidian, or at once with **Apply team layout**. Widths and folded sidebars are your own. If another computer of yours has newer tabs, the sync status offers **Open those tabs**. Pages that stay on one device, such as those in `私有`, are not among them.
 
 ## Obsidian Git
 

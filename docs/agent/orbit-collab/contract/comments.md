@@ -103,7 +103,7 @@ A passage is followed through every committed version of its page, from the vers
 3. A value belongs to the label above or before it: a heading, a line that ends in a colon or a question mark, a parent item, the name before its colon, the first cell of its row. It keeps its comment when it is replaced, also when the old value now stands under another label.
 4. A copy pasted right beside its original makes both uncertain. Once the two differ, the comment is back on its own.
 5. Until the history has been read, and after E4, the stored words decide: the recorded place, else `quote`, else what stands between `prefix` and `suffix`. At least 60 % of the words must be left, and the best place must lead clearly.
-6. Versions come from Git: the page's commits under all its names, up to 24. A version above 2 MiB cannot be read.
+6. Versions come from Git: the page's commits under all its names, up to 24. A version above 2 MiB cannot be read. A device goes on from the last version it followed, known by commit and blob ID. When a merge makes that commit stand for another text, it starts again from the first version.
 
 ## Position hints
 

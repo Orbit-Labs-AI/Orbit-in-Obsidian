@@ -24,7 +24,7 @@ Write your comment, then choose **Send** or press Cmd+Enter, on Windows and Linu
 
 - You can comment on every page that you see, also when only some members may edit it. On a task or a decision you need the right to edit it. The whole team can read what you write.
 - Esc closes the card and keeps what you wrote. It is there again when you select the passage the next time.
-- Pages in the archive and in private folders take no comments.
+- Pages in the archive, in private folders and in folders that Git ignores take no comments.
 - A comment never loads a picture from the internet; you see its description.
 
 ### Choose a structure

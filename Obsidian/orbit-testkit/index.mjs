@@ -18,6 +18,7 @@ export * from "./obsidian/metadata.mjs";
 export * from "./obsidian/file-manager.mjs";
 export * from "./obsidian/editor.mjs";
 export * from "./obsidian/views.mjs";
+export * from "./obsidian/canvas-view.mjs";
 export * from "./obsidian/workspace.mjs";
 export * from "./obsidian.mjs";
 export * from "./network.mjs";
