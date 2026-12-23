@@ -633,6 +633,7 @@ class LifecycleService {
       f ? given.push(f) : miss.push(p);
     }
     chk(!miss.length, t("No file or folder at {paths}.", { paths: miss.slice(0, 3).join(", ") }), "NOT_FOUND");
+    await this.plugin.places?.assertNone(given.map(({ path }) => path));
     const roots = outermost(given), files = roots.flatMap(f => (isDir(f) ? walk(f, hiddenPath) : [f.path])), actor = this.actor(), seen = new Map();
     await this.settleNotes(roots);
     const look = async p => { const found = await evidenceOf(this.app, p); chk(found, t("No file or folder at {paths}.", { paths: p }), "NOT_FOUND"); seen.set(p, found); };
@@ -1527,7 +1528,10 @@ class LifecycleService {
     const ps = files.map(f => f?.path).filter(p => typeof p === "string" && p && !hiddenPath(p) && !inStore(p));
     if (this.disposed || !ps.length) return "native";
     const refuse = error => { if (quiet) return { failed: error }; this.tell(err(error)); return "cancelled"; };
-    try { for (const p of ps) this.assertMay(action, await this.everyFile(p), to ? x => to + x.slice(p.length) : null); } catch (error) { return refuse(error); }
+    try {
+      if (action === "delete" && (await this.plugin.places?.among(ps))?.length === ps.length) return "native";
+      for (const p of ps) this.assertMay(action, await this.everyFile(p), to ? x => to + x.slice(p.length) : null);
+    } catch (error) { return refuse(error); }
     if (!this.actor() || ps.every(p => archivedPath(p, this.app)) || this.plugin.storeMoving || this.applying) return "native";
     if (typeof this.plugin.startup?.reached === "function" && !this.plugin.startup.reached("identity:workspace")) return "native";
     let impact;

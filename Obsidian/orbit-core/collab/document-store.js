@@ -23,8 +23,6 @@ const NOT_EDITOR = "You do not have permission to edit this item.";
 const OWNER_CHANGED = "The owner changed while choosing; review the property again.";
 const NOTE_GONE = "This note was moved or deleted meanwhile. Nothing was saved; open it and try again.";
 const CHANGED_MEANWHILE = "This note's priority or permission changed meanwhile. Review the current values and save again.";
-const ONLY_HERE = "This note stays on this device, so it has no priority or permission for the team. Move it to a folder that the team shares first.";
-const PLACES_UNKNOWN = "Orbit could not check whether Git shares this note. Nothing was saved; try again in a moment.";
 const NO_LOGINS = Object.freeze([]);
 
 const refusal = (message, code) => Object.assign(new Error(message), { code });
@@ -235,8 +233,7 @@ class DocumentStore {
 
   async append(lines, written = () => {}) {
     const names = lines.flatMap(({ op, path, from, ahead }) => [path, op === "owner" ? "" : from, ahead?.to]);
-    await this.learnPlaces(names);
-    if (names.some(name => this.places.has(name))) throw refusal(ONLY_HERE, "FORBIDDEN");
+    await this.places.assertNone(names);
     const [{ at, actor, device }] = lines, file = `${this.folder}/${monthOf(at)}/${segment(actor)}--${segment(device)}.jsonl`, adapter = this.adapter;
     const known = this.files.get(file), text = `\n${lines.map(line => JSON.stringify(line)).join("\n")}\n`;
     assertPhysicalPath(adapter.getBasePath?.(), file);
@@ -274,7 +271,7 @@ class DocumentStore {
       assertPolicyRevision(revision, before);
       if (rights && !inCharge) throw refusal(OWNER_ONLY, "FORBIDDEN");
       if (!inCharge && !canEdit(before, actor, { admin: false })) throw refusal(NOT_EDITOR, "FORBIDDEN");
-      if (await this.staysHere(path)) throw refusal(ONLY_HERE, "FORBIDDEN");
+      await this.places.assertNone([path]);
       const isLimited = rights && (fields.permission || before.permission) === "participants";
       if (isLimited && facts.owner !== actor) fields.editors ||= [...before.editors];
       keepAssigned(fields, before, isLimited);
@@ -282,13 +279,6 @@ class DocumentStore {
       this.announce();
       return this.read(path, facts);
     });
-  }
-  async learnPlaces(paths) {
-    try { await this.places.learn(paths); } catch (error) { throw Object.assign(refusal(PLACES_UNKNOWN, "NOT_READY"), { cause: error }); }
-  }
-  async staysHere(path) {
-    await this.learnPlaces([path]);
-    return this.places.has(path);
   }
   async readyFor(actor) {
     if (this.disposed || !this.folder) throw refusal(NOT_LOADED, "NOT_READY");
@@ -328,7 +318,7 @@ class DocumentStore {
     return from && !isFromOwn ? [{ ...entry, op: "delete", path: from, details, line: { ...line, op: "delete", path: from, patch: {} } }] : [];
   }
   async settlePlaces() {
-    await this.learnPlaces(this.owed.flatMap(({ path, details }) => [path, details.from]));
+    await this.places.learn(this.owed.flatMap(({ path, details }) => [path, details.from]));
     const owed = this.owed.flatMap(entry => this.forTeam(entry));
     if (owed.length === this.owed.length && owed.every((entry, at) => entry === this.owed[at])) return;
     this.owed = owed;
@@ -380,7 +370,7 @@ class DocumentStore {
       if (actor !== from && !this.isAdmin(actor)) throw refusal(OWNER_ONLY, "FORBIDDEN");
       const facts = factsMod().factsAt(this.app, path, frontmatter, this.pages);
       if (!facts.known || facts.owner !== from) throw refusal(OWNER_CHANGED, "CONFLICT");
-      if (await this.staysHere(path)) return false;
+      if ((await this.places.among([path])).length) return false;
       const lines = this.records.linesFor("owner", path, { from, to, page: facts }, this.stamp(actor));
       if (lines.length) await this.append(lines);
       this.announce();

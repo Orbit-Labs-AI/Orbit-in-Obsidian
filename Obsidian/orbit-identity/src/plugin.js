@@ -190,7 +190,7 @@ class OrbitIdentityPlugin extends Plugin {
       const { DocumentLifecycle } = require("../../orbit-collab-core/document-lifecycle");
       this._lifecycle = new DocumentLifecycle({
         app: this.app, moves: this.moves, tracked: p => this.trackedPath(p), documents: () => this.workspaceService?.documents,
-        canWrite: () => {
+        places: this.places, canWrite: () => {
           try { if (this.disposed || this.storeMoving || !this.layoutStarted) return false; this.workspaceService.assertWrite(); return true; }
           catch { return false; }
         },
@@ -253,7 +253,7 @@ class OrbitIdentityPlugin extends Plugin {
         const s = liveComments(this);
         return (typeof s?.journalSource === "function" ? s.journalSource(vals, docId) : s?.sourceFor(vals, docId)) || null;
       },
-      actor: () => this.getActor(), isAdmin: l => this.isAdmin(l), onChange: d => this.journalChanged(d), storeEvents: true,
+      actor: () => this.getActor(), isAdmin: l => this.isAdmin(l), onChange: d => this.journalChanged(d), storeEvents: true, assertShared: patch => this.places.assertShared(patch),
       noteRemovals: files => require("../../orbit-core/collab/store-removals").noteRemovals(app, files),
     });
     this._reminderService = null;

@@ -222,7 +222,7 @@ module.exports = Object.assign({}, require("./decision-refusals"), require("./ta
   "Supply changed fields only; owner and authors are managed by identity.": "只提交有变化的字段；所有者和作者由身份自动管理。",
   "Only comments record the agent that wrote them.": "只有评论会记录撰写它的智能体。",
   "Document permissions could not be read yet, so notes that you are not in charge of stay read-only. Orbit tries again by itself.": "还没能读到文档权限，不归你负责的笔记暂时只读。Orbit 会自动重试。",
-  "This note stays on this device, so it has no priority or permission for the team. Move it to a folder that the team shares first.": "这篇笔记只留在这台设备上，不能为团队设置优先级或权限。请先把它移到团队共享的文件夹。",
+  "This note stays on this device, so nothing about it goes to the team and nothing was saved. Move it to a folder that the team shares first.": "这篇笔记只留在这台设备上，与它有关的内容不会发给团队，因此没有保存。请先把它移到团队共享的文件夹。",
   "Orbit could not check whether Git shares this note. Nothing was saved; try again in a moment.": "暂时无法确认 Git 是否共享这篇笔记，没有保存任何内容。请稍后再试。",
   "This note was moved or deleted meanwhile. Nothing was saved; open it and try again.": "这篇笔记刚刚被移动或删除，没有保存任何内容。请重新打开后再试。",
   "Document permissions could not be read again. Orbit keeps the last known ones and tries again.": "暂时读不到最新的文档权限。Orbit 会先沿用上次读到的内容，并自动重试。",
