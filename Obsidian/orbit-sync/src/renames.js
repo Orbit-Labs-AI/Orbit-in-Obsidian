@@ -42,7 +42,8 @@ class Renames {
 
   async read(host) {
     const rows = (await host.openJson(FILE, readRows)).value || [], reports = rows.map(([from, to, at, was = from, now = to], i) => ({ from, to, was, now, at, turn: i - rows.length, commit: "" })), chains = [...chainsOf(reports).values()].filter(({ first }) => first);
-    const inHead = await lsTreeNames(host.git, "HEAD", chains.map(({ first }) => first)), known = new Set(chains.filter(({ first }) => inHead.has(first)).flatMap(({ steps }) => steps));
+    const inHead = await lsTreeNames(host.git, "HEAD", chains.map(({ first }) => first)), cards = chains.length ? await host.heldConflicts.load() : new Map();
+    const known = new Set(chains.filter(({ first, steps }) => inHead.has(first) || steps.some(({ was }) => cards.has(was))).flatMap(({ steps }) => steps));
     this.list.unshift(...reports.filter(report => known.has(report)));
     this.saved = JSON.stringify(rows);
   }
@@ -106,9 +107,13 @@ class Renames {
 
   placeOf(page) { const key = pathKey(page); return [...this.pages()].find(([, first]) => first && pathKey(first) === key)?.[0] || ""; }
 
+  nextOf(name) { return [...chainsOf(this.open())].find(([to, { first, steps }]) => first && to !== name && (first === name || steps.some(({ now }) => now === name)))?.[0] || ""; }
+
   pagesSince(turn) { return new Map([...pagesOf(this.open()), ...pagesOf(this.open(turn))]); }
 
-  waysSince(turn) { return new Map([...chainsOf(this.open()), ...chainsOf(this.open(turn))]); }
+  ways() { return chainsOf(this.open()); }
+
+  waysSince(turn) { return new Map([...this.ways(), ...chainsOf(this.open(turn))]); }
 
   movedSince(turn, isTaken) {
     return [...chainsOf(this.open())].filter(([, { first, steps }]) => first && steps.at(-1).turn > turn && !steps.some(({ now }) => isTaken(now))).map(([name]) => name);

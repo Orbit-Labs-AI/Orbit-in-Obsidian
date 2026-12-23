@@ -1642,8 +1642,10 @@ class ConfigSync {
     const localView = policy.project(local, entry), remoteView = shared ? policy.project(shared, entry) : null;
     const publishing = this.role === "maintainer" && entry.policy !== "local" && !absent, base = absent ? policy.scrub(localView).value : this.state.base[id];
     let agreed = remoteView, sharedNext = null, removed = [];
-    if (publishing) ({ value: agreed, removed } = policy.scrub(remoteView ? policy.threeWay(local && base, localView, remoteView) : localView));
-    else if (remoteView && entry.policy !== "local") ({ value: agreed, removed } = policy.scrub(remoteView));
+    if (publishing) {
+      ({ value: agreed, removed } = policy.scrub(remoteView ? policy.threeWay(local && base, localView, remoteView) : localView));
+      removed = [...new Set([...policy.scrub(localView).removed, ...removed])];
+    } else if (remoteView && entry.policy !== "local") ({ value: agreed, removed } = policy.scrub(remoteView));
     const next = agreed || Object.keys(entry.defaults || {}).length ? policy.merge(local, agreed || {}, entry, agreed && base) : local;
     const attempts = this.attempts.plan(id, { local, merged: next, remote: publishing && remoteView, agreed });
     if (publishing && (Object.keys(agreed).length || (remoteView && !removed.length)) && !policy.same(agreed, remoteView)) {
@@ -1702,7 +1704,7 @@ class ConfigSync {
       }
       if (id === GIT_PLUGIN) await this.retakeObsidianGit();
     }
-    const drifted = this.role === "member" && base && !policy.same(res.localView, base) && !policy.same(res.localView, res.agreed);
+    const agreed = res.agreed || {}, drifted = this.role === "member" && base && !policy.same(policy.threeWay(base, res.localView, agreed), agreed);
     if (drifted && !reverted) {
       this._notice(`settings:${id}`, t("Team settings are managed by {maintainers}; your change to {file} was undone.", { maintainers: this._maint(), file: id }), 8000);
     }

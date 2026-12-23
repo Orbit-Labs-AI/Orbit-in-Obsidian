@@ -338,6 +338,16 @@ describe("the places where the page may be that a record names by its path", () 
     moves.dispose();
   });
 
+  it("are, for a question about the commits alone, where Git has the page, whatever this session renamed since", async () => {
+    const moves = await indexed([commit(1, [add(A, 1), add(B, 2)]), commit(2, [rename(B, C, 2)])]), inGit = path => moves.trail(path, { since: minute(1), gone: "", inGit: true }), AWAY = "Notes/away.md";
+    moves.noteRename(A, AWAY);
+    moves.noteRename(C, A);
+    assert.deepEqual([A, B, C].map(inGit), [[A], [C], [C]]);
+    assert.deepEqual(moves.trail(A, { since: minute(9), gone: "", inGit: true }), [A], "also for a record that is younger than the rename");
+    assert.equal(moves.trail(A, { since: minute(1), gone: "" })[0], AWAY);
+    moves.dispose();
+  });
+
   it("are the name itself, and what a writer knows of a name is nothing, until the index has loaded", async () => {
     const moves = new PathMoves({ app: appWith(), git: fakeGit([commit(1, [rename(A, B, 1)])]), index: null });
     assert.deepEqual([moves.leftFrom(A), moves.trail(A)], [null, [A]]);

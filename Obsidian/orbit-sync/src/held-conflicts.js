@@ -149,7 +149,7 @@ class HeldConflicts {
     const index = await this.load(), ids = only || index.get(from) || [];
     for (const id of ids) {
       const item = await this.read(id, "json");
-      if (item) await this.write(id, "json", { ...item, path: to, ...(item.copyPath ? { copyPath: copyPath(to, item.theirsLogin, new Date(item.at)) } : {}) });
+      if (item) await this.write(id, "json", { ...item, path: to, ...(item.kind === "special" && item.ours === from ? { ours: to } : {}), ...(item.copyPath ? { copyPath: copyPath(to, item.theirsLogin, new Date(item.at)) } : {}) });
     }
     if (!ids.length) return ids;
     const left = (index.get(from) || []).filter(id => !ids.includes(id));

@@ -140,15 +140,16 @@ test("shared dictionary keys are literal while named settings and local exclusio
   assert.deepEqual(policy.project(data, { ...entry, policy: "keys", keys: ["notes.plan.md"] }), { notes: shared.notes });
 });
 
-test("a local path excluded from sharing is not erased as a team deletion", async t => {
+test("a path of the device that takes the place of a shared value stays on the device, and the team keeps its value", async t => {
   const old = { folder: "shared", enabled: true };
   const local = { folder: "/Users/test/private", enabled: true, "notes/plan.md": "personal" };
   const { config, disk, plugin } = settings(t, local, old, { policy: "shared", local: ["notes/plan.md"] });
   config.state.base.alpha = old;
   plugin.onExternalSettingsChange = async () => {};
   await config.applySettings("alpha");
+  await config.applySettings("alpha");
   assert.deepEqual(JSON.parse(disk.text(DATA)), local);
-  assert.deepEqual(JSON.parse(disk.text(SHARED)), { enabled: true });
+  assert.deepEqual(JSON.parse(disk.text(SHARED)), old);
 });
 
 test("a non-object settings file is not a request to remove the entire shared dictionary", async t => {

@@ -79,7 +79,7 @@ If another program has a file open, such as a Word document, that file waits. It
 
 **Set aside as copies** lists files of yours that did not sync and stood where the team has now put a file. Yours is still there, with “conflict” in its name, and a notice tells you.
 
-**Not synced: no permission** lists files that only others may change. Your version stays on your device. **Ask to edit** sends the owner a task, and **Discard my change** brings the team's version back. If you get the right, your version goes out by itself. If the owner renames the page, your version goes along and still waits.
+**Not synced: no permission** lists files that only others may change. Your version stays on your device. **Ask to edit** sends the owner a task, and **Discard my change** brings the team's version back. If you get the right, your version goes out by itself. If the owner renames the page, your version goes along and still waits. When you rename a page that you may not edit and give its old name to another page, both wait, and the line names the page they wait for. Give the page its old name back, and the others go out.
 
 **Kept aside (managed by the maintainers)** means that you changed a file of the team's settings, or another file that only maintainers change. The team's version is back, and yours was saved in `.git/orbit-sync/kept/`.
 

@@ -83,7 +83,7 @@ added: 2026-12-23
 | --- | --- | --- | --- | --- | --- |
 | 改页面的正文 | 通过各层的人 | `orbit-identity/src/access.js`（`lockView`、`decorate`） | 编辑器、属性、标题 | 无；Agent 先用 `access.check` 询问 | 受保护：另存，并恢复团队的版本（`orbit-sync/src/engine.js`，`protect`）。否则暂留（`engine-access.js`，`verdictOf`），除非 `access-guard.js`（`judgeChange`）放行 |
 | 新建页面 | 同上，按新路径判断 | `orbit-identity/src/plugin.js`（`createAttributedNote`）、`workspace.js`（`createDocument`） | 对话框、文件列表 | `document.create` | 同上 |
-| 在文件列表里移动、改名、复制或删除 | 同上，文件夹里的全部内容都要通过。复制按新位置判断，受保护的文件不能复制。知识库最上层和一级文件夹：[维护者](split-view.zh-CN.md#谁可以改什么) | `policy.js`（`mayChange`） | 拖动、菜单、按键、粘贴 | 无 | 同上；移动的两端一起暂留（`pairMoves`） |
+| 在文件列表里移动、改名、复制或删除 | 同上，文件夹里的全部内容都要通过。复制按新位置判断，受保护的文件不能复制。知识库最上层和一级文件夹：[维护者](split-view.zh-CN.md#谁可以改什么) | `policy.js`（`mayChange`） | 拖动、菜单、按键、粘贴 | 无 | 同上；移动的两端一起暂留，接过其中名称的页面也一样（[暂留的修改](team-files.zh-CN.md#暂留的修改)第 10 条） |
 | [归档、删除或恢复](lifecycle.zh-CN.md)，连同关联内容 | 可以移动或删除每一个文件的人。不能移动的附件留在原处；每个任务、投票和讨论各自检查权限 | `lifecycle-service.js`（`assertMay`） | 对话框、菜单、Obsidian 自己的删除 | `document.archive`、`document.delete`、`document.restore` | 同上 |
 | 完成中途停下的操作 | 执行它的成员，或管理员 | `lifecycle-service.js`（`mayFinish`） | 清理对话框 | `lifecycle.retry` | 同上 |
 | 作者、审阅人、属性的顺序 | 可以编辑页面的人；一次处理所有页面，只有维护者可以 | `page-people.js`（`assertNoteEdit`、`normalizeAll`） | 属性字段、命令 | `document.author`、`document.authors`、`document.reviewers`、`document.normalize`、`document.normalizeAll` | 同正文 |
