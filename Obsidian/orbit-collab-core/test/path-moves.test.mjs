@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -1021,6 +1021,43 @@ describe("an answer about a page", () => {
       assert.deepEqual(d.places(), [OLD, WORK]);
     }
   });
+  it("comes by itself after a start on which Git failed once, and what this session saw move is known until then", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    for (const [part, fault] of [["changes", async () => { throw new Error("git log timed out"); }], ["available", async () => false], ["head", async () => { throw new Error("git did not answer"); }]]) {
+      const git = fakeGit([commit(1, [add(P, 1), add(PLAN, 2)]), commit(2, [rename(P, OLD, 1)])]), works = git[part];
+      let told = 0;
+      const moves = new PathMoves({ app: appWith([OLD, WORK]), git, index: null, onChange: () => { told += 1; } }), tell = async () => [moves.resolve(P), moves.resolve(PLAN), await moves.current()];
+      t.after(() => moves.dispose());
+      git[part] = fault;
+      await moves.start();
+      moves.noteRename(PLAN, WORK);
+      assert.deepEqual([await tell(), told], [[null, WORK, false], 1], part);
+      for (const wait of [2000, 10000]) {
+        t.mock.timers.tick(wait);
+        for (let i = 0; i < 20; i++) await turn();
+        assert.deepEqual([await tell(), told], [[null, WORK, false], 1], part);
+      }
+      git[part] = works;
+      t.mock.timers.tick(60000);
+      for (let i = 0; i < 20; i++) await turn();
+      assert.deepEqual([await tell(), told], [[OLD, WORK, true], 2], `${part}: whoever asked is told to ask again`);
+    }
+  });
+
+  it("does not start Git again and again in a folder without a repository, and comes once the folder has one", async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "orbit-moves-none-")), git = Object.assign(fakeGit([commit(1, [add(P, 1)]), commit(2, [rename(P, OLD, 1)])]), { root });
+    t.after(() => rm(root, { recursive: true, force: true }));
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: T0 });
+    const moves = new PathMoves({ app: appWith([OLD]), git, index: null }), pass = async ms => { t.mock.timers.tick(ms); await stat(root); for (let i = 0; i < 40; i++) await turn(); };
+    t.after(() => moves.dispose());
+    await moves.start();
+    for (const wait of [2000, 10000, 60000, 60000]) await pass(wait);
+    assert.deepEqual([moves.resolve(P), git.calls.available], [null, 0]);
+    await mkdir(path.join(root, ".git"));
+    await pass(60000);
+    assert.deepEqual([moves.resolve(P), git.calls.available], [OLD, 1]);
+  });
+
 
   it("is known before Git has been read only for a page that this session saw move", async t => {
     const app = appWith([OLD, WORK]), read = Promise.withResolvers(), git = fakeGit([commit(1, [add(P, 1), rename(PLAN, WORK, 2)])]), { changes } = git;
