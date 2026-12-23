@@ -163,7 +163,7 @@ Somebody may tick a box in a task page, or change a status in the data. Then the
 2. `promote` turns a mention or request into a task of its own. The text in its page stays, except for the [ID](#ids). The task goes to the member who accepts it if they are an assignee, otherwise to the first one.
 3. It starts as `todo`, with the title, the people and the priority of the mention. The caller may give `PROMOTE_FIELDS` instead.
 4. Its ID follows from the mention and from the member whose page receives it (`taskIdFor` in `mention-tasks.js`). Two devices of one member that accept it while offline therefore meet in one task. Two members who accept it before their devices have synced get a task each, and both name the mention. Whoever accepts it later gets a task that is there already.
-5. Earlier builds derived the ID from the mention alone, so both tasks could have one ID. The second page is then set aside with the stage `converted-twice`. Its owner chooses **Keep both tasks** under **Identity and members**: the task in this page gets the ID that rule 4 gives it, `parentId`, `blockedBy` and `related` of the other tasks in the page follow, and no other character changes. Comments stay with the ID they were written for.
+5. Earlier builds derived the ID from the mention alone, so both tasks could have one ID. The second page is then set aside with the stage `converted-twice`. Its owner chooses **Keep both tasks** under **Identity and members**: the task in this page gets the ID that rule 4 gives it (`freeTaskId`: when the page or another page has a task with that ID already, the rule is applied again to the ID it gave), `parentId`, `blockedBy` and `related` of the other tasks in the page follow, and no other character changes. Comments stay with the ID they were written for.
 6. If the ID cannot be written into the page, the task is made all the same, and `notes` gets the reason. If the text changes later, the task may lose its mention.
 7. A mention is dealt with when a task names it in `sourceId` or `mentions`. It can be linked to one task only, and only to a task in a task page.
 
@@ -279,7 +279,7 @@ Of Orbit Identity, in `api.workspace`:
 | `updateTask(id, patch, options)`, `toggleTask(id, expectedHeads)` | The changed task. `expectedHeads` refuses when the task has changed since |
 | `promote(id, values, { notes })`, `linkMention(id, taskId, expectedHeads, link, { notes })` | The task of a mention. `notes` gets the reason when the page could not take the ID |
 | `updateDocument(path, patch, expectedHash, { policyRevision })` | A change of a page's fields |
-| `setAside()`, `recheck(paths)` | The pages that are set aside, with owner, stage, line and reason; reads them again |
+| `setAside()`, `recheck(paths)` | The pages that are set aside, with owner, stage, line and reason; reads them again. Members read the reason in their language, in the sentence that `setAsideReason` in `set-aside.js` gives it |
 | `keepBothTasks(path)` | Gives the tasks of this page that share an ID with another conversion of the same mention an ID of their own. Only for the owner of the page |
 | `boardLayout()`, `setBoardLayout({ nodes })`, `exportCanvas(ids, { title })` | Positions, their change, a canvas |
 | `orbit-workspace:changed`, `orbit-board-layout:changed` | Events: items or pages have changed, with their IDs and paths; positions have changed |

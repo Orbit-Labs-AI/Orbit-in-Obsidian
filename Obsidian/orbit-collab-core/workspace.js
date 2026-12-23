@@ -28,6 +28,7 @@ const errorTextMod = () => require("../orbit-core/runtime/error-text");
 const canvasMod = () => require("./canvas");
 const personalMod = () => require("./personal-tasks");
 const mentionTasksMod = () => require("./mention-tasks");
+const setAsideMod = () => require("./set-aside");
 const relevanceMod = () => require("./relevance");
 const taskGraphMod = () => require("./task-graph");
 const taskTreeMod = () => require("../orbit-core/tasks/task-tree");
@@ -1449,7 +1450,7 @@ class WorkspaceService {
     }
     this.plugin.validateNotePath(file.path);
     const q = this.quarantine.get(file.path);
-    if (q) throw errorTextMod().memberError(t("Orbit cannot index {path}, so it is not edited from here until the note is repaired: {error}", { path: file.path, error: t(q.message) }));
+    if (q) throw errorTextMod().memberError(t("Orbit cannot index {path}, so it is not edited from here until the note is repaired: {error}", { path: file.path, error: setAsideMod().setAsideReason(q) }));
     this.assertEditorClean(rec.source.path, rec.source.editorHash || rec.source.documentHash);
   }
   requireFile(p, msg) {
