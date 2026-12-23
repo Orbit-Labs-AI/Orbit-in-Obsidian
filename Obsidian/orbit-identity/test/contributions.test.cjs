@@ -79,9 +79,9 @@ test("a property refresh keeps the episode but a pulled body in both panes ends 
   await mirrored(changed);
   const refreshed = changed.replace("Owner: alice", "Owner: carol");
   for (const pane of [one, two]) pane.change(refreshed, "set", 4);
-  assert.equal(extension.episodes.get(file)?.ended, false);
+  assert.equal(extension.attribution.episodes.get(file)?.ended, false);
   for (const pane of [two, one]) pane.change(refreshed.replace("Plan B", "Plan from Git"), "set", 0);
-  assert.equal(extension.episodes.get(file)?.ended, true);
+  assert.equal(extension.attribution.episodes.get(file)?.ended, true);
 });
 
 test("typing that Obsidian has not saved yet reaches the file together with its author", async t => {

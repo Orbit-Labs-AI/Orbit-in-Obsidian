@@ -1,12 +1,10 @@
 "use strict";
 const { MarkdownView } = require("obsidian");
-const { execFile } = require("node:child_process");
 const { t, language } = require("../orbit-core/runtime/i18n");
 
 const _m = Object.create(null);
 const mod = (k, fn) => (_m[k] ||= fn());
 const L = {
-  login: () => mod("login", () => require("../orbit-core/runtime/login")),
   layout: () => mod("layout", () => require("./store-layout")),
   vp: () => mod("vp", () => require("./vault-paths")),
   md: () => mod("md", () => require("./markdown")),
@@ -16,7 +14,6 @@ const L = {
   people: () => mod("people", () => require("./people")),
   props: () => mod("props", () => require("./properties")),
   review: () => mod("review", () => require("./review-state")),
-  dates: () => mod("dates", () => require("../orbit-core/runtime/dates")),
   folders: () => mod("folders", () => require("./member-folders")),
   perm: () => mod("perm", () => require("./permissions")),
   pages: () => mod("pages", () => require("./page-people")),
@@ -29,10 +26,8 @@ const L = {
     return rt;
   }),
   uiKit: () => mod("uiKit", () => require("../orbit-core/ui/ui-kit")),
-  git: () => mod("git", () => require("../orbit-core/node/git-history")),
   startup: () => mod("startup", () => require("../orbit-core/runtime/startup")),
   guard: () => mod("guard", () => require("../orbit-core/runtime/post-processor")),
-  openNote: () => mod("openNote", () => require("../orbit-core/storage/open-editor")),
   docs: () => mod("docs", () => require("../orbit-core/collab/document-store")),
 };
 
@@ -41,31 +36,11 @@ const STAGE_ISSUES = Object.freeze({ workspace: "workspace-start", join: "member
 const STAGE_RETRY_EVENTS = Object.freeze(["orbit-identity:changed", "orbit-collab:changed", "orbit-workspace:changed"]);
 const DECORATE_EVENTS = Object.freeze(["orbit-identity:changed", "orbit-access:changed", "orbit-workspace:changed", "orbit-collab:changed", "orbit-language:changed"]);
 const SPLIT_VIEW_LOAD_WAIT_MS = 30000;
-const CONTRIBUTION_DELAY = 1500;
-const TRACKED_TTL_MS = 5000;
 const FOCUS_RETURN_MS = 3000;
-const EPISODE_QUIET = 18e5;
 
 const has = (fm, k) => Object.prototype.hasOwnProperty.call(fm, k);
-const hasAttribution = fm => ["Author", "orbit_author", "author", "authors"].some(k => has(fm, k));
-const managedKind = (fm, p = "") => Boolean(L.props().boardKindOf(p, fm));
-const hasOwner = fm => L.pages().hasOwner(fm);
-const drawing = (p, fm) => L.pages().isDrawing(p, fm);
 const broadcastRevision = () => `all:${language()}`;
-const dateText = v => (v instanceof Date && !Number.isNaN(v.getTime()) ? v.toISOString().slice(0, 10) : String(v ?? ""));
-const loginOf = v => L.pages().loginOf(v);
-const localDate = () => L.dates().todayIso();
-const normLF = s => L.openNote().plain(s);
-const listOf = v => (Array.isArray(v) ? v : v === undefined || v === null || v === "" ? [] : [v]);
-const refused = (message, code) => require("../orbit-core/runtime/request-errors").requestRefusal(message, code);
 const peopleChange = (shown, chosen) => ({ add: chosen.filter(l => !shown.includes(l)), remove: shown.filter(l => !chosen.includes(l)) });
-const accessBlocks = v => L.pages().accessBlocks(v);
-const refusal = (p, r) => L.pages().refusal(p, r);
-const excludedFolderOf = (folders, p) => L.pages().excludedFolderOf(folders, p);
-const authorsUnreadable = fm => {
-  if (!has(fm, "Author") && (has(fm, "author") || has(fm, "authors"))) return true;
-  try { L.meta().canonicalAuthors(fm); return false; } catch { return true; }
-};
 const controlButton = c => c.querySelector(":scope > button.orbit-person") || c.querySelector("button.orbit-person") || c.querySelector("button");
 function removePeopleControls(root) {
   root?.querySelectorAll?.(".orbit-author-control").forEach(el => el.remove());
@@ -77,118 +52,12 @@ function focusControl(c) {
   b.focus({ preventScroll: true });
   return b.ownerDocument.activeElement === b;
 }
-const newPage = (properties, actor) => Object.fromEntries(
-  Object.entries(L.props().pageProperties(actor)).filter(([k]) => k === "Author" || !has(properties, k) || (k === "Owner" && !hasOwner(properties))),
-);
-const plainProps = fm => JSON.stringify(Object.entries(fm || {}).map(([k, v]) => [k, v instanceof Date ? dateText(v) : v]));
-
-function contributedProperties(fm, actor, today, { people = true, path = "" } = {}) {
-  if (!fm || typeof fm !== "object" || Array.isArray(fm) || managedKind(fm, path) || drawing(path, fm)) return null;
-  const next = { ...fm };
-  let changed = false;
-  if (people && !authorsUnreadable(fm)) {
-    const authors = L.meta().canonicalAuthors(fm);
-    if (!authors.includes(actor)) {
-      next.Author = [...authors, actor];
-      changed = true;
-      const owner = L.meta().documentOwner(fm);
-      if (!hasOwner(fm) && owner) next.Owner = owner;
-    }
-  }
-  if (dateText(fm.updated) !== today) { next.updated = today; changed = true; }
-  return changed ? L.props().ordered(next) : null;
-}
-
-function revertedFrontmatter(fm, end, applied, actor, nextChar = "") {
-  if (!end || !applied) return null;
-  const { before, wrote, front } = applied, bare = !front || front === "\uFEFF";
-  const asBefore = { to: end + (!bare ? 0 : nextChar === "\r" ? 2 : Number(nextChar === "\n")), insert: front };
-  if (plainProps(L.props().ordered(fm)) === plainProps(wrote)) return asBefore;
-  const next = { ...fm };
-  let touched = false;
-  const hasActor = v => listOf(v).some(x => loginOf(x) === actor);
-  if (!hasActor(before.Author) && hasActor(wrote.Author) && hasActor(next.Author)) {
-    const rest = listOf(next.Author).filter(v => loginOf(v) !== actor);
-    if (!rest.length && !has(before, "Author")) delete next.Author;
-    else next.Author = rest;
-    touched = true;
-  }
-  if (has(wrote, "updated") && dateText(wrote.updated) !== dateText(before.updated) && dateText(next.updated) === dateText(wrote.updated)) {
-    if (has(before, "updated")) next.updated = dateText(before.updated);
-    else delete next.updated;
-    touched = true;
-  }
-  for (const k of ["added", "Owner"]) {
-    if (!has(before, k) && has(wrote, k) && has(next, k) && dateText(next[k]) === dateText(wrote[k])) { delete next[k]; touched = true; }
-  }
-  if (!touched) return null;
-  if (!Object.keys(next).length && bare) return asBefore;
-  return { patch: Object.fromEntries(["Author", "updated", "added", "Owner"].filter(k => has(fm, k) || has(next, k)).map(k => [k, has(next, k) ? next[k] : undefined])) };
-}
-
-function frontmatterEnd(doc) {
-  const { opensFrontmatter, closesFrontmatter } = L.matter();
-  if (doc.lines < 2 || !opensFrontmatter(doc.line(1).text)) return 0;
-  for (let n = 2, last = Math.min(doc.lines, 2000); n <= last; n++) if (closesFrontmatter(doc.line(n).text)) return doc.line(n).to;
-  return 0;
-}
-
-function textFrontmatterEnd(text) {
-  const { opensFrontmatter, closesFrontmatter } = L.matter(), src = String(text ?? ""), nl0 = src.indexOf("\n");
-  if (nl0 < 0 || !opensFrontmatter(src.slice(0, nl0))) return 0;
-  for (let n = 1, off = nl0 + 1; n < 2000 && off <= src.length; n++) {
-    const nl = src.indexOf("\n", off), end = nl < 0 ? src.length : nl;
-    if (closesFrontmatter(src.slice(off, end))) return end;
-    if (nl < 0) break;
-    off = nl + 1;
-  }
-  return 0;
-}
-
-const bodyOf = (text, end) => (end ? text.slice(end).replace(/^\r?\n/, "") : text);
-const docBody = doc => bodyOf(doc.toString(), frontmatterEnd(doc));
 
 function contributionExtension(extension) {
   let EditorView, editorInfoField;
   try { ({ EditorView } = require("@codemirror/view")); ({ editorInfoField } = require("obsidian")); } catch { return null; }
   if (!EditorView?.updateListener || !editorInfoField) return null;
-  const typed = tr => ["input", "delete", "undo", "redo", "move"].some(ev => tr.isUserEvent(ev));
-  const inBody = tr => {
-    const end = frontmatterEnd(tr.startState.doc);
-    let hit = false;
-    tr.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
-      if (end > 0) { if (fromA > end) hit = true; return; }
-      if (fromA === 0 && toA === 0 && toB > fromB) {
-        const ins = tr.state.doc.sliceString(fromB, toB), end = textFrontmatterEnd(ins);
-        if (end && ins.length - end <= 1) return;
-      }
-      hit = true;
-    });
-    return hit;
-  };
-  return EditorView.updateListener.of(update => {
-    if (!update.docChanged || extension.disposed) return;
-    const file = update.state.field(editorInfoField, false)?.file;
-    if (!file) return;
-    let body = false;
-    for (const tr of update.transactions) {
-      if (!tr.docChanged) continue;
-      if (tr.isUserEvent("set")) {
-        const ep = extension.episodes.get(file);
-        if (!ep || ep.ended) continue;
-        const other = ep.source.deref() !== update.view;
-        if (other && tr.state.doc.eq?.(ep.typed)) continue;
-        const next = docBody(tr.state.doc);
-        if (other && next === docBody(ep.typed)) continue;
-        if (next === docBody(tr.startState.doc)) continue;
-        extension.externalChange(file, tr.startState.doc);
-      } else if (inBody(tr)) {
-        if (!typed(tr)) extension.externalChange(file, tr.startState.doc);
-        else if (update.view.hasFocus) { extension.typedChange(file, tr, update.view); body = true; }
-      }
-    }
-    if (body) extension.queueContribution(file);
-  });
+  return EditorView.updateListener.of(update => { if (update.docChanged && !extension.disposed) extension.attribution.heard(update); });
 }
 
 const memberSpans = (text, members) => {
@@ -433,53 +302,10 @@ function liveMentionExtension(extension) {
   });
 }
 
-const trackedRepos = new Map();
-const provenanceError = () => new Error(t("Cannot establish local-file provenance; attribution was not written."));
-const gitLsFiles = (base, args, maxBuffer, onDone) => {
-  const { resolveGitShim, gitEnv } = L.git();
-  execFile(resolveGitShim("git"), ["-C", base, "--literal-pathspecs", "ls-files", ...args], { timeout: 5000, maxBuffer, windowsHide: true, env: gitEnv() }, onDone);
-};
-function refreshTracked(base) {
-  const cached = trackedRepos.get(base);
-  if (cached?.promise) return cached.promise;
-  let settled = false, promise = null;
-  promise = new Promise((resolve, reject) => {
-    gitLsFiles(base, ["-z"], 16 * 1024 * 1024, (error, stdout) => {
-      settled = true;
-      const cur = trackedRepos.get(base);
-      if (cur && cur.promise === promise) cur.promise = null;
-      if (!error) {
-        const raw = Buffer.isBuffer(stdout) ? stdout.toString("utf8") : String(stdout || "");
-        const set = new Set(raw.split("\0").filter(Boolean).map(i => String(i).normalize("NFC")));
-        trackedRepos.set(base, { at: Date.now(), set, promise: null });
-        resolve(set);
-      } else { trackedRepos.delete(base); reject(provenanceError()); }
-    });
-  });
-  if (!settled) trackedRepos.set(base, { at: cached?.at || 0, set: cached?.set || null, promise });
-  return promise;
-}
-async function untracked(base, path, { warmOnly = false } = {}) {
-  const key = String(path ?? "").normalize("NFC"), cached = trackedRepos.get(base);
-  if (warmOnly && cached?.set && Date.now() - cached.at < TRACKED_TTL_MS) return !cached.set.has(key);
-  if (warmOnly) { if (!cached?.promise) void refreshTracked(base).catch(() => {}); return null; }
-  return !(await refreshTracked(base)).has(key);
-}
-function untrackedSingle(base, path) {
-  return new Promise((resolve, reject) => {
-    gitLsFiles(base, ["--error-unmatch", "--", String(path ?? "")], 8192, err => {
-      if (!err) resolve(false);
-      else if (err.code === 1) resolve(true);
-      else reject(provenanceError());
-    });
-  });
-}
-
 class IdentityExtension {
   constructor(plugin) {
     Object.assign(this, {
-      plugin, app: plugin.app, localCreates: new Map(), unattributed: new Map(), timers: new Map(), contributions: new Map(),
-      episodes: new Map(), disposed: false, ready: false, _memberFolders: null,
+      plugin, app: plugin.app, disposed: false, ready: false, _memberFolders: null,
       stages: new Map(), signalled: new Set(), joinQueue: Promise.resolve(),
     });
   }
@@ -492,6 +318,14 @@ class IdentityExtension {
       changed: p => this.queueDecorate(p), disposed: () => this.disposed,
     }));
   }
+  get attribution() {
+    const { app, plugin } = this;
+    return (this._attribution ||= new (require("./note-attribution").NoteAttribution)({
+      app, ws: this.ws, pagePeople: this.pagePeople, actor: () => this.actor(), access: () => plugin.access, isOn: () => plugin.settings.autoAttributeNewNotes, ready: () => this.ready,
+      allowed: p => this.allowed(p), sectionOf: p => this.sectionOf(p), locationOf: p => this.locationOf(p), issue: (key, error) => this.issue(key, error),
+      registerEvent: ref => plugin.registerEvent(ref), disposed: () => this.disposed,
+    }));
+  }
   setAuthor(p, login) { return this.pagePeople.setAuthor(p, login); }
   setAuthors(p, change) { return this.pagePeople.setAuthors(p, change); }
   setOwner(p, to) { return this.pagePeople.setOwner(p, to); }
@@ -499,7 +333,8 @@ class IdentityExtension {
   planText(text, p, options) { return this.pagePeople.planText(text, p, options); }
   normalizeDocument(p, options) { return this.pagePeople.normalizeDocument(p, options); }
   normalizeAll(options) { return this.pagePeople.normalizeAll(options); }
-  busy() { return Boolean(this._pagePeople?.normalizing || this.contributions.size); }
+  async settleContribution(file) { await this._attribution?.settleContribution(file); }
+  busy() { return Boolean(this._pagePeople?.normalizing || this._attribution?.busy()); }
   get ws() { return this.plugin.workspaceService; }
   get vault() { return this.app.vault; }
   actor() { return this.plugin.getActor(); }
@@ -514,7 +349,7 @@ class IdentityExtension {
     if (this.plugin.settingsTrusted === false) throw new Error(t("Repair local exclusion settings and reload Identity before automatic collaboration starts."));
     this.startedAt ??= Date.now();
     this.registerEditor();
-    this.installAttribution();
+    this.attribution.start();
     this.watchStages();
     await Promise.all([
       this.runStage("journal", () => this.plugin.refresh({ identity: !this.plugin.identityAttempted })),
@@ -545,7 +380,7 @@ class IdentityExtension {
     stage.promise = Promise.resolve().then(work).then(() => {
       if (this.disposed) return false;
       stage.state = "done"; stage.error = null;
-      if (STAGE_ISSUES[name]) this.plugin.setIssue?.(STAGE_ISSUES[name], null);
+      if (STAGE_ISSUES[name]) this.issue(STAGE_ISSUES[name], null);
       if (name === "journal") this.ready = true;
       if (STAGE_MILESTONES[name]) this.milestone(STAGE_MILESTONES[name], true);
       if (name === "journal" || name === "scope") void this.joinWhenReady();
@@ -553,7 +388,7 @@ class IdentityExtension {
     }, err => {
       if (this.disposed) return false;
       stage.state = "failed"; stage.error = err;
-      if (STAGE_ISSUES[name]) { this.reportingStage = true; try { this.quiet(STAGE_ISSUES[name], err); } finally { this.reportingStage = false; } }
+      if (STAGE_ISSUES[name]) { this.reportingStage = true; try { this.issue(STAGE_ISSUES[name], err); } finally { this.reportingStage = false; } }
       return false;
     });
     return stage.promise;
@@ -613,7 +448,7 @@ class IdentityExtension {
     for (const ext of [liveMentionExtension(this), contributionExtension(this)]) {
       if (ext && typeof this.plugin.registerEditorExtension === "function") this.plugin.registerEditorExtension(ext);
     }
-    this.plugin.registerEvent(this.app.workspace.on("layout-change", () => { this.queueDecorate(); this.closeEpisodes(); }));
+    this.plugin.registerEvent(this.app.workspace.on("layout-change", () => { this.queueDecorate(); this._attribution?.closeEpisodes(); }));
     this.plugin.registerEvent(this.app.workspace.on("file-open", () => this.queueDecorate()));
     this.plugin.registerEvent(this.app.metadataCache.on("changed", file => this.queueDecorate(file?.path)));
     for (const ev of DECORATE_EVENTS) this.plugin.registerEvent(this.app.workspace.on(ev, () => this.queueDecorate()));
@@ -631,46 +466,7 @@ class IdentityExtension {
     this.observed = new WeakSet();
     this.queueDecorate();
   }
-  installAttribution() {
-    if (this.attributionInstalled || this.disposed) return;
-    this.attributionInstalled = true;
-    const ext = this, vault = this.vault, { hiddenPath } = L.md();
-    this.originalCreate = vault.create;
-    this.wrappedCreate = async function (p, data, ...args) {
-      const intent = { actor: ext.actor(), file: null, path: p };
-      if (!ext.disposed && ext.allowed(p)) ext.localCreates.set(p, intent);
-      try {
-        const contents = ext.localCreates.get(p) === intent ? await ext.withCreationProperties(p, data, intent) : data;
-        const file = await ext.originalCreate.call(this, p, contents, ...args);
-        if (ext.localCreates.get(p) === intent && file.path === p && vault.getAbstractFileByPath(p) === file) {
-          intent.file = file;
-          if (intent.injected) { ext.watchTemplate(file, intent); void ext.created(file, intent).catch(e => ext.quiet("attribution-check", e)); }
-          else if (intent.tracked) ext.clearIntent(p);
-          else ext.schedule(file);
-        } else if (ext.localCreates.get(p) === intent) ext.localCreates.delete(p);
-        return file;
-      } catch (e) { if (ext.localCreates.get(p) === intent) ext.localCreates.delete(p); throw e; }
-    };
-    vault.create = this.wrappedCreate;
-    this.plugin.registerEvent(vault.on("modify", file => {
-      if (this.unattributed.has(file)) void this.checkAttribution(file);
-    }));
-    this.plugin.registerEvent(vault.on("rename", (file, old) => {
-      if (this.unattributed.has(file)) void this.checkAttribution(file);
-      if (hiddenPath(old) && hiddenPath(file.path)) return;
-      const intent = this.localCreates.get(old);
-      this.clearIntent(old);
-      if (intent?.file !== file || !this.allowed(file.path)) return;
-      this.localCreates.set(file.path, intent);
-      if (intent.original !== undefined) intent.free = untrackedSingle(vault.adapter.getBasePath(), file.path).catch(() => false);
-      this.schedule(file);
-    }));
-    this.plugin.registerEvent(vault.on("delete", file => {
-      if (this.unattributed.delete(file)) this.showUnattributed();
-      if (!hiddenPath(file.path)) { this.clearIntent(file.path); this.episodes.delete(file); }
-    }));
-  }
-  quiet(key, err) { if (typeof this.plugin.setIssue === "function") this.plugin.setIssue(key, err); else this.plugin.notifyError(err); }
+  issue(key, error) { if (typeof this.plugin.setIssue === "function") this.plugin.setIssue(key, error); else if (error) this.plugin.notifyError(error); }
   join() { const run = this.joinQueue.then(() => this.joinOnce()); this.joinQueue = run.catch(() => {}); return run; }
   async joinOnce() {
     const actor = this.actor();
@@ -728,159 +524,6 @@ class IdentityExtension {
     Promise.resolve().then(() => (panel ? board.openForMember(login, panel) : board.openForMember(login))).catch(card);
   }
   openBroadcast() { const a = this.actor?.(); if (a) this.openMember(a, "mentions"); }
-  schedule(file) {
-    if (!file || this.disposed) return;
-    const p = file.path;
-    clearTimeout(this.timers.get(p));
-    this.timers.set(p, setTimeout(() => {
-      this.timers.delete(p);
-      void this.attribute(file).then(() => this.plugin.setIssue?.("attribution-check", null), e => this.quiet("attribution-check", e));
-    }, 1500));
-  }
-  clearIntent(p) { clearTimeout(this.timers.get(p)); this.timers.delete(p); this.localCreates.delete(p); }
-
-  needsAttribution(fm, p, section) {
-    return !managedKind(fm, p) && !drawing(p, fm) && !this.ws.personalPaths?.has(p) && (section === "agent" ? !fm.added || !fm.updated : !hasAttribution(fm));
-  }
-  async checkAttribution(file, text) {
-    if (this.disposed) return;
-    if (!this.allowed(file.path)) { if (this.unattributed.delete(file)) this.showUnattributed(); return; }
-    const check = {};
-    this.unattributed.set(file, check);
-    let read;
-    try { read = L.props().parse(text ?? await this.vault.read(file)); } catch {}
-    if (this.disposed || this.unattributed.get(file) !== check) return;
-    const p = file.path;
-    if (this.vault.getAbstractFileByPath(p) !== file || (read && !read.refused && !this.needsAttribution(read.frontmatter, p, this.sectionOf(p)))) this.unattributed.delete(file);
-    this.showUnattributed();
-  }
-  showUnattributed() {
-    const paths = [...this.unattributed.keys()].map(file => file.path).reverse();
-    if (!paths.length) { this.plugin.setIssue?.("attribution", null); return; }
-    this.quiet("attribution", new Error(paths.length === 1
-      ? t("Orbit could not add properties to {path} in time. Your note is safe; add the properties by hand.", { path: paths[0] })
-      : t("Orbit could not add properties to these notes in time: {paths}. Your notes are safe; add the properties by hand.", { paths: paths.join(", ") })));
-  }
-
-  async attribute(file) {
-    const p = file.path, intent = this.localCreates.get(p);
-    let retry = false;
-    if (!intent) return;
-    const current = () => !this.disposed && this.plugin.settings.autoAttributeNewNotes
-      && intent.file === file && this.localCreates.get(p) === intent && file.path === p
-      && this.vault.getAbstractFileByPath(p) === file && this.allowed(p) && this.actor() === intent.actor;
-    const defer = () => {
-      if (!current()) return;
-      intent.waitAttempts = (intent.waitAttempts || 0) + 1;
-      if (intent.waitAttempts > 10) return this.checkAttribution(file);
-      retry = true;
-      this.schedule(file);
-    };
-    try {
-      if (!current()) return;
-      if (!this.ready) return defer();
-      const actor = intent.actor;
-      if (!L.login().validLogin(actor)) throw new Error(t("New-note attribution requires an identified creator."));
-      if (!this.creationTarget(p, actor)) return;
-      const section = this.sectionOf(p);
-      if (!section) return defer();
-      const v = this.plugin.access?.can?.("edit", p, { actor });
-      if (v && !v.ok) { if (v.reason === "loading") defer(); return; }
-      const cm = this.editorFor(file)?.editor?.cm;
-      if (cm?.composing || cm?.compositionStarted || this.editingProperties(file)) return defer();
-      const adapter = this.vault.adapter;
-      if (await adapter.exists(".git/index.lock")) return defer();
-      const text = await this.vault.read(file);
-      const ep = this.episodes.get(file);
-      const same = normLF(text) === normLF(intent.original)
-        || (ep && !ep.ended && ep.actor === actor && docBody(ep.typed) === normLF(bodyOf(text, textFrontmatterEnd(text))));
-      const base = adapter.getBasePath(), seen = intent.original !== undefined, unmoved = (intent.path || p) === p;
-      const local = seen && same && (unmoved || await intent.free);
-      const unclaimed = local || (await untracked(base, p) && (seen || unmoved || await untrackedSingle(base, intent.path)));
-      if (!current()) return;
-      if (!unclaimed) return this.checkAttribution(file, text);
-      const written = await this.pagePeople.rewrite(file, (fm, saved) => {
-        if (!current() || normLF(saved) !== normLF(text) || !this.ready || this.sectionOf(p) !== section) throw new Error(t("The created note or identity changed before attribution."));
-        if (!this.needsAttribution(fm, p, section)) return null;
-        this.pagePeople.assertNoteEdit({ file, path: p, actor }, fm);
-        const dates = Object.fromEntries(["added", "updated"].filter(k => !fm[k]).map(k => [k, localDate()]));
-        return section === "agent" ? dates : { ...newPage(fm, actor), ...dates };
-      });
-      if (written && section !== "agent") await this.ws.audit({ action: "new-note-attribution", actor, path: p, after: { Author: [...written.frontmatter.Author], Owner: L.meta().documentOwner(written.frontmatter) } });
-    } finally { if (!retry && this.localCreates.get(p) === intent) this.clearIntent(p); }
-  }
-
-  async withCreationProperties(p, data, intent) {
-    try {
-      if (typeof data !== "string" || !this.creationTarget(p, intent.actor)) return data;
-      const adapter = this.vault.adapter, base = adapter.getBasePath?.();
-      if (!base) return data;
-      if (!await untrackedSingle(base, p)) { intent.tracked = true; return data; }
-      intent.original = data;
-      if (await adapter.exists(".git/index.lock") || !this.creationTarget(p, intent.actor)) return data;
-      if (!this.ready || /^(?:\uFEFF)?---\r?\n/.test(data) || (!data.trim() && this.templaterRuns(p))) return data;
-      if (accessBlocks(this.plugin.access?.can?.("create", p, { actor: intent.actor }))) return data;
-      const date = localDate(), section = this.sectionOf(p);
-      if (!section) return data;
-      const props = L.props(), under = fields => `${props.serialize({ added: date, updated: date, ...fields })}${data.replace(/^\uFEFF/, "")}`;
-      if (section === "agent") { intent.injected = { agent: true }; return under({}); }
-      intent.injected = props.pageProperties(intent.actor);
-      return under(intent.injected);
-    } catch { return data; }
-  }
-  creationTarget(p, actor) {
-    return !this.disposed && this.plugin.settings.autoAttributeNewNotes
-      && L.login().validLogin(actor) && this.actor() === actor && this.allowed(p) && !drawing(p) && !this.ws.personalPaths?.has(p);
-  }
-  templaterRuns(p) {
-    const s = this.app.plugins?.plugins?.["templater-obsidian"]?.settings;
-    if (!s?.trigger_on_file_creation) return false;
-    const folders = s.enable_folder_templates !== false ? s.folder_templates || [] : [];
-    if (folders.some(e => e?.template && (!e.folder || e.folder === "/" || L.md().within(p, e.folder)))) return true;
-    return (s.enable_file_templates ? s.file_templates || [] : []).some(e => {
-      try { return Boolean(e?.template) && new RegExp(e.regex).test(p); } catch { return false; }
-    });
-  }
-  watchTemplate(file, intent) {
-    this.templateWatches ||= new Map();
-    this.templateWatches.get(file.path)?.();
-    let ref = null, timer = null;
-    const stop = () => {
-      if (ref) this.vault.offref?.(ref);
-      ref = null;
-      clearTimeout(timer);
-      if (this.templateWatches.get(file.path) === stop) this.templateWatches.delete(file.path);
-    };
-    ref = this.vault.on?.("modify", changed => {
-      if (changed === file) { stop(); void this.restoreCreation(file, intent).catch(e => this.quiet("attribution-check", e)); }
-    });
-    timer = setTimeout(stop, 5000);
-    timer?.unref?.();
-    this.templateWatches.set(file.path, stop);
-  }
-  async restoreCreation(file, intent) {
-    const actor = intent.actor, agent = Boolean(intent.injected?.agent), p = file.path;
-    const cur = () => !this.disposed && this.actor() === actor && file.path === p && this.vault.getAbstractFileByPath(p) === file && this.allowed(p);
-    const lost = fm => !managedKind(fm, p) && (!has(fm, "added") || !has(fm, "updated") || (!agent && !hasAttribution(fm)));
-    if (!cur()) return;
-    const read = L.props().parse(await this.vault.read(file));
-    if (read.refused || !lost(read.frontmatter) || !cur()) return;
-    this.ws.assertWrite();
-    await this.pagePeople.rewrite(file, fm => {
-      if (!cur() || !lost(fm) || this.sectionOf(p) !== (agent ? "agent" : "human")) return null;
-      this.pagePeople.assertNoteEdit({ file, path: p, actor }, fm);
-      const date = localDate(), patch = {};
-      if (!agent && !hasAttribution(fm)) { patch.Author = [actor]; if (!hasOwner(fm)) patch.Owner = actor; }
-      if (!has(fm, "added")) patch.added = date;
-      if (!has(fm, "updated")) patch.updated = date;
-      return patch;
-    });
-  }
-  async created(file, intent) {
-    this.clearIntent(file.path);
-    if (!intent.injected.agent) await this.ws.audit({ action: "new-note-attribution", actor: intent.actor, path: file.path, after: intent.injected });
-    this.plugin.setIssue?.("attribution-check", null);
-  }
   sectionOf(p) {
     if (L.vp().agentFolderOf(p) !== null) return "agent";
     const plugins = this.app.plugins, split = plugins?.plugins?.["orbit-split-explorer"];
@@ -888,136 +531,13 @@ class IdentityExtension {
     if (plugins?.enabledPlugins?.has?.("orbit-split-explorer") && !loaded) {
       if (!this.splitViewIssue && !this.disposed && this.startedAt && Date.now() - this.startedAt >= SPLIT_VIEW_LOAD_WAIT_MS) {
         this.splitViewIssue = true;
-        this.quiet("split-view", new Error(t("Orbit Split View did not load, so new notes get no properties.")));
+        this.issue("split-view", new Error(t("Orbit Split View did not load, so new notes get no properties.")));
       }
       return null;
     }
-    if (this.splitViewIssue) { this.splitViewIssue = false; this.plugin.setIssue?.("split-view", null); }
+    if (this.splitViewIssue) { this.splitViewIssue = false; this.issue("split-view", null); }
     try { const s = typeof split?.api?.sectionOf === "function" ? split.api.sectionOf(p) : split?.sectionOfPath?.(p); if (s === "human" || s === "agent") return s; } catch {}
     return "human";
-  }
-  contributionTarget(file, actor) {
-    if (this.disposed || !this.ready || !this.plugin.settings.autoAttributeNewNotes || !L.login().validLogin(actor) || this.actor() !== actor) return null;
-    if (!file || file.extension !== "md" || this.vault.getAbstractFileByPath(file.path) !== file || !this.allowed(file.path)) return null;
-    const p = file.path, { protectedPath, archivedPath } = L.md();
-    if (L.layout().inStore(p) || protectedPath(p) || drawing(p) || archivedPath(p, this.app) || this.ws.personalPaths?.has(p) || this.pagePeople.templatePath(p)) return null;
-    if (accessBlocks(this.plugin.access?.can?.("edit", p, { actor }))) return null;
-    const section = this.sectionOf(p);
-    if (!section) return null;
-    return section === "agent" || excludedFolderOf(this.ws.scope?.excludedFolders, p) ? "dates" : "people";
-  }
-  typedChange(file, tr, view) {
-    const now = Date.now(), actor = this.actor();
-    let ep = this.episodes.get(file);
-    if (!ep || ep.actor !== actor || ep.ended || (now - ep.last >= EPISODE_QUIET && !this.contributions.has(file.path))) {
-      ep = { actor, baseline: docBody(tr.startState.doc), applied: null, ended: false };
-      this.episodes.set(file, ep);
-    }
-    ep.last = now;
-    ep.typed = tr.state.doc;
-    if (ep.source?.deref() !== view) ep.source = new WeakRef(view);
-  }
-  externalChange(file, startDoc) {
-    const ep = this.episodes.get(file);
-    if (!ep || ep.ended) return;
-    if (!this.contributions.has(file.path)) { this.episodes.delete(file); return; }
-    ep.ended = true;
-    ep.changed = docBody(startDoc) !== ep.baseline;
-  }
-  closeEpisodes() {
-    if (!this.episodes.size) return;
-    const open = new Set(this.mdLeaves().map(l => l.view?.file).filter(Boolean));
-    for (const f of [...this.episodes.keys()]) if (!open.has(f) && !this.contributions.has(f.path)) this.episodes.delete(f);
-  }
-  queueContribution(file, delay = CONTRIBUTION_DELAY, attempt = 0) {
-    if (this.disposed || !file) return;
-    const p = file.path;
-    clearTimeout(this.contributions.get(p));
-    const timer = setTimeout(() => {
-      this.contributions.delete(p);
-      void this.contribute(file, attempt).then(() => this.plugin.setIssue?.("contributors", null), e => this.quiet("contributors", e));
-    }, delay);
-    timer?.unref?.();
-    this.contributions.set(p, timer);
-  }
-  async settleContribution(file) {
-    if (!this.contributions.has(file.path)) return;
-    clearTimeout(this.contributions.get(file.path));
-    this.contributions.delete(file.path);
-    await this.contribute(file);
-  }
-  editingProperties(file) {
-    const active = this.app.workspace.containerEl?.ownerDocument?.activeElement;
-    if (!active) return false;
-    for (const l of this.mdLeaves()) {
-      if (l.view?.file === file && [...(l.view.containerEl?.querySelectorAll?.(".metadata-container") || [])].some(p => p.contains(active))) return true;
-    }
-    return Boolean(active.closest?.(".suggestion-container, .metadata-property")) && this.app.workspace.getActiveFile?.() === file;
-  }
-  editorFor(file) {
-    const views = this.mdLeaves().map(l => l.view).filter(v => v?.file === file && v.editor?.cm?.state && v.getMode?.() !== "preview");
-    const active = this.app.workspace.getActiveViewOfType?.(MarkdownView);
-    return views.find(v => v === active) || views[0] || null;
-  }
-  async contribute(file, attempt = 0) {
-    if (this.plugin.access?.ready) await this.plugin.access.ready();
-    const actor = this.actor(), ep = this.episodes.get(file), mode = this.contributionTarget(file, actor);
-    if (!ep) return;
-    const finish = () => { if ((ep.ended || !this.editorFor(file)) && this.episodes.get(file) === ep && !this.contributions.has(file.path)) this.episodes.delete(file); };
-    if (this.localCreates.get(file.path)?.file === file) return;
-    if (!mode || ep.actor !== actor) { this.episodes.delete(file); return; }
-    if (this.editingProperties(file)) { if (attempt < 60) this.queueContribution(file, 2000, attempt + 1); else finish(); return; }
-    const props = L.props(), today = localDate(), cm = this.editorFor(file)?.editor?.cm, p = file.path;
-    const opts = { people: mode === "people", path: p }, section = this.sectionOf(p), location = this.locationOf(p);
-    let problem = null;
-    const canonical = (text, patch) => { const r = props.plan(text, { section, location, path: p, patch }); if (r.refused) { problem = refusal(p, r.refused); return null; } return r; };
-    const decide = text => {
-      if (file.path !== p || this.episodes.get(file) !== ep || this.contributionTarget(file, actor) !== mode) return null;
-      const read = props.parse(text), end = read.span?.to || 0;
-      if (read.refused) { problem = refusal(p, read.refused); return null; }
-      const fm = read.frontmatter, body = normLF(bodyOf(text, end));
-      if (!ep.ended && body !== docBody(ep.typed)) throw refused(t(L.openNote().OPEN_NOTE_CHANGED), "CONFLICT");
-      const changed = ep.ended ? ep.changed : body !== ep.baseline;
-      const doc = L.docs().readDocument(this.app, p, fm);
-      if (!L.perm().canEdit(doc, actor) || accessBlocks(this.plugin.access?.can?.("edit", p, { actor, doc }))) return null;
-      if (!changed) {
-        const rev = revertedFrontmatter(fm, end, ep.applied, actor, text[end] || "");
-        if (!rev) return ep.applied ? { revert: true } : null;
-        if (!rev.patch) return { ...rev, revert: true };
-        const r = canonical(text, rev.patch);
-        return r && { to: r.to, insert: r.insert, revert: true };
-      }
-      if (mode === "dates" && !end) return null;
-      if (opts.people && authorsUnreadable(fm)) {
-        problem = new Error(
-          t("Orbit set today's date in {path} but did not add you to its Author property: that property holds something other than GitHub logins. Fix it by hand.", { path: p }),
-        );
-      }
-      const next = contributedProperties(fm, actor, today, opts);
-      if (!next) return null;
-      const patch = Object.fromEntries(["Author", "updated", "Owner"].filter(k => has(next, k) && JSON.stringify(next[k]) !== JSON.stringify(fm[k])).map(k => [k, next[k]]));
-      const r = canonical(text, patch);
-      return r && { to: r.to, insert: r.insert, next: r.frontmatter, front: text.slice(0, r.to), before: fm };
-    };
-    const record = step => { ep.applied = step.revert ? null : ep.applied ? { ...ep.applied, wrote: step.next } : { actor, front: step.front, before: step.before, wrote: step.next }; };
-    if (cm) {
-      const end = frontmatterEnd(cm.state.doc);
-      if (cm.composing || cm.compositionStarted || cm.state.selection.ranges.some(r => end && r.from <= end)) { if (attempt < 20) this.queueContribution(file, 1000, attempt + 1); return; }
-    }
-    try {
-      const first = decide(cm ? cm.state.doc.toString() : await this.vault.read(file));
-      if (first?.insert !== undefined) {
-        let done = null;
-        await L.openNote().rewriteNote(this.app, file, text => {
-          done = decide(text);
-          if (done?.insert === undefined) return text;
-          this.ws.assertWrite();
-          return done.insert + text.slice(done.to);
-        });
-        if (done) record(done);
-      } else if (first) record(first);
-    } finally { finish(); }
-    if (problem) throw problem;
   }
   locationOf(p) {
     const split = this.app.plugins?.plugins?.["orbit-split-explorer"], file = this.vault.getAbstractFileByPath?.(p);
@@ -1047,8 +567,8 @@ class IdentityExtension {
   shownFrontmatter(view) {
     const doc = view.editor?.cm?.state?.doc;
     let text = null;
-    if (doc && typeof doc.sliceString === "function") { const e = frontmatterEnd(doc); text = e ? doc.sliceString(0, e) : ""; }
-    else if (typeof view.getViewData === "function") { const d = view.getViewData(); if (typeof d === "string") { const e = textFrontmatterEnd(d); text = e ? d.slice(0, e) : ""; } }
+    if (doc && typeof doc.sliceString === "function") { const e = L.matter().frontmatterEnd(doc); text = e ? doc.sliceString(0, e) : ""; }
+    else if (typeof view.getViewData === "function") { const d = view.getViewData(); if (typeof d === "string") { const e = L.matter().textFrontmatterEnd(d); text = e ? d.slice(0, e) : ""; } }
     if (typeof text === "string") { const r = L.props().parse(text); if (!r.refused) return r.frontmatter; }
     return this.app.metadataCache.getFileCache(view.file)?.frontmatter || {};
   }
@@ -1275,12 +795,7 @@ class IdentityExtension {
     clearTimeout(this.decorateTimer);
     clearTimeout(this.folderTimer);
     this.folderTimer = null;
-    for (const tm of [...this.timers.values(), ...this.contributions.values()]) clearTimeout(tm);
-    this.contributions.clear();
-    for (const stop of [...(this.templateWatches?.values() || [])]) stop();
-    if (this.vault.create === this.wrappedCreate) this.vault.create = this.originalCreate;
-    this.localCreates.clear();
-    this.unattributed.clear();
+    this._attribution?.dispose();
     this.observer?.disconnect();
     this.refreshMentions?.();
     this.mentionViews?.clear();
@@ -1293,4 +808,4 @@ class IdentityExtension {
   }
 }
 
-module.exports = { IdentityExtension, untracked, liveMentionExtension, contributedProperties, revertedFrontmatter, frontmatterEnd, textFrontmatterEnd, bodyOf };
+module.exports = { IdentityExtension, liveMentionExtension };

@@ -300,8 +300,8 @@ test("automatic attribution requires captured local creation intent, not an untr
   } });
   const f = fixture({ "Notes/imported.md": "Imported prose", "Notes/new.md": "New prose" }); f.app.vault.adapter.getBasePath = () => "/synthetic/vault";
   const extension = new IdentityExtension(f.plugin); extension.ready = true;
-  await extension.attribute(f.objects.get("Notes/imported.md")); assert.equal(gitReads, 0); assert.equal(f.files.get("Notes/imported.md"), "Imported prose");
-  extension.localCreates.set("Notes/new.md", { actor: "alice", file: f.objects.get("Notes/new.md") }); await extension.attribute(f.objects.get("Notes/new.md"));
+  await extension.attribution.attribute(f.objects.get("Notes/imported.md")); assert.equal(gitReads, 0); assert.equal(f.files.get("Notes/imported.md"), "Imported prose");
+  extension.attribution.localCreates.set("Notes/new.md", { actor: "alice", file: f.objects.get("Notes/new.md") }); await extension.attribution.attribute(f.objects.get("Notes/new.md"));
   const properties = require("../properties").parse(f.files.get("Notes/new.md")).frontmatter;
   assert.deepEqual(properties.Author, ["alice"]); assert.equal(properties.Owner, "alice"); assert.equal(properties.orbit_owner, undefined);
   assert.equal(properties.orbit_author, undefined); assert.equal(properties.tags, undefined); assert.equal(gitReads, 1);
@@ -399,11 +399,11 @@ test("creation intent belongs to a file object and creator, not a reusable path"
     "node:child_process": { execFile() { throw new Error("No Git lookup is allowed for another file lifetime"); } }
   } });
   const f = fixture({ "Notes/new.md": "Local draft" }); const extension = new IdentityExtension(f.plugin); extension.ready = true;
-  const original = f.objects.get("Notes/new.md"); extension.localCreates.set(original.path, { file: original, actor: "alice" });
+  const original = f.objects.get("Notes/new.md"); extension.attribution.localCreates.set(original.path, { file: original, actor: "alice" });
   const imported = new TFile(original.path, "Imported"); f.objects.set(imported.path, imported); f.files.set(imported.path, "Imported");
-  await extension.attribute(imported); assert.equal(f.files.get(imported.path), "Imported"); assert.equal(extension.localCreates.size, 0);
-  extension.localCreates.set(imported.path, { file: imported, actor: "bob" }); await extension.attribute(imported);
-  assert.equal(f.files.get(imported.path), "Imported"); assert.equal(extension.localCreates.size, 0);
+  await extension.attribution.attribute(imported); assert.equal(f.files.get(imported.path), "Imported"); assert.equal(extension.attribution.localCreates.size, 0);
+  extension.attribution.localCreates.set(imported.path, { file: imported, actor: "bob" }); await extension.attribution.attribute(imported);
+  assert.equal(f.files.get(imported.path), "Imported"); assert.equal(extension.attribution.localCreates.size, 0);
 });
 
 test("native mutation preconditions are rechecked after asynchronous intent logging", async () => {
