@@ -169,7 +169,7 @@ test("host CM extension handles selectionSet, Shift+arrows, exact offsets and di
 });
 
 test("Reading pointer/keyboard selection shows exact action or safe refusal and removes excluded overlays/listeners", async () => {
-  const f = fixture(), { trackReadingSelection } = load("../../orbit-core/comments/reading-selection.js"), textNode = f.doc.createElement("text");
+  const f = fixture(), { trackReadingSelection } = load("../../orbit-core/comments/reading-selection.js"), textNode = Object.assign(f.doc.createElement("text"), { nodeType: 3 });
   textNode.textContent = "plain passage"; textNode.parentElement = f.card; f.card.appendChild(textNode);
   f.doc.createTreeWalker = () => { let next = true; return { nextNode: () => { if (!next) return null; next = false; return textNode; } }; };
   f.doc.createRange = () => ({ setStart() {}, setEnd() {}, getClientRects: () => [{ left: 100, right: 160, width: 60, top: 100, bottom: 120 }] });
