@@ -1,5 +1,6 @@
 "use strict";
 
+const { whenTaskLinked } = require("../orbit-core/collab/page-links");
 const { isPersonalTaskPath } = require("../orbit-core/collab/personal-tasks");
 const { currentLayout, place, recordAt } = require("../orbit-core/collab/store-layout");
 const { t } = require("../orbit-core/runtime/i18n");
@@ -67,10 +68,10 @@ class TaskObservation {
   localIndexPath(actor) { return this.workspace.localFile(`index/${actor}.json`); }
   projection(rec) {
     const note = rec?.values?.note, moving = typeof note === "string" && note !== "" && note !== rec.source?.path;
-    const key = moving ? this.workspace.placesKey() : "", cached = this.projections.get(rec);
+    const written = whenTaskLinked(this.workspace.records.get(rec?.id) || rec), key = moving ? stable([this.workspace.placesKey(), written]) : "", cached = this.projections.get(rec);
     if (cached?.key === key) return cached;
     const item = clone(observedItem(rec));
-    if (moving && item.values) item.values.note = this.workspace.follow(note);
+    if (moving && item.values) item.values.note = this.workspace.follow(note, written);
     const found = { key, item, text: stable(item) };
     this.projections.set(rec, found);
     return found;

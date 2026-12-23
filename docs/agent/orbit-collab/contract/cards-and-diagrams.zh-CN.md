@@ -46,7 +46,7 @@ Orbit Cards 把单独成行的链接画成卡片，并从网络获取卡片要�
 
 ## 宽度
 
-1. 卡片自己的宽度写在链接文字末尾：`|` 加 2 到 4 位数字，例如 `[text|480](address "card")`。前面有反斜杠时，`|` 只是普通文字。
+1. 卡片自己的宽度写在链接文字末尾：`|` 加 2 到 4 位数字，例如 `[text|480](address "card")`。前面有反斜杠时，`|` 只是普通文字；实时预览的标注框和嵌入里看不出这个区别，所以在那里也按宽度算，直到有人调整这张卡片的宽度。
 2. 没有自己的宽度时，使用设置 `width`：320 到 800 px，默认 550。
 3. 卡片不会超出正文宽度。保存的宽度小于 280 px（X 帖子）或 240 px（其他）时，按这个最小值显示。
 
@@ -80,7 +80,7 @@ Orbit Cards 把单独成行的链接画成卡片，并从网络获取卡片要�
 - **重试**和**刷新当前笔记的卡片**会立即请求。
 - 请求期间和请求失败时，屏幕上仍显示原来的内容。只有 `gone` 会替换它，并把它从缓存中删除。只有文字的 X 帖子不会替换完整的帖子。
 - 达到 GitHub 的请求上限后，在 GitHub 给出的时间之前不再请求公开地址。
-- GitHub 重新回应 Orbit Projects 时，没有得到回答的 GitHub 卡片会自动请求；Orbit Projects 的账号或连接改变时，所有 GitHub 卡片都会重新请求。前一个账号的内容不会留在屏幕上。
+- GitHub 重新回应 Orbit Projects，而且剩余的请求次数足够时，没有得到回答的 GitHub 卡片会自动请求；Orbit Projects 的账号或连接改变时，所有 GitHub 卡片都会重新请求。前一个账号的内容不会留在屏幕上。
 
 ## 图表由谁绘制
 
@@ -142,7 +142,7 @@ Orbit Cards 把单独成行的链接画成卡片，并从网络获取卡片要�
 
 | 名称 | 给出什么 |
 | --- | --- |
-| Orbit Cards 的 `api.request` | `cards.switch`、`cards.resize` 和 `cards.refresh`，见[桥接参考（英文）](../agent-bridge-reference.md) |
+| Orbit Cards 的 `api.request` | `cards.switch`、`cards.resize` 和 `cards.refresh`，见[桥接参考](../agent-bridge-reference.zh-CN.md) |
 | Diagrams 的 `api.check(pathOrText)` | 绘制一篇笔记里的图表和文件夹地图，或者一段图表文字。返回 `{ status, runId, path, engine, blocks, failed, results }`；每个结果有 `line`、`ok` 和 `type`，出错时有 `error`，使用 Pele 时还有 `errorLine` 和 `errorColumn` |
 | `window.orbitDiagramsCheck` | 最近一次检查：`status` 先是 `running`，然后是 `done`；Diagrams 被停用时为 `cancelled` |
 | `orbit-projects:changed` | Orbit Cards 根据 `reason` 重新请求全部 GitHub 卡片（`connection`）或 `keys` 里的卡片（`status`），或者重画有变化的卡片（`cards`、`items`、`lists`） |

@@ -200,7 +200,7 @@ Identity 的 `api` 向其他插件提供 `get`、`list`、`mutate`、`purge`、`
 | `journal.compact` | 立即打包一次 |
 | `history.query`、`history.compact` | 一个条目的历史，最新的在前；打包全部历史，或者只说明会做什么 |
 
-参数见[桥接参考](../agent-bridge-reference.md)（英文）。
+参数见[桥接参考](../agent-bridge-reference.zh-CN.md)。
 
 ## 旧版本
 
