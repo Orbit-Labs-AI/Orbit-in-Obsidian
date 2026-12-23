@@ -13,7 +13,7 @@ Orbit in Obsidian is a product of [Orbit Labs](https://github.com/Orbit-Labs-AI)
 | Edition | For | What it is |
 | --- | --- | --- |
 | **Team** (团队协作版) | A team that shares one vault through Git | Two shared cores and ten plugins: identity and permissions, tasks and boards, comments, decisions, notifications and team activity, Git sync, a split file explorer, diagrams, link cards and GitHub projects. Internal name and branch: `orbit-collab`. |
-| **Personal** (个人效率版) | One person's vault | Five plugins: tasks and reviews, to-dos and activity, the split file explorer, an export to PDF and the record service behind them. Nothing names a person, nothing needs Git. Internal name and branch: `orbit-personal`. |
+| **Personal** (个人效率版) | One person's vault | Eight plugins. Six work offline: tasks, choices and reviews, to-dos and activity, the split file explorer, diagrams, an export to PDF, and the record service behind them with comments and the history of notes. Two are optional and use the web: GitHub projects and link cards. Nothing names a person, nothing needs Git. Internal name and branch: `orbit-personal`. |
 
 A vault runs one edition, never both. Each plugin keeps its plugin ID, settings and records when you update. The devices of a team usually update one after another; when a build needs every device updated before it is used, its changelog says so first, as 0.1.0-dev.18 does.
 
@@ -36,7 +36,7 @@ They work together over [`Obsidian/orbit-core`](Obsidian/orbit-core/README.md), 
 
 ## The Personal edition
 
-The [Personal guide](Obsidian/orbit-personal/README.md) ([简体中文](Obsidian/orbit-personal/README.zh-CN.md)) covers its plugins, what they keep in a vault (one folder, `Orbit/`), their settings and limits; its [design](Obsidian/orbit-personal/docs/design.md) holds the product's rules.
+The [Personal guide](Obsidian/orbit-personal/README.md) ([简体中文](Obsidian/orbit-personal/README.zh-CN.md)) covers its plugins, what they keep in a vault (one folder, `Orbit/`), their commands, settings and limits, and the requests of agents. Its [design](Obsidian/orbit-personal/docs/design.md) ([简体中文](Obsidian/orbit-personal/docs/design.zh-CN.md)) holds the product's rules, its [development guide](Obsidian/orbit-personal/docs/development.md) ([简体中文](Obsidian/orbit-personal/docs/development.zh-CN.md)) says how to change it.
 
 ## Install
 
@@ -73,7 +73,7 @@ Obsidian/
 ├── orbit-core/          # Shared by both editions: runtime, UI kit, styles, storage, statistics, bundler
 ├── orbit-collab-core/   # Team edition: suite manifest, protocol, builder, installer, agent bridge, tests
 ├── orbit-identity/ … orbit-projects/, split-explorer/, diagrams/, tweet-card/   # The ten Team plugins
-└── orbit-personal/      # Personal edition: its own core and five plugins
+└── orbit-personal/      # Personal edition: its own core and eight plugins
 scripts/                 # Release policy and the shared-core sync between the two lines
 docs/                    # Documentation library and release workflow
 ```

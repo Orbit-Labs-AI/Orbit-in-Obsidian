@@ -75,7 +75,7 @@ npm test
 | 版本号、更新日志、发布检查 | [发布流程](docs/releases.zh-CN.md) |
 | 有哪些页面 | [全部文档](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/README.zh-CN.md)。不再成立的页面移到 `docs/archive/`，由那里的 README 写明被什么取代 |
 
-个人效率版的说明在它自己的 [README](Obsidian/orbit-personal/README.zh-CN.md)、[设计](Obsidian/orbit-personal/docs/design.md)（英文）和[开发指南](Obsidian/orbit-personal/docs/development.md)（英文）里。
+个人效率版的说明在它自己的 [README](Obsidian/orbit-personal/README.zh-CN.md)、[设计](Obsidian/orbit-personal/docs/design.zh-CN.md)和[开发指南](Obsidian/orbit-personal/docs/development.zh-CN.md)里。
 
 ## 设计与迭代准则
 
