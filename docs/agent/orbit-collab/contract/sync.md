@@ -131,7 +131,7 @@ Source: `engine.js`, `engine-commit.js`, `engine-pull.js`, `git.js`, `deletions.
 
 2. A line counts as the new form of another only when nothing else comes into question: the same kind of line, the same block ID and enough words in common (`similar()` in `text-align.js`). If a passage has as many lines as before, of the same kinds, its lines also count by their place. Otherwise ours stays and the record keeps theirs, in whole lines. Where several neighbouring lines changed, each is settled by itself: the record holds only those that both sides changed.
 3. Within a line, changes to different sentences are joined. In one sentence, 2 unchanged words or Chinese characters must stand between them. Words are joined only if no neighbouring line changed too.
-4. New lines of both sides stay, ours first; the same line at the same place stands once. A new line that would land under another heading or list item than its author's is a conflict.
+4. New lines of both sides stay, ours first; the same line at the same place stands once. Paragraphs that a blank line kept apart stay apart. A new line that would land under another heading or list item than its author's is a conflict.
 5. The number of a list item is not part of its text. The list is numbered again afterwards. Fenced code is merged by whole lines.
 6. In front matter the keys in `SET_KEYS`, such as `Author` and `tags`, are merged as sets, and `updated` takes the later date. A key that one side deleted and the other changed stays.
 7. A file that one side deleted and the other changed stays, with a record. A file that both renamed differently stays under both names, with a record.

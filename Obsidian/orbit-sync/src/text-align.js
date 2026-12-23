@@ -140,7 +140,7 @@ class LineAlignment {
     const [old, fresh] = [0, s].map(side => this.lists[side].slice(at[side], end[side])), unsure = [];
     for (const [from, stop, low, high] of gapsIn(to, fresh.length)) {
       const [x, y] = [[old, from, stop], [fresh, low, high]].map(range => placesIn(...range, line => !blank(line))), isOnly = x.length === 1 && y.length === 1;
-      if (isCostly(x.map(i => this.words(0, at[0] + i)), y.map(j => this.words(s, at[s] + j)))) continue;
+      if (!isOnly && isCostly(x.map(i => this.words(0, at[0] + i)), y.map(j => this.words(s, at[s] + j)))) continue;
       const pairs = x.flatMap(i => y.filter(j => isFree(j, isOnly) && this.isEdit(at[0] + i, s, at[s] + j)).map(j => [i, j]));
       for (const [i, j] of pairs) {
         if (pairs.some(([m, n]) => (m - i) * (n - j) < 0)) continue;
@@ -281,8 +281,8 @@ function inStep(old, fresh) {
   if (old.some((line, n) => blank(line) !== blank(fresh[n]) || kindOf(line) !== kindOf(fresh[n]) || blockId(line) !== blockId(fresh[n]))) return false;
   const [x, y] = [old, fresh].map(list => list.map(wordsOf)), closeness = (m, n) => (similar(x[m], y[n]) ? kept(x[m], y[n]) : 0);
   if (isCostly(x, y)) return false;
-  const own = x.map((_, n) => closeness(n, n));
-  return x.every((_, m) => y.every((_, n) => m === n || closeness(m, n) <= Math.max(own[m], own[n])));
+  const own = x.map((_, n) => closeness(n, n)), isOwn = (m, n) => { const least = Math.max(own[m], own[n]); return Math.min(x[m].length, y[n].length) <= least || closeness(m, n) <= least; };
+  return x.every((_, m) => y.every((_, n) => m === n || isOwn(m, n)));
 }
 
 function placesOf({ lists: [base, ...sides], maps }) {

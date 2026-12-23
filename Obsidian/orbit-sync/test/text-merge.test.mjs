@@ -288,9 +288,19 @@ test("a task that one member rewords and the other ticks stays one task where bo
 });
 
 test("a shared paragraph takes its blank lines with it on a retry after a deletion", () => {
-  const base = ["正文", ""], theirs = ["报价", "合同", "", ...base], once = ["报价", "合同", "", ""];
+  const base = ["正文", ""], theirs = ["报价", "合同", "", ...base], once = ["报价", "合同", ""];
   clean(base, [""], theirs, once);
   clean(base, once, theirs, once);
+});
+
+test("paragraphs that stood apart stay apart when a neighbour goes, and no blank line is left over", () => {
+  const [needs, draft, offer, contract] = ["收集客户的需求", "写出方案的初稿", "找供应商要报价", "和法务签好合同"], news = "约客户做一次访谈", later = "找供应商要最低报价";
+  const note = (...list) => list.flatMap((line, n) => (n ? ["", line] : [line])), changed = `${needs}，周五前`;
+  clean(note(needs, draft, offer), note(changed, draft, news, offer), note(changed, draft), note(changed, draft, news));
+  clean(note(needs, draft, offer, contract), note(changed, offer, news, contract), note(changed, later, contract), note(changed, later, news, contract));
+  const kept = merge(text(note(needs, draft, offer, contract)), text(note(`${draft}，加急`, offer, contract)), text(note(needs, offer, contract)));
+  assert.deepEqual([kept.text, kept.conflicts.map(({ base }) => base.trim())], [text(note(`${draft}，加急`, offer, contract)), [draft]]);
+  clean(note(needs, draft), note(needs, `${draft}，加急`, news), note(needs, `${draft}，加急`, later), note(needs, `${draft}，加急`, news, later));
 });
 
 test("a retry keeps the spacing around a shared addition even after a clash in an earlier section", () => {

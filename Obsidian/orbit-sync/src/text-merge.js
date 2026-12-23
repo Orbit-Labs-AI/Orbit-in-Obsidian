@@ -4,6 +4,7 @@ const { tokens, lines, join, same, blank, wordy } = require("./text-units");
 const { ITEM_MARK, leadOf, fenceAfter, hasFence, rowOf, rowsOf, inPlace, crossedSections } = require("./text-outline");
 const { alignTokens, keyOf, blockId, LineAlignment } = require("./text-align");
 const { ListNumbers } = require("./text-numbers");
+const { withSpacing } = require("./text-spacing");
 
 const STOP = /^[。！？；\n]$/, STOP_ASCII = /^[.!?;]$/;
 const BOX = new RegExp(`^((?:[ \\t]*>)*[ \\t]*${ITEM_MARK}\\s+\\[).\\](.+)`, "u"), EMPTY_ITEM = new RegExp(`^[ \\t]*${ITEM_MARK}[ \\t]+\\n?$`);
@@ -204,7 +205,8 @@ function mergeText(base, ours, theirs, { words = true } = {}) {
     const whole = [{ texts: cut(written, piece), text: join(texts[1]), origins: alignment.origins(1, piece), clean: false }], tail = pieces[n + 1] ? cut(lists, pieces[n + 1])[0] : [];
     for (const part of (prose(piece) ? mergeHunk(alignment.hunk(piece), tail) : null) ?? whole) { if (part.clean) text += part.text; else clash(part.texts, part.text); origins.push(part.origins); }
   }
-  const done = numbers?.finish(text, conflicts, origins.flat()) ?? { text, conflicts };
+  const spaced = words && withSpacing({ text, conflicts, origins: origins.flat() }, lists, alignment.code);
+  const done = spaced ? numbers.finish(spaced.text, spaced.conflicts, spaced.origins) : { text, conflicts };
   const size = ours !== "" && !ours.endsWith("\n") && done.text.endsWith("\n") ? done.text.length - 1 : done.text.length;
   return { text: done.text.slice(0, size), conflicts: done.conflicts.map(entry => { const to = Math.min(entry.to, size); return { ...entry, to, ours: done.text.slice(entry.from, to) }; }) };
 }
