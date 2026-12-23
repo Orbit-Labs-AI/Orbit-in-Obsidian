@@ -8,7 +8,7 @@ added: 2026-12-23
 
 Orbit Sync 怎样通过 Git 共享知识库：何时提交、拉取和推送，怎样合并，向成员询问什么，以及几个程序同时写入时轮到谁。它按团队规则暂留什么，见[团队文件](team-files.zh-CN.md)。成员请看[指南](../../../human/zh-CN/orbit-collab/sync.md)。
 
-源码：`Obsidian/orbit-sync/src` 里的 `engine.js`、`engine-commit.js`、`move-steps.js`、`renames.js`、`engine-pull.js`、`git.js`、`deletions.js`、`merge.js`、`conflicts.js`、`open-notes.js`、`presence.js`、`landing.js`、`holds.js` 和 `plugin.js`；`Obsidian/orbit-core/storage/open-editor.js`、`Obsidian/orbit-core/collab/store-removals.js`、`Obsidian/orbit-collab-core/sync-hold.js`、`Obsidian/orbit-identity/src/sync-takeover.js`
+源码：`Obsidian/orbit-sync/src` 里的 `engine.js`、`engine-commit.js`、`signing.js`、`move-steps.js`、`renames.js`、`engine-pull.js`、`git.js`、`deletions.js`、`merge.js`、`conflicts.js`、`open-notes.js`、`presence.js`、`landing.js`、`holds.js` 和 `plugin.js`；`Obsidian/orbit-core/storage/open-editor.js`、`Obsidian/orbit-core/collab/store-removals.js`、`Obsidian/orbit-collab-core/sync-hold.js`、`Obsidian/orbit-identity/src/sync-takeover.js`
 
 ## 记录
 

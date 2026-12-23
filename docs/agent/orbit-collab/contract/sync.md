@@ -8,7 +8,7 @@ English | [简体中文](sync.zh-CN.md)
 
 How Orbit Sync shares the vault through Git: when it commits, pulls and pushes, how it merges, what it asks the members, and whose turn it is when several programs write at once. [Team files](team-files.md) says what it holds back because of the team's rules. The [guide](../../../human/en-US/orbit-collab/sync.md) is for members.
 
-Source: `engine.js`, `engine-commit.js`, `move-steps.js`, `renames.js`, `engine-pull.js`, `git.js`, `deletions.js`, `merge.js`, `conflicts.js`, `open-notes.js`, `presence.js`, `landing.js`, `holds.js` and `plugin.js` in `Obsidian/orbit-sync/src`; `Obsidian/orbit-core/storage/open-editor.js`, `Obsidian/orbit-core/collab/store-removals.js`, `Obsidian/orbit-collab-core/sync-hold.js`, `Obsidian/orbit-identity/src/sync-takeover.js`
+Source: `engine.js`, `engine-commit.js`, `signing.js`, `move-steps.js`, `renames.js`, `engine-pull.js`, `git.js`, `deletions.js`, `merge.js`, `conflicts.js`, `open-notes.js`, `presence.js`, `landing.js`, `holds.js` and `plugin.js` in `Obsidian/orbit-sync/src`; `Obsidian/orbit-core/storage/open-editor.js`, `Obsidian/orbit-core/collab/store-removals.js`, `Obsidian/orbit-collab-core/sync-hold.js`, `Obsidian/orbit-identity/src/sync-takeover.js`
 
 ## Records
 

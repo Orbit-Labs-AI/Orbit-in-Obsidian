@@ -78,7 +78,7 @@ These files stay on the device:
 | `advanced` | A signed change of the version pinned before |
 
 7. If a device cannot choose, no maintainer's change after the start of the signatures counts there until the member confirms a key; notes go on syncing. This is so when unrelated first versions stand side by side (`ambiguous`), when no version lists the pinned key (`unmatched`), and when the pinned version or the pin itself cannot be read (`missing`).
-8. On a maintainer's device Orbit Sync signs its commits when the team requires it, when it cannot find out, or when `commit.gpgsign` is set. If Git cannot sign, changes of team files stay on the device and notes go out. `allowed_signers` itself goes out only with a signature.
+8. On a maintainer's device Orbit Sync signs its commits when the team requires it, when it cannot find out, or when `commit.gpgsign` is set. If Git cannot sign, for whatever reason, changes of team files stay on the device together with their conflict records, and everything else goes out without a signature. It counts as such a failure when Git writes the same commit without a signature. Git has 30 seconds to sign. Orbit Sync tries again after a minute, after a slow attempt only after ten times as long, and at once when Git's settings for signing change; then the waiting changes go out by themselves. The status and one notice name the key. `allowed_signers` itself goes out only with a signature; a merge that cannot be signed keeps the device's own version, as in rule 5.
 
 ## Shared settings
 
@@ -206,7 +206,7 @@ A device can keep a version of a setting or build that differs from the team's. 
 
 ## Held changes
 
-While `access.json` has `enforce` on, a member's device commits only what the member may change. The page [rights](rights.md) says who may change what. The rest is held:
+While `access.json` has `enforce` on, a member's device commits only what the member may change. The page [rights](rights.md) says who may change what. The device reads the rules at every check, also when it has nothing to commit yet. The rest is held:
 
 1. The file stays exactly as the member wrote it and is left out of the commit. Every sync judges it again, so it goes out by itself once the member has the right or `enforce` is off.
 2. Folder rules count, and so do the permission and the editors of a page, as the committed records have them. Both ends of a move are held together, as one change.
