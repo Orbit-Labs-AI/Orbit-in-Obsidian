@@ -6,7 +6,7 @@ const { t, language } = require("../../orbit-core/runtime/i18n");
 const { canEdit } = require("../../orbit-collab-core/permissions");
 const { parseFenceOpen, isFenceClose } = require("../../orbit-core/markdown/fences");
 const {
-  pluginApi, conflicted, friendly, fileName, richText, hierarchy, assigneesOf, errorText, unpinnedText, collator,
+  pluginApi, conflicted, friendly, fileName, richText, hierarchy, assigneesOf, waitingOf, errorText, unpinnedText, collator,
   memberLabelMap, MENTION_KINDS, MEMBER_ROOT, docPolicyOf, noteAccessRefusal,
   taskCreateTargetPath, kitLoading, same,
 } = require("./ui");
@@ -62,7 +62,7 @@ function notifyTimes(app, ids) {
 
 function mentionText(rec) {
   const title = rec.values?.title || "", srcText = rec.source?.text || "", path = rec.source?.path || "";
-  const assigned = assigneesOf(rec), aKey = assigned.join("\u0001");
+  const assigned = [...assigneesOf(rec), ...waitingOf(rec)], aKey = assigned.join("\u0001");
   const hit = rec && typeof rec === "object" ? mentionTextCache.get(rec) : null;
   if (hit && hit.title === title && hit.srcText === srcText && hit.path === path && hit.aKey === aKey && hit.h === rec.source?.headings) return hit.text;
   const text = [title, srcText, path, ...headingTrail(rec), ...assigned].join("\n").toLocaleLowerCase();
@@ -128,7 +128,7 @@ const mentionsPanel = {
       const a = assigneesOf(record), acc = accessOf(record);
       return JSON.stringify([
         record.heads, record.values?.title, record.nativeKind, record.source, Math.min(3, record.source?.depth ?? depth),
-        timeOf(record.id), a, a.map(id => labels.get(id) || ""), docTaskCounts.get(record.id) || 0, snapshot.canWrite,
+        timeOf(record.id), a, waitingOf(record), a.map(id => labels.get(id) || ""), docTaskCounts.get(record.id) || 0, snapshot.canWrite,
         conflicted(record), acc.convert?.text || "", acc.link?.text || "", this.mentionErrors?.get(record.id)?.text || "",
         compact, lang, this.mentionsUnread.has(record.id), Boolean(keys),
       ]);
@@ -231,7 +231,7 @@ const mentionsPanel = {
       focusKey: `${rec.id}-row`, className: "orbit-board-mention", onOpen: () => this.openMention(rec),
       kind: { icon, label: t(label) }, trail: kind !== "document" ? trail : "", title: text,
       titleTip: lines.join("\n") || text, unread: this.mentionsUnread?.has(rec.id),
-      people: assigneesOf(rec), snapshot, time: notified,
+      people: assigneesOf(rec), waiting: waitingOf(rec), snapshot, time: notified,
     });
     row.dataset.kind = kind;
     row.style.setProperty("--orbit-board-depth", String(depth));

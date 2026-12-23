@@ -251,6 +251,8 @@ module.exports = Object.assign({}, require("./common"), {
   "Only the owner": "仅所有者",
   "Every member can edit.": "所有成员都可以编辑。",
   "Only the owner, assignees and the editors chosen below can edit.": "只有所有者、负责人和下方指定的编辑者可以编辑。",
+  "Waiting for the owner": "等所有者确认",
+  "Confirmed": "已确认",
   "Only the owner can edit.": "只有所有者可以编辑。",
   "Until the team enforces edit rules, other members see a notice but can still edit the text of this note.": "团队尚未强制执行编辑规则，其他成员会看到限制提示，但仍能修改这篇笔记的正文。",
   "This document has no recorded owner, so who may edit it cannot be restricted.": "这篇文档没有记录所有者，因此无法限制编辑权限。",

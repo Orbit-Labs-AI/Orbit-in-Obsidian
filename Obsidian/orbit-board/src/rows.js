@@ -65,7 +65,7 @@ function groupSpec(prefix, id, title, items, opts = {}) {
 
 function panelRow(view, body, {
   focusKey, className, onOpen, kind, trail, title, titleTip,
-  unread, meta, metaTip, num, numLabel, people, peopleLabel, snapshot, time,
+  unread, meta, metaTip, num, numLabel, people, waiting, peopleLabel, snapshot, time,
 }) {
   const row = itemRow(body, { focusKey, className, onOpen });
   if (kind) kindIcon(kit.cell(row, "mod-icon orbit-board-cell is-kind"), kind.icon, kind.label || "", kind.tone || "");
@@ -92,7 +92,7 @@ function panelRow(view, body, {
   }
   if (people !== undefined) {
     const cell = kit.cell(row, "mod-icon orbit-board-cell is-people");
-    if (people) view.renderPeople(cell, people, snapshot, { max: 3 });
+    if (people) view.renderPeople(cell, people, snapshot, { max: 3, waiting });
     if (peopleLabel) cell.setAttribute("aria-label", peopleLabel);
   }
   if (time !== undefined) timeCell(row, time);

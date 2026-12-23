@@ -83,6 +83,7 @@ Right-click your page and choose **Set priority and permission**.
 - Only the owner and the maintainers can restrict a page. If it has no owner, choose one first. The priority can be changed by everybody who may edit the page.
 - The status bar then shows the priority and a lock. A click opens the same dialog.
 - The restriction stays when you rename or move the page and when it gets a new owner. If you hand it over, nobody gets more rights than before; the new owner can choose anew.
+- Somebody to whom only the former owner had assigned a restricted page keeps it on the Board, but cannot edit it at first. The new owner finds them in the same dialog under **Waiting for the owner** and chooses **Confirm**, or takes them off.
 - If the dialog says that others can still edit, your team only shows its rules and does not enforce them yet.
 - If somebody else changed the same settings meanwhile, you see their values. Look at them and save again.
 

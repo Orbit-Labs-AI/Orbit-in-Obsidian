@@ -4,19 +4,20 @@ const MENTION_KINDS = Object.freeze(["mention", "request"]);
 const isMention = r => r?.nativeKind === "mention" || r?.nativeKind === "request";
 const hasConflicts = r => Boolean(r?.conflicts) && Object.keys(r.conflicts).length > 0;
 const assigneesOf = r => (Array.isArray(r?.assignees) ? r.assignees : typeof r?.values?.assignee === "string" && r.values.assignee ? [r.values.assignee] : []);
-const hasAssignee = (r, actor) => assigneesOf(r).includes(actor);
+const waitingOf = r => (Array.isArray(r?.waiting) ? r.waiting : []);
+const isAssigned = (r, actor) => assigneesOf(r).includes(actor) || waitingOf(r).includes(actor);
 
 function taskRelated(record, actor) {
   if (!actor || !record?.values || isMention(record)) return false;
   const values = record.values;
   if (values.archived || hasConflicts(record)) return false;
-  if (record.nativeKind === "todo") return hasAssignee(record, actor);
-  if (hasAssignee(record, actor)) return true;
+  if (record.nativeKind === "todo") return isAssigned(record, actor);
+  if (isAssigned(record, actor)) return true;
   return (values.owner === actor || values.createdBy === actor) && (values.status === "in-review" || !assigneesOf(record).length);
 }
 function mentionRelated(record, actor, { converted = null, assignedDocuments = null, broadcast = false } = {}) {
   if (!actor || !record || !isMention(record) || ownVoteLine(record.source?.text)) return false;
-  const named = Array.isArray(record.ownMentions) ? record.ownMentions.includes(actor) : hasAssignee(record, actor);
+  const named = Array.isArray(record.ownMentions) ? record.ownMentions.includes(actor) : isAssigned(record, actor);
   if (!named && !(record.broadcast === true && broadcast)) return false;
   if (converted?.has(record.id)) return false;
   return named || !assignedDocuments?.has(record.source?.path);
@@ -83,8 +84,8 @@ function convertedMentions(records) {
 function assignedDocuments(records, actor) {
   const paths = new Set();
   if (!actor) return paths;
-  for (const r of records || []) if (r?.source?.structure === "document" && typeof r.source.path === "string" && assigneesOf(r).includes(actor)) paths.add(r.source.path);
+  for (const r of records || []) if (r?.source?.structure === "document" && typeof r.source.path === "string" && isAssigned(r, actor)) paths.add(r.source.path);
   return paths;
 }
 
-module.exports = { MENTION_KINDS, isMention, assigneesOf, taskRelated, mentionRelated, relatedTo, decisionTodos, decisionWaitsFor, taskPlace, convertedMentions, assignedDocuments };
+module.exports = { MENTION_KINDS, isMention, assigneesOf, waitingOf, isAssigned, taskRelated, mentionRelated, relatedTo, decisionTodos, decisionWaitsFor, taskPlace, convertedMentions, assignedDocuments };

@@ -11,6 +11,7 @@
 .theme-dark .orbit-person {
   background: hsl(var(--orbit-person-hue) 28% 26%); color: hsl(var(--orbit-person-hue) 65% 86%);
 }
+:is(.orbit-person.is-waiting, .is-waiting > .orbit-person) { opacity: .5; border-style: dashed; }
 button.orbit-person { cursor: pointer; }
 body button.orbit-person { corner-shape: round; }
 body button.orbit-person:hover {

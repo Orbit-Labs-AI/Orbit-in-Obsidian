@@ -46,6 +46,44 @@ test("a page that its owner restricts in the dialog is restricted at once, after
   }
 });
 
+const lineBy = (actor, minute, patch, extra = {}) => `${JSON.stringify({ schema: 1, eventId: `00000000-0000-4000-8000-0000000000${10 + minute}`, kind: "doc-meta", op: "update", path: PLAN, at: `2026-11-20T08:${10 + minute}:00.000Z`, seq: 1, actor, device: "one", patch, ...extra })}\n`;
+const GIVEN_AWAY = {
+  ...VAULT, [PLAN]: TEXT.replace("alice", "bob"),
+  "Collaboration/records/tasks-db/2026-11/carol--one.jsonl": lineBy("carol", 0, { permission: "participants" }),
+  "Collaboration/records/tasks-db/2026-11/alice--one.jsonl": lineBy("alice", 1, { assignees: ["dave", "erin"] }) + lineBy("alice", 2, {}, { op: "owner", from: "alice", to: "bob" }),
+};
+async function openPolicy(host) {
+  host.plugin.openDocumentPolicy(host.vault.getFileByPath(PLAN));
+  await host.settle();
+  const dialog = host.modal(), row = dialog.contentEl.querySelector('[data-field="waiting"]');
+  return { dialog, row, shown: () => (row.hidden ? "" : row.textContent), press: async name => { [...row.querySelectorAll("button")].find(button => [button.dataset.action, button.getAttribute("aria-label")].includes(name)).click(); await host.settle(); }, save: async () => { await dialog.submit(); await host.settle(); } };
+}
+
+test("the new owner of a page sees who was given it before and waits, confirms or removes them, and any other save leaves them waiting", async t => {
+  const bob = await device(t, "bob", GIVEN_AWAY), first = await openPolicy(bob);
+  for (const word of ["dave", "erin", "Assigned by an earlier owner"]) assert.match(first.shown(), new RegExp(word));
+  assert.deepEqual([verdict(bob, "dave"), verdict(bob, "erin")], ["document", "document"]);
+  first.dialog.draft.editors = ["frank"];
+  await first.save();
+  assert.equal(first.dialog.closed, true);
+  const second = await openPolicy(bob);
+  assert.match(second.shown(), /dave.*erin/);
+  await second.press("confirm-dave");
+  await second.press("Remove erin");
+  assert.match(second.shown(), /dave.*Confirmed/);
+  assert.doesNotMatch(second.shown(), /erin/);
+  assert.equal(verdict(bob, "dave"), "document", "nothing counts before Save");
+  await second.save();
+  assert.deepEqual(["dave", "erin", "frank"].map(login => verdict(bob, login)), ["may edit", "document", "may edit"]);
+  assert.equal((await openPolicy(bob)).shown(), "");
+});
+
+test("a member who waits for the new owner reads it in the page's permission dialog and can confirm nobody", async t => {
+  const dave = await device(t, "dave", GIVEN_AWAY), { row, shown } = await openPolicy(dave);
+  assert.match(shown(), /dave/);
+  assert.equal(row.querySelector("button"), null);
+});
+
 test("whether somebody restricted a page as a maintainer is asked of Orbit Sync, and as long as it cannot tell the page stays closed", async t => {
   const written = { schema: 1, eventId: "3f2b8c1e-5a6d-4e7f-9a1b-2c3d4e5f6a7b", kind: "doc-meta", op: "update", path: PLAN, at: "2026-12-01T08:00:00.000Z", seq: 1, actor: "dave", device: "one", patch: { permission: "owner" } };
   const files = { ...VAULT, "Collaboration/records/tasks-db/2026-12/dave--one.jsonl": `${JSON.stringify(written)}\n` }, asked = [];

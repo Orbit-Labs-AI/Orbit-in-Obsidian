@@ -142,7 +142,7 @@ After its next start, Orbit judges an unfinished operation by the files alone:
 
 1. The elected device is a maintainer's: of those seen in the last 48 hours the one with the newest build, among equals the one with the first ID. If none was seen, all count.
 2. Checks and corrections wait until nobody has typed, clicked or scrolled for 5 seconds and no operation runs.
-3. A registry is written only while Orbit Sync has nothing to pull and no conflict on it, and once Obsidian has read the files. Otherwise the device tries again, first in 15 seconds, later every 2 minutes.
+3. A registry is written only while Orbit Sync has nothing to pull and no conflict on it, and once Obsidian has read the files. Otherwise the device tries again, first in 15 seconds, later every 2 minutes. It does the same when it cannot check at all yet, for example while Orbit Sync still runs its older build during an update, and asks nobody to do anything. Any other check that fails shows as **Orbit · Needs attention** in the status bar.
 4. The notice to the maintainers gives the types below in English, each with its number. The same numbers are not sent again for 7 days.
 
 | Type | Means | What helps |

@@ -147,7 +147,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 | `board.layout.get` | none | The whiteboard: `{ nodes, revision }`, each node with `id`, `x`, `y` and `at` |
 | `board.layout.set` | `nodes` | Moves cards: `nodes` of `{ id, x, y, at, base }`. `base` is the position that you saw, or `null`. If a card was moved since, it stays and stands under `conflicts`. Answers `{ path, changed }` |
 
-1. An item has an `id`, its `heads`, the fields in `values`, the `assignees`, and in `source` the `path`, the `line`, the `documentHash` and the `policyRevision` of its page. `relatedIds` holds the related tasks of both sides, `related` only those that are stored with this task.
+1. An item has an `id`, its `heads`, the fields in `values`, the `assignees`, `waiting` if only an earlier owner of its page had assigned somebody, and in `source` the `path`, the `line`, the `documentHash` and the `policyRevision` of its page. `relatedIds` holds the related tasks of both sides, `related` only those that are stored with this task.
 2. The fields of a task are `title`, `description`, `status`, `assignees`, `priority`, `due`, `labels`, `project`, `cycle`, `parentId`, `blockedBy`, `related`, `links`, `mentions`, `decisionId`, `permission`, `editors`, `rank` and `archived`. [Tasks and mentions](contract/tasks.md#a-task-page) has their values.
 3. A task is changed by those whom its `permission` lets, `permission` and `editors` only by its owner and the maintainers.
 4. An ID can end when the text around a to-do or mention changes. Query again before each write.

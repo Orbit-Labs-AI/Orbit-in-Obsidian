@@ -147,7 +147,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 | `board.layout.get` | 无 | 白板：`{ nodes, revision }`，每个节点有 `id`、`x`、`y` 和 `at` |
 | `board.layout.set` | `nodes` | 移动卡片：`nodes` 是一组 `{ id, x, y, at, base }`。`base` 是你看到的位置，没有时写 `null`。在那之后有人移动过的卡片留在原处，并列在 `conflicts` 里。回答 `{ path, changed }` |
 
-1. 每个条目有 `id`、`heads`、`values` 里的字段、`assignees`，以及 `source` 里的 `path`、`line` 和所在页面的 `documentHash`、`policyRevision`。`relatedIds` 是双方的相关任务，`related` 只有记在这个任务里的。
+1. 每个条目有 `id`、`heads`、`values` 里的字段、`assignees`，如果有人只由页面以前的所有者指派，还有 `waiting`，以及 `source` 里的 `path`、`line` 和所在页面的 `documentHash`、`policyRevision`。`relatedIds` 是双方的相关任务，`related` 只有记在这个任务里的。
 2. 任务的字段是 `title`、`description`、`status`、`assignees`、`priority`、`due`、`labels`、`project`、`cycle`、`parentId`、`blockedBy`、`related`、`links`、`mentions`、`decisionId`、`permission`、`editors`、`rank` 和 `archived`。各个字段的值见[任务和提及](contract/tasks.zh-CN.md#任务页)。
 3. 谁能修改任务，由它的 `permission` 决定；`permission` 和 `editors` 只有它的所有者和维护者能改。
 4. 待办或提及周围的文字变了，它的 ID 可能就失效了。每次写入之前，都要重新查询。
