@@ -8,7 +8,7 @@ added: 2026-12-23
 
 共享知识库里只有维护者能改的内容：团队的设置、插件、规则和侧边栏。在每台设备上，由 Orbit Sync 判断这类文件以谁的版本为准，以及不允许发出的改动怎样处理。所有插件里谁能做什么，见[权限](rights.zh-CN.md)页。维护者的日常工作见[指南](../../../human/zh-CN/orbit-collab/maintainers.md)。
 
-源码：`Obsidian/orbit-sync/src/config-policy.js`、`Obsidian/orbit-sync/src/config-sync.js`、`Obsidian/orbit-sync/src/config-publish.js`、`Obsidian/orbit-sync/src/held-files.js`、`Obsidian/orbit-sync/src/trust.js`、`Obsidian/orbit-sync/src/engine.js`、`Obsidian/orbit-sync/src/engine-access.js`、`Obsidian/orbit-sync/src/access-guard.js`、`Obsidian/orbit-sync/src/layout-sync.js`、`Obsidian/orbit-core/collab/team-rules.js`、`Obsidian/orbit-core/collab/own-places.js`、`Obsidian/orbit-core/collab/kept-settings.js`
+源码：`Obsidian/orbit-sync/src/config-policy.js`、`Obsidian/orbit-sync/src/config-sync.js`、`Obsidian/orbit-sync/src/config-publish.js`、`Obsidian/orbit-sync/src/held-files.js`、`Obsidian/orbit-sync/src/trust.js`、`Obsidian/orbit-sync/src/engine.js`、`Obsidian/orbit-sync/src/engine-access.js`、`Obsidian/orbit-sync/src/page-ways.js`、`Obsidian/orbit-sync/src/access-guard.js`、`Obsidian/orbit-sync/src/layout-sync.js`、`Obsidian/orbit-core/collab/team-rules.js`、`Obsidian/orbit-core/collab/own-places.js`、`Obsidian/orbit-core/collab/kept-settings.js`
 
 ## 记录
 
@@ -104,7 +104,7 @@ added: 2026-12-23
 1. `keys` 和 `local` 用带点的路径指明设置。`defaults` 补上设备还没有的设置，不论 `policy` 是哪一种。
 2. 维护者在自己设备上改的设置，会写进 `plugins/<id>.json`，随下一次提交发出。两位维护者的修改按字段合并；列表算作一个整体。
 3. 在成员的设备上，共享的值会写进该插件的 `data.json`，维护者删掉的也会去掉；不共享的设置保持不变。成员改了共享设置，会被改回，并有提示。`data.json` 本身从不提交。
-4. 名称表示程序或密钥的设置，以及值是本机路径的设置，从不共享。状态里会列出像密钥和像路径的项。`sync.json` 如果在 `keys` 或 `defaults` 里写了表示程序的设置，就是无效的。
+4. 名称表示程序或密钥的设置，以及值是本机路径的设置，从不共享。这样的值属于这台设备：它留在 `data.json` 里，作为列表中的一项或某一项里的字段时也一样，既不改动也不去掉团队在同一名称下共享的值。团队删掉列表中的某一项时，该项的字段随之去掉。状态里会列出像密钥和像路径的项。`sync.json` 如果在 `keys` 或 `defaults` 里写了表示程序的设置，就是无效的。
 5. 带有 `onExternalSettingsChange()` 的插件立即接收设置。其他插件会重新加载，与[新的构建版本](#构建版本)相同。
 6. 一个插件在一小时内把某个值改回 3 次后，Orbit Sync 不再动这项设置，并指出它的名称。
 7. 不是有效 JSON 的设置文件保持原样，不论它在这台设备上还是在知识库里。空文件等于没有文件：第一次创建的 `plugins/<id>.json` 如果没能立刻写入内容，下次检查设置时会补上。
@@ -213,7 +213,7 @@ added: 2026-12-23
 `access.json` 开启 `enforce` 时，成员的设备只提交该成员有权做的改动。谁能改什么，见[权限](rights.zh-CN.md)页。设备每次检查都会读取规则，即使还没有任何内容要提交。其余的修改会暂留：
 
 1. 文件保持成员写的样子，不进入提交。每次同步都会重新判断，所以成员得到权限或 `enforce` 关闭后，修改会自己发出。
-2. 判断的依据是文件夹规则，以及已提交的记录里页面的编辑权限和编辑者。移动的两端作为一处修改一起暂留。
+2. 判断的依据是文件夹规则，以及已提交的记录里页面的编辑权限和编辑者。权限属于 Git 在这个名称下的那个页面：还没提交的改名既不会带走它，也不会把它交给本机上用着这个名称的另一个页面。
 3. [协作存储](store.zh-CN.md)不在判断之列，但设备不能改其他成员的页面记录。附件索引 `Attachments/清单.json` 也不判断。
 4. 如果每一处差异都属于下面几种，修改仍会发出：
 
@@ -230,6 +230,10 @@ added: 2026-12-23
 7. 规则读不到或已损坏时，按[受保护的路径](#受保护的路径)第 4 条的办法处理。规则损坏又没有更早的版本时，不暂留任何人的修改。`access.json` 是空文件、Git 历史里也从来没有规则时，维护者在 Orbit 里保存的下一条规则会写进去；其他损坏的文件必须先修好。
 8. 拉取从不覆盖暂留的文件，团队的改动会合并进去。两边改了同样的文字时，保留成员的文字。只要修改还留在本机，不论原因，冲突记录也留在本机，之后随同一次提交发出；记录写不进去时，修改也不发出。团队删除或移走的文件，会作为新的暂留文件留下。
 9. 成员可以申请权限（**申请编辑**会给负责人建一个任务），也可以放弃修改；放弃之前，他的版本会先存进保留文件夹。
+10. 页面和它走过的名称不分开（`page-ways.js`）。移动的两端作为一处修改一起暂留；从其中某一页接过名称的页面也一起暂留：`a` 改名为 `b`、`c` 又改名为 `a` 时，只要其中一个被拒绝，`a`、`b`、`c` 就都等待。这样，新位置还在等待的页面不会从团队里消失，不许改的页面也不会以新名称变成一份谁都能改的副本。暂留的页面让出的名称下如果写了新内容，也一起等待。
+    - 页面走过的名称来自 Obsidian 的报告，重启之后仍然知道。由其他程序改名时，从文字判断：内容完全相同，或者至少有一半的行相同。认出之后，只要修改还在暂留就一直记着。页面还在原处时，它的副本不算移动。
+    - 自己没有被拒绝、只是一起等待的页面，由 `because` 写明是因为哪个路径。成员把不许改的页面改回原名后，其他页面就会发出。放弃其中一处，就是全部放弃。
+    - 团队在这些页面里的改动，会合并进该页面在本机所在的位置。
 
 ## 审计
 

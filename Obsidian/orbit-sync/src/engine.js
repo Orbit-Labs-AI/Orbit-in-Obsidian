@@ -20,7 +20,8 @@ const layoutMod = require("../../orbit-collab-core/store-layout");
 const { storePath, place, inLayout, inStore, currentLayout } = layoutMod;
 const { AGENT_FOLDERS, PRIVATE_FOLDER, TEAM_CONFIG, agentFolderOf } = require("../../orbit-collab-core/vault-paths");
 const { AccessPart, SyncStop, SyncWait, SPECIAL, HASH_RE } = require("./engine-access");
-const { CommitPart, INDEX, LETTER_CASE } = require("./engine-commit");
+const { CommitPart, INDEX, SPELLINGS } = require("./engine-commit");
+const { DiskNames } = require("./disk-names");
 const { Signing } = require("./signing");
 const { BEHIND_LINK, IS_LINK, OWN_REPOSITORY, TOO_LARGE, UNREADABLE } = require("./commit-index");
 const { EmptiedFiles, EMPTIED } = require("./emptied-files");
@@ -323,7 +324,7 @@ class SyncEngine {
       cyclePhases: {}, remoteProbe: null, probeLive: false, lastFetch: null, fetchFallbackMs: 0,
       countsKey: "", countsValue: null, upstreamCache: null, gitCfgCache: null, cycleToken: 0,
       lastTips: { head: "", remote: "" }, lastActivity: c.now(), deleteCheck: null, selfWriteExpiry: Infinity, composeSince: 0,
-      signing: new Signing(this.signingDesk()), heldConflicts: new HeldConflicts(this.conflictDesk()), emptied: new EmptiedFiles(), halfMoves: new HalfMoves(), renames: new Renames(),
+      signing: new Signing(this.signingDesk()), heldConflicts: new HeldConflicts(this.conflictDesk()), emptied: new EmptiedFiles(), halfMoves: new HalfMoves(), renames: new Renames(), diskNames: new DiskNames(),
     });
     this.resetStats();
   }
@@ -527,6 +528,7 @@ class SyncEngine {
   noteEdit(p) {
     this.dirty = true;
     if (p) { this.writeSeq += 1; this.setDelivery(p, "local", this.writeSeq); }
+    if (p && !this.isOwnFile(p)) this.diskNames.note(p);
     const waitMs = storeStateWaitMs(p);
     if (!waitMs) this.activity();
     if (this.stopped || this.parked()) return;
@@ -632,7 +634,7 @@ class SyncEngine {
 
   rmCached(paths) { return this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], paths); }
   inFileQueue(work) { return this.git?.land ? this.git.land(work) : work(); }
-  setSkipped(skipped) { this.set({ skipped: collapseSkipped([...this.unspelt, ...skipped.filter(i => i.reason !== LETTER_CASE)]) }); }
+  setSkipped(skipped) { this.set({ skipped: collapseSkipped([...this.unspelt, ...skipped.filter(i => !SPELLINGS.has(i.reason))]) }); }
   get vaultFiles() {
     return new VaultFiles({ fs: this.fs, git: this.git, clock: this.clock, root: this.root, gitDir: this.gitDir, inConfig: p => inConfig(p, this.settings.configDir) });
   }
@@ -1449,6 +1451,8 @@ class SyncEngine {
       if (guard?.rules) {
         try { for (const [p, e] of this.refusalsUntilRead(stage, actionOf, guard, held, { tracked, waitingForMoves: err?.waitingForMoves })) held.set(p, { ...e, mixed: false, since: this.accessHeld?.get(p)?.since || now }); }
         catch { for (const p of stage) if (!held.has(p)) held.set(p, { path: p, action: actionOf(p), owners: [], reason: "rules", mixed: false, since: now }); }
+        await this.holdWays(held, stage, actionOf, []).catch(() => {});
+        for (const e of held.values()) e.since ??= now;
       }
       this.set({ accessError: { kind: "step", at: now, error: String(err?.name || "Error"), kept: Boolean(guard?.rules) } });
       this.accessHeld = held;
@@ -1819,9 +1823,9 @@ class SyncEngine {
     const theirs = this.lastTips.remote || await this.git.trimmed(["rev-parse", repo.tracking]);
     const mergeBase = await this.git.trimmed(["merge-base", before, theirs], { ok: [0, 1] });
     if (!mergeBase) throw new SyncStop("blocked", "Sync found no shared history with the team repository; your notes are safe here, so clone the repository into a new folder and copy your changes there.", `${repo.remote}/${repo.remoteBranch}`);
-    const { atFork, newNames, respelt, withNames } = require("./letter-case"), [mine, other] = await atFork(this, mergeBase, before, theirs);
+    const { atFork, newNames, parentsOf, respelt, withNames } = require("./letter-case"), [mine, other] = await atFork(this, mergeBase, before, theirs);
     const res = await this.git.run(["-c", "merge.renames=false", "merge-tree", "--write-tree", "-z", "--messages", mine.side, other.side], { ok: [0, 1] });
-    const { sign } = await this.signing.mode(), { tree, stages, joined } = parseMergeTree(res.stdout.toString("utf8")), moves = await movesToMerge(this.git, { base: mergeBase, ours: mine, theirs: other, told: this.renames }), names = newNames(mine, other, moves);
+    const { sign } = await this.signing.mode(), { tree, stages, joined } = parseMergeTree(res.stdout.toString("utf8")), moves = await movesToMerge(this.git, { base: mergeBase, ours: mine, theirs: other, told: this.renames }), names = await newNames(mine, other);
     return this.withPrivateIndex(tree, async env => {
       const touched = new Set();
       lap("tree");
@@ -1838,8 +1842,8 @@ class SyncEngine {
       lap("index");
       await this.verifyMerge({ merged, before, theirs, changed: new Set([...mine.paths, ...other.paths, ...touched, ...(respelled?.paths || [])]) });
       lap("verify");
-      const parts = [merged, "-p", before, "-p", theirs, "-m", `Merge remote-tracking branch '${repo.remote}/${repo.remoteBranch}' into ${repo.branch}`];
-      const { commit, signed } = await this.signing.commit(parts, { sign });
+      const { parents, sign: signs } = await parentsOf(this, [mine, other], { merged, names, sign }), parts = [merged, ...parents.flatMap(parent => ["-p", parent]), "-m", `Merge remote-tracking branch '${repo.remote}/${repo.remoteBranch}' into ${repo.branch}`];
+      const { commit, signed } = await this.signing.commit(parts, { sign: signs });
       return sign && !signed && [...touched].some(p => this.hooks.signersFile?.(p) === true) ? this.mergeInMemory(repo, before) : commit;
     });
   }

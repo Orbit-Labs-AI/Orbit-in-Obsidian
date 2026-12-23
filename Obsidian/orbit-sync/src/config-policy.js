@@ -118,14 +118,79 @@ const fields = (a, b) => new Set([...Object.keys(a || {}), ...Object.keys(b || {
 function applyShared(target, previous, next) {
   for (const k of fields(previous, next)) {
     const old = own(previous, k), value = own(next, k), current = own(target, k);
+    const shareable = current === undefined || same(current, old) ? { [k]: current } : scrub({ [k]: current }).value;
+    if (!Object.hasOwn(shareable, k) && !(isObj(current) && isObj(old))) continue;
+    const mixed = shareable[k] !== current;
     if (isObj(value) || (value === undefined && isObj(old) && isObj(current))) {
       const child = isObj(current) ? current : {};
       applyShared(child, isObj(old) ? old : {}, value);
       if (value !== undefined || Object.keys(child).length) { target[k] = child; continue; }
+    } else if (mixed && Array.isArray(current) && (value === undefined || Array.isArray(value))) {
+      const list = keepOwnEntries(current, value || []);
+      if (value !== undefined || list.length) { target[k] = list; continue; }
     } else if (value !== undefined) { target[k] = value; continue; }
-    else if (!same(current, old) && scrub({ [k]: current }).removed.length) continue;
+    else if (mixed) continue;
     delete target[k];
   }
+}
+
+const nameOf = v => (isObj(v) ? v.id ?? v.name : undefined);
+const alike = (a, b) => (isObj(a) ? isObj(b) : Array.isArray(a) && Array.isArray(b)) && Object.keys(a).some(k => Object.hasOwn(b, k) && same(a[k], b[k]));
+
+function onDevice(entry, value) {
+  if (!entry.mixed) return value;
+  const kept = { entry: clone(entry.mine) };
+  applyShared(kept, { entry: entry.shared }, { entry: value });
+  return kept.entry;
+}
+const fits = (entry, value) => same(onDevice(entry, value), entry.mine);
+const sameName = (entry, value) => nameOf(value) !== undefined && nameOf(value) === nameOf(entry.shared);
+
+function pairEntries(listed, team) {
+  const pairs = new Map(), free = new Set(team.keys()), equal = new Map(), inPlace = listed.length === team.length;
+  const pair = (e, i) => { if (free.delete(i)) { e.at = i; pairs.set(i, e); } };
+  const open = () => listed.filter(e => e.mixed && e.at < 0);
+  if (inPlace) listed.forEach((e, i) => { if (fits(e, team[i])) pair(e, i); });
+  for (const i of free) {
+    const key = stable(team[i]);
+    if (equal.has(key)) equal.get(key).push(i); else equal.set(key, [i]);
+  }
+  for (const e of listed) if (e.at < 0) pair(e, equal.get(stable(e.shared))?.shift());
+  for (const test of [sameName, fits]) for (const e of open()) pair(e, team.findIndex((x, i) => free.has(i) && test(e, x)));
+  if (inPlace) for (const e of open()) {
+    const i = listed.indexOf(e);
+    if (nameOf(e.shared) === undefined && nameOf(team[i]) === undefined && alike(e.shared, team[i])) pair(e, i);
+  }
+  return pairs;
+}
+
+const entriesOf = list => list.map(mine => {
+  const { value, removed } = scrub([mine]);
+  return { mine, shared: value[0], alone: !value.length, mixed: removed.length > 0, at: -1 };
+});
+
+function keepOwnEntries(here, team) {
+  const entries = entriesOf(here), pairs = pairEntries(entries.filter(e => !e.alone), team), slots = Array.from({ length: team.length + 1 }, () => []);
+  let slot = 0;
+  for (const e of entries) {
+    if (e.alone) slots[slot].push(e.mine);
+    else slot = e.at >= 0 ? e.at + 1 : slot || team.length;
+  }
+  return [...slots[0], ...team.flatMap((x, i) => [pairs.has(i) ? onDevice(pairs.get(i), x) : x, ...slots[i + 1]])];
+}
+
+function keepTeamFields(here, team) {
+  if (Array.isArray(here) && Array.isArray(team)) {
+    const entries = entriesOf(here);
+    if (!entries.some(e => e.mixed)) return here;
+    pairEntries(entries.filter(e => !e.alone), team);
+    return entries.map(e => (e.mixed && e.at >= 0 ? keepTeamFields(e.mine, team[e.at]) : e.mine));
+  }
+  if (!isObj(here) || !isObj(team)) return here;
+  return Object.fromEntries(Object.entries(here).map(([k, x]) => {
+    if (!Object.hasOwn(team, k)) return [k, x];
+    return [k, Object.hasOwn(scrub({ [k]: x }).value, k) ? keepTeamFields(x, team[k]) : team[k]];
+  }));
 }
 
 function merge(local, shared, entry, previous) {
@@ -135,6 +200,14 @@ function merge(local, shared, entry, previous) {
   return base;
 }
 
+function changedHere(k, here, before) {
+  if (here === undefined || here === before) return here !== before;
+  const shareable = scrub({ [k]: here }).value, kept = { [k]: clone(here) };
+  if (!Object.hasOwn(shareable, k)) return false;
+  applyShared(kept, shareable, before === undefined ? {} : { [k]: before });
+  return !same(kept, { [k]: here });
+}
+
 function threeWay(base, local, remote) {
   if (!base) return clone(remote);
   const out = {};
@@ -142,8 +215,7 @@ function threeWay(base, local, remote) {
     const before = own(base, k), here = own(local, k), there = own(remote, k);
     if (isObj(here) && isObj(there) && (before === undefined || isObj(before))) out[k] = threeWay(before || {}, here, there);
     else {
-      const unchanged = here === before || (here !== undefined && before !== undefined && same(here, before));
-      const v = unchanged ? there : here;
+      const v = changedHere(k, here, before) ? keepTeamFields(here, there) : there;
       if (v !== undefined) out[k] = clone(v);
     }
   }

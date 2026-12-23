@@ -537,6 +537,20 @@ describe("the settings files and plugin builds of a pull", () => {
     });
   }
 
+  for (const platform of ["darwin", "win32"]) {
+    it(`carry the time at which they land, and land all the same on a disk that lets nobody set a time (${platform})`, async () => {
+      const clock = createClock(), at = vaultOf(INSTALLED, RELEASE, { platform, clock }), { stage } = at.vault, timeOf = path => at.disk.fs.statSync(at.disk.at(path)).mtimeMs;
+      at.vault.stage = async (...args) => { await stage.apply(at.vault, args); await clock.advance(5000); };
+      assert.deepEqual(await clock.until(at.land()), { mine: [], waits: [], lent: [], codes: [] });
+      for (const path of [LIST, BUILD, MANIFEST, ADDED]) assert.ok(timeOf(path) > clock.now(), path);
+      assert.ok(timeOf("a.md") < clock.now(), "a page keeps the time of its text");
+      const refused = vaultOf(INSTALLED, RELEASE, { platform });
+      refused.disk.faults.fail("utimes", { code: "EPERM", times: Infinity });
+      assert.deepEqual(await refused.land(), { mine: [], waits: [], lent: [], codes: [] });
+      assert.deepEqual([await putBack(refused), refused.seen(), refused.left()], [[], LANDED, []]);
+    });
+  }
+
   it("never cost what is saved into them while they are replaced, and nothing stands still when it cannot be put back at once", async () => {
     const at = vaultOf(INSTALLED, RELEASE, { platform: "win32" }), saved = "installed just now\n";
     let release = null;

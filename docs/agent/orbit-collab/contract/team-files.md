@@ -8,7 +8,7 @@ English | [简体中文](team-files.zh-CN.md)
 
 What only the maintainers change in a shared vault: the team's settings, plugins, rules and sidebars. On every device Orbit Sync decides whose version of such a file counts, and what happens to a change that may not go out. Who may do what in all plugins stands on the page [rights](rights.md). The [guide](../../../human/en-US/orbit-collab/maintainers.md) explains the work of a maintainer.
 
-Source: `Obsidian/orbit-sync/src/config-policy.js`, `Obsidian/orbit-sync/src/config-sync.js`, `Obsidian/orbit-sync/src/config-publish.js`, `Obsidian/orbit-sync/src/held-files.js`, `Obsidian/orbit-sync/src/trust.js`, `Obsidian/orbit-sync/src/engine.js`, `Obsidian/orbit-sync/src/engine-access.js`, `Obsidian/orbit-sync/src/access-guard.js`, `Obsidian/orbit-sync/src/layout-sync.js`, `Obsidian/orbit-core/collab/team-rules.js`, `Obsidian/orbit-core/collab/own-places.js`, `Obsidian/orbit-core/collab/kept-settings.js`
+Source: `Obsidian/orbit-sync/src/config-policy.js`, `Obsidian/orbit-sync/src/config-sync.js`, `Obsidian/orbit-sync/src/config-publish.js`, `Obsidian/orbit-sync/src/held-files.js`, `Obsidian/orbit-sync/src/trust.js`, `Obsidian/orbit-sync/src/engine.js`, `Obsidian/orbit-sync/src/engine-access.js`, `Obsidian/orbit-sync/src/page-ways.js`, `Obsidian/orbit-sync/src/access-guard.js`, `Obsidian/orbit-sync/src/layout-sync.js`, `Obsidian/orbit-core/collab/team-rules.js`, `Obsidian/orbit-core/collab/own-places.js`, `Obsidian/orbit-core/collab/kept-settings.js`
 
 ## Records
 
@@ -104,7 +104,7 @@ These files stay on the device:
 1. `keys` and `local` name settings by their path, with dots. `defaults` fill in what a device has not set, with every `policy`.
 2. A setting that a maintainer changes on their device goes into `plugins/<id>.json` and out with the next commit. Changes of two maintainers are joined field by field; a list counts as one value.
 3. On a member's device the shared values go into the plugin's `data.json`, and what a maintainer removed goes. Settings that are not shared stay. A shared setting that the member changes goes back, and a notice says so. `data.json` itself is never committed.
-4. A setting is never shared when its name stands for a program or a secret, or when its value is a path on this device. The status names secrets and paths. A `sync.json` that names a program in `keys` or `defaults` is invalid.
+4. A setting is never shared when its name stands for a program or a secret, or when its value is a path on this device. Such a value belongs to the device: it stays in `data.json`, also as an entry of a list or as a field of such an entry, and neither changes nor removes what the team shares under that name. When the team removes an entry, its fields go with it. The status names secrets and paths. A `sync.json` that names a program in `keys` or `defaults` is invalid.
 5. A plugin with `onExternalSettingsChange()` takes the settings at once. Any other is loaded again, as for a [new build](#builds).
 6. When a plugin has changed a value back 3 times within an hour, Orbit Sync leaves this setting alone and names it.
 7. A settings file that is no valid JSON stays as it is, here and in the vault. An empty one counts as none: when the first `plugins/<id>.json` could not be filled at once, the next look at the settings fills it.
@@ -213,7 +213,7 @@ A device can keep a version of a setting or build that differs from the team's. 
 While `access.json` has `enforce` on, a member's device commits only what the member may change. The page [rights](rights.md) says who may change what. The device reads the rules at every check, also when it has nothing to commit yet. The rest is held:
 
 1. The file stays exactly as the member wrote it and is left out of the commit. Every sync judges it again, so it goes out by itself once the member has the right or `enforce` is off.
-2. Folder rules count, and so do the permission and the editors of a page, as the committed records have them. Both ends of a move are held together, as one change.
+2. Folder rules count, and so do the permission and the editors of a page, as the committed records have them. A right belongs to the page that Git has under this name. A rename that is not committed yet neither takes it along nor gives it to the page that has the name on this device.
 3. The [store](store.md) is not judged, except that a device cannot change the page records of another member. The attachment index `Attachments/清单.json` is not judged either.
 4. A change goes out all the same when each difference is one of these:
 
@@ -230,6 +230,10 @@ While `access.json` has `enforce` on, a member's device commits only what the me
 7. Rules that cannot be read or are damaged are replaced as in [Protected paths](#protected-paths), rule 4. Damaged rules without an older version hold nobody. The next rule that a maintainer saves in Orbit replaces an empty `access.json` if Git's history holds no rules; any other damaged file has to be repaired first.
 8. A pull never writes over a held file; the team's change is merged into it. Where both changed the same words, the member's text stays. The conflict record waits on this device as long as the change stays, whatever keeps it, and leaves in the same commit; if the record cannot be written, the change stays too. A file that the team deleted or moved stays as a new held file.
 9. The member can ask for the right (**Ask to edit** creates a task for the owner) or discard the change; their version goes to the kept folder first.
+10. A page and its way stay together (`page-ways.js`). Both ends of a move are held as one change, and so is every page that took over a name from another one of them: if `a` became `b` and `c` became `a`, then `a`, `b` and `c` wait as soon as one of them is refused. So the team never loses a page whose new place waits, and never gets a closed page as an open copy under its new name. New text under the name that a held page left waits too.
+    - The way is known from what Obsidian reported, also after a restart. For renames by another program it is the text that tells: the same bytes, or at least half of the lines. What was once found stays on record as long as the change is held. A copy of a page that is still at its place is no move.
+    - `because` names the refused path for a page that is not refused itself. When the member gives the closed page its old name back, the others go out. Discarding one of them discards all.
+    - What the team changes in one of these pages goes into it at the place where it stands on this device.
 
 ## The audit
 

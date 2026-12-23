@@ -40,7 +40,7 @@ for (const hours of [6, 72]) {
     await clock.advance(HOUR);
     assert.deepEqual(await looks(desk, "third"), ["third", "third"]);
     assert.deepEqual(await looks(bag, "second", clock.now() - HOUR / 2), ["third", "third"], "an older visit");
-    await clock.advance((hours + 1) * HOUR);
+    clock.sleepComputer((hours + 1) * HOUR);
     assert.deepEqual(await share(), ["third", "third"], "after the wrong time has passed");
   });
 }

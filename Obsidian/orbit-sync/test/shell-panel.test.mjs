@@ -115,6 +115,29 @@ test("The discard dialog keeps its confirm button pressed while discarding, show
   panelOf()?.remove();
 });
 
+test("The panel says which page keeps another one waiting and what to do, and discarding one of them names and takes all that wait together", async () => {
+  const plugin = await loadPlugin(), engine = withEngine(plugin), discarded = [];
+  plugin.discardHeld = async paths => { discarded.push(paths); };
+  engine.set({ state: "synced", at: 1, heldTotal: 3, heldAccess: [
+    heldItem("Rules/ideas.md", { action: "move", from: "Notes/ideas.md" }), heldItem("Notes/ideas.md", { action: "move", from: "Notes/draft.md", because: "Rules/ideas.md" }), heldItem("Notes/other.md"),
+  ] });
+  plugin.openPanel();
+  const panel = panelOf(), rows = [...panel.querySelectorAll(".orbit-sync-held .mod-title")].map(cell => cell.textContent);
+  assert.deepEqual(rows, ["Notes/ideas.md → Rules/ideas.md", "Notes/draft.md → Notes/ideas.mdwaits because of Rules/ideas.md", "Notes/other.md"]);
+  assert.match(panel.textContent, /Give the page its old name back, or ask the person in charge/);
+  panel.querySelectorAll('[data-action="discard"]')[1].click();
+  const dialog = doc.querySelector(".modal.orbit-sync-discard");
+  assert.match(dialog.textContent, /Discard 2 changes\?.*moved files return to where they were/);
+  action(dialog, "confirm-discard").click();
+  await turns(2);
+  assert.deepEqual(discarded, [["Rules/ideas.md", "Notes/ideas.md"]]);
+  engine.set({ heldTotal: 1, heldAccess: [heldItem("Notes/other.md")] });
+  await turns(2);
+  assert.doesNotMatch(panel.textContent, /Give the page its old name back/);
+  plugin.unloadAll();
+  panel.remove();
+});
+
 test("The clean-up dialog shows a skeleton while it lists, then the list, and a failure with Retry", async () => {
   const plugin = await loadPlugin();
   withEngine(plugin);

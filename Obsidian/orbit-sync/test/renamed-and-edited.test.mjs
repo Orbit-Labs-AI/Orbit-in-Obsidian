@@ -12,7 +12,7 @@ async function teamOf(t, files = {}, options = {}) {
   let seen = lab.tip();
   return {
     team, lab, alice, bob, text: p => lab.remoteText(p),
-    pages: () => lab.remotePaths().filter(p => /^(?:notes|archive)\//.test(p) && !["archive/README.md", OTHER].includes(p)).sort(),
+    pages: () => lab.remotePaths().filter(p => /^(?:notes|archive)\//i.test(p) && !["archive/readme.md", OTHER].includes(p.toLowerCase())).sort(),
     records: () => lab.remotePaths().filter(p => p.includes("/conflicts/")).map(p => JSON.parse(lab.remoteText(p))).map(({ path, kind }) => [path, kind]),
     rename(from, to, device = alice) { device.rename(from, to); device.engine.noteRenames([[from, to]]); },
     remove(p) { alice.remove(p); alice.engine.noteDeletion(p); },
@@ -165,24 +165,21 @@ test("a page that is deleted after its rename, and the new page that gets its na
   assert.deepEqual(records().sort(), [[DRAFT, "deleted"], [PLAN, "deleted"]]);
 });
 
-for (const [what, before, from, to] of [
-  ["the page", [PLAN, "notes/Plan.md"], "notes/Plan.md", "archive/Plan.md"],
-  ["the folder it leaves", ["notes", "Notes"], "Notes/plan.md", "archive/plan.md"],
-  ["the folder it goes to", ["archive", "Archive"], PLAN, "Archive/plan.md"],
+for (const [what, before, from, to, draft] of [
+  ["the page", [PLAN, "notes/Plan.md"], "notes/Plan.md", "archive/Plan.md", DRAFT],
+  ["the folder it leaves", ["notes", "Notes"], "Notes/plan.md", "archive/plan.md", "Notes/draft.md"],
+  ["the folder it goes to", ["archive", "Archive"], PLAN, "Archive/plan.md", DRAFT],
 ]) {
-  test(`a page that is renamed and changed within seconds stays one page where Git still has an older letter case of the name, because it was changed while Obsidian was closed: of ${what}`, async t => {
-    const { team, alice, bob, text, pages, records, news, rename } = await teamOf(t);
+  test(`a page that is renamed and changed within seconds stays one page where Git still has an older letter case of the name, because another program changed it a moment before: of ${what}`, async t => {
+    const { team, alice, bob, text, pages, records, rename } = await teamOf(t);
     if (alice.git("config", "--type=bool", "--default=false", "core.ignorecase").trim() !== "true") { t.skip("Git sees the new letter case on this disk"); return; }
     alice.rename(...before);
-    await team.run(["alice", "bob"]);
-    assert.deepEqual([pages(), news()], [[DRAFT, PLAN], []], "the team keeps the old spelling");
     rename(from, to);
     alice.edit(to, byAlice);
     bob.edit(PLAN, byBob);
     await team.run(["alice", "bob"]);
     await team.settle();
-    const NEW = to.replace("Archive/", "archive/");
-    assert.deepEqual([pages(), text(NEW), records()], [[NEW, DRAFT].sort(), byBob(byAlice(TEXT)), []]);
+    assert.deepEqual([pages(), text(to), records()], [[to, draft].sort(), byBob(byAlice(TEXT)), []]);
   });
 }
 
@@ -197,7 +194,7 @@ test("a page stays one page when the letter case of its folder and of its own na
   bob.edit(PLAN, byBob);
   await team.run(["alice", "bob"]);
   await team.settle();
-  assert.deepEqual([pages(), text(NEW), records()], [[NEW, DRAFT].sort(), byBob(byAlice(TEXT)), []]);
+  assert.deepEqual([pages(), text(NEW), records()], [[NEW, "Notes/draft.md"].sort(), byBob(byAlice(TEXT)), []]);
 });
 
 test("a new letter case that somebody stages by hand leaves the page one page, with what both wrote in it", async t => {
