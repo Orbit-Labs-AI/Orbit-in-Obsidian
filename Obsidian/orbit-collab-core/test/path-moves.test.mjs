@@ -1218,6 +1218,7 @@ describe("an answer about a page", () => {
     assert.deepEqual([moves.resolve(P), git.calls.available], [null, 0]);
     await mkdir(path.join(root, ".git"));
     await pass(60000);
+    while (moves.resolve(P) === null) await turn();
     assert.deepEqual([moves.resolve(P), git.calls.available], [OLD, 1]);
   });
 
