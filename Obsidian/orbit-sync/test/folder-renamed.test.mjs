@@ -20,6 +20,7 @@ async function folders(t) {
   vault.on("rename", (file, old) => noteRename.call({ engine }, file, old));
   return {
     team, alice, bob, told,
+    renameNow: (from, to) => vault.rename(vault.getAbstractFileByPath(from), to),
     rename: (from, to) => team.clock.until(vault.rename(vault.getAbstractFileByPath(from), to)),
     pages: () => Object.fromEntries(team.lab.remotePaths().filter(path => /(plan|week|day)\.md$|\/conflicts\//.test(path)).map(path => [path, team.lab.remoteText(path)])),
   };
@@ -52,6 +53,23 @@ for (const [what, steps, places] of [
       assert.deepEqual(pages(), Object.fromEntries([PLAN, WEEK, DAY].map((text, i) => [places[i], byBob(byAlice(text))])));
     });
   }
+}
+
+for (const [when, command] of [["reads its files", "git update-index"], ["is written", "git commit-tree"], ["is sent", "git push"]]) {
+  test(`a folder that moves in Obsidian just before a commit ${when} keeps its pages whole, with what was written before and after and what another member wrote`, async t => {
+    const { team, alice, bob, told, pages, renameNow } = await folders(t), before = text => text.replace("Line 6 ", "Line 6, before the move, ");
+    alice.edit("notes/plan.md", before);
+    alice.faults.before(command, {}, async () => {
+      await renameNow("notes", "archive/2026");
+      alice.edit("archive/2026/plan.md", byAlice);
+    });
+    await alice.sync("change");
+    assert.equal(told.length, 3);
+    bob.edit("notes/plan.md", byBob);
+    await team.run(["alice", "bob"]);
+    await team.converged();
+    assert.deepEqual(pages(), { "archive/2026/plan.md": byBob(byAlice(before(PLAN))), "archive/2026/weeks/week.md": WEEK, "archive/2026/weeks/days/day.md": DAY });
+  });
 }
 
 test("a page that is written anew right after its folder got a name that is not synced stays with the team", async t => {
