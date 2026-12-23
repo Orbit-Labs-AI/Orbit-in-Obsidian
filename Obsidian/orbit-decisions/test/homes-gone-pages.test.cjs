@@ -77,6 +77,20 @@ describe("a vote whose page was deleted, with another place that no longer exist
     }
   });
 
+  it("a page that a pull is still moving keeps the vote open although its other page was deleted, until the page itself is deleted", async t => {
+    const w = await world(t);
+    await w.add("Notes/A.md"); await w.add("Notes/C.md"); await w.commit({ status: "A", path: "Notes/A.md" }, { status: "A", path: "Notes/C.md" });
+    await w.drop("Notes/C.md"); await w.commit({ status: "D", oldPath: "Notes/C.md" });
+    await w.drop("Notes/A.md");
+    assert.equal(w.bound(), false, "the old name is gone, the commit is not read yet");
+    await w.commit({ status: "R", oldPath: "Notes/A.md", path: "Notes/B.md", text: BLOCK });
+    assert.equal(w.bound(), false, "the commit is read, the new name is not on this device yet");
+    await w.add("Notes/B.md");
+    assert.equal(w.bound(), false, "at its new name");
+    await w.drop("Notes/B.md"); await w.commit({ status: "D", oldPath: "Notes/B.md" });
+    assert.equal(w.bound(), true);
+  });
+
   it("a page that a pull renamed counts with the text at its new place, so a block that was taken out there keeps no vote open", async t => {
     const w = await world(t);
     await w.add("Notes/A.md"); await w.add("Notes/C.md"); await w.commit({ status: "A", path: "Notes/A.md" }, { status: "A", path: "Notes/C.md" });

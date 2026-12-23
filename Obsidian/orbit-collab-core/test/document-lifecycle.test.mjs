@@ -189,4 +189,18 @@ describe("DocumentLifecycle", () => {
     assert.deepEqual(setup.lifecycle.deletedPaths(), []);
     setup.moves.dispose(); setup.lifecycle.dispose();
   });
+
+  it("tells a page that Git has and this vault lacks, also at a new name and while a pull lands, from one that Git never had or deleted", async () => {
+    const setup = await lifecycleOn([commit(1, [add("Notes/kept.md", 1), add("Notes/gone.md", 2)]), commit(2, [remove("Notes/gone.md", 2)])], { paths: ["Notes/kept.md"] });
+    const awaited = path => setup.lifecycle.status(path).awaited === true;
+    assert.deepEqual(["Notes/kept.md", "Notes/gone.md", "Notes/copy.md"].map(awaited), [false, false, false]);
+    setup.app.emitWorkspace("orbit-sync:pulling", { before: sha(2), target: sha(3) });
+    setup.app.files.delete("Notes/kept.md");
+    assert.equal(awaited("Notes/kept.md"), true, "while the pull lands");
+    await commitAndRefresh(setup, 3, [rename("Notes/kept.md", "Notes/new.md", 1)]);
+    assert.equal(awaited("Notes/kept.md"), true, "before the new name is here");
+    setup.app.files.add("Notes/new.md");
+    assert.deepEqual([setup.lifecycle.status("Notes/kept.md").state, awaited("Notes/kept.md")], ["moved", false]);
+    setup.moves.dispose(); setup.lifecycle.dispose();
+  });
 });

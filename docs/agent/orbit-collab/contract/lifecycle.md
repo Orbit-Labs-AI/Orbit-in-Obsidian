@@ -61,7 +61,7 @@ Source: `Obsidian/orbit-collab-core/` (`lifecycle-service.js`, `lifecycle-steps.
 | `moved` | Its page stands at another path |
 | `archived` | Its page went into an archive |
 | `deleted` | Git shows that its page was deleted, and it stands nowhere else |
-| `unknown` | The file is missing and no commit that Orbit has read says why, it is not clear which of two pages of this name is meant, or Orbit does not read this folder |
+| `unknown` | The file is missing and no commit that Orbit has read says why, it is not clear which of two pages of this name is meant, or Orbit does not read this folder. With `awaited: true`, Git still has the page and only this device lacks its file, as in the middle of a pull |
 
 ## What belongs to a page
 
