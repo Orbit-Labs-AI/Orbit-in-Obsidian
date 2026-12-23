@@ -1,7 +1,7 @@
 "use strict";
 
 const gitHistory = require("./git-history"), { GitHistory, gitBinary, watchHead } = gitHistory;
-const { hiddenPath } = require("./markdown");
+const { archivedPath, hiddenPath } = require("./markdown");
 const { changeBus } = require("../orbit-core/runtime/change-bus");
 const { storeRetry } = require("../orbit-core/storage/store-retry");
 const { PageStays, SHA, inOrder, namesIn, nfc, stepOf } = require("./page-stays");
@@ -191,6 +191,7 @@ class PathMoves {
   history(p) {
     return this.pages.way(p).filter(m => m.from !== m.to).map(({ from, to, by }) => ({ from, to, at: by.at, login: by.login || null, sha: by.sha || null }));
   }
+  cameBack(p) { return this.pages.way(p).some(({ from, to }) => nfc(from) === nfc(to) || archivedPath(from, this.app)); }
   list() { return this.pages.moves().map(moveOf); }
   departures(p, { since = null } = {}) {
     return this.pages.departures(p).filter(exit => exit.to && nfc(exit.to.path) !== nfc(p) && (since === null || stepOf(exit).at >= since)).reverse()

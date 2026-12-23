@@ -21,11 +21,12 @@ const { syncRuns, withSyncHold, settleHold } = require("./sync-hold");
 const { stateOnDisk } = require("./operation-state");
 const { documentIdIn, evidenceOf, filesBelow, takeInOneTurn } = require("./file-evidence");
 const { _p: { at } } = require("./path-moves");
-const { pathKey, plan, scan, evaluate, pointersOf, createRegistry, builtInProviders, graphOf, _ } = require("./reference-providers");
+const { pathKey, plan, scan, evaluate, isLocked, pointersOf, createRegistry, builtInProviders, graphOf, _ } = require("./reference-providers");
 const { directories, loadRecords, statK } = require("./lifecycle-load");
 const { promotedKey, resolveFacts, stampFor, unfinished } = require("./lifecycle-facts");
 const { STEP_DO, STEP_UNDO, ownRecord, readForUndo, requireReadable } = require("./lifecycle-items");
 const { plannedReturn, isStillConfirmed, isMovedBack, withoutEffect, leftForOthers } = require("./lifecycle-returns");
+const { regained } = require("./lifecycle-regained");
 const { AWAY_MS, LifecycleMonitor, buildRank, compareRank, digestOf, electDevice, lastStamp, lsG, lsS } = require("./lifecycle-monitor");
 const { Retries } = require("./lifecycle-retries");
 const {
@@ -508,9 +509,28 @@ class LifecycleService {
     requireReadable(gone.length - records.length + open.filter(i => this.held(i.kind, i.id)).length);
     return this.graph(records);
   }
+  recordsNow(extra = []) {
+    const pl = this.plugin, app = this.app, ws = pl.workspaceService, jn = pl.journal, a = this.actor(), fs0 = this.facts(), homes = new Map();
+    for (const [p, ids] of Object.entries(safe(() => app.plugins?.plugins?.["orbit-decisions"]?.api?.placements?.(), {}))) for (const id of A(ids)) push(homes, id, p);
+    return {
+      onProviderError: (kind, error) => warn(pl, "provider-failed", error, { kind }),
+      actor: a, admin: Boolean(a && pl.isAdmin?.(a)), native: safe(() => ws?.list?.(), []),
+      journal: Object.fromEntries(S("task decision comment ballot reaction").map(k => [k, [...safe(() => jn?.list?.(k), []), ...extra.filter(r => r.kind === k)]])),
+      purged: (k, id) => safe(() => jn?.purged?.has?.(`${k}/${id}`) === true, false),
+      reviews: safe(() => pl.reviewService?.list?.(), []),
+      exists: p => this.exists(p), archived: p => archivedPath(p, app), moves: pl.moves, resolve: (p, written) => this.follow(p, written), places: (p, written) => this.placesOf(p, written),
+      status: p => pl.lifecycle?.status?.(p) || null, tombstone: p => fs0.tombstones.get(pathKey(p)) || null,
+      canEdit: p => this.can("edit", p), personalTaskPath: isPersonalTaskPath,
+      taskNotePath: p => sWithin(p, place("tasks")), decisionHomes: id => homes.get(id) || [],
+    };
+  }
+  itemGraph(keys) {
+    const now = this.recordsNow(), named = (kind, records) => A(records).filter(({ id }) => keys.has(kind + ":" + id));
+    return graphOf({ ...now, native: named("task", now.native), journal: { task: named("task", now.journal.task), decision: named("decision", now.journal.decision) } }, this.registry);
+  }
   async graph(extra = []) {
-    const pl = this.plugin, app = this.app, ws = pl.workspaceService, jn = pl.journal, a = this.actor(), fs0 = this.facts();
-    const files = [], links = [], anchors = [], homes = new Map(), isAtt = p => !/\.(md|canvas)$/i.test(p);
+    const pl = this.plugin, app = this.app, ws = pl.workspaceService, jn = pl.journal;
+    const files = [], links = [], anchors = [], isAtt = p => !/\.(md|canvas)$/i.test(p);
     const priv = safe(() => T(pl.access?.context?.()?.protection?.privateFolder), ""), skip = p => hiddenPath(p) || within(p, priv);
     const canvasChange = this.canvases.lastChange, unchecked = [];
     let boards = [];
@@ -534,21 +554,35 @@ class LifecycleService {
         if (m) anchors.push({ topic: m[1], file: base(p), path: p });
       }
     } catch {}
-    for (const [p, ids] of Object.entries(safe(() => app.plugins?.plugins?.["orbit-decisions"]?.api?.placements?.(), {}))) for (const id of A(ids)) push(homes, id, p);
     try { boards = (await ws?.boardLayout?.())?.nodes || []; } catch {}
     if (canvasChange !== this.canvases.lastChange) unchecked.push(this.canvases.lastChange.path);
     if (unchecked.length) warn(pl, "canvas-unchecked", null, { count: unchecked.length, paths: unchecked.slice(0, 5) });
-    return graphOf({
-      onProviderError: (kind, error) => warn(pl, "provider-failed", error, { kind }),
-      canvasChange, unchecked, actor: a, admin: Boolean(a && pl.isAdmin?.(a)), files, links, native: safe(() => ws?.list?.(), []),
-      journal: Object.fromEntries(S("task decision comment ballot reaction").map(k => [k, [...safe(() => jn?.list?.(k), []), ...extra.filter(r => r.kind === k)]])),
-      purged: (k, id) => safe(() => jn?.purged?.has?.(`${k}/${id}`) === true, false),
-      reviews: safe(() => pl.reviewService?.list?.(), []), boards, anchors, cold: safe(() => jn?.coldTopics?.({})?.topics, []),
-      exists: p => this.exists(p), archived: p => archivedPath(p, app), moves: pl.moves, resolve: (p, written) => this.follow(p, written), places: (p, written) => this.placesOf(p, written),
-      status: p => pl.lifecycle?.status?.(p) || null, tombstone: p => fs0.tombstones.get(pathKey(p)) || null,
-      canEdit: p => this.can("edit", p), personalTaskPath: isPersonalTaskPath,
-      taskNotePath: p => sWithin(p, place("tasks")), decisionHomes: id => homes.get(id) || [],
-    }, this.registry);
+    return graphOf({ ...this.recordsNow(extra), canvasChange, unchecked, files, links, boards, anchors, cold: safe(() => jn?.coldTopics?.({})?.topics, []) }, this.registry);
+  }
+  isReturned(p) {
+    const at0 = nfc(p), { tracked, recorded, returns } = this.facts(), { moves } = this.plugin;
+    if (!this.docLive(p) || moves?.isRead?.(p) === false) return false;
+    const isAway = ({ op, entry }) => nfc(entry.path) === at0 && !recorded.get(op.id)?.has(at0) && !this.docBack(entry, op);
+    return !(tracked.get(at0) || []).some(isAway) && (returns.has(at0) || Boolean(parentIn(returns, p)) || moves?.cameBack?.(p) === true);
+  }
+  regained(isBack) { return regained(this.operations(), this.facts(), keys => this.itemGraph(keys), isBack); }
+  regainedNow() {
+    const facts = this.facts(), revision = this.plugin.journal?.revision?.();
+    if (this.regainedAt?.facts !== facts || this.regainedAt.revision !== revision) this.regainedAt = { facts, revision, parts: this.regained(p => this.isReturned(p)) };
+    return this.regainedAt.parts;
+  }
+  async thawArchived() {
+    const { reverted, revived } = this.facts(), inForce = this.operations().filter(o => o.action !== "restore" && live(o) && !reverted.has(o.id));
+    await readForUndo(this.plugin.api, inForce.flatMap(o => o.items.filter(i => i.choice === "archive" && !revived.get(o.id)?.has(ik(i))))).catch(error => warn(this.plugin, "thaw-failed", error));
+  }
+  giveBackItems(id, part) { return this.undo(this.records.get(id), { ...part, attachments: [], isWhole: false }); }
+  async giveBackShared(restores) {
+    const pages = new Set(restores.flatMap(o => o.documents.map(d => nfc(d.to || d.path)))), given = [];
+    try {
+      await this.thawArchived();
+      for (const [id, part] of this.regained(p => this.docLive(p) && (pages.has(nfc(p)) || Boolean(parentIn(pages, p))))) given.push(await this.withSync(() => this.giveBackItems(id, part), { operationId: id }));
+    } catch (error) { warn(this.plugin, "shared-items-failed", error, { operations: restores.map(o => o.id) }); }
+    return given;
   }
 
   chMap(ch) {
@@ -749,7 +783,7 @@ class LifecycleService {
     let fresh = null, last = first;
     const after = op => (fresh ||= (async () => {
       const g = await this.graph(), f = resolveFacts([...this.records.values()].filter(o => o.id !== op.id), this.view());
-      return { g, live: evaluate(g, { pins: f.kept, archived: f.archived }).live };
+      return { g, ...evaluate(g, { pins: f.kept, archived: f.archived }) };
     })());
     return {
       ...this.finder(), explain,
@@ -761,7 +795,12 @@ class LifecycleService {
         if (i.step === "promote") sure();
         return STEP_DO[i.step](plugin.api, i, { own, sure, isWritten: Boolean(plugin.journal?.written?.(i.kind, i.id, own)), workspace: plugin.workspaceService });
       },
-      isLost: async (op, i) => !(await after(op)).live.has(ik(i)),
+      isLost: async (op, i) => {
+        const { g, live: stays, dead } = await after(op), key = ik(i), n = g.nodes.get(key);
+        if (stays.has(key) || !n || !isLocked(n, dead.get(key))) return !stays.has(key);
+        if (n.home && this.refusal("edit", n.home.path)?.reason === "loading") throw new Halted(t("Access rules are still loading. Wait a moment and try again."));
+        return false;
+      },
       isFree: async (op, p) => { const { g } = await after(op); return !g.unchecked.length && g.canvasChange === this.canvases.lastChange && !this.isUsed(p) && ![...(g.usersOf.get(pathKey(p)) || [])].some(user => g.docs.get(user)?.state === "live"); },
       forget: async (op, pages) => {
         const store = taskStoreOf(this.app), recorded = this.facts().recorded.get(op.id);
@@ -905,12 +944,12 @@ class LifecycleService {
     let dirty = false, next = Infinity;
     for (const op of this.operations()) {
       if (op.action === "restore" || !live(op) || this.disposed) continue;
-      const { documents, pending } = this.undoWork(op);
-      if (!documents.length && !pending.length) { this.waits.delete(op.id); if (seen[op.id]) { delete seen[op.id]; dirty = true; } continue; }
+      const { documents, pending, regained: more } = this.undoWork(op);
+      if (!documents.length && !pending.length && !more) { this.waits.delete(op.id); if (seen[op.id]) { delete seen[op.id]; dirty = true; } continue; }
       const v = undoDue(op, { actor: a, admin: adm, now, firstSeen: seen[op.id] || 0 });
       if (v.firstSeen && seen[op.id] !== v.firstSeen && op.actor !== a) { seen[op.id] = v.firstSeen; dirty = true; }
       if (!v.due) { if (adm) next = Math.min(next, v.firstSeen + UNDO_TAKEOVER_MS - now); continue; }
-      const what = JSON.stringify([documents.map(d => d.path), pending, this.plugin.journal?.revision?.()]), wait = this.waits.get(op.id);
+      const what = JSON.stringify([documents.map(d => d.path), pending, more, this.plugin.journal?.revision?.()]), wait = this.waits.get(op.id);
       if (this.applying || (wait?.what === what && now < wait.at)) { next = Math.min(next, wait ? wait.at - now : FIRST_RETRY_MS); continue; }
       const isDone = await this.finishUndo(op.id, a);
       if (isDone) this.waits.delete(op.id);
@@ -946,6 +985,9 @@ class LifecycleService {
           const open = await this.stillOpen(id, restore);
           if (open) await this.recordUndo(op, await this.finishRestore(id, open));
         }
+        if (back.length) await this.thawArchived();
+        const more = this.undoWork(op).regained;
+        if (more) await this.recordUndo(op, await this.giveBackItems(id, more));
       }, { operationId: id }));
       return !this.facts().pending.has(id);
     } catch (e) {
@@ -955,7 +997,7 @@ class LifecycleService {
   }
   undoWork(op) {
     const f = this.facts(), recorded = f.recorded.get(op.id), back = new Set((f.reverted.has(op.id) ? op.documents.map(d => d.path) : f.returned.get(op.id) || []).map(nfc));
-    return { documents: op.documents.filter(d => !recorded?.has(nfc(d.path)) && back.has(nfc(d.path))), pending: [...(f.pending.get(op.id)?.keys() || [])] };
+    return { documents: op.documents.filter(d => !recorded?.has(nfc(d.path)) && back.has(nfc(d.path))), pending: [...(f.pending.get(op.id)?.keys() || [])], regained: this.regainedNow().get(op.id) || null };
   }
   async recordUndo(op, restore) {
     const ps = restore.documents.map(d => d.path);
@@ -1134,6 +1176,9 @@ class LifecycleService {
       if (op.action === "delete") settings.push(...this.documentsAt(op, taken).filter(d => evidenceFor(op, d.path).doc).map(d => d.path));
       for (const { entry, from, home, now, why } of taken) if (from && !moves.has(from)) moves.set(from, { from, to: await this.freePlace(home), op: op.id, path: entry.path, pages: now.holds ? [...now.files.keys()].filter(isPage).length : 1, ...(why ? { why } : {}) });
     }
+    const going = new Set(rows.filter(isAllowed).flatMap(({ entry, from, home, path }) => [entry.path, from, home, path]).filter(Boolean).map(nfc));
+    await this.thawArchived();
+    for (const part of this.regained(p => going.has(nfc(p)) || Boolean(parentIn(going, p))).values()) for (const i of part.items) items.set(ik(i), i);
     const unsure = rows.filter(row => row.why).map(row => ({ path: row.from || row.path, why: row.why, reason: this.whyNot(row, row.op) }));
     const here = [...new Set(rows.filter(row => !row.from && isAllowed(row)).flatMap(({ path, now }) => (now.holds ? [...now.files.keys()].filter(isPage) : [path])))];
     return { dryRun: true, operations: parts.map(({ op }) => op.id), moves: [...moves.values()], here, missing, unsure, settings: [...new Set(settings)], items: [...items.values()], attachments };
@@ -1161,7 +1206,7 @@ class LifecycleService {
       }
       const left = run.left.filter(row => !run.places.has(row.path));
       if (!operations.length) throw refused(left[0]?.reason || t("No archive or deletion of {path} can be restored.", { path: operation || path }), "CONFLICT");
-      return { operations, left };
+      return { operations: [...operations, ...await this.giveBackShared(operations)], left };
     })).catch(e => { if (e?.isHalt && !this.disposed) this.sched(); throw e; });
     await this.reconcile().catch(error => warn(this.plugin, "reconcile-failed", error));
     return { dryRun: false, ...result };
@@ -1268,7 +1313,7 @@ class LifecycleService {
       }
       if (!docs.length) continue;
       docs.forEach(p => gone.add(p));
-      const locked = !n.may.archive, choice = locked || (exp.get(f.key) === "keep" && n.may.keep) ? "keep" : "archive";
+      const locked = isLocked(n, f.reason), choice = locked || (exp.get(f.key) === "keep" && n.may.keep) ? "keep" : "archive";
       const cat = f.reason === "chain" ? "chain" : n.category;
       counts[cat] ||= { items: 0, keep: 0, archive: 0, delete: 0 };
       counts[cat].items++;
