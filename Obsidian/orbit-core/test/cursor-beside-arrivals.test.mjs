@@ -5,12 +5,17 @@ import loader from "../../orbit-testkit/loader.cjs";
 
 const { showText } = loader.createSandbox({}).source("orbit-core/storage/pane-text.js");
 
-function afterArrival(marked, next) {
-  const [before, behind] = marked.split("|"), text = before + behind, editor = createEditor({ text });
+function arrive(text, next, from, to = from) {
+  const editor = createEditor({ text });
   const view = { editor, data: text, lastSavedData: text, saving: false, dirty: false, getMode: () => "source", getViewData: () => editor.getValue(), setViewData() {} };
-  editor.setCursor(editor.offsetToPos(before.length));
+  editor.setSelection(editor.offsetToPos(from), editor.offsetToPos(to));
   assert.equal(showText(view, next), true);
   assert.equal(editor.getValue(), next);
+  return editor;
+}
+
+function afterArrival(marked, next) {
+  const [before, behind] = marked.split("|"), editor = arrive(before + behind, next, before.length);
   const at = editor.posToOffset(editor.getCursor());
   return next.slice(0, at) + "|" + next.slice(at);
 }
@@ -32,4 +37,14 @@ test("a cursor at the end of lines that a colleague turns into more lines stays 
     ["one\ntwo|\n\nthree\n", "One.\n\nTwo more\n\nthree\n", "One.\n\nTwo more|\n\nthree\n"],
     ["- [ ] one\n- [ ] two|\n\nthree\n", "- [ ] One.\n- [ ] more\n- [ ] Two more\n\nthree\n", "- [ ] One.\n- [ ] more\n- [ ] Two more|\n\nthree\n"],
   ]) assert.equal(afterArrival(before, next), after);
+});
+
+test("words that a member has selected stay selected when a colleague changes their line and the one beside it", () => {
+  for (const [before, next, words] of [
+    ["- [ ] one\n- [ ] two\n- [ ] three\n", "- [ ] one (Mon)\n- [ ] two (Tue)\n- [ ] three\n", "two"],
+    ["- [ ] 买菜\n- [ ] 开周会\n", "- [ ] 买菜（周一）\n- [ ] 开周会（周二）\n", "周会"],
+  ]) {
+    const from = before.indexOf(words);
+    assert.equal(arrive(before, next, from, from + words.length).getSelection(), words);
+  }
 });
