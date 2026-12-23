@@ -420,6 +420,14 @@ describe("a name that more than one page had", () => {
     () => [commit(1, [add(P, 1)]), commit(2, [remove(P, 1)]), commit(3, [add(P, 2)]), commit(4, [rename(P, OLD, 2)]), commit(5, [add(P, 1), add("Work/Copy.md", 1)], { login: "bob", at: T0 + 30 * 86400000 })],
     moves => assert.deepEqual([moves.resolve(P, at(1)), moves.resolve(P, at(3)), moves.history("Work/Copy.md"), moves.trail(P, at(1)), moves.trail(P, at(3))], [P, OLD, [], [P], [OLD]]), { paths: [P, OLD, "Work/Copy.md"] });
 
+  inOneAndInSteps("goes on with each of two pages with the same text that were deleted together, when both are put back",
+    () => [commit(1, [add(P, 1), add(OLD, 1)]), commit(2, [remove(P, 1), remove(OLD, 1)]), commit(3, [add(P, 2)]), commit(4, [rename(P, "Notes/Other.md", 2)]), commit(5, [add(P, 1), add(OLD, 1)]), commit(6, [rename(P, NEW, 1)])],
+    moves => assert.deepEqual([moves.resolve(P, at(1)), moves.trail(P, at(1)), moves.resolve(OLD, at(1)), moves.resolve(P, at(3))], [NEW, [NEW], OLD, "Notes/Other.md"]), { paths: [NEW, OLD, "Notes/Other.md"] });
+
+  for (const [then, more, place] of [["", [], P], [" and renamed", [commit(6, [rename(P, NEW, 2)])], NEW]]) inOneAndInSteps("goes on with the page that is written anew there" + then + ", also when the old page had been put back once before it was deleted for good",
+    () => [commit(1, [add(P, 1)]), commit(2, [remove(P, 1)]), commit(3, [add(P, 1)]), commit(4, [remove(P, 1)]), commit(5, [add(P, 2)]), ...more],
+    moves => assert.deepEqual([moves.resolve(P, at(1)), moves.resolve(P, at(3))], [place, place]), { paths: [place] });
+
   it("is followed when a reference tells its time, to the page that had it then", async t => {
     const pages = [commit(1, [add(P, 1)]), commit(2, [rename(P, OLD, 1)]), commit(3, [add(P, 2)])];
     const gone = await read(t, [...pages, commit(4, [remove(P, 2)])]), moved = await read(t, [...pages, commit(4, [rename(P, NEW, 2)])]);
@@ -634,6 +642,15 @@ describe("a history that several members wrote at once", () => {
       answers.push([moves.resolve(P), moves.resolve(P, { sure: true }), lifecycle.status(P).state, moves.history(OLD).map(m => m.from), moves.list().length]);
     }
     for (const answer of answers) assert.deepEqual(answer, [null, null, "unknown", [P], 1]);
+  });
+
+  it("links a page that two members put back at the same time in the same way, whichever side is read first", async t => {
+    const history = [on([], commit(1, [add(P, 1)])), on([1], commit(2, [remove(P, 1)])), on([2], commit(3, [add(P, 1)])), on([2], commit(4, [add(P, 1)], { login: "bob" })), on([4], commit(5, [remove(P, 1)], { login: "bob" })), on([5], commit(6, [add(P, 1)], { login: "bob" })), on([3, 6], commit(7, []))], links = [];
+    for (const newestSideFirst of [false, true]) {
+      const { moves } = await opened(t, branchedGit(history, { head: sha(7), newestSideFirst }), [P]);
+      links.push(moves.pages.all.flatMap(({ came, left }) => left.map(({ by, to }) => [came, by, to.came].map(step => Number(step.sha)).join(" "))).sort());
+    }
+    assert.deepEqual(links, [["1 2 3", "1 2 4", "4 5 6"], ["1 2 3", "1 2 4", "4 5 6"]]);
   });
 
   it("leads a record to the page that its writer knew by that name, told by the commit that brought the record and not by a clock", async t => {

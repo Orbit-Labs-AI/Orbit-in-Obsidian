@@ -14,6 +14,7 @@ const stepOf = exit => (exit.pasted ? exit.to.came : exit.by);
 const byStep = (a, b) => inOrder(stepOf(a), stepOf(b));
 const byArrival = (a, b) => inOrder(a.came, b.came) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 const isHere = stay => !stay.left.length;
+const isElsewhere = stay => stay.left.some(exit => exit.to && nfc(exit.to.path) !== nfc(stay.path));
 const hasText = blob => Boolean(blob) && !EMPTY_FILES.has(blob);
 const isRecord = path => /\.jsonl?$/i.test(path) && inStore(path), isOfPages = ({ path, oldPath }) => !(isRecord(path) && isRecord(oldPath || path));
 const eventIn = ({ status, path }) => (status === "A" && placeOf(path)?.key === "events" && /([0-9a-f-]{36})\.json$/i.exec(path)?.[1]) || "";
@@ -56,7 +57,8 @@ class PageStays {
     return !pages.length || pages.some(page => page.left.some(exit => exit.by.sha && knows(commit, exit.by)));
   }
   putBack(blob, by, path) {
-    return (this.cuts.get(blob) || []).flat().filter(({ stay, exit }) => nfc(stay.path) === nfc(path) && knows(by, exit.by) && !(exit.to && knows(by, exit.to.came)));
+    const isBack = (stay, cut) => stay.left.some(exit => exit.by === cut && exit.to && knows(by, exit.to.came));
+    return this.at(path).flatMap(stay => once(stay.left.filter(exit => exit.blob === blob && knows(by, exit.by) && !isBack(stay, exit.by)), exit => exit.by).map(exit => ({ stay, exit })));
   }
   cutOf(blob, by, here = []) {
     if (here.length) return here.length === 1 ? here[0] : [];
@@ -123,9 +125,17 @@ class PageStays {
     const isSeen = exit => (came ? exit.by !== came && Boolean(exit.by.sha) && knows(came, exit.by) : Boolean(known) && knows(known, exit.by));
     return stays.find(stay => !stay.left.some(isSeen) && (isHere(stay) || stay.left.some(isLater))) || null;
   }
+  turnsAt(path, record) {
+    const stays = [...this.at(path)].sort(byArrival), turns = [];
+    for (let stay = this.pageSince(path, record); stay && !turns.includes(stay);) {
+      turns.push(stay);
+      stay = isHere(stay) || isElsewhere(stay) ? null : stay.left.find(exit => exit.to)?.to || stays[stays.indexOf(stay) + 1];
+    }
+    return turns;
+  }
   pageFor(path, record) {
-    const page = this.pageSince(path, record), stays = [...this.at(path)].sort(byArrival);
-    return (page && stays.slice(stays.indexOf(page)).find(stay => isHere(stay) || stay.left.some(exit => exit.to))) || null;
+    const page = this.turnsAt(path, record).at(-1);
+    return page && (isHere(page) || isElsewhere(page)) ? page : null;
   }
   whereabouts(path, exists, page = null) {
     const pages = page ? [page] : this.last(path);
