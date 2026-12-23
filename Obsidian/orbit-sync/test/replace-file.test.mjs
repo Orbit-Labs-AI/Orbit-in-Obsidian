@@ -4,17 +4,22 @@ import { createRequire } from "node:module";
 
 import { everyCrash } from "../../orbit-testkit/crash.mjs";
 import { createMemoryDisk } from "../../orbit-testkit/disk.mjs";
+import loader from "../../orbit-testkit/loader.cjs";
 
-const { replaceFile, place } = createRequire(import.meta.url)("../src/replace-file.js");
+const { replaceFile, replaceAtOnce, place } = createRequire(import.meta.url)("../src/replace-file.js");
 
 const NOTE = "notes/a.md", NEW = "scratch/new/a.md", OLD = "scratch/old/a.md";
 const FILES = { [NOTE]: "the old text\n", [NEW]: "the new text\n" };
 const NEVER_LINKS = ["ENOTSUP", "EPERM", "EXDEV"];
+const SAVED = "saved in between\n", NEWEST = "saved once more\n";
 
-const swap = (disk, { fresh = NEW, expected = FILES[NOTE], missing = true } = {}) => replaceFile(disk.fs.promises, {
+const swap = (disk, { fresh = NEW, expected = FILES[NOTE], missing = true, replace = replaceFile, ...options } = {}) => replace(disk.fs.promises, {
   file: disk.at(NOTE), fresh: fresh && disk.at(fresh), claim: disk.at(OLD),
-  holds: async taken => (taken === null ? missing : (await disk.fs.promises.readFile(taken, "utf8")) === expected),
+  holds: async taken => (taken === null ? missing : (await disk.fs.promises.readFile(taken, "utf8")) === expected), ...options,
 });
+const onWindows = disk => loader.createSandbox({}, { builtins: disk.builtins(), globals: disk.globals() }).source("orbit-sync/src/replace-file.js").replaceAtOnce;
+const atOnce = (disk, options) => swap(disk, { replace: disk.platform === "win32" ? onWindows(disk) : replaceAtOnce, ...options });
+const refuseLinks = (disk, code = "ENOTSUP") => { disk.faults.fail("link", { code, times: Infinity }); return disk; };
 const everywhere = disk => disk.paths().map(name => disk.text(name));
 
 async function atEveryStep(files, run) {
@@ -142,6 +147,164 @@ describe("a file that is replaced", () => {
     disk.outside.remove(NOTE);
     disk.outside.write(`${NOTE}/inside.md`, "inside\n");
     assert.equal(await replaceFile(disk.fs.promises, { file: disk.at(NOTE), fresh: disk.at(NEW), claim: disk.at(OLD), holds: async () => false }), false);
+    assert.equal(disk.text(`${NOTE}/inside.md`), "inside\n");
+  });
+});
+
+describe("a file that is replaced at once, so that its name is never empty", () => {
+  const DISKS = { "a Mac": () => createMemoryDisk(FILES), Windows: () => createMemoryDisk(FILES, { platform: "win32" }), ...Object.fromEntries([...NEVER_LINKS, "EISDIR", "UNKNOWN", "EMLINK"].map(code => [`a disk that keeps no second names (${code})`, () => refuseLinks(createMemoryDisk(FILES), code)])) };
+
+  for (const [name, open] of Object.entries(DISKS)) {
+    it(`is the new one afterwards, with the new one's permissions, and was the old or the new one at every moment (${name})`, async () => {
+      const disk = open(), seen = new Set();
+      disk.fs.chmodSync(disk.at(NEW), 0o755);
+      disk.faults.after("*", { times: Infinity }, () => seen.add(disk.text(NOTE)));
+      assert.equal(await atOnce(disk), true);
+      assert.deepEqual([...seen], [FILES[NOTE], FILES[NEW]]);
+      assert.deepEqual(disk.tree(), { [NOTE]: FILES[NEW] });
+      assert.equal(disk.fs.statSync(disk.at(NOTE)).mode & 0o777, 0o755);
+    });
+
+    it(`is the old or the new one wherever the program ends (${name})`, async () => {
+      const seen = new Set();
+      await everyCrash({
+        start: () => { const disk = open(); return { disk, restart: () => disk.restart() }; },
+        run: ({ disk }) => atOnce(disk),
+        check: ({ disk }) => { seen.add(disk.text(NOTE)); assert.ok([FILES[NOTE], FILES[NEW]].includes(disk.text(NOTE)), `it holds ${disk.text(NOTE)}`); },
+      });
+      assert.deepEqual([...seen].sort(), [FILES[NEW], FILES[NOTE]].sort());
+    });
+
+    it(`stays as it is, down to the same file, when it holds something else (${name})`, async () => {
+      const disk = open(), before = disk.fs.statSync(disk.at(NOTE)).ino;
+      assert.equal(await atOnce(disk, { expected: "another text\n" }), false);
+      assert.deepEqual(disk.tree(), FILES);
+      assert.equal(disk.fs.statSync(disk.at(NOTE)).ino, before);
+    });
+  }
+
+  it("takes its place when there is none, unless the caller does not expect that", async () => {
+    const disk = createMemoryDisk({ [NEW]: FILES[NEW] });
+    assert.equal(await atOnce(disk, { missing: false }), false);
+    assert.deepEqual(disk.tree(), { [NEW]: FILES[NEW] });
+    assert.equal(await atOnce(disk), true);
+    assert.deepEqual(disk.tree(), { [NOTE]: FILES[NEW] });
+  });
+
+  it("never costs a text that another program writes into it at any moment, not even one that comes while it is replaced", async () => {
+    const steps = await atEveryStep(FILES, async (disk, save, reached) => {
+      save(SAVED);
+      const replaced = await atOnce(disk);
+      if (!reached()) return;
+      assert.equal(disk.text(NOTE), SAVED, `saved before ${reached()}`);
+      assert.deepEqual(everywhere(disk).filter(text => text === FILES[NOTE]), [], `saved before ${reached()}: nothing old is left`);
+      if (!replaced) assert.notEqual(reached(), "unlink scratch/new/a.md");
+    });
+    assert.ok(steps >= 9, `the replacement takes several steps: ${steps}`);
+  });
+
+  it("keeps the words of a program that opened it before and writes at any moment up to the last look at the old text", async () => {
+    const found = [], late = [];
+    for (let step = 1; ; step += 1) {
+      const disk = createMemoryDisk(FILES), open = await disk.fs.promises.open(disk.at(NOTE), "a");
+      let reached = "";
+      disk.faults.before(["lstat", "stat", "mkdir", "link", "readFile", "rename", "unlink"], { nth: step }, async entry => { reached = entry.label; await open.write("written late\n"); });
+      await atOnce(disk);
+      await open.close();
+      if (!reached) break;
+      assert.ok([`${FILES[NOTE]}written late\n`, FILES[NEW]].includes(disk.text(NOTE)), `written before ${reached}: ${disk.text(NOTE)}`);
+      (disk.text(NOTE) === FILES[NEW] ? late : found).push(reached);
+    }
+    assert.ok(found.includes("rename scratch/new/a.md.next -> notes/a.md") && found.includes("readFile scratch/old/a.md #2"), found.join());
+    assert.deepEqual(late, ["unlink scratch/old/a.md", "unlink scratch/new/a.md"]);
+  });
+
+  for (const [name, open] of Object.entries(DISKS)) {
+    it(`gives way to another file that a program puts there before the step, and to none that is gone (${name})`, async () => {
+      for (const [change, left] of [[disk => disk.outside.replace(NOTE, SAVED), SAVED], [disk => disk.outside.remove(NOTE), null]]) {
+        const disk = open();
+        disk.faults.after("readFile", { path: OLD }, () => change(disk));
+        const replaced = await atOnce(disk).catch(error => error.code);
+        assert.equal(replaced, left === null ? "ENOENT" : false);
+        assert.deepEqual(disk.tree(), { ...(left === null ? {} : { [NOTE]: left }), [NEW]: FILES[NEW] });
+      }
+    });
+  }
+
+  it("leaves the newest text at its name and the late one beside it when two programs save while it is replaced", async () => {
+    const disk = createMemoryDisk(FILES);
+    disk.faults.before("rename", { path: `${NEW}.next` }, () => disk.outside.write(NOTE, SAVED));
+    disk.faults.after("rename", { path: `${NEW}.next` }, () => disk.outside.write(NOTE, NEWEST));
+    assert.equal(await atOnce(disk), false);
+    assert.deepEqual(disk.tree(), { [NOTE]: NEWEST, [OLD]: SAVED });
+  });
+
+  for (const code of ["EPERM", "EACCES", "EBUSY"]) {
+    it(`stays whole in its place when Windows refuses to replace it (${code}), and the reason is reported`, async () => {
+      for (const open of [DISKS["a Mac"], DISKS[`a disk that keeps no second names (EPERM)`]]) {
+        const disk = open(), before = disk.fs.statSync(disk.at(NOTE)).ino;
+        disk.faults.fail("rename", { code, times: Infinity });
+        await assert.rejects(atOnce(disk), { code });
+        assert.deepEqual(disk.tree(), FILES);
+        assert.equal(disk.fs.statSync(disk.at(NOTE)).ino, before);
+      }
+    });
+  }
+
+  it("stays in its place on Windows while another program has it open, and is replaced once that has closed it", async () => {
+    const disk = DISKS.Windows(), release = disk.outside.lock(NOTE);
+    await assert.rejects(atOnce(disk), { code: "EBUSY" });
+    assert.deepEqual(disk.tree(), { ...FILES, [OLD]: FILES[NOTE] }, "its second name cannot go either, until it is closed");
+    release();
+    await disk.fs.promises.unlink(disk.at(OLD));
+    assert.equal(await atOnce(disk), true);
+    assert.deepEqual(disk.tree(), { [NOTE]: FILES[NEW] });
+  });
+
+  it("is replaced on Windows although it is marked read-only, and keeps the mark when it cannot be", async () => {
+    const disk = DISKS.Windows(), mode = () => disk.fs.statSync(disk.at(NOTE)).mode & 0o777;
+    disk.fs.chmodSync(disk.at(NOTE), 0o444);
+    const release = disk.outside.lock(NOTE);
+    await assert.rejects(atOnce(disk), { code: "EBUSY" });
+    assert.deepEqual([disk.text(NOTE), mode()], [FILES[NOTE], 0o444]);
+    release();
+    await disk.fs.promises.unlink(disk.at(OLD));
+    assert.equal(await atOnce(disk), true);
+    assert.deepEqual([disk.tree(), mode()], [{ [NOTE]: FILES[NEW] }, 0o644]);
+  });
+
+  it("stays whole, with no half copy beside it, when the disk is full", async () => {
+    const disk = refuseLinks(createMemoryDisk(FILES));
+    disk.faults.tear("copyFile", { path: OLD, keep: 0.5, code: "ENOSPC" });
+    await assert.rejects(atOnce(disk), { code: "ENOSPC" });
+    assert.deepEqual(disk.tree(), FILES);
+  });
+
+  it("is not guessed at when it cannot be read: before the step it stays, after it the old text stays beside it", async () => {
+    for (const [nth, left] of [[1, FILES], [2, { [NOTE]: FILES[NEW], [OLD]: FILES[NOTE] }]]) {
+      const disk = createMemoryDisk(FILES);
+      disk.faults.fail("readFile", { path: OLD, code: "EIO", nth });
+      await assert.rejects(atOnce(disk), { code: "EIO" });
+      assert.deepEqual(disk.tree(), left);
+    }
+  });
+
+  it("can be kept itself, so that a program which still has it open goes on writing into the kept file", async () => {
+    const disk = createMemoryDisk({ ...FILES, "kept/": "" }), open = await disk.fs.promises.open(disk.at(NOTE), "a");
+    assert.equal(await atOnce(disk, { retire: taken => disk.fs.promises.rename(taken, disk.at("kept/a.md")) }), true);
+    await open.write("written late\n");
+    await open.close();
+    assert.deepEqual(disk.tree(), { [NOTE]: FILES[NEW], "kept/a.md": `${FILES[NOTE]}written late\n` });
+  });
+
+  it("is a link or a folder when that is what stood there, and stays one", async () => {
+    const disk = createMemoryDisk({ [NEW]: FILES[NEW], "notes/": "" });
+    disk.outside.symlink("elsewhere.md", NOTE);
+    assert.equal(await atOnce(disk, { holds: async () => false }), false);
+    assert.equal(disk.fs.readlinkSync(disk.at(NOTE)), "elsewhere.md");
+    disk.outside.remove(NOTE);
+    disk.outside.write(`${NOTE}/inside.md`, "inside\n");
+    assert.equal(await atOnce(disk, { holds: async () => false }), false);
     assert.equal(disk.text(`${NOTE}/inside.md`), "inside\n");
   });
 });

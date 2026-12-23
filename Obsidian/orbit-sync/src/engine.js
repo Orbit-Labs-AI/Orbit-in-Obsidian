@@ -173,10 +173,7 @@ const DERIVED = (p, base = undefined) => {
     || [1, 2].some(l => ((within(p, storePath(l, "index")) || within(p, storePath(l, "anchors"))) && c.endsWith(".json")) || storeCanon(storePath(l, "members")) === c)
     || CATALOG.test(c) || (base === null && SEED.some(re => re.test(c))) || (currentLayout() === 2 && inLayout(c, 1));
 };
-const isProtectedConfig = (p, configDir = ".obsidian") => {
-  const dir = String(configDir || ".obsidian").replace(/\/+$/, "").toLowerCase();
-  return p.toLowerCase().startsWith(`${dir}/`) || isGitattributes(p);
-};
+const inConfig = (p, configDir) => p.toLowerCase().startsWith(`${String(configDir || ".obsidian").replace(/\/+$/, "").toLowerCase()}/`);
 const deletedOf = item => item.y === "D" || (item.x === "D" && item.y === " ");
 const fileMode = m => (/^100(644|755)$/.test(m) ? m : "100644");
 const capText = v => (Buffer.byteLength(v || "", "utf8") > CAP ? null : v || "");
@@ -622,7 +619,7 @@ class SyncEngine {
   inFileQueue(work) { return this.git?.land ? this.git.land(work) : work(); }
   setSkipped(skipped) { this.set({ skipped: collapseSkipped(skipped) }); }
   get vaultFiles() {
-    return new VaultFiles({ fs: this.fs, git: this.git, clock: this.clock, root: this.root, gitDir: this.gitDir });
+    return new VaultFiles({ fs: this.fs, git: this.git, clock: this.clock, root: this.root, gitDir: this.gitDir, inConfig: p => inConfig(p, this.settings.configDir) });
   }
   sameFile(a, b) { return sameFile(this.fs, this.workFile(a), this.workFile(b)); }
   gitFile(name) { return nodePath.join(this.gitDir, name); }
@@ -1644,7 +1641,7 @@ class SyncEngine {
     }
     return pathClashes([...listed], changed, this.settings.configDir || ".obsidian");
   }
-  isConfig(p) { return isProtectedConfig(p, this.settings.configDir); }
+  isConfig(p) { return inConfig(p, this.settings.configDir) || isGitattributes(p); }
   async settingsBefore(added, aside) {
     const here = new Map(), copies = new Map(aside.map(i => [i.path, i.copy]));
     for (const p of added.filter(i => this.isConfig(i))) {

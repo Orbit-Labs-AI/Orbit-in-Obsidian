@@ -37,7 +37,7 @@ function vaultOf(files, changes, { platform = "darwin", crlf = false } = {}) {
     },
     trimmed: async args => oid(disk.text(disk.nameOf(args.at(-1)))),
   };
-  const vault = new VaultFiles({ fs, git, clock: { setTimeout: work => setImmediate(work) }, root: disk.at(""), gitDir: disk.at(".git") });
+  const vault = new VaultFiles({ fs, git, clock: { setTimeout: work => setImmediate(work) }, root: disk.at(""), gitDir: disk.at(".git"), inConfig: p => p.startsWith(".obsidian/") });
   const land = async ({ id = ID, ...options } = {}) => { await vault.stage(id, disk.at(INDEX), changes.filter(f => f.now)); return vault.land(id, changes, options); };
   const seen = () => Object.fromEntries(disk.paths().filter(name => !name.startsWith(".git/")).map(name => [name, disk.fs.lstatSync(disk.at(name)).isSymbolicLink() ? `-> ${disk.fs.readlinkSync(disk.at(name))}` : disk.text(name)]));
   return printsAs({ disk, gate: disk.gate, vault, git, land, seen, left: () => disk.paths(".git").filter(name => !name.startsWith(`${KEPT}/`)), restart: () => { disk.restart(); vault.fs = disk.fs.promises; } }, () => "a vault in memory");
@@ -287,5 +287,87 @@ describe("the files of a pull", () => {
     raced.disk.outside.write("build.js", "installed just now\n");
     const { mine, lent } = await raced.land({ lends });
     assert.deepEqual([pathsOf(mine), lent, raced.disk.text("build.js")], [["build.js"], [], "installed just now\n"]);
+  });
+});
+const LIST = ".obsidian/community-plugins.json", BUILD = ".obsidian/plugins/orbit-sync/main.js", MANIFEST = ".obsidian/plugins/orbit-sync/manifest.json", GONE = ".obsidian/plugins/old/main.js", ADDED = ".obsidian/plugins/new/main.js";
+const INSTALLED = { "a.md": "one\n", [LIST]: "[\"orbit-sync\"]\n", [BUILD]: "the running build\n", [MANIFEST]: "{\"version\":\"1\"}\n", [GONE]: "old\n" };
+const RELEASE = [
+  change("a.md", text("one\n"), text("one by the team\n")), change(LIST, text(INSTALLED[LIST]), text("[\"new\",\"orbit-sync\"]\n")), change(BUILD, text(INSTALLED[BUILD]), text("the next build\n")),
+  change(MANIFEST, text(INSTALLED[MANIFEST]), text("{\"version\":\"2\"}\n")), change(GONE, text("old\n"), null), change(ADDED, null, text("new\n")),
+];
+const LANDED = Object.fromEntries(RELEASE.filter(f => f.now).map(f => [f.path, f.now.content])), REPLACED = RELEASE.filter(f => f.was && f.now && f.path.startsWith(".obsidian/"));
+const withoutLinks = (at, code) => { at.disk.faults.fail("link", { code, times: Infinity }); return at; };
+const wholeSettings = (at, where = "") => { for (const { path, was, now } of REPLACED) assert.ok([was.content, now.content].includes(at.disk.text(path)), `${where} ${path} holds ${JSON.stringify(at.disk.text(path))}`); };
+
+describe("the settings files and plugin builds of a pull", () => {
+  for (const [disk, options, code] of [["a Mac", {}], ["Windows", { platform: "win32" }], ["a disk that refuses second names", {}, "ENOTSUP"]]) {
+    it(`are there and whole wherever Obsidian ends, because it reads them before Orbit Sync can put anything back (${disk})`, async () => {
+      const start = () => { const at = vaultOf(INSTALLED, RELEASE, options); return code ? withoutLinks(at, code) : at; };
+      const { points } = await everyCrash({
+        start,
+        run: at => at.land(),
+        check: async at => {
+          wholeSettings(at);
+          const { back, kept } = await at.vault.returnTaken(at.disk.at(KEPT));
+          assert.ok(back.every(path => ["a.md", GONE].includes(path)), `put back: ${back}`);
+          if (!code) assert.deepEqual(kept, [], "an old version that has been replaced is no text to keep");
+          wholeSettings(at);
+          assert.deepEqual(await at.land({ cut: true }), { mine: [], waits: [], lent: [], codes: [] });
+          assert.deepEqual(at.seen(), LANDED);
+          await at.vault.returnTaken(at.disk.at(KEPT));
+          assert.deepEqual(at.left(), []);
+        },
+      });
+      assert.ok(points > 40, `${points} points`);
+    });
+  }
+
+  it("are never away for a moment, whoever looks", async () => {
+    const at = vaultOf(INSTALLED, RELEASE), empty = [];
+    at.disk.faults.after("*", { times: Infinity }, ({ label }) => { for (const { path } of REPLACED) if (!at.disk.exists(path)) empty.push(`${path} after ${label}`); });
+    await at.land();
+    assert.deepEqual(empty, []);
+    assert.deepEqual(at.seen(), LANDED);
+  });
+
+  it("stay as they are on Windows while another program has them open, however often the pull is tried, and land once it has closed them", async () => {
+    const at = vaultOf(INSTALLED, RELEASE, { platform: "win32" }), free = [LIST, BUILD].map(path => at.disk.outside.lock(path));
+    for (const id of ["1", "2", "3"]) {
+      const { mine, waits, codes } = await at.land({ id });
+      assert.deepEqual([mine, pathsOf(waits), codes], [[], [LIST, BUILD], ["EBUSY"]], id);
+      assert.deepEqual([await putBack(at), at.seen()], [[], { ...LANDED, [LIST]: INSTALLED[LIST], [BUILD]: INSTALLED[BUILD] }], id);
+    }
+    for (const release of free) release();
+    assert.deepEqual((await at.land({ id: "4" })).waits, []);
+    assert.deepEqual([await putBack(at), at.seen(), at.left()], [[], LANDED, []]);
+  });
+
+  it("land at the second try when a virus scanner on Windows holds an installed file for a moment", async () => {
+    const at = vaultOf(INSTALLED, RELEASE, { platform: "win32" }), free = [LIST, BUILD, MANIFEST].map(path => at.disk.outside.lock(path));
+    at.vault.clock = { setTimeout: work => { for (const release of free) release(); setImmediate(work); } };
+    assert.deepEqual(await at.land(), { mine: [], waits: [], lent: [], codes: [] });
+    assert.deepEqual([await putBack(at), at.seen(), at.left()], [[], LANDED, []]);
+  });
+
+  it("land also when a file becomes a link, a link becomes a file, or a program becomes a plain file", async () => {
+    const LINKED = ".obsidian/snippets/linked.css", PLAIN = ".obsidian/snippets/plain.css", RUN = ".obsidian/hooks/run.sh";
+    const at = vaultOf({ [LINKED]: "a\n", [RUN]: "#!/bin/sh\n", ".obsidian/snippets/": "" }, [change(LINKED, text("a\n"), link("../../styles/a.css")), change(PLAIN, link("b.css"), text("b\n")), change(RUN, program("#!/bin/sh\n"), text("#!/bin/sh\n"))]);
+    at.disk.outside.symlink("b.css", PLAIN);
+    at.disk.fs.chmodSync(at.disk.at(RUN), 0o755);
+    assert.deepEqual(await at.land(), { mine: [], waits: [], lent: [], codes: [] });
+    assert.deepEqual(at.seen(), { [LINKED]: "-> ../../styles/a.css", [PLAIN]: "b\n", [RUN]: "#!/bin/sh\n" });
+    assert.equal(at.disk.fs.statSync(at.disk.at(RUN)).mode & 0o777, 0o644);
+    assert.deepEqual([await putBack(at), at.left()], [[], []]);
+  });
+
+  it("never cost what is saved into them while they are replaced, and nothing stands still when it cannot be put back at once", async () => {
+    const at = vaultOf(INSTALLED, RELEASE, { platform: "win32" }), saved = "installed just now\n";
+    let release = null;
+    at.disk.faults.before("rename", { path: /main\.js\.next$/, nth: 1 }, () => at.disk.outside.write(BUILD, saved));
+    at.disk.faults.after("rename", { path: /main\.js\.next$/, nth: 1 }, () => { release = at.disk.outside.lock(`.git/orbit-sync/landing/taken/1/${BUILD}`); });
+    assert.deepEqual(pathsOf((await at.land()).mine), [BUILD]);
+    for (const when of ["at the end of the pull", "in the next cycle"]) assert.deepEqual([await putBack(at), at.disk.text(BUILD)], [[], LANDED[BUILD]], when);
+    release();
+    assert.deepEqual([await putBack(at), at.disk.text(`${KEPT}/${BUILD}`), at.left()], [[BUILD], saved, []]);
   });
 });

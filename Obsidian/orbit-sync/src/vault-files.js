@@ -4,7 +4,7 @@ const nodePath = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { flushFile } = require("../../orbit-core/storage/vault-paths");
 const { blobOid, ensureWrite, lfBytes, pathKey } = require("./git");
-const { replaceFile, place, move, sameFile, isGone, isThere, removeEmptyFolders } = require("./replace-file");
+const { replaceFile, replaceAtOnce, place, move, sameFile, isGone, isThere, removeEmptyFolders } = require("./replace-file");
 
 const FRESH = "fresh", TAKEN = "taken", SPENT = "spent", GITLINK = "160000", AGAIN_MS = 100;
 const DONE = "done", MINE = "mine", WAITS = "waits";
@@ -20,7 +20,7 @@ async function isCutShort(fs, file, whole) {
 }
 
 class VaultFiles {
-  constructor({ fs, git, clock, root, gitDir }) { Object.assign(this, { fs, git, clock, root, gitDir }); }
+  constructor({ fs, git, clock, root, gitDir, inConfig = () => false }) { Object.assign(this, { fs, git, clock, root, gitDir, inConfig }); }
 
   at(p) { return nodePath.join(this.root, ...p.split("/")); }
 
@@ -37,6 +37,13 @@ class VaultFiles {
     return { file: this.at(p), fresh, claim, spent, discard: () => this.discard(claim, spent) };
   }
 
+  async tidied({ file, claim, spent }) {
+    if (!await isThere(this.fs, claim)) return true;
+    if (!await sameFile(this.fs, claim, file) || !await this.fs.unlink(claim).then(() => true, () => false)) return false;
+    await this.fs.unlink(spent).catch(() => {});
+    return true;
+  }
+
   async discard(claim, spent) {
     await this.fs.unlink(claim).catch(() => {});
     if (await isThere(this.fs, claim).catch(() => true)) await ensureWrite(this.fs, spent, "");
@@ -45,6 +52,8 @@ class VaultFiles {
   replace(p, was, next, options) {
     return this.swap(p, async taken => (taken === null || was === null ? taken === was : was.equals(await this.fs.readFile(taken))), next, { fresh: was === null, ...options });
   }
+
+  put(p, places) { return (places.fresh && this.inConfig(p) ? replaceAtOnce : replaceFile)(this.fs, places); }
 
   makeWay(p, kept, next) { return this.swap(p, async taken => taken !== null, next, { kept: this.at(kept) }); }
 
@@ -58,7 +67,7 @@ class VaultFiles {
         const own = (await this.fs.stat(mode || isNew ? fresh : file)).mode & 0o777;
         await this.fs.chmod(fresh, mode === "100755" ? own | ((own >> 2) & 0o111) : own);
       }
-      const done = await replaceFile(this.fs, { file, fresh: next === null ? null : fresh, claim, holds, discard, retire });
+      const done = await this.put(p, { file, fresh: next === null ? null : fresh, claim, holds, discard, retire });
       if (done && next === null) await removeEmptyFolders(this.fs, this.root, p);
       return done;
     } catch (err) { if (isGone(err)) return false; throw err; }
@@ -88,10 +97,9 @@ class VaultFiles {
         if (await isThere(this.fs, spent) || await sameFile(this.fs, fresh, file) || await sameFile(this.fs, claim, file)) { await discard().catch(() => {}); continue; }
         if (await place(this.fs, claim, file, discard).then(() => true, () => false)) { back.push(p); continue; }
         await this.fs.mkdir(nodePath.dirname(target), { recursive: true });
-        await move(this.fs, claim, target);
-        kept.push(p);
+        if (await move(this.fs, claim, target).then(() => true, () => false)) kept.push(p); else left.add(id);
       }
-      if (!await clear(TAKEN, id)) left.add(id);
+      if (!left.has(id) && !await clear(TAKEN, id)) left.add(id);
     }
     for (const part of [FRESH, SPENT]) for (const { name: id } of await this.entriesIn(at(part))) if (!left.has(id)) await clear(part, id);
     if (!left.size) await clear();
@@ -167,8 +175,8 @@ class VaultFiles {
   }
 
   async landOne(id, f, { again, cut, folders, lends, lent }) {
-    const { path: p, was, now } = f, { file, fresh, claim, discard } = await this.placesOf(id, p), versions = versionsOf(f);
-    if (again && await isThere(this.fs, claim)) return WAITS;
+    const { path: p, was, now } = f, places = await this.placesOf(id, p), { file, fresh, claim, discard } = places, versions = versionsOf(f);
+    if (again && !await this.tidied(places)) return WAITS;
     if (f.from) await this.respell(f.from, p);
     if (!now && await this.inPlaceOfFolder(p, folders)) return DONE;
     const there = await this.look(file, p, versions);
@@ -189,7 +197,7 @@ class VaultFiles {
       const { oid = null, raw } = await this.look(taken, p, versions);
       return oid !== null || (isLent && raw === there.raw) || Boolean(cut && now && await isCutShort(this.fs, taken, fresh));
     };
-    if (!await replaceFile(this.fs, { file, fresh: now ? fresh : null, claim, holds, discard })) return MINE;
+    if (!await this.put(p, { file, fresh: now ? fresh : null, claim, holds, discard })) return MINE;
     if (isLent) lent.push(p);
     if (!now) await removeEmptyFolders(this.fs, this.root, p);
     return DONE;
