@@ -105,7 +105,7 @@ After its next start, Orbit judges an unfinished operation by the files alone:
 | Anything else, or no file at all | The file and what belongs to it stay as they are. The record ends `partial`, and the member reads which file it is |
 
 1. If Obsidian ends in the middle, or one of Orbit's own records cannot be written, Orbit Sync waits on this device until the operation is over or the member presses **Resume**. So the team receives it as one change.
-2. The same device goes on, at its next start or every minute while it runs. Under another account it does not: the record ends `partial` or `rolled-back`, and a notice says so.
+2. The same device goes on, at its next start or every minute while it runs, but only with what it began itself: it notes each operation in Obsidian's local storage before the first record. A `planned` record that merely names the device is left alone. Under another account it does not: the record ends `partial` or `rolled-back`, and a notice says so.
 3. The member who ran the operation, or a maintainer, can finish it with **Try again ({count})** in **Rebuild caches and clean up**. This confirms the same files, never new content: an unchanged file goes, a changed one leaves the operation. In a deletion a missing file counts as deleted, unless it was renamed. Once the pages are back, there is nothing to try again. A second try that is cut off is finished like the first, by the same device.
 4. If the first record of an operation cannot be written, the operation is refused and stays undone.
 
@@ -115,7 +115,7 @@ After its next start, Orbit judges an unfinished operation by the files alone:
 2. It does not matter how it came back: by hand, from the trash or with Git. An archived page is recognized wherever it goes from the archive. A deleted one has to come to its old path first, and may be renamed right after. Anywhere else nothing happens, and nobody is told.
 3. A folder is back when all its pages are; one without pages, when it holds exactly the recorded files. Until then each page counts for itself.
 4. Orbit then takes back what this operation did: it removes its flags, its deletion receipts and `archived` in tasks, and returns attachments and the permission and priority of a deleted page. What somebody else archived or deleted stays.
-5. A device of the member who ran the operation does this at once, a maintainer's after 1 day. It writes a `restore`.
+5. A device of the member who ran the operation does this at once, a maintainer's after 1 day. It writes a `restore`. An attachment goes back only from the archive, and only if both the account on this device and the member who ran the operation may move it; otherwise it stays, the record is `partial` and says why, and a maintainer can finish it with **Try again ({count})**.
 6. A page with other words brings back nothing by itself. The member who ran the operation is told once and can choose **Restore with what went with it…** in its menu. Until then a deleted page has the permission of a new one.
 7. One page takes back one removal or, if two members removed it at once, both. If pages with the same words went from one place one after another, nothing comes back by itself; the menu brings back what went with the last.
 
@@ -186,6 +186,7 @@ Each line of the action log is one `action`: `registry.update`, `operation.resum
 | The member reads | When | The files |
 | --- | --- | --- |
 | **You may not {action} {files}. Ask the people in charge; nothing was changed.** | Archiving and deleting, rule 2 | Unchanged |
+| **@{actor} may not {action} {files}, so Orbit left it where it is. A maintainer can finish this with Try again in Rebuild caches and clean up.** | When a page comes back, rule 5; in the record | Still in the archive |
 | **{files} changed in the meantime, so nothing was done. Look at it again, then repeat.** | The same, rules 5 and 7 | Unchanged |
 | **Orbit was stopped or reloaded before this was finished. It goes on at its next start.** | Interruption, rule 1 | Partly gone; Orbit Sync waits |
 
