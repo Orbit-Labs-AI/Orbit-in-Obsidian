@@ -82,7 +82,7 @@ If another program has a file open, such as a Word document, that file waits. It
 
 If more than 100 files vanish from your device at once, or shared records of Orbit such as comments and decisions, the others keep them until you decide in the sync status:
 
-- **Restore the files** brings them back.
+- **Restore the files** brings them back. If one cannot be written just now, it follows by itself, and nobody loses it meanwhile.
 - **Confirm deletion** deletes them for everybody. Never choose it for shared records, unless a maintainer cleaned them up on purpose.
 
 ## Files that came back empty

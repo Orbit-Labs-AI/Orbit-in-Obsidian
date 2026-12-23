@@ -71,6 +71,7 @@ updated: 2026-12-23
 2. 隐藏或最小化的窗口收不到 `requestAnimationFrame`，计时器也会变慢，最慢每分钟一次。所以 `orbit-core/runtime/frame.js` 的调度器不等帧也会继续，等待视图的工作则在视图重新显示时执行（`orbit-core/runtime/visibility.js`）。在隐藏的窗口里，Git 时限的一步可能晚 30 秒以上，被当成休眠；卡住的命令因此要等更久才会被停下。这是读代码发现的，没有测量过。
 3. Mac 休眠时 `performance.now()` 会停，Windows 休眠时却不停。诊断记录会拿它和挂钟时间比较，也监听 Electron 的 `suspend` 和 `resume`（`orbit-core/runtime/diagnostics.js`）。
 4. 被其他窗口挡住的窗口也会漏掉帧，除非程序启动时带上 `--disable-renderer-backgrounding`、`--disable-backgrounding-occluded-windows` 和 `--disable-background-timer-throttling`。端到端测试环境启动 Obsidian 时带着这些参数，在 macOS 上还用 `open -g`，这样不会抢走焦点。因此它对后台窗口测得的时间偏短。
+5. 在 Windows 上，别的程序能不能重命名或删除一个文件，由打开它的程序决定，而且对这个文件的每个名称都一样。杀毒软件和搜索索引会打开刚写好或刚改名的文件，所以可能 `fs.rename` 成功，紧接着的 `fs.unlink` 却以 `EPERM` 或 `EBUSY` 失败。删除也可能已经成功，名称却还在，而且谁都打不开，直到最后一个读它的程序关闭它。因此，先取走再删除文件的代码，必须记下这个文件已经用完；Orbit Sync 在 `orbit-sync/src/vault-files.js` 里这样做。以上是 Windows 文档的说法；测试模拟了这种情况，没有在 Windows 电脑上实测。
 
 ## Git
 
