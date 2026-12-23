@@ -14,7 +14,7 @@ const { doubtful, lostFiles, removalOf } = require("./deletions");
 const { mergeFile, conflictsIn, copyPath, isCopyOf, extension } = require("./merge");
 const { movesToMerge } = require("./known-moves");
 const { HalfMoves, HALF_MOVES } = require("./half-moves");
-const { Renames } = require("./renames");
+const { Renames, RENAMES } = require("./renames");
 const { SCRATCH } = require("./held-files");
 const layoutMod = require("../../orbit-collab-core/store-layout");
 const { storePath, place, inLayout, inStore, currentLayout } = layoutMod;
@@ -1186,6 +1186,7 @@ class SyncEngine {
       await this.settleAccess(new Map());
       await this.heldConflicts.release(new Set(), new Set());
       if (this.renames.isOpen) { const { head: parent, tracked } = await this.trackedFiles(repo); this.renames.carriedOut({}, { parent, turn, tracked, waits: () => false }); }
+      await this.saveRenames();
       return 0;
     }
     const unmerged = entries.filter(e => UNMERGED.has(e.x + e.y));
@@ -1362,14 +1363,15 @@ class SyncEngine {
     this.held = new Set([...skipped, ...keptHere].map(i => i.path).concat(list.map(i => i.path).filter(p => !staging.has(p) && !reverting.includes(p) && !deferred.has(p))));
     const unstaged = [...stagedByHand].filter(p => this.held.has(p) || temporary.has(p) || (staging.has(p) && !now.has(p) && !index.left.has(p)));
     if (unstaged.length) await this.git.chunked(["reset", "-q"], unstaged);
-    const settleRenames = made => {
+    const settleRenames = async made => {
       const sent = new Set(made?.paths), unsent = new Set([...skipped.map(i => i.path), ...candidates.keys()].filter(p => !sent.has(p)));
       this.renames.carriedOut(made || {}, { parent, turn, tracked, waits: p => unsent.has(p) });
+      await this.saveRenames();
     };
-    if (!stage.some(p => now.has(p))) { settleRenames(null); return 0; }
+    if (!stage.some(p => now.has(p))) { await settleRenames(null); return 0; }
     this.working();
-    const made = await this.commitChecked(repo, index, stage, { signing, needsSigning, holdUnsigned, groups: filtered?.checkedGroups });
-    settleRenames(made);
+    const made = await this.commitChecked(repo, index, stage, { signing, needsSigning, holdUnsigned, groups: filtered?.checkedGroups, pages: this.movedPages(turn) });
+    await settleRenames(made);
     if (!made) return 0;
     await this.tips(repo);
     this.noteCommitted(made.paths);
@@ -1493,7 +1495,7 @@ class SyncEngine {
   }
 
   async holdEmptied(paths, later) {
-    for (const [record, file] of [[this.emptied, EMPTIED], [this.halfMoves, HALF_MOVES]]) await record.load(this).catch(err => { throw new SyncWait(UNREAD_EMPTIED, `${this._gitRel(file)} (${err?.code || "Error"})`); });
+    for (const [record, file] of [[this.emptied, EMPTIED], [this.halfMoves, HALF_MOVES], [this.renames, RENAMES]]) await record.load(this).catch(err => { throw new SyncWait(UNREAD_EMPTIED, `${this._gitRel(file)} (${err?.code || "Error"})`); });
     const { fresh, unread } = await this.emptied.hold(this, paths, later), files = this.emptied.list(), shown = files.slice(0, MAX_EMPTIED);
     if (JSON.stringify(shown) !== JSON.stringify(this.state.heldEmptied?.files || [])) this.set({ heldEmptied: files.length ? { count: files.length, files: shown } : null });
     if (fresh.length) {

@@ -97,7 +97,7 @@ The read position stays before a change that waits, so a restart loses nothing. 
 
 1. The page lists one range: since the last visit, today, 7 days or 30 days. Without a visit, or when this device does not have its commit, the first of them is the last 7 days.
 2. Pages and attachments come from Git: at most the newest 2,000 commits that touch a Markdown page, and the list says when there were more. Comments, decisions, reviews and tasks come from Identity's records as they stand now, releases from the verified release records.
-3. All commits of one person on one page in the range are one row. It follows renames and shows the page where it lives now.
+3. All commits of one person on one page in the range are one row. It follows renames and shows the page where it lives now. Commits of the same second count as one time, because Orbit Sync takes [two for a page that was renamed and changed](sync.md#what-a-commit-holds).
 4. No row: a page made and deleted in the range, a change that is no edit for the feed, a page that is archived, gone or out of Identity's scope, member task pages and personal boards, and a record that is deleted, archived or in conflict.
 5. A deleted page has a row of its own. When the page lives on under another path, the row says that it was moved.
 6. 5 or more pages that one person created, or edited, below one folder within 10 minutes or in one commit are one row. So are all pages that one person deleted, and all files that one person added to one folder.
@@ -141,7 +141,7 @@ Every change of a page in a commit has one class, the first that fits:
 | `words`, `agentWords`, `bulkWords` | Words added: member-written, agent-written, bulk-written. `removed`, `agentRemoved` and `bulkRemoved` are the words removed |
 | `pages`, `agentPages`, `bulkPages` | Different pages whose text changed; those with an agent-written change; those with a bulk change |
 | `created`, `deleted`, `files` | Pages created and deleted; attachments added |
-| `commits` | Commits that touch at least one page that counts |
+| `commits` | Commits that touch at least one page that counts; those of one second count once |
 | `comments`, `resolved` | Threads started and replies; threads that are resolved now, for the member who resolved them |
 | `decisionsStarted`, `votes`, `decisionsClosed` | Decisions opened; one vote for each member and decision; decisions closed, for the member who closed them or, at the deadline, for their owner. `decisions` is the sum |
 | `reviewRequests`, `reviews` | Reviews asked for; verdicts, one for each reviewer and round |
