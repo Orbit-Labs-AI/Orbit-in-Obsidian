@@ -44,8 +44,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 | `FAILED` | Any other failure. Read the message; do not repeat a write whose result is unknown. |
 
 4. After `TRANSPORT_ERROR` a write may have happened. Read the item before you repeat anything.
-5. Not every refusal has the right code yet. `FAILED` also comes when nothing was written, for example in `document.create`, `document.update`, `task.`, `review.`, `lifecycle.`, in archiving, deleting and restoring, in `workspace.canvas`, `board.layout.set`, `comment.open`, `projects.set`, `sync.access` and `notify.resend`. The message then names the reason. If it says that something has changed, read it again and decide anew; for a missing right, ask the people in charge.
-6. `document.create` and `document.update` answer `NOT_READY` when a path leaves the vault or is missing.
+5. A refusal with any other code comes before the first write, as a rule. After `CONFLICT` read the item again and decide anew. After `FORBIDDEN` ask the people in charge.
 
 ## Rules for all requests
 
@@ -203,7 +202,7 @@ The older requests work with anchors. They also reach the discussions of tasks a
 | `decision.create` | `values`, `start`, `insert`, `mention` | Creates a vote that is open at once, or a draft with `start: false`. `insert` puts its block into a page, `mention` a line with names above it. Answers `{ decision, path, line }` |
 | `decision.propose` | `values` | Saves a draft with a note of its own. `values` as above, and `links`; without `options` they are yes and no. Answers the record |
 | `decision.edit` | `id`, `expectedHeads`, `patch` | Changes a draft or an open vote, `context` and `priority` also later; `patch` takes the fields of `values` except `taskId`. Answers `{ decision, changed, recheck, voided }`: `recheck` says that the voters are asked to look again, `voided` lists the ballots that no longer count |
-| `decision.link` | `id`, `expectedHeads`, `add`, `remove` | `add` and `remove` are lists of `{ kind, target, relation }`. `kind` is `task`, `page` or `decision`; between decisions `relation` is `supersedes`, `follows` or `related`. Answers `{ decision, changed }` |
+| `decision.link` | `id`, `expectedHeads`, `add`, `remove` | `add` and `remove` are lists of `{ kind, target, relation }`. `kind` is `task`, `page` or `decision`; between decisions `relation` is `supersedes`, `follows` or `related`. Remove a page by the path that `links` shows; one request can replace a page by the next page of its old name. Answers `{ decision, changed }` |
 | `decision.open` | `id`, `expectedHeads`, `closesAt` | Starts a draft, or opens a vote again and drops its result. After the deadline it needs a new `closesAt`. Answers the record |
 | `decision.end` | `id`, `expectedHeads`, `choice` | Ends voting with the result of the votes; in a tie the owner's `choice` decides. Answers `{ decision }`; with `ended: true` if it had ended already and nothing was written; with `stopped: true` and `decider` if somebody else now breaks the tie |
 | `decision.conclude` | `id`, `expectedHeads`, `outcome`, `rationale` | Closes a vote with the option `outcome`, whatever the votes say, and the reason in `rationale`. Answers the record |

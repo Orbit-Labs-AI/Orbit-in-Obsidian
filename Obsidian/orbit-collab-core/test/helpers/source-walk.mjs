@@ -61,6 +61,7 @@ export const RULE_CHECKS = Object.freeze([
   "logger-dispose",
   "diagnostics-version",
   "stand-in-printing",
+  "store-file-removal",
 ]);
 
 export const PLUGIN_SCOPE_PREFIXES = Object.freeze({

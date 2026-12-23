@@ -5,6 +5,11 @@
       "reads splitActive of orbit-split-explorer"
     ]
   },
+  "store-file-removal": {
+    "orbit-projects/src/plugin.js": [
+      "a.remove(…)"
+    ]
+  },
   "view-writes-data-json": {
     "orbit-projects/src/workspace-view.js": [
       "plugin.connect("

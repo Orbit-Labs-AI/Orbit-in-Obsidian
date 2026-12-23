@@ -276,7 +276,7 @@ test("Files that vanished with some of Orbit's shared records say so, and the pa
   engine.set({ heldDeletes: { at: 1, count: 340, records: 300, paths: ["Collaboration/log/events/2026-12/a.json"] } });
   plugin.openPanel();
   const panel = panelOf(), section = panel.querySelector("[data-part=deletions]");
-  assert.match(section.textContent, /340 files vanished.*300 of them shared records of Orbit \(comments, decisions, tasks\)\. Nothing was deleted for the team\. Restore them/);
+  assert.match(section.textContent, /340 file\(s\) are missing.*300 of them shared records of Orbit \(comments, decisions, tasks\) that Orbit did not remove\. Nothing was deleted for the team\. Restore them/);
   assert.deepEqual(primary(panel), ["restore-deletions"]);
   engine.set({ heldDeletes: { at: 1, count: 120, records: 0, paths: ["notes/a.md"] } });
   assert.match(panel.querySelector("[data-part=deletions]").textContent, /120 files were deleted on this device at once\. They are not deleted for the team until you confirm\./);
