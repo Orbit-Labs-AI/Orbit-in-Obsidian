@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { createDom } from "../../orbit-testkit/dom.mjs";
 import { createRandom } from "../../orbit-testkit/random.mjs";
 
 const require = createRequire(import.meta.url);
@@ -344,6 +345,22 @@ describe("orbit-core safe Markdown rendering", async () => {
     await module.renderSafeMarkdown({}, code, target);
     assert.ok(calls[0].includes(BREAK));
     assert.equal(target.textContent, "Use " + code);
+  });
+
+  it("a link whose address holds an exclamation mark before a bracket leads where it was written to, and an invisible character that the author typed opens no way out", async t => {
+    const dom = createDom(), target = dom.document.createElement("div");
+    t.after(() => dom.dispose());
+    const { module } = renderer({ render(markdown, container) {
+      const link = container.appendChild(container.ownerDocument.createElement("a")), address = /\((.*)\)/.exec(markdown)[1];
+      for (const [name, value] of Object.entries({ href: encodeURI(address), "data-href": address, title: address })) link.setAttribute(name, value);
+    } });
+    const attributes = async address => {
+      await module.renderSafeMarkdown({}, "[docs](" + address + ")", target);
+      return ["href", "data-href", "title"].map(name => target.querySelector("a").getAttribute(name));
+    };
+    for (const address of ["https://example.org/a![b].png", "Plan![draft] notes", "https://example.org/?q=![a]![b]"]) assert.deepEqual(await attributes(address), [encodeURI(address), address, address]);
+    const typed = "/" + BREAK + "/example.org/a";
+    assert.deepEqual(await attributes(typed), [encodeURI(typed), typed, typed]);
   });
 
   it("draws plain text at once without the renderer, also when a component is given", async () => {

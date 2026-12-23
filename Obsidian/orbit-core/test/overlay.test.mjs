@@ -529,6 +529,22 @@ describe("overlay: one overlay stack per document", () => {
     assert.equal(doc.activeElement, more);
   });
 
+  it("counts a press on its anchor beside the reference it stands at as outside, and all of the anchor as inside where the reference is a point", () => {
+    const environment = setup();
+    const { doc, overlay, press } = environment;
+    const card = environment.element("div"), control = card.appendChild(doc.createElement("button")), title = card.appendChild(doc.createElement("span"));
+    const open = reference => overlay.floating(card, () => {}, { kind: "dialog", reference });
+    const point = open({ getBoundingClientRect: () => ({ left: 10, right: 10, top: 10, bottom: 10, width: 0, height: 0 }) });
+    press(title);
+    assert.equal(point.el.isConnected, true);
+    point.close();
+    const handle = open(() => card.querySelector("button"));
+    press(control);
+    assert.equal(handle.el.isConnected, true);
+    press(title);
+    assert.equal(handle.el.isConnected, false);
+  });
+
   it("ignores Escape while its own text field composes, through the keymap scope as well", () => {
     const app = keymapApp();
     const environment = setup({ app });

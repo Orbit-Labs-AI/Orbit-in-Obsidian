@@ -27,7 +27,7 @@ const loginOf = value => (typeof value === "string" ? value.trim().replace(/^@/,
 const loginsOf = value => [...new Set((Array.isArray(value) ? value : []).map(loginOf).filter(validLogin))];
 const writerOf = file => WRITER.exec(file)?.[1] || "";
 const latest = docs => docs.reduce((last, doc) => (!last || doc.time >= last.time ? doc : last), null);
-const NO_MOVES = Object.freeze({ trail: path => [path], leftFrom: () => null });
+const NO_MOVES = Object.freeze({ trail: path => [path], leftFrom: () => null, livesOn: () => false });
 const signOf = line => digest(JSON.stringify(line)).slice(0, 32), signsIn = text => parseLines(text).lines.filter(line => line.kind === KIND).map(signOf);
 const put = (map, key, value) => { const held = map.get(key); if (held) held.push(value); else map.set(key, [value]); };
 
@@ -209,7 +209,7 @@ function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin 
   const replaced = () => { isPlaced = false; ends = pages = claims = null; }, changed = () => { docs = pinned = null; replaced(); };
   const placesOf = ({ path, line }, slack = 0) => moves.trail(path, { since: line.time, gone: line.gone, slack });
   const endOf = place => placesOf(place)[0];
-  const livesOn = ({ path, stood }) => placesOf(stood).some(place => keyOf(place) !== keyOf(path));
+  const livesOn = ({ path, actor, stood: { path: from, line } }) => moves.livesOn(from, { since: line.time, gone: line.gone, removed: { path, by: actor } });
   function folded() {
     if (docs && !isPlaced && deletions.some(line => line.livesOn !== livesOn(line))) docs = pinned = null;
     isPlaced = true;

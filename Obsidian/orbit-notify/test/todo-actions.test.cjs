@@ -77,6 +77,36 @@ for (const [name, { start, ...shown }] of Object.entries(delayed)) {
   }));
 }
 
+for (const [where, category, values] of [["its button", "vote", {}], ["its menu, beside the options,", "vote", { mode: "single" }], ["the card of a vote that was edited", "decision-edited", {}]]) {
+  test("Cast your vote from " + where + " leaves the to-do open until the vote is cast; it then ends as completed", t => {
+    const row = { ...voteRow, category }, records = { decision: [{ ...VOTE, values: { ...VOTE.values, ...values } }] };
+    return scene(t, { row, records }, async (s, env) => {
+      const open = () => s.plugin.snapshot().then(({ rows, api, actor }) => s.plugin.todoList(rows, api, actor));
+      s.choose("vote");
+      await env.clock.advance(1000);
+      assert.ok(s.card(), "the member may have closed the vote without choosing");
+      assert.deepEqual([s.people.bob.store.get("t:" + row.id), s.people.bob.store.entries("a:").size], [1, 0]);
+      records.ballot = [{ id: "d1--bob", kind: "ballot", values: { decisionId: "d1", choices: ["yes"] } }];
+      s.plugin.snapshot = async () => ({ actor: "bob", api: s.people.bob.api, rows: [], signature: "voted" });
+      s.plugin.epoch++;
+      s.plugin.changed();
+      await env.clock.advance(1000);
+      const { archived } = await open();
+      assert.deepEqual(archived.map(item => [item.id, item.ended]), [[row.id, "completed"]]);
+    });
+  });
+}
+
+for (const [kind, source, offered] of [
+  ["a checkbox in a page", { line: 3 }, false], ["a member's task note", { managed: true, personal: true }, true], ["a whole page", { documentTask: true }, true],
+]) test("the card of a task that is " + kind + (offered ? " offers" : " does not offer") + " Set due date", t => {
+  const task = { ...TASK, source: { path: "Notes/Week.md", ...source } };
+  return scene(t, { row: taskRow, records: { task: [task] } }, async s => {
+    const actions = s.view.menus.get(taskRow.id).map(item => item.action);
+    assert.deepEqual(["complete", "submit", "due"].filter(action => actions.includes(action)), ["complete", "submit", ...(offered ? ["due"] : [])]);
+  });
+});
+
 for (const [name, archived, press] of [
   ["Mark as read", false, s => s.choose("read")],
   ["Restore", true, s => s.button("restore").click()],
@@ -183,6 +213,16 @@ test("a card that is drawn again leaves the date picker open with what was typed
   assert.ok(s.button("complete") !== pressed, "the card was drawn again");
   assert.equal(pickerIn(env)?.querySelector(".orbit-ui-date-picker-input").value, "2026-12-01");
   enter();
+  await env.clock.settle();
+  assert.ok(!pickerIn(env));
+  assert.deepEqual(s.writes, [{ by: "bob", due: "2026-12-01" }]);
+}));
+
+test("a press on the card beside its button closes the date picker and saves the date that was typed, as any press outside the picker does", t => onBoard(t, async (s, env) => {
+  s.typeDate("2026-12-01");
+  env.fire(s.button("complete"), "pointerdown", { button: 0 });
+  assert.ok(pickerIn(env), "the picker stands at this button");
+  env.fire(s.card().querySelector(".orbit-notify-card-title"), "pointerdown", { button: 0 });
   await env.clock.settle();
   assert.ok(!pickerIn(env));
   assert.deepEqual(s.writes, [{ by: "bob", due: "2026-12-01" }]);

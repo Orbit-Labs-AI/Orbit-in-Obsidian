@@ -8,7 +8,7 @@ added: 2026-12-23
 
 决策、投票、评论、回应、成员名片和保存的视图，都记在这份共享日志里。本页说明一次改动是什么样子，哪些改动算数，一条记录怎样删除和恢复，旧记录又怎样移入历史记录包。各个文件夹见[协作存储](store.zh-CN.md)，谁能做什么见 `rights` 页。
 
-源码：`Obsidian/orbit-core/collab/journal.js`、`Obsidian/orbit-core/collab/journal-pack.js`、`Obsidian/orbit-core/collab/core-constants.js`、`Obsidian/orbit-core/collab/pack.js`、`Obsidian/orbit-core/storage/staged-files.js`、`Obsidian/orbit-collab-core/history-store.js`、`Obsidian/orbit-collab-core/history-compact.js`、`Obsidian/orbit-collab-core/workspace.js`
+源码：`Obsidian/orbit-core/collab/journal.js`、`Obsidian/orbit-core/collab/journal-pack.js`、`Obsidian/orbit-core/collab/core-constants.js`、`Obsidian/orbit-core/collab/pack.js`、`Obsidian/orbit-core/storage/staged-files.js`、`Obsidian/orbit-collab-core/history-store.js`、`Obsidian/orbit-collab-core/history-compact.js`、`Obsidian/orbit-collab-core/task-observation.js`
 
 ## 记录
 
@@ -111,7 +111,7 @@ added: 2026-12-23
 3. 有选票被搁置时，它所属的决策没有结果；所有者已经结束的决策除外。
 4. [打包](#打包)时，被搁置的事件和它们所在的主题留在原处。
 5. `journal.held` 给出被搁置的记录，以及列出和忽略的文件，都附上原因；文件还注明是哪位 Git 作者添加的。**重建缓存并清理**里也有这份清单，维护者还会在 Identity 的状态里看到提醒。上面说的提示，每位成员都能在这个状态里看到。
-6. 无法列出 `events`、`purged`、`flags` 或 `packs` 里的文件时，什么都不能写入。无法列出 `admin` 里的文件，或者里面有不是月份的文件夹时，所有管理员回执都不算数。
+6. 无法列出 `events`、`purged`、`flags` 或 `packs` 里的文件时，什么都不能写入。无法列出 `admin` 里的文件时，所有管理员回执都不算数。
 
 ### 暂时读不出来的文件
 
@@ -180,12 +180,14 @@ added: 2026-12-23
 | **保存完成前你的账户发生了变化，因此没有做任何改动。请在 Orbit Identity 中确认当前账户后重试。** | 写入第 5 条 |
 | **你已不是这个团队的管理员，因此没有保存你对他人内容的修改。** | 写入第 5 条 |
 | **保存完成前 Orbit 被关闭或更新了，因此没有做任何改动。请重试。** | 写入第 5 条 |
+| **更新版本的 Orbit 修改过此内容，因此暂时无法在这里修改。请先更新这台设备上的 Orbit，再重试。** | 写入因较新版本而搁置的记录 |
+| **此内容有一个文件损坏或缺失，因此暂时无法在这台设备上修改。请维护者修复；「重建缓存并清理」会列出是哪个文件。** | 写入因其他原因搁置的记录 |
 | **共享日志里有一个文件暂时无法读取，因此没有做任何改动。请稍后重试。** | 文件读不出来的前 2 分钟 |
 | **有历史记录包缺失或无法读取；请先完成 Git 同步再写入。** | 写入需要这个历史记录包 |
 | **该内容已修改 1,000 次，现为只读。请复制为新内容后继续编辑。** | 记录已有 1,000 个事件 |
 | **这些内容的记录文件已不在仓库中，请从 Git 历史恢复。** | 被删除的记录已经没有事件 |
 
-被搁置的记录拒绝写入时，会说明搁置的原因。超过 5,000 个事件的记录不出现在任何列表里，并给出提示。
+超过 5,000 个事件的记录不出现在任何列表里，并给出提示。
 
 ## 接口
 

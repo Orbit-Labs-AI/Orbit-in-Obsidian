@@ -821,6 +821,18 @@ test("concurrent history loads share one read, and the start-up tidy prunes at m
   assert.equal(plugin.historyExists, true);
 });
 
+test("old months of this device's history go in the way the edition removes shared files", async () => {
+  const { SplitExplorerCorePlugin } = loadBundle(), old = ".split-explorer-history/2026-01-aaaaaa.jsonl", removed = [];
+  const adapter = memoryAdapter({ [old]: historyLine({ id: "a", time: "2026-01-20T10:00:00.000Z", clock: 1, type: "snapshot", state: {} }) });
+  const plugin = corePlugin(SplitExplorerCorePlugin, sidebarFixture({ adapter }).app, { history: true });
+  plugin.suite = { ...plugin.suite, removeHistory: async path => { removed.push(path); } };
+  await plugin.history.pruneHistory("2026-06");
+  assert.deepEqual([removed, adapter.files.has(old)], [[old], true]);
+  plugin.suite = null;
+  await plugin.history.pruneHistory("2026-06");
+  assert.equal(adapter.files.has(old), false, "without an edition the file itself goes");
+});
+
 function withClock(startMs) {
   const realNow = Date.now;
   const clock = { now: startMs, restore: () => { Date.now = realNow; } };

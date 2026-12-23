@@ -44,8 +44,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 | `FAILED` | 其他任何失败。看消息；结果不明的写入不要重复。 |
 
 4. 收到 `TRANSPORT_ERROR` 时，写入可能已经发生。重复任何操作之前，先读取条目。
-5. 并非每次拒绝都有合适的代码。什么都没有写入时也可能是 `FAILED`，例如 `document.create`、`document.update`、`task.`、`review.`、`lifecycle.`，归档、删除和恢复，以及 `workspace.canvas`、`board.layout.set`、`comment.open`、`projects.set`、`sync.access` 和 `notify.resend`。这时消息会写明原因。如果说有内容变了，就重新读取，再作决定；如果是没有权限，就去问负责人。
-6. 路径越出知识库或没有给出时，`document.create` 和 `document.update` 回答 `NOT_READY`。
+5. 带其他代码的拒绝一般发生在写入之前。收到 `CONFLICT` 时重新读取条目，再作决定；收到 `FORBIDDEN` 时去问负责人。
 
 ## 所有请求的规则
 
@@ -203,7 +202,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 | `decision.create` | `values`、`start`、`insert`、`mention` | 新建投票并马上开始；写 `start: false` 时是草稿。`insert` 把投票块放进页面，`mention` 在它上方加一行姓名。回答 `{ decision, path, line }` |
 | `decision.propose` | `values` | 保存一份草稿，另有自己的笔记。`values` 同上，还可以有 `links`；没有 `options` 时，选项是同意和不同意。回答记录 |
 | `decision.edit` | `id`、`expectedHeads`、`patch` | 修改草稿或进行中的投票，`context` 和 `priority` 之后也能改；`patch` 可以有 `values` 里除 `taskId` 以外的字段。回答 `{ decision, changed, recheck, voided }`：`recheck` 表示会请投票人重新确认，`voided` 列出不再算数的选票 |
-| `decision.link` | `id`、`expectedHeads`、`add`、`remove` | `add` 和 `remove` 是一组 `{ kind, target, relation }`。`kind` 是 `task`、`page` 或 `decision`；决策之间的 `relation` 是 `supersedes`、`follows` 或 `related`。回答 `{ decision, changed }` |
+| `decision.link` | `id`、`expectedHeads`、`add`、`remove` | `add` 和 `remove` 是一组 `{ kind, target, relation }`。`kind` 是 `task`、`page` 或 `decision`；决策之间的 `relation` 是 `supersedes`、`follows` 或 `related`。移除页面时，使用 `links` 里显示的路径；一次请求可以把一个页面换成后来用上它旧名称的页面。回答 `{ decision, changed }` |
 | `decision.open` | `id`、`expectedHeads`、`closesAt` | 开始草稿的投票，或者重新开始投票并清除结果。过了截止时间，需要新的 `closesAt`。回答记录 |
 | `decision.end` | `id`、`expectedHeads`、`choice` | 按票数结束投票；平票时由所有者用 `choice` 决定。回答 `{ decision }`；早已结束、什么都没写时，带有 `ended: true`；停止投票、改由别人拍板时，带有 `stopped: true` 和 `decider` |
 | `decision.conclude` | `id`、`expectedHeads`、`outcome`、`rationale` | 不管票数如何，用选项 `outcome` 结束投票，理由写在 `rationale` 里。回答记录 |

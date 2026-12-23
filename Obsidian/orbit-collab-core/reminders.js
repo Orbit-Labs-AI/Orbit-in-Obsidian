@@ -568,7 +568,7 @@ class ReminderService {
   }
   async acknowledge(id) {
     const row = this.list().find(i => i.id === id);
-    if (!row) throw new Error(t("Reminder changed or disappeared; refresh before acknowledging it."));
+    if (!row) throw Object.assign(new Error(t("Reminder changed or disappeared; refresh before acknowledging it.")), { code: "NOT_FOUND" });
     await this.record("acknowledged", [id], { wait: true, since: new Map([[id, Date.parse(row.since || "")]]) });
     this.remoteChanged();
     return { id, acknowledged: true, deviceLocal: !this.store };
@@ -580,7 +580,7 @@ class ReminderService {
       const moved = resolveMovedPage(this.app, row.targetId, this.plugin?.moves);
       if (moved) cur = list.find(i => i.kind === "page" && i.targetId === moved && i.category === row.category);
     }
-    if (!cur) throw new Error(t("Reminder changed or disappeared; refresh before opening it."));
+    if (!cur) throw Object.assign(new Error(t("Reminder changed or disappeared; refresh before opening it.")), { code: "NOT_FOUND" });
     if (cur.kind === "page") {
       const target = resolveMovedPage(this.app, cur.targetId, this.plugin?.moves), file = target ? this.app.vault.getAbstractFileByPath(target) : null;
       if (!file || file.extension !== "md" || file.path !== target) throw new Error(t("This page is no longer available."));

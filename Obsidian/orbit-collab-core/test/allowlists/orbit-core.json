@@ -206,6 +206,37 @@
       "element el"
     ]
   },
+  "store-file-removal": {
+    "orbit-core/collab/journal.js": [
+      "adapter.remove(…)"
+    ],
+    "orbit-core/projects/store.js": [
+      "a.remove(…)"
+    ],
+    "orbit-core/runtime/diagnostics.js": [
+      "adapter.remove(…)"
+    ],
+    "orbit-core/runtime/plugin-data.js": [
+      "adapter.remove(…)"
+    ],
+    "orbit-core/split-explorer/drop-journal.js": [
+      "adapter.remove(…)"
+    ],
+    "orbit-core/split-explorer/explorer-core.js": [
+      "adapter.remove(…)"
+    ],
+    "orbit-core/split-explorer/obsidian-hooks.js": [
+      "vault.delete(…)"
+    ],
+    "orbit-core/storage/staged-files.js": [
+      "adapter.remove(…)",
+      "adapter.remove(…)",
+      "adapter.remove(…)"
+    ],
+    "orbit-core/storage/view-snapshot.js": [
+      "files.remove(…)"
+    ]
+  },
   "store-path-literal": {
     "orbit-core/collab/access.js": [
       "agent/collaboration",

@@ -8,7 +8,7 @@ added: 2026-12-23
 
 Orbit 把什么当作任务或提及，怎样写成员的任务页，谁能修改任务，白板把位置存在哪里。一个任务只有一个家，就是它所在的笔记；看板列出的内容都从笔记读出。`rights` 页说明谁能做什么，`sync` 页说明任务页的两个版本怎样合并，[协作日志](journal.zh-CN.md)说明改动怎样记录。[成员指南](../../../human/zh-CN/orbit-collab/tasks.md)介绍成员看到的样子。
 
-源码：`Obsidian/orbit-collab-core` 中的 `workspace.js`、`unsettled-tasks.js`、`task-relations.js`、`relevance.js`、`board-layout.js` 和 `canvas.js`；`Obsidian/orbit-core/collab` 中的 `markdown.js`、`mentions.js`、`task-note-format.js` 和 `personal-tasks.js`；`Obsidian/orbit-core/tasks/task-graph.js`；`Obsidian/orbit-board/src` 中的 `task-write.js`、`task-change.js` 和 `task-rights.js`
+源码：`Obsidian/orbit-collab-core` 中的 `workspace.js`、`task-files.js`、`discussion-projection.js`、`unsettled-tasks.js`、`task-relations.js`、`relevance.js`、`board-positions.js`、`board-layout.js` 和 `canvas.js`；`Obsidian/orbit-core/collab` 中的 `markdown.js`、`mentions.js`、`task-note-format.js`、`personal-tasks.js` 和 `frontmatter-patch.js`；`Obsidian/orbit-core/tasks/task-graph.js`；`Obsidian/orbit-board/src` 中的 `task-write.js`、`task-change.js` 和 `task-rights.js`
 
 ## 记录
 

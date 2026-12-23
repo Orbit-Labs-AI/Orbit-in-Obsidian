@@ -26,6 +26,7 @@ async function device(t) {
     mutate: async (_kind, id, patch) => { saved.push([id, patch.label]); },
     async createAttributedNote(path, login) { if (login !== actor) throw new Error("Your Git identity changed. Review it and try again."); saved.push([login, path]); return null; },
   };
+  app.plugins.plugins["orbit-identity"] = { api: { version: 1, workspace: { version: 1 }, getActor: plugin.getActor, getMembers: plugin.getMembers } };
   const access = plugin.access = new (source("orbit-identity/src/access.js").AccessHost)(plugin), store = source("orbit-core/collab/document-store.js");
   const closeStore = store.openTaskStore(app, { actor: () => actor, device: () => "device", isAdmin: plugin.isAdmin });
   t.after(async () => {
@@ -40,7 +41,7 @@ async function device(t) {
   await clock.advance(1000);
   const dialogs = source("orbit-identity/src/dialogs.js");
   return {
-    app, clock, dom, saved, told, plugin, access, store: store.taskStoreOf(app),
+    app, clock, dom, saved, told, plugin, access, store: store.taskStoreOf(app), last: () => [...host.modals].at(-1),
     async signIn(login) {
       actor = login;
       app.workspace.trigger("orbit-identity:changed");
@@ -146,6 +147,18 @@ describe("a dialog of Orbit Identity while the Git account changes", () => {
     assert.equal(d.store.recordsAt(PLAN).length, 1);
   });
 
+  it("a rule that the system does not let Orbit save is refused in plain words, with what was typed kept and the cause in the diagnostics", async t => {
+    const d = await device(t), modal = await d.open(({ access }) => access.openDialog("Notes")), records = [], busy = "EBUSY: resource busy or locked, open 'C:\\Users\\alice\\access.json'";
+    d.app.orbitDiagnostics = { push: record => records.push([record.event, record.data.action, record.data.error.message]) };
+    await d.type(fieldOf(modal, "rule-duty").querySelector("input"), "Minutes");
+    d.access.set = async () => { throw Object.assign(new Error(busy), { code: "EBUSY", errno: -4082, syscall: "open" }); };
+    modal.contentEl.querySelector('[data-action="save-rule"]').click();
+    await d.clock.advance(1000);
+    assert.equal(modal.contentEl.querySelector(".orbit-identity-inline-error").textContent, "This did not work (EBUSY). Orbit's diagnostics hold the details.");
+    assert.equal(fieldOf(modal, "rule-duty").querySelector("input").value, "Minutes");
+    assert.deepEqual(records, [["identity.action-failed", "folder-rule", busy]]);
+  });
+
   it("Owners and permissions keeps an unsaved duty for the account that typed it, also when the rules change meanwhile", async t => {
     const d = await device(t), modal = await d.open(({ access }) => access.openDialog("Notes")), duty = () => fieldOf(modal, "rule-duty").querySelector("input");
     await d.type(duty(), "Private words");
@@ -163,5 +176,33 @@ describe("a dialog of Orbit Identity while the Git account changes", () => {
     assert.deepEqual({ ...d.access.rules()["Notes/"] }, { owners: ["bob"], duty: "Private words" });
     await d.signIn("bob");
     assert.equal(duty().value, "Bob's words");
+  });
+
+  it("Owners and permissions shows the people that Save rule will write, also when the rules changed while they were being chosen", async t => {
+    const d = await device(t), modal = await d.open(({ access }) => access.openDialog("Notes")), shown = field => fieldOf(modal, field).querySelector(".orbit-access-value").textContent;
+    const click = async selector => { modal.contentEl.querySelector(selector).click(); await d.clock.advance(300); };
+    const choose = async (login, meanwhile = async () => {}) => {
+      const picker = d.last();
+      await meanwhile();
+      for (const box of picker.contentEl.querySelectorAll("input[type=checkbox]")) if (box.checked !== box.closest("label").textContent.includes("@" + login)) await d.dom.user.click(box);
+      await d.dom.user.click([...picker.contentEl.querySelectorAll("button")].find(button => button.textContent === "Apply"));
+      await d.clock.advance(500);
+    };
+    const ruleArrives = path => async () => { await d.clock.until(d.access.set(path, { owners: ["bob"] })); await d.clock.advance(1000); };
+    modal.contentEl.querySelector('[data-action="choose-owners"]').focus();
+    await click('[data-action="choose-owners"]');
+    await choose("alice");
+    assert.match(shown("rule-owners"), /alice/);
+    assert.ok(d.dom.document.activeElement?.dataset.action === "choose-owners", "the keyboard stays where the choice began");
+    await click('[data-action="choose-owners"]');
+    await choose("bob", ruleArrives("Other/"));
+    assert.match(shown("rule-owners"), /bob/);
+    await click('[data-field="rule-editors"] [data-id="people"]');
+    await choose("carol", ruleArrives("Drafts/"));
+    assert.match(shown("rule-editors"), /carol/);
+    await click('[data-action="save-rule"]');
+    await d.clock.advance(1000);
+    const { owners, editors } = d.access.rules()["Notes/"];
+    assert.deepEqual([[...owners], [...editors]], [["bob"], ["carol"]]);
   });
 });

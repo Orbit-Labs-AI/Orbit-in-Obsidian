@@ -31,7 +31,7 @@ git config user.email "<id>+<login>@users.noreply.github.com"
 
 3. 在 Obsidian 里选择“打开本地仓库”，再选择“信任仓库作者并启用插件”。
 
-如果状态栏这时显示 **Orbit · 设置身份**，请看[你的名字](pages.md#你的名字)，那里说明还缺什么。Orbit 的新版本和团队设置的改动，会随同步一起到来。
+如果状态栏这时显示 **Orbit · 设置身份**，请看[你的名字](pages.md#你的名字)，那里说明还缺什么。[Orbit 的新版本](updates.md)和团队设置的改动，会随同步一起到来。
 
 ## 在自己的知识库里安装 Orbit
 

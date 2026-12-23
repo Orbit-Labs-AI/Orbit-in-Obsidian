@@ -116,7 +116,7 @@ The folder rules are the team file `Tools/obsidian/access.json`. Orbit Identity 
 | Action | Who may | Checked in | Interface | Agent bridge | Orbit Sync at commit |
 | --- | --- | --- | --- | --- | --- |
 | Send or withdraw a notice | Every member in their own name, also with co-senders. Only the sender withdraws it | `orbit-notify/src/notices.js` (`postNotice`, `withdrawNotice`) | Board | `notify.notice`, `notify.review`, `notify.withdraw` | Store |
-| Send the mentions of a page again | Owner, authors, maintainers and whom `orbit_notify_senders` lists, if they may change the text | `resend.js` (`mayResend`), `orbit-notify/src/plugin.js` (`resendMentions`) | Command, menu | `notify.resend` | Store |
+| Send the mentions of a page again | Owner, authors, maintainers and whom `orbit_notify_senders` lists, if they may change the text | `resend.js` (`mayResend`), `orbit-notify/src/agent-requests.js` (`resendMentions`) | Command, menu | `notify.resend` | Store |
 | Announce a release | Maintainers | `releases.js` (`trustedRelease`) | None | None | Store |
 
 ## Team files
@@ -129,7 +129,7 @@ The folder rules are the team file `Tools/obsidian/access.json`. Orbit Identity 
 | Tie-breaker, format of decisions | Everybody while there is none, then only the tie-breaker | `team-admin.js` (`saveTeamPatch`) | Settings | `team.set` | Store |
 | Move the store | The tie-breaker | `store-ops.js` (`moveClaimedStore`) | Settings | `store.migrate` | Store |
 | Clean up shared files, compact the history of tasks | Admins | `maintenance.js` (`clean`), `request-router.js` (`dispatchRequest`) | Clean-up dialog | `maintenance.clean` with `shared`, `history.compact` | Store |
-| Folders that Orbit reads; places on the whiteboard | Everybody | `workspace.js` (`configure`, `setBoardLayout`) | Board, **Scan scope…** | None; `board.layout.set` | Store |
+| Folders that Orbit reads; places on the whiteboard | Everybody | `workspace.js` (`configure`), `board-positions.js` (`setBoardLayout`) | Board, **Scan scope…** | None; `board.layout.set` | Store |
 
 ## Orbit Sync and GitHub
 

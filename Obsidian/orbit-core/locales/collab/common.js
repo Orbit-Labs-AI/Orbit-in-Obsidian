@@ -1,10 +1,13 @@
 "use strict";
 
 module.exports = Object.assign({}, require("../shared/common"), {
+  "Enable Orbit Comments to use comments.": "请启用 Orbit Comments 以使用评论。",
   "Your account changed before this was saved, so nothing was changed. Check the account in Orbit Identity and try again.": "保存完成前你的账户发生了变化，因此没有做任何改动。请在 Orbit Identity 中确认当前账户后重试。",
   "You are no longer an admin of this team, so your change to someone else's item was not saved.": "你已不是这个团队的管理员，因此没有保存你对他人内容的修改。",
   "Orbit was turned off or updated before this was saved, so nothing was changed. Try again.": "保存完成前 Orbit 被关闭或更新了，因此没有做任何改动。请重试。",
   "A file of the shared log cannot be read at the moment, so nothing was changed. Try again shortly.": "共享日志里有一个文件暂时无法读取，因此没有做任何改动。请稍后重试。",
+  "This item cannot be changed on this device yet, because a newer Orbit build changed it. Update Orbit here, then try again.": "更新版本的 Orbit 修改过此内容，因此暂时无法在这里修改。请先更新这台设备上的 Orbit，再重试。",
+  "This item cannot be changed on this device yet, because one of its files is damaged or missing. Ask a maintainer to repair it; Rebuild caches and clean up names the file.": "此内容有一个文件损坏或缺失，因此暂时无法在这台设备上修改。请维护者修复；「重建缓存并清理」会列出是哪个文件。",
   "A file of the shared log cannot be read at the moment. Orbit reads it again by itself.": "共享日志里有一个文件暂时无法读取，Orbit 会自动重新读取。",
   "Document permissions are still loading. Wait a moment and try again.": "文档权限还在加载，请稍等片刻再试。",
   "Assigned by an earlier owner, and may edit again once the owner confirms.": "由以前的所有者指派，所有者确认后才能再次编辑。",
