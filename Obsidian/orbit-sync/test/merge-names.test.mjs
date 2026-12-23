@@ -52,3 +52,27 @@ for (const order of [["alice", "bob"], ["bob", "alice"]]) {
     assert.deepEqual([alice.text(place), alice.text("Notes/Plans/Next.md")], [REPORT, DRAFT]);
   });
 }
+
+test("when both members have merged a third one's work before their pages meet, and the conflict copy is renamed afterwards, what was written about the page put aside is still on it for all three", async t => {
+  const team = await createTeam(t, { devices: ["alice", "bob", "carol"], files: { "README.md": "init\n", "Notes/Draft.md": DRAFT, "Archive/Report.md": REPORT } }), [alice, bob, carol] = team.devices;
+  await team.run(["alice", "bob", "carol"]);
+  for (const [device, from, to] of [[alice, "Notes/Draft.md", "Notes/Report.md"], [bob, "Archive/Report.md", "Notes/Report.md"]]) {
+    device.rename(from, to);
+    device.engine.noteRenames([[from, to]]);
+  }
+  bob.edit("Notes/Draft.md", byBob);
+  carol.edit("README.md", text => `${text}carol\n`);
+  for (const device of [alice, bob]) device.disk.faults.fail("git push", { code: 128, times: 1 });
+  await team.run(["carol", "alice", "bob", "alice", "bob"]);
+  const tips = await tipsOf(team), copy = bob.paths().find(path => COPY.test(path)), named = "Notes/Report of Bob.md";
+  bob.rename(copy, named);
+  bob.engine.noteRenames([[copy, named]]);
+  await team.converged();
+  team.nothingLost();
+  for (const device of team.devices) {
+    const moves = await readBy(device), places = ["bob", "alice"].map(name => moves.resolve("Notes/Report.md", { since: 0, commit: tips[name] }));
+    moves.dispose();
+    assert.deepEqual(places, [named, "Notes/Report.md"], device.name);
+    assert.deepEqual([device.text(named), device.text("Notes/Report.md")], [REPORT, byBob(DRAFT)], device.name);
+  }
+});
