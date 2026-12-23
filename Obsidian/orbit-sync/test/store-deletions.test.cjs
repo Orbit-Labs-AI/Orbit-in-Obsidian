@@ -356,6 +356,16 @@ test("a comment's position that Orbit rewrote and then removed before the next c
   assert.deepEqual((await store.sync())?.paths, [lost]);
 });
 
+test("a comment's position that Orbit removed here stays for the team when a newer version of it has arrived there", async t => {
+  const store = await openStore(t), { s } = store, anchor = Object.keys(REMOVABLE).find(p => p.includes("/anchors/")), newer = text({ id: "e", folder: "a newer position" });
+  s.commitAs(s.maint, "a newer position", { [anchor]: newer });
+  await store.removeByOrbit([anchor]);
+  for (const round of [1, 2]) {
+    assert.equal(await store.sync(), null);
+    assert.deepEqual([s.remoteText(anchor), s.read(s.bob, anchor), store.notices], [newer, newer, []], `round ${round}`);
+  }
+});
+
 test("a removal that failed explains no later loss of the same file", async t => {
   const store = await openStore(t), { s } = store, [publication] = Object.keys(REST).filter(p => p.includes("/publications/"));
   noteRemovals(store.app, [[publication, REST[publication]]], Date.now() - 120000);
@@ -440,6 +450,18 @@ for (const [how, options] of [["in Obsidian and then written in", { more: MORE }
     assert.deepEqual(store.notices, []);
   });
 }
+
+test("a page of the store that waits at a place where the member may not write goes out as a move once he may, without a question", async t => {
+  const store = await openPages(t), to = "pages/build.md", rulesWith = editors => parseAccess(JSON.stringify({ schema: 1, enforce: true, rules: { "pages/": { owners: ["maint"], editors } } })).rules;
+  let editors = [];
+  Object.assign(store.engine.hooks, { access: () => ({ rules: rulesWith(editors), admins: ["maint"], actor: "bob", key: editors.join() }), accessContext: () => ({ memberRoot: "", members: [{ id: "maint", label: "Maint" }, { id: "bob", label: "Bob" }], decisionOf: () => null, requesterOf: () => "", key: "team" }) });
+  store.move(REPORT, to, { more: MORE });
+  assert.equal(await store.sync(), null);
+  assert.deepEqual([store.left([REPORT]), store.left([to])], [1, 0]);
+  editors = ["bob"];
+  assert.equal(await store.sync(), null);
+  assert.deepEqual([store.left([REPORT]), store.s.remoteText(to), store.notices], [0, WRITTEN[REPORT] + MORE, []]);
+});
 
 test("a page of the store that is really gone is asked about, although others only moved and the team has a page of the same text elsewhere", async t => {
   const store = await openPages(t), other = REPORT.replace("build", "other"), twin = "notes/twin.md";
