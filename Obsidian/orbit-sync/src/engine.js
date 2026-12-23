@@ -20,7 +20,7 @@ const layoutMod = require("../../orbit-collab-core/store-layout");
 const { storePath, place, inLayout, inStore, currentLayout } = layoutMod;
 const { AGENT_FOLDERS, PRIVATE_FOLDER, TEAM_CONFIG, agentFolderOf } = require("../../orbit-collab-core/vault-paths");
 const { AccessPart, SyncStop, SyncWait, SPECIAL, HASH_RE } = require("./engine-access");
-const { CommitPart, INDEX, signingFailed } = require("./engine-commit");
+const { CommitPart, INDEX, LETTER_CASE, signingFailed } = require("./engine-commit");
 const { BEHIND_LINK, IS_LINK, OWN_REPOSITORY, TOO_LARGE, UNREADABLE } = require("./commit-index");
 const { EmptiedFiles, EMPTIED } = require("./emptied-files");
 const { HeldConflicts } = require("./held-conflicts");
@@ -312,7 +312,7 @@ class SyncEngine {
         crossed: [], privateSort: null, paused: null, holds: [], next: 0, branch: "", upstream: "", staleLock: false,
       },
       held: new Set(), accessHeld: new Map(), privateLogged: new Set(), privateNames: new Set([pathKey(PRIVATE_FOLDER)]),
-      heldDeletions: new Set(), deleteGrant: new Set(), selfWritten: new Map(), lent: new Set(), unsettled: new Set(),
+      heldDeletions: new Set(), deleteGrant: new Set(), selfWritten: new Map(), lent: new Set(), unsettled: new Set(), unspelt: [],
       storeStateSince: new Map(), deliveries: new Map(), failedHooks: new Set(),
       privateDue: true, privateSeen: "", privateRetryAt: 0, privateFailures: 0,
       failures: 0, running: null, again: false, stopped: true,
@@ -611,7 +611,7 @@ class SyncEngine {
 
   rmCached(paths) { return this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], paths); }
   inFileQueue(work) { return this.git?.land ? this.git.land(work) : work(); }
-  setSkipped(skipped) { this.set({ skipped: collapseSkipped(skipped) }); }
+  setSkipped(skipped) { this.set({ skipped: collapseSkipped([...this.unspelt, ...skipped.filter(i => i.reason !== LETTER_CASE)]) }); }
   get vaultFiles() {
     return new VaultFiles({ fs: this.fs, git: this.git, clock: this.clock, root: this.root, gitDir: this.gitDir, inConfig: p => inConfig(p, this.settings.configDir) });
   }
@@ -1175,11 +1175,13 @@ class SyncEngine {
     await this.settlePending();
     await this.heldConflicts.sort();
     if (!this.auditState) await this.loadAudit().catch(() => {});
-    const kept = await this.keptConfig(), { turn } = this.renames;
-    const entries = parseStatus(await this.git.text(["status", "--porcelain=v1", "-z", "--untracked-files=all"]));
+    const respelt = await this.commitSpelling(repo), kept = await this.keptConfig(), { turn } = this.renames;
+    const entries = parseStatus(await this.git.text(["status", "--porcelain=v1", "-z", "--untracked-files=all"])), listed = new Set(entries.map(e => e.path));
+    this.noteCommitted(respelt.filter(p => !listed.has(p)));
     this.hooks.removals?.settle(entries.flatMap(e => [...(deletedOf(e) ? [e.path] : []), ...(e.from ? [e.from] : [])]));
     if (!entries.length) {
-      if (this.state.skipped.length || this.state.heldDeletes) this.set({ skipped: [], heldDeletes: null });
+      this.setSkipped([]);
+      if (this.state.heldDeletes) this.set({ heldDeletes: null });
       this.held = new Set(); this.heldDeletions = new Set(); this.deleteGrant = new Set(); this.deleteCheck = null;
       this.clearLazy();
       await this.holdEmptied([]);
@@ -1197,7 +1199,7 @@ class SyncEngine {
     const { head: parent, tracked, lower: lowerHead, dotFolders } = await this.trackedFiles(repo);
     const lowerNew = new Map(), lower = { get: k => lowerNew.get(k) ?? lowerHead.get(k), set: (k, v) => lowerNew.set(k, v) };
     let folders = null;
-    const folderMap = () => { if (!folders) { folders = new Map(); for (const p of tracked) addFolders(p, folders); } return folders; };
+    const folderMap = () => (folders ||= this.foldersOf(tracked));
     const tops = this.privateUnknown ? new Set([...tracked].map(p => pathKey(topOf(p)))) : null, leaving = new Set();
     for (const e of entries) { if (e.from) leaving.add(e.from); if (deletedOf(e)) leaving.add(e.path); }
     const caseVariant = new Set(), lowerKept = new Set(entries.filter(e => !deletedOf(e)).map(e => pathKey(e.path)));
@@ -1339,9 +1341,9 @@ class SyncEngine {
     const { unread, left } = await this.holdEmptied([...changed.filter(p => going.has(p)), ...renamed], { later: changed.filter(p => !going.has(p)), pages });
     if (unread.size) { for (const p of unread) skipped.push({ path: p, reason: UNREADABLE }); this.setSkipped(skipped); }
     stage = stage.filter(p => !unread.has(p) && !left.includes(p) && !this.emptied.concerns(p));
-    const told = new Map([...this.renames.pages(), ...entries.filter(e => e.from && e.x === "R").map(e => [e.path, e.from])]);
-    const waiting = taken => [...skipped.map(i => i.path), ...candidates.keys()].filter(p => !tracked.has(p) && !taken.get(p) && !p.endsWith("/"));
-    const movesOf = (gone, taken) => ({ gone, told, waiting: waiting(taken), sent: new Map([...taken].filter(([p, entry]) => entry && !tracked.has(p)).map(([p, entry]) => [p, entry.sha])) });
+    const told = () => new Map([...this.renames.pagesSince(turn), ...entries.filter(e => e.from && e.x === "R").map(e => [e.path, e.from])]);
+    const waiting = taken => [...new Set([...skipped.map(i => i.path), ...candidates.keys(), ...this.renames.movedSince(turn, p => taken.get(p))])].filter(p => !tracked.has(p) && !taken.get(p) && !p.endsWith("/"));
+    const movesOf = (gone, taken) => ({ gone, told: told(), waiting: waiting(taken), sent: new Map([...taken].filter(([p, entry]) => entry && !tracked.has(p)).map(([p, entry]) => [p, entry.sha])) });
     stage = await this.holdDeletions(stage, candidates, tracked, index, movesOf);
     stage = await this.accessStep(stage, candidates, tracked, entries, index);
     let deferred = new Set();
@@ -1376,15 +1378,18 @@ class SyncEngine {
     const made = await this.commitChecked(repo, index, stage, { signing, needsSigning, holdUnsigned, groups: filtered?.checkedGroups, pages: this.movedPages(turn) });
     await settleRenames(made);
     if (!made) return 0;
-    await this.tips(repo);
     this.noteCommitted(made.paths);
+    await this.noteMade(repo, parent, made, made.named);
+    return made.named.length;
+  }
+  async noteMade(repo, parent, made, written) {
+    await this.tips(repo);
     try {
-      this.hooks.afterCommit?.(made.named, {
+      this.hooks.afterCommit?.(written, {
         before: parent, after: made.commit, added: made.added, modified: made.modified, deleted: made.deleted, at: this.clock.now(), signed: made.signed,
       });
     } catch {}
     this.stats.commits++; this.stats.files += made.named.length; this.activity();
-    return made.named.length;
   }
 
   async attributeRewrites(candidates, tracked) {
@@ -1544,6 +1549,11 @@ class SyncEngine {
     return this.sync("manual");
   }
 
+  foldersOf(tracked) {
+    const folders = new Map();
+    for (const p of tracked) addFolders(p, folders);
+    return folders;
+  }
   spellFolders(p, folders) {
     const parts = p.split("/"), name = parts.pop(), out = [];
     for (const part of parts) { const k = folders.get(pathKey([...out, part].join("/"))); out.push(k ? k.split("/").pop() : part); }
@@ -1806,26 +1816,24 @@ class SyncEngine {
     const theirs = this.lastTips.remote || await this.git.trimmed(["rev-parse", repo.tracking]);
     const mergeBase = await this.git.trimmed(["merge-base", before, theirs], { ok: [0, 1] });
     if (!mergeBase) throw new SyncStop("blocked", "Sync found no shared history with the team repository; your notes are safe here, so clone the repository into a new folder and copy your changes there.", `${repo.remote}/${repo.remoteBranch}`);
-    const res = await this.git.run(["-c", "merge.renames=false", "merge-tree", "--write-tree", "-z", "--messages", before, theirs], { ok: [0, 1] });
-    const { tree, stages, joined } = parseMergeTree(res.stdout.toString("utf8")), [mine, other] = await Promise.all([before, theirs].map(side => this.pulledFiles(mergeBase, side)));
-    const moves = await movesToMerge(this.git, {
-      base: mergeBase, ours: { side: before, changes: mine }, theirs: { side: theirs, changes: other }, told: this.renames,
-    });
+    const { atFork, newNames, respelt, withNames } = require("./letter-case"), [mine, other] = await Promise.all([before, theirs].map(side => atFork(this, mergeBase, side)));
+    const res = await this.git.run(["-c", "merge.renames=false", "merge-tree", "--write-tree", "-z", "--messages", mine.side, other.side], { ok: [0, 1] });
+    const { tree, stages, joined } = parseMergeTree(res.stdout.toString("utf8")), moves = await movesToMerge(this.git, { base: mergeBase, ours: mine, theirs: other, told: this.renames }), names = newNames(mine, other, moves);
     return this.withPrivateIndex(tree, async env => {
       const touched = new Set();
       lap("tree");
-      const pending = new Map(), diffs = { ours: new Set(mine.paths), theirs: other.paths }, zero = "0".repeat(before.length), write = (p, e) => { pending.set(p, e); touched.add(p); };
+      const pending = new Map(), diffs = { ours: new Set(mine.changes.paths), theirs: other.changes.paths }, zero = "0".repeat(before.length), write = (p, e) => { pending.set(p, e); touched.add(p); };
       await this.resolve({
-        stages, moves, joined, ours: before, theirs, mergeBase, touched, tree, diffs,
+        stages, moves, joined, ours: mine.side, theirs: other.side, mergeBase, touched, tree, diffs, nameNow: p => respelt(p, names),
         put: async (p, c, m) => write(p, `${fileMode(m)} ${await this.hashBlob(p, c)}`),
         putEntry: async (p, m, s) => write(p, `${m} ${s}`),
         drop: async p => write(p, `0 ${zero}`),
       });
       timing.paths = pending.size; lap("resolve");
       if (pending.size) await this.git.run(["update-index", "-z", "--index-info"], { env, input: Buffer.from([...pending].map(([p, e]) => `${e}\t${p}\0`).join(""), "utf8") });
-      const merged = await this.git.trimmed(["write-tree"], { env });
+      const joinedTree = await this.git.trimmed(["write-tree"], { env }), respelled = names.size ? await withNames(this, joinedTree, names) : null, merged = respelled?.tree || joinedTree;
       lap("index");
-      await this.verifyMerge({ merged, before, theirs, touched, diffs });
+      await this.verifyMerge({ merged, before, theirs, changed: new Set([...mine.paths, ...other.paths, ...touched, ...(respelled?.paths || [])]) });
       lap("verify");
       const parts = [merged, "-p", before, "-p", theirs, "-m", `Merge remote-tracking branch '${repo.remote}/${repo.remoteBranch}' into ${repo.branch}`];
       if ((await this.signingMode()).sign) {
@@ -1835,8 +1843,7 @@ class SyncEngine {
       return await this.git.trimmed(["commit-tree", ...parts]);
     });
   }
-  async verifyMerge({ merged, before, theirs, touched, diffs }) {
-    const changed = new Set([...diffs.theirs, ...diffs.ours, ...touched]);
+  async verifyMerge({ merged, before, theirs, changed }) {
     const stray = [...await this.diffNames(before, merged), ...await this.diffNames(theirs, merged)].filter(p => !changed.has(p));
     if (stray.length) throw new Error(`The merge check failed; nothing was changed. Unexpected paths: ${[...new Set(stray)].slice(0, 5).join(", ")}`);
   }
@@ -1859,7 +1866,7 @@ class SyncEngine {
   }
   async hashBlob(p, content) { return (await this.git.text(["hash-object", "-w", "--stdin", `--path=${p}`], { input: content })).trim(); }
 
-  async resolve({ stages, moves, joined, ours, theirs, mergeBase, touched, tree, diffs, put, putEntry, drop }) {
+  async resolve({ stages, moves, joined, ours, theirs, mergeBase, touched, tree, diffs, put, putEntry, drop, nameNow = p => p }) {
     const members = (await this.hooks.members?.()) || [], records = [], at = this.clock.now();
     const allShas = [], paths = [...stages.keys()], settled = new Set(moves.flatMap(move => Object.values(move)).filter(Boolean));
     for (const [p, e] of stages) if (!settled.has(p)) for (const k of [1, 2, 3]) if (e[k]?.sha) allShas.push(e[k].sha);
@@ -2024,7 +2031,10 @@ class SyncEngine {
     }
     let folder = typeof this.settings.conflictFolder === "function" ? this.settings.conflictFolder() : this.settings.conflictFolder;
     if (records.length && tree) folder = await this.spellIn(tree, folder);
-    for (const item of records) await put(`${folder}/${item.id}.json`, Buffer.from(`${JSON.stringify(item, null, 2)}\n`, "utf8"), "100644");
+    for (const item of records) {
+      for (const field of ["path", "copyPath", ...(item.kind === "special" ? ["base", "ours", "theirs"] : [])]) item[field] = nameNow(item[field]);
+      await put(`${folder}/${item.id}.json`, Buffer.from(`${JSON.stringify(item, null, 2)}\n`, "utf8"), "100644");
+    }
     if (records.length) {
       this.stats.conflicts += records.length;
       this._log("info", "sync.conflict", { count: records.length, items: records.slice(0, 20).map(i => ({ path: i.path, kind: i.kind })) }, { keep: true });
