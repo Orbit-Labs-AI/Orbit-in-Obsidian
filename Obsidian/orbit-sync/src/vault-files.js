@@ -48,6 +48,13 @@ class VaultFiles {
 
   makeWay(p, kept, next) { return this.swap(p, async taken => taken !== null, next, { kept: this.at(kept) }); }
 
+  async carry(from, to, oid) {
+    const isFile = await this.fs.lstat(this.at(from)).then(st => st.isFile(), err => { if (isGone(err)) return false; throw err; });
+    const [own, there] = isFile ? await Promise.all([from, to].map(p => this.fs.readFile(this.at(p)).catch(err => { if (isGone(err)) return null; throw err; }))) : [];
+    if (!own || !there || !(own.equals(there) || ((await this.look(this.at(to), to, [oid])).oid === oid && await this.replace(to, there, own)))) return null;
+    return { oid: blobOid(own, oid.length), gone: await this.replace(from, own, null).catch(() => false) };
+  }
+
   async swap(p, holds, next, { kept = "", mode = "", fresh: isNew = false }) {
     const { file, fresh, claim, discard } = await this.placesOf(randomUUID(), p);
     const retire = kept ? async taken => { await this.fs.mkdir(nodePath.dirname(kept), { recursive: true }); await move(this.fs, taken, kept); } : undefined;

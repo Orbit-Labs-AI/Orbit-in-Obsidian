@@ -244,6 +244,18 @@ describe("the files of a pull", () => {
     assert.equal(at.disk.exists("module"), false);
   });
 
+  it("take over a text that was saved under the old name, but only where the new page is as the team wrote it", async () => {
+    const START = { "old.md": "saved in between\n" }, carried = (files, act = () => {}) => { const at = vaultOf({ ...START, ...files }, []); act(at); return at.vault.carry("old.md", "team/new.md", oid("new\n")).then(result => [result, at.seen()]); };
+    const saved = oid(START["old.md"]);
+    for (const there of ["new\n", START["old.md"]]) assert.deepEqual(await carried({ "team/new.md": there }), [{ oid: saved, gone: true }, { "team/new.md": START["old.md"] }], there);
+    for (const files of [{ "team/new.md": "edited since\n" }, {}]) assert.deepEqual(await carried(files), [null, { ...START, ...files }]);
+    const [result, seen] = await carried({ "team/new.md": "new\n" }, at => at.disk.faults.fail("rename", { path: "old.md", code: "EBUSY" }));
+    assert.deepEqual([result, seen], [{ oid: saved, gone: false }, { ...START, "team/new.md": START["old.md"] }], "an old file that somebody reads goes later");
+    const link = vaultOf({ "team/new.md": "new\n", "other.md": "other\n" }, []);
+    link.disk.outside.symlink("other.md", "old.md");
+    assert.equal(await link.vault.carry("old.md", "team/new.md", oid("new\n")), null);
+  });
+
   for (const [from, to] of [["team/Plan.md", "team/plan.md"], ["drafts/plan.md", "Drafts/plan.md"], ["team/old/Plan.md", "Team/Old/plan.md"]]) {
     it(`change the letter case of ${from} to ${to} without a second copy, with the same text, a new one, or one that somebody edited`, async () => {
       for (const [content, next, mine] of [["plan\n", "plan\n", false], ["plan\n", "plan by the team\n", false], ["plan, edited\n", "plan by the team\n", true], ["plan, edited\n", "plan\n", true]]) {

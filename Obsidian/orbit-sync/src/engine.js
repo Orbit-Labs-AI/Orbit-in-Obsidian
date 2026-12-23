@@ -12,7 +12,7 @@ const { isProtected, topOf, keptFolder, KEPT_DIR } = require("./protection");
 const { isGitattributes } = require("./config-policy");
 const { doubtful, lostFiles, removalOf } = require("./deletions");
 const { mergeFile, copyPath, extension } = require("./merge");
-const { knownMoves, movesToMerge } = require("./known-moves");
+const { movesToMerge } = require("./known-moves");
 const { HalfMoves, HALF_MOVES } = require("./half-moves");
 const { SCRATCH } = require("./held-files");
 const layoutMod = require("../../orbit-collab-core/store-layout");
@@ -1178,6 +1178,7 @@ class SyncEngine {
   async commitThrough(index, repo, { flush = false } = {}) {
     this.dirty = this.unsavedNotes.size > 0; this.lastFull = this.clock.now(); this.windowOpen = this.windowRecordsOnly = false; this.commitSeq = this.writeSeq; this.heldConflicts.beginStep();
     await this.readPrivateNames();
+    await this.settleNotes();
     await this.settlePending();
     await this.heldConflicts.sort();
     if (!this.auditState) await this.loadAudit().catch(() => {});
@@ -1580,7 +1581,6 @@ class SyncEngine {
     }
     const typing = await this.composeWait(list);
     if (typing) throw new SyncWait("The team changed a note you are typing in: it syncs as soon as the input method has finished.", typing.join("\n"));
-    await this.expectNotes(before, target, incoming);
     let held = await this.stageHeldForPull(before, target, list), announced = null, waits = [], here;
     const lost = this.hooks.turnsLost?.();
     const written = new Map(incoming.entries.map(f => [f.path, f.now?.sha || ""]));
@@ -1599,7 +1599,6 @@ class SyncEngine {
     } catch (err) {
       if (announced) this.announce("pulled", { ...announced, after: before, added: [], modified: [], deleted: [], changed: [], failed: true, at: this.clock.now() });
       if (err?.code === "TIMEOUT") this._log("warn", "sync.merge-timeout", { before, target });
-      this.hooks.notes?.expect(new Map());
       await this.unstageHeld(held);
       throw err;
     }
@@ -1610,7 +1609,6 @@ class SyncEngine {
     this.markSelfWrite(changed, 2000, written);
     try {
       await runAll([
-        () => this.settleGoneNotes(),
         async () => {
           const kept = await this.verifyPulledObsidian(changed, before, here);
           await this.dropSpareCopies(aside.filter(i => kept.includes(i.path)));
@@ -1684,18 +1682,6 @@ class SyncEngine {
     this.unsavedNotes = new Set(failed);
     if (saved.length) this.dirty = this.changedDuring = true;
     if (failed.length) { this.dirty = true; this._log("warn", "sync.notes-unsaved", { count: failed.length, paths: failed.slice(0, 20) }); }
-  }
-  async expectNotes(before, target, changes) {
-    const { notes } = this.hooks, open = new Set(notes?.paths() || []), leaving = changes.deleted.filter(p => open.has(p));
-    const moves = leaving.length ? await knownMoves(this.git, { base: before, side: target, changes }) : new Map();
-    notes?.expect(new Map(leaving.map(p => [p, moves.get(p) || ""])));
-  }
-  async settleGoneNotes() {
-    const gone = await this.hooks.notes?.settle() || [], back = gone.filter(i => !i.to && !i.failed);
-    if (!gone.length) return;
-    this.dirty = this.changedDuring = true;
-    this._log("info", "sync.open-notes-gone", { moved: gone.filter(i => i.to).length, back: back.length, failed: gone.filter(i => i.failed).length, paths: gone.map(i => i.path).slice(0, 20) }, { keep: true });
-    await this.recordEditorConflicts(back.map(({ path: p }) => ({ path: p, conflict: { kind: "deleted", deletedBy: "theirs" }, theirs: Buffer.alloc(0), theirsPath: p })), this.clock.now());
   }
   async meetPulledNotes(changed, before, alone) {
     await this.meetNotes();

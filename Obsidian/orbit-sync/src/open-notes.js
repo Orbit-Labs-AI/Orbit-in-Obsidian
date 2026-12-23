@@ -221,8 +221,10 @@ class OpenNotes {
   }
 
   expect(moves) {
-    this.leaving.clear(); this.left.clear(); this.gone = [];
-    for (const file of this.files()) if (moves.has(file.path)) this.leaving.set(file, moves.get(file.path));
+    const open = this.files();
+    for (const [file, states] of this.left) if (!states.some(isTyped)) this.left.delete(file);
+    for (const file of this.leaving.keys()) if (!open.has(file) && !this.left.has(file)) this.leaving.delete(file);
+    for (const file of open) if (moves.has(file.path)) this.leaving.set(file, moves.get(file.path));
   }
 
   noteDeletion(file) {
@@ -230,12 +232,18 @@ class OpenNotes {
     const typed = this.statesOf(file).filter(isTyped);
     if (!typed.length) return;
     this.left.set(file, typed);
-    void this.meet(file).catch(() => { for (const { text } of this.left.get(file) || []) void this.app.fileManager?.storeTextFileBackup?.(file.path, text); });
+    void this.meet(file).catch(() => {
+      for (const { text } of this.left.get(file) || []) void this.app.fileManager?.storeTextFileBackup?.(file.path, text);
+      this.plugin.engine?.markDirty?.();
+    });
   }
 
   async settle() {
     for (const file of [...this.leaving.keys()]) {
-      try { await this.meet(file); } catch { this.gone.push({ path: file.path, failed: true }); }
+      try {
+        if ((await this.meet(file)).text === undefined) continue;
+        for (const known of [this.leaving, this.left]) known.delete(file);
+      } catch { this.gone.push({ path: file.path, failed: true }); }
     }
     return this.gone.splice(0);
   }
@@ -279,7 +287,8 @@ class OpenNotes {
     if (!typed) return { answer: "clean" };
     await vault.create(path, inStyle(joinTyping(path, typed.base, states).text, this.styles.get(file) || NO_STYLE));
     for (const state of states) this.released(file, state);
-    if (this.leaving.has(file)) this.gone.push({ path });
+    if (this.leaving.has(file)) this.gone.push({ path, deleted: this.leaving.get(file) !== null });
+    this.leaving.delete(file);
     await this.meetNow(file);
     return { answer: "saved" };
   }
