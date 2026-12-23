@@ -6,7 +6,7 @@ added: 2026-12-23
 
 English | [简体中文](notifications.zh-CN.md)
 
-What a member finds in the inbox of Orbit Notify and sees as a banner: from which records an item comes, who is told, when it counts as read, and what a click opens. The page on [activity](activity.md) says how commits and events become rows, the pages `decisions` and `reviews` when a vote or a page waits for somebody. The [guide for members](../../../human/en-US/orbit-collab/notifications.md) explains what they see.
+What a member finds in the inbox of Orbit Notify and sees as a banner: from which records an item comes, who is told, when it counts as read, and what a click opens. The page on [activity](activity.md) says how commits and events become rows, the pages [decisions](decisions.md) and [reviews](reviews.md) when a vote or a page waits for somebody. The [guide for members](../../../human/en-US/orbit-collab/notifications.md) explains what they see.
 
 Source: `plugin.js`, `refresh-cycle.js`, `view.js`, `item-facts.js`, `todos.js`, `notices.js`, `releases.js`, `delivery-store.js`, `agent-board.js`, `agent-requests.js` and `navigate.js` in `Obsidian/orbit-notify/src`; `notifications.js`, `notices.js`, `identities.js`, `resend.js` and `notification-links.js` in `Obsidian/orbit-core/collab`; `reminders.js`, `reminder-targets.js`, `restarts.js`, `notify-sections.js` and `native-notification.js` in `Obsidian/orbit-collab-core`
 

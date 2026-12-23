@@ -6,7 +6,7 @@ added: 2026-12-23
 
 [English](lifecycle.md) | 简体中文
 
-页面改名、归档、删除或恢复时会怎样：Orbit 怎样认出它，哪些内容随它一起处理、一起恢复，中途断掉会留下什么，设备又会自行修复什么。成员看到什么见指南 `files`，谁能做什么见 `rights` 页，Orbit Sync 怎样等待见 `sync` 页。
+页面改名、归档、删除或恢复时会怎样：Orbit 怎样认出它，哪些内容随它一起处理、一起恢复，中途断掉会留下什么，设备又会自行修复什么。成员看到什么见[指南](../../../human/zh-CN/orbit-collab/files.md)，谁能做什么见[权限](rights.zh-CN.md)页，Orbit Sync 怎样等待见[同步](sync.zh-CN.md)页。
 
 源码：`Obsidian/orbit-collab-core/`（`lifecycle-service.js`、`lifecycle-steps.js`、`lifecycle-regained.js`、`lifecycle-records.js`、`lifecycle-monitor.js`、`lifecycle-registries.js`、`reference-providers.js`、`document-lifecycle.js`、`path-moves.js`、`link-guard.js`）、`Obsidian/orbit-core/collab/document-state.js`
 
@@ -54,7 +54,7 @@ added: 2026-12-23
 4. 决策、评论、审阅、设置和任务，属于写下它的人当时用这个名称所指的页面。页面改名后，它们跟着页面走，不归后来用上这个名称的页面。页面删除后，决策、评论和任务归之后第一个用上这个名称的页面，除非同样的文字又放回了原处。文字变了再放回来的，算是新的页面。
 5. 成员任务笔记里的任务，没有写明页面是什么时候关联的。如果从创建任务到最后一次修改之间，这个名称换过页面，任务就属于每一个可能的页面，不会只随其中一个归档或删除。
 6. 已删除页面的 `orbit_document_id` 如果现在属于另一个页面，就说明它移到了那里。这次删除到达远端仓库后，Identity 会把这次移动记在 `documents` 这个位置。
-7. 文件可能已经在知识库里的每一次提交都读完后，答案才算数。在那之前，这些提交可能涉及的页面都是 `unknown`，也不保存关于它们的任何结果：第一次读取之前、拉取的文件正在写入时、Git 没有回应时都是这样。拉取如果在开始写入文件之后失败，它涉及的页面保持 `unknown`，直到有一次拉取成功，最多 10 分钟。如果在那之前就失败，答案立刻重新算数。读取 Git 失败时，包括启动后的第一次，2 秒后重试，再过 10 秒重试，然后每分钟一次。
+7. 文件可能已经在知识库里的每一次提交都读完后，答案才算数。在那之前，这些提交可能涉及的页面都是 `unknown`，也不保存关于它们的任何结果：第一次读取之前、拉取的文件正在写入时、Git 没有回应时都是这样。拉取如果在开始写入文件之后失败，它涉及的页面保持 `unknown`，直到有一次拉取成功，最多 10 分钟。如果在那之前就失败，答案立刻重新算数。读取 Git 失败时，包括启动后的第一次，2 秒后重试，再过 10 秒重试，然后每分钟一次。*还不知道*不等于*没有了*：提问的一方保留现有内容，等 `orbit-moves:changed` 之后再问。
 
 | 路径的状态 | 何时 |
 | --- | --- |
@@ -143,7 +143,7 @@ added: 2026-12-23
 
 1. 选出的设备属于维护者：在最近 48 小时出现过的设备里，选构建版本最新的一台；版本相同时，选 ID 排在最前的一台。如果一台都没有出现过，就在全部设备里选。
 2. 检查和更正会等到 5 秒内没有人打字、点击或滚动，也没有操作在进行。
-3. 只有 Orbit Sync 没有要拉取的内容，登记表本身没有冲突，Obsidian 也读完了相关文件，才写入登记表。否则这台设备先隔 15 秒重试，以后每 2 分钟一次。暂时还不能检查时也是这样，例如更新过程中 Orbit Sync 还在运行旧版本，这时不需要任何人处理。检查因其他原因失败时，状态栏显示 **Orbit · 需要处理**。
+3. 只有 Orbit Sync 没有要拉取的内容，登记表本身没有冲突，Obsidian 读完了相关文件，Orbit 也读完了提交，才写入登记表。否则这台设备先隔 15 秒重试，以后每 2 分钟一次。暂时还不能检查时也是这样，例如更新过程中 Orbit Sync 还在运行旧版本，这时不需要任何人处理。检查因其他原因失败时，状态栏显示 **Orbit · 需要处理**。
 4. 给维护者的通知用英文列出下面的类型，并附上各自的数量。数量没有变化时，7 天内不再发送。
 
 | 类型 | 含义 | 怎样处理 |
@@ -204,6 +204,8 @@ added: 2026-12-23
 | `api.moves.names(path, { since, commit })` | 一个页面有过的名称，最新的在前：`{ path, took }`。如果它是从另一个已经改名或移走的页面那里接过这个名称的，`took` 就是接过时的那次提交（`sha`、`at`），否则是 `null`。这只看提交的先后，所以每台设备的答案都一样。删除后重新写成的页面，或者改回原来名称的页面，不算接过别人的名称 |
 | `api.moves.isCommitted(path)` | 现在这个路径上的页面，是不是由一次已经读过的提交带来的。刚写到或刚放回这里的页面是 `false`：读到它的提交之前，无法知道它是不是原来那一页 |
 | `api.moves.livesOn(path, { since, gone, removed })` | 成员（`removed.by`）在 `removed.path` 删除了这个页面后，它是否还在别处。Git 误认作被删页面的新页面不算 |
+| `api.moves.leftFrom(path)` | `gone` 是页面最近一次离开这个路径的提交，`reused` 说明是否有页面离开过；还没读完历史时是 `null`。保存路径时把 `gone` 一起保存，供 `trail` 使用 |
+| `api.moves.current()`、`api.moves.ready(path)` | 读取新的提交，并回答是否已全部读完；这个路径的情况是否都已知道，不给路径时指所有路径 |
 | `api.moves.isLater({ sha, at }, { since, event, gone })` | 一次提交是否在写下记录之后；还没读完历史时是 `null` |
 | `api.documentLifecycle` | `status(path)`、`history(path)`、`deletionsAt(path, since)`、`deletedPaths()`。`status(path, { since, event })` 说明一条记录所指的那一页后来怎样了；那一页已经删除、最后的名称又被另一页使用时，`path` 为空。`status`、`resolve` 和 `trail` 也接受 `{ since, commit }`：指那个提交里在这个路径上的页面，只有 Git 里没有这个提交时才看时间 |
 | `orbit-moves:changed`、`orbit-identity:lifecycle`、`orbit-references:changed`、`orbit-lifecycle:health` | 页面移动了；状态变了；操作或文件有增减；一次检查结束了 |

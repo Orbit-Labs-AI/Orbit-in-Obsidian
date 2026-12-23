@@ -6,7 +6,7 @@ added: 2026-12-23
 
 English | [简体中文](tasks.zh-CN.md)
 
-What Orbit reads as a task or a mention, how it writes a member's task page, who may change a task, and where the whiteboard keeps its positions. A task has one home, the note in which it stands; what Board lists is read from the notes. The page `rights` says who may do what, the page `sync` how two versions of a task page are merged, the [journal](journal.md) how changes are recorded. The [guide for members](../../../human/en-US/orbit-collab/tasks.md) explains what they see.
+What Orbit reads as a task or a mention, how it writes a member's task page, who may change a task, and where the whiteboard keeps its positions. A task has one home, the note in which it stands; what Board lists is read from the notes. The page [rights](rights.md) says who may do what, the page [sync](sync.md) how two versions of a task page are merged, the [journal](journal.md) how changes are recorded. The [guide for members](../../../human/en-US/orbit-collab/tasks.md) explains what they see.
 
 Source: `workspace.js`, `task-files.js`, `discussion-projection.js`, `unsettled-tasks.js`, `task-relations.js`, `relevance.js`, `board-positions.js`, `board-layout.js` and `canvas.js` in `Obsidian/orbit-collab-core`; `markdown.js`, `mentions.js`, `task-note-format.js`, `personal-tasks.js` and `frontmatter-patch.js` in `Obsidian/orbit-core/collab`; `Obsidian/orbit-core/tasks/task-graph.js`; `task-write.js`, `task-change.js` and `task-rights.js` in `Obsidian/orbit-board/src`
 
@@ -51,7 +51,7 @@ In the index an item is a `task`, `todo`, `document-task`, `mention` or `request
 
 1. An item without a lasting ID is known by its path and text, and gets another ID when one of them changes. Nobody should store such an ID.
 2. Orbit writes a lasting one before it changes an item, turns it into a task or links it to one, or attaches a comment or a decision to it. If the page cannot take the ID, **Convert to task** and **Link to task** go on without it and say why; such a link ends when the text or the path changes.
-3. It stands behind the item's own text as `^orbit-<uuid>`. If the block has an ID already, that one stays, and `<!-- orbit-id:<uuid> -->` stands in front of it. A table has one already when an ID stands below it or at the end of one of its cells; the comment then stands below the table. A quote or callout gets `<!-- orbit-container-id:<uuid> -->`. A whole page gets it in its shared record (the page `people-and-pages`) and does not change.
+3. It stands behind the item's own text as `^orbit-<uuid>`. If a list item begins with a code example or a formula, it stands on a line of its own below that. If the block has an ID already, that one stays, and `<!-- orbit-id:<uuid> -->` stands in front of it. A table has one already when an ID stands below it or at the end of one of its cells; the comment then stands below the table. A quote or callout gets `<!-- orbit-container-id:<uuid> -->`. A whole page gets it in its shared record (the page [people and pages](people-and-pages.md)) and does not change.
 4. An ID names one item only. Obsidian opens a quote, or a list item with all in it, by one ID; an item inside therefore gets the comment when there is one. `source.blockId` is the item's own ID, `source.linkId` the one that opens it in Obsidian: links use the second.
 5. Where the ID could not be read back as the item's own, for example in an open code example, nothing is changed and the member is told.
 

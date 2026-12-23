@@ -11,6 +11,7 @@ Pages that no longer hold. Nobody corrects or translates them, and some of what 
 | Page | What it was | Counted until | Use instead |
 | --- | --- | --- | --- |
 | [features.md](features.md), [features.zh-CN.md](features.zh-CN.md) | The catalog of all features of both editions | 2026-12-23 | The [guides for members](../README.md#for-members), and for the Personal edition [its guide](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/README.md) |
+| [contract.md](contract.md) | The rules of the shared records, and how the plugins work together | 2026-12-23 | The [contract pages](../README.md#the-contract), the [bridge reference](../agent/orbit-collab/agent-bridge-reference.md) and the [UI kit](../agent/orbit-collab/ui-kit.md) |
 | [architecture-and-contracts.md](architecture-and-contracts.md) | How the Team edition is built, what it stores and how it protects the vault | 2026-12-23 | [Architecture](../agent/orbit-collab/architecture.md) and the [contract pages](../README.md#the-contract) |
 | [architecture-guide.md](architecture-guide.md), [architecture-guide.zh-CN.md](architecture-guide.zh-CN.md) | The same subject, told for members | 2026-12-23 | [Architecture](../agent/orbit-collab/architecture.md) |
 | [comments-core.md](comments-core.md) | The code for comments that both editions share | 2026-12-23 | The contract page on [comments](../agent/orbit-collab/contract/comments.md) |

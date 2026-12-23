@@ -6,7 +6,7 @@ added: 2026-12-23
 
 English | [简体中文](journal.zh-CN.md)
 
-The shared log of decisions, votes, comments, reactions, member cards and saved views: what a change looks like, which changes count, how a record goes and comes back, and how old records move into packs. The page on the [store](store.md) names the folders. Who may do what stands on the page `rights`.
+The shared log of decisions, votes, comments, reactions, member cards and saved views: what a change looks like, which changes count, how a record goes and comes back, and how old records move into packs. The page on the [store](store.md) names the folders. Who may do what stands on the page [rights](rights.md).
 
 Source: `Obsidian/orbit-core/collab/journal.js`, `Obsidian/orbit-core/collab/journal-pack.js`, `Obsidian/orbit-core/collab/core-constants.js`, `Obsidian/orbit-core/collab/pack.js`, `Obsidian/orbit-core/storage/staged-files.js`, `Obsidian/orbit-collab-core/history-store.js`, `Obsidian/orbit-collab-core/history-compact.js`, `Obsidian/orbit-collab-core/task-observation.js`
 
@@ -133,7 +133,7 @@ Another program holds the file, or the disk reports an error. That does not mean
 ## Flags
 
 1. `archive` writes a flag `archived` for a decision. The decision can still be read, but nobody can change it, vote, comment or react. `unarchive` removes all such flags of the decision.
-2. A flag `tiebreak` holds the choice of the tie-breaker, a flag `extension` the longer time of a vote. Both stay for good; the page `decisions` says when they count.
+2. A flag `tiebreak` holds the choice of the tie-breaker, a flag `extension` the longer time of a vote. Both stay for good; the page [decisions](decisions.md) says when they count.
 
 ## Changes by an admin
 
@@ -151,7 +151,7 @@ Settled records leave their single files for packs, so that Orbit starts faster.
 3. A topic moves 7 days after its last event, a draft after 30 days, a deletion after 3 days. From 30,000 active events on it is 3 days and 1 day. A vote that ended by its deadline counts from its end, or from the choice of the tie-breaker if that came later.
 4. Identity starts a pass about 2 minutes after its start and then once a day; once an hour after a failed pass or with 40,000 active events. Every member's device packs for all.
 5. A pass writes packs when 20 events are due, or a topic from an earlier month, or one that is 7 days over its time.
-6. A pack is a body `<uuid>.json` with at most 4,000 events and 4 MiB, and an index `<uuid>.index.json` with at most 512 KiB. Both are read back and compared. Only then each single file is read once more, compared and removed, later events before earlier ones. A pass that is interrupted leaves events twice, never a gap, and an event that is there twice counts once.
+6. A pack is a body `<uuid>.json` with at most 4,000 events and 4 MiB, and an index `<uuid>.index.json` with at most 512 KiB. Both are read back and compared. Then Git is asked whether it ignores the packs: only after a clear no is anything removed. After that each single file is read once more, compared and removed, later events before earlier ones. A pass that is interrupted leaves events twice, never a gap, and an event that is there twice counts once.
 7. At the start only the indexes are read, and a body only where its index is missing or not valid. A packed record is in no list. `get` answers `null` and wakes it, and `warming` says when it is there; `thaw` wakes records, decisions, deletions or the threads of a page.
 8. A write to a packed topic first brings all its events back as single files.
 9. A pass also brings back a topic that got new events, or was restored, on a device that did not know the pack. It removes leftovers in `staging` after 1 day, and an event file that was cut short when a pack holds the event.
@@ -161,12 +161,12 @@ Settled records leave their single files for packs, so that Orbit starts faster.
 `history` tells what changed in the tasks and mentions that stand in notes.
 
 1. A device compares every scan with the state it recorded last. It writes a change 60 seconds after the latest one, at most 10 minutes after the first. What was changed back by then leaves nothing.
-2. The devices of the assignees and the owner write it; if an item has neither, those of the page's authors; if there are none, every device. A member's second device does not repeat what the first has recorded.
+2. The devices of the assignees and the owner write it; if an item has neither, those of the page's authors; if there are none, every device. A member's second device does not repeat what the first has recorded, unless something else was recorded about the item since: a task that was ticked, reopened and ticked again keeps every step.
 3. The record, a `source-observation`, holds the fields that differ, before and after. An item with an Orbit ID, such as a task, is held whole when it appears or goes; for other items this is not recorded. Of `source.text`, the item's text in the note, only the SHA-256 value is kept when it is longer than 240 characters.
 4. What somebody does through Orbit is recorded by its name, as `…-intent` before and `…-completed` after it. The device that did it writes no `source-observation` for it; those of other people concerned do.
 5. Items that went into the archive or were deleted are only named, at once, in `moved-to-archive` and `source-deleted`.
 6. A new device takes its first scan as the state to compare with and writes nothing.
-7. Once in a session, 3 minutes after its start, a device packs its member's records that are older than 30 days, if there are at least 200. A pack holds at most 5,000 records and 8 MiB. `history.compact`, for maintainers, packs the records of all members at once when `dryRun` is `false`; Orbit Sync waits meanwhile. It drops a change that was recorded again within an hour, unless another change of the same item lies between.
+7. Once in a session, 3 minutes after its start, a device packs its member's records that are older than 30 days, if there are at least 200. A pack holds at most 5,000 records and 8 MiB. Git is asked here too before anything is removed, see rule 6 of [Packing](#packing). `history.compact`, for maintainers, packs the records of all members at once when `dryRun` is `false`; Orbit Sync waits meanwhile. It drops a change that was recorded again within an hour, unless another change of the same item lies between.
 8. A question fails when a record cannot be read at that moment. If the next question cannot read it either, the record is left out, and every later question tries it again. A damaged record is left out at once, until its file changes. Identity's status counts both. Two different copies of one record are an error.
 
 ## Errors
@@ -184,6 +184,7 @@ Settled records leave their single files for packs, so that Orbit starts faster.
 | **This item cannot be changed on this device yet, because one of its files is damaged or missing. Ask a maintainer to repair it; Rebuild caches and clean up names the file.** | A write to a record that is held for another reason |
 | **A file of the shared log cannot be read at the moment, so nothing was changed. Try again shortly.** | The first 2 minutes of an unreadable file |
 | **A history pack is missing or unreadable; finish Git sync before writing.** | A write that needs this pack |
+| **Git could not say whether it ignores the history packs, so nothing was removed.** | Packing, rule 6: Git is missing, failed or took more than 5 seconds |
 | **This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.** | A record with 1,000 events |
 | **These items' events are no longer in the vault. Restore them from Git history.** | A deletion whose events are gone |
 

@@ -9,7 +9,7 @@ English | [简体中文](../../zh-CN/orbit-collab/activity.md) · [Contract](../
 > [!CAUTION]
 > An agent wrote this guide from the source code. No person has reviewed it yet.
 
-**Team activity** shows what the team did in this vault, and how much. Its tab has two views: **Activity** is a list of who changed what, **Statistics** is a board of numbers and charts. News that concerns you alone arrives in your notification inbox instead; the page `notifications` explains it.
+**Team activity** shows what the team did in this vault, and how much. Its tab has two views: **Activity** is a list of who changed what, **Statistics** is a board of numbers and charts. News that concerns you alone arrives in your notification inbox instead; see [Notifications](notifications.md).
 
 To open the tab, run the command **Open team activity** or press the megaphone at the top of the notification inbox. **Board** uses the same tab: the two icons at the start of the toolbar switch between them.
 

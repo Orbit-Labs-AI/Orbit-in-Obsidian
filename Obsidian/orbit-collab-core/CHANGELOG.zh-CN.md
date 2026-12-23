@@ -51,16 +51,16 @@
 #### 面向开发者与 Agent
 
 - **套件**：Identity 的 `api.reviews.pageOf(id)` 返回 Agent 提示块带有该审阅决策钩子的在世页面；只有没有在世页面带着这个钩子时，`boundDecision` 才把审阅决策绑定到已删除的页面；`reviewPage(app, record)` 先给出钩子所在的页面，其次才是理由中的页面。
-- **套件**：`lifecycle.scan` 与 `lifecycle.health` 一样，把附件文件夹和各登记表文件夹之外、没有使用者的文件报告为 `unused-file`（`written` 为 `derived`），从不列出 `protection.json` 指定的私有文件夹和 `orbit-member-folder.json`，并把所属记录已被清除的选票、回复和表情回应一并隐藏。
+- **套件**：`lifecycle.scan` 与 `lifecycle.health` 一样，把附件文件夹和各登记表文件夹之外、没有使用者的文件报告为 `unused-file`（写作 `derived`），从不列出 `protection.json` 指定的私有文件夹和 `orbit-member-folder.json`，并把所属记录已被清除的选票、回复和表情回应一并隐藏。
 - **套件**：开发版 0.1.0-dev.22 是 orbit-collab 上打了 orbit-collab-v0.1.0-dev.22 标签的提交，包含拉取请求 #17；五个插件包的字节预算为这些修复上调 474 至 1,914 字节，语言链接的规则测试接受以 `./` 开头的链接。
 
 ### 重大更新
 
 - **套件**：推出统一中央协作存储引擎（`OrbitStore`）与结构化任务库（`Collaboration/records/tasks-db/`，仍严格保持 Layout 2 五大顶层目录），取代难以阅读的纯文本 `任务与待办.md` 块拼接并提供保留 UUID 与手写正文的无损幂等迁移；人类文档严格维持固定七个属性，插件不再向人类页面写入任何 `orbit_*` 字段（`OC-36 B`、`OC-39`）（dev.20）（dev.20）。
 - **Orbit Board、Orbit Notify、Orbit Decisions**：从 Orbit Board 或 Orbit Notify 点击任意任务或决策时，直接在 Orbit Board 内展开嵌入式主从详情面板，不再跳转到原始 Markdown 行；**与我相关**与通知收件箱六大核心分区严格保持 1:1 数量一致，同时 Orbit Notify 保留独立的**修改**（直达修改记录视图）与**冲突与升级**分区（`OC-37 B`、`OC-38 B`、`OC-39`）（dev.20）（dev.20）。
-- **Orbit Projects**：基于双端共享引擎（`orbit-core/projects/`）全面重塑项目工作区与渲染体验，提供四级智能目录 ↔ 仓库绑定（含最长前缀嵌套仓库匹配 `OC-94`）、40 px 紧凑顶栏、带渐进披露微组件（健康绿点、差异微条、悬停 CI 进度）的舒朗卡片行、粘性 PR/议题详情页（对话、变更文件、检查项、提交清单）、防 XSS 安全 GFM 渲染、行内 Diff 评审线程、表情回应、标签/审阅人/合并操作与完整键盘导航（dev.20）（dev.20）。
-- **Orbit Sync**：仓库根目录及子目录的 `.gitattributes` 正式纳入维护者专属权威路径（与 `sync.json`、`protection.json`、`access.json` 同级）：成员本机修改自动备份至 `.git/orbit-sync/kept/` 并还原维护者版本，拉取时忽略非维护者对 `.gitattributes` 的修改，同时补齐 `filter` 过滤属性防线（`OC-34 B`）（dev.20）（dev.20）。
-- **套件**：在零功能损失与严格保留所有已上线保护策略的前提下，完成共享核心与全套件插件的深度架构精简与性能优化：十个插件 `main.js` 总包体从 `14.26 MB` 降至 `12.13 MB`（`-2.13 MB / -14.9%`），`styles.css` 从 `212.8 KB` 降至 `145.9 KB`（`-31.4%`），`bootModules` 减少 `64.9%`，`onload` 模块减少 `45.3%`，启动解析与求值提速 `1.47` 倍（`221.7 → 150.4 ms`，堆内存 `-20.6%`），`0/10` 个插件再打包完整版 `kit-styles.js`，卸载泄漏清零（dev.20）（dev.20）。
+- **Orbit Projects**：基于双端共享引擎（`orbit-core/projects/`）全面重塑项目工作区与渲染体验，提供 4 级智能目录 ↔ 仓库绑定（含最长前缀嵌套仓库匹配 `OC-94`）、40 px 紧凑顶栏、带渐进披露微组件（健康绿点、差异微条、悬停 CI 进度）的舒朗卡片行、粘性 PR/议题详情页（`Conversation`、`Files Changed`、`Checks`、`Commits`）、防 XSS 安全 GFM 渲染、行内 Diff 评审线程、表情回应、标签/审阅人/合并操作与完整键盘导航（dev.20）（dev.20）。
+- **Orbit Sync**：仓库根目录及子目录的 `.gitattributes` 正式纳入维护者专属权威路径（与 `sync.json`、`protection.json`、`access.json` 同级）：成员本机修改自动备份至 `.git/orbit-sync/kept/` 并还原维护者版本，拉取时忽略非维护者对 `.gitattributes` 的修改，同时把 `filter` 加入 `REWRITE_ATTRIBUTES`（`OC-34 B`）（dev.20）（dev.20）。
+- **套件**：在零功能损失与严格保留所有已上线保护策略的前提下，完成共享核心与全套件插件的深度架构精简与性能优化：10 个插件的 `main.js` 总包体从 `14.26 MB` 降至 `12.13 MB`（`-2.13 MB / -14.9%`），`styles.css` 从 `212.8 KB` 降至 `145.9 KB`（`-31.4%`），`bootModules` 变化 `-64.9%`，`onload` 模块变化 `-45.3%`，启动解析与求值提速 `1.47x`（`221.7 ms → 150.4 ms`，堆内存 `-20.6%`），`0/10` 个插件再打包完整版 `kit-styles.js`，卸载泄漏为 `0`（dev.20）（dev.20）。
 - **套件**：套件的所有控件都来自同一套共享 UI 组件：六种样式、三种尺寸的按钮，分段控件，放不下时收进**更多**的工具栏，弹出层、标签、行列表、可折叠分组，以及取消和主操作统一在右侧的对话框；明暗主题都使用主题自己的颜色，开启减少动态效果时只有加载指示器还会转动（dev.6、dev.12）。
 - **套件**：Obsidian 启动不再等待套件，每个视图都先绘制再读取：Obsidian 加载时插件只做注册，读取在空闲后进行；视图刷新时保留原有内容，只显示一条细进度线；每个加载指示器都会结束（最迟 15 秒后变为带**重试**的错误）。在隔离测试环境中，Orbit Notify 面板可见时重新加载，到工作区可用只需 355 毫秒，此前为 10,204 毫秒（dev.12）。
 - **套件**：面向人的页面只带七个属性（`added`、`updated`、`Author`、`Owner`、`Agent`、`Reviewer`、`Types`）；审阅状态等插件状态保存在协作存储和页面顶部带颜色的审阅提示行中；在维护者对整个库执行一次迁移之前，仍在旧版本上的成员看到的审阅和看板与之前相同（dev.17）。
@@ -89,7 +89,7 @@
 - **Orbit Comments、Orbit Notify**：可以拖选评论文字复制其中一段；在页边卡片、讨论串或通知中点 **复制评论**，可复制整条评论或回复的原始 Markdown，通知保持未读（dev.21）。
 - **套件**：新增面向日常用户的中英文《功能全景手册》（`docs/human/zh-CN/orbit-collab/features.md` 与 `docs/human/en-US/orbit-collab/features.md`），按十二大功能领域系统梳理团队协作版与个人效率版的全部功能、入口、设置与数据归属（dev.20）（dev.20）。
 - **Orbit Board、Orbit Decisions**：新增跨插件导航路由 `OrbitRouter`（`board.openTask`、`board.openDecision`、`board.openSection`、`changes.open`、`projects.openItem`）与可嵌入决策详情接口 `api.mountDecisionDetail`，打通看板、通知、决策与项目之间的原地跳转（dev.20）（dev.20）。
-- **套件**：一键安装程序（`Obsidian/installer/`）升级支持扩展后的个人效率版清单（默认 6 个离线核心插件，含独立运行的 Orbit PDF 与 Diagrams，加 `--with-network` 可选安装 Orbit Projects 与 Orbit Cards），并支持标签精准版本拉取、超过 100 个发布版本的分页查询与兼容 BusyBox 的安全解包（dev.20）（dev.20）。
+- **套件**：一键安装程序（`Obsidian/installer/`）升级支持扩展后的个人效率版清单（默认 6 个离线核心插件，含独立运行的 Orbit PDF 与 Diagrams，加 `--with-network` 可选安装 Orbit Projects 与 Orbit Cards），并支持用 `--version` 直接指定标签、超过 100 个发布版本的分页查询与兼容 BusyBox 的安全解包（dev.20）（dev.20）。
 - **套件**：右侧栏默认包含 Orbit Notify 和 Orbit Comments，每台设备只添加一次（dev.19）。
 - **Orbit Notify、Orbit Comments**：左侧功能区各有一个按钮，在右侧栏打开并聚焦对应的页面（dev.19）。
 - **Orbit Identity**：文档生命周期会在启动、拉取、移动和编辑之后自动检查文档、记录与附件，自动修复安全的部分，并且每天最多给维护者发一条需要人工处理的通知（dev.19）。
@@ -205,11 +205,11 @@
 
 - **套件**：清理 7 份过时的前置草案、旧版手工验证日志与独立插件历史开发记录，将 22 份团队插件 README 精简 96% 以上以消除陈旧重复，并全面更新仓库文档目录至 `0.1.0-dev.20`（dev.20）（dev.20）。
 - **Orbit Sync**：减少后台保存时的 Git 子进程派生次数，将三路合并切换为线性空间 Myers 差异算法（`orbit-core/ui/diff.js`），并移除 1.5 秒启动预加载阻塞等待（dev.20）（dev.20）。
-- **Orbit Comments**：按文档路径批处理评论历史锚点回溯、改用紧凑持久化检查点并复用单遍文档 AST，热缓存 `resolveAnchor` 提速 `365` 倍（`51.12 → 0.14 ms`，堆内存 `-99.8%`），唯一文档冷路径提速 `18–29` 倍，`resolveStructure` 提速 `23.0` 倍，`50×100` 版本批处理提速 `15.9` 倍（`400.20 → 25.17 ms`，CPU `-85%`，堆内存 `-81%`）（dev.20）（dev.20）。
-- **Orbit Split View**：将巨型资源管理器核心拆分为按需加载的模块化组件（`pane-layout`、`switcher`、`dnd-moves`、`history-ops`），建立 O(1) 增量待审阅索引并消除同步布局测量回流（dev.20）（dev.20）。
+- **Orbit Comments**：按文档路径批处理评论历史锚点回溯、改用紧凑持久化检查点并复用单遍文档 AST，热缓存 `resolveAnchor` 提速 `365x`（`51.12 → 0.14 ms`，堆内存 `-99.8%`），唯一文档冷路径提速 `18x–29x`，`resolveStructure` 提速 `23.0x`，`50×100` 版本批处理提速 `15.9x`（`400.20 → 25.17 ms`，CPU `-85%`，堆内存 `-81%`）（dev.20）（dev.20）。
+- **Orbit Split View**：将巨型资源管理器核心拆分为按需加载的模块化组件（`pane-layout`、`switcher`、`dnd-moves`、`history-ops`），建立 O(1) 增量待审阅索引并消除同步调用 `getBoundingClientRect` 造成的布局回流（dev.20）（dev.20）。
 - **Orbit Board、Orbit Notify**：消除窄侧栏卡片强制回流与实验性 `calc-size()` 兼容风险，将统计缓存写入改为异步原子落盘，消除 O(D×B) 与 O(B²) 全表扫描，并将看板视图布局/筛选偏好严格保留在设备本地存储（`orbit-board-view:<login>`）（dev.20）（dev.20）。
 - **Diagrams、Orbit Cards**：Diagrams 新增 4 MB 内容哈希 SVG LRU 缓存（按 `OC-17` 保留轻量化按需加载的 Obsidian 1.14 Mermaid 回退）；Orbit Cards 新增 `gzip`/`deflate`/`br` 流式解压、遇 `</head>` 即刻早停与 O(1) Map LRU 缓存（按 `OC-09 A` 保持默认拒绝 `198.18.0.0/15` 网段）（dev.20）（dev.20）。
-- **Orbit Core**：引入运行期共享宿主注册表 `app.orbit.shared`、单遍 OID 缓存 `doc-ast`（5k 笔记提速 `10.0` 倍）、持久化池化 `git cat-file --batch`（对照 `catBlobs` 提速 `3.73` 倍、对照逐个 `git show` 约 `45` 倍）、直接读盘 Git HEAD（同步 `245` 倍 / 异步 `108` 倍，零子进程派生）、事件驱动 `Journal` 刷新（`47.2` 倍，I/O `-100%`）、`UnifiedStore` 批量写入 `upsertMany`（`41.1` 倍）与 1k JSONL 冷/热加载（`11.2` 倍 / `21.9` 倍，I/O `-99.8%`）、`smart-bind` 反向链接索引（`58.1` 倍，堆内存 `-97.9%`）、`store.query.10k`（`3.28` 倍，堆内存 `-97.7%`）、`reminders.5k`（`2.86` 倍）与 `history.compact.2k`（`2.39` 倍）（dev.20）（dev.20）。
+- **Orbit Core**：引入运行期共享宿主注册表 `app.orbit.shared`、单遍 OID 缓存 `doc-ast`（5k 笔记提速 `10.0x`）、持久化池化 `git cat-file --batch`（对照 `catBlobs` 提速 `3.73x`、对照逐个 `git show` `~45x`）、直接读盘 Git HEAD（同步 `245x` / 异步 `108x`，`0` 次子进程派生）、事件驱动 `Journal` 刷新（`47.2x`，I/O `-100%`）、`UnifiedStore` 批量写入 `upsertMany`（`41.1x`）与 1k JSONL 冷/热加载（`11.2x` / `21.9x`，I/O `-99.8%`）、`smart-bind` 反向链接索引（`58.1x`，堆内存 `-97.9%`）、`store.query.10k`（`3.28x`，堆内存 `-97.7%`）、`reminders.5k`（`2.86x`）与 `history.compact.2k`（`2.39x`）（dev.20）（dev.20）。
 - **套件**：成员指南逐步说明如何评论一段文字或一个结构、在评论侧栏中阅读和回复、查看评论针对的版本、使用**与我相关**和留言板，以及恢复已归档的文档（dev.19）。
 - **Orbit Identity**：从 **Author**、**Reviewer** 等成员字段中移除成员的控件是头像上的小标记，指针悬停或键盘聚焦时出现，不挪动其他内容；添加按钮是与主题协调的虚线圆圈（dev.19）。
 - **Orbit Identity**：在归档和删除对话框中，整组的选择是一个更小的整组开关，条目在它下方缩进排列，分组之间留有间距（dev.19）。
@@ -394,12 +394,12 @@
 - **Orbit Projects**：未连接 GitHub 或离线时的读取不再把警告塞满诊断记录（dev.21）。
 - **套件（安全与 Markdown 解析）**：修复远程图片 `alt` 文本未转义 XSS、HTML 实体与跨行引用定义绕过远程跟踪像素拦截、CSS 转义/`image-set`/`position:fixed` 与 SVG 动画清洗缺口、YAML 属性 `__proto__` 原型污染、严格模式误杀本地 `app://local/` 图片、`\$$` 数学块卡死、Tab 缩进子任务被吞，以及 BOM/CRLF/多行块标量 Frontmatter 解析错乱（dev.20）（dev.20）。
 - **套件（共享界面、样式、统计与多语言）**：修复关闭独立弹出窗口永久劫持全 Obsidian `Escape` 键、重载插件后界面无样式（`styledDocuments` 未清）、每日统计表切换范围排序后显示错位数字（`fastCells`）、乐观更新并发回退闪烁与 `A→B→A` 误退役、中文生产漏翻（`Add`、`Not set`、`Show {count} more`）与跨插件词典传染、标签输入框截断中文输入法、差异对比劈断复合 Emoji/NFD 字符、矮屏日期选择器底部被裁切与周四/五/日快捷日期重复、深色与亮强调色对比度失效，以及弹窗、时间轴、列表与提示条的内存/观察器泄漏（dev.20）（dev.20）。
-- **Orbit Identity 与核心存储**：修复四大核心模块因比较 `Date` 对象而非 `mtimeMs` 导致的磁盘缓存全穿透、并发 `.tmp` 写盘竞态、启动早期误写入旧 `Agent/collaboration/` 目录、多实例/无头模式下维护者权限误拒、向人类笔记写入禁止 `orbit_*` 属性、`AccountState` 跨插件重载断联、Windows CRLF 历史冷包校验与属性识别失败、15 个 `comment.*` 桥接操作漏校验、关联只读文档至任务被错拦编辑权、中文无空格 `@提及` 及行内代码后 `@` 补全失效、跨插件高亮卡死、重复触发 `orbit-identity:loaded`、Git worktree 与 `reftable` 识别失灵、环形事件图栈溢出、慢加载引发历史提醒风暴、跨时区回执不互通、队友重开任务漏提醒，以及审阅横幅与日志状态脑裂（dev.20）（dev.20）。
-- **Orbit Sync**：修复二进制文件冲突卡片缺少全部操作按钮、远程拉取与布局同步清空编辑器撤销栈、回退写盘破坏 Windows CRLF/BOM 与多窗格同文件丢编辑、漏检普通子目录大小写撞车与 macOS NFD/NFC 重名、代码块围栏误做词级合并与 JSON 键序假冲突、采用对方删除 JSON 字段崩溃、布局同步拍平用户右侧下分屏标签，以及卸载定时器泄漏（dev.20）（dev.20）。
-- **Orbit Comments**：修复 Git 历史源使用 `--no-merges` 丢弃合并提交与中间删除事件导致误报删除及 E3→R3 失效、非连续改动块被误判整块替换、配对后未更新 `s.kind` 绕过类型保护、锚点状态机边界漏洞（E2→E3、R1/R3 校验、C7 偏移）、检查点撑爆 `localStorage` 且重启丢失、笔记无关改动导致任务/决策草稿误报过期（`OC-13`）、回复草稿永不自动保存与切换账号草稿泄漏、回复跳转 `flashComment` 失效、阅读模式划词无视 `renderMapping`、`queueHint` 队列死锁、中文超 16 KB 锚点提示被拒读，以及代码块边界摘录围栏错乱（dev.20）（dev.20）。
-- **文档生命周期与附件清单**：修复删除文件夹后同路径新建文件自动复活全部已删任务/决策/评论、附件清单解析器不认 `![[wikilink]]` 导致笔记保存后清空 `related_notes`、`finalize()` 绕过同步冲突门禁、操作日志先删后改不原子与恢复状态序写反（`partial > applied`）、重启后本地改名记录从 `PathMoves` 永久蒸发、归档恢复无互斥锁且失败不回滚、原生删除放行后被二次拦截与跨窗格误抓多选、全套件八大模块 ISO 时间字符串排序错乱（`Z` > `.500Z`）、超过 200 篇脏笔记被丢弃、大写 `.MD` 误判、死链目录边界误标红与 NFD 路径不匹配（dev.20）（dev.20）。
-- **Orbit Board、Orbit Notify 与 Orbit Decisions**：修复收件箱与后台计数乒乓重绘循环、`ActivityFeed` 并发协程互相覆盖丢动态、重启或慢启动出现重复右侧栏 Notify/Comments 标签页（`OC-105`）、多选投票快速关窗丢弃排队选票（`ballotQueued`）、格式一下“其他”领跑隐藏结票按钮死锁、多名成员手写不同“其他”答案处理错误、`agent: true` 账号阻塞“全员已投”判断、超 64 条决策关联缓存失效、平局宽限期卡片不刷新、决策弹窗跳转任务不关闭挡屏、`DecisionHomes` 保留已删/归档路径、已归档任务行内可篡改、公告已读不同步、窄侧栏破版、统计误判 Agent/漏滤归档任务，以及 Pi Notify 注释与窗口聚焦问题（dev.20）（dev.20）。
-- **Orbit Projects、Orbit Split View、Diagrams 与 Orbit Cards**：修复 Projects 把 `error` 检查算成通过、丢弃 PR 合并/关闭状态、二进制/大文件 Diff 误报 `+0 -0`、PR 合并通知死分支、展开变更文件重拉 5 个接口、标题注入裸 URL、写后不失效 ETag、打开详情同步扫描 2,000 篇笔记卡顿与 304 空刷写盘及登出竞态；修复 Split View 多步撤销 100% 假报 `stalePlan` 失败、链式移动双重改链损坏、单行损坏历史锁死全团队撤销、待审阅全库重扫风暴、吞掉其他快捷键与磁盘改链/规则合并边界缺陷；修复 Diagrams 全屏 `viewBox` 裁切、离屏热力图失去缩放与悬浮/画布图表卸载泄漏；修复 Cards 缺少压缩解压与 `User-Agent`、卸载并发写坏缓存、GitHub 卡片状态卡死与跨窗观察器泄漏（dev.20）（dev.20）。
+- **Orbit Identity 与核心存储**：修复四大核心模块把 `mtime` 当作 Date 对象比较导致的磁盘缓存全穿透、并发 `.tmp` 写盘竞态、启动早期误写入旧 `Agent/collaboration/` 目录、多实例/无头模式下维护者权限误拒、向人类笔记写入禁止 `orbit_*` 属性、`AccountState` 跨插件重载断联、Windows CRLF 历史冷包校验与属性识别失败、`comment.*` 桥接操作漏校验字段、关联只读文档至任务被错拦编辑权、中文无空格 `@mentions` 及行内代码后 `@` 补全失效、跨插件高亮卡死、重复触发 `orbit-identity:loaded`、Git worktree 的 `commondir` 与 `reftable` 识别失灵、环形事件图栈溢出、慢加载引发历史提醒风暴、跨时区回执不互通、队友重开任务漏提醒，以及审阅横幅与日志状态脑裂（dev.20）（dev.20）。
+- **Orbit Sync**：修复二进制文件冲突卡片缺少全部操作按钮、远程拉取与布局同步清空编辑器 `Cmd/Ctrl+Z` 的撤销记录、回退写盘破坏 Windows CRLF/BOM 与多窗格同文件丢编辑、漏检普通子目录大小写撞车与 macOS NFD/NFC 重名、代码块围栏误做词级合并与 JSON 键序假冲突、采用对方删除 JSON 字段崩溃、布局同步拍平用户右侧下分屏标签，以及卸载定时器泄漏（dev.20）（dev.20）。
+- **Orbit Comments**：修复 Git 历史遍历漏掉合并提交与中间删除事件导致误报删除及 E3→R3 失效、非连续改动块被误判整块替换、配对后未更新 `s.kind` 绕过类型保护、锚点状态机边界漏洞（E2→E3、R1/R3 校验、C7 偏移）、检查点撑爆 `localStorage` 且重启丢失、笔记无关改动导致任务/决策草稿误报过期（`OC-13`）、回复草稿永不自动保存与切换账号草稿泄漏、回复跳转 `flashComment` 失效、阅读模式划词无视 `renderMapping`、`queueHint` 队列死锁、中文超 16 KB 锚点提示被拒读，以及代码块边界摘录围栏错乱（dev.20）（dev.20）。
+- **文档生命周期与附件清单**：修复删除文件夹后同路径新建文件自动复活全部已删任务/决策/评论、附件清单解析器不认 `![[wikilink]]` 导致笔记保存后清空 `related_notes`、`finalize()` 绕过同步冲突门禁、操作日志先删后改不原子与恢复状态序写反（`partial > applied`）、重启后本地改名记录从 `PathMoves` 永久蒸发、归档恢复无互斥锁且失败不回滚、原生删除放行后被二次拦截与跨窗格误抓多选、全套件 8 个模块 ISO 时间字符串排序错乱（`Z` > `.500Z`）、超过 200 篇脏笔记被丢弃、大写 `.MD` 误判、死链目录边界误标红与 NFD 路径不匹配（dev.20）（dev.20）。
+- **Orbit Board、Orbit Notify 与 Orbit Decisions**：修复收件箱与后台计数乒乓重绘循环、`ActivityFeed` 并发协程互相覆盖丢动态、重启或慢启动出现重复右侧栏 Notify/Comments 标签页（`OC-105`）、多选投票快速关窗丢弃排队选票（`ballotQueued`）、格式 1 下“其他”领跑隐藏结票按钮死锁、多名成员手写不同“其他”答案处理错误、`agent: true` 账号阻塞“全员已投”判断、超 64 条决策关联缓存失效、平局宽限期卡片不刷新、决策弹窗跳转任务不关闭挡屏、`DecisionHomes` 保留已删/归档路径、已归档任务行内可篡改、公告已读不同步、窄侧栏破版、统计误判 Agent/漏滤归档任务，以及 Pi Notify 注释与窗口聚焦问题（dev.20）（dev.20）。
+- **Orbit Projects、Orbit Split View、Diagrams 与 Orbit Cards**：修复 Projects 把 `error` 检查算成通过、丢弃 PR 的 `merged`/`closed` 状态、二进制/大文件 Diff 误报 `+0 -0`、PR 合并通知死分支、展开变更文件重拉 5 个接口、标题注入裸 URL、写后不失效 ETag、打开详情同步扫描 2,000 篇笔记卡顿与 304 空刷写盘及登出竞态；修复 Split View 多步撤销 100% 假报 `stalePlan` 失败、链式移动双重改链损坏、单行损坏历史锁死全团队撤销、待审阅全库重扫风暴、吞掉其他快捷键与磁盘改链/规则合并边界缺陷；修复 Diagrams 全屏 `viewBox` 裁切、离屏热力图失去缩放与悬浮/画布图表卸载泄漏；修复 Cards 缺少压缩解压与 `User-Agent`、卸载并发写坏缓存、GitHub 卡片状态卡死与跨窗观察器泄漏（dev.20）（dev.20）。
 - **Diagrams**：右键点击笔记内嵌入的非 PNG/JPEG 图片（SVG、WebP、GIF、AVIF、BMP、TIFF）并选择“复制图片”时，插件会自动将其离屏 2× 栅格化为合法 PNG 再写入剪贴板，修复 Obsidian 1.15 弹出“Unable to copy to your clipboard”的问题；Mermaid、Pele 与热力图图表的悬停工具栏和全尺寸弹窗同步新增一键复制 2× 高清 PNG 按钮（dev.20 热修）。
 - **套件**：反向链接、出链和大纲不再在每次启动时回到右侧栏；你主动打开的会保留（dev.19）。
 - **套件**：在 Obsidian 运行时重新加载 Orbit Notify 或 Orbit Comments（Orbit Sync 收到更新时会这样做）不再在右侧栏多出第二个 Notify 或 Comments 页面；已经有两个的设备会在插件下次启动时保留第一个、关闭另一个（dev.19）。
@@ -565,7 +565,7 @@
 
 ### 流程与规范
 
-- **套件**：建立五层自动化验证体系，新增确定性种子形式化状态机模型检测套件（`formal-*.test.mjs`）、对抗性边界场景套件（`corner-cases.test.mjs`）、万级记录压力与性能门禁（`stress-perf.test.mjs`），以及十跳全链路隐藏 Obsidian 端到端旅程测试（`95-journey-team-full.mjs`）：离线测试 `3,905 / 3,905` 全部通过（365 个套件，`ORBIT_REQUIRE_DEV20=1`），`32 / 32` 发布策略测试通过，`10 / 10` `build.mjs --check` 通过（启用动态 `require` 静态门禁），952 个文件零注释；隐藏真实 Obsidian 端到端测试覆盖 56 场景基线与第 4/5/5B 轮定向复测，全部 8 类实测根因与 9 项精修 100% 通过（累计验证 `43 / 43` 个团队端到端场景，含十跳 `journey-team-full` `26/26`、`split-view` `81/81`、`board` `72/72`、`kit` `61/61`、`notify-senders` `15/15`、`board-tabs` `12/12`、`board-message-board` `30/30`、`comments-sidebar` `15/15`、`qa-visual`、`qa-bridge`，并重采 `9 / 9` 张《新手指南》截图）（dev.20）（dev.20）。
+- **套件**：建立 5 层自动化验证体系，新增确定性种子形式化状态机模型检测套件（`formal-*.test.mjs`）、对抗性边界场景套件（`corner-cases.test.mjs`）、10k 条记录的压力与性能门禁（`stress-perf.test.mjs`），以及 10 跳全链路隐藏 Obsidian E2E 旅程测试（`95-journey-team-full.mjs`）：离线测试 `3,905 / 3,905` 全部通过（365 个套件，`ORBIT_REQUIRE_DEV20=1`），`32 / 32` 发布策略测试通过，`10 / 10` `build.mjs --check` 通过（启用动态 `require` 静态门禁），952 个文件中注释为 `0`；真实 Obsidian 隐藏 E2E 测试发现的全部 8 类根因与 9 项精修 100% 通过（累计验证 `43 / 43` 个团队 E2E 场景，含 10 跳 `journey-team-full` `26/26`、`split-view` `81/81`、`board` `72/72`、`kit` `61/61`、`notify-senders` `15/15`、`board-tabs` `12/12`、`board-message-board` `30/30`、`comments-sidebar` `15/15`、`qa-visual`、`qa-bridge`，并重采 9/9 张 `新手指南` 截图）（dev.20）（dev.20）。
 - **套件**：Orbit in Obsidian 迁移到仓库 Orbit-Labs-AI/Orbit-in-Obsidian，历史和标签保持不变：版本在那里发布，一步安装程序从那里下载，文档写明新仓库及其分支，并链接到个人效率版所在分支上的指南（dev.19）。
 - **套件**：插件向页面属性模型添加键时，规则测试会失败，因此新增页面属性需要维护者批准（dev.17）。
 - **套件**：套件源代码不再包含注释：从 416 个文件中删除了 12,451 条注释，并逐一证明代码不变；原来写在注释里的规则改为以规则命名的测试、字节预算和只减不增的允许清单（dev.12）。
@@ -579,9 +579,9 @@
 ### 面向开发者与 Agent
 
 - **套件**：离线测试套件不再因 Cards 的网络测试大约每十次失败一次：测试关闭服务器后，泄漏检查有时仍会把它算作未释放（dev.21）。
-- **套件**：开发版 0.1.0-dev.21 是 orbit-collab 上打了 orbit-collab-v0.1.0-dev.21 标签的提交，包含拉取请求 #8、#12、#13 和 #14；`orbit-core/collab/shared-tab.js` 提供 `openInSharedTab` 和 `sharedTabSwitch`，工作区服务新增 `setAside()` 和 `recheck(paths)`，端到端场景 `board-activity-tab` 覆盖共用标签页（dev.21）。
+- **套件**：开发版 0.1.0-dev.21 是 orbit-collab 上打了 orbit-collab-v0.1.0-dev.21 标签的提交，包含拉取请求 #8、#12、#13 和 #14；`orbit-core/collab/shared-tab.js` 提供 `openInSharedTab` 和 `sharedTabSwitch`，工作区服务新增 `setAside()` 和 `recheck(paths)`，e2e 场景 `board-activity-tab` 覆盖共用标签页（dev.21）。
 - **套件**：新增 `orbit-core/storage/unified-store.js`（`OrbitStore`）、`orbit-core/markdown/doc-ast.js`、`orbit-core/runtime/shared.js`（`Symbol.for("orbit.shared.v1")`）、`orbit-core/runtime/router.js`（`OrbitRouter`）、`orbit-core/projects/` 与 `orbit-core/test/kit/` 共享测试夹具；`child_process` 严格收口在 `orbit-core/node/git-history.js` 以兼容个人版 `PROCESS_MODULES` 门禁（dev.20）（dev.20）。
-- **套件**：对照 `0.1.0-dev.19`（`9df24a1f`）的实测体量与修复汇总：生产源码 `531 → 461` 文件（`-12.6%` LOC、`-13.9%` 非空白字节，`>220` 行片段 `827 → 78 / -90.6%`），22 份团队插件 README 精简 `96.3%`（`1.27 MB → 46.8 KB`），豁免白名单减少 `132` 项，`0` 项预算上调；团队版累计修复 368 项缺陷（第一阶段 305 项 + 第二轮 53 项 + 端到端 10 项根因与回归），个人效率版同步修复 68 项缺陷（`180 / 180` 离线测试、`7 / 7` 场景 `82 / 82` 隐藏端到端通过）（dev.20）（dev.20）。
+- **套件**：对照 `0.1.0-dev.19`（`9df24a1f`）的实测体量与修复汇总：生产源码 `531 → 461` 文件（`-12.6%` LOC、`-13.9%` 非空白字节，`>220` 行片段 `827 → 78 / -90.6%`），22 份团队插件 README 变化 `-96.3%`（`1.27 MB → 46.8 KB`），豁免白名单 `-132` 项，`0` 项预算上调；团队版累计修复 368 项缺陷（第 1 阶段 305 项 + 第 2 轮 53 项 + E2E 10 项根因与回归），个人效率版在 `orbit-personal` 上同步修复 68 项缺陷（`180 / 180` 离线测试、`7 / 7` 场景 `82 / 82` 隐藏 E2E 通过）（dev.20）（dev.20）。
 - **套件**：共享模块 `orbit-core/runtime/sidebar-tabs.js` 维护本机记录 `orbit-sidebar-tabs`，记下右侧栏的默认页面和保留的页面；团队布局既不比较也不采集这些按设备的页面（dev.19）。
 - **套件**：`orbit-collab-core/categories.js` 统一定义 Board 页签与 Orbit Notify 分区共用种类的顺序、名称、图标和色调，`notify-sections.js` 由它得出顺序（dev.19）。
 - **套件**：界面套件的分段控件新增 `quiet`，用于作用于整组的选择（dev.19）。
@@ -628,7 +628,7 @@
 - **套件**：新增桥接操作 `lifecycle.impact`、`lifecycle.scan`、`lifecycle.settle`、`lifecycle.collect`、`document.archive`、`document.delete`、`document.restore` 和 `lifecycle.retry`，均支持试运行和逐项选择（共享日志里还有搁置的记录时，`lifecycle.collect` 不删除任何白板位置，并在 `positionsKept` 中说明原因）；`document.restore` 和 `lifecycle.retry` 都用 `operationId` 指定操作，智能体也能通过桥接重试未全部完成的归档或删除；`api.references` 提供链接与条目状态、影响分析、扫描以及引用提供者的注册表；存储目录为每个存储位置声明其生命周期，并由规则测试保证（dev.18）。
 - **套件**：有键列表（`orbit-core/ui/keyed-list.js`）新增 `motion` 选项，只用 transform 和 opacity 编排行的离开、移动和进入（dev.18）。
 - **套件**：每个被拒绝的 Agent 请求（包括通知操作）都带有十个固定代码之一（`INVALID_ARGUMENT`、`UNKNOWN_OPERATION`、`FORBIDDEN`、`HIDDEN_PATH`、`NOT_FOUND`、`CONFLICT`、`NOT_READY`、`PLUGIN_DISABLED`、`TRANSPORT_ERROR`、`FAILED`），插件自己的代码作为细节保留；未知参数会被拒绝并列出可接受的参数（`comment.query` 也是如此）；桥接参考由各插件自己的请求路由生成，并描述真实的命令行及其输出（dev.18）。
-- **套件**：`node Obsidian/installer/package-release.mjs --out <文件夹> --label <版本> [--edition team|personal]` 生成发布版的插件压缩包、安装脚本和 `SHA256SUMS`；`Obsidian/installer/editions.mjs` 按版本保存仓库、产品名称、标签前缀和插件列表这一张表，两个安装脚本各复制一份（dev.18）。
+- **套件**：`node Obsidian/installer/package-release.mjs --out <folder> --label <version> [--edition team|personal]` 生成发布版的插件压缩包、安装脚本和 `SHA256SUMS`；`Obsidian/installer/editions.mjs` 按版本保存仓库、产品名称、标签前缀和插件列表这一张表，两个安装脚本各复制一份（dev.18）。
 - **套件**：改动视图从所在版本读取历史和泳道，因此 Orbit in Obsidian 个人效率版也用同一个视图显示笔记的历史；构建时对去除注释的校验还会用 V8 编译每个发布的模块，作为独立检查（dev.18）。
 - **套件**：端到端辅助函数 `commitOld` 在提交失败时也会恢复 Orbit Sync，一个步骤失败不会再拖住该设备上后续的所有场景（dev.18）。
 - **套件**：`docs/releases.md` 说明了更新日志的结构：每个版本把每项改动只记录在套件更新日志中一次，结束的版本系列移到 `CHANGELOG-<line>.md`，插件带日期的小节指向携带它的套件发布，最新开发版的改动保留在自己的小节中，直到下一轮开始（dev.18）。

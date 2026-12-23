@@ -54,10 +54,11 @@ Source: `Obsidian/tweet-card/src/`, `Obsidian/diagrams/src/`, `Obsidian/orbit-co
 
 1. Orbit Cards changes a note only when a member pastes an address, uses a card's menu or edge or the command **Toggle line card / link**, or when an agent sends `cards.switch` or `cards.resize`. What a card loads never changes the note.
 2. With `pasteLinks`, a pasted address becomes a link if the clipboard holds nothing else, nothing is selected, and the cursor is neither in a link nor where rule 5 above allows no card. On an empty line it gets the title `card`, inside a line none.
-3. Before each change Orbit Cards asks Orbit Identity whether the member may edit the note, and once more inside a write to the file. While the answer is not known, or a team vault gives none, nothing changes. A text box without a file, such as a new comment, needs no answer. The rights are on the page `rights`.
+3. Before each change Orbit Cards asks Orbit Identity whether the member may edit the note, and once more inside a write to the file. While the answer is not known, or a team vault gives none, nothing changes. A text box without a file, such as a new comment, needs no answer. The rights are on the page [rights](rights.md).
 4. A switch to a card writes the title `card`. A switch to a link takes away the title and the width; an X post that would still be a card gets `nocard`.
 5. A link with a title of its own keeps it: it can get a width, but not be switched.
 6. In Live Preview a change is 1 step in the editor. Elsewhere Orbit Cards saves what is typed in open panes, then changes the only line of the file that fits: in the card's section, or in the whole note if it is no longer as it was drawn. If no line fits, or more than 1, nothing changes.
+7. A card changes only the text it stands in. In a comment, a task description, a vote or a canvas it has no edges to drag, and a switch changes nothing and says so.
 
 ## What a card asks the network
 
@@ -68,7 +69,7 @@ Source: `Obsidian/tweet-card/src/`, `Obsidian/diagrams/src/`, `Obsidian/orbit-co
 5. When Orbit Projects is connected, it answers for GitHub, first from the device, then with the member's account; Orbit Cards never sees a token. When it is on but not connected, or works with another server than `github.com`, the public address is asked.
 6. A web page is read up to `</head>`, at most 512 KB. Orbit Cards sends no cookies, runs no script and loads no picture.
 7. A web page is asked only over `https`, on the default port, without a user name or password in the address, and never at a private or reserved address. This holds for the link, the answer of the name lookup and each redirect, at most 5; the connection goes to the address that was checked. On mobile only the link is checked.
-8. The pictures of an X post come from `pbs.twimg.com` and `abs.twimg.com`, a video that is played from `video.twimg.com`. Obsidian's window loads them itself, also in **Offline mode**.
+8. The pictures of an X post come from `pbs.twimg.com` and `abs.twimg.com`, a video that is played from `video.twimg.com`. Obsidian's window loads them itself. In **Offline mode** a stored post shows neither: it has the author's initial instead of the picture, and a link to the post for its media.
 
 | State | The card says | Asks again, at the earliest |
 | --- | --- | --- |
