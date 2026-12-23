@@ -247,6 +247,30 @@ test("a pull moves the branch only to the remote commit it checked, even when an
   } finally { s.cleanup(); }
 });
 
+test("a box ticked in the second in which Sync looked at the note is shared, also when a pull lands right after it", async t => {
+  const s = scratchRepos(), PAGE = "notes/plan.md", [OPEN, DONE] = ["- [ ] Send the list\n", "- [x] Send the list\n"], [file, index] = [PAGE, ".git/index"].map(name => path.join(s.bob, name)), SECOND = 1_700_000_000;
+  t.after(s.cleanup);
+  s.git(s.bob, "config", "core.trustctime", "false");
+  const save = text => { s.write(s.bob, PAGE, text); fs.utimesSync(file, SECOND, SECOND); };
+  let looked = false;
+  const git = createGit({ cwd: s.bob, binary: "git", env: s.env, execFile: (binary, args, options, done) => {
+    if (looked && args.includes("fetch")) { looked = false; fs.utimesSync(index, SECOND, SECOND); save(DONE); }
+    return execFile(binary, args, options, done);
+  } });
+  const bob = engineFor(s, s.bob, { git });
+  save(OPEN);
+  bob.touch(PAGE);
+  await bob.cycle("manual");
+  s.commitAs(s.maint, "the team goes on", { "notes/maint.md": "maint\n" });
+  looked = true;
+  bob.touch(PAGE);
+  await bob.cycle("change");
+  assert.deepEqual([s.read(s.bob, "notes/maint.md"), s.read(s.bob, PAGE), looked], ["maint\n", DONE, false]);
+  bob.touch(PAGE);
+  await bob.cycle("change");
+  assert.deepEqual([s.remoteText(PAGE), bob.status().state], [DONE, "synced"]);
+});
+
 test("REV-1: a second forged change of a file that this maintainer device rolled back is pulled without a copy, and the device keeps the trusted version", async () => {
   const s = scratchRepos();
   try {

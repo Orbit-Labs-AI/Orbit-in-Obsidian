@@ -46,7 +46,7 @@ const commitsBy = (team, login) => team.lab.git(team.lab.remote, "log", "--no-me
 const teamsText = (team, name) => team.lab.remoteText(name);
 const clean = device => device.git("status", "--porcelain", "--untracked-files=all").trim();
 const recordOf = device => JSON.parse(device.text(RECORD));
-const nothingLeft = device => assert.deepEqual([RECORD, PENDING, LOCK, ".git/orbit-sync/landing", ".git/orbit-sync/index-lock"].filter(name => device.disk.exists(name)), []);
+const nothingLeft = device => assert.deepEqual([RECORD, `${RECORD}.copy`, PENDING, `${PENDING}.copy`, LOCK, ".git/orbit-sync/landing", ".git/orbit-sync/index-lock"].filter(name => device.disk.exists(name)), []);
 
 function followsTeam(team, device, names, where) {
   assert.equal(device.status().state, "synced", `${where}: ${device.status().message} ${device.status().detail}`);
@@ -301,17 +301,35 @@ describe("the record of a pull", () => {
     assert.deepEqual(record.files, Object.fromEntries(Object.keys(change).sort(byName).map(name => [name, { was: entry(before, name), now: entry(target, name), before }])));
   });
 
-  for (const [what, spoil, state] of [["cannot be read for a moment", bob => bob.faults.fail("readFile", { path: RECORD, times: 3, code: "EBUSY" }), "waiting"], ["is damaged", bob => bob.disk.outside.write(RECORD, "{\"schema\":1,"), "blocked"]]) {
+  const whileFilesWait = async t => {
+    const { team, bob } = await alone(t), { open, close } = closedFolders(t), change = changeOf(team, 1);
+    team.lab.push("maint", change);
+    close(path.join(bob.folder, "team"));
+    await bob.sync("timer");
+    open();
+    assert.deepEqual(Object.keys(recordOf(bob).files).sort(), Object.keys(change).sort());
+    bob.restart();
+    bob.edit("mine.md", text => `${text}bob\n`);
+    return { team, bob, change };
+  };
+
+  for (const [what, damaged] of [["is cut off", "{\"schema\":1,"], ["is full of zeros", "\0".repeat(200)], ["is empty", ""]]) {
+    it(`is taken from its copy when it ${what}: the files that wait still get the team's version, and nothing goes back in its old one`, async t => {
+      const { team, bob, change } = await whileFilesWait(t);
+      bob.disk.outside.write(RECORD, damaged);
+      await bob.sync("startup");
+      followsTeam(team, bob, Object.keys(change), "with the first sync");
+      assert.deepEqual(commitsBy(team, "bob"), ["mine.md"]);
+      assert.deepEqual(bob.disk.paths(".git/orbit-sync").filter(name => name.includes("pull.json")).map(name => bob.text(name)), [damaged], "the damaged one is kept aside");
+    });
+  }
+
+  for (const [what, spoil, state] of [
+    ["cannot be read for a moment", bob => bob.faults.fail("readFile", { path: RECORD, times: 3, code: "EBUSY" }), "waiting"],
+    ["is damaged together with its copy", bob => { for (const name of [RECORD, `${RECORD}.copy`]) bob.disk.outside.write(name, "{\"schema\":1,"); }, "blocked"],
+  ]) {
     it(`stops every commit while it ${what}, and says so`, async t => {
-      const { team, bob } = await alone(t), { open, close } = closedFolders(t), change = changeOf(team, 1);
-      team.lab.push("maint", change);
-      close(path.join(bob.folder, "team"));
-      await bob.sync("timer");
-      open();
-      assert.deepEqual(Object.keys(recordOf(bob).files).sort(), Object.keys(change).sort());
-      const record = bob.text(RECORD);
-      bob.restart();
-      bob.edit("mine.md", text => `${text}bob\n`);
+      const { team, bob, change } = await whileFilesWait(t), record = bob.text(RECORD);
       spoil(bob);
       await bob.sync("startup");
       assert.equal(bob.status().state, state);

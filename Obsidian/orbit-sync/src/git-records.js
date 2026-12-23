@@ -6,6 +6,9 @@ const { flushFile } = require("../../orbit-core/storage/vault-paths");
 const { ensureWrite } = require("./git");
 const { isGone } = require("./replace-file");
 
+const TWICE = new Set(["pull", "held-merges", "half-moves"].map(name => `orbit-sync/${name}.json`)), BUSY = new Set(["EBUSY", "EPERM", "EACCES", "EMFILE", "ENFILE"]);
+const copyOf = rel => `${rel}.copy`;
+
 class GitRecords {
   constructor({ fs, at, now, log }) {
     Object.assign(this, { fs, at, now, log });
@@ -18,19 +21,38 @@ class GitRecords {
     return text;
   }
 
-  read(rel, parse) { return readRecord(this.files, rel, parse); }
+  async read(rel, parse) {
+    const found = await readRecord(this.files, rel, parse);
+    if (!found.unreadable || BUSY.has(found.failed?.code) || !TWICE.has(rel)) return found;
+    const copy = await readRecord(this.files, copyOf(rel), parse);
+    if (copy.value === undefined) return found;
+    await this.setAside(rel);
+    await this.put(rel, await this.text(copyOf(rel)));
+    return copy;
+  }
 
   async open(rel, parse) {
     const found = await this.read(rel, parse);
     if (found.failed) throw found.failed;
-    if (!found.unreadable) return { value: found.value ?? null };
+    return found.unreadable ? { value: null, aside: await this.setAside(rel) } : { value: found.value ?? null };
+  }
+
+  async setAside(rel) {
     const aside = asideName(rel, this.now());
     await this.fs.rename(this.at(rel), this.at(aside));
     this.log("warn", "sync.record-set-aside", { file: `.git/${rel}`, kept: `.git/${aside}` }, { keep: true });
-    return { value: null, aside };
+    return aside;
   }
 
-  write(rel, value) { return this.put(rel, `${JSON.stringify(value, null, 2)}\n`); }
+  async write(rel, value) {
+    const text = `${JSON.stringify(value, null, 2)}\n`;
+    if (TWICE.has(rel)) await this.put(copyOf(rel), text);
+    await this.put(rel, text);
+  }
+
+  async remove(rel) {
+    for (const name of [copyOf(rel), rel]) await this.fs.unlink(this.at(name)).catch(err => { if (!isGone(err)) throw err; });
+  }
 
   async put(rel, text) {
     const file = this.at(rel), fresh = `${file}.tmp`;
