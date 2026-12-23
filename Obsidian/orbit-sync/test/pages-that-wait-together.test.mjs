@@ -144,6 +144,25 @@ for (const [how, isReported] of Object.entries(HOW)) {
     assert.deepEqual([pages(), held()], [{ ...TEAM, "draft.md": "draft + Bob" }, []]);
   });
 
+  test(`discarding pages that wait together, when the disk refuses halfway, leaves every page where it stands, and the next attempt brings all of them back: ${how}`, async t => {
+    const { bob, team, pages, here, held, rename, restart } = await teamOf(t, { isReported });
+    rename(REPORT, OLD_REPORT);
+    rename(DRAFT, REPORT);
+    rename(IDEAS, DRAFT);
+    bob.edit(REPORT, byBob);
+    await bob.sync();
+    const [mine, waiting] = [here(), held()];
+    bob.faults.fail("copyFile", { code: "ENOSPC", times: 1 });
+    await assert.rejects(team.clock.until(bob.engine.discardHeld(DRAFT)));
+    bob.faults.clear();
+    await restart();
+    await team.run(["bob", "alice"]);
+    assert.deepEqual([here(), held(), pages()], [mine, waiting, TEAM]);
+    const { kept, count } = await team.clock.until(bob.engine.discardHeld(DRAFT));
+    assert.deepEqual([count, here(), pages(), held()], [3, TEAM, TEAM, []]);
+    assert.equal(named(bob.text(`${kept}/${REPORT}`)), "draft + Bob");
+  });
+
   test(`a new page under the name of a page that the member may not edit waits too, and the closed page does not go out as an open copy: ${how}`, async t => {
     const { bob, team, pages, held, rename } = await teamOf(t, { isReported });
     rename(REPORT, OLD_REPORT);
