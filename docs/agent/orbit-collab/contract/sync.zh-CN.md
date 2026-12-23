@@ -8,7 +8,7 @@ added: 2026-12-23
 
 Orbit Sync 怎样通过 Git 共享知识库：何时提交、拉取和推送，怎样合并，向成员询问什么，以及几个程序同时写入时轮到谁。它按团队规则暂留什么，见[团队文件](team-files.zh-CN.md)。成员请看[指南](../../../human/zh-CN/orbit-collab/sync.md)。
 
-源码：`Obsidian/orbit-sync/src` 里的 `engine.js`、`engine-commit.js`、`move-steps.js`、`renames.js`、`engine-pull.js`、`git.js`、`deletions.js`、`merge.js`、`conflicts.js`、`open-notes.js`、`presence.js`、`landing.js`、`holds.js` 和 `plugin.js`；`Obsidian/orbit-core/storage/open-editor.js`、`Obsidian/orbit-collab-core/sync-hold.js`、`Obsidian/orbit-identity/src/sync-takeover.js`
+源码：`Obsidian/orbit-sync/src` 里的 `engine.js`、`engine-commit.js`、`move-steps.js`、`renames.js`、`engine-pull.js`、`git.js`、`deletions.js`、`merge.js`、`conflicts.js`、`open-notes.js`、`presence.js`、`landing.js`、`holds.js` 和 `plugin.js`；`Obsidian/orbit-core/storage/open-editor.js`、`Obsidian/orbit-core/collab/store-removals.js`、`Obsidian/orbit-collab-core/sync-hold.js`、`Obsidian/orbit-identity/src/sync-takeover.js`
 
 ## 记录
 
@@ -88,8 +88,8 @@ Orbit Sync 怎样通过 Git 共享知识库：何时提交、拉取和推送，�
 ## 等待确认的删除
 
 1. 一次提交要删除协作存储以外超过 100 个文件时，这些删除先等待。内容换个名称又出现的文件不算。
-2. 在协作存储里，更少也会等待：一个事件、一个历史记录包、`store.json` 或一份团队设置；超过 20 个文件；或者一个文件夹里的全部文件，其中 `flags`、`purged`、`conflicts` 和 `history` 要连文件夹也不见了才算。Orbit 自己会清理的不算：`anchors`、`index`、`diagnostics`、`explorer`、`staging`、`notices` 和 `noticeAddresses`。
-3. 提交里能看出记录去了哪里，就不算丢失：移到了另一种存储结构的位置，收进了一个完整的历史记录包，或者因为冲突卡片上的选择、恢复或压缩而移除。
+2. 在协作存储里，少一个文件就够了，不论它在哪个位置：只要不是 Orbit 自己删的，就会等待。Orbit 删文件之前，会先记在这台设备上，见[协作存储](store.zh-CN.md#记录)的第 5 条。所以 Orbit 自己的删除不用确认，重启之后也一样，即使那是文件夹里唯一的文件。
+3. 提交里能看出记录去了哪里，也不算丢失：移到了另一种存储结构的位置，收进了一个完整的历史记录包，或者随一次已完成的恢复而移除。协作存储里的页面，例如任务笔记，可以在原来的位置改名。同样的文件出现在别处不算。
 4. 提交的其余部分照常发出。**恢复文件**找回位置仍然空着的文件。全部找回之前，`pull.json` 记着其余的，它们不会作为删除发出。**确认删除**让删除随下一次提交发出。
 
 ## 拉取

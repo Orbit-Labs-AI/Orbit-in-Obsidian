@@ -10,7 +10,7 @@ const {
 } = require("./git");
 const { isProtected, topOf, keptFolder, KEPT_DIR } = require("./protection");
 const { isGitattributes } = require("./config-policy");
-const { doubtful, lostFiles, removalOf } = require("./deletions");
+const { doubtful, lostFiles } = require("./deletions");
 const { mergeFile, conflictsIn, copyPath, extension } = require("./merge");
 const { knownMoves, movesToMerge } = require("./known-moves");
 const { HalfMoves, HALF_MOVES } = require("./half-moves");
@@ -314,7 +314,7 @@ class SyncEngine {
         crossed: [], privateSort: null, paused: null, holds: [], next: 0, branch: "", upstream: "", staleLock: false,
       },
       held: new Set(), accessHeld: new Map(), privateLogged: new Set(), privateNames: new Set([pathKey(PRIVATE_FOLDER)]),
-      heldDeletions: new Set(), deleteGrant: new Set(), removedRecords: new Map(), selfWritten: new Map(), lent: new Set(), unsettled: new Set(),
+      heldDeletions: new Set(), deleteGrant: new Set(), selfWritten: new Map(), lent: new Set(), unsettled: new Set(),
       storeStateSince: new Map(), deliveries: new Map(), failedHooks: new Set(),
       privateDue: true, privateSeen: "", privateRetryAt: 0, privateFailures: 0,
       failures: 0, running: null, again: false, stopped: true,
@@ -444,15 +444,8 @@ class SyncEngine {
     this.deliveries.set(p, { state, seq });
     while (this.deliveries.size > 2048) this.deliveries.delete(this.deliveries.keys().next().value);
   }
-  recordRemoved(path, source) {
-    const hashes = removalOf(path, source, this.lastTips.head?.length);
-    if (!hashes) return;
-    this.removedRecords.set(path, hashes);
-    this.deleteCheck = null;
-    this.dirty = true;
-  }
   noteCommitted(paths) {
-    for (const p of paths) this.removedRecords.delete(p);
+    this.hooks.removals?.forget(paths);
     for (const p of paths) { const e = this.deliveries.get(p); if (!e || e.seq <= this.commitSeq) this.setDelivery(p, "committed", e?.seq || 0); }
   }
   notePushed({ paths: outgoing, before, after }) {
@@ -1184,8 +1177,8 @@ class SyncEngine {
     if (!this.auditState) await this.loadAudit().catch(() => {});
     const kept = await this.keptConfig(), { turn } = this.renames;
     const entries = parseStatus(await this.git.text(["status", "--porcelain=v1", "-z", "--untracked-files=all"]));
+    this.hooks.removals?.settle(entries.flatMap(e => [...(deletedOf(e) ? [e.path] : []), ...(e.from ? [e.from] : [])]));
     if (!entries.length) {
-      this.removedRecords.clear();
       if (this.state.skipped.length || this.state.heldDeletes) this.set({ skipped: [], heldDeletes: null });
       this.held = new Set(); this.heldDeletions = new Set(); this.deleteGrant = new Set(); this.deleteCheck = null;
       this.clearLazy();
@@ -1453,18 +1446,15 @@ class SyncEngine {
     }
   }
   async holdDeletions(stage, candidates, tracked, index, halves) {
-    const gone = stage.filter(p => tracked.has(p) && deletedOf(candidates.get(p)));
-    if (this.removedRecords.size) {
-      const missing = new Set(gone);
-      for (const p of this.removedRecords.keys()) if (!missing.has(p)) this.removedRecords.delete(p);
-    }
-    if (!doubtful(gone, tracked).length) this.deleteCheck = null;
+    const gone = stage.filter(p => tracked.has(p) && deletedOf(candidates.get(p))), doubted = doubtful(gone);
+    if (!doubted.length) this.deleteCheck = null;
     else {
       const now = await index.take(stage.filter(p => !deletedOf(candidates.get(p)) && !this.waitsForNote(p))), written = new Map([...now].flatMap(([p, e]) => (e ? [[p, e.sha]] : [])));
-      const half = await halves(gone, now), deleted = gone.filter(p => !half.has(p)), key = JSON.stringify([this.lastTips.head, deleted, [...written]]);
+      const half = await halves(gone, now), deleted = gone.filter(p => !half.has(p));
+      const key = JSON.stringify([this.lastTips.head, deleted, [...written], this.hooks.removals?.noted(doubted)]);
       if (this.deleteCheck?.key !== key) this.deleteCheck = { key, lost: await lostFiles(this, { deleted, written, tracked }) };
     }
-    const lost = this.deleteCheck?.lost || [], waiting = doubtful(lost.filter(p => !this.deleteGrant.has(p)), tracked);
+    const lost = this.deleteCheck?.lost || [], waiting = doubtful(lost.filter(p => !this.deleteGrant.has(p)));
     if (!waiting.length) {
       if (this.state.heldDeletes) this.set({ heldDeletes: null });
       this.heldDeletions = new Set();

@@ -536,7 +536,7 @@ function diagnosticsFile(month, login, device) {
 
 const utf8Length = text => (typeof Buffer !== "undefined" && typeof Buffer.byteLength === "function" ? Buffer.byteLength(text, "utf8") : new TextEncoder().encode(text).length);
 
-function fileWriter({ adapter, folder, login = "", device = "", check = () => {}, mkdir = async () => {} }) {
+function fileWriter({ adapter, folder, login = "", device = "", check = () => {}, mkdir = async () => {}, remove = path => adapter.remove(path) }) {
   let pruned = "";
   const knownSizes = new Map(), hasIdentity = Boolean(String(login || "").trim());
   const relPathFor = month => (hasIdentity ? diagnosticsFile(month, login, device) : diagnosticsFile(month).slice("diagnostics/".length));
@@ -583,13 +583,13 @@ function fileWriter({ adapter, folder, login = "", device = "", check = () => {}
             if (!MONTH.test(folderName) || folderName >= oldest) continue;
             for (const file of (await adapter.list(dir)).files || []) {
               const name = baseOf(file);
-              if (name.startsWith(ownPrefix) && name.endsWith(ownSuffix)) { await check(file); await adapter.remove(file); }
+              if (name.startsWith(ownPrefix) && name.endsWith(ownSuffix)) { await check(file); await remove(file); }
             }
           }
         } else {
           for (const file of (await adapter.list(root)).files || []) {
             const name = baseOf(file), m = /^(\d{4}-\d{2})\.jsonl$/.exec(name);
-            if (m && MONTH.test(m[1]) && m[1] < oldest) { const old = `${root}/${name}`; await check(old); await adapter.remove(old); }
+            if (m && MONTH.test(m[1]) && m[1] < oldest) { const old = `${root}/${name}`; await check(old); await remove(old); }
           }
         }
       } catch {}

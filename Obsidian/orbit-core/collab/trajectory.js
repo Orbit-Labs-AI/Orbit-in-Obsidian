@@ -806,7 +806,7 @@ async function decisionTimeline(api, id, now = Date.now()) {
     });
   }
   if (decision.archived) events.push({ type: "archived", at: atOf(decision.archived.at), actor: decision.archived.actor || "" });
-  const pages = [...linkedPages(decision, (path, written) => followPath(api, path, written)).values()];
+  const pages = [...linkedPages(decision, api?.moves, (path, written) => followPath(api, path, written)).values()];
   events.push(...moveEvents(api, pages, { since: atOf(decisionEvents[0]?.at), linked: true }));
   if (!held && decision.tiebreak?.choice) {
     const tat = atOf(decision.tiebreak.at);

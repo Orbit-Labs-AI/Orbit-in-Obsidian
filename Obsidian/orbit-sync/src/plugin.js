@@ -323,7 +323,7 @@ class SyncPanel extends Modal {
   drawDeletions(box, held) {
     const s = panelSection(box, t("Deletions waiting for you"), held.count), { count, records } = held;
     meta(s, records
-      ? t("{count} files vanished from this device at once, {records} of them shared records of Orbit (comments, decisions, tasks). Nothing was deleted for the team. Restore them, unless a maintainer cleaned up the store on purpose.", { count, records })
+      ? t("{count} file(s) are missing on this device, {records} of them shared records of Orbit (comments, decisions, tasks) that Orbit did not remove. Nothing was deleted for the team. Restore them, unless somebody deleted them on purpose.", { count, records })
       : t("{count} files were deleted on this device at once. They are not deleted for the team until you confirm.", { count }));
     drawList(s, held.paths || [], (r, p) => kit.el(r, "span", "orbit-sync-list-path", p), { max: (held.paths || []).length, total: held.count });
     const a = kit.el(s, "div", "orbit-sync-panel-actions");
@@ -605,7 +605,6 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       if (typeof f?.path === "string" && inConflicts(f.path)) this.queueConflicts();
       this.engine?.touch(typeof f?.path === "string" ? f.path : "");
     };
-    this.registerEvent(this.app.workspace.on("orbit-store:removed", ({ path, source }) => this.engine?.recordRemoved(path, source)));
     for (const n of ["modify", "create", "delete"]) this.registerEvent(this.app.vault.on(n, touch));
     this.registerEvent(this.app.vault.on("rename", (f, old) => { if (inConflicts(old)) this.queueConflicts(); touch(f); }));
     this.registerEvent(this.app.vault.on("raw", p => {
@@ -871,9 +870,10 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         holdRenames: () => landing.holdRenames(),
         turnsLost: () => landing.turnsLost(),
         notes: this.notes,
+        removals: require("../../orbit-core/collab/store-removals").storeRemovals(this.app),
         onEmptied: ({ count }) => new Notice(t("{count} files came back empty or filled with zeros, as after a power cut in the middle of a save. The team keeps their text; decide in the sync status whether to restore them.", { count }), 15000),
         onDeletionsHeld: ({ count, records }) => new Notice(records
-          ? t("{count} files vanished from this device at once, {records} of them shared records of Orbit (comments, decisions, tasks). Nothing was deleted for the team. Restore them in the sync status.", { count, records })
+          ? t("{count} file(s) are missing on this device, {records} of them shared records of Orbit (comments, decisions, tasks) that Orbit did not remove. Nothing was deleted for the team. Restore them in the sync status, or confirm there that they were deleted on purpose.", { count, records })
           : t("{count} files were deleted on this device at once. They are not deleted for the team until you confirm in the sync status.", { count }), 15000),
         access: cfg("access", null),
         accessFallback: cfg("accessFallback", null),
@@ -1425,14 +1425,14 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       return list();
     }
     if (action === "dismiss") { this.engine.clearAccessNotes(); this.render(); return list(); }
-    if (!ACCESS_ACTIONS.includes(action)) throw new Error("action must be list, discard, restore, keep, ask, dismiss or clear.");
+    if (!ACCESS_ACTIONS.includes(action)) refuse("action must be list, discard, restore, keep, ask, dismiss or clear.");
     const many = Array.isArray(paths);
     const wanted = many ? [...new Set(paths.filter(i => typeof i === "string" && i))] : typeof path === "string" && path ? [path] : [];
     if (!wanted.length) {
-      throw new Error(`sync.access ${action} needs the path of a held change (path), or several (paths).`);
+      refuse(`sync.access ${action} needs the path of a held change (path), or several (paths).`);
     }
     const entries = wanted.map(i => this.engine.heldEntry(i));
-    if (entries.some(e => !e)) throw new Error(many ? `sync.access ${action}: every path must name a held change.` : `No change is held at ${wanted[0]}.`);
+    if (entries.some(e => !e)) refuse(many ? `sync.access ${action}: every path must name a held change.` : `No change is held at ${wanted[0]}.`, "NOT_FOUND");
     if (action === "keep") return { ...list(), kept: many ? wanted : wanted[0] };
     if (action === "ask") {
       const asked = [];
@@ -1448,7 +1448,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       }
       return { ...list(), asked: many ? asked : asked[0] };
     }
-    if (action === "restore" && entries.some(e => e.action !== "delete")) throw new Error("restore brings back a held deletion; use discard for other changes.");
+    if (action === "restore" && entries.some(e => e.action !== "delete")) refuse("restore brings back a held deletion; use discard for other changes.");
     const result = await this.discardHeld(many ? wanted : wanted[0]);
     return { ...list(), result };
   }

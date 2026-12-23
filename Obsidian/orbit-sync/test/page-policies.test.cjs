@@ -81,6 +81,34 @@ test("the restriction goes with the page through a rename, and a new page at the
   assert.deepEqual([bob.held(), isPublished(s, PLAN), isPublished(s, RENAMED)], [[[RENAMED, "edit", ["alice"]]], true, false]);
 });
 
+test("a deletion takes the restriction off exactly the page it took: not off one that somebody else had renamed meanwhile, and it does not go to a new page that Git takes for the deleted one", async t => {
+  for (const isRenamed of [true, false]) {
+    const s = await team(t), run = (...args) => s.git(s.maint, ...args), head = () => run("rev-parse", "HEAD").trim(), base = head(), name = isRenamed ? RENAMED : "Pages/Draft.md";
+    const commit = login => { run("add", "-A"); run("-c", `user.name=${login}`, "-c", `user.email=${login}@users.noreply.github.com`, "commit", "-qm", login); return head(); };
+    run("rm", "-q", PLAN);
+    s.write(s.maint, ALICES, s.read(s.maint, ALICES) + line("alice", PLAN, {}, { op: "delete" }));
+    if (!isRenamed) s.write(s.maint, name, page());
+    const deleted = commit("alice");
+    if (isRenamed) {
+      run("checkout", "-q", base);
+      run("mv", PLAN, RENAMED);
+      const renamed = commit("carol");
+      run("checkout", "-q", "-");
+      run("reset", "-q", "--hard", deleted);
+      run("checkout", "-q", renamed, "--", RENAMED);
+      run("reset", "-q", "--hard", run("commit-tree", "-p", deleted, "-p", renamed, "-m", "merge", run("write-tree").trim()).trim());
+    } else assert.match(run("show", "-M", "--name-status", "--format=", deleted), /^R\d+\tPages\/Plan\.md\tPages\/Draft\.md$/m);
+    run("push", "-q");
+    const app = { vault: { adapter: { getBasePath: () => s.bob }, getAbstractFileByPath: () => null } }, moves = new PathMoves({ app, index: null });
+    t.after(() => moves.dispose());
+    const bob = device(t, s, { hooks: { moves: async () => { await moves.refresh(); return moves; } } });
+    await moves.start();
+    edit(s, name);
+    await bob.sync();
+    assert.deepEqual([bob.held(), isPublished(s, name)], isRenamed ? [[[RENAMED, "edit", ["alice"]]], false] : [[], true], name);
+  }
+});
+
 test("while the rename index cannot catch up, page edits wait locally and are checked at their new paths on recovery", async t => {
   const s = await team(t), other = "Pages/Other.txt";
   const app = { vault: { adapter: { getBasePath: () => s.bob }, getAbstractFileByPath: () => null } }, moves = new PathMoves({ app, index: null });

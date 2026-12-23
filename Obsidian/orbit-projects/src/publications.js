@@ -3,6 +3,7 @@
 const { newId, isUuid } = require("../../orbit-core/runtime/ids");
 const { validLogin } = require("../../orbit-core/runtime/login");
 const { t } = require("../../orbit-core/runtime/i18n");
+const { removeRecord } = require("../../orbit-core/collab/store-removals");
 const storeLayout = () => require("../../orbit-core/collab/store-layout");
 
 const PUBLICATION_SCHEMA = 1;
@@ -150,7 +151,7 @@ async function recordPublication(plugin, fields, check = null) {
   for (const entry of complete ? previous : []) {
     if (!newer(record, entry.record) || ![-DAY, 0, DAY].every(clockError => isOnly(pagesOf(plugin.app, entry.record, clockError), record.page))) continue;
     check?.();
-    try { await adapter.remove(entry.path); cache.delete(entry.path); removed++; }
+    try { await removeRecord(plugin.app, entry.path); cache.delete(entry.path); removed++; }
     catch { plugin.logger?.warn?.("projects.publish-cleanup-failed", { code: "record" }); }
   }
   return { record, path, removed };

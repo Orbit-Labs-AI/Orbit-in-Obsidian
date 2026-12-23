@@ -220,6 +220,7 @@ class SplitExplorerCorePlugin extends Plugin {
       historyActorField: () => this.historyActorField(),
       isHistoryPath: (path) => this.isHistoryPath(path),
       historyKeepMonths: () => this.suite?.historyKeepMonths?.(),
+      removeHistory: (path) => (this.suite?.removeHistory ? this.suite.removeHistory(path) : p.app.vault.adapter.remove(path)),
       markMoved: () => this.suite?.markMoved?.(),
       currentProperty: (file) => this.currentProperty(file),
       vaultItem: (path) => this.vaultItem(path),

@@ -84,6 +84,15 @@ test("the rule store records the disk version and the merged text of a concurren
   assert.deepEqual(saved.trim().split("\n").sort(), ["/Lab", "/Travel", "/Work"]);
 });
 
+test("in the Team edition an old month of the shared history goes with a note that Orbit removed it", async t => {
+  const month = "Collaboration/log/explorer/2026-01/aaaaaa.jsonl", { sandbox, source } = await explorerStorage(t, { [month]: "{}\n" }), local = new Map();
+  const { CollabSuite } = sandbox.source("split-explorer/src/collab/policy.js"), { storeRemovals } = sandbox.source("orbit-core/collab/store-removals.js");
+  const app = Object.assign(source.app, { loadLocalStorage: key => local.get(key) ?? null, saveLocalStorage: (key, value) => { local.set(key, value); } });
+  await CollabSuite.prototype.removeHistory.call({ app }, month);
+  assert.equal(await app.vault.adapter.exists(month), false);
+  assert.deepEqual([...storeRemovals(app).explained(new Map([[month, "{}\n"]]))], [month]);
+});
+
 test("the Team suite implements every method for which the shared plugin has a default", () => {
   const sandbox = createSandbox({ Plugin: class {}, moment: { locale: () => "en" } });
   const { SUITE_DEFAULTS } = sandbox.source("orbit-core/split-explorer/explorer-core.js");
