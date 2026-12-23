@@ -352,7 +352,7 @@ class DecisionRequests {
   }
 
   async linkVote(api, req, actor) {
-    const { d, write } = await this.ownerRecord(api, req.id, req.expectedHeads, actor);
+    const { d } = await this.ownerRecord(api, req.id, req.expectedHeads, actor);
     needF2(api);
     const add = linkItems(req.add, "add"), remove = linkItems(req.remove, "remove", { remove: true });
     ok(add.length || remove.length, "Pass add, remove or both.");
@@ -363,9 +363,15 @@ class DecisionRequests {
         if (m.length === 1) l.target = m[0].target;
       }
     }
-    const patch = await V.linkPatch(api, d, { add, remove });
-    if (!Object.keys(patch).length) return { decision: await this.describeWithRef(api, d), changed: [] };
-    return { decision: await this.describeWithRef(api, await write(patch)), changed: Object.keys(patch) };
+    const storedIn = (record, links) => links.flatMap(l => (l.kind === "page" ? P.linksShownAs(api, record, l.target).map(target => ({ ...l, target })) : [l]));
+    const isNamedAgain = storedIn(d, remove).some(l => l.kind === "page" && add.some(a => a.kind === "page" && a.target === l.target)), changed = new Set();
+    let record = d;
+    for (const change of isNamedAgain ? [{ add, remove: [] }, { add: [], remove }] : [{ add, remove }]) {
+      const { d: now, write } = await this.ownerRecord(api, record.id, record.heads, actor), patch = await V.linkPatch(api, now, { add: change.add, remove: storedIn(now, change.remove) });
+      if (Object.keys(patch).length) record = await write(patch);
+      Object.keys(patch).forEach(field => changed.add(field));
+    }
+    return { decision: await this.describeWithRef(api, record), changed: [...changed] };
   }
 
   async tiebreakVote(api, req, actor) {

@@ -428,6 +428,13 @@ describe("a name that more than one page had", () => {
     () => [commit(1, [add(P, 1)]), commit(2, [remove(P, 1)]), commit(3, [add(P, 1)]), commit(4, [remove(P, 1)]), commit(5, [add(P, 2)]), ...more],
     moves => assert.deepEqual([moves.resolve(P, at(1)), moves.resolve(P, at(3))], [place, place]), { paths: [place] });
 
+  inOneAndInSteps("tells where its page stood at a later step, and nothing for a page that was gone by then or had not come yet",
+    () => [commit(1, [add(P, 1)]), commit(2, [rename(P, OLD, 1)]), commit(3, [add(P, 2)]), commit(4, [rename(OLD, NEW, 1)]), commit(5, [remove(NEW, 1)])],
+    moves => {
+      const placesOf = record => [1, 2, 3, 4, 5].map(minute => moves.resolve(P, { ...record, at: at(minute + 0.5) }));
+      assert.deepEqual([placesOf(at(1)), placesOf(at(3.5))], [[P, OLD, OLD, NEW, null], [null, null, P, P, P]]);
+    }, { paths: [P] });
+
   it("is followed when a reference tells its time, to the page that had it then", async t => {
     const pages = [commit(1, [add(P, 1)]), commit(2, [rename(P, OLD, 1)]), commit(3, [add(P, 2)])];
     const gone = await read(t, [...pages, commit(4, [remove(P, 2)])]), moved = await read(t, [...pages, commit(4, [rename(P, NEW, 2)])]);

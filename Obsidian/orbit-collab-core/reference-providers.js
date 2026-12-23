@@ -336,7 +336,7 @@ function builtInProviders() {
         return {
           id: r.id, category: pg ? "reviews" : "decisions", title: v.title, owner: own, people: v.eligible,
           state: r.archived ? "archived" : "active", status: v.status,
-          refs: [fol(c, pg, whenWritten(r, "rationale")), ...linkedPages(r, (p, written) => fol(c, p, written)).values(), ...[...(hooks.get(r.id) || []), ...A(c.decisionHomes?.(r.id))].map(x => fol(c, x))],
+          refs: [fol(c, pg, whenWritten(r, "rationale")), ...linkedPages(r, c.moves, (p, written) => fol(c, p, written)).values(), ...[...(hooks.get(r.id) || []), ...A(c.decisionHomes?.(r.id))].map(x => fol(c, x))],
           chain: [...(v.taskId ? [K("task", v.taskId)] : []), ...A(v.links).filter(l => l?.kind === "task" || l?.kind === "decision").map(l => K(l.kind, l.target))],
           may: { keep: !pg, archive: ok, delete: ok }, incharge: own,
         };

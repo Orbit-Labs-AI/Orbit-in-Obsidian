@@ -180,8 +180,9 @@ class PathMoves {
     if (here && (!page || nfc(found.at) === nfc(p))) return here;
     return { ...found, at: found.at && (at(this.app, found.at).path || found.at) };
   }
-  resolve(p, { sure = false, ...record } = {}) {
+  resolve(p, { sure = false, at: then = null, ...record } = {}) {
     if (typeof p !== "string" || !p) return null;
+    if (then) return this.ready ? this.pages.placeAt(p, record, then) : null;
     const found = this.whereabouts(p, record);
     return sure && found.state === "split" ? null : found.at;
   }

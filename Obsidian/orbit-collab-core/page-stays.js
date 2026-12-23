@@ -164,6 +164,11 @@ class PageStays {
     if (page) go(page);
     return places.size ? [...places.values()] : [path];
   }
+  placeAt(path, record, later) {
+    const came = this.brought.get(later.event), hadCome = stay => (came ? knows(came, stay.came) : stay.came.at <= later.since), way = new Set();
+    for (const stay of this.turnsAt(path, record)) this.endsOf(stay, way);
+    return [...way].filter(stay => hadCome(stay) && this.pageSince(stay.path, later) === stay).sort(byArrival).at(-1)?.path || null;
+  }
   departures(path) { return this.at(path).flatMap(stay => stay.left).sort(byStep); }
   way(path) {
     const steps = [], stays = [...this.at(path)].sort((a, b) => isHere(a) - isHere(b) || byArrival(a, b)), latest = (a, b) => Boolean(a.by.sha) - Boolean(b.by.sha) || byStep(a, b) || byArrival(a.before, b.before);
