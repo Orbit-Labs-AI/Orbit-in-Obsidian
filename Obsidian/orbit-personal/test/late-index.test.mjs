@@ -70,3 +70,10 @@ test("My activity counts no review step while Obsidian builds its index anew", a
   await d.settle(30_000);
   assert.deepEqual(await changesOf(d), []);
 });
+
+test("a tag that a text uses stays in the properties also when Obsidian has not read that text yet", async t => {
+  const files = { "Harness/Harness report.md": page("tags:", "  - harness", "added: 2026-12-01", "updated: 2026-12-01"), "Notes/Ideas.md": "Read more about #harness.\n" };
+  const d = await startedBeforeTheIndex(t, [RECORDS], { files });
+  const { tags } = await d.request({ operation: "document.normalizeAll" });
+  assert.deepEqual(tags.map(({ tag, redundant }) => [tag, redundant]), [["harness", false]]);
+});

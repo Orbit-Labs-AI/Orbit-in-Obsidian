@@ -14,6 +14,7 @@ const pause = () => new Promise(resolve => setTimeout(resolve, 0));
 const trimmed = folder => folder.replace(/^\/+|\/+$/g, "");
 const isNames = value => Array.isArray(value) && value.length <= NAMES_MAX && value.every(name => typeof name === "string" && name.trim());
 const codeOf = error => error?.code || error?.name || "Error";
+const tagsWritten = text => (text.match(/(?<!\S)#[\p{L}\p{N}_/-]+/gu) || []).map(tag => ({ tag }));
 
 function templateFolders(app) {
   const folders = [];
@@ -40,7 +41,8 @@ class PropertyService {
       if (index && index % PAUSE_EVERY === 0) await pause();
       this.assertActive();
       const text = await this.app.vault.cachedRead(file), plan = planProperties(text), place = { path: file.path, types: plan.types, agents: plan.agents };
-      for (const { tag } of this.app.metadataCache.getFileCache(file)?.tags || []) this.seen(tags, tag).inText = true;
+      const cache = this.app.metadataCache.getFileCache(file);
+      for (const { tag } of cache ? cache.tags || [] : tagsWritten(text)) this.seen(tags, tag).inText = true;
       if (!plan.before || plan.refused === "drawing") continue;
       rows.push({ path: file.path, block: plan.before, refused: plan.refused, kept: plan.kept });
       for (const tag of plan.tags) {
