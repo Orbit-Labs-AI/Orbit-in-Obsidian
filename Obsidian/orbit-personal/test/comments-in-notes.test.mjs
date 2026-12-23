@@ -24,6 +24,45 @@ async function scene(t, { files = {}, path = NOTE, ...options } = {}) {
 const texts = service => service.store.list().map(record => record.values.text).sort();
 
 describe("comments of Orbit in Obsidian Personal beside an open note", () => {
+  it("the margin and its count drop a comment that an agent resolves, and show it again when it is reopened", async t => {
+    const { post, state, margin } = await scene(t), { id } = await post("First paragraph");
+    assert.deepEqual([margin().openCount, margin().cards.has(id)], [1, true]);
+    await state(id, { resolved: true });
+    assert.deepEqual([margin().openCount, margin().cards.has(id)], [0, false]);
+    await state(id, { resolved: false });
+    assert.deepEqual([margin().openCount, margin().cards.has(id)], [1, true]);
+  });
+
+  it("the sidebar shows the line where a passage stands now", async t => {
+    const { app, clock, wait, file, post, sidebar } = await scene(t);
+    await post("First paragraph");
+    const side = await sidebar();
+    assert.match(side.list.textContent, /Line 3/);
+    await wait(app.vault.modify(file, TEXT.replace("First", "Something new.\n\nFirst")));
+    await clock.advance(1000);
+    assert.match(side.list.textContent, /Line 5/);
+  });
+
+  it("the sidebar's filter Mine keeps only what the person wrote, and no card names the person's placeholder", async t => {
+    const { ui, wait, clock, post, sidebar } = await scene(t), { id } = await post("First paragraph");
+    const { digest } = await import("../../orbit-core/markdown/markdown.js").then(module => module.default);
+    const anchor = await wait(ui.capture({ path: NOTE, expectedHash: digest(TEXT), from: 0, to: 0 }));
+    const own = await wait(ui.add({ topicKind: "document", anchor, text: "My own", expectedTopicHeads: [] }));
+    await clock.advance(500);
+    const side = await sidebar();
+    assert.deepEqual([...side.cards.keys()].sort(), [id, own.id].sort());
+    assert.equal(side.contentEl.textContent.includes("@me"), false);
+    side.flagButtons.get("mine").click();
+    assert.deepEqual(side.shown.map(thread => thread.id), [own.id]);
+  });
+
+  it("the sidebar says that Orbit's own files take no comments, not that comments are still loading", async t => {
+    const { clock, sidebar } = await scene(t), side = await sidebar();
+    side.setPath("Orbit/README.md");
+    await clock.advance(300);
+    assert.equal(side.status.textContent, "Comments are not available for this note.");
+  });
+
   it("a comment moves to the passage that another device chose for it although a note is saved in the same moment", async t => {
     const { app, ui, clock, wait, service, post, host } = await scene(t, { files: { "Other.md": "# Other\n\nAnother sentence to comment on.\n" } });
     const { id } = await post("First paragraph"), other = app.vault.getFileByPath("Other.md"), { captureAnchor } = host.source("orbit-core/collab/comment-anchor.js");

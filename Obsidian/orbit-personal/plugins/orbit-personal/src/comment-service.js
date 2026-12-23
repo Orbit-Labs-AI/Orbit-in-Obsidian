@@ -46,9 +46,9 @@ class CommentService {
   changed(detail) {
     if (this.disposed) return;
     for (const fn of [...this.listeners]) { try { fn(detail); } catch {} }
-    try { this.app.workspace.trigger("orbit-personal:comments", detail); } catch {}
+    for (const name of ["orbit-personal:comments", "orbit-comments:changed"]) { try { this.app.workspace.trigger(name, detail); } catch {} }
   }
-  threadsRevision() { return this.store.revision; }
+  threadsRevision() { return `${this.store.revision}:${this.plugin.commentInterface?.locationsVersion ?? 0}`; }
   held() { return [...this.store.held.values()].map(r => ({ id: r.id, reason: r.held })); }
   setAside() { return [...this.store.setAside.values()]; }
   roots() { return this.store.roots(); }

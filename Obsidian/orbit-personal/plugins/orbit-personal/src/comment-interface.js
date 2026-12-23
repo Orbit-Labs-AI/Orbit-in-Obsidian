@@ -10,7 +10,7 @@ const { inStore, ROOT } = require("../../../core/store-layout");
 const { newId } = require("../../../core/constants");
 const { PERSON, coded } = require("./comment-store");
 
-const EVENT = "orbit-personal:comments";
+const EVENT = "orbit-personal:comments", CORE_EVENT = "orbit-comments:changed";
 const TEXT_FIELDS = Object.freeze(["text", "deleted"]);
 const sameHeads = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && [...a].sort().join("\0") === [...b].sort().join("\0");
 const conflictsOf = r => Object.keys(r?.conflicts || {});
@@ -38,13 +38,15 @@ class CommentInterface {
   }
   get service() { return this.plugin.commentService || null; }
   get store() { return this.service?.store || null; }
+  get commentsRevision() { return this.store?.revision ?? 0; }
   healthy() { return !this.disposed && Boolean(this.service?.healthy()); }
   api() {
     return (this.apiObject ||= Object.freeze({
       version: 1, getActor: () => PERSON, getMembers: () => [{ id: PERSON, label: t("You") }],
       get: (kind, id) => kind === "comment" ? this.store?.get(id) || null : null,
       list: kind => kind === "comment" ? this.store?.list() || [] : [],
-      comments: this, refresh: () => this.refresh(), errors: () => [],
+      comments: this, refresh: () => this.refresh(), errors: () => [], journalRevision: () => this.commentsRevision,
+      workspace: Object.freeze({ allowedSource: commentable, diagnostics: Object.freeze([]) }),
     }));
   }
   start() {
@@ -61,8 +63,11 @@ class CommentInterface {
     for (const leaf of workspace.getLeavesOfType?.("markdown") || []) { const p = leaf.view?.file?.path; if (p) void this.readDocument(p); }
     this.schedule(0);
   }
-  dispose() { this.disposed = true; clearTimeout(this.timer); this.unsubscribe?.(); this.captures.clear(); }
-  bump() { this.locationsVersion++; if (!this.disposed) this.app.workspace.trigger(EVENT, { locations: true }); }
+  dispose() { this.disposed = true; clearTimeout(this.timer); clearTimeout(this.undoTimer); this.retry.reset(); this.unsubscribe?.(); this.captures.clear(); }
+  bump() {
+    this.locationsVersion++;
+    if (!this.disposed) for (const name of [EVENT, CORE_EVENT]) this.app.workspace.trigger(name, { locations: true });
+  }
   schedule(delay = 150, path = "") {
     if (this.disposed) return;
     if (path) this.dirtyPaths?.add(path);
@@ -281,7 +286,10 @@ class CommentInterface {
   }
   threads(f) { return this.service.threads(f); }
   thread(id) { return this.service.thread(id); }
-  pathThreads(p) { return this.service.pathThreads(p); }
+  async pathThreads(p) {
+    const own = c => (c.agent ? { ...c, authors: c.authors.filter(a => a !== PERSON) } : c);
+    return (await this.service.pathThreads(p)).map(th => ({ ...th, comments: th.comments.map(own) }));
+  }
   threadsRevision() { return this.service?.threadsRevision() ?? ""; }
 }
 
