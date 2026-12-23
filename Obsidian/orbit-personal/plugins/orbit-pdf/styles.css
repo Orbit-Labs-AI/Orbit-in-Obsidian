@@ -13,7 +13,7 @@
   .sub, .rt2, .pl > select { overflow: hidden; text-overflow: ellipsis; }
   > .md, .pn { overflow: hidden; }
   .hr { flex-direction: row; align-items: baseline; gap: 10px; margin-bottom: 12px; padding-inline-end: 36px; }
-  .tt { padding: 0; }
+  .tt { margin: 0; padding: 0; }
   .sub, .ld { color: var(--text-muted); }
   .sub, .mt { white-space: nowrap; }
   .st { margin-bottom: 12px; }

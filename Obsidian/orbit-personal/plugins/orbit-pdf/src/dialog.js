@@ -58,7 +58,11 @@ function buildOptions(parent, s, { onChange, multiple }) {
   const inp = (p, cls, props, fn) => { const i = Object.assign(el(p, "input", cls), props); on(i, "input", () => fn(i)); return i; };
   const nIn = (w, k, lo, hi, l) => {
     const i = inp(w, "num",
-      { type: "number", min: `${lo}`, max: `${hi}`, step: "any", value: `${s[k]}` }, x => { const v = parseFloat(x.value); if (Number.isFinite(v)) set(k, P.clamp(v, lo, hi)); }); if (l) i.setAttribute("aria-label", t(l)); };
+      { type: "number", min: `${lo}`, max: `${hi}`, step: "any", value: `${s[k]}` }, x => { const v = parseFloat(x.value); if (Number.isFinite(v)) set(k, P.clamp(v, lo, hi)); }); if (l) i.setAttribute("aria-label", t(l));
+    const show = () => { if (i.value !== `${s[k]}`) i.value = `${s[k]}`; };
+    on(i, "change", show);
+    ups.push(() => { if (i.ownerDocument.activeElement !== i) show(); });
+  };
   const cSel = (host, k, opts, other, mkIn, clr, tr = 1) => {
     const c = el(host, "select", "dropdown");
     for (const [v, tx] of opts) el(c, "option", "", tr ? t(tx) : tx).value = v;
@@ -89,9 +93,13 @@ function buildOptions(parent, s, { onChange, multiple }) {
     m4: b => { const mg = vis(el(b, "div", "g4"), () => s.margin === "custom");
     for (const sd of ["Top", "Right", "Bottom", "Left"]) fld(mg, sd, w => nIn(w, `margin${sd}`, 0, 100)); },
     scale: b => {
-      vis(fld(b, "Scale", w => { const ln = el(w, "div", "inl"); let val; const sl = inp(ln, "slider sl", { type: "range", min: "30", max: "200",
-        step: "5", value: `${P.clamp(P.num(s.scale, 100), 30,
-        200)}` }, x => { val.textContent = `${x.value}%`; set("scale", +x.value); }); val = el(ln, "span", "val", `${sl.value}%`); }), () => s.zoomMode !== "match");
+      vis(fld(b, "Scale", w => {
+        const ln = el(w, "div", "inl"), fill = x => x.style.setProperty("--slider-fill-ratio", `${(x.value - 30) / 170}`);
+        const sl = inp(ln, "slider sl", { type: "range", min: "30", max: "200", step: "5", value: `${P.clamp(s.scale, 30, 200)}` },
+          x => { val.textContent = `${x.value}%`; fill(x); set("scale", +x.value); });
+        const val = el(ln, "span", "val", `${sl.value}%`);
+        fill(sl);
+      }), () => s.zoomMode !== "match");
       vis(hlp(b, "The page is scaled so that each line ends where it ends in the note.", " nt"), () => s.zoomMode === "match");
     },
     hf: b => {
