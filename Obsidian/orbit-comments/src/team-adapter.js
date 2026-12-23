@@ -13,6 +13,8 @@ const TEXTS = Object.freeze({
   "service-missing": "Enable matching Orbit Identity before using document comments.",
   "attention": "Comments need attention. Refresh Identity and review diagnostics.",
   "range-denied": "Only members who may edit the document can change a comment's range.",
+  "outside": "Comments are not available for this note: it is outside the shared workspace.",
+  "delete-missing": "Update Orbit Identity to delete comments.",
 });
 const COMMENT_RECORD_KEY = /^(?:comments?|reactions?|members?)[/:]/;
 const KIND_SEPARATOR = /[/:]/;

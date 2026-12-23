@@ -99,7 +99,7 @@ class CommitPart {
       if (undone.length) await this.setIndex(undone.map(f => [f.path, f.now]));
       if (left.size) this.dirty = true;
       return { undone: undone.map(f => f.path), waits: waits.map(f => f.path) };
-    } finally { await this.returnTaken().catch(() => {}); }
+    } finally { await this.returnTakenNow().catch(() => {}); }
   }
 
   async commitHooks(names = COMMIT_HOOKS) {

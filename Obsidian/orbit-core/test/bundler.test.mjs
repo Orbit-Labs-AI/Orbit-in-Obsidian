@@ -194,6 +194,7 @@ describe("orbit-core bundler", () => {
     const git = gitIn(tmp);
     git("init", "-q");
     git("config", "user.name", "Test");
+    git("config", "maintenance.auto", "false");
     git("config", "user.email", "test@example.com");
 
     const buildA = computeSuiteBuild({ repoRoot: tmp, suiteVersion: "0.0.9", suiteDate: "2026-10-29" });

@@ -313,6 +313,24 @@ for (const [what, away] of [["deleted", null], ["archived", "archive/plan of las
   });
 }
 
+test("two members who each gave the old page another letter case while a third began the next one of its name both keep their text, and all devices go on", async t => {
+  const NEXT = "The next plan.\n", { team, alice, bob, carol, text, pages, rename, meet } = await teamOf(t, { [PLAN]: TEXT }), url = alice.git("config", "remote.origin.url").trim(), words = { alice: "Line 9, as Alice wrote it.", bob: "Line 3, as Bob wrote it." };
+  for (const [device, name, line] of [[alice, "notes/PLAN.md", 9], [bob, "notes/Plan.md", 3]]) {
+    device.git("config", "remote.origin.url", "/nowhere/at/all");
+    for (const [from, to] of [[PLAN, "notes/plan draft.md"], ["notes/plan draft.md", name]]) { rename(device, from, to); await device.sync("change"); }
+    device.edit(name, page => page.replace(`Line ${line} of the plan.`, words[device.name]));
+    await device.sync("change");
+    device.git("config", "remote.origin.url", url);
+  }
+  carol.remove(PLAN);
+  await carol.sync();
+  carol.write(PLAN, NEXT);
+  await meet("carol", "alice", "bob");
+  assert.equal(text(PLAN), NEXT);
+  for (const line of Object.values(words)) assert.ok(pages().some(p => p !== PLAN && text(p).includes(line)), line);
+  assert.deepEqual(team.devices.map(device => device.status().state), ["synced", "synced", "synced"]);
+});
+
 for (const [what, before, after] of [["was renamed", "archive/plan old.md", (text, old) => assert.equal(text(old), edited(TEXT))], ["was deleted", null, (text, old, records) => assert.deepEqual([text(PLAN), records().map(({ path, kind }) => [path, kind])], [edited(TEXT), [[PLAN, "deleted"]]])]]) {
   test(`an edit goes with the page it was made in and never into the next page of that name, also when the page ${what}, another took its name and got a new one, all in one commit`, async t => {
     const DRAFT = "notes/draft.md", FINAL = "notes/final.md", draft = `${lines(12, "the draft").join("\n")}\n`, { alice, bob, text, records, rename, meet } = await teamOf(t, { [PLAN]: TEXT, [DRAFT]: draft });

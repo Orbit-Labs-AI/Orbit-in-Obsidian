@@ -14,6 +14,8 @@ const DEFAULT_TEXTS = Object.freeze({
   "service-missing": "Comments are not available yet.",
   "attention": "Comments need attention. Review the diagnostics.",
   "range-denied": "The range of this comment cannot be changed here.",
+  "outside": "Comments are not available for this note.",
+  "delete-missing": "Comments cannot be deleted here.",
 });
 const DEFAULT_EVENTS = Object.freeze({
   thread: Object.freeze(["orbit-comments:changed"]),

@@ -106,7 +106,7 @@ describe("git-history hardening & performance", () => {
   it("reads updated HEAD immediately across rapid commits and supports packed-refs and detached HEAD", async () => {
     const { execFileSync } = await import("node:child_process");
     const tmp = await mkdtemp(path.join(os.tmpdir(), "orbit-git-fast-head-"));
-    const git = (...args) => execFileSync("git", ["-C", tmp, "-c", "user.name=Alice", "-c", "user.email=1+alice@users.noreply.github.com", ...args], { encoding: "utf8" }).trim();
+    const git = (...args) => execFileSync("git", ["-C", tmp, "-c", "maintenance.auto=false", "-c", "user.name=Alice", "-c", "user.email=1+alice@users.noreply.github.com", ...args], { encoding: "utf8" }).trim();
     try {
       git("init", "-b", "main");
       await writeFile(path.join(tmp, "a.md"), "# One\n");
@@ -469,7 +469,7 @@ describe("git-history parsers", () => {
   it("a path named ORBIT-COMMIT is a path, never a commit header", async () => {
     const { execFileSync } = await import("node:child_process");
     const tmp = await mkdtemp(path.join(os.tmpdir(), "orbit-git-marker-"));
-    const git = (...args) => execFileSync("git", ["-C", tmp, "-c", "user.name=Alice", "-c", "user.email=1+alice@users.noreply.github.com", ...args], { encoding: "utf8" }).trim();
+    const git = (...args) => execFileSync("git", ["-C", tmp, "-c", "maintenance.auto=false", "-c", "user.name=Alice", "-c", "user.email=1+alice@users.noreply.github.com", ...args], { encoding: "utf8" }).trim();
     try {
       git("init", "-b", "main");
       git("commit", "--allow-empty", "-m", "root");
@@ -501,7 +501,7 @@ describe("git-history note log", () => {
     let minute = 0, login = "alice";
     const git = (...args) => {
       const at = new Date(Date.UTC(2026, 10, 1, 8, minute)).toISOString();
-      return execFileSync("git", ["-C", root, "-c", "user.name=" + login, "-c", "user.email=1+" + login + "@users.noreply.github.com", "-c", "commit.gpgsign=false", ...args],
+      return execFileSync("git", ["-C", root, "-c", "maintenance.auto=false", "-c", "user.name=" + login, "-c", "user.email=1+" + login + "@users.noreply.github.com", "-c", "commit.gpgsign=false", ...args],
         { encoding: "utf8", env: { ...process.env, GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at } }).trim();
     };
     const old = "Old.md", file = "New.md", text = "A line that will stay.\n".repeat(30);
@@ -549,7 +549,7 @@ describe("git-history note log", () => {
     const childProcess = await import("node:child_process");
     const history = require("../node/git-history.js");
     const tmp = await mkdtemp(path.join(os.tmpdir(), "orbit-git-notelog-"));
-    const git = (...args) => childProcess.execFileSync("git", ["-C", tmp, "-c", "user.name=Alice", "-c", "user.email=1+alice@users.noreply.github.com", ...args], { encoding: "utf8" }).trim();
+    const git = (...args) => childProcess.execFileSync("git", ["-C", tmp, "-c", "maintenance.auto=false", "-c", "user.name=Alice", "-c", "user.email=1+alice@users.noreply.github.com", ...args], { encoding: "utf8" }).trim();
     try {
       git("init", "-b", "main");
       await writeFile(path.join(tmp, "a.md"), "# Plan\n\nOne line of text that stays the same.\n");
@@ -680,7 +680,7 @@ describe("git-history blob heads", () => {
     const { execFileSync } = await import("node:child_process");
     const history = require("../node/git-history.js");
     const tmp = await mkdtemp(path.join(os.tmpdir(), "orbit-git-blob-parent-"));
-    const git = (...args) => execFileSync("git", ["-C", tmp, "-c", "user.name=Alice", "-c", "user.email=1+alice@users.noreply.github.com", ...args], { encoding: "utf8" }).trim();
+    const git = (...args) => execFileSync("git", ["-C", tmp, "-c", "maintenance.auto=false", "-c", "user.name=Alice", "-c", "user.email=1+alice@users.noreply.github.com", ...args], { encoding: "utf8" }).trim();
     try {
       git("init", "-b", "main");
       await writeFile(path.join(tmp, "gone.md"), "last words\n");
@@ -705,7 +705,7 @@ describe("git-history blob heads", () => {
     const { execFileSync } = await import("node:child_process");
     const history = require("../node/git-history.js");
     const tmp = await mkdtemp(path.join(os.tmpdir(), "orbit-git-blob-head-"));
-    const git = (...args) => execFileSync("git", ["-C", tmp, "-c", "user.name=Alice", "-c", "user.email=1+alice@users.noreply.github.com", ...args], { encoding: "utf8" }).trim();
+    const git = (...args) => execFileSync("git", ["-C", tmp, "-c", "maintenance.auto=false", "-c", "user.name=Alice", "-c", "user.email=1+alice@users.noreply.github.com", ...args], { encoding: "utf8" }).trim();
     try {
       git("init", "-b", "main");
       await writeFile(path.join(tmp, "big.md"), `---\norbit_document_id: x\n---\n${"y".repeat(5000)}\n`);

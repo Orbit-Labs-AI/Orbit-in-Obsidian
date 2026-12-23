@@ -31,16 +31,22 @@ function splitWhereUndoLands({ from, to, insert }, rest, next) {
   return (insert + rest).endsWith("-->\n") && next === "\n" ? { from, to: to + rest.length, insert: insert + rest } : { from, to, insert };
 }
 
+const staysItself = (line, { from, to }) => line.startsWith("<!--") || (2 * (to - from) <= line.length && !line.slice(from, to).includes("^"));
+
 function minimalChanges(a, b) {
   if (a === b) return [];
   const { diffKeys } = require("../runtime/diff-keys");
   const al = a.match(/[^\n]*\n|[^\n]+/g) || [], bl = b.match(/[^\n]*\n|[^\n]+/g) || [], starts = new Array(al.length + 1);
   starts[0] = 0;
   for (let i = 0; i < al.length; i++) starts[i + 1] = starts[i] + al[i].length;
-  const changes = diffKeys(al, bl).flatMap(h => {
-    const f = starts[h.a0], end = starts[h.a1], next = al[h.a1] || "";
-    if (h.b0 === h.b1 && f > 0 && next.trim()) return { from: f - 1, to: end - 1, insert: "" };
-    const sm = smallestChange(a.slice(f, end), bl.slice(h.b0, h.b1).join("")), change = { from: f + sm.from, to: f + sm.to, insert: sm.insert };
+  const changes = diffKeys(al, bl).flatMap(({ a0, a1, b0, b1 }) => {
+    const f = starts[a0], end = starts[a1], next = al[a1] || "";
+    if (b0 === b1 && f > 0 && next.trim()) return { from: f - 1, to: end - 1, insert: "" };
+    if (a1 - a0 === b1 - b0) {
+      const lines = al.slice(a0, a1).map((line, i) => smallestChange(line, bl[b0 + i]));
+      if (lines.every((change, i) => staysItself(al[a0 + i], change))) return lines.map(({ from, to, insert }, i) => ({ from: starts[a0 + i] + from, to: starts[a0 + i] + to, insert })).filter(({ from, to, insert }) => to > from || insert);
+    }
+    const sm = smallestChange(a.slice(f, end), bl.slice(b0, b1).join("")), change = { from: f + sm.from, to: f + sm.to, insert: sm.insert };
     return a.slice(change.from, change.to).includes("\n") ? splitWhereUndoLands(change, a.slice(change.to, end), next) : change;
   });
   return changes.length ? changes : [smallestChange(a, b)];
@@ -52,6 +58,12 @@ function hostTransaction(cm) {
   try { return require("@codemirror/state").Transaction || null; } catch { return null; }
 }
 
+function cursorBehindSplit({ state }, changes) {
+  const { ranges = [] } = state?.selection || {}, [{ from, to } = {}] = ranges;
+  const split = ranges.length === 1 ? changes.findIndex((change, i) => change.from < from && change.to === to && changes[i + 1]?.from === to) : -1;
+  return split < 0 ? {} : { selection: { anchor: changes.slice(0, split + 2).reduce((at, change) => at + change.insert.length - (change.to - change.from), to) } };
+}
+
 function changeEditor({ editor }, text) {
   const cm = editor.cm, changes = minimalChanges(editor.getValue(), text);
   if (!changes.length) return;
@@ -61,7 +73,7 @@ function changeEditor({ editor }, text) {
   }
   const Tr = hostTransaction(cm);
   cm.dispatch({
-    changes: changes.length === 1 ? changes[0] : changes, filter: false, userEvent: "set",
+    changes: changes.length === 1 ? changes[0] : changes, filter: false, userEvent: "set", ...cursorBehindSplit(cm, changes),
     ...(Tr?.addToHistory?.of ? { annotations: [Tr.addToHistory.of(false)] } : {}),
   });
 }

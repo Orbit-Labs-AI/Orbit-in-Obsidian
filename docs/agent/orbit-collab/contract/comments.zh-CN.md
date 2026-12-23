@@ -38,7 +38,7 @@ added: 2026-12-23
 ```
 
 1. `taskId`、`decisionId` 和 `documentId` 只填一个。页面上的讨论，以第一条评论的 ID 作为自己的 ID：这条评论的 `documentId` 就是它自己的 ID，所有回复也带着它。`parentId` 写明回复的是哪条评论。
-2. 只有页面讨论的第一条评论有 `anchor`：针对整个页面（`document`），或针对一段原文（`range`）。`documentKey` 是页面的 `orbit_document_id`，没有就留空。位置按 UTF-16 单元计算，换行一律算作 `\n`，不计字节顺序标记。`quote` 最多 4,000 个字符，`prefix` 和 `suffix` 各 64 个。
+2. 只有页面讨论的第一条评论有 `anchor`：针对整个页面（`document`），或针对一段原文（`range`）。`documentKey` 是页面在[共享记录](people-and-pages.zh-CN.md#页面的共享记录)里的 `documentId`，没有就留空。位置按 UTF-16 单元计算，换行一律算作 `\n`，不计字节顺序标记。`quote` 最多 4,000 个字符，`prefix` 和 `suffix` 各 64 个。
 3. `range` 补上原文的完整长度和两端，所以可以比 `quote` 更长。带 `mode: "structure"` 时，它代表一个完整的结构：段落、列表、列表项、代码、公式、表格、标注块、引用、嵌入、脚注、HTML 块、分隔线、隐藏的注释，或者标题连同它的章节。
 4. `origin` 说明页面上的一条评论或回复是对着什么写的，以后不再改变：版本（文件的 SHA-256 和 Git 的 blob ID）、当时的原文（截到 1,000 个字符）、所在的行和标题。
 5. `authors` 写明成员；评论由 Agent 写时，成员前面还有 `agent`，另有字段 `agent` 写明它运行在什么工具里、用什么模型。两者都由协作日志填写。
@@ -230,7 +230,7 @@ Agent 的评论请求被拒绝时没有写入任何内容，代码说明原因�
 | `service(app)` | 带有评论的接口；还没就绪时是 `null` | 没有评论 |
 | `connect(plugin)` | 登记评论服务，并设置 `plugin.service` 和 `plugin.unregister` | |
 | `can(action, record, actor)` | 成员能不能在任务或决策的讨论里写 | 谁都可以，除非记录有冲突 |
-| `text(key)` | 涉及人和角色的文字，用英文 | `DEFAULT_TEXTS` 里的中性说法 |
+| `text(key)` | 涉及人和角色的文字，以及提到本版本的插件或共享工作区的文字，用英文 | `DEFAULT_TEXTS` 里的中性说法 |
 | `catalogs` | 译文。错误的原文只有在其中能找到时才显示 | 显示笼统的提示 |
 | `edition` | 值为 `team` 时，正文标记上的登录名带 `@` | 不带 `@` |
 | `host` | 以哪个插件的语言设置为准 | 用 Obsidian 的语言 |
@@ -247,7 +247,7 @@ Agent 的评论请求被拒绝时没有写入任何内容，代码说明原因�
 
 1. `service(app)` 给出 `version: 1`、`getActor`、`get`、`list`、`refresh` 和 `comments`；后者也有 `version: 1`，还有 `document`、`location`、`query`、`pathThreads`、`revision`、`canWrite`、`capture`、`add`、`edit`、`resolve` 和 `refresh`。
 2. 其余的都可以没有，对应的部分就不显示：回应、**撤销**、**重新选择范围**、永久删除、已打包和读不出来的评论、人的名称和头像。
-3. 这个文件夹里的代码不引用协作日志、权限规则、存储布局、译文表和 Git，只通过适配器使用 Identity 和 Orbit Sync。它有几条提示，在团队版和个人版里都还写着 Identity。
+3. 这个文件夹里的代码不引用协作日志、权限规则、存储布局、译文表和 Git，只通过适配器使用 Identity 和 Orbit Sync。那里的文字不提只有团队版才有的插件，由 `rule-comments-core` 检查。
 
 ## 旧版本
 

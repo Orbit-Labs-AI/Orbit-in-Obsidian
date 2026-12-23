@@ -559,7 +559,7 @@ describe("a name that more than one page had", () => {
     assert.deepEqual(told(moves), told(await read(t, history, { app })), "a device that starts now reads the same");
   });
 
-  const TYPO = "Notes/Bugdet.md", PLAN = "Notes/Plan.md", back = [[P, TYPO], [TYPO, P]], byBob = changes => ({ changes, login: "bob" }), byAlice = changes => ({ changes, login: "alice" });
+  const TYPO = "Notes/Bugdet.md", PLAN = "Notes/Plan.md", back = [[P, TYPO], [TYPO, P]], byBob = changes => ({ changes, login: "bob" }), byAlice = changes => ({ changes, login: "alice" }), byUnknown = changes => ({ changes, login: null });
   for (const [what, { steps, paths }] of Object.entries({
     "a page that was renamed and named back before a commit, when a colleague renames it": { steps: [...back, byBob([rename(P, NEW, 1)])], paths: [NEW, IDEA] },
     "the same page when the colleague gives it the name that it had in between": { steps: [...back, byBob([rename(P, TYPO, 1)])], paths: [TYPO, IDEA] },
@@ -570,6 +570,9 @@ describe("a name that more than one page had", () => {
     "the same page when the member names it back once more after the colleague's commit": { steps: [...back, byBob([rename(P, NEW, 1)]), [NEW, P], byAlice([rename(NEW, P, 1)])], paths: [P, IDEA] },
     "the same page when the member gives it the name in between after all and a colleague renames it then": { steps: [...back, [P, TYPO], byAlice([rename(P, TYPO, 1)]), byBob([rename(TYPO, NEW, 1)])], paths: [NEW, IDEA] },
     "the same page when the member's other computer renames it": { steps: [...back, byAlice([rename(P, NEW, 1)])], paths: [NEW, IDEA] },
+    "the same page when the member's other computer gives it the name that it had in between": { steps: [...back, byAlice([rename(P, TYPO, 1)])], paths: [TYPO, IDEA] },
+    "the same page when somebody without a GitHub address gives it that name": { steps: [...back, byUnknown([rename(P, TYPO, 1)])], paths: [TYPO, IDEA] },
+    "a page that had two names in between when the member's other computer gives it the first of them": { steps: [[P, TYPO], [TYPO, PLAN], [PLAN, P], byAlice([rename(P, TYPO, 1)])], paths: [TYPO, IDEA] },
     "a page that gets the first of several names that another one had before one commit": { steps: [[IDEA, PLAN], [PLAN, TYPO], [TYPO, OLD], byAlice([rename(IDEA, OLD, 2)]), byBob([rename(P, PLAN, 1)])], paths: [OLD, PLAN] },
     "a page that was named back after the commit of its new name and before that commit was read": { steps: [[P, OLD], [OLD, P], byAlice([rename(P, OLD, 1)]), byAlice([rename(OLD, P, 1)])], paths: [P, IDEA] },
   })) it(`leads a running device to the same place as one that starts now: ${what}`, async t => {
@@ -591,8 +594,8 @@ describe("a name that more than one page had", () => {
     t.after(() => moves.dispose());
     await moves.start();
     moves.noteRename(P, OLD);
-    moves.noteRename(OLD, P);
     history.push(commit(2, [rename(P, OLD, 1)], { at: Date.now() }));
+    moves.noteRename(OLD, P);
     git.moveHead(1);
     await moves.refresh();
     assert.deepEqual([moves.resolve(P, at(1)), moves.resolve(OLD), moves.trail(P, { ...at(1), here: true })], [P, P, [P]]);
@@ -854,6 +857,7 @@ describe("a history that several members wrote at once", () => {
     const git = (login, ...args) => execFileSync("git", args, { cwd: root, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", ...author(login) }, encoding: "utf8" });
     const save = async (login, file, text) => { if (text) await writeFile(path.join(root, file), text); git(login, "add", "-A"); git(login, "commit", "-qm", file); };
     git("bob", "init", "-q", "-b", "main");
+    git("bob", "config", "maintenance.auto", "false");
     await save("bob", "Readme.md", "Start\n");
     git("bob", "branch", "alice");
     await save("bob", "Budget.md", "Last year's budget\n");

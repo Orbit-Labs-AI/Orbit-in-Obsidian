@@ -47,6 +47,23 @@ describe("a page that a pull had just taken away when Obsidian ended", () => {
     });
   }
 
+  for (const paused of [false, true]) {
+    it(`takes what the member types in it before the first sync, and the team's change is joined with it${paused ? ", also after a pause" : ""}`, async t => {
+      const typed = `${OLD}\n\nA line of Bob's.\n`, bob = await endsWhileThePageIsAway(t);
+      if (paused) bob.disk.outside.write(PAUSE, `${JSON.stringify({ until: 0, by: "bob", at: 1 })}\n`);
+      await loadedPlugin(t, bob);
+      assert.equal(bob.text(PAGE), OLD);
+      bob.write(PAGE, typed);
+      if (paused) {
+        await bob.sync("startup");
+        assert.equal(bob.text(PAGE), typed);
+        bob.disk.outside.remove(PAUSE);
+      }
+      for (const reason of ["startup", "timer"]) await bob.sync(reason);
+      assert.deepEqual([bob.text(PAGE), bob.git("show", `@{upstream}:${PAGE}`), bob.status().state], [typed.replace(OLD, NEXT), typed.replace(OLD, NEXT), "synced"]);
+    });
+  }
+
   it("does not take the place of what somebody has written there since: the sync decides about it", async t => {
     const bob = await endsWhileThePageIsAway(t);
     bob.disk.outside.write(PAGE, "Another plan.\n");

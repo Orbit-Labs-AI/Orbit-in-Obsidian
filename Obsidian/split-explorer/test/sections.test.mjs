@@ -183,6 +183,41 @@ test("folding writes no pane size, and a folded pane draws at its header with th
   assert.equal(el.style.getPropertyValue(HEIGHT), "");
 });
 
+for (const [version, place] of [["1.15.1", "with the list in one box"], ["1.16.2", "beside the box of the list"]]) {
+  test(`a pane has one toolbar, the plugin's own, and folds to its height when Obsidian ${version} puts its toolbar ${place}`, async t => {
+    const { d, groups } = await sidebar(t, { version, styled: true });
+    d.dom.document.head.createEl("style", { text: ".nav-header { padding: 8px; } .nav-buttons-container { height: 24px; } .search-input-container { height: 30px; }" });
+    const parts = groups().map(({ containerEl }) => ({
+      group: containerEl, row: containerEl.querySelector(".split-explorer-row"), list: containerEl.querySelector(".nav-files-container"),
+      header: containerEl.querySelector(".nav-header"), buttons: containerEl.querySelector(".nav-buttons-container"),
+    }));
+    const top = el => el.getBoundingClientRect().top;
+    const height = el => el.getBoundingClientRect().height;
+    assert.equal(parts[0].header.parentElement === parts[0].list.parentElement, version === "1.15.1");
+    d.plugin.setSectionFolded("agent", false);
+    for (const { group, row, header, buttons } of parts) {
+      assert.ok(!d.dom.isShown(buttons), "Obsidian's buttons are hidden");
+      assert.equal(height(header), 0);
+      assert.equal(top(row), top(group), "nothing stands above the pane's own row");
+    }
+
+    const { group, row, header, list } = parts[1];
+    const search = header.createDiv("search-input-container");
+    assert.ok(top(row) < top(search) && top(search) < top(list), "the search field opens between the row and the list");
+    const head = Math.ceil(height(row)) + 2 + "px";
+    for (const round of ["the first fold", "a fold measured again", "a second fold"]) {
+      if (round === "a fold measured again") d.plugin.applySections();
+      else d.plugin.setSectionFolded("middle", true);
+      assert.equal(group.style.getPropertyValue(HEIGHT), head, round);
+      assert.ok(!d.dom.isShown(search) && !d.dom.isShown(list), round);
+      if (round !== "the first fold") d.plugin.setSectionFolded("middle", false);
+    }
+
+    await d.host.unload(PLUGIN_ID);
+    assert.ok(d.dom.isShown(parts[0].buttons), "an unload gives Obsidian's toolbar back");
+  });
+}
+
 test("the dividers and the pane marks leave the tab order while a dialog, a menu or a popover covers them, and come back when it closes", async t => {
   const { d, groups } = await sidebar(t);
   const { Menu, Modal } = d.host.obsidian;

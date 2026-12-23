@@ -261,6 +261,42 @@ describe("an inbox row and the page it was written about, when another page take
     assert.deepEqual([(await todos(OLD)).open, bob.banners.length - before], [[[OLD, false]], 1]);
   });
 
+  it("a review that was opened raises no second banner when its page is renamed while the inbox is closed, and stays unread once the reader marks it so", async t => {
+    const { team, bob, plugin, todos } = await reviewed(t), renamed = page(["# Week 50"]);
+    await bob.takes("alice", { [OLD]: renamed });
+    const { rows } = await todos(OLD), before = bob.banners.length;
+    plugin.markTodos([rows[0].id], true, { actor: "bob" });
+    await bob.takes("alice", { [OLD]: null, [NEW]: renamed });
+    const next = await todos(NEW);
+    assert.deepEqual([next.open, bob.banners.length - before], [[[NEW, true]], 0]);
+    plugin.markTodos([next.rows[0].id], false, { actor: "bob" });
+    assert.deepEqual((await todos(NEW)).open, [[NEW, false]]);
+  });
+
+  for (const done of ["opened", "archived"]) {
+    it(`a review that was ${done} stays ${done}, without another banner, when its page takes the name of a page whose review was ${done} before`, async t => {
+      const { team, bob, plugin, todos } = await reviewed(t), week = page(["# Week 51, quite another page"]);
+      const settles = async path => {
+        const { rows } = await todos(path);
+        if (done === "opened") plugin.markTodos([rows[0].id], true, { actor: "bob" });
+        else plugin.archiveTodos([rows[0].id], rows, "bob");
+      };
+      await bob.takes("alice", { [OLD]: page(["# Week 50"]) });
+      await settles(OLD);
+      await bob.takes("alice", { [OLD]: null, [NEW]: page(["# Week 50"]) });
+      await todos();
+      await bob.takes("alice", { "Draft.md": week });
+      await settles("Draft.md");
+      const before = bob.banners.length;
+      await team.clock.advance(HOUR);
+      await bob.takes("alice", { "Draft.md": null, [OLD]: week });
+      for (const look of ["first", "second"]) {
+        const { open, archived } = await todos(OLD);
+        assert.deepEqual([open, archived, bob.banners.length - before], done === "opened" ? [[[OLD, true]], [], 0] : [[], [OLD], 0], look);
+      }
+    });
+  }
+
   it("a page that was deleted and written anew keeps the mention unread", async t => {
     const team = createTeam(t, HOME), bob = await ready(team);
     await bob.takes("alice", { [OLD]: ASKED }, { session: SESSION });

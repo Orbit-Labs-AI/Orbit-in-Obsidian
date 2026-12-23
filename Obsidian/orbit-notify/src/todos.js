@@ -1,5 +1,5 @@
 "use strict";
-const { documentLifecycle, deletedDocument, deletedThread, boundDecision, cluster, missedByFeed } = require("../../orbit-collab-core/notifications");
+const { documentLifecycle, deletedDocument, deletedThread, boundDecision, fateUnread, taskWithPage, cluster, missedByFeed } = require("../../orbit-collab-core/notifications");
 const { mentionIds, namesOfPage, partsOf, whenNamed, headMark, hasHeadMarks, markHeads } = require("../../orbit-core/collab/activity-parts");
 const { notifyRound, mentionText } = require("../../orbit-core/collab/activity");
 const { namesOf } = require("../../orbit-collab-core/notify-sections");
@@ -314,9 +314,15 @@ class Lists {
       keys.push(`t:${id}`);
       earliest = Math.max(earliest, this.todoSince?.get(id) || 0, snoozedAt + 1);
     }
-    if (keys.length && !read) store.setMany(Object.fromEntries(keys.map(k => [k, null])));
+    if (keys.length && !read) store.setMany(Object.fromEntries(keys.map(k => [k, 0])));
     else if (keys.length) markNow(store, keys, earliest > Date.now() ? earliest : undefined);
     if (!quiet && ids.length) this.changed();
+  }
+  followReads(rows, actor, api) {
+    const store = this.store(actor), stamp = id => store.stamp(`t:${id}`);
+    const wasRead = row => this.priorPageIds(row, actor, api).some(({ id, since }) => store.get(`t:${id}`) === 1 && !(stamp(id) < since) && stamp(id) > stamp(row.id));
+    const ids = rows.filter(r => r.kind === "page" && !r.acknowledged && !this.todoRead(r.id, actor) && wasRead(r)).map(r => r.id);
+    if (ids.length) safely(() => this.markTodos(ids, true, { actor, quiet: true }));
   }
   settleTodo(actor, id, archiveFrom = null) {
     if (!this.accountOf(actor)) return;
@@ -352,6 +358,7 @@ class Lists {
     if (Object.keys(vals).length) store.setMany(vals);
     this.changed();
   }
+  waitsForPage(row) { return (row.kind === "task" || row.kind === "decision") && fateUnread(this.app); }
   pageOf(row, api) { return this.pageTarget(row.origin || row.targetId, api, whenNamed(row)); }
   pageTarget(p, api, named = null) { const live = this.livePath(p, api, named); return typeof live === "string" && live && !archivedPath(live, this.app) && !protectedPath(live) ? live : ""; }
   priorPageIds(row, actor, api) {
@@ -389,7 +396,7 @@ class Lists {
     const titles = { ...this.device.titles }, writes = {}, open = [], done = [], kept = [];
     let titlesDirty = false;
     const remember = row => {
-      if (row.kind === "release") return;
+      if (row.kind === "release" || this.waitsForPage(row)) return;
       const next = snapshotOf(row.id, { ...row, at: now });
       if (!next) return;
       const shared = shareable(next), wanted = sortedJson(shared), key = `s:${row.id}`;
@@ -402,18 +409,13 @@ class Lists {
       const arch = this.archivedAt(row, store, { api, actor });
       if (arch !== undefined) {
         if (keep) {
-          if (store.get(`a:${row.id}`) === undefined) writes[`a:${row.id}`] = arch; else store.touch(`a:${row.id}`);
+          const since = sinceOf(row);
+          if (holds(store.get(`a:${row.id}`), since)) store.touch(`a:${row.id}`); else writes[`a:${row.id}`] = holds(arch, since) ? arch : since;
           const sk = subjectKey(row);
           if (sk) store.touch(`as:${sk}`);
         }
         done.push({ ...row, archivedAt: arch });
-      } else {
-        if (keep && row.kind === "page" && store.get(`t:${row.id}`) === undefined
-          && this.priorPageIds(row, actor, api).some(({ id: oldId, since }) => store.get(`t:${oldId}`) === 1 && !(store.stamp(`t:${oldId}`) < since))) {
-          writes[`t:${row.id}`] = 1;
-        }
-        open.push(row);
-      }
+      } else open.push(row);
     }
     for (const row of acked) {
       remember({ ...row, acknowledged: true });
@@ -477,7 +479,7 @@ class Lists {
       return [...(rev.reviewers || []), ...(rev.authors || []), owner].includes(actor) ? "review" : "unassigned";
     }
     if (item.kind === "task") {
-      const tk = record(api, "task", id);
+      const tk = taskWithPage(this.app, record(api, "task", id));
       if (!tk) return this.heldHold(api, "task", id) ? "held" : "removed";
       if (tk.values?.status === "canceled" || tk.values?.archived) return "ended";
       if (tk.values?.status === "done" || CANDIDATES.has(item.category)) return "completed";

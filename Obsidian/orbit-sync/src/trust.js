@@ -441,8 +441,9 @@ async function buildMaintainerChain(git, hs, opts) {
   const leading = traceable ? named.filter(sha => chainFrom(history, sha).leadsTo(anchor)) : [];
   const byKnown = sha => { const r = touching.get(sha); return Boolean(r) && r.parents.length === 1 && signed(sha) && (sha === root || anchor.includes(writer(sha))) && Boolean(firstList(sha)?.includes(writer(sha))); };
   const later = !traceable || leading.length ? "" : graph.order.find(sha => (!root || sha === root) && byKnown(sha));
-  const genesis = onMainLine(graph, leading.length ? leading : named.filter(counts)) || (later && chainFrom(history, later).leadsTo(anchor) ? later : "");
-  if (genesis) return chainFrom(history, genesis);
+  const first = onMainLine(graph, leading.length ? leading : named.filter(counts)), late = !first && later ? chainFrom(history, later) : null;
+  if (first) return chainFrom(history, first);
+  if (late?.leadsTo(anchor)) return Object.freeze({ ...late, isLate: true });
   const known = authorityOf(anchor), ambiguous = geneses.length > 0 && !geneses.some(counts), unsettled = geneses.some(sha => !decisive.has(sha) || firstList(sha)?.length > 0);
   return Object.freeze({ ...known, key: `${known.key}:${ambiguous}:${unsettled}`, error: null, versions: Object.freeze([]), roster, ambiguous, unsettled });
 }

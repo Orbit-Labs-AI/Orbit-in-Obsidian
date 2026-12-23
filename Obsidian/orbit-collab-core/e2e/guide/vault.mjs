@@ -77,7 +77,7 @@ function history(now = new Date(), { theme = 'light' } = {}) {
     'Archive/2026 Q3/官网改版旧稿.md': fm(human(d(-60), d(-45), ['maint']), '## 首页标语\n\n- 轻舟日程，安排好每一天。\n'),
     ...obsidianSettings(theme),
     'Tools/obsidian/plugins/orbit-split-explorer.json': JSON.stringify({ property: 'workspace', language: 'zh', rules: ['AGENTS.md', '/Archive'], labels: true, position: 'below', moves: 'vault', showHidden: false,
-      hiddenSection: 'agent', hidden: [], layout: 'panes', switcher: '公司 = building-2\n团队 = users-round\n知识与指南 = library\n\n产品与研发 = flask-conical\n市场与增长 = trending-up\n商务与销售 = handshake\n品牌与设计 = palette\n其他职能 = shapes',
+      hiddenSection: 'agent', hidden: [], layout: 'panes', switcher: '公司 = building-2\n团队 = users-round\n知识与指南 = library\n\n产品与研发 = flask-conical\n市场与增长 = trending-up\n品牌与设计 = palette\n其他职能 = shapes',
       memberRoot: '团队', newestFirst: true, hiddenExtensions: ['json'] }, null, 2) + '\n',
     'Tools/obsidian/plugins/orbit-identity.json': JSON.stringify(IDENTITY_SETTINGS, null, 2) + '\n',
     '公司/季度目标/2026 Q4.md': fm(human(d(-30), d(-30), ['maint']), ['本季度围绕“轻舟日程” 1.4 和 1.5 两个版本推进，目标按优先级排列。', '', '## 目标', '',
@@ -93,7 +93,7 @@ function history(now = new Date(), { theme = 'light' } = {}) {
     '知识与指南/TeamHub 工作指南/新手指南.md': fm(human(d(-30), d(-30), ['maint']), '新成员第一天要知道的事：身份、同步、三栏、提及与评论、投票、看板和任务。\n'),
     [`${P}/需求说明 - 日程共享.md`]: req(d(-20), ['maint'], reqBackground),
     '市场与增长/应用商店文案.md': fm(human(d(-25), d(-25), ['maint']), ['## 标题', '', '轻舟日程 - 和家人一起安排每一天', '', '## 简介', '', '日程、提醒和小组件，一个应用就够了。', ''].join('\n')),
-    '商务与销售/渠道合作.md': fm(human(d(-28), d(-28), ['maint']), ['## 进行中', '', '- 两家亲子早教机构：在家长群里推荐日程共享，试点一个月。', '- 一家健身工作室：会员课程表导入日程。', '',
+    '市场与增长/渠道合作.md': fm(human(d(-28), d(-28), ['maint']), ['## 进行中', '', '- 两家亲子早教机构：在家长群里推荐日程共享，试点一个月。', '- 一家健身工作室：会员课程表导入日程。', '',
       '## 下一步', '', '- 试点结束后整理数据，再决定要不要做机构版。', ''].join('\n')),
     '其他职能/报销与采购.md': fm(human(d(-29), d(-29), ['maint']), ['- 测试机、软件订阅等采购，先在看板建任务，写清金额和用途。', '- 报销每月 25 日前提交，附发票照片。', ''].join('\n')),
   };

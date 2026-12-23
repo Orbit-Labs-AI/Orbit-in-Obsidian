@@ -978,18 +978,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.render();
   }
   noteRename(file, old) {
-    if (!this.engine || typeof old !== "string" || typeof file?.path !== "string") return;
-    const pairs = [];
-    const walk = dir => {
-      for (const c of dir.children || []) {
-        if (pairs.length >= 5000) return;
-        if (Array.isArray(c.children)) walk(c);
-        else pairs.push([`${old}${c.path.slice(file.path.length)}`, c.path]);
-      }
-    };
-    if (Array.isArray(file.children)) walk(file);
-    else pairs.push([old, file.path]);
-    this.engine.noteRenames(pairs);
+    if (!this.engine || typeof old !== "string" || typeof file?.path !== "string" || Array.isArray(file.children)) return;
+    this.engine.noteRenames([[old, file.path]]);
   }
   onPrivateSorted(r) {
     if (r.moved) new Notice(t("Moved {count} files that Git ignores into {folder}; they keep their paths there.", { count: r.moved, folder: `${r.folder}/` }), 12000);

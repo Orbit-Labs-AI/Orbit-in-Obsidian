@@ -51,7 +51,7 @@ class PageStays {
     return ways;
   }
   isBackFrom(page, noted, commit, brings) {
-    const isRead = ({ path, came }) => brings.has(nfc(path)) && (!came.login || !commit.login || came.login === commit.login);
+    const isRead = ({ path, came }) => brings.has(nfc(path)) && commit.at <= noted.came.at && (!came.login || !commit.login || came.login === commit.login);
     return noted.prev.some(before => before === page || (!before.came.sha && !isRead(before) && this.isBackFrom(page, before, commit, brings)));
   }
   enter(path, by, from = [], pasted = false) {

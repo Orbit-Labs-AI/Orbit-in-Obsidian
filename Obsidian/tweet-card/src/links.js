@@ -118,15 +118,9 @@ function matchLinkLine(text, named) {
 function protectedLines(lines, count = lines.length) {
   const classify = require('../../orbit-core/markdown/fences').lineClassifier();
   const blocked = new Uint8Array(count);
-  let frontmatter = false;
+  const propertiesEnd = require('../../orbit-core/markdown/frontmatter').frontmatterLastLine(lines);
   for (let i = 0; i < count; i += 1) {
-    const raw = Array.isArray(lines) ? lines[i] : lines.getLine(i);
-    const text = i ? raw : raw.replace(/^\uFEFF/, '');
-    if (!i && /^---\s*$/.test(text)) frontmatter = true;
-    if (frontmatter) {
-      if (i && /^(---|\.\.\.)\s*$/.test(text)) frontmatter = false;
-      blocked[i] = 1;
-    } else if (classify(text).protected) blocked[i] = 1;
+    if (i <= propertiesEnd || classify(i ? lines[i] : lines[i].replace(/^\uFEFF/, '')).protected) blocked[i] = 1;
   }
   return blocked;
 }
@@ -145,7 +139,7 @@ function uniqueLink(lines, section, matches) {
   return found;
 }
 
-const insideBlock = (editor, line) => Boolean(protectedLines(editor, line + 1)[line]);
+const insideBlock = (text, line) => Boolean(protectedLines(text.split('\n'), line + 1)[line]);
 
 function sectionDigest(str) {
   let h1 = 0x811c9dc5;

@@ -35,6 +35,20 @@ for (const [what, pairs, expected] of [
   test(`the reported renames, taken in their order, tell which page each name has now: ${what}`, () => assert.deepEqual(reports(...pairs).pages(), expected));
 }
 
+for (const [what, pairs, expected] of [
+  ["the page left under a spelling that Git does not have", [["Plan.md", "Archive/plan.md"], ["Archive/plan.md", "Archive/final.md"]], { "archive/final.md": PLAN }],
+  ["the letter case changed in the same step", [[PLAN, "Plan.md"], ["Plan.md", FINAL]], { [FINAL]: PLAN }],
+  ["only the letter case changed", [[PLAN, "Plan.md"]], { "Plan.md": PLAN }],
+  ["a new page took the old name in the same step", [[PLAN, OLD], ["Untitled.md", "Plan.md"], ["Plan.md", "b.md"]], { [OLD]: PLAN, "b.md": NEW }],
+  ["Git has no such page", [["Other.md", "b.md"]], { "b.md": "Other.md" }],
+]) {
+  test(`the reported names are taken as Git spells them, however often that is asked: ${what}`, () => {
+    const { renames, pages, tracked } = reports(...pairs), lower = new Map([...tracked].map(name => [name.toLowerCase(), name]));
+    for (let time = 0; time < 2; time++) renames.spell({ tracked, lower, spellFolders: name => name.replace("Archive/", "archive/") });
+    assert.deepEqual(pages(), expected);
+  });
+}
+
 test("a report counts for the commit that carried it out and for no other, with every name in between", () => {
   const { commit, note, pages } = reports([PLAN, OLD], [DRAFT, "a.md"], ["a.md", PLAN]);
   commit("1", { added: [OLD], modified: [PLAN], deleted: [DRAFT] });
@@ -141,6 +155,24 @@ test("what is not committed yet is known after a restart, in its order, for ever
   next.carriedOut({ commit: "1", added: [OLD, "last.md"], deleted: [PLAN, DRAFT] }, { parent: "0", turn: next.turn, tracked: inHead, waits: () => false });
   await next.save(host);
   assert.deepEqual([saved, told(await restarted())], [null, {}]);
+});
+
+test("the renames of a whole folder are gathered into one save, and one reported while that save is written gets the next", async () => {
+  const { renames } = reports(), written = [], { open } = renames;
+  let looks = 0, late;
+  renames.open = (...args) => { looks++; return open.apply(renames, args); };
+  const host = {
+    openJson: async () => ({ value: null }), removeJson: async () => {},
+    writeJson: async (rel, value) => {
+      written.push(value.renames.length);
+      if (written.length > 1) return;
+      renames.note([[PLAN, OLD]], 2);
+      late = renames.save(host);
+    },
+  };
+  await Promise.all(Array.from({ length: 300 }, (_, i) => { renames.note([[`notes/${i}.md`, `archive/2026/${i}.md`]], 1); return renames.save(host); }));
+  await late;
+  assert.deepEqual([written, looks], [[300, 301], 2]);
 });
 
 test("the last report of each name is at hand for the rules on links, for as long as asked, and nothing that is no rename is kept", () => {

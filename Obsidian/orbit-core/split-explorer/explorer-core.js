@@ -665,6 +665,7 @@ class SplitExplorerCorePlugin extends Plugin {
   isPanes() { return this.settings.layout === 'panes'; }
   isUnified() { return Boolean(this.unified) && this.isPanes() && !this.splitOff; }
   containerOf(v) { return v.navFileContainerEl?.parentElement ?? null; }
+  frameOf(v) { return v.headerDom?.navHeaderEl?.parentElement ?? this.containerOf(v); }
   propertyOrder() { return this.suite?.propertyOrder?.() ?? CORE_PROPERTY_ORDER; }
 
   createPaneView(leaf, pane) {
@@ -1036,7 +1037,7 @@ class SplitExplorerCorePlugin extends Plugin {
 
   paintRow(v) {
     const t = getT();
-    const box = this.containerOf(v);
+    const box = this.frameOf(v);
     if (!box) return;
     const pane = this.paneOf(v);
     if (!box._orbitPane) {
@@ -1727,7 +1728,7 @@ class SplitExplorerCorePlugin extends Plugin {
     this.cancelSwitcherMeasure(v);
     this.rows.get(v)?.remove();
     this.rows.delete(v);
-    const el = this.containerOf(v);
+    const el = this.frameOf(v);
     if (el) {
       el._orbitPane = false;
       el.removeClass('split-explorer-pane');

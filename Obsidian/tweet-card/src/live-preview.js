@@ -251,7 +251,7 @@ function pasteLink(plugin, evt, editor, info) {
   }
   const cur = editor.getCursor();
   const state = editor.cm?.state;
-  if (!state || insideBlock(editor, cur.line)) return false;
+  if (!state || insideBlock(editor.getValue(), cur.line)) return false;
   const tree = syntaxTree(state);
   const pos = editor.posToOffset(cur);
   const blocked = matchSyntax(tree.resolveInner(pos, -1), CODE_NODE)

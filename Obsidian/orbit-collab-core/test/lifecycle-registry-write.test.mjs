@@ -18,7 +18,7 @@ test("a pulled registry keeps its notes while the new files are still missing fr
   const device = await maintainer(t), note = "Notes/new.md", picture = "Attachments/new.png";
   const pulled = manifest([row(picture, [note]), row("Attachments/old.png", [note])]);
   device.put(REGISTRY, pulled);
-  device.put(note, "![[Attachments/new.png]] ![[Attachments/old.png]]", { indexed: false });
+  device.put(note, "![](../Attachments/new.png) ![](../Attachments/old.png)", { indexed: false });
   device.put(picture, "png", { indexed: false });
   const monitor = device.service.monitor(), { adapter } = device.vault, { exists } = adapter;
   t.mock.method(adapter, "exists", async name => name === note || name === picture ? false : exists(name));
@@ -36,16 +36,18 @@ test("a pulled registry keeps its notes while the new files are still missing fr
   assert.deepEqual(rowsOf(device).map(item => item.related_notes), [[], []]);
 });
 
-test("a registry keeps a note that shows its picture by the bare name while Obsidian has not read the links of that note", async t => {
-  const note = "Notes/new.md", picture = "Attachments/shots/new.png", registry = manifest([row(picture, [note])]);
-  const device = await maintainer(t, { pace: 100, files: { [REGISTRY]: registry, [picture]: "png" } }), monitor = device.service.monitor();
-  device.put(note, "![[new.png]]");
+test("the registry follows a moved picture only once Obsidian has read the links, so that every note that shows it is listed", async t => {
+  const note = "Notes/new.md", moved = "Attachments/new.png";
+  const device = await maintainer(t, { pace: 100 }), monitor = device.service.monitor(), registry = device.textOf(REGISTRY);
+  await device.vault.rename(device.file("Attachments/old.png"), moved);
+  device.put(note, "![](../Attachments/new.png)");
   device.forgetLinks(note);
-  const { registries: [unread] } = await monitor.health({ refresh: true });
+  const pass = () => monitor.settleRegistries({ cause: "pass:test", write: true, parse: ["Notes/other.md"] });
+  const [unread] = await pass();
   assert.deepEqual([unread.state, unread.reason, device.textOf(REGISTRY)], ["pending", "index", registry]);
   device.readLinks();
-  assert.equal((await monitor.health({ refresh: true })).registries[0].state, "current");
-  assert.equal(device.textOf(REGISTRY), registry);
+  assert.equal((await pass())[0].state, "updated");
+  assert.deepEqual(rowsOf(device).map(item => [item.path, item.related_notes]), [[moved, [note]]]);
 });
 
 function onDiskThatIgnoresCase(device) {
@@ -66,19 +68,33 @@ for (const [what, from, to] of [["page", NOTE, "Notes/Plan.md"], ["folder of pag
   for (const [how, rename] of [["in Obsidian", device => device.vault.rename(device.file(from), to)], ["outside Obsidian", device => renamedOutside(device, from, to)]]) {
     test("the registry follows a " + what + " that was renamed " + how + " only in letter case, where the disk still answers for the old name", async t => {
       const now = path => (path === from || path.startsWith(from + "/") ? to + path.slice(from.length) : path);
-      const device = await maintainer(t, { files: { [REGISTRY]: manifest([row(PICTURE, [NOTE])]), [NOTE]: "![[Attachments/shots/one.png]]", [PICTURE]: "png" } }), monitor = device.service.monitor();
+      const device = await maintainer(t, { files: { [REGISTRY]: manifest([row(PICTURE, [NOTE])]), [NOTE]: "![](../Attachments/shots/one.png)", [PICTURE]: "png" } }), monitor = device.service.monitor();
       onDiskThatIgnoresCase(device);
       await rename(device);
       const { registries: [registry] } = await monitor.health({ refresh: true });
       assert.deepEqual([registry.state, registry.reason], ["updated", undefined]);
       assert.deepEqual(rowsOf(device).map(item => [item.path, item.related_notes]), [[now(PICTURE), [now(NOTE)]]]);
       await device.vault.rename(device.file(now(PICTURE)), "Attachments/two.png");
-      device.put(now(NOTE), "![[Attachments/two.png]]");
+      device.put(now(NOTE), "![](../Attachments/two.png)");
       await monitor.health({ refresh: true });
       assert.deepEqual(rowsOf(device).map(item => [item.path, item.related_notes]), [["Attachments/two.png", [now(NOTE)]]], "and every later rename");
     });
   }
 }
+
+test("a page that uses a registered file only in a wikilink or in Obsidian's short form is not listed, and the registry stays as the team's tool wrote it", async t => {
+  const files = { "Notes/markdown.md": "![](../Attachments/old.png)\n", "Notes/wiki.md": "![[Attachments/old.png]]\n", "Notes/short.md": "![](old.png)\n" };
+  const byTool = manifest([row("Attachments/old.png", ["Notes/markdown.md"])]), device = await maintainer(t, { files: { ...files, [REGISTRY]: byTool } });
+  const settle = () => device.service.monitor().settleRegistries({ cause: "pass:vault", write: true, parse: Object.keys(files) });
+  assert.equal((await settle())[0].state, "current");
+  assert.equal(device.textOf(REGISTRY), byTool);
+  device.put(REGISTRY, manifest([row("Attachments/old.png", Object.keys(files))]));
+  assert.equal((await settle())[0].state, "updated");
+  assert.equal(device.textOf(REGISTRY), byTool);
+  assert.deepEqual((await device.service.scan()).findings.filter(({ type }) => type === "orphan-attachment"), []);
+  device.drop("Notes/markdown.md");
+  assert.deepEqual((await device.service.scan()).findings.filter(({ type }) => type === "orphan-attachment"), [], "the file is still in use");
+});
 
 function registerBeforeEachWrite(device, times) {
   let count = 0;

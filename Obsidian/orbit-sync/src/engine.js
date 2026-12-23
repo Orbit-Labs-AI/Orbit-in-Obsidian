@@ -27,7 +27,7 @@ const { HeldConflicts } = require("./held-conflicts");
 const { PullPart, NOT_HERE_YET } = require("./engine-pull");
 const { VaultFiles } = require("./vault-files");
 const { FoldersOnTheWay } = require("./folders-on-the-way");
-const { fileNumber, sameFile, removeEmptyFolders } = require("./replace-file");
+const { fileNumber, sameFile, isHalfCopy, removeEmptyFolders } = require("./replace-file");
 const { PauseFile, isTaken, takeTurn, vaultLockOf } = require("./holds");
 
 const storeCanon = p => layoutMod.canonicalPath(p), within = (p, f) => layoutMod.within(p, f);
@@ -1215,9 +1215,10 @@ class SyncEngine {
         } else break;
       }
     }
+    this.renames.spell({ tracked, lower: lowerHead, spellFolders: p => this.spellFolders(p, folderMap()) });
     const candidates = new Map(), skipped = [], temporary = new Set();
     for (const entry of entries) {
-      if (layoutMod.temporaryPath(entry.path) && !(tracked.has(entry.path) && deletedOf(entry))) {
+      if ((layoutMod.temporaryPath(entry.path) || isHalfCopy(entry.path)) && !(tracked.has(entry.path) && deletedOf(entry))) {
         temporary.add(entry.path);
         if (entry.from) temporary.add(entry.from);
         continue;
@@ -1436,7 +1437,7 @@ class SyncEngine {
       for (const e of this.accessHeld?.values() || []) if ((staging.has(e.path) || (e.from && staging.has(e.from))) && !held.has(e.path)) held.set(e.path, e);
       if (guard?.unknown) this.holdUnjudged(stage, actionOf, held, now);
       if (guard?.rules) {
-        try { for (const [p, e] of this.pathRefusals(stage, actionOf, guard, held, { policies: this.policiesOnDevice(stage, actionOf, err), tracked })) held.set(p, { ...e, mixed: false, since: this.accessHeld?.get(p)?.since || now }); }
+        try { for (const [p, e] of this.refusalsUntilRead(stage, actionOf, guard, held, { tracked, waitingForMoves: err?.waitingForMoves })) held.set(p, { ...e, mixed: false, since: this.accessHeld?.get(p)?.since || now }); }
         catch { for (const p of stage) if (!held.has(p)) held.set(p, { path: p, action: actionOf(p), owners: [], reason: "rules", mixed: false, since: now }); }
       }
       this.set({ accessError: { kind: "step", at: now, error: String(err?.name || "Error"), kept: Boolean(guard?.rules) } });

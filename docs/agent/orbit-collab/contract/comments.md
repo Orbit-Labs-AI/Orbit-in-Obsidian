@@ -38,7 +38,7 @@ Board and Decisions keep the replies that are written there in the same way, und
 ```
 
 1. Exactly one of `taskId`, `decisionId` and `documentId` is set. A thread on a page has the ID of its first comment: there `documentId` is the comment's own ID, and all replies carry it. `parentId` names the comment that a reply answers.
-2. Only the first comment of a thread on a page has an `anchor`: for the whole page (`document`) or for a passage (`range`). `documentKey` is the page's `orbit_document_id`, if it has one. Offsets count UTF-16 units of the text with `\n` as line end and without a byte order mark. `quote` holds at most 4,000 characters, `prefix` and `suffix` 64 each.
+2. Only the first comment of a thread on a page has an `anchor`: for the whole page (`document`) or for a passage (`range`). `documentKey` is the page's `documentId` in its [shared record](people-and-pages.md#the-shared-record-of-a-page), if it has one. Offsets count UTF-16 units of the text with `\n` as line end and without a byte order mark. `quote` holds at most 4,000 characters, `prefix` and `suffix` 64 each.
 3. `range` adds the full length and both ends of a passage, so it can be longer than `quote`. With `mode: "structure"` it stands for a whole structure: a paragraph, a list, an item, code, a formula, a table, a callout, a quote, an embed, a footnote, an HTML block, a divider, a hidden comment, or a heading with its section.
 4. `origin` says what a comment or a reply on a page was written on, and never changes: the version (SHA-256 of the file and Git's blob ID), the passage as it stood, cut to 1,000 characters, its lines and headings.
 5. `authors` names the member, after `agent` if an agent wrote the comment; `agent` then holds its harness and model. The journal sets both.
@@ -230,7 +230,7 @@ The Team and the Personal edition share the interface of the comments, `Obsidian
 | `service(app)` | The API with the comments, or `null` while it is not ready | No comments |
 | `connect(plugin)` | Registers the comment service; sets `plugin.service` and `plugin.unregister` | |
 | `can(action, record, actor)` | Whether the member may write in the discussion of a task or decision | Everybody may, unless the record has a conflict |
-| `text(key)` | The words about people and roles, in English | The neutral ones in `DEFAULT_TEXTS` |
+| `text(key)` | The words about people and roles, and those that name a plugin of the edition or its shared workspace, in English | The neutral ones in `DEFAULT_TEXTS` |
 | `catalogs` | The translations. The text of an error is shown only if one of them has it | A general message |
 | `edition` | `team` shows logins with `@` at the marks in the text | Without `@` |
 | `host` | The plugin whose language setting counts | Obsidian's language |
@@ -247,7 +247,7 @@ The Team and the Personal edition share the interface of the comments, `Obsidian
 
 1. `service(app)` gives `version: 1`, `getActor`, `get`, `list`, `refresh` and `comments`, also `version: 1`, with `document`, `location`, `query`, `pathThreads`, `revision`, `canWrite`, `capture`, `add`, `edit`, `resolve` and `refresh`.
 2. Everything else may be missing and then hides its part: reactions, **Undo**, **Change range**, permanent deletion, packed and unreadable comments, names and pictures of people.
-3. Code in this folder requires neither the journal, the rights, the layout of the store, a catalog nor Git, and asks Identity and Orbit Sync only through the adapter. A few of its messages still name Identity in both editions.
+3. Code in this folder requires neither the journal, the rights, the layout of the store, a catalog nor Git, and asks Identity and Orbit Sync only through the adapter. No text there names a plugin that only the Team edition has; `rule-comments-core` checks it.
 
 ## Older builds
 

@@ -130,7 +130,7 @@ async function editLine(plugin, host, accept, edit) {
     if (denied) throw refused(denied);
     const { view } = where;
     const line = tryGet(() => view.state.doc.lineAt(view.posAtDOM(host)));
-    const link = line && !insideBlock({ getLine: i => view.state.doc.line(i + 1).text }, line.number - 1) && parseLinkLine(line.text);
+    const link = line && !insideBlock(view.state.doc.toString(), line.number - 1) && parseLinkLine(line.text);
     if (!link || !matches(link)) throw refused(noMatch());
     const change = edit(line.text);
     view.dispatch({
@@ -245,7 +245,7 @@ function toggleLine(plugin, checking, editor, info) {
   const lineNo = editor.getCursor().line;
   const text = editor.getLine(lineNo);
   const link = parseLinkLine(text);
-  if (!link || insideBlock(editor, lineNo)) return false;
+  if (!link || insideBlock(editor.getValue(), lineNo)) return false;
   if (checking) return true;
   const denied = refusalOf(plugin, editorTarget(info));
   if (denied) {

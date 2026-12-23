@@ -35,7 +35,7 @@ module.exports = Object.assign({}, require("./common"), {
   "{name}, 7 days rolling": "{name}（7 日滚动）",
   "No words on this day.": "这一天没有关键词。",
   "Word": "词",
-  "Pages written on": "页次",
+  "Pages written on": "页面数",
   "Weekday": "星期",
   "Hour": "时段",
   "Times": "次数",

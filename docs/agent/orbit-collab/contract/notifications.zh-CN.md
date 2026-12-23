@@ -111,9 +111,9 @@ added: 2026-12-23
 | `mention-candidate`、`decision-request-candidate` | 页面上有一行提到他，而且还没有变成任务或决策。提到所有人不算 | 不会 |
 | `comment-mention` | 别人的评论提到他或所有人，而且讨论还没解决 | 每条评论 |
 
-1. 已归档、已删除或有冲突的记录不产生提醒，Identity 扫描范围以外的页面也一样。审阅中的页面只提醒审阅人一次，不会再通过 `document-review` 或它背后的决策提醒。
+1. 已归档、已删除或有冲突的记录不产生提醒，随页面一起归档或删除的也算在内；Identity 扫描范围以外的页面也一样。页面恢复后，提醒会回来，但不会再弹横幅。审阅中的页面只提醒审阅人一次，不会再通过 `document-review` 或它背后的决策提醒。
 2. 一件事重新开始时，提醒带有 `since`，即重新开始的时间：任务被重新打开或再次分配，截止日期改了，投票重新开始，审阅进入后面的轮次。页面从另一个已经改名或移走的页面那里接过名称时，它的审阅也是这样：`since` 是接过名称的那次提交的时间。在这之前做的标记不再有效。除非上表把它算作重新提醒，否则不会再弹横幅。
-3. 记录变化时、午夜，以及投票结束时，列表会更新。电脑休眠之后，15 分钟内会补上。
+3. 记录变化时、午夜，以及投票结束时，列表会更新。电脑休眠之后，15 分钟内会补上。刚启动时，Orbit 还没有读到哪些任务和投票随页面一起处理了；读到之前，它们的提醒留在列表里，也不弹横幅。
 4. 没有 Orbit Notify 时，由 Identity 自己显示提醒：状态栏里的数量，以及一个对话框，里面有**打开条目**和**标为已读**。`remindersEnabled` 只决定它是否指出新的提醒。
 
 ## 只说一次
@@ -278,7 +278,7 @@ added: 2026-12-23
 | `notify.board`、`notify.get`、`notify.ack`、`notify.identities` | 请求：Agent 或它的成员能看到什么，分页给出 |
 | `notify.notice`、`notify.review`、`notify.withdraw`、`notify.resend` | 请求：发通知、交报告、撤回、重新发送提及 |
 
-`orbit-notify:changed` 表示有任何变化，`orbit-reminders:changed` 表示有新的提醒。请求的说明见[桥接参考](../agent-bridge-reference.zh-CN.md)。
+`orbit-notify:changed` 表示有任何变化，`orbit-reminders:changed` 表示提醒或与提醒有关的记录有变化。请求的说明见[桥接参考](../agent-bridge-reference.zh-CN.md)。
 
 ## 旧版本
 

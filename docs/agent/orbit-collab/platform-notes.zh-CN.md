@@ -49,6 +49,10 @@ updated: 2026-12-23
 3. 笔记还有未保存的输入时被重新读取，`loadFileInternal()` 用近似匹配把这些输入放进新正文（在 1.15.1 里读到）。位置移动太远的输入会丢掉，Obsidian 的通知只说文件有变化（见过：在它们上面加入 1,200 个字符）。Orbit Sync 按行和词合并，合不上的内容留下记录（`orbit-sync/src/note-merge.js`）。
 4. `MarkdownRenderer.render(app, text, el, sourcePath, component)` 传给后处理器的，是 `sourcePath` 和一个返回 `null` 的 `getSectionInfo`（在 1.15.1 里读到）。后处理器因此分不清一段文字是不属于笔记（例如评论），还是属于笔记、只是 Obsidian 还没解析到。所以 Orbit Cards 只在编辑器里、嵌入内容里，或者 `getSectionInfo` 能在笔记里找到的地方改动链接（`tweet-card/src/live-preview.js`）。
 
+### 文件列表
+
+1. 在 1.15.1 里，文件列表的视图是普通的 `View`：工具栏（`.nav-header`）和列表（`.nav-files-container`）都直接放在 `containerEl` 里。在 1.16.2 里它是 `ItemView`：工具栏仍在 `containerEl` 里，列表却放进了 `contentEl`（在 1.15.1 和 1.16.2 里读到，也见过）。所以 Split View 用两个名称区分这两处：`frameOf(view)` 是工具栏所在的元素，分栏的标题行也放在这里；`containerOf(view)` 是列表所在的元素（`orbit-core/split-explorer/explorer-core.js`）。只有在 1.15.1 里，两者才是同一个元素。
+
 ### 图表
 
 1. 从 Obsidian 1.15 起，`mermaid` 代码块由 Pele（`lib/pele.min.js`）绘制：Obsidian 1.15.0 用 Pele 1.8.0，Obsidian 1.15.1 用 Pele 1.13.0。画第一个图表时，Obsidian 才加载它。Pele 1.13.0 是普通脚本，最外层的 `var` 会给全局变量 `pele` 赋值，所以窗口上的访问器能截住它。Diagrams 就这样包装 Pele，启动时不加载它（`diagrams/src/plugin.js` 的 `watchPeleGlobal` 和 `installPeleWrapper`）。依据是 Obsidian 1.15.1 的 `app.js`，以及在 V8 里运行这个脚本。有些 Obsidian 1.15 版本锁定了 `pele` 或冻结了它的函数；这时 Diagrams 不改动 Pele。
@@ -97,7 +101,7 @@ updated: 2026-12-23
 3. GraphQL 在 github.com 上位于 `<api>/graphql`；在 GitHub Enterprise 上位于 `/api/graphql`，而不是 `/api/v3`。
 4. 普通 API、GraphQL 和搜索各有自己的请求次数上限，另外还有次级限流。Orbit Projects 在后台分别留出 300、300 和 5 次不用；遇到次级限流时等待 60 秒，之后逐渐加长，最多 10 分钟（`orbit-core/projects/rate.js`）。
 5. 分支没有移动时，带 `If-None-Match` 的 `GET /repos/{o}/{r}/git/ref/heads/{branch}` 返回 `304`。别的主机或代理可能忽略这个条件。如果有 3 次回答说有变化，SHA 却相同，Orbit Sync 就不再这样询问，直到团队设置改变或 Obsidian 重新启动。
-6. 细粒度令牌需要这些权限：显示检查结果要 Checks 和 Commit statuses（读取），评论、审阅和标签要 Issues 和 Pull requests（写入），发布要 Contents（写入）。
+6. 细粒度令牌需要这些权限：评论、审阅、表情回应、分配和标签要 Issues 和 Pull requests（写入）；Contents 用来读取分支和提交（读取），合并和发布则要写入。它读不到检查结果：GitHub 只把 Checks 权限开放给 GitHub App（[REST API，check runs](https://docs.github.com/en/rest/checks/runs)），所以用它连接时不显示检查标记。带 `repo` 权限的经典令牌和 GitHub CLI 的登录可以读到。**粘贴令牌**旁边的说明写的也是这些（`orbit-projects/src/auth.js`）。
 7. GitHub 把压缩过的 `200` 的 ETag 标为弱标签（`W/"x"`），在 `304` 里则写成 `"x"`。因此 `orbit-core/projects/pages.js` 比较标签时去掉 `W/`，这也是 RFC 9110 对 `If-None-Match` 的要求。如果按文字比较，每个 `304` 之后都会再发一次完整请求（见过：2026-12，2 台设备保存的内容里，同一页有两种写法）。
 8. 议题列表的 `next` 链接在 `page=<n>` 旁边带有 `after=<cursor>`，而且没有 `last`；拉取请求列表有页码和 `last`。读取页面时，照链接原样使用（见过：2026-12 保存的链接）。
 9. `GET /search/issues` 不给 ETag，所以每次查询都计入搜索的次数上限（见过：2026-12，2 台设备保存的内容）。

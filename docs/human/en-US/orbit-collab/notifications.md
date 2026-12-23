@@ -46,6 +46,7 @@ Click the bell in the ribbon, or run **Open notification inbox**. **To-do {count
 - Overdue tasks stand at the top, then what came last.
 - From 3 days before its due date, a task comes back every day, unread and with a banner, until you finish or archive it.
 - If somebody else was faster, nothing is saved, and the card says so. Look again and decide.
+- When a page is archived with its tasks, their to-dos move to **Archived**. They come back when the page is restored.
 - The [Board](tasks.md) shows the same tasks, votes and reviews under **Waiting for me**. What you settle or archive in one place leaves the other.
 
 ## What is new

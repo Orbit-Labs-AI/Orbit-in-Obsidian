@@ -88,3 +88,22 @@ for (const [way, keysAfter] of [["removes its line", 2], ["confirms it in the se
     assert.deepEqual([await keysAt(maint), await keysAt(bob), told(maint), team.remote(SIGNERS)], [keysAfter, keysAfter, "", maint.read(SIGNERS)]);
   });
 }
+
+test("the key that a maintainer writes into the signers file on his second computer counts for everybody once the first one trusts it and saves the file", async t => {
+  const { team, key, signs, old } = signingTeam(t), second = key("second"), { s } = team;
+  const first = team.device("first", { login: "maint", members }), other = team.device("other", { login: "maint", members });
+  signs(first.dir, old);
+  signs(other.dir, second);
+  await first.start();
+  await other.start();
+  const bob = await team.device("bob", { members }).start(), all = [other, first, bob], inForce = async () => Promise.all(all.map(keysAt));
+  other.write(SIGNERS, `${old.line}${second.line}`);
+  for (const device of all) await device.cycle();
+  assert.equal(team.remote(SIGNERS), other.read(SIGNERS));
+  assert.deepEqual(await inForce(), [1, 1, 1]);
+  await first.config.pinSigners({ commit: s.git(s.remote, "log", "-1", "--format=%H", "collab", "--", SIGNERS).trim() });
+  first.write(SIGNERS, `${old.line}${second.line}# both computers\n`);
+  for (let round = 0; round < 2; round++) for (const device of [first, other, bob]) await device.cycle();
+  assert.equal(team.remote(SIGNERS), first.read(SIGNERS));
+  assert.deepEqual([await inForce(), all.map(device => device.config.problems.get("signers-foreign"))], [[2, 2, 2], [undefined, undefined, undefined]]);
+});

@@ -118,7 +118,7 @@ After its next start, Orbit judges an unfinished operation by the files alone:
 5. A device of the member who ran the operation does this at once, a maintainer's after 1 day. It writes a `restore`. An attachment goes back only from the archive, and only if both the account on this device and the member who ran the operation may move it; otherwise it stays, the record is `partial` and says why, and a maintainer can finish it with **Try again ({count})**.
 6. A page with other words brings back nothing by itself. The member who ran the operation is told once and can choose **Restore with what went with it…** in its menu. Until then a deleted page has the permission of a new one.
 7. One page takes back one removal or, if two members removed it at once, both. If pages with the same words went from one place one after another, nothing comes back by itself; the menu brings back what went with the last.
-8. An item of several pages needs only one of them. If all had gone and another operation archived it with the last one, it comes back with the first that returns, even if that page went without a record. The `restore` names this page and that operation, whose own pages stay where they are. An item that a member chose to delete comes back only with a page of the operation that deleted it.
+8. An item of several pages needs only one of them. If all had gone and another operation archived it with the last one, it comes back with the first that returns, even if that page went without a record. The `restore` names this page and that operation, whose own pages stay where they are; what went with this page itself comes back as well. A page that came back earlier counts only while it is still there; a new page at its place, or in a folder that was restored once, brings nothing back. An item that a member chose to delete comes back only with a page of the operation that deleted it.
 
 ## Restoring
 
@@ -144,7 +144,7 @@ After its next start, Orbit judges an unfinished operation by the files alone:
 1. The elected device is a maintainer's: of those seen in the last 48 hours the one with the newest build, among equals the one with the first ID. If none was seen, all count.
 2. Checks and corrections wait until nobody has typed, clicked or scrolled for 5 seconds and no operation runs.
 3. A registry is written only while Orbit Sync has nothing to pull and no conflict on it, and once Obsidian has read the files and Orbit the commits. Otherwise the device tries again, first in 15 seconds, later every 2 minutes. It does the same when it cannot check at all yet, for example while Orbit Sync still runs its older build during an update, and asks nobody to do anything. Any other check that fails shows as **Orbit · Needs attention** in the status bar.
-4. The notice to the maintainers gives the types below in English, each with its number. The same numbers are not sent again for 7 days.
+4. The notice to the maintainers says of each type below how many there are and what helps, in the interface language of the device that sends it. The same numbers are not sent again for 7 days.
 
 | Type | Means | What helps |
 | --- | --- | --- |
@@ -172,7 +172,7 @@ Each line of the action log is one `action`: `registry.update`, `operation.resum
 1. A registry is a JSON file of the team with a row in `assets` for each file of a folder. Orbit corrects `path`, `original_names` and `related_notes` and leaves the other values alone.
 2. `files` names the folder, by default the one of the registry. Notes in the folders of `excluded` do not count, by default `Archive`, `私有` and `系统/私有`. At most 8 registries count. An entry with a mistake is left out, and the maintainers are told.
 3. A row follows its file to a new path or a new letter case, unless the size differs or another row has the path. `original_names` keeps the old name.
-4. `related_notes` lists the notes outside the folder that link or embed the file, with a Markdown link or a wikilink.
+4. `related_notes` lists the notes outside the folder whose Markdown links or images name the file by its path from the note. Wikilinks do not count, because TeamHub's own tool, which writes the same file, does not count them. Whether an attachment [is still in use](#what-belongs-to-a-page) is another question: there wikilinks, embeds and canvas cards count too.
 5. A row goes only when its file was deleted as an attachment of a page.
 6. The file is written only if it is still what Orbit read. Otherwise the correction is planned again. While Obsidian has not read the links of every note, it waits.
 

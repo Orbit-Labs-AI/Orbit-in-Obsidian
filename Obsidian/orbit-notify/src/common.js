@@ -29,9 +29,9 @@ const CANDIDATES = new Set(["mention-candidate", "decision-request-candidate"]);
 const IDENTITY_READY = "identity:reminders";
 const REFRESH_EVENTS = Object.freeze([
   "orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-identity:loaded",
-  "orbit-comments:changed", "orbit-identity:lifecycle", "orbit-reminders:changed",
+  "orbit-comments:changed", "orbit-identity:lifecycle", "orbit-reminders:changed", "orbit-references:changed",
 ]);
-const REDRAW_EVENTS = Object.freeze(["orbit-reviews:changed", "orbit-moves:changed", "orbit-language:changed", "orbit-references:changed"]);
+const REDRAW_EVENTS = Object.freeze(["orbit-reviews:changed", "orbit-moves:changed", "orbit-language:changed"]);
 const EPOCH_EVENTS = Object.freeze([...REFRESH_EVENTS, ...REDRAW_EVENTS]);
 const BULLETIN_GROUPINGS = Object.freeze(["day", "member", "folder"]);
 const BULLETIN_TYPES = Object.freeze([
