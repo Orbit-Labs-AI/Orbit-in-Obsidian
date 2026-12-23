@@ -1334,9 +1334,10 @@ class SyncEngine {
     const stagedByHand = new Set(entries.filter(e => e.x !== " " && e.x !== "?").flatMap(e => [e.path, e.from].filter(Boolean)));
     index.begin({ parent, staged: stagedByHand, deleted: new Set(list.filter(deletedOf).map(i => i.path)), leaving: caseVariant });
     const changed = entries.filter(e => tracked.has(e.path) && !deletedOf(e)).map(e => e.path), going = new Set(stage);
-    const unread = await this.holdEmptied(changed.filter(p => going.has(p)), changed.filter(p => !going.has(p)));
+    const pages = new Map([...this.renames.pages()].filter(([p, from]) => tracked.has(from) && (p === from || pathKey(p) !== pathKey(from)))), renamed = stage.filter(p => pages.has(p) && !tracked.has(p) && !deletedOf(candidates.get(p)));
+    const { unread, left } = await this.holdEmptied([...changed.filter(p => going.has(p)), ...renamed], { later: changed.filter(p => !going.has(p)), pages });
     if (unread.size) { for (const p of unread) skipped.push({ path: p, reason: UNREADABLE }); this.setSkipped(skipped); }
-    stage = stage.filter(p => !unread.has(p) && !this.emptied.has(p));
+    stage = stage.filter(p => !unread.has(p) && !left.includes(p) && !this.emptied.concerns(p));
     const told = new Map([...this.renames.pages(), ...entries.filter(e => e.from && e.x === "R").map(e => [e.path, e.from])]);
     const waiting = taken => [...skipped.map(i => i.path), ...candidates.keys()].filter(p => !tracked.has(p) && !taken.get(p) && !p.endsWith("/"));
     const movesOf = (gone, taken) => ({ gone, told, waiting: waiting(taken), sent: new Map([...taken].filter(([p, entry]) => entry && !tracked.has(p)).map(([p, entry]) => [p, entry.sha])) });
@@ -1356,7 +1357,7 @@ class SyncEngine {
     await this.halfMoves.end(this, waiting(now));
     if (half.size) {
       stage = stage.filter(p => !half.has(p));
-      if (barred.some(i => i.reason === UNREADABLE)) this.dirty = true;
+      if (skipped.some(i => i.reason === UNREADABLE)) this.dirty = true;
       for (const p of half) skipped.push({ path: p, reason: HALF_MOVE });
       this.setSkipped(skipped);
     }
@@ -1496,29 +1497,31 @@ class SyncEngine {
     return restored;
   }
 
-  async holdEmptied(paths, later) {
+  async holdEmptied(paths, options) {
     for (const [record, file] of [[this.emptied, EMPTIED], [this.halfMoves, HALF_MOVES], [this.renames, RENAMES]]) await record.load(this).catch(err => { throw new SyncWait(UNREAD_EMPTIED, `${this._gitRel(file)} (${err?.code || "Error"})`); });
-    const { fresh, unread } = await this.emptied.hold(this, paths, later), files = this.emptied.list(), shown = files.slice(0, MAX_EMPTIED);
+    const { fresh, unread, left } = await this.emptied.hold(this, paths, options), files = this.emptied.list(), shown = files.slice(0, MAX_EMPTIED);
     if (JSON.stringify(shown) !== JSON.stringify(this.state.heldEmptied?.files || [])) this.set({ heldEmptied: files.length ? { count: files.length, files: shown } : null });
     if (fresh.length) {
       this._log("warn", "sync.files-emptied", { count: fresh.length, paths: fresh.slice(0, 20) }, { keep: true });
       this.announce("onEmptied", { count: fresh.length, paths: fresh });
     }
-    return unread;
+    if (left.length) await this.keepHeldForPull(left);
+    return { unread, left };
   }
   async restoreEmptied(paths = this.emptied.paths()) {
     const restored = await this.exclusive(async () => {
       await this.locate();
       await this.assertGoing(DECIDE_LATER);
-      const keptRoot = this._gitRel(keptFolder(this.clock.now())), head = await this.treeEntries("HEAD", paths), done = [];
+      const keptRoot = this._gitRel(keptFolder(this.clock.now())), names = new Map(paths.map(p => [p, this.emptied.teamNameOf(p)])), head = await this.treeEntries("HEAD", [...names.values()]), done = [];
       await this.inFileQueue(async () => {
         for (const p of paths) {
           try {
-            const kept = await this._backupKept(p, keptRoot);
-            if (kept !== undefined && head.has(p) && await this.replaceKept(p, kept, head.get(p))) done.push(p);
+            const kept = await this._backupKept(p, keptRoot), entry = head.get(names.get(p));
+            if (kept !== undefined && entry && await this.replaceKept(p, kept, entry)) done.push(p);
           } catch (err) { this._log("warn", "sync.emptied-kept-waiting", { path: p, error: String(err?.code || err?.name || "Error") }); }
         }
-        if (done.length) await this.setIndex(done.map(p => [p, head.get(p)]));
+        const same = done.filter(p => names.get(p) === p);
+        if (same.length) await this.setIndex(same.map(p => [p, head.get(p)]));
       });
       await this.emptied.settle(this, done);
       this._log("info", "sync.emptied-restored", { count: done.length, paths: done.slice(0, 20) }, { keep: true });

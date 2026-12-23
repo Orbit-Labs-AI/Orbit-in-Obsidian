@@ -1834,34 +1834,35 @@ class ConfigSync {
     if (res.agreed) this.state.base[id] = res.agreed;
   }
   reloadSelf() {
+    this.reloads.delete(this.selfId);
+    this.reloadingNow = true;
+    void this.saveState().finally(() => { window.setTimeout(() => { void this.restartSelf().finally(() => { this.reloadingNow = false; }); }, 50); });
+  }
+  async restartSelf() {
     const app = this.app, id = this.selfId;
     const failed = t("Orbit Sync could not restart after an update; Obsidian Git syncs this device again. Restart Obsidian.");
-    this.reloads.delete(id);
-    void this.saveState().finally(() => {
-      window.setTimeout(async () => {
-        const attempt = await this.takeOwnUpdate() ? await this.heldFiles.attempt(id) : false;
-        if (attempt === false) {
-          if (this.running) { this.reloads.set(id, { settings: false }); this.scheduleReloads(); }
-          return;
-        }
-        loadedAt().set(id, Date.now());
-        let ok = false, rolledBack = false;
-        try {
-          globalThis[RELOADING] = Date.now();
-          await unloadBuild(app, id);
-          await app.plugins.loadManifests?.();
-          ({ ok, rolledBack } = await enableBuild(app, id, { attempt }));
-        } catch (e) {
-          if (e?.code === PLUGIN_TIMEOUT) { delete globalThis[RELOADING]; this.pluginTimeout(id, e.pending); return; }
-          console.error("Orbit Sync: reload", e);
-        }
-        if (rolledBack) new Notice(t("{plugin} could not load its update; its previous build runs until the next update arrives.", { plugin: id }), 10000);
-        delete globalThis[RELOADING];
-        if (ok) return;
-        try { await restoreObsidianGit(app); } catch (e) { console.error("Orbit Sync: restoring Obsidian Git", e); }
-        new Notice(failed, 0);
-      }, 50);
-    });
+    const attempt = await this.takeOwnUpdate() ? await this.heldFiles.attempt(id) : false;
+    if (this.plugin.unloading?.signal.aborted) return;
+    if (attempt === false) {
+      if (this.running) { this.reloads.set(id, { settings: false }); this.scheduleReloads(); }
+      return;
+    }
+    loadedAt().set(id, Date.now());
+    let ok = false, rolledBack = false;
+    try {
+      globalThis[RELOADING] = Date.now();
+      await unloadBuild(app, id);
+      await app.plugins.loadManifests?.();
+      ({ ok, rolledBack } = await enableBuild(app, id, { attempt }));
+    } catch (e) {
+      if (e?.code === PLUGIN_TIMEOUT) { delete globalThis[RELOADING]; this.pluginTimeout(id, e.pending); return; }
+      console.error("Orbit Sync: reload", e);
+    }
+    if (rolledBack) new Notice(t("{plugin} could not load its update; its previous build runs until the next update arrives.", { plugin: id }), 10000);
+    delete globalThis[RELOADING];
+    if (ok) return;
+    try { await restoreObsidianGit(app); } catch (e) { console.error("Orbit Sync: restoring Obsidian Git", e); }
+    new Notice(failed, 0);
   }
 
   async finishOwnUpdate() {

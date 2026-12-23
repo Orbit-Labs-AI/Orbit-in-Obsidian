@@ -159,7 +159,7 @@ for (const busy of [1, 2]) test(`an edit that waits only because the rename inde
   assert.deepEqual([OPEN, NEW].map(sides), [["", ""], ["bob", "bob"]]);
   assert.match(s.remoteText(NEW), /Text by bob\n[^]*Five\n/, "with what the team changed in it");
   assert.deepEqual([PLAN, RENAMED].map(sides), [["", ""], ["bob", "old"]], "an edit that the page's owner does not allow is still held, under the new name");
-  assert.deepEqual([sides(OLD)[0], ...sides("Pages/Old 2027.md")], ["bob", "old", "old"], "one that this device knows to be refused stays where it was written");
+  assert.deepEqual([OLD, "Pages/Old 2027.md"].map(sides), [["", ""], ["bob", "old"]], "and so is one that this device knew to be refused before");
   assert.ok(bob.held().some(([path, action]) => path === RENAMED && action === "edit"), JSON.stringify(bob.held()));
   assert.equal(bob.engine.status().state, "synced");
 });
@@ -181,6 +181,33 @@ test("an edit that waits only because the rename index is busy stays in the vaul
   await bob.sync();
   const notes = s.git(s.remote, "ls-tree", "-r", "--name-only", "collab").split("\n").filter(path => path.includes("/conflicts/")).map(path => JSON.parse(s.remoteText(path)));
   assert.deepEqual([bob.held(), isPublished(s, OPEN), notes.map(({ path, kind }) => [path, kind])], [[], true, [[OPEN, "deleted"]]]);
+});
+
+for (const when of ["before", "while"]) test(`an edit that the page's owner does not allow, written ${when} the owner's rename arrives, goes along to the new name, stays held there with what it disputes, and goes out once it is allowed`, async t => {
+  const s = await team(t), app = { vault: { adapter: { getBasePath: () => s.bob }, getAbstractFileByPath: p => (s.read(s.bob, p) === null ? null : { path: p }) } }, moves = new PathMoves({ app, index: null });
+  t.after(() => moves.dispose());
+  const index = { ready: p => moves.isRead(p), leftFrom: p => moves.leftFrom(p), current: () => moves.current(), trail: (...args) => moves.trail(...args) }, told = [], records = [];
+  const bob = device(t, s, { hooks: { moves: () => index, pulling: detail => moves.pullBegins(detail), pulled: detail => moves.pullEnds(detail), onAccessHeld: ({ paths }) => told.push(...paths), onConflicts: items => records.push(...(items || [])) } }), sides = p => [s.read(s.bob, p), s.remoteText(p)].map(text => (text === null ? "" : /by bob/.test(text) ? "bob" : "old"));
+  await moves.start();
+  await bob.sync();
+  let now = page();
+  if (when === "before") {
+    edit(s, PLAN);
+    await bob.sync();
+    now = page("Text by alice\n");
+    s.commitAs(s.maint, "alice changes the same line", { [PLAN]: now });
+    await bob.sync();
+    assert.equal(bob.engine.heldConflicts.count(PLAN), 1);
+  }
+  s.commitAs(s.maint, "alice renames the page", { [PLAN]: null, [RENAMED]: now });
+  if (when === "while") edit(s, PLAN);
+  for (let cycle = 0; cycle < 3; cycle++) await bob.sync();
+  assert.deepEqual([PLAN, RENAMED].map(sides), [["", ""], ["bob", "old"]], "the team has the page once, as its owner left it");
+  assert.deepEqual([bob.held(), bob.engine.status().accessNotes, bob.engine.status().state], [[[RENAMED, "edit", ["alice"]]], [], "synced"]);
+  assert.deepEqual([told.at(-1), bob.engine.heldConflicts.count(PLAN), bob.engine.heldConflicts.count(RENAMED)], [RENAMED, 0, when === "before" ? 1 : 0]);
+  s.commitAs(s.maint, "alice opens the page", { [ALICES]: s.read(s.maint, ALICES) + line("alice", RENAMED, { permission: "team" }) });
+  for (let cycle = 0; cycle < 2; cycle++) await bob.sync();
+  assert.deepEqual([bob.held(), isPublished(s, RENAMED), records.map(item => [item.path, item.theirs.trim()])], [[], true, when === "before" ? [[RENAMED, "Text by alice"]] : []]);
 });
 
 test("while a pull that did not get through is still announced, only the pages it moves wait, and before the first read no page does", async t => {
