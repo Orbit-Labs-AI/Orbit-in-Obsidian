@@ -123,7 +123,7 @@ const detailPane = {
     const texts = () => Object.fromEntries(Object.entries(box).map(([k, n]) => [k, n.value]));
     kit.popover(anc || this.contentEl, (root, close) => {
       if (!ws) { u.el(root, "p", "orbit-ui-banner", u.NO_API); return; }
-      const fm = u.el(root, "form", "ob-form"), base = { watchedFolders: [...ws.scope.watchedFolders], excludedFolders: [...ws.scope.excludedFolders] };
+      const fm = u.el(root, "form", "ob-scope-form"), base = { watchedFolders: [...ws.scope.watchedFolders], excludedFolders: [...ws.scope.excludedFolders] };
       for (const [k, l] of [["watchedFolders", "Include folders"], ["excludedFolders", "Exclude folders"]]) {
         box[k] = fld(fm, l, f => Object.assign(u.el(f, "textarea"), { rows: 3, value: typed?.[k] ?? base[k].join("\n") }));
       }
