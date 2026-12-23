@@ -12,6 +12,8 @@ const { registerCapabilities } = require("../../../../orbit-core/runtime/capabil
 const { place, inStore, MIGRATED_SCHEMA } = require("../../../core/store-layout");
 const properties = require("./properties");
 const textWidth = require("../../../../orbit-core/ui/text-width");
+const { readPluginData, savePluginData } = require("../../../../orbit-core/runtime/plugin-data");
+const { storeRetry } = require("../../../../orbit-core/storage/store-retry");
 const { createLogger, sinkOf, fileWriter, diagnosticsFile } = require("../../../../orbit-core/runtime/diagnostics");
 const { settled, ensureStore, ensureFolder, markerSchema, markMigrated } = require("./store-start");
 const { messageOf } = require("./ui");
@@ -482,19 +484,32 @@ class OrbitPersonalPlugin extends Plugin {
   async showMyReminders() { try { this.assertActive(); await this.reminderService.show(); } catch (e) { this.notifyError(e); } }
 
   async loadSettings() {
-    let data = null;
-    try { data = await this.loadData(); }
-    catch (e) { this.setIssue("settings", new Error(t("Orbit could not read its settings, so it uses the defaults: {error}", { error: messageOf(e) })));
-    }
+    const { state, data } = await readPluginData(this);
+    this.settingsUnreadable = state === "unreadable";
+    if (this.settingsUnreadable) this.setIssue("settings", new Error(t("Orbit could not read its settings, so it uses the defaults: {error}", { error: t("the file cannot be read") })));
     this.settings = settingsFrom(data);
+    if (this.settingsUnreadable) (this.settingsRetry = storeRetry(() => this.retrySettings())).schedule();
+  }
+  async retrySettings() {
+    await this.takeSettings();
+    if (this.settingsUnreadable && !this.disposed) this.settingsRetry.schedule();
   }
   async updateSettings(patch) {
     this.assertActive();
     this.applySettings(settingsFrom({ ...this.settings, ...patch }));
-    const save = this.saving.catch(() => {}).then(() => this.saveData(this.settings));
+    const save = this.saving.catch(() => {}).then(() => this.saveSettings(patch));
     this.saving = save;
     try { await save; this.setIssue("settings", null); }
     catch (e) { this.setIssue("settings", new Error(t("Local settings were not saved: {error}", { error: messageOf(e) }))); throw e; }
+  }
+  async saveSettings(patch) {
+    if (this.settingsUnreadable) {
+      const { state, data } = await readPluginData(this);
+      if (state === "ok") this.applySettings(settingsFrom({ ...settingsFrom(data), ...patch }));
+    }
+    const answer = await savePluginData(this, this.settings);
+    this.settingsUnreadable = false;
+    if (answer === "changed") await this.takeSettings();
   }
   applySettings(next) {
     const old = this.settings, lang = old.language !== next.language;
@@ -509,8 +524,14 @@ class OrbitPersonalPlugin extends Plugin {
   }
   async onExternalSettingsChange() {
     if (this.disposed) return;
-    let data; try { data = await this.loadData(); } catch { return; }
-    if (this.disposed) return;
+    await this.saving.catch(() => {});
+    await this.takeSettings();
+  }
+  async takeSettings() {
+    const { state, data } = await readPluginData(this);
+    if (this.disposed || state !== "ok") return;
+    this.settingsUnreadable = false;
+    this.setIssue("settings", null);
     const next = settingsFrom(data);
     if (JSON.stringify(next) === JSON.stringify(this.settings)) return;
     this.applySettings(next); this.settingTab?.refresh();
@@ -546,6 +567,7 @@ class OrbitPersonalPlugin extends Plugin {
     void this.logger?.dispose().catch(() => {});
     this.disposed = true;
     clearTimeout(this.choiceTimer); this.choiceTimer = null;
+    this.settingsRetry?.reset();
     this.router?.releaseOwner?.(this);
     this.unregisterCapabilities?.(); this.unregisterCapabilities = null;
     this.historySource?.dispose?.();

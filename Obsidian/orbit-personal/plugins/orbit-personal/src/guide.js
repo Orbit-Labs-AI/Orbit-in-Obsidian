@@ -39,7 +39,7 @@ class GuideService {
     catch (e) { this.plugin.logger?.warn?.("guide.record-failed", { error: e?.name || "Error" }); }
   }
   async check({ created = false } = {}) {
-    if (this.checked || this.disposed || this.plugin.disposed) return false;
+    if (this.checked || this.disposed || this.plugin.disposed || this.plugin.settingsUnreadable) return false;
     this.checked = true;
     const v = this.value();
     if (v === DISMISSED || v === EXISTING) return false;
