@@ -259,7 +259,7 @@ Orbit Sync 怎样通过 Git 共享知识库：何时提交、拉取和推送，�
 | `orbit-sync:pushed`、`orbit-sync:changed` | 推送之后的事件；看得见的状态有变化时的事件 |
 | `sync.state`、`sync.delivery`、`git.head` | 变更总线上的同样内容 |
 
-Agent 使用[桥接参考](../agent-bridge-reference.md)（英文）里的 `sync.*` 请求。
+Agent 使用[桥接参考](../agent-bridge-reference.zh-CN.md)里的 `sync.*` 请求。
 
 ## 旧版本
 

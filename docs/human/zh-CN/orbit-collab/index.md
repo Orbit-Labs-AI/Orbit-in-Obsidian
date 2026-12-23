@@ -124,6 +124,6 @@ Orbit Board、Orbit Comments、Orbit Decisions 和 Orbit Notify 需要 Orbit Ide
 ## 接下来看什么
 
 - 你负责维护团队的知识库：[维护者指南](maintainers.md)。
-- 有 Agent 和你一起工作：[桥接参考](../../../agent/orbit-collab/agent-bridge-reference.md)（英文）列出它能请 Orbit 做的事。
+- 有 Agent 和你一起工作：[桥接参考](../../../agent/orbit-collab/agent-bridge-reference.zh-CN.md)列出它能请 Orbit 做的事。
 - 你一个人使用，不想要 Git，也不想要账号：[个人效率版](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/README.zh-CN.md)。
 - 你在找别的内容：[全部文档](../../../README.zh-CN.md)。
