@@ -430,7 +430,7 @@ function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = n
         [
           "token",
           t("Paste a token"),
-          t("A fine-grained token with read access to issues, pull requests and contents, and write access to pull requests and contents for publishing."),
+          t("A fine-grained token with these repository permissions: Checks and Commit statuses (read), Issues and Pull requests (read and write), and Contents (read, or read and write to merge and to publish pages)."),
           github ? "" : "primary",
           t("Connect"),
           true,

@@ -741,6 +741,16 @@ test("a custom API host needs an explicit confirmation before a token is stored 
   assert.equal(JSON.parse(app._secrets.get(auth.secretKeyFor("alice"))).base, ghe);
 });
 
+test("the hint beside Paste a token names every permission that Orbit Projects needs, in both languages", () => {
+  const dialog = auth.openConnectDialog(createMockApp(), { apiBase: "https://api.github.com", actor: "alice", onConnect: async () => ({ login: "alice" }) });
+  const hint = dialog.contentEl.querySelector('[data-source="token"]').textContent;
+  const catalog = require("../../orbit-core/locales/collab/projects.js");
+  const key = Object.keys(catalog).find(text => text.startsWith("A fine-grained token"));
+  assert.ok(hint.includes(key) || hint.includes(catalog[key]), "the dialog shows the text of the catalog");
+  assert.match(key, /Checks and Commit statuses \(read\), Issues and Pull requests \(read and write\), and Contents \(read, or read and write to merge and to publish pages\)/);
+  assert.match(catalog[key], /检查（Checks）和提交状态（Commit statuses）读取，议题（Issues）和拉取请求（Pull requests）读写，内容（Contents）读取；要合并或发布页面，内容也要读写/);
+});
+
 test("usable() spawns nothing and sends nothing; the local credential probe sends nothing and returns no token", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-usable-"));
   const log = path.join(tmpDir, "calls.log");

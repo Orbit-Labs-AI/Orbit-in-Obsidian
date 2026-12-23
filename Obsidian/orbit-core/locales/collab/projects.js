@@ -77,7 +77,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Orbit Projects reads issues and pull requests and posts your reviews with your own GitHub account. The token stays on this device and is sent only to {host}.":
     "Orbit Projects 用你自己的 GitHub 账号读取议题和拉取请求、发布你的审阅。令牌只留在本设备，只发送给 {host}。",
   "Paste a token": "粘贴令牌",
-  "A fine-grained token with read access to issues, pull requests and contents, and write access to pull requests and contents for publishing.": "细粒度令牌：议题、拉取请求和内容的读取权限；如需发布，还要拉取请求和内容的写入权限。",
+  "A fine-grained token with these repository permissions: Checks and Commit statuses (read), Issues and Pull requests (read and write), and Contents (read, or read and write to merge and to publish pages).": "细粒度令牌，需要这些仓库权限：检查（Checks）和提交状态（Commit statuses）读取，议题（Issues）和拉取请求（Pull requests）读写，内容（Contents）读取；要合并或发布页面，内容也要读写。",
   "Use the GitHub CLI": "使用 GitHub CLI",
   "Uses the account that gh auth login signed in on this computer.": "使用这台电脑上 gh auth login 登录的账号。",
   "Use the Git credential": "使用 Git 凭据",
