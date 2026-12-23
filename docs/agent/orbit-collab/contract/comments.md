@@ -58,10 +58,10 @@ Board and Decisions keep the replies that are written there in the same way, und
 ### The page of a thread
 
 1. A thread with a `documentKey` belongs to the one page with this ID. If several have it, the thread is `ambiguous`.
-2. Every other thread belongs to the file at `path`, and goes along when that file is renamed or moved, here or by a commit.
+2. Every other thread belongs to the page that had the name `path` when it was written. It goes along when this page is renamed or moved, here or by a commit, and stays with it when another page gets the name.
 3. When the file disappears, the thread waits until a move of it is known.
 4. A page that comes back to its last place has its thread again: with the same ID or the same text at once, with another text once the moves have been read and name no other place.
-5. When one pull moves a page and puts another page at its old place, the thread does not go along. With a `documentKey` it is `detached` until Obsidian starts again; without one it stays at the old place, on the other page.
+5. When a page is deleted, its threads go on with the first page that is written at its name afterwards, unless the same text is put back there. A page that comes back with other text is a new page: if another page had the name in between, the threads are on that one, wherever it is now.
 
 ### States
 
@@ -86,7 +86,7 @@ A passage is followed through every committed version of its page, from the vers
 | C2 | The passage was edited, or replaced at its place | Stays on what stands there now |
 | C3 | The structure gained or lost items, rows or sentences | Covers the whole structure |
 | C4 | The passage was moved | Goes along to the one place that is surely it |
-| C5 | The page was renamed or moved | Goes along |
+| C5 | The page was renamed or moved | Goes along, also when another page has the old name |
 | C6 | A paragraph, list item or quote became another of these | Stays |
 | C7 | The chosen words are gone, their block still stands | Now covers the block, and says so |
 | E1 | The passage was removed, was replaced without a clear successor, or stands at several equal places | Ends: `removed`, `replaced` or `ambiguous` |
