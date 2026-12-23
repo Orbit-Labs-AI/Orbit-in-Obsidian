@@ -93,6 +93,7 @@ const SIMPLE = {
   "any-link": element => element.tagName === "A" && element.hasAttribute("href"),
   open: element => element.hasAttribute("open"),
 };
+const STEADY = new Set(["root", "disabled", "enabled", "active", "link", "any-link", "open"]);
 const NESTED = new Set(["not", "is", "where", "has", "matches"]);
 
 function attributeTest(text, whole) {
@@ -113,40 +114,49 @@ function attributeTest(text, whole) {
   return element => element.hasAttribute(name) && compare(fold(element.getAttribute(name)));
 }
 
+const isBeside = combinator => combinator === "+" || combinator === "~";
+export const isLive = groups => groups.some(steps => steps.some(({ combinator, tests, steady }) => isBeside(combinator) || steady.length < tests.length));
+
 function parseCompound(text, whole) {
   const tests = [];
+  const steady = [];
+  const add = (test, live = false) => {
+    tests.push(test);
+    if (!live) steady.push(test);
+  };
   let rest = text;
   const tag = rest[0] === "*" ? "*" : NAME.exec(rest)?.[0];
   if (tag) {
     rest = rest.slice(tag.length);
     const wanted = unescaped(tag);
-    if (tag !== "*") tests.push(element => element.localName === (element.isHtml ? wanted.toLowerCase() : wanted));
+    if (tag !== "*") add(element => element.localName === (element.isHtml ? wanted.toLowerCase() : wanted));
   }
   while (rest) {
     if (rest[0] === "#") {
       const found = HASH.exec(rest);
       if (!found || /^\d|^-\d/.test(found[1])) throw bad(whole);
       const id = unescaped(found[1]);
-      tests.push(element => element.getAttribute("id") === id);
+      add(element => element.getAttribute("id") === id);
       rest = rest.slice(found[0].length);
     } else if (rest[0] === ".") {
       const found = NAME.exec(rest.slice(1));
       if (!found) throw bad(whole);
       const name = unescaped(found[0]);
-      tests.push(element => element.classList.contains(name));
+      add(element => element.classList.contains(name));
       rest = rest.slice(found[0].length + 1);
     } else if (rest[0] === "[") {
       const end = closing(rest, 0, "[", "]");
       if (end < 0) throw bad(whole);
-      tests.push(attributeTest(rest.slice(1, end), whole));
+      const inner = rest.slice(1, end);
+      add(attributeTest(inner, whole), /^\s*style\b/i.test(inner));
       rest = rest.slice(end + 1);
     } else if (rest[0] === ":") {
       const found = /^:([-\w]+)(\()?/.exec(rest);
       if (!found) throw rest.startsWith("::") ? new Error("The kit's DOM has no pseudo-elements: " + whole) : bad(whole);
       const name = found[1].toLowerCase();
       if (!found[2]) {
-        if (name === "scope") tests.push((element, scope) => element === scope);
-        else if (Object.hasOwn(SIMPLE, name)) tests.push(SIMPLE[name]);
+        if (name === "scope") add((element, scope) => element === scope, true);
+        else if (Object.hasOwn(SIMPLE, name)) add(SIMPLE[name], !STEADY.has(name));
         else throw bad(whole);
         rest = rest.slice(found[0].length);
         continue;
@@ -155,21 +165,21 @@ function parseCompound(text, whole) {
       if (end < 0) throw bad(whole);
       const inner = rest.slice(found[0].length, end);
       const nth = /^nth-(last-)?(child|of-type)$/.exec(name);
-      if (nth) tests.push(nthTest(inner, nth[2] === "of-type", Boolean(nth[1]), whole));
+      if (nth) add(nthTest(inner, nth[2] === "of-type", Boolean(nth[1]), whole), true);
       else if (!NESTED.has(name)) throw bad(whole);
       else if (name === "has") {
         const relative = splitList(inner, whole).map(part => (/^[>+~]/.test(part) ? ":scope " + part : ":scope " + part)).map(part => parseComplex(part, whole));
-        tests.push(element => relative.some(steps => candidatesFor(element, steps).some(node => matchesSteps(node, steps, element))));
+        add(element => relative.some(steps => candidatesFor(element, steps).some(node => matchesSteps(node, steps, element))), true);
       } else {
         const groups = splitList(inner, whole).map(part => parseComplex(part, whole));
         const wanted = name !== "not";
-        tests.push((element, scope) => groups.some(steps => matchesSteps(element, steps, scope)) === wanted);
+        add((element, scope) => groups.some(steps => matchesSteps(element, steps, scope)) === wanted, isLive(groups));
       }
       rest = rest.slice(end + 1);
     } else throw bad(whole);
   }
   if (!tag && !tests.length) throw bad(whole);
-  return tests;
+  return { tests, steady };
 }
 
 const candidatesFor = (element, steps) => (steps.some(step => step.combinator === "+" || step.combinator === "~") ? [...(element.parentNode?.querySelectorAll("*") ?? [])] : [...element.querySelectorAll("*")]);
@@ -201,7 +211,7 @@ function parseComplex(text, whole) {
         end = close;
       } else if (/[\s>+~]/.test(char)) break;
     }
-    steps.push({ combinator, tests: parseCompound(text.slice(index, end), whole) });
+    steps.push({ combinator, ...parseCompound(text.slice(index, end), whole) });
     index = end;
   }
   if (!steps.length) throw bad(whole);
@@ -230,6 +240,16 @@ function matchesSteps(element, steps, scope, last = steps.length - 1) {
 }
 
 export const matchesSelector = (element, groups, scope = element) => groups.some(steps => matchesSteps(element, steps, scope));
+
+function mayMatchSteps(element, steps, last = steps.length - 1) {
+  const { steady, combinator } = steps[last];
+  if (!steady.every(test => test(element, element))) return false;
+  if (last === 0 || isBeside(combinator)) return true;
+  for (let at = element.parentElement; at; at = combinator === ">" ? null : at.parentElement) if (mayMatchSteps(at, steps, last - 1)) return true;
+  return false;
+}
+
+export const mayMatchSelector = (element, groups) => groups.some(steps => mayMatchSteps(element, steps));
 
 export function escapeSelector(value) {
   const text = String(value);

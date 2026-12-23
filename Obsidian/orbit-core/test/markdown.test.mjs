@@ -10,6 +10,7 @@ const {
   MAX_FRONTMATTER_LINE,
   bodyEquivalent,
   parseYamlKeyLine,
+  splitFrontmatter,
 } = require("../markdown/frontmatter.js");
 const {
   digest,
@@ -29,6 +30,15 @@ describe("the properties, tables, tasks and code of a note", () => {
     const a = "\uFEFF---\r\ntitle: One\r\n---\r\nBody line\r\n\r\n";
     const b = "---\ntitle: Changed\n---\nBody line\n";
     assert.equal(bodyEquivalent(a, b), true);
+  });
+
+  it("the reader says where the properties stand in the page itself, whatever its line ends and with a byte order mark", () => {
+    for (const raw of ["---\na: 1\nb: 2\n---\nBody", "\uFEFF---\r\na: 1\r\nb: 2\r\n---\r\nBody", "--- \r\na: 1\nb: 2\r\n...", "---\r\na: 1\r\n\r\n---", "---\n---\n"]) {
+      const { from, to, frontmatter } = splitFrontmatter(raw);
+      assert.equal(raw.slice(from, to).replace(/\r\n/g, "\n"), frontmatter && `${frontmatter}\n`);
+      assert.match(raw.slice(0, from), /^\uFEFF?--- ?\r?\n$/);
+      assert.match(raw.slice(to), /^(?:---|\.\.\.)(?:\r?\n|$)/);
+    }
   });
 
   it("a table keeps escaped pipes and pipes in code inside their cell, and a paragraph that runs into code is marked above that code", () => {

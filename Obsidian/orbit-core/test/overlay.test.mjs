@@ -875,6 +875,11 @@ describe("overlay: its stylesheet", () => {
     assert.doesNotMatch(css, /@keyframes|animation\s*:/);
   });
 
+  it("lets the text of a notice wrap before its action loses a letter", () => {
+    const flex = selector => /flex:\s*([^;]+)/.exec(rules.find(rule => rule.selector === selector)?.body || "")?.[1];
+    assert.deepEqual([flex(".orbit-ui-toast-text"), flex(".orbit-ui-toast > button")], ["1 1 auto", "none"]);
+  });
+
   it("draws every focus ring with the focus colour token", () => {
     const focus = rules.filter(rule => rule.selector.includes(":focus"));
     assert.ok(focus.length > 0);

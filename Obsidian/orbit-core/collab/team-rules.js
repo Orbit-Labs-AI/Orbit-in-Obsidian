@@ -34,8 +34,8 @@ function parseProtection(text) {
 }
 
 function unprovenProtection(text) {
-  const { paths, topLevel } = parseProtection(text);
-  return { ...FALLBACK, paths: [...new Set([...FALLBACK.paths, ...paths])], topLevel };
+  const { paths, topLevel, privateFolder } = parseProtection(text);
+  return { ...FALLBACK, paths: [...new Set([...FALLBACK.paths, ...paths, ...(privateFolder ? [`${privateFolder}/`] : [])])], topLevel };
 }
 
 const protectionInForce = read => read.value || (read.state === "unusable" ? FALLBACK : null);

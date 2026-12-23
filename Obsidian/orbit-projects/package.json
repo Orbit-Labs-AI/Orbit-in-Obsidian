@@ -12,7 +12,7 @@
   "engines": { "node": ">=22.19.0" },
   "scripts": {
     "build": "node ../orbit-collab-core/build.mjs",
-    "check": "for f in src/*.js src/data/*.js; do node --check \"$f\" || exit 1; done && bash -n install.sh",
+    "check": "for f in src/*.js ../orbit-core/projects/*.js; do node --check \"$f\" || exit 1; done && bash -n install.sh",
     "test": "node --test test/*.test.mjs"
   }
 }

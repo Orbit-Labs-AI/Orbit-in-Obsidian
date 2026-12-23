@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -370,6 +371,23 @@ export function connect(...devices) {
     return conflicts;
   };
   return () => [...devices, ...devices].flatMap(exchange);
+}
+
+const MINUTE = 60000, blobOf = text => createHash("sha1").update(text).digest("hex");
+export function createHistory() {
+  const commits = [], after = sha => commits.findIndex(commit => commit.sha === sha) + 1;
+  return {
+    git: {
+      available: async () => true, head: async () => commits.at(-1)?.sha ?? null, isAncestor: async () => true, upstream: async () => null, blobs: async () => new Map(), dispose() {},
+      changes: async (from, to) => commits.slice(from ? after(from) : 0, after(to)),
+    },
+    commit(changes, { login = "alice", minute = 0 } = {}) {
+      commits.push({
+        sha: String(commits.length + 1).padStart(40, "0"), login, email: "", at: Math.floor(Date.now() / 1000) * 1000 + minute * MINUTE,
+        changes: changes.map(([status, file, text, from = file]) => ({ status, path: file, oldPath: status === "A" ? "" : from, oldBlob: status === "A" ? "" : blobOf(text), newBlob: status === "D" ? "" : blobOf(text) })),
+      });
+    },
+  };
 }
 
 const HASH = "0".repeat(64);

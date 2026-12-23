@@ -62,7 +62,7 @@ test("a provider's activity rows join Activity under opaque IDs, are read and ar
   assert.equal(store.get(`r:${entry.id}`), 1, "Mark all activity read covers a provider's rows");
   await plugin.openProvided(READER, entry, api);
   assert.deepEqual(opened, [MERGED.id]);
-  const listed = await plugin.listRequest();
+  const listed = await plugin.agentRequests.listRequest();
   const shown = listed.activity.find(item => item.id === entry.id);
   assert.equal(shown.section, "progress");
   assert.equal(Object.hasOwn(shown, "title"), false, "notify.list carries no titles");

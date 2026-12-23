@@ -1,0 +1,267 @@
+---
+added: 2026-12-23
+---
+
+# Sync
+
+English | [简体中文](sync.zh-CN.md)
+
+How Orbit Sync shares the vault through Git: when it commits, pulls and pushes, how it merges, what it asks the members, and whose turn it is when several programs write at once. [Team files](team-files.md) says what it holds back because of the team's rules. The [guide](../../../human/en-US/orbit-collab/sync.md) is for members.
+
+Source: `engine.js`, `engine-commit.js`, `engine-pull.js`, `git.js`, `deletions.js`, `merge.js`, `conflicts.js`, `open-notes.js`, `presence.js`, `landing.js`, `holds.js` and `plugin.js` in `Obsidian/orbit-sync/src`; `Obsidian/orbit-core/storage/open-editor.js`, `Obsidian/orbit-collab-core/sync-hold.js`, `Obsidian/orbit-identity/src/sync-takeover.js`
+
+## Records
+
+| Record | Place | Goes |
+| --- | --- | --- |
+| Conflict record | `Collaboration/state/conflicts/<uuid>.json`, for the team | When somebody settles it |
+| Choices of this device | `device.json` in the plugin's folder | Never |
+| Pause and holds | `.git/orbit-sync.pause` | When neither is left |
+| Vault lock | `.git/orbit-sync.lock` | When the cycle or action ends |
+| Unfinished pull | `.git/orbit-sync/pull.json` | When its last file has arrived |
+| Files on their way into the vault | `.git/orbit-sync/landing/` | At the end of the pull, or in the next cycle |
+| Newest commit seen on the team's branch | `.git/orbit-sync/remote-tip` | Never |
+| Conflicts in files that are not committed yet: open notes and [held changes](team-files.md#held-changes) | `.git/orbit-sync/held-conflicts/` | When the file is committed or the conflict is over |
+| Versions kept aside | `.git/orbit-sync/kept/<UTC time>/<path>` | At a clean-up, after 30 days |
+
+```json
+{
+  "schema": 1, "id": "<uuid>", "path": "Projects/Plan.md", "kind": "text", "at": 1798012800000,
+  "line": 4, "from": 18, "to": 37, "quote": "We ship on Friday.\n",
+  "prefix": "# Plan\n\n## Dates\n\n", "suffix": "\n## Risks\n\nNone.\n",
+  "base": "We ship soon.\n", "ours": "We ship on Friday.\n", "theirs": "We ship on Monday.\n",
+  "oursLogin": "alice", "theirsLogin": "bob", "copyPath": ""
+}
+```
+
+1. Without `device.json` the device syncs. While the file is damaged or cannot be read, sync is off. Only the member's own choice replaces a damaged one, and the old file stays beside it.
+2. A record in `.git/orbit-sync/` is replaced as a whole, so a power cut leaves the old one or the new one. What cannot be read is unknown, never empty: what depends on it waits, and it is read again. A damaged JSON file becomes `<file>.unreadable-<time>`, and a new one begins. Only a damaged `pull.json` stays, and stops all commits.
+
+## Git
+
+1. Orbit Sync runs the computer's Git, version 2.38 or newer, without questions, always in the vault's own repository.
+2. The first sync of a device fixes its branch and the upstream (`branch`, `upstream`). With another branch or upstream sync stops; Orbit Sync never switches.
+3. It never rebases, never moves a branch back and never overwrites commits of others.
+4. A command that reads may take 1 minute, one that writes 2. `fetch` and `push` go on while they make progress: they end after 2 minutes without any, over HTTPS after 20 seconds below 1,000 bytes a second. Time asleep does not count. What Git has started ends with it.
+5. A lock file of Git is waited for. One that is older than 10 minutes while no Git process runs in the vault stops sync until the member removes it.
+
+## The cycle
+
+1. A cycle finishes what was cut off, commits, fetches, merges, brings the result into the vault and pushes. Between these steps it looks for a pause, a hold and another branch.
+2. The next cycle starts:
+
+| After | In |
+| --- | --- |
+| An edit, once it is saved | 3 seconds after the last one, at most 15 after the first |
+| A change in `events`, `purged`, `flags`, `admin`, `documents`, `releases` or `conflicts` of the [store](store.md) | 0.4 seconds, 4 times a minute; then as after an edit |
+| The start, **Sync now**, **Resume**; the network returns or the computer wakes; the window comes to the front more than 5 seconds after a sync, or gets input again after 2 minutes | At once |
+| Nothing | `fetchSeconds` while the device is in use (10, or 5 to 120 by choice), otherwise at least 60 seconds |
+| A pull | 5 seconds. While the device is in use, every 5 seconds for 2 minutes, and while a note is being edited on another device |
+| A change from another device to the note in front, less than 5 minutes old, while this device is in use | 3 seconds. Such a cycle does not commit |
+
+3. A device is in use while its window is in front and got input in the last 2 minutes. When nothing happens for 2, 10 and 30 minutes, the wait becomes 2, 3 and 6 times as long, up to 60 seconds in use and 5 minutes otherwise.
+4. Files that plugins write by themselves start no cycle. They leave with the next commit, or alone after a while: `accounts` after 10 minutes, `diagnostics` after 4 hours, `devices`, `anchors`, `index`, `boards`, `history` and `explorer` after 1 minute.
+5. Orbit Sync asks Git for changed files after a change that Obsidian reports, at the start, on request and after a pause, otherwise every 2 minutes. A file that it wrote itself does not count while it holds exactly that text.
+6. With the team setting `remoteHeadProbe`, Orbit Projects asks GitHub every 2 seconds in use and every 15 otherwise whether the branch has moved. If it has, Orbit Sync fetches. The cycles above go on.
+
+## What a commit holds
+
+1. Open notes are saved first. A note that cannot be saved, or is only half written, waits for the next commit; the rest goes out.
+2. A commit holds exactly the bytes that were checked. Every file is read once, into an index of the commit's own, and every rule looks at that copy. What is saved or staged meanwhile belongs to the next commit.
+3. Orbit Sync does not run `git commit`. It runs the repository's hooks for a commit, and moves the branch only from the commit at which the step began. A commit or a change of branch that came in between wins.
+4. The message is `docs(sync): <time> · <n> files`, with the [notes that were edited](#who-is-editing).
+5. Some files stay on the device, unchanged, and the team keeps its version. `status().skipped` names them with the reason.
+
+| Stays here | Which |
+| --- | --- |
+| Only a new file | A name that Windows does not allow, or that differs from another only in letter case; programs, such as `.exe`, `.dmg` and `.app`; a hidden folder at the top of the vault in which the team has nothing |
+| Any file | Above 50 MB; a symbolic link, or what lies behind a linked folder; what cannot be read; a binary file that `.gitattributes` would change; a repository inside the vault; the private folder |
+
+## Deletions that wait
+
+1. When a commit would delete more than 100 files outside the store, their deletion waits. A file whose content comes back under another name does not count.
+2. In the store less is enough: one event, one pack, `store.json` or one file of the team's settings; more than 20 files; or all files of a folder, for `flags`, `purged`, `conflicts` and `history` only if the folder is gone too. What Orbit clears by itself does not count: `anchors`, `index`, `diagnostics`, `explorer`, `staging`, `notices` and `noticeAddresses`.
+3. A record is not lost if the commit shows where it went: to its place in the other layout, into a whole pack, or away with a choice on a conflict card, a restore or a compaction.
+4. The rest of the commit goes out. **Restore the files** writes the committed versions to the places that are still empty. **Confirm deletion** sends the deletion with the next commit.
+
+## A pull
+
+1. Only the team's branch is fetched. If its history was rewritten or the branch is gone, sync stops and merges nothing.
+2. If both sides have new commits, they are [merged](#merging) inside Git first. Only the finished commit reaches the vault, so no note ever holds conflict markers.
+3. If two names of the pull would be one file on Mac or Windows, nothing is pulled.
+4. Files that changed here since the last commit step are committed first, at most 3 times. After that they are merged in place.
+5. Git writes the new files completely into `landing/`, and `pull.json` names every path with its old and its new version. Then the files are replaced one by one: the old one is taken away and compared with these versions, and the new one takes its place. So Orbit Sync never leaves half a page.
+6. A file that holds anything else stays, and the team's change is merged into it. A file that this device does not sync and that is in the way becomes a conflict copy; one that Git ignores goes to `kept/`.
+7. A file that cannot be replaced, for example because another program has it open, waits in `pull.json` and is listed as not synced. The others arrive. Every commit step tries again, and until then nothing of this file is committed.
+8. The branch moves last. Then the pulled team files are checked, and open notes take in the change.
+
+| Cut off | The next cycle |
+| --- | --- |
+| While a commit is made | Commits again, because the branch has not moved |
+| Between commit and push | Pushes |
+| While two histories are merged | Merges again, because the vault has not changed |
+| While files are replaced | Puts back what was taken away and finishes the pull. The beginning of a new text counts as not written |
+| The same, and somebody has moved the branch since | Gives the files in `pull.json` the version of the new commit |
+| During a push | Learns from a fetch whether the push arrived |
+
+## A push
+
+1. A push sends exactly the commit that was checked, and only if it follows the newest commit of the team that this device knows and that the server still has. So it overwrites no commit and brings back no removed branch.
+2. If somebody else was faster, Orbit Sync fetches, merges and pushes again: at once, then after 0.3 to 1.5 seconds, 6 times in all.
+3. A file name that Windows cannot use, in a commit from elsewhere, stops the push.
+4. The first push creates the branch only in a repository without any branch or tag, on a device that has never seen one. Two clones that began without each other are never joined; sync stops.
+
+## Merging
+
+*Ours* is the version on the device that merges, *theirs* the one of the team's branch.
+
+1. What one side changed is taken. Where both changed the same thing differently, ours stays in the file and a [conflict record](#conflict-records) keeps theirs.
+
+| File | Is merged |
+| --- | --- |
+| Markdown and other text | Front matter key by key, the rest by lines and by the words within a line |
+| A member's task note | Task by task, each task field by field |
+| `.json`, `.canvas` | Key by key; lists of objects by their `id`, other lists as one value |
+| Code, `.yaml`, `.html`, `.svg`, `.base` | By whole lines |
+| Drawings (`.excalidraw.md`), Git LFS, all that is not text | Not at all: ours stays, theirs becomes `<name> (conflict <login> <YYYY-MM-DD HHmm>).<ext>` beside it |
+| Symbolic links, submodules | Not at all: ours stays, with a record |
+| `boards`, `explorer` | Not at all: the version of the device that writes the file |
+| `diagnostics` | The lines of both |
+| `index`, `anchors`, `members`, `catalog` | Key by key; where they clash, the newer file as a whole |
+
+2. A line counts as the new form of another only when nothing else comes into question: the same kind of line, the same block ID and enough words in common (`similar()` in `text-align.js`). Otherwise ours stays and the record keeps theirs, in whole lines.
+3. Within a line, changes to different sentences are joined. In one sentence, 2 unchanged words or Chinese characters must stand between them.
+4. New lines of both sides stay, ours first; the same line at the same place stands once. A new line that would land under another heading or list item than its author's is a conflict.
+5. The number of a list item is not part of its text. The list is numbered again afterwards. Fenced code is merged by whole lines.
+6. In front matter the keys in `SET_KEYS`, such as `Author` and `tags`, are merged as sets, and `updated` takes the later date. A key that one side deleted and the other changed stays.
+7. A file that one side deleted and the other changed stays, with a record. A file that both renamed differently stays under both names, with a record.
+8. A change follows a file that the other side renamed, and a task that the other side moved to another note. Git recognizes a renamed file if at least half of its text is the same.
+9. When two reviewers decide at the same time, the review line of the page is no conflict: a request for changes wins over an approval.
+10. Line ends and a byte order mark follow ours.
+
+## Conflict records
+
+1. The record is part of the merge, so every member gets it, and so is its end. `pointer` names the value in a JSON file, or the task and its part. For a file with two new names, `base`, `ours` and `theirs` hold the old name and the two new ones. If a text is above 20 KB, the other version lies beside the file as a copy instead, `copyPath`.
+
+| `kind` | In the vault now | `keep` | `theirs` | `both` |
+| --- | --- | --- | --- | --- |
+| `text` | Our passage | It stays | Theirs takes its place | Theirs is added below it |
+| `frontmatter` | Our property, or our field of a task | It stays | Theirs takes its place | |
+| `json` | Our value | It stays | Theirs takes its place | |
+| `binary` | Our file and the copy | The copy goes | The copy takes the file's place | Both stay |
+| `deleted` | The file, though one side deleted it | It stays | It goes | |
+| `moved` | A folder with the name of our file, and our file as a copy | Both stay | | |
+| `special` | Both names of a file, or our link or submodule | It stays | | |
+
+2. A choice touches only what the conflict left: a passage between its recorded neighbours, a value that is still ours, a file that equals the version in the commit that brought the record. If it has changed since, or Git cannot tell, nothing happens and the card says why. `keep` then closes the conflict.
+3. Words that are typed in the open note are saved first. The choice goes into the file, never into an editor. The record goes last; if that fails, the same choice again only finishes it. A deleted file and a copy go to the trash.
+4. Every choice, `keep` too, needs the right to edit the file, or the task; `theirs` for `deleted` needs the right to delete. While the rules or the account are not known, every choice is refused. See `rights`.
+5. Any member can write into the store. `copyPath` therefore counts only if it is the name that Orbit Sync gives a copy of this file.
+
+## Open notes
+
+1. An open note and its file are brought together in one way, `meet()`: read the file, join it with what the panes hold, write it back, all in one `vault.process()`. The text that is compared is the text that is replaced.
+2. A plugin that changes a note calls `saveOpenNote(app, file)` first, then `vault.process()`, and works on the text that this call hands over. At `"changed"` it writes nothing. It never uses `view.save()` or `vault.modify()`, and never writes a text that it read earlier.
+3. While Orbit Sync is on, it stands in for Obsidian's own save and reload, in panes and in canvas cards: what is typed and what the file holds are [merged](#merging). That adds no undo step and leaves cursor and scroll position alone.
+4. Where both changed the same words, the typed ones stay. First the other version is saved on this device. The team's version then leaves with the note as a conflict record; any other goes to `kept/`, with a notice.
+5. While an input method is composing, the pane follows later. A pull that changes this note waits for it, 10 seconds at most.
+6. When a pull renames an open note, its tab and the words typed in it go along. When the team has deleted it while somebody was typing, it comes back with a `deleted` record.
+
+## Who is editing
+
+1. A commit names the notes that a person edited in it, one line each: `Orbit-Editing: <session> <path>#<heading>`. A session begins with the person's own input. It ends after 2 minutes without any, or when the cursor leaves the section or the note closes.
+2. A member counts as editing a note for 3 minutes after such a commit, unless a commit of that note without a session follows.
+3. In the [activity](activity.md#how-an-edit-becomes-one-row) a session is one change.
+
+## Locks and turns
+
+Who needs several of these takes them from top to bottom.
+
+| | Lock | Keeps waiting | Taken by |
+| --- | --- | --- | --- |
+| 1 | A [hold](#holds) | All of Orbit Sync | Work that changes many files, until its end |
+| 2 | The vault lock | Every other step of Orbit Sync, also in a second Obsidian | A cycle, or a single action such as discarding a change |
+| 3 | Obsidian's rename queue, `fileManager.updateQueue` | Renames with their link updates | One rename; Orbit Sync while a pull arrives |
+| 4 | Git's `index.lock` | Git commands that stage, commit or switch | Such a command; Orbit Sync while a pull arrives |
+| 5 | The journal's queue | Changes of the shared records | Identity, for one change |
+| 6 | Obsidian's file queue, `vault.adapter.queue` | Every read and write of Obsidian | One `vault.process()`; Orbit Sync while it compares and replaces files |
+
+1. A cycle that finds a second Obsidian at work ends and comes again after 3 seconds. A pause waits for the running step as long as it takes, a hold 30 seconds.
+2. A pull waits 10 seconds at most for a rename that is under way. The next renames wait until Obsidian knows the pulled files, 30 seconds at most.
+3. A file is compared and replaced in the same turn of the file queue. Obsidian gives up a turn after 60 seconds. If the work then goes on beside the queue, the pull compares the open notes once more.
+4. The vault lock of a program that has ended is taken over at once, one without a sign of life after 60 seconds.
+5. Whoever is in one of Obsidian's queues or in the journal's never waits for a hold, a pause or a sync. Inside a turn of the file queue nobody calls the adapter, the vault or another plugin: that would wait for itself. Who has the vault lock does not ask for it again, or for a hold.
+
+### Holds
+
+1. `withSyncHold(app, { reason, operation, required }, work)` stops Orbit Sync, runs the work and lets sync go on, so the team gets the change in one piece. A running fetch or push is broken off. If sync cannot stop, nothing is changed, and the error has `beforeWork`. Where nothing syncs, the work just runs; with `required` it is refused.
+2. Every hold is an entry of its own in the pause file, with a token, its process number and a reason. The member's pause is another one. Nobody ends an entry of somebody else, and sync goes on when none is left.
+3. A hold has no time limit. When its window or process has ended, or gives no sign of life for 2 minutes, it is left behind and ends at the next look, unless it belongs to an operation.
+4. An operation is work that the team must not get half done. It has an ID and answers `isOver()` from its own record. Only this answer ends its hold, at the end of the work or later through `settleHold()`. An error, a crash or a record that cannot be read leaves it; the error then has `syncWaits`.
+5. **Resume** ends the member's pause. If there is none, it ends the wait for an operation that stopped, and what is there now is shared. After that, Orbit's own further tries stop sync only while they run. It never ends the hold of running work.
+
+| Operation | Is over when | Who finishes it |
+| --- | --- | --- |
+| Archive, deletion, restore | Its record is no longer `planned` | Orbit, at the next start and every minute |
+| `store-move` | The store has `store.json`, or nothing has moved | The tie-breaker moves the store again |
+| `history-compaction` | It has ended, or removed nothing | A maintainer runs it again |
+
+The shared clean-up, `document.normalizeAll` and the move of finished tasks hold sync without an operation.
+
+## States
+
+| `state` | When | Tries again |
+| --- | --- | --- |
+| `idle` | Before the first cycle, and after a pause | At once |
+| `syncing` | A cycle commits, brings a pull into the vault or pushes; looking for changes does not show | |
+| `synced` | The last cycle went through | See [The cycle](#the-cycle) |
+| `offline` | The server was not reached, or a transfer stood still | After 10, 30 and 60 seconds, then every 5 minutes, in use every minute; also after an edit |
+| `waiting` | Another Git process or a second Obsidian is at work, a record cannot be read, or an input method is composing | After 2 or 3 seconds |
+| `busy`, `paused` | A pause waits for the running step; a pause or a hold | When it ends |
+| `auth`, `unavailable` | The server refuses the login or its key is unknown; Git cannot be started | After 5 minutes |
+| `blocked` | A person has to act: see [Errors](#errors) | After 1 minute |
+| `error` | Anything else | After 1 minute |
+| `unsupported` | Git is older than 2.38 | At the next start |
+| `off` | Sync is switched off, or Obsidian Git has the device | |
+
+## Obsidian Git
+
+1. After the first cycle that ends as `synced` or `offline`, Orbit Sync switches off what Obsidian Git does by itself: `autoSaveInterval`, `autoPullInterval`, `autoPushInterval`, `autoPullOnBoot` and `autoBackupAfterFileChange`. `device.json` keeps the former values.
+2. They come back when sync is switched off or handed over, when Git is too old, when Orbit Sync is turned off as a plugin, and when an update of it does not start.
+3. Orbit Sync does not load on a phone. Obsidian Git stays as it is there.
+4. Orbit Identity turns Orbit Sync on, once at each start, where its build and `sync.json` exist. If it is on but has not loaded after 5 seconds, Identity offers **Let Obsidian Git sync**.
+
+## Errors
+
+The [guide](../../../human/en-US/orbit-collab/sync.md#when-sync-stops) lists the messages of a sync that has stopped, with what to do. Other messages:
+
+| The member reads | When |
+| --- | --- |
+| **Git's index has unmerged files (for example after git stash pop). Resolve them with Git, then sync again.** | A merge by hand is not finished. It stops sync, as a rebase, cherry-pick, revert or bisect does |
+| **This file changed after the conflict, so nothing was replaced or deleted. Open it and decide by hand, then keep this version to close the conflict.** | Conflict records, rule 2 |
+| **This note changed a moment ago. Try again in a moment.** | Open notes, rule 2 |
+| **Nothing was changed, because Orbit Sync could not stop first: {error} Try again in a moment.** | Holds, rule 1 |
+
+The diagnostics name the cause, for example `sync.error`, `sync.pull-waits`, `sync.deletions-held` and `sync.file-queue-given-up`.
+
+## Interface
+
+| Name | Gives |
+| --- | --- |
+| `status()` | `state`, `message`, `at`, `ahead`, `behind`, and what waits: `skipped`, `heldDeletes`, `paused`, `holds`, `nameClashes` |
+| `syncNow()`, `pause(ms)`, `resume()` | A cycle, a pause (`0` until resumed), its end. Each answers when it is done |
+| `hold()`, `releaseHold()` | Only for `sync-hold.js`: see [Holds](#holds) |
+| `conflicts()`, `openConflict(id)`, `resolveConflict(id, choice)`, `renderConflict(container, id)` | The open conflicts; shows one, settles it, draws its card |
+| `presence(path)` | Who edits a note: `login`, `section`, `at`, and `self` for another device of the member |
+| `delivery(path)` | How far the last change of a file got: `local`, `committed` or `pushed` |
+| `whyNotSettled(app)` | Runs a cycle and says why the device is not level with the team, or `""` |
+| `orbit-sync:pulling`, `orbit-sync:pulled` | Events around every pull with `added`, `modified` and `deleted`, `null` while unknown. After a pull that failed the lists are empty and `after` equals `before` |
+| `orbit-sync:pushed`, `orbit-sync:changed` | Events after a push, and when the visible status changes |
+| `sync.state`, `sync.delivery`, `git.head` | The same on the change bus |
+
+Agents use the `sync.*` requests of the [bridge reference](../agent-bridge-reference.md).
+
+## Older builds
+
+- Builds before 0.1.0-dev.23 know neither the vault lock nor holds. They take a pause file with only holds for a pause until somebody resumes.
+- They merge a member's task note as text, which can leave a task twice.
