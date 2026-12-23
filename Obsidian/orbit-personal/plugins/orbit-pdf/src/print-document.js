@@ -44,7 +44,7 @@ const BASE_CSS = [
   ".pw{min-width:0;outline:0;box-shadow:none;transform:none;filter:none;opacity:1;flex:none;visibility:visible;clip-path:none;mask-image:none}",
   "#p{&.pw{display:flow-root;overflow-x:clip;overflow-y:visible;overflow-clip-margin:1px}.pv{scrollbar-gutter:auto}",
   ":is(.copy-code-button,.heading-collapse-indicator,.list-collapse-indicator,.markdown-embed-link,.file-embed-link,.edit-block-button,.mod-footer,.metadata-add-button,.metadata-property-warning-icon,.multi-select-pill-remove-button,.multi-select-input,.table-col-drag-handle,.table-row-drag-handle,.table-col-btn,.table-row-btn,pre.frontmatter,.pp .collapse-indicator),&.nt .pt,&.np .pp{display:none}",
-  ":is(.el-table,.table-wrapper){overflow:visible;mask-image:none}:is(pre,.markdown-embed,.markdown-embed-content,.callout-content,.math-block,.mermaid){overflow:visible;max-height:none}",
+  ".el-table{display:flow-root}:is(.el-table,.table-wrapper){overflow:visible;mask-image:none}:is(pre,.markdown-embed,.markdown-embed-content,.callout-content,.math-block,.mermaid){overflow:visible;max-height:none}",
   ".markdown-embed-content>.markdown-preview-view{overflow:visible;height:auto}.mermaid>svg{height:auto;max-width:100%}&.wc :is(pre,pre>code){white-space:pre-wrap;overflow-wrap:anywhere}",
   ".pp .multi-select-pill-content{margin-inline-end:var(--pill-padding-x)}:is(img,video){max-width:100%}:is(h1,h2,h3,h4,h5,h6,.el-h1,.el-h2,.el-h3,.el-h4,.el-h5,.el-h6,.mod-header){break-after:avoid}",
   "&.sg .pd+.pd{margin-top:3em}&.bhr:not(.sg) .markdown-preview-sizer>.el-hr{height:0;margin:0;padding:0;overflow:hidden;visibility:hidden}}",
