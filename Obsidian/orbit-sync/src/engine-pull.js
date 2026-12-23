@@ -4,6 +4,7 @@ const { randomUUID } = require("node:crypto");
 const { catCheck, isObj, pathKey, rawChanges } = require("./git");
 const { HASH_RE, SPECIAL, SyncStop, SyncWait } = require("./engine-access");
 const { INDEX } = require("./engine-commit");
+const { copyIndex } = require("./commit-index");
 const { keptFolder } = require("./protection");
 const { oidOf, deletionsFirst } = require("./vault-files");
 const { isGone } = require("./replace-file");
@@ -107,7 +108,7 @@ class PullPart {
   async landVersions(repo, { branch, before, target, files }, { cut, save }) {
     const id = randomUUID(), index = this.gitFile(`${INDEX}${id}`), held = await this.heldPaths(), all = [...files.values()], free = all.filter(f => !held.has(f.path)), { vaultFiles } = this;
     try {
-      await this.fs.copyFile(this.gitFile("index"), index).catch(err => { if (!isGone(err)) throw err; });
+      await copyIndex(this.fs, this.gitFile("index"), index).catch(err => { if (!isGone(err)) throw err; });
       await this.setIndex(deletionsFirst(all).map(f => [f.path, f.now]), { env: { GIT_INDEX_FILE: index } });
       await vaultFiles.stage(id, index, free.filter(f => f.now));
       const lends = await this.lendable(await vaultFiles.changed(free.filter(f => this.isConfig(f.path))));

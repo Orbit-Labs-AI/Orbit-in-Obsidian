@@ -22,6 +22,12 @@ function changedGroups(groups, parent, actual) {
   return changed;
 }
 
+async function copyIndex(fs, from, to) {
+  const { mtimeMs } = await fs.stat(from), second = Math.floor(mtimeMs / 1000);
+  await fs.copyFile(from, to);
+  await fs.utimes(to, second, second).catch(() => {});
+}
+
 async function canRead(fs, file) {
   let handle = null;
   try {
@@ -42,7 +48,7 @@ class CommitIndex {
 
   async open() {
     this.opened = true;
-    await this.fs.copyFile(this.source, this.file).catch(err => { if (!isGone(err)) throw err; });
+    await copyIndex(this.fs, this.source, this.file).catch(err => { if (!isGone(err)) throw err; });
     this.base = this.parent || await this.git.trimmed(["hash-object", "-t", "tree", "--stdin"]);
   }
 
@@ -120,11 +126,11 @@ class CommitIndex {
 
   async lend(work) {
     const copy = `${this.file}-lent`;
-    try { await this.fs.copyFile(this.file, copy); return await work({ GIT_INDEX_FILE: copy }); }
+    try { await copyIndex(this.fs, this.file, copy); return await work({ GIT_INDEX_FILE: copy }); }
     finally { await this.fs.unlink(copy).catch(() => {}); }
   }
 
   async close() { if (this.opened) await this.fs.unlink(this.file).catch(() => {}); }
 }
 
-module.exports = { CommitIndex, BEHIND_LINK, IS_LINK, TOO_LARGE, UNREADABLE, changedGroups, entryLines };
+module.exports = { CommitIndex, BEHIND_LINK, IS_LINK, TOO_LARGE, UNREADABLE, changedGroups, copyIndex, entryLines };
