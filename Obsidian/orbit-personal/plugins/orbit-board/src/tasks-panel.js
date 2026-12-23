@@ -22,9 +22,10 @@ const dPar = (r, ids) => (r.values.parentId && r.values.parentId !== r.id && ids
 const stIcon = (tg, st) => (st === "archived" ? setIcon(kit.el(tg, "span", "orbit-ui-status"), "archive") : kit.statusIcon(tg, st));
 const dueTxt = v => (v === u.day(0) ? t("Today") : v === u.day(1) ? t("Tomorrow") : v === u.day(-1) ? t("Yesterday") : u.dueLabel(v));
 
-function syncMap(host, map, groups, { anc, make, update }) {
+function syncMap(host, map, groups, { head = null, make, update }) {
   const keep = new Set(groups.map(g => g.key));
   for (const [k, e] of map) if (!keep.has(k)) { e.end?.disconnect(); e.el.remove(); map.delete(k); }
+  let anc = head ? head.nextSibling : host.firstChild;
   for (const g of groups) {
     let e = map.get(g.key);
     if (!e) { e = make(g); map.set(g.key, e); } else update(e, g);
@@ -87,7 +88,7 @@ const tasksPanel = {
     }
     const ctx = { cols, snap, w: snap.canWrite }, sh = groups.filter(g => g.items.length);
     syncMap(list.root, list.groups, sh, {
-      anc: list.head ? list.head.nextSibling : list.root.firstChild,
+      head: list.head,
       make: g => {
         const gf = this.state.groupBy, fk = `${gf}:${g.key}`, pk = `t:${fk}`;
         const e = { key: g.key, rows: new Map(), drawn: Math.max(PAGE, this.pages.get(pk) || 0), folded: false, pk, group: g };
@@ -233,7 +234,6 @@ const tasksPanel = {
         this.lanes.clear();
       } };
     syncMap(this.board, list.lanes, groups, {
-      anc: this.board.firstChild,
       make: g => {
         const lane = u.el(this.board, "section", "ob-lane"), hd = u.el(lane, "header", "ob-lane-hd"), bx = kit.el(hd, "span", "");
         lane.dataset.group = g.key;
