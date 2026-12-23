@@ -127,6 +127,8 @@ class SplitExplorerCorePlugin extends Plugin {
       _settingsForEdit: () => this._settingsForEdit(),
       _trackWork: (work) => this._trackWork(work),
       persistSettings: (opts) => this.persistSettings(opts),
+      staysHere: (path) => this.staysHere(path),
+      learnPlaces: (paths) => this.learnPlaces(paths),
       watchWindow: () => this.watchWindow(),
       notifyGit: () => this.notifyGit(),
       refresh: () => this.refresh(),
@@ -178,6 +180,7 @@ class SplitExplorerCorePlugin extends Plugin {
         vaultItem: (path) => this.vaultItem(path),
         kindAt: (path) => this.kindAt(path),
         sectionOfPath: (path) => this.sectionOfPath(path),
+        staysHere: (path) => this.staysHere(path),
         currentProperty: (file) => this.currentProperty(file),
         writeProperty: (...args) => this.writeProperty(...args),
         persistSettings: () => this.persistSettings(),
@@ -228,6 +231,8 @@ class SplitExplorerCorePlugin extends Plugin {
       watchWindow: () => this.watchWindow(),
       notifyGit: () => this.notifyGit(),
       notifyHistoryViews: () => this.notifyHistoryViews(),
+      staysHere: (path) => this.staysHere(path),
+      learnPlaces: (paths) => this.learnPlaces(paths),
       historyChanged: () => this.historyChanged?.(),
       mayChange: (...args) => this.mayChange(...args),
       noticeRefusal: (ref) => this.noticeRefusal(ref),
@@ -238,6 +243,12 @@ class SplitExplorerCorePlugin extends Plugin {
       fail: (...args) => this.fail(...args),
     });
   }
+
+  staysHere(path) {
+    const places = this.ownPlaces();
+    return Boolean(places?.has(path)) && (path.includes('/') || !places.has(`${path}/_`));
+  }
+  async learnPlaces(paths) { await this.ownPlaces()?.learn(paths); }
 
   get historyWrite() { return this.history.historyWrite; }
   set historyWrite(work) { this.history.historyWrite = work; }
@@ -2374,7 +2385,7 @@ class SplitExplorerCorePlugin extends Plugin {
     if (!before?.length || this.suite?.mayWriteSetting?.('hidden') === false) return false;
     let lines = before;
     for (const { from, to } of paths) {
-      if (from && to) lines = renameInRules(lines, from, to) ?? lines;
+      if (from && to && !this.staysHere(to)) lines = renameInRules(lines, from, to) ?? lines;
     }
     if (lines === before) return false;
     this.settings.hidden = lines;
@@ -2759,7 +2770,7 @@ const SUITE_DEFAULTS = Object.freeze({
   protectedText: '', refusalText: '', noticeRefusal: undefined, allowRootTarget: true, topText: '',
   whenReady: undefined, takesArchive: false,
   isSpecialListOpen: false, closeSpecialList: undefined, historyActorField: null,
-  historyPlace: 'log/explorer', isHistoryPath: false, report: undefined,
+  historyPlace: 'log/explorer', isHistoryPath: false, ownPlaces: null, report: undefined,
 });
 
 for (const [m, d] of Object.entries(SUITE_DEFAULTS)) {

@@ -78,6 +78,7 @@ Rules, usually for whole folders, say what belongs to the Agent section. **Move 
 | Many changes of sections | Run **Save the current split** before you begin. **Restore…** at that entry brings the rules back, but moves no files |
 
 - The history holds the moves, archives and section changes of the whole team for 3 months. It does not list copies and renames.
+- What you move into the folder `私有`, or into another place that stays on your device, is not in the history that the team sees. You can still undo it on this device. Folders and files in there take no section of their own.
 - If somebody has moved one of the files again since, Undo changes nothing and names this file.
 - If Obsidian quits during a move, the rest is not moved after the restart, and you can undo what had moved. **Partially completed** at an Undo means that you choose the same Undo again.
 

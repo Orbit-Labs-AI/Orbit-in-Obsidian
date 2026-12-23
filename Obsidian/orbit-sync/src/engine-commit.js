@@ -3,10 +3,12 @@
 const nodePath = require("node:path");
 const { constants } = require("node:fs");
 const { randomUUID, randomBytes } = require("node:crypto");
-const { ensureWrite, revParseHead, treeChanges } = require("./git");
+const { ensureWrite, lsTreeNames, revParseHead, treeChanges } = require("./git");
 const { CommitIndex, changedGroups, entryLines } = require("./commit-index");
 const { moveSteps } = require("./move-steps");
-const { COMMIT_TOKEN_REL } = require("./protection");
+const { nameKey, newRecords } = require("./new-records");
+const { isPage } = require("./known-moves");
+const { COMMIT_TOKEN_REL, isProtected, topOf } = require("./protection");
 const { SyncStop, SyncWait } = require("./engine-access");
 const { isTaken } = require("./replace-file");
 
@@ -122,14 +124,28 @@ class CommitPart {
 
   movedPages(turn) {
     if (this.state.accessError?.kind === "step") return new Map();
-    const pages = this.renames.pagesSince(turn), guard = this.accessGuardNow;
-    const refused = guard?.rules ? this.pathRefusals([...new Set([...pages].flat())].filter(Boolean), () => "edit", guard) : new Map();
-    return new Map([...pages].filter(pair => !pair.some(p => refused.has(p))));
+    const ways = this.renames.waysSince(turn), guard = this.accessGuardNow, ends = ([to, { first }]) => [to, first].filter(Boolean);
+    const refused = guard?.rules ? this.pathRefusals([...new Set([...ways].flatMap(ends))], () => "edit", guard) : new Map();
+    return new Map([...ways].filter(way => !ends(way).some(p => refused.has(p))));
   }
 
-  async moveTrees({ entries }, parent, pages) {
-    const steps = moveSteps(entries, pages);
-    return steps.length ? this.treesOf(steps, parent) : [];
+  async moveTrees({ entries }, parent, ways) {
+    const steps = moveSteps(entries, ways, await this.writtenOnTheWay(entries, parent, ways));
+    if (!steps.length) return [];
+    return (await this.treesOf(steps.map(({ pairs }) => pairs), parent)).map((made, i) => ({ ...made, reports: steps[i].reports }));
+  }
+
+  async writtenOnTheWay(entries, parent, ways) {
+    const names = [...new Set([...ways].flatMap(([to, { steps }]) => steps.flatMap(({ was, now }) => [was, now]).filter(name => name !== to && isPage(name))))], keys = new Set(names.map(nameKey));
+    const records = names.length ? (await newRecords(entries, blobs => this.catBlobs(blobs))).filter(record => [...record.names].some(key => keys.has(key))) : [], shown = new Set(records.length ? await this.namesToShow(names, entries, parent) : []);
+    return { records, mayShow: name => shown.has(name) };
+  }
+
+  async namesToShow(names, entries, parent) {
+    const changed = new Set(entries.map(({ path }) => path)), unseen = names.filter(name => !changed.has(name)), tops = new Set([...changed].map(topOf)), rules = (await this.hooks.protection?.())?.rules, guard = this.accessGuardNow;
+    const barred = unseen.length ? [await lsTreeNames(this.git, parent, unseen), await this.ignoredPaths(unseen)] : [];
+    if (guard?.rules) barred.push(this.pathRefusals(names, () => "create", guard));
+    return names.filter(name => !this.privateUnknown && !this.privatePath(name) && !isProtected(name, rules) && (!rules?.topLevel || tops.has(topOf(name))) && !barred.some(known => known.has(name)));
   }
 
   treesOf(steps, parent) {
@@ -157,7 +173,7 @@ class CommitPart {
     for (const move of moves) {
       made = await this.commitTree(move, { parent: made.commit, lend: work => this.withPrivateIndex(move.tree, work) }, how);
       how.sign = made.signed;
-      for (const p of move.added) moved.set(p, made.commit);
+      for (const report of move.reports) moved.set(report, made.commit);
     }
     if (last?.tree !== staged.tree) {
       const rest = last ? { tree: staged.tree, ...await treeChanges(this.git, last.tree, staged.tree) } : staged;

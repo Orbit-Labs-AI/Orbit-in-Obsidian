@@ -1,6 +1,8 @@
 "use strict";
 
-const { lsTreeNames, pathKey } = require("./git");
+const { LAYOUTS, storePath } = require("../../orbit-collab-core/store-layout");
+const { lsTreeNames, parseStatus, pathKey } = require("./git");
+const { isEvent, nameKey, readRecord } = require("./new-records");
 
 const nfc = name => name.normalize("NFC"), nameOf = path => path.slice(path.lastIndexOf("/") + 1), folderOf = path => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 const placesOn = path => path.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/")), keysOn = path => placesOn(path).map(pathKey);
@@ -43,14 +45,27 @@ async function newSpelling(engine, respellings, tracked) {
   return { moves: waiting.size ? movesTo(names, tracked) : wanted, waits: [...waiting].map(key => places.get(key) + (files.has(key) ? "" : "/")), isWaiting: path => keysOn(path).some(key => waiting.has(key)) };
 }
 
+async function isWrittenAbout(engine, pages) {
+  const status = await engine.git.text(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ...LAYOUTS.map(layout => storePath(layout, "events"))]), keys = new Set([...pages].map(nameKey));
+  for (const { path } of parseStatus(status)) if (isEvent(path) && !engine.held.has(path)) {
+    const record = readRecord(await engine.fs.readFile(engine.workFile(path), "utf8").catch(() => ""));
+    if (record && [...record.names].some(name => keys.has(name))) return true;
+  }
+  return false;
+}
+
 async function commitSpelling(engine, repo) {
   const { renames } = engine, { turn } = renames, { head: parent, tracked, lower } = await engine.trackedFiles(repo), folders = engine.foldersOf(tracked);
   renames.spell({ tracked, lower, spellFolders: p => engine.spellFolders(p, folders) });
   const { moves, waits, isWaiting } = await newSpelling(engine, renames.respellings(turn), tracked);
+  if (moves.size && await isWrittenAbout(engine, moves.keys())) {
+    engine.dirty = true;
+    return { names: [], waits };
+  }
   let made = null;
   if (moves.size) {
     const staged = await treeWith(engine, parent, moves), index = { parent, treeOf: async () => staged, lend: work => engine.withPrivateIndex(staged.tree, work) };
-    made = await engine.commitChecked(repo, index, [], { signing: await engine.signingMode(), needsSigning: () => false, pages: new Map() });
+    made = await engine.commitChecked(repo, index, [], { signing: await engine.signing.mode(), needsSigning: () => false, pages: new Map() });
   }
   renames.tookSpelling({ commit: made?.commit, moves, isWaiting }, turn);
   if (made) {
