@@ -218,6 +218,23 @@ for (const [version, place] of [["1.15.1", "with the list in one box"], ["1.16.2
   });
 }
 
+test("each change between panes and lists on Obsidian 1.16.2 shows one toolbar: the plugin's row in a pane, Obsidian's buttons in the lists", async t => {
+  const { d } = await sidebar(t, { version: "1.16.2", styled: true });
+  const toolbars = () => {
+    const { containerEl } = d.view("upper");
+    return { rows: containerEl.querySelectorAll(".split-explorer-row").length, buttons: d.dom.isShown(containerEl.querySelector(".nav-buttons-container")) };
+  };
+  assert.deepEqual(toolbars(), { rows: 1, buttons: false });
+  for (const round of [1, 2]) {
+    await d.on(d.plugin.updateSettings({ layout: "lists" }));
+    await d.settle();
+    assert.deepEqual(toolbars(), { rows: 0, buttons: true }, `lists, round ${round}`);
+    await d.on(d.plugin.updateSettings({ layout: "panes" }));
+    await d.settle();
+    assert.deepEqual(toolbars(), { rows: 1, buttons: false }, `panes, round ${round}`);
+  }
+});
+
 test("the dividers and the pane marks leave the tab order while a dialog, a menu or a popover covers them, and come back when it closes", async t => {
   const { d, groups } = await sidebar(t);
   const { Menu, Modal } = d.host.obsidian;
