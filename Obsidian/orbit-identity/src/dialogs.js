@@ -3,6 +3,7 @@
 const { TFolder, AbstractInputSuggest, setIcon, parseYaml } = require("obsidian");
 const { renderPerson, pickMembers, validateAlias, mentionToken, MAX_ALIAS_LENGTH } = require("../../orbit-collab-core/people");
 const { t } = require("../../orbit-core/runtime/i18n");
+const { isAssigned } = require("../../orbit-core/collab/assignees");
 const { splitFrontmatter } = require("../../orbit-collab-core/markdown");
 const { readDocument, taskStoreOf, DOCUMENTS_CHANGED } = require("../../orbit-core/collab/document-store");
 const { PRIORITIES, PERMISSIONS, WAITS_FOR_OWNER, canEdit, canChangePolicy, assertCanEdit } = require("../../orbit-collab-core/permissions");
@@ -445,8 +446,7 @@ class MemberProfileModal extends IdentityModal {
     try {
       let tasks = 0, mentions = 0;
       for (const r of this.plugin.api.list("task")) {
-        const people = r.assignees || r.values.assignees || (r.values.assignee ? [r.values.assignee] : []);
-        if (r.values.archived || ["done", "canceled"].includes(r.values.status) || !people.includes(this.login)) continue;
+        if (r.values.archived || ["done", "canceled"].includes(r.values.status) || !isAssigned(r, this.login)) continue;
         if (["mention", "request"].includes(r.nativeKind)) mentions += 1;
         else tasks += 1;
       }

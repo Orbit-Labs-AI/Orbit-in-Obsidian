@@ -220,3 +220,25 @@ test("a decision comes back when a colleague had restored its first page just be
   await alice.settle();
   assert.deepEqual([isActive(alice), alice.has(PLAN), alice.has(OTHER)], [true, true, false]);
 });
+
+for (const make of Object.keys(makes)) for (const isRestoreFirst of [false, true]) test(make + " is active on both devices when one member archives its last page and another restores the first, " + (isRestoreFirst ? "the restore" : "the archive") + " first", async t => {
+  const alice = await startDevice(t, files, team), bob = await startDevice(t, files, { ...team, login: "bob" }), sync = connect(alice, bob), { isActive } = await makes[make](alice);
+  await take(alice, "archive", PLAN);
+  sync();
+  await bob.settle();
+  const steps = [() => take(alice, "archive", OTHER), () => bob.service.restore({ path: PLAN })];
+  for (const step of isRestoreFirst ? steps.reverse() : steps) await step();
+  for (let turn = 0; turn < 3; turn += 1) { sync(); await alice.settle(); await bob.settle(); }
+  assert.deepEqual([alice, bob].map(device => [device.has(PLAN), device.has(OTHER), isActive(device)]), [[true, false, true], [true, false, true]]);
+});
+
+test("an item comes back with its first page also when another page has the old place and the first one goes beside it", async t => {
+  for (const make of Object.keys(makes)) {
+    const { device, first, isActive } = await twoArchived(t, make);
+    device.put(PLAN, "somebody else's words\n");
+    await device.settle();
+    const isActiveWithout = isActive(device);
+    await device.service.restore({ path: first.documents[0].to });
+    assert.deepEqual([isActiveWithout, device.textOf("Plan/a 2.md"), device.textOf(PLAN), isActive(device)], [false, files[PLAN], "somebody else's words\n", true], make);
+  }
+});

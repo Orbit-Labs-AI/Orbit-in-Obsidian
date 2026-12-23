@@ -6,7 +6,7 @@ added: 2026-12-23
 
 English | [简体中文](people-and-pages.zh-CN.md)
 
-How Orbit knows who its member is, what a member's card and folders are, which properties a page has and who writes them, and what the team records about a page outside its text, such as its permission. Orbit Identity does this work and answers the other plugins. Who may do what stands on the page `rights`. The [guide for members](../../../human/en-US/orbit-collab/pages.md) explains what they see.
+How Orbit knows who its member is, what a member's card and folders are, which properties a page has and who writes them, and what the team records about a page outside its text, such as its permission. Orbit Identity does this work and answers the other plugins. Who may do what stands on the page [rights](rights.md). The [guide for members](../../../human/en-US/orbit-collab/pages.md) explains what they see.
 
 Source: `plugin.js`, `dialogs.js`, `team-admin.js` and `guide.js` in `Obsidian/orbit-identity/src`; `identity-extension.js`, `page-people.js`, `note-attribution.js`, `people-drawing.js` and `member-folders.js` in `Obsidian/orbit-collab-core`; `people.js`, `properties.js`, `document-metadata.js`, `document-facts.js`, `document-store.js`, `document-records.js` and `document-owners.js` in `Obsidian/orbit-core/collab`; `Obsidian/orbit-core/node/git-config-stamp.js`
 
@@ -49,7 +49,7 @@ The page on the [store](store.md) gives the path of each place.
 4. When two devices have changed the card in different ways, it counts for nobody, and the folders stay as they are, until the member has chosen an alias.
 5. `getMembers()` names everybody with a card (`joined: true`), and the logins of the roster page that have none (`joined: false`). The roster page is the Markdown page that `rosterSource` in `scope.json` names; of its tables Identity reads the logins that stand in backticks in the first column. A roster gives nobody a card or a right.
 6. A member has the same colour everywhere: the logins in alphabetical order take turns through 10 colours.
-7. The admins are the `maintainers` that Orbit Sync has verified, or those in `sync.json` where Orbit Sync gives no answer (the page `team-files`). When that file cannot be read, the last known list stays, and Identity reads it again every 5 seconds.
+7. The admins are the `maintainers` that Orbit Sync has verified, or those in `sync.json` where Orbit Sync gives no answer (the page [team files](team-files.md)). When that file cannot be read, the last known list stays, and Identity reads it again every 5 seconds.
 
 ### Member folders
 
@@ -87,12 +87,12 @@ The page on the [store](store.md) gives the path of each place.
 1. A page that people read is complete with all seven, also a member's task pages (kinds `human` and `member-board`). An `agent-file`, a page in a folder of the agents or in the agents' section of Split View, needs only the two dates.
 2. An empty `Author` is an answer: nobody is known. An owner is never guessed from `Author`, nor a date from the file.
 3. `Owner` names one member, never `agent`. If it is missing or no login, the page has no owner.
-4. Orbit keeps no other property in a page: the rest stands in the [shared record](#the-shared-record-of-a-page) or in the journal. Only a document task has more (the page `tasks`).
+4. Orbit keeps no other property in a page: the rest stands in the [shared record](#the-shared-record-of-a-page) or in the journal. Only a document task has more (the page [tasks](tasks.md)).
 5. People and other plugins may add any property. `editor-width` sets the width of the page's text, from 0 to 100.
 
 ### How properties are written
 
-1. `plan` works out the new properties. It changes only what stands between the two `---` lines; the text below stays byte for byte. Blanks and tabs behind the closing `---` do not matter, as in Obsidian from 1.16.2 on, and are left out when Orbit writes the properties (`closesFrontmatter` in `orbit-core/markdown/frontmatter.js`).
+1. `plan` works out the new properties. It changes only what stands between the two `---` lines; the text below stays byte for byte. The closing line can also be `...`. Blanks and tabs behind it do not matter, as in Obsidian from 1.16.2 on, and are left out when Orbit writes the properties (`closesFrontmatter` in `orbit-core/markdown/frontmatter.js`). A line that Orbit writes ends like the first line of the properties.
 2. The properties that Orbit knows come first, in the order of `ORDER`. All others follow with their lines as they were, last those that Orbit cannot read.
 3. In those that Orbit knows a date becomes `YYYY-MM-DD`, a list has one entry in each line, and a login is in lower case without `@`. One that is empty goes unless the page must have it.
 4. A value that cannot be read with certainty, such as `11/10/2026` or a name that is no login, stays as it was written.
@@ -199,7 +199,7 @@ A line counts only in a file with the login of its `actor`. Nothing that somebod
 
 ### How the record follows its page
 
-1. A rename in Obsidian writes a `move` on that device. A rename by Git, by an agent or outside Obsidian is found in Git's history (the page `lifecycle`).
+1. A rename in Obsidian writes a `move` on that device. A rename by Git, by an agent or outside Obsidian is found in Git's history (the page [lifecycle](lifecycle.md)).
 2. A record belongs to the page that had the name when the line was written, not to the name. A new page with the old name begins without it.
 3. `gone` tells the two apart without a clock. Where it is missing, the times decide.
 4. As long as the renamed page has not arrived on a device, the page at the old place keeps the record there. So a restriction is never open in between.
@@ -209,7 +209,7 @@ A line counts only in a file with the login of its `actor`. Nothing that somebod
    - A page that was deleted and written anew before the next commit is one page to Git. When it is renamed outside Obsidian later, it has the record again.
 6. The lines cannot tell a page that was made anew after a deletion from one whose `Owner` was changed by hand. If an admin had restricted it, the restriction stays until the owner or an admin changes it.
 
-When Orbit Sync commits, it asks the same rules about the committed lines (`foldDocuments`; the page `team-files`).
+When Orbit Sync commits, it asks the same rules about the committed lines (`foldDocuments`; the page [team files](team-files.md)).
 
 ## The guide for new members
 
@@ -252,7 +252,7 @@ Another plugin takes `app.plugins.plugins["orbit-identity"]?.api` anew for each 
 | `renderPerson()`, `personColor()`, `pickMember()`, `pickMembers()`, `openMember()` | A member's circle and colour; the pickers; the member on Board |
 | `properties` | The functions of `properties.js`; `plan(text, { path })` finds the section by itself |
 | `request()` | The [requests of agents](../agent-bridge-reference.md) |
-| `access`, `moves`, `documentLifecycle`, `references`, `reviews`, `comments`, `workspace` | Parts with a page of their own: `rights`, `lifecycle`, `reviews`, `comments`, `tasks` |
+| `access`, `moves`, `documentLifecycle`, `references`, `reviews`, `comments`, `workspace` | Parts with a page of their own: [rights](rights.md), [lifecycle](lifecycle.md), [reviews](reviews.md), [comments](comments.md), [tasks](tasks.md) |
 
 The [journal](journal.md) describes the functions for its records. For the shared record of a page a plugin takes `readDocument(app, path)` and `taskStoreOf(app)` from `document-store.js`; the second gives `saveDocument`, `ownerChanged`, `documentRemoved` and `documentReturned`.
 

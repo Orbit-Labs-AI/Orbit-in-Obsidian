@@ -64,3 +64,27 @@ test("two devices of a maintainer that each add a key are still joined by themse
   for (let round = 0; round < 2; round++) for (const device of [maint, bob]) await device.cycle();
   assert.deepEqual([await keysAt(maint), await keysAt(bob), conflicts(team).length], [3, 3, 0]);
 });
+
+for (const [way, keysAfter] of [["removes its line", 2], ["confirms it in the settings", 3]]) {
+  test(`a key that a member wrote into the signers file is named to the maintainer, and his next change of the file waits until he ${way}`, async t => {
+    const { team, key, signs, push, old } = signingTeam(t), next = key("next"), foreign = key("foreign"), { s } = team;
+    const maint = team.device("maintainer", { login: "maint", members }), told = device => device.config.problems.get("signers-foreign") ?? "";
+    signs(maint.dir, old);
+    await maint.start();
+    const bob = await team.device("bob", { members }).start(), cycles = async () => { for (let round = 0; round < 2; round++) for (const device of [maint, bob]) await device.cycle(); };
+    push(s.clone("mallory"), "a key of her own", `${old.line}${foreign.line}`, "--author", "mallory <mallory@users.noreply.github.com>");
+    const hers = team.remote(SIGNERS), commit = s.git(s.remote, "rev-parse", "collab").trim();
+    await cycles();
+    const print = execFileSync("ssh-keygen", ["-lf", `${foreign.file}.pub`], { encoding: "utf8" }).split(" ")[1];
+    assert.ok(told(maint).includes(print) && told(maint).includes("@mallory"), told(maint));
+    assert.equal(told(bob), "");
+    maint.write(SIGNERS, `${hers}${next.line}`);
+    await cycles();
+    assert.deepEqual([await keysAt(maint), await keysAt(bob), team.remote(SIGNERS)], [1, 1, hers]);
+    assert.deepEqual(maint.engine.status().skipped.map(item => item.path), [SIGNERS]);
+    if (keysAfter === 2) maint.write(SIGNERS, `${old.line}${next.line}`);
+    else await maint.config.pinSigners({ commit });
+    await cycles();
+    assert.deepEqual([await keysAt(maint), await keysAt(bob), told(maint), team.remote(SIGNERS)], [keysAfter, keysAfter, "", maint.read(SIGNERS)]);
+  });
+}

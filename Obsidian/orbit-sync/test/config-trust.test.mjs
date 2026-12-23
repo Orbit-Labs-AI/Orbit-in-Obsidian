@@ -115,11 +115,11 @@ test("a merge that only joins what maintainers wrote counts whoever made it, and
     delete s.env.GIT_COMMITTER_DATE;
     trust.clearTrustCaches();
     const who = await trust.authorship(git, p, await authority(s, s.maint), [], null, chainOptions);
-    return [who.trusted, { [older]: "maint's", [newer]: "dave's", [merge]: "the merge" }[who.sha]];
+    return [who.trusted, { [older]: "maint's", [newer]: "dave's", [merge]: "the merge" }[who.sha] || await trust.textAtCommit(git, who.sha, p)];
   };
   const apart = { mine: text("erin", "maint"), theirs: text("maint", "frank") }, both = text("erin", "frank"), same = { mine: text("erin", "maint"), theirs: text("frank", "maint") };
   assert.deepEqual(await joined({ ...apart, merged: both, by: "mallory" }), [true, "the merge"]);
-  assert.deepEqual(await joined({ ...apart, merged: text("erin", "frank", { "Mallory/": "mallory" }), by: "mallory" }), [false, "dave's"], "a member's merge adds nothing");
+  assert.deepEqual(await joined({ ...apart, merged: text("erin", "frank", { "Mallory/": "mallory" }), by: "mallory" }), [false, both], "a member's merge adds nothing and takes nothing away");
   assert.deepEqual(await joined({ ...same, merged: same.mine, by: "maint" }), [true, "the merge"], "the version that he kept, also when the other one is newer");
   assert.deepEqual(await joined({ ...same, merged: same.mine, by: "mallory" }), [false, "dave's"], "a member's merge chooses nothing");
 });

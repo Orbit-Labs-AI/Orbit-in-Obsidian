@@ -51,7 +51,7 @@ test("The engine's pull reaches Orbit Sync's events through the plugin's hooks: 
     assert.deepEqual(pulls.map(item => item.name), ["orbit-sync:pulling", "orbit-sync:pulled"]);
     const after = s.head(s.bob);
     assert.deepEqual(pulls[0].detail, { before: pulls[1].detail.before, target: after, added: ["notes/maint.md"], modified: [], deleted: ["notes/a.md"] });
-    assert.deepEqual({ ...pulls[1].detail, at: 0 }, { changed: ["notes/a.md", "notes/maint.md"], before: pulls[0].detail.before, after, added: ["notes/maint.md"], modified: [], deleted: ["notes/a.md"], at: 0 });
+    assert.deepEqual({ ...pulls[1].detail, at: 0 }, { changed: ["notes/a.md", "notes/maint.md"], before: pulls[0].detail.before, after, added: ["notes/maint.md"], modified: [], deleted: ["notes/a.md"], unfinished: false, at: 0 });
     assert.deepEqual(bus.filter(item => item.kind === "git.head").map(item => ({ ...item.detail })), [{ before: pulls[0].detail.before, after, added: ["notes/maint.md"], modified: [], deleted: ["notes/a.md"], own: false }]);
     assert.equal(plugin.statusInfo().state, "synced");
   } finally { done(); }

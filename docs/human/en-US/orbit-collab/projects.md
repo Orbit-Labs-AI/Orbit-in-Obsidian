@@ -34,7 +34,7 @@ The first row of the toolbar has the project, the tabs **Pull requests**, **Issu
 
 - **Related to me** shows what you opened, what is assigned to you, what waits for your review and, as far as this device knows, what you reviewed.
 - The filter looks at the number, title, author and labels. An item must contain every word you type.
-- A list holds the newest 500 items. If there are more, the tab counts **500+**, and a line above the list links to the rest on GitHub.
+- A list holds the newest 500 items. If there are more, the tab counts 500+, and a line above the list links to the rest on GitHub.
 - **New pull request** and **New issue** open GitHub in your browser.
 
 | Key | In a list | In an item |

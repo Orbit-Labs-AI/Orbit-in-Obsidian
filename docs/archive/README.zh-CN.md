@@ -11,6 +11,7 @@ added: 2026-12-23
 | 页面 | 它是什么 | 有效期到 | 现在看哪里 |
 | --- | --- | --- | --- |
 | [features.md](features.md)、[features.zh-CN.md](features.zh-CN.md) | 两个版本的功能全景手册 | 2026-12-23 | [成员指南](../README.zh-CN.md#给成员)；个人效率版见[它的指南](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/README.zh-CN.md) |
+| [contract.md](contract.md)（英文） | 共享记录的规则，以及插件怎样配合 | 2026-12-23 | 各个[契约页](../README.zh-CN.md#契约)、[桥接参考](../agent/orbit-collab/agent-bridge-reference.zh-CN.md)和[界面组件库](../agent/orbit-collab/ui-kit.zh-CN.md) |
 | [architecture-and-contracts.md](architecture-and-contracts.md)（英文） | 团队协作版怎样构成，保存什么，怎样保护知识库 | 2026-12-23 | [架构](../agent/orbit-collab/architecture.zh-CN.md)和各个[契约页](../README.zh-CN.md#契约) |
 | [architecture-guide.md](architecture-guide.md)、[architecture-guide.zh-CN.md](architecture-guide.zh-CN.md) | 同样的内容，写给成员看 | 2026-12-23 | [架构](../agent/orbit-collab/architecture.zh-CN.md) |
 | [comments-core.md](comments-core.md)（英文） | 两个版本共用的评论代码 | 2026-12-23 | [评论](../agent/orbit-collab/contract/comments.zh-CN.md)的契约页 |

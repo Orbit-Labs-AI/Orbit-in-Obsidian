@@ -1,8 +1,9 @@
 "use strict";
-const { documentLifecycle, deletedDocument, deletedThread, boundDecision, rowId, cluster, missedByFeed } = require("../../orbit-collab-core/notifications");
-const { partsOf, whenNamed, headMark, hasHeadMarks, markHeads } = require("../../orbit-core/collab/activity-parts");
+const { documentLifecycle, deletedDocument, deletedThread, boundDecision, cluster, missedByFeed } = require("../../orbit-collab-core/notifications");
+const { mentionIds, namesOfPage, partsOf, whenNamed, headMark, hasHeadMarks, markHeads } = require("../../orbit-core/collab/activity-parts");
 const { notifyRound, mentionText } = require("../../orbit-core/collab/activity");
 const { namesOf } = require("../../orbit-collab-core/notify-sections");
+const { isAssigned } = require("../../orbit-core/collab/assignees");
 const { digest, archivedPath, protectedPath } = require("../../orbit-core/collab/markdown");
 const { DAY, READ_MARK_DAYS, SEEN_MAX, isMention, isNews, isAcceptance, SNAPSHOT_MAX, HASH, CANDIDATES, ERR, basename, fileOf, record, snapshotOf, shareable, isObj, safely, mapGet, sameDeps } = require("./common");
 
@@ -144,7 +145,8 @@ class Lists {
       if (!src?.path || !idx.pageMax.has(src.path)) return false;
       const [first, end] = lineSpan(src);
       for (let line = first; line >= 0 && line <= end; line++) if (idx.lines.has(`${src.path}\u0000${line + 1}`)) return true;
-      return mentionKeysOf(src).some(key => [0, 1, 2, 3, 4].some(k => idx.ids.has(rowId(actor, "mention", src.path, key, k))));
+      const [{ took }] = namesOfPage(api?.moves, src.path);
+      return mentionKeysOf(src).some(key => mentionIds(actor, src.path, key, { took }).some(id => idx.ids.has(id)));
     };
   }
   tellerOf(actor, api) {
@@ -199,6 +201,7 @@ class Lists {
       const { index, values } = memo, pages = new Map(), sources = new Map();
       const newest = (a, b) => (Number.isFinite(a) && a >= (b || 0) ? a : b);
       const paths = p => [p, ...(index.origins.get(p) || [])];
+      const tookOf = path => { const names = new Map(namesOfPage(api.moves, path).map(({ path: name, took }) => [name, took])); return name => names.get(name); };
       const wanted = [...new Set(ids)].filter(id => typeof id === "string" && id && !values.has(id));
       for (const id of wanted) { const src = record(api, "task", id)?.source; if (src?.path) sources.set(id, src); }
       const resent = (path, cur) => {
@@ -209,10 +212,11 @@ class Lists {
         let at;
         if (round > 0) {
           const texts = new Set([...sources.values()].filter(s => s.path === path).flatMap(mentionKeysOf));
+          const took = tookOf(path);
           for (let r = round; r > 0 && r > round - 10 && !(at >= cap); r--) {
             for (const p of all) {
               if ((index.pageMax.get(p) || 0) > (at || 0)) {
-                for (const key of texts) for (let k = 0; k < 5; k++) at = newest(index.ids.get(rowId(actor, "mention", p, key, k, r)), at);
+                for (const key of texts) for (const id of mentionIds(actor, p, key, { took: took(p), round: r })) at = newest(index.ids.get(id), at);
               }
             }
           }
@@ -226,12 +230,12 @@ class Lists {
         if (src) {
           const all = paths(src.path), cap = Math.max(0, ...all.map(p => index.pageMax.get(p) || 0));
           if (cap > 0) {
-            const [first, end] = lineSpan(src);
+            const [first, end] = lineSpan(src), took = tookOf(src.path);
             for (const p of all) {
               if (!index.pageMax.has(p)) continue;
               for (let line = first; line >= 0 && line <= end; line++) at = newest(index.lines.get(`${p}\u0000${line + 1}`), at);
               if ((index.pageMax.get(p) || 0) > (at || 0)) {
-                for (const key of mentionKeysOf(src)) for (let k = 0; k < 5; k++) at = newest(index.ids.get(rowId(actor, "mention", p, key, k)), at);
+                for (const key of mentionKeysOf(src)) for (const mention of mentionIds(actor, p, key, { took: took(p) })) at = newest(index.ids.get(mention), at);
               }
             }
             if (cap > (at || 0)) at = newest(resent(src.path, at), at);
@@ -344,7 +348,7 @@ class Lists {
     const drop = k => { if (store.get(k) !== undefined) vals[k] = null; };
     drop(`a:${id}`);
     if (sk) drop(`as:${sk}`);
-    if (row?.kind === "page") for (const oldId of this.priorPageIds(row, actor, this.provider?.())) drop(`a:${oldId}`);
+    if (row?.kind === "page") for (const { id: oldId } of this.priorPageIds(row, actor, this.provider?.())) drop(`a:${oldId}`);
     if (Object.keys(vals).length) store.setMany(vals);
     this.changed();
   }
@@ -353,14 +357,11 @@ class Lists {
   priorPageIds(row, actor, api) {
     if (!row || row.kind !== "page" || !actor || typeof row.targetId !== "string" || !row.targetId) return [];
     const tag = row.category === "page-revise" ? "page-changes" : row.category === "page-rereview" ? "page-revised" : "page";
-    const hist = safely(() => api?.moves?.history?.(row.targetId) || [], []), round = row.round > 1 || tag !== "page" ? [row.round || 1] : [];
-    const seen = new Set(), out = [];
-    for (const m of isArr(hist) ? hist : []) {
-      if (typeof m?.from !== "string" || !m.from || m.from === row.targetId || seen.has(m.from)) continue;
-      seen.add(m.from);
-      out.push(digest(JSON.stringify([actor, tag, m.from, ...round])));
+    const round = row.round > 1 || tag !== "page" ? [row.round || 1] : [], asked = row.round > 1 ? sinceOf(row) : NaN, out = new Map();
+    for (const { path, took } of namesOfPage(api?.moves, row.targetId).slice(1)) {
+      if (path !== row.targetId && !out.has(path)) out.set(path, { id: digest(JSON.stringify([actor, tag, path, ...round])), since: took && !(took.at <= asked) ? took.at : asked });
     }
-    return out;
+    return [...out.values()];
   }
   archivedAt(row, store = this.store(), { api = null, actor = "" } = {}) {
     const since = sinceOf(row), own = store.get(`a:${row.id}`);
@@ -369,7 +370,7 @@ class Lists {
     if (holds(shared, since)) return shared;
     if (row?.kind === "page") {
       const rApi = api || this.provider?.(), who = actor || this.actorOf() || "";
-      for (const oldId of this.priorPageIds(row, who, rApi)) { const prev = store.get(`a:${oldId}`); if (holds(prev, since)) return prev; }
+      for (const { id: oldId, since: from } of this.priorPageIds(row, who, rApi)) { const prev = store.get(`a:${oldId}`); if (holds(prev, from)) return prev; }
     }
     return undefined;
   }
@@ -408,7 +409,7 @@ class Lists {
         done.push({ ...row, archivedAt: arch });
       } else {
         if (keep && row.kind === "page" && store.get(`t:${row.id}`) === undefined
-          && this.priorPageIds(row, actor, api).some(oldId => store.get(`t:${oldId}`) === 1 && !(store.stamp(`t:${oldId}`) < sinceOf(row)))) {
+          && this.priorPageIds(row, actor, api).some(({ id: oldId, since }) => store.get(`t:${oldId}`) === 1 && !(store.stamp(`t:${oldId}`) < since))) {
           writes[`t:${row.id}`] = 1;
         }
         open.push(row);
@@ -482,7 +483,7 @@ class Lists {
       if (tk.values?.status === "done" || CANDIDATES.has(item.category)) return "completed";
       if (isAcceptance(item)) return "ended";
       if (tk.values?.status === "in-review") return "submitted";
-      return (tk.assignees || [tk.values?.assignee]).includes(actor) ? "completed" : "unassigned";
+      return isAssigned(tk, actor) ? "completed" : "unassigned";
     }
     if (item.kind === "decision") {
       const dec = record(api, "decision", id);

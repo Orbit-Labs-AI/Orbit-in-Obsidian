@@ -142,7 +142,7 @@ class PageStays {
   }
   pageIn(path, commit) {
     const read = { sha: commit, node: this.graph.of(commit) }, isPast = by => knows(read, by);
-    return (read.node && this.at(path).find(stay => (!stay.seen || isPast(stay.came)) && !stay.left.some(exit => isPast(exit.by)))) || null;
+    return (read.node && [...this.at(path)].sort(byArrival).find(stay => (!stay.seen || isPast(stay.came)) && !stay.left.some(exit => isPast(exit.by)))) || null;
   }
   pageSince(path, { since = 0, gone = null, slack = 0, event = "", commit = "" } = {}) {
     const read = this.pageIn(path, commit);
@@ -217,16 +217,29 @@ class PageStays {
     return [...stays].some(stay => isHere(stay) && stay !== taken);
   }
   departures(path) { return [...new Set(this.at(path).flatMap(stay => stay.left))].sort(byStep); }
-  way(path) {
-    const steps = [], stays = [...this.at(path)].sort((a, b) => isHere(a) - isHere(b) || byArrival(a, b)), latest = (a, b) => Boolean(a.by.sha) - Boolean(b.by.sha) || byStep(a, b) || byArrival(a.before, b.before);
-    let stay = stays.at(-1);
+  latest(path) { return [...this.at(path)].sort((a, b) => isHere(a) - isHere(b) || byArrival(a, b)).at(-1) || null; }
+  way(path) { return this.wayTo(this.latest(path)).map(({ before, stay, by, pasted }) => ({ from: before.path, to: stay.path, by, pasted })); }
+  wayTo(stay) {
+    const steps = [], latest = (a, b) => Boolean(a.by.sha) - Boolean(b.by.sha) || byStep(a, b) || byArrival(a.before, b.before);
     for (let count = 0; stay && count < STEPS; count++) {
       const [exit] = stay.prev.flatMap(before => before.left.filter(other => other.to === stay).map(other => ({ ...other, before }))).sort(latest).slice(-1);
       if (!exit) break;
-      steps.unshift({ from: exit.before.path, to: stay.path, by: stepOf(exit), pasted: exit.pasted });
+      steps.unshift({ before: exit.before, stay, by: stepOf(exit), pasted: exit.pasted });
       stay = exit.before;
     }
     return steps;
+  }
+  names(path, record = null) {
+    const page = record ? this.pageSince(path, record) : this.latest(path);
+    return page ? [page, ...this.wayTo(page).reverse().map(({ before }) => before)].map(stay => ({ path: stay.path, took: this.takeover(stay) })) : [];
+  }
+  takeover(page) {
+    const isPast = step => knows(page.came, step), isSame = path => nfc(path) === nfc(page.path), own = this.wayTo(page).find(({ before }) => isSame(before.path))?.before;
+    if (own) return this.takeover(own);
+    const gone = this.departures(page.path).filter(exit => exit.to && !isSame(exit.to.path) && isPast(stepOf(exit))).at(-1);
+    if (!gone) return null;
+    const [first] = this.at(page.path).filter(stay => isPast(stay.came) && knows(stay.came, stepOf(gone))).sort(byArrival);
+    return first === page ? page.came : this.takeover(first);
   }
   moves() {
     const moves = this.all.flatMap(stay => stay.left.filter(exit => exit.to && exit.to.path !== stay.path).map(exit => ({ from: stay.path, to: exit.to.path, by: stepOf(exit), pasted: exit.pasted })));

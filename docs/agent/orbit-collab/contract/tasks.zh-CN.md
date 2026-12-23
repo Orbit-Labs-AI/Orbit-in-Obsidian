@@ -6,7 +6,7 @@ added: 2026-12-23
 
 [English](tasks.md) | 简体中文
 
-Orbit 把什么当作任务或提及，怎样写成员的任务页，谁能修改任务，白板把位置存在哪里。一个任务只有一个家，就是它所在的笔记；看板列出的内容都从笔记读出。`rights` 页说明谁能做什么，`sync` 页说明任务页的两个版本怎样合并，[协作日志](journal.zh-CN.md)说明改动怎样记录。[成员指南](../../../human/zh-CN/orbit-collab/tasks.md)介绍成员看到的样子。
+Orbit 把什么当作任务或提及，怎样写成员的任务页，谁能修改任务，白板把位置存在哪里。一个任务只有一个家，就是它所在的笔记；看板列出的内容都从笔记读出。[权限](rights.zh-CN.md)页说明谁能做什么，[同步](sync.zh-CN.md)页说明任务页的两个版本怎样合并，[协作日志](journal.zh-CN.md)说明改动怎样记录。[成员指南](../../../human/zh-CN/orbit-collab/tasks.md)介绍成员看到的样子。
 
 源码：`Obsidian/orbit-collab-core` 中的 `workspace.js`、`task-files.js`、`discussion-projection.js`、`unsettled-tasks.js`、`task-relations.js`、`relevance.js`、`board-positions.js`、`board-layout.js` 和 `canvas.js`；`Obsidian/orbit-core/collab` 中的 `markdown.js`、`mentions.js`、`task-note-format.js`、`personal-tasks.js` 和 `frontmatter-patch.js`；`Obsidian/orbit-core/tasks/task-graph.js`；`Obsidian/orbit-board/src` 中的 `task-write.js`、`task-change.js` 和 `task-rights.js`
 
@@ -51,7 +51,7 @@ Orbit 把什么当作任务或提及，怎样写成员的任务页，谁能修�
 
 1. 没有固定编号的条目按路径和文字辨认，其中之一变了，编号也就变了。这样的编号不应保存。
 2. Orbit 在修改条目、把它转成任务或关联到任务，或者为它添加评论或决策之前，先写入固定编号。页面无法写入编号时，**转为任务**和**关联到任务**照常完成，并说明原因；这样的关联在文字或路径改变后就会断开。
-3. 编号写在条目自己的文字后面：`^orbit-<uuid>`。区块已有编号时，原编号保留，`<!-- orbit-id:<uuid> -->` 写在它前面。表格下方或某个单元格的末尾有编号，就算表格已有编号，这时注释写在表格下方。引用或标注用 `<!-- orbit-container-id:<uuid> -->`。整个页面的编号写在它的共享记录里（见 `people-and-pages` 页），页面不变。
+3. 编号写在条目自己的文字后面：`^orbit-<uuid>`。列表项以代码示例或公式开头时，编号单独写在它下面的一行。区块已有编号时，原编号保留，`<!-- orbit-id:<uuid> -->` 写在它前面。表格下方或某个单元格的末尾有编号，就算表格已有编号，这时注释写在表格下方。引用或标注用 `<!-- orbit-container-id:<uuid> -->`。整个页面的编号写在它的共享记录里（见[成员和页面](people-and-pages.zh-CN.md)页），页面不变。
 4. 一个编号只属于一个条目。Obsidian 只用一个编号打开一个引用，或者一个列表项连同其中的全部内容；如果已有这样的编号，里面的条目就用注释。`source.blockId` 是条目自己的编号，`source.linkId` 是在 Obsidian 里能打开它的编号，链接用后者。
 5. 如果写下的编号读回来不会属于这个条目，例如在没有结束的代码示例里，就什么也不改，并告诉成员。
 
@@ -228,7 +228,7 @@ Ship before the holidays.
 2. 待办与它的负责人有关。
 3. 提及与它自己的文字点到的人有关，直到有任务接手。点到所有人的提及，只有要求包括时才算（`broadcast`）；如果整个页面已经指派给某位成员，对他不算。
 4. 投票上方的那行人名属于投票，不是对任何人的提及。
-5. 在这里，`waiting` 里的人与负责人一样算，所以条目留在他们的列表里。
+5. 在这里，`waiting` 里的人与负责人一样算，所以条目留在他们的列表里。同一条规则（`isAssigned`）也让它的讨论算作与他们有关，把其中的评论通知给他们，并计入他们的资料卡。
 
 ## 白板和画布
 

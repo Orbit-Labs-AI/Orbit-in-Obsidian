@@ -6,6 +6,14 @@ const isComposing = view => { try { return view?.editor?.cm?.composing === true;
 const holdsNothing = view => !view.saving && !view.dirty && plain(view.getViewData()) === plain(view.lastSavedData);
 const leftBehind = new WeakMap();
 
+function boxAround(text, at) {
+  for (let from = Math.max(0, at - 3); from < at; from++) {
+    const [box = ""] = /^\[[^\]\n]\] ?/.exec(text.slice(from, from + 4)) || [];
+    if (from + box.length > at) return { before: at - from, after: from + box.length - at };
+  }
+  return { before: 0, after: 0 };
+}
+
 function smallestChange(a, b) {
   let s = 0, ea = a.length, eb = b.length;
   const max = Math.min(ea, eb), hi = c => c >= 0xd800 && c <= 0xdbff, lo = c => c >= 0xdc00 && c <= 0xdfff;
@@ -13,7 +21,14 @@ function smallestChange(a, b) {
   while (ea > s && eb > s && a.charCodeAt(ea - 1) === b.charCodeAt(eb - 1)) { ea--; eb--; }
   if (s > 0 && hi(a.charCodeAt(s - 1)) && (lo(a.charCodeAt(s)) || lo(b.charCodeAt(s)))) s--;
   if (ea < a.length && lo(a.charCodeAt(ea)) && ((ea > s && hi(a.charCodeAt(ea - 1))) || eb === s || hi(b.charCodeAt(eb - 1)))) { ea++; eb++; }
-  return { from: s, to: ea, insert: b.slice(s, eb) };
+  const before = Math.max(boxAround(a, s).before, boxAround(b, s).before), after = Math.max(boxAround(a, ea).after, boxAround(b, eb).after);
+  return { from: s - before, to: ea + after, insert: b.slice(s - before, eb + after) };
+}
+
+function splitWhereUndoLands({ from, to, insert }, rest, next) {
+  const at = insert.indexOf("\n\n") + 1 || /^[^]*\[[^\]\n]\] /.exec(insert)?.[0].length;
+  if (at) return [{ from, to, insert: insert.slice(0, at) }, ...(at < insert.length ? [{ from: to, to, insert: insert.slice(at) }] : [])];
+  return (insert + rest).endsWith("-->\n") && next === "\n" ? { from, to: to + rest.length, insert: insert + rest } : { from, to, insert };
 }
 
 function minimalChanges(a, b) {
@@ -22,9 +37,11 @@ function minimalChanges(a, b) {
   const al = a.match(/[^\n]*\n|[^\n]+/g) || [], bl = b.match(/[^\n]*\n|[^\n]+/g) || [], starts = new Array(al.length + 1);
   starts[0] = 0;
   for (let i = 0; i < al.length; i++) starts[i + 1] = starts[i] + al[i].length;
-  const changes = diffKeys(al, bl).map(h => {
-    const f = starts[h.a0], sm = smallestChange(a.slice(f, starts[h.a1]), bl.slice(h.b0, h.b1).join(""));
-    return { from: f + sm.from, to: f + sm.to, insert: sm.insert };
+  const changes = diffKeys(al, bl).flatMap(h => {
+    const f = starts[h.a0], end = starts[h.a1], next = al[h.a1] || "";
+    if (h.b0 === h.b1 && f > 0 && next.trim()) return { from: f - 1, to: end - 1, insert: "" };
+    const sm = smallestChange(a.slice(f, end), bl.slice(h.b0, h.b1).join("")), change = { from: f + sm.from, to: f + sm.to, insert: sm.insert };
+    return a.slice(change.from, change.to).includes("\n") ? splitWhereUndoLands(change, a.slice(change.to, end), next) : change;
   });
   return changes.length ? changes : [smallestChange(a, b)];
 }

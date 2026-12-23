@@ -6,7 +6,7 @@ added: 2026-12-23
 
 [English](notifications.md) | 简体中文
 
-成员在 Orbit Notify 的收件箱和横幅里会看到什么：条目来自哪些记录，会告诉谁，什么时候算已读，点击后打开什么。提交和事件怎样变成条目，见[团队动态](activity.zh-CN.md)页；投票或页面什么时候在等某个人，见 `decisions` 页和 `reviews` 页。成员会看到什么，见[成员指南](../../../human/zh-CN/orbit-collab/notifications.md)。
+成员在 Orbit Notify 的收件箱和横幅里会看到什么：条目来自哪些记录，会告诉谁，什么时候算已读，点击后打开什么。提交和事件怎样变成条目，见[团队动态](activity.zh-CN.md)页；投票或页面什么时候在等某个人，见[决策与投票](decisions.zh-CN.md)页和[页面审阅](reviews.zh-CN.md)页。成员会看到什么，见[成员指南](../../../human/zh-CN/orbit-collab/notifications.md)。
 
 源码：`Obsidian/orbit-notify/src` 中的 `plugin.js`、`refresh-cycle.js`、`view.js`、`item-facts.js`、`todos.js`、`notices.js`、`releases.js`、`delivery-store.js`、`agent-board.js`、`agent-requests.js` 和 `navigate.js`；`Obsidian/orbit-core/collab` 中的 `notifications.js`、`notices.js`、`identities.js`、`resend.js` 和 `notification-links.js`；`Obsidian/orbit-collab-core` 中的 `reminders.js`、`reminder-targets.js`、`restarts.js`、`notify-sections.js` 和 `native-notification.js`
 
@@ -106,13 +106,13 @@ added: 2026-12-23
 | `decision-tie` | 投票结束时平票，由他拍板 | 每次结束时 |
 | `decision-unanswered` | 没有人投票或人数不够，而他是拍板成员；他自己的投票里“其他”领先 | 每次结束时 |
 | `decision-ended` | 投票在截止时间结束，他是所有者或可以投票 | 每次结束时 |
-| `page-review`、`page-rereview` | 页面等他审阅，第一次或修改之后 | 每一轮 |
-| `page-revise` | 他是作者的页面被要求修改。作者里没有成员时：请求审阅的人 | 每一轮 |
+| `page-review`、`page-rereview` | 页面等他审阅，第一次或修改之后 | 每一轮，以及另一个页面接过这个名称时 |
+| `page-revise` | 他是作者的页面被要求修改。作者里没有成员时：请求审阅的人 | 每一轮，以及另一个页面接过这个名称时 |
 | `mention-candidate`、`decision-request-candidate` | 页面上有一行提到他，而且还没有变成任务或决策。提到所有人不算 | 不会 |
 | `comment-mention` | 别人的评论提到他或所有人，而且讨论还没解决 | 每条评论 |
 
 1. 已归档、已删除或有冲突的记录不产生提醒，Identity 扫描范围以外的页面也一样。审阅中的页面只提醒审阅人一次，不会再通过 `document-review` 或它背后的决策提醒。
-2. 一件事重新开始时，提醒带有 `since`，即重新开始的时间：任务被重新打开或再次分配，截止日期改了，投票重新开始，审阅进入后面的轮次。在这之前做的标记不再有效。除非上表把它算作重新提醒，否则不会再弹横幅。
+2. 一件事重新开始时，提醒带有 `since`，即重新开始的时间：任务被重新打开或再次分配，截止日期改了，投票重新开始，审阅进入后面的轮次。页面从另一个已经改名或移走的页面那里接过名称时，它的审阅也是这样：`since` 是接过名称的那次提交的时间。在这之前做的标记不再有效。除非上表把它算作重新提醒，否则不会再弹横幅。
 3. 记录变化时、午夜，以及投票结束时，列表会更新。电脑休眠之后，15 分钟内会补上。
 4. 没有 Orbit Notify 时，由 Identity 自己显示提醒：状态栏里的数量，以及一个对话框，里面有**打开条目**和**标为已读**。`remindersEnabled` 只决定它是否指出新的提醒。
 

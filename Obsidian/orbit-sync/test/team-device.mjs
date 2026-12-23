@@ -52,7 +52,7 @@ export function device(s, login, { folder = s[login], members = MEMBERS } = {}) 
     skipped: () => Object.fromEntries(engine.status().skipped.map(item => [item.path, item.reason])),
   };
 }
-export const joined = async (s, login = "bob") => { const box = device(s, login); box.pull(); await box.sync(); return box; };
+export const joined = async (s, login = "bob", options = {}) => { const box = device(s, login, options); box.pull(); await box.sync(); return box; };
 export function signs(s, folder, name) {
   const key = path.join(s.root, `${name}_key`);
   execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", name, "-f", key], { stdio: "pipe" });

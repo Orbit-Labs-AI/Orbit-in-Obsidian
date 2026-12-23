@@ -106,6 +106,32 @@ describe("Git commands that change files take their turn in Obsidian's file queu
     assert.equal(await h.landing.write(async () => "again"), "again", "a failed command leaves the queue free");
   });
 
+  it("what Obsidian has not saved yet of its settings is on the disk before a turn begins, and no turn waits when nothing is to be saved", async () => {
+    const h = obsidianWith({ "app.json": "old", "core.json": "old", "list.json": "old" }), saver = (path, text) => {
+      let due = true;
+      return { requestSaveConfig: { run: () => { if (!due) return undefined; due = false; return turns(2).then(() => h.adapter.write(path, text)); } } };
+    };
+    Object.assign(h.app.vault, saver("app.json", "a setting changed just now"));
+    Object.assign(h.app, { internalPlugins: saver("core.json", "a core plugin just turned on"), plugins: saver("list.json", "the list read at the start") });
+    const seen = [], look = async () => { seen.push(Object.fromEntries(h.disk)); };
+    await h.landing.write(look);
+    await h.landing.write(h.pull({ "list.json": "the team's new list" }));
+    const next = h.landing.write(look);
+    void h.adapter.write("app.json", "asked for later");
+    await next;
+    assert.deepEqual(seen, [
+      { "app.json": "a setting changed just now", "core.json": "a core plugin just turned on", "list.json": "the list read at the start" },
+      { "app.json": "a setting changed just now", "core.json": "a core plugin just turned on", "list.json": "the team's new list" },
+    ]);
+  });
+
+  it("a turn comes also when Obsidian cannot save its settings", async () => {
+    const h = obsidianWith({ "a.md": "old" });
+    h.app.plugins = { requestSaveConfig: { run: () => Promise.reject(new Error("disk full")) } };
+    assert.equal(await h.landing.write(h.pull({ "a.md": "new" })), "merged");
+    assert.equal(h.disk.get("a.md"), "new");
+  });
+
   it("runs Git at once when Obsidian has no such queues any more, and reports that once", async () => {
     const h = obsidianWith({}, { queues: false });
     assert.equal(await h.landing.write(async () => "merged"), "merged");
