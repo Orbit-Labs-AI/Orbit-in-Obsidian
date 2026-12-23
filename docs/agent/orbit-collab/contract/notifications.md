@@ -8,7 +8,7 @@ English | [简体中文](notifications.zh-CN.md)
 
 What a member finds in the inbox of Orbit Notify and sees as a banner: from which records an item comes, who is told, when it counts as read, and what a click opens. The page on [activity](activity.md) says how commits and events become rows, the pages `decisions` and `reviews` when a vote or a page waits for somebody. The [guide for members](../../../human/en-US/orbit-collab/notifications.md) explains what they see.
 
-Source: `plugin.js`, `view.js`, `todos.js`, `notices.js`, `releases.js`, `delivery-store.js`, `agent-board.js` and `navigate.js` in `Obsidian/orbit-notify/src`; `notifications.js`, `notices.js`, `identities.js`, `resend.js` and `notification-links.js` in `Obsidian/orbit-core/collab`; `reminders.js`, `reminder-targets.js`, `restarts.js`, `notify-sections.js` and `native-notification.js` in `Obsidian/orbit-collab-core`
+Source: `plugin.js`, `refresh-cycle.js`, `view.js`, `item-facts.js`, `todos.js`, `notices.js`, `releases.js`, `delivery-store.js`, `agent-board.js`, `agent-requests.js` and `navigate.js` in `Obsidian/orbit-notify/src`; `notifications.js`, `notices.js`, `identities.js`, `resend.js` and `notification-links.js` in `Obsidian/orbit-core/collab`; `reminders.js`, `reminder-targets.js`, `restarts.js`, `notify-sections.js` and `native-notification.js` in `Obsidian/orbit-collab-core`
 
 ## Records
 
@@ -175,7 +175,7 @@ A card can stand for several rows:
 7. A page that waits for a review is announced after 2 minutes. If an agent's report on the page comes meanwhile, that is the only banner.
 8. With `previews` a banner also shows up to 120 characters of the text. Without it, a notice that has no title is still named after the start of its text.
 9. A click on a banner opens its item, or the inbox when it stands for several.
-10. A banner counts as announced before the system gets it, so a crash in between loses the banner, but not the item. If the system refuses it, the receipt says `failed`, and the inbox tells how many failed.
+10. This device notes a banner before the system gets it, so a crash in between loses the banner, but not the item. The account's other devices hear of it (`b:<id>`) once the system has taken it. If the system refuses it, the receipt says `failed`, and the inbox tells how many failed; **Retry** raises them, unless another device has done so meanwhile.
 11. Orbit cannot find out whether the system really shows its banners. The test asks the member and keeps the answer in `check`.
 
 | Switch in `kinds` | Covers |
@@ -219,8 +219,7 @@ A card can stand for several rows:
 | Edit | The changes of the page in a tab of their own. **Open page** in the menu shows them in the page |
 | Many pages changed at once | One of these pages |
 | Comment on a page | The passage, and the thread in the sidebar of Orbit Comments |
-| Task, comment on a task | The task in Board. Without Board: the page on which it stands, if it is not a member's task page |
-| Task completed by somebody else | The page that holds the task |
+| Task that is assigned to the reader or that somebody else completed, comment on a task | The task in Board. Without Board: the page on which it stands, if it is not a member's task page |
 | Decision, comment on a decision | The decision in Board. Without Board: its block in a page, or the dialog of Orbit Decisions |
 | Page to review, assigned page | The page at its review line, otherwise at the top |
 | Conflict | The passage, and the dialog of Orbit Sync |
@@ -236,9 +235,10 @@ A card can stand for several rows:
 
 ## Actions of a to-do
 
-1. These archive the to-do once they are done: **Complete**, an option of a vote, **Approve**, **Request changes**, **Mark revised** and **Reopen review**. **Cast your vote** archives it as soon as the ballot opens. All others leave it open.
+1. These archive the to-do once they are done: **Complete**, an option of a vote, **Approve**, **Request changes**, **Mark revised** and **Reopen review**. All others leave it open; after **Cast your vote** it ends by itself once the vote is cast.
 2. An action works on what the card shows. If the state or the due date of the task, the question or the options of the vote, or the state of the review is another by now, nothing is saved, and the card says so. No other change stands in the way, such as one elsewhere in the page of the task.
 3. An action that takes longer than 15 seconds goes on, and the card says so. The same button starts no second one.
+4. A task that is a checkbox in a page has no **Set due date**: its date is written in the page.
 
 ## Mentions sent again
 
@@ -258,8 +258,9 @@ A card can stand for several rows:
 | **The notice list could not be checked, so nothing was sent. Please try again.** | Notices, rule 6, when files cannot be read | Nothing was posted |
 | **This release record is no longer available.** | Releases, rule 1, no longer holds | The row stays |
 | **This task cannot be read on this device.** | Marks, rule 8 | The to-do stays open |
+| **This did not work ({code}). Orbit's diagnostics hold the details.** | The system refused an action, for example because another program holds the file | What the card showed before |
 
-Requests answer `CONFLICT` when the account has changed, `NOT_READY` while something cannot be read, `FORBIDDEN` when somebody else's notice is to be withdrawn and `NOT_FOUND` when it is gone. The diagnostics name the cause: `notify.failed`, `notify.state-empty`, `notify.notice-read-failed`, `notify.notice-prune-failed`, `notify.notice-delivery-failed`, `notify.provider-failed`, `reminders.store-failed`, `reminders.history-failed`.
+Requests answer `CONFLICT` when the account has changed, `NOT_READY` while something cannot be read, `FORBIDDEN` when somebody else's notice is to be withdrawn and `NOT_FOUND` when it is gone. The diagnostics name the cause: `notify.action-failed`, `notify.failed`, `notify.state-empty`, `notify.notice-read-failed`, `notify.notice-prune-failed`, `notify.notice-delivery-failed`, `notify.provider-failed`, `reminders.store-failed`, `reminders.history-failed`.
 
 ## Interface
 

@@ -135,6 +135,22 @@ test("safe alias changes use Obsidian renameFile and preserve personal notes and
   assert.ok(disk.text(next.boardPath).includes("&member=alice&panel=tasks"));
 });
 
+test("a new alias renames the member folder and finds the weekly folder that moved with it in the same try", async t => {
+  for (const [weeklyFolder, before, after, renames] of [
+    ["{member}/周报", "团队/Alice Chen (@alice)/周报", "团队/Alicia (@alice)/周报", 1],
+    ["{member}/周报/{name}", "团队/Alice Chen (@alice)/周报/Alice Chen (@alice)", "团队/Alicia (@alice)/周报/Alicia (@alice)", 2],
+  ]) {
+    const f = await open(t);
+    Object.assign(f.plugin.settings, { memberRoot: "团队", weeklyFolder });
+    assert.equal((await f.ensure("alice")).weeklyFolder, before);
+    await f.indexed();
+    f.members[0].label = "Alicia";
+    const done = await f.ensure("alice");
+    assert.deepEqual([done.memberFolder, done.weeklyFolder, f.renames.length], ["团队/Alicia (@alice)", after, renames]);
+    assert.deepEqual(f.saved("alice").folders, { member: { path: done.memberFolder, pending: null }, weekly: { path: after, pending: null } });
+  }
+});
+
 test("an alias change saves a dirty second tab before retrying, never its stale copy or a hidden reading editor", async t => {
   const f = await open(t, { [LINK]: "Original" }), old = await f.ensure("alice"), { disk } = f;
   await f.vault.modify(f.fileAt(LINK), "Original " + linkTo(old.boardPath));

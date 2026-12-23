@@ -52,14 +52,17 @@ for (const [author, managed, setting] of [
   ["maint", ...Array(2).fill("A change to {path} in the name of @{login} was not applied: it has no valid signature of that maintainer. Make it again on a maintainer's device.")],
   ["bob", "A change to {path} by @{login} was not applied: only {maintainers} change the team settings.", "{path} was changed by @{login}, who does not maintain the team settings; the maintainers' version was put back."],
 ]) {
-  test(`the notice about a refused change by @${author} in a team that signs names the ${author === "maint" ? "missing signature, not the maintainers" : "maintainers"}`, async t => {
+  test(`the notice about a refused change by @${author} in a team that signs names the ${author === "maint" ? "missing signature, not the maintainers" : "maintainers"}, also after a restart`, async t => {
     const { signed, onGitHub, device } = signingTeam(t);
     signed({ [APP]: "{\"a\":1}" });
     await device.start();
     onGitHub({ [SYNC]: syncFile(["maint", "bob"]), [APP]: "{\"a\":2}" }, author);
     await device.cycle();
     const told = p => device.config.problems.get(`untrusted-${p}`), said = (key, p) => say(key, { path: p, login: author, maintainers: "@maint" });
-    assert.deepEqual([told(SYNC), told(APP)], [said(managed, SYNC), said(setting, APP)]);
-    assert.equal(device.read(APP), "{\"a\":1}");
+    for (const again of [false, true]) {
+      if (again) await device.restart();
+      assert.deepEqual([told(SYNC), told(APP)], [said(managed, SYNC), said(setting, APP)]);
+      assert.equal(device.read(APP), "{\"a\":1}");
+    }
   });
 }

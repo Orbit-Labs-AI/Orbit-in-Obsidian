@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { memberError, readableError } = require("../runtime/error-text.js");
+const { memberError, inWords, readableError } = require("../runtime/error-text.js");
 const { requestRefusal } = require("../runtime/request-errors.js");
 const { configureI18n, resetCatalogs } = require("../runtime/i18n.js");
 
@@ -56,6 +56,18 @@ describe("orbit-core runtime/error-text: what of an error a member can read", ()
         assert.equal(readableError(new Error(message)), "");
       }
     }
+  });
+
+  it("what one plugin asks of another fails in words for the member, with its code; only a failure that was not written for one goes along as the cause", async () => {
+    use("zh-CN");
+    const words = error => readableError(error) || "没有完成。", asked = error => inWords(() => { throw error; }, words).then(() => null, failure => failure);
+    const disk = system("EBUSY", "EBUSY: resource busy or locked, open 'C:\\\\bob\\\\Plan.md'"), hidden = memberError("负责人：@bob。", disk);
+    const cases = [[new Error("Choose a label."), "请选择标签。", undefined], [requestRefusal("负责人：@bob。", "FORBIDDEN"), "负责人：@bob。", undefined], [disk, "没有完成。", disk], [hidden, "负责人：@bob。", disk]];
+    for (const [error, text, cause] of cases) {
+      const failure = await asked(error);
+      assert.deepEqual([readableError(failure), failure.code, failure.cause === cause], [text, error.code, true]);
+    }
+    assert.equal(await inWords(async () => 7, words), 7);
   });
 
   it("nothing readable gives an empty text", () => {

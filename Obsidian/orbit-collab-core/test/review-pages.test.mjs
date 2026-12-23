@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { pageOfReview, vacatedAt } = require("../review-pages.js");
+const { heirOf, pageOfReview, vacatedAt } = require("../review-pages.js");
 
 const BEGAN = Date.parse("2026-12-01T09:00:00.000Z"), HOUR = 3_600_000;
 const after = hours => BEGAN + hours * HOUR;
@@ -67,13 +67,17 @@ describe("the page that a review belongs to", () => {
     assert.deepEqual(found(later, ["c.md", "copy.md"], approved(6)), ["", true, BEGAN], "approved, and then this page was deleted as well");
   });
 
-  it("does not go on with the next page at the name while another page carries its line, nor with a page of another name", () => {
+  it("goes on while it is open with the only page that got its line after the deletion, else with the next page at the name, whatever older copy has the line", () => {
     const events = [born("a.md", -9, "c1"), born("copy.md", 1, "c2"), died("a.md", 3, "c3"), born("a.md", 4, "c4")], open = { isApproved: () => false };
-    const found = (live, holders, known) => placeOf(reviewOf("a.md"), holders, { ...vault(live, known), ...open });
-    assert.deepEqual(found(["a.md", "copy.md"], ["copy.md"], events), { page: "", isSure: true });
+    const found = (live, holders, known, answers = open) => placeOf(reviewOf("a.md"), holders, { ...vault(live, known), ...answers });
+    assert.deepEqual(found(["a.md", "copy.md"], ["copy.md"], events), { page: "a.md", isSure: true });
     assert.deepEqual(found(["a.md", "copy.md"], ["copy.md", "a.md"], events), { page: "a.md", isSure: true });
     assert.deepEqual(found(["a.md", "b.md"], ["a.md", "b.md"], [...events, born("b.md", 3, "c3")]), { page: "b.md", isSure: true }, "Git missed the rename to b.md");
-    for (const known of [events.slice(0, 3), [...events.slice(0, 3), born("new.md", 4, "c4")]]) assert.deepEqual(found(["new.md"], ["new.md"], known), { page: "", isSure: true });
+    const moved = [...events.slice(0, 3), born("new.md", 4, "c4")];
+    assert.deepEqual([found(["new.md"], ["new.md"], events.slice(0, 3)), found(["new.md"], ["new.md"], moved)], [{ page: "new.md", isSure: false }, { page: "new.md", isSure: true }]);
+    assert.deepEqual(found(["new.md", "a.md"], ["new.md"], [...moved, born("a.md", 5, "c5")]), { page: "new.md", isSure: true }, "the line decides before the name");
+    assert.deepEqual(found(["new.md", "b.md"], ["new.md", "b.md"], [...moved, born("b.md", 5, "c5")]), { page: "", isSure: true }, "two such pages leave it open which one is meant");
+    assert.deepEqual(found(["new.md"], ["new.md"], moved, {}), { page: "", isSure: true }, "an approval ended with its page");
   });
 
   it("goes on in the page that began in the very commit that removed the named one, since Git misses a rename with many edits", () => {
@@ -83,14 +87,22 @@ describe("the page that a review belongs to", () => {
     assert.equal(pageOf(reviewOf("a.md"), ["b.md", "c.md"], ["b.md", "c.md"], [...events, born("c.md", 3, "c3")]), "", "two such pages leave it open which one is meant");
   });
 
-  it("goes on in the page that got its line in the commit in which the named page lost it, for sure once that commit was read, and never in a copy", () => {
+  it("goes with the text that was read when one commit made another page with its line and changed the named page, for sure once that commit was read", () => {
     const events = [born("a.md", -9, "c1"), born("b.md", 3, "c3"), born("c.md", 3, "c3")], asked = [];
-    const found = (answer, holders = ["b.md"]) => { const { page, isSure } = pageOfReview(reviewOf("a.md"), holders, { ...vault(["a.md", "b.md", "c.md"], events), lineLeft: (...question) => { asked.push(question.join()); return answer; } }); return [page, isSure]; };
-    assert.deepEqual([found(true), found(false), found(null)], [["b.md", true], ["a.md", true], ["a.md", false]]);
-    assert.deepEqual(new Set(asked), new Set(["a.md,c3"]));
-    assert.deepEqual(found(true, ["b.md", "c.md"]), ["a.md", true], "two such pages leave it open which one is meant");
+    const found = (answer, holders = ["b.md"]) => { const { page, isSure } = pageOfReview(reviewOf("a.md"), holders, { ...vault(["a.md", "b.md", "c.md"], events), wentOn: (...question) => { asked.push(question.join()); return answer; } }); return [page, isSure]; };
+    for (const holders of [["b.md"], ["a.md", "b.md"]]) assert.deepEqual([found("new", holders), found("old", holders), found("neither", holders), found(null, holders)], [["b.md", true], ["a.md", true], ["", true], ["a.md", false]]);
+    assert.deepEqual(new Set(asked), new Set(["a.md,c3,b.md"]));
+    assert.deepEqual(found("new", ["b.md", "c.md"]), ["a.md", true], "two such pages leave it open which one is meant");
     asked.length = 0;
-    assert.deepEqual([found(true, ["a.md", "b.md"]), found(true, []), asked], [["a.md", true], ["a.md", true], []], "nothing is read while the page itself has the line");
+    assert.deepEqual([found("new", ["a.md"]), found("new", []), asked], [["a.md", true], ["a.md", true], []], "nothing is read without another page that has the line");
+  });
+
+  it("tells the text that was read from its copy by the lines that they kept, and says so when both kept as many", () => {
+    const lines = (...numbers) => numbers.map(number => "line " + number).join("\n"), was = { hasLine: true, words: lines(1, 2, 3, 4, 5) }, page = (words, hasLine = true) => ({ hasLine, words });
+    const ask = (is, there) => heirOf({ was, is, there });
+    assert.deepEqual([ask(page(lines(9)), page(was.words)), ask(page(lines(1, 2, 3, 4, 6)), page(lines(8))), ask(page(was.words), page(was.words))], ["new", "old", "old"]);
+    assert.deepEqual([ask(page(lines(9), false), page(lines(8))), ask(page(lines(1, 2, 3, 4)), page(lines(2, 3, 4, 5)))], ["new", "neither"]);
+    assert.equal(heirOf({ was: page(was.words, false), is: page(lines(9)), there: page(was.words) }), "old", "the review was not on this page before");
   });
 
   it("is the next page at the name when one commit holds both the rename of the earlier page and the request for the next one", () => {

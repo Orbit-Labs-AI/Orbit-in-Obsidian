@@ -210,3 +210,21 @@ test("a failed Git read keeps the account only until Git answers without a GitHu
   await host.settle();
   assert.equal(host.plugin.getActor(), null);
 });
+
+test("a login that depends on the branch is read again after a switch of branches", async t => {
+  const { execFileSync } = require("node:child_process");
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "orbit-git-branch-")));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { identityStamp } = createSandbox({}).source("orbit-core/node/git-config-stamp.js");
+  const vault = path.join(root, "vault"), env = { PATH: process.env.PATH, HOME: root, GIT_CONFIG_NOSYSTEM: "1" };
+  const git = (...args) => execFileSync("git", ["-C", vault, ...args], { env, encoding: "utf8" }).trim();
+  fs.mkdirSync(vault);
+  git("init", "-q", "-b", "main");
+  fs.writeFileSync(path.join(root, ".gitconfig"), '[user]\n email = alice\n[includeIf "onbranch:work"]\n path = work\n');
+  fs.writeFileSync(path.join(root, "work"), "[user]\n email = bob\n");
+  const before = await identityStamp(vault, { env });
+  assert.equal(git("config", "user.email"), "alice");
+  git("symbolic-ref", "HEAD", "refs/heads/work");
+  assert.equal(git("config", "user.email"), "bob");
+  assert.ok(before && before !== await identityStamp(vault, { env }));
+});
