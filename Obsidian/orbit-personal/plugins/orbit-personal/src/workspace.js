@@ -14,7 +14,7 @@ const { storeRetry } = require("../../../../orbit-core/storage/store-retry");
 const { archivedPath, atomicWriteFile, renamedPath } = require("../../../../orbit-core/storage/vault-paths");
 const { readRecord } = require("../../../../orbit-core/runtime/record-file");
 const { onQuit } = require("../../../../orbit-core/runtime/quit");
-const { rewriteNote } = require("../../../../orbit-core/storage/open-editor");
+const { rewriteNote, rewriteProperties } = require("../../../../orbit-core/storage/open-editor");
 const { withoutMark } = require("../../../../orbit-core/storage/note-text");
 const { appendLines, parseLines } = require("./device-lines");
 const { TITLE_LIMIT, oneLine, shownTitle, checkboxesIn, findCheckbox, editCheckbox } = require("./checkbox-lines");
@@ -175,8 +175,11 @@ class WorkspaceService {
   }
   async followRename(to, from) {
     if (typeof to !== "string" || typeof from !== "string" || !from || to === from) return;
-    const moved = path => renamedPath(path, to, from) || path;
+    const moved = path => renamedPath(path, to, from) || path, id = deterministicUuid(`doc:${from}`), file = this.app.vault.getAbstractFileByPath(to);
     await this.save(async () => {
+      if (this.dbRecords.has(id) && file instanceof TFile) await rewriteProperties(this.app, file, properties => {
+        if (properties.orbit_kind === "document-task" && !UUID.test(properties.orbit_id || "")) properties.orbit_id = id;
+      });
       for (const record of [...this.dbRecords.values()]) {
         const { note, links, updatedAt } = record.values;
         if (moved(note) !== note || links.some(path => moved(path) !== path)) await this.writeTask(record, { note: moved(note), links: links.map(moved) }, updatedAt);

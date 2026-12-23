@@ -120,3 +120,14 @@ describe("Typing in a note", () => {
   });
 });
 
+describe("A task that is a note", () => {
+  it("stays one task when its note is renamed after it was changed in Board", async t => {
+    const { host, clock, wait, service, text } = await vault(t, { files: { "Trip.md": "---\norbit_kind: document-task\norbit_status: todo\n---\nPack\n" } });
+    const shown = () => service().list("task").map(({ id, values }) => [id, values.status, values.note]), [[id]] = shown();
+    await wait(service().workspace.updateTask(id, { status: "in-progress" }));
+    await wait(host.fileManager.renameFile(host.vault.getFileByPath("Trip.md"), "Tour.md"));
+    await clock.advance(3000);
+    assert.deepEqual(shown(), [[id, "in-progress", "Tour.md"]]);
+    assert.match(text("Tour.md"), new RegExp(`^---\\norbit_kind: document-task\\norbit_status: todo\\norbit_id: ${id}\\n---\\nPack\\n$`));
+  });
+});
