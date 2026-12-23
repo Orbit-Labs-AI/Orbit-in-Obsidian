@@ -53,7 +53,7 @@ These files stay on the device:
 6. The list is never empty. A change that would take off the last maintainer does not count, and two maintainers who take each other off both stay.
 7. So the names in `sync.json` can differ from the people in charge. The status then names those in charge and asks one of them to save the file with exactly these names; after that, the list can be changed again. No device brings back a version with other names by itself.
 8. A merge approves nothing that a member wrote, also when a maintainer's device merges by itself. A maintainer who merges a member's branch and rewrites the file in that merge approves it, unless both sides had changed the file. A merge of a `.json` file that only joins what maintainers wrote counts whoever made it. Where two of them had changed the same place, the version counts that a maintainer's merge kept.
-9. When a member has changed a team file, every device goes on with the last version that counts; of `sync.json`, with the last one that names the people in charge, if there is one. A maintainer's device also brings that version back for the team, at most 3 times for a file and session. Only `allowed_signers` and the lists of approved builds stay as the member wrote them, without effect. A maintainer who then changes such a file approves all that stands in it.
+9. When a member has changed a team file, every device goes on with the last version that counts; of `sync.json`, with the last one that names the people in charge, if there is one. A maintainer's device also brings that version back for the team, at most 3 times for a file and session. Only `allowed_signers` and the lists of approved builds stay as the member wrote them, without effect. A maintainer who then changes a list of approved builds approves all that stands in it; for `allowed_signers` see [Signatures](#signatures).
 10. On a maintainer's device the file on the disk counts, so an edit applies there before it is committed.
 11. An invalid `sync.json`, or one with a newer `schema`, leaves the maintainers as they were. No shared setting is applied until it can be read again.
 12. If a device cannot verify the first list, because the history was replaced or a shallow clone ends before it, the maintainers it knows stay in charge and the rules read last stay in force. A device that knows nobody applies no setting. For it the committed rules and the list `FALLBACK` can only forbid: a change that they restrict and a new top-level folder wait, other notes sync, and the status says once what to do.
@@ -67,6 +67,7 @@ These files stay on the device:
 3. Each device pins the version of `allowed_signers` that it trusts. A later version counts there only if it follows the pinned one and a key of the version in force has signed it; then the pin moves on. A key that was removed signs nothing more.
 4. What maintainers committed before the first pinned version needs no signature.
 5. When a maintainer and the team changed `allowed_signers` at the same time, the maintainer's device joins the two only if every change on the other side is signed with a key that its own version lists. Otherwise its own version stays, and a [conflict record](sync.md#conflict-records) holds the other one, so a foreign key is never admitted by a merge that the device signs by itself.
+6. When the file at the tip of the branch lists a key that is not in force, because its change does not count, the status of a maintainer's device names the key and who wrote it. A change of the file that keeps such a line stays on that device until the line is gone or the maintainer has chosen **Trust this key** for that version.
 
 | `how` | The pin comes from |
 | --- | --- |
@@ -76,8 +77,8 @@ These files stay on the device:
 | `confirmed` | A version that the member chose |
 | `advanced` | A signed change of the version pinned before |
 
-6. If a device cannot choose, no maintainer's change after the start of the signatures counts there until the member confirms a key; notes go on syncing. This is so when unrelated first versions stand side by side (`ambiguous`), when no version lists the pinned key (`unmatched`), and when the pinned version or the pin itself cannot be read (`missing`).
-6. On a maintainer's device Orbit Sync signs its commits when the team requires it, when it cannot find out, or when `commit.gpgsign` is set. If Git cannot sign, changes of team files stay on the device and notes go out. `allowed_signers` itself goes out only with a signature.
+7. If a device cannot choose, no maintainer's change after the start of the signatures counts there until the member confirms a key; notes go on syncing. This is so when unrelated first versions stand side by side (`ambiguous`), when no version lists the pinned key (`unmatched`), and when the pinned version or the pin itself cannot be read (`missing`).
+8. On a maintainer's device Orbit Sync signs its commits when the team requires it, when it cannot find out, or when `commit.gpgsign` is set. If Git cannot sign, changes of team files stay on the device and notes go out. `allowed_signers` itself goes out only with a signature.
 
 ## Shared settings
 

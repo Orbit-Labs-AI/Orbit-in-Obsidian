@@ -345,12 +345,41 @@ class ConfigSync {
       missing: t("The version of the team's signers file that this device trusts is not in the history, so it trusts no maintainer change until you confirm the key again in Orbit Sync's settings."),
     };
     this._setProblem("signers", msgs[signers.state] || "");
+    const foreign = this.deviceTrusted() ? await this.foreignKeys(signers).catch(() => null) : [];
+    if (foreign) this.tellForeignKeys(foreign, signers.path);
     const newest = signers.ignored?.at(-1);
     if (newest) {
       this.warnOnce(`trust.signers-ignored:${newest}`, {
         path: signers.path || this.teamPath("allowed_signers"), count: signers.ignored.length, newest: String(newest).slice(0, 12),
       });
     }
+  }
+  async foreignKeys({ active, state, path, fingerprints, candidates = [] }) {
+    const head = this.currentHead(), listed = active && state === "pinned" && head ? trust.signerFingerprints(await this.textAt(head, path) || "") : [];
+    return listed.filter(key => !fingerprints.includes(key)).map(key => ({ key, login: candidates.find(i => i.fingerprints.includes(key))?.login || "?" }));
+  }
+  tellForeignKeys(keys, path) {
+    const text = keys.length && t(
+      "{path} holds a key that does not count: {keys}, written by @{login} without a valid signature. Remove its line, or choose Trust this key in Orbit Sync's settings if you know the key. Until then your changes of this file stay on this device.",
+      { path, keys: keys.map(i => i.key).join(", "), login: keys[0].login },
+    );
+    this._setProblem("signers-foreign", text);
+    if (text) this._notice(`signers-foreign:${keys.map(i => i.key).join()}`, text);
+  }
+  async filterSigners(res) {
+    const p = res.stage.find(i => this.signersFile(i));
+    if (!p) return;
+    let reason = "holds a key that does not count";
+    try {
+      const listed = trust.signerFingerprints((await this._readBytes(p))?.toString("utf8") || "");
+      if (!(await this.foreignKeys(await this.deviceSigners())).some(i => listed.includes(i.key))) return;
+    } catch (e) {
+      reason = "its author could not be checked yet";
+      this.warnOnce("trust.signers-unchecked", { error: errTag(e) });
+    }
+    res.stage = res.stage.filter(i => i !== p);
+    res.held.push(p);
+    (res.skipped ||= []).push({ path: p, reason });
   }
   async signersStatus() {
     await this.ensureState();
@@ -1145,6 +1174,7 @@ class ConfigSync {
       }
     }
     if (maintainer) await this.filterBuilds(res, base.enabled.add(this.selfId));
+    if (maintainer) await this.filterSigners(res);
     if (maintainer && res.stage.includes(this.appearancePath)) {
       await this.ensureState();
       if (this.state.appearance && await this.suspendAppearance({ clear: true })) res.stage = res.stage.filter(p => p !== this.appearancePath);
