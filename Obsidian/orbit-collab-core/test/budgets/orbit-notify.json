@@ -1,11 +1,11 @@
 {
   "startup": {
     "bytes": {
-      "main": 2211256,
+      "main": 2226925,
       "styles": 15151
     },
     "evaluation": {
-      "ratio": 2.93,
+      "ratio": 3.1,
       "nodeMajor": 26,
       "arch": "arm64"
     },
@@ -26,8 +26,6 @@
       "orbit-collab-core/git-history.js",
       "orbit-collab-core/notifications.js",
       "orbit-collab-core/notify-sections.js",
-      "orbit-collab-core/permissions.js",
-      "orbit-collab-core/schedule.js",
       "orbit-collab-core/store-layout.js",
       "orbit-core/collab/notification-links.js",
       "orbit-core/collab/notifications.js",

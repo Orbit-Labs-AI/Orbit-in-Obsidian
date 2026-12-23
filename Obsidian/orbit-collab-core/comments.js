@@ -10,6 +10,7 @@ const { CommentThreads, err, safe, sameArr } = require("./comment-threads");
 const { CommentWrites, HOUR, conflict, equal } = require("./comment-writes");
 const { place } = require("./store-layout");
 const { deviceIdOf } = require("./account-state");
+const { whenWritten } = require("../orbit-core/collab/page-links");
 const { createLogger } = require("./diagnostics");
 const { discussionTopics, adminAccess, UNDO_MS } = require("../orbit-core/comments/comment-topics");
 
@@ -84,9 +85,9 @@ class CommentsService {
   log() { return (this.logger ||= createLogger(this.app, { plugin: "orbit-comments" })); }
   isAdmin(actor = this.actor()) { return adminAccess(this.plugin.api, actor).admin; }
   assertLive(api, actor, msg = "Comments provider or actor changed before saving.") {
-    if (this.disposed || this.plugin.commentsService !== this || (api && this.plugin.api !== api) || (api ? api.getActor() : this.actor()) !== actor) throw new Error(msg);
+    if (this.disposed || this.plugin.commentsService !== this || (api && this.plugin.api !== api) || (api ? api.getActor() : this.actor()) !== actor) throw err(msg, "CONFLICT");
   }
-  docRoot(id, msg = "Select a document thread root.", code = "") {
+  docRoot(id, msg = "Select a document thread root.", code = "NOT_FOUND") {
     const r = this.comment(id);
     if (!r || r.values.documentId !== id || r.values.parentId) throw err(msg, code);
     return r;
@@ -222,16 +223,32 @@ class CommentsService {
     });
   }
 
-  lifecycleStatus(path) {
+  lifecycleStatus(path, record) {
     return safe(() => {
       const lc = this.plugin.lifecycle || this.plugin.api?.documentLifecycle;
-      const st = typeof path === "string" && path && typeof lc?.status === "function" ? lc.status(path) : null;
+      const st = typeof path === "string" && path && typeof lc?.status === "function" ? lc.status(path, record) : null;
       return st && typeof st.state === "string" ? st : null;
     });
   }
 
+  boundAt(path) {
+    const { moves } = this.plugin.api || {}, gone = safe(() => (moves.ready(path) ? moves.leftFrom(path).gone : null));
+    return typeof gone === "string" ? { since: Date.now(), gone } : {};
+  }
+
+  pageOf(id, anchor = this.comment(id)?.values.anchor, sig = anchorIdentity(anchor)) {
+    if (!anchor?.path) return null;
+    const bound = this.bindings.get(id), root = this.comment(id), isBound = bound?.signature === sig && typeof bound.gone === "string";
+    const written = isBound ? { since: bound.since, gone: bound.gone } : root && (root.values.anchor === anchor || anchorIdentity(root.values.anchor) === sig) ? whenWritten(root, "anchor") : null;
+    const page = written && this.lifecycleStatus(isBound ? bound.path : anchor.path, written);
+    if (!page || page.state === "unknown") return null;
+    return page.state === "deleted" && this.app.vault.getAbstractFileByPath(page.path) ? { ...page, path: "" } : page;
+  }
+
   documentDeleted(id, anchor = this.comment(id)?.values.anchor) {
     if (!anchor?.path) return null;
+    const page = this.pageOf(id, anchor);
+    if (page) return page.state === "deleted" ? { path: page.path, at: page.at ?? null, by: page.by || null, commit: page.commit || null } : null;
     for (const p of new Set([this.bindings.get(id)?.path, anchor.path].filter(Boolean))) {
       const st = this.lifecycleStatus(p);
       if (st?.state === "deleted") return { path: st.path || p, at: st.at ?? null, by: st.by || null, commit: st.commit || null };
@@ -307,19 +324,22 @@ class CommentsService {
     if (!this.healthy() || !anchor) return { status: "detached" };
     const sig = anchorIdentity(anchor), prior = this.bindings.get(id);
     const binding = prior?.signature === sig ? prior : null, docs = this.workspace.documents;
-    const lookup = () => docLookup || this.buildDocLookup();
+    const lookup = () => docLookup || this.buildDocLookup(), page = this.pageOf(id, anchor, sig), isStanding = ["live", "moved"].includes(page?.state);
     let doc;
     if (anchor.documentKey) {
       const matches = lookup().byKey.get(anchor.documentKey) || [];
       if (matches.length > 1) return { status: "ambiguous" };
       doc = matches[0];
+    } else if (page) {
+      doc = isStanding ? docs.get(page.path) : null;
+      if (!doc) return { status: "detached" };
     } else if (binding) {
       const here = docs.get(binding.path);
       doc = here?.file === binding.file ? here : lookup().byFile.get(binding.file);
     } else {
       doc = docs.get(anchor.path) || docs.get(this.movedPath(anchor.path));
     }
-    if (binding && doc?.file !== binding.file) {
+    if (binding && doc?.file !== binding.file && !(doc && isStanding && doc.source.path === page.path)) {
       if (this.app.vault.getAbstractFileByPath(binding.file.path) === binding.file) return { status: "detached" };
       const path = this.movedPath(binding.path) || binding.path;
       if (!anchor.documentKey) doc = docs.get(path);
@@ -327,7 +347,8 @@ class CommentsService {
       if (path === binding.path && !anchor.documentKey && doc.source.documentHash !== binding.hash && !this.stayedAt(path)) return { status: "detached" };
     }
     if (doc && this.validDocument(doc)) {
-      this.bindings.set(id, { signature: sig, file: doc.file, path: doc.source.path, hash: doc.source.documentHash });
+      const { path, documentHash: hash } = doc.source, isKept = typeof binding?.gone === "string" && binding.path === path;
+      this.bindings.set(id, { signature: sig, file: doc.file, path, hash, ...(isKept ? { since: binding.since, gone: binding.gone } : page || !this.comment(id) ? this.boundAt(path) : {}) });
       return { status: "located", doc };
     }
     return { status: "detached" };
@@ -651,7 +672,7 @@ class CommentsService {
         const chosen = doc ? chosenHint(this.hintsFor(root, doc, members), rev)?.at : undefined;
         const hiddenAt = Date.parse(hidden?.at || ""), undoable = Boolean(hidden) && !(hiddenAt + UNDO_MS < now);
         if (undoable && Number.isFinite(hiddenAt)) recheckAt = Math.min(recheckAt, hiddenAt + UNDO_MS + 1);
-        const revAt = root ? lastChangeOf(root, "anchor") : NaN;
+        const revAt = whenWritten(root, "anchor")?.since;
         const resAt = root?.values.resolved ? lastChangeOf(root, "resolved") : NaN;
         for (const h of hints) {
           if (h.source === "selected" && (cold || (h.anchorHash === rev && (!chosen || h.at >= chosen)))) continue;

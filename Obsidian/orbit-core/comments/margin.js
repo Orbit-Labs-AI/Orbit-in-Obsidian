@@ -1187,7 +1187,7 @@ function readingRail(plugin, mv, scroller) {
       return r && r.height > 0 ? r.top - scroller.getBoundingClientRect().top - m.y : 0;
     },
     holdAnchor: on => { scroller.style.overflowAnchor = on ? "none" : ""; },
-    captureNew: () => plugin.captureDocument(mv),
+    captureNew: () => plugin.captureFrom(mv),
   });
 }
 

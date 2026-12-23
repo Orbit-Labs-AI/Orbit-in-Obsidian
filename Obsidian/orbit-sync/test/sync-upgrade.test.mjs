@@ -513,10 +513,10 @@ test("V3-09 & @w2-explorer: a pull tells the open notes which of them it moves o
     s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
 
     s.git(s.maint, "mv", "notes/old.md", "notes/renamed.md");
-    s.write(s.maint, "notes/renamed.md", "line 1\nline 2\nline 3\nline 4\nline 5\nline 6 remote edit\n");
-    s.git(s.maint, "add", "notes/renamed.md");
     s.git(s.maint, "rm", "-q", "notes/keep.md");
     s.git(s.maint, "commit", "-q", "-m", "rename old and delete keep");
+    s.write(s.maint, "notes/renamed.md", "line 1\nline 2\nline 3\nline 4\nline 5\nline 6 remote edit\n");
+    s.git(s.maint, "commit", "-q", "-am", "write in the renamed note");
     s.git(s.maint, "push", "-q", "origin", "collab");
 
     const events = [], heads = [], told = [];
