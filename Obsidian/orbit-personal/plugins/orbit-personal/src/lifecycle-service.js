@@ -201,15 +201,15 @@ class LifecycleService {
     };
   }
   isAttachment(file) { return file instanceof TFile && !NO_ATTACHMENT.has(file.extension) && !inStore(file.path) && !hidden(file.path) && !archivedPath(file.path); }
-  usersOf({ from }) {
-    const users = new Map();
-    for (const [p, targets] of from) if (!inStore(p) && !archivedPath(p)) for (const target of targets) (users.get(target) ?? users.set(target, new Set()).get(target)).add(p);
+  usersOf({ from }, attachments) {
+    const users = new Map(attachments.map(p => [p, new Set()]));
+    for (const [p, targets] of from) if (!inStore(p) && !archivedPath(p)) for (const target of targets) users.get(target)?.add(p);
     return users;
   }
   async impact({ action = "archive", paths = [] } = {}) {
     await this.ensureLoaded();
     const targets = this.rootsOf(paths, action).roots.flatMap(root => this.filesIn(root)).sort(), targetSet = new Set(targets);
-    const links = await this.links(), users = this.usersOf(links), backlinks = [], tasks = new Map(), choices = [], comments = [];
+    const links = await this.links(), backlinks = [], tasks = new Map(), choices = [], comments = [];
     for (const [p, linked] of links.from) if (!targetSet.has(p) && !inStore(p)) for (const to of new Set(linked)) if (targetSet.has(to)) backlinks.push({ from: p, to });
     const ws = this.plugin.workspaceService;
     for (const p of targets) for (const task of ws?.byNote?.(p) || []) if (!tasks.has(task.id)) tasks.set(task.id, { id: task.id, title: task.values.title, path: p });
@@ -217,8 +217,8 @@ class LifecycleService {
     for (const c of cs?.list?.() || []) if ((c.links?.notes || []).some(n => targetSet.has(n))) choices.push({ id: c.id, title: c.title });
     const com = this.plugin.commentService;
     for (const r of com?.roots?.() || []) if (targetSet.has(com.pathOf(r))) comments.push({ id: r.id, path: com.pathOf(r) });
-    const shown = new Set(targets.flatMap(p => links.from.get(p) || []));
-    const exclusiveAttachments = links.unread.length ? [] : [...shown].filter(p => this.isAttachment(this.itemAt(p)) && [...(users.get(p) || [])].every(n => targetSet.has(n))).sort();
+    const shown = [...new Set(targets.flatMap(p => links.from.get(p) || []))].filter(p => this.isAttachment(this.itemAt(p))), users = this.usersOf(links, shown);
+    const exclusiveAttachments = links.unread.length ? [] : shown.filter(p => [...users.get(p)].every(n => targetSet.has(n))).sort();
     return { action, targets, backlinks, tasks: [...tasks.values()], choices, comments, exclusiveAttachments };
   }
 
@@ -441,11 +441,11 @@ class LifecycleService {
   async scanAttachmentsInternal() {
     if (this.disposed) return this.manifest;
     await this.ensureLoaded();
-    const links = await this.links(), users = this.usersOf(links), before = this.manifest;
-    const known = new Map(before.assets.map(a => [a.path, a])), unread = new Set(links.unread);
-    const assets = (this.vault.getFiles?.() || []).filter(file => this.isAttachment(file)).map(file => {
+    const links = await this.links(), files = (this.vault.getFiles?.() || []).filter(file => this.isAttachment(file)), before = this.manifest;
+    const users = this.usersOf(links, files.map(file => file.path)), known = new Map(before.assets.map(a => [a.path, a])), unread = new Set(links.unread);
+    const assets = files.map(file => {
       const prev = known.get(file.path) || known.get(this.names.get(file.path));
-      const related = new Set([...(users.get(file.path) || []), ...(prev?.related_notes || []).filter(p => unread.has(p))]);
+      const related = new Set([...users.get(file.path), ...(prev?.related_notes || []).filter(p => unread.has(p))]);
       return { path: file.path, original_names: [...new Set([...(prev?.original_names || []), file.name])], related_notes: [...related].sort(), bytes: file.stat?.size || 0 };
     }).sort((a, b) => a.path.localeCompare(b.path));
     this.names.clear();
