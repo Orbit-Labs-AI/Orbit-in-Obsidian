@@ -14,7 +14,7 @@
 
 | 开发版 | 日期 | 发布 | 带来了什么 |
 | --- | --- | --- | --- |
-| dev.23 | 准备中 | — | 对整个套件做了一次深度检查：修复同步可能弄丢或带回文字、权限没有生效、同步一直卡住等问题，以及十个插件和安装器里的许多小问题。 |
+| dev.23 | 2026-12-23 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.23) | 对整个套件做了一次深度检查：修复同步可能弄丢或带回文字、权限没有生效、同步一直卡住等问题，以及十个插件和安装器里的许多小问题。 |
 | dev.22 | 2026-12-11 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.22) | 审阅决策跟随带有其审阅提示行的页面，文档生命周期只报告需要有人决定的事项。 |
 | dev.21 | 2026-12-08 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.21) | 看板与团队动态共用一个标签页、复制评论、点击即可重新选择的成员头像、搁置任务笔记的说明、多页删除只弹一个对话框，以及已读动态不再变回未读。 |
 | dev.20 | 2026-12-04 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.20) | 记录页面优先级、权限、编辑者和编号的共享记录（`records/tasks-db/`）、从通知直达看板内嵌任务/决策详情视图、维护者专属 `.gitattributes` 保护、Orbit Projects 智能绑定与 PR/议题详情全面升级、个人效率版扩展（6 离线核心 + 2 可选联网插件、独立 Orbit PDF、选择记录）、中英文功能全景手册、深度代码瘦身、性能优化，以及 368 项团队实证问题修复（另含个人版 68 项修复）。 |
@@ -38,7 +38,7 @@
 | dev.2 | 2026-10-30 | — | Orbit Notify 的验收提醒、Agent 标记和投票结束改为动态；评论栏跟随视图。 |
 | dev.1 | 2026-10-30 | — | 管理员立即生效；Orbit Identity 的文字宽度滑块。 |
 
-### 开发版 0.1.0-dev.23（准备中）
+### 开发版 0.1.0-dev.23（2026-12-23）
 
 这个开发版来自对整个套件的一次深度检查，修复了 470 个问题。对你最重要的是：
 

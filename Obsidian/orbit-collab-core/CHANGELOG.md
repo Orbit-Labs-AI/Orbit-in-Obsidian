@@ -14,7 +14,7 @@ Version 0.1.0 is in development: these are the changes since 0.0.9 (2026-10-29),
 
 | Build | Date | Published | What it brought |
 | --- | --- | --- | --- |
-| dev.23 | in preparation | — | A deep review of the whole suite: repairs for text that a sync could lose or bring back, for permissions that did not hold, for syncs that stayed stuck, and for many smaller defects in all ten plugins and the installers. |
+| dev.23 | 2026-12-23 | [pre-release](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.23) | A deep review of the whole suite: repairs for text that a sync could lose or bring back, for permissions that did not hold, for syncs that stayed stuck, and for many smaller defects in all ten plugins and the installers. |
 | dev.22 | 2026-12-11 | [pre-release](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.22) | Review decisions follow the page that carries their review line, and the document lifecycle reports only what a person must decide. |
 | dev.21 | 2026-12-08 | [pre-release](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.21) | Board and Team activity in one tab, Copy comment, member circles that choose again, explained set-aside task notes, one dialog for a multi-page delete, and read activity that stays read. |
 | dev.20 | 2026-12-04 | [pre-release](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.20) | A shared record for the priority, permission, editors and ID of pages (`records/tasks-db/`), in-Board task and decision detail views routed from Notify, maintainer-only `.gitattributes` protection, Orbit Projects overhaul with smart binding and upgraded PR/Issue rendering, Personal edition expansion (6 offline core + 2 optional network plugins, standalone Orbit PDF, Choice Log), complete bilingual feature catalog, deep code slimming, performance overhaul, and 368 verified Team bug fixes (plus 68 Personal fixes). |
@@ -38,7 +38,7 @@ Version 0.1.0 is in development: these are the changes since 0.0.9 (2026-10-29),
 | dev.2 | 2026-10-30 | — | Acceptance reminders, agent marks and ended votes as news in Orbit Notify; the comment bar follows the view. |
 | dev.1 | 2026-10-30 | — | Admins act at once; Orbit Identity's text width slider. |
 
-### Development build 0.1.0-dev.23 (in preparation)
+### Development build 0.1.0-dev.23 (2026-12-23)
 
 This build comes from a deep review of the whole suite and brings 470 fixes. What matters most to you:
 
