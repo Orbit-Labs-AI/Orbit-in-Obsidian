@@ -135,3 +135,27 @@ test("a name in the private folder never reaches the team, although a comment wa
   assert.deepEqual(await commit(), [["A private", `R100 ${PLAN} ${MOVED}`]]);
   assert.doesNotMatch(alice.git("log", "--name-only", "--format="), /Private/);
 });
+
+for (const [what, from, to] of [["a page", PLAN, "notes/Plan.md"], ["its folder", "notes", "Notes"]]) {
+  const NEW = PLAN.replace(from, to);
+  test(`a comment written right before ${what} gets another letter case goes out first, and the new letter case with the next commit`, async t => {
+    const { alice, rename, record, commit, meet, everywhere } = await teamOf(t), before = await record("before", PLAN);
+    if (from === PLAN) await rename(from, to);
+    else {
+      alice.rename(from, to);
+      alice.engine.noteRenames([PLAN, DRAFT, OTHER].map(path => [path, path.replace(from, to)]));
+    }
+    const after = await record("after", NEW);
+    assert.deepEqual([await commit(), alice.status().skipped, alice.engine.dirty], [[["A after", "A before"]], [], true]);
+    assert.ok((await commit()).flat().includes(`R100 ${PLAN} ${NEW}`));
+    await meet();
+    await everywhere([[before, NEW], [after, NEW]]);
+  });
+}
+
+test("a comment that cannot go out holds the new letter case of its page back for one step only", async t => {
+  const NEW = "notes/Plan.md", { alice, rename, record, commit } = await teamOf(t, { hooks: { filterCommit: async list => ({ stage: list.map(({ path }) => path).filter(path => !path.includes("/log/events/")), revert: [] }) } });
+  await record("held", PLAN);
+  await rename(PLAN, NEW);
+  assert.deepEqual([await commit(), await commit(), alice.status().skipped], [[], [[`R100 ${PLAN} ${NEW}`]], []]);
+});
