@@ -110,6 +110,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Stored on the other task: remove it there.": "记录在另一项任务上，请在那里移除。",
   "Created the task. These subtasks could not be attached: {items}": "任务已创建，但以下子任务未能加入：{items}",
   "These tasks could not become subtasks: {items}": "以下任务未能成为子任务：{items}",
+  "The account changed, so these tasks were left as they are: {items}": "账户已切换，以下任务没有改动：{items}",
   "“{title}” changed since it was displayed. Review it and try again.": "“{title}”在显示后已被修改，请查看后重试。",
   "A task cannot be related to itself.": "任务不能与自身建立关系。",
   "This task has unresolved conflicts. Resolve them first.": "该任务有未解决的冲突，请先解决。",

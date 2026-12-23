@@ -57,6 +57,45 @@ describe("where the page is that a comment was begun on", () => {
     await assert.rejects(d.find(bound), { message: GONE });
   });
 
+  it("is nowhere once it was moved and then deleted there, and not the page that took its last name", async t => {
+    const d = await desk(t), bound = d.bind();
+    await d.drop(A); await d.put(B, "plan");
+    await d.commit(rename(A, B));
+    await d.drop(B);
+    await d.commit(remove(B));
+    await d.put(B, "another page");
+    await d.commit(add(B, "another page"));
+    assert.deepEqual([d.pages.placeOf(bound), d.pages.isAt(bound, B), d.pages.isAt(bound, A)], ["", false, null]);
+    await assert.rejects(d.find(bound), { message: GONE });
+  });
+
+  it("is its own name again once it was renamed and renamed back, although the file is a new one and its text has changed", async t => {
+    const d = await desk(t), bound = d.bind();
+    await d.drop(A); await d.put(B, "plan");
+    await d.commit(rename(A, B));
+    await d.drop(B); await d.put(A, "plan, edited");
+    await d.commit(rename(B, A, "plan, edited"));
+    assert.deepEqual([d.pages.placeOf(bound), d.pages.isAt(bound, A), (await d.find(bound)).raw], [A, true, "plan, edited"]);
+  });
+
+  it("is nowhere when a file was deleted and another one written at its name before anything was committed", async t => {
+    const d = await desk(t), bound = d.bind();
+    await d.drop(A); await d.put(A, "another page");
+    assert.deepEqual([d.pages.placeOf(bound), d.pages.isAt(bound, A)], ["", null]);
+    await assert.rejects(d.find(bound), { message: GONE });
+  });
+
+  it("does not go on with the next page of its name when that one is renamed in this app, also after a restart", async t => {
+    const d = await desk(t), bound = d.bind();
+    bound.file = null;
+    await d.drop(A);
+    await d.commit(remove(A));
+    await d.put(A, "new plan");
+    await d.commit(add(A, "new plan"));
+    await d.move(A, C);
+    assert.deepEqual([bound.path, d.pages.placeOf(bound), d.pages.isAt(bound, C)], [A, "", false]);
+  });
+
   it("follows a rename in this app at once, and further when a colleague's commit takes the page on", async t => {
     const d = await desk(t), bound = d.bind();
     await d.move(A, B);

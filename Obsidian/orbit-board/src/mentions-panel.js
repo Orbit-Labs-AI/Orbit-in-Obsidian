@@ -1,12 +1,12 @@
 "use strict";
 
-const { Component } = require("obsidian");
+const { Component, Notice } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { canEdit } = require("../../orbit-collab-core/permissions");
 const { parseFenceOpen, isFenceClose } = require("../../orbit-core/markdown/fences");
 const {
-  pluginApi, conflicted, friendly, fileName, richText, hierarchy, assigneesOf, errorText, collator,
+  pluginApi, conflicted, friendly, fileName, richText, hierarchy, assigneesOf, errorText, unpinnedText, collator,
   memberLabelMap, MENTION_KINDS, MEMBER_ROOT, docPolicyOf, noteAccessRefusal,
   taskCreateTargetPath, kitLoading, same,
 } = require("./ui");
@@ -313,12 +313,13 @@ async function linkMention(plugin, record, onLinked = null) {
     const hint = r.source?.personal ? taskRefusal(plugin, r, snapshot)?.text : t("Only tasks in member task notes can link mentions.");
     return hint ? { ...taskItem(r), disabled: true, hint } : taskItem(r);
   };
-  const send = (live, task, options) => live.workspace.linkMention(record.id, task.id, options.expectedHeads, true, options);
+  const notes = [], send = (live, task, options) => live.workspace.linkMention(record.id, task.id, options.expectedHeads, true, { ...options, notes });
   pickTasks(plugin.app, {
     tasks, title: t("Link to task"), applyLabel: t("Link"), describe,
     onApply: async id => {
       await writeTask(plugin, id, { add: { mentions: [record.id] }, send });
       onLinked?.();
+      if (notes.length) new Notice(unpinnedText(notes.at(-1)), 10000);
     },
   });
 }
