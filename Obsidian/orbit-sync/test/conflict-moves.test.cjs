@@ -51,6 +51,16 @@ test("a page that has the old name by now is neither changed nor deleted, and it
   }
 });
 
+test("two notes that swapped their names keep their own conflicts, and a note that was renamed there and back keeps its own", async t => {
+  const c = await withMoves(t), [first, second, third] = ["notes/passage.md", "notes/deleted.md", "notes/property.md"], away = "notes/away.md", rename = RENAMES["the member, a moment ago"];
+  for (const [from, to] of [[first, away], [second, first], [away, second], [third, away], [away, third]]) await rename(c, from, to);
+  await c.choose(first, "theirs");
+  assert.deepEqual([c.text(second), c.text(first)], [VERSIONS[first].theirs, VERSIONS[second].ours]);
+  await c.choose(third, "theirs");
+  await c.choose(second, "theirs");
+  assert.deepEqual([c.text(third), c.text(first), c.text(second)], [VERSIONS[third].theirs, null, VERSIONS[first].theirs]);
+});
+
 test("who may settle the conflict of a renamed file is asked for the place where it is now", async t => {
   const c = await withMoves(t, path => (path.startsWith("plans 2027/") ? { ok: false, reason: "folder", owners: ["anna"], enforced: true } : { ok: true }));
   for (const [file, choices] of Object.entries(CHOICES)) {
