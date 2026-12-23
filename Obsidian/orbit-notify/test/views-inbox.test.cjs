@@ -258,7 +258,7 @@ test("a row of an archived page keeps the page's last name as its title and show
   const row = view.contentEl.querySelector(".orbit-notify-row:not(.is-snapshot)");
   assert.equal(row.querySelector(".orbit-notify-card-title").textContent, "Launch plan", "not just 'Page no longer available'");
   assert.equal(row.querySelector(".orbit-document-state")?.dataset.documentState, "archived");
-  const listed = await plugin.listRequest();
+  const listed = await plugin.agentRequests.listRequest();
   assert.equal(listed.activity.find(item => item.path === "Notes/Launch plan.md")?.state, "archived", "notify.list marks the row with its page's state");
   const title = "__Review__" + "LongName".repeat(18);
   const review = { id: hex(9), kind: "page", targetId: "Notes/" + title + ".md", category: "page-review", archivedAt: env.clock.now(), title };

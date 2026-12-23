@@ -38,14 +38,6 @@
   "stand-in-printing": {
     "orbit-comments/test/comments-popover.test.mjs": [
       "host without a name"
-    ],
-    "orbit-comments/test/comments-structure-guard.test.mjs": [
-      "document without a name",
-      "element without a name"
-    ],
-    "orbit-comments/test/comments-wave3.test.mjs": [
-      "app instance.app",
-      "app plugin.app"
     ]
   }
 }

@@ -96,6 +96,20 @@ function writeTask(plugin, id, change, { actor = actorOf(plugin) } = {}) {
   });
 }
 
+async function eachTask(plugin, ids, change, { actor = actorOf(plugin), failed = error => { throw error; } } = {}) {
+  const byId = taskIndexOf(plugin.snapshot().tasks)?.byId, titleOf = id => plainTitleOf(byId?.get(id) || { values: {} });
+  for (const [at, id] of ids.entries()) {
+    try {
+      plugin.assertActor(actor);
+      await change(id, actor);
+    } catch (error) {
+      if (error.code === "account") return t("The account changed, so these tasks were left as they are: {items}", { items: ids.slice(at).map(titleOf).join(t(", ")) });
+      failed(error, titleOf(id));
+    }
+  }
+  return "";
+}
+
 async function createTask(plugin, { values, candidate = null, create, actor = actorOf(plugin) }) {
   const api = await readyFor(plugin, actor);
   const path = taskCreateTargetPath(plugin.app, api, plugin.snapshot(), values, { candidate });
@@ -107,4 +121,4 @@ async function createTask(plugin, { values, candidate = null, create, actor = ac
   return created;
 }
 
-module.exports = { writeTask, createTask };
+module.exports = { writeTask, eachTask, createTask };

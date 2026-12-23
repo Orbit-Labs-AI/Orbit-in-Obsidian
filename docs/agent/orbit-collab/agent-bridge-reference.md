@@ -44,7 +44,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 | `FAILED` | Any other failure. Read the message; do not repeat a write whose result is unknown. |
 
 4. After `TRANSPORT_ERROR` a write may have happened. Read the item before you repeat anything.
-5. Not every refusal has the right code yet. `FAILED` also comes when nothing was written, for example in `document.create`, `document.update`, `task.`, `comment.`, `review.`, `lifecycle.`, in archiving, deleting and restoring, in `workspace.canvas`, `board.layout.set`, `projects.set`, `sync.access` and `notify.resend`. The message then names the reason. If it says that something has changed, read it again and decide anew; for a missing right, ask the people in charge.
+5. Not every refusal has the right code yet. `FAILED` also comes when nothing was written, for example in `document.create`, `document.update`, `task.`, `review.`, `lifecycle.`, in archiving, deleting and restoring, in `workspace.canvas`, `board.layout.set`, `comment.open`, `projects.set`, `sync.access` and `notify.resend`. The message then names the reason. If it says that something has changed, read it again and decide anew; for a missing right, ask the people in charge.
 6. `document.create` and `document.update` answer `NOT_READY` when a path leaves the vault or is missing.
 
 ## Rules for all requests
@@ -143,7 +143,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 | `task.update` | `id`, `patch`, `expectedHeads` | Changes the fields in `patch`; a list replaces the whole old list. Answers the task |
 | `task.toggle` | `id`, `expectedHeads`, `done` | Completes a task or to-do, or opens it again. With `done` it does nothing when that is the state already. Answers the task |
 | `task.accept` | `id`, `values` | Makes a task from a mention or request; its text stays in the page. If one was made before, answers that one. `values` may hold `title`, `description`, `assignees`, `priority`, `due`, `labels`, `project`, `cycle` and `status` |
-| `task.link` | `id`, `taskId`, `expectedHeads` | Says that the task `taskId` deals with the mention `id`. `expectedHeads` are those of the task. Answers the task |
+| `task.link` | `id`, `taskId`, `expectedHeads` | Says that the task `taskId` deals with the mention `id`. The mention first gets a lasting ID in its page; if the page cannot take one, the link is made all the same, but ends when the text or the path changes. `expectedHeads` are those of the task. Answers the task |
 | `task.unlink` | `id`, `taskId`, `expectedHeads` | Takes that back, also when the mention is gone |
 | `board.layout.get` | none | The whiteboard: `{ nodes, revision }`, each node with `id`, `x`, `y` and `at` |
 | `board.layout.set` | `nodes` | Moves cards: `nodes` of `{ id, x, y, at, base }`. `base` is the position that you saw, or `null`. If a card was moved since, it stays and stands under `conflicts`. Answers `{ path, changed }` |
@@ -301,7 +301,7 @@ The older requests work with anchors. They also reach the discussions of tasks a
 
 ## Older builds
 
-- Up to 0.1.0-dev.22 most `comment.` requests ignore a parameter that they do not know.
+- Up to 0.1.0-dev.22 most `comment.` requests ignore a parameter that they do not know, and many of their refusals answer `FAILED`, although nothing was written.
 - Up to 0.1.0-dev.22 `document.reviewers` without `set` removes all reviewers, and `document.update` knows no `policyRevision`.
 - Up to 0.1.0-dev.22 `access.check` answers `ok: true` for a restricted page when its path begins with `./` or holds a `\`.
 - Up to 0.1.0-dev.22 `board.layout.set` knows no `base`: the later move wins.

@@ -44,7 +44,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 | `FAILED` | 其他任何失败。看消息；结果不明的写入不要重复。 |
 
 4. 收到 `TRANSPORT_ERROR` 时，写入可能已经发生。重复任何操作之前，先读取条目。
-5. 并非每次拒绝都有合适的代码。什么都没有写入时也可能是 `FAILED`，例如 `document.create`、`document.update`、`task.`、`comment.`、`review.`、`lifecycle.`，归档、删除和恢复，以及 `workspace.canvas`、`board.layout.set`、`projects.set`、`sync.access` 和 `notify.resend`。这时消息会写明原因。如果说有内容变了，就重新读取，再作决定；如果是没有权限，就去问负责人。
+5. 并非每次拒绝都有合适的代码。什么都没有写入时也可能是 `FAILED`，例如 `document.create`、`document.update`、`task.`、`review.`、`lifecycle.`，归档、删除和恢复，以及 `workspace.canvas`、`board.layout.set`、`comment.open`、`projects.set`、`sync.access` 和 `notify.resend`。这时消息会写明原因。如果说有内容变了，就重新读取，再作决定；如果是没有权限，就去问负责人。
 6. 路径越出知识库或没有给出时，`document.create` 和 `document.update` 回答 `NOT_READY`。
 
 ## 所有请求的规则
@@ -143,7 +143,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 | `task.update` | `id`、`patch`、`expectedHeads` | 修改 `patch` 里的字段；列表会整个替换旧的列表。回答任务 |
 | `task.toggle` | `id`、`expectedHeads`、`done` | 完成任务或待办，或者重新打开它。给出 `done` 时，如果已经是这个状态，就什么都不做。回答任务 |
 | `task.accept` | `id`、`values` | 把提及或请求转为任务，页面里的文字不变。如果已经转过，就回答那个任务。`values` 可以有 `title`、`description`、`assignees`、`priority`、`due`、`labels`、`project`、`cycle` 和 `status` |
-| `task.link` | `id`、`taskId`、`expectedHeads` | 写明提及 `id` 由任务 `taskId` 处理。`expectedHeads` 是任务的。回答任务 |
+| `task.link` | `id`、`taskId`、`expectedHeads` | 写明提及 `id` 由任务 `taskId` 处理。提及所在的页面会先写入固定编号；无法写入时照样关联，但文字或路径一变，关联就会断开。`expectedHeads` 是任务的。回答任务 |
 | `task.unlink` | `id`、`taskId`、`expectedHeads` | 撤回这种关联，提及已经不在时也可以 |
 | `board.layout.get` | 无 | 白板：`{ nodes, revision }`，每个节点有 `id`、`x`、`y` 和 `at` |
 | `board.layout.set` | `nodes` | 移动卡片：`nodes` 是一组 `{ id, x, y, at, base }`。`base` 是你看到的位置，没有时写 `null`。在那之后有人移动过的卡片留在原处，并列在 `conflicts` 里。回答 `{ path, changed }` |
@@ -301,7 +301,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 
 ## 旧版本
 
-- 0.1.0-dev.22 及之前，多数 `comment.` 请求会忽略不认识的参数。
+- 0.1.0-dev.22 及之前，多数 `comment.` 请求会忽略不认识的参数；它们拒绝时常常回答 `FAILED`，尽管什么都没有写入。
 - 0.1.0-dev.22 及之前，没有 `set` 的 `document.reviewers` 会去掉所有审阅人；`document.update` 不认识 `policyRevision`。
 - 0.1.0-dev.22 及之前，路径以 `./` 开头或带有 `\` 时，`access.check` 对受限的页面也回答 `ok: true`。
 - 0.1.0-dev.22 及之前，`board.layout.set` 不认识 `base`：以后移动的为准。

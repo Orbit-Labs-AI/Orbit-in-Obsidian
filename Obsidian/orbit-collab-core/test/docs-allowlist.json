@@ -780,7 +780,6 @@
       "bold: `status: review`": 1,
       "bold: `task-graph.js`": 1,
       "bold: `task.create` with `children` (0.1.0-dev.5).": 1,
-      "bold: `trail(path, {since, gone, slack})`": 1,
       "bold: `ui-charts.js`": 1,
       "bold: `ui-kit.js`": 1,
       "bold: `ui-widgets.js`": 1,
