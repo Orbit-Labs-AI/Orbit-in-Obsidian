@@ -99,7 +99,7 @@ If the page with a vote is deleted and no other page shows it, the vote is archi
 
 Every team starts with format 1, which is described above. The tie-breaker can turn on **Decision format 2 (editing and links)** in the settings of Orbit Identity, under **Team decisions**. First, everybody should update Orbit: a member whose build does not know the format cannot vote, comment or change tasks. The list in the settings shows who is missing. The team cannot go back to format 1.
 
-- **Edit** changes a draft or a running vote: the question, the options, the rules, the voters and the deadline. Before you save, you see whose vote becomes void. If the question or the options have changed, the card asks everybody who voted to **Check your vote**: they choose again, or click **Keep my choice**.
+- **Edit** changes a draft or a running vote: the question, the options, the rules, the voters and the deadline. Before you save, you see whose vote becomes void. If the question or the options have changed, the card asks everybody who voted to **Check your vote**: they choose again, or click **Keep my choice**. If somebody else has changed the same field meanwhile, you see their version and first choose **Use the newer version** or **Keep mine**.
 - **Add link** connects the vote with tasks, pages and other decisions, for example with **Supersedes a decision…**.
 - After the deadline the votes are counted for 2 minutes, and the card says **Counting**. If nobody or too few have voted, voting goes on for 3 more days, at most 3 times.
 - The tie-breaker decides ties in all votes, also without being a maintainer. If you end a tied vote, voting stops, and the tie waits for the tie-breaker.

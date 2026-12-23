@@ -211,7 +211,7 @@ Agent 的请求会用 `detail` 给出第二列里的词。
 | `decision.edit`、`decision.link`、`decision.end`、`decision.tiebreak`、`decision.open`、`decision.conclude`、`decision.apply`、`decision.delete` | 所有者和拍板成员的各个步骤 |
 | `team.get`、`team.set` | 团队设置 |
 
-含有投票块的页面出现或消失时，`orbit-collab:changed` 也会写明是哪项决策；团队设置有变化时，会触发 `orbit-team:changed`。各个请求见[桥接参考](../agent-bridge-reference.md)（英文）。
+含有投票块的页面出现或消失时，`orbit-collab:changed` 也会写明是哪项决策；团队设置有变化时，会触发 `orbit-team:changed`。各个请求见[桥接参考](../agent-bridge-reference.zh-CN.md)。
 
 ## 旧版本
 

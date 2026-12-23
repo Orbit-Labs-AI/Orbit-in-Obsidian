@@ -28,6 +28,7 @@ The upper pane holds the folders that everybody needs, the middle pane the other
 - **Unified view**, beside the tabs at the top of the sidebar, puts all files into one list. **Split view** brings the panes back.
 - If the panes are gone, click **Split view** or run **Show Agent section**.
 - This device remembers the heights, the folded panes and the folder that each pane shows.
+- Icons that you set with the plugin Iconic show in the panes, too.
 
 ## When you cannot find a file
 

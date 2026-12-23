@@ -96,7 +96,7 @@ added: 2026-12-23
 | `reviews.transition(path, to, { expected })`、`reviews.request(path)`、`reviews.ensureDecision(path)` | 做一步；申请审阅；进行中的审阅的决策 |
 | `reviews.owns(path, id)`、`reviews.pageOf(id)` | 一项决策是否属于某个页面，只能推测时为 `null`；带有它的提示行的页面 |
 | `reviews.timeline(path)`、`openTrajectory(app, path)` | 来自 Git、审阅意见和评论的历史；**审阅轨迹**对话框 |
-| `review.list`、`review.request`、`review.revised`、`review.timeline` | Agent 的[请求](../agent-bridge-reference.md)（英文） |
+| `review.list`、`review.request`、`review.revised`、`review.timeline` | Agent 的[请求](../agent-bridge-reference.zh-CN.md) |
 
 `orbit-reviews:changed` 会写明是哪个页面；没有写明时，任何页面都可能变了。
 
