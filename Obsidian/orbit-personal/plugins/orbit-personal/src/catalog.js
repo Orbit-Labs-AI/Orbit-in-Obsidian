@@ -42,4 +42,8 @@ module.exports = Object.freeze({
   "The task was not saved, because its file could not be written. Try again.": "任务没有保存：写不进任务文件。请再试一次。",
   "A checkbox in a note is open, done or canceled. Use a task for any other status.": "笔记里的复选框只有未完成、已完成和已取消三种状态。要用别的状态，请新建任务。",
   "the file cannot be read": "文件读不出来",
+  "This task is a note. Delete the note to remove the task.": "这个任务就是一篇笔记。要移除任务，请删除这篇笔记。",
+  "Snapshot. Move cards freely; positions and captions do not change the tasks. Edit the linked note or use Orbit Board. Export again for a fresh layout; this file is never overwritten.": "这是一份快照。卡片可以随意移动，位置和文字都不会改动任务。要修改任务，请编辑关联的笔记或使用 Orbit Board。想要新的排版就再导出一次，这个文件不会被覆盖。",
+  "The linked note is below.": "关联的笔记在下方。",
+  "blocks": "前置",
 });

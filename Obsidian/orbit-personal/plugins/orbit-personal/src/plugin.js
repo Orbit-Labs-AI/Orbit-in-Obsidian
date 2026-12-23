@@ -1,7 +1,7 @@
 "use strict";
 const { Plugin, Notice, setIcon, TFile } = require("obsidian");
 const { newId } = require("../../../core/constants");
-const { WorkspaceService } = require("./workspace");
+const { WorkspaceService, TASK_FIELDS } = require("./workspace");
 const { ReminderService } = require("./reminders");
 const { ReviewService } = require("./review");
 const { ChoiceService } = require("./choice-service");
@@ -106,6 +106,11 @@ function scopePatch(args) {
     throw new Error(t("scope.set takes watchedFolders and excludedFolders, each a list of vault folders."));
   }
   return { ...args };
+}
+
+function taskValues(values) {
+  if (!values || typeof values !== "object" || Array.isArray(values) || Object.keys(values).some(key => !TASK_FIELDS.includes(key))) throw new Error(t("Unsupported native task field."));
+  return values;
 }
 
 class OrbitPersonalPlugin extends Plugin {
@@ -290,7 +295,7 @@ class OrbitPersonalPlugin extends Plugin {
       if (!this.started) throw new Error(this.issues.startup || t("Orbit in Obsidian Personal is still starting. Try again in a moment."));
       return;
     }
-    await this.workspaceService.scan();
+    await this.workspaceService.refresh();
     this.changed();
   }
   async settle() {
@@ -363,12 +368,12 @@ class OrbitPersonalPlugin extends Plugin {
       case "workspace.canvas": this.assertReady(); return ws.exportCanvas(args.ids, { title: args.title });
       case "workspace.migrate": this.assertReady();
       return ws.migrateFromMarkdown(args.path || place("tasks"), { dryRun: args.dryRun === true });
-      case "task.create": this.assertReady(); return ws.createTask(args.values);
+      case "task.create": this.assertReady(); return ws.createTask(taskValues(args.values));
       case "task.update":
         this.assertReady();
         if (!ws.get(args.id)) throw new Error(t("Task no longer exists; update cannot create it."));
         if (!Array.isArray(args.expectedHeads)) throw new Error(t("Query the task, then provide expectedHeads for a guarded update."));
-        return ws.updateTask(args.id, args.patch, { expectedHeads: args.expectedHeads });
+        return ws.updateTask(args.id, taskValues(args.patch), { expectedHeads: args.expectedHeads });
       case "task.toggle": this.assertReady(); return ws.toggleTask(args.id, args.expectedHeads);
       case "task.link": case "task.unlink": this.assertReady();
       return ws.linkDocument(args.taskId, args.path, args.expectedHeads, operation === "task.link");

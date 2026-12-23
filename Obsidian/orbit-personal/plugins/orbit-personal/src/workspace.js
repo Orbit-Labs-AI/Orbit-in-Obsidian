@@ -11,7 +11,7 @@ const { STATUSES, PRIORITIES, validDueDate, taskDocumentKind, isPersonalTaskPath
 const { refusal } = require("../../../core/task-graph");
 const { fileText, isAbsent } = require("../../../../orbit-core/storage/absent");
 const { storeRetry } = require("../../../../orbit-core/storage/store-retry");
-const { archivedPath, renamedPath } = require("../../../../orbit-core/storage/vault-paths");
+const { archivedPath, atomicWriteFile, renamedPath } = require("../../../../orbit-core/storage/vault-paths");
 const { readRecord } = require("../../../../orbit-core/runtime/record-file");
 const { onQuit } = require("../../../../orbit-core/runtime/quit");
 const { rewriteNote } = require("../../../../orbit-core/storage/open-editor");
@@ -29,6 +29,8 @@ const BOX_MARKS = Object.freeze({ todo: " ", done: "x", canceled: "-" });
 const deterministicUuid = seed => digest(seed).slice(0, 30).replace(/^(.{8})(.{4})(.{3})(.{3})(.{12})$/, "$1-$2-4$3-8$4-$5");
 const hiddenSegment = p => String(p || "").split("/").some(s => s.startsWith("."));
 const normFolder = f => String(f || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+const TASK_FIELDS = Object.freeze(["title", "description", "status", "priority", "due", "labels", "project", "cycle", "parentId", "related", "blockedBy",
+  "links", "note", "rank", "archived", "createdAt", "updatedAt"]);
 const STOPPED = "Orbit in Obsidian Personal is not running. Enable it and try again.";
 const CHANGED_ELSEWHERE = "Task changed after display; review before saving.";
 const conflict = () => Object.assign(new Error(t(CHANGED_ELSEWHERE)), { code: "CONFLICT" });
@@ -72,6 +74,10 @@ function normalizeValues(raw = {}, prev = null) {
   });
 }
 
+function checkInput(values) {
+  if (oneLine(values.title).length > TITLE_LIMIT) throw new Error(t("Enter a title of 1–300 characters on one line."));
+  if (values.rank !== undefined && !Number.isFinite(values.rank)) throw new Error(t("Invalid rank."));
+}
 const changedFields = (before, after) => Object.keys(after).filter(key => !["createdAt", "updatedAt"].includes(key) && stable(before[key]) !== stable(after[key]));
 const only = (values, keys) => Object.fromEntries(keys.filter(key => Object.hasOwn(values, key)).map(key => [key, values[key]]));
 function foldTaskEvents(events) {
@@ -286,6 +292,16 @@ class WorkspaceService {
       this.rebuild();
     });
   }
+  refresh() {
+    return this.enqueue(async () => {
+      await this.loadDb();
+      await this.scanInternal();
+    });
+  }
+  forget() {
+    this.fileCache.clear();
+    this.historyStore.reset();
+  }
   scheduleDbReload(delay = 80) {
     if (this.disposed) return;
     clearTimeout(this.dbTimer);
@@ -463,7 +479,7 @@ class WorkspaceService {
     return this.save(async () => {
       const id = forcedId && UUID.test(forcedId) ? forcedId : newId();
       if (this.records.has(id)) throw new Error(t("Task already exists; nothing was overwritten."));
-      if (oneLine(values.title).length > TITLE_LIMIT) throw new Error(t("Enter a title of 1–300 characters on one line."));
+      checkInput(values);
       const norm = normalizeValues(values);
       this.assertRelations(id, norm);
       const at = this.stampFor(id);
@@ -481,7 +497,7 @@ class WorkspaceService {
       if (!current) throw new Error(t("Personal task no longer exists."));
       if (expectedHeads && !sameHeads(current.heads, expectedHeads)) throw conflict();
       const patch = typeof change === "function" ? change(current.values) : change || {};
-      if (patch.title !== undefined && oneLine(patch.title).length > TITLE_LIMIT) throw new Error(t("Enter a title of 1–300 characters on one line."));
+      checkInput(patch);
       if (current.source.kind === "checkbox") return this.writeCheckbox(current, patch);
       this.assertRelations(id, normalizeValues(patch, current.values), current.values);
       return this.writeTask(current, patch, this.stampFor(id));
@@ -514,6 +530,7 @@ class WorkspaceService {
   }
   removeTask(id) {
     return this.save(async () => {
+      if (this.vaultRecords.get(id)?.source.kind === "document-task") throw new Error(t("This task is a note. Delete the note to remove the task."));
       const current = this.dbRecords.get(id);
       if (!current) return false;
       await this.appendDbEvent({ schema: 1, op: "delete", id, at: this.stampFor(id), rev: (Number(current.heads[0]) || 0) + 1 });
@@ -524,6 +541,7 @@ class WorkspaceService {
     });
   }
   linkDocument(taskId, notePath, expectedHeads, link = true) {
+    if (link && !/\.md$/i.test(notePath || "")) return Promise.reject(new Error(t("Provide the task id and the path of a Markdown note.")));
     const change = ({ links }) => ({ links: link ? [...new Set([...links, notePath])] : links.filter(path => path !== notePath) });
     return this.updateTask(taskId, change, expectedHeads ? { expectedHeads } : {});
   }
@@ -600,22 +618,24 @@ class WorkspaceService {
       const device = this.plugin.deviceId?.();
       if (!device) return { nodes: [] };
       const p = stateFile(boardLayout.STATE_NAME, device, boardLayout.STATE_EXTENSION), adapter = this.app.vault.adapter;
-      const own = await adapter.exists(p) ? boardLayout.parse(await adapter.read(p)) : [];
-      const merged = boardLayout.merge(own, nodes, id => this.records.has(id));
-      await ensureFolder(this.app.vault, place("state"));
-      await adapter.write(p, boardLayout.serialize(merged));
+      const own = boardLayout.parse(await fileText(adapter, p));
+      const isComplete = !this.taskFilesUnread && !this.quarantinedFiles.size;
+      const merged = boardLayout.merge(own, nodes, id => !isComplete || this.records.has(id));
+      await atomicWriteFile(adapter, p, boardLayout.serialize(merged));
       return { nodes: merged };
     });
   }
   async exportCanvas(ids, opts = {}) {
-    const wanted = new Set(Array.isArray(ids) && ids.length ? ids : this.list().map(r => r.id));
+    const wanted = new Set(Array.isArray(ids) ? ids : this.list().map(r => r.id));
     const records = this.list().filter(r => wanted.has(r.id));
     const data = canvasData(records, opts);
     const title = String(opts.title || "Orbit tasks").replace(/[\\/:*?"<>|]+/g, "-").trim() || "Orbit tasks";
     const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    const outPath = `${place("canvases")}/${title} ${stamp}.canvas`;
+    const { adapter } = this.app.vault, base = `${place("canvases")}/${title} ${stamp}`;
+    let outPath = `${base}.canvas`;
+    for (let i = 2; await adapter.exists(outPath); i++) outPath = `${base} ${i}.canvas`;
     await ensureFolder(this.app.vault, place("canvases"));
-    await this.app.vault.adapter.write(outPath, `${JSON.stringify(data, null, 2)}\n`);
+    await adapter.write(outPath, `${JSON.stringify(data, null, 2)}\n`);
     return { path: outPath, count: records.length };
   }
   dispose() {
@@ -629,4 +649,4 @@ class WorkspaceService {
     this.fileCache.clear();
   }
 }
-module.exports = { WorkspaceService, DEFAULT_SCOPE, normalizeValues };
+module.exports = { WorkspaceService, DEFAULT_SCOPE, TASK_FIELDS, normalizeValues };
