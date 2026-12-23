@@ -17,7 +17,7 @@ const {
   adminState, documentLinks, taskFields, holdsRelated, plainTitleOf, memberTaskNotePath,
   noteAccessRefusal, taskCreateTargetPath,
 } = require("./ui");
-const { shownOf, asStored } = require("./task-change");
+const { shownOf, storedSet } = require("./task-change");
 const { taskRefusal } = require("./task-rights");
 const { writeTask, eachTask, createTask } = require("./task-write");
 const {
@@ -704,7 +704,7 @@ class TaskEditorModal extends BoardModal {
     if (this.inline) for (const k of Object.keys(set)) if (!INLINE_FIELDS.has(k) && k !== "assignees") delete set[k];
     for (const f of ["parentId", "permission", "archived"]) if (!Object.hasOwn(this.base, f) && same(this.rawField(f), this.initialControls[f])) delete set[f];
     const shown = shownOf(this.record, Object.keys(set).filter(k => !cKeys.includes(k)));
-    try { return (await writeTask(plugin, id, { set: asStored(this.record, set), shown, conflicts }, { actor })).saved; }
+    try { return (await writeTask(plugin, id, { ...storedSet(this.record, set), shown, conflicts }, { actor })).saved; }
     catch (error) { throw error.fields?.length ? changedElsewhere(error.fields) : error; }
   }
 

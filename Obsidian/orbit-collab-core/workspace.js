@@ -1473,7 +1473,7 @@ class WorkspaceService {
     return intent;
   }
 
-  async writeManaged(rec, patch, action = "task-update", actor = this.actor, beforeWrite = () => {}) {
+  async writeManaged(rec, patch, action = "task-update", actor = this.actor, beforeWrite = () => {}, chosen = []) {
     this.assertWrite();
     await this.readyAccess();
     validateTaskPatch(patch);
@@ -1500,12 +1500,12 @@ class WorkspaceService {
         const known = live.values.links || [], hints = repairs ? this.metaHints(live.source.text, file.path) : [];
         const base = { ...(repairs ? this.staleRelations(live.values, hints) : null), ...patch };
         const followed = p => {
-          const at = known.indexOf(p), next = at < 0 ? p : this.follow(p, whenTaskLinked(live), hints.length === known.length ? hints[at] : null), isBeside = next !== p && patch.links.includes(next) && !known.includes(next);
-          return at < 0 || isBeside ? this.follow(p) : next;
+          const at = chosen.includes(p) ? -1 : known.indexOf(p);
+          return at < 0 ? this.follow(p) : this.follow(p, whenTaskLinked(live), hints.length === known.length ? hints[at] : null);
         };
         if (repairs && patch.links) base.links = [...new Set(patch.links.map(followed))];
         let next = updatePersonalTask(raw, rec.id, base, this.taskContext(file.path, { ...live.values, ...base }));
-        if (next !== raw) {
+        if (next !== raw || chosen.some(p => known.includes(p))) {
           const write = { ...base, updatedAt: new Date().toISOString(), updatedBy: writer };
           next = updatePersonalTask(raw, rec.id, write, this.taskContext(file.path, { ...live.values, ...write }));
         }
@@ -1561,7 +1561,8 @@ class WorkspaceService {
     assertCanEdit(rec, actor, patch);
     this.assertEditDoc(rec.source.path, this.documents.get(rec.source.path), actor);
     if (options.expectedHeads && !sameJson(options.expectedHeads, rec.heads)) fail("Task changed after display; review before saving.", "CONFLICT");
-    if (patch.links) patch.links = pageLinksMod().storedLinks(patch.links, options.movedLinks || rec.movedLinks);
+    const { storedLinks, chosenLinks } = pageLinksMod(), moved = options.movedLinks || rec.movedLinks, chosen = options.chosenLinks || chosenLinks(patch.links || [], moved);
+    if (patch.links) patch.links = storedLinks(patch.links, moved);
     this.validateRelations(id, { ...rec.values, ...patch }, rec.values);
     const stored = Array.isArray(rec.values.related) ? rec.values.related : [], related = patch.related || stored;
     const relatedNoop = has(patch, "related") && !options.beforeWrite && Object.keys(patch).length === 1 && stable(stored) === stable(related);
@@ -1571,7 +1572,7 @@ class WorkspaceService {
         const { note: _, ...props } = patch;
         await this.updateDocument(rec.source.path, props, rec.source.documentHash, options);
       } else if (rec.source.managed) {
-        await this.writeManaged(rec, patch, "task-update", actor, options.beforeWrite);
+        await this.writeManaged(rec, patch, "task-update", actor, options.beforeWrite, chosen);
       } else {
         const diffKeys = Object.keys(patch).filter(k => !sameJson(patch[k], rec.values[k]));
         if (!options.nativeToggle && patch.status && (patch.status === "done") !== (rec.values.status === "done")) {

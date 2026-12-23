@@ -17,7 +17,7 @@ const {
   commentsPlaceholder, localDay, followTasks, chip, kitControls, memberLabelMap, compareTasks, rank,
   adminState, MENTION_KINDS, documentLinks, noteName, holdsRelated, plainTitleOf,
 } = require("./ui");
-const { statusPatch, shownOf, asStored, storedLinks } = require("./task-change");
+const { statusPatch, shownOf, storedSet, storedLinks } = require("./task-change");
 const { taskRefusal } = require("./task-rights");
 const { writeTask, eachTask } = require("./task-write");
 const {
@@ -759,10 +759,10 @@ class TaskDetailPane {
   writeItems(field, before, after) { return writeTask(this.plugin, this.id, listChange(field, before, after)); }
 
   saveField(field, next, ctrl, rec, label = "", input = null) {
-    const set = asStored(rec, typeof field === "string" ? { [field]: next } : field), name = Object.keys(set)[0], displayed = shownOf(rec, Object.keys(set));
+    const { set, chosen } = storedSet(rec, typeof field === "string" ? { [field]: next } : field), name = Object.keys(set)[0], displayed = shownOf(rec, Object.keys(set));
     const save = (_value, previous) => {
       const shown = name === field && previous !== undefined ? { ...displayed, [field]: previous } : displayed;
-      return field === "labels" ? this.writeItems(field, shown.labels, next) : writeTask(this.plugin, this.id, { set, shown });
+      return field === "labels" ? this.writeItems(field, shown.labels, next) : writeTask(this.plugin, this.id, { set, chosen, shown });
     };
     const action = input ? savingControl(input, input.dataset.value ?? displayed[name], save) : save;
     void this.attempt(label || SAVE_LABELS[name] || "Save task", action, ctrl);
