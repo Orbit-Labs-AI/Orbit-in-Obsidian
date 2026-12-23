@@ -153,7 +153,7 @@ Source: `engine.js`, `engine-commit.js`, `move-steps.js`, `renames.js`, `engine-
 
 ## Conflict records
 
-1. The record is part of the merge, so every member gets it, and so is its end. `pointer` names the value in a JSON file, or the task and its part. For a file with two new names, `base`, `ours` and `theirs` hold the old name and the two new ones. If a text is above 20 KB, the other version lies beside the file as a copy instead, `copyPath`.
+1. The record is part of the merge, so every member gets it, and so is its end. `pointer` names the value in a JSON file, or the task and its part. For a file with two new names, `base`, `ours` and `theirs` hold the old name and the two new ones. For a `deleted` file that stands beside the next page of its name, `base` holds the name that was deleted, so that `keep` finds what went with it. If a text is above 20 KB, the other version lies beside the file as a copy instead, `copyPath`.
 
 | `kind` | In the vault now | `keep` | `theirs` | `both` |
 | --- | --- | --- | --- | --- |

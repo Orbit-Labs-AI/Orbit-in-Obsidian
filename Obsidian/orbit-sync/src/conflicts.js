@@ -236,7 +236,8 @@ class ConflictStore {
   }
   async tellKept(rec) {
     const names = rec.kind === "deleted" ? [rec.path] : isRenamed(rec) ? [rec.ours, rec.theirs] : [];
-    for (const path of names.map(name => this.placeOf(rec, name)).filter(Boolean)) await this.identity?.references?.keepPage?.({ path, was: rec.kind === "deleted" ? rec.path : rec.base });
+    const asOf = rec.kind === "deleted" && rec.base ? { commit: this.merges.get(rec.id) || "" } : {};
+    for (const path of names.map(name => this.placeOf(rec, name)).filter(Boolean)) await this.identity?.references?.keepPage?.({ path, was: rec.base || rec.path, ...asOf });
   }
   fileOf(rec) {
     const path = this.placeOf(rec);

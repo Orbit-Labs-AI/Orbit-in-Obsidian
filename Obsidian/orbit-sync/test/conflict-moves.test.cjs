@@ -46,6 +46,14 @@ test("Identity hears the present name of a page that stays and the one that it h
   assert.deepEqual([heard, c.text(newName(file)), c.closed(file)], [[{ path: newName(file), was: file }], VERSIONS[file].ours, true]);
 });
 
+test("Identity hears the name that was deleted, and the merge that kept the page, when the page stays under another name", async t => {
+  const c = await withMoves(t), file = "notes/deleted.md", heard = [];
+  c.app.plugins.plugins["orbit-identity"].api.references = { keepPage: async page => { heard.push(page); } };
+  await c.forge(file, { base: "notes/before.md" });
+  await c.choose(file, "keep");
+  assert.deepEqual([heard, c.closed(file)], [[{ path: file, was: "notes/before.md", commit: (await c.engine.git.text(["rev-list", "--merges", "-1", "HEAD"])).trim() }], true]);
+});
+
 test("a page that has the old name by now is neither changed nor deleted, and its rights do not count", async t => {
   const c = await withMoves(t), other = "Somebody else's page\n";
   for (const file of FILES) {

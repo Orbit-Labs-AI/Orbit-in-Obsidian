@@ -1947,7 +1947,7 @@ class SyncEngine {
           const dev = deviceFile(target), keep = dev && ((await deviceSide(target, dev)) === "ours" ? a : b);
           if (dev) await (keep ? putEntry(target, keep.mode, keep.sha) : drop(target));
           else if (a && b) await merge(target, base, await blob(a), await blob(b), a.mode, names);
-          else await keepOne(target, { base, mine: a, other: b }, names);
+          else await keepOne(target, { base, mine: a, other: b }, toOurs || toTheirs ? names : { ...names, base: r.base });
           if (!toOurs) await collision(target, left.get(target), ours); else if (!toTheirs) await collision(target, right.get(target), theirs);
           continue;
         }
