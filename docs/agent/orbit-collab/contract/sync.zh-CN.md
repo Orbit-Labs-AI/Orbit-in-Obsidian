@@ -8,7 +8,7 @@ added: 2026-12-23
 
 Orbit Sync 怎样通过 Git 共享知识库：何时提交、拉取和推送，怎样合并，向成员询问什么，以及几个程序同时写入时轮到谁。它按团队规则暂留什么，见[团队文件](team-files.zh-CN.md)。成员请看[指南](../../../human/zh-CN/orbit-collab/sync.md)。
 
-源码：`Obsidian/orbit-sync/src` 里的 `engine.js`、`engine-commit.js`、`signing.js`、`move-steps.js`、`renames.js`、`letter-case.js`、`engine-pull.js`、`git.js`、`deletions.js`、`merge.js`、`conflicts.js`、`open-notes.js`、`presence.js`、`landing.js`、`holds.js` 和 `plugin.js`；`Obsidian/orbit-core/storage/open-editor.js`、`Obsidian/orbit-core/collab/store-removals.js`、`Obsidian/orbit-collab-core/sync-hold.js`、`Obsidian/orbit-identity/src/sync-takeover.js`
+源码：`Obsidian/orbit-sync/src` 里的 `engine.js`、`engine-commit.js`、`signing.js`、`move-steps.js`、`new-records.js`、`renames.js`、`letter-case.js`、`engine-pull.js`、`git.js`、`deletions.js`、`merge.js`、`conflicts.js`、`open-notes.js`、`presence.js`、`landing.js`、`holds.js` 和 `plugin.js`；`Obsidian/orbit-core/storage/open-editor.js`、`Obsidian/orbit-core/collab/store-removals.js`、`Obsidian/orbit-collab-core/sync-hold.js`、`Obsidian/orbit-identity/src/sync-takeover.js`
 
 ## 记录
 
@@ -85,6 +85,9 @@ Orbit Sync 怎样通过 Git 共享知识库：何时提交、拉取和推送，�
 8. 同一步里既改了名又改了内容的页面，分两次提交。第一次把原来的内容原样移到新名称，Obsidian 报告过改名的其他页面也一起移；第二次是其余的改动。这样，每台设备、每个版本和 Git 自己都能确定这次移动，别处对这一页的改动也会跟过去。Obsidian 报告的名称一律换成 Git 里的写法；只有 Obsidian 随后改写的链接，才按报告的名称去认。分支只移动一次，直接越过这两次提交。两次提交的时间和 `Orbit-Editing` 行相同，所以算作一步。接手另一页名称的页面，等那一页移走之后再移，单独占一次提交，最多连续 8 次。
 9. 只改了名称时，一次提交就够。还有两种情况也只提交一次：成员可以把页面放到新位置，却不能在那里修改；文件由其他程序改名，因为 Orbit Sync 从不猜测移动。还没提交的改名，重启之后仍然有效。
 10. 名称只改了大小写时，Mac 和 Windows 上的 Git 看不出来。Obsidian 报告过这样的改名，就在其他提交之前单独提交一次，只改名称，别的都不动（`letter-case.js`）。这样每台设备都有新名称，评论、任务和权限仍属于这一页。文件夹要么连同其中每个文件一起改，要么完全不改：其中有文件在等待合并、等待回答或还没有到达时，它先等待；成员无权给其中某个文件改名时，也一直等待。`status().skipped` 会列出它，这期间写的内容以旧名称发出。协作存储、`<config>` 和团队文件保持原来的写法，因为 Orbit 按名称查找它们。在 Obsidian 以外改的大小写没有人报告，只留在这台设备上。
+11. 存储里新写的事件如果提到某一页，用的是这一页之后离开的名称，就和那次改名放在同一次提交里，不会排在后面。先后看事件里写的时间，不看文件的时间。同一次提交里，写下的内容算在改名和删除之前，所以事件不需要单独占一次提交。
+12. 事件用的如果是页面只用过一会儿的名称，或者新页面最初的名称，就先用一次提交让页面以这个名称出现。以下情况不这样做：这个名称是私有的、被 Git 忽略，或者成员无权使用；提交之前又有另一页用上它；页面又改回了先前的名称。这时，事件放在最后一次提交里。
+13. 只改大小写时，如果有新事件还用旧写法提到页面，新写法就晚一步提交。
 
 ## 等待确认的删除
 
