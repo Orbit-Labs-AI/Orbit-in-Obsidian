@@ -26,24 +26,31 @@ function seenMoves(entries, pages) {
   return moves;
 }
 
-function movesIn(entries, pages) {
-  const moves = seenMoves(entries, pages), taken = new Set(moves.values()), equal = new Map();
-  for (const { path, was, now } of entries) {
-    if ((was && now) || !hasText(was || now) || moves.has(path) || taken.has(path)) continue;
-    const { sha } = was || now;
-    if (!equal.has(sha)) equal.set(sha, { gone: [], fresh: [] });
-    equal.get(sha)[now ? "fresh" : "gone"].push(path);
-  }
+function pairEqual(moves, leaving, arriving) {
+  const taken = new Set(moves.values()), equal = new Map(), group = sha => { if (!equal.has(sha)) equal.set(sha, { gone: [], fresh: [] }); return equal.get(sha); };
+  for (const { path, was } of leaving) if (hasText(was) && !moves.has(path)) group(was.sha).gone.push(path);
+  for (const { path, now } of arriving) if (hasText(now) && !taken.has(path)) group(now.sha).fresh.push(path);
   for (const { gone, fresh } of equal.values()) for (const from of fresh.length ? gone : []) {
     const to = nearest(from, fresh);
     if (to && nearest(to, gone) === from) moves.set(from, to);
+  }
+}
+
+function movesIn(entries, pages) {
+  const moves = seenMoves(entries, pages), fresh = entries.filter(e => !e.was), reused = entries.filter(e => e.was && e.now), asked = new Set();
+  for (let leaving = entries.filter(e => !e.now); leaving.length;) {
+    pairEqual(moves, leaving, fresh);
+    pairEqual(moves, leaving, reused);
+    const targets = new Set(moves.values());
+    leaving = reused.filter(e => targets.has(e.path) && !asked.has(e.path));
+    for (const { path } of leaving) asked.add(path);
   }
   return moves;
 }
 
 async function knownMoves(git, { base, side, changes, told = null }) {
   const fresh = addedIn(changes), added = new Set(fresh), named = byKey(fresh);
-  const log = await git.text(["log", "--no-show-signature", "--no-merges", "--topo-order", "--reverse", "--no-renames", `--diff-filter=AD${told?.turn ? "M" : ""}`, "--raw", "--no-abbrev", "-z", FORMAT, `${base}..${side}`, "--"]);
+  const log = await git.text(["log", "--no-show-signature", "--no-merges", "--topo-order", "--reverse", "--no-renames", "--diff-filter=ADM", "--raw", "--no-abbrev", "-z", FORMAT, `${base}..${side}`, "--"]);
   const places = new Map(), pages = new Map(), lost = new Map(), taken = new Set();
   for (const [commit, ...fields] of log.split(COMMIT).map(part => part.split("\0").filter(Boolean))) {
     const { entries } = rawChanges(fields.map((field, i) => (i ? field : field.slice(1)))), moves = movesIn(entries, told?.pages(commit) || new Map()), targets = new Set(moves.values());

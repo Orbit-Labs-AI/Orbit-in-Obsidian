@@ -263,6 +263,21 @@ for (const [what, before, after] of [["was renamed", "archive/plan old.md", (tex
   });
 }
 
+test("another device tells by the unchanged text which page took the name of one that was renamed or deleted in the same commit", async t => {
+  const DRAFT = "notes/draft.md", OLD = "archive/plan old.md", ONE = "notes/one.md", TWO = "notes/two.md", FIVE = page => page.replace("Line 5 ", "Line five "), text12 = what => `${lines(12, what).join("\n")}\n`;
+  const files = { [PLAN]: TEXT, [DRAFT]: text12("the draft"), [ONE]: text12("page one"), [TWO]: text12("page two") }, { alice, bob, text, pages, records, rename, meet } = await teamOf(t, files);
+  rename(alice, PLAN, OLD);
+  rename(alice, DRAFT, PLAN);
+  alice.remove(ONE);
+  rename(alice, TWO, ONE);
+  for (const p of [PLAN, ONE]) bob.edit(p, FIVE);
+  await meet("alice", "bob");
+  const beside = pages().find(p => p.startsWith("notes/one (conflict bob "));
+  assert.deepEqual(pages(), [OLD, PLAN, beside, ONE].sort());
+  assert.deepEqual([OLD, PLAN, beside, ONE].map(text), [FIVE(TEXT), files[DRAFT], FIVE(files[ONE]), files[TWO]]);
+  assert.deepEqual(records().map(({ path, kind, deletedBy }) => [path, kind, deletedBy]), [[beside, "deleted", "theirs"]]);
+});
+
 test("a page that takes the name of another one within one commit takes no edit of that one", async t => {
   const DRAFT = "notes/draft.md", draft = `${lines(12, "the draft").join("\n")}\n`, { alice, bob, text, pages, records, rename, meet } = await teamOf(t, { [PLAN]: TEXT, [DRAFT]: draft });
   alice.remove(PLAN);
