@@ -49,6 +49,13 @@ class VaultFiles {
 
   makeWay(p, kept, next) { return this.swap(p, async taken => taken !== null, next, { kept: this.at(kept) }); }
 
+  async carry(from, to, oid) {
+    const isFile = await this.fs.lstat(this.at(from)).then(st => st.isFile(), err => { if (isGone(err)) return false; throw err; });
+    const [own, there] = isFile ? await Promise.all([from, to].map(p => this.fs.readFile(this.at(p)).catch(err => { if (isGone(err)) return null; throw err; }))) : [];
+    if (!own || !there || !(own.equals(there) || ((await this.look(this.at(to), to, [oid])).oid === oid && await this.replace(to, there, own)))) return null;
+    return { oid: blobOid(own, oid.length), gone: await this.replace(from, own, null).catch(() => false) };
+  }
+
   async swap(p, holds, next, { kept = "", mode = "", fresh: isNew = false }) {
     const { file, fresh, claim, discard } = await this.placesOf(randomUUID(), p);
     const retire = kept ? async taken => { await this.fs.mkdir(nodePath.dirname(kept), { recursive: true }); await move(this.fs, taken, kept); } : undefined;
@@ -142,6 +149,7 @@ class VaultFiles {
       if ([f.was, f.now].some(e => e?.mode === GITLINK)) continue;
       const there = await this.look(this.at(f.path), f.path, versionsOf(f)).catch(() => ({})), other = f.now ? await folders.obstacle(f.path).catch(() => null) : null;
       if (there.oid === null) found.set(f.path, there.raw);
+      if (there.folder && f.now && (await this.namesUnder(this.at(f.path)).catch(() => [])).some(name => !going.has(`${f.path}/${name}`))) found.set(f.path, "");
       if (other && !going.has(other.path)) found.set(other.path, "");
     }
     return found;
@@ -172,7 +180,7 @@ class VaultFiles {
       if (now?.mode === GITLINK || (!now && was?.mode !== GITLINK)) return DONE;
       const empty = await this.fs.rmdir(file).then(() => true, () => false);
       if (!now) return DONE;
-      if (!empty) return WAITS;
+      if (!empty) return isPlain(now) && now.sha !== oidOf(was) ? MINE : WAITS;
     } else if (there.oid === oidOf(now) && fitsMode(there.executable, now)) {
       if (!now) await removeEmptyFolders(this.fs, this.root, p);
       return DONE;

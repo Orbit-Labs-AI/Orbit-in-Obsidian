@@ -2,6 +2,7 @@
 
 const { randomUUID } = require("node:crypto");
 const { catCheck, isObj, pathKey, rawChanges } = require("./git");
+const { knownMoves } = require("./known-moves");
 const { HASH_RE, SPECIAL, SyncStop, SyncWait } = require("./engine-access");
 const { INDEX } = require("./engine-commit");
 const { copyIndex } = require("./commit-index");
@@ -13,10 +14,9 @@ const PULL = "orbit-sync/pull.json", SCHEMA = 1, SWAP_PAUSES = [0, 20, 100, 400]
 const NOT_HERE_YET = "the team's version could not be saved here yet: another program has the file open, or this device cannot create it; Orbit Sync tries again by itself";
 const UNREADABLE = "Orbit Sync cannot read yet which files of a pull are still to come, so it commits nothing until it can. Your files stay as they are.";
 const DAMAGED = "The note about an unfinished pull is damaged, so Orbit Sync commits nothing on this device. Your files stay as they are; ask a maintainer to look at the file named below.";
-const textOf = entry => (SPECIAL.has(entry?.mode) ? "" : oidOf(entry));
 const isEntry = e => e === null || (isObj(e) && /^\d{6}$/.test(e.mode) && HASH_RE.test(e.sha));
-const isFile = f => isObj(f) && isEntry(f.was) && isEntry(f.now) && HASH_RE.test(f.before) && (f.seen === undefined || Array.isArray(f.seen)) && (f.landed === undefined || f.landed === "" || HASH_RE.test(f.landed));
-const baseOf = f => f.landed ?? ((oidOf(f.now) === oidOf(f.was) && f.seen?.at(-1)) || textOf(f.was));
+const isFile = f => isObj(f) && isEntry(f.was) && isEntry(f.now) && HASH_RE.test(f.before) && (f.seen === undefined || Array.isArray(f.seen)) && (f.landed === undefined || HASH_RE.test(f.landed));
+const baseOf = f => f.landed || (oidOf(f.now) === oidOf(f.was) && f.seen?.at(-1)) || (SPECIAL.has(f.was?.mode) ? "" : oidOf(f.was));
 const listsOf = files => ({
   added: files.filter(f => !f.was && f.now).map(f => f.path), modified: files.filter(f => f.was && f.now).map(f => f.path), deleted: files.filter(f => !f.now).map(f => f.path),
 });
@@ -115,6 +115,7 @@ class PullPart {
       await vaultFiles.stage(id, index, free.filter(f => f.now));
       const lends = await this.lendable(await vaultFiles.changed(free.filter(f => this.isConfig(f.path))));
       if (save) await this.savePull({ branch, before, target, files });
+      await this.expectNotes(free, target);
       this.markSelfWrite(free.map(f => f.path), 3000, new Map(free.map(f => [f.path, oidOf(f.now)])));
       const { mine, waits, lent, codes } = await this.inFileQueue(() => vaultFiles.land(id, free, { cut, lends })), pending = await this.loadPending(), at = this.clock.now();
       for (const p of lent) this.lent.add(p);
@@ -122,19 +123,62 @@ class PullPart {
       for (const f of mine) if (f.now && !SPECIAL.has(f.now.mode)) pending.set(f.path, { base: baseOf(f), at });
       if (mine.length) await this.writePending();
       await this.noteLanded({ branch, before, target, files }, free, [...mine, ...waits]);
+      const own = await this.takeAlong(mine.map(f => ({ ...f, base: baseOf(f) })), waits, target);
       await this.swapIndex(index);
       if (target !== before) await this.moveBranch(repo, target, before, "orbit-sync: pull");
-      return { mine: mine.map(f => ({ ...f, base: baseOf(f) })), waits };
+      return { mine: own, waits };
     } finally {
       await this.fs.unlink(index).catch(() => {});
       await this.returnTaken().catch(() => {});
+      await this.settleNotes();
     }
   }
 
   async noteLanded(pull, free, others) {
-    const elsewhere = new Set(others.map(f => f.path)), landed = free.filter(f => !elsewhere.has(f.path));
-    for (const f of landed) f.landed = textOf(f.now);
+    const elsewhere = new Set(others.map(f => f.path)), landed = free.filter(f => f.now && !SPECIAL.has(f.now.mode) && !elsewhere.has(f.path));
+    for (const f of landed) f.landed = f.now.sha;
     if (landed.length) await this.savePull(pull).catch(() => {});
+  }
+
+  async placesOf(gone, target) {
+    const places = new Map();
+    for (const before of new Set(gone.map(f => f.before))) {
+      const moves = await knownMoves(this.git, { base: before, side: target, changes: await this.pulledFiles(before, target) });
+      for (const f of gone) if (f.before === before) places.set(f.path, moves.get(f.path) || "");
+    }
+    return places;
+  }
+
+  async takeAlong(mine, waits, target) {
+    const left = mine.filter(f => f.was && !f.now && !this.emptied.has(f.path) && !this.heldOrphans.has(f.path) && !this.isConfig(f.path));
+    if (!left.length) return mine;
+    const places = await this.placesOf(left, target), team = await this.treeEntries(target, [...places.values()].filter(Boolean)), pending = await this.loadPending(), own = new Set(mine);
+    for (const f of left) {
+      const { path: from, base } = f, path = places.get(from), now = team.get(path), known = pending.get(path);
+      if (!now || (known && known.base !== base)) continue;
+      if (!known) { pending.set(path, { base, at: this.clock.now() }); await this.writePending(); }
+      const carried = await this.inFileQueue(() => this.vaultFiles.carry(from, path, now.sha)).catch(() => null);
+      if (!carried) { if (!known) await this.dropPending([path]); continue; }
+      own.delete(f);
+      own.add({ ...f, path, now });
+      if (!carried.gone) waits.push({ ...f, seen: [...(f.seen || []), carried.oid] });
+    }
+    return [...own];
+  }
+
+  async expectNotes(files, target) {
+    const { notes } = this.hooks, open = new Set(notes?.paths() || []), gone = files.filter(f => !f.now && open.has(f.path)), places = await this.placesOf(gone, target);
+    notes?.expect(new Map(gone.map(f => [f.path, places.get(f.path) || (f.was ? "" : null)])));
+  }
+
+  async settleNotes() {
+    try {
+      const gone = await this.hooks.notes?.settle() || [], back = gone.filter(i => !i.to && !i.failed);
+      if (!gone.length) return;
+      this.dirty = this.changedDuring = true;
+      this._log("info", "sync.open-notes-gone", { moved: gone.filter(i => i.to).length, back: back.length, failed: gone.filter(i => i.failed).length, paths: gone.map(i => i.path).slice(0, 20) }, { keep: true });
+      await this.noteDeletedByTeam(back.filter(i => i.deleted).map(i => i.path));
+    } catch (err) { this.hookFailed("notes", err); }
   }
 
   async swapIndex(index) {
@@ -156,10 +200,10 @@ class PullPart {
   }
 
   async settleMine(mine) {
-    const special = mine.filter(f => SPECIAL.has(f.now?.mode)).map(f => f.path), gone = mine.filter(f => !f.now).map(f => f.path);
+    const special = mine.filter(f => SPECIAL.has(f.now?.mode)).map(f => f.path), gone = mine.filter(f => f.was && !f.now).map(f => f.path);
     if (special.length) await this.keepHeldForPull(special);
     for (const p of gone) if (this.heldOrphans.has(p)) this.noteAccess({ path: p, kind: "orphan" });
-    if (gone.length) await this.noteDeletedByTeam(gone);
+    await this.noteDeletedByTeam(gone);
     return mine.filter(f => f.now && !SPECIAL.has(f.now.mode));
   }
 
@@ -193,6 +237,7 @@ class PullPart {
   }
 
   async noteDeletedByTeam(paths) {
+    if (!paths.length) return;
     const { lower } = await this.trackedFiles(this.repo), conflict = { kind: "deleted", deletedBy: "theirs" }, list = paths.filter(p => !lower.has(pathKey(p)));
     await this.recordEditorConflicts(list.map(p => ({ path: p, conflict, theirs: Buffer.alloc(0), theirsPath: p })), this.clock.now());
   }
