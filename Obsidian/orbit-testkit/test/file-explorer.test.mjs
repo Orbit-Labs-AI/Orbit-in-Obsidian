@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { createObsidian } from "../obsidian.mjs";
 import { FILE_EXPLORER, sidebarWith } from "../obsidian/file-explorer.mjs";
 
-async function explorer(t, files) {
-  const host = createObsidian({ fileExplorer: true, files: { ".obsidian/app.json": JSON.stringify({ alwaysUpdateLinks: true }), ".obsidian/workspace.json": JSON.stringify(sidebarWith(FILE_EXPLORER)), ...files } });
+async function explorer(t, files, options) {
+  const host = createObsidian({ ...options, fileExplorer: true, files: { ".obsidian/app.json": JSON.stringify({ alwaysUpdateLinks: true }), ".obsidian/workspace.json": JSON.stringify(sidebarWith(FILE_EXPLORER)), ...files } });
   t.after(async () => {
     await host.clock.until(host.dispose());
     host.clock.assertIdle();
@@ -33,6 +33,16 @@ test("folders come first, files follow the chosen order, and only open folders a
   view.tree.setSearchFilter(item => item.file.name === "a.md");
   await later();
   assert.deepEqual([...view.navFileContainerEl.querySelectorAll(".tree-item:not(.is-filtered-out) > [data-path]")].map(el => el.dataset.path), ["Work", "Work/a.md"]);
+});
+
+test("the toolbar stands with the list in one box in Obsidian 1.15.1 and beside the view's content in 1.16.2", async t => {
+  const inside = await explorer(t, { "a.md": "" });
+  const classes = el => [...el.children].map(child => child.className);
+  assert.deepEqual(classes(inside.view.containerEl), ["nav-header", "nav-files-container"]);
+  const beside = await explorer(t, { "a.md": "" }, { version: "1.16.2" });
+  assert.deepEqual(classes(beside.view.containerEl), ["nav-header", "view-header", "view-content"]);
+  assert.deepEqual(classes(beside.view.contentEl), ["nav-files-container"]);
+  assert.deepEqual(beside.shown(), ["a.md"]);
 });
 
 test("a list behind another tab waits with its order until it is shown again", async t => {

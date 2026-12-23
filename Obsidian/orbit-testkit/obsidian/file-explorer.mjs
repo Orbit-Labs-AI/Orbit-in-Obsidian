@@ -33,7 +33,7 @@ const walk = (owner, visit) => {
   }
 };
 
-export function createFileExplorer({ app, clock, dom, vault, workspace, obsidian: { FuzzySuggestModal, Menu, Notice, Keymap } }) {
+export function createFileExplorer({ app, clock, dom, vault, workspace, obsidian: { FuzzySuggestModal, Menu, Notice, Keymap, requireApiVersion } }) {
   const { TFile, TFolder, debounce } = vault.classes;
   const isFolder = file => file instanceof TFolder;
   const isRoot = file => isFolder(file) && file.isRoot();
@@ -252,7 +252,8 @@ export function createFileExplorer({ app, clock, dom, vault, workspace, obsidian
     }
   }
 
-  class FileExplorerView extends workspace.classes.View {
+  const { View, ItemView } = workspace.classes;
+  class FileExplorerView extends (requireApiVersion("1.16.2") ? ItemView : View) {
     icon = "lucide-folder-closed";
     activeDom = null;
     ready = false;
@@ -267,7 +268,7 @@ export function createFileExplorer({ app, clock, dom, vault, workspace, obsidian
     constructor(leaf) {
       super(leaf);
       const { containerEl } = this;
-      this.navFileContainerEl = containerEl.createDiv("nav-files-container");
+      this.navFileContainerEl = (this.contentEl ?? containerEl).createDiv("nav-files-container");
       this.tree = new Tree(this);
       this.headerDom = new Header(containerEl);
       this.headerDom.addNavButton("lucide-edit", "New note", this.onCreateNewNoteClick.bind(this));

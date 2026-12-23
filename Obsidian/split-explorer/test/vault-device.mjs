@@ -60,7 +60,7 @@ export const TEAM_FILES = Object.freeze({
 });
 export const TEAM_PROTECTION = Object.freeze(JSON.parse(TEAM_FILES["Tools/obsidian/protection.json"]));
 
-export async function createDevice({ files = {}, settings = null, deviceId = "aaaaaaaa", storage = {}, clock = createClock(), platform = "darwin", identity = null, sync = null, plugins = {}, enabledPlugins, onProgram = null, offsetMs = 0, config = {}, layout = sidebarWith(PANES.upper, PANES.agent), globals, styled = false, coreOnly = false, closed = false } = {}) {
+export async function createDevice({ files = {}, settings = null, deviceId = "aaaaaaaa", storage = {}, clock = createClock(), platform = "darwin", identity = null, sync = null, plugins = {}, enabledPlugins, onProgram = null, offsetMs = 0, config = {}, layout = sidebarWith(PANES.upper, PANES.agent), globals, version, styled = false, coreOnly = false, closed = false } = {}) {
   const disk = createMemoryDisk({
     ".obsidian/app.json": JSON.stringify({ alwaysUpdateLinks: true, ...config }),
     ".obsidian/workspace.json": JSON.stringify(layout),
@@ -77,7 +77,7 @@ export async function createDevice({ files = {}, settings = null, deviceId = "aa
   const start = () => {
     time = clock.device({ offsetMs });
     host = createObsidian({
-      clock: time, disk, appId: APP_ID, fileExplorer: true, metadataDelay: INDEX_LAG_MS,
+      clock: time, disk, appId: APP_ID, version, fileExplorer: true, metadataDelay: INDEX_LAG_MS,
       dom: createDom({ clock: time, platform, localStorage: kept }),
       obsidian: { moment: { locale: () => "en" } },
       overrides: styled ? {} : PLAIN,
