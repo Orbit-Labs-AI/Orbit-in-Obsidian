@@ -1,7 +1,7 @@
 "use strict";
 
 const { diffKeys } = require("../../orbit-core/ui/diff");
-const { join, blank, wordy, wordsOf } = require("./text-units");
+const { join, blank, wordy, wordsOf, beyond } = require("./text-units");
 const { kindOf, insideCode, rowsOf, seatOf, sitsAt } = require("./text-outline");
 const { withoutNumber } = require("./text-numbers");
 
@@ -79,11 +79,7 @@ const alignTokens = lists => align(lists.map(list => ({ list, keys: list }))).ma
 const kept = (a, b, edits = MAX_EDITS) => a.length - diffKeys(a, b, Math.min(edits, MAX_EDITS)).reduce((sum, h) => sum + h.a1 - h.a0, 0);
 const isCostly = (a, b) => a.length * b.length > MAX_PAIRS || a.flat().length * b.flat().length > MAX_WORDS;
 
-function inCommon(a, b) {
-  const left = new Map();
-  for (const word of a) left.set(word, (left.get(word) || 0) + 1);
-  return b.reduce((sum, word) => { const n = left.get(word) || 0; if (n) left.set(word, n - 1); return sum + (n > 0); }, 0);
-}
+const inCommon = (a, b) => b.length - beyond(b, a).length;
 
 function similar(old, fresh) {
   const size = old.length + fresh.length, isEnough = common => common * 3 >= size || (old.length >= 4 && common === old.length);

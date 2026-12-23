@@ -1,6 +1,6 @@
 "use strict";
 
-const { tokens, lines, join, same, blank, wordy } = require("./text-units");
+const { tokens, lines, join, same, blank, wordy, wordsOf, beyond } = require("./text-units");
 const { ITEM_MARK, leadOf, fenceAfter, hasFence, rowOf, rowsOf, inPlace, crossedSections } = require("./text-outline");
 const { alignTokens, keyOf, blockId, LineAlignment } = require("./text-align");
 const { ListNumbers } = require("./text-numbers");
@@ -8,6 +8,7 @@ const { withSpacing } = require("./text-spacing");
 
 const STOP = /^[。！？；\n]$/, STOP_ASCII = /^[.!?;]$/;
 const BOX = new RegExp(`^((?:[ \\t]*>)*[ \\t]*${ITEM_MARK}\\s+\\[).\\](.+)`, "u"), EMPTY_ITEM = new RegExp(`^[ \\t]*${ITEM_MARK}[ \\t]+\\n?$`);
+const isStop = (list, i) => STOP.test(list[i]) || (STOP_ASCII.test(list[i]) && /^\s/.test(list[i + 1] || ""));
 const settle = ([base, ours, theirs]) => (same(ours, base) || same(ours, theirs) ? theirs : same(theirs, base) ? ours : null);
 const cut = (lists, { at, end }) => lists.map((list, s) => list.slice(at[s], end[s]));
 
@@ -32,14 +33,23 @@ function sentences(lists, pieces) {
     const texts = cut(lists, piece);
     if (!piece.firm) { out.at(-1).push({ firm: false, texts }); continue; }
     let from = 0;
-    texts[0].forEach((token, i) => {
-      if (!STOP.test(token) && !(STOP_ASCII.test(token) && /^\s/.test(texts[0][i + 1] || ""))) return;
+    texts[0].forEach((_, i) => {
+      if (!isStop(texts[0], i)) return;
       out.at(-1).push({ firm: true, texts: [texts[0].slice(from, i + 1)] });
       out.push([]);
       from = i + 1;
     });
     out.at(-1).push({ firm: true, texts: [texts[0].slice(from)] });
   }
+  return out;
+}
+
+function wordsBySentence(line) {
+  const out = [[]];
+  tokens(line).forEach((token, i, list) => {
+    if (wordy(token)) out.at(-1).push(token);
+    if (isStop(list, i)) out.push([]);
+  });
   return out;
 }
 
@@ -146,16 +156,24 @@ function mergeHunk(hunk, following) {
   };
   const missing = ({ at, end }) => [1, 2].filter(s => at[s] === end[s]);
   const isGapOf = (gap, dispute) => { const sides = missing(gap.piece); return gap.clean && !dispute.clean && sides.length === 1 && missing(dispute.piece).includes(sides[0]) && cut(lists, gap.piece).flat().every(blank); };
+  const disputed = parts => ({ piece: { at: parts[0].piece.at, end: parts.at(-1).piece.end }, rows: parts.flatMap(({ piece, rows, clean }) => (clean ? rowsIn(piece)[0] : rows)), clean: false });
   const withGaps = (parts, part) => {
     const last = parts.at(-1);
-    if (!last || !(isGapOf(last, part) || isGapOf(part, last))) parts.push(part);
-    else parts.splice(-1, 1, { piece: { at: last.piece.at, end: part.piece.end }, rows: [last, part].flatMap(({ piece, rows, clean }) => (clean ? rowsIn(piece)[0] : rows)), clean: false });
-    return parts;
+    return last && (isGapOf(last, part) || isGapOf(part, last)) ? [...parts.slice(0, -1), disputed([last, part])] : [...parts, part];
+  };
+  const movedWords = ({ piece, rows, clean }) => {
+    const [old, ours, theirs] = cut(lists, piece), stay = rows.flatMap(row => wordsOf(row.line));
+    return clean ? ours.flatMap(wordsBySentence).map(words => beyond(words, stay)).filter(gone => gone.length) : beyond(theirs.flatMap(wordsOf), old.flatMap(wordsOf));
+  };
+  const wentInto = (part, dispute) => part.clean && !dispute.clean && part.moved.some(gone => beyond(gone, dispute.moved).length * 2 <= gone.length);
+  const withMoves = (parts, next) => {
+    const part = { ...next, moved: movedWords(next) }, n = parts.findIndex(other => wentInto(other, part) || wentInto(part, other));
+    return n < 0 ? [...parts, part] : withMoves(parts.slice(0, n), disputed([...parts.slice(n), part]));
   };
   const parts = split(lists, maps, i => !blank(lists[0][i])).flatMap(piece => {
     if (piece.firm) return cut(lists, piece)[0].map((_, n) => mergeLine({ at: piece.at.map(from => from + n), end: piece.at.map(from => from + n + 1) }, piece.at[0] + n));
     return cut(lists, piece)[0].every(emptyItem) ? [mergeAdded(piece)] : sectionsOf(lists, places, piece).map(mergeLost);
-  }).reduce(withGaps, []);
+  }).reduce(withGaps, []).reduce(withMoves, []);
   const rows = parts.flatMap(part => part.rows), lowest = [...rows, ...sides.flat()].reduce((least, row) => Math.min(least, row.rank), Infinity), below = [];
   for (const row of rowsOf(following, n => `below:${n}`)) {
     if (below.length && below.at(-1).rank <= lowest) break;
