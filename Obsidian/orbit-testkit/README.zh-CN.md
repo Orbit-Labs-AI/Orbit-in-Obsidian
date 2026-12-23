@@ -243,7 +243,7 @@ test("the Enter that ends a composition does not send the reply", () => {
 
 ## 文件列表
 
-`fileExplorer: true` 会加上 Obsidian 的文件列表和拖放。它能排序、筛选和绘制各行，新建和重命名，处理剪贴板，打开某一行的菜单，也接收从系统拖入的文件。插件可以像修改 Obsidian 的列表那样修改它。`sidebarWith(...panes)` 生成一份已保存的布局，把这些视图上下排在左侧边栏；每一项写视图类型，或写 `[类型, 占比]`。展开的文件夹会画出全部行，而不只是看得见的部分。
+`fileExplorer: true` 会加上 Obsidian 的文件列表和拖放。它能排序、筛选和绘制各行，新建和重命名，处理剪贴板，打开某一行的菜单，也接收从系统拖入的文件。插件可以像修改 Obsidian 的列表那样修改它。`sidebarWith(...panes)` 生成一份已保存的布局，把这些视图上下排在左侧边栏；每一项写视图类型，或写 `[type, share]`（类型和它占的比例）。展开的文件夹会画出全部行，而不只是看得见的部分。
 
 ```js
 import { test } from "node:test";
