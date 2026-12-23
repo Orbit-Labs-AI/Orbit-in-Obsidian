@@ -214,6 +214,17 @@ describe("an inbox row and the page it was written about, when another page take
     });
   }
 
+  it("the next page of a name asks anew in the same words, also when the page before was renamed and then deleted", async t => {
+    const team = createTeam(t, HOME), bob = await ready(team);
+    await bob.takes("alice", { [OLD]: ASKED }, { session: SESSION });
+    bob.device.read(...bob.device.rows().map(row => row.id));
+    await bob.takes("alice", { [OLD]: null, [NEW]: ASKED }, { session: SESSION });
+    await team.clock.advance(3 * HOUR);
+    await bob.takes("alice", { [NEW]: null }, { session: OTHER_SESSION });
+    await bob.takes("alice", { [OLD]: ASKED.replace("three", "four") }, { session: "c3d4e5f6a1b2" });
+    assert.deepEqual([bob.seen("mention").sort(), bob.device.banners.length], [[["mention", NEW, true], ["mention", OLD, false]], 2]);
+  });
+
   it("two devices of one member find the same mention on the next page of a name, so that reading it on one reads it on the other", async t => {
     const team = createTeam(t, HOME), desk = await ready(team), bag = await ready(team, "bag"), both = [desk, bag];
     const takes = async (...commit) => { await desk.takes(...commit); await bag.takes("dave", { "Other.md": page([`# Other ${team.clock.now()}`]) }); };
