@@ -8,7 +8,7 @@ added: 2026-12-23
 
 共享知识库里只有维护者能改的内容：团队的设置、插件、规则和侧边栏。在每台设备上，由 Orbit Sync 判断这类文件以谁的版本为准，以及不允许发出的改动怎样处理。所有插件里谁能做什么，见[权限](rights.zh-CN.md)页。维护者的日常工作见[指南](../../../human/zh-CN/orbit-collab/maintainers.md)。
 
-源码：`Obsidian/orbit-sync/src/config-policy.js`、`Obsidian/orbit-sync/src/config-sync.js`、`Obsidian/orbit-sync/src/config-publish.js`、`Obsidian/orbit-sync/src/held-files.js`、`Obsidian/orbit-sync/src/trust.js`、`Obsidian/orbit-sync/src/engine.js`、`Obsidian/orbit-sync/src/engine-access.js`、`Obsidian/orbit-sync/src/access-guard.js`、`Obsidian/orbit-sync/src/layout-sync.js`、`Obsidian/orbit-core/collab/team-rules.js`
+源码：`Obsidian/orbit-sync/src/config-policy.js`、`Obsidian/orbit-sync/src/config-sync.js`、`Obsidian/orbit-sync/src/config-publish.js`、`Obsidian/orbit-sync/src/held-files.js`、`Obsidian/orbit-sync/src/trust.js`、`Obsidian/orbit-sync/src/engine.js`、`Obsidian/orbit-sync/src/engine-access.js`、`Obsidian/orbit-sync/src/access-guard.js`、`Obsidian/orbit-sync/src/layout-sync.js`、`Obsidian/orbit-core/collab/team-rules.js`、`Obsidian/orbit-core/collab/own-places.js`、`Obsidian/orbit-core/collab/kept-settings.js`
 
 ## 记录
 
@@ -203,6 +203,9 @@ added: 2026-12-23
 3. 密钥和 `.env` 文件、隐藏文件、`node_modules` 之类的文件夹，以及其他程序的临时文件都留在原处。正在打开的文件等 5 分钟。
 4. 之后只剩系统文件的文件夹会被删除。
 5. 只有 `private-moves.jsonl` 里有文件名；状态和诊断记录里只有数量。
+6. 任何共享记录都不会写出这两个文件夹里的页面，也不会写出 Git 忽略的位置上的页面。哪些位置算在内，只由 `own-places.js` 回答（`has`、`learn`），每一处写入都先问它：页面设置、任务、评论、投票、审阅、历史和生命周期。规则或 Git 没有回应时什么都不写；改名会先等着，稍后再发出。
+7. 对团队来说，移到那里的页面就是删除了：它的设置会在原来的路径上得到一行 `delete`。哪些设置是它的，由这台设备本地存储里的 `orbit-kept-settings` 记住。页面在 Obsidian 里移回来时，一行不带 `from` 的 `move` 会把设置还给它。
+8. 那里的页面不能设置权限和优先级，不能评论或审阅，任务和投票也不能关联它；Orbit 会告诉成员原因。之前就关联了它的任务，保留团队知道的最后一个名称。在 Obsidian 里删除它不会留下记录。
 
 ## 暂留的修改
 
