@@ -166,24 +166,36 @@ test("mentionEntries produces non-circular entries safe for ReminderView dataKey
   assert.notEqual(entries[0].rows[0], entries[0]);
 });
 
-const SHARED_KEY = Symbol.for("orbit.shared.v1");
-
-test("opening a decision forwards ballot, discussion and comment focus to the Board", async t => {
+function besideBoard(t) {
   const { app, source } = notifyHost(t);
   const { Navigation } = source("orbit-notify/src/navigate.js");
-  const calls = [];
-  const router = {
-    has: route => route === "board.openDecision",
-    open: async (route, payload, options) => { calls.push({ route, payload, options }); return true; },
-  };
-  const ctx = Object.create(Navigation.prototype);
-  app[SHARED_KEY] = { router };
-  ctx.app = app;
-  ctx.boardApi = () => null;
-  ctx.provider = () => null;
+  const asked = [], board = {};
+  for (const method of ["openTask", "openDecision"]) board[method] = async (id, options) => { asked.push({ method, id, options }); return true; };
+  const notify = Object.assign(Object.create(Navigation.prototype), { app, boardApi: () => board, provider: () => null });
+  return { notify, asked, router: source("orbit-core/runtime/router.js").getRouter(app) };
+}
 
-  await ctx.openDecision("dec-42", { ballot: true, discussion: true, commentId: "c-7" });
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].route, "board.openDecision");
-  assert.deepEqual(calls[0].payload, { id: "dec-42", ballot: true, discussion: true, focusCommentId: "c-7" });
+test("opening a decision forwards ballot, discussion and comment focus to the Board", async t => {
+  const { notify, asked, router } = besideBoard(t), payloads = [];
+  router.register("board.openDecision", payload => { payloads.push(payload); });
+  assert.equal(await notify.openDecision("dec-42", { ballot: true, discussion: true, commentId: "c-7" }), true);
+  assert.deepEqual(payloads, [{ id: "dec-42", ballot: true, discussion: true, focusCommentId: "c-7" }]);
+  assert.deepEqual(asked, []);
+});
+
+test("a decision that the Board declines to open is not asked for a second time", async t => {
+  const { notify, asked, router } = besideBoard(t);
+  router.register("board.openDecision", () => false);
+  assert.equal(await notify.openDecision("dec-42"), false);
+  assert.deepEqual(asked, []);
+});
+
+test("an earlier Board whose routes are not found while an update runs opens tasks and decisions through its api", async t => {
+  const { notify, asked } = besideBoard(t);
+  await notify.openTask("task-7", { commentId: "c-7" });
+  await notify.openDecision("dec-42", { ballot: true });
+  assert.deepEqual(asked, [
+    { method: "openTask", id: "task-7", options: { view: "detail", commentId: "c-7" } },
+    { method: "openDecision", id: "dec-42", options: { view: "detail", ballot: true } },
+  ]);
 });

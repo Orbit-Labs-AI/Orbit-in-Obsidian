@@ -9,9 +9,11 @@ function linesLeft(now, was) {
   return lines.length ? { left: bodyOf(now), lines } : { left: linesOf(now.toString("utf8")), lines: linesOf(was.toString("utf8")) };
 }
 
-function holdsMostOf(now, was) {
+function shareOf(now, was) {
   const { left, lines } = linesLeft(now, was), here = new Set(left);
-  return lines.filter(line => here.has(line)).length * 2 >= lines.length;
+  return lines.length ? lines.filter(line => here.has(line)).length / lines.length : 0;
 }
 
-module.exports = { bodyOf, linesLeft, holdsMostOf };
+const holdsMostOf = (now, was) => !linesLeft(now, was).lines.length || shareOf(now, was) >= 0.5;
+
+module.exports = { bodyOf, linesLeft, shareOf, holdsMostOf };

@@ -2,6 +2,7 @@
 
 const TASK_KINDS = new Set(["task", "document-task", "todo"]);
 const isTask = record => TASK_KINDS.has(record?.nativeKind);
+const isInlineTask = record => Boolean(record?.source && !record.source.managed && !record.source.documentTask && !record.source.personal);
 
 function parentsOf(tasks, find = () => null) {
   const own = new Map(tasks.map(task => [task.id, task])), parents = new Map(), taskOf = id => own.get(id) || find(id);
@@ -22,4 +23,4 @@ function depthIn(parents, id) {
   return depth;
 }
 
-module.exports = { isTask, parentsOf, depthIn };
+module.exports = { isTask, isInlineTask, parentsOf, depthIn };

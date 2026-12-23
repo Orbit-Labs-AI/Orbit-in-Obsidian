@@ -116,6 +116,24 @@ for (const [how, add] of [
   assert.deepEqual([[...f.shown(id).values.links].sort(), [...stored()].sort()], [[BUDGET, GUIDE, MOVED].sort(), [BUDGET, GUIDE, MOVED].sort()]);
 });
 
+for (const [way, unlink] of [
+  ["the edit dialog", async (f, id, path) => { const dialog = editor(f, id); dialog.setField("links", without(dialog.links, path)); dialog.form.emit("submit"); await until(() => dialog.disposed || dialog.error); assert.ok(dialog.disposed, dialog.live.textContent); }],
+  ["the Board's interface", (f, id, path) => { const { links } = f.shown(id).values; return f.plugin.publicApi().updateTask(id, { links: without(links, path) }, { shown: { links } }); }],
+]) test(`of a renamed page and the next page of its name, ${way} unlinks the one that the member removed`, async t => {
+  for (const both of [false, true]) for (const gone of both ? [MOVED, BUDGET] : [MOVED]) {
+    const f = await realServiceFixture({ notes: { ...PAGES, [BUDGET]: "这期的预算\n" } });
+    t.after(() => f.cleanup());
+    const { id } = await f.createTask({ title: "跟进", links: [BUDGET, GUIDE] }), note = f.memberNote("alice"), stored = () => parsePersonalTasks(f.memory.texts.get(note)).tasks[0].data.links, before = minutes => Date.now() - minutes * 60000;
+    f.memory.put(note, f.memory.texts.get(note).replace(/"(created|updated)At":"[^"]+"/g, (_, step) => `"${step}At":"${new Date(before(120)).toISOString()}"`));
+    await f.service.scan();
+    await indexed(t, f, [commit(1, written(BUDGET, 1)), { ...commit(2, renamed(BUDGET, MOVED)), at: before(60) }, { ...commit(3, written(BUDGET, 3)), at: before(59) }]);
+    if (both) await f.plugin.publicApi().updateTask(id, { links: [MOVED, GUIDE, BUDGET] }, { shown: { links: [MOVED, GUIDE] } });
+    await unlink(f, id, gone);
+    const left = both ? [MOVED, GUIDE, BUDGET].filter(path => path !== gone).sort() : [GUIDE];
+    assert.deepEqual([[...f.shown(id).values.links].sort(), [...stored()].sort()], [left, left], gone);
+  }
+});
+
 test("a task in a shared record shows the page it was made for, also when another page has that page's old name", async t => {
   const f = await realServiceFixture({ notes: { ...PAGES, [BUDGET]: "这期的预算\n" } });
   t.after(() => f.cleanup());

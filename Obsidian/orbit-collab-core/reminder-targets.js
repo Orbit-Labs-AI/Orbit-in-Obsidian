@@ -12,8 +12,8 @@ const routerOf = app => (_router ||= require("../orbit-core/runtime/router")).ge
 const CANDIDATE_CATEGORIES = new Set(["mention-candidate", "decision-request-candidate"]);
 const pluginApi = (app, id) => { const api = app.plugins?.plugins?.[id]?.api; return api?.version === 1 ? api : null; };
 const OPEN = {
-  "orbit-board": ["openTask", "board.openTask", "Enable Orbit Board to open this task."],
-  "orbit-decisions": ["openDecision", "decisions.openDecision", "Enable Orbit Decisions to open this decision."],
+  "orbit-board": ["openTask", "Enable Orbit Board to open this task.", "board.openTask"],
+  "orbit-decisions": ["openDecision", "Enable Orbit Decisions to open this decision."],
 };
 
 function findVaultFile(app, filePath) {
@@ -29,9 +29,8 @@ function findVaultFile(app, filePath) {
 }
 
 async function openDetails(app, id, targetId, options) {
-  const [method, route, missing] = OPEN[id];
-  const r = app ? routerOf(app) : null;
-  if (r?.has?.(route)) return r.open(route, { id: targetId, ...(options || {}) });
+  const [method, missing, route] = OPEN[id], router = routerOf(app);
+  if (route && router.has(route)) return router.open(route, { id: targetId, ...(options || {}) });
   const api = pluginApi(app, id);
   if (typeof api?.[method] !== "function") throw new Error(t(missing));
   return api[method](targetId, options);

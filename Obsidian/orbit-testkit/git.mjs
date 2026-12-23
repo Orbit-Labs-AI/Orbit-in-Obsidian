@@ -5,6 +5,7 @@ import nodePath from "node:path";
 
 import { DEFAULT_NOW } from "./clock.mjs";
 import { printsAs } from "./print.mjs";
+import { QUIET_GIT_CONFIG } from "./quiet-git.cjs";
 
 export const TEAM_BRANCH = "collab";
 const SEED_LOGIN = "seed";
@@ -82,7 +83,7 @@ function templateOf(files, branch) {
   const home = nodePath.join(root, "home");
   nodeFs.mkdirSync(home);
   const env = { ...gitEnvironment(home), GIT_AUTHOR_DATE: DEFAULT_NOW, GIT_COMMITTER_DATE: DEFAULT_NOW };
-  nodeFs.writeFileSync(env.GIT_CONFIG_GLOBAL, "");
+  nodeFs.writeFileSync(env.GIT_CONFIG_GLOBAL, QUIET_GIT_CONFIG);
   const seed = nodePath.join(root, "seed");
   const remote = nodePath.join(root, "remote.git");
   run(root, env, ["init", "-q", "--bare", "-b", branch, remote]);
@@ -103,7 +104,7 @@ export function createGitLab(t, { files = { "README.md": "init\n" }, branch = TE
   const home = nodePath.join(root, "home");
   nodeFs.mkdirSync(home);
   const env = gitEnvironment(home);
-  nodeFs.writeFileSync(env.GIT_CONFIG_GLOBAL, "");
+  nodeFs.writeFileSync(env.GIT_CONFIG_GLOBAL, QUIET_GIT_CONFIG);
   const remote = nodePath.join(root, "remote.git");
   const template = templateOf(files, branch);
   nodeFs.cpSync(template.remote, remote, { recursive: true, preserveTimestamps: true });

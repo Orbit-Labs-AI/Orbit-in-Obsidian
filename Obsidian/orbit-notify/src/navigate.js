@@ -10,11 +10,8 @@ const boardRoute = kind => (kind === "decision" ? "board.openDecision" : "board.
 
 class Navigation {
   async routeBoard(route, payload, options = {}) {
-    const router = this.app?.[require("../../orbit-core/runtime/shared").ORBIT_SHARED_KEY]?.router;
-    if (router?.has?.(route)) {
-      const handled = await router.open(route, payload, options);
-      if (handled !== false) return handled;
-    }
+    const router = require("../../orbit-core/runtime/router").getRouter(this.app);
+    if (router.has(route)) return router.open(route, payload, options);
     const board = this.boardApi(), method = route === "board.openDecision" ? "openDecision" : "openTask";
     if (typeof board?.[method] === "function") {
       return board[method](payload.id, { view: "detail", ...(payload.focusCommentId ? { commentId: payload.focusCommentId } : {}), ...options });
@@ -111,7 +108,7 @@ class Navigation {
     const app = this.app, line = row.line > 0 ? row.line - 1 : undefined, opts = { newLeaf: mode };
     if (row.kind === "comment") { await this.thawed(api, "comment", row.commentId); if (row.topicKind === "decision") await this.thawed(api, "decision", row.topicId); }
     if (row.kind === "decision") await this.thawed(api, "decision", row.decisionId || row.topicId);
-    const gone = Boolean(this.target(row, api).gone), page = p => this.requirePage(p, api);
+    const target = this.target(row, api), gone = Boolean(target.gone), page = p => this.requirePage(p, api);
     if (row.kind === "comment") {
       const details = gone ? undefined : { commentId: row.commentId };
       if (row.topicKind === "task") return this.noted(await this.openTask(row.topicId, details), gone && t("That comment was deleted; the task opened instead."));
@@ -130,7 +127,8 @@ class Navigation {
         : row.decisions?.length ? this.openPlaceRecord("decision", row.decisions[0], api, opts)
         : row.tasks?.length ? this.openPlaceRecord("task", row.tasks[0], api, opts) : null;
     }
-    if (row.kind === "assignment") return row.topicKind === "task" ? this.openPlaceRecord("task", row.topicId, api, opts) : nav().revealPage(app, page(row.path), opts);
+    if (target.kind === "task") return this.openPlaceRecord("task", target.id, api, opts);
+    if (row.kind === "assignment") return nav().revealPage(app, page(row.path), opts);
     const p = page(row.path);
     if (row.kind === "summary") return openPlace(app, { path: p }, { mode });
     let reopen = mode;

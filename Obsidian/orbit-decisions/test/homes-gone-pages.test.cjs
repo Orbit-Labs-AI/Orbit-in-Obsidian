@@ -41,7 +41,7 @@ async function world(t, { scanned = true } = {}) {
     async add(p, { indexed = true, text = BLOCK } = {}) { const file = new obsidian.TFile(p); file.stat = { mtime: ++n, size: 1 }; files.set(p, { file, text }); if (indexed) await homes.index(file); },
     drop(p) { const { file } = files.get(p); files.delete(p); homes.remove(file); },
     places: () => homes.ids().get(ID) || [],
-    forget() { homes.byPath.clear(); homes.checked.clear(); homes.byId = null; },
+    forget() { for (const known of [homes.byPath, homes.stamps, homes.checked]) known.clear(); homes.byId = null; },
     move(from, to) { const entry = files.get(from); files.delete(from); entry.file.path = to; files.set(to, entry); homes.rename(entry.file, from); },
     async commit(...changes) {
       head = String(++n).padStart(40, "0");
