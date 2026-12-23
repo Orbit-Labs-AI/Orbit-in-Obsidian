@@ -292,7 +292,7 @@ const tasksPanel = {
   },
   async copyTaskLink(r) {
     const c = this.contentEl?.ownerDocument?.defaultView?.navigator?.clipboard;
-    if (!c) throw new Error("No clipboard.");
+    if (!c) throw new Error("Copying is unavailable here.");
     await c.writeText(this.plugin.taskLink(r.id));
     this.showStatus?.(t("Link copied"), "success");
   },

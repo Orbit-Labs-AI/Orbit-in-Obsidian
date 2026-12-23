@@ -135,3 +135,46 @@ describe("Related tasks", () => {
     assert.ok(field);
   });
 });
+
+describe("An action that fails", () => {
+  it("is told in a notice when its Board tab was closed meanwhile", async () => {
+    const { workspace, openView, closeView, notices } = await start(), view = await openView(), gate = deferred();
+    const task = await workspace.createTask({ title: "Order seeds" });
+    workspace.updateTask = async () => { await gate.promise; throw new Error("Task title is required."); };
+    const done = view.editTask(task, { status: "done" }, "Change status");
+    await settle();
+    await closeView(view);
+    gate.resolve();
+    await done;
+    assert.deepEqual(notices, ["Change status: Task title is required."]);
+  });
+
+  it("never shows a message of the system or a path of this computer, and leaves the details in the diagnostics", async () => {
+    const { workspace, openView, plugin } = await start(), view = await openView(), logged = [];
+    plugin.logger = { ...plugin.logger, error: (event, error) => logged.push([event, error.message]) };
+    const task = await workspace.createTask({ title: "Order seeds" });
+    workspace.updateTask = async () => { throw Object.assign(new Error("EACCES: permission denied, open '/Users/me/Vault/x.jsonl'"), { code: "EACCES", syscall: "open" }); };
+    await view.editTask(task, { status: "done" }, "Change status");
+    assert.equal(view.banner.textContent, "Change status: The action could not be completed.");
+    assert.deepEqual(logged, [["board.action-failed", "EACCES: permission denied, open '/Users/me/Vault/x.jsonl'"]]);
+  });
+
+  it("has Chinese words for every refusal that Board itself writes", async () => {
+    const { plugin } = await start(), i18n = require("../../orbit-core/runtime/i18n.js"), missing = [];
+    const folder = new URL("../plugins/orbit-board/src/", import.meta.url);
+    for (const name of await readdir(folder)) {
+      const source = await readFile(new URL(name, folder), "utf8");
+      for (const [, text] of source.matchAll(/(?:new Error\(|const (?:NO_\w+|STARTING) = |, NO_\w+ = )"([^"]+)"/g)) if (!i18n.hasTranslation(text)) missing.push(`${name}: ${text}`);
+    }
+    assert.deepEqual(missing, []);
+    assert.ok(plugin);
+  });
+
+  it("exports nothing to Canvas when no task is shown, instead of every task", async () => {
+    const { workspace, openView, app } = await start(), view = await openView();
+    await workspace.createTask({ title: "Order seeds" });
+    view.setSearch("no such task");
+    await assert.rejects(view.exportCanvas(), /No tasks match these filters/);
+    assert.equal([...app.files.keys()].some(path => path.endsWith(".canvas")), false);
+  });
+});

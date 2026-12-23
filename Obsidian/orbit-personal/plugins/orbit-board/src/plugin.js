@@ -31,6 +31,7 @@ registerCatalogs([
 const EVTS = [["orbit-personal:changed", "service"], ["orbit-personal:loaded", "service"], ["orbit-workspace:changed", "workspace"],
   ["orbit-reviews:changed", "reviews"], ["orbit-choices:changed", "choices"], ["orbit-personal:comments", "comments"], ["orbit-board-layout:changed",
   "boardLayout"]];
+const UNREAD = "Orbit in Obsidian Personal could not read your tasks. Refresh the board and try again.";
 let vSeq = 0, pSeq = 0;
 const provs = new WeakMap();
 const langOf = a => {
@@ -114,17 +115,22 @@ class OrbitBoardView extends ItemView {
     } }
   setSearch(s) { this.state.filters.query = String(s ?? ""); this.searchControl?.set(this.state.filters.query); }
   async exportCanvas() {
-    if (this.mode !== "tasks") throw new Error("Choose Tasks.");
-    const a = await this.plugin.readyProvider(true), res = await a.workspace.exportCanvas(this.visibleTasks(this.plugin.snapshot()).map(r => r.id), { title: t("Orbit tasks") });
+    if (this.mode !== "tasks") throw new Error("Choose the Tasks tab to export to Canvas.");
+    const ids = this.visibleTasks(this.plugin.snapshot()).map(r => r.id);
+    if (!ids.length) throw new Error("No tasks match these filters. Clear the search or the filters.");
+    const a = await this.plugin.readyProvider(true), res = await a.workspace.exportCanvas(ids, { title: t("Orbit tasks") });
     const f = this.app.vault.getAbstractFileByPath(res.path);
     if (f) await this.app.workspace.getLeaf("tab").openFile(f);
   }
   refreshSafely(f = false) {
     try {
       this.renderData(f);
+      if (this.renderFailed) { this.renderFailed = false; this.showStatus(""); }
     } catch (e) {
-      console.error("orbit-board:", e);
-      this.showStatus(t("Could not load."));
+      this.renderFailed = true;
+      this.rKey = this.frame = "";
+      this.plugin.logger?.error?.("board.render-failed", e);
+      this.showStatus(t("The board could not be drawn. Refresh it and review the diagnostics."));
     } }
   showStatus(msg, tone = "error") {
     if (!this.banner) return;
@@ -242,7 +248,7 @@ class OrbitBoardPlugin extends Plugin {
     }
     this.offQuit = onQuit(this.app, () => this.saveLayouts());
     this.registerObsidianProtocolHandler("orbit-board", p => void this.run("Open board", () => {
-      if (p.vault && p.vault !== this.app.vault.getName()) throw new Error("Wrong vault.");
+      if (p.vault && p.vault !== this.app.vault.getName()) throw new Error("This board link belongs to a different vault.");
       return p.task ? this.openTask(p.task) : p.choice ? this.openChoice(p.choice) : p.review ? this.openReviews(p.review) : this.openSection(p.panel || "tasks");
     }));
     this.addRibbonIcon("kanban-square", t("Open Orbit Board"), () => void this.run("Open board", () => this.openBoard()));
@@ -310,16 +316,21 @@ class OrbitBoardPlugin extends Plugin {
       v = {
         available: true, canWrite: !errs.length, tasks: a.list("task"), errors: errs, reason: errs[0] || "" };
         }
-    } catch (e) { v = { ...emp, reason: e?.message || "Read failed.", errors: [e?.message || "Error"] }; }
+    } catch (e) {
+      v = { ...emp, reason: UNREAD, errors: [UNREAD] };
+      if (this.readFailure !== e?.message) this.logger?.error?.("board.read-failed", e);
+      this.readFailure = e?.message;
+    }
+    if (v.available) this.readFailure = "";
     this._sc = k && v.available ? { k, v } : null;
     return v;
   }
   async readyProvider(write = false, { rescan = false } = {}) {
-    if (!this.active) throw new Error("Orbit Board inactive.");
+    if (!this.active) throw new Error("Orbit Board is no longer active. Re-enable it before retrying.");
     const a = this.provider();
     if (!a) throw new Error(u.NO_API);
     await (!rescan && a.settle ? a.settle() : a.refresh());
-    if (!this.active || this.provider() !== a) throw new Error("Provider reloaded.");
+    if (!this.active || this.provider() !== a) throw new Error("Orbit in Obsidian Personal reloaded during this action. Try again.");
     if (write && !a.ready()) throw new Error(u.STARTING);
     const p = write ? a.errors() || [] : [];
     if (p.length) throw new Error(String(p[0]?.message || p[0]));
@@ -337,8 +348,8 @@ class OrbitBoardPlugin extends Plugin {
     if (ctrl) { ctrl.disabled = true; ctrl.dataset.busy = "true"; }
     try { await fn(); return true; }
     catch (err) {
-      const txt = t("{field}: {value}", { field: t(label), value: u.errorText(err) });
-      tg?.showStatus ? (tg.showStatus(txt), tg.refreshSafely?.(true)) : new Notice(txt);
+      const txt = t("{field}: {value}", { field: t(label), value: u.errorText(err, e => this.logger?.error?.("board.action-failed", e, { label })) });
+      tg?.showStatus && u.canShow(tg) ? (tg.showStatus(txt), tg.refreshSafely?.(true)) : new Notice(txt);
       return false;
     } finally { if (ctrl) { ctrl.disabled = dis; delete ctrl.dataset.busy; } this.notify(); }
   }
@@ -357,7 +368,7 @@ class OrbitBoardPlugin extends Plugin {
   }
   taskLink(id) { return `obsidian://orbit-board?vault=${encodeURIComponent(this.app.vault.getName())}&task=${encodeURIComponent(id)}`; }
   async openReviews(p = "") {
-    if (p && (typeof p !== "string" || !/\.md$/i.test(p))) throw new Error("Unsafe note path.");
+    if (p && (typeof p !== "string" || !/\.md$/i.test(p))) throw new Error("Unsafe note path. Use an existing vault-relative Markdown path.");
     const v = await this.openBoard();
     if (!v) return null;
     if (p) { v.focusReview = p;
@@ -396,7 +407,7 @@ class OrbitBoardPlugin extends Plugin {
   }
   async openNote(p) {
     const f = typeof p === "string" && /\.md$/i.test(p) ? this.app.vault.getAbstractFileByPath(p) : null;
-    if (!f || f.extension?.toLowerCase() !== "md") throw new Error("Missing note.");
+    if (!f || f.extension?.toLowerCase() !== "md") throw new Error("The linked Markdown note does not exist. No file was created.");
     await this.app.workspace.getLeaf(false).openFile(f);
   }
   onunload() {

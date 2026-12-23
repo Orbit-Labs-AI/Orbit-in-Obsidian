@@ -5,6 +5,7 @@ const kit = require("../../../../orbit-core/ui/ui-kit");
 const { renderSafeMarkdown } = require("../../../../orbit-core/markdown/safe-markdown");
 const { t, language } = require("../../../../orbit-core/runtime/i18n");
 const { dayKey, today, addDays } = require("../../../../orbit-core/ui/dates");
+const { readableError } = require("../../../../orbit-core/runtime/error-text");
 const { leafVisible } = require("../../../../orbit-core/runtime/visibility");
 const { PRIORITIES } = require("../../../core/constants");
 const graph = require("../../../core/task-graph");
@@ -215,13 +216,16 @@ const assertUnchanged = (base, cur, fs) => {
   const ch = fs.filter(f => !same(base[f], cur[f]));
   if (ch.length) throw new Error(t("Changed elsewhere: {fields}. Your text is kept. Save again to use it, or take the latest values.", { fields: ch.map(fieldName).join(t(", ")) }));
   };
-const errorText = e => {
-  const s = e instanceof Error ? e.message : "The action could not be completed.", m = t(s, e instanceof Error && e.values && typeof e.values === "object" ? e.values : {});
-  return fr(m !== s || language() === "en" || /[㐀-鿿]/u.test(m) ? m : t("The action could not be completed."));
+const errorText = (e, report) => {
+  const s = e instanceof Error ? e.message : "", m = t(s, e?.values && typeof e.values === "object" ? e.values : {});
+  const readable = readableError({ name: e?.name, message: s, memberMessage: s, syscall: e?.syscall, errno: e?.errno });
+  if (readable && (m !== s || language() === "en" || /[㐀-鿿]/u.test(m))) return fr(m);
+  report?.(e);
+  return t("The action could not be completed.");
   };
 const canShow = view => leafVisible(view) && view.banner?.isConnected !== false;
 const openSrc = async (p, r) => {
-  if (!hasSourceNote(r)) throw new Error("No source.");
+  if (!hasSourceNote(r)) throw new Error("This task has no source document.");
   const a = p.provider();
   if (!a) throw new Error(NO_API);
   return a.workspace.openSource(r.id);
