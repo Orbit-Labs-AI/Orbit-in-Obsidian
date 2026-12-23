@@ -730,9 +730,13 @@ class ConfigSync {
       ? t("A change to {path} in the name of @{login} was not applied: it has no valid signature of that maintainer. Make it again on a maintainer's device.", { path: p, login })
       : "";
   }
-  reportUntrusted(p, { login, reason }) {
-    const text = this.whyRefused(p, login, reason)
+  whatContradicts(p, apart) {
+    return apart ? ` ${t("Two changes by maintainers contradict each other in {path} ({settings}); one of them is in use. Save the file again if the other one should count.", { path: p, settings: apart.join(", ") || t("the whole file") })}` : "";
+  }
+  reportUntrusted(p, { login, reason, apart }) {
+    const why = this.whyRefused(p, login, reason)
       || t("A change to {path} by @{login} was not applied: only {maintainers} change the team settings.", { path: p, login: login || "?", maintainers: this._maint() });
+    const text = why + this.whatContradicts(p, apart);
     this.problems.set(`untrusted-${p}`, text);
     this._notice(`untrusted:${p}:${login}`, text);
   }

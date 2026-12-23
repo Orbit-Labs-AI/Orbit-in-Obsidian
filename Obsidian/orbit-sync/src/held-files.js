@@ -173,7 +173,7 @@ class HeldFiles {
     if (res.trusted || res.deleted || (res.untracked && listed)) return { passes: true };
     const stranger = this.config.rosterKnown() && !this.config.trustedMaintainers().includes(login.toLowerCase()), why = [trust.OTHER_MAINTAINERS, trust.UNSIGNED].find(reason => reason === res.reason);
     return {
-      reason: listed ? "untrusted" : "manifest", sha: res.sha || "", login, why,
+      reason: listed ? "untrusted" : "manifest", sha: res.sha || "", login, why, apart: res.apart,
       publish: listed && Boolean(res.sha) && stranger && why !== trust.OTHER_MAINTAINERS && (this.publishes.get(p) || 0) < TRIES_PER_SESSION,
     };
   }
@@ -200,11 +200,11 @@ class HeldFiles {
     const entry = want === null
       ? { head, disk: build && had === "" ? had : await this.keepBlob(p, { disk, link }, head), reason: verdict.reason, found: true }
       : { head, disk: want, reason: verdict.reason };
-    return { path: p, entry, expected: disk, write: want !== null && want !== disk, login: verdict.login || "", sha: verdict.sha, why: verdict.why };
+    return { path: p, entry, expected: disk, write: want !== null && want !== disk, login: verdict.login || "", sha: verdict.sha, why: verdict.why, apart: verdict.apart };
   }
 
   toldKey(p, entry) { return entry.reason === "load-failed" ? `reload-${this.buildOf(p)}` : `${entry.reason === "unverified" ? "unverified" : "untrusted"}-${p}`; }
-  tellHeld(p, entry, { login = "", sha = "", why = "", quiet = false } = {}) {
+  tellHeld(p, entry, { login = "", sha = "", why = "", apart, quiet = false } = {}) {
     const id = this.buildOf(p), key = this.toldKey(p, entry);
     const text = {
       untrusted: () => (this.refusedBuild(p, entry)
@@ -221,9 +221,10 @@ class HeldFiles {
       "load-failed": () => t("{plugin} could not load its update; its previous build runs until the next update arrives.", { plugin: id }),
     }[entry.reason]?.();
     if (!text) return;
+    const said = text + this.config.whatContradicts(p, apart);
     this.clearTold(p, key);
-    this.problems.set(key, text);
-    if (!quiet && ["untrusted", "manifest"].includes(entry.reason)) this.config._notice(entry.reason === "manifest" ? `manifest:${id}` : `untrusted:${p}:${login}`, text);
+    this.problems.set(key, said);
+    if (!quiet && ["untrusted", "manifest"].includes(entry.reason)) this.config._notice(entry.reason === "manifest" ? `manifest:${id}` : `untrusted:${p}:${login}`, said);
   }
   clearTold(p, but = "") { for (const key of [`untrusted-${p}`, `unverified-${p}`, `held-${p}`]) if (key !== but) this.problems.delete(key); }
 
@@ -231,8 +232,8 @@ class HeldFiles {
     if (!plans.length) return false;
     let ok = true;
     await this.held.put(plans.map(({ path, entry }) => [path, entry]));
-    for (const { path, entry, write, login, sha, why, expected } of plans) {
-      if (!write || await this.putHeld(path, entry, expected)) this.tellHeld(path, entry, { login, sha, why, quiet });
+    for (const { path, entry, write, login, sha, why, apart, expected } of plans) {
+      if (!write || await this.putHeld(path, entry, expected)) this.tellHeld(path, entry, { login, sha, why, apart, quiet });
       else ok = false;
       if (entry.reason !== "waiting") this.config._log("warn", "sync.config-held", { path, reason: entry.reason, found: Boolean(entry.found), ...(why ? { why } : {}) });
     }
@@ -369,7 +370,7 @@ class HeldFiles {
         const entry = this.held.get(p), head = heads.get(p), id = this.buildOf(p), state = await this.diskState(p, head);
         if (p === this.config.appearancePath && this.config.keepsAppearance && !state.atHead && state.disk !== entry.disk && await this.config.captureAppearance()) state.disk = entry.disk;
         const verdict = standsAt(entry, head, app) ? null : await this.judgeHead(p, context);
-        const step = nextStep(entry, { head, ...state, own, build: Boolean(id), app, verdict }), said = { login: verdict?.login, sha: verdict?.sha, why: verdict?.why, quiet: true };
+        const step = nextStep(entry, { head, ...state, own, build: Boolean(id), app, verdict }), said = { login: verdict?.login, sha: verdict?.sha, why: verdict?.why, apart: verdict?.apart, quiet: true };
         if (step === "accept") {
           if (id === this.selfId && !entry.found && entry.disk !== head) waiting.push([p, { head, disk: entry.disk, reason: "waiting" }]);
           else wanted.push(p);

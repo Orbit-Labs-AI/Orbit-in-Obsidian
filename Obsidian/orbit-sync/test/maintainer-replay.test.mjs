@@ -33,7 +33,7 @@ const STORIES = {
   },
   "somebody who was taken off had taken somebody on while in charge (52)": {
     start: ["maint", "", named("maint", "carol")], off: ["maint", "start", named("maint")], late: ["carol", "start", named("maint", "carol", "erin")], joined: ["carol", "late off"], note: ["maint", "off", NOTE], busy: ["maint", "note joined"], next: ["maint", "busy", named("maint")],
-    says: { joined: ["erin maint", "late", OTHERS], busy: ["erin maint", "busy", OTHERS], next: ["maint", "next"] },
+    says: { joined: ["erin maint", "late", OTHERS], busy: ["erin maint", "late", OTHERS], next: ["maint", "next"] },
   },
   "somebody who was taken off had changed the same setting (52)": {
     start: ["maint", "", { ...named("maint", "carol"), ...setting("alpha") }], off: ["maint", "start", { ...named("maint"), plugins: { alpha: { policy: "shared" } } }], late: ["carol", "start", { plugins: { alpha: { policy: "keys", keys: ["a"] } } }], joined: ["carol", "late off"],
@@ -90,7 +90,7 @@ const STORIES = {
   },
   "a maintainer hands over on one device and takes somebody on on the other": {
     start: ["maint", "", named("maint")], one: ["maint", "start", named("dave")], next: ["dave", "one", setting("alpha")], other: ["maint", "start", named("maint", "erin")], joined: ["maint", "other one"], later: ["maint", "other next"],
-    says: { joined: ["dave erin", "other", OTHERS], later: ["dave erin", "other", OTHERS] },
+    says: { joined: ["dave erin", "other", OTHERS], later: ["dave erin", "later", OTHERS] },
   },
   "one maintainer names two successors on two devices": {
     start: ["maint", "", named("maint")], one: ["maint", "start", named("dave")], other: ["maint", "start", named("erin")], joined: ["maint", "other one"],
@@ -110,7 +110,7 @@ const STORIES = {
   },
   "a merge by hand names somebody new": {
     start: ["maint", "", named("maint")], handover: ["maint", "start", named("dave")], other: ["maint", "start", setting("alpha")], daves: ["dave", "handover other", named("dave", "erin")], his: ["maint", "other handover", named("maint", "erin")], hers: ["mallory", "handover other", named("dave", "mallory")], plain: ["mallory", "handover other"],
-    says: { daves: ["dave erin", "daves"], his: ["dave", "handover", REFUSED], hers: ["dave", "handover", REFUSED], plain: ["dave", "plain"] },
+    says: { daves: ["dave erin", "daves"], his: ["dave", "handover, joined", REFUSED], hers: ["dave", "handover, joined", REFUSED], plain: ["dave", "plain"] },
   },
   "the last maintainer takes the last name off, deletes the file or breaks it": {
     start: ["maint", "", named("maint")], none: ["maint", "start", named()], again: ["maint", "none", named("dave")], other: ["maint", "none", ELSEWHERE], after: ["maint", "other", named("dave")], gone: ["maint", "start", undefined], anew: ["maint", "gone", named("maint", "dave")], broken: ["maint", "start", "{"], repaired: ["maint", "broken", named("maint", "dave")],
@@ -228,7 +228,7 @@ test("who is in charge, and which version of the file counts, when members, main
   const ask = async (what, tip, knows) => {
     const context = { headOid: shaOf(`${what}: ${tip}`), signatures: new Map() }, chain = await trust.maintainerAuthority(git, { ...options, context, anchor: knows }), who = await trust.authorship(git, SYNC, chain, [], null, { ...options, context });
     const said = who.unsettled ? "unsettled" : who.reason ? OTHERS : who.trusted ? "" : REFUSED;
-    return [[...chain.maintainers].sort().join(" "), nameOf(who.sha), ...(said ? [said] : [])];
+    return [[...chain.maintainers].sort().join(" "), who.from ? `${nameOf(who.from)}, joined` : nameOf(who.sha), ...(said ? [said] : [])];
   };
   for (const [what, { says, knows }] of Object.entries(STORIES)) {
     wanted[what] = says;

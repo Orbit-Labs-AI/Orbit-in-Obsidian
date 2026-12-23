@@ -9,6 +9,7 @@ const { notificationVotes, voteInputs } = require("./notification-votes");
 const { isReviewDecision, VOTE_GRACE_MS } = require("../orbit-core/collab/core-constants");
 const { dateText, ACCEPTANCE } = require("./notifications");
 const { documentLifecycle, boundDecision, deletedThread } = require("../orbit-core/collab/notification-links");
+const { namesOfPage } = require("../orbit-core/collab/activity-parts");
 const { AccountState } = require("./account-state");
 const { isAssigned, taskRelated, mentionRelated, convertedMentions, assignedDocuments: assignedDocumentsOf } = require("./relevance");
 const restarts = () => require("./restarts");
@@ -100,7 +101,7 @@ function membersSignature(members) {
 
 function computeReminders({
   actor, tasks = [], decisions = [], ballots = [], heldBallots = null, comments = [], members = [],
-  documentTopic = () => null, pages = [], team = {}, bound = () => null, history = () => null, now = new Date(),
+  documentTopic = () => null, takenAt = () => null, pages = [], team = {}, bound = () => null, history = () => null, now = new Date(),
 }) {
   if (!actor) return { rows: [], nextChangeAt: Infinity };
   const rst = restarts(), mSig = membersSignature(members);
@@ -187,7 +188,8 @@ function computeReminders({
   const reqOf = info => { const r = info.decisionId ? decsById.get(info.decisionId) || null : null; return r ? reviewRequester(info, r, ballotsById.get(`${r.id}--${r.values.owner}`)) : ""; };
   for (const { page, info } of reviews) {
     const title = page.path.split("/").at(-1).replace(/\.md$/i, "");
-    const base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round, ...(info.round > 1 && info.since ? { since: info.since } : {}) };
+    const asked = (info.round > 1 && info.since) || "", taken = takenAt(page.path)?.at || 0, since = taken > (Date.parse(asked) || 0) ? new Date(taken).toISOString() : asked;
+    const base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round, ...(since ? { since } : {}) };
     if (info.reviewers.includes(actor) && info.state === "pending") {
       rows.push({
         id: reminderId(actor, ["page", page.path, ...(info.round > 1 ? [info.round] : [])]),
@@ -388,7 +390,7 @@ class ReminderService {
     };
     return computeReminders({
       actor: api.getActor(), tasks, decisions: api.list("decision"), ballots: api.list("ballot"),
-      comments: api.list("comment"), members: api.getMembers(), documentTopic, pages,
+      comments: api.list("comment"), members: api.getMembers(), documentTopic, takenAt: p => namesOfPage(this.plugin.moves, p)[0].took, pages,
       ...voteInputs(api), bound, history: id => this.historyOf(id), now: new Date(now),
     });
   }

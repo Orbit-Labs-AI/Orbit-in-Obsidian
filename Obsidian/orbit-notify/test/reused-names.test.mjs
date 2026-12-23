@@ -8,12 +8,12 @@ const ASKED = page(["# Meeting", "", "@小鲍 please confirm the budget.", "", "
 const HOME = { files: { "Home.md": page(["# Home"]) } };
 const OTHER = page(["# Reading notes", "", "The first chapter is about history."], { Owner: "carol" });
 
-async function ready(team) {
-  const bob = await team.ready("bob"), { app, api } = bob;
+async function ready(team, name = "bob", options = {}) {
+  const bob = await team.ready("bob", name, options), { app, api } = bob;
   const { PathMoves } = bob.source("orbit-collab-core/path-moves.js"), { DocumentLifecycle } = bob.source("orbit-collab-core/document-lifecycle.js");
   const moves = new PathMoves({ app, actor: () => "bob", onChange: () => app.workspace.trigger("orbit-moves:changed"), index: null });
   const lifecycle = new DocumentLifecycle({ app, moves, onChange: () => app.workspace.trigger("orbit-identity:lifecycle") });
-  const asked = ["resolve", "history", "trail", "current"].map(name => [name, (...args) => moves[name](...args)]);
+  const asked = ["resolve", "history", "names", "trail", "current"].map(name => [name, (...args) => moves[name](...args)]);
   api.moves = { version: 1, ready: path => moves.isRead(path), ...Object.fromEntries(asked) };
   api.documentLifecycle = { version: 1, status: (path, record) => lifecycle.status(path, record), history: path => lifecycle.history(path) };
   await team.clock.until(moves.start());
@@ -136,6 +136,83 @@ describe("an inbox row and the page it was written about, when another page take
     assert.deepEqual(bob.seen("mention"), [["mention", NEW, false]]);
     assert.deepEqual(await bob.opens("mention"), [NEW]);
   });
+
+  for (const [seen, readsFirst] of [["read", true], ["not read", false]]) {
+    it(`the next page of a name that asks the reader in the same words raises a banner and has a mention of its own, when the one before it was ${seen}`, async t => {
+      const team = createTeam(t, HOME), bob = await ready(team), next = ASKED.replace("three parts", "four parts, for June");
+      await bob.takes("alice", { [OLD]: ASKED }, { session: SESSION });
+      if (readsFirst) bob.read(...bob.rows().map(row => row.id));
+      await bob.takes("alice", { [OLD]: null, [NEW]: ASKED });
+      await team.clock.advance(HOUR);
+      const before = bob.banners.length;
+      await bob.takes("alice", { [OLD]: next }, { session: OTHER_SESSION });
+      assert.deepEqual([bob.seen("mention").sort(), bob.banners.length - before], [[["mention", NEW, readsFirst], ["mention", OLD, false]], 1]);
+      assert.deepEqual(await bob.opens("mention"), [OLD]);
+      assert.deepEqual(bob.seen("mention").find(([, path]) => path === OLD), ["mention", OLD, true]);
+      await bob.takes("alice", { [OLD]: null, "June.md": next });
+      await bob.takes("alice", { "June.md": next.replace("June", "July") });
+      assert.deepEqual([bob.seen("mention").map(([, path, read]) => [path, read]).sort(), bob.banners.length - before], [[["June.md", true], [NEW, readsFirst]], 1], "the same mention is announced once, also after a rename");
+    });
+  }
+
+  it("two devices of one member find the same mention on the next page of a name, so that reading it on one reads it on the other", async t => {
+    const team = createTeam(t, HOME), desk = await ready(team), bag = await ready(team, "bag"), both = [desk, bag];
+    const takes = async (...commit) => { await desk.takes(...commit); await bag.takes("dave", { "Other.md": page([`# Other ${team.clock.now()}`]) }); };
+    await takes("alice", { [OLD]: ASKED }, { session: SESSION });
+    await takes("alice", { [OLD]: null, [NEW]: ASKED });
+    await takes("alice", { [OLD]: ASKED.replace("three", "four") }, { session: OTHER_SESSION });
+    const [here, there] = both.map(device => device.rows().filter(row => row.kind === "mention").map(row => row.id).sort());
+    assert.equal(here.length, 2);
+    assert.deepEqual(here, there);
+  });
+
+  it("a mention waits, without a loss, until Identity has read which page had which name, and for ten minutes at most", async t => {
+    for (const readAfter of [1, Infinity]) {
+      const team = createTeam(t, HOME), bob = await ready(team), { current } = bob.api.moves, from = team.clock.now();
+      bob.api.moves.current = async () => await current() && team.clock.now() - from > readAfter * 7 * MINUTE;
+      await bob.takes("alice", { [OLD]: ASKED }, { session: SESSION });
+      assert.deepEqual(bob.seen("mention"), []);
+      await team.clock.advance(5 * MINUTE);
+      await bob.cycle();
+      assert.deepEqual(bob.seen("mention"), [["mention", OLD, false]], String(readAfter));
+    }
+  });
+
+  for (const done of ["opened", "archived"]) {
+    it(`the review of the next page of a name is open, unread and raises a banner, when the request for the page before it was ${done}`, async t => {
+      let asked = [];
+      const team = createTeam(t, HOME), listed = () => {
+        const { computeReminders } = bob.source("orbit-collab-core/reminders.js");
+        const pages = asked.map(path => ({ path, info: { state: "pending", reviewers: ["bob"], decisionId: "", round: 1, authors: ["alice"] } }));
+        return computeReminders({ actor: "bob", members: bob.api.getMembers(), pages, takenAt: path => bob.api.moves.names(path)[0].took, now: new Date(team.clock.now()) }).rows;
+      };
+      const bob = await ready(team, "bob", { reminders: () => (asked.length ? listed() : []) }), { plugin, api } = bob;
+      const todos = async (...paths) => {
+        asked = paths;
+        bob.app.workspace.trigger("orbit-reminders:changed");
+        await bob.cycle();
+        await team.clock.advance(3 * MINUTE);
+        await bob.cycle();
+        const { rows } = await team.clock.until(plugin.snapshot({ fresh: true })), { open, archived } = plugin.todoList(rows, api, "bob", team.clock.now());
+        return { rows, open: open.map(row => [row.targetId, plugin.todoRead(row.id, "bob")]), archived: archived.map(row => row.targetId) };
+      };
+      await bob.takes("alice", { [OLD]: page(["# Week 50"]) });
+      const first = await todos(OLD), before = bob.banners.length;
+      assert.deepEqual([first.open, before], [[[OLD, false]], 1]);
+      await team.clock.advance(MINUTE);
+      if (done === "opened") plugin.markTodos([first.rows[0].id], true, { actor: "bob" });
+      else plugin.archiveTodos([first.rows[0].id], first.rows, "bob");
+      await bob.takes("alice", { [OLD]: null, [NEW]: page(["# Week 50"]) });
+      await todos();
+      await team.clock.advance(HOUR);
+      await bob.takes("alice", { [OLD]: page(["# Week 51"]) });
+      const next = await todos(OLD);
+      assert.deepEqual([next.open, bob.banners.length - before], [[[OLD, false]], 1]);
+      plugin.markTodos([next.rows[0].id], true, { actor: "bob" });
+      await bob.takes("alice", { [OLD]: null, "June.md": page(["# Week 51"]) });
+      assert.deepEqual((await todos("June.md")).open, [["June.md", true]], "the request that was opened stays opened when its page is renamed");
+    });
+  }
 
   it("a page that was deleted and written anew keeps the mention unread", async t => {
     const team = createTeam(t, HOME), bob = await ready(team);

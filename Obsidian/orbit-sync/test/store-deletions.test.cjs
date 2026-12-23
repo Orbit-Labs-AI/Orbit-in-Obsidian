@@ -7,6 +7,7 @@ const { seededRepos, engineFor, gitWith } = require("./engine-helpers.cjs");
 const { createSandbox } = require("../../orbit-collab-core/test/load.cjs");
 const { createOperation, operationText, withState } = createSandbox().source("orbit-collab-core/lifecycle-records.js");
 const layout = require("../../orbit-collab-core/store-layout");
+const { parseAccess } = require("../../orbit-collab-core/access");
 const { Journal } = require("../../orbit-core/collab/journal");
 const { HistoryStore } = require("../../orbit-collab-core/history-store");
 const { compactHistory } = require("../../orbit-collab-core/history-compact");
@@ -345,6 +346,16 @@ test("a note explains only the version that Orbit removed", async t => {
   assert.deepEqual((await store.sync())?.paths, [publication]);
 });
 
+test("a comment's position that Orbit rewrote and then removed before the next commit goes out unasked, and a lost one still waits", async t => {
+  const store = await openStore(t), { s } = store, [anchor, lost] = Object.keys(REMOVABLE).filter(p => p.includes("/anchors/"));
+  s.write(s.bob, anchor, text({ id: "e", folder: "a later position" }));
+  await store.removeByOrbit([anchor]);
+  assert.equal(await store.sync(), null);
+  assert.deepEqual([store.left([anchor]), store.notices], [0, []]);
+  store.remove([lost]);
+  assert.deepEqual((await store.sync())?.paths, [lost]);
+});
+
 test("a removal that failed explains no later loss of the same file", async t => {
   const store = await openStore(t), { s } = store, [publication] = Object.keys(REST).filter(p => p.includes("/publications/"));
   noteRemovals(store.app, [[publication, REST[publication]]], Date.now() - 120000);
@@ -363,6 +374,105 @@ test("a page of the store that only got another name in its place is no loss; a 
   rename(record, record.replace(".json", " 2.json"));
   assert.deepEqual((await store.sync())?.paths, [record]);
 });
+
+const REPORT = `${STORE}/reports/runs/${MONTH}/build.md`, DRAWING = `${STORE}/records/canvases/Plan.excalidraw.md`, [TASK_PAGE] = Object.keys(NOTES), MORE = "One more line.\n";
+const WRITTEN = { [REPORT]: Array.from({ length: 12 }, (_, n) => `Step ${n} of the build.\n`).join(""), [DRAWING]: "A drawing\nof the plan.\n", [REPORT.replace("build", "other")]: "Another report.\n" };
+
+async function openPages(t) {
+  const store = await openStore(t), { s } = store, writing = new Set(), notes = { paths: () => [], composing: () => [], expect() {}, settle: async () => [], isHalfWritten: p => writing.has(p) };
+  s.commitAs(s.maint, "pages of members", WRITTEN);
+  await store.sync();
+  store.engine.hooks.notes = notes;
+  return {
+    ...store, writing,
+    move(from, to, { seen = true, more = "" } = {}) {
+      fs.mkdirSync(path.join(s.bob, path.dirname(to)), { recursive: true });
+      fs.renameSync(path.join(s.bob, from), path.join(s.bob, to));
+      if (seen) store.engine.noteRenames([[from, to]]);
+      if (more) fs.appendFileSync(path.join(s.bob, to), more);
+    },
+  };
+}
+
+for (const [what, page, to, how] of [
+  ["moved out of the store in the file manager", REPORT, "notes/build.md", { seen: false }],
+  ["moved out of the store and written in", REPORT, "notes/Build report.md", { more: MORE }],
+  ["renamed and written in", REPORT, REPORT.replace("build", "Build report"), { more: MORE }],
+  ["moved to another place of the store and written in", REPORT, `${STORE}/records/build.md`, { more: MORE }],
+  ["renamed and drawn in", DRAWING, DRAWING.replace("Plan", "Plan 2027"), { more: MORE }],
+  ["renamed among the task pages and written in", TASK_PAGE, TASK_PAGE.replace("anna", "Anna Ng"), { more: MORE }],
+]) {
+  test(`a page of the store that was ${what} is no loss, and the team has it once`, async t => {
+    const store = await openPages(t);
+    store.move(page, to, how);
+    assert.equal(await store.sync(), null);
+    assert.deepEqual([store.left([page]), store.s.remoteText(to), store.notices], [0, { ...WRITTEN, ...NOTES }[page] + (how.more || ""), []]);
+  });
+}
+
+test("a page of the store that is renamed while somebody types in it keeps its old name for the team until the new one goes out, without a question", async t => {
+  const store = await openPages(t), to = REPORT.replace("build", "Build report");
+  store.move(REPORT, to, { more: MORE });
+  store.writing.add(to);
+  assert.equal(await store.sync(), null);
+  assert.deepEqual([store.left([REPORT]), store.left([to])], [1, 0]);
+  store.writing.clear();
+  assert.equal(await store.sync(), null);
+  assert.deepEqual([store.left([REPORT]), store.s.remoteText(to), store.notices], [0, WRITTEN[REPORT] + MORE, []]);
+});
+
+test("a page of the store that gets a name which cannot be synced stays with the team under its old one, without a question", async t => {
+  const store = await openPages(t);
+  store.move(REPORT, "notes/What next?.md", { more: MORE });
+  assert.equal(await store.sync(), null);
+  assert.deepEqual([store.left([REPORT]), store.engine.status().skipped.map(i => i.path).sort(), store.notices], [1, [REPORT, "notes/What next?.md"], []]);
+});
+
+for (const [how, options] of [["in Obsidian and then written in", { more: MORE }], ["in the file manager", { seen: false }]]) {
+  test(`a page of the store stays with the team at its old place, without a question, when its new folder is one where the member may not write (moved ${how})`, async t => {
+    const store = await openPages(t), to = "pages/build.md", { rules } = parseAccess(JSON.stringify({ schema: 1, enforce: true, rules: { "pages/": { owners: ["maint"], editors: [] } } }));
+    Object.assign(store.engine.hooks, { access: () => ({ rules, admins: ["maint"], actor: "bob", key: "pages" }), accessContext: () => ({ memberRoot: "", members: [{ id: "maint", label: "Maint" }, { id: "bob", label: "Bob" }], decisionOf: () => null, requesterOf: () => "", key: "team" }) });
+    store.move(REPORT, to, options);
+    for (const round of [1, 2]) {
+      assert.equal(await store.sync(), null);
+      assert.deepEqual([store.left([REPORT]), store.left([to]), store.engine.status().heldAccess.some(i => i.path === to || i.from === to)], [1, 0, true], `round ${round}`);
+    }
+    assert.deepEqual(store.notices, []);
+  });
+}
+
+test("a page of the store that is really gone is asked about, although others only moved and the team has a page of the same text elsewhere", async t => {
+  const store = await openPages(t), other = REPORT.replace("build", "other"), twin = "notes/twin.md";
+  store.s.commitAs(store.s.maint, "a copy", { [twin]: WRITTEN[other] });
+  await store.sync();
+  store.move(REPORT, "notes/build.md", { more: MORE });
+  store.move(DRAWING, ".trash/Plan.excalidraw.md");
+  store.remove([other]);
+  assert.deepEqual((await store.sync())?.paths.sort(), [DRAWING, other]);
+  assert.deepEqual([store.left([REPORT, DRAWING, other]), store.left(["notes/build.md"])], [2, 1]);
+});
+
+for (const seen of [true, false]) {
+  test(`a task page that leaves its folder waits for somebody, because Orbit reads task pages only there (${seen ? "in Obsidian" : "in the file manager"})`, async t => {
+    const store = await openPages(t);
+    store.move(TASK_PAGE, "notes/anna.md", { seen });
+    assert.deepEqual((await store.sync())?.paths, [TASK_PAGE]);
+    assert.equal(store.left([TASK_PAGE]), 1);
+  });
+}
+
+for (const [to, isHeld] of [["notes/Collaboration", false], ["notes./Collaboration", true]]) {
+  test(`the pages of the store wait with its records when the whole folder moves in Obsidian to ${isHeld ? "a name that cannot be synced" : "another folder"}, and Restore brings back both`, async t => {
+    const store = await openPages(t), { s } = store, all = store.shared().filter(p => p.startsWith(`${STORE}/`));
+    fs.mkdirSync(path.join(s.bob, path.dirname(to)), { recursive: true });
+    fs.renameSync(path.join(s.bob, STORE), path.join(s.bob, to));
+    store.engine.noteRenames(all.map(p => [p, to + p.slice(STORE.length)]));
+    assert.equal((await store.sync())?.records, all.length);
+    assert.equal((await store.sync())?.records, all.length);
+    assert.equal(await store.act(() => store.engine.restoreDeletions()), all.length);
+    assert.deepEqual([store.left(all), store.here(all)], [all.length, all.length]);
+  });
+}
 
 test("history that is lost while a compaction goes out waits, whatever the compaction itself left out", async t => {
   const store = await openStore(t);

@@ -239,7 +239,7 @@ test("the message board lists a Notices row whose notice record has not loaded y
 test("a new review round is a new to-do: an archived earlier round, even under the page's earlier path, does not archive it; the same round archived there does", async t => {
   const { plugin, store, source } = await team(t).device("alice"), { digest } = source("orbit-collab-core/markdown.js");
   const round = (path, ...number) => digest(JSON.stringify(["alice", "page", path, ...number]));
-  const api = { moves: { version: 1, history: () => [{ from: "Old/Plan.md", to: PLAN }] } };
+  const api = { moves: { version: 1, names: () => [{ path: PLAN, took: null }, { path: "Old/Plan.md", took: null }] } };
   const second = { id: round(PLAN, 2), kind: "page", targetId: PLAN, category: "page-review", round: 2 };
   store.set("a:" + round("Old/Plan.md"), 1700000000000);
   assert.equal(plugin.archivedAt(second, store, { api, actor: "alice" }), undefined, "round 1 archived before the move leaves round 2 waiting");

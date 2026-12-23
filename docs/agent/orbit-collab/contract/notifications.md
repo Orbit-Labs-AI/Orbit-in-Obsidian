@@ -106,13 +106,13 @@ Identity works them out for the member of the device. "New" says when the same m
 | `decision-tie` | A vote that ended in a tie which they break | With each end |
 | `decision-unanswered` | A vote that nobody or too few answered, if they break ties; their own vote in which “Other” leads | With each end |
 | `decision-ended` | A vote that ended at its deadline, if they own it or may vote | With each end |
-| `page-review`, `page-rereview` | A page that waits for their review, first or after a revision | With each round |
-| `page-revise` | Changes requested on a page of which they are an author. If no member is an author: whoever asked for the review | With each round |
+| `page-review`, `page-rereview` | A page that waits for their review, first or after a revision | With each round, and for another page that took the name |
+| `page-revise` | Changes requested on a page of which they are an author. If no member is an author: whoever asked for the review | With each round, and for another page that took the name |
 | `mention-candidate`, `decision-request-candidate` | A line on a page that names them, unless a task or a decision was made of it. Naming everybody does not count | Never |
 | `comment-mention` | A comment of somebody else that names them or everybody, unless its thread is resolved | With each comment |
 
 1. A record that is archived, deleted or in conflict gives none, and neither does a page outside Identity's scope. A page under review reminds its reviewers once: not also through `document-review` or the decision behind it.
-2. A matter that starts again carries `since`, the time of the new start: a task that was reopened or assigned again, a due date that moved, a vote that was opened again, a later round of a review. Marks from before that time no longer count. Unless the table calls it new, it raises no second banner.
+2. A matter that starts again carries `since`, the time of the new start: a task that was reopened or assigned again, a due date that moved, a vote that was opened again, a later round of a review. So does the review of a page that took its name from another page that had moved away: `since` is the time of the commit in which it did so. Marks from before that time no longer count. Unless the table calls it new, it raises no second banner.
 3. The list changes with the records, at midnight, and when a vote ends. After the computer has slept it catches up within 15 minutes.
 4. Without Orbit Notify, Identity shows the reminders itself: their number in the status bar and a dialog with **Open item** and **Acknowledge**. `remindersEnabled` only decides whether it points out new ones.
 
