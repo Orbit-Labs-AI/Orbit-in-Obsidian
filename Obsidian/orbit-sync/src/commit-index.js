@@ -7,6 +7,7 @@ const { isGone } = require("./replace-file");
 const IS_LINK = "symbolic link", TOO_LARGE = "larger than 50 MB", CHANGED = "";
 const BEHIND_LINK = "in a folder that is a link on this device; the team keeps it";
 const UNREADABLE = "cannot be read: another program has the file open, or this device may not read it; Orbit Sync tries again by itself";
+const OWN_REPOSITORY = "a Git repository of its own";
 const LINK = "120000", GITLINK = "160000", RAW = ["--raw", "-z", "--ignore-submodules=none"];
 const isFile = entry => /^100/.test(entry?.mode || "");
 const pathLines = paths => Buffer.from(paths.map(p => `${p}\0`).join(""), "utf8");
@@ -105,7 +106,8 @@ class CommitIndex {
       if (this.deleted.has(c.path)) { if (c.now) unlike.set(c, CHANGED); }
       else if (c.now?.mode === LINK) unlike.set(c, IS_LINK);
       else if (large.has(c)) unlike.set(c, TOO_LARGE);
-      else if (!isFile(c.now) && !(c.now?.mode === GITLINK && c.was?.mode === GITLINK)) unlike.set(c, CHANGED);
+      else if (c.now?.mode === GITLINK) { if (c.was?.mode !== GITLINK) unlike.set(c, OWN_REPOSITORY); }
+      else if (!isFile(c.now)) unlike.set(c, CHANGED);
     }
     return unlike;
   }
@@ -133,4 +135,4 @@ class CommitIndex {
   async close() { if (this.opened) await this.fs.unlink(this.file).catch(() => {}); }
 }
 
-module.exports = { CommitIndex, BEHIND_LINK, IS_LINK, TOO_LARGE, UNREADABLE, changedGroups, copyIndex, entryLines };
+module.exports = { CommitIndex, BEHIND_LINK, IS_LINK, OWN_REPOSITORY, TOO_LARGE, UNREADABLE, changedGroups, copyIndex, entryLines };

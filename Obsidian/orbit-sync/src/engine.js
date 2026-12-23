@@ -21,7 +21,7 @@ const { storePath, place, inLayout, inStore, currentLayout } = layoutMod;
 const { AGENT_FOLDERS, PRIVATE_FOLDER, TEAM_CONFIG, agentFolderOf } = require("../../orbit-collab-core/vault-paths");
 const { AccessPart, SyncStop, SyncWait, SPECIAL, HASH_RE } = require("./engine-access");
 const { CommitPart, INDEX, signingFailed } = require("./engine-commit");
-const { BEHIND_LINK, IS_LINK, TOO_LARGE, UNREADABLE } = require("./commit-index");
+const { BEHIND_LINK, IS_LINK, OWN_REPOSITORY, TOO_LARGE, UNREADABLE } = require("./commit-index");
 const { EmptiedFiles, EMPTIED } = require("./emptied-files");
 const { HeldConflicts } = require("./held-conflicts");
 const { PullPart, NOT_HERE_YET } = require("./engine-pull");
@@ -1232,7 +1232,7 @@ class SyncEngine {
         let p = item.path;
         if (candidates.has(p)) continue;
         if (p.endsWith("/")) {
-          skipped.push({ path: p, reason: this.privatePath(p) ? "inside the private folder" : "a Git repository of its own" });
+          skipped.push({ path: p, reason: this.privatePath(p) ? "inside the private folder" : OWN_REPOSITORY });
           continue;
         }
         const added = !tracked.has(p) && item.x !== "D", deleted = deletedOf(item);
