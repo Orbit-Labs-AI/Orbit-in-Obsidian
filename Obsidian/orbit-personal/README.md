@@ -65,10 +65,10 @@ Without Node.js, copy the plugin folders from `dist/` into `<vault>/.obsidian/pl
 
 ### Updating
 
-Run the installer of the new version on the same vault and restart Obsidian. With Obsidian Sync, update one device first and let it finish syncing before you start the others.
+Run the installer of the new version on the same vault and restart Obsidian. Orbit Projects and Orbit Cards are updated too where they are installed, without `--with-network`; an update does not turn them on. With Obsidian Sync, update one device first and let it finish syncing before you start the others.
 
 - **From 0.0.2 to 0.0.9**, the first start takes your tasks from `Orbit/任务.md` and its quarter pages into `Orbit/data/tasks/`. Text of your own in these pages stays there.
-- **From 0.0.1**, update to 0.0.9 first ([all releases](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases)) and start Obsidian once. Later versions no longer move the folder `Collaboration/` and the task list of 0.0.1.
+- **From 0.0.1**, the installer changes nothing and tells you the way: install 0.0.9 first ([all releases](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases)), start Obsidian once, then install this version. Only versions up to 0.0.9 move the records of 0.0.1.
 
 ## What you get
 
@@ -97,7 +97,7 @@ A page waits for your review when its properties hold `status: review`. Your age
 
 | `status` | `orbit_review` | Meaning |
 | --- | --- | --- |
-| `review` | absent, `pending` or an earlier `approved` | Waits for your review |
+| `review` | absent, `pending`, or `approved` from an earlier round | Waits for your review |
 | `review` | `changes-requested` | You asked for changes; the page waits for its writer |
 | `review` | `revised` | Revised; waits for your review again |
 | absent | `approved` | Approved, with the date in `orbit_reviewed` |
@@ -106,7 +106,7 @@ The **Reviews** tab of Board, the to-dos of Orbit Notify and the review list of 
 
 ### Properties of notes
 
-Orbit gives all your notes one set of properties, so that they mean the same everywhere:
+Orbit gives your notes one set of properties, so that they mean the same everywhere:
 
 | Property | What it holds | Example |
 | --- | --- | --- |
@@ -121,7 +121,7 @@ Nothing changes until you ask for it:
 
 - **Normalize document properties** puts the open note in order and tells you what changed.
 - **Normalize all document properties** looks through the vault and lists every change before it makes one. The settings of Orbit in Obsidian Personal open the same window under **Document properties**. Press **Apply** to change the notes.
-- **Undo the last change of document properties** takes the last of these runs back, and used again, the one before it. Orbit keeps the last 50 runs, also after a restart. A note whose properties changed since then, or whose file is in use, stays as it is and is named.
+- **Undo the last change of document properties** takes the last of these runs back, and used again, the one before it. Orbit keeps the last 50 runs, also after a restart. A note that you moved to another folder meanwhile is found there under its name. A note whose properties changed since then, or whose file is in use, stays as it is and is named.
 
 This is what a run does to the properties of a note:
 
@@ -160,7 +160,7 @@ You and your agents can comment on a passage: a sentence, several paragraphs, a 
 - Select text and press the button beside it, or use **Comment on selected source text** (Mod+Shift+M). With **Comment on a structure** (Mod+Shift+K) you choose a whole paragraph, list, table, image, formula or code block with the arrow keys and press Enter. **Comment on active document** comments on the whole note.
 - The margin to the right of a note shows its comments beside their passages. The two buttons at its top open the comments and the history. In a narrow pane only the buttons stay.
 - **Show comments in the sidebar** lists the threads of the note: **Unresolved**, **Resolved** or **All**, and among them **Mine**, **Agents** or **Detached**.
-- After you delete a comment, **Undo** brings it back for eight seconds. **Copy comment** copies the whole comment as Markdown.
+- After you delete a comment, **Undo** brings it back for eight seconds, in the margin, the sidebar and the thread. After that, a comment without replies leaves the lists. **Copy comment** copies the whole comment as Markdown.
 - The **Comments** tab of Orbit Notify lists the newest comments of your agents, up to 100. There you can reply, resolve, or click one to go to the passage.
 - The comments of a note go with it when you rename or move it in Obsidian. A note that comes back from the trash, from Git or from Sync has its comments again.
 - When the passage is rewritten, Orbit looks in the history of the note for where it went. If it cannot tell, the comment is **Detached** and stays in the list.
@@ -184,6 +184,7 @@ A choice records what you had to decide: the options with their pros and cons, w
 - A folder stays whole, and relative links and pictures in the archived notes keep working.
 - A task or choice goes into the archive with the last of its notes and comes back with the first.
 - To bring a page back, move it out of the archive, or let an agent restore it. Tasks and choices come back either way.
+- They also come back when another program moves the page back to its old place, or when a page that an agent deleted comes back from the trash, as long as the file is unchanged.
 
 Split View has a second entry, **Archive (keep the folder path)**. It keeps the folders of the file inside the archive and has Undo, but leaves tasks and choices as they are.
 
@@ -205,7 +206,7 @@ Something new raises one system banner; click it to open the task or the page. A
 
 The list tells two sources apart:
 
-- **Me**: what you change in Obsidian on this device. Orbit takes a change for yours when you typed in that note in the last 30 seconds, when a new note opens within 5 seconds, when you add, rename or delete a file right after a key press or a click, or when a save follows a button that you press, such as a task ticked in Board.
+- **Me**: what you change in Obsidian on this device. Orbit takes a change for yours when you typed in that note in the last 30 seconds, when a new note opens within 5 seconds, when you add, rename or delete a file right after a key press or a click, or when a save follows a button that you press with the mouse or the keyboard, such as a task ticked in Board. Notes whose properties you put in order count as yours too.
 - **Outside**: everything else, that is agents and other programs, your sync tool, and what changed while Obsidian was closed.
 
 This is a guess from the time of a change, not a record of who wrote what. The log holds paths, times and kinds of change, never your text, and goes back 120 days. Each device keeps its own.
@@ -290,7 +291,7 @@ Orbit Projects lists the pull requests and issues of a connected GitHub reposito
 
 - **Bind folder** connects a folder of the vault to a repository. The connection follows when you rename the folder.
 - From the list you can comment, approve, request changes, add labels, close, reopen, open an issue, and create a task on Board.
-- **Publish current note** opens an issue with the text of the note, and from then on updates that issue. Hidden comments, properties, queries, links to notes and pictures of the vault stay behind. Notes in a folder named `Private`, `私有` or `私人` are not published, unless you connected that folder itself.
+- **Publish current note** opens an issue with the text of the note, and from then on updates that issue. Hidden comments, properties, queries (such as those of Dataview, Bases and Tasks), links to notes and pictures of the vault stay behind, and links to other programs on your computer become plain text. Notes in a folder named `Private`, `私有` or `私人` are not published, unless you connected that folder itself. That also holds when a default repository takes all other notes.
 - Orbit Notify shows the pull requests that wait for a review, and My activity the latest news.
 
 For the login, Orbit Projects asks the GitHub CLI (`gh auth token`), then Git (`git credential fill`), then Obsidian's secret storage (`orbit-projects-token`).
@@ -421,7 +422,7 @@ Types:
 | `document.undoNormalize` | – | `restored` (how many notes), `skipped` (their paths) |
 
 - `document.normalizeAll` only looks unless you send `"dryRun": false`. `rows` lists each note that changes, or that stays because its properties cannot be read (`refused`) or are not clear (`kept`).
-- Without `removeTags`, the tags that say nothing new go; `[]` keeps them all. `removeFields` removes properties of the person, so ask first. The properties that Orbit or Obsidian uses cannot be removed.
+- Without `removeTags`, the tags that say nothing new go; `[]` keeps them all. `removeFields` removes properties of the person, so ask first. The properties that Orbit or Obsidian uses cannot be removed, and neither can any whose name begins with `orbit_`.
 - `set` also gives properties to a note that has none.
 
 ```json
@@ -439,7 +440,7 @@ Types:
 | `comment.reply` | `threadId`, `parentId`, `text`, `agent`, `expectedHeads` | The thread |
 | `comment.state` | `id`, `resolved` or `deleted`, `agent`, `expectedHeads` | The thread |
 
-Every request that writes names the agent, `"agent": {"harness": "Claude Code", "model": "Opus 5.5"}`, and Orbit records the comment as written by that agent. `expectedHeads` are the `heads` of the comment that you answer or change, as `comment.thread` gave them. If the comment changed since, the request fails with `CONFLICT`: read the thread again.
+Every request that writes names the agent, `"agent": {"harness": "Claude Code", "model": "Opus 5.5"}`, and Orbit records the comment as written by that agent. `expectedHeads` are the `heads` of the comment that you answer or change, as `comment.thread` gave them. If the comment changed since, the request fails with `CONFLICT`: read the thread again. `comment.threads` leaves out a thread in which everything is deleted; `comment.thread` still returns it.
 
 A selector chooses the passage:
 

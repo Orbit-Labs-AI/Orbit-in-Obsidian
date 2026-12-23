@@ -84,7 +84,7 @@ The names in `state/` are `personal` (which reminders were shown and acknowledge
   | Where, below `<config>/plugins/` | What |
   | --- | --- |
   | `orbit-personal/diagnostics/<YYYY-MM>.jsonl` | Diagnostic records, three months |
-  | `orbit-personal/properties/last-run.json` | The way back of the last 50 changes of properties |
+  | `orbit-personal/properties/last-run.json` | The way back of the last change of properties, and under `earlier` those before it, 50 in all |
   | `orbit-notify/activity/<device>/` | `log.jsonl`, `snapshot.json` and `stats/days.json` |
   | `orbit-notify/delivery/<device>.json` | The notices of agents, and which banners were sent |
   | `orbit-split-explorer/pending-drop-<device>.jsonl` | A move under way, for the case that Obsidian quits |
@@ -92,12 +92,12 @@ The names in `state/` are `personal` (which reminders were shown and acknowledge
   | `orbit-projects/snapshots/` | The last lists read from GitHub |
 
 - Obsidian's local storage holds the ID of the device, view choices, the width of the text, unsent comments, the last look at a note's history, and what Orbit Projects sent to GitHub but has not recorded yet.
-- While it runs, the installer keeps the originals and a journal in `<config>/.orbit-personal-install-<random>/`. The folder is removed at the end. It stays only when something could not be put back. Orbit Projects and Orbit Cards are updated when they are installed, and turned on only with `--with-network`.
+- While it runs, the installer keeps the originals and a journal in `<config>/.orbit-personal-install-<random>/`. The folder is removed at the end. It stays only when something could not be put back. Orbit Projects and Orbit Cards are updated when they are installed, and turned on only with `--with-network`. The installer reads `scope.json` only when `--exclude` adds to it.
 
 ## Tasks
 
 - **A task is a series of lines** in `Orbit/data/tasks/<YYYY-MM>/local--<device>.jsonl`. A line is `{schema: 1, op, id, at, rev, values, source}`, and `op` is `create`, `update`, `delete` or `migrate`. An `update` names its `changed` fields and also holds all values, so that 0.0.11 can read it.
-- **Folding.** All lines of all devices are sorted by time. An `update` applies only its `changed` fields, so changes of different fields on two devices both stay. Each new line is stamped after the last known line of its task, so a slow clock cannot make a change void. A line that only follows a renamed note does not bring a deleted task back. A line that cannot be read is skipped and counted in the diagnostics; the rest of the file loads.
+- **Folding.** All lines of all devices are sorted by time. An `update` applies only its `changed` fields, so changes of different fields on two devices both stay. Each new line is stamped after the last known line of its task, so a slow clock cannot make a change void. Following a renamed note does not count as an edit and does not bring a deleted task back. A line that cannot be read is skipped and counted in the diagnostics; the rest of the file loads.
 - **Fields**: `title`, `description`, `status`, `priority`, `due`, `labels`, `project`, `cycle`, `parentId`, `related`, `blockedBy`, `links`, `note`, `rank`, `archived`, `createdAt`, `updatedAt`. States: `backlog`, `todo`, `in-progress`, `in-review`, `done`, `canceled`. Priorities: `none`, `low`, `medium`, `high`, `urgent`. Any other field in a request is refused. A title has 1 to 300 characters on one line; a longer one is refused, not cut. A new due date must exist in the calendar.
 - **Relations.** A new parent, prerequisite or related task is checked against the graph of tasks (`core/task-graph.js`), and a loop is refused. Relations that exist already stay, also when the other task was deleted.
 - **`heads`** identify the state of a task that somebody saw. A change with other `expectedHeads` fails with `CONFLICT`.
@@ -133,7 +133,7 @@ A page waits for the person's review when its properties hold `status: review`. 
 
 | `status` | `orbit_review` | Meaning |
 | --- | --- | --- |
-| `review` | absent, `pending` or an earlier `approved` | Waits for review |
+| `review` | absent, `pending`, or `approved` from an earlier round | Waits for review |
 | `review` | `changes-requested` | The person asked for changes; waits for the writer |
 | `review` | `revised` | Revised; waits for review again |
 | absent | `approved` | Approved (`orbit_reviewed: <YYYY-MM-DD>`) |
@@ -153,7 +153,7 @@ One set of properties serves all notes: `added` and `updated` (dates), `Agent` (
 - **What a run covers**: Markdown notes outside hidden folders, `Orbit/`, archive folders, files excluded in Obsidian, and the folders of templates (Templater and Obsidian's own plugin). Drawings of Excalidraw are left alone.
 - **Tags that say nothing new** are found over the whole vault: a tag counts only when, in every note that has it, the title, the folders, `Agent` or `Types` say the same in whole words, and no text, query or base uses it. `orbit/log` and `orbit/agent` become `Types`.
 - **The person decides.** The window lists every change before one is made. The person's own properties stay unless the person switches them on. Those in `ORDER` and every name that begins with `orbit_` are never offered.
-- **The way back.** Before the first note changes, the old and the new blocks are written to `properties/last-run.json`; if that fails, no note is changed. Undo takes back the newest run and gives a block back only where the new one still stands, also in a note that was moved. The last 50 runs are kept. A note whose file is in use stays in the record for the next Undo.
+- **The way back.** Before the first note changes, the old and the new blocks are written to `properties/last-run.json`; if that fails, no note is changed. Undo takes back the newest run and gives a block back only where the new one still stands, also in a note that was moved to another folder under the same name. The last 50 runs are kept. A note whose file is in use stays in the record for the next Undo.
 - **While a run works**, a note that changed since it was read is skipped and named. Only one run works at a time.
 
 ## Reminders and notices
@@ -166,7 +166,7 @@ One set of properties serves all notes: `added` and `updated` (dates), `Agent` (
 ## My activity
 
 - The change log is Orbit Notify's own, per device. A line of `log.jsonl` is a batch: a time, a source and changes (added, changed, renamed, deleted, a task created or completed, a step of a review). It holds paths and IDs, never text, and goes back 120 days.
-- **Two sources.** `local` (Me) is a change that follows the person's own input in Obsidian on this device: typing in the note within 30 seconds, a new note opened within 5 seconds, a file added, renamed or deleted within 3 seconds of input, a save within 1.5 seconds of a click or of a button pressed with the keyboard, or within 2 seconds of the person's own file operation. The notes that a run over the properties writes count as the person's too. `outside` is every other change. It is a guess from timing, and the interface says so.
+- **Two sources.** `local` (Me) is a change that follows the person's own input in Obsidian on this device: typing in the note within 30 seconds, a new note opened within 5 seconds, a file added, renamed or deleted within 3 seconds of input, a save within 1.5 seconds of a click or of a button pressed with the keyboard, or within 2 seconds of the person's own file operation. The notes that the person puts in order count as theirs too; those of a request do not. `outside` is every other change. It is a guess from timing, and the interface says so.
 - At the start, the vault is compared with `snapshot.json`, so changes made while Obsidian was closed appear as Outside. A rename is seen as one when size and time are the same.
 - What is not written yet is written when Obsidian quits and when its window closes. Obsidian waits for that for at most three seconds.
 - Moves are kept in the log but not listed.
@@ -192,10 +192,10 @@ The person comments on their own notes. An agent comments, answers and resolves 
 - **Writers.** `authors` is `["me"]` for the person, and `["agent", "me"]` with `agent: {harness, model}` for an agent. The person's comments show 你 (You); an agent's show `@<Harness>/<Model>` and `@Agent`.
 - **Two devices.** Changes made at once on two devices both stay. Each field takes the last change that no later change follows. For the open state, the note and the passage, the newest wins. If the two texts differ, or one device deleted the comment while the other edited it, the record has a conflict, and the person chooses. A change whose earlier change has not arrived yet is held until it does.
 - **Notes.** A thread follows its note when Obsidian renames or moves it. Renames are handled one after the other, from the place where the thread stood before. A note that comes back to a place the thread had before has its comments again, without a write. Every note takes comments, archived and private ones included; Orbit's own files do not. Nothing removes comments by itself.
-- **Passages.** A comment on a passage that was rewritten is followed through the versions of the note, from Git, Obsidian Sync and File recovery. These are asked again 30 seconds after the first miss, when a source connects, and at most every five minutes, only while comments are looked at. When the passage cannot be told, the comment is detached.
+- **Passages.** A comment on a passage that was rewritten is followed through the versions of the note, from Git, Obsidian Sync and File recovery. The comments read every version (`history-changes.js`); only the history page joins those of half an hour. The sources are asked again 30 seconds after the first miss, when a source connects, and at most every five minutes, only while comments are looked at. When the passage cannot be told, the comment is detached.
 - **Agents** use `comment.threads`, `comment.thread`, `comment.select`, `comment.post`, `comment.reply` and `comment.state`, with the fields and answers of the Team edition. The writers never come from the request, and `author` is not a filter. The other `comment.*` requests are the interface's own and write as the person.
 - **Repeating a reply.** `requestId`, `expectedTopicHeads` and `expectedSourceHash` on `comment.reply` make a retry on the same device safe. `requestId` becomes the ID of the reply. A repeat must match the thread, the parent, the text, the harness and the model of the first event. A new write is refused with `CONFLICT` while the ID, the thread or the parent waits for an earlier change, or while a file that was set aside names the ID or no comment at all. The Team edition does not take these fields.
-- **Interface.** The margin, the marks, the selection button, the structure mode, the sidebar and the thread view are those of `orbit-core/comments/`. `orbit-personal` hosts them as a child plugin with an adapter (`personalAdapter` in `comment-interface.js`): one person who may do everything, no texts about people, no Board view, no permanent deletion. A deleted comment can be taken back in the margin and in the thread for eight seconds. The build appends `orbit-core/comments/styles.css` to the plugin's stylesheet.
+- **Interface.** The margin, the marks, the selection button, the structure mode, the sidebar and the thread view are those of `orbit-core/comments/`. `orbit-personal` hosts them as a child plugin with an adapter (`personalAdapter` in `comment-interface.js`): one person who may do everything, no texts about people, no Board view, no permanent deletion. A deleted comment can be taken back for eight seconds in the margin, the sidebar and the thread. Without replies it then leaves the lists: the sidebar, Board and `comment.threads` leave out a thread in which everything is deleted, while `comment.thread` still returns it. The build appends `orbit-core/comments/styles.css` to the plugin's stylesheet.
 
 ## History of a note
 
@@ -214,7 +214,7 @@ The page is the shared view `orbit-core/collab/changes-view.js`. `orbit-personal
 - Relative links in the moved notes are adjusted, and a restore gives the original links back.
 - A task or choice is archived with the last of its live notes and comes back with the first of them. One that the person archived is not brought back.
 - `state/lifecycle-ops--<device>.json` holds the last 1,000 archives and deletions of the device. An entry is written before the first file moves. After a quit in the middle, the next start settles what happened, moves nothing more, and names what stayed. The file `lifecycle-ops.json` of earlier versions is read and never written.
-- Moving a page out of the archive by hand counts as a restore. So does a page that is back at its old place after an archive or a `document.delete`, also when that happened while Obsidian was closed. A new page of that name does not.
+- Moving a page out of the archive by hand counts as a restore. So does an unchanged file that is back at its old place after an archive or a `document.delete`, also when that happened while Obsidian was closed. A new page of that name does not, and a page that was edited meanwhile needs `lifecycle.restore`.
 - A deletion uses the trash that the person chose in Obsidian.
 - `attachments.json` is derived from the vault and written only when an attachment or its use changes. Notes, canvases and bases are no attachments. While a note or canvas cannot be read, nothing is collected as unused.
 
@@ -250,7 +250,7 @@ The rule is one sentence: the PDF looks like the note on screen.
 
 - **Orbit Diagrams** colors the diagrams that Obsidian draws and adds two code blocks, `heatmap` and `orbit-folders`. It sends nothing.
 - **Orbit Projects** reads `Orbit/projects.json` again before each change; a file that cannot be read is never written over. A connection follows when its folder is renamed. For the login it asks `gh auth token`, then `git credential fill`, then Obsidian's secret storage.
-- **Publishing** sends the visible text of a note as one issue and updates that issue from then on. Hidden text, properties, queries, links and pictures of the vault, and local addresses stay behind. Notes in private, hidden or Orbit's own folders are not published, unless the private folder itself is connected. What was sent and not recorded yet is kept on the device, so a lost answer does not open a second issue.
+- **Publishing** sends the visible text of a note as one issue and updates that issue from then on. Hidden text, properties, queries (Dataview, Bases, Tasks, Obsidian's search and Orbit's own blocks), links and pictures of the vault, and addresses of this computer and its programs stay behind. Notes in private, hidden or Orbit's own folders are not published, also not to a default repository, unless the private folder itself is connected. What was sent and not recorded yet is kept on the device, so a lost answer does not open a second issue.
 - **Orbit Cards** changes only links alone on their line, never examples in code, formulas, comments or properties, and never a title that the person wrote. Before each request it refuses addresses of the own computer and network, including `198.18.0.0/15`, and connects to the address that it checked. It keeps 300 cards.
 
 ## Requests of agents
@@ -275,7 +275,7 @@ A refusal has a code that stays the same, such as `CONFLICT`, `NOT_FOUND`, `NOT_
 ## Vaults of earlier versions
 
 - **0.0.2 to 0.0.9** kept the tasks in `Orbit/任务.md` and in quarter pages, which are found by the property `orbit_kind: tasks`. The first start takes them into `Orbit/data/tasks/` and removes them from the pages; other text on the pages stays. `migratedSchema: 2` in the marker says that this is done.
-- **0.0.1** kept its records in `Collaboration/` and used the plugin ID `orbit-identity`. The installer replaces that plugin and carries over its settings for language, reminders and text width and its excluded folders. No code moves the records of 0.0.1 any more; 0.0.9 still did.
+- **0.0.1** kept its records in `Collaboration/` and used the plugin ID `orbit-identity`. No code moves its records any more; 0.0.9 was the last version that did. The installer refuses such a vault, changes nothing and names the way: install 0.0.9, start Obsidian once, then install this version.
 - With Obsidian Sync turned on, a first start waits for at most a minute until Sync has nothing left to download, so that a second device receives the store instead of making one.
 
 ## Code rules
