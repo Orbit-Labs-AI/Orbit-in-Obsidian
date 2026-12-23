@@ -155,7 +155,7 @@ function flushMicrotasks() {
   return new Promise(resolve => setTimeout(resolve, 15));
 }
 
-test("V3-06: Board access guards block denied writes across API, documentControls, linkMention, mentions, tasks panel, and modals", async t => {
+test("V3-06: Board access guards block denied writes across API, documentControls, linkMention, mentions, tasks panel, and modals while preserving CONTRACT.md:507", async t => {
   const deniedPaths = new Set([
     "docs/locked.md",
     "公司/公告.md",
