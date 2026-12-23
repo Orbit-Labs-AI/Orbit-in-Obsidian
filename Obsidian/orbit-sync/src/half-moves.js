@@ -57,13 +57,13 @@ class HalfMoves {
   async pair(host, { gone, changed = [], waiting, sent = new Map(), told }) {
     const here = waiting.filter(p => !isAway(host, p)), at = new Set([...here, ...changed]), leaving = new Set(gone.filter(p => !isRecord(p))), places = new Map(), next = new Map(here.map(p => [told.get(p), p]));
     for (const [from, to] of this.places) {
-      const place = at.has(to) ? to : next.get(to);
+      const place = at.has(to) ? to : this.places.has(to) ? "" : next.get(to);
       if (place && (at.has(from) || !await host.fs.lstat(host.workFile(from)).then(Boolean, () => false))) places.set(from, place);
     }
     const waitsAt = tiedTo([...places], here);
     for (const from of [...places.keys()]) if (!waitsAt(from)) places.delete(from);
     for (const p of here) if (leaving.has(told.get(p))) places.set(told.get(p), p);
-    const went = new Set([...sent.keys()].map(p => told.get(p))), rest = [...leaving].filter(p => !places.has(p) && !went.has(p)), fresh = here.filter(p => this.isFresh(p));
+    const went = new Set([...sent.keys()].map(p => told.get(p))), rest = [...leaving].filter(p => !places.has(p) && !went.has(p)), known = changed.length ? new Set((await host.headBlobs(changed.filter(isPage))).values()) : new Set(), texts = known.size ? await host.hashFiles(here) : new Map(), fresh = here.filter(p => this.isFresh(p) && !at.has(told.get(p)) && !known.has(texts.get(p)));
     if (rest.length && fresh.length) for (const [from, to] of await placesOf(host, { leaving: rest, fresh, sent: new Set(sent.values()) })) places.set(from, to);
     return places;
   }

@@ -363,3 +363,12 @@ test("a page that was moved and written in while Obsidian was closed is known by
   await bob.sync("startup");
   assert.deepEqual(pages(), [PLAN]);
 });
+
+for (const seen of [true, false]) test(`a page that waits stays with the team when a page from the same template takes its old name (${seen ? "in Obsidian" : "in the file manager"})`, async t => {
+  const from = what => ["## Present", "Everybody", "## Decisions", `Decision of the ${what}.`, "## Next", "See the calendar"].join("\n") + "\n", { team, bob, pages, listed, move } = await teamOf(t, { files: { [PLAN]: from("plan"), [DRAFT]: from("draft") } });
+  move(DRAFT, "notes/What next?.md", { seen });
+  move(PLAN, DRAFT, { seen });
+  await bob.sync("change");
+  assert.deepEqual([pages(), team.lab.remoteText(DRAFT), team.lab.remoteText(PLAN)], [[DRAFT, PLAN], from("draft"), from("plan")]);
+  assert.deepEqual(listed().filter(([, reason]) => reason === TIED).map(([p]) => p), [DRAFT, PLAN]);
+});
