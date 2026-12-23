@@ -38,7 +38,7 @@ The item at the bottom of the window shows the time of the last sync. A number b
 
 **@{name} is editing** at the top of a note tells you that somebody else is writing there. It can be some seconds late.
 
-You can both go on. Changes in different sentences are joined, also while the note is open. Your cursor stays where it is, and Undo takes back only what you typed. If the other person renames or moves the note, your tab and your words go along.
+You can both go on. Changes in different sentences are joined, also while the note is open. Your cursor stays where it is, and Undo takes back only what you typed. If the other person renames or moves the note, your tab and your words go along. If you rename it yourself, their words arrive under the new name.
 
 If you both changed the same words, one text stays in the note and a card keeps the other. You find the card in the sync status and among your to-dos in Orbit Notify. It shows both texts side by side and says which one is yours.
 
@@ -71,6 +71,7 @@ The status lists them under **Not synced**, with the reason. Everything else syn
 | **a Git repository of its own** | Sync this folder with its own repository |
 | **new top-level entry; only the maintainers add these**, **inside a new hidden folder** | Move the file into a folder of the team, or ask a maintainer |
 | **renamed to a name that is not synced** | The others keep the page under this old name. Give the page a name, or a place, that syncs |
+| **the new letter case waits, because a file here is not synced yet or you may not rename it; the text syncs as usual** | You changed only capital and small letters in this name. Look in the status whether a file in the folder waits for you. If one belongs to somebody else, ask them to rename the folder, or give it its old name |
 | **inside the private folder** | Nothing. What lies in the folder `私有` at the top of the vault never leaves your device |
 
 If another program has a file open, such as a Word document, that file waits. It syncs by itself when you close it there. A file that your virus scanner removes waits too, and the rest syncs as usual.
@@ -121,7 +122,7 @@ If the settings of this device are damaged, for example after a power cut, sync 
 
 ## Sidebars and tabs
 
-The maintainers arrange the sidebars. A new arrangement comes at the next start of Obsidian, or at once with **Apply team layout**. Widths and folded sidebars are your own. If another computer of yours has newer tabs, the sync status offers **Open those tabs**.
+The maintainers arrange the sidebars. A new arrangement comes at the next start of Obsidian, or at once with **Apply team layout**. Widths and folded sidebars are your own. If another computer of yours has newer tabs, the sync status offers **Open those tabs**. Pages that stay on one device, such as those in `私有`, are not among them.
 
 ## Obsidian Git
 

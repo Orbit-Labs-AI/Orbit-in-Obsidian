@@ -17,9 +17,9 @@ const sameSetting = (a, b) => JSON.stringify(a.pointer) === JSON.stringify(b.poi
 const listed = items => items.map(({ item }) => ({ path: item.path, kind: item.kind }));
 
 class HeldConflicts {
-  constructor(desk) { Object.assign(this, { desk, index: null, loading: null, unsorted: new Set(), steps: new Map(), step: 0 }); }
+  constructor(desk) { Object.assign(this, { desk, index: null, loading: null, unsorted: new Set(), steps: new Map(), step: 0, sent: new Map() }); }
 
-  beginStep() { this.step++; }
+  beginStep() { this.step++; this.sent.clear(); }
   count(p) { return this.index?.get(p)?.length || 0; }
   waits(p) { return !this.index || (this.index.get(p) || []).some(id => this.unsorted.has(id) || this.steps.get(id) === OPEN); }
 
@@ -170,12 +170,26 @@ class HeldConflicts {
           const item = await this.read(id, "json");
           if (!item) this.forget(p, [id]); else items.push({ item, copy: item.copyPath ? await this.desk.fs.readFile(await this.file(id, "copy")).catch(err => { if (isGone(err)) return null; throw err; }) : null });
         }
-        files.push(...await this.desk.publish(items));
+        const published = await this.desk.publish(items);
+        this.sent.set(p, { items, files: published });
+        files.push(...published);
         if (items.length) this.desk.log("info", "sync.conflict", { count: items.length, held: "released", items: listed(items) }, { keep: true });
       } catch (err) { this.desk.log("warn", "sync.access-conflict-release-failed", { path: p, error: nameOf(err) }); waits.add(p); continue; }
       await this.remove(p, items.map(({ item }) => item.id));
     }
     return { files, waits };
+  }
+
+  async takeBack(paths) {
+    const back = [];
+    for (const p of paths.filter(p => this.sent.get(p)?.files.length)) {
+      const { items, files } = this.sent.get(p);
+      try { await this.add(items); } catch (err) { this.desk.log("warn", "sync.access-conflict-release-failed", { path: p, error: nameOf(err) }); continue; }
+      this.sent.delete(p);
+      back.push(...files);
+    }
+    if (back.length) await this.desk.withdraw(back);
+    return back;
   }
 
   async drop(paths) {

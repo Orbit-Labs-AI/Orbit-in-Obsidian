@@ -7,16 +7,18 @@ const { boardPageExempt } = require("../../orbit-core/collab/board-page");
 const { parseEditRules } = require("../../orbit-core/collab/team-rules");
 const { readRules } = require("../../orbit-core/storage/rule-file");
 const { plain } = require("../../orbit-core/storage/open-editor");
+const { inStore } = require("../../orbit-collab-core/store-layout");
 const { managedPath, noteKind, notePolicy, judgeChange, renameIndex } = require("./access-guard");
 const { GitRecords } = require("./git-records");
+const { isAway } = require("./half-moves");
 const { HeldSince } = require("./held-since");
 const { CLOSED, PagePolicies, allowRecordMoves, foreignWriter, guardRecordMove } = require("./page-policies");
 const { copyPath, mergeFile } = require("./merge");
 const { holdsNothingOf } = require("./note-merge");
-const { keptFolder, isProtected } = require("./protection");
+const { keptFolder, isProtected, topOf } = require("./protection");
 const { mergeCommitsAuthored, loadSigners, verifyCommitSignature, authorityOf, parseLog } = require("./trust");
 const {
-  chunksOf, catBlobs: gitCatBlobs, lsTreeBlobs, lsTreeNames, BLOB_BATCH_BYTES,
+  chunksOf, catBlobs: gitCatBlobs, lsTreeBlobs, lsTreeNames, pathKey, BLOB_BATCH_BYTES,
   parseStatus, ensureWrite, copyFileSafe, isAncestor, isObj, revParseHead, loginOf, OID_RE,
 } = require("./git");
 
@@ -197,6 +199,22 @@ class AccessPart {
     }
     return guardRecordMove(refused, stage, actionOf, { tracked, actor });
   }
+
+  async refusedMoves(moves, tracked) {
+    const rules = (await this.hooks.protection?.())?.rules, guard = await this.hooks.access?.(), froms = [...moves.keys()];
+    if (guard?.unknown) return froms;
+    const policies = guard?.rules ? await this.pagePolicies(froms, tracked, { admins: Array.isArray(guard.admins) ? guard.admins : [], wroteAsAdmin: guard.wroteAsAdmin }) : new Map();
+    const refused = guard?.rules ? this.pathRefusals([...moves].flat(), p => (moves.has(p) ? "delete" : "create"), guard, new Map(), { policies, tracked }) : policies;
+    return froms.filter(from => [from, moves.get(from)].some(p => refused.has(p) || isProtected(p, rules)) || (rules?.topLevel && topOf(from) !== topOf(moves.get(from))));
+  }
+
+  async keepSpelling(moves, tracked) {
+    const waiting = await this.heldPaths(), froms = [...moves.keys()], refused = await this.refusedMoves(moves, tracked).catch(() => froms);
+    const isStill = p => ![waiting, this.unsettled, this.halfMoves.places].some(known => known.has(p)) && !this.emptied.concerns(p) && !this.heldConflicts.waits(p) && !this.heldConflicts.count(p);
+    return [...refused, ...froms.filter(p => this.isOwnFile(p) || !isStill(p))];
+  }
+
+  isOwnFile(p) { return this.isJudged(p) || inStore(p); }
 
   async refusalAt(p, action) {
     const waiting = { reason: "loading", owners: [], pending: true };
@@ -389,18 +407,23 @@ class AccessPart {
     if (this.gitDir) await this.renames.save(this).catch(err => this._log("warn", "sync.renames-unsaved", { error: errCode(err) }));
   }
 
+  async placeHere(page, known = page) {
+    const to = this.renames.placeOf(page);
+    return to && pathKey(to) !== pathKey(known) && !isAway(this, to) && !this.emptied.concerns(page) && await this.fs.lstat(this.workFile(to)).then(st => st.isFile(), () => false) ? to : "";
+  }
+
   renamePairs(ctx, actor, staged = []) {
     if (!actor) return [];
     const last = this.renames.last(this.clock.now() - RENAME_MS), pairs = [...staged];
-    for (const [to, { from: first }] of last) for (let step = 0, from = first; step < 6 && from; step++, from = last.get(from)?.from) pairs.push({ from, to });
+    for (const [to, report] of last) for (let step = 0, at = report; step < 6 && at; step++, at = last.get(at.from)) pairs.push({ from: at.was, to });
     return pairs.filter(p => { try { return access.can(ctx, actor, "move", p.from, { to: p.to }).ok; } catch { return false; } });
   }
 
   renameTree(tracked) {
-    const committed = [...this.renames.last(this.clock.now() - RENAME_MS)].filter(([to, i]) => tracked.has(to) && !tracked.has(i.from));
+    const committed = [...this.renames.last(this.clock.now() - RENAME_MS).values()].filter(({ was, now }) => tracked.has(now) && !tracked.has(was));
     if (!committed.length) return tracked;
     const tree = new Set(tracked);
-    for (const [to, i] of committed) { tree.delete(to); tree.add(i.from); }
+    for (const { was, now } of committed) { tree.delete(now); tree.add(was); }
     return tree;
   }
 
@@ -441,10 +464,12 @@ class AccessPart {
     }
     const changed = new Set(await list()), touched = [...owner.keys()].filter(p => changed.has(p)), unsent = await this.unsentSettings([...changed].filter(p => !owner.has(p)), before);
     if (!touched.length && !unsent.size) return null;
+    const respelt = new Map(), keys = new Map(touched.map(p => [pathKey(p), p]));
+    for (const p of changed) { const own = keys.get(pathKey(p)); if (own && own !== p && await this.sameFile(own, p)) respelt.set(own, p); }
     const [status, theirs, bases, pending] = await Promise.all([
-      this.statusOf(touched), this.treeEntries(target, touched), this.treeEntries(before, touched), this.loadPending(),
+      this.statusOf(touched), this.treeEntries(target, [...touched, ...respelt.values()]), this.treeEntries(before, touched), this.loadPending(),
     ]);
-    const prep = { paths: [], base: new Map(), from: new Map(), added: [], orphans: [] }, at = this.clock.now();
+    const prep = { paths: [], base: new Map(), from: new Map(), added: [], orphans: [], respelt: [] }, at = this.clock.now();
     const merge = (p, base, from = "") => {
       prep.paths.push(p);
       prep.base.set(p, base);
@@ -452,7 +477,7 @@ class AccessPart {
       if (!pending.has(p)) { pending.set(p, { base, at, ...(from ? { from } : {}) }); prep.added.push(p); }
     };
     for (const p of touched) {
-      const e = owner.get(p), st = status.get(p), pulled = theirs.get(p), was = bases.get(p);
+      const now = theirs.has(p) ? p : respelt.get(p) || p, e = owner.get(p), st = status.get(p), pulled = theirs.get(now), was = bases.get(p);
       if (!st || (pulled && SPECIAL.has(pulled.mode))) continue;
       if (st.x === "D" || st.y === "D") {
         if (e.action === "move" && !e.guess && e.from === p && pulled && was) {
@@ -460,16 +485,18 @@ class AccessPart {
             this._log("info", "sync.access-move-source-back", { path: p, to: e.path }, { keep: true });
             continue;
           }
-          merge(e.path, was.sha, p);
+          merge(e.path, was.sha, now);
         } else if ((e.action === "delete" || e.guess) && pulled) this.noteAccess({ path: p, kind: "restored" });
         continue;
       }
       if (!pulled) { if (was && !e.unjudged) prep.orphans.push(p); continue; }
-      merge(p, pending.has(p) ? pending.get(p).base : was?.sha || "");
+      merge(now, pending.has(p) ? pending.get(p).base : was?.sha || "");
+      if (now !== p) prep.respelt.push({ from: p, to: now, waits: pending.get(p) });
     }
     for (const [p, base] of unsent) merge(p, pending.has(p) ? pending.get(p).base : base);
     if (!prep.paths.length && !prep.orphans.length) return null;
     for (const p of prep.orphans) this.heldOrphans.set(p, at);
+    for (const { from, to } of prep.respelt) { pending.delete(from); await this.heldConflicts.follow(from, to); }
     if (prep.added.length || prep.orphans.length) await this.writePending();
     return prep;
   }
@@ -478,6 +505,7 @@ class AccessPart {
     if (!prep) return;
     for (const p of prep.orphans) this.heldOrphans.delete(p);
     for (const p of prep.added) this.pendingHeld.delete(p);
+    for (const { from, to, waits } of prep.respelt) { if (waits) this.pendingHeld.set(from, waits); await this.heldConflicts.follow(to, from); }
     await this.writePending();
   }
 
@@ -487,11 +515,11 @@ class AccessPart {
     for (const p of prep.paths) await this.finishMerge(p, prep.base.get(p) || "", at, prep.from.get(p) || p);
   }
 
-  async finishMerge(p, base, at, theirsPath) {
+  async finishMerge(p, base, at, page) {
     try {
-      const conflicts = await this.mergeHeld(p, base, at, theirsPath);
-      await this.dropPending([p]);
-      this._log("info", "sync.access-merged", { path: p, conflicts, ...(theirsPath === p ? {} : { from: theirsPath }) }, { keep: true });
+      const { path, conflicts } = await this.mergeHeld(p, base, at, page);
+      await this.dropPending([path]);
+      this._log("info", "sync.access-merged", { path, conflicts, ...(page === path ? {} : { from: page }) }, { keep: true });
     } catch (err) { this._log("warn", "sync.access-merge-failed", { path: p, error: errName(err) }); }
   }
 
@@ -500,22 +528,26 @@ class AccessPart {
     return { theirs: blob ? await this.blobAt(blob) : null, commit };
   }
 
-  async mergeHeld(p, baseSha, at, theirsPath = p) {
-    const { theirs, commit } = await this.teamVersion(theirsPath), base = baseSha ? await this.blobAt(baseSha) : null, now = new Date(at);
-    if (theirs === null) return 0;
+  async mergeHeld(noted, baseSha, at, page = noted) {
+    const { theirs, commit } = await this.teamVersion(page), base = baseSha ? await this.blobAt(baseSha) : null, now = new Date(at);
+    let p = noted;
+    if (theirs === null) return { path: p, conflicts: 0 };
     for (let i = 0, kept = "[]"; i < MERGE_TRIES; i++) {
-      const { conflicts, done } = await this.inFileQueue(async () => {
+      const { conflicts, done, to } = await this.inFileQueue(async () => {
+        const to = await this.placeHere(page, p);
+        if (to) return { to };
         let ours = null;
         try { ours = await this.fs.readFile(this.workFile(p)); } catch (err) { if (!["ENOENT", "ENOTDIR", "EISDIR"].includes(err?.code)) throw err; if (err.code !== "EISDIR" || base?.equals(theirs)) return { conflicts: [], done: true }; }
-        let res = ours ? mergeFile({ path: p, base, ours, theirs, now }) : besideFolder(p, theirs, await this.lastAuthor(theirsPath, commit), now);
+        let res = ours ? mergeFile({ path: p, base, ours, theirs, now }) : besideFolder(p, theirs, await this.lastAuthor(page, commit), now);
         if (!ours) this.dirty = true;
-        else if (res.copies.length) res = mergeFile({ path: p, base, ours, theirs, theirsLogin: await this.lastAuthor(theirsPath, commit), now });
+        else if (res.copies.length) res = mergeFile({ path: p, base, ours, theirs, theirsLogin: await this.lastAuthor(page, commit), now });
         if (JSON.stringify(res.conflicts) !== kept) return { conflicts: res.conflicts, done: false };
         for (const c of res.copies) await ensureWrite(this.fs, this.workFile(c.path), c.content);
         return { conflicts: res.conflicts, done: res.content === null || res.content.equals(ours) || await this.replaceText(p, ours, res.content) };
       });
-      if (done) return conflicts.length;
-      const theirsLogin = conflicts.length ? await this.authorAt(theirsPath, commit) : "";
+      if (to) { await this.followPages(); p = to; continue; }
+      if (done) return { path: p, conflicts: conflicts.length };
+      const theirsLogin = conflicts.length ? await this.authorAt(page, commit) : "";
       await this.heldConflicts.keep(conflicts.map(conflict => ({ path: p, conflict, theirs, theirsLogin })), at);
       kept = JSON.stringify(conflicts);
     }
@@ -628,6 +660,19 @@ class AccessPart {
       ...(this.heldOrphans?.size ? { orphans: Object.fromEntries(this.heldOrphans) } : {}),
       ...(this.heldMoves?.size ? { moves: Object.fromEntries(this.heldMoves) } : {}),
     });
+  }
+
+  async followPages() {
+    const pending = await this.loadPending(), moved = [];
+    for (const [p, { from: page = p, ...item }] of pending) {
+      const to = await this.placeHere(page, p);
+      if (to) moved.push({ p, to, item: to === page ? item : { ...item, from: page } });
+    }
+    for (const { p } of moved) pending.delete(p);
+    for (const { to, item } of moved) pending.set(to, item);
+    await this.writePending();
+    const index = moved.length ? await this.heldConflicts.load() : new Map(), records = moved.map(({ p }) => [...(index.get(p) || [])]);
+    for (const [i, { p, to }] of moved.entries()) await this.heldConflicts.follow(p, to, records[i]);
   }
 
   async dropPending(paths) {

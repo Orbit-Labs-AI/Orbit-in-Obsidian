@@ -46,6 +46,7 @@ const timeoutMessage = id => t("{plugin} did not respond; your settings are safe
 const errTag = e => String(e?.code || e?.name || "Error");
 const changedMeanwhile = p => new Error(t("{path} changed during the save; Orbit kept the new version, so check it before trying again.", { path: p }));
 const unsettled = () => Object.assign(new Error(t("this device cannot confirm yet who wrote it")), { code: "UNSETTLED" });
+const KEY_FAILS = "Git cannot sign with the key {key} on this device, so changes that need a signature wait here and all others go out without one. Unlock the key, start the SSH agent or password manager that holds it, or correct Git's signing settings; the waiting changes then go out by themselves.";
 const HEAD_BOUND = ["headState", "signers", "manifests"], HEAD_TRIES = 3;
 const sha1 = s => createHash("sha1").update(s).digest("hex");
 const spellingsOf = p => {
@@ -279,6 +280,11 @@ class ConfigSync {
   roster() { const m = this._idApi()?.getMembers?.(); return Array.isArray(m) ? m : []; }
   members() { const m = this.roster(); return m.length ? m : this.state.maintainerNames || []; }
   deviceTrusted() { return !!this.login && this.trustedMaintainers().includes(String(this.login).toLowerCase()); }
+  tellSigning(failure) {
+    const text = failure ? t(KEY_FAILS, { key: failure.key }) : "";
+    this._setProblem("signing-key", text);
+    if (text) this._notice(`signing-key:${failure.key}`, text, 15000);
+  }
   signedOnly(p) { return Boolean(policy.classify(p, this.configDir)) || this.isTrustAuthorityPath(p, SIGNED_TEAM_FILES); }
   signersFile(p) { return this.deviceTrusted() && this.isTrustAuthorityPath(p, SIGNERS_NAMES); }
   async foreignSigners(p, ours, theirs) {
@@ -723,7 +729,7 @@ class ConfigSync {
     }
     return val;
   }
-  async trustedJson(p) { const text = await this.trustedText(p); if (text == null) return null; try { return JSON.parse(text); } catch { return undefined; } }
+  async trustedJson(p) { const text = await this.trustedText(p); if (!text) return null; try { return JSON.parse(text); } catch { return undefined; } }
 
   whyRefused(p, login, reason) {
     if (reason === trust.OTHER_MAINTAINERS) {
@@ -1178,8 +1184,8 @@ class ConfigSync {
     if (unsigned.length) {
       res.stage = res.stage.filter(p => !unsigned.includes(p));
       res.held.push(...unsigned);
-      this.problems.set("signing", signing.failure
-        ? t("Git could not sign on this device ({error}), so changes to the team settings and plugins stay here until it can.", { error: signing.failure })
+      this._setProblem("signing", signing.failing
+        ? ""
         : signing.required === null
           ? t(
             "Orbit Sync could not tell whether the team requires signed maintainer commits ({error}), and Git on this device cannot sign, so changes to the team settings and plugins stay here until it can tell or sign.",
@@ -1615,6 +1621,7 @@ class ConfigSync {
     this._setPending("app", (await applyAppConfig(this.app)).includes("config") ? "" : t("Restart Obsidian to apply the shared app and appearance settings."));
   }
   apiVersion() { try { return require("obsidian").apiVersion || null; } catch { return null; } }
+  async isInstalled(id) { return Boolean(this.app.plugins?.manifests?.[id]) || this.adapter.exists(`${this.pluginDir(id)}/manifest.json`); }
   pluginDir(id) { return this.app.plugins?.manifests?.[id]?.dir || `${this.configDir}/plugins/${id}`; }
 
   async settingsFor(id) {
@@ -1626,17 +1633,18 @@ class ConfigSync {
     if (local === undefined) return { error: t("This device's settings file of {plugin} is not valid JSON; it was left as it is.", { plugin: id }) };
     if (shared !== null && !isObj(shared)) return { error: t("{path} must contain a settings object; Orbit Sync left both files unchanged.", { path: sharedPath }) };
     if (local !== null && !isObj(local)) return { error: t("{path} must contain a settings object; Orbit Sync left both files unchanged.", { path: localPath }) };
-    if (local === null) delete this.state.base[id];
-    const plan = value => this.mergeSettings(id, entry, value, shared);
-    return { sharedPath, localPath, shared, plan, ...plan(local) };
+    const absent = this.role === "maintainer" && !await this.isInstalled(id);
+    if (local === null || absent) delete this.state.base[id];
+    const plan = value => this.mergeSettings(id, entry, value, shared, absent);
+    return { sharedPath, localPath, shared, absent, plan, ...plan(local) };
   }
-  mergeSettings(id, entry, local, shared) {
+  mergeSettings(id, entry, local, shared, absent) {
     const localView = policy.project(local, entry), remoteView = shared ? policy.project(shared, entry) : null;
-    const publishing = this.role === "maintainer" && entry.policy !== "local";
+    const publishing = this.role === "maintainer" && entry.policy !== "local" && !absent, base = absent ? local : this.state.base[id];
     let agreed = remoteView, sharedNext = null, removed = [];
-    if (publishing) ({ value: agreed, removed } = policy.scrub(remoteView ? policy.threeWay(local && this.state.base[id], localView, remoteView) : localView));
+    if (publishing) ({ value: agreed, removed } = policy.scrub(remoteView ? policy.threeWay(local && base, localView, remoteView) : localView));
     else if (remoteView && entry.policy !== "local") ({ value: agreed, removed } = policy.scrub(remoteView));
-    const next = agreed || Object.keys(entry.defaults || {}).length ? policy.merge(local, agreed || {}, entry, agreed && this.state.base[id]) : local;
+    const next = agreed || Object.keys(entry.defaults || {}).length ? policy.merge(local, agreed || {}, entry, agreed && base) : local;
     const attempts = this.attempts.plan(id, { local, merged: next, remote: publishing && remoteView, agreed });
     if (publishing && (Object.keys(agreed).length || (remoteView && !removed.length)) && !policy.same(agreed, remoteView)) {
       sharedNext = policy.merge(shared, agreed, { ...entry, defaults: {} }, remoteView);
@@ -1709,12 +1717,12 @@ class ConfigSync {
   onRaw(p) {
     if (!this.ready || !this.sync || typeof p !== "string") return;
     const pre = `${this.configDir}/plugins/`;
-    if (!p.startsWith(pre) || !p.endsWith("/data.json")) return;
-    const dir = p.slice(0, -10), id = Object.values(this.app.plugins?.manifests || {}).find(m => m.dir === dir)?.id || dir.slice(pre.length);
+    if (!p.startsWith(pre) || !/\/(?:data|manifest)\.json$/.test(p)) return;
+    const dir = p.slice(0, p.lastIndexOf("/")), id = Object.values(this.app.plugins?.manifests || {}).find(m => m.dir === dir)?.id || dir.slice(pre.length);
     if (policy.policyOf(this.sync, id).policy === "local") return;
-    window.clearTimeout(this.captureTimers.get(id));
-    this.captureTimers.set(id, window.setTimeout(() => {
-      this.captureTimers.delete(id);
+    window.clearTimeout(this.captureTimers.get(p));
+    this.captureTimers.set(p, window.setTimeout(() => {
+      this.captureTimers.delete(p);
       void this.serial(async () => { if (await this.ownWrite(p)) return; await this.applySettings(id); this.scheduleReloads(); await this.saveState(); });
     }, CAPTURE_MS));
   }
@@ -1832,7 +1840,7 @@ class ConfigSync {
       }
       res.attempts.published();
     }
-    if (res.agreed) this.state.base[id] = res.agreed;
+    if (res.agreed && !res.absent) this.state.base[id] = res.agreed;
   }
   reloadSelf() {
     this.reloads.delete(this.selfId);

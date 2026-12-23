@@ -214,6 +214,30 @@ describe("Owners and permissions: the interface keeps the rules it read last", (
     assert.deepEqual([none.mayEdit("Guides/a.md"), none.issues.protection], [true, undefined], "a missing file protects nothing");
   });
 
+  it("a first rules file that was left empty is filled by the next rule, and an empty one that had rules before is not", async t => {
+    const withGit = async files => {
+      const lab = createGitLab(null, { files }), clock = createClock(), box = await device(t, {}, { git: lab, clock, builtins: { child_process: childProcesses(clock) } });
+      t.after(lab.dispose);
+      await box.load();
+      return { ...box, commit: () => { lab.git(box.disk.base, "add", "-A"); lab.git(box.disk.base, "commit", "-q", "-m", "rules"); } };
+    };
+    const rule = { owners: ["maint"] }, first = await withGit(vault(null));
+    first.faults.fail("writeFile", { path: FILE, code: "EBUSY" });
+    assert.equal((await first.refused(first.access.set("Team/", rule)))?.code, "EBUSY");
+    assert.equal(first.disk.text(FILE), "");
+    first.commit();
+    await first.on(first.access.set("Team/", rule));
+    assert.deepEqual([Object.keys(first.saved().rules), first.issues.access], [["Team/"], undefined]);
+    const had = await withGit(vault());
+    had.disk.outside.write(FILE, "");
+    had.commit();
+    assert.equal((await had.refused(had.access.set("Team/", rule)))?.code, "NOT_READY");
+    assert.equal(had.disk.text(FILE), "");
+    const fresh = await withGit({ [SYNC]: "{}", [FILE]: "" });
+    await fresh.on(fresh.access.set("Team/", rule));
+    assert.deepEqual(Object.keys(fresh.saved().rules), ["Team/"]);
+  });
+
   it("a new device that finds a damaged file takes the newest version from Git that it can read", async t => {
     const lab = createGitLab(null, { files: vault(textOf(RULES, { enforce: false })) });
     const clock = createClock(), box = await device(t, {}, { git: lab, clock, builtins: { child_process: childProcesses(clock) } });

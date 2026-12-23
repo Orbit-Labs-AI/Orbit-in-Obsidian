@@ -51,11 +51,11 @@ async function openDesk() {
       mock.timers.tick(pause);
       const { turn } = renames, parent = commits.at(-1).sha, before = tree, tracked = new Set(tree.keys()), names = [...new Set([...tree.keys(), ...files.keys()])].filter(path => tree.get(path) !== files.get(path));
       const texts = new Map([...tree.values(), ...files.values()].map(text => [blobOf(text), text])), moved = new Map(), kind = path => (!before.has(path) ? "added" : files.has(path) ? "modified" : "deleted");
-      for (const step of moveSteps(names.map(path => ({ path, was: fileOf(tree.get(path)), now: fileOf(files.get(path)) })), renames.pagesSince(turn))) {
-        const next = new Map(tree), old = tree;
+      for (const { pairs: step, reports } of moveSteps(names.map(path => ({ path, was: fileOf(tree.get(path)), now: fileOf(files.get(path)) })), renames.waysSince(turn))) {
+        const next = new Map(tree);
         for (const [path, entry] of step) if (entry) next.set(path, texts.get(entry.sha)); else next.delete(path);
         const sha = commitTree(next);
-        for (const path of next.keys()) if (!old.has(path)) moved.set(path, sha);
+        for (const report of reports) moved.set(report, sha);
       }
       const commit = commitTree(files), sorted = Object.groupBy(names, kind);
       renames.carriedOut({ commit, moved, ...sorted }, { parent, turn, tracked, waits: () => false });

@@ -12,6 +12,7 @@ const DONE = "done", MINE = "mine", WAITS = "waits";
 const oidOf = entry => entry?.sha || "";
 const versionsOf = f => [oidOf(f.was), oidOf(f.now), ...(f.seen || [])];
 const isPlain = entry => /^100/.test(entry?.mode || "");
+const isNews = f => Boolean(f.from) || new Set(versionsOf(f)).size > 1 || f.was?.mode !== f.now?.mode;
 const fitsMode = (executable, entry) => process.platform === "win32" || !isPlain(entry) || executable === (entry.mode === "100755");
 const deletionsFirst = files => [...files.filter(f => !f.now), ...files.filter(f => f.now)];
 
@@ -142,14 +143,16 @@ class VaultFiles {
     return { oid: oid || null, raw, executable: Boolean(st.mode & 0o100) };
   }
 
-  async pairNames(files) {
+  async pairNames(files, isElsewhere = async () => false) {
     const gone = new Map(files.filter(f => !f.now).map(f => [pathKey(f.path), f])), out = new Map(files.map(f => [f.path, f]));
     for (const f of files) {
       const old = f.now && !f.was ? gone.get(pathKey(f.path)) : null;
-      if (old && await sameFile(this.fs, this.at(f.path), this.at(old.path))) { out.delete(old.path); out.set(f.path, { ...f, was: old.was, from: old.path }); }
+      if (old && (await sameFile(this.fs, this.at(f.path), this.at(old.path)) || await isElsewhere(old.path))) { out.delete(old.path); out.set(f.path, { ...f, was: old.was, from: old.path }); }
     }
     return [...out.values()];
   }
+
+  async otherNames(files) { return new Map((await this.pairNames(files)).filter(f => f.from).flatMap(({ path, from }) => [[path, from], [from, path]])); }
 
   async respell(from, to) {
     const old = from.split("/"), parts = to.split("/");
@@ -175,6 +178,12 @@ class VaultFiles {
     return found;
   }
 
+  async gone(files) {
+    const found = [];
+    for (const f of files) if (isPlain(f.was) && !await isThere(this.fs, this.at(f.path))) found.push(f.path);
+    return found;
+  }
+
   async stage(id, index, files) {
     if (!files.length) return;
     const folder = nodePath.join(await this.scratch(), FRESH, id);
@@ -190,13 +199,14 @@ class VaultFiles {
     }
   }
 
-  async landOne(id, f, { again, cut, folders, lends, lent }) {
+  async landOne(id, f, { again, cut, folders, lends, lent, isElsewhere }) {
     const { path: p, was, now } = f, places = await this.placesOf(id, p), { file, fresh, claim, discard } = places, versions = versionsOf(f);
     if (again && !await this.tidied(places)) return WAITS;
     if (f.from) await this.respell(f.from, p);
     const other = await folders.obstacle(p);
     if (!now && other) return await this.isOutOfReach(p, other) ? WAITS : DONE;
-    const there = await this.look(file, p, versions);
+    const there = await this.look(file, p, versions), hasLeft = async () => isPlain(was) && (!now || isPlain(now)) && isNews(f) && await isElsewhere(p);
+    if (!there.folder && !there.oid && await hasLeft()) return MINE;
     if (there.folder) {
       if (now?.mode === GITLINK || (!now && was?.mode !== GITLINK)) return DONE;
       const empty = await this.fs.rmdir(file).then(() => true, () => false);
@@ -210,7 +220,7 @@ class VaultFiles {
     if (there.oid === null && !isLent && !cut) return MINE;
     if (now && (other || this.unusable.has(fresh) || !await isThere(this.fs, fresh))) return WAITS;
     const holds = async taken => {
-      if (taken === null) return true;
+      if (taken === null) return !await hasLeft();
       const { oid = null, raw } = await this.look(taken, p, versions);
       return oid !== null || (isLent && raw === there.raw) || Boolean(cut && now && await lostToZeros(this.fs, taken, fresh));
     };
@@ -220,15 +230,15 @@ class VaultFiles {
     return DONE;
   }
 
-  async land(id, files, { cut = false, lends = new Map() } = {}) {
+  async land(id, files, { cut = false, lends = new Map(), isElsewhere = async () => false } = {}) {
     const mine = [], lent = [], codes = new Set();
-    let waits = deletionsFirst(await this.pairNames(files));
+    let waits = deletionsFirst(await this.pairNames(files, isElsewhere));
     for (const again of [false, true]) {
       const folders = new FoldersOnTheWay(this), left = [];
       if (again) await new Promise(resolve => this.clock.setTimeout(resolve, AGAIN_MS));
       for (const f of waits) {
         let state = WAITS;
-        try { state = await this.landOne(id, f, { again, cut, folders, lends, lent }); } catch (err) { codes.add(String(err?.code || err?.name || "Error")); }
+        try { state = await this.landOne(id, f, { again, cut, folders, lends, lent, isElsewhere }); } catch (err) { codes.add(String(err?.code || err?.name || "Error")); }
         if (state === MINE) mine.push(f); else if (state === WAITS) left.push(f);
       }
       waits = left;

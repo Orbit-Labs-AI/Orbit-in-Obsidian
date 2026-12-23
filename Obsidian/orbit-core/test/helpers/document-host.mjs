@@ -68,7 +68,7 @@ export function createHistory() {
   };
 }
 
-export function openDevice(vault, login, { admins = [], adminsKnown = () => true, history = createHistory(), indexed = true, plugins = null, ...host } = {}) {
+export function openDevice(vault, login, { admins = [], adminsKnown = () => true, history = createHistory(), indexed = true, plugins = null, places, storage = new Map(), ...host } = {}) {
   const handlers = new Map(), told = [], warnings = [];
   const emitter = () => ({ on: (name, handler) => { handlers.set(name, [...(handlers.get(name) || []), handler]); return { name, handler }; }, offref: ref => { handlers.set(ref.name, (handlers.get(ref.name) || []).filter(handler => handler !== ref.handler)); } });
   const emit = (name, ...args) => { for (const handler of handlers.get(name) || []) handler(...args); };
@@ -76,17 +76,18 @@ export function openDevice(vault, login, { admins = [], adminsKnown = () => true
     vault: { ...emitter(), adapter: vault.adapter, getAbstractFileByPath: path => (vault.notes.has(path) || vault.texts.has(path) ? { path } : null) },
     workspace: { ...emitter(), trigger: (name, detail) => { if (name === "orbit-documents:changed") told.push(detail.paths); emit(name, detail); } },
     metadataCache: { ...emitter(), getFileCache: file => (file && vault.notes.has(file.path) ? { frontmatter: vault.notes.get(file.path) } : null) },
+    loadLocalStorage: key => structuredClone(storage.get(key) ?? null), saveLocalStorage: (key, value) => { storage.set(key, structuredClone(value)); },
     ...(plugins ? { plugins } : {}),
   };
   printsAs(app, describeApp);
-  const git = history.clone(), index = new PathMoves({ app, git, index: null, actor: () => device.actor, onChange: () => emit("orbit-moves:changed") });
+  const git = history.clone(), index = new PathMoves({ app, git, index: null, places, actor: () => device.actor, onChange: () => emit("orbit-moves:changed") });
   const pull = async () => { git.pull(); await index.refresh(); };
   const device = { app, told, warnings, emit, git, index, pull, actor: login };
   if (indexed) void index.start();
   device.open = () => {
     const close = openTaskStore(app, {
       actor: () => device.actor, device: () => DEVICES[login], isAdmin: who => admins.includes(who), adminsKnown,
-      moves: () => index, logger: { warn: (event, data) => warnings.push({ event, ...data }) }, ...host,
+      moves: () => index, places: () => places, logger: { warn: (event, data) => warnings.push({ event, ...data }) }, ...host,
     });
     device.close = async () => { await close(); index.dispose(); };
     return device;

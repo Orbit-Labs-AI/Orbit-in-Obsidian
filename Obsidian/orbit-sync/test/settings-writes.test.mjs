@@ -15,8 +15,8 @@ const FILES = {
   [OBSIDIAN_GIT]: pretty({ autoSaveInterval: 5, autoPushInterval: 5, message: "bob's own" }), [SHARED]: pretty({ color: "green" }), ".git/": "",
 };
 
-function device({ files = FILES, platform = "darwin" } = {}) {
-  const clock = createClock(), disk = createMemoryDisk(files, { platform, clock }), program = createProgram({ disk, clock, obsidian: { Notice: class {}, Setting: class {}, Platform: { isDesktopApp: true }, apiVersion: "1.15.1" }, globals: { window: { setTimeout: () => 0, clearTimeout() {} } } });
+function device({ files = FILES, platform = "darwin", clock = createClock() } = {}) {
+  const disk = createMemoryDisk(files, { platform, clock }), program = createProgram({ disk, clock, obsidian: { Notice: class {}, Setting: class {}, Platform: { isDesktopApp: true }, apiVersion: "1.15.1" }, globals: { window: { setTimeout: () => 0, clearTimeout() {} } } });
   const adapter = createAdapter(disk, { clock: program.time }), { VaultFiles } = program.source("orbit-sync/src/vault-files.js"), { ConfigSync } = program.source("orbit-sync/src/config-sync.js"), policy = program.source("orbit-sync/src/config-policy.js");
   const vaultFiles = new VaultFiles({ fs: disk.fs.promises, git: {}, clock: program.time, root: disk.at(""), gitDir: disk.at(".git"), inConfig: p => p.startsWith(".obsidian/") });
   const engine = {
@@ -79,6 +79,26 @@ describe("a file in Obsidian's settings folder that Orbit Sync changes", () => {
     at.config.plugin.engine.locate = async () => { throw new Error("Git is not installed or not found"); };
     await at.clock.until(at.config.saveState());
     assert.deepEqual(JSON.parse(at.disk.text(STATE)).appearance.set, { cssTheme: "Mine" });
+  });
+
+  it("is finished at the next start when it was the first one that a plugin shares and Obsidian ended between its steps", async () => {
+    const { [SHARED]: _, ...files } = FILES, wanted = { color: "red" };
+    const maintainer = (given, clock) => {
+      const at = device({ files: given, clock });
+      delete at.config.trustedJson;
+      at.app.plugins.manifests.alpha = { id: "alpha", dir: ".obsidian/plugins/alpha" };
+      Object.assign(at.config, { role: "maintainer", trustedText: async p => at.disk.text(p) });
+      return at;
+    };
+    await everyCrash({
+      start: () => maintainer(files), stages: ["after"],
+      run: at => at.config.applySettings("alpha"),
+      check: async ({ disk, clock }) => {
+        const next = maintainer({ ...files, [DATA]: disk.text(DATA), ...(disk.text(SHARED) === null ? {} : { [SHARED]: disk.text(SHARED) }) }, clock);
+        await next.config.applySettings("alpha");
+        assert.deepEqual([JSON.parse(next.disk.text(SHARED)), next.config.problems.has("settings-alpha")], [wanted, false]);
+      },
+    });
   });
 
   it("appears whole or not at all when there was none", async () => {

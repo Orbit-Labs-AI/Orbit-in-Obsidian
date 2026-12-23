@@ -55,21 +55,42 @@ for (const [what, steps, places] of [
   }
 }
 
-for (const [when, command] of [["reads its files", "git update-index"], ["is written", "git commit-tree"], ["is sent", "git push"]]) {
-  test(`a folder that moves in Obsidian just before a commit ${when} keeps its pages whole, with what was written before and after and what another member wrote`, async t => {
-    const { team, alice, bob, told, pages, renameNow } = await folders(t), before = text => text.replace("Line 6 ", "Line 6, before the move, ");
-    alice.edit("notes/plan.md", before);
+for (const [when, command] of [["reads its files", "git update-index"], ["looks at what it has read", "git diff-index"], ["is written", "git commit-tree"], ["is sent", "git push"]]) for (const folder of ["notes", "first"]) {
+  test(`a folder that moves in Obsidian just before a commit ${when} keeps its pages whole, with what was written before and after and what another member wrote${folder === "notes" ? "" : ", also when it had been renamed since the last commit"}`, async t => {
+    const { team, alice, bob, told, pages, rename, renameNow } = await folders(t), before = text => text.replace("Line 6 ", "Line 6, before the move, ");
+    if (folder !== "notes") await rename("notes", folder);
+    alice.edit(`${folder}/plan.md`, before);
     alice.faults.before(command, {}, async () => {
-      await renameNow("notes", "archive/2026");
+      await renameNow(folder, "archive/2026");
       alice.edit("archive/2026/plan.md", byAlice);
     });
     await alice.sync("change");
-    assert.equal(told.length, 3);
+    assert.equal(told.length, folder === "notes" ? 3 : 6);
     bob.edit("notes/plan.md", byBob);
     await team.run(["alice", "bob"]);
     await team.converged();
     assert.deepEqual(pages(), { "archive/2026/plan.md": byBob(byAlice(before(PLAN))), "archive/2026/weeks/week.md": WEEK, "archive/2026/weeks/days/day.md": DAY });
   });
+}
+
+for (const [what, first, second, there] of [
+  ["page", ["notes/plan.md", "notes/plan of 2026.md"], ["notes/plan of 2026.md", "archive/plan.md"], { "archive/plan.md": "plan", "notes/weeks/week.md": "week", "notes/weeks/days/day.md": "day" }],
+  ["folder", ["notes", "first"], ["first", "archive/2026"], { "archive/2026/plan.md": "plan", "archive/2026/weeks/week.md": "week", "archive/2026/weeks/days/day.md": "day" }],
+]) {
+  for (const order of ORDERS) {
+    test(`a renamed ${what} that is renamed again while Orbit Sync prepares the commit never leaves the team for a moment, and stays one with what another member writes in it (${order.join(", then ")})`, async t => {
+      const { team, alice, bob, pages, rename, renameNow } = await folders(t), start = team.lab.tip(), place = Object.keys(there)[0];
+      await rename(...first);
+      alice.edit(place.replace(second[1], first[1]), byAlice);
+      alice.faults.after("git status", {}, () => renameNow(...second));
+      await alice.sync("change");
+      bob.edit("notes/plan.md", byBob);
+      await team.run(order);
+      await team.converged();
+      assert.equal(alice.git("log", "--no-merges", "-M", "--diff-filter=D", "--name-only", "--format=", `${start}..HEAD`, "--"), "", "a commit that only deletes");
+      assert.deepEqual(pages(), Object.fromEntries(Object.entries(there).map(([path, page]) => [path, page === "plan" ? byBob(byAlice(PLAN)) : page === "week" ? WEEK : DAY])));
+    });
+  }
 }
 
 test("a page that is written anew right after its folder got a name that is not synced stays with the team", async t => {

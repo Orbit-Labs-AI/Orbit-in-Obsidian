@@ -25,7 +25,7 @@ const stagedFiles = () => (_staged ||= require("../storage/staged-files"));
 
 const OPTS = new Set([
   "adapter", "actor", "onChange", "noteRemovals", "externalTask", "externalDocument", "fileStat", "limits",
-  "checkIgnore", "team", "isAdmin", "logger", "configDir", "storeEvents", "nextFrame",
+  "checkIgnore", "team", "isAdmin", "logger", "configDir", "storeEvents", "nextFrame", "assertShared",
 ]);
 const J_FILE = /^[0-9a-f-]{36}\.json$/;
 const P_FILE = /^[0-9a-f-]{36}(?:\.index)?\.json$/;
@@ -179,7 +179,7 @@ class Journal {
       onChange: o.onChange ?? (() => {}), noteRemovals: fn(o.noteRemovals, () => {}), externalTask: o.externalTask ?? (() => false), externalDocument: o.externalDocument ?? (() => null),
       _adminOf: fn(o.isAdmin, () => false), storeEvents: o.storeEvents === true, _nextFrame: fn(o.nextFrame, null),
       team: fn(o.team, () => null), _fileStat: fn(o.fileStat, null),
-      _checkIgnore: fn(o.checkIgnore, undefined),
+      _checkIgnore: fn(o.checkIgnore, undefined), assertShared: fn(o.assertShared, async () => {}),
       limits: Object.freeze({ activeEvents: Number.isSafeInteger(o.limits?.activeEvents) && o.limits.activeEvents > 0 ? o.limits.activeEvents : C.MAX_ACTIVE_EVENTS }),
       configDir: typeof o.configDir === "string" && o.configDir ? o.configDir : ".obsidian",
       diagnostics: [], notes: [],
@@ -1565,6 +1565,7 @@ class Journal {
   decisionBallots(id) { return (this._idx("_byDecision", this._ofKind("ballot"), r => r.id.slice(0, 36)).get(id) || C.NONE).map(r => this.attributed(r)); }
   mutate(kind, id, patch, options = {}) {
     return this._change(async () => {
+      await this.assertShared(patch);
       await this.prepare(() => P.refKeys(kind, id, { ...this.records.get(`${kind}/${id}`)?.values, ...(plain(patch) ? patch : {}) }));
       const prev = this.records.get(`${kind}/${id}`), actor = this.actor();
       const policy = kind === "task" && plain(patch) && prev && !Object.keys(prev.conflicts || {}).length && prev.values.owner !== actor && this.isAdmin(actor)

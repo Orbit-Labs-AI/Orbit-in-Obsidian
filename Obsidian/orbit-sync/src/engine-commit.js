@@ -3,20 +3,17 @@
 const nodePath = require("node:path");
 const { constants } = require("node:fs");
 const { randomUUID, randomBytes } = require("node:crypto");
-const { ensureWrite, revParseHead, treeChanges } = require("./git");
+const { ensureWrite, lsTreeNames, revParseHead, treeChanges } = require("./git");
 const { CommitIndex, changedGroups, entryLines } = require("./commit-index");
 const { moveSteps } = require("./move-steps");
-const { COMMIT_TOKEN_REL } = require("./protection");
+const { nameKey, newRecords } = require("./new-records");
+const { isPage } = require("./known-moves");
+const { COMMIT_TOKEN_REL, isProtected, topOf } = require("./protection");
 const { SyncStop, SyncWait } = require("./engine-access");
 const { isTaken } = require("./replace-file");
 
 const INDEX = "orbit-sync-index-", LOCK_NOTE = "orbit-sync/index-lock", COMMIT_HOOKS = ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit"];
-const SIGNING_ERROR = new RegExp(
-  "failed to write commit object|gpg failed to sign|Couldn't load public key|ssh-keygen|signing failed"
-  + "|signingkey|defaultKeyCommand|Load key|incorrect passphrase|agent refused operation",
-  "i",
-);
-const signingFailed = err => SIGNING_ERROR.test(`${err?.stderr || ""}\n${err?.message || ""}`);
+const LETTER_CASE = "the new letter case waits, because a file here is not synced yet or you may not rename it; the text syncs as usual";
 const pad = v => String(v).padStart(2, "0");
 
 function zoneOf(d) {
@@ -127,14 +124,31 @@ class CommitPart {
 
   movedPages(turn) {
     if (this.state.accessError?.kind === "step") return new Map();
-    const pages = this.renames.pagesSince(turn), guard = this.accessGuardNow;
-    const refused = guard?.rules ? this.pathRefusals([...new Set([...pages].flat())].filter(Boolean), () => "edit", guard) : new Map();
-    return new Map([...pages].filter(pair => !pair.some(p => refused.has(p))));
+    const ways = this.renames.waysSince(turn), guard = this.accessGuardNow, ends = ([to, { first }]) => [to, first].filter(Boolean);
+    const refused = guard?.rules ? this.pathRefusals([...new Set([...ways].flatMap(ends))], () => "edit", guard) : new Map();
+    return new Map([...ways].filter(way => !ends(way).some(p => refused.has(p))));
   }
 
-  async moveTrees({ entries }, parent, pages) {
-    const steps = moveSteps(entries, pages);
+  async moveTrees({ entries }, parent, ways) {
+    const steps = moveSteps(entries, ways, await this.writtenOnTheWay(entries, parent, ways));
     if (!steps.length) return [];
+    return (await this.treesOf(steps.map(({ pairs }) => pairs), parent)).map((made, i) => ({ ...made, reports: steps[i].reports }));
+  }
+
+  async writtenOnTheWay(entries, parent, ways) {
+    const names = [...new Set([...ways].flatMap(([to, { steps }]) => steps.flatMap(({ was, now }) => [was, now]).filter(name => name !== to && isPage(name))))], keys = new Set(names.map(nameKey));
+    const records = names.length ? (await newRecords(entries, blobs => this.catBlobs(blobs))).filter(record => [...record.names].some(key => keys.has(key))) : [], shown = new Set(records.length ? await this.namesToShow(names, entries, parent) : []);
+    return { records, mayShow: name => shown.has(name) };
+  }
+
+  async namesToShow(names, entries, parent) {
+    const changed = new Set(entries.map(({ path }) => path)), unseen = names.filter(name => !changed.has(name)), tops = new Set([...changed].map(topOf)), rules = (await this.hooks.protection?.())?.rules, guard = this.accessGuardNow;
+    const barred = unseen.length ? [await lsTreeNames(this.git, parent, unseen), await this.ignoredPaths(unseen)] : [];
+    if (guard?.rules) barred.push(this.pathRefusals(names, () => "create", guard));
+    return names.filter(name => !this.privateUnknown && !this.privatePath(name) && !isProtected(name, rules) && (!rules?.topLevel || tops.has(topOf(name))) && !barred.some(known => known.has(name)));
+  }
+
+  treesOf(steps, parent) {
     return this.withPrivateIndex(parent, async env => {
       const made = [];
       for (const pairs of steps) {
@@ -146,13 +160,20 @@ class CommitPart {
     });
   }
 
+  async commitSpelling(repo) {
+    const { names, waits } = this.renames.respellings().length ? await require("./letter-case").commitSpelling(this, repo) : { names: [], waits: [] };
+    this.unspelt = waits.map(path => ({ path, reason: LETTER_CASE }));
+    return names;
+  }
+
   async commitSteps(staged, index, { pages, ...options }) {
     const moves = await this.moveTrees(staged, index.parent, pages).catch(err => { this._log("warn", "sync.moves-not-first", { error: String(err?.code || err?.name || "Error") }); return []; });
     const last = moves.at(-1), moved = new Map(), at = new Date(this.clock.now()), how = { ...options, at, env: last ? oneDate(at) : {} };
     let made = { commit: index.parent };
     for (const move of moves) {
       made = await this.commitTree(move, { parent: made.commit, lend: work => this.withPrivateIndex(move.tree, work) }, how);
-      for (const p of move.added) moved.set(p, made.commit);
+      how.sign = made.signed;
+      for (const report of move.reports) moved.set(report, made.commit);
     }
     if (last?.tree !== staged.tree) {
       const rest = last ? { tree: staged.tree, ...await treeChanges(this.git, last.tree, staged.tree) } : staged;
@@ -169,23 +190,21 @@ class CommitPart {
     if (edits.length) await this.fs.writeFile(file, `${texts.join("\n\n")}\n`);
     for (const h of edits) await index.lend(env => this.runHook(h, h === "commit-msg" ? [file] : [file, "message"], env));
     const message = edits.length ? ["-F", file] : texts.flatMap(text => ["-m", text]);
-    return { title, commit: await this.git.trimmed(["commit-tree", tree, ...(index.parent ? ["-p", index.parent] : []), ...(sign ? ["-S"] : []), ...message], { env }) };
+    return { title, ...await this.signing.commit([tree, ...(index.parent ? ["-p", index.parent] : []), ...message], { sign, env }) };
   }
 
   async commitChecked(repo, index, paths, { signing, needsSigning, holdUnsigned, groups, pages }) {
-    let staged = await index.treeOf(paths, groups), made;
+    let staged = await index.treeOf(paths, groups);
     if (!staged.named.length) return null;
     const hooks = await this.commitHooks();
     if (hooks.includes("pre-commit")) await this.runPreCommit(index);
-    let signed = signing.sign || (signing.usable && staged.paths.some(p => this.hooks.signersFile?.(p) === true));
-    try { made = await this.commitSteps(staged, index, { pages, hooks, sign: signed || (signing.wanted && !signing.ssh) }); }
-    catch (err) {
-      if (!signed || !signingFailed(err)) throw err;
-      this.noteSigningFailure(err);
-      signed = false;
-      const unsigned = staged.paths.filter(needsSigning);
-      if (unsigned.length) holdUnsigned(unsigned, true);
-      staged = await index.treeOf(paths.filter(p => !unsigned.includes(p)), groups);
+    const sign = signing.sign || signing.signOther || (signing.usable && staged.paths.some(p => this.hooks.signersFile?.(p) === true));
+    let made = await this.commitSteps(staged, index, { pages, hooks, sign });
+    const unsigned = sign && !made.signed ? staged.paths.filter(needsSigning) : [];
+    if (unsigned.length) {
+      holdUnsigned(unsigned, true);
+      const back = new Set([...unsigned, ...await this.heldConflicts.takeBack(unsigned)]);
+      staged = await index.treeOf(paths.filter(p => !back.has(p)), groups);
       if (!staged.named.length) return null;
       made = await this.commitSteps(staged, index, { pages, hooks, sign: false });
     }
@@ -194,8 +213,8 @@ class CommitPart {
     await this.setIndex(staged.entries.map(e => [e.path, e.now]));
     await this.moveBranch(repo, made.commit, index.parent, `commit: ${made.title}`);
     if (hooks.includes("post-commit")) await this.runHook("post-commit").catch(() => {});
-    return { ...staged, commit: made.commit, moved: made.moved, signed };
+    return { ...staged, commit: made.commit, moved: made.moved, signed: made.signed && signing.ssh };
   }
 }
 
-module.exports = { CommitPart, INDEX, signingFailed };
+module.exports = { CommitPart, INDEX, LETTER_CASE };

@@ -35,6 +35,17 @@ for (const [what, pairs, expected] of [
   test(`the reported renames, taken in their order, tell which page each name has now: ${what}`, () => assert.deepEqual(reports(...pairs).pages(), expected));
 }
 
+test("the place that a page of the team has now is told whatever the letter case of its name, also when it is back at its own, and never after its deletion", () => {
+  const { renames, note } = reports([PLAN, OLD], [DRAFT, PLAN], [OLD, FINAL]);
+  assert.deepEqual([PLAN, PLAN.toUpperCase(), DRAFT, FINAL, OLD].map(page => renames.placeOf(page)), [FINAL, FINAL, PLAN, "", ""]);
+  note([FINAL, OLD]);
+  note([PLAN, DRAFT]);
+  note([OLD, PLAN]);
+  assert.deepEqual([PLAN, DRAFT].map(page => renames.placeOf(page)), [PLAN, DRAFT]);
+  renames.noteDeletion(PLAN, 9);
+  assert.equal(renames.placeOf(PLAN), "");
+});
+
 for (const [what, pairs, expected] of [
   ["the page left under a spelling that Git does not have", [["Plan.md", "Archive/plan.md"], ["Archive/plan.md", "Archive/final.md"]], { "archive/final.md": PLAN }],
   ["the letter case changed in the same step", [[PLAN, "Plan.md"], ["Plan.md", FINAL]], { [FINAL]: PLAN }],
@@ -48,6 +59,40 @@ for (const [what, pairs, expected] of [
     assert.deepEqual(pages(), expected);
   });
 }
+
+test("a pull that changes only the letter case of a name is no deletion of the page, although Obsidian reports the old name as deleted: its next rename is still known", () => {
+  const { renames, note, pages, tracked } = reports(), lower = new Map([...tracked].map(name => [name.toLowerCase(), name]));
+  renames.noteDeletion("Plan.md", 1);
+  note([PLAN, FINAL]);
+  renames.spell({ tracked, lower, spellFolders: name => name });
+  assert.deepEqual(pages(), { [FINAL]: PLAN });
+});
+
+for (const [what, pairs, expected] of [
+  ["a page", [[PLAN, "Plan.md"]], ["plan.md > Plan.md"]],
+  ["a page, by way of another name", [[PLAN, "tmp.md"], ["tmp.md", "Plan.md"]], ["plan.md > Plan.md"]],
+  ["a folder whose page got another name afterwards", [["notes/a.md", "Notes/a.md"], ["Notes/a.md", "Notes/b.md"]], ["notes/a.md > Notes/a.md"]],
+  ["a page that is back", [[PLAN, "Plan.md"], ["Plan.md", PLAN]], ["plan.md > Plan.md", "Plan.md > plan.md"]],
+  ["nothing", [[PLAN, FINAL], [DRAFT, "Archive/draft.md"]], []],
+]) {
+  test(`every reported change of only the letter case is found, whatever happened to the page since: of ${what}`, () => {
+    assert.deepEqual(reports(...pairs).renames.respellings().map(({ from, to }) => `${from} > ${to}`), expected);
+  });
+}
+
+test("a change of only the letter case waits for the commit that gives Git the new name; another commit of the page does not count", () => {
+  const { renames, commit, pages, tracked } = reports([PLAN, "Plan.md"], [DRAFT, OLD]);
+  commit("1", { modified: [PLAN], added: [OLD], deleted: [DRAFT] });
+  assert.deepEqual([pages("1"), pages()], [{ [OLD]: DRAFT }, { "Plan.md": PLAN }]);
+  renames.tookSpelling({ commit: "2", moves: new Map([[PLAN, "Plan.md"]]), isWaiting: () => false }, renames.turn);
+  assert.deepEqual([pages("2"), renames.isOpen, tracked.has(PLAN)], [{ "Plan.md": PLAN }, false, true]);
+});
+
+test("a change of only the letter case that no longer holds is forgotten, and one that may not go out yet is asked again", () => {
+  const { renames } = reports([PLAN, "Plan.md"], [DRAFT, "Draft.md"]);
+  renames.tookSpelling({ moves: new Map(), isWaiting: name => name === "Draft.md" }, renames.turn);
+  assert.deepEqual(renames.respellings().map(({ to }) => to), ["Draft.md"]);
+});
 
 test("a report counts for the commit that carried it out and for no other, with every name in between", () => {
   const { commit, note, pages } = reports([PLAN, OLD], [DRAFT, "a.md"], ["a.md", PLAN]);
@@ -126,9 +171,15 @@ test("a deletion counts in its turn: whatever gets the name afterwards is anothe
 
 test("a page that moved in a commit of its own counts for that commit, and the edit that followed says nothing about it", () => {
   const { renames, pages, tracked } = reports([PLAN, OLD], [DRAFT, PLAN]);
-  renames.carriedOut({ commit: "3", moved: new Map([[OLD, "1"], [PLAN, "2"]]), added: [OLD], modified: [PLAN], deleted: [DRAFT] }, { parent: "0", turn: renames.turn, tracked, waits: () => false });
+  renames.carriedOut({ commit: "3", moved: new Map(renames.list.map((report, i) => [report, `${i + 1}`])), added: [OLD], modified: [PLAN], deleted: [DRAFT] }, { parent: "0", turn: renames.turn, tracked, waits: () => false });
   renames.note([["other.md", OLD]], 9);
   assert.deepEqual(["1", "2", "3"].map(pages), [{ [OLD]: PLAN }, { [PLAN]: DRAFT }, {}]);
+});
+
+test("a page that the team saw at a name in between counts for each commit with the names that this commit gave it", () => {
+  const { renames, pages, tracked } = reports([PLAN, "a.md"], ["a.md", FINAL], [NEW, "b.md"]);
+  renames.carriedOut({ commit: "4", moved: new Map(renames.list.map((report, i) => [report, `${i + 1}`])), added: [FINAL, "b.md"], deleted: [PLAN] }, { parent: "0", turn: renames.turn, tracked, waits: () => false });
+  assert.deepEqual(["1", "2", "3", "4"].map(pages), [{ "a.md": PLAN }, { [FINAL]: "a.md" }, { "b.md": NEW }, {}]);
 });
 
 test("while a copy of a page waits, the page itself may be back at its place: then the copy is another page", () => {

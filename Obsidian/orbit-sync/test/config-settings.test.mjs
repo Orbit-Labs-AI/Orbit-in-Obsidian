@@ -241,6 +241,27 @@ test("a member only pauses the setting a plugin changes back after three complet
   assert.equal(config.problems.has("converge-alpha"), false);
 });
 
+test("the first shared settings of a plugin reach the team with the next look when their write was refused; until then nobody is told of a damaged file", async t => {
+  const { config, disk } = settings(t, { size: 3 }, {});
+  disk.outside.remove(SHARED);
+  delete config.trustedJson;
+  config.trustedText = async p => disk.text(p);
+  disk.faults.fail("writeFile", { path: SHARED, code: "EBUSY" });
+  await config.applySettings("alpha");
+  disk.faults.assertUsed();
+  assert.equal(disk.text(SHARED), "");
+  config.role = "member";
+  await config.applySettings("alpha");
+  assert.deepEqual([JSON.parse(disk.text(DATA)), config.problems.has("settings-alpha")], [{ size: 3 }, false]);
+  config.role = "maintainer";
+  disk.outside.write(DATA, JSON.stringify({ size: 4 }));
+  await config.applySettings("alpha");
+  assert.deepEqual([JSON.parse(disk.text(SHARED)), config.problems.has("settings-alpha")], [{ size: 4 }, false]);
+  disk.outside.write(SHARED, "{\"size\":");
+  await config.applySettings("alpha");
+  assert.deepEqual([disk.text(SHARED), config.problems.has("settings-alpha")], ["{\"size\":", true], "a damaged file is still left as it is");
+});
+
 test("a maintainer waiting for a reload keeps the last applied base and never shares the old setting back", async t => {
   const old = { color: "red", size: 1 }, next = { ...old, color: "blue" };
   const { config, disk } = settings(t, old, next);

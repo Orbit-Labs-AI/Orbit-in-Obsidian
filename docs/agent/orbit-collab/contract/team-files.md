@@ -8,7 +8,7 @@ English | [简体中文](team-files.zh-CN.md)
 
 What only the maintainers change in a shared vault: the team's settings, plugins, rules and sidebars. On every device Orbit Sync decides whose version of such a file counts, and what happens to a change that may not go out. Who may do what in all plugins stands on the page [rights](rights.md). The [guide](../../../human/en-US/orbit-collab/maintainers.md) explains the work of a maintainer.
 
-Source: `Obsidian/orbit-sync/src/config-policy.js`, `Obsidian/orbit-sync/src/config-sync.js`, `Obsidian/orbit-sync/src/config-publish.js`, `Obsidian/orbit-sync/src/held-files.js`, `Obsidian/orbit-sync/src/trust.js`, `Obsidian/orbit-sync/src/engine.js`, `Obsidian/orbit-sync/src/engine-access.js`, `Obsidian/orbit-sync/src/access-guard.js`, `Obsidian/orbit-sync/src/layout-sync.js`, `Obsidian/orbit-core/collab/team-rules.js`
+Source: `Obsidian/orbit-sync/src/config-policy.js`, `Obsidian/orbit-sync/src/config-sync.js`, `Obsidian/orbit-sync/src/config-publish.js`, `Obsidian/orbit-sync/src/held-files.js`, `Obsidian/orbit-sync/src/trust.js`, `Obsidian/orbit-sync/src/engine.js`, `Obsidian/orbit-sync/src/engine-access.js`, `Obsidian/orbit-sync/src/access-guard.js`, `Obsidian/orbit-sync/src/layout-sync.js`, `Obsidian/orbit-core/collab/team-rules.js`, `Obsidian/orbit-core/collab/own-places.js`, `Obsidian/orbit-core/collab/kept-settings.js`
 
 ## Records
 
@@ -78,7 +78,7 @@ These files stay on the device:
 | `advanced` | A signed change of the version pinned before |
 
 7. If a device cannot choose, no maintainer's change after the start of the signatures counts there until the member confirms a key; notes go on syncing. This is so when unrelated first versions stand side by side (`ambiguous`), when no version lists the pinned key (`unmatched`), and when the pinned version or the pin itself cannot be read (`missing`).
-8. On a maintainer's device Orbit Sync signs its commits when the team requires it, when it cannot find out, or when `commit.gpgsign` is set. If Git cannot sign, changes of team files stay on the device and notes go out. `allowed_signers` itself goes out only with a signature.
+8. On a maintainer's device Orbit Sync signs its commits when the team requires it, when it cannot find out, or when `commit.gpgsign` is set. If Git cannot sign, for whatever reason, changes of team files stay on the device together with their conflict records, and everything else goes out without a signature. It counts as such a failure when Git writes the same commit without a signature. Git has 30 seconds to sign. Orbit Sync tries again after a minute, after a slow attempt only after ten times as long (five minutes at most, however long the computer slept meanwhile), and at once when Git's settings for signing change; then the waiting changes go out by themselves. The status and one notice name the key; the status does so only as long as the running engine finds that Git cannot sign. `allowed_signers` itself goes out only with a signature; a merge that cannot be signed keeps the device's own version, as in rule 5.
 
 ## Shared settings
 
@@ -107,8 +107,9 @@ These files stay on the device:
 4. A setting is never shared when its name stands for a program or a secret, or when its value is a path on this device. The status names secrets and paths. A `sync.json` that names a program in `keys` or `defaults` is invalid.
 5. A plugin with `onExternalSettingsChange()` takes the settings at once. Any other is loaded again, as for a [new build](#builds).
 6. When a plugin has changed a value back 3 times within an hour, Orbit Sync leaves this setting alone and names it.
-7. A settings file that is no valid JSON stays as it is, here and in the vault.
+7. A settings file that is no valid JSON stays as it is, here and in the vault. An empty one counts as none: when the first `plugins/<id>.json` could not be filled at once, the next look at the settings fills it.
 8. The views and files in `startup` open once in a session, if they are not open. `{login}` and `{alias}` stand for the member.
+9. What stands in the `data.json` of a plugin that is not installed on a maintainer's device is no change of the maintainer: the file follows `plugins/<id>.json`. After an installation the device takes the team's values first, also when the plugin was turned on at once and saved its defaults. From then on the maintainer's changes count again.
 
 ## Obsidian's own settings
 
@@ -203,10 +204,13 @@ A device can keep a version of a setting or build that differs from the team's. 
 3. Keys and `.env` files, hidden files, `node_modules` and the like, and temporary files of other programs stay. A file that is open waits 5 minutes.
 4. A folder that holds only system files afterwards is removed.
 5. Only `private-moves.jsonl` holds names; the status and the diagnostics hold numbers.
+6. No shared record names a page in one of these two folders or in a place that Git ignores. `own-places.js` alone says which places these are (`has`, `learn`), and every writer asks it: page settings, tasks, comments, votes, reviews, history, lifecycle, the [sections of Split View](split-view.md#history) with their history, and the [open tabs](#the-layout) of an account. Another plugin asks through Identity (`api.places`); without Identity only `私有` is known, and Orbit Sync reads the rules and asks Git itself. While the rules or Git give no answer, nothing is written; a rename waits and goes out later.
+7. For the team, a page that moves there is deleted: its settings get a `delete` line for the old path. On this device `orbit-kept-settings` in the local storage says which settings are its own. When the page comes back from there in Obsidian, a `move` line without `from` gives them back to it.
+8. A page there takes no settings, comments or reviews, and no task or vote can link to it; the member is told why. A task that was linked to it before keeps the last name that the team knows; if Obsidian writes the new name into the line of links that Orbit made for the task, Orbit takes it back at once. Links that members wrote are Obsidian's. Deleting it in Obsidian is not recorded.
 
 ## Held changes
 
-While `access.json` has `enforce` on, a member's device commits only what the member may change. The page [rights](rights.md) says who may change what. The rest is held:
+While `access.json` has `enforce` on, a member's device commits only what the member may change. The page [rights](rights.md) says who may change what. The device reads the rules at every check, also when it has nothing to commit yet. The rest is held:
 
 1. The file stays exactly as the member wrote it and is left out of the commit. Every sync judges it again, so it goes out by itself once the member has the right or `enforce` is off.
 2. Folder rules count, and so do the permission and the editors of a page, as the committed records have them. Both ends of a move are held together, as one change.
@@ -223,7 +227,7 @@ While `access.json` has `enforce` on, a member's device commits only what the me
 
 5. A change that also holds anything else stays as a whole (`mixed`). A change of only the line ends or the byte order mark stays, too.
 6. While the login is unknown, a change to a restricted folder or page waits (`account`). A device that cannot read the rules and never has holds every change outside the store (`unread`). While the commits that moved, added or deleted a page have not been read, a change to this page waits too.
-7. Rules that cannot be read or are damaged are replaced as in [Protected paths](#protected-paths), rule 4. Damaged rules without an older version hold nobody.
+7. Rules that cannot be read or are damaged are replaced as in [Protected paths](#protected-paths), rule 4. Damaged rules without an older version hold nobody. The next rule that a maintainer saves in Orbit replaces an empty `access.json` if Git's history holds no rules; any other damaged file has to be repaired first.
 8. A pull never writes over a held file; the team's change is merged into it. Where both changed the same words, the member's text stays. The conflict record waits on this device as long as the change stays, whatever keeps it, and leaves in the same commit; if the record cannot be written, the change stays too. A file that the team deleted or moved stays as a new held file.
 9. The member can ask for the right (**Ask to edit** creates a task for the owner) or discard the change; their version goes to the kept folder first.
 
@@ -235,11 +239,11 @@ While `access.json` has `enforce` on, a member's device commits only what the me
 
 ## The layout
 
-1. A change of the sidebars on a maintainer's device goes into `layout.json` after 4 seconds: which views stand where, and which ribbon buttons show in which order. Sizes, collapsed sidebars and the chosen tab belong to each device.
+1. A change of the sidebars on a maintainer's device goes into `layout.json` after 4 seconds: which views stand where, and which ribbon buttons show in which order. Sizes, collapsed sidebars and the chosen tab belong to each device. A panel that shows a page, such as the local graph, goes without the page: its state leaves out `file` and `path`, and its title is the type of the view.
 2. On the other devices a new layout comes at the next start of Obsidian, or at once with **Apply now** or **Apply team layout**. A running session is never rebuilt by itself.
 3. Applying waits for a running sync. It is refused while something is dragged or unsent text is open outside a note.
 4. A maintainer's device that has not taken the team's newest layout does not write its old one back.
-5. The open tabs belong to the account, in the [account state](store.md#account-state). When another computer has newer ones, the status offers **Open those tabs**; they never open by themselves.
+5. The open tabs belong to the account, in the [account state](store.md#account-state). When another computer has newer ones, the status offers **Open those tabs**; they never open by themselves. Tabs of pages that stay on the device are left out ([The private folder](#the-private-folder), 6). While the rules or Git give no answer, no tabs are saved, and Orbit Sync asks again after 2 minutes.
 
 ## Errors
 

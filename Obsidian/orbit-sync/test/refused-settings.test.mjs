@@ -39,7 +39,7 @@ function open(t, { signed = true, by = signed ? "maint" : "bob", login = "maint"
       for (const file of files) device.write(file === SHARED ? DATA : file, json({ ...at(file === SHARED ? DATA : file), ...more }));
       if (files.includes(SHARED)) await capture();
     },
-    lockKey(isLocked) { device.engine.signingFailure = isLocked ? { at: Date.now() + 3600000, message: "the key is locked" } : null; },
+    lockKey(isLocked) { device.engine.signing.failure = isLocked ? { at: Date.now() + 3600000, message: "the key is locked" } : null; },
     onlyHis(more, when, files = [SHARED]) {
       for (const file of files) assert.deepEqual(at(file), { ...START[file], ...more }, `${file} on his disk ${when}`);
       if (files.includes(SHARED)) assert.deepEqual(at(DATA), at(SHARED), `the plugin's own settings ${when}`);

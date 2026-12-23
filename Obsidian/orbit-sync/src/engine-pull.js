@@ -95,10 +95,15 @@ class PullPart {
 
   async heldPaths() { return new Set([...await this.loadPending()].flatMap(([p, i]) => [p, i.from])); }
 
+  async heldAmong(files, ...known) {
+    const held = new Set([await this.heldPaths(), ...known].flatMap(paths => [...paths])), names = await this.vaultFiles.otherNames(files);
+    return p => held.has(p) || (names.has(p) && held.has(names.get(p)));
+  }
+
   async changedFiles(files) {
-    const held = await this.heldPaths(), free = files.filter(f => ![held, this.heldOrphans, this.unsettled, this.unjudgedPages].some(known => known.has(f.path)));
-    const own = await this.vaultFiles.changed(free), lends = await this.lendable(own);
-    return [...own.keys()].filter(p => !lends.has(p));
+    const isHeld = await this.heldAmong(files, this.heldOrphans.keys(), this.unsettled, this.unjudgedPages), free = files.filter(f => !isHeld(f.path));
+    const own = await this.vaultFiles.changed(free), lends = await this.lendable(own), gone = await this.vaultFiles.gone(free.filter(f => !this.missing.has(f.path)));
+    return [...new Set([...own.keys(), ...gone])].filter(p => !lends.has(p));
   }
 
   async lendable(own) {
@@ -131,7 +136,9 @@ class PullPart {
   }
 
   async landVersions(repo, { branch, before, target, files }, { cut, save }) {
-    const id = randomUUID(), index = this.gitFile(`${INDEX}${id}`), held = await this.heldPaths(), all = [...files.values()], free = all.filter(f => !held.has(f.path)), { vaultFiles } = this;
+    const id = randomUUID(), index = this.gitFile(`${INDEX}${id}`), all = [...files.values()], isHeld = await this.heldAmong(all), free = all.filter(f => !isHeld(f.path)), { vaultFiles } = this;
+    const known = new Set(all.filter(f => f.was).map(f => pathKey(f.path))), added = new Set(all.map(f => pathKey(f.path)).filter(key => !known.has(key)));
+    const isElsewhere = async page => { const to = await this.placeHere(page); return Boolean(to) && !added.has(pathKey(to)); };
     try {
       await copyIndex(this.fs, this.gitFile("index"), index).catch(err => { if (!isGone(err)) throw err; });
       await this.setIndex(deletionsFirst(all).map(f => [f.path, f.now]), { env: { GIT_INDEX_FILE: index } });
@@ -140,11 +147,14 @@ class PullPart {
       if (save) await this.savePull({ branch, before, target, files });
       await this.expectNotes(free, target);
       this.markSelfWrite(free.map(f => f.path), 3000, new Map(free.map(f => [f.path, oidOf(f.now)])));
-      const { mine, waits, lent, codes } = await this.inFileQueue(() => vaultFiles.land(id, free, { cut, lends })), pending = await this.loadPending(), at = this.clock.now();
+      const { mine, waits, lent, codes } = await this.inFileQueue(async () => {
+        for (const f of await vaultFiles.pairNames(all.filter(i => isHeld(i.path)))) if (f.from) await vaultFiles.respell(f.from, f.path);
+        return vaultFiles.land(id, free, { cut, lends, isElsewhere });
+      }), pending = await this.loadPending(), at = this.clock.now();
       for (const p of lent) this.lent.add(p);
       if (waits.length) this._log("info", "sync.pull-waits", { count: waits.length, codes, paths: waits.map(f => f.path).slice(0, 20) }, { keep: true });
       for (const f of mine) if (f.now && !SPECIAL.has(f.now.mode)) pending.set(f.path, { base: baseOf(f), at });
-      if (mine.length) await this.writePending();
+      if (mine.length) await this.followPages();
       await this.noteLanded({ branch, before, target, files }, free, [...mine, ...waits]);
       const own = await this.takeAlong(mine.map(f => ({ ...f, base: baseOf(f) })), waits, target);
       await this.swapIndex(index);
@@ -177,7 +187,8 @@ class PullPart {
     if (!left.length) return mine;
     const places = await this.placesOf(left, target), team = await this.treeEntries(target, [...places.values()].filter(Boolean)), pending = await this.loadPending(), own = new Set(mine);
     for (const f of left) {
-      const { path: from, base } = f, path = places.get(from), now = team.get(path), known = pending.get(path);
+      const { path: from, base } = f, path = places.get(from), now = team.get(path), known = pending.get(path), here = await this.placeHere(from);
+      if (here) { own.delete(f); own.add({ ...f, path: here, page: from, place: path }); continue; }
       if (!now || (known && known.base !== base)) continue;
       if (!known) { pending.set(path, { base, at: this.clock.now() }); await this.writePending(); }
       const records = await this.heldConflicts.follow(from, path), carried = await this.inFileQueue(() => this.vaultFiles.carry(from, path, now.sha)).catch(() => null);
@@ -201,7 +212,7 @@ class PullPart {
       if (!gone.length) return;
       this.dirty = this.changedDuring = true;
       this._log("info", "sync.open-notes-gone", { moved: gone.filter(i => i.to).length, back: back.length, failed: gone.filter(i => i.failed).length, paths: gone.map(i => i.path).slice(0, 20) }, { keep: true });
-      await this.noteDeletedByTeam(back.filter(i => i.deleted).map(i => i.path));
+      await this.noteLeftByTeam(back.filter(i => i.deleted));
     } catch (err) { this.hookFailed("notes", err); }
   }
 
@@ -224,10 +235,10 @@ class PullPart {
   }
 
   async settleMine(mine) {
-    const special = mine.filter(f => SPECIAL.has(f.now?.mode)).map(f => f.path), gone = mine.filter(f => f.was && !f.now).map(f => f.path);
+    const special = mine.filter(f => SPECIAL.has(f.now?.mode)).map(f => f.path), gone = mine.filter(f => f.was && !f.now);
     if (special.length) await this.keepHeldForPull(special);
-    for (const p of gone) if (this.heldOrphans.has(p)) this.noteAccess({ path: p, kind: "orphan" });
-    await this.noteDeletedByTeam(gone);
+    for (const { path } of gone) if (this.heldOrphans.has(path)) this.noteAccess({ path, kind: "orphan" });
+    await this.noteLeftByTeam(gone);
     return mine.filter(f => f.now && !SPECIAL.has(f.now.mode));
   }
 
@@ -260,10 +271,14 @@ class PullPart {
     return [...files.keys()].filter(p => !left.has(p) && !own.has(p));
   }
 
-  async noteDeletedByTeam(paths) {
-    if (!paths.length) return;
-    const { lower } = await this.trackedFiles(this.repo), conflict = { kind: "deleted", deletedBy: "theirs" }, list = paths.filter(p => !lower.has(pathKey(p)));
-    await this.recordEditorConflicts(list.map(p => ({ path: p, conflict, theirs: Buffer.alloc(0) })), this.clock.now());
+  async noteLeftByTeam(files) {
+    if (!files.length) return;
+    const { lower } = await this.trackedFiles(this.repo), theirs = Buffer.alloc(0), list = [];
+    for (const { path, page = path, place = "" } of files.filter(f => !lower.has(pathKey(f.path)))) {
+      const conflict = place ? { kind: "special", base: page, ours: path, theirs: place } : { kind: "deleted", deletedBy: "theirs" };
+      list.push({ path, conflict, theirs, ...(page === path ? {} : { theirsLogin: await this.lastAuthor(place || page) }) });
+    }
+    await this.recordEditorConflicts(list, this.clock.now());
   }
 }
 

@@ -216,11 +216,14 @@ function renamedPath(p, from, to) {
   return lp === lf ? to : lp.startsWith(`${lf}/`) ? to + p.slice(from.length) : p;
 }
 
-const laterNames = (rs) => ({
-  path: (p) => rs.reduce((c, { from, to }) => renamedPath(c, from, to), p),
-  text: (t) => rs.reduce((c, { from, to }) => renameInRuleText(c, from, to) ?? c, t ?? ''),
-  lines: (l) => rs.reduce((c, { from, to }) => renameInRules(c, from, to) ?? c, l ?? []),
-});
+const laterNames = (rs, staysHere = () => false) => {
+  const followed = rs.filter(({ to }) => !staysHere(to));
+  return {
+    path: (p) => rs.reduce((c, { from, to }) => renamedPath(c, from, to), p),
+    text: (t) => followed.reduce((c, { from, to }) => renameInRuleText(c, from, to) ?? c, t ?? ''),
+    lines: (l) => followed.reduce((c, { from, to }) => renameInRules(c, from, to) ?? c, l ?? []),
+  };
+};
 
 function revertLines(cur, bef, aft) {
   if (sameLines(cur, aft)) return [...bef];
@@ -292,7 +295,7 @@ function planRevert(entries, targets, cur, { device = null, force = false } = {}
       rs.unshift(...cs.filter((c) => c?.kind === 'path'));
       continue;
     }
-    const later = laterNames(rs);
+    const later = laterNames(rs, cur.staysHere);
     if (Array.isArray(e.links)) {
       links ??= new Map();
       for (const item of e.links) {
@@ -317,7 +320,7 @@ function planRevert(entries, targets, cur, { device = null, force = false } = {}
       const from = later.path(c.from);
       if (from !== op.to) aliases.push({ from, to: op.to });
     }
-    const earlier = aliases.length ? laterNames([...rs, ...aliases]) : later;
+    const earlier = aliases.length ? laterNames([...rs, ...aliases], cur.staysHere) : later;
     const notes = [];
     for (const c of [...cs].reverse()) {
       if (c.kind === 'vault') {
@@ -371,7 +374,7 @@ function planSnapshot(snap, renames, cur, { device = null } = {}) {
   if (!actionableEntry(snap) || renames.some((e) => !ok(e))) return { changes: [], skipped: [], blocked: true };
   const s = snap.state;
   if (cur.key && s.property && cur.key.toLowerCase() !== s.property.toLowerCase()) return { changes: [], skipped: [], blocked: true };
-  const later = laterNames(renames);
+  const later = laterNames(renames, cur.staysHere);
   const props = new Map();
   const skipped = [];
   for (const [raw, v] of Object.entries(s.properties)) {

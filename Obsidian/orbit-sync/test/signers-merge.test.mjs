@@ -65,6 +65,42 @@ test("two devices of a maintainer that each add a key are still joined by themse
   assert.deepEqual([await keysAt(maint), await keysAt(bob), conflicts(team).length], [3, 3, 0]);
 });
 
+test("a signers file that both devices of a maintainer changed is not joined without a signature: while the key cannot be used his own version stays and the notes go out", async t => {
+  const { team, key, signs, push, old } = signingTeam(t), next = key("next"), spare = key("spare"), { s } = team;
+  const maint = team.device("maintainer", { login: "maint", members });
+  signs(maint.dir, old);
+  await maint.start();
+  const bob = await team.device("bob", { members }).start();
+  maint.write(SIGNERS, `# the team's keys\n${old.line}${next.line}\n# spare keys\n`);
+  s.git(maint.dir, "commit", "-q", "-S", "-am", "a second key, offline");
+  signs(maint.dir, { file: path.join(s.root, "no-such-key") });
+  push(s.maint, "a third key, on the other device", `# the team's keys\n${old.line}\n# spare keys\n${spare.line}`, "-S");
+  maint.write("Notes/plan.md", "his words\n");
+  for (let round = 0; round < 2; round++) for (const device of [maint, bob]) await device.cycle();
+  assert.deepEqual([team.remote("Notes/plan.md"), team.remote(SIGNERS)], ["his words\n", maint.read(SIGNERS)]);
+  assert.ok(team.remote(SIGNERS).includes(next.line.trim()) && !team.remote(SIGNERS).includes(spare.line.trim()));
+  assert.deepEqual([await keysAt(maint), await keysAt(bob)], [2, 2]);
+  assert.deepEqual(conflicts(team).map(({ path: p, theirs }) => [p, theirs.includes(spare.line.trim())]), [[SIGNERS, true]]);
+});
+
+test("a key that fails for the first time at the merge itself leaves his version of the signers file, one conflict record and both members' words in a note", async t => {
+  const { team, key, signs, push, old } = signingTeam(t), next = key("next"), spare = key("spare"), { s } = team, note = "Notes/plan.md";
+  const maint = team.device("maintainer", { login: "maint", members });
+  signs(maint.dir, old);
+  await maint.start();
+  maint.write(SIGNERS, `# the team's keys\n${old.line}${next.line}\n# spare keys\n`);
+  maint.write(note, "his words\n");
+  s.git(maint.dir, "add", "-A");
+  s.git(maint.dir, "commit", "-q", "-S", "-m", "a second key and a page, offline");
+  s.write(s.maint, note, "her words\n");
+  push(s.maint, "a third key, on the other device", `# the team's keys\n${old.line}\n# spare keys\n${spare.line}`, "-S");
+  fs.renameSync(old.file, `${old.file}.away`);
+  await maint.cycle();
+  assert.ok(maint.engine.signing.failure);
+  assert.deepEqual([team.remote(SIGNERS), team.remote(note)], [`# the team's keys\n${old.line}${next.line}\n# spare keys\n`, "his words\nher words\n"]);
+  assert.deepEqual(conflicts(team).map(({ path: p, theirs }) => [p, theirs.includes(spare.line.trim())]), [[SIGNERS, true]]);
+});
+
 for (const [way, keysAfter] of [["removes its line", 2], ["confirms it in the settings", 3]]) {
   test(`a key that a member wrote into the signers file is named to the maintainer, and his next change of the file waits until he ${way}`, async t => {
     const { team, key, signs, push, old } = signingTeam(t), next = key("next"), foreign = key("foreign"), { s } = team;

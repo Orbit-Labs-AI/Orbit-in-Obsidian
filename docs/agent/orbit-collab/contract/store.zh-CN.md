@@ -116,7 +116,7 @@ Orbit 在共享知识库里保存什么，每台设备自己又留着什么：�
 | `orbit-sync` | `device.json`、`config-state.json` | 这台设备的选择；Orbit Sync 信任什么 |
 
 1. `.git/orbit-sync/` 存放 Orbit Sync 必须记住的内容，例如暂留的修改和已另存的版本，还有这台设备上的慢操作。
-2. Obsidian 的本地存储里有设备 ID（`orbit-identity-device`）、没有发出的草稿、Orbit 从协作存储里删掉而还没提交的内容（`orbit-store-removals`）和视图的样子，键以 `orbit-` 或 `split-explorer-` 开头。清空它，设备就会得到新的 ID；对团队来说，它就是一台新设备。
+2. Obsidian 的本地存储里有设备 ID（`orbit-identity-device`）、没有发出的草稿、Orbit 从协作存储里删掉而还没提交的内容（`orbit-store-removals`）、[只留在这台设备上](team-files.zh-CN.md#私有文件夹)的页面有哪些设置在等它回来（`orbit-kept-settings`）和视图的样子，键以 `orbit-` 或 `split-explorer-` 开头。清空它，设备就会得到新的 ID；对团队来说，它就是一台新设备。
 3. 缓存缺失、损坏或版本不同时，会重新生成。其他小记录用 `Obsidian/orbit-core/runtime/record-file.js` 的 `readRecord` 读取：暂时读不出来的文件不算空文件，也不会被覆盖；损坏的文件改名为 `<file>.unreadable-<time>` 保留。
 4. 视图先用快照（`viewSnapshot`、`fileSnapshot`）立即画出上次的样子。版本、账户和设备都相同，快照才有效。本地存储里的快照最多 256 KiB，`snapshots/` 里的最多 4 MiB，除非使用者另定上限；超出的不保存。
 

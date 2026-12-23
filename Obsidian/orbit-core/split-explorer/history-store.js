@@ -9,13 +9,17 @@ const { joinText, splitText } = require('./rules');
 const { parentOf } = require('./hidden');
 const { historyFile, historyFileInfo, insertSortedEntry, keptSince, namedPaths, namesPath, parentIdsOf, parseHistory, shouldSuppressPulledRename, sortEntries } = require('./history');
 const { isNote } = require('./classifier');
+const { OwnHistory, pathsIn, teamPart } = require('./own-history');
 
 const PRUNED_KEY = 'split-explorer-history-pruned';
+const MAX_REFS = 8;
 const utf8Len = typeof TextEncoder === 'function' ? ((e) => (s) => e.encode(s).length)(new TextEncoder()) : (s) => String(s).length;
 
 class HistoryStore {
   constructor(source) {
     this.source = source;
+    this.own = new OwnHistory(source.app);
+    this.unshared = new Set();
     this.historyCache = this.historyNames = this.historyExists = this.historyLoading = null;
     this.historyTails = new Map();
     this.ownHistoryWrites = new Map();
@@ -35,10 +39,10 @@ class HistoryStore {
     const refs = new Set();
     for (const e of sorted) {
       if (Number.isSafeInteger(e.clock) && e.clock > clk) clk = e.clock;
-      for (const id of parentIdsOf(e)) refs.add(id);
+      if (!this.unshared.has(e.id)) for (const id of parentIdsOf(e)) refs.add(id);
     }
     this.historyClock = clk;
-    this.historyHeads = sorted.filter((e) => !refs.has(e.id)).slice(0, 8).map((e) => e.id);
+    this.historyHeads = sorted.filter((e) => !refs.has(e.id)).slice(0, MAX_REFS).map((e) => e.id);
     this.historyNames = namedPaths(sorted);
     if (sorted.length) this.historyExists = true;
     this.historyBasisFresh = true;
@@ -95,7 +99,16 @@ class HistoryStore {
       },
       notes: () => this.source.app.vault.getMarkdownFiles().filter((f) => this.source.currentProperty(f)).map((f) => f.path),
       kind: (p) => this.source.kindAt(p),
+      staysHere: this.source.staysHere,
     };
+  }
+  async _teamPart(entry) {
+    try { await this.source.learnPlaces?.(pathsIn(entry)); }
+    catch (err) {
+      if (err?.code !== 'NOT_READY') throw err;
+      return null;
+    }
+    return this.source.staysHere ? teamPart(entry, this.source.staysHere) : entry;
   }
   async record(entry, { onlyIf = null } = {}) {
     if (!this.source.settings.history) return null;
@@ -123,13 +136,16 @@ class HistoryStore {
         ...(actor ? { [actor.key]: actor.value } : {}),
         ...entry,
       };
-      await this.appendHistory(historyFile(full, this.source.historyStore, this.source.historyPlace()), [JSON.stringify(full)]);
+      const team = await this._teamPart(full);
+      if (team !== full) this.own.keep(full);
+      if (team) await this.appendHistory(historyFile(full, this.source.historyStore, this.source.historyPlace()), [JSON.stringify(team)]);
+      else this.unshared.add(full.id);
       this.historyExists = true;
-      this.historyHeads = [full.id];
+      this.historyHeads = team ? [full.id] : [full.id, ...refs].slice(0, MAX_REFS);
       if (this.historyLoading) this.historyGeneration++;
       if (!this.historyReadFailed && Array.isArray(this.historyCache)) this.historyCache = insertSortedEntry(this.historyCache, full);
       if (this.historyNames) namedPaths([full], this.historyNames);
-      this.source.notifyGit();
+      if (team) this.source.notifyGit();
       return true;
     }).catch((err) => {
       console.error('Orbit Split View: could not write the history', err);
@@ -230,7 +246,10 @@ class HistoryStore {
       }
     }
     if (gen !== this.historyGeneration) return this._readHistory();
-    const sorted = sortEntries(entries.filter((e) => e.type !== 'moved'));
+    const shared = new Set(entries.map((e) => e.id));
+    const own = this.own.list();
+    this.unshared = new Set(own.map((e) => e.id).filter((id) => !shared.has(id)));
+    const sorted = sortEntries([...entries.filter((e) => e.type !== 'moved'), ...own]);
     this.historyReadFailed = failed;
     if (files && this.historyExists !== true) this.historyExists = files.length > 0;
     if (!failed) {
@@ -257,6 +276,7 @@ class HistoryStore {
   }
   async pruneHistory(since = keptSince(new Date(), this.source.historyKeepMonths() ?? HISTORY_KEEP_MONTHS)) {
     const { adapter } = this.source.app.vault;
+    this.own.prune(since);
     const own = (await this.historyFiles()).map((p) => ({ path: p, ...historyFileInfo(p) })).filter((f) => f.device === this.source.deviceId);
     const old = own.filter((f) => f.month < since);
     if (!old.length) return;

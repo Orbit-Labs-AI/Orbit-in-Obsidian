@@ -3,6 +3,7 @@
 const gitHistory = require("./git-history"), { GitHistory, gitBinary, watchHead } = gitHistory;
 const { archivedPath, hiddenPath } = require("./markdown");
 const { changeBus } = require("../orbit-core/runtime/change-bus");
+const { OwnPlaces } = require("../orbit-core/collab/own-places");
 const { storeRetry } = require("../orbit-core/storage/store-retry");
 const { PageStays, SHA, inOrder, namesIn, nfc, stepOf } = require("./page-stays");
 
@@ -18,9 +19,10 @@ const hasRepository = async git => await gitHistory.headSignature(git.root) !== 
 const moveOf = ({ from, to, by, pasted }) => ({ sha: by.sha, login: by.login, email: by.email, at: by.at, from, to, ...(pasted ? { inferred: true } : {}) });
 
 class PathMoves {
-  constructor({ app, actor = () => null, onChange = () => {}, git = null, index } = {}) {
+  constructor({ app, actor = () => null, onChange = () => {}, git = null, index, places = new OwnPlaces() } = {}) {
+    this.isOwn = p => places.has(p);
     Object.assign(this, {
-      app, actor, onChange, git, iOpt: index, pages: new PageStays(), saved: null, noted: [], rds: new Set(), uns: 0, ready: false,
+      app, actor, onChange, git, places, iOpt: index, pages: new PageStays(this.isOwn), saved: null, noted: [], rds: new Set(), uns: 0, ready: false,
       unread: null, landing: null, own: "", owed: false, turn: 0, refs: [], retry: storeRetry(() => this.refresh()),
     });
   }
@@ -112,7 +114,16 @@ class PathMoves {
     const unread = await this.unreadAt(head, landing), settle = () => { if (!this.ag) this.hold(unread); };
     const isNew = isNews && await this.readTo(head, settle);
     if (!isNews) settle();
-    return await this.settleArrivals(head) || isNew;
+    const isElsewhere = await this.learnPlaces();
+    return await this.settleArrivals(head) || isElsewhere || isNew;
+  }
+  async learnPlaces() {
+    const open = this.noted.filter(step => !step.isPlaced), own = open.filter(({ to }) => this.isOwn(to)).length;
+    try { await this.places.learn(open.map(({ to }) => to)); } catch { return false; }
+    open.forEach(step => { step.isPlaced = true; });
+    if (open.filter(({ to }) => this.isOwn(to)).length === own) return false;
+    this.turn++;
+    return true;
   }
   async settleArrivals(head) {
     const { pages } = this;
@@ -136,7 +147,7 @@ class PathMoves {
     const known = this.ready ? this.pages : this.saved, old = known?.head?.sha, base = old && (old === head || await this.git.isAncestor(old, head)) ? old : null;
     const [commits, graph] = base === head ? [[], []] : await Promise.all([this.git.changes(base, head), this.git.graph?.(base, head) ?? []]);
     if (this.dead) return false;
-    const pages = base ? known : new PageStays(), before = pages.changes;
+    const pages = base ? known : new PageStays(this.isOwn), before = pages.changes;
     pages.record(commits, { head, graph: [...graph].reverse() });
     if (pages !== this.pages) for (const step of this.noted) if (!step.from || !pages.isLeft(step.from)) step.stay = pages.note(step);
     const ch = pages !== this.pages || pages.changes !== before;
@@ -160,7 +171,7 @@ class PathMoves {
     try {
       const model = (await this.indexSnapshot()?.read())?.model;
       if (this.dead || !model) return;
-      const pages = PageStays.from(model);
+      const pages = PageStays.from(model, this.isOwn);
       for (const r of this.rds) r.restore?.(model.readers?.[r.key]);
       this.saved = pages;
     } catch {}

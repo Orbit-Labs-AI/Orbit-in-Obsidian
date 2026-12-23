@@ -214,6 +214,15 @@ test("a date or a person that one member alone changed in a task reaches the not
   }
 });
 
+test("a date, a person or an amount that one member alone changed in a table row or a numbered item reaches the note, also where the row that both changed now reads like the old one", () => {
+  const row = (what, who, day, sum) => `| ${what} | ${who} | ${day} | ${sum} |`, item = (what, who, day, sum) => `1. ${what}（${who}，${day}，${sum}）`;
+  for (const [say, head] of [[row, ["| 事项 | 谁 | 日期 | 预算 |", "| --- | --- | --- | --- |"]], [item, []]]) for (const later of [["李四", "下周五", "3000元"], ["王五", "下周三", "3000元"], ["李四", "下周三", "4500元"]]) for (const eol of ["\n", "\r\n"]) {
+    const show = (first, third) => ["# 计划", "", ...head, say("提交报价", ...first), say("预订会场", "小周", "明天", "80份"), say("整理名单", ...third), ""].join(eol).replace(/^1\.(?=.*(预订|整理))/gm, (_, what) => (what === "预订" ? "2." : "3."));
+    const { text, conflicts } = merge(show(["张三", "下周三", "3000元"], ["李四", "下周三", "3000元"]), show(["小林", "下周三", "3000元"], ["李四", "下周三", "3000元"]), show(["李四", "下周三", "3000元"], later));
+    assert.deepEqual([text, conflicts.length], [show(["小林", "下周三", "3000元"], later), 1], `${head.length ? "table" : "numbered items"}, ${later}`);
+  }
+});
+
 test("a part of a sentence that a member moved into a line that both changed stays in the note, also when he adds words elsewhere in the line that it left", () => {
   const [part, place] = [HELPERS, PLACE].map(sentence => sentence.slice(0, -1));
   for (const form of Object.keys(FORMS)) for (const between of [[], [SAMPLES]]) {
