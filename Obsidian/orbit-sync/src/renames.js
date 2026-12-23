@@ -96,6 +96,8 @@ class Renames {
     if (commit) this.settled.add(commit);
   }
 
+  reaches(place) { const key = pathKey(place); return this.open().some(({ from, to, was, now }) => to && [from, to, was, now].some(name => pathKey(name) === key)); }
+
   get isOpen() { return this.list.some(report => !report.commit); }
 
   pages(commit = "") {

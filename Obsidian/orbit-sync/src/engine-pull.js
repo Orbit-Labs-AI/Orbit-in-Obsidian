@@ -156,6 +156,7 @@ class PullPart {
       for (const f of mine) if (f.now && !SPECIAL.has(f.now.mode)) pending.set(f.path, { base: baseOf(f), at });
       if (mine.length) await this.followPages();
       await this.noteLanded({ branch, before, target, files }, free, [...mine, ...waits]);
+      await this.diskNames.landed(this, all).catch(err => this._log("warn", "sync.disk-names-unread", { error: String(err?.code || err?.name || "Error") }));
       const own = await this.takeAlong(mine.map(f => ({ ...f, base: baseOf(f) })), waits, target);
       await this.swapIndex(index);
       if (target !== before) await this.moveBranch(repo, target, before, "orbit-sync: pull");

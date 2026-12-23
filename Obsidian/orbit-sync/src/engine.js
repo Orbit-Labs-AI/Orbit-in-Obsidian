@@ -20,7 +20,8 @@ const layoutMod = require("../../orbit-collab-core/store-layout");
 const { storePath, place, inLayout, inStore, currentLayout } = layoutMod;
 const { AGENT_FOLDERS, PRIVATE_FOLDER, TEAM_CONFIG, agentFolderOf } = require("../../orbit-collab-core/vault-paths");
 const { AccessPart, SyncStop, SyncWait, SPECIAL, HASH_RE } = require("./engine-access");
-const { CommitPart, INDEX, LETTER_CASE } = require("./engine-commit");
+const { CommitPart, INDEX, SPELLINGS } = require("./engine-commit");
+const { DiskNames } = require("./disk-names");
 const { Signing } = require("./signing");
 const { BEHIND_LINK, IS_LINK, OWN_REPOSITORY, TOO_LARGE, UNREADABLE } = require("./commit-index");
 const { EmptiedFiles, EMPTIED } = require("./emptied-files");
@@ -323,7 +324,7 @@ class SyncEngine {
       cyclePhases: {}, remoteProbe: null, probeLive: false, lastFetch: null, fetchFallbackMs: 0,
       countsKey: "", countsValue: null, upstreamCache: null, gitCfgCache: null, cycleToken: 0,
       lastTips: { head: "", remote: "" }, lastActivity: c.now(), deleteCheck: null, selfWriteExpiry: Infinity, composeSince: 0,
-      signing: new Signing(this.signingDesk()), heldConflicts: new HeldConflicts(this.conflictDesk()), emptied: new EmptiedFiles(), halfMoves: new HalfMoves(), renames: new Renames(),
+      signing: new Signing(this.signingDesk()), heldConflicts: new HeldConflicts(this.conflictDesk()), emptied: new EmptiedFiles(), halfMoves: new HalfMoves(), renames: new Renames(), diskNames: new DiskNames(),
     });
     this.resetStats();
   }
@@ -527,6 +528,7 @@ class SyncEngine {
   noteEdit(p) {
     this.dirty = true;
     if (p) { this.writeSeq += 1; this.setDelivery(p, "local", this.writeSeq); }
+    if (p && !this.isOwnFile(p)) this.diskNames.note(p);
     const waitMs = storeStateWaitMs(p);
     if (!waitMs) this.activity();
     if (this.stopped || this.parked()) return;
@@ -632,7 +634,7 @@ class SyncEngine {
 
   rmCached(paths) { return this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], paths); }
   inFileQueue(work) { return this.git?.land ? this.git.land(work) : work(); }
-  setSkipped(skipped) { this.set({ skipped: collapseSkipped([...this.unspelt, ...skipped.filter(i => i.reason !== LETTER_CASE)]) }); }
+  setSkipped(skipped) { this.set({ skipped: collapseSkipped([...this.unspelt, ...skipped.filter(i => !SPELLINGS.has(i.reason))]) }); }
   get vaultFiles() {
     return new VaultFiles({ fs: this.fs, git: this.git, clock: this.clock, root: this.root, gitDir: this.gitDir, inConfig: p => inConfig(p, this.settings.configDir) });
   }

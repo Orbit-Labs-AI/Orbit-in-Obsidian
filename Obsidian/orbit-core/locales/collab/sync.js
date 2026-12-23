@@ -123,6 +123,7 @@ module.exports = Object.assign({}, require("./common"), {
   "A commit to push has a file name that Windows cannot use. Rename the file, then sync again.": "待推送的提交中有 Windows 无法使用的文件名。请重命名该文件后再同步。",
   "renamed to a name that is not synced": "被重命名为不会同步的名称",
   "the new letter case waits, because a file here is not synced yet or you may not rename it; the text syncs as usual": "新的大小写还没有同步：这里有文件尚未同步，或者你无权给它改名；内容照常同步",
+  "the team writes this name in another letter case, but another program holds it here; Orbit Sync tries again, and the text syncs as usual": "团队里这个名称的大小写和这里的不同，但有别的程序正占用它；Orbit 同步会再试，内容照常同步",
   "Set aside as copies": "另存为副本的文件",
   "Orbit Sync is not syncing this device; Obsidian Git is. Pause Obsidian Git instead.": "这台设备现在由 Obsidian Git 同步，而不是 Orbit 同步。请改为暂停 Obsidian Git。",
   "Synced branch": "同步的分支",

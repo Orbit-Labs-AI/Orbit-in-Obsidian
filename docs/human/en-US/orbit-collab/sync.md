@@ -72,6 +72,7 @@ The status lists them under **Not synced**, with the reason. Everything else syn
 | **new top-level entry; only the maintainers add these**, **inside a new hidden folder** | Move the file into a folder of the team, or ask a maintainer |
 | **renamed to a name that is not synced** | The others keep the page under this old name. Give the page a name, or a place, that syncs |
 | **the new letter case waits, because a file here is not synced yet or you may not rename it; the text syncs as usual** | You changed only capital and small letters in this name. Look in the status whether a file in the folder waits for you. If one belongs to somebody else, ask them to rename the folder, or give it its old name |
+| **the team writes this name in another letter case, but another program holds it here; Orbit Sync tries again, and the text syncs as usual** | Close the program that has the file or folder open, for example a terminal or an editor. Your device then takes over the team's name by itself |
 | **inside the private folder** | Nothing. What lies in the folder `私有` at the top of the vault never leaves your device |
 
 If another program has a file open, such as a Word document, that file waits. It syncs by itself when you close it there. A file that your virus scanner removes waits too, and the rest syncs as usual.
