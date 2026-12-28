@@ -13,9 +13,25 @@ const SUITES: Record<string, () => Promise<SuiteModule>> = {
   ime: () => import("./lab/ime.ts"),
   internals: () => import("./lab/internals.ts"),
   verdict: () => import("./lab/verdict.ts"),
+  drafts: () => import("./lab/drafts.ts"),
+  sending: () => import("./lab/sending.ts"),
+  asking: () => import("./lab/asking.ts"),
+  session: () => import("./lab/session.ts"),
+  "composer-verdict": () => import("./lab/composer-verdict.ts"),
 };
 
-const ORDER = ["files", "can", "ime", "internals", "verdict"] as const;
+const ORDER = [
+  "files",
+  "can",
+  "ime",
+  "internals",
+  "verdict",
+  "drafts",
+  "sending",
+  "asking",
+  "session",
+  "composer-verdict",
+] as const;
 const PORT = Number(process.env["FIELD_PORT"] || 9880);
 const RESULTS_DIR = process.env["FIELD_RESULTS"] || path.join(SCRATCH, "results");
 

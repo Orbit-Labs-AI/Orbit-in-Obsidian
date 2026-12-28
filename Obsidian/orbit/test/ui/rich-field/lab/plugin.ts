@@ -1,4 +1,4 @@
-import { Component, MarkdownView, Modal, Plugin, TFile, type App, type Editor } from "obsidian";
+import { Component, MarkdownRenderer, MarkdownView, Modal, Plugin, TFile, type App, type Editor } from "obsidian";
 import { StateEffect, StateField } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import {
@@ -6,18 +6,30 @@ import {
   look,
   lookAgain,
   noteOf,
+  OrbitComposer,
   OrbitField,
   picked,
   picksOf,
   textCommands,
   Triggers,
+  Writer,
+  Writings,
   type Base,
+  type ComposerOptions,
+  type Draft,
+  type DraftKey,
+  type DraftStore,
+  type FieldHost,
   type FieldOptions,
+  type MergeThree,
   type ObsidianEditor,
   type Owner,
-  type Picked,
+  type Sending,
+  type Sent,
   type Shape,
+  type Shared,
   type Trigger,
+  type WritingOptions,
 } from "../../../../src/ui/rich-field/index.ts";
 
 export type Way = "today" | "note" | "same path" | "own path" | "ours";
@@ -28,29 +40,27 @@ interface Thing {
   readonly inner?: readonly Thing[];
 }
 
-export interface TestStandInBox {
-  readonly field: OrbitField;
-  changed(base: Base): void;
-  discard(): Promise<void>;
-}
+type Answer = "yes" | "no" | "throws" | "hangs";
 
 export interface Held {
   readonly modal: Modal;
-  readonly field: { text: string; focus(at?: "end" | number): void; el: HTMLElement; view?: EditorView; kind?: "native" | "plain"; insert?(text: string): void } | null;
-  readonly box?: TestStandInBox;
+  field: { text: string; focus(at?: "end" | number): void; el: HTMLElement; view?: EditorView; kind?: "native" | "plain"; insert?(text: string): void } | null;
+  box?: OrbitComposer | LabInPlaceText;
   readonly log: unknown[];
 }
 
-export interface OpenSpec extends Partial<Omit<FieldOptions, "onSubmit" | "onEscape">> {
-  readonly kind?: "field" | "composer";
+export interface OpenSpec extends Partial<Omit<ComposerOptions, "send">> {
+  readonly kind?: "field" | "composer" | "text";
   readonly title?: string;
   readonly width?: string;
   readonly height?: string;
+  readonly fail?: string;
+  readonly delay?: number;
   readonly escape?: boolean;
   readonly into?: string;
   readonly at?: number;
+  readonly made?: string;
   readonly bare?: boolean;
-  readonly base?: Base;
 }
 
 const THINGS: readonly Thing[] = [
@@ -78,14 +88,17 @@ const THINGS: readonly Thing[] = [
   },
 ];
 
-function standInMergeThree(base: string, mine: string, theirs: string): string | null {
+const answerTrigger = (how: Answer): Promise<boolean> =>
+  how === "hangs"
+    ? new Promise(() => {})
+    : how === "throws"
+      ? Promise.reject(new Error("the agent is away"))
+      : Promise.resolve(how === "yes");
+
+const standInMergeThree: MergeThree = (base, mine, theirs) => {
   if (mine === theirs) return mine;
   if (mine === base) return theirs;
   if (theirs === base) return mine;
-  let head = 0;
-  while (head < base.length && head < mine.length && head < theirs.length && base[head] === mine[head] && base[head] === theirs[head]) {
-    head++;
-  }
   const diffSpan = (a: string, b: string) => {
     let start = 0;
     while (start < a.length && start < b.length && a[start] === b[start]) start++;
@@ -97,91 +110,193 @@ function standInMergeThree(base: string, mine: string, theirs: string): string |
   };
   const dm = diffSpan(base, mine);
   const dt = diffSpan(base, theirs);
-  if (dm.to <= dt.from) {
+  if (dm.to <= dt.from && (dm.to < dt.from || dm.from < dm.to || dt.from < dt.to)) {
     return base.slice(0, dm.from) + dm.insert + base.slice(dm.to, dt.from) + dt.insert + base.slice(dt.to);
   }
-  if (dt.to <= dm.from) {
+  if (dt.to <= dm.from && (dt.to < dm.from || dt.from < dt.to || dm.from < dm.to)) {
     return base.slice(0, dt.from) + dt.insert + base.slice(dt.to, dm.from) + dm.insert + base.slice(dm.to);
   }
   return null;
+};
+
+interface NodeFs {
+  promises: {
+    mkdir(p: string, opts?: { recursive?: boolean }): Promise<void>;
+    readFile(p: string, enc: string): Promise<string>;
+    readdir(p: string): Promise<string[]>;
+    rename(from: string, to: string): Promise<void>;
+    unlink(p: string): Promise<void>;
+    open(p: string, flags: string): Promise<{ writeFile(data: string, enc: string): Promise<void>; sync(): Promise<void>; close(): Promise<void> }>;
+  };
 }
 
-class TestComposerStandIn extends Component implements TestStandInBox {
-  readonly field: OrbitField;
-  #base: Base | undefined;
-  #pending: Base | null = null;
-  readonly #log: unknown[];
+interface NodeCrypto {
+  createHash(alg: string): { update(data: string): { digest(enc: string): string } };
+}
+
+class ElectronFileDraftStore implements DraftStore {
+  readonly #dir: string;
+  readonly #fs: NodeFs;
+  readonly #crypto: NodeCrypto;
+
+  constructor(dir: string, fsMod: NodeFs, cryptoMod: NodeCrypto) {
+    this.#dir = dir;
+    this.#fs = fsMod;
+    this.#crypto = cryptoMod;
+  }
+
+  #fileFor(key: DraftKey): string {
+    const hash = this.#crypto.createHash("sha256").update(JSON.stringify(key)).digest("hex").slice(0, 32);
+    return `${this.#dir}/${hash}.json`;
+  }
+
+  async get(key: DraftKey): Promise<Draft | null> {
+    try {
+      const raw = await this.#fs.promises.readFile(this.#fileFor(key), "utf8");
+      return JSON.parse(raw) as Draft;
+    } catch (error) {
+      if ((error as { code?: string })?.code === "ENOENT") return null;
+      throw error;
+    }
+  }
+
+  async put(draft: Draft): Promise<void> {
+    await this.#fs.promises.mkdir(this.#dir, { recursive: true });
+    const target = this.#fileFor(draft.key);
+    const tmp = `${target}.${Math.random().toString(36).slice(2)}.tmp`;
+    const handle = await this.#fs.promises.open(tmp, "w");
+    try {
+      await handle.writeFile(JSON.stringify(draft), "utf8");
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await this.#fs.promises.rename(tmp, target);
+  }
+
+  async delete(key: DraftKey): Promise<void> {
+    try {
+      await this.#fs.promises.unlink(this.#fileFor(key));
+    } catch (error) {
+      if ((error as { code?: string })?.code !== "ENOENT") throw error;
+    }
+  }
+
+  async list(): Promise<readonly Draft[]> {
+    let names: string[];
+    try {
+      names = await this.#fs.promises.readdir(this.#dir);
+    } catch (error) {
+      if ((error as { code?: string })?.code === "ENOENT") return [];
+      throw error;
+    }
+    const drafts: Draft[] = [];
+    for (const name of names) {
+      if (!name.endsWith(".json")) continue;
+      try {
+        drafts.push(JSON.parse(await this.#fs.promises.readFile(`${this.#dir}/${name}`, "utf8")) as Draft);
+      } catch {
+        continue;
+      }
+    }
+    return drafts;
+  }
+}
+
+function createLabDraftStore(app: App): DraftStore {
+  const req = (globalThis as unknown as { require?: (name: string) => unknown }).require;
+  const basePath = (app.vault.adapter as unknown as { basePath?: string }).basePath;
+  if (req && basePath) {
+    const fsMod = req("node:fs") as NodeFs;
+    const cryptoMod = req("node:crypto") as NodeCrypto;
+    return new ElectronFileDraftStore(`${basePath}/.obsidian/orbit-lab-drafts`, fsMod, cryptoMod);
+  }
+  const map = new Map<string, Draft>();
+  return {
+    async get(key) {
+      return map.get(JSON.stringify(key)) ?? null;
+    },
+    async put(draft) {
+      map.set(JSON.stringify(draft.key), draft);
+    },
+    async delete(key) {
+      map.delete(JSON.stringify(key));
+    },
+    async list() {
+      return [...map.values()];
+    },
+  };
+}
+
+class LabInPlaceText extends Writer {
+  protected readonly action = "save";
+  readonly el: HTMLElement;
+  field: OrbitField | null = null;
+  readonly #rest: HTMLElement;
+  #base: Base;
 
   constructor(
-    app: App,
+    host: FieldHost,
     parent: HTMLElement,
-    options: FieldOptions & { readonly base?: Base },
-    triggers: Iterable<Trigger>,
-    log: unknown[],
+    options: WritingOptions & { readonly base: Base },
+    shared: Shared,
   ) {
-    super();
+    super(host, options, shared);
     this.#base = options.base;
-    this.#log = log;
-    const text = options.text ?? options.base?.text ?? "";
-    this.field = this.addChild(
-      new OrbitField(
-        { app },
-        parent,
-        {
-          ...options,
-          text,
-          onSubmit: () => {
-            const picks: readonly Picked[] = picksOf(this.field.view.state);
-            this.#log.push({ text: this.field.text, picks: picks.map(p => ({ ...p })) });
-          },
-        },
-        {
-          triggers,
-          sends: true,
-          onUpdate: () => {
-            if (this.#pending && !this.field.composing) {
-              const incoming = this.#pending;
-              this.#pending = null;
-              this.#applyIncoming(incoming);
-            }
-          },
-        },
-      ),
-    );
-    this.field.view.contentDOM.addEventListener("compositionend", () => {
-      queueMicrotask(() => {
-        if (this.#pending && !this.field.composing) {
-          const incoming = this.#pending;
-          this.#pending = null;
-          this.#applyIncoming(incoming);
-        }
-      });
+    this.el = parent.createDiv({ cls: "orbit-text" });
+    this.#rest = this.el.createDiv({ cls: "orbit-shown markdown-rendered" });
+    this.#rest.setText(this.#base.text);
+  }
+
+  readonly #left = (event: FocusEvent): void => {
+    const to = event.relatedTarget as Element | null;
+    if (!this.field || this.el.contains(to) || to?.closest(".menu, .suggestion-container, .prompt")) return;
+    if (this.field.text !== (this.writing.base ?? this.#base).text) void this.send();
+  };
+
+  edit(): OrbitField {
+    if (this.field) return this.field;
+    const { writing } = this;
+    const field = this.open(this.el, {
+      ...this.options,
+      text: writing.mine ? writing.text : this.#base.text,
+      onSubmit: () => {
+        void this.send();
+      },
     });
+    this.field = field;
+    this.#rest.hide();
+    this.el.addEventListener("focusout", this.#left);
+    field.focus("end");
+    return field;
   }
 
-  changed(base: Base): void {
-    if (this.field.composing) {
-      this.#pending = base;
-      return;
+  protected refresh(): void {
+    if (this.field) this.field.locked = Boolean(this.writing.away);
+  }
+
+  protected sent(base: Base | undefined): void {
+    if (base) this.#base = base;
+    if (this.field) {
+      this.el.removeEventListener("focusout", this.#left);
+      this.shut(this.field);
+      this.field = null;
+      this.#rest.setText(this.#base.text);
+      this.#rest.show();
     }
-    this.#applyIncoming(base);
   }
 
-  #applyIncoming(incoming: Base): void {
-    const mine = this.field.text;
-    const joined = this.#base ? standInMergeThree(this.#base.text, mine, incoming.text) : incoming.text;
-    this.#base = incoming;
-    if (joined !== null && joined !== mine) {
-      this.field.view.dispatch({
-        changes: { from: 0, to: this.field.view.state.doc.length, insert: joined },
-        userEvent: "input.merge",
-        annotations: byOrbit.of("box"),
-      });
+  override onunload(): void {
+    this.el.removeEventListener("focusout", this.#left);
+    if (this.field) {
+      if (this.writing.mine && !this.writing.theirs && !this.writing.failed) {
+        void this.send();
+      }
+      this.shut(this.field);
+      this.field = null;
     }
-  }
-
-  async discard(): Promise<void> {
-    this.field.text = "";
+    this.goodbye();
+    this.el.remove();
   }
 }
 
@@ -241,7 +356,11 @@ export default class RichFieldLab extends Plugin {
   held: Held[] = [];
   look = () => look(this.app).gone;
   lookAgain = () => lookAgain(this.app);
+  shared!: Shared;
   triggers!: Triggers;
+  answer: ((text: string) => Sent) | null = null;
+  before: Answer = "yes";
+  hears: Answer = "yes";
   told: unknown[] = [];
   mention!: Trigger;
   readonly picksOf = picksOf;
@@ -275,13 +394,49 @@ export default class RichFieldLab extends Plugin {
       chosen: ({ name, kind }, { asking: { where, inside }, at, pick, now }) => {
         this.told.push(["chosen", name, { where, inside: inside.length, now, pick: pick?.value }]);
         if (where === "note" && kind === "agent") {
-          this.open({ kind: "composer", into: "note", at, enter: "send" });
+          this.open({ kind: "composer", into: "note", at, enter: "send", draft: ["mention", String(at)] });
         }
+      },
+      strip: (picks, line, change) => {
+        const chinese = line.ownerDocument.defaultView?.localStorage?.getItem("language") === "zh";
+        const names = picks.map(({ value }) => value.split(/[:/]/));
+        line.createSpan({
+          text: chinese
+            ? names.map(([kind, name]) => `${kind === "agent" ? "询问" : "告诉"} ${name}`).join(" · ")
+            : `Asks ${picks.map(({ value }) => value).join(", ")}`,
+        });
+        if (!chinese) {
+          for (const { id, value } of picks) {
+            if (value.startsWith("agent:") && !value.includes("/")) {
+              line.createEl("button", { text: "Opus" }).addEventListener("click", () => change(id, `${value}/opus`));
+            }
+          }
+        }
+      },
+      before: ({ picks, key, action }, signal) => {
+        this.told.push(["before", picks.map(({ value }) => value).join(), key, action]);
+        signal.addEventListener("abort", () => this.told.push(["before is over"]));
+        return answerTrigger(this.before);
+      },
+      sent: async ({ picks, key, action, text }, made) => {
+        this.told.push(["sent", picks.map(({ value }) => value).join(), key, action, made, text]);
+        await answerTrigger(this.hears);
       },
     };
     this.triggers.add(mention);
     this.mention = mention as Trigger;
     this.registerEditorExtension([picked, unders]);
+    this.shared = {
+      triggers: this.triggers.all,
+      writings: new Writings(createLabDraftStore(this.app)),
+      merge: standInMergeThree,
+    };
+    void this.shared.writings.tidy();
+    this.registerEvent(
+      this.app.workspace.on("quit", tasks => {
+        tasks.addPromise(this.shared.writings.flush());
+      }),
+    );
     Object.assign(globalThis, { __lab: this });
   }
 
@@ -296,55 +451,74 @@ export default class RichFieldLab extends Plugin {
       title = "A field",
       width,
       height,
+      fail,
+      delay = 0,
       escape,
       into,
       at: line = 0,
+      made: madeId,
       bare,
-      base,
       ...options
     } = spec;
     const log: unknown[] = [];
     const at = this.held.length;
 
-    const build = (parent: HTMLElement, owner: Component): OrbitField | TestComposerStandIn => {
+    const build = (parent: HTMLElement, owner: Component): OrbitField | OrbitComposer | LabInPlaceText => {
+      const host = { app: this.app, owner };
       const common: FieldOptions = {
         label: title,
         ...options,
       };
-      if (kind === "composer") {
+      if (kind === "field") {
         return owner.addChild(
-          new TestComposerStandIn(
-            this.app,
+          new OrbitField(
+            host,
             parent,
-            { ...common, ...(base ? { base } : {}) },
-            this.triggers.all,
-            log,
+            {
+              ...common,
+              onSubmit: () => {
+                log.push("submit");
+              },
+              ...(escape
+                ? {
+                    onEscape: () => {
+                      log.push("escape");
+                    },
+                  }
+                : {}),
+            },
+            { triggers: this.shared.triggers },
           ),
         );
       }
+      const send = async (text: string, sending: Sending): Promise<Sent> => {
+        log.push({ text, ...sending });
+        if (delay > 0) await new Promise(resolve => globalThis.setTimeout(resolve, delay));
+        const custom = this.answer?.(text);
+        if (custom) return custom;
+        if (fail) throw new Error(fail);
+        return { done: true, ...(madeId ? { made: madeId } : {}) };
+      };
+      const writing: ComposerOptions = {
+        ...common,
+        ...options,
+        draft: options.draft ?? ["lab", String(at)],
+        send,
+      };
+      if (kind === "composer") {
+        return owner.addChild(new OrbitComposer(host, parent, writing, this.shared));
+      }
       return owner.addChild(
-        new OrbitField(
-          { app: this.app },
+        new LabInPlaceText(
+          host,
           parent,
-          {
-            ...common,
-            onSubmit: () => {
-              log.push("submit");
-            },
-            ...(escape
-              ? {
-                  onEscape: () => {
-                    log.push("escape");
-                  },
-                }
-              : {}),
-          },
-          { triggers: this.triggers.all },
+          { ...writing, base: options.base ?? { text: options.text ?? "", revision: "1" } },
+          this.shared,
         ),
       );
     };
 
-    let made!: OrbitField | TestComposerStandIn;
+    let made!: OrbitField | OrbitComposer | LabInPlaceText;
     const modal = new LabDialog(this.app, (dialog, component) => {
       dialog.titleEl.setText(title);
       if (width) dialog.modalEl.style.width = width;
@@ -378,10 +552,13 @@ export default class RichFieldLab extends Plugin {
     const box = made instanceof OrbitField ? undefined : made;
     const held: Held = {
       modal,
-      field: made instanceof OrbitField ? made : made.field,
+      field: made instanceof OrbitField ? made : (box?.field ?? null),
       ...(box ? { box } : {}),
       log,
     };
+    if (box instanceof LabInPlaceText) {
+      Object.defineProperty(held, "field", { get: () => box.field });
+    }
     this.held.push(held);
     return at;
   }
@@ -463,6 +640,17 @@ export default class RichFieldLab extends Plugin {
     });
     modal.open();
     return this.held.push({ modal, field: heldField, log: [] }) - 1;
+  }
+
+  slow(ms: number): () => void {
+    const { render } = MarkdownRenderer;
+    MarkdownRenderer.render = async (...args) => {
+      await new Promise(resolve => globalThis.setTimeout(resolve, ms));
+      return render.apply(MarkdownRenderer, args);
+    };
+    return () => {
+      MarkdownRenderer.render = render;
+    };
   }
 
   close(at: number): void {

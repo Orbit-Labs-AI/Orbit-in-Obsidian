@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -146,6 +146,7 @@ interface EnvModule {
 
 interface HostModule {
   Host: new (device: E2EDevice, opts: { shots: string; log: (msg: string) => void }) => E2EHost;
+  profilePids(userdata: string): Promise<number[]>;
 }
 
 export interface StartOptions {
@@ -200,6 +201,30 @@ export class LabHost {
 
   eval<T>(fn: (...args: any[]) => T | Promise<T>, ...args: unknown[]): Promise<T> {
     return this.host.eval(fn as (...args: never[]) => T | Promise<T>, ...args);
+  }
+
+  async crash(): Promise<number> {
+    const { profilePids } = (await import(pathToFileURL(path.join(E2E_DIR, "host.mjs")).href)) as HostModule;
+    const pids = await profilePids(this.device.userdata);
+    for (const pid of pids) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        continue;
+      }
+    }
+    this.host.cdp?.close();
+    for (let i = 0; i < 60 && (await profilePids(this.device.userdata)).length; i++) {
+      await sleep(100);
+    }
+    return pids.length;
+  }
+
+  async again(plugins: readonly string[]): Promise<void> {
+    await this.host.launch();
+    await this.host.openVault();
+    await this.host.enablePlugins(plugins);
+    await this.size(1280, 860);
   }
 
   async stop(): Promise<{ gone: boolean; how?: string; error?: string }> {
@@ -408,7 +433,17 @@ export async function startLab(options: StartOptions): Promise<LabHost> {
 
   const envModule = (await import(pathToFileURL(path.join(E2E_DIR, "env.mjs")).href)) as EnvModule;
   const { Host } = (await import(pathToFileURL(path.join(E2E_DIR, "host.mjs")).href)) as HostModule;
+  const teamBuild = path.join(SCRATCH, "team-build");
+  if (team) {
+    if (!existsSync(path.join(teamBuild, "orbit-identity/main.js"))) {
+      await envModule.buildPlugins(teamBuild);
+    }
+    process.env["ORBIT_E2E_BUILD"] = teamBuild;
+  }
   const env = await envModule.createEnv({ devices: [{ name: "maint", login: "maint" }] });
+  if (team) {
+    await cp(teamBuild, env.build, { recursive: true });
+  }
   const device = env.devices[0];
   if (!device) throw new Error("No e2e device created");
   const made = await bundlePlugins(adversary);
