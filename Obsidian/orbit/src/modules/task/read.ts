@@ -90,7 +90,8 @@ function facts(row: Task, index: TaskIndex<Task>, today: string) {
 function belongs(row: Task, index: TaskIndex<Task>, eye: Eye) {
   const key = index.project(row.key);
   const project = key ? eye.get(projects, key) : undefined;
-  return project ? { key: project.key, name: project.name, note: project.note } : null;
+  const note = project?.note;
+  return project ? { key: project.key, name: project.name, note: note && eye.nameOf(note) !== note ? note : null } : null;
 }
 
 async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfile> {
@@ -107,7 +108,7 @@ async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfil
   const acceptor = acceptorOf(held);
   const path = index.parents(key);
   const missing = (task: Task) => index.missing.has(task.key) || !!index.project(task.key) && !belongs(task, index, eye)
-    || task.prerequisites.some(link => link.startsWith("task:") ? !index.rows.has(link as TaskKey) && !eye.deleted(tasks, link as TaskKey) : !work.other(link, eye))
+    || task.prerequisites.some(link => link.startsWith("task:") ? !index.rows.has(link as TaskKey) && eye.fate(tasks, link as TaskKey) !== "deleted" : !work.other(link, eye))
     || task.related.some(link => link.startsWith("task:") ? !index.rows.has(link as TaskKey) : !work.other(link, eye))
     || task.files.some(file => eye.nameOf(file) === file);
   const lines = (keys: readonly TaskKey[] = []): Item<TaskLine>[] => keys.map(key => {
@@ -175,6 +176,8 @@ export function reads(work: Work): Reads {
       const descriptions = query ? await eye.texts(tasks, keys, "description") : null;
       const ordered = candidates.map(row => ({ row, place: position(row.$.made, row.key) })).sort((a, b) => compare(b.place, a.place));
       const found = [];
+      const visible = (link: string) => link.startsWith("task:") ? index.rows.has(link as TaskKey) : !!work.other(link, eye);
+      const waits = tests.some(({ field }) => field === "waits") ? new Set(index.graph.waiting) : null;
       let more = null, last = "";
       for (const { row, place } of ordered) {
         if (after && place >= after) continue;
@@ -186,14 +189,15 @@ export function reads(work: Work): Reads {
         const details = facts(row, index, today);
         const run = runs.get(key)?.map(item => item.state).find(state => state !== "ended") ?? null;
         if (tests.length) {
+          const files = row.files.filter(file => eye.nameOf(file) !== file);
           const fields: Record<string, FieldValue> = {
             title, status, priority, tags: row.tags, parent: path.at(-1) ?? null, parents: path, project: project?.key ?? null,
-            prerequisites: row.prerequisites, related: [...index.related.get(key) ?? []], files: row.files,
-            file: row.home ? [row.home.file, ...row.files] : row.files, start: row.start, due, estimate: row.estimate,
+            prerequisites: row.prerequisites.filter(visible), related: [...index.related.get(key) ?? []].filter(visible), files,
+            file: row.home && eye.nameOf(row.home.file) !== row.home.file ? [row.home.file, ...files] : files, start: row.start, due, estimate: row.estimate,
             assignees: held.assignees.map(one => one.to === "agent" ? one.agent : one.person),
             askedBy: held.askedBy, acceptor: acceptorOf(held), archived: row.archived, created: row.$.made.at.slice(0, 10),
             finished: status === "done" ? eye.wrote(tasks, key, "status")?.at.slice(0, 10) ?? null : null,
-            ...details, waits: index.graph.waiting.includes(key), concerns: concerns({ ...held, acceptance: details.acceptance }), run,
+            ...details, waits: waits?.has(key), concerns: concerns({ ...held, acceptance: details.acceptance }), run,
           };
           if (!tests.every(({ field, test }) => test(fields[field]))) continue;
         }
