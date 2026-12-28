@@ -30,6 +30,8 @@ Pass test files or parts of filenames after `npm test --`; omit filters for all 
 
 `node Obsidian/orbit/test/modules/config/connected.app.check.ts` checks the settings, the first page and the search in Obsidian; its parts are `kept`, `off`, `first`, `again`, `find`, `looks-en` and `looks-zh`.
 
+`node Obsidian/orbit/test/modules/comment/passages.app.check.ts` walks through comments on selected words in Obsidian: several passages, one added later, one chosen again, the reading view and a restart. With `ORBIT_SHOTS=<folder>` it takes pictures in both looks at 1100 and 360 px.
+
 `node Obsidian/orbit/test/modules/export/settings.app.check.ts` checks the two settings of the export in Obsidian, in English and Chinese: what `orbit-pdf` had stored is taken over, and a change counts at once for “Export to PDF”.
 
 The last two commands need Obsidian Desktop. The second one takes one of the parts `ways`, `states`, `restart`, `note` and `phone`, and shows a sample module in an isolated vault. For the first, the [isolated harness](../orbit-collab-core/docs/testing.md) checks desktop imports and looks for leftover nodes, listeners and globals after repeated reloads alone, in phone emulation and beside the existing plugins.

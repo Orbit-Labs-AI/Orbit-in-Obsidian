@@ -406,11 +406,11 @@ export async function runCommentWireAppCheck() {
     }, NOTE_PATH);
     const liveSel = await waitDialog(
       session,
-      "Live Preview selection explicitly warns instead of opening whole-note composer",
-      snap => snap.open && !snap.hasComposer && /the words you selected|选中的文字/.test(snap.text),
+      "Live Preview selection becomes the passage of a new comment, never the whole note",
+      snap => snap.open && snap.hasComposer && /passages of Harbour|“Harbour”中的原文/.test(snap.text),
     );
-    assert.equal(liveSel.hasComposer, false);
-    await captureShot(session, shotsDir, "selection-refused-live");
+    assert.match(liveSel.text, /^Second$/m);
+    await captureShot(session, shotsDir, "selection-live");
 
     await session.host.key("Escape", "Escape", 27);
     await waitDialog(session, "selection dialog closes", snap => !snap.open);
@@ -434,10 +434,10 @@ export async function runCommentWireAppCheck() {
     }, NOTE_PATH);
     const readSel = await waitDialog(
       session,
-      "Reading view selection explicitly warns instead of attaching to whole note",
-      snap => snap.open && !snap.hasComposer && /the words you selected|选中的文字/.test(snap.text),
+      "Reading view selection becomes the passage of a new comment, never the whole note",
+      snap => snap.open && snap.hasComposer && /passages of Harbour|“Harbour”中的原文/.test(snap.text),
     );
-    assert.equal(readSel.hasComposer, false);
+    assert.match(readSel.text, /^Synthetic$/m);
 
     const refusalChecks = await session.host.eval(async (otherPath: string) => {
       const w = globalThis as any;

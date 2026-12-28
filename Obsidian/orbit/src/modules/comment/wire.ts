@@ -4,7 +4,7 @@ import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../..
 import { fields } from "../../contracts/editor.ts";
 import { Refusal, type Context, type Draw, type Json, type Key, type Point, type Speaker, type Stay } from "../../kernel/index.ts";
 import { screens, type Screens } from "../../ui/host.ts";
-import { state, toast, type End, type Words } from "../../ui/index.ts";
+import { state, toast, type Words } from "../../ui/index.ts";
 import { createCommentModule, type TargetPrivacy } from "./index.ts";
 import { watchPassages } from "./passages.ts";
 import { commentWindow, drawWindow, type Meant, type WindowInput } from "./window/index.ts";
@@ -56,7 +56,7 @@ export function classifyTarget(
 }
 
 export const wireCommentModule = (context: Context, caller: Speaker) => {
-  let stopWatch: (() => void) | undefined, moduleStay: Stay | undefined, meant: Meant | null = null, asking: { close: End } | null = null;
+  let stopWatch: (() => void) | undefined, moduleStay: Stay | undefined, meant: Meant | null = null, asking: ReturnType<typeof toast> | null = null;
   const registerTick = state(0);
   const register = latest(context, fileRegister, code => {
     stopWatch?.();
@@ -137,7 +137,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     async here() {
       const ui = getScreens(), current = ui.note.value;
       if (!current) return null;
-      const picked = ui.notes.picked(), on = await keyFor(current.path, ui), wanted = meant && same(meant.on, on) ? meant : null;
+      const picked = ui.notes.picked(), on = await keyFor(current.path, ui), wanted = meant && asking?.open && same(meant.on, on) ? meant : null;
       if (!picked) { stopMeaning(); return { on, selected: false }; }
       const engine = await anchorsNow();
       if (!engine || !picked.spans.length) return { on, selected: true };

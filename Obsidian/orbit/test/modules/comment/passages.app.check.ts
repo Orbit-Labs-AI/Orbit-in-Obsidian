@@ -150,6 +150,17 @@ async function run(): Promise<void> {
     await until(session, "a press on the passage goes to it", now => !now.open);
     assert.equal(await session.host.eval(() => (globalThis as any).app.workspace.getLeavesOfType("markdown")[0].view.editor.getSelection()), "last paragraph");
 
+    await command(session);
+    await until(session, "the selected words have a box of their own", now => now.passages.length === 1 && now.ready);
+    await press(session, ADD);
+    await until(session, "the box steps aside a third time", now => !now.open);
+    await press(session, ["Close", "关闭"]);
+    await selectWords(session, ["Count the ropes"]);
+    await command(session);
+    await until(session, "who closed the hint begins a new comment", now => now.passages.length === 1 && now.passages[0]!.text === "Count the ropes");
+    await key(session, "Escape");
+    await until(session, "closed", now => !now.open);
+
     await mode(session, "preview");
     await drag(session, "is 40", "each");
     await command(session);
@@ -160,7 +171,7 @@ async function run(): Promise<void> {
     await drag(session, "mast", "Count");
     await command(session);
     const list = await until(session, "across two items of a list", now => now.passages.length === 1 && now.passages[0]!.text.includes("mast"));
-    assert.equal(list.passages[0]!.text.replace(/\s+/g, " "), "mast - Count");
+    assert.equal(list.passages[0]!.text.replace(/\s+/g, " "), "mast Count");
     await until(session, "ready to write", now => now.ready);
     await session.host.type("Half a thought");
     await sleep(700);
