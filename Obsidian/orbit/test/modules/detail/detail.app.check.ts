@@ -131,7 +131,7 @@ step("killed in the middle of a title, the words are offered in the same field a
 
 const field = (task: string, name: string) => call("task.get", { task }).then((done: any) => done.fields[name]);
 const holds = (name: string, task: string, field: string, wanted: string) => hand.until(name, async (task: string, field: string, wanted: string) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return JSON.stringify((await orbit.me.call(orbit.named("task.get"), { task })).out.fields[field]).includes(wanted); }, task, field, wanted);
-const says = (words: string) => hand.until("it says: " + words, (words: string) => document.querySelector(".orbit-dialog")?.textContent?.includes(words), words);
+const says = (words: string) => hand.until("it says: " + words, (words: string) => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.replace(/\s+/g, " ").includes(words), words);
 let given = "";
 const judged: typeof steps = [
   ["a task is given to an agent on its page, and with nothing beside it the text has the width of the dialog", async () => {
