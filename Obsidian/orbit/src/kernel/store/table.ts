@@ -12,6 +12,7 @@ export interface Row {
   id: string; made?: Stamp; last: Stamp; tips: Stamp[]; heads: Map<string, Head[]>;
   first?: Map<string, Stamp>; holes?: Set<string>; shown?: Rec<any> | undefined; deleted?: boolean | undefined;
 }
+export interface DeviceAnswer { readonly op: string; readonly sum: string; readonly out?: unknown; readonly targets: readonly Pick<Change, "in" | "id">[] }
 export interface Rival { readonly field: string; readonly value: unknown; readonly stamp: Stamp }
 
 export const GONE = "$gone", ORDER = "$order/";
@@ -33,6 +34,7 @@ export class Table {
   readonly of: AnyCollection;
   readonly print: string;
   readonly rows = new Map<string, Row>();
+  readonly answers = new Map<string, DeviceAnswer>();
   readonly dirty = new Set<string>();
   readonly #order: Order;
   readonly #fields: Map<string, Type<any>>;
@@ -181,7 +183,9 @@ export class Table {
     for (const [path, heads] of this.rows.get(id)?.heads ?? []) {
       const key = path.startsWith(ORDER) ? path.slice(ORDER.length) : first(path);
       if (!fields.has(key)) fields.set(key, []);
-      fields.get(key)!.push(JSON.stringify([path, ...heads.map(h => this.#order.stamp(h.stamp).act).sort()]));
+      const mark = JSON.stringify([path, ...heads.map(h => this.#order.stamp(h.stamp).act).sort()]);
+      fields.get(key)!.push(mark);
+      if (path !== key && this.#fields.get(key)?.merges === "persons") fields.set(path, [mark]);
     }
     const marks = Object.fromEntries([...fields.keys()].sort().map(k => [k, digest(fields.get(k)!.sort().join())]));
     const pending = this.missing(id), holes = this.rows.get(id)?.holes;
@@ -273,16 +277,17 @@ export class Table {
       return r ? [[id, r.made ? index(r.made) : null, index(r.last), r.tips.map(index), [...r.heads].map(([p, hs]) => [p, hs.map(({ stamp, ...h }) => [index(stamp), h])]),
         r.first && [...r.first].map(([p, s]) => [p, index(s)]), r.holes && [...r.holes], r.snapshots]] : [];
     });
-    return JSON.stringify({ rows, stamps });
+    return JSON.stringify({ rows, stamps, ...(this.answers.size && { answers: [...this.answers] }) });
   }
   overlay(text: string, delta = false): void {
-    const { stamps, rows } = JSON.parse(text) as { stamps: Stamp[]; rows: [string, number | null, number, number[], [string, [number, Omit<Head, "stamp">][]][], [string, number][] | null, string[] | null, Snapshot[] | null][] };
+    const { stamps, rows, answers } = JSON.parse(text) as { answers?: [string, DeviceAnswer][]; stamps: Stamp[]; rows: [string, number | null, number, number[], [string, [number, Omit<Head, "stamp">][]][], [string, number][] | null, string[] | null, Snapshot[] | null][] };
     for (const [id, made, last, tips, heads, first, holes, snapshots] of rows) this.rows.set(id, {
       ...(snapshots && { snapshots }),
       id, ...(made !== null && { made: stamps[made]! }), last: stamps[last]!, tips: tips.map(i => stamps[i]!),
       heads: new Map(heads.map(([p, hs]) => [p, hs.map(([i, h]) => ({ ...h, stamp: stamps[i]! }))])),
       ...(first && { first: new Map(first.map(([p, i]) => [p, stamps[i]!])) }), ...(holes && { holes: new Set(holes) }),
     });
+    if (answers) for (const [key, answer] of answers) this.answers.set(key, answer);
     if (delta) for (const [id] of rows) this.dirty.add(id);
     this.#ordered = this.#last = undefined;
   }
