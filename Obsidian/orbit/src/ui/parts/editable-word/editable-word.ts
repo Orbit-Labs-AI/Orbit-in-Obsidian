@@ -4,7 +4,7 @@ import { hint } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
 import { byKeys, pressing } from "../../press.ts";
 import { s } from "../../schema.ts";
-import { fill, type Words } from "../../words.ts";
+import { asWritten, fill, type Words } from "../../words.ts";
 import { popover } from "../popover/popover.ts";
 import { Segmented, type Option } from "../segmented/segmented.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
@@ -100,7 +100,8 @@ export const EditableWord = component({
     hint(ui.ground, ui.life, word.current, { text: () => { const { locked, wrong, changing, changed } = ui.props.peek(), more = locked ?? wrong ?? changing ?? changed; return more && !open.peek() ? ui.say(more) : null; } });
   });
   return ({ name, value: given, missing, change, sign, tone, locked, changing, changed, wrong }) => {
-    const value = given ?? ("options" in change ? change.options.find(option => option.id === change.value.value)?.label : undefined);
+    const rawOpt = "options" in change ? change.value.value : "";
+    const value = given ?? ("options" in change ? (change.options.find(option => option.id === rawOpt)?.label ?? (rawOpt ? asWritten(rawOpt) : undefined)) : undefined);
     const more = locked ?? wrong ?? changing ?? changed, said = ui.say(value ?? missing), state = locked ? "locked" : wrong ? "wrong" : changing ? "changing" : changed ? "changed" : undefined;
     return createElement("span", {
       ...ui.at(undefined, { missing: !value, tone, state, short: said.length <= SHORT, tiny: said.length < 3 && said.length }),

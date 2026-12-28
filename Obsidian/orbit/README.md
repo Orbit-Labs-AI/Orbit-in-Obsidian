@@ -45,3 +45,10 @@ The last command needs Obsidian Desktop. The [isolated harness](../orbit-collab-
 - Module: Add `src/modules/<id>/` and matching `*.test.ts` files in `test/modules/<id>/`. Use ES modules, explicit `.ts` imports and syntax that Node can strip.
 - Worker: Add `src/workers/<id>.ts`. Put helpers in subfolders; only files directly under `src/workers/` become worker entries. Platform code passes the ID to [the worker factory](src/platform/worker.ts) and terminates the worker on disposal. Its code is embedded in `main.js` and runs from a Blob.
 - Dependency: Check the license, phone compatibility and bundle size. Run `npm install --save-exact --ignore-scripts <name>@<version>` at the root. Add `--save-dev` for tooling. Allow each runtime import as `npm:<specifier>` only in its owning layer, test that boundary and commit the root manifest and lockfile together.
+
+## Third-party data notices
+
+Bundled linguistic tables in `src/shared/match/` carry zero npm dependencies and include data from two upstream sources, with full verbatim license texts in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt):
+
+- `src/shared/match/pinyin-data.ts`: 8,105 characters (kTGH) and Mandarin readings (kTGHZ2013 and kXHC1983) from Unicode 18.0.0 Unihan (<https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip>), licensed under `Unicode-3.0`.
+- `src/shared/match/t2s-data.ts`: 2,974 Traditional-to-Simplified pairs from `opencc-js` 1.4.2 TSCharacters (derived from `opencc-data`, <https://github.com/nk2028/opencc-data>), licensed under `Apache-2.0`.

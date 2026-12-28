@@ -10,6 +10,7 @@ import { Screen } from "./kit/screen.ts";
 import { serve, styles } from "./kit/serve.ts";
 import { actions } from "./proofs/actions.ts";
 import { dialog } from "./proofs/dialog.ts";
+import { fields } from "./proofs/fields.ts";
 import { inside } from "./proofs/inside.ts";
 import { layers } from "./proofs/layers.ts";
 import { parts } from "./proofs/parts.ts";
@@ -65,7 +66,7 @@ try {
     throw new Error("Obsidian opened no window");
   };
   const wanted = process.argv[2] ? new RegExp(process.argv[2]) : null;
-  for (const proof of [...inside, ...dialog, ...layers, ...parts, ...table, ...actions, ...words]) {
+  for (const proof of [...inside, ...dialog, ...layers, ...fields, ...parts, ...table, ...actions, ...words]) {
     if (PAGE_ONLY.test(proof.name) || wanted && !wanted.test(proof.name)) continue;
     const began = Date.now();
     try { await prove(proof, { screen, popout }); console.log(`✔ ${proof.name} (${Date.now() - began} ms)`); }

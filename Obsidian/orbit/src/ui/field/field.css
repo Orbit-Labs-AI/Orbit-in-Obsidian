@@ -126,7 +126,7 @@
     grid-row: 1 / span 2;
   }
 
-  .orbit-field-frame[data-place="settings"] > :is(.orbit-field-frame-locked, .orbit-field-frame-changed, .orbit-field-frame-problem) {
+  .orbit-field-frame[data-place="settings"] > :is(.orbit-field-frame-below, .orbit-field-frame-locked, .orbit-field-frame-changed, .orbit-field-frame-problem) {
     grid-column: 2;
   }
 
@@ -140,7 +140,7 @@
     }
 
     .orbit-field-frame[data-place="settings"] > .orbit-field-frame-control,
-    .orbit-field-frame[data-place="settings"] > :is(.orbit-field-frame-locked, .orbit-field-frame-changed, .orbit-field-frame-problem) {
+    .orbit-field-frame[data-place="settings"] > :is(.orbit-field-frame-below, .orbit-field-frame-locked, .orbit-field-frame-changed, .orbit-field-frame-problem) {
       grid-column: 1;
       grid-row: auto;
     }
