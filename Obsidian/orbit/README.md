@@ -38,7 +38,7 @@ The last command needs Obsidian Desktop. The [isolated harness](../orbit-collab-
 | `shared/` | None. Use plain ECMAScript without DOM, Obsidian or Node globals. |
 | `kernel/` | `shared` |
 | `platform/` | `kernel`, `shared`, Obsidian. Only `platform/desktop/` can import Node or Electron. Enter it with a literal `import()` from platform code on desktop only. |
-| `ui/` | `kernel`, `shared`, Obsidian |
+| `ui/` | `kernel`, `shared`, Obsidian, `preact` and `@preact/signals` |
 | `modules/<id>/` | `kernel`, `ui`, `shared` and `import type` from `platform`. Never another module. |
 | `workers/` | `kernel`, `shared` |
 

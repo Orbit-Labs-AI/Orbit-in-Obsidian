@@ -38,7 +38,7 @@ node Obsidian/orbit/test/e2e/lifecycle.mjs
 | `shared/` | 无。只用标准 ECMAScript，不使用 DOM、Obsidian 或 Node 全局对象。 |
 | `kernel/` | `shared` |
 | `platform/` | `kernel`、`shared`、Obsidian。只有 `platform/desktop/` 可导入 Node 或 Electron。仅在桌面端从平台代码用路径为字面量的 `import()` 加载该目录的代码。 |
-| `ui/` | `kernel`、`shared`、Obsidian |
+| `ui/` | `kernel`、`shared`、Obsidian、`preact` 和 `@preact/signals` |
 | `modules/<id>/` | `kernel`、`ui`、`shared`，以及通过 `import type` 从 `platform` 导入的类型。禁止导入其他模块。 |
 | `workers/` | `kernel`、`shared` |
 
