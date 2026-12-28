@@ -1,0 +1,40 @@
+name: Pull request checks
+
+on:
+  pull_request:
+    branches: [next]
+    types: [opened, reopened, synchronize, edited, ready_for_review, labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    if: >-
+      github.event.action != 'labeled' || github.event.label.name == 'ci: cross-platform'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: >-
+          ${{ fromJSON(github.event.action == 'labeled' && '["windows-latest","macos-latest"]' || contains(github.event.pull_request.labels.*.name, 'ci: cross-platform') && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
+    name: ${{ matrix.os == 'ubuntu-latest' && 'Verify' || matrix.os }}
+    concurrency:
+      group: verify-${{ github.event.pull_request.number }}-${{ matrix.os }}
+      cancel-in-progress: true
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - name: Check this change
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: node scripts/ci.mjs
