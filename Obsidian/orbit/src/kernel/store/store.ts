@@ -261,7 +261,7 @@ export class Store {
   }
   missing(of: string, id: string): string[] {
     const waiting = [...this.#partial.get(of + "/" + id) ?? []];
-    return [...new Set(waiting.flatMap(key => this.#order.blocked.get(key)![0].do.flatMap(parents).filter(this.#order.absent)))];
+    return [...new Set(waiting.flatMap(key => this.#order.blocked.get(key)![0].do.flatMap(parents).filter(id => this.#order.absent(id) && !this.#order.blocked.has(id))))];
   }
   busy(changes: Act["do"]): Promise<void> | undefined {
     const pending = changes.map(c => this.#reserved.get(c.in + "/" + c.id)).filter(p => p !== undefined);
@@ -343,13 +343,18 @@ export class Store {
     this.log.mine = mine?.act;
   }
 
+  #pause = 1000;
+  #again(): void {
+    this.#work.after(this.#pause, "kernel:retry-load", () => this.#rebuild());
+    this.#pause = Math.min(300_000, this.#pause * 4);
+  }
   async #rebuild(): Promise<void> {
     await this.#work.do([IMAGES], "now", async () => {
       const acts: Act[] = this.#during = [];
       let failed = false;
       try { for await (const batch of this.log.all(() => { failed = true; })) { acts.push(...batch); await this.#work.breathe(); } }
       finally { this.#during = undefined; }
-      if (failed) return;
+      if (failed) return this.#again();
       if (this.#late) {
         if (!this.ready) this.#restore(acts);
         this.#order.repair(acts);
@@ -362,6 +367,7 @@ export class Store {
         this.#publish(table);
       }
       this.#work.forget("kernel:retry-load");
+      this.#pause = 1000;
       this.#retry.clear();
       this.#late = false;
       this.keep();
@@ -410,7 +416,7 @@ export class Store {
           }
         } finally { this.#during = undefined; }
         table.replay(acts);
-        if (this.#retry.has(name)) this.#work.after(1000, "kernel:retry-load", () => this.#rebuild());
+        if (this.#retry.has(name)) this.#again();
       }
       this.#publish(table);
     });

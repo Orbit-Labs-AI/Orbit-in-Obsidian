@@ -95,8 +95,7 @@ test("a different vault in the old folder cannot open its predecessor's drafts",
   await mkdir(path);
   const replacement = await owner(place(path), life.signal, () => {});
   const leaked = (await replacement.local.read(["draft"])).has("draft");
-  assert.equal(replacement.registration?.offer?.from, path);
-  assert.equal(replacement.registration?.offer?.samePath, true);
+  assert.equal(replacement.registration?.offer, undefined, "a new empty vault must not be asked to restore a previous one");
   await replacement.close();
   const original = await owner(place(parked), life.signal, () => {});
   assert.equal((await original.local.read(["draft"])).get("draft"), "private");

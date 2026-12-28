@@ -182,7 +182,17 @@ export class Log {
   async *look(changed?: Iterable<string>, audit = false): AsyncIterable<[string, Act[]]> {
     const names = new Set(changed ?? await this.#host.disk.list("log"));
     if (!changed) {
-      for (const name of this.files.keys()) if (!names.has(name)) { this.files.delete(name); this.changed.add(name); }
+      for (const name of this.files.keys()) if (!names.has(name)) {
+        if (name.startsWith(`log/${this.#device}/`)) {
+          const found = await this.#read(name);
+          if (found !== "missing file") {
+            if (typeof found === "string") this.unread.set(name, found);
+            continue;
+          }
+        }
+        this.files.delete(name);
+        this.changed.add(name);
+      }
       for (const name of this.unread.keys()) if (!names.has(name)) this.unread.delete(name);
     }
     const fresh: string[] = [];
