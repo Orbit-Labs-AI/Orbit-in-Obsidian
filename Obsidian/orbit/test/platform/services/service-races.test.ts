@@ -1,0 +1,224 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { App } from "obsidian";
+import { contract, implement, Orbit, Refusal, type Module } from "../../../src/kernel/index.ts";
+import { probeBorrowed } from "../../../src/platform/borrowed.ts";
+import { filesChanged, leaving, printing, type FileChange } from "../../../src/platform/services/contract.ts";
+import { createObsidianSurroundings } from "../../../src/platform/services/surroundings.ts";
+import { createFakeProcesses, createFakeWorkers, createTestServices, MemoryFiles } from "../../kit/services/index.ts";
+import { Device, World } from "../../kit/world/world.ts";
+
+function batch() {
+  const clock = new Device(new World(21), []).clock;
+  const changes: FileChange[] = [];
+  const mem = new MemoryFiles({
+    clock,
+    signal: new AbortController().signal,
+    emit: (_, change) => changes.push(change),
+  });
+  return { mem, changes };
+}
+
+test("an arriving revision in the same batch as a local edit cannot wake an agent", async () => {
+  const { mem, changes } = batch();
+  mem.seed("a.md", "draft");
+  mem.put("a.md", "typed", { is: "typed" });
+  mem.put("a.md", "@agent from another device", { is: "carrier" });
+  mem.flush();
+  assert.equal(await mem.service.read("a.md"), "@agent from another device");
+  assert.equal(changes.length, 1);
+  assert.ok(changes[0]!.files.some(item => item.path === "a.md" && item.origin.is === "carrier"));
+});
+
+test("moving an old version aside and removing it does not delete the replacement", async () => {
+  const { mem, changes } = batch();
+  mem.seed("a.txt", "old");
+  assert.ok(mem.rename("a.txt", "backup.txt"));
+  mem.put("a.txt", "new");
+  mem.remove("backup.txt");
+  mem.flush();
+  assert.equal(await mem.service.read("a.txt"), "new");
+  const states = changes.flatMap(batch => batch.files).filter(item => item.path === "a.txt");
+  assert.ok(states.at(-1)?.is === "changed" || states.at(-1)?.is === "created", JSON.stringify(changes));
+});
+
+test("unrelated folders with different content but identical child names and byte lengths are not moves", async () => {
+  const { mem, changes } = batch();
+  mem.seed("old/index.md", "red");
+  mem.remove("old");
+  mem.put("new/index.md", "sky");
+  mem.flush();
+  assert.equal(await mem.service.read("new/index.md"), "sky");
+  assert.deepEqual(changes.flatMap(batch => batch.moved), []);
+  assert.ok(changes.some(batch => batch.files.some(item => item.path === "new/index.md")));
+});
+
+test("a listener already watching before host attachment gets the startup change exactly once", async () => {
+  const world = new World(22);
+  const mac = new Device(world, []);
+  const kit = createTestServices({ clock: mac.clock });
+  const orbit = await world.finish(Orbit.open(mac.host(), kit.modules, kit.setup({ person: "me" })));
+  try {
+    const paths: string[] = [];
+    orbit.me.on(filesChanged, event => paths.push(...event.files.map(file => file.path)));
+    kit.files.put("during.txt", "early");
+    kit.files.flush();
+    await world.finish(kit.attach(orbit));
+    kit.files.put("after.txt", "late");
+    kit.files.flush();
+    await world.run();
+    assert.deepEqual(paths, ["during.txt", "after.txt"]);
+  } finally {
+    await world.finish(orbit.close());
+    await kit.dispose();
+  }
+});
+
+test("a missing service delivers its actual bilingual explanation to the module", async () => {
+  const world = new World(23);
+  const mac = new Device(world, []);
+  const kit = createTestServices({ clock: mac.clock, omit: ["printing"] });
+  const of = contract({ id: "absent" });
+  let words;
+  const probe: Module = {
+    of,
+    async load() {
+      return { default: implement(of, context => {
+        try {
+          context.use(printing);
+        } catch (error) {
+          if (!(error instanceof Refusal) || error.code !== "off") throw error;
+          words = error.says;
+        }
+        return {};
+      }) };
+    },
+  };
+  const orbit = await world.finish(Orbit.open(mac.host(), [...kit.modules, probe], kit.setup({ person: "me" })));
+  try {
+    await world.finish(orbit.part("absent").start());
+    assert.deepEqual(words, printing.missing);
+  } finally {
+    await world.finish(orbit.close());
+    await kit.dispose();
+  }
+});
+
+test("when the borrowed font preference stops working the rest of the host still loads", () => {
+  const lifetime = new AbortController();
+  const app = {
+    vault: { getConfig() { throw Error("obsolete preference"); } },
+    workspace: { on: () => ({}), offref: () => {} },
+  } as unknown as App;
+  try {
+    const controller = createObsidianSurroundings({
+      app, borrowed: probeBorrowed(app, { desktop: false }), signal: lifetime.signal,
+      clock: new Device(new World(24), []).clock, emit: () => {}, getLanguage: () => "en",
+    });
+    assert.equal(controller.service.language, "en");
+    assert.ok(controller.service.fontSize > 0);
+  } finally {
+    lifetime.abort();
+  }
+});
+
+test("test programs share the same open limit as real programs", async () => {
+  const life = new AbortController();
+  const fake = createFakeProcesses({ maxConcurrent: 1, signal: life.signal });
+  const handles = [0, 1].map(() => fake.service.open({ program: "echo", args: [] }, life.signal));
+  try {
+    await Promise.resolve();
+    assert.equal(fake.stats.peak, 1);
+  } finally {
+    life.abort();
+    await Promise.allSettled(handles.map(handle => handle.ended));
+    await fake.dispose();
+  }
+});
+
+test("a worker failure does not interpolate private payload data into module-facing errors", async () => {
+  const life = new AbortController();
+  const workers = createFakeWorkers({ signal: life.signal });
+  workers.register("parse", api => api.onMessage(value => api.fail("unexpected input: " + String(value))));
+  try {
+    const channel = workers.service.start("parse", life.signal);
+    const marker = "private-fixture";
+    channel.post(marker);
+    let exposed: boolean | undefined;
+    try {
+      await channel.messages[Symbol.asyncIterator]().next();
+    } catch (error) {
+      if (!(error instanceof Refusal) || error.code !== "failed") throw error;
+      exposed = JSON.stringify([error.message, error.says, error.detail]).includes(marker);
+    }
+    assert.equal(exposed, false);
+    assert.equal(workers.activeCount, 0);
+  } finally {
+    life.abort();
+  }
+});
+
+test("the replacement worker transfers the buffer rather than sharing the original object", async () => {
+  const life = new AbortController();
+  const workers = createFakeWorkers({ signal: life.signal });
+  workers.register("length", api => api.onMessage(value => api.post((value as ArrayBuffer).byteLength)));
+  try {
+    const channel = workers.service.start("length", life.signal);
+    const buffer = new ArrayBuffer(8);
+    channel.post(buffer, [buffer]);
+    const result = await channel.messages[Symbol.asyncIterator]().next();
+    assert.equal(result.value, 8);
+    assert.equal(buffer.byteLength, 0);
+  } finally {
+    life.abort();
+  }
+});
+
+test("the file service cannot replace a page directly instead of going through docmodel", async () => {
+  const { mem } = batch();
+  mem.seed("note.md", "draft");
+  try {
+    await mem.service.write("note.md", "draft", "replacement");
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error;
+  }
+  assert.equal(await mem.service.read("note.md"), "draft");
+});
+
+test("module listeners get the two-second window even with a slow peer", async () => {
+  const world = new World(25);
+  const mac = new Device(world, []);
+  const kit = createTestServices({ clock: mac.clock });
+  const of = contract({ id: "save" });
+  let saved = false;
+  let slowStarted = false;
+  const probe: Module = {
+    of,
+    async load() {
+      return { default: implement(of, ctx => {
+        ctx.hear(leaving, async () => {
+          slowStarted = true;
+          await mac.clock.wait(4000, ctx.signal);
+        });
+        ctx.hear(leaving, async () => {
+          await mac.clock.wait(100, ctx.signal);
+          saved = true;
+        });
+        return {};
+      }) };
+    },
+  };
+  const orbit = await world.finish(Orbit.open(mac.host(), [...kit.modules, probe], kit.setup({ person: "me" })));
+  try {
+    await world.finish(kit.attach(orbit));
+    await world.finish(orbit.part("save").start());
+    const start = mac.clock.now();
+    const result = await world.finish(kit.leaving.trigger().then(({ timedOut }) => ({
+      saved, slowStarted, timedOut, waited: mac.clock.now() - start,
+    })));
+    assert.deepEqual(result, { saved: true, slowStarted: true, timedOut: true, waited: 2000 });
+  } finally {
+    await world.finish(orbit.close());
+    await kit.dispose();
+  }
+});
