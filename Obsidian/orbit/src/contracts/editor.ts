@@ -335,7 +335,7 @@ const pickedSchema = shape(
 const baseSchema = shape(
   {
     text: text(200_000, { zh: "开始编辑时的原文", en: "Original text when editing began" }),
-    revision: text(120, { zh: "开始编辑时的版本标记", en: "Revision marker when editing began" }),
+    revision: text(1_600, { zh: "开始编辑时的版本标记", en: "Revision marker when editing began" }),
   },
   { zh: "编辑基准", en: "Editing base" },
 );

@@ -41,6 +41,8 @@ step("what is written in the text is kept when the page closes", async () => {
   await hand.until("the page stands", dialog);
   await into(1);
   await hand.type("Every ring twice.");
+  await new Promise(done => setTimeout(done, 700));
+  assert.equal(await hand.run(shows, "can’t be kept"), false, "the draft is kept while one writes");
   await hand.picture("text");
   await hand.key(...ESCAPE);
   await hand.key(...ESCAPE);
