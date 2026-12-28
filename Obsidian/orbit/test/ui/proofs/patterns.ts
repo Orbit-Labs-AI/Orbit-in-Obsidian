@@ -93,45 +93,104 @@ export const patterns: readonly Proof[] = [
   {
     name: "loading state stays invisible within its grace window, reveals skeleton, shows Cancel when slow, and turns into FailedState on deadline",
     async run({ screen }) {
-      await screen.run(() => {
+      const stages = await screen.run(async () => {
         Object.assign(window, { canceled: 0, retried: 0, timedOut: 0 });
         orbit.stand("load", () => orbit.createElement(orbit.LoadingState, {
           kind: "skeleton",
           shape: "rows",
           count: 3,
-          delay: 250,
-          slowAfter: 500,
-          deadline: 1150,
+          delay: 120,
+          slowAfter: 360,
+          deadline: 0,
           status: ["正在等待服务器…", "Waiting for server…"],
           onCancel: () => { (window as unknown as { canceled: number }).canceled += 1; },
+        }), "width:420px");
+        const box = document.querySelector("#load")!;
+        const graceSkeleton = box.querySelector(".orbit-loading-state-skeleton") !== null;
+        const graceStage = box.querySelector(".orbit-loading-state")?.getAttribute("data-stage") ?? null;
+        let activeRows = 0;
+        let slowDuringActive = false;
+        let sawSlow = false;
+        await new Promise<void>((resolve, reject) => {
+          const limit = setTimeout(() => reject(new Error(`stages stalled: activeRows=${activeRows} sawSlow=${sawSlow}`)), 5000);
+          const inspect = () => {
+            const stage = box.querySelector(".orbit-loading-state")?.getAttribute("data-stage");
+            if (stage === "active" && activeRows === 0) {
+              activeRows = box.querySelectorAll(".orbit-loading-state-row").length;
+              slowDuringActive = box.querySelector(".orbit-loading-state-slow") !== null;
+            }
+            if (stage === "slow" && box.querySelector(".orbit-loading-state-slow .orbit-button")) {
+              sawSlow = true;
+              clearTimeout(limit);
+              obs.disconnect();
+              resolve();
+            }
+          };
+          const obs = new MutationObserver(inspect);
+          obs.observe(box, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-stage"] });
+          inspect();
+        });
+        return { graceStage, graceSkeleton, activeRows, slowDuringActive, sawSlow };
+      });
+      assert.deepEqual(stages, { graceStage: "grace", graceSkeleton: false, activeRows: 3, slowDuringActive: false, sawSlow: true });
+      await screen.click(await screen.at("#load .orbit-loading-state-slow .orbit-button"));
+      assert.equal(await screen.run(() => (window as unknown as { canceled: number }).canceled), 1);
+
+      await screen.run(async () => {
+        orbit.clear();
+        orbit.stand("load-to", () => orbit.createElement(orbit.LoadingState, {
+          kind: "skeleton",
+          shape: "rows",
+          count: 3,
+          delay: 0,
+          slowAfter: 80,
+          deadline: 200,
+          status: ["正在等待服务器…", "Waiting for server…"],
           onRetry: () => { (window as unknown as { retried: number }).retried += 1; },
           onTimeout: () => { (window as unknown as { timedOut: number }).timedOut += 1; },
         }), "width:420px");
+        const box = document.querySelector("#load-to")!;
+        await new Promise<void>((resolve, reject) => {
+          const limit = setTimeout(() => reject(new Error("timed-out did not arrive")), 5000);
+          const check = () => {
+            if (box.querySelector(".orbit-failed-state .orbit-button")) {
+              clearTimeout(limit);
+              obs.disconnect();
+              resolve();
+            }
+          };
+          const obs = new MutationObserver(check);
+          obs.observe(box, { subtree: true, childList: true, attributes: true });
+          check();
+        });
       });
-      await screen.rest(40);
-      assert.equal(await screen.run(() => document.querySelector("#load .orbit-loading-state-skeleton")), null);
-      await screen.rest(260);
-      assert.equal(await screen.run(() => document.querySelectorAll("#load .orbit-loading-state-row").length), 3);
-      assert.equal(await screen.run(() => document.querySelector("#load .orbit-loading-state-slow")), null);
-      await screen.rest(260);
-      assert.ok(await screen.run(() => document.querySelector("#load .orbit-loading-state-slow") !== null));
-      await screen.click(await screen.at("#load .orbit-loading-state-slow .orbit-button"));
-      assert.equal(await screen.run(() => (window as unknown as { canceled: number }).canceled), 1);
-      await screen.rest(680);
-      assert.ok(await screen.run(() => document.querySelector("#load .orbit-failed-state") !== null));
       assert.equal(await screen.run(() => (window as unknown as { timedOut: number }).timedOut), 1);
-      await screen.click(await screen.at("#load .orbit-failed-state .orbit-button"));
-      await screen.rest(30);
+      await screen.click(await screen.at("#load-to .orbit-failed-state .orbit-button"));
+      await screen.run(async () => {
+        const box = document.querySelector("#load-to")!;
+        await new Promise<void>((resolve, reject) => {
+          const limit = setTimeout(() => reject(new Error("failed state did not clear on Retry")), 5000);
+          const check = () => {
+            if (!box.querySelector(".orbit-failed-state")) {
+              clearTimeout(limit);
+              obs.disconnect();
+              resolve();
+            }
+          };
+          const obs = new MutationObserver(check);
+          obs.observe(box, { subtree: true, childList: true, attributes: true });
+          check();
+        });
+      });
       assert.equal(await screen.run(() => (window as unknown as { retried: number }).retried), 1);
-      assert.equal(await screen.run(() => document.querySelector("#load .orbit-failed-state")), null);
 
       const prog = await screen.run(async () => {
         orbit.clear();
         const n = orbit.state(0);
         orbit.stand("load-prog", () => orbit.h(orbit.LoadingState, {
           kind: "line",
-          delay: 180,
-          slowAfter: 420,
+          delay: 140,
+          slowAfter: 360,
           deadline: 0,
           done: n.value,
           total: 100,
@@ -140,8 +199,9 @@ export const patterns: readonly Proof[] = [
         }), "width:400px");
         let barShown = 0;
         let cancelShown = 0;
-        for (let i = 0; i < 10; i += 1) {
-          await new Promise(r => setTimeout(r, 60));
+        const start = performance.now();
+        while (performance.now() - start < 5000 && !(barShown > 0 && cancelShown > 0)) {
+          await new Promise(r => setTimeout(r, 50));
           n.value += 1;
           await new Promise(requestAnimationFrame);
           if (document.querySelector("#load-prog [role='progressbar']")) barShown += 1;
@@ -156,13 +216,26 @@ export const patterns: readonly Proof[] = [
         const tick = orbit.state(0);
         orbit.stand("load-redraw", () => {
           tick.value;
-          return orbit.h(orbit.LoadingState, { delay: 150, slowAfter: 5000, deadline: 0, count: 4 });
+          return orbit.h(orbit.LoadingState, { delay: 120, slowAfter: 60_000, deadline: 0, count: 4 });
         }, "width:400px");
-        const rows = () => document.querySelectorAll("#load-redraw .orbit-loading-state-row").length;
-        await new Promise(r => setTimeout(r, 220));
+        const box = document.querySelector("#load-redraw")!;
+        const rows = () => box.querySelectorAll(".orbit-loading-state-row").length;
+        await new Promise<void>((resolve, reject) => {
+          const limit = setTimeout(() => reject(new Error("skeleton rows did not appear")), 5000);
+          const check = () => {
+            if (rows() === 4) {
+              clearTimeout(limit);
+              obs.disconnect();
+              resolve();
+            }
+          };
+          const obs = new MutationObserver(check);
+          obs.observe(box, { subtree: true, childList: true });
+          check();
+        });
         const before = rows();
         tick.value += 1;
-        await new Promise(r => setTimeout(r, 40));
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
         const after = rows();
         return { before, after };
       });
@@ -176,14 +249,27 @@ export const patterns: readonly Proof[] = [
           kind: "line",
           delay: 0,
           slowAfter: 120,
-          deadline: 320,
+          deadline: 400,
         }, orbit.h(orbit.TextField, { label: ["回复", "Reply"], value: draft })), "width:400px");
+        Object.assign(window, { loadInputNode: document.querySelector("#load-ref input") });
       });
       await screen.click(await screen.at("#load-ref input"));
       await screen.type("写了一半的回复");
-      await screen.run(() => { Object.assign(window, { loadInputNode: document.querySelector("#load-ref input") }); });
-      await screen.rest(380);
-      const atTimeout = await screen.run(() => {
+      const atTimeout = await screen.run(async () => {
+        const box = document.querySelector("#load-ref")!;
+        await new Promise<void>((resolve, reject) => {
+          const limit = setTimeout(() => reject(new Error("refresh deadline did not trigger")), 5000);
+          const check = () => {
+            if (box.querySelector(".orbit-failed-state")) {
+              clearTimeout(limit);
+              obs.disconnect();
+              resolve();
+            }
+          };
+          const obs = new MutationObserver(check);
+          obs.observe(box, { subtree: true, childList: true });
+          check();
+        });
         const input = document.querySelector<HTMLInputElement>("#load-ref input");
         const failed = document.querySelector("#load-ref .orbit-failed-state");
         const content = document.querySelector("#load-ref .orbit-loading-state-content");
@@ -196,12 +282,27 @@ export const patterns: readonly Proof[] = [
       });
       assert.deepEqual(atTimeout, { sameNode: true, value: "写了一半的回复", hasFailed: true, failedAbove: true });
       await screen.click(await screen.at("#load-ref .orbit-failed-state button"));
-      await screen.rest(60);
-      const afterRetry = await screen.run(() => ({
-        value: document.querySelector<HTMLInputElement>("#load-ref input")?.value,
-        sameNode: document.querySelector("#load-ref input") === (window as unknown as { loadInputNode: Element | null }).loadInputNode,
-        active: document.activeElement?.tagName,
-      }));
+      const afterRetry = await screen.run(async () => {
+        const box = document.querySelector("#load-ref")!;
+        await new Promise<void>((resolve, reject) => {
+          const limit = setTimeout(() => reject(new Error("refresh retry did not clear failure")), 5000);
+          const check = () => {
+            if (!box.querySelector(".orbit-failed-state")) {
+              clearTimeout(limit);
+              obs.disconnect();
+              resolve();
+            }
+          };
+          const obs = new MutationObserver(check);
+          obs.observe(box, { subtree: true, childList: true });
+          check();
+        });
+        return {
+          value: document.querySelector<HTMLInputElement>("#load-ref input")?.value,
+          sameNode: document.querySelector("#load-ref input") === (window as unknown as { loadInputNode: Element | null }).loadInputNode,
+          active: document.activeElement?.tagName,
+        };
+      });
       assert.equal(afterRetry.value, "写了一半的回复");
       assert.equal(afterRetry.sameNode, true);
       assert.notEqual(afterRetry.active, "BODY", "focus stays inside after Retry");
@@ -712,6 +813,192 @@ export const patterns: readonly Proof[] = [
       await screen.rest(40);
       assert.equal(await screen.run(() => document.querySelectorAll("#blk button").length), 0);
       assert.equal(await screen.run(() => getComputedStyle(document.querySelector("#blk .orbit-interactive-block")!).borderTopStyle), "dashed");
+    },
+  },
+  {
+    name: "thread holds its opening place across delayed bodies, late images, and incoming replies until the person scrolls, writes, or presses",
+    async run({ screen }) {
+      const delayed = await screen.run(async () => {
+        const text = "核对鸻鹬类物种页的翅长与体重标注。".repeat(6);
+        const results: { name: string; inView: boolean; first: string | null; focus: string | null }[] = [];
+        const cases: readonly (readonly [string, number, string, "at" | "firstUnread"])[] = [
+          ["microtask", 5, "m1", "at"],
+          ["microtask", 5, "m1", "firstUnread"],
+          ["microtask", 42, "m36", "at"],
+          ["microtask", 42, "m36", "firstUnread"],
+          ["frame", 5, "m1", "at"],
+          ["frame", 42, "m36", "at"],
+          ["60ms", 12, "m3", "at"],
+          ["60ms", 42, "m36", "firstUnread"],
+          ["2s", 42, "m36", "at"],
+        ];
+        for (const [how, n, target, prop] of cases) {
+          orbit.clear();
+          const list = orbit.state(Array.from({ length: n }, (_, i) => ({
+            id: `m${i}`,
+            author: { name: i % 3 ? "林澈" : "AlphainO", kind: (i % 3 ? "person" : "agent") as "person" | "agent" },
+            at: "2026-12-28T16:20:00+08:00",
+            body: {
+              key: `r${i}`,
+              draw(el: HTMLElement, life: { after(ms: number, run: () => void): void; frame(run: () => void): void; own(end: () => void): void }) {
+                const put = () => {
+                  const p = el.ownerDocument.createElement("p");
+                  p.className = "orbit";
+                  p.textContent = `#${i} ${text}`;
+                  el.replaceChildren(p);
+                };
+                if (how === "microtask") Promise.resolve().then(put);
+                else if (how === "frame") life.frame(put);
+                else if (how === "60ms") life.after(60, put);
+                else life.after(2000, put);
+                life.own(() => el.replaceChildren());
+              },
+            },
+          })));
+          orbit.stand("thr-late", () => orbit.h(orbit.Thread, {
+            label: ["延迟讨论", "Delayed thread"],
+            entries: list.value,
+            ...(prop === "at" ? { at: target } : { firstUnread: target }),
+          }), "width:420px;height:385px");
+          const waitMs = how === "2s" ? 2180 : how === "60ms" ? 180 : 100;
+          await new Promise(r => setTimeout(r, waitMs));
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+          const s = document.querySelector<HTMLElement>("#thr-late .orbit-thread-stream")!;
+          const b = s.getBoundingClientRect();
+          const node = s.querySelector<HTMLElement>(`[data-item="${target}"]`);
+          const r = node?.getBoundingClientRect();
+          const vis = [...s.querySelectorAll<HTMLElement>("[data-entry]")].filter(x => {
+            const xr = x.getBoundingClientRect();
+            return xr.bottom > b.top + 5 && xr.top < b.bottom - 5;
+          });
+          results.push({
+            name: `${how}_${n}_${target}_${prop}`,
+            inView: Boolean(r && r.bottom > b.top + 5 && r.top < b.bottom - 5),
+            first: vis[0]?.dataset.entry ?? null,
+            focus: (document.activeElement as HTMLElement | null)?.dataset.entry ?? null,
+          });
+        }
+        return results;
+      });
+      for (const r of delayed) {
+        assert.equal(r.inView, true, `missed opening target in ${r.name}: ${JSON.stringify(r)}`);
+        if (r.name.endsWith("_at")) {
+          const wanted = r.name.split("_")[2];
+          assert.equal(r.focus, wanted, `lost focus in ${r.name}: ${JSON.stringify(r)}`);
+        }
+      }
+
+      const lateImageAndReply = await screen.run(async () => {
+        orbit.clear();
+        const svg = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="220"><rect width="320" height="220" fill="#888"/></svg>');
+        const make = (i: number, withImage = false) => ({
+          id: `m${i}`,
+          author: { name: "林澈", kind: "person" as const },
+          at: "2026-12-28T16:20:00+08:00",
+          body: {
+            key: `b${i}`,
+            draw(el: HTMLElement, life: { after(ms: number, run: () => void): void; own(end: () => void): void }) {
+              const p = el.ownerDocument.createElement("p");
+              p.className = "orbit";
+              p.textContent = `第 ${i} 条：核对鸻鹬类物种页的翅长与体重标注。`.repeat(3);
+              el.append(p);
+              if (withImage) {
+                const img = el.ownerDocument.createElement("img");
+                img.alt = "样图";
+                el.append(img);
+                life.after(80, () => { img.src = svg; });
+              }
+              life.own(() => el.replaceChildren());
+            },
+          },
+        });
+        const list = orbit.state(Array.from({ length: 12 }, (_, i) => make(i, i === 2)));
+        orbit.stand("thr-img", () => orbit.h(orbit.Thread, {
+          label: ["图片与插话", "Late image and reply"],
+          entries: list.value,
+          at: "m4",
+        }), "width:420px;height:385px");
+        await new Promise(r => setTimeout(r, 40));
+        list.value = [...list.peek(), make(12)];
+        await new Promise(r => setTimeout(r, 180));
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const s = document.querySelector<HTMLElement>("#thr-img .orbit-thread-stream")!;
+        const b = s.getBoundingClientRect();
+        const m4 = s.querySelector<HTMLElement>('[data-item="m4"]')!.getBoundingClientRect();
+        const imgH = s.querySelector<HTMLImageElement>('[data-item="m2"] img')!.getBoundingClientRect().height;
+        const holdOk = m4.bottom > b.top + 5 && m4.top < b.bottom - 5 && Math.abs(m4.top - b.top) < 12;
+        const latestShown = document.querySelector("#thr-img .orbit-thread-latest-wrap") !== null;
+
+        const m3Top = s.scrollTop + (s.querySelector<HTMLElement>('[data-item="m3"]')!.getBoundingClientRect().top - b.top);
+        s.scrollTop = m3Top;
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const m3Before = Math.round(s.querySelector<HTMLElement>('[data-item="m3"]')!.getBoundingClientRect().top - b.top);
+        list.value = [...list.peek(), make(13)];
+        const above = s.querySelector<HTMLElement>('[data-item="m1"] .orbit-thread-entry-body')!;
+        const aboveBlock = document.createElement("div");
+        aboveBlock.style.height = "180px";
+        above.append(aboveBlock);
+        const below = s.querySelector<HTMLElement>('[data-item="m7"] .orbit-thread-entry-body')!;
+        const belowBlock = document.createElement("div");
+        belowBlock.style.height = "180px";
+        below.append(belowBlock);
+        await new Promise(r => setTimeout(r, 120));
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const m3After = Math.round(s.querySelector<HTMLElement>('[data-item="m3"]')!.getBoundingClientRect().top - b.top);
+        return { imgH: Math.round(imgH), holdOk, latestShown, m3Before, m3After };
+      });
+      assert.ok(lateImageAndReply.imgH >= 200, `late image did not load: ${JSON.stringify(lateImageAndReply)}`);
+      assert.equal(lateImageAndReply.holdOk, true, `lost m4 after late image and incoming reply: ${JSON.stringify(lateImageAndReply)}`);
+      assert.equal(lateImageAndReply.latestShown, true);
+      assert.ok(Math.abs(lateImageAndReply.m3After - lateImageAndReply.m3Before) <= 2, `scrolled-up reader moved: ${JSON.stringify(lateImageAndReply)}`);
+
+      await screen.run(() => {
+        orbit.clear();
+        const text = "核对鸻鹬类物种页的翅长与体重标注。".repeat(6);
+        const list = orbit.state(Array.from({ length: 5 }, (_, i) => ({
+          id: `m${i}`,
+          author: { name: "林澈", kind: "person" as const },
+          at: "2026-12-28T16:20:00+08:00",
+          body: {
+            key: `w${i}`,
+            draw(el: HTMLElement, life: { after(ms: number, run: () => void): void; own(end: () => void): void }) {
+              life.after(300, () => {
+                const p = el.ownerDocument.createElement("p");
+                p.className = "orbit";
+                p.textContent = `#${i} ${text}`;
+                el.replaceChildren(p);
+              });
+              life.own(() => el.replaceChildren());
+            },
+          },
+        })));
+        orbit.stand("thr-write", () => orbit.h(orbit.Thread, {
+          label: ["输入释放", "Write releases hold"],
+          entries: list.value,
+          at: "m1",
+          composer: {
+            mount(el, life) {
+              const ta = el.ownerDocument.createElement("textarea");
+              ta.className = "orbit";
+              ta.rows = 2;
+              el.append(ta);
+              life.own(() => el.replaceChildren());
+              return () => ta.focus();
+            },
+          },
+        }), "width:420px;height:385px");
+      });
+      await screen.click(await screen.at("#thr-write textarea"));
+      await screen.type("正在回复");
+      const afterWrite = await screen.run(async () => {
+        await new Promise(r => setTimeout(r, 420));
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const s = document.querySelector<HTMLElement>("#thr-write .orbit-thread-stream")!;
+        return { top: Math.round(s.scrollTop), max: s.scrollHeight - s.clientHeight, text: document.querySelector<HTMLTextAreaElement>("#thr-write textarea")!.value };
+      });
+      assert.equal(afterWrite.text, "正在回复");
+      assert.ok(afterWrite.max > 200, `late bodies did not expand: ${JSON.stringify(afterWrite)}`);
+      assert.equal(afterWrite.top, 0, `writing in composer must release opening hold: ${JSON.stringify(afterWrite)}`);
     },
   },
 ];

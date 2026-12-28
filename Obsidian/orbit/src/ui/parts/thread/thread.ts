@@ -336,12 +336,18 @@ export const Thread = component({
     if (place) ui.host.keep.write(`threadSteps:${place}`, next);
   };
 
+  type Hold =
+    | { readonly kind: "end" }
+    | { readonly kind: "at" | "unread"; readonly id: string; focused: boolean };
+
   let wasStreaming = false;
   let prevSig = "";
   let prevStatus = ui.props.peek().status;
-  let positioned = false;
-  let userScrolled = false;
+  let holding = true;
+  let holdTarget: Hold | null = null;
   let expectedScroll: number | null = null;
+  let lastScrollTop = 0;
+  let lastMaxScroll = 0;
   let composerFocusHandle: (() => void) | null = null;
   let pendingFocus: null | "reopen" | "composer" | "latest" = null;
 
@@ -350,11 +356,69 @@ export const Thread = component({
   let watched: ReturnType<Life["sizes"]> | null = null;
   const observedItems = new Set<HTMLElement>();
 
+  const beginHold = () => {
+    holding = true;
+    holdTarget = null;
+    expectedScroll = null;
+  };
+
+  const releaseHold = () => {
+    holding = false;
+    holdTarget = null;
+  };
+
   const setScroll = (el: HTMLElement, top: number) => {
-    const clamped = Math.max(0, Math.min(top, Math.max(0, el.scrollHeight - el.clientHeight)));
-    el.scrollTop = clamped;
-    expectedScroll = el.scrollTop;
+    const max = Math.max(0, el.scrollHeight - el.clientHeight);
+    const clamped = Math.max(0, Math.min(top, max));
+    const moved = Math.abs(el.scrollTop - clamped) >= 0.5;
+    const browserClamped = Math.abs(el.scrollTop - lastScrollTop) >= 0.5;
+    if (moved) el.scrollTop = clamped;
+    if (moved || browserClamped || expectedScroll !== null) expectedScroll = el.scrollTop;
+    lastScrollTop = el.scrollTop;
+    lastMaxScroll = max;
     if (Math.abs(scrollTop.peek() - el.scrollTop) >= 0.5) scrollTop.value = el.scrollTop;
+  };
+
+  const applyHold = (el: HTMLElement) => {
+    if (!holding) return;
+    const { entries, firstUnread, at } = ui.props.peek();
+    if (entries.length === 0) return;
+    if (holdTarget === null) {
+      const target = openingTarget(entries, firstUnread, at);
+      holdTarget = target.kind === "end"
+        ? { kind: "end" }
+        : { kind: target.kind, id: target.id, focused: false };
+    }
+    const held = holdTarget;
+    if (held.kind === "end") {
+      followBottom.value = true;
+      showLatest.value = false;
+      setScroll(el, el.scrollHeight);
+      return;
+    }
+    const index = entries.findIndex(entry => entry.id === held.id);
+    if (index < 0) {
+      releaseHold();
+      return;
+    }
+    followBottom.value = false;
+    let node: HTMLElement | null = null;
+    for (const item of el.querySelectorAll<HTMLElement>("[data-item]")) {
+      if (item.dataset.item === held.id) { node = item; break; }
+    }
+    if (node) {
+      const offset = el.scrollTop + (node.getBoundingClientRect().top - el.getBoundingClientRect().top);
+      setScroll(el, offset);
+      if (held.kind === "at" && (!held.focused || el.ownerDocument.activeElement === el.ownerDocument.body)) {
+        const article = node.querySelector<HTMLElement>("[data-entry]");
+        if (article) {
+          held.focused = true;
+          article.focus({ preventScroll: true });
+        }
+      }
+    } else {
+      setScroll(el, heights.top(index));
+    }
   };
 
   const focusComposer = (): boolean => {
@@ -387,7 +451,7 @@ export const Thread = component({
   const scrollToBottom = () => {
     const el = streamRef.current;
     if (!el) return;
-    userScrolled = true;
+    releaseHold();
     followBottom.value = true;
     showLatest.value = false;
     setScroll(el, el.scrollHeight);
@@ -442,6 +506,11 @@ export const Thread = component({
     if (!pairs.length) return;
     const anchor = heights.at(el.scrollTop);
     const { changed, moved } = heights.measure(pairs, anchor);
+    if (holding) {
+      applyHold(el);
+      if (changed && fromObserver) layoutTick.value = layoutTick.peek() + 1;
+      return;
+    }
     if (!changed) return;
     if (followBottom.peek()) {
       setScroll(el, el.scrollHeight);
@@ -463,17 +532,14 @@ export const Thread = component({
       resolvedOpen.value = false;
       showLatest.value = false;
       announcement.value = "";
-      positioned = false;
-      userScrolled = false;
-      expectedScroll = null;
+      beginHold();
       prevSig = "";
       wasStreaming = false;
       seedPosition(entries, firstUnread, at);
     } else if (at !== currentAt) {
       currentAt = at;
       if (at) {
-        positioned = false;
-        userScrolled = false;
+        beginHold();
         seedPosition(entries, firstUnread, at);
       }
     }
@@ -485,22 +551,24 @@ export const Thread = component({
       watched = null;
       observedItems.clear();
       observedStreamEl = el;
-      positioned = false;
+      beginHold();
       if (el) {
         const streamLife = ui.life.child();
         stopStreamWatch = () => streamLife.end();
+        const releaseOnGesture = () => {
+          releaseHold();
+          expectedScroll = null;
+        };
+        streamLife.on(el, "wheel", releaseOnGesture, { passive: true });
+        streamLife.on(el, "touchstart", releaseOnGesture, { passive: true });
         if (el.clientHeight > 0) viewHeight.value = el.clientHeight;
         streamLife.size(el, ({ height }) => {
           if (height <= 0) return;
           if (Math.abs(viewHeight.peek() - height) >= 0.5) viewHeight.value = height;
-          if (followBottom.peek()) {
+          if (holding) {
+            applyHold(el);
+          } else if (followBottom.peek()) {
             setScroll(el, el.scrollHeight);
-          } else {
-            const near = isNearBottom(el.scrollTop, el.clientHeight, el.scrollHeight);
-            if (near) {
-              followBottom.value = true;
-              showLatest.value = false;
-            }
           }
         });
         watched = streamLife.sizes(measured => {
@@ -534,27 +602,9 @@ export const Thread = component({
         if (id && h > 0) initialPairs.push([id, h]);
       }
 
-      if (!positioned) {
+      if (holding) {
         if (initialPairs.length) heights.measure(initialPairs, 0);
-        const target = openingTarget(entries, firstUnread, at);
-        if (target.kind !== "end") {
-          const node = items.find(item => item.dataset.item === target.id);
-          if (node) {
-            positioned = true;
-            const offset = el.scrollTop + (node.getBoundingClientRect().top - el.getBoundingClientRect().top);
-            setScroll(el, offset);
-            followBottom.value = isNearBottom(el.scrollTop, el.clientHeight, el.scrollHeight);
-            if (target.kind === "at") {
-              node.querySelector<HTMLElement>("[data-entry]")?.focus({ preventScroll: true });
-            }
-          } else {
-            setScroll(el, heights.top(target.index));
-          }
-        } else {
-          positioned = true;
-          setScroll(el, el.scrollHeight);
-          followBottom.value = isNearBottom(el.scrollTop, el.clientHeight, el.scrollHeight);
-        }
+        applyHold(el);
       } else {
         syncMeasurements(el, initialPairs, false);
       }
@@ -564,9 +614,9 @@ export const Thread = component({
     const last = entries.at(-1);
     const sig = `${entries.length}:${last?.id ?? ""}:${last?.body.key ?? ""}:${Boolean(last?.block)}`;
     if (sig !== prevSig) {
-      const hadPrev = prevSig !== "";
+      const hadEntries = prevSig !== "" && !prevSig.startsWith("0:");
       prevSig = sig;
-      if (hadPrev && el) {
+      if (hadEntries && el) {
         if (followBottom.peek()) {
           setScroll(el, el.scrollHeight);
         } else {
@@ -590,21 +640,22 @@ export const Thread = component({
     const el = streamRef.current;
     if (!el) return;
     const nowTop = el.scrollTop;
+    const max = Math.max(0, el.scrollHeight - el.clientHeight);
     const wasExpected = expectedScroll !== null && Math.abs(nowTop - expectedScroll) <= 2;
     expectedScroll = null;
+    const wasClamped = holding && max < lastMaxScroll - 1 && nowTop < lastScrollTop - 1 && Math.abs(nowTop - max) <= 2;
+    lastScrollTop = nowTop;
+    lastMaxScroll = max;
     if (Math.abs(scrollTop.peek() - nowTop) >= 0.5) scrollTop.value = nowTop;
+    if (wasExpected || wasClamped) return;
+    releaseHold();
     const near = isNearBottom(nowTop, el.clientHeight, el.scrollHeight);
-    if (!wasExpected) {
-      userScrolled = true;
-      followBottom.value = near;
-      if (near) showLatest.value = false;
-    } else if (!followBottom.peek()) {
-      followBottom.value = near;
-      if (near) showLatest.value = false;
-    }
+    followBottom.value = near;
+    if (near) showLatest.value = false;
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
+    releaseHold();
     if (composing(event)) return;
     const target = event.target as HTMLElement | null;
     if (target && (target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.isContentEditable)) return;
@@ -760,12 +811,12 @@ export const Thread = component({
     layoutTick.value;
 
     const drawStream = () => {
+      heights.setKeys(entries.map(e => e.id));
       const useWindow = entries.length > VIRTUALIZE_AFTER;
       let slice = entries;
       let padTop = 0;
       let padBottom = 0;
       if (useWindow) {
-        heights.setKeys(entries.map(e => e.id));
         const [from, to] = seen(heights, scrollTop.value, viewHeight.value, BUFFER_ROWS);
         slice = entries.slice(from, to);
         padTop = heights.top(from);
@@ -800,6 +851,10 @@ export const Thread = component({
         role: "region",
         "aria-labelledby": ui.id("label"),
         onKeyDown,
+        onPointerDown: releaseHold,
+        onClick: releaseHold,
+        onInput: releaseHold,
+        onCompositionStart: releaseHold,
       },
       createElement("span", { class: "orbit", id: ui.id("label"), "data-unseen": "" }, ui.say(label)),
       createElement("div", ui.at("resolved"),
@@ -830,6 +885,10 @@ export const Thread = component({
       role: "region",
       "aria-labelledby": ui.id("label"),
       onKeyDown,
+      onPointerDown: releaseHold,
+      onClick: releaseHold,
+      onInput: releaseHold,
+      onCompositionStart: releaseHold,
     },
     createElement("span", { class: "orbit", id: ui.id("label"), "data-unseen": "" }, ui.say(label)),
     createElement("span", { class: "orbit", "data-unseen": "", role: "status", "aria-live": "polite" }, announcement.value),
