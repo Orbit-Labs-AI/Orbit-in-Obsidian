@@ -17,20 +17,29 @@ function sameRow<T>(a: ItemRow<T>, b: ItemRow<T>) {
 }
 
 export function reuseRows<T>(previous?: BoardRows<T>) {
-  const rows = new Map<string, ItemRow<T> | Head>()
+  const heads = new Map<string, Head>()
+  let items: Map<string, ItemRow<T>> | undefined
   if (previous) {
-    for (const row of previous.rows) rows.set(row.key, row)
-    for (const head of previous.groups) rows.set(head.key, head)
-    for (const head of previous.swimlanes) rows.set(head.key, head)
+    for (const row of previous.rows) if (row.kind !== "item") heads.set(row.key, row)
+    for (const head of previous.groups) heads.set(head.key, head)
+    for (const head of previous.swimlanes) heads.set(head.key, head)
   }
   return {
-    item(next: ItemRow<T>) {
-      const old = rows.get(next.key)
+    item(next: ItemRow<T>, index: number) {
+      if (!previous) return next
+      let old = previous.rows[index]
+      if (old?.key !== next.key) {
+        if (!items) {
+          items = new Map()
+          for (const row of previous.rows) if (row.kind === "item") items.set(row.key, row)
+        }
+        old = items.get(next.key)
+      }
       return old?.kind === "item" && sameRow(old, next) ? old : next
     },
     head(next: Head) {
-      const old = rows.get(next.key)
-      if (!old || old.kind === "item" || old.label !== next.label || old.count !== next.count || old.folded !== next.folded) return next
+      const old = heads.get(next.key)
+      if (!old || old.label !== next.label || old.count !== next.count || old.folded !== next.folded) return next
       const names = Object.keys(old.sums)
       return names.length === Object.keys(next.sums).length && names.every(name => old.sums[name] === next.sums[name]) ? old : next
     },

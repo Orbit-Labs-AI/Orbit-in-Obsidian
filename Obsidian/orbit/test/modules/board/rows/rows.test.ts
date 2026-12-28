@@ -142,3 +142,10 @@ test("A part returning across columns stays under the nearest matching ancestor 
     ["guide", ["人", "map"]],
   ])
 })
+
+test("Reordering flat rows keeps unchanged rows by key, not by index, even with punctuation in IDs", () => {
+  const records = ["item:0:x", "x", "context:⟨,⟩"].map((id, estimate) => ({ id, estimate, status: "open" }))
+  const first = boardRows(records, source, { version: 1 })
+  const next = boardRows(records, source, { version: 1, order: [{ field: "estimate", direction: "desc" }] }, first)
+  assert.ok(first.rows.every((row, i) => row === next.rows.at(-1 - i)))
+})

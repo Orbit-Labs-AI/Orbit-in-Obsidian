@@ -18,7 +18,7 @@ export function headKey(kind: Head["kind"], field: string, value: Value) {
 }
 
 export function itemKey(id: string, occurrence = 0) {
-  return JSON.stringify(["item", id, occurrence])
+  return "item:" + occurrence + ":" + id
 }
 
 function axis<T>(field: Field<T> | undefined, totals: () => Count) {
@@ -39,13 +39,13 @@ function axis<T>(field: Field<T> | undefined, totals: () => Count) {
   }
 }
 
-function attach<T>(bucket: Bucket<T>, node: Branch<T>, levels: boolean) {
+function attach<T>(bucket: Bucket<T>, node: Branch<T>, levels: boolean, path: Branch<T>[]) {
   if (!levels || !node.parent) {
     bucket.nodes.push(node)
     bucket.seen.add(node)
     return
   }
-  const path: Branch<T>[] = []
+  path.length = 0
   let next: Branch<T> | undefined = node
   while (next && !bucket.seen.has(next)) {
     path.push(next)
@@ -101,8 +101,9 @@ export function boardRows<T>(items: readonly T[], source: BoardSource<T>, view: 
     }
   }
   const tree = preorder(nodes)
+  const path: Branch<T>[] = []
   for (const node of levels ? tree : nodes) {
-    if (node.home) attach(byGroup.get(node.home.group)!.get(node.home.swimlane)!, node, levels)
+    if (node.home) attach(byGroup.get(node.home.group)!.get(node.home.swimlane)!, node, levels, path)
   }
 
   function head(kind: Head["kind"], value: Value, totals: Count, parent?: Head): Head {
@@ -145,6 +146,7 @@ export function boardRows<T>(items: readonly T[], source: BoardSource<T>, view: 
         hidden.folded += cell.count
         continue
       }
+      const contextKey = "context:" + JSON.stringify([view.group, group, view.swimlane, swimlane]) + ":"
       let collapsedAt = Infinity
       let cardLevel = Infinity
       for (const node of cell.nodes) {
@@ -154,7 +156,7 @@ export function boardRows<T>(items: readonly T[], source: BoardSource<T>, view: 
           if (!context) hidden.folded++
           continue
         }
-        const key = context ? JSON.stringify(["context", group, swimlane, node.id, node.occurrence]) : itemKey(node.id, node.occurrence)
+        const key = context ? contextKey + node.occurrence + ":" + node.id : itemKey(node.id, node.occurrence)
         const children = cell.children.get(node) ?? []
         const elsewhere: (Place & { id: string })[] = []
         if (!context) {
@@ -163,9 +165,9 @@ export function boardRows<T>(items: readonly T[], source: BoardSource<T>, view: 
           }
         }
         const row = reuse.item({
-          ...cell.place, kind: "item", key, id: node.id, item: node.item, context, home: node.home,
+          group, swimlane, kind: "item", key, id: node.id, item: node.item, context, home: node.home,
           level, path: node.path, children, elsewhere, folded: !!children.length && folded(key),
-        })
+        }, rows.length)
         collapsedAt = row.folded ? level : Infinity
         local.push(row)
         rows.push(row)
