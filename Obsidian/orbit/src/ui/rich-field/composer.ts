@@ -131,6 +131,7 @@ export class OrbitComposer extends Writer implements Composer {
     for (const { trigger, now } of lines) {
       trigger.strip!(now.picks, this.#strip.createDiv(), (id, value) => this.revalue(this.field.view, id, value), now);
     }
+    if (lines.length && this.field.view.hasFocus) this.life.after(0, () => this.#send.scrollIntoView({ block: "nearest" }));
   }
 
   #of(picks: readonly Picked[]): [Trigger, readonly Picked[]][] {
