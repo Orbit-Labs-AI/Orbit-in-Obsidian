@@ -572,4 +572,31 @@ export const fields: readonly Proof[] = [
     assert.deepEqual(await screen.run(() => (window as unknown as { pf1: { pendSaved: string[] } }).pf1.pendSaved.slice()), ["309"]);
     await screen.run(() => { delete (window as unknown as { pf1?: unknown }).pf1; });
   } },
+  { name: "picker list rows with notes and wrapped titles never overlap when scrolling", async run({ screen }) {
+    await screen.run(() => {
+      const v = orbit.state("");
+      const opts = Array.from({ length: 14 }, (_, i) => ({
+        id: "t" + i,
+        label: ["整理二〇二六年春季鄱阳湖南矶湿地候鸟同步调查记录 " + i, "Spring migratory bird survey log and band check " + i] as const,
+        note: ["候鸟手册 / 第三章", "Migratory bird guide / Chapter 3"] as const,
+      }));
+      orbit.stand("pk-overlap", () => orbit.h(orbit.Picker, { label: ["前置任务", "Prerequisite"], options: opts, value: v, searchable: true }), "width:360px;padding:16px");
+    });
+    await screen.rest(40);
+    await screen.click(await screen.at("#pk-overlap .orbit-picker-trigger"));
+    await screen.rest(80);
+    const check = await screen.run(() => {
+      const rows = [...document.querySelectorAll<HTMLElement>(".orbit-picker-list-option")];
+      const overlaps: number[] = [];
+      const clipped: number[] = [];
+      for (let i = 0; i < rows.length; i += 1) {
+        const r = rows[i]!.getBoundingClientRect();
+        const b = rows[i]!.querySelector<HTMLElement>(".orbit-picker-list-body")!.getBoundingClientRect();
+        if (r.height + 1 < b.height) clipped.push(i);
+        if (i > 0 && r.top + 0.5 < rows[i - 1]!.getBoundingClientRect().bottom) overlaps.push(i);
+      }
+      return { count: rows.length, overlaps, clipped };
+    });
+    assert.deepEqual(check, { count: 14, overlaps: [], clipped: [] });
+  } },
 ];
