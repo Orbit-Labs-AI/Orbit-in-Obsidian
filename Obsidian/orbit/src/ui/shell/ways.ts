@@ -36,9 +36,9 @@ export function ask({ orbit, note, dialogs, open }: Offers, { data: { invokes, i
 }
 const offered = (offers: Offers, way: AnyWay, about?: Json) => !(ask(offers, way, about) instanceof Refusal);
 
-/** The lines of all modules for the menu of one place, or all `commands` that can work now. `about` is what the menu belongs to; it is laid over the input of the way. */
+/** The lines of all modules for the menu of one place, or all `commands` or signs of the `ribbon` that can work now. `about` is what the menu belongs to; it is laid over the input of the way. */
 export function linesOf(offers: Offers, ways: readonly AnyWay[], at: string, about: Json | undefined, press: Press): readonly Line[] {
-  return ways.filter(way => (at === "commands" ? way.data.kind === "command" : way.data.kind === "menu" && way.data.at === at) && offered(offers, way, about)).map((way): Line => {
+  return ways.filter(way => (at === "commands" ? way.data.kind === "command" : at === "ribbon" ? way.data.kind === "ribbon" : way.data.kind === "menu" && way.data.at === at) && offered(offers, way, about)).map((way): Line => {
     const { data } = way;
     return {
       id: way.id, label: pair(data.name ?? data.invokes.name), icon: data.icon, order: data.order,

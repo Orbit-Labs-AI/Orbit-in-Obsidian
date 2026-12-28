@@ -228,3 +228,14 @@ export const SettingCause = component({
   createElement("p", ui.at("says"), ui.say(says)),
   act && createElement("div", ui.at("act"), act),
   fine.length > 0 && createElement("ul", ui.at("fine"), fine.map((one, index) => createElement("li", { ...ui.at("looked"), key: index }, createElement(Icon, { name: "check" }), createElement("span", null, ui.say(one)))))));
+
+export const SettingWays = component({
+  id: "setting-ways",
+  name: ["可以打开的地方", "Ways in"],
+  purpose: ["首页上现在能打开的视图，带图标和文字。", "What can be opened now, with sign and words, on the first page."],
+  props: { children: s.optional(s.slot()) },
+  words: {},
+  role: "group",
+  keys: [],
+  states: { rest: ["平时", "At rest"] },
+}, ui => ({ children }) => createElement("div", ui.at(), children));
