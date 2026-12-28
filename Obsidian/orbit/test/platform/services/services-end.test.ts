@@ -32,6 +32,8 @@ async function on(work: (context: Context, turn: Speaker) => unknown) {
   await world.finish(orbit.part("holder").start());
   return {
     kit, context, answer, run: <T>(work: PromiseLike<T>) => world.finish(work),
+    speaker: (signal: AbortSignal) => orbit.as({ person: "me" }, "automatic", signal),
+    stop: () => orbit.part("holder").stop(),
     go: () => world.finish(orbit.me.call(go, {})),
     off: () => world.finish(orbit.me.call(switchModule, { module: "holder", on: false, for: "person" }, { press: orbit.press() })),
     close: async () => { await world.finish(orbit.close()); await kit.dispose(); },
@@ -95,6 +97,34 @@ test("what arrives after the module went off is not handed over", async () => {
   answer.resolve("SYNTHETIC-KEY");
   await late;
   await close();
+});
+
+test("a key is neither written nor deleted once its module went off while the call was on its way", async () => {
+  for (const value of ["NEW-KEY", null]) {
+    const { kit, context, stop, close } = await on(() => {});
+    await kit.secrets.service.set("model", "SYNTHETIC-KEY");
+    const late = assert.rejects(context.use(secrets).set("model", value), { code: "off" });
+    const stopping = stop();
+    await late;
+    await stopping;
+    assert.equal(await kit.secrets.service.get("model"), "SYNTHETIC-KEY");
+    await close();
+  }
+});
+
+test("a service taken with the turn of another module ends with either of the two", async () => {
+  for (const first of ["module", "turn"]) {
+    const { kit, context, speaker, stop, close } = await on(() => {});
+    kit.workers.register("long", () => {});
+    const turn = new AbortController(), foreign = speaker(turn.signal);
+    const channel: WorkerChannel = context.use(workers, foreign).start("long", never), pages = context.use(files, foreign);
+    assert.equal(kit.workers.activeCount, 1);
+    if (first === "module") await stop(); else turn.abort();
+    assert.equal(kit.workers.activeCount, 0);
+    assert.throws(() => channel.post("x"), { code: "stopped" });
+    await assert.rejects(pages.write("late.txt", null, "late"), { code: "stopped" });
+    await close();
+  }
 });
 
 test("a handle lives as long as whoever asked: the operation that is named, otherwise the module, not the job that happens to run", async () => {
