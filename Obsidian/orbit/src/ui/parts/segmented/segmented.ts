@@ -48,24 +48,33 @@ export const Segmented = component({
     event.preventDefault();
     all[(to + all.length) % all.length]!.focus();
   };
-  let told = false;
+  /** Asked again at the moment of the choice: the caller may have blocked it or taken it away since it was drawn. */
+  const pick = (id: string) => {
+    const { options, value, onPick } = ui.props.peek(), option = options.find(option => option.id === id);
+    if (!option || option.blocked) return;
+    value.value = id;
+    onPick?.(id);
+  };
+  let told = false, had: HTMLElement | null = null;
   ui.drawn(() => {
+    const { activeElement, body } = group.current!.ownerDocument;
+    if (had && !had.isConnected && activeElement === body) group.current!.querySelector<HTMLElement>("[role=radio][tabindex='0']")?.focus({ preventScroll: true });
     if (told || !group.current) return;
     told = true;
     hint(ui.ground, ui.life, group.current, { at: target => target.closest<HTMLElement>("[role=radio]"), text: part => { const reason = ui.props.peek().options[buttons().indexOf(part)]?.blocked; return reason ? ui.say(reason) : null; } });
   });
-  return ({ label, options, value, along, onPick }) => {
+  return ({ label, options, value, along }) => {
     const chosen = options.findIndex(option => option.id === value.value);
-    return createElement("div", { ...ui.at(undefined, { along }), ref: group, role: "radiogroup", "aria-labelledby": ui.id("label"), onKeyDown: byKey },
+    return createElement("div", { ...ui.at(undefined, { along }), ref: group, role: "radiogroup", "aria-labelledby": ui.id("label"), onKeyDown: byKey, onFocusIn: (event: FocusEvent) => { had = event.target as HTMLElement; } },
       createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)),
       options.map((option, index) => createElement("button", {
         ...ui.at("option", { blocked: Boolean(option.blocked) }), key: option.id, type: "button", role: "radio", "aria-checked": index === chosen,
         "aria-disabled": option.blocked ? true : undefined, "aria-describedby": option.blocked ? ui.id(`why-${option.id}`) : undefined, tabIndex: index === Math.max(0, chosen) ? 0 : -1, "data-first": index === chosen && along === "column" ? "" : undefined,
-        onClick: () => { if (option.blocked) return; value.value = option.id; onPick?.(option.id); },
+        onClick: () => pick(option.id),
       },
       along === "column" && createElement("i", ui.at("ring")),
       option.icon && createElement(Icon, { name: option.icon }),
-      createElement("span", { ...ui.at("words"), "data-words": ui.say(option.label) }, ui.say(option.label),
+      createElement("span", ui.at("words"), createElement("span", { ...ui.at("name"), "data-words": ui.say(option.label) }, ui.say(option.label)),
         option.count !== undefined && createElement("span", ui.at("count"), " ", option.count),
         option.note && along === "column" && createElement("span", ui.at("note"), ui.say(option.note)),
         option.blocked && createElement("span", { ...ui.at("note"), id: ui.id(`why-${option.id}`), hidden: along === "row" }, ui.say(option.blocked))))));

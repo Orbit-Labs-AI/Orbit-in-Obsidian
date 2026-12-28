@@ -48,6 +48,35 @@ export const words: readonly Proof[] = [
     await screen.rest(300);
     assert.deepEqual([await says(), await slip(screen), (await heard(screen)).name], ["Marta Okafor负责，进行中，1月9日截止。", null, "负责人：Marta Okafor"]);
   } },
+  { name: "an open list follows what may be chosen: what was locked, removed or blocked meanwhile is not written, and the list says so", async run({ screen }) {
+    const seen: unknown[] = [];
+    for (const change of ["locked", "removed", "blocked"] as const) for (const by of ["keys", "pointer"] as const) {
+      await screen.run(() => {
+        const chosen = orbit.state("marta"), locked = orbit.state(false), options = orbit.state<readonly { id: string; label: readonly [string, string]; blocked?: readonly [string, string] }[]>([{ id: "marta", label: ["Marta", "Marta"] }, { id: "robin", label: ["周牧远", "Robin"] }]);
+        Object.assign(window, { chosen, locked, options });
+        orbit.stand("shelf", () => orbit.createElement(orbit.EditableWord, { name: ["负责人", "Assignee"], change: { options: options.value, value: chosen }, ...locked.value ? { locked: ["林澈锁定了它", "Locked"] as const } : {} }), "padding:20px");
+      });
+      await screen.key("Tab"); await screen.key("Enter"); await screen.rest(60);
+      await screen.key("ArrowDown");
+      const at = await screen.at(".orbit-layer [role=radio]", 1);
+      await screen.run((change: string) => {
+        const { locked, options } = window as unknown as { locked: { value: boolean }; options: { value: readonly object[] } };
+        if (change === "locked") locked.value = true;
+        else options.value = change === "removed" ? options.value.slice(0, 1) : options.value.map((option, index) => index ? { ...option, blocked: ["这一周不在", "Away this week"] } : option);
+      }, change);
+      await screen.rest(60);
+      const says = await slip(screen), inside = await screen.run(() => document.querySelector(".orbit-layer")!.contains(document.activeElement));
+      if (by === "keys") await screen.key("Enter"); else await screen.click(at);
+      await screen.rest(300);
+      seen.push([change, by, says, inside, await screen.run(() => (window as unknown as { chosen: { value: string } }).chosen.value)]);
+      await screen.key("Escape");
+      await screen.rest(300);
+      seen.push(await slip(screen));
+      await screen.run(() => { orbit.clear(); });
+    }
+    const says = { locked: "林澈锁定了它", removed: "负责人Marta", blocked: "负责人Marta周牧远这一周不在" };
+    assert.deepEqual(seen, (["locked", "removed", "blocked"] as const).flatMap(change => ["keys", "pointer"].flatMap(by => [[change, by, says[change], true, "marta"], null])));
+  } },
   { name: "a word with two values turns at a press, and its sentence follows in both languages", async run({ screen }) {
     await shelf(screen, "editable-word", 1);
     const at = await screen.at("#shelf .orbit-editable-word");
@@ -96,15 +125,26 @@ export const words: readonly Proof[] = [
     assert.equal(await slip(screen), null);
   } },
   { name: "choosing another option moves nothing, although the chosen one is bold", async run({ screen }) {
-    for (const language of ["zh", "en"] as const) {
-      await screen.run((language: "zh" | "en") => { orbit.clear(); orbit.speak(language); }, language);
-      await shelf(screen, "segmented", 0, "width:640px;padding:20px");
-      const places = () => screen.run(() => [...document.querySelectorAll("#shelf [role=radio]")].map(option => Math.round(option.getBoundingClientRect().left)));
+    const moved: unknown[] = [];
+    for (const language of ["zh", "en"] as const) for (const count of [false, true]) {
+      await screen.run((language: "zh" | "en", count: boolean) => {
+        orbit.clear();
+        orbit.speak(language);
+        const value = orbit.state("a");
+        orbit.stand("shelf", () => orbit.createElement(orbit.Segmented, { label: ["布局", "Layout"], value, options: ([["a", "目录", "Contents"], ["b", "表格", "Table"], ["c", "依赖图", "Dependency graph"]] as const).map(([id, zh, en]) => ({ id, label: [zh, en] as const, count: count ? 12 : undefined })) }), "width:640px;padding:20px");
+      }, language, count);
+      const places = () => screen.run(() => [...document.querySelectorAll("#shelf [role=radio]")].flatMap(option => { const { left, right } = option.getBoundingClientRect(); return [left, right]; }));
+      await screen.rest(60);
       const before = await places();
-      await screen.click(await screen.at("#shelf [role=radio]", 2));
-      assert.deepEqual([await places(), await screen.run(() => [...document.querySelectorAll("#shelf [role=radio]")].map(option => option.getAttribute("aria-checked")))], [before, ["false", "false", "true", "false"]]);
-      await screen.click(await screen.at("#shelf [role=radio]", 0));
+      for (const index of [1, 2, 0]) {
+        await screen.click(await screen.at("#shelf [role=radio]", index));
+        await screen.rest(30);
+        assert.equal(await screen.run(() => [...document.querySelectorAll("#shelf [role=radio]")].findIndex(option => option.getAttribute("aria-checked") === "true")), index);
+        const shift = Math.max(...(await places()).map((place, at) => Math.abs(place - before[at]!)));
+        if (shift > 0.1) moved.push({ language, count, index, shift });
+      }
     }
+    assert.deepEqual(moved, []);
   } },
   { name: "an option that cannot be chosen says why, stays reachable and is not chosen", async run({ screen }) {
     await shelf(screen, "segmented", 2);
