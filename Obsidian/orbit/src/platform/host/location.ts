@@ -62,7 +62,7 @@ export async function register(index: Local, here: Place, devices: readonly stri
       });
     },
     async written(path: string, text: string) {
-      if (witnessed || !path.startsWith("log/" + entry.device + "/")) return;
+      if (!path.startsWith("log/" + entry.device + "/") || (witnessed && !path.includes("/joined."))) return;
       const sum = await hash(text);
       await update(current => { current.proof = { path, sum }; });
       witnessed = true;
