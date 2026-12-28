@@ -40,7 +40,8 @@ const steps: [string, () => Promise<void>][] = [
     model = chosen.model;
     done(await call("model.choose", { model, ...level && { level } }, true));
   }],
-  ["the terms are shown, and with the yes of the person nothing stands in the way", async () => {
+  ["the account that pays is chosen, the terms are shown, and with the yes of the person nothing stands in the way", async () => {
+    done(await call("model.choose-account", { account }, true));
     const before = done(await call("model.status", {}));
     console.log("    " + JSON.stringify(before).slice(0, 900));
     assert.equal(before.blocked?.why, "consent");
