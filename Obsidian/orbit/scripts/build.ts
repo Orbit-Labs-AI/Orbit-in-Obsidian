@@ -1,8 +1,9 @@
 import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { builtinModules, isBuiltin } from "node:module";
+import { builtinModules } from "node:module";
 import { join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { build, type Metafile } from "esbuild";
+import { desktopPackage, layer } from "./policy.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const budgets = new Map([["main.js", 50_000], ["manifest.json", 2_000], ["styles.css", 10_000]]);
@@ -19,9 +20,9 @@ function checkPhoneGraph({ inputs }: Metafile) {
     if (seen.has(file)) return;
     seen.add(file);
     for (const edge of inputs[file].imports) {
-      if (edge.kind === "dynamic-import" && file.startsWith("src/platform/") && edge.path.startsWith("src/platform/desktop/")) continue;
+      if (edge.kind === "dynamic-import" && layer(file) === "platform" && layer(edge.path) === "desktop") continue;
       if (!edge.external) visit(edge.path);
-      else if (isBuiltin(edge.path) || edge.path.startsWith("node:") || edge.path.split("/")[0] === "electron") {
+      else if (desktopPackage(edge.path)) {
         throw new Error(`${file} imports ${edge.path} on the phone path`);
       }
     }
