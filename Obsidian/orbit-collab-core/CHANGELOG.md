@@ -38,6 +38,12 @@ Version 0.1.0 is in development: these are the changes since 0.0.9 (2026-10-29),
 | dev.2 | 2026-10-30 | — | Acceptance reminders, agent marks and ended votes as news in Orbit Notify; the comment bar follows the view. |
 | dev.1 | 2026-10-30 | — | Admins act at once; Orbit Identity's text width slider. |
 
+### Development build 0.1.0-dev.24 (in preparation)
+
+#### Fixes
+
+- **Orbit Sync**: When a copy replaces a note with one of the same size and keeps its modification time, automatic sync and **Sync now** send the new text instead of reporting success while the team still has the old text.
+
 ### Development build 0.1.0-dev.23 (2026-12-23)
 
 This build comes from a deep review of the whole suite, which repaired 1,020 defects; 739 of them were in earlier builds. The lists below sum them up in 500 entries, and [the complete list](CHANGELOG-0.1.0-dev.23.md) gives every single one a line of its own. What matters most to you:
@@ -1080,9 +1086,11 @@ You install nothing. When your inbox names the new version, restart Obsidian onc
 
 ### Process
 
+- **Suite**: A reviewed copy of the Git hooks protects every worktree of the clone, and the merge checks inspect every commit again (dev.24).
 - **Suite**: Establishes a 5-tier verification suite including a seeded formal state-machine model checker (`formal-*.test.mjs`), adversarial corner-case suite (`corner-cases.test.mjs`), 10k-record stress and performance gate (`stress-perf.test.mjs`), and a 10-hop hidden Obsidian E2E journey (`95-journey-team-full.mjs`): `3,905 / 3,905` offline tests PASS across 365 suites (`ORBIT_REQUIRE_DEV20=1`), `32 / 32` release-policy tests PASS, `10 / 10` `build.mjs --check` PASS (with static dynamic-`require` guard), `0` comments across 952 files, and all 8 live-E2E root causes plus 9 polish items fixed and verified 100% green (`43 / 43` combined verified Team hidden E2E scenarios including 10-hop `journey-team-full` `26/26`, `split-view` `81/81`, `board` `72/72`, `kit` `61/61`, `notify-senders` `15/15`, `board-tabs` `12/12`, `board-message-board` `30/30`, `comments-sidebar` `15/15`, `qa-visual`, `qa-bridge`, plus 9/9 recaptured `新手指南` screenshots) (dev.20).
 - **Suite**: Orbit in Obsidian moved to the repository Orbit-Labs-AI/Orbit-in-Obsidian with its history and tags: releases are published there, the one-step installers download from it, and the documentation names it, its branches and the Personal edition's guide on its own branch (dev.19).
 - **Suite**: A rule test fails when a plugin adds a key to the page property model, so a new page property needs the maintainer's approval (dev.17).
+- **Suite**: The README distinguishes released editions from development work and links to private reporting instructions and the code of conduct (dev.24).
 - **Suite**: The suite's source holds no comments: 12,451 comments were removed from 416 files with each file proven to keep its code, and the rules that comments held are tests named after the rule, byte budgets and shrink-only allow-lists (dev.12).
 - **Suite**: One command, `pnpm --dir Obsidian/orbit-collab-core test`, runs every test folder of the suite with a 60-second timeout per test, and a timer left armed after a file's last test fails that file (dev.12).
 - **Suite**: The repository has a structured bilingual documentation library (`docs/human/` for people in English and Chinese, `docs/agent/` for agents), and every feature, setting or bridge change updates both and the members' guides in the same round (dev.9).
@@ -1093,6 +1101,7 @@ You install nothing. When your inbox names the new version, restart Obsidian onc
 
 ### For developers and agents
 
+- **Suite**: The unified plugin can be built from a verified tag and attested before a maintainer reviews a release draft; publication remains manual (dev.24).
 - **Suite**: Identity's `api.reviews.pageOf(id)` returns the live page whose agent callout carries a review decision's hook; `boundDecision` binds a review decision to a deleted page only while no live page carries its hook, and `reviewPage(app, record)` gives that page before the rationale's (dev.22).
 - **Suite**: `lifecycle.scan` reports `unused-file` (written `derived`) for a file without a user outside the attachment folder and the registries' folders, as `lifecycle.health` does, never lists the private folder of `protection.json` or `orbit-member-folder.json`, and hides a ballot, reply or reaction whose owner was purged (dev.22).
 - **Suite**: Development build 0.1.0-dev.22 is orbit-collab at the commit tagged orbit-collab-v0.1.0-dev.22, after pull request #17; the byte budgets of five bundles rise by 474 to 1,914 bytes for these fixes, and the rule test of the language links accepts links that start with `./` (dev.22).
