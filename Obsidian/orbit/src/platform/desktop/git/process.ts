@@ -74,8 +74,6 @@ function environment(network = false) {
 
 export interface Run {
   signal?: AbortSignal | undefined;
-  walk?: boolean;
-  batch?: boolean;
   network?: boolean;
   input?: string | Uint8Array | undefined;
   limit?: number;
@@ -93,10 +91,7 @@ interface Options {
 }
 
 const groups = new Set<number>();
-class Slots {
-  active = 0;
-  queue = new Set<() => void>();
-}
+
 
 function signalGroup(pid: number, signal: NodeJS.Signals | 0) {
   try { return process.kill(-pid, signal); }
@@ -133,9 +128,7 @@ export class GitProcess {
   readonly root: string;
   readonly #options: Options;
   readonly #lifetime = new AbortController();
-  readonly #walks = new Slots();
-  readonly #commands = new Slots();
-  readonly #batches = new Slots();
+  readonly #queue = new Set<() => void>();
   readonly #running = new Set<Promise<void>>();
 
   constructor(root: string, options: Options = {}) {
@@ -153,39 +146,37 @@ export class GitProcess {
     if (signal?.aborted) throw new GitError("cancelled");
   }
 
-  async #acquire(signal: AbortSignal, slots: Slots) {
+  async #acquire(signal: AbortSignal) {
     this.check(signal);
-    if (slots.active >= (slots === this.#walks ? 3 : this.#options.concurrency ?? 1)) {
+    if (this.stats.active >= (this.#options.concurrency ?? 4)) {
       await new Promise<void>((resolve, reject) => {
         const enter = () => {
           signal.removeEventListener("abort", cancel);
-          slots.queue.delete(enter);
+          this.#queue.delete(enter);
           resolve();
         };
         const cancel = () => {
-          slots.queue.delete(enter);
+          this.#queue.delete(enter);
           reject(new GitError(this.#lifetime.signal.aborted ? "disposed" : "cancelled"));
         };
-        slots.queue.add(enter);
+        this.#queue.add(enter);
         signal.addEventListener("abort", cancel, { once: true });
       });
     } else {
-      slots.active++;
       this.stats.active++;
       this.stats.peak = Math.max(this.stats.peak, this.stats.active);
     }
   }
 
-  #release(slots: Slots) {
-    const enter = slots.queue.values().next().value;
+  #release() {
+    const enter = this.#queue.values().next().value;
     if (enter) enter();
-    else { slots.active--; this.stats.active--; }
+    else this.stats.active--;
   }
 
   async *stream(args: string[], options: Run = {}): AsyncGenerator<Buffer> {
     const signal = options.signal ? AbortSignal.any([this.#lifetime.signal, options.signal]) : this.#lifetime.signal;
-    const slots = options.walk ? this.#walks : options.batch ? this.#batches : this.#commands;
-    await this.#acquire(signal, slots);
+    await this.#acquire(signal);
     let child;
     try {
       this.check(signal);
@@ -195,7 +186,7 @@ export class GitProcess {
         detached: process.platform !== "win32", windowsHide: true, stdio: "pipe",
       });
     } catch (error) {
-      this.#release(slots);
+      this.#release();
       throw error instanceof GitError ? error : new GitError("failed");
     }
     this.stats.starts++;
@@ -254,7 +245,7 @@ export class GitProcess {
         if (error?.kind === "no-git" && !await stat(this.root).then(s => s.isDirectory(), () => false)) error = new GitError("not-repository");
         if (/^warning: ignoring broken ref|^error: (?:inflate|object .* is corrupt)/im.test(stderr)) error ??= new GitError("damaged");
         if (inputFailed) error ??= new GitError("failed");
-        this.#release(slots);
+        this.#release();
         resolve();
       });
     });

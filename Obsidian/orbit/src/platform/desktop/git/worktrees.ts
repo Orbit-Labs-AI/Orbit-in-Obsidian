@@ -14,24 +14,22 @@ export interface Worktree {
 }
 
 export async function* worktrees(git: GitProcess, signal?: AbortSignal) {
-  const frames = new Frames(git.stream(["worktree", "list", "--porcelain", "-z"], { signal, walk: true }));
+  const frames = new Frames(await git.read(["worktree", "list", "--porcelain", "-z"], { signal }));
   let current: Worktree | undefined;
-  try {
-    for (let field; (field = await frames.field());) {
-      git.check(signal);
-      const record = decode(field);
-      if (record.startsWith("worktree ")) {
-        current = { path: record.slice(9), head: null, branch: null, bare: false, locked: false, prunable: false };
-      } else if (!current) throw new GitError("damaged");
-      else if (!record) { yield current; current = undefined; }
-      else if (record.startsWith("HEAD ")) current.head = /^0+$/.test(record.slice(5)) ? null : oid(record.slice(5));
-      else if (record.startsWith("branch ")) current.branch = record.slice(7);
-      else if (record === "bare") current.bare = true;
-      else if (record.startsWith("locked")) current.locked = true;
-      else if (record.startsWith("prunable")) current.prunable = true;
-    }
-    if (current) throw new GitError("damaged");
-  } finally { await frames.close(); }
+  for (let field; (field = frames.field());) {
+    git.check(signal);
+    const record = decode(field);
+    if (record.startsWith("worktree ")) {
+      current = { path: record.slice(9), head: null, branch: null, bare: false, locked: false, prunable: false };
+    } else if (!current) throw new GitError("damaged");
+    else if (!record) { yield current; current = undefined; }
+    else if (record.startsWith("HEAD ")) current.head = /^0+$/.test(record.slice(5)) ? null : oid(record.slice(5));
+    else if (record.startsWith("branch ")) current.branch = record.slice(7);
+    else if (record === "bare") current.bare = true;
+    else if (record.startsWith("locked")) current.locked = true;
+    else if (record.startsWith("prunable")) current.prunable = true;
+  }
+  if (current) throw new GitError("damaged");
 }
 
 export async function addWorktree(git: GitProcess, recorder: Recorder, folder: string, commit: string, signal?: AbortSignal) {

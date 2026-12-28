@@ -4,6 +4,7 @@ import { diffOptions, Frames, oid, pathOf, raw, type Change } from "./format.ts"
 
 export interface HistoryOptions {
   after?: string;
+  offset?: number;
   paths?: readonly string[];
   lines?: ReadonlyMap<string, readonly number[]>;
   signal?: AbortSignal | undefined;
@@ -54,12 +55,12 @@ async function lineMap(git: GitProcess, head: string, paths: string[], signal?: 
       await load(names.slice(mid));
     };
     if (names.length > 1 && Buffer.byteLength(names.join("\0")) > (process.platform === "win32" ? 24000 : 96000)) return split();
-    const frames = new Frames(git.stream(["--literal-pathspecs", "log", "--format=", "--full-history", "--sparse", "--root",
-      "--diff-merges=separate", follow ? "-C50%" : "--no-renames", "--submodule=short", "--no-color", "--no-ext-diff",
-      "--no-textconv", "--text", "-U0", "--inter-hunk-context=0", "--full-index", head, "--", ...names], { signal }));
     let hunks: Hunk[] = [];
     try {
-      for (let row; (row = await frames.field(true, 10));) {
+      const frames = new Frames(await git.read(["--literal-pathspecs", "log", "--format=", "--full-history", "--sparse", "--root",
+        "--diff-merges=separate", follow ? "-C50%" : "--no-renames", "--submodule=short", "--no-color", "--no-ext-diff",
+        "--no-textconv", "--text", "-U0", "--inter-hunk-context=0", "--full-index", head, "--", ...names], { signal }));
+      for (let row; (row = frames.field(true, 10));) {
         if (row[0] === 105) {
           const index = /^index ([a-f0-9]+\.\.[a-f0-9]+)/.exec(row.toString());
           if (index) ranges.set(index[1]!, hunks = []);
@@ -72,7 +73,7 @@ async function lineMap(git: GitProcess, head: string, paths: string[], signal?: 
       if (!(error instanceof GitError) || ["disposed", "cancelled"].includes(error.kind)) throw error;
       if (names.length > 1 && !follow) return split();
       for (const name of names) failed.set(name, error.kind);
-    } finally { await frames.close(); }
+    }
     for (const name of names) loaded.add(name);
   }
   if (paths.length) await load(paths);
@@ -104,14 +105,20 @@ async function lineMap(git: GitProcess, head: string, paths: string[], signal?: 
     return prior ? line + delta : "invalid-input";
   };
 }
-async function* commits(git: GitProcess, head: string, { after, signal }: HistoryOptions) {
-  const args = ["log", "--root", "--pretty=raw", "--topo-order", "--always", "--no-show-signature", "--no-decorate", "--no-notes",
+async function* commits(git: GitProcess, head: string, { after, offset = 0, signal }: HistoryOptions) {
+  const args = ["--root", "--pretty=raw", "--topo-order", "--always", "--no-show-signature", "--no-decorate", "--no-notes",
     "--encoding=UTF-8", "--diff-merges=separate", ...diffOptions,
     after ? after + ".." + head : head, "--"];
-  const frames = new Frames(git.stream(args, { signal, walk: true }));
-  let current: Commit | undefined, changes: Change[] = [], count = 0;
-  try {
-    for (let field; (field = await frames.field(true));) {
+  for (let size = 20480; ; ) {
+    let frames: Frames;
+    try { frames = new Frames(await git.read(["log", "--skip=" + offset, "-n" + size, ...args], { signal })); }
+    catch (error) {
+      if (!(error instanceof GitError && error.kind === "output-limit" && size > 1)) throw error;
+      size >>= 1;
+      continue;
+    }
+    let current: Commit | undefined, changes: Change[] = [], count = 0;
+    for (let field; (field = frames.field(true));) {
       git.check(signal);
       if (!field.length) continue;
       let token = field.toString();
@@ -129,12 +136,14 @@ async function* commits(git: GitProcess, head: string, { after, signal }: Histor
         if (pos < 0) continue;
         token = token.slice(pos + 1);
       }
-      if (token.startsWith(":") && current) changes.push(await raw(token, frames));
+      if (token.startsWith(":") && current) changes.push(raw(token, frames));
       else throw new GitError("unsupported");
     }
     git.check(signal);
     if (current) yield current;
-  } finally { await frames.close(); }
+    if (count < size) return;
+    offset += count;
+  }
 }
 
 function replaced(changes: Change[]) {
@@ -149,6 +158,7 @@ function previous(change: Change, sources: Set<string>) {
 }
 
 export async function* history(git: GitProcess, head: string, options: HistoryOptions = {}) {
+  if (options.offset !== undefined && (!Number.isSafeInteger(options.offset) || options.offset < 0 || options.paths || options.lines)) throw new GitError("invalid-input");
   if (options.after) oid(options.after, head.length === 40 ? "sha1" : "sha256");
   if (options.lines) {
     if (options.after || options.paths) throw new GitError("invalid-input");

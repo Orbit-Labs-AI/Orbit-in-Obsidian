@@ -147,3 +147,23 @@ test("one line of a small page does not cost the comparison of rewritten bundles
   t.diagnostic("git log -M " + Math.round(plain) + " ms, library " + Math.round(own) + " ms");
   assert.ok(own < 5 * plain + 250);
 });
+
+test("all streams release Git before the first answer; object pages and interrupted raw walks continue at the next row", async t => {
+  const { root } = await lab(t);
+  feed(root, entry(1, "A", "first", "M 100644 inline note\ndata 3\nabc\n") + entry(2, "B", "next", "M 100644 inline note\ndata 3\ndef\n"));
+  const repo = await openGit(root), head = (await repo.head())!, base = (await all(repo.history(head)))[1]!.oid;
+  t.after(() => repo.dispose());
+  for (const rows of [repo.history(head), repo.tree(head), repo.refs(), repo.worktrees(), repo.diff(base, head), repo.objects([{ oid: head }])]) {
+    const first = await rows.next();
+    assert.ok(!first.done);
+    assert.equal(repo.stats.active, 0);
+    await rows.return(undefined);
+  }
+  assert.deepEqual((await all(repo.history(head, { offset: 1 }))).map(c => c.oid), [base]);
+  const start = repo.stats.starts;
+  const items = await all(repo.objects(Array.from({ length: 1025 }, (_, i) => ({ oid: i % 2 ? head : base, path: "note" }))));
+  assert.equal(repo.stats.starts - start, 2);
+  assert.equal(items.length, 1025);
+  assert.equal(items[1023]?.bytes.toString(), "def");
+  assert.equal(items[1024]?.bytes.toString(), "abc");
+});
