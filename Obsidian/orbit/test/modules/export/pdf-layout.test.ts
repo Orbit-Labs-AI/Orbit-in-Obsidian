@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { describe, it } from "node:test";
 import {
   BASE_CSS,
@@ -85,5 +87,14 @@ describe("PDF layout geometry, ranges, fonts, templates and print CSS repairs", 
     assert.match(BASE_CSS, /\.tweet-card__retry/);
     assert.match(BASE_CSS, /\.markdown-embed-title\)\{break-after:avoid/);
     assert.match(BASE_CSS, /\.markdown-embed-title\).*break-inside:avoid/);
+  });
+
+  it("draws a chevron on folded section headers and turns it when open", () => {
+    const css = fs.readFileSync(
+      path.resolve(import.meta.dirname, "../../../src/modules/export/pdf/styles.css"),
+      "utf8",
+    );
+    assert.match(css, /\.orbit-ui-section-header::after\s*\{[^}]*rotate\(-45deg\)/);
+    assert.match(css, /details\.orbit-ui-section\[open\]\s*>\s*\.orbit-ui-section-header::after\s*\{[^}]*rotate\(45deg\)/);
   });
 });

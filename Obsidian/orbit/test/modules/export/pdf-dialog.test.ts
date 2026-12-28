@@ -205,6 +205,65 @@ describe("exporting from the PDF dialog", () => {
     }
   });
 
+  it("changes segmented choices with arrow keys, Home, and End and moves focus and tabIndex", async () => {
+    const app = await dialogApp(["Set/One.md", "Set/Two.md"], { language: "en" });
+    try {
+      const dispatchKey = (target: HTMLElement, key: string) => {
+        const ev = new app.world.dom.window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+        target.dispatchEvent(ev);
+        return ev;
+      };
+
+      const portrait = app.button("Portrait");
+      const landscape = app.button("Landscape");
+      portrait.focus();
+      assert.equal(portrait.tabIndex, 0);
+      assert.equal(landscape.tabIndex, -1);
+
+      const evRight = dispatchKey(portrait, "ArrowRight");
+      assert.equal(evRight.defaultPrevented, true);
+      assert.equal(app.dialog.s.landscape, true);
+      assert.equal(landscape.getAttribute("aria-checked"), "true");
+      assert.equal(landscape.tabIndex, 0);
+      assert.equal(portrait.tabIndex, -1);
+      assert.equal(app.world.dom.document.activeElement, landscape);
+
+      dispatchKey(landscape, "ArrowLeft");
+      assert.equal(app.dialog.s.landscape, false);
+      assert.equal(portrait.getAttribute("aria-checked"), "true");
+
+      const light = app.button("Light");
+      const dark = app.button("Dark");
+      const asApp = app.button("As in the app");
+      light.focus();
+      dispatchKey(light, "End");
+      assert.equal(app.dialog.s.theme, "app");
+      assert.equal(asApp.getAttribute("aria-checked"), "true");
+      dispatchKey(asApp, "ArrowRight");
+      assert.equal(app.dialog.s.theme, "light");
+      dispatchKey(light, "ArrowDown");
+      assert.equal(app.dialog.s.theme, "dark");
+      assert.equal(dark.getAttribute("aria-checked"), "true");
+      dispatchKey(dark, "Home");
+      assert.equal(app.dialog.s.theme, "light");
+
+      const allPages = app.button("All");
+      const somePages = app.button("Some pages");
+      allPages.focus();
+      dispatchKey(allPages, "ArrowRight");
+      assert.equal(somePages.getAttribute("aria-checked"), "true");
+
+      const onePdf = app.button("One PDF");
+      const sepPdf = app.button("One PDF for each note");
+      onePdf.focus();
+      dispatchKey(onePdf, "ArrowRight");
+      assert.equal(app.dialog.s.multiMode, "separate");
+      assert.equal(sepPdf.getAttribute("aria-checked"), "true");
+    } finally {
+      app.world.dispose();
+    }
+  });
+
   it("keeps cached preview PDF bytes intact when PDF.js transfers its input buffer to a worker", async () => {
     const app = await dialogApp(["Set/One.md"]);
     try {

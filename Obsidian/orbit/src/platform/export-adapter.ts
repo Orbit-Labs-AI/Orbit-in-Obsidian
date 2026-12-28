@@ -10,6 +10,7 @@ import {
   TFolder,
   debounce,
   getFrontMatterInfo,
+  getLanguage,
   loadPdfJs,
   parseLinktext,
   parseYaml,
@@ -108,7 +109,6 @@ export interface PdfDesktopBackend {
   normalizePath(targetPath: string): string;
   joinPath(...parts: string[]): string;
   dirnamePath(targetPath: string): string;
-  readLegacyOrbitPdfData(vaultBasePath: string, configDir: string): Promise<Record<string, unknown> | null>;
 }
 
 export interface ExportNoteRef {
@@ -208,6 +208,7 @@ export interface ExportHostAdapter {
   debounce<T extends (...args: never[]) => void>(fn: T, waitMs: number, resetTimer?: boolean): DebouncedFn<T>;
   getActiveNote(): ExportNoteRef | null;
   getNoteByPath(notePath: string): ExportNoteRef | null;
+  resolveNote?(input: unknown): ExportNoteRef | null;
   listNotesInFolder(folderPath: string): ExportNoteRef[];
   readNoteMarkdown(note: ExportNoteRef): Promise<string>;
   getOpenNoteWidth(notePath: string): number | null;
@@ -244,13 +245,15 @@ interface VaultInternals {
     exists?(normalizedPath: string): Promise<boolean>;
     read?(normalizedPath: string): Promise<string>;
     write?(normalizedPath: string, data: string): Promise<void>;
+    readBinary?(normalizedPath: string): Promise<ArrayBuffer>;
+    writeBinary?(normalizedPath: string, data: ArrayBuffer): Promise<void>;
   };
 }
 
 interface AppInternals {
   isMobile?: boolean;
   plugins?: {
-    plugins?: Record<string, { settings?: { language?: string } } | undefined>;
+    plugins?: Record<string, { settings?: { language?: string }; api?: { preferences?(): { language?: string } | null } } | undefined>;
   };
   setting?: { activeTab?: unknown };
   metadataTypeManager?: {
@@ -261,6 +264,7 @@ interface AppInternals {
 
 interface MomentGlobal {
   (): { format(pattern: string): string };
+  locale?(): string;
 }
 
 function toNoteRef(file: TFile): ExportNoteRef {
@@ -329,18 +333,77 @@ class LifetimeBridge implements ExportRenderLifetime {
   }
 }
 
+const mentionedUnreadable = new WeakMap<App, Set<string>>();
+
+function isZhTag(language: string): boolean {
+  const norm = String(language || "zh-CN").trim().toLowerCase();
+  return norm === "zh" || norm.startsWith("zh-");
+}
+
 function resolveObsidianLanguage(app: App): string {
   const plugins = (app as unknown as AppInternals).plugins?.plugins;
   for (const id of ["orbit", "orbit-personal", "orbit-identity"]) {
-    const lang = plugins?.[id]?.settings?.language;
+    const owner = plugins?.[id];
+    const lang = typeof owner?.api?.preferences === "function"
+      ? owner.api.preferences()?.language
+      : owner?.settings?.language;
     if (typeof lang === "string" && lang && lang !== "auto") return lang;
   }
   try {
-    const stored = globalThis.window?.localStorage?.getItem?.("language");
-    if (stored) return stored;
+    const tag = typeof getLanguage === "function" ? getLanguage() : "";
+    if (typeof tag === "string" && tag.trim()) return tag.trim();
+  } catch {
+  }
+  try {
+    const vaultTag = (app.vault as unknown as VaultInternals).getConfig?.("language");
+    if (typeof vaultTag === "string" && vaultTag.trim()) return vaultTag.trim();
+  } catch {
+  }
+  try {
+    const stored = globalThis.window?.localStorage?.getItem?.("language") ?? globalThis.localStorage?.getItem?.("language");
+    if (typeof stored === "string" && stored.trim()) return stored.trim();
+  } catch {
+  }
+  try {
+    const mom = (globalThis as { moment?: MomentGlobal }).moment;
+    const locale = mom?.locale?.();
+    if (typeof locale === "string" && locale.trim()) return locale.trim();
   } catch {
   }
   return "zh-CN";
+}
+
+function fallbackHex12(bytes: Uint8Array): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (const b of bytes) {
+    h1 = Math.imul(h1 ^ b, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (b + 17), 0x85ebca6b) >>> 0;
+  }
+  return (h1.toString(16).padStart(8, "0") + h2.toString(16).padStart(8, "0")).slice(0, 12);
+}
+
+async function fingerprintBytes(bytes: Uint8Array): Promise<string> {
+  try {
+    const subtle = globalThis.crypto?.subtle;
+    if (subtle) {
+      const digest = await subtle.digest("SHA-256", bytes.slice());
+      return Array.from(new Uint8Array(digest).subarray(0, 6))
+        .map(b => b.toString(16).padStart(2, "0"))
+        .join("");
+    }
+  } catch {
+  }
+  return fallbackHex12(bytes);
+}
+
+function canonicalJson(text: string): string | null {
+  try {
+    const parsed = JSON.parse(text);
+    return isPlainObject(parsed) ? JSON.stringify(parsed) : null;
+  } catch {
+    return null;
+  }
 }
 
 export function createObsidianExportAdapter(plugin: Plugin): ExportHostAdapter {
@@ -348,7 +411,8 @@ export function createObsidianExportAdapter(plugin: Plugin): ExportHostAdapter {
   const vault = app.vault as unknown as App["vault"] & VaultInternals;
   const appInternals = app as unknown as AppInternals;
   let desktopPromise: Promise<PdfDesktopBackend> | null = null;
-  let lastRawJson: string | null = null;
+  let lastCanonicalJson: string | null = null;
+  let saveQueue: Promise<unknown> = Promise.resolve();
 
   const isMobileHost = (): boolean => Boolean(Platform.isMobile || appInternals.isMobile);
 
@@ -368,40 +432,103 @@ export function createObsidianExportAdapter(plugin: Plugin): ExportHostAdapter {
     return desktopPromise;
   };
 
-  const dataJsonPath = (): string => (vault.configDir || ".obsidian") + "/plugins/" + plugin.manifest.id + "/data.json";
+  const pluginFolder = (): string => plugin.manifest.dir || (vault.configDir || ".obsidian") + "/plugins/" + plugin.manifest.id;
+  const dataJsonPath = (): string => pluginFolder() + "/data.json";
 
-  const readOwnDataFile = async (): Promise<{ state: "ok" | "missing" | "unreadable"; root: Record<string, unknown> | null; raw: string | null }> => {
+  const keepUnreadable = async (fallbackRaw: string | null): Promise<string> => {
+    const adapter = vault.adapter;
+    const rel = dataJsonPath();
+    let copy = "";
+    let key = "unopened";
+    try {
+      let bytes: Uint8Array | null = null;
+      if (adapter?.readBinary) {
+        bytes = new Uint8Array(await adapter.readBinary(rel));
+      } else if (adapter?.read) {
+        bytes = new TextEncoder().encode(await adapter.read(rel));
+      } else if (fallbackRaw !== null) {
+        bytes = new TextEncoder().encode(fallbackRaw);
+      }
+      if (bytes && adapter?.exists) {
+        key = await fingerprintBytes(bytes);
+        const target = pluginFolder() + "/data.unreadable-" + key + ".json";
+        if (!(await adapter.exists(target))) {
+          if (adapter.writeBinary) {
+            const exact = bytes.slice();
+            await adapter.writeBinary(target, exact.buffer);
+          } else if (adapter.write) {
+            await adapter.write(target, new TextDecoder().decode(bytes));
+          } else {
+            throw new Error("Vault adapter cannot write backup.");
+          }
+        }
+        copy = target;
+      }
+    } catch {
+    }
+    let known = mentionedUnreadable.get(app);
+    if (!known) {
+      known = new Set<string>();
+      mentionedUnreadable.set(app, known);
+    }
+    const mentionKey = plugin.manifest.id + ":" + key + ":" + String(Boolean(copy));
+    if (!known.has(mentionKey)) {
+      known.add(mentionKey);
+      const name = plugin.manifest.name || plugin.manifest.id || "Orbit";
+      const zh = isZhTag(resolveObsidianLanguage(app));
+      const message = copy
+        ? (zh
+            ? name + "：设置文件读不出来，继续使用现在的设置。原文件已另存为 " + copy + "。"
+            : name + ": the settings file cannot be read, so the settings in use stay. The file was kept as " + copy + ".")
+        : (zh
+            ? name + "：设置文件读不出来，也无法另存一份，继续使用现在的设置，不会改动这个文件。"
+            : name + ": the settings file cannot be read and could not be copied, so the settings in use stay and the file is left alone.");
+      new Notice(message, 0);
+    }
+    return copy;
+  };
+
+  const readOwnDataFile = async (): Promise<{
+    state: "ok" | "missing" | "unreadable";
+    root: Record<string, unknown> | null;
+    canonical: string | null;
+    copy?: string;
+  }> => {
     const adapter = vault.adapter;
     const rel = dataJsonPath();
     if (adapter?.exists && adapter.read) {
       try {
         const exists = await adapter.exists(rel);
-        if (!exists) return { state: "missing", root: null, raw: null };
+        if (!exists) return { state: "missing", root: null, canonical: null };
         const raw = await adapter.read(rel);
-        if (!raw.trim()) return { state: "missing", root: null, raw };
+        if (!raw.trim()) return { state: "missing", root: null, canonical: null };
         try {
           const parsed = JSON.parse(raw);
-          if (!isPlainObject(parsed)) return { state: "unreadable", root: null, raw };
-          return { state: "ok", root: parsed, raw };
-        } catch {
-          try {
-            const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-            const backup = (vault.configDir || ".obsidian") + "/plugins/" + plugin.manifest.id + "/data.unreadable-" + stamp + ".json";
-            await adapter.write?.(backup, raw);
-          } catch {
+          if (!isPlainObject(parsed)) {
+            const copy = await keepUnreadable(raw);
+            return { state: "unreadable", root: null, canonical: null, copy };
           }
-          return { state: "unreadable", root: null, raw };
+          return { state: "ok", root: parsed, canonical: JSON.stringify(parsed) };
+        } catch {
+          const copy = await keepUnreadable(raw);
+          return { state: "unreadable", root: null, canonical: null, copy };
         }
       } catch {
+        const copy = await keepUnreadable(null);
+        return { state: "unreadable", root: null, canonical: null, copy };
       }
     }
     try {
       const loaded = await plugin.loadData();
-      if (loaded == null) return { state: "missing", root: null, raw: null };
-      if (!isPlainObject(loaded)) return { state: "unreadable", root: null, raw: null };
-      return { state: "ok", root: loaded, raw: JSON.stringify(loaded) };
+      if (loaded == null) return { state: "missing", root: null, canonical: null };
+      if (!isPlainObject(loaded)) {
+        const copy = await keepUnreadable(null);
+        return { state: "unreadable", root: null, canonical: null, copy };
+      }
+      return { state: "ok", root: loaded, canonical: JSON.stringify(loaded) };
     } catch {
-      return { state: "unreadable", root: null, raw: null };
+      const copy = await keepUnreadable(null);
+      return { state: "unreadable", root: null, canonical: null, copy };
     }
   };
 
@@ -419,14 +546,46 @@ export function createObsidianExportAdapter(plugin: Plugin): ExportHostAdapter {
       } catch {
       }
     }
-    const basePath = adapter?.basePath;
-    if (basePath) {
-      const desktop = await loadDesktop();
-      if (desktop) {
-        return desktop.readLegacyOrbitPdfData(basePath, configDir);
-      }
-    }
     return null;
+  };
+
+  const getNoteByPath = (notePath: string): ExportNoteRef | null => {
+    const found = app.vault.getAbstractFileByPath(notePath);
+    return found instanceof TFile && found.extension === "md" ? toNoteRef(found) : null;
+  };
+
+  const doSaveSettings = async (settings: PdfSettings): Promise<"ok" | "changed"> => {
+    const own = await readOwnDataFile();
+    if (own.state === "unreadable" && !own.copy) {
+      throw new Error("The settings were not saved: the settings file cannot be read, and no copy of it could be kept.");
+    }
+    if (own.state === "ok" && lastCanonicalJson !== null && own.canonical !== null && own.canonical !== lastCanonicalJson) {
+      lastCanonicalJson = own.canonical;
+      return "changed";
+    }
+    const nextRoot: Record<string, unknown> = { ...(own.root || {}), [EXPORT_DATA_KEY]: { ...settings } };
+    const wanted = JSON.stringify(nextRoot);
+    await plugin.saveData(nextRoot);
+    const adapter = vault.adapter;
+    if (adapter?.read) {
+      try {
+        const nowText = await adapter.read(dataJsonPath());
+        const nowCanonical = canonicalJson(nowText);
+        if (nowCanonical === wanted) {
+          lastCanonicalJson = nowCanonical;
+          return "ok";
+        }
+        if (nowCanonical !== null) {
+          lastCanonicalJson = nowCanonical;
+          return "changed";
+        }
+      } catch {
+        throw new Error("The settings were not saved: the settings file could not be written.");
+      }
+      throw new Error("The settings were not saved: the settings file could not be written.");
+    }
+    lastCanonicalJson = wanted;
+    return "ok";
   };
 
   return {
@@ -446,10 +605,10 @@ export function createObsidianExportAdapter(plugin: Plugin): ExportHostAdapter {
     async loadSettings(): Promise<ExportSettingsLoadResult> {
       const own = await readOwnDataFile();
       if (own.state === "unreadable") {
-        lastRawJson = null;
+        lastCanonicalJson = null;
         return { state: "unreadable", data: null };
       }
-      lastRawJson = own.raw;
+      lastCanonicalJson = own.canonical;
       const ownExport = own.root && isPlainObject(own.root[EXPORT_DATA_KEY]) ? own.root[EXPORT_DATA_KEY] : null;
       if (ownExport) {
         return { state: "ok", data: ownExport };
@@ -461,20 +620,10 @@ export function createObsidianExportAdapter(plugin: Plugin): ExportHostAdapter {
       return { state: "missing", data: null };
     },
 
-    async saveSettings(settings: PdfSettings): Promise<"ok" | "changed"> {
-      const own = await readOwnDataFile();
-      if (own.state === "unreadable") {
-        throw new Error("The settings were not saved: the settings file could not be written.");
-      }
-      if (lastRawJson !== null && own.raw !== null && own.raw !== lastRawJson) {
-        lastRawJson = own.raw;
-        return "changed";
-      }
-      const nextRoot: Record<string, unknown> = { ...(own.root || {}), [EXPORT_DATA_KEY]: { ...settings } };
-      await plugin.saveData(nextRoot);
-      const after = await readOwnDataFile();
-      lastRawJson = after.raw ?? JSON.stringify(nextRoot);
-      return "ok";
+    saveSettings(settings: PdfSettings): Promise<"ok" | "changed"> {
+      const run = saveQueue.then(() => doSaveSettings(settings));
+      saveQueue = run.catch(() => {});
+      return run;
     },
 
     registerSettingsTab(render) {
@@ -634,9 +783,24 @@ export function createObsidianExportAdapter(plugin: Plugin): ExportHostAdapter {
       return file instanceof TFile && file.extension === "md" ? toNoteRef(file) : null;
     },
 
-    getNoteByPath(notePath) {
-      const found = app.vault.getAbstractFileByPath(notePath);
-      return found instanceof TFile && found.extension === "md" ? toNoteRef(found) : null;
+    getNoteByPath,
+
+    resolveNote(input) {
+      if (typeof input === "string") return getNoteByPath(input);
+      if (input instanceof TFile) return input.extension === "md" ? toNoteRef(input) : null;
+      if (isPlainObject(input)) {
+        if (input.kind === "note" && typeof input.path === "string" && typeof input.basename === "string" && input.extension === "md") {
+          return input as unknown as ExportNoteRef;
+        }
+        if (typeof input.path === "string") {
+          const found = getNoteByPath(input.path);
+          if (found) return found;
+          if (typeof input.basename === "string" && input.extension === "md") {
+            return { kind: "note", path: input.path, basename: input.basename, extension: "md" };
+          }
+        }
+      }
+      return null;
     },
 
     listNotesInFolder(folderPath) {

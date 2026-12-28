@@ -24,11 +24,17 @@ export interface ExportFileResult {
   readonly size: number;
 }
 
+export type ExportNoteInput =
+  | string
+  | ExportNoteRef
+  | { readonly path: string; readonly basename?: string; readonly extension?: string };
+
 export class ExportPdfModule {
   readonly adapter: ExportHostAdapter;
   readonly t: TranslateFn;
   readonly cssCache = new Map<string, string | null>();
   readonly dialogs = new Set<ExportDialogController>();
+  readonly activeJobs = new Set<PrintDocument>();
   readonly engineHost: PdfEngineHost;
   settings: PdfSettings = { ...DEFAULT_SETTINGS };
   cssVersion = 0;
@@ -95,11 +101,11 @@ export class ExportPdfModule {
       return;
     }
 
-    const closeDialogs = () => {
-      for (const dialog of Array.from(this.dialogs)) dialog.close();
+    const closeActive = () => {
+      this.closeActive();
     };
-    this.adapter.registerCleanup(closeDialogs);
-    this.disposers.push(this.adapter.onPageHide(closeDialogs));
+    this.adapter.registerCleanup(closeActive);
+    this.disposers.push(this.adapter.onPageHide(closeActive));
 
     await this.loadSettings();
     if (this.unloaded) return;
@@ -283,53 +289,91 @@ export class ExportPdfModule {
     return files.length === 1 ? files[0]!.basename : this.t("{n} notes", { n: files.length });
   }
 
-  openDialog(files: readonly ExportNoteRef[], title?: string): ExportDialogController | null {
+  private closeActive(): void {
+    for (const dialog of Array.from(this.dialogs)) dialog.close();
+    this.dialogs.clear();
+    for (const job of Array.from(this.activeJobs)) job.destroy();
+    this.activeJobs.clear();
+  }
+
+  openDialog(files: readonly ExportNoteInput[], title?: string): ExportDialogController | null {
     if (!this.availabilityState.available) {
       this.adapter.showNotice(this.unavailableMessage());
       return null;
     }
-    if (!files?.length) {
+    const resolved = files?.length ? this.resolveNotes(files) : [];
+    if (!resolved.length) {
       this.adapter.showNotice(this.t("There are no notes to export."));
       return null;
     }
-    const dialog = new ExportDialogController(this, files, this.titleOf(files, title));
+    const dialog = new ExportDialogController(this, resolved, this.titleOf(resolved, title));
     dialog.open();
     return dialog;
   }
 
-  private resolveNotes(input: string | ExportNoteRef | readonly (string | ExportNoteRef)[]): ExportNoteRef[] {
+  private resolveSingleNote(item: unknown): ExportNoteRef | null {
+    if (this.adapter.resolveNote) {
+      return this.adapter.resolveNote(item);
+    }
+    if (typeof item === "string") return this.adapter.getNoteByPath(item);
+    if (item && typeof item === "object") {
+      const candidate = item as { kind?: unknown; path?: unknown; basename?: unknown; extension?: unknown };
+      if (candidate.kind === "note" && typeof candidate.path === "string" && typeof candidate.basename === "string" && candidate.extension === "md") {
+        return candidate as ExportNoteRef;
+      }
+      if (typeof candidate.path === "string") {
+        const byPath = this.adapter.getNoteByPath(candidate.path);
+        if (byPath) return byPath;
+        if (typeof candidate.basename === "string" && candidate.extension === "md") {
+          return { kind: "note", path: candidate.path, basename: candidate.basename, extension: "md" };
+        }
+      }
+    }
+    return null;
+  }
+
+  private resolveNotes(input: ExportNoteInput | readonly ExportNoteInput[]): ExportNoteRef[] {
     const rawList = Array.isArray(input) ? input : [input];
     const out: ExportNoteRef[] = [];
     for (const item of rawList) {
-      const note = typeof item === "string" ? this.adapter.getNoteByPath(item) : item;
+      const note = this.resolveSingleNote(item);
       if (note && note.kind === "note" && note.extension === "md") out.push(note);
     }
     return out;
   }
 
   async exportToBytes(
-    input: string | ExportNoteRef | readonly (string | ExportNoteRef)[],
+    input: ExportNoteInput | readonly ExportNoteInput[],
     overrides?: Partial<PdfPrintOptions>,
     title?: string,
   ): Promise<Uint8Array> {
     if (!this.availabilityState.available) {
       throw new Error(this.unavailableMessage());
     }
+    if (this.unloaded) {
+      throw new Error("The print window could not be opened.");
+    }
     const files = this.resolveNotes(input);
     if (!files.length) throw new Error("There are no notes to export.");
     const options: PdfPrintOptions = { ...this.settings, ...overrides };
     const job = this.createDocument(files, this.titleOf(files, title));
+    this.activeJobs.add(job);
     try {
       await job.build(options);
+      if (this.unloaded || job.destroyed) throw new Error("The print window could not be opened.");
       await job.apply(options);
-      return await job.printToBytes(options, false);
+      if (this.unloaded || job.destroyed) throw new Error("The print window could not be opened.");
+      const bytes = await job.printToBytes(options, false);
+      if (this.unloaded || job.destroyed) throw new Error("The print window could not be opened.");
+      return bytes;
     } finally {
+      this.activeJobs.delete(job);
       job.destroy();
     }
   }
 
   async exportFile(
-    input: string | ExportNoteRef | readonly (string | ExportNoteRef)[],
+    input: ExportNoteInput | readonly ExportNoteInput[],
     target: string,
     overrides?: Partial<PdfPrintOptions>,
     title?: string,
@@ -337,28 +381,44 @@ export class ExportPdfModule {
     if (!this.availabilityState.available) {
       throw new Error(this.unavailableMessage());
     }
+    if (this.unloaded) {
+      throw new Error("The print window could not be opened.");
+    }
     const desktop = await this.adapter.desktop();
     if (!desktop) throw new Error(this.unavailableMessage());
     const bytes = await this.exportToBytes(input, overrides, title);
+    if (this.unloaded) {
+      throw new Error("The print window could not be opened.");
+    }
     await desktop.writeFile(target, bytes);
     return { path: target, size: bytes.byteLength };
   }
 
-  async quickExport(file: ExportNoteRef): Promise<void> {
+  async quickExport(file: ExportNoteInput): Promise<void> {
     if (!this.availabilityState.available) {
       this.adapter.showNotice(this.unavailableMessage());
       return;
     }
+    if (this.unloaded) return;
+    const note = this.resolveSingleNote(file);
+    if (!note) {
+      this.adapter.showNotice(this.t("There are no notes to export."));
+      return;
+    }
     try {
       const desktop = await this.adapter.desktop();
+      if (this.unloaded) return;
       if (!desktop) throw new Error("The save dialog is not available.");
-      const dst = await desktop.pickSavePath(file.basename, this.settings.lastDir || undefined);
-      if (!dst) return;
-      await this.exportFile(file, dst);
+      const dst = await desktop.pickSavePath(note.basename, this.settings.lastDir || undefined);
+      if (!dst || this.unloaded) return;
+      await this.exportFile(note, dst);
+      if (this.unloaded) return;
       await this.rememberSettings(null, desktop.dirnamePath(dst));
+      if (this.unloaded) return;
       this.adapter.showNotice(this.t("PDF saved: {path}", { path: dst }));
       if (this.settings.openAfterExport) desktop.openPath(dst);
     } catch (err) {
+      if (this.unloaded) return;
       console.error("Orbit PDF", err);
       const message = err instanceof Error ? this.t(err.message) : String(err);
       this.adapter.showNotice(this.t("The PDF could not be made: {error}", { error: message }));
@@ -380,7 +440,7 @@ export class ExportPdfModule {
     const failed: { file: ExportNoteRef; error: unknown }[] = [];
     let count = 0;
 
-    for (let i = 0; i < files.length && !options?.stopped?.(); i++) {
+    for (let i = 0; i < files.length && !this.unloaded && !options?.stopped?.(); i++) {
       const file = files[i]!;
       options?.onProgress?.(i + 1, files.length);
       const base = cleanName(file.basename);
@@ -401,6 +461,7 @@ export class ExportPdfModule {
   }
 
   async rememberSettings(next: PdfSettings | null, dir?: string): Promise<void> {
+    if (this.unloaded) return;
     if (next) {
       for (const key of Object.keys(DEFAULT_SETTINGS) as (keyof PdfSettings)[]) {
         if (!PLUGIN_KEYS.includes(key) && next[key] !== undefined) {
@@ -423,14 +484,17 @@ export class ExportPdfModule {
   }
 
   async saveSettings(): Promise<void> {
+    if (this.unloaded) return;
     try {
       const outcome = await this.adapter.saveSettings(this.settings);
+      if (this.unloaded) return;
       if (outcome === "changed") {
         await this.onExternalSettingsChange();
         return;
       }
       this.settingsUnreadable = false;
     } catch (err) {
+      if (this.unloaded) return;
       const msg = err instanceof Error && err.message
         ? this.t(err.message)
         : this.t("The settings were not saved: the settings file could not be written.");
@@ -449,8 +513,7 @@ export class ExportPdfModule {
 
   stop(): void {
     this.unloaded = true;
-    for (const dialog of Array.from(this.dialogs)) dialog.close();
-    this.dialogs.clear();
+    this.closeActive();
     while (this.disposers.length) {
       try {
         this.disposers.pop()?.();

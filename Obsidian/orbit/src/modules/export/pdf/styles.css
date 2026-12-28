@@ -54,7 +54,13 @@
 .orbit-pdf-dialog .rng { padding-bottom: 14px; }
 .orbit-pdf-dialog .sec { padding-top: 12px; border-top: var(--orbit-ui-hairline); }
 .orbit-pdf-dialog .sec + .sec { margin-top: 12px; }
-.orbit-pdf-dialog .orbit-ui-section-header { cursor: pointer; font-weight: 600; font-size: 13px; margin-bottom: 8px; list-style: none; }
+.orbit-pdf-dialog .orbit-ui-section-header { display: flex; align-items: center; gap: 6px; min-height: 26px; list-style: none; cursor: pointer; user-select: none; }
+.orbit-pdf-dialog .orbit-ui-section-header::-webkit-details-marker { display: none; }
+.orbit-pdf-dialog .orbit-ui-section-title { color: var(--text-muted); font: 600 12px/1.3 var(--font-interface); letter-spacing: .02em; }
+.orbit-pdf-dialog .orbit-ui-section-header:hover .orbit-ui-section-title { color: var(--text-normal); }
+.orbit-pdf-dialog .orbit-ui-section-header::after { content: ""; flex: none; width: 5px; height: 5px; margin: -1px 2px 0; border: solid var(--text-faint); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform var(--orbit-ui-fast); }
+.orbit-pdf-dialog details.orbit-ui-section[open] > .orbit-ui-section-header { margin-bottom: 8px; }
+.orbit-pdf-dialog details.orbit-ui-section[open] > .orbit-ui-section-header::after { margin-top: -4px; transform: rotate(45deg); }
 .orbit-pdf-dialog .orbit-ui-field { display: flex; flex-direction: column; gap: 4px; }
 .orbit-pdf-dialog .orbit-ui-field-label { font-size: 12px; font-weight: 500; color: var(--text-muted); }
 .orbit-pdf-dialog .orbit-ui-field-help { font-size: 11px; color: var(--text-faint); line-height: 1.4; }
@@ -77,11 +83,11 @@
 .orbit-pdf-dialog .pl { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; align-items: center; }
 .orbit-pdf-dialog .pl > select { width: 100%; min-height: 30px; height: 30px; padding-inline-start: 8px; font-size: 12px; }
 .orbit-pdf-dialog .plh { margin-bottom: -6px; font-size: 11px; text-align: center; }
-.orbit-pdf-dialog .orbit-ui-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 6px; font-size: 13px; cursor: pointer; border: 1px solid var(--background-modifier-border); background: var(--interactive-normal); color: var(--text-normal); }
+.orbit-pdf-dialog .orbit-ui-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 6px; font-size: 13px; cursor: pointer; border: var(--orbit-ui-hairline); background: var(--interactive-normal); color: var(--text-normal); }
 .orbit-pdf-dialog .orbit-ui-btn.mod-primary { background: var(--interactive-accent); border-color: transparent; color: var(--text-on-accent); }
 .orbit-pdf-dialog .orbit-ui-btn.mod-quiet { background: transparent; border-color: transparent; color: var(--text-muted); }
 .orbit-pdf-dialog .orbit-ui-btn.mod-small { padding: 2px 8px; font-size: 12px; }
-.orbit-pdf-dialog .orbit-ui-btn:disabled { opacity: 0.5; cursor: default; }
+.orbit-pdf-dialog .orbit-ui-btn:disabled { opacity: .5; cursor: default; }
 .orbit-pdf-dialog .orbit-ui-segmented { display: inline-flex; padding: 2px; border-radius: 6px; background: var(--background-secondary); border: var(--orbit-ui-hairline); gap: 2px; }
 .orbit-pdf-dialog .orbit-ui-segmented-btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 4px 8px; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted); font-size: 12px; cursor: pointer; box-shadow: none; }
 .orbit-pdf-dialog .orbit-ui-segmented-btn.is-active { background: var(--background-primary); color: var(--text-normal); font-weight: 500; box-shadow: var(--orbit-ui-shadow-xs); }
@@ -99,7 +105,7 @@
   .orbit-pdf-dialog .sd { width: auto; max-height: 46%; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .orbit-pdf-dialog .pg { transition: none; }
+  .orbit-pdf-dialog :is(.pg, .orbit-ui-section-header::after) { transition: none; }
   .orbit-pdf-dialog.is-updating .bar::after { animation: none; background-size: 100% 100%; }
   .orbit-pdf-dialog .orbit-ui-spinner { animation: none; }
 }

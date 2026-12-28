@@ -258,18 +258,5 @@ export function createDesktopPdfBackend(deps: DesktopPdfBackendDeps = {}): PdfDe
     dirnamePath(targetPath: string): string {
       return path.dirname(targetPath);
     },
-
-    async readLegacyOrbitPdfData(vaultBasePath: string, configDir: string): Promise<Record<string, unknown> | null> {
-      const legacyPath = path.join(vaultBasePath, configDir, "plugins", "orbit-pdf", "data.json");
-      try {
-        const text = await fs.promises.readFile(legacyPath, "utf8");
-        const parsed = JSON.parse(text);
-        return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-          ? (parsed as Record<string, unknown>)
-          : null;
-      } catch {
-        return null;
-      }
-    },
   };
 }

@@ -318,9 +318,6 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
       const idx = p.lastIndexOf("/");
       return idx <= 0 ? "/" : p.slice(0, idx);
     },
-    async readLegacyOrbitPdfData(): Promise<Record<string, unknown> | null> {
-      return legacyData ? { ...legacyData } : null;
-    },
   };
 
   const pdfJsLib: PdfJsLib = {
