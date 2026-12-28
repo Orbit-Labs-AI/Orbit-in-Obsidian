@@ -10,6 +10,8 @@ export type Front = {
   readonly presses: string;
   /** Bars along the lower edge. */
   readonly bars: readonly Element[];
+  /** One of them is a dialog: until it closes, the keyboard does not leave it. */
+  readonly dialog?: boolean;
 };
 
 /** All that the interface needs from the program around it. Obsidian is one, a page with the gallery another. */
