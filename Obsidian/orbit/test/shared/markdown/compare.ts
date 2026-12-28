@@ -27,7 +27,7 @@ const types: Partial<Record<Block["kind"], string>> = {
 export const differences = {
   parent:
     "Obsidian 1.16.2 renders the nested list inside its parent but drops its parent in listItems when the parent resumes after the list. Keep the rendered hierarchy.",
-  comment: "The metadata cache indexes links and tags in %% comments. They are not visible or actionable in Orbit.",
+  comment: "The metadata cache indexes links, tags and IDs in %% comments. They are not visible or actionable in Orbit.",
 }
 
 export function compareNote(text: string, oracle: Projection, report: (reason: string) => void) {
@@ -37,11 +37,26 @@ export function compareNote(text: string, oracle: Projection, report: (reason: s
     return (block.kind === "item" ? marks[0] : marks.at(-1))?.value ?? null
   }
   const actual: Projection = { sections: [], items: [], headings: [], links: [], embeds: [], tags: [] }
-  const expected = { ...oracle, items: oracle.items.slice() }
+  const expected = { ...oracle, sections: oracle.sections.slice(), items: oracle.items.slice() }
+  const hiddenId = (block: Block, value: string) => {
+    const { from, to } = tree.locate(block)
+    const token = "^" + value
+    const at = text.lastIndexOf(token, to)
+    if (at < from || at + token.length > to) return false
+    const owner = tree.blockAt(at)
+    return owner?.kind === "comment"
+  }
   for (const block of tree.blocks()) {
     const { parent, line, endLine } = tree.locate(block)
     if (!parent) {
-      actual.sections.push([types[block.kind] ?? block.kind, line, endLine, id(block)])
+      const index = actual.sections.length
+      let actualId = id(block)
+      const oracleSection = expected.sections[index]
+      if (!actualId && oracleSection?.[3] && hiddenId(block, oracleSection[3])) {
+        report(differences.comment)
+        expected.sections[index] = [oracleSection[0], oracleSection[1], oracleSection[2], null]
+      }
+      actual.sections.push([types[block.kind] ?? block.kind, line, endLine, actualId])
       if (block.kind === "heading") actual.headings.push([line, block.level, block.title])
     }
     if (block.kind === "item") {
@@ -68,10 +83,14 @@ export function compareNote(text: string, oracle: Projection, report: (reason: s
       const hidden =
         block &&
         (block.kind === "comment" ||
-          tree.inline(block).some((t) => t.kind === "comment" && t.from <= offset && t.to > offset))
+          tree
+            .inline(block)
+            .some((t) => t.kind === "comment" && text.startsWith("%%", t.from) && t.from <= offset && t.to > offset))
       if (hidden) report(differences.comment)
       return !hidden
     })
+    expected[key].sort((a, b) => a[0] - b[0])
+    actual[key].sort((a, b) => a[0] - b[0])
   }
   return { actual, expected }
 }

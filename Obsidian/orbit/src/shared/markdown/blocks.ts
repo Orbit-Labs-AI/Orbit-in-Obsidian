@@ -4,20 +4,42 @@ import type { Line, Lines, Work } from "./source.ts"
 import type { Alignment } from "./tree.ts"
 
 const blank = /^[ \t]*$/
-const heading = /^ {0,3}(#{1,6})(?:[ \t]+|$)/
-const underline = /^(=+|-+)[ \t]*$/
-const quote = /^ {0,3}>[ \t]?/
-const callout = /^\s*\[!([^\]\s]+)\]([+-]?)[ \t]*/
-const item = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+|$)/
+const lead = /^(?: {1,3}\t[ \t]*| {0,3})/
+const heading = /^(?: {0,3}| {1,3}\t[ \t]*)(#{1,6})(?:[ \t]+|$)/
+const underline = /^(=+|-+)$/
+const quote = /^(?: {0,3}| {1,3}\t[ \t]*)> ?/
+const callout = /^\[!([^\]\s]+)\]([+-]?)(?:[ \t]+|$)/
+const item = /^( {0,3}| {1,3}\t[ \t]*)([-*+]|\d{1,9}[.)])([ \t]+|$)/
 const checkbox = /^\[([^\]])\](?:[ \t]+|$)/
-const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/
-const footnote = /^ {0,3}\[\^([^\]\s]+)\]:[ \t]*/
-const definition = /^ {0,3}\[([^\]\r\n]+)\]:[ \t]*(.*)$/
-const codeIndent = /^(?: {4}| {0,3}\t)/
+const fence = /^(?: {0,3}| {1,3}\t[ \t]*)(`{3,}|~{3,})(.*)$/
+const closingFence = /^(?: {0,3}| {1,3}\t[ \t]*)(?:`{3,}|~{3,})[ \t]*$/
+const footnote = /^(?: {0,3}| {1,3}\t[ \t]*)\[\^([^\]\s]+)\]:[ \t]*/
+const definition = /^(?: {0,3}| {1,3}\t[ \t]*)\[([^\]\r\n]+)\]:[ \t]*(.*)$/
+const codeIndent = /^(?: {4}|\t)/
 const htmlStart =
-  /^ {0,3}<(?:!--|\?|!\[CDATA\[|![A-Z]|\/?(?:address|article|aside|base|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|nav|noframes|ol|optgroup|option|p|param|pre|script|section|source|style|summary|table|tbody|td|textarea|tfoot|th|thead|title|tr|track|ul)(?:[\s/>]|$))/i
-const htmlTag = /^ {0,3}<\/?[A-Za-z][\w-]*(?:\s[^<>]*)?>[ \t]*$/
-const standalone = /^\s*\^[A-Za-z0-9-]+\s*$/
+  /^(?: {0,3}| {1,3}\t[ \t]*)<(?:!--|\?|!\[CDATA\[|![A-Z]|\/?(?:address|article|aside|base|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|nav|noframes|ol|optgroup|option|p|param|pre|script|section|source|style|summary|table|tbody|td|textarea|tfoot|th|thead|title|tr|track|ul)(?:[\s/>]|$))/i
+const htmlTag = /^(?: {0,3}| {1,3}\t[ \t]*)<\/?[A-Za-z][\w-]*(?:\s[^<>]*)?>[ \t]*$/
+export const standalone = /^\s*\^[A-Za-z0-9-]+\s*$/
+
+function trimHeading(raw: string): { start: number; title: string } {
+  let start = 0,
+    end = raw.length
+  while (start < end && (raw[start] === " " || raw[start] === "\t")) start++
+  while (end > start && (raw[end - 1] === " " || raw[end - 1] === "\t")) end--
+  while (end > start && raw[end - 1] === "#") {
+    let k = end
+    while (k > start && raw[k - 1] === "#") k--
+    if (k === start) {
+      end = start
+      break
+    }
+    if (raw[k - 1] === " " || raw[k - 1] === "\t") {
+      while (k > start && (raw[k - 1] === " " || raw[k - 1] === "\t")) k--
+      end = k
+    } else break
+  }
+  return { start, title: raw.slice(start, end) }
+}
 
 function openingFence(text: string): RegExpExecArray | null {
   const match = fence.exec(text)
@@ -32,14 +54,14 @@ function display(text: string): "formula" | "comment" | null {
 }
 
 function thematic(row: Line, work: Work) {
-  if (!/^ {0,3}([-*_])(?:[ \t]*\1){2}/.test(row.text)) return false
+  if (!/^(?: {0,3}| {1,3}\t[ \t]*)([-*_])(?: *\1){2}/.test(row.text)) return false
   if (row.ruleFrom === undefined) {
     let symbol = "",
       i = row.text.length
     while (i) {
       work.steps++
       const c = row.text[i - 1]!
-      if (c !== " " && c !== "\t") {
+      if (c !== " ") {
         if (symbol && c !== symbol) break
         symbol = c
       }
@@ -47,18 +69,37 @@ function thematic(row: Line, work: Work) {
     }
     row.ruleFrom = row.from + i
   }
-  return row.from >= row.ruleFrom
+  return row.from + lead.exec(row.text)![0].length >= row.ruleFrom
 }
 
-function interrupts(row: Line, context: "item" | "paragraph" | "quote", work: Work): boolean {
+function interrupts(row: Line, context: "item" | "paragraph" | "quote", work: Work, hasNext: boolean): boolean {
   const text = row.text
   if (blank.test(text)) return true
-  if (codeIndent.test(text)) return context === "quote"
-  if (!/^ {0,3}[#>~`%$*+_\d<-]/.test(text)) return false
+  if (codeIndent.test(text)) {
+    if (context === "quote") return true
+    if (context !== "item") return false
+    const skip = text[0] === "\t" ? 1 : 4
+    const rest: Line = { from: row.from + skip, line: row.line, text: text.slice(skip) }
+    const t = rest.text
+    if (!/^[#>~`%*+_\d-]/.test(t)) return false
+    if (item.test(t) || heading.test(t) || !!openingFence(t) || display(t) === "comment") return true
+    return t[0] === "_" && thematic(rest, work)
+  }
+  if (context === "paragraph" && /^ {1,3}\t/.test(text)) return false
+  if (!/^(?: {0,3}| {1,3}\t[ \t]*)[#>~`%$*+_\d<-]/.test(text)) return false
   if (quote.test(text)) return context !== "item"
   const bullet = item.exec(text)
   if (bullet && (context === "item" || bullet[2]!.length === 1 || Number.parseInt(bullet[2]!) === 1)) return true
-  return heading.test(text) || thematic(row, work) || !!openingFence(text) || !!display(text) || htmlStart.test(text)
+  const d = display(text)
+  if (context === "item") return heading.test(text) || thematic(row, work) || !!openingFence(text) || d === "comment"
+  return (
+    heading.test(text) ||
+    thematic(row, work) ||
+    !!openingFence(text) ||
+    d === "comment" ||
+    (d === "formula" && hasNext) ||
+    htmlStart.test(text)
+  )
 }
 
 function indent(text: string, stop = Infinity, initial = 0) {
@@ -132,6 +173,7 @@ type Job = { input: Interior; parent: Entry }
 function quotation(input: Lines, start: number, jobs: Job[], work: Work) {
   const layers: {
     first: Line
+    bodyFrom: number
     prefix: string
     inside: string
     header: RegExpExecArray | null
@@ -141,10 +183,11 @@ function quotation(input: Lines, start: number, jobs: Job[], work: Work) {
   let first = input.at(start)!,
     prefix = input.prefix
   for (let mark; (mark = quote.exec(first.text));) {
+    work.steps++
     const body = cut(first, mark[0].length)
     const header = callout.exec(body.text)
     const inside = prefix + mark[0]
-    layers.push({ first, prefix, inside, header, rows: [], last: start })
+    layers.push({ first, bodyFrom: body.from, prefix, inside, header, rows: [], last: start })
     if (header) break
     prefix = inside
     first = body
@@ -162,7 +205,7 @@ function quotation(input: Lines, start: number, jobs: Job[], work: Work) {
       markers++
       work.steps++
     }
-    if (markers < depth && interrupts(next, "quote", work)) {
+    if (markers < depth && interrupts(next, "quote", work, !!input.at(last + 2))) {
       while (depth > markers) layers[--depth]!.last = last
       if (!depth) break
     }
@@ -172,6 +215,7 @@ function quotation(input: Lines, start: number, jobs: Job[], work: Work) {
   while (depth) layers[--depth]!.last = last
   let root: Entry | undefined, outer: Entry | undefined
   for (const layer of layers) {
+    work.steps++
     const { header, rows } = layer
     const parent: Entry = new Entry(
       header
@@ -189,6 +233,7 @@ function quotation(input: Lines, start: number, jobs: Job[], work: Work) {
       work,
       outer,
     )
+    if (header) parent.titleOffset = layer.bodyFrom - layer.first.from + header[0].length
     parent.prefix = layer.prefix
     outer?.append(parent)
     root ??= parent
@@ -206,19 +251,22 @@ function list(input: Lines, start: number, firstMarker: RegExpExecArray, jobs: J
   let i = start,
     last = start
   let match: RegExpExecArray | null = firstMarker
+  let extraCut = 0
   while (match && match[2]!.at(-1) === delimiter && !thematic(input.at(i)!, work)) {
     const head = input.at(i)!
     const marker = match[2]!
-    const labelWidth = match[1]!.length + marker.length
+    const leadCols = match[1]!.includes("\t") ? indent(match[1]!).width : match[1]!.length
+    const labelWidth = (extraCut ? 4 : 0) + leadCols + marker.length
     const padding = indent(match[3]!, Infinity, labelWidth).width - labelWidth
     const width = labelWidth + (padding && padding <= 4 ? padding : 1)
-    const body = cut(head, padding > 4 ? labelWidth + 1 : match[0].length)
+    const body = cut(head, extraCut + (padding > 4 ? match[1]!.length + marker.length + 1 : match[0].length))
     const box = checkbox.exec(body.text)
     const inherited = i === 0 && input instanceof Interior && input.lazyTail
     const rows = inherited ? input.rows : []
     rows[0] = box ? cut(body, box[0].length) : body
     let continuation: string | undefined
     let lazy = true
+    let minPos = Infinity
     let j = i + rows.length
     last = j - 1
     for (let row; (row = input.at(j)); j++) {
@@ -229,14 +277,43 @@ function list(input: Lines, start: number, firstMarker: RegExpExecArray, jobs: J
         continue
       }
       const pad = indent(row.text, width)
-      if (pad.width < width && (last + 1 < j || interrupts(row, "item", work)) && !/^ {0,3}\d+[.)]\S/.test(row.text))
+      const marker4 =
+        pad.width === 4 && pad.width < width && /^(?:[-*+]|\d+[.)])\S/.test(row.text.slice(pad.count))
+      if (
+        pad.width < width &&
+        !marker4 &&
+        (last + 1 < j || interrupts(row, "item", work, !!input.at(j + 1))) &&
+        !/^ {0,3}\d+[.)]\S/.test(row.text)
+      )
         break
       if (pad.width > 1) lazy = false
+      if (pad.width > 0) {
+        const w = pad.width < width ? pad.width : width === 3 && delimiter === "." ? indent(row.text, 4).width : width
+        if (w < minPos) minPos = w
+      }
       if (pad.width >= width) continuation ??= row.text.slice(0, pad.count)
-      rows.push(cut(row, pad.width < width ? 0 : pad.count))
+      rows.push(cut(row, pad.width < width && !marker4 ? 0 : pad.count))
       last = j
     }
     rows.length = last - i + 1
+    const strip =
+      rows.length > 1 && minPos < Infinity
+        ? minPos < width
+          ? minPos
+          : delimiter === "." && width === 3 && minPos >= 4
+            ? 4
+            : width
+        : width
+    if (strip !== width) {
+      continuation = undefined
+      for (let k = 1; k < rows.length; k++) {
+        const raw = input.at(i + k)!
+        if (blank.test(raw.text)) continue
+        const pad = indent(raw.text, strip)
+        if (pad.width >= strip) continuation ??= raw.text.slice(0, pad.count)
+        rows[k] = cut(raw, pad.width < strip ? 0 : pad.count)
+      }
+    }
     const parent = new Entry(
       { kind: "item", marker, number: ordered ? Number.parseInt(marker) : null, checkbox: box?.[1] ?? null },
       head,
@@ -251,7 +328,16 @@ function list(input: Lines, start: number, firstMarker: RegExpExecArray, jobs: J
     jobs.push({ input: inside, parent })
     i = j
     const row = input.at(i)
+    extraCut = 0
     match = row ? item.exec(row.text) : null
+    if (!match && row && width > 4 && codeIndent.test(row.text) && indent(row.text, width).width < width) {
+      const skip = row.text[0] === "\t" ? 1 : 4
+      const shifted = item.exec(row.text.slice(skip))
+      if (shifted && shifted[2]!.at(-1) === delimiter) {
+        match = shifted
+        extraCut = skip
+      }
+    }
   }
   const result = new Entry({ kind: "list", ordered }, first, input.at(last)!, input, start, work)
   for (const child of children) result.append(child)
@@ -268,7 +354,11 @@ function note(input: Lines, start: number, match: RegExpExecArray, jobs: Job[], 
       rows.push(cut(row, row.text.length))
       continue
     }
-    if (pad.width < 4 && (last < i - 1 || footnote.test(row.text) || interrupts(row, "paragraph", work))) break
+    if (
+      pad.width < 4 &&
+      (last < i - 1 || footnote.test(row.text) || interrupts(row, "paragraph", work, !!input.at(i + 1)))
+    )
+      break
     rows.push(cut(row, pad.count))
     last = i
   }
@@ -296,15 +386,13 @@ function block(input: Lines, start: number, jobs: Job[], work: Work): Entry {
     return new Entry({ kind: "code", fence: null, info: "", closed: true }, first, input.at(last)!, input, start, work)
   }
   const h = heading.exec(text)
-  if (h)
-    return new Entry(
+  if (h) {
+    const trimmed = trimHeading(text.slice(h[0].length))
+    const entry = new Entry(
       {
         kind: "heading",
         level: h[1]!.length,
-        title: text
-          .slice(h[0].length)
-          .replace(/(?:^|[ \t])#+[ \t]*$/, "")
-          .trim(),
+        title: trimmed.title,
         setext: false,
       },
       first,
@@ -313,6 +401,9 @@ function block(input: Lines, start: number, jobs: Job[], work: Work): Entry {
       start,
       work,
     )
+    entry.titleOffset = h[0].length + trimmed.start
+    return entry
+  }
   if (thematic(first, work)) return make("rule")
   if (quote.test(text)) return quotation(input, start, jobs, work)
   const marker = item.exec(text)
@@ -324,7 +415,7 @@ function block(input: Lines, start: number, jobs: Job[], work: Work): Entry {
       closed = false
     for (let next; (next = input.at(last + 1));) {
       last++
-      if (!/^ {0,3}(?:`{3,}|~{3,})[ \t]*$/.test(next.text)) continue
+      if (!closingFence.test(next.text)) continue
       const close = next.text.trim()
       if (close[0] === token[0] && close.length >= token.length) {
         closed = true
@@ -343,12 +434,13 @@ function block(input: Lines, start: number, jobs: Job[], work: Work): Entry {
     return entry
   }
   const kind = display(text)
-  if (kind) {
+  if (kind && (kind === "comment" || input.at(start + 1))) {
     let last = start,
       closed = false
     for (let next; (next = input.at(last + 1));) {
       last++
-      if (kind === "comment" ? next.text.includes("%%") : /(?<!\\)\$\$[ \t]*$/.test(next.text)) {
+      const closeAt = kind === "comment" ? -1 : next.text.indexOf("$$")
+      if (kind === "comment" ? next.text.includes("%%") : closeAt >= 0 && /^\$* *$/.test(next.text.slice(closeAt + 2))) {
         closed = true
         break
       }
@@ -362,14 +454,15 @@ function block(input: Lines, start: number, jobs: Job[], work: Work): Entry {
     return entry
   }
   if (htmlStart.test(text) || htmlTag.test(text)) {
-    const raw = /^ {0,3}<(pre|script|style|textarea)\b/i.exec(text)
+    const trimmed = text.slice(lead.exec(text)![0].length)
+    const raw = /^<(pre|script|style|textarea)\b/i.exec(trimmed)
     const until = raw
       ? "</" + raw[1]!.toLowerCase() + ">"
-      : /^ {0,3}<!--/.test(text)
+      : trimmed.startsWith("<!--")
         ? "-->"
-        : /^ {0,3}<\?/.test(text)
+        : trimmed.startsWith("<?")
           ? "?>"
-          : /^ {0,3}<!\[CDATA\[/.test(text)
+          : trimmed.startsWith("<![CDATA[")
             ? "]]>"
             : null
     let last = start
@@ -403,7 +496,7 @@ function block(input: Lines, start: number, jobs: Job[], work: Work): Entry {
   const second = input.at(start + 1)
   if (!second) return make("paragraph")
   if (underline.test(second.text)) {
-    return new Entry(
+    const entry = new Entry(
       { kind: "heading", level: second.text[0] === "=" ? 1 : 2, title: text.trim(), setext: true },
       first,
       second,
@@ -411,13 +504,15 @@ function block(input: Lines, start: number, jobs: Job[], work: Work): Entry {
       start,
       work,
     )
+    entry.titleOffset = text.length - text.trimStart().length
+    return entry
   }
   if (text.includes("|") && text.trimStart().startsWith("|") === second.text.trimStart().startsWith("|")) {
     const align = alignment(second)
     if (align) return table(input, start, align, work)
   }
   let last = start
-  for (let next; (next = input.at(last + 1)) && !interrupts(next, "paragraph", work);) last++
+  for (let next; (next = input.at(last + 1)) && !interrupts(next, "paragraph", work, !!input.at(last + 2));) last++
   return make("paragraph", last)
 }
 

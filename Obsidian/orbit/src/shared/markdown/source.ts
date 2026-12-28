@@ -1,6 +1,6 @@
 import type { Block, Issue, Range, Span } from "./tree.ts"
 
-export const quoteContinuation = /^[ \t]*>[ \t]?/
+export const quoteContinuation = /^[ \t]*> ?/
 
 export interface Work {
   characters: number
@@ -91,6 +91,7 @@ export class Entry implements Range {
   skips: Span[] | null = null
   problem: Issue["kind"] | null = null
   firstEnd: number
+  titleOffset = 0
   quoteDepth = 0
   private shifts?: { index: number; offset: number }[]
 

@@ -185,7 +185,7 @@ class Snapshot implements MarkdownTree {
   private inside(block: Block): InlineContent {
     const cached = this.content.get(block)
     if (cached) return cached
-    const { from, to, own } = this.locate(block)
+    const { from, to } = this.locate(block)
     let parsed = empty
     if (literal.has(block.kind)) {
       let plain = ""
@@ -203,10 +203,11 @@ class Snapshot implements MarkdownTree {
       block.kind === "heading" ||
       block.kind === "callout"
     ) {
+      const entry = this.position(block).entry
       const title = block.kind === "heading" || block.kind === "callout"
       const text = title ? block.title : this.text.slice(from, to)
-      const start = title ? from + this.text.slice(from, own.to).lastIndexOf(text) : from
-      parsed = readInline(text, start, this.work, this.defined, this.position(block).entry)
+      const start = title ? from + entry.titleOffset : from
+      parsed = readInline(text, start, this.work, this.defined, entry)
     }
     this.content.set(block, parsed)
     return parsed

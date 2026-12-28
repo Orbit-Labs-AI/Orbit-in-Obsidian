@@ -59,15 +59,17 @@ test("collab-markdown: code, math, comments and escaped delimiters never leak a 
   assert.equal(tree.inline(block).find((p) => p.kind === "wikilink")?.target, "live")
 })
 
-test("markdown: inline comments stop at a paragraph break; an opener by itself protects later blocks", () => {
-  const tree = parse("hello %% hidden\n[[x]]\n\n[[y]]\n\n%%\n- [ ] hidden\n%%\n\n- [x] live")
+test("markdown: closed inline comments and block comments hide content, while unclosed inline %% stays literal", () => {
+  const tree = parse(
+    "hello %% [[closed]] %% and %% unclosed [[live]]\n\n[[y]]\n\n%%\n- [ ] hidden\n%%\n\n- [x] live\n\n%%\n- [ ] unclosed-block",
+  )
   const all = [...tree.blocks()]
   assert.deepEqual(
     all
       .flatMap((b) => tree.inline(b))
       .filter((p) => p.kind === "wikilink")
       .map((p) => p.target),
-    ["y"],
+    ["live", "y"],
   )
   assert.deepEqual(
     all.filter((b) => b.kind === "item").map((b) => b.checkbox),

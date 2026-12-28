@@ -1,4 +1,4 @@
-import { scan } from "./blocks.ts"
+import { scan, standalone } from "./blocks.ts"
 import type { Entry, Position, Work } from "./source.ts"
 import type { Change } from "./tree.ts"
 
@@ -165,11 +165,14 @@ export function update(roots: Runs, old: string, text: string, change: Change, w
   let stop = roots.count,
     lines = 0
   const entries = scan(text, from, line, work, (row) => {
-    if (row.from < change.from + change.insert.length || row.from === from) return false
+    if (row.from < change.from + change.insert.length || row.from === from || (start === 0 && row.line === 0))
+      return false
     const index = roots.before(row.from - delta)
     if (index < start) return false
     const old = roots.get(index)
     if (old.entry.from + old.offset + delta !== row.from) return false
+    if (old.entry.block.kind === "properties" && row.line !== 0) return false
+    if (old.entry.block.kind === "paragraph" && index === 0 && standalone.test(row.text)) return false
     stop = index
     lines = row.line - old.entry.line - old.lines
     return true

@@ -1,4 +1,4 @@
-import { trailingId } from "./inline.ts"
+import { findTrailingId } from "./inline.ts"
 import type { Block, Issue, MarkdownTree, Mark, Properties, Range } from "./tree.ts"
 
 const keyLine = /^(?:"((?:[^"\\]|\\.)*)"|'((?:[^']|'')*)'|([^\s#\[\]{}'"][^\r\n]*?)):(?=[ \t]|$)/
@@ -99,7 +99,7 @@ export function catalog(tree: MarkdownTree, problem: (block: Block) => Issue["ki
     const gap = tree.text.slice(to, stop)
     if (!gap.includes("^")) return
     let line = endLine
-    for (const token of gap.matchAll(/\r\n?|\n|\^([\w-]+)/g)) {
+    for (const token of gap.matchAll(/\r\n?|\n|\^([A-Za-z0-9-]+)/g)) {
       if (!token[1]) {
         line++
         continue
@@ -144,16 +144,16 @@ export function catalog(tree: MarkdownTree, problem: (block: Block) => Issue["ki
       }
     }
     if (!raw.includes("^")) continue
-    const m = trailingId.exec(raw)
-    if (!m || (!parent && raw.trim() === "^" + m[1])) continue
-    const at = from + m.index + (m[0][0] === "^" ? 0 : 1)
+    const m = findTrailingId(raw)
+    if (!m || (!parent && raw.trim() === "^" + m.value)) continue
+    const at = from + m.caret
     if (tree.literals(block).some((s) => s.from <= at && s.to > at)) continue
     const n = firstOnly ? line : endLine
-    add(owner(block, raw.trim() === "^" + m[1], "obsidian"), {
+    add(owner(block, raw.trim() === "^" + m.value, "obsidian"), {
       kind: "id",
-      value: m[1]!,
+      value: m.value,
       from: at,
-      to: at + m[1]!.length + 1,
+      to: at + m.value.length + 1,
       line: n,
       endLine: n,
     })
