@@ -6,7 +6,7 @@ import { arrange } from "../../../src/ui/parts/menu/lines.ts";
 import { presses } from "../../../src/ui/shell/press.ts";
 import { isUnsaid } from "../../../src/ui/shell/refusal.ts";
 import { taken } from "../../../src/ui/shell/stage.ts";
-import { ask, frontOf, linesOf, oldCommand, Ways, type AnyWay, type Offers } from "../../../src/ui/shell/ways.ts";
+import { ask, frontOf, hotkeysOf, linesOf, oldCommand, Ways, type AnyWay, type Offers } from "../../../src/ui/shell/ways.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 const words = (en: string) => ({ en, zh: en }), read = { feature: "t.one", what: words("What"), does: "read", agent: "may" } as const;
@@ -14,15 +14,16 @@ const plain = operation({ ...read, id: "t.plain", name: words("Plain"), input: s
 const needy = operation({ ...read, id: "t.needy", name: words("Needy"), input: shape({ title: text(9) }) });
 const lost = operation({ ...read, id: "t.lost", name: words("Lost"), input: shape({ title: text(9) }) });
 const refuse = operation({ ...read, id: "t.refuse", name: words("Refuse"), input: shape({}) });
+const touch = operation({ ...read, id: "t.touch", name: words("Touch"), input: shape({ path: text(90) }) });
 const team = operation({ ...read, id: "t.team", name: words("Team"), input: shape({}), when: { workspace: "team" } });
 const secret = operation({ ...read, id: "t.secret", name: words("Secret"), input: shape({ secret: flag() }) });
 const askView = dialog({ id: "t.ask", feature: "t.one", name: words("Ask"), icon: "plus", size: "small", input: shape({ title: maybe(text(9)) }), main: needy });
-const of = contract({ id: "t", name: words("T"), operations: { plain, needy, lost, refuse, team, secret }, gives: [askView, command(plain), command(needy), command(lost), command(team),
+const of = contract({ id: "t", name: words("T"), operations: { plain, needy, lost, refuse, team, secret, touch }, gives: [askView, command(plain), command(needy), command(lost), command(team),
   ...[plain, needy, lost, team].map(one => way("ribbon", one, { id: one.id + "-sign" })), way("menu", secret, { id: "t.yes", at: "secret", input: { secret: true } }), way("menu", secret, { id: "t.no", at: "secret", input: { secret: false } }),
   way("menu", plain, { id: "t.a", at: "task", order: 2 }), way("menu", plain, { id: "t.b", at: "task", order: 1, input: { id: "fixed" } }), way("menu", lost, { id: "t.c", at: "task" }), way("menu", plain, { id: "t.d", at: "note" })] });
 const did: unknown[] = [];
 const module: Module = { of, load: async () => ({ default: implement(of, () => ({
-  operations: { plain: input => { did.push(input); }, needy: input => { did.push(input); }, lost: () => {}, team: () => {}, secret: () => {}, refuse: () => { throw new Refusal("not-allowed", { zh: "不行", en: "No" }); } },
+  operations: { plain: input => { did.push(input); }, needy: input => { did.push(input); }, lost: () => {}, touch: input => { did.push(input); }, team: () => {}, secret: () => {}, refuse: () => { throw new Refusal("not-allowed", { zh: "不行", en: "No" }); } },
   gives: { "t.ask": () => {} },
 })) }) };
 
@@ -131,4 +132,21 @@ test("input from a layout is taken only if the view still takes it", () => {
 test("words for developers are never shown, and an old command is found by its key", () => {
   assert.deepEqual([new Error("x"), new Refusal("failed", "raw"), new Refusal("name-taken", { zh: "重名", en: "Taken" })].map(isUnsaid), [true, true, false]);
   assert.deepEqual(["team/orbit-board/command/new-task", "x"].map(oldCommand), ["orbit-board:new-task", undefined]);
+});
+
+test("a command that needs a note is offered only with one, and its operation gets it where it takes one", async () => {
+  const { world, offers, named } = await open(), way = named("t.plain"), about = (invokes: typeof plain | typeof touch) => ({ ...way, data: { ...way.data, invokes, needs: "note" as const } }) as AnyWay;
+  const without = ask({ ...offers, note: null }, about(touch));
+  assert.ok(without instanceof Refusal && without.says.en === "Open a note first.");
+  await world.finish(run(ask({ ...offers, note: "A.md" }, about(touch))));
+  await world.finish(run(ask({ ...offers, note: "A.md" }, about(plain))));
+  assert.deepEqual(did.splice(0), [{ path: "A.md" }, {}]);
+});
+
+test("a command begins with the hotkey of the person, else with its own, and with none while an old command still has it", async () => {
+  const { named } = await open(), way = named("t.plain"), at = { ...way, data: { ...way.data, hotkey: "Mod+Shift+M", replaces: ["team/orbit-old/command/say"] } } as AnyWay, nine = { modifiers: ["Mod" as const], key: "9" };
+  assert.deepEqual(hotkeysOf(at, {}), [{ modifiers: ["Mod", "Shift"], key: "M" }]);
+  assert.deepEqual(hotkeysOf(at, {}, { "orbit-old:say": [nine] }), [nine]);
+  assert.deepEqual(hotkeysOf(at, {}, { "orbit-old:say": [] }), []);
+  assert.deepEqual(hotkeysOf(at, { "orbit-old:say": {} }), []);
 });

@@ -38,7 +38,7 @@ export class Shell extends Component {
   readonly #fences = new Map<Declared, () => void>();
   readonly #offers = computed((): Offers | null => {
     const orbit = (this.#orbit.value, this.#turn.value, this.#running), given = this.#given.value;
-    return orbit && { orbit, dialogs: [...this.#declared.values()].filter(({ what }) => what.to === dialogs && given?.has(giftKey(what))), open: ({ what }, input) => this.open(what, input as Json) };
+    return orbit && { orbit, note: this.#note().value?.path ?? null, dialogs: [...this.#declared.values()].filter(({ what }) => what.to === dialogs && given?.has(giftKey(what))), open: ({ what }, input) => this.open(what, input as Json) };
   });
   readonly #pressed = presses(() => this.#running?.press());
   readonly #refused = refusals(() => this.#running, this.#pressed);

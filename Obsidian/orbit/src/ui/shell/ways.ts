@@ -11,6 +11,8 @@ type Go = (press: Gesture | undefined) => Promise<unknown>;
 export type Press = (way: AnyWay, about: Json | undefined, event: unknown) => Promise<void>;
 export type Offers = {
   readonly orbit: Orbit;
+  /** The path of the open note. */
+  readonly note?: string | null | undefined;
   readonly dialogs: readonly Declared[];
   open(dialog: Declared, input: unknown): Promise<void>;
 };
@@ -23,8 +25,9 @@ const isObject = (value: unknown): value is Readonly<Record<string, Json>> => ty
 const over = (fixed: Json | undefined, about: Json | undefined) => isObject(fixed) && isObject(about) ? { ...fixed, ...about } : about ?? fixed;
 
 /** The one question for every way: can it be offered here, now, to this person, with exactly this input? Then what a press does: the operation itself, or the dialog that takes this input and asks for the rest. Else why not. */
-export function ask({ orbit, dialogs, open }: Offers, { data: { invokes, input } }: AnyWay, about?: Json): Go | Refusal {
-  const given = over(input, about), whole = (given === undefined ? [undefined, {}, null] : [given]).map(one => ({ one, found: invokes.input.check(one) })).find(({ found }) => found.ok);
+export function ask({ orbit, note, dialogs, open }: Offers, { data: { invokes, input, needs } }: AnyWay, about?: Json): Go | Refusal {
+  if (needs === "note" && !note) return new Refusal("missing", { zh: "先打开一篇笔记。", en: "Open a note first." });
+  const given = over(input, needs === "note" && invokes.input.fields?.path ? over({ path: note! }, about) : about), whole = (given === undefined ? [undefined, {}, null] : [given]).map(one => ({ one, found: invokes.input.check(one) })).find(({ found }) => found.ok);
   const may = orbit.me.may(invokes, whole?.found.ok ? whole.found.value : given);
   if (!may.yes) return new Refusal(may.code, may.says, may);
   if (whole) return async press => { await orbit.me.call(invokes as AnyOperation, whole.one, { press }); };
@@ -39,9 +42,9 @@ export function frontOf(offers: Offers, ways: readonly AnyWay[], module: string)
   return front && !more.length && offered(offers, front) ? front : undefined;
 }
 
-/** The lines of all modules for the menu of one place. `about` is what the menu belongs to; it is laid over the input of the way. */
+/** The lines of all modules for the menu of one place, or all `commands` or signs of the `ribbon` that can work now. `about` is what the menu belongs to; it is laid over the input of the way. */
 export function linesOf(offers: Offers, ways: readonly AnyWay[], at: string, about: Json | undefined, press: Press): readonly Line[] {
-  return ways.filter(way => way.data.kind === "menu" && way.data.at === at && offered(offers, way, about)).map((way): Line => {
+  return ways.filter(way => (at === "commands" ? way.data.kind === "command" : at === "ribbon" ? way.data.kind === "ribbon" : way.data.kind === "menu" && way.data.at === at) && offered(offers, way, about)).map((way): Line => {
     const { data } = way;
     return {
       id: way.id, label: pair(data.name ?? data.invokes.name), icon: data.icon, order: data.order,
@@ -62,12 +65,22 @@ export function intoMenu(menu: Menu, lines: readonly (readonly Line[])[], langua
 type Known = { readonly item: AnyWay; end(): void };
 type Inside = {
   readonly commands: { readonly commands: Readonly<Record<string, unknown>> };
-  readonly hotkeyManager: { readonly customKeys?: Readonly<Record<string, { modifiers: import("obsidian").Modifier[]; key: string }[] | undefined>> };
+  readonly hotkeyManager: { readonly customKeys?: Readonly<Record<string, Hotkey[] | undefined>> };
   readonly workspace: { readonly leftRibbon: { removeRibbonAction(id: string): void } };
 };
 
 /** `team/orbit-board/command/new-task` is `orbit-board:new-task` for Obsidian. */
 export const oldCommand = (key: string) => /^[^/]+\/([^/]+)\/command\/(.+)$/.exec(key)?.slice(1).join(":");
+
+type Hotkey = { modifiers: import("obsidian").Modifier[]; key: string };
+/** What the person has set for the old commands, even if that is none; else the one it is declared with. Nothing while an old command still stands there. */
+export function hotkeysOf({ data }: AnyWay, known: Readonly<Record<string, unknown>>, custom: Readonly<Record<string, Hotkey[] | undefined>> = {}): Hotkey[] {
+  const old = [...new Set([...data.replaces ?? [], ...data.invokes.replaces ?? []].flatMap(key => oldCommand(key) ?? []))], mine = old.flatMap(id => custom[id] ? [id] : []);
+  if (mine.length) return mine.filter(id => !Object.hasOwn(known, id)).flatMap(id => custom[id]!);
+  if (!data.hotkey || old.some(id => Object.hasOwn(known, id))) return [];
+  const parts = data.hotkey.split("+");
+  return [{ modifiers: parts.slice(0, -1) as Hotkey["modifiers"], key: parts.at(-1)! }];
+}
 
 /** The commands and the signs in the ribbon that stand in Obsidian now: those of the declared ones that are offered. */
 export class Ways {
@@ -96,10 +109,7 @@ export class Ways {
 
   #command(way: AnyWay) {
     const { app } = this.#plugin, { commands, hotkeyManager } = app as unknown as Inside;
-    const hotkeys = [...way.data.replaces ?? [], ...way.data.invokes.replaces ?? []].flatMap(key => {
-      const old = oldCommand(key);
-      return old && !Object.hasOwn(commands.commands, old) ? hotkeyManager.customKeys?.[old] ?? [] : [];
-    });
+    const hotkeys = hotkeysOf(way, commands.commands, hotkeyManager.customKeys);
     this.#plugin.addCommand({
       id: way.id, name: this.#name(way), ...way.data.icon ? { icon: way.data.icon } : {}, ...hotkeys.length ? { hotkeys } : {},
       checkCallback: asks => {
