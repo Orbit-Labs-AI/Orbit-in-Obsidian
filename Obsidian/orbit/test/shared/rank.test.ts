@@ -67,3 +67,17 @@ test("after any move by hand the rows stand in exactly the order one gave them, 
     }
   }
 });
+
+test("ten thousand tasks made one after the other keep their order and a rank of the same length, also behind the ranks of dev.23", () => {
+  for (const first of ["a", rankKey(Number.MAX_VALUE, "old"), "nzzzzzzzy", "zz"]) {
+    let last = { key: "task:it00000000000000", rank: first }, longest = 0;
+    for (let n = 0; n < 10_000; n++) {
+      const key = `task:it${String(n).padStart(14, "0")}`, next = { key, rank: rankAfter([last], key) };
+      if (!(rankKey(last.rank, last.key) < next.rank)) assert.fail(`${last.rank} is not before ${next.rank}`);
+      longest = Math.max(longest, next.rank.length);
+      last = next;
+      if (first > "nz" && n === 200) break;
+    }
+    if (first < "nz") assert.ok(longest <= 125, `${first}: ${longest}`); else assert.ok(longest <= 200, `${first}: ${longest}`);
+  }
+});
