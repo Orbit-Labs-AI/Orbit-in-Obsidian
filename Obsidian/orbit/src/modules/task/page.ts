@@ -22,6 +22,7 @@ type Doing = keyof typeof steps;
 const seen = ({ key, title, $ }: Task): Seen<TaskKey> => ({ key, title, revision: $.revision });
 const inOrder = (rows: readonly Task[]) => rows.map(row => ({ row, at: rankKey(row.rank, row.key) })).sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : a.row.key < b.row.key ? -1 : 1).map(one => one.row);
 const ends = <T extends string>(...keys: readonly (T | undefined | null)[]) => keys.filter(key => key !== undefined && key !== null);
+const damaged = (row: Task) => row.$.open.some(one => one.is === "unreadable");
 
 const icons = {
   plan: "calendar-plus", start: "play", pause: "pause", submit: "send", finish: "check", accept: "check", "accept-again": "check", "send-back": "undo-2", "put-off": "archive", cancel: "circle-slash", reopen: "rotate-ccw",
@@ -259,19 +260,19 @@ class Source {
     };
   }
 
-  row(key: TaskKey, more: Partial<Row> = {}, page?: TaskKey): Row {
+  row(key: TaskKey, more: Partial<Row> = {}, page?: TaskKey, readOnly = false): Row {
     const { index, stay } = this, row = stay.get(tasks, key) && index.rows.get(key), known = new Set(page && [page, ...index.parents(page)]);
     if (!row) return { key, title: stay.say(this.work.deleted(stay, key) ? says.gone : says.away), ...more };
     const { may } = this.held(row), { title, status, rank, due } = row, id = status === "done" ? "reopen" : status === "in-review" ? "accept" : "finish";
     return {
       key, title, item: seen(row), mark: status !== "in-review" && index.waiting(key).some(one => !("through" in one && one.through && known.has(one.through as TaskKey))) ? "waiting" : status, rank, ...(closed(row) && { over: true }),
       ...(due && !closed(row) && { under: { words: says.due, with: { day: { day: due } } } }),
-      ...(status !== "canceled" && !row.archived && { tick: { done: status === "done", ...(may(id) && { step: stepOf(id, row, index) }) } }), ...more,
+      ...(!readOnly && status !== "canceled" && !row.archived && { tick: { done: status === "done", ...(!damaged(row) && may(id) && { step: stepOf(id, row, index) }) } }), ...more,
     };
   }
 
-  other(key: Prerequisite | Related, more: Partial<Row>): Row {
-    if (key.startsWith("task:")) return this.row(key as TaskKey, more);
+  other(key: Prerequisite | Related, more: Partial<Row>, readOnly = false): Row {
+    if (key.startsWith("task:")) return this.row(key as TaskKey, more, undefined, readOnly);
     const found = this.work.other(key, this.stay);
     return { key, title: found?.title ?? this.stay.say(says.away), ...(found && found.state !== "open" && { over: true, mark: found.state === "finished" ? "done" : "canceled" }), ...more };
   }
@@ -284,12 +285,12 @@ export function page(work: Work): ItemCode {
     if (!source) sources.set(stay, source = new Source(work, stay));
     return source;
   };
-  const rows = (draw: (row: Task, source: Source) => readonly Row[]) => ({
+  const rows = (draw: (row: Task, source: Source, readOnly: boolean) => readonly Row[]) => ({
     rows: (item: Key, stay: Stay, show: (rows: readonly Row[]) => void) => {
       const source = of(stay);
       let last = "";
       return source.follow(() => {
-        const row = source.index.rows.get(item as TaskKey), next = row ? draw(row, source) : [], now = JSON.stringify(next, (name, value) => name === "act" ? undefined : value);
+        const row = source.index.rows.get(item as TaskKey), next = row ? draw(row, source, damaged(row)) : [], now = JSON.stringify(next, (name, value) => name === "act" ? undefined : value);
         if (now === last) return;
         last = now;
         show(next);
@@ -339,11 +340,11 @@ export function page(work: Work): ItemCode {
       return () => { over = true; stop(); };
     },
     parts: {
-      subtasks: rows((row, source) => inOrder((source.index.children.get(row.key) ?? []).map(key => source.index.rows.get(key)!)).map(child =>
-        source.row(child.key, source.held(child).may("move") ? { remove: { name: says.out, act: act(moveTask, { tasks: [child.key], parent: null }, [child.$.revision]) } } : {}, row.key))),
-      prerequisites: rows((row, source) => row.prerequisites.map(key => source.other(key, source.held(row).may("update") ? { remove: { name: says.off, act: act(updateTask, { tasks: [row.key], set: { prerequisites: { remove: [key] } } }, []) } } : {}))),
-      dependents: rows((row, source) => (source.index.dependents.get(row.key) ?? []).map(key => source.row(key))),
-      related: rows((row, source) => ends(...source.index.related.get(row.key) ?? []).map(key => source.other(key as Related, source.held(row).may("update") ? { remove: { name: says.off, act: act(updateTask, { tasks: [row.key], set: { related: { remove: [key as Related] } } }, []) } } : {}))),
+      subtasks: rows((row, source, readOnly) => inOrder((source.index.children.get(row.key) ?? []).map(key => source.index.rows.get(key)!)).map(child =>
+        source.row(child.key, !readOnly && !damaged(child) && source.held(child).may("move") ? { remove: { name: says.out, act: act(moveTask, { tasks: [child.key], parent: null }, [child.$.revision]) } } : {}, row.key, readOnly))),
+      prerequisites: rows((row, source, readOnly) => row.prerequisites.map(key => source.other(key, !readOnly && source.held(row).may("update") ? { remove: { name: says.off, act: act(updateTask, { tasks: [row.key], set: { prerequisites: { remove: [key] } } }, []) } } : {}, readOnly))),
+      dependents: rows((row, source, readOnly) => (source.index.dependents.get(row.key) ?? []).map(key => source.row(key, {}, undefined, readOnly))),
+      related: rows((row, source, readOnly) => ends(...source.index.related.get(row.key) ?? []).map(key => source.other(key as Related, !readOnly && source.held(row).may("update") ? { remove: { name: says.off, act: act(updateTask, { tasks: [row.key], set: { related: { remove: [key as Related] } } }, []) } } : {}, readOnly))),
     },
     choices(name, item, stay) {
       const source = of(stay), row = item ? source.index.rows.get(item as TaskKey) : undefined, solo = work.context.workspace.kind === "solo";

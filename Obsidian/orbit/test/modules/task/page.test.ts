@@ -141,7 +141,11 @@ test("alone no word of the page speaks of a team, in any state and in both langu
 });
 
 test("a record of which this device can't read a field shows what it has and says which, and nothing on it can be changed", async () => {
-  const { device, make, me, open, world } = await desk(), [key] = await make({ title: "Tide map", due: "2027-01-05", description: "Six creeks" }), page = await open(key!);
+  const { device, make, me, open, world } = await desk();
+  const [prior] = await make({ title: "Proof" }), [linked] = await make({ title: "Peer" });
+  const [key] = await make({ title: "Tide map", due: "2027-01-05", description: "Six creeks", prerequisites: [prior!], related: [linked!], subtasks: [{ title: "Cover" }] });
+  await make({ title: "After", prerequisites: [key!] });
+  const page = await open(key!);
   strictEqual(page.here.fate, "here");
   await world.finish(me.call(updateTask, { tasks: [key!], set: { due: "2027-01-06" } }));
   const acts = device.disk.names("log").flatMap(name => device.disk.peek(name)!.trim().split("\n").map(line => JSON.parse(line))).filter(one => one.do?.some((each: { set?: object }) => each.set && "due" in each.set)), last = acts.at(-1);
@@ -151,6 +155,7 @@ test("a record of which this device can't read a field shows what it has and say
   const { now, parts } = page.seen;
   ok(now.fate === "damaged", now.fate);
   deepStrictEqual([now.item.title, now.lines.map(line => line.with!["fields"]), "steps" in now], ["Tide map", ["截止日期"], false]);
+  deepStrictEqual(Object.fromEntries(Object.entries(parts).map(([name, list]) => [name, list.length])), { subtasks: 1, prerequisites: 1, dependents: 1, related: 1 });
   ok(Object.values(parts).every(rows => rows.every(row => !row.remove && !row.tick)));
 });
 
