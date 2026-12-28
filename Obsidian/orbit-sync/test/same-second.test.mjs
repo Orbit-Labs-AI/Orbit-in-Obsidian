@@ -118,4 +118,23 @@ describe("a same-length save with a preserved modification time", () => {
     assert.equal(bob.engine.delivery(NOTE), "pushed");
     assert.equal(bob.status().state, "synced");
   });
+
+  it("sends a same-length preserved-time edit over a staged version while keeping unrelated files and other staged edits intact", async t => {
+    const team = await createTeam(t, { devices: ["bob"], files: { [NOTE]: "original version 0\n", "unrelated.md": "stay\n", "staged.md": "v0\n" } }), bob = team.device("bob");
+    bob.git("config", "core.trustctime", "false");
+    await bob.sync();
+    bob.disk.outside.write("staged.md", "v1 staged\n");
+    bob.git("add", "staged.md");
+    const options = { mtimeMs: team.clock.now() };
+    bob.disk.outside.write(NOTE, A, options);
+    bob.git("add", NOTE);
+    bob.disk.outside.write(NOTE, B, options);
+    assert.equal(bob.git("status", "--porcelain=v1", "-z"), `M  ${NOTE}\0M  staged.md\0`);
+    await bob.sync("manual");
+    assert.deepEqual([bob.text(NOTE), bob.git("show", `:${NOTE}`), bob.git("show", `HEAD:${NOTE}`), team.lab.remoteText(NOTE)], [B, B, B, B]);
+    assert.deepEqual([bob.text("staged.md"), bob.git("show", "HEAD:staged.md"), team.lab.remoteText("staged.md")], ["v1 staged\n", "v1 staged\n", "v1 staged\n"]);
+    assert.deepEqual([bob.text("unrelated.md"), team.lab.remoteText("unrelated.md")], ["stay\n", "stay\n"]);
+    assert.equal(bob.engine.delivery(NOTE), "pushed");
+    assert.equal(bob.status().state, "synced");
+  });
 });
