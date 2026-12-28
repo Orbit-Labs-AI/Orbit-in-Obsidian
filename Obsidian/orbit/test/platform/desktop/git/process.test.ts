@@ -9,6 +9,13 @@ test("errors are actionable without echoing Git output, arguments or local filen
     ["fatal: loose object abcd is corrupt", "damaged"],
     ["fatal: unable to access 'remote': Could not resolve host: git.invalid", "offline"],
     ["fatal: HTTP/2 stream 0 was not closed cleanly: INTERNAL_ERROR", "offline"],
+    ["error: RPC failed; curl 16 Error in the HTTP2 framing layer\nfatal: expected flush after ref listing", "offline"],
+    ["error: RPC failed; HTTP 502 curl 22 The requested URL returned error: 502", "offline"],
+    ["error: RPC failed; curl 28 Operation too slow", "offline"],
+    ["error: RPC failed; HTTP 429 curl 22 The requested URL returned error: 429", "offline"],
+    ["error: RPC failed; HTTP 413 curl 22 The requested URL returned error: 413", "failed"],
+    ["remote: error: GH006: Protected branch update failed\nerror: RPC failed; curl 92 HTTP/2 stream 0", "hook-refused"],
+    ["error: unable to create file notes/connection refused.md: No space left on device", "failed"],
     ["fatal: Authentication failed for 'https://example.invalid'", "authentication"],
     ["git@example.invalid: Permission denied (publickey).", "authentication"],
     [" ! [rejected] refs/heads/main (non-fast-forward)", "rejected"],
@@ -70,6 +77,30 @@ test("an inherited error pipe cannot hide a completed command, but an inherited 
   assert.equal(await runner.text(hold(2), { timeout: 5000 }), "one");
   await assert.rejects(runner.text(hold(1), { timeout: 1000 }), { kind: "timeout" });
   assert.equal(runner.stats.active, 0);
+});
+
+test("progress extends the idle deadline but cannot remove the total time bound", { skip: process.platform === "win32", timeout: 10000 }, async t => {
+  const { root } = await lab(t);
+  const runner = new GitProcess(root, { binary: process.execPath, prefix: [] });
+  t.after(() => runner.dispose());
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const script = "process.on('SIGUSR2',()=>process.stderr.write('fetching: 42%'));console.log(process.pid);setInterval(()=>{},1000)";
+  let answer!: (n: number) => void;
+  const progress = new Promise<number>(resolve => { answer = resolve; });
+  const stream = runner.stream(["-e", script], { timeout: 150, idleTimeout: 100, progress: answer });
+  const pid = Number((await stream.next()).value);
+  t.mock.timers.tick(80);
+  process.kill(pid, "SIGUSR2");
+  assert.equal(await progress, 42);
+  t.mock.timers.tick(69);
+  assert.equal(runner.stats.active, 1);
+  t.mock.timers.tick(1);
+  await assert.rejects(stream.next(), { kind: "timeout" });
+  const stalled = runner.stream(["-e", script], { timeout: 500, idleTimeout: 100 });
+  await stalled.next();
+  t.mock.timers.tick(100);
+  t.mock.timers.reset();
+  await assert.rejects(stalled.next(), { kind: "timeout" });
 });
 
 test("returning from a stream does not leave Git blocked on its stdout", async t => {

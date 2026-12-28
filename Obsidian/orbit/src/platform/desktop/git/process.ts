@@ -3,7 +3,7 @@ import { devNull } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 
 export type FailureKind =
-  | "no-git" | "too-old" | "offline" | "authentication" | "rejected" | "locked"
+  | "no-git" | "too-old" | "offline" | "authentication" | "rejected" | "locked" | "hook-refused"
   | "not-repository" | "damaged" | "cancelled" | "disposed" | "output-limit"
   | "timeout" | "invalid-input" | "unsupported" | "shallow" | "failed";
 
@@ -20,10 +20,11 @@ export function failure(message: string) {
   const kind =
     /^fatal: not a git repository/im.test(message) ? "not-repository"
     : /^fatal: Unable to create '.+\.lock': File exists|cannot lock ref .*\.lock.*File exists|another git process|unable to lock .*\.lock/im.test(message) ? "locked"
-    : /^(?:fatal|error): (?:unable to|cannot|could not|failed to) (?:unlink|open|l?stat|remove|write|read file) /im.test(message) ? "failed"
+    : /^(?:fatal|error): (?:unable to|cannot|could not|failed to) (?:unlink|open|l?stat|remove|write|read file|create file) /im.test(message) ? "failed"
+    : /hook declined|pre-receive hook|protected branch|GH006|GH013/i.test(message) ? "hook-refused"
     : /authentication failed|could not read (?:Username|Password)|terminal prompts disabled|permission denied \(publickey|host key verification failed|HTTP (?:401|403)\b/i.test(message) ? "authentication"
     : /non-fast-forward|fetch first|\[(?:remote )?rejected\]|stale info|cannot lock ref .*is at .*expected/i.test(message) ? "rejected"
-    : /could not resolve (?:host|proxy|hostname)|failed to connect|connection (?:timed out|reset|refused|closed)|network is unreachable|no route to host|HTTP\/2 stream|curl (?:6|7|18|28|35|52|55|56|92)\b|HTTP (?:408|429|5\d\d)\b|operation too slow/i.test(message) ? "offline"
+    : /could not resolve (?:host|proxy|hostname)|failed to connect|connection (?:timed out|reset|refused|closed)|network is unreachable|no route to host|HTTP\/2 stream|curl (?:6|7|16|18|28|35|52|55|56|92)\b|HTTP (?:408|429|5\d\d)\b|operation too slow/i.test(message) ? "offline"
     : /no such ref: HEAD|corrupt|bad (?:object|tree|config|revision|ref)|invalid object|unable to read (?:tree|object)|broken ref|missing (?:blob|tree|commit)|not a valid object/i.test(message) ? "damaged"
     : "failed";
   return new GitError(kind);
@@ -59,6 +60,7 @@ export interface Run {
   input?: string | Uint8Array | undefined;
   limit?: number;
   timeout?: number;
+  idleTimeout?: number;
   ok?: number[];
   env?: NodeJS.ProcessEnv;
   progress?: ((percent: number) => void) | undefined;
@@ -186,7 +188,15 @@ export class GitProcess {
       child.stdout.destroy();
     };
     const cancel = () => end(this.#lifetime.signal.aborted ? "disposed" : "cancelled");
-    const timer = setTimeout(() => end("timeout"), options.timeout ?? 60_000);
+    const expire = () => end("timeout");
+    const timer = setTimeout(expire, options.timeout ?? 60_000);
+    let idle: ReturnType<typeof setTimeout> | undefined;
+    const activity = () => {
+      if (options.idleTimeout === undefined) return;
+      clearTimeout(idle);
+      idle = setTimeout(expire, options.idleTimeout);
+    };
+    activity();
     const count = (chunk: Buffer) => {
       bytes += chunk.length;
       this.stats.bytesOut += chunk.length;
@@ -203,6 +213,7 @@ export class GitProcess {
       child.once("close", async code => {
         closed = true;
         clearTimeout(timer);
+        clearTimeout(idle);
         clearTimeout(grace);
         if (pid) {
           try { await finishGroup(pid); }
@@ -225,9 +236,12 @@ export class GitProcess {
       count(chunk);
       const text = chunk.toString();
       stderr = (stderr + text).slice(-65536);
-      if (options.progress) {
+      if (options.progress || options.idleTimeout) {
         try {
-          for (const match of text.matchAll(/\b(\d{1,3})%/g)) options.progress(Math.min(100, Number(match[1])));
+          for (const match of text.matchAll(/\b(\d{1,3})%/g)) {
+            activity();
+            options.progress?.(Math.min(100, Number(match[1])));
+          }
         } catch { end("failed"); }
       }
     });
