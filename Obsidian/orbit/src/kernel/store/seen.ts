@@ -1,4 +1,5 @@
-import { splitId, type ActId } from "./act.ts";
+import { canonical, digest, parents, splitId, type Act, type ActId } from "./act.ts";
+import type { Stamp } from "../declare.ts";
 
 export class Seen {
   readonly #runs = new Map<string, number[]>();
@@ -67,5 +68,84 @@ export class Seen {
       seen.#runs.set(writer, runs.split(/[-,]/).map(Number));
     }
     return seen;
+  }
+}
+
+export const created = (a: Pick<Stamp, "act" | "n">, b: Pick<Stamp, "act" | "n">): number => a.n - b.n || (a.act < b.act ? -1 : a.act === b.act ? 0 : 1);
+export const stampOf = ({ act, n, at, by, device }: Act): Stamp => ({ act, n, at, by, device });
+export interface Receipt { act: ActId; sum: string; out: unknown; jobs: [string, ActId][] }
+export interface Ready { act: Act; past: boolean; twin: boolean }
+
+export class Order {
+  seen = new Seen();
+  readonly skipped = new Set<ActId>();
+  readonly waiting = new Map<ActId, Set<ActId>>();
+  readonly blocked = new Map<ActId, [Act, boolean]>();
+  readonly keys = new Map<string, Receipt>();
+  readonly names = new Map<ActId, ActId>();
+  readonly first = new Map<ActId, Stamp>();
+  name = (id: ActId): ActId => this.names.get(id) ?? id;
+  stamp = (stamp: Stamp): Stamp => this.first.get(this.name(stamp.act)) ?? stamp;
+  absent = (id: ActId): boolean => !this.seen.has(id) && !this.skipped.has(id);
+
+  #request(act: Act): boolean {
+    if (!act.req) return false;
+    const sort = (ids: readonly string[] = []) => [...new Set(ids.map(this.name))].sort();
+    const job = digest(canonical(act.do.map(c => [c.in, c.id, !!c.made, sort(c.seen), c.old ?? null,
+      Object.keys(c.set).sort().map(p => [p, c.set[p], sort(c.over?.[p]), Object.entries(c.for?.[p] ?? {}).sort(([a], [b]) => a < b ? -1 : 1).map(([k, ids]) => [k, sort(ids)])])])));
+    const had = this.keys.get(act.req) ?? { act: act.act, sum: act.sum!, out: act.out, jobs: [] };
+    const twin = had.jobs.find(([work]) => job === work)?.[1], root = twin ?? act.act;
+    if (twin) this.names.set(act.act, root); else had.jobs.push([job, root]);
+    if (!twin || created(act, this.first.get(root)!) < 0) this.first.set(root, stampOf(act));
+    if (had.sum !== act.sum) { had.sum = had.act = ""; had.out = null; }
+    else if (had.act && created(act, this.first.get(this.name(had.act))!) <= 0) { had.act = act.act; had.out = act.out; }
+    this.keys.set(act.req, had);
+    return !!twin;
+  }
+
+  take(act: Act, past = false, mark?: (act: Act, needs: string[]) => void): Ready[] {
+    if (this.seen.has(act.act) || this.blocked.has(act.act)) return [];
+    const need = act.do.flatMap(parents).filter(this.absent);
+    if (need.length) {
+      this.blocked.set(act.act, [act, past]);
+      for (const id of need) this.waiting.set(id, (this.waiting.get(id) ?? new Set()).add(act.act));
+      mark?.(act, need);
+      return [];
+    }
+    const ready: Ready[] = [], queue: [Act, boolean][] = [[act, past]];
+    for (const [line, old] of queue) {
+      this.seen.add(...splitId(line.act));
+      ready.push({ act: line, past: old, twin: this.#request(line) });
+      for (const id of [line.act, ...line.skips ?? []]) {
+        if (id !== line.act) this.skipped.add(id);
+        for (const key of this.waiting.get(id) ?? []) {
+          const next = this.blocked.get(key);
+          if (!next || next[0].do.some(c => parents(c).some(this.absent))) continue;
+          this.blocked.delete(key);
+          mark?.(next[0], []);
+          queue.push(next);
+        }
+        this.waiting.delete(id);
+      }
+    }
+    return ready;
+  }
+
+  *replay(acts: Iterable<Act>): Iterable<Act> {
+    const lines = new Map<ActId, Act>(), wait = new Map<ActId, number>(), after = new Map<ActId, ActId[]>(), ready: ActId[] = [];
+    for (const act of acts) if (this.seen.has(act.act)) lines.set(this.name(act.act), act);
+    for (const [id, act] of lines) {
+      const need = new Set(act.do.flatMap(parents).map(this.name).filter(key => lines.has(key) && key !== id));
+      if (!need.size) ready.push(id); else wait.set(id, need.size);
+      for (const key of need) { if (!after.has(key)) after.set(key, []); after.get(key)!.push(id); }
+    }
+    for (const id of ready) {
+      yield lines.get(id)!;
+      for (const key of after.get(id) ?? []) {
+        const left = wait.get(key)! - 1;
+        if (left) wait.set(key, left); else ready.push(key);
+      }
+    }
+    if (ready.length !== lines.size) throw new Error("cyclic act dependencies");
   }
 }
