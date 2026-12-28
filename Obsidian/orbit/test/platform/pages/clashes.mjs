@@ -72,11 +72,24 @@ const cases = {
     }, p);
     const notices = await host.eval(() => [...document.querySelectorAll(".notice")].map(el => el.textContent));
     const now = await read();
-    if (phone) await host.eval(async () => { const { orbit } = J.plugin.running; await orbit.me.call(orbit.part("orbit").of.operations.switchModule, { module: "nobody", on: false, for: "person" }, { press: orbit.press() }); });
     await reload();
     const { versions, logs } = await read();
     const doc = await host.eval(async p => { J.leaf = await J.open(p, ""); return J.leaf.view.editor.getValue(); }, p);
     return { closed, notices, now, versions, logs, doc };
+  },
+  async byteOrderMark(p) {
+    const raw = "\uFEFF# Mixed\r\n\r\none\r\n\r\ntwo\r\n";
+    const closed = await host.eval(async ({ p, raw }) => { await window.app.vault.create(p, raw); await J.rest(200); return J.turn(p, "one", "one ORBIT"); }, { p, raw });
+    const first = await disk(p);
+    await host.eval(async p => { J.leaf = await J.open(p, ""); J.at(J.leaf, "two"); }, p);
+    await host.type(" typed");
+    const open = await host.eval(p => J.turn(p, "one ORBIT", "one ORBIT again"), p);
+    const second = await disk(p);
+    await host.eval(() => J.at(J.leaf, "two typed")); await host.type(" MORE");
+    await put(p, second.replace("two typed", "two typed SYNCED"));
+    await rest(400);
+    await host.eval(() => J.leaf.view.save());
+    return { closed: closed?.saved, first, open: open?.saved, second, third: await disk(p) };
   },
   async closedByTheTab(p) {
     await host.eval(async p => { J.leaf = await J.open(p, "one\n\ntwo\n"); J.at(J.leaf, "two"); }, p);
@@ -152,6 +165,7 @@ const cases = {
 const same = (a, b) => { assert.deepEqual(a, b); return true; };
 const holds = {
   clashThenClosedAtOnce: r => same([r.closed, r.doc, r.versions.map(v => [v.yours, v.other]), r.notices.filter(t => t.includes("one SYNCED")).length], ["one TYPED\n\ntwo came\n", "one TYPED\n\ntwo came\n", [["one TYPED\n", "one SYNCED\n"]], 1]),
+  byteOrderMark: r => same([r.closed, r.first, r.open, r.second, r.third], [true, "\uFEFF# Mixed\r\n\r\none ORBIT\r\n\r\ntwo\r\n", true, "\uFEFF# Mixed\r\n\r\none ORBIT again\r\n\r\ntwo typed\r\n", "\uFEFF# Mixed\r\n\r\none ORBIT again\r\n\r\ntwo typed MORE\r\n"]),
   closedByTheTab: r => same(r.disk, "one SYNCED\n\ntwo typed\n"),
   anotherNoteInTheTab: r => same([r.disk, r.other, r.shown, r.events.filter(e => e[2] === "")], ["one\n\ntwo typed\n", "second\n", "second\n", []]),
   secondPane: r => same([r.docs, r.disk], [Array(2).fill("one\n\ntwo typed\n"), "one\n\ntwo typed\n"]),

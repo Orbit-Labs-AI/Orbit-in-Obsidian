@@ -4,7 +4,7 @@ import { clashKeys, clashRecord, type ClashStore } from "./clash.ts";
 import type { Origin, PageChange, PageNow, Pages, PageWork, Pane } from "./contract.ts";
 import { joinPages, type Clash, type JoinFn } from "./join.ts";
 import { PageRestEmitter } from "./rest.ts";
-import { patchRaw, plain, takeBack } from "./text.ts";
+import { bare, patchRaw, plain, styleOf, takeBack } from "./text.ts";
 
 export interface ManagedPane {
   readonly pane: Pane;
@@ -42,6 +42,7 @@ export interface PagesHostAdapter {
 }
 
 interface TornWrite {
+  readonly bom: boolean;
   readonly was: string;
   readonly wanted: string;
 }
@@ -85,6 +86,10 @@ function isValidPagePath(path: string): string | null {
 
 function isTorn(found: string, cut: TornWrite): boolean {
   return found !== cut.was && found !== cut.wanted && cut.wanted.startsWith(found.replace(/\uFFFD+$/, ""));
+}
+
+function inMark(text: string, bom: boolean): string {
+  return bom ? "\uFEFF" + text : text;
 }
 
 function recover(page: Page, found: string): string {
@@ -153,7 +158,7 @@ export class PagesEngine {
     if (!clean) return;
     const page = this.#page(clean);
     const alone = !this.#adapter.panesOf(clean).some(item => item.pane !== managed.pane);
-    if (page.base === undefined || (alone && !page.closing.length)) page.base = recover(page, diskRaw);
+    if (page.base === undefined || (alone && !page.closing.length)) page.base = recover(page, bare(diskRaw));
     const text = managed.text();
     this.#seen(managed.pane, text, 0);
     if (!alone) return;
@@ -293,7 +298,7 @@ export class PagesEngine {
     this.#rest.seedKnown(page.path, before);
     const step = work({ raw: disk, panes: [] });
     if (ended()) return { answer: () => null };
-    const { write } = step;
+    const write = step.write === null ? null : bare(step.write);
     if (write === null) return { answer: () => step.then(true) };
     const outcome: Write = { is: "ended" };
     const isThere = await this.#process(page, origin, found => {
@@ -332,7 +337,7 @@ export class PagesEngine {
         page.turning = false;
         for (const item of panes) own.set(item, item.text());
       }
-      const { write } = step;
+      const write = step.write === null ? null : bare(step.write);
       target = write === null ? panes[0]!.text() : plain(write);
       if (ended() || !this.#show(page, panes, target, origin.is === "orbit" ? "orbit.write" : "orbit.sync")) {
         this.#undo(page, before, own, origin);
@@ -555,7 +560,7 @@ export class PagesEngine {
   async #read(page: Page): Promise<string | undefined> {
     const { path } = page;
     try {
-      return await this.#adapter.read(path);
+      return bare(await this.#adapter.read(path));
     } catch (error) {
       if (await this.#adapter.exists(path)) throw error;
       return undefined;
@@ -565,11 +570,14 @@ export class PagesEngine {
   async #process(page: Page, origin: Origin, work: (found: string) => string | null): Promise<boolean> {
     const { path } = page;
     try {
-      await this.#adapter.process(path, origin, found => {
-        const wanted = work(found);
+      await this.#adapter.process(path, origin, raw => {
+        const found = bare(raw);
+        const bom = styleOf(raw).bom || (page.torn !== undefined && isTorn(found, page.torn) && page.torn.bom);
+        const written = work(found);
+        const wanted = written === null ? null : bare(written);
         if (wanted === null || wanted === found) return null;
-        page.torn = { was: recover(page, found), wanted };
-        return wanted;
+        page.torn = { bom, was: recover(page, found), wanted };
+        return inMark(wanted, bom);
       });
       page.torn = undefined;
       return true;
@@ -582,7 +590,7 @@ export class PagesEngine {
 
   async #mend(page: Page): Promise<void> {
     try {
-      await this.#adapter.process(page.path, OTHER, found => page.torn && isTorn(found, page.torn) ? page.torn.was : null);
+      await this.#adapter.process(page.path, OTHER, raw => page.torn && isTorn(bare(raw), page.torn) ? inMark(page.torn.was, page.torn.bom) : null);
       page.torn = undefined;
     } catch {
       for (const item of this.#adapter.panesOf(page.path)) item.markDirty?.();

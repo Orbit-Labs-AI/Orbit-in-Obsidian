@@ -175,6 +175,41 @@ describe("one way out of a turn", () => {
   });
 });
 
+describe("a file with a byte order mark and Windows line endings", () => {
+  const raw = "\uFEFF# Mixed\r\n\r\none\r\n\r\ntwo\r\n";
+
+  it("is written while closed, and keeps both", async t => {
+    const { kit, pane } = open(t, raw);
+    await kit.closePane(pane);
+    assert.equal(await kit.service.turn(path, orbit, put("one", "one ORBIT"), never()), true);
+    assert.equal(kit.readRaw(path), raw.replace("one", "one ORBIT"));
+  });
+
+  it("is written while open, with the unsaved words", async t => {
+    const { kit, pane } = open(t, raw);
+    pane.type(" typed", pane.text.indexOf("two") + 3);
+    assert.equal(await kit.service.turn(path, orbit, put("one", "one ORBIT"), never()), true);
+    assert.equal(kit.readRaw(path), raw.replace("one", "one ORBIT").replace("two", "two typed"));
+    assert.deepEqual([pane.dirty, kit.engine.diskBase(path)], [false, raw.slice(1).replace("one", "one ORBIT").replace("two", "two typed")]);
+  });
+
+  it("keeps both when a clash is saved, and the record holds neither", async t => {
+    const { kit, pane, records } = open(t, raw);
+    pane.type(" typed", pane.text.indexOf("one") + 3);
+    await kit.externalWrite(path, raw.replace("one", "one SYNCED"));
+    assert.equal(await kit.save(path), true);
+    assert.equal(kit.readRaw(path), raw.replace("one", "one typed"));
+    assert.deepEqual(records().map(({ ours, theirs }) => [ours, theirs]), [["one typed\n", "one SYNCED\n"]]);
+  });
+
+  it("gets the mark back after a full disk cut the write off", async t => {
+    const { kit } = open(t, raw);
+    kit.fault = "cut";
+    await assert.rejects(kit.service.turn(path, orbit, put("one", "one ORBIT"), never()), /ENOSPC/);
+    assert.equal(kit.readRaw(path), raw);
+  });
+});
+
 describe("what is open and what is gone", () => {
   it("counts words in a card that shows one section, and what came to the file meanwhile stays", async t => {
     const { kit, pane } = open(t, "# A\n\none\n\n# B\n\ntwo\n");

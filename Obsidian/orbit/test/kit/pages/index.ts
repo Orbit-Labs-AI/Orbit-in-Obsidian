@@ -306,7 +306,7 @@ export class MemoryPages {
           this.fault = "";
           throw new Error("EBUSY: resource busy");
         }
-        return this.#found(path);
+        return bare(this.#found(path));
       },
       process: async (path, _origin, work) => {
         const file = this.#file(path);
@@ -475,8 +475,9 @@ export class MemoryPages {
     this.engine.flushChanges(path);
   }
 
-  setup(base: Setup = {}): Setup {
+  setup(base: Partial<Setup> = {}): Setup {
     return {
+      workspace: { kind: "solo", name: "" },
       ...base,
       services: [...this.entries, ...(base.services ?? [])],
     };

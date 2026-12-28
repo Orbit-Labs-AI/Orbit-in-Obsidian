@@ -183,7 +183,7 @@ function createObsidianHarness(): PagesHarness {
       read: async (f: TFile) => {
         const v = files.get(f.path);
         if (v === undefined) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
-        return v;
+        return v.replace(/^\uFEFF/, "");
       },
       modify: async (f: TFile, text: string) => {
         files.set(f.path, text);
@@ -532,7 +532,7 @@ for (const make of [createMemoryHarness, createObsidianHarness]) {
         then: saved => ({ saved, raw: now.raw }),
       }), new AbortController().signal);
 
-      assert.deepEqual(sawRaw, { saved: true, raw: "\uFEFFLine 1 unsaved\r\nLine 2\r\n" });
+      assert.deepEqual(sawRaw, { saved: true, raw: "Line 1 unsaved\r\nLine 2\r\n" });
       assert.equal(h.readDisk("notes/win.md"), "\uFEFFLine 1 unsaved\r\nLine 2 orbit\r\n");
     });
 

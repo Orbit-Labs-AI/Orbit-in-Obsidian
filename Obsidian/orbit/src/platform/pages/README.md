@@ -13,7 +13,7 @@ English | [简体中文](README.zh-CN.md)
 - An open note:
   1. `turn` waits while somebody composes (Chinese input, for example).
   2. A change of the file is first joined into all editors. If it clashes with unsaved words, the turn answers `null` and changes nothing.
-  3. `now.raw` holds the unsaved words, in the byte order mark and line endings of the file. The change goes into the editors as small transactions that stay out of the person's undo history.
+  3. `now.raw` holds the unsaved words, in the line endings of the file. A byte order mark isn't part of it, as in Obsidian's own reading; every write puts it back. The change goes into the editors as small transactions that stay out of the person's undo history.
   4. The file is replaced only if it still is what the turn began with. Otherwise it stays, the change remains in the editors, and `then(false)` runs.
   5. If the turn is cancelled, the write fails or `work` throws, only Orbit's own change is taken back. What the person typed meanwhile stays.
 - Saving and closing never refuse because of a clash. The person's text is saved with every line that joins. Before that, the other version of the passage is kept on this device as one record, in the form of the earlier conflict records. The person is told once for as long as the note is open. The operation “Show both versions of a passage” shows them; the later module `conflict` reads the same records.
