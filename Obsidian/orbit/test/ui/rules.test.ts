@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { globSync, readFileSync, readdirSync } from "node:fs";
-import { dirname, join, posix, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
+import { imports } from "../../scripts/imports.ts";
 import { stock } from "../../src/ui/stock.ts";
 import { styles } from "./kit/serve.ts";
 
@@ -46,36 +47,13 @@ test("no source of the interface or of a module takes a window by its bare name 
   } finally { api.close(); }
 });
 
-/** All that a source makes the program load, whatever the form: only `import type` and `export type` leave nothing behind. */
-function loads(api: API, name: string, text: string): string[] {
-  const lease = api.createSourceFile(name, text), found: string[] = [];
-  const add = (node: ts.Node | undefined) => found.push(node && ts.isStringLiteralLikeNode(node) ? node.text : "a name that is only known when it runs");
-  const walk = (node: ts.Node) => {
-    if (ts.isImportDeclaration(node)) { if (node.importClause?.phaseModifier !== ts.SyntaxKind.TypeKeyword) add(node.moduleSpecifier); }
-    else if (ts.isExportDeclaration(node)) { if (node.moduleSpecifier && !node.isTypeOnly) add(node.moduleSpecifier); }
-    else if (ts.isExternalModuleReference(node)) add(node.expression);
-    else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || /(^|\W)(require|getBuiltinModule)$/.test(node.expression.getText(lease.sourceFile)))) add(node.arguments[0]);
-    node.forEachChild(child => { walk(child); return undefined; });
-  };
-  try { walk(lease.sourceFile); return found; } finally { lease.dispose(); }
-}
-
-test("everything that src/ui loads runs on a phone: two packages, Obsidian in its one adapter, and nothing of Node", () => {
+test("the interface draws with two packages, and only its adapter knows Obsidian", () => {
   const api = new API();
   try {
-    const reached = (...entries: string[]) => {
-      const seen = new Set<string>(), packages = new Set<string>(), open = entries;
-      for (let file = open.pop(); file; file = open.pop()) {
-        if (seen.has(file)) continue;
-        seen.add(file);
-        for (const name of loads(api, file, read(file))) if (name.startsWith(".")) open.push(posix.join(dirname(file), name)); else packages.add(name);
-      }
-      return [...packages].sort();
-    };
-    assert.deepEqual(reached("src/ui/index.ts", "src/ui/stock.ts"), ["@preact/signals", "preact"]);
-    assert.deepEqual(reached(...list("src/ui/**/*.ts")), ["@preact/signals", "obsidian", "preact"], "also what only the adapter or nobody loads yet");
-    const forms = 'import "a"; import b from "b"; import { type C } from "c"; export * from "d"; export { e } from \'e\'; import("f"); require("g"); window.require("h"); process.getBuiltinModule("i"); import(name); import j = require("j"); import type { K } from "k"; export type { L } from "l"; type M = import("m").M;';
-    assert.deepEqual(loads(api, "forms.ts", forms), ["a", "b", "c", "d", "e", "f", "g", "h", "i", "a name that is only known when it runs", "j"]);
+    const users = new Map<string, string[]>();
+    for (const file of list("src/ui/**/*.ts")) for (const { name, mode, target } of imports(api, orbit, file)) if (!target && mode !== "type") users.set(name, [...users.get(name) ?? [], file]);
+    assert.deepEqual([...users.keys()].sort(), ["@preact/signals", "obsidian", "preact"]);
+    assert.deepEqual(users.get("obsidian"), ["src/ui/obsidian.ts"]);
   } finally { api.close(); }
 });
 
@@ -102,7 +80,7 @@ export function rulesOf(css: string): Rule[] {
   return rules;
 }
 
-/** Later than the oldest phone and desktop we name (iOS 16.2, Chromium 111), by the tables of MDN. */
+/** Later than the oldest system that the host lets in (iOS 17.4 or a WebView of that age), or not needed so far, by the tables of MDN. */
 const LATER = /\b(anchor-name|position-anchor|position-try|anchor\(|interpolate-size|calc-size\(|field-sizing|text-autospace|corner-shape|reading-flow|animation-timeline|light-dark\(|scrollbar-gutter|content-visibility|transition-behavior|text-wrap)\b|@starting-style|@scope|:popover-open|::backdrop|\bif\(/;
 
 /** What a stylesheet may not hold. */

@@ -1,12 +1,10 @@
 import { signal } from "@preact/signals";
 import { Component, createElement, render } from "preact";
 import { Standing, type Child, type Ground } from "./component.ts";
-import { isSupported, tooOld } from "./floor.ts";
 import { Guard } from "./guard.ts";
 import type { Host } from "./host.ts";
 import { Life, type End, type Win } from "./life.ts";
 import { bindSurface, createSurface, isKernelScreen, type KernelScreen, type KernelStay, type Surface } from "./surface.ts";
-import { inLanguage } from "./words.ts";
 
 const TAG = "orbit-root", MOVED = "orbit-moved";
 
@@ -85,10 +83,6 @@ export function mount(...args: unknown[]): Mounted {
   place.append(element);
   life.own(() => { render(null, element); element.remove(); });
   life.on(element, MOVED as "change", () => { win.value = windowOf(element); });
-  if (!isSupported(win.peek())) {
-    life.effect(() => { element.textContent = inLanguage(tooOld, host.language.value); });
-    return { element, life, end: () => life.end() };
-  }
   const body = screen && stay && surfaceDraw
     ? createElement(SurfaceRoot, { surface: createSurface(screen, stay, ground, life), setup: surfaceDraw })
     : createElement(() => plainDraw!(), null);
