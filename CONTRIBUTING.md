@@ -93,6 +93,12 @@ The Personal edition describes itself in its [README](Obsidian/orbit-personal/RE
 - Every pull request that changes behaviour, commands, configuration or documentation adds its entry to the edition's changelog, once, under `## Unreleased`, in both languages ([structure of the changelogs](docs/releases.md#changelogs)).
 - Only tested version-release pull requests enter `main`, one edition at a time. [The release workflow](docs/releases.md) describes the version numbers, the maintainer's approval of a milestone, the checks, the tags and the release notes.
 
+## Tracking work on next
+
+Open a focused pull request against `next` for each part of the unified plugin. Link its parent issue with `Refs #123`; a partial change does not close the entire issue. Add labels for the area, kind, risk, size and review state. Size counts lines added and removed together.
+
+Maintainers preview changes to [the labels](.github/labels.json) with `node scripts/labels.mjs` and apply them with `node scripts/labels.mjs --apply` using the GitHub CLI. This leaves unrelated labels alone.
+
 ## Before submitting
 
 - Keep the change focused; do not rewrite existing commits or discard others' local edits.

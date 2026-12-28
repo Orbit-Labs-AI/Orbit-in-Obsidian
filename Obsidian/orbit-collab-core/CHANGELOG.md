@@ -10,6 +10,10 @@ Earlier versions: [0.0.1 to 0.0.9](./CHANGELOG-0.0.md). Until 0.1.0 the product 
 
 Version 0.1.0 is in development: these are the changes since 0.0.9 (2026-10-29), which members receive as development builds. "dev.N" names the development build 0.1.0-dev.N that brought a change. The plugins keep the versions of 0.0.9 until 0.1.0 is released. A development build normally reads what a later one wrote; when a build writes records that earlier builds cannot read, its Major changes say so first, as 0.1.0-dev.18 does for comments.
 
+### For contributors
+
+- Pull requests into `next` now link to a parent issue and carry the same set of labels for area, kind, risk, size and review state.
+
 ### Development builds
 
 | Build | Date | Published | What it brought |
