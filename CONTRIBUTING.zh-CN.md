@@ -30,6 +30,16 @@ npm test
 
 插件在 Obsidian 里的表现，只在隔离的端到端测试环境里检查：它自己启动 Obsidian，用虚构的知识库（[测试指南](Obsidian/orbit-collab-core/docs/testing.zh-CN.md)）；绝不在共享或个人的知识库里检查。[开发约定](Obsidian/orbit-collab-core/docs/development.zh-CN.md)说明各台设备先后更新时怎样保持兼容、哪些规则由测试把关，以及各项上限。
 
+## 本地检查和分支保护
+
+在新克隆中从已审阅的版本运行一次 `node scripts/repo-check.mjs install`。它将检查脚本、`pre-commit` 和 `commit-msg` 复制到共享的 Git 钩子目录。所有工作树都会使用这些副本，即便所在分支没有这个脚本。已自定义 `core.hooksPath` 或存在冲突文件时，安装程序会停止。更新前请先将已安装的副本与审阅过的版本比较，再进行替换。
+
+在主题分支提交。用纯 ASCII 写 `type(scope): summary`，最多 120 个字符，作用域全小写，类型从 `feat`、`fix`、`perf`、`refactor`、`docs`、`test`、`chore`、`build`、`ci`、`style` 或 `revert` 中选择，例如 `fix(core): preserve the original file`。Git 自动生成的撤销和重新应用标题可以包裹符合规范的原始标题或合并标题。钩子拒绝向 `main`、`next`、`orbit-collab` 和 `orbit-personal` 直接提交，检查暂存区中疑似凭据、空白字符问题及新生成的构建产物。测试中的 URL 密码可以使用占位符 `pass`、`password`、`secret`、`token`、`$NAME` 或 `${...}`，或使用保留主机名，如 `example.invalid`、`example.com`、`example.net`、`example.org`、`*.test` 和 `localhost`。故意损坏、包含冲突标记或行尾空格的测试样本，可在 `.gitattributes` 中声明 `-whitespace conflict-marker-size=99`。已纳入版本控制的插件包仍须与源码一致。
+
+以 `HEAD` 的祖先提交为 `BASE`，运行 `node scripts/repo-check.mjs range BASE HEAD`。该命令逐次检查提交，包括后续已删除的文件。提交范围检查需要 Git 2.41 或更高版本。已推送的改动被拒绝时不要改写历史，请从目标分支另建干净的主题分支，只重新应用修正过的改动。如果泄露了凭据，第一步是撤销凭据。钩子不会拦截撤销、拣选和无冲突的合并，也看不到未跟踪的文件、其他克隆或直接推送，请亲自审阅改动。
+
+本地钩子无法保护远端。公开前请安排另一位维护者审阅，并确认所有向 `next` 提交的拉取请求都运行 `Verify` 任务。用 `node scripts/rulesets.mjs` 预览规则。仓库公开后，管理员可运行 `node scripts/rulesets.mjs --apply`，要求经审阅后使用合并提交，禁止删除分支和强制推送，并要求 `next` 通过上述检查。
+
 ## 语言与文档规则
 
 英文是源语言：标识符、文件名、分支名、提交说明、拉取请求标题和项目元数据只用英文。界面有两种语言，默认中文。
