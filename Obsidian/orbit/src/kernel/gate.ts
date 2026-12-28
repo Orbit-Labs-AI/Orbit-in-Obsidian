@@ -527,6 +527,7 @@ export class Gate {
     }
     const source = undoing?.op ?? (resolving ? (seen as { source?: string }).source : undefined);
     const invoked = new Map<Operation, unknown[]>([[operation, [input]]]);
+    const shown: [Operation, unknown][] = [];
     if (source) {
       const original = this.#homes.get(source)?.operation ?? this.#aliases.get(source);
       if (original) {
@@ -560,6 +561,7 @@ export class Gate {
         requirePlan(used, options);
         const given = freeze(used.input.check(value, ""));
         allow(this.may(caller, used, given));
+        if (used.shown) shown.push([used, given]);
         const inputs = invoked.get(used);
         if (inputs) inputs.push(given); else invoked.set(used, [given]);
         checked(used);
@@ -616,12 +618,17 @@ export class Gate {
     if (options.dry || options.plan !== undefined || (by.agent && asks) || (undoing && tx.words)) {
       const list = changes.flatMap(c => Object.entries(c.set).map(([path, value]) => ({ what: `${c.in}/${c.id}/${path}`, after: JSON.stringify(value) })));
       const say = (language: keyof Words) => {
-        const title = operation.does === "read" || !operation.says ? operation.name[language] : operation.says(input, language, id => this.#store.nameOf(id, (of, key) => this.sees(by, of, key)));
+        const describe = (op: Operation, value: unknown) => op.does === "read" || !op.says ? op.name[language] :
+          op.says(value, language, id => this.#store.nameOf(id, (of, key) => {
+            caller.observe?.(of.id, key);
+            return this.sees(by, of, key);
+          }));
+        const title = [describe(operation, input), ...shown.map(([op, value]) => describe(op, value))].join("\n");
         if (undoing && tx.words) return (language === "en" ? "Choose again: " : "请重新选择：") + tx.words;
         return undoing || resolving ? title + ": " + list.map(c => c.what + " = " + c.after).join(", ") : title;
       };
       const says = { en: say("en"), zh: say("zh") };
-      const seal = [now, salt, await this.#store.hash([now, salt, by, via, key ?? null, operation.id, input, options.expect ?? null, says, changes, out ?? null])].join(".");
+      const seal = [now, salt, await this.#store.hash([now, salt, by, via, key ?? null, operation.id, input, options.expect ?? null, says, changes, out ?? null, ...shown.map(([op, value]) => [op.id, value])])].join(".");
       if (options.plan !== undefined && options.plan !== seal) throw new Refusal("plan-changed", { en: "The plan changed; review it again.", zh: "方案有变化，请重新确认。" });
       const plan = freeze({ says, changes: list, records: structuredClone(changes), seal, destroys: changes.some(c => c.set[GONE] === true), reaches: reaching, exact: !reaching });
       if (options.dry) {

@@ -318,3 +318,24 @@ test("overlapping agent callbacks cannot borrow one another's implicit caller", 
   await world.run(world.now + 25);
   assert.equal([...orbit.me.all(notes)].length, 0);
 });
+
+test("a marked step inside another operation must be shown and its terms stay sealed; a wrapper cannot make a personal step available", { tags: ["ops.dispatch", "ops.check-access"] }, async () => {
+  let terms = "free", asked = 0;
+  const choose = operation({ ...base("choose"), id: "batch.choose", agent: "may", shown: true, does: "write", says: () => terms, writes: [], input: given });
+  const bundle = operation({ ...base("bundle"), id: "batch.bundle", agent: "may", does: "write", says: () => "bundle", writes: [], input: given, with: [choose] });
+  const confirm = operation({ ...base("confirm"), id: "batch.confirm", agent: "may", does: "write", says: () => "confirm", writes: [], input: given, with: [accept] });
+  const of = contract({ id: "batch", name: words("batch"), operations: { choose, bundle, confirm } });
+  const { run, me, make, orbit, world } = await setup([drive(of, () => ({ operations: {
+    choose() { asked++; },
+    bundle(tx: kernel.Tx, value: { id: string }) { tx.do(choose, value); },
+    confirm(tx: kernel.Tx, value: { id: string }) { tx.do(accept, value); },
+  } }))]);
+  const value = { id: await make() }, changed = { code: "plan-changed" };
+  await assert.rejects(world.finish(run.call(confirm, value, { press: orbit.press() })), { code: "person-only" });
+  await assert.rejects(world.finish(me.call(bundle, value)), changed);
+  assert.equal(asked, 0);
+  const preview = (await world.finish(me.call(bundle, value, { dry: true }))).plan!;
+  assert.match(preview.says.en, /free/);
+  terms = "paid";
+  await assert.rejects(world.finish(me.call(bundle, value, { plan: preview.seal })), changed);
+});
