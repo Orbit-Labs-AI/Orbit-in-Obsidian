@@ -171,7 +171,7 @@ export interface StatusData extends Surface { readonly opens?: Given }
 export interface FenceData extends Surface { readonly fence: string }
 export interface Way {
   readonly id?: string; readonly kind: "command" | "menu" | "ribbon" | "link" | "button"; readonly invokes: Operation; readonly input?: Json;
-  readonly at?: string; readonly group?: "open" | "change" | "copy" | "danger"; readonly order?: number; readonly icon?: string;
+  readonly at?: string | readonly string[]; readonly group?: "open" | "change" | "copy" | "danger"; readonly order?: number; readonly icon?: string;
   readonly name?: Words; readonly when?: When; readonly replaces?: readonly string[];
   /** Offered only while a note is open; its operation gets the note as `path` if it takes one. */
   readonly needs?: "note";

@@ -1,5 +1,5 @@
 import { computed, signal } from "@preact/signals";
-import { Component, MarkdownRenderChild, type Plugin } from "obsidian";
+import { Component, MarkdownRenderChild, TFolder, type Plugin } from "obsidian";
 import { dialogs, fences, offer, Refusal, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
 import { h, state, type Ground } from "../component.ts";
 import { screens, type Host } from "../host.ts";
@@ -109,7 +109,8 @@ export class Shell extends Component {
       event.preventDefault();
       this.refused(event.reason);
     });
-    this.registerEvent(app.workspace.on("file-menu", (menu, { path }) => intoMenu(menu, arrange(this.#lines("file", { path })), this.#language, this.#choose)));
+    this.registerEvent(app.workspace.on("file-menu", (menu, file) => intoMenu(menu, arrange(this.#lines(file instanceof TFolder ? "folder" : "file", { path: file.path })), this.#language, this.#choose)));
+    this.registerEvent(app.workspace.on("files-menu", (menu, files) => intoMenu(menu, arrange(this.#lines("files-multi", { paths: files.map(({ path }) => path) })), this.#language, this.#choose)));
     this.registerEvent(app.workspace.on("editor-menu", (menu, _, { file }) => { if (file) intoMenu(menu, arrange(this.#lines("editor", { path: file.path })), this.#language, this.#choose); }));
   }
   override onunload() { this.#attached?.abort(); this.#ending.abort(); }

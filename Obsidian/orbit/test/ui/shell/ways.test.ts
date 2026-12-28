@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { command, contract, dialog, flag, implement, maybe, offer, operation, Orbit, Refusal, shape, text, way, ways as point, type Module } from "../../../src/kernel/index.ts";
+import { command, contract, dialog, flag, implement, list, maybe, offer, operation, Orbit, Refusal, shape, text, way, ways as point, type Module } from "../../../src/kernel/index.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { arrange } from "../../../src/ui/parts/menu/lines.ts";
 import { presses } from "../../../src/ui/shell/press.ts";
@@ -15,15 +15,18 @@ const needy = operation({ ...read, id: "t.needy", name: words("Needy"), input: s
 const lost = operation({ ...read, id: "t.lost", name: words("Lost"), input: shape({ title: text(9) }) });
 const refuse = operation({ ...read, id: "t.refuse", name: words("Refuse"), input: shape({}) });
 const touch = operation({ ...read, id: "t.touch", name: words("Touch"), input: shape({ path: text(90) }) });
+const batch = operation({ ...read, id: "t.batch", name: words("Batch"), input: shape({ paths: list(text(90), 100) }) });
+const inFolder = operation({ ...read, id: "t.in-folder", name: words("In folder"), input: shape({ folder: text(90) }) });
 const team = operation({ ...read, id: "t.team", name: words("Team"), input: shape({}), when: { workspace: "team" } });
 const secret = operation({ ...read, id: "t.secret", name: words("Secret"), input: shape({ secret: flag() }) });
 const askView = dialog({ id: "t.ask", feature: "t.one", name: words("Ask"), icon: "plus", size: "small", input: shape({ title: maybe(text(9)) }), main: needy });
-const of = contract({ id: "t", name: words("T"), operations: { plain, needy, lost, refuse, team, secret, touch }, gives: [askView, command(plain), command(needy), command(lost), command(team),
+const of = contract({ id: "t", name: words("T"), operations: { plain, needy, lost, refuse, team, secret, touch, batch, inFolder }, gives: [askView, command(plain), command(needy), command(lost), command(team),
   ...[plain, needy, lost, team].map(one => way("ribbon", one, { id: one.id + "-sign" })), way("menu", secret, { id: "t.yes", at: "secret", input: { secret: true } }), way("menu", secret, { id: "t.no", at: "secret", input: { secret: false } }),
-  way("menu", plain, { id: "t.a", at: "task", order: 2 }), way("menu", plain, { id: "t.b", at: "task", order: 1, input: { id: "fixed" } }), way("menu", lost, { id: "t.c", at: "task" }), way("menu", plain, { id: "t.d", at: "note" })] });
+  way("menu", plain, { id: "t.a", at: "task", order: 2 }), way("menu", plain, { id: "t.b", at: "task", order: 1, input: { id: "fixed" } }), way("menu", lost, { id: "t.c", at: "task" }), way("menu", plain, { id: "t.d", at: "note" }),
+  way("menu", touch, { id: "t.one-path", at: ["file", "folder", "files-multi"], order: 1 }), way("menu", batch, { id: "t.many-paths", at: ["file", "folder", "files-multi"], order: 2 }), way("menu", inFolder, { id: "t.folder-only", at: "folder", order: 3 })] });
 const did: unknown[] = [];
 const module: Module = { of, load: async () => ({ default: implement(of, () => ({
-  operations: { plain: input => { did.push(input); }, needy: input => { did.push(input); }, lost: () => {}, touch: input => { did.push(input); }, team: () => {}, secret: () => {}, refuse: () => { throw new Refusal("not-allowed", { zh: "不行", en: "No" }); } },
+  operations: { plain: input => { did.push(input); }, needy: input => { did.push(input); }, lost: () => {}, touch: input => { did.push(input); }, batch: input => { did.push(input); }, inFolder: input => { did.push(input); }, team: () => {}, secret: () => {}, refuse: () => { throw new Refusal("not-allowed", { zh: "不行", en: "No" }); } },
   gives: { "t.ask": () => {} },
 })) }) };
 
@@ -149,4 +152,17 @@ test("a command begins with the hotkey of the person, else with its own, and wit
   assert.deepEqual(hotkeysOf(at, {}, { "orbit-old:say": [nine] }), [nine]);
   assert.deepEqual(hotkeysOf(at, {}, { "orbit-old:say": [] }), []);
   assert.deepEqual(hotkeysOf(at, { "orbit-old:say": {} }), []);
+});
+
+test("a menu way with several places works for file, folder and files-multi, and files-multi omits single-path operations", async () => {
+  const { world, offers, all } = await open();
+  const press = async (way: AnyWay, about: unknown) => { await run(ask(offers, way, about as never)); };
+  const fileLines = linesOf(offers, all, "file", { path: "A.md" }, press);
+  const folderLines = linesOf(offers, all, "folder", { path: "Notes" }, press);
+  const multiLines = linesOf(offers, all, "files-multi", { paths: ["A.md", "B.md"] }, press);
+  assert.deepEqual(fileLines.map(({ id }) => id), ["t.one-path", "t.many-paths"]);
+  assert.deepEqual(folderLines.map(({ id }) => id), ["t.one-path", "t.many-paths", "t.folder-only"]);
+  assert.deepEqual(multiLines.map(({ id }) => id), ["t.many-paths"]);
+  for (const line of [...fileLines, ...folderLines, ...multiLines]) await world.finish(Promise.resolve(line.onPress({ event: new Event("click") } as never)));
+  assert.deepEqual(did.splice(0), [{ path: "A.md" }, { paths: ["A.md"] }, { path: "Notes" }, { paths: ["Notes"] }, { folder: "Notes" }, { paths: ["A.md", "B.md"] }]);
 });
