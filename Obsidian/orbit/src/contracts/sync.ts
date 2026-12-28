@@ -59,7 +59,7 @@ export interface Transport {
   now(signal: AbortSignal): Promise<void>;
 }
 export const transport: Service<Transport> = service<Transport>("transport", {
-  zh: "当前设备无法用 Git 同步", en: "Git can't carry this vault on this device",
+  zh: "手机和平板没有 Git，请用 Obsidian Sync 同步", en: "Phones and tablets have no Git; use Obsidian Sync there",
 }, ["sync"]);
 
 export const gitCarries = setting({

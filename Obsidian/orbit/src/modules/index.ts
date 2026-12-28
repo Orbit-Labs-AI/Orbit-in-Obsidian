@@ -6,6 +6,7 @@ import { documentModule } from "../contracts/document.ts";
 import { editorModule } from "../contracts/editor.ts";
 import { exportModule } from "../contracts/export.ts";
 import { projectModule } from "../contracts/project.ts";
+import { syncModule } from "../contracts/sync.ts";
 import { taskModule } from "../contracts/task.ts";
 import type { Module } from "../kernel/index.ts";
 
@@ -18,6 +19,7 @@ export const modules: readonly Module[] = [
   { of: editorModule, load: () => import("./editor/index.ts") },
   { of: exportModule, load: () => import("./export/settings.ts") },
   { of: projectModule, load: () => import("./project/index.ts") },
+  { of: syncModule, load: () => import("./sync/index.ts") },
   { of: taskModule, load: () => import("./task/index.ts") },
 ];
 

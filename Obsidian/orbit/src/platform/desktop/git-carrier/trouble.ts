@@ -7,7 +7,6 @@ const again: Name = { zh: "Orbit 会稍后重试", en: "Orbit tries again later"
 
 const troubles = {
   off: ["not-set-up", { zh: "这台设备未启用 Git 同步", en: "Git is switched off on this device" }],
-  phone: ["not-set-up", { zh: "手机和平板没有 Git，请用 Obsidian Sync 同步", en: "Phones and tablets have no Git; use Obsidian Sync there" }],
   "no-remote": ["not-set-up", { zh: "这个仓库的当前分支没有对应的远端分支", en: "The current branch of this vault's repository has no branch on a server" }],
   "no-author": ["not-set-up", { zh: "Git 还不知道你的名字和邮箱，请先设置 user.name 和 user.email", en: "Git doesn't know your name and address yet; set user.name and user.email" }],
   "no-branch": ["not-set-up", { zh: "远端还没有这个分支，请先用 Git 推送一次", en: "The server doesn't have this branch yet; push it once with Git" }],

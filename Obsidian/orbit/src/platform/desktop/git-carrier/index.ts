@@ -108,8 +108,9 @@ export class GitCarrier implements Carrier, Transport {
 
   nudge(): void { this.#arm(pauses.record); }
 
-  touched(path: string): void {
+  touched(path: string, folder = false): void {
     if (!this.#run || neverMoves(path)) return;
+    if (folder) return this.#arm(pauses.page, { all: true });
     if (this.#opened) this.#opened.exchange.touch(path); else this.#touched.add(path);
     this.#port?.state(this.state);
     if (path.startsWith("Orbit/")) return this.nudge();
