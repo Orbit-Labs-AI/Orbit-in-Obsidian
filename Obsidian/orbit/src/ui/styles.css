@@ -15,5 +15,7 @@
 @import "./parts/segmented/segmented.css";
 @import "./parts/filter-chip/filter-chip.css";
 @import "./parts/text-field/text-field.css";
+@import "./parts/menu/menu.css";
+@import "./parts/popover/popover.css";
 @import "./parts/dialog/dialog.css";
 @import "./parts/tree-table/tree-table.css";

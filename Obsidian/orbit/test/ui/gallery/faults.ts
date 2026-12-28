@@ -1,0 +1,38 @@
+/** What somebody would see at once: parts that run over an edge, cut-off words, words that are hard to read. Everything is measured on what is drawn now. */
+export function faults(box: HTMLElement, { edge, page, few = false }: { readonly edge: { readonly left: number; readonly right: number }; readonly page: string; readonly few?: boolean }): { readonly wrong: string[]; readonly looked: number } {
+  const wrong: string[] = [], say = (element: Element, what: string) => wrong.push(`${what}: ${(element.closest("[data-from]") as HTMLElement | null)?.dataset.from ?? ""} ${element.getAttribute("class")?.replaceAll("orbit ", "")} ${element.textContent!.slice(0, 30)}`);
+  let looked = 0;
+  for (const element of box.querySelectorAll<HTMLElement>(".orbit")) {
+    const style = getComputedStyle(element);
+    if (style.visibility !== "visible" || style.display === "none" || element.closest("[data-unseen], [hidden]") || element.parentElement!.closest("svg")) continue;
+    looked += 1;
+    const hidden = element.closest(".orbit-unfolding-action-words, .orbit-toolbar") && matchMedia("(hover: hover)").matches;
+    const at = element.getBoundingClientRect();
+    if (!hidden && (at.right > edge.right || at.left < edge.left)) say(element, `runs over by ${Math.round(Math.max(at.right - edge.right, edge.left - at.left))}`);
+    if (style.overflowX !== "visible" && element.scrollWidth > element.clientWidth + 1) say(element, "cut off");
+    if (few && element.matches("button, input, [role=menuitem], [role=option], [role=menuitemcheckbox]") && !hidden && Math.min(at.width, at.height) < (matchMedia("(hover: none)").matches ? 44 : 24)) say(element, `a target of ${Math.round(at.width)} by ${Math.round(at.height)}`);
+    if (![...element.childNodes].some(node => node.nodeType === 3 && node.textContent!.trim())) continue;
+    const grounds: string[] = [];
+    let faded = false;
+    for (let up: HTMLElement | null = element; up; up = up.parentElement) { const own = getComputedStyle(up); if (own.opacity !== "1") faded = true; if (own.backgroundColor !== "rgba(0, 0, 0, 0)") grounds.unshift(own.backgroundColor); }
+    if (faded) continue;
+    const value = contrast(paint([page, ...grounds, style.color]), paint([page, ...grounds]));
+    if (value < 4.5) say(element, `contrast ${value.toFixed(2)}`);
+  }
+  return { wrong, looked };
+}
+
+const mixed = new Map<string, number[]>();
+let pen: CanvasRenderingContext2D | null = null;
+/** The color that is seen when these lie over each other, the last one on top. */
+function paint(colors: string[]) {
+  const key = colors.join("|"), known = mixed.get(key);
+  if (known) return known;
+  pen ??= Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true })!;
+  for (const color of colors) { pen.fillStyle = color; pen.fillRect(0, 0, 1, 1); }
+  const rgb = [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3);
+  mixed.set(key, rgb);
+  return rgb;
+}
+const light = (rgb: number[]) => { const [r, g, b] = rgb.map(value => { const part = value / 255; return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4; }) as [number, number, number]; return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+const contrast = (a: number[], b: number[]) => { const [high, low] = [light(a), light(b)].sort((x, y) => y - x) as [number, number]; return (high + 0.05) / (low + 0.05); };

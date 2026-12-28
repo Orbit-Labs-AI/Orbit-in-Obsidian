@@ -13,8 +13,11 @@ export { EditableWord, type Change } from "./parts/editable-word/editable-word.t
 export { FilterChip } from "./parts/filter-chip/filter-chip.ts";
 export { ItemLink } from "./parts/item-link/item-link.ts";
 export { KeyHint } from "./parts/key-hint/key-hint.ts";
+export { menu, type Lines } from "./parts/menu/menu.ts";
+export type { Line, Section } from "./parts/menu/lines.ts";
 export { Metric } from "./parts/metric/metric.ts";
 export { PersonMark } from "./parts/person-mark/person-mark.ts";
+export { popover } from "./parts/popover/popover.ts";
 export { Segmented, type Option } from "./parts/segmented/segmented.ts";
 export { sentence, type Place } from "./parts/sentence-pattern/sentence-pattern.ts";
 export { StateMark } from "./parts/state-mark/state-mark.ts";
@@ -23,5 +26,6 @@ export { Time } from "./parts/time/time.ts";
 export { Toolbar, type ToolbarAction } from "./parts/toolbar/toolbar.ts";
 export { treeTable, type Cell, type Column, type Move, type TreeTableProps } from "./parts/tree-table/tree-table.ts";
 export { UnfoldingAction } from "./parts/unfolding-action/unfolding-action.ts";
+export type { From, Opens } from "./press.ts";
 export { s } from "./schema.ts";
 export { asWritten, counted, fill, type Language, type Words } from "./words.ts";

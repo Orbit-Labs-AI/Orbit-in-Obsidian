@@ -13,10 +13,14 @@ import { examples as itemLink } from "./parts/item-link/examples.ts";
 import { ItemLink } from "./parts/item-link/item-link.ts";
 import { examples as keyHint } from "./parts/key-hint/examples.ts";
 import { KeyHint } from "./parts/key-hint/key-hint.ts";
+import { examples as menu } from "./parts/menu/examples.ts";
+import { Menu } from "./parts/menu/menu.ts";
 import { examples as metric } from "./parts/metric/examples.ts";
 import { Metric } from "./parts/metric/metric.ts";
 import { examples as personMark } from "./parts/person-mark/examples.ts";
 import { PersonMark } from "./parts/person-mark/person-mark.ts";
+import { examples as popover } from "./parts/popover/examples.ts";
+import { Popover } from "./parts/popover/popover.ts";
 import { examples as segmented } from "./parts/segmented/examples.ts";
 import { Segmented } from "./parts/segmented/segmented.ts";
 import { examples as sentencePattern } from "./parts/sentence-pattern/examples.ts";
@@ -58,6 +62,8 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "actions", declaration: Segmented.declaration, examples: segmented },
   { group: "actions", declaration: FilterChip.declaration, examples: filterChip },
   { group: "fields", declaration: TextField.declaration, examples: textField },
+  { group: "layers", declaration: Menu.declaration, examples: menu },
+  { group: "layers", declaration: Popover.declaration, examples: popover },
   { group: "layers", declaration: Dialog.declaration, examples: dialog },
   { group: "lists", declaration: TreeTable.declaration, examples: treeTable },
 ];

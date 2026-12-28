@@ -33,8 +33,11 @@
   }
 
   .orbit-menu-section + .orbit-menu-section {
-    margin-block-start: 6px;
-    padding-block-start: 6px;
+    margin-block-start: 8px;
+  }
+
+  .orbit-menu-section + .orbit-menu-section[data-last] {
+    padding-block-start: 8px;
     border-block-start: 1px solid var(--orbit-line);
   }
 

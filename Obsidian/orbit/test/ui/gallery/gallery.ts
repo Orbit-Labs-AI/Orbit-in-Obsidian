@@ -3,6 +3,7 @@ import type { Example } from "../../../src/ui/component.ts";
 import { stock } from "../../../src/ui/stock.ts";
 import { inLanguage, type Words } from "../../../src/ui/words.ts";
 import { codeOf } from "./code.ts";
+import { stillOf } from "./still.ts";
 
 const Shown = component({
   id: "gallery-example", name: ["样例", "Example"], purpose: ["显示一个样例。", "Shows one example."], role: "group",
@@ -15,8 +16,8 @@ const words = { keys: ["按键", "Keys"], more: ["何时用它，何时不用：
 
 export type Shelf = { readonly part: string; readonly index: number; readonly example: Example; readonly mounted: Mounted; readonly element: HTMLElement };
 
-/** Every component with every example, or only some, each example mounted by itself. It knows nothing of the program around it but its Host. */
-export function openGallery(host: Host, place: HTMLElement, only?: readonly string[]): { readonly shelves: readonly Shelf[]; end(): void } {
+/** Every component with every example, or only some, each example mounted by itself; with `stills` what a press opens can be seen beside its button. It knows nothing of the program around it but its Host. */
+export function openGallery(host: Host, place: HTMLElement, only?: readonly string[], stills = false): { readonly shelves: readonly Shelf[]; end(): void } {
   const view = place.ownerDocument, shelves: Shelf[] = [], language = host.language.peek(), say = (text: Words) => inLanguage(text, language);
   const add = (parent: HTMLElement, tag: string, name: string, text = "") => { const element = view.createElement(tag); element.className = `orbit gallery-${name}`; element.textContent = text; parent.append(element); return element; };
   const root = add(place, "div", "parts");
@@ -34,6 +35,12 @@ export function openGallery(host: Host, place: HTMLElement, only?: readonly stri
       caption.title = example.shows.map(state => say(declaration.states[state]!)).join(language === "zh" ? "；" : "; ");
       box.dataset.part = declaration.id;
       ground.id = `${declaration.id}-${index}`;
+      if (stills && example.press) {
+        const active = view.activeElement as HTMLElement | null, once = mount(host, ground, () => h(Shown, { example }));
+        box.append(stillOf(ground));
+        once.end();
+        active?.focus({ preventScroll: true });
+      }
       add(box, "pre", "code", codeOf(example.draw));
       shelves.push({ part: declaration.id, index, example, element: ground, mounted: mount(host, ground, () => h(Shown, { example })) });
     });

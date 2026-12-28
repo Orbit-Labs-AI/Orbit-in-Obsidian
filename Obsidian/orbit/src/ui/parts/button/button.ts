@@ -2,7 +2,7 @@ import { createElement, createRef } from "preact";
 import { component } from "../../component.ts";
 import { hint } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
-import { pressing } from "../../press.ts";
+import { pressing, type From } from "../../press.ts";
 import { s } from "../../schema.ts";
 
 export const Button = component({
@@ -12,7 +12,7 @@ export const Button = component({
   props: {
     label: s.words(),
     /** What it does. While a promise is under way it is busy, keeps its width and takes no second press. */
-    onPress: s.act(),
+    onPress: s.act<[from: From]>(),
     tone: s.preset(s.choice("quiet", "main", "danger"), "quiet"),
     icon: s.optional(s.icon()),
     /** Why it cannot be used now: what is still missing. */
@@ -30,7 +30,7 @@ export const Button = component({
     long: ["文字很长，换行", "Long words wrap"],
   },
 }, ui => {
-  const button = createRef<HTMLButtonElement>(), { busy, slow, press } = pressing(ui, () => ui.props.peek());
+  const button = createRef<HTMLButtonElement>(), { busy, slow, press, popup } = pressing(ui, () => ui.props.peek());
   let told = false;
   ui.drawn(() => {
     if (told || !button.current) return;
@@ -39,7 +39,7 @@ export const Button = component({
   });
   return ({ label, tone, icon, blocked }) =>
     createElement("button", {
-      ...ui.at(undefined, { tone, slow: slow.value, blocked: Boolean(blocked) }), type: "button", ref: button, onClick: press,
+      ...ui.at(undefined, { tone, slow: slow.value, blocked: Boolean(blocked) }), type: "button", ref: button, onClick: press, ...popup(),
       "aria-busy": busy.value || undefined, "aria-disabled": blocked ? true : undefined, "aria-describedby": blocked ? ui.id("why") : undefined,
     },
     icon && createElement(Icon, { name: icon }),

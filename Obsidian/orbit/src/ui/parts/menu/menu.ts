@@ -71,7 +71,8 @@ export const Menu = component({
   const choose = (line: Line | undefined, keys: boolean) => {
     if (!line || line.blocked) return;
     if (opensOf(line.onPress) === "menu") return openBeside(line, keys);
-    root.close("done");
+    const stays = line.checked !== undefined && typeof ui.props.peek().lines === "function";
+    if (!stays) root.close("done");
     try { void Promise.resolve(line.onPress(origin)).catch(error => origin.ground.report(error)); } catch (error) { origin.ground.report(error); }
   };
   const go = (line: Line | undefined) => {
@@ -109,7 +110,7 @@ export const Menu = component({
     crossing?.();
     crossing = life.after(CROSS_MS, () => { if (beside.peek() !== line.id) inner?.close("closed"); openBeside(line, false); });
   };
-  const leave = () => { crossing?.(); crossing = null; if (!searched) on.value = beside.peek(); };
+  const leave = () => { crossing?.(); crossing = null; last = ""; if (!searched) on.value = beside.peek(); };
 
   let kept = false;
   ui.drawn(() => {
@@ -121,16 +122,16 @@ export const Menu = component({
     const current = now.value, sections = shown.value, marks = all.value.flat().some(line => line.icon || line.checked !== undefined);
     const idOf = (line: Line) => ui.id(`line-${line.id.replace(/\s/g, "-")}`);
     const line = (one: Line) => {
-      const opens = opensOf(one.onPress) === "menu", more = one.blocked ?? one.note;
+      const opens = opensOf(one.onPress) === "menu", more = one.blocked ?? one.note, id = idOf(one);
       return createElement("div", {
         ...ui.at("line", { line: one.id, on: current === one && (keyed.value ? "keys" : "pointer"), blocked: Boolean(one.blocked), danger: one.section === "danger" }),
-        key: one.id, id: idOf(one), role: searched ? "option" : one.checked === undefined ? "menuitem" : "menuitemcheckbox",
-        "aria-disabled": one.blocked ? true : undefined, "aria-checked": one.checked, "aria-selected": searched ? current === one : undefined,
+        key: one.id, id, role: searched ? "option" : one.checked === undefined ? "menuitem" : "menuitemcheckbox",
+        "aria-labelledby": `${id}-name`, "aria-describedby": more ? `${id}-more` : undefined, "aria-disabled": one.blocked ? true : undefined, "aria-checked": one.checked, "aria-selected": searched ? current === one : undefined,
         "aria-haspopup": opens ? "menu" : undefined, "aria-expanded": opens ? beside.value === one.id : undefined,
         onPointerMove: cross(one), onClick: () => choose(one, false),
       },
       marks && createElement("span", ui.at("sign"), one.checked ? createElement(Icon, { name: "check" }) : one.icon ? createElement(Icon, { name: one.icon }) : null),
-      createElement("span", ui.at("words"), ui.say(one.label), more && createElement("span", ui.at("note"), ui.say(more))),
+      createElement("span", ui.at("words"), createElement("span", { class: "orbit", id: `${id}-name` }, ui.say(one.label)), more && createElement("span", { ...ui.at("note"), id: `${id}-more` }, ui.say(more))),
       one.keys && createElement(KeyHint, { keys: one.keys }),
       opens && createElement("span", ui.at("beside"), createElement(Icon, { name: "chevron-right" })));
     };
@@ -143,7 +144,7 @@ export const Menu = component({
         onInput: (event: InputEvent) => { inner?.close("closed"); asked.value = (event.currentTarget as HTMLInputElement).value; on.value = null; },
       }),
       createElement("div", { ...ui.at("list"), ref: list, id: ui.id("list"), role: searched ? "listbox" : "menu", tabIndex: -1, "data-first": searched && !touch ? undefined : "", "aria-labelledby": ui.id("label"), "aria-activedescendant": searched ? undefined : active },
-        sections.map((lines, index) => createElement("div", { ...ui.at("section"), key: lines[0]!.section ?? "other", role: "group", "aria-labelledby": ui.id("label"), "data-index": index }, lines.map(line))),
+        sections.map(lines => createElement("div", { ...ui.at("section", { last: lines[0]!.section === "danger" }), key: lines[0]!.section ?? "other", role: "none" }, lines.map(line))),
         !sections.length && createElement("p", { ...ui.at("nothing"), role: "status" }, ui.say("nothing"))));
   };
 });
@@ -154,7 +155,7 @@ function sideOf(from: From): "after" | "below" {
   return room.left + room.width - right < BESIDE_PX && left - room.left < BESIDE_PX ? "below" : "after";
 }
 
-/** What an action or a line does that opens a menu. Lines given as a function follow what they read while the menu is open. */
+/** What an action or a line does that opens a menu. Lines given as a function follow what they read while the menu is open, so one that switches something leaves it open. */
 export function menu(lines: Lines, { label }: { readonly label?: Words } = {}): Opens {
   const open = (from: Nested) => {
     const layer = openLayer(from.ground, from.life, { kind: "menu", anchor: from.at, side: from.above ? sideOf(from) : "below", draw: layer => createElement(Menu, { lines, label, layer, from }) });

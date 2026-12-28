@@ -2,7 +2,7 @@ import { createElement, createRef } from "preact";
 import { component, state } from "../../component.ts";
 import { hint } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
-import { pressing } from "../../press.ts";
+import { pressing, type From } from "../../press.ts";
 import { s } from "../../schema.ts";
 import { freeBeside } from "./free.ts";
 
@@ -13,16 +13,14 @@ export const UnfoldingAction = component({
   props: {
     icon: s.icon(),
     label: s.words(),
-    /** What it does. While a promise is under way it is busy and takes no second press. */
-    onPress: s.act(),
+    /** What it does. While a promise is under way it is busy and takes no second press. With `menu(…)` or `popover(…)` it opens one and closes it again. */
+    onPress: s.act<[from: From]>(),
     /** The last four belong to a Toolbar: it keeps the place for the words, puts them on a slip, or folds the action into its menu. */
     words: s.preset(s.choice("unfold", "shown", "row", "column", "slip", "folded"), "unfold"),
     /** The side on which there is most often free ground. If a control stands there, the words go to the other side or onto a slip. */
     toward: s.preset(s.choice("end", "start"), "end"),
     tone: s.preset(s.choice("quiet", "here", "danger"), "quiet"),
     pressed: s.optional(s.flag()),
-    /** Whether the menu, popover or dialog that it opens is open now. */
-    open: s.optional(s.flag()),
     /** Why it cannot be used now. An action without a reason is not switched off. */
     blocked: s.optional(s.words()),
     /** One stop of a group that is walked through with the arrow keys. */
@@ -40,7 +38,7 @@ export const UnfoldingAction = component({
   },
 }, ui => {
   const button = createRef<HTMLButtonElement>(), said = createRef<HTMLElement>(), side = state<"end" | "start" | "none" | null>(null);
-  const { busy, slow, press } = pressing(ui, () => ui.props.peek());
+  const { busy, slow, press, popup } = pressing(ui, () => ui.props.peek());
   const look = () => {
     const { words, toward } = ui.props.peek();
     if (words !== "unfold" || !button.current || !said.current) return;
@@ -56,11 +54,11 @@ export const UnfoldingAction = component({
       side: () => { const { words, toward } = ui.props.peek(); return words !== "slip" ? "below" : toward === "start" ? "before" : "after"; },
     });
   });
-  return ({ icon, label, words, toward, tone, pressed, open, blocked, stop }) =>
+  return ({ icon, label, words, toward, tone, pressed, blocked, stop }) =>
     createElement("button", {
       ...ui.at(undefined, { words, toward: side.value ?? toward, tone, slow: slow.value, blocked: Boolean(blocked) }),
       type: "button", ref: button, onClick: press, onPointerEnter: look, onFocusIn: look, tabIndex: stop ? undefined : -1,
-      "aria-pressed": pressed, "aria-expanded": open, "aria-haspopup": open === undefined ? undefined : "dialog",
+      "aria-pressed": pressed, ...popup(words === "column" || words === "slip"),
       "aria-busy": busy.value || undefined, "aria-disabled": blocked ? true : undefined, "aria-describedby": blocked ? ui.id("why") : undefined,
     },
     createElement(Icon, { name: slow.value ? "refresh-cw" : icon }),

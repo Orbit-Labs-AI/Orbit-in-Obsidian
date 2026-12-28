@@ -142,7 +142,7 @@ export const words: readonly Proof[] = [
     await screen.key("ArrowLeft");
     await screen.key("Enter");
     await screen.rest(60);
-    assert.equal(await screen.run(() => [...document.querySelectorAll(".orbit-layer button")].map(button => button.textContent).join()), "关注,查看修改记录,归档");
+    assert.equal(await screen.run(() => [...document.querySelectorAll(".orbit-layer .orbit-menu-line")].map(line => line.textContent).join()), "关注,查看修改记录,归档");
     await screen.key("End");
     await screen.key("Enter");
     await screen.rest(300);

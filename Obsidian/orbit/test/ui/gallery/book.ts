@@ -42,7 +42,7 @@ export const Book = component({
           width: pick(["宽度", "Width"], [{ id: "", label: ["占满整个窗口", "as wide as the window"] }, ...["1100", "760", "360"].map(id => ({ id, label: [`宽 ${id} 像素`, `${id} pixels wide`] as Words }))], width),
         }, "side")),
         createElement("div", { class: "orbit gallery-stage", style: width.value ? { maxInlineSize: `${width.value}px` } : {} },
-          page.value === "start" ? createElement(Sample, {}) : page.value === "rules" ? createElement(Rules, {}) : createElement(Native, { key: `${page.value} ${language.value}`, mount: (element, life) => { const shown = openGallery(ui.host, element, page.peek().split(",")); life.own(() => shown.end()); } }))));
+          page.value === "start" ? createElement(Sample, {}) : page.value === "rules" ? createElement(Rules, {}) : createElement(Native, { key: `${page.value} ${language.value}`, mount: (element, life) => { const shown = openGallery(ui.host, element, page.peek().split(","), true); life.own(() => shown.end()); } }))));
   };
 });
 /** The looks without their two modes, which are a word of their own. */

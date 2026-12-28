@@ -42,6 +42,10 @@ body { margin: 0; background: var(--background-primary); }
   .gallery-size { line-height: 1.45; }
   .gallery-size-number { color: var(--orbit-soft); font-size: var(--orbit-small); font-weight: 400; }
   .gallery-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 22px; }
+  .gallery-still { max-inline-size: 100%; margin-block-start: 6px; }
+  .gallery-still > .orbit-layer { position: static; max-inline-size: 100%; max-block-size: 420px; overflow: hidden; }
+  .gallery-still .orbit-dialog { position: static; max-inline-size: 100%; }
+  .gallery-still .orbit-dialog-cover { display: none; }
   .gallery-guide { padding-block: 5px; text-indent: 9px; background: repeating-linear-gradient(90deg, var(--orbit-pen) 0 1px, transparent 1px var(--orbit-step)) 0 0 / calc(var(--orbit-step) * var(--gallery-level) + 1px) 100% no-repeat; }
   .gallery-choices { grid-column: 2 / -1; list-style: none; }
   .gallery-choice { display: grid; grid-template-columns: minmax(0, 24em) minmax(0, 1fr); gap: 4px 40px; align-items: center; min-block-size: 44px; }
