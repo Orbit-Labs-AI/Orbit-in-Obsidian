@@ -132,12 +132,17 @@ const DenseTable = component({
     keep();
   };
   const shift = (index: number, to: number) => {
-    const order = facts.peek().map(fact => fact.id), [id] = order.splice(index - 1, 1), target = Math.max(0, Math.min(to - 1, order.length));
+    const visible = facts.peek().map(fact => fact.id), [id] = visible.splice(index - 1, 1), target = Math.max(0, Math.min(to - 1, visible.length));
     if (id === undefined || target === index - 1) return;
-    order.splice(target, 0, id);
+    visible.splice(target, 0, id);
     const bound = outer.peek().order;
-    if (bound) bound.value = order;
-    else { look.value = { ...look.peek(), order }; keep(); }
+    if (bound) {
+      const shown = new Set(visible), merged: string[] = [];
+      let at = 0;
+      for (const one of bound.peek()) { if (!shown.has(one)) merged.push(one); else if (at < visible.length) merged.push(visible[at++]!); }
+      while (at < visible.length) merged.push(visible[at++]!);
+      bound.value = merged;
+    } else { look.value = { ...look.peek(), order: visible }; keep(); }
     column.value = target + 1;
   };
   const order = (index: number) => { const { sort } = outer.peek(), id = idOf(index); if (!sort || id === undefined) return fit(index); const was = sort.peek(); sort.value = was?.id !== id ? { id, down: false } : was.down ? null : { id, down: true }; };
@@ -190,7 +195,7 @@ const DenseTable = component({
       life.on(head.current, "pointerdown", () => { carried = false; }, { capture: true });
       drag(ground, life, head.current, carry);
       hint(ground, life, view.current, {
-        at: target => target.closest<HTMLElement>(".orbit-table-cell, .orbit-table-title, .orbit-table-name") ?? target.closest<HTMLElement>(".orbit-table-line")?.querySelector<HTMLElement>(".orbit-table-title") ?? null,
+        at: target => target.closest<HTMLElement>(".orbit-table-cell, .orbit-table-title, .orbit-table-name") ?? (target.matches(".orbit-table-line:focus-visible") ? target.querySelector<HTMLElement>(".orbit-table-title") : null),
         text: cell => {
           const words = cell.querySelector<HTMLElement>(".orbit-table-words") ?? cell;
           const belongs = cell.querySelector<HTMLElement>(".orbit-table-belongs");
