@@ -79,10 +79,21 @@ export function shouldUseLandscapeForTable(table: StillTableData, portraitTextWi
   return estimateMinTableWidthTwip(table) > portraitTextWidthTwip * 1.3;
 }
 
+function longestTokenWidth(text: string): number {
+  let best = 0;
+  for (const part of text.split(/\s+/)) {
+    const w = visualCharWidth(part);
+    if (w > best) best = w;
+  }
+  return best;
+}
+
 export function computeTableColumnWidths(
   table: StillTableData,
   cols: number,
   availableWidthTwip: number,
+  fontPt = 9.5,
+  cellPadH = 120,
 ): number[] {
   if (cols <= 0) return [];
   if (table.widths && table.widths.length >= cols) {
@@ -95,34 +106,61 @@ export function computeTableColumnWidths(
     }
   }
 
-  const weights: number[] = [];
+  const halfEmTwip = Math.round(fontPt * 11.2);
+  const padTotal = cellPadH * 2 + 120;
+  const minWidths: number[] = [];
+  const extraWeights: number[] = [];
+
   for (let c = 0; c < cols; c++) {
-    const headW = visualCharWidth(cellPlain(table.head[c]));
+    const headText = cellPlain(table.head[c]);
+    const headW = visualCharWidth(headText);
+    const headTok = longestTokenWidth(headText);
     const rowLens: number[] = [];
+    let maxShortCell = headW;
+    let maxTok = headTok;
     let numericCount = 0;
     let nonEmptyCount = 0;
     for (const row of table.rows) {
       const txt = cellPlain(row[c]);
+      const w = visualCharWidth(txt);
       if (txt) {
         nonEmptyCount++;
         if (isNumericLike(txt)) numericCount++;
+        const tok = longestTokenWidth(txt);
+        if (tok > maxTok && tok <= 14) maxTok = tok;
       }
-      rowLens.push(visualCharWidth(txt));
+      if (w > maxShortCell) maxShortCell = w;
+      rowLens.push(w);
     }
     rowLens.sort((a, b) => a - b);
     const p85 = rowLens.length > 0 ? rowLens[Math.min(rowLens.length - 1, Math.floor(rowLens.length * 0.85))]! : 0;
     const maxLen = rowLens.length > 0 ? rowLens[rowLens.length - 1]! : 0;
-    const blended = Math.max(headW, Math.round(p85 * 0.7 + maxLen * 0.3));
     const isNumCol = nonEmptyCount > 0 && numericCount / nonEmptyCount >= 0.8;
-    const clamped = isNumCol
-      ? Math.max(5, Math.min(16, blended + 2))
-      : Math.max(7, Math.min(54, blended + 2));
-    weights.push(clamped);
+    const isCompactCol = isNumCol || maxShortCell <= 12;
+
+    const minUnits = isCompactCol
+      ? Math.max(4, Math.min(16, Math.max(headW, maxShortCell)))
+      : Math.max(6, Math.min(14, Math.max(Math.min(headW, 12), maxTok)));
+
+    const minW = Math.round(minUnits * halfEmTwip + padTotal);
+    minWidths.push(minW);
+
+    const blended = Math.max(headW, Math.round(p85 * 0.7 + maxLen * 0.3));
+    const surplusUnits = isCompactCol ? Math.max(0.5, (blended - minUnits) * 0.3) : Math.max(2, Math.min(54, blended - minUnits + 6));
+    extraWeights.push(surplusUnits);
   }
 
-  const totalWeight = weights.reduce((a, b) => a + b, 0) || cols;
-  const minCol = Math.min(560, Math.floor(availableWidthTwip / cols));
-  const widths = weights.map((w) => Math.max(minCol, Math.round((w / totalWeight) * availableWidthTwip)));
+  const sumMin = minWidths.reduce((a, b) => a + b, 0);
+  if (sumMin <= availableWidthTwip) {
+    const remaining = availableWidthTwip - sumMin;
+    const sumExtra = extraWeights.reduce((a, b) => a + b, 0) || cols;
+    const widths = minWidths.map((m, i) => m + Math.round((extraWeights[i]! / sumExtra) * remaining));
+    adjustWidthsToExactSum(widths, availableWidthTwip);
+    return widths;
+  }
+
+  const scale = availableWidthTwip / sumMin;
+  const widths = minWidths.map((m) => Math.max(360, Math.round(m * scale)));
   adjustWidthsToExactSum(widths, availableWidthTwip);
   return widths;
 }
@@ -176,7 +214,6 @@ export function buildTable(
     return { elements: [], scaled: false };
   }
 
-  const colWidths = computeTableColumnWidths(table, cols, availableWidthTwip);
   const minEstimated = estimateMinTableWidthTwip(table);
   const compressedRatio = minEstimated > availableWidthTwip ? availableWidthTwip / minEstimated : 1;
   const scaled = compressedRatio < 0.92;
@@ -184,6 +221,7 @@ export function buildTable(
   const fontHalfPt = scaled ? ptToHalfPt(fontPt) : undefined;
   const cellPadH = scaled ? 60 : 120;
   const cellPadV = scaled ? 60 : 90;
+  const colWidths = computeTableColumnWidths(table, cols, availableWidthTwip, fontPt, cellPadH);
 
   const textCol = normalizeHex(theme.colors.text, "1F2328");
   const borderCol = normalizeHex(theme.colors.border, "CBD5E1");

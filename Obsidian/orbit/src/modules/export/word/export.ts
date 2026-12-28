@@ -680,6 +680,7 @@ function buildStateBadge(
   value: string,
   asOf: string | undefined,
   tone: StillStateTone | undefined,
+  keepNext?: boolean,
 ): DocxModule.Paragraph {
   const pal = STATE_TONE_PALETTES[tone ?? "neutral"];
   const muted = normalizeHex(ctx.theme.colors.muted, "59636E");
@@ -700,6 +701,7 @@ function buildStateBadge(
     border: { left: { style: ctx.docx.BorderStyle.SINGLE, size: 18, space: 8, color: pal.accent } },
     shading: { type: ctx.docx.ShadingType.CLEAR, fill: pal.bg },
     indent: { left: 120 },
+    ...(keepNext ? { keepNext: true } : {}),
     children,
   });
 }
@@ -997,7 +999,7 @@ function buildBlock(
     if (block.state || block.asOf) {
       const label = block.label ?? (ctx.cjk ? "状态" : "State");
       const val = block.state ?? (ctx.cjk ? "快照" : "Snapshot");
-      out.push(buildStateBadge(ctx, label, val, block.asOf, "info"));
+      out.push(buildStateBadge(ctx, label, val, block.asOf, "info", Boolean(block.keepTogether && block.blocks.length > 0)));
     }
     for (let i = 0; i < block.blocks.length; i++) {
       const child = block.blocks[i]!;
@@ -1246,13 +1248,13 @@ function makeSectionProperties(
   orientation: "portrait" | "landscape",
   differentFirst: boolean,
 ): DocxModule.ISectionPropertiesOptions {
-  const dims = paperDimensionsMm(theme.paper.size, orientation);
+  const portraitDims = paperDimensionsMm(theme.paper.size, "portrait");
   return {
     titlePage: differentFirst,
     page: {
       size: {
-        width: mmToTwip(dims.widthMm),
-        height: mmToTwip(dims.heightMm),
+        width: mmToTwip(portraitDims.widthMm),
+        height: mmToTwip(portraitDims.heightMm),
         orientation:
           orientation === "landscape"
             ? docx.PageOrientation.LANDSCAPE

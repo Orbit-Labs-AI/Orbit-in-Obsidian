@@ -301,6 +301,9 @@ test("Tables support three-line borders, row levels, smart CJK widths, colSpan, 
   assert.match(t1Xml, /<w:tblHeader\/>/);
   assert.match(t1Xml, /<w:cantSplit\/>/);
   assert.match(t1Xml, /w:orient="landscape"/, "12-column ultra-wide table should get a landscape section");
+  const landscapePgSz = findAll(docRoot, "w:pgSz").find((n) => n.attrs["w:orient"] === "landscape");
+  assert.ok(landscapePgSz, "Landscape w:pgSz must exist");
+  assert.ok(Number(landscapePgSz.attrs["w:w"]) > Number(landscapePgSz.attrs["w:h"]), "Landscape w:pgSz width must exceed height");
 });
 
 test("Code highlighting, callouts, nested lists with checkboxes, pictures clamped to text width, and component Still groups", async () => {
