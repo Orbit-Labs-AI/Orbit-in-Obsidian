@@ -8,9 +8,9 @@ export function oid(value: string, format?: string) {
   return value;
 }
 
-export function pathOf(path: string) {
+export function pathOf(path: string, local = false) {
   if (path.includes("\0") || path.split("/").some(part => !part || part === "." || part === ".." || /^\.git$/i.test(part))
-    || Buffer.from(path).toString() !== path || (process.platform === "win32" && /[\\:]/.test(path))) throw new GitError("invalid-input");
+    || Buffer.from(path).toString() !== path || (local && process.platform === "win32" && /[\\:]/.test(path))) throw new GitError("invalid-input");
   return path;
 }
 
@@ -37,10 +37,10 @@ export class Frames {
     return true;
   }
 
-  async field(allowTail = false) {
+  async field(allowTail = false, delimiter = 0) {
     const chunks: Buffer[] = [];
     while (await this.#more()) {
-      const zero = this.#chunk.indexOf(0, this.#position);
+      const zero = this.#chunk.indexOf(delimiter, this.#position);
       const end = zero === -1 ? this.#chunk.length : zero;
       const part = this.#chunk.subarray(this.#position, end);
       this.#position = end + 1;
@@ -85,7 +85,7 @@ export interface Change {
 }
 
 export const diffOptions = [
-  "--no-abbrev", "-z", "--raw", "-C50%", "-l4000", "--no-ext-diff", "--no-textconv", "--no-color",
+  "--no-abbrev", "-z", "--raw", "--submodule=short", "-B", "-C50%", "-l4000", "--no-ext-diff", "--no-textconv", "--no-color",
 ];
 
 export async function raw(header: string, frames: Frames): Promise<Change> {

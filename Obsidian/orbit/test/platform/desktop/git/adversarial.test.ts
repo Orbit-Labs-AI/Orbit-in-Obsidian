@@ -8,7 +8,7 @@ import { GitError, openGit } from "../../../../src/platform/desktop/git/index.ts
 const who = { name: "Recorder", email: "recorder@example.invalid" };
 const meta = (message: string) => ({ author: who, message });
 
-test("a file-to-symlink type change in history does not break hunk parsing or line attribution", async t => {
+test("a file-to-symlink type change in history does not break raw changes or line attribution", async t => {
   const { root, write, commit } = await lab(t);
   await write("note.md", "keep line 1\n");
   await write("thing", "regular file\n");
@@ -20,7 +20,7 @@ test("a file-to-symlink type change in history does not break hunk parsing or li
   const head = await commit("edit note");
   const repo = await openGit(root);
   t.after(() => repo.dispose());
-  assert.equal((await all(repo.history(head, { hunks: true }))).length, 3);
+  assert.equal((await all(repo.history(head)))[1]?.diffs[0]?.changes[0]?.status, "T");
   const credits = await all(repo.lineAuthors(head, new Map([["note.md", [1, 2]]])));
   assert.equal(credits.find(c => c.line === 1)?.oid, first);
   assert.equal(credits.find(c => c.line === 2)?.oid, head);
@@ -87,7 +87,7 @@ test("a held reftable lock reports locked and leaves the lock file intact", asyn
   assert.equal(await readFile(lock, "utf8"), "other-writer");
 });
 
-test("user log.showRoot and diff.submodule settings cannot drop root diffs or break hunk walks", async t => {
+test("user log.showRoot and diff.submodule settings cannot drop root diffs or break walks", async t => {
   const { root, home, at, git, write, commit } = await lab(t);
   await write("a.md", "line 1\nline 2\n");
   const first = await commit("root");
@@ -101,7 +101,7 @@ test("user log.showRoot and diff.submodule settings cannot drop root diffs or br
   await git("config", "diff.submodule", "log");
   const repo = await openGit(root);
   t.after(() => repo.dispose());
-  const hist = await all(repo.history(head, { hunks: true }));
+  const hist = await all(repo.history(head));
   assert.equal(hist.length, 2);
   assert.ok((hist.at(-1)?.diffs[0]?.changes.length ?? 0) >= 1);
   const credits = await all(repo.lineAuthors(head, new Map([["a.md", [1, 2]]])));

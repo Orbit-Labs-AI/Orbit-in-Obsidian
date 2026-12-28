@@ -39,7 +39,7 @@ function quote(path: string) {
 function snapshot(pages: readonly Page[]) {
   const input = new Map<string, Page>();
   for (const page of pages) {
-    if (input.has(pathOf(page.path)) || (page.mode !== undefined && !["100644", "100755"].includes(page.mode))) throw new GitError("invalid-input");
+    if (input.has(pathOf(page.path, true)) || (page.mode !== undefined && !["100644", "100755"].includes(page.mode))) throw new GitError("invalid-input");
     input.set(page.path, { ...page, bytes: page.bytes === null ? null : Buffer.from(page.bytes) });
   }
   return input;

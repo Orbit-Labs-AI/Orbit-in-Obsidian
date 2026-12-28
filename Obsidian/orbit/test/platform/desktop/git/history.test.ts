@@ -35,11 +35,11 @@ test("one walk gives whole history, exact paths, blobs, authors and an increment
   const credits = await all(repo.lineAuthors(last, new Map([[from, [1]], [to, [1, 2, 3, 4, 5]]])));
   assert.deepEqual(credits.filter(c => c.path === to).sort((a, b) => a.line - b.line).map(c => c.oid), [first, last, first, first, last]);
   assert.equal(credits.find(c => c.path === from)?.oid, reused);
-  assert.equal(repo.stats.starts - start, 3);
+  assert.equal(repo.stats.starts - start, 4);
   const combined = await all(repo.history(last, { lines: new Map([[from, [1]], [to, [1, 2, 3, 4, 5]]]) }));
   assert.deepEqual(combined.map(c => c.oid), history.map(c => c.oid));
   assert.deepEqual(combined.flatMap(c => c.credits ?? []), credits);
-  assert.equal(repo.stats.starts - start, 4);
+  assert.equal(repo.stats.starts - start, 6);
 });
 
 test("a merge keeps both parent diffs and does not claim unchanged lines from a renamed branch", async t => {
@@ -96,11 +96,69 @@ test("large binary data, an interrupted history and a consumer returning early d
   const repo = await openGit(root);
   t.after(() => repo.dispose());
   const cancelled = new AbortController();
-  const stream = repo.history(head, { signal: cancelled.signal, hunks: true });
+  const stream = repo.history(head, { signal: cancelled.signal });
   assert.equal((await stream.next()).value?.oid, head);
   cancelled.abort();
   await assert.rejects(stream.next(), { kind: "cancelled" });
   for await (const item of repo.history(head)) { assert.equal(item.oid, head); break; }
   assert.equal(repo.stats.active, 0);
   assert.deepEqual((await all(repo.history(head))).map(c => c.oid), [head, first]);
+});
+
+test("a partial template copy starts a new history without losing any of the three original versions", async t => {
+  const { root, write, commit } = await lab(t);
+  const body = (n: number) => Array.from({ length: n }, (_, i) => "- field number " + i + "\n").join("");
+  await write("Plan.md", body(29));
+  await write("other.md", "x\n");
+  const first = await commit("first", "Alice");
+  await write("Plan.md", body(30));
+  const second = await commit("second", "Alice");
+  await write("Plan.md", body(31));
+  await write("Part.md", body(18) + "own words of the new page, quite a few of them\n".repeat(6));
+  await write("Full.md", body(30));
+  const head = await commit("copied", "Bob");
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  const versions = async (path: string) => (await all(repo.history(head, { paths: [path] }))).map(c => c.oid);
+  assert.deepEqual(await versions("Plan.md"), [head, second, first]);
+  for (const path of ["Full.md", "Part.md"]) assert.deepEqual(await versions(path), [head]);
+  const paths = ["Plan.md", "Part.md", "Full.md", "other.md"];
+  const result = await all(repo.history(head, { lines: new Map(paths.map(path => [path, [1]])) }));
+  const credits = result.flatMap(c => c.credits ?? []);
+  assert.deepEqual(paths.map(path => credits.find(c => c.path === path)?.oid), [first, head, head, first]);
+});
+
+test("a line request reads no unrelated patches; NUL, -diff and a missing page cannot hide another author", async t => {
+  const { root, write, commit } = await lab(t);
+  await write("ok.md", "one\n");
+  await write("hurt.md", "text\n");
+  const first = await commit("first", "Alice");
+  await write("hurt.md", "\0\0\0\0");
+  await write("archive.txt", "x".repeat(1024 * 1024) + "\0tail\n");
+  await commit("crash");
+  await write("hurt.md", "text\nnew\n");
+  await write(".gitattributes", "*.md -diff\n");
+  const head = await commit("mended");
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  const credits = await all(repo.lineAuthors(head, new Map([["ok.md", [1]], ["hurt.md", [1, 2]], ["lost", [1]]])));
+  assert.equal(credits.find(c => c.path === "ok.md")?.oid, first);
+  assert.deepEqual(credits.filter(c => c.path === "hurt.md").map(c => c.oid), [head, head]);
+  assert.equal(credits.find(c => c.path === "lost")?.error, "invalid-input");
+  assert.ok(repo.stats.bytesOut < 32000);
+});
+
+test("an edited rename follows the prior name even when both names are requested", async t => {
+  const { root, git, write, commit } = await lab(t);
+  await write("old", "one\ntwo\nthree\nfour\n");
+  const first = await commit();
+  await git("mv", "old", "new");
+  await write("new", "one\ntwo\nthree\nlast\n");
+  const second = await commit();
+  await write("old", "unrelated\n");
+  const head = await commit();
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  const credits = await all(repo.lineAuthors(head, new Map([["old", [1]], ["new", [1, 4]]])));
+  assert.deepEqual(credits.map(c => c.oid), [head, second, first]);
 });

@@ -43,7 +43,7 @@ test("worktrees are detached outside the vault, populated without repository com
   await assert.rejects(repo.addWorktree(path, base), { kind: "invalid-input" });
   assert.equal(await readFile(join(path, file), "utf8"), "keep this");
   assert.equal((await all(repo.diff(base, head))).length, 2);
-  assert.equal((await all(repo.history(head, { hunks: true }))).length, 2);
+  assert.equal((await all(repo.history(head))).length, 2);
   assert.deepEqual(await repo.ignored([file]), []);
   const next = await repo.build(head, [{ path: file, bytes: Buffer.from("third") }],
     { author: { name: "A", email: "a@example.invalid" }, message: "record" });

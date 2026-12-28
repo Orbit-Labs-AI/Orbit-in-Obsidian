@@ -44,7 +44,7 @@ export async function ignored(git: GitProcess, paths: readonly string[], options
   if (!paths.length) return [];
   const blocked = new Set<string>(), folders = new Set<string>();
   for (const path of paths) {
-    const parts = pathOf(path).split("/");
+    const parts = pathOf(path, true).split("/");
     for (let i = 1; i < parts.length; i++) {
       const dir = parts.slice(0, i).join("/");
       if (!folders.has(dir)) {

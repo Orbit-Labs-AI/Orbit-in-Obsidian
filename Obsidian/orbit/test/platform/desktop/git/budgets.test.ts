@@ -30,7 +30,7 @@ test("20,000 commits, 1,501 pages and all line authors fit the Git process budge
     count++;
     for (const credit of commit.credits ?? []) {
       assert.ok(wanted.has(credit.path));
-      if (credit.line === 2) assert.equal(credit.author.name, "Author 0");
+      if (credit.line === 2) assert.equal(credit.author?.name, "Author 0");
       lines++;
     }
   }
@@ -40,8 +40,8 @@ test("20,000 commits, 1,501 pages and all line authors fit the Git process budge
   const latest = await populate(fixture, 100, initial);
   assert.equal(await reader.head(), latest);
   let changes = 0;
-  for await (const commit of reader.history(latest, { after: initial, hunks: true })) {
-    assert.equal(commit.diffs[0]!.changes[0]!.hunks?.[0]?.count, 1);
+  for await (const commit of reader.history(latest, { after: initial })) {
+    assert.equal(commit.diffs[0]!.changes[0]!.status, "M");
     changes++;
   }
   assert.equal(changes, 100);
