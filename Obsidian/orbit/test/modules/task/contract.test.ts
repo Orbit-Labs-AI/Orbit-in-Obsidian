@@ -1,19 +1,29 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createTask, finishSeen, finishTask, taskModule, tasks } from "../../../src/contracts/task.ts";
-import { projectModule } from "../../../src/contracts/project.ts";
+import { createTask, finishSeen, finishTask, tasks, updateTask } from "../../../src/contracts/task.ts";
+import { modules } from "../../../src/modules/index.ts";
+import { undo } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 test("both editions' aliases register together; ordinary creation never needs an anchor", async () => {
   const world = new World();
-  const orbit = await new Device(world, [
-    { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
-    { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
-  ], "ada").open();
+  const device = new Device(world, modules.filter(m => ["project", "task"].includes(m.of.id)), "ada");
+  const orbit = await device.open();
+  const rows: string[][] = [];
+  const stop = orbit.me.live(tasks, {}, live => { rows.push(live.map(task => task.status)); });
   const { out } = await world.finish(orbit.me.call(createTask, { title: "Book the room" }));
   const row = orbit.me.get(tasks, out.tasks[0]!)!;
   assert.equal(row.askedBy, orbit.me.by.person);
   const shown = finishSeen([row]);
-  await world.finish(orbit.me.call(finishTask, shown.input, { ...shown.options, press: orbit.press() }));
+  const { act } = await world.finish(orbit.me.call(finishTask, shown.input, { ...shown.options, press: orbit.press() }));
   assert.equal(orbit.me.get(tasks, row.key)?.status, "done");
+  await world.finish(orbit.me.call(undo, { act: act! }, { press: orbit.press() }));
+  stop();
+  assert.deepEqual(rows.slice(-3), [["todo"], ["done"], ["todo"]]);
+  await world.finish(orbit.me.call(updateTask, { tasks: [row.key], set: { due: "2027-01-10" } }));
+  await device.close();
+  const reopened = await device.open();
+  await world.finish(reopened.part("task").start());
+  assert.deepEqual([reopened.me.get(tasks, row.key)?.status, reopened.me.get(tasks, row.key)?.due], ["todo", "2027-01-10"]);
+  await device.close();
 });
