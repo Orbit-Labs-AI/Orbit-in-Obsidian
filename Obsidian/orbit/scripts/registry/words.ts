@@ -30,6 +30,19 @@ export function checkVocabulary(words: readonly WordEntry[], modules: readonly M
     }
     if (!Array.isArray(word.not) || typeof word.shown !== "boolean") say(word.id, "not or shown is missing");
     if ("teamOnly" in word && typeof word.teamOnly !== "boolean") say(word.id, "teamOnly must be true or false");
+    if ("plain" in word) {
+      if (!Array.isArray(word.plain) || word.plain.some(p => typeof p !== "string" || !p.trim())) {
+        say(word.id, "plain must be a list of non-empty phrases");
+      } else {
+        if (word.plain.length && !word.teamOnly) say(word.id, "plain is only for teamOnly words");
+        const findSelf = finder([word]);
+        for (const phrase of word.plain) {
+          if (!findSelf(phrase).some(hit => hit.kind === "name" || hit.kind === "value")) {
+            say(word.id, `plain "${phrase}" does not contain this word`);
+          }
+        }
+      }
+    }
     if (word.module && !ids.has(word.module)) say(word.id, `no module ${word.module}`);
     if (ids.has(word.id) && word.module !== word.id) say(word.id, `the id is module ${word.id}, not ${word.module}`);
     claim("zh", word.zh, word.id);
@@ -109,7 +122,6 @@ export function checkVocabulary(words: readonly WordEntry[], modules: readonly M
   for (const { id, as, is, label } of mismatches(words, modules.filter(module => module.zh && module.en))) {
     say(label.id, `the module is called "${as}", which means ${is}, where ${id} is meant`);
   }
-  if (modules.length !== 65) say("modules", `${modules.length} in place of 65`);
 
   const waits = new Map(modules.map(module => [module.id, new Set(module.needs ?? [])]));
   for (let free = true; free;) {

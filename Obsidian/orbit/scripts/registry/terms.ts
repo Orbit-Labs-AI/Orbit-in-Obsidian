@@ -1,28 +1,20 @@
 import type { Hit, Label, Mismatch, Side, TeamOnlyHit, Term } from "./types.ts";
 
-const RANK = { name: 0, value: 1, not: 2, mixed: 3 } as const;
+const RANK = { plain: 0, name: 1, value: 2, not: 3, mixed: 4 } as const;
 const LATIN = /[a-z0-9]/;
-
-const PLAIN_HOMONYM_SIDES = new Set([
-  "approve/zh/通过",
-  "got-it/zh/知道了",
-  "got-it/en/got it",
-  "review/en/review",
-  "project-lead/en/lead",
-  "tie/en/tie",
-  "permitted-editor/en/can edit",
-  "verdict/en/verdict",
-  "conclude/en/conclude",
-  "owner/en/owner",
-  "owner/zh/所有者",
-  "everyone/zh/所有人",
-  "everyone/en/everyone",
-  "alias/zh/别名",
-  "alias/en/alias",
-]);
 
 export const fold = (text: string): string => text.normalize("NFKC").toLowerCase().replace(/[\s\u2010-\u2015-]+/g, " ").trim();
 export const sideOf = (name: string): Side => /[\u3400-\u9fff]/.test(name) ? "zh" : "en";
+
+function ownFoldedNames(word: Term): Set<string> {
+  const out = new Set<string>([fold(word.zh), fold(word.en)]);
+  for (const form of word.forms ?? []) out.add(fold(form));
+  for (const value of word.values ?? []) {
+    out.add(fold(value.zh));
+    out.add(fold(value.en));
+  }
+  return out;
+}
 
 function endOf(text: string, name: string, at: number): number {
   const end = at + name.length;
@@ -40,7 +32,7 @@ function lengthAt(text: string, name: string, at: number): number {
   return LATIN.test(name.charAt(name.length - 1)) && LATIN.test(text.charAt(end)) ? 0 : end - at;
 }
 
-export function finder(words: readonly Term[]): (text: string) => Hit[] {
+export function finder(words: readonly Term[], options?: { readonly includePlain?: boolean }): (text: string) => Hit[] {
   const hits: Hit[] = [];
   const add = (id: string, kind: Hit["kind"], as: string) => hits.push({ id, kind, name: fold(as), as });
   for (const word of words) {
@@ -48,6 +40,12 @@ export function finder(words: readonly Term[]): (text: string) => Hit[] {
     for (const value of word.values ?? []) for (const name of [value.zh, value.en]) add(word.id, "value", name);
     for (const name of word.not) add(word.id, "not", name);
     for (const mixed of word.mixed ?? []) add(word.id, "mixed", mixed.name);
+    if (options?.includePlain && word.plain?.length) {
+      const own = ownFoldedNames(word);
+      for (const phrase of word.plain) {
+        if (!own.has(fold(phrase))) add(word.id, "plain", phrase);
+      }
+    }
   }
   hits.sort((a, b) => b.name.length - a.name.length || RANK[a.kind] - RANK[b.kind]);
   const byStart = new Map<string, Hit[]>();
@@ -115,7 +113,16 @@ export function mismatches<L extends Label>(words: readonly Term[], labels: read
 export function teamOnlyHits<L extends Label>(words: readonly Term[], labels: readonly L[]): TeamOnlyHit<L>[] {
   const teamWords = words.filter(word => word.teamOnly);
   if (!teamWords.length) return [];
-  const find = finder(teamWords);
+  const plainWordSides = new Set<string>();
+  for (const word of teamWords) {
+    if (!word.plain?.length) continue;
+    const own = ownFoldedNames(word);
+    for (const phrase of word.plain) {
+      const folded = fold(phrase);
+      if (own.has(folded)) plainWordSides.add(`${word.id}/${sideOf(phrase)}/${folded}`);
+    }
+  }
+  const find = finder(teamWords, { includePlain: true });
   const out: TeamOnlyHit<L>[] = [];
   for (const label of labels) {
     const zhHits = find(label.zh).filter(hit => hit.kind === "name" || hit.kind === "value");
@@ -131,7 +138,7 @@ export function teamOnlyHits<L extends Label>(words: readonly Term[], labels: re
       for (const hit of sideHits) {
         if (reported.has(hit.id)) continue;
         const homonymKey = `${hit.id}/${side}/${fold(hit.as)}`;
-        if (PLAIN_HOMONYM_SIDES.has(homonymKey) && !otherIds.has(hit.id)) continue;
+        if (plainWordSides.has(homonymKey) && !otherIds.has(hit.id)) continue;
         reported.add(hit.id);
         out.push({ id: hit.id, as: hit.as, side, label });
       }
