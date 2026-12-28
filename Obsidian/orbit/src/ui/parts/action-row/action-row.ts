@@ -15,4 +15,5 @@ export const ActionRow = component({
   role: "group",
   keys: [{ press: "Tab", does: ["到下一个操作", "Goes to the next action"] }],
   states: { rest: ["一个主要操作和几个安静的", "One main action and some quiet ones"] },
-}, ui => ({ label, children }) => createElement("div", { ...ui.at(), role: "group", "aria-label": ui.say(label) }, children));
+}, ui => ({ label, children }) => createElement("div", { ...ui.at(), role: "group", "aria-labelledby": ui.id("label") },
+  createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)), children));

@@ -25,9 +25,9 @@ node Obsidian/orbit/test/e2e/lifecycle.mjs
 
 `npm run build` replaces `Obsidian/orbit/dist/`. For another destination, use `npm run build -- --out <folder>` with a new or empty folder. Only `main.js`, `manifest.json` and, when present, `styles.css` ship. Do not commit them from the build folder. [The build](scripts/build.ts) checks each file against its reviewed byte budget and the 5,000,000-byte sync limit. Put an optional `styles.css` in `src/ui/`; local `@import` rules are bundled.
 
-Pass test files or parts of filenames after `npm test --`; omit filters for all offline tests. The runner accepts `*.test.*` in TypeScript and JavaScript, including `.mjs` and `.cjs`, and finishes all batches before reporting failure. `test:changed` follows imports, including types and dynamic imports, through helpers in this package and its siblings. Refer to fixtures with `new URL("./note.md", import.meta.url)`; a changed fixture under `test/` with no known importer selects the nearest enclosing suite.
+Pass test files or parts of filenames after `npm test --`; omit filters for all offline tests. The runner accepts `*.test.*` in TypeScript and JavaScript, including `.mjs` and `.cjs`, and finishes all batches before reporting failure. `test:changed` follows imports (including types and dynamic imports) and uses Node to resolve relative CommonJS `require()` (`createRequire(importer).resolve`) and local `new URL(..., import.meta.url)` file or directory references (`URL` and `fileURLToPath`) through helpers in this package and its siblings. Deleted files and folders still match whoever named them, and a changed `.snapshot` selects its owning test alongside any directory reader. Refer to fixtures with `new URL("./note.md", import.meta.url)`; when in doubt it selects the next enclosing suite and names every changed file without a known reader.
 
-The last command needs Obsidian Desktop. The [isolated harness](../orbit-collab-core/docs/testing.md) checks desktop imports and looks for leftover nodes, listeners and globals after repeated reloads alone, in phone emulation and beside the existing plugins.
+The last command (`node Obsidian/orbit/test/e2e/lifecycle.mjs`) needs Obsidian Desktop and is what guards phone compatibility at runtime. Its phone emulation run in the [isolated harness](../orbit-collab-core/docs/testing.md) checks desktop imports and looks for leftover nodes, listeners and globals after repeated reloads alone, in phone emulation and beside the existing plugins.
 
 ## Where code goes
 
@@ -35,13 +35,15 @@ The last command needs Obsidian Desktop. The [isolated harness](../orbit-collab-
 
 | Under `src/` | May also import |
 | --- | --- |
-| `shared/` | None. Use plain ECMAScript without DOM, Obsidian or Node globals. |
+| `shared/` | `import type` from `contracts`. Use plain ECMAScript without DOM, Obsidian, Node globals or triple-slash references. |
 | `kernel/` | `shared` |
-| `platform/` | `kernel`, `shared`, Obsidian. Only `platform/desktop/` can import Node or Electron. Enter it with a literal `import()` from platform code on desktop only. |
-| `ui/` | `kernel`, `shared`, Obsidian, `preact` and `@preact/signals` |
-| `modules/<id>/` | `kernel`, `ui`, `shared` and `import type` from `platform`. Never another module. |
-| `workers/` | `kernel`, `shared` |
+| `contracts/` | `kernel`. Data-only module declarations. |
+| `platform/` | `kernel`, `contracts`, `shared`, Obsidian. Only `platform/desktop/` can import Node or Electron. Enter it with a literal `import()` from platform code on desktop only. The boundary check catches accidental `import`, `import()`, `require`, host `window.require` and `getBuiltinModule`, not aliased hosts or nested destructuring; phone emulation in the [isolated harness](../orbit-collab-core/docs/testing.md) (`node Obsidian/orbit/test/e2e/lifecycle.mjs`) guards the phone at runtime. |
+| `ui/` | `kernel`, `contracts`, `shared`, Obsidian |
+| `modules/<id>/` | `kernel`, `contracts`, `ui`, `shared` and `import type` from `platform`. Never another module. |
+| `workers/` | `kernel`, `shared` and `import type` from `contracts` |
 
+- Contract: Add `src/contracts/<id>.ts` for data-only module declarations and service tokens.
 - Module: Add `src/modules/<id>/` and matching `*.test.ts` files in `test/modules/<id>/`. Register one `{ of, load }` entry in `src/modules/index.ts`. Use ES modules, explicit `.ts` imports and syntax that Node can strip.
 - Worker: Add `src/workers/<id>.ts`. Put helpers in subfolders; only files directly under `src/workers/` become worker entries. Platform code passes the ID to [the worker factory](src/platform/worker.ts) and terminates the worker on disposal. Its code is embedded in `main.js` and runs from a Blob.
 - Dependency: Check the license, phone compatibility and bundle size. Run `npm install --save-exact --ignore-scripts <name>@<version>` at the root. Add `--save-dev` for tooling. Allow each runtime import as `npm:<specifier>` only in its owning layer, test that boundary and commit the root manifest and lockfile together.

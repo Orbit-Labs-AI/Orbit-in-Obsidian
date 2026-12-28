@@ -1,9 +1,9 @@
 import { blanks, detailModule, showing, type Values } from "../../contracts/detail.ts";
+import { fields } from "../../contracts/editor.ts";
 import { implement } from "../../kernel/index.ts";
 import { screens } from "../../ui/host.ts";
 import { Desk } from "./desk.ts";
 import { Screen } from "./screen.ts";
-import { fields } from "./writing.ts";
 
 export default implement(detailModule, context => {
   let desk: Desk | undefined;

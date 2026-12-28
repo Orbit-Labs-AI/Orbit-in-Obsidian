@@ -1072,6 +1072,234 @@ export async function run(lab: LabHost, { check, note }: Reporter): Promise<void
     check("responsive look: zero horizontal overflow at 360px/1100px light/dark and bilingual zh/en aria-description", noOverflow && zhOk && enOk, results);
   }
 
+  const listenerCounts = async (): Promise<readonly [Record<string, number>, Record<string, number>]> => {
+    const res = await lab.host.cdp.send("Runtime.evaluate", {
+      expression:
+        "[window, document].map(t => Object.fromEntries(Object.entries(getEventListeners(t)).map(([k, a]) => [k, a.length])))",
+      includeCommandLineAPI: true,
+      returnByValue: true,
+    });
+    return ((res as { result?: { value?: [Record<string, number>, Record<string, number>] } }).result?.value ?? [{}, {}]);
+  };
+  const listenerDiff = (
+    before: readonly [Record<string, number>, Record<string, number>],
+    after: readonly [Record<string, number>, Record<string, number>],
+  ) =>
+    after.map((map, idx) =>
+      Object.fromEntries(
+        Object.keys({ ...before[idx], ...map })
+          .map(k => [k, (map[k] ?? 0) - (before[idx]?.[k] ?? 0)] as const)
+          .filter(([, delta]) => delta > 0),
+      ),
+    );
+
+  {
+    const idBold = await lab.eval((p: string) => (globalThis as any).__lab.open({ note: p, text: "" }), OTHERS);
+    await lab.eval((i: number) => {
+      (globalThis as any).__lab.held[i].field.focus();
+      return true;
+    }, idBold);
+    await lab.compose("zhong");
+    await sleep(80);
+    await lab.letter("b", { mod: true, composing: true, wait: 120 });
+    await lab.commit("中");
+    await sleep(100);
+    const boldDuringIme = await lab.eval((i: number) => (globalThis as any).__lab.held[i].field.text as string, idBold);
+    await lab.eval((i: number) => {
+      (globalThis as any).__lab.close(i);
+      return true;
+    }, idBold);
+    check(
+      "S6 Mod+B during composition does not run toggle-bold in a field",
+      boldDuringIme === "中",
+      boldDuringIme,
+    );
+  }
+
+  {
+    const cancelResults: Record<string, boolean> = {};
+    const undoResults: Record<string, string> = {};
+    for (const mode of ["native", "plain"] as const) {
+      if (mode === "plain") {
+        await lab.eval(() => {
+          const w = globalThis as any;
+          const desc = Object.getOwnPropertyDescriptor(w.app, "embedRegistry");
+          w.__restoreEmbedS = () => {
+            if (desc) Object.defineProperty(w.app, "embedRegistry", desc);
+            w.__lab.lookAgain();
+          };
+          Object.defineProperty(w.app, "embedRegistry", { value: undefined, configurable: true, writable: true });
+          w.__lab.lookAgain();
+          return true;
+        });
+      }
+      await lab.eval(() => {
+        const w = globalThis as any;
+        w.__slowSignals = [];
+        w.__slowRelease = [];
+        w.__offSlowS = w.__lab.triggers.add({
+          id: "verdict.slow",
+          opens: "%",
+          blanks: true,
+          find: ({ signal }: { signal: AbortSignal }) =>
+            new Promise<string[]>(resolve => {
+              w.__slowSignals.push(signal);
+              w.__slowRelease.push(() => resolve(["late"]));
+            }),
+          show: (item: string, row: HTMLElement) => row.setText(item),
+          text: (item: string) => item,
+        });
+        return true;
+      });
+      const idSlow = await lab.eval((p: string) => (globalThis as any).__lab.open({ note: p, text: "" }), OTHERS);
+      await lab.eval((i: number) => {
+        (globalThis as any).__lab.held[i].field.focus();
+        return true;
+      }, idSlow);
+      await lab.type("%x", 10);
+      await sleep(280);
+      await lab.eval((i: number) => {
+        (globalThis as any).__lab.close(i);
+        return true;
+      }, idSlow);
+      await sleep(160);
+      cancelResults[mode] = await lab.eval(() => {
+        const w = globalThis as any;
+        const ok = w.__slowSignals.length > 0 && w.__slowSignals.every((s: AbortSignal) => s.aborted);
+        for (const fn of w.__slowRelease) fn();
+        w.__offSlowS?.();
+        return ok;
+      });
+
+      const idUndo = await lab.eval((p: string) => (globalThis as any).__lab.open({ note: p, text: "Person A" }), OTHERS);
+      await lab.eval((i: number) => {
+        (globalThis as any).__lab.held[i].field.focus();
+        return true;
+      }, idUndo);
+      await lab.type("你好", 10);
+      await lab.eval((i: number) => {
+        const f = (globalThis as any).__lab.held[i].field;
+        f.text = "Person B";
+        f.focus();
+        return true;
+      }, idUndo);
+      await sleep(140);
+      await lab.letter("z", { mod: true, wait: 160 });
+      undoResults[mode] = await lab.eval((i: number) => (globalThis as any).__lab.held[i].field.text as string, idUndo);
+      await lab.eval((i: number) => {
+        (globalThis as any).__lab.close(i);
+        return true;
+      }, idUndo);
+
+      if (mode === "plain") {
+        const beforePlain = await listenerCounts();
+        const idPlainLife = await lab.eval((p: string) => (globalThis as any).__lab.open({ note: p, text: "plain life" }), OTHERS);
+        await lab.eval((i: number) => {
+          (globalThis as any).__lab.held[i].field.focus();
+          return true;
+        }, idPlainLife);
+        await lab.type(" hi", 10);
+        await lab.eval((i: number) => {
+          (globalThis as any).__lab.close(i);
+          return true;
+        }, idPlainLife);
+        await sleep(250);
+        const afterPlain = await listenerCounts();
+        const plainLeaks = listenerDiff(beforePlain, afterPlain);
+        check(
+          "S6 plain editor destroys view on close with zero leaked window/document listeners",
+          plainLeaks.every(d => Object.keys(d).length === 0),
+          plainLeaks,
+        );
+
+        const defaultTriggersOk = await lab.eval(async () => {
+          const w = globalThis as any;
+          const box = document.body.createDiv();
+          const field = w.__lab.createField(box, { label: "Plain default triggers" });
+          field.focus();
+          return { kind: field.kind as string, ok: Boolean(field.el.isConnected), cleanup: (w.__plainDefaultBox = box, w.__plainDefaultField = field, true) };
+        });
+        await lab.type("@al", 15);
+        await sleep(280);
+        const defaultAcText = await lab.eval(() => document.querySelector(".cm-tooltip-autocomplete")?.textContent ?? "");
+        await lab.eval(() => {
+          const w = globalThis as any;
+          w.__plainDefaultField?.unload();
+          w.__plainDefaultBox?.remove();
+          w.__restoreEmbedS?.();
+          return true;
+        });
+        check(
+          "S4 createField without triggers delivers registered Triggers to plain editor",
+          defaultTriggersOk.kind === "plain" && defaultAcText.includes("AlphainO"),
+          { defaultTriggersOk, defaultAcText },
+        );
+      }
+    }
+
+    check(
+      "S1 Asking.signal aborts on close in both native and plain editors",
+      Boolean(cancelResults["native"]) && Boolean(cancelResults["plain"]),
+      cancelResults,
+    );
+    check(
+      "S2 setting field.text starts a fresh undo history in both native and plain editors",
+      undoResults["native"] === "Person B" && undoResults["plain"] === "Person B",
+      undoResults,
+    );
+  }
+
+  {
+    await lab.eval(() => {
+      const w = globalThis as any;
+      const embed = w.app.embedRegistry.embedByExtension.md(
+        { app: w.app, containerEl: document.createElement("div"), state: {} },
+        null,
+        "",
+      );
+      embed.load();
+      embed.editable = true;
+      embed.showEditor();
+      w.__throwBase = Object.getPrototypeOf(Object.getPrototypeOf(embed.editMode));
+      embed.unload();
+      w.__origBaseSet = w.__throwBase.set;
+      w.__throwBase.set = function (t: string, ...r: unknown[]) {
+        if (t === "throwHere") throw new Error("boom");
+        return w.__origBaseSet.call(this, t, ...r);
+      };
+      w.__lab.lookAgain();
+      return true;
+    });
+    const warmId = await lab.eval(() => (globalThis as any).__lab.open({ text: "warm" }));
+    await lab.eval((i: number) => {
+      (globalThis as any).__lab.close(i);
+      return true;
+    }, warmId);
+    await sleep(300);
+    const beforeFail = await listenerCounts();
+    for (let j = 0; j < 4; j++) {
+      const failId = await lab.eval(() => (globalThis as any).__lab.open({ text: "throwHere" }));
+      await lab.eval((i: number) => {
+        (globalThis as any).__lab.close(i);
+        return true;
+      }, failId);
+    }
+    await sleep(300);
+    const afterFail = await listenerCounts();
+    const failLeaks = listenerDiff(beforeFail, afterFail);
+    await lab.eval(() => {
+      const w = globalThis as any;
+      w.__throwBase.set = w.__origBaseSet;
+      w.__lab.lookAgain();
+      return true;
+    });
+    check(
+      "S5 half-made native editor is torn down when set() throws with zero leaked window/document listeners",
+      failLeaks.every(d => Object.keys(d).length === 0),
+      failLeaks,
+    );
+  }
+
   const rootScopeKeysAfter = await lab.eval(() => (globalThis as any).app.scope.keys.length as number);
   check(
     "app.scope leaks zero guard handlers after all dialog, panel, popout and plain fields close",

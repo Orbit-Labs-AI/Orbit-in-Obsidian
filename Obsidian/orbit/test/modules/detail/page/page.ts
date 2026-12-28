@@ -1,9 +1,8 @@
-import { detailModule } from "../../../../src/contracts/detail.ts";
+import { detailModule, openItem, openNew } from "../../../../src/contracts/detail.ts";
+import { editorModule, fields, type FieldsService } from "../../../../src/contracts/editor.ts";
 import { createProject, projectModule } from "../../../../src/contracts/project.ts";
 import { createTask, submitTask, taskModule, tasks, updateTask, type TaskKey } from "../../../../src/contracts/task.ts";
-import { detailModule as _module, openItem, openNew } from "../../../../src/contracts/detail.ts";
 import { offer, Orbit, type Disk, type Host as Kernel, type Module } from "../../../../src/kernel/index.ts";
-import { fields, type Writing } from "../../../../src/modules/detail/writing.ts";
 import { screens, type Host } from "../../../../src/ui/index.ts";
 import { pageHost } from "../../../ui/gallery/host.ts";
 import themes from "../../../ui/host/themes.json" with { type: "json" };
@@ -11,6 +10,7 @@ import { kept, standIn } from "./fields.ts";
 
 const modules: readonly Module[] = [
   { of: projectModule, load: () => import("../../../../src/modules/project/index.ts") }, { of: taskModule, load: () => import("../../../../src/modules/task/index.ts") }, { of: detailModule, load: () => import("../../../../src/modules/detail/index.ts") },
+  { of: editorModule, load: () => import("../../../../src/modules/editor/index.ts") },
 ];
 function memory(): Disk {
   const files = new Map<string, string>();
@@ -36,7 +36,7 @@ export async function start() {
   const asked = new URLSearchParams(location.search), around = pageHost((asked.get("lang") ?? "zh") as "zh" | "en"), host: Host = around.host, team = asked.get("team") !== null;
   wear(asked.get("theme") ?? "orbit-light", asked.get("size") ?? "16");
   let orbit!: Orbit;
-  const writing = standIn as unknown as Writing;
+  const writing = standIn as unknown as FieldsService;
   orbit = await Orbit.open(kernel(), modules, {
     person: "ada", language: around.host.language.value, workspace: { kind: team ? "team" : "solo", name: "Spring guide" },
     services: [offer(screens, { host, stay: signal => orbit.stay(orbit.me, signal), pressed: event => (event as Event | undefined)?.isTrusted ? orbit.press() : undefined }), offer(fields, writing)],
@@ -50,5 +50,4 @@ export async function start() {
     open: (item: string, among?: string[]) => me.call(openItem, { item, ...(among && { among }) } as never).then(done => done.out), openNew: (values = {}) => me.call(openNew, { by: createTask.id, with: values } as never).then(done => done.out),
     change: (key: TaskKey, set: object) => me.call(updateTask, { tasks: [key], set } as never).then(() => null), submit: (key: TaskKey) => me.call(submitTask, { tasks: [key] }).then(() => null), get: (key: TaskKey) => { const row = me.get(tasks, key); return row && { title: row.title, status: row.status, due: row.due, tags: row.tags, priority: row.priority, parent: row.parent, assignees: row.assignees }; },
   } });
-  void _module;
 }

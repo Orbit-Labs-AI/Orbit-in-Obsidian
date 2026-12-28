@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { contract, implement, leaving, offer, operation, Orbit, service, shape, signal, text, updateSettings, type Caller } from "../../../src/kernel/index.ts";
+import { contract, implement, leaving, offer, operation, Orbit, service, shape, signal, switchModule, text, updateSettings, type Caller } from "../../../src/kernel/index.ts";
 import { add, added, count, counted, desk, drive, fetchTitle, hang, notes, rename, send, settle, size, start, title, words } from "./desk.ts";
 
 test("on leaving, a listener can finish a save beside one that stalls, within the same two seconds", async () => {
@@ -98,6 +98,17 @@ test("the alarm part starts after records are ready and rearms on wake but rejec
   assert.equal(calls, 2);
   assert.equal(orbit.problems.length, 0);
   await device.close();
+});
+
+test("unloading settings after a switch cannot restart a fixed module or rearm its alarms during close", async () => {
+  const of = contract({ id: "always", fixed: true, alarms: true });
+  let armed = 0;
+  const { world, orbit, device } = await start([drive(of, () => ({ alarms() { armed++; } }))]);
+  await world.finish(orbit.me.call(switchModule, { module: "desk", on: false, for: "person" }, { press: orbit.press() }));
+  await device.close();
+  assert.equal(orbit.part("always").on, false);
+  assert.equal(armed, 1);
+  assert.deepEqual(orbit.problems.map(p => String(p.error)), []);
 });
 
 test("R1 what a person sends is saved although its dialog closes at once", async () => {

@@ -1,6 +1,7 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { blanks, detailModule, type Seen, type Text } from "../../../src/contracts/detail.ts";
+import { editorModule } from "../../../src/contracts/editor.ts";
 import { createProject, projectModule } from "../../../src/contracts/project.ts";
 import { archiveTask, createTask, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import type { Key, Module, Orbit, Stay } from "../../../src/kernel/index.ts";
@@ -10,7 +11,7 @@ import { Page } from "../../../src/modules/detail/page.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 const modules: readonly Module[] = [
-  { of: projectModule, load: () => import("../../../src/modules/project/index.ts") }, { of: taskModule, load: () => import("../../../src/modules/task/index.ts") }, { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
+  { of: projectModule, load: () => import("../../../src/modules/project/index.ts") }, { of: taskModule, load: () => import("../../../src/modules/task/index.ts") }, { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") }, { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
 ];
 type Told = Parameters<DeskPorts["tell"]>[0];
 async function begin(device: Device) {

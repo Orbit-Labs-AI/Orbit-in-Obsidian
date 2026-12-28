@@ -12,6 +12,7 @@ export interface Owner {
   readonly orbitField: true;
   readonly shape: Shape;
   readonly sends: boolean;
+  readonly signal?: AbortSignal;
   editor: Editor | undefined;
   editMode: ObsidianEditor | undefined;
   hoverPopover: unknown;

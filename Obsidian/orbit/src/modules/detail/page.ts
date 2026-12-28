@@ -49,6 +49,7 @@ export class Page {
   readonly #end = new AbortController();
   readonly #newer = new Map<Revision, Revision>();
   readonly #waiting = new Set<() => void>();
+  readonly #texts = new Set<{ settle(): Promise<unknown> }>();
   #writing: string[] = [];
   #queue: Promise<unknown> = Promise.resolve();
   #last: (() => Promise<unknown>) | null = null;
@@ -162,10 +163,12 @@ export class Page {
     try { await last(); return true; } catch (error) { this.#fail("undo", error); return false; }
   }
 
+  writes(text: { settle(): Promise<unknown> }): () => void { this.#texts.add(text); return () => { this.#texts.delete(text); }; }
   async leave(): Promise<void> {
     if (this.#left) return;
     this.#left = true;
     this.#wake();
+    await Promise.allSettled([...this.#texts].map(text => text.settle()));
     await this.#queue;
     this.#end.abort();
   }

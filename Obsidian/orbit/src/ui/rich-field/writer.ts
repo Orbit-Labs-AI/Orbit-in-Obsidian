@@ -28,6 +28,7 @@ import type {
   Picked,
   SendingQuestion,
   Sent,
+  SettleResult,
   Trigger,
   WritingOptions,
 } from "./types.ts";
@@ -52,6 +53,8 @@ export type AskOutcome =
 export type BarSpec = FieldFrameStatus;
 
 export type BarRenderer = (spec: BarSpec | null) => void;
+
+export const SETTLE_TIMEOUT_MS = 10_000;
 
 export const quietly = (what: "box" | "draft" | "empty"): TransactionSpec => ({
   userEvent: "set",
@@ -247,6 +250,28 @@ export abstract class Writer extends Component {
   protected goodbye(): void {
     this.gone = true;
     void this.#goodbye();
+  }
+
+  protected async awaitInFlight(): Promise<void> {
+    while (this.writing.away) await this.writing.away;
+  }
+
+  protected async runSettle(work: () => Promise<SettleResult>): Promise<SettleResult> {
+    let timer: unknown = undefined;
+    const timeout = new Promise<SettleResult>(resolve => {
+      timer = this.clock.setTimeout(() => {
+        timer = undefined;
+        resolve("kept");
+      }, SETTLE_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([
+        work().catch((): SettleResult => "kept"),
+        timeout,
+      ]);
+    } finally {
+      if (timer !== undefined) this.clock.clearTimeout(timer);
+    }
   }
 
   #mirror(typed: boolean, { changes, transactions, view }: ViewUpdate): void {

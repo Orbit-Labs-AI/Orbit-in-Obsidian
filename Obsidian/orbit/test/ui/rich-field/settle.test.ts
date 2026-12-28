@@ -1,0 +1,564 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { EditorState, type TransactionSpec } from "@codemirror/state";
+import type { EditorView, ViewUpdate } from "@codemirror/view";
+import type { App } from "obsidian";
+import { installObsidianStub } from "./obsidian-stub.ts";
+import { deferred, FakeClock, MemoryDraftStore, standInMergeThree } from "./test-standins.ts";
+
+installObsidianStub();
+
+const { Component } = await import("obsidian");
+const { OrbitComposer } = await import("../../../src/ui/rich-field/composer.ts");
+const { byOrbit, oneLine, unlocked } = await import("../../../src/ui/rich-field/core.ts");
+const { Writings } = await import("../../../src/ui/rich-field/drafts.ts");
+const { picked } = await import("../../../src/ui/rich-field/picks.ts");
+const { OrbitText } = await import("../../../src/ui/rich-field/text.ts");
+const { SETTLE_TIMEOUT_MS } = await import("../../../src/ui/rich-field/writer.ts");
+
+import type { OrbitField } from "../../../src/ui/rich-field/field.ts";
+import type { Base, ComposerOptions, DraftKey, FieldOptions, Sent, TextOptions, Trigger } from "../../../src/ui/rich-field/types.ts";
+import type { Shared } from "../../../src/ui/rich-field/writer.ts";
+
+class TestEl {
+  readonly tagName: string;
+  readonly classes = new Set<string>();
+  readonly attrs = new Map<string, string>();
+  readonly dataset: Record<string, string> = {};
+  readonly style: Record<string, string> = {};
+  readonly children: TestEl[] = [];
+  parentElement: TestEl | null = null;
+  textContentValue = "";
+  disabled = false;
+  type = "";
+  readonly ownerDocument: {
+    readonly defaultView: {
+      readonly localStorage: { getItem(k: string): string | null };
+      readonly document: { readonly documentElement: { readonly lang: string } };
+      getSelection(): { readonly isCollapsed: boolean } | null;
+      getComputedStyle(): { readonly overflowY: string };
+    };
+    readonly activeElement: TestEl | null;
+    hasFocus(): boolean;
+    createElement(tag: string): TestEl;
+  };
+  readonly classList: {
+    add(...names: string[]): void;
+    remove(...names: string[]): void;
+    toggle(name: string, force?: boolean): boolean;
+    contains(name: string): boolean;
+  };
+
+  constructor(tag: string, lang = "en") {
+    this.tagName = tag.toUpperCase();
+    this.ownerDocument = {
+      defaultView: {
+        localStorage: { getItem: key => (key === "language" ? lang : null) },
+        document: { documentElement: { lang } },
+        getSelection: () => ({ isCollapsed: true }),
+        getComputedStyle: () => ({ overflowY: "visible" }),
+      },
+      activeElement: null,
+      hasFocus: () => true,
+      createElement: (nextTag: string) => new TestEl(nextTag, lang),
+    };
+    this.classList = {
+      add: (...names: string[]) => {
+        for (const name of names) this.classes.add(name);
+      },
+      remove: (...names: string[]) => {
+        for (const name of names) this.classes.delete(name);
+      },
+      toggle: (name: string, force?: boolean) => {
+        const on = force === undefined ? !this.classes.has(name) : force;
+        if (on) this.classes.add(name);
+        else this.classes.delete(name);
+        return on;
+      },
+      contains: (name: string) => this.classes.has(name),
+    };
+  }
+
+  get childNodes(): TestEl[] {
+    return this.children;
+  }
+
+  get className(): string {
+    return [...this.classes].join(" ");
+  }
+
+  set className(value: string) {
+    this.classes.clear();
+    for (const part of value.split(/\s+/).filter(Boolean)) this.classes.add(part);
+  }
+
+  get textContent(): string {
+    return this.textContentValue + this.children.map(child => child.textContent).join("");
+  }
+
+  set textContent(value: string) {
+    this.children.length = 0;
+    this.textContentValue = value;
+  }
+
+  setText(value: string): void {
+    this.textContent = value;
+  }
+
+  addClass(cls: string): void {
+    for (const part of cls.split(/\s+/).filter(Boolean)) this.classes.add(part);
+  }
+
+  toggleClass(cls: string, force: boolean): void {
+    this.classList.toggle(cls, force);
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.attrs.set(name, value);
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attrs.get(name) ?? null;
+  }
+
+  removeAttribute(name: string): void {
+    this.attrs.delete(name);
+  }
+
+  appendChild(child: TestEl): TestEl {
+    child.parentElement = this;
+    this.children.push(child);
+    return child;
+  }
+
+  prepend(child: TestEl): void {
+    child.parentElement = this;
+    this.children.unshift(child);
+  }
+
+  replaceChildren(...nodes: TestEl[]): void {
+    this.children.length = 0;
+    this.textContentValue = "";
+    for (const node of nodes) this.appendChild(node);
+  }
+
+  empty(): void {
+    this.replaceChildren();
+  }
+
+  remove(): void {
+    if (!this.parentElement) return;
+    const at = this.parentElement.children.indexOf(this);
+    if (at >= 0) this.parentElement.children.splice(at, 1);
+    this.parentElement = null;
+  }
+
+  createEl(tag: string, opts?: string | { cls?: string; text?: string; attr?: Record<string, string> }): TestEl {
+    const child = new TestEl(tag, this.ownerDocument.defaultView.document.documentElement.lang);
+    if (typeof opts === "string") child.addClass(opts);
+    else if (opts) {
+      if (opts.cls) child.addClass(opts.cls);
+      if (opts.text) child.textContentValue = opts.text;
+      if (opts.attr) {
+        for (const [k, v] of Object.entries(opts.attr)) child.setAttribute(k, v);
+      }
+    }
+    return this.appendChild(child);
+  }
+
+  createDiv(opts?: string | { cls?: string; text?: string; attr?: Record<string, string> }): TestEl {
+    return this.createEl("div", opts);
+  }
+
+  createSpan(opts?: string | { cls?: string; text?: string; attr?: Record<string, string> }): TestEl {
+    return this.createEl("span", opts);
+  }
+
+  contains(other: TestEl | null): boolean {
+    let cur = other;
+    while (cur) {
+      if (cur === this) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  focus(): void {}
+  addEventListener(): void {}
+  removeEventListener(): void {}
+  closest(): TestEl | null { return null; }
+  querySelector(): TestEl | null { return null; }
+  querySelectorAll(): TestEl[] { return []; }
+}
+
+class HeadlessField extends Component {
+  readonly el: TestEl;
+  readonly view: EditorView;
+  readonly kind = "plain" as const;
+  locked = false;
+  #state: EditorState;
+  readonly #onUpdate: (typed: boolean, update: ViewUpdate) => void;
+
+  constructor(
+    parent: TestEl,
+    options: FieldOptions,
+    onUpdate: (typed: boolean, update: ViewUpdate) => void,
+  ) {
+    super();
+    this.el = parent.createDiv("orbit-field");
+    this.#onUpdate = onUpdate;
+    const shape = options.shape ?? "short";
+    this.#state = EditorState.create({
+      doc: options.text ?? "",
+      extensions: [picked, unlocked, ...(shape === "line" ? [oneLine] : [])],
+    });
+    const contentDOM = this.el.createDiv("cm-content");
+    const self = this;
+    this.view = {
+      get state() {
+        return self.#state;
+      },
+      composing: false,
+      contentDOM: contentDOM as unknown as HTMLElement,
+      coordsAtPos: () => null,
+      dispatch(...specs: TransactionSpec[]) {
+        const tr = self.#state.update(...specs);
+        const startState = self.#state;
+        self.#state = tr.state;
+        const update = {
+          view: self.view,
+          state: self.#state,
+          startState,
+          docChanged: tr.docChanged,
+          changes: tr.changes,
+          transactions: [tr],
+        } as unknown as ViewUpdate;
+        self.#onUpdate(tr.docChanged, update);
+      },
+    } as unknown as EditorView;
+  }
+
+  get text(): string {
+    return this.#state.doc.toString();
+  }
+
+  get empty(): boolean {
+    return !this.text.trim();
+  }
+
+  get composing(): boolean {
+    return false;
+  }
+
+  focus(): void {}
+
+  type(text: string): void {
+    const end = this.#state.doc.length;
+    this.view.dispatch({ changes: { from: end, to: end, insert: text }, userEvent: "input.type" });
+  }
+}
+
+class TestableText extends OrbitText {
+  protected override open(parent: HTMLElement, options: FieldOptions): OrbitField {
+    this.syncLanguage(parent);
+    const field = new HeadlessField(parent as unknown as TestEl, options, (typed, update) => {
+      if (update.transactions.some(tr => tr.annotation(byOrbit))) return;
+      if (typed && !update.transactions.some(tr => tr.isUserEvent("input.merge"))) {
+        this.writing.failed = undefined;
+        this.writing.restored = undefined;
+        this.writing.restoredSending = undefined;
+        this.writing.mergedNotice = false;
+        this.writing.touch();
+      }
+      this.writing.tell();
+    });
+    field.load();
+    this.writing.views.add(field.view);
+    return field as unknown as OrbitField;
+  }
+
+  get headlessField(): HeadlessField | null {
+    return this.field as unknown as HeadlessField | null;
+  }
+}
+
+class TestableComposer extends OrbitComposer {
+  protected override open(parent: HTMLElement, options: FieldOptions): OrbitField {
+    this.syncLanguage(parent);
+    const field = new HeadlessField(parent as unknown as TestEl, options, (typed, update) => {
+      if (update.transactions.some(tr => tr.annotation(byOrbit))) return;
+      if (typed && !update.transactions.some(tr => tr.isUserEvent("input.merge"))) {
+        this.writing.failed = undefined;
+        this.writing.restored = undefined;
+        this.writing.restoredSending = undefined;
+        this.writing.mergedNotice = false;
+        this.writing.touch();
+      }
+      this.writing.tell();
+    });
+    field.load();
+    this.writing.views.add(field.view);
+    return field as unknown as OrbitField;
+  }
+
+  get headlessField(): HeadlessField {
+    return this.field as unknown as HeadlessField;
+  }
+}
+
+function makeHost(): { readonly app: App; readonly owner: InstanceType<typeof Component> } {
+  const owner = new Component();
+  owner.load();
+  const app = { vault: { getFileByPath: () => null } } as unknown as App;
+  return { app, owner };
+}
+
+test("OrbitText.settle saves clean edits, awaits in-flight saves including changed retries, and avoids double-send on onunload", async () => {
+  const clock = new FakeClock();
+  const store = new MemoryDraftStore();
+  const writings = new Writings(store, clock);
+  const shared: Shared = { triggers: [], writings, clock, merge: standInMergeThree, notify: () => {} };
+  const calls: string[] = [];
+  let attempt = 0;
+
+  const host = makeHost();
+  const parent = new TestEl("div", "en");
+  const key: DraftKey = ["detail", "p1", "w1", "task-1", "title"];
+  const text = host.owner.addChild(
+    new TestableText(
+      host,
+      parent as unknown as HTMLElement,
+      {
+        shape: "line",
+        label: "Title",
+        draft: key,
+        base: { text: "Alpha", revision: "1" },
+        send: async value => {
+          calls.push(value);
+          attempt++;
+          if (attempt === 1) return { changed: { text: "Remote: Alpha", revision: "2" } };
+          return { done: true, base: { text: value, revision: "3" } };
+        },
+      } satisfies TextOptions,
+      shared,
+    ),
+  );
+  await text.ready;
+
+  assert.equal(await text.settle(), "saved");
+  assert.deepEqual(calls, []);
+
+  text.edit();
+  assert.equal(await text.settle(), "saved");
+  assert.deepEqual(calls, []);
+
+  text.edit();
+  text.headlessField!.type(" Beta");
+  const outcome = await text.settle();
+  assert.equal(outcome, "saved");
+  assert.equal(calls.length, 2);
+  assert.equal(await store.get(key), null);
+
+  host.owner.unload();
+  await clock.flushMicrotasks();
+  assert.equal(calls.length, 2);
+});
+
+test("OrbitText.settle returns kept on conflict, failure, restored draft, or 10-second timeout without hanging", async () => {
+  const clock = new FakeClock();
+  const store = new MemoryDraftStore();
+  const writings = new Writings(store, clock);
+  const shared: Shared = { triggers: [], writings, clock, merge: standInMergeThree, notify: () => {} };
+
+  {
+    const host = makeHost();
+    const key: DraftKey = ["detail", "p1", "w1", "task-2", "desc"];
+    let calls = 0;
+    const text = host.owner.addChild(
+      new TestableText(
+        host,
+        new TestEl("div", "en") as unknown as HTMLElement,
+        {
+          label: "Description",
+          draft: key,
+          base: { text: "Line 1", revision: "1" },
+          send: async () => {
+            calls++;
+            return { done: true };
+          },
+        },
+        shared,
+      ),
+    );
+    await text.ready;
+    text.edit();
+    text.headlessField!.type(" mine");
+    assert.equal(text.changed({ text: "Line 1 theirs", revision: "2" }), false);
+    assert.equal(await text.settle(), "kept");
+    assert.equal(calls, 0);
+    assert.equal((await store.get(key))?.text, "Line 1 mine");
+    host.owner.unload();
+  }
+
+  {
+    const host = makeHost();
+    const key: DraftKey = ["detail", "p1", "w1", "task-3", "title"];
+    const text = host.owner.addChild(
+      new TestableText(
+        host,
+        new TestEl("div", "en") as unknown as HTMLElement,
+        {
+          shape: "line",
+          label: "Title",
+          draft: key,
+          base: { text: "Old", revision: "1" },
+          send: async (): Promise<Sent> => ({ failed: "Offline" }),
+        },
+        shared,
+      ),
+    );
+    await text.ready;
+    text.edit();
+    text.headlessField!.type(" New");
+    assert.equal(await text.settle(), "kept");
+    assert.equal((await store.get(key))?.text, "Old New");
+    host.owner.unload();
+  }
+
+  {
+    const host = makeHost();
+    const key: DraftKey = ["detail", "p1", "w1", "task-4", "desc"];
+    const hang = deferred<Sent>();
+    const text = host.owner.addChild(
+      new TestableText(
+        host,
+        new TestEl("div", "en") as unknown as HTMLElement,
+        {
+          label: "Description",
+          draft: key,
+          base: { text: "Start", revision: "1" },
+          send: () => hang.promise,
+        },
+        shared,
+      ),
+    );
+    await text.ready;
+    text.edit();
+    text.headlessField!.type(" Hanging");
+    let settled: string | null = null;
+    const settling = text.settle().then(res => {
+      settled = res;
+      return res;
+    });
+    await clock.advance(SETTLE_TIMEOUT_MS - 1);
+    assert.equal(settled, null);
+    await clock.advance(1);
+    assert.equal(await settling, "kept");
+    assert.equal((await store.get(key))?.text, "Start Hanging");
+    assert.ok((await store.get(key))?.sending);
+    hang.resolve({ failed: "Late" });
+    await clock.flushMicrotasks();
+    host.owner.unload();
+  }
+});
+
+test("OrbitComposer.settle keeps unsent drafts without sending, awaits in-flight sends, and times out at 10 seconds", async () => {
+  const clock = new FakeClock();
+  const store = new MemoryDraftStore();
+  const writings = new Writings(store, clock);
+  const hangBefore: Trigger = {
+    id: "hang",
+    opens: "@",
+    find: () => [],
+    show: () => {},
+    text: () => "",
+    before: () => new Promise<boolean>(() => {}),
+  };
+  const shared: Shared = { triggers: [hangBefore], writings, clock, merge: standInMergeThree, notify: () => {} };
+
+  {
+    const host = makeHost();
+    const key: DraftKey = ["comment", "p1", "new", "c1"];
+    let calls = 0;
+    const composer = host.owner.addChild(
+      new TestableComposer(
+        host,
+        new TestEl("div", "en") as unknown as HTMLElement,
+        {
+          label: "Reply",
+          draft: key,
+          send: async () => {
+            calls++;
+            return { done: true };
+          },
+        } satisfies ComposerOptions,
+        shared,
+      ),
+    );
+    await composer.ready;
+    assert.equal(await composer.settle(), "saved");
+
+    composer.headlessField.type("Unsent words");
+    assert.equal(await composer.settle(), "kept");
+    assert.equal(calls, 0);
+    assert.equal((await store.get(key))?.text, "Unsent words");
+    host.owner.unload();
+  }
+
+  {
+    const host = makeHost();
+    const key: DraftKey = ["comment", "p1", "new", "c2"];
+    const gate = deferred<Sent>();
+    const composer = host.owner.addChild(
+      new TestableComposer(
+        host,
+        new TestEl("div", "en") as unknown as HTMLElement,
+        {
+          label: "Reply",
+          draft: key,
+          send: () => gate.promise,
+        },
+        shared,
+      ),
+    );
+    await composer.ready;
+    composer.headlessField.type("In flight");
+    const sending = composer.send();
+    await clock.flushMicrotasks();
+    const settling = composer.settle();
+    gate.resolve({ done: true });
+    await sending;
+    assert.equal(await settling, "saved");
+    assert.equal(await store.get(key), null);
+    host.owner.unload();
+  }
+
+  {
+    const host = makeHost();
+    const key: DraftKey = ["comment", "p1", "new", "c3"];
+    const gate = deferred<Sent>();
+    const composer = host.owner.addChild(
+      new TestableComposer(
+        host,
+        new TestEl("div", "en") as unknown as HTMLElement,
+        {
+          label: "Reply",
+          draft: key,
+          send: () => gate.promise,
+        },
+        shared,
+      ),
+    );
+    await composer.ready;
+    composer.headlessField.type("Slow send");
+    void composer.send();
+    await clock.flushMicrotasks();
+    const settling = composer.settle();
+    await clock.advance(SETTLE_TIMEOUT_MS);
+    assert.equal(await settling, "kept");
+    assert.equal((await store.get(key))?.text, "Slow send");
+    gate.resolve({ failed: "Late" });
+    await clock.flushMicrotasks();
+    host.owner.unload();
+  }
+});

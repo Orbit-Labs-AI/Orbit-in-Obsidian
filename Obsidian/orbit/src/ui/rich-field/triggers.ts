@@ -31,6 +31,36 @@ type WithView = Editor & { readonly cm?: EditorView };
 interface Place {
   readonly at: Pick<Asking, "where" | "note" | "sends">;
   readonly main: EditorView;
+  readonly signal?: AbortSignal;
+}
+
+const fallbackTriggers = new WeakMap<App, Triggers>();
+
+export function registeredTriggers(app: App): Iterable<Trigger> {
+  return {
+    *[Symbol.iterator]() {
+      const seen = new Set<Trigger>();
+      const suggests = (app.workspace as unknown as { editorSuggest?: { suggests?: readonly unknown[] } })
+        ?.editorSuggest?.suggests;
+      if (Array.isArray(suggests)) {
+        for (const item of suggests) {
+          if (item instanceof Triggers) {
+            for (const trigger of item.all) {
+              if (!seen.has(trigger)) {
+                seen.add(trigger);
+                yield trigger;
+              }
+            }
+          }
+        }
+        return;
+      }
+      const fallback = fallbackTriggers.get(app);
+      if (fallback) {
+        for (const trigger of fallback.all) yield trigger;
+      }
+    },
+  };
 }
 
 interface Row {
@@ -141,12 +171,14 @@ export function choose(
 export class Triggers extends EditorSuggest<Row> {
   readonly all = new Set<Trigger>();
   #asked = new AbortController();
+  #detachField: (() => void) | undefined;
   #open: Open | null = null;
   #inside: (Pick<Open, "trigger" | "view" | "from"> & { readonly items: readonly unknown[] }) | null = null;
   #way: HTMLElement | null = null;
 
   constructor(app: App) {
     super(app);
+    fallbackTriggers.set(app, this);
     prependScopeHandler(this.scope, null, null, event => (isComposingKey(event) ? true : undefined));
     const key = (name: string, run: () => boolean, modifiers: Modifier[] = []): void => {
       this.scope.register(modifiers, name, event => isComposingKey(event) || run());
@@ -172,9 +204,16 @@ export class Triggers extends EditorSuggest<Row> {
     this.close();
   }
 
-  override close(): void {
+  #abortAsked(): void {
+    this.#detachField?.();
+    this.#detachField = undefined;
     this.#asked.abort();
+  }
+
+  override close(): void {
+    this.#abortAsked();
     this.#open = null;
+    this.#inside = null;
     super.close();
   }
 
@@ -207,12 +246,14 @@ export class Triggers extends EditorSuggest<Row> {
         orbitField?: true;
         shape?: Shape;
         sends?: boolean;
+        signal?: AbortSignal;
       } | null;
     }).activeEditor;
     const main = owner?.editor?.cm;
     if (!owner || !main || !cm || !main.dom.contains(cm.dom)) return null;
     return {
       main,
+      ...(owner.signal ? { signal: owner.signal } : {}),
       at: owner.orbitField
         ? { where: owner.shape ?? "short", note: owner.path ?? "", sends: owner.sends ?? false }
         : { where: "note", note: owner.file?.path ?? "", sends: false },
@@ -222,6 +263,7 @@ export class Triggers extends EditorSuggest<Row> {
   override onTrigger(cursor: EditorPosition, editor: Editor): EditorSuggestTriggerInfo | null {
     this.#open = this.#find(cursor, editor);
     if (!this.#open) {
+      this.#abortAsked();
       this.#inside = null;
       return null;
     }
@@ -257,12 +299,21 @@ export class Triggers extends EditorSuggest<Row> {
       const before = this.#inside;
       const inside =
         before?.trigger === trigger && before.view === view && before.from === from ? before.items : [];
-      this.#asked.abort();
-      this.#asked = new AbortController();
-      const asking: Asking = { query, ...at, inside, signal: this.#asked.signal };
+      this.#abortAsked();
+      if (place.signal?.aborted) return null;
+      const asked = new AbortController();
+      this.#asked = asked;
+      if (place.signal) {
+        const onFieldAbort = (): void => {
+          this.close();
+        };
+        place.signal.addEventListener("abort", onFieldAbort, { once: true });
+        this.#detachField = () => place.signal?.removeEventListener("abort", onFieldAbort);
+      }
+      const asking: Asking = { query, ...at, inside, signal: asked.signal };
       const found = trigger.find(asking);
       if (found instanceof Promise ? /\s/.test(query) : !found.length && !inside.length) {
-        this.#asked.abort();
+        this.#abortAsked();
         continue;
       }
       return { trigger, asking, view, main, from, found };

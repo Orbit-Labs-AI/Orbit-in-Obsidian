@@ -1,3 +1,4 @@
+import type { FieldsService } from "../../contracts/editor.ts";
 import type { Draw, Screen as Surface, Stay } from "../../kernel/index.ts";
 import { asWritten, fill, openDialog, toast, type Child, type DialogSpec, type Life, type Screens, type Words } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
@@ -5,7 +6,6 @@ import type { Desk, DeskPorts, Shown, Stage } from "./desk.ts";
 import type { Saved } from "./page.ts";
 import { commandOf } from "./rules.ts";
 import { BlankView, pair, PageView, sentOf, type DetailForm } from "./view.ts";
-import type { Writing } from "./writing.ts";
 
 type Told = Parameters<DeskPorts["tell"]>[0];
 const words = { said: ["“{title}”：{says}", "{title}: {says}"], untitled: ["没有标题的条目", "An item without a title"], undo: ["撤销", "Undo"], open: ["打开", "Open"], goOn: ["接着写", "Go on with it"] } satisfies Record<string, Words>;
@@ -13,11 +13,11 @@ const TEXT = "input, textarea, [contenteditable='true'], .cm-content";
 
 export class Screen implements Stage {
   readonly ui: Screens;
-  readonly writing: Writing;
+  readonly writing: FieldsService;
   desk!: Desk;
   #form: DetailForm | null = null;
 
-  constructor(ui: Screens, writing: Writing) { this.ui = ui; this.writing = writing; }
+  constructor(ui: Screens, writing: FieldsService) { this.ui = ui; this.writing = writing; }
 
   say(words: Words): string { return this.ui.host.language.peek() === "zh" ? words[0] : words[1]; }
   sent(saved: Saved) { return sentOf(saved, one => this.say(one)); }

@@ -26,7 +26,7 @@ interface LabWindow {
 }
 
 export async function run(lab: LabHost, { check }: Reporter): Promise<void> {
-  const { box, open, close, begin, get, log, texts, ticks, button, change, stored, answer, tickAnswer } = boxes(lab);
+  const { box, open, close, begin, settle, get, log, texts, ticks, button, change, stored, answer, tickAnswer } = boxes(lab);
 
   const title = { text: "Old title", revision: "1" };
   const titleKey = ["task", "t5", "title"] as const;
@@ -446,4 +446,29 @@ export async function run(lab: LabHost, { check }: Reporter): Promise<void> {
   );
   await close(idB);
   await close(idA);
+
+  const settleOkKey = ["task", "settle-ok", "title"] as const;
+  await open({ kind: "text", shape: "line", draft: settleOkKey, base: { text: "Before", revision: "1" }, delay: 120 });
+  await begin();
+  await lab.type(" After");
+  const settleSaved = await settle();
+  const settleSavedLogs = await texts();
+  const settleSavedDraft = await stored(settleOkKey);
+  await close();
+  const settleFailKey = ["task", "settle-fail", "title"] as const;
+  await open({ kind: "text", shape: "line", draft: settleFailKey, base: { text: "Keep", revision: "1" }, fail: "Offline" });
+  await begin();
+  await lab.type(" Draft");
+  const settleKept = await settle();
+  const settleKeptDraft = await stored(settleFailKey);
+  await close();
+  check(
+    "settle() awaits saving edits and reports saved or kept on failure before dialog close",
+    settleSaved === "saved"
+      && settleSavedLogs.at(-1)?.text === "Before After"
+      && settleSavedDraft === null
+      && settleKept === "kept"
+      && settleKeptDraft?.text === "Keep Draft",
+    { settleSaved, settleSavedLogs, settleSavedDraft, settleKept, settleKeptDraft },
+  );
 }

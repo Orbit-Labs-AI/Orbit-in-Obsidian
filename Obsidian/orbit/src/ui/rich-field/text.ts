@@ -2,7 +2,7 @@ import { Component } from "obsidian";
 import { isComposingKey } from "./core.ts";
 import type { OrbitField } from "./field.ts";
 import { draw, handleCheckboxTick, lively, sourceAt } from "./show.ts";
-import type { Base, FieldHost, Picked, Text, TextOptions, Tick, Ticked } from "./types.ts";
+import type { Base, FieldHost, Picked, SettleResult, Text, TextOptions, Tick, Ticked } from "./types.ts";
 import { FIELD_WORDS, say } from "./words.ts";
 import { Writer, type BarRenderer, type Shared } from "./writer.ts";
 
@@ -226,6 +226,37 @@ export class OrbitText extends Writer implements Text {
     this.#rest.style.display = "";
     this.el.classList.remove("is-edited");
     if (had) this.el.focus({ preventScroll: true });
+  }
+
+  settle(): Promise<SettleResult> {
+    return this.runSettle(async () => {
+      const { writing } = this;
+      await this.ready;
+      await writing.whenLoaded();
+      if (writing.away) {
+        await this.awaitInFlight();
+      } else if (this.field) {
+        if (writing.theirs || writing.failed || writing.restored || writing.mergedNotice) {
+          if (writing.mine) await writing.flush();
+          return "kept";
+        }
+        if (this.#same) {
+          await this.#back();
+          return "saved";
+        }
+        await this.send();
+        await this.awaitInFlight();
+      }
+      if (writing.mine && !writing.away) await writing.flush();
+      const clean =
+        !writing.away
+        && !writing.mine
+        && !writing.theirs
+        && !writing.failed
+        && !writing.restored
+        && !writing.mergedNotice;
+      return clean ? "saved" : "kept";
+    });
   }
 
   protected sent(base: Base | undefined): void {

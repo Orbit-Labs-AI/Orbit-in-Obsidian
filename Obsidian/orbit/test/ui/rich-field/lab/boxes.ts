@@ -47,6 +47,7 @@ export function boxes(lab: LabHost) {
     focus: (at?: number) => on((id: number) => { (globalThis as any).__lab.held[id].field.focus(); return true; }, at),
     begin: (at?: number) => on((id: number) => { (globalThis as any).__lab.held[id].box.edit(); return true; }, at),
     discard: (at?: number) => on(async (id: number) => { await (globalThis as any).__lab.held[id].box.discard(); return true; }, at),
+    settle: (at?: number) => on(async (id: number): Promise<"saved" | "kept"> => (globalThis as any).__lab.held[id].box.settle(), at),
     get: (at?: number) => on((id: number): string | null => (globalThis as any).__lab.held[id].field?.text ?? null, at),
     state: (at?: number) =>
       on((id: number): BoxState => {

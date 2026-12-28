@@ -9,6 +9,7 @@ import {
   setLocked,
   unlocked,
 } from "../../../src/ui/rich-field/core.ts";
+import type { FieldHost, FieldOptions, Fields } from "../../../src/ui/rich-field/types.ts";
 
 test("flattenOneLine joins LF and CRLF lines and strips leading horizontal whitespace on continuations", () => {
   assert.equal(flattenOneLine("first\nsecond"), "first second");
@@ -73,4 +74,53 @@ test("isComposingKey recognizes isComposing, keyCode 229, and EditorView.composi
   assert.equal(isComposingKey({ isComposing: false, keyCode: 229 } as KeyboardEvent), true);
   assert.equal(isComposingKey({ isComposing: false, keyCode: 13 } as KeyboardEvent, { composing: true } as never), true);
   assert.equal(isComposingKey({ isComposing: false, keyCode: 13 } as KeyboardEvent, { composing: false } as never), false);
+});
+
+test("FieldOptions requires onSubmit for enter send and shape line while allowing optional onSubmit on short and long", () => {
+  const check = (api: Fields, host: FieldHost, box: HTMLElement): void => {
+    const okComment: FieldOptions = { label: "Comment" };
+    const okLong: FieldOptions = { label: "Desc", shape: "long", enter: "line" };
+    const okChat: FieldOptions = { label: "Chat", enter: "send", onSubmit: () => {} };
+    const okLine: FieldOptions = { label: "Title", shape: "line", onSubmit: () => {} };
+    api.field(host, box, okComment);
+    api.field(host, box, okLong);
+    api.field(host, box, okChat);
+    api.field(host, box, okLine);
+    api.composer(host, box, {
+      draft: ["chat", "1"],
+      label: "Chat",
+      enter: "send",
+      send: async () => ({ done: true }),
+    });
+    api.text(host, box, {
+      draft: ["title", "1"],
+      label: "Title",
+      shape: "line",
+      base: { text: "Hello", revision: "r1" },
+      send: async () => ({ done: true }),
+    });
+    api.show(host, box, { shape: "line", text: "Hello" });
+  };
+  type RequireFalse<T extends false> = T;
+  type RequireTrue<T extends true> = T;
+  type SendWithoutSubmit = RequireFalse<{ readonly label: string; readonly enter: "send" } extends FieldOptions ? true : false>;
+  type LineWithoutSubmit = RequireFalse<{ readonly label: string; readonly shape: "line" } extends FieldOptions ? true : false>;
+  type LineEnterLineWithoutSubmit = RequireFalse<
+    { readonly label: string; readonly shape: "line"; readonly enter: "line" } extends FieldOptions ? true : false
+  >;
+  type SendWithSubmit = RequireTrue<
+    { readonly label: string; readonly enter: "send"; readonly onSubmit: () => void } extends FieldOptions ? true : false
+  >;
+  type LineWithSubmit = RequireTrue<
+    { readonly label: string; readonly shape: "line"; readonly onSubmit: () => void } extends FieldOptions ? true : false
+  >;
+  const proof: readonly [SendWithoutSubmit, LineWithoutSubmit, LineEnterLineWithoutSubmit, SendWithSubmit, LineWithSubmit] = [
+    false,
+    false,
+    false,
+    true,
+    true,
+  ];
+  assert.equal(typeof check, "function");
+  assert.equal(proof.length, 5);
 });

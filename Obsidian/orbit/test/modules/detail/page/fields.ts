@@ -51,10 +51,10 @@ export const standIn = (life: Life) => ({
     parent.append(el);
     draw();
     life.own(() => { void save(); el.remove(); });
-    return { el, get field() { return field; }, edit, changed(next: Base) { if (!field) { base = next; draw(); } } };
+    return { el, get field() { return field; }, edit, changed(next: Base) { if (!field) { base = next; draw(); } }, settle: save };
   },
   composer(parent: HTMLElement, { sendLabel = "Send", sendEmpty, onCancel, send, draft, ...options }: ComposerOptions) {
-    const key = draft.join("/"), field = area(parent, { ...options, text: drafts.get(key) ?? "", onInput: () => { drafts.set(key, field.text); names(); } });
+    const key = draft.join("/"), field = area(parent, { label: options.label, ...(options.hint && { hint: options.hint }), text: drafts.get(key) ?? "", onInput: () => { drafts.set(key, field.text); names(); } });
     const bar = parent.ownerDocument.createElement("div"), yes = parent.ownerDocument.createElement("button"), no = parent.ownerDocument.createElement("button");
     const names = () => { yes.textContent = field.empty && sendEmpty || sendLabel; yes.disabled = field.empty && !sendEmpty; };
     bar.className = "standin-bar";
