@@ -1,22 +1,20 @@
 ORBIT-STORE v1
 store: personal-0.0.12
-files: 49
-sha256: a3881137d1e8051d7db447de2d45d7a698b7fe33652aaf9617b3ccdf3b75cc8b
+files: 47
+sha256: b3120db50ffd7b9dca347a27fe0f7e8d6f98d02ae2425320c8b4012be158719e
 meta: {"build":"orbit-personal-v0.0.12","edition":"personal","layout":1,"referenceClock":"2026-09-15T12:00:00.000Z","storeRoot":"Orbit"}
 localStorage: {"orbit-comments-drafts":{"compose":{"Docs/学习计划.md::document":"草稿：待补充个人版双设备冲突验证"},"replies":{},"version":1},"orbit-personal-device":"22222222-2222-4222-8222-000000000001","orbit-personal-started":"1","orbit-ui-draft:choice":{"at":1789399800000,"text":"未保存选择草稿"},"split-explorer-device":"22222222"}
 secretStorage: {"orbit-projects-token":"synthetic-personal-token-placeholder"}
 
---- FILE path=".obsidian/plugins/orbit-board/data.json" encoding="utf8" eof="lf" bytes=71 sha256=6550b8314f273a52c15fafefbfb35bf08ad968fac5ce0b961c1bb3fffb880c3b
+--- FILE path=".obsidian/plugins/orbit-board/data.json" encoding="utf8" eof="lf" bytes=28 sha256=ca24a944b9531ff474d0bfb9c9250298bf715b10f5a82ead128a4b426d511c95
 {
-  "defaultView": "list",
-  "showDone": true,
-  "groupBy": "status"
+  "projectRoot": "Docs"
 }
 --- END FILE
 
---- FILE path=".obsidian/plugins/orbit-diagrams/data.json" encoding="utf8" eof="lf" bytes=22 sha256=cd81c05aa1fb87212a07a74ef60107d9551ed9f2319a4775bedf7fd8ba16d10e
+--- FILE path=".obsidian/plugins/orbit-diagrams/data.json" encoding="utf8" eof="lf" bytes=21 sha256=e44078adff43600a87f8f44885c6d0cc9ba9c3d66b022e135fa978546a7e5e6a
 {
-  "theme": "auto"
+  "theme": false
 }
 --- END FILE
 
@@ -35,30 +33,24 @@ secretStorage: {"orbit-projects-token":"synthetic-personal-token-placeholder"}
 {"notices":[{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":1789286400000,"summary":"合成助手完成了学习计划锚点校验","paths":["Docs/学习计划.md"],"tasks":["80000000-0000-4000-8000-000000000001"]}],"receipts":{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":"submitted"}}
 --- END FILE
 
---- FILE path=".obsidian/plugins/orbit-pdf/data.json" encoding="utf8" eof="lf" bytes=46 sha256=89334d82e27212dc1bb4234ae13b2a1126e18e9761866b973ffacbe03fa62ae5
+--- FILE path=".obsidian/plugins/orbit-pdf/data.json" encoding="utf8" eof="lf" bytes=45 sha256=5019713937981f8dac6354480b6c8885173f3a624487dd848dbe560b99c94ac0
 {
-  "pageSize": "A4",
-  "margins": "normal"
+  "pageSize": "A5",
+  "margin": "narrow"
 }
 --- END FILE
 
---- FILE path=".obsidian/plugins/orbit-personal/data.json" encoding="utf8" eof="lf" bytes=74 sha256=ce1e86d5f7f6fc17c525d3fa0b232c0b14df3575b0561415b8dad11a2f22ab4d
+--- FILE path=".obsidian/plugins/orbit-personal/data.json" encoding="utf8" eof="lf" bytes=78 sha256=1cea226013fc786415ee3db32102cf4587ce749c10e9e1e4354670c95fc140c5
 {
-  "language": "zh-CN",
-  "remindersEnabled": true,
-  "textWidth": 760
+  "language": "en",
+  "remindersEnabled": false,
+  "textWidthDefault": 70
 }
 --- END FILE
 
 --- FILE path=".obsidian/plugins/orbit-personal/diagnostics/2026-09.jsonl" encoding="utf8" eof="lf" bytes=568 sha256=138659a81d7d8d09302ebb0639682cd13c6ff1a04dc1c198d8cb1b8a81040ef9
 {"v":1,"ts":"2026-09-14T12:00:00.000Z","device":"22222222","plugin":"orbit-personal","build":"0.0.12+2026.09.15","level":"warn","event":"personal.sync-check","data":{"device":"22222222"}}
 {"v":1,"ts":"2026-09-14T12:00:00.000Z","device":"22222222","plugin":"orbit-personal","build":"0.0.12+2026.09.15","level":"error","event":"personal.store-check","data":{"layout":1,"error":{"name":"Error","message":"Synthetic personal diagnostic check","code":"E_SYNTHETIC_PERSONAL","stack":"Error: Synthetic personal diagnostic check\n    at check (orbit-personal/main.js:1:1)"}}}
---- END FILE
-
---- FILE path=".obsidian/plugins/orbit-projects/data.json" encoding="utf8" eof="lf" bytes=34 sha256=caef0024f426baa11638269088ff3a11c27a0022c8c811f336e3be9200574378
-{
-  "defaultHost": "github.com"
-}
 --- END FILE
 
 --- FILE path=".obsidian/plugins/orbit-projects/snapshots/cache.json" encoding="utf8" eof="lf" bytes=116 sha256=836879e720216a47b3945eb68d050aa374db3db3697a60387c1fa763f1bd099d
@@ -78,12 +70,6 @@ secretStorage: {"orbit-projects-token":"synthetic-personal-token-placeholder"}
   "rules": [
     "Docs/ : Notes"
   ]
-}
---- END FILE
-
---- FILE path=".obsidian/plugins/orbit-tweet-card/data.json" encoding="utf8" eof="lf" bytes=22 sha256=cd81c05aa1fb87212a07a74ef60107d9551ed9f2319a4775bedf7fd8ba16d10e
-{
-  "theme": "auto"
 }
 --- END FILE
 

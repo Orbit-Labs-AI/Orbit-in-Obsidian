@@ -13,7 +13,7 @@ import {
   readStore,
   unpackStoreToDisk,
 } from "../old-stores/index.mjs";
-import { createBuildHost, extractBuildTags, markTagsDir, removeMarkedTagsDir } from "../old-stores/lib/env.mjs";
+import { assertPluginSettingsSurvive, createBuildHost, extractBuildTags, markTagsDir, removeMarkedTagsDir } from "../old-stores/lib/env.mjs";
 import { readPersonalStore } from "../old-stores/lib/read-personal.mjs";
 import { readTeamStore } from "../old-stores/lib/read-team.mjs";
 
@@ -554,6 +554,82 @@ describe("old-stores blocker fidelity checks (blockers 1-8 and aged/overlay cove
       assert.deepEqual(day2.collections, day1.collections, `${name} collections must not change on another day`);
       assert.deepEqual(day2.readerHealth, day1.readerHealth);
       assert.equal(day2.referenceClock, "2026-09-16T12:00:00.000Z");
+    }
+  });
+
+  it("proves every Team and Personal pluginSettings row survives its build reader unchanged and rejects invented keys", async t => {
+    for (const name of ["team-dev20", "team-dev21", "team-dev22", "team-dev23", "team-mixed-dev20-dev23"]) {
+      const exp = readExpected(name);
+      const settings = exp.collections.deviceState.pluginSettings;
+      assert.equal(settings.length, 9, `${name} must carry 9 Team pluginSettings`);
+      assert.equal(settings.some(s => s.oldId === "orbit-decisions"), false);
+      for (const row of settings) {
+        assert.ok(row.validated && typeof row.validated === "object", `${name}/${row.oldId} must include validated output`);
+        assertPluginSettingsSurvive(row.oldId, row.values, row.validated, { board: row.oldId === "orbit-board" });
+      }
+      assert.deepEqual(exp.collections.teamConfig.syncPolicy.plugins["orbit-board"].keys, ["layout"]);
+    }
+
+    const p11 = readExpected("personal-0.0.11").collections.deviceState.pluginSettings;
+    const p12 = readExpected("personal-0.0.12").collections.deviceState.pluginSettings;
+    const pOv = readExpected("personal-0.0.12-device-overlay").collections.deviceState.pluginSettings;
+    assert.equal(p11.length, 5);
+    assert.equal(p12.length, 6);
+    assert.equal(pOv.length, 0);
+    assert.equal(p11.some(s => ["orbit-board", "orbit-projects", "orbit-tweet-card"].includes(s.oldId)), false);
+    assert.equal(p12.some(s => ["orbit-projects", "orbit-tweet-card"].includes(s.oldId)), false);
+    assert.equal(p12.find(s => s.oldId === "orbit-board")?.values?.projectRoot, "Docs");
+    for (const row of [...p11, ...p12]) {
+      assert.ok(row.validated && typeof row.validated === "object");
+      assertPluginSettingsSurvive(row.oldId, row.values, row.validated);
+    }
+
+    const baseTeam = readStore("team-dev23");
+    const teamBadCases = [
+      ["orbit-board.defaultView", b => b.files.set(".obsidian/plugins/orbit-board/data.json", Buffer.from(JSON.stringify({ defaultView: "list" })))],
+      ["orbit-comments.marginIndicators", b => b.files.set(".obsidian/plugins/orbit-comments/data.json", Buffer.from(JSON.stringify({ marginIndicators: true })))],
+      ["orbit-decisions", b => b.files.set(".obsidian/plugins/orbit-decisions/data.json", Buffer.from(JSON.stringify({ showArchived: false })))],
+      ["orbit-diagrams.theme-auto", b => b.files.set(".obsidian/plugins/orbit-diagrams/data.json", Buffer.from(JSON.stringify({ theme: "auto" })))],
+      ["orbit-tweet-card.top-level-theme", b => b.files.set(".obsidian/plugins/orbit-tweet-card/data.json", Buffer.from(JSON.stringify({ theme: "auto" })))],
+      ["orbit-identity.schema-login", b => b.files.set(".obsidian/plugins/orbit-identity/data.json", Buffer.from(JSON.stringify({ schema: 1, login: "linwei", language: "en" })))],
+    ];
+    for (const [label, mutate] of teamBadCases) {
+      const b = cloneBundle(baseTeam);
+      mutate(b);
+      await assert.rejects(
+        () => readTeamStore({ obsidianRoot: TRUNK_OBSIDIAN_ROOT, bundle: b, now: NOW }),
+        err => err instanceof Error,
+        `Team reader must reject ${label}`,
+      );
+    }
+
+    const repoRoot = path.resolve(TRUNK_OBSIDIAN_ROOT, "..");
+    if (!fs.existsSync(path.join(repoRoot, ".git"))) return;
+    const tmpTags = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-settings-check-"));
+    markTagsDir(tmpTags);
+    t.after(() => removeMarkedTagsDir(tmpTags));
+    extractBuildTags(tmpTags, ["personal-0.0.11", "personal-0.0.12"]);
+
+    const root11 = path.join(tmpTags, "personal-0.0.11", "Obsidian");
+    const root12 = path.join(tmpTags, "personal-0.0.12", "Obsidian");
+    const base11 = readStore("personal-0.0.11");
+    const base12 = readStore("personal-0.0.12");
+    const personalBadCases = [
+      ["p12-textWidth", root12, base12, b => b.files.set(".obsidian/plugins/orbit-personal/data.json", Buffer.from(JSON.stringify({ textWidth: 760 })))],
+      ["p12-pdf-margins", root12, base12, b => b.files.set(".obsidian/plugins/orbit-pdf/data.json", Buffer.from(JSON.stringify({ margins: "normal" })))],
+      ["p12-projects", root12, base12, b => b.files.set(".obsidian/plugins/orbit-projects/data.json", Buffer.from(JSON.stringify({ defaultHost: "github.com" })))],
+      ["p12-tweet-card", root12, base12, b => b.files.set(".obsidian/plugins/orbit-tweet-card/data.json", Buffer.from(JSON.stringify({ theme: "auto" })))],
+      ["p11-board", root11, base11, b => b.files.set(".obsidian/plugins/orbit-board/data.json", Buffer.from(JSON.stringify({ projectRoot: "Docs" })))],
+      ["p11-diagrams-auto", root11, base11, b => b.files.set(".obsidian/plugins/orbit-diagrams/data.json", Buffer.from(JSON.stringify({ theme: "auto" })))],
+    ];
+    for (const [label, root, base, mutate] of personalBadCases) {
+      const b = cloneBundle(base);
+      mutate(b);
+      await assert.rejects(
+        () => readPersonalStore({ obsidianRoot: root, bundle: b, now: NOW }),
+        err => err instanceof Error,
+        `Personal reader must reject ${label}`,
+      );
     }
   });
 });

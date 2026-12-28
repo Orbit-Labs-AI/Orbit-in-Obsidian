@@ -113,7 +113,7 @@ describe("old-stores bundle integrity and byte-for-byte unpacking", () => {
       ]) {
         assert.ok(expected.collections[key].length > 0, `${name} missing ${key}`);
       }
-      assert.equal(expected.collections.deviceState.pluginSettings.length, 8);
+      assert.equal(expected.collections.deviceState.pluginSettings.length, name === "personal-0.0.12" ? 6 : 5);
       assert.ok(expected.collections.deviceState.delivery.length >= 1);
       assert.ok(Object.keys(expected.collections.deviceState.localStorage).length >= 1);
       assert.ok(expected.collections.deviceState.secretRefs.length >= 1);

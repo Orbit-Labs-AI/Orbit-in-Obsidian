@@ -302,7 +302,7 @@ export async function buildTeamStore({ name, obsidianRoot, peerObsidianRoot = nu
       maintainers: ["linwei"],
       plugins: {
         "orbit-identity": { policy: "keys", keys: ["memberRoot", "weeklyFolder"], local: [], defaults: {} },
-        "orbit-board": { policy: "keys", keys: ["defaultView"], local: [], defaults: {} },
+        "orbit-board": { policy: "keys", keys: ["layout"], local: [], defaults: {} },
       },
       startup: [],
     };
@@ -1266,15 +1266,14 @@ export async function buildTeamStore({ name, obsidianRoot, peerObsidianRoot = nu
     await writeText(adapter, explorerPath, `${explorerEntries.map(e => JSON.stringify(e)).join("\n")}\n`);
 
     const pluginDataEntries = {
-      "orbit-identity": { schema: 1, login: "linwei", memberRoot: "团队/成员与分工", weeklyFolder: "团队/进展汇报/周报/{name}", language: "zh-CN" },
-      "orbit-board": { defaultView: "list", showDone: true, groupBy: "status" },
-      "orbit-comments": { showResolved: false, marginIndicators: true },
-      "orbit-decisions": { showArchived: false },
+      "orbit-identity": { language: "en", memberRoot: "团队/成员与分工", weeklyFolder: "团队/进展汇报/周报/{name}" },
+      "orbit-board": { layout: "board", groupBy: "priority", showDone: false },
+      "orbit-comments": { margin: true, marginAutoFold: false, marginWidth: 340 },
       "orbit-projects": { source: "auto", openIn: "tab", lastProject: "handbook" },
-      "orbit-sync": { remoteHeadProbe: false },
+      "orbit-sync": { remoteHeadProbe: true },
       "orbit-split-explorer": { history: true, property: "section", rules: ["Docs/ : shared"] },
-      "orbit-diagrams": { theme: "auto" },
-      "orbit-tweet-card": { theme: "auto" },
+      "orbit-diagrams": { theme: false, fit: true, fullView: true, language: "auto" },
+      "orbit-tweet-card": { settings: { width: 640, scheme: "dark" } },
     };
     for (const [pluginId, data] of Object.entries(pluginDataEntries)) {
       await writeJson(adapter, `.obsidian/plugins/${pluginId}/data.json`, data);

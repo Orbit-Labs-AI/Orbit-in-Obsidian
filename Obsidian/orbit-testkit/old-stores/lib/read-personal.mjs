@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { unpackParsedStoreToDisk } from "./bundle.mjs";
-import { createBuildHost } from "./env.mjs";
+import { assertPluginSettingsSurvive, createBuildHost } from "./env.mjs";
 
 function hasFile(root, rel) {
   return fs.existsSync(path.resolve(root, rel));
@@ -459,19 +459,102 @@ export async function readPersonalStore({
       }
     }
 
+    const hasDeviceFileMod = hasFile(obsidianRoot, "orbit-personal/plugins/orbit-notify/src/device-file.js");
+    const readPersonalPluginSettings = async (pluginId, rawValues) => {
+      switch (pluginId) {
+        case "orbit-personal": {
+          const PersonalPlugin = requireFromBuild("orbit-personal/plugins/orbit-personal/src/plugin.js");
+          const ctx = { loadData: async () => rawValues, setIssue() {}, disposed: true };
+          await PersonalPlugin.prototype.loadSettings.call(ctx);
+          return ctx.settings;
+        }
+        case "orbit-pdf": {
+          const PdfPlugin = requireFromBuild("orbit-personal/plugins/orbit-pdf/src/plugin.js");
+          const ctx = { loadData: async () => rawValues, app: { vault: { getConfig: () => null } } };
+          await PdfPlugin.prototype.loadSettings.call(ctx);
+          return ctx.settings;
+        }
+        case "orbit-board": {
+          const BoardPlugin = requireFromBuild("orbit-personal/plugins/orbit-board/src/plugin.js");
+          if (typeof BoardPlugin.prototype.loadProjectRoot !== "function") {
+            throw new Error("Plugin orbit-board does not read data.json in this build");
+          }
+          const ctx = { loadData: async () => rawValues };
+          await BoardPlugin.prototype.loadProjectRoot.call(ctx);
+          return { projectRoot: ctx.projectRoot };
+        }
+        case "orbit-diagrams": {
+          const DiagramsPlugin = requireFromBuild("orbit-personal/plugins/orbit-diagrams/src/plugin.js");
+          if (typeof DiagramsPlugin.prototype.onExternalSettingsChange === "function") {
+            const ctx = {
+              unloaded: false,
+              settings: {},
+              loadData: async () => rawValues,
+              refreshTheme() {},
+              redrawSettings() {},
+            };
+            await DiagramsPlugin.prototype.onExternalSettingsChange.call(ctx);
+            return ctx.settings;
+          }
+          const liveSym = Symbol.for("orbit-personal-diagrams.live");
+          const prevLive = globalThis[liveSym];
+          const stop = Symbol("stop-diagrams-onload");
+          const runOnload = async data => {
+            const ctx = {
+              loadData: async () => data,
+              applyTheme() { throw stop; },
+            };
+            try {
+              await DiagramsPlugin.prototype.onload.call(ctx);
+            } catch (err) {
+              if (err !== stop) throw err;
+            }
+            return ctx.settings;
+          };
+          try {
+            const defaults = await runOnload(null);
+            for (const [k, v] of Object.entries(rawValues || {})) {
+              if (!Object.hasOwn(defaults, k) || typeof v !== typeof defaults[k]) {
+                throw new Error(`Plugin setting orbit-diagrams.${k} is not accepted in this build`);
+              }
+            }
+            return await runOnload(rawValues);
+          } finally {
+            if (prevLive === undefined) delete globalThis[liveSym];
+            else globalThis[liveSym] = prevLive;
+          }
+        }
+        case "orbit-notify": {
+          const { Delivery } = requireFromBuild("orbit-personal/plugins/orbit-notify/src/todos.js");
+          const deliverySvc = new Delivery({ run() {} }, hasDeviceFileMod ? { settings: rawValues } : rawValues);
+          return hasDeviceFileMod
+            ? deliverySvc.config
+            : { ...deliverySvc.config, notices: deliverySvc.list, receipts: deliverySvc.receipts };
+        }
+        case "orbit-split-explorer": {
+          const { sanitizeCoreSettings } = requireFromBuild("orbit-core/split-explorer/settings-core.js");
+          return sanitizeCoreSettings(rawValues);
+        }
+        default:
+          throw new Error(`Plugin ${pluginId} does not read data.json in this build`);
+      }
+    };
+
     const pluginSettings = [];
     if (await adapter.exists(".obsidian/plugins")) {
       for (const pluginFolder of ((await adapter.list(".obsidian/plugins")).folders || []).sort()) {
         const dataPath = `${pluginFolder}/data.json`;
         if (!(await adapter.exists(dataPath))) continue;
         const pluginId = pluginFolder.slice(pluginFolder.lastIndexOf("/") + 1);
-        try {
-          pluginSettings.push({
-            oldId: pluginId,
-            oldFile: dataPath,
-            values: JSON.parse(await adapter.read(dataPath)),
-          });
-        } catch {}
+        const rawValues = JSON.parse(await adapter.read(dataPath));
+        const validated = await readPersonalPluginSettings(pluginId, rawValues);
+        assertPluginSettingsSurvive(pluginId, rawValues, validated);
+        pluginSettings.push({
+          oldId: pluginId,
+          oldFile: dataPath,
+          values: stableJson(rawValues),
+          validated: stableJson(validated),
+        });
       }
     }
 

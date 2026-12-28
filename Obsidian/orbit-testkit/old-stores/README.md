@@ -139,7 +139,7 @@ The 10 clean, aged, and overlay stores are generated from 6 Git tags: `orbit-col
 | `reports` | 1 | 1 | 1 | 1 | 1 | 0 | 0 | — | — | — | Team generated reports folder; absent in Personal |
 | `teamConfig` (keys) | 12 | 12 | 12 | 12 | 12 | 12 | 16 | — | — | — | Team config keys (overlay adds all 6 managed files) |
 | `personalConfig` (keys) | — | — | — | — | — | — | — | 7 | 7 | 7 | Personal config keys; Team uses `teamConfig` |
-| `deviceState.pluginSettings` | 10 | 10 | 10 | 10 | 10 | 0 | 1 | 8 | 8 | 1 | — |
+| `deviceState.pluginSettings` | 9 | 9 | 9 | 9 | 9 | 0 | 1 | 5 | 6 | 0 | Only plugins whose build actually reads `data.json` are populated |
 | `deviceState.delivery` | 1 | 1 | 1 | 1 | 1 | 0 | 0 | 1 | 1 | 0 | — |
 | `deviceState.historyBaseline` | 1 | 1 | 1 | 1 | 1 | 0 | 0 | — | — | — | Team task-observation baseline; absent in Personal |
 | `deviceState.syncDeviceFiles` | 2 | 2 | 2 | 2 | 2 | 0 | 3 | — | — | — | Team plugin-local `orbit-sync` device files; absent in Personal |

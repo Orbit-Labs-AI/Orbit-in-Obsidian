@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { parseYaml } from "../../obsidian/yaml.mjs";
 import { unpackParsedStoreToDisk } from "./bundle.mjs";
-import { createBuildHost } from "./env.mjs";
+import { assertPluginSettingsSurvive, createBuildHost } from "./env.mjs";
 
 const LEGACY_FRONTMATTER_KEYS = Object.freeze([
   "orbit_folder_token",
@@ -1317,6 +1317,59 @@ export async function readTeamStore({
       v => v.oldId,
     );
 
+    const readTeamPluginSettings = async (pluginId, rawValues) => {
+      switch (pluginId) {
+        case "orbit-identity": {
+          const IdentityPlugin = requireFromBuild("orbit-identity/src/plugin.js");
+          return { validated: IdentityPlugin.settingsFrom(rawValues), board: false };
+        }
+        case "orbit-board": {
+          const { teamPrefsFrom } = requireFromBuild("orbit-board/src/view-options.js");
+          return { validated: teamPrefsFrom(rawValues), board: true };
+        }
+        case "orbit-comments": {
+          const { settingsFrom } = requireFromBuild("orbit-core/comments/plugin-core.js");
+          return { validated: settingsFrom(rawValues), board: false };
+        }
+        case "orbit-diagrams": {
+          const DiagramsPlugin = requireFromBuild("diagrams/src/plugin.js");
+          const ctx = {
+            unloaded: false,
+            settings: {},
+            loadData: async () => rawValues,
+            settingsChanged() {},
+          };
+          await DiagramsPlugin.prototype.onExternalSettingsChange.call(ctx);
+          return { validated: ctx.settings, board: false };
+        }
+        case "orbit-tweet-card": {
+          const { sanitizeSettings } = requireFromBuild("tweet-card/src/settings.js");
+          if (!rawValues || typeof rawValues !== "object" || Array.isArray(rawValues)) {
+            throw new Error("orbit-tweet-card settings must be an object");
+          }
+          for (const key of Object.keys(rawValues)) {
+            if (key !== "settings") throw new Error(`Plugin setting orbit-tweet-card.${key} is not read by build`);
+          }
+          return { validated: { settings: sanitizeSettings(rawValues.settings) }, board: false };
+        }
+        case "orbit-sync": {
+          const SyncPlugin = requireFromBuild("orbit-sync/src/plugin.js");
+          const validated = await SyncPlugin.prototype.readTeamSettings.call({ loadData: async () => rawValues });
+          return { validated, board: false };
+        }
+        case "orbit-split-explorer": {
+          const { sanitizeCoreSettings } = requireFromBuild("orbit-core/split-explorer/settings-core.js");
+          return { validated: sanitizeCoreSettings(rawValues), board: false };
+        }
+        case "orbit-projects":
+          return { validated: projectSettingsFrom(rawValues), board: false };
+        case "orbit-notify":
+          return { validated: new NotificationDelivery({ state: rawValues }).state, board: false };
+        default:
+          throw new Error(`Plugin ${pluginId} does not read data.json in this build`);
+      }
+    };
+
     const pluginSettings = [];
     const pluginSettingsById = new Map();
     if (await adapter.exists(".obsidian/plugins")) {
@@ -1324,22 +1377,22 @@ export async function readTeamStore({
         const dataPath = `${pluginFolder}/data.json`;
         if (!(await adapter.exists(dataPath))) continue;
         const pluginId = pluginFolder.slice(pluginFolder.lastIndexOf("/") + 1);
+        let rawValues;
         try {
-          const rawValues = JSON.parse(await adapter.read(dataPath));
-          let validated = null;
-          if (pluginId === "orbit-projects") {
-            validated = stableJson(projectSettingsFrom(rawValues));
-          }
-          pluginSettingsById.set(pluginId, rawValues);
-          pluginSettings.push({
-            oldId: pluginId,
-            oldFile: dataPath,
-            values: stableJson(rawValues),
-            ...(validated ? { validated } : {}),
-          });
+          rawValues = JSON.parse(await adapter.read(dataPath));
         } catch (err) {
           addWarning(dataPath, "plugin-settings", err.message);
+          continue;
         }
+        const { validated, board } = await readTeamPluginSettings(pluginId, rawValues);
+        assertPluginSettingsSurvive(pluginId, rawValues, validated, { board });
+        pluginSettingsById.set(pluginId, rawValues);
+        pluginSettings.push({
+          oldId: pluginId,
+          oldFile: dataPath,
+          values: stableJson(rawValues),
+          validated: stableJson(validated),
+        });
       }
     }
 

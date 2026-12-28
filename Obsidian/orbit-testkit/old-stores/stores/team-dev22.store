@@ -1,7 +1,7 @@
 ORBIT-STORE v1
 store: team-dev22
-files: 125
-sha256: bafd0f07f947a9fac91348ee2ef5004fca60f90c6940ef7d8fe2d6d23d9c5c3f
+files: 124
+sha256: 1869cd043a82b4006347dddcea7ccddfeb9758a7c97c59b3edccbf0ecc2e678d
 meta: {"build":"orbit-collab-v0.1.0-dev.22","buildVersion":"0.1.0+2026.09.05-dev.22","edition":"team","layout":2,"mixed":false,"referenceClock":"2026-09-15T12:00:00.000Z","storeRoot":"Collaboration"}
 localStorage: {"orbit-comments-device":"11111111","orbit-comments-drafts:linwei":{"compose":{"Docs/季度方案.md::document":"草稿：待补充离线冲突测试用例"},"replies":{},"version":1},"orbit-identity-device":"11111111-1111-4111-8111-000000000001","orbit-identity-team":{"tieBreaker":"linwei"},"orbit-projects-device":"11111111-1111-4111-8111-000000000001","orbit-ui-draft:notice":{"at":1789403400000,"text":"下周例会同步 dev.24 进展"},"split-explorer-device":"11111111"}
 secretStorage: {"orbit-projects-github-linwei":"synthetic-token-placeholder-linwei"}
@@ -75,40 +75,36 @@ secretStorage: {"orbit-projects-github-linwei":"synthetic-token-placeholder-linw
 }
 --- END FILE
 
---- FILE path=".obsidian/plugins/orbit-board/data.json" encoding="utf8" eof="lf" bytes=71 sha256=6550b8314f273a52c15fafefbfb35bf08ad968fac5ce0b961c1bb3fffb880c3b
+--- FILE path=".obsidian/plugins/orbit-board/data.json" encoding="utf8" eof="lf" bytes=70 sha256=9385d3b4928767d7dd6bd5217e5338576f9653494ea9008e24c7f3ad09051ed6
 {
-  "defaultView": "list",
-  "showDone": true,
-  "groupBy": "status"
+  "layout": "board",
+  "groupBy": "priority",
+  "showDone": false
 }
 --- END FILE
 
---- FILE path=".obsidian/plugins/orbit-comments/data.json" encoding="utf8" eof="lf" bytes=56 sha256=e25de375c13af03b2bcf2c4fc1a9c99ce80009af316de7147364edb323abaa66
+--- FILE path=".obsidian/plugins/orbit-comments/data.json" encoding="utf8" eof="lf" bytes=70 sha256=f3f47e8edacd97e2e0b5bdef29fd98a5e3810ecd2106d757ab265bd286c18fd9
 {
-  "showResolved": false,
-  "marginIndicators": true
+  "margin": true,
+  "marginAutoFold": false,
+  "marginWidth": 340
 }
 --- END FILE
 
---- FILE path=".obsidian/plugins/orbit-decisions/data.json" encoding="utf8" eof="lf" bytes=28 sha256=a1aa5530584985559ee28feeac71969ed8db2487d8ff1a2dfcdec3413862cee2
+--- FILE path=".obsidian/plugins/orbit-diagrams/data.json" encoding="utf8" eof="lf" bytes=78 sha256=4774ca650e35e613538bed70b55723a174a23b20eb393c02046294495c5fd169
 {
-  "showArchived": false
+  "theme": false,
+  "fit": true,
+  "fullView": true,
+  "language": "auto"
 }
 --- END FILE
 
---- FILE path=".obsidian/plugins/orbit-diagrams/data.json" encoding="utf8" eof="lf" bytes=22 sha256=cd81c05aa1fb87212a07a74ef60107d9551ed9f2319a4775bedf7fd8ba16d10e
+--- FILE path=".obsidian/plugins/orbit-identity/data.json" encoding="utf8" eof="lf" bytes=120 sha256=d2e8f2d9fe981f9f260562aaa0829bc12449f635e4629b89da7c09abba76d788
 {
-  "theme": "auto"
-}
---- END FILE
-
---- FILE path=".obsidian/plugins/orbit-identity/data.json" encoding="utf8" eof="lf" bytes=159 sha256=e4c51bb6aea2a3e428a05b4cbd511a8d5d4649e038bc4f76638fa1ea668be806
-{
-  "schema": 1,
-  "login": "linwei",
+  "language": "en",
   "memberRoot": "团队/成员与分工",
-  "weeklyFolder": "团队/进展汇报/周报/{name}",
-  "language": "zh-CN"
+  "weeklyFolder": "团队/进展汇报/周报/{name}"
 }
 --- END FILE
 
@@ -268,9 +264,9 @@ secretStorage: {"orbit-projects-github-linwei":"synthetic-token-placeholder-linw
 }
 --- END FILE
 
---- FILE path=".obsidian/plugins/orbit-sync/data.json" encoding="utf8" eof="lf" bytes=31 sha256=edb240e23432ab3e6a4fe89f1a61942febc8abac1d241481d48ef1ef3e3b17f1
+--- FILE path=".obsidian/plugins/orbit-sync/data.json" encoding="utf8" eof="lf" bytes=30 sha256=270237888d31b9a25ca19d033a397e3330058c5b363fa27541b8e6f9d363a84d
 {
-  "remoteHeadProbe": false
+  "remoteHeadProbe": true
 }
 --- END FILE
 
@@ -286,9 +282,12 @@ secretStorage: {"orbit-projects-github-linwei":"synthetic-token-placeholder-linw
 }
 --- END FILE
 
---- FILE path=".obsidian/plugins/orbit-tweet-card/data.json" encoding="utf8" eof="lf" bytes=22 sha256=cd81c05aa1fb87212a07a74ef60107d9551ed9f2319a4775bedf7fd8ba16d10e
+--- FILE path=".obsidian/plugins/orbit-tweet-card/data.json" encoding="utf8" eof="lf" bytes=63 sha256=a470162fa6230132c8ded9a7e6719e4480862b8e39a56d0af52fecbe58e721fa
 {
-  "theme": "auto"
+  "settings": {
+    "width": 640,
+    "scheme": "dark"
+  }
 }
 --- END FILE
 
@@ -2568,7 +2567,7 @@ Owner: linwei
 }
 --- END FILE
 
---- FILE path="Tools/obsidian/sync.json" encoding="utf8" eof="lf" bytes=395 sha256=9583a710cca5a0701bc1be0533e2a0548a7f156206f92ea75d2901b85f337688
+--- FILE path="Tools/obsidian/sync.json" encoding="utf8" eof="lf" bytes=390 sha256=d9ccbb034c2629fa8e3cba7874b9e0fcbeccfff0b4429cb26dec04d3bf05646e
 {
   "schema": 1,
   "maintainers": [
@@ -2587,7 +2586,7 @@ Owner: linwei
     "orbit-board": {
       "policy": "keys",
       "keys": [
-        "defaultView"
+        "layout"
       ],
       "local": [],
       "defaults": {}

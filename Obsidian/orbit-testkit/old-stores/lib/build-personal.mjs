@@ -566,17 +566,17 @@ export async function buildPersonalStore({ name, obsidianRoot }) {
       },
     };
     const hasDeviceFileMod = hasFile(obsidianRoot, "orbit-personal/plugins/orbit-notify/src/device-file.js");
+    const BoardPlugin = requireFromBuild("orbit-personal/plugins/orbit-board/src/plugin.js");
+    const hasBoardProjectRoot = typeof BoardPlugin?.prototype?.loadProjectRoot === "function";
     const pluginDataEntries = {
-      "orbit-personal": { language: "zh-CN", remindersEnabled: true, textWidth: 760 },
-      "orbit-board": { defaultView: "list", showDone: true, groupBy: "status" },
-      "orbit-diagrams": { theme: "auto" },
+      "orbit-personal": { language: "en", remindersEnabled: false, textWidthDefault: 70 },
+      ...(hasBoardProjectRoot ? { "orbit-board": { projectRoot: "Docs" } } : {}),
+      "orbit-diagrams": { theme: false },
       "orbit-notify": hasDeviceFileMod
         ? { enabled: true, previews: true, kinds: { review: true, agent: true } }
         : { enabled: true, previews: true, kinds: { review: true, agent: true }, ...deliveryPayload },
-      "orbit-pdf": { pageSize: "A4", margins: "normal" },
-      "orbit-projects": { defaultHost: "github.com" },
+      "orbit-pdf": { pageSize: "A5", margin: "narrow" },
       "orbit-split-explorer": { history: true, property: "section", rules: ["Docs/ : Notes"] },
-      "orbit-tweet-card": { theme: "auto" },
     };
     for (const [pluginId, data] of Object.entries(pluginDataEntries)) {
       await writeJson(adapter, `.obsidian/plugins/${pluginId}/data.json`, data);

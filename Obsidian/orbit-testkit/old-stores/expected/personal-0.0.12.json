@@ -847,16 +847,22 @@
           "oldId": "orbit-board",
           "oldFile": ".obsidian/plugins/orbit-board/data.json",
           "values": {
-            "defaultView": "list",
-            "showDone": true,
-            "groupBy": "status"
+            "projectRoot": "Docs"
+          },
+          "validated": {
+            "projectRoot": "Docs"
           }
         },
         {
           "oldId": "orbit-diagrams",
           "oldFile": ".obsidian/plugins/orbit-diagrams/data.json",
           "values": {
-            "theme": "auto"
+            "theme": false
+          },
+          "validated": {
+            "fit": true,
+            "fullView": true,
+            "theme": false
           }
         },
         {
@@ -864,35 +870,84 @@
           "oldFile": ".obsidian/plugins/orbit-notify/data.json",
           "values": {
             "enabled": true,
-            "previews": true,
             "kinds": {
-              "review": true,
-              "agent": true
-            }
+              "agent": true,
+              "review": true
+            },
+            "previews": true
+          },
+          "validated": {
+            "enabled": true,
+            "kinds": {
+              "agent": true,
+              "review": true
+            },
+            "previews": true,
+            "schema": 5
           }
         },
         {
           "oldId": "orbit-pdf",
           "oldFile": ".obsidian/plugins/orbit-pdf/data.json",
           "values": {
-            "pageSize": "A4",
-            "margins": "normal"
+            "margin": "narrow",
+            "pageSize": "A5"
+          },
+          "validated": {
+            "avoidBreaks": true,
+            "breakBefore": "none",
+            "cjkFont": "",
+            "customCss": "",
+            "customHeight": 297,
+            "customWidth": 210,
+            "expandCallouts": true,
+            "fitWide": true,
+            "fontFamily": "",
+            "fontSize": 0,
+            "footerCenter": "{{page}} / {{pages}}",
+            "footerLeft": "",
+            "footerRight": "",
+            "headerCenter": "",
+            "headerLeft": "",
+            "headerRight": "",
+            "hfFontSize": 9,
+            "includeTitle": true,
+            "internalLinks": "obsidian",
+            "landscape": false,
+            "lastDir": "",
+            "margin": "narrow",
+            "marginBottom": 20,
+            "marginLeft": 18,
+            "marginRight": 18,
+            "marginTop": 20,
+            "multiMode": "merge",
+            "openAfterExport": true,
+            "outline": true,
+            "pageBackground": true,
+            "pageSize": "A5",
+            "replaceBuiltin": true,
+            "scale": 100,
+            "showProperties": false,
+            "theme": "light",
+            "usePrintStyles": false,
+            "wrapCode": true,
+            "zoomMode": "manual"
           }
         },
         {
           "oldId": "orbit-personal",
           "oldFile": ".obsidian/plugins/orbit-personal/data.json",
           "values": {
-            "language": "zh-CN",
-            "remindersEnabled": true,
-            "textWidth": 760
-          }
-        },
-        {
-          "oldId": "orbit-projects",
-          "oldFile": ".obsidian/plugins/orbit-projects/data.json",
-          "values": {
-            "defaultHost": "github.com"
+            "language": "en",
+            "remindersEnabled": false,
+            "textWidthDefault": 70
+          },
+          "validated": {
+            "language": "en",
+            "remindersEnabled": false,
+            "textWidthDefault": 70,
+            "textWidthSlider": true,
+            "textWidthSliderLength": 100
           }
         },
         {
@@ -904,13 +959,25 @@
             "rules": [
               "Docs/ : Notes"
             ]
-          }
-        },
-        {
-          "oldId": "orbit-tweet-card",
-          "oldFile": ".obsidian/plugins/orbit-tweet-card/data.json",
-          "values": {
-            "theme": "auto"
+          },
+          "validated": {
+            "archive": "Archive",
+            "hidden": [],
+            "hiddenExtensions": [],
+            "hiddenSection": "agent",
+            "history": true,
+            "labels": true,
+            "language": "zh",
+            "layout": "panes",
+            "moves": "vault",
+            "newestFirst": true,
+            "position": "below",
+            "property": "section",
+            "rules": [
+              "Docs/ : Notes"
+            ],
+            "showHidden": true,
+            "switcher": ""
           }
         }
       ],

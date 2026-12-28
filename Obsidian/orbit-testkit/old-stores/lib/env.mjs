@@ -192,3 +192,51 @@ export function collectDiskFiles(disk, { excludePrefixes = [] } = {}) {
   }
   return out;
 }
+
+function isPlainRecord(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function canonicalJson(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (isPlainRecord(value)) {
+    return `{${Object.keys(value).sort().map(k => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function checkSubsetEqual(raw, validated, prefix) {
+  if (!isPlainRecord(raw) || !isPlainRecord(validated)) {
+    throw new Error(`Plugin settings for ${prefix} did not survive build reader as an object`);
+  }
+  for (const [key, value] of Object.entries(raw)) {
+    const field = `${prefix}.${key}`;
+    if (!Object.hasOwn(validated, key)) {
+      throw new Error(`Plugin setting ${field} was dropped by build reader`);
+    }
+    if (isPlainRecord(value)) {
+      checkSubsetEqual(value, validated[key], field);
+    } else if (canonicalJson(validated[key]) !== canonicalJson(value)) {
+      throw new Error(`Plugin setting ${field} changed from ${canonicalJson(value)} to ${canonicalJson(validated[key])}`);
+    }
+  }
+}
+
+export function assertPluginSettingsSurvive(pluginId, rawValues, validated, { board = false } = {}) {
+  if (!isPlainRecord(rawValues)) {
+    throw new Error(`Plugin settings for ${pluginId} must be a JSON object`);
+  }
+  if (board) {
+    for (const [key, value] of Object.entries(rawValues)) {
+      const target = key === "projectRoot" ? validated?.projectRoot : validated?.tabs?.tasks?.[key];
+      const hasKey = key === "projectRoot"
+        ? Object.hasOwn(validated || {}, "projectRoot")
+        : Object.hasOwn(validated?.tabs?.tasks || {}, key);
+      if (!hasKey || canonicalJson(target) !== canonicalJson(value)) {
+        throw new Error(`Plugin setting ${pluginId}.${key} did not survive build reader`);
+      }
+    }
+    return;
+  }
+  checkSubsetEqual(rawValues, validated, pluginId);
+}

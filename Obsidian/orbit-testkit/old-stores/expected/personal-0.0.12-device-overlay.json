@@ -117,15 +117,7 @@
       ]
     },
     "deviceState": {
-      "pluginSettings": [
-        {
-          "oldId": "orbit-projects",
-          "oldFile": ".obsidian/plugins/orbit-projects/data.json",
-          "values": {
-            "defaultHost": "github.com"
-          }
-        }
-      ],
+      "pluginSettings": [],
       "delivery": [],
       "recoveryState": {
         "uiDrafts": {

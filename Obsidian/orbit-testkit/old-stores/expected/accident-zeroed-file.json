@@ -292,6 +292,23 @@
             "previews": false,
             "schema": 3,
             "threadFoldMinutes": 5
+          },
+          "validated": {
+            "actors": {},
+            "enabled": true,
+            "foldMinutes": 30,
+            "kinds": {
+              "agent": true,
+              "comment": true,
+              "decision": true,
+              "edit": true,
+              "mention": true,
+              "review": true,
+              "task": true
+            },
+            "previews": false,
+            "schema": 3,
+            "threadFoldMinutes": 5
           }
         }
       ],

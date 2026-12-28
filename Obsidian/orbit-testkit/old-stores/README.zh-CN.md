@@ -139,7 +139,7 @@ node Obsidian/orbit-testkit/old-stores/generate.mjs --check
 | `reports` | 1 | 1 | 1 | 1 | 1 | 0 | 0 | — | — | — | 团队生成的报告目录；个人版无此集合 |
 | `teamConfig`（键数） | 12 | 12 | 12 | 12 | 12 | 12 | 16 | — | — | — | 团队配置键数（叠加样本补齐全部 6 个托管文件） |
 | `personalConfig`（键数） | — | — | — | — | — | — | — | 7 | 7 | 7 | 个人配置键数；团队版使用 `teamConfig` |
-| `deviceState.pluginSettings` | 10 | 10 | 10 | 10 | 10 | 0 | 1 | 8 | 8 | 1 | — |
+| `deviceState.pluginSettings` | 9 | 9 | 9 | 9 | 9 | 0 | 1 | 5 | 6 | 0 | 仅包含该版本真正读取 `data.json` 的插件 |
 | `deviceState.delivery` | 1 | 1 | 1 | 1 | 1 | 0 | 0 | 1 | 1 | 0 | — |
 | `deviceState.historyBaseline` | 1 | 1 | 1 | 1 | 1 | 0 | 0 | — | — | — | 团队任务观测基线；个人版无此集合 |
 | `deviceState.syncDeviceFiles` | 2 | 2 | 2 | 2 | 2 | 0 | 3 | — | — | — | 团队插件本地 `orbit-sync` 设备文件；个人版无此集合 |

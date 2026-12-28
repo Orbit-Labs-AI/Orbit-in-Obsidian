@@ -963,7 +963,6 @@ export async function buildPersonalDeviceOverlayStore({ obsidianRoot }) {
       replies: {},
     });
 
-    await writeJson(adapter, ".obsidian/plugins/orbit-projects/data.json", { defaultHost: "github.com" });
     await writeJson(adapter, ".obsidian/plugins/orbit-projects/snapshots/notes.json", {
       schema: 1,
       updatedAt: "2026-09-14T09:00:00.000Z",

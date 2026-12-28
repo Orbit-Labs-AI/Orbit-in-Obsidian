@@ -1352,7 +1352,7 @@
           "orbit-board": {
             "defaults": {},
             "keys": [
-              "defaultView"
+              "layout"
             ],
             "local": [],
             "policy": "keys"
@@ -1391,41 +1391,77 @@
           "oldId": "orbit-board",
           "oldFile": ".obsidian/plugins/orbit-board/data.json",
           "values": {
-            "defaultView": "list",
-            "groupBy": "status",
-            "showDone": true
+            "groupBy": "priority",
+            "layout": "board",
+            "showDone": false
+          },
+          "validated": {
+            "projectRoot": "项目",
+            "tabs": {
+              "decisions": {},
+              "mentions": {},
+              "notices": {},
+              "posts": {},
+              "reviews": {},
+              "tasks": {
+                "groupBy": "priority",
+                "layout": "board",
+                "showDone": false
+              }
+            }
           }
         },
         {
           "oldId": "orbit-comments",
           "oldFile": ".obsidian/plugins/orbit-comments/data.json",
           "values": {
-            "marginIndicators": true,
+            "margin": true,
+            "marginAutoFold": false,
+            "marginWidth": 340
+          },
+          "validated": {
+            "margin": true,
+            "marginAutoFold": false,
+            "marginWidth": 340,
             "showResolved": false
-          }
-        },
-        {
-          "oldId": "orbit-decisions",
-          "oldFile": ".obsidian/plugins/orbit-decisions/data.json",
-          "values": {
-            "showArchived": false
           }
         },
         {
           "oldId": "orbit-diagrams",
           "oldFile": ".obsidian/plugins/orbit-diagrams/data.json",
           "values": {
-            "theme": "auto"
+            "fit": true,
+            "fullView": true,
+            "language": "auto",
+            "theme": false
+          },
+          "validated": {
+            "fit": true,
+            "fullView": true,
+            "language": "auto",
+            "theme": false
           }
         },
         {
           "oldId": "orbit-identity",
           "oldFile": ".obsidian/plugins/orbit-identity/data.json",
           "values": {
-            "language": "zh-CN",
-            "login": "linwei",
+            "language": "en",
             "memberRoot": "团队/成员与分工",
-            "schema": 1,
+            "weeklyFolder": "团队/进展汇报/周报/{name}"
+          },
+          "validated": {
+            "autoAttributeNewNotes": true,
+            "defaultFolder": "",
+            "enableFolderAttribution": false,
+            "excludedFolders": [],
+            "guidePage": "",
+            "language": "en",
+            "memberRoot": "团队/成员与分工",
+            "remindersEnabled": true,
+            "textWidthDefault": 0,
+            "textWidthSlider": false,
+            "textWidthSliderLength": 100,
             "weeklyFolder": "团队/进展汇报/周报/{name}"
           }
         },
@@ -1443,6 +1479,23 @@
               "edit": true,
               "mention": true,
               "review": true
+            },
+            "previews": true,
+            "schema": 3,
+            "threadFoldMinutes": 5
+          },
+          "validated": {
+            "actors": {},
+            "enabled": true,
+            "foldMinutes": 30,
+            "kinds": {
+              "agent": true,
+              "comment": true,
+              "decision": true,
+              "edit": true,
+              "mention": true,
+              "review": true,
+              "task": true
             },
             "previews": true,
             "schema": 3,
@@ -1473,20 +1526,71 @@
             "rules": [
               "Docs/ : shared"
             ]
+          },
+          "validated": {
+            "archive": "Archive",
+            "hidden": [],
+            "hiddenExtensions": [],
+            "hiddenSection": "agent",
+            "history": true,
+            "labels": true,
+            "language": "zh",
+            "layout": "panes",
+            "moves": "vault",
+            "newestFirst": true,
+            "position": "below",
+            "property": "section",
+            "rules": [
+              "Docs/ : shared"
+            ],
+            "showHidden": true,
+            "switcher": ""
           }
         },
         {
           "oldId": "orbit-sync",
           "oldFile": ".obsidian/plugins/orbit-sync/data.json",
           "values": {
-            "remoteHeadProbe": false
+            "remoteHeadProbe": true
+          },
+          "validated": {
+            "remoteHeadProbe": true
           }
         },
         {
           "oldId": "orbit-tweet-card",
           "oldFile": ".obsidian/plugins/orbit-tweet-card/data.json",
           "values": {
-            "theme": "auto"
+            "settings": {
+              "scheme": "dark",
+              "width": 640
+            }
+          },
+          "validated": {
+            "settings": {
+              "align": "left",
+              "blurSensitive": true,
+              "cacheSize": 300,
+              "dateStyle": "datetime",
+              "density": "comfortable",
+              "language": "zh",
+              "livePreview": true,
+              "mediaHeight": 440,
+              "namedLinks": false,
+              "pasteLinks": true,
+              "playInline": true,
+              "readingView": true,
+              "refreshHours": 12,
+              "scheme": "dark",
+              "showMedia": true,
+              "showMetrics": true,
+              "showNotes": true,
+              "showPreviews": true,
+              "showQuotes": true,
+              "showReplyTo": true,
+              "skipArchive": true,
+              "width": 640
+            }
           }
         }
       ],
