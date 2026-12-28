@@ -309,7 +309,10 @@ export class Store {
   }
   #show(name: string, live: Live): void {
     this.#work.frame(live, () => {
-      if (this.#lives.get(name)?.has(live)) void Promise.resolve(live.show()).catch(error => this.#work.report(name, error));
+      void Promise.resolve().then(() => this.#lives.get(name)?.has(live) && live.show()).catch(error => {
+        this.#lives.get(name)?.delete(live);
+        this.#work.report(name, error);
+      });
     });
   }
 
