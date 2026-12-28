@@ -1,6 +1,7 @@
 import type { Comment, CommentKey, Thread } from "../../contracts/comment.ts";
 import type { Project } from "../../contracts/project.ts";
 import type { TaskProfile } from "../../contracts/task.ts";
+import { authorOf, writtenAt } from "../../shared/author.ts";
 
 export interface FormattedTask {
   readonly header: string;
@@ -98,20 +99,22 @@ export function formatProjectSummary(
   return lines.join("\n");
 }
 
-function authorLabel(comment: Comment): string {
-  const by = comment.$.made.by;
+export function authorLabel(comment: Pick<Comment, "$">): string {
+  const by = authorOf(comment.$.made);
+  if (!by) return "unknown author";
   return by.agent ? `${by.person}/${by.agent.id}` : by.person;
 }
 
 function formatOneComment(comment: Comment, focal: CommentKey | null): string {
   const mark = focal && comment.comment === focal ? " [focus]" : "";
   const reply = comment.after ? ` reply-to:${comment.after}` : "";
-  return `[${comment.comment}${mark}] ${authorLabel(comment)} (${comment.$.made.at}${reply}):\n${comment.said.text}`;
+  return `[${comment.comment}${mark}] ${authorLabel(comment)} (${writtenAt(comment.$.made) ?? "unknown time"}${reply}):\n${comment.said.text}`;
 }
 
 export function sortComments(rows: readonly Comment[]): Comment[] {
   return [...rows].sort((a, b) => {
-    if (a.$.made.at !== b.$.made.at) return a.$.made.at < b.$.made.at ? -1 : 1;
+    const [first, second] = [writtenAt(a.$.made) ?? "", writtenAt(b.$.made) ?? ""];
+    if (first !== second) return first < second ? -1 : 1;
     if (a.$.made.n !== b.$.made.n) return a.$.made.n - b.$.made.n;
     if (a.$.made.act !== b.$.made.act) return a.$.made.act < b.$.made.act ? -1 : 1;
     return a.comment < b.comment ? -1 : a.comment > b.comment ? 1 : 0;

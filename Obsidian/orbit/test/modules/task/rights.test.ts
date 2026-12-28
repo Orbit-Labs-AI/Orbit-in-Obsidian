@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nameOfAssignee, steps, taskRights, tasks, type Assignee, type Task, type TaskAction } from "../../../src/contracts/task.ts";
-import { allows, assignments, eligible, stored, type Held } from "../../../src/modules/task/rights.ts";
+import { nameOfAssignee, steps, taskRights, tasks, type Assignee, type Task, type TaskAction, type TaskKey } from "../../../src/contracts/task.ts";
+import { allows, assignments, eligible, mayChangeTask, stored, type GuardActor, type Held, type TaskRecordChange } from "../../../src/modules/task/rights.ts";
 import { acceptance, acceptorOf, concerns, heldOf, type Who } from "../../../src/shared/held.ts";
 
 const agentOf = (person: string, agent = "alphaino"): Assignee => ({ to: "agent", person: person, agent: agent });
@@ -89,4 +89,54 @@ test("undo can check who may judge a result independently of whether the task ca
 test("team maintenance by itself gives no right to return work", () => {
   const review = held({ status: "in-review", submitted: { person: "gh-chen" } });
   assert.equal(allows("send-back", { person: "gh-bob", maintains: true }, review), false);
+});
+
+test("work-13: mayChangeTask refuses unauthorized delete/restore via undo or conflict and refuses restoring an open child under a closed or archived parent", () => {
+  const mkTask = (key: TaskKey, more: Partial<Task> = {}, madeBy?: string): Task => ({
+    key, title: key, description: { length: 0 }, status: "todo", priority: "none", start: null, due: null, estimate: null,
+    parent: null, project: null, beforeMove: null, rank: "m", archived: false, tags: [], assignees: [], prerequisites: [], related: [], files: [],
+    askedBy: madeBy ?? null, acceptor: null, accepted: null, editing: null, editors: [], home: null,
+    $: { revision: "r", private: false, open: [], made: { act: "a.1", n: 1, device: "d1", ...(madeBy ? { by: { person: madeBy } } : {}) }, last: { act: "a.1", n: 1, device: "d1" } },
+    ...more,
+  } as unknown as Task);
+  const who: TaskRecordChange["who"] = (id, w) => id === "me" ? (w.device === "d1" ? "gh-alice" : null) : id;
+  const alice: GuardActor = { person: "gh-alice", device: "d1", maintains: false, solo: false };
+  const bob: GuardActor = { person: "gh-bob", device: "d2", maintains: false, solo: false };
+  const bobAgent: GuardActor = { person: "gh-bob", agent: { id: "alpha" }, device: "d2", maintains: false, solo: false };
+  const aliceSolo: GuardActor = { person: "gh-alice", device: "d1", maintains: true, solo: true };
+  const T = mkTask("task:t" as TaskKey, { title: "Alice task" }, "gh-alice");
+  const GP = mkTask("task:gp" as TaskKey, { title: "Parent GP", status: "done" }, "gh-bob");
+  const GPArc = mkTask("task:gpa" as TaskKey, { title: "Archived GP", archived: true }, "gh-bob");
+  const P = mkTask("task:p" as TaskKey, { title: "Child P", parent: GP.key }, "gh-alice");
+  const PArc = mkTask("task:pa" as TaskKey, { title: "Child PA", parent: GPArc.key }, "gh-alice");
+  const closedChild = mkTask("task:pc" as TaskKey, { title: "Done child", status: "done", parent: GP.key }, "gh-alice");
+  const byKey = new Map<TaskKey, Task>([[T.key, T], [GP.key, GP], [GPArc.key, GPArc], [P.key, P], [PArc.key, PArc], [closedChild.key, closedChild]]);
+  const wrote = () => ({ act: "a.1", n: 1, device: "d1" });
+  const other: TaskRecordChange["other"] = (_, key) => { const row = byKey.get(key); return row ? { before: row, wrote } : null; };
+
+  assert.equal(mayChangeTask({ key: T.key, is: "delete", before: T, wrote, other, who }, bob).yes, false);
+  assert.equal(mayChangeTask({ key: T.key, is: "delete", before: T, wrote, other, who }, alice).yes, true);
+  assert.equal(mayChangeTask({ key: T.key, is: "restore", before: T, wrote, other, who }, bob).yes, false);
+  assert.equal(mayChangeTask({ key: T.key, is: "restore", before: T, wrote, other, who }, bobAgent).yes, false);
+  assert.equal(mayChangeTask({ key: T.key, is: "restore", before: T, wrote, other, who }, alice).yes, true);
+
+  const belowDone = mayChangeTask({ key: P.key, is: "restore", before: P, wrote, other, who }, alice);
+  assert.equal(belowDone.yes, false);
+  if (!belowDone.yes) {
+    assert.equal(belowDone.code, "parent-closed");
+    assert.ok(belowDone.says.en.includes("Parent GP"));
+  }
+  const belowDoneSolo = mayChangeTask({ key: P.key, is: "restore", before: P, wrote, other, who }, aliceSolo);
+  assert.equal(belowDoneSolo.yes, false);
+  if (!belowDoneSolo.yes) {
+    assert.equal(belowDoneSolo.code, "parent-closed");
+    assert.equal(belowDoneSolo.says.en, "Reopen the parent “Parent GP” first.");
+  }
+  const belowArchived = mayChangeTask({ key: PArc.key, is: "restore", before: PArc, wrote, other, who }, alice);
+  assert.equal(belowArchived.yes, false);
+  if (!belowArchived.yes) assert.equal(belowArchived.code, "parent-archived");
+  assert.equal(mayChangeTask({ key: closedChild.key, is: "restore", before: closedChild, wrote, other, who }, alice).yes, true);
+
+  const imported = mkTask("task:old" as TaskKey, { title: "Imported", status: "in-review", editing: "asker" });
+  assert.equal(mayChangeTask({ key: imported.key, is: "change", field: "title", old: "Imported", new: "X", before: imported, wrote: () => ({ act: "a.1", n: 1, device: null }), other, who }, bob).yes, false);
 });

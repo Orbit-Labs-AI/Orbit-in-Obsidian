@@ -1,7 +1,8 @@
 import {
-  byPerson, collection, command, contract, dialog, digest, either, flag, json, key, list, maybe, one, operation, shape, text, whole, writes,
+  byPerson, collection, command, contract, dialog, digest, either, event, flag, json, key, list, maybe, one, operation, point, shape, text, whole, writes,
 } from "../kernel/index.ts";
-import type { Key, Name, Of, Rec } from "../kernel/index.ts";
+import type { Draw, Key, Name, Of, Rec } from "../kernel/index.ts";
+import { tasks } from "./task.ts";
 
 export type ThreadKey = Key<"thread">;
 export type CommentKey = Key<"comment">;
@@ -91,7 +92,19 @@ export const commentRefusals = {
   gone: { zh: "找不到这段原文", en: "This passage can’t be found" },
   private: { zh: "私密笔记暂时不能写评论，以免内容离开这台设备", en: "Private notes can’t have comments yet, so that nothing leaves this device" },
   "other-thread": { zh: "这条评论不在这段讨论里", en: "That comment isn’t in this thread" },
+  "not-yours": { zh: "只有写评论的人或其 Agent 的主人可以删除或恢复", en: "Only the author or the owner of the agent that wrote it can delete or restore this" },
+  "old-record": { zh: "旧版本的评论记录目前还不能删除或恢复", en: "Comments from older Orbit versions cannot be deleted or restored yet" },
+  "unknown-author": { zh: "作者不明的评论目前还不能删除或恢复", en: "Comments without a known author cannot be deleted or restored yet" },
+  "not-deleted": { zh: "这条评论没有被删除", en: "This comment is not deleted" },
+  "thread-not-deleted": { zh: "这段讨论没有被删除", en: "This thread is not deleted" },
 } as const satisfies Record<string, Name>;
+
+const deleteRefuses = {
+  private: commentRefusals.private,
+  "not-yours": commentRefusals["not-yours"],
+  "old-record": commentRefusals["old-record"],
+  "unknown-author": commentRefusals["unknown-author"],
+} as const;
 
 export const createComment = operation({
   id: "comment.create",
@@ -189,6 +202,78 @@ export const reopenThread = operation({
   example: { input: { thread: "thread:k7m2q9xd4p" } },
 });
 
+export const deleteComment = operation({
+  id: "comment.delete",
+  feature: "comment.delete",
+  does: "write",
+  agent: "asks",
+  name: { zh: "删除评论", en: "Delete a comment" },
+  what: { zh: "在所有设备上隐藏一条评论，回复会留下；文字仍在记录文件和 Git 历史中。", en: "Hides a comment on all devices and keeps its replies; its words stay in the files of the log and in Git’s history." },
+  input: shape({ comment: commentKey }),
+  writes: [writes(comments, { delete: true }), writes(threads, { fields: ["last"] })],
+  refuses: deleteRefuses,
+  says: (_, language) => language === "zh" ? "删除这条评论" : "Delete this comment",
+  example: { input: { comment: "comment:k7m2q9xd4p" } },
+});
+
+export const restoreComment = operation({
+  id: "comment.restore",
+  feature: "comment.delete",
+  does: "write",
+  agent: "asks",
+  name: { zh: "恢复评论", en: "Restore a comment" },
+  what: { zh: "让删除的评论回到原来的位置。", en: "Brings a deleted comment back to where it stood." },
+  input: shape({ comment: commentKey }),
+  writes: [writes(comments, { delete: true })],
+  refuses: deleteRefuses,
+  says: (_, language) => language === "zh" ? "恢复这条评论" : "Restore this comment",
+  example: { input: { comment: "comment:k7m2q9xd4p" } },
+});
+
+export const deleteThread = operation({
+  id: "comment.delete-thread",
+  feature: "comment.delete",
+  does: "write",
+  agent: "asks",
+  name: { zh: "删除整段讨论", en: "Delete a whole thread" },
+  what: { zh: "在所有设备上隐藏一段讨论和其中全部回复，可以恢复。", en: "Hides a thread with all its replies on all devices; it can be restored." },
+  input: shape({ thread: threadKey }),
+  writes: [writes(threads, { delete: true })],
+  refuses: deleteRefuses,
+  says: (_, language) => language === "zh" ? "删除整段讨论" : "Delete the whole thread",
+  example: { input: { thread: "thread:k7m2q9xd4p" } },
+});
+
+export const restoreThread = operation({
+  id: "comment.restore-thread",
+  feature: "comment.delete",
+  does: "write",
+  agent: "asks",
+  name: { zh: "恢复整段讨论", en: "Restore a whole thread" },
+  what: { zh: "让删除的讨论和其中的回复回来。", en: "Brings a deleted thread back with its replies." },
+  input: shape({ thread: threadKey }),
+  writes: [writes(threads, { delete: true })],
+  refuses: deleteRefuses,
+  says: (_, language) => language === "zh" ? "恢复整段讨论" : "Restore the whole thread",
+  example: { input: { thread: "thread:k7m2q9xd4p" } },
+});
+
+export const deleted = event({
+  id: "comment.deleted",
+  of: comments,
+  feature: "comment.agent-read",
+  name: { zh: "评论已删除", en: "A comment was deleted" },
+  is: "deleted",
+});
+
+export const restored = event({
+  id: "comment.restored",
+  of: comments,
+  feature: "comment.agent-read",
+  name: { zh: "评论已恢复", en: "A comment was restored" },
+  is: "restored",
+});
+
 export const openNew = operation({
   id: "comment.open-new",
   feature: "comment.write",
@@ -233,12 +318,19 @@ export const commentWindowDialog = dialog({
   }),
 });
 
+export interface BelowComment { readonly on: CommentKey }
+export const below = point<Record<never, never>, { readonly draw: Draw }>({
+  id: "comment.below", feature: "comment.reply", name: { zh: "评论下方的内容", en: "What stands below a comment" }, eager: true,
+});
+
 export const commentModule = contract({
   id: "comment",
   name: { zh: "评论", en: "Comments" },
   what: { zh: "保存对笔记、块、原文或多篇笔记的讨论。", en: "Keeps threads on a note, block, passage or several notes." },
-  collections: [comments, threads],
-  operations: { createComment, openThread, openNew, reopenThread, replyTo, resolveThread },
+  collections: [comments, threads], reads: [tasks],
+  operations: { createComment, deleteComment, deleteThread, openThread, openNew, reopenThread, replyTo, resolveThread, restoreComment, restoreThread },
+  events: [deleted, restored],
+  points: [below],
   gives: [
     command(openNew, {
       icon: "message-square-plus",

@@ -2,12 +2,13 @@ import {
   brokeOff, BUILT_IN, cannot, drivers, forgetRequests, isActive, moveRequest, requests, type Driver, type Handoff, type RequestRow, type RunKey, type Terms, type Why,
 } from "../../contracts/agent.ts";
 import type { Ask, NewRequest, RequestKey } from "../../contracts/mention.ts";
-import { digest, Refusal, type Context, type Item, type Key, type Of, type Tx } from "../../kernel/index.ts";
+import { agentEntry, digest, Refusal, type By, type Context, type Item, type Key, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
 import { isPast, keepsWish, outdated } from "./admission.ts";
 
 const LONGEST = 15 * 60_000;
 const LAST_WRITE = 60_000;
 const AGAIN = 5_000;
+const ONLY_READS = { zh: "Agent 在这次运行中只能读取", en: "The agent may only read in this run" };
 const DOUBTFUL: ReadonlySet<string> = new Set(["uncertain", "cancelled", "off", "over", "too-long", "not-saved"]);
 
 interface Run {
@@ -62,9 +63,16 @@ export class Runs {
   }
 
   async terms(request: NewRequest, signal: AbortSignal): Promise<Terms> {
-    const terms = await (await this.#only().load()).terms(request, signal);
+    const driver = await this.#only().load();
+    const terms = await this.#context.work.run({ lane: "now", signal }, from => driver.terms(request, this.#reader(from, { id: BUILT_IN }, signal)));
     keepsWish(request, terms);
     return terms;
+  }
+
+  #reader(from: Speaker, agent: NonNullable<By["agent"]>, signal: AbortSignal): Speaker {
+    return this.#context.use(agentEntry).open({
+      agent, from, signal, bounds: ({ operation }) => operation.does === "read" ? { yes: true } : { yes: false, code: "not-allowed", says: ONLY_READS },
+    });
   }
 
   #only(): Item<{ readonly agent: string }, Driver> {
@@ -141,8 +149,9 @@ export class Runs {
       if (signal.aborted) return;
       if (isPast(until, this.#context.now())) return this.#break(live, "expired");
       const by = { person: this.#context.me, agent: { id: BUILT_IN, model: terms.model, session: run } };
+      const as = await this.#context.work.run({ lane: "now", signal }, async from => this.#reader(from, by.agent, signal));
       const why = await code.run(Object.freeze({
-        request, run, session: this.session, by, ask, terms, signal,
+        request, run, session: this.session, by, ask, terms, signal, as,
         publish: (write: Parameters<Handoff["publish"]>[0]) => this.#publish(live, signal, write),
       }));
       live.ended = true;

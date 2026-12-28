@@ -8,7 +8,7 @@ import { freeze } from "./store/table.ts";
 
 export type Feature = `${string}.${string}`;
 export interface Stamp {
-  readonly act: ActId; readonly n: number; readonly at: string; readonly by: By; readonly device: string;
+  readonly act: ActId; readonly n: number; readonly at?: string; readonly by?: By; readonly device: string | null;
   readonly old?: { readonly from: string; readonly place: string; readonly broughtBy?: By };
 }
 

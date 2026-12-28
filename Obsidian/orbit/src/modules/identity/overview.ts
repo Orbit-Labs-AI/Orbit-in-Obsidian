@@ -12,8 +12,8 @@ export function drawOverview(reads: IdentityReads) {
           kind: "todo",
           id: "identity.stopped",
           says: {
-            zh: `${info.stoppedBy.join("、")} 说这台 ${info.name} 已不再是你的，它暂时不接受其他设备的请求。`,
-            en: `${info.stoppedBy.join(", ")} says this ${info.name} is no longer yours, so remote requests are paused.`,
+            zh: `${info.stoppedBy.join("、")} 说 ${info.name} 已不再是你的，它暂时不接受其他设备的请求。`,
+            en: `${info.stoppedBy.join(", ")} says ${info.name} is no longer yours, so remote requests are paused.`,
           },
           act: { opens: page, name: { zh: "查看与处理", en: "Review" } },
         });

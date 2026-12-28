@@ -164,3 +164,24 @@ test("a note that was written although its receipt failed counts as answered, no
   await desk.go();
   assert.deepEqual([desk.text, desk.state(sent), desk.kept(sent)], [DONE, ["answered", null], undefined]);
 });
+
+test("one press takes the answer back out of the note and leaves what was typed elsewhere since", { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new NoteDesk().open(), pane = desk.notes.open(NOTE), sent = await desk.askNote();
+  await desk.go();
+  desk.type("Nobody", "Somebody");
+  const undo = await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me));
+  assert.equal(pane.text, DONE.replace("Nobody", "Somebody"));
+  await desk.soon(undo!(desk.orbit.press()));
+  assert.equal(pane.text, NOW.replace("Nobody", "Somebody"));
+  assert.equal(await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me)), null);
+});
+
+test("an answer that somebody has worked on since stays: a press is refused in words, and Undo is offered no more", { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new NoteDesk().open(), pane = desk.notes.open(NOTE), sent = await desk.askNote();
+  await desk.go();
+  const undo = await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me));
+  desk.type("labels", "red labels");
+  await assert.rejects(desk.soon(undo!(desk.orbit.press())), refused("changed"));
+  assert.equal(pane.text, DONE.replace("labels", "red labels"));
+  assert.equal(await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me)), null);
+});

@@ -50,6 +50,7 @@ export type Of<T> = T extends Type<infer V> ? V : never;
 type Needed<F> = { [K in keyof F]: F[K] extends { readonly optional: true } ? never : K }[keyof F];
 export type Shape<F> = { [K in Needed<F>]: Of<F[K]> } & { [K in Exclude<keyof F, Needed<F>>]?: Of<F[K]> };
 
+export const privateRead = () => new Refusal("missing", { en: "The record is not here.", zh: "找不到这条记录。" });
 const wrong = (path: string, wants: string): never => { throw new Refusal("invalid", `${path || "input"}: ${wants}`, { path, wants }); };
 export const plain = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 export function checked<T>(json: JsonSchema, read: (value: unknown, path: string) => T, says?: Name): Type<T> {

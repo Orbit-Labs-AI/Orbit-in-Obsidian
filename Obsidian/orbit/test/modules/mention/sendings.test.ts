@@ -149,6 +149,8 @@ test("only the exact shape of a request is stored: nothing missing, nothing adde
     [again({ ...first, yes: true })], [again({ ...first, about: [{ ...first.about[0], seal: "s" }] })], [again({ ...first, about: [] })], [again({ ...first, to: { ...first.to, yes: true } })],
     [again({ ...first, wish: { ...first.wish, yes: true } })], [again({ ...first, names: [{ from: 0, to: 1, target: { to: "everyone", yes: true } }] })], [again({ ...first, answer: "act" })],
     [first, again({ ...second, asker: "next" })],
+    [again({ ...first, request: "request:forged00000000000000000000" })],
+    [again({ ...first, request: "request:forged00000000000000000000" }), again({ ...first, request: "request:forged00000000000000000001" })],
   ];
   for (const all of wrong) await assert.rejects(kept().store(sending(undefined, { asks: all as unknown as Sending["asks"] })), refused("invalid"), JSON.stringify(all));
   assert.deepEqual(kept().sendings(), []);
@@ -183,6 +185,22 @@ test("from Send over a power cut to Ask now: the agent gets the bytes that were 
   const again = await asker(), [found] = await world.finish(again.unfinished()), out = await world.finish(again.again(found!.sending.key));
   assert.ok("asked" in out && out.asked.length === 1);
   assert.deepEqual([evidence.given, kept().sendings()], [[JSON.stringify({ ask: written.asks[0], until: written.until })], []]);
+});
+
+test("unfinished survives a draft that commits mid-cleanup and returns all remaining committed sendings", async () => {
+  const { world, evidence, device, kept, asker } = await start(), one = await asker();
+  await kept().store(sending());
+  await kept().store({ ...sending("Second"), key: "k2", asks: asks({ ...from("Second", "gh-bob"), key: "k2" }) as unknown as Sending["asks"], source: "comment:c2" });
+  evidence.here.add("comment:c2");
+  let flipped = false;
+  const known = evidence.made.bind(evidence);
+  evidence.made = key => {
+    if (key === source && !flipped) { flipped = true; evidence.here.add(source); return "never"; }
+    return known(key);
+  };
+  const found = await world.finish(one.unfinished());
+  assert.deepEqual(found.map(({ sending: item }) => item.key).sort(), ["k1", "k2"]);
+  assert.equal([...device.orbit.me.all(sendings)].length, 2);
 });
 
 test("looking for unfinished ones and sending the same draft again at the same moment both succeed", async () => {
