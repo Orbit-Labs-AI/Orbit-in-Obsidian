@@ -131,6 +131,13 @@ export class Order {
     return ready;
   }
 
+  repair(acts: Iterable<Act>): void {
+    this.keys.clear();
+    this.names.clear();
+    this.first.clear();
+    for (const act of this.replay(acts)) this.#request(act);
+  }
+
   *replay(acts: Iterable<Act>): Iterable<Act> {
     const lines = new Map<ActId, Act>(), wait = new Map<ActId, number>(), after = new Map<ActId, ActId[]>(), ready: ActId[] = [];
     for (const act of acts) if (this.seen.has(act.act)) lines.set(this.name(act.act), act);
