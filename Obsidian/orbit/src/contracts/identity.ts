@@ -7,7 +7,7 @@ export type { By, Stamp };
 export type PersonId = By["person"];
 export type AgentId = NonNullable<By["agent"]>["id"];
 export type SessionId = NonNullable<NonNullable<By["agent"]>["session"]>;
-export type DeviceId = Stamp["device"];
+export type DeviceId = NonNullable<Stamp["device"]>;
 export type KeyText = string;
 export type GroupId = string;
 
@@ -176,7 +176,7 @@ export const linkRecords = operation({
   name: { zh: "是我写的", en: "I wrote that" },
   what: { zh: "那里写的内容显示为我写的。只改变名字，不给任何权限。", en: "What was written there shows my name. It changes the name only and gives no right." },
   input: shape({ source }),
-  writes: [writes(known, { create: true, fields: ["self", "answer", "whose", "card"] })],
+  writes: [writes(known, { create: true, fields: ["self", "answer", "whose", "gone", "card", "said", "kept", "conflict"] })],
   refuses: identityRefusals,
   says: (_, language) => language === "zh" ? "把那里写的显示为我写的" : "Show what was written there under my name",
 });
@@ -222,7 +222,7 @@ export const removeDevice = operation({
   name: { zh: "移除设备", en: "Remove a device" },
   what: { zh: "在这台设备上立即停止它；已信任这台设备的其他设备在同步后也会停止它。它写过的内容保留，移除后不能恢复。", en: "Stops it on this device at once; other devices that trust this one stop it after syncing. What it wrote stays. It cannot be undone." },
   input: shape({ key }),
-  writes: [writes(known, { create: true, fields: ["self", "card", "gone", "said"] })],
+  writes: [writes(known, { create: true, fields: ["self", "answer", "whose", "gone", "card", "said", "kept", "conflict"] })],
   refuses: identityRefusals,
   says: ({ key }, language) => language === "zh" ? `移除${label(key, language)}` : `Remove ${label(key, language)}`,
 });
@@ -264,7 +264,7 @@ export const trustDevice = operation({
   name: { zh: "信任这台设备", en: "Trust this device" },
   what: { zh: "确认这台设备的归属：它可以请这里的 Agent 做事，在它上面写的按该身份标明作者。", en: "Confirms whose device this is: it may ask the agents here, and what is written on it is credited accordingly." },
   input: shape({ key, seen: maybe(list(keyText, 100)), person: maybe(person) }),
-  writes: [writes(known, { create: true, fields: ["self", "answer", "whose", "card", "said", "kept"] })],
+  writes: [writes(known, { create: true, fields: ["self", "answer", "whose", "gone", "card", "said", "kept", "conflict"] })],
   refuses: identityRefusals,
   says: ({ key }, language) => language === "zh" ? `信任${label(key, language)}` : `Trust ${label(key, language)}`,
 });
@@ -277,7 +277,7 @@ export const unlinkRecords = operation({
   name: { zh: "不是我写的", en: "I didn’t write that" },
   what: { zh: "那里写的内容不再显示为我写的；如果是一台设备，它也不再受信任。", en: "What was written there no longer shows my name; if it is a device, it isn’t trusted any more either." },
   input: shape({ source }),
-  writes: [writes(known, { create: true, fields: ["self", "answer", "whose", "card"] })],
+  writes: [writes(known, { create: true, fields: ["self", "answer", "whose", "gone", "card", "said", "kept", "conflict"] })],
   refuses: identityRefusals,
   says: (_, language) => language === "zh" ? "那里写的不算我写的" : "What was written there isn’t mine",
 });
@@ -367,7 +367,7 @@ export interface Byline {
   readonly sure: "known" | "named" | "as-written" | "open";
 }
 
-export type Wrote = Pick<Stamp, "by"> & { readonly device: DeviceId | null; readonly old?: unknown };
+export type Wrote = { readonly by?: By | undefined; readonly device: DeviceId | null; readonly old?: unknown };
 
 export interface IdentityReads {
   here(): Here;

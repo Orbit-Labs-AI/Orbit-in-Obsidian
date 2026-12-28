@@ -120,3 +120,15 @@ test("undo cannot bypass the current editing policy or delete a task made by som
   await assert.rejects(bob.me(undo, { act: create }, { expect: bob.get(other).$.revision, press: bob.orbit.press() }), only("not-allowed|forbidden"));
   assert.equal(bob.get(other).title, "Another");
 });
+
+test("work-13: undo cannot restore an open subtask below a finished parent", { skip: "Awaits module access registering mayChangeTask via access.record-rules (finding work-13, #4310)" }, async () => {
+  const { alice, bob, key: parent, meet } = await two();
+  const child = (await alice.me(createTask, { title: "Child", parent })).out.tasks[0]!;
+  await meet();
+  const { act } = await alice.me(deleteTask, { tasks: [child] }, { expect: alice.get(child).$.revision });
+  await meet();
+  await bob.me(finishTask, { tasks: [parent] }, { expect: bob.get(parent).$.revision, press: bob.orbit.press() });
+  await meet();
+  await assert.rejects(alice.me(undo, { act: act! }, { press: alice.orbit.press() }), only("parent-closed"));
+  assert.equal(alice.orbit.me.fate(tasks, child), "deleted");
+});

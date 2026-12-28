@@ -175,11 +175,11 @@ export class Orbit {
     this.#gate = new Gate(this.store, host, this.work, (where, error, unheard) => {
       this.report(where, error);
       if (unheard?.via === "window") refused?.(error);
-    }, find, (owner, caller, eye, key) => {
-      const turn = Object.freeze({ ...this.#speaker(this.#bind(owner, caller)), ...eye, key });
+    }, find, (caller, eye, key) => {
+      const turn = Object.freeze({ ...this.#speaker(caller), ...eye, key });
       this.#callers.set(turn, caller);
       return turn;
-    }, (owner, caller) => this.#bind(owner, caller));
+    }, (owner, caller) => this.#enter(owner, caller));
     this.me = this.stay(this.as({ person }, "window"), this.#stop.signal);
     const check = (module: string, name: string, value: Json): Json => {
       const setting = options(this.part(module).of).find(([id, option]) => id === name || !("for" in option) && module + "." + id === name)?.[1];
@@ -329,6 +329,22 @@ export class Orbit {
 
   #notify(): void { for (const tell of this.#states) this.work.frame(tell, tell); }
 
+  readonly #reading = new WeakSet<Caller>();
+  async #enter(owner: AbortSignal, caller: Caller): Promise<void> {
+    const turns = slot(this.#turns, owner, () => new Set<Caller>());
+    while (!caller.signal.aborted) {
+      const other = [...turns].find(one => this.#reading.has(one) &&
+        (one.run !== caller.run || one.by.person !== caller.by.person || one.by.agent !== caller.by.agent));
+      if (!other) {
+        this.#reading.add(caller);
+        this.#bind(owner, caller);
+        return;
+      }
+      await new Promise<void>(done => AbortSignal.any([other.signal, caller.signal]).addEventListener("abort", () => done(), { once: true }));
+    }
+    throw new Refusal("over", { en: "This operation ended.", zh: "本次操作已结束。" });
+  }
+
   #bind(owner: AbortSignal, turn: Caller): Caller {
     const turns = slot(this.#turns, owner, () => new Set());
     turns.add(turn);
@@ -336,12 +352,16 @@ export class Orbit {
     return turn;
   }
 
+  readonly #handling = new WeakMap<AbortSignal, Caller>();
   #source(owner: Caller): Caller {
+    const active = this.#handling.get(owner.signal);
+    if (active) return active;
     let from: Caller | undefined;
     for (const turn of this.#turns.get(owner.signal) ?? []) {
-      if (from && from.run !== turn.run) throw new Refusal("not-allowed", "pass the source caller when runs overlap");
+      if (owner.via !== "window" && from && from.run !== turn.run) throw new Refusal("not-allowed", { en: "Several runs are active. Try again when one finishes.", zh: "有多项任务正在运行，请在其中一项结束后重试。" });
       if (!from || (from.hops ?? 0) < (turn.hops ?? 0)) from = turn;
     }
+    if (from && owner.via === "window") return { ...owner, hops: from.hops ?? 0 };
     return from ?? owner;
   }
 
@@ -354,7 +374,7 @@ export class Orbit {
       became: (operation, key) => this.#gate.became(caller, operation, effect ? JSON.stringify([effect, key]) : key),
       may: (operation, input) => this.#gate.may(caller, operation, input),
       call: (operation, input, options) => {
-        const from = options?.press ? caller : this.#drawing.has(signal) ? { ...caller, signal: AbortSignal.abort() } : via === "window" ? caller : this.#source(caller);
+        const from = options?.press ? caller : this.#drawing.has(signal) ? { ...caller, signal: AbortSignal.abort() } : this.#source(caller);
         if (!counts) return this.#gate.call(operation, input, from, options);
         const what = canonical([operation.id, input]), n = counts.get(what) ?? 0;
         counts.set(what, n + 1);
@@ -480,8 +500,13 @@ export class Orbit {
       on: (heard, hear) => {
         if (cause.signal.aborted) return;
         const all = slot(this.#hears, heard, () => new Set());
-        const tell = (value: unknown, from: Caller) => this.work.limit(60_000, cause.signal, turn =>
-          hear(value as never, this.#speaker(this.#bind(cause.signal, { ...from, via: "automatic", signal: turn, hops: (from.hops ?? 0) + 1 }))));
+        const tell = (value: unknown, from: Caller) => this.work.limit(60_000, cause.signal, turn => {
+          const source = this.#bind(cause.signal, { ...from, via: "automatic", signal: turn, hops: (from.hops ?? 0) + 1 });
+          const before = this.#handling.get(cause.signal);
+          this.#handling.set(cause.signal, source);
+          try { return hear(value as never, this.#speaker(source)); }
+          finally { if (before) this.#handling.set(cause.signal, before); else this.#handling.delete(cause.signal); }
+        });
         all.add(tell);
         cause.signal.addEventListener("abort", () => { all.delete(tell); if (!all.size) this.#hears.delete(heard); }, { once: true });
       },
@@ -547,7 +572,7 @@ export class Orbit {
       return () => end.abort();
     };
     return {
-      ...this.#gate.look(by, signal, undefined, of => !!part && (part.owns(of) || !!part.of.guards)), me: by.person, workspace: this.#workspace, signal,
+      ...this.#gate.look(by, signal, undefined, of => !!part && (part.owns(of) || !!part.of.guards), part && (() => this.#source(owner))), me: by.person, workspace: this.#workspace, signal,
       say: (words, values = {}) => words[this.#language].replace(/\{([^{}]+)\}/g, (token, key) => Object.hasOwn(values, key) ? String(values[key]) : token),
       answer: (operation, input, show, failed) => watch(scope => this.#answer(owner, scope, operation, input, (answer, act, local, error) => {
         if (error !== undefined) return failed ? failed(error) : this.report(operation.id, error);
@@ -643,7 +668,7 @@ export class Orbit {
             const by = { person: this.person, agent: { ...agent } };
             if (!namedAuthor(by)) throw new Refusal("invalid", "a named agent is required");
             const lifetime = AbortSignal.any([signal, until, ...(parent.run ? [parent.run.signal] : [])]);
-            const run = { signal: lifetime, bounds: [...parent.run?.bounds ?? [], bounds], reads: parent.run?.reads ?? { private: false } };
+            const run = { id: this.host.random(16), signal: lifetime, bounds: [...parent.run?.bounds ?? [], bounds], reads: parent.run?.reads ?? new AbortController() };
             return this.#speaker({ by, via: "agent", signal: lifetime, run, hops: (parent.hops ?? 0) + 1, ...(parent.cause && { cause: parent.cause }) });
           },
         })) as T;

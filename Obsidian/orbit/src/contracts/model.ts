@@ -1,5 +1,9 @@
-import { collection, contract, flag, key, list, maybe, number, one, operation, orNull, point, setting, shape, text, whole, writes, type Look, type Of } from "../kernel/index.ts";
-import { workers } from "./services.ts";
+import { collection, contract, flag, give, key, list, maybe, number, one, operation, orNull, setting, shape, text, whole, writes, type Of } from "../kernel/index.ts";
+import { keyUsers } from "./auth.ts";
+import { accountStates, modelDoor, supplies } from "./door.ts";
+import { net, workers } from "./services.ts";
+
+export { accountFacts, accountStates, supplies, type AccountFacts, type Supply } from "./door.ts";
 
 const most = Number.MAX_SAFE_INTEGER;
 const modelName = text(200, { zh: "哪个模型，如 anthropic/claude-opus-5-6", en: "Which model, such as anthropic/claude-opus-5-6" });
@@ -7,20 +11,6 @@ const level = text(20, { zh: "思考档位，必须是这个模型提供的", en
 const account = key("account", { zh: "哪个账号", en: "Which account" });
 const provider = text(80, { zh: "哪家模型服务商", en: "Which model provider" });
 const words = shape({ zh: text(1_000), en: text(1_000) });
-
-export const accountStates = ["ready", "missing", "unchecked", "refused"] as const;
-export const accountFacts = shape({
-  account, provider, label: text(60), method: one(["api-key"]), state: one(accountStates), revision: whole(1, most),
-});
-export type AccountFacts = Of<typeof accountFacts>;
-
-export interface Supply {
-  accounts?(look: Look): readonly AccountFacts[];
-  used?(look: Look): number;
-}
-export const supplies = point<Record<never, never>, Supply>({
-  id: "model.supplies", feature: "model.why-not", name: { zh: "模型的账号和用量来源", en: "Where models get their accounts and usage from" },
-});
 
 export const choices = collection({
   id: "model.choices", feature: "model.choose", name: { zh: "选定的模型", en: "Chosen model" }, key: { key: key("choice") }, place: "device", shownAs: "name",
@@ -36,6 +26,15 @@ export const payers = collection({
 export const consents = collection({
   id: "model.consents", feature: "model.disclosure", name: { zh: "同意发送", en: "Consent to send" }, key: { key: key("consent") }, place: "device",
   fields: { account: maybe(account), model: modelName, notice: text(80) },
+});
+
+export const exchanges = collection({
+  id: "model.exchanges", feature: "model.usage", name: { zh: "模型请求的用量", en: "What requests to models used" }, key: { key: key("exchange") }, place: "device",
+  fields: {
+    request: maybe(key("request")), account: maybe(account), day: text(10), model: modelName,
+    read: whole(0, most), reread: whole(0, most), cacheWrite: whole(0, most), written: whole(0, most), cost: whole(0, most), counted: flag(),
+  },
+  quiet: ["read", "reread", "cacheWrite", "written", "cost", "counted"],
 });
 
 export const longestAnswer = setting({
@@ -166,14 +165,51 @@ export const forgetGone = operation({
   writes: [writes(payers, { fields: ["account"] }), writes(consents, { fields: ["notice"] })],
 });
 
+const onlyOrbit = { zh: "只有 Orbit 自己在发送请求时记录用量。", en: "Only Orbit itself records use, when it sends a request." };
+const exchange = text(200, { zh: "哪一次发送", en: "Which sending" });
+export const reserveRequest = operation({
+  id: "model.reserve-request", feature: "model.cost-limit", does: "write", silent: true, agent: "may", when: computer, uses: [net, workers],
+  name: { zh: "为一次请求预留额度", en: "Reserve what a request can cost" },
+  what: { zh: "发送之前再核对一遍条件，并按最高可能的长度和费用记下这次请求。", en: "Checks the terms once more before a request is sent, and records it at the most it can write and cost." },
+  input: shape({
+    request: key("request"), exchange, model: modelName, level: maybe(level), seal: text(80),
+    bytes: whole(1, most, { zh: "请求有多少字节", en: "How many bytes the request has" }),
+    asked: whole(1, most, { zh: "请求最多想写多少 Token", en: "Most tokens the request wants written" }),
+  }),
+  output: shape({ longest: whole(1, most) }),
+  writes: [writes(exchanges, { create: true })],
+  refuses: {
+    "not-allowed": onlyOrbit,
+    stopped: { zh: "这次请求已经发送过，不会再发一次。", en: "This request has gone out before and isn't sent again." },
+    "answer-full": { zh: "这个回答已经用完了一次回答的 Token 上限。", en: "This answer has used all the tokens that one answer may have." },
+    "month-limit": { zh: "这次请求可能超出每月费用上限，所以没有发送。", en: "This request could go beyond the limit for the month, so it wasn't sent." },
+  },
+});
+export const settleRequest = operation({
+  id: "model.settle-request", feature: "model.usage", does: "write", silent: true, agent: "may", when: computer,
+  name: { zh: "记下一次请求的实际用量", en: "Record what a request really used" },
+  what: { zh: "把预留的最高用量换成服务商报告的用量；没有发出的请求记为零。", en: "Replaces the most that was reserved by what the provider counted, or by nothing if the request never left." },
+  input: shape({
+    request: key("request"), exchange,
+    used: orNull(shape({ read: whole(0, most), reread: whole(0, most), cacheWrite: whole(0, most), written: whole(0, most), cost: orNull(whole(0, most)) })),
+  }),
+  writes: [writes(exchanges, { fields: ["read", "reread", "cacheWrite", "written", "cost", "counted"] })],
+  refuses: { "not-allowed": onlyOrbit },
+});
+
 export const modelModule = contract({
   id: "model",
   name: { zh: "模型", en: "Models" },
   what: { zh: "规定用哪个模型、哪个账号、多少限额。", en: "Says which model is used, through which account and within which limits." },
-  collections: [choices, consents, payers],
-  operations: { choose, chooseAccount, createConsent, deleteConsent, forgetGone, listModels, listAccounts, status },
+  collections: [choices, consents, exchanges, payers],
+  operations: { choose, chooseAccount, createConsent, deleteConsent, forgetGone, listModels, listAccounts, reserveRequest, settleRequest, status },
   settings: [longestAnswer, monthLimit],
-  points: [supplies],
+  points: [modelDoor, supplies],
+  gives: [
+    give(modelDoor, { id: "model.here", feature: "model.disclosure", data: {} }),
+    give(keyUsers, { id: "model.sends", feature: "model.disclosure", data: {} }),
+    give(supplies, { id: "model.used", feature: "model.cost-limit", data: {} }),
+  ],
   skill: {
     zh: "想知道能用哪些模型、为什么用不了，用 model.list、model.status。不要替人换模型或换账号。",
     en: "To learn which models can be used and why one can't, call model.list and model.status. Never change model or account for a person.",

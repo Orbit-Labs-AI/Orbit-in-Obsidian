@@ -1,0 +1,25 @@
+import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
+import { test } from "node:test";
+import { Lab, MODEL } from "./lab.ts";
+
+test("a question in a comment gets one answer in its thread, written by the agent, and its words are seen while they grow", { tags: ["alphaino.program", "alphaino.live-answer", "agent.answer-in-note"] }, async () => {
+  const lab = await new Lab().open(), grown: (string | null)[] = [];
+  const question = await lab.question(), request = lab.on(question);
+  lab.answering.follow(request.ask.request, whole => grown.push(whole));
+  await lab.soon(lab.port().offer(request));
+  deepStrictEqual(lab.workers.started, [], "looking at the terms starts no worker");
+  await lab.send(request);
+  await lab.ends(request);
+  deepStrictEqual(lab.state(request), ["answered", null]);
+  const [answer, more] = lab.said();
+  strictEqual(more, undefined);
+  strictEqual(answer!.text, "Twelve labels.");
+  deepStrictEqual([answer!.by.id, answer!.by.model, answer!.by.session], ["alphaino", MODEL, lab.row(request.ask.request)?.run]);
+  deepStrictEqual(grown, [null, "Twelve ", "Twelve labels.", "Twelve labels.", null]);
+  const [sent] = lab.door.sent;
+  match(sent!.event.body, /How many labels\?/);
+  deepStrictEqual(sent!.answer.input.seal, "seal-1");
+  await lab.until("the worker goes", () => lab.workers.activeCount === 0);
+  strictEqual(sent!.answer.closed, 1);
+  ok(lab.kept(request) === undefined);
+});

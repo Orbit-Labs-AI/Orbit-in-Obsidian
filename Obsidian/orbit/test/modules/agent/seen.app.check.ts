@@ -1,0 +1,223 @@
+// What a person sees of a request in the real Obsidian, with a stand-in for the program that answers: node test/modules/agent/seen.app.check.ts grow|stop|restart|task|decide [folder for pictures]; the parts can run side by side
+import assert from "node:assert/strict";
+import { join, resolve } from "node:path";
+import { asks, type AnswerPlace } from "../../../src/contracts/mention.ts";
+import { openOrbitApp } from "../../e2e/app.ts";
+import { Hand, installWith, shows, walk } from "../../e2e/hand.ts";
+
+const [part, shots] = process.argv.slice(2);
+const session = await openOrbitApp({ name: `seen-${part}`, deadlineMs: 90_000, seedFiles: { "Notes/Harbour.md": "# Harbour fees\n\nTwelve boats lie in the harbour, and nine of them pay.\n" } });
+await installWith(session.pluginDir, resolve(import.meta.dirname, "stand-in.modules.ts"));
+const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "seen-"));
+const send = (method: string, params: object) => session.host.cdp!.send(method, params as never);
+
+const said = (words: string) => hand.until(words, shows, words);
+const gone = (words: string) => hand.until(`no ${words}`, (words: string) => !document.body.innerText.includes(words), words);
+const standIn = (what: "say" | "finish", ...input: string[]) => hand.run((what: string, input: string[]) => (window as any).standIn[what](...input), what, input);
+const entries = () => hand.run(() => document.querySelectorAll('[role="dialog"] [data-entry]').length);
+const ask = async (words: string, button: string) => {
+  await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+  for (const one of "@al") await hand.type(one);
+  await hand.until("the list", () => !!document.querySelector<HTMLElement>(".suggestion-container .suggestion-item")?.innerText.includes("AlphainO"));
+  await hand.key("Enter", "Enter", 13);
+  for (const one of words) await hand.type(one);
+  await hand.press(button.toLowerCase(), button);
+};
+const openNote = () => hand.run(async () => {
+  const { app } = window as any;
+  await app.workspace.openLinkText("Notes/Harbour.md", "", false);
+  await new Promise(done => setTimeout(done, 300));
+  app.commands.executeCommandById("orbit:comment.open-new");
+});
+const looks = async (name: string) => {
+  for (const [lang, dark, width] of [["en", false, 0], ["zh", true, 0], ["en", true, 390], ["zh", false, 390]] as const) {
+    if (width) await send("Emulation.setDeviceMetricsOverride", { width, height: 780, deviceScaleFactor: 2, mobile: false }); else await send("Emulation.clearDeviceMetricsOverride", {});
+    await hand.run((lang: string, dark: boolean) => {
+      document.body.classList.toggle("theme-dark", dark);
+      document.body.classList.toggle("theme-light", !dark);
+      (window as any).app.plugins.plugins.orbit.shell.host.language.value = lang;
+    }, lang, dark);
+    await new Promise(done => setTimeout(done, 250));
+    const over = await hand.run(() => [...document.querySelectorAll<HTMLElement>("[data-entry] *")].filter(one => one.scrollWidth > one.clientWidth + 1 && getComputedStyle(one).overflowX === "visible" && one.clientWidth > 0 && getComputedStyle(one).display !== "inline").map(one => `${one.className || one.tagName} ${one.scrollWidth}/${one.clientWidth}`));
+    assert.deepEqual(over, [], `${name} ${lang} ${width}: wider than its place`);
+    await hand.picture(`${name}-${lang}-${dark ? "dark" : "light"}${width ? "-narrow" : ""}`);
+  }
+  await send("Emulation.clearDeviceMetricsOverride", {});
+  await hand.run(() => { document.body.classList.replace("theme-dark", "theme-light"); (window as any).app.plugins.plugins.orbit.shell.host.language.value = "en"; });
+};
+
+const LINE = "Twelve boats lie in the harbour, and nine of them pay.";
+const call = (id: string, input: unknown) => hand.run(async (id: string, input: unknown) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named(id), input)).out; }, id, input) as Promise<any>;
+const edit = (was: string, now: string) => hand.run(async (was: string, now: string) => { const { vault } = (window as any).app; await vault.process(vault.getFileByPath("Notes/Harbour.md"), (text: string) => text.replace(was, now)); }, was, now);
+const note = () => hand.run(() => { const { vault } = (window as any).app; return vault.read(vault.getFileByPath("Notes/Harbour.md")) as Promise<string>; });
+const reads = async (what: string, test: (text: string) => boolean) => {
+  let text = "";
+  for (const end = Date.now() + 5000; Date.now() < end; await new Promise(done => setTimeout(done, 60))) if (test(text = await note())) return;
+  assert.fail(`${what}: ${text}`);
+};
+let count = 0;
+/** No page lets a person write @ in a task yet, so the request comes from here; all after it is the product. */
+const askOnTask = async (item: string, answer: AnswerPlace) => {
+  const { file } = await call("document.ensure-key", { path: "Notes/Harbour.md" });
+  const read = await call("docmodel.get", { file }), block = read.blocks.find(({ text }: { text: string }) => text === LINE);
+  const me = await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.me.me as string);
+  const [ask] = asks({ key: `walk-${++count}`, asker: me, words: "@{AlphainO} How many boats pay?", names: [], to: [{ agent: { person: me, agent: "alphaino" }, wish: null }], answer,
+    about: [{ on: { to: "place", place: file + block.at }, seen: read.version, words: LINE, why: "here" }, { on: { to: "item", item: item as never }, seen: null, words: null, why: "here" }] });
+  await hand.run(async (request: unknown) => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running, by = orbit.named("agent.create-request");
+    const { plan } = await orbit.me.call(by, request, { dry: true });
+    await orbit.me.call(by, request, { plan: plan.seal, press: orbit.press() });
+  }, { ask, until: new Date(Date.now() + 86_400_000).toISOString() });
+  await said("AlphainO · Working");
+};
+const taskPage = async () => {
+  const { tasks: [task] } = await call("task.create", { title: "Check the harbour fees" });
+  await call("detail.open", { item: task });
+  await said("Check the harbour fees");
+  return task as string;
+};
+let task = "";
+
+const first = async (words: string) => {
+  await openNote();
+  await hand.until("the box", () => !!document.querySelector('[role="dialog"] .orbit-composer .cm-content'));
+  await ask(words, "Comment");
+};
+
+const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> = { grow: [
+  ["below the question stands that AlphainO works on it, with Stop, before the first word", async () => {
+    await first("how many boats pay?");
+    await said("AlphainO · Working");
+    await said("Stop");
+    await hand.picture("1-at-work");
+  }],
+  ["the words grow there, and are no comment yet", async () => {
+    await standIn("say", "Nine of");
+    await said("Nine of");
+    await standIn("say", "Nine of the **twelve** boats pay:\n\n- the ferry\n- the pilot");
+    await said("the pilot");
+    assert.equal(await hand.run(() => document.querySelector('[role="dialog"] strong')?.textContent), "twelve");
+    assert.equal(await entries(), 1);
+    await looks("2-growing");
+    await standIn("say", Array.from({ length: 40 }, (_, i) => `Boat ${i + 1} pays.`).join("\n\n"));
+    await said("Boat 40 pays.");
+    await new Promise(done => setTimeout(done, 300));
+    console.log("    the newest words are in sight: " + await hand.run(() => { const at = [...document.querySelectorAll<HTMLElement>('[role="dialog"] p')].at(-1)!.getBoundingClientRect(); return at.top >= 0 && at.bottom <= innerHeight; }));
+    await hand.picture("2-long");
+    await standIn("say", "Nine of the **twelve** boats pay:\n\n- the ferry\n- the pilot");
+    await said("the pilot");
+  }],
+  ["once the answer stands in the thread, what grew is gone, and no Undo is offered that can't be done", async () => {
+    await standIn("finish");
+    await hand.until("the answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 2);
+    await gone("AlphainO · Working");
+    assert.equal(await hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')!.innerText.split("the pilot").length - 1), 1);
+    console.log("    Undo is offered: " + await hand.run(shows, "Undo the answer"));
+    await hand.picture("3-answered");
+  }],
+], stop: [
+  ["Stop from the keyboard ends it, writes nothing and keeps what was written so far", async () => {
+    await first("and at night?");
+    await said("AlphainO · Working");
+    await standIn("say", "Twice as much, because");
+    await said("Twice as much");
+    await hand.run(() => [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(one => one.innerText.trim() === "Stop")!.focus());
+    await hand.key("Enter", "Enter", 13);
+    await said("AlphainO · Stopped");
+    await said("What was written so far");
+    await hand.until("no Stop", () => ![...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].some(one => one.innerText.trim() === "Stop"));
+    assert.equal(await entries(), 1);
+    assert.equal(await hand.run(() => !!document.activeElement?.closest("[data-entry]")), true, "the focus stays at the question");
+    await looks("4-stopped");
+  }],
+  ["what was written so far opens, and goes with one press", async () => {
+    await hand.press("part", "What was written so far");
+    await said("Twice as much, because");
+    await hand.picture("5-part");
+    await hand.run(() => [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(one => one.innerText.includes("Throw it away"))!.scrollIntoView({ block: "center" }));
+    await hand.press("drop", "Throw it away");
+    await gone("What was written so far");
+    await said("AlphainO · Stopped");
+  }],
+], restart: [
+  ["after Obsidian was closed in the middle, the thread says that nothing was written", async () => {
+    await first("and in winter?");
+    await said("AlphainO · Working");
+    await session.relaunch();
+    await hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running);
+    await openNote();
+    await said("Open threads");
+    await hand.run(() => document.querySelector<HTMLElement>('[role="dialog"] [data-hang], [role="dialog"] .orbit-item-link, [role="dialog"] a')?.click());
+    await said("AlphainO · Not finished");
+    await said("Orbit or the agent closed while it was working");
+    await looks("6-interrupted");
+  }],
+], task: [
+  ["a task without a request shows nothing of the agent; with one it shows the growing words, and the note keeps its text", async () => {
+    task = await taskPage();
+    assert.equal(await hand.run(shows, "AlphainO"), false);
+    await askOnTask(task, "below");
+    await standIn("say", "Nine of the **twelve** boats pay.");
+    await said("Nine of the twelve");
+    assert.ok(!(await note()).includes("Nine of the"));
+    await hand.picture("7-task-growing");
+  }],
+  ["the answer goes below the passage, and one press takes it back and leaves what was typed elsewhere since", async () => {
+    await standIn("finish");
+    await said("AlphainO · Answered");
+    await reads("the answer", text => text.includes(LINE + "\n\nNine of the **twelve** boats pay."));
+    await said("Undo the answer");
+    await hand.picture("8-task-answered");
+    await edit("# Harbour fees", "# Harbour fees of May");
+    await hand.press("undo", "Undo the answer");
+    await said("The answer was taken back");
+    await reads("only the answer is gone", text => text.trim() === "# Harbour fees of May\n\n" + LINE);
+  }],
+  ["an answer that a person has changed since stays, and the page says why", async () => {
+    await askOnTask(task, "below");
+    await standIn("say", "All of them pay.");
+    await standIn("finish");
+    await reads("the answer", text => text.includes("All of them pay."));
+    await said("Undo the answer");
+    await edit("All of them pay.", "All but three of them pay.");
+    await hand.press("undo", "Undo the answer");
+    await said("The block was changed after it was read.");
+    assert.ok((await note()).includes("All but three of them pay."));
+    await hand.picture("9-task-undo-refused");
+  }],
+], decide: [
+  ["an answer that would replace the passage waits for the person", async () => {
+    task = await taskPage();
+    await askOnTask(task, "instead");
+    await standIn("say", "Nine of twelve boats pay.");
+    await standIn("finish");
+    await said("AlphainO · Waits for you");
+    await said("Replace the passage");
+    assert.ok((await note()).includes(LINE));
+    await hand.picture("10-decide");
+  }],
+  ["when the passage has changed since, the press writes nothing, says so and shows what stands there now; the next press replaces that", async () => {
+    await edit("nine of them pay", "ten of them pay");
+    await hand.press("replace", "Replace the passage");
+    await said("The passage or the answer has changed since you looked");
+    await said("What stands there now");
+    assert.ok((await note()).includes("ten of them pay"));
+    await hand.press("now", "What stands there now");
+    await said("and ten of them pay.");
+    await hand.picture("11-decide-changed");
+    await hand.press("replace", "Replace the passage");
+    await said("AlphainO · Answered");
+    await reads("the replaced passage", text => text.trim() === "# Harbour fees\n\nNine of twelve boats pay.");
+  }],
+  ["one press on Throw it away leaves the note as it is", async () => {
+    await edit("Nine of twelve boats pay.", LINE);
+    await askOnTask(task, "instead");
+    await standIn("say", "None pays.");
+    await standIn("finish");
+    await said("AlphainO · Waits for you");
+    await hand.press("drop", "Throw it away");
+    await gone("Waits for you");
+    assert.ok((await note()).includes(LINE));
+  }],
+] };
+await walk(session, hand, `what is seen of a request, ${part}`, () => hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running), parts[part!]!);

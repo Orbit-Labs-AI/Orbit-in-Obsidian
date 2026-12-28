@@ -5,7 +5,9 @@ import {
   contextModule, packContext, privacy,
   type Ask, type ContextPacket, type PrivacyClassifier, type Visibility,
 } from "../../../src/contracts/context.ts";
+import { detailModule } from "../../../src/contracts/detail.ts";
 import { documentModule, ensureFile, files } from "../../../src/contracts/document.ts";
+import { editorModule } from "../../../src/contracts/editor.ts";
 import { asks, type Handle } from "../../../src/contracts/mention.ts";
 import { createProject, projectModule } from "../../../src/contracts/project.ts";
 import { createTask, taskModule, updateTask } from "../../../src/contracts/task.ts";
@@ -75,6 +77,8 @@ async function openHarness(options: HarnessOptions = {}) {
     }),
   } : null;
 
+  const editorMod: Module = { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") };
+  const detailMod: Module = { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") };
   const docMod: Module = { of: documentModule, load: () => import("../../../src/modules/document/index.ts") };
   const projMod: Module = { of: projectModule, load: () => import("../../../src/modules/project/index.ts") };
   const taskMod: Module = { of: taskModule, load: () => import("../../../src/modules/task/index.ts") };
@@ -85,6 +89,8 @@ async function openHarness(options: HarnessOptions = {}) {
   const ctxMod: Module = { of: contextModule, load: () => import("../../../src/modules/context/index.ts") };
 
   const allModules: Module[] = [
+    detailMod,
+    editorMod,
     docMod,
     projMod,
     taskMod,
