@@ -26,13 +26,20 @@ export function fakeClock(): Clock & { pass(ms: number): void; waiting(): number
   };
 }
 
-/** Keeps values the way a device does: as text, so that nothing is shared by accident. */
-export function fakeKeep(): Keep & { readonly writes: number; readonly size: number } {
+/** Keeps values the way a device does: as text, so that nothing is shared by accident. A full one still takes what needs no more room. */
+export function fakeKeep(): Keep & { full: boolean; readonly writes: number; readonly size: number } {
   const held = new Map<string, string>();
   let writes = 0;
   return {
+    full: false,
     read: key => { const text = held.get(key); return text === undefined ? null : JSON.parse(text) as unknown; },
-    write(key, value) { writes += 1; if (value === null) held.delete(key); else held.set(key, JSON.stringify(value)); },
+    write(key, value) {
+      const text = JSON.stringify(value);
+      if (this.full && text.length > (held.get(key)?.length ?? 0) && value !== null) return false;
+      writes += 1;
+      if (value === null) held.delete(key); else held.set(key, text);
+      return true;
+    },
     get writes() { return writes; },
     get size() { return held.size; },
   };

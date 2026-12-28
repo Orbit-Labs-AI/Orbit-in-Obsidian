@@ -10,6 +10,34 @@ const openDialog = async (screen: Screen) => { await screen.run(view); await scr
 
 /** What only the real program can show. */
 export const inside: readonly Proof[] = [
+  { name: "when the storage of the device is really full, the member hears it while he types, the words stay, and they are kept once there is room", async run({ screen }) {
+    await openDialog(screen);
+    await screen.run(() => {
+      for (let size = 2 ** 22; size >= 1; size = Math.floor(size / 2)) for (let turn = 0; ; turn += 1) try { localStorage.setItem(`fill-${size}-${turn}`, "x".repeat(size)); } catch { break; }
+      const input = document.querySelector<HTMLInputElement>(".orbit-dialog input")!;
+      input.value = "Unsaved title";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const line = (selector: string) => screen.run((selector: string) => document.querySelector(selector)?.textContent, selector);
+    const value = () => screen.run(() => document.querySelector<HTMLInputElement>(".orbit-dialog input")?.value);
+    try {
+      await screen.rest(500);
+      assert.match(await line(".orbit-dialog-news") ?? "", /存不下/);
+      await screen.key("Escape");
+      await screen.rest(80);
+      assert.deepEqual([await screen.run(there, ".orbit-dialog"), await screen.run(() => orbit.kept.has("draft:task:inside"))], [false, false]);
+      assert.match(await line(".orbit-layer[data-kind=message]") ?? "", /没有保存。这台设备存不下/);
+      await screen.click(await screen.at(".orbit-layer[data-kind=message] .orbit-icon-button"));
+      await screen.rest(80);
+      assert.equal(await value(), "Unsaved title");
+    } finally {
+      await screen.run(() => { for (const key of Object.keys(localStorage)) if (key.startsWith("fill-")) localStorage.removeItem(key); });
+    }
+    assert.ok((await screen.run(() => orbit.errors.splice(0))).every(error => error === "This device did not keep draft:task:inside"));
+    await screen.key("Escape");
+    await screen.rest(80);
+    assert.deepEqual([await line(".orbit-layer[data-kind=message]"), await screen.run(() => orbit.kept.has("draft:task:inside"))], ["没有保存。输入的内容还留着。 重新打开", true]);
+  } },
   { name: "Obsidian's own dialog above ours gets the Escape and the presses first, then ours is on top again", async run({ screen }) {
     await openDialog(screen);
     await screen.run(() => { const { app, obsidian } = window.orbitProof; const own = new obsidian.Modal(app); own.contentEl.createEl("button", { text: "theirs", cls: "theirs" }); own.open(); });

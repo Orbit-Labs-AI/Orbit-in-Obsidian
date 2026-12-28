@@ -2,31 +2,28 @@ import assert from "node:assert/strict";
 import { remains, unfolds } from "../checks.ts";
 import type { Bench } from "../gallery/bench.ts";
 import type { Proof } from "../kit/prove.ts";
-import type { Screen } from "../kit/screen.ts";
+import { openIt, view } from "./dialog.ts";
 
 declare const orbit: Bench;
-type Task = { title: string; owner: string; note: string };
-type Writes = { sent: Task[]; finish: (() => void) | null; fail: ((error: Error) => void) | null };
-declare const writes: Writes;
-
-/** A view that can open the dialog of one task, whose writes end when the proof says so. */
-const view = () => {
-  Object.assign(window, { writes: { sent: [], finish: null, fail: null } });
-  orbit.stand("view", (ground, life) => orbit.createElement(orbit.IconButton, { icon: "pencil", label: ["编辑", "Edit"], words: "shown", onPress: () => {
-    orbit.taskDialog(ground, life, "task:T-1", values => { writes.sent.push(values); return new Promise<void>((done, fail) => { writes.finish = done; writes.fail = fail; }); });
-  } }), "padding:20px");
-};
-const openIt = async (screen: Screen) => { await screen.click(await screen.at("#view .orbit-icon-button")); await screen.rest(60); };
-const openOther = async (screen: Screen) => { await screen.click(await screen.at("#gone .orbit-icon-button")); await screen.rest(60); };
-const there = () => document.querySelector(".orbit-dialog") !== null;
-const title = () => document.querySelector<HTMLInputElement>(".orbit-dialog input")?.value;
-const news = () => document.querySelector(".orbit-dialog-news")?.textContent ?? null;
-const frame = () => { const { left, top, width, height } = document.querySelector(".orbit-dialog")!.getBoundingClientRect(); return [left, top, width, height].map(Math.round) as [number, number, number, number]; };
-/** A place on the cover, beside every dialog. */
-const beside = (screen: Screen) => screen.run(() => ({ x: 5, y: innerHeight - 10 }));
-const write = async (screen: Screen, text: string) => { await screen.run(() => { const input = document.querySelector<HTMLInputElement>(".orbit-dialog input")!; input.focus(); input.select(); }); await screen.type(text); };
 
 export const parts: readonly Proof[] = [
+  { name: "the Close label leaves the Move control reachable", async run({ screen }) {
+    await screen.run(view);
+    await screen.run(() => orbit.speak("en"));
+    await openIt(screen);
+    assert.deepEqual(await unfolds(screen, ".orbit-dialog-head", "> button:last-child", "> button:last-child .orbit-icon-button-words"), []);
+  } },
+  { name: "a broken component leaves its siblings in the same mount usable", async run({ screen }) {
+    await screen.run(() => {
+      orbit.stand("siblings", () => [
+        orbit.h(orbit.IconButton, { icon: "link", label: ["链接", "Link"], onPress: () => {} }),
+        orbit.h(orbit.broken.throwing, {}),
+      ]);
+    });
+    await screen.rest(50);
+    assert.deepEqual(await screen.run(() => orbit.errors.splice(0)), ["broken while drawing"]);
+    assert.equal(await screen.run(() => document.querySelector("#siblings .orbit-icon-button")?.textContent), "链接");
+  } },
   { name: "words unfold without moving a neighbour, cover no control, and a press on them is a press on their button", async run({ screen }) {
     await screen.run(() => { orbit.stand("column", (ground, life) => orbit.stock[0]!.examples[0]!.draw(ground, life), "width:400px;padding:20px"); });
     for (const index of [1, 2, 3]) assert.deepEqual(await unfolds(screen, "#column", `.orbit-icon-button:nth-of-type(${index})`, `.orbit-icon-button:nth-of-type(${index}) .orbit-icon-button-words`), []);
@@ -51,171 +48,6 @@ export const parts: readonly Proof[] = [
     await screen.move({ x: 2, y: 2 }); await screen.move(await screen.at(".orbit-icon-button", 1));
     await screen.rest(550);
     assert.deepEqual(await screen.run(() => [(window as unknown as { pressed: number }).pressed, document.querySelector(".orbit-layer[data-kind=hint]")?.textContent]), [2, "还有任务没有完成"]);
-  } },
-  { name: "what was typed survives Escape, a press outside and the end of its view", async run({ screen }) {
-    const ways: Record<string, () => Promise<unknown>> = {
-      escape: () => screen.key("Escape"),
-      outside: async () => screen.click(await beside(screen)),
-      owner: () => screen.run(() => { orbit.clear(); }),
-    };
-    for (const [way, close] of Object.entries(ways)) {
-      await screen.run(() => { orbit.clear(); });
-      await screen.run(view);
-      await openIt(screen);
-      await write(screen, `typed before ${way}`);
-      await close();
-      await screen.rest(50);
-      assert.equal(await screen.run(there), false, way);
-      await screen.run(() => { orbit.clear(); });
-      await screen.run(view);
-      await openIt(screen);
-      assert.deepEqual([await screen.run(title), await screen.run(news)], [`typed before ${way}`, "这是上次没有保存的内容。放弃这些内容"], way);
-      await screen.click(await screen.at(".orbit-dialog-news .orbit-icon-button"));
-      await screen.rest(30);
-      assert.equal(await screen.run(title), "把旧的任务页迁移到新的存储格式");
-      await screen.key("Escape");
-    }
-  } },
-  { name: "what was typed in a window that closes is there in the next one", async run({ screen, popout }) {
-    const other = await popout();
-    await screen.run(() => { const view = (window as unknown as { other: Window }).other.document; orbit.stand("gone", (ground, life) => orbit.createElement(orbit.IconButton, { icon: "pencil", label: ["编辑", "Edit"], words: "shown", onPress: () => { orbit.taskDialog(ground, life, "task:T-1", async () => {}); } }), "padding:20px", view); });
-    await openOther(other);
-    await write(other, "typed before the window closed");
-    await screen.run(() => { (window as unknown as { other: Window }).other.close(); });
-    await screen.rest(300);
-    assert.equal(await screen.run(() => orbit.kept.has("draft:task:T-1")), true);
-    await screen.run(view);
-    await openIt(screen);
-    assert.equal(await screen.run(title), "typed before the window closed");
-    await screen.click(await screen.at(".orbit-dialog-news .orbit-icon-button"));
-    await screen.key("Escape");
-  } },
-  { name: "a dialog closed in the middle of a write: stored leaves nothing behind, refused brings the words back", async run({ screen }) {
-    await screen.run(view);
-    await openIt(screen);
-    await write(screen, "Closed while writing");
-    await screen.key("Meta+Enter");
-    await screen.key("Escape");
-    assert.deepEqual([await screen.run(there), await screen.run(() => writes.sent.length)], [false, 1]);
-    await screen.run(() => { writes.fail!(new Error("offline")); });
-    await screen.rest(50);
-    assert.equal(await screen.run(() => document.querySelector(".orbit-layer[data-kind=message]")?.textContent), "没有保存成功：offline。输入的内容还留着。 重新打开");
-    await screen.click(await screen.at(".orbit-layer[data-kind=message] .orbit-icon-button"));
-    await screen.rest(60);
-    assert.equal(await screen.run(title), "Closed while writing");
-    await screen.key("Meta+Enter");
-    await screen.run(() => { writes.finish!(); });
-    await screen.rest(50);
-    assert.deepEqual([await screen.run(there), await screen.run(() => orbit.kept.has("draft:task:T-1")), await screen.run(() => orbit.errors.splice(0))], [false, false, ["offline"]]);
-  } },
-  { name: "a dialog opened again while its write still runs is the same matter: one write, and no false news", async run({ screen }) {
-    await screen.run(view);
-    await openIt(screen);
-    await write(screen, "Slow");
-    await screen.key("Meta+Enter");
-    await screen.key("Escape");
-    await openIt(screen);
-    assert.deepEqual([await screen.run(title), await screen.run(news)], ["Slow", "正在保存…"]);
-    await screen.key("Meta+Enter");
-    await screen.run(() => { writes.finish!(); });
-    await screen.rest(50);
-    assert.deepEqual([await screen.run(() => writes.sent.length), await screen.run(news), await screen.run(title), await screen.run(() => orbit.kept.has("draft:task:T-1"))], [1, null, "Slow", false]);
-    await screen.key("Escape");
-    await screen.rest(50);
-    assert.equal(await screen.run(() => document.querySelector(".orbit-layer")), null, "nothing was lost, so nothing is said");
-  } },
-  { name: "what somebody else writes meanwhile is seen in untouched fields, and told where both have written", async run({ screen }) {
-    await screen.run(() => {
-      const task = orbit.state({ title: "Old", owner: "Lin" });
-      Object.assign(window, { task });
-      orbit.stand("view", (ground, life) => orbit.createElement(orbit.IconButton, { icon: "pencil", label: ["编辑", "Edit"], words: "shown", onPress: () => {
-        orbit.openDialog(ground, life, { key: "task:T-2", title: ["编辑", "Edit"], start: task, save: { label: ["保存", "Save"], run: async (_, changes) => { Object.assign(window, { changes }); } },
-          draw: form => [orbit.createElement(orbit.TextField, { label: ["标题", "Title"], value: form.fields.title }), orbit.createElement(orbit.TextField, { label: ["负责人", "Owner"], value: form.fields.owner })] });
-      } }), "padding:20px");
-    });
-    await openIt(screen);
-    await write(screen, "Mine");
-    const other = (title: string, owner: string) => screen.run((title: string, owner: string) => { (window as unknown as { task: { value: unknown } }).task.value = { title, owner }; }, title, owner);
-    const fields = () => screen.run(() => [...document.querySelectorAll<HTMLInputElement>(".orbit-dialog input")].map(input => input.value));
-    await other("Old", "Ada");
-    await screen.rest(30);
-    assert.deepEqual([await fields(), await screen.run(news)], [["Mine", "Ada"], null]);
-    await other("Theirs", "Ada");
-    await screen.rest(30);
-    assert.deepEqual([await fields(), await screen.run(news)], [["Mine", "Ada"], "别人刚改了你正在写的内容，保存会用你的版本。"]);
-    await screen.key("Meta+Enter");
-    await screen.rest(50);
-    assert.deepEqual(await screen.run(() => (window as unknown as { changes: unknown }).changes), { title: "Mine" }, "only what the member typed is written");
-  } },
-  { name: "words typed during a write stay, and the dialog says that they are not saved yet", async run({ screen }) {
-    await screen.run(view);
-    await openIt(screen);
-    await write(screen, "First");
-    await screen.click(await screen.at(".orbit-dialog-foot .orbit-icon-button"));
-    await write(screen, "Second");
-    await screen.run(() => { writes.finish!(); });
-    await screen.rest(50);
-    assert.deepEqual([await screen.run(there), await screen.run(title), await screen.run(news), await screen.run(() => writes.sent.map(one => one.title))], [true, "Second", "已保存；之后输入的内容还没有保存。", ["First"]]);
-    await screen.key("Escape");
-  } },
-  { name: "the same matter is never open twice, and a mistake in a field is told instead of written", async run({ screen }) {
-    await screen.run(view);
-    await openIt(screen);
-    await screen.run(() => { document.querySelector<HTMLElement>("#view .orbit-icon-button")!.click(); });
-    assert.equal(await screen.run(() => document.querySelectorAll(".orbit-dialog").length), 1);
-    await write(screen, " ");
-    await screen.key("Meta+Enter");
-    await screen.rest(30);
-    assert.deepEqual([await screen.run(news), await screen.run(() => writes.sent.length), await screen.run(() => document.querySelector(".orbit-text-field-problem")!.textContent)], ["请先写标题", 0, "标题不能为空"]);
-    await screen.key("Escape");
-  } },
-  { name: "a dialog is moved and stretched by pointer and by keys, Escape takes a drag back, and it comes back where it was", async run({ screen }) {
-    await screen.run(view);
-    await openIt(screen);
-    const start = await screen.run(frame), head = { x: start[0] + 120, y: start[1] + 20 };
-    await screen.drag(head, { x: head.x + 90, y: head.y + 60 });
-    assert.deepEqual((await screen.run(frame)).map((value, index) => value - start[index]!), [90, 60, 0, 0]);
-    await screen.drag({ x: head.x + 90, y: head.y + 60 }, { x: head.x - 100, y: head.y }, { drop: false });
-    await screen.key("Escape");
-    await screen.mouse("mouseReleased", { x: head.x - 100, y: head.y });
-    assert.deepEqual([(await screen.run(frame))[0] - start[0], await screen.run(there)], [90, true], "Escape belongs to the drag, not to the dialog");
-    const corner = await screen.at('[data-edge="se"]');
-    await screen.drag(corner, { x: corner.x + 70, y: corner.y + 40 });
-    const wide = await screen.run(frame);
-    assert.deepEqual([wide[0] - start[0], wide[2] - start[2], wide[3] - start[3]], [90, 70, 40]);
-    await screen.run(() => document.querySelector<HTMLElement>(".orbit-dialog-head .orbit-icon-button")!.focus());
-    await screen.key("ArrowLeft"); await screen.key("Shift+ArrowDown");
-    const keyed = await screen.run(frame);
-    assert.deepEqual([keyed[0] - wide[0], keyed[3] - wide[3]], [-16, 16]);
-    await screen.key("Escape");
-    await openIt(screen);
-    assert.deepEqual(await screen.run(frame), keyed);
-    await screen.size(700, 420);
-    await screen.rest(50);
-    const small = await screen.run(frame);
-    assert.ok(small[0] >= 0 && small[1] >= 0 && small[0] + small[2] <= 700 && small[1] + small[3] <= 420, JSON.stringify(small));
-    await screen.key("Escape");
-  } },
-  { name: "a text selected with the pointer beyond the edge does not close the dialog, a press on the cover does", async run({ screen }) {
-    await screen.run(view);
-    await openIt(screen);
-    await screen.drag(await screen.at(".orbit-dialog input"), await beside(screen));
-    assert.equal(await screen.run(there), true);
-    await screen.click(await beside(screen));
-    assert.equal(await screen.run(there), false);
-  } },
-  { name: "a view that ends in the middle of everything leaves nothing: dialog, hint, drag and write", async run({ screen }) {
-    await screen.run(view);
-    await openIt(screen);
-    await write(screen, "Half");
-    await screen.key("Meta+Enter");
-    const head = await screen.run(() => { const at = document.querySelector(".orbit-dialog-title")!.getBoundingClientRect(); return { x: at.left + 10, y: at.top + 10 }; });
-    await screen.drag(head, { x: head.x + 40, y: head.y + 40 }, { drop: false });
-    assert.deepEqual(await screen.run(() => [orbit.clear(), orbit.waiting.size]), [[], 0]);
-    await screen.mouse("mouseReleased", { x: head.x + 40, y: head.y + 40 });
-    await screen.run(() => { writes.finish!(); });
-    await screen.rest(30);
-    assert.deepEqual(await screen.run(() => [document.querySelectorAll(".orbit").length, orbit.kept.has("draft:task:T-1")]), [0, false]);
   } },
   { name: "a part that breaks leaves the others, and the language changes everywhere at once", async run({ screen }) {
     await screen.run(() => {

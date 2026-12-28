@@ -22,6 +22,20 @@ const holes = () => {
 const scroll = async (screen: Screen, top: number) => { await screen.run((top: number) => { document.querySelector(".orbit-tree-table")!.scrollTop = top; }, top); await screen.rest(20); };
 
 export const table: readonly Proof[] = [
+  { name: "a single changed row calls only its own column drawing", async run({ screen }) {
+    const calls = await screen.run(async () => {
+      const drawn: string[] = [];
+      const { rows } = orbit.table("draws", 2000, "height:400px;width:700px", {
+        columns: [{ ...orbit.columns[0]!, draw: row => { drawn.push(row.id); return row.title; } }],
+      });
+      await new Promise(done => setTimeout(done, 100));
+      drawn.length = 0;
+      rows.value = rows.peek().map(row => row.id === "t3" ? { ...row, title: "changed" } : row);
+      await new Promise(done => setTimeout(done, 50));
+      return drawn;
+    });
+    assert.deepEqual(calls, ["t3"]);
+  } },
   { name: "of two thousand rows only the seen ones are in the page, wherever one scrolls, and the last one can be reached", async run({ screen }) {
     await screen.run(long);
     await screen.rest(50);

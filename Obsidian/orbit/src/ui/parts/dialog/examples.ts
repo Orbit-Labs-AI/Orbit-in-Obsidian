@@ -29,5 +29,9 @@ const open = (ground: Ground, life: Life, key: string, save: () => Promise<unkno
 export const examples: readonly Example[] = [
   { name: ["几个字段", "A few fields"], shows: ["rest"], press: true, draw: (ground, life) => open(ground, life, "example:short", async () => {}) },
   { name: ["内容比窗口长", "More than fits"], shows: ["long"], press: true, draw: (ground, life) => open(ground, life, "example:long", async () => {}, 24) },
+  { name: ["别人也改了", "Changed by somebody else too"], shows: ["both"], press: true, draw: (ground, life) => createElement(IconButton, { icon: "pencil", label: ["编辑任务", "Edit task"], words: "shown", onPress: () => {
+    ground.host.keep.write("draft:example:both", { values: { title: "我正在写的标题" }, since: { title: "以前的标题" } });
+    taskDialog(ground, life, "example:both", async () => {});
+  } }) },
   { name: ["保存失败", "A save that fails"], shows: ["trouble", "restored"], press: true, draw: (ground, life) => open(ground, life, "example:fails", () => Promise.reject(new Error("offline"))) },
 ];

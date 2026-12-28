@@ -13,7 +13,7 @@ export function start() {
     language, report: error => { errors.push(error instanceof Error ? error.message : String(error)); },
     clock: { now: () => Date.now(), after(ms, run) { const id = window.setTimeout(() => { waiting.delete(id); run(); }, ms); waiting.add(id); return () => { window.clearTimeout(id); waiting.delete(id); }; } },
   });
-  const keep = { read: host.keep.read, write(key: string, value: unknown) { used.add(key); host.keep.write(key, value); } };
+  const keep = { read: host.keep.read, write(key: string, value: unknown) { used.add(key); return host.keep.write(key, value); } };
   Object.assign(window, { orbit: bench({
     host: { ...host, keep }, errors, waiting, speak: next => { language.value = next; },
     stage(view) {
