@@ -251,7 +251,7 @@ async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>) {
   });
   const hooks = registerHooks({
     resolve: (name, context, next) => name === "obsidian" ? { url: "stub:obsidian", shortCircuit: true } : next(name, context),
-    load: (url, context, next) => url === "stub:obsidian" ? { format: "module", shortCircuit: true, source: "export class Component { registerEvent() {} } export class ItemView {} export class FileView {} export class MarkdownRenderChild {} export class Scope {} export const getIcon = () => null; export class Plugin { constructor(app) { this.app = app; } registerEvent() {} addChild(child) { child.onload(); return child; } registerEditorExtension() {} } export class MarkdownView {} export const editorInfoField = {}; export class Notice {} export const getLanguage = () => 'en'; export const Platform = { isMobile: true };" } : next(url, context),
+    load: (url, context, next) => url === "stub:obsidian" ? { format: "module", shortCircuit: true, source: "export class Component { registerEvent() {} } export class ItemView {} export class FileView {} export class MarkdownRenderChild {} export class Scope {} export class EditorSuggest {} export class FuzzySuggestModal {} export class Modal {} export class PluginSettingTab {} export class TFile {} export class TFolder {} export class Keymap {} export class MarkdownPreviewRenderer {} export class MarkdownRenderer {} export const debounce = run => run; export const setIcon = () => {}; export const setTooltip = () => {}; export const getFrontMatterInfo = () => ({ exists: false }); export const htmlToMarkdown = text => text; export const loadPdfJs = async () => null; export const parseLinktext = path => ({ path, subpath: '' }); export const parseYaml = () => ({}); export const prepareFuzzySearch = () => () => null; export const requireApiVersion = () => true; export const getIcon = () => null; export class Plugin { manifest = { id: 'orbit', dir: '.obsidian/plugins/orbit' }; constructor(app) { this.app = app; } register() {} registerView() {} registerDomEvent() {} addSettingTab() {} addCommand(command) { return command; } removeCommand() {} addRibbonIcon() { return {}; } registerMarkdownCodeBlockProcessor() {} async loadData() { return null; } async saveData() {} registerEvent() {} addChild(child) { child.onload(); return child; } registerEditorExtension() {} } export class MarkdownView {} export const editorInfoField = {}; export class Notice {} export const getLanguage = () => 'en'; export const Platform = { isMobile: true };" } : next(url, context),
   });
   t.after(() => hooks.deregister());
   const { default: OrbitPlugin } = await import("../../../src/main.ts");
@@ -261,9 +261,12 @@ async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>) {
     on(name: string, hear: typeof quitting[number]) { if (name === "quit") quitting.push(hear); },
     offref() {},
     onLayoutReady(ready: () => void) { ready(); },
+    getMostRecentLeaf() { return null; },
+    getLeavesOfType() { return []; },
+    iterateAllLeaves() {},
     containerEl: { ownerDocument: { defaultView: window } },
   };
-  const app = { appId: "vault", viewRegistry: { viewByType: {} }, workspace, vault: { on() {}, offref() {}, getAllLoadedFiles() { return []; }, adapter: adapter ?? { stat() { asked.resolve(); return never; } } } };
+  const app = { appId: "vault", viewRegistry: { viewByType: {} }, commands: { commands: {} }, hotkeyManager: { customKeys: {}, defaultKeys: {} }, workspace, vault: { on() {}, offref() {}, getAllLoadedFiles() { return []; }, adapter: adapter ?? { stat() { asked.resolve(); return never; } } } };
   const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void>; ready?: Promise<void>; running?: { orbit: Orbit } })(app);
   const quit = async () => {
     const tasks: Promise<void>[] = [];

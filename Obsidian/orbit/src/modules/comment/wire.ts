@@ -52,7 +52,6 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     resolveReady = resolve;
   });
   if (context.signal.aborted) markReady();
-  else context.signal.addEventListener("abort", markReady, { once: true });
 
   const setRegister = (next: FileRegister | undefined) => {
     if (register === next) return;
@@ -125,7 +124,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     return register.same(one as FileKey, other as FileKey);
   };
 
-  const window = commentWindow({
+  const pane = commentWindow({
     async here() {
       const ui = getScreens();
       const current = ui.note.value;
@@ -151,7 +150,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     })(screen, stay);
   };
 
-  return createCommentModule({ window, draw, privacy, same })(context, caller);
+  return createCommentModule({ window: pane, draw, privacy, same })(context, caller);
 };
 
 export default wireCommentModule;
