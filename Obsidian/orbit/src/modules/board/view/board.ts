@@ -179,7 +179,7 @@ export class Board {
     const keys = this.shown.peek()?.rows.flatMap(row => row.kind === "item" && !row.context ? [row.item.key] : []) ?? []
     return this.stay.call(openItem, { item: item.key, among: amongOf(keys, item.key) })
   }
-  create(known: { readonly project?: string | null; readonly status?: Status } = {}) {
+  create(known: { readonly project?: string | null | undefined; readonly status?: Status } = {}) {
     const [only] = this.view.peek().filters?.["project"] instanceof Array ? this.view.peek().filters!["project"] as readonly unknown[] : []
     const project = known.project ?? (typeof only === "string" ? only : undefined), status = known.status && known.status in taskItem.creates!.states!.options ? known.status : undefined
     return this.stay.call(openNew, { by: taskItem.creates!.by.id, with: { ...project && { project }, ...status && { status } } })

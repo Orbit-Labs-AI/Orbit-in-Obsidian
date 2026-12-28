@@ -8,6 +8,7 @@ import { createTask, submitTask, tasks, updateTask, type TaskKey } from "../../.
 import { undo, type Module, type Orbit, type Refusal } from "../../../src/kernel/index.ts"
 import { asAct, dropOf } from "../../../src/modules/board/moves.ts"
 import { Tasks } from "../../../src/modules/board/tasks.ts"
+import { Hub } from "../../kit/world/carriers.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
 import { Device as Member, module, project } from "../task/fixture.ts"
 
@@ -63,12 +64,41 @@ test("what waits for a person is counted without a board, and in a team only wha
   strictEqual((await world.finish(me.call(countWaiting, {}))).out.count, 1)
 })
 
-test("the board remembers on this device how it looked, and a part that isn't named stays", async () => {
-  const { world, me } = await desk(), place = "ada/all", look = () => { const found = me.get(looks, place)!; return [found.changed, found.at] }
-  await world.finish(me.call(updateLook, { place, changed: { layout: "columns", filters: { overdue: [true] } } }))
-  await world.finish(me.call(updateLook, { place, at: "item:0:task:a" }))
-  deepStrictEqual(look(), [{ layout: "columns", filters: { overdue: [true] } }, "item:0:task:a"])
+test("the board remembers on this device how it looked, and forgets it on demand", async () => {
+  const { world, me } = await desk(), place = "ada/all", changed = { layout: "columns", filters: { overdue: [true] } }
+  await world.finish(me.call(updateLook, { place, changed }))
+  deepStrictEqual(me.get(looks, place)!.changed, changed)
   await world.finish(me.call(updateLook, { place, changed: null }))
-  strictEqual(look()[0], null)
-  ok(!("private" in me.get(looks, place)!))
+  strictEqual(me.get(looks, place)!.changed, null)
+})
+
+test("two people apart: one moves a card, the other renames it; both hold, and the Undo of the move leaves the new name", async () => {
+  const world = new World(9), hub = new Hub(world), desks: { readonly device: Member; readonly orbit: Orbit }[] = []
+  for (const name of ["ada", "bob"]) {
+    const device = new Member(world, [project, module, ...beside, board], name), orbit = await device.open()
+    await world.finish(orbit.part("board").start())
+    desks.push({ device, orbit })
+  }
+  const meet = async () => { for (let round = 0; round < 2; round++) for (const { device } of desks) { await world.finish(hub.meet(device, "git")); await world.run() } }
+  const [ada, bob] = desks as [typeof desks[0], typeof desks[0]], key = (await world.finish(ada.orbit.me.call(createTask, { title: "Print the book" }))).out.tasks[0]!
+  await meet()
+  const move = dropOf({ key, status: "todo" }, { status: "in-progress", priority: "high" })
+  ok(!("refused" in move))
+  const { by, input, expect } = asAct(move, [ada.orbit.me.get(tasks, key)!.$.revision]), { act } = await world.finish(ada.orbit.me.call(by, input, { expect, press: ada.orbit.press() }))
+  await world.finish(bob.orbit.me.call(updateTask, { tasks: [key], set: { title: "Print both books" } }))
+  await meet()
+  const now = () => desks.map(({ orbit }) => { const row = orbit.me.get(tasks, key)!; return [row.title, row.status, row.priority] })
+  deepStrictEqual(now(), [["Print both books", "in-progress", "high"], ["Print both books", "in-progress", "high"]])
+  await world.finish(ada.orbit.me.call(undo, { act: act! }, { press: ada.orbit.press() }))
+  await meet()
+  deepStrictEqual(now(), [["Print both books", "todo", "none"], ["Print both books", "todo", "none"]])
+})
+
+test("a card that somebody else has moved since it was drawn is not moved again without a look", async () => {
+  const { world, me, make, row, seen, drop } = await desk(), key = await make({ title: "One" }), shown = seen()
+  await world.finish(me.call(updateTask, { tasks: [key], status: "in-progress" }))
+  await rejects(drop(key, { status: "backlog" }, shown), code("changed"))
+  strictEqual(row(key).status, "in-progress")
+  await drop(key, { status: "backlog" })
+  strictEqual(row(key).status, "backlog")
 })

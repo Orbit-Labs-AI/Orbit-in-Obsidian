@@ -239,24 +239,22 @@ export const looks = collection({
   key: { place: text(300) },
   fields: {
     changed: maybe(json(20_000, { zh: "上次的布局、搜索和筛选", en: "Layout, search and filters as they were last" })),
-    at: maybe(text(400, { zh: "看到哪一行", en: "The row that was in sight" })),
   },
 })
 export const updateLook = operation({
   id: "board.update-look", feature: "board.device-view", does: "write", silent: true, agent: "may",
-  name: { zh: "记住看板的样子", en: "Remember how the board looks" }, what: { zh: "在这台设备上记住上次的布局、筛选和看到哪里。", en: "Remembers on this device the last layout and filters and how far one had read." },
+  name: { zh: "记住看板的样子", en: "Remember how the board looks" }, what: { zh: "在这台设备上记住上次的布局、搜索和筛选。", en: "Remembers on this device the last layout, search and filters." },
   input: shape({
-    place: text(300, { zh: "谁的看板", en: "Whose board" }), changed: maybe(orNull(boardView, { zh: "现在的样子", en: "How it looks now" })), at: maybe(orNull(text(400, { zh: "看到哪一行", en: "The row that is in sight" }))),
+    place: text(300, { zh: "谁的看板", en: "Whose board" }), changed: maybe(orNull(boardView, { zh: "现在的样子", en: "How it looks now" })),
   }),
-  writes: [writes(looks, { create: true, fields: ["changed", "at"] })],
+  writes: [writes(looks, { create: true, fields: ["changed"] })],
 })
 
-const opened = { view: maybe(boardView, { zh: "这一次怎么显示", en: "How it looks this time" }), item: maybe(key("task", { zh: "停在哪一项", en: "The task that is in sight" })) }
 export const openBoard = operation({
   id: "board.open", feature: "board.open", does: "read", agent: "may",
   name: { zh: "打开看板", en: "Open the board" },
   what: { zh: "打开看板，可以指定布局和筛选；只影响这一次打开。", en: "Opens the board, with a layout and filters if you like, for this visit only." },
-  input: shape(opened),
+  input: shape({ view: maybe(boardView, { zh: "这一次怎么显示", en: "How it looks this time" }) }),
   output: shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
   example: { input: { view: { layout: "list", filters: { overdue: [true] } } }, output: { shown: "here" } },
 })

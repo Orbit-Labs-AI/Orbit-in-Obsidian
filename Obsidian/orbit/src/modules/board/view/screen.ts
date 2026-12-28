@@ -103,9 +103,9 @@ const BoardPage = component({
     if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "z") { take(); void board.undo(null, event); return }
     if (mod || event.altKey) return
     if (event.key === "/") { take(); el.querySelector("input")?.focus(); return }
-    if (event.key === "n") { take(); void board.create(); return }
     if (event.key === "f") { take(); filters(board)({ ...from, at: el.querySelector(".orbit-page-tools") ?? at }); return }
     const id = at.closest<HTMLElement>("[data-id]")?.dataset["id"], item = id && rows.items().find(row => row.key === id)?.item
+    if (event.key === "n") { take(); void board.create({ project: item ? item.project : undefined }); return }
     if (!item) return
     const opens = event.key === "s" ? steps(board, item) : !board.mayEdit(item) ? undefined : event.key === "d" ? due(board, item) : event.key === "a" && board.people ? who(board, item) : event.key === "p" ? project(board, item) : undefined
     if (opens) { take(); opens(from) }

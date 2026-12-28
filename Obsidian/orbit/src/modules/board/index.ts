@@ -27,10 +27,10 @@ export default implement(boardModule, context => ({
       if (row) for (const doing of callsOf({ key: task, status: row.status }, to)) { const { by, input } = asAct(doing, []); tx.do(by, input) }
       return { task }
     },
-    updateLook(tx, { place, ...now }) {
-      const look = Object.fromEntries(Object.entries(now).filter(([, value]) => value !== undefined)) as { readonly changed?: Json; readonly at?: string | null }
+    updateLook(tx, { place, changed }) {
+      const look = { changed: (changed ?? null) as Json }
       if (tx.get(looks, place)) tx.change(looks, place, look)
-      else tx.create(looks, { changed: null, at: null, ...look }, { key: place })
+      else tx.create(looks, look, { key: place })
     },
   },
   gives: { "board.main": (screen, stay) => { mount(screen, stay, surface => draw(surface, context.device)) } },
