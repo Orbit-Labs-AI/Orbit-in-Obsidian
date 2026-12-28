@@ -44,7 +44,7 @@ function wordFor(name: Words, now: string | null, options: readonly { readonly i
   return h(EditableWord, { name, value: all.find(({ id }) => id === (now ?? OWN))?.label ?? asWritten(now!), change: { options: all, value: value as typeof held } });
 }
 
-export function stripOf({ host, agents, models, names }: Around): Required<Pick<TriggerCode, "going" | "strip">> & { end(): void } {
+export function stripOf({ host, agents, models, names }: Around): Required<Pick<TriggerCode, "going" | "strip">> & { lines(going: readonly Going[], change: (id: string, value: string) => void, label?: Words): Child; end(): void } {
   const shown = new Map<HTMLElement, { readonly mounted: Mounted; seen: boolean }>();
   const sweep = (parent: HTMLElement | null): void => {
     for (const [line, one] of shown) {
@@ -52,23 +52,25 @@ export function stripOf({ host, agents, models, names }: Around): Required<Pick<
       else if (one.seen || line.parentElement === null) { one.mounted.end(); shown.delete(line); }
     }
   };
-  const line = ({ agent, how, choice, picks }: Going, change: (id: string, value: string) => void): Child => {
+  const line = ({ agent, how, choice, picks }: Going, change: (id: string, value: string) => void, label: Words = words.going): Child => {
     const name = nameOf(agents.value, agent), can = agents.value.some(one => one.can && addressKey(one.agent) === addressKey(agent));
     const set = (next: Partial<Choice>): void => { for (const { id } of picks) change(id, JSON.stringify({ ...choice, ...next })); };
     const wish = (next: Partial<Wish>): void => set({ wish: { ...choice.wish, ...next } });
     const model = models.value.find(one => one.model === choice.wish.model);
     const who = { agent: name }, key = addressKey(agent);
-    if (how === "pasted") return can && h(ActionRow, { key, label: words.going }, sentence(words.pasted, who, "side"));
-    if (how === "lost") return h(ActionRow, { key, label: words.going }, sentence(words.lost, who, "side"));
-    if (how === "named") return h(ActionRow, { key, label: words.going }, sentence(can ? words.named : words.idle, who, "side"), can && h(Button, { label: words.ask, onPress: () => set({ ask: true }) }));
+    if (how === "pasted") return can && h(ActionRow, { key, label }, sentence(words.pasted, who, "side"));
+    if (how === "lost") return h(ActionRow, { key, label }, sentence(words.lost, who, "side"));
+    if (how === "named") return h(ActionRow, { key, label }, sentence(can ? words.named : words.idle, who, "side"), can && h(Button, { label: words.ask, onPress: () => set({ ask: true }) }));
     const said = !can ? sentence(words.stuck, who, "side") : !models.value.length ? sentence(words.asks, who, "side") : sentence(words.asksWith, {
       ...who,
       model: wordFor(words.model, choice.wish.model, models.value.map(({ model, name, blocked }) => ({ id: model, label: asWritten(name), ...blocked ? { blocked } : {} })), id => wish({ model: id, thinking: null })),
       level: wordFor(words.level, choice.wish.thinking, (model?.levels ?? []).map(level => ({ id: level, label: asWritten(level) })), id => wish({ thinking: id })),
     }, "side");
-    return h(ActionRow, { key, label: words.going }, said, h(UnfoldingAction, { icon: "x", words: "icon", label: words.leaveOut, onPress: () => set({ ask: false }) }));
+    return h(ActionRow, { key, label }, said, h(UnfoldingAction, { icon: "x", words: "icon", label: words.leaveOut, onPress: () => set({ ask: false }) }));
   };
+  const lines = (going: readonly Going[], change: (id: string, value: string) => void, label?: Words): Child => going.map(one => line(one, change, label));
   return {
+    lines,
     going: now => {
       const going = goingOf(now, names());
       return going.length ? JSON.stringify(going.map(({ agent, how, choice, picks }) => [addressKey(agent), how, choice, picks.map(({ id }) => id)])) : "";
@@ -76,7 +78,7 @@ export function stripOf({ host, agents, models, names }: Around): Required<Pick<
     strip(_picks, place, change, now) {
       sweep(place.parentElement);
       const going = goingOf(now, names());
-      if (going.length) shown.set(place, { mounted: mount(host, place, () => going.map(one => line(one, change))), seen: false });
+      if (going.length) shown.set(place, { mounted: mount(host, place, () => lines(going, change)), seen: false });
     },
     end() { for (const { mounted } of shown.values()) mounted.end(); shown.clear(); },
   };

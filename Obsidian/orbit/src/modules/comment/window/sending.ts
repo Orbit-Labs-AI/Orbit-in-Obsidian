@@ -1,7 +1,7 @@
-import { refusals as agentRefusals } from "../../../contracts/agent.ts";
+import { whyNot } from "../../../contracts/agent.ts";
 import { commentOf, createComment, draftOf, replyTo, threads, type CommentKey, type ThreadKey } from "../../../contracts/comment.ts";
-import { drafts, type ComposerOptions, type PickedItem } from "../../../contracts/editor.ts";
-import { choiceOf, recipients, stops, type Asker, type Handle, type Name, type Stopped, type Target } from "../../../contracts/mention.ts";
+import { drafts, type ComposerOptions } from "../../../contracts/editor.ts";
+import { aboutOf, namesOf, recipients, type Asker, type Handle } from "../../../contracts/mention.ts";
 import type { Gesture, Json, Key, Name as Words, Stay } from "../../../kernel/index.ts";
 import { parse } from "../../../shared/markdown/parser.ts";
 import { reasonOf } from "./words.ts";
@@ -17,33 +17,9 @@ export interface Asks {
 }
 const NOBODY: Asks = { asker: null, fileOf: async () => { throw new Error("no notes here"); }, press: () => undefined, now: () => 0 };
 
-const other = { no: { zh: "你选择了返回，没有发送", en: "You went back; nothing was sent" }, closed: { zh: "窗口已关闭，没有发送", en: "The window was closed; nothing was sent" } };
-export function whyNot(why: string, dropped: readonly { readonly text: string }[] = []): Words {
-  const said = { ...stops, ...agentRefusals, ...other }[why as Stopped["stopped"] & keyof typeof stops] ?? stops.unusable, names = [...new Set(dropped.map(({ text }) => text))];
-  return { zh: said.zh.replace("{names}", names.join("、")), en: said.en.replace("{names}", names.join(", ")) };
-}
-
-async function namesOf(picks: readonly PickedItem[], fileOf: Asks["fileOf"]): Promise<readonly Name[]> {
-  const found: Name[] = [];
-  for (const { from, to, value } of picks) {
-    const target = choiceOf(value)?.target;
-    if (target) found.push({ from, to, target: "path" in target ? { to: "file", file: await fileOf(target.path) } : target });
-  }
-  return found;
-}
-
 const thingOf = (key: Key): Handle["on"] => key.startsWith("file:") ? { to: "file", file: key as Key<"file"> } : { to: "item", item: key };
-const isThing = (target: Target): target is Handle["on"] => target.to === "file" || target.to === "place" || target.to === "item" || target.to === "tool";
-export function aboutOf(comment: CommentKey, on: Key | null, names: readonly Name[]): readonly [Handle, ...Handle[]] {
-  const handle = (thing: Handle["on"], why: Handle["why"]): Handle => ({ on: thing, seen: null, words: null, why }), known = new Set([JSON.stringify(on && thingOf(on))]);
-  const chosen = names.flatMap(({ target }) => {
-    const key = JSON.stringify(target);
-    if (!isThing(target) || known.has(key)) return [];
-    known.add(key);
-    return [handle(target, "chosen")];
-  });
-  return [handle({ to: "item", item: comment }, "here"), ...on ? [handle(thingOf(on), "here")] : [], ...chosen];
-}
+const handle = (on: Handle["on"]): Handle => ({ on, seen: null, words: null, why: "here" });
+const hereOf = (comment: CommentKey, on: Key | null): readonly [Handle, ...Handle[]] => [handle({ to: "item", item: comment }), ...on ? [handle(thingOf(on))] : []];
 
 const carry = (stay: Stay, on: () => Key | null, asks: Asks, write: (said: Said, key: string) => Promise<unknown>): Writes["send"] => async (text, { key, picks, lapsed }) => {
   const { asker, fileOf } = asks, comment = commentOf(key), press = asks.press(), at = new Date(asks.now()).toISOString();
@@ -52,7 +28,7 @@ const carry = (stay: Stay, on: () => Key | null, asks: Asks, write: (said: Said,
     const names = await namesOf(picks, fileOf), leave = async (): Promise<void> => { left = true; await write({ text, names: names as unknown as Said["names"], comment }, key); };
     if (asker) {
       const { to, dropped } = recipients(picks, parse(text), null, lapsed);
-      const out = await asker.send({ key, asker: stay.me, words: text, names, to, dropped, about: aboutOf(comment, on(), names), answer: "reply", source: comment, at, signal: stay.signal, press, leave });
+      const out = await asker.send({ key, asker: stay.me, words: text, names, to, dropped, about: aboutOf(hereOf(comment, on()), names), answer: "reply", source: comment, at, signal: stay.signal, press, leave });
       if ("stopped" in out && out.stopped !== "sent") return whyNot(out.stopped, out.dropped);
     }
     if (!left) await leave();
