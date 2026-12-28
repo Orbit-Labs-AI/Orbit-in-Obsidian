@@ -1,4 +1,4 @@
-import { readGraph, type GraphRead, type GraphTask } from "../modules/graph/read.ts";
+import { readGraph, type GraphRead, type GraphTask } from "./graph/read.ts";
 
 type Key = `task:${string}`;
 type Project = `project:${string}`;
