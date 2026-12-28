@@ -1093,6 +1093,7 @@
 
 ### 面向开发者与 Agent
 
+- **套件**：统一插件可从核实过的标签构建并生成证明，供维护者审阅发布草稿，最终仍由人工发布（dev.24）。
 - **套件**：Identity 的 `api.reviews.pageOf(id)` 返回 Agent 提示块带有该审阅决策钩子的在世页面；只有没有在世页面带着这个钩子时，`boundDecision` 才把审阅决策绑定到已删除的页面；`reviewPage(app, record)` 先给出钩子所在的页面，其次才是理由中的页面（dev.22）。
 - **套件**：`lifecycle.scan` 与 `lifecycle.health` 一样，把附件文件夹和各登记表文件夹之外、没有使用者的文件报告为 `unused-file`（写作 `derived`），从不列出 `protection.json` 指定的私有文件夹和 `orbit-member-folder.json`，并把所属记录已被清除的选票、回复和表情回应一并隐藏（dev.22）。
 - **套件**：开发版 0.1.0-dev.22 是 orbit-collab 上打了 orbit-collab-v0.1.0-dev.22 标签的提交，包含拉取请求 #17；五个插件包的字节预算为这些修复上调 474 至 1,914 字节，语言链接的规则测试接受以 `./` 开头的链接（dev.22）。
