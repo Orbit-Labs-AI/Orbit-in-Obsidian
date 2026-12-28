@@ -50,6 +50,12 @@ export class Blank {
     this.#timer ??= this.#wait(KEEP_AFTER_MS, () => { this.#timer = null; void this.#keep(false); });
   }
 
+  mayMake(name: string): boolean { const { make } = this.data.fields[name]!; return make !== undefined && this.stay.may(make.act("x").by).yes; }
+  async make(name: string, words: string): Promise<boolean> {
+    const { act, made } = this.data.fields[name]!.make!, { by, input } = act(words);
+    try { this.change(name, (made as (out: unknown) => unknown)((await this.#ports.stay.call(by, input)).out)); return true; } catch (error) { this.trouble.value = reasonOf(error); return false; }
+  }
+
   async create(event: unknown): Promise<Key | null> {
     if (this.busy.peek()) return null;
     const { by, missing, act, made } = this.data.creates!, press = by.agent === "never" ? this.#ports.pressed(event) : undefined;

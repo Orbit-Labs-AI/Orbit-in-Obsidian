@@ -1,13 +1,14 @@
 // The shell in the real Obsidian, in an isolated profile and vault, with a module of the tests: node test/ui/shell/obsidian.app.check.ts [ways|states|restart|phone] [folder for pictures]
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { build } from "esbuild";
 import { Cdp } from "../../../../orbit-collab-core/e2e/host.mjs";
 import { hostPackages } from "../../../scripts/policy.ts";
 import { openOrbitApp, type OrbitAppSession } from "../../e2e/app.ts";
+import { Hand, shows, walk } from "../../e2e/hand.ts";
 
-const [scenario = "ways", shots] = process.argv.slice(2), dir = resolve(import.meta.dirname, "../../..");
+const [scenario = "ways", shots] = process.argv.slice(2), dir = resolve(import.meta.dirname, "../../.."), pictures = shots && join(shots, scenario + "-");
 
 async function withSample(folder: string) {
   const registry = join(dir, "src/modules/index.ts");
@@ -18,46 +19,6 @@ async function withSample(folder: string) {
   });
   await writeFile(join(folder, "main.js"), outputFiles[0]!.contents);
 }
-
-type Send = (method: string, params?: Record<string, unknown>) => Promise<any>;
-/** One window: what is seen there, and what a hand does there. */
-class Hand {
-  readonly #send: Send;
-  constructor(send: Send) { this.#send = send; }
-  async run<A extends unknown[], T>(work: (...all: A) => T, ...all: A): Promise<Awaited<T>> {
-    const { result, exceptionDetails } = await this.#send("Runtime.evaluate", { expression: `(${work})(...${JSON.stringify(all)})`, awaitPromise: true, returnByValue: true });
-    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
-    return result.value;
-  }
-  async until<A extends unknown[]>(label: string, test: (...all: A) => unknown, ...all: A) {
-    for (const end = Date.now() + 8000; Date.now() < end; await new Promise(done => setTimeout(done, 60))) if (await this.run(test, ...all)) return;
-    throw new Error(`${label}: ${(await this.run(() => document.body.innerText)).slice(-900)}`);
-  }
-  async press(label: string, words: string, button: "left" | "right" = "left") {
-    const find = (words: string) => {
-      const all = [...document.querySelectorAll<HTMLElement>("button, [role=menuitem], [role=option], .menu-item, .nav-file-title, .side-dock-ribbon-action, .suggestion-item")];
-      const found = all.filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1);
-      if (!found) return null;
-      const { left, top, width, height } = found.getBoundingClientRect();
-      return { x: left + width / 2, y: top + height / 2 };
-    };
-    await this.until(`${label}: no "${words}"`, find, words);
-    await new Promise(done => setTimeout(done, 120));
-    const { x, y } = (await this.run(find, words))!;
-    for (const type of ["mousePressed", "mouseReleased"]) await this.#send("Input.dispatchMouseEvent", { type, x, y, button, clickCount: 1 });
-  }
-  async key(key: string, code = key, windowsVirtualKeyCode = 0, modifiers = 0) {
-    for (const type of ["keyDown", "keyUp"]) await this.#send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode, modifiers });
-  }
-  async type(text: string) { await this.#send("Input.insertText", { text }); }
-  async picture(name: string) {
-    if (!shots) return;
-    await mkdir(shots, { recursive: true });
-    await writeFile(join(shots, `${scenario}-${name}.png`), Buffer.from((await this.#send("Page.captureScreenshot", { format: "png" })).data, "base64"));
-  }
-}
-
-const shows = (words: string) => document.body.innerText.includes(words);
 
 async function ready(hand: Hand) { await hand.until("the kernel runs", () => { const { plugins } = (window as any).app.plugins; return plugins.orbit?.running && document.querySelector('[aria-label="Open the sample list"], [aria-label="打开样例清单"]') || plugins.orbit?.running && (window as any).app.isMobile; }); }
 async function choose(hand: Hand, words: string) {
@@ -83,7 +44,7 @@ async function other(session: OrbitAppSession, open: () => Promise<unknown>) {
   for (const end = Date.now() + 8000; Date.now() < end; await new Promise(done => setTimeout(done, 100))) {
     const target = (await session.host.targets()).find((one: any) => one.type === "page" && !known.has(one.id));
     if (!target) continue;
-    const cdp = await Cdp.connect(target.webSocketDebuggerUrl), hand = new Hand((method, params) => cdp.send(method, params));
+    const cdp = await Cdp.connect(target.webSocketDebuggerUrl), hand = new Hand((method, params) => cdp.send(method, params), pictures);
     for (const method of ["Runtime.enable", "Page.enable", "Page.bringToFront"]) await cdp.send(method);
     return hand;
   }
@@ -100,7 +61,7 @@ const session = await openOrbitApp({ name: "shell-" + scenario, deadlineMs: 170_
   "Alpha.md": "# Alpha\n\n```orbit-sample\nhello\n```\n", ".obsidian/hotkeys.json": JSON.stringify({ "orbit-old:open-list": [{ modifiers: ["Mod", "Shift"], key: "9" }] }),
 } });
 await withSample(session.pluginDir);
-const hand = new Hand((method, params) => session.host.cdp!.send(method, params));
+const hand = new Hand((method, params) => session.host.cdp!.send(method, params), pictures);
 
 if (scenario === "ways") {
   step("a sign in the ribbon opens a view with its input", async () => {
@@ -248,21 +209,4 @@ if (scenario === "ways") {
   });
 }
 
-let failed = 0;
-const start = Date.now();
-try {
-  await session.launch({ enableOrbit: true });
-  await ready(hand);
-  console.log(`${scenario}: Obsidian stands after ${Date.now() - start} ms`);
-  for (const [name, work] of steps) {
-    const began = Date.now();
-    try { await work(); console.log(`✔ ${name} (${Date.now() - began} ms)`); }
-    catch (error) { failed += 1; console.log(`✖ ${name}\n    ${String(error instanceof Error ? error.message : error).slice(0, 1200)}`); await hand.picture("wrong-" + failed).catch(() => {}); if (failed === 3) break; }
-  }
-  const errors = session.host.consoleErrors.filter((one: string) => !/broken on purpose|told to fail/.test(one));
-  if (errors.length) { failed += 1; console.log("✖ the console holds errors\n    " + errors.slice(0, 5).join("\n    ").slice(0, 1500)); }
-} finally {
-  const { dirGone, allPidsGone } = await session.close();
-  if (!dirGone || !allPidsGone) { failed += 1; console.log("✖ Obsidian did not end"); }
-}
-process.exit(failed ? 1 : 0);
+await walk(session, hand, scenario, () => ready(hand), steps, /broken on purpose|told to fail/);

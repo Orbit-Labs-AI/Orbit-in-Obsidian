@@ -1,9 +1,9 @@
-import { projects } from "./project.ts";
+import { createProject, projects } from "./project.ts";
 import {
   collection, command, contract, give, day, each, either, event, flag, key, list, long, maybe, moment, named, number, one, operation, orNull, patch, point, shape, text, whole, writes,
 } from "../kernel/index.ts";
 import type { By, Eye, FieldOf, Key, Language, Look, Name, Of, Patch, Rec, Revision, Type } from "../kernel/index.ts";
-import { act, itemKind, items } from "./detail.ts";
+import { act, itemKind, items, openNew } from "./detail.ts";
 
 export type TaskKey = Key<"task">;
 export type FileKey = Key<"file">;
@@ -526,7 +526,7 @@ export const taskItem = on.item({
   name: { zh: "任务", en: "Task" }, icon: "circle-check",
   fields: {
     title: on.field(f.title, { name: taskFields.title, in: "title", write: ({ key, revision }, title) => act(updateTask, { tasks: [key], set: { title: title ?? "" } }, [revision]) }),
-    project: on.field(f.project, { name: taskFields.project, in: "path", write: ({ key, revision }, project) => act(moveTask, { tasks: [key], project }, [revision]) }),
+    project: on.field(f.project, { name: taskFields.project, in: "path", make: { act: name => act(createProject, { name }, []), made: ({ project }: Of<typeof createProject.output>) => project }, write: ({ key, revision }, project) => act(moveTask, { tasks: [key], project }, [revision]) }),
     parent: on.field(f.parent, { name: taskFields.parent, in: "path", write: ({ key, revision }, parent) => act(moveTask, { tasks: [key], parent }, [revision]) }),
     assignees: on.field(givenTo, { name: taskFields.assignees, alone: solo.assignees, in: "sentence", empty: { zh: "还没有人", en: "nobody yet" }, write: ({ key }, { add, remove }) => act(assignTask, { tasks: [key], ...(add && { add }), ...(remove && { remove }) }, []) }),
     due: on.field(f.due, { name: taskFields.due, in: "sentence", empty: { zh: "没有截止日期", en: "no due date" }, write: ({ key, revision }, due) => act(updateTask, { tasks: [key], set: { due } }, [revision]) }),
@@ -591,7 +591,7 @@ export const taskModule = contract({
 
     beside, ties,
   ],
-  gives: [give(items, { id: "task.item", feature: "detail.item", data: taskItem }), command(createTask, { icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] })],
+  gives: [give(items, { id: "task.item", feature: "detail.item", data: taskItem }), command(openNew, { id: "task.new", name: { zh: "新任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] })],
   labels: {
     ...taskFields, ...other,
     askedBy: { ...taskFields.askedBy, feature: "task.permission" }, acceptor: { ...taskFields.acceptor, feature: "task.permission" },

@@ -18,7 +18,7 @@ const idOf = (value: unknown): string => typeof value === "string" ? value : val
 const text = (value: unknown): string => value === null || value === undefined ? "" : typeof value === "string" ? value : typeof value === "number" ? String(value) : JSON.stringify(value);
 
 const words = {
-  state: ["状态", "State"], add: ["添加", "Add"], all: ["全部操作", "All actions"], doable: ["可以做的事", "What can be done"], facts: ["信息", "Facts"], place: ["归属", "Where it belongs"],
+  state: ["状态", "State"], add: ["添加", "Add"], all: ["全部操作", "All actions"], doable: ["可以做的事", "What can be done"], facts: ["信息", "Facts"],
   open: ["打开“{title}”", "Open {title}"], refused: ["{field}没有改：{reason}", "{field} was not changed: {reason}"], stepRefused: ["没有完成：{reason}", "It was not done: {reason}"], close: ["知道了", "Understood"],
   loading: ["正在打开…", "Opening…"], away: ["它还没到这台设备。连上同步后会自己出现。", "It isn’t on this device yet. It appears by itself once this device has synced."], unknown: ["找不到这一条。它可能已经删除，或者你看不到它。", "This can’t be found. It may have been deleted, or you may not be able to see it."],
   deleted: ["它已经删除，这里是它最后的内容。", "It has been deleted; this is what it said last."], failed: ["这一部分没能显示。", "This part could not be shown."],
@@ -27,7 +27,7 @@ const words = {
   changed: ["“{title}”改了", "{title} changed"], came: ["“{title}”是新加的", "{title} was added"], went: ["“{title}”不在了", "{title} is gone"], many: ["还有 {n} 项", "{n} more"],
   done: ["{done} / {all}", "{done} of {all}"], up: ["上移", "Move up"], down: ["下移", "Move down"], next: ["下一条", "Next"], previous: ["上一条", "Previous"], nothing: ["还没有", "Nothing yet"],
   advanced: ["谁可以修改，以及平常用不到的内容。", "Who may change it, and what is rarely needed."], create: ["新建", "Create"], unfinished: ["“{title}”写到一半，还没有新建。", "{title} was begun and isn’t created yet."], untitled: ["没有标题的条目", "An item without a title"],
-  goOn: ["接着写", "Go on with it"], discard: ["丢弃", "Throw it away"],
+  goOn: ["接着写", "Go on with it"], discard: ["丢弃", "Throw it away"], elsewhere: ["归到别处", "Put it elsewhere"], belongs: ["归到项目或任务", "Put it in a project or task"], out: ["移出“{title}”", "Take it out of {title}"],
 } satisfies Record<string, Words>;
 
 interface Source {
@@ -36,6 +36,8 @@ interface Source {
   values(): Values;
   change(name: string, value: unknown): unknown;
   may(name: string): boolean;
+  mayMake(name: string): boolean;
+  make(name: string, words: string): unknown;
   choices(name: string): readonly Choice[];
   nameOf(name: string, value: unknown): string;
 }
@@ -90,7 +92,8 @@ abstract class View {
     const { type } = this.source.data.fields[name]!, label = this.nameOf(name), typed = this.typed[name]!, control = controlOf(type), value = () => this.source.values()[name];
     if (control === "choice") return h(Segmented, { label, along: "column", value: typed, options: Object.entries(this.options(type)).map(([id, one]) => ({ id, label: pair(one) })), onPick: (id: string) => { void this.commit(name, id); close(); } });
     if (control === "day") return h(DateField, { label, value: typed, first: true, onCommit: (day: string) => { void this.commit(name, day || null); close(); } });
-    if (control === "one" || control === "line") return this.picks(name, label, () => this.source.choices(name), () => hasValue(value()) ? [value()] : [], (one, had) => { void this.commit(name, had ? null : one); }, close);
+    if (control === "one" || control === "line") return this.picks(name, label, () => this.source.choices(name), () => hasValue(value()) ? [value()] : [], (one, had) => { void this.commit(name, had ? null : one); }, close,
+      this.source.mayMake(name) ? { make: words => { void this.source.make(name, words); } } : {});
     if (control === "many" || control === "words") {
       return this.picks(name, label, () => this.source.choices(name), () => (value() as readonly unknown[] | undefined) ?? [], (one, had) => { void this.commit(name, had ? { remove: [one] } : { add: [one] }); }, close,
         { multiple: true, ...(control === "words" && { make: (words: string) => { void this.commit(name, { add: [words] }); } }) });
@@ -115,10 +118,15 @@ abstract class View {
     return names.length > 0 && h(PropertyList, { label, properties });
   }
   adds(names: readonly string[], parts: readonly Part[], add: (part: Part, close: () => void) => Child): Child {
-    return names.length > 0 && h(Button, { key: "add", icon: "plus", label: words.add, onPress: menu(() => names.map(name => {
+    return names.length > 0 && h(Button, { key: "add", icon: "plus", label: words.add, onPress: menu(() => names.filter(name => this.offers(name, parts)).map(name => {
       const part = this.source.data.fields[name] && this.source.data.fields[name].in !== "rows" ? undefined : parts.find(one => one.name === name), label = part?.data.add ? pair(part.data.name) : this.nameOf(name);
       return { id: `detail.${name}`, label, onPress: (from: From) => popover({ title: label, head: "heard", draw: close => part ? add(part, close) : this.control(name, close) })(from) };
     })) });
+  }
+  offers(name: string, parts: readonly Part[]): boolean {
+    const field = this.source.data.fields[name], add = parts.find(part => part.name === name)?.data.add;
+    if (add?.typed || !add && field && !["one", "many", "line"].includes(controlOf(field.type)) || field && this.source.mayMake(name)) return true;
+    return this.source.choices(name).length > 0;
   }
   draft(field: string): readonly [string, ...string[]] { const { stay } = this.screen.desk.ports; return ["detail", stay.me, stay.workspace.name, this.source.key, field]; }
 }
@@ -133,7 +141,7 @@ export class PageView extends View {
   constructor(screen: Screen, page: Page, life: Life) {
     const { stay } = page;
     super(screen, {
-      data: page.data, key: page.key, values: () => shownOf(page.now.value)?.values ?? {}, change: (name, value) => page.change(name, value), may: name => page.may(name),
+      data: page.data, key: page.key, values: () => shownOf(page.now.value)?.values ?? {}, change: (name, value) => page.change(name, value), may: name => page.may(name), mayMake: name => page.mayMake(name), make: (name, words) => page.make(name, words),
       choices: name => page.choices(name), nameOf: (name, value) => page.code.nameOf(name, value, stay),
     }, stay.workspace.kind, life, page.parts.map(part => part.name));
     this.page = page;
@@ -141,8 +149,18 @@ export class PageView extends View {
   }
 
   path(): Child {
-    const steps = shownOf(this.page.now.value)?.path ?? [];
-    return steps.length > 0 && h(Path, { steps: steps.map(({ title, item }, at) => ({ id: item ?? String(at), name: asWritten(title), ...(item && { onOpen: () => this.go(item) }) })) });
+    const { page } = this, steps = shownOf(page.now.value)?.path ?? [], places = Object.keys(page.data.fields).filter(name => page.data.fields[name]!.in === "path" && page.may(name));
+    return [
+      steps.length > 0 && h(Path, { key: "path", steps: steps.map(({ title, item }, at) => ({ id: item ?? String(at), name: asWritten(title), ...(item && { onOpen: () => this.go(item) }) })) }),
+      places.length > 0 ? h(Button, { key: "place", icon: "folder-input", label: steps.length ? words.elsewhere : words.belongs, onPress: menu(() => this.places(places)) }) : !steps.length && sentence(pair(page.data.name), {}),
+    ];
+  }
+  places(names: readonly string[]) {
+    const values = this.source.values();
+    return [
+      ...names.filter(name => this.offers(name, [])).map(name => { const label = this.nameOf(name); return { id: `detail.${name}`, label, onPress: popover({ title: label, head: "heard", draw: close => this.control(name, close) }) }; }),
+      ...names.filter(name => hasValue(values[name])).map(name => ({ id: `detail.${name}.out`, label: fill(words.out, { title: this.said(name, values[name])! }), onPress: () => this.commit(name, null) })),
+    ];
   }
   heading(): Child {
     const now = this.page.now.value, shown = shownOf(now);
@@ -194,11 +212,11 @@ export class PageView extends View {
   steps(add: Child): Child {
     const now = this.page.now.value;
     if (now?.fate !== "here") return undefined;
-    const rare = now.steps.filter(step => step.rare), press = (step: Step) => (from: From) => this.take(step, from);
+    const rare = now.steps.filter(step => step.rare), press = (step: Step) => (from: From) => this.take(step, from), { ui } = this.screen, others = () => ui.lines(this.page.data.kind, { id: this.page.key });
     return h(ActionRow, { label: words.doable },
       ...now.steps.filter(step => !step.rare).map(step => h(Button, { key: step.id, icon: step.icon, label: pair(step.name), tone: step.id === now.next ? "main" : "quiet", onPress: press(step) })),
       add,
-      rare.length > 0 && h(Button, { key: "all", icon: "ellipsis", label: words.all, onPress: menu(() => rare.map(step => ({ id: `detail.${step.id}`, icon: step.icon, label: pair(step.name), onPress: press(step) }))) }));
+      rare.length + others().length > 0 && h(Button, { key: "all", icon: "ellipsis", label: words.all, onPress: menu(() => [...rare.map(step => ({ id: `detail.${step.id}`, icon: step.icon, label: pair(step.name), onPress: press(step) })), ...others()]) }));
   }
 
   fieldNames(names: readonly string[]): Words { const all = names.map(name => name === "state" ? words.state : this.nameOf(name)); return [all.map(one => one[0]).join("、"), all.map(one => one[1]).join(", ")]; }
@@ -313,7 +331,7 @@ export class BlankView extends View {
   constructor(screen: Screen, blank: Blank, life: Life) {
     const { stay } = blank;
     super(screen, {
-      data: blank.data, key: blank.key, values: () => blank.values.value, change: (name, value) => { blank.change(name, value); }, may: name => blank.may(name),
+      data: blank.data, key: blank.key, values: () => blank.values.value, change: (name, value) => { blank.change(name, value); }, may: name => blank.may(name), mayMake: name => blank.mayMake(name), make: (name, words) => blank.make(name, words),
       choices: name => blank.code.choices(name, null, stay), nameOf: (name, value) => blank.code.nameOf(name, value, stay),
     }, stay.workspace.kind, life, Object.keys(blank.data.parts));
     this.blank = blank;
@@ -327,7 +345,7 @@ export class BlankView extends View {
       if (shape === "line") element.querySelector("textarea, [contenteditable='true']")?.setAttribute("data-first", ""); else this.#text = field;
     } });
   }
-  path(): Child { return undefined; }
+  path(): Child { return sentence(pair(this.blank.data.creates!.name), {}); }
   heading(): Child { const [name] = Object.entries(this.blank.data.fields).find(([, field]) => field.in === "title")!; return this.typing(name, "line", this.source.data.fields[name]!.name); }
   tools(): readonly ToolbarAction[] { return []; }
   create(event: unknown): Promise<unknown> { return this.screen.desk.create(this.blank, event); }

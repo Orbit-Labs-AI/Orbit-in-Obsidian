@@ -97,6 +97,13 @@ export class Page {
     return item ? this.#try(name, write(item, value), [name]) : Promise.resolve(false);
   }
 
+  mayMake(name: string): boolean { const { make } = this.data.fields[name]!; return make !== undefined && this.stay.may(make.act("x").by).yes; }
+  async make(name: string, words: string): Promise<boolean> {
+    const { act, made } = this.data.fields[name]!.make!, { by, input } = act(words);
+    this.#clear(name);
+    try { return await this.change(name, (made as (out: unknown) => unknown)((await this.#ports.stay.call(by, input)).out)); } catch (error) { this.#fail(name, error); return false; }
+  }
+
   async save(name: string, text: string, base: Text): Promise<Saved> {
     const write = this.data.fields[name]!.write as unknown as (item: Seen, change: unknown) => Act;
     try {

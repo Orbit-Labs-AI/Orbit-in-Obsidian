@@ -24,7 +24,7 @@ export class Screen implements Stage {
 
   show(shown: Shown, how: "open" | "into" | "instead"): void {
     const spec = this.#spec(shown), form = this.#form;
-    if (how === "open" || !form?.layer.open) { const { host } = this.ui; openDialog(host.home, host.life, spec); }
+    if (how === "open" || !form?.layer.open) openDialog(this.ui.here, this.ui.host.life, spec);
     else if (how === "into") form.go(spec);
     else form.instead(spec);
   }
@@ -32,8 +32,8 @@ export class Screen implements Stage {
   close(): void { this.#form?.layer.close("done"); }
 
   tell({ key, title, says, tone, item, undo, blank }: Told): void {
-    const { host } = this.ui, action = undo ? { label: words.undo, onPress: undo } : item ? { label: words.open, onPress: () => this.desk.open({ item }) } : blank ? { label: words.goOn, onPress: () => this.desk.resume(blank) } : undefined;
-    toast(host.home, { key, text: fill(words.said, { title: title ? asWritten(title) : words.untitled, says: pair(says) }), ...(tone && { tone }), ...(action && { action }) });
+    const action = undo ? { label: words.undo, onPress: undo } : item ? { label: words.open, onPress: () => this.desk.open({ item }) } : blank ? { label: words.goOn, onPress: () => this.desk.resume(blank) } : undefined;
+    toast(this.ui.here, { key, text: fill(words.said, { title: title ? asWritten(title) : words.untitled, says: pair(says) }), ...(tone && { tone }), ...(action && { action }) });
   }
 
   draw(draw: Draw, el: HTMLElement, life: Life, stay: Stay, input: unknown): void {

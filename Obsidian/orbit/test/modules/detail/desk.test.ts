@@ -2,7 +2,7 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { blanks, detailModule, type Seen, type Text } from "../../../src/contracts/detail.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
-import { createProject, projectModule } from "../../../src/contracts/project.ts";
+import { createProject, projectModule, projects } from "../../../src/contracts/project.ts";
 import { archiveTask, createTask, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import type { Key, Module, Orbit, Stay } from "../../../src/kernel/index.ts";
 import { Blank } from "../../../src/modules/detail/blank.ts";
@@ -118,6 +118,21 @@ test("the tick of a subtask with open ones below asks the same question, and wha
   strictEqual(page.question.peek()?.gone, true);
   strictEqual(await world.finish(page.confirm("", new Set(), "click")), false);
   strictEqual(me.get(tasks, child!)?.status, "todo");
+});
+
+test("where a task belongs is changed on its page and on an empty one: a project, a new one by its name, a parent, and out again; a name that is taken changes nothing", async () => {
+  const { world, me, desk, make, open, blank } = await alone(), [key, book] = [(await make({ title: "Chapter" }))[0]!, (await make({ title: "Book" }))[0]!], page = await open(key);
+  const path = () => { const now = page.now.peek(); return now?.fate === "here" ? now.path.map(one => one.title) : null; };
+  const steps: readonly [() => Promise<boolean>, readonly string[]][] = [
+    [() => page.make("project", "Guide"), ["Guide"]], [() => page.change("parent", book), ["Book"]], [() => page.change("project", null), ["Book"]], [() => page.change("parent", null), []],
+  ];
+  for (const [change, wanted] of steps) { strictEqual(await world.finish(change()), true); await world.run(); deepStrictEqual(path()?.slice(-1), wanted); }
+  strictEqual(await world.finish(page.make("project", "Guide")), false);
+  deepStrictEqual([[...page.troubles.peek().keys()], me.get(tasks, key)!.project], [["project"], null]);
+  await world.finish(desk.openNew("task.create", { title: "Second" }));
+  strictEqual(await world.finish(blank().make("project", "Atlas")), true);
+  const made = await world.finish(desk.create(blank(), undefined)) as TaskKey;
+  strictEqual(me.get(projects, me.get(tasks, made)!.project!)?.name, "Atlas");
 });
 
 test("a step is told with a way back, and undo takes back the last thing one did here", async () => {
