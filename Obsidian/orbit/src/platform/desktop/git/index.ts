@@ -5,10 +5,12 @@ import { GitError, GitProcess } from "./process.ts";
 import { oid } from "./format.ts";
 import { blobId, diff, objects, tree, type ObjectSpec, type Page } from "./objects.ts";
 import { ignored, refs, watchRefs } from "./refs.ts";
+import { Recorder, refName, type CommitInfo, type Transfer } from "./record.ts";
 import { history, lineAuthors, type HistoryOptions } from "./history.ts";
 
 export type { Commit, Edit, Hunk, ParentDiff, HistoryOptions } from "./history.ts";
 
+export type { CommitInfo, Transfer } from "./record.ts";
 export { GitError } from "./process.ts";
 export type { FailureKind } from "./process.ts";
 export type { ObjectSpec, Page } from "./objects.ts";
@@ -59,12 +61,14 @@ class Repository {
   readonly objectFormat: "sha1" | "sha256";
   readonly refFormat: "files" | "reftable";
   readonly #git: GitProcess;
+  readonly #recorder: Recorder;
   readonly #gitDir: string;
   readonly #commonDir: string;
   readonly #lifetime = new AbortController();
 
   constructor(git: GitProcess, format: "sha1" | "sha256", storage: "files" | "reftable", gitDir: string, commonDir: string) {
     this.#git = git;
+    this.#recorder = new Recorder(git, format, commonDir);
     this.objectFormat = format;
     this.refFormat = storage;
     this.#gitDir = gitDir;
@@ -76,6 +80,7 @@ class Repository {
   async dispose() {
     this.#lifetime.abort();
     await this.#git.dispose();
+    await this.#recorder.dispose();
   }
 
   async head(signal?: AbortSignal) {
@@ -128,6 +133,23 @@ class Repository {
       if (page.bytes === null ? previous !== null : blobId(this.objectFormat, page.bytes) !== previous?.oid) changed.push(page);
     }
     return changed;
+  }
+
+  build(parent: string | null, pages: readonly Page[], info: CommitInfo, signal?: AbortSignal) {
+    return this.#recorder.build(parent, pages, info, signal);
+  }
+
+  async updateRef(ref: string, value: string, expected: string | null, signal?: AbortSignal) {
+    const old = expected === null ? "0".repeat(value.length) : oid(expected, this.objectFormat);
+    await this.#git.read(["update-ref", "--no-deref", refName(ref), oid(value, this.objectFormat), old], { signal });
+  }
+
+  fetch(remote: string, branch: string, options?: Transfer) {
+    return this.#recorder.fetch(remote, branch, options);
+  }
+
+  push(remote: string, branch: string, commit: string, options?: Transfer) {
+    return this.#recorder.push(remote, branch, commit, options);
   }
 
   ignored(paths: readonly string[], options?: Parameters<typeof ignored>[2]) { return ignored(this.#git, paths, options); }

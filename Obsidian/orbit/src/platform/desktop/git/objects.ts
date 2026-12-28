@@ -34,8 +34,9 @@ export async function* objects(git: GitProcess, format: string, specs: readonly 
   } finally { await frames.close(); }
 }
 
-export async function* tree(git: GitProcess, id: string, signal?: AbortSignal) {
-  const frames = new Frames(git.stream(["ls-tree", "-r", "-z", "--full-tree", id], { signal }));
+export async function* tree(git: GitProcess, id: string, signal?: AbortSignal, paths: string[] = []) {
+  const only = Buffer.byteLength(paths.join("\0")) < 16000 ? paths : [];
+  const frames = new Frames(git.stream(["--literal-pathspecs", "ls-tree", "-r", "-z", "--full-tree", id, "--", ...only], { signal }));
   try {
     for (let field; (field = await frames.field());) {
       const match = /^(\d{6}) (blob|commit) ([0-9a-f]+)\t(.+)$/s.exec(decode(field));
