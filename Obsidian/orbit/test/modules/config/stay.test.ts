@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { offer, Orbit, switchModule, updateSettings, type Setting } from "../../../src/kernel/index.ts";
+import { beginStart, finishStart, start, settingsTab, startsWithOrbit, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
+import { modules as own } from "../../../src/modules/index.ts";
+import { firstLines } from "../../../src/modules/config/start.ts";
+import { explained, settingsStay } from "../../../src/modules/config/stay.ts";
+import { screens, type Screens } from "../../../src/ui/host.ts";
+import { Device, World } from "../../kit/world/world.ts";
+import { cards, holds } from "./registered.ts";
+
+const register = readFileSync(new URL("../../../scripts/settings/register.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line) as unknown);
+const modules = [...own, ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
+
+async function open(person?: string) {
+  const world = new World(5), mac = new Device(world, modules, person), opened: unknown[] = [];
+  let groups: readonly TabGroup[] = [], fills = 0;
+  const tab: SettingsTab = { device: { form: "computer", carrier: null }, fill(next) { groups = next; fills += 1; }, refresh() {}, settle() {}, close() {}, async open(path, row) { opened.push([path, row]); } };
+  let orbit!: Orbit;
+  const ui = { host: { report() {}, language: { peek: () => "en", subscribe: () => () => {} } }, stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal), pressed: () => orbit.press(), note: { peek: () => null }, lines: () => [] } as unknown as Screens;
+  orbit = await world.finish(Orbit.open(mac.host(), modules, { ...mac.setup(), services: [offer(screens, { for: () => ui }), offer(settingsTab, { for: () => tab })] }));
+  orbit.me.items(startsWithOrbit, () => {});
+  await world.finish(orbit.still());
+  return { world, orbit, opened, pages: () => groups.flatMap(({ rows }) => rows.map(({ id }) => id)), fills: () => fills,
+    rows: (page: string) => groups.flatMap(({ rows }) => rows).flatMap(row => row.id === page && "groups" in row ? row.groups.flatMap(({ rows }) => rows.map(({ id }) => id)) : []) };
+}
+
+test("the settings stand on the real kernel as soon as it runs, and config.open leads to a page and a sentence", async () => {
+  const { world, orbit, opened, pages } = await open();
+  assert.deepEqual(pages(), ["orbit.find", "general", "features", "writing", "maintenance"]);
+  await world.finish(orbit.me.call(orbit.named("config.open"), { page: "writing", setting: "card.fetch-online" }));
+  assert.deepEqual(opened, [[["writing"], "card.fetch-online"]]);
+});
+
+for (const person of ["me", "lin"]) test(`the nearest layer decides for ${person}: this device, then me, then the team, then the default`, async () => {
+  const { world, orbit } = await open(person), width = modules.flatMap(({ of }) => Array.isArray(of.settings) ? of.settings as Setting[] : []).find(({ id }) => id === "card.paste-as-card")!;
+  const from = () => { const { value, from, team } = explained(orbit.me, width as never, true); return [value, from, team]; };
+  const set = (value: boolean | null, layer: "team" | "person" | "device") => world.finish(orbit.me.call(updateSettings, { set: { [width.id]: value }, for: layer }));
+  assert.deepEqual(from(), [true, "normal", undefined]);
+  await set(false, "team");
+  assert.deepEqual(from(), [false, "team", undefined]);
+  await set(true, "person");
+  assert.deepEqual(from(), [true, "person", false]);
+  await set(false, "device");
+  assert.deepEqual(from(), [false, "device", false]);
+  await set(null, "device");
+  await set(null, "person");
+  assert.deepEqual(from(), [false, "team", undefined]);
+});
+
+test("a feature that is only started draws no page again; one that is switched off leaves one line in the place of its settings", async () => {
+  const { world, orbit, fills, rows } = await open(), before = fills();
+  await world.finish(orbit.me.call(orbit.named("card.refresh"), {}).then(() => {}, () => {}));
+  await world.finish(orbit.still());
+  assert.equal(fills(), before);
+  await world.finish(orbit.me.call(switchModule, { module: "card", on: false, for: "device" }, { press: orbit.press() }));
+  await world.finish(orbit.still());
+  assert.ok(fills() > before);
+  assert.deepEqual(rows("writing"), ["writing.what", "off:card", "export.replace-builtin-pdf", "export.pdf-custom-css"]);
+});
+
+const here = (orbit: Orbit) => { const { told, on, shown, seen } = orbit.me.get(start, "here")!; return { told, on, shown, seen: Boolean(seen) }; };
+
+test("the first page comes once; if Obsidian ends before it is closed it comes once more, and never a third time", async () => {
+  const { world, orbit } = await open(), settings = ["ui.language", "telemetry.send"], begin = async () => (await world.finish(orbit.me.call(beginStart, { settings }))).out.show;
+  assert.deepEqual(here(orbit), { told: [], on: settings, shown: 1, seen: false });
+  assert.equal(await begin(), true);
+  assert.equal(await begin(), false);
+  assert.deepEqual(here(orbit), { told: [], on: settings, shown: 2, seen: false });
+});
+
+test("closed by the person, only what stood there counts as told, and an update brings the page once more with what is new", async () => {
+  const { world, orbit } = await open(), begin = async (...settings: string[]) => (await world.finish(orbit.me.call(beginStart, { settings }))).out;
+  await world.finish(orbit.me.call(finishStart, { settings: ["ui.language"] }));
+  assert.deepEqual(here(orbit), { told: ["ui.language"], on: [], shown: 0, seen: true });
+  assert.equal((await begin("ui.language")).show, false);
+  assert.deepEqual(await begin("ui.language", "telemetry.send"), { show: true, again: true, settings: ["telemetry.send"] });
+  await world.finish(orbit.me.call(finishStart, { settings: ["telemetry.send"] }));
+  assert.deepEqual(here(orbit).told, ["ui.language", "telemetry.send"]);
+  assert.equal((await begin("telemetry.send", "ui.language")).show, false);
+});
+
+test("a page without any setting is over too when it is closed", async () => {
+  const { world, orbit } = await open(), begin = async () => (await world.finish(orbit.me.call(beginStart, { settings: [] }))).out.show;
+  await world.finish(orbit.me.call(finishStart, { settings: [] }));
+  assert.equal(await begin(), false);
+});
+
+test("the first page holds the settings that are marked for it, in their order, and none of a module that is off", async () => {
+  const { orbit } = await open(), stay = settingsStay(orbit.me, { device: { form: "computer", carrier: null }, pressed: () => undefined, open: async () => {}, note: () => null });
+  const all = modules.map(({ of }) => ({ id: of.id, name: of.name!, what: of.name!, state: "idle" as const, takes: [], settings: of.settings as never }));
+  assert.deepEqual(firstLines(stay, all, []).map(({ id }) => id), ["ui.language", "telemetry.send"]);
+  assert.deepEqual(firstLines(stay, all.map(one => one.id === "ui" ? { ...one, state: "off" as const } : one), []).map(({ id }) => id), ["telemetry.send"]);
+});

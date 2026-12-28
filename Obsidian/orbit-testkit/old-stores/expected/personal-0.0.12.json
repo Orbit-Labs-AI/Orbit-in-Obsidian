@@ -1,0 +1,1097 @@
+{
+  "store": "personal-0.0.12",
+  "edition": "personal",
+  "build": "orbit-personal-v0.0.12",
+  "layout": 1,
+  "storeRoot": "Orbit",
+  "referenceClock": "2026-09-15T12:00:00.000Z",
+  "description": "Personal vault written by orbit-personal-v0.0.12 with 2 devices and every Personal collection.",
+  "peopleMustStillSee": null,
+  "knownReaderDefects": [],
+  "expectedWarnings": [],
+  "collections": {
+    "devices": [
+      {
+        "oldId": "22222222-2222-4222-8222-000000000001"
+      },
+      {
+        "oldId": "22222222-2222-4222-8222-000000000002"
+      }
+    ],
+    "tasks": [
+      {
+        "oldId": "d76b19c4-045d-4152-82f2-aecd015bedaa",
+        "oldFile": "Docs/学习计划.md",
+        "origin": "note-checkbox",
+        "title": "核对个人版任务数据库字段 ✅",
+        "state": "done",
+        "priority": "none",
+        "due": "",
+        "parent": null,
+        "blockedBy": [],
+        "related": [],
+        "labels": [],
+        "project": "",
+        "cycle": "",
+        "rank": 0,
+        "relatedPages": [
+          "Docs/学习计划.md"
+        ],
+        "archived": false,
+        "timestampsRecorded": false,
+        "when": "",
+        "updatedAt": "",
+        "text": ""
+      },
+      {
+        "oldId": "feb4d0d9-aed7-4ee2-8194-18f3cd906562",
+        "oldFile": "Docs/学习计划.md",
+        "origin": "note-checkbox",
+        "title": "整理双设备离线合并清单",
+        "state": "open",
+        "priority": "none",
+        "due": "",
+        "parent": null,
+        "blockedBy": [],
+        "related": [],
+        "labels": [],
+        "project": "",
+        "cycle": "",
+        "rank": 0,
+        "relatedPages": [
+          "Docs/学习计划.md"
+        ],
+        "archived": false,
+        "timestampsRecorded": false,
+        "when": "",
+        "updatedAt": "",
+        "text": ""
+      },
+      {
+        "oldId": "80000000-0000-4000-8000-000000000006",
+        "oldFile": "Docs/独立任务页.md",
+        "origin": "document-task",
+        "title": "独立任务页",
+        "state": "in-progress",
+        "priority": "high",
+        "due": "2026-09-28",
+        "parent": null,
+        "blockedBy": [],
+        "related": [],
+        "labels": [],
+        "project": "",
+        "cycle": "",
+        "rank": 0,
+        "relatedPages": [
+          "Docs/独立任务页.md"
+        ],
+        "archived": false,
+        "timestampsRecorded": false,
+        "when": "",
+        "updatedAt": "",
+        "text": ""
+      },
+      {
+        "oldId": "80000000-0000-4000-8000-000000000001",
+        "oldFile": "Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000001.jsonl",
+        "origin": "task-db",
+        "title": "完成个人版数据迁移核对 🚀",
+        "state": "open",
+        "priority": "urgent",
+        "due": "2026-09-25",
+        "parent": null,
+        "blockedBy": [],
+        "related": [],
+        "labels": [
+          "migration",
+          "personal",
+          "verified"
+        ],
+        "project": "",
+        "cycle": "",
+        "rank": 0,
+        "relatedPages": [
+          "Docs/学习计划.md",
+          "Docs/长文档规格.md"
+        ],
+        "archived": false,
+        "timestampsRecorded": true,
+        "when": "2026-09-02T09:00:00.000Z",
+        "updatedAt": "2026-09-06T09:30:00.000Z",
+        "text": "验证双设备 JSONL 任务日志合并与字段完整性。"
+      },
+      {
+        "oldId": "80000000-0000-4000-8000-000000000002",
+        "oldFile": "Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000001.jsonl",
+        "origin": "task-db",
+        "title": "检查子任务嵌套与依赖关系",
+        "state": "in-progress",
+        "priority": "medium",
+        "due": "2026-09-22",
+        "parent": "80000000-0000-4000-8000-000000000001",
+        "blockedBy": [
+          "80000000-0000-4000-8000-000000000003"
+        ],
+        "related": [],
+        "labels": [],
+        "project": "",
+        "cycle": "",
+        "rank": 0,
+        "relatedPages": [
+          "Docs/学习计划.md"
+        ],
+        "archived": false,
+        "timestampsRecorded": true,
+        "when": "2026-09-03T10:00:00.000Z",
+        "updatedAt": "2026-09-03T10:00:00.000Z",
+        "text": ""
+      },
+      {
+        "oldId": "80000000-0000-4000-8000-000000000003",
+        "oldFile": "Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000001.jsonl",
+        "origin": "task-db",
+        "title": "搭建个人版基准样例 ✅",
+        "state": "done",
+        "priority": "low",
+        "due": "",
+        "parent": null,
+        "blockedBy": [],
+        "related": [],
+        "labels": [],
+        "project": "",
+        "cycle": "",
+        "rank": 0,
+        "relatedPages": [
+          "Docs/学习计划.md"
+        ],
+        "archived": false,
+        "timestampsRecorded": true,
+        "when": "2026-09-02T11:00:00.000Z",
+        "updatedAt": "2026-09-02T11:00:00.000Z",
+        "text": ""
+      },
+      {
+        "oldId": "80000000-0000-4000-8000-000000000005",
+        "oldFile": "Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000001.jsonl",
+        "origin": "task-db",
+        "title": "待归档页面的关联任务",
+        "state": "open",
+        "priority": "low",
+        "due": "",
+        "parent": null,
+        "blockedBy": [],
+        "related": [],
+        "labels": [],
+        "project": "",
+        "cycle": "",
+        "rank": 0,
+        "relatedPages": [
+          "Archive/2026-09/待归档笔记.md"
+        ],
+        "archived": true,
+        "timestampsRecorded": true,
+        "when": "2026-09-03T12:00:00.000Z",
+        "updatedAt": "2026-09-10T09:00:00.001Z",
+        "text": ""
+      },
+      {
+        "oldId": "80000000-0000-4000-8000-000000000007",
+        "oldFile": "Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000001.jsonl",
+        "origin": "task-db",
+        "title": "已取消的旧版备选任务",
+        "state": "cancelled",
+        "priority": "low",
+        "due": "",
+        "parent": null,
+        "blockedBy": [],
+        "related": [],
+        "labels": [
+          "cancelled"
+        ],
+        "project": "",
+        "cycle": "",
+        "rank": 0,
+        "relatedPages": [
+          "Docs/学习计划.md"
+        ],
+        "archived": false,
+        "timestampsRecorded": true,
+        "when": "2026-09-04T09:00:00.000Z",
+        "updatedAt": "2026-09-04T09:00:00.000Z",
+        "text": "在规划阶段取消，保留在任务日志中。"
+      },
+      {
+        "oldId": "80000000-0000-4000-8000-000000000004",
+        "oldFile": "Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000002.jsonl",
+        "origin": "task-db",
+        "title": "第二台设备新建的离线任务 📱",
+        "state": "open",
+        "priority": "medium",
+        "due": "2026-09-29",
+        "parent": null,
+        "blockedBy": [],
+        "related": [
+          "80000000-0000-4000-8000-000000000002"
+        ],
+        "labels": [
+          "pad"
+        ],
+        "project": "个人知识库",
+        "cycle": "2026-W38",
+        "rank": 4096,
+        "relatedPages": [
+          "Docs/已整理笔记.md"
+        ],
+        "archived": false,
+        "timestampsRecorded": true,
+        "when": "2026-09-05T14:00:00.000Z",
+        "updatedAt": "2026-09-05T14:00:00.000Z",
+        "text": "由平板设备写入，检验跨设备任务文件合并。"
+      }
+    ],
+    "comments": [
+      {
+        "oldId": "0000000c-0000-4000-8000-000000000001",
+        "oldFile": "Orbit/data/comments/2026-09/0000000c-0000-4000-8000-000000000002.json",
+        "page": "Docs/学习计划.md",
+        "quote": "即使顶部插入导语，批注依然可以准确跟随段落位置。",
+        "anchorMoved": true,
+        "anchorStatus": "attached",
+        "state": "open",
+        "agent": null,
+        "when": "2026-09-09T09:00:00.000Z",
+        "text": "确认正文位移后批注仍能稳定附着 📍",
+        "answers": [
+          {
+            "oldId": "0000000c-0000-4000-8000-000000000003",
+            "oldFile": "Orbit/data/comments/2026-09/0000000c-0000-4000-8000-000000000004.json",
+            "agent": null,
+            "when": "2026-09-09T10:00:00.000Z",
+            "text": "补充一条人工回复，记录验证步骤。"
+          },
+          {
+            "oldId": "0000000c-0000-4000-8000-000000000005",
+            "oldFile": "Orbit/data/comments/2026-09/0000000c-0000-4000-8000-000000000006.json",
+            "agent": {
+              "harness": "Orbit Agent",
+              "model": "Synthetic-Pro"
+            },
+            "when": "2026-09-09T11:00:00.000Z",
+            "text": "个人助手已完成段落锚点偏移校验。"
+          }
+        ]
+      },
+      {
+        "oldId": "0000000c-0000-4000-8000-000000000007",
+        "oldFile": "Orbit/data/comments/2026-09/0000000c-0000-4000-8000-000000000008.json",
+        "page": "Docs/学习计划.md",
+        "quote": "记录双设备离线编辑与历史留痕的边界情形。",
+        "anchorMoved": true,
+        "anchorStatus": "attached",
+        "state": "resolved",
+        "agent": null,
+        "when": "2026-09-09T12:00:00.000Z",
+        "text": "这段已核对完成，可以标记解决。",
+        "answers": [
+          {
+            "oldId": "0000000c-0000-4000-8000-000000000009",
+            "oldFile": "Orbit/data/comments/2026-09/0000000c-0000-4000-8000-00000000000a.json",
+            "agent": null,
+            "when": "2026-09-09T12:30:00.000Z",
+            "text": "收到，关闭该批注线索。"
+          }
+        ]
+      }
+    ],
+    "choices": [
+      {
+        "oldId": "81000000-0000-4000-8000-000000000001",
+        "oldFile": "Orbit/data/choices/81000000-0000-4000-8000-000000000001.json",
+        "title": "个人笔记同步方式选择",
+        "text": "评估本地优先与跨端同步方案。",
+        "state": "open",
+        "chosenOption": null,
+        "rationale": "",
+        "priority": "high",
+        "revisitAt": "2026-09-24",
+        "when": "2026-09-07T09:00:00.000Z",
+        "updatedAt": "2026-09-07T09:00:00.000Z",
+        "options": [
+          {
+            "id": "obsidian-sync",
+            "label": "Obsidian Sync",
+            "pros": "手机端开箱即用",
+            "cons": "需要开启同步全部文件类型"
+          },
+          {
+            "id": "git-backup",
+            "label": "Git 实时备份",
+            "pros": "完整历史版本",
+            "cons": "移动端配置较复杂"
+          }
+        ],
+        "links": {
+          "notes": [
+            "Docs/学习计划.md"
+          ],
+          "tasks": [
+            "80000000-0000-4000-8000-000000000001"
+          ],
+          "choices": []
+        }
+      },
+      {
+        "oldId": "81000000-0000-4000-8000-000000000002",
+        "oldFile": "Orbit/data/choices/81000000-0000-4000-8000-000000000002.json",
+        "title": "附件目录命名规范",
+        "text": "统一图片与 SVG 附件保存目录。",
+        "state": "settled",
+        "chosenOption": "attachments-root",
+        "rationale": "集中目录便于清单维护与孤儿附件检查。",
+        "priority": "none",
+        "revisitAt": "",
+        "when": "2026-09-07T11:00:00.000Z",
+        "updatedAt": "2026-09-07T15:00:00.000Z",
+        "options": [
+          {
+            "id": "attachments-root",
+            "label": "统一放在 Attachments/",
+            "pros": "",
+            "cons": ""
+          },
+          {
+            "id": "colocate",
+            "label": "按笔记同级存放",
+            "pros": "",
+            "cons": ""
+          }
+        ],
+        "links": {
+          "notes": [
+            "Docs/学习计划.md"
+          ],
+          "tasks": [],
+          "choices": []
+        }
+      },
+      {
+        "oldId": "81000000-0000-4000-8000-000000000003",
+        "oldFile": "Orbit/data/choices/81000000-0000-4000-8000-000000000003.json",
+        "title": "已归档旧方案备选",
+        "text": "",
+        "state": "archived",
+        "chosenOption": null,
+        "rationale": "",
+        "priority": "none",
+        "revisitAt": "",
+        "when": "2026-09-08T09:00:00.000Z",
+        "updatedAt": "2026-09-08T10:00:00.000Z",
+        "options": [
+          {
+            "id": "opt-a",
+            "label": "保留旧草稿",
+            "pros": "",
+            "cons": ""
+          },
+          {
+            "id": "opt-b",
+            "label": "直接清理",
+            "pros": "",
+            "cons": ""
+          }
+        ],
+        "links": {
+          "notes": [
+            "Docs/待归档笔记.md"
+          ],
+          "tasks": [],
+          "choices": []
+        }
+      },
+      {
+        "oldId": "81000000-0000-4000-8000-000000000004",
+        "oldFile": "Orbit/data/choices/81000000-0000-4000-8000-000000000004.json",
+        "title": "已软删除的测试选择项",
+        "text": "",
+        "state": "deleted",
+        "chosenOption": null,
+        "rationale": "",
+        "priority": "none",
+        "revisitAt": "",
+        "when": "2026-09-08T11:00:00.000Z",
+        "updatedAt": "2026-09-08T12:00:00.000Z",
+        "options": [
+          {
+            "id": "opt-1",
+            "label": "方案一",
+            "pros": "",
+            "cons": ""
+          },
+          {
+            "id": "opt-2",
+            "label": "方案二",
+            "pros": "",
+            "cons": ""
+          }
+        ],
+        "links": {
+          "notes": [],
+          "tasks": [],
+          "choices": []
+        }
+      }
+    ],
+    "lifecycleOps": [
+      {
+        "oldId": "0000000c-0000-4000-8000-00000000000c",
+        "oldFile": "Orbit/data/state/lifecycle-ops--22222222-2222-4222-8222-000000000001.json",
+        "action": "archive",
+        "state": "applied",
+        "device": "22222222-2222-4222-8222-000000000001",
+        "when": "2026-09-10T09:00:00.000Z",
+        "targets": [
+          "Docs/待归档笔记.md"
+        ],
+        "moves": [
+          {
+            "from": "Docs/待归档笔记.md",
+            "to": "Archive/2026-09/待归档笔记.md",
+            "back": false
+          }
+        ]
+      },
+      {
+        "oldId": "0000000c-0000-4000-8000-00000000000d",
+        "oldFile": "Orbit/data/state/lifecycle-ops--22222222-2222-4222-8222-000000000001.json",
+        "action": "archive",
+        "state": "restored",
+        "device": "22222222-2222-4222-8222-000000000001",
+        "when": "2026-09-10T10:00:00.000Z",
+        "targets": [
+          "Docs/曾归档后恢复.md"
+        ],
+        "moves": [
+          {
+            "from": "Docs/曾归档后恢复.md",
+            "to": "Archive/2026-09/曾归档后恢复.md",
+            "back": true
+          }
+        ]
+      },
+      {
+        "oldId": "0000000c-0000-4000-8000-00000000000e",
+        "oldFile": "Orbit/data/state/lifecycle-ops--22222222-2222-4222-8222-000000000001.json",
+        "action": "delete",
+        "state": "applied",
+        "device": "22222222-2222-4222-8222-000000000001",
+        "when": "2026-09-10T12:00:00.000Z",
+        "targets": [
+          "Docs/待删除笔记.md"
+        ],
+        "moves": [
+          {
+            "from": "Docs/待删除笔记.md",
+            "to": "",
+            "back": false
+          }
+        ]
+      },
+      {
+        "oldId": "83000000-0000-4000-8000-000000000001",
+        "oldFile": "Orbit/data/state/lifecycle-ops--22222222-2222-4222-8222-000000000001.json",
+        "action": "archive",
+        "state": "partial",
+        "device": "22222222-2222-4222-8222-000000000001",
+        "when": "2026-09-10T13:00:00.000Z",
+        "targets": [
+          "Docs/半途中断归档.md"
+        ],
+        "moves": [
+          {
+            "from": "Docs/半途中断归档.md",
+            "to": "Archive/2026-09/半途中断归档.md",
+            "back": false
+          }
+        ]
+      }
+    ],
+    "attachments": [
+      {
+        "oldId": "Attachments/架构简图.svg",
+        "oldFile": "Orbit/data/attachments.json",
+        "originalNames": [
+          "架构简图.svg"
+        ],
+        "relatedPages": [
+          "Docs/学习计划.md"
+        ],
+        "bytes": 146
+      }
+    ],
+    "history": [
+      {
+        "oldId": "80000000-0000-4000-8000-000000000001@2026-09-02T09:00:00.000Z@created",
+        "oldFile": "Orbit/data/history/2026-09/22222222-2222-4222-8222-000000000001.jsonl",
+        "action": "created",
+        "targetId": "80000000-0000-4000-8000-000000000001",
+        "when": "2026-09-02T09:00:00.000Z",
+        "before": null,
+        "after": {
+          "title": "完成个人版数据迁移核对 🚀",
+          "description": "验证双设备 JSONL 任务日志合并与字段完整性。",
+          "status": "todo",
+          "priority": "high",
+          "due": "2026-09-25",
+          "labels": [
+            "migration",
+            "personal"
+          ],
+          "links": [
+            "Docs/长文档规格.md"
+          ],
+          "note": "Docs/学习计划.md"
+        }
+      },
+      {
+        "oldId": "80000000-0000-4000-8000-000000000003@2026-09-02T11:00:00.000Z@created",
+        "oldFile": "Orbit/data/history/2026-09/22222222-2222-4222-8222-000000000002.jsonl",
+        "action": "created",
+        "targetId": "80000000-0000-4000-8000-000000000003",
+        "when": "2026-09-02T11:00:00.000Z",
+        "before": null,
+        "after": {
+          "title": "搭建个人版基准样例 ✅",
+          "status": "done",
+          "priority": "low",
+          "note": "Docs/学习计划.md"
+        }
+      },
+      {
+        "oldId": "80000000-0000-4000-8000-000000000002@2026-09-03T10:00:00.000Z@created",
+        "oldFile": "Orbit/data/history/2026-09/22222222-2222-4222-8222-000000000002.jsonl",
+        "action": "created",
+        "targetId": "80000000-0000-4000-8000-000000000002",
+        "when": "2026-09-03T10:00:00.000Z",
+        "before": null,
+        "after": {
+          "title": "检查子任务嵌套与依赖关系",
+          "status": "in-progress",
+          "priority": "medium",
+          "due": "2026-09-22",
+          "parentId": "80000000-0000-4000-8000-000000000001",
+          "blockedBy": [
+            "80000000-0000-4000-8000-000000000003"
+          ],
+          "note": "Docs/学习计划.md"
+        }
+      },
+      {
+        "oldId": "80000000-0000-4000-8000-000000000005@2026-09-03T12:00:00.000Z@created",
+        "oldFile": "Orbit/data/history/2026-09/22222222-2222-4222-8222-000000000002.jsonl",
+        "action": "created",
+        "targetId": "80000000-0000-4000-8000-000000000005",
+        "when": "2026-09-03T12:00:00.000Z",
+        "before": null,
+        "after": {
+          "title": "待归档页面的关联任务",
+          "status": "todo",
+          "priority": "low",
+          "note": "Docs/待归档笔记.md"
+        }
+      },
+      {
+        "oldId": "80000000-0000-4000-8000-000000000007@2026-09-04T09:00:00.000Z@created",
+        "oldFile": "Orbit/data/history/2026-09/22222222-2222-4222-8222-000000000002.jsonl",
+        "action": "created",
+        "targetId": "80000000-0000-4000-8000-000000000007",
+        "when": "2026-09-04T09:00:00.000Z",
+        "before": null,
+        "after": {
+          "title": "已取消的旧版备选任务",
+          "description": "在规划阶段取消，保留在任务日志中。",
+          "status": "canceled",
+          "priority": "low",
+          "labels": [
+            "cancelled"
+          ],
+          "note": "Docs/学习计划.md"
+        }
+      },
+      {
+        "oldId": "80000000-0000-4000-8000-000000000008@2026-09-04T10:00:00.000Z@created",
+        "oldFile": "Orbit/data/history/2026-09/22222222-2222-4222-8222-000000000002.jsonl",
+        "action": "created",
+        "targetId": "80000000-0000-4000-8000-000000000008",
+        "when": "2026-09-04T10:00:00.000Z",
+        "before": null,
+        "after": {
+          "title": "跨设备更新后删除的临时任务",
+          "description": "由设备 1 创建，设备 2 更新后再删除。",
+          "status": "todo",
+          "priority": "medium",
+          "note": "Docs/已整理笔记.md"
+        }
+      },
+      {
+        "oldId": "80000000-0000-4000-8000-000000000004@2026-09-05T14:00:00.000Z@created",
+        "oldFile": "Orbit/data/history/2026-09/22222222-2222-4222-8222-000000000002.jsonl",
+        "action": "created",
+        "targetId": "80000000-0000-4000-8000-000000000004",
+        "when": "2026-09-05T14:00:00.000Z",
+        "before": null,
+        "after": {
+          "title": "第二台设备新建的离线任务 📱",
+          "description": "由平板设备写入，检验跨设备任务文件合并。",
+          "status": "todo",
+          "priority": "medium",
+          "due": "2026-09-29",
+          "labels": [
+            "pad"
+          ],
+          "project": "个人知识库",
+          "cycle": "2026-W38",
+          "related": [
+            "80000000-0000-4000-8000-000000000002"
+          ],
+          "note": "Docs/已整理笔记.md"
+        }
+      },
+      {
+        "oldId": "80000000-0000-4000-8000-000000000008@2026-09-05T16:00:00.000Z@changed",
+        "oldFile": "Orbit/data/history/2026-09/22222222-2222-4222-8222-000000000002.jsonl",
+        "action": "changed",
+        "targetId": "80000000-0000-4000-8000-000000000008",
+        "when": "2026-09-05T16:00:00.000Z",
+        "before": {
+          "description": "由设备 1 创建，设备 2 更新后再删除。",
+          "priority": "medium"
+        },
+        "after": {
+          "description": "设备 2 已补充备注，随后确认删除。",
+          "priority": "high"
+        }
+      },
+      {
+        "oldId": "80000000-0000-4000-8000-000000000008@2026-09-05T17:00:00.000Z@removed",
+        "oldFile": "Orbit/data/history/2026-09/22222222-2222-4222-8222-000000000002.jsonl",
+        "action": "removed",
+        "targetId": "80000000-0000-4000-8000-000000000008",
+        "when": "2026-09-05T17:00:00.000Z",
+        "before": {
+          "title": "跨设备更新后删除的临时任务",
+          "description": "设备 2 已补充备注，随后确认删除。",
+          "status": "todo",
+          "priority": "high",
+          "note": "Docs/已整理笔记.md"
+        },
+        "after": null
+      },
+      {
+        "oldId": "80000000-0000-4000-8000-000000000001@2026-09-06T09:30:00.000Z@changed",
+        "oldFile": "Orbit/data/history/2026-09/22222222-2222-4222-8222-000000000002.jsonl",
+        "action": "changed",
+        "targetId": "80000000-0000-4000-8000-000000000001",
+        "when": "2026-09-06T09:30:00.000Z",
+        "before": {
+          "priority": "high",
+          "labels": [
+            "migration",
+            "personal"
+          ]
+        },
+        "after": {
+          "priority": "urgent",
+          "labels": [
+            "migration",
+            "personal",
+            "verified"
+          ]
+        }
+      },
+      {
+        "oldId": "80000000-0000-4000-8000-000000000005@2026-09-10T09:00:00.000Z@changed",
+        "oldFile": "Orbit/data/history/2026-09/22222222-2222-4222-8222-000000000001.jsonl",
+        "action": "changed",
+        "targetId": "80000000-0000-4000-8000-000000000005",
+        "when": "2026-09-10T09:00:00.000Z",
+        "before": null,
+        "after": {
+          "archived": true
+        }
+      },
+      {
+        "oldId": "80000000-0000-4000-8000-000000000005@2026-09-10T09:00:00.000Z@changed",
+        "oldFile": "Orbit/data/history/2026-09/22222222-2222-4222-8222-000000000001.jsonl",
+        "action": "changed",
+        "targetId": "80000000-0000-4000-8000-000000000005",
+        "when": "2026-09-10T09:00:00.000Z",
+        "before": {
+          "note": "Docs/待归档笔记.md"
+        },
+        "after": {
+          "note": "Archive/2026-09/待归档笔记.md"
+        }
+      }
+    ],
+    "projects": [
+      {
+        "oldId": "orbit-synthetic/personal-notes",
+        "oldFile": "Orbit/projects.json",
+        "name": "Personal Notes",
+        "repo": "orbit-synthetic/personal-notes",
+        "folder": "Docs",
+        "branch": "main",
+        "host": "github.com",
+        "isDefault": true
+      }
+    ],
+    "publications": [
+      {
+        "oldId": "82000000-0000-4000-8000-000000000001",
+        "oldFile": "Orbit/data/publications/82000000-0000-4000-8000-000000000001.json",
+        "when": "2026-09-11T09:30:00.000Z",
+        "page": "Docs/公开随笔.md",
+        "repo": "orbit-synthetic/personal-notes",
+        "kind": "pr",
+        "number": 7,
+        "title": "Publish synthetic personal essay",
+        "url": "https://github.com/orbit-synthetic/personal-notes/pull/7"
+      }
+    ],
+    "whiteboards": [
+      {
+        "oldId": "whiteboard--22222222-2222-4222-8222-000000000001",
+        "oldFile": "Orbit/data/state/whiteboard--22222222-2222-4222-8222-000000000001.jsonl",
+        "device": "22222222-2222-4222-8222-000000000001",
+        "positions": [
+          {
+            "taskId": "80000000-0000-4000-8000-000000000001",
+            "x": 100,
+            "y": 80,
+            "when": "2026-09-12T09:00:00.000Z"
+          },
+          {
+            "taskId": "80000000-0000-4000-8000-000000000002",
+            "x": 380,
+            "y": 160,
+            "when": "2026-09-12T09:05:00.000Z"
+          }
+        ]
+      },
+      {
+        "oldId": "whiteboard--22222222-2222-4222-8222-000000000002",
+        "oldFile": "Orbit/data/state/whiteboard--22222222-2222-4222-8222-000000000002.jsonl",
+        "device": "22222222-2222-4222-8222-000000000002",
+        "positions": [
+          {
+            "taskId": "80000000-0000-4000-8000-000000000004",
+            "x": 120,
+            "y": 320,
+            "when": "2026-09-12T10:00:00.000Z"
+          }
+        ]
+      }
+    ],
+    "canvases": [
+      {
+        "oldId": "个人任务总览 2026-09-12T12-00-00",
+        "oldFile": "Orbit/画布/个人任务总览 2026-09-12T12-00-00.canvas",
+        "nodes": 9,
+        "edges": 0
+      }
+    ],
+    "accountState": [
+      {
+        "oldId": "notify--22222222-2222-4222-8222-000000000001",
+        "oldFile": "Orbit/data/state/notify--22222222-2222-4222-8222-000000000001.json",
+        "device": "22222222-2222-4222-8222-000000000001",
+        "namespace": "notify",
+        "entries": {
+          "r:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+            "value": 1,
+            "at": 1789290000000
+          },
+          "t:80000000-0000-4000-8000-000000000001": {
+            "value": 1,
+            "at": 1789290000000
+          }
+        }
+      },
+      {
+        "oldId": "notify--22222222-2222-4222-8222-000000000002",
+        "oldFile": "Orbit/data/state/notify--22222222-2222-4222-8222-000000000002.json",
+        "device": "22222222-2222-4222-8222-000000000002",
+        "namespace": "notify",
+        "entries": {
+          "b:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+            "value": 1,
+            "at": 1789290000000
+          }
+        }
+      },
+      {
+        "oldId": "personal--22222222-2222-4222-8222-000000000001",
+        "oldFile": "Orbit/data/state/personal--22222222-2222-4222-8222-000000000001.json",
+        "device": "22222222-2222-4222-8222-000000000001",
+        "namespace": "personal",
+        "entries": {
+          "onboarding.v1": {
+            "value": 1,
+            "at": 1789290000000
+          },
+          "reminder.shown:80000000-0000-4000-8000-000000000001": {
+            "value": 1789290000000,
+            "at": 1789290000000
+          }
+        }
+      }
+    ],
+    "explorer": [
+      {
+        "oldId": "pexp-0001",
+        "oldFile": "Orbit/data/explorer/2026-09/22222222.jsonl",
+        "device": "22222222",
+        "when": "2026-09-04T09:00:00.000Z",
+        "action": "rename",
+        "from": "Docs/原名草稿.md",
+        "to": "Docs/已整理笔记.md"
+      }
+    ],
+    "diagnostics": [
+      {
+        "oldId": "2026-09",
+        "oldFile": ".obsidian/plugins/orbit-personal/diagnostics/2026-09.jsonl",
+        "count": 2
+      }
+    ],
+    "personalConfig": {
+      "markerFile": "Orbit/store.json",
+      "scopeFile": "Orbit/data/scope.json",
+      "projectsFile": "Orbit/projects.json",
+      "watchedFolders": [],
+      "excludedFolders": [
+        "Templates"
+      ],
+      "sectionRulesFile": ".split-explorer",
+      "sectionRules": [
+        {
+          "pattern": "Docs/",
+          "section": "Notes"
+        },
+        {
+          "pattern": "Archive/",
+          "section": "Archive"
+        }
+      ]
+    },
+    "deviceState": {
+      "pluginSettings": [
+        {
+          "oldId": "orbit-board",
+          "oldFile": ".obsidian/plugins/orbit-board/data.json",
+          "values": {
+            "projectRoot": "Docs"
+          },
+          "validated": {
+            "projectRoot": "Docs"
+          }
+        },
+        {
+          "oldId": "orbit-diagrams",
+          "oldFile": ".obsidian/plugins/orbit-diagrams/data.json",
+          "values": {
+            "theme": false
+          },
+          "validated": {
+            "fit": true,
+            "fullView": true,
+            "theme": false
+          }
+        },
+        {
+          "oldId": "orbit-notify",
+          "oldFile": ".obsidian/plugins/orbit-notify/data.json",
+          "values": {
+            "enabled": true,
+            "kinds": {
+              "agent": true,
+              "review": true
+            },
+            "previews": true
+          },
+          "validated": {
+            "enabled": true,
+            "kinds": {
+              "agent": true,
+              "review": true
+            },
+            "previews": true,
+            "schema": 5
+          }
+        },
+        {
+          "oldId": "orbit-pdf",
+          "oldFile": ".obsidian/plugins/orbit-pdf/data.json",
+          "values": {
+            "margin": "narrow",
+            "pageSize": "A5"
+          },
+          "validated": {
+            "avoidBreaks": true,
+            "breakBefore": "none",
+            "cjkFont": "",
+            "customCss": "",
+            "customHeight": 297,
+            "customWidth": 210,
+            "expandCallouts": true,
+            "fitWide": true,
+            "fontFamily": "",
+            "fontSize": 0,
+            "footerCenter": "{{page}} / {{pages}}",
+            "footerLeft": "",
+            "footerRight": "",
+            "headerCenter": "",
+            "headerLeft": "",
+            "headerRight": "",
+            "hfFontSize": 9,
+            "includeTitle": true,
+            "internalLinks": "obsidian",
+            "landscape": false,
+            "lastDir": "",
+            "margin": "narrow",
+            "marginBottom": 20,
+            "marginLeft": 18,
+            "marginRight": 18,
+            "marginTop": 20,
+            "multiMode": "merge",
+            "openAfterExport": true,
+            "outline": true,
+            "pageBackground": true,
+            "pageSize": "A5",
+            "replaceBuiltin": true,
+            "scale": 100,
+            "showProperties": false,
+            "theme": "light",
+            "usePrintStyles": false,
+            "wrapCode": true,
+            "zoomMode": "manual"
+          }
+        },
+        {
+          "oldId": "orbit-personal",
+          "oldFile": ".obsidian/plugins/orbit-personal/data.json",
+          "values": {
+            "language": "en",
+            "remindersEnabled": false,
+            "textWidthDefault": 70
+          },
+          "validated": {
+            "language": "en",
+            "remindersEnabled": false,
+            "textWidthDefault": 70,
+            "textWidthSlider": true,
+            "textWidthSliderLength": 100
+          }
+        },
+        {
+          "oldId": "orbit-split-explorer",
+          "oldFile": ".obsidian/plugins/orbit-split-explorer/data.json",
+          "values": {
+            "history": true,
+            "property": "section",
+            "rules": [
+              "Docs/ : Notes"
+            ]
+          },
+          "validated": {
+            "archive": "Archive",
+            "hidden": [],
+            "hiddenExtensions": [],
+            "hiddenSection": "agent",
+            "history": true,
+            "labels": true,
+            "language": "zh",
+            "layout": "panes",
+            "moves": "vault",
+            "newestFirst": true,
+            "position": "below",
+            "property": "section",
+            "rules": [
+              "Docs/ : Notes"
+            ],
+            "showHidden": true,
+            "switcher": ""
+          }
+        }
+      ],
+      "delivery": [
+        {
+          "oldId": "22222222-2222-4222-8222-000000000001",
+          "oldFile": ".obsidian/plugins/orbit-notify/delivery/22222222-2222-4222-8222-000000000001.json",
+          "noticeCount": 1,
+          "receiptCount": 1,
+          "notices": [
+            {
+              "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "at": 1789286400000,
+              "summary": "合成助手完成了学习计划锚点校验",
+              "paths": [
+                "Docs/学习计划.md"
+              ],
+              "tasks": [
+                "80000000-0000-4000-8000-000000000001"
+              ]
+            }
+          ],
+          "receipts": {
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": "submitted"
+          }
+        }
+      ],
+      "recoveryState": {
+        "uiDrafts": {
+          "choice": {
+            "text": "未保存选择草稿",
+            "at": 1789399800000
+          }
+        },
+        "commentDrafts": {
+          "compose": {
+            "Docs/学习计划.md::document": "草稿：待补充个人版双设备冲突验证"
+          },
+          "replies": {},
+          "version": 1
+        }
+      },
+      "rebuildableCaches": [
+        ".obsidian/plugins/orbit-projects/snapshots/cache.json"
+      ],
+      "localStorage": {
+        "orbit-comments-drafts": {
+          "compose": {
+            "Docs/学习计划.md::document": "草稿：待补充个人版双设备冲突验证"
+          },
+          "replies": {},
+          "version": 1
+        },
+        "orbit-personal-device": "22222222-2222-4222-8222-000000000001",
+        "orbit-personal-started": "1",
+        "orbit-ui-draft:choice": {
+          "at": 1789399800000,
+          "text": "未保存选择草稿"
+        },
+        "split-explorer-device": "22222222"
+      },
+      "secretRefs": [
+        "orbit-projects-token"
+      ]
+    }
+  },
+  "readerHealth": {
+    "commentSetAside": 0,
+    "commentHeld": 0,
+    "choiceUnreadable": 0,
+    "publicationUnreadable": 0,
+    "taskDamagedLines": 0
+  }
+}

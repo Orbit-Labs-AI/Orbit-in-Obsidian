@@ -34,9 +34,9 @@ npm test
 
 在新克隆中从已审阅的版本运行一次 `node scripts/repo-check.mjs install`。它将检查脚本、`pre-commit` 和 `commit-msg` 复制到共享的 Git 钩子目录。所有工作树都会使用这些副本，即便所在分支没有这个脚本。已自定义 `core.hooksPath` 或存在冲突文件时，安装程序会停止。更新前请先将已安装的副本与审阅过的版本比较，再进行替换。
 
-在主题分支提交。用英文写 `type(scope): summary`，最多 120 个字符，例如 `fix(core): preserve the original file`。Git 自动生成的撤销和重新应用标题可以包裹符合规范的原始标题。钩子拒绝向 `main`、`next`、`orbit-collab` 和 `orbit-personal` 直接提交，检查暂存区中疑似凭据及新生成的构建产物。已纳入版本控制的插件包仍须与源码一致。
+在主题分支提交。用纯 ASCII 写 `type(scope): summary`，最多 120 个字符，作用域全小写，类型从 `feat`、`fix`、`perf`、`refactor`、`docs`、`test`、`chore`、`build`、`ci`、`style` 或 `revert` 中选择，例如 `fix(core): preserve the original file`。提交钩子和拉取请求标题限制为 120 个字符，而提交范围检查对已写入的分支提交放宽至 140 个字符。Git 自动生成的撤销和重新应用标题可以包裹符合规范的原始标题或合并标题。钩子拒绝向 `main`、`next`、`orbit-collab` 和 `orbit-personal` 直接提交，检查暂存区中疑似凭据、空白字符问题及新生成的构建产物。测试中的 URL 密码可以使用占位符 `pass`、`password`、`secret`、`token`、`$NAME` 或 `${...}`，或使用保留主机名，如 `example.invalid`、`example.com`、`example.net`、`example.org`、`*.test` 和 `localhost`。故意损坏、包含冲突标记或行尾空格的测试样本，可在 `.gitattributes` 中声明 `-whitespace conflict-marker-size=99`。已纳入版本控制的插件包仍须与源码一致。
 
-以 `HEAD` 的祖先提交为 `BASE`，运行 `node scripts/repo-check.mjs range BASE HEAD`。该命令逐次检查提交，包括后续已删除的文件。已推送的改动被拒绝时不要改写历史，请从目标分支另建干净的主题分支，只重新应用修正过的改动。如果泄露了凭据，第一步是撤销凭据。钩子看不到未跟踪的文件、其他克隆或直接推送，请亲自审阅改动。
+以 `HEAD` 的祖先提交为 `BASE`，运行 `node scripts/repo-check.mjs range BASE HEAD`。该命令逐次检查提交，包括后续已删除的文件。提交范围检查需要 Git 2.41 或更高版本。已推送的改动被拒绝时不要改写历史，请从目标分支另建干净的主题分支，只重新应用修正过的改动。如果泄露了凭据，第一步是撤销凭据。钩子不会拦截撤销、拣选和无冲突的合并，也看不到未跟踪的文件、其他克隆或直接推送，请亲自审阅改动。
 
 本地钩子无法保护远端。公开前请安排另一位维护者审阅，并确认所有向 `next` 提交的拉取请求都运行 `Verify` 任务。用 `node scripts/rulesets.mjs` 预览规则。仓库公开后，管理员可运行 `node scripts/rulesets.mjs --apply`，要求经审阅后使用合并提交，禁止删除分支和强制推送，并要求 `next` 通过上述检查。
 
@@ -87,6 +87,8 @@ npm test
 
 个人效率版的说明在它自己的 [README](Obsidian/orbit-personal/README.zh-CN.md)、[设计](Obsidian/orbit-personal/docs/design.md)（英文）和[开发指南](Obsidian/orbit-personal/docs/development.md)（英文）里。
 
+在 `Obsidian/orbit/` 中新增或修改功能时，更新 `Obsidian/orbit/src/modules/<module>/features.ts` 中的功能行、`Obsidian/orbit/src/contracts/<module>.ts` 中的契约以及测试标签，然后在仓库根目录运行 `npm run check:registry`。
+
 ## 设计与迭代准则
 
 ### 设计
@@ -99,9 +101,15 @@ npm test
 
 ### 迭代与发布
 
-- `orbit-collab` 和 `orbit-personal` 是两个长期开发分支。从要修改的开发线建立主题分支，经常提交完整的改进，再合回这条开发线；合并后删除主题分支。
+- 统一插件在 `next` 上开发。只有修复现有团队协作版或个人效率版时，才以 `orbit-collab` 或 `orbit-personal` 为目标。从目标分支建立主题分支，经常提交小范围改动，合并后删除主题分支。
 - 凡是改动行为、命令、配置或文档的拉取请求，都要在所属版本更新日志的 `## Unreleased` 下加上自己的条目，只记录一次，中英文都写（[更新日志的结构](docs/releases.zh-CN.md#更新日志)）。
 - 只有测试过的版本发布拉取请求才能进入 `main`，每次只发布一个版本。版本号、维护者对里程碑的批准、检查、标签和发布说明，见[发布流程](docs/releases.zh-CN.md)。
+
+## 在 next 上跟踪工作
+
+`next` 将团队协作版和个人效率版整合为同一个插件，供个人库和团队库使用。每个改动分别向 `next` 提交拉取请求。用 `Refs #123` 关联[开发里程碑](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1)中的上级议题，完成其中一部分时不关闭整个议题。维护者用标签标明分区、类型、风险、规模和审阅状态。规模由新增和删除的行数合计，不计生成的 `main.js` 包和依赖锁文件。
+
+维护者用 `node scripts/labels.mjs` 预览[标签](.github/labels.json)的改动，用 `node scripts/labels.mjs --apply` 通过 GitHub CLI 应用。其他标签不受影响。用 `node --test scripts/labels.test.mjs` 离线测试这两种模式。
 
 ## 提交之前
 

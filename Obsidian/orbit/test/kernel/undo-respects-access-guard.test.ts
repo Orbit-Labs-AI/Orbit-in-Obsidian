@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { collection, contract, text, undo, type Asked, type Collection } from "../../src/kernel/index.ts";
-import { accept, add, drive, erase, notes, start, words } from "./review/desk.ts";
+import { accept, add, drive, erase, notes, rename, split, start, words } from "./review/desk.ts";
 
 test("before judging a change the guard can read a collection whose module has never run", { tags: ["ops.check-access"] }, async () => {
   const links = collection({ id: "links.records", feature: "links.link", key: { id: text(100) }, fields: { note: text(100) } });
@@ -64,6 +64,32 @@ function maintainerOnlyGuard() {
     },
   }));
 }
+
+test("undo leaves a split step intact when the parent can no longer take it back", async () => {
+  const { world, me, make } = await start();
+  const parent = await make("step");
+  const { act, out: { id } } = await world.finish(me.call(split, { id: parent }));
+  await world.finish(me.call(rename, { id: parent, title: "new work" }));
+  const { out } = await world.finish(me.call(undo, { act: act! }));
+  assert.equal(out.undone, 0);
+  assert.deepEqual([...out.kept].sort(), [`${notes.id}/${id}/$gone`, `${notes.id}/${parent}/title`].sort());
+  assert.equal(me.get(notes, parent)?.title, "new work");
+  assert.equal(me.get(notes, id)?.title, "step");
+});
+
+test("undo refuses the whole split reversal when deletion is forbidden", async () => {
+  const { world, orbit, me, make } = await start([maintainerOnlyGuard()]);
+  const parent = await make("step");
+  const { act, out: { id } } = await world.finish(me.call(split, { id: parent }));
+  const bob = orbit.as({ person: "bob" }, "window");
+  await assert.rejects(world.finish(bob.call(undo, { act: act! }, { press: orbit.press() })), { code: "not-allowed" });
+  assert.equal(me.get(notes, parent)?.title, "split");
+  assert.equal(me.get(notes, id)?.title, "step");
+  const { out } = await world.finish(me.call(undo, { act: act! }));
+  assert.equal(out.undone, 2);
+  assert.equal(me.get(notes, parent)?.title, "step");
+  assert.equal(me.fate(notes, id), "deleted");
+});
 
 test("undo cannot delete a record when the access guard forbids deletion for the caller", async () => {
   const { world, orbit, me } = await start([maintainerOnlyGuard()], "ada");

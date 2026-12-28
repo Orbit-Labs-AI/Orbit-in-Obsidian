@@ -1,0 +1,1224 @@
+{
+  "today": "2026-12-29",
+  "about": "Synthetic solo workspace (120 tasks): one person (linche) with three agents (working, waiting for answer, failed), zero colleagues, zero human owners, zero people arrays.",
+  "workspace": {
+    "name": "海岸观测个人笔记",
+    "me": "linche",
+    "solo": true
+  },
+  "people": [
+    {
+      "id": "linche",
+      "name": "林澈"
+    }
+  ],
+  "agents": [
+    {
+      "id": "alphaino.field",
+      "name": "AlphainO · Field",
+      "of": "linche",
+      "state": "working",
+      "doing": "S-004, 第 19 页，共 36 页"
+    },
+    {
+      "id": "alphaino.lab",
+      "name": "AlphainO · Lab",
+      "of": "linche",
+      "state": "waiting",
+      "doing": "S-018, Waiting for answer: keep 2024 baseline blanks or recompute from raw CSV?"
+    },
+    {
+      "id": "alphaino.code",
+      "name": "AlphainO · Code",
+      "of": "linche",
+      "state": "failed",
+      "doing": "S-031, Failed: SQLite WAL checkpoint timed out after 30 s on 1.4 GB archive"
+    }
+  ],
+  "projects": [
+    {
+      "id": "guide",
+      "name": "个人候鸟田野志",
+      "note": "projects/个人候鸟田野志.md"
+    },
+    {
+      "id": "water-lab",
+      "name": "河口微型实验记录",
+      "note": "projects/河口微型实验记录.md"
+    },
+    {
+      "id": "tidelog",
+      "name": "TideLog 个人版工具",
+      "note": "projects/TideLog 个人版工具.md",
+      "github": "linche/tidelog-local"
+    },
+    {
+      "id": "field-2027",
+      "name": "2027 春季迁徙计划",
+      "note": "projects/2027 春季迁徙计划.md"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "S-001",
+      "title": "完成《长江口个人观鸟田野志 2026》电子书定稿",
+      "status": "in-progress",
+      "priority": "high",
+      "created": "2026-10-01",
+      "start": "2026-10-15",
+      "due": "2027-01-28",
+      "estimate": 14,
+      "project": "guide",
+      "page": "田野/崇明东滩秋迁日志.md",
+      "pages": [
+        "田野/崇明东滩秋迁日志.md",
+        "田野/羽衣换羽对照.md",
+        "田野/鸻鹬嘴型速查页.md",
+        "田野/2026 潮汐窗口表.md"
+      ],
+      "progress": [
+        18,
+        25
+      ]
+    },
+    {
+      "id": "S-002",
+      "title": "整理第三篇：鸻鹬类冬季羽衣辨识与实测数据",
+      "status": "in-progress",
+      "priority": "high",
+      "created": "2026-10-20",
+      "due": "2027-01-12",
+      "project": "guide",
+      "parent": "S-001",
+      "page": "田野/羽衣换羽对照.md"
+    },
+    {
+      "id": "S-003",
+      "title": "校对 36 张勺嘴鹬与红颈滨鹬同框实拍图的比例尺标注",
+      "status": "in-progress",
+      "priority": "medium",
+      "created": "2026-11-05",
+      "due": "2027-01-17",
+      "project": "guide",
+      "parent": "S-002",
+      "page": "田野/羽衣换羽对照.md"
+    },
+    {
+      "id": "S-004",
+      "title": "Batch-check wing length (mm) and mass (g) units across all 36 personal species notes",
+      "status": "in-progress",
+      "priority": "medium",
+      "created": "2026-12-10",
+      "start": "2026-12-27",
+      "due": "2027-01-03",
+      "estimate": 2,
+      "project": "guide",
+      "parent": "S-003",
+      "owner": "alphaino.field",
+      "progress": [
+        19,
+        36
+      ],
+      "note": "AlphainO · Field actively normalizing species tables (19/36 done)"
+    },
+    {
+      "id": "S-005",
+      "title": "核实第 19 页红颈滨鹬秋季样本的异常体重值（41.2 g）是否为录入笔误",
+      "status": "todo",
+      "priority": "high",
+      "created": "2026-12-28",
+      "due": "2026-12-31",
+      "project": "guide",
+      "parent": "S-004"
+    },
+    {
+      "id": "S-006",
+      "title": "导出 2026 全年 148 次潮滩观察记录为统一 JSON 索引",
+      "status": "in-progress",
+      "priority": "high",
+      "created": "2026-12-01",
+      "start": "2026-12-24",
+      "due": "2026-12-27",
+      "estimate": 2,
+      "project": "guide",
+      "owner": "alphaino.field"
+    },
+    {
+      "id": "S-007",
+      "title": "Cluster sightings by tide phase (ebb / slack / flood) and mudflat sector",
+      "status": "todo",
+      "created": "2026-12-05",
+      "start": "2026-12-30",
+      "due": "2027-01-04",
+      "estimate": 2,
+      "project": "guide",
+      "owner": "alphaino.field",
+      "blockedBy": [
+        "S-006"
+      ]
+    },
+    {
+      "id": "S-008",
+      "title": "绘制黑腹滨鹬与大滨鹬的月度数量峰值曲线（SVG）",
+      "status": "todo",
+      "created": "2026-12-06",
+      "start": "2027-01-05",
+      "due": "2027-01-09",
+      "estimate": 2,
+      "project": "guide",
+      "blockedBy": [
+        "S-007"
+      ]
+    },
+    {
+      "id": "S-009",
+      "title": "审阅智能体生成的 12 幅迁徙时间轴图并手调标注避让",
+      "status": "todo",
+      "created": "2026-12-08",
+      "start": "2027-01-10",
+      "due": "2027-01-14",
+      "estimate": 2,
+      "project": "guide",
+      "blockedBy": [
+        "S-008"
+      ]
+    },
+    {
+      "id": "S-010",
+      "title": "排版电子书目录、封面与无衬线图注样式",
+      "status": "backlog",
+      "created": "2026-12-10",
+      "start": "2027-01-15",
+      "due": "2027-01-20",
+      "estimate": 3,
+      "project": "guide",
+      "blockedBy": [
+        "S-009"
+      ]
+    },
+    {
+      "id": "S-011",
+      "title": "导出 EPUB 与打印版 PDF 并在电子墨水屏上逐页抽检",
+      "status": "backlog",
+      "created": "2026-12-12",
+      "start": "2027-01-21",
+      "due": "2027-01-26",
+      "estimate": 2,
+      "project": "guide",
+      "blockedBy": [
+        "S-010"
+      ]
+    },
+    {
+      "id": "S-012",
+      "title": "整理 2026 秋季崇明东滩黑腹滨鹬潮位分布笔记",
+      "status": "canceled",
+      "created": "2026-09-10",
+      "project": "guide",
+      "page": "田野/崇明东滩秋迁日志.md"
+    },
+    {
+      "id": "S-013",
+      "title": "Sort 2026 winter shorebird plumage photos by moult stage",
+      "status": "done",
+      "created": "2026-10-03",
+      "due": "2026-10-10",
+      "completed": "2026-10-11",
+      "project": "guide",
+      "page": "田野/羽衣换羽对照.md"
+    },
+    {
+      "id": "S-014",
+      "title": "核对大滨鹬单群最大计数与当日潮高（4.32 m）",
+      "status": "canceled",
+      "created": "2026-08-13",
+      "project": "guide"
+    },
+    {
+      "id": "S-015",
+      "title": "完成 2026 冬季河口盐度与营养盐个人复盘笔记",
+      "status": "in-progress",
+      "priority": "high",
+      "created": "2026-11-12",
+      "due": "2027-01-22",
+      "project": "water-lab",
+      "page": "实验/冬季水质手账.md"
+    },
+    {
+      "id": "S-016",
+      "title": "清洗 18 个冬季监测点原始电导率与温度 CSV 文件",
+      "status": "done",
+      "created": "2026-11-18",
+      "due": "2026-12-14",
+      "completed": "2026-12-12",
+      "project": "water-lab",
+      "parent": "S-015",
+      "owner": "alphaino.lab"
+    },
+    {
+      "id": "S-017",
+      "title": "Compute salinity (PSU) from conductivity & temperature using UNESCO EOS-80",
+      "status": "in-progress",
+      "created": "2026-12-12",
+      "due": "2027-01-05",
+      "project": "water-lab",
+      "parent": "S-015",
+      "owner": "alphaino.lab",
+      "blockedBy": [
+        "S-016"
+      ]
+    },
+    {
+      "id": "S-018",
+      "title": "决定冬季空白校正基准：沿用 2024 历史均值还是按原始 CSV 重算",
+      "status": "in-review",
+      "priority": "urgent",
+      "created": "2026-12-15",
+      "due": "2026-12-30",
+      "project": "water-lab",
+      "parent": "S-015",
+      "owner": "alphaino.lab",
+      "blockedBy": [
+        "S-016"
+      ],
+      "note": "AlphainO · Lab is waiting for your answer: 2024 baseline shifts S07 by +0.04 mg/L; keep historical continuity or recompute from 2026 raw blanks?"
+    },
+    {
+      "id": "S-019",
+      "title": "合并盐度与空白校正后的营养盐结果并生成冬季趋势图",
+      "status": "todo",
+      "created": "2026-12-18",
+      "due": "2027-01-14",
+      "project": "water-lab",
+      "parent": "S-015",
+      "blockedBy": [
+        "S-017",
+        "S-018"
+      ]
+    },
+    {
+      "id": "S-020",
+      "title": "Extract wing-length histogram from personal banding spreadsheet",
+      "status": "todo",
+      "priority": "medium",
+      "created": "2026-11-04",
+      "project": "guide"
+    },
+    {
+      "id": "S-021",
+      "title": "补录红颈滨鹬退潮觅食微生境草图",
+      "status": "done",
+      "kind": "checkbox",
+      "created": "2026-07-26",
+      "due": "2026-08-17",
+      "completed": "2026-08-13",
+      "project": "guide",
+      "page": "田野/崇明东滩秋迁日志.md#草图"
+    },
+    {
+      "id": "S-022",
+      "title": "Check citation dates for East Asian Flyway population estimates",
+      "status": "todo",
+      "created": "2026-10-01",
+      "due": "2027-02-27",
+      "project": "guide",
+      "owner": "alphaino.field"
+    },
+    {
+      "id": "S-023",
+      "title": "整理南汇嘴冬季大风天观鸟避风点坐标",
+      "status": "done",
+      "created": "2026-09-28",
+      "due": "2026-10-09",
+      "completed": "2026-10-08",
+      "project": "guide",
+      "owner": "alphaino.field"
+    },
+    {
+      "id": "S-024",
+      "title": "Clean GPS track jitter on 14 km mudflat walk (2026-11-19)",
+      "status": "done",
+      "created": "2026-08-01",
+      "completed": "2026-08-25",
+      "project": "guide"
+    },
+    {
+      "id": "S-025",
+      "title": "校对个人图鉴附录里的 22 种湿地植物中文名",
+      "status": "done",
+      "created": "2026-10-05",
+      "due": "2026-10-09",
+      "completed": "2026-10-07",
+      "project": "guide"
+    },
+    {
+      "id": "S-026",
+      "title": "Export high-resolution PDF handout of shorebird bill silhouettes",
+      "status": "todo",
+      "kind": "page",
+      "priority": "medium",
+      "created": "2026-10-24",
+      "due": "2027-03-23",
+      "project": "guide",
+      "page": "田野/鸻鹬嘴型速查页.md"
+    },
+    {
+      "id": "S-027",
+      "title": "复核 12 月河口表层水样盐度测定表（2.8–14.6 PSU）",
+      "status": "done",
+      "created": "2026-10-30",
+      "due": "2026-11-18",
+      "completed": "2026-11-20",
+      "project": "water-lab",
+      "owner": "alphaino.lab",
+      "page": "实验/冬季水质手账.md"
+    },
+    {
+      "id": "S-028",
+      "title": "Recalculate dissolved oxygen saturation curve at 6.5 °C water temp",
+      "status": "todo",
+      "created": "2026-09-29",
+      "project": "water-lab",
+      "page": "实验/冬季水质手账.md"
+    },
+    {
+      "id": "S-029",
+      "title": "冲洗 0.45 μm 滤膜支架并做空白透光率核验",
+      "status": "done",
+      "kind": "checkbox",
+      "created": "2026-09-30",
+      "due": "2026-10-18",
+      "completed": "2026-10-20",
+      "project": "water-lab",
+      "page": "实验/器材维护清单.md#过滤"
+    },
+    {
+      "id": "S-030",
+      "title": "Migrate personal TideLog archive (1.4 GB) to incremental WAL format",
+      "status": "in-progress",
+      "priority": "urgent",
+      "created": "2026-12-08",
+      "due": "2027-01-10",
+      "project": "tidelog",
+      "github": "linche/tidelog-local#42"
+    },
+    {
+      "id": "S-031",
+      "title": "Run automated SQLite WAL checkpoint & FTS5 rebuild on 2020–2026 personal vault",
+      "status": "in-progress",
+      "priority": "urgent",
+      "created": "2026-12-20",
+      "due": "2026-12-28",
+      "project": "tidelog",
+      "parent": "S-030",
+      "owner": "alphaino.code",
+      "note": "Failed at 00:14: SQLite WAL checkpoint timed out after 30 s (exit 124) while Obsidian Sync held a read handle on archive.db."
+    },
+    {
+      "id": "S-032",
+      "title": "为本地归档迁移脚本加入 200 MB 分片提交与超时重试机制",
+      "status": "todo",
+      "priority": "high",
+      "created": "2026-12-28",
+      "due": "2027-01-04",
+      "project": "tidelog",
+      "parent": "S-030",
+      "owner": "alphaino.code",
+      "blockedBy": [
+        "S-031"
+      ]
+    },
+    {
+      "id": "S-033",
+      "title": "Verify incremental search index returns pinyin matches in under 15 ms",
+      "status": "todo",
+      "created": "2026-12-28",
+      "due": "2027-01-08",
+      "project": "tidelog",
+      "parent": "S-030",
+      "blockedBy": [
+        "S-032"
+      ]
+    },
+    {
+      "id": "S-034",
+      "title": "Log pH 4.01 / 7.00 / 10.01 buffer slope check (98.4%)",
+      "status": "done",
+      "created": "2026-08-30",
+      "completed": "2026-09-19",
+      "project": "water-lab"
+    },
+    {
+      "id": "S-035",
+      "title": "整理 2025–2026 冬季浊度（NTU）与风速散点图",
+      "status": "done",
+      "created": "2026-08-15",
+      "completed": "2026-08-28",
+      "project": "water-lab"
+    },
+    {
+      "id": "S-036",
+      "title": "Verify trace-cadmium recovery spike (0.50 μg/L) on blank river water",
+      "status": "canceled",
+      "created": "2026-10-04",
+      "project": "water-lab"
+    },
+    {
+      "id": "S-037",
+      "title": "归档低温样品箱 2026 Q4 温湿度连续记录 CSV",
+      "status": "done",
+      "created": "2026-10-19",
+      "due": "2026-11-07",
+      "completed": "2026-11-04",
+      "project": "water-lab"
+    },
+    {
+      "id": "S-038",
+      "title": "Summarize nitrate seasonal trend for personal research notebook",
+      "status": "canceled",
+      "kind": "page",
+      "created": "2026-12-05",
+      "project": "water-lab",
+      "owner": "alphaino.lab",
+      "page": "实验/河口营养盐年报.md"
+    },
+    {
+      "id": "S-039",
+      "title": "核对便携电导率仪温度补偿系数（2.0 %/°C）",
+      "status": "done",
+      "created": "2026-12-09",
+      "completed": "2026-12-28",
+      "project": "water-lab"
+    },
+    {
+      "id": "S-040",
+      "title": "Compare hand-held turbidity meter against benchtop nephelometer",
+      "status": "done",
+      "created": "2026-12-02",
+      "completed": "2026-12-09",
+      "project": "water-lab"
+    },
+    {
+      "id": "S-041",
+      "title": "优化本地观测日志全文检索的拼音首字母匹配速度（<15 ms）",
+      "status": "done",
+      "created": "2026-07-05",
+      "completed": "2026-07-12",
+      "project": "tidelog",
+      "page": "代码/本地检索架构.md"
+    },
+    {
+      "id": "S-042",
+      "title": "Add keyboard shortcut to jump straight to next unblocked task",
+      "status": "todo",
+      "priority": "low",
+      "created": "2026-10-08",
+      "estimate": 2,
+      "project": "tidelog",
+      "owner": "alphaino.code",
+      "page": "代码/快捷键表.md"
+    },
+    {
+      "id": "S-043",
+      "title": "修复窄屏 360 px 下任务详情弹窗底部按钮换行错位",
+      "status": "done",
+      "created": "2026-10-31",
+      "completed": "2026-11-23",
+      "project": "tidelog",
+      "owner": "alphaino.code"
+    },
+    {
+      "id": "S-044",
+      "title": "Write deterministic fixture test for offline SQLite compaction",
+      "status": "done",
+      "created": "2026-11-04",
+      "due": "2026-11-25",
+      "completed": "2026-11-22",
+      "project": "tidelog"
+    },
+    {
+      "id": "S-045",
+      "title": "支持导出单页 Markdown 观测周报为带目录 PDF",
+      "status": "backlog",
+      "created": "2026-08-14",
+      "due": "2027-01-10",
+      "estimate": 1,
+      "project": "tidelog"
+    },
+    {
+      "id": "S-046",
+      "title": "Profile memory footprint when loading 10,000 synthetic tide rows",
+      "status": "done",
+      "created": "2026-11-10",
+      "completed": "2026-11-14",
+      "project": "tidelog"
+    },
+    {
+      "id": "S-047",
+      "title": "移除个人模式设置页里残留的“指派给成员”空占位符",
+      "status": "done",
+      "created": "2026-12-13",
+      "completed": "2026-12-27",
+      "project": "tidelog"
+    },
+    {
+      "id": "S-048",
+      "title": "Verify Obsidian Sync local backup plays nicely with Git history",
+      "status": "todo",
+      "priority": "medium",
+      "created": "2026-08-28",
+      "due": "2027-01-20",
+      "project": "tidelog"
+    },
+    {
+      "id": "S-049",
+      "title": "为单人决策记录增加“利弊清单”与复盘提醒日期字段",
+      "status": "done",
+      "kind": "page",
+      "created": "2026-09-30",
+      "due": "2026-10-06",
+      "completed": "2026-10-07",
+      "project": "tidelog",
+      "owner": "alphaino.code",
+      "page": "代码/单人决策记录设计.md"
+    },
+    {
+      "id": "S-050",
+      "title": "Fix date truncation when due date falls in 2027 or 2028",
+      "status": "done",
+      "created": "2026-10-28",
+      "due": "2026-11-12",
+      "completed": "2026-11-11",
+      "project": "tidelog"
+    },
+    {
+      "id": "S-051",
+      "title": "核对个人备份硬盘 SMART 健康度与 2026 全年增量快照",
+      "status": "done",
+      "created": "2026-09-13",
+      "completed": "2026-09-27",
+      "owner": "alphaino.field",
+      "page": "个人/数据备份策略.md"
+    },
+    {
+      "id": "S-052",
+      "title": "Renew personal weather-station API token before February expiry",
+      "status": "in-progress",
+      "priority": "medium",
+      "created": "2026-12-15",
+      "due": "2027-03-03"
+    },
+    {
+      "id": "S-053",
+      "title": "整理野外防雨外套与涉水靴修补清单",
+      "status": "done",
+      "kind": "checkbox",
+      "created": "2026-08-01",
+      "completed": "2026-08-04",
+      "owner": "alphaino.code",
+      "page": "个人/装备整备.md#防雨"
+    },
+    {
+      "id": "S-054",
+      "title": "Back up Lightroom RAW catalog of 2026 shorebird portraits (1.8 TB)",
+      "status": "done",
+      "created": "2026-10-21",
+      "due": "2026-11-10",
+      "completed": "2026-11-08"
+    },
+    {
+      "id": "S-055",
+      "title": "归档 2025 年田野笔记扫描件并补充 OCR 文本层",
+      "status": "backlog",
+      "priority": "urgent",
+      "created": "2026-11-26",
+      "due": "2027-02-01"
+    },
+    {
+      "id": "S-056",
+      "title": "Clean tripod sand grit and re-grease fluid head before January trip",
+      "status": "done",
+      "created": "2026-08-25",
+      "completed": "2026-08-31"
+    },
+    {
+      "id": "S-057",
+      "title": "核查个人 Obsidian 仓库里超过 20 MB 的未压缩附件",
+      "status": "todo",
+      "created": "2026-07-30",
+      "owner": "alphaino.code"
+    },
+    {
+      "id": "S-058",
+      "title": "Draft personal reading list on estuarine sediment dynamics (2027)",
+      "status": "done",
+      "created": "2026-11-04",
+      "due": "2026-11-23",
+      "completed": "2026-11-22"
+    },
+    {
+      "id": "S-059",
+      "title": "补充单筒望远镜手机转接环对焦偏移测试照片",
+      "status": "todo",
+      "created": "2026-08-07",
+      "due": "2027-03-03",
+      "project": "guide",
+      "owner": "alphaino.field"
+    },
+    {
+      "id": "S-060",
+      "title": "Test cold-weather battery runtime of audio recorder at -5 °C",
+      "status": "in-progress",
+      "priority": "urgent",
+      "created": "2026-11-09",
+      "due": "2027-02-04",
+      "project": "guide"
+    },
+    {
+      "id": "S-061",
+      "title": "整理 2026 秋季崇明东滩黑腹滨鹬潮位分布笔记（冷备份归档前检查）",
+      "status": "done",
+      "created": "2026-07-28",
+      "due": "2026-08-17",
+      "completed": "2026-08-13",
+      "project": "guide",
+      "owner": "alphaino.field",
+      "page": "田野/崇明东滩秋迁日志.md"
+    },
+    {
+      "id": "S-062",
+      "title": "Sort 2026 winter shorebird plumage photos by moult stage — Chongming north transect",
+      "status": "done",
+      "created": "2026-07-08",
+      "due": "2026-07-24",
+      "completed": "2026-07-24",
+      "project": "guide",
+      "page": "田野/羽衣换羽对照.md"
+    },
+    {
+      "id": "S-063",
+      "title": "核对大滨鹬单群最大计数与当日潮高（4.32 m）（南汇嘴冬季样点）",
+      "status": "done",
+      "created": "2026-07-21",
+      "completed": "2026-07-26",
+      "project": "guide",
+      "owner": "alphaino.field"
+    },
+    {
+      "id": "S-064",
+      "title": "Extract wing-length histogram from personal banding spreadsheet — Rudong mudflat subset",
+      "status": "canceled",
+      "created": "2026-11-16",
+      "project": "guide"
+    },
+    {
+      "id": "S-065",
+      "title": "补录红颈滨鹬退潮觅食微生境草图（2026 秋季复核版）",
+      "status": "canceled",
+      "kind": "checkbox",
+      "created": "2026-07-04",
+      "project": "guide",
+      "page": "田野/崇明东滩秋迁日志.md#草图"
+    },
+    {
+      "id": "S-066",
+      "title": "Check citation dates for East Asian Flyway population estimates — low-tide window 06:30",
+      "status": "done",
+      "created": "2026-09-03",
+      "due": "2026-10-01",
+      "completed": "2026-09-27",
+      "project": "guide",
+      "owner": "alphaino.field"
+    },
+    {
+      "id": "S-067",
+      "title": "整理南汇嘴冬季大风天观鸟避风点坐标（冷备份归档前检查）",
+      "status": "done",
+      "created": "2026-09-25",
+      "completed": "2026-10-02",
+      "project": "guide"
+    },
+    {
+      "id": "S-068",
+      "title": "Clean GPS track jitter on 14 km mudflat walk (2026-11-19) — Chongming north transect",
+      "status": "done",
+      "created": "2026-10-11",
+      "completed": "2026-10-19",
+      "project": "guide"
+    },
+    {
+      "id": "S-069",
+      "title": "校对个人图鉴附录里的 22 种湿地植物中文名（南汇嘴冬季样点）",
+      "status": "todo",
+      "created": "2026-07-26",
+      "due": "2027-03-07",
+      "project": "guide",
+      "owner": "alphaino.field"
+    },
+    {
+      "id": "S-070",
+      "title": "Export high-resolution PDF handout of shorebird bill silhouettes — Rudong mudflat subset",
+      "status": "done",
+      "kind": "page",
+      "created": "2026-09-30",
+      "completed": "2026-10-02",
+      "project": "guide",
+      "page": "田野/鸻鹬嘴型速查页.md"
+    },
+    {
+      "id": "S-071",
+      "title": "复核 12 月河口表层水样盐度测定表（2.8–14.6 PSU）（2026 秋季复核版）",
+      "status": "done",
+      "created": "2026-07-15",
+      "due": "2026-07-20",
+      "completed": "2026-07-20",
+      "project": "water-lab",
+      "page": "实验/冬季水质手账.md"
+    },
+    {
+      "id": "S-072",
+      "title": "Recalculate dissolved oxygen saturation curve at 6.5 °C water temp — low-tide window 06:30",
+      "status": "done",
+      "created": "2026-11-13",
+      "completed": "2026-12-07",
+      "project": "water-lab",
+      "page": "实验/冬季水质手账.md"
+    },
+    {
+      "id": "S-073",
+      "title": "冲洗 0.45 μm 滤膜支架并做空白透光率核验（冷备份归档前检查）",
+      "status": "canceled",
+      "kind": "checkbox",
+      "created": "2026-09-23",
+      "project": "water-lab",
+      "owner": "alphaino.lab",
+      "page": "实验/器材维护清单.md#过滤"
+    },
+    {
+      "id": "S-074",
+      "title": "Log pH 4.01 / 7.00 / 10.01 buffer slope check (98.4%) — Chongming north transect",
+      "status": "todo",
+      "priority": "low",
+      "created": "2026-09-22",
+      "estimate": 3,
+      "project": "water-lab"
+    },
+    {
+      "id": "S-075",
+      "title": "整理 2025–2026 冬季浊度（NTU）与风速散点图（南汇嘴冬季样点）",
+      "status": "done",
+      "created": "2026-09-06",
+      "completed": "2026-09-15",
+      "project": "water-lab",
+      "owner": "alphaino.lab"
+    },
+    {
+      "id": "S-076",
+      "title": "Verify trace-cadmium recovery spike (0.50 μg/L) on blank river water — Rudong mudflat subset",
+      "status": "in-progress",
+      "priority": "high",
+      "created": "2026-07-03",
+      "project": "water-lab"
+    },
+    {
+      "id": "S-077",
+      "title": "归档低温样品箱 2026 Q4 温湿度连续记录 CSV（2026 秋季复核版）",
+      "status": "done",
+      "created": "2026-08-05",
+      "completed": "2026-08-22",
+      "project": "water-lab"
+    },
+    {
+      "id": "S-078",
+      "title": "Summarize nitrate seasonal trend for personal research notebook — low-tide window 06:30",
+      "status": "in-review",
+      "kind": "page",
+      "created": "2026-10-10",
+      "project": "water-lab",
+      "owner": "alphaino.lab",
+      "page": "实验/河口营养盐年报.md"
+    },
+    {
+      "id": "S-079",
+      "title": "核对便携电导率仪温度补偿系数（2.0 %/°C）（冷备份归档前检查）",
+      "status": "in-progress",
+      "created": "2026-10-28",
+      "project": "water-lab",
+      "owner": "alphaino.lab"
+    },
+    {
+      "id": "S-080",
+      "title": "Compare hand-held turbidity meter against benchtop nephelometer — Chongming north transect",
+      "status": "done",
+      "created": "2026-08-02",
+      "due": "2026-08-13",
+      "completed": "2026-08-13",
+      "project": "water-lab"
+    },
+    {
+      "id": "S-081",
+      "title": "优化本地观测日志全文检索的拼音首字母匹配速度（<15 ms）（南汇嘴冬季样点）",
+      "status": "done",
+      "created": "2026-09-06",
+      "completed": "2026-09-18",
+      "project": "tidelog",
+      "owner": "alphaino.code",
+      "page": "代码/本地检索架构.md"
+    },
+    {
+      "id": "S-082",
+      "title": "Add keyboard shortcut to jump straight to next unblocked task — Rudong mudflat subset",
+      "status": "canceled",
+      "created": "2026-07-05",
+      "project": "tidelog",
+      "owner": "alphaino.code",
+      "page": "代码/快捷键表.md"
+    },
+    {
+      "id": "S-083",
+      "title": "修复窄屏 360 px 下任务详情弹窗底部按钮换行错位（2026 秋季复核版）",
+      "status": "todo",
+      "created": "2026-09-02",
+      "estimate": 2,
+      "project": "tidelog"
+    },
+    {
+      "id": "S-084",
+      "title": "Write deterministic fixture test for offline SQLite compaction — low-tide window 06:30",
+      "status": "done",
+      "created": "2026-07-27",
+      "completed": "2026-08-13",
+      "project": "tidelog",
+      "owner": "alphaino.code"
+    },
+    {
+      "id": "S-085",
+      "title": "支持导出单页 Markdown 观测周报为带目录 PDF（冷备份归档前检查）",
+      "status": "done",
+      "created": "2026-09-05",
+      "due": "2026-09-23",
+      "completed": "2026-09-22",
+      "project": "tidelog"
+    },
+    {
+      "id": "S-086",
+      "title": "Profile memory footprint when loading 10,000 synthetic tide rows — Chongming north transect",
+      "status": "backlog",
+      "priority": "medium",
+      "created": "2026-10-29",
+      "due": "2027-01-05",
+      "estimate": 1,
+      "project": "tidelog"
+    },
+    {
+      "id": "S-087",
+      "title": "移除个人模式设置页里残留的“指派给成员”空占位符（南汇嘴冬季样点）",
+      "status": "done",
+      "created": "2026-09-09",
+      "due": "2026-09-29",
+      "completed": "2026-09-29",
+      "project": "tidelog",
+      "owner": "alphaino.code"
+    },
+    {
+      "id": "S-088",
+      "title": "Verify Obsidian Sync local backup plays nicely with Git history — Rudong mudflat subset",
+      "status": "done",
+      "created": "2026-12-17",
+      "due": "2026-12-25",
+      "completed": "2026-12-27",
+      "project": "tidelog"
+    },
+    {
+      "id": "S-089",
+      "title": "为单人决策记录增加“利弊清单”与复盘提醒日期字段（2026 秋季复核版）",
+      "status": "done",
+      "kind": "page",
+      "created": "2026-09-11",
+      "due": "2026-10-04",
+      "completed": "2026-10-03",
+      "project": "tidelog",
+      "page": "代码/单人决策记录设计.md"
+    },
+    {
+      "id": "S-090",
+      "title": "Fix date truncation when due date falls in 2027 or 2028 — low-tide window 06:30",
+      "status": "canceled",
+      "created": "2026-09-08",
+      "project": "tidelog"
+    },
+    {
+      "id": "S-091",
+      "title": "核对个人备份硬盘 SMART 健康度与 2026 全年增量快照（冷备份归档前检查）",
+      "status": "done",
+      "created": "2026-07-22",
+      "completed": "2026-08-12",
+      "page": "个人/数据备份策略.md"
+    },
+    {
+      "id": "S-092",
+      "title": "Renew personal weather-station API token before February expiry — Chongming north transect",
+      "status": "done",
+      "created": "2026-10-20",
+      "due": "2026-11-06",
+      "completed": "2026-11-02"
+    },
+    {
+      "id": "S-093",
+      "title": "整理野外防雨外套与涉水靴修补清单（南汇嘴冬季样点）",
+      "status": "todo",
+      "kind": "checkbox",
+      "priority": "urgent",
+      "created": "2026-09-11",
+      "page": "个人/装备整备.md#防雨"
+    },
+    {
+      "id": "S-094",
+      "title": "Back up Lightroom RAW catalog of 2026 shorebird portraits (1.8 TB) — Rudong mudflat subset",
+      "status": "done",
+      "created": "2026-12-24",
+      "completed": "2026-12-28"
+    },
+    {
+      "id": "S-095",
+      "title": "归档 2025 年田野笔记扫描件并补充 OCR 文本层（2026 秋季复核版）",
+      "status": "todo",
+      "created": "2026-07-04"
+    },
+    {
+      "id": "S-096",
+      "title": "Clean tripod sand grit and re-grease fluid head before January trip — low-tide window 06:30",
+      "status": "canceled",
+      "created": "2026-12-22",
+      "owner": "alphaino.code"
+    },
+    {
+      "id": "S-097",
+      "title": "核查个人 Obsidian 仓库里超过 20 MB 的未压缩附件（冷备份归档前检查）",
+      "status": "in-progress",
+      "created": "2026-11-11",
+      "due": "2027-01-30",
+      "owner": "alphaino.lab"
+    },
+    {
+      "id": "S-098",
+      "title": "Draft personal reading list on estuarine sediment dynamics (2027) — Chongming north transect",
+      "status": "done",
+      "created": "2026-09-20",
+      "due": "2026-10-03",
+      "completed": "2026-10-02"
+    },
+    {
+      "id": "S-099",
+      "title": "补充单筒望远镜手机转接环对焦偏移测试照片（南汇嘴冬季样点）",
+      "status": "done",
+      "created": "2026-12-03",
+      "completed": "2026-12-10",
+      "project": "guide"
+    },
+    {
+      "id": "S-100",
+      "title": "Test cold-weather battery runtime of audio recorder at -5 °C — Rudong mudflat subset",
+      "status": "done",
+      "created": "2026-08-08",
+      "due": "2026-08-29",
+      "completed": "2026-08-26",
+      "project": "guide"
+    },
+    {
+      "id": "S-101",
+      "title": "整理 2026 秋季崇明东滩黑腹滨鹬潮位分布笔记（低潮窗口 06:30 实测）",
+      "status": "done",
+      "created": "2026-07-26",
+      "due": "2026-08-16",
+      "completed": "2026-08-12",
+      "project": "guide",
+      "page": "田野/崇明东滩秋迁日志.md"
+    },
+    {
+      "id": "S-102",
+      "title": "Sort 2026 winter shorebird plumage photos by moult stage — pre-archive verification",
+      "status": "canceled",
+      "created": "2026-10-28",
+      "project": "guide",
+      "page": "田野/羽衣换羽对照.md"
+    },
+    {
+      "id": "S-103",
+      "title": "核对大滨鹬单群最大计数与当日潮高（4.32 m）（崇明东滩北线）",
+      "status": "done",
+      "created": "2026-11-28",
+      "due": "2026-12-10",
+      "completed": "2026-12-09",
+      "project": "guide"
+    },
+    {
+      "id": "S-104",
+      "title": "Extract wing-length histogram from personal banding spreadsheet — Nanhui seawall winter set",
+      "status": "backlog",
+      "created": "2026-08-23",
+      "due": "2027-03-12",
+      "project": "guide"
+    },
+    {
+      "id": "S-105",
+      "title": "补录红颈滨鹬退潮觅食微生境草图（如东小洋口滩涂）",
+      "status": "done",
+      "kind": "checkbox",
+      "created": "2026-10-19",
+      "completed": "2026-11-12",
+      "project": "guide",
+      "page": "田野/崇明东滩秋迁日志.md#草图"
+    },
+    {
+      "id": "S-106",
+      "title": "Check citation dates for East Asian Flyway population estimates — 2026 autumn reconciliation",
+      "status": "todo",
+      "priority": "low",
+      "created": "2026-12-06",
+      "due": "2026-12-22",
+      "project": "guide"
+    },
+    {
+      "id": "S-107",
+      "title": "整理南汇嘴冬季大风天观鸟避风点坐标（低潮窗口 06:30 实测）",
+      "status": "done",
+      "created": "2026-12-03",
+      "due": "2026-12-11",
+      "completed": "2026-12-09",
+      "project": "guide"
+    },
+    {
+      "id": "S-108",
+      "title": "Clean GPS track jitter on 14 km mudflat walk (2026-11-19) — pre-archive verification",
+      "status": "done",
+      "created": "2026-08-14",
+      "completed": "2026-08-28",
+      "project": "guide"
+    },
+    {
+      "id": "S-109",
+      "title": "校对个人图鉴附录里的 22 种湿地植物中文名（崇明东滩北线）",
+      "status": "todo",
+      "created": "2026-09-03",
+      "due": "2026-12-19",
+      "estimate": 2,
+      "project": "guide"
+    },
+    {
+      "id": "S-110",
+      "title": "Export high-resolution PDF handout of shorebird bill silhouettes — Nanhui seawall winter set",
+      "status": "done",
+      "kind": "page",
+      "created": "2026-09-29",
+      "due": "2026-10-05",
+      "completed": "2026-10-05",
+      "project": "guide",
+      "page": "田野/鸻鹬嘴型速查页.md"
+    },
+    {
+      "id": "S-111",
+      "title": "复核 12 月河口表层水样盐度测定表（2.8–14.6 PSU）（如东小洋口滩涂）",
+      "status": "done",
+      "created": "2026-12-07",
+      "completed": "2026-12-17",
+      "project": "water-lab",
+      "owner": "alphaino.lab",
+      "page": "实验/冬季水质手账.md"
+    },
+    {
+      "id": "S-112",
+      "title": "Recalculate dissolved oxygen saturation curve at 6.5 °C water temp — 2026 autumn reconciliation",
+      "status": "canceled",
+      "created": "2026-07-03",
+      "project": "water-lab",
+      "page": "实验/冬季水质手账.md"
+    },
+    {
+      "id": "S-113",
+      "title": "冲洗 0.45 μm 滤膜支架并做空白透光率核验（低潮窗口 06:30 实测）",
+      "status": "todo",
+      "kind": "checkbox",
+      "priority": "high",
+      "created": "2026-12-20",
+      "project": "water-lab",
+      "page": "实验/器材维护清单.md#过滤"
+    },
+    {
+      "id": "S-114",
+      "title": "Log pH 4.01 / 7.00 / 10.01 buffer slope check (98.4%) — pre-archive verification",
+      "status": "todo",
+      "created": "2026-08-16",
+      "due": "2027-03-23",
+      "estimate": 3,
+      "project": "water-lab"
+    },
+    {
+      "id": "S-115",
+      "title": "整理 2025–2026 冬季浊度（NTU）与风速散点图（崇明东滩北线）",
+      "status": "done",
+      "created": "2026-10-02",
+      "completed": "2026-10-06",
+      "project": "water-lab",
+      "owner": "alphaino.lab"
+    },
+    {
+      "id": "S-116",
+      "title": "Verify trace-cadmium recovery spike (0.50 μg/L) on blank river water — Nanhui seawall winter set",
+      "status": "done",
+      "created": "2026-11-16",
+      "due": "2026-11-28",
+      "completed": "2026-11-29",
+      "project": "water-lab",
+      "owner": "alphaino.lab"
+    },
+    {
+      "id": "S-117",
+      "title": "归档低温样品箱 2026 Q4 温湿度连续记录 CSV（如东小洋口滩涂）",
+      "status": "done",
+      "created": "2026-07-05",
+      "due": "2026-07-25",
+      "completed": "2026-07-22",
+      "project": "water-lab"
+    },
+    {
+      "id": "S-118",
+      "title": "Summarize nitrate seasonal trend for personal research notebook — 2026 autumn reconciliation",
+      "status": "done",
+      "kind": "page",
+      "created": "2026-09-16",
+      "due": "2026-09-29",
+      "completed": "2026-09-25",
+      "project": "water-lab",
+      "page": "实验/河口营养盐年报.md"
+    },
+    {
+      "id": "S-119",
+      "title": "核对便携电导率仪温度补偿系数（2.0 %/°C）（低潮窗口 06:30 实测）",
+      "status": "in-progress",
+      "priority": "low",
+      "created": "2026-11-27",
+      "due": "2027-03-10",
+      "project": "water-lab"
+    },
+    {
+      "id": "S-120",
+      "title": "Compare hand-held turbidity meter against benchtop nephelometer — pre-archive verification",
+      "status": "done",
+      "created": "2026-12-18",
+      "due": "2026-12-28",
+      "completed": "2026-12-27",
+      "project": "water-lab",
+      "owner": "alphaino.lab"
+    }
+  ],
+  "states": {
+    "backlog": "待规划",
+    "todo": "待处理",
+    "in-progress": "进行中",
+    "in-review": "待验收",
+    "done": "已完成",
+    "canceled": "已取消"
+  },
+  "relations": "parent = belongs under; blockedBy = can start only when that one is done. A parent never waits for its own subtasks. No parent and no blockedBy: stands alone."
+}
