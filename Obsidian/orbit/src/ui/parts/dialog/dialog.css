@@ -111,7 +111,7 @@
   }
 
   .orbit-dialog-news[data-tone="danger"] {
-    color: var(--orbit-danger);
+    color: var(--orbit-crit);
   }
 
   .orbit-dialog-foot {

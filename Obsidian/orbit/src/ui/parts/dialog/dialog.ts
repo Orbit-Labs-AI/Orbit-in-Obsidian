@@ -9,7 +9,8 @@ import type { Life } from "../../life.ts";
 import { clamp, fit, px, stretch, type Box, type Edge } from "../../place.ts";
 import { s } from "../../schema.ts";
 import { fill, inLanguage, type Words } from "../../words.ts";
-import { IconButton } from "../icon-button/icon-button.ts";
+import { Button } from "../button/button.ts";
+import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
 const WIDTH_PX = { small: 420, medium: 640, large: 920 }, LEAST = { width: 300, height: 180 };
 const PAGE_BELOW_PX = 600, SHORT_BELOW_EM = 26, EDGE_PX = 8, STEP_PX = 16;
@@ -135,8 +136,8 @@ export const Dialog = component({
         createElement("div", ui.at("inside"),
           createElement("header", { ...ui.at("head"), ref: head },
             createElement("h2", { ...ui.at("title"), id: ui.id("title") }, ui.say(title)),
-            !page.value && createElement("div", { ...ui.at("move"), onKeyDown: byKey }, h(IconButton, { icon: "move", label: [ui.say("move"), ui.say("move")], toward: "start", onPress: () => {} })),
-            h(IconButton, { icon: "x", label: [ui.say("close"), ui.say("close")], toward: "start", onPress: () => layer.close("closed") })),
+            !page.value && createElement("div", { ...ui.at("move"), onKeyDown: byKey }, h(UnfoldingAction, { icon: "move", label: [ui.say("move"), ui.say("move")], toward: "start", onPress: () => {} })),
+            h(UnfoldingAction, { icon: "x", label: [ui.say("close"), ui.say("close")], toward: "start", onPress: () => layer.close("closed") })),
           news.map(one => createElement("div", { ...ui.at("news", { tone: one.tone }), key: one.key, ref: one === first ? answer : undefined, role: one.tone ? "alert" : "status" },
             createElement("p", ui.at("said"), ui.say(one.text)),
             one.quote !== undefined && createElement("blockquote", ui.at("quote"), one.quote),
@@ -229,8 +230,8 @@ export function openDialog<V extends Values>(ground: Ground, owner: Life, spec: 
     if (owner.ended) return;
     const lasting = draft.unkept.peek(), message = openLayer(ground, owner, { kind: "message", onClose: () => { if (messages.get(spec.key) === message) messages.delete(spec.key); }, draw: layer => [
       createElement("span", { class: "orbit" }, inLanguage(text, host.language.value), " "),
-      h(IconButton, { icon: "undo-2", label: words.again, words: "shown", onPress: () => { layer.close(); openDialog(ground, owner, spec); } }),
-      lasting && h(IconButton, { icon: "trash-2", label: words.discard, words: "shown", onPress: () => { draft.discard(); layer.close(); release(); } }),
+      h(Button, { icon: "undo-2", label: words.again, onPress: () => { layer.close(); openDialog(ground, owner, spec); } }),
+      lasting && h(Button, { icon: "trash-2", label: words.discard, onPress: () => { draft.discard(); layer.close(); release(); } }),
     ] });
     if (!message) return;
     messages.set(spec.key, message);
@@ -263,14 +264,14 @@ export function openDialog<V extends Values>(ground: Ground, owner: Life, spec: 
     for (const name of both) {
       const field = draft.fields[name], quote = quoteOf(field.stored.value);
       lines.push({ key: `both:${name}`, tone: "notice", text: quote === undefined ? words.both : words.bothTo, ...quote === undefined ? {} : { quote }, actions: [
-        h(IconButton, { icon: "check", label: words.mine, words: "shown", onPress: () => field.insist() }),
-        h(IconButton, { icon: "undo-2", label: words.theirs, words: "shown", onPress: () => field.yield() }),
+        h(Button, { icon: "check", label: words.mine, onPress: () => field.insist() }),
+        h(Button, { icon: "undo-2", label: words.theirs, onPress: () => field.yield() }),
       ] });
     }
     if (draft.unkept.value) lines.push({ key: "unkept", tone: "danger", text: words.unkept });
     if (newer.value && draft.changed.value) lines.push({ key: "newer", text: words.newer });
     if (resumed && draft.busy.value) lines.push({ key: "saving", text: words.saving });
-    if (restored.value && draft.changed.value) lines.push({ key: "restored", text: words.restored, actions: h(IconButton, { icon: "trash-2", label: words.discard, words: "shown", onPress: () => draft.discard() }) });
+    if (restored.value && draft.changed.value) lines.push({ key: "restored", text: words.restored, actions: h(Button, { icon: "trash-2", label: words.discard, onPress: () => draft.discard() }) });
     return lines;
   };
 
@@ -278,7 +279,7 @@ export function openDialog<V extends Values>(ground: Ground, owner: Life, spec: 
     kind: "dialog",
     draw: layer => h(Dialog, {
       title: spec.title, layer, place: spec.key.split(":")[0]!, width: spec.width, news: news(),
-      foot: spec.save && h(IconButton, { icon: "check", label: spec.save.label, words: "shown", tone: "strong", onPress: save }),
+      foot: spec.save && h(Button, { label: spec.save.label, tone: "main", onPress: save }),
     }, spec.draw({ fields: draft.fields, values: draft.values, changed: draft.changed, busy: draft.busy, layer })),
     onClose: reason => {
       draft.flush();

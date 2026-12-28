@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { remains, unfolds } from "../checks.ts";
+import { approaches, remains, unfolds } from "../checks.ts";
 import type { Bench } from "../gallery/bench.ts";
 import type { Proof } from "../kit/prove.ts";
 import { openIt, view } from "./dialog.ts";
@@ -11,7 +11,7 @@ export const parts: readonly Proof[] = [
     await screen.run(view);
     await screen.run(() => orbit.speak("en"));
     await openIt(screen);
-    assert.deepEqual(await unfolds(screen, ".orbit-dialog-head", "> button:last-child", "> button:last-child .orbit-icon-button-words"), []);
+    assert.deepEqual((await approaches(screen, ".orbit-dialog-head")).filter(one => one.moved.length || one.covered.length || one.under.length || one.words !== one.name), []);
   } },
   { name: "a broken component leaves its siblings in the same mount usable", async run({ screen }) {
     await screen.run(() => {
@@ -81,7 +81,7 @@ export const parts: readonly Proof[] = [
       const gallery = orbit.openGallery(orbit.host, orbit.box("all", "width:800px"));
       const frame = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)));
       await frame();
-      for (const shelf of gallery.shelves) if (shelf.example.press && shelf.part === "dialog") { shelf.element.querySelector("button")!.click(); await frame(); document.querySelector<HTMLElement>(".orbit-dialog-head .orbit-icon-button:last-of-type")!.click(); await frame(); }
+      for (const shelf of gallery.shelves) if (shelf.example.press && shelf.part === "dialog") { shelf.element.querySelector("button")!.click(); await frame(); document.querySelector<HTMLElement>(".orbit-dialog-head .orbit-unfolding-action:last-of-type")!.click(); await frame(); }
       gallery.end();
       orbit.clear();
     });

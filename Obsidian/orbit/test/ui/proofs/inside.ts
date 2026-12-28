@@ -27,7 +27,7 @@ export const inside: readonly Proof[] = [
       await screen.rest(80);
       assert.deepEqual([await screen.run(there, ".orbit-dialog"), await screen.run(() => orbit.kept.has("draft:task:inside"))], [false, false]);
       assert.match(await line(".orbit-layer[data-kind=message]") ?? "", /没有保存。这台设备存不下/);
-      await screen.click(await screen.at(".orbit-layer[data-kind=message] .orbit-icon-button"));
+      await screen.click(await screen.at(".orbit-layer[data-kind=message] .orbit-button"));
       await screen.rest(80);
       assert.equal(await value(), "Unsaved title");
     } finally {
