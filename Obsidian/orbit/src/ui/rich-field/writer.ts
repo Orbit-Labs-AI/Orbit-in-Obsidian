@@ -460,6 +460,7 @@ export abstract class Writer extends Component {
         options.send(text, {
           key,
           picks: going,
+          lapsed: [],
           base,
           action,
           question,

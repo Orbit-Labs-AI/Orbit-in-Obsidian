@@ -103,6 +103,7 @@ export type FieldOptions =
 export interface Sending {
   readonly key: string;
   readonly picks: readonly PickedItem[];
+  readonly lapsed: readonly PickedItem[];
   readonly base: DraftBase | undefined;
   readonly action: string;
   readonly question: SendingQuestion;
