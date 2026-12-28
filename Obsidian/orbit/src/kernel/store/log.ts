@@ -81,7 +81,8 @@ export class Log {
         for (const { draft, signal } of this.#queue) {
           if (signal?.aborted) break;
           const number = from + batch.length;
-          const act = { v: 1 as const, act: this.writer + "." + number, ...draft, ...(!this.#stored && !batch.length && this.mine && { after: this.mine }) };
+          const { v, ...rest } = draft;
+          const act = { v, act: this.writer + "." + number, ...rest, ...(!this.#stored && !batch.length && this.mine && { after: this.mine }) };
           const line = JSON.stringify(act) + "\n";
           size += bytes(line);
           if (batch.length && size > Math.min(FULL, this.#limit)) break;

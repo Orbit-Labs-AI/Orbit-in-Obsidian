@@ -83,7 +83,7 @@ export class Table {
         (row.first ??= new Map()).set(path, seen ? earlier(seen, chosen) : chosen);
       }
       if (twin) continue;
-      const removed = change.over && Object.hasOwn(change.over, path) ? change.over[path]!.map(this.name) : NONE;
+      const removed: readonly string[] = change.over && Object.hasOwn(change.over, path) ? change.over[path]!.map(this.name) : NONE;
       const heads = (row.heads.get(path) ?? []).filter(h => !removed.includes(this.name(h.stamp.act)) && this.name(h.stamp.act) !== this.name(stamp.act));
       const about = change.for && Object.hasOwn(change.for, path) ? change.for[path] : undefined;
       const keep = type?.apart && typeof value === "string", valid = this.accepts(path, value);
