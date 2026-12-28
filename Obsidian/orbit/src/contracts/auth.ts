@@ -24,6 +24,7 @@ export const troubles = ["offline", "silent", "busy", "turned-away", "keychain"]
 export const accounts = collection({
   id: "auth.accounts", feature: "auth.api-key", name: { zh: "模型账号", en: "Model accounts" }, key: { key: key("account") }, place: "device", shownAs: "label",
   fields: { provider, label, method: one(["api-key"]), state, revision: whole(1, Number.MAX_SAFE_INTEGER), checked: maybe(moment()), trouble: maybe(one(troubles)) },
+  quiet: ["state", "revision", "checked", "trouble"],
 });
 export type AccountKey = `account:${string}`;
 
