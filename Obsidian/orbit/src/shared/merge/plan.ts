@@ -1,6 +1,6 @@
 import { align, gaps, link, prose, word, words } from "./align.ts"
 import { each, pick, type Three, type Work } from "./types.ts"
-import { join, peers, type Part, type Row } from "./rows.ts"
+import { join, raw, peers, type Part, type Row } from "./rows.ts"
 
 type Region = Three<Row[]>
 const keys = (rows: Row[]) => rows.map(r => r.key)
@@ -8,7 +8,7 @@ const close = (r: Row, q: Row) => r.kind === q.kind && r.id === q.id && !r.liter
 const core = (s: string) => s.replace(/^(?:[>\s]*)(?:[-+*]|[\d\uFDD0]+[.)])\s+(?:\[.\]\s)?/u, "")
 const empty = (r: Row) => !core(r.text).trim()
 const blank = (r: Row) => !r.text.trim()
-const identical = (v: Region) => pick(...each(v, join))
+const identical = (v: Region) => pick(...each(v, join)) || pick(...each(v, raw))
 const slot = (v: Region, rows: Row[], clash = false): Part => ({ v, rows, clash })
 const ask = (v: Region) => slot(v, v[1], true)
 const kin = (r: Row, q: Row) => peers(r).includes(q)
@@ -16,7 +16,7 @@ function tie(group: Row[]) {
   for (const r of group) r.peers = group
 }
 
-function pair(base: Row[], own: Row[], work: Work, single: boolean) {
+function pair(base: Row[], own: Row[], work: Work, single: boolean, all: Row[], absent: Row[]) {
   const to = link(keys(base), keys(own), work)
   const used = new Set(to)
   const gone = base.filter((_, i) => to[i]! < 0), added = own.filter((_, i) => !used.has(i))
@@ -45,7 +45,7 @@ function pair(base: Row[], own: Row[], work: Work, single: boolean) {
         }
         return all.length && 2 * (terms(r).length - left.length) >= Math.min(all.length, terms(r).length)
       }
-      if (added.some(r => r !== b && rival(a, r)) || gone.some(r => r !== a && rival(b, r))) continue
+      if (all.some(r => r !== b && rival(a, r)) || absent.some(r => r !== a && rival(b, r))) continue
       const p = base.indexOf(a), q = own.indexOf(b)
       if (to.some((k, h) => k >= 0 && (p - h) * (q - k) <= 0)) continue
       to[p] = q
@@ -114,9 +114,61 @@ function added(v: Region, work: Work): Part[] {
   return parts
 }
 
-function changes(v: Region, work: Work, single: boolean) {
+function extras(v: Region, work: Work): Region | null {
+  const [old, a, b] = v
+  if (!old.some(r => !blank(r)) || !a.length || !b.length || identical(v)) return v
+  const x = link(keys(old), keys(a), work), y = link(keys(old), keys(b), work)
+  const shared = link(keys(a), keys(b), work), list = [...old]
+  const carries = (r: Row, q: Row) => {
+    const s = words(r.text), t = words(q.text)
+    return close(r, q) && s.length && (s.every((w, i) => t[i] === w) || align(s, t, work).filter(z => z >= 0).length * 3 >= s.length + t.length)
+  }
+  let offset = 0
+  for (const [j, k] of shared.entries()) {
+    if (k < 0 || blank(a[j]!) || x.includes(j) || y.includes(k)) continue
+    const gap = (to: number[], n: number) => {
+      let low = 0, high = old.length
+      to.forEach((p, i) => {
+        if (p < 0 || blank(old[i]!)) return
+        if (p < n) low = i + 1
+        else high = Math.min(high, i)
+      })
+      return [low, high] as const
+    }
+    const [l, h] = gap(x, j), [m, n] = gap(y, k)
+    if (l !== h && m !== n) {
+      if (l >= n || m >= h) return null
+      const p = Math.max(l, m)
+      let r = -1, best = 0
+      for (let i = p; i < Math.min(h, n); i++) if (carries(old[i]!, a[j]!)) {
+        const score = align(words(old[i]!.text), words(a[j]!.text), work).filter(k => k >= 0).length
+        if (score > best) { best = score; r = i }
+      }
+      if (r >= 0 && !a.slice(j + 1).some((q, i) => shared[i+j+1]! < 0 && carries(old[r]!, q)) && !b.slice(k + 1).some((q, i) => !shared.includes(i+k+1) && carries(old[r]!, q))) list[r + offset] = a[j]!
+      else if (r < 0 && j === k && shared[j + 1] === k + 1 && old.some(q => carries(q, a[j + 1]!)))
+        list.splice(p + offset++, 0, a[j]!)
+      continue
+    }
+    if (l > n || m > h) return null
+    const at = Math.max(l, m)
+    if (l !== h || m !== n) {
+      const own = l === h ? b : a
+      const rival = own.filter((r, i) => !blank(r) && (own === a ? shared[i]! < 0 : !shared.includes(i)))
+      const matches = old.some(r => rival.some(q => carries(r, q)))
+      if (rival.length && !matches) return null
+    }
+    list.splice(at + offset++, 0, a[j]!)
+  }
+  return [list, a, b]
+}
+
+function changes(region: Region, work: Work, single: boolean, remaining: Row[][]) {
+  const extra = extras(region, work)
+  if (!extra) return [ask(region)]
+  const v = extra
   const [base, a, b] = v
-  const x = pair(base, a, work, single), y = pair(base, b, work, single)
+  if (base.every(blank) && !identical(v)) return added(v, work)
+  const x = pair(base, a, work, single, remaining[0]!, remaining[2]!), y = pair(base, b, work, single, remaining[1]!, remaining[3]!)
   const left = borders(x.to, a.length), right = borders(y.to, b.length)
   const out: Part[] = []
   let pos: Three<number> = [0, 0, 0]
@@ -135,8 +187,12 @@ function changes(v: Region, work: Work, single: boolean) {
     }
     if (line) {
       const key = pick(...each(own, rows => rows[0]!.key))
-      if (key && old[0]!.num === undefined) return out.push(slot(own, own[key]))
-      if (x.sure.has(p) && y.sure.has(p)) {
+      if (key) {
+        const fixed = [mine[0]!, other[0]!].find(r => r.fixed)
+        if (!fixed) return out.push(slot(own, own[key]))
+        if (key !== 2 || mine[0]!.key !== other[0]!.key) return out.push(slot(own, [{ ...fixed, text: own[key][0]!.text }]))
+      }
+      if (mine[0]!.rank === other[0]!.rank && x.sure.has(p) && y.sure.has(p)) {
         const [u, w] = [mine[0]!, other[0]!], flip = !work.local && w.text < u.text
         const [b, o, t] = each(own, join)
         const result = prose(flip ? [b, t, o] : [b, o, t], work)
@@ -150,6 +206,13 @@ function changes(v: Region, work: Work, single: boolean) {
     if (!u || !w) continue
     put([i, u[0], w[0]])
     put([i, u[1], w[1]])
+  }
+  if (base.length && repeated([a, b, out.flatMap(p => p.rows)]).size) {
+    const seen = new Set<string>()
+    for (const r of out.flatMap(p => p.rows)) {
+      if (seen.has(r.key) && [a, b].every(list => list.filter(q => q.key === r.key).length === 1)) return [ask(region)]
+      seen.add(r.key)
+    }
   }
   return out
 }
@@ -170,12 +233,14 @@ export function plan(v: Region, work: Work, lines: boolean): Part[] {
   const [base, a, b] = v
   const x = link(keys(base), keys(a), work), y = link(keys(base), keys(b), work)
   const repeats = repeated(v)
+  const unused = (list: Row[], to: number[]) => { const seen = new Set(to); return list.filter((_, i) => !seen.has(i)) }
+  const remaining = [unused(a, x), unused(b, y), base.filter((_, i) => x[i]! < 0), base.filter((_, i) => y[i]! < 0)]
   let pos: Three<number> = [0, 0, 0]
   const result: Part[] = []
   for (let i = 0; i <= base.length; i++) {
     const j = x[i] ?? a.length, k = y[i] ?? b.length
     const r = base[i], u = a[j], w = b[k]
-    if (r && (!u || !w || r.text !== u.text || r.text !== w.text || repeats.has(r.key))) continue
+    if (r && (!u || !w || r.text !== u.text && r.raw !== u.raw || r.text !== w.text && r.raw !== w.raw || repeats.has(r.key) && !v[0].some(row => row.kind === "#") || (!lines && !r.literal && blank(r)))) continue
     const at = [i, j, k]
     if (at.some((n, s) => n !== pos[s])) {
       const seg = each(v, (list, s) => list.slice(pos[s], at[s]))
@@ -183,8 +248,9 @@ export function plan(v: Region, work: Work, lines: boolean): Part[] {
       const literal = seg.map(rows => rows.some(row => row.literal))
       const block = lines || literal[0] || (literal[1] && literal[2]) || seg.some(rows => rows.some(q => q.unsafe))
       if (side && (block || !seg[0].length)) result.push(slot(seg, seg[side]))
-      else if (block || repeated(seg).size) result.push(ask(seg))
-      else for (const part of changes(seg, work, v.every(s => s.length === 1))) result.push(part)
+      else if (!side && seg[0].some(q => q.kind === "#") && seg[1].length > seg[0].length && seg[2].length > seg[0].length) result.push(ask(seg))
+      else if (block || !side && repeated(seg).size) result.push(ask(seg))
+      else for (const part of changes(seg, work, v.every(s => s.length === 1), remaining)) result.push(part)
     }
     if (r && u && w) {
       tie([r, u, w])

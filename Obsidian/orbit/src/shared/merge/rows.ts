@@ -4,7 +4,7 @@ import { word } from "./align.ts"
 
 export type Row = {
   text: string; raw: string; key: string; rank: number; kind: string; literal: boolean
-  index: number; side: number; source: Row[]; peers: Row[]; id?: string; num?: number; list?: Row[]
+  index: number; place?: number; side: number; source: Row[]; peers: Row[]; id?: string; num?: number; list?: Row[]
   fixed?: boolean; unsafe?: boolean
 }
 export type Part = { v: Three<Row[]>; rows: Row[]; clash: boolean; held?: boolean }
@@ -28,18 +28,19 @@ export function read(text: string, side: number, markdown: boolean) {
     const { line, endLine } = tree.locate(b), r = rows[line]
     if (!r) continue
     if (b.kind === "heading") { r.rank = b.level; r.kind = "#" }
-    if (b.kind === "item") r.kind = "-"
+    if (b.kind === "item") { r.kind = "-"; r.rank = 7 + /^[>\s]*/.exec(r.text)![0].length }
     if (b.kind === "list" && b.ordered) {
       const list: Row[] = []
       for (const item of b.children) if (item.kind === "item" && item.number !== null) {
         const row = rows[tree.locate(item).line]!
         row.num = item.number
+        row.place = list.length
         row.list = list
         list.push(row)
       }
     }
     if (b.kind === "code" || b.kind === "formula" || b.kind === "html" || b.kind === "comment") {
-      for (let i = line; i <= endLine; i++) rows[i]!.literal = true
+      for (let i = line; i <= endLine && i < rows.length; i++) rows[i]!.literal = true
       r.unsafe = (b.kind === "code" && !b.closed) || tree.issues.some(issue => issue.block === b)
     }
     if (b.kind === "table") {
@@ -58,10 +59,12 @@ export function read(text: string, side: number, markdown: boolean) {
 }
 
 export function count(lists: Three<Row[]>) {
-  const [old, a, b] = each(lists, list => {
+  const starts = new Map<string, number>()
+  const [old, a, b] = each(lists, (list, s) => {
     const known = new Map<string, Set<number>>()
     for (const row of list) if (row.num !== undefined) {
       const key = uncount(row.text), numbers = known.get(key) ?? new Set()
+      if (!s && row.list) starts.set(key, row.list[0]!.num!)
       numbers.add(row.num)
       known.set(key, numbers)
     }
@@ -70,9 +73,10 @@ export function count(lists: Three<Row[]>) {
   for (const [s, list] of lists.entries()) {
     const mine = s === 1 ? a : b, other = s === 1 ? b : a
     const gone = new Set([...old].flatMap(([k, ns]) => mine.has(k) ? [] : [...ns]))
-    for (const r of list) if (r.list && r.num !== undefined) {
-      const key = uncount(r.text), prev = r.list[r.list.indexOf(r) - 1]
-      const auto = prev ? r.num === prev.num! + 1 : r.num === 1
+    for (const r of list) if (r.literal && old.has(uncount(r.text))) r.key = uncount(r.text)
+    else if (r.list && r.num !== undefined) {
+      const key = uncount(r.text), prev = r.list[r.place! - 1]
+      const auto = prev ? r.num === prev.num! + 1 : r.num === 1 || r.num === starts.get(key)
       r.fixed = !!s && !auto && !(old.get(key) ?? gone).has(r.num) && (old.has(key) || !other.has(key))
       if (!r.fixed) r.text = key
       r.key = word(key) ? key : r.raw
@@ -95,7 +99,7 @@ function numbered(list: Row[]) {
   const moved = src.some(g => g.some(r => !r.side) && new Set(g.map(r => r.num)).size > 1)
   return list.map((r, i) => {
     const g = src[i]!, same = g.every(p => p.num === r.num)
-    const follows = g.map(p => p.list?.[p.list.indexOf(p) - 1]?.num).filter(v => v !== undefined)
+    const follows = g.map(p => p.list?.[p.place! - 1]?.num).filter(v => v !== undefined)
     if (r.fixed || (same && follows.some(v => v! + 1 !== r.num) && (!moved || !follows.includes(r.num! - 1)))) n = r.num!
     return n++
   })

@@ -1,6 +1,6 @@
 export type Kind = "note" | "text" | "lines" | "json" | "canvas"
 export type Origin = "given" | "missing" | "unrelated"
-export type Versions = { base: string | null; ours: string; theirs: string; unrelated?: boolean }
+export type Versions = { base: string | null; ours: string; theirs: string; unrelated?: boolean; tasks?: import("./tasks.ts").Tasks }
 export type Pointer = (string | { id: string; title?: string })[]
 export type Dispute = {
   kind: "text" | "frontmatter" | "json"

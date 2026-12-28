@@ -1,4 +1,5 @@
 import { each, pick, type Clash, type Draft, type Kind, type Result, type Three, type Versions, type Work } from "./types.ts"
+import { context } from "./tasks.ts"
 import { structured, jsonChoice } from "./json.ts"
 import { header } from "./note.ts"
 import { mergeText } from "./text.ts"
@@ -51,7 +52,7 @@ export function preview(kind: Kind, input: Versions): Result {
   return run(kind, input, true)
 }
 
-function run(kind: Kind, { base, ours, theirs, unrelated }: Versions, local: boolean): Result {
+function run(kind: Kind, { base, ours, theirs, unrelated, tasks }: Versions, local: boolean): Result {
   const work = { steps: 0, local }
   let origin: Result["origin"] = base === null ? "missing" : unrelated ? "unrelated" : "given"
   const done = (text: string, clashes: Clash[] = []): Result => ({ text, clashes, origin, steps: work.steps })
@@ -72,9 +73,9 @@ function run(kind: Kind, { base, ours, theirs, unrelated }: Versions, local: boo
     if (!json && covers(v[2], v[1])) return done(second)
     return hold(origin)
   }
-  if (kind === "note" && v.some(s => s.includes("<!-- orbit-tasks:"))) return hold("managed")
-  const draft = body(v, kind, work)
-  if (!draft) return hold("unsafe")
+  const managed = kind === "note" && v.some(s => s.includes("<!-- orbit-tasks:"))
+  const draft = managed ? tasks?.codec.mergeTaskNotes(...v, context(tasks.path, work, rows => body(rows, kind, work))) : body(v, kind, work)
+  if (!draft) return hold(managed ? "managed" : "unsafe")
   const bom = first.startsWith("\uFEFF") ? "\uFEFF" : "", cr = first.includes("\r\n")
   const show = (s: string) => cr ? s.replaceAll("\n", "\r\n") : s
   const text = bom + show(draft.text)
@@ -83,6 +84,6 @@ function run(kind: Kind, { base, ours, theirs, unrelated }: Versions, local: boo
     const pos = locate(text, at(c.from), at(c.to))
     if (c.pointer) pos.quote = local || (c.ours && (!c.theirs || c.ours < c.theirs)) ? c.ours : c.theirs
     const a = c.pointer ? c.ours : show(c.ours), b = c.pointer ? c.theirs : show(c.theirs)
-    return { ...c, ...pos, ours: swap ? b : a, theirs: swap ? a : b, reason: c.reason ?? (!a || !b ? "deletion" : "changed") }
+    return { ...c, ...pos, ours: swap ? b : a, theirs: swap ? a : b, reason: managed ? "managed" : c.reason ?? (!a || !b ? "deletion" : "changed") }
   }))
 }

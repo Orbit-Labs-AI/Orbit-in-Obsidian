@@ -1,4 +1,4 @@
-import { end, tokens, word, words } from "./align.ts"
+import { align, end, gaps, tokens, word, words } from "./align.ts"
 import { join, peers, type Part, type Row } from "./rows.ts"
 
 function phrases(rows: Row[], pauses = false) {
@@ -23,8 +23,8 @@ function hold(p: Part) {
   p.rows = p.v[1]
 }
 
-export function preserve(all: Part[]) {
-  const parts = all.filter(p => join(p.v[0]) !== join(p.v[1]) || join(p.v[0]) !== join(p.v[2]))
+export function preserve(all: Part[], lines: boolean) {
+  const parts = lines ? all.filter(p => p.rows[0]?.side !== 0) : all
   const counts = new Map<string, number[]>()
   const replaced = [new Set<string>(), new Set<string>(), new Set<string>()]
   const spokenBy = parts.map(p => {
@@ -52,19 +52,23 @@ export function preserve(all: Part[]) {
     }
   }
   const disputes = parts.filter(p => p.clash).map(p => [spoken(p.v[0]), spoken(p.v[2])] as const)
-  if (!disputes.length) return
+  if (!disputes.length || lines) return
   let current = spoken(parts.flatMap(p => p.rows))
   for (const p of parts) {
     if (join(p.rows) === join(p.v[1]) || p.v.flat().some(r => r.literal)) continue
-    const left = words(join(p.rows))
-    const runs = phrases(p.v[1], true).flatMap(group => {
+    const left = words(join(p.rows)), mine = words(join(p.v[1]))
+    const lost = [...gaps(align(mine, left, {local: true, steps: 0}), left.length)].flatMap(([a,b,c,d]) => c === d ? mine.slice(a,b) : [])
+    const nearby = parts.some(q => q.clash && Math.abs((q.v[1][0]?.index ?? Infinity) - (p.v[1][0]?.index ?? 0)) <= 2)
+    const runs = phrases(p.v[1], nearby).flatMap(group => {
       const n = Math.max(4, Math.ceil(group.length / 2))
       return group.length < 2 || group.length > 1000 ? [] : [group, ...group.slice(n).map((_, i) => group.slice(i, i + n)), group.slice(-n)]
     })
+    if (lost.length >= 2) runs.push(lost)
+    for (const [, other] of disputes) for (const line of other.split("\n")) if (spoken(p.v[1]).includes(line)) runs.push(line.trim().split(" "))
     if (runs.some(run => {
       const key = phrase(run)
-      return !current.includes(key) && run.filter(w => !left.includes(w)).length * 2 >= run.length &&
-        disputes.some(([base, other]) => !base.includes(key) && other.includes(key))
+      return !current.includes(key) && ((p.clash && spoken(p.v[2]).includes(key)) ||
+        run.filter(w => lost.includes(w)).length * 2 >= run.length && disputes.some(([base, other]) => !base.includes(key) && other.includes(key)))
     })) {
       hold(p)
       current += "\n" + spoken(p.rows)
