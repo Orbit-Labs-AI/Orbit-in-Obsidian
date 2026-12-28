@@ -1,4 +1,4 @@
-import { createElement } from "preact";
+import { createElement, createRef } from "preact";
 import { component } from "../../component.ts";
 import { Icon } from "../../icon.ts";
 import { px } from "../../place.ts";
@@ -50,7 +50,7 @@ const KIND_WORDS: Readonly<Record<BlockKind, Words>> = {
 export const InteractiveBlock = component({
   id: "interactive-block",
   name: ["交互块", "Interactive block"],
-  purpose: ["嵌入笔记或讨论里的结构化块框架：类型与状态头、限高可滚动主体、明确操作与出处底栏、离线与错态回退、导出冻结快照。", "Structured inline block frame for notes and threads: kind and state header, height-capped scrollable body, explicit action and provenance footer, offline and error fallbacks, and frozen export view."],
+  purpose: ["嵌入笔记或讨论里等待确认或展示变化的结构化区块：上下两条细线、Agent 标记与名称、末尾操作、离线与错态回退、导出冻结快照。", "Inline block for notes and threads with one hairline above and one below, the agent's sign and name, actions at the end, offline and error fallbacks, and frozen export view."],
   props: {
     kind: s.choice("approval", "decision", "link", "view", "form"),
     title: s.words(),
@@ -96,7 +96,25 @@ export const InteractiveBlock = component({
     empty: ["空结果时的块内空状态", "Empty query inline EmptyState"],
     frozen: ["导出 PDF/Word 时的静态冻结快照", "Frozen static snapshot for export and GitHub"],
   },
-}, ui => ({ kind, title, state: blockState, stateLabel, by, actions, onStop, onUndo, onRetry, onEditSource, error, empty, primary, secondary, maxBodyPx, frozenNote, children }) => {
+}, ui => {
+  const rootRef = createRef<HTMLElement>();
+  let focusOnStop = false;
+
+  ui.drawn(() => {
+    if (!focusOnStop || ui.props.peek().state === "streaming") return;
+    focusOnStop = false;
+    const root = rootRef.current;
+    if (!root) return;
+    const target = root.querySelector<HTMLElement>("button:not([disabled])") ?? root;
+    target.focus();
+  });
+
+  const handleStop = () => {
+    focusOnStop = true;
+    ui.props.peek().onStop?.();
+  };
+
+  return ({ kind, title, state: blockState, stateLabel, by, actions, onStop, onUndo, onRetry, onEditSource, error, empty, primary, secondary, maxBodyPx, frozenNote, children }) => {
   const lang = ui.host.language.value;
   const isFrozen = blockState === "frozen";
   const quietSecondary = secondary?.slice(0, 2) ?? [];
@@ -141,6 +159,8 @@ export const InteractiveBlock = component({
 
   return createElement("section", {
     ...ui.at(undefined, { kind, state: blockState }),
+    ref: rootRef,
+    tabIndex: -1,
     "aria-labelledby": `${ui.id("kind")} ${ui.id("title")}`,
     "aria-busy": blockState === "streaming" || undefined,
   },
@@ -156,7 +176,7 @@ export const InteractiveBlock = component({
         icon: "square",
         label: ["停止", "Stop"],
         tone: "quiet",
-        onPress: onStop,
+        onPress: handleStop,
       }),
       blockState === "offline" && onRetry && createElement(Button, {
         icon: "refresh-cw",
@@ -199,4 +219,5 @@ export const InteractiveBlock = component({
         blocked: primary.blocked,
         onPress: primary.onPress,
       }))));
+  };
 });

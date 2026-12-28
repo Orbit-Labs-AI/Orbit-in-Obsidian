@@ -49,6 +49,7 @@ export const FailedState = component({
     details: ["技术详情", "Technical details"],
     copy: ["复制详情", "Copy details"],
     copied: ["已复制", "Copied"],
+    copyFailed: ["复制失败", "Copy failed"],
   },
   role: "region",
   keys: [
@@ -64,28 +65,49 @@ export const FailedState = component({
   },
 }, ui => {
   const expanded = state(ui.props.peek().detailsOpen);
-  const copied = state(false);
+  const copyStatus = state<"idle" | "copied" | "failed">("idle");
   let clearCopied: (() => void) | null = null;
 
-  const copyDetails = () => {
+  const markCopy = (next: "copied" | "failed") => {
+    if (ui.life.ended) return;
+    copyStatus.value = next;
+    clearCopied?.();
+    clearCopied = ui.life.after(2000, () => {
+      copyStatus.value = "idle";
+      clearCopied = null;
+    });
+  };
+
+  const copyDetails = async () => {
     const { details, onCopy } = ui.props.peek();
     if (!details) return;
     const text = formatFailureDetails(details);
-    if (onCopy) {
-      onCopy(text);
-    } else {
+    try {
+      if (onCopy) {
+        await Promise.resolve(onCopy(text));
+        markCopy("copied");
+        return;
+      }
       const clip = ui.ground.win.peek().navigator?.clipboard;
-      if (clip && typeof clip.writeText === "function") void clip.writeText(text).catch(error => ui.ground.report(error));
+      if (!clip || typeof clip.writeText !== "function") {
+        markCopy("failed");
+        return;
+      }
+      await clip.writeText(text);
+      markCopy("copied");
+    } catch {
+      markCopy("failed");
     }
-    copied.value = true;
-    clearCopied?.();
-    clearCopied = ui.life.after(2000, () => { copied.value = false; clearCopied = null; });
   };
 
   return ({ cause, tone, density, live, retry, exits, details }) => {
     const quiet = exits?.slice(0, 2) ?? [];
     const hasActions = Boolean(retry) || quiet.length > 0;
     const detailText = details ? formatFailureDetails(details) : "";
+    const status = copyStatus.value;
+    const copyIcon = status === "copied" ? "check" : status === "failed" ? "circle-alert" : "copy";
+    const copyLabel = status === "copied" ? ui.words("copied") : status === "failed" ? ui.words("copyFailed") : ui.words("copy");
+
     return createElement("div", {
       ...ui.at(undefined, { tone, density }),
       role: live,
@@ -124,8 +146,8 @@ export const FailedState = component({
         createElement("pre", ui.at("raw"), detailText),
         createElement("div", ui.at("copy"),
           createElement(UnfoldingAction, {
-            icon: copied.value ? "check" : "copy",
-            label: copied.value ? ["已复制", "Copied"] : ["复制详情", "Copy details"],
+            icon: copyIcon,
+            label: copyLabel,
             words: "shown",
             onPress: copyDetails,
           })))));

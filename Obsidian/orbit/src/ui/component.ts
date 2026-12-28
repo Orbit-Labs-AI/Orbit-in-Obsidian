@@ -43,6 +43,8 @@ export type Example = {
   readonly draw: (ground: Ground, life: Life) => Child;
   /** The component itself comes after a press on the first button. */
   readonly press?: true;
+  /** Height of the view into which the example is mounted, as a pane has one. */
+  readonly height?: string;
 };
 export const Standing = createContext<Ground | null>(null);
 

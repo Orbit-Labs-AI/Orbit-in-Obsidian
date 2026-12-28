@@ -1,5 +1,5 @@
-import { createElement } from "preact";
-import { component, state } from "../../component.ts";
+import { createElement, createRef } from "preact";
+import { component, derived, state } from "../../component.ts";
 import { s } from "../../schema.ts";
 import { asWritten, type Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
@@ -56,6 +56,8 @@ export const LoadingState = component({
     "timed-out": ["超时后转为失败态并可重试", "Timed out into Failed state with Retry"],
   },
 }, ui => {
+  const rootRef = createRef<HTMLElement>();
+  const contentRef = createRef<HTMLElement>();
   const initialStage = (): LoadingStage => {
     const { delay, slowAfter, deadline } = ui.props.peek();
     if (deadline > 0 && delay >= deadline) return "timed-out";
@@ -66,10 +68,17 @@ export const LoadingState = component({
   const stage = state<LoadingStage>(initialStage());
   const announce = state(ui.props.peek().delay === 0 && ui.props.peek().slowAfter === 0);
   const runVersion = state(0);
+  let focusAfterRetry = false;
+
+  const timing = derived(() => {
+    const { delay, slowAfter, deadline } = ui.props.value;
+    return `${delay}:${slowAfter}:${deadline}`;
+  });
 
   ui.life.effect(() => {
     runVersion.value;
-    const { delay, slowAfter, deadline } = ui.props.value;
+    timing.value;
+    const { delay, slowAfter, deadline } = ui.props.peek();
     const ends: (() => void)[] = [];
     const startStage: LoadingStage = deadline > 0 && delay >= deadline ? "timed-out" : delay > 0 ? "grace" : slowAfter === 0 ? "slow" : "active";
     stage.value = startStage;
@@ -104,53 +113,76 @@ export const LoadingState = component({
     return () => { for (const end of ends) end(); };
   });
 
+  ui.drawn(() => {
+    if (!focusAfterRetry || stage.peek() === "timed-out") return;
+    focusAfterRetry = false;
+    const target = contentRef.current?.querySelector<HTMLElement>(
+      "textarea:not([disabled]), input:not([disabled]):not([type='hidden']), [contenteditable='true'], button:not([disabled]), [tabindex]:not([tabindex='-1'])",
+    ) ?? rootRef.current;
+    target?.focus();
+  });
+
   const retry = () => {
+    focusAfterRetry = true;
     runVersion.value = runVersion.peek() + 1;
     ui.props.peek().onRetry?.();
   };
 
-  return ({ kind, shape, count, label, status, done, total, progress, onCancel, onRetry, children }) => {
+  return ({ kind, shape, count, label, status, done, total, progress, onCancel, children }) => {
     const now = stage.value;
-    if (now === "timed-out") {
-      return createElement("div", ui.at(undefined, { kind, stage: now }),
-        createElement(FailedState, {
-          density: kind === "inline" ? "inline" : "page",
-          cause: ["等待时间过长，未能完成加载。", "Loading took too long and did not finish."],
-          retry: { label: ["重试", "Retry"], onPress: retry },
-          exits: onCancel ? [{ label: ["取消", "Cancel"], onPress: onCancel }] : undefined,
-        }));
-    }
-
     const visible = now !== "grace";
     const pct = progressPercent(done, total, progress);
     const countText: Words | null = done !== undefined && total !== undefined ? asWritten(`${done} / ${total}`) : null;
-    const statusWords = status ?? (now === "slow" ? ["仍在处理，可以继续等待或取消。", "Still working — wait a moment or cancel."] : label);
+    const statusWords = status ?? (now === "slow" ? ui.words("slow") : label);
     const items = clampSkeletonCount(count);
 
     if (kind === "line") {
       return createElement("div", {
         ...ui.at(undefined, { kind, stage: now, visible }),
-        "aria-busy": true,
+        ref: rootRef,
+        tabIndex: -1,
+        "aria-busy": now !== "timed-out" || undefined,
       },
-      visible && createElement("div", {
-        ...ui.at("track", { determinate: pct !== null }),
-        role: "progressbar",
-        "aria-valuemin": pct !== null ? 0 : undefined,
-        "aria-valuemax": pct !== null ? 100 : undefined,
-        "aria-valuenow": pct !== null ? pct : undefined,
-        "aria-labelledby": ui.id("sr"),
-      },
-      createElement("span", { ...ui.at("fill"), style: pct !== null ? { inlineSize: `${pct}%` } : undefined })),
-      createElement("span", { class: "orbit", id: ui.id("sr"), "data-unseen": "", role: "status", "aria-live": "polite" }, announce.value ? ui.say(statusWords) : ""),
-      now === "slow" && createElement("div", ui.at("slow"),
-        createElement("span", ui.at("status"), ui.say(statusWords)),
-        countText && createElement("span", ui.at("count"), ui.say(countText)),
-        onCancel && createElement(Button, { label: ["取消", "Cancel"], tone: "quiet", onPress: onCancel })),
-      children && createElement("div", ui.at("content"), children));
+      now === "timed-out"
+        ? createElement(FailedState, {
+          key: "failed",
+          density: "inline",
+          cause: ui.words("timeout"),
+          retry: { label: ui.words("retry"), onPress: retry },
+          exits: onCancel ? [{ label: ui.words("cancel"), onPress: onCancel }] : undefined,
+        })
+        : [
+          visible && createElement("div", {
+            ...ui.at("track", { determinate: pct !== null }),
+            key: "track",
+            role: "progressbar",
+            "aria-valuemin": pct !== null ? 0 : undefined,
+            "aria-valuemax": pct !== null ? 100 : undefined,
+            "aria-valuenow": pct !== null ? pct : undefined,
+            "aria-labelledby": ui.id("sr"),
+          },
+          createElement("span", { ...ui.at("fill"), style: pct !== null ? { inlineSize: `${pct}%` } : undefined })),
+          createElement("span", { class: "orbit", key: "sr", id: ui.id("sr"), "data-unseen": "", role: "status", "aria-live": "polite" }, announce.value ? ui.say(statusWords) : ""),
+          now === "slow" && createElement("div", { ...ui.at("slow"), key: "slow" },
+            createElement("span", ui.at("status"), ui.say(statusWords)),
+            countText && createElement("span", ui.at("count"), ui.say(countText)),
+            onCancel && createElement(Button, { label: ui.words("cancel"), tone: "quiet", onPress: onCancel })),
+        ],
+      children && createElement("div", { ...ui.at("content"), key: "content", ref: contentRef }, children));
+    }
+
+    if (now === "timed-out") {
+      return createElement("div", { ...ui.at(undefined, { kind, stage: now }), ref: rootRef, tabIndex: -1 },
+        createElement(FailedState, {
+          density: kind === "inline" ? "inline" : "page",
+          cause: ui.words("timeout"),
+          retry: { label: ui.words("retry"), onPress: retry },
+          exits: onCancel ? [{ label: ui.words("cancel"), onPress: onCancel }] : undefined,
+        }));
     }
 
     if (!visible) {
-      return createElement("div", { ...ui.at(undefined, { kind, stage: now }), "aria-busy": true },
+      return createElement("div", { ...ui.at(undefined, { kind, stage: now }), ref: rootRef, tabIndex: -1, "aria-busy": true },
         createElement("span", { class: "orbit", "data-unseen": "", role: "status", "aria-live": "polite" }));
     }
 
@@ -185,20 +217,20 @@ export const LoadingState = component({
           createElement("span", { ...ui.at("bar", { meta: true }), style: { inlineSize: "64px" } }))));
     };
 
-    return createElement("div", { ...ui.at(undefined, { kind, stage: now }), "aria-busy": true },
+    return createElement("div", { ...ui.at(undefined, { kind, stage: now }), ref: rootRef, tabIndex: -1, "aria-busy": true },
       createElement("span", { class: "orbit", "data-unseen": "", role: "status", "aria-live": "polite" }, announce.value ? ui.say(statusWords) : ""),
       kind === "inline"
         ? createElement("div", ui.at("inline"),
           createElement(StateMark, { state: "running", words: "none" }),
           createElement("span", ui.at("status"), ui.say(statusWords)),
           countText && createElement("span", ui.at("count"), ui.say(countText)),
-          now === "slow" && onCancel && createElement(Button, { label: ["取消", "Cancel"], tone: "quiet", onPress: onCancel }))
+          now === "slow" && onCancel && createElement(Button, { label: ui.words("cancel"), tone: "quiet", onPress: onCancel }))
         : [
           drawSkeleton(),
           now === "slow" && createElement("div", ui.at("slow"),
             createElement("span", ui.at("status"), ui.say(statusWords)),
             countText && createElement("span", ui.at("count"), ui.say(countText)),
-            onCancel && createElement(Button, { label: ["取消", "Cancel"], tone: "quiet", onPress: onCancel })),
+            onCancel && createElement(Button, { label: ui.words("cancel"), tone: "quiet", onPress: onCancel })),
         ]);
   };
 });
