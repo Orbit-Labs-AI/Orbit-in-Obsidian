@@ -109,12 +109,12 @@ test("a part catches up with everything it missed, if it asks for the past", asy
   await add(5);
   await world.finish(mac.orbit.still());
   strictEqual(index.size, 5);
-  await world.finish(mac.orbit.me.call(switchModule, { module: "index", on: false, for: "me" }));
+  await world.finish(mac.orbit.me.call(switchModule, { module: "index", on: false, for: "person" }, { press: mac.orbit.press() }));
   await add(20);
   await mac.close(); await mac.open();
   await add(3);
   strictEqual(index.size, 5, "it is off");
-  await world.finish(mac.orbit.me.call(switchModule, { module: "index", on: true, for: "me" }));
+  await world.finish(mac.orbit.me.call(switchModule, { module: "index", on: true, for: "person" }, { press: mac.orbit.press() }));
   await world.finish(mac.orbit.still());
   strictEqual(index.size, 28);
 });

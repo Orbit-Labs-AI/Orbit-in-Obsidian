@@ -3,9 +3,9 @@ import { Follows, type KeptFollows } from "./follow.ts";
 import { options, views, type Collection, type Contract, type Follow, type Gesture, type Given, type Setting, type Happened, type Module, type Operation, type Point, type Rec, type Service, type Signal, type Stamp } from "./declare.ts";
 import { Gate, HOPS, type Call, type Caller, type Doing, type Eye, type Guard, type May, type Options, type Rule } from "./gate.ts";
 import { writeWhole, type Host } from "./store/host.ts";
-import { doings, own, settings } from "./own.ts";
+import { deviceSettings, doings, own, settings } from "./own.ts";
 import { Part, type Alive, type Around, type Ends } from "./part.ts";
-import { Refusal } from "./store/schema.ts";
+import { Refusal, type Json } from "./store/schema.ts";
 import { memory, Store, type Head, type Query } from "./store/store.ts";
 import { Work, type Lane, type Jobs } from "./work.ts";
 import type { AnyCollection, Archive, Difference, KeyOf, Look } from "./store/record.ts";
@@ -121,16 +121,13 @@ export class Orbit {
     this.work = new Work(host.clock, (where, error) => this.report(where, error));
     this.store = new Store(host, this.work, device, this.#stop.signal, (act, past) => this.#follows.news(act, past));
     this.#follows = new Follows(this.store, this.work, (by, via, cause, signal, key) => this.#speaker({ by, via, cause, signal, hops: cause.hops ?? 0 }, key), (where, error) => this.report(where, error));
-    const find = (name: string): Collection<any> | undefined => [...this.#parts.values()].flatMap(part => part.of.collections ?? []).find(of => of.name === name);
-    this.#gate = new Gate(this.store, host, (where, error) => this.report(where, error), name => {
-      const of = find(name);
-      if (!of) throw new Refusal("unknown", `no collection "${name}"`);
-      return of;
-    });
+    const collections = new Map<string, AnyCollection>();
+    const find = (name: string) => collections.get(name);
+    this.#gate = new Gate(this.store, host, (where, error) => this.report(where, error), find);
     this.store.admit(act => this.#gate.admit(act));
     this.me = this.stay(this.as({ person }, "window"), this.#stop.signal);
-    const check = (module: string, name: string, value: unknown): unknown => {
-      const setting = options(this.part(module).of).find(([id]) => id === name)?.[1];
+    const check = (module: string, name: string, value: Json): Json => {
+      const setting = options(this.part(module).of).find(([id]) => id === name || module + "." + id === name)?.[1];
       if (!setting) throw new Refusal("invalid", `"${module}" has no setting "${name}"`);
       return value === null ? null : setting.type.check(value, name);
     };
@@ -142,6 +139,10 @@ export class Orbit {
     };
     for (const module of [kernel, ...modules]) {
       if (this.#parts.has(module.of.id)) throw new Error(`two parts are called ${module.of.id}`);
+      for (const of of module.of.collections ?? []) {
+        if (collections.has(of.name)) throw new Error(`two collections are called ${of.name}`);
+        collections.set(of.name, of);
+      }
       const part = new Part(around, module);
       this.#parts.set(module.of.id, part);
       this.#gate.add(part, Object.values(module.of.operations ?? {}), module.of.guards ?? false);
@@ -189,9 +190,13 @@ export class Orbit {
       await this.host.local.remove(file);
     }
     await this.store.load(settings);
+    await this.store.load(deviceSettings);
     this.#apply();
     await Promise.allSettled([...this.#parts.values()].filter(part => part.on && part.of.guards).map(part => part.start()));
-    this.store.live(settings, {}, () => this.#apply(), this.#stop.signal);
+    for (const table of [settings, deviceSettings]) this.store.live(table, {}, () => {
+      this.#apply();
+      this.rightsChanged();
+    }, this.#stop.signal);
     this.host.disk.watch(path => void this.store.look(path), this.#stop.signal);
   }
 
@@ -237,8 +242,8 @@ export class Orbit {
   }
 
   #value(module: string, name: string): unknown {
-    const read = (id: string): unknown => (this.store.table(settings).get(id)?.["values"] as Record<string, unknown> | undefined)?.[name];
-    return read(`${module}@${this.person}`) ?? read(module);
+    const read = (of: typeof settings, id: string): unknown => this.store.lookUp.get(of, id)?.values[name];
+    return read(deviceSettings, module) ?? read(settings, `${module}@${this.person}`) ?? read(settings, module);
   }
 
   #apply(): void {
@@ -323,7 +328,14 @@ export class Orbit {
       }),
       settings: (list, show) => watch(scope => {
         const ids = new Set(list.map(one => one.id.split(".")[0]));
-        this.store.live(settings, { where: row => ids.has(row.id.split("@")[0]) }, show, scope);
+        let previous: unknown[] | undefined;
+        const tell = () => {
+          const next = list.map(one => this.#value(one.id.split(".")[0]!, one.id) ?? one.normal);
+          if (previous && next.every((value, index) => value === previous![index])) return;
+          previous = next;
+          return show();
+        };
+        for (const table of [settings, deviceSettings]) this.store.live(table, { where: row => ids.has(row.id.split("@")[0]) }, tell, scope);
       }),
       rights: show => watch(scope => {
         this.#rights.add(show);
@@ -364,7 +376,7 @@ export class Orbit {
         end.defer(() => { all.delete(tell); if (!all.size) this.#hears.delete(heard); });
       },
       give: (point, item) => { living(); const token = {}; this.#place(point, token, item); end.defer(() => this.#take(point, token)); },
-      setting: name => typeof name === "string" ? this.#value(part.id, name) ?? options(part.of).find(([id]) => id === name)?.[1].normal : watch.setting(name),
+      setting: name => typeof name === "string" ? this.#value(part.id, part.id + "." + name) ?? options(part.of).find(([id]) => id === name)?.[1].normal : watch.setting(name),
       run: (keys, lane, work) => {
         living();
         const job = this.work.do(keys, lane, work, signal);

@@ -80,6 +80,7 @@ export interface Look {
 }
 export type Difference<K> = { readonly all: true } | { readonly all?: never; readonly came: readonly K[]; readonly went: readonly K[]; readonly changed: readonly K[] };
 export interface Archive {
+  travel(act: ActId): Promise<{ readonly is: "only-here" | "on-its-way" | "elsewhere" | "held"; readonly says: Words }>;
   text<C extends AnyCollection>(of: C, key: KeyOf<C>, field: FieldOf<C>): Promise<{ readonly text: string; readonly revision: Revision; readonly clashes: readonly { readonly mine: string; readonly theirs: string; readonly wrote: Stamp }[] }>;
   texts<C extends AnyCollection>(of: C, keys: readonly KeyOf<C>[], field: FieldOf<C>): Promise<ReadonlyMap<KeyOf<C>, string>>;
 }

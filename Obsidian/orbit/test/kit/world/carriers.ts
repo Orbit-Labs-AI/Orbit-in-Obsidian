@@ -1,4 +1,9 @@
 import type { Device, World } from "./world.ts";
+import type { Host } from "../../../src/kernel/index.ts";
+
+export const carrier = (sent: (path: string) => boolean): NonNullable<Host["carrier"]> => ({
+  most: 5_000_000, carries: () => ({ yes: true }), nudge() {}, arrived: ({ path }) => sent(path) ? "yes" : "not-yet",
+});
 
 export type Kind = "git" | "sync" | "cloud";
 export type Merge = (base: string, ours: string, theirs: string, world: World) => string;

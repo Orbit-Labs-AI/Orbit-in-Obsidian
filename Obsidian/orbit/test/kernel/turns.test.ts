@@ -54,7 +54,7 @@ test("a follow handler cannot post a reply after its module is switched off", as
   const change = orbit.me.call(createTask, { title: "work" });
   await world.run(world.now + 100);
   await Promise.all([entered.promise, change]);
-  await world.finish(orbit.me.call(switchModule, { module: of.id, on: false, for: "me" }));
+  await world.finish(orbit.me.call(switchModule, { module: of.id, on: false, for: "person" }, { press: orbit.press() }));
   resume.resolve();
   await world.finish(orbit.still());
   assert.equal([...orbit.store.table(comments).all()].length, 0);

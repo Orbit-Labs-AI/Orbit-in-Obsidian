@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { cards, fetchCard } from "../kit/world/contracts/cards.ts";
 import { commentToTask, comments, postComment } from "../kit/world/contracts/comments.ts";
 import { acceptTask, changeTask, createTask, deleteTask, findTasks, moveBranch, tasks } from "../kit/world/contracts/tasks.ts";
-import { collection, contract, implement, operation, Refusal, setSetting, shape, switchModule, text, undo, type Module, type Orbit } from "../../src/kernel/index.ts";
+import { collection, contract, implement, operation, Refusal, updateSettings, shape, switchModule, text, undo, type Module, type Orbit } from "../../src/kernel/index.ts";
 import { modules } from "../kit/world/modules/index.ts";
 import { serve, type Answer, type Port } from "../kit/world/platform/port.ts";
 import { toolsOf } from "../kit/world/platform/tools.ts";
@@ -119,7 +119,7 @@ test("undo takes back exactly one act, also over two modules, also a deletion, a
   const { out: { id: one } } = await say(me.call(createTask, { title: "A", body: "Long text", people: ["ben"] }));
   const { act: changed } = await say(me.call(changeTask, { id: one, title: "B", people: ["cy"], due: "2027-01-01" }));
   await say(me.call(changeTask, { id: one, title: "C" }));
-  deepStrictEqual((await say(me.call(undo, { act: changed! }))).out, { undone: 3, kept: 1 });
+  deepStrictEqual((await say(me.call(undo, { act: changed! }))).out, { undone: 3, kept: [`tasks/${one}/title`] });
   const now = orbit.store.table(tasks).get(one)!;
   deepStrictEqual([now.title, now.people, now.due], ["C", ["ben"], undefined]);
   await rejects(say(me.call(undo, { act: changed! })), reason("stale"));
@@ -150,7 +150,7 @@ test("a call can be watched and stopped; stopped before its decision it leaves n
       const stop = new AbortController(), other = orbit.me.call(fetchCard, { url: `https://example.org/${how}` }, { signal: stop.signal });
       const ended = other.then(() => "done", error => (error as Refusal).reason);
       await world.run(world.now + 10);
-      if (how === "signal") stop.abort(); else if (how === "cancel") other.cancel(); else void orbit.me.call(switchModule, { module: "cards", on: false, for: "me" }).then(() => undefined, () => undefined);
+      if (how === "signal") stop.abort(); else if (how === "cancel") other.cancel(); else void orbit.me.call(switchModule, { module: "cards", on: false, for: "person" }, { press: orbit.press() }).then(() => undefined, () => undefined);
       strictEqual(await world.finish(ended), how === "switch" ? "off" : "cancelled");
     }
     strictEqual(orbit.store.log.files.size, files + 1, "only the switch itself was written");
@@ -197,7 +197,7 @@ test("rights are asked before every act with what it would change, and if they c
   broken = true;
   const other = await start(10, [{ of: guard, load: async () => { throw new Error("rules cannot be read"); } }]);
   await rejects(other.world.finish(other.orbit.me.call(createTask, { title: "x" })), reason("forbidden"));
-  await other.world.finish(other.orbit.me.call(switchModule, { module: "access", on: false, for: "me" }));
+  await other.world.finish(other.orbit.me.call(switchModule, { module: "access", on: false, for: "person" }, { press: other.orbit.press() }));
   await other.world.finish(other.orbit.still());
   await other.world.finish(other.orbit.me.call(createTask, { title: "x" }));
 });
@@ -206,8 +206,8 @@ test("a setting is checked by its declaration, travels as a record and has a nor
   const { world, orbit } = await start(11), rows: number[] = [], end = new AbortController();
   const { out: { id } } = await world.finish(orbit.me.call(createTask, { title: "Finished" }));
   await world.finish(orbit.me.call(changeTask, { id, status: "done" }));
-  await rejects(world.finish(orbit.me.call(setSetting, { module: "tasks", name: "showDone", value: "maybe", for: "me" })), reason("invalid"));
-  await world.finish(orbit.me.call(setSetting, { module: "tasks", name: "showDone", value: "yes", for: "me" }));
+  await rejects(world.finish(orbit.me.call(updateSettings, { set: { "tasks.showDone": "maybe" }, for: "person" })), reason("invalid"));
+  await world.finish(orbit.me.call(updateSettings, { set: { "tasks.showDone": "yes" }, for: "person" }));
   void orbit.show("tasks.board", { show: (all: unknown[]) => rows.push(all.length) }, end.signal);
   await world.run();
   deepStrictEqual(rows, [1]);

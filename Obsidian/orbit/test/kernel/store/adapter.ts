@@ -9,6 +9,8 @@ import {
 import {
   comments, postComment, commentToTask, reactToComment,
 } from "../../kit/world/contracts/comments.ts";
+import { carrier } from "../../kit/world/carriers.ts";
+import type { Host } from "../../../src/kernel/store/host.ts";
 import { Disk, hash, random, Time, type File } from "./disk.ts";
 
 type Hooks = { follow: (act: Act) => Promise<void> };
@@ -18,7 +20,7 @@ function probe(h: Hooks, id: string): Module {
     load: async () => ({ default: () => ({ follows: { notify: ({ act }) => h.follow(act) } }) }),
   };
 }
-export type Setup = { person?: string; disk?: Disk; local?: Disk; clock?: Time; hooks?: Hooks[]; keys?: Keys; sent?: (name: string) => boolean };
+export type Setup = { person?: string; disk?: Disk; local?: Disk; clock?: Time; hooks?: Hooks[]; keys?: Keys; carrier?: Host["carrier"]; sent?: (name: string) => boolean };
 export type Task = Rec<typeof tasks>;
 export type Comment = Rec<typeof comments>;
 const encode = (acts: unknown[], name = "log/import/joined"): File => {
@@ -61,7 +63,7 @@ export async function open(seed: number, setup: Setup = {}, preload = true) {
     },
   };
   const orbit = await Orbit.open({
-    disk, local, clock, hash: async s => hash(s), ...(setup.sent && { sent: setup.sent }), ...(setup.keys && { keys: setup.keys }),
+    disk, local, clock, hash: async s => hash(s), ...(setup.carrier && { carrier: setup.carrier }), ...(setup.sent && { carrier: carrier(setup.sent) }), ...(setup.keys && { keys: setup.keys }),
     random: length => Array.from({ length }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[pick(36)]).join(""),
   }, [...modules, ...extra], { person, services: [offer(notes, pages)] });
   const { store, me } = orbit;
@@ -114,7 +116,7 @@ export async function open(seed: number, setup: Setup = {}, preload = true) {
     via: (entry: string, title: string) => orbit.as({ person }, entry).call(createTask, { title }),
     importTasks: (page: string) => me.call(takeOverTasks, { page }),
     search: (words: string) => me.call(findTasks, { words, most: 1 }),
-    toggle: (module: string, on: boolean) => me.call(switchModule, { module, on, for: "me" }),
+    toggle: (module: string, on: boolean) => me.call(switchModule, { module, on, for: "person" }, { press: orbit.press() }),
     observeReads() {
       let n = 0;
       const table = all(), get = table.get.bind(table);

@@ -6,7 +6,7 @@ import { changeTask, createTask, tasks } from "../kit/world/contracts/tasks.ts";
 import { collection, contract, implement, one, operation, shape, text, type Change, type Collection, type Module } from "../../src/kernel/index.ts";
 import { modules } from "../kit/world/modules/index.ts";
 import { keysOf, newKeys } from "../kit/world/platform/keys.ts";
-import { Hub } from "../kit/world/carriers.ts";
+import { carrier, Hub } from "../kit/world/carriers.ts";
 import { Device, Fuse, World } from "../kit/world/world.ts";
 
 const named = (name: string, text: string): string => name.replace(/[0-9a-f]{20}(?=\.jsonl$)/, createHash("sha256").update(text).digest("hex").slice(0, 20));
@@ -140,7 +140,7 @@ async function real<T>(world: World, work: PromiseLike<T>): Promise<T> {
 }
 
 test("small files go only when the file that joins them is whole and has gone out", async () => {
-  const world = new World(7), out = new Set<string>(), mac = new Device(world, modules, "me", { sent: name => out.has(name) });
+  const world = new World(7), out = new Set<string>(), mac = new Device(world, modules, "me", { carrier: carrier(name => out.has(name)) });
   await mac.open();
   const small = (): number => mac.disk.names("log").filter(name => !name.includes("/joined.")).length, joined = (): string => mac.disk.names("log").find(name => name.includes("/joined."))!;
   const work = async (): Promise<void> => { for (let i = 0; i < 16; i++) await mac.orbit.me.call(createTask, { title: `T${i}` }); await mac.orbit.store.saveNow(); };
@@ -157,7 +157,7 @@ test("small files go only when the file that joins them is whole and has gone ou
 });
 
 test("a year of work stays a small number of files, and joining them loses nothing", async context => {
-  const world = new World(6), mac = new Device(world, modules, "me", { sent: () => true }), DAY = 86_400_000;
+  const world = new World(6), mac = new Device(world, modules, "me", { carrier: carrier(() => true) }), DAY = 86_400_000;
   await mac.open();
   const ids: string[] = [];
   let acts = 0;
