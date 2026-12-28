@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as kernel from "../../src/kernel/index.ts";
-import { accept, add, added, base, deskModule, drive, fetchTitle, given, hang, notes, send, split, start, title, words } from "./review/desk.ts";
+import { accept, add, added, base, deskModule, drive, fetchTitle, given, hang, id, notes, rename, send, split, start, title, words } from "./review/desk.ts";
 import { Device, World } from "../kit/world/world.ts";
 
 const { agentEntry, contract, operation, switchModule, undo } = kernel;
@@ -232,4 +232,89 @@ test("private reads restrict the whole run, including children, receipts, direct
   await assert.rejects(world.finish(open(me).call(split, { id })), denied);
   assert.equal([...me.all(notes)].length, 1);
   await write(open(me));
+});
+
+test("each nested invocation must pass bounds with its own input and the full set of effects", { tags: ["ops.check-access"] }, async () => {
+  const both = operation({ ...base("both"), id: "pair.both", does: "write", says: () => "both", agent: "may", writes: [],
+    input: kernel.shape({ left: id, right: id }), with: [rename] });
+  const of = contract({ id: "pair", name: words("pair"), operations: { both } });
+  const pair = drive(of, () => ({ operations: {
+    both(tx: kernel.Tx, { left, right }: { left: string; right: string }) {
+      tx.do(rename, { id: left, title: "blocked" });
+      tx.do(rename, { id: right, title: "allowed" });
+    },
+  } }));
+  const { world, orbit, run } = await setup([pair], ({ operation, input, changes }) =>
+    operation === rename && (input as { title: string }).title === "blocked" && changes?.length === 2
+      ? { yes: false, code: "not-allowed", says: words("blocked") } : allow());
+  const make = async (title: string) => (await world.finish(run.call(add, { title }))).out.id;
+  const left = await make("left"), right = await make("right");
+  await assert.rejects(world.finish(run.call(both, { left, right })), { code: "not-allowed" });
+  assert.deepEqual([title(orbit, left), title(orbit, right)], ["left", "right"]);
+});
+
+test("a signal emitted from a read keeps the run after an await and cannot turn into a person's automatic action", { tags: ["ops.check-access"] }, async () => {
+  const ping = kernel.signal<string>("relay.ping");
+  const read = operation({ ...base("read"), id: "relay.read", does: "read", agent: "may", input: given });
+  const of = contract({ id: "relay", name: words("relay"), operations: { read } });
+  const results: string[] = [];
+  const relay = drive(of, context => {
+    context.hear(ping, async (id, caller) => {
+      results.push(caller.by.agent?.id ?? "person");
+      for (const attempt of [caller.call(add, { title: "forbidden" }), caller.call(accept, { id }, { dry: true })]) {
+        await attempt.then(() => results.push("wrote"), error => results.push((error as kernel.Refusal).code));
+      }
+    });
+    return { operations: { async read({ id }: { id: string }) { await Promise.resolve(); context.emit(ping, id); } } };
+  });
+  const { world, run, make, orbit } = await setup([relay], ({ operation }) => operation === add ? { yes: false, code: "not-allowed", says: words("no") } : allow());
+  await world.finish(run.call(read, { id: await make() }));
+  await world.run(world.now + 50);
+  assert.deepEqual(results, [agent.id, "not-allowed", "person-only"]);
+  assert.equal([...orbit.me.all(notes)].length, 1);
+});
+
+test("an operation triggered by the agent's own event has the same live limits even if the handler starts later", { tags: ["ops.check-access"] }, async () => {
+  const witness = contract({ id: "witness", name: words("witness"), follows: { added: { event: added, runs: "once", feature: "witness.added" } } });
+  const wait = Promise.withResolvers<void>();
+  let outcome = "pending", unlocked = true;
+  const { run, world, orbit } = await setup([drive(witness, () => ({ follows: {
+    async added(event: kernel.Happened, caller: kernel.Caller) {
+      await wait.promise;
+      await caller.call(rename, { id: event.record, title: "indirect" }).then(() => { outcome = "wrote"; }, error => { outcome = (error as kernel.Refusal).code; });
+    },
+  } }))], ({ operation }) => !unlocked && operation === rename ? { yes: false, code: "not-allowed", says: words("no") } : allow());
+  const made = run.call(add, { title: "original" });
+  await world.run(world.now + 30);
+  unlocked = false;
+  wait.resolve();
+  await world.run(world.now + 50);
+  const { out } = await world.finish(made);
+  assert.equal(outcome, "not-allowed");
+  assert.equal(title(orbit, out.id), "original");
+});
+
+test("overlapping agent callbacks cannot borrow one another's implicit caller", { tags: ["ops.check-access"] }, async () => {
+  const ping = kernel.signal<string>("relay.ping");
+  const read = operation({ ...base("read"), id: "relay.read", does: "read", agent: "may", input: given });
+  const of = contract({ id: "relay", name: words("relay"), operations: { read } });
+  const wait = Promise.withResolvers<void>();
+  const relay = drive(of, context => {
+    context.hear(ping, async (title, caller) => { await caller.call(add, { title }); });
+    return { operations: { async read({ id }: { id: string }) {
+      if (id === "wait") return wait.promise;
+      context.emit(ping, "forbidden");
+    } } };
+  });
+  const { entry, me, run, world, orbit } = await setup([relay]);
+  const other = entry.open({ from: me, agent: { id: "other" }, signal: new AbortController().signal,
+    bounds: ({ operation }) => operation === add ? { yes: false, code: "not-allowed", says: words("no") } : allow() });
+  const pending = run.call(read, { id: "wait" });
+  await world.run(world.now + 25);
+  const denied = assert.rejects(Promise.resolve(other.call(read, { id: "emit" })), { code: "not-allowed" });
+  await world.run(world.now + 25);
+  wait.resolve();
+  await world.finish(Promise.all([pending, denied]));
+  await world.run(world.now + 25);
+  assert.equal([...orbit.me.all(notes)].length, 0);
 });

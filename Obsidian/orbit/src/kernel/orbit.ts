@@ -136,6 +136,7 @@ export class Orbit {
   readonly #follows: Follows;
   readonly #hears = new Map<Signal<any>, Set<(value: any, from: Caller) => void>>();
   readonly #callers = new WeakMap<Speaker, Caller>();
+  readonly #runs = new WeakMap<By, NonNullable<Caller["run"]>>();
   readonly #turns = new WeakMap<AbortSignal, Set<Caller>>();
   readonly #gifts = new Map<Point, Map<object, unknown>>();
   readonly #watching = new Map<Point, Set<() => void>>();
@@ -170,7 +171,7 @@ export class Orbit {
       const turn = Object.freeze({ ...this.#speaker(this.#bind(owner, caller)), ...eye, key });
       this.#callers.set(turn, caller);
       return turn;
-    });
+    }, (owner, caller) => this.#bind(owner, caller));
     this.me = this.stay(this.as({ person }, "window"), this.#stop.signal);
     const check = (module: string, name: string, value: Json): Json => {
       const setting = options(this.part(module).of).find(([id, option]) => id === name || !("for" in option) && module + "." + id === name)?.[1];
@@ -313,6 +314,8 @@ export class Orbit {
   #notify(): void { for (const tell of this.#states) this.work.frame(tell, tell); }
 
   #bind(owner: AbortSignal, turn: Caller): Caller {
+    const run = this.#runs.get(turn.by);
+    if (run && !turn.run) turn = { ...turn, run };
     const turns = slot(this.#turns, owner, () => new Set());
     turns.add(turn);
     turn.signal.addEventListener("abort", () => turns.delete(turn), { once: true });
@@ -322,6 +325,7 @@ export class Orbit {
   #source(owner: Caller): Caller {
     let from: Caller | undefined;
     for (const turn of this.#turns.get(owner.signal) ?? []) {
+      if (from && from.run !== turn.run) throw new Refusal("not-allowed", "pass the source caller when runs overlap");
       if (!from || (from.hops ?? 0) < (turn.hops ?? 0)) from = turn;
     }
     return from ?? owner;
@@ -610,6 +614,8 @@ export class Orbit {
             if (!namedAuthor(by)) throw new Refusal("invalid", "a named agent is required");
             const lifetime = AbortSignal.any([signal, until, ...(parent.run ? [parent.run.signal] : [])]);
             const run = { signal: lifetime, bounds: [...parent.run?.bounds ?? [], bounds], reads: parent.run?.reads ?? { private: false } };
+            this.#runs.set(by, run);
+            lifetime.addEventListener("abort", () => { run.bounds.length = 0; }, { once: true });
             return this.#speaker({ by, via: "agent", signal: lifetime, run, hops: (parent.hops ?? 0) + 1, ...(parent.cause && { cause: parent.cause }) });
           },
         })) as T;

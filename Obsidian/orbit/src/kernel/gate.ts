@@ -132,14 +132,16 @@ export class Gate {
   readonly #work: Work;
   readonly #find: (name: string) => Collection<any> | undefined;
   readonly #speak: Speak;
+  readonly #bind: (owner: AbortSignal, caller: Caller) => void;
   readonly #aliases = new Map<string, Operation>();
   readonly #homes = new Map<string, { readonly operation: Operation; readonly home: Home }>();
   readonly #guards: Home[] = [];
   readonly #running = new Map<string, { readonly sum: string; readonly done: Promise<Done<any>>; readonly run: AgentRun | undefined }>();
   readonly #report: (where: string, error: unknown, unheard?: Caller) => void;
 
-  constructor(store: Store, host: Host, work: Work, report: (where: string, error: unknown, unheard?: Caller) => void, find: (name: string) => Collection<any> | undefined, speak: Speak) {
+  constructor(store: Store, host: Host, work: Work, report: (where: string, error: unknown, unheard?: Caller) => void, find: (name: string) => Collection<any> | undefined, speak: Speak, bind: (owner: AbortSignal, caller: Caller) => void) {
     this.#speak = speak;
+    this.#bind = bind;
     this.#find = find;
     this.#store = store;
     this.#host = host;
@@ -299,7 +301,7 @@ export class Gate {
       changes.some(c => this.#find(c.in)?.place !== "device" && !this.#private(c.in, c.id))) throw privateRun();
   }
 
-  #effects(caller: Caller, invoked: Map<Operation, unknown>, changes: readonly Change[], special: boolean, pressed: boolean, hasSeen: (name: string, key: string) => boolean): boolean {
+  #effects(caller: Caller, invoked: Map<Operation, unknown[]>, changes: readonly Change[], special: boolean, pressed: boolean, hasSeen: (name: string, key: string) => boolean): boolean {
     const personal = !caller.by.agent && (caller.via === "window" || caller.via === "note");
     let asks = false;
     const need = (op: Operation, input?: unknown, reversed = false) => {
@@ -307,13 +309,13 @@ export class Gate {
       if (op.agent === "asks") asks = true;
       if (op.agent === "never" && !("legacy" in op) && !pressed) throw new Refusal("person-only", "a personal confirmation is required");
     };
-    const toggle = invoked.get(switchModule) as { module: string; on: boolean } | undefined;
+    const toggle = invoked.get(switchModule)?.[0] as { module: string; on: boolean } | undefined;
     const disabling = toggle?.on === false ? toggle.module : undefined;
     for (const change of changes) {
       const of = this.#find(change.in);
       if (!of || (!change.made && !this.sees(caller.by, of, change.id, disabling))) throw privateRead();
     }
-    for (const [op, input] of invoked) need(op, input, invoked.has(undo) && op !== undo);
+    for (const [op, inputs] of invoked) for (const input of inputs) need(op, input, invoked.has(undo) && op !== undo);
     for (const change of changes) {
       const of = this.#find(change.in)!;
       const rules = this.#rules.get(change.in) ?? [], direct = rules.filter(([op]) => invoked.has(op));
@@ -504,7 +506,13 @@ export class Gate {
       allow(this.may(caller, operation, input));
       const signal = AbortSignal.any([call.signal, living.signal]);
       let last = this.#host.clock.now();
-      try { seen = await this.#work.limit(60_000, signal, turn => this.#look(doing.look!(input, Object.freeze({ signal: turn, ...this.look(by, turn, caller.observe, of => home.owns(of)) })), call, () => { last = this.#host.clock.now(); }), () => last); }
+      try {
+        seen = await this.#work.limit(60_000, signal, turn => {
+          if (by.agent) this.#bind(living.signal, { ...caller, signal: turn });
+          const eye = Object.freeze({ signal: turn, ...this.look(by, turn, caller.observe, of => home.owns(of)) });
+          return this.#look(doing.look!(input, eye), call, () => { last = this.#host.clock.now(); });
+        }, () => last);
+      }
       catch (error) { stopped(); if (living.signal.aborted) throw new Refusal("off", `"${home.id}" was switched off`); step(() => { throw error; }); }
       stopped();
       if (home.living !== living) throw new Refusal("off", `"${home.id}" was switched off`, { module: home.id });
@@ -518,11 +526,11 @@ export class Gate {
       if (!of || !this.sees(by, of, c.id)) throw privateRead();
     }
     const source = undoing?.op ?? (resolving ? (seen as { source?: string }).source : undefined);
-    const invoked = new Map<Operation, unknown>([[operation, input]]);
+    const invoked = new Map<Operation, unknown[]>([[operation, [input]]]);
     if (source) {
       const original = this.#homes.get(source)?.operation ?? this.#aliases.get(source);
       if (original) {
-        invoked.set(original, undefined);
+        invoked.set(original, [undefined]);
         const owner = this.#homes.get(original.id)!.home;
         if (reversing && original.with?.length) for (const change of reversing.act.do) {
           const of = this.#find(change.in);
@@ -552,7 +560,8 @@ export class Gate {
         requirePlan(used, options);
         const given = freeze(used.input.check(value, ""));
         allow(this.may(caller, used, given));
-        invoked.set(used, given);
+        const inputs = invoked.get(used);
+        if (inputs) inputs.push(given); else invoked.set(used, [given]);
         checked(used);
         const previous = outer;
         outer = used;
