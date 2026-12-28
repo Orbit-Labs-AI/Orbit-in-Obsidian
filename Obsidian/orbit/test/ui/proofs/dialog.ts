@@ -240,9 +240,9 @@ export const dialog: readonly Proof[] = [
       await screen.run(() => { orbit.clear(); orbit.kept.clear(); orbit.errors.splice(0); });
     }
   } },
-  { name: "a theme that hides and moves bare elements takes nothing away from any example, open dialogs included", async run({ screen }) {
+  ...[0, 1, 2, 3].map((part): Proof => ({ name: `a theme that hides and moves bare elements takes nothing away from any example, open dialogs included, part ${part + 1} of 4`, async run({ screen }) {
     const count = await screen.run(() => orbit.stock.flatMap(({ examples }) => examples).length);
-    for (let index = 0; index < count; index += 1) {
+    for (let index = part; index < count; index += 4) {
       const pressed = await screen.run((index: number) => {
         const example = orbit.stock.flatMap(({ examples }) => examples)[index]!;
         orbit.stand("one", (ground, life) => example.draw(ground, life), "width:700px;height:300px");
@@ -262,7 +262,7 @@ export const dialog: readonly Proof[] = [
       assert.deepEqual(after, before, `example ${index}`);
       await screen.run(() => { orbit.clear(); orbit.kept.clear(); });
     }
-  } },
+  } })),
   { name: "an open dialog that comes along into another window takes the room of that one", async run({ screen, popout }) {
     await screen.run(view);
     await openIt(screen);
