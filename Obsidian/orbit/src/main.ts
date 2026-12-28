@@ -21,16 +21,23 @@ export default class OrbitPlugin extends Plugin {
     const missing = lacks();
     if (missing) return tell(missing);
     this.registerEvent(this.app.workspace.on("quit", tasks => tasks.add(() => this.close())));
-    this.ready = Promise.all([import("./platform/host/start.ts"), import("./modules/index.ts")]).then(async ([{ start }, { modules }]) => {
-      if (this.#closing) return;
-      this.#window = start(this.app, modules, this.setup, tell, { language });
-      const running = await this.#window.ready;
-      if (!this.#closing) this.running = running;
-    }).catch(async () => {
-      if (this.#closing) return;
-      tell(failed);
-      await this.close();
-    });
+    const loaded = Promise.all([import("./platform/host/start.ts"), import("./modules/index.ts")]);
+    const restart = () => {
+      const previous = this.#window;
+      this.running = undefined;
+      const opening = this.ready = loaded.then(async ([{ start }, { modules }]) => {
+        await previous?.close();
+        if (this.#closing) return;
+        this.#window = start(this.app, modules, this.setup, tell, { language, restart });
+        const running = await this.#window.ready;
+        if (!this.#closing && this.ready === opening) this.running = running;
+      }).catch(async () => {
+        if (this.#closing || this.ready !== opening) return;
+        tell(failed);
+        await this.close();
+      });
+    };
+    restart();
   }
 
   close(): Promise<void> {

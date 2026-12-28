@@ -4,7 +4,7 @@ import { clock } from "./clock.ts";
 import { device, hash, person, random } from "./device.ts";
 import { phone, type Disk } from "./disk.ts";
 import { kernel, type Host } from "./kernel.ts";
-import { changed, type Tell } from "./messages.ts";
+import { busy, changed, failed, type Tell } from "./messages.ts";
 import { owner } from "./owner.ts";
 import { guarded, offline, recover } from "./storage.ts";
 
@@ -29,6 +29,7 @@ function watch(app: App, time: Clock): Disk["watch"] {
 interface Options {
   readonly language: "en" | "zh";
   readonly desktop?: boolean;
+  restart(): void;
 }
 
 async function location(app: App, tell: Tell, desktop?: boolean) {
@@ -46,6 +47,26 @@ async function location(app: App, tell: Tell, desktop?: boolean) {
   const { computer } = await import("../desktop/disk.ts");
   const folder = (adapter as FileSystemAdapter).getBasePath();
   return { folder, files: computer(folder, skip), mobile: false };
+}
+
+async function askMove(offer: { from: string; accept(): Promise<boolean> }, options: Options, signal: AbortSignal, tell: Tell) {
+  const { Notice, ButtonComponent } = await import("obsidian");
+  if (signal.aborted) return;
+  const zh = options.language === "zh", fragment = document.createDocumentFragment();
+  fragment.createDiv({ text: zh ? `此仓库是从 ${offer.from} 移来的吗？如果是，请接续原来的草稿和密钥。`
+    : `Did this vault move here from ${offer.from}? If so, bring your drafts and key with it.` });
+  const actions = fragment.createDiv();
+  const notice = new Notice(fragment, 30_000);
+  signal.addEventListener("abort", () => notice.hide(), { once: true });
+  new ButtonComponent(actions).setButtonText(zh ? "这是副本" : "Keep as copy").onClick(() => notice.hide());
+  new ButtonComponent(actions).setButtonText(zh ? "接续原设备" : "Use previous device").setCta().onClick(async event => {
+    if (!event.isTrusted || signal.aborted) return;
+    notice.hide();
+    try {
+      if (await offer.accept()) options.restart();
+      else tell(busy);
+    } catch { if (!signal.aborted) tell(failed); }
+  });
 }
 
 export interface Running {
@@ -69,7 +90,13 @@ async function run(app: App, modules: readonly Module[], setup: Setup, tell: Tel
     const time = clock(window, document, lifetime.signal, place.mobile);
     const storage = guarded(place.files, memory.writable, tell);
     const files = await recover(storage, memory.local, () => tell(changed));
-    const identity = await device(memory.local);
+    const identity = await device(memory.local, async (id, why) => {
+      await memory.registration?.remember(id);
+      if (why === "copied" && !signal.aborted) {
+        tell({ en: "Another copy is using this device’s key. Orbit created a new device and key here.", zh: "另一份副本正在使用此设备的密钥。Orbit 已在这里创建新的设备身份和密钥。" });
+        options.restart();
+      }
+    });
     await memory.registration?.remember(identity.id);
     let cleanBefore = memory.writable() ? time.now() - 86_400_000 : undefined;
     const disk: Disk = {
@@ -81,15 +108,19 @@ async function run(app: App, modules: readonly Module[], setup: Setup, tell: Tel
       },
     };
     const vault = app.vault as { getConfig?(key: string): unknown };
+    let userName: unknown;
+    try { userName = vault.getConfig?.("userName"); }
+    catch { userName = undefined; }
     const host: Running["host"] = {
-      person: await person(memory.local, vault.getConfig?.("userName"), options.language),
+      person: await person(memory.local, userName, options.language),
       ...offline(disk),
       local: memory.local, device: identity, clock: time,
       lacks: null, form: place.mobile ? "phone" : "computer", hash, random,
     };
     signal.throwIfAborted();
-    orbit = await Orbit.open(kernel(host), modules, { ...setup, person: host.person.id });
+    orbit = await Orbit.open(kernel(host), modules, { ...setup, person: host.person.id, language: options.language, environment: { ...setup.environment, device: host.form } });
     await orbit.settled;
+    if (memory.registration?.offer) await askMove(memory.registration.offer, options, signal, tell);
     return { host, orbit, close };
   } catch (error) {
     await close();
@@ -120,17 +151,17 @@ export function start(app: App, modules: readonly Module[], setup: Setup, tell: 
   return {
     ready: current.ready,
     async close() {
-      if (released) return;
+      if (released) return current.closing;
       released = true;
       if (--current.users) return;
       current.stop.abort();
-      current.closing = current.ready.then(value => value.close(), () => {}).finally(() => {
-        if (windows.get(app) === current) windows.delete(app);
-      });
+      const finish = current.ready.then(value => value.close(), () => {});
       let timer: ReturnType<typeof setTimeout> | undefined;
       const limit = new Promise<void>(resolve => { timer = setTimeout(resolve, 5_000); });
-      try { await Promise.race([current.closing, limit]); }
-      finally { clearTimeout(timer); }
+      return current.closing = Promise.race([finish, limit]).finally(() => {
+        clearTimeout(timer);
+        if (windows.get(app) === current) windows.delete(app);
+      });
     },
   };
 }

@@ -58,6 +58,18 @@ test("a second vault cannot take over a running device or use a stale confirmati
   assert.equal(await second.offer?.accept(), false);
 });
 
+test("the profile learns the new device before reopening after a copied writer", async () => {
+  const local = projection(), reported: string[] = [];
+  const first = await device(local, async (id, why) => {
+    assert.equal((await device(local)).id, id);
+    reported.push(why + ":" + id);
+  });
+  const previous = first.id;
+  await first.renew("copied");
+  assert.notEqual(first.id, previous);
+  assert.deepEqual(reported, ["copied:" + first.id]);
+});
+
 test("device keys survive structured clone, stay private and sign only the named purpose", async () => {
   const data = new Map<string, unknown>();
   const local: Local = {
