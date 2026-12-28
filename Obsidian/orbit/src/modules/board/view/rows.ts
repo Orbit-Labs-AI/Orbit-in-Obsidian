@@ -44,6 +44,7 @@ export function dueOf(item: Item, today: string): { readonly said: Words | undef
 export class Rows {
   readonly board: Board
   readonly facts: Live<readonly Fact<Row>[]>
+  readonly cards: Live<readonly Fact<Row>[]>
   readonly #about: Fact<Row>
   readonly projects: Live<readonly Group[]>
   constructor(board: Board) {
@@ -58,6 +59,10 @@ export class Rows {
       fact("status", fields.status.name, board.surface.ground.host.language.value === "zh" ? 92 : 150, item => stateWord(board, item)),
       fact("due", fields.due.name, 124, item => { const { said, late } = dueOf(item, board.today.value); return dueWord(board, item, said, late) }, { end: true }),
     ])
+    this.cards = derived(() => {
+      const all = this.facts.value, find = (id: string) => all.find(one => one.id === id)!, person = all.find(one => one.id === "who"), priority = find("priority")
+      return [this.#about, person ? { ...person, draw: row => [person.draw(row) as Child, priority.draw(row) as Child] } : priority, find("due")]
+    })
   }
 
   id = (row: Row) => row.key
@@ -84,7 +89,7 @@ export class Rows {
   entries(rows: readonly Row[], view: BoardView, empty: Child): Entries<Row> {
     const { board } = this, today = view.layout === "today", cell = (row: Row, id: string) => view.layout === "columns" ? id : `${String(row.group)}\n${id}`, keys = new Map(rows.map(row => [cell(row, row.id), row.key]))
     return {
-      label: words.tasks, place: `board/${view.layout}`, rows, empty, facts: view.layout === "columns" ? [this.#about, ...this.facts.value] : this.facts.value, ...view.layout !== "columns" && { more: this.about }, id: this.id, name: this.name, sign: this.sign, done: today ? undefined : this.done, actions: this.actions, onOpen: this.open,
+      label: words.tasks, place: `board/${view.layout}`, rows, empty, facts: view.layout === "columns" ? this.cards.value : this.facts.value, ...view.layout !== "columns" && { more: this.about }, id: this.id, name: this.name, sign: this.sign, done: today ? undefined : this.done, actions: this.actions, onOpen: this.open,
       parent: row => row.item.parent && keys.get(cell(row, row.item.parent)) || (row.item.parent || today && row.item.project ? "\naway" : null),
       belongs: today ? this.whole : this.under,
       ...view.group && { group: this.group, groups: today ? this.parts(rows) : this.heads(board.shown.value?.groups ?? []) },

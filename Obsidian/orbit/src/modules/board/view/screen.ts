@@ -122,7 +122,7 @@ const BoardPage = component({
         some && h(Button, { label: wordsOfFilter, icon: "list-filter", onPress: filters(board) }),
         h(Button, { label: words.create, icon: "plus", tone: "main", onPress: () => board.create() }),
       ],
-      controls: some ? [h(Segmented, { label: words.layout, value: layout, options }), !today && found.length > 0 && found] : [], ...some && !narrow.value && who.length > 0 && { end: who },
+      controls: some ? [h(Segmented, { label: words.layout, value: layout, options }), !today && found.length > 0 && found, !narrow.value && who.length > 0 && who] : [],
       foot: h(Foot, { board }),
     }, h(Faults, { board }), h(Shown, { board, rows }))
   }

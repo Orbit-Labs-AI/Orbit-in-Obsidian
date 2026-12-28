@@ -155,6 +155,14 @@
     align-content: center;
   }
 
+  .orbit-list:not([data-slim]) .orbit-list-actions {
+    align-self: end;
+  }
+
+  .orbit-list-under > .orbit-list-fact:first-child > .orbit-editable-word {
+    margin-inline-start: 0;
+  }
+
   .orbit-list-under,
   .orbit-list-more {
     grid-column: 1 / -1;
