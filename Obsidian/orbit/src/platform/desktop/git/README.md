@@ -5,14 +5,15 @@ English | [简体中文](README.zh-CN.md)
 > [!CAUTION]
 > This developer guide was written by an agent and awaits human review.
 
-Import [openGit](index.ts) only from desktop platform code. Share one handle per repository root. Git 2.46 or newer is required for NUL-delimited object reads and root refs. Linked worktrees, packed refs, reftable, SHA-1 and SHA-256 are supported. A shallow clone fails with `shallow`: its oldest visible version may not be the first one.
+Import [openGit](index.ts) from desktop code only. Share a handle per root. Git 2.46 or newer provides `for-each-ref --include-root-refs` for HEAD alongside ordinary refs. Orbit checks the caller’s preferred Git path (e.g. from obsidian-git) in PATH or standard install folders, skips old versions and never selects Git inside the vault. Linked worktrees, packed refs, reftable, SHA-1 and SHA-256 work. A shallow clone fails with `shallow`.
 
 ```ts
-const repo = await openGit(root, signal);
+const repo = await openGit(root, signal, { deviceDir, gitPath });
 try {
   const head = await repo.head(signal);
   if (head) {
-    for await (const commit of repo.history(head, { lines: new Map([["Plan.md", [1, 4]]]), signal })) {
+    const lines = new Map([["Plan.md", [1, 4]]]);
+    for await (const commit of repo.history(head, { lines, signal })) {
       receive(commit, commit.credits ?? []);
     }
   }
@@ -23,25 +24,28 @@ try {
 
 ## Read and record
 
-- `watch` signals possible ref changes without polling. Read `head` or stream `refs` again. Pass full immutable IDs to `tree`, `diff`, `mergeBase` and `history`. History is newest first, with one diff per parent. Use `after` for a range, `paths` to follow names backward, or `lines` for one-based authorship in a full walk. `lineAuthors` stops when all requested lines are accounted for. At a merge the first parent that preserves a line supplies its earlier version. Binary line queries fail with `unsupported`.
-- Send all `{ oid, path }` requests together to `objects`; it yields bytes or `null` in order. Check `ignored` before sharing files. Give `changed` the saved bytes even when Git status is clean. Use `null` for a deletion.
-- `fetch` returns a commit ID. `build(parent, pages, info, signal)` applies only the supplied snapshots to that tree in a private Git fast-import session. It returns a new ID or `null` for no change. It never moves a vault ref, writes a vault file or stages a change. `push` never forces. On `rejected`, fetch again and let the caller decide what to rebuild. Only `updateRef` moves an explicit local ref, with its expected old value. Git waits for locks; Orbit never removes another writer’s lock.
-- `worktrees` lists copies. `addWorktree` creates a detached copy in a new folder outside the vault. A failed checkout may leave a partial copy for inspection. Removal is left to the owner.
+- `watch` signals possible ref changes without polling. Read `head` or stream `refs` again. Pass full immutable IDs to `tree`, `diff`, `mergeBase` and `history`. History is newest first, with one diff per parent. Use `after` for a range or `paths` to follow renames. A copy starts its own history unless Git also reports the source rewritten and similarity reaches 75%.
+- `lines` requests one-based line authors. Check each credit’s `error` before using its author. The first parent preserving the line wins. `lineAuthors` stops the history walk once all lines resolve. One raw walk plus one text-diff pass per batch of requested names (96,000 bytes, 24,000 on Windows) replaces vault-wide patches. Earlier names and edited rename pairs can require another pass each. Failed batches split to isolate the page.
+- Send all `{ oid, path }` requests to `objects` together. Only an absent name gives `null`. Missing objects, including unfetched data in partial clones, give `damaged`; no lazy download. Give `changed` saved bytes even if status is clean. Use `null` only for confirmed deletions.
+- Recording, transfer and checkout require an existing, trusted, unsynced `deviceDir` outside the vault. One private Git folder per common repository survives disposal and repairs its metadata on reuse. It shares the object store. Fetch again if the user’s GC pruned a private base. `fetch` returns a commit or `null` for an absent branch. `build(parent, pages, info, signal)` returns a new ID or `null` if unchanged, without moving vault refs or touching the index or files. `push` never forces. On `rejected`, fetch and rebuild. `updateRef` checks the expected old value and refuses checked-out branches.
+- `worktrees` lists copies. `addWorktree` creates a detached copy outside the vault. Its owner handles removal, including partial copies.
 
 ## Limits and trust
 
-Each command accepts an abort signal. A handle runs up to three commands at once. The combined output limit is 256 MiB per command. Reads and builds have 60 seconds; transfers have 15 minutes, at most two without progress. `GitError.kind` distinguishes missing or old Git, authentication, network, hook refusals, stale pushes, locks, damage, cancellation and limits. Progress reports percentages, never Git’s text.
+Call `ignored` before sharing. Callers must cap snapshot size, skip links, submodules and LFS paths, and report unreadable files. No filters run: checkout keeps LFS pointers, and supplying expanded bytes would record the whole file.
 
-Git runs without prompts, hooks, fsmonitor, text conversion commands, credential helpers or automatic signing. Recording and checkout use private configuration so repository filters cannot run. Transfers accept an absolute local path or a credential-free HTTPS or SSH URL. SSH uses known hosts and an existing agent, without a repository SSH command. A team requiring checks or signing must enforce them separately before sending.
+A handle allows three walks, one object batch and one other command at once. Each accepts cancellation and caps output at 256 MiB. Commands have 60 seconds; transfers get 15 minutes, at most two without progress. `GitError.kind` distinguishes offline, authentication, forbidden push, locks and damage. Diagnostics omit Git output and arguments.
 
-## Older builds
+Git runs without prompts, vault hooks, fsmonitor, text converters or signing. Only private network transfers use the person’s credential helpers, proxies, URL rewrites and SSH configuration. Use credential-free HTTPS, SSH or `git@host:org/repo.git` addresses. SSH needs a known host and noninteractive sign-in. An absolute local remote must be trusted: its own hooks can run.
 
-Mac mini, one offline run per task: dev.23 / this library. The [fixture](../../../../test/platform/desktop/git/scale.ts) has 20,000 commits and 1,501 two-line notes. Launches count direct Git commands, bytes count standard input, output and error, CPU includes the Node worker and children. Only cold history and restart include opening in the command and byte counts. History trades more bytes for fewer launches; smaller reads did not save CPU. [Budget tests](../../../../test/platform/desktop/git/budgets.test.ts) also require zero launches in a simulated quiet hour.
+## Offline comparison
+
+Mac mini, one run per task, dev.23 / this library. The [fixture](../../../../test/platform/desktop/git/scale.ts) has 20,000 commits and 1,501 two-line notes. CPU includes Node and children. Launches count direct Git commands; pipe bytes count all three streams. Both counts include opening only for cold history and restart. [Budget tests](../../../../test/platform/desktop/git/budgets.test.ts) also require zero launches in a simulated quiet hour.
 
 | Task | Launches | CPU seconds | Pipe bytes |
 | --- | ---: | ---: | ---: |
-| History and 3,002 line credits | 1503 / 4 | 26.29 / 0.77 | 4214723 / 12104159 |
-| Catch up 100 commits | 1 / 2 | 0.08 / 0.13 | 16077 / 58225 |
-| Read 1,000 objects | 1 / 1 | 0.1 / 0.15 | 146280 / 146280 |
-| Restart at the same tip | 2 / 4 | 0.08 / 0.13 | 106 / 316 |
-| Record and push one page | 7 / 4 | 0.22 / 0.18 | 1324 / 1389 |
+| History and 3,002 line credits | 1503 / 5 | 26.29 / 5.76 | 4214723 / 13417159 |
+| Catch up 100 commits | 1 / 2 | 0.08 / 0.12 | 16077 / 39517 |
+| Read 1,000 objects | 1 / 1 | 0.1 / 0.14 | 146280 / 220072 |
+| Restart at the same tip | 2 / 4 | 0.08 / 0.12 | 106 / 316 |
+| Record and push one page | 7 / 3 | 0.22 / 0.16 | 1324 / 1389 |
