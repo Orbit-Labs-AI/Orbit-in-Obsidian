@@ -1,4 +1,4 @@
-import { lstat, mkdir, open, readdir, readFile, rename, rm, unlink } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, readFile, rename, rm, stat, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { listing, partial, parts, type Storage } from "../host/disk.ts";
 
@@ -28,12 +28,7 @@ async function flush(dir: string) {
   }
 }
 
-export async function exists(folder: string): Promise<boolean> {
-  try { await lstat(folder); return true; }
-  catch (error) { if (absent(error)) return false; throw error; }
-}
-
-export function computer(root: string, skipped?: (path: string) => void): Storage {
+export function computer(root: string, skipped?: (path: string) => void): Storage & { number(): Promise<string>; devices(): Promise<string[]> } {
   async function physical(names: string[], create = false): Promise<string> {
     let file = root;
     for (const [index, name] of names.entries()) {
@@ -52,6 +47,14 @@ export function computer(root: string, skipped?: (path: string) => void): Storag
 
   return {
     keeps: process.platform === "win32" ? "app" : "power",
+    async number() {
+      const { dev, ino } = await stat(root, { bigint: true });
+      return dev && ino ? dev + ":" + ino : "";
+    },
+    async devices() {
+      try { return (await readdir(await physical(parts("log")), { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name); }
+      catch (error) { if (absent(error)) return []; throw error; }
+    },
     list: listing({
       async names(dir) {
         try { return await readdir(await physical(dir.split("/"))); }

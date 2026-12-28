@@ -5,7 +5,7 @@ import { device, hash, person, random } from "./device.ts";
 import { phone, type Disk } from "./disk.ts";
 import { kernel, type Host } from "./kernel.ts";
 import { changed, type Tell } from "./messages.ts";
-import { marker, owner } from "./owner.ts";
+import { owner } from "./owner.ts";
 import { guarded, offline, recover } from "./storage.ts";
 
 function watch(app: App, time: Clock): Disk["watch"] {
@@ -34,7 +34,6 @@ interface Options {
 async function location(app: App, tell: Tell, desktop?: boolean) {
   const skip = (path: string) => tell({ en: "Orbit skipped an unreadable entry: Orbit/" + path, zh: "Orbit 已跳过无法读取的条目：Orbit/" + path });
   const { adapter } = app.vault;
-  const here = async () => Boolean(await adapter.stat("Orbit/" + marker));
   const info = app as App & { appId?: string; isMobile?: boolean };
   if (desktop === undefined) {
     try { desktop = !(Platform.isMobile || info.isMobile); }
@@ -42,11 +41,11 @@ async function location(app: App, tell: Tell, desktop?: boolean) {
   }
   if (!desktop) {
     if (!info.appId) throw new Error("No vault identifier");
-    return { folder: info.appId, files: phone(adapter, skip), here };
+    return { folder: info.appId, files: phone(adapter, skip), mobile: true };
   }
-  const { computer, exists } = await import("../desktop/disk.ts");
+  const { computer } = await import("../desktop/disk.ts");
   const folder = (adapter as FileSystemAdapter).getBasePath();
-  return { folder, files: computer(folder, skip), exists, here: () => exists(folder + "/Orbit/" + marker) };
+  return { folder, files: computer(folder, skip), mobile: false };
 }
 
 export interface Running {
@@ -67,10 +66,11 @@ async function run(app: App, modules: readonly Module[], setup: Setup, tell: Tel
   }
   try {
     signal.throwIfAborted();
-    const time = clock(window, document, lifetime.signal, !place.exists);
+    const time = clock(window, document, lifetime.signal, place.mobile);
     const storage = guarded(place.files, memory.writable, tell);
     const files = await recover(storage, memory.local, () => tell(changed));
     const identity = await device(memory.local);
+    await memory.registration?.remember(identity.id);
     let cleanBefore = memory.writable() ? time.now() - 86_400_000 : undefined;
     const disk: Disk = {
       ...files, watch: watch(app, time),
@@ -85,7 +85,7 @@ async function run(app: App, modules: readonly Module[], setup: Setup, tell: Tel
       person: await person(memory.local, vault.getConfig?.("userName"), options.language),
       ...offline(disk),
       local: memory.local, device: identity, clock: time,
-      lacks: null, form: place.exists ? "computer" : "phone", hash, random,
+      lacks: null, form: place.mobile ? "phone" : "computer", hash, random,
     };
     signal.throwIfAborted();
     orbit = await Orbit.open(kernel(host), modules, { ...setup, person: host.person.id });

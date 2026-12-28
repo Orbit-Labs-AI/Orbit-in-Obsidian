@@ -77,10 +77,14 @@ export function listing(walk: Walk, skipped?: (path: string) => void): Storage["
   };
 }
 
-export function phone(adapter: Pick<DataAdapter, "stat" | "list" | "read" | "write" | "rename" | "mkdir" | "remove">, skipped?: (path: string) => void): Storage {
+export function phone(adapter: Pick<DataAdapter, "stat" | "list" | "read" | "write" | "rename" | "mkdir" | "remove">, skipped?: (path: string) => void): Storage & { devices(): Promise<string[]> } {
   const full = (path: string) => parts(path).join("/");
   return {
     keeps: "app",
+    async devices() {
+      if (!await adapter.stat("Orbit/log")) return [];
+      return (await adapter.list("Orbit/log")).folders.map(path => path.slice("Orbit/log/".length));
+    },
     list: listing({
       async names(dir) {
         if (!await adapter.stat(dir)) return [];

@@ -4,7 +4,7 @@ import { registerHooks, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { computer, exists } from "../../../src/platform/desktop/disk.ts";
+import { computer } from "../../../src/platform/desktop/disk.ts";
 import { device, hash, random } from "../../../src/platform/host/device.ts";
 import { phone } from "../../../src/platform/host/disk.ts";
 import { kernel, type Host } from "../../../src/platform/host/kernel.ts";
@@ -55,7 +55,7 @@ function profile(t: TestContext) {
 }
 
 function place(root: string) {
-  return { folder: root, files: computer(root), exists, here: () => exists(join(root, "Orbit/.vault")) };
+  return { folder: root, files: computer(root) };
 }
 
 test("a computer that cannot flush a folder, such as Windows, still saves", async t => {
@@ -103,6 +103,7 @@ test("a marker that a carrier brings does not cost this folder its device and dr
   const first = await owner(place(root), life.signal, () => {});
   await first.local.write(new Map([["draft", "unsent"]]));
   await first.close();
+  assert.equal(await computer(root).read(".vault"), undefined);
   await computer(root).write(".vault", "a".repeat(32));
   const second = await owner(place(root), life.signal, () => {});
   const draft = (await second.local.read(["draft"])).get("draft");
