@@ -75,7 +75,7 @@ function randomGraph(seed: number, count: number, corrupt: boolean) {
   return Array.from({ length: count }, (_, i): LayoutTask => ({
     id: String(i), width: 76 + int(170) / 2, height: 40 + int(150) / 2, titleHeight: 20 + int(40),
     ...(i && int(3) ? { parent: String(int(corrupt && !int(8) ? count : i)) } : {}),
-    blockedBy: Array.from({ length: int(4) }, () => String(corrupt ? int(count + 2) : int(i + 1))),
+    prerequisites: Array.from({ length: int(4) }, () => String(corrupt ? int(count + 2) : int(i + 1))),
     folded: corrupt && !int(7),
   }));
 }
@@ -90,12 +90,12 @@ test("variable sizes, gaps, circles, folded and nested frames leave all cards, t
 
 test("a directed acyclic graph never needs a return; each step is one more than its latest prerequisite", () => {
   for (let seed = 1; seed <= 100; seed++) {
-    const tasks = randomGraph(seed, 64, false).map(({ id, width, height, blockedBy }) =>
-      ({ id, width, height, blockedBy: [...new Set(blockedBy)].filter(b => b !== id) }));
+    const tasks = randomGraph(seed, 64, false).map(({ id, width, height, prerequisites }) =>
+      ({ id, width, height, prerequisites: [...new Set(prerequisites)].filter(b => b !== id) }));
     const steps: number[] = [];
-    for (const t of tasks) steps.push(Math.max(0, ...t.blockedBy.map(id => steps[Number(id)] + 1)));
+    for (const t of tasks) steps.push(Math.max(0, ...t.prerequisites.map(id => steps[Number(id)] + 1)));
     const graph = layoutGraph(tasks, { width: 960, height: 720, direction: "right" });
-    assert.equal(graph.lines.length, tasks.reduce((n, t) => n + t.blockedBy.length, 0));
+    assert.equal(graph.lines.length, tasks.reduce((n, t) => n + t.prerequisites.length, 0));
     assert.ok(graph.lines.every(l => !l.back));
     for (const c of graph.cards) assert.equal(c.step, steps[Number(c.id)]);
   }
@@ -104,7 +104,7 @@ test("a directed acyclic graph never needs a return; each step is one more than 
 test("long chains and deep frames do not depend on the call stack", () => {
   const tasks = Array.from({ length: 2000 }, (_, i) => ({ id: String(i), width: 100, height: 40 }));
   const space = { width: 900, height: 700, direction: "right" } as const;
-  const chain = layoutGraph(tasks.map((t, i) => ({ ...t, blockedBy: i ? [String(i - 1)] : [] })), space);
+  const chain = layoutGraph(tasks.map((t, i) => ({ ...t, prerequisites: i ? [String(i - 1)] : [] })), space);
   assert.equal(chain.cards.find(c => c.id === "1999")?.step, 1999);
   const nested = layoutGraph(tasks.map((t, i) => ({ ...t, parent: i ? String(i - 1) : "" })), space);
   assert.equal(nested.cards[0].level, 1999);

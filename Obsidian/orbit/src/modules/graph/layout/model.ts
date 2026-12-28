@@ -7,7 +7,7 @@ export type Space = Size & { direction: "right" | "down" };
 export type LayoutTask = Size & {
   id: string;
   parent?: string;
-  blockedBy?: readonly string[];
+  prerequisites?: readonly string[];
   folded?: boolean;
   titleHeight?: number;
 };
@@ -141,9 +141,9 @@ export function prepare(records: readonly LayoutTask[]) {
       parent.finish.inputs.push({ before: item.finish });
     } else roots.push(item);
   }
-  tasks.forEach(({ id, blockedBy }, i) => {
-    if (!blockedBy?.length) return;
-    for (const from of [...new Set(blockedBy)].sort()) {
+  tasks.forEach(({ id, prerequisites }, i) => {
+    if (!prerequisites?.length) return;
+    for (const from of [...new Set(prerequisites)].sort()) {
       const j = index.get(from);
       if (j === undefined) {
         issues.push({ kind: "missing-prerequisite", id, missing: from });

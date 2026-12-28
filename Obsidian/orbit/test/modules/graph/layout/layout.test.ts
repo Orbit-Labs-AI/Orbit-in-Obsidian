@@ -4,8 +4,8 @@ import { layoutGraph, type LayoutTask } from "../../../../src/modules/graph/layo
 
 const space = { width: 1280, height: 800, direction: "right" } as const;
 
-function task(id: string, parent?: string, ...blockedBy: string[]): LayoutTask {
-  return { id, width: 170, height: 65, ...(parent && { parent }), blockedBy };
+function task(id: string, parent?: string, ...prerequisites: string[]): LayoutTask {
+  return { id, width: 170, height: 65, ...(parent && { parent }), prerequisites };
 }
 
 test("a parent is a frame, not a step; waits on a frame enter and leave the whole group", () => {
@@ -95,6 +95,6 @@ test("the largest group comes first and the independent cards do not stretch its
 test("permutation, finishing a task, and a worker round trip do not change positions or routes", () => {
   const records = [task("A"), task("中", "A"), task("a", "", "中"), task("Å", "", "a", "中")];
   const initial = layoutGraph(records, space);
-  const edit = records.reverse().map(t => ({ ...t, state: "done", blockedBy: [...t.blockedBy!].reverse() }));
+  const edit = records.reverse().map(t => ({ ...t, state: "done", prerequisites: [...t.prerequisites!].reverse() }));
   assert.ok(JSON.stringify(structuredClone(initial)) === JSON.stringify(layoutGraph(edit, space)));
 });
