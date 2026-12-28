@@ -176,8 +176,10 @@ test("duplicate clicks and crash retries produce one record while key reuse with
   const { one } = await start(["me"]);
   const key = "sending-2";
   const input = { on: { item: NOTE_A }, text: "Order the labels first", comment: commentOf(key) };
-  const first = await one.call(createComment, input, { key });
-  const duplicate = await one.call(createComment, input, { key });
+  const [first, duplicate] = await Promise.all([
+    one.call(createComment, input, { key }),
+    one.call(createComment, input, { key }),
+  ]);
   assert.deepEqual(duplicate.out, first.out);
 
   one.device.cut("killed");
@@ -188,8 +190,11 @@ test("duplicate clicks and crash retries produce one record while key reuse with
   await assert.rejects(one.call(createComment, { ...input, text: "Other words" }), refused("taken"));
   await assert.rejects(one.call(createComment, { ...input, text: "Other words" }, { key }), refused("reused"));
   await assert.rejects(one.call(createComment, { ...input, on: { item: NOTE_B } }), refused("taken"));
+  await assert.rejects(one.call(createComment, { ...input, on: { item: NOTE_B } }, { key }), refused("reused"));
+  await assert.rejects(one.call(createComment, { ...input, on: { item: NOTE_B } }, { key: "different-send-key" }), refused("taken"));
   assert.equal(one.allComments().length, 1);
   assert.equal(one.allThreads().length, 1);
+  assert.equal(one.thread(first.out.thread)!.on, NOTE_A);
 
   const replyKey = "sending-reply-2";
   const replyInput = { thread: first.out.thread, text: "Done", comment: commentOf(replyKey) };
@@ -442,6 +447,28 @@ test("agent reply key compatibility deduplicates retries across devices and surf
   for (const who of [one, two]) {
     assert.deepEqual(who.comment(diffId)!.$.open, []);
     assert.equal(who.comment(diffId)!.said.text, shown[0]![0]);
+  }
+});
+
+test("crashing at every disk write step during send recovers to one exact comment on retry", { tags: ["comment.send-once", "comment.write"] }, async () => {
+  const key = "sending-fuse";
+  const input = { on: { item: NOTE_A }, text: "🪶".repeat(10_000), comment: commentOf(key) };
+  for (let step = 0; step < 18; step++) {
+    const { one, world } = await start(["me"]);
+    one.device.fuse.left = step;
+    const go = () => one.device.orbit.me.call(createComment, input, { key });
+    void go().then(() => undefined, () => undefined);
+    await world.run();
+    const died = one.device.fuse.dead;
+    one.device.cut("killed");
+    await one.open();
+    const { out } = await world.finish(go());
+    assert.equal(one.allComments().length, 1);
+    assert.equal(one.allThreads().length, 1);
+    assert.equal(out.comment, input.comment);
+    assert.equal(one.thread(out.thread)!.on, NOTE_A);
+    assert.equal(one.comment(out.comment)!.said.text.length, 20_000);
+    if (!died) break;
   }
 });
 

@@ -125,6 +125,13 @@ test("authorship edit rules keep personal words out of agent reach", { tags: ["c
   assert.equal(mayChange(stamped(ann, true), ann), false);
   assert.equal(mayChange(stamped(ann, true), ann, () => true), true);
   assert.equal(mayChange(stamped(hers, true), hers, () => true), false);
+  const me: By = { person: "me" };
+  const myAgent: By = { person: "me", agent: { id: "alphaino" } };
+  assert.equal(mayChange(stamped(me), me), false);
+  assert.equal(mayChange(stamped(me), me, () => false, "dev-other"), false);
+  assert.equal(mayChange(stamped(me), me, () => false, "dev-1"), true);
+  assert.equal(mayChange(stamped(me), me, () => true, "dev-other"), true);
+  assert.equal(mayChange(stamped(myAgent), myAgent, () => true, "dev-other"), false);
 });
 
 test("standingOf distinguishes open, resolved and resolved before an unseen reply", { tags: ["comment.resolve"] }, () => {

@@ -59,10 +59,14 @@ type MadeStamp = Stamp & { readonly old?: unknown };
 export function mayChange(
   comment: { readonly $: { readonly made: MadeStamp } },
   by: By,
-  known: (old: By) => boolean = () => false,
+  known: (old: By, device: string) => boolean = () => false,
+  device?: string,
 ): boolean {
   const made = comment.$.made;
-  if ("old" in made && made.old) return !by.agent && known(made.by);
+  if ("old" in made && made.old) return !by.agent && known(made.by, made.device);
+  if (made.by.person === "me" && (device === undefined || made.device !== device)) {
+    return !by.agent && known(made.by, made.device);
+  }
   return made.by.person === by.person && (!by.agent || made.by.agent?.id === by.agent.id);
 }
 
