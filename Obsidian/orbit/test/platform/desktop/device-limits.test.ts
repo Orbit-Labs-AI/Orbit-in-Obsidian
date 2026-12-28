@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { desktopNetTransport } from "../../../src/platform/desktop/net.ts";
 import { createDesktopProcesses } from "../../../src/platform/desktop/processes.ts";
+import { createFakeProcesses } from "../../kit/services/processes.ts";
 import { createNetController } from "../../../src/platform/services/net.ts";
 
 test("a redirect must not keep an unlimited response alive after the final reply and unload", async () => {
@@ -49,11 +50,43 @@ test("an explicitly constructed child environment does not inherit unrelated hos
       args: ["-e", 'process.exitCode = process.env.ORBIT_CHILD_FIXTURE !== "ok" ? 2 : Number(Object.hasOwn(process.env, "ORBIT_SYNTHETIC_PARENT_ONLY"))'],
     }, AbortSignal.timeout(3000));
     assert.equal(result.code, 0);
+    const implicit = await controller.service.run({
+      program: process.execPath,
+      args: ["-e", 'process.exitCode = Number(Object.hasOwn(process.env, "ORBIT_SYNTHETIC_PARENT_ONLY"))'],
+    }, AbortSignal.timeout(3000));
+    assert.equal(implicit.code, 0);
   } finally {
     delete process.env[key];
     await controller.dispose();
   }
 });
+
+for (const [name, start] of [["desktop", createDesktopProcesses], ["kit", createFakeProcesses]] as const) {
+  test(name + ": open and run share slots and cancellation removes a queued start", async () => {
+    const life = new AbortController();
+    const processes = start({ signal: life.signal, maxConcurrent: 1, maxOutputBytes: 1024 });
+    const echo = { program: process.execPath, args: ["-e", "process.stdin.pipe(process.stdout)"] };
+    try {
+      const handle = processes.service.open(echo, AbortSignal.timeout(3000));
+      const skip = new AbortController();
+      const queued = processes.service.open(echo, skip.signal);
+      const run = processes.service.run({ program: process.execPath, args: ["-e", ""] }, life.signal);
+      skip.abort();
+      await assert.rejects(queued.ended, { code: "stopped" });
+      assert.equal(processes.stats.starts, 1);
+      await handle.write("x".repeat(4096));
+      await assert.rejects(handle.ended, { code: "too-large" });
+      await assert.rejects(handle.out[Symbol.asyncIterator]().next(), { code: "too-large" });
+      assert.equal((await run).code, 0);
+      assert.equal(processes.stats.starts, 2);
+      assert.equal(processes.stats.peak, 1);
+      assert.equal(processes.stats.active, 0);
+    } finally {
+      life.abort();
+      await processes.dispose();
+    }
+  });
+}
 
 test("an unread interactive stream cannot keep buffering beyond its limit", async () => {
   const controller = createDesktopProcesses({ signal: new AbortController().signal, maxOutputBytes: 1024 });
