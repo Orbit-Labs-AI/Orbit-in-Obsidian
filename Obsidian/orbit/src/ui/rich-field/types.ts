@@ -241,7 +241,7 @@ export interface Trigger<T = unknown> {
   show(item: T, row: HTMLElement): void;
   into?(item: T): boolean;
   text(item: T, asking: Asking<T>): string | undefined;
-  value?(item: T): string;
+  value?(item: T): string | undefined;
   readonly now?: string;
   chosen?(item: T, choice: Choice<T>): void;
   onPicks?(update: PicksUpdate): void;

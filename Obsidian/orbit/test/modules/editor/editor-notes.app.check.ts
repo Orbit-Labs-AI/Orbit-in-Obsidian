@@ -202,14 +202,17 @@ export async function runEditorNotesAppCheck() {
       const doc = app.workspace.activeEditor?.editor?.cm?.state.doc.toString() ?? "";
       const btn = document.querySelector(".orbit-note-pick-action") as HTMLElement;
       const rect = btn.getBoundingClientRect();
+      const chip = document.querySelector(".orbit-pick-chip") as HTMLElement | null;
       return {
         doc,
         runs: (window as any).__orbitEditorNotesProbe.runs.length,
+        chipText: chip?.textContent ?? null,
         btnText: btn.firstChild?.textContent,
         btnRect: { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 },
       };
     });
     assert.equal(afterPick.runs, 0, "choosing in list must never start anybody");
+    assert.equal(afterPick.chipText, "@AlphainO", "picked name must render with shared .orbit-pick-chip mark decoration");
     assert.ok(afterPick.doc.includes("@AlphainO "));
     assert.equal(afterPick.doc.includes("Ask"), false, "quiet Ask button must never be written into the note");
     await hand.picture("dark-en-ask-button");
@@ -284,9 +287,12 @@ export async function runEditorNotesAppCheck() {
     await send("Input.dispatchKeyEvent", { type: "keyUp", key: "i", code: "KeyI", windowsVirtualKeyCode: 73 });
     await hand.until("Vim insert mode entered", () => !document.querySelector(".cm-fat-cursor"));
     await hand.key("Enter", "Enter", 13, modMask);
-    await hand.until("Vim insert mode allows Mod+Enter to open panel", () =>
-      (window as any).__orbitEditorNotesProbe.runs.length === runsBeforeVimNormal + 1
-      && Boolean(document.querySelector(".orbit-note-panel")),
+    await hand.until(
+      "Vim insert mode allows Mod+Enter to open panel",
+      (expectedRuns: number) =>
+        (window as any).__orbitEditorNotesProbe.runs.length === expectedRuns
+        && Boolean(document.querySelector(".orbit-note-panel")),
+      runsBeforeVimNormal + 1,
     );
     await hand.run(() => {
       (window as any).app.vault.setConfig("vimMode", false);

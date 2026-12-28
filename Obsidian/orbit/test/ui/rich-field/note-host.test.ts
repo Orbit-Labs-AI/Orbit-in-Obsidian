@@ -1294,6 +1294,8 @@ test(
     await flushMicrotasks();
     assert.equal(onPicksCount, 1);
     assert.equal(pane.mountedWidgets.filter(w => w.el.classList.contains("orbit-note-pick-action")).length, 1);
+    const chipMarks = pane.collectDecorations().marks.filter(m => String(m.spec.class ?? "").includes("orbit-pick-chip"));
+    assert.equal(chipMarks.length, 1, "active pick must carry shared .orbit-pick-chip Decoration.mark");
 
     pane.destroy();
     host.deactivate();

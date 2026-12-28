@@ -6,9 +6,11 @@ import {
   type ChangeDesc,
   type EditorState,
   type Extension,
+  type Range,
   type Text,
   type Transaction,
 } from "@codemirror/state";
+import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
 import { byOrbit } from "./core.ts";
 import type { Picked, PicksChangeReason } from "./types.ts";
 
@@ -99,6 +101,24 @@ export const dropPicks = StateEffect.define<readonly Picked[]>();
 export const repicked = (transactions: readonly Transaction[]): boolean =>
   transactions.some(tr => tr.effects.some(effect => effect.is(addPicks) || effect.is(dropPicks)));
 
+export function buildPickChipDecorations(picks: readonly Picked[], docLength: number): DecorationSet {
+  if (!picks.length) return Decoration.none;
+  const ranges: Range<Decoration>[] = [];
+  for (const pick of picks) {
+    if (pick.from < 0 || pick.from >= pick.to || pick.to > docLength) continue;
+    ranges.push(
+      Decoration.mark({
+        class: "orbit-pick-chip",
+        attributes: {
+          "data-orbit-pick-id": pick.id,
+          "data-orbit-pick-trigger": pick.trigger,
+        },
+      }).range(pick.from, pick.to),
+    );
+  }
+  return ranges.length ? Decoration.set(ranges, true) : Decoration.none;
+}
+
 const field = StateField.define<readonly Picked[]>({
   create: () => [],
   update(picks, tr) {
@@ -115,6 +135,10 @@ const field = StateField.define<readonly Picked[]>({
     }
     return next.length || picks.length ? next : picks;
   },
+  provide: stateField =>
+    EditorView.decorations.compute([stateField], state =>
+      buildPickChipDecorations(state.field(stateField), state.doc.length),
+    ),
 });
 
 export const picked: Extension = [

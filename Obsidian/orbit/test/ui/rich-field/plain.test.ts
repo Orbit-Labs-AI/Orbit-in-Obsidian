@@ -9,10 +9,16 @@ import { installObsidianStub } from "./obsidian-stub.ts";
 installObsidianStub();
 
 const CM_VIEW_STUB_SOURCE = `
+export const Decoration = {
+  none: {},
+  mark() { return { range() { return {}; } }; },
+  set() { return {}; },
+};
 export const keymap = { of() { return []; } };
 export function placeholder() { return []; }
 export class EditorView {
   static lineWrapping = [];
+  static decorations = { compute() { return []; }, from() { return []; } };
   static contentAttributes = { of() { return []; } };
   static domEventHandlers() { return []; }
   static updateListener = { of() { return []; } };

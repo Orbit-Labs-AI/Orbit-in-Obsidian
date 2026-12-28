@@ -444,6 +444,24 @@ test(
     assert.ok(charsSliced <= 80, `expected <= 80 chars sliced on 1 MB single-line note, got ${charsSliced}`);
     assert.equal(prefix.endsWith(" @Al"), true);
 
+    const infoOnly: Trigger<string> = {
+      id: "mention.info",
+      opens: "@",
+      find: () => ["Notice"],
+      show: () => {},
+      text: () => "",
+      value: () => undefined,
+    };
+    const infoFake = makeFakeView("@No", 3);
+    choose(
+      infoFake.view,
+      { trigger: infoOnly as Trigger, item: "Notice" },
+      { query: "No", note: "Note.md", where: "note", sends: false, inside: [], signal: new AbortController().signal },
+      0,
+      3,
+    );
+    assert.equal(picksOf(infoFake.getState()).length, 0, "Trigger.value returning undefined must make no pick");
+
     const wikilink = "[[Design Note]]";
     assert.equal(
       pickStands(Text.of([`x${wikilink}y`]), {

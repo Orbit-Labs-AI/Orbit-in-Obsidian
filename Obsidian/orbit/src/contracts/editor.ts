@@ -303,7 +303,7 @@ export interface TriggerCode<T = unknown> {
   show(item: T, row: HTMLElement): void;
   into?(item: T): boolean;
   text(item: T, asking: TriggerAsking<T>): string | undefined;
-  value?(item: T): string;
+  value?(item: T): string | undefined;
   chosen?(item: T, choice: TriggerChoice<T>): void;
   onPicks?(update: PicksUpdate): void;
   waiting?(query: NotePickQuery): NotePickAction | null | undefined;

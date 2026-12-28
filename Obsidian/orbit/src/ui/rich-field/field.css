@@ -250,6 +250,11 @@
   .orbit-composer-strip:empty {
     display: none;
   }
+  .orbit-pick-chip {
+    border-radius: var(--radius-s);
+    background: var(--background-modifier-hover);
+    color: var(--link-color);
+  }
   .orbit-note-pick-action {
     position: relative;
     display: inline-flex;
