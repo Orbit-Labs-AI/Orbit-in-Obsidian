@@ -13,4 +13,6 @@ export function neverMoves(path: string): LeftOut | null {
   return null;
 }
 
+export const isNote = (path: string): boolean => /\.(?:md|canvas)$/i.test(path);
+
 export const isOld = (path: string): boolean => same(path.split("/", 1)[0]!) === "collaboration";

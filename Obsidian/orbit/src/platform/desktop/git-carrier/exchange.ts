@@ -1,11 +1,11 @@
 import type { CarrierPort, FilePlace, HeldWhy, Piece } from "../../../contracts/sync.ts";
 import { GitError, type GitRepository, type Settings } from "../git/index.ts";
 import { Folder } from "./folder.ts";
-import { isOld, most, neverMoves } from "./left-out.ts";
+import { isNote, isOld, most, neverMoves } from "./left-out.ts";
 import type { Apart, PositionFile } from "./position.ts";
 import { Trouble } from "./trouble.ts";
 
-export type Step = "fetched" | "landed" | "brought" | "built" | "pushed" | "saved";
+export type Step = "fetched" | "written" | "landed" | "brought" | "built" | "pushed" | "saved";
 export interface Moving { readonly path: string; readonly gone: boolean }
 export interface Guard {
   going(files: readonly Moving[], signal: AbortSignal): Promise<ReadonlyMap<string, HeldWhy>>;
@@ -21,16 +21,19 @@ export interface Parts {
   readonly guard: Guard;
   readonly port: CarrierPort;
   readonly now: () => number;
-  readonly open: (path: string) => boolean;
+  readonly waits: (path: string) => HeldWhy | null;
   /** Whoever holds the queue in which the host writes notes. True when the note was as seen and now holds the other version, whole or joined. */
   readonly note: ((path: string, seen: string | null, bytes: Uint8Array | null) => Promise<boolean>) | undefined;
   readonly passed: (step: Step) => void | Promise<void>;
 }
 
 interface Hold { readonly why: HeldWhy; readonly here: string | null; readonly there: string | null }
-const passing: ReadonlySet<HeldWhy> = new Set(["open", "busy", "many", "full"]);
+const passing: ReadonlySet<HeldWhy> = new Set(["open", "later", "busy", "many"]);
 const batchBytes = 64 * 1024 * 1024, batchFiles = 5_000;
 const pointer = "version https://git-lfs.github.com/spec/";
+const away = (error: unknown): never => {
+  throw error instanceof GitError && error.kind === "not-repository" ? new GitError("offline") : error;
+};
 const inside = (names: readonly string[]) => names.length === 1 ? names[0]! : names.length + " files";
 
 export class Exchange {
@@ -133,7 +136,7 @@ export class Exchange {
 
   async #fetch(signal: AbortSignal): Promise<string | null> {
     const { repo, remote, passed } = this.#is;
-    const tip = await repo.fetch(remote.fetch, remote.branch, { signal });
+    const tip = await repo.fetch(remote.fetch, remote.branch, { signal }).catch(away);
     await passed("fetched");
     return tip;
   }
@@ -189,18 +192,22 @@ export class Exchange {
   }
 
   async #bring(signal: AbortSignal): Promise<void> {
-    const { repo, folder, guard, open, passed, port } = this.#is;
+    const { repo, folder, guard, waits, passed, port } = this.#is;
     const before = this.#tip && JSON.stringify([this.#tip, [...this.#apart]]);
     const list = this.#sort("in"), moving = list.map(path => ({ path, gone: !this.#there.has(path) }));
     if (list.length) for (const [path, why] of await guard.coming(moving, signal)) this.#hold(path, why);
-    for (const path of list) if (!this.held.has(path)) { if (this.#links.has(path)) this.#hold(path, "type-off"); else if (open(path)) this.#hold(path, "open"); }
+    for (const path of list) {
+      const why = this.#links.has(path) ? "type-off" : waits(path);
+      if (why && !this.held.has(path)) this.#hold(path, why);
+    }
     const brought: { path: string; gone?: true }[] = [];
     const land = async (path: string, bytes: Uint8Array | null) => {
       signal.throwIfAborted();
-      if (open(path)) return this.#hold(path, "open");
+      const later = waits(path);
+      if (later) return this.#hold(path, later);
       try {
-        const seen = folder.files.get(path)?.oid ?? null, put = this.#is.note && /\.(?:md|canvas)$/i.test(path)
-          ? await this.#is.note(path, seen, bytes) && (await folder.look([path], signal), true) : await folder.put(path, seen, bytes);
+        const seen = folder.files.get(path)?.oid ?? null;
+        const put = this.#is.note && isNote(path) ? await this.#is.note(path, seen, bytes) && (await folder.look([path], signal), true) : await folder.put(path, seen, bytes, () => passed("written"));
         if (put) {
           this.#apart.delete(path);
           if (this.#way(path) === "settled") this.#open.delete(path);
@@ -209,7 +216,7 @@ export class Exchange {
           return;
         }
         await folder.look([path], signal);
-        if (this.#way(path) === "in") this.#hold(path, "name");
+        if (this.#way(path) === "in") this.#hold(path, this.#is.note && isNote(path) ? "open" : "name");
       } catch (error) { this.#hold(path, this.#whyNot(error)); }
     };
     const wanted = moving.filter(({ path }) => !this.held.has(path));
@@ -279,7 +286,7 @@ export class Exchange {
       await passed("built");
       if (commit) {
         for (const { path } of pages) this.#sending.add(path);
-        try { await repo.push(remote.push, remote.branch, commit, { signal }); }
+        try { await repo.push(remote.push, remote.branch, commit, { signal }).catch(away); }
         catch (error) {
           if (error instanceof GitError && error.kind === "rejected") return false;
           throw error;

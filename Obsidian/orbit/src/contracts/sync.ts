@@ -39,6 +39,7 @@ export const heldReasons = {
   name: { zh: "磁盘上已有仅大小写或写法不同的同名文件，或系统不支持这个名称", en: "The disk already has this name spelled differently, or can't use the name" },
   "type-off": { zh: "它由 Git LFS 等工具转换，Orbit 暂不同步", en: "A tool such as Git LFS converts it, which Orbit can't do yet" },
   full: { zh: "空间不足", en: "There is no room for it" },
+  later: { zh: "这个版本的 Orbit 还不能把别处的修改写进笔记，对方的版本先保留着", en: "This version of Orbit can't put changes from elsewhere into notes yet; the other version waits" },
   open: { zh: "这个页面正打开着，关闭后会收下对方的修改", en: "The page is open; the other version comes in when it is closed" },
   clash: { zh: "两边都改了这个文件，两个版本都已保留，这里的没有动", en: "Both sides changed it; both versions are kept, and the one here is untouched" },
   many: { zh: "一次要删除 100 个以上的文件，删除已暂停", en: "More than 100 files would be deleted at once, so deletions wait" },

@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
-import { shared } from "./two.ts";
+import { shared, type Side } from "./two.ts";
 
 const line = (n: number) => `Orbit/log/device-a/abcdefghijkl-${n}-${n}.${"0".repeat(20)}.jsonl`;
 const sum = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 20);
@@ -32,7 +32,9 @@ test("a file has arrived only when the server took the commit that holds exactly
   const ann = await add("Ann"), text = "one act\n", piece = { path: line(1), bytes: 8, sum: sum(text) };
   await ann.now();
   await ann.write(line(1), text);
+  assert.equal(ann.carrier.state.phase, "settled");
   ann.carrier.touched(line(1));
+  assert.deepEqual([ann.carrier.state.phase, ann.carrier.state.waiting, ann.states.at(-1)!.waiting], ["working", 1, 1]);
   assert.equal(ann.carrier.arrived(piece), "not-yet");
   assert.deepEqual(ann.carrier.place(line(1)), { at: "here", why: null });
   await ann.now();
@@ -86,7 +88,7 @@ test("whoever goes on writing keeps a page that the other deleted", async t => {
 test("an open page waits and says so, and comes in when it is closed", { tags: ["sync.open-canvas-merge"] }, async t => {
   const { add } = await shared(t);
   let open = true;
-  const ann = await add("Ann"), ben = await add("Ben", { open: path => open && path === "Plan.md" });
+  const ann = await add("Ann"), ben = await add("Ben", { waits: path => open && path === "Plan.md" ? "open" : null });
   await Promise.all([ann.now(), ben.now()]);
   await ann.write("Plan.md", "two\n");
   await ann.now();
@@ -96,6 +98,29 @@ test("an open page waits and says so, and comes in when it is closed", { tags: [
   open = false;
   await ben.now();
   assert.equal(await ben.read("Plan.md"), "two\n");
+});
+
+test("a note goes only through the door of the host, and waits when the door says no", async t => {
+  const { add } = await shared(t), asked: [string, boolean, string | null][] = [];
+  let yes = false;
+  const ann = await add("Ann"), ben: Side = await add("Ben", { async note(path, seen, bytes) {
+    asked.push([path, seen !== null, bytes && Buffer.from(bytes).toString()]);
+    if (yes) await (bytes ? ben.write(path, bytes) : ben.remove(path));
+    return yes;
+  } });
+  await Promise.all([ann.now(), ben.now()]);
+  await ann.write("Plan.md", "\ufefftwo\n");
+  await ann.write("New.canvas", "{}");
+  await ann.write("Picture.png", "bytes");
+  await ann.now();
+  await ben.now();
+  assert.deepEqual([await ben.read("Plan.md"), await ben.read("New.canvas"), await ben.read("Picture.png")], ["one\n", null, "bytes"]);
+  assert.deepEqual(ben.carrier.place("Plan.md"), { at: "held-back", why: "open" });
+  yes = true;
+  await ben.now();
+  assert.deepEqual([await ben.read("Plan.md"), await ben.read("New.canvas")], ["\ufefftwo\n", "{}"]);
+  assert.deepEqual(asked.slice(-2), [["New.canvas", false, "{}"], ["Plan.md", true, "\ufefftwo\n"]]);
+  assert.equal(ben.carrier.state.says, null);
 });
 
 test("private folders, hidden and ignored files and the old records never go out", { tags: ["sync.skipped-files"] }, async t => {

@@ -20,7 +20,7 @@ export interface GitCarrierOptions {
   readonly clock: Clock;
   readonly team: boolean;
   readonly guard?: Guard;
-  readonly open?: (path: string) => boolean;
+  readonly waits?: (path: string) => HeldWhy | null;
   readonly note?: (path: string, seen: string | null, bytes: Uint8Array | null) => Promise<boolean>;
   readonly obsidianSync?: () => boolean;
   readonly passed?: (step: Step) => void | Promise<void>;
@@ -67,7 +67,10 @@ export class GitCarrier implements Carrier, Transport {
   }
 
   get kind(): "git" | "folder" { return this.#run ? "git" : "folder"; }
-  get state(): CarrierState { return this.#state; }
+  get state(): CarrierState {
+    const now = this.#state, waiting = this.#run ? this.#opened?.exchange.waiting ?? this.#touched.size : 0;
+    return waiting === now.waiting ? now : { ...now, waiting, phase: waiting && now.phase === "settled" ? "working" : now.phase };
+  }
 
   async start(port: CarrierPort, signal: AbortSignal): Promise<void> {
     this.#port = port;
@@ -108,6 +111,7 @@ export class GitCarrier implements Carrier, Transport {
   touched(path: string): void {
     if (!this.#run || neverMoves(path)) return;
     if (this.#opened) this.#opened.exchange.touch(path); else this.#touched.add(path);
+    this.#port?.state(this.state);
     if (path.startsWith("Orbit/")) return this.nudge();
     const now = this.#is.clock.now();
     this.#first = Math.min(this.#first, now + pauses.pages);
@@ -211,7 +215,7 @@ export class GitCarrier implements Carrier, Transport {
   }
 
   async #open(signal: AbortSignal): Promise<Opened> {
-    const { root, configDir, team, guard, obsidianSync, clock, open = () => false, passed = () => {} } = this.#is;
+    const { root, configDir, team, guard, obsidianSync, clock, waits = () => null, passed = () => {} } = this.#is;
     const plugins = await readFile(join(root, configDir, "community-plugins.json"), "utf8").then(JSON.parse).catch(() => []);
     if (Array.isArray(plugins) && plugins.includes("orbit-sync")) throw new Trouble("old-sync");
     if (obsidianSync?.()) throw new Trouble("second");
@@ -221,7 +225,7 @@ export class GitCarrier implements Carrier, Transport {
       const mark = await this.#mark(repo.folder), { remote, author } = await this.#agreed(await repo.settings(signal));
       const position = new PositionFile(deviceDir, root, remote.fetch, remote.branch, this.#wasOff);
       const exchange = new Exchange({
-        repo, remote, author, position, open, passed, note: this.#is.note, guard: guard ?? alone, port: this.#port!, now: () => clock.now(), folder: new Folder(root, repo.objectFormat),
+        repo, remote, author, position, waits, passed, note: this.#is.note, guard: guard ?? alone, port: this.#port!, now: () => clock.now(), folder: new Folder(root, repo.objectFormat),
       });
       for (const path of this.#touched) exchange.touch(path);
       this.#touched.clear();

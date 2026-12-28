@@ -11,7 +11,7 @@ export interface Read { readonly seen: Seen; readonly bytes: Uint8Array }
 const absent = (error: unknown) => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
 const orNone = (error: unknown) => { if (absent(error)) return null; throw error; };
 const spelled = (name: string) => process.platform === "darwin" ? name.normalize("NFC") : name;
-const settles = 2_000;
+const settles = 2_000, unfinished = /^\.orbit-git-[\da-f-]{36}\.part$/;
 
 async function each<T>(items: Iterable<T>, work: (item: T) => Promise<void>): Promise<void> {
   const queue = items[Symbol.iterator]();
@@ -71,7 +71,7 @@ export class Folder {
     throw Object.assign(new Error("The file is being written"), { code: "EBUSY" });
   }
 
-  async put(path: string, seen: string | null, bytes: Uint8Array | null): Promise<boolean> {
+  async put(path: string, seen: string | null, bytes: Uint8Array | null, written: () => unknown = () => {}): Promise<boolean> {
     const file = join(this.#root, path), dir = dirname(file);
     if (bytes === null) {
       if (!this.#holds(file, seen)) return false;
@@ -80,10 +80,11 @@ export class Folder {
       return true;
     }
     await this.#folders(path);
-    const part = join(dir, ".orbit-" + randomUUID() + ".part");
+    const part = join(dir, ".orbit-git-" + randomUUID() + ".part");
     try {
       const handle = await open(part, "wx");
       try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
+      await written();
       if (!this.#holds(file, seen)) return false;
       renameSync(part, file);
     } finally { await rm(part, { force: true }); }
@@ -123,6 +124,7 @@ export class Folder {
       if (!entries || (folder && entries.some(entry => entry.name === ".git"))) continue;
       for (const entry of entries) {
         const path = (folder && folder + "/") + spelled(entry.name);
+        if (unfinished.test(entry.name)) await rm(join(this.#root, path), { force: true });
         if (neverMoves(entry.isDirectory() ? path + "/x" : path)) continue;
         if (entry.isDirectory()) folders.push(path);
         else if (entry.isFile()) found.add(path);

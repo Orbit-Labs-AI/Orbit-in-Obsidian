@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { TestContext } from "node:test";
 import type { CarrierState } from "../../../../src/contracts/sync.ts";
@@ -45,8 +45,9 @@ export async function shared(t: TestContext, first: Readonly<Record<string, stri
   await at(seed, "push", "-q", "origin", "main");
 
   async function folder(name: string) {
-    const root = join(home, name), device = join(home, name + " device");
-    await at(home, "clone", "-q", server, root);
+    const root = join(home, name), device = join(home, name + " device"), road = join(home, name + " road");
+    await symlink(server, road);
+    await at(home, "clone", "-q", road, root);
     for (const [key, value] of [["user.name", name], ["user.email", name.toLowerCase() + "@example.invalid"], ["commit.gpgSign", "false"], ["core.hooksPath", ".git/hooks"]]) await at(root, "config", key!, value!);
     await mkdir(device, { recursive: true });
     return { root, device };
@@ -77,5 +78,10 @@ export async function shared(t: TestContext, first: Readonly<Record<string, stri
     return side;
   }
   const add = async (name: string, options?: Partial<GitCarrierOptions>) => { await folder(name); return open(name, options); };
-  return { home, server, seed, at, folder, open, add, append: (root: string, path: string, text: string) => appendFile(join(root, path), text) };
+  const road = {
+    close: (name: string) => rm(join(home, name + " road")),
+    reopen: (name: string) => symlink(server, join(home, name + " road")),
+  };
+  const there = async (path: string) => at(home, "--git-dir", server, "show", "main:" + path).catch(() => null);
+  return { home, server, seed, at, folder, open, add, road, there };
 }
