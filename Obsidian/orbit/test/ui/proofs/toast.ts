@@ -149,6 +149,61 @@ export const toasts: readonly Proof[] = [
     await screen.rest(60);
     assert.deepEqual(await did(screen), ["四"]);
   } },
+  { name: "an undo that is under way when its view goes runs once: the message moves with its work, and with its failure", async run({ screen }) {
+    type Work = { calls: number; end(works: boolean): void; line: { end(): void }; note: { close(): void } };
+    const calls = () => screen.run(() => (window as unknown as Work).calls), end = async (works: boolean) => { await screen.run((works: boolean) => { (window as unknown as Work).end(works); }, works); await screen.rest(40); };
+    const begin = async () => {
+      await screen.run(() => {
+        const own = window as unknown as Work, { createElement: e, FootLine } = orbit;
+        own.calls = 0;
+        own.line = orbit.stand("board", () => e(FootLine, {}));
+        own.note = orbit.toast(orbit.grounds.get("board")!, { text: ["已归档一", "Archived one"], action: { label: ["撤销", "Undo"], onPress: () => { own.calls += 1; return new Promise<void>((done, fail) => { own.end = works => { if (works) done(); else fail(new Error("the disk is full")); }; }); } } });
+      });
+      await screen.rest(60);
+      await screen.click(await screen.at(".orbit-foot-line .orbit-button"));
+    };
+    await screen.run(stand);
+    await begin();
+    await screen.run(() => { (window as unknown as Work).line.end(); });
+    await screen.rest(60);
+    assert.deepEqual(await texts(screen), ["已归档一"], "it has come to the corner");
+    await press(screen, 1);
+    await wait(screen, 20);
+    assert.deepEqual([await calls(), await texts(screen)], [1, ["已归档一"]], "pressed again it runs no second time, and the message waits for its work");
+    await end(true);
+    assert.deepEqual([await calls(), await texts(screen)], [1, []]);
+    await begin();
+    await screen.run(() => { (window as unknown as Work).line.end(); });
+    await end(false);
+    assert.deepEqual([await texts(screen), await screen.run(() => orbit.errors.splice(0))], [["“撤销”没有完成，可以再试一次。"], ["the disk is full"]]);
+    await press(screen, 1);
+    await end(true);
+    assert.deepEqual([await calls(), await texts(screen)], [2, []], "after a failure it can be tried again");
+    await begin();
+    await screen.run(() => { orbit.toast(orbit.grounds.get("board")!, { text: ["已归档二", "Archived two"], key: "two" }); });
+    await screen.move({ x: 5, y: 5 });
+    await screen.rest(40);
+    await wait(screen, 5);
+    await screen.click(await screen.at(".orbit-foot-line .orbit-button"));
+    assert.deepEqual([await calls(), await texts(screen)], [1, ["已归档一"]], "covered by a newer one and seen again, it is still the same work");
+    await end(true);
+    await begin();
+    await screen.run(() => { (window as unknown as Work).line.end(); (window as unknown as Work).note.close(); });
+    await screen.rest(40);
+    assert.deepEqual(await texts(screen), [], "whoever said it takes it back wherever it stands");
+    await end(true);
+  } },
+  { name: "in a narrow window one message stands there and the others wait, so that a question behind them can be answered", async run({ screen }) {
+    await screen.size(360, 690, true);
+    await screen.run(stand);
+    await screen.run(() => { orbit.stand("ask", () => orbit.createElement(orbit.Button, { label: ["删除", "Delete"], onPress: orbit.confirm({ title: ["永久删除 3 条评论？", "Delete 3 comments for good?"], says: ["删除后找不回来。", "They cannot be brought back."], act: { label: ["删除评论", "Delete them"], onPress: () => {} } }) })); });
+    await screen.click(await screen.at("#ask button"));
+    await say(screen, ..."一二三".split("").map(name => name + "：核对潮间带样线记录并把结果写回项目页".repeat(2)));
+    await screen.rest(60);
+    const seen = await screen.run(() => [".orbit-toast-card", ".orbit-confirm-foot button:last-child", ".orbit-confirm-foot button"].map(selector => { const element = document.querySelector(selector)!, { left, top, width, height } = element.getBoundingClientRect(); return top >= 0 && element.contains(document.elementFromPoint(left + width / 2, top + height / 2)); }));
+    assert.deepEqual([seen, (await texts(screen)).length, await screen.run(() => document.querySelector(".orbit-toast-waiting")?.textContent)], [[true, true, true], 1, "还有 2 条，等这几条消失后出现"]);
+    await screen.key("Escape");
+  } },
   { name: "it stands in the window in which it happened, and comes to the first one when that window closes", async run({ screen, popout }) {
     const other = await popout();
     await screen.run(stand);
