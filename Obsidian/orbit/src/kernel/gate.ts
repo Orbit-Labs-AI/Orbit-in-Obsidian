@@ -379,7 +379,7 @@ export class Gate {
     const key = await request(this.#store, caller.by, token), had = this.#store.keys.get(key), device = this.#store.deviceAnswers.get(key);
     if (device && await this.#access(caller, operation, device)) return { is: "done", out: device.out as O, act: null };
     const local = operation.does === "reach" && this.#store.has(reaches) ? this.#store.lookUp.get(reaches, key) : undefined;
-    if (local && local.op === operation.id && !local.answer) return { is: "uncertain" };
+    if (local && local.op === operation.id && (!local.answer || !had?.act)) return { is: "uncertain" };
     if (!had?.act || !await this.#access(caller, operation, had.act)) return { is: "never" };
     if (operation.does === "reach" && !("legacy" in operation) && !local) throw new Refusal("not-allowed", "the answer stayed on the other device");
     return { is: "done", out: local ? JSON.parse(local.answer).out : had.out, act: had.act };
@@ -596,9 +596,19 @@ export class Gate {
         const table = this.#store.table(reaches);
         await this.#store.commit({ by, via, op: operation.id, do: [table.change(key, answer ? { answer } : { op: operation.id, sum, answer }, !answer)] }, signal);
       };
-      if (key && !this.#store.lookUp.get(reaches, key)) await record("");
-      stopped();
-      allow(this.may(caller, operation, input, changes));
+      const admit = () => {
+        stopped();
+        if (living.signal.aborted) throw new Refusal("off", "the module was switched off");
+        allow(this.may(caller, operation, input, changes));
+      };
+      admit();
+      if (key && !this.#store.lookUp.get(reaches, key)) {
+        await record("");
+        try { admit(); } catch (error) {
+          await this.#store.commit({ by, via, op: operation.id, do: [this.#store.table(reaches).change(key, { [GONE]: true })] });
+          throw error;
+        }
+      }
       const reach = doing as unknown as Reach<unknown, O, any>;
       let last = this.#host.clock.now();
       try {
