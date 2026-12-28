@@ -93,7 +93,7 @@ test("a dry run shows what would change and changes nothing", async () => {
   const wrote = (await world.finish(collect(orbit))).find(one => one.act === moved)!;
   deepStrictEqual(wrote.do, would, "the dry run told the truth, and thirty-one records are one act");
   await world.finish(orbit.me.call(undo, { act: moved! }));
-  strictEqual(orbit.store.state().length > 0 && [...orbit.store.table(tasks).all()].every(task => task.due === undefined), true, "one step takes all of it back");
+  strictEqual(orbit.store.state().length > 0 && [...orbit.store.table(tasks).all()].every(task => task.due === null), true, "one step takes all of it back");
 });
 
 test("a change names what the person saw; only that is compared", async () => {
@@ -114,14 +114,14 @@ test("undo takes back exactly one act, also over two modules, also a deletion, a
   const { out: { id } } = await say(me.call(postComment, { on: "page:x", text: "Fix it" }));
   const { act, out: { task } } = await say(me.call(commentToTask, { id }));
   await say(me.call(undo, { act: act! }));
-  deepStrictEqual([orbit.store.table(tasks).get(task), orbit.store.table(comments).get(id)?.task], [undefined, undefined]);
+  deepStrictEqual([orbit.store.table(tasks).get(task), orbit.store.table(comments).get(id)?.task], [undefined, null]);
 
   const { out: { id: one } } = await say(me.call(createTask, { title: "A", body: "Long text", people: ["ben"] }));
   const { act: changed } = await say(me.call(changeTask, { id: one, title: "B", people: ["cy"], due: "2027-01-01" }));
   await say(me.call(changeTask, { id: one, title: "C" }));
   deepStrictEqual((await say(me.call(undo, { act: changed! }))).out, { undone: 3, kept: [`tasks/${one}/title`] });
   const now = orbit.store.table(tasks).get(one)!;
-  deepStrictEqual([now.title, now.people, now.due], ["C", ["ben"], undefined]);
+  deepStrictEqual([now.title, now.people, now.due], ["C", ["ben"], null]);
   strictEqual((await say(me.call(undo, { act: changed! }))).out.undone, 0);
 
   const before = JSON.stringify([now.title, now.people, now.status]);

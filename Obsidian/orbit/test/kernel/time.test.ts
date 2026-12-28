@@ -90,7 +90,7 @@ test("a view is asked to draw only when its answer changed", async () => {
   const before = orbit.count()["lives"];
   const ids = (await world.finish(Promise.all(Array.from({ length: 300 }, (_, i) => orbit.me.call(createTask, { title: `T${i}`, ...(i % 3 ? {} : { due: "2027-01-01" }) }))))).map(done => done.out.id);
   const drawn = { due: 0, doing: 0, all: 0 };
-  stay.live(tasks, { where: task => task.due !== undefined }, () => drawn.due++);
+  stay.live(tasks, { where: task => task.due !== null }, () => drawn.due++);
   stay.live(tasks, { where: task => task.status === "doing" }, () => drawn.doing++);
   stay.live(tasks, {}, () => drawn.all++);
   await world.run();

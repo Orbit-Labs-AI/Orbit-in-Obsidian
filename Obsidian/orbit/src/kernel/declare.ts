@@ -106,6 +106,7 @@ export type Happened<C = any> = Changed<C> & Omit<Stamp, "act"> & {
   readonly act: Act; readonly record: KeyOf<C>; readonly operation: string; readonly via: string;
   readonly here: boolean; readonly undoes?: ActId; readonly key: string;
   was(path: string): Promise<unknown>;
+  asOf(): Promise<Rec<C> | undefined>;
   now(): Rec<C> | undefined;
 };
 export type Follow<C extends AnyCollection = AnyCollection> = { readonly past?: true; readonly feature?: Feature } & (

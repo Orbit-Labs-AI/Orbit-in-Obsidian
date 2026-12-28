@@ -292,7 +292,7 @@ test("pages is restricted to docmodel only, and yielding progress keeps a long r
   strictEqual(done.out.done, true);
   deepStrictEqual(steps, [1, 2]);
 
-  await rejects(world.finish(orbit.me.call(streamOp, { hang: true })), { code: "too-long" });
+  await rejects(world.finish(orbit.me.call(streamOp, { hang: true })), { code: "uncertain" });
   await world.finish(orbit.close());
 });
 
