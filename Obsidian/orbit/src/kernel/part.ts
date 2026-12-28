@@ -17,7 +17,7 @@ export class Ends {
   }
 }
 
-export interface Alive extends Living { readonly handlers: Handlers; readonly end: Ends; readonly stop: AbortController; readonly jobs: Set<Promise<unknown>> }
+export interface Alive extends Living { readonly handlers: Handlers; readonly end: Ends; readonly stop: AbortController }
 
 export interface Around {
   part(id: string): Part;
@@ -69,9 +69,9 @@ export class Part implements Home {
   }
 
   async #begin(): Promise<Alive> {
-    const around = this.#around, stop = this.#pending = new AbortController(), end = new Ends(), jobs = new Set<Promise<unknown>>();
+    const around = this.#around, stop = this.#pending = new AbortController(), end = new Ends();
     const doing = new Map<string, Doing>();
-    const alive = { signal: stop.signal, stop, end, jobs, doing, handlers: {} as Handlers, may: undefined as Rule | undefined, guard: undefined as Guard | undefined };
+    const alive = { signal: stop.signal, stop, end, doing, handlers: {} as Handlers, may: undefined as Rule | undefined, guard: undefined as Guard | undefined };
     try {
       alive.handlers = await around.work.limit(START, stop.signal, async signal => {
         await this.#stopping;
@@ -125,7 +125,6 @@ export class Part implements Home {
       if (starting) await Promise.allSettled([starting]);
       if (alive) {
         alive.stop.abort();
-        await Promise.allSettled(alive.jobs);
         await alive.end.run(this.#around, this.id);
       }
     })().finally(() => { this.#stopping = undefined; });

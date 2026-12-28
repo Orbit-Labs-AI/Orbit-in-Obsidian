@@ -7,7 +7,7 @@ import { deviceSettings, doings, own, settings } from "./own.ts";
 import { Part, type Alive, type Around, type Ends } from "./part.ts";
 import { Refusal, type Json, type JsonSchema, type Words } from "./store/schema.ts";
 import { memory, Store, type Head, type Query } from "./store/store.ts";
-import { Work, type Lane, type Jobs } from "./work.ts";
+import { Work, type Jobs } from "./work.ts";
 import type { AnyCollection, Archive, Difference, KeyOf, Look } from "./store/record.ts";
 import type { Tx } from "./store/tx.ts";
 
@@ -48,12 +48,9 @@ export interface Context extends Watch {
   now(): number;
   use<T>(service: Service<T>): T;
   newest(of: Collection<any>): Stamp | undefined;
-  after(ms: number, key: string, run: () => void): void;
   emit<T>(signal: Signal<T>, value: T, from?: Speaker): void;
   hear<T>(signal: Signal<T>, heard: (value: T, caller: Speaker) => void | Promise<void>): void;
   give<T>(point: Point<T>, item: T): void;
-  run<T>(keys: readonly string[], lane: Lane, work: () => Promise<T>): Promise<T>;
-  at(moment: number, key: string, run: () => void): void;
   defer(undo: () => void | Promise<void>): void;
 }
 export type FollowDoing = (happened: Happened<any>, speaker: Speaker) => void | Promise<void>;
@@ -425,8 +422,8 @@ export class Orbit {
     };
   }
 
-  #context(part: Part, alive: Pick<Alive, "signal" | "end" | "jobs">): Context {
-    const { signal, end, jobs } = alive, prefix = `${part.id}:`;
+  #context(part: Part, alive: Pick<Alive, "signal" | "end">): Context {
+    const { signal, end } = alive, prefix = `${part.id}:`;
     const living = (): void => { if (signal.aborted) throw new Refusal("off", `"${part.id}" is no longer running`, { module: part.id }); };
     const caller: Caller = { by: { person: this.person }, via: "automatic", signal };
     const watch = this.#watch(caller);
@@ -443,7 +440,6 @@ export class Orbit {
         return this.#services.get(service) as T;
       },
       newest: of => this.store.table(of).last,
-      after: (ms, key, run) => { living(); this.work.after(ms, prefix + key, run); end.defer(() => this.work.forget(prefix + key)); },
       emit: (heard, value, from) => {
         living();
         const cause = from ? this.#callers.get(from) : this.#source(caller);
@@ -461,15 +457,6 @@ export class Orbit {
       },
       give: (point, item) => { living(); const token = {}; this.#place(point, token, item); end.defer(() => this.#take(point, token)); },
       setting: name => typeof name === "string" ? this.#value(part.id, part.id + "." + name) ?? options(part.of).find(([id]) => id === name)?.[1].normal : watch.setting(name),
-      run: (keys, lane, work) => {
-        living();
-        const job = this.work.do(keys, lane, work, signal);
-        jobs.add(job);
-        const done = (): void => { jobs.delete(job); };
-        job.then(done, done);
-        return job;
-      },
-      at: (moment, key, run) => { living(); this.work.at(moment, prefix + key, run); end.defer(() => this.work.forget(prefix + key)); },
       defer: undo => { living(); end.defer(undo); },
     };
   }
