@@ -18,6 +18,7 @@ import {
   scopeWords,
   shortValueOf,
   splitPendingSentence,
+  targetScopeOf,
   splitSentence,
   teamSuggestionWords,
   writeSentence,
@@ -109,9 +110,18 @@ test("sentence formatting handles every placeholder, plural, list length, and va
   assert.deepEqual(optionsOf(syncMethod!, { workspace: { kind: "solo" }, form: "computer" }).map(o => o.id), ["obsidian-sync", "git", "both", "none"]);
   assert.deepEqual(optionsOf(syncMethod!, { workspace: { kind: "solo" }, form: "phone" }).map(o => o.id), ["obsidian-sync", "none"]);
 
-  const pendingSync = splitPendingSentence(syncMethod!, "git");
-  assert.equal(pendingSync.plain.zh, "重新启动后，这台设备用 Git 同步。");
-  assert.equal(pendingSync.plain.en, "After restarting, this device syncs with Git.");
+  const pendingSync = splitPendingSentence(syncMethod!, "git", "obsidian-sync");
+  assert.equal(pendingSync.plain.zh, "当前为 Obsidian Sync，重新启动后这台设备用 Git 同步。");
+  assert.equal(pendingSync.plain.en, "Currently Obsidian Sync; after restarting, this device syncs with Git.");
+
+  const [teamRule] = loadRegisterSettings(["access.enforce-rules"]);
+  const memberTarget = targetScopeOf(teamRule!, { kind: "team", name: "Coastal birds", role: "member" });
+  assert.equal(memberTarget.scope, "team");
+  assert.equal(memberTarget.writable, false);
+  assert.ok(memberTarget.readOnlyReason);
+  const maintTarget = targetScopeOf(teamRule!, { kind: "team", name: "Coastal birds", role: "maintainer" });
+  assert.equal(maintTarget.scope, "team");
+  assert.equal(maintTarget.writable, true);
   assert.deepEqual(pendingShortValueOf(syncMethod!, "git"), ["Git（重启后生效）", "Git (after restart)"]);
 
   assert.equal(keepOwnAppearance.fromOld?.({ theme: "Blue Topaz" }), true);

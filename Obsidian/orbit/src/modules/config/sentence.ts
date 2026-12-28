@@ -117,8 +117,22 @@ function lowercaseLeadEn(text: string): string {
   return text[0]!.toLowerCase() + text.slice(1);
 }
 
-export function splitPendingSentence(setting: Setting, value: Json, mod = "⌘"): SplitSentence {
+export function splitPendingSentence(setting: Setting, value: Json, running?: Json, mod = "⌘"): SplitSentence {
   const split = splitSentence(setting, value, mod);
+  if (running !== undefined) {
+    const [runZh, runEn] = shortValueOf(setting, running, mod);
+    const gap = /^[A-Za-z0-9/]/.test(runZh) ? " " : "";
+    const zhTemplate = `当前为${gap}${runZh}，重新启动后${split.template[0]}` as `${string}{word}${string}`;
+    const enTemplate = `Currently ${runEn}; after restarting, ${lowercaseLeadEn(split.template[1])}` as `${string}{word}${string}`;
+    return {
+      template: [zhTemplate, enTemplate],
+      word: split.word,
+      plain: {
+        zh: `当前为${gap}${runZh}，重新启动后${split.plain.zh}`,
+        en: `Currently ${runEn}; after restarting, ${lowercaseLeadEn(split.plain.en)}`,
+      },
+    };
+  }
   const zhTemplate = `重新启动后，${split.template[0]}` as `${string}{word}${string}`;
   const enTemplate = `After restarting, ${lowercaseLeadEn(split.template[1])}` as `${string}{word}${string}`;
   return {
@@ -174,10 +188,32 @@ export function shortValueOf(setting: Setting, value: Json, mod = "⌘"): Words 
   return splitSentence(setting, value, mod).word;
 }
 
+export interface WriteTarget {
+  readonly scope: "team" | "person" | "device";
+  readonly writable: boolean;
+  readonly words: Words;
+  readonly readOnlyReason?: Words;
+}
+
+export function targetScopeOf(setting: Setting, workspace: Workspace): WriteTarget {
+  if (setting.for === "device") {
+    return { scope: "device", writable: true, words: ["只在这台设备上", "On this device only"] };
+  }
+  if (setting.for === "team" && workspace.kind === "team") {
+    return {
+      scope: "team",
+      writable: workspace.role === "maintainer",
+      words: ["对整个团队", "For the whole team"],
+      ...(workspace.role === "maintainer"
+        ? {}
+        : { readOnlyReason: ["这项设置对整个团队生效，只能由维护者修改", "This setting counts for the whole team; only a maintainer can change it"] as Words }),
+    };
+  }
+  return { scope: "person", writable: true, words: ["在你的所有设备上", "On all your devices"] };
+}
+
 export function scopeWords(setting: Setting, workspace: Workspace): Words {
-  if (setting.for === "device") return ["只在这台设备上", "On this device only"];
-  if (setting.for === "team" && workspace.kind === "team") return ["对整个团队", "For the whole team"];
-  return ["在你的所有设备上", "On all your devices"];
+  return targetScopeOf(setting, workspace).words;
 }
 
 function formatDay(at: number, language: Language): string {
@@ -241,9 +277,7 @@ export function isChanged(setting: Setting, explain: SettingExplain): boolean {
 }
 
 export function writeScopeOf(setting: Setting, workspace: Workspace): "team" | "person" | "device" {
-  if (setting.for === "device") return "device";
-  if (setting.for === "team" && workspace.kind === "team" && workspace.role === "maintainer") return "team";
-  return "person";
+  return targetScopeOf(setting, workspace).scope;
 }
 
 export function matchesWhen(when: When | undefined, env: SettingEnv): boolean {

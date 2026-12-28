@@ -45,6 +45,8 @@ export const EditableWord = component({
     note: s.optional(s.words()),
     /** Puts the value back to its default, shown as "Use default" in the slip foot. */
     onDefault: s.optional(s.act()),
+    /** Optional custom label for the reset action in the slip foot (defaults to "Use default"). */
+    defaultLabel: s.optional(s.words()),
     /** Optional contextual action beside the slip note, such as restarting a module. */
     action: s.optional(s.own<SlipAction>()),
   },
@@ -73,7 +75,7 @@ export const EditableWord = component({
   };
   /** What stands on the slip. It follows what holds now, so nothing can be chosen that was locked, blocked or taken away since it opened. */
   const choices = (close: () => void): Child => {
-    const { change, name, locked, about, counts, note, onDefault, action } = ui.props.value;
+    const { change, name, locked, about, counts, note, onDefault, defaultLabel, action } = ui.props.value;
     if (locked) return createElement("p", { ...ui.at("reason"), role: "alert", tabIndex: -1, ref: (reason: HTMLElement | null) => reason?.focus({ preventScroll: true }) }, ui.say(locked));
     if ("turn" in change) return null;
     const body = "slip" in change ? change.slip(close) : createElement(Segmented, { label: name, along: "column", ...change, onPick: close });
@@ -86,7 +88,7 @@ export const EditableWord = component({
         action && createElement(UnfoldingAction, { icon: action.icon ?? "refresh-cw", label: action.label, words: "shown", onPress: () => runAndClose(action.onPress, close) })),
       (counts || onDefault) && createElement("div", ui.at("foot"),
         createElement("span", ui.at("counts"), counts ? ui.say(counts) : null),
-        onDefault && createElement(UnfoldingAction, { icon: "undo-2", label: ui.words("useDefault"), words: "shown", onPress: () => runAndClose(onDefault, close) })));
+        onDefault && createElement(UnfoldingAction, { icon: "undo-2", label: defaultLabel ?? ui.words("useDefault"), words: "shown", onPress: () => runAndClose(onDefault, close) })));
   };
   const { busy, open, press, popup } = pressing(ui, () => {
     const { change, name, locked } = ui.props.peek();

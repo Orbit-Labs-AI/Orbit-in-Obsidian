@@ -44,11 +44,11 @@ import {
   lockWords,
   optionsOf,
   pendingShortValueOf,
-  scopeWords,
   settingKind,
   shortValueOf,
   splitPendingSentence,
   splitSentence,
+  targetScopeOf,
   teamSuggestionWords,
   toWords,
   writeScopeOf,
@@ -59,6 +59,7 @@ const DEFAULT_NOTE: Words = ["默认", "Default"];
 const RESTART_NOTE: Words = ["重新启动相关模块后生效。", "Counts once this module starts again."];
 const RESTART_ACT: Words = ["立即重新启动", "Start again now"];
 const TAKE_THEIRS: Words = ["采用对方", "Take theirs"];
+const REMOVE_CHOICE: Words = ["移除我的选择", "Remove my choice"];
 const SAVE_FAILED: Words = ["未能保存这项设置。", "Could not save this setting."];
 const LOADING_PART: Words = ["正在加载…", "Loading…"];
 const FAILED_PART: Words = ["这一部分暂时无法显示。", "This section could not be shown right now."];
@@ -88,11 +89,15 @@ export function clearRestartPending(stay: SettingsStay, moduleId: string, settin
   if (setting.restarts) map.set(setting.id, value);
 }
 
+export function runningValueOf(stay: SettingsStay, setting: Setting): Json | undefined {
+  if (!setting.restarts) return undefined;
+  return runningBaselines.get(stay)?.get(setting.id);
+}
+
 export function isRestartPending(stay: SettingsStay, setting: Setting, value: Json): boolean {
-  if (!setting.restarts) return false;
-  const map = runningBaselines.get(stay);
-  if (!map || !map.has(setting.id)) return false;
-  return !equalValue(value, map.get(setting.id));
+  const running = runningValueOf(stay, setting);
+  if (running === undefined) return false;
+  return !equalValue(value, running);
 }
 
 export function readExplain(stay: SettingsStay, setting: Setting): SettingExplain {
@@ -165,7 +170,7 @@ const SettingRowView = component({
       const nextText = String(exp.value ?? "");
       const dirty = draft.peek() !== savedDraft;
       savedDraft = nextText;
-      if (forceDraft || !dirty || exp.locked) {
+      if (forceDraft || !dirty) {
         draft.value = nextText;
       }
     }
@@ -191,10 +196,12 @@ const SettingRowView = component({
   const commit = async (next: Json, isReset = false): Promise<boolean> => {
     const { stay, setting, onChanged } = ui.props.peek();
     const prev = current.peek();
+    const target = targetScopeOf(setting, stay.workspace);
+    if (prev.locked || !target.writable) return false;
     rememberRunningValue(stay, setting, prev.value);
     const scope: "team" | "person" | "device" = isReset && prev.from !== "normal"
       ? prev.from
-      : writeScopeOf(setting, stay.workspace);
+      : target.scope;
     const optimistic: SettingExplain = isReset
       ? (prev.team !== undefined && setting.for !== "team"
           ? { value: prev.team, from: "team", locked: false, wrote: null }
@@ -219,8 +226,10 @@ const SettingRowView = component({
     } catch (error) {
       const authoritative = readExplain(stay, setting);
       const kind = settingKind(setting);
-      const typedInFlight = !authoritative.locked && !isReset && (kind === "whole" || kind === "text") && draft.peek() !== submittedDraft;
-      syncFromExplain(authoritative, setting, !typedInFlight);
+      const isTextLike = kind === "whole" || kind === "text";
+      const typedInFlight = !isReset && isTextLike && draft.peek() !== submittedDraft;
+      const keepDraftOnLock = authoritative.locked && !isReset && isTextLike;
+      syncFromExplain(authoritative, setting, !(typedInFlight || keepDraftOnLock));
       if (authoritative.locked) foreign.value = null;
       else if (!equalValue(authoritative.value, prev.value)) foreign.value = authoritative;
       toast(ui.ground, { text: errorWords(error), tone: "crit" });
@@ -235,13 +244,18 @@ const SettingRowView = component({
     void restartTick.value;
     const exp = current.value;
     const kind = settingKind(setting);
-    const locked = lockWords(exp);
-    const resettable = canReset(setting, exp);
+    const target = targetScopeOf(setting, stay.workspace);
+    const draftDirty = (kind === "whole" || kind === "text") && draft.value !== savedDraft;
+    const baseLocked = lockWords(exp) ?? target.readOnlyReason;
+    const locked: Words | undefined = baseLocked && draftDirty
+      ? [`${baseLocked[0]}（未保存输入：${draft.value}）`, `${baseLocked[1]} (unsaved draft: ${draft.value})`]
+      : baseLocked;
+    const resettable = target.writable && canReset(setting, exp);
+    const running = runningValueOf(stay, setting);
     const pendingRestart = isRestartPending(stay, setting, exp.value);
     const env: SettingEnv = { workspace: stay.workspace, form: stay.form, carrier: stay.carrier };
     const foreignExplain = locked ? null : foreign.value;
     const foreignWords = foreignExplain ? foreignEditWords(setting, foreignExplain, mod) : undefined;
-    const draftDirty = (kind === "whole" || kind === "text") && draft.value !== savedDraft;
 
     if (as === "checks" && kind === "flag") {
       return h(Checkbox, {
@@ -253,7 +267,7 @@ const SettingRowView = component({
     }
 
     const about = toWords(setting.what);
-    const counts = scopeWords(setting, stay.workspace);
+    const counts = target.words;
     const teamNote = teamSuggestionWords(setting, exp, mod);
     const note = pendingRestart ? RESTART_NOTE : foreignWords ?? teamNote;
     const moduleId = setting.id.split(".")[0]!;
@@ -279,6 +293,7 @@ const SettingRowView = component({
           }
         : undefined;
     const onDefault = resettable ? () => commit(setting.normal as Json, true) : undefined;
+    const defaultLabel = exp.team !== undefined && setting.for !== "team" ? REMOVE_CHOICE : undefined;
 
     const slipBody = (close: () => void): Child => {
       if (kind === "flag" || kind === "one") {
@@ -294,8 +309,9 @@ const SettingRowView = component({
           options: opts,
           onPick: id => {
             const next: Json = kind === "flag" ? id === "on" : id;
-            if (!equalValue(next, current.peek().value)) void commit(next);
-            close();
+            const changedValue = !equalValue(next, current.peek().value);
+            if (changedValue) void commit(next);
+            if (!setting.restarts || !changedValue) close();
           },
         });
       }
@@ -357,7 +373,7 @@ const SettingRowView = component({
     };
 
     const split = pendingRestart
-      ? splitPendingSentence(setting, exp.value, mod)
+      ? splitPendingSentence(setting, exp.value, running, mod)
       : splitSentence(setting, exp.value, mod);
     const wordValue = as === "lines"
       ? (pendingRestart ? pendingShortValueOf(setting, exp.value, mod) : shortValueOf(setting, exp.value, mod))
@@ -370,6 +386,7 @@ const SettingRowView = component({
       ...(note ? { note } : {}),
       ...(action ? { action } : {}),
       ...(onDefault ? { onDefault } : {}),
+      ...(defaultLabel ? { defaultLabel } : {}),
       ...(locked ? { locked } : {}),
       ...(foreignWords ? { changed: foreignWords } : {}),
       change: { slip: slipBody },
