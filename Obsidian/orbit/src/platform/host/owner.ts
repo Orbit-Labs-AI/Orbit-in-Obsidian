@@ -1,7 +1,7 @@
 import { random } from "./device.ts";
 import { choose, type Location } from "./location.ts";
 import { database, local, type Local } from "./local.ts";
-import { busy, lost, rebuilt, unavailable, writeError, type Tell } from "./messages.ts";
+import { blocked, busy, lost, rebuilt, unavailable, writeError, type Tell } from "./messages.ts";
 import { projection } from "./storage.ts";
 import type { Storage } from "./disk.ts";
 
@@ -38,13 +38,11 @@ async function claim(image: string, signal: AbortSignal, tell: Tell) {
   const name = "orbit:image:" + image;
   const acquired = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   function hold() { acquired.resolve(); return release.promise; }
-  const wait = navigator.locks.request(name, { ifAvailable: true }, lock => {
-    if (lock) return hold();
-    tell(busy);
-    return navigator.locks.request(name, { signal }, hold);
-  });
+  const wait = navigator.locks.request(name, { signal }, hold);
+  const timer = setTimeout(() => tell(busy), 3_000);
   wait.catch(acquired.reject);
-  await acquired.promise;
+  try { await acquired.promise; }
+  finally { clearTimeout(timer); }
   return () => { release.resolve(); return wait; };
 }
 
@@ -56,9 +54,9 @@ export interface Owner {
 
 export async function owner(place: Place, signal: AbortSignal, tell: Tell): Promise<Owner> {
   let db: IDBDatabase | undefined, active = true;
-  const fail = () => { active = false; tell(lost); };
+  const fail = () => { if (active) tell(lost); active = false; };
   try {
-    db = await database(fail);
+    db = await database(fail, signal, () => tell(blocked));
     const index = local(db, "folders", fail);
     const image = await navigator.locks.request("orbit:folders", { signal }, () => find(place, index, tell));
     const release = await claim(image, signal, tell);

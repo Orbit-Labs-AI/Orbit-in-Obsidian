@@ -26,12 +26,21 @@ function watch(app: App, time: Clock): Disk["watch"] {
   };
 }
 
-async function location(app: App, tell: Tell) {
+interface Options {
+  readonly language: "en" | "zh";
+  readonly desktop?: boolean;
+}
+
+async function location(app: App, tell: Tell, desktop?: boolean) {
   const skip = (path: string) => tell({ en: "Orbit skipped an unreadable entry: Orbit/" + path, zh: "Orbit 已跳过无法读取的条目：Orbit/" + path });
   const { adapter } = app.vault;
   const here = async () => Boolean(await adapter.stat("Orbit/" + marker));
   const info = app as App & { appId?: string; isMobile?: boolean };
-  if (Platform.isMobile || info.isMobile) {
+  if (desktop === undefined) {
+    try { desktop = !(Platform.isMobile || info.isMobile); }
+    catch { desktop = !Platform.isMobile; }
+  }
+  if (!desktop) {
     if (!info.appId) throw new Error("No vault identifier");
     return { folder: info.appId, files: phone(adapter, skip), here };
   }
@@ -46,8 +55,9 @@ export interface Running {
   close(): Promise<void>;
 }
 
-async function run(app: App, modules: readonly Module[], setup: Setup, tell: Tell, language: "en" | "zh", signal: AbortSignal): Promise<Running> {
-  const place = await location(app, tell);
+async function run(app: App, modules: readonly Module[], setup: Setup, tell: Tell, options: Options, signal: AbortSignal): Promise<Running> {
+  signal.throwIfAborted();
+  const place = await location(app, tell, options.desktop);
   const memory = await owner(place, signal, tell);
   const lifetime = new AbortController();
   let orbit: Orbit | undefined;
@@ -72,11 +82,12 @@ async function run(app: App, modules: readonly Module[], setup: Setup, tell: Tel
     };
     const vault = app.vault as { getConfig?(key: string): unknown };
     const host: Running["host"] = {
-      person: await person(memory.local, vault.getConfig?.("userName"), language),
+      person: await person(memory.local, vault.getConfig?.("userName"), options.language),
       ...offline(disk),
       local: memory.local, device: identity, clock: time,
       lacks: null, form: place.exists ? "computer" : "phone", hash, random,
     };
+    signal.throwIfAborted();
     orbit = await Orbit.open(kernel(host), modules, { ...setup, person: host.person.id });
     await orbit.settled;
     return { host, orbit, close };
@@ -86,13 +97,21 @@ async function run(app: App, modules: readonly Module[], setup: Setup, tell: Tel
   }
 }
 
-const windows = new WeakMap<App, { ready: Promise<Running>; stop: AbortController; users: number }>();
+interface WindowRun {
+  ready: Promise<Running>;
+  stop: AbortController;
+  users: number;
+  closing?: Promise<void>;
+}
 
-export function start(app: App, modules: readonly Module[], setup: Setup, tell: Tell, language: "en" | "zh") {
+const windows = new WeakMap<App, WindowRun>();
+
+export function start(app: App, modules: readonly Module[], setup: Setup, tell: Tell, options: Options) {
   let home = windows.get(app);
-  if (!home) {
+  if (!home || home.closing) {
     const stop = new AbortController();
-    home = { ready: run(app, modules, setup, tell, language, stop.signal), stop, users: 0 };
+    const ready = Promise.resolve(home?.closing).then(() => run(app, modules, setup, tell, options, stop.signal));
+    home = { ready, stop, users: 0 };
     windows.set(app, home);
   }
   const current = home;
@@ -104,10 +123,14 @@ export function start(app: App, modules: readonly Module[], setup: Setup, tell: 
       if (released) return;
       released = true;
       if (--current.users) return;
-      windows.delete(app);
       current.stop.abort();
-      const running = await current.ready.catch(() => undefined);
-      await running?.close();
+      current.closing = current.ready.then(value => value.close(), () => {}).finally(() => {
+        if (windows.get(app) === current) windows.delete(app);
+      });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const limit = new Promise<void>(resolve => { timer = setTimeout(resolve, 5_000); });
+      try { await Promise.race([current.closing, limit]); }
+      finally { clearTimeout(timer); }
     },
   };
 }

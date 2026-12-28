@@ -155,13 +155,16 @@ test("aborting startup does not hang when opening the profile IndexedDB is block
     async write() {},
     async remove() {},
   };
-  const opening = owner({ folder: "/vault", files: storage, here: async () => true }, controller.signal, () => {});
-  setTimeout(() => controller.abort(), 30);
-  const outcome = await Promise.race([
-    opening.then(() => "resolved", () => "aborted"),
-    new Promise<string>(resolve => setTimeout(() => resolve("hung"), 250)),
-  ]);
-  assert.notEqual(outcome, "hung");
+  const notices: string[] = [];
+  const opening = owner({ folder: "/vault", files: storage, here: async () => true }, controller.signal, words => notices.push(words.en));
+  await Promise.resolve();
+  controller.abort();
+  await assert.rejects(opening, { name: "AbortError" });
+  assert.match(notices.join(" "), /blocked/i);
+  let closed = false;
+  request.result = { close() { closed = true; } };
+  (request.onsuccess as () => void)();
+  assert.equal(closed, true);
 });
 
 test("on a phone an unreadable recovery entry cannot block startup from reading earlier records", async () => {
