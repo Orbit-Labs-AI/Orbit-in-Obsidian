@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Clock } from "../../../../src/kernel/index.ts";
+import { shared } from "./two.ts";
+
+function handClock() {
+  let now = Date.now();
+  const waits = new Set<{ at: number; done: () => void }>();
+  const clock: Clock = {
+    now: () => now,
+    wait: (ms, signal) => new Promise<void>(resolve => {
+      if (signal.aborted) return resolve();
+      const one = { at: now + ms, done: () => { waits.delete(one); resolve(); } };
+      waits.add(one);
+      signal.addEventListener("abort", one.done, { once: true });
+    }),
+    woke() {}, async frame() {}, async idle() {},
+  };
+  return { clock, async pass(ms: number) {
+    now += ms;
+    for (const one of [...waits]) if (one.at <= now) one.done();
+    for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+  } };
+}
+
+test("a quiet hour starts no program, and a person at the window is what asks", { tags: ["sync.wake"] }, async t => {
+  const { add } = await shared(t), { clock, pass } = handClock();
+  const ann = await add("Ann", { clock });
+  await ann.now();
+  const rest = async () => { while (ann.carrier.state.phase !== "settled") await new Promise(done => setTimeout(done, 5)); };
+  const quiet = ann.carrier.processes;
+  for (let second = 0; second < 3_600; second++) await pass(1_000);
+  assert.equal(ann.carrier.processes, quiet);
+  const moments: number[] = [];
+  for (let second = 0; second < 1_200; second++) {
+    const before = ann.carrier.processes;
+    ann.carrier.attended();
+    await pass(1_000);
+    await rest();
+    if (ann.carrier.processes !== before) moments.push(second);
+  }
+  assert.ok(moments.length <= 7, "asked at " + moments);
+  t.diagnostic(`quiet hour: 0 Git programs; 20 minutes of work without news: ${moments.length} questions, ${ann.carrier.processes - quiet} programs, at second ${moments}`);
+});
+
+test("a page goes out three seconds after the last key, and after fifteen while somebody goes on writing", async t => {
+  const { add, there } = await shared(t), { clock, pass } = handClock();
+  let pushed = 0;
+  const ann = await add("Ann", { clock, passed: step => { if (step === "pushed") pushed++; } });
+  await ann.now();
+  const work = async () => { await new Promise(done => setTimeout(done, 30)); while (ann.carrier.state.phase === "working" && pushed === 0) await new Promise(done => setTimeout(done, 5)); };
+  await ann.write("Plan.md", "two\n");
+  ann.carrier.touched("Plan.md");
+  await pass(2_900);
+  await new Promise(done => setTimeout(done, 100));
+  assert.equal(await there("Plan.md"), "one");
+  await pass(200);
+  await work();
+  assert.equal(await there("Plan.md"), "two");
+  pushed = 0;
+  for (let second = 1; second <= 14; second++) {
+    await ann.write("Plan.md", "three " + second + "\n");
+    ann.carrier.touched("Plan.md");
+    await pass(1_000);
+  }
+  assert.equal(pushed, 0);
+  ann.carrier.touched("Plan.md");
+  await pass(1_100);
+  await work();
+  assert.equal(await there("Plan.md"), "three 14");
+});

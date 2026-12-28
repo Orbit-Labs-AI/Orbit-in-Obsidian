@@ -111,10 +111,10 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         zh: "检测到团队数据，Orbit 正以团队模式重新启动。草稿保留在本机。" });
       options.restart();
     });
-    const { observe, brought } = watch(app, time, lifetime.signal, status.arrived, (path, folder) => git?.touched(path, folder));
+    const { observe, brought } = watch(app, time, lifetime.signal, status.arrived, (path, folder) => git?.touched(path, { folder }));
     const space = await status.open();
     const desktop = place.mobile ? undefined : await import("../desktop/git-carrier/obsidian.ts");
-    const git = desktop?.gitCarrier({ app, clock: time, team: space.kind === "team", obsidianSync: options.obsidianSync ?? (() => false), signal: lifetime.signal });
+    const git = desktop?.gitCarrier({ app, clock: time, obsidianSync: options.obsidianSync ?? (() => false), signal: lifetime.signal });
     signal.throwIfAborted();
     const storage = guarded(place.files, memory.writable, tell, status.paused);
     const files = await recover(storage, memory.local, () => tell(changed));
@@ -133,6 +133,10 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         await files.write(path, text);
         git?.touched("Orbit/" + path);
         await memory.registration?.written(path, text).catch(() => tell(lost));
+      },
+      async remove(path) {
+        await files.remove(path);
+        git?.touched("Orbit/" + path, { byOrbit: true });
       },
       async list(folder) {
         const before = cleanBefore;

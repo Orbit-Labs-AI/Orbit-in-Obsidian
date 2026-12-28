@@ -1,10 +1,23 @@
+import { transferGuard, type Guard, type GuardReason, type Moving } from "../../contracts/guard.ts";
 import { gitCarries, heldReasons, syncModule, syncStatus, transport, type Transport } from "../../contracts/sync.ts";
 import { implement, Refusal, type Moment, type Speaker } from "../../kernel/index.ts";
 
+const many = 100;
+const simple = async (files: readonly Moving[]) => {
+  const mass = files.filter(({ gone }) => gone).length > many, held = new Map<string, GuardReason>();
+  for (const { path, gone, ignored, tracked } of files) {
+    if (gone && mass) held.set(path, "many");
+    else if (ignored && !tracked) held.set(path, "excluded");
+  }
+  return held;
+};
+export const forOnePerson: Guard = { going: simple, coming: simple };
+
 export default implement(syncModule, (context, caller) => {
+  let guard = context.workspace.kind === "solo" ? forOnePerson : null;
   const carrier = (from?: Speaker) => {
     const found = context.use(transport, from);
-    found.use(context.setting(gitCarries));
+    found.use(context.setting(gitCarries), guard);
     return found;
   };
   const look = (now: Transport) => {
@@ -14,6 +27,7 @@ export default implement(syncModule, (context, caller) => {
   if (context.has(transport)) {
     carrier(caller);
     context.settings([gitCarries], caller => { carrier(caller); });
+    context.items(transferGuard, (items, caller) => { guard = items.find(({ module }) => module === "guard")?.code ?? guard; carrier(caller); });
   }
   return {
     operations: {

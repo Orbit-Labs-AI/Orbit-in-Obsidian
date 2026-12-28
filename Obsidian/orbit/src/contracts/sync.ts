@@ -1,4 +1,5 @@
 import { command, contract, flag, maybe, moment, one, operation, orNull, service, setting, shape, text, whole, type AnyOperation, type Name, type Service } from "../kernel/index.ts";
+import { guardReasons, type Guard } from "./guard.ts";
 
 export interface Piece { readonly path: string; readonly bytes: number; readonly sum: string }
 export type Arrived = "yes" | "not-yet" | "never";
@@ -32,17 +33,15 @@ export interface CarrierPort {
 }
 
 export const heldReasons = {
+  ...guardReasons,
   "too-large": { zh: "超过 50 MB，无法随仓库同步", en: "It is larger than 50 MB, more than this carrier takes" },
   hidden: { zh: "隐藏文件不同步", en: "Hidden files stay on this device" },
-  excluded: { zh: "Git 的忽略规则排除了它", en: "Git's ignore rules leave it out" },
-  private: { zh: "在私有文件夹里，只留在这台设备上", en: "It is in a private folder and stays on this device" },
   name: { zh: "磁盘上已有仅大小写或写法不同的同名文件，或系统不支持这个名称", en: "The disk already has this name spelled differently, or can't use the name" },
   "type-off": { zh: "它由 Git LFS 等工具转换，Orbit 暂不同步", en: "A tool such as Git LFS converts it, which Orbit can't do yet" },
   full: { zh: "空间不足", en: "There is no room for it" },
   later: { zh: "这个版本的 Orbit 还不能把别处的修改写进笔记，对方的版本先保留着", en: "This version of Orbit can't put changes from elsewhere into notes yet; the other version waits" },
   open: { zh: "这个页面正打开着，关闭后会收下对方的修改", en: "The page is open; the other version comes in when it is closed" },
   clash: { zh: "两边都改了这个文件，两个版本都已保留，这里的没有动", en: "Both sides changed it; both versions are kept, and the one here is untouched" },
-  many: { zh: "一次要删除 100 个以上的文件，删除已暂停", en: "More than 100 files would be deleted at once, so deletions wait" },
   old: { zh: "这是旧版 Orbit 的记录，只收取，不发出", en: "It is a record of the old Orbit, which comes in and never goes out" },
   busy: { zh: "文件正被占用，稍后重试", en: "Another program uses the file; Orbit tries again" },
 } as const satisfies Record<string, Name>;
@@ -55,7 +54,7 @@ export interface Transport {
   readonly state: CarrierState;
   held(): Iterable<readonly [path: string, why: HeldWhy]>;
   place(path: string): FilePlace | null;
-  use(on: boolean): void;
+  use(on: boolean, guard: Guard | null): void;
   now(signal: AbortSignal): Promise<void>;
 }
 export const transport: Service<Transport> = service<Transport>("transport", {

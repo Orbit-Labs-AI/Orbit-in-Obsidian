@@ -1,9 +1,11 @@
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { TestContext } from "node:test";
+import type { Guard } from "../../../../src/contracts/guard.ts";
 import type { CarrierState } from "../../../../src/contracts/sync.ts";
 import type { Clock } from "../../../../src/kernel/index.ts";
 import { GitCarrier, type GitCarrierOptions } from "../../../../src/platform/desktop/git-carrier/index.ts";
+import { forOnePerson } from "../../../../src/modules/sync/index.ts";
 import { lab } from "../git/lab.ts";
 
 export const clock = (ahead = 0): Clock => ({
@@ -32,7 +34,11 @@ export interface Side {
   git(...args: string[]): Promise<string>;
 }
 
+export type Setup = Partial<GitCarrierOptions> & { readonly guard?: Guard | null };
+
 export async function shared(t: TestContext, first: Readonly<Record<string, string>> = { "Plan.md": "one\n" }) {
+  const sides: Side[] = [];
+  t.after(() => Promise.all(sides.map(side => side.stop())));
   const { home, at } = await lab(t), server = join(home, "server.git"), seed = join(home, "seed");
   await at(home, "init", "-q", "--bare", "-b", "main", server);
   await at(home, "clone", "-q", server, seed);
@@ -53,9 +59,9 @@ export async function shared(t: TestContext, first: Readonly<Record<string, stri
     return { root, device };
   }
 
-  async function open(name: string, options: Partial<GitCarrierOptions> = {}): Promise<Side> {
+  async function open(name: string, { guard = forOnePerson, ...options }: Setup = {}): Promise<Side> {
     const root = join(home, name), device = join(home, name + " device");
-    const carrier = new GitCarrier({ root, configDir: ".obsidian", deviceDir: async () => device, clock: clock(), team: false, ...options });
+    const carrier = new GitCarrier({ root, configDir: ".obsidian", deviceDir: async () => device, clock: clock(), ...options });
     const brought: string[] = [], clashes: Side["clashes"] = [], states: CarrierState[] = [], stop = new AbortController();
     const text = (bytes: Uint8Array) => Buffer.from(bytes).toString();
     const ended = carrier.start({
@@ -63,7 +69,7 @@ export async function shared(t: TestContext, first: Readonly<Record<string, stri
       clashed: (path, base, ours, theirs) => { clashes.push({ path, base: base && text(base), ours: text(ours), theirs: text(theirs) }); },
       proven() {}, state: now => { states.push(now); },
     }, stop.signal);
-    carrier.use(true);
+    carrier.use(true, guard);
     let over = false;
     const side: Side = {
       root, device, carrier, brought, clashes, states,
@@ -74,10 +80,10 @@ export async function shared(t: TestContext, first: Readonly<Record<string, stri
       async stop() { if (over) return; over = true; stop.abort(); await ended; },
       git: (...args) => at(root, ...args),
     };
-    t.after(() => side.stop());
+    sides.push(side);
     return side;
   }
-  const add = async (name: string, options?: Partial<GitCarrierOptions>) => { await folder(name); return open(name, options); };
+  const add = async (name: string, options?: Setup) => { await folder(name); return open(name, options); };
   const road = {
     close: (name: string) => rm(join(home, name + " road")),
     reopen: (name: string) => symlink(server, join(home, name + " road")),

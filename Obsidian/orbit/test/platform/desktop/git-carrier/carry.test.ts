@@ -136,10 +136,10 @@ test("private folders, hidden and ignored files and the old records never go out
   assert.deepEqual(["Orbit/private/secret.json", "x.tmp", "Collaboration/b.json"].map(path => ann.carrier.place(path)?.why), ["private", "excluded", "old"]);
 });
 
-test("nothing starts beside the old Orbit Sync, in a team without the guard, or past the repository's own checks", { tags: ["sync.second-window-lock"] }, async t => {
+test("nothing starts beside the old Orbit Sync, without somebody who says what may leave, or past the repository's own checks", { tags: ["sync.second-window-lock"] }, async t => {
   const { add, open } = await shared(t);
-  const team = await add("Team", { team: true });
-  assert.equal((await team.now()).phase, "stopped");
+  const team = await add("Team", { guard: null });
+  assert.match((await team.now()).says!.en, /what may leave this device/);
   const old = await add("Old");
   await old.now();
   await old.stop();

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Trouble } from "./trouble.ts";
 
 export type Apart = Map<string, string | null>;
-export interface Position { readonly tip: string; readonly apart: Apart }
+export interface Position { readonly tip: string; readonly apart: Apart; readonly removed: ReadonlySet<string> }
 
 export class PositionFile {
   readonly #file: string;
@@ -24,20 +24,20 @@ export class PositionFile {
     let value: unknown;
     try { value = JSON.parse(text); } catch { return null; }
     if (!value || typeof value !== "object") return null;
-    const { v, of, tip, apart } = value as Record<string, unknown>;
-    if (v !== 1 || typeof tip !== "string" || !Array.isArray(apart)) return null;
+    const { v, of, tip, apart, removed } = value as Record<string, unknown>;
+    if (v !== 1 || typeof tip !== "string" || !Array.isArray(apart) || !Array.isArray(removed)) return null;
     if (of !== this.#of) {
       if (this.#follow) return null;
       throw new Trouble("moved");
     }
-    return { tip, apart: new Map(apart as [string, string | null][]) };
+    return { tip, apart: new Map(apart as [string, string | null][]), removed: new Set(removed as string[]) };
   }
 
-  async save({ tip, apart }: Position): Promise<void> {
+  async save({ tip, apart, removed }: Position): Promise<void> {
     const part = this.#file + "." + randomUUID() + ".part";
     try {
       const handle = await open(part, "wx", 0o600);
-      try { await handle.writeFile(JSON.stringify({ v: 1, of: this.#of, tip, apart: [...apart] })); await handle.sync(); }
+      try { await handle.writeFile(JSON.stringify({ v: 1, of: this.#of, tip, apart: [...apart], removed: [...removed] })); await handle.sync(); }
       finally { await handle.close(); }
       await rename(part, this.#file);
     } finally { await rm(part, { force: true }); }

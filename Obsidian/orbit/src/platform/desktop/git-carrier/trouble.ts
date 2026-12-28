@@ -10,7 +10,7 @@ const troubles = {
   "no-remote": ["not-set-up", { zh: "这个仓库的当前分支没有对应的远端分支", en: "The current branch of this vault's repository has no branch on a server" }],
   "no-author": ["not-set-up", { zh: "Git 还不知道你的名字和邮箱，请先设置 user.name 和 user.email", en: "Git doesn't know your name and address yet; set user.name and user.email" }],
   "no-branch": ["not-set-up", { zh: "远端还没有这个分支，请先用 Git 推送一次", en: "The server doesn't have this branch yet; push it once with Git" }],
-  team: ["stopped", { zh: "团队仓库需要先有误删和私有文件夹保护，这个版本还不能用 Git 同步团队仓库", en: "A team's vault needs protection against mass deletion first, so this version doesn't carry it through Git" }],
+  unguarded: ["stopped", { zh: "这个版本还不能检查哪些文件可以离开这台设备，所以不用 Git 同步", en: "This version can't check yet what may leave this device, so Git doesn't carry the vault" }],
   "old-sync": ["stopped", { zh: "旧的 Orbit Sync 插件还在运行，请先停用它", en: "The old Orbit Sync plugin is still switched on; switch it off first" }],
   second: ["stopped", { zh: "Obsidian Sync 已在同步这个仓库，两种方式不能同时使用", en: "Obsidian Sync already carries this vault, and two carriers would double its text" }],
   detached: ["stopped", { zh: "仓库当前不在任何分支上", en: "The repository isn't on a branch" }],

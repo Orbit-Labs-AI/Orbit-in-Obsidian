@@ -8,7 +8,6 @@ import { isNote } from "./left-out.ts";
 interface Place {
   readonly app: App;
   readonly clock: Clock;
-  readonly team: boolean;
   readonly obsidianSync: () => boolean;
   readonly signal: AbortSignal;
 }
@@ -21,7 +20,7 @@ async function deviceDir(): Promise<string> {
   return folder;
 }
 
-export function gitCarrier({ app, clock, team, obsidianSync, signal }: Place): GitCarrier {
+export function gitCarrier({ app, clock, obsidianSync, signal }: Place): GitCarrier {
   const { vault, workspace } = app;
   function shown(path: string): boolean {
     let found = false;
@@ -29,7 +28,7 @@ export function gitCarrier({ app, clock, team, obsidianSync, signal }: Place): G
     return found;
   }
   const carrier = new GitCarrier({
-    root: (vault.adapter as FileSystemAdapter).getBasePath(), configDir: vault.configDir, deviceDir, clock, team, obsidianSync,
+    root: (vault.adapter as FileSystemAdapter).getBasePath(), configDir: vault.configDir, deviceDir, clock, obsidianSync,
     waits: path => isNote(path) ? "later" : shown(path) ? "open" : null,
   });
   const attend = (win: Window) => {

@@ -17,11 +17,11 @@ const call = (app: OrbitAppSession, operation: string, input: object): Promise<a
   return JSON.parse(JSON.stringify((await orbit.me.call(orbit.named(operation), input)).out ?? null));
 }, operation, input);
 
-const comments = (app: OrbitAppSession): Promise<{ text: string }[]> => app.host.eval(() => {
-  const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-  const of = Object.values(orbit.part("comment").of.collections as any[]).find(one => one.id === "comment.comments");
-  const stop = new AbortController();
-  return new Promise(resolve => orbit.store.live(of, {}, (rows: unknown[]) => { stop.abort(); resolve(JSON.parse(JSON.stringify([...rows]))); }, stop.signal));
+const comments = (app: OrbitAppSession): Promise<{ text: string }[]> => app.host.eval(async () => {
+  const { orbit } = (window as any).app.plugins.plugins.orbit.running, { store } = orbit;
+  const of = orbit.part("comment").of.collections.find((one: { id: string }) => one.id === "comment.comments");
+  await store.load(of);
+  return JSON.parse(JSON.stringify([...store.table(of).rows.values()]));
 });
 
 async function until<T>(what: string, look: () => Promise<T | false | undefined>): Promise<T> {
@@ -69,6 +69,7 @@ try {
   });
   said(place + " record files are elsewhere, without a command");
   await call(ben, "sync.now", {});
+  console.log(JSON.stringify([await comments(ann), await comments(ben), await readdir(join(ben.vault, "Orbit"), { recursive: true }), await ben.host.eval(() => (window as any).app.plugins.plugins.orbit.running.orbit.store.known)]).slice(0, 1500));
   await until("Ben reads the comment", async () => (await comments(ben)).some(one => JSON.stringify(one).includes("Friday or Saturday?")));
   said("Ben reads what Ann wrote");
   await call(ben, "comment.create", { on: { item }, text: "Saturday." });
