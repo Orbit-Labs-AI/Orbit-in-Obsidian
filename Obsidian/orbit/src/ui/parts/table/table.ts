@@ -88,7 +88,7 @@ const DenseTable = component({
   const { life, ground, host } = ui, { outer, at, idOfUi, say, em, room, high, look, edges, stay, keep } = ui.props.peek();
   const dense = createRef<HTMLElement>(), view = createRef<HTMLElement>(), head = createRef<HTMLElement>();
   const column = state(0), place = state<number | null>(null);
-  const facts = steady(() => { const { facts } = outer.value, { order } = look.value, orderOf = (fact: Fact<Row>) => { const found = order.indexOf(fact.id); return found < 0 ? order.length : found; }; return order.length ? [...facts].sort((a, b) => orderOf(a) - orderOf(b)) : facts; });
+  const facts = steady(() => { const { facts, order: bound } = outer.value, order = bound?.value ?? look.value.order, orderOf = (fact: Fact<Row>) => { const found = order.indexOf(fact.id); return found < 0 ? order.length : found; }; return order.length ? [...facts].sort((a, b) => orderOf(a) - orderOf(b)) : facts; });
   const needs = needing(ui, dense, em, () => facts.peek(), 1);
   const space = derived(() => room.value - (outer.value.actions ? HIGH : 0));
   /** What a person has given a column stays as it is; the others share the place, and the sticky title always leaves room for facts. */
@@ -135,9 +135,10 @@ const DenseTable = component({
     const order = facts.peek().map(fact => fact.id), [id] = order.splice(index - 1, 1), target = Math.max(0, Math.min(to - 1, order.length));
     if (id === undefined || target === index - 1) return;
     order.splice(target, 0, id);
-    look.value = { ...look.peek(), order };
+    const bound = outer.peek().order;
+    if (bound) bound.value = order;
+    else { look.value = { ...look.peek(), order }; keep(); }
     column.value = target + 1;
-    keep();
   };
   const order = (index: number) => { const { sort } = outer.peek(), id = idOf(index); if (!sort || id === undefined) return fit(index); const was = sort.peek(); sort.value = was?.id !== id ? { id, down: false } : was.down ? null : { id, down: true }; };
   const show = (index: number) => { const col = name(index), box = col?.getBoundingClientRect(), frame = view.current!.getBoundingClientRect(), pinned = titleWidth.peek() * em.peek(); if (!box || index === 0) return; if (box.left < frame.left + pinned) view.current!.scrollLeft -= frame.left + pinned - box.left; else if (box.right > frame.right) view.current!.scrollLeft += box.right - frame.right; };
@@ -189,7 +190,7 @@ const DenseTable = component({
       life.on(head.current, "pointerdown", () => { carried = false; }, { capture: true });
       drag(ground, life, head.current, carry);
       hint(ground, life, view.current, {
-        at: target => target.closest<HTMLElement>(".orbit-table-cell, .orbit-table-title, .orbit-table-name"),
+        at: target => target.closest<HTMLElement>(".orbit-table-cell, .orbit-table-title, .orbit-table-name") ?? target.closest<HTMLElement>(".orbit-table-line")?.querySelector<HTMLElement>(".orbit-table-title") ?? null,
         text: cell => {
           const words = cell.querySelector<HTMLElement>(".orbit-table-words") ?? cell;
           const belongs = cell.querySelector<HTMLElement>(".orbit-table-belongs");
@@ -243,6 +244,7 @@ export const Table = component({
     chosen: s.optional(s.bound(s.own<ReadonlySet<string>>())),
     /** With it a press on the name of a column orders by it; whoever owns the rows orders them. */
     sort: s.optional(s.bound(s.own<Sort>())),
+    order: s.optional(s.bound(s.own<readonly string[]>())),
   },
   words: WORDS,
   role: "treegrid",
@@ -266,7 +268,7 @@ export const Table = component({
     const narrow = room.value > 0 && room.value < NARROW;
     return createElement("div", { ...ui.at(undefined, { narrow, edges: narrow ? undefined : edges.value, opens: props.onOpen !== undefined }), ref: root },
       narrow
-        ? list({ ...props, sort: undefined, stay } as unknown as ListProps<Row>)
+        ? list({ ...props, sort: undefined, order: undefined, stay } as unknown as ListProps<Row>)
         : [
             createElement(DenseTable, { key: "dense", outer: ui.props as Live<DenseGiven>, at: ui.at, idOfUi: ui.id, say: ui.say, em, room, high, look, edges, stay, keep }),
             createElement("i", { ...ui.at("more"), key: "more", "aria-hidden": "true" }),
@@ -274,6 +276,6 @@ export const Table = component({
   };
 });
 
-export type TableProps<T> = Entries<T> & { readonly chosen?: State<ReadonlySet<string>> | undefined; readonly sort?: State<Sort> | undefined };
+export type TableProps<T> = Entries<T> & { readonly chosen?: State<ReadonlySet<string>> | undefined; readonly sort?: State<Sort> | undefined; readonly order?: State<readonly string[]> | undefined };
 /** The table with the type of its rows. */
 export const table = <T>(props: TableProps<T>): Child => createElement(Table, props as unknown as TableProps<Row>);

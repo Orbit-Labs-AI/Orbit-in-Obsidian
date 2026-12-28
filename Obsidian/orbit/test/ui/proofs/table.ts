@@ -289,4 +289,33 @@ export const table: readonly Proof[] = [
     });
     assert.deepEqual(end, { id: "r999", scrolled: true, visible: true });
   } },
+  { name: "focusing a row whose title is cut shows the full title at once", async run({ screen }) {
+    await screen.run(stand, 10);
+    await screen.rest(80);
+    await screen.run(() => document.querySelector<HTMLElement>('[data-id="r0"]')!.focus());
+    await screen.key("ArrowDown");
+    await screen.rest(60);
+    assert.equal(await screen.run(() => document.querySelector(".orbit-layer[data-kind=hint]")?.textContent), await screen.run(() => held.rows.peek()[1]!.name));
+    await screen.key("ArrowDown");
+    await screen.rest(60);
+    assert.equal(await screen.run(() => document.querySelector(".orbit-layer[data-kind=hint]")), null);
+  } },
+  { name: "when column order is bound, moving columns updates it and external changes reorder the columns", async run({ screen }) {
+    await screen.run(() => {
+      const rows = [{ id: "r0", name: "First" }], order = orbit.state<readonly string[]>(["a", "b", "c"]);
+      const facts = ["a", "b", "c"].map(id => ({ id, name: [`列${id}`, `Col ${id}`] as const, width: 100, draw: () => id }));
+      orbit.stand("table", () => orbit.table({ label: ["表", "Table"], empty: ["空", "Empty"], place: "bound-order", rows, id: r => r.id, name: r => r.name, facts, order }), "height:300px;width:720px;overflow:auto");
+      Object.assign(window, { boundOrder: order });
+    });
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(names), ["标题", "列a", "列b", "列c"]);
+    await screen.run(() => document.querySelectorAll<HTMLElement>(".orbit-table-name")[1]!.focus());
+    await screen.key("Alt+ArrowRight");
+    await screen.rest(30);
+    assert.deepEqual(await screen.run(() => (window as unknown as { boundOrder: { value: readonly string[] } }).boundOrder.value), ["b", "a", "c"]);
+    assert.deepEqual(await screen.run(names), ["标题", "列b", "列a", "列c"]);
+    await screen.run(() => { (window as unknown as { boundOrder: { value: readonly string[] } }).boundOrder.value = ["c", "b", "a"]; });
+    await screen.rest(30);
+    assert.deepEqual(await screen.run(names), ["标题", "列c", "列b", "列a"]);
+  } },
 ];
