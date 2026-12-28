@@ -1,5 +1,5 @@
 import { digest, type AboutPaths, type ActId, type By, type Change, type Origin } from "./act.ts";
-import type { Operation } from "../declare.ts";
+import type { Operation, Writes } from "../declare.ts";
 import type { AnyCollection, FieldOf, KeyOf, OldRecord, Patch, Rec, Revision, Values } from "./record.ts";
 import { plain, Refusal, type Each, type Fields, type ListChange } from "./schema.ts";
 import type { Store } from "./store.ts";
@@ -20,13 +20,22 @@ const viewed = (revision: Revision): Viewed => {
 const fieldOf = (path: string) => path.startsWith(ORDER) ? path.slice(ORDER.length) : path.split("/", 1)[0]!;
 const differs = (a: Record<string, string>, b: Record<string, string>, key: string) => Object.hasOwn(a, key) !== Object.hasOwn(b, key) || a[key] !== b[key];
 
+export function reviewed(rule: Writes, of: AnyCollection): string[] {
+  const fields = new Set([...rule.fields ?? [], ...Object.keys(rule.only ?? {})]);
+  const judged = [...fields].filter(field => {
+    const only = rule.only?.[field];
+    return Object.hasOwn(of.countsFor ?? {}, field) && !(only?.length === 1 && only[0] === null);
+  });
+  return rule.delete ? [...judged, GONE] : judged;
+}
+
 export class Tx {
   readonly by: By;
   readonly now: string;
   words = "";
   old?: string;
   readonly #expect = new Map<string, Viewed>();
-  readonly #required = new Map<string, Set<string>>();
+  readonly #required: Writes[] = [];
   readonly #store: Store;
   #owned: (of: AnyCollection) => boolean;
   readonly #seed: string | undefined;
@@ -58,12 +67,7 @@ export class Tx {
   require(operation: Operation): void {
     if (operation.does !== "write") return;
     this.#settling ||= operation.id === "ops.resolve-conflict";
-    for (const rule of operation.writes ?? []) {
-      const fields = this.#required.get(rule.in) ?? new Set<string>();
-      for (const field of [...rule.fields ?? [], ...Object.keys(rule.only ?? {})]) fields.add(field);
-      if (rule.delete) fields.add(GONE);
-      this.#required.set(rule.in, fields);
-    }
+    this.#required.push(...operation.writes ?? []);
   }
   fate<C extends AnyCollection>(of: C, key: KeyOf<C>) { return this.#store.lookUp.fate(of, key); }
   deleted<C extends AnyCollection>(of: C, key: KeyOf<C>) { return this.#store.lookUp.deleted(of, key); }
@@ -208,13 +212,12 @@ export class Tx {
   #verify({ table, id, made, set, old }: Edit): boolean {
     const of = table.of, expected = this.#expect.get(of.id + "/" + id);
     const fields = new Set(Object.keys(set).map(fieldOf));
-    let required = false;
-    for (const name of this.#required.get(of.id) ?? []) if (name === GONE || Object.hasOwn(of.countsFor ?? {}, name)) {
-      required = true;
-      fields.add(name);
-    }
+    const required = this.#required.filter(rule => rule.in === of.id).flatMap(rule => reviewed(rule, of));
+    for (const field of required) fields.add(field);
     const covered = new Set<string>();
-    for (const name of fields) if (Object.hasOwn(of.countsFor ?? {}, name)) for (const key of of.countsFor![name]!) covered.add(key);
+    for (const name of new Set([...required, ...Object.keys(set).filter(path => set[path] !== null).map(fieldOf)])) {
+      if (Object.hasOwn(of.countsFor ?? {}, name)) for (const key of of.countsFor![name]!) covered.add(key);
+    }
     const judges = covered.size > 0 || this.#settling;
     const row = table.rows.get(id);
     if (judges && (table.missing(id).length || row?.holes?.size)) throw new Refusal("incomplete", {
@@ -225,8 +228,11 @@ export class Tx {
         en: "A newer Orbit wrote this field. Update Orbit to read it before deciding.", zh: "此字段由新版 Orbit 写入，请更新后先阅读内容再决定。",
       }, { in: of.id, id, field: path });
     }
+    if (covered.size && table.rivals(id).some(r => covered.has(fieldOf(r.field)))) throw new Refusal("conflict", {
+      en: "Choose between the competing values before approving this record.", zh: "请先处理相互冲突的内容，再确认这条记录。",
+    }, { in: of.id, id });
     if (!expected) {
-      if (required && !made && !old) throw new Refusal("unseen", "review this record before deciding", { in: of.id, id });
+      if (required.length && !made && !old) throw new Refusal("unseen", "review this record before deciding", { in: of.id, id });
       return false;
     }
     const current = viewed(table.revision(id));

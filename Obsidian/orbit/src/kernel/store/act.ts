@@ -9,8 +9,8 @@ export interface By {
 
 export type AboutPaths = Readonly<Record<string, readonly ActId[]>>;
 export interface Origin {
-  readonly from: string; readonly place: string; readonly by: By; readonly at: string; readonly sum: string;
-  readonly made?: { readonly by: By; readonly at: string };
+  readonly from: string; readonly place: string; readonly by?: By; readonly at?: string; readonly sum: string;
+  readonly made?: { readonly by?: By; readonly at?: string };
 }
 
 export interface Change {
@@ -59,6 +59,7 @@ const ids = (x: unknown): x is ActId[] => Array.isArray(x) && x.every(valid);
 const sum = (x: unknown): boolean => typeof x === "string" && /^[0-9a-f]{20}$/.test(x);
 const by = (x: unknown): boolean => plain(x) && typeof x.person === "string" && (x.agent === undefined || (plain(x.agent) && typeof x.agent.id === "string"));
 const dated = (x: unknown): boolean => plain(x) && by(x.by) && typeof x.at === "string";
+const oldAuthor = (x: unknown): boolean => plain(x) && (x.by === undefined || by(x.by)) && (x.at === undefined || typeof x.at === "string");
 const isChange = (x: unknown): x is Change =>
   plain(x) && typeof x.in === "string" && typeof x.id === "string" && !!x.id && x.id.length <= 200 && plain(x.set)
   && (x.made === undefined || x.made === true) && ids(x.seen)
@@ -66,7 +67,7 @@ const isChange = (x: unknown): x is Change =>
   && (x.over === undefined || (plain(x.over) && Object.values(x.over).every(ids)))
   && (x.for === undefined || (plain(x.for) && Object.values(x.for).every(about => plain(about) && Object.values(about).every(list =>
     Array.isArray(list) && list.every(id => id === "this" || valid(id) || (typeof id === "string" && id.startsWith("?") && valid(id.slice(1))))))))
-  && (x.old === undefined || (plain(x.old) && dated(x.old) && typeof x.old.from === "string" && typeof x.old.place === "string" && sum(x.old.sum) && (x.old.made === undefined || dated(x.old.made))));
+  && (x.old === undefined || (plain(x.old) && oldAuthor(x.old) && typeof x.old.from === "string" && typeof x.old.place === "string" && sum(x.old.sum) && (x.old.made === undefined || oldAuthor(x.old.made))));
 
 export function readLine(line: string): Act | Seal | "newer" | "broken" {
   let x: unknown;

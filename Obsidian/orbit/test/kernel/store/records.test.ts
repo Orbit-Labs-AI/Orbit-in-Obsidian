@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { collection, patch, type AnyCollection, type Revision } from "../../../src/kernel/store/record.ts";
 import { byPerson, each, flag, key, long, maybe, named, one, text } from "../../../src/kernel/store/schema.ts";
 import { Tx } from "../../../src/kernel/store/tx.ts";
+import { writes, operation } from "../../../src/kernel/declare.ts";
 import { open, type Device } from "./adapter.ts";
 
 const article = collection({ id: "article.notes", feature: "article.write", shownAs: "title", key: { key: key("note") },
@@ -140,6 +141,22 @@ test("live updates name exactly the changed rows and long text stays out of the 
     [0, "article.write", { came: [], went: [id], changed: [] }]]);
 });
 
+test("withdrawing approval alone is not a judgement, and two rival titles cannot be approved together", async () => {
+  const a = await open(69), b = await open(70);
+  const name = { en: "Withdraw", zh: "撤销" };
+  const withdraw = operation({ id: "article.withdraw", name, what: name, feature: "article.write", does: "write", agent: "may", input: text(50),
+    says: () => name.en, writes: [writes(article, { fields: ["approved"], only: { approved: [null] } })] });
+  await decide(a, tx => tx.create(article, { title: "one", stage: "draft", approved: true }, { key: id }));
+  await decide(a, tx => { tx.require(withdraw); tx.change(article, id, { approved: null }); });
+  assert.equal(a.store.lookUp.get(article, id)?.approved, null);
+  await b.receive(a.files());
+  await decide(a, tx => tx.change(article, id, { title: "two" }));
+  await decide(b, tx => tx.change(article, id, { title: "three" }));
+  await a.receive(b.files());
+  const read = a.store.lookUp.get(article, id)!;
+  await assert.rejects(decide(a, tx => tx.change(article, id, { approved: true }), article, read.$.revision), { code: "conflict" });
+});
+
 test("a judgement cannot cover an unreadable value and an older build cannot write over it", async () => {
   const older = await open(67), newer = await open(68);
   const next = collection({ id: article.id, feature: article.feature, key: article.key, fields: { title: text(240) } });
@@ -185,6 +202,17 @@ test("going on without a missing reply cannot resolve or approve it, even at the
   assert.ok(c.store.lookUp.get(article, id)?.$.open.some(q => q.is === "deleted-unseen"));
   await approve(b.store.table(article).revision(id));
   assert.equal(b.store.lookUp.get(article, id)?.approved, true);
+});
+
+test("an old source may know the original date and only the last author, neither fact is invented", async () => {
+  const a = await open(86), b = await open(87);
+  const source = { from: "team/articles", place: "a.md", by: { person: "ann" }, made: { at: "2025-01-04T10:00:00Z" } };
+  const taken = await decide(a, tx => tx.takeOver(article, id, { ...source, values: { title: "first", stage: "draft" } }));
+  await b.receive(a.files());
+  const origin = (await b.act(taken!.act))!.do[0]!.old!;
+  const { sum, ...given } = origin;
+  assert.match(sum, /^[a-f0-9]{20}$/);
+  assert.deepEqual(given, source);
 });
 
 test("device-only drafts survive restart, evict only older drafts and never reach a shared log", async () => {
