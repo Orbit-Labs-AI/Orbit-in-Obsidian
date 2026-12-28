@@ -30,9 +30,9 @@
 node --test Obsidian/orbit/test/modules/detail/rules.test.ts
 node --test Obsidian/orbit/test/modules/detail/desk.test.ts
 node --test Obsidian/orbit/test/modules/detail/page.test.ts
-node Obsidian/orbit/test/modules/detail/detail.app.check.ts <存放图片的文件夹>
-node Obsidian/orbit/test/modules/detail/detail.app.check.ts <存放图片的文件夹> judged
-node Obsidian/orbit/test/modules/detail/detail.app.check.ts <存放图片的文件夹> phone
+node Obsidian/orbit/test/modules/detail/detail.app.check.ts PICTURES
+node Obsidian/orbit/test/modules/detail/detail.app.check.ts PICTURES judged
+node Obsidian/orbit/test/modules/detail/detail.app.check.ts PICTURES phone
 ```
 
 第三个在 Chrome 里打开页面，用的是真实内核和普通输入框。最后三个需要 Obsidian 桌面版和隔离的库：真实的输入框，包括 Obsidian 被强行结束之后；交给 Agent、退回、验收和在两个版本之间选择；以及模拟手机上的页面。
