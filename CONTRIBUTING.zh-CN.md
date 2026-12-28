@@ -30,6 +30,14 @@ npm test
 
 插件在 Obsidian 里的表现，只在隔离的端到端测试环境里检查：它自己启动 Obsidian，用虚构的知识库（[测试指南](Obsidian/orbit-collab-core/docs/testing.zh-CN.md)）；绝不在共享或个人的知识库里检查。[开发约定](Obsidian/orbit-collab-core/docs/development.zh-CN.md)说明各台设备先后更新时怎样保持兼容、哪些规则由测试把关，以及各项上限。
 
+## 本地检查和分支保护
+
+先用 `git config --get core.hooksPath` 查看当前设置。新克隆且没有现有钩子时，运行 `git config --local core.hooksPath .githooks`。这会影响该克隆的所有工作树。如果已有钩子，改为从中调用 `.githooks` 下对应的两个脚本。不要安装未经审阅的分支中的钩子。
+
+在主题分支上开发。钩子拒绝直接向 `main`、`next`、`orbit-collab` 和 `orbit-personal` 提交，也拒绝不合规范的标题、常见凭据及新生成的构建产物。已纳入版本控制的插件包仍需与源码一致。将 `BASE` 换成合并基点，运行 `node scripts/repo-check.mjs range BASE HEAD` 可逐次检查提交，包括后续已删除的文件。模式匹配不能保证改动安全，还须亲自审阅。
+
+本地钩子无法保护远端。公开前请安排另一位维护者审阅，并确认所有向 `next` 提交的拉取请求都运行 `Verify` 任务。用 `node scripts/rulesets.mjs` 预览规则。仓库公开后，管理员可运行 `node scripts/rulesets.mjs --apply`，要求经审阅后使用合并提交，禁止删除分支和强制推送，并要求 `next` 通过上述检查。
+
 ## 语言与文档规则
 
 英文是源语言：标识符、文件名、分支名、提交说明、拉取请求标题和项目元数据只用英文。界面有两种语言，默认中文。

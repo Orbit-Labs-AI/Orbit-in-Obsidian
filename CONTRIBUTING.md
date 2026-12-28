@@ -30,6 +30,14 @@ npm test
 
 Behaviour inside Obsidian is checked only in the isolated end-to-end harness, which starts its own Obsidian instances with synthetic vaults ([testing guide](Obsidian/orbit-collab-core/docs/testing.md)), never in a shared or personal vault. The [development conventions](Obsidian/orbit-collab-core/docs/development.md) describe compatibility between devices that update at different times, the rules that tests enforce, and the budgets.
 
+## Local checks and branch protection
+
+Check `git config --get core.hooksPath` first. In a new clone with no existing hooks, run `git config --local core.hooksPath .githooks`. This setting affects all worktrees of that clone. With existing hooks, call the two scripts in `.githooks` from them instead. Never install hooks from unreviewed branches.
+
+Work on topic branches. The hooks reject direct commits to `main`, `next`, `orbit-collab` and `orbit-personal`, malformed subjects, common credential formats and new build output. Existing checked-in plugin bundles still have to match their sources. Use `node scripts/repo-check.mjs range BASE HEAD` with the merge base as `BASE` to check every commit, even a file deleted in a later one. A pattern check cannot certify a diff is safe; review it yourself.
+
+Local hooks do not protect the remote. Before going public, arrange for another maintainer to review changes and confirm the `Verify` job runs on every pull request to `next`. Preview the rules with `node scripts/rulesets.mjs`. Once public, a repository administrator can run `node scripts/rulesets.mjs --apply` to require reviewed merge commits, block branch deletion and force pushes, and require that check on `next`.
+
 ## Language and documentation policy
 
 English is the source language: identifiers, file names, branch names, commit messages, pull request titles and project metadata are in English only. The interface has both languages and is Chinese by default.
