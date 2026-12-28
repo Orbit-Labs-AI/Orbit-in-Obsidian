@@ -87,17 +87,19 @@ export class TaskIndex<T extends Row> {
       at = at.parent ? this.rows.get(at.parent) ?? this.#deleted(at.parent) : undefined;
     }
     const start = at && path.findIndex(one => one.key === at!.key);
-    let cut: Key | undefined;
+    let cut: Key | undefined, stood: Project | null = null;
     if (start !== undefined && start >= 0) {
       const circle = path.slice(start).map(one => one.key).sort();
       cut = circle[0];
       const live = circle.filter(key => this.rows.has(key));
       for (const key of live) this.circles.set(key, live);
       const pivot = path.findIndex(one => one.key === cut);
+      const from = [...path.slice(pivot), ...path.slice(start, pivot)].find(one => one.project ?? one.beforeMove);
+      stood = from ? from.project ?? from.beforeMove : null;
       path.splice(start, 0, ...path.splice(pivot + 1));
     }
     while (path.length) {
-      const { key, parent, project, beforeMove } = path.pop()!;
+      const { key, parent, project } = path.pop()!;
       const up = key === cut ? null : parent;
       const known = up && this.rows.has(up);
       const above = up && (known ? up : this.#parent.get(up));
@@ -106,7 +108,7 @@ export class TaskIndex<T extends Row> {
         const missing = this.#gone.get(up) ? this.missing.get(up) : up;
         if (missing) this.missing.set(key, missing);
       }
-      const effective = project ?? (key === cut ? beforeMove : up && this.#project.get(up));
+      const effective = project ?? (key === cut ? stood : up && this.#project.get(up));
       if (effective) this.#project.set(key, effective);
     }
   }
