@@ -53,6 +53,24 @@ export function accepted(row: Task, openBelow: boolean) {
   return acceptance(row.status, row.accepted || !!question, question?.is === "in-question" ? question.since : [], openBelow);
 }
 
+export function people(current: readonly string[], who: Who, device: string, wrote: (member: string) => Wrote | null, set: { readonly [how in "add" | "remove" | "order"]?: readonly string[] | undefined }) {
+  const raw = new Map<string, string[]>();
+  for (const one of current) {
+    const by = wrote(one), person = by && who(one, by);
+    if (person) raw.set(person, [...raw.get(person) ?? [], one]);
+  }
+  const read = (ids: readonly string[] = []) => {
+    const known = ids.flatMap(id => who(id, { device }) ?? []);
+    return known.length === ids.length ? [...new Set(known)] : null;
+  };
+  const add = read(set.add), remove = read(set.remove), order = read(set.order);
+  if (!add || !remove || !order) return null;
+  return {
+    add: add.filter(id => !raw.has(id)), remove: remove.flatMap(id => add.includes(id) ? [] : raw.get(id) ?? []),
+    ...(set.order && { order: order.flatMap(id => raw.get(id) ?? [id]) }),
+  };
+}
+
 export const identities = (workspace: "solo" | "team", me: string, device: string): Who => (id, wrote) => {
   if (!id.trim()) return null;
   if (id === "me") return workspace === "solo" || wrote.device === device ? me : null;
