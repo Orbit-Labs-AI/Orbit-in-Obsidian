@@ -17,8 +17,12 @@ import { examples as list } from "./parts/list/examples.ts";
 import { List } from "./parts/list/list.ts";
 import { examples as metric } from "./parts/metric/examples.ts";
 import { Metric } from "./parts/metric/metric.ts";
+import { examples as path } from "./parts/path/examples.ts";
+import { Path } from "./parts/path/path.ts";
 import { examples as personMark } from "./parts/person-mark/examples.ts";
 import { PersonMark } from "./parts/person-mark/person-mark.ts";
+import { examples as propertyList } from "./parts/property-list/examples.ts";
+import { PropertyList } from "./parts/property-list/property-list.ts";
 import { examples as segmented } from "./parts/segmented/examples.ts";
 import { Segmented } from "./parts/segmented/segmented.ts";
 import { examples as sentencePattern } from "./parts/sentence-pattern/examples.ts";
@@ -48,6 +52,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "words", declaration: EditableWord.declaration, examples: editableWord },
   { group: "words", declaration: SentencePattern.declaration, examples: sentencePattern },
   { group: "words", declaration: ItemLink.declaration, examples: itemLink },
+  { group: "words", declaration: Path.declaration, examples: path },
   { group: "words", declaration: StateMark.declaration, examples: stateMark },
   { group: "words", declaration: PersonMark.declaration, examples: personMark },
   { group: "words", declaration: Time.declaration, examples: time },
@@ -62,5 +67,6 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "fields", declaration: TextField.declaration, examples: textField },
   { group: "layers", declaration: Dialog.declaration, examples: dialog },
   { group: "lists", declaration: List.declaration, examples: list },
+  { group: "lists", declaration: PropertyList.declaration, examples: propertyList },
   { group: "lists", declaration: TreeTable.declaration, examples: treeTable },
 ];

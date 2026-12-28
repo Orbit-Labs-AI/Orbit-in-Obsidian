@@ -289,10 +289,15 @@
     overflow-wrap: anywhere;
   }
 
+  .orbit-list-under {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 1.1em;
+  }
+
   .orbit-list-fact {
-    display: inline-block;
     max-inline-size: 100%;
-    margin-inline-end: 1.1em;
   }
 
   .orbit-list-line[data-kind="group"] {

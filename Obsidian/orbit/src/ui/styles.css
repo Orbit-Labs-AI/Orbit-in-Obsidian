@@ -3,6 +3,7 @@
 @import "./parts/editable-word/editable-word.css";
 @import "./parts/sentence-pattern/sentence-pattern.css";
 @import "./parts/item-link/item-link.css";
+@import "./parts/path/path.css";
 @import "./parts/state-mark/state-mark.css";
 @import "./parts/person-mark/person-mark.css";
 @import "./parts/time/time.css";
@@ -17,4 +18,5 @@
 @import "./parts/text-field/text-field.css";
 @import "./parts/dialog/dialog.css";
 @import "./parts/list/list.css";
+@import "./parts/property-list/property-list.css";
 @import "./parts/tree-table/tree-table.css";
