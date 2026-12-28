@@ -437,7 +437,9 @@ export class Gate {
         const owner = this.#homes.get(original.id)!.home;
         if (reversing && original.with?.length) for (const change of reversing.act.do) {
           const of = this.#find(change.in);
-          if (change.made && of && !owner.owns(of) && !this.#rules.get(of.id)?.some(([, rule]) => rule.delete)) reversing.keep.add(of.id);
+          if (!change.made || !of || owner.owns(of)) continue;
+          const rules = this.#rules.get(of.id);
+          if (rules?.some(([, rule]) => rule.create) && !rules.some(([, rule]) => rule.delete)) reversing.keep.add(of.id);
         }
       }
       else if (by.agent || via !== "window") throw new Refusal("person-only", "only a person may settle a change from an unknown operation");
