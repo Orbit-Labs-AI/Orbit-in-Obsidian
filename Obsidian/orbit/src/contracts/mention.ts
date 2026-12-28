@@ -172,7 +172,6 @@ export const BEFORE_NAME = String.raw`^|[^\p{L}\p{N}_@/\\.+-]|${CJK}`;
 export const MORE_OF_NAME = String.raw`[\p{L}\p{N}_/-]|\.[\p{L}\p{N}]`;
 const AT_START = new RegExp(`(?:${BEFORE_NAME})$`, "u");
 const GOES_ON = new RegExp(String.raw`^(?!${CJK})(?:${MORE_OF_NAME}|\p{M})`, "u");
-const TAG_OPENS = /^<(?!(?:br|hr|img|wbr)\b)[a-z][^]*(?<!\/)>$/i;
 const overlap = (a: Span, b: Span): boolean => a.from < b.to && b.from < a.to;
 const within = (inner: Span, outer: Span): boolean => outer.from <= inner.from && inner.to <= outer.to;
 
@@ -188,24 +187,12 @@ export function choiceOf(value: string): Choice | null {
   }
 }
 
-function inHtml<Block extends { readonly kind: string }>(name: Span, block: Block, syntax: Syntax<Block>): boolean {
-  const whole = new Set(syntax.inline(block).map(({ from }) => from));
-  let open = 0;
-  for (const { from, to } of syntax.literals(block)) {
-    if (to > name.from || whole.has(from)) continue;
-    const tag = syntax.text.slice(from, to);
-    if (tag.startsWith("</")) open = Math.max(0, open - 1); else if (TAG_OPENS.test(tag)) open++;
-  }
-  return open > 0;
-}
-
 function stands<Block extends { readonly kind: string }>(pick: Picked, agent: AgentRef, syntax: Syntax<Block>): boolean {
   const written = pick.text.trimEnd(), name: Span = { from: pick.from, to: pick.from + written.length };
   if (!written || syntax.text.slice(name.from, name.to) !== written) return false;
   const block = syntax.blockAt(name.from);
   if (!block || syntax.blockAt(name.to - 1) !== block) return false;
   for (let one: Block | null = block; one; one = syntax.locate(one).parent) if (PROTECTED.has(one.kind)) return false;
-  if (inHtml(name, block, syntax)) return false;
   const parts = syntax.inline(block).filter(part => overlap(part, name)), literals = syntax.literals(block).filter(span => overlap(span, name));
   if (written.startsWith("[")) {
     const link = parts.find(part => part.kind === "link" && !part.embed && part.from === name.from && part.to === name.to);
@@ -222,9 +209,7 @@ export interface Chosen {
   readonly dropped: readonly Picked[];
 }
 
-export function recipients<Block extends { readonly kind: string }>(picks: readonly Picked[], syntax: Syntax<Block>): Chosen;
-export function recipients<Block extends { readonly kind: string }>(picks: readonly Picked[], syntax: Syntax<Block>, otherwise: Recipient | null, lapsed: readonly Picked[]): Chosen;
-export function recipients<Block extends { readonly kind: string }>(picks: readonly Picked[], syntax: Syntax<Block>, otherwise: Recipient | null = null, lapsed: readonly Picked[] = []): Chosen {
+export function recipients<Block extends { readonly kind: string }>(picks: readonly Picked[], syntax: Syntax<Block>, otherwise: Recipient | null, lapsed: readonly Picked[]): Chosen {
   const to = new Map<string, Recipient>(), lost: { readonly pick: Picked; readonly who: string | null }[] = [];
   for (const pick of [...picks, ...lapsed]) {
     if (pick.trigger !== TRIGGER) continue;
