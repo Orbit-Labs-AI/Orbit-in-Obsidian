@@ -1,8 +1,8 @@
 import type { Cycle, Relations } from "./relations.ts";
 
-type Defect = "conflicted" | "unknownState";
+type Defect = "conflicted" | "unknownState" | "missing";
 type Issue = { id: string; other?: string; inheritedFrom?: string } & (
-  | { code: Defect | "deleted" | "missing" | "missingParent" | "dropped" | "duplicate"
+  | { code: Defect | "deleted" | "missingParent" | "dropped" | "duplicate"
     | "doneWithOpenParts" | "dueBeforePrerequisite" | "parentDueBeforePart" }
   | ({ code: "cycle" } & Cycle)
 );
@@ -101,13 +101,13 @@ export class Network {
     for (let k = tree.length - 1; k >= 0; k--) {
       const i = tree[k], task = tasks[i], p = parents[i];
       let last = latest[p];
-      for (const id of task.blockedBy!) {
+      for (const id of task.prerequisites!) {
         const j = index.get(id), due = j === undefined ? undefined : tasks[j].due;
         if (due && (!last || last.due < due)) last = { id, due, from: task.id };
       }
       latest[i] = last;
     }
-    tasks.forEach(({ id, state, conflicted, blockedBy, due }, i) => {
+    tasks.forEach(({ id, state, conflicted, prerequisites, due }, i) => {
       const p = parents[i], missing = missingParents.get(i);
       if (p >= 0) {
         if (this.live[i]) {
@@ -117,7 +117,7 @@ export class Network {
         const parent = tasks[p];
         if (due && parent.due && parent.due < due) this.issues.push({ code: "parentDueBeforePart", id: parent.id, other: id });
         const inherited = latest[p];
-        if (due && inherited && due < inherited.due && !blockedBy!.includes(inherited.id)) {
+        if (due && inherited && due < inherited.due && !prerequisites!.includes(inherited.id)) {
           this.issues.push({ code: "dueBeforePrerequisite", id, other: inherited.id, inheritedFrom: inherited.from });
         }
       }
@@ -131,11 +131,12 @@ export class Network {
         this.wait(i, id, "unknownState");
       }
       if (state === "done" && this.live[i] && this.frames[i]) this.issues.push({ code: "doneWithOpenParts", id });
-      for (const other of blockedBy!) {
+      for (const other of prerequisites!) {
         const j = index.get(other);
         if (j === undefined || tasks[j].state === "dropped") {
           const code = j !== undefined ? "dropped" : deleted?.has(other) ? "deleted" : "missing";
           this.issues.push({ code, id, other });
+          if (code === "missing") this.wait(i, other, code);
           continue;
         }
         const dep = tasks[j];
