@@ -1,10 +1,12 @@
 import { deviceSettings, settings, settingsParts, updateSettings, type AnyOperation, type Gesture, type Given, type Look, type Stay } from "../../kernel/index.ts";
-import type { Json, ModuleState, Name, Setting, SettingExplain, SettingsPartItem, SettingsStay, SettingsTab, Stamp } from "../../contracts/config.ts";
+import type { Finding, Json, ModuleState, Name, Setting, SettingExplain, SettingsPartItem, SettingsStay, SettingsTab, Stamp } from "../../contracts/config.ts";
 
 export interface Ways {
   readonly device: SettingsTab["device"];
   pressed(event: unknown): Gesture | undefined;
   open(what: Given, input?: Json): Promise<void>;
+  /** The path of the open note, for a check that looks at it. */
+  note(): string | null;
 }
 
 const layered = (of: Setting) => {
@@ -27,8 +29,9 @@ export function explained<T>(stay: Look & { readonly me: string; setting(of: any
 const shown = (state: ModuleState["state"]) => state === "off" || state === "failed" ? state : "on";
 
 /** The kernel as the pages of the settings see it. */
-export function settingsStay(stay: Stay, { device, pressed, open }: Ways): SettingsStay {
+export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways): SettingsStay {
   const { workspace } = stay, team = workspace.kind === "team";
+  let operations: ReadonlyMap<string, AnyOperation> = new Map();
   const own: SettingsStay = {
     me: stay.me, signal: stay.signal, form: device.form,
     get carrier() { return device.carrier; },
@@ -49,6 +52,7 @@ export function settingsStay(stay: Stay, { device, pressed, open }: Ways): Setti
         const now = JSON.stringify(next.map(one => [one.id, shown(one.state), one.says]));
         if (now === before) return;
         before = now;
+        operations = new Map(all.filter(one => one.state !== "off").flatMap(({ of }) => Object.values(of.operations ?? {}).map(one => [one.id, one] as const)));
         show(next);
       });
     },
@@ -66,6 +70,10 @@ export function settingsStay(stay: Stay, { device, pressed, open }: Ways): Setti
       };
         }));
       });
+    },
+    async check(id) {
+      const of = operations.get(id);
+      return of && (await stay.call(of, note() === null ? {} : { note: note() })).out.findings as readonly Finding[];
     },
     async update(id, value, scope) { await stay.call(updateSettings, { set: { [id]: value }, for: scope }); },
     async invoke(act, from) {

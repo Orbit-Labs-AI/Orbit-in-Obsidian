@@ -12,9 +12,10 @@ import type {
   TabPage,
   TabRow,
 } from "../../contracts/config.ts";
-import type { Host, Language, Words } from "../../ui/index.ts";
+import type { Host, Language, Line, Words } from "../../ui/index.ts";
 import { PAGES } from "./pages.ts";
 import { drawIntroRow, drawPartRow, drawSettingRow, isRestartPending, readExplain } from "./rows.ts";
+import { drawSearch, type Search } from "./search.ts";
 import {
   aliasesOf,
   isChanged,
@@ -318,12 +319,27 @@ export interface ConnectSettingsTabOptions {
   readonly tab: SettingsTab;
   readonly hiddenPages?: ReadonlySet<PageId> | undefined;
   readonly mod?: string | undefined;
+  /** The search above the list of pages, and what the palette offers now, which it finds too. */
+  readonly finds?: { readonly now: Search; commands(): readonly Line[] } | undefined;
 }
 
 export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
   let latestModules: readonly ModuleState[] = [];
   let latestParts: readonly SettingsPartItem[] = [];
   let active = true;
+
+  /** The list of pages makes room for the results. */
+  const withSearch = (groups: readonly TabGroup[]): readonly TabGroup[] => {
+    const { finds, stay, tab, host, mod = "⌘" } = options, pages = groups.flatMap(({ rows }) => rows);
+    if (!finds || !pages.length) return groups;
+    const { now, commands } = finds;
+    const draw = drawSearch(host, { stay, tab, now, mod, env: () => envOf(stay, latestModules), modules: latestModules, pages: new Set(pages.map(({ id }) => id)), commands });
+    const idle = () => !now.query.peek().trim();
+    return [
+      { id: "orbit.find", rows: [{ id: "orbit.find", name: "", desc: "", aliases: [], searchable: false, shown: () => true, draw }] },
+      ...groups.map(group => ({ ...group, rows: group.rows.map(row => ({ ...row, shown: () => idle() && row.shown() })) })),
+    ];
+  };
 
   const rebuild = () => {
     if (!active) return;
@@ -337,7 +353,7 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
       mod: options.mod,
       onChanged: () => options.tab.refresh(),
     });
-    options.tab.fill(groups);
+    options.tab.fill(withSearch(groups));
   };
 
   const stopModules = options.stay.modules(next => {

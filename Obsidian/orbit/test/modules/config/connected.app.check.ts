@@ -1,4 +1,4 @@
-// The settings on the real kernel in the real Obsidian, with a module of the tests: node test/modules/config/connected.app.check.ts [kept|off|first|again|looks-en|looks-zh] [folder for pictures]
+// The settings on the real kernel in the real Obsidian, with a module of the tests: node test/modules/config/connected.app.check.ts [kept|off|first|again|looks-en|looks-zh|find] [folder for pictures]
 import assert from "node:assert/strict";
 import { Hand, installWith } from "../../e2e/hand.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
@@ -62,25 +62,97 @@ if (scenario === "first") {
     assert.ok(await hand.run(gone));
   });
 } else if (scenario.startsWith("looks-")) {
-  step("the page holds at three widths, light and dark", async () => {
-    const zh = scenario.endsWith("zh");
-    if (zh) { await hand.run(() => { localStorage.setItem("language", "zh"); }); await session.relaunch(); await ready(); }
-    await hand.until("the page stands", stands, zh ? "开始使用" : "Start");
+  const zh = scenario.endsWith("zh"), names = zh ? { go: "开始使用", cause: "这台设备不联网加载链接卡片。" } : { go: "Start", cause: "This device stays offline for link cards." };
+  /** In light and dark at three widths: nothing leaves this frame, and there is a picture of each. */
+  const everywhere = async (name: string, frame: string) => {
     for (const dark of [false, true]) {
       await hand.run(dark => { (window as any).app.changeTheme(dark ? "obsidian" : "moonstone"); }, dark);
       for (const width of [360, 580, 700]) {
         await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height: 720, deviceScaleFactor: 1, mobile: false });
-        await new Promise(done => setTimeout(done, 350));
-        const wrong = await hand.run(() => {
-          const frame = document.querySelector(".orbit-dialog")!.getBoundingClientRect(), found: string[] = [];
-          if (frame.left < 0 || frame.right > innerWidth || frame.bottom > innerHeight) found.push("the page leaves the window");
-          for (const one of document.querySelectorAll(".orbit-setting-sheet *")) { const box = one.getBoundingClientRect(); if (box.width > 1 && (box.left < frame.left - 1 || box.right > frame.right + 1)) found.push(one.className + " sticks out"); }
+        await new Promise(done => setTimeout(done, 300));
+        const wrong = await hand.run(selector => {
+          const frame = document.querySelector(selector)!, { left, right, bottom } = frame.getBoundingClientRect(), found: string[] = [];
+          if (left < 0 || right > innerWidth || selector === ".orbit-dialog" && bottom > innerHeight) found.push("it leaves the window");
+          for (const one of frame.querySelectorAll(".orbit-setting-sheet *, .orbit-setting-find *")) { const box = one.getBoundingClientRect(); if (box.width > 1 && (box.left < left - 1 || box.right > right + 1)) found.push(one.className + " sticks out"); }
           return found;
-        });
+        }, frame);
         assert.deepEqual(wrong, [], String(width));
-        await hand.picture(`${dark ? "dark" : "light"}-${width}`);
+        await hand.picture(`${name}-${dark ? "dark" : "light"}-${width}`);
       }
     }
+  };
+  step("the first page holds at three widths, light and dark", async () => {
+    if (zh) { await hand.run(() => { localStorage.setItem("language", "zh"); }); await session.relaunch(); await ready(); }
+    await hand.until("the page stands", stands, names.go);
+    await everywhere("first", ".orbit-dialog");
+    await hand.press("go", names.go);
+  });
+  step("the results of the search hold there too", async () => {
+    await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("config.update"), { set: { "card.fetch-online": false }, for: "device" }); });
+    await open();
+    await hand.until("the search has the focus", () => document.activeElement?.matches(".orbit-setting-find input"));
+    await hand.type("网页卡片不出来");
+    await hand.until("the cause is said", shows, names.cause);
+    await everywhere("find", ".orbit-setting-find");
+  });
+} else if (scenario === "find") {
+  const type = async (words: string) => {
+    await hand.run(() => { document.querySelector<HTMLInputElement>(".orbit-setting-find input")!.select(); });
+    await hand.type(words);
+  };
+  const found = (words: string) => (document.querySelector<HTMLElement>(".orbit-setting-find-results")?.innerText ?? "").replace(/\s+/g, " ").includes(words);
+  const focus = () => hand.run(() => (document.activeElement as HTMLElement).innerText.trim());
+  /** With the keyboard alone, from the search to this control. */
+  const walk = async (to: string) => {
+    await hand.key("ArrowDown", "ArrowDown", 40);
+    for (let step = 0; step < 6 && await focus() !== to; step += 1) await hand.key("Tab", "Tab", 9);
+    assert.equal(await focus(), to);
+  };
+  step("the command leads into the search", async () => {
+    await hand.run(() => { const { app } = window as any; app.vault.setConfig("settingsPopoutWindow", false); app.plugins.plugins.orbit.services.surroundings.setCarrier("git"); app.commands.executeCommandById("orbit:config.open"); });
+    await hand.until("the search has the focus", () => document.activeElement?.matches(".orbit-setting-find input"));
+  });
+  step("pinyin leads to the sentence, which is changed by keyboard alone", async () => {
+    await type("fenzhi");
+    await hand.until("the branch is found", found, "branch");
+    assert.ok(await hand.run(() => ![...document.querySelectorAll<HTMLElement>(".setting-item")].some(one => one.offsetParent && one.innerText.startsWith("Features"))), "the pages make room");
+    await hand.picture("pinyin");
+    await type("langauge");
+    await hand.until("a typing mistake is forgiven", found, "Orbit speaks");
+    await walk("the same language as Obsidian");
+    await hand.key("Enter", "Enter", 13);
+    await hand.until("the slip opens", shows, "Simplified Chinese");
+    await hand.key("ArrowDown", "ArrowDown", 40);
+    await hand.key("Enter", "Enter", 13);
+    await hand.until("the word has changed", (before: string) => { const now = document.querySelector<HTMLElement>(".orbit-setting-find-results [role=button].orbit-editable-word, .orbit-setting-find-results .orbit-editable-word [role=button], .orbit-setting-find-results [role=button]"); return now && !document.querySelector(".orbit-setting-find-results")!.textContent!.includes(before); }, "the same language as Obsidian");
+  });
+  step("a complaint leads to its cause, and its button mends it", async () => {
+    await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("config.update"), { set: { "card.fetch-online": false }, for: "device" }); });
+    await type("网页卡片不出来");
+    await hand.until("the cause is said", found, "This device stays offline for link cards.");
+    await hand.picture("cause");
+    await walk("Go online");
+    await hand.key("Enter", "Enter", 13);
+    await hand.until("it is mended", found, "Done. If it still happens");
+    await hand.picture("mended");
+  });
+  step("a feature that is off is named first and switched on there", async () => {
+    await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("runtime.switch-module"), { module: "card", on: false, for: "device" }, { press: orbit.press() }); });
+    await type("link card missing");
+    await hand.until("the cause is said", found, "This feature is off.");
+    await walk("Switch it on");
+    await hand.key("Enter", "Enter", 13);
+    await hand.until("it is on", () => "orbit:card.refresh" in (window as any).app.commands.commands);
+    assert.equal(await hand.run(() => document.querySelector<HTMLInputElement>(".orbit-setting-find input")!.value), "link card missing");
+  });
+  step("an action is done from there, and an empty search shows the pages again", async () => {
+    await type("");
+    await hand.key("Backspace", "Backspace", 8);
+    await hand.until("the pages are back", said, "Features");
+    await type("open the cards");
+    await walk("Open the cards");
+    await hand.key("Enter", "Enter", 13);
+    await hand.until("the view stands", shows, "cards stand here");
   });
 } else if (scenario === "kept") {
   step("the command opens the list of pages, with nothing about a team", async () => {
@@ -140,7 +212,7 @@ let failed = 0;
 try {
   await session.launch({ enableOrbit: true });
   steps.unshift(["the kernel runs", ready]);
-  if (scenario === "kept" || scenario === "off") steps.splice(1, 0, ["the first page is there and leaves with its button", async () => { await hand.press("start", "Start"); await hand.until("it is gone", gone); }]);
+  if (["kept", "off", "find"].includes(scenario)) steps.splice(1, 0, ["the first page is there and leaves with its button", async () => { await hand.press("start", "Start"); await hand.until("it is gone", gone); }]);
   for (const [name, work] of steps) {
     const began = Date.now();
     try { await work(); console.log(`✔ ${name} (${Date.now() - began} ms)`); }

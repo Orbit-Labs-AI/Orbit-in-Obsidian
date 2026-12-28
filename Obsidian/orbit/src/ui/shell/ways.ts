@@ -29,10 +29,10 @@ export function goes({ orbit, dialogs, open }: Offers, { data: { invokes, input 
   return start?.ok ? () => open(dialog, start.value) : null;
 }
 
-/** The lines of all modules for the menu of one place. `about` is what the menu belongs to; it is laid over the input of the way. */
+/** The lines of all modules for the menu of one place, or all `commands` that can work now. `about` is what the menu belongs to; it is laid over the input of the way. */
 export function linesOf(offers: Offers, ways: readonly AnyWay[], at: string, about: Json | undefined, pressed: Pressed): readonly Line[] {
   return ways.flatMap((way): Line[] => {
-    const { data } = way, go = data.kind === "menu" && data.at === at ? goes(offers, way, about) : null;
+    const { data } = way, go = (at === "commands" ? data.kind === "command" : data.kind === "menu" && data.at === at) ? goes(offers, way, about) : null;
     return go ? [{
       id: way.id, label: pair(data.name ?? data.invokes.name), icon: data.icon, order: data.order,
       section: data.group && SECTIONS[data.group], onPress: ({ event }) => go(pressed(event)),

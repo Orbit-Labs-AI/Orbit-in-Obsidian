@@ -242,6 +242,8 @@ test("Section 10 cost budgets: building definitions does 0 reads, 0 part loads, 
     device: { form: "computer", carrier: null },
     fill() { filled += 1; },
     refresh() {},
+    settle() {},
+    close() {},
     async open() {},
   };
   const stop = connectSettingsTab({ host: fakeHost("zh"), stay: standin.stay, tab });

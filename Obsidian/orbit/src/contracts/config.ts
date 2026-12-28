@@ -4,6 +4,7 @@ import {
   contract as declare,
   dialog,
   flag as yesNo,
+  list as many,
   maybe,
   moment,
   one as oneOf,
@@ -327,6 +328,8 @@ export interface SettingsStay extends SettingsWatch {
   leaving(last: () => void | Promise<void>): void;
   update(id: string, value: Json, scope: "team" | "person" | "device"): Promise<void>;
   restart?(moduleId: string): Promise<void>;
+  /** What the check of a module finds, or nothing where the package does not have it. */
+  check?(id: string): Promise<readonly Finding[] | undefined>;
   /** `from` is the press, for what only a person may start. */
   invoke?(act: Press, from?: { readonly event: unknown }): Promise<void>;
 }
@@ -418,6 +421,9 @@ export interface SettingsTab {
   readonly device: { readonly form: "computer" | "phone"; readonly carrier: "git" | "obsidian-sync" | null };
   fill(groups: readonly TabGroup[]): void;
   refresh(): void;
+  /** Shows and hides rows as they say now, and draws none again. */
+  settle(): void;
+  close(): void;
   open(path: readonly string[], row?: string): Promise<void>;
 }
 
@@ -474,31 +480,37 @@ export const openSettings = operation({
   input: shape({ page: maybe(line(40)), setting: maybe(line(160)) }),
 });
 
-/** What this device has seen of the first page. `seen` is set once somebody has closed it, and nothing about the use of Orbit is sent before. */
+const ids = many(line(160), 200);
+
+/**
+ * What this device has seen of the first page. `told` holds the settings that stood on it when it was closed: what must not begin before
+ * somebody has read of it, such as usage data, asks whether its own setting is among them. `on` is what stands there now or stood there
+ * when Obsidian ended, and `shown` how often it did.
+ */
 export const start = collection({
   id: "config.start",
   feature: "config.first-start",
   place: "device",
   name: { zh: "首次启动", en: "First start" },
   key: { key: oneOf("here") },
-  fields: { shown: count(0, 2), seen: maybe(moment()) },
+  fields: { told: ids, on: ids, shown: count(0, 2), seen: maybe(moment()) },
 });
 
-const starts = { feature: "config.first-start", does: "write", silent: true, agent: "asks", input: shape({}), writes: [writes(start, { create: true, fields: ["shown", "seen"] })] } as const;
+const starts = { feature: "config.first-start", does: "write", silent: true, agent: "asks", input: shape({ settings: ids }), writes: [writes(start, { create: true, fields: ["told", "on", "shown", "seen"] })] } as const;
 
 export const beginStart = operation({
   ...starts,
   id: "config.begin-start",
   name: { zh: "开始首次启动", en: "Begin the first start" },
-  what: { zh: "判断这台设备是否还要显示首页；没关掉就退出时，只再显示一次。", en: "Says whether this device still has to show the first page; if Obsidian ended before it was closed, it comes once more." },
-  output: shape({ show: yesNo() }),
+  what: { zh: "判断这台设备还有哪些设置没在首页上说过；没关掉就退出时，只再显示一次。", en: "Says which settings this device has not yet been told of on the first page; if Obsidian ended before it was closed, it comes once more." },
+  output: shape({ show: yesNo(), again: yesNo(), settings: ids }),
 });
 
 export const finishStart = operation({
   ...starts,
   id: "config.finish-start",
   name: { zh: "完成首次启动", en: "Finish the first start" },
-  what: { zh: "记下这台设备已经看过首页，此后才会发送使用数据。", en: "Notes that this device has shown the first page; only from then on is usage data sent." },
+  what: { zh: "记下关闭首页时上面有哪些设置；说过使用数据之后才会发送。", en: "Notes which settings stood on the first page when it was closed; usage data is sent only after it was told of." },
 });
 
 export const modulesPart = settingsPart({
