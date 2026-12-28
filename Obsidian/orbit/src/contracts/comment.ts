@@ -77,11 +77,14 @@ const itsKey = maybe(key("comment", {
   en: "The key that it gets: sourceOf(\"comment\", the key of the sending, or <request>/reply); made up without it",
 }));
 const words = { text: wording, names: maybe(names) };
-const start = (value: string): string => value.length > 80 ? value.slice(0, 79) + "…" : value;
+const start = (value: string): string => {
+  const chars = Array.from(value);
+  return chars.length > 80 ? chars.slice(0, 79).join("") + "…" : value;
+};
 
 export const commentRefusals = {
   empty: { zh: "还没有写内容", en: "Nothing is written yet" },
-  taken: { zh: "这条评论已经发出，内容不同", en: "This comment was sent already, with other words" },
+  taken: { zh: "这个编号下已有另一条评论，这次没有写入；你的文字还在", en: "Another comment stands under this key. Nothing was written, and your words are still here" },
   "no-passage": { zh: "所选的原文已不在这台设备上，请重新选择", en: "The passage that was chosen isn’t on this device any more; choose it again" },
   stale: { zh: "笔记已变，请重新读取", en: "The note has changed; read it again" },
   unsure: { zh: "有几处可能是这段原文，请写得更明确", en: "Several places could be this passage; name it more exactly" },
@@ -151,7 +154,7 @@ export const replyTo = operation({
   }),
   output: shape({ comment: commentKey }),
   writes: [writes(comments, { create: true }), writes(threads, { fields: ["last", "resolved"], only: { resolved: [null] } })],
-  refuses: { empty: commentRefusals.empty, taken: commentRefusals.taken, "other-thread": commentRefusals["other-thread"] },
+  refuses: { empty: commentRefusals.empty, taken: commentRefusals.taken, private: commentRefusals.private, "other-thread": commentRefusals["other-thread"] },
   says: ({ text: body }, language) => language === "zh" ? `回复：“${start(body)}”` : `Reply: "${start(body)}"`,
   replaces: ["team/orbit-identity/operation/comment.reply", "personal/orbit-personal/operation/comment.reply"],
   example: { input: { thread: "thread:k7m2q9xd4p", text: "Confirmed against the latest sheet." } },
@@ -166,6 +169,7 @@ export const resolveThread = operation({
   what: { zh: "把读过的讨论关上；你没看到的回复会让它重新打开。", en: "Closes a thread as you read it; a reply that you hadn’t seen opens it again." },
   input: shape({ thread: threadKey }),
   writes: [writes(threads, { fields: ["resolved"], only: { resolved: [true] } })],
+  refuses: { private: commentRefusals.private },
   says: (_, language) => language === "zh" ? "把讨论标为已解决" : "Resolve the thread",
   replaces: ["team/orbit-identity/operation/comment.resolve", "personal/orbit-personal/operation/comment.resolve"],
   example: { input: { thread: "thread:k7m2q9xd4p" } },
@@ -180,6 +184,7 @@ export const reopenThread = operation({
   what: { zh: "让已解决的讨论继续。", en: "Lets a resolved thread go on." },
   input: shape({ thread: threadKey }),
   writes: [writes(threads, { fields: ["resolved"], only: { resolved: [null] } })],
+  refuses: { private: commentRefusals.private },
   says: (_, language) => language === "zh" ? "重新打开讨论" : "Reopen the thread",
   example: { input: { thread: "thread:k7m2q9xd4p" } },
 });

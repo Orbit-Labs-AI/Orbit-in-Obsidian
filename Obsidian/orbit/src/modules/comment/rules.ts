@@ -1,4 +1,4 @@
-import { commentOf, draftOf, sourceOf, threadOf, type Comment, type CommentKey, type Said, type Thread } from "../../contracts/comment.ts";
+import { commentOf, draftOf, sourceOf, threadOf, type Comment, type CommentKey, type Said, type Thread, type ThreadKey } from "../../contracts/comment.ts";
 import type { By, Fate, Key, Open, Stamp } from "../../kernel/index.ts";
 
 export { commentOf, draftOf, sourceOf, threadOf };
@@ -19,12 +19,45 @@ const canonical = (value: unknown): string =>
       : one,
   );
 
+type MadeStamp = Stamp & { readonly old?: unknown };
+
+const isOld = (made: { readonly old?: unknown }): boolean => "old" in made && Boolean(made.old);
+
+export function unsettled(
+  record: { readonly $: { readonly open: readonly Open[] } },
+  fields: readonly string[],
+): boolean {
+  return record.$.open.some(one => one.is === "incomplete" || ("field" in one && fields.includes(one.field)));
+}
+
+const sameComment = (
+  comment: {
+    readonly thread: string | null;
+    readonly after: string | null;
+    readonly said: Said;
+    readonly $: { readonly made: { readonly by: By; readonly old?: unknown }; readonly open?: readonly Open[] };
+  },
+  now: {
+    readonly thread: string;
+    readonly after: string | null;
+    readonly said: Said;
+    readonly by: By;
+  },
+): boolean =>
+  !isOld(comment.$.made)
+  && (!comment.$.open || !unsettled({ $: { open: comment.$.open } }, ["thread", "after", "said"]))
+  && comment.$.made.by.person === now.by.person
+  && comment.$.made.by.agent?.id === now.by.agent?.id
+  && comment.thread === now.thread
+  && comment.after === now.after
+  && canonical(comment.said) === canonical(now.said);
+
 export function sameAgain(
   there: {
     readonly thread: string | null;
     readonly after: string | null;
     readonly said: Said;
-    readonly $: { readonly made: { readonly by: By } };
+    readonly $: { readonly made: { readonly by: By; readonly old?: unknown }; readonly open?: readonly Open[] };
   },
   now: {
     readonly thread: string;
@@ -33,11 +66,42 @@ export function sameAgain(
     readonly by: By;
   },
 ): boolean {
-  return there.thread === now.thread
-    && there.after === now.after
-    && canonical(there.said) === canonical(now.said)
-    && there.$.made.by.person === now.by.person
-    && there.$.made.by.agent?.id === now.by.agent?.id;
+  return sameComment(there, now);
+}
+
+export interface Sending {
+  readonly thread: ThreadKey;
+  readonly after: string | null;
+  readonly said: Said;
+  readonly by: By;
+  readonly root?: { readonly on: Key; readonly read?: unknown };
+}
+
+export function sameSending(
+  there: {
+    readonly comment: Pick<Comment, "thread" | "after" | "said"> & {
+      readonly $: { readonly made: MadeStamp; readonly open: readonly Open[] };
+    };
+    readonly thread: (Pick<Thread, "on" | "anchor"> & {
+      readonly $: { readonly made: MadeStamp; readonly open: readonly Open[] };
+    }) | undefined;
+    readonly read?: unknown;
+  },
+  now: Sending,
+  same: (a: Key, b: Key) => boolean = (a, b) => a === b,
+): boolean {
+  const { comment, thread } = there;
+  if (!thread || isOld(thread.$.made) || unsettled(thread, ["on", "anchor"])) return false;
+  if (!sameComment(comment, now)) return false;
+  if (now.root) {
+    const wantRead = now.root.read ?? null;
+    const haveRead = there.read ?? null;
+    return comment.$.made.act === thread.$.made.act
+      && same(thread.on, now.root.on)
+      && (thread.anchor === null) === (wantRead === null)
+      && canonical(haveRead) === canonical(wantRead);
+  }
+  return comment.$.made.act !== thread.$.made.act;
 }
 
 export function namesFit({ text, names }: Said): boolean {
@@ -53,8 +117,6 @@ export function namesFit({ text, names }: Said): boolean {
     && !splits(to),
   );
 }
-
-type MadeStamp = Stamp & { readonly old?: unknown };
 
 export function mayChange(
   comment: { readonly $: { readonly made: MadeStamp } },

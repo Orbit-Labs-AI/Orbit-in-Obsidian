@@ -1,24 +1,30 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { commentOf, draftOf, sourceOf, threadOf, type CommentKey } from "../../../src/contracts/comment.ts";
-import { isDurableKey, linesOf, mayChange, namesFit, readable, sameAgain, standingOf } from "../../../src/modules/comment/rules.ts";
-import type { By } from "../../../src/kernel/index.ts";
+import {
+  commentOf, createComment, draftOf, reopenThread, replyTo, resolveThread, sourceOf, threadOf,
+  type CommentKey, type ThreadKey,
+} from "../../../src/contracts/comment.ts";
+import {
+  isDurableKey, linesOf, mayChange, namesFit, readable, sameAgain, sameSending, standingOf, unsettled,
+} from "../../../src/modules/comment/rules.ts";
+import type { By, Key, Open } from "../../../src/kernel/index.ts";
 
 const ann: By = { person: "gh-ann" };
 const bo: By = { person: "gh-bo" };
 const hers: By = { person: "gh-ann", agent: { id: "alphaino" } };
 const other: By = { person: "gh-ann", agent: { id: "codex" } };
 
-const stamped = (by: By, old = false) => ({
+const stamped = (by: By, old = false, act = "w.1", open: readonly Open[] = []) => ({
   $: {
     made: {
-      act: "w.1",
+      act,
       n: 1,
       at: "2026-12-29T00:00:00.000Z",
       by,
       device: "dev-1",
       ...(old ? { old: { from: "team/comments", place: "p", by, at: "2026-12-28T00:00:00.000Z", sum: "0".repeat(20) } } : {}),
     },
+    open,
   },
 });
 
@@ -66,43 +72,175 @@ test("durable target keys accept record keys and reject file paths", { tags: ["c
   assert.equal(isDurableKey(""), false);
 });
 
-test("sameAgain detects matching retries and rejects divergent wording, actor or target", { tags: ["comment.send-once"] }, () => {
+test("sameAgain detects matching retries and rejects divergent wording, actor, parent, disputes or old records", { tags: ["comment.send-once"] }, () => {
   const base = {
     thread: "thread:t1",
-    after: null,
+    after: "comment:p1",
     said: { text: "Check totals", names: [{ from: 0, to: 5, target: { b: 2, a: 1 } }] },
-    $: { made: { by: ann } },
+    ...stamped(ann),
   };
   assert.equal(sameAgain(base, {
     thread: "thread:t1",
-    after: null,
+    after: "comment:p1",
     said: { text: "Check totals", names: [{ from: 0, to: 5, target: { a: 1, b: 2 } }] },
     by: ann,
   }), true);
   assert.equal(sameAgain(base, {
     thread: "thread:t1",
+    after: "comment:p2",
+    said: base.said,
+    by: ann,
+  }), false);
+  assert.equal(sameAgain(base, {
+    thread: "thread:t1",
     after: null,
+    said: base.said,
+    by: ann,
+  }), false);
+  assert.equal(sameAgain(base, {
+    thread: "thread:t1",
+    after: "comment:p1",
     said: { text: "Different", names: [] },
     by: ann,
   }), false);
   assert.equal(sameAgain(base, {
     thread: "thread:t1",
-    after: null,
+    after: "comment:p1",
     said: base.said,
     by: bo,
   }), false);
   assert.equal(sameAgain(base, {
     thread: "thread:t1",
-    after: null,
+    after: "comment:p1",
     said: base.said,
     by: hers,
   }), false);
   assert.equal(sameAgain(base, {
     thread: "thread:t2",
-    after: null,
+    after: "comment:p1",
     said: base.said,
     by: ann,
   }), false);
+  assert.equal(sameAgain({ ...base, ...stamped(ann, true) }, {
+    thread: "thread:t1",
+    after: "comment:p1",
+    said: base.said,
+    by: ann,
+  }), false);
+  assert.equal(sameAgain({
+    ...base,
+    ...stamped(ann, false, "w.1", [{ is: "other-value", field: "said", value: { text: "Other", names: [] }, wrote: stamped(ann).$.made }]),
+  }, {
+    thread: "thread:t1",
+    after: "comment:p1",
+    said: base.said,
+    by: ann,
+  }), false);
+});
+
+test("sameSending requires live thread, exact kind, and settled non-old records for roots and replies", { tags: ["comment.send-once", "comment.write", "comment.reply"] }, () => {
+  const on: Key<"file"> = "file:note1";
+  const otherOn: Key<"file"> = "file:note2";
+  const threadId: ThreadKey = "thread:t1";
+  const said = { text: "Check totals", names: [{ from: 0, to: 5, target: { b: 2, a: 1 } }] };
+  const makeThread = (opts: { on?: Key; anchor?: Key<"anchor"> | null; old?: boolean; act?: string; open?: readonly Open[] } = {}) => ({
+    on: opts.on ?? on,
+    anchor: opts.anchor ?? null,
+    ...stamped(ann, opts.old ?? false, opts.act ?? "w.1", opts.open ?? []),
+  });
+  const makeComment = (opts: { thread?: ThreadKey | null; after?: CommentKey | null; by?: By; old?: boolean; act?: string; open?: readonly Open[] } = {}) => ({
+    thread: opts.thread === undefined ? threadId : opts.thread,
+    after: opts.after === undefined ? null : opts.after,
+    said,
+    ...stamped(opts.by ?? ann, opts.old ?? false, opts.act ?? "w.1", opts.open ?? []),
+  });
+  const rootNow = {
+    thread: threadId,
+    after: null,
+    said: { text: "Check totals", names: [{ from: 0, to: 5, target: { a: 1, b: 2 } }] },
+    by: ann,
+    root: { on, read: null },
+  };
+  const replyNow = {
+    thread: threadId,
+    after: null,
+    said,
+    by: ann,
+  };
+
+  assert.equal(sameSending({ comment: makeComment(), thread: makeThread(), read: null }, rootNow), true);
+  assert.equal(sameSending({ comment: makeComment(), thread: makeThread({ on: otherOn }), read: null }, rootNow), false);
+  assert.equal(sameSending({ comment: makeComment(), thread: makeThread({ on: otherOn }), read: null }, rootNow, () => true), true);
+  assert.equal(sameSending({ comment: makeComment(), thread: makeThread({ anchor: "anchor:a1" }), read: null }, rootNow), false);
+  assert.equal(sameSending({ comment: makeComment(), thread: makeThread(), read: null }, { ...rootNow, root: { on, read: { words: "40" } } }), false);
+  assert.equal(sameSending({ comment: makeComment(), thread: undefined, read: null }, rootNow), false);
+  assert.equal(sameSending({ comment: makeComment({ old: true }), thread: makeThread(), read: null }, rootNow), false);
+  assert.equal(sameSending({ comment: makeComment(), thread: makeThread({ old: true }), read: null }, rootNow), false);
+  assert.equal(sameSending({ comment: makeComment({ act: "w.2" }), thread: makeThread({ act: "w.1" }), read: null }, rootNow), false);
+
+  assert.equal(sameSending({ comment: makeComment({ act: "w.2" }), thread: makeThread({ act: "w.1" }), read: null }, replyNow), true);
+  assert.equal(sameSending({ comment: makeComment({ act: "w.1" }), thread: makeThread({ act: "w.1" }), read: null }, replyNow), false);
+  assert.equal(sameSending({ comment: makeComment({ act: "w.2" }), thread: undefined, read: null }, replyNow), false);
+  assert.equal(sameSending({ comment: makeComment({ act: "w.2", after: "comment:p1" }), thread: makeThread({ act: "w.1" }), read: null }, { ...replyNow, after: "comment:p2" }), false);
+  assert.equal(sameSending({ comment: makeComment({ act: "w.2", old: true }), thread: makeThread({ act: "w.1" }), read: null }, replyNow), false);
+
+  const wrote = stamped(ann).$.made;
+  for (const field of ["on", "anchor"] as const) {
+    assert.equal(
+      sameSending({ comment: makeComment(), thread: makeThread({ open: [{ is: "other-value", field, value: otherOn, wrote }] }), read: null }, rootNow),
+      false,
+    );
+    assert.equal(
+      sameSending({ comment: makeComment({ act: "w.2" }), thread: makeThread({ act: "w.1", open: [{ is: "other-value", field, value: otherOn, wrote }] }), read: null }, replyNow),
+      false,
+    );
+  }
+  for (const field of ["thread", "after", "said"] as const) {
+    assert.equal(
+      sameSending({ comment: makeComment({ act: "w.2", open: [{ is: "other-value", field, value: null, wrote }] }), thread: makeThread({ act: "w.1" }), read: null }, replyNow),
+      false,
+    );
+    assert.equal(
+      sameSending({ comment: makeComment({ open: [{ is: "unreadable", field }] }), thread: makeThread(), read: null }, rootNow),
+      false,
+    );
+  }
+  assert.equal(
+    sameSending({ comment: makeComment({ open: [{ is: "incomplete", waiting: 1, since: wrote.at, from: ["dev-2"] }] }), thread: makeThread(), read: null }, rootNow),
+    false,
+  );
+  assert.equal(
+    sameSending({ comment: makeComment(), thread: makeThread({ open: [{ is: "incomplete", waiting: 1, since: wrote.at, from: ["dev-2"] }] }), read: null }, rootNow),
+    false,
+  );
+  assert.equal(
+    sameSending({ comment: makeComment({ open: [{ is: "other-value", field: "reactions", value: "like", wrote }] }), thread: makeThread(), read: null }, rootNow),
+    true,
+  );
+  assert.equal(
+    sameSending({
+      comment: makeComment({ act: "w.2" }),
+      thread: makeThread({ act: "w.1", open: [{ is: "in-question", field: "resolved", value: true, wrote, since: ["w.3"] }] }),
+      read: null,
+    }, replyNow),
+    true,
+  );
+  assert.equal(unsettled(makeThread({ open: [{ is: "in-question", field: "resolved", value: true, wrote, since: ["w.3"] }] }), ["on"]), false);
+  assert.equal(unsettled(makeThread({ open: [{ is: "other-value", field: "on", value: otherOn, wrote }] }), ["on"]), true);
+});
+
+test("comment write operations declare private refusal and keep plan titles well-formed across surrogate pairs", { tags: ["comment.write", "comment.reply", "comment.resolve"] }, () => {
+  for (const op of [createComment, replyTo, resolveThread, reopenThread]) {
+    assert.ok(op.refuses && "private" in op.refuses, op.id);
+  }
+  for (const body of ["a".repeat(78) + "🐋🐋", "a".repeat(78) + "🐋🐋x"]) {
+    for (const language of ["en", "zh"] as const) {
+      const createTitle = createComment.says!({ on: { item: "file:k7m2q9xd4p" }, text: body }, language, key => key);
+      const replyTitle = replyTo.says!({ thread: "thread:k7m2q9xd4p", text: body }, language, key => key);
+      assert.equal(createTitle.isWellFormed(), true);
+      assert.equal(replyTitle.isWellFormed(), true);
+    }
+  }
 });
 
 test("mention offsets must fit whole UTF-16 characters without splitting surrogates", { tags: ["comment.write"] }, () => {
