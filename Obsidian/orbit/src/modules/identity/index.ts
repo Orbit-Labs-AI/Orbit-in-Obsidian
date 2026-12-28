@@ -175,7 +175,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         }
         if (host.key) {
           const own = now().get(host.key);
-          if (own?.card && !own.gone && context.get(devices, host.key)?.line !== JSON.stringify(own.card)) {
+          if (own?.card && !own.gone && own.answer !== "no" && context.get(devices, host.key)?.line !== JSON.stringify(own.card)) {
             schedulePublish();
           }
         }
@@ -183,7 +183,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     );
     context.live(known, {}, (_, __, caller) => {
       const own = now().get(me().key);
-      if (own?.gone) {
+      if (own?.gone || own?.answer === "no") {
         if (provided) {
           return context.work.once("renew", "now", () => host.renew(own.answer === "no" ? "person" : "removed"));
         }
@@ -280,7 +280,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
           async look(_, eye): Promise<Signed | null> {
             if (!host.key) return null;
             const own = listOf(eye).get(host.key);
-            if (!own?.card || own.gone) return null;
+            if (!own?.card || own.gone || own.answer === "no") return null;
             const line = JSON.stringify(own.card);
             return eye.get(devices, own.card.key)?.line !== line ? host.sign("identity", line) : null;
           },
@@ -325,7 +325,8 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
 
             const current = me();
             const list = listOf(tx);
-            if (list.get(current.key)?.gone) return;
+            const selfRow = list.get(current.key);
+            if (selfRow?.gone || selfRow?.answer === "no") return;
             const published = host.key ? found.find(one => one.card.key === host.key)?.card : undefined;
             const changed = found.map(one => rules.hear(list, current, one)).filter((row): row is Row => row !== null);
             keep(tx, changed, undefined, published);

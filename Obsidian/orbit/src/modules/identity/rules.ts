@@ -263,7 +263,7 @@ export function renew(list: List, me: Me, before: "me" | "other"): readonly Row[
   const selfRow = list.get(me.key) ?? { ...blank(me.key, null), self: true };
   const updatedSelf: Row = {
     ...selfRow,
-    gone: true,
+    gone: before === "me",
     answer: before === "me" ? "yes" : "no",
     whose: before === "me" ? me.person : null,
     said: before === "me" ? selfRow.said : [],
