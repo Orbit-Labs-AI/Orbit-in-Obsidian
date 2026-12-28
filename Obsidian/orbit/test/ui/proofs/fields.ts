@@ -774,4 +774,51 @@ export const fields: readonly Proof[] = [
     await screen.rest(80);
     await screen.run(() => { delete (window as unknown as { pk2?: unknown }).pk2; });
   } },
+  { name: "picker shows unknown chosen ids by caller nameOf or not-found label and never removes them on accidental Backspace", async run({ screen }) {
+    await screen.run(() => {
+      const gone = orbit.state("gone");
+      const archived = orbit.state("proj-old");
+      const multi = orbit.state(["a", "gone"]);
+      const opts = ["a", "b"].map(x => ({ id: x, label: ["项目" + x, "Project " + x] as const }));
+      Object.assign(window, { pk3: { gone, archived, multi } });
+      orbit.stand("pk3", () => [
+        orbit.h(orbit.Picker, { label: ["负责人", "Assignee"], options: opts, value: gone }),
+        orbit.h(orbit.Picker, {
+          label: ["项目", "Project"], options: opts, value: archived,
+          nameOf: id => id === "proj-old" ? { label: ["旧项目", "Old project"], reason: ["已归档", "Archived"] } : undefined,
+        }),
+        orbit.h(orbit.Picker, { label: ["标签", "Tags"], options: opts, selected: multi, multiple: true, searchable: true }),
+      ], "width:400px;padding:16px");
+    });
+    await screen.rest(40);
+    const initial = await screen.run(() => ({
+      goneText: document.querySelectorAll("#pk3 .orbit-picker-trigger")[0]!.textContent ?? "",
+      goneEmpty: document.querySelectorAll("#pk3 .orbit-picker-trigger")[0]!.hasAttribute("data-empty"),
+      archText: document.querySelectorAll("#pk3 .orbit-picker-trigger")[1]!.textContent ?? "",
+      tokens: [...document.querySelectorAll("#pk3 .orbit-filter-chip")].map(el => el.textContent ?? ""),
+    }));
+    assert.match(initial.goneText, /gone.*找不到/);
+    assert.equal(initial.goneEmpty, false);
+    assert.match(initial.archText, /旧项目.*已归档/);
+    assert.equal(initial.tokens.length, 2);
+    assert.match(initial.tokens[1]!, /gone.*找不到/);
+
+    await screen.run(() => { document.querySelector<HTMLElement>("#pk3 .orbit-picker-add")!.focus(); });
+    await screen.key("Backspace");
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(() => (window as unknown as { pk3: { multi: { peek(): string[] } } }).pk3.multi.peek()), ["a", "gone"]);
+
+    await screen.key("Enter");
+    await screen.rest(80);
+    await screen.key("Backspace");
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(() => (window as unknown as { pk3: { multi: { peek(): string[] } } }).pk3.multi.peek()), ["a", "gone"]);
+    await screen.key("Escape");
+    await screen.rest(80);
+
+    await screen.click(await screen.at("#pk3 .orbit-filter-chip", 1));
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(() => (window as unknown as { pk3: { multi: { peek(): string[] } } }).pk3.multi.peek()), ["a"]);
+    await screen.run(() => { delete (window as unknown as { pk3?: unknown }).pk3; });
+  } },
 ];

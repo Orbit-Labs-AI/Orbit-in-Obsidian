@@ -55,6 +55,7 @@ export type PickerOption = {
 };
 
 export type PickerSource = readonly PickerOption[] | (() => readonly PickerOption[]);
+export type PickerName = Words | { readonly label: Words; readonly reason?: Words | undefined };
 
 export function filterWorkspaceOptions(options: readonly PickerOption[], kind: string, workspace: "team" | "personal", wakeableOnly = false): readonly PickerOption[] {
   if (kind !== "people") return options;
@@ -485,6 +486,7 @@ export const Picker = component({
     index: s.optional(s.own<MatchIndex<PickerOption>>()),
     thinking: s.optional(s.bound(s.text())),
     onCreate: s.optional(s.own<(query: string) => PickerOption | string | void>()),
+    nameOf: s.optional(s.own<(id: string) => PickerName | undefined>()),
     onPick: s.optional(s.act<[option: PickerOption]>()),
     onReset: s.optional(s.act()),
     changed: s.optional(s.own<ForeignEdit>()),
@@ -496,6 +498,8 @@ export const Picker = component({
     choose: ["请选择", "Choose"],
     add: ["添加", "Add"],
     clear: ["清除", "Clear"],
+    notFound: ["{id}（找不到）", "{id} (not found)"],
+    withReason: ["{label}（{reason}）", "{label} ({reason})"],
   },
   role: "combobox",
   keys: [
@@ -571,7 +575,11 @@ export const Picker = component({
     const { multiple, selected, locked } = ui.props.peek();
     if (!multiple || !selected || locked) return;
     const cur = selected.peek();
-    if (cur.length > 0) selected.value = cur.slice(0, -1);
+    if (!cur.length) return;
+    const lastId = cur[cur.length - 1]!;
+    const known = new Set(resolvedOptions().map(o => o.id));
+    if (!known.has(lastId)) return;
+    selected.value = cur.slice(0, -1);
   };
 
   const openSlip = () => {
@@ -659,7 +667,21 @@ export const Picker = component({
     const opts = resolvedOptions();
     const byId = new Map(opts.map(o => [o.id, o]));
     const chosenIds = currentIds();
-    const chosen = chosenIds.map(id => byId.get(id)).filter((o): o is PickerOption => Boolean(o));
+    const resolveChosen = (id: string): { readonly option: PickerOption; readonly missing: boolean } => {
+      const found = byId.get(id);
+      if (found) return { option: found, missing: false };
+      const named = props.nameOf?.(id);
+      if (named) {
+        if (Array.isArray(named)) return { option: { id, label: named as Words }, missing: true };
+        const detail = named as { readonly label: Words; readonly reason?: Words | undefined };
+        return {
+          option: { id, label: detail.reason ? fill(ui.words("withReason"), { label: detail.label, reason: detail.reason }) : detail.label },
+          missing: true,
+        };
+      }
+      return { option: { id, label: fill(ui.words("notFound"), { id }) }, missing: true };
+    };
+    const chosen = chosenIds.map(resolveChosen);
     const described = describedOf(ids, { note, locked, problem });
 
     const renderValue = (option: PickerOption) => {
@@ -675,7 +697,8 @@ export const Picker = component({
         createElement("span", { class: "orbit" }, ui.say(option.label)));
     };
 
-    const singleOption = !multiple ? chosen[0] : undefined;
+    const singleEntry = !multiple ? chosen[0] : undefined;
+    const singleOption = singleEntry?.option;
 
     return createElement("div", ui.at(undefined, { multiple, open: open.value }),
       createElement(Field, {
@@ -690,7 +713,7 @@ export const Picker = component({
       },
       multiple
         ? createElement("div", ui.at("tokens"),
-          chosen.map(opt => createElement(FilterChip, {
+          chosen.map(({ option: opt }) => createElement(FilterChip, {
             key: opt.id,
             label: opt.label,
             onRemove: locked ? undefined : () => {
@@ -715,7 +738,6 @@ export const Picker = component({
             onKeyDown: (event: KeyboardEvent) => {
               if (composing(event)) return;
               if (event.key === "ArrowDown" && !open.peek()) { event.preventDefault(); openSlip(); }
-              if (event.key === "Backspace" && !open.peek()) removeLast();
             },
           },
           createElement(Icon, { name: "plus" }),
