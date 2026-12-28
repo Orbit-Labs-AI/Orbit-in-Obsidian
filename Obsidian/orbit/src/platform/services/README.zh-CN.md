@@ -27,9 +27,9 @@
 - `files.all()` 和 `get()` 查询内存索引。`write(path, seen, text)` 用 `Vault.create` 创建不存在的文件，用 `Vault.process` 在同一步骤中比对和替换内容。其他人先保存了修改时返回 `false`。不会直接调用适配器无条件覆盖未索引的文件。请通过 docmodel 编辑 Markdown。操作中使用 `context.use(files, turn)`，让写入记录模块和执行者，并确保取消后不能开始写入。
 - 手机上，`net` 边读取边检查字节数，超过上限就取消响应，直至取消完成才释放并发名额。如果 WebView 不支持可中止的流式传输，请求会被拒绝，并提示“此手机不支持在下载过程中停止传输或检查响应大小。”不会改用不受限的下载方式重试。
 - 响应跳转到另一个源时，桌面端的 `net` 只带上 `accept`、`accept-language` 和 `content-type`，其他标头只发给调用者指定的主机。手机的 WebView 不会透露跳转目标，因此只要请求带有其他标头，遇到第一次跳转就会被拒绝，即使目标仍在同一主机。只带这三种标头的请求在两端都会跟随跳转。
-- `net.open(request, signal)` 接受与 `fetch` 相同的请求，收到响应标头后立即返回 `{ status, headers, out }`。桌面端的 `out` 逐段增长，服务器会等待读取方；手机上则一次给出完整响应，并预先以 `net.streams` 为 `false` 说明。状态码为 400 及以上的响应也一次给出。总开关、大小上限（`most`，最多 20 MB）和六个并发名额与 `fetch` 共用；打开的响应会占用名额，直到响应结束、读取方退出循环或 `signal` 中止。
+- `net.open(request, signal)` 接受与 `fetch` 相同的请求，收到响应标头后立即返回 `{ status, headers, out }`。桌面端的 `out` 逐段增长，服务器会等待读取方；手机上则一次给出完整响应，并预先以 `net.streams` 为 `false` 说明。状态码为 400 及以上的响应也一次给出，没有正文的响应立即结束。如果 `content-length` 超过 `most`，收到标头时就会拒绝。总开关、大小上限（`most`，最多 20 MB）和六个并发名额与 `fetch` 共用；打开的响应会占用名额，直到响应结束、读取方退出循环或 `signal` 中止。
 - `net.open` 不跟随跳转。只有未能建立连接时，拒绝结果才带有 `sent: false`；没有此标记，就表示服务器可能已经收到请求。手机在请求开始后无法判断，因此其失败结果不带此标记。
-- 等待服务器数据时，如果 5 分钟没有收到任何字节，或总时长达到 30 分钟，`fetch` 和 `open` 都会以 `too-long` 结束。
+- 等待服务器数据时，如果 5 分钟没有收到任何字节，或总时长达到 30 分钟，`fetch` 和 `open` 都会以 `too-long` 结束。始终无人开始读取的响应，也会在这 5 分钟后关闭。
 - `surroundingsChanged`：通过 `css-change`、body 类名与样式监听、`prefers-reduced-motion`、`online`/`offline`、`languagechange`、`clock.woke` 以及所有弹出窗口（`window-open`/`window-close`）响应变化，不使用轮询。
 - `leaving`：在 Obsidian `quit`、`window-close`、`pagehide`、`freeze` 以及隐藏态 `visibilitychange` 时触发。直接监听者、内核订阅者和进行中的写入共用 2 秒期限。即使某个监听者挂起，其他保存操作仍会立即启动。
 - `secrets`：通过 SHA-256 将每个密钥名映射为 `orbit-` 加 56 位十六进制字符的标识，绝不在错误或日志中暴露密钥内容或底层原始报错。
@@ -42,4 +42,4 @@
 ## 验证方式
 
 - 离线测试与测试替身：[`test/kit/services/`](../../../test/kit/services/) 与 [`test/platform/services/`](../../../test/platform/services/)。
-- 隔离的桌面端与手机模拟环境：[服务检查](../../../test/platform/services/obsidian.mjs)和[并发保存、输入、工作线程及卸载](../../../test/platform/services/device-races.mjs)。
+- 隔离的桌面端与手机模拟环境：[服务检查](../../../test/platform/services/obsidian.mjs)、[并发保存、输入、工作线程及卸载](../../../test/platform/services/device-races.mjs)，以及[使用服务时被关闭的模块](../../../test/platform/services/module-off.mjs)。

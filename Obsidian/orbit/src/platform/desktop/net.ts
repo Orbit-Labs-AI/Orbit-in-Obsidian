@@ -41,6 +41,7 @@ function ask(
 
 function close(response: http.IncomingMessage): Promise<void> {
   return new Promise(resolve => {
+    if (response.closed) return resolve();
     response.once("close", resolve);
     response.destroy();
   });
