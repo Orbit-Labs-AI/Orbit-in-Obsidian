@@ -31,6 +31,11 @@ class TestEl {
   textContentValue = "";
   disabled = false;
   type = "";
+  scrollTop = 0;
+  clientHeight = 0;
+  scrollHeight = 0;
+  rectTop = 0;
+  overflowY = "visible";
   readonly ownerDocument: {
     readonly defaultView: {
       readonly localStorage: { getItem(k: string): string | null };
@@ -56,7 +61,7 @@ class TestEl {
         localStorage: { getItem: key => (key === "language" ? lang : null) },
         document: { documentElement: { lang } },
         getSelection: () => ({ isCollapsed: true }),
-        getComputedStyle: () => ({ overflowY: "visible" }),
+        getComputedStyle: (target?: TestEl) => ({ overflowY: target?.overflowY ?? "visible" }),
       },
       activeElement: null,
       hasFocus: () => true,
@@ -183,6 +188,9 @@ class TestEl {
     return false;
   }
 
+  getBoundingClientRect(): { top: number; bottom: number; left: number; right: number; width: number; height: number } {
+    return { top: this.rectTop, bottom: this.rectTop + this.clientHeight, left: 0, right: 600, width: 600, height: this.clientHeight };
+  }
   focus(): void {}
   addEventListener(): void {}
   removeEventListener(): void {}
@@ -212,15 +220,40 @@ class HeadlessField extends Component {
       doc: options.text ?? "",
       extensions: [picked, unlocked, ...(shape === "line" ? [oneLine] : [])],
     });
-    const contentDOM = this.el.createDiv("cm-content");
+    const scroller = this.el.createDiv("cm-scroller");
+    scroller.overflowY = "auto";
+    const contentDOM = scroller.createDiv("cm-content");
     const self = this;
+    const measureQueue: Array<() => void> = [];
     this.view = {
       get state() {
         return self.#state;
       },
       composing: false,
+      scrollDOM: scroller as unknown as HTMLElement,
       contentDOM: contentDOM as unknown as HTMLElement,
-      coordsAtPos: () => null,
+      lineBlockAt: (pos: number) => {
+        const ratio = self.#state.doc.length ? pos / self.#state.doc.length : 0;
+        return { top: Math.round(ratio * Math.max(0, scroller.scrollHeight - 22)), height: 22 };
+      },
+      coordsAtPos: (pos: number) => {
+        if (!scroller.scrollHeight) return null;
+        const ratio = self.#state.doc.length ? pos / self.#state.doc.length : 0;
+        const docY = Math.round(ratio * Math.max(0, scroller.scrollHeight - 22));
+        const top = scroller.rectTop + docY - scroller.scrollTop;
+        return { top, bottom: top + 22, left: 10, right: 20 };
+      },
+      requestMeasure: (spec?: { read?: (v: EditorView) => unknown; write?: (m: unknown, v: EditorView) => void }) => {
+        if (!spec) return;
+        measureQueue.push(() => {
+          const m = spec.read?.(self.view);
+          spec.write?.(m, self.view);
+        });
+        queueMicrotask(() => {
+          const next = measureQueue.shift();
+          next?.();
+        });
+      },
       dispatch(...specs: TransactionSpec[]) {
         const tr = self.#state.update(...specs);
         const startState = self.#state;
@@ -260,7 +293,16 @@ class HeadlessField extends Component {
     setLocked(this.view, value);
   }
 
-  focus(): void {}
+  focus(at: "end" | number | { readonly x: number; readonly y: number } = "end"): void {
+    const len = this.#state.doc.length;
+    const pos =
+      at === "end"
+        ? len
+        : typeof at === "number"
+          ? Math.max(0, Math.min(at, len))
+          : len;
+    this.view.dispatch({ selection: { anchor: pos }, userEvent: "select" });
+  }
 
   type(text: string): void {
     const end = this.#state.doc.length;
@@ -269,12 +311,15 @@ class HeadlessField extends Component {
 }
 
 class TestableText extends OrbitText {
+  onFieldCreated?: (field: HeadlessField) => void;
   protected override createField(parent: HTMLElement, options: FieldOptions, inner: Inner): OrbitField {
-    return new HeadlessField(
+    const made = new HeadlessField(
       parent as unknown as TestEl,
       options,
       (typed, update) => inner.onUpdate?.(typed, update),
-    ) as unknown as OrbitField;
+    );
+    this.onFieldCreated?.(made);
+    return made as unknown as OrbitField;
   }
 
   get headlessField(): HeadlessField | null {
@@ -750,4 +795,58 @@ test("blocker 2: only-here drafts stay in memory across close, retry read and wr
     host2.owner.unload();
     await clock.flushMicrotasks();
   }
+});
+
+test("blocker 3: a scrolled long text keeps its scroll place when entering edit and when leaving again", async () => {
+  const clock = new FakeClock();
+  const store = new MemoryDraftStore();
+  const writings = new Writings(store, clock);
+  const shared: Shared = { triggers: [], writings, clock, merge: standInMergeThree, notify: () => {} };
+  const host = makeHost();
+  const parent = new TestEl("div", "en");
+  const longText = Array.from({ length: 40 }, (_, i) => `Paragraph ${i} with words`).join("\n\n") + "\n\nThe LAST words.";
+
+  const text = host.owner.addChild(
+    new TestableText(
+      host,
+      parent as unknown as HTMLElement,
+      {
+        shape: "long",
+        label: "Description",
+        draft: ["task", "b3-scroll", "desc"],
+        base: { text: longText, revision: "1" },
+        send: async value => ({ done: true, base: { text: value, revision: "2" } }),
+      },
+      shared,
+    ),
+  );
+  await text.ready;
+
+  const rest = (text.el as unknown as TestEl).children.find(c => c.classes.has("orbit-shown"))!;
+  rest.overflowY = "auto";
+  rest.clientHeight = 509;
+  rest.scrollHeight = 2782;
+  rest.rectTop = 120;
+  rest.scrollTop = 2272;
+
+  text.onFieldCreated = made => {
+    const scroller = made.view.scrollDOM as unknown as TestEl;
+    scroller.clientHeight = 509;
+    scroller.scrollHeight = 2467;
+    scroller.rectTop = 120;
+  };
+
+  const field = text.edit({ x: 100, y: 618 }) as unknown as HeadlessField;
+  await clock.flushMicrotasks();
+  const scroller = field.view.scrollDOM as unknown as TestEl;
+  assert.ok(scroller.scrollTop > 1500, `expected editor scrollTop to follow scrolled rest, got ${scroller.scrollTop}`);
+  const caret = field.view.coordsAtPos(field.view.state.selection.main.head)!;
+  assert.ok(Math.abs((caret.top + caret.bottom) / 2 - 618) < 2, `expected caret near y=618, got ${caret.top}..${caret.bottom}`);
+
+  scroller.scrollTop = 1958;
+  assert.equal(await text.settle(), "saved");
+  await clock.flushMicrotasks();
+  assert.equal(text.field, null);
+  assert.ok(rest.scrollTop > 2000, `expected rest scrollTop preserved on leave, got ${rest.scrollTop}`);
+  host.owner.unload();
 });

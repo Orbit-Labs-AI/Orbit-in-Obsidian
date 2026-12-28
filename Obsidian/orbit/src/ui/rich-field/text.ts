@@ -6,15 +6,54 @@ import type { Base, FieldHost, Picked, SettleResult, Text, TextOptions, Tick, Ti
 import { FIELD_WORDS, say } from "./words.ts";
 import { Writer, type BarRenderer, type Shared } from "./writer.ts";
 
-function scrollBy(el: HTMLElement, by: number): void {
+interface ScrollSnapshot {
+  readonly top: number;
+  readonly max: number;
+}
+
+function isScrollable(el: HTMLElement | null): el is HTMLElement {
+  if (!el) return false;
   const win = el.ownerDocument.defaultView;
-  if (!win) return;
-  for (let up = el.parentElement; up; up = up.parentElement) {
-    if (up.scrollHeight > up.clientHeight && /auto|scroll/.test(win.getComputedStyle(up).overflowY)) {
-      up.scrollTop += by;
-      return;
+  if (!win) return false;
+  return el.scrollHeight > el.clientHeight && /auto|scroll/.test(win.getComputedStyle(el).overflowY);
+}
+
+function scrollDelta(el: HTMLElement, by: number): number {
+  const max = Math.max(0, el.scrollHeight - el.clientHeight);
+  const before = el.scrollTop;
+  el.scrollTop = Math.max(0, Math.min(max, before + by));
+  return by - (el.scrollTop - before);
+}
+
+function scrollFrom(start: HTMLElement | null, el: HTMLElement, by: number): void {
+  let remaining = by;
+  if (isScrollable(start)) {
+    remaining = scrollDelta(start, remaining);
+    if (Math.abs(remaining) < 0.5) return;
+  }
+  for (let up: HTMLElement | null = el; up; up = up.parentElement) {
+    if (up !== start && isScrollable(up)) {
+      remaining = scrollDelta(up, remaining);
+      if (Math.abs(remaining) < 0.5) return;
     }
   }
+}
+
+function captureScroll(primary: HTMLElement | null, fallback: HTMLElement): ScrollSnapshot | null {
+  if (isScrollable(primary)) {
+    return { top: primary.scrollTop, max: Math.max(0, primary.scrollHeight - primary.clientHeight) };
+  }
+  if (isScrollable(fallback)) {
+    return { top: fallback.scrollTop, max: Math.max(0, fallback.scrollHeight - fallback.clientHeight) };
+  }
+  return null;
+}
+
+function applyScroll(target: HTMLElement, snap: ScrollSnapshot): void {
+  const max = Math.max(0, target.scrollHeight - target.clientHeight);
+  if (max <= 0) return;
+  const desired = snap.max > 0 ? Math.round((snap.top / snap.max) * max) : snap.top;
+  target.scrollTop = Math.max(0, Math.min(max, desired));
 }
 
 export class OrbitText extends Writer implements Text {
@@ -149,12 +188,55 @@ export class OrbitText extends Writer implements Text {
 
   edit(at?: { readonly x: number; readonly y: number }): OrbitField {
     if (this.field) return this.field;
+    const restSnap = captureScroll(this.#rest, this.el);
     const word = at ? sourceAt(this.#rest, this.#base.text, at) : null;
     const field = this.#open();
     field.focus(word ?? at ?? "end");
-    const caret = at && field.view.coordsAtPos(field.view.state.selection.main.head);
-    if (caret && (at.y < caret.top || at.y > caret.bottom)) {
-      scrollBy(this.el, (caret.top + caret.bottom) / 2 - at.y);
+    const { view } = field;
+    const scroller = view.scrollDOM ?? null;
+    if (restSnap && scroller) applyScroll(scroller, restSnap);
+    if (at) {
+      const alignDelta = (): number | null => {
+        const head = view.state.selection.main.head;
+        const caret = view.coordsAtPos(head);
+        if (caret) {
+          const center = (caret.top + caret.bottom) / 2;
+          return restSnap && restSnap.top > 0 || at.y < caret.top || at.y > caret.bottom ? center - at.y : 0;
+        }
+        if (scroller && isScrollable(scroller) && typeof view.lineBlockAt === "function") {
+          const box = scroller.getBoundingClientRect();
+          const block = view.lineBlockAt(head);
+          return block.top + block.height / 2 - (at.y - box.top) - scroller.scrollTop;
+        }
+        return null;
+      };
+      const initial = alignDelta();
+      if (initial !== null && Math.abs(initial) >= 0.5) scrollFrom(scroller, this.el, initial);
+      if (typeof view.requestMeasure === "function") {
+        let passes = 2;
+        const refine = (): void => {
+          if (this.field !== field || this.gone) return;
+          view.requestMeasure({
+            read: () => alignDelta(),
+            write: delta => {
+              if (this.field !== field || this.gone || delta === null) return;
+              if (Math.abs(delta) >= 0.5) {
+                scrollFrom(scroller, this.el, delta);
+                if (--passes > 0) refine();
+              }
+            },
+          });
+        };
+        refine();
+      }
+    } else if (restSnap && restSnap.top > 0 && scroller && typeof view.requestMeasure === "function") {
+      view.requestMeasure({
+        read: () => undefined,
+        write: () => {
+          if (this.field !== field || this.gone) return;
+          applyScroll(scroller, restSnap);
+        },
+      });
     }
     return field;
   }
@@ -219,12 +301,17 @@ export class OrbitText extends Writer implements Text {
     const { field } = this;
     await this.#draw();
     if (!field || field !== this.field || this.writing.mine) return;
+    const editSnap = captureScroll(field.view.scrollDOM ?? null, this.el);
     this.el.removeEventListener("focusout", this.#left);
     const had = this.el.contains(this.el.ownerDocument.activeElement);
     this.shut(field);
     this.field = null;
     this.#rest.style.display = "";
     this.el.classList.remove("is-edited");
+    if (editSnap) {
+      const restTarget = isScrollable(this.#rest) ? this.#rest : isScrollable(this.el) ? this.el : null;
+      if (restTarget) applyScroll(restTarget, editSnap);
+    }
     if (had) this.el.focus({ preventScroll: true });
   }
 
