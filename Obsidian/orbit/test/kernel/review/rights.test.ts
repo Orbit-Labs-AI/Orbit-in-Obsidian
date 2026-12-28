@@ -52,6 +52,10 @@ test("device settings cannot enter a shared layer and an agent needs consent eve
   assert.equal(again.me.setting(local), false);
   assert.deepEqual(device.disk.names("log/"), log);
   assert.equal([...again.me.all(settings)].some(row => local.id in row.values), false);
+  await world.finish(again.store.commit({ by: { person: "other" }, via: "window", op: updateSettings.id,
+    do: [again.store.table(settings).change(screen.id, { ["values/" + local.id]: true }, true)] }));
+  await world.finish(again.me.call(updateSettings, { set: { [local.id]: null }, for: "team" }));
+  assert.equal(again.me.get(settings, screen.id)?.values[local.id], undefined);
 });
 
 test("R11 a note cannot start an operation that does not allow it, nor without a click", async () => {
