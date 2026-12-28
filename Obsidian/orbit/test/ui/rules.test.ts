@@ -20,6 +20,8 @@ const STARTS = new Set(["addEventListener", "setInterval", "setTimeout", "reques
 const allowed: Record<string, readonly string[]> = {
   "src/ui/life.ts": ["addEventListener", "requestAnimationFrame", "ResizeObserver", "IntersectionObserver"],
   "src/ui/obsidian.ts": ["activeWindow", "addEventListener"],
+  "src/ui/shell/shell.ts": ["window", "activeWindow", "setTimeout"],
+  "src/ui/shell/press.ts": ["Event"],
 };
 
 /** What a source takes from the wrong window, starts beside its life, or tells Obsidian to show as a hint. */
@@ -47,13 +49,13 @@ test("no source of the interface or of a module takes a window by its bare name 
   } finally { api.close(); }
 });
 
-test("the interface draws with two packages, and only its adapter knows Obsidian", () => {
+test("the interface draws with two packages, and only its adapter and its shell know Obsidian", () => {
   const api = new API();
   try {
     const users = new Map<string, string[]>();
     for (const file of list("src/ui/**/*.ts")) for (const { name, mode, target } of imports(api, orbit, file)) if (!target && mode !== "type") users.set(name, [...users.get(name) ?? [], file]);
     assert.deepEqual([...users.keys()].sort(), ["@preact/signals", "obsidian", "preact"]);
-    assert.deepEqual(users.get("obsidian"), ["src/ui/obsidian.ts"]);
+    assert.deepEqual(users.get("obsidian"), ["src/ui/obsidian.ts", "src/ui/shell/shell.ts", "src/ui/shell/view.ts"]);
   } finally { api.close(); }
 });
 
@@ -83,6 +85,27 @@ export function rulesOf(css: string): Rule[] {
 /** Later than the oldest system that the host lets in (iOS 17.4 or a WebView of that age), or not needed so far, by the tables of MDN. */
 const LATER = /\b(anchor-name|position-anchor|position-try|anchor\(|interpolate-size|calc-size\(|field-sizing|text-autospace|corner-shape|reading-flow|animation-timeline|light-dark\(|oklch\(from|scrollbar-gutter|content-visibility|transition-behavior|text-wrap)\b|@starting-style|@scope|:popover-open|::backdrop|\bif\(/;
 
+const ONE_SIDE_BORDER = /\bborder-(?:left|right|top|bottom|inline-start|inline-end|block-start|block-end)(?:-width)?\s*:\s*([0-9]+(?:\.[0-9]+)?)px/gi;
+const INSET_SIDE_BAR = /\bbox-shadow\s*:[^;]*\binset\s+(-?[0-9]+(?:\.[0-9]+)?)(?:px)?\s+(-?[0-9]+(?:\.[0-9]+)?)(?:px)?\s+0(?:[a-z%]*)?(?:\s+0(?:[a-z%]*)?)?\b/gi;
+const STRIP_SIZE = /(?:^|;)\s*(?:inline-size|block-size|width|height)\s*:\s*([0-9]+(?:\.[0-9]+)?)px/gi;
+
+function hasEdgeBar(part: string | undefined, selector: string, body: string): boolean {
+  const tabLine = part === "segmented" && /\.orbit-segmented-option(?:\[[^\]]+\])?::after\b/.test(selector);
+  const wordLine = part === "editable-word";
+  if (tabLine || wordLine) return false;
+  for (const match of body.matchAll(ONE_SIDE_BORDER)) if (Number(match[1]) >= 2) return true;
+  for (const match of body.matchAll(INSET_SIDE_BAR)) {
+    const x = Math.abs(Number(match[1])), y = Math.abs(Number(match[2]));
+    if ((x >= 2 && y === 0) || (y >= 2 && x === 0)) return true;
+  }
+  const isPseudo = /::(?:before|after)\b/.test(selector);
+  const isSlowButton = part === "button" && /\[data-slow\]::after\b/.test(selector);
+  if (isPseudo && !isSlowButton && /\bposition\s*:\s*absolute\b/.test(body) && /\bbackground(?:-color)?\s*:/i.test(body) && !/\bbackground\s*:\s*none\b/i.test(body)) {
+    for (const match of body.matchAll(STRIP_SIZE)) if (Number(match[1]) >= 2) return true;
+  }
+  return false;
+}
+
 /** What a stylesheet may not hold. */
 export function styleOffences(file: string, css: string): string[] {
   const part = /parts\/([a-z-]+)\//.exec(file)?.[1], found: string[] = [];
@@ -94,6 +117,7 @@ export function styleOffences(file: string, css: string): string[] {
     if (part) for (const one of selector.split(/,(?![^()]*\))/)) if (!one.includes(`.orbit-${part}`) && !one.includes(`[data-kind="${part}"]`)) say("styles another component");
     if (/#[0-9a-f]{3,8}\b|\b(rgb|hsl|oklch|lab)a?\((?!from var\()/i.test(body)) say("a colour that no theme can change");
     if (LATER.test(`${selector}{${body}`) && !within.some(outer => outer.startsWith("@supports"))) say("newer than the oldest phone");
+    if (hasEdgeBar(part, selector, body)) say("a bar of 2 px or more at one side");
   }
   return found;
 }
@@ -102,6 +126,9 @@ test("styles stay in our layers, on their own component, with the colours of the
   assert.deepEqual(list("src/ui/**/*.css").flatMap(file => styleOffences(file, read(file))), []);
   assert.deepEqual(styleOffences("src/ui/parts/dialog/x.css", "@layer orbit.parts { .orbit-dialog { color: #333; .orbit-dialog-x { top: 0 } } .orbit-icon { top: 0 } @media (max-width: 600px) { .orbit-dialog { anchor-name: --x } } } .orbit-dialog { top: 0 }").map(line => line.split(": ").at(-1)),
     ["nested", "a colour that no theme can change", "styles another component", "asks for the width of the window", "newer than the oldest phone", "outside of our layers"]);
+  assert.deepEqual(styleOffences("src/ui/parts/thread/x.css", "@layer orbit.parts { .orbit-thread-a { border-inline-start: 2px solid var(--orbit-ai); } .orbit-thread-b::before { position: absolute; inset-inline-start: 0; inline-size: 3px; background: var(--orbit-here); } .orbit-thread-c { box-shadow: inset 3px 0 0 0 var(--orbit-warn); } }").map(line => line.split(": ").at(-1)),
+    ["a bar of 2 px or more at one side", "a bar of 2 px or more at one side", "a bar of 2 px or more at one side"]);
+  assert.deepEqual(styleOffences("src/ui/parts/segmented/x.css", "@layer orbit.parts { .orbit-segmented[data-along=\"row\"] > .orbit-segmented-option::after { position: absolute; block-size: 2px; background: var(--orbit-here); } }"), []);
 });
 
 test("every variable of Obsidian that we read exists in Obsidian and in all recorded themes", () => {

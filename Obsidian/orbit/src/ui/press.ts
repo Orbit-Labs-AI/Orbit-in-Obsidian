@@ -39,7 +39,7 @@ export function pressing(ui: { readonly life: Life; readonly ground: Ground }, n
     if (layer?.open) return layer.close("closed");
     if (busy.peek() || blocked) return;
     let work: unknown;
-    try { work = onPress({ at: event.currentTarget as Element, ground: ui.ground, life: ui.life, event }); } catch (error) { return ui.ground.report(error); }
+    try { work = onPress({ at: event.currentTarget as Element, ground: ui.ground, life: ui.life, event }); } catch (error) { return ui.ground.host.report(error, ui.ground); }
     if (work instanceof Layer) {
       layer = work;
       open.value = true;
@@ -49,7 +49,7 @@ export function pressing(ui: { readonly life: Life; readonly ground: Ground }, n
     if (typeof work !== "object" || work === null || !("then" in work)) return;
     busy.value = true;
     const waits = ui.life.after(SLOW_MS, () => { slow.value = true; });
-    void Promise.resolve(work).catch(error => ui.ground.report(error)).finally(() => { waits(); busy.value = slow.value = false; });
+    void Promise.resolve(work).catch(error => ui.ground.host.report(error, ui.ground)).finally(() => { waits(); busy.value = slow.value = false; });
   };
   const byArrow = (event: KeyboardEvent) => {
     if (event.key !== "ArrowDown" || event.altKey || layer?.open) return;
