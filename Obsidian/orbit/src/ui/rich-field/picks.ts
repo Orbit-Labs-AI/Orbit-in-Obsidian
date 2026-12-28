@@ -17,19 +17,13 @@ import type { Picked, PicksChangeReason } from "./types.ts";
 const LONGER_NAME = /^[A-Za-z0-9_-]/;
 const BEFORE_PICK = /[A-Za-z0-9_@/\\.+-]/;
 
-const isDelimitedPick = (text: string): boolean =>
-  (text.startsWith("[") && text.endsWith(")"))
-  || (text.startsWith("[[") && text.endsWith("]]"))
-  || (text.startsWith("@{") && text.endsWith("}"));
-
-export const pickStands = (doc: Text, { from, to, text }: Picked): boolean => {
-  if (from < 0 || from >= to || to > doc.length || doc.sliceString(from, to) !== text) return false;
-  if (isDelimitedPick(text)) return true;
-  return (
-    (from === 0 || !BEFORE_PICK.test(doc.sliceString(from - 1, from)))
-    && !LONGER_NAME.test(doc.sliceString(to, to + 1))
-  );
-};
+export const pickStands = (doc: Text, { from, to, text }: Picked): boolean =>
+  from >= 0
+  && from < to
+  && to <= doc.length
+  && doc.sliceString(from, to) === text
+  && (from === 0 || !BEFORE_PICK.test(doc.sliceString(from - 1, from)))
+  && !LONGER_NAME.test(doc.sliceString(to, to + 1));
 
 export function picksChangeReason(transactions: readonly Transaction[]): PicksChangeReason {
   if (transactions.some(tr => tr.isUserEvent("input.complete") && tr.effects.some(effect => effect.is(addPicks)))) {

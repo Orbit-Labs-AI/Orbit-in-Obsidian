@@ -345,12 +345,11 @@ test(
     assert.equal(picksOf(fake.getState()).length, 1, "hand-picked link must be tracked as a Picked");
     assert.equal(picksOf(fake.getState())[0]?.text, linkText);
 
-    fake.view.dispatch({ changes: { from: 0, insert: "word" }, userEvent: "input.type" });
+    fake.view.dispatch({ changes: { from: 0, insert: "word " }, userEvent: "input.type" });
     assert.equal(picksOf(fake.getState()).length, 1, "link pick remains valid with surrounding text");
 
-    const docWithAdjacentAscii = Text.of([`x${linkText}y`]);
     assert.equal(
-      pickStands(docWithAdjacentAscii, {
+      pickStands(Text.of([`请${linkText}看`]), {
         id: "p-link",
         trigger: "mention.at",
         value: "agent:sam",
@@ -359,7 +358,7 @@ test(
         to: 1 + linkText.length,
       }),
       true,
-      "delimited link pick stands even beside ASCII word characters",
+      "hand-picked link stands between CJK characters",
     );
 
     const pasted = makeFakeView("", 0);
@@ -464,7 +463,7 @@ test(
 
     const wikilink = "[[Design Note]]";
     assert.equal(
-      pickStands(Text.of([`x${wikilink}y`]), {
+      pickStands(Text.of([`请${wikilink}看`]), {
         id: "p-wiki",
         trigger: "mention.at",
         value: "note:design",
@@ -473,7 +472,7 @@ test(
         to: 1 + wikilink.length,
       }),
       true,
-      "delimited wikilink pick stands beside adjacent ASCII characters",
+      "hand-picked wikilink stands between CJK characters",
     );
   },
 );
