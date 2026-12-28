@@ -1,12 +1,23 @@
 import { collection, contract, flag, json, key, list, maybe, one, operation, point, shape, signal, text, writes } from "../kernel/index.ts";
 import { editorModule } from "./editor.ts";
-import type { AnyOperation, Day, Draw, Each, Key, ListChange, Name, Of, Open, Operation, Revision, Stay, Stop, Type } from "../kernel/index.ts";
+import type { AnyOperation, Day, Done, Draw, Each, Gesture, Key, ListChange, Name, Of, Open, Operation, Options, Revision, Speaker, Stay, Stop, Type } from "../kernel/index.ts";
 
 export interface Seen<K extends Key = Key> { readonly key: K; readonly title: string; readonly revision: Revision }
 
 declare const made: unique symbol;
 export interface Act { readonly [made]: true; readonly by: AnyOperation; readonly input: unknown; readonly expect: readonly Revision[] }
 export const act = <I>(by: Operation<I, any, any>, input: NoInfer<I>, expect: readonly Revision[]) => ({ by, input, expect }) as unknown as Act;
+
+export type Send = <O>(act: { readonly by: Operation<any, O, any>; readonly input: unknown; readonly expect?: readonly Revision[] }, event: unknown, options?: Omit<Options, "press" | "expect">) => PromiseLike<Done<O>>;
+/** The press of a person goes with every act that is made of it. The gate takes a press only once, so of several acts it goes with the first. */
+export function sends(speaker: Pick<Speaker, "call">, pressed: (event: unknown) => Gesture | undefined): Send {
+  const spent = new WeakSet<Gesture>();
+  return ({ by, input, expect }, event, options) => {
+    const press = pressed(event), first = press && !spent.has(press);
+    if (first) spent.add(press);
+    return speaker.call(by, input, { ...options, ...expect && { expect }, ...first && { press } });
+  };
+}
 
 export type Change<T> = T extends Each<infer M> ? ListChange<M> : Of<T> | null;
 export type Workspace = "solo" | "team";

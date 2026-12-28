@@ -1,10 +1,13 @@
-import type { Step } from "../contracts/detail.ts";
-import type { Name, Revision } from "../kernel/index.ts";
+import type { Seen, Step } from "../contracts/detail.ts";
+
+type Name = Step["name"];
+type Revision = Seen["revision"];
 
 export interface Difference { readonly title: string; readonly is: "changed" | "came" | "went" | "follows" }
 export interface Question { readonly step: Step; readonly differs: readonly Difference[]; readonly again: boolean; readonly gone: boolean }
 
 export const questionWords = {
+  unsure: { zh: "提问之后又有变化。看过再决定。", en: "Something changed after the question was asked. Look at it before you decide." },
   again: { zh: "提问之后又有变化：{what}。看过再决定。", en: "Something changed after the question was asked: {what}. Look at it before you decide." },
   gone: { zh: "现在不能这样做了，因为它的状态已经变化。", en: "This can’t be done any more, because its state has changed." },
   seen: { zh: "我看过了", en: "I have seen it" }, drop: { zh: "先不", en: "Not now" }, close: { zh: "知道了", en: "Understood" },
@@ -17,7 +20,7 @@ const SHOWN = 5;
 
 export const asking = (step: Step): Question => ({ step, differs: [], again: false, gone: false });
 export const looked = <Q extends Question>(question: Q): Q => question.gone ? question : { ...question, again: false };
-export const unsure = (question: Question): Question => question.again || question.gone ? question : { ...question, differs: [{ title: question.step.item.title, is: "changed" }], again: true };
+export const unsure = (question: Question): Question => question.again || question.gone ? question : { ...question, differs: [], again: true };
 
 /** What is confirmed is what was shown: whatever differs from it since is named, and the question is asked anew. */
 export function compared(question: Question, fresh: Step | undefined, newest: (revision: Revision) => Revision = revision => revision): Question {
@@ -35,6 +38,7 @@ export function compared(question: Question, fresh: Step | undefined, newest: (r
 }
 
 export function newsOf({ differs }: Question): Name {
-  const say = (language: keyof Name & ("zh" | "en"), between: string, more: string) => [...differs.slice(0, SHOWN).map(({ title, is }) => kinds[is][language].replace("{title}", () => title)), ...differs.length > SHOWN ? [more] : []].join(between), rest = differs.length - SHOWN;
+  if (!differs.length) return questionWords.unsure;
+  const say = (language: "zh" | "en", between: string, more: string) => [...differs.slice(0, SHOWN).map(({ title, is }) => kinds[is][language].replace("{title}", () => title)), ...differs.length > SHOWN ? [more] : []].join(between), rest = differs.length - SHOWN;
   return { zh: questionWords.again.zh.replace("{what}", () => say("zh", "、", `还有 ${rest} 项`)), en: questionWords.again.en.replace("{what}", () => say("en", ", ", `${rest} more`)) };
 }

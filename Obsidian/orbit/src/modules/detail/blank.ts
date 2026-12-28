@@ -1,6 +1,5 @@
-import { blanks, dropBlank, keepBlank, type Act, type BlankKey, type ItemCode, type ItemData, type Values } from "../../contracts/detail.ts";
+import { blanks, dropBlank, keepBlank, sends, type Act, type BlankKey, type ItemCode, type ItemData, type Send, type Values } from "../../contracts/detail.ts";
 import type { Key, Name, Stay } from "../../kernel/index.ts";
-import { sends, type Send } from "../../shared/send.ts";
 import { state } from "../../ui/index.ts";
 import { reasonOf, type Ports } from "./page.ts";
 import { changed, hasValue, sameDraft, takenByNew } from "./rules.ts";

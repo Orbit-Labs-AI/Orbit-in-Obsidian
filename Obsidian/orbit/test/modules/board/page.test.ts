@@ -8,7 +8,7 @@ import { serve } from "../../ui/kit/serve.ts"
 interface Known { status: string; due: string | null; title: string; project: string | null; parent: string | null; priority: string; archived: boolean; assignees: number }
 declare const board: {
   readonly orbit: { readonly problems?: readonly unknown[] }; readonly errors: string[]; readonly waiting: { readonly size: number }; readonly keys: ReadonlyMap<string, string>
-  get(id: string): Known; all(): readonly { title: string; status: string; parent: string | null }[]; change(id: string, set: object): Promise<null>; show(input?: object): Promise<void>; end(): void
+  get(id: string): Known; all(): readonly { title: string; status: string; parent: string | null }[]; change(id: string, set: object): Promise<null>; add(title: string, parent: string): Promise<null>; show(input?: object): Promise<void>; end(): void
 }
 type Ask = { readonly data?: string; readonly view?: BoardView; readonly team?: true; readonly lang?: "en"; readonly size?: readonly [number, number, boolean?] }
 
@@ -148,8 +148,9 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.until("the question", () => [...document.querySelectorAll<HTMLElement>(".orbit-layer button")].some(one => one.innerText.startsWith("Finish all")))
     await elsewhere()
     await page.press("Finish all", ".orbit-layer")
-    await page.until("what has changed", () => document.querySelector(".orbit-layer")?.textContent?.includes("Just changed: Another name for it"))
+    await page.until("what has changed", () => document.querySelector(".orbit-layer")?.textContent?.includes("Something changed after the question was asked: Another name for it changed."))
     ok((await page.get(parent)).status !== "done")
+    await page.press("I have seen it", ".orbit-layer")
     await page.press("Finish all", ".orbit-layer")
     await page.is(parent, "status", "done")
     await page.is(child, "status", "done")
@@ -193,12 +194,30 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.press(`${all} deleted`, ".orbit-foot-line")
     await page.until("the trash with both, the day and who did it", (names: { parent: string; child: string }, all: number) => { const words = document.body.innerText; return document.querySelector("h2")!.innerText === "Trash" && [names.parent, names.child, "today", `${all} deleted`].every(one => words.toLowerCase().includes(one.toLowerCase())) && document.querySelector<HTMLElement>(".orbit-list-line[data-kind=row]")!.innerText.startsWith(names.parent) }, names, all)
     await page.screen.run((title: string) => { [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")].find(one => one.innerText.startsWith(title))!.setAttribute("data-try", "") }, names.parent)
-    await page.screen.click(await page.screen.at("[data-try] .orbit-unfolding-action"))
+    const restore = await page.screen.at("[data-try] .orbit-unfolding-action")
+    await Promise.all([page.screen.click(restore), page.screen.click(restore)])
     await gone(parent, false)
     await gone(child, false)
+    await page.until("one message, and no refusal after it", (title: string) => { const words = document.querySelector(".orbit-foot-line")!.textContent!; return words.includes(`${title} is back`) && !words.includes("Not available") }, names.parent)
     await page.until("empty", () => document.querySelector(".orbit-page-body")!.textContent!.includes("The trash is empty"))
     await page.press("Back to the tasks", ".orbit-page-tools")
     await page.until("the list again", () => document.querySelector("h2")!.innerText === "All tasks")
+  }))
+
+  test("the question before deleting keeps what it showed: a change and a new subtask are named, no press deletes before one has looked, and then exactly these go", { timeout: 40_000 }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "list" } }, async page => {
+    const id = await page.screen.run(() => [...board.keys].find(([id, key]) => board.get(id).status === "todo" && !board.all().some(one => one.parent === key) && document.querySelector(`[data-id="item:0:${key}"]`))![0]), line = lineOf(page.key(id)), labels = () => page.screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-layer button")].filter(one => one.getClientRects().length).map(one => one.innerText.trim()))
+    await page.screen.run((line: string) => { document.querySelector(line)!.scrollIntoView({ block: "center" }) }, line)
+    await page.screen.rest(120)
+    await page.screen.click(await page.screen.at(`${line} .orbit-unfolding-action`))
+    await page.press("Delete", ".orbit-layer")
+    await page.until("the question", () => document.querySelector(".orbit-layer")?.textContent?.includes("can be restored from the trash"))
+    await page.screen.run((id: string) => board.change(id, { title: "Written elsewhere" }), id)
+    await page.screen.run((id: string) => board.add("New below it", id), id)
+    await page.until("both are named", () => ["Written elsewhere changed", "New below it was added"].every(one => document.querySelector(".orbit-layer")?.textContent?.includes(one)))
+    ok(!(await labels()).some(one => one.startsWith("Delete")))
+    await page.press("I have seen it", ".orbit-layer")
+    await page.press("Delete all 2", ".orbit-layer")
+    await page.until("both gone", (id: string) => !board.get(id) && !board.all().some(one => one.title === "New below it"), id)
   }))
 
   test("Undo after somebody else has changed the same field says that nothing was taken back, and why", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list" } }, async page => {

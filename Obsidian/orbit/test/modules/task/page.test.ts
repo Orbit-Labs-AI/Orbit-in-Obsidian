@@ -253,6 +253,10 @@ test("whoever may not see a task finds it neither on its page nor in the trash n
   for (const key of [gone, here]) hidden.add(key);
   const look = async (key: TaskKey, stay: Stay) => { let now: ItemNow | undefined; const stop = code!.watch(key, stay, next => { now = next; }); await world.run(); stop(); return now!; };
   deepStrictEqual([await look(gone, bob), await look(here, bob)], [{ fate: "unknown" }, { fate: "unknown" }]);
+  const kept = code!.watch(all, bob, () => {}), late = await make("Hidden while a page is open");
+  hidden.add(late);
+  deepStrictEqual(await look(late, bob), { fate: "unknown" });
+  kept();
   const theirs = await look(all, bob), mine = await look(gone, me);
   deepStrictEqual([theirs.fate, "steps" in theirs && theirs.steps, mine.fate, "steps" in mine && mine.steps.map(one => one.id)], ["deleted", [], "deleted", ["restore"]]);
   deepStrictEqual([(await world.finish(bob.call(listDeleted, {}))).out.tasks.map(one => one.title), (await world.finish(bob.call(deletedPlaces, {}))).out.all], [["Deleted for all"], 1]);

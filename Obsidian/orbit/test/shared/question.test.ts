@@ -29,5 +29,6 @@ test("one's own saves are no news, a step that is no longer there ends the quest
   strictEqual(compared(asked, step(seen("Book", "2")), revision => revision === "1" ? "2" as Revision : revision).again, false);
   const gone = compared(asked, undefined);
   deepStrictEqual([gone.gone, looked(gone), unsure(gone)], [true, gone, gone]);
-  deepStrictEqual([unsure(asked).again, unsure(asked).differs], [true, [{ title: "Book", is: "changed" }]]);
+  deepStrictEqual([unsure(asked).again, newsOf(unsure(asked)).en], [true, "Something changed after the question was asked. Look at it before you decide."]);
+  deepStrictEqual(compared(unsure(asked), step(seen("Book"), [seen("Map")])).differs, [{ title: "Map", is: "came" }]);
 });

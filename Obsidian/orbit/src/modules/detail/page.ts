@@ -1,8 +1,7 @@
-import { act, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type PartCode, type PartData, type Row, type Seen, type Step, type Text } from "../../contracts/detail.ts";
+import { act, sends, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text } from "../../contracts/detail.ts";
 import { Refusal, resolveConflict, undo, type Collection, type Gesture, type Key, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
 import { asking, compared, looked, type Question as Asked } from "../../shared/question.ts";
 import { moveInOrder, rankAfter } from "../../shared/rank.ts";
-import { sends, type Send } from "../../shared/send.ts";
 import { state, type State } from "../../ui/index.ts";
 import { controlOf } from "./rules.ts";
 

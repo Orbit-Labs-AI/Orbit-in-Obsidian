@@ -207,7 +207,7 @@ class Source {
     if (this.#shows.size > 1) show();
     else {
       const tell = () => { this.#index = undefined; for (const each of [...this.#shows]) each(); };
-      this.#stops = [this.stay.live(tasks, {}, tell), this.stay.live(projects, {}, tell)];
+      this.#stops = [this.stay.live(tasks, {}, tell), this.stay.live(projects, {}, tell), this.stay.rights(tell)];
     }
     return () => {
       if (!this.#shows.delete(show) || this.#shows.size) return;
@@ -217,7 +217,7 @@ class Source {
     };
   }
 
-  find(key: TaskKey) { return this.index.rows.get(key) ?? this.work.deleted(this.stay, key); }
+  find(key: TaskKey) { return this.stay.get(tasks, key) ? this.index.rows.get(key) : this.work.deleted(this.stay, key); }
   name(project: Key<"project"> | null) { return project && this.stay.get(projects, project)?.name; }
   held(row: Task) { return rights(this.work.context, this.stay, this.stay.by, row); }
 
@@ -253,7 +253,7 @@ class Source {
   }
 
   row(key: TaskKey, more: Partial<Row> = {}, page?: TaskKey): Row {
-    const { index, stay } = this, row = index.rows.get(key), known = new Set(page && [page, ...index.parents(page)]);
+    const { index, stay } = this, row = stay.get(tasks, key) && index.rows.get(key), known = new Set(page && [page, ...index.parents(page)]);
     if (!row) return { key, title: stay.say(this.work.deleted(stay, key) ? says.gone : says.away), ...more };
     const { may } = this.held(row), { title, status, rank, due } = row, id = status === "done" ? "reopen" : status === "in-review" ? "accept" : "finish";
     return {
