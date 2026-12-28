@@ -499,7 +499,6 @@ export const Picker = component({
     add: ["添加", "Add"],
     clear: ["清除", "Clear"],
     notFound: ["{id}（找不到）", "{id} (not found)"],
-    withReason: ["{label}（{reason}）", "{label} ({reason})"],
   },
   role: "combobox",
   keys: [
@@ -675,7 +674,7 @@ export const Picker = component({
         if (Array.isArray(named)) return { option: { id, label: named as Words }, missing: true };
         const detail = named as { readonly label: Words; readonly reason?: Words | undefined };
         return {
-          option: { id, label: detail.reason ? fill(ui.words("withReason"), { label: detail.label, reason: detail.reason }) : detail.label },
+          option: { id, label: detail.reason ? fill(["{label}（{reason}）", "{label} ({reason})"], { label: detail.label, reason: detail.reason }) : detail.label },
           missing: true,
         };
       }
