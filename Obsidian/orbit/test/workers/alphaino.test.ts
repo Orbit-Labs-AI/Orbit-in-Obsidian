@@ -391,3 +391,178 @@ test("invalid usage and non-JSON proposals cannot finish a provider exchange", a
   assert.equal((await peer.next("settled")).status, "failed");
   await peer.close();
 });
+
+test("cancelling while a generation request is preparing settles as cancelled rather than faulting as failed", async () => {
+  const { worker, disks } = lab();
+  const peer = worker();
+  await peer.open();
+  const disk = [...disks.values()][0]!;
+  const commit = disk.commit.bind(disk);
+  let triggered = false;
+  disk.commit = async (batches, receive, context) => {
+    const isRequest = batches.some(batch => batch.some(write =>
+      write.type === "task" && typeof write.value.state.checkpoint === "object" && write.value.state.checkpoint !== null &&
+      "phase" in write.value.state.checkpoint && write.value.state.checkpoint.phase === "request"));
+    const result = await commit(batches, receive, context);
+    if (isRequest && !triggered) {
+      triggered = true;
+      void (async () => {
+        for (let tick = 0; tick < 60; tick++) await Promise.resolve();
+        peer.send({ kind: "cancel", callId: call.callId });
+      })();
+    }
+    return result;
+  };
+  const receipt = await peer.submit();
+  const settled = await peer.next("settled");
+  assert.equal(triggered, true);
+  assert.equal(settled.status, "cancelled");
+  await peer.close();
+
+  const reopened = worker();
+  await reopened.open();
+  assert.deepEqual(await reopened.submit(), receipt);
+  assert.equal((await reopened.next("settled")).status, "cancelled");
+  await reopened.close();
+});
+
+test("cancelling before a woken tool dispatches never records a synthetic no-active-operation tool error", async () => {
+  const { worker, disks } = lab();
+  const peer = worker();
+  await peer.open();
+  const { waiting } = await park(peer);
+  const disk = [...disks.values()][0]!;
+  const commit = disk.commit.bind(disk);
+  let triggered = false;
+  disk.commit = async (batches, receive, context) => {
+    const isExecute = batches.some(batch => batch.some(write =>
+      write.type === "task" && typeof write.value.state.checkpoint === "object" && write.value.state.checkpoint !== null &&
+      "phase" in write.value.state.checkpoint && write.value.state.checkpoint.phase === "execute"));
+    const result = await commit(batches, receive, context);
+    if (isExecute && !triggered) {
+      triggered = true;
+      void (async () => {
+        for (let tick = 0; tick < 10; tick++) await Promise.resolve();
+        peer.send({ kind: "cancel", callId: call.callId });
+      })();
+    }
+    return result;
+  };
+  peer.send(decide(waiting));
+  const settled = await peer.next("settled");
+  assert.equal(triggered, true);
+  assert.equal(settled.status, "cancelled");
+  const entries = disk.writes.flat().filter(write => write.type === "entry");
+  assert.equal(JSON.stringify(entries).includes("No active operation"), false);
+  await peer.close();
+});
+
+test("reopening after an unknown interruption still runs a later call and multi-tool reopen fences only the active operation", async () => {
+  const { worker, disks } = lab();
+  const first = worker();
+  await first.open();
+  await first.submit();
+  const request = await first.next("model");
+  const [name, disk] = [...disks][0]!;
+  const snapshot = new Disk(disk.writes);
+  first.send({ kind: "close" });
+  assert.equal((await first.next("abort")).exchangeId, request.exchangeId);
+  await first.next("closed");
+  disks.set(name, snapshot);
+
+  const second = worker();
+  await second.open();
+  await second.next("accepted");
+  const unknown = await second.next("settled");
+  assert.equal(unknown.status, "unknown");
+  assert.equal(unknown.effect, "model");
+
+  const multi = { ...call, callId: "c2", text: "Run two operations" };
+  await second.submit(multi);
+  const turn1 = await second.next("model");
+  second.send({ kind: "finish", exchangeId: turn1.exchangeId, tool: operation, ...usage });
+  const wait1 = await second.next("waiting");
+  second.send(decide(wait1));
+  const invoke1 = await second.next("invoke");
+  second.send({ kind: "result", exchangeId: invoke1.exchangeId, text: "first failed", isError: true });
+  const turn2 = await second.next("model");
+  assert.equal(turn2.messages.find(message => message.role === "toolResult")?.isError, true);
+  const secondOp = { operation: "sample.second", input: { step: 2 } };
+  second.send({ kind: "finish", exchangeId: turn2.exchangeId, tool: secondOp, ...usage });
+  const wait2 = await second.next("waiting");
+  await second.close();
+
+  const third = worker();
+  await third.open();
+  await third.next("accepted");
+  const restored = await third.next("waiting");
+  assert.equal(restored.taskId, wait2.taskId);
+  assert.notEqual(restored.ticket, wait2.ticket);
+  assert.equal(restored.operation, secondOp.operation);
+  third.send(decide(restored));
+  const invoke2 = await third.next("invoke");
+  const snap2 = new Disk(disks.get(name)!.writes);
+  third.send({ kind: "close" });
+  assert.equal((await third.next("abort")).exchangeId, invoke2.exchangeId);
+  await third.next("closed");
+  disks.set(name, snap2);
+
+  const fourth = worker();
+  await fourth.open();
+  await fourth.next("accepted");
+  const fenced = await fourth.next("settled");
+  assert.equal(fenced.status, "unknown");
+  assert.equal(fenced.effect, "operation");
+  assert.equal(fenced.taskId, wait2.taskId);
+  await fourth.close();
+});
+
+test("a run stops at the eight-turn cap and every durable commit prefix reopens cleanly without leaking locks", async () => {
+  const { worker, locks } = lab();
+  const capped = worker();
+  await capped.open();
+  await capped.submit({ ...call, callId: "cap" });
+  for (let turn = 1; turn <= 8; turn++) {
+    const model = await capped.next("model");
+    capped.send({ kind: "finish", exchangeId: model.exchangeId, tool: { operation: "sample.loop", input: { turn } }, ...usage });
+    const waiting = await capped.next("waiting");
+    capped.send(decide(waiting));
+    const invoke = await capped.next("invoke");
+    capped.send({ kind: "result", exchangeId: invoke.exchangeId, text: `step ${turn}`, isError: false });
+  }
+  assert.equal((await capped.next("settled")).status, "failed");
+  await capped.close();
+  assert.equal(locks.size, 0);
+
+  const recorded = lab();
+  const runner = recorded.worker();
+  await runner.open();
+  const { waiting } = await park(runner);
+  runner.send(decide(waiting));
+  const invoke = await runner.next("invoke");
+  runner.send({ kind: "result", exchangeId: invoke.exchangeId, text: "ok", isError: false });
+  const finalTurn = await runner.next("model");
+  runner.send({ kind: "delta", exchangeId: finalTurn.exchangeId, text: "done" });
+  await runner.next("draft");
+  runner.send({ kind: "finish", exchangeId: finalTurn.exchangeId, ...usage });
+  assert.equal((await runner.next("settled")).status, "done");
+  await runner.close();
+
+  const [name, full] = [...recorded.disks][0]!;
+  for (let prefix = 0; prefix <= full.writes.length; prefix++) {
+    const copy = lab();
+    copy.disks.set(name, new Disk(full.writes.slice(0, prefix)));
+    const peer = copy.worker();
+    await peer.open();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    peer.send({ kind: "close" });
+    let closed = false;
+    while (!closed) {
+      if (!peer.events.length) await new Promise(resolve => setTimeout(resolve, 5));
+      while (peer.events.length) {
+        if (peer.events.shift()!.kind === "closed") closed = true;
+      }
+    }
+    assert.equal(copy.locks.size, 0);
+  }
+});
