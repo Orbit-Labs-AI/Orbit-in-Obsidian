@@ -210,7 +210,7 @@ export class Device {
     };
   }
 
-  setup(): Setup { return { person: this.person, services: [offer(notes, this.notes), offer(net, { text: (url, signal) => this.web(url, signal) })] }; }
+  setup(): Setup { return { workspace: { kind: "solo", name: "" }, person: this.person, services: [offer(notes, this.notes), offer(net, { text: (url, signal) => this.web(url, signal) })] }; }
 
   async open(): Promise<Orbit> {
     this.orbit = await this.world.finish(Orbit.open(this.host(), this.modules, this.setup()));

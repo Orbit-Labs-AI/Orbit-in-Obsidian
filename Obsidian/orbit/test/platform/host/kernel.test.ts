@@ -26,9 +26,11 @@ async function vault(t: TestContext) {
   return { root, computerHost, get scans() { return scans; } };
 }
 
+const solo = { workspace: { kind: "solo", name: "" } } as const;
+
 test("two windows use one image; another profile reconstructs its view from real acts", async t => {
   const folder = await vault(t), { root, computerHost } = folder;
-  const host = { ...await computerHost(), person: { id: "me", name: "Me" } }, one = await Orbit.open(kernel(host), []), two = await Orbit.open(kernel(host), []);
+  const host = { ...await computerHost(), person: { id: "me", name: "Me" } }, one = await Orbit.open(kernel(host), [], solo), two = await Orbit.open(kernel(host), [], solo);
   assert.ok(one === two);
   await one.settled;
   assert.equal(folder.scans, 1);
@@ -45,7 +47,7 @@ test("two windows use one image; another profile reconstructs its view from real
   const expected = two.me.get(settings, "orbit@me");
   assert.ok(expected);
   await two.close();
-  const other = await computerHost(), three = await Orbit.open(kernel(other), []);
+  const other = await computerHost(), three = await Orbit.open(kernel(other), [], solo);
   assert.notEqual(three.store.device, host.device.id);
   await three.settled;
   assert.deepEqual(three.me.get(settings, "orbit@me"), expected);
@@ -60,7 +62,7 @@ test("the real host clock makes no new waits or scans in the quiet hour after a 
   const life = new AbortController(), page = new EventTarget();
   const time = clock(new EventTarget(), page, life.signal);
   const waits = t.mock.method(time, "wait");
-  const orbit = await Orbit.open(kernel({ ...host, clock: { ...time, frame: host.clock.frame, idle: host.clock.idle } }), []);
+  const orbit = await Orbit.open(kernel({ ...host, clock: { ...time, frame: host.clock.frame, idle: host.clock.idle } }), [], solo);
   await orbit.settled;
   await orbit.me.call(switchModule, { module: "quiet", on: false, for: "person" }, { press: orbit.press() });
   await orbit.still();
@@ -79,21 +81,21 @@ test("a copied profile sees an unfamiliar writer, renews its key and reopens und
   const { computerHost } = await vault(t);
   const first = await computerHost(), copy = await computerHost();
   await copy.local.write(await first.local.read(["device"]));
-  const writer = await Orbit.open(kernel(first), []);
+  const writer = await Orbit.open(kernel(first), [], solo);
   await writer.settled;
   await writer.me.call(switchModule, { module: "profile", on: false, for: "person" }, { press: writer.press() });
   await writer.close();
   const reasons: string[] = [];
   const copied = await device(copy.local, async (_, why) => { reasons.push(why); });
   assert.equal(copied.id, first.device.id);
-  const detected = await Orbit.open(kernel({ ...copy, device: copied }), []);
+  const detected = await Orbit.open(kernel({ ...copy, device: copied }), [], solo);
   await detected.settled;
   await detected.close();
   assert.deepEqual(reasons, ["copied"]);
   const renewed = await device(copy.local);
   assert.notEqual(renewed.key, first.device.key);
   assert.notEqual(renewed.id, first.device.id);
-  const reopened = await Orbit.open(kernel({ ...copy, device: renewed }), []);
+  const reopened = await Orbit.open(kernel({ ...copy, device: renewed }), [], solo);
   await reopened.settled;
   assert.equal(reopened.store.device, renewed.id);
   assert.ok((await reopened.me.call(switchModule, { module: "profile", on: true, for: "person" }, { press: reopened.press() })).act);

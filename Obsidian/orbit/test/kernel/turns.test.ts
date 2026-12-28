@@ -110,7 +110,7 @@ test("quitting waits for a dependant to finish before releasing what it needs, i
 
 test("opening another window joins the same image until its last owner closes it", async () => {
   const world = new World(), mac = new Device(world, []);
-  const [a, b] = await world.finish(Promise.all([Orbit.open(mac.host(), []), Orbit.open(mac.host(), [])]));
+  const [a, b] = await world.finish(Promise.all([Orbit.open(mac.host(), [], mac.setup()), Orbit.open(mac.host(), [], mac.setup())]));
   assert.ok(a === b);
   assert.equal(mac.disk.watchers, 1);
   await world.finish(a.close());

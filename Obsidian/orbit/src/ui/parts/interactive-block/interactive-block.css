@@ -1,0 +1,101 @@
+@layer orbit.parts {
+  .orbit-interactive-block {
+    position: relative;
+    display: grid;
+    gap: 10px;
+    inline-size: 100%;
+    padding-block: 10px;
+    border-block: 1px solid var(--orbit-line);
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-interactive-block[data-state="frozen"] {
+    border-block-style: dashed;
+  }
+
+  .orbit-interactive-block-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 12px;
+  }
+
+  .orbit-interactive-block-head-left {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    flex: 0 1 auto;
+    min-inline-size: 0;
+  }
+
+  .orbit-interactive-block-heading {
+    display: inline-flex;
+    align-items: flex-start;
+    gap: 8px;
+    min-inline-size: 0;
+  }
+
+  .orbit-interactive-block-head-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px 8px;
+    flex: 1 0 auto;
+    min-inline-size: 0;
+    margin-inline-start: auto;
+  }
+
+  .orbit-interactive-block-icon {
+    display: inline-flex;
+    flex: none;
+    margin-block-start: 0.15em;
+    color: var(--orbit-soft);
+  }
+
+  .orbit-interactive-block-title {
+    font-size: var(--orbit-side);
+    font-weight: 600;
+    color: var(--orbit-ink);
+  }
+
+  .orbit-interactive-block-body {
+    overflow-y: auto;
+    display: grid;
+    gap: 8px;
+  }
+
+  .orbit-interactive-block-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    font-size: var(--orbit-side);
+  }
+
+  .orbit-interactive-block-by {
+    display: inline-flex;
+    align-items: center;
+    min-inline-size: 0;
+  }
+
+  .orbit-interactive-block-foot-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    margin-inline-start: auto;
+  }
+
+  .orbit-interactive-block-blocked-note {
+    color: var(--orbit-warn);
+    font-size: var(--orbit-small);
+  }
+
+  .orbit-interactive-block-frozen-note {
+    color: var(--orbit-soft);
+    font-size: var(--orbit-small);
+  }
+}

@@ -250,7 +250,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   };
 }
 
-export function mergeSetup(base: Setup, runtime: HostServicesRuntime): Setup {
+export function mergeSetup<S extends Omit<Setup, "workspace">>(base: S, runtime: HostServicesRuntime): S {
   return {
     ...base,
     services: [...runtime.entries, ...(base.services ?? [])],

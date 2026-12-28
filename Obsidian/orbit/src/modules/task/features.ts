@@ -1,0 +1,26 @@
+import type { Feature } from "../../shared/registry.ts";
+
+export const features = [
+  {"id":"task.acceptance","zh":"提交与验收","en":"Submit and accept","what":"Submit with a report or files. A person accepts exactly the tasks and revisions shown or sends work back. Unlisted open subtasks block acceptance unless archived. A change of title, description or due day asks again.","solo":"changed: his agents submit, he accepts"},
+  {"id":"task.archive","zh":"归档任务","en":"Archive a task","what":"Puts one task or, with one choice, its whole branch out of sight without changing the status, and brings it back; an agent asks first."},
+  {"id":"task.create","zh":"新建任务","en":"New task","what":"Makes a task from a title, a line, a mention or a note, with up to 100 subtasks and with who may change it, all in one step. Whoever wrote the mention has asked for it.","solo":"changed: only his agents can be chosen"},
+  {"id":"task.delete","zh":"删除与恢复任务","en":"Delete and restore a task","what":"Only named tasks enter the trash for 30 days. Subtasks appear under the nearest surviving parent without a write. Restoring requires the same right as deletion. Reopen a closed parent before restoring an open child."},
+  {"id":"task.description","zh":"任务的说明","en":"Description of a task","what":"Rich text with formulas, pictures and links; its checkboxes are the checklist."},
+  {"id":"task.due","zh":"就地改截止日期","en":"Change the due date in place","what":"A calendar with quick choices sets or clears the day."},
+  {"id":"task.edit","zh":"修改任务","en":"Change a task","what":"Changes the fields of one or several tasks from a form, a list or an agent, which names the version it has read. Only what was changed is saved, and of two versions of a field a person chooses.","solo":"changed: without people"},
+  {"id":"task.estimate","zh":"预计用时","en":"Estimate of a task","what":"Says in working days how long a task will take, for the chain of tasks that decides the end."},
+  {"id":"task.parent","zh":"父任务与子任务","en":"Parent and subtasks","what":"A task consists of others over up to eight levels, and a whole branch moves with one change."},
+  {"id":"task.people","zh":"由谁来做任务","en":"Who does a task","what":"Give a task to a person or an agent, hand it over or give it back with a reason. An agent can remove only itself.","solo":"changed: only his own agents"},
+  {"id":"task.permission","zh":"任务的编辑权限","en":"Who may change a task","what":"The asker chooses who may edit a task from creation: the team, its participants and named people, or just the asker. When no asker is known, the maker chooses.","solo":"hidden","level":"advanced"},
+  {"id":"task.prerequisites","zh":"任务的前置","en":"Prerequisites of a task","what":"Names the tasks, decisions, reviews and pull requests that have to be finished first; what a parent waits for holds for its subtasks."},
+  {"id":"task.priority","zh":"就地改优先级","en":"Change the priority in place","what":"A click on the priority offers none, low, medium, high and urgent."},
+  {"id":"task.profile","zh":"给 Agent 的任务全貌","en":"The whole task for an agent","what":"Reads a task in the caller’s visible records, including history and references. The first page stays below 64,000 bytes. Only references missing from the visible path can mark it partial."},
+  {"id":"task.project","zh":"任务所属项目","en":"Project of a task","what":"Names the project that a task serves; subtasks take it from their parent and keep it when the parent is gone."},
+  {"id":"task.query","zh":"查询任务","en":"List tasks","what":"Finds tasks and checkboxes by words and by any field, also those whose agent waits or failed, for views, people and agents alike; the newest come first."},
+  {"id":"task.record","zh":"任务的内容与状态","en":"Fields and statuses of a task","what":"A task has a title, one of six statuses and whatever else somebody gives it, and each write checks it.","solo":"changed: no people except his agents, no permission"},
+  {"id":"task.related","zh":"相关任务","en":"Related tasks","what":"An editable end can hold a tie to a task, decision or pull request. It counts once. A person's removal clears both editable ends, an agent's only the end it names; both say if the other still holds it."},
+  {"id":"task.split","zh":"拆成子任务","en":"Split into subtasks","what":"Turns several titles, or steps of the checklist, into subtasks in one step, whole or not at all."},
+  {"id":"task.start","zh":"任务的开始日期","en":"Start date of a task","what":"Says from which day on a task can be done; until then it says that it waits for that day."},
+  {"id":"task.status","zh":"就地改状态","en":"Change the status in place","what":"Pause work, withdraw a submission or send it back to an open column. Canceling can include a reason. An agent asks before it cancels or reopens."},
+  {"id":"task.tags","zh":"任务的标签","en":"Tags of a task","what":"Free words on a task, with those used before as suggestions."},
+] as const satisfies readonly Feature<"task">[];

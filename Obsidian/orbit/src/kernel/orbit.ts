@@ -3,7 +3,7 @@ import { Follows, type KeptFollows } from "./follow.ts";
 import { options, signal, views, type Collection, type Contract, type Follow, type Gesture, type Given, type Setting, type Screen, type When, type Happened, type Module, type Operation, type Point, type Rec, type Service, type Signal, type Stamp } from "./declare.ts";
 import { Gate, HOPS, type Call, type Caller, type Doing, type Eye, type Guard, type May, type Options, type Outcome, type Rule } from "./gate.ts";
 import { writeWhole, type Host } from "./store/host.ts";
-import { deviceSettings, doings, own, settings } from "./own.ts";
+import { deviceSettings, doings, own, personSettings, settings } from "./own.ts";
 import { Part, type Alive, type Around, type Ends } from "./part.ts";
 import { Refusal, type Moment, type Json, type JsonSchema, type Words } from "./store/schema.ts";
 import { memory, Store, type Head, type Query } from "./store/store.ts";
@@ -83,11 +83,13 @@ type StartContext<C> = C extends { words: object; settings: infer S } ? Context 
 export const implement = <C extends Contract>(_: C, code: (context: StartContext<C>, caller: Speaker) => HandlersOf<C> | Promise<HandlersOf<C>>): (context: Context, caller: Speaker) => Promise<Handlers> =>
   async (context, caller) => await code(context as StartContext<C>, caller) as Handlers;
 
-interface Kept { readonly follows: KeptFollows; readonly sound: string[]; readonly active?: Pick<Stamp, "n" | "act" | "device"> }
+interface Kept { readonly soloPerson?: string; readonly follows: KeptFollows; readonly sound: string[]; readonly active?: Pick<Stamp, "n" | "act" | "device"> }
 type Reader = (value: any, act?: Act, error?: unknown) => void;
 interface Answer { readers: Set<Reader>; refresh(act?: Act): void; stop(): void; current?: [unknown, Act | undefined, unknown] }
 
-export interface Setup { readonly person?: string; readonly language?: keyof Words; readonly environment?: Pick<When, "carrier" | "device" | "role">; readonly workspace?: Watch["workspace"]; readonly services?: readonly (readonly [Service, unknown])[] }
+export interface Setup { readonly person?: string; readonly language?: keyof Words; readonly environment?: Pick<When, "carrier" | "device" | "role">; readonly workspace: Watch["workspace"]; readonly services?: readonly (readonly [Service, unknown])[];
+  /** Hears why an act of the person did not happen when nobody has awaited it. */
+  readonly refused?: (error: unknown) => void }
 export type Provider<T> = T | { readonly for: (who: { readonly module: string; readonly by: By; readonly signal: AbortSignal }) => T };
 export const offer = <T>(service: Service<T>, it: Provider<T>): readonly [Service, unknown] => [service, it];
 
@@ -104,6 +106,7 @@ export class Orbit {
   #owners = 0;
   #closing?: Promise<{ unwritten: number }>;
   #active: Kept["active"];
+  #soloPerson: string | undefined;
   readonly #views = new Set<() => Promise<void>>();
   readonly #drawing = new WeakSet<AbortSignal>();
   readonly #answers = new Map<string, Answer>();
@@ -132,7 +135,7 @@ export class Orbit {
   readonly #sound = new Set<string>();
   readonly #ended = new Map<string, number>();
 
-  private constructor(host: Host, device: string, modules: readonly Module[], { person = "me", services = [], workspace = { kind: "solo", name: "" }, language = "zh", environment }: Setup) {
+  private constructor(host: Host, device: string, modules: readonly Module[], { person = "me", services = [], workspace, language = "zh", environment, refused }: Setup) {
     this.#workspace = freeze(workspace);
     this.#language = language;
     this.#environment = { workspace: workspace.kind, ...environment };
@@ -151,7 +154,10 @@ export class Orbit {
     this.#follows = new Follows(host, this.store, this.work, (owner, here, cause, signal, key, skipped) => this.#speaker(this.#bind(owner, { skipped, by: here ? cause.by : { person }, via: "automatic", cause, signal, hops: cause.hops ?? 0 }), key), (where, error) => this.report(where, error));
     const collections = new Map<string, AnyCollection>();
     const find = (name: string) => collections.get(name);
-    this.#gate = new Gate(this.store, host, this.work, (where, error) => this.report(where, error), find, caller => this.#speaker(caller));
+    this.#gate = new Gate(this.store, host, this.work, (where, error, unheard) => {
+      this.report(where, error);
+      if (unheard?.via === "window") refused?.(error);
+    }, find, caller => this.#speaker(caller));
     this.me = this.stay(this.as({ person }, "window"), this.#stop.signal);
     const check = (module: string, name: string, value: Json): Json => {
       const setting = options(this.part(module).of).find(([id]) => id === name || module + "." + id === name)?.[1];
@@ -159,7 +165,7 @@ export class Orbit {
       return value === null ? null : setting.type.check(value, name);
     };
     const kernel: Module = { of: own, load: async () => ({ default: () => {
-      const handlers = doings(this.store, find, check);
+      const handlers = doings(this.store, find, check, workspace.kind === "solo");
       return { operations: Object.fromEntries(Object.entries(own.operations).map(([key, one]) => [key, handlers.get(one.id)!])) };
     } }) };
     let depth = 1;
@@ -201,7 +207,7 @@ export class Orbit {
     for (const part of this.#parts.values()) depth = Math.max(depth, visit(part));
   }
 
-  static async open(host: Host, modules: readonly Module[], setup: Setup = {}): Promise<Orbit> {
+  static async open(host: Host, modules: readonly Module[], setup: Setup): Promise<Orbit> {
     const opening = slot(Orbit.#homes, host.local, async () => {
       let head = await memory(host);
       if (host.device && head && host.device.id !== head.device) {
@@ -221,9 +227,13 @@ export class Orbit {
   async #open(head: Head | undefined): Promise<void> {
     const had = head?.more as Kept | undefined;
     this.#active = had?.active;
+    this.#soloPerson = this.#workspace.kind === "solo" ? this.person : had?.soloPerson;
     await this.#follows.restore(had?.follows);
     for (const id of had?.sound ?? []) this.#sound.add(id);
-    await this.store.open(head, (): Kept => ({ follows: this.#follows.keep(), sound: [...this.#sound], ...(this.#active && { active: this.#active }) }));
+    await this.store.open(head, (): Kept => ({
+      follows: this.#follows.keep(), sound: [...this.#sound], ...(this.#active && { active: this.#active }),
+      ...(this.#soloPerson && { soloPerson: this.#soloPerson }),
+    }));
     for (const file of await this.host.local.list("kernel")) {
       const id = /^kernel\/starting\.(.+)$/.exec(file)?.[1], part = id === undefined ? undefined : this.#parts.get(id);
       if (id === undefined) continue;
@@ -274,10 +284,11 @@ export class Orbit {
       ? [{ id: op.id, name: op.name, what: op.what, agent: op.agent, does: op.does, input: op.input.json, output: op.output.json }] : []);
   }
 
-  #when(when?: When): boolean {
-    return !when || (["workspace", "device", "carrier", "role"] as const).every(key => !when[key] || this.#environment[key] === when[key])
-      && (!when.module || !!this.#parts.get(when.module.id)?.on);
+  /** The first condition that does not hold here: words for the screen, never a reason to let something through. */
+  unmet(when?: When): keyof When | undefined {
+    return (["workspace", "device", "carrier", "role"] as const).find(key => when?.[key] && this.#environment[key] !== when[key]) ?? (when?.module && !this.#parts.get(when.module.id)?.on ? "module" : undefined);
   }
+  #when(when?: When): boolean { return this.unmet(when) === undefined; }
 
   #has(id: string, service: Service): boolean {
     return this.#services.has(service) && (!service.only || service.only.includes(id));
@@ -351,7 +362,9 @@ export class Orbit {
 
   #value(module: string, name: string): unknown {
     const read = (of: typeof settings | typeof deviceSettings, id: string): unknown => this.store.lookUp.get(of, id)?.values[name];
-    return read(deviceSettings, module) ?? read(settings, `${module}@${this.person}`) ?? read(settings, module);
+    const solo = this.#workspace.kind === "solo", id = personSettings(module, solo, this.person);
+    return read(deviceSettings, module) ?? (id && read(settings, id))
+      ?? (!solo && this.#soloPerson === this.person ? read(settings, `${module}@me`) : undefined) ?? read(settings, module);
   }
 
   #apply(): void {

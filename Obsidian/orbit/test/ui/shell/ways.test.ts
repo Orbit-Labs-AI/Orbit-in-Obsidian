@@ -1,0 +1,152 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { command, contract, dialog, flag, implement, maybe, offer, operation, Orbit, Refusal, shape, text, way, ways as point, type Module } from "../../../src/kernel/index.ts";
+import { screens, type Screens } from "../../../src/ui/host.ts";
+import { arrange } from "../../../src/ui/parts/menu/lines.ts";
+import { presses } from "../../../src/ui/shell/press.ts";
+import { isUnsaid } from "../../../src/ui/shell/refusal.ts";
+import { taken } from "../../../src/ui/shell/stage.ts";
+import { ask, frontOf, hotkeysOf, linesOf, oldCommand, Ways, type AnyWay, type Offers } from "../../../src/ui/shell/ways.ts";
+import { Device, World } from "../../kit/world/world.ts";
+
+const words = (en: string) => ({ en, zh: en }), read = { feature: "t.one", what: words("What"), does: "read", agent: "may" } as const;
+const plain = operation({ ...read, id: "t.plain", name: words("Plain"), input: shape({ id: maybe(text(9)) }) });
+const needy = operation({ ...read, id: "t.needy", name: words("Needy"), input: shape({ title: text(9) }) });
+const lost = operation({ ...read, id: "t.lost", name: words("Lost"), input: shape({ title: text(9) }) });
+const refuse = operation({ ...read, id: "t.refuse", name: words("Refuse"), input: shape({}) });
+const touch = operation({ ...read, id: "t.touch", name: words("Touch"), input: shape({ path: text(90) }) });
+const team = operation({ ...read, id: "t.team", name: words("Team"), input: shape({}), when: { workspace: "team" } });
+const secret = operation({ ...read, id: "t.secret", name: words("Secret"), input: shape({ secret: flag() }) });
+const askView = dialog({ id: "t.ask", feature: "t.one", name: words("Ask"), icon: "plus", size: "small", input: shape({ title: maybe(text(9)) }), main: needy });
+const of = contract({ id: "t", name: words("T"), operations: { plain, needy, lost, refuse, team, secret, touch }, gives: [askView, command(plain), command(needy), command(lost), command(team),
+  ...[plain, needy, lost, team].map(one => way("ribbon", one, { id: one.id + "-sign" })), way("menu", secret, { id: "t.yes", at: "secret", input: { secret: true } }), way("menu", secret, { id: "t.no", at: "secret", input: { secret: false } }),
+  way("menu", plain, { id: "t.a", at: "task", order: 2 }), way("menu", plain, { id: "t.b", at: "task", order: 1, input: { id: "fixed" } }), way("menu", lost, { id: "t.c", at: "task" }), way("menu", plain, { id: "t.d", at: "note" })] });
+const did: unknown[] = [];
+const module: Module = { of, load: async () => ({ default: implement(of, () => ({
+  operations: { plain: input => { did.push(input); }, needy: input => { did.push(input); }, lost: () => {}, touch: input => { did.push(input); }, team: () => {}, secret: () => {}, refuse: () => { throw new Refusal("not-allowed", { zh: "不行", en: "No" }); } },
+  gives: { "t.ask": () => {} },
+})) }) };
+
+let denied: string[] = [];
+const guard = contract({ id: "guard", guards: true });
+const guardModule: Module = { of: guard, load: async () => ({ default: implement(guard, () => ({ guard: {
+  may: ({ operation, input }) => denied.includes(operation.id) || (input as { secret?: boolean } | undefined)?.secret ? { yes: false, code: "not-allowed", says: words("The guard says no") } : { yes: true }, sees: () => true,
+} })) }) };
+const run = (found: ReturnType<typeof ask>) => { assert.ok(!(found instanceof Refusal)); return found(undefined); };
+
+async function open() {
+  denied = [];
+  const world = new World(5), mac = new Device(world, [module, guardModule]), refused: unknown[] = [], opened: unknown[] = [];
+  const orbit = await world.finish(Orbit.open(mac.host(), [module, guardModule], { ...mac.setup(), services: [offer(screens, {} as Screens)], refused: error => { refused.push(error); } }));
+  let all: readonly AnyWay[] = [];
+  orbit.me.items(point, items => { all = items; });
+  await world.finish(orbit.still());
+  const offers: Offers = { orbit, dialogs: [{ module: "t", what: askView }], open: async ({ what }, input) => { opened.push([what.id, input]); } };
+  return { world, orbit, offers, refused, opened, all, named: (id: string) => all.find(one => one.id === id)! };
+}
+
+test("a way runs its operation, opens the dialog that asks for what is missing, or is not offered", async () => {
+  const { world, offers, opened, named } = await open();
+  await world.finish(run(ask(offers, named("t.plain"))));
+  assert.deepEqual(did.splice(0), [{}]);
+  await run(ask(offers, named("t.needy")));
+  assert.deepEqual(opened, [["t.ask", {}]]);
+  await world.finish(run(ask(offers, named("t.needy"), { title: "Now" })));
+  assert.deepEqual(did.splice(0), [{ title: "Now" }]);
+  for (const [way, about, reason] of [["t.lost", undefined, "invalid"], ["t.needy", { title: 9 }, "invalid"], ["t.team", undefined, "off"]] as const) {
+    const found = ask(offers, named(way), about);
+    assert.equal(found instanceof Refusal && found.reason, reason, way);
+  }
+});
+
+test("rights are asked with exactly the input of the way, also for a menu", async () => {
+  const { offers, all, named } = await open();
+  assert.deepEqual(linesOf(offers, all, "secret", undefined, async () => {}).map(({ id }) => id), ["t.no"]);
+  const found = ask(offers, named("t.yes"));
+  assert.equal(found instanceof Refusal && found.says.en, "The guard says no");
+  assert.ok(ask(offers, named("t.needy"), { secret: true }) instanceof Refusal);
+});
+
+test("ribbon and commands stand for what is offered now, and a press that comes too late is still told", async () => {
+  const { offers, all } = await open(), commands = new Map<string, { checkCallback(asks: boolean): boolean }>(), signs = new Set<string>(), ran: string[] = [];
+  const app = { commands: { commands: {} }, hotkeyManager: {}, workspace: { leftRibbon: { removeRibbonAction() {} } } };
+  const plugin = {
+    app, manifest: { id: "orbit" }, addCommand: (one: never) => { commands.set((one as { id: string }).id, one); }, removeCommand: (id: string) => { commands.delete(id); },
+    addRibbonIcon: (_: string, name: string) => { signs.add(name); return { detach: () => { signs.delete(name); } }; },
+  };
+  const ways = new Ways(plugin as never, "en", () => offers, way => { ran.push(way.id); }), stand = () => [[...commands.keys()].sort(), [...signs].sort()];
+  ways.show(all);
+  assert.deepEqual(stand(), [["t.needy", "t.plain"], ["Needy", "Plain"]]);
+  const kept = commands.get("t.plain")!;
+  denied = ["t.plain"];
+  assert.deepEqual([kept.checkCallback(true), kept.checkCallback(false), ran], [false, true, ["t.plain"]]);
+  ways.show(all);
+  assert.deepEqual(stand(), [["t.needy"], ["Needy"]]);
+  denied = [];
+  ways.show(all);
+  assert.deepEqual(stand(), [["t.needy", "t.plain"], ["Needy", "Plain"]]);
+  ways.show([]);
+  assert.deepEqual(stand(), [[], []]);
+});
+
+test("the way back is the one sign that only shows something, and none where several could be it or it is not offered", async () => {
+  const { offers, all, named } = await open(), sign = named("t.plain-sign");
+  assert.equal(frontOf(offers, all, "t"), undefined);
+  assert.equal(frontOf(offers, [sign, named("t.plain")], "t")?.id, "t.plain-sign");
+  assert.equal(frontOf(offers, [sign], "other"), undefined);
+  denied = ["t.plain"];
+  assert.equal(frontOf(offers, [sign], "t"), undefined);
+});
+
+test("lines of a menu keep their own names, stand in their order and know what the menu belongs to", async () => {
+  const { world, offers, all } = await open(), lines = linesOf(offers, all, "task", { id: "T-1" }, async (way, about) => { await run(ask(offers, way, about)); });
+  assert.deepEqual(arrange([...lines, ...lines]).flat().map(({ id }) => id), ["t.b", "t.a"]);
+  for (const line of lines) await world.finish(Promise.resolve(line.onPress({ event: new Event("click") } as never)));
+  assert.deepEqual(did.splice(0), [{ id: "T-1" }, { id: "T-1" }]);
+});
+
+test("an act of the person that is refused and not awaited is told once, an awaited or automatic one is not", async () => {
+  const { world, orbit, refused } = await open();
+  void orbit.me.call(refuse, {});
+  await world.finish(orbit.still());
+  assert.deepEqual(refused.map(error => (error as Refusal).says.en), ["No"]);
+  await assert.rejects(world.finish(Promise.resolve(orbit.me.call(refuse, {}))));
+  void orbit.as({ person: "me" }, "automatic").call(refuse, {});
+  await world.finish(orbit.still());
+  assert.equal(refused.length, 1);
+});
+
+test("a gesture comes only from the browser's own event, and one event gives one", () => {
+  let made = 0;
+  const pressed = presses(() => { made += 1; return {} as never; });
+  for (const false_ of [undefined, null, {}, { isTrusted: true }, new Event("click"), Object.create(new Event("click"), { isTrusted: { value: true } })]) assert.equal(pressed(false_), undefined);
+  assert.equal(made, 0);
+});
+
+test("input from a layout is taken only if the view still takes it", () => {
+  const type = shape({ id: maybe(text(3)) });
+  assert.deepEqual([taken(type, { id: "a" }), taken(type, undefined), taken(type, { other: 1 }).ok, taken(shape({ id: text(3) }), undefined).ok, taken(undefined, { id: "a" })],
+    [{ ok: true, value: { id: "a" } }, { ok: true, value: {} }, false, false, { ok: true, value: undefined }]);
+});
+
+test("words for developers are never shown, and an old command is found by its key", () => {
+  assert.deepEqual([new Error("x"), new Refusal("failed", "raw"), new Refusal("name-taken", { zh: "重名", en: "Taken" })].map(isUnsaid), [true, true, false]);
+  assert.deepEqual(["team/orbit-board/command/new-task", "x"].map(oldCommand), ["orbit-board:new-task", undefined]);
+});
+
+test("a command that needs a note is offered only with one, and its operation gets it where it takes one", async () => {
+  const { world, offers, named } = await open(), way = named("t.plain"), about = (invokes: typeof plain | typeof touch) => ({ ...way, data: { ...way.data, invokes, needs: "note" as const } }) as AnyWay;
+  const without = ask({ ...offers, note: null }, about(touch));
+  assert.ok(without instanceof Refusal && without.says.en === "Open a note first.");
+  await world.finish(run(ask({ ...offers, note: "A.md" }, about(touch))));
+  await world.finish(run(ask({ ...offers, note: "A.md" }, about(plain))));
+  assert.deepEqual(did.splice(0), [{ path: "A.md" }, {}]);
+});
+
+test("a command begins with the hotkey of the person, else with its own, and with none while an old command still has it", async () => {
+  const { named } = await open(), way = named("t.plain"), at = { ...way, data: { ...way.data, hotkey: "Mod+Shift+M", replaces: ["team/orbit-old/command/say"] } } as AnyWay, nine = { modifiers: ["Mod" as const], key: "9" };
+  assert.deepEqual(hotkeysOf(at, {}), [{ modifiers: ["Mod", "Shift"], key: "M" }]);
+  assert.deepEqual(hotkeysOf(at, {}, { "orbit-old:say": [nine] }), [nine]);
+  assert.deepEqual(hotkeysOf(at, {}, { "orbit-old:say": [] }), []);
+  assert.deepEqual(hotkeysOf(at, { "orbit-old:say": {} }), []);
+});
