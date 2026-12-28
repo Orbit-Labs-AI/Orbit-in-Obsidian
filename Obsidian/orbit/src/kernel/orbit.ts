@@ -57,13 +57,15 @@ export interface Setup { readonly person?: string; readonly services?: readonly 
 export const offer = <T>(service: Service<T>, it: T): readonly [Service, unknown] => [service, it];
 
 const PATIENCE = 3000;
-const slot = <K, V>(all: Map<K, V>, key: K, make: () => V): V => {
+const slot = <K, V>(all: { get(k: K): V | undefined; set(k: K, v: V): unknown }, key: K, make: () => V): V => {
   let found = all.get(key);
   if (found === undefined) all.set(key, found = make());
   return found;
 };
 
 export class Orbit {
+  static readonly #homes = new WeakMap<Host["local"], Promise<Orbit>>();
+  #owners = 0;
   readonly host: Host;
   readonly work: Work;
   readonly store: Store;
@@ -101,7 +103,7 @@ export class Orbit {
     const around: Around = {
       part: id => this.part(id), begin: id => this.#begin(id), began: id => this.#began(id), report: (where, error) => this.report(where, error),
       open: (of, end) => { this.#hold(of, end); return this.store.load(of); },
-      give: (part, alive) => this.#context(part, alive), wait: (ms, signal) => host.clock.wait(ms, signal),
+      give: (part, alive) => this.#context(part, alive), work: this.work, now: () => host.clock.now(),
     };
     for (const module of [kernel, ...modules]) {
       if (this.#parts.has(module.of.id)) throw new Error(`two parts are called ${module.of.id}`);
@@ -110,11 +112,30 @@ export class Orbit {
       this.#gate.add(part, Object.values(module.of.operations ?? {}), module.of.guards ?? false);
       this.#follows.add(part);
     }
+    const seen = new Set<Part>(), checking = new Set<Part>();
+    const visit = (part: Part): void => {
+      if (seen.has(part)) return;
+      if (checking.has(part)) throw new Refusal("loop", `cyclic dependency on ${part.id}`);
+      checking.add(part);
+      for (const need of part.of.needs ?? []) {
+        const parent = this.part(need.id);
+        parent.dependants.push(part);
+        visit(parent);
+      }
+      checking.delete(part);
+      seen.add(part);
+    };
+    for (const part of this.#parts.values()) visit(part);
   }
 
   static async open(host: Host, modules: readonly Module[], setup: Setup = {}): Promise<Orbit> {
-    const head = await memory(host), orbit = new Orbit(host, head?.device ?? host.random(10), modules, setup);
-    await orbit.#open(head);
+    const opening = slot(Orbit.#homes, host.local, async () => {
+      const head = await memory(host), orbit = new Orbit(host, head?.device ?? host.random(10), modules, setup);
+      try { await orbit.#open(head); return orbit; } catch (error) { orbit.#stop.abort(); orbit.work.end(); throw error; }
+    });
+    const orbit = await opening.catch(error => { Orbit.#homes.delete(host.local); throw error; });
+    if (orbit.person !== (setup.person ?? "me")) throw new Refusal("forbidden", "another person owns this local image");
+    orbit.#owners++;
     return orbit;
   }
 
@@ -135,7 +156,7 @@ export class Orbit {
     await this.store.load(settings);
     this.#apply();
     this.store.live(settings, {}, () => this.#apply(), this.#stop.signal);
-    this.host.disk.watch(() => void this.store.look(), this.#stop.signal);
+    this.host.disk.watch(path => void this.store.look(path), this.#stop.signal);
   }
 
   async caughtUp(): Promise<void> {
@@ -292,15 +313,16 @@ export class Orbit {
   async still(): Promise<void> { do { await this.work.rest(); await this.store.log.settle(); await this.host.clock.frame(); } while (this.work.open.jobs > 0 || this.work.open.frames > 0); }
 
   async close(): Promise<{ unwritten: number }> {
+    if (--this.#owners > 0) return { unwritten: this.store.log.waiting };
     for (const part of this.#parts.values()) part.on = false;
-    await Promise.all([...this.#parts.values()].reverse().map(part => part.stop()));
-    const late = new AbortController();
-    await Promise.race([this.store.log.settle(), this.host.clock.wait(PATIENCE, late.signal)]);
-    late.abort();
-    const unwritten = this.store.log.waiting;
-    if (!unwritten) await this.store.saveNow();
-    this.#stop.abort();
-    this.work.end();
-    return { unwritten };
+    try {
+      await this.work.limit(PATIENCE, undefined, async signal => {
+        await Promise.all([...this.#parts.values()].map(part => part.stop()));
+        await this.store.log.settle();
+        if (!signal.aborted && !this.store.log.waiting) await this.store.saveNow();
+      });
+    } catch (error) { this.report("orbit", error); }
+    finally { this.#stop.abort(); this.work.end(); Orbit.#homes.delete(this.host.local); }
+    return { unwritten: this.store.log.waiting };
   }
 }

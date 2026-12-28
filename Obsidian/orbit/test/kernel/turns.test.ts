@@ -2,25 +2,26 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { open } from "./store/adapter.ts";
 import { turn, Time } from "./store/disk.ts";
-import { contract, implement, type Module } from "../../src/kernel/index.ts";
+import { contract, implement, Orbit, switchModule, type Module } from "../../src/kernel/index.ts";
 import { Work } from "../../src/kernel/work.ts";
 import { Device, World } from "../kit/world/world.ts";
+import { modules } from "../kit/world/modules/index.ts";
+import { created, createTask } from "../kit/world/contracts/tasks.ts";
+import { comments, postComment } from "../kit/world/contracts/comments.ts";
 
 test("an unfinished start cannot hold quit open past the shutdown budget", async () => {
-  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
-  const a = await open(1, { hooks: [{ start: async () => { entered.resolve(); await release.promise; } }] });
-  const started = a.start("probe0").then(() => "started", e => e.reason);
-  await entered.promise;
-  await a.create("unrelated work");
-  let closed = false;
-  const quit = a.close().then(() => { closed = true; });
-  await turn();
-  a.clock.advance(60_000);
-  await turn();
-  const inTime = closed;
-  release.resolve();
-  await Promise.all([started, quit]);
-  assert.ok(inTime, "quit required the stalled module to return");
+  const world = new World(), of = contract({ id: "stuck", words: { en: "Paused", zh: "暂停" } });
+  const mac = new Device(world, [...modules, { of, load: async () => ({ default: implement(of, async () => {
+    await new Promise<void>(() => {});
+    return {};
+  }) }) }]);
+  const orbit = await mac.open();
+  const started = assert.rejects(orbit.part(of.id).start(), { reason: "off" });
+  await world.run(world.now + 100);
+  const now = world.now;
+  await mac.close();
+  assert.ok(world.now - now <= 3000);
+  await started;
 });
 
 test("two paused followers cannot starve an independent third follower", async () => {
@@ -40,25 +41,35 @@ test("two paused followers cannot starve an independent third follower", async (
 
 test("a follow handler cannot post a reply after its module is switched off", async () => {
   const entered = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
-  const a = await open(1, { hooks: [{ follow: async (_, post) => {
-    entered.resolve();
-    await resume.promise;
-    await post("stale reply");
-  } }] });
-  await a.create("work");
-  await entered.promise;
-  await a.toggle("probe0", false);
-  assert.equal(a.enabled("probe0"), false);
+  const world = new World(), of = contract({ id: "reply", words: { en: "Reply", zh: "回复" }, follows: { reply: { fact: created, from: "here" } } });
+  const mac = new Device(world, [...modules, { of, load: async () => ({ default: implement(of, () => ({
+    follows: { async reply(_, speaker) {
+      entered.resolve();
+      await resume.promise;
+      await speaker.call(postComment, { on: "note", text: "stale reply" });
+    } },
+  })) }) }]);
+  const orbit = await mac.open();
+  await world.finish(orbit.store.load(comments));
+  const change = orbit.me.call(createTask, { title: "work" });
+  await world.run(world.now + 100);
+  await Promise.all([entered.promise, change]);
+  await world.finish(orbit.me.call(switchModule, { module: of.id, on: false, for: "me" }));
   resume.resolve();
-  await a.still();
-  assert.equal(a.comments().length, 0);
+  await world.finish(orbit.still());
+  assert.equal([...orbit.store.table(comments).all()].length, 0);
 });
 
-test("a handler using its normal module context cannot start more than eight automatic steps", async () => {
-  const a = await open(1, { hooks: [{ limit: 9 }] });
-  await a.create("trigger");
-  await a.still();
-  assert.ok(a.tasks().length <= 9, "automatic writes: " + (a.tasks().length - 1));
+test("a handler cannot start a new chain using the module context", async () => {
+  const world = new World(), of = contract({ id: "rule", words: { en: "Rule", zh: "规则" } });
+  let ambient = true;
+  const mac = new Device(world, [{ of, load: async () => ({ default: implement(of, context => {
+    ambient = "call" in context;
+    return {};
+  }) }) }]);
+  const orbit = await mac.open();
+  await world.finish(orbit.part(of.id).start());
+  assert.equal(ambient, false);
 });
 
 test("a background save waiting for a record goes before later clicks on the same record", async () => {
@@ -95,6 +106,24 @@ test("quitting waits for a dependant to finish before releasing what it needs, i
     await mac.close();
     assert.deepEqual(order, ["child", "parent"]);
   }
+});
+
+test("opening another window joins the same image until its last owner closes it", async () => {
+  const world = new World(), mac = new Device(world, []);
+  const [a, b] = await world.finish(Promise.all([Orbit.open(mac.host(), []), Orbit.open(mac.host(), [])]));
+  assert.ok(a === b);
+  assert.equal(mac.disk.watchers, 1);
+  await world.finish(a.close());
+  assert.equal(mac.disk.watchers, 1);
+  await world.finish(b.close());
+  assert.equal(mac.disk.watchers, 0);
+});
+
+test("a missing dependency stops startup, even when the dependant was fixed", async () => {
+  const words = { en: "Missing", zh: "缺少" }, ghost = contract({ id: "ghost", words });
+  const child = contract({ id: "child", fixed: true, words, needs: [ghost] });
+  const mac = new Device(new World(), [{ of: child, load: async () => ({ default: implement(child, () => ({})) }) }]);
+  await assert.rejects(mac.open(), /ghost/);
 });
 
 test("a frozen cleanup cannot hold the next cleanup or quitting hostage", async () => {

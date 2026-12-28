@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { open } from "./store/adapter.ts";
+import { Device, World } from "../kit/world/world.ts";
+import { modules } from "../kit/world/modules/index.ts";
+import { createTask } from "../kit/world/contracts/tasks.ts";
+import { contract, implement, Refusal } from "../../src/kernel/index.ts";
 
 test("only a person may reinstate a human acceptance after it was withdrawn", async () => {
   const d = await open(1);
@@ -50,11 +54,14 @@ test("undoing the displayed title leaves an independent title, or refuses", asyn
 });
 
 test("a retry passes the current access check before returning a cached result", async () => {
-  let allowed = true, checks = 0;
-  const a = await open(1, { hooks: [{ guard: () => (checks++, allowed) }] });
-  const opt = { key: "ticket" };
-  await a.create("private task", opt);
+  let allowed = true;
+  const world = new World(), of = contract({ id: "rights", words: { en: "Access", zh: "权限" }, guards: true });
+  const mac = new Device(world, [...modules, { of, load: async () => ({ default: implement(of, () => ({
+    may: () => { if (!allowed) throw new Refusal("forbidden", "denied"); },
+  })) }) }]);
+  const orbit = await mac.open();
+  const retry = () => world.finish(orbit.me.call(createTask, { title: "private" }, { key: "ticket" }));
+  await retry();
   allowed = false;
-  const again = await Promise.resolve(a.create("private task", opt)).then(r => r.again ? "replayed" : "done", e => e.reason);
-  assert.equal(again, "forbidden", "guard calls for both requests: " + checks);
+  await assert.rejects(retry(), { reason: "forbidden" });
 });

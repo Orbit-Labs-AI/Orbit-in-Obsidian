@@ -123,6 +123,13 @@ export class Work {
     });
   }
 
+  async limit<T>(ms: number, parent: AbortSignal | undefined, run: (signal: AbortSignal) => T | Promise<T>): Promise<T> {
+    const end = new AbortController(), signal = parent ? AbortSignal.any([parent, end.signal]) : end.signal;
+    if (signal.aborted) throw new Refusal("off", "the callback is over");
+    const late = this.#clock.wait(ms, signal).then(() => { throw new Refusal(signal.aborted ? "off" : "failed", signal.aborted ? "the callback is over" : "the time limit expired"); });
+    try { return await Promise.race([late, (async () => run(signal))()]); } finally { end.abort(); }
+  }
+
   async watch(where: string, show: () => void): Promise<void> {
     try { await show(); } catch (error) { this.report(where, error); }
   }
