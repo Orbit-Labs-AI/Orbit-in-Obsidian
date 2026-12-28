@@ -16,10 +16,9 @@ export type Kind = typeof kinds[number];
 export type Ref = `${Kind}:${string}`;
 export type OldKey = `${"team" | "personal" | "orbit"}/${string}/${string}/${string}`;
 
-export type Declaration<F extends FeatureId = FeatureId> = (
-  | { readonly kind: "command"; readonly name?: never }
-  | { readonly kind: Exclude<Kind, "command">; readonly name?: Name }
-) & {
+export type Declaration<F extends FeatureId = FeatureId> = {
+  readonly kind: Kind;
+  readonly name?: Name;
   readonly id: string;
   readonly feature: F;
   readonly replaces?: readonly OldKey[];

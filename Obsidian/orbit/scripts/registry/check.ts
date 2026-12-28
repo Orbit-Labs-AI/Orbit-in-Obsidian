@@ -1,6 +1,6 @@
 import type {
   ContractLike, Declaration, Feature, FeatureId, FeatureView, ItemView, Kind,
-  MergeRow, Module, Name, Old, OldKey, Ref, RegistryInput, Solo, Takeover, TestState,
+  LabelEntry, MergeRow, Module, Name, Old, OldKey, Ref, RegistryInput, Solo, Takeover, TestState,
 } from "./types.ts";
 import { kinds } from "./types.ts";
 import { taggedFeaturesMany } from "./tags.ts";
@@ -27,9 +27,6 @@ function replacesOf(raw: readonly (OldKey | { readonly key: OldKey })[] | undefi
   return raw.map(entry => typeof entry === "string" ? entry : entry.key);
 }
 
-export const oldKey = (entry: { readonly product: "team" | "personal" | "orbit"; readonly plugin: string; readonly kind: string; readonly id: string }): OldKey =>
-  `${entry.product}/${entry.plugin}/${entry.kind === "hotkey" ? "command" : entry.kind}/${entry.id}`;
-
 export const orbitKey = (kind: Kind | "feature", id: string): OldKey => `orbit/orbit/${kind}/${id}`;
 
 export function parseOldKey(key: string) {
@@ -43,6 +40,10 @@ export function parseOldKey(key: string) {
   const id = key.slice(i3 + 1);
   if ((product !== "team" && product !== "personal" && product !== "orbit") || !plugin || !kind || !id) return null;
   return { product, plugin, kind, id } as const;
+}
+
+function operationOf(t: Declaration): Ref | undefined {
+  return t.refs?.find(r => r.startsWith("operation:")) ?? (t.kind === "command" ? `operation:${t.id}` : undefined);
 }
 
 export function splitMerge(rows: readonly MergeRow[]): { features: Feature[]; old: Old[] } {
@@ -91,7 +92,7 @@ function collectContractItems(
   contractFile: string,
   implFile: string,
   options: { readonly checkOrder: boolean; readonly anyFeatureModule?: true },
-): { things: Declaration[]; refs: { at: string; target: Ref }[]; labels: Name[]; errors: string[] } {
+): { things: Declaration[]; refs: { at: string; target: Ref }[]; labels: LabelEntry[]; errors: string[] } {
   const errors: string[] = [];
   const things: Declaration[] = [];
   const extraRefs: { at: string; target: Ref }[] = [];
@@ -105,19 +106,23 @@ function collectContractItems(
     }
   };
 
-  const add = (kind: Kind, id: string, feature: FeatureId, more: { name?: Name; replaces?: readonly OldKey[]; refs?: readonly Ref[]; handler?: string }) => {
-    const base = {
+  const add = (
+    kind: Kind,
+    id: string,
+    feature: FeatureId,
+    more: { name?: Name; replaces?: readonly OldKey[]; refs?: readonly Ref[]; handler?: string; at?: string },
+  ) => {
+    things.push({
+      kind,
       id,
       feature,
-      at: `${contractFile}#${kind}:${id}`,
+      at: more.at ?? `${contractFile}#${kind}:${id}`,
+      ...(more.name ? { name: more.name } : {}),
       ...(more.replaces?.length ? { replaces: more.replaces } : {}),
       ...(more.refs?.length ? { refs: more.refs } : {}),
       ...(more.handler ? { handler: more.handler } : {}),
       ...(options.anyFeatureModule ? { anyFeatureModule: true as const } : {}),
-    };
-    things.push(kind === "command"
-      ? { kind: "command", ...base, ...(more.name ? { name: more.name as never } : {}) }
-      : { kind, ...base, ...(more.name ? { name: more.name } : {}) });
+    });
   };
 
   const collections = contract.collections ?? [];
@@ -154,6 +159,17 @@ function collectContractItems(
     });
   }
 
+  const signals = contract.signals ?? [];
+  ordered("signals", signals.map(s => s.id));
+  for (const s of signals) {
+    const replaces = replacesOf(s.replaces);
+    add("event", s.id, s.feature, {
+      ...(s.name ? { name: s.name } : {}),
+      ...(replaces ? { replaces } : {}),
+      at: `${contractFile}#signal:${s.id}`,
+    });
+  }
+
   const rawSettings = contract.settings;
   if (Array.isArray(rawSettings)) {
     ordered("settings", rawSettings.map(s => s.id));
@@ -181,37 +197,41 @@ function collectContractItems(
     add("property", p.id, p.feature, { ...(p.name ? { name: p.name } : {}), ...(replaces ? { replaces } : {}) });
   }
 
+  const givenLabels: LabelEntry[] = [];
   const gives = contract.gives ?? [];
   ordered("gives", gives.map(g => g.id));
   for (const g of gives) {
     const data = (typeof g.data === "object" && g.data !== null ? g.data : {}) as Record<string, unknown>;
+    const fenceId = typeof g.fence === "string" ? g.fence : typeof data["fence"] === "string" ? data["fence"] : undefined;
     const rawKind = (typeof data["kind"] === "string" ? data["kind"] : undefined)
       ?? (g.kind && kindSet.has(g.kind) ? g.kind : undefined)
-      ?? (g.to?.id === "views" ? "view" : g.to?.id === "fences" || typeof data["fence"] === "string" ? "fence"
+      ?? (g.to?.id === "views" ? "view" : g.to?.id === "fences" || fenceId !== undefined ? "fence"
         : g.to?.id === "properties" ? "property" : g.kind);
     const invokes = (data["invokes"] ?? data["main"]) as { readonly id?: string; readonly feature?: FeatureId } | undefined;
-    const feature = (g.feature ?? (data["feature"] as FeatureId | undefined) ?? invokes?.feature) as FeatureId;
+    const feature = (g.feature ?? (data["feature"] as FeatureId | undefined) ?? invokes?.feature) as FeatureId | undefined;
     const name = g.name ?? (isName(data["name"]) ? data["name"] : undefined);
     const replaces = replacesOf(g.replaces ?? (data["replaces"] as readonly (OldKey | { readonly key: OldKey })[] | undefined));
     if (rawKind === "command") {
-      add("command", g.id, feature, {
+      add("command", g.id, feature as FeatureId, {
         ...(name ? { name } : {}),
         ...(replaces ? { replaces } : {}),
         ...(invokes?.id && invokes.id !== g.id ? { refs: [`operation:${invokes.id}` as Ref] } : {}),
       });
     } else if (rawKind === "link") {
-      add("link", g.id, feature, {
+      add("link", g.id, feature as FeatureId, {
         ...(name ? { name } : {}),
         ...(replaces ? { replaces } : {}),
         ...(invokes?.id ? { refs: [`operation:${invokes.id}` as Ref] } : {}),
       });
     } else if (rawKind === "view" || rawKind === "fence") {
-      const id = rawKind === "fence" && typeof data["fence"] === "string" ? data["fence"] : g.id;
-      add(rawKind, id, feature, { ...(name ? { name } : {}), ...(replaces ? { replaces } : {}), handler: `${implFile}#gives["${g.id}"]` });
+      const id = rawKind === "fence" && fenceId !== undefined ? fenceId : g.id;
+      add(rawKind, id, feature as FeatureId, { ...(name ? { name } : {}), ...(replaces ? { replaces } : {}), handler: `${implFile}#gives["${g.id}"]` });
     } else if (rawKind === "property") {
-      add("property", g.id, feature, { ...(name ? { name } : {}), ...(replaces ? { replaces } : {}) });
-    } else if (invokes?.id) {
-      extraRefs.push({ at: `${contractFile}#${rawKind ?? "give"}:${g.id}`, target: `operation:${invokes.id}` as Ref });
+      add("property", g.id, feature as FeatureId, { ...(name ? { name } : {}), ...(replaces ? { replaces } : {}) });
+    } else {
+      const at = `${contractFile}#${rawKind ?? "give"}:${g.id}`;
+      if (name) givenLabels.push({ zh: name.zh, en: name.en, at, ...(feature ? { feature } : {}) });
+      if (invokes?.id) extraRefs.push({ at, target: `operation:${invokes.id}` as Ref });
     }
   }
 
@@ -219,7 +239,13 @@ function collectContractItems(
     if (follow.event?.id) extraRefs.push({ at: `${contractFile}#follows.${key}`, target: `event:${follow.event.id}` as Ref });
   }
 
-  const labels = contract.labels ? Object.values(contract.labels) : [];
+  const contractLabels: LabelEntry[] = Object.entries(contract.labels ?? {}).map(([key, copy]) => ({
+    zh: copy.zh,
+    en: copy.en,
+    at: `${contractFile}#labels.${key}`,
+    ...(copy.feature ? { feature: copy.feature } : {}),
+  }));
+  const labels = [...contractLabels, ...givenLabels];
   return { things, refs: extraRefs, labels, errors };
 }
 
@@ -230,13 +256,13 @@ export function sortThings(things: Declaration[]): Declaration[] {
 export function projectContract(
   contract: ContractLike,
   features: readonly Feature[],
-  options?: { readonly contractFile?: string; readonly implFile?: string; readonly shown?: boolean; readonly extraNeeds?: readonly string[] },
+  options?: { readonly contractFile?: string; readonly implFile?: string; readonly shown?: boolean },
 ): { module: Module; errors: string[] } {
   const contractFile = options?.contractFile ?? `src/contracts/${contract.id}.ts`;
   const implFile = options?.implFile ?? `src/modules/${contract.id}/index.ts`;
   const collected = collectContractItems(contract, contractFile, implFile, { checkOrder: true });
   const title = contract.name ?? contract.words ?? { zh: "", en: "" };
-  const needs = [...new Set([...(contract.needs ?? []).map(n => n.id), ...(options?.extraNeeds ?? [])])];
+  const needs = [...new Set((contract.needs ?? []).map(n => n.id))];
   return {
     module: {
       id: contract.id,
@@ -261,7 +287,7 @@ export function projectOrbitContract(
   options?: { readonly contractFile?: string; readonly implFile?: string },
 ): {
   byModule: Map<string, { things: Declaration[]; refs: { at: string; target: Ref }[] }>;
-  labels: Name[];
+  labels: LabelEntry[];
   errors: string[];
 } {
   const contractFile = options?.contractFile ?? "src/kernel/own.ts";
@@ -277,7 +303,7 @@ export function projectOrbitContract(
     const dot = thing.id.indexOf(".");
     const owner = dot > 0 ? thing.id.slice(0, dot) : "";
     if (!owner || !validModuleIds.has(owner)) {
-      errors.push(`${contractFile}#${thing.kind}:${thing.id}: route each orbit declaration to one of the 65 modules via <module>.<short-name>`);
+      errors.push(`${contractFile}#${thing.kind}:${thing.id}: route each orbit declaration to a registered module via <module>.<short-name>`);
       continue;
     }
     const bucket = byModule.get(owner) ?? { things: [], refs: [] };
@@ -359,10 +385,10 @@ export function check(input: RegistryInput, release = false) {
     if (!slug.test(m.id) || moduleIds.has(m.id)) errors.push(`module:${m.id}: use a unique lowercase module ID`);
     moduleIds.add(m.id);
     checkName(m, "module", `module:${m.id}`, m.shown !== false);
-    if (m.shown !== false && m.features.some(f => f.solo === undefined) && text(m.zh) && text(m.en)) {
+    if (m.shown !== false && m.features.some(f => f.solo !== "hidden") && text(m.zh) && text(m.en)) {
       soloLabels.push({ zh: m.zh, en: m.en, at: `module:${m.id}` });
     }
-    for (const copy of m.labels ?? []) checkName(copy, null, `${m.id}/labels`);
+    for (const copy of m.labels ?? []) checkName(copy, null, copy.at ?? `${m.id}/labels`);
 
     let prevFeature = "";
     for (const f of m.features) {
@@ -382,7 +408,7 @@ export function check(input: RegistryInput, release = false) {
         there.set(orbitKey("feature", f.id), m.id);
       }
       checkName(f, "feature", f.id);
-      if (m.shown !== false && f.solo === undefined && text(f.zh) && text(f.en)) {
+      if (m.shown !== false && f.solo !== "hidden" && text(f.zh) && text(f.en)) {
         soloLabels.push({ zh: f.zh, en: f.en, at: f.id });
       }
     }
@@ -402,7 +428,37 @@ export function check(input: RegistryInput, release = false) {
   };
 
   for (const m of modules) {
+    for (const need of m.needs) {
+      if (!moduleIds.has(need)) errors.push(`module:${m.id}: needs unknown module "${need}"`);
+    }
+  }
+  const waits = new Map(modules.map(m => [m.id, new Set(m.needs.filter(need => moduleIds.has(need)))]));
+  for (let free = true; free;) {
+    free = false;
+    for (const [id, needs] of waits) {
+      if ([...needs].every(need => !waits.has(need))) {
+        waits.delete(id);
+        free = true;
+      }
+    }
+  }
+  if (waits.size) errors.push(`modules: need each other in a circle: ${[...waits.keys()].join(", ")}`);
+
+  for (const m of modules) {
     const file = m.contractFile ?? `src/contracts/${m.id}.ts`;
+    for (const copy of m.labels ?? []) {
+      const at = copy.at ?? `${m.id}/labels`;
+      if (copy.feature) {
+        const feat = featureById.get(copy.feature);
+        if (!feat) errors.push(`${at}: name an existing feature, not ${copy.feature}`);
+        else if (feat.solo !== "hidden" && text(copy.zh) && text(copy.en)) {
+          soloLabels.push({ zh: copy.zh, en: copy.en, at });
+        }
+      } else if (text(copy.zh) && text(copy.en)) {
+        soloLabels.push({ zh: copy.zh, en: copy.en, at });
+      }
+    }
+
     let prevThing = "";
     for (const t of m.things) {
       if (prevThing && t.id < prevThing) {
@@ -428,18 +484,28 @@ export function check(input: RegistryInput, release = false) {
         errors.push(`${ref}: serves ${t.feature} in ${owner}, which ${m.id} does not need`);
       }
 
+      const feat = featureById.get(t.feature);
       if (t.kind === "command") {
-        if ((t as { name?: unknown }).name !== undefined) errors.push(`${ref}: remove name; a command has the name of its operation`);
-        refsToCheck.push({ moduleId: m.id, needs: m.needs, at: ref, target: `operation:${t.id}` });
+        if (operationOf(t) === `operation:${t.id}`) {
+          if (t.name !== undefined) errors.push(`${ref}: remove name; a command has the name of its operation`);
+          refsToCheck.push({ moduleId: m.id, needs: m.needs, at: ref, target: `operation:${t.id}` });
+        } else if (t.name) {
+          checkName(t.name, "operation", ref);
+          resolvedNames.set(ref, t.name);
+          if (m.shown !== false && feat?.solo !== "hidden" && text(t.name.zh) && text(t.name.en)) {
+            soloLabels.push({ zh: t.name.zh, en: t.name.en, at: ref });
+          }
+        } else {
+          errors.push(`${ref}: give it a name; only a command with the ID of its operation inherits one`);
+        }
       } else {
-        const feat = featureById.get(t.feature);
         const called = t.name ?? (feat ? { zh: feat.zh, en: feat.en } : undefined);
         if (uniqueByKind.has(t.kind)) {
           if (called) checkName(called, t.kind, ref, t.name !== undefined);
         } else if (t.name !== undefined) {
           checkName(t.name, null, ref, true);
         }
-        if (m.shown !== false && feat?.solo === undefined && t.name !== undefined && text(t.name.zh) && text(t.name.en)) {
+        if (m.shown !== false && feat?.solo !== "hidden" && t.name !== undefined && text(t.name.zh) && text(t.name.en)) {
           soloLabels.push({ zh: t.name.zh, en: t.name.en, at: ref });
         }
         if (called) resolvedNames.set(ref, { zh: called.zh, en: called.en });
@@ -512,7 +578,7 @@ export function check(input: RegistryInput, release = false) {
   for (const hit of mismatches(words, labels)) say(hit.label.at, hit.id, hit.as);
   for (const hit of teamOnlyHits(words, soloLabels)) {
     const word = byId.get(hit.id);
-    errors.push(`${hit.label.at}: "${hit.as}" (${word?.zh} / ${word?.en}) is team-only; hide this feature in solo, mark solo: "changed: …", or use solo wording`);
+    errors.push(`${hit.label.at}: "${hit.as}" (${word?.zh} / ${word?.en}) is team-only; hide this feature in solo (solo: "hidden") or use solo wording`);
   }
 
   for (const id of tests.keys()) {
@@ -531,10 +597,10 @@ export function check(input: RegistryInput, release = false) {
     if (release && state !== "proven") errors.push(`${id}: ${state}; no passing test proves it`);
     const items: ItemView[] = (itemsByFeature.get(id) ?? []).map(({ thing: t, at }) => {
       const ref: Ref = `${t.kind}:${t.id}`;
+      const opRef = operationOf(t);
       const name = t.kind === "command"
-        ? (resolvedNames.get(`operation:${t.id}`) ?? { zh: f.zh, en: f.en })
+        ? (resolvedNames.get(ref) ?? (opRef ? resolvedNames.get(opRef) : undefined) ?? { zh: f.zh, en: f.en })
         : (resolvedNames.get(ref) ?? { zh: f.zh, en: f.en });
-      const opRef = t.kind === "command" ? (`operation:${t.id}` as Ref) : t.refs?.find(r => r.startsWith("operation:"));
       const handler = t.handler ?? (opRef ? handlers.get(opRef) : undefined);
       return { kind: t.kind, id: t.id, name, at, ...(handler ? { handler } : {}) };
     });

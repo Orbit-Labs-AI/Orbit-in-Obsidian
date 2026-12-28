@@ -1,13 +1,6 @@
-export type Name = { readonly zh: string; readonly en: string };
-export type FeatureId<Module extends string = string> = `${Module}.${string}`;
-export type Solo = "hidden" | `changed: ${string}`;
-
-export type Feature<Module extends string = string> = Name & {
-  readonly id: FeatureId<Module>;
-  readonly what: string;
-  readonly solo?: Solo;
-  readonly level?: "advanced";
-};
+import type { Declaration, Feature, FeatureId, Kind, Name, OldKey, Ref, Solo } from "../../src/shared/registry.ts";
+export { command, kinds } from "../../src/shared/registry.ts";
+export type { Declaration, Feature, FeatureId, Kind, Name, OldKey, Ref, Solo };
 
 export type Survey = "content" | "discuss" | "identity" | "kernel" | "settings" | "split" | "store" | "sync" | "work";
 export type OriginId = `${Survey | "surface"}/${FeatureId}` | `inventory/${string}`;
@@ -32,6 +25,7 @@ export type Term = {
   readonly forms?: readonly string[];
   readonly values?: readonly { readonly id: string; readonly zh: string; readonly en: string }[];
   readonly mixed?: readonly { readonly name: string; readonly is: string }[];
+  readonly plain?: readonly string[];
   readonly teamOnly?: boolean;
 };
 
@@ -56,37 +50,11 @@ export type ModuleEntry = Name & {
 };
 
 export type Label = { readonly zh: string; readonly en: string };
+export type LabelEntry = Name & { readonly at?: string; readonly feature?: FeatureId };
 export type Side = "zh" | "en";
-export type Hit = { readonly id: string; readonly kind: "name" | "value" | "not" | "mixed"; readonly name: string; readonly as: string };
+export type Hit = { readonly id: string; readonly kind: "name" | "value" | "not" | "mixed" | "plain"; readonly name: string; readonly as: string };
 export type Mismatch<L extends Label> = { readonly id: string; readonly as: string; readonly is: string; readonly side: Side; readonly label: L };
 export type TeamOnlyHit<L extends Label> = { readonly id: string; readonly as: string; readonly side: Side; readonly label: L };
-
-export const kinds = [
-  "operation", "command", "setting", "record", "property", "view", "event", "fence", "link",
-] as const;
-export type Kind = typeof kinds[number];
-export type Ref = `${Kind}:${string}`;
-export type OldKey = `${"team" | "personal" | "orbit"}/${string}/${string}/${string}`;
-
-export type Declaration<F extends FeatureId = FeatureId> = (
-  | { readonly kind: "command"; readonly name?: never }
-  | { readonly kind: Exclude<Kind, "command">; readonly name?: Name }
-) & {
-  readonly id: string;
-  readonly feature: F;
-  readonly replaces?: readonly OldKey[];
-  readonly refs?: readonly Ref[];
-  readonly at?: string;
-  readonly handler?: string;
-  readonly anyFeatureModule?: true;
-};
-
-export function command<F extends FeatureId>(
-  op: { readonly kind: "operation"; readonly id: string; readonly feature: F },
-  ...replaces: OldKey[]
-): Declaration<F> & { readonly kind: "command"; readonly id: string; readonly feature: F } {
-  return replaces.length ? { kind: "command", id: op.id, feature: op.feature, replaces } : { kind: "command", id: op.id, feature: op.feature };
-}
 
 type ReplacesSpec = readonly (OldKey | { readonly key: OldKey })[];
 
@@ -122,6 +90,13 @@ export type ContractLike = {
     readonly replaces?: ReplacesSpec;
     readonly of?: { readonly id?: string; readonly name?: Name | string };
   }[];
+  readonly signals?: readonly {
+    readonly kind?: "signal";
+    readonly id: string;
+    readonly feature: FeatureId;
+    readonly name?: Name;
+    readonly replaces?: ReplacesSpec;
+  }[];
   readonly settings?: readonly {
     readonly kind?: "setting";
     readonly id: string;
@@ -143,11 +118,12 @@ export type ContractLike = {
     readonly id: string;
     readonly feature?: FeatureId;
     readonly name?: Name;
+    readonly fence?: string;
     readonly replaces?: ReplacesSpec;
     readonly to?: { readonly id?: string };
     readonly data?: unknown;
   }[];
-  readonly labels?: Readonly<Record<string, Name>>;
+  readonly labels?: Readonly<Record<string, Name & { readonly feature?: FeatureId }>>;
 };
 
 export type Module = Name & {
@@ -157,7 +133,7 @@ export type Module = Name & {
   readonly features: readonly Feature[];
   readonly things: readonly Declaration[];
   readonly refs?: readonly { readonly at: string; readonly target: Ref }[];
-  readonly labels?: readonly Name[];
+  readonly labels?: readonly LabelEntry[];
   readonly contractFile?: string;
   readonly implFile?: string;
 };

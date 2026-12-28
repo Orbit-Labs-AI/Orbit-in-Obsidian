@@ -36,22 +36,6 @@ function collectFromSourceFile(sourceFile: ts.SourceFile, ids: Set<string>): voi
   walk(sourceFile);
 }
 
-export function taggedFeatures(source: string, fileName = "test.ts"): FeatureId[] {
-  const ids = new Set<string>();
-  const api = new API();
-  try {
-    const lease = api.createSourceFile(fileName, source);
-    try {
-      collectFromSourceFile(lease.sourceFile, ids);
-    } finally {
-      lease.dispose();
-    }
-  } finally {
-    api.close();
-  }
-  return [...ids].sort() as FeatureId[];
-}
-
 export function taggedFeaturesMany(files: readonly { readonly testFile: string; readonly source: string }[]): Map<string, FeatureId[]> {
   const out = new Map<string, FeatureId[]>();
   if (!files.length) return out;
