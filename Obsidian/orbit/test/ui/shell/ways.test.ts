@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { command, contract, dialog, implement, maybe, offer, operation, Orbit, Refusal, shape, text, way, ways as point, type Module } from "../../../src/kernel/index.ts";
+import { command, contract, dialog, flag, implement, maybe, offer, operation, Orbit, Refusal, shape, text, way, ways as point, type Module } from "../../../src/kernel/index.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { arrange } from "../../../src/ui/parts/menu/lines.ts";
 import { presses } from "../../../src/ui/shell/press.ts";
 import { isUnsaid } from "../../../src/ui/shell/refusal.ts";
 import { taken } from "../../../src/ui/shell/stage.ts";
-import { goes, linesOf, oldCommand, type AnyWay, type Offers } from "../../../src/ui/shell/ways.ts";
+import { ask, linesOf, oldCommand, Ways, type AnyWay, type Offers } from "../../../src/ui/shell/ways.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 const words = (en: string) => ({ en, zh: en }), read = { feature: "t.one", what: words("What"), does: "read", agent: "may" } as const;
@@ -14,38 +14,82 @@ const plain = operation({ ...read, id: "t.plain", name: words("Plain"), input: s
 const needy = operation({ ...read, id: "t.needy", name: words("Needy"), input: shape({ title: text(9) }) });
 const lost = operation({ ...read, id: "t.lost", name: words("Lost"), input: shape({ title: text(9) }) });
 const refuse = operation({ ...read, id: "t.refuse", name: words("Refuse"), input: shape({}) });
-const ask = dialog({ id: "t.ask", feature: "t.one", name: words("Ask"), icon: "plus", size: "small", input: shape({ title: maybe(text(9)) }), main: needy });
-const of = contract({ id: "t", name: words("T"), operations: { plain, needy, lost, refuse }, gives: [ask, command(plain), command(needy), command(lost),
+const team = operation({ ...read, id: "t.team", name: words("Team"), input: shape({}), when: { workspace: "team" } });
+const secret = operation({ ...read, id: "t.secret", name: words("Secret"), input: shape({ secret: flag() }) });
+const askView = dialog({ id: "t.ask", feature: "t.one", name: words("Ask"), icon: "plus", size: "small", input: shape({ title: maybe(text(9)) }), main: needy });
+const of = contract({ id: "t", name: words("T"), operations: { plain, needy, lost, refuse, team, secret }, gives: [askView, command(plain), command(needy), command(lost), command(team),
+  ...[plain, needy, lost, team].map(one => way("ribbon", one, { id: one.id + "-sign" })), way("menu", secret, { id: "t.yes", at: "secret", input: { secret: true } }), way("menu", secret, { id: "t.no", at: "secret", input: { secret: false } }),
   way("menu", plain, { id: "t.a", at: "task", order: 2 }), way("menu", plain, { id: "t.b", at: "task", order: 1, input: { id: "fixed" } }), way("menu", lost, { id: "t.c", at: "task" }), way("menu", plain, { id: "t.d", at: "note" })] });
 const did: unknown[] = [];
 const module: Module = { of, load: async () => ({ default: implement(of, () => ({
-  operations: { plain: input => { did.push(input); }, needy: input => { did.push(input); }, lost: () => {}, refuse: () => { throw new Refusal("not-allowed", { zh: "不行", en: "No" }); } },
+  operations: { plain: input => { did.push(input); }, needy: input => { did.push(input); }, lost: () => {}, team: () => {}, secret: () => {}, refuse: () => { throw new Refusal("not-allowed", { zh: "不行", en: "No" }); } },
   gives: { "t.ask": () => {} },
 })) }) };
 
+let denied: string[] = [];
+const guard = contract({ id: "guard", guards: true });
+const guardModule: Module = { of: guard, load: async () => ({ default: implement(guard, () => ({ guard: {
+  may: ({ operation, input }) => denied.includes(operation.id) || (input as { secret?: boolean } | undefined)?.secret ? { yes: false, code: "not-allowed", says: words("The guard says no") } : { yes: true }, sees: () => true,
+} })) }) };
+const run = (found: ReturnType<typeof ask>) => { assert.ok(!(found instanceof Refusal)); return found(undefined); };
+
 async function open() {
-  const world = new World(5), mac = new Device(world, [module]), refused: unknown[] = [], opened: unknown[] = [];
-  const orbit = await world.finish(Orbit.open(mac.host(), [module], { ...mac.setup(), services: [offer(screens, {} as Screens)], refused: error => { refused.push(error); } }));
+  denied = [];
+  const world = new World(5), mac = new Device(world, [module, guardModule]), refused: unknown[] = [], opened: unknown[] = [];
+  const orbit = await world.finish(Orbit.open(mac.host(), [module, guardModule], { ...mac.setup(), services: [offer(screens, {} as Screens)], refused: error => { refused.push(error); } }));
   let all: readonly AnyWay[] = [];
   orbit.me.items(point, items => { all = items; });
   await world.finish(orbit.still());
-  const offers: Offers = { orbit, dialogs: [{ module: "t", what: ask }], open: async ({ what }, input) => { opened.push([what.id, input]); } };
+  const offers: Offers = { orbit, dialogs: [{ module: "t", what: askView }], open: async ({ what }, input) => { opened.push([what.id, input]); } };
   return { world, orbit, offers, refused, opened, all, named: (id: string) => all.find(one => one.id === id)! };
 }
 
 test("a way runs its operation, opens the dialog that asks for what is missing, or is not offered", async () => {
   const { world, offers, opened, named } = await open();
-  await world.finish(goes(offers, named("t.plain"))!(undefined));
+  await world.finish(run(ask(offers, named("t.plain"))));
   assert.deepEqual(did.splice(0), [{}]);
-  await goes(offers, named("t.needy"))!(undefined);
+  await run(ask(offers, named("t.needy")));
   assert.deepEqual(opened, [["t.ask", {}]]);
-  await world.finish(goes(offers, named("t.needy"), { title: "Now" })!(undefined));
+  await world.finish(run(ask(offers, named("t.needy"), { title: "Now" })));
   assert.deepEqual(did.splice(0), [{ title: "Now" }]);
-  assert.equal(goes(offers, named("t.lost")), null);
+  for (const [way, about, reason] of [["t.lost", undefined, "invalid"], ["t.needy", { title: 9 }, "invalid"], ["t.team", undefined, "off"]] as const) {
+    const found = ask(offers, named(way), about);
+    assert.equal(found instanceof Refusal && found.reason, reason, way);
+  }
+});
+
+test("rights are asked with exactly the input of the way, also for a menu", async () => {
+  const { offers, all, named } = await open();
+  assert.deepEqual(linesOf(offers, all, "secret", undefined, async () => {}).map(({ id }) => id), ["t.no"]);
+  const found = ask(offers, named("t.yes"));
+  assert.equal(found instanceof Refusal && found.says.en, "The guard says no");
+  assert.ok(ask(offers, named("t.needy"), { secret: true }) instanceof Refusal);
+});
+
+test("ribbon and commands stand for what is offered now, and a press that comes too late is still told", async () => {
+  const { offers, all } = await open(), commands = new Map<string, { checkCallback(asks: boolean): boolean }>(), signs = new Set<string>(), ran: string[] = [];
+  const app = { commands: { commands: {} }, hotkeyManager: {}, workspace: { leftRibbon: { removeRibbonAction() {} } } };
+  const plugin = {
+    app, manifest: { id: "orbit" }, addCommand: (one: never) => { commands.set((one as { id: string }).id, one); }, removeCommand: (id: string) => { commands.delete(id); },
+    addRibbonIcon: (_: string, name: string) => { signs.add(name); return { detach: () => { signs.delete(name); } }; },
+  };
+  const ways = new Ways(plugin as never, "en", () => offers, way => { ran.push(way.id); }), stand = () => [[...commands.keys()].sort(), [...signs].sort()];
+  ways.show(all);
+  assert.deepEqual(stand(), [["t.needy", "t.plain"], ["Needy", "Plain"]]);
+  const kept = commands.get("t.plain")!;
+  denied = ["t.plain"];
+  assert.deepEqual([kept.checkCallback(true), kept.checkCallback(false), ran], [false, true, ["t.plain"]]);
+  ways.show(all);
+  assert.deepEqual(stand(), [["t.needy"], ["Needy"]]);
+  denied = [];
+  ways.show(all);
+  assert.deepEqual(stand(), [["t.needy", "t.plain"], ["Needy", "Plain"]]);
+  ways.show([]);
+  assert.deepEqual(stand(), [[], []]);
 });
 
 test("lines of a menu keep their own names, stand in their order and know what the menu belongs to", async () => {
-  const { world, offers, all } = await open(), lines = linesOf(offers, all, "task", { id: "T-1" }, () => undefined);
+  const { world, offers, all } = await open(), lines = linesOf(offers, all, "task", { id: "T-1" }, async (way, about) => { await run(ask(offers, way, about)); });
   assert.deepEqual(arrange([...lines, ...lines]).flat().map(({ id }) => id), ["t.b", "t.a"]);
   for (const line of lines) await world.finish(Promise.resolve(line.onPress({ event: new Event("click") } as never)));
   assert.deepEqual(did.splice(0), [{ id: "T-1" }, { id: "T-1" }]);

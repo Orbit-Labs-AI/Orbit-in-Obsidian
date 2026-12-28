@@ -279,10 +279,11 @@ export class Orbit {
       ? [{ id: op.id, name: op.name, what: op.what, agent: op.agent, does: op.does, input: op.input.json, output: op.output.json }] : []);
   }
 
-  #when(when?: When): boolean {
-    return !when || (["workspace", "device", "carrier", "role"] as const).every(key => !when[key] || this.#environment[key] === when[key])
-      && (!when.module || !!this.#parts.get(when.module.id)?.on);
+  /** The first condition that does not hold here: words for the screen, never a reason to let something through. */
+  unmet(when?: When): keyof When | undefined {
+    return (["workspace", "device", "carrier", "role"] as const).find(key => when?.[key] && this.#environment[key] !== when[key]) ?? (when?.module && !this.#parts.get(when.module.id)?.on ? "module" : undefined);
   }
+  #when(when?: When): boolean { return this.unmet(when) === undefined; }
 
   #has(id: string, service: Service): boolean {
     return this.#services.has(service) && (!service.only || service.only.includes(id));
