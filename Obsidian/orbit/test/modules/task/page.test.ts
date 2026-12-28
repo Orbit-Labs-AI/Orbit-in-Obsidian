@@ -127,7 +127,7 @@ test("alone nobody is asked to accept, three agents are three, and nobody else i
   strictEqual((await open(own!)).here.next, "finish");
 });
 
-test("alone no word of the page speaks of a team, in any state and in both languages", async () => {
+test("alone no word of the page speaks of a team, in any state and in both languages", { tags: ["runtime.solo-workspace-mode"] }, async () => {
   const { on, open, make } = await desk(), [key] = await make({ title: "One" }), page = await open(key!), said = new Set<string>();
   const hear = (...names: readonly ({ readonly zh: string; readonly en: string } | undefined)[]) => { for (const one of names) if (one) said.add(`${one.en} ${one.zh}`.replace(/\{[a-z]+\}/g, "")); };
   for (const data of [...Object.values(taskItem.fields), ...taskItem.sentences.map(({ words, for: whose }) => ({ name: words, for: whose })), ...Object.values(taskItem.parts)]) if (data.for !== "team") hear("alone" in data && data.alone || data.name, "empty" in data ? data.empty : undefined);
