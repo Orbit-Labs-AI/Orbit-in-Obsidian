@@ -48,6 +48,13 @@ export function arrange(data: ItemData, parts: Readonly<Record<string, PartData>
   return { sentence, facts, main, beside, advanced, add };
 }
 
+export function ticked(text: string, { line, words, checked }: { readonly line: number; readonly words: string; readonly checked: boolean }): string | null {
+  const lines = text.split("\n"), found = /^((?:\s|>)*(?:[-*+]|\d{1,9}[.)])\s+\[)[^\]](\].*)$/s.exec(lines[line] ?? "");
+  if (!found || !found[2]!.includes(words)) return null;
+  lines[line] = `${found[1]}${checked ? "x" : " "}${found[2]}`;
+  return lines.join("\n");
+}
+
 export interface Trail { readonly among: readonly Key[]; readonly anchor: Key }
 export function along({ among, anchor }: Trail, step: 1 | -1): Key | null {
   const at = among.indexOf(anchor);

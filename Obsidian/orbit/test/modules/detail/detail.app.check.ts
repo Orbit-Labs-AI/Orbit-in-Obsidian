@@ -67,6 +67,7 @@ step("it is put into a new project by its name, and taken out again", async () =
   await hand.press("place", "Put it in a project or task");
   await hand.press("project", "Project");
   await hand.type("Guide");
+  await new Promise(done => setTimeout(done, 400));
   await hand.picture("project");
   await hand.key(...ENTER);
   await hand.until("the path names it", () => document.querySelector(".orbit-dialog-path")?.textContent?.includes("Guide"));
@@ -79,6 +80,18 @@ step("it is put into a new project by its name, and taken out again", async () =
   await hand.key(...ESCAPE);
   await hand.until("the calendar is gone", () => !document.querySelector('[role="grid"]'));
   await hand.key(...ESCAPE);
+  await hand.until("it is closed", none);
+});
+step("a box in the text is ticked where it stands, and the text keeps every other sign", async () => {
+  const text = "Before the ship leaves:\n\n- [x] count the rings\n- [ ] copy the list for **Ada**\n- [ ] send it\n", [task] = (await call("task.create", { title: "Pack the rings", description: text, due: "2027-01-06", tags: ["winter"], subtasks: [{ title: "Boxes" }, { title: "Labels", status: "in-progress" }] }) as any).tasks;
+  await call("detail.open", { item: task });
+  await hand.until("three boxes stand", () => document.querySelectorAll(".orbit-dialog input[type=checkbox]").length === 3);
+  const { x, y } = await hand.run(() => { const { left, top, width, height } = document.querySelectorAll(".orbit-dialog input[type=checkbox]")[1]!.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; });
+  await hand.click(x, y);
+  await hand.until("it is stored", async (task: string, wanted: string) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named("task.get-description"), { task })).out.text === wanted; }, task, text.replace("- [ ] copy", "- [x] copy"));
+  await new Promise(done => setTimeout(done, 400));
+  await hand.picture("boxes");
+  await hand.press("close", "Close");
   await hand.until("it is closed", none);
 });
 step("a reason that isn’t sent is kept with its task and step, offered again and never sent by itself", async () => {

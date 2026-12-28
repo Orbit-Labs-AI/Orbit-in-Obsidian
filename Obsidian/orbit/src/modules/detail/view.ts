@@ -6,7 +6,7 @@ import {
 } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
 import { Page, shownOf, type Part, type Saved } from "./page.ts";
-import { arrange, controlOf, hasValue, nameOfField } from "./rules.ts";
+import { arrange, controlOf, hasValue, nameOfField, ticked } from "./rules.ts";
 import type { Screen } from "./screen.ts";
 
 type Empty = Record<string, never>;
@@ -23,7 +23,7 @@ const words = {
   loading: ["正在打开…", "Opening…"], away: ["它还没到这台设备。连上同步后会自己出现。", "It isn’t on this device yet. It appears by itself once this device has synced."], unknown: ["找不到这一条。它可能已经删除，或者你看不到它。", "This can’t be found. It may have been deleted, or you may not be able to see it."],
   deleted: ["它已经删除，这里是它最后的内容。", "It has been deleted; this is what it said last."], failed: ["这一部分没能显示。", "This part could not be shown."],
   since: ["打开之后，别人改了：{names}。", "Since you opened it, others have changed: {names}."], seen: ["我看过了", "I have seen it"], again: ["提问之后又有变化：{what}。看过再决定。", "Something changed after the question was asked: {what}. Look at it before you decide."],
-  gone: ["现在不能这样做了，因为它的状态已经变化。", "This can’t be done any more, because its state has changed."], drop: ["先不", "Not now"], sum: ["{name}（共 {n} 项）", "{name} ({n} in all)"],
+  gone: ["现在不能这样做了，因为它的状态已经变化。", "This can’t be done any more, because its state has changed."], drop: ["先不", "Not now"], withThis: ["{name}，连同这 1 项", "{name}, with this one"], withThese: ["{name}，连同这 {n} 项", "{name}, with these {n}"], withChosen: ["{name}，连同选中的 {n} 项", "{name}, with the {n} chosen"], moved: ["这一行已经变了，请再看一次。", "This line has changed. Look at it again."],
   changed: ["“{title}”改了", "{title} changed"], came: ["“{title}”是新加的", "{title} was added"], went: ["“{title}”不在了", "{title} is gone"], many: ["还有 {n} 项", "{n} more"],
   done: ["{done} / {all}", "{done} of {all}"], up: ["上移", "Move up"], down: ["下移", "Move down"], next: ["下一条", "Next"], previous: ["上一条", "Previous"], nothing: ["还没有", "Nothing yet"],
   advanced: ["谁可以修改，以及平常用不到的内容。", "Who may change it, and what is rarely needed."], create: ["新建", "Create"], unfinished: ["“{title}”写到一半，还没有新建。", "{title} was begun and isn’t created yet."], untitled: ["没有标题的条目", "An item without a title"],
@@ -184,6 +184,12 @@ export class PageView extends View {
       const kept = screen.writing(life).text(element, {
         shape, label: at, draft: this.draft(name), base, ...(asked && { hint: asked }),
         send: async (typed, { base: from }) => screen.sent(await page.save(name, typed, (from ?? base) as Text)),
+        ...(shape === "long" && { onTick: async tick => {
+          const now = page.text(name), next = now && ticked(now.text, tick);
+          if (!next) return { failed: screen.say(words.moved) };
+          const saved = await page.save(name, next, now);
+          return "done" in saved ? { done: true, base: saved.base ?? { text: next, revision: now.revision } } : { failed: "failed" in saved ? screen.say(pair(saved.failed)) : screen.say(words.moved) };
+        } }),
       });
       let last = base.revision;
       page.writes(kept);
@@ -235,11 +241,16 @@ export class PageView extends View {
     return [
       again ? h(AlertBar, { key: "question", tone: "warn", text: fill(words.again, { what: changes }), exits: [{ label: words.seen, onPress: () => { this.page.look(); } }, { label: words.drop, onPress: drop }] })
         : fields.length > 0 && h(AlertBar, { key: "since", tone: "warn", text: fill(words.since, { names: this.fieldNames(fields) }) }),
+      along.length > 0 && sentence(pair(step.along!.name), {}),
       along.length > 0 && list<Seen>({ ...this.along(step), rows: along, ...(!step.along!.whole && { chosen: this.chosen }) }),
       !again && (step.words ? this.reason(step) : h(ActionRow, { key: "answer", label: name },
-        h(Button, { key: "yes", icon: step.icon, tone: "main", label: along.length ? fill(words.sum, { name, n: 1 + (step.along!.whole ? along.length : this.chosen.value.size) }) : name, onPress: (from: From) => this.page.confirm("", this.chosen.peek(), from.event) }),
+        h(Button, { key: "yes", icon: step.icon, tone: "main", label: this.yes(name, step), onPress: (from: From) => this.page.confirm("", this.chosen.peek(), from.event) }),
         h(Button, { key: "no", label: words.drop, onPress: drop }))),
     ];
+  }
+  yes(name: Words, { along }: Step): Words {
+    const n = !along ? 0 : along.whole ? along.items.length : this.chosen.value.size;
+    return n === 0 ? name : fill(!along!.whole ? words.withChosen : n === 1 ? words.withThis : words.withThese, { name, n });
   }
   readonly #along = new Map<string, Omit<Parameters<typeof list<Seen>>[0], "rows">>();
   along(step: Step) {

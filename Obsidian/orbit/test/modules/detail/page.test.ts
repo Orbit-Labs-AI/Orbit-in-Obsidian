@@ -75,12 +75,12 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     const [book, one, two] = await make({ title: "Book", status: "in-progress", subtasks: [{ title: "One" }, { title: "Two" }] });
     await open(book!);
     await press("Done", 0);
-    await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("Done (3 in all)"));
+    await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("Done, with these 2"));
     await screen.run((one: TaskKey) => detail.change(one, { title: "One, longer" }), one!);
     await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("Something changed after the question was asked: One, longer changed."));
-    strictEqual(await screen.run(() => document.querySelector(".orbit-dialog")!.textContent!.includes("Done (3 in all)")), false);
+    strictEqual(await screen.run(() => document.querySelector(".orbit-dialog")!.textContent!.includes("Done, with these 2")), false);
     await press("I have seen it");
-    await press("Done (3 in all)");
+    await press("Done, with these 2");
     await until((all: TaskKey[]) => all.every(key => detail.get(key)?.status === "done"), [book!, one!, two!]);
   }));
 
