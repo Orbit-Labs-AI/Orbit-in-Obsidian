@@ -11,6 +11,8 @@ import { fill, type Words } from "../../words.ts";
 import { toast } from "../toast/toast.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
+const NO_ANSWER_MS = 10_000;
+
 export type PlainKind = "words" | "literal" | "url" | "path" | "secret" | "number" | "slider" | "code";
 
 const decimalsOf = (step: number) => {
@@ -61,6 +63,7 @@ export const PlainField = component({
     copied: ["已复制", "Copied"],
     copyFallback: ["已选中文本，请按 Cmd/Ctrl+C 复制", "Selected; press Cmd/Ctrl+C to copy"],
     saveFailed: ["未能保存更改，请重试。", "Could not save; try again."],
+    noAnswer: ["保存一直没有回应。输入的内容尚未存下，仍留在这里。", "The save has not answered. What you typed is not stored yet; it stays here."],
     slider: ["{label}滑块", "{label} slider"],
     notNumber: ["请输入有效数字。", "Enter a valid number."],
     tooSmall: ["不能小于 {min}。", "Must be at least {min}."],
@@ -101,6 +104,9 @@ export const PlainField = component({
   const field = () => draft.fields.value;
   let syncing = false;
   let ended = false;
+  /** He has asked to store while a save was on its way. */
+  let again = false;
+  const unanswered = state(false);
   let timer: End | null = null;
   const cancelTimer = () => { timer?.(); timer = null; };
 
@@ -119,6 +125,7 @@ export const PlainField = component({
     if (syncing) return;
     if (bound !== boundRef) {
       boundRef = bound;
+      again = unanswered.value = false;
       draft = new Draft("plain", { value: incoming }, memoryKeep, ui.host.clock);
       return;
     }
@@ -185,10 +192,12 @@ export const PlainField = component({
       return;
     }
     if (!explicit && f.edit.peek() === null && !problem && !draft.failure.peek()) return;
+    const saving = draft;
+    if (saving.busy.peek()) { again = true; return; }
     const boundBefore = ui.props.peek().value.peek();
     let isAsync = false;
     let syncOk = false;
-    const run = draft.save(async () => {
+    const run = saving.save(async () => {
       const res = onCommit(raw);
       if (res && typeof (res as PromiseLike<unknown>).then === "function") {
         isAsync = true;
@@ -200,9 +209,16 @@ export const PlainField = component({
     if (syncOk && !isAsync && ui.props.peek().value.peek() === boundBefore && !ui.props.peek().problem) {
       syncBound(raw);
     }
+    const waits = isAsync ? ui.life.after(NO_ANSWER_MS, () => { if (draft === saving) unanswered.value = true; }) : null;
     void run.then(outcome => {
-      if (ended || (outcome !== "stored" && outcome !== "stored, but newer input waits")) return;
-      if (isAsync && ui.props.peek().value.peek() === boundBefore && !ui.props.peek().problem) syncBound(raw);
+      waits?.();
+      if (draft !== saving) return;
+      unanswered.value = false;
+      const taken = outcome === "stored" || outcome === "stored, but newer input waits";
+      if (!ended && taken && isAsync && ui.props.peek().value.peek() === boundBefore && !ui.props.peek().problem) syncBound(raw);
+      const newer = again && f.peek() !== raw;
+      again = false;
+      if (newer) commitNow(false);
     });
   };
 
@@ -293,7 +309,7 @@ export const PlainField = component({
     const f = field();
     const raw = ext ? value.value : f.value;
     const localErr = localCheck(raw);
-    const err = localErr ?? problem ?? (!ext && draft.failure.value ? ui.words("saveFailed") : undefined);
+    const err = localErr ?? problem ?? (!ext && draft.failure.value ? ui.words("saveFailed") : unanswered.value ? ui.words("noAnswer") : undefined);
     const shownChanged: ForeignEdit | undefined = changed
       ? {
         ...changed,
