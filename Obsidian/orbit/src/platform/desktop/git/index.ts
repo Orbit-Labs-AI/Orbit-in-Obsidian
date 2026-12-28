@@ -11,7 +11,7 @@ export type { Worktree } from "./worktrees.ts";
 import { Recorder, refName, type CommitInfo, type Transfer } from "./record.ts";
 import { history, lineAuthors, type HistoryOptions } from "./history.ts";
 
-export type { Commit, Edit, Hunk, ParentDiff, HistoryOptions } from "./history.ts";
+export type { Commit, Edit, Hunk, ParentDiff, HistoryOptions, LineCredit } from "./history.ts";
 
 export type { CommitInfo, Transfer } from "./record.ts";
 export { GitError } from "./process.ts";

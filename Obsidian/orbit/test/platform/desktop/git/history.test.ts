@@ -36,6 +36,10 @@ test("one walk gives whole history, exact paths, blobs, authors and an increment
   assert.deepEqual(credits.filter(c => c.path === to).sort((a, b) => a.line - b.line).map(c => c.oid), [first, last, first, first, last]);
   assert.equal(credits.find(c => c.path === from)?.oid, reused);
   assert.equal(repo.stats.starts - start, 3);
+  const combined = await all(repo.history(last, { lines: new Map([[from, [1]], [to, [1, 2, 3, 4, 5]]]) }));
+  assert.deepEqual(combined.map(c => c.oid), history.map(c => c.oid));
+  assert.deepEqual(combined.flatMap(c => c.credits ?? []), credits);
+  assert.equal(repo.stats.starts - start, 4);
 });
 
 test("a merge keeps both parent diffs and does not claim unchanged lines from a renamed branch", async t => {

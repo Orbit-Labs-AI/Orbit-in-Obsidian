@@ -6,6 +6,7 @@ export interface HistoryOptions {
   after?: string;
   paths?: readonly string[];
   hunks?: boolean;
+  lines?: ReadonlyMap<string, readonly number[]>;
   signal?: AbortSignal | undefined;
 }
 
@@ -20,7 +21,10 @@ export interface Commit {
   author: { name: string; email: string; at: number };
   message: string;
   diffs: ParentDiff[];
+  credits?: LineCredit[];
 }
+
+export interface LineCredit { path: string; line: number; oid: string; author: Commit["author"] }
 
 function parseHeader(text: string) {
   const split = text.indexOf("\n\n");
@@ -96,6 +100,10 @@ function previous(change: Edit, sources: Set<string>) {
 
 export async function* history(git: GitProcess, head: string, options: HistoryOptions = {}) {
   if (options.after) oid(options.after, head.length === 40 ? "sha1" : "sha256");
+  if (options.lines) {
+    if (options.after || options.paths) throw new GitError("invalid-input");
+    return yield* attributed(git, head, options.lines, false, options.signal);
+  }
   if (!options.paths) return yield* commits(git, head, options);
   const pending = new Map([[head, new Set(options.paths.map(pathOf))]]);
   for await (const commit of commits(git, head, options)) {
@@ -147,6 +155,16 @@ function pass(lines: Lines, path: string, target: Target) {
 }
 
 export async function* lineAuthors(git: GitProcess, head: string, wanted: ReadonlyMap<string, readonly number[]>, signal?: AbortSignal) {
+  for await (const commit of attributed(git, head, wanted, true, signal)) {
+    for (const credit of commit.credits ?? []) {
+      git.check(signal);
+      yield credit;
+    }
+  }
+}
+
+async function* attributed(git: GitProcess, head: string, wanted: ReadonlyMap<string, readonly number[]>, stopWhenResolved: boolean, signal?: AbortSignal) {
+  git.check(signal);
   const start: Lines = new Map();
   for (const [path, numbers] of wanted) {
     pathOf(path);
@@ -155,11 +173,15 @@ export async function* lineAuthors(git: GitProcess, head: string, wanted: Readon
       pass(start, path, { path, line, position: line });
     }
   }
-  if (!start.size) return;
+  if (!start.size && stopWhenResolved) return;
   const pending = new Map([[head, start]]);
   for await (const commit of commits(git, head, { hunks: true, signal })) {
     const lines = pending.get(commit.oid);
-    if (!lines) continue;
+    if (!lines) {
+      if (!stopWhenResolved) yield commit;
+      continue;
+    }
+    const credits: LineCredit[] = [];
     pending.delete(commit.oid);
     const inherited = new Map<string, Lines>();
     const diffs = commit.diffs.map(diff => ({ ...diff, sources: replaced(diff.changes), byPath: new Map(diff.changes.map(change => [change.path, change])) }));
@@ -187,7 +209,7 @@ export async function* lineAuthors(git: GitProcess, head: string, wanted: Readon
           credited = true;
           break;
         }
-        if (!credited) yield { path: target.path, line: target.line, oid: commit.oid, author: commit.author };
+        if (!credited) credits.push({ path: target.path, line: target.line, oid: commit.oid, author: commit.author });
       }
     }
     for (const [parent, next] of inherited) {
@@ -196,7 +218,9 @@ export async function* lineAuthors(git: GitProcess, head: string, wanted: Readon
         for (const [path, targets] of next) for (const target of targets) pass(other, path, target);
       } else if (next.size) pending.set(parent, next);
     }
-    if (!pending.size) return;
+    if (credits.length) commit.credits = credits;
+    yield commit;
+    if (!pending.size && stopWhenResolved) return;
   }
   if (pending.size) throw new GitError("damaged");
 }
