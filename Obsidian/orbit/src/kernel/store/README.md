@@ -5,65 +5,53 @@ English | [简体中文](README.zh-CN.md)
 > [!CAUTION]
 > This format reference was written by an agent and awaits human review.
 
-To recover the shared records, take a copy of `Orbit/log/` from every device. Keep the originals, including damaged or unfamiliar files. A rename, a timestamp and the order in which files arrived tell you nothing about which values won. Device-only records, including drafts, are in separate local storage.
+To reconstruct a workspace, copy `Orbit/log/` from every device. Keep the originals, including renamed files, damaged files and conflict copies. Records come from the lines that survive, not from file names, modification times or delivery order. Drafts and keys live outside the vault; see [the host](../../platform/host/README.md).
 
-## File bytes
+## Files and groups
 
-Paths below are relative to `Orbit/`. A writer is one run of one installation. It publishes a new file, never appends to a published file and never edits one.
+A writer is a random 12-character name for a run. Orbit publishes whole files under `log/<device>/<writer>-<first>-<last>.<sum>.jsonl` and concatenates complete files into `log/<device>/joined.<sum>.jsonl`. Positions in the writer’s output are inclusive. Cancellation stops before numbering; a failed write starts a new writer. If a write reports an error but the exact file can be read back, the write succeeded.
 
-- `log/<device>/<writer>-<first>-<last>.<sum>.jsonl` holds one batch. The device is 1 to 40 lowercase ASCII letters, digits or hyphens; the writer is 12 to 64 lowercase ASCII letters or digits. The endpoints are positive decimal positions in that writer's output, inclusive, without leading zeros. They are not an index of logical act IDs.
-- `log/<device>/joined.<sum>.jsonl` is the concatenation of whole batches. An original and a joined copy may both exist.
-- Text is UTF-8 without a byte-order mark. Each line is one JSON object followed by LF (byte 10), including the last. Before verification replace CRLF with LF and change nothing else. Each filename sum is the first 20 lowercase hexadecimal digits of SHA-256 over all those bytes. Do not reserialize JSON to verify a sum.
-- Each batch ends with a separate object: `seal` is the signing key ID, or an empty string; `of` counts the immediately preceding act lines; `sum` is the same 20-digit calculation over those lines including their final LF, excluding the closing object. When present, `sig` signs those same bytes. The host supplies the signing and trust rules. A checksum is not proof of authorship.
-- A file is at most 5,000,000 bytes or the carrier's lower limit, including the closing line. A local write stages a hidden file, flushes it, renames it and flushes the folder, or uses the host's whole-file write. Where the host cannot flush, only process termination is covered. Only the originating device retires smaller files, after reading the joined file back, finding the originals inside and getting positive confirmation for its exact path, byte count and sum. There is no time limit after which confirmation is assumed.
+Read UTF-8 without a byte-order mark. Every line ends in LF. Normalize CRLF to LF, then hash the bytes without reserializing JSON. The file name holds the first 20 lowercase hex digits of SHA-256. Each group has an independent closing line:
 
-## Three complete files
+- `of` counts the immediately preceding act lines. `sum` is the same 20-digit calculation over those lines, including their final LF, excluding the closing line.
+- `seal` is empty or the device’s base64url public key. `sig` signs `orbit/log/1`, LF and the same group bytes with Ed25519. A checksum alone proves no author. A proof can come from any intact copy.
+- The file, including the closing line, must fit both 5,000,000 bytes and the carrier’s limit. A refusal for one oversized act does not reject the next.
 
-The first act creates a task. The next replaces only its status. The last deletes what its writer had seen. The example uses synthetic data; each code block ends in LF.
-
-`log/8tgapbo75k/id72vfbkgp93-1-1.c36ddc611e25eab78ce6.jsonl`
+Here is [one whole file](../../../test/kernel/store/golden/log/b4m7tq0xvd/p3xw8n5c2rha-2-2.005d9dc909b1b37ed018.jsonl). Its act name belongs to the writer; the request digest instead gives the new comment its stable key.
 
 ```jsonl
-{"v":1,"act":"id72vfbkgp93.1","n":1,"at":"2026-01-01T00:00:00.000Z","device":"8tgapbo75k","by":{"person":"ann"},"via":"window","op":"tasks.create","do":[{"in":"tasks","id":"bnqoqb6592o739c5","made":true,"set":{"title":"Post draft","status":"open"}}]}
-{"seal":"","of":1,"sum":"5e3b157dee23a15d3d14"}
+{"v":1,"act":"p3xw8n5c2rha.2","n":5,"at":"2026-12-29T09:12:00.000Z","device":"b4m7tq0xvd","by":{"person":"gh-ben"},"via":"window","op":"comment.create","do":[{"in":"comment.comments","id":"comment:72a294ccff2e740bb22a","made":true,"seen":[],"set":{"on":"task:it12bhwxblp5xmmv","text":"Both languages, please."}}],"req":"72a294ccff2e740bb22a","sum":"77a13f71397141785cfc","out":{"comment":"comment:72a294ccff2e740bb22a"}}
+{"seal":"","of":1,"sum":"9159acde1cef703987da"}
 ```
 
-`log/8tgapbo75k/id72vfbkgp93-2-2.0355f7a72b6f637e9479.jsonl`
+Verify the [five frozen files](../../../test/kernel/store/golden/log/) with `node --test --test-timeout=20000 Obsidian/orbit/test/kernel/store/golden.test.ts` from the repository root.
 
-```jsonl
-{"v":1,"act":"id72vfbkgp93.2","n":2,"at":"2026-01-01T00:00:00.000Z","device":"8tgapbo75k","by":{"person":"ann"},"via":"window","op":"tasks.change","do":[{"in":"tasks","id":"bnqoqb6592o739c5","seen":["id72vfbkgp93.1"],"set":{"status":"doing"},"over":{"status":["id72vfbkgp93.1"]}}]}
-{"seal":"","of":1,"sum":"e0ab2cc214bcf2859b32"}
-```
-
-`log/8tgapbo75k/id72vfbkgp93-3-3.506af20d04a084a6c9a9.jsonl`
-
-```jsonl
-{"v":1,"act":"id72vfbkgp93.3","n":3,"at":"2026-01-01T00:00:00.000Z","device":"8tgapbo75k","by":{"person":"ann"},"via":"window","op":"tasks.delete","do":[{"in":"tasks","id":"bnqoqb6592o739c5","seen":["id72vfbkgp93.1","id72vfbkgp93.2"],"set":{"$gone":["id72vfbkgp93.1","id72vfbkgp93.2"]}}]}
-{"seal":"","of":1,"sum":"633cd3a25bd0ba447e38"}
-```
-
-## Decoding an act
+## Reading an act
 
 | Property | Meaning |
 | --- | --- |
-| `v`, `act`, `n` | Format 1. The ID is 12 to 64 lowercase ASCII letters or digits, a dot and 1 to 9 decimal digits without a leading zero. The causal number starts at 1, advances beyond observed numbers and saturates at 9,000,000,000,000,000. |
-| `at`, `device`, `by`, `via`, `op` | UTC ISO timestamp for display, device ID, author, entry and operation ID. The author contains `person` and optionally `agent` with `id`, optional `model` and optional `session`. Never order acts by the clock. |
-| `do` | Array of changes committed together. One missing record predecessor holds the entire act. |
-| `key`, `sum`, `out`, `writer` | Optional scoped request key, fingerprint of operation and input, answer and physical writer. A keyed act uses a digest of the key, input fingerprint, changes and answer, followed by `.1`. Treat the ID as opaque. This fingerprint is not a file checksum. |
-| `after`, `cause`, `hops`, `undoes`, `words` | Optional previous local act, triggering act, automatic step count, reversed act and report (at most 20,000 UTF-16 code units). |
+| `v`, `act`, `n` | Format 1. The act name is always `<writer>.<number>`. The reader accepts 12 to 64 lowercase letters or digits for the writer and 1 to 9 decimal digits without a leading zero for the number. The causal number advances beyond observed numbers and stops at 9,000,000,000,000,000. |
+| `at`, `device`, `by`, `via`, `op` | Display time, device, author, entry point and operation. The author has a `person` and may have an `agent` with `id`, optional `model` and optional `session`. Display time never orders values. |
+| `do` | Changes committed together. An empty array can record a request or the decision to stop waiting. |
+| `req`, `sum`, `out` | Request, operation and input digest, answer. Hash canonical JSON (RFC 8785) for `[person, agent ID or null, key]` and `[operation, input]` respectively, taking the first 20 SHA-256 hex digits. The key itself stays out of the log. A request creates `<kind>:<req>`, then `<kind>:<req>-2`, and so on. |
+| `after`, `cause`, `hops`, `undoes`, `skips`, `words` | Previous local act on the first line of a writer, triggering act, automatic step count, reversed act, missing acts that no longer block anyone, and a report of at most 20,000 UTF-16 code units. |
 
-Each change names a collection in `in` and a record in `id`. Optional `v` is the collection version, default 1. `made: true` marks creation. `seen` lists the acts holding the record's values when the author looked. `set` maps each changed path to its new JSON value. Absence means untouched; null removes a value. Split a member path at the first slash only. A list's bare path holds explicit member order. Long text is present here in full.
+A change has `in` (collection), `id` (record), `seen`, `set` and optionally `made: true`, `over`, `for` and `old`. Split a member path only at the first slash. A member key has 1 to 200 characters. A plain list member stores true, a member with content stores its value, and `$order/<field>` stores an explicit order. Long text is present in full on disk; records and alternatives expose its length.
 
 ## Reconstructing the records
 
-1. Check each file and each line separately. Keep the path and reason for anything unreadable. If a joined file fails its outer checksum, recover only complete groups verified by their closing sums. Older whole files may lack closing sums. Keep unknown properties and skip newer formats. A malformed line does not invalidate a valid neighbour in a verified file.
-2. Deduplicate by `act`, including across joined copies. Equal keyed effects count once, even for followers. If the same key names different effects, keep the dispute and refuse a retry. Among copies of one effect prefer the lower causal number, then the lexically smaller device and writer. A structurally sound act refused by the operation declarations contributes no values or events, but counts as received for dependencies.
-3. Wait for every ID in `seen`, every list in `over` and every deletion target. Meanwhile keep the last coherent record, marked incomplete with the start of the wait and the devices that sent the waiting acts. Do not infer authorship from an edit. A part that never arrives stays visible as missing.
-4. A head is a value not yet replaced. At each changed path remove exactly the heads named in `over[path]`, then add the new value. Paths in `off` only remove the named contributions. For concurrent values prefer the furthest declared state, then a person over an agent, then higher `n`, then the lexically larger act ID. Offer distinct alternatives except for quiet fields and list order. Unordered list members follow their addition order and then their key.
-5. `set.$gone` lists the acts covered by one deletion. A record lives while a head survives all deletions. An unseen edit therefore leaves a deletion to review. To withdraw a deletion, `off` names `$gone` and `over.$gone` names only the deletion being withdrawn. An approval covers just the observed heads of its declared `countsFor` fields; a later or concurrent uncovered value puts it in question.
+1. Verify groups in every log file. Recover whole groups even from damaged or renamed files, name malformed lines and skip newer formats. Deduplicate by act name. Fold arriving work with its author, without reapplying the current operation declarations.
+2. Wait for every act named by `seen`, `over` and `for` except `this` and names prefixed with `?`. Keep the last coherent state visible. An act with `skips` releases the wait everywhere but leaves the record incomplete. When a skipped act arrives, rebuild request identities and replay in dependency order, never by `n` alone.
+3. At each path, remove the heads named by `over` and add the new value, including null. A head is a value not yet replaced. `seen` names the last changes and the current `$gone` heads. A creation or content edit replaces the last changes it saw. Deletion and restoration do not.
+4. Equal work under one `req` counts once, ignoring object property order. Use the smallest `n`, then the smallest act name, for its stamp. Keep distinct work; refuse a retry if the input digests disagree. The earliest creation gives the maker. Unordered list members follow their earliest insertion.
+5. Show a valid judgement first, then the furthest state, a present list member before null, a person before an agent, higher `n` and finally the greater act name. Offer differing alternatives except for quiet fields, plain members, the list order and a person’s own entry.
+6. A judgement counts only while `for` names exactly the heads in its covered fields, including list members and order. `this` means the act itself. A deletion writes only `$gone: true`; `for.$gone["*"]` names the last changes and known gaps, each gap prefixed with `?`. One deletion must cover the whole set. A concurrent restore (`$gone: null`) or unseen work keeps the record visible with a question.
+7. Unknown values remain on disk, read as their natural value and carry an unreadable warning. A current revision may hide them by deletion, not replace or approve them. No approving or settling an incomplete record, even after stopping the wait. A late arrival invalidates a decision based on the incomplete revision.
 
-## Local storage
+## Import and local storage
 
-The device stores its checkpoint in `kernel/head.json`. It names collection images, changed rows, receipts, recognized batches, gaps, quarantines and work still due. A local `kernel/origin.<sum>` marker ties an uncheckpointed group to this installation; the marker can go after that evidence is in the checkpoint. Copying a writer label alone does not transfer responsibility for its future acts.
+An import writes one old record per act. In `old`, `from` names the source and `place` the file. Both in `old` and in its optional `made`, an unknown `by` or `at` is absent. The importer signs as itself. `old.sum` hashes canonical `[place, by or null, at or null, made or null, values]` in the same 20-digit form. The request uses `["", null, "old:<from>:<id>:<old.sum>"]`. Only supply `previous` to `takeOver` for a proven predecessor in that source. It is not a line property. Without it an import adds but cannot replace, certify or delete.
 
-`kernel/device.<collection>` contains the device-only records. Back up these files separately: the shared log cannot restore them. Like a collection image, each is a JSON object with `paths`, `stamps`, `rows`, optional `last` (stamp index), and warning counts `newer` and `refused`. Indices start at 0. Each row is `[id, madeIndex, lastIndex, fields, deletions]`. Fields alternate a path index and a list of alternating stamp indices and values. An array in a value slot wraps `[value, seen, length, unreadable]`, with nulls for absent metadata; `$apart` denotes text held separately in a shared act. A device-only image stores the actual text in that slot because there is no shared act. Deletions are pairs of act ID and an object with `stamp` and `seen`.
+The local `kernel/head.json` checkpoint names images, file ranges, request identities, waits, warnings and work still due. An origin marker identifies a group until the checkpoint records it. Shared records rebuild from the log. Device collections in `kernel/device.<collection>` need their own backup. Private-log writes remain unavailable.
+
+Retire originals only after reading back their exact bytes in the joined file and confirming delivery elsewhere, or when the carrier explicitly says there is none. An app-only disk also needs a later run at least one hour after joining. If no carrier can prove delivery, keep the small files.
