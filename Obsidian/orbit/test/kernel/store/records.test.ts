@@ -141,12 +141,14 @@ test("live updates name exactly the changed rows and long text stays out of the 
 });
 
 test("device-only drafts survive restart, evict only older drafts and never reach a shared log", async () => {
-  const drafts = collection({ id: "notes.drafts", feature: "notes.draft", key: { id: text(40) }, fields: { title: text(100) }, place: "device", most: 2 });
+  const drafts = collection({ id: "notes.drafts", feature: "notes.draft", key: { id: text(40) }, fields: { title: text(100), body: long(5000) }, place: "device", most: 2 });
   const a = await open(1);
-  for (const key of ["one", "two", "three"]) await decide(a, tx => tx.create(drafts, { title: key }, { key }), drafts);
+  for (const key of ["one", "two", "three"]) await decide(a, tx => tx.create(drafts, { title: key, body: "Draft " + key }, { key }), drafts);
   assert.equal(a.files().length, 0);
   const b = await open(2, { disk: a.disk.fork(), local: a.local.fork() });
   await b.store.load(drafts);
   assert.deepEqual([...b.store.lookUp.all(drafts)].map(row => row.id), ["two", "three"]);
   assert.equal((await b.store.history(drafts, "two")).length, 0);
+  assert.equal((await b.store.archive.text(drafts, "two", "body")).text, "Draft two");
+  assert.equal((await b.store.archive.texts(drafts, ["three"], "body")).get("three"), "Draft three");
 });
