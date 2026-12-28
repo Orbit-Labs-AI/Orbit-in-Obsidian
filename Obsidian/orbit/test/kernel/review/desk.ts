@@ -1,5 +1,5 @@
 import {
-  byPerson, collection, contract, event, implement, looking, maybe, moment, one, operation, setting, shape, text, whole, writes,
+  byPerson, collection, contract, event, implement, list, looking, maybe, moment, one, operation, setting, shape, text, whole, writes,
   type Caller, type Context, type Module, type Orbit,
 } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -21,6 +21,7 @@ export const vote = operation({ ...base("vote"), does: "write", agent: "may", sa
 export const count = operation({ ...base("count"), does: "write", agent: "may", says: () => "count", input: given, writes: [writes(notes, { fields: ["count"] })] });
 export const init = operation({ ...base("init"), does: "write", agent: "may", says: () => "init", input: given, writes: [writes(notes, { fields: ["count"] })] });
 export const clear = operation({ ...base("clear"), does: "write", agent: "may", says: () => "clear", input: given, writes: [writes(notes, { fields: ["count"] })] });
+export const trash = operation({ ...base("trash"), does: "read", agent: "may", input: shape({}), output: list(text(300), 20) });
 export const erase = operation({ ...base("erase"), does: "write", agent: "may", says: () => "erase", input: given, writes: [writes(notes, { delete: true })] });
 export const fetchTitle = operation({ ...base("fetch"), does: "write", agent: "may", says: () => "fetch", input: given, writes: [writes(notes, { fields: ["title"] })] });
 export const send = operation({ ...base("send"), does: "reach", agent: "may", says: () => "send", input: given, output: text(100) });
@@ -29,7 +30,7 @@ export const counted = event({ id: "desk.counted", feature: "desk.notes", name: 
 export const size = setting({ id: "desk.size", feature: "desk.notes", name: words("size"), what: words("size"), type: whole(0, 100000), normal: 0, for: "person", level: "main" });
 export const desk = contract({
   id: "desk", name: words("desk"), collections: [notes], settings: [size],
-  operations: { add, rename, finish, accept, stamp, vote, count, init, clear, erase, fetchTitle, send },
+  operations: { add, rename, finish, accept, stamp, vote, count, init, clear, trash, erase, fetchTitle, send },
 });
 export const hang = { look: undefined as undefined | (() => Promise<unknown>), send: undefined as undefined | (() => Promise<string>) };
 export const deskModule: Module = { of: desk, load: async () => ({ default: implement(desk, () => ({ operations: {
@@ -42,6 +43,7 @@ export const deskModule: Module = { of: desk, load: async () => ({ default: impl
   count: (tx, { id }) => tx.change(notes, id, { count: (tx.need(notes, id).count ?? 0) + 1 }),
   init: (tx, { id }) => { if (tx.need(notes, id).count == null) tx.change(notes, id, { count: 1 }); },
   clear: (tx, { id }) => tx.change(notes, id, { count: null } as any),
+  trash: async (_, eye) => [...eye.deletedOf(notes)].map(note => note.title),
   erase: (tx, { id }) => tx.delete(notes, id),
   fetchTitle: looking({ look: async () => hang.look ? await hang.look() : "fetched", do: (tx, { id }: { id: string }, title) => tx.change(notes, id, { title: title as string }) }) as any,
   send: { run: async () => hang.send ? await hang.send() : "sent" },

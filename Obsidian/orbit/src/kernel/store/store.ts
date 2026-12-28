@@ -98,6 +98,7 @@ export class Store {
     nameOf: key => this.nameOf(key),
     get: (of, id) => this.table(of).get(id) as any,
     deleted: (of, id) => this.table(of).deleted(id) as any,
+    deletedOf: of => this.table(of).deletedOf() as any,
     all: of => this.table(of).all() as any,
     fate: (of, id) => {
       const table = this.table(of), fate = table.fate(id);

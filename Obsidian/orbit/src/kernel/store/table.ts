@@ -185,7 +185,10 @@ export class Table {
     const row = this.rows.get(id);
     return row && !this.#hidden(row) ? row.shown ?? this.#record(id) : undefined;
   }
-  deleted(id: string): Rec<any> | undefined { return this.fate(id) === "deleted" ? this.#record(id) : undefined; }
+  deleted(id: string): Rec<any> | undefined {
+    const row = this.rows.get(id);
+    return row && this.#hidden(row) ? this.#record(id) : undefined;
+  }
   #record(id: string): Rec<any> | undefined {
     const row = this.rows.get(id);
     if (!row) return undefined;
@@ -193,7 +196,7 @@ export class Table {
     const open: Open[] = [], from = this.missing(id), found: Record<string, unknown> = Object.create(null);
     if (from.length || row.holes?.size) open.push({ is: "incomplete", waiting: from.length, since: from.map(x => x.since).sort()[0] ?? row.last.at, from: [...new Set(from.map(x => x.device))].sort() });
     const gone = this.heads(id, GONE);
-    if (this.fate(id) !== "deleted") for (const h of gone) if (h.value) open.push({ is: "deleted-unseen", wrote: h.stamp, since: this.#since(id, h) });
+    if (!this.#hidden(row)) for (const h of gone) if (h.value) open.push({ is: "deleted-unseen", wrote: h.stamp, since: this.#since(id, h) });
     const lists = new Map<string, [string, unknown][]>();
     for (const path of [...row.heads.keys()].sort()) {
       if (path === GONE) continue;
@@ -229,8 +232,16 @@ export class Table {
     const about = { of: this.of.id, revision: this.revision(id), made: row.made ?? row.last, last: row.last, private: this.#order.personal.has(row.last.act), open };
     return row.shown = freeze({ [Object.keys(this.of.key)[0]!]: id, ...found, $: about }) as Rec<any>;
   }
+  #ids(): string[] {
+    return this.#ordered ??= [...this.rows.values()].sort((a, b) => created(a.made ?? a.last, b.made ?? b.last) || (a.id < b.id ? -1 : 1)).map(row => row.id);
+  }
+  *deletedOf(): Iterable<Rec<any>> {
+    for (const id of this.#ids()) {
+      const found = this.deleted(id); if (found) yield found;
+    }
+  }
   *all(): Iterable<Rec<any>> {
-    for (const id of this.#ordered ??= [...this.rows.values()].sort((a, b) => created(a.made ?? a.last, b.made ?? b.last) || (a.id < b.id ? -1 : 1)).map(row => row.id)) {
+    for (const id of this.#ids()) {
       const found = this.get(id); if (found) yield found;
     }
   }

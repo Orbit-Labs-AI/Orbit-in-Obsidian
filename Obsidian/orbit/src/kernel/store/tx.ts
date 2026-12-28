@@ -80,6 +80,11 @@ export class Tx {
   }
   fate<C extends AnyCollection>(of: C, key: KeyOf<C>) { return this.#read(key) ? this.#store.lookUp.fate(of, key) : "unknown"; }
   deleted<C extends AnyCollection>(of: C, key: KeyOf<C>) { return this.#read(key) ? this.#store.lookUp.deleted(of, key) : undefined; }
+  *deletedOf<C extends AnyCollection>(of: C) {
+    this.#check();
+    const table = this.#store.table(of);
+    for (const row of this.#store.lookUp.deletedOf(of)) if (this.#store.visible(this.by, table.key(row as Rec<any>))) yield row;
+  }
   wrote<C extends AnyCollection>(of: C, key: KeyOf<C>, field: FieldOf<C>, member?: string) { return this.#read(key) ? this.#store.lookUp.wrote(of, key, field, member) : null; }
   get<C extends AnyCollection>(of: C, id: KeyOf<C>): Rec<C> | undefined {
     this.#check();

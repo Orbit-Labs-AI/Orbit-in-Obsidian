@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { agree, stopWaiting, collection, contract, questions, flag, implement, list, maybe, operation, resolveConflict, shape, text, undo, updateSettings, writes, type Module } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
-import { accept, add, base, count, desk, deskModule, drive, erase, finish, notes, rename, settle, stamp, start, title, vote, words } from "./desk.ts";
+import { accept, add, base, count, desk, deskModule, drive, erase, finish, notes, rename, settle, stamp, start, title, trash, vote, words } from "./desk.ts";
 
 const helper = { person: "ada", agent: { id: "helper" } };
 const guard = (rule: { may?: (asked: any) => any; sees?: (by: any, of: any, key: string) => boolean }): Module => {
@@ -52,6 +52,18 @@ test("an agent allowed to edit but not see a task gets missing, including a nest
   await assert.rejects(world.finish(agent.call(rename, { id: hidden, title: "changed" }, { expect })), { code: "missing" });
   await assert.rejects(world.finish(agent.call(move, { hidden, visible }, { expect })), { code: "missing" });
   assert.deepEqual([title(orbit, visible), title(orbit, hidden)], ["first", "secret"]);
+});
+
+test("only the owner can enumerate trash and only for records the caller may see", async () => {
+  let hidden = "";
+  const { world, orbit, me, make } = await start([guard({ sees: (by, _, key) => !by.agent || key !== hidden })]);
+  hidden = await make("secret");
+  const visible = await make("visible");
+  await make("live");
+  for (const id of [hidden, visible]) await world.finish(me.call(erase, { id }, { expect: me.get(notes, id)!.$.revision }));
+  assert.deepEqual([...me.deletedOf(notes)], []);
+  assert.deepEqual((await world.finish(me.call(trash, {}))).out, ["secret", "visible"]);
+  assert.deepEqual((await world.finish(orbit.as(helper, "agent").call(trash, {}))).out, ["visible"]);
 });
 
 test("R13 finishing by mistake can be undone", async () => {

@@ -68,7 +68,7 @@ export async function open(seed: number, setup: Setup = {}, preload = true) {
   const orbit = await Orbit.open({
     disk, local, clock, hash: async s => hash(s), ...(setup.carrier && { carrier: setup.carrier }), ...(setup.sent && { carrier: carrier(setup.sent) }), ...(setup.keys && { keys: setup.keys }),
     random: length => Array.from({ length }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[pick(36)]).join(""),
-  }, [...modules, ...extra], { person, services: [offer(notes, pages)] });
+  }, [...modules, ...extra], { workspace: { kind: "solo", name: "" }, person, services: [offer(notes, pages)] });
   const { store, me } = orbit;
   await orbit.caughtUp();
   await orbit.still();

@@ -234,6 +234,12 @@ export class Gate {
         return allowed(of, id) ? row : undefined;
       },
       deleted: (of, id) => !signal.aborted && this.#store.visible(by, id) && owns?.(of) ? lookUp.deleted(of, id) : undefined,
+      deletedOf: function* (of) {
+        if (signal.aborted || !owns?.(of)) return;
+        observe?.(of.id);
+        const key = Object.keys(of.key)[0]!;
+        for (const row of lookUp.deletedOf(of)) if (allowed(of, (row as Record<string, string>)[key]!)) yield row;
+      },
       nameOf: key => this.#store.nameOf(key, allowed),
       get: (of, id) => allowed(of, id) ? lookUp.get(of, id) : undefined,
       all: function* (of) {
