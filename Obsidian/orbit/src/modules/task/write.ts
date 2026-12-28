@@ -143,8 +143,9 @@ export function writes(work: Work): Writes {
       const start = new Set<TaskKey>();
       for (const key of keys) {
         const row = need(tx, key);
-        if (!status || Object.keys(set).length) check(tx, row, "update");
-        if (status) {
+        const transition = status && status !== row.status;
+        if (!transition || Object.keys(set).length) check(tx, row, "update");
+        if (transition) {
           if (closed(row)) refuse("closed");
           const action = row.status === "in-review" ? "send-back" : status === "todo" ? row.status === "in-progress" ? "pause" : "plan" : status === "backlog" ? "put-off" : "start";
           check(tx, row, action);
@@ -153,7 +154,7 @@ export function writes(work: Work): Writes {
         const links = set.prerequisites?.add?.filter(link => !row.prerequisites.includes(link));
         if (links?.length) added.set(key, links);
         if (set.related?.add?.includes(key)) refuse("circle");
-        tx.change(tasks, key, { ...set, ...(status && !start.has(key) && { status }) });
+        tx.change(tasks, key, { ...set, ...(transition && !start.has(key) && { status }) });
         for (const other of set.related?.remove ?? []) {
           if (!other.startsWith("task:")) continue;
           const end = tx.get(tasks, other as TaskKey);

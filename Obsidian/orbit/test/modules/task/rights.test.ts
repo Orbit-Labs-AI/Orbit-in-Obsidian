@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { nameOfAssignee, steps, taskRights, tasks, type Assignee, type Task, type TaskAction } from "../../../src/contracts/task.ts";
-import { allows, assignments, stored, type Held } from "../../../src/modules/task/rights.ts";
+import { allows, assignments, eligible, stored, type Held } from "../../../src/modules/task/rights.ts";
 import { acceptance, acceptorOf, concerns, heldOf, type Who } from "../../../src/shared/held.ts";
 
 const agentOf = (person: string, agent = "alphaino"): Assignee => ({ to: "agent", person: person, agent: agent });
@@ -77,4 +77,11 @@ test("the maker can repair a missing asker without replacing a known one", () =>
     assert.ok(allows(action, { person: "gh-alice" }, held({ editing: "asker", askedBy: null })));
     assert.ok(!allows(action, { person: "gh-alice" }, held({ editing: "asker", askedBy: "gh-bob" })));
   }
+});
+
+test("undo can check who may judge a result independently of whether the task can be submitted now", () => {
+  const done = held({ status: "done" });
+  assert.ok(eligible("accept", { person: "gh-alice" }, done));
+  assert.ok(!allows("accept", { person: "gh-alice" }, done));
+  assert.ok(!eligible("accept", { person: "gh-alice", agent: "alpha" }, done));
 });

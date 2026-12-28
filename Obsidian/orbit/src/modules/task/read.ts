@@ -118,7 +118,7 @@ async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfil
   }).sort(ordered);
   const text = words?.text ?? "";
   const { title, status, priority, start, due, estimate, archived } = row;
-  const waiting = index.waiting(key);
+  const waiting = !part || part === "waiting" ? index.waiting(key) : [];
   const result: TaskProfile = {
     task: key, revision: row.$.revision,
     fields: part ? null : {
@@ -134,8 +134,16 @@ async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfil
     assignees: page(input, "assignees", () => held.assignees.map(row => ({ row, place: nameOfAssignee(row) }))),
     subtasks: page(input, "subtasks", () => lines(index.children.get(key)), true),
     dependents: page(input, "dependents", () => lines(index.dependents.get(key)), true),
-    waiting: page(input, "waiting", () => waiting.map(row => ({ row, place: JSON.stringify(row.on === "circle" ? [row.on, row.tasks[0]] :
-      [row.through, row.on, row.on === "prerequisite" ? row.key : row.on === "start" ? row.day : null]) })).sort(ordered), true),
+    waiting: page(input, "waiting", () => {
+      const seen = new Map<string, number>();
+      return waiting.map(row => {
+        const origin = row.on === "circle" ? [row.on, row.tasks[0]] :
+          [row.through, row.on, row.on === "prerequisite" ? row.key : row.on === "start" ? row.day : null];
+        const name = JSON.stringify(origin), occurrence = (seen.get(name) ?? 0) + 1;
+        seen.set(name, occurrence);
+        return { row, place: JSON.stringify([...origin, occurrence]) };
+      }).sort(ordered);
+    }, true),
     related: page(input, "related", () => [...index.related.get(key) ?? []].flatMap(at => {
       const task = index.rows.get(at as TaskKey);
       const other = task ? { title: task.title, state: task.status === "done" ? "finished" as const : task.status === "canceled" ? "canceled" as const : "open" as const } : work.other(at, eye);

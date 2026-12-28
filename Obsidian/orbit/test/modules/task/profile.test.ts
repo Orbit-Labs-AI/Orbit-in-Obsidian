@@ -175,3 +175,21 @@ test("default ranks append within a project or sibling group in input order, inc
   assert.ok(ranks.every((rank, n) => !n || rank > ranks[n - 1]!));
   assert.equal(ranks[0].slice(0, 9), alice.get(key).rank.slice(0, 9));
 });
+
+test("a page boundary never hides an unresolved wait or exposes its key", async () => {
+  const prerequisites = Array.from({ length: 12 }, (_, i) => `task:unknown-${i}`);
+  const { alice, key } = await two({ prerequisites });
+  const first: TaskProfile = (await alice.me(getTask, { task: key })).out;
+  assert.equal(first.waiting.rows.length, 10);
+  assert.ok(first.waiting.more);
+  const second: TaskProfile = (await alice.me(getTask, { task: key, part: "waiting", after: first.waiting.more })).out;
+  assert.equal(second.waiting.rows.length, 2);
+  assert.equal(second.waiting.more, null);
+  assert.ok(!JSON.stringify([first.waiting, second.waiting]).includes("unknown-"));
+});
+
+test("saving a form with the existing status is not a second transition", async () => {
+  const { alice, key } = await two();
+  await alice.me(updateTask, { tasks: [key], status: "todo", set: { title: "Updated" } });
+  assert.deepEqual([alice.get(key).title, alice.get(key).status], ["Updated", "todo"]);
+});
