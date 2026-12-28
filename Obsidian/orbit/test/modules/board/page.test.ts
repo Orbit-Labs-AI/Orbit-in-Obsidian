@@ -7,7 +7,7 @@ import { serve } from "../../ui/kit/serve.ts"
 
 interface Known { status: string; due: string | null; title: string; project: string | null; parent: string | null; priority: string; archived: boolean; assignees: number }
 declare const board: {
-  readonly errors: string[]; readonly waiting: { readonly size: number }; readonly keys: ReadonlyMap<string, string>
+  readonly orbit: { readonly problems?: readonly unknown[] }; readonly errors: string[]; readonly waiting: { readonly size: number }; readonly keys: ReadonlyMap<string, string>
   get(id: string): Known; all(): readonly { title: string; status: string; parent: string | null }[]; change(id: string, set: object): Promise<null>; show(input?: object): Promise<void>; end(): void
 }
 type Ask = { readonly data?: string; readonly view?: BoardView; readonly team?: true; readonly lang?: "en"; readonly size?: readonly [number, number, boolean?] }
@@ -33,7 +33,7 @@ async function until<A extends unknown[]>(screen: Screen, what: string, test: (.
     if (await screen.run(test, ...all).catch(() => false)) return
     await new Promise(done => setTimeout(done, 40))
   }
-  throw new Error(`never came: ${what}\n${(await screen.run(() => document.body.innerText)).slice(0, 900)}`)
+  throw new Error(`never came: ${what} ${JSON.stringify(await screen.run(() => ({ title: document.querySelector("h2")?.innerText, foot: document.querySelector(".orbit-foot-line")?.textContent, layers: [...document.querySelectorAll(".orbit-layer")].map(one => one.textContent!.slice(0, 300)), errors: board.errors?.slice(0, 5), problems: board.orbit?.problems?.slice(-3).map(String) })).catch(String))}`)
 }
 class Page {
   readonly screen: Screen
@@ -72,22 +72,23 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
   }))
 
   test("a press on a count shows exactly so many, a second one all again; what is hidden is said in the foot", { timeout: 40_000 }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "list" } }, async page => {
-    const before = await page.titles(), count = await page.screen.run(() => Number([...document.querySelectorAll<HTMLElement>(".orbit-filter-chip")].find(one => one.innerText.startsWith("Overdue"))!.innerText.match(/\d+/)![0]))
+    const shown = (count: number) => document.querySelector(".orbit-foot-line")!.textContent!.startsWith(`${count} shown`), before = await page.screen.run(() => parseInt(document.querySelector(".orbit-foot-line")!.textContent!)), count = await page.screen.run(() => Number([...document.querySelectorAll<HTMLElement>(".orbit-filter-chip")].find(one => one.innerText.startsWith("Overdue"))!.innerText.match(/\d+/)![0]))
     await page.press("Overdue", ".orbit-page-controls")
     await page.until("only those", (count: number) => document.querySelectorAll(".orbit-list-line[data-kind=row]").length === count, count)
+    ok(await page.screen.run(shown, count))
     ok((await page.text()).includes("left out by filters"))
     await page.press("Overdue", ".orbit-page-controls")
-    await page.until("all again", (count: number) => document.querySelectorAll(".orbit-list-line[data-kind=row]").length === count, before.length)
+    await page.until("all again", shown, before)
   }))
 
   test("a click opens the dialog, New task the empty one", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list" } }, async page => {
     const [first] = await page.titles()
     await page.screen.click(await page.screen.at(`${lineOf(first!)} .orbit-list-words`))
-    await page.until("the dialog", () => document.querySelector("[role=dialog]"))
+    await page.until("the dialog", () => document.querySelector(".orbit-dialog"))
     await page.screen.key("Escape")
-    await page.until("closed", () => !document.querySelector("[role=dialog]"))
+    await page.until("closed", () => !document.querySelector(".orbit-dialog"))
     await page.press("New task", ".orbit-page-tools")
-    await page.until("an empty dialog", () => document.querySelector("[role=dialog]"))
+    await page.until("an empty dialog", () => document.querySelector(".orbit-dialog"))
   }))
 
   test("the state changes at the word in the row, the foot says so, and Mod+Z takes it back", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list" } }, async page => {
@@ -102,7 +103,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
   }))
 
   test("a card is dragged into another column in one act and Undo in the foot brings it back; Done names the open subtasks first", { timeout: 40_000 }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "columns" } }, async page => {
-    const middle = (id: string) => page.screen.at(`${lineOf(page.key(id))} .orbit-columns-name`), lane = (name: string) => page.screen.run((name: string) => { const box = document.querySelector(`[data-lane="${name}"]`)!.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + Math.min(box.height / 2, 200) } }, name)
+    const name = (id: string) => `${lineOf(page.key(id))} .orbit-columns-name`, middle = async (id: string) => { await page.screen.at(name(id)); await page.screen.rest(200); return page.screen.at(name(id)) }, lane = (name: string) => page.screen.run((name: string) => { const box = document.querySelector(`[data-lane="${name}"]`)!.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + Math.min(box.height / 2, 200) } }, name)
     const id = await page.screen.run(() => [...board.keys].find(([id, key]) => board.get(id).status === "todo" && !board.all().some(one => one.parent === key) && document.querySelector(`[data-id="item:0:${key}"]`))![0])
     await page.screen.drag(await middle(id), await lane("in-progress"))
     await page.is(id, "status", "in-progress")

@@ -1,6 +1,6 @@
 import { boardView, looks, taskKind, todayParts, updateLook, type BoardView, type Chip, type Filter, type ItemRow, type Layout, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
 import { items as itemPages, type Act, type ItemCode } from "../../../contracts/detail.ts"
-import { amongOf, openItem, openNew } from "../../../contracts/detail.ts"
+import { amongOf, openItem, openNew, showing } from "../../../contracts/detail.ts"
 import { projects as projectRecords, type Project } from "../../../contracts/project.ts"
 import { statuses, taskItem, tasks as taskRecords, updateTask, type Assignee, type Status, type Task, type TaskKey } from "../../../contracts/task.ts"
 import { Refusal, undo, type ActId, type Revision, type Screen, type Stay } from "../../../kernel/index.ts"
@@ -111,6 +111,11 @@ export class Board {
     this.shown = derived(() => this.tasks.value && (drawn = boardRows(this.tasks.value.items, this.source.value, this.asked.value, drawn)))
     this.counts = derived(() => tally(this.tasks.value?.items ?? [], this.source.value, this.asked.value, { chips: Object.fromEntries(this.chips().map(([id, chip]) => [id, chip.filters])), fields: ["project", "status", "assignees"] }))
     this.values = derived(() => tally(this.tasks.value?.items ?? [], this.source.value, this.asked.value, { fields: ["status", "project", "priority", "assignees"] }).values)
+
+    stay.on(showing, ({ item, open }) => {
+      const row = !open && this.shown.peek()?.rows.find(row => row.kind === "item" && !row.context && row.id === item)
+      if (row) screen.el.querySelector<HTMLElement>(`[data-id="${ground.win.peek().CSS.escape(row.key)}"]`)?.focus({ preventScroll: true })
+    })
 
     const save = () => { void stay.call(updateLook, { place, changed: this.view.peek() }) }
     let waits: (() => void) | null = null, first = true
