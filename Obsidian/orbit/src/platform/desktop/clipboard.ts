@@ -1,4 +1,4 @@
-import type { ClipboardData } from "../services/contract.ts";
+import type { ClipboardData } from "../../contracts/services.ts";
 
 export function createDesktopClipboardWriter(): ((data: ClipboardData) => Promise<void>) | undefined {
   return async (data: ClipboardData) => {
