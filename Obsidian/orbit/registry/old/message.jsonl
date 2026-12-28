@@ -1,0 +1,35 @@
+{"old":"discuss/message.addresses","to":"message.recipients"}
+{"old":"discuss/message.agent-board","to":"message.agent-reads","why":"It never gets its person’s or another agent’s messages, whatever it asks for; mentions, to-dos and edits come from the inbox."}
+{"old":"discuss/message.agent-detail","to":"message.with-context"}
+{"old":"discuss/message.agent-identities","to":"message.recipients"}
+{"old":"discuss/message.agent-only","to":"message.for-agents"}
+{"old":"discuss/message.agent-post","to":"message.write"}
+{"old":"discuss/message.board","to":"message.board"}
+{"old":"discuss/message.board-read","to":"message.archive"}
+{"old":"discuss/message.deduplicate","to":"message.once","why":"Today the second message disappears without a word when it differs."}
+{"old":"discuss/message.expand","to":"message.board"}
+{"old":"discuss/message.filters","to":"message.find"}
+{"old":"discuss/message.inbox-notices","to":"message.in-inbox"}
+{"old":"discuss/message.late-addresses","to":"message.old-messages","why":"dev.23 wrote a notice to a person and one to his agent alike; without its address file the reader made it one for the person (core-06)."}
+{"old":"discuss/message.notice-form","to":"message.write"}
+{"old":"discuss/message.notice-links","to":"message.with-context"}
+{"old":"discuss/message.pending","to":"message.outcome"}
+{"old":"discuss/message.retention","to":"message.shown-until"}
+{"old":"discuss/message.system","why":"Each module now says its own matter in the inbox, and system.release-announcements verifies releases; a notice that calls itself Orbit’s proves nothing."}
+{"old":"discuss/message.withdraw-record","to":"message.withdraw"}
+{"old":"identity/identity.agent-address","to":"message.recipients"}
+{"old":"identity/message.address-record","to":"message.old-messages","why":"dev.23 wrote a notice to a person and one to his agent alike; without its address file the reader made it one for the person (core-06)."}
+{"old":"identity/message.agent-context","to":"message.with-context"}
+{"old":"identity/message.agent-inbox","to":"message.agent-reads","why":"It never gets its person’s or another agent’s messages, whatever it asks for; mentions, to-dos and edits come from the inbox."}
+{"old":"identity/message.agent-read","to":"message.archive"}
+{"old":"identity/message.agent-send","to":"message.write"}
+{"old":"identity/message.agent-withdraw","to":"message.withdraw"}
+{"old":"identity/message.co-senders","to":"message.co-senders","why":"Comes with a team’s messages, the second slice (message.md, part 11). Today a name counts at once, although its owner never said a word."}
+{"old":"identity/message.recipient-picker","to":"message.recipients"}
+{"old":"kernel/message.bridge-board","to":"message.agent-reads","why":"It never gets its person’s or another agent’s messages, whatever it asks for; mentions, to-dos and edits come from the inbox."}
+{"old":"kernel/message.bridge-notice","to":"message.write"}
+{"old":"kernel/message.bridge-review","to":"message.report"}
+{"old":"work/board.notice-actions","to":"message.archive"}
+{"old":"work/board.notices-tab","to":"message.board"}
+{"old":"work/message.compose","to":"message.write"}
+{"old":"work/message.withdraw","to":"message.withdraw"}
