@@ -37,6 +37,31 @@
     border-inline-start: 1px solid var(--orbit-line);
   }
 
+  .orbit-columns-edge {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: calc(-0.5em - 7px);
+    z-index: 2;
+    inline-size: 14px;
+    cursor: col-resize;
+    touch-action: none;
+  }
+
+  .orbit-columns-edge:hover::after,
+  .orbit-columns[data-pulling] .orbit-columns-edge:active::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 6px;
+    inline-size: 2px;
+    background: var(--orbit-here);
+  }
+
+  .orbit-columns[data-pulling],
+  .orbit-columns[data-pulling] * {
+    cursor: col-resize;
+  }
+
   .orbit-columns-top {
     display: flex;
     align-items: center;

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { shares, type Part } from "../../src/ui/parts/table/widths.ts";
+import { shares } from "../../src/ui/parts/table/widths.ts";
+import type { Part } from "../../src/ui/widths.ts";
 
 const note: Part = { need: 13, least: 6.5 }, state: Part = { need: 5, least: 5 }, who: Part = { need: 8, least: 6.5 }, due: Part = { need: 10, least: 10 }, all = [note, state, who, due];
 const whole = (room: number, ...more: [{ fixed?: boolean; title?: number }?]) => { const { title, facts } = shares(all, room, ...more); return { title: Math.round(title * 10) / 10, facts: facts.map(width => Math.round(width * 10) / 10), over: Math.round((title + facts.reduce((sum, width) => sum + width, 0) - room) * 10) / 10 }; };

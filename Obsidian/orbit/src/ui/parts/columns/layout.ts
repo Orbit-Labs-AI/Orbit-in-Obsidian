@@ -1,8 +1,9 @@
 import type { Entries } from "../../entries.ts";
 import { keysOf } from "../../outline.ts";
+import { giveWay } from "../../widths.ts";
 
-/** Lengths in letters, so that larger type behaves like a narrower board. */
-export const TRACK = 16, WIDEST = 27, GAP = 1, STRIP = 3, SINGLE = 34;
+/** Lengths in letters, so that larger type behaves like a narrower board. Down to LEAST a person can make a column by hand. */
+export const TRACK = 16, WIDEST = 27, GAP = 1, STRIP = 3, SINGLE = 34, LEAST = 12;
 /** Room needed for one readable column beside the rest as strips. */
 export const fitRoom = (lanes: number) => Math.max(SINGLE, TRACK + Math.max(0, lanes - 1) * (STRIP + GAP));
 /** So many parts of one card are drawn before somebody asks for the others. */
@@ -94,27 +95,72 @@ export type Want = {
   readonly cards: number;
   /** In letters. */
   readonly high: number;
+  /** The width that a person has given it, in letters. */
+  readonly own?: number;
 };
 
 /** Whether one column has more right to stand open than the other: what a person opened last, then what stands open, then what holds more. */
 export const first = (a: Want, b: Want) => a.used !== b.used ? a.used > b.used : a.stood !== b.stood ? a.stood : a.rows > b.rows;
 
+type Sized = Pick<Want, "id" | "own">;
+/** What the open columns have, without the strips. */
+const placeOf = (lanes: readonly Sized[], open: readonly Sized[], room: number) => room - (lanes.length - open.length) * (STRIP + GAP);
+const isSized = <T extends Sized>(lane: T): lane is T & { readonly own: number } => lane.own !== undefined;
+/** The columns that a person has sized: as wide as he left them; where the others would have no room to be read, they give way alike. */
+function kept(open: readonly Sized[], place: number): ReadonlyMap<string, number> {
+  const sized = open.filter(isSized), parts = sized.map(({ own }) => ({ need: own, least: Math.min(own, TRACK) }));
+  const widths = giveWay(parts, place - (open.length - 1) * GAP - (open.length - sized.length) * TRACK) ?? parts.map(part => part.least);
+  return new Map(sized.map((lane, index) => [lane.id, widths[index]!]));
+}
+
 /**
  * How many tracks each column gets; 0 is a strip. Nothing ever lies outside of the place: columns that have no room become strips,
  * first those that nobody has opened and that hold least. What room is left goes to the columns that are higher than the view.
+ * A strip takes no room by itself from a column that a person has sized, and such a column has a second track only when both can be as wide as any.
  */
 export function share(lanes: readonly Want[], room: number, tall: number): ReadonlyMap<string, number> {
   let open = lanes.filter(lane => lane.open);
-  const tracks = () => Math.floor((room - (lanes.length - open.length) * (STRIP + GAP) + GAP) / (TRACK + GAP));
-  while (open.length > 1 && tracks() < open.length) {
-    const goes = open.reduce((least, lane) => first(least, lane) ? lane : least);
-    open = open.filter(lane => lane !== goes);
+  const shut = (some: readonly Want[]) => { const goes = some.reduce((least, lane) => first(least, lane) ? lane : least); open = open.filter(lane => lane !== goes); };
+  while (open.length > 1 && open.length * (TRACK + GAP) - GAP > placeOf(lanes, open, room)) shut(open);
+  while (open.some(isSized) && open.reduce((sum, lane) => sum + (lane.own ?? TRACK) + GAP, -GAP) > placeOf(lanes, open, room)) {
+    const coming = open.filter(lane => !isSized(lane) && !lane.stood && !lane.used);
+    if (!coming.length) break;
+    shut(coming);
   }
-  const shares = new Map(lanes.map(lane => [lane.id, open.includes(lane) ? 1 : 0]));
-  for (let free = tracks() - open.length; free > 0; free -= 1) {
-    const [next] = open.filter(lane => lane.high / shares.get(lane.id)! > tall && shares.get(lane.id)! < lane.cards).sort((a, b) => b.high / shares.get(b.id)! - a.high / shares.get(a.id)!);
-    if (!next) break;
-    shares.set(next.id, shares.get(next.id)! + 1);
-  }
+  const shares = new Map(lanes.map(lane => [lane.id, open.includes(lane) ? 1 : 0])), widths = kept(open, placeOf(lanes, open, room)), free = open.filter(lane => !isSized(lane));
+  const more = (some: readonly Want[]) => some.filter(lane => lane.high / shares.get(lane.id)! > tall && shares.get(lane.id)! < lane.cards).sort((a, b) => b.high / shares.get(b.id)! - a.high / shares.get(a.id)!)[0];
+  const give = (some: readonly Want[], tracks: number) => {
+    for (let next = more(some); next && tracks > 0; next = more(some), tracks -= 1) shares.set(next.id, shares.get(next.id)! + 1);
+  };
+  give(free, Math.floor(([...widths.values()].reduce((rest, width) => rest - width - GAP, placeOf(lanes, open, room)) + GAP) / (TRACK + GAP)) - free.length);
+  for (const lane of open) if (isSized(lane)) give([lane], Math.floor((widths.get(lane.id)! + GAP) / (WIDEST + GAP)) - 1);
   return shares;
+}
+
+export const widestOf = (tracks: number) => tracks * (WIDEST + GAP) - GAP;
+/** How wide each open column is with its tracks, and the room beside them that no column takes. */
+export function spread(lanes: readonly Sized[], tracks: ReadonlyMap<string, number>, room: number): { readonly widths: ReadonlyMap<string, number>; readonly spare: number } {
+  const countOf = (lane: Sized) => tracks.get(lane.id) ?? 0, open = lanes.filter(countOf), place = placeOf(lanes, open, room), widths = new Map(kept(open, place));
+  let rest = [...widths.values()].reduce((left, width) => left - width, place - (open.length - 1) * GAP), some = open.filter(lane => !isSized(lane));
+  while (some.length) {
+    const each = rest / some.reduce((sum, lane) => sum + countOf(lane), 0), full = some.filter(lane => each * countOf(lane) >= widestOf(countOf(lane)));
+    for (const lane of full.length ? full : some) { const width = Math.min(each * countOf(lane), widestOf(countOf(lane))); widths.set(lane.id, width); rest -= width; }
+    some = full.length ? some.filter(lane => !full.includes(lane)) : [];
+  }
+  return { widths, spare: Math.max(0, rest) };
+}
+
+/**
+ * The line after column `at` goes by so many letters: what one side gains the other gives, room that nobody has first, then the nearest column.
+ * With `shuts`, a column that has nothing left to give becomes a strip when it is pulled half over.
+ */
+export function pull(from: readonly number[], spare: number, at: number, by: number, shuts: boolean): { readonly widths: readonly number[]; readonly shut: readonly number[] } {
+  const widths = [...from], shut: number[] = [], right = by > 0, order = [...from.keys()], givers = right ? order.slice(at + 1) : order.slice(0, at + 1).reverse(), takes = right ? at : at + 1;
+  let lack = Math.abs(by), taken = right ? Math.min(spare, lack) : 0;
+  const give = (one: number, much: number) => { widths[one]! -= much; lack -= much; taken += much; };
+  lack -= taken;
+  for (const one of givers) give(one, Math.min(lack, Math.max(0, widths[one]! - LEAST)));
+  if (shuts) for (const one of givers) if (lack >= LEAST / 2 && shut.length < from.length - 1) { shut.push(one); give(one, widths[one]! - STRIP); }
+  if (takes < widths.length) widths[takes]! += taken;
+  return { widths, shut };
 }

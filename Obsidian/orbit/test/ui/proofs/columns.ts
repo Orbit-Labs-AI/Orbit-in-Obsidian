@@ -281,6 +281,62 @@ export const columns: readonly Proof[] = [
     await screen.rest(40);
     assert.deepEqual([await screen.run(log), await screen.run(said), await screen.run(() => orbit.errors.slice())], [[], "没有移动", []]);
   } },
+  { name: "the line after a column gives it the width that a person wants: by pointer, by key, kept by its owner, and never outside of the place", async run({ screen }) {
+    await screen.size(1100, 700);
+    await screen.run(() => {
+      const names = ["校对", "Recalculate the autumn body-condition index for five affected shorebird species", "核对二零二六年秋季环志数据里缺少环号的记录，能从照片认出的补上"], widths = orbit.state<Readonly<Record<string, number>>>({});
+      const list = Array.from({ length: 24 }, (_, index) => ({ id: `t${index}`, title: names[index % 3]!, lane: "abc"[index % 3]! }));
+      orbit.stand("board", () => orbit.columns({ label: ["看板", "Board"], place: "wide", empty: ["空", "Empty"], rows: list, id: r => r.id, name: r => r.title, facts: [], lane: r => r.lane, widths, lanes: [{ id: "a", name: ["甲", "A"] }, { id: "b", name: ["乙", "B"] }, { id: "c", name: ["丙", "C"] }, { id: "done", name: ["完", "Done"], folded: true }] }), "height:500px;width:1040px;overflow:auto");
+      Object.assign(window, { held: { widths } });
+    });
+    await screen.rest(90);
+    const seen = () => { const box = document.querySelector("#board")!, wide = (lane: string) => Math.round(document.querySelector(`.orbit-columns-lane[data-lane="${lane}"]`)?.getBoundingClientRect().width ?? 0); return { a: wide("a"), b: wide("b"), c: wide("c"), outside: box.scrollWidth > box.clientWidth, kept: Object.keys((held as unknown as { widths: { value: object } }).widths.value).sort().join() }; };
+    const line = (lane: string) => screen.at(`.orbit-columns-edge[data-line="${lane}"]`), first = await screen.run(seen);
+    assert.ok(Math.abs(first.a - first.b) <= 1 && Math.abs(first.b - first.c) <= 1 && first.kept === "" && !first.outside, JSON.stringify(first));
+
+    const edge = await line("a");
+    await screen.drag(edge, { x: edge.x + 60, y: edge.y });
+    await screen.rest(60);
+    const pulled = await screen.run(seen);
+    assert.ok(Math.abs(pulled.a - first.a - 60) <= 1 && Math.abs(first.b - pulled.b - 60) <= 1 && Math.abs(pulled.c - first.c) <= 1 && !pulled.outside, JSON.stringify([first, pulled]));
+    assert.equal(pulled.kept, "a,b");
+
+    const there = await line("a");
+    await screen.drag(there, { x: there.x - 90, y: there.y }, { drop: false });
+    await screen.key("Escape");
+    await screen.mouse("mouseReleased", there);
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(seen), pulled, "Escape puts it back");
+
+    await screen.run(() => document.querySelector<HTMLElement>('.orbit-columns-lane[data-lane="c"] .orbit-columns-head')!.focus());
+    await screen.key("Shift+ArrowRight"); await screen.key("Shift+ArrowRight");
+    await screen.rest(40);
+    const keyed = await screen.run(seen);
+    assert.ok(Math.abs(keyed.c - pulled.c - 32) <= 2 && Math.abs(keyed.a - pulled.a) <= 34 && !keyed.outside, `the last column takes from the one before it: ${JSON.stringify([pulled, keyed])}`);
+    assert.match(await screen.run(said) ?? "", /^“丙”宽 \d+ 个字$/);
+
+    const far = await line("a");
+    await screen.drag(far, { x: far.x + 400, y: far.y });
+    await screen.rest(80);
+    const shut = await screen.run(seen);
+    assert.ok(shut.b === 0 && shut.c > 0 && shut.a > keyed.a + 100 && !shut.outside, `pulled over it, a column is a strip: ${JSON.stringify(shut)}`);
+    await screen.click(await screen.at('.orbit-columns-strip[data-lane="b"]'));
+    await screen.rest(80);
+    assert.ok((await screen.run(seen)).b >= 16 * 16 - 1, "and comes back at a click");
+
+    for (const lane of ["a", "b"]) { await screen.run((lane: string) => { document.querySelector(`.orbit-columns-edge[data-line="${lane}"]`)!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); }, lane); await screen.rest(50); }
+    const even = await screen.run(seen);
+    assert.ok(Math.abs(even.a - first.a) <= 1 && Math.abs(even.b - first.b) <= 1 && even.kept === "", JSON.stringify(even));
+
+    await screen.run(() => { (held as unknown as { widths: { value: unknown } }).widths.value = { a: 40 }; });
+    for (const width of [1040, 820, 620, 420]) {
+      await screen.run((width: number) => { document.querySelector<HTMLElement>("#board")!.style.width = `${width}px`; }, width);
+      await screen.rest(80);
+      const now = await screen.run(seen);
+      assert.ok(!now.outside, `${width}: ${JSON.stringify(now)}`);
+      if (width === 420) assert.equal(await screen.run(() => document.querySelector(".orbit-columns-edge")), null, "nothing to size where one column is shown");
+    }
+  } },
   { name: "an explicit empty-ID lane still includes rows whose lane is unknown so total counts match rows", async run({ screen }) {
     await screen.run(() => {
       const items = [{ id: "1", lane: "a" }, { id: "2", lane: "b" }, { id: "3", lane: "lost" }];

@@ -1,5 +1,5 @@
-/** Lengths in letters. */
-export type Part = { readonly need: number; readonly least: number };
+import { giveWay, type Part } from "../../widths.ts";
+
 export type Shares = { readonly title: number; readonly facts: readonly number[] };
 
 /** What of a title can still be read, and how much room the facts keep beside it. */
@@ -18,8 +18,6 @@ export function shares(facts: readonly Part[], room: number, { fixed = false, ti
   const needs = facts.map(fact => fact.need), sum = needs.reduce((all, need) => all + need, 0);
   const good = Math.min(title || goodTitle(room), titleCap(room, sum));
   if (room - sum >= good) return { title: room - sum, facts: needs };
-  const least = fixed ? good : Math.min(TITLE_LEAST, good), give = good - least + facts.reduce((all, fact) => all + fact.need - fact.least, 0), lack = good + sum - room;
-  if (lack > give) return { title: good, facts: needs };
-  const part = lack / give, shared = facts.map(fact => fact.need - part * (fact.need - fact.least));
-  return { title: room - shared.reduce((all, width) => all + width, 0), facts: shared };
+  const shared = giveWay([{ need: good, least: fixed ? good : Math.min(TITLE_LEAST, good) }, ...facts], room)?.slice(1);
+  return shared ? { title: room - shared.reduce((all, width) => all + width, 0), facts: shared } : { title: good, facts: needs };
 }
