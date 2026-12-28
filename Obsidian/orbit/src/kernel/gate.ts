@@ -5,7 +5,7 @@ import type { Host } from "./store/host.ts";
 import { collection, type AnyCollection, type Archive, type Look, type Revision } from "./store/record.ts";
 import { Refusal, text, type Words } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
-import { agree, questions, resolveConflict, stopWaiting, undo } from "./own.ts";
+import { agree, expired, questions, resolveConflict, stopWaiting, undo } from "./own.ts";
 import { freeze, GONE, ORDER, same } from "./store/table.ts";
 import { reviewed, Tx } from "./store/tx.ts";
 import type { Work } from "./work.ts";
@@ -201,6 +201,11 @@ export class Gate {
   }
 
   sees(by: By, of: Collection<any>, id: string): boolean {
+    if (of === questions) {
+      const key = questions.key.key.check(id);
+      const row = key.ok && this.#store.lookUp.get(questions, key.value);
+      if (!row || row.by.person !== by.person || (by.agent && by.agent.id !== row.by.agent?.id) || expired(row.at, this.#host.clock.now())) return false;
+    }
     return this.#guards.every(home => {
       if (!home.on) return true;
       try {
@@ -561,7 +566,8 @@ export class Gate {
     const id = "question:" + await this.#store.hash(plan.seal), table = this.#store.table(questions);
     if (table.get(id)) return;
     const set = { by, operation: operation.id, says: plan.says, plan, at: new Date(now).toISOString() };
-    await this.#store.commit({ by, via: "automatic", op: operation.id, do: [table.change(id, set, true)] }, signal);
+    const obsolete = [...this.#store.lookUp.all(questions)].filter(row => expired(row.at, now)).map(row => table.change(row.key, { [GONE]: true }));
+    await this.#store.commit({ by, via: "automatic", op: operation.id, do: [...obsolete, table.change(id, set, true)] }, signal);
   }
 
   async #look(work: Promise<unknown> | AsyncGenerator<unknown, unknown, void>, call: Call<any, any>, alive?: () => void): Promise<unknown> {
