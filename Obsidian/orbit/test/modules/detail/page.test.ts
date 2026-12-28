@@ -57,7 +57,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     const [alone] = await make({ title: "Alone" }), [waits] = await make({ title: "Waits", prerequisites: [alone] }), wide = () => screen.run(() => Math.round(document.querySelector(".orbit-dialog")!.getBoundingClientRect().width));
     const shown = async (item: TaskKey) => { await open(item); await until(() => getComputedStyle(document.querySelector(".orbit-dialog")!).visibility === "visible"); await screen.rest(250); const now = await wide(); return now; };
     const close = async () => { await screen.key("Escape"); await until(() => !document.querySelector(".orbit-dialog")); };
-    const byKeys = async (...keys: string[]) => { await screen.run(() => { [...document.querySelectorAll<HTMLElement>(".orbit-dialog button")].find(one => /move/i.test(one.getAttribute("aria-label") ?? ""))!.focus(); }); for (const key of keys) await screen.key(key); await screen.rest(60); };
+    const byKeys = async (...keys: string[]) => { await screen.run(() => { document.querySelector<HTMLElement>(".orbit-dialog-move button")!.focus(); }); for (const key of keys) await screen.key(key); await screen.rest(60); };
     const [last] = await make({ title: "Alone as well" });
     strictEqual(await shown(last!), 640);
     await byKeys("ArrowRight", "ArrowDown");
