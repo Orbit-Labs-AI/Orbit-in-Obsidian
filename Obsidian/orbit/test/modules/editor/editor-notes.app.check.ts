@@ -424,7 +424,9 @@ export async function runEditorNotesAppCheck() {
       ),
     );
     await popoutHand.key("Escape", "Escape", 27);
+    await popoutHand.until("@ suggest menu closes inside popout window", () => !document.querySelector(".suggestion-container .suggestion-item"));
     await popoutHand.key("Backspace", "Backspace", 8);
+    await new Promise(r => setTimeout(r, 80));
     await hand.run(() => {
       (window as any).__orbitPopoutLeaf?.detach();
       delete (window as any).__orbitPopoutLeaf;
