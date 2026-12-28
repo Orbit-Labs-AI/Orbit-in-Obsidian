@@ -81,7 +81,7 @@ function readTimeZone(): string {
 }
 
 function readFontSize(borrowed: BorrowedReport, doc: Document | undefined): number {
-  const configured = borrowed.get("vaultConfig")?.getConfig("baseFontSize");
+  const configured = borrowed.read("vaultConfig", vault => vault.getConfig("baseFontSize"));
   if (typeof configured === "number" && Number.isFinite(configured) && configured > 0) return configured;
   if (doc?.body && typeof getComputedStyle === "function") {
     const parsed = parseFloat(getComputedStyle(doc.body).fontSize);
@@ -103,7 +103,7 @@ export function createObsidianSurroundings(options: {
   const windows = new Map<Window, { stop: AbortController; observer: MutationObserver | undefined }>();
 
   const readCarrier = (): Surroundings["carrier"] => {
-    if (borrowed.get("syncPlugin")?.enabled) return "obsidian-sync";
+    if (borrowed.read("syncPlugin", sync => sync.enabled)) return "obsidian-sync";
     if (detectGit?.()) return "git";
     return null;
   };
@@ -164,30 +164,24 @@ export function createObsidianSurroundings(options: {
     entry.stop.abort();
   };
 
-  if (typeof window !== "undefined") attachWindow(window);
-
-  const refs: EventRef[] = [
-    app.workspace.on("css-change", () => { controller.refresh(); }),
-    app.workspace.on("window-open", (_wsWin, win) => {
-      attachWindow(win);
-      controller.refresh();
-    }),
-    app.workspace.on("window-close", (_wsWin, win) => {
-      detachWindow(win);
-      controller.refresh();
-    }),
-  ];
-
-  clock.woke(() => { controller.refresh(); }, signal);
-
-  let disposed = false;
+  const refs: EventRef[] = [];
   const dispose = () => {
-    if (disposed) return;
-    disposed = true;
-    for (const ref of refs) app.workspace.offref(ref);
+    for (const ref of refs.splice(0)) app.workspace.offref(ref);
     for (const win of [...windows.keys()]) detachWindow(win);
   };
   signal.addEventListener("abort", dispose, { once: true });
+
+  if (typeof window !== "undefined") attachWindow(window);
+  refs.push(app.workspace.on("css-change", () => { controller.refresh(); }));
+  refs.push(app.workspace.on("window-open", (_wsWin, win) => {
+    attachWindow(win);
+    controller.refresh();
+  }));
+  refs.push(app.workspace.on("window-close", (_wsWin, win) => {
+    detachWindow(win);
+    controller.refresh();
+  }));
+  clock.woke(() => { controller.refresh(); }, signal);
 
   return {
     service: controller.service,

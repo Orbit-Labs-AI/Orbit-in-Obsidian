@@ -167,6 +167,36 @@ async function leaving(host) {
   });
 }
 
+async function failedStartup(host) {
+  const result = await host.eval(async () => {
+    const { createServices } = app.plugins.plugins.orbit;
+    const pending = new Set();
+    const cases = [];
+    for (const interrupt of ["modify", "window-open", "editor"]) {
+      const on = name => {
+        if (name === interrupt) throw Error(name);
+        const ref = { name };
+        pending.add(ref);
+        return ref;
+      };
+      const offref = ref => pending.delete(ref);
+      const broken = {
+        isMobile: app.isMobile,
+        vault: { adapter: app.vault.adapter, getAllLoadedFiles: () => [], on, offref },
+        workspace: { on, offref },
+      };
+      try {
+        await createServices({ app: broken, registerEditorExtension: () => { throw Error("editor"); } });
+      } catch (error) {
+        cases.push([error.message, pending.size]);
+      }
+    }
+    return cases;
+  });
+  assert.deepEqual(result, [["modify", 0], ["window-open", 0], ["editor", 0]]);
+  return result;
+}
+
 async function workerChecks(host) {
   const result = await host.eval(async () => {
     const { workers } = app.plugins.plugins.orbit.services;
@@ -247,7 +277,11 @@ try {
   await writeFile(join(probe, "src/main.ts"), `
     import OrbitPlugin from "./runtime.ts";
     import { leaving } from "./platform/services/contract.ts";
-    export default class extends OrbitPlugin { leavingSignal = leaving; }
+    import { createHostServices } from "./platform/services/obsidian.ts";
+    export default class extends OrbitPlugin {
+      leavingSignal = leaving;
+      createServices = createHostServices;
+    }
   `);
   writePlugin(join(config, "plugins", "orbit"), await buildPlugin(probe));
   const host = new Host(device, { log: console.log });
@@ -261,6 +295,7 @@ try {
     results.edit = await committedInput(host);
     results.leaving = await leaving(host);
     results.worker = await workerChecks(host);
+    results.partial = await failedStartup(host);
     await host.eval(async () => {
       const plugin = app.plugins.plugins.orbit;
       await app.plugins.disablePlugin("orbit");
@@ -272,6 +307,7 @@ try {
     await host.waitFor(origin => performance.timeOrigin !== origin && window.app?.workspace?.layoutReady, [before], { timeout: 30000, label: "phone emulation" });
     await enable(host);
     results.phoneWorker = await workerChecks(host);
+    results.phonePartial = await failedStartup(host);
     results.net = await phoneNet(host);
   } finally {
     console.log("Device race observations:", JSON.stringify(results));

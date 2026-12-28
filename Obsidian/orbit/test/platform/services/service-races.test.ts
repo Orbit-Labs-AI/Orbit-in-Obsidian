@@ -106,17 +106,23 @@ test("a missing service delivers its actual bilingual explanation to the module"
 
 test("when the borrowed font preference stops working the rest of the host still loads", () => {
   const lifetime = new AbortController();
+  let reads = 0;
   const app = {
-    vault: { getConfig() { throw Error("obsolete preference"); } },
+    vault: { getConfig() { reads++; throw Error("obsolete preference"); } },
     workspace: { on: () => ({}), offref: () => {} },
   } as unknown as App;
   try {
+    const borrowed = probeBorrowed(app, { desktop: false });
     const controller = createObsidianSurroundings({
-      app, borrowed: probeBorrowed(app, { desktop: false }), signal: lifetime.signal,
+      app, borrowed, signal: lifetime.signal,
       clock: new Device(new World(24), []).clock, emit: () => {}, getLanguage: () => "en",
     });
     assert.equal(controller.service.language, "en");
     assert.ok(controller.service.fontSize > 0);
+    controller.refresh();
+    assert.equal(reads, 1);
+    assert.ok(borrowed.missing.includes("vaultConfig"));
+    assert.equal(borrowed.has("vaultConfig"), false);
   } finally {
     lifetime.abort();
   }

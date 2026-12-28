@@ -2,7 +2,7 @@ import { EditorView } from "@codemirror/view";
 import type { Extension, StateField } from "@codemirror/state";
 import { editorInfoField, getLanguage, MarkdownView, Platform, type App, type FileSystemAdapter } from "obsidian";
 import { offer, type Module, type Orbit, type Service, type Setup } from "../../kernel/index.ts";
-import { probeBorrowed, type BorrowedReport, type DesktopProbes } from "../borrowed.ts";
+import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
 import { clock as createClock } from "../host/clock.ts";
 import { createSignalBridge, type SignalBridge } from "./bridge.ts";
 import { createObsidianClipboard } from "./clipboard.ts";
@@ -40,11 +40,6 @@ export interface HostServicesRuntime {
   dispose(): Promise<void>;
 }
 
-export function isDesktopApp(app: App): boolean {
-  const info = app as App & { isMobile?: boolean };
-  return !Platform.isMobile && !info.isMobile;
-}
-
 function pageInput(files: ObsidianFilesController): Extension {
   const pending = new WeakMap<EditorView, InputEvent>();
   return [
@@ -73,22 +68,32 @@ function pageInput(files: ObsidianFilesController): Extension {
   ];
 }
 
-export async function createHostServices(options: {
+interface HostServicesOptions {
   readonly registerEditorExtension: (extension: Extension) => void;
   readonly app: App;
   readonly person?: string;
-}): Promise<HostServicesRuntime> {
-  const { app } = options;
-  const desktop = isDesktopApp(app);
-  const lifetime = new AbortController();
-  const { signal } = lifetime;
+}
 
-  let probes: DesktopProbes = {};
+export async function createHostServices(options: HostServicesOptions): Promise<HostServicesRuntime> {
+  const lifetime = new AbortController();
+  try {
+    return await prepareServices(options, lifetime);
+  } catch (error) {
+    lifetime.abort();
+    throw error;
+  }
+}
+
+async function prepareServices(options: HostServicesOptions, lifetime: AbortController): Promise<HostServicesRuntime> {
+  const { app } = options;
+  const { signal } = lifetime;
+  const borrowed = probeBorrowed(app, { desktop: false });
+  const desktop = !Platform.isMobile && !borrowed.get("appMobileFlag");
   let detectGit: (() => boolean) | undefined;
   let defaultCwd: string | undefined;
   if (desktop) {
     const desktopProbes = await import("../desktop/probes.ts");
-    probes = await desktopProbes.probeDesktopInternals();
+    borrowed.checkDesktop(await desktopProbes.probeDesktopInternals());
     const adapter = app.vault.adapter as Partial<FileSystemAdapter>;
     if (typeof adapter.getBasePath === "function") {
       const basePath = adapter.getBasePath();
@@ -97,7 +102,6 @@ export async function createHostServices(options: {
     }
   }
 
-  const borrowed = probeBorrowed(app, { desktop, probes });
   const bridge = createSignalBridge();
   const time = createClock(window, document, signal);
 
@@ -108,8 +112,6 @@ export async function createHostServices(options: {
     ...(options.person !== undefined ? { person: options.person } : {}),
     signal,
   });
-
-  options.registerEditorExtension(pageInput(filesCtrl));
 
   const surroundingsCtrl = createObsidianSurroundings({
     app,
@@ -184,6 +186,7 @@ export async function createHostServices(options: {
     await orbit.part(bridge.module.of.id).start();
   }
 
+  options.registerEditorExtension(pageInput(filesCtrl));
   return {
     desktop,
     borrowed,

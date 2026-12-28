@@ -157,6 +157,9 @@ export interface BorrowedReport {
   readonly checked: readonly BorrowedId[];
   readonly available: readonly BorrowedId[];
   readonly missing: readonly BorrowedId[];
+  checkDesktop(probes: DesktopProbes): void;
+  disable(id: BorrowedId): void;
+  read<K extends BorrowedId, V>(id: K, use: (member: BorrowedMap[K]) => V): V | undefined;
   has(id: BorrowedId): boolean;
   get<K extends BorrowedId>(id: K): BorrowedMap[K] | undefined;
   explain(id: BorrowedId): Words;
@@ -165,29 +168,32 @@ export interface BorrowedReport {
 export function probeBorrowed(app: unknown, options: { readonly desktop: boolean; readonly probes?: DesktopProbes }): BorrowedReport {
   const found = new Map<BorrowedId, unknown>();
   const checked: BorrowedId[] = [];
-  const available: BorrowedId[] = [];
-  const missing: BorrowedId[] = [];
-  const probes = options.probes ?? {};
-  for (const entry of BORROWED) {
-    if (entry.desktopOnly && !options.desktop) continue;
-    checked.push(entry.id);
-    let value: unknown;
-    try {
-      value = entry.read(app, probes);
-    } catch {
-      value = undefined;
+  const check = (desktop: boolean, probes: DesktopProbes) => {
+    for (const entry of BORROWED) {
+      if (entry.desktopOnly !== desktop || checked.includes(entry.id)) continue;
+      checked.push(entry.id);
+      try {
+        const value = entry.read(app, probes);
+        if (value !== undefined) found.set(entry.id, value);
+      } catch {
+        found.delete(entry.id);
+      }
     }
-    if (value !== undefined) {
-      found.set(entry.id, value);
-      available.push(entry.id);
-    } else {
-      missing.push(entry.id);
-    }
-  }
+  };
+  check(false, {});
+  if (options.desktop) check(true, options.probes ?? {});
   return {
     checked,
-    available,
-    missing,
+    get available() { return checked.filter(id => found.has(id)); },
+    get missing() { return checked.filter(id => !found.has(id)); },
+    checkDesktop: probes => check(true, probes),
+    disable(id) { found.delete(id); },
+    read(id, use) {
+      const member = this.get(id);
+      if (member === undefined) return;
+      try { return use(member); }
+      catch { this.disable(id); return undefined; }
+    },
     has: id => found.has(id),
     get: <K extends BorrowedId>(id: K) => found.get(id) as BorrowedMap[K] | undefined,
     explain(id) {
@@ -205,6 +211,7 @@ export async function switchTheme(report: BorrowedReport, name: string): Promise
     await api.readThemes();
     api.setTheme(name);
   } catch {
+    report.disable("customCss");
     throw new Refusal("off", report.explain("customCss"));
   }
 }

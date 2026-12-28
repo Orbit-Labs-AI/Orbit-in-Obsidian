@@ -1,4 +1,4 @@
-import type { App, EventRef } from "obsidian";
+import type { App } from "obsidian";
 import type { Clock, Moment } from "../../kernel/index.ts";
 import type { Leaving } from "./contract.ts";
 
@@ -85,11 +85,14 @@ export function createLeavingController(options: {
 }
 
 export function bindObsidianLeaving(app: App, controller: LeavingController, signal: AbortSignal): () => void {
-  const refs: EventRef[] = [
-    app.workspace.on("window-close", () => {
-      void controller.trigger();
-    }),
-  ];
+  const ref = app.workspace.on("window-close", () => { void controller.trigger(); });
+  let disposed = false;
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    app.workspace.offref(ref);
+  };
+  signal.addEventListener("abort", dispose, { once: true });
   const trigger = () => { void controller.trigger(); };
   const onVisibility = () => {
     if (typeof document !== "undefined" && document.hidden) void controller.trigger();
@@ -101,12 +104,5 @@ export function bindObsidianLeaving(app: App, controller: LeavingController, sig
     document.addEventListener("freeze", trigger, { signal });
     document.addEventListener("visibilitychange", onVisibility, { signal });
   }
-  let disposed = false;
-  const dispose = () => {
-    if (disposed) return;
-    disposed = true;
-    for (const ref of refs) app.workspace.offref(ref);
-  };
-  signal.addEventListener("abort", dispose, { once: true });
   return dispose;
 }

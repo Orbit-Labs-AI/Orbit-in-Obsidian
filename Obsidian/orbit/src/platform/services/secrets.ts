@@ -65,8 +65,11 @@ export function createSecrets(backend: SecretBackend, deleter?: SecretDeleteApi)
 }
 
 export function createObsidianSecrets(app: App, borrowed: BorrowedReport): Secrets | undefined {
-  const storage = (app as App & { secretStorage?: Partial<SecretBackend> }).secretStorage;
-  if (!storage || typeof storage.getSecret !== "function" || typeof storage.setSecret !== "function") {
+  let storage: Partial<SecretBackend> | undefined;
+  try {
+    storage = app.secretStorage;
+    if (typeof storage?.getSecret !== "function" || typeof storage.setSecret !== "function") return undefined;
+  } catch {
     return undefined;
   }
   return createSecrets(
@@ -74,6 +77,14 @@ export function createObsidianSecrets(app: App, borrowed: BorrowedReport): Secre
       getSecret: id => storage.getSecret!(id),
       setSecret: (id, secret) => storage.setSecret!(id, secret),
     },
-    borrowed.get("secretStorageDelete"),
+    {
+      deleteSecret(id) {
+        const removed = borrowed.read("secretStorageDelete", api => {
+          api.deleteSecret(id);
+          return true;
+        });
+        if (!removed) storage.setSecret!(id, "");
+      },
+    },
   );
 }
