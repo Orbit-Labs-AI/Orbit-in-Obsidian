@@ -5,17 +5,18 @@ import type {
   ConnectApiKeyRequest,
   DeviceForm,
   ModelHostPort,
-  PiAnyModel,
-  PiCatalogue,
-  PiChatModel,
-  PiClassifierModel,
-  PiImageModel,
-  PiProvider,
   ProviderPolicyConfig,
   RevokeAccountResult,
   SecretStorageKind,
   StartSignInRequest,
 } from "../../../src/modules/model/index.ts";
+import type {
+  PiAnyModel,
+  PiChatModel,
+  PiClassifierModel,
+  PiImageModel,
+  ProviderSnapshot,
+} from "../../../src/shared/model/catalogue.ts";
 
 export const SAMPLE_MODELS = {
   openaiChat: {
@@ -23,16 +24,8 @@ export const SAMPLE_MODELS = {
     name: "GPT-5.4",
     api: "openai-responses",
     provider: "openai",
-    baseUrl: "https://api.openai.com/v1",
     reasoning: true,
-    thinkingLevelMap: {
-      off: "none",
-      minimal: null,
-      low: "low",
-      medium: "medium",
-      high: "high",
-      xhigh: "xhigh",
-    },
+    supportedThinkingLevels: ["off", "low", "medium", "high", "xhigh"],
     input: ["text", "image"],
     inputLimits: {
       maxRequestBytes: 20_000_000,
@@ -52,8 +45,8 @@ export const SAMPLE_MODELS = {
     name: "GPT-4.1 Nano",
     api: "openai-responses",
     provider: "openai",
-    baseUrl: "https://api.openai.com/v1",
     reasoning: false,
+    supportedThinkingLevels: ["off"],
     input: ["text"],
     cost: { input: 0.1, output: 0.4, cacheRead: 0.025, cacheWrite: 0 },
     contextWindow: 128_000,
@@ -66,7 +59,6 @@ export const SAMPLE_MODELS = {
     name: "GPT-5 Decision",
     api: "openai-decisions",
     provider: "openai",
-    baseUrl: "https://api.openai.com/v1",
     input: ["text"],
     cost: { input: 0.2, output: 0.2, cacheRead: 0, cacheWrite: 0 },
     contextWindow: 32_000,
@@ -77,16 +69,8 @@ export const SAMPLE_MODELS = {
     name: "Claude Opus Thinking",
     api: "anthropic-messages",
     provider: "anthropic",
-    baseUrl: "https://api.anthropic.com",
     reasoning: true,
-    thinkingLevelMap: {
-      off: null,
-      minimal: null,
-      low: "low",
-      medium: "medium",
-      high: "high",
-      max: "max",
-    },
+    supportedThinkingLevels: ["low", "medium", "high", "max"],
     input: ["text", "image"],
     inputLimits: {
       maxRequestBytes: 10_000_000,
@@ -102,8 +86,8 @@ export const SAMPLE_MODELS = {
     name: "Gemini 2.5 Flash",
     api: "google-generative-ai",
     provider: "google",
-    baseUrl: "https://generativelanguage.googleapis.com/v1beta",
     reasoning: true,
+    supportedThinkingLevels: ["off", "minimal", "low", "medium", "high"],
     input: ["text", "image"],
     cost: { input: 0.3, output: 2.5, cacheRead: 0.075, cacheWrite: 0 },
     contextWindow: 1_000_000,
@@ -116,7 +100,6 @@ export const SAMPLE_MODELS = {
     name: "Imagen 4",
     api: "pi-image",
     provider: "google",
-    baseUrl: "https://generativelanguage.googleapis.com/v1beta",
     input: ["text"],
     output: ["image"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, imageOutput: 40 },
@@ -127,9 +110,8 @@ export const SAMPLE_MODELS = {
     name: "GPT-5.3 Codex",
     api: "openai-codex-responses",
     provider: "openai-codex",
-    baseUrl: "https://chatgpt.com/backend-api",
     reasoning: true,
-    thinkingLevelMap: { off: "none", low: "low", medium: "medium", high: "high", xhigh: "xhigh" },
+    supportedThinkingLevels: ["off", "minimal", "low", "medium", "high", "xhigh"],
     input: ["text", "image"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: 272_000,
@@ -141,8 +123,8 @@ export const SAMPLE_MODELS = {
     name: "Gemini Ultra Preview",
     api: "google-interactions",
     provider: "google-ai-ultra",
-    baseUrl: "https://generativelanguage.googleapis.com/v1beta",
     reasoning: true,
+    supportedThinkingLevels: ["off", "minimal", "low", "medium", "high"],
     input: ["text", "image"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: 1_000_000,
@@ -154,8 +136,8 @@ export const SAMPLE_MODELS = {
     name: "Claude Sonnet 4.5 (Bedrock)",
     api: "bedrock-converse-stream",
     provider: "amazon-bedrock",
-    baseUrl: "https://bedrock-runtime.us-east-1.amazonaws.com",
     reasoning: true,
+    supportedThinkingLevels: ["off", "minimal", "low", "medium", "high"],
     input: ["text", "image"],
     cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
     contextWindow: 200_000,
@@ -167,8 +149,8 @@ export const SAMPLE_MODELS = {
     name: "Grok 4",
     api: "openai-completions",
     provider: "xai",
-    baseUrl: "https://api.x.ai/v1",
     reasoning: true,
+    supportedThinkingLevels: ["off", "minimal", "low", "medium", "high"],
     input: ["text"],
     cost: { input: 3, output: 15, cacheRead: 0.75, cacheWrite: 0 },
     contextWindow: 256_000,
@@ -180,8 +162,8 @@ export const SAMPLE_MODELS = {
     name: "Local Ambient 1",
     api: "openai-completions",
     provider: "local-ambient",
-    baseUrl: "https://ambient.example.invalid/v1",
     reasoning: false,
+    supportedThinkingLevels: ["off"],
     input: ["text"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: 64_000,
@@ -192,138 +174,103 @@ export const SAMPLE_MODELS = {
 export function createSyntheticProviders(overrides?: {
   openaiModels?: readonly PiAnyModel[];
   anthropicModels?: readonly PiChatModel[];
-}): readonly PiProvider[] {
-  const openaiAll: readonly PiAnyModel[] = overrides?.openaiModels ?? [
+}): readonly ProviderSnapshot[] {
+  const openaiModels: readonly PiAnyModel[] = overrides?.openaiModels ?? [
     SAMPLE_MODELS.openaiChat,
     SAMPLE_MODELS.openaiFastTextOnly,
     SAMPLE_MODELS.openaiClassifier,
   ];
-  const openaiChat = openaiAll.filter((m): m is PiChatModel => m.type === undefined || m.type === "chat");
-  const anthropicChat = overrides?.anthropicModels ?? [SAMPLE_MODELS.anthropicAlwaysThink];
 
   return [
     {
       id: "openai",
       name: "OpenAI",
-      baseUrl: "https://api.openai.com/v1",
       auth: {
-        apiKey: { name: "OpenAI API key", login: async () => ({ type: "api_key" }) },
+        apiKey: { name: "OpenAI API key", interactiveLogin: true },
         oauth: {
           name: "OpenAI (ChatGPT subscription)",
           isSubscription: true,
           loginLabel: "Sign in with ChatGPT",
-          login: async () => ({ type: "oauth" }),
-          refresh: async () => ({ type: "oauth" }),
-          toAuth: async () => ({}),
         },
       },
-      getModels: () => openaiChat,
-      getAllModels: () => openaiAll,
-      getDefaultModelId: () => SAMPLE_MODELS.openaiChat.id,
+      models: openaiModels,
+      defaultModelId: SAMPLE_MODELS.openaiChat.id,
     },
     {
       id: "anthropic",
       name: "Anthropic",
-      baseUrl: "https://api.anthropic.com",
       auth: {
-        apiKey: { name: "Anthropic API key", login: async () => ({ type: "api_key" }) },
+        apiKey: { name: "Anthropic API key", interactiveLogin: true },
         oauth: {
           name: "Anthropic (Claude Pro/Max)",
           isSubscription: true,
-          login: async () => ({ type: "oauth" }),
-          refresh: async () => ({ type: "oauth" }),
-          toAuth: async () => ({}),
         },
       },
-      getModels: () => anthropicChat,
-      getDefaultModelId: () => SAMPLE_MODELS.anthropicAlwaysThink.id,
+      models: overrides?.anthropicModels ?? [SAMPLE_MODELS.anthropicAlwaysThink],
+      defaultModelId: SAMPLE_MODELS.anthropicAlwaysThink.id,
     },
     {
       id: "google",
       name: "Google",
-      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
       auth: {
-        apiKey: { name: "Gemini API key", login: async () => ({ type: "api_key" }) },
+        apiKey: { name: "Gemini API key", interactiveLogin: true },
       },
-      getModels: () => [SAMPLE_MODELS.googleText],
-      getAllModels: () => [SAMPLE_MODELS.googleText, SAMPLE_MODELS.googleImageGen],
-      getDefaultModelId: () => SAMPLE_MODELS.googleText.id,
+      models: [SAMPLE_MODELS.googleText, SAMPLE_MODELS.googleImageGen],
+      defaultModelId: SAMPLE_MODELS.googleText.id,
     },
     {
       id: "openai-codex",
       name: "OpenAI Codex",
-      baseUrl: "https://chatgpt.com/backend-api",
       auth: {
         oauth: {
           name: "OpenAI (ChatGPT Plus/Pro)",
           isSubscription: true,
-          login: async () => ({ type: "oauth" }),
-          refresh: async () => ({ type: "oauth" }),
-          toAuth: async () => ({}),
         },
       },
-      getModels: () => [SAMPLE_MODELS.codexChat],
+      models: [SAMPLE_MODELS.codexChat],
     },
     {
       id: "google-ai-ultra",
       name: "Google AI Ultra plan",
-      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
       auth: {
         oauth: {
           name: "Google AI Ultra plan",
           isSubscription: true,
           loginLabel: "Sign in with Google (AI Ultra)",
           signedInLabel: "Google AI Ultra plan connected",
-          login: async () => ({ type: "oauth" }),
-          refresh: async () => ({ type: "oauth" }),
-          toAuth: async () => ({}),
         },
       },
-      getModels: () => [SAMPLE_MODELS.ultraChat],
+      models: [SAMPLE_MODELS.ultraChat],
     },
     {
       id: "amazon-bedrock",
       name: "Amazon Bedrock",
-      baseUrl: "https://bedrock-runtime.us-east-1.amazonaws.com",
       auth: {
-        apiKey: { name: "AWS credentials or bearer token", login: async () => ({ type: "api_key" }) },
+        apiKey: { name: "AWS credentials or bearer token", interactiveLogin: true },
       },
-      getModels: () => [SAMPLE_MODELS.bedrockChat],
+      models: [SAMPLE_MODELS.bedrockChat],
     },
     {
       id: "xai",
       name: "xAI",
-      baseUrl: "https://api.x.ai/v1",
       auth: {
-        apiKey: { name: "xAI API key", login: async () => ({ type: "api_key" }) },
+        apiKey: { name: "xAI API key", interactiveLogin: true },
         oauth: {
           name: "xAI (Grok/X subscription)",
           isSubscription: true,
-          login: async () => ({ type: "oauth" }),
-          refresh: async () => ({ type: "oauth" }),
-          toAuth: async () => ({}),
         },
       },
-      getModels: () => [SAMPLE_MODELS.xaiChat],
+      models: [SAMPLE_MODELS.xaiChat],
     },
     {
       id: "local-ambient",
       name: "Local Ambient",
-      baseUrl: "https://ambient.example.invalid/v1",
       auth: {
-        apiKey: { name: "Ambient environment credentials" },
+        apiKey: { name: "Ambient environment credentials", interactiveLogin: false },
       },
-      getModels: () => [SAMPLE_MODELS.ambientChat],
+      models: [SAMPLE_MODELS.ambientChat],
     },
   ];
-}
-
-export function createSyntheticCatalogue(providers: readonly PiProvider[] = createSyntheticProviders()): PiCatalogue {
-  const byId = new Map(providers.map(p => [p.id, p]));
-  return {
-    getProviders: () => [...byId.values()],
-    getProvider: id => byId.get(id),
-  };
 }
 
 export interface FakeAccountHostController {
@@ -461,12 +408,12 @@ export function createFakeAccountHost(
 export function createTestHost(options?: {
   form?: DeviceForm;
   secretStorage?: SecretStorageKind;
-  providers?: readonly PiProvider[];
+  providers?: readonly ProviderSnapshot[];
   accounts?: readonly (AccountInput & Record<string, unknown>)[];
   policy?: ProviderPolicyConfig;
   catalogueRevision?: number;
   omitActions?: boolean;
-}): { host: ModelHostPort; accounts: FakeAccountHostController; setProviders(p: readonly PiProvider[], rev?: number): void; setForm(form: DeviceForm): void } {
+}): { host: ModelHostPort; accounts: FakeAccountHostController; setProviders(p: readonly ProviderSnapshot[], rev?: number): void; setForm(form: DeviceForm): void } {
   let providers = options?.providers ?? createSyntheticProviders();
   let catalogueRevision = options?.catalogueRevision ?? 1;
   let form: DeviceForm = options?.form ?? "computer";
@@ -480,10 +427,7 @@ export function createTestHost(options?: {
     },
     secretStorage: options?.secretStorage ?? "keychain",
     get catalogue() {
-      return createSyntheticCatalogue(providers);
-    },
-    get catalogueRevision() {
-      return catalogueRevision;
+      return { revision: catalogueRevision, providers };
     },
     accounts: accounts.port,
     ...(options?.policy !== undefined ? { policy: options.policy } : {}),
