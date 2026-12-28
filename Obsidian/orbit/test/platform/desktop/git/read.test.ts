@@ -1,0 +1,132 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFile, symlink, utimes, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { lab, all } from "./lab.ts";
+import { openGit } from "../../../../src/platform/desktop/git/index.ts";
+
+test("the root must be a repository of its own; an unborn, packed and detached HEAD can all be read", async t => {
+  const { home, root, git, commit, write } = await lab(t);
+  await assert.rejects(openGit(home), { kind: "not-repository" });
+  await write("dir/first", "file");
+  await assert.rejects(openGit(join(root, "dir")), { kind: "not-repository" });
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  assert.equal(await repo.head(), null);
+  const first = await commit();
+  await git("pack-refs", "--all");
+  assert.equal(await repo.head(), first);
+  assert.ok((await all(repo.refs())).some(ref => ref.name === "refs/heads/main" && ref.oid === first));
+  await git("switch", "--detach");
+  assert.equal((await all(repo.refs())).find(ref => ref.name === "HEAD")?.target, null);
+  await write("dir/first", "changed");
+  const second = await commit();
+  assert.equal(await repo.head(), second);
+  assert.equal(await repo.mergeBase(first, second), first);
+  const abort = AbortSignal.abort();
+  await assert.rejects(repo.head(abort), { kind: "cancelled" });
+});
+
+test("a linked worktree hears the shared nested ref and its own HEAD, without polling Git", { timeout: 15000 }, async t => {
+  const { home, git, write, commit, at } = await lab(t);
+  await write("x.md", "x");
+  await commit();
+  const linked = join(home, "other");
+  await git("worktree", "add", "-qb", "topic/deep", linked);
+  const repo = await openGit(linked);
+  t.after(() => repo.dispose());
+  const count = repo.stats.starts;
+  const abort = new AbortController();
+  let announce!: () => void;
+  const changed = new Promise<void>(resolve => { announce = resolve; });
+  const unwatch = await repo.watch(announce, abort.signal);
+  await writeFile(join(linked, "x.md"), "y");
+  await at(linked, "commit", "-qam", "local");
+  await changed;
+  abort.abort();
+  unwatch();
+  assert.equal(repo.stats.starts, count);
+  assert.equal(await repo.head(), await git("rev-parse", "topic/deep"));
+});
+
+for (const [format, refs] of [["sha1", "files"], ["sha256", "reftable"]] as const) {
+  test(format + " and " + refs + ": objects, literal tree paths, renames, arbitrary bytes and missing names share batches", async t => {
+    const { root, git, write, commit } = await lab(t, "--object-format=" + format, "--ref-format=" + refs);
+    await git("config", "core.precomposeUnicode", "false");
+    const names = ["-x", "空 白/文\n件", "tab\t[ab]*", "UPPER.md", "lower.md", "é.md", "e\u0301-other.md", "@marker"];
+    for (const name of names) await write(name, name);
+    const bytes = Buffer.concat([Buffer.alloc(170000, 170), Buffer.from("\0\n中")]);
+    await write("raw", bytes);
+    const base = await commit();
+    const repo = await openGit(root);
+    t.after(() => repo.dispose());
+    assert.equal(repo.objectFormat, format);
+    assert.equal(repo.refFormat, refs);
+    assert.equal(await repo.head(), base);
+    const entries = await all(repo.tree(base));
+    assert.deepEqual(entries.map(x => x.path).sort(), [...names, "raw"].sort());
+    const start = repo.stats.starts;
+    const objects = await all(repo.objects([...names, "raw", "missing"].map(path => ({ oid: base, path }))));
+    assert.equal(repo.stats.starts - start, 1);
+    assert.deepEqual(objects.slice(0, names.length).map(item => item?.bytes.toString()), names);
+    assert.ok(objects.at(-2)?.bytes.equals(bytes));
+    assert.equal(objects.at(-1), null);
+    await git("mv", "--", names[1]!, "moved\n文");
+    const head = await commit();
+    const changes = await all(repo.diff(base, head));
+    assert.deepEqual(changes.map(x => [x.status, x.oldPath, x.path]), [["R", names[1], "moved\n文"]]);
+    const [previous] = await all(repo.objects([{ oid: head, parent: true, path: names[1]! }], { maxBytes: 3 }));
+    assert.equal(previous?.bytes.length, 3);
+    assert.equal(previous?.truncated, true);
+    await assert.rejects(all(repo.objects([{ oid: "--help" }])), { kind: "invalid-input" });
+    await assert.rejects(all(repo.objects([{ oid: base, path: "../elsewhere" }])), { kind: "invalid-input" });
+    await assert.rejects(all(repo.objects([{ oid: base, path: "bad\0input" }])), { kind: "invalid-input" });
+  });
+}
+
+test("a shallow boundary cannot be reported as the original author", async t => {
+  const { root, home, at, write, commit } = await lab(t);
+  await write("a", "first");
+  await commit();
+  await write("a", "second");
+  await commit();
+  const shallow = join(home, "shallow");
+  await at(home, "clone", "-q", "--depth=1", "file://" + root, shallow);
+  await assert.rejects(openGit(shallow), { kind: "shallow" });
+});
+
+test("an old timestamp and equal size cannot conceal changed bytes, even when git status is clean (core-01)", async t => {
+  const { root, write, commit, git } = await lab(t);
+  const when = Math.floor(Date.now() / 1000) - 3600;
+  const path = "note.md", file = join(root, path);
+  const save = async (value: string) => {
+    await write(path, value);
+    await utimes(file, when, when);
+  };
+  await save("bob works on still\n");
+  const oid = await commit();
+  await git("status", "--porcelain");
+  await save("the folder is back\n");
+  const status = await git("status", "--porcelain");
+  t.diagnostic("status saw the edit: " + Boolean(status));
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  const changed = await repo.changed(oid, [
+    { path, bytes: await readFile(file) }, { path: "deleted", bytes: null }, { path: "new", bytes: Buffer.alloc(0) },
+  ]);
+  assert.deepEqual(changed.map(item => item.path), [path, "new"]);
+  assert.equal((await repo.changed(oid, [{ path, bytes: Buffer.from("bob works on still\n") }])).length, 0);
+});
+
+test("ignore batches keep literal names, exceptions and tracked files, and fail closed behind links", async t => {
+  const { root, write, commit, home } = await lab(t);
+  await write("tracked.bin", "x");
+  await commit();
+  await write(".gitignore", "*.bin\n!open.bin\n:!private\n");
+  await symlink(home, join(root, "link"), "dir");
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  const names = ["中文 空 [x]\n.bin", "open.bin", "tracked.bin", "link/many/a", "link/many/b", ":!private", "ok"];
+  assert.deepEqual(await repo.ignored(names), [names[0], names[3], names[4], names[5]]);
+  assert.deepEqual(await repo.ignored(["tracked.bin"], { noIndex: true }), ["tracked.bin"]);
+});

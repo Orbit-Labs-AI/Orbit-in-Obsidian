@@ -1,0 +1,123 @@
+import { access, realpath } from "node:fs/promises";
+import { constants } from "node:fs";
+import { isAbsolute, join, relative, sep } from "node:path";
+import { GitError, GitProcess } from "./process.ts";
+import { oid } from "./format.ts";
+import { blobId, diff, objects, tree, type ObjectSpec, type Page } from "./objects.ts";
+import { ignored, refs, watchRefs } from "./refs.ts";
+
+export { GitError } from "./process.ts";
+export type { FailureKind } from "./process.ts";
+export type { ObjectSpec, Page } from "./objects.ts";
+export type { Change } from "./format.ts";
+
+async function binary(root: string) {
+  const folders = process.platform === "win32" ? ["C:\\Program Files\\Git\\cmd", "C:\\Program Files (x86)\\Git\\cmd"]
+    : process.platform === "darwin" ? ["/opt/homebrew/bin", "/usr/local/bin", "/Library/Developer/CommandLineTools/usr/bin",
+      "/Applications/Xcode.app/Contents/Developer/usr/bin"]
+    : ["/usr/bin", "/usr/local/bin", "/bin", "/run/current-system/sw/bin"];
+  for (const dir of folders) {
+    try {
+      const file = await realpath(join(dir, process.platform === "win32" ? "git.exe" : "git"));
+      const rel = relative(root, file);
+      if (!isAbsolute(rel) && !rel.startsWith(".." + sep)) continue;
+      if (!folders.includes(file.slice(0, file.lastIndexOf(sep))) && !/^\/(?:opt\/homebrew\/Cellar\/git|usr\/local\/Cellar\/git|nix\/store)\//.test(file)) continue;
+      await access(file, constants.X_OK);
+      return file;
+    } catch (cause) {
+      if (!["ENOENT", "EACCES"].includes((cause as NodeJS.ErrnoException).code ?? "")) throw new GitError("failed");
+    }
+  }
+  throw new GitError("no-git");
+}
+
+export function requireVersion(version: string) {
+  const match = /^git version (\d+)\.(\d+)/.exec(version);
+  if (!match || Number(match[1]) < 2 || (Number(match[1]) === 2 && Number(match[2]) < 46)) throw new GitError("too-old");
+}
+
+export async function openGit(folder: string, signal?: AbortSignal) {
+  const root = await realpath(folder).catch(() => { throw new GitError("not-repository"); });
+  const git = new GitProcess(root, { binary: await binary(root) });
+  requireVersion(await git.text(["--version"], { signal }));
+  const info = await git.text(["rev-parse", "--show-object-format", "--show-ref-format", "--is-shallow-repository",
+    "--show-prefix", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir"], { signal });
+  const [format, storage, shallow, prefix, gitDir, commonDir, extra] = info.split("\n");
+  if (prefix) throw new GitError("not-repository");
+  if (shallow === "true") throw new GitError("shallow");
+  if ((format !== "sha1" && format !== "sha256") || (storage !== "files" && storage !== "reftable")
+    || shallow !== "false" || !gitDir || !commonDir || extra !== undefined) throw new GitError("unsupported");
+  return new Repository(git, format, storage, gitDir, commonDir);
+}
+
+export type GitRepository = Awaited<ReturnType<typeof openGit>>;
+
+class Repository {
+  readonly objectFormat: "sha1" | "sha256";
+  readonly refFormat: "files" | "reftable";
+  readonly #git: GitProcess;
+  readonly #gitDir: string;
+  readonly #commonDir: string;
+  readonly #lifetime = new AbortController();
+
+  constructor(git: GitProcess, format: "sha1" | "sha256", storage: "files" | "reftable", gitDir: string, commonDir: string) {
+    this.#git = git;
+    this.objectFormat = format;
+    this.refFormat = storage;
+    this.#gitDir = gitDir;
+    this.#commonDir = commonDir;
+  }
+
+  get stats() { return { ...this.#git.stats }; }
+
+  async dispose() {
+    this.#lifetime.abort();
+    await this.#git.dispose();
+  }
+
+  async head(signal?: AbortSignal) {
+    const value = await this.#git.text(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { signal, ok: [0, 1] });
+    return value ? oid(value, this.objectFormat) : null;
+  }
+
+  refs(signal?: AbortSignal) { return refs(this.#git, signal); }
+
+  async watch(notify: (error?: GitError) => void, signal?: AbortSignal) {
+    this.#git.check(signal);
+    const lifetime = signal ? AbortSignal.any([signal, this.#lifetime.signal]) : this.#lifetime.signal;
+    return watchRefs(this.#gitDir, this.#commonDir, this.refFormat, lifetime, notify);
+  }
+
+  async mergeBase(a: string, b: string, signal?: AbortSignal) {
+    const value = await this.#git.text(["merge-base", oid(a, this.objectFormat), oid(b, this.objectFormat)], { signal, ok: [0, 1] });
+    return value ? oid(value, this.objectFormat) : null;
+  }
+
+  objects(specs: readonly ObjectSpec[], options?: Parameters<typeof objects>[3]) {
+    return objects(this.#git, this.objectFormat, specs, options);
+  }
+
+  tree(commit: string, signal?: AbortSignal) { return tree(this.#git, oid(commit, this.objectFormat), signal); }
+
+  diff(base: string, head: string, signal?: AbortSignal) {
+    return diff(this.#git, oid(base, this.objectFormat), oid(head, this.objectFormat), signal);
+  }
+
+  async changed(commit: string, pages: readonly Page[], signal?: AbortSignal) {
+    const changed: Page[] = [];
+    const specs = [{ oid: commit }, ...pages.map(page => ({ oid: commit, path: page.path }))];
+    let index = -1;
+    for await (const previous of this.objects(specs, { signal, check: true })) {
+      if (index < 0) {
+        if (previous?.type !== "commit") throw new GitError("damaged");
+        index = 0;
+        continue;
+      }
+      const page = pages[index++]!;
+      if (page.bytes === null ? previous !== null : blobId(this.objectFormat, page.bytes) !== previous?.oid) changed.push(page);
+    }
+    return changed;
+  }
+
+  ignored(paths: readonly string[], options?: Parameters<typeof ignored>[2]) { return ignored(this.#git, paths, options); }
+}
