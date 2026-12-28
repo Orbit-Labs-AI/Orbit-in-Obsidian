@@ -55,7 +55,8 @@
     flex-wrap: wrap;
     align-items: baseline;
     gap: 4px 12px;
-    margin-block-end: 6px;
+    min-block-size: 1.8em;
+    margin-block-end: 4px;
     font-size: var(--orbit-small);
     font-variant-numeric: tabular-nums;
   }

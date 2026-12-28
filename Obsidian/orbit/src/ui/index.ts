@@ -6,6 +6,7 @@ export { Life, type End } from "./life.ts";
 export { mount, type Mounted } from "./mount.ts";
 export type { AnswerState, KernelScreen, KernelStay, Stop, Surface } from "./surface.ts";
 export { Native } from "./native.ts";
+export { BarChart, type BarItem } from "./parts/bar-chart/bar-chart.ts";
 export { Button } from "./parts/button/button.ts";
 export { Chip } from "./parts/chip/chip.ts";
 export { openDialog, type DialogSpec, type Form } from "./parts/dialog/dialog.ts";

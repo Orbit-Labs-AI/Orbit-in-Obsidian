@@ -65,18 +65,19 @@ export function niceScale(rawMin: number, rawMax: number, { count = 4, fromZero 
   return { min, max, ticks };
 }
 
-export function xTickIndices(count: number, maxTicks: number): readonly number[] {
+export function xTickIndices(count: number, plotWidth: number, minGapPx = 96): readonly number[] {
   if (count <= 0) return [];
   if (count === 1) return [0];
-  const limit = Math.max(2, maxTicks);
-  if (count <= limit) return Array.from({ length: count }, (_, i) => i);
-  const step = Math.ceil((count - 1) / (limit - 1));
-  const out: number[] = [];
-  for (let i = 0; i < count - 1; i += step) out.push(i);
-  if (out.at(-1) !== count - 1) {
-    if (out.length > 1 && count - 1 - out.at(-1)! < step * 0.55) out.pop();
-    out.push(count - 1);
+  const last = count - 1;
+  const maxIntervals = Math.max(1, Math.floor(plotWidth / Math.max(40, minGapPx)));
+  if (last <= maxIntervals) return Array.from({ length: count }, (_, i) => i);
+  const step = Math.ceil(last / maxIntervals);
+  const out: number[] = [0];
+  const pxPerStep = plotWidth / last;
+  for (let i = step; i < last; i += step) {
+    if ((last - i) * pxPerStep >= minGapPx * 0.9) out.push(i);
   }
+  out.push(last);
   return out;
 }
 

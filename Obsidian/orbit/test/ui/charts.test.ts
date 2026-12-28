@@ -64,10 +64,14 @@ test("limitSeries caps at four series, groups tail into Other, and assigns disti
   assert.equal(new Set(five.map(s => s.shape)).size, 4);
 });
 
-test("xTickIndices handles zero, one, and thinned lists cleanly", () => {
-  assert.deepEqual(xTickIndices(0, 5), []);
-  assert.deepEqual(xTickIndices(1, 5), [0]);
-  const thinned = xTickIndices(30, 5);
+test("xTickIndices keeps first and last and leaves room between adjacent ticks", () => {
+  assert.deepEqual(xTickIndices(0, 400), []);
+  assert.deepEqual(xTickIndices(1, 400), [0]);
+  const seven = xTickIndices(7, 420, 112);
+  assert.equal(seven[0], 0);
+  assert.equal(seven.at(-1), 6);
+  assert.ok(seven.length <= 4, JSON.stringify(seven));
+  const thinned = xTickIndices(30, 480, 96);
   assert.equal(thinned[0], 0);
   assert.equal(thinned.at(-1), 29);
   assert.ok(thinned.length <= 6);

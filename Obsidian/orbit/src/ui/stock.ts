@@ -1,4 +1,6 @@
 import type { Declaration, Example } from "./component.ts";
+import { examples as barChart } from "./parts/bar-chart/examples.ts";
+import { BarChart } from "./parts/bar-chart/bar-chart.ts";
 import { examples as button } from "./parts/button/examples.ts";
 import { Button } from "./parts/button/button.ts";
 import { examples as chip } from "./parts/chip/examples.ts";
@@ -63,4 +65,5 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "layers", declaration: Dialog.declaration, examples: dialog },
   { group: "lists", declaration: TreeTable.declaration, examples: treeTable },
   { group: "charts", declaration: TrendChart.declaration, examples: trendChart },
+  { group: "charts", declaration: BarChart.declaration, examples: barChart },
 ];

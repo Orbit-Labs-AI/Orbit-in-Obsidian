@@ -210,9 +210,10 @@ export const TrendChart = component({
     const placedEnds = stackLabels(endTargets.map(t => ({ id: t.id, y: t.y })), PAD_TOP + 6, PAD_TOP + plotH - 6, 16);
     const endMap = new Map(placedEnds.map(p => [p.id, p.y]));
 
-    const ticksX = xTickIndices(n, Math.max(2, Math.floor(plotW / (compact ? 58 : 76))));
-    const focusIdx = idx ?? (hasData ? n - 1 : null);
-    const focusPoint = focusIdx !== null ? points[focusIdx] : null;
+    const ticksX = xTickIndices(n, plotW, compact ? 76 : 112);
+    const showReadout = idx !== null || (compact && hasData);
+    const focusIdx = idx ?? (compact && hasData ? n - 1 : null);
+    const focusPoint = showReadout && focusIdx !== null ? points[focusIdx] : null;
 
     const scrub = (event: PointerEvent) => {
       if (frozen || !hasData) return;
@@ -259,22 +260,22 @@ export const TrendChart = component({
                       ...items.map(sItem => createElement("td", { key: sItem.id, "data-num": "" },
                         formatValue(sItem.values[pIdx], lang))))))))
             : [
-                focusPoint && createElement("div", { ...ui.at("readout"), "aria-live": "polite" },
-                  createElement("span", ui.at("readout-date"),
+                !frozen && createElement("div", { ...ui.at("readout", { active: idx !== null }), "aria-live": "polite" },
+                  focusPoint && createElement("span", ui.at("readout-date"),
                     idx === null ? `${ui.say("latest")} · ${inLanguage(focusPoint.label, lang)}` : inLanguage(focusPoint.label, lang)),
-                  ...items.map(sItem => {
+                  ...(focusPoint ? items.map(sItem => {
                     const val = focusIdx !== null ? sItem.values[focusIdx] : null;
                     const dimmed = highlight.value !== null && highlight.value !== sItem.id;
                     return createElement("span", {
                       key: sItem.id,
                       ...ui.at("readout-item", { tone: sItem.tone, dim: dimmed }),
-                      onPointerEnter: frozen ? undefined : () => { highlight.value = sItem.id; },
-                      onPointerLeave: frozen ? undefined : () => { highlight.value = null; },
+                      onPointerEnter: () => { highlight.value = sItem.id; },
+                      onPointerLeave: () => { highlight.value = null; },
                     },
                       createElement("i", { ...ui.at("swatch", { tone: sItem.tone, shape: sItem.shape }), "aria-hidden": "true" }),
                       createElement("span", ui.at("readout-name"), inLanguage(sItem.name, lang)),
                       createElement("strong", ui.at("readout-val"), formatValue(val, lang), unit ? ` ${ui.say(unit)}` : ""));
-                  })),
+                  }) : [])),
                 createElement("div", {
                   ...ui.at("plot"),
                   role: "img",
@@ -284,6 +285,7 @@ export const TrendChart = component({
                   onPointerMove: scrub,
                   onPointerDown: scrub,
                   onPointerLeave: () => { active.value = null; },
+                  onBlur: () => { active.value = null; },
                   onClick: () => { if (!frozen && onPick && active.peek() !== null) pickAt(active.peek()!); },
                 },
                 createElement("svg", {

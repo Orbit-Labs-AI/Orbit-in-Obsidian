@@ -76,4 +76,96 @@ export const charts: readonly Proof[] = [
     assert.match(await screen.run(() => document.querySelector("#trend-touch .orbit-trend-chart-readout")!.textContent!), /周二.*9/);
     await screen.size(1100, 900, false);
   } },
+  { name: "trend chart keeps readout quiet at rest on wide screens, never shifts on inspect, and never overlaps X tick labels", async run({ screen }) {
+    await screen.run(() => {
+      const pts = Array.from({ length: 7 }, (_, i) => ({ key: `d${i}`, label: [`12月${23 + i}日`, `Dec ${23 + i}`] as const }));
+      orbit.stand("trend-room", () => orbit.h(orbit.TrendChart, {
+        title: ["本周完成的任务比上周增加 18%", "Tasks completed rose 18% this week"],
+        unit: ["项 / 天", "tasks / day"],
+        points: pts,
+        series: [{ id: "done", name: ["已完成", "Done"], values: [6, 9, 7, 11, 14, 12, 16], tone: "here" }],
+      }), "width:640px");
+    });
+    await screen.rest(40);
+    const before = await screen.run(() => ({
+      readout: document.querySelector("#trend-room .orbit-trend-chart-readout")!.textContent!.trim(),
+      plotTop: document.querySelector("#trend-room .orbit-trend-chart-plot")!.getBoundingClientRect().top,
+      ticks: [...document.querySelectorAll("#trend-room text.orbit-trend-chart-tick")]
+        .filter(el => el.getAttribute("y") && Number(el.getAttribute("y")) > 180)
+        .map(el => { const r = el.getBoundingClientRect(); return { text: el.textContent!, left: r.left, right: r.right }; }),
+    }));
+    assert.equal(before.readout, "");
+    for (let i = 1; i < before.ticks.length; i += 1) {
+      assert.ok(before.ticks[i]!.left >= before.ticks[i - 1]!.right + 4, `X ticks collided: ${JSON.stringify(before.ticks)}`);
+    }
+    await screen.run(() => { document.querySelector<HTMLElement>("#trend-room .orbit-trend-chart-plot")!.focus(); });
+    await screen.key("ArrowLeft");
+    await screen.rest(20);
+    const after = await screen.run(() => ({
+      readout: document.querySelector("#trend-room .orbit-trend-chart-readout")!.textContent!.trim(),
+      plotTop: document.querySelector("#trend-room .orbit-trend-chart-plot")!.getBoundingClientRect().top,
+    }));
+    assert.ok(after.readout.length > 0);
+    assert.ok(Math.abs(after.plotTop - before.plotTop) < 1, `plot shifted by ${after.plotTop - before.plotTop}px`);
+  } },
+  { name: "bar chart supports horizontal Show all expansion, zero baseline, keyboard navigation, drill-down, and table view", async run({ screen }) {
+    await screen.run(() => {
+      const picked: string[] = [];
+      Object.assign(window, { barPicked: picked });
+      const items = Array.from({ length: 10 }, (_, i) => ({
+        id: `f${i}`,
+        label: [`目录 ${i + 1}`, `Folder ${i + 1}`] as const,
+        value: i === 9 ? 0 : (10 - i) * 5,
+      }));
+      orbit.stand("bar-h", () => orbit.h(orbit.BarChart, {
+        title: ["目录 1 的更新最多", "Folder 1 has the most updates"],
+        unit: ["篇", "notes"],
+        bars: items,
+        limit: 4,
+        onPick: item => { picked.push(item.id); },
+      }), "width:520px");
+      orbit.stand("bar-v", () => orbit.h(orbit.BarChart, {
+        title: ["第 3 周完成量最高", "Week 3 finished the most"],
+        unit: ["项", "tasks"],
+        orientation: "vertical",
+        bars: [
+          { id: "w1", label: ["第 1 周", "Week 1"], value: 8 },
+          { id: "w2", label: ["第 2 周", "Week 2"], value: 0 },
+          { id: "w3", label: ["第 3 周", "Week 3"], value: 24 },
+        ],
+        onPick: item => { picked.push(item.id); },
+      }), "width:520px");
+    });
+    await screen.rest(40);
+    assert.equal(await screen.run(() => document.querySelectorAll("#bar-h [data-bar-row]").length), 4);
+    await screen.click(await screen.at("#bar-h .orbit-bar-chart-more"));
+    await screen.rest(20);
+    assert.equal(await screen.run(() => document.querySelectorAll("#bar-h [data-bar-row]").length), 10);
+    await screen.run(() => { document.querySelector<HTMLElement>("#bar-h [data-bar-row]")!.focus(); });
+    await screen.key("ArrowDown");
+    await screen.key("Enter");
+    assert.deepEqual(await screen.run(() => (window as unknown as { barPicked: string[] }).barPicked), ["f1"]);
+
+    await screen.run(() => { document.querySelector<HTMLElement>("#bar-v .orbit-bar-chart-plot")!.focus({ preventScroll: true }); });
+    const vBefore = await screen.run(() => ({
+      readout: document.querySelector("#bar-v .orbit-bar-chart-readout")!.textContent!.trim(),
+      top: document.querySelector<HTMLElement>("#bar-v .orbit-bar-chart-plot")!.offsetTop,
+    }));
+    assert.equal(vBefore.readout, "");
+    await screen.key("ArrowRight");
+    await screen.rest(20);
+    const vAfter = await screen.run(() => ({
+      readout: document.querySelector("#bar-v .orbit-bar-chart-readout")!.textContent!.trim(),
+      top: document.querySelector<HTMLElement>("#bar-v .orbit-bar-chart-plot")!.offsetTop,
+    }));
+    assert.match(vAfter.readout, /第 2 周.*0/);
+    assert.ok(Math.abs(vAfter.top - vBefore.top) < 1);
+    await screen.key("Enter");
+    assert.deepEqual(await screen.run(() => (window as unknown as { barPicked: string[] }).barPicked), ["f1", "w2"]);
+
+    await screen.click(await screen.at("#bar-v .orbit-unfolding-action"));
+    await screen.rest(20);
+    assert.match(await screen.run(() => document.querySelector("#bar-v table")!.textContent!), /第 3 周.*24/);
+    await screen.run(() => { delete (window as unknown as { barPicked?: unknown }).barPicked; });
+  } },
 ];
