@@ -207,7 +207,7 @@ type Said = { readonly tasks: readonly string[]; readonly reason?: string | unde
 const words = (value: unknown, language: Language, nameOf: (key: string) => string): string =>
   value === null ? "–" : typeof value === "string" ? ({ ...statuses, ...priorities } as Record<string, Name>)[value]?.[language] ?? nameOf(value) : Array.isArray(value) ? value.map(one => words(one, language, nameOf)).join(", ")
   : typeof value === "object" ? Object.entries(value).map(([name, one]) => `${label(name)[language]}: ${words(one, language, nameOf)}`).join("; ") : String(value);
-const says = (verb: Name) => ({ tasks: which, ...more }: Said, language: Language, nameOf: (key: string) => string): string => {
+const says = (verb: Name) => <I extends Said>({ tasks: which, ...more }: I, language: Language, nameOf: (key: string) => string): string => {
   const rest = Object.entries(more).filter(([, value]) => value !== undefined).map(([name, value]) => `${label(name)[language]}: ${words(value, language, nameOf)}`);
   return [`${verb[language]}${language === "zh" ? "：" : ": "}${which.map(nameOf).join(language === "zh" ? "、" : ", ")}`, ...rest].join(language === "zh" ? "；" : "; ");
 };
