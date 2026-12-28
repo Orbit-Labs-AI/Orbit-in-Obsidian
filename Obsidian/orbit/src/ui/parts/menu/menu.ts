@@ -158,7 +158,7 @@ function sideOf(from: From): "after" | "below" {
 /** What an action or a line does that opens a menu. Lines given as a function follow what they read while the menu is open, so one that switches something leaves it open. */
 export function menu(lines: Lines, { label }: { readonly label?: Words } = {}): Opens {
   const open = (from: Nested) => {
-    const layer = openLayer(from.ground, from.life, { kind: "menu", anchor: from.at, side: from.above ? sideOf(from) : "below", draw: layer => createElement(Menu, { lines, label, layer, from }) });
+    const layer = openLayer(from.ground, from.life, { kind: "menu", anchor: from.at, spot: from.spot, side: from.above ? sideOf(from) : "below", draw: layer => createElement(Menu, { lines, label, layer, from }) });
     layer?.element.setAttribute("role", "none");
     return layer;
   };

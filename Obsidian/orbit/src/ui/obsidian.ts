@@ -1,7 +1,8 @@
+import { signal } from "@preact/signals";
 import { Scope, getIcon, type App } from "obsidian";
 import type { Clock } from "./draft.ts";
 import type { Host } from "./host.ts";
-import type { End, Win } from "./life.ts";
+import { Life, type End, type Win } from "./life.ts";
 
 const KEPT = "orbit-ui:";
 /** Always drawn above a layer of ours, by their own z-index. */
@@ -12,8 +13,12 @@ const HIGHER = ".menu, .suggestion-container, .notice-container, .tooltip";
  * which it would get every key before us. Not taken: Modal, which closes on the Escape of an input method and cannot be
  * moved, and Menu for our own lists; a menu that other plugins add to stays Obsidian's.
  */
-export function obsidianHost(app: App, around: { readonly language: Host["language"]; readonly clock: Clock; report(error: unknown): void }): Host {
-  return {
+export function obsidianHost(app: App, around: { readonly language: Host["language"]; readonly clock: Clock; readonly leaving: AbortSignal; report(error: unknown): void }): Host {
+  const first = { win: signal(app.workspace.containerEl.ownerDocument.defaultView as Win), clock: around.clock, report: (error: unknown) => around.report(error) }, life = new Life(first);
+  if (around.leaving.aborted) life.end(); else life.on(around.leaving as EventTarget, "abort", () => life.end());
+  const host: Host = {
+    get home() { return { ...first, host }; },
+    life,
     language: around.language,
     clock: around.clock,
     report: error => around.report(error),
@@ -42,6 +47,7 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
       return dialog !== null && Boolean(layer.compareDocumentPosition(dialog) & layer.DOCUMENT_POSITION_FOLLOWING);
     },
   };
+  return host;
 }
 
 /** Obsidian puts a scope on the window that is active at that moment, so one for another window has to wait for it. */

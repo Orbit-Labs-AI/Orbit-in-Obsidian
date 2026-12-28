@@ -1,5 +1,5 @@
 import { signal } from "@preact/signals";
-import type { End, Win } from "../../../src/ui/life.ts";
+import { Life, type End, type Win } from "../../../src/ui/life.ts";
 import type { Host } from "../../../src/ui/host.ts";
 import type { Language } from "../../../src/ui/words.ts";
 import icons from "./icons.json" with { type: "json" };
@@ -22,7 +22,10 @@ export type Watched = {
 /** The program around the gallery when Obsidian is not there. */
 export function pageHost(language: Language = "zh"): Watched {
   const kept = new Map<string, string>(), errors: string[] = [], waiting = new Set<number>(), tongue = signal(language);
+  const first = { win: signal(window as Win), clock: { now: () => Date.now(), after: (ms: number, run: () => void) => host.clock.after(ms, run) }, report: (error: unknown) => host.report(error) };
   const host: Host = {
+    get home() { return { ...first, host }; },
+    life: new Life(first),
     language: tongue,
     clock: { now: () => Date.now(), after(ms, run) { const id = window.setTimeout(() => { waiting.delete(id); run(); }, ms); waiting.add(id); return () => { window.clearTimeout(id); waiting.delete(id); }; } },
     keep: { read: key => { const text = kept.get(key); return text === undefined ? null : JSON.parse(text) as unknown; }, write(key, value) { if (value === null) kept.delete(key); else kept.set(key, JSON.stringify(value)); return true; } },

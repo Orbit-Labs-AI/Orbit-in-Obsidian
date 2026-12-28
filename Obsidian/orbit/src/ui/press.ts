@@ -1,13 +1,13 @@
 import { state, type Ground, type Live } from "./component.ts";
-import { Layer } from "./layers.ts";
+import { Layer, type Spot } from "./layers.ts";
 import type { Life } from "./life.ts";
 import type { Words } from "./words.ts";
 
 /** Work that ends sooner than this needs no sign that it is under way. */
 const SLOW_MS = 150;
 
-/** What was pressed, where it stands, and the life of its component, which owns whatever opens beside it. */
-export type From = { readonly at: Element; readonly ground: Ground; readonly life: Life };
+/** What was pressed, where it stands, and the life of its component, which owns whatever opens beside it. With `spot`, the point of a right click, a menu opens there. */
+export type From = { readonly at: Element; readonly ground: Ground; readonly life: Life; readonly spot?: Spot | undefined };
 /** A press that opens a layer. It is a value, so the button can say beforehand what will open. */
 export type Opens = ((from: From) => Layer | null) & { readonly opens: "menu" | "dialog" };
 export const opensOf = (onPress: unknown): Opens["opens"] | undefined => (onPress as Partial<Opens>).opens;

@@ -9,17 +9,19 @@ import type { Language, Words } from "../../src/ui/words.ts";
 import { fakeClock, fakeKeep } from "./fakes.ts";
 
 function fakeHost() {
-  const language = signal<Language>("zh"), errors: string[] = [];
+  const language = signal<Language>("zh"), errors: string[] = [], clock = fakeClock();
+  const around = { win: signal({} as Win), clock, report: (e: unknown) => host.report(e) };
   const host: Host = {
+    get home() { return ground; },
+    life: new Life(around),
     language,
-    clock: fakeClock(),
+    clock,
     keep: fakeKeep(),
     icon: () => null,
     keys: () => () => {},
     above: () => false,
     report: error => { errors.push(error instanceof Error ? error.message : String(error)); },
   };
-  const around = { win: signal({} as Win), clock: host.clock, report: (e: unknown) => host.report(e) };
   const ground: Ground = { ...around, host };
   return { host, language, errors, ground, life: new Life(around) };
 }

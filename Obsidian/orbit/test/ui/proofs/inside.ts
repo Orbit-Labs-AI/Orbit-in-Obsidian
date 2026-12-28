@@ -10,6 +10,16 @@ const openDialog = async (screen: Screen) => { await screen.run(view); await scr
 
 /** What only the real program can show. */
 export const inside: readonly Proof[] = [
+  { name: "what the program owns stands in its first window and is gone when the plugin leaves", async run({ screen }) {
+    const [before, home, after, late] = await screen.run(() => {
+      const leaving = new AbortController(), host = (window as unknown as { hostUntil(leaving: AbortSignal): Bench["host"] }).hostUntil(leaving.signal), there = () => document.querySelectorAll(".orbit-layer[data-kind=message]").length;
+      orbit.openLayer(host.home, host.life, { kind: "message", draw: () => "kept" });
+      const before = there(), home = host.home.win.peek() === window;
+      leaving.abort();
+      return [before, home, there(), (window as unknown as { hostUntil(leaving: AbortSignal): Bench["host"] }).hostUntil(leaving.signal).life.ended];
+    });
+    assert.deepEqual([before, home, after, late], [1, true, 0, true]);
+  } },
   { name: "when saving on the device throws, the dialog keeps the last edit recoverable", async run({ screen }) {
     await openDialog(screen);
     const failed = await screen.run(() => {

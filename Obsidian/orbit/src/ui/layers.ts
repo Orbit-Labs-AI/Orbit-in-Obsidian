@@ -9,11 +9,15 @@ import { place, px, type Align, type Box, type Side } from "./place.ts";
 export type Kind = "dialog" | "popover" | "menu" | "hint" | "message";
 export type Reason = "done" | "closed" | "escape" | "outside" | "anchor" | "replaced" | "owner" | "window";
 
+export type Spot = { readonly x: number; readonly y: number };
+
 export type LayerOptions = {
   readonly kind: Kind;
   readonly draw: (layer: Layer) => ComponentChildren;
   /** What it lies beside, and where the focus returns to. */
   readonly anchor?: Element;
+  /** A point of the window within the anchor, such as that of a right click: the layer stands there and still moves with the anchor. */
+  readonly spot?: Spot | undefined;
   readonly side?: Side;
   readonly align?: Align;
   /** Where the focus goes when what had it is gone. */
@@ -25,7 +29,7 @@ export type LayerOptions = {
 
 const GAP_PX = 4, EDGE_PX = 8, LEAVE_MS = 250;
 const TABBABLE = 'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable="true"]';
-const ROLES: Record<Kind, string> = { dialog: "dialog", popover: "group", menu: "menu", hint: "tooltip", message: "status" };
+const ROLES: Record<Kind, string> = { dialog: "dialog", popover: "group", menu: "menu", hint: "tooltip", message: "region" };
 
 /** The Escape and the Enter with which somebody picks Chinese characters belong to the input method. */
 export const composing = (event: KeyboardEvent) => event.isComposing || event.keyCode === 229;
@@ -149,6 +153,8 @@ export class Layer {
   readonly #options: LayerOptions;
   #before: (HTMLElement | null)[] = [];
   #release: End = () => {};
+  /** How far the spot lies within the anchor. */
+  readonly #spot: Spot | null;
   #waits: End | null = null;
   #moved: { rearm(): void; readonly end: End } | null = null;
   #remove: End | null = null;
@@ -159,6 +165,8 @@ export class Layer {
     this.anchor = options.anchor ?? null;
     this.#stack = stack;
     this.#options = options;
+    const box = options.spot && options.anchor?.getBoundingClientRect();
+    this.#spot = box ? { x: options.spot!.x - box.left, y: options.spot!.y - box.top } : null;
     this.life = new Life(ground);
     this.element = view.createElement("div");
     this.element.className = "orbit orbit-layer";
@@ -266,7 +274,8 @@ export class Layer {
     const maxW = Math.max(0, room.width - 2 * EDGE_PX), maxH = Math.max(0, room.height - 2 * EDGE_PX);
     element.style.maxWidth = "";
     const size = { width: element.offsetWidth, height: element.scrollHeight + element.offsetHeight - element.clientHeight };
-    const at = place({ anchor: anchor.getBoundingClientRect(), size, room, side: this.#options.side ?? "below", align: this.#options.align ?? "start", gap: GAP_PX, edge: EDGE_PX });
+    const box = anchor.getBoundingClientRect();
+    const at = place({ anchor: this.#spot ? { left: box.left + this.#spot.x, top: box.top + this.#spot.y, width: 0, height: 0 } : box, size, room, side: this.#options.side ?? "below", align: this.#options.align ?? "start", gap: GAP_PX, edge: EDGE_PX });
     element.dataset.side = at.side;
     Object.assign(element.style, {
       left: px(at.left), top: px(at.top),

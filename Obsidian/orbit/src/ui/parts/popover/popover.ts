@@ -59,6 +59,6 @@ type Slip = { readonly title: Words; readonly head?: "shown" | "heard"; readonly
 
 /** What an action does that opens a popover. `draw` follows what it reads while the popover is open. */
 export function popover({ title, head, draw }: Slip): Opens {
-  const open = ({ at, ground, life }: From) => openLayer(ground, life, { kind: "popover", anchor: at, draw: layer => createElement(Popover, { title, head, layer }, draw(() => layer.close())) });
+  const open = ({ at, ground, life, spot }: From) => openLayer(ground, life, { kind: "popover", anchor: at, spot, draw: layer => createElement(Popover, { title, head, layer }, draw(() => layer.close())) });
   return Object.assign(open, { opens: "dialog" } as const);
 }

@@ -213,6 +213,28 @@ export const layers: readonly Proof[] = [
     await screen.rest(150);
     assert.equal(await screen.run(open, ".follows"), false, "gone");
   } },
+  { name: "a layer at a spot, as after a right click, stands there and moves with its anchor", async run({ screen }) {
+    await screen.run(() => { orbit.stand("row", () => orbit.createElement("div", { id: "long-row", style: { height: "60px", width: "600px" } }, "a row"), "position:absolute;left:0;top:0"); });
+    const at = () => screen.run(() => { const { left, top } = document.querySelector(".orbit-layer")!.getBoundingClientRect(); return [Math.round(left), Math.round(top)]; });
+    await screen.run(() => { orbit.openLayer(orbit.grounds.get("row")!, orbit.lives.get("row")!, { kind: "menu", anchor: document.querySelector("#long-row")!, spot: { x: 300, y: 25 }, draw: () => "choices" }); });
+    assert.deepEqual(await at(), [300, 29]);
+    await screen.run(() => { document.querySelector<HTMLElement>("#row")!.style.top = "100px"; });
+    await screen.rest(100);
+    assert.deepEqual(await at(), [300, 129]);
+    await screen.key("Escape");
+  } },
+  { name: "what belongs to the program outlives the view that opened it and ends when the program lets go", async run({ screen }) {
+    const layers = () => screen.run(() => document.querySelectorAll(".orbit-layer").length);
+    await screen.run(() => {
+      const mounted = orbit.stand("short", () => null), { host } = orbit;
+      Object.assign(window, { lent: new orbit.Life(host.home) });
+      orbit.openLayer(host.home, (window as unknown as { lent: InstanceType<typeof orbit.Life> }).lent, { kind: "message", draw: () => "kept" });
+      mounted.end();
+    });
+    assert.equal(await layers(), 1);
+    await screen.run(() => { (window as unknown as { lent: InstanceType<typeof orbit.Life> }).lent.end(); });
+    assert.equal(await layers(), 0);
+  } },
   { name: "layers stay inside what can be seen, also when the seen part is smaller than the page, as above a keyboard", async run({ screen }) {
     await screen.size(390, 700, true);
     await screen.run(() => {
