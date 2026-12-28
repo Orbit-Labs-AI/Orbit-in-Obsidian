@@ -4,6 +4,7 @@ import type { Entries, Row } from "./entries.ts";
 import { folding } from "./folds.ts";
 import type { Host } from "./host.ts";
 import { openLayer } from "./layers.ts";
+import type { From } from "./press.ts";
 import type { Life } from "./life.ts";
 import { long, type Long } from "./long.ts";
 import { outline, pathOf, type Line } from "./outline.ts";
@@ -89,7 +90,7 @@ export function rowset({ life, ground, host, props }: { readonly life: Life; rea
     asked.value = line.id;
     openLayer(ground, life, {
       kind: "popover", anchor: row.querySelector("button.orbit-unfolding-action") ?? row, align: "end", onClose: () => { asked.value = null; },
-      draw: layer => createElement(Toolbar, { label: asWritten(name(line.row)), along: "column", edge: "start", words: "shown", actions: all.map(action => ({ ...action, onPress: () => { layer.close(); return action.onPress(); } })) }),
+      draw: layer => createElement(Toolbar, { label: asWritten(name(line.row)), along: "column", edge: "start", words: "shown", actions: all.map(action => ({ ...action, onPress: (from: From) => { layer.close(); return action.onPress(from); } })) }),
     });
   };
   const rowAt = (event: Event) => { const target = event.target as Element, row = target.closest<HTMLElement>("[data-id]"), line = row && lineOf(row.dataset.id!); return row && line ? { target, row, line } : null; };

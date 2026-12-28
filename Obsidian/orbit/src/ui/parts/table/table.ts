@@ -45,7 +45,7 @@ function Cells({ line, chosen, asked, how, doing }: Inside) {
     how.facts.map(fact => createElement("div", { ...at("cell", { end: fact.end === true }), key: fact.id, role: "gridcell", "data-fact": fact.id }, drawCell(say, fact.draw(row)))),
     how.actions && createElement("div", { ...at("actions"), role: "gridcell" }, only && (actions.length === 1
       ? createElement(UnfoldingAction, { icon: only.icon, label: only.label, onPress: only.onPress, tone: only.tone, pressed: only.pressed, blocked: only.blocked, words: "icon", toward: "start" })
-      : createElement(UnfoldingAction, { icon: "ellipsis", label: WORDS.more, words: "icon", toward: "start", open: asked, onPress: () => doing.actions(line) }))),
+      : createElement(UnfoldingAction, { icon: "ellipsis", label: WORDS.more, words: "icon", toward: "start", pressed: asked, onPress: () => doing.actions(line) }))),
   ];
 }
 function LineView({ index, away, stop, ...inside }: Inside & { readonly index: number; readonly away: number | null; readonly stop: boolean }) {

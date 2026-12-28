@@ -9,7 +9,7 @@ import { Icon } from "../../icon.ts";
 import { named } from "../../named.ts";
 import { claimKeys, composing, openLayer } from "../../layers.ts";
 import { long, type Long } from "../../long.ts";
-import { byKeys } from "../../press.ts";
+import { byKeys, type From } from "../../press.ts";
 import { s } from "../../schema.ts";
 import { steady } from "../../steady.ts";
 import { walk } from "../../walk.ts";
@@ -322,7 +322,7 @@ export const Columns = component({
       const { actions, name, onMove } = ui.props.peek(), { row } = entry.part, at = element(entry.id), anchor = at?.querySelector("button.orbit-unfolding-action") ?? at;
       if (!anchor) return;
       const own = actions?.(row) ?? [], list: readonly ToolbarAction[] = [...onMove ? [{ id: "\nmove", icon: "move", label: WORDS.move, onPress: () => moveTo(entry, anchor) }] : [], ...own];
-      if (list.length) openLayer(ground, life, { kind: "popover", anchor, align: "end", draw: layer => createElement(Toolbar, { label: asWritten(name(row)), along: "column", edge: "start", words: "shown", actions: list.map(action => ({ ...action, onPress: () => { layer.close(); return action.onPress(); } })) }) });
+      if (list.length) openLayer(ground, life, { kind: "popover", anchor, align: "end", draw: layer => createElement(Toolbar, { label: asWritten(name(row)), along: "column", edge: "start", words: "shown", actions: list.map(action => ({ ...action, onPress: (from: From) => { layer.close(); return action.onPress(from); } })) }) });
     },
     drawn: () => steps.settle(),
     steers(column) { const at = here.peek(), own = at === null ? undefined : ways.peek().columnOf.get(at), lane = (key: string) => key.slice(0, key.lastIndexOf("\n")); return own !== undefined && ways.peek().entryOf.has(at!) && lane(own) === lane(column) ? own === column : column.endsWith("\n0"); },
