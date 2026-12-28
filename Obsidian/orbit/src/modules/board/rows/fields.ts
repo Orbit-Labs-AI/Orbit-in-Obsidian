@@ -1,4 +1,4 @@
-import { compileFilter } from "../../../shared/filter.ts"
+import { compileFilter, type FieldValue } from "../../../shared/filter.ts"
 import type { BoardIssue, BoardSource, BoardView, Field, Value } from "./types.ts"
 import { rankKey } from "./rank.ts"
 
@@ -8,9 +8,14 @@ export function fieldOf<T>(source: BoardSource<T>, name: string): Field<T> | und
   return { ...field, read: item => source.parent?.(item), writable: !!source.reparent && field?.writable !== false }
 }
 
-export function first(value: ReturnType<Field<unknown>["read"]>): Value {
+export function first(value: FieldValue): Value {
   const one = Array.isArray(value) ? value[0] : value
   return one === "" || one == null ? null : one
+}
+
+export function positionOf(raw: FieldValue, id: string) {
+  const value = first(raw)
+  return rankKey(typeof value === "boolean" ? null : value, id)
 }
 
 function compare(a: Value, b: Value): number {
@@ -88,8 +93,8 @@ export function query<T>(source: BoardSource<T>, view: BoardView, issues: BoardI
     if (!field) return []
     const compareValues = valueOrder(field, direction === "desc")
     const key = (item: T, id: string) => {
-      const value = first(field.read(item))
-      return name === "rank" ? rankKey(typeof value === "boolean" ? null : value, id) : value
+      const raw = field.read(item)
+      return name === "rank" ? positionOf(raw, id) : first(raw)
     }
     return [{ key, compareValues }]
   })

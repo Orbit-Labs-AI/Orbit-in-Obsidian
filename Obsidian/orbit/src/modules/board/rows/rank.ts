@@ -16,13 +16,17 @@ export function rankKey(rank: number | string | null | undefined, id: string): s
   return "V" + ordered.toString(16).padStart(16, "0") + "G" + token(id)
 }
 
-export function validRank(rank: string): boolean {
+function validRank(rank: string): boolean {
   return /^[0-9A-Za-z]*[1-9A-Za-z]$/.test(rank)
 }
 
+export function validGap(after: string | null, before: string | null) {
+  return (after === null || validRank(after)) && (before === null || validRank(before))
+    && (after === null || before === null || after < before)
+}
+
 export function rankBetween(after: string | null, before: string | null, changeId: string): string {
-  if (!changeId || (after !== null && !validRank(after)) || (before !== null && !validRank(before))
-      || (after !== null && before !== null && after >= before)) throw new RangeError("Invalid rank interval")
+  if (!changeId || !validGap(after, before)) throw new RangeError("Invalid rank interval")
   let prefix = ""
   for (let i = 0; ; i++) {
     const low = digits.indexOf(after?.[i] ?? "0")

@@ -32,7 +32,7 @@ export interface BoardSource<T> {
   match?(item: T, search: string): boolean
   state?(item: T): "open" | "done" | "canceled" | "archived"
   readonly reparent?: boolean
-  canEdit?(item: T, field: string): boolean
+  canEdit?(item: T, field: string, value: Value): boolean
 }
 
 export interface Field<T> {

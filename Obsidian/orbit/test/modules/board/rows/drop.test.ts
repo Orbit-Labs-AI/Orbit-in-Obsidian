@@ -95,3 +95,18 @@ test("A protected task, derived column, ambiguous identity, stale gap or automat
     "read-only", "read-only", "ambiguous-id", "invalid-gap", "sorted", "different-parents", "missing-id", "invalid-gap",
   ])
 })
+
+test("A protected destination is refused and a drop above the first row honors descending manual order", () => {
+  const protectedTarget = planDrop(records, {
+    ...source, canEdit: (_task, field, value) => field !== "project" || value !== "restricted",
+  }, view, "x", { kind: "group", value: "restricted" })
+  assert.deepEqual(protectedTarget, { ok: false, reason: "read-only", field: "project" })
+  const descending: BoardView = { ...view, order: [{ field: "rank", direction: "desc" }] }
+  const move = planDrop(records, source, descending, "x", {
+    kind: "between", after: null, before: "b", changeId: "first",
+  })
+  assert.ok(move.ok)
+  const next = records.map(t => t.id === move.id ? { ...t, ...move.set } as Task : t)
+  const result = boardRows(next, source, descending)
+  assert.deepEqual(result.cells[0]!.rows.map(row => row.id), ["top", "x", "b", "a"])
+})
