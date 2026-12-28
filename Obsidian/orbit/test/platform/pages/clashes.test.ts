@@ -243,7 +243,7 @@ describe("what is open and what is gone", () => {
     again.type("!", again.text.length - 1);
     await world.run(world.now + 1000);
     assert.deepEqual(kit.events.map(({ origin, before, after }) => [origin.is, before, after]), [
-      ["other", "one\n", "one SYNCED!\n"],
+      ["other", null, "one SYNCED!\n"],
     ]);
   });
 });

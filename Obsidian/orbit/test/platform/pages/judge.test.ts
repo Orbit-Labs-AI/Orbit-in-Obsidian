@@ -17,6 +17,55 @@ function open(raw: string) {
 const put = (find: string, by: string) => (now: PageNow) => ({ write: now.raw.replace(find, by), then: (saved: boolean) => saved });
 const never = () => new AbortController().signal;
 
+const utf8 = (text: string) => new TextEncoder().encode(text);
+const sees = (raw: string | null) => (now: Uint8Array | null) => raw === null ? now === null : now !== null && Buffer.from(now).equals(utf8(raw));
+
+describe("what a carrier brings through the queue", () => {
+  for (const isOpen of [true, false]) {
+    it("waits for the turn that is writing and never replaces what it hasn't seen, " + (isOpen ? "open" : "closed"), async () => {
+      const { kit } = open("one\n\ntwo\n");
+      if (isOpen) kit.openPane(path);
+      let brought: Promise<boolean> | undefined;
+      kit.beforeProcess = () => {
+        kit.beforeProcess = null;
+        brought = kit.engine.note(path, sees("one\n\ntwo\n"), utf8("one\n\ntwo NEW FROM GIT\n"));
+      };
+      assert.equal(await kit.service.turn(path, orbit, put("one", "one ORBIT"), never()), true);
+      assert.equal(await brought, false);
+      assert.equal(kit.readRaw(path), "one ORBIT\n\ntwo\n");
+      assert.equal(await kit.engine.note(path, sees("one ORBIT\n\ntwo\n"), utf8("one ORBIT\n\ntwo NEW FROM GIT\n")), true);
+      assert.equal(kit.readRaw(path), "one ORBIT\n\ntwo NEW FROM GIT\n");
+    });
+  }
+
+  it("joins into unsaved words, refuses a clash with them and never deletes under them", async () => {
+    const { world, kit } = open("one\n\ntwo\n");
+    const pane = kit.openPane(path);
+    pane.type(" typed", 3);
+    assert.equal(await kit.engine.note(path, sees("one\n\ntwo\n"), null), false);
+    assert.equal(await kit.engine.note(path, sees("one\n\ntwo\n"), utf8("one GIT\n\ntwo\n")), false);
+    assert.equal(kit.readRaw(path), "one\n\ntwo\n");
+    assert.equal(await kit.engine.note(path, sees("one\n\ntwo\n"), utf8("one\n\ntwo GIT\n")), true);
+    assert.equal(pane.text, "one typed\n\ntwo GIT\n");
+    await kit.save(path);
+    assert.equal(kit.readRaw(path), "one typed\n\ntwo GIT\n");
+    await world.run(world.now + 1000);
+    assert.deepEqual(kit.events.map(event => event.origin.is), ["typed", "carrier"]);
+    assert.equal(await kit.engine.note(path, sees("one typed\n\ntwo GIT\n"), null), true);
+    assert.equal(kit.readRaw(path), undefined);
+    assert.deepEqual(kit.outlived, []);
+  });
+
+  it("creates only where nothing is, and keeps a byte order mark", async () => {
+    const { world, kit } = open("one\n");
+    assert.equal(await kit.engine.note(path, sees(null), utf8("two\n")), false);
+    assert.equal(await kit.engine.note("New.md", sees(null), utf8("\uFEFFnew\n")), true);
+    assert.equal(kit.readRaw("New.md"), "\uFEFFnew\n");
+    await world.run(world.now + 1000);
+    assert.deepEqual(kit.events.map(({ origin, before, after }) => [origin.is, before, after]), [["carrier", null, "new\n"]]);
+  });
+});
+
 describe("judge of the one door into notes", () => {
   it("never calls Orbit's words typed when a person types while the turn writes", async () => {
     const { world, kit } = open("one\n\ntwo\n");
@@ -98,6 +147,14 @@ describe("judge of the one door into notes", () => {
     assert.equal(kit.readRaw(path), "another note\n");
   });
 
+  it("keeps the unsaved words of a card that shows one section when the note is deleted", async () => {
+    const { kit } = open("# A\n\none\n\n# B\n\ntwo\n");
+    kit.openSection(path).type("two", "two typed");
+    kit.delete(path);
+    await kit.engine.settled();
+    assert.deepEqual(records(kit).map(record => record.ours), ["# A\n\none\n\n# B\n\ntwo typed\n"]);
+  });
+
   it("keeps nothing and says nothing when a note without unsaved words is deleted", async () => {
     const { kit } = open("one\n");
     const pane = kit.openPane(path);
@@ -119,6 +176,77 @@ describe("judge of the one door into notes", () => {
     await kit.save(path);
     assert.equal(kit.readRaw(path), "one typed\n");
     assert.deepEqual(records(kit), []);
+  });
+
+  it("moves the kept versions with their note, and gives none to a new note at the old path", async () => {
+    const { kit } = open("one\n");
+    const pane = kit.openPane(path);
+    pane.replace(0, 3, "TYPED");
+    await kit.externalWrite(path, "SYNCED\n");
+    await kit.save(path);
+    await kit.closePane(pane);
+    kit.rename(path, "Moved.md");
+    kit.seed(path, "another note\n");
+    kit.openPane(path);
+    await kit.engine.settled();
+    assert.deepEqual(records(kit).map(record => [record.path, record.theirs]), [["Moved.md", "SYNCED\n"]]);
+  });
+
+  for (const after of ["cancel", "disk"] as const) {
+    it("takes only its own words out of a note that closes while a turn ends by " + after, async () => {
+      const { kit } = open("one\n\ntwo\n");
+      const pane = kit.openPane(path);
+      const stop = new AbortController();
+      let closed: Promise<boolean> | undefined;
+      kit.beforeProcess = () => {
+        kit.beforeProcess = null;
+        pane.type(" typed", pane.text.indexOf("two") + 3);
+        closed = kit.closePane(pane);
+        if (after === "cancel") stop.abort();
+        else kit.fault = "write";
+      };
+      const turn = kit.service.turn(path, orbit, put("one", "one ORBIT"), stop.signal);
+      if (after === "cancel") assert.equal(await turn, null);
+      else await assert.rejects(turn, /EBUSY/);
+      assert.equal(await closed, true);
+      assert.equal(kit.readRaw(path), "one\n\ntwo typed\n");
+    });
+  }
+
+  it("tells a composed word once, after its end, and a cancelled one never", async () => {
+    const { world, kit } = open("@\n");
+    const pane = kit.openPane(path);
+    pane.setComposing(true);
+    pane.type("bo", 1);
+    await world.run(world.now + 1000);
+    await kit.save(path);
+    pane.replace(1, 3, "bot");
+    await world.run(world.now + 1000);
+    assert.equal(kit.events.length, 0);
+    pane.replace(1, 4, "博");
+    pane.setComposing(false);
+    await world.run(world.now + 1000);
+    assert.deepEqual(kit.events.map(({ origin, before, after }) => [origin.is, before, after]), [["typed", "@\n", "@博\n"]]);
+    pane.setComposing(true);
+    pane.type("ni", 2);
+    pane.replace(2, 4, "");
+    pane.setComposing(false);
+    await world.run(world.now + 1000);
+    assert.equal(kit.events.length, 1);
+  });
+
+  it("tells a change of a closed note once and doesn't keep its text", async () => {
+    const { world, kit } = open("one\n");
+    assert.equal(await kit.service.turn(path, orbit, put("one", "one ORBIT"), never()), true);
+    await kit.engine.onExternalDiskChange(path);
+    await kit.externalWrite(path, "one SYNCED\n");
+    await world.run(world.now + 1000);
+    await kit.engine.onExternalDiskChange(path);
+    await world.run(world.now + 1000);
+    assert.deepEqual(kit.events.map(({ origin, before, after }) => [origin.is, before, after]), [
+      ["orbit", "one\n", "one ORBIT\n"],
+      ["other", null, "one SYNCED\n"],
+    ]);
   });
 
   it("keeps both versions somewhere durable when the same line was typed and synced and the note is closed", async () => {

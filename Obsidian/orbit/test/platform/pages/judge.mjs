@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createEnv, destroyEnv } from "../../../../orbit-collab-core/e2e/env.mjs";
 import { Host } from "../../../../orbit-collab-core/e2e/host.mjs";
@@ -49,7 +49,52 @@ async function start() {
 }
 
 const disk = path => readFile(join(device.vault, path), "utf8").catch(e => e.code);
+const compose = text => host.cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+const versions = path => host.eval(async path => { const { orbit } = J.plugin.running; return (await orbit.me.call(orbit.part("pages").of.operations.bothVersions, { path }, { press: orbit.press() })).out.versions.map(v => [v.yours, v.other]); }, path);
 const cases = {
+  async deletedUnderWords(p) {
+    await host.eval(async p => { J.leaf = await J.open(p, "one\n\ntwo\n"); J.at(J.leaf, "two"); }, p);
+    await host.type(" typed");
+    await unlink(join(device.vault, p));
+    await rest(1500);
+    const notices = await host.eval(() => [...document.querySelectorAll(".notice")].map(n => n.textContent));
+    return { disk: await disk(p), versions: await versions(p), told: notices.filter(text => text.includes(p.slice(0, -3))).length };
+  },
+  async heldComposition(p) {
+    await host.eval(async p => { J.leaf = await J.open(p, "one\n\n@\n"); J.at(J.leaf, "@"); }, p);
+    await compose("bo"); await compose("bot"); await rest(700);
+    const during = await host.eval(() => J.events.length);
+    await host.type("博"); await rest(700);
+    const after = await host.eval(() => J.events.map(e => [e.origin.is, e.before, e.after]));
+    await compose("ni"); await rest(500); await compose(""); await rest(700);
+    return { during, after, cancelled: await host.eval(() => J.events.length), doc: await host.eval(() => J.leaf.view.editor.getValue()) };
+  },
+  async carrierInTurn(p) {
+    const out = await host.eval(async p => {
+      const enc = new TextEncoder(), dec = new TextDecoder(), sees = raw => now => raw === null ? now === null : now !== null && dec.decode(now) === raw;
+      const { note } = J.plugin.pages, out = {};
+      for (const open of [true, false]) {
+        const path = open ? p : "folder/" + p, old = "one\n\ntwo\n";
+        out[open] = [await note(path, sees(null), enc.encode(old))];
+        await J.rest(700);
+        if (open) J.leaf = await J.open(path, old);
+        J.events.length = 0; J.slow = 300;
+        const turn = J.turn(path, "one", "one ORBIT");
+        await J.rest(50);
+        out[open].push(await note(path, sees(old), enc.encode("one\n\ntwo NEW FROM GIT\n")), (await turn).saved);
+        J.slow = 0;
+        out[open].push(await note(path, sees("one ORBIT\n\ntwo\n"), enc.encode("one ORBIT\n\ntwo NEW FROM GIT\n")));
+        await J.rest(800);
+        out[open].push(J.events.map(e => e.origin.is).join(), await window.app.vault.adapter.read(path));
+      }
+      out.shown = J.leaf.view.editor.getValue();
+      out.removed = await note(p, sees(out.shown), null);
+      await J.rest(500);
+      out.left = await window.app.vault.adapter.exists(p);
+      return out;
+    }, p);
+    return out;
+  },
   async typedWhileWriting(p) {
     await host.eval(async p => { J.leaf = await J.open(p, "one\n\ntwo\n"); J.at(J.leaf, "two"); J.slow = 400; J.t = J.turn(p, "one", "one ORBIT"); await J.rest(80); }, p);
     await host.type("!");
@@ -121,6 +166,9 @@ const cases = {
 
 const has = (text, ...words) => words.every(word => text.includes(word));
 const holds = {
+  deletedUnderWords: r => r.disk === "ENOENT" && JSON.stringify(r.versions) === JSON.stringify([["one\n\ntwo typed\n", ""]]) && r.told === 1,
+  heldComposition: r => r.during === 0 && JSON.stringify(r.after) === JSON.stringify([["typed", "one\n\n@\n", "one\n\n@博\n"]]) && r.cancelled === 1 && r.doc === "one\n\n@博\n",
+  carrierInTurn: r => [r.true, r.false].every(one => JSON.stringify(one) === JSON.stringify([true, false, true, true, "orbit,carrier", "one ORBIT\n\ntwo NEW FROM GIT\n"])) && r.shown === r.true[5] && r.removed && !r.left,
   typedWhileWriting: r => !r.events.some(e => e.origin.is === "typed" && !e.before.includes("ORBIT") && e.after.includes("ORBIT")),
   typedThenCancelled: r => has(r.disk, "typed"),
   sameLineSyncedThenClosed: r => has(r.closed, "an hour of work"),
