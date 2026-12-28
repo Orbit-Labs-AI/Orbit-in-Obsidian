@@ -452,6 +452,13 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
+          "model.month-limit"
+        ],
+        "zh": "每月最多花多少",
+        "en": "what a month may cost"
+      },
+      {
+        "of": [
           "agent."
         ],
         "zh": "Agent 什么时候可以自己动手",
@@ -511,6 +518,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "怎样发送",
         "en": "how a message is sent"
+      },
+      {
+        "of": [
+          "model.longest-answer"
+        ],
+        "zh": "一次回答多长",
+        "en": "how long an answer may get"
       },
       {
         "of": [
