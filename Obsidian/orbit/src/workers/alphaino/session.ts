@@ -19,6 +19,7 @@ type Enqueue = (work: () => Promise<void>) => void;
 
 function interrupted(tasks: readonly TaskInspection[]): Uncertain | undefined {
   for (const { record } of tasks) {
+    if (record.abortRequested && record.abortReason === undefined) continue;
     const checkpoint = record.state.checkpoint;
     if (!checkpoint || typeof checkpoint !== "object" || !("phase" in checkpoint)) continue;
     if (record.kind === ToolTask.definition.name && checkpoint.phase === "execute") {

@@ -203,6 +203,38 @@ test("the browser bundle contains no external or hidden Node module imports", as
 });
 
 for (const effect of ["model", "operation"] as const) {
+  test(`reopening a committed abort during ${effect} preserves the outcome before and after settlement`, async () => {
+    const { worker, disks, locks } = lab();
+    const first = worker();
+    await first.open();
+    const receipt = await first.submit();
+    const request = await first.next("model");
+    let exchangeId = request.exchangeId;
+    if (effect === "operation") {
+      first.send({ kind: "finish", exchangeId, tool: operation, ...usage });
+      first.send(decide(await first.next("waiting")));
+      exchangeId = (await first.next("invoke")).exchangeId;
+    }
+    first.send({ kind: "cancel", callId: call.callId });
+    assert.equal((await first.next("abort")).exchangeId, exchangeId);
+    const result = await first.next("settled");
+    assert.equal(result.status, effect === "model" ? "cancelled" : "unknown");
+    await first.close();
+
+    const [name, disk] = [...disks][0]!;
+    const mark = disk.writes.findIndex(batch => batch.some(write => write.type === "task" && write.value.abortRequested));
+    assert.notEqual(mark, -1);
+    disks.set(name, new Disk(disk.writes.slice(0, mark + 1)));
+    const second = worker();
+    await second.open();
+    assert.deepEqual(await second.next("accepted"), receipt);
+    assert.deepEqual(await second.next("settled"), result);
+    assert.deepEqual(await second.submit(), receipt);
+    assert.deepEqual(await second.next("settled"), result);
+    await second.close();
+    assert.equal(locks.size, 0);
+  });
+
   for (const shutdown of ["crash", "close"] as const) {
     test(`${shutdown} during ${effect} dispatch leaves an inspectable unknown result, never a replay`, async () => {
       const { worker, disks } = lab();

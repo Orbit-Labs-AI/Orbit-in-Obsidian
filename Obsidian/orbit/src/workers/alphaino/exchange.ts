@@ -29,7 +29,7 @@ type Pending = {
   exchangeId: string;
   taskId?: number;
   abort(): void;
-  receive(reply: Reply): void;
+  receive(reply: Reply, call: Route): void;
 };
 
 export class Exchange {
@@ -65,8 +65,6 @@ export class Exchange {
         parameters: obj({ operation: str({ minLength: 1 }), input: map(unknown()) }),
         replay: "unsafe",
         execute: (args, api, context) => {
-          const call = this.call;
-          if (!call || this.pending) throw new Error("No active operation");
           const exchangeId = crypto.randomUUID();
           return new Promise<ToolExecutionResult>((resolve, reject) => {
             this.start({
@@ -76,7 +74,7 @@ export class Exchange {
                 if (reply.kind !== "result") throw new Error("Expected operation result");
                 resolve({ output: [{ type: "text", text: reply.text }], isError: reply.isError });
               },
-            }, context.abortSignal, () => this.send({
+            }, context.abortSignal, call => this.send({
               kind: "invoke", callId: call.callId, taskId: api.taskId, exchangeId,
               ...operationOf(args),
             }));
@@ -96,34 +94,39 @@ export class Exchange {
     return registry;
   }
 
-  private start(pending: Pending, signal: AbortSignal | undefined, dispatch: () => void) {
+  private start(pending: Pending, signal: AbortSignal | undefined, dispatch: (call: Route) => void) {
+    if (this.pending) throw new Error("Overlapping exchanges");
+    if (!signal) throw new Error("Missing task cancellation signal");
+    if (signal.aborted) return pending.abort();
+    const call = this.call;
+    if (!call) {
+      signal.addEventListener("abort", pending.abort, { once: true });
+      return;
+    }
     const abort = () => {
       if (this.pending?.exchangeId !== pending.exchangeId) return;
       this.pending = undefined;
       pending.abort();
       this.send({ kind: "abort", exchangeId: pending.exchangeId });
     };
-    this.pending = { ...pending, detach: () => signal?.removeEventListener("abort", abort) };
-    if (signal?.aborted) return abort();
-    signal?.addEventListener("abort", abort, { once: true });
-    dispatch();
+    this.pending = { ...pending, detach: () => signal.removeEventListener("abort", abort) };
+    signal.addEventListener("abort", abort, { once: true });
+    dispatch(call);
   }
 
   receive(reply: Reply) {
-    const pending = this.pending;
-    if (!pending || pending.exchangeId !== reply.exchangeId) return false;
+    const { call, pending } = this;
+    if (!call || !pending || pending.exchangeId !== reply.exchangeId) return false;
     if ((pending.taskId !== undefined) !== (reply.kind === "result")) return false;
     if (reply.kind !== "delta") {
       pending.detach();
       this.pending = undefined;
     }
-    pending.receive(reply);
+    pending.receive(reply, call);
     return true;
   }
 
   private stream: Models["streamSimple"] = (model, { messages }, options) => {
-    const call = this.call;
-    if (!call || this.pending) throw new Error("No active model request");
     const exchangeId = crypto.randomUUID();
     const events = createAssistantMessageEventStream();
     const message: AssistantMessage = {
@@ -141,7 +144,7 @@ export class Exchange {
     this.start({
       exchangeId,
       abort: () => fail("aborted"),
-      receive: reply => {
+      receive: (reply, call) => {
         if (reply.kind === "failed") return fail("error");
         if (reply.kind === "delta") {
           text += reply.text;
@@ -164,7 +167,7 @@ export class Exchange {
         events.push({ type: "done", reason, message });
         events.end(message);
       },
-    }, options?.signal, () => this.send({ kind: "model", callId: call.callId, exchangeId, model: call.model, messages }));
+    }, options?.signal, call => this.send({ kind: "model", callId: call.callId, exchangeId, model: call.model, messages }));
     return events;
   };
 }
