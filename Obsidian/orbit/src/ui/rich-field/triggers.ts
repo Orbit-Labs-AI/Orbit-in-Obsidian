@@ -1,0 +1,409 @@
+import {
+  EditorSuggest,
+  Platform,
+  prepareFuzzySearch,
+  setIcon,
+  type App,
+  type Editor,
+  type EditorPosition,
+  type EditorSuggestTriggerInfo,
+  type Modifier,
+} from "obsidian";
+import { isolateHistory } from "@codemirror/commands";
+import { syntaxTree } from "@codemirror/language";
+import type { EditorState } from "@codemirror/state";
+import type { EditorView } from "@codemirror/view";
+import {
+  canRunCommand,
+  FIRST_TEXT_COMMANDS,
+  INLINE_TEXT_COMMANDS,
+  isSafeSlashCommand,
+  prependScopeHandler,
+} from "./commands.ts";
+import { isComposingKey } from "./core.ts";
+import type { EditorCommand, InternalApp, SuggestList } from "./internals.ts";
+import { addPicks, picksOf } from "./picks.ts";
+import type { Asking, Picked, Shape, Trigger } from "./types.ts";
+import { detectLanguage, FIELD_WORDS, say } from "./words.ts";
+
+type WithView = Editor & { readonly cm?: EditorView };
+
+interface Place {
+  readonly at: Pick<Asking, "where" | "note" | "sends">;
+  readonly main: EditorView;
+}
+
+interface Row {
+  readonly trigger: Trigger;
+  readonly item: unknown;
+}
+
+export interface Opened {
+  readonly trigger: Trigger;
+  readonly query: string;
+  readonly from: number;
+}
+
+interface Open {
+  readonly trigger: Trigger;
+  readonly asking: Asking;
+  readonly view: EditorView;
+  readonly main: EditorView;
+  readonly from: number;
+  readonly found: readonly unknown[] | Promise<readonly unknown[]>;
+}
+
+const LITERAL = /codeblock|inline-code|math|comment/;
+export const literalAt = (state: EditorState, at: number): boolean =>
+  LITERAL.test(syntaxTree(state).resolveInner(at, -1).type.name);
+
+const LONGEST = 60;
+const FREE = /[\s([{（【「『《〈“‘"'，。；：、！？]/;
+
+export function openedAll(
+  triggers: Iterable<Trigger>,
+  before: string,
+  where: "note" | Shape,
+): readonly Opened[] {
+  if (/\[\[[^\]]*$/.test(before)) return [];
+  const matches: { readonly opened: Opened; readonly order: number }[] = [];
+  let order = 0;
+  for (const trigger of triggers) {
+    order++;
+    const from = before.lastIndexOf(trigger.opens);
+    const prior = before[from - 1];
+    const query = before.slice(from + trigger.opens.length);
+    if (
+      from < 0
+      || (trigger.where && !trigger.where.includes(where))
+      || query.length > LONGEST
+      || /^\s/.test(query)
+      || (!trigger.blanks && /\s/.test(query))
+    ) {
+      continue;
+    }
+    if (prior === undefined || (trigger.notAfter ? !trigger.notAfter.test(prior) : FREE.test(prior))) {
+      matches.push({ opened: { trigger, query, from }, order });
+    }
+  }
+  matches.sort((a, b) => {
+    if (b.opened.from !== a.opened.from) return b.opened.from - a.opened.from;
+    if (b.opened.trigger.opens.length !== a.opened.trigger.opens.length) {
+      return b.opened.trigger.opens.length - a.opened.trigger.opens.length;
+    }
+    return a.order - b.order;
+  });
+  return matches.map(entry => entry.opened);
+}
+
+export function opened(
+  triggers: Iterable<Trigger>,
+  before: string,
+  where: "note" | Shape,
+): Opened | null {
+  return openedAll(triggers, before, where)[0] ?? null;
+}
+
+export function choose(
+  view: EditorView,
+  { trigger, item }: Row,
+  asking: Asking,
+  from: number,
+  to: number,
+  now = false,
+  main = view,
+): void {
+  const insert = trigger.text(item, asking) ?? "";
+  const text = insert.trimEnd();
+  const value = trigger.value?.(item);
+  const pickAt = (at: number): Picked | undefined =>
+    value === undefined || !text
+      ? undefined
+      : { id: crypto.randomUUID(), trigger: trigger.id, value, text, from: at, to: at + text.length };
+  let at = from;
+  let pick = pickAt(at);
+  view.dispatch({
+    changes: { from, to, insert },
+    selection: { anchor: from + insert.length },
+    userEvent: "input.complete",
+    annotations: isolateHistory.of("full"),
+    scrollIntoView: true,
+    ...(pick && main === view ? { effects: addPicks.of([pick]) } : {}),
+  });
+  if (main !== view) {
+    at = main.state.selection.main.head - insert.length;
+    pick = pickAt(at);
+    if (pick) main.dispatch({ effects: addPicks.of([pick]) });
+  }
+  trigger.chosen?.(item, { asking, view: main, at, now, ...(pick ? { pick } : {}) });
+}
+
+export class Triggers extends EditorSuggest<Row> {
+  readonly all = new Set<Trigger>();
+  #asked = new AbortController();
+  #open: Open | null = null;
+  #inside: (Pick<Open, "trigger" | "view" | "from"> & { readonly items: readonly unknown[] }) | null = null;
+  #way: HTMLElement | null = null;
+
+  constructor(app: App) {
+    super(app);
+    prependScopeHandler(this.scope, null, null, event => (isComposingKey(event) ? true : undefined));
+    const key = (name: string, run: () => boolean, modifiers: Modifier[] = []): void => {
+      this.scope.register(modifiers, name, event => isComposingKey(event) || run());
+    };
+    key("ArrowRight", () => !this.#into(this.#chosen()));
+    key("ArrowLeft", () => !this.#back());
+    key("Backspace", () => !this.#back());
+    key(
+      "Enter",
+      () => {
+        const row = this.#chosen();
+        const now = Boolean(row?.trigger.now && !this.#open?.asking.sends);
+        if (now && row) this.#take(row, true);
+        else this.close();
+        return !now;
+      },
+      ["Mod"],
+    );
+  }
+
+  onEscapeKey(event: KeyboardEvent): void {
+    if (isComposingKey(event)) return;
+    this.close();
+  }
+
+  add<T>(trigger: Trigger<T>): () => void {
+    this.all.add(trigger as Trigger);
+    return () => {
+      this.all.delete(trigger as Trigger);
+    };
+  }
+
+  #wayEl(doc: Document): HTMLElement {
+    if (!this.#way || this.#way.ownerDocument !== doc) {
+      this.#way?.remove();
+      const way = doc.createElement("div");
+      way.className = "orbit-suggest-way";
+      way.addEventListener("click", () => {
+        this.#back();
+      });
+      this.#way = way;
+    }
+    return this.#way;
+  }
+
+  #where({ cm }: WithView): Place | null {
+    const owner = (this.app.workspace as unknown as {
+      activeEditor?: {
+        editor?: WithView;
+        file?: { path: string } | null;
+        path?: string;
+        orbitField?: true;
+        shape?: Shape;
+        sends?: boolean;
+      } | null;
+    }).activeEditor;
+    const main = owner?.editor?.cm;
+    if (!owner || !main || !cm || !main.dom.contains(cm.dom)) return null;
+    return {
+      main,
+      at: owner.orbitField
+        ? { where: owner.shape ?? "short", note: owner.path ?? "", sends: owner.sends ?? false }
+        : { where: "note", note: owner.file?.path ?? "", sends: false },
+    };
+  }
+
+  override onTrigger(cursor: EditorPosition, editor: Editor): EditorSuggestTriggerInfo | null {
+    this.#open = this.#find(cursor, editor);
+    if (!this.#open) {
+      this.#inside = null;
+      return null;
+    }
+    const {
+      trigger,
+      asking: { query },
+    } = this.#open;
+    return {
+      start: { line: cursor.line, ch: cursor.ch - query.length - trigger.opens.length },
+      end: cursor,
+      query,
+    };
+  }
+
+  #find(cursor: EditorPosition, editor: Editor): Open | null {
+    const place = this.#where(editor);
+    const { cm: view } = editor as WithView;
+    if (!place || !view) return null;
+    const head = view.state.selection.main.head;
+    if (literalAt(view.state, head)) return null;
+    const linePrefix = editor.getLine(cursor.line).slice(Math.max(0, cursor.ch - LONGEST - 20), cursor.ch);
+    const candidates = openedAll(this.all, linePrefix, place.at.where);
+    if (!candidates.length) return null;
+    const { main, at } = place;
+    const mainHead = main.state.selection.main.head;
+    const activePicks = picksOf(main.state);
+
+    for (const { trigger, query } of candidates) {
+      const length = query.length + trigger.opens.length;
+      const from = head - length;
+      const mainFrom = mainHead - length;
+      if (activePicks.some(pick => pick.from === mainFrom)) continue;
+      const before = this.#inside;
+      const inside =
+        before?.trigger === trigger && before.view === view && before.from === from ? before.items : [];
+      this.#asked.abort();
+      this.#asked = new AbortController();
+      const asking: Asking = { query, ...at, inside, signal: this.#asked.signal };
+      const found = trigger.find(asking);
+      if (found instanceof Promise ? /\s/.test(query) : !found.length && !inside.length) {
+        this.#asked.abort();
+        continue;
+      }
+      return { trigger, asking, view, main, from, found };
+    }
+    return null;
+  }
+
+  override getSuggestions(): Row[] | Promise<Row[]> {
+    if (!this.#open) return [];
+    const { trigger, asking, found } = this.#open;
+    const rows = (items: readonly unknown[]): Row[] =>
+      asking.signal.aborted ? [] : items.map(item => ({ trigger, item }));
+    const suggestEl = this.#list.suggestEl;
+    if (suggestEl) {
+      const way = this.#wayEl(suggestEl.ownerDocument);
+      way.empty();
+      for (const item of asking.inside) {
+        trigger.show(item, way.createDiv("orbit-suggest-way-step"));
+      }
+      if (asking.inside.length) suggestEl.prepend(way);
+      else way.detach();
+    }
+    this.setInstructions(
+      !Platform.isMobile && trigger.now && !asking.sends
+        ? [{ command: Platform.isMacOS ? "\u2318 \u21b5" : "Ctrl \u21b5", purpose: trigger.now }]
+        : [],
+    );
+    return found instanceof Promise ? found.then(rows) : rows(found);
+  }
+
+  override renderSuggestion(row: Row, el: HTMLElement): void {
+    const { trigger, item } = row;
+    const button = (label: string, icon: string | null, run: () => void): void => {
+      const made = el.createEl("button", {
+        cls: `orbit-suggest-button${icon ? " clickable-icon" : ""}`,
+        attr: { "aria-label": label, tabindex: "-1" },
+      });
+      if (icon) setIcon(made, icon);
+      else made.setText(label);
+      made.addEventListener("click", event => {
+        event.stopPropagation();
+        run();
+      });
+    };
+    trigger.show(item, el);
+    if (Platform.isMobile && trigger.now && !this.#open?.asking.sends) {
+      button(trigger.now, null, () => this.#take(row, true));
+    }
+    if (this.#list.suggestEl && trigger.into?.(item)) {
+      const lang = detectLanguage(el.ownerDocument.defaultView);
+      button(say(FIELD_WORDS.lookInside, lang), "chevron-right", () => {
+        this.#into(row);
+      });
+    }
+  }
+
+  override selectSuggestion(row: Row): void {
+    this.#take(row, false);
+  }
+
+  get #list(): SuggestList {
+    return this as unknown as SuggestList;
+  }
+
+  #chosen(): Row | undefined {
+    const { suggestions } = this.#list;
+    return suggestions?.values?.[suggestions.selectedItem ?? -1] as Row | undefined;
+  }
+
+  #take(row: Row, now: boolean): void {
+    const open = this.#open;
+    this.close();
+    if (open) {
+      choose(
+        open.view,
+        row,
+        open.asking,
+        open.from,
+        open.from + open.trigger.opens.length + open.asking.query.length,
+        now,
+        open.main,
+      );
+    }
+  }
+
+  #into(row: Row | undefined): boolean {
+    if (!row?.trigger.into?.(row.item) || !this.#open) return false;
+    this.#go([...this.#open.asking.inside, row.item]);
+    return true;
+  }
+
+  #back(): boolean {
+    const { query, inside } = this.#open?.asking ?? { query: "", inside: [] };
+    if (query || !inside.length) return false;
+    this.#go(inside.slice(0, -1));
+    return true;
+  }
+
+  #go(items: readonly unknown[]): void {
+    const open = this.#open;
+    if (!open) return;
+    const { trigger, view, from, asking } = open;
+    const start = from + trigger.opens.length;
+    this.#inside = { trigger, view, from, items };
+    view.dispatch({
+      changes: { from: start, to: start + asking.query.length },
+      selection: { anchor: start },
+      userEvent: "delete",
+    });
+  }
+}
+
+export function textCommands(app: App): Trigger<EditorCommand> {
+  const commands = (app as InternalApp).commands;
+  const usable = (command: EditorCommand | undefined, where: Shape): command is EditorCommand =>
+    isSafeSlashCommand(command, where) && canRunCommand(command);
+
+  return {
+    id: "editor.text",
+    opens: "/",
+    where: ["line", "short", "long"],
+    find({ query, where }) {
+      const shape: Shape = where === "note" ? "short" : where;
+      const all = commands?.editorCommands ?? {};
+      if (!query) {
+        const list = shape === "line" ? INLINE_TEXT_COMMANDS : FIRST_TEXT_COMMANDS;
+        return list.map(id => all[id]).filter(cmd => usable(cmd, shape));
+      }
+      const matches = prepareFuzzySearch(query);
+      return Object.values(all)
+        .filter(command => isSafeSlashCommand(command, shape))
+        .map(command => ({ command, score: matches(command.name)?.score }))
+        .filter((found): found is { command: EditorCommand; score: number } =>
+          found.score !== undefined && canRunCommand(found.command),
+        )
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 30)
+        .map(found => found.command);
+    },
+    show(command, row) {
+      row.addClass("mod-complex");
+      setIcon(row.createDiv("suggestion-icon").createSpan("suggestion-flair"), command.icon ?? "text-cursor-input");
+      row.createDiv("suggestion-content").createDiv({ cls: "suggestion-title", text: command.name });
+    },
+    text: () => undefined,
+    chosen: command => {
+      commands?.executeCommandById?.(command.id);
+    },
+  };
+}
