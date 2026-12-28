@@ -6,7 +6,7 @@ Thank you for helping improve Orbit in Obsidian. Keep each change focused, prese
 
 ## Reporting problems
 
-Open a GitHub issue with the [bug report](.github/ISSUE_TEMPLATE/bug_report.md) or [feature request](.github/ISSUE_TEMPLATE/feature_request.md) form, in English or in Chinese. A bug report says what you expected, what happened and how to reproduce it, and names the edition and its version (Obsidian shows each plugin's version under Settings → Community plugins), your operating system and Obsidian's version. Do not paste credentials, note contents of a private vault or personal configuration; describe or redact them instead.
+Open a GitHub issue with the [bug report](.github/ISSUE_TEMPLATE/bug_report.yml) or [feature request](.github/ISSUE_TEMPLATE/feature_request.yml) form, in English or in Chinese. A bug report says what you expected, what happened and how to reproduce it, and names the edition and its version (Obsidian shows each plugin's version under Settings → Community plugins), your operating system and Obsidian's version. Do not paste credentials, note contents of a private vault or personal configuration; describe or redact them instead.
 
 ## Development setup
 
@@ -127,7 +127,7 @@ Maintainers preview changes to [the labels](.github/labels.json) with `node scri
 - Review the diff for secrets, personal data and temporary files.
 - Run the checks that apply and report the actual outcome, including skipped and unverified behaviour.
 
-The [pull request template](.github/pull_request_template.md) repeats this checklist.
+Use the [pull request template](.github/pull_request_template.md) to state the summary, risk, verification commands and evidence in both languages.
 
 ## License
 

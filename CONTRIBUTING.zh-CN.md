@@ -6,7 +6,7 @@
 
 ## 报告问题
 
-在 GitHub 上新建议题，用[问题报告](.github/ISSUE_TEMPLATE/bug_report.md)或[功能建议](.github/ISSUE_TEMPLATE/feature_request.md)的表单，英文或中文都可以。问题报告要写明：你期望什么、实际发生了什么、怎样重现；用的是哪个版本、版本号是多少（在 Obsidian 的“设置 → 第三方插件”里能看到每个插件的版本号）；操作系统和 Obsidian 的版本。不要粘贴凭据、私人知识库的笔记内容或个人配置，改用文字描述，或者先遮掉。
+在 GitHub 上新建议题，用[问题报告](.github/ISSUE_TEMPLATE/bug_report.yml)或[功能建议](.github/ISSUE_TEMPLATE/feature_request.yml)的表单，英文或中文都可以。问题报告要写明：你期望什么、实际发生了什么、怎样重现；用的是哪个版本、版本号是多少（在 Obsidian 的“设置 → 第三方插件”里能看到每个插件的版本号）；操作系统和 Obsidian 的版本。不要粘贴凭据、私人知识库的笔记内容或个人配置，改用文字描述，或者先遮掉。
 
 ## 开发环境
 
@@ -127,7 +127,7 @@ npm test
 - 检查差异里有没有密钥、个人数据和临时文件。
 - 运行适用的检查，如实报告结果，包括跳过的和没有验证的行为。
 
-[拉取请求模板](.github/pull_request_template.md)里有同样的清单。
+请按[拉取请求模板](.github/pull_request_template.md)用双语写明摘要、风险、验证命令和验证结果。
 
 ## 许可证
 
