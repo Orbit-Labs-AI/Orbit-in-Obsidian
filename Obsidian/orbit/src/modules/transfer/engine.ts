@@ -474,8 +474,8 @@ export async function runTakeover(
     if (current && (current.enabled || current.loaded)) {
       await host.flushPlugin(id);
       await host.disablePluginAndSave(id);
+      disabledLegacy.add(id);
     }
-    disabledLegacy.add(id);
   }
   await suppressObsidianGitAfterSyncUnload(host, surface, files);
   const currentCommunity = (await host.readCommunityPlugins()) ?? [];
@@ -613,6 +613,10 @@ export async function recoverTakeover(
   }
 
   const mode = options.mode ?? "resume";
+  if (journal.phase === "handback-in-progress") {
+    const back = await runHandback(host);
+    return { action: back.ok ? "resumed" : "failed", phase: "handed-back", restoredPlugins: back.restoredPlugins, warnings: back.warnings };
+  }
   if (mode === "resume") {
     try {
       const res = await runTakeover(host, { allowPartial: options.allowPartial ?? true, forceWhenBusy: true });
@@ -793,33 +797,53 @@ export async function runHandback(
   const currentCommunity = (await host.readCommunityPlugins()) ?? [];
   const otherPlugins = currentCommunity.filter(id => !isLegacyPluginId(id) && id !== ORBIT_PLUGIN_ID);
   const bootOrderedLegacy = sortForHandback(targetLegacy);
-  const restoredCommunity = [
-    ...bootOrderedLegacy,
-    ...otherPlugins,
-    ...(options.keepOrbitEnabled ? [ORBIT_PLUGIN_ID] : []),
-  ];
-  await host.writeCommunityPlugins([...new Set(restoredCommunity)]);
 
-  const restoredPlugins: string[] = [];
-  for (const id of bootOrderedLegacy) {
-    const ok = await host.enablePluginAndSave(id);
-    if (ok) restoredPlugins.push(id);
-    else warnings.push(`Failed to re-enable legacy plugin: ${id}`);
-  }
+  const finishSwitch = async (): Promise<string[]> => {
+    // Unload Orbit BEFORE enabling legacy plugins so shared view types (e.g. "orbit-board") are released first.
+    if (!options.keepOrbitEnabled) {
+      await host.disablePluginAndSave(ORBIT_PLUGIN_ID);
+    }
 
-  if (!options.keepOrbitEnabled) {
-    const finalCommunity = ((await host.readCommunityPlugins()) ?? restoredCommunity).filter(id => id !== ORBIT_PLUGIN_ID);
-    await host.writeCommunityPlugins(finalCommunity);
-  }
+    const restored: string[] = [];
+    for (const id of bootOrderedLegacy) {
+      const ok = await host.enablePluginAndSave(id);
+      if (ok) restored.push(id);
+      else warnings.push(`Failed to re-enable legacy plugin: ${id}`);
+    }
 
-  if (journal) {
-    await writeJournal(host, {
-      ...journal,
-      phase: "handed-back",
-      updatedAt: host.now(),
-      lastComebackSignature: "",
+    const restoredCommunity = [
+      ...bootOrderedLegacy,
+      ...otherPlugins,
+      ...(options.keepOrbitEnabled ? [ORBIT_PLUGIN_ID] : []),
+    ];
+    await host.writeCommunityPlugins([...new Set(restoredCommunity)]);
+
+    if (journal) {
+      await writeJournal(host, {
+        ...journal,
+        phase: "handed-back",
+        updatedAt: host.now(),
+        lastComebackSignature: "",
+      });
+    }
+    return restored;
+  };
+
+  if (!options.keepOrbitEnabled && host.deferSelfUnload) {
+    host.deferSelfUnload(async () => {
+      await finishSwitch();
     });
+    return {
+      ok: true,
+      restoredPlugins: bootOrderedLegacy,
+      restoredHotkeys,
+      preservedThirdPartyHotkeys,
+      carriedBackHotkeyEdits,
+      warnings,
+    };
   }
+
+  const restoredPlugins = await finishSwitch();
 
   return {
     ok: warnings.every(w => !w.startsWith("Failed to re-enable")),

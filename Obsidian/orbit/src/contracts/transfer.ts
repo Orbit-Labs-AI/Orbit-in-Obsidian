@@ -106,6 +106,7 @@ export interface TransferHost {
   reloadHotkeys?(): Promise<void>;
   notify?(message: Name, actions?: readonly HostNoticeAction[]): void;
   watchPluginList?(onChange: () => void, signal: AbortSignal): void;
+  deferSelfUnload?(work: () => Promise<void>): void;
   readonly schemaFields?: TargetSchemaCapabilities;
   readonly migrateRecords?: RecordMigrator;
 }

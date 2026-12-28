@@ -66,8 +66,7 @@ export function createObsidianTransferHost(app: App): TransferHost {
   const configDir = app.vault.configDir || ".obsidian";
   let cachedWorkspaceKind: "solo" | "team" = "solo";
   let newSyncActive = false;
-
-  void workspace(app.vault.adapter, configDir, app.vault.getName()).then(answer => {
+  const workspaceReady = workspace(app.vault.adapter, configDir, app.vault.getName()).then(answer => {
     cachedWorkspaceKind = answer.kind;
   }).catch(() => {});
 
@@ -84,6 +83,7 @@ export function createObsidianTransferHost(app: App): TransferHost {
     now: () => Date.now(),
 
     async listInstalled(): Promise<readonly InstalledPlugin[]> {
+      await workspaceReady;
       const manager = ext.plugins;
       if (!manager) return [];
       const manifests = manager.manifests ?? {};
@@ -145,9 +145,13 @@ export function createObsidianTransferHost(app: App): TransferHost {
       const manager = ext.plugins;
       if (!manager) return false;
       await manager.loadManifests?.();
+      if (!manager.plugins?.[id] && manager.enabledPlugins?.has(id)) {
+        manager.enabledPlugins.delete(id);
+      }
       if (manager.enablePluginAndSave) {
-        const result = await manager.enablePluginAndSave(id);
-        return result !== false && Boolean(manager.plugins?.[id]);
+        await manager.enablePluginAndSave(id);
+        if (!manager.plugins?.[id] && manager.enablePlugin) await manager.enablePlugin(id);
+        return Boolean(manager.plugins?.[id]);
       }
       return this.enablePlugin(id);
     },
@@ -298,6 +302,20 @@ export function createObsidianTransferHost(app: App): TransferHost {
           void Promise.resolve(action.run()).catch(() => {});
         });
       }
+    },
+
+    deferSelfUnload(work: () => Promise<void>): void {
+      const key = Symbol.for("orbit.transfer.handbackDone");
+      const holder = globalThis as Record<PropertyKey, unknown>;
+      const done = new Promise<void>(resolve => {
+        window.setTimeout(() => {
+          void work().finally(() => {
+            if (holder[key] === done) delete holder[key];
+            resolve();
+          });
+        }, 50);
+      });
+      holder[key] = done;
     },
 
     watchPluginList(onChange: () => void, signal: AbortSignal): void {

@@ -120,7 +120,7 @@ export default implement(transferModule, (context, caller) => {
           const result = await runHandback(host, {
             ...(input.keepOrbitEnabled !== undefined ? { keepOrbitEnabled: input.keepOrbitEnabled } : {}),
           });
-          await syncStateRecord(turn, host);
+          if (input.keepOrbitEnabled) await syncStateRecord(turn, host);
           return {
             ok: result.ok,
             restoredPlugins: [...result.restoredPlugins],
