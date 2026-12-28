@@ -1,17 +1,20 @@
 import { digest, type ActId, type Change } from "./act.ts";
-import type { Collection, Operation, Rec, Values } from "../declare.ts";
-import { Refusal, type Fields } from "./schema.ts";
+import type { Operation } from "../declare.ts";
+import type { AnyCollection, Collection, FieldOf, KeyOf, Patch, Rec, Revision, Values } from "./record.ts";
+import { Refusal, type Each, type Fields, type ListChange } from "./schema.ts";
 import type { Store } from "./store.ts";
-import { GONE, same } from "./table.ts";
+import { GONE, hidden, same, standing } from "./table.ts";
 import type { By } from "./act.ts";
 
-type Patch<C> = { readonly [K in keyof Values<C>]?: Values<C>[K] | null };
-interface Edit { readonly of: Collection<any>; readonly id: string; readonly values: Map<string, unknown>; readonly raw: Map<string, unknown>; gone: boolean; shown: Rec<any> | undefined }
+type LegacyPatch<C> = { readonly [K in keyof Values<C>]?: Values<C>[K] | null };
+interface Edit { readonly of: Collection<any>; readonly id: string; readonly values: Map<string, unknown>; readonly raw: Map<string, { value: unknown; only?: ActId }>; gone: boolean; shown: Rec<any> | undefined }
 export type Within = (tx: Tx, operation: Operation, input: unknown) => unknown;
 
 export class Tx {
   readonly by: By;
-  readonly now: number;
+  readonly now: string;
+  words = "";
+  readonly #expect = new Set<Revision>();
   readonly #store: Store;
   #owned: (of: Collection<any>) => boolean;
   readonly #seed: string | undefined;
@@ -24,12 +27,17 @@ export class Tx {
   constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: Collection<any>) => boolean, within: Within) {
     this.#store = store;
     this.by = by;
-    this.now = now;
+    this.now = new Date(Math.min(8.64e15, Math.max(-8.64e15, Number.isFinite(now) ? now : 0))).toISOString();
     this.#seed = seed;
     this.#random = random;
     this.#owned = owned;
     this.#within = within;
   }
+
+  say(words: string): void { this.#check(); if (words.length > 20_000) throw new Refusal("invalid", "the report is too long"); this.words = words; }
+  expect(revision: Revision): void { this.#check(); this.#expect.add(revision); }
+  fate<C extends AnyCollection>(of: C, key: KeyOf<C>) { return this.#store.lookUp.fate(of, key); }
+  wrote<C extends AnyCollection>(of: C, key: KeyOf<C>, field: FieldOf<C>, member?: string) { return this.#store.lookUp.wrote(of, key, field, member); }
 
   newId(): string { return this.#seed ? digest(`${this.#seed}/${++this.#made}`).slice(0, 16) : this.#random(16); }
 
@@ -50,6 +58,34 @@ export class Tx {
     for (const edit of this.#edits.values()) if (edit.of.name === of.name && edit.shown) yield edit.shown as Rec<C>;
   }
 
+  create<C extends AnyCollection>(of: C, values: Values<C>, more: { readonly key?: KeyOf<C>; readonly private?: boolean } = {}): KeyOf<C> {
+    if (more.private) throw new Refusal("off", "a private log is not available");
+    const type = Object.values(of.key!)[0]!;
+    const id = type.check(more.key ?? (type.prefix ? type.prefix + ":" : "") + this.newId(), "key");
+    if (this.#store.table(of).rows.has(id)) throw new Refusal("conflict", "the record already exists or was deleted");
+    return this.add(of, values, id) as KeyOf<C>;
+  }
+  change<C extends AnyCollection>(of: C, id: KeyOf<C>, patch: Patch<C>): void {
+    const before = this.need(of, id) as Record<string, unknown>, values: Record<string, unknown> = {};
+    for (const [name, value] of Object.entries(patch)) {
+      const type = of.fields[name];
+      if (type?.merges === "each") {
+        const { keyOf } = type as Each<any>, { add, remove, order } = value as ListChange<any>;
+        const members = new Map((before[name] as any[]).map(v => [keyOf(v), v]));
+        for (const v of remove ?? []) members.delete(keyOf(v));
+        for (const v of add ?? []) members.set(keyOf(v), v);
+        values[name] = [...new Set([...(order ?? []).map(keyOf), ...members.keys()])].filter(k => members.has(k)).map(k => members.get(k));
+      } else if (type?.merges === "persons" || type?.merges === "names") {
+        const edits = type.merges === "persons" ? { [this.by.person]: value } : value;
+        const next = { ...before[name] as object } as Record<string, unknown>;
+        for (const [key, item] of Object.entries(edits as object)) if (item === null) delete next[key]; else Object.defineProperty(next, key, { value: item, enumerable: true, configurable: true });
+        values[name] = next;
+      } else values[name] = value;
+    }
+    this.#write(of, id, values, before);
+  }
+  delete(of: AnyCollection, id: string): void { this.remove(of, id); }
+
   add<C extends Collection<any>>(of: C, values: Values<C>, id = this.newId()): string {
     if (this.get(of, id)) throw new Refusal("invalid", `${of.name}/${id} exists already`, { in: of.name, id });
     const blank = this.#store.table(of).rows.has(id) ? Object.fromEntries(Object.keys(of.fields).map(name => [name, null])) : {};
@@ -57,7 +93,7 @@ export class Tx {
     return id;
   }
 
-  put<C extends Collection<any>>(of: C, id: string, patch: Patch<C>): void {
+  put<C extends Collection<any>>(of: C, id: string, patch: LegacyPatch<C>): void {
     this.#write(of, id, patch as Record<string, unknown>, this.need(of, id));
   }
 
@@ -79,7 +115,18 @@ export class Tx {
     try { return work(); } finally { this.#owned = outer; }
   }
 
-  restore(of: Collection<any>, id: string, path: string, value: unknown): void { this.#edit(of, id).raw.set(path, value); }
+  resolve(of: AnyCollection, id: string, path: string, value: unknown, revision: Revision): void {
+    if (this.#store.table(of).revision(id) !== revision) throw new Refusal("stale", "these are not the versions you saw");
+    this.expect(revision);
+    this.restore(of, id, path, value);
+  }
+  restore(of: Collection<any>, id: string, path = GONE, value: unknown = null, only?: ActId): void {
+    const table = this.#store.table(of), row = table.rows.get(id), field = path.split("/")[0]!;
+    if (of.fields[field]?.merges === "persons" && path !== field + "/" + this.by.person) throw new Refusal("forbidden", "only the author changes this entry");
+    if (!row || (path === GONE ? !row.gone?.size || (only && !row.gone.has(only)) : only && !table.heads(id, path).some(h => h.stamp.act === only))) throw new Refusal("stale", "the version is no longer current");
+    if (path !== GONE && !table.accepts(path, value)) throw new Refusal("invalid", "the choice is not a value of this field");
+    this.#edit(of, id).raw.set(path, { value, ...(only && { only }) });
+  }
 
   #check(): void { if (!this.#open) throw new Refusal("failed", "this step is over; a transaction ends with the function it was given to"); }
 
@@ -105,7 +152,7 @@ export class Tx {
       if (value === null) delete after[name]; else after[name] = type.apart ? "+" : value;
     }
     for (const [name, type] of Object.entries(fields)) {
-      if (type.each) after[name] ??= type.each === "set" ? [] : {};
+      if (type.each) after[name] ??= type.each === "set" || type.merges === "each" ? [] : {};
       else if (!type.optional && !Object.hasOwn(after, name)) throw new Refusal("invalid", `${name}: missing`, { path: name });
     }
     const edit = this.#edit(of, id);
@@ -119,13 +166,21 @@ export class Tx {
     const changes: Change[] = [];
     for (const { of, id, values, raw, gone } of this.#edits.values()) {
       const table = this.#store.table(of), row = table.rows.get(id);
-      const set: Record<string, unknown> = {}, over: Record<string, ActId[]> = {};
-      const write = (path: string, value: unknown, anyway = false): void => {
-        const heads = row?.heads.get(path) ?? [];
-        if (!anyway && heads.length && same(heads[0]!.value, value) && !row!.gone?.has(heads[0]!.stamp.act)) return;
+      const set: Record<string, unknown> = Object.create(null), over: Record<string, ActId[]> = Object.create(null), off: string[] = [];
+      const revision = table.revision(id);
+      const write = (path: string, value: unknown, anyway = false, only?: ActId): void => {
+        const field = path.split("/")[0]!, heads = row?.heads.get(path) ?? [];
+        if (path === GONE) {
+          off.push(path);
+          over[path] = only ? [only] : [...row!.gone!.keys()];
+          return;
+        }
+        if (!anyway && heads.length && same(heads[0]!.value, value) && !hidden(row!, heads[0]!.stamp.act) && !of.claims?.[field]) return;
         if (heads.length === 0 && value === null) return;
-        set[path] = value;
-        if (heads.length) over[path] = heads.map(head => head.stamp.act);
+        if (!anyway && of.kind && !of.quiet?.includes(field) && heads.length > 1 && !this.#expect.has(revision)) throw new Refusal("conflict", "review every value before replacing it");
+        if (of.fields[field]?.merges === "persons" && path !== field + "/" + this.by.person) throw new Refusal("forbidden", "only the author changes this entry");
+        if (only && heads.length > 1) off.push(path); else set[path] = value;
+        if (heads.length) over[path] = only ? [only] : heads.map(head => head.stamp.act);
       };
       if (gone) {
         if (row) set[GONE] = [...new Set([...row.heads.values()].flatMap(heads => heads.map(head => head.stamp.act)))];
@@ -133,7 +188,9 @@ export class Tx {
         for (const [name, value] of values) {
           const { each } = of.fields[name]!;
           if (!each) { write(name, value); continue; }
-          const wanted = new Map<string, unknown>(each === "set" ? ((value ?? []) as string[]).map(key => [key, true]) : Object.entries(value ?? {}));
+          const items = of.fields[name]!.merges === "each" ? of.fields[name] as Each<any> : undefined;
+          const wanted = new Map<string, unknown>(items ? (value as any[]).map(v => [items.keyOf(v), v]) : each === "set" ? ((value ?? []) as string[]).map(key => [key, true]) : Object.entries(value ?? {}));
+          if (items) write(name, [...wanted.keys()]);
           for (const [path, heads] of row?.heads ?? []) {
             const key = path.startsWith(`${name}/`) ? path.slice(name.length + 1) : undefined;
             if (key === undefined) continue;
@@ -143,11 +200,11 @@ export class Tx {
           }
           for (const [key, item] of wanted) write(`${name}/${key}`, item);
         }
-        for (const [path, value] of raw) write(path, value, true);
+        for (const [path, { value, only }] of raw) write(path, value, true, only);
       }
-      if (!Object.keys(set).length) continue;
-      const known = row && [...new Set([...row.heads.values()].flatMap(heads => heads.map(head => head.stamp.act)))];
-      changes.push({ in: of.name, id, ...(known ? { seen: known } : { made: true }), set, ...(Object.keys(over).length ? { over } : {}), ...(of.version > 1 ? { v: of.version } : {}) });
+      if (!Object.keys(set).length && !off.length && (row || !of.kind)) continue;
+      const known = row && standing(row);
+      changes.push({ in: of.name, id, ...(known ? { seen: known } : { made: true }), set, ...(off.length ? { off } : {}), ...(Object.keys(over).length ? { over } : {}), ...(of.version > 1 ? { v: of.version } : {}) });
     }
     return changes;
   }

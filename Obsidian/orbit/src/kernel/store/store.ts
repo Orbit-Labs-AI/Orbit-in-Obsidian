@@ -1,5 +1,6 @@
 import { digest, LAST_N, parents, readLine, splitId, type Act, type ActId, type By, type Change } from "./act.ts";
-import type { Collection, Rec, Stamp } from "../declare.ts";
+import type { Rec, Stamp } from "../declare.ts";
+import type { AnyCollection, Collection, Look } from "./record.ts";
 import { writeWhole, type Host } from "./host.ts";
 import { Log } from "./log.ts";
 import { Refusal } from "./schema.ts";
@@ -85,6 +86,15 @@ export class Store {
   readonly #news: News;
   readonly device: string;
   readonly log: Log;
+  readonly lookUp: Look = {
+    get: (of, id) => this.table(of).get(id) as any,
+    all: of => this.table(of).all() as any,
+    fate: (of, id) => {
+      const table = this.table(of), fate = table.fate(id);
+      return fate !== "travelling" ? fate : table.missing(id).length ? "on-its-way" : "unknown";
+    },
+    wrote: (of, id, field, member) => this.table(of).heads(id, member === undefined ? field : field + "/" + member)[0]?.stamp ?? null,
+  };
   readonly keys = new Map<string, Receipt>();
   #seen = new Seen();
   #n = 0;
@@ -178,6 +188,8 @@ export class Store {
         for (const { in: name, id } of current.do) {
           const ref = name + "/" + id;
           this.#partial.set(ref, (this.#partial.get(ref) ?? new Set()).add(current.act));
+          const row = this.#tables.get(name)?.rows.get(id);
+          if (row) { row.shown = undefined; this.#touch(name, id, current); }
         }
         continue;
       }
@@ -204,7 +216,7 @@ export class Store {
     for (const change of act.do) {
       const table = this.#tables.get(change.in);
       if (table) {
-        table.fold(stamp, change, id => this.#seen.has(id));
+        table.fold(stamp, change);
         this.#touch(change.in, change.id, act);
       }
       const tail = this.#images.get(change.in)?.since;
@@ -220,24 +232,39 @@ export class Store {
     }
   }
 
-  commit(what: { by: By; via: string; op: string; do: readonly Change[]; key?: string; sum?: string; out?: unknown; cause?: ActId; hops?: number }, signal?: AbortSignal): { act: Act; saved: Promise<void> } {
+  commit(what: { by: By; via: string; op: string; do: readonly Change[]; key?: string; sum?: string; out?: unknown; cause?: ActId; hops?: number; undoes?: ActId; words?: string }, signal?: AbortSignal): { act: Act; saved: Promise<void> } {
     const said = this.#host.clock.now(), now = Number.isFinite(said) ? Math.min(Math.max(Math.trunc(said), 0), 8.64e15) : 0;
+    const local = what.do.filter(change => this.#tables.get(change.in)?.of.place === "device");
+    if (local.length && what.do.some(c => c.in !== local[0]!.in)) throw new Refusal("invalid", "a device change must stay in one device collection");
     const records = what.do.map(change => `${change.in}/${change.id}`);
     if (records.some(id => this.#reserved.has(id))) throw new Refusal("stale", "an earlier change is being saved");
     const n = this.#n + 1;
     if (n > LAST_N) throw new Refusal("failed", "no later act is possible in this space");
-    const first = what.key ? digest(JSON.stringify([what.key, what.sum, what.do, what.out])) + ".1" : this.log.nextId();
+    const first = local.length ? this.#host.random(16) + ".1" : what.key ? digest(JSON.stringify([what.key, what.sum, what.do, what.out])) + ".1" : this.log.nextId();
     const line = JSON.stringify({ v: 1, act: first, n, at: new Date(now).toISOString(), device: this.device, ...(what.key ? { writer: this.log.writer } : {}), ...what, ...(first.endsWith(".1") && this.#mine ? { after: this.#mine } : {}) });
     const act = readLine(line);
     if (typeof act === "string" || !("act" in act)) throw new Refusal("failed", "this act could not be read again");
-    const write = this.log.append(act, line, signal);
+    const write = local.length ? this.#draft(act, this.#tables.get(local[0]!.in)!, signal) : this.log.append(act, line, signal);
     for (const id of records) this.#reserved.add(id);
     this.#n = n;
     const saved = write.finally(() => { for (const id of records) this.#reserved.delete(id); }).then(() => {
+      if (local.length) return;
       if (!this.#seen.has(act.act)) { this.#take(act); this.#tell(act, false); }
       this.keep();
     });
     return { act, saved };
+  }
+
+  #draft(act: Act, table: Table, signal?: AbortSignal): Promise<void> {
+    return this.#work.do([IMAGES], "now", async () => {
+      const of = table.of, next = Table.from(of, this.table(of).toText());
+      for (const change of act.do) next.fold(stampOf(act), change);
+      for (const [id] of next.rows) if (next.fate(id) === "deleted") next.rows.delete(id);
+      if (of.most && next.rows.size > of.most) for (const row of [...next.all()].slice(0, -of.most)) next.rows.delete(row.id);
+      await writeWhole(this.#host.local, "kernel/device." + of.name, next.toText());
+      this.#tables.set(of.name, next);
+      this.#attach(of.name, next);
+    }, signal);
   }
 
   table(of: Collection<any>): Table {
@@ -254,6 +281,14 @@ export class Store {
     if (this.#tables.has(of.name)) return Promise.resolve();
     return this.#work.do([IMAGES], "now", async () => {
       if (this.#tables.has(of.name)) return;
+      if (of.place === "device") {
+        const path = "kernel/device." + of.name, disk = this.#host.local;
+        const table = (await disk.list("kernel")).includes(path) ? Table.from(of, await disk.read(path)) : new Table(of);
+        this.#tables.set(of.name, table);
+        this.#attach(of.name, table);
+        if (table.last) this.#n = Math.max(this.#n, table.last.n);
+        return;
+      }
       const image = this.#images.get(of.name), empty = new Table(of);
       const text = image?.print === empty.print ? await this.#host.local.read(image.file).catch(() => undefined) : undefined;
       let table = empty, acts: Act[] = [], since = image?.since ?? [];
@@ -264,13 +299,11 @@ export class Store {
         acts = acts.filter(act => this.#seen.has(act.act));
       }
       acts = [...new Map([...acts, ...since].map(act => [act.act, act])).values()].sort(byOrder);
-      const left = new Set(acts.map(act => act.act));
       for (const act of acts) {
-        left.delete(act.act);
         const stamp = stampOf(act);
-        for (const change of act.do) if (change.in === of.name) table.fold(stamp, change, id => !left.has(id) && this.#seen.has(id));
+        for (const change of act.do) if (change.in === of.name) table.fold(stamp, change);
       }
-      table.incomplete = id => this.#partial.has(of.name + "/" + id);
+      table.missing = id => [...this.#partial.get(of.name + "/" + id) ?? []].map(act => this.#blocked.get(act)![0].device);
       this.#tables.set(of.name, table);
       this.#attach(of.name, table);
     });
@@ -280,6 +313,7 @@ export class Store {
     return this.#work.do([IMAGES], "now", async () => {
       const table = this.#tables.get(of.name);
       if (!table) return;
+      if (of.place === "device") { this.#tables.delete(of.name); this.#attach(of.name, undefined); return; }
       const file = `kernel/${of.name}.${this.#host.random(8)}.json`, text = table.toText();
       this.#tables.delete(of.name);
       this.#attach(of.name, undefined);
@@ -327,7 +361,7 @@ export class Store {
     await this.log.tidy();
     if (this.log.waiting) return;
     const { local } = this.#host, old = [...this.#images.values()].map(image => image.file), fresh = new Map<string, { image: Image; text: string }>();
-    for (const [name, table] of this.#tables) if (!this.#images.get(name)?.file || this.#images.get(name)!.since.length > SAVE_ACTS) {
+    for (const [name, table] of this.#tables) if (table.of.place !== "device" && (!this.#images.get(name)?.file || this.#images.get(name)!.since.length > SAVE_ACTS)) {
       fresh.set(name, { image: { print: table.print, file: `kernel/${name}.${this.#host.random(8)}.json`, since: [] }, text: table.toText() });
     }
     const images = [...this.#images].filter(([name]) => !fresh.has(name)).concat([...fresh].map(([name, { image }]) => [name, image]));

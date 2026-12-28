@@ -11,6 +11,7 @@ export interface Change {
   readonly in: string;
   readonly id: string;
   readonly made?: true;
+  readonly off?: readonly string[];
   readonly seen?: readonly ActId[];
   readonly set: Readonly<Record<string, unknown>>;
   readonly over?: Readonly<Record<string, readonly ActId[]>>;
@@ -33,6 +34,8 @@ export interface Act {
   readonly cause?: ActId;
   readonly hops?: number;
   readonly after?: ActId;
+  readonly undoes?: ActId;
+  readonly words?: string;
   readonly do: readonly Change[];
 }
 
@@ -48,6 +51,7 @@ const ids = (x: unknown): x is ActId[] => Array.isArray(x) && x.every(id => type
 const isChange = (x: unknown): x is Change =>
   plain(x) && typeof x["in"] === "string" && typeof x["id"] === "string" && !!x.id && x.id.length <= 200 && plain(x.set)
   && (x.made === undefined || x.made === true) && (x.seen === undefined || ids(x.seen))
+  && (x.off === undefined || (Array.isArray(x.off) && x.off.every(path => typeof path === "string" && !Object.hasOwn(x.set as object, path))))
   && (!Object.hasOwn(x.set, "$gone") || ids(x.set.$gone))
   && (x.over === undefined || (plain(x.over) && Object.values(x.over).every(ids)))
   && (x.v === undefined || (Number.isSafeInteger(x.v) && Number(x.v) > 0));
@@ -64,7 +68,8 @@ export function readLine(line: string): Act | Seal | "newer" | "broken" {
     && typeof x["at"] === "string" && typeof x["op"] === "string"
     && plain(by) && typeof by["person"] === "string" && typeof x["device"] === "string" && typeof x["via"] === "string"
     && (by.agent === undefined || (plain(by.agent) && typeof by.agent.id === "string"))
-    && [x.after, x.cause].every(id => id === undefined || (typeof id === "string" && ID.test(id)))
+    && (x.words === undefined || (typeof x.words === "string" && x.words.length <= 20_000))
+    && [x.after, x.cause, x.undoes].every(id => id === undefined || (typeof id === "string" && ID.test(id)))
     && (x.hops === undefined || (Number.isSafeInteger(x.hops) && Number(x.hops) >= 0))
     && (x.key === undefined || (typeof x.key === "string" && typeof x.sum === "string"))
     && Array.isArray(changes) && changes.every(isChange);
