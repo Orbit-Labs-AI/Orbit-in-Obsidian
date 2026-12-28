@@ -33,7 +33,7 @@ test("200 files of one pull coalesce into a single filesChanged signal", async (
   stop.abort();
 });
 
-test("a renamed folder becomes one moved entry whether renamed directly or via external delete and create", async () => {
+test("only a proven folder rename becomes a single move", async () => {
   const world = new World(2);
   const device = new Device(world, []);
   const stop = new AbortController();
@@ -61,10 +61,22 @@ test("a renamed folder becomes one moved entry whether renamed directly or via e
   assert.equal(mem.rename("archive", "vault-docs", { is: "carrier" }, "delete-create"), true);
   await world.run();
   assert.equal(received.length, 1);
-  assert.deepEqual(received[0]!.moved, [{ from: "archive", to: "vault-docs", folder: true, origin: { is: "carrier" } }]);
-  assert.deepEqual(received[0]!.files, []);
+  assert.deepEqual(received[0]!.moved, []);
+  assert.ok(received[0]!.files.some(item => item.path === "archive/sub/b.md" && item.is === "deleted"));
+  assert.ok(received[0]!.files.some(item => item.path === "vault-docs/sub/b.md" && item.is === "created"));
   assert.equal(await mem.service.read("vault-docs/a.md"), "alpha");
   stop.abort();
+});
+
+test("edits follow a proven rename chain to the final path, without claiming the move was typed", () => {
+  const origin = { is: "other" } as const;
+  const result = coalesceFileEvents([
+    { kind: "changed", path: "a.md", bytes: 10, changed: 1, origin: { is: "typed" } },
+    { kind: "moved", from: "a.md", to: "b.md", folder: false, origin },
+    { kind: "moved", from: "b.md", to: "c.md", folder: false, origin },
+  ]);
+  assert.deepEqual(result?.moved, [{ from: "a.md", to: "c.md", folder: false, origin }]);
+  assert.deepEqual(result?.files, [{ path: "c.md", is: "changed", origin }]);
 });
 
 test("all and get answer from memory at 10,000 files and 500 folders", () => {

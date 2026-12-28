@@ -23,154 +23,48 @@ function validPath(path: string): string {
   return clean;
 }
 
-function preferOrigin(first: Origin, second: Origin): Origin {
-  if (first.is === "orbit") return first;
-  if (second.is === "orbit") return second;
-  if (first.is === "typed") return first;
-  if (second.is === "typed") return second;
-  if (first.is === "carrier") return first;
-  if (second.is === "carrier") return second;
-  return first;
-}
-
 export function coalesceFileEvents(events: readonly RawFileEvent[]): FileChange | null {
-  if (!events.length) return null;
-
-  const movedFolders: { from: string; to: string; origin: Origin }[] = [];
-  const movedFiles: { from: string; to: string; origin: Origin }[] = [];
-  const fileStates = new Map<string, { is: "created" | "changed" | "deleted"; folder: boolean; bytes: number; origin: Origin }>();
-
-  const applyFolderMove = (from: string, to: string, origin: Origin) => {
-    const existing = movedFolders.find(item => item.to === from);
-    if (existing) {
-      if (existing.from === to) {
-        movedFolders.splice(movedFolders.indexOf(existing), 1);
-      } else {
-        existing.to = to;
-        existing.origin = preferOrigin(existing.origin, origin);
-      }
-      return;
-    }
-    movedFolders.push({ from, to, origin });
-  };
-
+  type Entry = { from: string | null; folder: boolean; moved?: Origin; edited?: Origin };
+  const live = new Map<string, Entry>();
+  const removed = new Map<string, Origin>();
   for (const event of events) {
-    if (event.kind === "moved") {
-      if (event.from === event.to) continue;
-      if (event.folder) {
-        applyFolderMove(event.from, event.to, event.origin);
-      } else {
-        const created = fileStates.get(event.from);
-        if (created && created.is === "created") {
-          fileStates.delete(event.from);
-          fileStates.set(event.to, { ...created, origin: preferOrigin(created.origin, event.origin) });
-        } else {
-          const prev = movedFiles.find(item => item.to === event.from);
-          if (prev) {
-            if (prev.from === event.to) {
-              movedFiles.splice(movedFiles.indexOf(prev), 1);
-            } else {
-              prev.to = event.to;
-              prev.origin = preferOrigin(prev.origin, event.origin);
-            }
-          } else {
-            movedFiles.push({ from: event.from, to: event.to, origin: event.origin });
-          }
-        }
-      }
-      continue;
-    }
-
-    const current = fileStates.get(event.path);
     if (event.kind === "created") {
-      if (current?.is === "deleted") {
-        fileStates.set(event.path, { is: "changed", folder: event.folder, bytes: event.bytes, origin: preferOrigin(current.origin, event.origin) });
-      } else {
-        fileStates.set(event.path, { is: "created", folder: event.folder, bytes: event.bytes, origin: event.origin });
-      }
+      live.set(event.path, { from: null, folder: event.folder, edited: event.origin });
     } else if (event.kind === "changed") {
-      if (current?.is === "created") {
-        fileStates.set(event.path, { ...current, bytes: event.bytes, origin: preferOrigin(current.origin, event.origin) });
-      } else {
-        fileStates.set(event.path, { is: "changed", folder: false, bytes: event.bytes, origin: current ? preferOrigin(current.origin, event.origin) : event.origin });
-      }
-    } else {
-      if (current?.is === "created") {
-        fileStates.delete(event.path);
-      } else {
-        const moved = movedFiles.find(item => item.to === event.path);
-        if (moved) {
-          movedFiles.splice(movedFiles.indexOf(moved), 1);
-          fileStates.set(moved.from, { is: "deleted", folder: event.folder, bytes: event.bytes, origin: preferOrigin(moved.origin, event.origin) });
-        } else {
-          fileStates.set(event.path, { is: "deleted", folder: event.folder, bytes: event.bytes, origin: current ? preferOrigin(current.origin, event.origin) : event.origin });
-        }
-      }
+      const entry = live.get(event.path) ?? { from: event.path, folder: false };
+      entry.edited = event.origin;
+      live.set(event.path, entry);
+    } else if (event.kind === "deleted") {
+      const entry = live.get(event.path);
+      live.delete(event.path);
+      if (entry?.from !== null) removed.set(entry?.from ?? event.path, event.origin);
+    } else if (event.from !== event.to) {
+      const entry = live.get(event.from) ?? { from: event.from, folder: event.folder };
+      live.delete(event.from);
+      entry.moved = event.origin;
+      if (entry.edited) entry.edited = event.origin;
+      live.set(event.to, entry);
     }
   }
-
-  const deletedFolders = [...fileStates.entries()].filter(([, state]) => state.is === "deleted" && state.folder);
-  const createdFolders = [...fileStates.entries()].filter(([, state]) => state.is === "created" && state.folder);
-  if (deletedFolders.length && createdFolders.length) {
-    const matchedCreated = new Set<string>();
-    for (const [oldFolder, oldState] of deletedFolders) {
-      const oldPrefix = oldFolder + "/";
-      const oldKids = [...fileStates.entries()]
-        .filter(([path, state]) => state.is === "deleted" && path.startsWith(oldPrefix))
-        .map(([path, state]) => [path.slice(oldPrefix.length), state.folder, state.bytes] as const)
-        .sort((a, b) => a[0].localeCompare(b[0]));
-      if (!oldKids.length) continue;
-      for (const [newFolder, newState] of createdFolders) {
-        if (matchedCreated.has(newFolder) || newFolder === oldFolder) continue;
-        const newPrefix = newFolder + "/";
-        const newKids = [...fileStates.entries()]
-          .filter(([path, state]) => state.is === "created" && path.startsWith(newPrefix))
-          .map(([path, state]) => [path.slice(newPrefix.length), state.folder, state.bytes] as const)
-          .sort((a, b) => a[0].localeCompare(b[0]));
-        if (newKids.length !== oldKids.length) continue;
-        const same = oldKids.every((kid, idx) => {
-          const other = newKids[idx]!;
-          return kid[0] === other[0] && kid[1] === other[1] && kid[2] === other[2];
-        });
-        if (!same) continue;
-        matchedCreated.add(newFolder);
-        applyFolderMove(oldFolder, newFolder, preferOrigin(oldState.origin, newState.origin));
-        fileStates.delete(oldFolder);
-        fileStates.delete(newFolder);
-        for (const [rel] of oldKids) {
-          fileStates.delete(oldPrefix + rel);
-          fileStates.delete(newPrefix + rel);
-        }
-        break;
-      }
-    }
-  }
-
-  const topFolders = movedFolders.filter(folder =>
-    !movedFolders.some(parent =>
-      parent !== folder
-      && folder.from.startsWith(parent.from + "/")
-      && folder.to === parent.to + folder.from.slice(parent.from.length)));
-
-  const coveredByFolderMove = (from: string, to: string): boolean =>
-    topFolders.some(folder =>
-      from.startsWith(folder.from + "/")
-      && to === folder.to + from.slice(folder.from.length));
-
-  const moved: FileChange["moved"][number][] = [
-    ...topFolders.map(folder => ({ from: folder.from, to: folder.to, folder: true, origin: folder.origin })),
-    ...movedFiles
-      .filter(file => !coveredByFolderMove(file.from, file.to))
-      .map(file => ({ from: file.from, to: file.to, folder: false, origin: file.origin })),
-  ];
 
   const files: FileChange["files"][number][] = [];
-  for (const [path, state] of fileStates) {
-    files.push({ path, is: state.is, origin: state.origin });
+  const moves: FileChange["moved"][number][] = [];
+  for (const [path, entry] of live) {
+    if (entry.from !== null && entry.from !== path && entry.moved) {
+      moves.push({ from: entry.from, to: path, folder: entry.folder, origin: entry.moved });
+    }
+    if (entry.edited) {
+      const created = entry.from === null && !removed.delete(path);
+      files.push({ path, is: created ? "created" : "changed", origin: entry.edited });
+    }
   }
-
-  if (!files.length && !moved.length) return null;
-  return { files, moved };
+  for (const [path, origin] of removed) {
+    if (!live.has(path)) files.push({ path, is: "deleted", origin });
+  }
+  const folders = moves.filter(item => item.folder);
+  const moved = moves.filter(item => !folders.some(parent =>
+    item.from.startsWith(parent.from + "/") && item.to === parent.to + item.from.slice(parent.from.length)));
+  return files.length || moved.length ? { files, moved } : null;
 }
 
 export class FileEventBatcher {
