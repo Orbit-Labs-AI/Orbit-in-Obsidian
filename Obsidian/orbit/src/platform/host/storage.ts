@@ -1,3 +1,4 @@
+import { Refusal } from "../../kernel/index.ts";
 import { hash } from "./device.ts";
 import type { Disk, Storage } from "./disk.ts";
 import type { Host } from "./kernel.ts";
@@ -6,11 +7,19 @@ import { lost, writeError, type Tell } from "./messages.ts";
 
 class UnconfirmedSave extends Error {}
 
-export function guarded(files: Storage, writable: () => boolean, tell: Tell): Storage {
-  async function save(change: () => Promise<void>) {
+export function guarded(files: Storage, writable: () => boolean, tell: Tell, paused?: () => boolean): Storage {
+  function confirm() {
+    if (paused?.()) throw new Refusal("read-only", {
+      en: "Orbit paused writes to check for team data. Your draft stays on this device.",
+      zh: "Orbit 已暂停写入，正在检查团队数据。草稿保留在本机。",
+    });
     if (!writable()) { tell(lost); throw new UnconfirmedSave(lost.en); }
+  }
+  async function save(change: () => Promise<void>) {
+    confirm();
     try { await change(); }
     catch (cause) {
+      if (cause instanceof Refusal || cause instanceof UnconfirmedSave) throw cause;
       const message = writeError(cause);
       tell(message);
       throw new UnconfirmedSave(message.en, { cause });
@@ -19,14 +28,14 @@ export function guarded(files: Storage, writable: () => boolean, tell: Tell): St
   return {
     ...files,
     async list(folder, cleanBefore, also) {
-      if (!cleanBefore || !writable()) return files.list(folder, undefined, also);
+      if (!cleanBefore || !writable() || paused?.()) return files.list(folder, undefined, also);
       try { return await files.list(folder, cleanBefore, also); }
       catch (error) {
         tell(writeError(error));
         return files.list(folder, undefined, also);
       }
     },
-    write: (path, text) => save(() => files.write(path, text)),
+    write: (path, text) => save(() => files.write(path, text, confirm)),
     remove: path => save(() => files.remove(path)),
   };
 }

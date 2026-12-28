@@ -6,7 +6,7 @@ export interface Storage {
   readonly keeps: "power" | "app";
   list(folder: string, cleanBefore?: number, also?: string): Promise<readonly Seen[]>;
   read(path: string): Promise<string | undefined>;
-  write(path: string, text: string): Promise<void>;
+  write(path: string, text: string, confirm?: () => void): Promise<void>;
   remove(path: string): Promise<void>;
 }
 
@@ -101,7 +101,7 @@ export function phone(adapter: Pick<DataAdapter, "stat" | "list" | "read" | "wri
       try { return await adapter.read(file); }
       catch (error) { if (!await adapter.stat(file)) return undefined; throw error; }
     },
-    async write(path, text) {
+    async write(path, text, confirm) {
       const names = parts(path), target = names.join("/"), name = names.pop()!;
       let dir = "";
       for (const part of names) {
@@ -114,9 +114,10 @@ export function phone(adapter: Pick<DataAdapter, "stat" | "list" | "read" | "wri
       const tmp = dir + "/" + partial(), old = tmp.slice(0, -4) + "old." + name;
       const replace = (await adapter.stat(target))?.type === "file";
       try {
+        confirm?.();
         await adapter.write(tmp, text);
-        if (replace) await adapter.rename(target, old);
-        try { await adapter.rename(tmp, target); }
+        if (replace) { confirm?.(); await adapter.rename(target, old); }
+        try { confirm?.(); await adapter.rename(tmp, target); }
         catch (error) {
           if (replace && !await adapter.stat(target)) await adapter.rename(old, target);
           throw error;

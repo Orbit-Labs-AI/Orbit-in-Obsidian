@@ -4,30 +4,84 @@ import { hash, random } from "./device.ts";
 import type { Storage } from "./disk.ts";
 import type { Local } from "./local.ts";
 
-const teamStore = /^(?:store\.json|catalog\.json|settings\.json|team\.json|members\.json|team|records|log|state|member-folders|tasks|tasks-db|decisions|canvases|releases|publications|notices|notice-addresses|events|history|packs|purged|flags|admin|documents|accounts|devices|anchors|conflicts|diagnostics|boards|lifecycle)$/i;
-const teamSigns = [
-  ["Collaboration", teamStore], ["collaboration", teamStore], ["Agent/collaboration", teamStore],
+type VaultFiles = Pick<DataAdapter, "stat" | "list" | "read">;
+const grouped = /^(?:store\.json|catalog\.json|team|records|log|state|reports)$/;
+const legacy = /^(?:store\.json|catalog\.json|settings\.json|team\.json|members\.json|team|records|log|state|member-folders|tasks|tasks-db|decisions|canvases|releases|publications|notices|notice-addresses|events|history|packs|purged|flags|admin|documents|accounts|devices|anchors|conflicts|diagnostics|boards|lifecycle)$/i;
+const syncState = /^(?:data|local|config-state|device)\.json$/i;
+const signs = (config: string) => [
+  ["Collaboration", grouped], ["Agent/collaboration", legacy],
   ["Tools/obsidian", /^(?:sync|access|layout|protection|projects|registries)\.json$/i],
   ["Tools/obsidian/plugins", /\.json$/i],
-  ["@/plugins/orbit-identity", /^data\.json$/i], ["@/plugins/orbit-comments", /^data\.json$/i],
-  ["@/plugins/orbit-decisions", /^data\.json$/i], ["@/plugins/orbit-sync", /^(?:data|local|config-state|device)\.json$/i],
+  ...["identity", "comments", "decisions"].map(id => [config + "/plugins/orbit-" + id, /^data\.json$/i] as const),
+  [config + "/plugins/orbit-sync", syncState],
 ] as const;
 
-export async function workspace(adapter: Pick<DataAdapter, "stat" | "list">, configDir: string, name: string): Promise<Setup["workspace"]> {
+function sharedSync(text: string): boolean {
+  const state: unknown = JSON.parse(text);
+  if (!state || typeof state !== "object" || Array.isArray(state)) return true;
+  if ("maintainers" in state) return state.maintainers !== null;
+  return "appliedHead" in state && !!state.appliedHead;
+}
+
+export async function workspace(adapter: VaultFiles, configDir: string, name: string): Promise<Setup["workspace"]> {
   const team = { kind: "team", name } as const;
   try {
-    for (const [pattern, sign] of teamSigns) {
-      const folder = pattern.replace(/^@/, () => configDir);
-      const info = await adapter.stat(folder);
-      if (!info) continue;
-      if (info.type !== "folder") return team;
-      const { files, folders } = await adapter.list(folder);
-      if ([...files, ...folders].some(path => sign.test(path.slice(path.lastIndexOf("/") + 1)))) return team;
+    const roots = (await adapter.list("")).folders;
+    for (const [expected, sign] of signs(configDir)) {
+      const [root, ...rest] = expected.split("/");
+      const variants = roots.filter(dir => dir.toLowerCase() === root!.toLowerCase());
+      if (!variants.length) variants.push(root!, root!.toLowerCase());
+      for (const spelling of new Set(variants)) {
+        const folder = [spelling, ...rest].join("/");
+        const info = await adapter.stat(folder);
+        if (!info) {
+          if (roots.includes(folder)) return team;
+          continue;
+        }
+        if (info.type !== "folder") return team;
+        const { files, folders } = await adapter.list(folder);
+        const entries = [...files, ...folders].filter(path => !path.slice(folder.length + 1).startsWith("."));
+        for (const path of entries) {
+          const entry = path.slice(folder.length + 1);
+          if (!sign.test(entry)) continue;
+          if (sign !== syncState || entry.toLowerCase() === "data.json" || sharedSync(await adapter.read(path))) return team;
+        }
+      }
     }
   } catch {
     return team;
   }
   return { kind: "solo", name };
+}
+
+export function monitor(adapter: VaultFiles, config: string, name: string, restart: () => void) {
+  const markers = signs(config);
+  let mode: "opening" | "solo" | "checking" | "team" | "stopped" = "opening", revision = 0;
+  async function open() {
+    for (;;) {
+      const before = revision, answer = await workspace(adapter, config, name);
+      if (answer.kind === "solo" && before !== revision) continue;
+      if (mode === "checking" && answer.kind === "team") {
+        mode = "stopped";
+        restart();
+      } else mode = answer.kind;
+      return answer;
+    }
+  }
+  return {
+    open,
+    paused: () => mode === "checking" || mode === "stopped",
+    arrived(path: string) {
+      if (mode === "team" || mode === "stopped") return;
+      const lower = path.toLowerCase();
+      if (!markers.some(([folder, sign]) => lower === folder.toLowerCase() ||
+        lower.startsWith(folder.toLowerCase() + "/") && sign.test(path.slice(folder.length + 1).split("/", 1)[0]!))) return;
+      revision++;
+      if (mode !== "solo") return;
+      mode = "checking";
+      void open();
+    },
+  };
 }
 
 interface Place { folder: string; number?: string }

@@ -1,0 +1,78 @@
+import type { Assignee, Status, StoredAssignee, Task, TaskField } from "../contracts/task.ts";
+
+type Wrote = { readonly device: string };
+export type Who = (id: string, wrote: Wrote) => string | null;
+export type WroteOf = (field: TaskField, member?: string) => Wrote | null;
+export type NameOf = (one: StoredAssignee) => string;
+export type Acceptance = "asked" | "accepted" | "again" | null;
+export interface Held {
+  readonly askedBy: string | null; readonly acceptor: string | null; readonly madeBy: string | null;
+  readonly assignees: readonly Assignee[]; readonly editing: "participants" | "asker" | null; readonly editors: readonly string[];
+  readonly status: Status; readonly archived?: boolean;
+}
+
+export const address = (one: StoredAssignee, who: Who, wrote: Wrote | null): Assignee | null => {
+  const person = wrote && who(one.person, wrote);
+  return !person ? null : one.to === "person" ? { to: "person", person } : { to: "agent", person, agent: one.agent };
+};
+
+export function assigned(current: readonly StoredAssignee[], who: Who, wrote: WroteOf, nameOf: NameOf) {
+  const entries = new Map<string, { one: Assignee; raw: StoredAssignee[] }>();
+  for (const raw of current) {
+    const one = address(raw, who, wrote("assignees", nameOf(raw)));
+    if (!one) continue;
+    const key = nameOf(one), found = entries.get(key);
+    if (found) found.raw.push(raw); else entries.set(key, { one, raw: [raw] });
+  }
+  return entries;
+}
+
+export function heldOf(row: Task, who: Who, wrote: WroteOf, nameOf: NameOf): Held {
+  const made = row.$.made, resolve = (id: string | null, by: Wrote | null) => id && by ? who(id, by) : null;
+  return {
+    askedBy: resolve(row.askedBy, wrote("askedBy") ?? made), madeBy: who(made.by.person, made),
+    acceptor: resolve(row.acceptor, wrote("acceptor")), assignees: [...assigned(row.assignees, who, wrote, nameOf).values()].map(entry => entry.one),
+    editors: row.editors.flatMap(id => resolve(id, wrote("editors", id)) ?? []), editing: row.editing, status: row.status, archived: row.archived,
+  };
+}
+
+export const acceptorOf = (task: Pick<Held, "askedBy" | "acceptor" | "madeBy">) => task.acceptor ?? task.askedBy ?? task.madeBy;
+
+export function concerns(task: Pick<Held, "askedBy" | "madeBy" | "acceptor" | "assignees" | "archived"> & { readonly acceptance: Acceptance }): string[] {
+  if (task.archived) return [];
+  const people = new Set(task.assignees.map(one => String(one.person))), accepts = acceptorOf(task);
+  if (accepts && (task.acceptance === "asked" || task.acceptance === "again" || !people.size)) people.add(accepts);
+  return [...people];
+}
+
+export const acceptance = (status: Status | null, accepted: boolean | null, since: readonly string[], openBelow = false): Acceptance =>
+  status === "in-review" ? "asked" : status !== "done" || !accepted ? null : since.length || openBelow ? "again" : "accepted";
+
+export function accepted(row: Task, openBelow: boolean) {
+  const question = row.$.open.find(one => one.is === "in-question" && one.field === "accepted");
+  return acceptance(row.status, row.accepted || !!question, question?.is === "in-question" ? question.since : [], openBelow);
+}
+
+export function people(current: readonly string[], who: Who, device: string, wrote: (member: string) => Wrote | null, set: { readonly [how in "add" | "remove" | "order"]?: readonly string[] | undefined }) {
+  const raw = new Map<string, string[]>();
+  for (const one of current) {
+    const by = wrote(one), person = by && who(one, by);
+    if (person) raw.set(person, [...raw.get(person) ?? [], one]);
+  }
+  const read = (ids: readonly string[] = []) => {
+    const known = ids.flatMap(id => who(id, { device }) ?? []);
+    return known.length === ids.length ? [...new Set(known)] : null;
+  };
+  const add = read(set.add), remove = read(set.remove), order = read(set.order);
+  if (!add || !remove || !order) return null;
+  return {
+    add: add.filter(id => !raw.has(id)), remove: remove.flatMap(id => add.includes(id) ? [] : raw.get(id) ?? []),
+    ...(set.order && { order: order.flatMap(id => raw.get(id) ?? [id]) }),
+  };
+}
+
+export const identities = (workspace: "solo" | "team", me: string, device: string): Who => (id, wrote) => {
+  if (!id.trim()) return null;
+  if (id === "me") return workspace === "solo" || wrote.device === device ? me : null;
+  return workspace === "team" || id === me ? id : null;
+};

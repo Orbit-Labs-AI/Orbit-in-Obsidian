@@ -15,7 +15,7 @@
 
 ## 分支、改动与发布
 
-- 长期分支：`main`（只放已发布的版本）、`orbit-collab`（团队协作版：`Obsidian/orbit-core`、`Obsidian/orbit-collab-core` 和 10 个插件）和 `orbit-personal`（个人效率版，`Obsidian/orbit-personal`）。两条开发线通过 `scripts/sync-orbit-core.mjs` 共用同一份 `Obsidian/orbit-core/`；个人效率版有自己的存储和产品规则。长期分支只保留这几个，短期分支合并后就删除。
+- 长期分支：`main`（只放已发布的版本）、`orbit-collab`（团队协作版：`Obsidian/orbit-core`、`Obsidian/orbit-collab-core` 和 10 个插件）和 `orbit-personal`（个人效率版，`Obsidian/orbit-personal`）。两条开发线通过 `scripts/sync-orbit-core.mjs` 共用同一份 `Obsidian/orbit-core/`；个人效率版有自己的存储和产品规则。修复现有版本时沿用原开发线。开发统一插件时，从集成分支 `next` 建立主题分支，每次拉取请求都以 `next` 为目标，关联[开发里程碑](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1)中的议题。主题分支合并后就删除。
 - 按[开发约定](Obsidian/orbit-collab-core/docs/development.zh-CN.md)（团队协作版）和[个人效率版的开发指南](Obsidian/orbit-personal/docs/development.md)（英文）开发，各以自己分支上的为准：每一轮先找证据；并行工作之前先定契约；端到端测试在隔离环境里跑，绝不碰真实的知识库；然后安装，并写好中英文记录。
 - 改动小而集中，经常提交，并写明要提交的路径；格式是 `<type>(<line>): <summary>`，末尾加上 `Assisted-by: <agent>:<model>`。已推送的提交不变基、不重置、不强制推送、不修补；合并提交要保留。
 - 成员能看到的每项改动，在所属版本的更新日志里记录一次，写在 `## Unreleased` 下，写法见[更新日志的结构](docs/releases.zh-CN.md#更新日志)。

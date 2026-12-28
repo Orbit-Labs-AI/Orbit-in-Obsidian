@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import type { Bench } from "../gallery/bench.ts";
+import type { Proof } from "../kit/prove.ts";
+import type { Screen } from "../kit/screen.ts";
+
+declare const orbit: Bench;
+type Acts = { acts: { did: string[]; end: (() => void) | null; fail: (() => void) | null } };
+const asks = (screen: Screen) => screen.run(() => document.querySelectorAll(".orbit-confirm").length);
+const focused = (screen: Screen) => screen.run(() => document.activeElement!.textContent);
+const did = (screen: Screen) => screen.run(() => (window as unknown as Acts).acts.did);
+const yes = ".orbit-confirm-foot > button:last-child", ask = "#view button";
+
+/** A button in a popover that asks before it deletes; the act ends when the proof says so. */
+const stand = (tone: "danger" | "main") => {
+  const acts: Acts["acts"] = { did: [], end: null, fail: null }, { createElement: e, Button, confirm, popover } = orbit;
+  Object.assign(window, { acts });
+  const question = confirm({ title: ["删除？", "Delete?"], says: ["找不回来。", "For good."], tone, act: { label: ["删除", "Delete it"], onPress: () => new Promise<void>((done, fail) => { acts.did.push("deleted"); acts.end = done; acts.fail = () => fail(new Error("offline")); }) } });
+  orbit.stand("view", () => [e(Button, { label: ["删掉", "Delete"], onPress: question }), e(Button, { label: ["卡片", "Card"], onPress: popover({ title: ["卡片", "Card"], draw: () => e(Button, { label: ["里面的删除", "Delete in it"], onPress: question }) }) })], "padding:20px");
+};
+
+export const confirms: readonly Proof[] = [
+  { name: "what destroys begins on Cancel, so a hasty Enter does nothing; Escape and a press outside say no as well", async run({ screen }) {
+    await screen.run(stand, "danger" as const);
+    for (const no of [() => screen.key("Enter"), () => screen.key("Escape"), () => screen.click({ x: 5, y: 790 })]) {
+      await screen.click(await screen.at(ask));
+      await screen.rest(40);
+      assert.deepEqual([await asks(screen), await focused(screen), await screen.run(() => { const layer = document.querySelector(".orbit-layer")!; return [layer.getAttribute("role"), document.getElementById(layer.getAttribute("aria-describedby")!)!.textContent]; })], [1, "取消", ["alertdialog", "找不回来。"]]);
+      await no();
+      await screen.rest(40);
+      assert.deepEqual([await asks(screen), await did(screen), await focused(screen)], [0, [], "删掉"]);
+    }
+  } },
+  { name: "the question stays while the act runs, can't be left meanwhile, and closes when it is done", async run({ screen }) {
+    await screen.run(stand, "danger" as const);
+    await screen.click(await screen.at(ask));
+    await screen.click(await screen.at(yes));
+    await screen.click(await screen.at(yes));
+    await screen.key("Escape");
+    await screen.click({ x: 5, y: 790 });
+    await screen.click(await screen.at(".orbit-confirm-foot > button"));
+    await screen.rest(40);
+    assert.deepEqual([await asks(screen), await did(screen)], [1, ["deleted"]]);
+    await screen.run(() => { (window as unknown as Acts).acts.end!(); });
+    await screen.rest(60);
+    assert.deepEqual([await asks(screen), await focused(screen)], [0, "删掉"]);
+  } },
+  { name: "an act that fails says why in the question and can be tried again", async run({ screen }) {
+    await screen.run(stand, "danger" as const);
+    await screen.click(await screen.at(ask));
+    await screen.click(await screen.at(yes));
+    await screen.run(() => { (window as unknown as Acts).acts.fail!(); });
+    await screen.rest(60);
+    assert.deepEqual([await screen.run(() => document.querySelector(".orbit-confirm .orbit-alert-bar")?.textContent), await screen.run(() => orbit.errors.splice(0))], ["没有完成：offline。", ["offline"]]);
+    await screen.click(await screen.at(yes));
+    await screen.run(() => { (window as unknown as Acts).acts.end!(); });
+    await screen.rest(60);
+    assert.deepEqual([await asks(screen), await did(screen)], [0, ["deleted", "deleted"]]);
+  } },
+  { name: "asked from a popover it stands above it, and No leads back into the popover; what destroys nothing begins on the act", async run({ screen }) {
+    await screen.run(stand, "main" as const);
+    await screen.click(await screen.at(ask, 1));
+    await screen.rest(40);
+    await screen.key("Enter");
+    await screen.rest(60);
+    const top = await screen.run(() => { const { left, top, width, height } = document.querySelector(".orbit-confirm")!.getBoundingClientRect(); return document.elementFromPoint(left + width / 2, top + height / 2)!.closest(".orbit-confirm") !== null; });
+    assert.deepEqual([await asks(screen), top, await focused(screen)], [1, true, "删除"]);
+    await screen.key("Escape");
+    await screen.rest(40);
+    assert.deepEqual([await asks(screen), await screen.run(() => document.querySelectorAll(".orbit-popover").length), await focused(screen)], [0, 1, "里面的删除"]);
+    await screen.key("Escape");
+  } },
+];

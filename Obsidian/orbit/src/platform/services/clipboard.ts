@@ -1,5 +1,5 @@
 import { Refusal } from "../../kernel/index.ts";
-import type { Clipboard, ClipboardData } from "./contract.ts";
+import type { Clipboard, ClipboardData } from "../../contracts/services.ts";
 
 export function detectImageMime(bytes: Uint8Array): string {
   if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "image/png";

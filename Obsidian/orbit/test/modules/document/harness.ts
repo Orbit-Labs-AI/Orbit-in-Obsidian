@@ -12,8 +12,9 @@ import {
   type Module,
   type Origin,
   type Setup,
+  files,
+  filesChanged,
 } from "../../../src/kernel/index.ts";
-import { files, filesChanged } from "../../../src/platform/services/contract.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 const normalize = (path: string): string => path.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");

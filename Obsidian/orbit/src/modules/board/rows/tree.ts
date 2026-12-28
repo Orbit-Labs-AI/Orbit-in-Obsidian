@@ -1,5 +1,6 @@
-import type { BoardIssue, BoardSource, Place, Value } from "./types.ts"
-import type { query } from "./fields.ts"
+import type { Place, RowSource, Value } from "../../../contracts/board.ts"
+import type { BoardIssue } from "./rows.ts"
+import { normalizeValue, type query } from "./fields.ts"
 
 export interface Branch<T> {
   id: string
@@ -14,31 +15,22 @@ export interface Branch<T> {
   visited: 0 | 1 | 2
 }
 
-function canonical(value: unknown, seen: WeakSet<object>): string {
-  if (value === null) return "null"
-  if (value === undefined) return "undefined"
-  if (typeof value === "boolean") return value ? "true" : "false"
-  if (typeof value === "number") return Object.is(value, -0) ? "n:-0" : "n:" + String(value)
-  if (typeof value === "bigint") return "bi:" + value.toString()
-  if (typeof value === "string") return JSON.stringify(value)
-  if (typeof value === "symbol") return "sym:" + String(value)
-  if (typeof value !== "object") return "fn"
-  if (seen.has(value)) return "[cycle]"
-  seen.add(value)
-  let text: string
-  if (Array.isArray(value)) {
-    text = "[" + value.map(item => canonical(item, seen)).join(",") + "]"
-  } else if (value instanceof Date) {
-    text = "date:" + String(value.getTime())
-  } else {
-    const keys = Object.keys(value).sort((a, b) => a < b ? -1 : a > b ? 1 : 0)
-    text = "{" + keys.map(key => JSON.stringify(key) + ":" + canonical(Reflect.get(value, key), seen)).join(",") + "}"
-  }
-  seen.delete(value)
-  return text
+function canonicalValue(value: Value | undefined): string {
+  const normalized = normalizeValue(value)
+  if (normalized === null) return "null"
+  if (typeof normalized === "boolean") return normalized ? "true" : "false"
+  if (typeof normalized === "number") return Object.is(normalized, -0) ? "n:-0" : "n:" + String(normalized)
+  return JSON.stringify(normalized)
 }
 
-export function forest<T>(items: readonly T[], source: BoardSource<T>, order: ReturnType<typeof query<T>>["order"], issues: BoardIssue[]) {
+function canonicalField(raw: Value | readonly Value[] | undefined): string {
+  if (typeof raw === "object" && raw !== null) {
+    return "[" + raw.map(canonicalValue).join(",") + "]"
+  }
+  return canonicalValue(raw)
+}
+
+export function forest<T>(items: readonly T[], source: RowSource<T>, order: ReturnType<typeof query<T>>["order"], issues: BoardIssue[]) {
   const index = new Map<string, Branch<T>>()
   const duplicateGroups = new Map<string, Branch<T>[]>()
   const nodes = items.map(item => {
@@ -64,11 +56,8 @@ export function forest<T>(items: readonly T[], source: BoardSource<T>, order: Re
     for (const [id, group] of duplicateGroups) {
       issues.push({ kind: "duplicate-id", id })
       for (const node of group) {
-        node.content = canonical([
-          source.parent?.(node.item) ?? null,
-          fieldNames.map(name => [name, source.fields[name]!.read(node.item)]),
-          node.item,
-        ], new WeakSet())
+        node.content = canonicalValue(source.parent?.(node.item) ?? null)
+          + "|" + fieldNames.map(name => JSON.stringify(name) + ":" + canonicalField(source.fields[name]!.read(node.item))).join(",")
       }
       group.sort((a, b) => a.content === b.content ? 0 : a.content < b.content ? -1 : 1)
       for (let i = 0; i < group.length; i++) group[i]!.occurrence = i

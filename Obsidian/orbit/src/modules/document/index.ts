@@ -69,7 +69,10 @@ export default implement(documentModule, context => {
   };
   const vault: Files | undefined = context.has(files) ? context.use(files) : undefined;
   const snapshot: SnapshotMap = parseSnapshot(context.get(fileSnapshot, SNAPSHOT_SLOT)?.entries);
-  const index = new RegisterIndex(row => context.wrote(registeredFiles, row.file, "path")?.act === row.$.made.act, snapshot.departures);
+  const index = new RegisterIndex(
+    row => context.wrote(registeredFiles, row.file, "path")?.act === row.$.made.act,
+    snapshot.departures, row => snapshot.awaitingFile(row.file, row.path, vault),
+  );
   index.rebuild(context.all(registeredFiles));
   let broadcastRows: Map<FileKey, FileRecord> | undefined;
   const ensureBroadcast = (): Map<FileKey, FileRecord> => (broadcastRows ??= index.cloneRows());
@@ -154,7 +157,7 @@ export default implement(documentModule, context => {
       if (snapshot.delete(root)) snapshotDirty = true;
       return;
     }
-    if (index.waiting(root) || index.ambiguous(row.path) || snapshot.awaitingFile(root, row.path, vault)) return;
+    if (index.keyOf(row.path) !== root || snapshot.awaitingFile(root, row.path, vault)) return;
     const info = findFileInfo(vault, row.path);
     if (!info) return;
     if (!snapshot.matches(root, row.path, info.bytes, info.changed)) {
@@ -283,18 +286,24 @@ export default implement(documentModule, context => {
     const row = index.rowOf(key);
     return !row || privacy(row.path) === (row.$.private ? "private" : "shared");
   };
+
+  const originalAt = (path: string): FileKey | undefined => {
+    const key = snapshot.movingFrom(path);
+    return key && awaitingFile(key) ? key : undefined;
+  };
+
   const register: FileRegister = {
     keyOf(path) {
       if (privacy(path) === "unknown") return undefined;
       syncIndexFromStore();
-      const key = index.keyOf(path);
-      return key && visibleKey(key) && !awaitingFile(key) ? key : undefined;
+      const key = originalAt(path) ?? index.keyOf(path);
+      return key && visibleKey(key) ? key : undefined;
     },
     about(key) {
       syncIndexFromStore();
       refreshKeyFromContext(key);
       if (!visibleKey(key)) return { is: "unknown", key };
-      return index.about(key, context, awaitingFile(key) ? undefined : vault);
+      return index.about(key, context, vault);
     },
     canonical(key) {
       syncIndexFromStore();
@@ -303,8 +312,7 @@ export default implement(documentModule, context => {
     keysOf(target) {
       if (!target.startsWith("file:") && privacy(target) === "unknown") return [];
       syncIndexFromStore();
-      const keys = index.keysOf(target).filter(visibleKey);
-      return !target.startsWith("file:") && keys.length && awaitingFile(keys[0]!) ? [] : keys;
+      return index.keysOf(originalAt(target) ?? target).filter(visibleKey);
     },
     same(a, b) {
       syncIndexFromStore();
@@ -478,14 +486,9 @@ export default implement(documentModule, context => {
         if (vault && !findFileInfo(vault, clean)) {
           throw new Refusal("missing", { en: "No file exists at this path.", zh: "该路径下没有文件。" });
         }
-        if (index.ambiguous(clean)) {
-          throw new Refusal("changed", { en: "Two files claim this path. Resolve the move first.", zh: "两个文件指向同一路径，请先解决移动冲突。" });
-        }
+        const original = originalAt(clean);
+        if (original && tx.get(registeredFiles, original)) return { file: original, created: false };
         const existing = liveKeyInTx(tx, clean);
-        const moving = snapshot.movingFrom(clean);
-        if ((existing && awaitingFile(existing)) || (moving && awaitingFile(moving))) {
-          throw new Refusal("on-its-way", { en: "The file move has not reached this device yet.", zh: "文件移动尚未同步到本机。" });
-        }
         if (existing) {
           const existingRow = tx.get(registeredFiles, existing);
           if (existingRow?.$) requireScope(clean, existingRow.$.private);
@@ -523,47 +526,12 @@ export default implement(documentModule, context => {
         syncIndexFromStore();
         const answerForKey = (key: FileKey): FileAnswer => {
           refreshKeyFromContext(key);
-          const root = index.canonical(key);
-          if (!visibleKey(root)) return { is: "unknown", key, path: null };
-          const eyeRow = eye.get(registeredFiles, root);
-          if (key !== root) eye.get(registeredFiles, key);
-          if (!eyeRow) {
-            const rootFate = eye.fate(registeredFiles, root);
-            if (rootFate === "deleted") {
-              const old = eye.deleted(registeredFiles, root);
-              return { is: "deleted", key: root, path: old?.path ?? null, keys: [root] };
-            }
-            if (rootFate === "on-its-way") {
-              return { is: "on-its-way", key: root, path: null, keys: [root] };
-            }
-            if (key !== root) {
-              const keyFate = eye.fate(registeredFiles, key);
-              if (keyFate === "deleted") {
-                const old = eye.deleted(registeredFiles, key);
-                return { is: "deleted", key: root, path: old?.path ?? null, keys: [root] };
-              }
-              if (keyFate === "on-its-way") {
-                return { is: "on-its-way", key: root, path: null, keys: [root] };
-              }
-            }
-            return { is: "unknown", key, path: null };
-          }
-          const visibleKeys = index.keysOfKey(root).filter(k => k === root || eye.get(registeredFiles, k) !== undefined);
-          if (eyeRow.gone) {
-            return { is: "deleted", key: root, path: eyeRow.path, keys: visibleKeys };
-          }
-          const info = index.waiting(root) || awaitingFile(root) || index.ambiguous(eyeRow.path) ? undefined : findFileInfo(vault, eyeRow.path);
-          if (info) {
-            return {
-              is: "here",
-              key: root,
-              path: eyeRow.path,
-              keys: visibleKeys,
-              bytes: info.bytes,
-              changed: info.changed,
-            };
-          }
-          return { is: "on-its-way", key: root, path: eyeRow.path, keys: visibleKeys };
+          if (!visibleKey(index.canonical(key))) return { is: "unknown", key, path: null };
+          const state = index.about(key, eye, vault);
+          if (state.is === "unknown") return { ...state, path: null };
+          if (state.is !== "here") return state;
+          const { file, ...here } = state;
+          return { ...here, bytes: file.bytes, changed: file.changed };
         };
 
         if ("file" in input) {
@@ -572,7 +540,7 @@ export default implement(documentModule, context => {
         const clean = assertValidPath(input.path);
         if (privacy(clean) === "unknown") return { is: "unknown", key: null, path: clean };
         for (const _ of eye.all(registeredFiles)) break;
-        const found = index.keyOf(clean);
+        const found = originalAt(clean) ?? index.keyOf(clean);
         if (!found) return { is: "unknown", key: null, path: clean };
         const answer = answerForKey(found);
         return answer.is === "unknown" ? { is: "unknown", key: null, path: clean } : answer;
@@ -633,12 +601,19 @@ export default implement(documentModule, context => {
           movedCount++;
         }
 
+        const merges = [...(input.merged ?? [])];
         for (const rawPath of input.restored ?? []) {
           const clean = assertValidPath(rawPath);
           if (movingToPaths.has(clean)) continue;
-          if (liveKeyInTx(tx, clean)) continue;
           const key = deletedKeyInTx(tx, clean);
           if (!key || deletingKeys.has(key)) continue;
+          const live = liveKeyInTx(tx, clean);
+          if (live) {
+            if (canRestore(index, vault, key) && tx.wrote(registeredFiles, key, "missingAt")?.device === tx.get(registeredFiles, live)?.$.made.device) {
+              merges.push({ alias: key, into: live });
+            }
+            continue;
+          }
           const oldRow = tx.get(registeredFiles, key);
           if (oldRow?.$) requireScope(clean, oldRow.$.private);
           const storedPath = oldRow?.path ?? clean;
@@ -647,7 +622,7 @@ export default implement(documentModule, context => {
           restoredCount++;
         }
 
-        for (const { alias, into } of input.merged ?? []) {
+        for (const { alias, into } of merges) {
           if (alias === into) continue;
           const aliasRow = tx.get(registeredFiles, alias);
           const targetKey = index.canonical(into);

@@ -1,15 +1,29 @@
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import type { Extension, StateField, Text } from "@codemirror/state";
 import { editorInfoField, getLanguage, MarkdownView, Platform, type App, type FileSystemAdapter } from "obsidian";
-import { offer, type Module, type Orbit, type Service, type Setup } from "../../kernel/index.ts";
+import { offer, type Module, type Orbit, type Service, type Setup, files, type Files } from "../../kernel/index.ts";
 import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
 import { clock as createClock } from "../host/clock.ts";
 import { createSignalBridge, type SignalBridge } from "./bridge.ts";
 import { createObsidianClipboard } from "./clipboard.ts";
 import {
-  clipboard, files, net, printing, processes, saveAs, secrets, surroundings, workers,
-  type Clipboard, type Files, type Net, type Printing, type Processes, type SaveAs, type Secrets, type Surroundings, type Workers,
-} from "./contract.ts";
+  clipboard,
+  net,
+  printing,
+  processes,
+  saveAs,
+  secrets,
+  surroundings,
+  workers,
+  type Clipboard,
+  type Net,
+  type Printing,
+  type Processes,
+  type SaveAs,
+  type Secrets,
+  type Surroundings,
+  type Workers,
+} from "../../contracts/services.ts";
 import { createObsidianFiles, type ObsidianFilesController } from "./files.ts";
 import { bindObsidianLeaving, createLeavingController, type LeavingController } from "./leaving.ts";
 import { createObsidianNet, type NetController } from "./net.ts";
@@ -250,7 +264,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   };
 }
 
-export function mergeSetup(base: Omit<Setup, "workspace">, runtime: HostServicesRuntime): Omit<Setup, "workspace"> {
+export function mergeSetup<S extends Omit<Setup, "workspace">>(base: S, runtime: HostServicesRuntime): S {
   return {
     ...base,
     services: [...runtime.entries, ...(base.services ?? [])],

@@ -1,20 +1,6 @@
-import { offer, type Clock, type Module, type Orbit, type Service, type Setup } from "../../../src/kernel/index.ts";
-import {
-  clipboard,
-  createLeavingController,
-  createSignalBridge,
-  files,
-  net,
-  printing,
-  processes,
-  saveAs,
-  secrets,
-  surroundings,
-  workers,
-  type LeavingController,
-  type SignalBridge,
-  type Surroundings,
-} from "../../../src/platform/services/index.ts";
+import { offer, type Clock, type Module, type Orbit, type Service, type Setup, files } from "../../../src/kernel/index.ts";
+import { createLeavingController, createSignalBridge, type LeavingController, type SignalBridge } from "../../../src/platform/services/index.ts";
+import { clipboard, net, printing, processes, saveAs, secrets, surroundings, workers, type Surroundings } from "../../../src/contracts/services.ts";
 import { createFakeClipboard, createFakePrinting, createFakeSaveAs, type FakeClipboard, type FakePrinting, type FakeSaveAs } from "./capabilities.ts";
 import { MemoryFiles } from "./files.ts";
 import { createFakeNet, type FakeNet } from "./net.ts";
@@ -47,7 +33,7 @@ export interface TestServicesKit {
   readonly clipboard: FakeClipboard;
   readonly saveAs: FakeSaveAs;
   readonly printing: FakePrinting;
-  setup(base?: Partial<Setup>): Setup;
+  setup(base: Setup): Setup;
   attach(orbit: Orbit): Promise<void>;
   dispose(): Promise<void>;
 }
@@ -133,9 +119,8 @@ export function createTestServices(options: {
     clipboard: fakeClipboard,
     saveAs: fakeSaveAs,
     printing: fakePrinting,
-    setup(base = {}) {
+    setup(base) {
       return {
-        workspace: { kind: "solo", name: "" },
         ...base,
         services: [...entries, ...(base.services ?? [])],
       };

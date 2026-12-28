@@ -53,17 +53,26 @@ test("a read-only folder cannot block recovery of earlier records or lose a miss
   const local = projection();
   await local.write(new Map([["recover/log/missing.jsonl", "later"]]));
   const warnings: string[] = [];
+  let paused = false;
   const files = guarded({
     keeps: "app",
-    async list(folder, owner) {
+    async list(folder, owner, also) {
+      if (paused) {
+        assert.equal(owner, undefined);
+        assert.equal(also, "private/log");
+        return [];
+      }
       if (owner) throw Object.assign(new Error("staging cleanup"), { code: "EACCES" });
       return [{ path: folder + "/earlier.jsonl", bytes: 3, changed: 0 }];
     },
     async read(path) { if (path.endsWith("missing.jsonl")) return undefined; return "old"; },
     async write() { throw Object.assign(new Error("folder"), { code: "EROFS" }); },
     async remove() { throw new Error("no removal expected"); },
-  }, () => true, text => warnings.push(text.en));
+  }, () => true, text => warnings.push(text.en), () => paused);
   const disk = await recover(files, local, () => assert.fail());
+  paused = true;
+  await disk.list("log", 1, "private/log");
+  paused = false;
   assert.equal((await disk.list("log", 1))[0]?.path, "log/earlier.jsonl");
   assert.equal(await disk.read("log/earlier.jsonl"), "old");
   assert.equal((await local.read(["recover/log/missing.jsonl"])).get("recover/log/missing.jsonl"), "later");

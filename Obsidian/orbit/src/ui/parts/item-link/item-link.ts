@@ -1,0 +1,56 @@
+import { createElement, createRef } from "preact";
+import { component } from "../../component.ts";
+import { hint } from "../../hint.ts";
+import { Icon } from "../../icon.ts";
+import { s } from "../../schema.ts";
+
+const SIGNS = { note: "file-text", task: "circle", decision: "check-check", message: "message-square", web: "globe", canvas: "workflow" } as const;
+
+export const ItemLink = component({
+  id: "item-link",
+  name: ["条目链接", "Item link"],
+  purpose: ["通向一篇笔记、一项任务、一项决策或一个网页；前面的小图说明通向什么，名字从不截断。", "Leads to a note, a task, a decision or a page on the web. The sign before it says to what, and its name is never cut off."],
+  props: {
+    title: s.text(),
+    to: s.choice("note", "task", "decision", "message", "web", "canvas"),
+    /** The number that tells two alike names apart, such as T-102. */
+    number: s.optional(s.text()),
+    /** A status in place of the sign. */
+    sign: s.optional(s.slot()),
+    /** In a list: the lines of a long name hang under its first word, not under the sign. */
+    hang: s.preset(s.flag(), false),
+    /** With the command key or the middle button it opens beside what is there. */
+    onOpen: s.act<[beside: boolean]>(),
+    /** Why it leads nowhere any more. */
+    missing: s.optional(s.words()),
+  },
+  words: { note: ["笔记", "Note"], task: ["任务", "Task"], decision: ["决策", "Decision"], message: ["消息", "Message"], web: ["网页", "Web page"], canvas: ["白板", "Canvas"] },
+  role: "link",
+  keys: [{ press: "Enter", does: ["打开", "Opens it"] }],
+  states: {
+    rest: ["句子里的笔记", "A note in a sentence"],
+    status: ["任务，带着它的状态和编号", "A task with its status and number"],
+    missing: ["已经不在了", "No longer there"],
+    long: ["很长的名字换行，在列表里对齐文字", "A long name wraps, in a list under its own words"],
+  },
+}, ui => {
+  const link = createRef<HTMLElement>();
+  const open = (beside: boolean) => { const { onOpen, missing } = ui.props.peek(); if (!missing) onOpen(beside); };
+  let told = false;
+  ui.drawn(() => {
+    if (told || !link.current) return;
+    told = true;
+    hint(ui.ground, ui.life, link.current, { text: () => { const { missing } = ui.props.peek(); return missing ? ui.say(missing) : null; } });
+  });
+  return ({ title, to, number, sign, hang, missing }) => createElement("span", {
+    ...ui.at(undefined, { to, hang, missing: Boolean(missing) }), ref: link, role: "link", tabIndex: 0, "aria-labelledby": `${ui.id("kind")} ${ui.id("text")} ${ui.id("sign")}`, "aria-disabled": missing ? true : undefined, "aria-describedby": missing ? ui.id("why") : undefined,
+    onClick: (event: MouseEvent) => open(event.metaKey || event.ctrlKey), onAuxClick: (event: MouseEvent) => { if (event.button === 1) open(true); },
+    onKeyDown: (event: KeyboardEvent) => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); open(event.metaKey || event.ctrlKey); } },
+  },
+  createElement("span", { class: "orbit", id: ui.id("kind"), hidden: true }, `${ui.say(to)}${ui.say(["：", ":"])}`),
+  createElement("span", { ...ui.at("sign"), id: ui.id("sign") }, sign ?? createElement(Icon, { name: SIGNS[to] })),
+  createElement("span", { ...ui.at("text"), id: ui.id("text") },
+    createElement("span", ui.at("title"), to === "note" ? ui.say([`《${title}》`, title]) : title),
+    number && createElement("span", ui.at("number"), " ", number)),
+  missing && createElement("span", { class: "orbit", id: ui.id("why"), hidden: true }, ui.say(missing)));
+});

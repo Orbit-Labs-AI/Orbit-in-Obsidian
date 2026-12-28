@@ -4,6 +4,7 @@ import type { AnyCollection, Collection, FieldOf, KeyOf, Patch, Rec, Values } fr
 export { collection } from "./store/record.ts";
 export type { Collection, Rec, Values } from "./store/record.ts";
 import { checked, Refusal, type Json, type Type, type Words } from "./store/schema.ts";
+import { freeze } from "./store/table.ts";
 
 export type Feature = `${string}.${string}`;
 export interface Stamp { readonly act: ActId; readonly n: number; readonly at: string; readonly by: By; readonly device: string }
@@ -131,8 +132,9 @@ export function point<Data, Code = never, const K extends string = string>(spec:
 export function point(spec: string | (Meta & { readonly name?: Words; readonly eager?: true; readonly gives?: string })): Point {
   return { kind: "contribution", ...(typeof spec === "string" ? { id: spec, feature: spec as Feature, legacy: true } : spec) };
 }
-export interface Service<T = any> { readonly kind: "service"; readonly id: string; readonly missing: Words; readonly only?: readonly string[]; readonly holds?: T }
-export const service = <T>(id: string, missing: Words = { en: id, zh: id }, only?: readonly string[]): Service<T> => ({ kind: "service", id, missing, ...(only && { only }) });
+export interface Service<T = any> { readonly kind: "service"; readonly id: string; readonly missing: Words; readonly only?: readonly string[] | "named"; readonly now?: readonly string[]; readonly holds?: T }
+export const service = <T>(id: string, missing: Words = { en: id, zh: id }, only?: readonly string[] | "named", now?: readonly (keyof T & string)[]): Service<T> =>
+  freeze({ kind: "service", id, missing: { ...missing }, ...(only && { only: typeof only === "string" ? only : [...only] }), ...(now && { now: [...now] }) });
 export interface Gift<T = any> { readonly to: Point<T>; readonly id: string; readonly item: T; readonly feature?: Feature }
 export const gift = <T>(to: Point, id: string, item: T, feature?: Feature): Gift<T> => ({ to, id, item, ...(feature ? { feature } : {}) });
 export interface Given<Code = any, K extends string = string> extends Meta {
@@ -173,6 +175,10 @@ export interface Way {
   readonly id?: string; readonly kind: "command" | "menu" | "ribbon" | "link" | "button"; readonly invokes: Operation; readonly input?: Json;
   readonly at?: string; readonly group?: "open" | "change" | "copy" | "danger"; readonly order?: number; readonly icon?: string;
   readonly name?: Words; readonly when?: When; readonly replaces?: readonly string[];
+  /** Offered only while a note is open; its operation gets the note as `path` if it takes one. */
+  readonly needs?: "note";
+  /** The hotkey that a command begins with, such as `Mod+Shift+M`. One that the person has set, for it or for what it replaces, counts instead. */
+  readonly hotkey?: string;
 }
 const surface = <Data, Code = Draw, const K extends string = string>(id: string, gives: K) => point<Data, Code, K>({ id, feature: `ui.${id}`, gives });
 export const views = surface<ViewData, Draw, "view">("views", "view");

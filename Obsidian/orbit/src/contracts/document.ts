@@ -174,7 +174,7 @@ export const updateRegister = operation({
   feature: "document.move-tracking",
   does: "write",
   agent: "may",
-  name: { en: "Record file register changes", zh: "记录文件位置变更" },
+  name: { en: "Change file register entries", zh: "修改文件登记" },
   what: {
     en: "Updates registered file paths after renames, folder moves, deletions, returns, or merged duplicate keys in one act.",
     zh: "在一次操作中记录文件改名、文件夹移动、删除、恢复或重复编号合并。",
@@ -225,7 +225,7 @@ export const documentModule = contract({
     zh: "为共享范围已知的文件分配持久编号。私密路径不会写入共享编号。",
   },
   collections: [registeredFiles, fileSnapshot],
-  operations: { ensureFile, getFile, updateRegister, saveSnapshot },
+  operations: { ensureFile, getFile, saveSnapshot, updateRegister },
   signals: [registerChanged],
   points: [fileRegister],
   gives: [

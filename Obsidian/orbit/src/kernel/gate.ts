@@ -38,7 +38,7 @@ export interface Doing<I = any, O = any, P = any, S = any> {
 export const looking = <I, O = void, P = never, S = unknown>(doing: { look(input: I, eye: Eye): Promise<S> | AsyncGenerator<P, S, void>; do(tx: Tx, input: I, seen: S): O }): Doing<I, O, P> => doing;
 
 export interface Asked { readonly by: By; readonly via: string; readonly operation: Operation; readonly input: unknown; readonly changes?: readonly Change[] }
-export type May = { readonly yes: true } | { readonly yes: false; readonly code: string; readonly says: Words; readonly decides?: string };
+export type May = { readonly yes: true } | { readonly yes: false; readonly code: string; readonly says: Words; readonly decides?: string; readonly module?: string };
 export interface Guard { may(asked: Asked): May; sees(by: By, of: Collection<any>, key: string): boolean }
 export type Rule = (asked: Asked) => void;
 const no = (code: string, en: string, zh: string): May => ({ yes: false, code, says: { en, zh } });
@@ -119,14 +119,14 @@ export class Gate {
   readonly #host: Host;
   readonly #work: Work;
   readonly #find: (name: string) => Collection<any> | undefined;
-  readonly #speak: (caller: Caller) => Speaker;
+  readonly #speak: <More extends object>(caller: Caller, more: More) => Speaker & More;
   readonly #aliases = new Map<string, Operation>();
   readonly #homes = new Map<string, { readonly operation: Operation; readonly home: Home }>();
   readonly #guards: Home[] = [];
   readonly #running = new Map<string, { readonly sum: string; readonly done: Promise<Done<any>> }>();
-  readonly #report: (where: string, error: unknown) => void;
+  readonly #report: (where: string, error: unknown, unheard?: Caller) => void;
 
-  constructor(store: Store, host: Host, work: Work, report: (where: string, error: unknown) => void, find: (name: string) => Collection<any> | undefined, speak: (caller: Caller) => Speaker) {
+  constructor(store: Store, host: Host, work: Work, report: (where: string, error: unknown, unheard?: Caller) => void, find: (name: string) => Collection<any> | undefined, speak: <More extends object>(caller: Caller, more: More) => Speaker & More) {
     this.#speak = speak;
     this.#find = find;
     this.#store = store;
@@ -167,7 +167,7 @@ export class Gate {
 
   #available({ by, via }: Pick<Caller, "by" | "via">, operation: Operation): May {
     const found = this.#homes.get(operation.id);
-    if (found?.operation !== operation || !found.home.on) return no("off", `${operation.id} is switched off`, "模块未开启");
+    if (found?.operation !== operation || !found.home.on) return { ...no("off", `${operation.id} is switched off`, "模块未开启"), ...(found && { module: found.home.id }) };
     const missing = found.home.missing(operation);
     if (missing) return { yes: false, code: "off", says: missing };
     if (via === "note" && by.agent) return no("person-only", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");
@@ -349,7 +349,7 @@ export class Gate {
 
   call<I, O, P>(operation: Operation<I, O, P>, input: I, caller: Caller, options: Options = {}): Call<O, P> {
     const call = new Call<O, P>(options.signal, String(++this.#next));
-    return call.run(this.#once(operation, input, caller, { ...options }, call), error => this.#report(operation.id, error));
+    return call.run(this.#once(operation, input, caller, { ...options }, call), error => this.#report(operation.id, error, caller));
   }
 
   async #once<O>(operation: Operation, given: unknown, caller: Caller, options: Options, call: Call<O, any>): Promise<Done<O>> {
@@ -580,7 +580,7 @@ export class Gate {
       const reach = doing as unknown as Reach<unknown, O, any>;
       let last = this.#host.clock.now();
       try {
-        const result = await this.#work.limit(60_000, signal, turn => this.#look(reach.run(input, Object.freeze({ ...this.#speak({ ...caller, signal: turn, hops: (caller.hops ?? 0) + 1 }), ...this.look(by, turn) })), call, () => { last = this.#host.clock.now(); }), () => last);
+        const result = await this.#work.limit(60_000, signal, turn => this.#look(reach.run(input, this.#speak({ ...caller, signal: turn, hops: (caller.hops ?? 0) + 1 }, this.look(by, turn))), call, () => { last = this.#host.clock.now(); }), () => last);
         out = freeze(operation.output.check(result, "out")) as O;
         await record(JSON.stringify({ out }));
       } catch (error) {

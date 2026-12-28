@@ -1,32 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  contract,
-  implement,
-  operation,
-  Refusal,
-  shape,
-  text,
-  type Module,
+  contract, files, filesChanged, flag, implement, leaving, operation, Orbit, Refusal, shape, text,
+  type Context, type FileChange, type Module, type Service,
 } from "../../../src/kernel/index.ts";
-import {
-  clipboard,
-  files,
-  filesChanged,
-  hostServices,
-  leaving,
-  net,
-  printing,
-  processes,
-  saveAs,
-  secrets,
-  surroundings,
-  surroundingsChanged,
-  workers,
-  type FileChange,
-  type Leaving,
-  type Surroundings,
-} from "../../../src/platform/services/contract.ts";
+import { clipboard, net, printing, processes, saveAs, secrets, surroundings, surroundingsChanged, workers, type Leaving, type Surroundings } from "../../../src/contracts/services.ts";
 import { createTestServices, type ServiceKey } from "../../kit/services/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -41,6 +19,7 @@ const probeAll = operation({
   output: shape({
     summary: text(2000),
   }),
+  uses: [files, surroundings, net, secrets, processes, workers, clipboard, saveAs, printing],
 });
 
 const probeContract = contract({
@@ -120,10 +99,10 @@ test("an unchanged module asks for every host service by name and runs end to en
   });
 
   const orbit = await world.finish(
-    (await import("../../../src/kernel/index.ts")).Orbit.open(
+    Orbit.open(
       mac.host(),
       [...kit.modules, probe],
-      kit.setup({ person: "me" }),
+      kit.setup({ person: "me", workspace: { kind: "solo", name: "" } }),
     ),
   );
   await world.finish(orbit.caughtUp());
@@ -159,56 +138,73 @@ test("an unchanged module asks for every host service by name and runs end to en
   assert.equal(kit.processes.stats.active, 0);
 });
 
+const declared: readonly Service[] = [surroundings, net, secrets, processes, workers, clipboard, saveAs, printing];
+
+type Id = `${string}.${string}`;
+function naming(id: string, services: readonly Service[], seen: (context: Context) => void = () => {}) {
+  const words = { en: "Check", zh: "检查" };
+  const operations = Object.fromEntries(services.map(service => [service.id, operation({
+    id: `${id}.${service.id.toLowerCase()}` as Id, feature: `${id}.check` as Id, does: "read", agent: "may", name: words, what: words,
+    input: shape({}), output: shape({ there: flag() }), uses: [service],
+  })]));
+  const of = contract({ id, operations });
+  const module: Module = {
+    of,
+    load: async () => ({ default: implement(of, context => {
+      seen(context);
+      return { operations: Object.fromEntries(services.map(service => [service.id, () => ({ there: Boolean(context.use(service)) })])) } as never;
+    }) }),
+  };
+  return { module, operations };
+}
+
 test("each optional service can be absent alone with bilingual missing text while the rest work", async () => {
   const optional: readonly ServiceKey[] = ["clipboard", "saveAs", "printing", "processes", "workers", "secrets"];
   for (const absent of optional) {
     const world = new World(21);
     const mac = new Device(world, []);
     const kit = createTestServices({ clock: mac.clock, omit: [absent] });
-    const checkOp = operation({
-      id: "check.absent",
-      does: "read",
-      feature: "host.check",
-      agent: "may",
-      name: { en: "Check", zh: "检查" },
-      what: { en: "Checks availability.", zh: "检查可用性。" },
-      input: shape({}),
-      output: shape({ count: text(50) }),
-    });
-    const checkContract = contract({ id: "check", operations: { checkOp } });
-    const mod: Module = {
-      of: checkContract,
-      async load() {
-        return {
-          default: implement(checkContract, context => ({
-            operations: {
-              checkOp: () => {
-                let present = 0;
-                for (const desc of hostServices) {
-                  assert.ok(desc.missing.en.length > 8);
-                  assert.ok(desc.missing.zh.length > 4);
-                  if (desc.id === absent) {
-                    assert.equal(context.has(desc.service), false);
-                    assert.throws(() => context.use(desc.service), err => err instanceof Refusal && err.code === "off");
-                  } else {
-                    assert.equal(context.has(desc.service), true);
-                    assert.ok(context.use(desc.service));
-                    present++;
-                  }
-                }
-                return { count: String(present) };
-              },
-            },
-          })),
-        };
-      },
-    };
-    const { Orbit } = await import("../../../src/kernel/index.ts");
-    const orbit = await world.finish(Orbit.open(mac.host(), [...kit.modules, mod], kit.setup({ person: "me" })));
+    const all = [files, ...declared], { module, operations } = naming("check", all);
+    const orbit = await world.finish(Orbit.open(mac.host(), [...kit.modules, module], kit.setup({ person: "me", workspace: { kind: "solo", name: "" } })));
     await world.finish(orbit.caughtUp());
-    const result = await world.finish(orbit.me.call(checkOp, {}));
-    assert.equal(result.out.count, String(hostServices.length - 1));
+    for (const service of all) {
+      assert.ok(service.missing.en.length > 8 && service.missing.zh.length > 4);
+      const call = world.finish(orbit.me.call(operations[service.id]!, {}));
+      if (service.id === absent) await assert.rejects(call, { code: "off", says: service.missing });
+      else assert.deepEqual((await call).out, { there: true });
+    }
     await world.finish(orbit.close());
     await kit.dispose();
   }
+});
+
+test("a module gets the services that it names in uses and is refused every other one", async () => {
+  const world = new World(22);
+  const mac = new Device(world, []);
+  const kit = createTestServices({ clock: mac.clock });
+  await kit.secrets.service.set("model", "SYNTHETIC-KEY");
+  const refused: unknown[] = [];
+  const names = [...declared.map(service => [service]), []];
+  const modules = names.map((named, index) => naming("names" + index, named, context => {
+    for (const service of declared) {
+      const mine = named.includes(service);
+      assert.equal(context.has(service), mine);
+      if (mine) assert.ok(context.use(service));
+      else assert.throws(() => context.use(service), error => {
+        assert.ok(error instanceof Refusal && error.code === "off");
+        assert.deepEqual(error.detail, { module: "names" + index, unnamed: service.id });
+        refused.push(error.says, error.message);
+        return true;
+      });
+    }
+  }).module);
+  const orbit = await world.finish(Orbit.open(mac.host(), [...kit.modules, ...modules], kit.setup({ person: "me", workspace: { kind: "solo", name: "" } })));
+  for (const { of } of modules) {
+    await world.finish(orbit.part(of.id).start());
+    assert.equal(orbit.part(of.id).state, "running");
+  }
+  assert.equal(refused.length, 2 * (declared.length * declared.length));
+  assert.ok(!JSON.stringify(refused).includes("SYNTHETIC-KEY"));
+  await world.finish(orbit.close());
+  await kit.dispose();
 });

@@ -41,6 +41,7 @@ async function resources(host) {
   const { metrics } = await host.cdp.send("Performance.getMetrics");
   const counts = await host.eval(() => ({
     head: document.head.childElementCount, body: document.body.childElementCount,
+    standing: [...document.body.children].map(one => one.outerHTML.slice(0, 160)),
     globals: Object.getOwnPropertyNames(window),
   }));
   for (const key of ["Nodes", "JSEventListeners"]) counts[key] = metrics.find(m => m.name === key).value;
@@ -82,7 +83,7 @@ async function cycle(host, peers, phone) {
   const after = await resources(host);
   assert.deepEqual(after.globals.filter(name => name !== "__obsidianPluginScript" && !before.globals.includes(name)), []);
   for (const key of ["head", "body", "Nodes", "JSEventListeners"]) {
-    assert.ok(after[key] <= before[key], `${key} grew from ${before[key]} to ${after[key]}`);
+    assert.ok(after[key] <= before[key], `${key} grew from ${before[key]} to ${after[key]}: ${after.standing.filter(one => !before.standing.includes(one)).join("\n")}`);
   }
   assert.deepEqual(state, { mobile: phone, phone, loaded: [...peers].sort() });
   assert.deepEqual(host.consoleErrors, []);

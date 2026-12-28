@@ -19,7 +19,7 @@ async function enable(host) {
     const plugin = plugins.plugins.orbit;
     await plugin?.ready;
     const running = plugin?.running;
-    if (!running) throw new Error("No kernel: " + document.querySelector(".notice")?.textContent);
+    if (!running) throw new Error("No kernel: " + document.querySelector(".notice, .orbit-toast-text")?.textContent);
     const { host, orbit } = running;
     const settings = orbit.part("orbit").of.collections[0];
     return {
@@ -127,7 +127,7 @@ async function writeFailures(host) {
         } catch (error) { errors.push(error.message); }
       }
     } finally { fs.rename = rename; }
-    return { errors, notices: [...document.querySelectorAll(".notice")].map(node => node.textContent).join(" ") };
+    return { errors, notices: [...document.querySelectorAll(".notice, .orbit-toast-text")].map(node => node.textContent).join(" ") };
   });
   assert.equal(failures.errors.length, 2);
   assert.match(failures.notices, /Free space|腾出空间/);
@@ -191,7 +191,7 @@ async function refused(host) {
   });
   assert.equal((await enable(host)).stored["on.desktop"], false);
   await assert.rejects(act(host, "refused"));
-  assert.ok(await host.eval(() => Boolean(document.querySelector(".notice"))));
+  assert.ok(await host.eval(() => Boolean(document.querySelector(".notice, .orbit-toast-text"))));
   await disable(host);
   await host.eval(async () => {
     delete indexedDB.open;

@@ -70,11 +70,11 @@ export async function previous(store: Store, change: Change, path: string): Prom
   return heads[0]?.value ?? null;
 }
 
-export interface UndoPlan { readonly act: Act; readonly keep: Set<string> }
-
 export function personSettings(module: string, solo: boolean, person: string): string | undefined {
   return solo ? `${module}@me` : person === "me" ? undefined : `${module}@${person}`;
 }
+
+export interface UndoPlan { readonly act: Act; readonly keep: Set<string> }
 
 export function doings(store: Store, find: (name: string) => Collection<any> | undefined, check: (module: string, name: string, value: Json) => Json, solo: boolean): Map<string, Doing> {
   const put = (tx: Parameters<Doing["do"]>[0], layer: string, module: string, name: string, value: Json): void => {

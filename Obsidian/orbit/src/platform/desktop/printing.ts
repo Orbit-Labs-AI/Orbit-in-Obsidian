@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Refusal, type Json } from "../../kernel/index.ts";
-import type { Printing } from "../services/contract.ts";
+import type { Printing } from "../../contracts/services.ts";
 import type { PrintingController } from "../services/printing.ts";
 
 function extractPdfOptions(options: Json): Record<string, unknown> {
