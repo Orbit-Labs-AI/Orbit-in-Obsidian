@@ -31,7 +31,10 @@ import type { Shared } from "../../../src/ui/rich-field/writer.ts";
 
 class FakeDomElement {
   readonly tagName: string;
-  readonly ownerDocument: { readonly defaultView: { readonly localStorage: { getItem(k: string): string | null }; readonly document: { readonly documentElement: { readonly lang: string } } } };
+  readonly ownerDocument: {
+    readonly defaultView: { readonly localStorage: { getItem(k: string): string | null }; readonly document: { readonly documentElement: { readonly lang: string } } };
+    createElement(tag: string): FakeDomElement;
+  };
   readonly classes = new Set<string>();
   readonly attrs = new Map<string, string>();
   readonly dataset: Record<string, string> = {};
@@ -40,6 +43,13 @@ class FakeDomElement {
   parentElement: FakeDomElement | null = null;
   textContentValue = "";
   disabled = false;
+  type = "";
+  readonly classList: {
+    add(...names: string[]): void;
+    remove(...names: string[]): void;
+    toggle(name: string, force?: boolean): boolean;
+    contains(name: string): boolean;
+  };
 
   constructor(tagName: string, lang = "en") {
     this.tagName = tagName.toUpperCase();
@@ -48,7 +58,63 @@ class FakeDomElement {
         localStorage: { getItem: key => (key === "language" ? lang : null) },
         document: { documentElement: { lang } },
       },
+      createElement: (tag: string) => new FakeDomElement(tag, lang),
     };
+    this.classList = {
+      add: (...names: string[]) => {
+        for (const name of names) this.classes.add(name);
+      },
+      remove: (...names: string[]) => {
+        for (const name of names) this.classes.delete(name);
+      },
+      toggle: (name: string, force?: boolean) => {
+        const on = force === undefined ? !this.classes.has(name) : force;
+        if (on) this.classes.add(name);
+        else this.classes.delete(name);
+        return on;
+      },
+      contains: (name: string) => this.classes.has(name),
+    };
+  }
+
+  get className(): string {
+    return [...this.classes].join(" ");
+  }
+
+  set className(value: string) {
+    this.classes.clear();
+    this.addClass(value);
+  }
+
+  appendChild(child: FakeDomElement): FakeDomElement {
+    child.parentElement = this;
+    this.children.push(child);
+    return child;
+  }
+
+  replaceChildren(...nodes: FakeDomElement[]): void {
+    this.children.length = 0;
+    this.textContentValue = "";
+    for (const node of nodes) this.appendChild(node);
+  }
+
+  removeAttribute(name: string): void {
+    this.attrs.delete(name);
+  }
+
+  closest(selector: string): FakeDomElement | null {
+    const cls = selector.startsWith(".") ? selector.slice(1) : "";
+    let cur: FakeDomElement | null = this;
+    while (cur) {
+      if (cls && cur.classes.has(cls)) return cur;
+      cur = cur.parentElement;
+    }
+    return null;
+  }
+
+  querySelector(selector: string): FakeDomElement | null {
+    const cls = selector.startsWith(".") ? selector.slice(1) : "";
+    return cls ? (this.findAll(el => el.classes.has(cls))[0] ?? null) : null;
   }
 
   get textContent(): string {

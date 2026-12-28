@@ -1,9 +1,10 @@
-import { Component, MarkdownRenderer, Notice } from "obsidian";
+import { Component, Notice } from "obsidian";
 import { Transaction, type TransactionSpec } from "@codemirror/state";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
 import { byOrbit, flattenOneLine } from "./core.ts";
 import type { Writing, Writings } from "./drafts.ts";
 import { noteOf, OrbitField } from "./field.ts";
+import { frameBarParent, resolveFrame, syncFrameError } from "./frame.ts";
 import { addPicks, dropPicks, picksOf } from "./picks.ts";
 import {
   defaultFieldClock,
@@ -11,10 +12,13 @@ import {
   type BannerHost,
   type ButtonHost,
   type FieldClock,
+  type FieldFrame,
+  type FieldFrameStatus,
   type MergeThree,
   type RenderPreview,
 } from "./ports.ts";
 import { bring, mergePicks, remapPicks } from "./remap.ts";
+import { draw } from "./show.ts";
 import type {
   Asked,
   Base,
@@ -37,6 +41,7 @@ export interface Shared {
   readonly button?: ButtonHost;
   readonly render?: RenderPreview;
   readonly clock?: FieldClock;
+  readonly frame?: (parent: HTMLElement) => FieldFrame | undefined;
   readonly notify?: (message: string, durationMs?: number) => void;
 }
 
@@ -44,12 +49,7 @@ export type AskOutcome =
   | { readonly outcome: "back" }
   | { readonly outcome: SendingQuestion; readonly picks: readonly Picked[] };
 
-export interface BarSpec {
-  readonly tone: "info" | "warn" | "error";
-  readonly message: string;
-  readonly actions?: readonly ActionButton[];
-  readonly theirs?: string;
-}
+export type BarSpec = FieldFrameStatus;
 
 export type BarRenderer = (spec: BarSpec | null) => void;
 
@@ -66,19 +66,20 @@ function randomKey(): string {
   return globalThis.crypto.randomUUID();
 }
 
-function joinColon(prefix: string, detail: string, language: FieldLanguage): string {
+export function joinColon(prefix: string, detail: string, language: FieldLanguage): string {
   return language === "zh" ? `${prefix}${detail}` : `${prefix} ${detail}`;
 }
 
 function createButton(parent: HTMLElement, action: ActionButton, host?: ButtonHost): HTMLButtonElement {
   if (host) return host.create(parent, action);
-  const button = parent.createEl("button", {
-    text: action.label,
-    ...(action.primary ? { cls: "mod-cta" } : {}),
-    ...(action.ariaLabel ? { attr: { "aria-label": action.ariaLabel } } : {}),
-  });
+  const button = parent.ownerDocument.createElement("button");
+  button.type = "button";
+  button.textContent = action.label;
+  if (action.primary) button.classList.add("mod-cta");
+  if (action.ariaLabel) button.setAttribute("aria-label", action.ariaLabel);
   if (action.disabled) button.disabled = true;
   button.addEventListener("click", action.onClick);
+  parent.appendChild(button);
   return button;
 }
 
@@ -92,6 +93,7 @@ export abstract class Writer extends Component {
   protected abstract readonly action: string;
   readonly ready: Promise<void>;
   protected gone = false;
+  protected fieldFrame: FieldFrame | undefined;
   readonly #first: boolean;
   readonly #goodbye: () => Promise<void>;
   #language: FieldLanguage = "zh";
@@ -119,6 +121,15 @@ export abstract class Writer extends Component {
 
   protected syncLanguage(el: HTMLElement): void {
     this.#language = detectLanguage(el.ownerDocument.defaultView);
+  }
+
+  protected attachFrame(parent: HTMLElement): FieldFrame | undefined {
+    this.fieldFrame = resolveFrame(parent, this.options.frame, this.shared.frame);
+    return this.fieldFrame;
+  }
+
+  protected formatColon(prefix: string, detail: string): string {
+    return joinColon(prefix, detail, this.#language);
   }
 
   protected get unheardEpoch(): number {
@@ -206,11 +217,17 @@ export abstract class Writer extends Component {
 
   protected open(parent: HTMLElement, options: FieldOptions): OrbitField {
     this.syncLanguage(parent);
-    const field = new OrbitField(this.host, parent, options, {
-      triggers: this.shared.triggers,
-      sends: this.action === "send",
-      onUpdate: (typed, update) => this.#mirror(typed, update),
-    });
+    const frame = options.frame ?? this.fieldFrame;
+    const field = new OrbitField(
+      this.host,
+      parent,
+      { ...options, ...(frame ? { frame } : {}) },
+      {
+        triggers: this.shared.triggers,
+        sends: this.action === "send",
+        onUpdate: (typed, update) => this.#mirror(typed, update),
+      },
+    );
     field.load();
     const { writing } = this;
     if (writing.mine && writing.picks.length) {
@@ -546,41 +563,55 @@ export abstract class Writer extends Component {
     this.writing.tell();
   }
 
+  #activeTextbox(): HTMLElement | undefined {
+    const [view] = this.writing.views;
+    return view?.contentDOM;
+  }
+
   protected bar(parent: HTMLElement): BarRenderer {
-    const bar = parent.createDiv({ cls: "orbit-writing-bar is-empty", attr: { role: "status" } });
+    const hostParent = frameBarParent(parent, this.fieldFrame);
+    const doc = hostParent.ownerDocument;
+    const bar = doc.createElement("div");
+    bar.className = "orbit-writing-bar is-empty";
+    bar.setAttribute("role", "status");
+    hostParent.appendChild(bar);
+    const renderPreview = this.shared.render ?? draw;
     let said = "";
     return spec => {
-      if (!spec || !spec.message) {
-        if (said === "") return;
-        said = "";
-        bar.empty();
-        bar.toggleClass("is-empty", true);
-        return;
-      }
-      const actions = spec.actions ?? [];
-      const theirs = spec.theirs ?? "";
-      const signature = [spec.tone, spec.message, theirs, ...actions.map(action => action.label)].join("\n");
+      const normalized = spec && spec.message ? spec : null;
+      const actions = normalized?.actions ?? [];
+      const theirs = normalized?.theirs ?? "";
+      const signature = normalized
+        ? [normalized.tone, normalized.message, theirs, ...actions.map(action => action.label)].join("\n")
+        : "";
       if (signature === said) return;
       said = signature;
-      bar.empty();
-      bar.toggleClass("is-empty", false);
+      syncFrameError(this.#activeTextbox(), this.fieldFrame, normalized?.tone === "error");
+      if (this.fieldFrame?.onStatus?.(normalized) === true) {
+        bar.replaceChildren();
+        bar.classList.toggle("is-empty", true);
+        return;
+      }
+      bar.replaceChildren();
+      bar.classList.toggle("is-empty", !normalized);
+      if (!normalized) return;
       if (this.shared.banner) {
         this.shared.banner.show(bar, {
-          tone: spec.tone,
-          message: spec.message,
+          tone: normalized.tone,
+          message: normalized.message,
           ...(actions.length ? { actions } : {}),
         });
       } else {
-        bar.createSpan({ text: spec.message });
+        const span = doc.createElement("span");
+        span.textContent = normalized.message;
+        bar.appendChild(span);
         for (const action of actions) createButton(bar, action, this.shared.button);
       }
       if (theirs) {
-        const preview = bar.createDiv("orbit-shown markdown-rendered");
-        if (this.shared.render) {
-          void this.shared.render(this.host.app, preview, theirs, this.options.shape ?? "short", this.note(), this);
-        } else {
-          void MarkdownRenderer.render(this.host.app, theirs, preview, this.note(), this);
-        }
+        const preview = doc.createElement("div");
+        preview.className = "orbit-shown markdown-rendered";
+        bar.appendChild(preview);
+        void renderPreview(this.host.app, preview, theirs, this.options.shape ?? "short", this.note(), this);
       }
     };
   }
