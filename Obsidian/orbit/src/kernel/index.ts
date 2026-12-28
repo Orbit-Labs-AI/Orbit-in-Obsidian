@@ -3,7 +3,7 @@ export { digest } from "./store/act.ts";
 export type { Clock, Disk, Host, Keys } from "./store/host.ts";
 export { writeWhole } from "./store/host.ts";
 export { collection, command, contract, dialog, dialogs, entries, event, fact, fence, fences, gift, give, operation, pages, point, property, service, setting, settingsPart, settingsParts, signal, statusItems, view, views, way, ways, writes } from "./declare.ts";
-export type { AnyOperation, AnyProperty, DeclaredSignal, Fence, FenceData, Origin, PageNow, Pages, Pane, Property, ReachSpec, ReadSpec, SilentWriteSpec, Spec, StatusData, When, Writes, WriteSpec, Changed, DialogData, Draw, Event, Gesture, Given, PageData, Screen, ViewData, Way, Code, Collection, Contract, Entry, Fact, Feature, Follow, Gift, Happened, Module, Operation, Point, Rec, Service, Setting, Signal, Stamp, Values } from "./declare.ts";
+export type { AnyOperation, AnyProperty, DeclaredSignal, Fence, FenceData, Origin, PageNow, Pages, Pane, Property, ReachSpec, ReadSpec, SilentWriteSpec, Spec, StatusData, When, Writes, WriteSpec, Changed, DialogData, Draw, Event, Gesture, Given, Line, Lines, LineWord, PageData, Press, Says, Screen, ViewData, Way, Code, Collection, Contract, Entry, Fact, Feature, Follow, Gift, Happened, Module, Operation, Point, Rec, Service, Setting, Signal, Stamp, Values } from "./declare.ts";
 export { looking } from "./gate.ts";
 export type { Asked, Call, Doing, Done, Eye, Guard, May, Options, Outcome, Plan } from "./gate.ts";
 export { implement, leaving, offer, Orbit } from "./orbit.ts";

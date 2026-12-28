@@ -12,6 +12,6 @@ test("two installs accepting an identical request offline record one effect", as
   await a.receive(b.files());
   await b.receive(a.files());
   assert.equal(a.comments().length, 1);
-  assert.deepEqual(a.comment(id)?.made, b.comment(id)?.made);
+  assert.deepEqual(a.comment(id)?.$.made, b.comment(id)?.$.made);
   assert.equal((await a.commentHistory(id)).length, 1, "the two effects have different act IDs");
 });

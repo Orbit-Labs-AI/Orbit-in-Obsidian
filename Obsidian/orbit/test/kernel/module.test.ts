@@ -54,11 +54,11 @@ test("what arrives while a part is off is there when it is on again, and its swi
   deepStrictEqual([...mac.orbit.store.table(comments).all()].map(one => one.text), ["Written while it was off elsewhere"]);
 });
 
-const notes = collection("notes", { text: text(50) });
+const notes = collection({ id: "notes", feature: "notes.write", key: { id: text(40) }, fields: { text: text(50) } });
 const write = operation({ name: "notes.write", does: "write", words: { en: "Write", zh: "写" }, input: shape({ text: text(50) }) });
 const part = contract({ id: "notes", words: { en: "Notes", zh: "笔记" }, collections: [notes], operations: { write } });
 const notesPart = (code: Module["load"]): Module => ({ of: part, load: code });
-const works = implement(part, () => ({ operations: { write: { do: (tx, input) => { tx.add(notes, input); } } } }));
+const works = implement(part, () => ({ operations: { write: { do: (tx, input) => { tx.create(notes, input); } } } }));
 
 test("a part that throws, forgets an operation or never ends does not touch the others", async () => {
   for (const [code, says] of [
@@ -74,7 +74,7 @@ test("a part that throws, forgets an operation or never ends does not touch the 
   const world = new World(6), mac = new Device(world, [...modules, notesPart(async () => ({ default: implement(part, context => {
     void context.work.run({ lane: "now" }, () => new Promise(() => undefined)).catch(error => strictEqual(error.code, "too-long"));
     context.defer(() => { throw new Error("fails while leaving"); });
-    return { operations: { write: { do: (tx, input) => { tx.add(notes, input); } } } };
+    return { operations: { write: { do: (tx, input) => { tx.create(notes, input); } } } };
   }) }))]), orbit = await mac.open();
   await world.finish(orbit.me.call(write, { text: "x" }));
   await world.finish(orbit.me.call(switchModule, { module: "notes", on: false, for: "person" }, { press: orbit.press() }));
@@ -123,7 +123,7 @@ test("contributions and signals end with their part, and a dead part cannot act"
   const world = new World(9), mac = new Device(world, [...modules, notesPart(async () => ({ default: implement(part, context => {
     context.give(sections, { title: "Notes", place: 9, count: () => 0 });
     late = () => context.emit(bell, 1);
-    return { operations: { write: { do: (tx, input) => { tx.add(notes, input); } } } };
+    return { operations: { write: { do: (tx, input) => { tx.create(notes, input); } } } };
   }) }))]), orbit = await mac.open();
   const end = new AbortController(), stay = orbit.stay(orbit.me, end.signal);
   stay.items(sections, items => seen.push(items.map(item => item.title)));

@@ -35,6 +35,7 @@ export class Tx {
   readonly #edits = new Map<string, Edit>();
   #made = 0;
   #open = true;
+  #settling = false;
 
   constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within) {
     this.#store = store;
@@ -56,6 +57,7 @@ export class Tx {
   }
   require(operation: Operation): void {
     if (operation.does !== "write") return;
+    this.#settling ||= operation.id === "ops.resolve-conflict";
     for (const rule of operation.writes ?? []) {
       const fields = this.#required.get(rule.in) ?? new Set<string>();
       for (const field of [...rule.fields ?? [], ...Object.keys(rule.only ?? {})]) fields.add(field);
@@ -189,6 +191,7 @@ export class Tx {
   resolve(of: AnyCollection, id: string, path: string, value: unknown, revision: Revision): void {
     if (this.#store.table(of).revision(id) !== revision) throw new Refusal("changed", "these are not the versions you saw", { in: of.id, id });
     this.expect(revision);
+    this.#settling = true;
     this.restore(of, id, path, value);
   }
   restore(of: AnyCollection, id: string, path = GONE, value: unknown = null, only?: ActId, about?: AboutPaths): void {
@@ -210,12 +213,25 @@ export class Tx {
       required = true;
       fields.add(name);
     }
+    const covered = new Set<string>();
+    for (const name of fields) if (Object.hasOwn(of.countsFor ?? {}, name)) for (const key of of.countsFor![name]!) covered.add(key);
+    const judges = covered.size > 0 || this.#settling;
+    const row = table.rows.get(id);
+    if (judges && (table.missing(id).length || row?.holes?.size)) throw new Refusal("incomplete", {
+      en: "Part of this record is missing. Wait for it before deciding.", zh: "这条记录尚不完整，请等缺失的内容到达后再决定。",
+    }, { in: of.id, id });
+    if (row) for (const [path, heads] of covered.size ? row.heads : Object.keys(set).map(path => [path, row.heads.get(path)] as const)) {
+      if ((Object.hasOwn(set, path) || covered.has(fieldOf(path))) && heads?.some(h => h.unreadable)) throw new Refusal("unreadable", {
+        en: "A newer Orbit wrote this field. Update Orbit to read it before deciding.", zh: "此字段由新版 Orbit 写入，请更新后先阅读内容再决定。",
+      }, { in: of.id, id, field: path });
+    }
     if (!expected) {
       if (required && !made && !old) throw new Refusal("unseen", "review this record before deciding", { in: of.id, id });
       return false;
     }
     const current = viewed(table.revision(id));
-    for (const name of fields) for (const covered of of.countsFor?.[name] ?? []) fields.add(covered);
+    for (const key of covered) fields.add(key);
+    if (judges || fields.has(GONE)) fields.add("$incomplete");
     const changed = [...fields].filter(key => differs(expected[2], current[2], key));
     if (changed.length || (fields.has(GONE) && expected[3] !== current[3])) throw new Refusal("changed", "the record changed since it was shown", { in: of.id, id, fields: changed });
     return true;

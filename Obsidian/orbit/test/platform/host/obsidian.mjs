@@ -12,21 +12,25 @@ async function open(host) {
   return await enable(host);
 }
 
+let desktopPerson;
 async function enable(host) {
-  return await host.eval(async () => {
+  return await host.eval(async desktopPerson => {
     const { plugins } = window.app;
     await plugins.enablePlugin("orbit");
     const plugin = plugins.plugins.orbit;
+    await plugin?.ready;
     const running = plugin?.running;
     if (!running) throw new Error("No kernel: " + document.querySelector(".notice")?.textContent);
     const { host, orbit } = running;
     const settings = orbit.part("orbit").of.collections[0];
     return {
       form: host.form, keeps: host.disk.keeps, id: host.device.id, key: host.device.key,
-      stored: orbit.me.get(settings, "orbit@me")?.values ?? {},
+      person: orbit.person, author: host.person.id, name: host.person.name,
+      stored: orbit.me.get(settings, "orbit@" + (desktopPerson ?? orbit.person))?.values ?? {},
+      own: orbit.me.get(settings, "orbit@" + orbit.person)?.values ?? {},
       problems: orbit.problems.map(problem => problem.where),
     };
-  });
+  }, desktopPerson);
 }
 
 async function disable(host) {
@@ -67,7 +71,7 @@ async function contend(host) {
     let shown;
     try {
       await request(name, async () => {
-        starting = plugins.enablePlugin("orbit");
+        starting = plugins.enablePlugin("orbit").then(() => plugins.plugins.orbit.ready);
         await Promise.race([waiting.promise, starting.then(() => { throw new Error("did not wait"); })]);
         shown = !plugins.plugins.orbit?.running;
       });
@@ -151,6 +155,33 @@ async function interrupt(host) {
   process.kill(host.pid, "SIGKILL");
 }
 
+async function movePrompt(host, name) {
+  const choice = await host.waitFor(() => {
+    const button = document.querySelector(".notice button.mod-cta");
+    if (!button) return null;
+    const { left, top, width, height } = button.getBoundingClientRect();
+    const x = left + width / 2, y = top + height / 2;
+    return left >= 0 && left + width <= innerWidth && button.contains(document.elementFromPoint(x, y))
+      && !button.closest(".notice").getAnimations().length && { x, y };
+  }, [], { timeout: 5000, label: "visible move prompt" });
+  await host.screenshot(name);
+  return choice;
+}
+
+async function confirmMove(host, expected) {
+  const choice = await movePrompt(host, "desktop-move");
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await host.cdp.send("Input.dispatchMouseEvent", { type, ...choice, button: "left", clickCount: 1 });
+  }
+  await host.waitFor(id => window.app.plugins.plugins.orbit.running?.host.device.id === id, [expected.id],
+    { timeout: 10000, label: "confirmed move" });
+  const after = await host.eval(async () => {
+    const { host, orbit } = window.app.plugins.plugins.orbit.running;
+    return { person: orbit.person, key: host.device.key, draft: (await host.local.read(["proof/a"])).get("proof/a") };
+  });
+  assert.deepEqual(after, { person: expected.person, key: expected.key, draft: "old" });
+}
+
 async function refused(host) {
   await disable(host);
   await host.eval(() => {
@@ -179,7 +210,7 @@ async function refused(host) {
 }
 
 async function session(device, check) {
-  const host = new Host(device, { log: console.log });
+  const host = new Host(device, { log: console.log, shots: process.env.ORBIT_E2E_SHOTS });
   try {
     await check(host, await open(host));
   } finally {
@@ -199,6 +230,9 @@ try {
 
   let first;
   await session(device, async (host, initial) => {
+    desktopPerson = initial.person;
+    assert.equal(initial.person, initial.author);
+    assert.ok(initial.name);
     assert.equal(initial.keeps, "power");
     assert.equal(initial.form, "computer");
     assert.deepEqual(initial.problems, []);
@@ -229,10 +263,13 @@ try {
   await cp(moved.vault, copy.vault, { recursive: true });
   await session(copy, async (host, current) => {
     assert.notEqual(current.id, first.id);
+    assert.notEqual(current.person, first.person);
     assert.notEqual(current.key, first.key);
     assert.deepEqual(current.stored, first.stored);
+    await confirmMove(host, first);
     const recovered = await refused(host);
     assert.notEqual(recovered.id, current.id);
+    assert.ok(await act(host, "fresh"));
     console.log("A copied vault gets its own key; refused and deleted databases recover records from files");
     await disable(host);
     await host.cdp.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
@@ -244,11 +281,12 @@ try {
     const phone = await enable(host);
     assert.equal(phone.form, "phone");
     assert.equal(phone.keeps, "app");
+    await movePrompt(host, "phone-copy");
     assert.ok(await act(host, "phone"));
     await disable(host);
     const next = await enable(host);
     assert.equal(next.id, phone.id);
-    assert.equal(next.stored["on.phone"], false);
+    assert.equal(next.own["on.phone"], false);
     assert.equal(next.stored["on.desktop"], false);
     await disable(host);
     console.log("Phone emulation: local checkpoint, act, reload, no live lock or timer after unload");

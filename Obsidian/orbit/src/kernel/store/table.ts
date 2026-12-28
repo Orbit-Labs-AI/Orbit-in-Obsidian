@@ -8,7 +8,7 @@ export { created };
 export interface Head { readonly stamp: Stamp; readonly value: unknown; readonly about?: AboutPaths; readonly length?: number; readonly unreadable?: true }
 export interface Row {
   id: string; made?: Stamp; last: Stamp; tips: Stamp[]; heads: Map<string, Head[]>;
-  first?: Map<string, Stamp>; holes?: Set<string>; shown?: Rec<any> | undefined;
+  first?: Map<string, Stamp>; holes?: Set<string>; shown?: Rec<any> | undefined; deleted?: boolean | undefined;
 }
 export interface Rival { readonly field: string; readonly value: unknown; readonly stamp: Stamp }
 
@@ -75,7 +75,7 @@ export class Table {
     if (made) row.made = row.made ? earlier(row.made, chosen) : chosen;
     if (made || twin || !row.made) this.#ordered = undefined;
     this.dirty.add(id);
-    row.shown = undefined;
+    row.shown = row.deleted = undefined;
     for (const [path, value] of Object.entries(set)) {
       const type = this.#fields.get(first(path));
       if (type?.merges === "each" && value !== null && path.includes("/")) {
@@ -131,7 +131,7 @@ export class Table {
       if (Object.hasOwn(original, path)) about[path] = original[path]!;
       else if (value !== null && Array.isArray(fields)) about[path] = Object.fromEntries(fields.map(key => [key, this.#standing(id, key, set)]));
     }
-    return { in: this.of.id, id, ...(made && { made }), seen, set, ...(Object.keys(over).length && { over }), ...(Object.keys(about).length && { for: about }) };
+    return { in: this.of.id, id, ...(made && { made }), seen, set: { ...set }, ...(Object.keys(over).length && { over: { ...over } }), ...(Object.keys(about).length && { for: { ...about } }) };
   }
 
   #since(id: string, head: Head): string[] {
@@ -158,14 +158,23 @@ export class Table {
       fields.get(key)!.push(JSON.stringify([path, ...heads.map(h => this.#order.stamp(h.stamp).act).sort()]));
     }
     const marks = Object.fromEntries([...fields.keys()].sort().map(k => [k, digest(fields.get(k)!.sort().join())]));
+    const pending = this.missing(id), holes = this.rows.get(id)?.holes;
+    if (pending.length || holes?.size) marks.$incomplete = digest(JSON.stringify([pending.map(p => p.device).sort(), [...holes ?? []].sort()]));
     return JSON.stringify([this.of.id, id, marks, digest(this.lastChanges(id).sort().join())]) as Revision;
   }
-  fate(id: string): "here" | "deleted" | "travelling" {
-    if (!this.rows.has(id) || this.missing(id).length) return "travelling";
-    const gone = this.heads(id, GONE);
-    return gone.every(h => h.value) && gone.some(h => !this.#since(id, h).length) ? "deleted" : "here";
+  #hidden(row: Row): boolean {
+    if (row.deleted !== undefined) return row.deleted;
+    const gone = row.heads.get(GONE);
+    return row.deleted = !!gone?.length && gone.every(h => h.value) && gone.some(h => !this.#since(row.id, h).length);
   }
-  get(id: string): Rec<any> | undefined { return this.fate(id) === "deleted" ? undefined : this.#record(id); }
+  fate(id: string): "here" | "deleted" | "travelling" {
+    const row = this.rows.get(id);
+    return !row || this.missing(id).length ? "travelling" : this.#hidden(row) ? "deleted" : "here";
+  }
+  get(id: string): Rec<any> | undefined {
+    const row = this.rows.get(id);
+    return row && !this.#hidden(row) ? row.shown ?? this.#record(id) : undefined;
+  }
   deleted(id: string): Rec<any> | undefined { return this.fate(id) === "deleted" ? this.#record(id) : undefined; }
   #record(id: string): Rec<any> | undefined {
     const row = this.rows.get(id);

@@ -10,6 +10,7 @@ import { changeTask, createTask, tasks } from "../kit/world/contracts/tasks.ts";
 import { Orbit } from "../../src/kernel/index.ts";
 import { modules } from "../kit/world/modules/index.ts";
 import { host, setup } from "../kit/world/platform/desktop/node.ts";
+import { carrier } from "../kit/world/carriers.ts";
 import { seeded } from "../kit/world/world.ts";
 
 const scratch = async (work: (root: string) => Promise<void>): Promise<void> => {
@@ -54,11 +55,13 @@ test("two clones that work apart merge in real Git without a conflict, also whil
   await writeFile(join(folders[0], "note.md"), "A note\n");
   await run(folders[0], "add", "."); await run(folders[0], "commit", "--quiet", "-m", "start"); await run(folders[0], "push", "--quiet", "origin", "HEAD:main");
   await run(root, "clone", "--quiet", "hub", folders[1]);
-  const orbits = await Promise.all(folders.map((folder, i) => Orbit.open(host(folder, join(root, `local${i}`)), modules, setup(folder))));
+  const pushed = new Set<string>();
+  const orbits = await Promise.all(folders.map((folder, i) => Orbit.open({ ...host(folder, join(root, `local${i}`)), carrier: carrier(path => pushed.has(path)) }, modules, setup(folder))));
   const { out: { id } } = await orbits[0]!.me.call(createTask, { title: "Shared" });
   const sync = async (i: number): Promise<void> => {
     await run(folders[i]!, "add", "-A"); await run(folders[i]!, "commit", "--quiet", "--allow-empty", "-m", `from ${i}`);
     await run(folders[i]!, "pull", "--quiet", "--no-rebase", "--no-edit", "origin", "main"); await run(folders[i]!, "push", "--quiet", "origin", "HEAD:main");
+    for (const path of orbits[i]!.store.log.files.keys()) pushed.add(path);
     await orbits[i]!.caughtUp();
   };
   for (const i of [0, 1]) await sync(i);
