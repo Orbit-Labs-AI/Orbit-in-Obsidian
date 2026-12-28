@@ -15,7 +15,10 @@ const allowed: Record<string, readonly string[]> = {
   desktop: ["desktop", "platform", "kernel", "shared", "obsidian", "node"],
   ui: ["ui", "kernel", "shared", "obsidian"],
   modules: ["self", "kernel", "ui", "shared", "platform:type"],
-  workers: ["workers", "kernel", "shared"],
+  workers: [
+    "workers", "kernel", "shared", "npm:@earendil-works/pi-durable", "npm:@earendil-works/pi-ai",
+    "npm:@earendil-works/pi-schema", "npm:@earendil-works/chord",
+  ],
 };
 
 export function layer(file: string) {
@@ -36,6 +39,11 @@ export function violation(file: string, source: string, { name, mode, target, re
   if (target && !name.endsWith(".ts")) return "local imports must end in .ts";
   let to = target ? layer(target) : desktopPackage(name) ? "node" : hostPackages.includes(name) ? "obsidian" : `npm:${name}`;
   if (!to) return "outside the source layout";
+  if (source === "workers" && to.startsWith("npm:@")) {
+    const parts = to.split("/");
+    if (parts.some(part => !part || part === "." || part === ".." || part.includes("\\"))) return "invalid package path";
+    to = parts.slice(0, 2).join("/");
+  }
   if (source === "modules" && to === "modules") {
     if (file.split("/")[2] !== target!.split("/")[2]) return "cannot import another module";
     to = "self";
